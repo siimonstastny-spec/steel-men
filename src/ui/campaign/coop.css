@@ -1,0 +1,86 @@
+/* Steel Men – [K7] co-op campaign UI: entry screen / status strip / briefing part (CoopLobby.js, CampaignMenu.js, Briefing.js) and the
+   in-game panel (CoopPanel.js, lives in the right column of CampaignHud, i.e. inside .chud-root). Loaded by the modules themselves
+   (coopShared.ensureCoopCss) – a <link> in index.html after campaign.css / campaign-hud.css is optional and harmless.
+   Scaling like campaign.css: font floors --menu-font-main 12 / --menu-font-small 11, hit target --ui-hit-target 32,
+   breakpoints = UI_SCALE (compact < 800 px height or < 1100 px width, tiny < 650 px height). */
+
+/* ---------- entry screen (view 'coop') ---------- */
+.cmp-coop { min-width: 0; max-width: 560px; }
+.coop-choose { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+.coop-choose .menu-btn { flex: 1 1 180px; min-height: var(--ui-hit-target); text-align: center; }
+.coop-choose .menu-btn:disabled { opacity: 0.5; cursor: not-allowed; filter: grayscale(1); }
+.coop-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; max-width: 420px; }
+.coop-form .row-label { margin: 8px 0 0; }
+.coop-text {
+  box-sizing: border-box; width: 100%; min-height: var(--ui-hit-target); padding: 8px 10px;
+  border: 1px solid var(--menu-border); border-radius: 0; background: var(--menu-faction-bg); color: var(--menu-text-bright);
+  box-shadow: inset 1px 1px 4px rgba(0, 0, 0, 0.7); font: 15px var(--menu-font);
+}
+.coop-text:focus { outline: none; border-color: var(--menu-accent); box-shadow: inset 1px 1px 4px rgba(0, 0, 0, 0.7), var(--menu-neon-glow); }
+.cmp-coop .menu-actions .menu-btn { min-height: var(--ui-hit-target); }
+
+/* ---------- status strip above the mission map ---------- */
+.coop-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; padding: 8px 12px; box-sizing: border-box;
+  border: 1px solid var(--menu-border-soft); border-left: 4px solid var(--menu-accent);
+  background: var(--menu-brushed), rgba(24, 29, 35, 0.9); font-size: var(--menu-font-main); color: var(--menu-text);
+}
+.coop-code { display: inline-flex; align-items: center; gap: 8px; }
+.coop-code .row-label { margin: 0; }
+.coop-code code { font: 700 15px var(--menu-font); letter-spacing: 0.12em; color: var(--menu-text-bright); user-select: all; }
+.coop-copy { min-height: var(--ui-hit-target); padding: 2px 12px; font-size: var(--menu-font-main); }
+.coop-partner { display: inline-flex; align-items: center; gap: 8px; color: var(--menu-text-bright); }
+.coop-partner .ai-avatar { flex: 0 0 auto; }
+.coop-hint { flex: 1 1 220px; min-width: 0; color: var(--menu-muted); font-size: var(--menu-font-main); }
+
+/* the guest only looks at the map: no pointer cursor, no hover glow */
+.cmp-node[data-readonly], .cmp-diff-btn[data-readonly] { cursor: default; }
+.cmp-node[data-readonly]:hover .cmp-node-no { border-color: var(--menu-border-hover); box-shadow: var(--menu-edge), var(--menu-drop); }
+.cmp-diff-btn[data-readonly]:hover { border-color: var(--menu-border); color: var(--menu-text); }
+.cmp-detail-title .menu-warn { font-size: var(--menu-font-main); }
+
+/* ---------- briefing: partner state ---------- */
+.coop-brief { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0 0; padding: 8px 12px; box-sizing: border-box;
+  border: 1px solid var(--menu-border-soft); background: rgba(8, 11, 14, 0.55); font-size: var(--menu-font-main); }
+.coop-brief-who { display: inline-flex; align-items: center; gap: 8px; }
+.coop-ready[data-ready="1"] { border-color: #6fdc8c; color: #6fdc8c; }
+.cmp-briefing .menu-actions .menu-btn { min-height: var(--ui-hit-target); }
+.cmp-briefing .menu-btn[aria-pressed="true"] { box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+
+/* ---------- in-game panel (inside .chud-root: variables --chud-* come from campaign-hud.css) ---------- */
+.chud-coop {
+  pointer-events: auto; flex: 0 0 auto; box-sizing: border-box; font-size: var(--chud-fs-main, 12px);
+  background: var(--chud-bg, rgba(8, 11, 14, 0.9)); border: 1px solid var(--chud-border, #3d4650); border-top: 2px solid var(--chud-neon, #3ea6ff);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+}
+.chud-coop-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--menu-border-soft, #2b323a); }
+.chud-coop-head h3 { margin: 0; font-size: var(--chud-fs-small, 11px); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--chud-neon, #3ea6ff); }
+.chud-coop-partner { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--chud-fs-small, 11px); color: var(--chud-muted, #8f9aa5); text-align: right; }
+.chud-coop.collapsed .chud-coop-body { display: none; }
+.chud-coop.collapsed .chud-obj-toggle::before { margin-top: -2px; transform: rotate(-135deg); }
+.chud-coop-body { display: flex; flex-direction: column; gap: calc(6 * var(--chud-u, 1px)); padding: 6px 10px 8px; }
+.chud-coop-hero { margin: 0; font-size: var(--chud-fs-small, 11px); letter-spacing: 0.04em; color: var(--chud-text, #d9e0e7); }
+.chud-coop-hero[data-state="wounded"] { color: var(--chud-warn, #ffb454); }
+.chud-coop-hero[data-state="dead"] { color: var(--chud-bad, #ff5a4d); }
+.chud-coop-row { display: flex; flex-direction: column; gap: 4px; }
+.chud-coop-label { font-size: var(--chud-fs-small, 11px); letter-spacing: 0.12em; text-transform: uppercase; color: var(--chud-muted, #8f9aa5); }
+.chud-coop-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+.chud-coop .chud-btn { padding: 2px 8px; font-size: var(--chud-fs-small, 11px); letter-spacing: 0.04em; }
+.chud-coop .chud-coop-reinforce { flex: 1 1 auto; }
+.chud-coop-note { font-size: var(--chud-fs-small, 11px); color: var(--chud-muted, #8f9aa5); }
+.chud-coop-note[data-warn="1"] { color: var(--chud-warn, #ffb454); }
+.chud-coop .chud-btn.sent { animation: chud-coop-sent 0.7s ease-out; } /* = COOP_UI.sentFlashMs */
+@keyframes chud-coop-sent { 0% { background: color-mix(in srgb, var(--chud-ok, #6fdc8c) 55%, transparent); } 100% { background: transparent; } }
+.chud-end-note.wait { color: var(--chud-muted, #8f9aa5); }
+@media (prefers-reduced-motion: reduce) { .chud-coop .chud-btn.sent { animation: none; } }
+
+/* ---------- smaller windows ---------- */
+@media (max-height: 799px), (max-width: 1099px) {
+  .coop-strip { padding: 6px 10px; gap: 6px 12px; margin-bottom: 8px; }
+  .coop-brief { margin-top: 8px; padding: 6px 10px; }
+  .chud-coop-body { padding: 4px 8px 6px; gap: 4px; }
+}
+@media (max-height: 649px) {
+  .chud-coop-label { display: none; }                 /* the buttons say what they do ("Ore 100") */
+  .chud-coop-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+}

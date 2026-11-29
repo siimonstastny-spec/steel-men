@@ -1,0 +1,241 @@
+/* Steel Men – campaign menu + briefing (src/ui/campaign/CampaignMenu.js, Briefing.js). Uses the menu.css variables (steel plates, neon accent).
+   --cmp-accent = campaign faction neon (set inline from stats.json races[].uiColor.neon), falls back to the menu accent.
+   Scaling: sizes in px with floors (--menu-font-main 12 / --menu-font-small 11 / --ui-hit-target 32 = UI_SCALE), breakpoints repeat UI_SCALE. */
+
+.menu-card.campaign { width: 100%; max-width: 1180px; box-sizing: border-box; --cmp-accent: var(--menu-accent); }
+.menu-card.campaign [data-cmp-view] { min-width: 0; }
+
+/* ---- layout: campaign list on the left, route map + detail on the right ---- */
+.cmp-layout { display: grid; grid-template-columns: minmax(200px, 270px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.cmp-camps { display: flex; flex-direction: column; gap: 8px; }
+.cmp-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* campaign card: steel plate with a faction-coloured edge on the left */
+.cmp-camp {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; min-height: var(--ui-hit-target); box-sizing: border-box;
+  padding: 10px 12px 10px 14px; text-align: left; cursor: pointer; color: var(--menu-text); font-family: var(--menu-font);
+  border: 1px solid var(--menu-border); border-left: 4px solid var(--cmp-accent);
+  background: var(--menu-brushed), var(--menu-plate); box-shadow: var(--menu-edge), var(--menu-drop);
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.cmp-camp:hover:not(:disabled) { background: var(--menu-brushed), var(--menu-plate-hi); border-color: var(--cmp-accent); }
+.cmp-camp:focus-visible, .cmp-node:focus-visible, .cmp-diff-btn:focus-visible { outline: 2px solid var(--menu-accent-hover); outline-offset: 1px; }
+.cmp-camp[aria-pressed="true"] { background: var(--menu-selected-bg); border-color: var(--cmp-accent); box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.cmp-camp:disabled { cursor: default; color: var(--menu-faint); border-left-color: var(--menu-border-soft); background: #1a1e23; box-shadow: none; }
+.cmp-camp-title { font-size: 15px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--menu-text-bright); }
+.cmp-camp:disabled .cmp-camp-title { color: var(--menu-faint); }
+.cmp-camp-desc { font-size: 13px; line-height: 1.3; color: var(--menu-muted); }
+.cmp-camp-meta { font-size: var(--menu-font-main); letter-spacing: 0.08em; text-transform: uppercase; color: var(--cmp-accent); }
+.cmp-camp:disabled .cmp-camp-meta { color: var(--menu-faint); }
+
+/* ---- route map: numbered nodes joined by a rail, rows of five ---- */
+.cmp-map { display: flex; flex-direction: column; gap: 14px; padding: 12px 10px 14px; border: 1px solid var(--menu-border-soft);
+  background: rgba(8, 11, 14, 0.55); box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.5); }
+.cmp-map { --cmp-rail-y: 23px; --cmp-row-gap: 14px; --cmp-rail-w: 3px; --cmp-link-margin: 5px; } /* badge centre from the node top, gap between rows, rail thickness */
+.cmp-row { display: flex; gap: 0; position: relative; } /* [C2-1] every row has the same MAP_COLUMNS-column grid: nodes are fixed-width columns, an incomplete last row is left-aligned (links assume column centres at 10 % / 90 %) */
+/* [C1-4] link from the last node of a row to the first node of the next row, routed around the mission titles (never across text):
+   right from the last badge (90 %) into the free margin of the map, down the margin to the middle of the gap, left along the gap
+   to the first column (10 %), down into the first badge of the next row. Rows of five equal columns; colour of the rails
+   (accent when the last node is done) */
+.cmp-row[data-link]::after { /* badge → right margin → down to the middle of the gap */
+  content: ""; position: absolute; pointer-events: none; box-sizing: border-box;
+  left: 90%; right: calc(var(--cmp-link-margin) * -1); top: calc(var(--cmp-rail-y) - var(--cmp-rail-w) / 2); bottom: calc(var(--cmp-row-gap) / -2);
+  border-top: var(--cmp-rail-w) solid var(--menu-border); border-right: var(--cmp-rail-w) solid var(--menu-border);
+}
+.cmp-row[data-link]::before { /* middle of the gap: right margin → first column, then down into the first badge of the next row */
+  content: ""; position: absolute; pointer-events: none; box-sizing: border-box;
+  left: calc(10% - var(--cmp-rail-w) / 2); right: calc(var(--cmp-link-margin) * -1); top: calc(100% + var(--cmp-row-gap) / 2 - var(--cmp-rail-w));
+  height: calc(var(--cmp-row-gap) / 2 + var(--cmp-rail-y) + var(--cmp-rail-w));
+  border-top: var(--cmp-rail-w) solid var(--menu-border); border-left: var(--cmp-rail-w) solid var(--menu-border);
+}
+.cmp-row[data-link="done"]::after, .cmp-row[data-link="done"]::before { border-color: var(--cmp-accent); }
+.cmp-node {
+  position: relative; flex: 0 0 calc(100% / var(--cmp-cols, 5)); min-width: 0; min-height: calc(var(--ui-hit-target) + 40px); box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 4px 4px;
+  background: none; border: 0; color: var(--menu-text); font-family: var(--menu-font); text-align: center; cursor: pointer;
+}
+/* rail between the nodes of a row (behind the number badges) */
+.cmp-node::before { content: ""; position: absolute; top: calc(6px + 17px); left: -50%; width: 100%; height: 3px; background: var(--menu-border); z-index: 0; }
+.cmp-row .cmp-node:first-child::before { display: none; }
+.cmp-node[data-state="done"]::before, .cmp-node[data-state="done"] + .cmp-node[data-state="open"]::before { background: var(--cmp-accent); }
+.cmp-node-no {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 34px; height: 34px; box-sizing: border-box;
+  font: 800 15px var(--menu-font); color: var(--menu-text-bright); border: 2px solid var(--menu-border-hover);
+  background: var(--menu-plate); box-shadow: var(--menu-edge), var(--menu-drop); clip-path: polygon(0 0, 100% 0, 100% 70%, 70% 100%, 0 100%);
+}
+.cmp-node-title { font-size: 13px; line-height: 1.2; color: var(--menu-text); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cmp-node:hover:not(:disabled) .cmp-node-no { border-color: var(--menu-accent-hover); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
+.cmp-node[data-state="done"] .cmp-node-no { border-color: var(--cmp-accent); color: var(--cmp-accent); background: rgba(8, 11, 14, 0.9); }
+.cmp-node[data-current] .cmp-node-no { border-color: var(--cmp-accent); box-shadow: var(--menu-edge), 0 0 10px var(--cmp-accent); }
+.cmp-node[data-state="locked"], .cmp-node[data-state="soon"] { cursor: default; }
+.cmp-node[data-state="locked"] .cmp-node-no, .cmp-node[data-state="soon"] .cmp-node-no { border-color: var(--menu-border-soft); color: var(--menu-faint); background: #1a1e23; box-shadow: none; }
+.cmp-node[data-state="locked"] .cmp-node-title, .cmp-node[data-state="soon"] .cmp-node-title { color: var(--menu-faint); }
+.cmp-node[data-state="soon"] .cmp-node-title { font-style: italic; }
+.cmp-node[aria-pressed="true"] .cmp-node-no { box-shadow: var(--menu-edge), var(--menu-neon-inset); background: var(--menu-selected-bg); }
+.cmp-node[aria-pressed="true"] .cmp-node-title { color: var(--menu-text-bright); font-weight: 700; }
+
+/* highest difficulty finished: three pips (1 / 2 / 3 filled) */
+.cmp-pips { display: inline-flex; gap: 3px; }
+.cmp-pips i { width: 8px; height: 8px; border: 1px solid var(--cmp-accent); box-sizing: border-box; transform: rotate(45deg); }
+.cmp-pips i.on { background: var(--cmp-accent); box-shadow: 0 0 4px var(--cmp-accent); }
+
+/* ---- detail strip under the map ---- */
+.cmp-detail { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; padding: 10px 12px;
+  border: 1px solid var(--menu-border-soft); background: var(--menu-brushed), rgba(24, 29, 35, 0.9); }
+.cmp-detail-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 15px; color: var(--menu-text-bright); }
+.cmp-chip { display: inline-block; padding: 2px 8px; font-size: var(--menu-font-small); letter-spacing: 0.1em; text-transform: uppercase;
+  border: 1px solid var(--menu-border-hover); color: var(--menu-muted); }
+.cmp-chip[data-state="done"] { border-color: var(--cmp-accent); color: var(--cmp-accent); }
+.cmp-chip[data-state="open"] { border-color: var(--menu-accent); color: var(--menu-accent-text); }
+.cmp-chip[data-kind="main"] { border-color: var(--menu-accent); color: var(--menu-accent-text); }
+.cmp-chip[data-kind="bonus"] { border-color: var(--menu-warn); color: var(--menu-warn); }
+.cmp-diffs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cmp-diffs .row-label { margin: 0 6px 0 0; }
+.cmp-diff-btn { min-height: var(--ui-hit-target); padding: 4px 14px; box-sizing: border-box; cursor: pointer;
+  font: 700 13px var(--menu-font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--menu-text);
+  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-plate); box-shadow: var(--menu-edge); }
+.cmp-diff-btn:hover { border-color: var(--menu-accent); color: var(--menu-text-bright); }
+.cmp-diff-btn[aria-checked="true"] { border-color: var(--menu-accent); color: var(--menu-accent-text); background: var(--menu-selected-bg); box-shadow: var(--menu-neon-inset); }
+
+/* ---- briefing ---- */
+.cmp-brief-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.cmp-brief-head h2 { margin: 0; flex: 1 1 auto; }
+.cmp-brief-no { display: grid; place-items: center; min-width: 34px; height: 34px; box-sizing: border-box; font: 800 15px var(--menu-font);
+  color: var(--menu-accent-text); border: 2px solid var(--menu-accent); background: var(--menu-selected-bg); }
+.cmp-brief-body { max-height: min(62vh, 620px); overflow-y: auto; padding-right: 8px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; line-height: 1.5; }
+.cmp-brief-body h3 { margin: 0 0 6px; font-size: var(--menu-font-main); letter-spacing: 0.14em; text-transform: uppercase; color: var(--menu-muted); }
+.cmp-brief-text p { margin: 0 0 8px; }
+.cmp-objectives, .cmp-objectives ul { list-style: none; margin: 0; padding: 0; }
+.cmp-obj-kind { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; margin-bottom: 6px; }
+.cmp-obj-kind ul { flex: 1 1 240px; }
+.cmp-obj-kind ul li { margin-bottom: 3px; padding-left: 12px; position: relative; }
+.cmp-obj-kind ul li::before { content: ""; position: absolute; left: 0; top: 0.6em; width: 5px; height: 5px; background: var(--menu-accent); }
+.cmp-dialog { border-left: 3px solid var(--menu-border); padding-left: 12px; }
+.cmp-line { display: flex; flex-direction: column; margin-bottom: 8px; }
+.cmp-line b { font-size: var(--menu-font-main); letter-spacing: 0.1em; text-transform: uppercase; color: var(--menu-accent); }
+.cmp-line span { color: var(--menu-text); }
+
+/* ---- smaller windows (same breakpoints as the HUD / menu: UI_SCALE) ---- */
+@media (max-width: 900px) { /* = setup.css --bp-stack: campaign list becomes a row above the map */
+  .cmp-layout { grid-template-columns: minmax(0, 1fr); }
+  .cmp-camps { flex-direction: row; flex-wrap: wrap; }
+  .cmp-camp { flex: 1 1 200px; width: auto; }
+  .cmp-camp-desc { display: none; }
+}
+@media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth */
+  .menu-card.campaign { padding: 14px 16px; }
+  .cmp-layout { gap: 12px; }
+  .cmp-camp { padding: 7px 10px 7px 12px; }
+  .cmp-camp-title { font-size: 14px; }
+  .cmp-camp-desc { font-size: var(--menu-font-main); }
+  .cmp-map { gap: 8px; padding: 8px 6px 10px; --cmp-rail-y: 21px; --cmp-row-gap: 8px; }
+  .cmp-node { min-height: calc(var(--ui-hit-target) + 30px); }
+  .cmp-node-no { width: 30px; height: 30px; font-size: 14px; }
+  .cmp-node::before { top: calc(6px + 15px); }
+  .cmp-node-title { font-size: var(--menu-font-main); -webkit-line-clamp: 2; }
+  .cmp-brief-body { max-height: 52vh; font-size: 13px; }
+}
+@media (max-height: 649px) { /* = UI_SCALE.breakpoints.tiny: descriptions off, tighter rows */
+  .cmp-camp-desc { display: none; }
+  .cmp-camp-meta { font-size: var(--menu-font-small); }
+  .cmp-node { min-height: calc(var(--ui-hit-target) + 22px); gap: 3px; }
+  .cmp-node-title { font-size: var(--menu-font-small); -webkit-line-clamp: 2; }
+  .cmp-detail { padding: 6px 10px; }
+  .cmp-brief-body { max-height: 46vh; }
+}
+@media (max-width: 600px) { /* phone width: rows of the map scroll sideways instead of squeezing the numbers */
+  .cmp-row { overflow-x: auto; }
+  .cmp-row[data-link]::before, .cmp-row[data-link]::after { display: none; } /* scrolling rows: no column geometry for the link */
+  .cmp-node { flex: 0 0 76px; }
+}
+
+/* [K5] mechanics HUD, storm tint, cutscene (src/ui/campaign/{MechanicsHud,MechanicsFx,Cinematic}.js, docs/notes/k5-w2.md).
+   Own layers (.k5-root, fixed): mechanics chips + warning banner top centre under the top bar, storm tint between the canvas and the HUD,
+   letterbox + subtitles above everything. Cutscene: <html class="k5-cine"> hides the HUD layers; the dialog column moves above the bar. */
+:root { --k5-bar-h: 12vh; } /* letterbox bar height (also read by the dialog column shift) */
+.k5-root {
+  --k5-u: var(--hud-u, 1px);
+  --k5-neon: var(--hud-neon, var(--menu-accent, #3ea6ff));
+  --k5-warn: var(--menu-warn, #ffb454);
+  --k5-bad: #ff5a4d;
+  --k5-bg: rgba(8, 11, 14, 0.9);
+  --k5-border: var(--hud-border, var(--menu-border, #3d4650));
+  --k5-text: var(--menu-text, #d9e0e7);
+  --k5-muted: var(--menu-muted, #8f9aa5);
+  --k5-fs: max(var(--ui-fs-main, 12px), calc(13 * var(--k5-u)));
+  --k5-fs-small: max(var(--ui-fs-small, 11px), calc(11.5 * var(--k5-u)));
+  position: fixed; pointer-events: none; color: var(--k5-text); font-family: var(--menu-font, system-ui, sans-serif);
+}
+.k5-root [hidden], .k5-root[hidden] { display: none !important; }
+.k5-root button { font-family: inherit; }
+
+/* chips + warning banner */
+.k5-mech { left: 50%; top: calc(86 * var(--k5-u)); transform: translateX(-50%); z-index: 4; display: flex; flex-direction: column; align-items: center; gap: calc(6 * var(--k5-u)); max-width: 92vw; }
+.k5-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(6 * var(--k5-u)); }
+.k5-chip {
+  display: flex; align-items: center; gap: 8px; box-sizing: border-box; padding: 3px 10px 3px 8px; font-size: var(--k5-fs);
+  background: var(--k5-bg); border: 1px solid var(--k5-border); border-left: 3px solid var(--k5-neon); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+.k5-ico { font-style: normal; width: 1.3em; text-align: center; color: var(--k5-neon); }
+.k5-chip[data-id="sun"] .k5-ico::before { content: "\2600"; }   /* ☀ */
+.k5-chip[data-id="front"] .k5-ico::before { content: "\25B6"; } /* ▶ */
+.k5-chip[data-id="storm"] .k5-ico::before { content: "\2248"; } /* ≈ */
+.k5-name { font-size: var(--k5-fs-small); letter-spacing: 0.1em; text-transform: uppercase; color: var(--k5-muted); white-space: nowrap; }
+.k5-state { color: var(--menu-text-bright, #f2f6f9); white-space: nowrap; }
+.k5-time { font: 700 max(var(--ui-fs-main, 12px), calc(16 * var(--k5-u))) var(--menu-font, system-ui); font-variant-numeric: tabular-nums; color: var(--menu-text-bright, #f2f6f9); }
+.k5-chip[data-level="1"] { border-color: var(--k5-warn); border-left-color: var(--k5-warn); }
+.k5-chip[data-level="1"] .k5-ico, .k5-chip[data-level="1"] .k5-time { color: var(--k5-warn); }
+.k5-chip[data-level="2"] { border-color: var(--k5-bad); border-left-color: var(--k5-bad); }
+.k5-chip[data-level="2"] .k5-ico, .k5-chip[data-level="2"] .k5-time { color: var(--k5-bad); }
+.k5-chip[data-level="2"] .k5-ico { animation: k5-blink 1s steps(2, jump-none) infinite; }
+.k5-warn {
+  box-sizing: border-box; padding: 6px 18px; text-align: center; font-size: max(var(--ui-fs-dialog, 14px), calc(16 * var(--k5-u))); font-weight: 700; letter-spacing: 0.04em;
+  background: linear-gradient(90deg, transparent, rgba(8, 11, 14, 0.92) 12%, rgba(8, 11, 14, 0.92) 88%, transparent);
+  border-top: 2px solid var(--k5-warn); border-bottom: 2px solid var(--k5-warn); color: var(--k5-warn);
+}
+.k5-warn[data-level="2"] { border-color: var(--k5-bad); color: var(--k5-bad); }
+.k5-warn.show { animation: k5-warn-in 0.35s ease-out, k5-blink 1s steps(2, jump-none) 0.35s 4; }
+@keyframes k5-warn-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes k5-blink { 50% { opacity: 0.45; } }
+
+/* storm: dusty tint over the canvas, under every HUD layer (opacity is set from the simulation intensity) */
+.k5-storm {
+  position: fixed; inset: 0; z-index: 1; pointer-events: none; will-change: opacity;
+  background: radial-gradient(ellipse at 50% 45%, rgba(214, 170, 110, 0.28) 0%, rgba(176, 124, 66, 0.62) 100%);
+}
+
+/* cutscene: letterbox, subtitles, skip */
+.k5-root.k5-cine { inset: 0; z-index: 4; } /* below .chud-root (5): the dialog column (shifted above the bar) and its skip button stay clickable over the shield */ /* the element; <html class="k5-cine"> is the HUD-hiding flag */
+.k5-bar { position: absolute; left: 0; right: 0; height: var(--k5-bar-h); background: #000; transition: transform 0.7s cubic-bezier(0.3, 0, 0.2, 1); }
+.k5-bar-top { top: 0; transform: translateY(-101%); }
+.k5-bar-bottom { bottom: 0; transform: translateY(101%); }
+.k5-cine.on .k5-bar { transform: none; }
+.k5-cine.no-bars .k5-bar { background: transparent; } /* letterbox: false – the bars stay (subtitles + skip live in the bottom one), just see-through */
+.k5-root.k5-cine.on { pointer-events: auto; cursor: default; } /* transparent shield: no selecting / ordering through the canvas during a cutscene */
+.k5-sub { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(80vw, 980px); margin: 0; text-align: center; font-size: max(var(--ui-fs-dialog, 14px), calc(17 * var(--k5-u))); line-height: 1.35; color: #f2f6f9; }
+.k5-sub.show { animation: k5-sub-in 0.4s ease-out; }
+.k5-sub-who { display: block; font-size: var(--k5-fs-small); letter-spacing: 0.14em; text-transform: uppercase; color: var(--k5-neon); }
+@keyframes k5-sub-in { from { opacity: 0; } to { opacity: 1; } }
+.k5-skip {
+  position: absolute; right: calc(16 * var(--k5-u)); bottom: calc(10 * var(--k5-u)); pointer-events: auto; min-height: var(--ui-hit-target, 32px); padding: 4px 14px; cursor: pointer;
+  font: 700 var(--k5-fs) var(--menu-font, system-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--menu-text, #d9e0e7);
+  background: rgba(24, 29, 35, 0.9); border: 1px solid var(--k5-border);
+}
+.k5-skip:hover:not(:disabled) { border-color: var(--k5-neon); color: var(--menu-text-bright, #f2f6f9); }
+.k5-skip:focus-visible { outline: 2px solid var(--menu-accent-hover, #8fd0ff); outline-offset: 1px; }
+.k5-skip:disabled { cursor: default; opacity: 0.7; }
+.k5-skip kbd { margin-left: 6px; padding: 0 5px; font: inherit; font-size: var(--k5-fs-small); border: 1px solid var(--k5-border); color: var(--k5-muted); }
+.k5-skip-votes { color: var(--k5-neon); font-variant-numeric: tabular-nums; }
+/* HUD layers hidden during the cutscene (fade out, then really hidden so nothing is clickable); the dialog column stays, above the bar */
+html.k5-cine :is(#hud-root, #unit-overlays, #minimap, #queue-frame, #player-stats-bar, .hud-tooltip, .chud-under, .k5-mech) {
+  opacity: 0; visibility: hidden; pointer-events: none !important; transition: opacity 0.35s, visibility 0s 0.35s;
+}
+html.k5-cine .chud-bottom { transform: translateY(calc(-1 * var(--k5-bar-h, 12vh))); }
+@media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth */
+  :root { --k5-bar-h: 9vh; }
+  .k5-mech { top: calc(70 * var(--k5-u)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k5-bar { transition: none; }
+  .k5-warn.show, .k5-sub.show, .k5-chip[data-level="2"] .k5-ico { animation: none; }
+}

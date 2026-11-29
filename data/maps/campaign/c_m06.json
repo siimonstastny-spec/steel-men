@@ -5,6 +5,7 @@
   "mission": "M6",
   "modes": ["campaign"],
   "planet": "mercury",
+  "culture": "mercury_worker",
   "sunScale": 1.25,
   "symmetry": "none",
   "oreMultiplier": 0.8,
@@ -301,7 +302,12 @@
     { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [60, 124, 67, 135], "col": 64, "row": 130, "cells": 96, "label": "Hlavní most přes trhlinu (3 znaky) – po zničení přejdou jen hovery a letectvo" },
     { "key": "y", "index": 1, "id": "y1", "type": "destructible", "substrate": "=", "rect": [56, 84, 63, 91], "col": 60, "row": 88, "cells": 64, "label": "Úzká lávka přes trhlinu na severu (2 znaky) – boční přechod, po zničení jen hover" }
   ],
-  "zones": { "built": [[236, 80, 247, 95], [244, 120, 255, 139], [236, 164, 247, 179]], "liquid": [], "builtKinds": [{ "kind": "ship", "marker": "r1", "rects": [[236, 80, 247, 95]] }, { "kind": "ship", "marker": "r2", "rects": [[244, 120, 255, 139]] }, { "kind": "ship", "marker": "r3", "rects": [[236, 164, 247, 179]] }] },
+  "zones": { "built": [[236, 80, 247, 95], [244, 120, 255, 139], [236, 164, 247, 179]], "liquid": [], "builtKinds": [{ "kind": "ship", "marker": "r1", "rects": [[236, 80, 247, 95]] }, { "kind": "ship", "marker": "r2", "rects": [[244, 120, 255, 139]] }, { "kind": "ship", "marker": "r3", "rects": [[236, 164, 247, 179]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "launchramp", "culture": "", "rects": [[236, 80, 247, 95]], "dir": 1, "state": "intact", "marker": "r1", "seed": 3225512650 },
+      { "id": 2, "role": "object", "kind": "launchramp", "culture": "", "rects": [[244, 120, 255, 139]], "dir": 3, "state": "intact", "marker": "r2", "seed": 3208735031 },
+      { "id": 3, "role": "object", "kind": "launchramp", "culture": "", "rects": [[236, 164, 247, 179]], "dir": 1, "state": "intact", "marker": "r3", "seed": 3191957412 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_M06.txt",
   "rows": [
     "####################################################################################################################################################################################################################################################################",

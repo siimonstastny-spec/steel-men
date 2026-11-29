@@ -196,7 +196,8 @@ export class ConstructionManager {
    */
   #reserve(cost, econ = false) {
     const bb = this.ai.bb;
-    bb.buildReserve = sumCost(this.#pendingCost(), cost); // v4: a placement keeps its money until it is paid
+    // v4: a placement keeps its money until it is paid; [K3a] + the next fortress rebuild (undefined outside a campaign)
+    bb.buildReserve = sumCost(this.#pendingCost(), cost, this.ai.campaign?.buildReserve);
     bb.reserved = sumCost(bb.buildReserve, bb.researchReserve);
     // v4: an economy build (Economy: bb.econ.structures) is kept even from high-priority spending (Production
     // #canSpend) – robots, crews and bay repairs ate the income of one truck, the vehicle factory never fitted
@@ -351,6 +352,7 @@ export class ConstructionManager {
     // ate the ore of the one truck left and the hold never ended (wave E2: normal "trucks 1/3" for 20 min)
     const hold = ai.bb.openingDone && ai.bb.econ?.hold;
     for (const w of ai.bb.wantStructures ?? []) {
+      if (ai.campaign?.blocksWishes) break; // [K3a] fortress: only its own rebuilds (campaign/Fortress.js)
       if (hold && !(ai.bb.econ.structures ?? []).includes(w.value)) continue;
       // [A9-F4b] `near`: the wish names its spot (enhancer at the rally point, imaging pole at a deposit…)
       if (this.ownedCount(w.value) < w.count && !blocked(w.value)) tasks.push({ value: w.value, priority: w.priority ?? PRIORITY.normal, near: w.near ?? null });
@@ -585,6 +587,7 @@ export class ConstructionManager {
           if (len > cfg.frontClearFrom && (ox * front.x + oz * front.z) / len > cfg.frontConeDot) continue;
         }
         const box = placementBox(fp, x, z, yaw);
+        if (this.ai.campaign && !this.ai.campaign.allowsBox(box)) continue; // [K3a] fortress: only inside its area
         const padded = Object.assign(PADDED, box);
         padded.halfX = box.halfX + gap;
         padded.halfZ = box.halfZ + gap;

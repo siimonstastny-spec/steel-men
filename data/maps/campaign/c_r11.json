@@ -5,6 +5,7 @@
   "mission": "R11",
   "modes": ["campaign"],
   "planet": "mars",
+  "culture": "mars",
   "sunScale": 1,
   "symmetry": "rot4",
   "oreMultiplier": 1,
@@ -216,13 +217,16 @@
   ],
   "markers": [
     { "key": "s", "index": 1, "id": "s1", "type": "salvage", "substrate": "*", "rect": [168, 92, 179, 103], "col": 174, "row": 98, "cells": 144, "label": "Opuštěná polární výzkumná stanice (salvage; východní sektor nikomu nepatří)" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "*", "rect": [52, 172, 55, 175], "col": 54, "row": 174, "cells": 16, "label": "Kooperace: start B – západní plošina jihu (K10 W6)" },
     { "key": "z", "index": 1, "id": "z1", "type": "zone", "substrate": "*", "rect": [48, 40, 51, 43], "col": 50, "row": 42, "cells": 16, "label": "Kontrolní bod ledového dolu (vrtná věž; držet = páka): z1 SZ, z2 SV, z3 střed (super node), z4 JZ, z5 JV" },
     { "key": "z", "index": 2, "id": "z2", "type": "zone", "substrate": "*", "rect": [152, 48, 155, 51], "col": 154, "row": 50, "cells": 16, "label": "Kontrolní bod ledového dolu (vrtná věž; držet = páka): z1 SZ, z2 SV, z3 střed (super node), z4 JZ, z5 JV" },
     { "key": "z", "index": 3, "id": "z3", "type": "zone", "substrate": "*", "rect": [96, 84, 99, 87], "col": 98, "row": 86, "cells": 16, "label": "Kontrolní bod ledového dolu (vrtná věž; držet = páka): z1 SZ, z2 SV, z3 střed (super node), z4 JZ, z5 JV" },
     { "key": "z", "index": 4, "id": "z4", "type": "zone", "substrate": "*", "rect": [40, 144, 43, 147], "col": 42, "row": 146, "cells": 16, "label": "Kontrolní bod ledového dolu (vrtná věž; držet = páka): z1 SZ, z2 SV, z3 střed (super node), z4 JZ, z5 JV" },
     { "key": "z", "index": 5, "id": "z5", "type": "zone", "substrate": "*", "rect": [144, 152, 147, 155], "col": 146, "row": 154, "cells": 16, "label": "Kontrolní bod ledového dolu (vrtná věž; držet = páka): z1 SZ, z2 SV, z3 střed (super node), z4 JZ, z5 JV" }
   ],
-  "zones": { "built": [], "liquid": [], "builtKinds": [] },
+  "zones": { "built": [], "liquid": [], "builtKinds": [],
+    "structures": [
+    ] },
   "blueprint": "docs/maps/blueprints/C_R11.txt",
   "rows": [
     "####################################################################################################################################################################################################",

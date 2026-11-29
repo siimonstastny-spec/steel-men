@@ -7,13 +7,13 @@
 //          marked on the minimap (own team only) until it is picked up or destroyed.
 // Nothing in here touches the simulation or its hash: it only reads the world and listens to events.
 import * as THREE from 'three';
-import { PING, SIM, TEAMS } from '../config.js';
+import { PING, SIM, TEAMS, SOUND_HOOKS } from '../config.js';
 import { commandBus } from '../game/commands/CommandBus.js';
 import '../game/commands/pingCommands.js'; // registers the 'ping' command wherever this file is imported
 import { localTeam, isLocal } from '../core/LocalPlayer.js';
 import { areAllies } from '../game/Alliances.js';
 import { t } from '../i18n/i18n.js';
-import { play } from '../audio/Sound.js';
+import { announce } from '../audio/Announcer.js';
 
 const COORD_DECIMALS = 100; // points are sent rounded to 0.01
 const MS_PER_SEC = 1000;
@@ -151,7 +151,8 @@ export class Pings {
     const now = nowMs();
     pings.push({ team: cmd.team, x: cmd.point.x, z: cmd.point.z, born: now });
     while (pings.length > PING.maxActive) pings.shift();
-    play(PING.sound);
+    // [Z1] signal-class announcement (queue, jump-to-alert place); [Z4] an ally's ping speaks "allySignal"
+    announce(cmd.team === localTeam() ? PING.sound : SOUND_HOOKS.allySignal, { position: cmd.point });
     if (cmd.team !== localTeam()) {
       const name = nameResolver?.(cmd.team) ?? t('ping.player', { n: cmd.team + 1 });
       this.#alert(t('ping.allyMarked', { name }), { x: cmd.point.x, z: cmd.point.z });
@@ -163,7 +164,7 @@ export class Pings {
     if (wreck) wreckOwners.set(wreck, mech.team);
     if (!isLocal(mech)) return;
     this.#alert(t('alert.partLost', { robot: mech.name, part: t(`part.${slot}`) }), mech);
-    play(PING.alertSound, { position: mech.position });
+    announce(PING.alertSound, { position: mech.position }); // [Z1] heard everywhere, place kept for jump-to-alert
     this.#badge(mech);
   }
 

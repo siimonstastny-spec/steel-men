@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",
+  "culture": "mercury",
   "sunScale": 1.3,
   "symmetry": "mirrorNS",
   "oreMultiplier": 0.7,
@@ -152,7 +153,11 @@
     { "key": "s", "index": 1, "id": "s1", "type": "salvage", "substrate": "%", "rect": [108, 56, 111, 59], "col": 110, "row": 58, "cells": 16, "label": "Vrak lodi na východní skalce" },
     { "key": "s", "index": 2, "id": "s2", "type": "salvage", "substrate": "%", "rect": [108, 72, 111, 75], "col": 110, "row": 74, "cells": 16, "label": "Vrak lodi na východní skalce" }
   ],
-  "zones": { "built": [[32, 24, 43, 31], [32, 100, 43, 107]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[32, 24, 43, 31]] }, { "kind": "dome", "marker": "h2", "rects": [[32, 100, 43, 107]] }] },
+  "zones": { "built": [[32, 24, 43, 31], [32, 100, 43, 107]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[32, 24, 43, 31]] }, { "kind": "dome", "marker": "h2", "rects": [[32, 100, 43, 107]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "dome", "culture": "", "rects": [[32, 24, 43, 31]], "dir": 0, "state": "intact", "marker": "h1", "seed": 417967383, "variant": "hangar" },
+      { "id": 2, "role": "object", "kind": "dome", "culture": "", "rects": [[32, 100, 43, 107]], "dir": 2, "state": "intact", "marker": "h2", "seed": 434745002, "variant": "hangar" }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_03.txt",
   "rows": [
     "------------------------------------------------------------------------------------------------------------------------------------",

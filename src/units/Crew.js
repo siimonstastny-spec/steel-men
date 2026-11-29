@@ -22,6 +22,27 @@ const MOVE_IGNORE = [null]; // [I2] #move scratch: the one obstacle ignored this
 const BOARD_IGNORE = [null, null]; // scratch of #clearTo: [crew, mech], read by shapesFor at once
 
 /** Local offsets of n members in rows (front row towards +Z), centred on the squad origin */
+/**
+ * [P2711-W1] May `crew` take a board order on `target`? An own mech / crewless vehicle, or – with
+ * rules.crew.capture.enabled – an enemy crewless mech (boarding it captures it: ModularMech.boardCrew).
+ * explicit = the order comes from a command (a player's order): the mech's reboardDelay after a bail-out does not apply.
+ * queued = only the lasting part (owner, kind) – for an order waiting in the queue.
+ */
+export function canCrewBoard(crew, target, { explicit = false, queued = false } = {}) {
+  if (!target) return false;
+  if (target.isMech) {
+    if (target.team !== crew.team && !mayCapture(crew, target)) return false;
+    return queued || (!crew.dead && !crew.inside && target.canBoardBy(crew, explicit));
+  }
+  if (!target.crewless || target.team !== crew.team) return false; // [A9-F3] crewless vehicle after a neutron bomb
+  return queued || (!crew.dead && !crew.inside && Boolean(target.canBoard));
+}
+
+/** [P2711-W1] Capture rule: the crew may take over a mech of an enemy team (rules.crew.capture.enabled) */
+export function mayCapture(crew, mech) {
+  return Boolean(getStats().rules.crew.capture?.enabled) && areEnemies(crew, mech);
+}
+
 function formation(n, spacing) {
   const cols = Math.ceil(Math.sqrt(n));
   const rows = Math.ceil(n / cols);
@@ -41,9 +62,12 @@ export class Crew extends THREE.Group {
     return this.nameIndex == null ? this.name : t('unit.crewName', { n: this.nameIndex, race: raceName(this.race) });
   }
 
-  constructor(race, { name = 'Crew', team = PLAYER_TEAM, nameIndex = null } = {}) {
+  constructor(race, { name = 'Crew', team = PLAYER_TEAM, nameIndex = null, members = null } = {}) {
     super();
     this.name = name;
+    // [K1c] scenario squads with their own size (a hero = 1 member); null = stats squadSize. hpMul (hero, set by
+    // scenario/Hero.js after load) is left undefined here and survives applyResearch.
+    this.memberCount = Number.isInteger(members) && members > 0 ? members : null;
     this.nameIndex = nameIndex; // number: the generated name 'Crew {n} ({race})' is translated when shown (displayName)
     this.race = race;
     this.team = team;
@@ -66,11 +90,12 @@ export class Crew extends THREE.Group {
     this.selectionRing = null;
     this.teamRing = null;
     this.state = 'idle';
+    this.calmTime = 0;     // [P2711-W1] seconds since the squad last took or dealt damage (healing after rules.crew.heal.delay)
   }
 
   async load() {
     await loadStats();
-    this.stats = crewStats(this.race, this.team);
+    this.stats = this.#squadStats();
     this.behaviour ??= getStats().rules.crew.defaultBehaviour;
     const n = this.stats.squadSize;
     // [B5] Procedural figures (visual only): one GLB is still loaded – it alone gives bodyHeight / aimHeight below,
@@ -134,9 +159,20 @@ export class Crew extends THREE.Group {
   applyResearch() {
     if (!this.stats || this.dead) return;
     const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
-    this.stats = crewStats(this.race, this.team);
-    this.maxHp = this.stats.hp;
+    this.stats = this.#squadStats();
+    this.maxHp = this.stats.hp * (this.hpMul ?? 1); // [K1c] hero HP multiplier kept
     this.hp = ratio * this.maxHp;
+  }
+
+  /** [K1c] Squad stats (Stats.crewStats); a scenario squad of memberCount members scales the squad totals */
+  #squadStats() {
+    const s = crewStats(this.race, this.team);
+    const n = this.memberCount;
+    if (!n || n === s.squadSize || !(s.squadSize > 0)) return s;
+    const k = n / s.squadSize;
+    const cost = {};
+    for (const [r, v] of Object.entries(s.cost ?? {})) cost[r] = v * k;
+    return { ...s, squadSize: n, hp: s.hp * k, cost, supply: (s.supply ?? 0) * k };
   }
 
   get isMech() { return false; }
@@ -190,6 +226,7 @@ export class Crew extends THREE.Group {
     if (this.dead || this.inside) return 0;
     const dealt = Math.min(applyArmor(damage, this.stats.armor).total, this.hp);
     this.hp -= dealt;
+    if (dealt > 0) this.markCombat();
     if (this.hp <= 0) this.#die();
     return dealt;
   }
@@ -202,10 +239,16 @@ export class Crew extends THREE.Group {
     return true;
   }
 
-  /** Walk to a mech and board it */
-  board(mech) {
-    if (this.dead || this.inside || !mech.canBoard || mech.team !== this.team) return false;
-    this.order = { type: 'board', mech };
+  /** [P2711-W1] The squad took or dealt damage (also while inside a mech that is hit): healing waits again */
+  markCombat() { this.calmTime = 0; }
+
+  /**
+   * Walk to a mech and board it. [P2711-W1] An enemy crewless mech is captured (canCrewBoard). explicit = a command
+   * (player's order): boards even a mech whose crew just bailed out (reboardDelay) – the player's order wins.
+   */
+  board(mech, explicit = false) {
+    if (!canCrewBoard(this, mech, { explicit })) return false;
+    this.order = { type: 'board', mech, explicit };
     return true;
   }
 
@@ -328,7 +371,10 @@ export class Crew extends THREE.Group {
   }
 
   update(dt) {
-    if (this.dead || this.inside) return;
+    if (this.dead) return;
+    this.calmTime += dt; // [P2711-W1] runs inside a mech / bay too (no healing there, see #heal)
+    if (this.inside) return;
+    this.#heal(dt);
     for (const m of this.members) {
       if (m.proc) { m.object.setMotion(this.speed); m.object.tick(dt); } else m.mixer.update(dt); // [B5] visual only
     }
@@ -346,6 +392,15 @@ export class Crew extends THREE.Group {
   }
 
   // ---------- internal ----------
+
+  // [P2711-W1] Out of combat for rules.crew.heal.delay s (no damage taken or dealt): + ratePerSecond × max HP per second.
+  // Only on foot (update does not get here while the squad is inside a mech or a bay).
+  #heal(dt) {
+    if (this.hp >= this.maxHp) return;
+    const h = getStats().rules.crew.heal;
+    if (!h || this.calmTime < h.delay) return;
+    this.hp = Math.min(this.maxHp, this.hp + h.ratePerSecond * this.maxHp * dt);
+  }
 
   // Defensive squad without an order (or walking back home) runs from whoever shot at it
   #react(dt) {
@@ -447,7 +502,7 @@ export class Crew extends THREE.Group {
       target = o.target;
     } else if (this.order.type === 'board') {
       const mech = this.order.mech;
-      if (!mech.canBoard) { this.order = null; return false; }
+      if (!canCrewBoard(this, mech, { explicit: this.order.explicit })) { this.order = null; return false; } // [P2711-W1]
       target = mech.position;
       MOVE_IGNORE[0] = mech; ignore = MOVE_IGNORE; // a crewless mech is an obstacle – except for the crew boarding it
       // [H2] reach is measured to the edge of the legs' circle, or the crew is pressed against the mech as far as
@@ -459,7 +514,7 @@ export class Crew extends THREE.Group {
       if (direct || ((edge <= getStats().rules.crew.boardRange + CREW.board.edgeBuffer
         || centre <= contactDistance(this, mech) + MECH_COLLISION_H2.boardContactSlack) && this.#clearTo(mech))) {
         play('crewBoard', { position: mech.position });
-        mech.boardCrew(this);
+        mech.boardCrew(this, this.order.explicit); // [P2711-W1] an enemy crewless mech is captured here
         return false;
       }
     } else if (this.order.type === 'joinBay') {

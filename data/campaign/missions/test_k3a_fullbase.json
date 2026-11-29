@@ -1,0 +1,27 @@
+{
+  "id": "TEST_K3A_FULLBASE", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3A_FULLBASE.title", "briefingKey": "mission.TEST_K3A_FULLBASE.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" } ] },
+    { "id": "colony", "race": "X", "role": "enemy", "controller": "ai", "start": 2, "color": "earth", "alliance": 1,
+      "ai": { "mode": "fullBase", "profile": "testFullBase", "expand": false, "attackTarget": "m:u1" }, "tech": { "tier": 1 },
+      "resources": { "ore": 2500, "energy": 600 },
+      "place": [ { "base": "m:b1", "structures": ["matterConverter", "vehicleFactory", "solarPanel", "solarPanel"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "m:b1" },
+                 { "unit": "vehicle:gunTank", "n": 4, "at": "m:b1" } ] } ],
+  "objectives": [
+    { "id": "watch", "kind": "main", "textKey": "mission.TEST_K3A_FULLBASE.obj.watch", "marker": "m:u1", "start": "active" } ],
+  "triggers": [
+    { "id": "minute", "when": { "type": "time", "atLeast": 60 }, "do": [ { "type": "flag", "id": "minute", "set": true } ] },
+    { "id": "early", "when": { "all": [ { "type": "unitsInZone", "zone": "m:u1", "side": "colony", "kind": "any", "atLeast": 1 },
+                                        { "type": "time", "atLeast": 60 } ] },
+      "do": [ { "type": "objective", "id": "watch", "state": "done" }, { "type": "after", "seconds": 2, "do": [ { "type": "victory" } ] } ] },
+    { "id": "tooEarly", "when": { "all": [ { "type": "unitsInZone", "zone": "m:u1", "side": "colony", "kind": "any", "atLeast": 1 },
+                                           { "type": "flag", "id": "minute", "is": false } ] },
+      "do": [ { "type": "objective", "id": "watch", "state": "failed" }, { "type": "defeat", "reason": "attackEarly" } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 480 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "holdBase", "params": { "at": "start:1" }, "expect": "victory", "maxMinutes": 9 }
+}

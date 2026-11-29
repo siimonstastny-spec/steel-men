@@ -5,6 +5,7 @@
   "mission": "M8",
   "modes": ["campaign"],
   "planet": "asteroid",
+  "culture": "mercury",
   "sunScale": 1.3,
   "symmetry": "none",
   "oreMultiplier": 0.5,
@@ -158,9 +159,18 @@
     { "key": "k", "index": 1, "id": "k1", "type": "structure", "substrate": "B", "rect": [116, 24, 119, 27], "col": 118, "row": 26, "cells": 16, "label": "pylon – kotvicí pylon s lany ke skalám", "kind": "pylon" },
     { "key": "k", "index": 2, "id": "k2", "type": "structure", "substrate": "B", "rect": [20, 76, 23, 79], "col": 22, "row": 78, "cells": 16, "label": "pylon – kotvicí pylon s lany ke skalám", "kind": "pylon" },
     { "key": "k", "index": 3, "id": "k3", "type": "structure", "substrate": "B", "rect": [96, 92, 99, 95], "col": 98, "row": 94, "cells": 16, "label": "pylon – kotvicí pylon s lany ke skalám", "kind": "pylon" },
-    { "key": "k", "index": 4, "id": "k4", "type": "structure", "substrate": "B", "rect": [44, 120, 47, 123], "col": 46, "row": 122, "cells": 16, "label": "pylon – kotvicí pylon s lany ke skalám", "kind": "pylon" }
+    { "key": "k", "index": 4, "id": "k4", "type": "structure", "substrate": "B", "rect": [44, 120, 47, 123], "col": 46, "row": 122, "cells": 16, "label": "pylon – kotvicí pylon s lany ke skalám", "kind": "pylon" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [68, 40, 75, 47], "col": 72, "row": 44, "cells": 64, "label": "[K6-W1] Druhý start kooperace (zástupce B, severní část plošiny) – mise ho čte přes coop.startAt [72,44]; jen v M8" }
   ],
-  "zones": { "built": [[116, 24, 119, 27], [56, 72, 67, 79], [20, 76, 23, 79], [96, 92, 99, 95], [84, 104, 91, 111], [44, 120, 47, 123]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[56, 72, 67, 79]] }, { "kind": "dome", "marker": "h2", "rects": [[84, 104, 91, 111]] }, { "kind": "pylon", "marker": "k1", "rects": [[116, 24, 119, 27]] }, { "kind": "pylon", "marker": "k2", "rects": [[20, 76, 23, 79]] }, { "kind": "pylon", "marker": "k3", "rects": [[96, 92, 99, 95]] }, { "kind": "pylon", "marker": "k4", "rects": [[44, 120, 47, 123]] }] },
+  "zones": { "built": [[116, 24, 119, 27], [56, 72, 67, 79], [20, 76, 23, 79], [96, 92, 99, 95], [84, 104, 91, 111], [44, 120, 47, 123]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[56, 72, 67, 79]] }, { "kind": "dome", "marker": "h2", "rects": [[84, 104, 91, 111]] }, { "kind": "pylon", "marker": "k1", "rects": [[116, 24, 119, 27]] }, { "kind": "pylon", "marker": "k2", "rects": [[20, 76, 23, 79]] }, { "kind": "pylon", "marker": "k3", "rects": [[96, 92, 99, 95]] }, { "kind": "pylon", "marker": "k4", "rects": [[44, 120, 47, 123]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "dome", "culture": "", "rects": [[56, 72, 67, 79]], "dir": 0, "state": "intact", "marker": "h1", "seed": 3879676340, "variant": "hangar" },
+      { "id": 2, "role": "object", "kind": "dome", "culture": "", "rects": [[84, 104, 91, 111]], "dir": 0, "state": "intact", "marker": "h2", "seed": 3930009197, "variant": "hangar" },
+      { "id": 3, "role": "object", "kind": "pylon", "culture": "", "rects": [[116, 24, 119, 27]], "dir": 0, "state": "intact", "marker": "k1", "seed": 3913231578 },
+      { "id": 4, "role": "object", "kind": "pylon", "culture": "", "rects": [[20, 76, 23, 79]], "dir": 0, "state": "intact", "marker": "k2", "seed": 3829343483 },
+      { "id": 5, "role": "object", "kind": "pylon", "culture": "", "rects": [[96, 92, 99, 95]], "dir": 0, "state": "intact", "marker": "k3", "seed": 3812565864 },
+      { "id": 6, "role": "object", "kind": "pylon", "culture": "", "rects": [[44, 120, 47, 123]], "dir": 1, "state": "intact", "marker": "k4", "seed": 3862898721 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_M08.txt",
   "rows": [
     "------------------------------------------------------------------------------------------------------------------------------------",

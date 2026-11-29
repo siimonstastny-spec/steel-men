@@ -128,6 +128,7 @@ export class EconomyManager {
     const allies = p.own.allyStructures;
     for (const d of ai.world.economy.deposits ?? []) {
       if (d.depleted || d.eid == null) continue;
+      if (ai.campaign && !ai.campaign.mayMine(d)) continue; // [K3a] no expansion (fortress area / profile homeRadius)
       if (enemyBuildings.some((m) => dist(m, d) < AI.baseRadius)) continue; // someone else's base deposit
       if (!d.superNode && allies.length) { // v3: an ally's base deposit (closer to an allied building than to our base)
         const ally = nearest(allies, d);

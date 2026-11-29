@@ -4,7 +4,7 @@
 // No other knowledge of the enemy is used (no cheating on any difficulty).
 import { AI } from '../config.js';
 import { resolve } from '../game/commands/CommandBus.js';
-import { areAllies } from '../game/Alliances.js';
+import { areAllies, areHostile, relation } from '../game/Alliances.js';
 import { dist, posOf, centroid, dirTo, strengthOf, hpOf, alive, nearest, weaponDefsOf, roleOfClasses, armorOf } from './util.js';
 
 export class Perception {
@@ -61,10 +61,13 @@ export class Perception {
     return out;
   }
 
-  isEnemyTeam(t) { return Number.isInteger(t) && !areAllies(t, this.team) && !this.ai.allies.includes(t); }
+  isEnemyTeam(t) { return Number.isInteger(t) && areHostile(t, this.team) && !this.ai.allies.includes(t); } // [K1] a mission's neutral side is no target (without a scenario areHostile = !areAllies)
 
-  /** v3: another team on our side (match alliance or opts.allies) */
-  isAllyTeam(t) { return Number.isInteger(t) && t !== this.team && (areAllies(t, this.team) || this.ai.allies.includes(t)); }
+  /** v3: another team on our side (match alliance or opts.allies). [K3a] Campaign: the live scenario relation (FLIP) */
+  isAllyTeam(t) {
+    if (!Number.isInteger(t) || t === this.team) return false;
+    return this.ai.campaign ? relation(t, this.team) === 'allied' : (areAllies(t, this.team) || this.ai.allies.includes(t));
+  }
 
   #readOwn() {
     const w = this.world;
@@ -82,8 +85,9 @@ export class Perception {
         if (s.service.crew) servicedCrews.add(s.service.crew);
       }
     }
+    // [K3a] units driven by the scenario (Forces sets unit.scnDriven) are not the AI's: never in its lists or orders
     for (const v of w.vehicles) {
-      if (v.team !== team || !alive(v) || !v.stats) continue;
+      if (v.team !== team || !alive(v) || !v.stats || v.scnDriven) continue;
       own.vehicles.push(v);
       if (v.crewless) { own.crewlessVehicles.push(v); continue; } // [A9-F4b] neutron bomb: stands until a crew boards
       if (v.canConstruct) own.builders.push(v);
@@ -91,12 +95,12 @@ export class Perception {
       else if ((v.stats.weapons ?? []).length) own.combatVehicles.push(v);
     }
     for (const m of w.mechs) {
-      if (m.team !== team || !alive(m) || !m.stats) continue;
+      if (m.team !== team || !alive(m) || !m.stats || m.scnDriven) continue;
       own.mechs.push(m);
       if (m.crew) own.crewedMechs.push(m); else own.uncrewedMechs.push(m);
     }
     for (const c of w.crews) {
-      if (c.team !== team || c.dead || c.removed) continue;
+      if (c.team !== team || c.dead || c.removed || c.scnDriven) continue;
       own.crews.push(c);
       // A crew waiting next to a bay boards its serviced mech again on release: not free for other robots
       if (!c.inside && !servicedCrews.has(c)) own.freeCrews.push(c);
@@ -292,7 +296,8 @@ export class Perception {
     const starts = this.world.map?.startPositions ?? [];
     const teamStarts = this.world.teamStarts;
     if (Array.isArray(teamStarts) && teamStarts[this.team]) {
-      const friendly = new Set(teamStarts.filter((p, t) => p && areAllies(t, this.team)));
+      // [K3a] campaign: friendly = own + live scenario allies (FLIP)
+      const friendly = new Set(teamStarts.filter((p, t) => p && (this.ai.campaign ? t === this.team || this.isAllyTeam(t) : areAllies(t, this.team))));
       return starts.filter((p) => !friendly.has(p)).map((p) => ({ x: p.x, z: p.z }));
     }
     const home = this.startAnchor ?? this.own.anchor;

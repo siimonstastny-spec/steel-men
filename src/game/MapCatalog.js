@@ -23,12 +23,17 @@ for (const mode of [MAP_MODES.skirmish, MAP_MODES.multiplayer]) {
   if (!mapAllowed(MAPS.defaultMap, mode)) console.warn(`[MapCatalog] default map ${MAPS.defaultMap} is not allowed in mode ${mode}`);
 }
 
-/** GameMaps of the maps offered in `mode` in list order (a map that fails to load is left out and logged) */
+const naturalId = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+/** [C1-1] Menu order: fewer players first, then id in natural order (01 < 10 < 22) */
+export const compareMaps = (a, b) => (a.players - b.players) || naturalId.compare(String(a.id), String(b.id));
+
+/** GameMaps of the maps offered in `mode`, sorted by player count then id (a map that fails to load is left out and logged) */
 export function loadMapCatalog(mode = MAP_MODES.skirmish) {
   return Promise.all(mapsForMode(mode).map((m) => {
     if (!loaded.has(m.id)) loaded.set(m.id, GameMap.load(m.id).catch((err) => { console.warn(err); return null; }));
     return loaded.get(m.id);
-  })).then((maps) => maps.filter(Boolean));
+  })).then((maps) => maps.filter(Boolean).sort(compareMaps));
 }
 
 /** [W5a] Lobby choice "Random map": the host draws a real map at start (pickRandomMap) */

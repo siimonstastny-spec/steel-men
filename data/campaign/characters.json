@@ -1,0 +1,137 @@
+{
+  "ilja": {
+    "nameKey": "char.ilja.name", "roleKey": "char.ilja.role", "race": "W",
+    "portrait": { "head": "oval", "jaw": 0.4, "skin": "#c89a7a", "hair": "short", "hairColor": "#2a2420", "headgear": "none",
+                  "eyes": "narrow", "brow": 0.6, "beard": "stubble", "scar": "cheekL", "age": 0.3, "collar": "high", "insignia": "rebelStar" }
+  },
+  "mira": {
+    "nameKey": "char.mira.name", "roleKey": "char.mira.role", "race": "W",
+    "portrait": { "head": "oval", "jaw": 0.3, "skin": "#d9a67c", "hair": "tied", "hairColor": "#5a3a28", "headgear": "none",
+                  "eyes": "wide", "brow": 0.35, "beard": "none", "scar": "none", "age": 0.28, "mouth": "smile", "collar": "open", "insignia": "rebelStar" }
+  },
+  "selene": {
+    "nameKey": "char.selene.name", "roleKey": "char.selene.role", "race": "Z",
+    "portrait": { "head": "long", "jaw": 0.35, "skin": "#e6bfa0", "hair": "tied", "hairColor": "#8a8a8a", "headgear": "goggles",
+                  "eyes": "round", "brow": 0.3, "beard": "none", "scar": "none", "age": 0.55, "collar": "wide", "insignia": "ring" }
+  },
+  "daren": {
+    "nameKey": "char.daren.name", "roleKey": "char.daren.role", "race": "Z",
+    "portrait": { "head": "square", "jaw": 0.7, "skin": "#a9744f", "hair": "shaved", "hairColor": "#1a1a1e", "headgear": "none",
+                  "eyes": "narrow", "brow": 0.75, "beard": "stubble", "scar": "brow", "age": 0.45, "mouth": "grim", "collar": "high", "insignia": "bars" }
+  },
+  "reyes": {
+    "nameKey": "char.reyes.name", "roleKey": "char.reyes.role", "race": "X",
+    "portrait": { "head": "square", "jaw": 0.6, "skin": "#8a5a3c", "hair": "short", "hairColor": "#1a1a1e", "headgear": "cap",
+                  "eyes": "tired", "brow": 0.5, "beard": "mustache", "scar": "none", "age": 0.55, "collar": "high", "insignia": "chevron" }
+  },
+  "lena": {
+    "nameKey": "char.lena.name", "roleKey": "char.lena.role", "race": "X",
+    "portrait": { "head": "oval", "jaw": 0.45, "skin": "#f0c8a4", "hair": "short", "hairColor": "#b08a54", "headgear": "none",
+                  "eyes": "wide", "brow": 0.4, "beard": "none", "scar": "none", "age": 0.35, "collar": "high", "insignia": "bars" }
+  },
+  "kaja": {
+    "nameKey": "char.kaja.name", "roleKey": "char.kaja.role", "race": "Y",
+    "portrait": { "head": "round", "jaw": 0.5, "skin": "#6b4429", "hair": "tied", "hairColor": "#1a1a1e", "headgear": "hood",
+                  "eyes": "narrow", "brow": 0.65, "beard": "none", "scar": "cheekR", "age": 0.4, "mouth": "grim", "collar": "open", "insignia": "chevron" }
+  },
+  "arin": {
+    "nameKey": "char.arin.name", "roleKey": "char.arin.role", "race": "Y",
+    "portrait": { "head": "long", "jaw": 0.4, "skin": "#8a5a3c", "hair": "short", "hairColor": "#4a3426", "headgear": "goggles",
+                  "eyes": "wide", "brow": 0.45, "beard": "goatee", "scar": "none", "age": 0.3, "collar": "open", "insignia": "ring" }
+  },
+  "dispatcher": {
+    "nameKey": "char.dispatcher.name", "roleKey": "char.dispatcher.role", "race": "W",
+    "portrait": { "generic": "officer" }
+  },
+  "earthCommander": {
+    "nameKey": "char.earthCommander.name", "roleKey": "char.earthCommander.role", "race": "X",
+    "portrait": { "generic": "officer" }
+  },
+  "engineer": {
+    "nameKey": "char.engineer.name", "roleKey": "char.engineer.role", "race": "W",
+    "portrait": { "generic": "engineer" }
+  },
+  "scout": {
+    "nameKey": "char.scout.name", "roleKey": "char.scout.role", "race": "W",
+    "portrait": { "generic": "soldier" }
+  },
+  "protector": {
+    "nameKey": "char.protector.name", "roleKey": "char.protector.role", "race": "W",
+    "portrait": { "generic": "officer", "insignia": "rebelStar" }
+  },
+  "venusCommander": {
+    "nameKey": "char.venusCommander.name", "roleKey": "char.venusCommander.role", "race": "Z",
+    "portrait": { "generic": "officer" }
+  },
+  "venusObserver": {
+    "nameKey": "char.venusObserver.name", "roleKey": "char.venusObserver.role", "race": "Z",
+    "portrait": { "generic": "soldier", "insignia": "ring" }
+  },
+  "loyalist": {
+    "nameKey": "char.loyalist.name", "roleKey": "char.loyalist.role", "race": "W",
+    "portrait": { "generic": "officer", "insignia": "rebelStar" }
+  },
+  "councilHawk": {
+    "nameKey": "char.councilHawk.name", "roleKey": "char.councilHawk.role", "race": "X",
+    "portrait": { "generic": "officer", "insignia": "bars" }
+  },
+  "earthHQ": {
+    "nameKey": "char.earthHQ.name", "roleKey": "char.earthHQ.role", "race": "X",
+    "portrait": { "generic": "officer", "insignia": "chevron" }
+  },
+  "rebelLeader": {
+    "nameKey": "char.rebelLeader.name", "roleKey": "char.rebelLeader.role", "race": "X",
+    "portrait": { "generic": "soldier", "insignia": "none" }
+  },
+  "mercuryCommander": {
+    "nameKey": "char.mercuryCommander.name", "roleKey": "char.mercuryCommander.role", "race": "W",
+    "portrait": { "generic": "officer", "insignia": "rebelStar" }
+  },
+  "colonialGovernor": {
+    "nameKey": "char.colonialGovernor.name", "roleKey": "char.colonialGovernor.role", "race": "Y",
+    "portrait": { "generic": "officer", "insignia": "bars" }
+  },
+  "clanElder": {
+    "nameKey": "char.clanElder.name", "roleKey": "char.clanElder.role", "race": "Y",
+    "portrait": { "generic": "soldier", "insignia": "none" }
+  },
+  "marsCommander": {
+    "nameKey": "char.marsCommander.name", "roleKey": "char.marsCommander.role", "race": "Y",
+    "portrait": { "generic": "officer", "insignia": "bars" }
+  },
+  "colonialPolice": {
+    "nameKey": "char.colonialPolice.name", "roleKey": "char.colonialPolice.role", "race": "X",
+    "portrait": { "generic": "officer", "insignia": "bars" }
+  },
+  "colonist": {
+    "nameKey": "char.colonist.name", "roleKey": "char.colonist.role", "race": "X",
+    "portrait": { "generic": "soldier", "insignia": "none" }
+  },
+  "councilChair": {
+    "nameKey": "char.councilChair.name", "roleKey": "char.councilChair.role", "race": "Y",
+    "portrait": { "head": "long", "jaw": 0.35, "skin": "#9a6a4a", "hair": "short", "hairColor": "#8a8580", "headgear": "none",
+                  "eyes": "narrow", "brow": 0.4, "beard": "none", "scar": "none", "age": 0.6, "mouth": "smile", "collar": "high", "insignia": "bars" }
+  },
+  "radicalLeader": {
+    "nameKey": "char.radicalLeader.name", "roleKey": "char.radicalLeader.role", "race": "Y",
+    "portrait": { "generic": "soldier", "insignia": "rebelStar" }
+  },
+  "artilleryOfficer": {
+    "nameKey": "char.artilleryOfficer.name", "roleKey": "char.artilleryOfficer.role", "race": "X",
+    "portrait": { "generic": "officer", "insignia": "chevron" }
+  },
+  "radicalBor": {
+    "nameKey": "char.radicalBor.name", "roleKey": "char.radicalBor.role", "race": "Y",
+    "portrait": { "head": "long", "jaw": 0.6, "skin": "#7a4c30", "hair": "shaved", "hairColor": "#2a2018", "headgear": "hood",
+                  "eyes": "narrow", "brow": 0.8, "beard": "stubble", "scar": "brow", "age": 0.38, "mouth": "grim", "collar": "open", "insignia": "none" }
+  },
+  "clanChief": {
+    "nameKey": "char.clanChief.name", "roleKey": "char.clanChief.role", "race": "Y",
+    "portrait": { "head": "round", "jaw": 0.55, "skin": "#7f4f33", "hair": "tied", "hairColor": "#5a4a3a", "headgear": "hood",
+                  "eyes": "wide", "brow": 0.55, "beard": "full", "scar": "none", "age": 0.55, "mouth": "grim", "collar": "open", "insignia": "ring" }
+  },
+  "redFleet": {
+    "nameKey": "char.redFleet.name", "roleKey": "char.redFleet.role", "race": "Y",
+    "portrait": { "generic": "officer", "insignia": "ring" }
+  }
+}

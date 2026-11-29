@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",
+  "culture": "mars",
   "sunScale": 1,
   "symmetry": "mirrorWE",
   "oreMultiplier": 1,
@@ -225,7 +226,17 @@
     { "key": "y", "index": 2, "id": "y2", "type": "zone", "substrate": "*", "rect": [124, 92, 139, 103], "col": 132, "row": 98, "cells": 192, "label": "Stany v západní a východní bráně kráteru – průchozí, ale zpomalují (civilisté); volitelně neprůchozí od 10. min" },
     { "key": "z", "index": 1, "id": "z1", "type": "zone", "substrate": "*", "rect": [80, 80, 115, 115], "col": 98, "row": 98, "cells": 640, "label": "Neutrální uprchlický tábor kolem dolu (civilisté; zabití = neutrálové zaútočí na viníka)" }
   ],
-  "zones": { "built": [[48, 48, 51, 51], [144, 48, 147, 51], [80, 80, 83, 83], [112, 80, 115, 83], [80, 112, 83, 115], [112, 112, 115, 115], [48, 144, 51, 147], [144, 144, 147, 147]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "k1", "rects": [[48, 48, 51, 51]] }, { "kind": "tower", "marker": "k2", "rects": [[144, 48, 147, 51]] }, { "kind": "tower", "marker": "k3", "rects": [[48, 144, 51, 147]] }, { "kind": "tower", "marker": "k4", "rects": [[144, 144, 147, 147]] }] },
+  "zones": { "built": [[48, 48, 51, 51], [144, 48, 147, 51], [80, 80, 83, 83], [112, 80, 115, 83], [80, 112, 83, 115], [112, 112, 115, 115], [48, 144, 51, 147], [144, 144, 147, 147]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "k1", "rects": [[48, 48, 51, 51]] }, { "kind": "tower", "marker": "k2", "rects": [[144, 48, 147, 51]] }, { "kind": "tower", "marker": "k3", "rects": [[48, 144, 51, 147]] }, { "kind": "tower", "marker": "k4", "rects": [[144, 144, 147, 147]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "fueltank", "culture": "", "rects": [[80, 80, 83, 83]], "dir": 0, "state": "intact", "marker": "e1", "seed": 3899999229 },
+      { "id": 2, "role": "object", "kind": "fueltank", "culture": "", "rects": [[112, 80, 115, 83]], "dir": 0, "state": "intact", "marker": "e2", "seed": 3849666372 },
+      { "id": 3, "role": "object", "kind": "fueltank", "culture": "", "rects": [[80, 112, 83, 115]], "dir": 0, "state": "intact", "marker": "e3", "seed": 3866443991 },
+      { "id": 4, "role": "object", "kind": "fueltank", "culture": "", "rects": [[112, 112, 115, 115]], "dir": 0, "state": "intact", "marker": "e4", "seed": 3816111134 },
+      { "id": 5, "role": "object", "kind": "icedrill", "culture": "", "rects": [[48, 48, 51, 51]], "dir": 0, "state": "intact", "marker": "k1", "seed": 3832888753 },
+      { "id": 6, "role": "object", "kind": "icedrill", "culture": "", "rects": [[144, 48, 147, 51]], "dir": 0, "state": "intact", "marker": "k2", "seed": 3782555896 },
+      { "id": 7, "role": "object", "kind": "icedrill", "culture": "", "rects": [[48, 144, 51, 147]], "dir": 0, "state": "intact", "marker": "k3", "seed": 3799333515 },
+      { "id": 8, "role": "object", "kind": "icedrill", "culture": "", "rects": [[144, 144, 147, 147]], "dir": 0, "state": "intact", "marker": "k4", "seed": 3749000658 }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_09.txt",
   "rows": [
     "####################################################################################################################################################################################################",

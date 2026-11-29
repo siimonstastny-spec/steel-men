@@ -12,11 +12,14 @@ import * as THREE from 'three';
 import { getStats } from '../data/Stats.js';
 import { MOVEMENT, ORDERS, ARRIVE_DISTANCE, BEHAVIOUR, FOG_REACTION, SIM } from '../config.js';
 import {
-  isTargetable, areEnemies, edgeDistance, angleTo, engagementRange, pickTarget, betterAutoTarget,
+  isTargetable, areEnemies, edgeDistance, angleTo, engagementRange, pickTarget, betterAutoTarget, ignoredAutoTarget,
 } from '../game/Combat.js';
 import { blockedOnTheWay, followPath } from '../game/Movement.js';
+import { scenarioSightMul } from '../game/Auras.js'; // [K5] STORM
 
 const DEG = Math.PI / 180;
+/** [K5] Automatic target acquisition range = sight × scenario multiplier (STORM; no scenario: × 1, unchanged) */
+export const acquireRange = (unit) => unit.stats.sightRange * scenarioSightMul(unit);
 const distXZ = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Orders this module moves the unit for (anything else is the unit's own business) */
@@ -53,6 +56,15 @@ export function updateTarget(unit) {
   }
   if (unit.order?.type === 'guard' && !guardValid(unit.order)) unit.order = null;
   retargetAuto(unit);
+  const a = unit.order; // [P2711] an auto attack on a mech that lost its crew ends when the team ignores crewless mechs
+  if (a?.type === 'attack' && a.auto && ignoredAutoTarget(unit.world, unit.team, a.target)) {
+    unit.order = a.resume ? resumeOrder(a.resume) : a.home ? returnHome(a.home) : null;
+  }
+  if (unit.scnUnarmed === true) { // [K3a] scenario civilians: never start or keep a fight (Forces drives them)
+    if (unit.order?.type === 'attack') unit.order = null;
+    unit.lastAttacker = null;
+    return;
+  }
   const cur = unit.order;
   if (cur && ORDERS.engaging.includes(cur.type)) {
     const enemy = unit.weapons.length ? scan(unit, cur) : null;
@@ -74,7 +86,7 @@ function idleReaction(unit, cur) {
     ? unit.lastAttacker : null;
   if (unit.behaviour === 'aggressive') {
     if (!cur && getStats().rules.combat.autoAcquire) {
-      const enemy = pickTarget(unit, unit.stats.sightRange);
+      const enemy = pickTarget(unit, acquireRange(unit)); // [K5]
       if (enemy) unit.order = { type: 'attack', target: enemy, auto: true };
       else if (attacker) unit.order = { type: 'attack', target: attacker }; // fight back, even from beyond sight
     }
@@ -112,7 +124,7 @@ export function lostTargetOrder(unit, o) {
   if (unit.behaviour === 'defensive') return o.home ? returnHome(o.home) : null;
   return unit.behaviour === 'aggressive' ? null : walkToLastKnown(o);
 }
-const returnHome = (home) => ({ type: 'move', target: home, home });
+export const returnHome = (home) => ({ type: 'move', target: home, home }); // [K3a] exported for K3aState (relation flip)
 
 /**
  * An automatic attack on an unarmed unit or a building switches to an armed enemy that came into sight
@@ -121,7 +133,7 @@ const returnHome = (home) => ({ type: 'move', target: home, home });
 export function retargetAuto(unit) {
   const o = unit.order;
   if (o?.guard) return false; // a guard keeps to enemies near its anchor (scan), no switching by sight range
-  const better = betterAutoTarget(unit, o, unit.stats.sightRange);
+  const better = betterAutoTarget(unit, o, acquireRange(unit)); // [K5]
   if (!better) return false;
   o.target = better;
   o.lastKnown = null;
@@ -159,7 +171,7 @@ export function fogReaction(unit) {
   }
   const a = unit.lastAttacker;
   const hidden = isTargetable(a) && areEnemies(unit, a) && !canSee(unit, a);
-  if (hidden && unit.behaviour !== 'passive' && !pickTarget(unit, unit.stats.sightRange)) {
+  if (hidden && unit.behaviour !== 'passive' && !pickTarget(unit, acquireRange(unit))) { // [K5]
     const dx = a.position.x - unit.position.x;
     const dz = a.position.z - unit.position.z;
     const dist = Math.hypot(dx, dz);
@@ -233,7 +245,7 @@ function scan(unit, o) {
       .find((u) => isTargetable(u) && canSee(unit, u) && distXZ(anchor, u.position) <= ORDERS.guardChaseRadius) ?? null;
   }
   const attacker = isTargetable(unit.lastAttacker) && canSee(unit, unit.lastAttacker) ? unit.lastAttacker : null;
-  return pickTarget(unit, unit.stats.sightRange) ?? attacker;
+  return pickTarget(unit, acquireRange(unit)) ?? attacker; // [K5]
 }
 
 const guardAnchor = (o) => (o.unit ? o.unit.position : o.point);

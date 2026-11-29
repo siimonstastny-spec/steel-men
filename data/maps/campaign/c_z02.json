@@ -5,6 +5,7 @@
   "mission": "Z2",
   "modes": ["campaign"],
   "planet": "moon",
+  "culture": "earth",
   "sunScale": 1,
   "symmetry": "mirrorWE",
   "oreMultiplier": 1,
@@ -153,14 +154,25 @@
   "markers": [
     { "key": "a", "index": 1, "id": "a1", "type": "landing", "substrate": "?", "rect": [44, 4, 55, 11], "col": 50, "row": 8, "cells": 96, "label": "Výsadková plocha nepřátel (a1 severní pláň – Merkur, a2 jižní pláň – Venuše), od 2. fáze" },
     { "key": "a", "index": 2, "id": "a2", "type": "landing", "substrate": "?", "rect": [76, 120, 87, 127], "col": 82, "row": 124, "cells": 96, "label": "Výsadková plocha nepřátel (a1 severní pláň – Merkur, a2 jižní pláň – Venuše), od 2. fáze" },
+    { "key": "b", "index": 1, "id": "b1", "type": "base", "substrate": ".", "rect": [52, 52, 79, 63], "col": 66, "row": 58, "cells": 336, "label": "Předpostavená základna hráče (b1 sever u velínu – Reyes, b2 jih u obytné kopule – v kooperaci Hartová; K9 W2)" },
+    { "key": "b", "index": 2, "id": "b2", "type": "base", "substrate": ".", "rect": [52, 72, 79, 79], "col": 66, "row": 76, "cells": 224, "label": "Předpostavená základna hráče (b1 sever u velínu – Reyes, b2 jih u obytné kopule – v kooperaci Hartová; K9 W2)" },
     { "key": "n", "index": 1, "id": "n1", "type": "structure", "substrate": "B", "rect": [64, 16, 67, 35], "col": 66, "row": 26, "cells": 80, "label": "tube – přetlakový tunel z kopule přes val kráteru k radarové věži (neprůchozí, dělí pláň na západ a východ)", "kind": "tube" },
     { "key": "n", "index": 2, "id": "n2", "type": "structure", "substrate": "B", "rect": [64, 96, 67, 115], "col": 66, "row": 106, "cells": 80, "label": "tube – přetlakový tunel z kopule přes val kráteru k radarové věži (neprůchozí, dělí pláň na západ a východ)", "kind": "tube" },
     { "key": "r", "index": 1, "id": "r1", "type": "structure", "substrate": "B", "rect": [60, 8, 71, 15], "col": 66, "row": 12, "cells": 96, "label": "tower – radarová věž stanice na okraji pláně (r1 sever, r2 jih)", "kind": "tower" },
     { "key": "r", "index": 2, "id": "r2", "type": "structure", "substrate": "B", "rect": [60, 116, 71, 123], "col": 66, "row": 120, "cells": 96, "label": "tower – radarová věž stanice na okraji pláně (r1 sever, r2 jih)", "kind": "tower" },
     { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "B", "rect": [56, 36, 75, 47], "col": 66, "row": 42, "cells": 240, "label": "Kopule stanice Selene (t1 severní – velín a radarové řízení, t2 jižní – obytná kopule s kolonisty); žádná nesmí padnout" },
-    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "B", "rect": [56, 84, 75, 95], "col": 66, "row": 90, "cells": 240, "label": "Kopule stanice Selene (t1 severní – velín a radarové řízení, t2 jižní – obytná kopule s kolonisty); žádná nesmí padnout" }
+    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "B", "rect": [56, 84, 75, 95], "col": 66, "row": 90, "cells": 240, "label": "Kopule stanice Selene (t1 severní – velín a radarové řízení, t2 jižní – obytná kopule s kolonisty); žádná nesmí padnout" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [64, 80, 67, 83], "col": 66, "row": 82, "cells": 16, "label": "Kooperace: start zástupkyně (1b) pod obytnou kopulí t2 (K9 W2, coop.startAt)" }
   ],
-  "zones": { "built": [[60, 8, 71, 15], [64, 16, 67, 47], [56, 36, 63, 47], [68, 36, 75, 47], [56, 84, 75, 95], [64, 96, 67, 123], [60, 116, 63, 123], [68, 116, 71, 123]], "liquid": [], "builtKinds": [{ "kind": "tube", "marker": "n1", "rects": [[64, 16, 67, 35]] }, { "kind": "tube", "marker": "n2", "rects": [[64, 96, 67, 115]] }, { "kind": "tower", "marker": "r1", "rects": [[60, 8, 71, 15]] }, { "kind": "tower", "marker": "r2", "rects": [[60, 116, 71, 123]] }] },
+  "zones": { "built": [[60, 8, 71, 15], [64, 16, 67, 47], [56, 36, 63, 47], [68, 36, 75, 47], [56, 84, 75, 95], [64, 96, 67, 123], [60, 116, 63, 123], [68, 116, 71, 123]], "liquid": [], "builtKinds": [{ "kind": "tube", "marker": "n1", "rects": [[64, 16, 67, 35]] }, { "kind": "tube", "marker": "n2", "rects": [[64, 96, 67, 115]] }, { "kind": "tower", "marker": "r1", "rects": [[60, 8, 71, 15]] }, { "kind": "tower", "marker": "r2", "rects": [[60, 116, 71, 123]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "tube", "culture": "", "rects": [[64, 16, 67, 35]], "dir": 1, "state": "intact", "marker": "n1", "seed": 2125812949 },
+      { "id": 2, "role": "object", "kind": "tube", "culture": "", "rects": [[64, 96, 67, 115]], "dir": 1, "state": "intact", "marker": "n2", "seed": 2075480092 },
+      { "id": 3, "role": "object", "kind": "tower-radar", "culture": "", "rects": [[60, 8, 71, 15]], "dir": 2, "state": "intact", "marker": "r1", "seed": 2092257711 },
+      { "id": 4, "role": "object", "kind": "tower-radar", "culture": "", "rects": [[60, 116, 71, 123]], "dir": 0, "state": "intact", "marker": "r2", "seed": 2041924854 },
+      { "id": 5, "role": "object", "kind": "control", "culture": "", "rects": [[56, 36, 75, 47]], "dir": 0, "state": "intact", "marker": "t1", "seed": 2058702473 },
+      { "id": 6, "role": "object", "kind": "control", "culture": "", "rects": [[56, 84, 75, 95]], "dir": 2, "state": "intact", "marker": "t2", "seed": 2008369616 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_Z02.txt",
   "rows": [
     "####################################################################################################################################",

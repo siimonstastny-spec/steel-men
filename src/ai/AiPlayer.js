@@ -12,7 +12,7 @@ import { AI } from '../config.js';
 import { Rng } from '../core/Rng.js';
 import { Perception } from './Perception.js';
 import { PRIORITY, weaponDefsOf } from './util.js';
-import { loadAiData, difficultyOf, buildOrderOf, armiesOf, defensePlanOf, researchPlanOf, hitsAir } from './AiData.js';
+import { loadAiData, difficultyOf, buildOrderOf, armiesOf, defensePlanOf, researchPlanOf, hitsAir, REINFORCE_INTERVAL } from './AiData.js';
 import { StrategyManager } from './managers/Strategy.js';
 import { EconomyManager } from './managers/Economy.js';
 import { ConstructionManager } from './managers/Construction.js';
@@ -21,9 +21,12 @@ import { MilitaryManager } from './managers/Military.js';
 import { ScoutManager } from './managers/Scout.js';
 import { ResearchManager } from './managers/Research.js';
 import { MaintenanceManager } from './managers/Maintenance.js';
+import { ReinforceManager } from './managers/Reinforce.js';
+import { AttackPlan } from './AttackPlan.js';
 import { Budget } from './Budget.js';
 import { clearIntent } from './allyBoard.js';
 import { resumeFromWorld } from './Resume.js';
+import { CampaignMode, campaignSideOf } from './campaign/CampaignMode.js';
 
 /** Queued commands older than this (s) are dropped – the situation has changed */
 const COMMAND_STALE_SECONDS = 5;
@@ -99,12 +102,21 @@ export class AiPlayer {
       // E1
       airPopReserve: 0,          // Production → Economy: population kept free for the next aircraft (supply headroom)
       unreachableMechs: new Map(), // Military → Production: empty robots no crew could reach (eid -> until)
+      // [P2711-W4] attack plan
+      allIn: false,              // Strategy: the current wave takes every army unit (population limit reached)
+      reinforce: null,           // Reinforce: { units: Set, point, since } home units sent to an attacked own unit
     };
     clearIntent(team);           // v3: a stale allyBoard entry of an earlier match
     this.budget = null;          // v3: Budget (research.json budget) once the data is loaded
+    // [K3a] campaign mode of a scenario AI seat (null without a scenario: nothing below changes). Relations are read
+    // live from Alliances (FLIP: an ally turned enemy is a target at once) – no allies list cached from the start.
+    const side = campaignSideOf(world, team);
+    this.campaign = side ? new CampaignMode(this, side) : null;
+    if (this.campaign) this.allies = [];
     this.perception = new Perception(this);
     this.managers = [];
-    this.ready = loadAiData().then((data) => this.#init(data)).catch((err) => {
+    const loaded = this.campaign ? Promise.all([loadAiData(), this.campaign.load()]).then(([d]) => d) : loadAiData();
+    this.ready = loaded.then((data) => this.#init(data)).catch((err) => {
       console.error('[AI] data failed to load – AI disabled', err);
       this.enabled = false;
     });
@@ -120,6 +132,8 @@ export class AiPlayer {
     this.defensePlan = defensePlanOf(data, this.diff.defense);
     this.researchPlan = researchPlanOf(data, this.diff.research ?? 'none');
     this.budget = new Budget(this);
+    this.attackPlan = new AttackPlan(this); // [P2711-W4] before the managers: draws the first attack time from ai.rng
+    this.campaign?.setup(); // [K3a] patches diff / build order / defence / attack plan for the mode (no rng draws)
     this.strategy = new StrategyManager(this);
     this.economy = new EconomyManager(this);
     this.construction = new ConstructionManager(this);
@@ -128,6 +142,7 @@ export class AiPlayer {
     this.scout = new ScoutManager(this);
     this.researcher = new ResearchManager(this);
     this.maintenance = new MaintenanceManager(this);
+    this.reinforce = new ReinforceManager(this); // [P2711-W4] reinforcements + supply drop
     const iv = AI.intervals;
     this.managers = [
       { m: this.strategy, interval: iv.strategy },
@@ -138,7 +153,9 @@ export class AiPlayer {
       { m: this.military, interval: iv.military },
       { m: this.scout, interval: iv.scout },
       { m: this.researcher, interval: iv.research },
+      { m: this.reinforce, interval: REINFORCE_INTERVAL }, // [P2711-W4] last: the other managers keep their timer spread
     ].map((e, i) => ({ ...e, timer: i * 0.1 })); // spread over time
+    if (this.campaign) this.managers = this.campaign.managers(this.managers); // [K3a] + fortress rebuild, scout off…
     return this;
   }
 
@@ -165,6 +182,7 @@ export class AiPlayer {
    */
   update(simTime) {
     if (!this.isReady || this.finished || !this.world.economy || !this.world.production) return null;
+    if (this.campaign && !this.campaign.update(simTime)) { this.lastTime = simTime; return null; } // [K3a] aiMode change; passive mode
     const r = this.tickResult; // [A4-SIM] what this call did (aiTickStats), reused – no allocation per tick
     r.perceived = false;
     r.managers = 0;
@@ -272,6 +290,9 @@ export class AiPlayer {
       waves: this.stats.wavesSent,
       recalled: this.stats.wavesRecalled,
       firstAttack: this.stats.firstAttackAt === null ? '-' : Math.round(this.stats.firstAttackAt),
+      // [P2711-W4] attack plan (planned first attack, next wave size, lost waves, raid time) and reinforcements
+      plan: this.attackPlan?.summary() ?? '-',
+      reinforce: this.reinforce?.summary() ?? '-',
       // v2
       harvWanted: this.bb.harvestersWanted ?? 0,
       research: this.researcher?.summary() ?? '-',      // completed research count
@@ -333,6 +354,7 @@ export class AiPlayer {
       commands: this.stats.commands,
       dropped: this.stats.dropped,
       phase: this.phase ? `${this.phase.toFixed(2)} s` : '-', // [A4-SIM] timer shift against the other AIs (AI_SPREAD)
+      campaign: this.campaign?.summary() ?? '-', // [K3a] campaign mode, target, fortress rebuilds
     };
   }
 

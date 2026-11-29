@@ -55,6 +55,9 @@ body:has(#menu:not([hidden])) :is(#hud, #side, #commands) { visibility: hidden; 
     url("../../data/image/ui/menu-bg.jpg") center / cover no-repeat,
     linear-gradient(115deg, var(--menu-bg-strong) 35%, var(--menu-bg-weak));
 }
+/* [C2-1] Sub-screens (settings, setup, lobby, campaign) live in ONE universal frame (.menu-frame.p9.sym, frame2.css), width follows the screen
+   (#menu[data-screen], set by MainMenu.show). The home screen has no common frame: title, tagline, version free on the background,
+   every button in its own compact frame (.menu-btn.p9.cmp). The full-screen perimeter (menu-bg::after) stays. */
 /* The artwork is much wider than 16:9, so `cover` crops its painted frame: draw the frame again as a 9-slice
    around the whole screen (corners keep their shape, the straight parts stretch) */
 .menu-bg::after {
@@ -64,9 +67,21 @@ body:has(#menu:not([hidden])) :is(#hud, #side, #commands) { visibility: hidden; 
 }
 .menu-content {
   position: relative; min-height: 100%; box-sizing: border-box;
-  display: flex; flex-direction: column; justify-content: center; gap: 28px;
-  padding: 48px max(16px, 8vw);
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  padding: 24px max(12px, 6vw);
 }
+.menu-frame { --f2-w: 560px; width: min(var(--f2-w), 100%); display: flex; flex-direction: column; gap: 22px; }
+#menu[data-screen="settings"] .menu-frame { --f2-w: 880px; }
+#menu[data-screen="campaign"] .menu-frame { --f2-w: 1280px; }
+#menu[data-screen="setup"] .menu-frame, #menu[data-screen="lobby"] .menu-frame { --f2-w: 1220px; }
+/* sub-screens have their own h2: the big title is only on the home screen */
+#menu:not([data-screen="home"]) .menu-title { display: none; }
+/* the card inside the frame is plain content (no second border / plate / rivets) */
+#menu .menu-frame .menu-card { max-width: none; width: 100%; padding: 0; border: 0; background: none; box-shadow: none; box-sizing: border-box; }
+#menu .menu-frame .menu-card::before, #menu .menu-frame .menu-card::after { content: none; }
+.menu-frame .menu-home { align-items: stretch; }
+.menu-frame .menu-btn { text-align: left; }
+.menu-frame .menu-actions .menu-btn { text-align: center; }
 .menu-title h1 {
   margin: 0; font-size: clamp(40px, 8vw, 88px); line-height: 0.95; letter-spacing: 0.08em;
   text-transform: uppercase; font-weight: 800;
@@ -108,10 +123,6 @@ body:has(#hud-root:not([hidden])) #menu {
   --menu-neon-glow: 0 0 8px color-mix(in srgb, var(--hud-neon, #3ea6ff) 55%, transparent), 0 0 2px var(--hud-neon, #3ea6ff);
   --menu-neon-inset: inset 0 0 14px color-mix(in srgb, var(--hud-neon, #3ea6ff) 40%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--hud-neon, #3ea6ff) 85%, transparent);
   --menu-border: var(--hud-border, #3d4650);
-}
-body:has(#hud-root:not([hidden])) #menu .menu-bg::after { filter: var(--hud-frame-filter, none); }
-body:has(#hud-root:not([hidden])) #menu .menu-card {
-  background: var(--menu-brushed), linear-gradient(180deg, var(--hud-panel-top, rgba(30,36,43,0.97)), var(--hud-panel-bottom, var(--menu-card-bg)));
 }
 /* weld seam along the top edge + corner rivets */
 .menu-card::before {
@@ -257,7 +268,8 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .fullscreen-offer .menu-btn { min-width: 0; padding: 6px 18px; font-size: var(--ui-font-main); text-align: center; } /* font = UI_SCALE.fontMain; 6px 18px = compact bar button padding (height comes from --ui-hit-target) */
 .fullscreen-offer .menu-btn::after { content: none; }
 @media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth: compact */
-  .menu-content { gap: 16px; padding: 24px max(12px, 4vw); }
+  .menu-content { gap: 16px; padding: 12px max(12px, 4vw); }
+  .menu-frame { gap: 10px; }
   .menu-title h1 { font-size: clamp(36px, 6vw, 64px); }
   .menu-title p { margin-top: 6px; }
   .menu-home { gap: 8px; }
@@ -289,3 +301,33 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 @media (max-height: 649px) and (min-width: 1100px) { /* tiny + wide: the version line is not needed */
   .menu-version { display: none; }
 }
+/* [C2-1] in a running match the menu perimeter is recoloured like the HUD frame */
+body:has(#hud-root:not([hidden])) #menu .menu-bg::after { filter: var(--hud-frame-filter, none); }
+/* [C2-1] home screen: no common frame, buttons framed one by one (.p9.cmp from frame2.css) */
+#menu[data-screen="home"] .menu-frame { --f2-w: 420px; }
+#menu[data-screen="home"] .menu-frame.p9.p9 { padding: 0; }
+#menu[data-screen="home"] .menu-frame.p9::before { content: none; }
+.menu-home .menu-btn.p9.p9 {
+  clip-path: none; background: none; border: 0; box-shadow: none; text-align: left; position: relative;
+  --menu-home-text-inset: 22px; /* text distance from the inner edge of the frame */
+  padding-left: calc(var(--f2-bl) * 0.8 + var(--menu-home-text-inset));
+  padding-right: calc(var(--f2-br) * 0.8 + 22px); /* room for the chevron on hover / keyboard focus */
+}
+.menu-home { gap: 14px; }
+.menu-home .menu-btn.p9:not(:disabled):hover::before, .menu-home .menu-btn.p9:focus-visible::before {
+  filter: var(--f2-filter, var(--hud-frame-filter, none)) brightness(1.5);
+}
+.menu-home .menu-btn.p9:focus-visible { outline: none; }
+.menu-home .menu-btn.p9:disabled::before { filter: var(--f2-filter, var(--hud-frame-filter, none)) grayscale(1) brightness(0.6); }
+.menu-home .menu-btn.p9.primary { background: none; }
+@media (max-height: 799px), (max-width: 1099px) { .menu-home { gap: 8px; } }
+/* the chevron of the primary button shows only on hover or keyboard focus (not permanently / after load) */
+.menu-home .menu-btn.p9.primary:not(:hover):not(:focus-visible)::after { content: none; }
+.menu-home .menu-btn.p9:focus-visible::after { content: "›"; position: absolute; right: 16px; top: 50%; transform: translateY(-52%); font-size: 1.6em; line-height: 1; color: var(--menu-accent); text-shadow: 0 0 6px rgba(62, 166, 255, 0.8); }
+.credits-line { margin: 10px 0; font-size: 16px; letter-spacing: 0.04em; }
+
+/* [C2-1] New game: the frame never exceeds the window; only the content above Back / Start scrolls (buttons always visible) */
+#menu[data-screen="setup"] .menu-frame { max-height: calc(100vh - 24px); }
+#menu .menu-frame .menu-card.setup:not([hidden]) { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+#menu .menu-card.setup .setup-layout { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
+#menu .menu-card.setup > h2, #menu .menu-card.setup > .menu-actions { flex: 0 0 auto; }

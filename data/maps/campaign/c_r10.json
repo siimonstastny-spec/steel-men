@@ -5,6 +5,7 @@
   "mission": "R10",
   "modes": ["campaign"],
   "planet": "interior",
+  "culture": "mars",
   "sunScale": 1,
   "symmetry": "none",
   "oreMultiplier": 0.4,
@@ -156,10 +157,13 @@
     { "key": "t", "index": 3, "id": "t3", "type": "objective", "substrate": "?", "rect": [28, 108, 31, 111], "col": 30, "row": 110, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
     { "key": "t", "index": 4, "id": "t4", "type": "objective", "substrate": "?", "rect": [100, 108, 103, 111], "col": 102, "row": 110, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
     { "key": "t", "index": 5, "id": "t5", "type": "objective", "substrate": "?", "rect": [64, 112, 67, 115], "col": 66, "row": 114, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [48, 32, 51, 35], "col": 50, "row": 34, "cells": 16, "label": "Kooperace: start B – druhá servisní šachta na západě vstupního sálu (K10 W6)" },
     { "key": "w", "index": 1, "id": "w1", "type": "spawn", "substrate": "?", "rect": [4, 84, 7, 91], "col": 6, "row": 88, "cells": 32, "label": "Nákladní výtah z loděnice (posily radikálů shora; po zneškodnění všech náloží únikový výtah)" },
     { "key": "w", "index": 2, "id": "w2", "type": "spawn", "substrate": "?", "rect": [124, 84, 127, 91], "col": 126, "row": 88, "cells": 32, "label": "Nákladní výtah z loděnice (posily radikálů shora; po zneškodnění všech náloží únikový výtah)" }
   ],
-  "zones": { "built": [], "liquid": [[79, 94, 83, 98], [76, 95, 78, 98], [84, 95, 87, 98], [43, 96, 44, 98], [56, 96, 59, 99], [72, 96, 75, 99], [88, 96, 88, 97], [45, 97, 46, 99], [55, 97, 55, 99], [47, 98, 54, 99], [44, 99, 44, 99]], "builtKinds": [] },
+  "zones": { "built": [], "liquid": [[79, 94, 83, 98], [76, 95, 78, 98], [84, 95, 87, 98], [43, 96, 44, 98], [56, 96, 59, 99], [72, 96, 75, 99], [88, 96, 88, 97], [45, 97, 46, 99], [55, 97, 55, 99], [47, 98, 54, 99], [44, 99, 44, 99]], "builtKinds": [],
+    "structures": [
+    ] },
   "blueprint": "docs/maps/blueprints/C_R10.txt",
   "rows": [
     "####################################################################################################################################",

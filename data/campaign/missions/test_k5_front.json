@@ -1,0 +1,38 @@
+{
+  "id": "TEST_K5_FRONT", "map": "C_M05", "profile": "test",
+  "titleKey": "mission.TEST_K5_FRONT.title", "briefingKey": "mission.TEST_K5_FRONT.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "west" },
+                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:u1", "tag": "shaded" },
+                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:n1", "tag": "east" } ] },
+    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" } } ],
+  "mechanics": {
+    "front": { "from": "west", "bands": 8, "bandSeconds": 5, "damage": 300, "pulse": 1, "shadeProtects": true, "shade": "m:u" }
+  },
+  "objectives": [
+    { "id": "front", "kind": "main", "textKey": "mission.TEST_K5_FRONT.obj.front", "start": "active" } ],
+  "triggers": [
+    { "id": "tooEarly", "when": { "all": [ { "type": "mechanic", "id": "front", "phase": "band:3" },
+                                           { "not": { "type": "time", "atLeast": 14.8 } } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "tooLate", "when": { "all": [ { "type": "time", "atLeast": 15.5 },
+                                          { "not": { "type": "mechanic", "id": "front", "phase": "band:3" } } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "noDamage", "when": { "all": [ { "type": "time", "atLeast": 14 }, { "not": { "type": "destroyed", "target": "tag:west" } } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "lost", "when": { "any": [ { "type": "destroyed", "target": "tag:shaded", "atLeast": 1 },
+                                       { "type": "destroyed", "target": "tag:east", "atLeast": 1 } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "win", "when": { "all": [ { "type": "time", "atLeast": 18 },
+                                      { "type": "mechanic", "id": "front", "phase": "band:3" },
+                                      { "type": "mechanic", "id": "front", "phase": "advancing" },
+                                      { "type": "destroyed", "target": "tag:west" },
+                                      { "type": "alive", "target": "tag:shaded", "atLeast": 2 },
+                                      { "type": "alive", "target": "tag:east", "atLeast": 2 } ] },
+      "do": [ { "type": "objective", "id": "front", "state": "done" }, { "type": "victory" } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 25 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "expect": "victory", "maxMinutes": 1 }
+}

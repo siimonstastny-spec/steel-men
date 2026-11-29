@@ -439,7 +439,8 @@ async function startMatch(h, settings) {
   runsThisPage++;
   h.world.paused = true;
   const clean = Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined && v !== null));
-  await h.startGame(clean);
+  // [K1] player options / auto-assist pinned to their defaults: a value left in the browser profile must not change the run
+  await h.startGame({ ...clean, fixedPlayerOptions: true });
   if (h.world.tick !== 0) throw loopTickedError();
 }
 

@@ -1,0 +1,23 @@
+{
+  "id": "TEST_D", "map": "C_M12", "profile": "test",
+  "titleKey": "mission.TEST_D.title", "briefingKey": "mission.TEST_D.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 200, "energy": 100 },
+      "place": [ { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 2, "at": "start" },
+                 { "unit": "crew", "n": 3, "at": "start" } ] },
+    { "id": "loyalists", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "loyalists", "alliance": 1, "ai": { "mode": "patrol" } } ],
+  "heroes": { "A": { "side": "player", "at": "start", "carrier": "crew" } },
+  "techDeny": { "structures": ["vehicleFactory", "aircraftHangar", "outpost"], "vehicles": ["lightLaserJet"] },
+  "objectives": [
+    { "id": "reach", "kind": "main", "textKey": "mission.TEST_D.obj.reach", "marker": "m:t1", "start": "active" } ],
+  "waves": {
+    "guard": { "side": "loyalists", "at": ["m:p1"], "units": [ { "unit": "vehicle:lightLaserHover", "n": 2 } ],
+               "order": { "type": "patrol", "path": ["m:p1", "m:p2"] } } },
+  "triggers": [
+    { "id": "patrol", "when": { "type": "time", "atLeast": 1 }, "do": [ { "type": "spawnWave", "wave": "guard", "label": "guard" } ] },
+    { "id": "heroFalls", "when": { "type": "time", "atLeast": 45 }, "do": [ { "type": "damage", "target": "@hero", "amount": 100000 } ] },
+    { "id": "reached", "when": { "type": "unitsInZone", "side": "@players", "zone": "m:t1", "atLeast": 1 },
+      "do": [ { "type": "objective", "id": "reach", "state": "done" }, { "type": "victory" } ] } ],
+  "test": { "autopilot": "destroyObjectives", "expect": "defeat", "expectReason": "heroDead", "maxMinutes": 3 }
+}

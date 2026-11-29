@@ -1,0 +1,31 @@
+{
+  "id": "TEST_K3A_ALLY", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3A_ALLY.title", "briefingKey": "mission.TEST_K3A_ALLY.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start" } ] },
+    { "id": "venus", "race": "Z", "role": "ally", "controller": "ai", "start": 2, "color": "venus", "alliance": 0,
+      "ai": { "mode": "ally", "profile": "testAlly" }, "tech": { "tier": 1 },
+      "resources": { "ore": 2500, "energy": 600 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightPlasmaTank", "n": 5, "at": "start" } ] },
+    { "id": "earth", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "objective", "marker": "m:t1", "tag": "relay" } ] } ],
+  "objectives": [
+    { "id": "relay", "kind": "main", "textKey": "mission.TEST_K3A_ALLY.obj.relay", "marker": "m:t1", "start": "active" } ],
+  "triggers": [
+    { "id": "go", "when": { "type": "time", "atLeast": 30 },
+      "do": [ { "type": "flag", "id": "go", "set": true },
+              { "type": "aiMode", "side": "venus", "mode": "ally", "attackTarget": "tag:relay" } ] },
+    { "id": "early", "when": { "all": [ { "type": "destroyed", "target": "tag:relay" }, { "type": "flag", "id": "go", "is": false } ] },
+      "do": [ { "type": "objective", "id": "relay", "state": "failed" }, { "type": "defeat", "reason": "allyEarly" } ] },
+    { "id": "win", "when": { "all": [ { "type": "destroyed", "target": "tag:relay" }, { "type": "flag", "id": "go" } ] },
+      "do": [ { "type": "objective", "id": "relay", "state": "done" }, { "type": "after", "seconds": 2, "do": [ { "type": "victory" } ] } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 600 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "holdBase", "params": { "at": "start:1" }, "expect": "victory", "maxMinutes": 11 }
+}

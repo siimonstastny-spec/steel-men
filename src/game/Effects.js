@@ -2,11 +2,12 @@
 // Explosion models (models/explosion/*.glb) are static meshes – all their animation happens here.
 import * as THREE from 'three';
 import { loadModel } from '../core/AssetLoader.js';
-import { VFX, R2, SOUND_HOOKS, A16 } from '../config.js';
+import { VFX, R2, SOUND_HOOKS, A16, AUDIO } from '../config.js';
 import { play } from '../audio/Sound.js';
 import { loadExplosionData, explosionData, explosionPlan, damagePlan, ParticleField } from './ExplosionStyles.js';
 
 const TRACER_LIFE = VFX.tracerLife;
+const DEFAULT_IMPACT = AUDIO.impactEvents.metal; // [Z4] impact sound when the caller gives none
 
 // Scratch objects of the projectile batch (recycled, nothing is allocated per frame)
 const _pDummy = new THREE.Object3D();
@@ -47,8 +48,9 @@ class ProjectileBatch {
     return m;
   }
 
-  launch(from, aim, speed, color, onArrive, r, shape) {
+  launch(from, aim, speed, color, onArrive, r, shape, impact = DEFAULT_IMPACT) {
     const rec = this.pool.pop() ?? { pos: new THREE.Vector3(), hit: new THREE.Vector3(), core: new THREE.Color(), halo: new THREE.Color() };
+    rec.impact = impact; // [Z4] sound event at arrival
     rec.pos.copy(from);
     rec.aim = aim;
     rec.speed = speed;
@@ -116,7 +118,7 @@ class ProjectileBatch {
         const rec = arrived[i];
         const cb = rec.onArrive;
         const point = rec.timeout ? null : rec.hit.clone();
-        if (point && !this.headless) play('impact', { position: point }); // [A6] read only, before the callback may keep the point
+        if (point && !this.headless) play(rec.impact || DEFAULT_IMPACT, { position: point }); // [A6] read only, before the callback may keep the point
         rec.aim = null; rec.onArrive = null;
         this.pool.push(rec);
         if (point) { try { cb(point); } catch (e) { error ??= e; } }
@@ -307,9 +309,9 @@ export class Effects {
   }
 
   /** Instant shot line (lasers, guns without projectile speed) */
-  tracer(from, to, color) {
+  tracer(from, to, color, impact = DEFAULT_IMPACT) {
     if (this.headless) return; // [J1]
-    play('impact', { position: to }); // [A6] the shot line ends where it hits
+    play(impact, { position: to }); // [A6] the shot line ends where it hits; [Z4] event by weapon / hit (Combat)
     const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
     const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 });
     const line = new THREE.Line(geo, mat);
@@ -327,11 +329,11 @@ export class Effects {
    * @param {object} [look]  { size (radius, units), shape ('orb' | 'shell' | 'missile' | 'bolt'), color (optional
    *   hex / CSS colour overriding the shape colour and `color`) } – see VFX.projectile
    */
-  projectile(from, aim, speed, color, onArrive, { size = 0, shape = '', color: lookColor = null } = {}) {
+  projectile(from, aim, speed, color, onArrive, { size = 0, shape = '', color: lookColor = null, impact = DEFAULT_IMPACT } = {}) {
     const cfg = VFX.projectile;
     const r = (size > 0 ? size : cfg.defaultSize) * cfg.sizeScale;
     const spec = cfg.shapes[shape] ?? cfg.shapes.orb;
-    this.projectiles.launch(from, aim, speed, lookColor ?? spec.color ?? color, onArrive, r, spec);
+    this.projectiles.launch(from, aim, speed, lookColor ?? spec.color ?? color, onArrive, r, spec, impact);
   }
 
   /**

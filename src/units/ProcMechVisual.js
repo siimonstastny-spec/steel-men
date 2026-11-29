@@ -117,7 +117,7 @@ export class ProcMechVisual {
     let key = '';
     for (const slot of SLOTS) key += `${m.parts[slot]?.object.uuid ?? '-'}|`;
     if (!this.skin) {
-      this.skin = new GlbSkin(m, race, TEAMS[m.team]?.color);
+      this.skin = new GlbSkin(m, race, TEAMS[m.paintTeam ?? m.team]?.color); // [P2711-W1] a captured mech keeps its colours
       this.skin.setHighlighted(!!m.highlighted);
       m.procModel = this.skin;
     }
@@ -184,7 +184,7 @@ export class ProcMechVisual {
     const m = this.mech;
     let robot;
     try {
-      robot = RobotParts.createProcRobot(m.race ?? RACE, TEAMS[m.team]?.color, combo);
+      robot = RobotParts.createProcRobot(m.race ?? RACE, TEAMS[m.paintTeam ?? m.team]?.color, combo); // [P2711-W1]
     } catch (err) {
       console.warn('[ProcMechVisual] procedural robot failed, drawing GLB parts', err);
       this.#drop();
@@ -258,11 +258,11 @@ export function createArmWreckView(part, fromMech, scene) {
   let model = null;
   const procId = procPartId(part.set, 'arm', part.stats);
   if (owner?.skin && owner.mech === fromMech && procRobotsOn()) { // [W-skin] the arm falls as the skin part it was drawn as
-    model = createSkinPartModel(owner.skin.race, part, TEAMS[part.paintTeam ?? fromMech.team]?.color, owner.skin.lowered);
+    model = createSkinPartModel(owner.skin.race, part, TEAMS[part.paintTeam ?? fromMech.paintTeam ?? fromMech.team]?.color, owner.skin.lowered);
   } else if (owner && owner.mech === fromMech && make && procId && procRobotsOn()) {
     try {
       // built for the arm's own side (part.key); a mirrored GLB arm mirrors the model with it
-      model = make(fromMech.race ?? RACE, TEAMS[part.paintTeam ?? fromMech.team]?.color, part.key, procId);
+      model = make(fromMech.race ?? RACE, TEAMS[part.paintTeam ?? fromMech.paintTeam ?? fromMech.team]?.color, part.key, procId);
     } catch (err) {
       console.warn('[ProcMechVisual] procedural arm wreck failed, drawing the GLB arm', err);
       model = null;

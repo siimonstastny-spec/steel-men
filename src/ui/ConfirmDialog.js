@@ -12,7 +12,7 @@ export function confirmDialog({ messageKey, params = {}, confirmKey = 'dialog.co
   return new Promise((resolve) => {
     const backdrop = document.createElement('div');
     backdrop.className = 'confirm-backdrop';
-    backdrop.innerHTML = `<div class="confirm-dialog" role="alertdialog" aria-modal="true">
+    backdrop.innerHTML = `<div class="confirm-dialog p9 sym" role="alertdialog" aria-modal="true">
       <p></p>
       <div class="confirm-buttons">
         <button type="button" data-role="cancel"></button>

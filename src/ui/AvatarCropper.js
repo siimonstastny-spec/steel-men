@@ -34,7 +34,8 @@ export function openAvatarCropper(bitmap) {
 
   const root = document.createElement('div');
   root.className = 'avatar-cropper';
-  root.innerHTML = `<div class="avatar-cropper-box" role="dialog" aria-modal="true" aria-label="${esc(t('avatar.crop.title'))}">
+  root.innerHTML = `<div class="avatar-cropper-box p9 sym" role="dialog" aria-modal="true" aria-label="${esc(t('avatar.crop.title'))}">
+<div class="avatar-cropper-scroll">
     <h2>${t('avatar.crop.title')}</h2>
     <p class="avatar-cropper-hint">${t('avatar.crop.hint')}</p>
     <canvas width="${VIEW_PX}" height="${VIEW_PX}"></canvas>
@@ -42,7 +43,7 @@ export function openAvatarCropper(bitmap) {
     <div class="avatar-cropper-actions">
       <button class="menu-btn" data-act="cancel">${t('avatar.crop.cancel')}</button>
       <button class="menu-btn primary" data-act="ok">${t('avatar.crop.confirm')}</button>
-    </div></div>`;
+    </div></div></div>`;
   const canvas = root.querySelector('canvas');
   const slider = root.querySelector('input');
   const g = canvas.getContext('2d');

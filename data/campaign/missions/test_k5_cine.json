@@ -1,0 +1,31 @@
+{
+  "id": "TEST_K5_CINE", "map": "C_M06", "profile": "test",
+  "titleKey": "mission.TEST_K5_CINE.title", "briefingKey": "mission.TEST_K5_CINE.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 200, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
+    { "id": "dummy", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "objective", "marker": "m:t1", "tag": "dummy" } ] } ],
+  "objectives": [
+    { "id": "watch", "kind": "main", "textKey": "mission.TEST_K5_CINE.obj.watch", "start": "active" } ],
+  "triggers": [
+    { "id": "intro", "when": { "type": "time", "atLeast": 2 },
+      "do": [ { "type": "flag", "id": "cineStarted", "set": true },
+              { "type": "cinematic", "id": "intro", "skippable": true, "letterbox": true,
+                "steps": [ { "at": "start:player", "seconds": 4, "titleKey": "cine.TEST_K5_CINE.s1", "speaker": "ilja" },
+                           { "at": "m:t1", "zoom": 0.6, "seconds": 5, "titleKey": "cine.TEST_K5_CINE.s2" },
+                           { "at": { "x": 0, "z": 0 }, "seconds": 3 } ] },
+              { "type": "cinematic", "id": "outro",
+                "steps": [ { "at": "m:r2", "seconds": 4, "titleKey": "cine.TEST_K5_CINE.s3" } ] } ] },
+    { "id": "outroRan", "when": { "all": [ { "type": "flag", "id": "cineStarted" },
+                                           { "type": "cinematicIdle", "id": "intro" },
+                                           { "not": { "type": "cinematicIdle", "id": "outro" } } ] },
+      "do": [ { "type": "flag", "id": "outroRan", "set": true } ] },
+    { "id": "win", "when": { "all": [ { "type": "flag", "id": "outroRan" }, { "type": "cinematicIdle" } ] },
+      "do": [ { "type": "objective", "id": "watch", "state": "done" }, { "type": "victory", "reason": "victory" } ] },
+    { "id": "stuck", "when": { "type": "time", "atLeast": 40 },
+      "do": [ { "type": "defeat", "reason": "cineStuck" } ] } ],
+  "test": { "autopilot": "holdBase", "expect": "victory", "maxMinutes": 2 }
+}

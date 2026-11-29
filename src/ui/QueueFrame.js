@@ -43,6 +43,7 @@ export class QueueFrame {
     this.buildSet = new Set();   // recycled
     this.el = document.createElement('div');
     this.el.id = 'queue-frame';
+    this.el.className = 'p9 cmp'; // [C2-2] universal frame (frame2.css; queue.css has the self-contained thin variant)
     this.el.hidden = true;
     this.body = document.createElement('div'); // the scroller (data-scroll-key: the position survives a rewrite)
     this.body.className = 'qf-body';

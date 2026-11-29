@@ -11,6 +11,7 @@ import { isTargetable, areEnemies, canEngage } from '../Combat.js';
 import { canRepairTarget, isServiceBay, repairInterruptible } from '../Repair.js';
 import { isCrewBay, crewBayAt } from '../BayCrew.js';
 import { beginGroup, joinGroup, endGroup } from '../Formation.js';
+import { canCrewBoard } from '../../units/Crew.js'; // [P2711-W1] board / capture rule
 
 const DEBUG_XP = 100;             // XP of the debugXp command
 const DEBUG_DAMAGE = 25;          // damage of the debugDamage command
@@ -57,9 +58,8 @@ export function canTake(type, unit, target, queued = false) {
     case 'enterBay': return queued || (alive && isServiceBay(target, unit.team));
     case 'joinBay': // [N2] a crew on foot goes into the bay's crew queue (BayCrew.js); a full bay is checked on arrival
       return typeof unit.joinBay === 'function' && isCrewBay(target, unit.team) && (queued || (!unit.dead && !unit.inside));
-    case 'board':
-      return Boolean(target.isMech || target.crewless) && target.team === unit.team // [A9-F3] crewless vehicle after a neutron bomb
-        && (queued || (!unit.dead && !unit.inside && Boolean(target.canBoard)));
+    case 'board': // [P2711-W1] own mech / crewless vehicle, or an enemy crewless mech (capture); a command = explicit order
+      return !unit.isMech && !unit.isVehicle && canCrewBoard(unit, target, { explicit: true, queued });
     default: return true;
   }
 }
@@ -369,7 +369,7 @@ const ENTITY_ORDERS = {
   collect: { field: 'wreck', orderType: 'collect', ref: 'wreck', run: (u, t) => u.collect?.(t) ?? false }, // [I2] units without collect (trucks, crews) refuse
   enterBay: { field: 'bay', orderType: 'enterBay', ref: 'bay', run: (u, t) => u.enterBay(t) },
   joinBay: { field: 'bay', orderType: 'joinBay', ref: 'bay', run: (u, t) => u.joinBay?.(t) ?? false }, // [N2]
-  board: { field: 'mech', orderType: 'board', ref: 'mech', run: (u, t) => u.board(t) },
+  board: { field: 'mech', orderType: 'board', ref: 'mech', run: (u, t) => u.board?.(t, true) ?? false }, // [P2711-W1] explicit
 };
 
 for (const [type, spec] of Object.entries(ENTITY_ORDERS)) {

@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mercury",
+  "culture": "mercury_worker",
   "sunScale": 1,
   "symmetry": "mirrorNS",
   "oreMultiplier": 1,
@@ -163,7 +164,17 @@
     { "key": "u", "index": 1, "id": "u1", "type": "structure", "substrate": "B", "rect": [56, 44, 75, 51], "col": 66, "row": 48, "cells": 160, "label": "hall – opuštěná úpravna rudy před základnou", "kind": "hall" },
     { "key": "u", "index": 2, "id": "u2", "type": "structure", "substrate": "B", "rect": [56, 80, 75, 87], "col": 66, "row": 84, "cells": 160, "label": "hall – opuštěná úpravna rudy před základnou", "kind": "hall" }
   ],
-  "zones": { "built": [[56, 44, 75, 51], [4, 60, 11, 71], [12, 64, 15, 67], [32, 64, 55, 67], [76, 64, 87, 67], [96, 64, 107, 67], [116, 64, 123, 67], [56, 80, 75, 87]], "liquid": [], "builtKinds": [{ "kind": "conveyor", "marker": "r1", "rects": [[12, 64, 15, 67]] }, { "kind": "conveyor", "marker": "r2", "rects": [[32, 64, 55, 67]] }, { "kind": "conveyor", "marker": "r3", "rects": [[76, 64, 87, 67]] }, { "kind": "conveyor", "marker": "r4", "rects": [[96, 64, 107, 67]] }, { "kind": "conveyor", "marker": "r5", "rects": [[116, 64, 123, 67]] }, { "kind": "hall", "marker": "u1", "rects": [[56, 44, 75, 51]] }, { "kind": "hall", "marker": "u2", "rects": [[56, 80, 75, 87]] }] },
+  "zones": { "built": [[56, 44, 75, 51], [4, 60, 11, 71], [12, 64, 15, 67], [32, 64, 55, 67], [76, 64, 87, 67], [96, 64, 107, 67], [116, 64, 123, 67], [56, 80, 75, 87]], "liquid": [], "builtKinds": [{ "kind": "conveyor", "marker": "r1", "rects": [[12, 64, 15, 67]] }, { "kind": "conveyor", "marker": "r2", "rects": [[32, 64, 55, 67]] }, { "kind": "conveyor", "marker": "r3", "rects": [[76, 64, 87, 67]] }, { "kind": "conveyor", "marker": "r4", "rects": [[96, 64, 107, 67]] }, { "kind": "conveyor", "marker": "r5", "rects": [[116, 64, 123, 67]] }, { "kind": "hall", "marker": "u1", "rects": [[56, 44, 75, 51]] }, { "kind": "hall", "marker": "u2", "rects": [[56, 80, 75, 87]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "tower-mining", "culture": "", "rects": [[4, 60, 11, 71]], "dir": 1, "state": "intact", "marker": "h1", "seed": 3465486930 },
+      { "id": 2, "role": "object", "kind": "conveyor", "culture": "", "rects": [[12, 64, 15, 67]], "dir": 0, "state": "intact", "marker": "r1", "seed": 3448709311 },
+      { "id": 3, "role": "object", "kind": "conveyor", "culture": "", "rects": [[32, 64, 55, 67]], "dir": 0, "state": "intact", "marker": "r2", "seed": 3431931692 },
+      { "id": 4, "role": "object", "kind": "conveyor", "culture": "", "rects": [[76, 64, 87, 67]], "dir": 0, "state": "intact", "marker": "r3", "seed": 3415154073 },
+      { "id": 5, "role": "object", "kind": "conveyor", "culture": "", "rects": [[96, 64, 107, 67]], "dir": 0, "state": "intact", "marker": "r4", "seed": 3398376454 },
+      { "id": 6, "role": "object", "kind": "conveyor", "culture": "", "rects": [[116, 64, 123, 67]], "dir": 0, "state": "intact", "marker": "r5", "seed": 3381598835 },
+      { "id": 7, "role": "hall", "kind": null, "culture": "", "rects": [[56, 44, 75, 51]], "dir": 0, "state": "abandoned", "marker": "u1", "seed": 3364821216, "variant": "oreprocessing" },
+      { "id": 8, "role": "hall", "kind": null, "culture": "", "rects": [[56, 80, 75, 87]], "dir": 0, "state": "abandoned", "marker": "u2", "seed": 3616485501, "variant": "oreprocessing" }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_02.txt",
   "rows": [
     "####################################################################################################################################",

@@ -3,11 +3,12 @@
 import * as THREE from 'three';
 import { getStats, applyArmor, teamRule } from '../data/Stats.js';
 import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16 } from '../config.js';
-import { play, weaponSoundEvent } from '../audio/Sound.js';
+import { play, weaponSoundEvent, meleeSoundEvent, impactSoundEvent } from '../audio/Sound.js';
 import { applyWeaponEffects } from './StatusEffects.js';
-import { areAllies } from './Alliances.js';
+import { areHostile } from './Alliances.js';
 import { attacksAllowed } from './PreBuild.js';
 import { dealtFactor, takenFactor, isDesignatedFor, auraRule } from './Auras.js'; // [A9-buildings] (call-time only: Auras imports Combat)
+import { playerOption } from './commands/optionCommands.js'; // [P2711-W1] noAttackEmptyMechs (also registers the command)
 
 const DEG = Math.PI / 180;
 const BURST_INTERVAL = 0.08;          // s between shots of one burst (visual spacing)
@@ -24,6 +25,13 @@ const FOOTPRINT_BOX = { dirX: 1, dirZ: 0, halfA: 0, halfB: 0 }; // scratch of fo
 const SWEEP_NEAR = new THREE.Vector3(); // scratch: nearest wreck point of a sweep
 const TRACE_FOUND = [];                 // scratch: candidates of traceUnits
 const TRACE_POOL = [];                  // pooled { unit, t, factor } entries of traceUnits
+
+// [K3a] Scenario combat hooks (campaign missions only, docs/notes/k3a-forces.md). null = no scenario: nothing changes.
+//   onDamage(attacker, unit, dealt, killed) – after every hit with a known attacker (losses, provokeOnDamage, civilians)
+//   collateral(attacker, unit) → boolean     – a non-enemy that blasts / stray shots still hurt (scenario neutrals)
+let scnHooks = null;
+export function setScenarioCombatHooks(hooks) { scnHooks = hooks ?? null; }
+export const scenarioCombatHooks = () => scnHooks;
 
 // ---------- queries ----------
 
@@ -106,8 +114,11 @@ export function clearShot(world, unit, other) {
   return hasLineOfSight(world, aimPoint(unit, _losFrom), aimPoint(other, _losTo));
 }
 
-/** Different teams that are not allied (src/game/Alliances.js; without alliances = different teams) */
-export const areEnemies = (a, b) => !areAllies(a.team, b.team);
+/**
+ * Different teams that are not allied (src/game/Alliances.js; without alliances = different teams). [K1] In a mission
+ * the scenario relations decide (Alliances.areHostile): neutral teams are never enemies; without a scenario = !areAllies.
+ */
+export const areEnemies = (a, b) => areHostile(a.team, b.team);
 
 /**
  * Distance from a unit's centre to the edge of the target. Units are circles (radius); buildings are measured to
@@ -220,7 +231,8 @@ export function inWeaponRange(unit, weapon, target) {
 }
 
 export function canFireAt(unit, weapon, target) {
-  return attacksAllowed(unit.world) && isTargetable(target) && areEnemies(unit, target)
+  return unit.scnUnarmed !== true // [K3a] scenario civilians never fire
+    && attacksAllowed(unit.world) && isTargetable(target) && areEnemies(unit, target)
     && !unit.world?.stealth?.hiddenFrom(unit.team, target) // [A9-buildings] an undetected cloaked unit cannot be targeted
     && inWeaponRange(unit, weapon, target) && inFireArc(unit, weapon, target);
 }
@@ -240,6 +252,7 @@ export function weaponDps(s) {
 /** How dangerous a unit is: summed DPS of its weapons; 0 for a mech without crew (it cannot fight) */
 export function threatOf(unit) {
   if (unit.isMech && !unit.crew) return 0;
+  if (unit.scnUnarmed === true) return 0; // [K3a] scenario civilians are never a threat
   let dps = 0;
   const ws = unit.weapons ?? NO_WEAPONS; // (a mech's getter builds the list once per call)
   for (let i = 0; i < ws.length; i++) dps += weaponDps(ws[i].stats);
@@ -271,9 +284,11 @@ export function targetCost(unit, other, dist = edgeDistance(unit, other)) {
 export function pickTarget(unit, range, filter = () => true, world = unit.world) {
   let best = null;
   let bestCost = Infinity;
+  const skipEmpty = playerOption(world, unit.team, 'noAttackEmptyMechs'); // [P2711-W1] the player's option (AI: off)
   const ws = unit.weapons ?? null; // [R1] read once (getter allocates); null = not restricted, as in canEngage
   for (const other of world.units) {
     if (!areEnemies(unit, other) || !canEngage(unit, other, ws) || !filter(other) || !world.canSee(unit, other)) continue;
+    if (skipEmpty && other.isMech && !other.crew) continue; // [P2711-W1] crewless mech: never an automatic target
     // [N7] canEngage: aircraft only for units with an anti-air weapon
     // (world.canSee reads only viewer.team – a plain { position, team } works as the viewer)
     const d = edgeDistance(unit, other);
@@ -286,11 +301,21 @@ export function pickTarget(unit, range, filter = () => true, world = unit.world)
 }
 
 /**
+ * [P2711-W1] `target` is a crewless mech and `team` has the player option noAttackEmptyMechs: no automatic attack on it
+ * (a player's explicit attack order still goes on). No allocation.
+ */
+export function ignoredAutoTarget(world, team, target) {
+  return Boolean(target?.isMech) && !target.crew && playerOption(world, team, 'noAttackEmptyMechs');
+}
+
+/**
  * Automatic attack on a poor target (unarmed / building) while a better class is in sight: returns the better
  * target (TARGET_PRIORITY.retargetClassGap classes better), else null. Player orders (not auto) never switch.
  */
 export function betterAutoTarget(unit, order, range) {
   if (order?.type !== 'attack' || !order.auto || !isTargetable(order.target)) return null;
+  // [P2711-W1] the target lost its crew and the team ignores crewless mechs: any other target is better
+  if (ignoredAutoTarget(unit.world, unit.team, order.target)) return pickTarget(unit, range);
   const cls = targetClass(order.target);
   if (cls === 0) return null;
   const best = pickTarget(unit, range);
@@ -354,15 +379,15 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
   for (let i = 0; i < s.burst; i++) {
     world.schedule(i * BURST_INTERVAL, () => {
       if (!isTargetable(target)) return;
-      if (s.class === 'melee') { play('meleeHit', { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); return; }
+      if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); return; }
       const aim = aimPoint(target);
       const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part, not the part origin
       play(weaponSoundEvent(s), { position: from }); // [A6] presentation only: never read back
       // [N7-los] a tall map obstacle in the way: the shot hits it and does nothing (no damage, no splash)
       if (!attacker.airborne && !target.airborne && losImpact(world, from, aim)) { // aircraft fly over obstacles (as clearShot)
         const stop = _losHit.clone(); // allocation only on a blocked shot
-        if (s.projectileSpeed > 0) world.effects.projectile(from, () => stop, s.projectileSpeed, color, () => {}, projectileLook(s));
-        else world.effects.tracer(from, stop, s.projectileColor || color);
+        if (s.projectileSpeed > 0) world.effects.projectile(from, () => stop, s.projectileSpeed, color, () => {}, projectileLook(s, impactSoundEvent(s, true)));
+        else world.effects.tracer(from, stop, s.projectileColor || color, impactSoundEvent(s, true)); // [Z4] obstacle = ground sound
         return;
       }
       if (s.cone) { fireCone(world, attacker, s, from); return; } // [A16] flamethrower: everything in the cone
@@ -386,11 +411,12 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
         if (victim && areEnemies(attacker, victim)) noteAttacker(victim, attacker);
         resolveShot(world, attacker, s, victim ?? target, point, from, onTarget || !!victim, victimFactor);
       };
+      const impact = impactSoundEvent(s, !!miss && !victim && !wreck); // [Z4] presentation only
       if (s.projectileSpeed > 0) {
         const homing = () => (isTargetable(target) ? aimPoint(target, _v) : aim);
-        world.effects.projectile(from, miss ? () => miss : homing, s.projectileSpeed, color, land, projectileLook(s));
+        world.effects.projectile(from, miss ? () => miss : homing, s.projectileSpeed, color, land, projectileLook(s, impact));
       } else {
-        world.effects.tracer(from, miss ?? aim, s.projectileColor || color); // data colour (e.g. laser beams) overrides the damage-type colour
+        world.effects.tracer(from, miss ?? aim, s.projectileColor || color, impact); // data colour (e.g. laser beams) overrides the damage-type colour
         land(miss ?? aim);
       }
     });
@@ -398,12 +424,13 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
 }
 
 // Size and shape of a weapon's projectile (weapon data; shape falls back to the dominant damage type)
-function projectileLook(s) {
+function projectileLook(s, impact = impactSoundEvent(s, false)) {
   const energy = (s.damage.energy ?? 0) > (s.damage.physical ?? 0);
   return {
     size: s.projectileSize ?? 0,
     shape: s.projectileShape || VFX.projectile.defaultShape[energy ? 'energy' : 'physical'],
     color: s.projectileColor || null,
+    impact, // [Z4] sound event at arrival (Sound.impactSoundEvent)
   };
 }
 
@@ -544,6 +571,7 @@ function hitTarget(world, attacker, s, unit, factor, source, score) {
 function applyHit(world, attacker, s, unit, factor, source, effectFactor, score) {
   const aura = dealtFactor(attacker) * takenFactor(unit); // [A9-buildings] attack / defense enhancer auras (Auras.js)
   const r = damageUnit(unit, scaleDamage(s.damage, factor * aura), source, getStats().rules.combat);
+  if (scnHooks !== null) scnHooks.onDamage(attacker, unit, r.dealt, r.killed); // [K3a]
   if (areEnemies(attacker, unit)) { score.dealt += r.dealt; score.kills += r.killed ? 1 : 0; }
   if (isTargetable(unit)) applyWeaponEffects(world, attacker, s, unit, source, effectFactor);
 }
@@ -661,7 +689,7 @@ function firePellet(world, attacker, s, from, aim, color) {
     const t = groundHit(world, from, dir, length);
     if (t !== null) end = from.clone().addScaledVector(dir, t);
   }
-  world.effects.tracer(from, end, color);
+  world.effects.tracer(from, end, color, impactSoundEvent(s, !hit && !wreckHit)); // [Z4]
   if (wreckHit) { damageWreck(world, wreckHit.wreck, s, 1); return; }
   if (!hit) return;
   const score = { dealt: 0, kills: 0 };
@@ -746,7 +774,7 @@ function deflectShot(world, attacker, s, unit, point, from, color) {
     world.effects.projectile(at, homing, s.projectileSpeed, color, back, projectileLook(s));
   } else {
     const end = aimPoint(attacker, new THREE.Vector3());
-    world.effects.tracer(at, end, s.projectileColor || color);
+    world.effects.tracer(at, end, s.projectileColor || color, impactSoundEvent(s, false)); // [Z4]
     back(end);
   }
   return true;
@@ -759,7 +787,7 @@ function pierce(world, attacker, s, from, point, target, score) {
   const hits = traceUnits(world, attacker, s, point, dir, p.length, [attacker, target], p.count);
   for (const h of hits) applyHit(world, attacker, s, h.unit, p.damageFactor * h.factor, point, 1, score);
   const color = (s.damage.energy ?? 0) > (s.damage.physical ?? 0) ? COLOR_ENERGY : COLOR_PHYSICAL;
-  world.effects.tracer(point, hits.at(-1)?.point ?? point.clone().addScaledVector(dir, p.length), s.projectileColor || color);
+  world.effects.tracer(point, hits.at(-1)?.point ?? point.clone().addScaledVector(dir, p.length), s.projectileColor || color, impactSoundEvent(s, !hits.length)); // [Z4]
 }
 
 /**
@@ -814,6 +842,7 @@ function traceWreck(world, from, dir, length) {
 export function sideFactor(world, attacker, unit, s) {
   if (unit === attacker) return 0;
   if (areEnemies(attacker, unit)) return 1;
+  if (scnHooks !== null && scnHooks.collateral(attacker, unit)) return 1; // [K3a] neutrals take blasts / stray shots
   const ff = world.settings?.friendlyFire;
   if (!ff?.enabled) return 0;
   if (ff.artilleryOnly && s.class !== 'artillery') return 0;
@@ -910,6 +939,7 @@ export function dealDamage(attacker, unit, damage, source) {
   // [A9-buildings] enhancer auras: defense of the victim, attack of the attacker (when there is one)
   const aura = takenFactor(unit) * (attacker ? dealtFactor(attacker) : 1);
   const r = damageUnit(unit, aura === 1 ? damage : scaleDamage(damage, aura), source, getStats().rules.combat);
+  if (scnHooks !== null && attacker) scnHooks.onDamage(attacker, unit, r.dealt, r.killed); // [K3a]
   if (attacker && areEnemies(attacker, unit)) awardXp(attacker, r.dealt, r.killed ? 1 : 0);
   return r;
 }
@@ -919,6 +949,7 @@ function awardXp(attacker, dealt, kills) {
   // A mech's crew gets the XP; units without a crew slot (armed vehicles) keep it themselves
   const learner = attacker?.crew !== undefined ? attacker.crew : attacker;
   learner?.addXp?.(dealt * xp.xpPerDamage + kills * xp.xpPerKill);
+  if (dealt > 0) learner?.markCombat?.(); // [P2711-W1] a crew that deals damage is in combat (no healing)
 }
 
 // Energy / stun weapons get the blue EMP blast, the rest a fireball

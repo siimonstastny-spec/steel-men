@@ -10,6 +10,7 @@ import { NavGrid } from './Pathfinding.js';
 import { refreshTerrainRules, unitTerrainFactor } from './TerrainTypes.js'; // [A14-terrain]
 import { GameMap } from './Map.js';
 import { FogOfWar } from './FogOfWar.js';
+import { MapObjectsRenderer } from '../render/mapObjects/MapObjectsRenderer.js'; // [K11-mapObjects]
 import { Auras } from './Auras.js'; // [A9-buildings]
 import { Stealth } from './Stealth.js'; // [A9-buildings]
 import { Superweapons } from './Superweapons.js'; // [A9-superweapons]
@@ -67,6 +68,7 @@ export class World {
     // ai.fastForward, steelMen.det). Not part of the simulation state; startSimulation leaves it as it is.
     this.paused = false;
     this.production = null;    // production system ticked with the simulation (Production.js, agent PROD)
+    this.scenario = null;      // [K1a] mission scenario (src/game/scenario/Scenario.js), set by main.js for a campaign mission
     this.superweapons = new Superweapons(this); // [A9-superweapons] charge, strikes, impacts (src/game/Superweapons.js)
     // [A9-buildings] enhancer auras / designation / building self-repair and cloak / detection; their state lives on the
     // units and is recomputed on tick-modulo cadences, so one instance serves every match
@@ -76,6 +78,7 @@ export class World {
     this._origin = new THREE.Vector3();
     this.map = null;   // GameMap after loadMap (start positions, super node, obstacles)
     this.fog = null;   // FogOfWar after loadMap
+    this.mapObjects = null; // [K11-mapObjects] MapObjectsRenderer after loadMap (visual only)
     this.terrainTypes = null; // [A8-terrain] TerrainTypeGrid after loadMap ([A14-terrain] Movement speed + nav cost grids)
     ground.geometry.computeBoundingBox();
     const box = ground.geometry.boundingBox;
@@ -93,8 +96,11 @@ export class World {
     this.nav.addObstacleSource(() => this.structures.filter((s) => !s.removed).flatMap((s) => s.navShapes ?? s.obstacle));
     this.nav.addObstacleSource(() => (this.economy?.deposits ?? []).map((d) => d.obstacle).filter(Boolean));
     if (this.map) {
-      const shapes = this.map.obstacleShapes(); // map obstacles never move
-      this.nav.addObstacleSource(() => shapes);
+      // [K3b] map obstacles never move, but campaign mechanics may open / block wall rects: GameMap.navShapes() is a
+      // cached list (= obstacleShapes() until a change), refresh() notices a change and units re-plan
+      const map = this.map;
+      map.navShapes();
+      this.nav.addObstacleSource(() => map.navShapes());
     }
   }
 
@@ -120,16 +126,24 @@ export class World {
    */
   async loadMap(name) {
     const map = await GameMap.load(name);
+    const mapObjects = new MapObjectsRenderer(map); // [K11-mapObjects] GLB loaded before the map builds its stone
+    await mapObjects.load();
+    this.mapObjects?.dispose(); // [K11-mapObjects] previous map's objects
     this.map?.dispose();
     this.map = map;
+    this.mapObjects = mapObjects;
     this.terrainTypes = map.terrainTypes; // [A8-terrain] TerrainTypeGrid built by GameMap (A14 reads it)
     this.ground.geometry.dispose();
     this.ground.geometry = buildTerrainGeometry(map.terrainOptions);
+    map.setStoneExclusions(mapObjects.stoneExclusions()); // [K11-mapObjects] before map.build (no stone under models)
     map.build(this.scene, (x, z) => this.heightAt(x, z));
+    mapObjects.build(this.scene, (x, z) => this.heightAt(x, z)); // [K11-mapObjects] after map.build (ground heights final)
     this.#createNav(map.size);
     this.nav.setTerrain(this.terrainTypes); // [A14-terrain] path cost grids per chassis class
+    this.fog?.texture?.dispose(); // [K11] old fog-of-war texture (one leaked per loadMap otherwise)
     this.fog = new FogOfWar(this, map.size, { teamCount: this.settings.playerCount }); // [N5] missing = TEAMS.length
     for (const m of [this.ground.material, ...map.materials]) this.fog.patchMaterial(m);
+    mapObjects.attachFog((m) => this.fog.patchMaterial(m)); // [K11-mapObjects]
     return map;
   }
 
@@ -557,8 +571,8 @@ export class World {
       ...this.mechs.filter((m) => this.isVisible(m)).flatMap((m) => m.pickables), // enemies in fog: not clickable
       ...this.crews.filter((c) => this.isVisible(c)).flatMap((c) => c.pickables),
       ...[...this.vehicles, ...this.structures].filter((u) => this.isVisible(u)).flatMap((u) => u.pickables),
-      ...this.wrecks.flatMap((w) => w.part.meshes),
-      ...this.salvage.filter((w) => w.salvageable).flatMap((w) => w.part.meshes),
+      ...this.wrecks.filter((w) => w.part.object.visible).flatMap((w) => w.part.meshes), // [P2711] hidden in fog: not clickable
+      ...this.salvage.filter((w) => w.salvageable && w.part.object.visible).flatMap((w) => w.part.meshes),
     ];
   }
 
@@ -607,6 +621,7 @@ export class World {
     this.salvage = this.salvage.filter((w) => !w.removed);
     // Stays in the tick: projectiles call back into the simulation when they arrive (Combat.resolveShot)
     this.effects.update(dt);
+    this.scenario?.update(dt); // [K1a] last: sees the whole tick's results (Match reads scenario.outcome after it)
   }
 
   /**
@@ -644,6 +659,7 @@ export class World {
     if (eco?.accounts) {
       eco.accounts.forEach((_, team) => { for (const r of eco.resources ?? []) mix(val(eco.amount(team, r))); });
     }
+    this.scenario?.hashInto(mix); // [K1a] without a scenario the hash is unchanged
     return h >>> 0;
   }
 }

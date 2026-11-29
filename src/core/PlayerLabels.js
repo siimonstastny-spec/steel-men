@@ -15,6 +15,7 @@
 //   cleanAvatarImage(s)   the data URL when it is a small image data URL (UI_SMALL.humanAvatar), else ''
 import { cleanAiIdentity } from '../ai/AiProfiles.js';
 import { UI_SMALL } from '../config.js';
+import { t } from '../i18n/i18n.js';
 
 const IMAGE_RE = new RegExp(UI_SMALL.humanAvatar.dataUrlPattern);
 
@@ -41,6 +42,18 @@ export function playerIsHuman(team) { return Boolean(humans[team]); }
 
 export function playerImage(team) { return humans[team]?.image ?? ''; }
 
-export function playerLabel(team) { return labels[team]?.name ?? ''; }
+/**
+ * Campaign mission: name of a non-player side (`nameKey` of sides[] in the mission JSON), translated with the current language
+ * on every call (a language change shows at the next refresh). '' outside a mission and for sides without a nameKey (the
+ * human players keep their profile nickname). UI only: the key is never read by the simulation or hashed.
+ */
+export function sideName(team) {
+  const key = globalThis.steelMen?.world?.scenario?.def?.sides?.[team]?.nameKey;
+  if (!key) return '';
+  const text = t(key);
+  return text === key ? '' : text;
+}
+
+export function playerLabel(team) { return sideName(team) || (labels[team]?.name ?? ''); }
 
 export function playerAvatarIndex(team) { return labels[team]?.avatar ?? null; }

@@ -189,6 +189,9 @@ export class ProductionManager {
     if (ai.bb.openingDone && ai.diff.combatVehicleShare > 0) {
       wants['@combatVehicle'] = Math.floor(own.crewedMechs.length * ai.diff.combatVehicleShare);
     }
+    // [P2711-W4] the attack plan's raid wants its cheap combat vehicles (#vehicleFor picks the cheapest) before the army
+    const raid = ai.attackPlan?.raidVehiclesWanted(now) ?? 0;
+    if (raid > (wants['@combatVehicle'] ?? 0)) wants['@combatVehicle'] = raid;
     // R3 (difficulty.air): aircraft – the number #airPlan wants
     const waited = this.airWaitsForPopulation;
     this.airWaitsForPopulation = false;

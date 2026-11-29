@@ -48,6 +48,9 @@ export function prepareSynth(ctx) {
   for (const id of Object.keys(PULSE_DUTY)) pulseWaves[id] = pulseWave(ctx, PULSE_DUTY[id]);
 }
 
+/** [Z1] Shared noise buffer of the prepared context ('white' | 'pink' | 'crunch'), null before prepareSynth */
+export function getNoiseBuffer(type) { return noiseBuffers[type] ?? null; }
+
 /** Fourier series of a pulse wave with the given duty cycle (cosine terms only: the phase does not matter to the ear) */
 function pulseWave(ctx, duty) {
   const n = AUDIO.pulseHarmonics + 1;
@@ -121,6 +124,58 @@ export function renderPatch(ctx, patch, dest, t0, pitch, voice) {
     if (e > end) end = e;
   }
   return end;
+}
+
+/**
+ * [Z1] Loop version of a patch (synth fallback of Loops.js): every layer rises over `a`, decays over `d` to its sustain
+ * level and then holds until the caller stops the sources (no `st`/`r`, `notes` and `delay` are ignored). Pitch / filter
+ * sweeps run once and hold their end value. sink.addSource(source) is called for every started source.
+ */
+export function renderLoop(ctx, patch, dest, t0, pitch, sink) {
+  const layers = patch.layers;
+  const count = Math.min(layers.length, AUDIO.maxLayers);
+  for (let i = 0; i < count; i++) {
+    const L = layers[i];
+    const length = (L.a || 0) + (L.d || 0);
+    const linear = L.sweep === 'lin';
+    const sweepEnd = t0 + (L.sweepTime || length);
+    const peak = L.gain ?? 1;
+    let src;
+    const noise = noiseBuffers[L.type];
+    if (noise) {
+      src = ctx.createBufferSource();
+      src.buffer = noise;
+      src.loop = true;
+      const rate = (L.rate || 1) * pitch;
+      sweep(src.playbackRate, rate, (L.rateEnd || 0) * pitch, t0, sweepEnd, linear);
+    } else {
+      src = ctx.createOscillator();
+      const wave = pulseWaves[L.type];
+      if (wave) src.setPeriodicWave(wave);
+      else src.type = OSC_TYPES[L.type] ? L.type : DEFAULT_OSC_TYPE;
+      sweep(src.frequency, (L.freq || DEFAULT_FREQ) * pitch, (L.freqEnd || 0) * pitch, t0, sweepEnd, linear);
+    }
+    const g = ctx.createGain();
+    const floor = AUDIO.envFloor;
+    g.gain.setValueAtTime(floor, t0);
+    g.gain.linearRampToValueAtTime(peak, t0 + (L.a || 0));
+    g.gain.exponentialRampToValueAtTime(Math.max(floor, peak * (L.s ?? 1)), t0 + length);
+    const f = L.filter;
+    if (f) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = FILTER_TYPES[f.type] ? f.type : 'lowpass';
+      if (f.q) filter.Q.value = f.q;
+      sweep(filter.frequency, f.freq, f.freqEnd || 0, t0, t0 + (f.time || length), false);
+      src.connect(filter);
+      filter.connect(g);
+    } else {
+      src.connect(g);
+    }
+    g.connect(dest);
+    if (noise) src.start(t0, Math.random() * noise.duration);
+    else src.start(t0);
+    sink.addSource(src);
+  }
 }
 
 function renderLayer(ctx, L, dest, t0, pitch, voice) {

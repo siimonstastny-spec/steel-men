@@ -10,7 +10,8 @@
 // Open: CommandInput → input.onStockWindow (KEYBINDINGS.stockWindow) or the button in the factory / assembly bay panel.
 // Click a row to select it, "Sell" sells one piece, Shift+click on Sell sells every piece of the type. Esc closes.
 // Styles: stock.css (loaded here).
-import { KEYBINDINGS, PART_SALE, TEAMS, ARMS } from '../config.js';
+import { KEYBINDINGS, PART_SALE, TEAMS, ARMS, SOUND_HOOKS } from '../config.js';
+import { play } from '../audio/Sound.js'; // [Z4] window open sound
 import { partIconUrl, iconVersion } from './IconRenderer.js';
 import { commandBus } from '../game/commands/CommandBus.js';
 import { sellQuote, sellValue, canSellParts, sellFactor, slotOfPath } from '../game/commands/stockCommands.js'; // also registers the command
@@ -69,6 +70,7 @@ export class StockWindow {
   open() {
     if (!this.world || this.isOpen) return;
     this.el.hidden = false;
+    play(SOUND_HOOKS.openSound); // [Z4]
     this.#render(true);
     this.timer = setInterval(() => this.#render(false), PART_SALE.refreshMs);
     this.onOpenChange?.(true);
@@ -140,7 +142,7 @@ export class StockWindow {
     const total = sel?.value ? t('stock.gainAll', { ore: sel.value.ore * sel.count, energy: sel.value.energy * sel.count }) : '';
     const pct = Math.round(sellFactor() * PART_SALE.percent);
 
-    setHtmlKeepScroll(this.el, `<div class="stk-panel" role="dialog" aria-label="${esc(t('stock.title'))}">
+    setHtmlKeepScroll(this.el, `<div class="stk-panel p9 sym" role="dialog" aria-label="${esc(t('stock.title'))}">
       <h2>${esc(t('stock.title'))}</h2>
       <p class="stk-hint">${esc(t('stock.hint', { pct }))}</p>
       <div class="stk-list" data-scroll-key="stock-list">${body}</div>

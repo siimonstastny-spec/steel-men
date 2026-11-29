@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v35';
+export const GAME_VERSION = 'v36';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -542,6 +542,13 @@ export const AIMENU = {
  */
 export const AI = {
   dataPath: './data/ai/',
+  // [K3a] campaign modes (src/ai/campaign/*, docs/notes/k3a-ai.md); balance lives in data/ai/campaign.json
+  campaign: {
+    revisitSeconds: 120,          // a reached attack point (m:/start) is not chosen again for this long
+    engageRadius: 80,             // world units – a wave this close to its target unit gets a direct attack order
+    slotMatch: 10,                // world units – a standing building this close to a fortress slot fills it
+    rebuildRetry: 20,             // s – a refused fortress rebuild is tried again after this
+  },
   perceptionInterval: 0.5,        // s – how often the team's knowledge (own units, seen enemies, memory) is refreshed
   intervals: { strategy: 1, economy: 2, construction: 1, production: 1, military: 1, scout: 3, research: 3, maintenance: 2 }, // × difficulty.thinkScale
   maxUpdateStep: 1,               // s – a longer gap between update() calls is cut to this (tab in background)
@@ -838,6 +845,16 @@ export const BAY_CREW = {
   releaseIcon: '⏏',          // grid button "let the crews out" (RobotProduction)
 };
 // --- [N2] end ---
+// --- [P2711-W1] per-player simulation options (src/game/commands/optionCommands.js, docs/notes/p2711-w1.md) ---
+// { type: 'setPlayerOption', team, key, value } – each player sends their own profile wish at match start and on change;
+// a team that never sent it (AI) has every option at `defaults`. Values are booleans only.
+export const PLAYER_OPTIONS = {
+  commandType: 'setPlayerOption',
+  keys: ['noAttackEmptyMechs'],       // noAttackEmptyMechs: the team's units never pick an enemy crewless mech on their own
+  defaults: { noAttackEmptyMechs: false },
+  settingsPath: { noAttackEmptyMechs: 'ui.noAttackEmptyMechs' }, // profile setting that feeds each option (main.js)
+};
+// --- [P2711-W1] end ---
 // --- [TEAM] fog / local team ---
 // Seats of a new game: who controls each team. 'human' = this computer, 'ai' = computer opponent (not implemented
 // yet: behaves like a passive enemy), 'remote' = another player over the network (lockstep room).
@@ -901,7 +918,8 @@ export const KEYBINDINGS = {
   cancel: ['Escape'],
   move: ['KeyM'],             // targeted: click ground = move there (same as a right click)
   stop: ['KeyH'],             // drop the current order of the selected units (halt)
-  formation: [],              // cycle the formation of the selected units (no default key – set in Settings → Controls)
+  skipDialog: ['Space'],      // [K2] campaign: vote to skip the current dialog (scnSkip)
+  formation: ['KeyV'],        // cycle the formation of the selected units ([C1-F] default V, remappable in Settings → Controls)
   deleteUnit: ['Delete'],     // destroy the selected own units (mech explodes, crew evacuates)
   wallGate: [],               // [H1] rebuild the selected full wall segments into gates (no default key – set in Settings → Controls)
   stanceRanged: ['KeyR'],
@@ -920,6 +938,7 @@ export const KEYBINDINGS = {
   stockWindow: ['KeyI'],         // [F1] open / close the part stock window (src/ui/StockWindow.js)
   perfPanel: ['F2'],             // [A4-UI] show / hide the performance overlay (src/ui/PerfPanel.js)
   chat: ['Enter', 'NumpadEnter'], // [N11] open the chat line (multiplayer only; Shift+Enter in the field = team chat)
+  jumpToAlert: ['Home'],          // [Z1] camera to the place of the last announcement (Announcer.lastAlertPosition); Space is skipDialog
   groupModifier: 'ctrl',      // 'ctrl' | 'shift' | 'alt'
   controlGroups: [
     ['Digit1', 'Numpad1'], ['Digit2', 'Numpad2'], ['Digit3', 'Numpad3'],
@@ -1278,12 +1297,13 @@ const GRAPHICS_FULL = {
 export const SETTINGS_DEFAULTS = {
   language: null,                 // null = detect from the browser the first time
   nickname: '',                   // empty = UI shows the translated "Player"
+  favoriteColor: '',              // [C1-3] favourite team colour '#rrggbb', '' = none (Settings → Game)
   keybindings: {},                // action -> list of KeyboardEvent.code, only the remapped ones
   mouse: { rotateSensitivity: 1, zoomSensitivity: 1, panSensitivity: 1, invertRotate: false, invertZoom: false, invertPan: false },
-  audio: { master: 0.8, effects: 1, music: 0.6, ui: 0.8 }, // [A6] ui = UI clicks + announcement jingles
+  audio: { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', unitVoices: true }, // [A6] ui = UI clicks; [Z1] alerts = announcements + voice, voice = 'female'|'male'|'off'
   // quality: 'full' | 'reduced' | 'custom' (always derived from `advanced`, see GRAPHICS); advanced: the individual options
   graphics: { quality: 'full', advanced: { ...GRAPHICS_FULL } },
-  ui: { alwaysShowHealthBars: false, alwaysShowBuildProgress: false, edgeScroll: true, autoAssist: true }, // autoAssist → setAutoAssist command at match start; copied to world.settings.ui by main.js; edgeScroll is read live
+  ui: { alwaysShowHealthBars: false, alwaysShowBuildProgress: false, edgeScroll: true, autoAssist: true, noAttackEmptyMechs: false }, // noAttackEmptyMechs → setPlayerOption command (P2711-W1); autoAssist → setAutoAssist command at match start; copied to world.settings.ui by main.js; edgeScroll is read live
 };
 
 /** Mouse: base values multiplied by the sensitivity setting (OrbitControls rotateSpeed / zoomSpeed) */
@@ -1333,7 +1353,7 @@ export const KEY_CATEGORIES = [
   { id: 'camera', actions: ['cameraForward', 'cameraBack', 'cameraLeft', 'cameraRight'] },
   { id: 'commands', actions: ['eject', 'dropLeft', 'dropRight', 'attackMove', 'guard', 'patrol', 'cancel', 'move', 'stop', 'deleteUnit', 'stanceRanged', 'stanceMelee',
     'behaviourAggressive', 'behaviourDefensive', 'behaviourPassive', 'repair', 'formation', 'wallGate'] },
-  { id: 'general', actions: ['rotateBuilding', 'idleCrew', 'idleBuilder', 'idleDrill', 'fullscreen', 'diplomacy', 'stockWindow', 'chat', 'perfPanel'] },
+  { id: 'general', actions: ['rotateBuilding', 'idleCrew', 'idleBuilder', 'idleDrill', 'fullscreen', 'diplomacy', 'stockWindow', 'chat', 'perfPanel', 'skipDialog', 'jumpToAlert'] }, // [K2] skipDialog, [Z1] jumpToAlert
 ];
 export const KEY_ACTIONS = {
   camera: KEY_CATEGORIES.find((c) => c.id === 'camera').actions,
@@ -1398,6 +1418,62 @@ export const AUDIO = {
   // Master limiter (keeps a big battle from clipping)
   compressor: { threshold: -14, knee: 8, ratio: 6, attack: 0.003, release: 0.2 },
   musicTracks: { menu: '', game: '' }, // track -> file under basePath; empty = no music (planned: music/menu.ogg, music/game.ogg)
+  // [Z1] files: decoding / per-file processing (start, end, fadeOut … come from the event data)
+  categories: ['effects', 'ui', 'alerts'],      // buses an event may use (music has its own API)
+  absoluteUrl: /^(?:[a-z]+:|\/|\.\.?\/)/i,       // file paths matching this are used as they are (not under basePath)
+  decodeSampleRate: 48000,                       // OfflineAudioContext used to decode before the first user gesture
+  defaultRate: 1,                                // file playbackRate when the event sets no rate
+  maxVoiceNodes: 7,                              // inserted nodes per voice, worst case: fade, radio hp + lp + shaper, fog low-pass, panner, radio hiss gain
+  // [Z1] radio / walkie-talkie voice: an event with "radio": true uses preset 'default', "radio": "name" a named one
+  radioPresets: {
+    default: {
+      highpassHz: 300, lowpassHz: 3400, q: 0.7, // band-pass of a radio voice
+      drive: 2.2,                    // soft clipping amount of the WaveShaper (0 = clean)
+      noiseGain: 0.025,              // hiss under the voice (white noise through the same band-pass)
+      clickEvent: 'radioClick',      // sound event before and after the voice (squelch); '' = none
+      leadSec: 0.09,                 // the voice starts this long after the opening click
+      tailSec: 0.03,                 // the closing click this long after the voice ends
+    },
+  },
+  shaperSamples: 1024,                           // WaveShaper curve length (built once per preset)
+  // [Z1] announcement voices: settings.audio.voice picks the speaker; file = voicePath with {voice} and {id} replaced
+  voices: ['female', 'male'],                    // speakers with files (settings value 'off' = earcon only)
+  voiceOff: 'off',
+  voicePath: 'voice/{voice}/{id}.wav',           // under basePath
+  voiceEvent: { category: 'alerts', radio: true, gain: 1, priority: 10, maxPerEvent: 1, minIntervalMs: 0 }, // defaults; data voices{} overrides
+  // [Z4] impact / melee sound by weapon data (Sound.impactSoundEvent / meleeSoundEvent, used by Combat.js / Effects.js)
+  impactEvents: { metal: 'impactMetal', ground: 'impactGround', energy: 'impactEnergy' },
+  meleeEvents: { slash: 'meleeSlash', crush: 'meleeCrush' },
+  meleeSlash: {                                  // melee weapons that cut (the rest crush)
+    ids: ['bladeFist', 'katana', 'laserSword', 'alienClaw', 'multiClaw', 'rotaryBlade', 'axe'],
+    idParts: ['blade', 'sword', 'claw', 'katana', 'axe', 'saw'],
+  },
+  // [Z4] crew responses (CrewVoice.js); lines, speakers, cooldowns and file pattern are in data/sounds.json → crew
+  // [Z5] unit sounds (UnitSounds.js); caps, thresholds and event names are in data/sounds.json → unitSounds
+  unitSoundSlots: 8,               // pooled engine loops / step timers (data maxEngines / steps.maxMechs are capped by this)
+  unitSoundDefaultHz: 10,          // scans per second when the data sets no updateHz
+  unitStepStartJitter: 0.25,       // s – random delay of a mech's first step
+  crewPath: 'voice/crew/{speaker}/{line}_{n}.wav', // under basePath
+  crewEvent: { category: 'alerts', radio: true, gain: 0.9, priority: 9, maxPerEvent: 1, minIntervalMs: 0 }, // data crew.event overrides
+  // [Z1] fog of war (setAudibilityTest): positional sounds at points the local player cannot see
+  fog: { gain: 0.5, lowpassHz: 900 },            // ~-6 dB and muffled
+  // [Z1] announcements (Announcer.js; classes, cooldowns, earcons and voices are in data/sounds.json → announcements)
+  announcer: {
+    maxQueue: 3,                   // waiting announcements (one plays at a time)
+    voiceGapSec: 0.06,             // pause between the earcon and the voice
+    gapSec: 0.25,                  // pause between two announcements
+    duckGain: 0.35,                // effects bus × this while an announcement plays (~-9 dB); a class may set duckGain
+    duckAttackSec: 0.08,           // ramp down
+    duckReleaseSec: 0.45,          // ramp back up after the announcement
+    minDurationSec: 0.3,           // an announcement that played nothing (audio locked) still blocks the queue this long
+  },
+  // [Z1] loops (Loops.js): engines, mining, construction … (hooks in phase Z5)
+  maxLoops: 8,                     // audible loops at once (the nearest / loudest win)
+  maxLoopHandles: 96,              // loops that may exist (audible or not)
+  loopFadeInSec: 0.25,
+  loopFadeOutSec: 0.35,
+  loopUpdateSec: 0.2,              // real seconds between two re-rankings / gain updates (updateLoops)
+  loopGainSmoothSec: 0.12,         // time constant of a loop's gain / pan changes
 };
 
 /**
@@ -1407,23 +1483,96 @@ export const AUDIO = {
 export const SOUND_HOOKS = {
   // GameSounds: local-team announcements found by polling the world (read only)
   pollIntervalSec: 0.25,       // real seconds between two looks at the world (construction finished, HP lost)
-  attackCooldownSec: 25,       // real seconds between two "base under attack" announcements
-  attackMinHpLoss: 1,          // HP a local unit / building must lose between two polls to count as attacked
+  attackMinHpLoss: 1,         // HP a local unit / building must lose between two polls to count as attacked
   silentTickGap: 15,           // more sim ticks than this between two polls (hidden tab, fast-forward): changes are taken silently
   productionEvents: {          // Production item kind -> announcement of the local team (kinds not listed: silent)
-    vehicle: 'unitReady', crew: 'unitReady', mech: 'unitReady', research: 'researchComplete', analysis: 'researchComplete',
+    vehicle: 'vehicleReady', crew: 'crewReady', mech: 'mechReady', research: 'researchComplete', analysis: 'researchComplete', // [Z4] split unitReady
   },
+  // [Z4] GameSounds announcements / sounds found by polling (presentation only)
+  lostCrew: 'crewLost', lostBuilding: 'buildingLost', lostUnit: 'unitLost',
+  superweaponReadyState: 'ready',          // structure.superweapon.state that announces superweaponReady
+  objectiveEvents: { active: 'objectiveNew', done: 'objectiveDone', failed: 'objectiveFailed' }, // campaign objective state -> announcement
+  openSound: 'uiOpen',                    // a window opens (Settings; stock / diplomacy: see docs/notes/z4-audio-hooks.md)
+  allySignal: 'allySignal',               // Pings: announcement of a received ally ping (own ping: PING.sound)
+  jumpSound: 'jumpJet',                   // a visible mech took off (inFlight false → true)
+  cloakSound: 'cloakOn',                   // a visible / own unit cloaked or uncloaked
+  // [Z4] BuildMenu: refusal sounds by reason, confirmed placement
+  queueFullSound: 'queueFull',
+  buildInvalidSound: 'buildInvalid',
+  buildPlaceSound: 'buildPlace',
+  // [Z4] CommandInput: selection / order sounds (crew responses: CrewVoice)
+  selectSound: 'select',
+  orderSound: 'orderAck',
+  attackOrders: ['attack', 'attackMove'],  // submitted command types that make an order an "attack" response
+  moveOrders: ['move', 'guard', 'patrol', 'board', 'helpBuild', 'harvest', 'salvage', 'deliver', 'repairUnit', 'collect', 'enterBay', 'joinBay'],
   // Effects.burst: sound of an explosion without an explicit `sound` option, by its size multiplier
   burstLargeSize: 1.5,         // size >= this = explosionLarge, smaller = explosionSmall
   // UiSounds: delegated document listeners
   clickSelector: 'button, .menu-btn, [role="button"]',
   ignoreSelector: ':disabled, .empty, [aria-disabled="true"]',
   hoverThrottleMs: 90,         // at most one hover sound per this many ms
-  lowPowerCooldownMs: 20000,   // EconomyAlerts: shortest gap between two lowPower sounds (energy flickering around the limit)
+  // [Z1] announcement cooldowns (attack 25 s, lowPower 20 s …) moved to data/sounds.json → announcements[id].cooldownMs
   // Refusal notices (BuildMenu.notify): sound of a refusal, and of a refusal for missing resources
   refusalSound: 'uiError',
   fundsSound: 'lowFunds',
 };
+
+// --- [C1-objMarker] campaign objective markers: world pin + minimap mark (src/ui/campaign/ObjectiveMarkers.js, Minimap.setMarkers) ---
+export const OBJECTIVE_MARKER = {
+  colors: { main: '#ffd23f', side: '#5ad1ff', bonus: '#b6f06a' }, // by objective kind
+  fallbackColor: '#ffd23f',
+  worldHeight: 9,            // hover height of the pin tip above the ground (world units)
+  worldSize: 2.6,            // pin radius
+  ringRadius: 5,             // ground ring radius
+  ringWidth: 0.5,            // ground ring thickness
+  bobAmplitude: 0.8,         // up / down motion of the pin
+  bobSpeed: 2.2,             // rad/s
+  spinSpeed: 1.2,            // rad/s
+  opacity: 0.9,
+  minimapRadius: 5,          // diamond half-size on the minimap (px at MINIMAP.size, scaled like the other marks)
+  minimapRingRadius: 9,      // pulsing ring around it
+  minimapPulseSpeed: 3,      // rad/s of the ring pulse
+  minimapLineWidth: 2,
+};
+// --- [C1-objMarker] end ---
+
+// --- [C1-hudColor] HUD / radar colour from the player's chosen colour (src/ui/playerUiColor.js) ---
+export const HUD_COLOR = {
+  minLightness: 0.52,        // primary is lightened to at least this HSL lightness (dark / black player colours stay readable)
+  maxLightness: 0.78,        // ...and darkened to at most this (white player colours)
+  minSaturation: 0.30,       // grey / white colours get this much saturation so the frame artwork still shows a tint
+  maxSaturation: 0.95,       // extreme saturation is calmed to this
+  accentLightnessAdd: 0.16,  // accent = primary, lighter by this (HSL lightness, clamped to accentMaxLightness)
+  accentMaxLightness: 0.85,
+  accentHueShift: 0,         // degrees added to the primary hue for the accent (0 = same hue)
+  neonLightness: 0.60,       // neon edges: same hue, this lightness (clamped by min/max above) and primary saturation
+  panelSaturation: 0.38,     // steel panel tint: primary hue with this saturation (scaled by primary saturation)
+  panelTopLightness: 0.17,
+  panelBottomLightness: 0.10,
+  panelAlpha: 0.93,
+  frameBaseHue: 206,         // hue (deg) of the blue frame artwork (#3ea6ff); the frame filter rotates it onto the player hue
+  frameSaturate: 1.4,        // saturate() part of the frame filter
+  // [C2-2] neutral grey (docs/roadmap/c2-ui-frame.md ch. 6): colours with saturation below the threshold get no hue at all –
+  // grayscale frame filter, light grey neon / accent, untinted panels. The numbers are estimates, tuned by eye later.
+  neutralSaturation: 0.12,   // HSL saturation below this = grey / black / white player colour
+  neutralBrightnessBase: 1.35,   // brightness() of the frame filter = base + light × player lightness (black ≈ base: lines stay light)
+  neutralBrightnessLight: 0.45,
+  neutralContrast: 1.1,      // contrast() part of the neutral frame filter
+  neutralNeonLightness: 0.88,     // neon (HSL lightness, saturation 0): light grey for a mid grey player …
+  neutralNeonLightnessDark: 0.95, // … and almost white for a black one (blended by darkness of the player colour)
+  neutralAccentLightnessAdd: 0.10,
+  neutralPanelAlpha: 0.93,
+};
+// --- [C1-hudColor] end ---
+
+// --- [C2-2] HUD cell labels (src/ui/OptionGrid.js): soft hyphens for long words that have none in i18n ---
+export const HUD_LABEL = {
+  hyphenMinWord: 8,          // words (letters) at least this long may get soft hyphens
+  hyphenMinPiece: 3,         // no piece shorter than this on either side of a hyphen
+  vowels: 'aeiouyáéíóúůýěöüäAEIOUYÁÉÍÓÚŮÝĚÖÜÄ',
+  letters: 'a-zA-ZáéíóúůýěčďňřšťžÁÉÍÓÚŮÝĚČĎŇŘŠŤŽöüäÖÜÄ',
+};
+// --- [C2-2] end ---
 
 /**
  * In-game HUD (src/ui/Hud.js and its panels, styles in src/ui/hud.css). Faction tint comes from
@@ -2490,6 +2639,151 @@ export const MAP_STYLE = {
 };
 // --- [A8-style] end ---
 
+// --- [K11-terrain] terrain look: smooth painted type transitions + procedural detail (src/render/terrain/, docs/notes/k11-terrain.md) ---
+// Visual only (never read by the simulation). Layer colours come from the planet palette (MAP_PLANETS[p].colors /
+// MAPS.ascii.colors; A8 types: MAP_TERRAIN.colors mixed into the base ground by typeTint); this section holds the shape.
+export const TERRAIN_LOOK = {
+  enabled: true,               // false = old vertex-colour look
+  debugTiming: false,          // true = console timing of masks, detail textures, rock field / meshes (load time)
+  lowQualityLevels: ['low'],   // effective building quality levels (Graphics.getBuildingQuality) that use the simple path
+  // mask layout (shader slots: ascii 4, types 4, extra 3). Names = CELL keys (AsciiMap) / MAP_TERRAIN.types
+  channels: {
+    ascii: ['concrete', 'field', 'fieldCore', 'rift'],
+    types: ['dust', 'rubble', 'mud', 'ice'],
+    extra: ['lavaEdge'],
+    wallCell: 'wall',          // cells that cast the contact shadow (wall AO)
+  },
+  baseLayer: 'grass',          // palette key of the base ground (everything not covered by another layer)
+  mask: {
+    texelsPerCell: 4,          // mask resolution per map cell (lowered automatically to fit maxSize)
+    maxSize: 1024,             // px – largest mask texture side
+    blendWidth: 3.5,           // units – blur radius of the type masks (rounded corners, transition width)
+    blurPasses: 2,             // box blur passes (2 ≈ triangle, 3 ≈ Gaussian)
+    wallAoWidth: 5,            // units – blur radius of the wall contact shadow
+  },
+  edge: {
+    noise: 0.9,                // how far noise moves the transition edge (share of the soft ramp)
+    softness: 0.14,            // half width of the sharpened ramp (0.5 = as blurred, small = crisp edge)
+    scale: 46,                 // units – tile of the edge noise (larger = longer waves)
+    heightBlend: 0.35,         // how much the detail height decides the transition (ground grows into joints / cracks)
+    depth: 0.12,               // blend depth of the height blend (small = crisp, large = soft mix)
+  },
+  detail: {
+    size: 512,                 // px – side of the two detail textures
+    anisotropy: 4,
+    seed: 1311,
+    fineScale: 10,             // units – tile of detail1 (grain, pebbles, blotches, scratches)
+    coarseCells: 4,            // map cells per tile of detail2 (slabs = one per cell, cracks, tufts)
+    coarseScaleFallback: 7,    // units per "cell" when the map has no grid
+    macroScale: 380,           // units – tile of the macro variation (against visible tiling)
+    macroStrength: 0.22,       // ± brightness share of the macro variation
+    macroBlotch: 0.45,         // share of the macro noise in the blotch mix (large stains)
+    grain: { period: 8, octaves: 5 },
+    blotch: { period: 3, octaves: 4, contrast: 0.2 },
+    pebbles: { cells: 30, chance: 0.55, radius: [0.18, 0.46] }, // smaller, more varied (round 2: "pimples" on the Moon)
+    scratches: { count: 70, length: [0.04, 0.16], width: 1.3, strength: [0.4, 1] }, // length = share of the tile
+    slabs: { splitChance: 0.3, jointWidth: 2.2, chip: 0.6, chipPeriod: 12 }, // px
+    cracks: { cells: 5, width: 2.2, warp: 0.06, warpPeriod: 6, presence: 0.48, presencePeriod: 3, fineStrength: 0.6 },
+    tufts: { count: 1400, radius: [0.008, 0.026], power: 1.0 }, // radius = share of the tile
+  },
+  bump: { strength: 1.6, fadeNear: 220, fadeFar: 520 }, // units of view distance where the bump fades out
+  wallAo: 0.45,                // darkening at walls
+  scree: { strength: 0.85, from: 0.08, to: 0.45, bump: 0.12 }, // rock-coloured gravel at wall feet (wall proximity range)
+  typeTint: 0.6,               // A8 type colour share over the base ground colour
+  // Layer recipes (0..1 unless noted): blotch = colour → colorB by stains, grain = fine tone, pebbles, scratches,
+  // slabs = slab joints, slabTone = per-slab tone, cracks, tufts = clumps in colorC; height = blend height,
+  // bump = relief depth (units), rough = roughness, settle = overlay fills low spots, opacity = overlay strength,
+  // glow / glowIntensity = emissive colour in cracks. colorB = color × shadeB (→ tintB by tintBMix), colorC likewise.
+  layerDefaults: {
+    color: null, shadeB: 0.78, tintB: null, tintBMix: 0, shadeC: 1.15, tintC: null, tintCMix: 0,
+    blotch: 0.4, grain: 0.2, pebbles: 0, scratches: 0, slabs: 0, slabTone: 0, cracks: 0, tufts: 0,
+    height: 0.45, bump: 0.05, rough: 0.95, settle: 0, opacity: 0.9, glow: null, glowIntensity: 0,
+  },
+  layers: {
+    grass: { blotch: 0.55, grain: 0.22, pebbles: 0.12, cracks: 0.05, tufts: 0.8, shadeB: 0.85, tintB: 0x8a7c55, tintBMix: 0.3, tintC: 0x6c7848, tintCMix: 0.35, bump: 0.06, rough: 0.97 },
+    concrete: { height: 0.55, blotch: 0.45, grain: 0.16, pebbles: 0.04, scratches: 0.5, slabs: 1, slabTone: 0.16, cracks: 0.75, bump: 0.05, rough: 0.88 },
+    field: { height: 0.4, blotch: 0.5, grain: 0.3, pebbles: 0.7, scratches: 0.1, cracks: 0.15, shadeB: 0.8, bump: 0.08, rough: 1 },
+    fieldCore: { height: 0.42, blotch: 0.6, grain: 0.32, pebbles: 0.9, cracks: 0.2, shadeB: 0.75, bump: 0.09, rough: 1 },
+    rift: { height: 0.1, blotch: 0.4, grain: 0.35, pebbles: 0.3, cracks: 0.9, shadeB: 0.6, bump: 0.1, rough: 1 },
+    dust: { height: 0.3, blotch: 0.4, grain: 0.12, pebbles: 0.05, scratches: 0.05, settle: 1, bump: 0.03, rough: 1 },
+    rubble: { height: 0.6, blotch: 0.5, grain: 0.3, pebbles: 1, cracks: 0.3, bump: 0.12, rough: 1 },
+    mud: { height: 0.25, blotch: 0.6, grain: 0.15, pebbles: 0.1, settle: 0.6, shadeB: 0.7, bump: 0.04, rough: 0.55 },
+    ice: { height: 0.5, blotch: 0.35, grain: 0.1, cracks: 0.6, shadeB: 0.9, bump: 0.04, rough: 0.35 },
+    lavaEdge: { height: 0.35, blotch: 0.5, grain: 0.3, cracks: 1, opacity: 0.95, bump: 0.08, rough: 0.9, glow: 0xff5a14, glowIntensity: 1.2 },
+  },
+  // Surface styles: per-layer overrides of `layers` (planets without a style use the plain recipes)
+  styles: {
+    // Earth / maps without a planet: greener living grass with clear tufts and dry patches (palette colour stays for the minimap)
+    temperate: { grass: { color: 0x56683a, grain: 0.3, blotch: 0.65, tufts: 1, shadeB: 0.85, tintB: 0x857a4c, tintBMix: 0.4, tintC: 0x76973f, tintCMix: 0.6 } },
+    regolith: { grass: { tufts: 0, pebbles: 0.55, grain: 0.5, blotch: 0.6, cracks: 0.08, shadeB: 0.7, bump: 0.1, tintB: null, tintC: null } },
+    rock: { grass: { tufts: 0, pebbles: 0.75, grain: 0.45, cracks: 0.4, shadeB: 0.7, bump: 0.12, tintB: null, tintC: null } },
+    desert: { grass: { tufts: 0, pebbles: 0.85, grain: 0.55, blotch: 0.85, cracks: 0.2, shadeB: 0.68, bump: 0.12, tintB: null, tintC: null } },
+    sulfur: { grass: { tufts: 0, pebbles: 0.35, grain: 0.4, cracks: 0.55, blotch: 0.85, shadeB: 0.75, bump: 0.1, tintB: 0x9a8a3a, tintBMix: 0.45, tintC: null } },
+    deck: {
+      grass: { tufts: 0, pebbles: 0, grain: 0.1, slabs: 0.7, slabTone: 0.1, scratches: 0.4, cracks: 0.1, tintB: null, tintC: null },
+      concrete: { slabs: 1, cracks: 0.3 },
+    },
+  },
+  planetStyle: { earth: 'temperate', mercury: 'regolith', moon: 'regolith', asteroid: 'rock', mars: 'desert', venus: 'sulfur', interior: 'deck', station: 'deck' },
+  defaultStyle: 'temperate',   // style of maps without a planet / planets not listed
+};
+
+// Natural rock for walls ('#' boxes), rock blocks and rubble (src/render/terrain/RockGeometry.js, RockMaterial.js).
+// Geometry is visual only: nav / LOS / wall lines still use the obstacle boxes; the crest stays near the obstacle height.
+export const ROCK_LOOK = {
+  enabled: true,               // false = old masonry blocks (MapFx stone)
+  latticePerCell: 2,           // wall vertices per map cell along x / z (world lattice, 2 = 3.5 units on 7-unit cells)
+  localStep: 3,                // units – vertex spacing of rocks / rubble (and walls of maps without a grid)
+  verticalStep: 3.5,           // units – vertical vertex spacing of the faces
+  minRows: 3,                  // at least this many vertical segments per face
+  faceInset: 1.2,              // units – wall faces are tested this far from their ends for "covered by a neighbour"
+  faceHidden: 0.6,             // units – a face whose whole tested line is this deep inside the wall mass is left out
+  deepFrom: 6,                 // units inside the wall: the crest starts following the coarse lattice (bilinear) …
+  deepTo: 8,                   // … and follows it fully from here (must be ≥ edgeBand: no sideways relief there)
+  deepMargin: 1,               // units of safety: a lattice cell is drawn coarse when its corners are ≥ deepTo + cell/2 + this deep
+  fieldTexel: 1.75,            // units – raster of the wall distance / height field (raised automatically to fit fieldMax)
+  fieldMax: 1024,              // px – largest field side
+  heightBlur: 5,               // units – the per-wall heights are smoothed over this radius (no steps between pieces)
+  edgeBand: 4,                 // units – how deep from the wall face the side relief reaches
+  crestDrop: 0.22,             // share of the height the crest falls towards the face (rounded, broken top edge)
+  crestWidth: 3.5,             // units from the face over which the crest rises to full height
+  topNoise: 0.14,              // ± share of the height (uneven top)
+  topScale: 9,                 // units – feature size of the top noise
+  plateauNoise: 0.18,          // ± share of the height: low swell deep inside wide walls (no flat slab tops)
+  plateauScale: 30,            // units – feature size of that swell
+  sideAmp: 1.3,                // units – sideways relief of the faces (noise)
+  sideScale: 5,                // units – feature size of the side noise
+  taper: 0.9,                  // units the face leans in towards the top
+  flare: 1.6,                  // units the foot spreads out (talus)
+  overhang: 0.7,               // extra outward noise on the upper part (small overhangs)
+  strataSpacing: 2.6,          // units – height of the rock layers (ledges in the silhouette)
+  strataDepth: 0.45,           // units – ledge depth
+  footHeight: 2.2,             // units above the terrain where the rock blends into the ground colour
+  // shape details of the displacement (RockGeometry): rounded-box radius share of standalone rocks, min height (units),
+  // plateau swell ramp (× crestWidth), overhang band (share of the height) and noise scale (× sideScale),
+  // strata noise scale (× sideScale) / warp (layers), ledge profile (smoothstep edges within one layer)
+  shape: {
+    roundShare: 0.55, minHeight: 0.2, plateauRamp: 3, overhangFrom: 0.55, overhangTo: 0.9, overhangScale: 0.6,
+    strataNoiseScale: 2, strataWarp: 0.8, ledge: [0.2, 0.55, 0.75],
+  },
+  noiseSeed: 7331,             // + map seed (MAP_STYLE.wallSeed + map id hash)
+  rubble: { noise: 1.6, crestDrop: 0.45, taper: 0.4 }, // overrides for blockArea rubble heaps (local mode)
+  boulder: { crestDrop: 0.35, sideAmp: 1.1 },          // overrides for round rocks (obstacles with radius)
+  material: {
+    fineScale: 6,              // units – triplanar tile of the fine detail (detail1)
+    coarseScale: 22,           // units – triplanar tile of cracks / tone (detail2)
+    macroScale: 160,           // units – large colour variation
+    grain: 0.35, blotch: 0.55, cracks: 0.9, strataContrast: 0.28, strataLine: 0.5, strataWarp: 1.4,
+    shadeB: 0.62,              // colorB (blotches) = rock colour × shadeB
+    topDust: 0.55,             // up-facing surfaces take the ground colour (dust / moss on top)
+    footBlend: 0.7,            // ground colour at the foot (footHeight)
+    bump: 0.085,               // units – relief depth (cracks, strata)
+    roughness: 0.95,
+    colorBoost: 1.25,          // rock colour = planet ridge colour × boost (the detail darkens it again)
+  },
+};
+// --- [K11-terrain] end ---
+
 // --- [SHIFT_BATCH] Shift + click on a production button queues several pieces (BuildMenu / RobotProduction) ---
 export const SHIFT_BATCH = {
   count: 5, // pieces queued by one Shift + left click (each one is a normal queueUnit / queuePart command)
@@ -3250,7 +3544,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 9; // 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 18; // 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -3582,3 +3876,300 @@ export const PROC_SUPERWEAPON_FX = {
   demo: { spacing: 120, flightTime: 3.2, radius: 30 },
 };
 // --- [B3] end ---
+
+// --- [K1] campaign scenario engine (src/game/scenario/**, docs/campaign/DESIGN.md, docs/notes/k1-interfaces.md) ---
+// Simulation constants of the mission scenario. Values marked ★ in DESIGN are defaults; balance numbers live in
+// data/campaign/profiles.json (DIFFICULTY.md), never here. Owners add their keys only through the coordinator.
+export const SCENARIO = {
+  evalEveryTicks: 6,           // zones + triggers evaluated when tick % this === 0 (5× per second at 30 Hz)
+  forcesEveryTicks: 15,        // scripted forces (waves, patrols, hold) re-plan their orders this often
+  maxScriptedUnits: 160,       // live scripted units per mission (coop.maxUnits overrides); waves are cut from the end
+  missionsUrl: './data/campaign/missions/', // <id>.json (MissionLoader)
+  campaignsUrl: './data/campaign/',         // <campaignId>.json, profiles / characters / loadouts / entities .json
+  campaigns: ['mercury', 'venus', 'earth', 'mars'], // order in the campaign menu (data decide what is inside)
+  debugCampaigns: ['test'],    // appended to the menu with ?testCampaign=1 (data/campaign/test.json, "debug": no tech filter)
+  zoneWallMargin: 1,           // cells around a marker on wall substrate `B` that still count as inside its zone
+  startBaseHalf: 80,           // world units – half side of the square used by `place.base: "start"` auto-layout (36 fits < 5 buildings, K1c)
+  spawnSpacing: 9,             // world units between spawned / pre-placed units of one group
+  orderSpacing: 8,             // world units – spread of a group around its order point
+  baseGap: 10,                 // world units – free lane between buildings of an auto-laid base
+  baseScanStep: 2,             // world units – candidate grid step of BasePlacer.layoutBase
+  baseDefaultHalf: 12,         // world units – half side of a building without a footprint
+  baseClearHalf: 14,           // world units – free square in the middle of a base laid around a start
+  entityDefaultHalf: 10,       // world units – half side of an entity spawned at a point (no marker rect)
+  entityDefaultHeight: 10,     // world units – block height without visual.height
+  entityWallLift: 1,           // world units – an entity block on wall cells stands this much above the highest wall
+  entityBlastFalloff: 0.5,     // share of the blast damage at the edge of an entity's explosion
+  structureSpacingMul: 3,      // × spawnSpacing between several structures / entities of one placement spec at a point
+  baseOverflowGrow: 2,         // BasePlacer: the search area grows this many rect sizes per side for buildings that do not fit
+  entityColor: '#9aa0a6',      // entity block colour without visual.color
+  entityVisualGrow: 0.3,       // world units an entity block on wall cells is wider (no z-fighting with the walls)
+  entityAimFactor: 0.5,        // aim point of an entity at this share of its block height
+  autopilot: { everyTicks: 30, reissueTicks: 150, holdRadius: 40, engageRadius: 120, strayFactor: 3, heroSafeDist: 150, heroThreatRadius: 120, heroZoneWaitSeconds: 8 }, // test driver (scripts/autopilot.js): think, re-order, hold radius, holdBase goes after enemies this close to the held point; strayFactor: holdBase / route calls back a unit further than strayFactor × radius from the point; heroSafeDist: hero keeps this far behind the group / runs this far from a threat; heroThreatRadius: a hostile mobile unit this close makes the hero walk away; heroZoneWaitSeconds: the group holds a hero zone this long → the hero goes in even with hostiles around
+  dialogDefaultSeconds: 4,     // dialog line without `seconds`
+  hintDefaultSeconds: 6,       // hint without `seconds`
+  heroHpMul: 1,                // fallback hero HP multiplier when the difficulty profile has none
+  coop: {
+    giveMax: 5000,             // scnGive: most ore + energy one team may send per tick ★
+    reinforce: { cost: { ore: 600 }, cooldownSeconds: 180 }, // scnReinforce ★
+  },
+  // [K3a] civilians mode (Forces.js, docs/notes/k3a-forces.md)
+  civPauseSeconds: 4,          // shortest pause of a civilian between walks
+  civPauseRandomSeconds: 6,    // + world.rng up to this many seconds
+  civAlertSeconds: 3,          // how long a hit counts as "fighting nearby"
+  civAlertRadius: 60,          // world units around the victim / shooter of a hit
+  civFleeDistance: 50,         // world units of one flight
+  civFleeReplanSeconds: 2,     // a fleeing civilian re-aims this often
+  civCombatEvents: 32,         // ring buffer size of recent hits
+  civMapMargin: 10,            // world units – a flight ends this far from the map edge
+  // [K3b] entity mechanics (docs/notes/k3b-*.md)
+  chainDelay: 0.5,             // s – chain explosion delay of an entity without data chainDelay (k3b/chain.js)
+  gateOpenScale: 0.12,         // height share of an open gate block (Entities.js)
+  convoy: { speed: 0.6, stopAt: 90, spacing: 18, checkTicks: 10, resumeTicks: 60, arriveRadius: 14, catchupGap: 1.5, catchupMul: 1.5, lagFactor: 2.5, leaderSlowMul: 0.5, retryTicks: 90, maxTries: 3, zoneMargin: 10 }, // k3b/convoy.js escort column; zoneMargin: end slots keep this far inside a final marker zone (at most half the side)
+};
+// --- [K1] end ---
+// --- [K7-net] co-op campaign network (src/net/CoopSession.js, Lobby mode 'coop', docs/notes/k7-net.md) ---
+export const COOP = {
+  seats: 2,                  // Lobby: side A (seat 0) + side B (seat 1)
+  idMaxLength: 32,           // campaign / mission id length accepted in a mission choice
+  progressMaxBytes: 2048,    // published host progress: bonus lists dropped above this, then the done maps
+  progressMaxCampaigns: 16,
+  fingerprintMaxLength: 64,  // presence / state data fingerprint length accepted
+  resumeKey: 'steelMen.coopResume', // sessionStorage key of the Next / Retry reload resume
+  resumeMaxAgeMs: 120000,    // an older resume is ignored
+  resumeTimeoutMs: 90000,    // reconnect attempts after the reload give up after this
+  resumeRetryMs: 1500,       // pause between two reconnect attempts
+  goRepeatMs: 300,           // the host's Next / Retry notice re-sent this often…
+  goTimeoutMs: 3000,         // …until the guest acknowledges or this passes (the host reloads anyway)
+  reloadDelayMs: 250,        // the guest's acknowledgement gets out before its reload
+  ackRepeat: 2,              // acknowledgements sent by the guest
+  resumePasswordMax: 64,     // longest room password kept for the resume
+};
+// --- [K7-ui] co-op campaign UI (src/ui/campaign/CoopLobby.js, CoopPanel.js, docs/notes/k7-ui.md) ---
+export const COOP_UI = {
+  visibility: 'code',        // coop games are joined by code only (not listed in the MP game list)
+  givePresets: [{ ore: 100 }, { ore: 500 }, { energy: 100 }, { energy: 500 }], // "send resources" buttons (simulation caps: SCENARIO.coop.giveMax)
+  statusPollMs: 500,         // in-game panel: how often world.scenario.coopStatus() is read (wall clock, UI only)
+  sentFlashMs: 700,          // "sent" flash on a button (CSS 0.7s)
+  maxProgressIndex: 1000,    // sanity cap of the host progress received over the network (unlocked)
+};
+// --- [K7] end ---
+// --- [K5] campaign II map mechanics, cutscene, ship launch (src/game/scenario/k5/, src/ui/campaign/k5/, docs/notes/k5-w1.md, k5-w2.md, k5-w3.md) ---
+export const MECHANICS = {
+  floodPushMargin: 6,         // FLOOD: a unit in a flooded zone is sent this far past the edge (+ its radius)
+  shadeRef: 'm:u',            // default shade zone reference (SUN, FRONT)
+  sunPeriod: 90,              // s, whole furnace cycle
+  sunWarn: 10,                // s, warning before the burn
+  sunBurn: 20,                // s, burn phase
+  sunPulse: 1,                // s between damage pulses
+  sunDamage: 40,              // energy damage per pulse
+  frontBands: 8,              // number of strips across the map
+  frontBandSeconds: 60,       // s until the next strip burns
+  frontPulse: 1,              // s between damage pulses behind the line
+  frontDamage: 60,            // energy damage per pulse behind the line
+  stormPeriod: 120,           // s, whole storm cycle
+  stormWarn: 10,              // s, warning before the storm
+  stormDuration: 30,          // s, storm phase
+  stormSightMul: 0.4,         // sight multiplier during the storm
+  stormWarnIntensity: 0.35,   // UI storm intensity reached at the end of the warning
+  stormRampSeconds: 3,        // UI ramp in / out of the storm intensity
+  cineStepSeconds: 3,         // s, cutscene step without `seconds`
+  cineQueueMax: 8,            // max waiting cutscenes (more are dropped with a warning)
+  launchIntervalSeconds: 20,  // s between ship launches (shipLaunch without `interval`)
+  launchTagRadius: 40,        // world units, search radius of the tagged entity at a ramp
+  launchFxSeconds: 8,         // s, lift-off effect length reported to the UI
+  // [K8] ARTY / SHIELD / FLOOD (docs/notes/k8-arty.md, k8-w1.md)
+  artyRadius: 20, artyWarnSeconds: 4, artyIntervalSeconds: 12, artyDamage: 120, artyDamageType: 'physical',
+  shieldCheckSeconds: 0.2, floodPeriodSeconds: 40, floodWarnSeconds: 5, floodFloodedSeconds: 15,
+  ui: { // view only (src/ui/campaign/k5/shared.js: uiConst(key, fallback))
+    // [K8] ARTY circles, shield bubble, flood overlay (src/ui/campaign/k8/*)
+    artyMaxCircles: 32, artyLift: 0.6, artyRingWidth: 0.08, artySegments: 48, artyImpactSeconds: 0.9, artyImpactGrow: 0.4,
+    artyWarnColor: 0xff3b1f, artyFillColor: 0xff6a2a, artyImpactColor: 0xffd27a, artyFillLevel: 0.35, artyPulseHz: [1.5, 6],
+    artyStaleSeconds: 2,
+    shieldMaxBubbles: 24, shieldColor: 0x4fc3ff, shieldFlashColor: 0xd8f4ff, shieldLevel: 0.28, shieldFlashSeconds: 0.35, shieldPulseHz: 0.8,
+    shieldGrow: 1.35, shieldPad: 1.5, shieldMinHeight: 4, shieldUpSeconds: 0.5, shieldHeightScale: 1.2, shieldSegments: [24, 10],
+    floodMaxZones: 16, floodLift: 0.5, floodWarnColor: 0xffa630, floodWaterColor: 0x2f8cff, floodWarnLevel: 0.3, floodWaterLevel: 0.55,
+    floodWarnHz: [1, 4], floodRippleHz: 0.6, floodFadeSeconds: 0.8, floodEbbFloor: 0.35,
+    groundGridCell: 8,        // ground overlay sampling cell (world units)
+    groundLift: 0.35,         // overlay lift above the terrain
+    shadeEdge: 3,             // soft edge of the shade zones
+    frontEdge: 7,             // glowing edge width of the heat front
+    sunAlpha: 0.34,           // furnace glow opacity
+    lavaAlpha: 0.78,          // burnt-area opacity
+    sunColor: 0xff7a1e,       // furnace glow colour
+    lavaColor: 0x8c1a05,      // burnt-area colour
+    lavaHotColor: 0xffb43c,   // burnt-area edge / hot colour
+    sunWarnLevel: 0.3,        // glow level during the sun warning
+    sunFadeRate: 1.4,         // glow fade speed (1/s)
+    sunPulseSeconds: 1,       // glow pulse period in the burn phase
+    sunWarnPulseSeconds: 2.4, // glow pulse period in the warning phase
+    frontPulseSeconds: 1.8,   // front edge pulse period
+    frontFollowRate: 1.6,     // how fast the drawn line follows the simulated one
+    stormStreaks: 260,        // max dust streak instances
+    stormBox: 170,            // size of the streak box around the camera target
+    stormHeight: 55,          // height of the streak box
+    stormWindX: 0.9,          // wind direction x
+    stormWindZ: 0.35,         // wind direction z
+    stormWindSpeed: 85,       // streak speed (world units / s)
+    stormStreakLength: [5, 13], // streak length range
+    stormStreakThickness: 0.16, // streak thickness
+    stormColor: 0xd9b27c,     // dust colour
+    stormStreakOpacity: 0.5,  // streak opacity
+    stormOverlayOpacity: 0.5, // screen tint opacity at full intensity
+    stormFadeRate: 2.5,       // visual fade speed (1/s)
+    stormWarnLevel: 0.12,     // visual level during the storm warning
+    shipMax: 6,               // ship launch effect pool size
+    shipSmokeMax: 120,        // smoke puff pool size
+    shipScale: 1,             // ship model scale
+    shipLaunchSeconds: 6,     // default lift-off length when the event has none
+    shipRiseHeight: 320,      // height reached by the end of the lift-off
+    shipFlameLength: 15,      // exhaust flame length
+    shipFlameWidth: 2.4,      // exhaust flame width
+    shipSmokeRate: 28,        // smoke puffs per second per ship
+    shipSmokeLife: [2.6, 4.6],  // smoke puff lifetime range (s)
+    shipSmokeRadius: [1.6, 7],  // smoke puff radius range
+    shipSmokeColor: 0x8d8780, // smoke colour
+    shipFlameColor: 0xff8a2a, // flame colour
+    shipFlameCoreColor: 0xfff1b0, // flame core colour
+    warnShowSeconds: 5,       // s a warning banner stays
+    cineMoveFraction: 0.7,    // share of a cutscene step spent moving the camera
+    cineMoveMin: 0.6,         // s, min camera move time
+    cineMoveMax: 4,           // s, max camera move time
+    cineReturnSeconds: 1.2,   // s, camera return to the player view after a cutscene
+    cineDefaultStepSeconds: 4, // s, default step length of the UI when the event has none
+    cineBarsMs: 700,          // ms, letterbox bars animation
+  },
+};
+// --- [K5] end ---
+
+// --- [K10] Mars mechanics (src/game/scenario/k10/*, docs/notes/k10-w1.md, k10-w2.md). Seconds unless noted. ---
+export const SCENARIO_K10 = {
+  grow: {
+    interval: 60,    // s between camp stages when the mission gives none (from the close of the previous stage)
+    retry: 1,        // s between attempts while a due area is occupied
+    forceAfter: 20,  // s an occupied area waits; then it closes and the units inside are ordered out
+    height: 4,       // height of the low camp block drawn over a closed area (visual only)
+    pushCells: 2,    // map cells beyond the area edge as the move-out target of a unit still inside
+    minInterval: 1,  // s, lower limit of interval / firstDelay
+  },
+  clanJoins: {
+    to: 'defender',  // receiver when the mission gives none: 'A' | 'B' | 'defender' | side id
+    structures: true, // buildings of the clan join too
+    ally: true,      // clan side ↔ @players allied after the join
+  },
+  vortex: {
+    coresRef: 'm:v',   // default marker(s) of the vortex bodies (every instance = one vortex)
+    maxCores: 8,       // max vortex bodies of one mission
+    form: 4,           // s, forming phase after on (no effect, warning)
+    radius: 35,        // world units, vortex radius
+    speed: 6,          // world units / s
+    rest: 4,           // s standing at every target
+    roam: 140,         // world units, wander square half-size around the core marker
+    damage: 30,        // energy damage per pulse inside
+    pulse: 1,          // s between damage pulses
+    sightMul: 0.35,    // sight × inside (Auras hook)
+    speedMul: 0.5,     // ground speed × inside (Movement hook)
+    minSpeedMul: 0.05, // lower bound of speedMul in the data
+    minPulse: 0.1,     // s, lower bound of pulse
+    fx: { // view only (src/ui/campaign/k10/VortexFx.js)
+      particles: 140, height: 46, funnelBase: 0.22, spin: 2.2, rise: 0.12, size: [0.9, 2.6], color: 0xc98a55, opacity: 0.55,
+      ringColor: 0xe0a060, ringOpacity: 0.32, ringInner: 0.93, ringSegments: 64, lift: 0.4, fadeRate: 2, sizeTopFade: 0.5,
+      jitter: [0.8, 1.2], // per-puff speed factor range (spin and rise)
+      spinFalloff: 1.5,   // spin × (spinFalloff − height share): puffs whirl faster near the ground
+    },
+  },
+  count: {
+    seconds: 120,       // s, fuse without `seconds`
+    defuseSeconds: 6,   // s standing at a charge to defuse it
+    defuseRange: 20,    // world units from the charge edge
+    checkEveryTicks: 6, // defuse presence check period (ticks)
+    group: 'charges',   // default group name (counters `<group>.defused` …)
+    fx: { // view only (src/ui/campaign/k10/{ChargeFx,K10Hud}.js)
+      maxCharges: 16, ringColor: 0xff3b30, defuseColor: 0x3ee08a, ringOpacity: 0.55, ringInner: 0.9, ringSegments: 48,
+      pulseSeconds: 1.2, pulseScale: 0.06, lift: 0.5, labelLiftPx: -28, doneShowSeconds: 4, urgentSeconds: 20,
+      warnShowSeconds: 5, labelMovePx: 0.5,
+      hudTopU: 180,       // top of .k10-hud in HUD units: below .k5-mech (86 u) with a chip row + its warning banner
+      barWidthPx: 46,     // defuse progress bar of a charge label (px)
+      barHeightPx: 4,
+    },
+  },
+};
+// --- [K10] end ---
+
+// --- [K11-mapObjects] map object models on `B` cells (src/render/mapObjects/*, data/mapObjects.json, docs/notes/k11-map-objects.md).
+// Visual only: nav, LOS, heights and the state hash never read anything from here. Units = world units unless noted. ---
+export const MAP_OBJECTS = {
+  enabled: true,
+  table: 'data/mapObjects.json',       // role / kind + culture → GLB + root (fetched once per page)
+  modelDir: 'map_objects/',            // under MODELS_BASE (tools/sync-map-objects.ps1 copies blender/map_objects/final there)
+  textureDir: 'map_objects/textures/', // <culture>_detail.png / <culture>_emit.png
+  footprintUnits: 28,                  // world units per footprint unit of the glTF extras (1 blueprint character)
+  fallbackCulture: 'neutral',          // culture of a map / structure without one, and step 2 of the model fallback chain
+  // Maps without "culture" (and without zones.structures: builtKinds fallback) take the culture of their planet
+  cultureByPlanet: { earth: 'earth', moon: 'earth', mars: 'mars', venus: 'venus', mercury: 'mercury', asteroid: 'mercury', station: 'mercury', interior: 'neutral' },
+  sink: 0.4,                           // models stand this deep under the lowest terrain point of their footprint (no gap on slopes)
+  chunksPerSide: 2,                    // instanced meshes per (geometry, material) split into chunksPerSide² map squares (culling vs mesh count)
+  kitChunksPerSide: 1,                 // the same for kit modules (houses, walls, fences: many variants, most meshes): 1 = one per map
+  scale: { min: 0.6, max: 2.4 },       // uniform scale bounds of fit 'scale' (dominants whose footprint differs from the rect)
+  wallTileUnits: 28,                   // autotiling grid of walls / fences (one kit wall tile)
+  roofChance: 0.45,                    // share of flat-roofed houses that get one roof prop (seeded per house)
+  roofInset: 0.3,                      // roof prop offset range from the house centre (share of the half size)
+  // Atlas shader (blender/map_objects/notes/TEX-pilot.md, TEX-1a.md): emission of lit windows, colour gain of the detail
+  // (the atlas averages 0.75: 1 = models get ~25 % darker than their base colour, 1 / 0.75 = same brightness)
+  // regionSplit / regionOffset: V coding of the facade half when the material extras leave it out (glTF detailAtlas)
+  atlas: { emitStrength: 1.5, detailGain: 1, anisotropy: 4, regionSplit: 50, regionOffset: 100 },
+  abandoned: { glowDim: 0.08 },        // abandoned state: windows off, glow colour × glowDim, no emission
+  shieldOpacity: 0.35,                 // opacity of shield domes (glTF extras shield_node, e.g. Map_ShieldGenerator)
+  gateFallbackSeconds: 1,              // procedural gate motion when a GLB has no `open` clip yet (until ANIM-6)
+  gateSlide: 14,                       // units a sliding gate leaf moves (slide_up / slide_down / slide_x)
+  stateCheckSeconds: 0.25,             // wall-override poll period when GameMap has no overrideVersion counter
+  hideUnderEntity: false,              // true = a model under a live scenario entity block (setWallOverride visual) is hidden
+};
+// --- [K11-mapObjects] end ---
+
+// --- [C1-attackFlash] Red screen-edge flash when an enemy hurts the local player's units / finished buildings ---
+// (src/ui/AttackFlash.js; presentation only, triggered by GameSounds.onAttacked – same detection as "under attack")
+export const ATTACK_FLASH = {
+  enabled: true,
+  durationSec: 0.7,            // one flash fades out over this long
+  minGapSec: 3,                // real seconds between two flashes (a long battle does not strobe)
+  color: '255, 32, 24',        // r, g, b of the frame
+  strength: 0.65,              // peak opacity of the frame (0..1)
+  widthVmin: 7,                // blurred frame width as % of the shorter screen side
+  zIndex: 10,                  // above the HUD (#hud-root 3, tooltips 6, message 7), below menus (20) / match menu (30)
+};
+// --- [C1-attackFlash] end ---
+
+// --- [A10-tour] AI-vs-AI tournament console tool (src/debug/Tournament.js, docs/notes/a10-tour.md) ---
+// Debug only: never read by the simulation. One match per page load (startGame does not tear a match down), the plan
+// survives the reload in localStorage, results in IndexedDB.
+export const TOUR = {
+  dbName: 'steelMenTour',      // IndexedDB database of the results
+  store: 'results',            // object store (key = job key incl. label)
+  planKey: 'steelMen.tour.plan', // localStorage: the running tournament (jobs, next job, attempts)
+  defaultSeconds: 1800,        // game time limit of one match (s)
+  defaultSeed: 42,             // seeds: [defaultSeed] when none are given
+  defaultLabel: 'run',         // results are tagged (e.g. 'before' / 'after'); markdown() groups by label
+  sampleSeconds: 1,            // game seconds between two samples (types built, tier, eliminations)
+  chunkMs: 40,                 // wall ms of ticking before the page gets a task (model loads, the odd render)
+  timeCheckTicks: 16,          // ticks between two wall-clock checks inside a chunk
+  renderEveryMs: 1000,         // render at most one frame per this many wall ms during a match (0 = render normally)
+  stallMs: 60000,              // wall ms without a tick (model load hangs) → the match ends as 'stalled'
+  maxAttempts: 2,              // a job whose page crashed / reloaded mid-match this often is saved as 'crashed' and skipped
+  menuWaitMs: 200,             // after a reload: poll period until the main menu stands
+  menuTimeoutMs: 60000,        // … and give up after this long
+  reloadDelayMs: 300,          // wall ms between saving a result and the reload (console output stays readable)
+  progressEverySeconds: 300,   // game seconds between two progress lines in the console (the tab title updates every chunk)
+  score: {                     // timeout winner: military strength + value of finished buildings + gathered ore
+    military: 1,               // × Σ strengthOf (√(HP × DPS)) of living units
+    structures: 0.5,           // × Σ cost of finished buildings (ore + energy × energyWeight)
+    ore: 0.25,                 // × ore gathered in the match
+    energyWeight: 1,           // energy cost counted as this much ore
+  },
+  // AI log lines (ai.note) whose normalised text contains one of these are listed as problems (counts per team)
+  problemPatterns: ['no room', 'no spot', 'refused', 'waits', 'cannot', 'dropped', 'stuck', 'held', 'unreachable'],
+  topNotes: 5,                 // problem / overall log lines per team kept in a result
+  topTypes: 8,                 // types per kind listed in the markdown "built" section
+  numberMark: '#',             // digits in a log line are replaced by this (lines with other numbers count together)
+};
+// --- [A10-tour] end ---

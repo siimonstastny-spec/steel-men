@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "moon",
+  "culture": "earth",
   "sunScale": 1,
   "symmetry": "mirrorNS",
   "oreMultiplier": 1,
@@ -217,7 +218,14 @@
     { "key": "r", "index": 1, "id": "r1", "type": "structure", "substrate": "B", "rect": [108, 40, 115, 47], "col": 112, "row": 44, "cells": 64, "label": "tower – řídicí věž děla", "kind": "tower" },
     { "key": "r", "index": 2, "id": "r2", "type": "structure", "substrate": "B", "rect": [108, 148, 115, 155], "col": 112, "row": 152, "cells": 64, "label": "tower – řídicí věž děla", "kind": "tower" }
   ],
-  "zones": { "built": [[120, 8, 135, 27], [136, 12, 179, 19], [108, 40, 115, 47], [116, 92, 139, 103], [108, 148, 115, 155], [120, 168, 135, 187], [136, 176, 179, 183]], "liquid": [], "builtKinds": [{ "kind": "pylon", "marker": "n1", "rects": [[116, 92, 139, 103]] }, { "kind": "tower", "marker": "r1", "rects": [[108, 40, 115, 47]] }, { "kind": "tower", "marker": "r2", "rects": [[108, 148, 115, 155]] }] },
+  "zones": { "built": [[120, 8, 135, 27], [136, 12, 179, 19], [108, 40, 115, 47], [116, 92, 139, 103], [108, 148, 115, 155], [120, 168, 135, 187], [136, 176, 179, 183]], "liquid": [], "builtKinds": [{ "kind": "pylon", "marker": "n1", "rects": [[116, 92, 139, 103]] }, { "kind": "tower", "marker": "r1", "rects": [[108, 40, 115, 47]] }, { "kind": "tower", "marker": "r2", "rects": [[108, 148, 115, 155]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "railbattery", "culture": "", "rects": [[120, 8, 135, 27], [136, 12, 179, 19]], "dir": 2, "state": "intact", "marker": "k1", "seed": 1448632859 },
+      { "id": 2, "role": "object", "kind": "railbattery", "culture": "", "rects": [[120, 168, 135, 187], [136, 176, 179, 183]], "dir": 0, "state": "intact", "marker": "k2", "seed": 1465410478 },
+      { "id": 3, "role": "object", "kind": "reactor", "culture": "", "rects": [[116, 92, 139, 103]], "dir": 0, "state": "intact", "marker": "n1", "seed": 1482188097 },
+      { "id": 4, "role": "object", "kind": "tower-control", "culture": "", "rects": [[108, 40, 115, 47]], "dir": 0, "state": "intact", "marker": "r1", "seed": 1498965716 },
+      { "id": 5, "role": "object", "kind": "tower-control", "culture": "", "rects": [[108, 148, 115, 155]], "dir": 0, "state": "intact", "marker": "r2", "seed": 1515743335 }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_07.txt",
   "rows": [
     "####################################################################################################################################################################################################",

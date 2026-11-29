@@ -9,9 +9,34 @@
 //     action:  { label, tip, disabled, onClick }      optional wide button at the bottom
 // The DOM is rebuilt only when the visible content changes, so buttons keep hover / focus between refreshes.
 import { t } from '../i18n/i18n.js';
+import { HUD_LABEL } from '../config.js';
 import { setHtmlKeepScroll } from './scrollKeep.js';
 
 const esc = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
+
+// [C2-2] cell labels wrap on 2 lines with hyphens: manual, so a long word needs soft hyphens (U+00AD). i18n texts may carry their own;
+// words without any get a simple syllable split (V|CV, VC|CV) – at most one hyphen per HUD_LABEL.hyphenMinPiece letters.
+const SOFT_HYPHEN = '\u00AD';
+const LONG_WORD_RE = new RegExp(`[${HUD_LABEL.letters}]{${HUD_LABEL.hyphenMinWord},}`, 'g');
+const isVowel = (ch) => HUD_LABEL.vowels.includes(ch);
+function softWord(word) {
+  let out = '';
+  let last = 0;
+  for (let i = HUD_LABEL.hyphenMinPiece; i <= word.length - HUD_LABEL.hyphenMinPiece; i++) {
+    if (i - last < HUD_LABEL.hyphenMinPiece) continue;
+    const vcv = isVowel(word[i - 1]) && !isVowel(word[i]) && isVowel(word[i + 1] ?? '');            // a|ta → break before the consonant
+    const vccv = isVowel(word[i - 2] ?? '') && !isVowel(word[i - 1]) && !isVowel(word[i]) && i - 1 > last; // at|ta → break between consonants
+    if (!vcv && !vccv) continue;
+    out += word.slice(last, i) + SOFT_HYPHEN;
+    last = i;
+  }
+  return out + word.slice(last);
+}
+/** Label with soft hyphens in long words (labels that already contain one are left alone) */
+export const hyphenate = (label) => {
+  const s = String(label ?? '');
+  return s.includes(SOFT_HYPHEN) ? s : s.replace(LONG_WORD_RE, softWord);
+};
 
 export class OptionGrid {
   /**
@@ -58,7 +83,7 @@ export class OptionGrid {
       if (!it) { cells.push('<button class="hud-cell empty" tabindex="-1"></button>'); continue; }
       const cls = ['hud-cell', it.on ? 'on' : '', it.pending ? 'pending' : ''].join(' ');
       cells.push(`<button class="${cls}" data-i="${i}" title="${esc(it.tip)}" ${it.disabled ? 'disabled' : ''}>`
-        + `<span class="ico">${it.iconUrl ? `<img class="ico-img" src="${esc(it.iconUrl)}" alt="">` : esc(it.icon)}</span><span class="lbl">${esc(it.label)}</span>`
+        + `<span class="ico">${it.iconUrl ? `<img class="ico-img" src="${esc(it.iconUrl)}" alt="">` : esc(it.icon)}</span><span class="lbl">${esc(hyphenate(it.label))}</span>`
         + (it.hotkey ? `<kbd>${esc(it.hotkey)}</kbd>` : '') + '</button>');
     }
     const head = title || back

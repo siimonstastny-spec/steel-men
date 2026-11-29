@@ -5,6 +5,7 @@
 // torso left hanging after its legs were thrown off) that falls over and sinks like the hulk.
 import * as THREE from 'three';
 import { WRECK, MECH } from '../config.js';
+import { applyWreckFog } from './MechPart.js'; // [P2711] hidden in the fog of war like other foreign objects
 
 const _box = new THREE.Box3();
 const _a = new THREE.Vector3();
@@ -26,6 +27,7 @@ export class SalvageWreck {
     this.grounded = false;
     this.landed = false;
     this.removed = false;
+    this.team = fromMech.team; // [P2711] owner of the destroyed mech (fog of war display only)
     this.sinkTimer = MECH.hulkSinkDelay;
     // What a builder delivers to the base (research of enemy-exclusive parts, rules.salvageResearch)
     this.info = {
@@ -68,6 +70,7 @@ export class SalvageWreck {
 
   update(dt, world) {
     if (this.collected || this.removed) return;
+    applyWreckFog(this, world);
     const obj = this.object;
     if (this.landed) { if (!this.salvageable) this.#sink(dt, world); return; }
 
@@ -89,7 +92,7 @@ export class SalvageWreck {
   }
 
   /** Taken by a carrier – the caller owns the part from now on */
-  dispose() { this.collected = true; }
+  dispose() { this.collected = true; this.object.visible = true; }
 
   #sink(dt, world) {
     if ((this.sinkTimer -= dt) > 0) return;

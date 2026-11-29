@@ -1,0 +1,31 @@
+{
+  "id": "TEST_A", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_A.title", "briefingKey": "mission.TEST_A.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
+    { "id": "inspection", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "waves" },
+      "place": [ { "entity": "objective", "marker": "m:t1", "tag": "velin" } ] } ],
+  "objectives": [
+    { "id": "waves", "kind": "main", "textKey": "mission.TEST_A.obj.waves", "count": 2, "start": "active" },
+    { "id": "velin", "kind": "main", "textKey": "mission.TEST_A.obj.velin", "marker": "m:t1", "start": "active" } ],
+  "waves": {
+    "small": { "side": "inspection", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 2 } ],
+               "order": { "type": "attackMove", "to": "start:1" } } },
+  "timers": [ { "id": "nextWave", "seconds": 40, "lever": "waveInterval", "visible": true, "labelKey": "mission.TEST_A.timer.wave" } ],
+  "triggers": [
+    { "id": "start", "when": { "type": "time", "atLeast": 1 }, "do": [ { "type": "timer", "id": "nextWave", "op": "start" } ] },
+    { "id": "wave", "when": { "type": "timer", "id": "nextWave", "is": "expired" }, "repeat": { "times": 2 },
+      "do": [ { "type": "spawnWave", "wave": "small", "label": "inspWave" }, { "type": "counter", "id": "wavesSent", "add": 1 },
+              { "type": "objective", "id": "waves", "progress": { "counter": "wavesSent" } },
+              { "type": "timer", "id": "nextWave", "op": "restart" } ] },
+    { "id": "wavesDone", "when": { "all": [ { "type": "counter", "id": "wavesSent", "atLeast": 2 }, { "type": "waveAlive", "label": "inspWave", "atMost": 0 } ] },
+      "do": [ { "type": "objective", "id": "waves", "state": "done" } ] },
+    { "id": "win", "when": { "type": "destroyed", "target": "tag:velin" },
+      "do": [ { "type": "objective", "id": "velin", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:velin"] }, "expect": "victory", "maxMinutes": 8 }
+}

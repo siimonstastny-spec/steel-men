@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { applyArmor } from '../data/Stats.js';
 import { MUZZLE, HIGHLIGHT } from '../config.js';
+import { localTeam } from '../core/LocalPlayer.js';
+import { areAllies } from '../game/Alliances.js';
 
 const HOVER_COLOR = new THREE.Color(HIGHLIGHT.color);
 const BLACK = new THREE.Color(0x000000);
@@ -176,4 +178,24 @@ export function findMechPart(object) {
     if (o.userData.mechPart) return o.userData.mechPart;
   }
   return null;
+}
+
+/**
+ * [P2711-W2] Display only: a wreck lying on the ground (arm / legs / torso) is drawn only where the local player
+ * sees (own and allied wrecks always) – like every other foreign object. Never read by the simulation.
+ * @param {{ part: MechPart, team: number }} wreck  ArmWreck / SalvageWreck (team = owner of the mech it fell off)
+ * @param {import('../game/World.js').World} world
+ * @returns {boolean} visible
+ */
+export function applyWreckFog(wreck, world) {
+  const part = wreck.part;
+  const fog = world.fog;
+  let shown = true;
+  if (fog && Number.isInteger(wreck.team) && !areAllies(wreck.team, localTeam())) {
+    shown = fog.isPointVisibleTo(localTeam(), part.object.position.x, part.object.position.z);
+  }
+  if (part.object.visible !== shown) part.object.visible = shown;
+  const model = part.procView?.model;
+  if (model && model.visible !== shown) model.visible = shown;
+  return shown;
 }

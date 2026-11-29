@@ -8,7 +8,7 @@ import { CommandInput } from './input/CommandInput.js';
 import { CameraKeys, initMouseSettings } from './input/CameraKeys.js';
 import { installEmbedGuard } from './input/EmbedGuard.js';
 import { initGraphics } from './core/Graphics.js';
-import { getSettings, getAvatarImage } from './core/Profile.js';
+import { getSettings, getAvatarImage, onSettingsChange } from './core/Profile.js';
 import { applySavedKeybindings } from './ui/SettingsKeybindings.js';
 import { t } from './i18n/i18n.js';
 import { RobotProduction } from './ui/RobotProduction.js';
@@ -18,10 +18,10 @@ import { FullscreenOffer } from './ui/FullscreenOffer.js'; // [A5] one-time "tur
 import { Minimap } from './ui/Minimap.js';
 import { Hud } from './ui/Hud.js';
 import { EdgeScroll } from './ui/EdgeScroll.js';
-import { MAP, MENU, PLAYER_TEAM, TEAMS, basicLoadout, ECONOMY, START_LAYOUT, TEST_SCENE, SIM, NET, NET_LEAVE, SEATS, AIMENU, MAP_MODE_ANY, A4_UI } from './config.js';
+import { MAP, MENU, PLAYER_TEAM, TEAMS, basicLoadout, ECONOMY, START_LAYOUT, TEST_SCENE, SIM, NET, NET_LEAVE, SEATS, AIMENU, MAP_MODE_ANY, A4_UI, PLAYER_OPTIONS, SCENARIO } from './config.js';
 import { assignStarts } from './game/MapStarts.js';
 import { validMapId } from './game/MapCatalog.js';
-import { loadStats, raceList, raceName, createUnlocks, getStats, unitStats, crewStats, modelRaceOf, partStats } from './data/Stats.js';
+import { loadStats, raceList, raceName, createUnlocks, getStats, unitStats, crewStats, modelRaceOf, partStats, setScenarioContext } from './data/Stats.js';
 import { commandBus } from './game/commands/CommandBus.js';
 import { localTeam, setLocalTeam, isLocal } from './core/LocalPlayer.js';
 import { randomSeed } from './core/Rng.js';
@@ -45,6 +45,7 @@ import { MatchUi } from './ui/MatchUi.js';
 import { Production } from './game/Production.js';
 import { preloadFootprints } from './game/commands/buildCommands.js';
 import * as mp from './net/index.js';
+import { applyCoopSeats } from './game/scenario/coop/coopSeats.js'; // [K7] co-op campaign seats (pure)
 import { Chat } from './net/Chat.js'; // [N11]
 import { ChatBox } from './ui/ChatBox.js'; // [N11]
 import { startLoadouts } from './game/StartLoadouts.js';
@@ -52,8 +53,13 @@ import { startSetPlan, validStartSet } from './game/StartSets.js'; // [N15] star
 import { HqBeams } from './game/HqBeams.js';
 import { DamageSmokeWiring } from './game/DamageSmokeWiring.js'; // damage smoke on hurt units / buildings (visual)
 import { BloodStains } from './game/BloodStains.js'; // [A7] blood stains where crew members die (visual)
-import { play as playSound, disposeAudio, unlockAudio, setListenerPosition, setSoundMuted, stopAllSounds, weaponSoundEvent } from './audio/Sound.js'; // [A6] synthesized sounds
+import { play as playSound, disposeAudio, unlockAudio, setListenerPosition, setSoundMuted, stopAllSounds, weaponSoundEvent, preloadSounds, setAudibilityTest, defineSoundEvent } from './audio/Sound.js'; // [A6] sounds, [Z1] files / preload / fog
+import { announce, lastAlertPosition, announcerState } from './audio/Announcer.js'; // [Z1] announcement queue
+import { startLoop, setLoopPosition, stopLoop, updateLoops, loopStats } from './audio/Loops.js'; // [Z1] looping sounds
+import { respond } from './audio/CrewVoice.js'; // [Z4] crew responses (debug: steelMen.sound.respond)
+import { UnitSounds } from './audio/UnitSounds.js'; // [Z5] engines, drilling, mech steps / servo near the camera
 import { GameSounds } from './audio/GameSounds.js'; // [A6] announcements (unit ready, research, under attack…)
+import { AttackFlash } from './ui/AttackFlash.js'; // [C1-1]
 import { install as installUiSounds } from './audio/UiSounds.js'; // [A6] UI click / hover
 import { RallyMarkers } from './ui/RallyMarkers.js';
 import { createAi, updateAis, clearAis, aiTickStats } from './ai/index.js';
@@ -78,6 +84,9 @@ import './game/commands/diplomacyCommands.js'; // [B4] sendTribute
 import { PlayerStatsBar } from './ui/PlayerStatsBar.js';
 import { DiplomacyView } from './ui/DiplomacyView.js';
 import './game/commands/stockCommands.js'; // [F1] registers the sellPart command on every client
+import './game/commands/supplyCommands.js'; // [P2711-W3] requestSupply (emergency builder)
+import './game/commands/optionCommands.js'; // [P2711-W1] setPlayerOption (no auto-attack on empty mechs)
+import './game/commands/scenarioCommands.js'; // [K1] scnSkip, scnGive, scnReinforce (no-ops without world.scenario)
 import { StockWindow } from './ui/StockWindow.js'; // [F1] part stock window (key I, buttons in the part factory / assembly bay)
 import { oreMultiplierFromSettings } from './game/OreMultiplier.js';
 import { startMultiplierFromSettings } from './game/StartMultiplier.js'; // [D4]
@@ -134,6 +143,11 @@ const raceOf = (team) => game.races[team] ?? game.races[0];
 const RESTART_KEY = 'steelMen.restart'; // sessionStorage: settings of a solo restart (survives the reload only)
 let lastSoloSettings = null;             // settings of the running solo match (for Restart)
 const RESTORE_ERROR_KEY = 'steelMen.restoreError'; // [J1] sessionStorage: message of a failed restore, shown after the reload
+const CAMPAIGN_MENU_KEY = 'steelMen.openCampaignMenu'; // [K2] sessionStorage: after a mission "To menu" the reload opens the mission map
+let k5Ui = null; // [K5] mechanics HUD / effects / cutscene (src/ui/campaign/k5Ui.js)
+let k10Ui = null; // [K10] VORTEX / COUNT UI
+let k8Ui = null; // [K8] ARTY / SHIELD / FLOOD effects (src/ui/campaign/k8/k8Ui.js)
+let campaignHud = null; // [K2] in-game campaign layer (objectives, dialog, timers, mission end) of the running mission
 
 /** [J1] player text of a failed restore (hash mismatch / incompatible save / anything else) */
 function restoreErrorText(err) {
@@ -158,6 +172,7 @@ function onSaveRestored() {
   lastSoloSettings = null; // a restored match has no menu settings to restart from
   startAutosave();
   world.paused = false;
+  if (world.scenario) { world.scenario.silent = false; campaignHud?.attach(world.scenario); k5Ui?.refresh(); k10Ui?.refresh(); k8Ui?.refresh(); } // [K2] UI events again, state from snapshot(); [K5] k5Ui?.refresh()
   matchUi.toggleMenu(); // the restored match waits in the (pausing) game menu
 }
 const saveView = new SaveLoadView({
@@ -182,6 +197,7 @@ const matchUi = new MatchUi({
   canRestart: () => !!lastSoloSettings,                        // [W5c] only a match started from the menu can restart
   net: () => net,                                              // multiplayer pause goes through the lockstep
   nickname: () => getSettings().nickname || t('common.player'), // "{name} paused the game"
+  notify: (text) => { if (!isRestoring()) hud.message(text); }, // [P2711-W3] "Player X was defeated" (not again while a save replays)
 });
 input.onGameMenu = () => matchUi.toggleMenu();
 // [B4] player score bar above the minimap and the diplomacy menu (U / HUD button)
@@ -202,7 +218,8 @@ window.steelMen = { renderer, world, input, scene, camera, controls, game, minim
 installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/notes/i1-determinism.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
 window.steelMen.modelBudget = (opts) => import('./procedural/debug/ModelBudget.js').then((B) => B.runModelBudget(opts)); // [B4] model triangle / draw call budget
-window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent }; // [A6] steelMen.sound.play('shotCannon')
+window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent, define: defineSoundEvent, preload: preloadSounds, announce, announcer: announcerState, lastAlert: lastAlertPosition, startLoop, setLoopPosition, stopLoop, loops: loopStats, respond }; // [A6] steelMen.sound.play('shotCannon'), [Z1], [Z4]
+input.onJumpToAlert = () => { const p = lastAlertPosition(); if (p) cameraKeys.focus(p); }; // [Z1]
 installUiSounds(); // [A6]
 const listenerRight = new THREE.Vector3(); // [A6] camera right vector for stereo pan (reused every frame)
 // [N3] procedural factory preview: p = await steelMen.spawnProceduralPreview('Y', '#c8302c', {x, y, z}); p.dispose()
@@ -441,6 +458,26 @@ async function startGame(settings) {
   gameSpeed.reset(settings.speed); // N4: invalid / missing = 1×
   game.prebuild = validPrebuild(settings.prebuild); // [N8] minutes, 0 = off
   game.startSet = null; // [N15] validated below, once stats.json is loaded (menu / profile / host message value)
+  fixedPlayerOptions = Boolean(settings.fixedPlayerOptions); // [K1] determinism harness
+  // [K1] campaign mission: the previous scenario goes first, then the mission derives the ordinary settings (DESIGN.md 4.1)
+  campaignHud?.dispose();
+  campaignHud = null;
+  k5Ui?.dispose(); k5Ui = null; // [K5]
+  k10Ui?.dispose(); k10Ui = null; // [K10]
+  k8Ui?.dispose(); k8Ui = null; // [K8]
+  world.scenario?.dispose?.();
+  world.scenario = null;
+  let campaign = null;
+  if (settings.campaign) {
+    try { campaign = await prepareCampaign(settings.campaign); } catch (err) {
+      console.error(err); // invalid / missing mission: back to the mission map instead of a stuck loading screen
+      loading.hide(); hud.message(t('menu.errorLoading')); game.menu?.show('campaign');
+      return;
+    }
+    settings = { ...settings, ...campaign.settings };
+    if (settings.multiplayer && settings.coopRole) settings = applyCoopSeats(settings, campaign.def, settings.coopRole); // [K7] co-op: own side human, partner remote, localTeam A / B
+    setLocalTeam(settings.localTeam ?? PLAYER_TEAM); // the mission may seat the player elsewhere than seat 0
+  }
   // [N5] Seats of the match: the first playerCount teams (missing = PLAYERS.default = the old 1-on-1); every per-team
   // list from the settings is cut to that length. Alliances are set before anything is added (Combat / fog read them).
   const playerCount = clampPlayerCount(settings.playerCount);
@@ -449,7 +486,7 @@ async function startGame(settings) {
   game.alliances = normalizeAlliances(playerCount, settings.alliances);
   setAlliances(game.alliances);
   // [N6] AI names and avatars (UI only, never read by the simulation)
-  setPlayerLabels(Array.from({ length: playerCount }, (_, i) => (settings.seats?.[i] === 'ai'
+  setPlayerLabels(Array.from({ length: playerCount }, (_, i) => (settings.seats?.[i] === 'ai' || settings.seats?.[i] === 'script' // [K1] scripted mission sides
     ? { name: settings.aiNames?.[i] ?? null, avatar: settings.avatars?.[i] ?? null }
     : { human: true, image: i === (settings.localTeam ?? PLAYER_TEAM) ? getAvatarImage() : (settings.avatarImgs?.[i] ?? '') }))); // [UISMALL]
   const [playerRace, enemyRace] = game.races;
@@ -500,7 +537,7 @@ async function startGame(settings) {
   // Research per team (src/game/Research.js): no sharing with allies, unlocks go into game.unlocks[team]
   world.research?.dispose?.(); // [A9] frees the previous match's research context in Stats
   world.research = new Research(world, { races: game.races, unlocks: game.unlocks });
-  applyStartResearch(world.research, startResearchFromSettings(settings));
+  if (!campaign) applyStartResearch(world.research, startResearchFromSettings(settings)); // [K1] a mission grants research through its tech filter
   // Production of every team inside the simulation (Production.js); units appear through the deterministic spawners
   world.production = new Production(world, {
     races: game.races, unlocks: game.unlocks, catalog: await loadPartCatalog(), spawn: productionSpawners,
@@ -515,11 +552,17 @@ async function startGame(settings) {
   try {
     // Starting base of every seat in seat order (the chosen start set; test scene only with ?test=1)
     const catalog = await loadPartCatalog();
-    await loadThenAdd(game.races.flatMap((race, team) => startingBaseJobs(team, race, game.bases[team], catalog)));
+    if (campaign) await startScenario(campaign, settings.campaign, catalog); // [K1] mission placement + world.scenario
+    else await loadThenAdd(game.races.flatMap((race, team) => startingBaseJobs(team, race, game.bases[team], catalog)));
   } catch (err) { console.error(err); }
   loading.step('units');
   if (!settings.multiplayer && new URLSearchParams(window.location.search).get('test') === '1') await startTestScene();
   await initUi();
+  if (campaign && world.scenario) await setupCampaignHud(settings.campaign); // [K2] after initUi: the match exists
+  if (campaign && world.scenario) await setupK5Ui(); // [K5]
+  if (campaign && world.scenario) await setupK10Ui(); // [K10]
+  if (campaign && world.scenario) await setupK8Ui(); // [K8]
+  try { await preloadSounds(); } catch (err) { console.warn(err); } // [Z1] decode sound files before the match
   // [W6] the models of later productions are cached before the match starts: nothing pops in during play
   loading.step('models');
   try { await preloadModels(matchModelPaths(game.races)); } catch (err) { console.warn(err); }
@@ -529,7 +572,8 @@ async function startGame(settings) {
   // Idle HoverTrucks repair / finish nearby work if this player wants it (profile; a command, so every client agrees).
   // Multiplayer submits it in startMultiplayer AFTER net.start(): before that the bus is still local and the command
   // would run on this client only (desync 2026-11-22, docs/desync/).
-  if (!settings.multiplayer) submitAutoAssist();
+  if (!settings.multiplayer) { submitAutoAssist(); submitPlayerOptions(); }
+  game.aiDifficulty = settings.aiDifficulty ?? []; // [K7] AI of a continued co-op match is re-created with the same difficulty
   // Computer players (src/ai): outside the simulation, commands only; in multiplayer only the host runs them
   if (!settings.multiplayer || settings.isHost) {
     game.races.forEach((race, team) => {
@@ -545,6 +589,158 @@ async function startGame(settings) {
   }
   if (!settings.multiplayer) startAutosave(); else stopAutosave(); // [J1]
 }
+
+/**
+ * [K1] Campaign mission, step 1 (before the seats are set up): campaign data, validated MissionDef and the ordinary match
+ * settings derived from it. Modules are imported on demand: a normal match never loads the scenario engine.
+ * @param {{campaignId: string|null, missionId: string, mission: object, difficulty: string, coop: boolean}} c settings.campaign
+ */
+async function prepareCampaign(c) {
+  const [{ loadCampaignData, loadCampaign, validateMission }, { missionSettings }] = await Promise.all([
+    import('./game/scenario/MissionLoader.js'), import('./game/scenario/MissionSetup.js'),
+    import('./game/scenario/k3b/index.js'), // [K3b] mechanics register their conditions / actions (before validateMission)
+    import('./game/scenario/k3a/index.js'), // [K3a] losses + scenario extension (before validateMission and new Scenario)
+    import('./game/scenario/k5/index.js'), // [K5] map mechanics (sun / front / storm), cutscene, shipLaunch (before validateMission and new Scenario)
+    import('./game/scenario/k6/index.js'), // [K6] Mercury M5–M13 engine additions (before validateMission and new Scenario)
+    import('./game/scenario/k9/index.js'), // [K9] DETECT + Earth scripts (before validateMission and new Scenario)
+    import('./game/scenario/k10/index.js'), // [K10] Mars mechanics (GROW, clanJoins, VORTEX, COUNT) – before validateMission and new Scenario
+    import('./game/scenario/k8/index.js'), // [K8] SHIELD extension k8 + action shield / condition shieldUp (before validateMission and new Scenario)
+  ]);
+  const data = await loadCampaignData();
+  data.campaign = c.campaignId ? await loadCampaign(c.campaignId) : null; // ?mission=<id> test missions belong to no campaign
+  data.campaignInfo = data.campaign; // [K2] mission order for the progress (CampaignHud), also of the debug campaign
+  if (data.campaign?.debug) data.campaign = null; // debug test campaign (menu ?testCampaign=1): no tech filter, the mission's own profile
+  const { def, errors } = validateMission(c.mission, data, { coop: Boolean(c.coop) });
+  if (errors?.length) console.warn(`[K1] mission ${c.missionId}:`, errors);
+  if (!def) throw new Error(`mission ${c.missionId} is not valid`);
+  return { def, data, settings: missionSettings(c, def) };
+}
+
+/**
+ * [K1] Campaign mission, step 2 (Economy / Research / Production and footprints exist): difficulty, tech, placement in a
+ * fixed order (same entity ids on every client), then world.scenario – before startSimulation (DESIGN.md 4.1).
+ */
+async function startScenario({ def, data }, c, catalog) {
+  const [{ computeDifficulty }, { buildTech }, { scenarioPlacementJobs }, { Scenario }] = await Promise.all([
+    import('./game/scenario/Difficulty.js'), import('./game/scenario/TechFilter.js'),
+    import('./game/scenario/MissionSetup.js'), import('./game/scenario/Scenario.js'),
+  ]);
+  const coop = Boolean(c.coop);
+  const profileId = data.campaign?.difficultyProfile ?? c.mission?.profile ?? null; // test missions name their own profile
+  const diff = computeDifficulty({ profiles: data.profiles, profileId, difficulty: c.difficulty, coop, mission: def });
+  const tech = buildTech({ campaign: data.campaign, missionId: c.missionId, mission: def, stats: getStats(), profiles: data.profiles });
+  if (tech.warnings?.length) console.warn(`[K1] tech ${c.missionId}:`, tech.warnings);
+  await loadThenAdd(scenarioPlacementJobs(world, def, { bases: game.bases, catalog, data }));
+  try {
+    world.scenario = new Scenario(world, def, { campaignId: c.campaignId, missionId: c.missionId, difficulty: c.difficulty, coop, diff, data, tech });
+  } catch (err) {
+    setScenarioContext(null); // no tech filter of a mission that never started
+    throw err;
+  }
+  world.scenario.silent = isRestoring(); // headless replay of a save: no UI events (the UI reads snapshot() afterwards)
+  // Test driver of the mission's `test` block (?autopilot=1): part of the simulation, so the same on every run with this flag
+  if (c.autopilot && def.test?.autopilot) world.scenario.startScript(def.test.autopilot, def.test.params ?? {});
+}
+
+/**
+ * [K1] Console test of a mission: starts it with its autopilot, fast-forwards up to test.maxMinutes and compares the outcome
+ * with test.expect. steelMen.missionTest('test_a') → { missionId, outcome, reason, expected, ok, tick, hash }
+ */
+async function missionTest(id, opts = {}) {
+  await startMissionById(id, { ...opts, autopilot: true });
+  const sc = world.scenario;
+  const test = sc?.def?.test ?? {};
+  const seconds = (test.maxMinutes ?? MISSION_TEST_DEFAULT_MINUTES) * SECONDS_PER_MINUTE;
+  for (let s = 0; s < seconds && !sc?.outcome; s += MISSION_TEST_STEP_SECONDS) {
+    await window.steelMen.ai.fastForward(MISSION_TEST_STEP_SECONDS, { report: false });
+  }
+  const out = sc?.outcome ?? null;
+  const expected = test.expect ?? null;
+  return {
+    missionId: id, outcome: out?.outcome ?? null, reason: out?.reason ?? null, expected, expectReason: test.expectReason ?? null,
+    ok: Boolean(out) && (!expected || out.outcome === expected) && (!test.expectReason || out.reason === test.expectReason),
+    tick: world.tick, hash: world.stateHash(),
+  };
+}
+const MISSION_TEST_DEFAULT_MINUTES = 20; // test block without maxMinutes
+const MISSION_TEST_STEP_SECONDS = 10;    // fast-forward chunk between outcome checks
+const SECONDS_PER_MINUTE = 60;
+window.steelMen.missionTest = missionTest;
+
+/**
+ * [K2] In-game campaign layer of the running mission (src/ui/campaign/CampaignHud.js). Retry / next mission / menu reload the
+ * page like the solo restart (startGame does not tear down a running match): the settings travel in sessionStorage.
+ */
+async function setupCampaignHud(c) {
+  const { CampaignHud } = await import('./ui/campaign/CampaignHud.js');
+  const { setOrder } = await import('./core/CampaignProgress.js');
+  const info = world.scenario.data?.campaignInfo ?? null; // the campaign file even when the scenario ignores it (debug campaign)
+  const missions = info?.missions ?? [];
+  if (c.campaignId && missions.length) setOrder(c.campaignId, missions.map((m) => m.id)); // progress index without the menu (?mission=, retry, next)
+  const index = missions.findIndex((m) => m.id === c.missionId);
+  const next = index >= 0 ? missions.slice(index + 1).find((m) => m.file) ?? null : null;
+  // Throws when it cannot go on: MissionEnd then enables its buttons again
+  const relaunch = (s) => {
+    sessionStorage.setItem(RESTART_KEY, JSON.stringify({ ...s, seed: randomSeed() }));
+    window.location.reload();
+  };
+  campaignHud = new CampaignHud({
+    scenario: world.scenario, team: () => localTeam(),
+    scene, // [K7] evacuation pod of a wounded co-op hero
+    minimap, // [C1-4] objective markers on the minimap
+    coop: coopMatch ? { session: coopMatch.session, localTeam: localTeam() } : null, // [K7] Next / Retry go through the session (reload + rejoin)
+    campaign: { campaignId: c.campaignId, missionId: c.missionId, difficulty: c.difficulty, nextMissionId: next?.id ?? null },
+    onRetry: () => relaunch({ campaign: { ...c } }),
+    onNext: async (id) => {
+      const { loadMissionJson } = await import('./game/scenario/MissionLoader.js');
+      const mission = await loadMissionJson(id);
+      if (!mission) throw new Error(`mission ${id} not found`);
+      relaunch({ campaign: { ...c, missionId: mission.id ?? id, mission, autopilot: false } });
+    },
+    onMenu: () => {
+      try { sessionStorage.setItem(CAMPAIGN_MENU_KEY, JSON.stringify({ campaignId: c.campaignId, missionId: c.missionId })); } catch { /* the plain menu opens */ }
+      if (coopMatch && net?.canEndMatch) { net.endMatch(); return; } // [K7] co-op host: the partner gets the notice too (onEnded → reload)
+      window.location.reload();
+    },
+    onCameraLook: (p) => cameraKeys.focus(p),
+    submit: (cmd) => commandBus.submit(cmd),
+  });
+}
+
+/** [K5] mechanics HUD / effects / cutscene (src/ui/campaign/k5Ui.js); does nothing without world.scenario.k5 / k5cine */
+async function setupK5Ui() {
+  const { attachK5Ui } = await import('./ui/campaign/k5Ui.js');
+  k5Ui = attachK5Ui({ world, scene, camera, cameraCtl: { controls, keys: cameraKeys, edgeScroll }, hudRoot: document.body, commandBus, localTeam: () => localTeam() });
+}
+
+/** [K10] VORTEX / COUNT UI (src/ui/campaign/k10/k10Ui.js); no-op without sc.k10count / sc.k5 */
+async function setupK10Ui() {
+  const { attachK10Ui } = await import('./ui/campaign/k10/k10Ui.js');
+  k10Ui = attachK10Ui({ world, scene, camera, hudRoot: document.body, canvas: renderer.domElement, localTeam: () => localTeam() });
+}
+
+/** [K8] ARTY circles, shield bubble, flooded footbridge (src/ui/campaign/k8/k8Ui.js); no-op without world.scenario */
+async function setupK8Ui() {
+  const { attachK8Ui } = await import('./ui/campaign/k8/k8Ui.js');
+  k8Ui = attachK8Ui({ world, scene, camera, hudRoot: document.body, commandBus, localTeam: () => localTeam() });
+}
+
+/** [K1] Starts a campaign mission without the menu: ?mission=<id>[&campaign=<cid>][&difficulty=easy|normal|hard][&coop=1][&autopilot=1], console steelMen.startMission(id, opts) */
+async function startMissionById(id, opts = {}) {
+  const { loadMissionJson } = await import('./game/scenario/MissionLoader.js');
+  const mission = await loadMissionJson(id);
+  const s = { campaign: {
+    campaignId: opts.campaign ?? null, missionId: mission?.id ?? id, mission,
+    difficulty: opts.difficulty ?? 'normal', coop: Boolean(opts.coop), autopilot: Boolean(opts.autopilot),
+  } };
+  lastSoloSettings = s;
+  world.paused = false;
+  return startGame(s);
+}
+window.steelMen.startMission = startMissionById;
+const urlMissionId = () => new URLSearchParams(window.location.search).get('mission');
+// [K2] debug: ?testCampaign=1 lists the test missions as a campaign in the menu (menu → briefing → mission → end → progress)
+if (new URLSearchParams(window.location.search).get('testCampaign') === '1') SCENARIO.campaigns = [...SCENARIO.campaigns, ...SCENARIO.debugCampaigns];
 
 /**
  * Test scene (development only: ?test=1 or steelMen.startTestScene()): robot production buildings of seat 0, two
@@ -646,7 +842,7 @@ async function initUi() {
     prewarmUnitIcons(factionUnitIcons(raceOf(me)), raceOf(me), TEAMS[me].color); // [B2] crew + the faction's vehicles / aircraft
     prewarmPartIcons(factionPartIcons(catalog, raceOf(me)), raceOf(me), TEAMS[me].color); // [B2] robot parts of the faction
     // Match end: victory condition from the menu; checking starts now that the starting units exist
-    game.match = new Match(world, { conditionId: game.victory, teamCount: game.playerCount, prebuild: game.prebuild }); // [N5] seats, [N8] pre-build
+    game.match = new Match(world, { conditionId: game.victory, teamCount: game.playerCount, prebuild: game.prebuild, scenario: world.scenario }); // [N5] seats, [N8] pre-build, [K1] mission outcome
     world.match = game.match; // the surrender command reaches it (matchCommands.js)
     matchUi.setMatch(game.match);
     statsBar.setMatch(game.match);
@@ -656,7 +852,8 @@ async function initUi() {
     econAlerts.setEconomy(world.economy);
     econAlerts.setMatch(game.match);
     game.match.begin();
-    { const endUi = game.match.onEnd; game.match.onEnd = (r) => { stockWindow.setMatch(null); disposeIconRenderer(); endUi?.(r); }; } // [N4] the stock window closes with the match
+    { const endUi = game.match.onEnd; game.match.onEnd = (r) => { stockWindow.setMatch(null); disposeIconRenderer(); if (campaignHud) { k5Ui?.dispose(); k5Ui = null; /* [K5] */ k10Ui?.dispose(); k10Ui = null; /* [K10] */ k8Ui?.dispose(); k8Ui = null; /* [K8] */ campaignHud.showEnd(r); } else endUi?.(r); }; } // [N4] the stock window closes with the match, [K2] a mission ends on its own screen
+    if (world.scenario) game.match.onEliminated = null; // [K2] a mission decides its end itself (Match → scenario.defeat), no MatchUi defeat screen
     // [N8] start/end shown in the top banner (not as a long centre message)
     game.match.onPrebuildEnd = () => { prebuildEndedAt = performance.now(); };
     prebuildEndedAt = 0;
@@ -676,8 +873,13 @@ async function showMenu() {
     if (races.length === 0) throw new Error('stats.json has no races');
     game.menu = new MainMenu(document.getElementById('menu'), {
       races, teams: TEAMS, onStart: (s) => { lastSoloSettings = s; world.paused = false; return startGame(s); }, // [I1] no frozen game after a console test
+      startMission: (c) => { const s = { campaign: c }; lastSoloSettings = s; world.paused = false; return startGame(s); }, // [K2a] campaign menu → briefing → Start
       multiplayer: { createTransport: mp.createTransport, Lobby: mp.Lobby },
       onMultiplayerStart: (info) => startMultiplayer(info).catch((err) => { console.error(err); hud.message(t('menu.errorLoading')); }),
+      coop: { // [K7] co-op campaign (CampaignMenu → CoopLobby); the match itself is an ordinary lockstep match with info.coop
+        createTransport: mp.createTransport,
+        onStart: (info, session) => startMultiplayer(info).catch((err) => { console.error(err); session?.leave?.(); hud.message(t('menu.errorLoading')); }),
+      },
       loading,
       saveLoad: saveView, // [J2] "Load game"
     });
@@ -719,28 +921,75 @@ async function showMenu() {
       lastSoloSettings = s;
       game.menu.show(false);
       try { await startGame(s); } finally { loading.hide(); } // the loading screen stays up from the page start
-    } else loading.hide();
+    } else if (urlMissionId()) { // [K1] debug: ?mission=<id>
+      const p = new URLSearchParams(window.location.search);
+      game.menu.show(false);
+      try {
+        await startMissionById(urlMissionId(), {
+          campaign: p.get('campaign'), difficulty: p.get('difficulty') ?? undefined, coop: p.get('coop') === '1', autopilot: p.get('autopilot') === '1',
+        });
+      } finally { loading.hide(); }
+    } else {
+      const coopResume = mp.CoopSession.pendingResume(); // [K7] co-op Next / Retry: both tabs reloaded → rejoin the same co-op lobby
+      const back = coopResume ? null : sessionStorage.getItem(CAMPAIGN_MENU_KEY); // [K2] mission end → To menu: the mission map of the campaign just played
+      if (coopResume) {
+        try {
+          const { openCoopResume } = await import('./ui/campaign/CoopLobby.js');
+          openCoopResume(game.menu, coopResume);
+        } catch (err) { console.error(err); mp.CoopSession.clearResume(); game.menu.show('campaign'); }
+      } else if (back) {
+        sessionStorage.removeItem(CAMPAIGN_MENU_KEY);
+        let at = null;
+        try { at = JSON.parse(back); } catch { /* older value: plain campaign screen */ }
+        if (at?.campaignId && game.menu.openCampaign) game.menu.openCampaign(at.campaignId, at.missionId);
+        else game.menu.show('campaign');
+      }
+      loading.hide();
+    }
   } catch (err) { console.error(err); loading.hide(); }
 }
 
 // ---------- multiplayer: lockstep over src/net (docs/MULTIPLAYER.md) ----------
 
 let net = null; // Lockstep during a multiplayer match, otherwise null
+let coopMatch = null; // [K7] info.coop of the running co-op campaign match ({ role, session, campaign, … } + aiTeams), otherwise null
 let netChannel = null;
 let chat = null;    // [N11] Chat + ChatBox during a multiplayer match
 let chatBox = null;
 
 /** The local player's auto-assist wish (profile) as a simulation command */
 function submitAutoAssist() {
-  commandBus.submit({ type: 'setAutoAssist', team: localTeam(), on: getSettings().ui?.autoAssist ?? true });
+  const on = fixedPlayerOptions ? true : (getSettings().ui?.autoAssist ?? true); // [K1] determinism harness: default, not the profile
+  commandBus.submit({ type: 'setAutoAssist', team: localTeam(), on });
 }
+let fixedPlayerOptions = false; // [K1] settings.fixedPlayerOptions (steelMen.det): options at their defaults, profile ignored
+
+/** [P2711-W1] The local player's simulation options (profile) as commands – same timing rules as submitAutoAssist */
+let playerOptionsSent = null; // JSON of the values last submitted in this match (a settings change re-sends only on a difference)
+function playerOptionValues() {
+  const s = fixedPlayerOptions ? {} : getSettings();
+  return PLAYER_OPTIONS.keys.map((key) => {
+    const v = PLAYER_OPTIONS.settingsPath[key].split('.').reduce((o, k) => o?.[k], s);
+    return [key, typeof v === 'boolean' ? v : PLAYER_OPTIONS.defaults[key]];
+  });
+}
+function submitPlayerOptions() {
+  const values = playerOptionValues();
+  playerOptionsSent = JSON.stringify(values);
+  for (const [key, value] of values) commandBus.submit({ type: PLAYER_OPTIONS.commandType, team: localTeam(), key, value });
+}
+// A change in Settings during a running match (own seat; in multiplayer only after net.start(), see submitAutoAssist)
+onSettingsChange((s, patch) => {
+  if (!patch?.ui || !simRunning || playerOptionsSent === null || !Number.isInteger(localTeam()) || localTeam() < 0) return;
+  if (JSON.stringify(playerOptionValues()) !== playerOptionsSent) submitPlayerOptions();
+});
 
 /**
  * [A2-net] Continued saved match: replay to tick T (no live AI), compare hashes with everybody, then the host runs the
  * AI of every seat that is AI now (original AI and seats taken over from a human continue the base they find, A2-ai).
  * Returns false when the match must not go on (error dialog → reload, or the host ended it).
  */
-async function continueSavedMatch(info) {
+async function continueSavedMatch(info, coop = null) {
   const lock0 = net;
   const abort = new AbortController();
   const offEnded = lock0.onEnded(() => abort.abort());
@@ -767,7 +1016,9 @@ async function continueSavedMatch(info) {
   loading.setRestore(null);
   loading.setStatus('');
   if (info.selfId === info.hostId) {
-    for (const seat of info.aiSeats ?? []) {
+    // [K7] co-op: the lobby has no AI seats – the AI sides of the mission (fullBase / fortress / ally) come back like at the mission start
+    const aiSeats = coop ? coop.lockstep.aiTeams.map((team) => ({ team, difficulty: game.aiDifficulty?.[team] ?? null })) : (info.aiSeats ?? []);
+    for (const seat of aiSeats) {
       createAi({
         world, commandBus, team: seat.team, race: game.races[seat.team],
         difficulty: seat.difficulty ?? AIMENU.defaultDifficulty,
@@ -784,13 +1035,24 @@ async function offerEndMatch() {
   if (endOfferOpen || !net?.canEndMatch) return;
   endOfferOpen = true;
   const lock = net;
+  const coopSave = Boolean(coopMatch && world.scenario && saveGame.canSave()); // [K7] co-op: the partner left → save the co-op game and quit (K7 decision 3); not after the mission end
   const id = await choiceDialog({
-    messageKey: 'net.stall.offer',
-    choices: [{ id: 'wait', labelKey: 'net.stall.wait' }, { id: 'end', labelKey: 'net.stall.end', danger: true }],
+    messageKey: coopSave ? 'coop.stall.offer' : 'net.stall.offer',
+    choices: [{ id: 'wait', labelKey: 'net.stall.wait' },
+      ...(coopSave ? [{ id: 'saveQuit', labelKey: 'coop.stall.saveQuit' }] : []),
+      { id: 'end', labelKey: 'net.stall.end', danger: true }],
     cancelId: 'wait', defaultId: 'wait',
   });
   endOfferOpen = false;
-  if (id === 'end' && net === lock) lock.endMatch();
+  if (id === 'saveQuit' && net === lock) {
+    try {
+      const id = coopMatch?.campaign?.missionId ?? '';
+      const key = world.scenario?.mission?.titleKey ?? `mission.${id}.title`; // the briefing builds the same key
+      const mission = t(key) !== key ? t(key) : id;
+      await saveStore.put(await saveGame.buildSave(t('coop.save.name', { mission })));
+    } catch (err) { console.error(err); hud.message(t('menu.errorLoading')); return; } // nothing saved: the match stays, the offer comes again
+    lock.endMatch();
+  } else if (id === 'end' && net === lock) lock.endMatch();
 }
 
 /** [A2-net] The host ended the match (or we did): notice, then back to the menu */
@@ -805,12 +1067,22 @@ function stopNet() {
   netChannel?.leave();
   net = null;
   netChannel = null;
+  coopMatch = null; // [K7] a later solo start must not see the old co-op session
   window.steelMen.net = null;
 }
 
 /** lobby.onStart → same world on every client: seed and seats from the host, then the lockstep starts ticking */
 async function startMultiplayer(info) {
   stopNet();
+  // [K7] co-op campaign: players / localTeam / aiTeams of the mission sides instead of lobby seats 0/1 (docs/notes/k7-net.md)
+  let coop = null;
+  coopMatch = null;
+  if (info.coop) {
+    try { coop = mp.coopMatchInfo(info, await mp.loadCoopDef(info.coop.campaign.mission)); } catch (err) {
+      console.error(err); hud.message(t('coop.error.mission')); window.location.reload(); return;
+    }
+    coopMatch = { ...info.coop, aiTeams: coop.lockstep.aiTeams };
+  }
   const races = raceList();
   const s = info.settings ?? {};
   // [N5] Seats in the match: the open ones (seat.open !== false). The lobby has already packed them, so their
@@ -822,22 +1094,26 @@ async function startMultiplayer(info) {
   const byTeam = Array.from({ length: playerCount }, (_, team) => inMatch.find((seat) => seat.team === team) ?? inMatch[team] ?? {});
   const alliances = s.alliances ?? (byTeam.every((seat) => Number.isInteger(seat.alliance)) ? byTeam.map((seat) => seat.alliance) : undefined);
   // Created right away: it listens from now on, so turns arriving while the map loads are kept
-  net = new mp.Lockstep({
-    channel: info.channel, world, commandBus, players: info.players, localTeam: info.localTeam, hostId: info.hostId,
-    aiTeams: byTeam.map((seat, team) => (seat.controller === 'ai' ? team : -1)).filter((team) => team >= 0), // [MP-LEAVE] they idle with the host when it leaves
-    startTick: info.continue ? info.continue.tick : 0, // [A2-net] continued match: the lockstep goes on after the saved tick
-  });
+  net = new mp.Lockstep(coop
+    ? { channel: info.channel, world, commandBus, ...coop.lockstep } // [K7] mission teams, dropPolicy 'never', startTick
+    : {
+      channel: info.channel, world, commandBus, players: info.players, localTeam: info.localTeam, hostId: info.hostId,
+      aiTeams: byTeam.map((seat, team) => (seat.controller === 'ai' ? team : -1)).filter((team) => team >= 0), // [MP-LEAVE] they idle with the host when it leaves
+      startTick: info.continue ? info.continue.tick : 0, // [A2-net] continued match: the lockstep goes on after the saved tick
+    });
   netChannel = info.channel;
   window.steelMen.net = net;
   net.onStallLong(() => { if (net?.canEndMatch) offerEndMatch(); }); // [A2-net] stuck for NET_CONTINUE.stallOfferMs: ask the host
   net.onEnded((e) => onMatchEndedByHost(e)); // [A2-net] everybody leaves to the menu
   // [N11] text chat next to the lockstep (same channel, topic 'chat', outside the simulation)
-  chat = new Chat({ channel: info.channel, players: info.players, localTeam: info.localTeam, isAlly: areAllies });
+  chat = new Chat({ channel: info.channel, players: coop ? coop.lockstep.players : info.players, localTeam: coop ? coop.lockstep.localTeam : info.localTeam, isAlly: areAllies }); // [K7]
   chatBox = new ChatBox({ chat, t, getColor: (team) => TEAMS[team]?.color });
   world.paused = false; // [I1] no frozen game after a console test
   if (info.continue) {
-    if (!(await continueSavedMatch(info))) return; // [A2-net] replayed to tick T (or failed / ended: the page reloads)
-  } else await startGame({
+    if (coop) info.avatarImgs = coop.settings.avatarImgs ?? info.avatarImgs; // [K7] avatars by mission team, not lobby seat 0/1
+    if (!(await continueSavedMatch(info, coop))) return; // [A2-net] replayed to tick T (or failed / ended: the page reloads)
+  } else if (coop) await startGame(coop.settings); // [K7] the mission derives races / colours / seats (applyCoopSeats in startGame)
+  else await startGame({
     multiplayer: true,
     map: s.map, startPicks: s.startPicks, // [MAPS] from the host's start message (startPicks keyed by packed team)
     playerCount, alliances, // [N5] the same on every client (from the host's start message)
@@ -874,7 +1150,7 @@ async function startMultiplayer(info) {
     else if (res.timedOut) hud.message(t('loading.timeout', { players: names(res.missing) }));
   }
   net?.start(); // after startSimulation: tick 0, empty bus; switches commandBus.schedule to the network
-  if (net && info.localTeam != null) submitAutoAssist(); // through the lockstep: runs on every client at the same tick
+  if (net && (coop ? coop.lockstep.localTeam : info.localTeam) != null) { submitAutoAssist(); submitPlayerOptions(); } // through the lockstep: same tick everywhere
 }
 
 /** "Waiting for players" / desync banner (div#net-wait in index.html) */
@@ -922,12 +1198,18 @@ let simAccumulator = 0;   // real time not simulated yet (s)
 const damageSmoke = new DamageSmokeWiring(world);
 let bloodStains = null; // [A7] created per match in startSimulation (needs world.fog from loadMap)
 let gameSounds = null; // [A6] created per match in startSimulation
+let unitSounds = null; // [Z5] created per match in startSimulation
+let attackFlash = null; // [C1-1] created per match in startSimulation
 
 function startSimulation(seed) {
   damageSmoke.clear();
   bloodStains?.dispose(); bloodStains = new BloodStains(world); window.steelMen.bloodStains = bloodStains; // [A7]
-  gameSounds?.dispose(); gameSounds = new GameSounds({ world }); window.steelMen.gameSounds = gameSounds; // [A6]
+  gameSounds?.dispose(); gameSounds = new GameSounds({ world, match: game.match }); window.steelMen.gameSounds = gameSounds; // [A6], [Z4] match = victory / defeat announcements
+  attackFlash?.dispose(); attackFlash = new AttackFlash(); window.steelMen.attackFlash = attackFlash; // [C1-1] red screen edge on attack
+  gameSounds.onAttacked = () => attackFlash?.trigger();
+  unitSounds?.dispose(); unitSounds = new UnitSounds({ world }); window.steelMen.unitSounds = unitSounds; // [Z5]
   setListenerPosition(controls.target, listenerRight); // [A6] distance falloff measured from the camera target
+  setAudibilityTest((x, z) => world.fog?.isPointVisible(x, z) ?? true); // [Z1] sounds in the fog are muffled (disposeAudio clears it)
   world.startSimulation(seed);
   commandBus.reset();
   simAccumulator = 0;
@@ -1081,20 +1363,28 @@ renderer.setAnimationLoop(() => {
   if (swHeadless !== superweaponFxHeadless) superweaponFx.setHeadless(superweaponFxHeadless = swHeadless);
   superweaponFx.update(dt);
   minimap.update(dt);
+  campaignHud?.update(dt); // [C1-4] objective markers (world pin + minimap)
   statsBar.update(dt);
   input.cleanSelection();
   cameraKeys.update(dt);
   edgeScroll.update(dt);
+  k5Ui?.update(dt); // [K5]
+  k10Ui?.update(dt); // [K10]
+  k8Ui?.update(dt); // [K8]
   controls.update();
   listenerRight.setFromMatrixColumn(camera.matrixWorld, 0); // [A6] stereo pan follows the camera
   if (worldVisible && !isRestoring()) { // [W6] nothing behind the main menu; [J1] no drawing while a save replays
     world.map?.update(dt); // [A8] lava animation (visual time)
+    world.mapObjects?.update(dt); // [K11-mapObjects] clips, gates, map-state check
     applyInterpolation(alpha);
     renderer.render(scene, camera);
     restoreInterpolation();
   }
   hud.update(dt);
   gameSounds?.update(dt); // [A6]
+  attackFlash?.update(dt); // [C1-1]
+  unitSounds?.update(dt); // [Z5] before updateLoops
+  updateLoops(dt); // [Z1]
   updatePrebuildBanner(); // [N8] pre-build countdown
   econAlerts?.update();   // [D2] below the pre-build banner
   swWarnings.update(); rangeRings?.update(); // [A9-F4a]

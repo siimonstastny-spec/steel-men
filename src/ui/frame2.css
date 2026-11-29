@@ -1,0 +1,41 @@
+/* Steel Men – universal UI frame (C2). 9-slice panels from data/image/ui/frame2/ (manifest.json there lists slices).
+   API (same class names in the HUD and in menus/dialogs):
+     .p9 + one of  .sym (symmetric: dialogs, menus) | .cmp (compact: small modules) | .big (build-menu look, thick left side)
+     .p9.big.mirror = thick side on the right.
+   Variables (set on the element or an ancestor):
+     --f2-u       one base px of the 1920×1080 artwork. Default 0.5px (menus/dialogs). HUD sets calc(var(--hud-scale) * 1px).
+     --f2-filter  player-colour recolour of the art only (default: --hud-frame-filter from Hud.js applyFaction, else none).
+     --f2-pad     extra content padding added inside the frame edge (default 0px).
+   The art sits on ::before (z-index -1, own stacking context) so content is never recoloured and children keep their own positioning.
+   Do not use on an element that already uses ::before. .p9 sets position:relative; padding, plate and border of the element are replaced by the frame (.p9.p9 beats single-class rules; ID rules of the window must drop theirs). */
+:root { --f2-u: 0.5px; }
+.p9 {
+  --f2-bt: 0px; --f2-br: 0px; --f2-bb: 0px; --f2-bl: 0px; /* border widths, set by the variant */
+  --f2-pad: 0px;
+  position: relative; isolation: isolate; box-sizing: border-box;
+}
+/* (0,2,0): beats the single-class padding / plate / border rules of the windows that wear the frame; ID rules of a window must drop theirs */
+.p9.p9 {
+  padding: calc(var(--f2-bt) * 0.8 + var(--f2-pad)) calc(var(--f2-br) * 0.8 + var(--f2-pad)) calc(var(--f2-bb) * 0.8 + var(--f2-pad)) calc(var(--f2-bl) * 0.8 + var(--f2-pad));
+  background: none; border: 0; box-shadow: none; border-radius: 0;
+}
+.p9::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  filter: var(--f2-filter, var(--hud-frame-filter, none));
+  border-style: solid; border-color: transparent;
+  border-width: var(--f2-bt) var(--f2-br) var(--f2-bb) var(--f2-bl);
+}
+/* symmetric: slightly thinner than the corner art so the content area is larger */
+.p9.sym { --f2-bt: calc(64 * var(--f2-u)); --f2-br: calc(60 * var(--f2-u)); --f2-bb: calc(64 * var(--f2-u)); --f2-bl: calc(60 * var(--f2-u)); }
+.p9.sym::before { border-image: url("../../data/image/ui/frame2/panel-sym.png") 84 76 84 76 fill / var(--f2-bt) var(--f2-br) var(--f2-bb) var(--f2-bl) stretch round; }
+/* compact (small modules): slice in px of the 55 % file, drawn thin */
+.p9.cmp { --f2-bt: calc(34 * var(--f2-u)); --f2-br: calc(30 * var(--f2-u)); --f2-bb: calc(34 * var(--f2-u)); --f2-bl: calc(30 * var(--f2-u)); }
+.p9.cmp::before { border-image: url("../../data/image/ui/frame2/panel-compact.png") 46 42 46 42 fill / var(--f2-bt) var(--f2-br) var(--f2-bb) var(--f2-bl) stretch round; }
+/* build-menu look (asymmetric, title bar in the top band) */
+.p9.big { --f2-bt: calc(84 * var(--f2-u)); --f2-br: calc(76 * var(--f2-u)); --f2-bb: calc(133 * var(--f2-u)); --f2-bl: calc(76 * var(--f2-u)); }
+.p9.big::before { border-image: url("../../data/image/ui/frame2/panel-9s.png") 84 76 133 76 fill / var(--f2-bt) var(--f2-br) var(--f2-bb) var(--f2-bl) stretch round; }
+.p9.big.mirror::before { border-image-source: url("../../data/image/ui/frame2/panel-9s-mirror.png"); }
+
+/* Menus and dialogs (not scaled with the HUD): thinner frame in small windows (breakpoints = UI_SCALE.breakpoints.compact / narrowWidth / tiny) */
+@media (max-height: 799px), (max-width: 1099px) { :root { --f2-u: 0.4px; } }
+@media (max-height: 649px) { :root { --f2-u: 0.3px; } }

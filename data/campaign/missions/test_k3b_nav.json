@@ -1,0 +1,28 @@
+{
+  "id": "TEST_K3B_NAV", "map": "C_M02", "profile": "test",
+  "titleKey": "mission.TEST_K3B_NAV.title", "briefingKey": "mission.TEST_K3B_NAV.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "inspection", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "gate", "marker": "m:g1", "tag": "gate" },
+                 { "entity": "gate", "marker": "m:g2", "tag": "gate" },
+                 { "entity": "gate", "marker": "m:g3", "tag": "gate" },
+                 { "entity": "gate", "marker": "m:g4", "tag": "gateS" },
+                 { "entity": "crane", "marker": "m:k1", "tag": "crane" },
+                 { "entity": "objective", "marker": "m:t1", "tag": "velin" } ] } ],
+  "objectives": [
+    { "id": "gate", "kind": "main", "textKey": "mission.TEST_K3B_NAV.obj.gate", "marker": "m:g4", "start": "active" },
+    { "id": "velin", "kind": "main", "textKey": "mission.TEST_K3B_NAV.obj.velin", "marker": "m:t1", "start": "active" } ],
+  "triggers": [
+    { "id": "craneFall", "when": { "type": "time", "atLeast": 5 }, "do": [ { "type": "destroy", "target": "tag:crane" } ] },
+    { "id": "breach", "when": { "type": "gateOpen", "gate": "m:g4" },
+      "do": [ { "type": "objective", "id": "gate", "state": "done" } ] },
+    { "id": "win", "when": { "all": [ { "type": "destroyed", "target": "tag:velin" }, { "type": "gateOpen", "gate": "m:g4" } ] },
+      "do": [ { "type": "objective", "id": "velin", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 420 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:gateS", "tag:velin"] }, "expect": "victory", "maxMinutes": 8 }
+}

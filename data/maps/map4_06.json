@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",
+  "culture": "neutral",
   "sunScale": 1.35,
   "symmetry": "rot4",
   "oreMultiplier": 0.8,
@@ -216,7 +217,9 @@
     { "key": "s", "index": 3, "id": "s3", "type": "salvage", "substrate": "%", "rect": [36, 144, 39, 147], "col": 38, "row": 146, "cells": 16, "label": "Plovoucí kontejnery a trosky na malé skalce" },
     { "key": "s", "index": 4, "id": "s4", "type": "salvage", "substrate": "%", "rect": [144, 156, 147, 159], "col": 146, "row": 158, "cells": 16, "label": "Plovoucí kontejnery a trosky na malé skalce" }
   ],
-  "zones": { "built": [], "liquid": [], "builtKinds": [] },
+  "zones": { "built": [], "liquid": [], "builtKinds": [],
+    "structures": [
+    ] },
   "blueprint": "docs/maps/blueprints/Map4_06.txt",
   "rows": [
     "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",

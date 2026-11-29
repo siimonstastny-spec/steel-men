@@ -4,6 +4,10 @@
 import { PROFILE, SETTINGS_DEFAULTS, ORE_MULTIPLIER, GRAPHICS, LOBBY } from '../config.js';
 import { cleanAvatarImage } from './PlayerLabels.js';
 
+// [C1-3] favourite team colour ('#rrggbb', '' = none); default SETTINGS_DEFAULTS.favoriteColor in config.js
+const FAVORITE_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const cleanFavoriteColor = (c) => (typeof c === 'string' && FAVORITE_COLOR_RE.test(c) ? c.toLowerCase() : '');
+
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
@@ -91,6 +95,7 @@ function load() {
   if (stored) {
     profile.settings = sanitize(SETTINGS_DEFAULTS, stored.settings);
     profile.settings.avatar = cleanAvatarImage(profile.settings.avatar); // [UISMALL] hand-edited garbage becomes the silhouette
+    profile.settings.favoriteColor = cleanFavoriteColor(profile.settings.favoriteColor); // [C1-3]
     profile.settings.graphics = normalizeGraphics(isObject(stored.settings) ? stored.settings.graphics : null); // old profiles: only `quality`
     profile.newGame = isObject(stored.newGame) ? stored.newGame : null;
   } else {
@@ -140,6 +145,9 @@ export function replaceSetting(key, value) {
   persist();
   for (const fn of listeners) fn(p.settings, { [key]: value });
 }
+
+/** [C1-3] Favourite (default) team colour '#rrggbb', '' = none */
+export const getFavoriteColor = () => cleanFavoriteColor(getSettings().favoriteColor);
 
 /** [UISMALL] Data URL of the uploaded avatar picture of the local player, '' = none (the UI shows a head silhouette) */
 export const getAvatarImage = () => cleanAvatarImage(getSettings().avatar);

@@ -382,6 +382,29 @@ body #match-observer { top: calc(70 * var(--hud-u)); }
 /* tiny: the grid inside the production column scrolls (column height limited by --hud-prod-col-max) */
 #hud-root.hud-tiny .hud-prod-col .hud-grid { overscroll-behavior: contain; }
 /* long cell labels: break instead of overflowing the 60 px cell */
+.hud-cell .lbl { white-space: pre-line; } /* [C1-4] a "\n" in a label (formation button: "Formace:" / mode) is a line break; other labels have none */
 .hud-cell .lbl { word-break: normal; overflow-wrap: normal; } /* never break inside a word; a word wider than the cell is clipped (full text in the tooltip) */
+/* [C2-2] cell labels (command + production grids): 2 lines, breaks only at soft hyphens (U+00AD from i18n / OptionGrid.hyphenate) or spaces;
+   the 11 px floor stays, so at 1280×720 (cell 48 px, ~42 px of text) a long word must carry soft hyphens or have a short text (cmd.*.short) */
+.hud-cell .lbl { hyphens: manual; -webkit-hyphens: manual; box-sizing: border-box; padding: 0 1px; min-width: 0; line-height: 1.05; }
+
+/* [C2-2] universal frame (frame2/panel-compact.png, same look as the .p9.cmp class of frame2.css) for the small floating HUD panels that had
+   none: tooltip, help popup, control group strip, wall price tag, idle buttons. Self-contained (does not need frame2.css); the thin variant of
+   the 9-slice (border narrower than the slice → corners shrink). --ff = the faction filter like everywhere else. */
+.hud-tooltip, #hud-root .hud-popup, #hud-root .hud-groups:not(:empty), .wall-cost-tip {
+  --mini-bw: calc(9 * var(--hud-u)); --mini-pad: calc(var(--mini-bw) + 3px);
+  isolation: isolate; border: 0; box-shadow: none; padding: var(--mini-pad);
+  background: linear-gradient(var(--hud-bg-strong), var(--hud-bg-strong)) no-repeat center / calc(100% - 2 * var(--mini-bw)) calc(100% - 2 * var(--mini-bw));
+}
+.hud-tooltip::before, #hud-root .hud-popup::before, #hud-root .hud-groups:not(:empty)::before, .wall-cost-tip::before, .hud-idle::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; filter: var(--hud-frame-filter, none);
+  border: var(--mini-bw) solid transparent; border-image: url("../../data/image/ui/frame2/panel-compact.png") 46 42 46 42 / var(--mini-bw) stretch;
+}
+/* idle buttons: the frame lies just outside the button (its yellow pending border and pulse stay visible); thin, the gap between buttons is small */
+.hud-idle { --mini-bw: calc(4 * var(--hud-u)); }
+.hud-idle::before { inset: calc(-1 * var(--mini-bw)); }
+/* the strip of group chips: wrapped rows keep their hit-area spacing, the chips sit inside the frame */
+#hud-root .hud-groups:not(:empty) { left: calc(396 * var(--hud-u) - var(--mini-bw)); top: calc(58 * var(--hud-u)); }
+
 /* robot panel EJECT: visible size unchanged, invisible layer grows the hit area to --ui-hit real px (--h / --rp-u: slot height in image px) */
 .rp-eject::after { content: ""; position: absolute; left: 0; right: 0; top: calc(-0.5 * max(0px, var(--ui-hit-px) - var(--h) * var(--rp-u))); bottom: calc(-0.5 * max(0px, var(--ui-hit-px) - var(--h) * var(--rp-u))); }

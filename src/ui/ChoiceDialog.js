@@ -10,7 +10,7 @@ export function choiceDialog({ messageKey, params = {}, choices, cancelId, defau
   return new Promise((resolve) => {
     const backdrop = document.createElement('div');
     backdrop.className = 'confirm-backdrop';
-    backdrop.innerHTML = `<div class="confirm-dialog" role="alertdialog" aria-modal="true"><p></p><div class="confirm-buttons"></div></div>`;
+    backdrop.innerHTML = `<div class="confirm-dialog p9 sym" role="alertdialog" aria-modal="true"><p></p><div class="confirm-buttons"></div></div>`;
     backdrop.querySelector('p').textContent = t(messageKey, params);
     const row = backdrop.querySelector('.confirm-buttons');
     const close = (id) => {

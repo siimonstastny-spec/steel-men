@@ -8,9 +8,7 @@
 #stock-window[hidden] { display: none; }
 #stock-window .stk-panel {
   width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 64px);
-  display: flex; flex-direction: column; box-sizing: border-box; padding: 16px 20px;
-  background: var(--menu-brushed, none), linear-gradient(180deg, rgba(34, 41, 48, 0.97), rgba(14, 18, 22, 0.97));
-  border: 1px solid var(--hud-border, #3a4652);
+  display: flex; flex-direction: column; box-sizing: border-box; /* [C2-1] padding, plate and border = frame2 (.p9.sym) */
 }
 #stock-window h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase; }
 #stock-window h3 { margin: 10px 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; opacity: 0.6; }
@@ -45,7 +43,7 @@
 #stock-window button { min-height: var(--ui-hit-target, 32px); }
 #stock-window .stk-row { min-height: var(--ui-hit-target, 32px); box-sizing: border-box; }
 @media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth */
-  #stock-window .stk-panel { max-height: calc(100vh - 24px); padding: 10px 14px; }
+  #stock-window .stk-panel { max-height: calc(100vh - 24px); }
   #stock-window .stk-list { min-height: 80px; max-height: 40vh; }
   #stock-window h2 { margin-bottom: 4px; }
   #stock-window .stk-actions, #stock-window .stk-sell { margin-top: 8px; }

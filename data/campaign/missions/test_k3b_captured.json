@@ -1,0 +1,24 @@
+{
+  "id": "TEST_K3B_CAPTURED", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3B_CAPTURED.title", "briefingKey": "mission.TEST_K3B_CAPTURED.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 200, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" },
+                 { "unit": "crew", "n": 2, "at": "start" } ] },
+    { "id": "garrison", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "terminal", "marker": "m:t1", "tag": "post" } ] } ],
+  "relations": [ ["garrison", "*", "neutral"] ],
+  "objectives": [
+    { "id": "post", "kind": "main", "textKey": "mission.TEST_K3B_CAPTURED.obj.post", "marker": "m:t1", "start": "active" } ],
+  "triggers": [
+    { "id": "occupy", "when": { "type": "time", "atLeast": 15 },
+      "do": [ { "type": "setOwner", "target": "tag:post", "side": "player", "share": 1 } ] },
+    { "id": "wrongOwner", "when": { "type": "captured", "target": "tag:post", "by": "garrison" },
+      "do": [ { "type": "defeat", "reason": "capturedWrongSide" } ] },
+    { "id": "win", "when": { "type": "captured", "target": "tag:post", "by": "@players" },
+      "do": [ { "type": "objective", "id": "post", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 120 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "holdBase", "expect": "victory", "maxMinutes": 3 }
+}

@@ -1,0 +1,62 @@
+﻿{
+    "version":  1,
+    "generatedBy":  "tools/make-frame2.ps1",
+    "source":  "data/image/ui/hud2",
+    "note":  "Use with CSS border-image: source = file, slice = top right bottom left (px of the file), repeat stretch/round, the border width may be smaller than the slice (corners shrink).",
+    "pieces":  {
+                   "panel-9s.png":  {
+                                        "w":  200,
+                                        "slice":  [
+                                                      84,
+                                                      76,
+                                                      133,
+                                                      76
+                                                  ],
+                                        "role":  "build-menu look, asymmetric (thick left side, title bar in the top band); thick side mirrored in panel-9s-mirror.png",
+                                        "h":  257
+                                    },
+                   "panel-9s-mirror.png":  {
+                                               "w":  200,
+                                               "slice":  [
+                                                             84,
+                                                             76,
+                                                             133,
+                                                             76
+                                                         ],
+                                               "role":  "panel-9s mirrored horizontally",
+                                               "h":  257
+                                           },
+                   "panel-sym.png":  {
+                                         "w":  200,
+                                         "slice":  [
+                                                       84,
+                                                       76,
+                                                       84,
+                                                       76
+                                                   ],
+                                         "role":  "symmetric 9-slice (top-left corner mirrored): dialogs, menu card, any module; not bound to a screen edge",
+                                         "h":  208
+                                     },
+                   "panel-compact.png":  {
+                                             "w":  110,
+                                             "slice":  [
+                                                           46,
+                                                           42,
+                                                           46,
+                                                           42
+                                                       ],
+                                             "role":  "panel-sym scaled to 55 %: small modules (command grid, minimap, stats)",
+                                             "h":  114
+                                         },
+                   "rail-left.png":  {
+                                         "w":  388,
+                                         "role":  "resource bar corner without the side bar; slots as in hud2 manifest frameContent",
+                                         "h":  64
+                                     },
+                   "rail-right.png":  {
+                                          "w":  230,
+                                          "role":  "two-button corner without the side bar",
+                                          "h":  64
+                                      }
+               }
+}

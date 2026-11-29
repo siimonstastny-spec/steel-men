@@ -1,0 +1,26 @@
+{
+  "id": "TEST_K3B_ESCORT", "map": "C_M06", "profile": "test",
+  "titleKey": "mission.TEST_K3B_ESCORT.title", "briefingKey": "mission.TEST_K3B_ESCORT.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 800, "energy": 200 },
+      "place": [ { "base": "start", "structures": ["matterConverter"] },
+                 { "unit": "vehicle:hoverTruck", "n": 3, "at": "m:p1", "tag": "convoy" },
+                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
+    { "id": "raiders", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "patrol", "path": ["m:p3", "m:p2"] },
+      "place": [ { "unit": "vehicle:gunTank", "n": 2, "at": "m:p4", "tag": "raid" } ] } ],
+  "objectives": [
+    { "id": "escort", "kind": "main", "textKey": "mission.TEST_K3B_ESCORT.obj.escort", "marker": "m:t1", "start": "active" },
+    { "id": "halt", "kind": "side", "textKey": "mission.TEST_K3B_ESCORT.obj.halt", "start": "active" } ],
+  "triggers": [
+    { "id": "go", "when": { "type": "time", "atLeast": 2 },
+      "do": [ { "type": "convoy", "tag": "convoy", "path": ["m:p1", "m:p2", "m:p3", "m:p4", "m:p5", "m:p6", "m:t1"],
+                "speed": 0.6, "stopAt": 90, "haltFlag": "convoyHalted", "doneFlag": "convoyDone" } ] },
+    { "id": "halted", "when": { "type": "flag", "id": "convoyHalted" }, "repeat": { "times": 99 },
+      "do": [ { "type": "counter", "id": "halts", "add": 1 }, { "type": "objective", "id": "halt", "state": "doneIfActive" } ] },
+    { "id": "lost", "when": { "type": "destroyed", "target": "tag:convoy" }, "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "win", "when": { "all": [ { "type": "arrived", "tag": "convoy", "zone": "m:t1" }, { "type": "counter", "id": "halts", "atLeast": 1 } ] },
+      "do": [ { "type": "objective", "id": "escort", "state": "done" }, { "type": "after", "seconds": 2, "do": [ { "type": "victory" } ] } ] } ],
+  "test": { "autopilot": "escort", "params": { "tag": "convoy", "to": "m:t1" }, "expect": "victory", "maxMinutes": 8 }
+}

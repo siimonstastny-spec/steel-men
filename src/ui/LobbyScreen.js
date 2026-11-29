@@ -14,7 +14,8 @@ import { startResearchFromSettings } from '../game/StartResearch.js';
 import { optionsHtml, mapSelectHtml, readOptionChange, friendlyFireHtml } from './GameOptions.js'; // [B1]
 import { allianceLetter, ffaAlliances, hasEnoughAlliances, presetAlliances, alliancePresets, matchingPresetId, aiPerfWarning } from '../core/AllianceSetup.js';
 import { colorsTooSimilar, firstDistinctColor } from '../core/ColorCheck.js';
-import { getAvatarImage, getSettings, getLobbyPrefs, saveLobbyPrefs } from '../core/Profile.js';
+import { getAvatarImage, getSettings, getLobbyPrefs, saveLobbyPrefs, getFavoriteColor } from '../core/Profile.js';
+import { colorPickerHtml } from './ColorPicker.js'; // [C1-3]
 import { t } from '../i18n/i18n.js';
 import { loadMapCatalog, validMapId, validMapChoice, isRandomMap, maxMapPlayers } from '../game/MapCatalog.js'; // [MAPS]
 import { cleanPicks } from '../game/MapStarts.js';
@@ -291,6 +292,7 @@ export class LobbyScreen {
       this.unsub = this.lobby.onChange((st) => {
         // [LOBBY_LIST] the host kicked us: leave and say so on the first screen
         if (st?.kicked && this.lobby && !this.lobby.isHost) { this.#fail(new Error(t('lobby.error.kicked')), 'choose'); return; }
+        this.#checkFavorite(); // [C1-3]
         this.#render();
       });
       this.lobby.onStart((info) => {
@@ -344,7 +346,22 @@ export class LobbyScreen {
   }
 
   // [UISMALL] own picture as a tiny thumbnail for the others ('' = silhouette)
-  async #identity() { return { name: this.#nickname(), avatarImg: await avatarForNetwork(getAvatarImage()) }; }
+  // [C1-3] + the favourite colour of the profile as the colour wanted on entering (Lobby takes it as the first pick)
+  async #identity() {
+    this.favoritePending = getFavoriteColor() || null;
+    return { name: this.#nickname(), avatarImg: await avatarForNetwork(getAvatarImage()), color: this.favoritePending };
+  }
+
+  // [C1-3] Once our seat shows a colour: the favourite is kept, or somebody already had it (or a similar one) → a notice
+  #checkFavorite() {
+    if (!this.favoritePending || this.#isContinue()) return;
+    const mine = this.#mySeat();
+    if (!mine?.color) return;
+    const wanted = this.favoritePending;
+    this.favoritePending = null;
+    if (mine.color.toLowerCase() === wanted) return;
+    this.error = t('lobby.favoriteColorTaken');
+  }
 
   // [LOBBY_LIST] default game name follows the current nickname (profile name null)
   #defaultGameName() { return cleanGameName(t('lobby.defaultName', { name: this.#nickname() })); }
@@ -776,6 +793,7 @@ export class LobbyScreen {
       return;
     }
     this.error = '';
+    this.favoritePending = null; // [C1-3] a manual pick ends the favourite check
     this.#call(() => this.lobby.setColor(color.toLowerCase()));
   }
 
@@ -1180,16 +1198,8 @@ export class LobbyScreen {
   // Colour cell: swatches (own seat / host's computer seat, `action` = data-lb value + custom attribute) or just the colour
   #colorCell(color, others, action, team) {
     const t0 = team === undefined ? '' : ` data-team="${team}"`;
-    const palette = MENU.teamPalette.map((p) => {
-      const blocked = others.some((c) => colorsTooSimilar(c, p.color));
-      return `<button class="swatch${p.color === color ? ' on' : ''}${blocked ? ' blocked' : ''}" data-lb="${action}"${t0} data-value="${p.color}"
-        title="${escapeHtml(t(p.nameKey))}" aria-label="${escapeHtml(t(p.nameKey))}" aria-pressed="${p.color === color}" style="--c:${p.color}"${blocked ? ' disabled' : ''}></button>`;
-    }).join('');
-    const preset = MENU.teamPalette.some((p) => p.color === color);
     const customAttr = action === 'color' ? 'data-lb-custom' : `data-lb-ai-custom="${team}"`;
-    return `<div class="swatches">${palette}
-      <label class="swatch custom${preset ? '' : ' on'}" title="${escapeHtml(t('setup.customColor'))}" style="--c:${preset ? 'transparent' : color}">
-        <input type="color" ${customAttr} value="${escapeHtml(color)}" aria-label="${escapeHtml(t('setup.customColor'))}"><span>+</span></label></div>`;
+    return colorPickerHtml({ color, others, buttonAttrs: `data-lb="${action}"${t0}`, inputAttrs: customAttr }); // [C1-3] shared picker
   }
 
   #seatRow(seat, i, mine, host) {

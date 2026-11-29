@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",
+  "culture": "mars_native",
   "sunScale": 1,
   "symmetry": "mirrorWE",
   "oreMultiplier": 1,
@@ -153,7 +154,14 @@
     { "key": "f", "index": 4, "id": "f4", "type": "structure", "substrate": "B", "rect": [84, 72, 91, 75], "col": 88, "row": 74, "cells": 32, "label": "farm Řady skleníkových farem vybíhající zpod archy", "kind": "farm" },
     { "key": "k", "index": 1, "id": "k1", "type": "structure", "substrate": "B", "rect": [52, 36, 79, 87], "col": 66, "row": 62, "cells": 1264, "label": "ark Přistálá archa uprostřed údolí (neprůchozí dominanta)", "kind": "ark" }
   ],
-  "zones": { "built": [[60, 36, 71, 87], [56, 40, 59, 83], [72, 40, 75, 83], [52, 44, 55, 79], [76, 44, 79, 79], [40, 48, 47, 51], [84, 48, 91, 51], [40, 72, 47, 75], [84, 72, 91, 75]], "liquid": [], "builtKinds": [{ "kind": "farm", "marker": "f1", "rects": [[40, 48, 47, 51]] }, { "kind": "farm", "marker": "f2", "rects": [[84, 48, 91, 51]] }, { "kind": "farm", "marker": "f3", "rects": [[40, 72, 47, 75]] }, { "kind": "farm", "marker": "f4", "rects": [[84, 72, 91, 75]] }, { "kind": "ark", "marker": "k1", "rects": [[60, 36, 71, 87], [56, 40, 59, 83], [72, 40, 75, 83], [52, 44, 55, 79], [76, 44, 79, 79]] }] },
+  "zones": { "built": [[60, 36, 71, 87], [56, 40, 59, 83], [72, 40, 75, 83], [52, 44, 55, 79], [76, 44, 79, 79], [40, 48, 47, 51], [84, 48, 91, 51], [40, 72, 47, 75], [84, 72, 91, 75]], "liquid": [], "builtKinds": [{ "kind": "farm", "marker": "f1", "rects": [[40, 48, 47, 51]] }, { "kind": "farm", "marker": "f2", "rects": [[84, 48, 91, 51]] }, { "kind": "farm", "marker": "f3", "rects": [[40, 72, 47, 75]] }, { "kind": "farm", "marker": "f4", "rects": [[84, 72, 91, 75]] }, { "kind": "ark", "marker": "k1", "rects": [[60, 36, 71, 87], [56, 40, 59, 83], [72, 40, 75, 83], [52, 44, 55, 79], [76, 44, 79, 79]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "farm", "culture": "", "rects": [[40, 48, 47, 51]], "dir": 0, "state": "intact", "marker": "f1", "seed": 3547107032 },
+      { "id": 2, "role": "object", "kind": "farm", "culture": "", "rects": [[84, 48, 91, 51]], "dir": 0, "state": "intact", "marker": "f2", "seed": 3597439889 },
+      { "id": 3, "role": "object", "kind": "farm", "culture": "", "rects": [[40, 72, 47, 75]], "dir": 0, "state": "intact", "marker": "f3", "seed": 3580662270 },
+      { "id": 4, "role": "object", "kind": "farm", "culture": "", "rects": [[84, 72, 91, 75]], "dir": 0, "state": "intact", "marker": "f4", "seed": 3630995127 },
+      { "id": 5, "role": "object", "kind": "ark-landed", "culture": "earth", "rects": [[60, 36, 71, 87], [56, 40, 59, 83], [72, 40, 75, 83], [52, 44, 55, 79], [76, 44, 79, 79]], "dir": 1, "state": "intact", "marker": "k1", "seed": 3614217508 }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_08.txt",
   "rows": [
     "####################################################################################################################################",

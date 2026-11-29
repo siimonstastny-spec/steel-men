@@ -5,6 +5,7 @@
   "mission": "M11",
   "modes": ["campaign"],
   "planet": "asteroid",
+  "culture": "makeshift",
   "sunScale": 1.35,
   "symmetry": "none",
   "oreMultiplier": 0.8,
@@ -221,6 +222,7 @@
     { "key": "s", "index": 1, "id": "s1", "type": "salvage", "substrate": "%", "rect": [156, 48, 159, 51], "col": 158, "row": 50, "cells": 16, "label": "Plovoucí kontejnery a trosky na malé skalce" },
     { "key": "s", "index": 2, "id": "s2", "type": "salvage", "substrate": "%", "rect": [36, 156, 39, 159], "col": 38, "row": 158, "cells": 16, "label": "Plovoucí kontejnery a trosky na malé skalce" },
     { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "B", "rect": [92, 76, 103, 83], "col": 98, "row": 80, "cells": 96, "label": "Sklad zbraní Věrných – obsadit a předat Zemi výměnou za příměří" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [32, 88, 35, 91], "col": 34, "row": 90, "cells": 16, "label": "Kooperace: start zástupkyně (1b) na západním asteroidu, cesta do středu mostem x2 (coop.startAt) [K6-W3]" },
     { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [92, 52, 103, 71], "col": 98, "row": 62, "cells": 224, "label": "Hlavní most na centrální asteroid (x1 S, x2 Z, x3 V, x4 J) – po zničení jen hover a letectvo" },
     { "key": "x", "index": 2, "id": "x2", "type": "destructible", "substrate": "=", "rect": [52, 92, 71, 103], "col": 62, "row": 98, "cells": 224, "label": "Hlavní most na centrální asteroid (x1 S, x2 Z, x3 V, x4 J) – po zničení jen hover a letectvo" },
     { "key": "x", "index": 3, "id": "x3", "type": "destructible", "substrate": "=", "rect": [124, 92, 143, 103], "col": 134, "row": 98, "cells": 224, "label": "Hlavní most na centrální asteroid (x1 S, x2 Z, x3 V, x4 J) – po zničení jen hover a letectvo" },
@@ -231,9 +233,14 @@
     { "key": "y", "index": 4, "id": "y4", "type": "destructible", "substrate": "=", "rect": [148, 112, 155, 123], "col": 152, "row": 118, "cells": 80, "label": "Vnější most mezi asteroidy (lomený, přes malé skalky) – po zničení jen hover a letectvo; výstražná světla" },
     { "key": "y", "index": 5, "id": "y5", "type": "destructible", "substrate": "=", "rect": [40, 116, 47, 143], "col": 44, "row": 130, "cells": 224, "label": "Vnější most mezi asteroidy (lomený, přes malé skalky) – po zničení jen hover a letectvo; výstražná světla" },
     { "key": "y", "index": 6, "id": "y6", "type": "destructible", "substrate": "=", "rect": [124, 120, 167, 167], "col": 146, "row": 144, "cells": 656, "label": "Vnější most mezi asteroidy (lomený, přes malé skalky) – po zničení jen hover a letectvo; výstražná světla" },
-    { "key": "y", "index": 7, "id": "y7", "type": "destructible", "substrate": "=", "rect": [40, 160, 75, 167], "col": 58, "row": 164, "cells": 256, "label": "Vnější most mezi asteroidy (lomený, přes malé skalky) – po zničení jen hover a letectvo; výstražná světla" }
+    { "key": "y", "index": 7, "id": "y7", "type": "destructible", "substrate": "=", "rect": [40, 160, 75, 167], "col": 58, "row": 164, "cells": 256, "label": "Vnější most mezi asteroidy (lomený, přes malé skalky) – po zničení jen hover a letectvo; výstražná světla" },
+    { "key": "z", "index": 1, "id": "z1", "type": "zone", "substrate": "?", "rect": [88, 84, 107, 91], "col": 98, "row": 88, "cells": 160, "label": "Předpolí skladu – držením se sklad obsadí (zoneHeld) [K6-W3]" }
   ],
-  "zones": { "built": [[40, 48, 71, 59], [92, 76, 103, 83]], "liquid": [], "builtKinds": [{ "kind": "ark", "marker": "k1", "rects": [[40, 48, 71, 59]] }] },
+  "zones": { "built": [[40, 48, 71, 59], [92, 76, 103, 83]], "liquid": [], "builtKinds": [{ "kind": "ark", "marker": "k1", "rects": [[40, 48, 71, 59]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "ark-wreck", "culture": "earth", "rects": [[40, 48, 71, 59]], "dir": 0, "state": "intact", "marker": "k1", "seed": 406136122 },
+      { "id": 2, "role": "hall", "kind": null, "culture": "mercury", "rects": [[92, 76, 103, 83]], "dir": 0, "state": "intact", "marker": "t1", "seed": 389358503, "variant": "storage" }
+    ] },
   "blueprint": "docs/maps/blueprints/C_M11.txt",
   "rows": [
     "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",

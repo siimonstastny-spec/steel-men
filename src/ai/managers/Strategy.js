@@ -2,8 +2,9 @@
 //   build  – economy and army grow (the opening build order runs in Construction)
 //   attack – Military forms a wave and attacks; ends when the wave is spent or retreats
 //   defend – enemies at the base for longer than the reaction delay; ends when the threat is gone
-// Attacking needs enough units (wave size grows with every wave) and either more strength than the known enemy
-// army × strengthRatio, or waiting longer than maxWait. The first wave never starts before firstWaveAt.
+// [P2711-W4] Attacking follows ai.attackPlan (src/ai/AttackPlan.js, AiData ATTACK_PLAN): no wave before the drawn
+// firstAttackAt, then a wave of waveSize units (it grows after every lost wave) once the cooldown after the last
+// wave is over; at the population limit everything goes (bb.allIn). Strength ratio / maxWait are no longer used.
 // stats.wavesSent counts waves that LEFT the rally point (Military, v2 fix: it stayed 0 while a wave never ended).
 // v3: in 'build', an ally's base under attack (Perception.allyThreat, longer than the reaction delay, within
 // AI.allyHelp.radius, our home units strong enough for minShare of the attackers) sets bb.allyHelp = point: Military
@@ -18,24 +19,21 @@ export class StrategyManager {
     this.buildSince = 0;
   }
 
-  get waveSize() {
-    const a = this.ai.diff.attack;
-    return Math.min(a.maxWave, a.minWave + a.waveGrowth * (this.ai.stats.wavesSent + (this.wavesBefore ?? 0)));
-  }
+  /** [P2711-W4] units the next wave needs (AttackPlan: first + growth × lost waves) */
+  get waveSize() { return this.ai.attackPlan.waveSize; }
+
+  /** [A2-ai] waves assumed before a takeover (Resume.js lowers it by an adopted wave) = AttackPlan.lost */
+  get wavesBefore() { return this.ai.attackPlan?.lost ?? 0; }
+  set wavesBefore(v) { if (this.ai.attackPlan) this.ai.attackPlan.lost = Math.max(0, v); }
 
   /**
-   * [A2-ai] Takeover of a game in progress (src/ai/Resume.js): the build phase starts now (maxWait counted from the
-   * takeover, not from 0 – that sent a wave at once), and the waves the team would have sent by now on this
-   * difficulty (one per maxWait after firstWaveAt) count for the wave size, so a mid-game wave is not a 1st-wave trickle.
+   * [A2-ai] Takeover of a game in progress (src/ai/Resume.js): the build phase starts now and the waves the team
+   * would have lost by now (AttackPlan.resume) count for the wave size, so a mid-game wave is not a 1st-wave trickle.
    * @returns {number} waves assumed before the takeover
    */
   resume(now) {
-    const a = this.ai.diff.attack;
     this.buildSince = now;
-    const maxExtra = a.waveGrowth > 0 ? Math.ceil((a.maxWave - a.minWave) / a.waveGrowth) : 0;
-    const elapsed = Math.max(0, now - a.firstWaveAt);
-    this.wavesBefore = a.maxWait > 0 ? Math.min(maxExtra, Math.floor(elapsed / a.maxWait)) : 0;
-    return this.wavesBefore;
+    return this.ai.attackPlan.resume(now);
   }
 
   think(now) {
@@ -66,36 +64,46 @@ export class StrategyManager {
     }
     this.homeNoted = false;
     if (threatened && bb.state !== 'defend') {
-      if (bb.wave && !bb.wave.ended) ai.stats.wavesRecalled++;
+      if (bb.wave && !bb.wave.ended) {
+        ai.stats.wavesRecalled++;
+        ai.attackPlan.waveEnded(now, 'recalled'); // [P2711-W4] not lost: the next wave keeps its size
+      }
+      bb.allIn = false;
       this.#set('defend', now, `threat ${Math.round(threat.strength)} at base`);
       return;
     }
     if (bb.state === 'attack') {
       if (bb.wave?.ended) {
-        this.#set('build', now, `wave over (${bb.wave.ended})`);
+        ai.attackPlan.waveEnded(now, bb.wave.ended); // [P2711-W4] a lost wave makes the next one bigger
+        this.#set('build', now, `wave over (${bb.wave.ended}), next ${this.waveSize}`);
         bb.wave = null;
+        bb.allIn = false;
+      } else if (!bb.allIn && bb.wave && ai.attackPlan.allIn(p.own.army.length)) {
+        // [P2711-W4] population limit reached while a wave is out: everything joins it (Military #attack)
+        bb.allIn = true;
+        ai.attackPlan.allInSent++;
+        ai.note(`ALL-IN: population limit, army ${p.own.army.length} joins the wave`);
       }
       return;
     }
-    // build → attack?
-    const a = diff.attack;
+    // build → attack? [P2711-W4] AttackPlan: not before firstAttackAt, a wave of waveSize units after the cooldown,
+    // everything at the population limit (bb.allIn). The enemy estimate no longer holds a wave back (status only).
+    const plan = ai.attackPlan;
     const army = p.own.army;
-    const strength = p.own.armyStrength;
     const enemy = p.enemyEstimate(now); // v5: grows while the enemy army is unseen (difficulty.estimate)
     this.lastEstimate = enemy;
-    if (now < a.firstWaveAt && ai.stats.wavesSent === 0) return;
+    if (ai.campaign && !ai.campaign.mayAttack(now)) return; // [K3a] fortress / ally without a scenario target: no waves
+    if (!plan.canAttack(now)) return;
     if (bb.allyHelp) return; // v3: helping an ally first
-    const squad = ai.military?.nodeCount ?? 0; // v3: the super node squad never joins a wave
-    const enough = (army.length - squad) * (1 - (diff.squads?.homeGuard ?? 0)) >= this.waveSize;
-    const stronger = strength >= enemy * a.strengthRatio;
-    // v5: the first wave's maxWait counts from firstWaveAt (it counted from 0, so the first wave always left at
-    // firstWaveAt whatever the enemy had). Only with scoutFirst (hard) – normal / easy keep their measured timing.
-    const since = a.scoutFirst && ai.stats.wavesSent === 0 ? Math.max(this.buildSince, a.firstWaveAt) : this.buildSince;
-    const waitedLong = now - since >= a.maxWait && army.length >= a.minWave;
-    if ((enough && stronger) || waitedLong) {
-      if (!this.#recon(now)) return; // v5: look at the enemy first when what we know is old
-      this.#set('attack', now, `army ${army.length} (${Math.round(strength)}) vs est. ${Math.round(enemy)} (known ${Math.round(p.knownEnemyStrength())})`);
-    }
+    const squads = (ai.military?.nodeCount ?? 0) + (ai.military?.squadCount ?? 0); // super node / raid / reinforcements
+    const pool = army.length - squads;
+    const allIn = plan.allIn(pool);
+    const enough = allIn || pool * (1 - (diff.squads?.homeGuard ?? 0)) >= this.waveSize;
+    if (!enough) return;
+    if (!this.#recon(now)) return; // v5: look at the enemy first when what we know is old
+    bb.allIn = allIn;
+    if (allIn) plan.allInSent++;
+    this.#set('attack', now, `${allIn ? 'ALL-IN ' : ''}army ${pool}, wave ${allIn ? pool : this.waveSize} vs est. ${Math.round(enemy)} (known ${Math.round(p.knownEnemyStrength())})`);
   }
 
   /**

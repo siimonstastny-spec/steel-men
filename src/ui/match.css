@@ -12,15 +12,10 @@
   --menu-border: var(--hud-border, #3d4650); /* card / button outlines tinted like the HUD panels */
 }
 .match-card {
-  display: flex; flex-direction: column; gap: 10px; min-width: 260px; max-height: 92vh; overflow: auto; padding: 20px 24px;
-  background: var(--menu-brushed), linear-gradient(180deg, var(--hud-panel-top, #232a31), var(--hud-panel-bottom, rgba(18, 22, 27, 0.98))); border: 1px solid var(--menu-border); border-top: 2px solid var(--menu-accent); border-radius: 0;
-  box-shadow: var(--menu-edge), 0 8px 28px rgba(0, 0, 0, 0.7), inset 0 0 18px color-mix(in srgb, var(--menu-accent) 9%, transparent);
+  display: flex; flex-direction: column; min-width: 260px; max-height: 92vh; /* [C2-1] padding, plate, border = frame2 (.p9.sym) */
 }
-.match-overlay { --match-frame-filter: var(--hud-frame-filter, none); }
-.match-overlay::after { /* same recoloured window frame as the HUD (data/image/ui/game-frame.png) */
-  content: ""; position: absolute; inset: 0; pointer-events: none; filter: var(--match-frame-filter);
-  border: var(--hud-frame-w, 21px) solid transparent; border-image: url("../../data/image/ui/game-frame.png") 46 / var(--hud-frame-w, 21px) stretch;
-}
+/* scrolls inside the frame (the frame art must not scroll away) */
+.match-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .match-card.wide { min-width: min(640px, 92vw); }
 .match-card h1, .match-card h2 { margin: 0; text-align: center; text-transform: uppercase; letter-spacing: 0.18em; }
 .match-card.won h1 { color: var(--menu-accent); text-shadow: var(--menu-neon-glow); }
@@ -82,7 +77,8 @@
 .match-card button { min-height: var(--ui-hit-target); }
 .match-card { max-width: calc(100vw - 24px); box-sizing: border-box; }
 @media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth */
-  .match-card { gap: 6px; max-height: 94vh; padding: 12px 18px; }
+  .match-card { max-height: 94vh; }
+  .match-scroll { gap: 6px; }
   .match-card h1 { font-size: 24px; }
   .match-card h2 { font-size: 18px; }
   .match-card button { padding-top: 4px; padding-bottom: 4px; }
@@ -91,7 +87,7 @@
   .match-stats tr.section th { padding-top: 6px; }
 }
 @media (max-height: 649px) { /* = UI_SCALE.breakpoints.tiny */
-  .match-card { max-height: 96vh; padding: 8px 14px; }
+  .match-card { max-height: 96vh; }
   .match-card h1 { font-size: 20px; }
   .match-stats { font-size: 12px; } /* = UI_SCALE.fontMain */
 }

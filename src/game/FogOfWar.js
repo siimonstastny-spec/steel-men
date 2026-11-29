@@ -18,8 +18,10 @@ import { FOG, TEAMS } from '../config.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { areAllies, allianceLeader } from './Alliances.js';
 import { sightFactor } from './Auras.js'; // [A9-buildings]
+import { applyWreckFog } from '../units/MechPart.js'; // [P2711] wrecks follow the fog also after a seat switch
 
 const BYTE = 255;
+const _reveal = []; // [K1c] scenario reveal boxes of one team (recompute, reused)
 
 export class FogOfWar {
   /**
@@ -36,6 +38,7 @@ export class FogOfWar {
     const n = this.cols * this.cols;
     this.cells = n;
     this.grids = []; // team -> { visible: Uint8Array, explored: Uint8Array }
+    this.teamCount = teamCount;
     for (let i = 0; i < teamCount; i++) this.#grid(i);
     this.timer = 0;
     this.lastMode = null;
@@ -86,6 +89,17 @@ export class FogOfWar {
         if (!Number.isInteger(unit.team) || !this.#sees(unit)) continue;
         this.#stamp(this.#grid(unit.team).visible, unit.position.x, unit.position.z,
           Math.max(FOG.minSight, (unit.stats?.sightRange ?? 0) * sightFactor(unit))); // [A9-buildings] recon enhancer aura
+      }
+      // [K1c] scenario `reveal` action: boxes { x0, z0, x1, z1 } from Scenario.revealsFor (no scenario: unchanged)
+      const sc = this.world.scenario;
+      if (sc?.revealsFor) {
+        const teams = Math.max(this.teamCount, sc.teamCount ?? 0);
+        for (let team = 0; team < teams; team++) {
+          _reveal.length = 0;
+          sc.revealsFor(team, _reveal);
+          for (let i = 0; i < _reveal.length; i++) this.#stampBox(this.#grid(team).visible, _reveal[i]);
+        }
+        _reveal.length = 0;
       }
       this.grids.forEach((g) => {
         for (let i = 0; i < g.visible.length; i++) if (g.visible[i]) g.explored[i] = 1;
@@ -165,12 +179,17 @@ export class FogOfWar {
       if (!areAllies(unit.team, local)) unit.visible = this.isVisible(unit);
       else if (changed) unit.visible = true; // seats were switched: own and allied units are never hidden
     }
+    // [P2711] dropped arms / legs / torsos (display only; they also refresh in their own update while falling)
+    for (const w of this.world.wrecks ?? []) if (!w.collected && !w.removed) applyWreckFog(w, this.world);
+    for (const w of this.world.salvage ?? []) if (!w.collected && !w.removed) applyWreckFog(w, this.world);
     this.version++;
   }
 
   // Units that reveal their surroundings: alive, outside a mech (the mech sees for its crew)
   #sees(unit) {
     if (unit.destroyed || unit.removed || unit.inside || !unit.world) return false;
+    // [P2711-W3] an unfinished building reveals nothing (stats revealsWhileBuilding: recon tower sees at once)
+    if (unit.isStructure && !unit.complete && !unit.stats?.revealsWhileBuilding) return false;
     const isMech = 'parts' in unit;
     return !isMech || unit.crew || FOG.crewlessMechsSee;
   }
@@ -191,6 +210,17 @@ export class FogOfWar {
         if (dx * dx + dz * dz <= r2) visible[iz * n + ix] = 1;
       }
     }
+  }
+
+  // [K1c] Marks all cells whose centre lies inside the world box as visible
+  #stampBox(visible, b) {
+    const n = this.cols;
+    const c = this.cellSize;
+    const x0 = Math.max(0, Math.ceil((Math.min(b.x0, b.x1) + this.half) / c - 0.5));
+    const x1 = Math.min(n - 1, Math.floor((Math.max(b.x0, b.x1) + this.half) / c - 0.5));
+    const z0 = Math.max(0, Math.ceil((Math.min(b.z0, b.z1) + this.half) / c - 0.5));
+    const z1 = Math.min(n - 1, Math.floor((Math.max(b.z0, b.z1) + this.half) / c - 0.5));
+    for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) visible[iz * n + ix] = 1;
   }
 
   #writeTexture(mode) {

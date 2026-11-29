@@ -1,0 +1,22 @@
+{
+  "id": "venus",
+  "race": "Z",
+  "order": 2,
+  "titleKey": "campaign.venus.title",
+  "heroes": { "A": "selene", "B": "daren" },
+  "difficultyProfile": "venus",
+  "missions": [
+    { "id": "V01", "file": "v01", "unlocks": { "structures": ["matterConverter", "outpost", "solarPanel", "energyBank", "vehicleFactory"], "vehicles": ["hoverTruck", "drillTruck", "lightPlasmaTank"], "tier": 1 } },
+    { "id": "V02", "file": "v02", "unlocks": { "structures": ["crewTrainingFacility", "robotPartFactory", "robotAssemblyBay"], "vehicles": ["electricTank"], "parts": ["Basic", "Frame", "ElectroGrip", "PlasmaCannon", "EnergyShield", "LightenedTorso", "HighSpeed", "Armor"] } },
+    { "id": "V03", "file": "v03", "unlocks": { "structures": ["mobileWall", "mobileWallSegment", "wallGate", "pointDefenseSystem"] } },
+    { "id": "V04", "file": "v04", "unlocks": { "structures": ["mobileWallGunTurret", "mobileWallLaserTurret", "reconTower"] } },
+    { "id": "V05", "file": "v05", "unlocks": { "structures": ["researchFacility"], "research": ["plasmaWeapons", "phaseFocusing", "tacticalSystems", "reinforcedJoints", "compositePlating", "weaponCalibration", "servoUpgrade", "fieldRepairKits", "salvageAnalysis", "efficientDrilling", "crewDrill", "vehicleArmor"], "maxResearchTier": 1 } },
+    { "id": "V06", "file": "v06", "unlocks": { "vehicles": ["stealthTank"], "parts": ["ArcRifle", "PlasmaBlade", "StealthLegs", "HighStrength", "Recon", "Flak"], "research": ["mk2Arms", "mk2Torso", "mk2Legs", "overcharge", "blinkDrive"], "tier": 2, "maxResearchTier": 2 } },
+    { "id": "V07", "file": "v07", "unlocks": { "structures": ["aircraftHangar"], "vehicles": ["stealthJet"] } },
+    { "id": "V08", "file": "v08", "unlocks": { "structures": ["aaTurret", "imagingPole", "reconEnhancer"], "research": ["antiAirSystems", "sensorArrays"] } },
+    { "id": "V09", "file": "v09", "unlocks": { "structures": ["attackEnhancer", "defenseEnhancer", "constructionEnhancer"], "research": ["fieldProjectors", "rapidConstruction"] } },
+    { "id": "V10", "file": "v10", "unlocks": { "structures": ["railGun", "archeologyStation"], "research": ["fortificationTech", "dataNetwork", "xenoArchaeology"] } },
+    { "id": "V11", "file": "v11", "unlocks": { "structures": ["advancedResearchFacility"], "parts": ["EMP"], "research": ["pulseTechnology", "mk3Arms", "mk3Torso", "mk3Legs"], "maxResearchTier": 3 } },
+    { "id": "V12", "file": "v12", "unlocks": { "structures": ["powerGenerator", "phaseCharge"], "vehicles": ["hoverBomber"], "parts": ["PlasmaCutter", "PlasmaLegs", "PlasmaSniper", "PlasmaGunsTorso", "Camo"], "research": ["phaseCloak", "fusionPower", "phaseChargeProgram"] } }
+  ]
+}

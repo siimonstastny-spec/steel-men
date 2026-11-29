@@ -5,6 +5,7 @@
   "mission": "R4",
   "modes": ["campaign"],
   "planet": "mars",
+  "culture": "earth_colonial",
   "sunScale": 1,
   "symmetry": "mirrorWE",
   "oreMultiplier": 1,
@@ -227,11 +228,22 @@
     { "key": "q", "index": 2, "id": "q2", "type": "zone", "substrate": "?", "rect": [76, 144, 119, 159], "col": 98, "row": 152, "cells": 704, "label": "Tábor – fáze 3 (cca 15. min): přetékající tábor před severní a jižní bránou (q1, q2) zúží vnější cesty na 3 znaky" },
     { "key": "s", "index": 1, "id": "s1", "type": "salvage", "substrate": "%", "rect": [28, 68, 35, 71], "col": 32, "row": 70, "cells": 32, "label": "Opuštěná průzkumná stanice (salvage)" },
     { "key": "s", "index": 2, "id": "s2", "type": "salvage", "substrate": "%", "rect": [160, 68, 167, 71], "col": 164, "row": 70, "cells": 32, "label": "Opuštěná průzkumná stanice (salvage)" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [52, 164, 55, 167], "col": 54, "row": 166, "cells": 16, "label": "Kooperace: start B na jihozápadě u jižní vnější cesty (coop.startAt, K10 W4; druhý start 1b doplní K11)" },
     { "key": "y", "index": 1, "id": "y1", "type": "zone", "substrate": "*", "rect": [56, 92, 71, 103], "col": 64, "row": 98, "cells": 192, "label": "Tábor – fáze 2 (cca 8. min): stany ucpou západní a východní bránu kráteru (y1, y2) – přibydou neprůchozí překážky, přímá cesta k dolu se zavře" },
     { "key": "y", "index": 2, "id": "y2", "type": "zone", "substrate": "*", "rect": [124, 92, 139, 103], "col": 132, "row": 98, "cells": 192, "label": "Tábor – fáze 2 (cca 8. min): stany ucpou západní a východní bránu kráteru (y1, y2) – přibydou neprůchozí překážky, přímá cesta k dolu se zavře" },
     { "key": "z", "index": 1, "id": "z1", "type": "zone", "substrate": "*", "rect": [80, 80, 115, 115], "col": 98, "row": 98, "cells": 640, "label": "Tábor – fáze 1 (od začátku): stany a kontejnery v prstenci kolem dolu; průchozí, ale plné uprchlíků" }
   ],
-  "zones": { "built": [[48, 48, 51, 51], [144, 48, 147, 51], [80, 80, 83, 83], [112, 80, 115, 83], [80, 112, 83, 115], [112, 112, 115, 115], [48, 144, 51, 147], [144, 144, 147, 147]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "k1", "rects": [[48, 48, 51, 51]] }, { "kind": "tower", "marker": "k2", "rects": [[144, 48, 147, 51]] }, { "kind": "tower", "marker": "k3", "rects": [[48, 144, 51, 147]] }, { "kind": "tower", "marker": "k4", "rects": [[144, 144, 147, 147]] }] },
+  "zones": { "built": [[48, 48, 51, 51], [144, 48, 147, 51], [80, 80, 83, 83], [112, 80, 115, 83], [80, 112, 83, 115], [112, 112, 115, 115], [48, 144, 51, 147], [144, 144, 147, 147]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "k1", "rects": [[48, 48, 51, 51]] }, { "kind": "tower", "marker": "k2", "rects": [[144, 48, 147, 51]] }, { "kind": "tower", "marker": "k3", "rects": [[48, 144, 51, 147]] }, { "kind": "tower", "marker": "k4", "rects": [[144, 144, 147, 147]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "fueltank", "culture": "", "rects": [[80, 80, 83, 83]], "dir": 0, "state": "intact", "marker": "e1", "seed": 1841912595 },
+      { "id": 2, "role": "object", "kind": "fueltank", "culture": "", "rects": [[112, 80, 115, 83]], "dir": 0, "state": "intact", "marker": "e2", "seed": 1858690214 },
+      { "id": 3, "role": "object", "kind": "fueltank", "culture": "", "rects": [[80, 112, 83, 115]], "dir": 0, "state": "intact", "marker": "e3", "seed": 1875467833 },
+      { "id": 4, "role": "object", "kind": "fueltank", "culture": "", "rects": [[112, 112, 115, 115]], "dir": 0, "state": "intact", "marker": "e4", "seed": 1892245452 },
+      { "id": 5, "role": "object", "kind": "icedrill", "culture": "mars", "rects": [[48, 48, 51, 51]], "dir": 0, "state": "intact", "marker": "k1", "seed": 1909023071 },
+      { "id": 6, "role": "object", "kind": "icedrill", "culture": "mars", "rects": [[144, 48, 147, 51]], "dir": 0, "state": "intact", "marker": "k2", "seed": 1925800690 },
+      { "id": 7, "role": "object", "kind": "icedrill", "culture": "mars", "rects": [[48, 144, 51, 147]], "dir": 0, "state": "intact", "marker": "k3", "seed": 1942578309 },
+      { "id": 8, "role": "object", "kind": "icedrill", "culture": "mars", "rects": [[144, 144, 147, 147]], "dir": 0, "state": "intact", "marker": "k4", "seed": 1959355928 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_R04.txt",
   "rows": [
     "####################################################################################################################################################################################################",

@@ -15,17 +15,18 @@ import {
 import { loadStats, getStats, partStats, composeMech, teamRule } from '../data/Stats.js';
 import {
   isTargetable, areEnemies, edgeDistance, angleTo, canFireAt, engagementRange, releaseAttack, clipHitType, pickTarget,
-  dealDamage, clearShot,
+  dealDamage, clearShot, ignoredAutoTarget,
 } from '../game/Combat.js';
-import { fogReaction, retargetAuto, lostTargetOrder, orderExpired } from './UnitCombat.js';
+import { fogReaction, retargetAuto, lostTargetOrder, orderExpired, acquireRange } from './UnitCombat.js'; // [K5] acquireRange
 import { blockedOnTheWay, followPath, contactDistance, canCrossRift } from '../game/Movement.js';
 import { unitTerrainFactor } from '../game/TerrainTypes.js';
 import { attacksAllowed } from '../game/PreBuild.js';
 import { applyTeamColor } from '../core/TeamColor.js';
 import { play } from '../audio/Sound.js';
 import { approachBay, updateService, activeRepairers, isServiceBay } from '../game/Repair.js';
-import { advanceQueue } from './OrderQueue.js';
+import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { isLocal } from '../core/LocalPlayer.js';
+import { mayCapture } from './Crew.js'; // [P2711-W1] capture of an enemy crewless mech
 
 const DEG = Math.PI / 180;
 
@@ -54,6 +55,7 @@ export class ModularMech extends THREE.Group {
     super();
     this.name = name;
     this.team = team;
+    this.colorTeam = null; // [P2711-W1] team whose colours the mech wears after a capture (null = its owner's, this.team)
     this.race = race;
     this.loadout = loadout;
     this.hpOverride = hp;
@@ -220,6 +222,18 @@ export class ModularMech extends THREE.Group {
   /** A crew may board; not for reboardDelay seconds after a crew bailed out (it must not run straight back in) */
   get canBoard() { return !this.destroyed && this.crew === null && !this.bay && this.reboardBlock <= 0; }
 
+  /**
+   * [P2711-W1] This crew may board now: the seat is free, the crew is own or captures (Crew.mayCapture: an enemy, rule
+   * rules.crew.capture.enabled). explicit = a command (player's order) – the reboardDelay after a bail-out is ignored.
+   */
+  canBoardBy(crew, explicit = false) {
+    if (this.destroyed || this.crew !== null || this.bay || (!explicit && this.reboardBlock > 0)) return false;
+    return crew.team === this.team || mayCapture(crew, this);
+  }
+
+  /** [P2711-W1] Team whose colours the mech wears (the owner's, or the original owner's after a capture) */
+  get paintTeam() { return this.colorTeam ?? this.team; }
+
   /** HP share of the part closest to destroying the mech (torso or legs at 0 HP = destroyed; arms do not count) */
   get criticalHpFraction() {
     const torso = this.parts.torso;
@@ -265,9 +279,13 @@ export class ModularMech extends THREE.Group {
 
   // ---------- crew ----------
 
-  /** Crew gets in; the mech becomes active after rules.crew.boardTime (shorter for experienced crews) */
-  boardCrew(crew) {
-    if (!this.canBoard) return false;
+  /**
+   * Crew gets in; the mech becomes active after rules.crew.boardTime (shorter for experienced crews).
+   * [P2711-W1] explicit = the crew boards on a command (canBoardBy); an enemy crew captures the mech first.
+   */
+  boardCrew(crew, explicit = false) {
+    if (!this.canBoardBy(crew, explicit)) return false;
+    if (crew.team !== this.team) this.#capture(crew.team);
     this.crew = crew;
     this.boardTimer = teamRule(this.team, 'crew.boardTime') / (1 + (crew.bonuses.boardSpeed ?? 0));
     // A crew boarding an already damaged mech tolerates only further damage: it does not bail out at once
@@ -278,6 +296,39 @@ export class ModularMech extends THREE.Group {
     this.#refreshStats();
     this.#updateCrewLook();
     return true;
+  }
+
+  /**
+   * [P2711-W1] An enemy crew takes the crewless mech over: from now on it belongs to `team` (selection, fog, AI, statistics
+   * and victory read mech.team), with that team's research on its parts – but it keeps the colours it had (colorTeam).
+   * Orders and queue are dropped; attack orders of the new side on it end (it is theirs now).
+   */
+  #capture(team) {
+    this.colorTeam ??= this.team;
+    this.team = team;
+    this.order = null;
+    clearQueue(this);
+    this.reboardBlock = 0;
+    for (const part of Object.values(this.parts)) part.setStats(partStats(part.stats.path, part.key, this.race, team));
+    for (const u of this.world?.units ?? []) {
+      // [P2711] attacks of the new side end; guard / repair / other orders of the old side on this mech end too
+      if (u !== this && u.order?.target === this && (u.order.type === 'attack' ? !areEnemies(u, this) : areEnemies(u, this))) u.order = null;
+    }
+    this.#refreshTeamRing();
+  }
+
+  /** [P2711-W1] Team ring (display only) after the owner changed: shown for teams other than the local one */
+  #refreshTeamRing() {
+    if (this.teamRing) {
+      this.teamRing.removeFromParent();
+      this.teamRing.geometry.dispose();
+      this.teamRing.material.dispose();
+      this.teamRing = null;
+    }
+    if (isLocal(this.team) || !this.selectionRing) return;
+    const r = this.selectionRing.geometry.parameters.outerRadius;
+    const t = RINGS.mechTeamRing;
+    this.teamRing = this.#ring(r - t.inset - t.width, r - t.inset, TEAMS[this.team].color, t.opacity);
   }
 
   /** Crew gets out next to the mech; the mech stops and becomes inactive */
@@ -330,6 +381,7 @@ export class ModularMech extends THREE.Group {
   /** Volá MechPart po každém zásahu */
   onPartDamaged(part, source, dealt = 0) {
     if (this.destroyed) return;
+    if (dealt > 0) this.crew?.markCombat(); // [P2711-W1] a crew in a mech under fire is in combat (no healing right after)
     // An arm at 0 HP stays mounted, broken (no weapons – see weapons); only later hits may tear it off (Combat)
     if (!part.alive && !part.isArm) { this.destroy(); return; } // trup nebo nohy na 0 HP
     // Hit reaction (the mech staggers) only for heavy hits, now and then, and never while walking, attacking
@@ -608,14 +660,14 @@ export class ModularMech extends THREE.Group {
    * keeps the colour of the team that painted it until the mech uses an assembly bay (#paintInBay).
    */
   refreshTeamColor() {
-    for (const part of Object.values(this.parts)) this.#paint(part, part.paintTeam ?? this.team);
-    this.procModel?.setTeamColor(TEAMS[this.team].color); // [proc-robot] whole robot in the owner's colour
-    this.teamRing?.material.color.set(TEAMS[this.team].color);
+    for (const part of Object.values(this.parts)) this.#paint(part, part.paintTeam ?? this.paintTeam);
+    this.procModel?.setTeamColor(TEAMS[this.paintTeam].color); // [proc-robot] whole robot in the owner's colour ([P2711-W1] the original owner's after a capture)
+    this.teamRing?.material.color.set(TEAMS[this.team].color); // the ring always shows who owns it now
   }
 
-  // Paints a part in a team's colour (default this mech's; no-op when it already has it). The model never changes.
-  #paint(part, team = this.team) {
-    const color = TEAMS[team]?.color ?? TEAMS[this.team].color;
+  // Paints a part in a team's colour (default this mech's paintTeam; no-op when it already has it). The model never changes.
+  #paint(part, team = this.paintTeam) {
+    const color = TEAMS[team]?.color ?? TEAMS[this.paintTeam].color;
     part.paintTeam = team;
     if (part.teamColor === color) return;
     applyTeamColor(part.object, color);
@@ -642,7 +694,9 @@ export class ModularMech extends THREE.Group {
     if (this.destroyed) { if (!this.inFlight) this.#sink(dt); return; }
     if (this.bay) { this.#paintInBay(); this.speed = 0; this.animator?.setMoving(false); updateService(this, dt); return; } // in an assembly bay (Repair.js)
     this.#bayPainted = false;
-    if (this.boardTimer > 0 && (this.boardTimer -= dt) <= 0) this.#updateCrewLook();
+    if (this.boardTimer > 0) this.boardTimer -= dt;
+    // [P2711-W1] the look follows `active` whoever changed it (a bay crew boards instantly: Production zeroes boardTimer)
+    if (this.#crewLook !== this.active) this.#updateCrewLook();
     this.attackLock = Math.max(0, this.attackLock - dt);
     this.holdTimer = Math.max(0, this.holdTimer - dt);
     this.hitReactTimer = Math.max(0, this.hitReactTimer - dt);
@@ -685,6 +739,11 @@ export class ModularMech extends THREE.Group {
     }
     if (this.order?.type === 'guard' && !this.#guardValid(this.order)) this.order = null;
     retargetAuto(this);
+    // [P2711-W1] an automatic attack on a mech whose crew left ends when the team ignores crewless mechs (player option)
+    const a = this.order;
+    if (a?.type === 'attack' && a.auto && ignoredAutoTarget(this.world, this.team, a.target)) {
+      this.order = a.resume ? this.#resume(a.resume) : a.home ? this.#returnHome(a.home) : null;
+    }
     const cur = this.order;
     if (cur && ORDERS.engaging.includes(cur.type)) {
       const enemy = this.weapons.length ? this.#scan(cur) : null;
@@ -708,7 +767,7 @@ export class ModularMech extends THREE.Group {
       ? this.lastAttacker : null;
     if (this.behaviour === 'aggressive') {
       if (!cur && getStats().rules.combat.autoAcquire) {
-        const enemy = pickTarget(this, this.stats.sightRange);
+        const enemy = pickTarget(this, acquireRange(this)); // [K5] STORM
         if (enemy) this.order = { type: 'attack', target: enemy, auto: true };
         // Fight back against whoever shot at us, even from beyond sight range
         else if (attacker) this.order = { type: 'attack', target: attacker };
@@ -759,7 +818,7 @@ export class ModularMech extends THREE.Group {
         .find((u) => isTargetable(u) && this.#canSee(u) && distXZ(anchor, u.position) <= ORDERS.guardChaseRadius) ?? null;
     }
     const attacker = isTargetable(this.lastAttacker) && this.#canSee(this.lastAttacker) ? this.lastAttacker : null;
-    return pickTarget(this, this.stats.sightRange) ?? attacker;
+    return pickTarget(this, acquireRange(this)) ?? attacker; // [K5] STORM
   }
 
   #guardAnchor(o) { return o.unit ? o.unit.position : o.point; }
@@ -1288,8 +1347,12 @@ export class ModularMech extends THREE.Group {
     an.oneShot.time = time;
   }
 
+  /** [P2711-W1] `active` the crew look was last set for (display only; null = never set) */
+  #crewLook = null;
+
   // Crewless mechs power down and show a grey selection ring
   #updateCrewLook() {
+    this.#crewLook = this.animator ? this.active : null; // not loaded yet: load() calls this again
     this.animator?.setCrewed(this.active);
     this.selectionRing?.material.color.setHex(this.active ? RINGS.activeColor : RINGS.noCrewColor);
   }
@@ -1359,20 +1422,22 @@ export class ModularMech extends THREE.Group {
     this.bodyHeight = box.max.y - box.min.y; // body = cylinder of radius × bodyHeight for 3D splash / pellets
     this.aimHeight = this.bodyHeight * MECH.aimHeightFactor;
     this.#measureCollision(box.min.y); // [W7] foot circle + shoulder height
-    const ring = (inner, outer, color, opacity) => {
-      const m = new THREE.Mesh(
-        new THREE.RingGeometry(inner, outer, RINGS.mechSegments),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
-      );
-      m.rotation.x = -Math.PI / 2;
-      m.position.y = RINGS.height;
-      this.add(m);
-      return m;
-    };
-    this.selectionRing = ring(r - RINGS.selectionWidth, r, RINGS.activeColor, RINGS.selectionOpacity);
+    this.selectionRing = this.#ring(r - RINGS.selectionWidth, r, RINGS.activeColor, RINGS.selectionOpacity);
     this.selectionRing.visible = false;
     const t = RINGS.mechTeamRing;
-    if (!isLocal(this.team)) this.teamRing = ring(r - t.inset - t.width, r - t.inset, TEAMS[this.team].color, t.opacity);
+    if (!isLocal(this.team)) this.teamRing = this.#ring(r - t.inset - t.width, r - t.inset, TEAMS[this.team].color, t.opacity);
+  }
+
+  // Flat ring on the ground under the mech (selection / team ring)
+  #ring(inner, outer, color, opacity) {
+    const m = new THREE.Mesh(
+      new THREE.RingGeometry(inner, outer, RINGS.mechSegments),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = RINGS.height;
+    this.add(m);
+    return m;
   }
 
   /**

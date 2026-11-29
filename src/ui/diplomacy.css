@@ -9,9 +9,7 @@
 #diplomacy-view .dip-panel {
   min-width: 560px; max-width: min(900px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: hidden;
   display: flex; flex-direction: column;
-  box-sizing: border-box; padding: 16px 20px;
-  background: var(--menu-brushed, none), linear-gradient(180deg, rgba(34, 41, 48, 0.97), rgba(14, 18, 22, 0.97));
-  border: 1px solid var(--hud-border, #3a4652);
+  box-sizing: border-box; /* [C2-1] padding, plate and border = frame2 (.p9.sym) */
 }
 #diplomacy-view h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase; }
 #diplomacy-view .dip-own { margin: 0 0 10px; opacity: 0.85; }
@@ -52,18 +50,17 @@
 #diplomacy-view .dip-amount input { min-height: var(--ui-hit-target, 32px); box-sizing: border-box; }
 #diplomacy-view .dip-panel { min-width: min(560px, calc(100vw - 32px)); }
 @media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth */
-  #diplomacy-view .dip-panel { max-height: calc(100vh - 24px); padding: 10px 14px; }
+  #diplomacy-view .dip-panel { max-height: calc(100vh - 24px); }
   #diplomacy-view h2 { margin-bottom: 4px; }
   #diplomacy-view td { padding-top: 2px; padding-bottom: 2px; }
   #diplomacy-view .dip-hint { margin-top: 6px; }
   #diplomacy-view .dip-actions { margin-top: 8px; }
 }
 @media (max-height: 649px) { /* = UI_SCALE.breakpoints.tiny */
-  #diplomacy-view .dip-panel { max-height: calc(100vh - 12px); padding: 8px 12px; }
+  #diplomacy-view .dip-panel { max-height: calc(100vh - 12px); }
 }
 
 /* [A4-UI] 5–8 players: compact rows, sticky header (inside .dip-scroll, the only scroller) */
-#diplomacy-view .dip-many { padding: 10px 14px; }
 #diplomacy-view .dip-many h2 { font-size: 16px; margin-bottom: 4px; }
 #diplomacy-view .dip-many .dip-own { margin-bottom: 6px; }
 #diplomacy-view .dip-many th { position: sticky; top: 0; z-index: 1; background: rgba(20, 25, 30, 0.97); }

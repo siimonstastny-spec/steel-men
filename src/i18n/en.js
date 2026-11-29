@@ -14,6 +14,10 @@ export default {
   'menu.title.tagline': 'Giant modular robots · small crews · big battles',
   'menu.newGame': 'New game',
   'menu.settings': 'Settings',
+  'menu.credits': 'Credits', // [C2] credits screen
+  'credits.title': 'Credits',
+  'credits.idea': 'Idea and direction: Kraapt',
+  'credits.creator': 'Creator: AI',
   'menu.version': 'test version {v}',
   'menu.start': 'Start game',
   // Multiplayer (MainMenu, LobbyScreen, main.js net overlay)
@@ -97,6 +101,10 @@ export default {
   'settings.game.avatarUpload': 'Upload picture',
   'settings.game.avatarRemove': 'Remove',
   'settings.game.avatarError': 'The picture could not be loaded (use a normal JPG/PNG/WebP image).',
+  'settings.game.favoriteColor': 'Favorite color', // [C1-3]
+  'settings.game.favoriteColorNone': 'None',
+  'setup.favoriteColorTaken': 'Another player already has your favorite color; the first free one was used.',
+  'lobby.favoriteColorTaken': 'Another player already has your favorite color (or a similar one); the first free one was used.',
   'hud.clock': 'Game time',
   'common.ally': 'Ally',
   'ping.allyMarked': 'Ally {name} marked a spot',
@@ -137,6 +145,8 @@ export default {
   'perf.players': 'Players',
   'perf.playersValue': '{n} (AI: {ai})',
   'key.perfPanel': 'Performance panel',
+  'key.skipDialog': 'Skip dialog', // [K2]
+  'key.jumpToAlert': 'Jump to last alert', // [Z1]
   'lobby.error.full': 'The game is full – every seat and spectator place is taken.',
   'lobby.error.mapTooSmall': 'The chosen map has fewer starts than players.',
   'lobby.status.mapTooSmall': 'The map has fewer starts than players – close seats or pick a bigger map.',
@@ -156,10 +166,16 @@ export default {
   'match.ally': 'ally',
   'match.allies': 'Allies: {names}',
   'match.allyFights': 'You are out, your allies fight on.',
+  'match.playerDefeated': '{name} was defeated', // [P2711] name already reads "Player (Earth)" / nickname
+  'supply.button': 'Supply (−{cost} ore)',
+  'supply.cooldown': 'Supply in {time}',
+  'supply.hint': 'You have no main building, builder or vehicle factory – an emergency builder will be delivered to your base.',
+  'supply.noOre': 'Not enough ore ({cost} needed).',
   'match.team.won': 'Winner',
   'match.team.lost': 'Defeated',
   'sel.ally': 'ally',
   'settings.game.autoAssist': 'Idle HoverTrucks help automatically (repair and finish nearby buildings)',
+  'settings.game.noAttackEmptyMechs': 'Do not auto-attack empty mechs (no crew)', // [P2711]
   'setup.prebuild': 'Pre-build phase',
   'startSet.label': 'Starting units',
   'startSet.builderDrill': 'Builder and drill',
@@ -249,10 +265,10 @@ export default {
   'chat.rate': 'You are typing too fast…',
   'cmd.formation': 'Formation',
   'cmd.formation.tip': 'Group formation (cycles the mode)',
-  'formation.free': 'Free',
-  'formation.box': 'Box',
-  'formation.column': 'Column',
-  'formation.wedge': 'Wedge (V)',
+  'formation.free': 'Formation: free', // [C1-F] the label must read as a control, not as a state
+  'formation.box': 'Formation: box',
+  'formation.column': 'Formation: column',
+  'formation.wedge': 'Formation: wedge',
   'key.formation': 'Formation',
   'acc.ranged': 'accuracy {near} % close / {far} % at max range',
   'acc.melee': 'accuracy {near} % (melee, independent of distance)',
@@ -385,7 +401,13 @@ export default {
   'settings.audio.master': 'Master volume',
   'settings.audio.effects': 'Effects',
   'settings.audio.music': 'Music',
-  'settings.audio.ui': 'Interface & announcements',
+  'settings.audio.ui': 'Interface',
+  'settings.audio.alerts': 'Announcements', // [Z1]
+  'settings.audio.voice': 'Announcer voice', // [Z1]
+  'settings.audio.voice.female': 'Female',
+  'settings.audio.voice.male': 'Male',
+  'settings.audio.voice.off': 'Off (tones only)',
+  'settings.audio.unitVoices': 'Unit voices (crew responses)', // [Z4]
   'settings.audio.note': 'Sounds are synthesized in the browser and start after the first click or key press.',
 
   'settings.graphics.quality': 'Graphics quality',
@@ -493,6 +515,11 @@ export default {
   'cmd.move': 'Move',
   'cmd.move.tip': 'Click a spot: units walk there (same as a right click)',
   'cmd.attackMove': 'Attack-move',
+  'cmd.attackMove.short': 'A-move', // [C2] short labels of the command grid (fall back to the full text)
+  'formation.free.short': 'Form.:\nfree',
+  'formation.box.short': 'Form.:\nbox',
+  'formation.column.short': 'Form.:\ncolumn',
+  'formation.wedge.short': 'Form.:\nwedge',
   'cmd.attackMove.tip': 'Click a spot: the mech walks there and attacks every enemy on the way',
   'cmd.guard': 'Guard',
   'cmd.guard.tip': 'Click an own unit (escort) or a spot (hold position)',
@@ -564,9 +591,9 @@ export default {
   'cmd.wallGate': 'Gate',
   'cmd.wallGate.tip': 'Rebuild the selected full wall segments into gates (own and allied units pass)',
   'gate.refused': 'The gate cannot be built now.',
-  'cmd.behaviourAggressive': 'Aggressive',
+  'cmd.behaviourAggressive': 'Aggres\u00ADsive',
   'cmd.behaviourAggressive.tip': 'An idle mech attacks every enemy in sight',
-  'cmd.behaviourDefensive': 'Defensive',
+  'cmd.behaviourDefensive': 'De\u00ADfen\u00ADsive',
   'cmd.behaviourDefensive.tip': 'A mech returns fire and goes back to its spot · a crew runs from attackers and comes back',
   'cmd.behaviourPassive': 'Passive',
   'cmd.behaviourPassive.tip': 'An idle unit does not attack, not even under fire',
@@ -600,7 +627,6 @@ export default {
   'part.torso': 'Torso',
   'part.leftArm': 'Right arm',  // slot names follow the models: slot leftArm is the pilot's RIGHT hand (PILOT_ARM_SLOT)
   'part.rightArm': 'Left arm',
-  'part.arm': 'Arm',
   'part.missing': 'missing',
   'part.armor': 'Armor: physical {physical}, energy {energy}',
   'part.drop': 'Drop',
@@ -1072,6 +1098,8 @@ export default {
   'lobby.continue.phase.sync': 'Synchronizing',
   // [A2-net] continue errors, stuck match, SIM_VERSION in the lobby
   'lobby.error.simVersion': 'The host runs a different game version – cannot join. Reload the page or agree on the same version.',
+  'lobby.error.dataVersion': 'Your partner has a different version of the campaign data – you cannot play together. Reload the page or agree on the same version.', // [K7]
+  'lobby.error.wrongMode': 'This game is of another type (co-op / ordinary game).',
   'net.continue.error.generic': 'Continuing the saved game failed.',
   'net.continue.error.timeout': 'The saved game transfer stalled (timed out).',
   'net.continue.error.peerLeft': 'A player disconnected during the saved game transfer. Try starting again.',
@@ -1086,6 +1114,15 @@ export default {
   'net.stall.offer': 'The match has been stuck for a long time (loading or waiting for players). End the match for everybody?',
   'net.stall.wait': 'Keep waiting',
   'net.stall.end': 'End the match',
+  'coop.status.noMission': 'The host has not chosen a mission yet.', // [K7] co-op campaign (docs/notes/k7-net.md)
+  'coop.status.reconnecting': 'Reconnecting to your partner…',
+  'coop.error.resumeTimeout': 'Could not reconnect to your partner.',
+  'coop.error.notCoopSave': 'This is not a saved co-op mission.',
+  'coop.error.mission': 'The mission could not be loaded.',
+  'coop.waitHost': 'Waiting for the host.',
+  'coop.stall.offer': 'Your partner disconnected and the game is on hold. Save the co-op game and quit?',
+  'coop.stall.saveQuit': 'Save and quit',
+  'coop.save.name': 'Co-op – {mission}',
   'net.ended.byHost': 'The host ended the match.',
   'net.ended.self': 'The match was ended.',
   'save.deleteConfirm': 'Delete the saved game "{name}"? This cannot be undone.',
@@ -1153,7 +1190,6 @@ export default {
   'weapon.roofLaser': 'Roof Laser',
   'weapon.ionKatana': 'Ion Katana',
   'weapon.ionPulseGun': 'Ion Pulse Gun',
-  'weapon.heavyRocket': 'Heavy Rocket',
   'weapon.jetHammer': 'Jet Hammer',
   'weapon.arcRifle': 'Arc Rifle',
   'weapon.plasmaCutter': 'Plasma Cutter',

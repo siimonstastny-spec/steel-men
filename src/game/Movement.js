@@ -166,7 +166,7 @@ function terrainSpeed(unit, dt) {
   if (unit.airborne || unit.hopping) return;
   const own = unit.stats?.mobility?.moveSpeed;
   if (!(own > 0)) return;
-  let f = unitTerrainFactor(unit);
+  let f = unitTerrainFactor(unit) * (unit.world?.scenario?.k10vortex?.speedMulAt(unit) ?? 1); // [K10] VORTEX
   if (f <= 0) f = TERRAIN_COST.escapeFactor;
   if (f < 1) clampSpeed(unit, own * f, dt);
 }

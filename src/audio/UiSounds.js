@@ -7,6 +7,7 @@ import { play } from './Sound.js';
 let installed = false;
 let lastHoverMs = -Infinity;
 let hovered = null; // element the pointer is over (a hover sound plays only when it changes)
+let lastX = NaN, lastY = NaN; // pointer position of the last pointerover (same position = the element changed, not the pointer)
 
 /** The enabled sound-bearing element of an event target, or null */
 function soundTarget(target) {
@@ -21,9 +22,12 @@ function onClick(e) {
 
 function onOver(e) {
   const el = soundTarget(e.target);
+  // [C1] a re-rendered element under a still pointer fires pointerover again at the same position: no sound then
+  const still = e.clientX === lastX && e.clientY === lastY;
+  lastX = e.clientX; lastY = e.clientY;
   if (el === hovered) return;
   hovered = el;
-  if (!el) return;
+  if (!el || still) return;
   const now = performance.now();
   if (now - lastHoverMs < SOUND_HOOKS.hoverThrottleMs) return;
   lastHoverMs = now;
@@ -46,4 +50,5 @@ export function dispose() {
   document.removeEventListener('pointerover', onOver, true);
   hovered = null;
   lastHoverMs = -Infinity;
+  lastX = NaN; lastY = NaN;
 }

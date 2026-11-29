@@ -2,13 +2,14 @@
 // the Save button writes them to the player profile (src/core/Profile.js) and applies them. Leaving with unsaved
 // changes asks: Save / Discard / Back (ChoiceDialog.js). Works the same when opened from the game menu.
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
-import { AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PROFILE, SELECTION, UI_SCALE, UI_SMALL } from '../config.js';
+import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, UI_SCALE, UI_SMALL } from '../config.js';
 import { cleanAvatarImage } from '../core/PlayerLabels.js';
 import { pickAvatarData, humanAvatarHtml } from './Avatar.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
-import { refreshVolumes } from '../audio/Sound.js';
+import { refreshVolumes, play } from '../audio/Sound.js';
 import { KEY_SLOTS, keyLabel } from './SettingsKeybindings.js';
-import { SettingsDraft, fullscreenAvailable, isFullscreen } from './SettingsDraft.js';
+import { colorPickerHtml, syncColorPicker } from './ColorPicker.js'; // [C1-3]
+import { SettingsDraft,fullscreenAvailable, isFullscreen } from './SettingsDraft.js';
 import { choiceDialog } from './ChoiceDialog.js';
 
 const TABS = ['controls', 'audio', 'graphics', 'game'];
@@ -73,7 +74,7 @@ export class SettingsScreen {
   }
 
   /** Called by the menu when the screen is opened */
-  open() { this.listening = null; this.message = ''; this.avatarError = ''; this.fullscreenRefused = false; this.draft.discard(); this.render(); }
+  open() { this.listening = null; this.message = ''; this.avatarError = ''; this.fullscreenRefused = false; this.draft.discard(); this.render(); play(SOUND_HOOKS.openSound); } // [Z4] uiOpen
 
   /** Save button: applies the draft */
   save() {
@@ -199,7 +200,12 @@ export class SettingsScreen {
       ${this.#slider('audio.master', t('settings.audio.master'), a.master, opts)}
       ${this.#slider('audio.effects', t('settings.audio.effects'), a.effects, opts)}
       ${this.#slider('audio.ui', t('settings.audio.ui'), a.ui, opts)}
+      ${this.#slider('audio.alerts', t('settings.audio.alerts'), a.alerts, opts)}
       ${this.#slider('audio.music', t('settings.audio.music'), a.music, opts)}
+      <label class="setting-row"><span>${t('settings.audio.voice')}</span>
+        <select data-path="audio.voice" data-type="string">${[...AUDIO.voices, AUDIO.voiceOff].map((v) =>
+          `<option value="${v}" ${v === a.voice ? 'selected' : ''}>${esc(t(`settings.audio.voice.${v}`))}</option>`).join('')}</select></label>
+      ${this.#check('audio.unitVoices', t('settings.audio.unitVoices'), a.unitVoices)}
       <p class="menu-muted small">${t('settings.audio.note')}</p>
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-audio">${t('common.reset')}</button></div>`;
   }
@@ -274,10 +280,14 @@ export class SettingsScreen {
             <input type="file" accept="image/*" data-role="avatar-file" hidden></label>
           ${avatar ? `<button class="menu-btn" data-action="avatar-remove">${t('settings.game.avatarRemove')}</button>` : ''}</span></div>
       <p class="menu-warn small" data-role="avatar-message" ${this.avatarError ? '' : 'hidden'}>${esc(this.avatarError ?? '')}</p>
+      <div class="setting-row settings-favcolor"><span>${t('settings.game.favoriteColor')}</span>
+        <span data-role="fav-color">${colorPickerHtml({ color: s.favoriteColor || '', buttonAttrs: 'data-fav-color', inputAttrs: 'data-fav-color-input' })}
+          <button class="menu-btn" data-action="fav-color-clear" ${s.favoriteColor ? '' : 'hidden'}>${t('settings.game.favoriteColorNone')}</button></span></div>
       ${this.#check('ui.alwaysShowHealthBars', t('settings.game.healthBars'), s.ui.alwaysShowHealthBars)}
       ${this.#check('ui.alwaysShowBuildProgress', t('settings.game.buildProgress'), s.ui.alwaysShowBuildProgress)}
       ${this.#check('ui.edgeScroll', t('settings.game.edgeScroll'), s.ui.edgeScroll)}
       ${this.#check('ui.autoAssist', t('settings.game.autoAssist'), s.ui.autoAssist ?? AUTO_ASSIST.defaultOn)}
+      ${this.#check('ui.noAttackEmptyMechs', t('settings.game.noAttackEmptyMechs'), s.ui.noAttackEmptyMechs ?? PLAYER_OPTIONS.defaults.noAttackEmptyMechs)}
       ${this.#check('ui.showClock', t('settings.game.showClock'), s.ui.showClock ?? GAME_CLOCK.defaultVisible)}
       ${this.#hudScaleRows()}
       ${this.#check('ui.preferCombatOnDrag', t('settings.game.preferCombatOnDrag'), s.ui.preferCombatOnDrag ?? SELECTION.preferCombatDefault)}
@@ -304,10 +314,25 @@ export class SettingsScreen {
       this.message = '';
       this.render();
     } else if (d.action === 'reset-keys') { this.draft.resetKeys(); this.message = ''; this.render(); }
+    else if (d.favColor !== undefined && btn.classList.contains('swatch')) this.#setFavoriteColor(d.value); // [C1-3]
+    else if (d.action === 'fav-color-clear') this.#setFavoriteColor('');
     else if (d.action === 'avatar-remove') { this.draft.set('avatar', ''); this.avatarError = ''; this.render(); }
     else if (d.action === 'reset-mouse') { this.draft.resetGroup('mouse'); this.render(); }
     else if (d.action === 'reset-audio') { this.draft.resetGroup('audio'); this.render(); }
     else if (d.quality) { this.#setPreset(d.quality); this.render(); }
+  }
+
+  /** [C1-3] Favourite colour into the draft ('' = none); the picker is only re-synced, never redrawn (the colour dialog stays open) */
+  #setFavoriteColor(color) {
+    const value = /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : '';
+    this.draft.set('favoriteColor', value);
+    const box = this.el.querySelector('[data-role="fav-color"]');
+    if (box) {
+      syncColorPicker(box, value);
+      const clear = box.querySelector('[data-action="fav-color-clear"]');
+      if (clear) clear.hidden = !value;
+    }
+    this.#syncSave();
   }
 
   /** A preset button overwrites every advanced option */
@@ -328,6 +353,7 @@ export class SettingsScreen {
 
   #onInput(e) {
     const target = e.target;
+    if (target.dataset.favColorInput !== undefined) { this.#setFavoriteColor(target.value); return; } // [C1-3]
     if (target.dataset.role === 'language') { this.draft.set('language', target.value); this.#syncSave(); return; }
     if (target.dataset.role === 'gfx-adv') { this.#setAdvanced(target); this.render(); return; }
     if (target.dataset.role === 'fullscreen') { this.draft.fullscreen = target.checked; this.#syncSave(); return; }

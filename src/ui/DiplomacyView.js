@@ -9,7 +9,8 @@
 //   dip.onOpenChange = (open) => …             optional (HUD button state)
 //   dip.dispose()
 // Key: KEYBINDINGS.diplomacy toggles, KEYBINDINGS.cancel (Esc) closes. Styles: diplomacy.css (loaded here).
-import { DIPLOMACY, KEYBINDINGS, TEAMS, A4_UI } from '../config.js';
+import { DIPLOMACY, KEYBINDINGS, TEAMS, A4_UI, SOUND_HOOKS } from '../config.js';
+import { play } from '../audio/Sound.js'; // [Z4] window open sound
 import { commandBus } from '../game/commands/CommandBus.js';
 import { tributeKeep, tributeQuote } from '../game/commands/diplomacyCommands.js'; // also registers the command
 import { allianceOf, areAllies } from '../game/Alliances.js';
@@ -77,6 +78,7 @@ export class DiplomacyView {
   open() {
     if (!this.match || !this.world || this.isOpen) return;
     this.el.hidden = false;
+    play(SOUND_HOOKS.openSound); // [Z4]
     this.#render();
     this.timer = setInterval(() => this.#refresh(), U.refreshMs);
     this.onOpenChange?.(true);
@@ -161,7 +163,7 @@ export class DiplomacyView {
       </tr>${this.#canTrade(team) ? this.#tradeRow(team) : ''}`;
     }).join('');
     // [A4-UI] 5–8 players: tighter rows, the table scrolls with a sticky header (diplomacy.css .dip-many)
-    setHtmlKeepScroll(this.el, `<div class="dip-panel${teams.length > A4_UI.dipManyRowsAbove ? ' dip-many' : ''}" role="dialog" aria-label="${esc(t('dip.title'))}">
+    setHtmlKeepScroll(this.el, `<div class="dip-panel p9 sym${teams.length > A4_UI.dipManyRowsAbove ? ' dip-many' : ''}" role="dialog" aria-label="${esc(t('dip.title'))}">
       <h2>${esc(t('dip.title'))}</h2>
       <p class="dip-own" data-own></p>
       <div class="dip-scroll" data-scroll-key="dip-scroll"><table class="dip-table">

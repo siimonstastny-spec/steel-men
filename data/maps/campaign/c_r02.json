@@ -5,6 +5,7 @@
   "mission": "R2",
   "modes": ["campaign"],
   "planet": "mars",
+  "culture": "earth_colonial",
   "sunScale": 1,
   "symmetry": "none",
   "oreMultiplier": 1,
@@ -229,9 +230,20 @@
     { "key": "s", "index": 4, "id": "s4", "type": "salvage", "substrate": "%", "rect": [32, 76, 39, 79], "col": 36, "row": 78, "cells": 32, "label": "Zasypaná stanice / vrak ve dunách (salvage; v bouři se dá vytěžit nepozorovaně)" },
     { "key": "s", "index": 5, "id": "s5", "type": "salvage", "substrate": "%", "rect": [180, 88, 187, 95], "col": 184, "row": 92, "cells": 64, "label": "Zasypaná stanice / vrak ve dunách (salvage; v bouři se dá vytěžit nepozorovaně)" },
     { "key": "s", "index": 6, "id": "s6", "type": "salvage", "substrate": "%", "rect": [164, 140, 171, 143], "col": 168, "row": 142, "cells": 32, "label": "Zasypaná stanice / vrak ve dunách (salvage; v bouři se dá vytěžit nepozorovaně)" },
-    { "key": "s", "index": 7, "id": "s7", "type": "salvage", "substrate": "%", "rect": [48, 164, 55, 167], "col": 52, "row": 166, "cells": 32, "label": "Zasypaná stanice / vrak ve dunách (salvage; v bouři se dá vytěžit nepozorovaně)" }
+    { "key": "s", "index": 7, "id": "s7", "type": "salvage", "substrate": "%", "rect": [48, 164, 55, 167], "col": 52, "row": 166, "cells": 32, "label": "Zasypaná stanice / vrak ve dunách (salvage; v bouři se dá vytěžit nepozorovaně)" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [16, 168, 19, 171], "col": 18, "row": 170, "cells": 16, "label": "Kooperace: start B v západní skrýši u ústí kaňonu (coop.startAt, K10; druhý start 1b doplní K11)" }
   ],
-  "zones": { "built": [[88, 12, 115, 15], [88, 16, 91, 23], [112, 16, 115, 39], [20, 24, 47, 27], [20, 28, 23, 51], [44, 28, 47, 35], [88, 32, 91, 39], [92, 36, 99, 39], [108, 36, 111, 39], [148, 36, 175, 39], [148, 40, 151, 47], [172, 40, 175, 63], [44, 44, 47, 51], [24, 48, 31, 51], [40, 48, 43, 51], [148, 56, 151, 63], [152, 60, 159, 63], [168, 60, 171, 63], [12, 100, 23, 103], [32, 100, 39, 103], [12, 104, 15, 127], [36, 104, 39, 111], [36, 120, 39, 127], [16, 124, 35, 127]], "liquid": [], "builtKinds": [] },
+  "zones": { "built": [[88, 12, 115, 15], [88, 16, 91, 23], [112, 16, 115, 39], [20, 24, 47, 27], [20, 28, 23, 51], [44, 28, 47, 35], [88, 32, 91, 39], [92, 36, 99, 39], [108, 36, 111, 39], [148, 36, 175, 39], [148, 40, 151, 47], [172, 40, 175, 63], [44, 44, 47, 51], [24, 48, 31, 51], [40, 48, 43, 51], [148, 56, 151, 63], [152, 60, 159, 63], [168, 60, 171, 63], [12, 100, 23, 103], [32, 100, 39, 103], [12, 104, 15, 127], [36, 104, 39, 111], [36, 120, 39, 127], [16, 124, 35, 127]], "liquid": [], "builtKinds": [],
+    "structures": [
+      { "id": 1, "role": "wall", "kind": null, "culture": "", "rects": [[88, 12, 115, 15], [88, 16, 91, 23], [112, 16, 115, 39], [108, 36, 111, 39]], "dir": 0, "state": "intact", "marker": null, "seed": 3451521581 },
+      { "id": 2, "role": "wall", "kind": null, "culture": "", "rects": [[20, 24, 47, 27], [20, 28, 23, 51], [44, 28, 47, 35], [24, 48, 31, 51]], "dir": 0, "state": "intact", "marker": null, "seed": 3401188724 },
+      { "id": 3, "role": "wall", "kind": null, "culture": "", "rects": [[88, 32, 91, 39], [92, 36, 99, 39]], "dir": 0, "state": "intact", "marker": null, "seed": 3417966343 },
+      { "id": 4, "role": "wall", "kind": null, "culture": "", "rects": [[148, 36, 175, 39], [148, 40, 151, 47], [172, 40, 175, 63], [168, 60, 171, 63]], "dir": 0, "state": "intact", "marker": null, "seed": 3367633486 },
+      { "id": 5, "role": "wall", "kind": null, "culture": "", "rects": [[44, 44, 47, 51], [40, 48, 43, 51]], "dir": 0, "state": "intact", "marker": null, "seed": 3384411105 },
+      { "id": 6, "role": "wall", "kind": null, "culture": "", "rects": [[148, 56, 151, 63], [152, 60, 159, 63]], "dir": 0, "state": "intact", "marker": null, "seed": 3334078248 },
+      { "id": 7, "role": "wall", "kind": null, "culture": "", "rects": [[12, 100, 23, 103], [12, 104, 15, 127], [36, 120, 39, 127], [16, 124, 35, 127]], "dir": 0, "state": "intact", "marker": null, "seed": 3350855867 },
+      { "id": 8, "role": "wall", "kind": null, "culture": "", "rects": [[32, 100, 39, 103], [36, 104, 39, 111]], "dir": 0, "state": "intact", "marker": null, "seed": 3300523010 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_R02.txt",
   "rows": [
     "####################################################################################################################################################################################################",

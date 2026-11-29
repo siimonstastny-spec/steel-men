@@ -1,0 +1,24 @@
+{
+  "id": "mars",
+  "race": "Y",
+  "order": 4,
+  "titleKey": "campaign.mars.title",
+  "heroes": { "A": "kaja", "B": "arin" },
+  "difficultyProfile": "mars",
+  "missions": [
+    { "id": "R01", "file": "r01", "unlocks": { "structures": ["matterConverter", "outpost", "solarPanel", "energyBank", "vehicleFactory", "cryoFarm", "robotPartFactory", "robotAssemblyBay"], "vehicles": ["hoverTruck", "drillTruck"], "parts": ["Basic", "Frame", "HammerHand"], "tier": 1 } },
+    { "id": "R02", "file": "r02", "unlocks": { "structures": ["researchFacility"], "vehicles": ["heavyMissileVehicle"], "research": ["salvageAnalysis", "fieldRepairKits"], "maxResearchTier": 1 } },
+    { "id": "R03", "file": "r03", "unlocks": { "structures": ["mobileWall", "mobileWallSegment", "wallGate", "pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"] } },
+    { "id": "R04", "file": "r04", "unlocks": { "structures": ["reconTower"], "research": ["hardenedSteel", "heavyShells", "siegeArtillery", "reinforcedJoints", "compositePlating", "weaponCalibration", "servoUpgrade", "efficientDrilling", "crewDrill", "vehicleArmor"] } },
+    { "id": "R05", "file": "r05", "unlocks": { "vehicles": ["rocketHeavyTank"], "parts": ["GattlingGun", "Shield", "Armor"] } },
+    { "id": "R06", "file": "r06", "unlocks": { "vehicles": ["mobileArtillery"], "parts": ["HeavyRocketArm", "Flamethrower", "ErgonomicsTorso", "ShoulderMissileTorso", "HTHupgrade", "HighStrength", "Recon", "Flak"], "research": ["siegeEngines", "reactiveArmor", "mk2Arms", "mk2Torso", "mk2Legs"], "tier": 2, "maxResearchTier": 2 } },
+    { "id": "R07", "file": "r07", "unlocks": { "structures": ["aircraftHangar"], "vehicles": ["heavyFighterJet"] } },
+    { "id": "R08", "file": "r08", "unlocks": { "structures": ["aaTurret", "railGun"], "research": ["antiAirSystems", "fortificationTech"] } },
+    { "id": "R09", "file": "r09", "unlocks": { "structures": ["attackEnhancer", "defenseEnhancer", "imagingPole", "reconEnhancer", "archeologyStation"], "research": ["fieldProjectors", "sensorArrays", "dataNetwork", "xenoArchaeology"] } },
+    { "id": "R10", "file": "r10", "unlocks": {} },
+    { "id": "R11", "file": "r11", "unlocks": { "structures": ["advancedResearchFacility"], "parts": ["ChargeLegs", "HeavyShieldLegs", "BastionTorso", "JetHammer"], "research": ["mk3Arms", "mk3Torso", "mk3Legs"], "maxResearchTier": 3 } },
+    { "id": "R12", "file": "r12", "unlocks": { "structures": ["constructionEnhancer"], "vehicles": ["heavyBomber"], "parts": ["Howitzer", "CarpetBomb"], "research": ["berserkerProtocol", "rapidConstruction"] } },
+    { "id": "R13", "file": "r13", "unlocks": { "structures": ["powerGenerator", "oreDeepExtractor"], "research": ["fusionPower", "deepExtraction"] } },
+    { "id": "R14", "file": "r14", "unlocks": { "structures": ["tectonicTorpedo"], "research": ["tectonicTorpedoProgram"] } }
+  ]
+}

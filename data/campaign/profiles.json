@@ -1,0 +1,47 @@
+{
+  "levers": ["waveUnits", "aiIncome", "aiBuildSpeed", "firstAttack", "waveInterval", "holdTimer", "deadline", "playerStart"],
+  "difficulty": {
+    "easy":   { "waveUnits": 0.75, "aiIncome": 0.8, "aiBuildSpeed": 0.85, "firstAttack": 1.3, "waveInterval": 1.2,  "holdTimer": 0.85, "deadline": 1.25, "playerStart": 1.25 },
+    "normal": { "waveUnits": 1.0,  "aiIncome": 1.0, "aiBuildSpeed": 1.0,  "firstAttack": 1.0, "waveInterval": 1.0,  "holdTimer": 1.0,  "deadline": 1.0,  "playerStart": 1.0 },
+    "hard":   { "waveUnits": 1.3,  "aiIncome": 1.2, "aiBuildSpeed": 1.15, "firstAttack": 0.8, "waveInterval": 0.85, "holdTimer": 1.1,  "deadline": 0.9,  "playerStart": 0.85 }
+  },
+  "campaigns": {
+    "mercury": { "base": {}, "waveUnits": 0.7,  "aiIncome": 0.75, "aiBuildSpeed": 0.8,  "firstAttack": 1.5, "waveInterval": 1.3, "holdTimer": 0.85, "deadline": 1.3,  "playerStart": 1.3, "heroHpMul": 3.0,
+                 "aiTier": [ { "from": "M01", "tier": 1 }, { "from": "M06", "tier": 2 }, { "from": "M11", "tier": 3 } ] },
+    "venus":   { "base": {}, "waveUnits": 0.9,  "aiIncome": 0.9,  "aiBuildSpeed": 0.9,  "firstAttack": 1.2, "waveInterval": 1.1, "holdTimer": 0.95, "deadline": 1.15, "playerStart": 1.1, "heroHpMul": 3.0,
+                 "aiTier": [ { "from": "V01", "tier": 1 }, { "from": "V06", "tier": 2 }, { "from": "V11", "tier": 3 } ] },
+    "earth":   { "base": {}, "waveUnits": 1.0,  "aiIncome": 1.0,  "aiBuildSpeed": 1.0,  "firstAttack": 1.0, "waveInterval": 1.0, "holdTimer": 1.0,  "deadline": 1.0,  "playerStart": 1.0, "heroHpMul": 2.5,
+                 "aiTier": [ { "from": "Z01", "tier": 1 }, { "from": "Z05", "tier": 2 }, { "from": "Z10", "tier": 3 } ] },
+    "mars":    { "base": {}, "waveUnits": 1.15, "aiIncome": 1.15, "aiBuildSpeed": 1.1,  "firstAttack": 0.9, "waveInterval": 0.9, "holdTimer": 1.05, "deadline": 0.95, "playerStart": 0.9, "heroHpMul": 2.5,
+                 "aiTier": [ { "from": "R01", "tier": 1 }, { "from": "R06", "tier": 2 }, { "from": "R11", "tier": 3 } ] },
+    "test":    { "base": {}, "waveUnits": 1.0,  "aiIncome": 1.0,  "aiBuildSpeed": 1.0,  "firstAttack": 1.0, "waveInterval": 1.0, "holdTimer": 1.0,  "deadline": 1.0,  "playerStart": 1.0, "heroHpMul": 2.5,
+                 "aiTier": [ { "from": "TEST_A", "tier": 1 } ] }
+  },
+  "coop": {
+    "coefficient": 1.6,
+    "scaledLevers": ["waveUnits", "aiIncome", "aiBuildSpeed"],
+    "timerMul": 1.0,
+    "playerStart": 1.0,
+    "maxUnits": 200,
+    "xl": { "coefficient": 1.4, "maxUnits": 200, "missions": ["R09", "R12", "R14", "M13", "V12", "Z13"] }
+  },
+  "palette": {
+    "coopA": "#1fd3a0",
+    "coopB": "#7fe04a",
+    "loyalists": "#6b5a14",
+    "mercury": "#e8a21a",
+    "venus": "#8a4fd0",
+    "earth": "#3a7bd5",
+    "mars": "#c0392b",
+    "colonial": "#8fa3ad",
+    "civilian": "#b4b09a",
+    "neutral": "#8a8a8a",
+    "ally": "#4fc3f7"
+  },
+  "reinforce": {
+    "W": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:lightLaserHover", "n": 2 }, { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 2 } ] },
+    "Z": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:lightPlasmaTank", "n": 2 }, { "unit": "mech", "loadout": "z_basic", "crew": true, "n": 2 } ] },
+    "X": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:gunTank", "n": 2 }, { "unit": "mech", "loadout": "x_basic", "crew": true, "n": 2 } ] },
+    "Y": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:heavyMissileVehicle", "n": 1 }, { "unit": "mech", "loadout": "y_basic", "crew": true, "n": 3 } ] }
+  }
+}

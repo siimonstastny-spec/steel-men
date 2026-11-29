@@ -109,6 +109,7 @@ export class Economy {
     this.incomeAcc = this.races.map(() => 0);
     this.drainAcc = this.races.map(() => 0);
     this.capBonus = this.races.map(() => 0); // energy storage of finished buildings (#refreshCap, inside update)
+    this.incomeMul = this.races.map(() => 1); // [K1] campaign difficulty: × mined / income per team (1 = unchanged)
     this.races.forEach((_, team) => {
       for (const r of this.resources) {
         if (!this.#isFixed(r)) this.add(team, r, r === 'energy' ? startEnergy : (start[r] ?? 0) * factor, 'start');
@@ -229,6 +230,15 @@ export class Economy {
   amount(team, resource) { return this.accounts[team]?.[resource] ?? 0; }
 
   /**
+   * [K1] Campaign difficulty (DIFFICULTY.md aiIncome): multiplies everything the team mines or earns (kinds 'mined',
+   * 'income'), not start / refunds. Set once before the first tick (Scenario); invalid = 1.
+   */
+  setTeamIncomeMul(team, m) {
+    if (!Number.isInteger(team) || team < 0 || team >= this.incomeMul.length) return;
+    this.incomeMul[team] = typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 1;
+  }
+
+  /**
    * Adds (or with a negative amount removes) a resource; energy is clamped to the cap. Returns the change applied.
    * `kind` tells the statistics where it came from: 'mined' (trucks, the default for outside callers), 'income',
    * 'spend', 'refund', 'start'. onFlow(team, resource, change, kind) is the statistics hook (MatchStats).
@@ -241,6 +251,8 @@ export class Economy {
     if (amount > 0 && (kind === 'mined' || kind === 'income') && !this.hasHq(team)) {
       amount *= getStats().rules.economy?.noHqIncomeFactor ?? 1;
     }
+    // [K1] campaign difficulty (aiIncome): the default 1 skips the multiplication, so MP results stay bit-identical
+    if (amount > 0 && (kind === 'mined' || kind === 'income') && this.incomeMul[team] !== 1) amount *= this.incomeMul[team];
     if (resource === 'energy' && kind === 'income' && amount > 0) this.incomeAcc[team] += amount;
     // [W5b] a fixed account (infinite resources) never changes; the statistics still see what came in
     if (this.#isFixed(resource)) {

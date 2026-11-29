@@ -62,6 +62,19 @@ export function createUnlocks() {
 export const unlockId = (id, sub = null) => (sub ? `${id}${UNLOCK_SEPARATOR}${sub}` : id);
 const UNLOCK_SEPARATOR = ':';
 
+/** id -> Map(sub -> unlockId) – [K1 QA] canProduce hot path builds each 'Set:kind' string once, not per call */
+const unlockKeys = new Map();
+
+/** Same value as unlockId(id, sub), cached (no string allocation after the first call for a pair) */
+export function unlockKey(id, sub = null) {
+  if (!sub) return id;
+  let bySub = unlockKeys.get(id);
+  if (bySub === undefined) unlockKeys.set(id, (bySub = new Map()));
+  let key = bySub.get(sub);
+  if (key === undefined) bySub.set(sub, (key = unlockId(id, sub)));
+  return key;
+}
+
 /** stats.json section holding the items of an exclusive group (where requiresResearch is read) */
 const GROUP_DATA = { partSets: 'parts', vehicles: 'vehicles', structures: 'structures' };
 
@@ -84,7 +97,7 @@ export function researchNeeded(kind, id, sub = null) {
 export function exclusiveListed(raceData, kind, id, sub = null) {
   const list = raceData?.exclusive?.[kind];
   if (!list) return false;
-  return list.includes(id) || (sub !== null && list.includes(unlockId(id, sub)));
+  return list.includes(id) || (sub !== null && list.includes(unlockKey(id, sub)));
 }
 
 /**
@@ -98,14 +111,40 @@ export function exclusiveListed(raceData, kind, id, sub = null) {
  * @param {string} [sub]     part kind ('legs' | 'torso' | 'arm') for part sets: unlocks may cover one kind only
  */
 export function canProduce(race, kind, id, unlocked, sub = null) {
-  return contextAllows(kind, id, unlocked, sub, race) && ownedOrUnlocked(race, kind, id, unlocked, sub);
+  return !scenarioDenies(kind, id, unlocked, sub) && contextAllows(kind, id, unlocked, sub, race) && ownedOrUnlocked(race, kind, id, unlocked, sub);
+}
+
+// ---------- [K1] scenario tech context (src/game/scenario/TechFilter.js) ----------
+
+/** fn(team, kind, id, sub) -> boolean of the running mission, null = no mission (MP / skirmish: no extra checks) */
+let scenarioAllows = null;
+/** fn(unlocked) -> team owning that unlock record (-1 = unknown: not checked) */
+let scenarioTeamOf = null;
+
+/**
+ * [K1] Campaign tech filter: canProduce / tierLocked (build menu, production, research, AI) also ask fn.
+ * canProduce gets the team's unlock record, not the team – teamOf maps it back (TechFilter passes
+ * world.research.unlocks.indexOf). A record of no team (menus, start loadouts) is never filtered. null clears it.
+ * @param {((team: number, kind: string, id: string, sub: string|null) => boolean)|null} fn
+ * @param {((unlocked: object) => number)|null} [teamOf]
+ */
+export function setScenarioContext(fn, teamOf = null) {
+  scenarioAllows = typeof fn === 'function' ? fn : null;
+  scenarioTeamOf = scenarioAllows && typeof teamOf === 'function' ? teamOf : null;
+}
+
+/** Does the running mission forbid this item for the team owning `unlocked`? (false without a mission) */
+function scenarioDenies(kind, id, unlocked, sub) {
+  if (scenarioAllows === null || scenarioTeamOf === null || !unlocked) return false;
+  const team = scenarioTeamOf(unlocked);
+  return team >= 0 && !scenarioAllows(team, kind, id, sub);
 }
 
 /** canProduce without the match context: faction exclusivity and requiresResearch (or an unlock opening both) */
 function ownedOrUnlocked(race, kind, id, unlocked, sub) {
   const extra = unlocked?.[kind];
   const has = (key) => Boolean(extra && (extra instanceof Set ? extra.has(key) : extra.includes(key)));
-  const isUnlocked = has(id) || (sub !== null && has(unlockId(id, sub)));
+  const isUnlocked = has(id) || (sub !== null && has(unlockKey(id, sub)));
   if (researchNeeded(kind, id, sub).length && !isUnlocked) return false;
   const races = getStats().races ?? {};
   const owners = Object.keys(races).filter((key) => exclusiveListed(races[key], kind, id, sub));
@@ -139,6 +178,7 @@ export function itemTier(kind, id, race, sub = null) {
  */
 export function tierLocked(race, kind, id, unlocked, sub = null) {
   if (!researchContext || !unlocked || !RESEARCH_A9.tierCheckedGroups.includes(kind)) return 0;
+  if (scenarioDenies(kind, id, unlocked, sub)) return 0; // [K1] not in the mission's tech: no "requires tier N" hint
   const raw = rawItem(kind, id, sub);
   if (!raw || (isSuperweaponItem(raw) && !researchContext.superweaponsEnabled())) return 0;
   const tier = tierFor(raw.requiresTier, race);

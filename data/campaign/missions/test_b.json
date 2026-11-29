@@ -1,0 +1,33 @@
+{
+  "id": "TEST_B", "map": "C_M04", "profile": "test",
+  "titleKey": "mission.TEST_B.title", "briefingKey": "mission.TEST_B.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1400, "energy": 400 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" },
+                 { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 3, "at": "start" },
+                 { "entity": "objective", "marker": "m:t1", "tag": "substation" } ] },
+    { "id": "earth", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1, "ai": { "mode": "waves" } } ],
+  "objectives": [
+    { "id": "hold", "kind": "main", "textKey": "mission.TEST_B.obj.hold", "count": 3, "start": "active" },
+    { "id": "sub", "kind": "main", "textKey": "mission.TEST_B.obj.sub", "marker": "m:t1", "start": "active" } ],
+  "waves": {
+    "raid": { "side": "earth", "at": ["m:w1", "m:w2", "m:w3"], "units": [ { "unit": "vehicle:gunTank", "n": 1 }, { "unit": "vehicle:missileCar", "n": 1 } ],
+              "order": { "type": "attackMove", "to": "m:t1" } } },
+  "timers": [
+    { "id": "next", "seconds": 25, "lever": "waveInterval", "visible": false },
+    { "id": "hold", "seconds": 100, "lever": "holdTimer", "visible": true, "labelKey": "mission.TEST_B.timer.hold" } ],
+  "triggers": [
+    { "id": "start", "when": { "type": "time", "atLeast": 1 }, "do": [ { "type": "timer", "id": "next", "op": "start" }, { "type": "timer", "id": "hold", "op": "start" } ] },
+    { "id": "wave", "when": { "type": "timer", "id": "next", "is": "expired" }, "repeat": { "times": 3 },
+      "do": [ { "type": "spawnWave", "wave": "raid", "label": "atk" }, { "type": "counter", "id": "wave", "add": 1 },
+              { "type": "objective", "id": "hold", "progress": { "counter": "wave" } },
+              { "type": "timer", "id": "next", "op": "restart" } ] },
+    { "id": "lose", "when": { "type": "destroyed", "target": "tag:substation" },
+      "do": [ { "type": "objective", "id": "sub", "state": "failed" }, { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "win", "when": { "all": [ { "type": "timer", "id": "hold", "is": "expired" }, { "type": "waveAlive", "label": "atk", "atMost": 0 } ] },
+      "do": [ { "type": "objective", "id": "hold", "state": "done" }, { "type": "objective", "id": "sub", "state": "done" }, { "type": "victory" } ] } ],
+  "test": { "autopilot": "holdBase", "params": { "at": "m:t1", "radius": 20 }, "expect": "victory", "maxMinutes": 6 }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "TEST_K3B_DEFECT", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3B_DEFECT.title", "briefingKey": "mission.TEST_K3B_DEFECT.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 200, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" },
+                 { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 2, "at": "start" },
+                 { "unit": "crew", "n": 2, "at": "start" } ] },
+    { "id": "rebels", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "objective", "marker": "m:t1", "tag": "velin" } ] } ],
+  "objectives": [
+    { "id": "velin", "kind": "main", "textKey": "mission.TEST_K3B_DEFECT.obj.velin", "marker": "m:t1", "start": "active" } ],
+  "triggers": [
+    { "id": "defect", "when": { "type": "time", "atLeast": 20 },
+      "do": [ { "type": "script", "name": "defectHalf",
+                "params": { "from": "@players", "to": "rebels", "share": 0.5, "markTag": "defectors", "counter": "defected", "flag": "defectDone" } },
+              { "type": "order", "target": "tag:defectors", "orderType": "attackMove", "to": "m:a1" } ] },
+    { "id": "defectFailed", "when": { "all": [ { "type": "time", "atLeast": 60 }, { "type": "counter", "id": "defected", "atMost": 0 } ] },
+      "do": [ { "type": "defeat", "reason": "defectFailed" } ] },
+    { "id": "win", "when": { "all": [ { "type": "counter", "id": "defected", "atLeast": 2 }, { "type": "destroyed", "target": "tag:velin" } ] },
+      "do": [ { "type": "objective", "id": "velin", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:velin"] }, "expect": "victory", "maxMinutes": 8 }
+}

@@ -17,10 +17,12 @@ import {
 } from '../core/AllianceSetup.js';
 import { validCondition, validConditionForSet } from '../game/Victory.js';
 import { colorsTooSimilar, firstDistinctColor } from '../core/ColorCheck.js';
-import { getNewGame, getSettings, saveNewGame, getAvatarImage } from '../core/Profile.js';
+import { getNewGame, getSettings, saveNewGame, getAvatarImage, getFavoriteColor } from '../core/Profile.js';
+import { colorPickerHtml, syncColorPicker } from './ColorPicker.js'; // [C1-3]
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { LobbyScreen } from './LobbyScreen.js';
+import { CampaignMenu } from './campaign/CampaignMenu.js'; // [K2a] "Campaign" screen (mission map, briefing)
 import { loadMapCatalog, validMapId, maxMapPlayers } from '../game/MapCatalog.js'; // [MAPS]
 import { cleanPicks } from '../game/MapStarts.js';
 import { MapPreview, applyStartPick } from './MapPreview.js';
@@ -57,9 +59,15 @@ export class MainMenu {
    *        Multiplayer button is disabled
    * @param {(startInfo: {settings: object, seats: object[], seed: number, localTeam: number, startAtMs: number},
    *          net: {transport: object, lobby: object}) => void} [opts.onMultiplayerStart]  lobby started a game
+   * @param {(settingsCampaign: {campaignId: string, missionId: string, mission: object, difficulty: string, coop: boolean}) => (Promise|void)} [opts.startMission]
+   *        [K2a] campaign mission start from the briefing (main.js builds the match; like onStart it may return a promise, the loading
+   *        screen covers the wait); without it the briefing's Start button is disabled
    */
-  constructor(el, { races, teams, onStart, multiplayer = null, onMultiplayerStart = null, loading = null, saveLoad = null }) {
+  constructor(el, { races, teams, onStart, multiplayer = null, onMultiplayerStart = null, loading = null, saveLoad = null, startMission = null, coop = null }) {
     this.el = el;
+    this.startMission = startMission;
+    this.coop = coop; // [K7] { createTransport, onStart(info, session) } for the co-op campaign; null = no "Play with two" button
+    this.campaignMenu = null; // [K2a] CampaignMenu (created on the first render, re-attached on every re-render)
     this.saveLoad = saveLoad; // [J2] SaveLoadView (src/ui/SaveLoadView.js): "Load game" opens its list; null = item disabled
     this.loading = loading; // [W6] LoadingScreen (src/ui/LoadingScreen.js): shown from Start until onStart / onMultiplayerStart settle
     this.races = races;
@@ -82,6 +90,7 @@ export class MainMenu {
       this.#refreshAll();
     });
     this.el.addEventListener('click', (e) => this.#onClick(e));
+    this.el.addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.screen === 'credits' && !this.el.hidden) { e.preventDefault(); this.show('home'); } });
     this.el.addEventListener('input', (e) => {
       const team = e.target.dataset.customColor;
       if (team !== undefined) this.#setColor(Number(team), e.target.value);
@@ -375,18 +384,22 @@ export class MainMenu {
     }
   }
 
-  /** Switches the visible screen: 'home' | 'setup' | 'settings' | 'lobby'; false hides the whole menu */
+  /** Switches the visible screen: 'home' | 'setup' | 'settings' | 'lobby' | 'campaign'; false hides the whole menu */
   show(screen) {
     const prev = this.screen;
     const wasHidden = this.el.hidden;
     if (screen) this.screen = screen;
     this.el.hidden = !screen;
+    if (screen) this.el.dataset.screen = screen; // frame width per screen (menu.css)
     for (const s of this.el.querySelectorAll('[data-screen]')) s.hidden = s.dataset.screen !== screen;
     if (prev === 'lobby' && screen !== 'lobby') this.lobbyScreen?.close(); // leaving the lobby drops the connection
     if (screen === 'setup') this.#refreshAll(); // nickname may have changed in Settings
     if (screen === 'settings') this.settingsScreen?.open();
     if (screen === 'home') this.#refreshMultiplayerButton();
+    if (screen === 'credits') this.el.querySelector('[data-screen="credits"] [data-action="home"]')?.focus(); // Esc (keydown below) needs focus inside the menu
     if (screen === 'lobby' && (prev !== 'lobby' || wasHidden)) this.#openLobby(); // not on a re-render (language change)
+    if (screen === 'campaign' && (prev !== 'campaign' || wasHidden)) this.campaignMenu?.open(); // [K2a] same rule: not on a re-render
+    else if (screen !== 'campaign') this.campaignMenu?.close(); // [K2a] also for show(false): the Esc listener goes away
   }
 
   async #openLobby() {
@@ -412,23 +425,37 @@ export class MainMenu {
     this.el.innerHTML = `
       <div class="menu-bg"></div>
       <div class="menu-content">
+        <div class="menu-frame p9 sym">
         <header class="menu-title">
           <h1>${GAME_NAME}</h1>
           <p>${t('menu.title.tagline')}</p>
         </header>
 
         <nav class="menu-home" data-screen="home">
-          <button class="menu-btn primary" data-action="new">${t('menu.newGame')}</button>
-          <button class="menu-btn" data-action="load"${this.saveLoad ? '' : ' disabled'}>${t('menu.loadGame')}</button>
-          <button class="menu-btn" data-action="multiplayer">${t('menu.multiplayer')}</button>
+          <button class="menu-btn p9 cmp primary" data-action="campaign">${t('campaignUi.title')}</button>
+          <button class="menu-btn p9 cmp" data-action="new">${t('menu.newGame')}</button>
+          <button class="menu-btn p9 cmp" data-action="multiplayer">${t('menu.multiplayer')}</button>
           <small class="menu-warn" data-role="mp-note" hidden></small>
-          <button class="menu-btn" data-action="settings">${t('menu.settings')}</button>
+          <button class="menu-btn p9 cmp" data-action="load"${this.saveLoad ? '' : ' disabled'}>${t('menu.loadGame')}</button>
+          <button class="menu-btn p9 cmp" data-action="settings">${t('menu.settings')}</button>
+          <button class="menu-btn p9 cmp" data-action="credits">${t('menu.credits')}</button>
           <small class="menu-version">${t('menu.version', { v: GAME_VERSION })}</small>
         </nav>
 
         <section class="menu-card settings" data-screen="settings"></section>
 
+        <section class="menu-card credits" data-screen="credits">
+          <h2>${t('credits.title')}</h2>
+          <p class="credits-line">${t('credits.idea')}</p>
+          <p class="credits-line">${t('credits.creator')}</p>
+          <div class="menu-actions">
+            <button class="menu-btn" data-action="home">${t('common.back')}</button>
+          </div>
+        </section>
+
         <section class="menu-card lobby" data-screen="lobby"></section>
+
+        <section class="menu-card campaign" data-screen="campaign"></section>
 
         <section class="menu-card setup" data-screen="setup">
           <h2>${t('menu.newGame')}</h2>
@@ -450,13 +477,41 @@ export class MainMenu {
             <button class="menu-btn primary" data-action="start">${t('menu.start')}</button>
           </div>
         </section>
+        </div>
       </div>`;
     const settingsEl = this.el.querySelector('[data-screen="settings"]');
     if (this.settingsScreen) this.settingsScreen.attach(settingsEl);
     else this.settingsScreen = new SettingsScreen(settingsEl, { onBack: () => this.#settingsBack() });
     this.#mountPreview(); // [MAPS]
     this.#renderLobby();
+    this.#renderCampaign();
     this.#refreshAll();
+  }
+
+  /**
+   * [K2a] Opens the campaign screen on a campaign and mission (e.g. main.js after "To menu" at the end of a mission).
+   * missionId omitted / not open = the campaign's current mission (after a win the next open one). Unknown or locked campaign =
+   * the first available one. Also works while the menu is hidden.
+   */
+  openCampaign(campaignId, missionId = null) {
+    const visible = this.screen === 'campaign' && !this.el.hidden; // show() does not call open() again for a visible campaign screen
+    this.campaignMenu?.preselect(campaignId, missionId);
+    this.show('campaign');
+    if (visible) this.campaignMenu?.open();
+  }
+
+  // [K2a] The campaign section is rebuilt with the menu; the CampaignMenu object (selection, loaded data) stays
+  #renderCampaign() {
+    const el = this.el.querySelector('[data-screen="campaign"]');
+    this.campaignMenu ??= new CampaignMenu({
+      onBack: () => this.show('home'),
+      onStart: (settingsCampaign) => this.#launch(() => this.startMission(settingsCampaign)),
+      canStart: Boolean(this.startMission),
+      // [K7] the co-op start goes through the loading screen like every other start; the session stays alive for the game
+      coop: this.coop ? { ...this.coop, onStart: (info, session) => this.#launch(() => this.coop.onStart?.(info, session)) } : null,
+      saveLoad: this.saveLoad,
+    });
+    this.campaignMenu.attach(el);
   }
 
   // The lobby section is rebuilt with the menu (language change); the LobbyScreen object and its connection stay
@@ -498,8 +553,7 @@ export class MainMenu {
   #teamBlock(i) {
     const factions = this.races.map((r) => `
       <option value="${escapeHtml(r.key)}" title="${escapeHtml(raceDescription(r) || r.name)}">${escapeHtml(r.name)}</option>`).join('');
-    const swatches = TEAM_PALETTE.map((p) => `
-      <button class="swatch" data-team="${i}" data-color="${p.color}" title="${escapeHtml(t(p.nameKey))}" style="--c:${p.color}"></button>`).join('');
+    const picker = colorPickerHtml({ color: this.settings.colors[i], buttonAttrs: `data-team="${i}"`, inputAttrs: `data-custom-color="${i}"` }); // [C1-3] shared picker
     return `
       <div class="setup-seat" data-team-block="${i}">
         <div class="seat-player"><span class="team-dot" data-role="dot"></span><span data-role="avatar"></span><b data-role="team-name"></b></div>
@@ -507,9 +561,7 @@ export class MainMenu {
           <select class="seat-select" data-race-select="${i}" aria-label="${escapeHtml(t('setup.faction'))}">${factions}</select>
           <small class="menu-muted" data-role="mods"></small>
         </div>
-        <div class="swatches">${swatches}
-          <label class="swatch custom" title="${t('setup.customColor')}"><input type="color" data-custom-color="${i}"><span>+</span></label>
-        </div>
+        ${picker}
         <select class="seat-select" data-alliance-select="${i}" title="${escapeHtml(t('setup.alliance.hint'))}" aria-label="${escapeHtml(t('setup.alliance'))}">${Array.from({ length: this.maxPlayers }, (_, id) => `
           <option value="${id}">${escapeHtml(allianceLetter(id))}</option>`).join('')}</select>
         <div class="seat-cell" data-role="ai-block" hidden>
@@ -532,12 +584,15 @@ export class MainMenu {
   #onClick(e) {
     const btn = e.target.closest('button');
     if (!btn) return;
-    const { action, team, color } = btn.dataset;
+    const { action, team } = btn.dataset;
+    const color = btn.classList.contains('swatch') ? btn.dataset.value : undefined; // [C1-3] ColorPicker buttons carry data-value
     if (btn.disabled) return;
-    if (action === 'new') { this.#rerollNames(); this.show('setup'); }
+    if (action === 'new') { this.#rerollNames(); this.show('setup'); this.#offerFavoriteColor(); }
     else if (action === 'load') this.saveLoad?.openList({ inGame: false }); // [J2]
     else if (action === 'multiplayer') this.show('lobby');
+    else if (action === 'campaign') this.show('campaign'); // [K2a]
     else if (action === 'settings') this.show('settings');
+    else if (action === 'credits') this.show('credits');
     else if (action === 'home') this.show('home');
     else if (action === 'start') this.#start();
     else if (btn.dataset.pickSeat !== undefined) { this.pickSeat = Number(btn.dataset.pickSeat); this.#refreshMap(); }
@@ -545,6 +600,18 @@ export class MainMenu {
     else if (btn.dataset.playerCount !== undefined) this.#setPlayerCount(Number(btn.dataset.playerCount));
     else if (btn.dataset.alliancePreset !== undefined) this.#applyAlliancePreset(btn.dataset.alliancePreset);
     else if (color !== undefined) this.#setColor(Number(team), color);
+  }
+
+  // [C1-3] Opening the new-game screen: seat 0 (the human) offers the favourite colour of the profile. When another seat
+  // already has it (or a similar one) the human gets the first free palette colour and a notice says so.
+  #offerFavoriteColor() {
+    const fav = getFavoriteColor();
+    if (!fav) return;
+    const others = this.#otherColors(0);
+    const clash = others.some((c) => colorsTooSimilar(c, fav));
+    this.settings.colors[0] = clash ? (firstDistinctColor(TEAM_PALETTE.map((p) => p.color), others) ?? this.settings.colors[0]) : fav;
+    this.#refreshAll();
+    this.#message(clash ? t('setup.favoriteColorTaken') : '');
   }
 
   // Colours of the other seats that take part (the first playerCount seats)
@@ -580,17 +647,7 @@ export class MainMenu {
     const aiBlock = block.querySelector('[data-role="ai-block"]');
     aiBlock.hidden = this.settings.seats[i] !== 'ai';
     block.querySelector('[data-ai-diff-select]').value = this.settings.aiDifficulty[i];
-    const preset = TEAM_PALETTE.some((p) => p.color === colors[i]);
-    for (const b of block.querySelectorAll('.swatch[data-color]')) {
-      b.classList.toggle('on', b.dataset.color === colors[i]);
-      const blocked = others.some((c) => colorsTooSimilar(c, b.dataset.color));
-      b.classList.toggle('blocked', blocked);
-      b.disabled = blocked;
-    }
-    const custom = block.querySelector('.swatch.custom');
-    custom.classList.toggle('on', !preset);
-    custom.style.setProperty('--c', preset ? 'transparent' : colors[i]);
-    custom.querySelector('input').value = colors[i];
+    syncColorPicker(block, colors[i], others); // [C1-3]
     block.querySelector('[data-role="dot"]').style.background = colors[i];
     block.querySelector('[data-role="team-name"]').textContent = this.#teamName(i);
     const id = this.settings.seats[i] === 'ai' ? this.#aiIdentity(i) : null; // [N6] avatar in the team colour

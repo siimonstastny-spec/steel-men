@@ -1,0 +1,32 @@
+{
+  "id": "TEST_K3A_FORTRESS", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3A_FORTRESS.title", "briefingKey": "mission.TEST_K3A_FORTRESS.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "garrison", "race": "X", "role": "enemy", "controller": "ai", "start": 2, "color": "earth", "alliance": 1,
+      "ai": { "mode": "fortress", "profile": "testFortress", "area": "m:b1" }, "tech": { "tier": 1 },
+      "resources": { "ore": 4000, "energy": 800 },
+      "place": [ { "base": "m:b1", "structures": ["matterConverter", "vehicleFactory", "solarPanel", "solarPanel"], "tag": "fort" },
+                 { "unit": "vehicle:hoverTruck", "n": 2, "at": "m:b1" },
+                 { "unit": "vehicle:gunTank", "n": 1, "at": "m:b1", "tag": "guard" } ] } ],
+  "objectives": [
+    { "id": "strike", "kind": "main", "textKey": "mission.TEST_K3A_FORTRESS.obj.strike", "marker": "m:b1", "start": "active" },
+    { "id": "rebuild", "kind": "main", "textKey": "mission.TEST_K3A_FORTRESS.obj.rebuild", "marker": "m:b1", "start": "hidden" } ],
+  "triggers": [
+    { "id": "hit", "when": { "type": "destroyed", "target": "tag:fort", "atLeast": 1 },
+      "do": [ { "type": "objective", "id": "strike", "state": "done" },
+              { "type": "relation", "a": "player", "b": "garrison", "to": "neutral" },
+              { "type": "flag", "id": "ceasefire", "set": true },
+              { "type": "objective", "id": "rebuild", "state": "active" } ] },
+    { "id": "left", "when": { "type": "unitsInZone", "zone": "m:d2", "side": "garrison", "kind": "any", "atLeast": 1 },
+      "do": [ { "type": "defeat", "reason": "fortressLeft" } ] },
+    { "id": "rebuilt", "when": { "all": [ { "type": "flag", "id": "ceasefire" },
+                                          { "type": "structureCount", "side": "garrison", "of": ["matterConverter", "vehicleFactory", "solarPanel"], "atLeast": 4 } ] },
+      "do": [ { "type": "objective", "id": "rebuild", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 900 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:fort"], "finalAt": "start:1" }, "expect": "victory", "maxMinutes": 16 }
+}

@@ -8,8 +8,31 @@ import { I18N } from '../config.js';
 import { getSettings, updateSettings } from '../core/Profile.js';
 import cs from './cs.js';
 import en from './en.js';
+import campaignCs from './campaign.cs.js'; // [K1/K2] campaign tables (campaign.<id>.*.js are added here per campaign)
+import campaignEn from './campaign.en.js';
+import mercuryCs from './campaign.mercury.cs.js'; // [K4] Mercury mission texts
+import mercuryEn from './campaign.mercury.en.js';
+import mercuryK6w1Cs from './campaign.mercury.k6w1.cs.js'; // [K6] Mercury M05–M13 texts, one file pair per worker (W1 M05/M08/M09,
+import mercuryK6w1En from './campaign.mercury.k6w1.en.js'; //      W2 M06/M07/M12, W3 M10/M11, W4 M13)
+import mercuryK6w2Cs from './campaign.mercury.k6w2.cs.js';
+import mercuryK6w2En from './campaign.mercury.k6w2.en.js';
+import mercuryK6w3Cs from './campaign.mercury.k6w3.cs.js';
+import mercuryK6w3En from './campaign.mercury.k6w3.en.js';
+import mercuryK6w4Cs from './campaign.mercury.k6w4.cs.js';
+import mercuryK6w4En from './campaign.mercury.k6w4.en.js';
+import venusCs from './campaign.venus.cs.js'; // [K8] Venus mission texts (aggregates campaign.venus.{a,b,c,d,mech}.*.js)
+import venusEn from './campaign.venus.en.js';
+import earthCs from './campaign.earth.cs.js'; // [K9] Earth mission texts
+import earthEn from './campaign.earth.en.js';
+import marsCs from './campaign.mars.cs.js'; // [K10] Mars mission texts
+import marsEn from './campaign.mars.en.js';
 
-export const LANGUAGES = { cs, en };
+const MERCURY_CS = { ...mercuryCs, ...mercuryK6w1Cs, ...mercuryK6w2Cs, ...mercuryK6w3Cs, ...mercuryK6w4Cs };
+const MERCURY_EN = { ...mercuryEn, ...mercuryK6w1En, ...mercuryK6w2En, ...mercuryK6w3En, ...mercuryK6w4En };
+export const LANGUAGES = {
+  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs },
+  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn },
+};
 export const DEFAULT_LANGUAGE = I18N.fallback;
 
 const listeners = new Set();

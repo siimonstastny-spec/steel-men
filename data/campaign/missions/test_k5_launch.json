@@ -1,0 +1,31 @@
+{
+  "id": "TEST_K5_LAUNCH", "map": "C_M06", "profile": "test",
+  "titleKey": "mission.TEST_K5_LAUNCH.title", "briefingKey": "mission.TEST_K5_LAUNCH.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 200, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
+    { "id": "port", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "ark", "marker": "m:r1", "tag": "ship" },
+                 { "entity": "ark", "marker": "m:r2", "tag": "ship" },
+                 { "entity": "ark", "marker": "m:r3", "tag": "ship" } ] } ],
+  "relations": [ [ "port", "*", "neutral" ] ],
+  "counters": { "launched": 0 },
+  "objectives": [
+    { "id": "launch", "kind": "main", "textKey": "mission.TEST_K5_LAUNCH.obj.launch", "marker": "m:t1", "start": "active", "count": 3 } ],
+  "triggers": [
+    { "id": "launch", "when": { "type": "time", "atLeast": 5 },
+      "do": [ { "type": "script", "name": "shipLaunch",
+                "params": { "at": "m:r", "first": 3, "interval": 10, "tag": "ship", "counter": "launched", "flag": "allLaunched" } } ] },
+    { "id": "progress", "when": { "type": "counter", "id": "launched", "atLeast": 1 }, "repeat": { "every": 1 },
+      "do": [ { "type": "objective", "id": "launch", "progress": { "counter": "launched" } } ] },
+    { "id": "early", "when": { "all": [ { "type": "counter", "id": "launched", "atLeast": 3 }, { "not": { "type": "time", "atLeast": 27 } } ] },
+      "do": [ { "type": "defeat", "reason": "launchEarly" } ] },
+    { "id": "win", "when": { "all": [ { "type": "counter", "id": "launched", "eq": 3 }, { "type": "flag", "id": "allLaunched" },
+                                      { "type": "destroyed", "target": "tag:ship" } ] },
+      "do": [ { "type": "objective", "id": "launch", "state": "done" }, { "type": "victory", "reason": "victory" } ] },
+    { "id": "late", "when": { "all": [ { "type": "time", "atLeast": 40 }, { "type": "counter", "id": "launched", "atMost": 2 } ] },
+      "do": [ { "type": "defeat", "reason": "launchLate" } ] } ],
+  "test": { "autopilot": "holdBase", "expect": "victory", "maxMinutes": 2 }
+}

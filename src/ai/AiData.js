@@ -250,3 +250,62 @@ export function resolveVehicle(value, race, unlocks) {
 export function fullPopulation(race) {
   return Boolean(getStats().races?.[race]?.population?.fullFromStart);
 }
+
+// ---------- [P2711-W4] attack plan, phase 1 (docs/roadmap/ai-rework.md, docs/notes/p2711-w4.md) ----------
+
+/**
+ * Attack timing, raids, waves and reinforcements by difficulty (src/ai/AttackPlan.js, managers/Reinforce.js).
+ * Times in sim seconds. Replaces difficulty.attack firstWaveAt / minWave / waveGrowth / maxWave / strengthRatio /
+ * maxWait and difficulty.squads.harass; the rest of difficulty.attack (gatherFraction, retreatRatio, scoutFirst,
+ * intelFresh, reconWait, guessBase) still applies.
+ *   firstAttack [min, max]  – first wave not before a time drawn once from ai.rng in this range
+ *   raid    – harass with the cheapest combat vehicles before the army: `vehicles` are wanted from
+ *             firstAttack − lead − prepare, the raid leaves at firstAttack − lead once `vehicles` (at least minVehicles)
+ *             stand at home; it hunts enemy trucks (else known buildings' deposits, else the likely enemy start),
+ *             retreats below retreatRatio of its start strength, a new raid after cooldown s
+ *   wave    – first = units of the first wave; after a lost wave (destroyed / retreated) the next one is `growth`
+ *             bigger, up to max; a wave leaves only cooldown s after the last one ended; assumedInterval = s per wave
+ *             assumed when the AI takes over a game in progress (Resume)
+ *   allIn   – population used ≥ popShare × the team's population limit (rules / menu max; buildings cap when there
+ *             is no max) and at least minUnits army units: the wave takes every army unit (no home guard, no size cap)
+ *   reinforce – an own unit outside the base (farther than AI.baseRadius from the HQ) loses HP: after
+ *             difficulty.reactionDelay s, share × home units (at least min, at most max, nearest first) attack-move
+ *             there; they come back after calmSeconds without a hit, a new group only after cooldown s
+ *   supply  – request the supply drop (W3 requestSupply) when canRequestSupply says ok, checked every checkSeconds
+ */
+export const ATTACK_PLAN = {
+  easy: {
+    firstAttack: [1800, 2100],
+    raid: { enabled: true, vehicles: 2, minVehicles: 2, lead: 300, prepare: 120, cooldown: 240, retreatRatio: 0.5 },
+    wave: { first: 2, growth: 1, max: 8, cooldown: 90, assumedInterval: 420 },
+    allIn: { popShare: 0.95, minUnits: 4 },
+    reinforce: { enabled: true, share: 0.3, min: 1, max: 3, cooldown: 60, calmSeconds: 10 },
+    supply: { enabled: true, checkSeconds: 10 },
+  },
+  normal: {
+    firstAttack: [1200, 1500],
+    raid: { enabled: true, vehicles: 3, minVehicles: 2, lead: 300, prepare: 120, cooldown: 180, retreatRatio: 0.5 },
+    wave: { first: 3, growth: 1, max: 12, cooldown: 60, assumedInterval: 300 },
+    allIn: { popShare: 0.95, minUnits: 6 },
+    reinforce: { enabled: true, share: 0.5, min: 2, max: 6, cooldown: 40, calmSeconds: 10 },
+    supply: { enabled: true, checkSeconds: 5 },
+  },
+  hard: {
+    firstAttack: [600, 900],
+    raid: { enabled: true, vehicles: 4, minVehicles: 3, lead: 240, prepare: 120, cooldown: 90, retreatRatio: 0.5 },
+    wave: { first: 5, growth: 2, max: 16, cooldown: 30, assumedInterval: 240 },
+    allIn: { popShare: 0.95, minUnits: 8 },
+    reinforce: { enabled: true, share: 0.7, min: 2, max: 10, cooldown: 20, calmSeconds: 8 },
+    supply: { enabled: true, checkSeconds: 3 },
+  },
+};
+
+/** Attack plan of a difficulty id (unknown → normal) */
+export function attackPlanOf(id) {
+  return ATTACK_PLAN[id] ?? ATTACK_PLAN.normal;
+}
+
+/** Interval (s, × difficulty.thinkScale) of the Reinforce manager (posts reinforcements, requests supply) */
+export const REINFORCE_INTERVAL = 1;
+/** Own HP lost between two Reinforce scans below this counts as no hit (regeneration / rounding) */
+export const REINFORCE_MIN_HP_DROP = 0.5;

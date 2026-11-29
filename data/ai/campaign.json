@@ -1,0 +1,28 @@
+{
+  "_doc": "[K3a] Campaign AI profiles (src/ai/campaign/CampaignMode.js, docs/notes/k3a-ai.md, DESIGN.md kap. 6). Used only for scenario sides with seat 'ai' (ai.mode fullBase / fortress / ally). Parameters = modes[mode] <- profiles[side.ai.profile] <- other keys of side.ai <- keys of the action aiMode (runtime; an aiMode with another mode switches it, a non-seat mode such as 'script' makes the AI passive). Keys: expand (false = mines only within homeRadius u of its base / area centre; fortress: only inside area + leashMargin), attack (false = no waves), attackWithoutTarget (false = waves only towards attackTarget), attackTarget (scenario reference: 'start:1' / 'm:a1' = points, 'tag:x' / side id / '@players' / 'entity:x' = units, nearest live hostile, buildings first), noHumanTargets (never a human team), firstAttack (s from the mission start, x scenario lever firstAttack; in aiMode: s from the action; null = the difficulty's attack plan), waveInterval (s after a wave ended, x lever waveInterval), wave { first, growth, max } (units; first/max x lever waveUnits; missing = the difficulty's attack plan), raid / harass / superNode / scout / reinforce / scoutFirst / helpAllies (switch the matching AI behaviour; missing = difficulty), buildOrder / defense (false = no build-order buildings / defence plan), fortress: area (marker; default = side.ai.area, else box of its starting buildings + areaPad u), rebuild (buildings standing in the area at the start are rebuilt at their spots), rebuildRetry (s), repairBelow (HP share; trucks repair buildings below it), extraBuilds (false = no reactive builds such as power / supply), leashMargin (u around the area units may chase to).",
+  "modes": {
+    "fullBase": {
+      "expand": true, "homeRadius": 220, "attack": true, "attackWithoutTarget": true, "noHumanTargets": false,
+      "firstAttack": 600, "waveInterval": 150, "wave": { "first": 4, "growth": 1, "max": 10 },
+      "raid": false, "superNode": false
+    },
+    "fortress": {
+      "expand": false, "attack": false, "rebuild": true, "rebuildRetry": 20, "repairBelow": 0.75, "extraBuilds": false,
+      "areaPad": 24, "leashMargin": 60, "scout": false, "reinforce": false, "raid": false, "harass": false, "superNode": false,
+      "helpAllies": false
+    },
+    "ally": {
+      "expand": true, "homeRadius": 220, "attack": true, "attackWithoutTarget": false, "noHumanTargets": true,
+      "firstAttack": 0, "waveInterval": 90, "wave": { "first": 3, "growth": 1, "max": 10 },
+      "raid": false, "harass": false, "superNode": false, "helpAllies": true
+    }
+  },
+  "profiles": {
+    "fortressLight": { "repairBelow": 0.6, "leashMargin": 45 },
+    "allyBase": { "wave": { "first": 3, "growth": 1, "max": 8 }, "waveInterval": 90 },
+    "portBase": { "firstAttack": 540, "waveInterval": 180, "wave": { "first": 3, "growth": 1, "max": 8 } },
+    "testFortress": { "rebuildRetry": 8, "leashMargin": 40, "repairBelow": 0.9 },
+    "testFullBase": { "firstAttack": 60, "waveInterval": 60, "wave": { "first": 2, "growth": 0, "max": 2 }, "scoutFirst": false },
+    "testAlly": { "wave": { "first": 2, "growth": 0, "max": 4 }, "waveInterval": 45, "scoutFirst": false }
+  }
+}

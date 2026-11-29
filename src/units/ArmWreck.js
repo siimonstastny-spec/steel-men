@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { bindPart, retargetClip } from '../anim/AnimLibrary.js';
 import { WRECK } from '../config.js';
 import { createArmWreckView } from './ProcMechVisual.js'; // [proc-robot]
+import { applyWreckFog } from './MechPart.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _box = new THREE.Box3();
@@ -20,6 +21,7 @@ export class ArmWreck {
   constructor(part, world, fromMech, lib) {
     this.part = part;
     this.object = part.object;
+    this.team = fromMech.team; // [P2711-W2] owner of the mech it fell off (fog of war: own / allied wrecks are always shown)
     this.collected = false;
     this.grounded = false;
     this.landed = false;
@@ -75,7 +77,9 @@ export class ArmWreck {
   }
 
   update(dt, world) {
-    if (this.landed || this.collected) return;
+    if (this.collected) return;
+    applyWreckFog(this, world); // [P2711-W2] not drawn in the fog of war
+    if (this.landed) return;
     const obj = this.object;
     this.mixer.update(dt);
 
@@ -99,6 +103,7 @@ export class ArmWreck {
   /** Vrak sebrán – uvolní animace */
   dispose() {
     this.collected = true;
+    this.object.visible = true; // [P2711-W2] the arm may have been hidden by the fog (truck cargo, remounted on a mech)
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.object);
     this.procView?.dispose(); // [proc-robot] the GLB arm is drawn again (truck cargo, remounted on a mech)

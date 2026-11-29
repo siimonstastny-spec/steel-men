@@ -1,0 +1,42 @@
+{
+  "id": "TEST_K3A_PATROL", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3A_PATROL.title", "briefingKey": "mission.TEST_K3A_PATROL.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "earth", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "patrol", "path": ["m:p1", "m:p2"] },
+      "resources": { "ore": 0, "energy": 500 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:p1", "tag": "patrol" },
+                 { "unit": "structure:pointDefenseSystem", "n": 1, "at": "m:p2", "tag": "tower" },
+                 { "unit": "structure:solarPanel", "n": 2, "at": "m:p2" } ] },
+    { "id": "raiders", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "waves" } } ],
+  "objectives": [
+    { "id": "waves",  "kind": "main", "textKey": "mission.TEST_K3A_PATROL.obj.waves",  "count": 2, "start": "active" },
+    { "id": "patrol", "kind": "main", "textKey": "mission.TEST_K3A_PATROL.obj.patrol", "marker": "m:p1", "start": "active" },
+    { "id": "tower",  "kind": "main", "textKey": "mission.TEST_K3A_PATROL.obj.tower",  "marker": "m:p2", "start": "active" } ],
+  "waves": {
+    "raid": { "side": "raiders", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 2 } ],
+              "order": { "type": "attackMove", "to": "m:d1" } } },
+  "triggers": [
+    { "id": "raid1", "when": { "type": "time", "atLeast": 5 },
+      "do": [ { "type": "spawnWave", "wave": "raid", "label": "raid" }, { "type": "counter", "id": "wavesSent", "add": 1 },
+              { "type": "objective", "id": "waves", "progress": { "counter": "wavesSent" } } ] },
+    { "id": "raid2", "when": { "type": "time", "atLeast": 60 },
+      "do": [ { "type": "spawnWave", "wave": "raid", "label": "raid" }, { "type": "counter", "id": "wavesSent", "add": 1 },
+              { "type": "objective", "id": "waves", "progress": { "counter": "wavesSent" } } ] },
+    { "id": "wavesDone", "when": { "all": [ { "type": "counter", "id": "wavesSent", "atLeast": 2 }, { "type": "waveAlive", "label": "raid", "atMost": 0 } ] },
+      "do": [ { "type": "objective", "id": "waves", "state": "done" } ] },
+    { "id": "patrolDown", "when": { "type": "destroyed", "target": "tag:patrol" },
+      "do": [ { "type": "objective", "id": "patrol", "state": "done" } ] },
+    { "id": "towerDown", "when": { "type": "destroyed", "target": "tag:tower" },
+      "do": [ { "type": "objective", "id": "tower", "state": "done" } ] },
+    { "id": "win", "when": { "all": [ { "type": "objective", "id": "waves", "state": "done" },
+                                      { "type": "objective", "id": "patrol", "state": "done" },
+                                      { "type": "objective", "id": "tower", "state": "done" } ] },
+      "do": [ { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:patrol", "tag:tower"] }, "expect": "victory", "maxMinutes": 10 }
+}

@@ -5,6 +5,7 @@
   "mission": "M9",
   "modes": ["campaign"],
   "planet": "asteroid",
+  "culture": "mercury",
   "sunScale": 1.3,
   "symmetry": "none",
   "oreMultiplier": 0.6,
@@ -224,9 +225,18 @@
     { "key": "n", "index": 1, "id": "n1", "type": "structure", "substrate": "B", "rect": [92, 88, 95, 91], "col": 94, "row": 90, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály", "kind": "tower" },
     { "key": "n", "index": 2, "id": "n2", "type": "structure", "substrate": "B", "rect": [124, 108, 127, 111], "col": 126, "row": 110, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály", "kind": "tower" },
     { "key": "n", "index": 3, "id": "n3", "type": "structure", "substrate": "B", "rect": [68, 120, 71, 123], "col": 70, "row": 122, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály", "kind": "tower" },
-    { "key": "n", "index": 4, "id": "n4", "type": "structure", "substrate": "B", "rect": [132, 164, 135, 167], "col": 134, "row": 166, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály", "kind": "tower" }
+    { "key": "n", "index": 4, "id": "n4", "type": "structure", "substrate": "B", "rect": [132, 164, 135, 167], "col": 134, "row": 166, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály", "kind": "tower" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [100, 104, 107, 111], "col": 104, "row": 108, "cells": 64, "label": "[K6-W1] Druhý start kooperace (zástupce B, severní část plošiny = u1 z M8 posunutá o [8,16]) – mise ho čte přes coop.startAt [104,108]" }
   ],
-  "zones": { "built": [[92, 88, 95, 91], [124, 108, 127, 111], [68, 120, 71, 123], [88, 136, 99, 143], [132, 164, 135, 167], [116, 168, 123, 175]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[88, 136, 99, 143]] }, { "kind": "dome", "marker": "h2", "rects": [[116, 168, 123, 175]] }, { "kind": "tower", "marker": "n1", "rects": [[92, 88, 95, 91]] }, { "kind": "tower", "marker": "n2", "rects": [[124, 108, 127, 111]] }, { "kind": "tower", "marker": "n3", "rects": [[68, 120, 71, 123]] }, { "kind": "tower", "marker": "n4", "rects": [[132, 164, 135, 167]] }] },
+  "zones": { "built": [[92, 88, 95, 91], [124, 108, 127, 111], [68, 120, 71, 123], [88, 136, 99, 143], [132, 164, 135, 167], [116, 168, 123, 175]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[88, 136, 99, 143]] }, { "kind": "dome", "marker": "h2", "rects": [[116, 168, 123, 175]] }, { "kind": "tower", "marker": "n1", "rects": [[92, 88, 95, 91]] }, { "kind": "tower", "marker": "n2", "rects": [[124, 108, 127, 111]] }, { "kind": "tower", "marker": "n3", "rects": [[68, 120, 71, 123]] }, { "kind": "tower", "marker": "n4", "rects": [[132, 164, 135, 167]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "dome", "culture": "", "rects": [[88, 136, 99, 143]], "dir": 0, "state": "intact", "marker": "h1", "seed": 342964281, "variant": "hangar" },
+      { "id": 2, "role": "object", "kind": "dome", "culture": "", "rects": [[116, 168, 123, 175]], "dir": 0, "state": "intact", "marker": "h2", "seed": 292631424, "variant": "hangar" },
+      { "id": 3, "role": "object", "kind": "gunnest", "culture": "", "rects": [[92, 88, 95, 91]], "dir": 0, "state": "intact", "marker": "n1", "seed": 309409043 },
+      { "id": 4, "role": "object", "kind": "gunnest", "culture": "", "rects": [[124, 108, 127, 111]], "dir": 0, "state": "intact", "marker": "n2", "seed": 393297138 },
+      { "id": 5, "role": "object", "kind": "gunnest", "culture": "", "rects": [[68, 120, 71, 123]], "dir": 0, "state": "intact", "marker": "n3", "seed": 410074757 },
+      { "id": 6, "role": "object", "kind": "gunnest", "culture": "", "rects": [[132, 164, 135, 167]], "dir": 0, "state": "intact", "marker": "n4", "seed": 359741900 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_M09.txt",
   "rows": [
     "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",

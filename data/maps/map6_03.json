@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",
+  "culture": "mars",
   "sunScale": 1,
   "symmetry": "rot2",
   "oreMultiplier": 1,
@@ -280,7 +281,13 @@
     { "key": "m", "index": 1, "id": "m1", "type": "structure", "substrate": "B", "rect": [156, 32, 167, 35], "col": 162, "row": 34, "cells": 48, "label": "tower Dominanta klíčového bodu (v kampani: m1 kosmodrom – rampa, m2 rada – věž rady)", "kind": "tower" },
     { "key": "m", "index": 2, "id": "m2", "type": "structure", "substrate": "B", "rect": [92, 224, 103, 227], "col": 98, "row": 226, "cells": 48, "label": "tower Dominanta klíčového bodu (v kampani: m1 kosmodrom – rampa, m2 rada – věž rady)", "kind": "tower" }
   ],
-  "zones": { "built": [[92, 32, 103, 35], [156, 32, 167, 35], [92, 224, 103, 227], [156, 224, 167, 227]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "k1", "rects": [[92, 32, 103, 35]] }, { "kind": "tower", "marker": "k2", "rects": [[156, 224, 167, 227]] }, { "kind": "tower", "marker": "m1", "rects": [[156, 32, 167, 35]] }, { "kind": "tower", "marker": "m2", "rects": [[92, 224, 103, 227]] }] },
+  "zones": { "built": [[92, 32, 103, 35], [156, 32, 167, 35], [92, 224, 103, 227], [156, 224, 167, 227]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "k1", "rects": [[92, 32, 103, 35]] }, { "kind": "tower", "marker": "k2", "rects": [[156, 224, 167, 227]] }, { "kind": "tower", "marker": "m1", "rects": [[156, 32, 167, 35]] }, { "kind": "tower", "marker": "m2", "rects": [[92, 224, 103, 227]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "icedrill", "culture": "", "rects": [[92, 32, 103, 35]], "dir": 2, "state": "intact", "marker": "k1", "seed": 1789980275 },
+      { "id": 2, "role": "object", "kind": "icedrill", "culture": "", "rects": [[156, 224, 167, 227]], "dir": 0, "state": "intact", "marker": "k2", "seed": 1806757894 },
+      { "id": 3, "role": "object", "kind": "launchramp", "culture": "", "rects": [[156, 32, 167, 35]], "dir": 0, "state": "intact", "marker": "m1", "seed": 1823535513 },
+      { "id": 4, "role": "object", "kind": "launchramp", "culture": "", "rects": [[92, 224, 103, 227]], "dir": 0, "state": "intact", "marker": "m2", "seed": 1840313132 }
+    ] },
   "blueprint": "docs/maps/blueprints/Map6_03.txt",
   "rows": [
     "####################################################################################################################################################################################################################################################################",

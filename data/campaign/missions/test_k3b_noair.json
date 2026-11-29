@@ -1,0 +1,25 @@
+{
+  "id": "TEST_K3B_NOAIR", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3B_NOAIR.title", "briefingKey": "mission.TEST_K3B_NOAIR.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
+    { "id": "earth", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1, "ai": { "mode": "waves" } } ],
+  "techDeny": { "structures": ["aircraftHangar"],
+                "vehicles": ["hoverJet", "advancedFighterJet", "heavyFighterJet", "stealthJet", "lightLaserJet", "laserHeavyFighterJet"] },
+  "objectives": [
+    { "id": "repel", "kind": "main", "textKey": "mission.TEST_K3B_NOAIR.obj.repel", "marker": "m:a1", "start": "active" } ],
+  "waves": {
+    "raid": { "side": "earth", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 3 } ],
+              "order": { "type": "attackMove", "to": "start:1" } } },
+  "triggers": [
+    { "id": "raid", "when": { "type": "time", "atLeast": 5 },
+      "do": [ { "type": "spawnWave", "wave": "raid", "label": "raid" }, { "type": "counter", "id": "sent", "add": 1 } ] },
+    { "id": "win", "when": { "all": [ { "type": "time", "atLeast": 45 }, { "type": "counter", "id": "sent", "atLeast": 1 },
+                                      { "type": "waveAlive", "label": "raid", "atMost": 0 } ] },
+      "do": [ { "type": "objective", "id": "repel", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] } ],
+  "test": { "autopilot": "holdBase", "expect": "victory", "maxMinutes": 5 }
+}

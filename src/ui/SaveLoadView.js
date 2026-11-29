@@ -74,7 +74,7 @@ export class SaveLoadView {
     this.el = document.createElement('div');
     this.el.className = 'saveload-overlay';
     this.el.hidden = true;
-    this.el.innerHTML = `<div class="saveload-card menu-card" role="dialog" aria-modal="true">
+    this.el.innerHTML = `<div class="saveload-card p9 sym" role="dialog" aria-modal="true">
       <h2 data-role="title"></h2>
       <p class="menu-warn" data-role="warn" hidden></p>
       <div class="saveload-notice" data-role="notice" hidden></div>

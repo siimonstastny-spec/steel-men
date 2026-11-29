@@ -1,0 +1,48 @@
+{
+  "id": "TEST_K10_VORTEX", "map": "C_R06", "profile": "test",
+  "titleKey": "mission.TEST_K10_VORTEX.title", "briefingKey": "mission.TEST_K10_VORTEX.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:v1", "tag": "victims" },
+                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:p3", "tag": "bystanders" },
+                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "safe" } ] },
+    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" } } ],
+  "mechanics": {
+    "vortex": { "cores": "m:v1", "mode": "path", "path": ["m:v1", "m:p3"], "form": 3, "rest": 6, "radius": 35, "speed": 8,
+                "damage": 150, "pulse": 1, "sightMul": 0.3, "speedMul": 0.4 }
+  },
+  "objectives": [
+    { "id": "vortex", "kind": "main", "textKey": "mission.TEST_K10_VORTEX.obj.vortex", "marker": "m:p3", "start": "active" } ],
+  "triggers": [
+    { "id": "activeSeen", "when": { "type": "mechanic", "id": "vortex", "phase": "active" },
+      "do": [ { "type": "flag", "id": "active", "set": true } ] },
+    { "id": "atP3", "when": { "type": "vortex", "at": "m:p3" },
+      "do": [ { "type": "flag", "id": "atP3", "set": true } ] },
+    { "id": "bystandersHit", "when": { "type": "vortex", "target": "tag:bystanders" },
+      "do": [ { "type": "flag", "id": "bystandersHit", "set": true } ] },
+    { "id": "tooEarly", "when": { "any": [
+        { "all": [ { "type": "flag", "id": "active", "is": true }, { "not": { "type": "time", "atLeast": 2.8 } } ] },
+        { "all": [ { "type": "flag", "id": "atP3", "is": true }, { "not": { "type": "time", "atLeast": 17 } } ] },
+        { "all": [ { "type": "destroyed", "target": "tag:bystanders", "atLeast": 1 }, { "not": { "type": "time", "atLeast": 17 } } ] } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "victimsSurvived", "when": { "all": [ { "type": "time", "atLeast": 12 }, { "type": "alive", "target": "tag:victims", "atLeast": 1 } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "neverArrived", "when": { "all": [ { "type": "time", "atLeast": 28 }, { "not": { "type": "flag", "id": "atP3", "is": true } } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "safeLost", "when": { "type": "destroyed", "target": "tag:safe", "atLeast": 1 },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "stop", "when": { "type": "time", "atLeast": 32 },
+      "do": [ { "type": "mechanic", "id": "vortex", "op": "off" } ] },
+    { "id": "stoppedSeen", "when": { "all": [ { "type": "time", "atLeast": 32 }, { "type": "mechanic", "id": "vortex", "on": false } ] },
+      "do": [ { "type": "flag", "id": "stopped", "set": true } ] },
+    { "id": "win", "when": { "all": [ { "type": "time", "atLeast": 34 }, { "type": "flag", "id": "active", "is": true },
+                                      { "type": "flag", "id": "atP3", "is": true }, { "type": "flag", "id": "bystandersHit", "is": true },
+                                      { "type": "flag", "id": "stopped", "is": true },
+                                      { "type": "destroyed", "target": "tag:victims" }, { "type": "destroyed", "target": "tag:bystanders" },
+                                      { "type": "alive", "target": "tag:safe", "atLeast": 2 } ] },
+      "do": [ { "type": "objective", "id": "vortex", "state": "done" }, { "type": "victory" } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 60 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "expect": "victory", "maxMinutes": 2 }
+}

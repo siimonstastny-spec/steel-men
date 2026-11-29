@@ -93,6 +93,14 @@ export class Production {
     this.heldRally = [];
     /** [R5] builders finished but not in the world yet: { team, eid } – still count as the team's builder (hasBuilder) */
     this.pendingBuilders = [];
+    /** [K1] campaign difficulty (aiBuildSpeed): × production speed per team, not research / analysis (1 = unchanged) */
+    this.speedMul = this.races.map(() => 1);
+  }
+
+  /** [K1] Campaign difficulty: production speed of a team (DIFFICULTY.md aiBuildSpeed). Set before the first tick; invalid = 1 */
+  setTeamSpeedMul(team, m) {
+    if (!Number.isInteger(team) || team < 0 || team >= this.speedMul.length) return;
+    this.speedMul[team] = typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 1;
   }
 
   /** Registers a listener for "no free space around the building" (must not change the simulation) */
@@ -464,7 +472,13 @@ export class Production {
     if (!s) return no(REASON.producer);
     if (!Array.isArray(cmd.points) || cmd.points.length > RALLY.maxPoints
       || !cmd.points.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.z))) return no(REASON.rally);
-    const points = cmd.points.map((p) => ({ x: p.x, z: p.z }));
+    // [P2711-W2] a point may name a target by eid (own crew bay / ore deposit): the produced unit acts on it on arrival
+    const points = cmd.points.map((p) => {
+      const point = { x: p.x, z: p.z };
+      const target = Number.isInteger(p.target) ? this.world.entityById?.(p.target) : null;
+      if (target && (isCrewBay(target, cmd.team) || this.#isDeposit(target))) point.target = target.eid;
+      return point;
+    });
     return ok({
       run: () => { s.rally = (cmd.append ? [...s.rally, ...points] : points).slice(0, RALLY.maxPoints); },
     });
@@ -501,8 +515,21 @@ export class Production {
     this.#walkRally(unit, rally);
   }
 
+  #isDeposit(e) { return Boolean(e) && (this.world.economy?.deposits ?? []).includes(e); }
+
   #walkRally(unit, rally) {
+    const last = rally.length - 1;
     rally.forEach((p, i) => {
+      // [P2711-W2] the last point may carry a target: a crew joins the own bay, a drill truck starts to mine the deposit
+      const aim = i === last && p.target != null ? this.world.entityById?.(p.target) ?? null : null;
+      if (aim && unit.joinBay && isCrewBay(aim, unit.team)) {
+        issueOrder(unit, { type: 'joinBay', ref: { bay: aim }, run: () => unit.joinBay(aim) }, i > 0);
+        return;
+      }
+      if (aim && unit.harvester && this.#isDeposit(aim) && !aim.depleted) {
+        issueOrder(unit, { type: 'harvest', ref: { deposit: aim }, run: () => unit.harvest(aim) }, i > 0);
+        return;
+      }
       const target = new THREE.Vector3(p.x, this.world.heightAt?.(p.x, p.z) ?? 0, p.z);
       issueOrder(unit, { type: 'move', ref: { target }, run: () => unit.moveTo?.(target) ?? false }, i > 0);
     });
@@ -530,7 +557,7 @@ export class Production {
   #tickHeld() {
     if (!this.heldRally.length) return;
     this.heldRally = this.heldRally.filter(({ mech, rally }) => {
-      if (mech.destroyed || mech.removed) return false;
+      if (mech.destroyed || mech.removed || mech.colorTeam != null) return false; // [P2711] captured: not the old owner's rally
       if (!mech.active || mech.inside) return true;
       this.#walkRally(mech, rally);
       return false;
@@ -665,7 +692,11 @@ export class Production {
       // [D1] a working producer draws its energy; low energy slows it (Economy.drawPower → work rate)
       // [A9-buildings] × construction enhancer production aura (Auras.js) – not for research / analysis
       if (item.elapsed < item.total) {
-        item.elapsed += dt * (this.economy?.drawPower(structure, dt) ?? 1) * (AURA_EXEMPT_KINDS.includes(item.kind) ? 1 : productionFactor(structure));
+        const exempt = AURA_EXEMPT_KINDS.includes(item.kind);
+        let step = dt * (this.economy?.drawPower(structure, dt) ?? 1) * (exempt ? 1 : productionFactor(structure));
+        // [K1] campaign difficulty: the default 1 skips the multiplication (MP / AI-vs-AI results bit-identical)
+        if (!exempt && this.speedMul[item.team] !== undefined && this.speedMul[item.team] !== 1) step *= this.speedMul[item.team];
+        item.elapsed += step;
       }
       else item.elapsed += dt;
       if (item.elapsed < item.total) continue;

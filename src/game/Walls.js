@@ -780,7 +780,7 @@ export class TurretPlacement {
     const post = this.post;
     if (!post) { this.onPlaced?.({ error: 'noPost' }); return false; }
     if (!this.world.economy.canAfford(this.team, this.stats.cost)) { this.onPlaced?.({ error: 'resources' }); return false; }
-    const queued = this.placedCount > 0;
+    const queued = this.placedCount > 0 || keep; // [P2711] Shift = behind the builders' current orders (as walls and buildings)
     this.placedCount += 1;
     const ticket = newTicket(this.team, (res) => this.onPlaced?.(res));
     commandBus.submit({

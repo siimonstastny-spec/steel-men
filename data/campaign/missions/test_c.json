@@ -1,0 +1,29 @@
+{
+  "id": "TEST_C", "map": "C_M02", "profile": "test",
+  "titleKey": "mission.TEST_C.title", "briefingKey": "mission.TEST_C.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
+                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
+    { "id": "earth", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1, "ai": { "mode": "patrol" },
+      "place": [ { "unit": "vehicle:gunTank", "n": 2, "at": "m:a1", "tag": "guard" } ] },
+    { "id": "civ", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+      "ai": { "mode": "civilians", "area": "m:c1" },
+      "place": [ { "unit": "crew", "n": 4, "at": "m:c1", "tag": "civ" } ] } ],
+  "relations": [ ["civ", "*", "neutral"] ],
+  "objectives": [
+    { "id": "zone", "kind": "main", "textKey": "mission.TEST_C.obj.zone", "marker": "m:a1", "start": "active" },
+    { "id": "civ", "kind": "bonus", "textKey": "mission.TEST_C.obj.civ", "marker": "m:c1", "start": "active" } ],
+  "triggers": [
+    { "id": "held", "when": { "type": "zoneHeld", "zone": "m:a1", "by": "@players", "seconds": 15 },
+      "do": [ { "type": "objective", "id": "zone", "state": "done" },
+              { "type": "setOwner", "target": "tag:civ", "side": "player", "share": 1 },
+              { "type": "objective", "id": "civ", "state": "doneIfActive" },
+              { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] } ],
+  "coop": { "start": "1b", "split": "byDistance",
+            "triggers": [ { "id": "stripPartner", "when": { "type": "time", "atLeast": 8 }, "do": [ { "type": "destroy", "target": "playerB" } ] } ] },
+  "test": { "autopilot": "destroyObjectives", "params": { "finalAt": "m:a1", "coopDemo": { "giveAt": 300, "reinforceAt": 600, "ore": 100 } },
+            "expect": "victory", "maxMinutes": 6 }
+}

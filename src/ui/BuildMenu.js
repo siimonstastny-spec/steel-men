@@ -11,6 +11,7 @@
 import { getBuildingIconUrl, unitIconUrl } from './IconRenderer.js';
 import { TEAMS, HUD, ECONOMY,ECONOMY_ALERTS, KEYBINDINGS, BUILD_GRID, RALLY, BEHAVIOUR, SHIFT_BATCH, SOUND_HOOKS } from '../config.js';
 import { play } from '../audio/Sound.js';
+import { announce, isAnnouncement } from '../audio/Announcer.js';
 import { keyLabel } from '../input/CommandInput.js';
 import { getStats, unitStats, canProduce, superweaponLimit } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
@@ -84,9 +85,15 @@ export class BuildMenu {
 
   // ---------- messages ----------
 
-  /** Refusal notice in the HUD message line; [A6] with its sound (SOUND_HOOKS.refusalSound unless given) */
+  /**
+   * Refusal notice in the HUD message line; [A6] with its sound (SOUND_HOOKS.refusalSound unless given).
+   * [Z1] Sounds that are announcements (lowFunds) go through the Announcer (queue, cooldown), others play directly.
+   */
   notify(text, sound = SOUND_HOOKS.refusalSound) {
-    if (sound) play(sound);
+    if (sound) {
+      if (isAnnouncement(sound)) announce(sound);
+      else play(sound);
+    }
     this.hud.message(text);
     this.messageTimer = ECONOMY.messageTime;
   }
@@ -148,7 +155,7 @@ export class BuildMenu {
   notifyRefusal({ reason, cost }) {
     if (reason === REASON.resources) this.notify(this.#missingText(cost ?? {}), SOUND_HOOKS.fundsSound);
     else if (reason === REASON.population) this.notify(this.#populationText());
-    else if (reason === REASON.full) this.notify(t('hud.queue.full', { max: HUD.production.maxQueue }));
+    else if (reason === REASON.full) this.notify(t('hud.queue.full', { max: HUD.production.maxQueue }), SOUND_HOOKS.queueFullSound); // [Z4]
     else if (reason === REASON.service) this.notify(t('assembly.blockedByService'));
     // other reasons: the button is shown disabled with its own tooltip
   }
@@ -329,8 +336,9 @@ export class BuildMenu {
         if (res.error === 'limit') { this.notify(res.reason); return; }
         this.ordering.set(id, Math.max(0, (this.ordering.get(id) ?? 0) - 1));
         if (res.error === 'resources') this.notify(this.#missingText(res.cost ?? stats.cost), SOUND_HOOKS.fundsSound);
-        else if (res.error === 'noPost') this.notify(t('wall.noPost'));
-        else if (res.error) this.notify(t('build.blocked'));
+        else if (res.error === 'noPost') this.notify(t('wall.noPost'), SOUND_HOOKS.buildInvalidSound); // [Z4]
+        else if (res.error) this.notify(t('build.blocked'), SOUND_HOOKS.buildInvalidSound);
+        else play(SOUND_HOOKS.buildPlaceSound); // [Z4] construction ordered (UI feedback, heard everywhere)
       },
       onEnd: () => {
         this.placedYaw = ghost.yaw;

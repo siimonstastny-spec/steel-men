@@ -21,6 +21,21 @@ import { commandBus } from '../game/commands/CommandBus.js';
 import { allianceOf, areAllies, teamsOfAlliance } from '../game/Alliances.js'; // [N5a] alliances API
 import { allianceLetter } from '../core/AllianceSetup.js';
 import { playerAvatarHtml } from './Avatar.js'; // [N6] computer players' avatars in the stats header
+import { supplyCommand } from '../game/commands/supplyCommands.js'; // [P2711-W3] also registers the requestSupply command
+import { supplyNeeded, canRequestSupply, supplyCost, supplyCooldownLeft } from '../game/Supply.js';
+
+// [P2711-W3] supply button (top centre, under the ☰ button) and the defeat notice fallback
+const SUPPLY_REFRESH_MS = 250;     // real ms between checks of the button state
+const NOTICE_MS = 6000;            // fallback notice (no notify callback) stays this long
+const SUPPLY_STYLE_ID = 'match-supply-style';
+const SUPPLY_CSS = `
+#match-supply-btn { position: fixed; top: 44px; left: 50%; transform: translateX(-50%); z-index: 21; padding: 4px 14px;
+  font-family: var(--menu-font); font-size: 13px; color: var(--menu-text, #e8eef4); cursor: pointer; border-radius: 0;
+  background: rgba(10, 14, 18, 0.85); border: 1px solid var(--hud-neon, #3ea6ff); box-shadow: 0 0 8px color-mix(in srgb, var(--hud-neon, #3ea6ff) 55%, transparent); }
+#match-supply-btn:disabled { opacity: 0.55; cursor: default; box-shadow: none; }
+#match-supply-btn[hidden], #match-notice[hidden] { display: none; }
+#match-notice { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 21; pointer-events: none; padding: 4px 12px;
+  font-family: var(--menu-font); font-size: 14px; color: var(--menu-text, #e8eef4); background: rgba(0, 0, 0, 0.6); border: 1px solid var(--menu-border, #3d4650); }`;
 
 const SECONDS_PER_MINUTE = 60;
 const MINUTES_PER_HOUR = 60;
@@ -46,7 +61,8 @@ export class MatchUi {
    * @param {() => string} [deps.nickname]          the local player's name, shown to everybody with a pause
    * @param {object|null} [deps.saveLoad]           [J2] SaveLoadView: Save game / Load game buttons (single player only)
    */
-  constructor({ teamName, openSettings, quit, restart = null, canRestart = () => true, net = () => null, nickname = () => '', saveLoad = null }) {
+  constructor({ teamName, openSettings, quit, restart = null, canRestart = () => true, net = () => null, nickname = () => '', saveLoad = null, notify = null }) {
+    this.notify = notify; // [P2711-W3] (text) => void – the HUD message line; null = own small notice
     this.saveLoad = saveLoad; // [J2] SaveLoadView (src/ui/SaveLoadView.js); null = no Save / Load buttons
     this.restart = restart;
     this.canRestart = canRestart; // [W5c] false when the match did not start from the menu (no saved settings to restart with)
@@ -75,6 +91,7 @@ export class MatchUi {
     this.button.hidden = true;
     this.button.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleMenu(); });
     document.body.appendChild(this.button);
+    this.#buildSupply();
     this.keyHandler = (e) => this.#onKey(e);
     window.addEventListener('keydown', this.keyHandler, true);
     // [MP-POLISH] update() normally runs from the animation loop, which a hidden tab does not get: keep the banner current
@@ -84,8 +101,70 @@ export class MatchUi {
   dispose() {
     clearInterval(this.pumpTimer);
     this.pumpTimer = null;
+    clearTimeout(this.noticeTimer);
     window.removeEventListener('keydown', this.keyHandler, true);
-    for (const el of [this.pauseEl, this.button, this.menuEl, this.endEl, this.observerEl]) el?.remove();
+    for (const el of [this.pauseEl, this.button, this.menuEl, this.endEl, this.observerEl, this.supplyEl, this.noticeEl, this.styleEl]) el?.remove();
+  }
+
+  // ---------- [P2711-W3] supply button and defeat notice ----------
+
+  #buildSupply() {
+    this.styleEl = document.createElement('style');
+    this.styleEl.id = SUPPLY_STYLE_ID;
+    this.styleEl.textContent = SUPPLY_CSS;
+    document.head.appendChild(this.styleEl);
+    this.supplyEl = document.createElement('button');
+    this.supplyEl.id = 'match-supply-btn';
+    this.supplyEl.hidden = true;
+    this.supplyEl.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    this.supplyEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const me = localTeam();
+      if (me != null && !this.supplyEl.disabled) commandBus.submit(supplyCommand(me));
+    });
+    document.body.appendChild(this.supplyEl);
+    this.noticeEl = document.createElement('div');
+    this.noticeEl.id = 'match-notice';
+    this.noticeEl.hidden = true;
+    this.noticeEl.setAttribute('role', 'status');
+    document.body.appendChild(this.noticeEl);
+    this.supplyKey = null;
+    this.supplyCheckAt = 0;
+  }
+
+  /** "Player X was defeated" for everybody: the HUD message line when main.js gave `notify`, else a small own notice */
+  #announceDefeat(team) {
+    const text = t('match.playerDefeated', { name: this.teamName(team) });
+    if (this.notify) { this.notify(text); return; }
+    this.noticeEl.textContent = text;
+    this.noticeEl.hidden = false;
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => { this.noticeEl.hidden = true; }, NOTICE_MS);
+  }
+
+  /** Shows the supply button only while the local player qualifies; label / state follow cost and cooldown */
+  #updateSupply() {
+    const now = performance.now();
+    if (now < this.supplyCheckAt) return;
+    this.supplyCheckAt = now + SUPPLY_REFRESH_MS;
+    const me = localTeam();
+    const world = this.match?.world;
+    const show = !!world && me != null && !this.match.result && this.match.active && supplyNeeded(world, me);
+    let key = '';
+    if (show) {
+      const verdict = canRequestSupply(world, me);
+      const left = Math.ceil(supplyCooldownLeft(world, me));
+      const cost = supplyCost(world, me);
+      const amount = cost ? Object.values(cost)[0] : 0;
+      key = `${verdict.reason}|${left}|${amount}`;
+      if (key !== this.supplyKey) {
+        this.supplyEl.textContent = verdict.reason === 'cooldown'
+          ? t('supply.cooldown', { time: formatDuration(left) }) : t('supply.button', { cost: amount });
+        this.supplyEl.title = verdict.reason === 'cost' ? t('supply.noOre', { cost: amount }) : t('supply.hint');
+        this.supplyEl.disabled = !verdict.ok;
+      }
+    }
+    if (key !== this.supplyKey) { this.supplyKey = key; this.supplyEl.hidden = !show; }
   }
 
   #overlay(id) {
@@ -111,6 +190,10 @@ export class MatchUi {
     this.localOutShown = false;
     this.left = false;        // [N5FIX] the eliminated local player left the game (menu → Leave): defeat is final
     this.#setObserver(false);
+    this.supplyKey = null; // [P2711-W3] button state is re-read for the new match
+    this.supplyCheckAt = 0;
+    this.noticeEl.hidden = true;
+    match.onDefeated = (team) => this.#announceDefeat(team); // [P2711-W3] every defeated team, AI included
     // [N5b] after the local player's whole alliance fell, the final screen is shown only when it still wins in the end
     // (cannot happen, kept for safety). [N5FIX] an observer (eliminated, allies still played) sees the real result
     // of the alliance; a player who left sees nothing more.
@@ -176,6 +259,7 @@ export class MatchUi {
   /** Every frame (main.js): shows / hides the multiplayer pause banner */
   update() {
     if (this.match && this.observing !== !!this.observerOn) this.#setObserver(this.observing); // [N5FIX] label follows the sim
+    this.#updateSupply(); // [P2711-W3]
     if (gameSpeed.value !== this.speedKey) { // [N4] speed changed (menu click, or the host's change reached this client)
       this.speedKey = gameSpeed.value;
       if (!this.menuEl.hidden) this.openMenu();
@@ -194,10 +278,12 @@ export class MatchUi {
       this.pauseEl.innerHTML = '';
     } else {
       const name = paused ? (paused.name || this.teamName(paused.team)) : (this.pausePendingName || this.teamName(localTeam()));
-      this.pauseEl.innerHTML = `<div class="match-card">
+      this.pauseEl.innerHTML = `<div class="match-card p9 sym">
+<div class="match-scroll">
         <h2>${t('match.pause.title')}</h2>
         <p class="match-reason">${esc(t('match.pause.by', { name }))}</p>
         ${canResume ? `<button data-act="unpause" class="primary">${t('match.pause.resume')}</button>` : ''}
+      </div>
       </div>`;
       this.pauseEl.hidden = false;
     }
@@ -235,7 +321,8 @@ export class MatchUi {
         <div class="match-speed-row">${GAME_SPEED.options.map((v) =>
     `<button data-act="speed" data-speed="${v}"${v === gameSpeed.value ? ' class="primary"' : ''}${canSpeed ? '' : ' disabled'}>${speedLabel(v)}</button>`).join('')}</div>
       </div>`;
-    this.menuEl.innerHTML = `<div class="match-card">
+    this.menuEl.innerHTML = `<div class="match-card p9 sym">
+<div class="match-scroll">
       <h2>${t('match.menu.title')}</h2>
       ${pauseRow}
       ${speedRow}
@@ -251,6 +338,7 @@ export class MatchUi {
         <button data-act="resume" class="primary">${t('match.menu.resume')}</button>
         <button data-act="quit">${t('match.menu.quit')}</button>
       </div>
+    </div>
     </div>`;
     this.menuEl.hidden = false;
   }
@@ -353,7 +441,8 @@ export class MatchUi {
     const selfSurrendered = localTeam() != null && !!this.match?.surrendered?.has(localTeam()); // [MP-POLISH]
     const allies = this.#localAllies();
     const allyFights = !!result.ongoing && allies.some((a) => !this.match.eliminated?.has(a));
-    this.endEl.innerHTML = `<div class="match-card wide ${won ? 'won' : 'lost'}">
+    this.endEl.innerHTML = `<div class="match-card p9 sym wide ${won ? 'won' : 'lost'}">
+<div class="match-scroll">
       <h1>${t(won ? 'match.victory' : 'match.defeat')}</h1>
       <p class="match-reason">${t(this.#reasonKey(result.reason, selfSurrendered))}</p>
       ${allyFights ? `<p class="match-reason">${t('match.allyFights')}</p>` : ''}
@@ -365,6 +454,7 @@ export class MatchUi {
         ${this.#canRestart ? `<button data-act="restart">${t('match.restart')}</button>` : ''}
         <button data-act="toMenu" class="primary">${t('match.toMenu')}</button>
       </div>
+    </div>
     </div>`;
     this.endEl.hidden = false;
   }

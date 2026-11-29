@@ -26,7 +26,11 @@ const BONUS = { auraDealt: 0, auraTaken: 0, auraSight: 0, auraBuild: 0, auraProd
 /** Bonus share of a unit (0 when it has none) – cheap readers for Combat / FogOfWar / Production */
 export const dealtFactor = (unit) => 1 + (unit?.auraDealt ?? 0);
 export const takenFactor = (unit) => Math.max(0, 1 + (unit?.auraTaken ?? 0));
-export const sightFactor = (unit) => 1 + (unit?.auraSight ?? 0);
+// [K5] × scenario sight multiplier (STORM, scenario/k5); without a scenario × 1 → bit for bit unchanged
+export const sightFactor = (unit) => (1 + (unit?.auraSight ?? 0)) * scenarioSightMul(unit);
+/** [K5] Scenario sight multiplier of the unit's team (STORM; 1 = none) – FogOfWar via sightFactor, auto-target ranges */
+export const scenarioSightMul = (unit) => (unit?.world?.scenario?.k5?.sightMul(unit.team) ?? 1)
+  * (unit?.world?.scenario?.k10vortex?.sightMulAt(unit) ?? 1); // [K10] VORTEX
 export const buildFactor = (structure) => 1 + (structure?.auraBuild ?? 0);
 export const productionFactor = (structure) => 1 + (structure?.auraProd ?? 0);
 /** Is `unit` designated for the alliance of `team`? */

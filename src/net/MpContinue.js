@@ -146,6 +146,9 @@ export class ContinueSync {
 export async function continueMultiplayer({ info, onProgress = null, signal = null }) {
   const cont = info?.continue;
   if (!cont?.save) throw keyError('net.continue.error.transfer');
+  // [K7-net] co-op mission: the save carries the saving host's coopRole; every client replays with its own (startGame →
+  // applyCoopSeats seats it on side A / B). Not simulation state: both sides are human, only localTeam differs.
+  const save = info.coop?.role ? { ...cont.save, settings: { ...cont.save.settings, coopRole: info.coop.role } } : cont.save;
   const report = (ev) => { try { onProgress?.(ev); } catch (err) { console.error(err); } };
   const sync = new ContinueSync({ channel: info.channel, players: info.players, localTeam: info.localTeam, selfId: info.selfId, hostId: info.hostId });
   const onAbort = () => sync.cancel('net.continue.error.cancelled');
@@ -154,7 +157,7 @@ export async function continueMultiplayer({ info, onProgress = null, signal = nu
     let ratio = 0;
     let res;
     try {
-      res = await restoreMultiplayer(cont.save, {
+      res = await restoreMultiplayer(save, {
         info, signal, paused: false, stallMs: NET_CONTINUE.stallOfferMs,
         onProgress: (r) => { ratio = r; report({ phase: 'replay', ratio: r }); },
         onStall: () => report({ phase: 'replay', ratio, stalled: true }),

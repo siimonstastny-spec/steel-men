@@ -1,0 +1,183 @@
+{
+  "_doc": "K11-R map object table (docs/notes/k11-map-objects.md). The map carries semantics (zones.structures: role, kind, culture, rects, dir, state, variant, seed); this table picks the GLB + root. Lookup: objects[kind] -> objects[role] -> special roles (house, wall, fence) -> rock. Model choice: culture exact > fallback culture > '*' (any), variant match wins over no variant, ties picked by seed. kitModule = root <kit file>_<module> of the structure culture's kit. Fit: center (no scale up; a model larger than the rect, by its real bounds, shrinks to fit down to MAP_OBJECTS.scale.min unless the entry has overhang: true), scale (uniform, MAP_OBJECTS.scale bounds), tile (repeat on step, default = model footprint), line (row along the long axis). orient: dir (rotation = dir * 90 deg) or fit (dir or dir + 90 deg, whichever fits the rect better). pick: rect = per rect the candidate whose footprint is closest to the rect (instead of the seed). Model planets: [..] = only on maps of those planets (map def.planet), beats any culture match. Model cultureAtlas: true = drawn with the structure culture's atlas (<culture>_detail/_emit.png) and the colours of the same-named materials in that culture's kit. transport = ark-docked (alias); ark-docked (C_R14, Red Fleet) = Map_Transport_RedFleet (Mars has no arks; landed transport, ramp node anim_open hinge_y, rest open).",
+  "version": 1,
+  "kits": {
+    "earth": "Kit_Earth",
+    "earth_colonial": "Kit_EarthColonial",
+    "mars": "Kit_Mars",
+    "mars_native": "Kit_MarsNative",
+    "venus": "Kit_Venus",
+    "mercury": "Kit_Mercury",
+    "mercury_worker": "Kit_MercuryWorker",
+    "makeshift": "Kit_Makeshift"
+  },
+  "stateSuffix": { "damaged": "_Damaged", "ruin": "_Ruin", "abandoned": "_Abandoned" },
+  "destroySuffix": "_Destroy",
+  "_destroyFiles": "GLB files (name without .glb, e.g. Kit_Mars, Map_FuelTank) that have <name>_Destroy.glb in models/map_objects/. Empty until ANIM-6 puts them into final/ (then the animation coordinator lists them). Others: ruin root (extras.ruin) or the model just goes.",
+  "destroyFiles": [],
+
+  "house": {
+    "intact": [
+      { "module": "House_2x2_M", "size": [2, 2], "weight": 4 },
+      { "module": "House_1x2_L", "size": [2, 1], "weight": 2 },
+      { "module": "House_1x2_M", "size": [2, 1], "weight": 2 },
+      { "module": "House_1x1_L", "size": [1, 1], "weight": 2 },
+      { "module": "House_1x1_M", "size": [1, 1], "weight": 2 },
+      { "module": "House_1x1_H", "size": [1, 1], "weight": 1 }
+    ],
+    "damaged": [
+      { "module": "House_2x2_Damaged", "size": [2, 2], "weight": 4 },
+      { "module": "House_1x2_L", "size": [2, 1], "weight": 1 },
+      { "module": "House_1x1_Damaged", "size": [1, 1], "weight": 3 }
+    ],
+    "ruin": [
+      { "module": "Ruin_2x2", "size": [2, 2], "weight": 1 },
+      { "module": "Ruin_1x1", "size": [1, 1], "weight": 1 }
+    ],
+    "preferLargest": 0.7,
+    "roofs": ["Roof_A", "Roof_B", "Roof_C"],
+    "roofOn": ["House_1x1_L", "House_1x1_M", "House_1x2_L", "House_1x2_M", "House_2x2_M"],
+    "roofSkipCultures": ["venus"]
+  },
+
+  "wall": {
+    "_doc": "Base masks = open sides of the module as exported (glTF frame: N = -Z, E = +X, S = +Z, W = -X); the renderer rotates them to the neighbour mask.",
+    "modules": {
+      "Straight": { "module": "Wall_Straight", "mask": "EW" },
+      "End": { "module": "Wall_End", "mask": "W" },
+      "Corner": { "module": "Wall_Corner", "mask": "NW" },
+      "T": { "module": "Wall_T", "mask": "NEW" },
+      "Cross": { "module": "Wall_Cross", "mask": "NESW" }
+    },
+    "single": "Wall_End",
+    "interior": "Fill_1x1",
+    "breach": "Wall_Breach",
+    "neighborKinds": ["gate", "wall-breach", "wall-retaining", "greenhouse-wall", "heatshield", "fence-weak"]
+  },
+
+  "fence": {
+    "module": "Wall_Fence",
+    "fallback": { "file": "Map_Fence", "root": "Map_Fence" },
+    "breach": "Wall_Breach"
+  },
+
+  "objects": {
+    "hall": { "fit": "scale", "orient": "fit", "pick": "rect", "models": [
+      { "file": "Map_Hall_Mars", "root": "Map_Hall_Mars", "culture": "mars" },
+      { "file": "Map_Hall_Mars", "root": "Map_Hall_Mars_5x4", "culture": "mars" },
+      { "file": "Map_Hall", "root": "Map_Hall_Hangar", "variant": "hangar" },
+      { "file": "Map_Hall", "root": "Map_Hall_Warehouse", "variant": "storage" },
+      { "file": "Map_Hall", "root": "Map_Hall_OreProcessing", "variant": "oreprocessing" },
+      { "file": "Map_Hall", "root": "Map_Hall_OreProcessing", "culture": "mercury_worker" },
+      { "file": "Map_Hall", "root": "Map_Hall_Colonial", "culture": "earth_colonial" },
+      { "file": "Map_Hall", "root": "Map_Hall_Mercury", "culture": "mercury" },
+      { "file": "Map_Hall", "root": "Map_Hall" }
+    ] },
+    "guard": { "fit": "center", "models": [
+      { "file": "Map_Tower_Watch", "root": "Map_Tower_Watch_Mars", "culture": "mars" },
+      { "kitModule": "House_1x1_L" }
+    ] },
+    "guardhouse": { "fit": "line", "models": [ { "file": "Map_Node_Guardhouse", "root": "Map_Node_Guardhouse" } ] },
+
+    "mirror": { "fit": "tile", "models": [ { "file": "Map_Mirror", "root": "Map_Mirror" } ] },
+    "mirror-primary": { "fit": "center", "orient": "fit", "overhang": true, "models": [ { "file": "Map_Mirror", "root": "Map_Mirror_Primary" } ] },
+    "fueltank": { "fit": "tile", "models": [ { "file": "Map_FuelTank", "root": "Map_FuelTank" } ] },
+    "gate": { "fit": "line", "models": [
+      { "file": "Map_BlastDoor", "root": "Map_BlastDoor_Earth", "culture": "earth", "planets": ["interior", "station"] },
+      { "file": "Map_BlastDoor", "root": "Map_BlastDoor", "planets": ["interior", "station"], "cultureAtlas": true },
+      { "kitModule": "Wall_Gate" },
+      { "file": "Map_Node_Wall", "root": "Map_Node_Wall_Gate" }
+    ] },
+    "dome": { "fit": "tile", "step": [2.25, 2.25], "mix": true, "models": [
+      { "file": "Map_NegotiationDome", "root": "Map_NegotiationDome", "variant": "negotiation" },
+      { "file": "Map_Dome", "root": "Map_Dome_Venus", "culture": "venus" },
+      { "file": "Map_Dome", "root": "Map_Dome_Mercury", "culture": "mercury" },
+      { "file": "Map_Dome_Native", "root": "Map_Dome_Native_Arsia", "culture": "mars_native" },
+      { "file": "Map_Dome_Native", "root": "Map_Dome_Native_Hellas", "culture": "mars_native" },
+      { "file": "Map_Dome_Native", "root": "Map_Dome_Native_Orlov", "culture": "mars_native" },
+      { "file": "Map_Dome", "root": "Map_Dome_Hangar", "variant": "hangar" },
+      { "file": "Map_Dome", "root": "Map_Dome_Residential", "variant": "dwelling" },
+      { "file": "Map_Dome", "root": "Map_Dome" }
+    ] },
+    "plasmadome": { "fit": "center", "models": [ { "file": "Map_PlasmaDome", "root": "Map_PlasmaDome" } ] },
+    "gantrycrane": { "fit": "center", "overhang": true, "models": [ { "file": "Map_GantryCrane", "root": "Map_GantryCrane" } ] },
+    "ship": { "fit": "tile", "orient": "fit", "models": [
+      { "file": "Map_Ship_Docked", "root": "Map_Ship_Docked_Earth", "culture": "earth" },
+      { "file": "Map_Ship_Docked", "root": "Map_Ship_Docked" }
+    ] },
+    "gunnest": { "fit": "center", "models": [ { "file": "Map_GunNest", "root": "Map_GunNest" } ] },
+    "farm": { "fit": "tile", "orient": "fit", "models": [ { "file": "Map_CryoFarm_Row", "root": "Map_CryoFarm_Row" } ] },
+    "sunspear": { "fit": "center", "models": [ { "file": "Map_SunSpear", "root": "Map_SunSpear" } ] },
+    "shieldpylon": { "fit": "center", "models": [ { "file": "Map_Node_ShieldPylon", "root": "Map_Node_ShieldPylon" } ] },
+    "tower-discharge": { "fit": "center", "models": [ { "file": "Map_Tower_Discharge", "root": "Map_Tower_Discharge" } ] },
+    "icedrill": { "fit": "tile", "step": [1, 1], "models": [ { "file": "Map_IceDrill", "root": "Map_IceDrill" } ] },
+    "plasmacapacitor": { "fit": "tile", "step": [1, 1], "models": [ { "file": "Map_PlasmaCapacitor", "root": "Map_PlasmaCapacitor" } ] },
+    "tower-radar": { "fit": "center", "models": [
+      { "file": "Map_Tower_Radar", "root": "Map_Tower_Radar_Mars", "culture": "mars" },
+      { "file": "Map_Tower_Radar", "root": "Map_Tower_Radar_Mercury", "culture": "mercury" },
+      { "file": "Map_Tower_Radar", "root": "Map_Tower_Radar" }
+    ] },
+    "tower-control": { "fit": "center", "models": [ { "file": "Map_Tower_Control", "root": "Map_Tower_Control" } ] },
+    "crane": { "fit": "center", "overhang": true, "models": [
+      { "file": "Map_Crane", "root": "Map_Crane_Mars", "culture": "mars" },
+      { "file": "Map_Crane_Mercury", "root": "Map_Crane_Mercury", "culture": "mercury" },
+      { "file": "Map_Crane_Mercury", "root": "Map_Crane_Mercury", "culture": "mercury_worker" },
+      { "file": "Map_Crane", "root": "Map_Crane" }
+    ] },
+    "conveyor": { "fit": "line", "models": [ { "file": "Map_Conveyor", "root": "Map_Conveyor" } ] },
+    "wall-retaining": { "fit": "line", "models": [ { "kitModule": "Wall_Retaining" } ] },
+    "coolingtower": { "fit": "scale", "models": [ { "file": "Map_CoolingTower", "root": "Map_CoolingTower" } ] },
+    "ark-unfinished": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Ark_Unfinished", "root": "Map_Ark_Unfinished" } ] },
+    "launchramp": { "fit": "center", "orient": "fit", "overhang": true, "models": [ { "file": "Map_LaunchRamp", "root": "Map_LaunchRamp" } ] },
+    "sensordish": { "fit": "center", "models": [ { "file": "Map_SensorDish", "root": "Map_SensorDish" } ] },
+    "cityblock": { "fit": "center", "models": [ { "file": "Map_CityBlock_Venus", "root": "Map_CityBlock_Venus" } ] },
+    "control": { "fit": "scale", "orient": "fit", "pick": "rect", "models": [
+      { "file": "Map_ControlCenter", "root": "Map_ControlCenter" },
+      { "file": "Map_ControlCenter", "root": "Map_ControlCenter_Long" }
+    ] },
+    "office": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Hall_Office", "root": "Map_Hall_Office" } ] },
+    "lab": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Hall_Lab", "root": "Map_Hall_Lab" } ] },
+    "server": { "fit": "line", "models": [ { "file": "Map_ServerRack", "root": "Map_ServerRack" } ] },
+    "terminal": { "fit": "center", "models": [ { "file": "Map_Terminal", "root": "Map_Terminal" } ] },
+    "battery-artillery": { "fit": "center", "models": [ { "file": "Map_ArtilleryBattery", "root": "Map_ArtilleryBattery" } ] },
+    "tower-archive": { "fit": "center", "models": [ { "file": "Map_Tower_Archive", "root": "Map_Tower_Archive" } ] },
+    "office-protector": { "fit": "center", "models": [ { "file": "Map_Office_Protector", "root": "Map_Office_Protector" } ] },
+    "tube": { "fit": "line", "models": [ { "file": "Map_Tube", "root": "Map_Tube" } ] },
+    "tent": { "fit": "tile", "step": [0.5, 0.5], "mix": true, "models": [
+      { "file": "Map_Tent", "root": "Map_Tent" },
+      { "file": "Map_Prefab", "root": "Map_Prefab_Workshop" }
+    ] },
+    "railbattery": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_RailBattery", "root": "Map_RailBattery" } ] },
+    "pylon": { "fit": "center", "models": [ { "file": "Map_Pylon", "root": "Map_Pylon" } ] },
+    "reactor": { "fit": "scale", "models": [ { "file": "Map_Pylon", "root": "Map_Pylon_Reactor" } ] },
+    "heatshield": { "fit": "line", "models": [ { "file": "Map_HeatShield", "root": "Map_HeatShield" } ] },
+    "tower-watch": { "fit": "center", "models": [
+      { "file": "Map_Tower_Watch", "root": "Map_Tower_Watch_Mars", "culture": "mars" },
+      { "file": "Map_Tower_Watch", "root": "Map_Tower_Watch_Colonial", "culture": "earth_colonial" },
+      { "file": "Map_Tower_Watch", "root": "Map_Tower_Watch" }
+    ] },
+    "tower-relay": { "fit": "center", "models": [ { "file": "Map_Tower_Relay", "root": "Map_Tower_Relay" } ] },
+    "node-core": { "fit": "scale", "models": [ { "file": "Map_Node_Core", "root": "Map_Node_Core" } ] },
+    "tower-mining": { "fit": "center", "models": [ { "file": "Map_MiningTower", "root": "Map_MiningTower" } ] },
+    "substation": { "fit": "center", "models": [ { "file": "Map_Substation", "root": "Map_Substation" } ] },
+    "radiator": { "fit": "line", "models": [ { "file": "Map_Radiator", "root": "Map_Radiator" } ] },
+    "plasmacore": { "fit": "center", "models": [ { "file": "Map_PlasmaCore", "root": "Map_PlasmaCore" } ] },
+    "crates": { "fit": "tile", "step": [0.5, 0.5], "models": [ { "file": "Map_MercuryCrates", "root": "Map_MercuryCrates" } ] },
+    "ark-wreck": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_WreckShip", "root": "Map_WreckShip_Ark" } ] },
+    "ark-landed": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Ark_Landed", "root": "Map_Ark_Landed" } ] },
+    "transport": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Transport_RedFleet", "root": "Map_Transport_RedFleet" } ] },
+    "ark-docked": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Transport_RedFleet", "root": "Map_Transport_RedFleet" } ] },
+    "ark-pad": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Ark_Pad", "root": "Map_Ark_Pad" } ] },
+    "antenna": { "fit": "center", "models": [ { "file": "Map_Antenna", "root": "Map_Antenna" } ] },
+    "datastation": { "fit": "center", "models": [ { "file": "Map_DataStation", "root": "Map_DataStation" } ] },
+    "wreckship": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_WreckShip", "root": "Map_WreckShip" } ] },
+    "wall-breach": { "fit": "line", "models": [ { "file": "Map_Node_Wall", "root": "Map_Node_Wall_Breach" } ] },
+    "ship-escape": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_EscapeShip", "root": "Map_EscapeShip" } ] },
+    "shieldgen": { "fit": "center", "models": [ { "file": "Map_ShieldGenerator", "root": "Map_ShieldGenerator" } ] },
+    "registry": { "fit": "center", "models": [ { "file": "Map_Registry", "root": "Map_Registry" } ] },
+    "greenhouse-wall": { "fit": "line", "models": [ { "file": "Map_Greenhouse", "root": "Map_Greenhouse_Ruin" } ] },
+    "greenhouse": { "fit": "scale", "orient": "fit", "models": [ { "file": "Map_Greenhouse", "root": "Map_Greenhouse" } ] },
+    "fence-weak": { "fit": "line", "models": [ { "file": "Map_Fence", "root": "Map_Fence_Weak" } ] },
+    "council": { "fit": "center", "models": [ { "file": "Map_CouncilBuilding", "root": "Map_CouncilBuilding" } ] }
+  }
+}

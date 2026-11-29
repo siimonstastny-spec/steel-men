@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",
+  "culture": "mercury",
   "sunScale": 1,
   "symmetry": "mirrorNS",
   "oreMultiplier": 0.7,
@@ -224,7 +225,21 @@
     { "key": "s", "index": 7, "id": "s7", "type": "structure", "substrate": "B", "rect": [120, 180, 127, 191], "col": 124, "row": 186, "cells": 96, "label": "ship: lodě kotvící u mol (zničitelné)", "kind": "ship" },
     { "key": "s", "index": 8, "id": "s8", "type": "structure", "substrate": "B", "rect": [136, 180, 143, 191], "col": 140, "row": 186, "cells": 96, "label": "ship: lodě kotvící u mol (zničitelné)", "kind": "ship" }
   ],
-  "zones": { "built": [[52, 4, 59, 15], [68, 4, 75, 15], [120, 4, 127, 15], [136, 4, 143, 15], [24, 56, 35, 63], [160, 56, 171, 63], [24, 132, 35, 139], [160, 132, 171, 139], [52, 180, 59, 191], [68, 180, 75, 191], [120, 180, 127, 191], [136, 180, 143, 191]], "liquid": [], "builtKinds": [{ "kind": "hall", "marker": "h1", "rects": [[24, 56, 35, 63]] }, { "kind": "hall", "marker": "h2", "rects": [[160, 56, 171, 63]] }, { "kind": "hall", "marker": "h3", "rects": [[24, 132, 35, 139]] }, { "kind": "hall", "marker": "h4", "rects": [[160, 132, 171, 139]] }, { "kind": "ship", "marker": "s1", "rects": [[52, 4, 59, 15]] }, { "kind": "ship", "marker": "s2", "rects": [[68, 4, 75, 15]] }, { "kind": "ship", "marker": "s3", "rects": [[120, 4, 127, 15]] }, { "kind": "ship", "marker": "s4", "rects": [[136, 4, 143, 15]] }, { "kind": "ship", "marker": "s5", "rects": [[52, 180, 59, 191]] }, { "kind": "ship", "marker": "s6", "rects": [[68, 180, 75, 191]] }, { "kind": "ship", "marker": "s7", "rects": [[120, 180, 127, 191]] }, { "kind": "ship", "marker": "s8", "rects": [[136, 180, 143, 191]] }] },
+  "zones": { "built": [[52, 4, 59, 15], [68, 4, 75, 15], [120, 4, 127, 15], [136, 4, 143, 15], [24, 56, 35, 63], [160, 56, 171, 63], [24, 132, 35, 139], [160, 132, 171, 139], [52, 180, 59, 191], [68, 180, 75, 191], [120, 180, 127, 191], [136, 180, 143, 191]], "liquid": [], "builtKinds": [{ "kind": "hall", "marker": "h1", "rects": [[24, 56, 35, 63]] }, { "kind": "hall", "marker": "h2", "rects": [[160, 56, 171, 63]] }, { "kind": "hall", "marker": "h3", "rects": [[24, 132, 35, 139]] }, { "kind": "hall", "marker": "h4", "rects": [[160, 132, 171, 139]] }, { "kind": "ship", "marker": "s1", "rects": [[52, 4, 59, 15]] }, { "kind": "ship", "marker": "s2", "rects": [[68, 4, 75, 15]] }, { "kind": "ship", "marker": "s3", "rects": [[120, 4, 127, 15]] }, { "kind": "ship", "marker": "s4", "rects": [[136, 4, 143, 15]] }, { "kind": "ship", "marker": "s5", "rects": [[52, 180, 59, 191]] }, { "kind": "ship", "marker": "s6", "rects": [[68, 180, 75, 191]] }, { "kind": "ship", "marker": "s7", "rects": [[120, 180, 127, 191]] }, { "kind": "ship", "marker": "s8", "rects": [[136, 180, 143, 191]] }],
+    "structures": [
+      { "id": 1, "role": "hall", "kind": null, "culture": "", "rects": [[24, 56, 35, 63]], "dir": 2, "state": "intact", "marker": "h1", "seed": 2430949769, "variant": "hangar" },
+      { "id": 2, "role": "hall", "kind": null, "culture": "", "rects": [[160, 56, 171, 63]], "dir": 2, "state": "intact", "marker": "h2", "seed": 2380616912, "variant": "hangar" },
+      { "id": 3, "role": "hall", "kind": null, "culture": "", "rects": [[24, 132, 35, 139]], "dir": 0, "state": "intact", "marker": "h3", "seed": 2397394531, "variant": "hangar" },
+      { "id": 4, "role": "hall", "kind": null, "culture": "", "rects": [[160, 132, 171, 139]], "dir": 0, "state": "intact", "marker": "h4", "seed": 2481282626, "variant": "hangar" },
+      { "id": 5, "role": "object", "kind": "ship", "culture": "", "rects": [[52, 4, 59, 15]], "dir": 1, "state": "intact", "marker": "s1", "seed": 2498060245 },
+      { "id": 6, "role": "object", "kind": "ship", "culture": "", "rects": [[68, 4, 75, 15]], "dir": 3, "state": "intact", "marker": "s2", "seed": 2447727388 },
+      { "id": 7, "role": "object", "kind": "ship", "culture": "", "rects": [[120, 4, 127, 15]], "dir": 1, "state": "intact", "marker": "s3", "seed": 2464505007 },
+      { "id": 8, "role": "object", "kind": "ship", "culture": "", "rects": [[136, 4, 143, 15]], "dir": 3, "state": "intact", "marker": "s4", "seed": 2548393102 },
+      { "id": 9, "role": "object", "kind": "ship", "culture": "", "rects": [[52, 180, 59, 191]], "dir": 1, "state": "intact", "marker": "s5", "seed": 2565170721 },
+      { "id": 10, "role": "object", "kind": "ship", "culture": "", "rects": [[68, 180, 75, 191]], "dir": 3, "state": "intact", "marker": "s6", "seed": 3524017723 },
+      { "id": 11, "role": "object", "kind": "ship", "culture": "", "rects": [[120, 180, 127, 191]], "dir": 1, "state": "intact", "marker": "s7", "seed": 3507240104 },
+      { "id": 12, "role": "object", "kind": "ship", "culture": "", "rects": [[136, 180, 143, 191]], "dir": 3, "state": "intact", "marker": "s8", "seed": 3557572961 }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_05.txt",
   "rows": [
     "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",

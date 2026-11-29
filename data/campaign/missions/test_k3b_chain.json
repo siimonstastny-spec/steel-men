@@ -1,0 +1,26 @@
+{
+  "id": "TEST_K3B_CHAIN", "map": "C_M02", "profile": "test",
+  "titleKey": "mission.TEST_K3B_CHAIN.title", "briefingKey": "mission.TEST_K3B_CHAIN.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "depot", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" },
+      "place": [ { "unit": "entity:fuelTank", "n": 5, "at": "m:a1", "tag": "fuel" },
+                 { "unit": "entity:tank", "n": 1, "at": "m:a1", "tag": "fuel" } ] } ],
+  "objectives": [
+    { "id": "fuel", "kind": "main", "textKey": "mission.TEST_K3B_CHAIN.obj.fuel", "marker": "m:a1", "start": "active" } ],
+  "timers": [ { "id": "chainWindow", "seconds": 8, "visible": true, "labelKey": "mission.TEST_K3B_CHAIN.timer.chain" } ],
+  "triggers": [
+    { "id": "first", "when": { "type": "destroyed", "target": "tag:fuel", "atLeast": 1 },
+      "do": [ { "type": "timer", "id": "chainWindow", "op": "start" } ] },
+    { "id": "win", "when": { "all": [ { "type": "destroyed", "target": "tag:fuel" }, { "type": "timer", "id": "chainWindow", "is": "running" } ] },
+      "do": [ { "type": "timer", "id": "chainWindow", "op": "stop" }, { "type": "objective", "id": "fuel", "state": "done" },
+              { "type": "after", "seconds": 2, "do": [ { "type": "victory" } ] } ] },
+    { "id": "broken", "when": { "type": "timer", "id": "chainWindow", "is": "expired" },
+      "do": [ { "type": "objective", "id": "fuel", "state": "failed" }, { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 300 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:fuel"] }, "expect": "victory", "maxMinutes": 6 }
+}

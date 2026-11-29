@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "moon",
+  "culture": "earth",
   "sunScale": 1,
   "symmetry": "mirrorWE",
   "oreMultiplier": 1,
@@ -154,7 +155,15 @@
     { "key": "u", "index": 1, "id": "u1", "type": "structure", "substrate": "B", "rect": [56, 36, 75, 47], "col": 66, "row": 42, "cells": 240, "label": "dome – opuštěné kopule stanice Selene (neprůchozí, kryt)", "kind": "dome" },
     { "key": "u", "index": 2, "id": "u2", "type": "structure", "substrate": "B", "rect": [56, 84, 75, 95], "col": 66, "row": 90, "cells": 240, "label": "dome – opuštěné kopule stanice Selene (neprůchozí, kryt)", "kind": "dome" }
   ],
-  "zones": { "built": [[60, 8, 71, 15], [64, 16, 67, 47], [56, 36, 63, 47], [68, 36, 75, 47], [56, 84, 75, 95], [64, 96, 67, 123], [60, 116, 63, 123], [68, 116, 71, 123]], "liquid": [], "builtKinds": [{ "kind": "tube", "marker": "n1", "rects": [[64, 16, 67, 35]] }, { "kind": "tube", "marker": "n2", "rects": [[64, 96, 67, 115]] }, { "kind": "tower", "marker": "r1", "rects": [[60, 8, 71, 15]] }, { "kind": "tower", "marker": "r2", "rects": [[60, 116, 71, 123]] }, { "kind": "dome", "marker": "u1", "rects": [[56, 36, 75, 47]] }, { "kind": "dome", "marker": "u2", "rects": [[56, 84, 75, 95]] }] },
+  "zones": { "built": [[60, 8, 71, 15], [64, 16, 67, 47], [56, 36, 63, 47], [68, 36, 75, 47], [56, 84, 75, 95], [64, 96, 67, 123], [60, 116, 63, 123], [68, 116, 71, 123]], "liquid": [], "builtKinds": [{ "kind": "tube", "marker": "n1", "rects": [[64, 16, 67, 35]] }, { "kind": "tube", "marker": "n2", "rects": [[64, 96, 67, 115]] }, { "kind": "tower", "marker": "r1", "rects": [[60, 8, 71, 15]] }, { "kind": "tower", "marker": "r2", "rects": [[60, 116, 71, 123]] }, { "kind": "dome", "marker": "u1", "rects": [[56, 36, 75, 47]] }, { "kind": "dome", "marker": "u2", "rects": [[56, 84, 75, 95]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "tube", "culture": "", "rects": [[64, 16, 67, 35]], "dir": 1, "state": "intact", "marker": "n1", "seed": 3780695830 },
+      { "id": 2, "role": "object", "kind": "tube", "culture": "", "rects": [[64, 96, 67, 115]], "dir": 1, "state": "intact", "marker": "n2", "seed": 3763918211 },
+      { "id": 3, "role": "object", "kind": "tower-radar", "culture": "", "rects": [[60, 8, 71, 15]], "dir": 2, "state": "intact", "marker": "r1", "seed": 3747140592 },
+      { "id": 4, "role": "object", "kind": "tower-radar", "culture": "", "rects": [[60, 116, 71, 123]], "dir": 0, "state": "intact", "marker": "r2", "seed": 3864583925 },
+      { "id": 5, "role": "object", "kind": "dome", "culture": "", "rects": [[56, 36, 75, 47]], "dir": 0, "state": "abandoned", "marker": "u1", "seed": 3847806306 },
+      { "id": 6, "role": "object", "kind": "dome", "culture": "", "rects": [[56, 84, 75, 95]], "dir": 2, "state": "abandoned", "marker": "u2", "seed": 3831028687 }
+    ] },
   "blueprint": "docs/maps/blueprints/Map2_06.txt",
   "rows": [
     "####################################################################################################################################",

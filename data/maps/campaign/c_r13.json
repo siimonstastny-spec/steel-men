@@ -5,6 +5,7 @@
   "mission": "R13",
   "modes": ["campaign"],
   "planet": "mars",
+  "culture": "mars_native",
   "sunScale": 1,
   "symmetry": "rot4",
   "oreMultiplier": 1,
@@ -220,12 +221,24 @@
     { "key": "k", "index": 2, "id": "k2", "type": "structure", "substrate": "B", "rect": [60, 96, 63, 99], "col": 62, "row": 98, "cells": 16, "label": "tower Vrcholový radar na valu kaldery (k1 S, k2 Z, k3 V, k4 J) – kdo ho drží, vidí příslušnou rampu", "kind": "tower" },
     { "key": "k", "index": 3, "id": "k3", "type": "structure", "substrate": "B", "rect": [132, 96, 135, 99], "col": 134, "row": 98, "cells": 16, "label": "tower Vrcholový radar na valu kaldery (k1 S, k2 Z, k3 V, k4 J) – kdo ho drží, vidí příslušnou rampu", "kind": "tower" },
     { "key": "k", "index": 4, "id": "k4", "type": "structure", "substrate": "B", "rect": [96, 132, 99, 135], "col": 98, "row": 134, "cells": 16, "label": "tower Vrcholový radar na valu kaldery (k1 S, k2 Z, k3 V, k4 J) – kdo ho drží, vidí příslušnou rampu", "kind": "tower" },
+    { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "?", "rect": [96, 68, 99, 71], "col": 98, "row": 70, "cells": 16, "label": "Nálož radikálů ukrytá pod radarem na vnitřní straně valu (zneškodnit; odpočet) – t1 S, t2 Z, t3 V, t4 J (K10 W6)" },
+    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "?", "rect": [68, 96, 71, 99], "col": 70, "row": 98, "cells": 16, "label": "Nálož radikálů ukrytá pod radarem na vnitřní straně valu (zneškodnit; odpočet) – t1 S, t2 Z, t3 V, t4 J (K10 W6)" },
+    { "key": "t", "index": 3, "id": "t3", "type": "objective", "substrate": "?", "rect": [124, 96, 127, 99], "col": 126, "row": 98, "cells": 16, "label": "Nálož radikálů ukrytá pod radarem na vnitřní straně valu (zneškodnit; odpočet) – t1 S, t2 Z, t3 V, t4 J (K10 W6)" },
+    { "key": "t", "index": 4, "id": "t4", "type": "objective", "substrate": "?", "rect": [96, 124, 99, 127], "col": 98, "row": 126, "cells": 16, "label": "Nálož radikálů ukrytá pod radarem na vnitřní straně valu (zneškodnit; odpočet) – t1 S, t2 Z, t3 V, t4 J (K10 W6)" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [96, 80, 99, 83], "col": 98, "row": 82, "cells": 16, "label": "Kooperace: start B – severní polovina kaldery (K10 W6)" },
     { "key": "w", "index": 1, "id": "w1", "type": "spawn", "substrate": "?", "rect": [96, 0, 99, 3], "col": 98, "row": 2, "cells": 16, "label": "Vstup vln na okraji mapy u paty rampy (w1 S, w2 Z, w3 V, w4 J); Věrní S+V, radikálové J+Z, pozdní vlny ze všech" },
     { "key": "w", "index": 2, "id": "w2", "type": "spawn", "substrate": "?", "rect": [0, 96, 3, 99], "col": 2, "row": 98, "cells": 16, "label": "Vstup vln na okraji mapy u paty rampy (w1 S, w2 Z, w3 V, w4 J); Věrní S+V, radikálové J+Z, pozdní vlny ze všech" },
     { "key": "w", "index": 3, "id": "w3", "type": "spawn", "substrate": "?", "rect": [192, 96, 195, 99], "col": 194, "row": 98, "cells": 16, "label": "Vstup vln na okraji mapy u paty rampy (w1 S, w2 Z, w3 V, w4 J); Věrní S+V, radikálové J+Z, pozdní vlny ze všech" },
     { "key": "w", "index": 4, "id": "w4", "type": "spawn", "substrate": "?", "rect": [96, 192, 99, 195], "col": 98, "row": 194, "cells": 16, "label": "Vstup vln na okraji mapy u paty rampy (w1 S, w2 Z, w3 V, w4 J); Věrní S+V, radikálové J+Z, pozdní vlny ze všech" }
   ],
-  "zones": { "built": [[96, 60, 99, 63], [60, 96, 63, 99], [96, 96, 99, 99], [132, 96, 135, 99], [96, 132, 99, 135]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[96, 96, 99, 99]] }, { "kind": "tower", "marker": "k1", "rects": [[96, 60, 99, 63]] }, { "kind": "tower", "marker": "k2", "rects": [[60, 96, 63, 99]] }, { "kind": "tower", "marker": "k3", "rects": [[132, 96, 135, 99]] }, { "kind": "tower", "marker": "k4", "rects": [[96, 132, 99, 135]] }] },
+  "zones": { "built": [[96, 60, 99, 63], [60, 96, 63, 99], [96, 96, 99, 99], [132, 96, 135, 99], [96, 132, 99, 135]], "liquid": [], "builtKinds": [{ "kind": "dome", "marker": "h1", "rects": [[96, 96, 99, 99]] }, { "kind": "tower", "marker": "k1", "rects": [[96, 60, 99, 63]] }, { "kind": "tower", "marker": "k2", "rects": [[60, 96, 63, 99]] }, { "kind": "tower", "marker": "k3", "rects": [[132, 96, 135, 99]] }, { "kind": "tower", "marker": "k4", "rects": [[96, 132, 99, 135]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "dome", "culture": "", "rects": [[96, 96, 99, 99]], "dir": 0, "state": "intact", "marker": "h1", "seed": 846064547, "variant": "negotiation" },
+      { "id": 2, "role": "object", "kind": "tower-radar", "culture": "mars", "rects": [[96, 60, 99, 63]], "dir": 0, "state": "intact", "marker": "k1", "seed": 862842166 },
+      { "id": 3, "role": "object", "kind": "tower-radar", "culture": "mars", "rects": [[60, 96, 63, 99]], "dir": 0, "state": "intact", "marker": "k2", "seed": 879619785 },
+      { "id": 4, "role": "object", "kind": "tower-radar", "culture": "mars", "rects": [[132, 96, 135, 99]], "dir": 0, "state": "intact", "marker": "k3", "seed": 896397404 },
+      { "id": 5, "role": "object", "kind": "tower-radar", "culture": "mars", "rects": [[96, 132, 99, 135]], "dir": 0, "state": "intact", "marker": "k4", "seed": 913175023 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_R13.txt",
   "rows": [
     "################################################################################################????################################################################################################",

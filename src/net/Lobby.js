@@ -53,8 +53,19 @@
 // lobby.error.mapTooSmall, a client ignores such a start (its map catalogue loaded). lobby.mapSeatLimit() = starts of
 // the chosen map (Random: the most of any map), null while the catalogue loads. Seats travel compacted (default fields
 // left out, wireLobbyState / unwireLobbyState); lobby.state always holds full seats.
+// [K7-net] Co-op campaign lobby (docs/notes/k7-net.md; src/net/CoopSession.js drives it):
+//   await lobby.create({ ..., mode: 'coop', code?, coop?: { choice, gen }, continueFrom? }) / await lobby.join(code, { ..., mode: 'coop', gen? })
+//   state.mode = 'coop', state.dataFp (campaign data fingerprint), state.coopGen (session generation: Next / Retry reload),
+//   COOP_SEATS seats (seat 0 = side A, seat 1 = side B), no AI, no skirmish settings, never in the public game list,
+//   no spectators. state.settings.coop = { choice: {campaignId, missionId, difficulty}|null, n (choice counter),
+//   ready: {host, guest}, hostProgress }. A ready flag counts only for the current choice (presence `cn` === n).
+//   Presence of a co-op peer: + { mode, fp, gen, cn }; the host never seats a peer of another mode, fingerprint
+//   (lobby.error.dataVersion) or generation (stale tab of an earlier page). Host only: setCoopChoice(choice),
+//   setCoopProgress(obj); startProblem() → co-op reasons. A fixed `code` re-creates the same room (reload resume).
+//   start(): payload.coop = { choice, gen }, the seats keep their index (no packing); continue: save of a co-op mission
+//   (settings.campaign.coop), both seats human, no AI fill. Errors of join() carry err.key.
 import { NET_SECURITY } from './netSecurity.js'; // [MP-SEC]
-import { NET, TEAMS, LOBBY, PROFILE, AIMENU, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, PREBUILD, UI_SMALL, MENU, ORE_MULTIPLIER, START_MULTIPLIER, START_RESEARCH, ECONOMY, SIM_VERSION, NET_CONTINUE, MAP_MODES, SUPERWEAPON, SPECTATORS } from '../config.js';
+import { NET, TEAMS, LOBBY, PROFILE, AIMENU, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, PREBUILD, UI_SMALL, MENU, ORE_MULTIPLIER, START_MULTIPLIER, START_RESEARCH, ECONOMY, SIM_VERSION, NET_CONTINUE, MAP_MODES, SUPERWEAPON, SPECTATORS, COOP } from '../config.js';
 import { ensureFingerprint, isCompatible } from '../core/SaveStore.js'; // [A2-net]
 import { SaveSender, SaveReceiver, encodeSave } from './SaveTransfer.js'; // [A2-net]
 import { loadMapCatalog, validMapChoice, isRandomMap, pickRandomMap, maxMapPlayers } from '../game/MapCatalog.js'; // [W5a] Random map
@@ -65,6 +76,16 @@ import { cleanAvatarImage } from '../core/PlayerLabels.js'; // [UISMALL] picture
 import { LobbyAnnouncer } from './LobbyDirectory.js'; // [LOBBY_LIST]
 import { supportsDirectory } from './transports/index.js';
 import { cleanText } from './textClean.js';
+import { computeCampaignFingerprint } from './campaignFingerprint.js'; // [K7-net]
+
+// [K7-net] co-op lobby constants (config.js COOP)
+const COOP_MODE = 'coop';
+const COOP_SEATS = COOP.seats;    // side A (seat 0) + side B (seat 1)
+const COOP_ID_MAX = COOP.idMaxLength; // campaign / mission id length accepted in a choice
+const COOP_PROGRESS_MAX_BYTES = COOP.progressMaxBytes; // published host progress (bonus lists dropped above, then done)
+const COOP_PROGRESS_MAX_CAMPAIGNS = COOP.progressMaxCampaigns;
+const COOP_FP_MAX = COOP.fingerprintMaxLength; // presence / state fingerprint length accepted
+const COOP_ROLE_SEAT = { host: 0, guest: 1 }; // seat of a co-op role (side A / side B)
 
 // [UISMALL] A message / presence of the room is at most NET.maxMessageBytes, and the lobby state already travels in the
 // host's presence, so pictures are NOT part of the state: everybody publishes a tiny thumbnail (UI_SMALL.humanAvatar.netMaxLength)
@@ -123,6 +144,43 @@ export function normalizeCode(code) {
 /** Room name of a game code (room grammar: lower case) */
 export function roomName(code) {
   return NET.roomPrefix + normalizeCode(code).toLowerCase();
+}
+
+const coopId = (v) => (typeof v === 'string' && v && v.length <= COOP_ID_MAX ? v : null);
+
+/** [K7-net] Co-op mission choice as published: { campaignId, missionId, difficulty } or null when invalid */
+export function cleanCoopChoice(c) {
+  if (!c || typeof c !== 'object') return null;
+  const missionId = coopId(c.missionId);
+  if (!missionId) return null;
+  const campaignId = c.campaignId == null ? null : coopId(c.campaignId);
+  if (c.campaignId != null && !campaignId) return null;
+  const difficulty = AIMENU.difficulties.includes(c.difficulty) ? c.difficulty : AIMENU.defaultDifficulty;
+  return { campaignId, missionId, difficulty };
+}
+
+/**
+ * [K7-net] Host progress as published ({ [campaignId]: CampaignProgress.progress(c) }): plain JSON, timestamps (`at`)
+ * dropped, at most COOP_PROGRESS_MAX_BYTES (bonus lists dropped first, then the done map – `unlocked` always stays).
+ */
+export function cleanCoopProgress(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const out = {};
+  for (const [cid, p] of Object.entries(obj).slice(0, COOP_PROGRESS_MAX_CAMPAIGNS)) {
+    if (!coopId(cid) || !p || typeof p !== 'object') continue;
+    const entry = { unlocked: Number.isInteger(p.unlocked) ? p.unlocked : 0, done: {} };
+    for (const [mid, d] of Object.entries(p.done && typeof p.done === 'object' ? p.done : {})) {
+      if (!coopId(mid) || !d || typeof d !== 'object') continue;
+      const e = {};
+      if (AIMENU.difficulties.includes(d.difficulty)) e.difficulty = d.difficulty;
+      if (Array.isArray(d.bonus)) e.bonus = d.bonus.filter((b) => coopId(b));
+      entry.done[mid] = e;
+    }
+    out[cid] = entry;
+  }
+  if (jsonSize(out) > COOP_PROGRESS_MAX_BYTES) for (const p of Object.values(out)) for (const e of Object.values(p.done)) delete e.bonus;
+  if (jsonSize(out) > COOP_PROGRESS_MAX_BYTES) for (const p of Object.values(out)) p.done = {};
+  return out;
 }
 
 // [A4-SIM] seat fields left out on the wire while they hold their default (8 seats + continue summary must fit
@@ -199,7 +257,7 @@ export class Lobby {
     this.isHost = false;
     this.started = false;
     this.closed = false;
-    this.mine = { nick: '', img: '', seat: null, race: null, color: null, ready: false };
+    this.mine = { nick: '', img: '', seat: null, race: null, color: null, ready: false, coopN: 0 }; // [K7-net] coopN
     this.changeListeners = new Set();
     this.startListeners = new Set();
     this.unsubs = [];
@@ -235,7 +293,16 @@ export class Lobby {
     this.mapCatalog = null;      // GameMaps of the multiplayer maps (start counts), loaded on create / join
     this.oversizeWarned = false; // a state message over NET.maxMessageBytes was reported once in the console
     this.fullRefused = false;    // client: no seat free and the spectator places taken (join fails with lobby.error.full)
+    // [K7-net] co-op lobby
+    this.mode = null;            // 'coop' | null (ordinary lobby)
+    this.dataFp = null;          // co-op: own campaign data fingerprint
+    this.coopGen = null;         // co-op: session generation (host: own; client: expected on a resume, else the host's)
+    this.dataMismatch = false;   // client: the host has other campaign data (join fails with lobby.error.dataVersion)
+    this.modeMismatch = false;   // client: co-op client in an ordinary lobby or the other way round (lobby.error.wrongMode)
   }
+
+  /** [K7-net] Is this a co-op campaign lobby? */
+  get isCoop() { return this.mode === COOP_MODE; }
 
   /** [A4-SIM] Start positions of the chosen map (Random: the most of any map); null while the catalogue loads */
   mapSeatLimit(settings = this.state?.settings) {
@@ -252,7 +319,18 @@ export class Lobby {
     const seated = new Set(this.state.seats.filter((s) => s.playerId).map((s) => s.playerId));
     const kicked = new Set(this.state.kicked ?? []);
     // [A4] peers of another SIM_VERSION never get a seat: they take no spectator place
-    return this.channel.peers().filter((p) => !seated.has(p.id) && !kicked.has(p.id) && (p.id === this.selfId || p.presence?.sim === SIM_VERSION)).length;
+    return this.channel.peers().filter((p) => !seated.has(p.id) && !kicked.has(p.id) && (p.id === this.selfId || this.#peerFits(p.presence))).length;
+  }
+
+  /**
+   * Can a peer with this presence get a seat here? Same SIM_VERSION; [K7-net] same lobby mode, and in a co-op lobby
+   * the same campaign data fingerprint and session generation. (An ordinary lobby: only `sim`, as before; co-op
+   * clients send `mode` and are never seated there.)
+   */
+  #peerFits(pr) {
+    if (pr?.sim !== SIM_VERSION) return false;
+    if (!this.isCoop) return !pr.mode;
+    return pr.mode === COOP_MODE && pr.fp === this.state?.dataFp && pr.gen === this.state?.coopGen;
   }
 
   /** [A4-SIM] loads the map catalogue once (start counts for the seat limit); a change refreshes the start problem */
@@ -291,16 +369,33 @@ export class Lobby {
   onStart(fn) { this.startListeners.add(fn); return () => this.startListeners.delete(fn); }
 
   /** Host: opens a new game under a fresh random code */
-  async create({ name, avatarImg, gameName, visibility, password, continueFrom = null } = {}) {
-    const cont = continueFrom ? await this.#prepareContinue(continueFrom) : null; // [A2-net] throws before any room is joined
+  async create({ name, avatarImg, gameName, visibility, password, continueFrom = null, mode = null, code: fixedCode = null, coop = null, color = null } = {}) {
+    const isCoop = mode === COOP_MODE; // [K7-net]
+    // [QA-K7 4] a saved co-op mission continues only in a co-op lobby (an ordinary one would seat lobby 0/1, not the mission teams)
+    if (!isCoop && continueFrom?.settings?.campaign?.coop) throw Object.assign(new Error(t('lobby.error.wrongMode')), { key: 'lobby.error.wrongMode' });
+    // [A2-net] throws before any room is joined
+    const cont = continueFrom ? await (isCoop ? this.#prepareCoopContinue(continueFrom) : this.#prepareContinue(continueFrom)) : null;
+    if (isCoop) {
+      this.mode = COOP_MODE;
+      this.dataFp = await computeCampaignFingerprint();
+      this.coopGen = Number.isInteger(coop?.gen) && coop.gen >= 0 ? coop.gen : 0;
+    }
     this.mine.nick = String(name ?? '').slice(0, NICK_MAX);
     this.mine.img = netImage(avatarImg); // [UISMALL] own thumbnail, shown to the others in the seat list
+    if (!isCoop && !continueFrom && typeof color === 'string' && COLOR_RE.test(color)) this.mine.color = color.toLowerCase(); // [C1-3] favourite colour = starting pick
     const pw = cleanPassword(password); // [LOBBY_LIST] kept only inside the transport's room, never in the state
     this.locked = !!pw && supportsDirectory(this.transport);
-    // only P2P has the game list: elsewhere the game is always 'code'
-    this.visibility = !supportsDirectory(this.transport) ? 'code' : LOBBY.visibilities.includes(visibility) ? visibility : LOBBY.defaultVisibility;
+    // only P2P has the game list: elsewhere the game is always 'code'; [K7-net] a co-op game is never listed
+    this.visibility = isCoop || !supportsDirectory(this.transport) ? 'code' : LOBBY.visibilities.includes(visibility) ? visibility : LOBBY.defaultVisibility;
     const title = cleanGameName(gameName) || cleanGameName(t('lobby.defaultName', { name: this.mine.nick || t('common.player') }));
     let code = null;
+    const fixed = normalizeCode(fixedCode);
+    if (fixed) {
+      // [K7-net] the same code again (co-op resume after a reload): the partner may already wait in the room
+      if (fixed.length > LOBBY.codeMaxLength) throw Object.assign(new Error(t('lobby.error.badCode')), { key: 'lobby.error.badCode' });
+      this.channel = await this.transport.join(roomName(fixed), { password: pw });
+      code = fixed;
+    }
     for (let attempt = 0; attempt < 4 && !code; attempt++) {
       const candidate = randomCode();
       const ch = await this.transport.join(roomName(candidate), { password: pw });
@@ -312,6 +407,7 @@ export class Lobby {
     if (!code) throw new Error(t('lobby.error.generic'));
     this.isHost = true;
     this.state = { code, name: title, hostId: this.selfId, seats: TEAMS.map((_, team) => newSeat(team)), settings: {}, v: 0, simVersion: SIM_VERSION };
+    if (isCoop) this.#initCoopState(coop);
     this.#subscribe();
     this.mine.seat = 0;
     if (cont) this.#applyContinue(cont); // [A2-net] locked settings, fixed seats, original AI seats filled
@@ -319,21 +415,27 @@ export class Lobby {
     this.#recompute(true);
     this.resendTimer = setInterval(() => this.#publish(), NET.lobbyResendMs);
     this.#syncAnnouncer();
-    this.#loadMaps(); // [A4-SIM]
+    if (!isCoop) this.#loadMaps(); // [A4-SIM] (a co-op mission brings its own map)
   }
 
   /** Client: joins the game of a code; resolves once the host's lobby state arrived */
-  async join(code, { name, avatarImg, password } = {}) {
+  async join(code, { name, avatarImg, password, mode = null, gen = null, color = null } = {}) {
     const norm = normalizeCode(code);
-    if (!norm || norm.length > LOBBY.codeMaxLength) throw new Error(t('lobby.error.badCode'));
+    if (!norm || norm.length > LOBBY.codeMaxLength) throw Object.assign(new Error(t('lobby.error.badCode')), { key: 'lobby.error.badCode' });
+    if (mode === COOP_MODE) { // [K7-net] fingerprint before the room: the first presence already carries it
+      this.mode = COOP_MODE;
+      this.dataFp = await computeCampaignFingerprint();
+      this.coopGen = Number.isInteger(gen) && gen >= 0 ? gen : null; // null = take the host's generation
+    }
     this.mine.nick = String(name ?? '').slice(0, NICK_MAX);
     this.mine.img = netImage(avatarImg); // [UISMALL]
+    if (mode !== COOP_MODE && typeof color === 'string' && COLOR_RE.test(color)) this.mine.color = color.toLowerCase(); // [C1-3] favourite colour (a continue lobby's host overrides it with the saved colours)
     const pw = cleanPassword(password);
     // watchPassword: P2P also detects a mismatch that Trystero reports only to the host (P2PSignalWatch)
     this.channel = await this.transport.join(roomName(norm), { password: pw, watchPassword: true });
     this.isHost = false;
     this.code = norm;
-    this.#loadMaps(); // [A4-SIM] the client checks a start against the map too
+    if (!this.isCoop) this.#loadMaps(); // [A4-SIM] the client checks a start against the map too
     const got = new Promise((resolve) => { this.stateWaiter = resolve; });
     // [LOBBY_LIST] P2P: a peer used another password. Another joiner with a wrong password causes the same signal, so
     // the host's state still has LOBBY.passwordGraceMs to arrive before we give up.
@@ -362,11 +464,14 @@ export class Lobby {
     this.stateWaiter = null;
     if (!ok || this.closed) {
       // P2P: relays down / wrong password / strict NAT / no host
-      let key = this.kicked ? 'lobby.error.kicked' : this.simMismatch ? 'lobby.error.simVersion' : this.fullRefused ? 'lobby.error.full' : this.closed ? null : this.transport?.joinFailureKey?.(); // [A2-net] [A4-SIM]
+      let key = this.kicked ? 'lobby.error.kicked' : this.simMismatch ? 'lobby.error.simVersion'
+        : this.modeMismatch ? 'lobby.error.wrongMode' : this.dataMismatch ? 'lobby.error.dataVersion' // [K7-net]
+          : this.fullRefused ? 'lobby.error.full' : this.closed ? null : this.transport?.joinFailureKey?.(); // [A2-net] [A4-SIM]
       // [LOBBY_LIST] fallback: with a password typed, "nobody answered" may still be a password mismatch we did not see
       if (key === 'net.p2p.error.hostNotFound' && pw && supportsDirectory(this.transport)) key = 'lobby.error.passwordOrGone';
       await this.leave();
-      throw new Error(t(key ?? 'lobby.error.notFound'));
+      key ??= 'lobby.error.notFound';
+      throw Object.assign(new Error(t(key)), { key }); // [K7-net] key: CoopSession tells retryable failures apart
     }
     // Convenience: sit down at the first free seat (the player can still switch)
     const free = this.state.seats.find((s) => s.open && s.controller === 'open' && !s.playerId);
@@ -401,13 +506,14 @@ export class Lobby {
 
   setReady(ready) {
     this.mine.ready = !!ready;
+    this.mine.coopN = this.state?.settings?.coop?.n ?? 0; // [K7-net] ready for this mission choice only
     return this.#pushPresence();
   }
 
   /** Host only: merges game settings (plain JSON) */
   async setSettings(patch) {
     if (!this.isHost || !this.state) throw new Error(t('lobby.error.hostOnly'));
-    if (this.isContinue) return; // [A2-net] settings of the saved match are locked
+    if (this.isContinue || this.isCoop) return; // [A2-net] settings of the saved match are locked; [K7-net] co-op: none
     const next = { ...(patch ?? {}) };
     if ('speed' in next && !GAME_SPEED.options.includes(next.speed)) delete next.speed; // [N4] only listed game speeds
     if ('prebuild' in next && !PREBUILD.options.includes(next.prebuild)) delete next.prebuild; // [N8] only listed minutes
@@ -430,7 +536,7 @@ export class Lobby {
   /** Host only: a free seat becomes a computer player { difficulty, race, color } (all optional, validated) */
   async addAi(team, { difficulty, race, color } = {}) {
     const seat = this.#hostSeat(team);
-    if (seat.controller !== 'open' || !seat.open) return;
+    if (seat.controller !== 'open' || !seat.open || this.isCoop) return; // [K7-net] no AI seat in co-op
     Object.assign(clearSeat(seat), { controller: 'ai', ready: true });
     if (this.isContinue) { // [A2-net] race / colour fixed; an original AI seat gets its own call sign back
       const o = this.contOrig[team];
@@ -457,7 +563,7 @@ export class Lobby {
    */
   async setSeatOpen(team, open) {
     const seat = this.#hostSeat(team);
-    if (this.isContinue) return; // [A2-net] the seats of the saved match are fixed
+    if (this.isContinue || this.isCoop) return; // [A2-net] the seats of the saved match are fixed; [K7-net] co-op: two fixed seats
     const want = !!open;
     if (seat.open === want) return;
     if (!want) {
@@ -490,6 +596,7 @@ export class Lobby {
   /** [N5b] null when the host can start, else the i18n key of the reason */
   startProblem() {
     if (!this.state) return 'lobby.status.waiting';
+    if (this.isCoop) return this.#coopStartProblem(); // [K7-net]
     return lobbyStartProblem(this.state.seats, { mapPlayers: this.isContinue ? null : this.mapSeatLimit(), spectators: this.spectatorCount() }); // [A4-SIM]
   }
 
@@ -505,6 +612,7 @@ export class Lobby {
   async start() {
     if (!this.isHost || !this.state || this.started) throw new Error(t('lobby.error.hostOnly'));
     if (this.isContinue) return this.#startContinue(); // [A2-net]
+    if (this.isCoop) return this.#startCoop(); // [K7-net]
     this.#recompute(false);
     if (lobbyStartProblem(this.state.seats)) throw new Error(t('lobby.error.notReady'));
     const settings = clone(this.state.settings);
@@ -669,6 +777,7 @@ export class Lobby {
   async #startContinue() {
     if (this.transferring) return;
     this.#recompute(false);
+    if (this.isCoop) { const p = this.#coopStartProblem(); if (p) throw Object.assign(new Error(t(p)), { key: p }); } // [K7-net] both humans, no AI fill
     const cont = this.state.continue;
     const seats = clone(this.state.seats);
     for (const s of seats) {
@@ -693,6 +802,7 @@ export class Lobby {
       seats: packed,
       continue: { id, tick: save.end.tick },
     };
+    if (this.isCoop) payload.coop = { choice: clone(this.state.settings.coop?.choice ?? null), gen: this.coopGen }; // [K7-net]
     const targets = packed.filter((s) => s.controller === 'human' && s.playerId && s.playerId !== this.selfId).map((s) => s.playerId);
     this.transferring = true;
     this.#notify();
@@ -724,9 +834,104 @@ export class Lobby {
     this.#announceStart(payload);
   }
 
+  // ---------- [K7-net] co-op campaign lobby ----------
+
+  /** Host: co-op state of a fresh lobby (two seats, both sides allied, the given / resumed mission choice) */
+  #initCoopState(coop) {
+    this.state.mode = COOP_MODE;
+    this.state.dataFp = this.dataFp;
+    this.state.coopGen = this.coopGen;
+    this.state.settings = { coop: { choice: cleanCoopChoice(coop?.choice), n: 0, ready: { host: false, guest: false }, hostProgress: null } };
+    for (const seat of this.state.seats) {
+      seat.open = seat.team < COOP_SEATS;
+      seat.alliance = 0;
+    }
+  }
+
+  /** Host only: the mission both play ({ campaignId, missionId, difficulty } or null); clears both ready flags */
+  setCoopChoice(choice) {
+    if (!this.isHost || !this.state || this.started || !this.isCoop) throw new Error(t('lobby.error.hostOnly'));
+    if (this.isContinue || this.transferring) return Promise.resolve(); // the saved mission is fixed
+    const c = choice == null ? null : cleanCoopChoice(choice);
+    if (choice != null && !c) return Promise.resolve();
+    const co = this.state.settings.coop;
+    co.choice = c;
+    co.n++;
+    this.mine.ready = false;
+    this.mine.coopN = co.n;
+    return this.#pushPresence(); // the host's push recomputes and publishes
+  }
+
+  /** Host only: own campaign progress for the partner's mission map ({ [campaignId]: progress }) */
+  setCoopProgress(obj) {
+    if (!this.isHost || !this.state || this.started || !this.isCoop) throw new Error(t('lobby.error.hostOnly'));
+    this.state.settings.coop.hostProgress = cleanCoopProgress(obj);
+    this.#recompute(true);
+  }
+
+  /** Why a co-op game cannot start yet (i18n key) or null: two seated humans, a mission chosen, both ready for it */
+  #coopStartProblem() {
+    const st = this.state;
+    const humans = st.seats.slice(0, COOP_SEATS).filter((s) => s.open && s.controller === 'human' && s.playerId);
+    if (humans.length < COOP_SEATS) return 'lobby.status.waiting';
+    if (!st.settings?.coop?.choice) return 'coop.status.noMission';
+    if (!humans.every((s) => s.ready)) return 'lobby.status.notReady';
+    return null;
+  }
+
+  /** Host: fresh co-op start – the seats keep their index (0 = side A, 1 = side B), the seed and the choice from here */
+  async #startCoop() {
+    this.#recompute(false);
+    const p = this.#coopStartProblem();
+    if (p) throw Object.assign(new Error(t(p)), { key: p });
+    const choice = clone(this.state.settings.coop.choice);
+    this.#announceStart({
+      code: this.state.code,
+      hostId: this.state.hostId,
+      seed: randomSeed(),
+      settings: { coop: { choice } },
+      seats: clone(this.state.seats.slice(0, COOP_SEATS)),
+      coop: { choice, gen: this.coopGen },
+      startAtMs: Date.now() + NET.startDelayMs,
+    });
+  }
+
+  /**
+   * Host: a saved co-op mission (multiplayer save with settings.campaign.coop) → continue summary with the two co-op
+   * seats (seat 0 = side A, the lower team; seat 1 = side B). The host sits where it sat when it saved.
+   */
+  async #prepareCoopContinue(save) {
+    const cont = await this.#prepareContinue(save); // corrupt / not multiplayer / incompatible checks
+    const notCoop = () => Object.assign(new Error(t('coop.error.notCoopSave')), { key: 'coop.error.notCoopSave' });
+    const s = save.settings;
+    const choice = s.campaign?.coop && s.campaign.mission ? cleanCoopChoice(s.campaign) : null;
+    const local = s.localTeam;
+    let remote = Array.isArray(s.seats) ? s.seats.indexOf('remote') : -1;
+    // fallback: side B is appended after the mission's own sides (DESIGN 8), side A is the player side
+    if (remote < 0 && Array.isArray(s.campaign?.mission?.sides)) {
+      const sides = s.campaign.mission.sides;
+      const a = sides.findIndex((x) => x?.role === 'player');
+      remote = local === sides.length ? a : sides.length;
+    }
+    if (!choice || !Number.isInteger(local) || remote < 0 || remote === local) throw notCoop();
+    const [ta, tb] = [local, remote].sort((x, y) => x - y);
+    const seat = (index, team) => {
+      const c = cont.summary.seats[team] ?? {};
+      return { team: index, race: c.race ?? null, color: c.color ?? null, alliance: 0, originalController: 'human', originalName: c.originalName ?? '', start: c.start ?? null };
+    };
+    return {
+      save,
+      summary: { ...cont.summary, seats: [seat(0, ta), seat(1, tb)], campaign: choice },
+      settings: { coop: { choice, n: 0, ready: { host: false, guest: false }, hostProgress: null } },
+      orig: [null, null],
+      hostTeam: local === ta ? COOP_ROLE_SEAT.host : COOP_ROLE_SEAT.guest,
+    };
+  }
+
   /** [LOBBY_LIST] Host only: 'public' (in the game list, P2P only) or 'code' (join by code only) */
   setVisibility(visibility) {
     if (!this.isHost || !this.state || this.started) throw new Error(t('lobby.error.hostOnly'));
+    if (this.isCoop) return; // [K7-net] a co-op game is never listed
     if (!LOBBY.visibilities.includes(visibility) || visibility === this.visibility) return;
     if (visibility === 'public' && !supportsDirectory(this.transport)) return; // no game list outside P2P
     this.visibility = visibility;
@@ -890,6 +1095,9 @@ export class Lobby {
     if (this.isHost || this.started || this.closed) return;
     if (!this.#validState(st)) return;
     st = unwireLobbyState(st); // [A4-SIM] compacted seats → full seats
+    // [K7-net] a co-op resume waits for the host page of ITS generation: a stale state of the previous page (the host's
+    // old tab still in the peer list, maybe with an old 'started') is ignored before it could pin the host
+    if (this.isCoop && this.coopGen !== null && st.mode === COOP_MODE && st.coopGen !== this.coopGen) return;
     // [MP-SEC] the host is whoever sent the first valid state; a different claimant later (hijack attempt) is ignored
     if (this.hostPin === null) this.hostPin = st.hostId;
     else if (st.hostId !== this.hostPin) {
@@ -904,6 +1112,22 @@ export class Lobby {
       this.simMismatch = true;
       if (this.stateWaiter) { this.stateWaiter(false); this.stateWaiter = null; }
       return;
+    }
+    // [K7-net] co-op client in an ordinary lobby or the other way round / other campaign data: join() fails
+    const mismatch = (st.mode ?? null) !== this.mode ? 'mode' : this.isCoop && st.dataFp !== this.dataFp ? 'data' : null;
+    if (mismatch) {
+      if (mismatch === 'mode') this.modeMismatch = true; else this.dataMismatch = true;
+      if (this.stateWaiter) { this.stateWaiter(false); this.stateWaiter = null; }
+      return;
+    }
+    if (this.isCoop) {
+      // generation: a fresh joiner takes the host's (and says so in its presence, else the host does not seat it)
+      let push = false;
+      if (this.coopGen === null && Number.isInteger(st.coopGen)) { this.coopGen = st.coopGen; push = true; }
+      // a new mission choice clears our ready flag (the host counts it only for the current choice anyway)
+      const n = st.settings?.coop?.n ?? 0;
+      if (this.mine.coopN !== n) { this.mine.coopN = n; if (this.mine.ready) { this.mine.ready = false; push = true; } }
+      if (push) this.#pushPresence();
     }
     // [A2-net] the host moved us to another seat (moveSeat): our presence follows, so the seat stays ours
     const mv = st.moves && typeof st.moves === 'object' ? st.moves[this.selfId] : null;
@@ -948,6 +1172,10 @@ export class Lobby {
     if (st.continue != null && (typeof st.continue !== 'object' || !Array.isArray(st.continue.seats) || st.continue.seats.length > TEAMS.length)) return false;
     if (st.moves != null && (typeof st.moves !== 'object' || Array.isArray(st.moves))) return false;
     if (st.full !== undefined && (!Array.isArray(st.full) || st.full.length > LOBBY.kickedMax)) return false; // [A4-SIM] same bound as the kick list
+    // [K7-net] co-op fields
+    if (st.mode !== undefined && st.mode !== COOP_MODE) return false;
+    if (st.dataFp !== undefined && (typeof st.dataFp !== 'string' || st.dataFp.length > COOP_FP_MAX)) return false;
+    if (st.coopGen !== undefined && (!Number.isInteger(st.coopGen) || st.coopGen < 0)) return false;
     return st.seats.every((s) => s && typeof s === 'object');
   }
 
@@ -961,6 +1189,7 @@ export class Lobby {
       if (Number.isInteger(starts) && p.seats.length > starts) { console.warn('[lobby] start ignored: more players than map starts'); return false; }
     }
     if (p.continue != null && (typeof p.continue !== 'object' || typeof p.continue.id !== 'string' || !Number.isInteger(p.continue.tick))) return false; // [A2-net]
+    if (this.isCoop && (!p.coop || typeof p.coop !== 'object' || !cleanCoopChoice(p.coop.choice))) return false; // [K7-net]
     const humans = new Set();
     const teams = new Set();
     for (const s of p.seats) {
@@ -977,7 +1206,9 @@ export class Lobby {
   #pushPresence() {
     if (!this.channel) return Promise.resolve();
     const m = this.mine;
-    const p = this.channel.setPresence({ nick: m.nick, img: m.img, seat: m.seat, race: m.race, color: m.color, ready: m.ready, sim: SIM_VERSION }); // [A2-net] sim
+    const pr = { nick: m.nick, img: m.img, seat: m.seat, race: m.race, color: m.color, ready: m.ready, sim: SIM_VERSION }; // [A2-net] sim
+    if (this.isCoop) Object.assign(pr, { mode: COOP_MODE, fp: this.dataFp, gen: this.coopGen, cn: m.coopN }); // [K7-net]
+    const p = this.channel.setPresence(pr);
     return Promise.resolve(p).then(() => { if (this.isHost) this.#recompute(true); });
   }
 
@@ -997,7 +1228,8 @@ export class Lobby {
     }
     const seatOf = (pid) => (pid === this.selfId ? this.mine.seat : this.overrides.has(pid) ? this.overrides.get(pid).team : peers.get(pid)?.presence?.seat);
     // [A2-net] a peer of another simulation version is never seated (its own join() fails with lobby.error.simVersion)
-    const compatible = (pid) => pid === this.selfId || peers.get(pid)?.presence?.sim === SIM_VERSION;
+    // [K7-net] …nor one of another lobby mode, co-op data fingerprint or co-op generation
+    const compatible = (pid) => pid === this.selfId || this.#peerFits(peers.get(pid)?.presence);
     const wants = (pid, team) => seatOf(pid) === team && compatible(pid);
     // 1. seats whose player left, moved or was kicked [LOBBY_LIST] become free
     for (const s of seats) {
@@ -1014,13 +1246,14 @@ export class Lobby {
       seated.add(p.id);
     }
     // 3. seat details from the owner's presence; AI seats from the settings
+    const coopN = this.state.settings?.coop?.n ?? 0; // [K7-net]
     for (const s of seats) {
       if (s.controller === 'human') {
         const pr = peers.get(s.playerId)?.presence ?? {};
         s.nickname = String(pr.nick ?? '').slice(0, NICK_MAX);
         s.race = typeof pr.race === 'string' ? pr.race.slice(0, RACE_MAX) : null;
         s.color = typeof pr.color === 'string' && COLOR_RE.test(pr.color) ? pr.color.toLowerCase() : null;
-        s.ready = !!pr.ready;
+        s.ready = !!pr.ready && (!this.isCoop || pr.cn === coopN); // [K7-net] co-op: ready for the current choice only
       } else if (s.controller === 'ai') {
         // AI seat: set by the host (addAi / setAi); always ready, no player behind it
         s.playerId = null;
@@ -1042,11 +1275,12 @@ export class Lobby {
         s.color = c.color;
         s.alliance = c.alliance;
       }
-    } else this.#uniqueColors(seats);
+    } else if (!this.isCoop) this.#uniqueColors(seats); // [K7-net] co-op colours come from the mission
     const changed = JSON.stringify(seats) !== JSON.stringify(this.state.seats);
     if (changed) this.state.seats = seats;
     const fullChanged = this.#updateFull(peers, seats); // [A4-SIM]
-    if (changed || force || movesChanged || fullChanged) {
+    const coopChanged = this.isCoop && this.#updateCoopReady(seats); // [K7-net]
+    if (changed || force || movesChanged || fullChanged || coopChanged) {
       this.state.v++;
       this.#publish();
       this.#notify();
@@ -1060,12 +1294,27 @@ export class Lobby {
    */
   #updateFull(peers, seats) {
     const seated = new Set(seats.filter((s) => s.playerId).map((s) => s.playerId));
-    const unseated = [...peers.values()].filter((p) => p.id !== this.selfId && !seated.has(p.id) && !this.banned.has(p.id) && p.presence?.sim === SIM_VERSION).map((p) => p.id);
-    const places = Math.max(0, SPECTATORS.max - (seated.has(this.selfId) ? 0 : 1));
+    const unseated = [...peers.values()].filter((p) => p.id !== this.selfId && !seated.has(p.id) && !this.banned.has(p.id) && this.#peerFits(p.presence)).map((p) => p.id);
+    const maxSpectators = this.isCoop ? 0 : SPECTATORS.max; // [K7-net] co-op: two players, nobody watches
+    const places = Math.max(0, maxSpectators - (seated.has(this.selfId) ? 0 : 1));
     const full = unseated.slice(places);
     const before = JSON.stringify(this.state.full ?? []);
     if (full.length) this.state.full = full; else delete this.state.full;
     return before !== JSON.stringify(full);
+  }
+
+  /** [K7-net] Host: settings.coop.ready = { host, guest } from the seats (by the host's player id). True when changed. */
+  #updateCoopReady(seats) {
+    const co = this.state.settings?.coop;
+    if (!co) return false;
+    const humans = seats.slice(0, COOP_SEATS).filter((s) => s.open && s.controller === 'human' && s.playerId);
+    const ready = {
+      host: humans.some((s) => s.playerId === this.selfId && s.ready),
+      guest: humans.some((s) => s.playerId !== this.selfId && s.ready),
+    };
+    if (co.ready?.host === ready.host && co.ready?.guest === ready.guest) return false;
+    co.ready = ready;
+    return true;
   }
 
   /**

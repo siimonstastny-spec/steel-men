@@ -5,6 +5,7 @@
   "mission": "Z11",
   "modes": ["campaign"],
   "planet": "moon",
+  "culture": "earth",
   "sunScale": 1,
   "symmetry": "mirrorNS",
   "oreMultiplier": 1,
@@ -214,17 +215,26 @@
     { "seat": 2, "role": "enemy", "faction": "Země – armáda Rady", "commander": "vlastní jednotky", "start": 1, "ai": "AI-základna v severním kráteru u orbitální baterie", "label": "AI-základna v severním kráteru u orbitální baterie" }
   ],
   "markers": [
+    { "key": "d", "index": 1, "id": "d1", "type": "objective", "substrate": "?", "rect": [32, 60, 35, 63], "col": 34, "row": 62, "cells": 16, "label": "Radar baterie (radarTower) pod severozápadním kráterem – zaměřuje úder; zničení zastaví odpočet na 2 minuty (kooperace: cíl zástupce) (K9 W4)" },
     { "key": "k", "index": 1, "id": "k1", "type": "landmark", "substrate": "B", "rect": [120, 8, 179, 27], "col": 150, "row": 18, "cells": 672, "label": "Obří railgunové dělo (k1 sever – nabité, míří na uprchlický asteroid; k2 jih – rozestavěné, bez napájení)" },
     { "key": "k", "index": 2, "id": "k2", "type": "landmark", "substrate": "B", "rect": [120, 168, 179, 187], "col": 150, "row": 178, "cells": 672, "label": "Obří railgunové dělo (k1 sever – nabité, míří na uprchlický asteroid; k2 jih – rozestavěné, bez napájení)" },
     { "key": "n", "index": 1, "id": "n1", "type": "destructible", "substrate": "B", "rect": [116, 92, 139, 103], "col": 128, "row": 98, "cells": 288, "label": "Centrální reaktor baterie – zničení vypne napájení děl a zastaví úder okamžitě, ale baterie je nadobro ztracena (jestřábi to využijí proti Reyesovi)" },
     { "key": "r", "index": 1, "id": "r1", "type": "structure", "substrate": "B", "rect": [108, 148, 115, 155], "col": 112, "row": 152, "cells": 64, "label": "tower – řídicí věž rozestavěného jižního děla (hráčův výchozí bod, z ní vidí odpočet úderu)", "kind": "tower" },
     { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "B", "rect": [108, 40, 115, 47], "col": 112, "row": 44, "cells": 64, "label": "Řídicí věž baterie u severního děla – OBSADIT (inženýři): úder zastaven, dělo zůstane celé" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [56, 104, 59, 107], "col": 58, "row": 106, "cells": 16, "label": "Kooperace: start zástupce (1b) v jihozápadní části rovníku (K9 W4, coop.startAt [58,106])" },
     { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [124, 52, 131, 59], "col": 128, "row": 56, "cells": 64, "label": "Most přes energetický kanál (x1, x2 sever, x3, x4 jih) – po zničení jen hover a letectvo" },
     { "key": "x", "index": 2, "id": "x2", "type": "destructible", "substrate": "=", "rect": [124, 76, 131, 83], "col": 128, "row": 80, "cells": 64, "label": "Most přes energetický kanál (x1, x2 sever, x3, x4 jih) – po zničení jen hover a letectvo" },
     { "key": "x", "index": 3, "id": "x3", "type": "destructible", "substrate": "=", "rect": [124, 112, 131, 119], "col": 128, "row": 116, "cells": 64, "label": "Most přes energetický kanál (x1, x2 sever, x3, x4 jih) – po zničení jen hover a letectvo" },
     { "key": "x", "index": 4, "id": "x4", "type": "destructible", "substrate": "=", "rect": [124, 136, 131, 143], "col": 128, "row": 140, "cells": 64, "label": "Most přes energetický kanál (x1, x2 sever, x3, x4 jih) – po zničení jen hover a letectvo" }
   ],
-  "zones": { "built": [[120, 8, 135, 27], [136, 12, 179, 19], [108, 40, 115, 47], [116, 92, 139, 103], [108, 148, 115, 155], [120, 168, 135, 187], [136, 176, 179, 183]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "r1", "rects": [[108, 148, 115, 155]] }] },
+  "zones": { "built": [[120, 8, 135, 27], [136, 12, 179, 19], [108, 40, 115, 47], [116, 92, 139, 103], [108, 148, 115, 155], [120, 168, 135, 187], [136, 176, 179, 183]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "r1", "rects": [[108, 148, 115, 155]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "railbattery", "culture": "", "rects": [[120, 8, 135, 27], [136, 12, 179, 19]], "dir": 2, "state": "intact", "marker": "k1", "seed": 3956830713 },
+      { "id": 2, "role": "object", "kind": "railbattery", "culture": "", "rects": [[120, 168, 135, 187], [136, 176, 179, 183]], "dir": 0, "state": "intact", "marker": "k2", "seed": 3906497856 },
+      { "id": 3, "role": "object", "kind": "reactor", "culture": "", "rects": [[116, 92, 139, 103]], "dir": 0, "state": "intact", "marker": "n1", "seed": 3923275475 },
+      { "id": 4, "role": "object", "kind": "tower-control", "culture": "", "rects": [[108, 148, 115, 155]], "dir": 0, "state": "intact", "marker": "r1", "seed": 4007163570 },
+      { "id": 5, "role": "object", "kind": "tower-control", "culture": "", "rects": [[108, 40, 115, 47]], "dir": 0, "state": "intact", "marker": "t1", "seed": 4023941189 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_Z11.txt",
   "rows": [
     "####################################################################################################################################################################################################",

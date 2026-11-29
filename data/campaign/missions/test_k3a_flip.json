@@ -1,0 +1,28 @@
+{
+  "id": "TEST_K3A_FLIP", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3A_FLIP.title", "briefingKey": "mission.TEST_K3A_FLIP.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "colonists", "race": "W", "role": "ally", "controller": "script", "start": null, "color": "colonial", "alliance": 0,
+      "ai": { "mode": "waves" },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 3, "at": "m:d1", "tag": "colonists" } ] } ],
+  "objectives": [
+    { "id": "survive", "kind": "main", "textKey": "mission.TEST_K3A_FLIP.obj.survive", "start": "active" } ],
+  "triggers": [
+    { "id": "betrayal", "when": { "type": "time", "atLeast": 20 },
+      "do": [ { "type": "relation", "a": "colonists", "b": "@players", "to": "hostile" }, { "type": "flag", "id": "betrayal", "set": true } ] },
+    { "id": "truce", "when": { "type": "time", "atLeast": 60 },
+      "do": [ { "type": "relation", "a": "colonists", "b": "@players", "to": "allied" },
+              { "type": "after", "seconds": 3, "do": [ { "type": "flag", "id": "truce", "set": true } ] } ] },
+    { "id": "check", "when": { "type": "time", "atLeast": 90 },
+      "do": [ { "type": "if",
+                "cond": { "all": [ { "type": "losses", "target": "colonists", "by": "@players", "atLeast": 1 },
+                                   { "type": "losses", "target": "@players", "by": "colonists", "since": "truce", "atMost": 0 },
+                                   { "type": "losses", "target": "colonists", "by": "@players", "since": "truce", "atMost": 0 } ] },
+                "do": [ { "type": "objective", "id": "survive", "state": "done" }, { "type": "victory" } ],
+                "else": [ { "type": "objective", "id": "survive", "state": "failed" }, { "type": "defeat", "reason": "flipCheck" } ] } ] } ],
+  "test": { "autopilot": "holdBase", "expect": "victory", "maxMinutes": 3 }
+}

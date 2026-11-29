@@ -8,9 +8,12 @@
     "armorScale": 100,
     "mechAssembly": { "cost": { "ore": 40, "energy": 0 }, "buildTime": 8 },
     "mechSupply": 0,
+    "supply": { "builderUnit": "hoverTruck", "costFactor": 2, "cooldown": 300, "costResource": "ore" },
     "overload": { "minSpeedFactor": 0.4 },
     "crew": { "boardRange": 20, "boardTime": 1.5, "ejectDistance": 16, "ejectOnDestroy": true, "defaultBehaviour": "defensive",
-      "morale": { "bailHpFraction": 0.25, "moraleScale": 0.5, "reboardDelay": 6, "rearmMargin": 0.05 } },
+      "morale": { "bailHpFraction": 0.25, "moraleScale": 0.5, "reboardDelay": 6, "rearmMargin": 0.05 },
+      "heal": { "delay": 8, "ratePerSecond": 0.01 },
+      "capture": { "enabled": true } },
     "repair": {
       "fieldRate": 0.01, "buildingFactor": 10, "structureSelfRepair": 0,
       "bay": { "entryRange": 12, "partSwapTime": 8, "costPerHp": { "ore": 0.1 },
@@ -1057,7 +1060,7 @@
                    "byRace": { "Y": { "halfX": 7.4969, "halfZ": 8.28, "bodyHeight": 15.9418, "muzzles": [[0, 9.5, 0.08]] },
                                "Z": { "halfX": 5.2664, "halfZ": 5.5374, "bodyHeight": 15.9418, "muzzles": [[0, 9.5, 0]] } } },
       "cost": { "ore": 200, "energy": 120 }, "buildTime": 30,
-      "hp": 900, "armor": { "physical": 40, "energy": 30 }, "sightRange": 110,
+      "hp": 900, "armor": { "physical": 40, "energy": 30 }, "sightRange": 76.5,
       "launchSockets": ["socket_96c26dc9", "socket_0fcb3c73", "socket_78cc0ce5"], "energyUse": 2,
       "weapons": [{ "id": "pdsFlak", "damage": { "physical": 10, "energy": 0 }, "burst": 3, "range": 85, "attackTime": 1.0, "cooldown": 1, "projectileSpeed": 150,
                     "projectileShape": "shell", "accuracy": 0.85, "fireArc": 360, "targets": ["ground", "air", "projectile"] }]
@@ -1068,7 +1071,7 @@
       "simBody": { "halfX": 7.5426, "halfZ": 8.3305, "bodyHeight": 16.0375,
                    "byRace": { "Y": { "halfX": 7.4969, "halfZ": 8.28, "bodyHeight": 15.9418 }, "Z": { "halfX": 5.2664, "halfZ": 5.5374, "bodyHeight": 15.9418 } } },
       "cost": { "ore": 260, "energy": 160 }, "buildTime": 35,
-      "hp": 1000, "armor": { "physical": 40, "energy": 35 }, "sightRange": 130,
+      "hp": 1000, "armor": { "physical": 40, "energy": 35 }, "sightRange": 117,
       "requiresTier": 2, "requiresResearch": ["antiAirSystems"],
       "launchSockets": ["socket_launch_1", "socket_launch_2", "socket_launch_3", "socket_launch_4"], "energyUse": 3,
       "weapons": [{ "id": "aaMissile", "damage": { "physical": 44, "energy": 0 }, "burst": 2, "range": 130, "attackTime": 1.0, "cooldown": 1, "projectileSpeed": 120,
@@ -1087,7 +1090,7 @@
       "model": "3DStructures{race}/SolarPanel{race}_Anim.glb", "role": "pointDefense",
       "simBody": { "halfX": 6.7378, "halfZ": 6.4482, "bodyHeight": 14.0521 },
       "cost": { "ore": 120, "energy": 60 }, "buildTime": 20,
-      "hp": 500, "armor": { "physical": 20, "energy": 20 }, "sightRange": 170,
+      "hp": 500, "armor": { "physical": 20, "energy": 20 }, "sightRange": 170, "revealsWhileBuilding": true,
       "abilities": [{ "type": "detection", "radius": 150 }], "energyUse": 1.5
     },
     "powerGenerator": {
@@ -1115,7 +1118,7 @@
       "model": "3DStructures{race}/RailGun{race}_Anim.glb", "buildable": false,
       "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 14.3637 },
       "cost": { "ore": 350, "energy": 200 }, "buildTime": 50,
-      "hp": 1100, "armor": { "physical": 50, "energy": 40 }, "sightRange": 120,
+      "hp": 1100, "armor": { "physical": 50, "energy": 40 }, "sightRange": 162,
       "launchSockets": ["socket_launch_1"],
       "requires": ["researchFacility"], "requiresTier": 2, "requiresResearch": ["fortificationTech"], "energyUse": 3,
       "weapons": [{ "id": "railGun","damage": { "physical": 120, "energy": 0 }, "range": 180, "attackTime": 1.0, "hitAt": 0.2, "cooldown": 6, "accuracy": 0.95, "accuracyLongFactor": 0.95 }]
@@ -1151,7 +1154,7 @@
                                "Z": { "halfX": 3.051, "halfZ": 10.064, "bodyHeight": 5.1291, "muzzles": [[0.075, 3.375, 12.225]] } } },
       "placement": "post", "mountOn": "mobileWall", "turnSpeed": 150, "launchSockets": ["socket_Launch_1", "socket_2e603755"],
       "cost": { "ore": 120, "energy": 20 }, "buildTime": 15,
-      "hp": 600, "armor": { "physical": 40, "energy": 20 }, "sightRange": 90,
+      "hp": 600, "armor": { "physical": 40, "energy": 20 }, "sightRange": 63,
       "requires": ["mobileWall"], "energyUse": 1,
       "weapons": [{ "id": "turretGun", "damage": { "physical": 14, "energy": 0 }, "burst": 3, "range": 70, "attackTime": 1.0, "cooldown": 1.2,
                     "projectileSpeed": 140, "projectileShape": "shell", "accuracy": 0.85, "fireArc": 20 }]
@@ -1162,7 +1165,7 @@
                    "byRace": { "Y": { "halfZ": 8.9749, "muzzles": [[0, 4.125, 15.1071]] }, "Z": { "halfZ": 8.9749, "bodyHeight": 6.7898, "muzzles": [[0, 4.05, 19.0821]] } } },
       "placement": "post", "mountOn": "mobileWall", "turnSpeed": 120, "launchSockets": ["socket_Launch_1"],
       "cost": { "ore": 140, "energy": 60 }, "buildTime": 18,
-      "hp": 550, "armor": { "physical": 30, "energy": 40 }, "sightRange": 95,
+      "hp": 550, "armor": { "physical": 30, "energy": 40 }, "sightRange": 67.5,
       "requires": ["mobileWall"], "energyUse": 1.5,
       "weapons": [{ "id": "turretLaser", "damage": { "physical": 0, "energy": 30 }, "range": 75, "attackTime": 1.0, "cooldown": 1.8, "accuracy": 0.95, "fireArc": 20 }]
     },

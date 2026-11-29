@@ -20,6 +20,12 @@
 // [N5] Alliances (src/game/Alliances.js): a team still drops out on its own (elimination or surrender = only its own
 // defeat); the match ends when at most one alliance has a team left. A match that starts with a single alliance
 // (sandbox) ends only when every team is out (a draw).
+// [K1a] new Match(world, { …, scenario }) – campaign mission (docs/campaign/DESIGN.md 4.1): the scenario decides the end.
+// scenario.outcome (checked every tick, right after World.update) ends the match: 'victory' → the alliances of the
+// human sides win, 'defeat' → everybody else; result.reason = 'scenario', result.scenario = { outcome, reason }.
+// No side is eliminated by the victory condition (a human side may come back: coop reinforcements); only surrender /
+// disconnect take a team out for good. When every human side is out (surrendered, disconnected or – the scenario's own
+// rule – eliminated) the scenario is defeated (reason 'surrender' / 'disconnected' / 'eliminated').
 import { VICTORY } from '../config.js';
 import { CONDITIONS, validCondition } from './Victory.js';
 import { MatchStats } from './MatchStats.js';
@@ -38,9 +44,11 @@ export class Match {
    * @param {number} opts.teamCount
    * @param {number[]} [opts.teams]    teams that take part (default: all 0..teamCount-1)
    * @param {number} [opts.prebuild]   [N8] pre-build phase in minutes (PREBUILD.options; 0 / missing = none)
+   * @param {import('./scenario/Scenario.js').Scenario} [opts.scenario]  [K1a] campaign mission: the scenario decides the end
    */
-  constructor(world, { conditionId, teamCount, teams, prebuild = 0 }) {
+  constructor(world, { conditionId, teamCount, teams, prebuild = 0, scenario = null }) {
     this.world = world;
+    this.scenario = scenario; // [K1a]
     startPrebuild(world, prebuild); // [N8] world.prebuild (src/game/PreBuild.js)
     this.prebuildRunning = !!world.prebuild;
     this.onPrebuildEnd = null; // [N8] () => … called once in the tick the phase is over (UI notice only)
@@ -58,6 +66,7 @@ export class Match {
     this.result = null;
     this.onEnd = null;
     this.onEliminated = null;
+    this.onDefeated = null; // [P2711-W3] (team, reason) => … at the moment a team is out (also the last one); main.js shows the notice
     this.timer = 0;
     this.active = false;
   }
@@ -75,6 +84,7 @@ export class Match {
       this.onPrebuildEnd?.();
     }
     this.stats.update(dt);
+    if (this.scenario?.outcome) { this.#endScenario(); return; } // [K1a] read in the tick the scenario decided
     if ((this.timer += dt) < VICTORY.checkInterval) return;
     this.timer = 0;
     this.stats.poll();
@@ -82,6 +92,9 @@ export class Match {
   }
 
   #check() {
+    // [K1a] scenario: nobody is eliminated here (a human side may come back – coop reinforcements); the scenario's own
+    // rule ends the mission when every human side is out, Match reads scenario.outcome every tick (update)
+    if (this.scenario) return;
     const condition = CONDITIONS[this.conditionId];
     for (const team of this.teams) { // ascending team order: same on every client
       if (!this.eliminated.has(team) && condition.isEliminated(this.world, team)) this.#eliminate(team, this.conditionId);
@@ -142,11 +155,19 @@ export class Match {
   #eliminate(team, reason) {
     this.eliminated.add(team);
     this.pendingEliminations.push({ team, reason });
+    this.onDefeated?.(team, reason); // [P2711-W3] announcement for everybody (humans and AI alike), UI only
   }
 
   // The match ends when at most one alliance has a team left: that alliance wins, or a draw if the last teams fell
   // together. Without alliances every team is its own alliance (= at most one team left, as before).
   #evaluate(reason) {
+    if (this.scenario) { // [K1a]
+      // only surrender / disconnect reach this (permanent): every human side gone that way or eliminated → defeat
+      if (!this.scenario.outcome && this.scenario.humansOut(this.surrendered, this.disconnected)) this.scenario.defeat(reason);
+      if (this.scenario.outcome) this.#endScenario();
+      else this.#flushEliminations();
+      return;
+    }
     const alive = this.teams.filter((i) => !this.eliminated.has(i));
     const sides = new Set(alive.map(sideOf));
     const goesOn = sides.size > 1 || (sides.size === 1 && this.sideCount === 1);
@@ -164,9 +185,23 @@ export class Match {
     for (const { team, reason } of this.pendingEliminations.splice(0)) this.onEliminated?.(team, reason);
   }
 
-  #end(winners, winnerAlliance, reason) {
+  /**
+   * [K1a] Scenario outcome → match result: victory = teams in the alliances of the human sides, defeat = all the others
+   * (surrendered teams are never winners). result.scenario = { outcome, reason }.
+   */
+  #endScenario() {
+    if (this.result) return;
+    const { outcome, reason } = this.scenario.outcome;
+    const humanSides = new Set(this.scenario.humanTeams.map(sideOf));
+    const winners = this.teams.filter((i) => humanSides.has(sideOf(i)) === (outcome === 'victory') && !this.surrendered.has(i));
+    this.pendingEliminations.length = 0; // the end screen covers them
+    this.#end(winners, winners.length ? (allianceOf(winners[0]) ?? null) : null, 'scenario', { outcome, reason });
+  }
+
+  #end(winners, winnerAlliance, reason, scenario = null) {
     this.stats.poll(); // final numbers (the last kills of this check)
     this.result = { winner: winners[0] ?? null, winners, winnerAlliance, reason, stats: this.stats.snapshot() };
+    if (scenario) this.result.scenario = scenario; // [K1a]
     this.onEnd?.(this.result);
   }
 }

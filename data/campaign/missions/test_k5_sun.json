@@ -1,0 +1,43 @@
+{
+  "id": "TEST_K5_SUN", "map": "C_M05", "profile": "test",
+  "titleKey": "mission.TEST_K5_SUN.title", "briefingKey": "mission.TEST_K5_SUN.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "exposed" },
+                 { "unit": "vehicle:lightLaserHover", "n": 3, "at": "start", "tag": "movers" },
+                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:u1", "tag": "shaded" } ] },
+    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" } } ],
+  "mechanics": {
+    "sun": { "shade": "m:u", "mode": "cycle", "period": 60, "warn": 5, "burn": 15, "pulse": 1, "damage": 300 }
+  },
+  "objectives": [
+    { "id": "shade", "kind": "main", "textKey": "mission.TEST_K5_SUN.obj.shade", "marker": "m:u1", "start": "active" } ],
+  "triggers": [
+    { "id": "move", "when": { "type": "time", "atLeast": 1 },
+      "do": [ { "type": "order", "target": "tag:movers", "orderType": "move", "to": "m:u1" } ] },
+    { "id": "warnSeen", "when": { "type": "mechanic", "id": "sun", "phase": "warning" },
+      "do": [ { "type": "flag", "id": "warned", "set": true } ] },
+    { "id": "burnSeen", "when": { "type": "mechanic", "id": "sun", "phase": "burn" },
+      "do": [ { "type": "flag", "id": "burned", "set": true } ] },
+    { "id": "tooEarly", "when": { "any": [
+        { "all": [ { "type": "flag", "id": "warned", "is": true }, { "not": { "type": "time", "atLeast": 39.8 } } ] },
+        { "all": [ { "type": "flag", "id": "burned", "is": true }, { "not": { "type": "time", "atLeast": 44.8 } } ] } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "noBurn", "when": { "all": [ { "type": "time", "atLeast": 46 }, { "not": { "type": "flag", "id": "burned", "is": true } } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "earlyDamage", "when": { "all": [ { "not": { "type": "flag", "id": "burned", "is": true } },
+                                             { "type": "destroyed", "target": "tag:exposed", "atLeast": 1 } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "shadeLost", "when": { "any": [ { "type": "destroyed", "target": "tag:shaded", "atLeast": 1 },
+                                            { "type": "destroyed", "target": "tag:movers", "atLeast": 1 } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "win", "when": { "all": [ { "type": "time", "atLeast": 55 }, { "type": "flag", "id": "burned", "is": true },
+                                      { "type": "destroyed", "target": "tag:exposed" },
+                                      { "type": "alive", "target": "tag:shaded", "atLeast": 2 },
+                                      { "type": "alive", "target": "tag:movers", "atLeast": 3 } ] },
+      "do": [ { "type": "objective", "id": "shade", "state": "done" }, { "type": "victory" } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 70 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "expect": "victory", "maxMinutes": 2 }
+}

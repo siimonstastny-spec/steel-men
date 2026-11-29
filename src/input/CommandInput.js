@@ -14,12 +14,13 @@
 import * as THREE from 'three';
 import { findMechPart } from '../units/MechPart.js';
 import { Crew } from '../units/Crew.js';
-import { KEYBINDINGS, ORDER_BUTTONS, CAMERA, PLACEMENT, MATCH_UI, CMD_BUILD, BAY_CREW, WALL_DRAG, SELECTION, FORMATION } from '../config.js';
+import { KEYBINDINGS, ORDER_BUTTONS, CAMERA, PLACEMENT, MATCH_UI, CMD_BUILD, BAY_CREW, WALL_DRAG, SELECTION, FORMATION, SOUND_HOOKS } from '../config.js';
 import { unitTypeKey, preferCombat, isOnScreen } from './SelectionRules.js';
 import { bayCrewCount } from '../game/BayCrew.js';
 import { getSettings } from '../core/Profile.js';
 import { isTargetable, areEnemies } from '../game/Combat.js';
 import { play } from '../audio/Sound.js';
+import { respond, speakerUnit } from '../audio/CrewVoice.js';
 import { setUnitHighlight } from '../core/Highlight.js';
 import { confirmDialog, isConfirmDialogOpen } from '../ui/ConfirmDialog.js';
 import { isServiceBay, bayAssembling, canRepairTarget, repairInterruptible } from '../game/Repair.js';
@@ -123,6 +124,7 @@ export class CommandInput {
     this.downPos = null;
     this.pending = null;     // targeted order waiting for a left click ('move' | 'attackMove' | 'guard' | 'patrol')
     this.selectedWreck = null; // wreck (ArmWreck / SalvageWreck) clicked on the ground – shown in the HUD
+    this.orderKind = null;   // [Z4] 'move' | 'attack' of the order being issued (crew response in #orderAck)
     this.notify = null;      // (text) => short notice in the HUD message line (set by RobotProduction)
     this.boxEl = this.#createBoxElement();
 
@@ -155,6 +157,17 @@ export class CommandInput {
   /** Submits a unit command of the local player (executed in the simulation, see game/commands/unitCommands.js) */
   #submit(type, payload) {
     commandBus.submit({ type, team: localTeam(), ...payload });
+    // [Z4] kind of the crew response of the next #orderAck (an attack wins over moves of the same click)
+    if (SOUND_HOOKS.attackOrders.includes(type)) this.orderKind = 'attack';
+    else if (this.orderKind === null && SOUND_HOOKS.moveOrders.includes(type)) this.orderKind = 'move';
+  }
+
+  /** [Z4] Sound + crew response after the player selected own units (click, Shift+click, double click, box, group) */
+  #selectFeedback() {
+    const unit = speakerUnit(this.selection);
+    if (!unit) return;
+    play(SOUND_HOOKS.selectSound);
+    respond('select', unit);
   }
 
   // ---------- selection ----------
@@ -380,6 +393,7 @@ export class CommandInput {
   #issuePending(e) {
     const name = this.pending;
     this.#setPending(null);
+    this.orderKind = null; // [Z4] set again by #submit
     const queued = e.shiftKey; // Shift = add to the order queue (OrderQueue.js)
     if (name === 'move') { this.#moveOrder(e, true, queued); return; }
     if (name === 'repairUnit') { // repair vehicles: the own unit / building clicked
@@ -443,6 +457,7 @@ export class CommandInput {
     if (!e.repeat && matches(kb.idleBuilder ?? [], e.code)) this.onIdleBuilder?.();
     if (!e.repeat && matches(kb.idleDrill ?? [], e.code)) this.onIdleDrill?.(); // [R6]
     if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && matches(kb.stockWindow ?? [], e.code)) this.onStockWindow?.(); // [F1]
+    if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && matches(kb.jumpToAlert ?? [], e.code)) this.onJumpToAlert?.(); // [Z1] camera to the last announcement
     if (matches(kb.debugXp, e.code)) {
       const own = this.selection.filter((u) => isLocal(u) && !u.isStructure);
       if (own.length) this.#submit('debugXp', { units: ids(own) }); // crews, armed vehicles (own XP), crews inside mechs
@@ -464,6 +479,7 @@ export class CommandInput {
     const units = (this.groups.get(n) ?? []).filter((u) => !u.destroyed && !u.removed);
     if (!units.length) return;
     this.setSelection(units);
+    this.#selectFeedback(); // [Z4]
     // Double tap = centre the camera on the group
     const now = performance.now() / 1000;
     if (this.lastGroupTap.n === n && now - this.lastGroupTap.time < KEYBINDINGS.doubleTapTime) {
@@ -738,7 +754,11 @@ export class CommandInput {
 
   /** Confirmation sound of an order (only when something that can obey is selected) */
   #orderAck() {
-    if (this.selectedMechs.length || this.selectedCrews.length || this.selectedVehicles.length) play('orderAck');
+    const kind = this.orderKind;
+    this.orderKind = null;
+    if (!(this.selectedMechs.length || this.selectedCrews.length || this.selectedVehicles.length)) return;
+    play(SOUND_HOOKS.orderSound);
+    if (kind) respond(kind, speakerUnit(this.selection)); // [Z4] crew answers a move / attack order
   }
 
   /** Wall drag: after WALL_DRAG.startPx the line follows the cursor over the ground */
@@ -813,17 +833,20 @@ export class CommandInput {
     const now = performance.now() / 1000;
     const doubleClick = this.lastUnitClick.unit === unit && now - this.lastUnitClick.time < SELECTION.doubleClickTime;
     this.lastUnitClick = doubleClick ? { unit: null, time: 0 } : { unit, time: now };
-    if (doubleClick && this.#selectSameTypeOnScreen(unit, e.shiftKey)) return;
+    if (doubleClick && this.#selectSameTypeOnScreen(unit, e.shiftKey)) { this.#selectFeedback(); return; }
     if (e.shiftKey) {
       const has = this.selection.includes(unit);
       this.setSelection(has ? this.selection.filter((u) => u !== unit) : [...this.selection, unit]);
+      if (!has) this.#selectFeedback(); // [Z4]
     } else {
       this.select(unit);
+      this.#selectFeedback(); // [Z4]
     }
   }
 
   // Right click: attack enemy / board own mech / collect wreck / move
   #order(e) {
+    this.orderKind = null; // [Z4] set again by #submit
     const mechs = this.selectedMechs;
     const crews = this.selectedCrews;
     const vehicles = this.selectedVehicles;
@@ -874,7 +897,13 @@ export class CommandInput {
 
     // An enemy under the cursor wins even when an own unit stands in front of it (crowded melee),
     // so a right click on the enemy always (re)issues the attack
-    const enemy = mechs.length ? this.#enemyUnderCursor() : null;
+    // [P2711] enemy crewless mech + crews selected: the first crew that can captures it, the mechs only walk there
+    const enemyAny = this.#enemyUnderCursor();
+    if (enemyAny?.isMech && !enemyAny.crew && crews.length && offer('board', crews, enemyAny, { mech: enemyAny.eid }).length) {
+      if (mechs.length) send('move', mechs, { point: pt(this.#pickGround() ?? enemyAny.position) });
+      return;
+    }
+    const enemy = mechs.length ? enemyAny : null;
     if (enemy) {
       send('attack', mechs, { target: enemy.eid });
       return;
@@ -924,7 +953,12 @@ export class CommandInput {
     this.#setPointer(e);
     const point = this.#pickGround();
     if (!point) return;
-    this.#submit('setRally', { structure: s.eid, points: [pt(point)], append: e.shiftKey });
+    // [P2711-W2] a right click on an own assembly bay / an ore deposit stores it as the target of the point (by eid)
+    const bay = this.#bayUnderCursor();
+    const target = bay ?? this.#depositUnderCursor();
+    const p = pt(point);
+    if (target) p.target = target.eid;
+    this.#submit('setRally', { structure: s.eid, points: [p], append: e.shiftKey });
     play('orderAck');
   }
 
@@ -936,13 +970,16 @@ export class CommandInput {
     const armed = this.pending === 'move' || this.pending === 'attackMove' || this.pending === 'patrol' ? this.pending : null;
     if (left && !armed) return false;
     this.#setPending(null);
+    this.orderKind = null; // [Z4] no stale kind from an earlier submit
     this.#pointOrder(armed ?? 'move', point, queued);
+    this.#orderAck(); // [Z4] minimap orders get the same sound + crew response
     return true;
   }
 
   /** Plain move to the ground under the cursor (right click on ground, or the Move order – ignores enemies).
    * The simulation spreads the group in formations (unitCommands.js 'move'). */
   #moveOrder(e, withVehicles = false, queued = false) {
+    this.orderKind = null; // [Z4] a plain move answers "move", never a stale "attack"
     this.#setPointer(e);
     const point = this.#pickGround();
     if (!point) return;
@@ -995,5 +1032,6 @@ export class CommandInput {
     const units = [...this.world.mechs, ...this.world.crews, ...this.world.vehicles] // buildings: click only
       .filter((u) => isLocal(u) && !u.destroyed && !u.inside && inside(u));
     this.setSelection(preferCombat(units), add); // setting "prefer combat units": builders / unarmed crews drop out
+    if (units.length) this.#selectFeedback(); // [Z4]
   }
 }

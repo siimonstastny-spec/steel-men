@@ -10,7 +10,8 @@
 //   above units   health / progress bars (UnitOverlays), wreck tooltip under the cursor
 // --hud-scale (unitless, on :root) = clamp(min(W / 1920, H / 1080), HUD_V2.scaleMin, HUD_V2.scaleMax), updated on resize.
 import * as THREE from 'three';
-import { HUD, HUD_V2, UI_SCALE, ECONOMY_ALERTS, KEYBINDINGS, FORMATION, SIM, GAME_CLOCK, GAME_SPEED, IDLE_BUILDER, IDLE_DRILL, ORE_ICON } from '../config.js';
+import { hudColorsFor } from './playerUiColor.js'; // [C1-hudColor]
+import { HUD, HUD_V2, TEAMS, UI_SCALE, ECONOMY_ALERTS, KEYBINDINGS, FORMATION, SIM, GAME_CLOCK, GAME_SPEED, IDLE_BUILDER, IDLE_DRILL, ORE_ICON } from '../config.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { getSettings, onSettingsChange } from '../core/Profile.js';
 import { formatGameTime, gameSpeed, speedLabel } from '../game/GameSpeed.js';
@@ -142,9 +143,11 @@ export class Hud {
   }
 
   /** Shows the HUD for a started game: production (BuildMenu) and the faction tint */
-  start({ race, buildMenu = null }) {
+  start({ race, buildMenu = null, color = undefined }) {
     this.buildMenu = buildMenu; // economy pages of the option grid + paid production (src/ui/BuildMenu.js)
-    this.applyFaction(race);
+    // [C1-hudColor] color = player colour '#rrggbb'; omitted → colour of the local team (TEAMS), none for an observer
+    const team = localTeam();
+    this.applyFaction(race, color !== undefined ? color : (Number.isInteger(team) && team >= 0 ? TEAMS[team]?.color : null));
     this.root.hidden = false;
     this.refresh();
   }
@@ -273,8 +276,10 @@ export class Hud {
   }
 
   /** Faction colours from stats.json → races[race].uiColor as CSS variables */
-  applyFaction(race) {
-    const c = { ...HUD.fallbackColor, ...(getStats().races?.[race]?.uiColor ?? {}) };
+  applyFaction(race, playerColor = null) {
+    // [C1-hudColor] the player's chosen colour wins over the faction tint (observer / no team / invalid colour: faction as before)
+    const own = playerColor ? hudColorsFor(playerColor) : null;
+    const c = own ?? { ...HUD.fallbackColor, ...(getStats().races?.[race]?.uiColor ?? {}) };
     document.documentElement.style.setProperty('--hud-primary', c.primary);
     document.documentElement.style.setProperty('--hud-accent', c.accent);
     // Neon edges / highlights and the steel panel tint of the faction (hud.css falls back to the menu look)
@@ -548,7 +553,15 @@ export class Hud {
       // The repair button turns into "stop repair" while the selected mechs are being repaired
       const look = name === 'repair' && repairing ? 'stopRepair' : name;
       const isFormation = name === 'formation';
-      const label = isFormation && formation ? t(`formation.${formation}`) : t(`cmd.${look}`); // shows the current mode
+      // [C2-2] a short text (cmd.<look>.short / formation.<mode>.short) wins when i18n has one; otherwise the full text
+      const fullKey = isFormation && formation ? `formation.${formation}` : `cmd.${look}`; // formation shows the current mode
+      const shortKey = `${fullKey}.short`;
+      const shortText = t(shortKey);
+      let label = shortText !== shortKey ? shortText : t(fullKey);
+      if (isFormation && shortText === shortKey) { // [C1-4] "Formace: volná" → two lines ("Formace:" / "volná"; .lbl is white-space: pre-line) so the cell does not clip it
+        const cut = label.indexOf(': ');
+        if (cut > 0) label = `${label.slice(0, cut + 1)}\n${label.slice(cut + 2)}`;
+      }
       const keyText = key ? keyLabel(key) : '';
       const it = this.cmdItemPool[i];
       // Long key names (Delete) are not drawn in the corner – they would be a second text next to the label; the tooltip has them

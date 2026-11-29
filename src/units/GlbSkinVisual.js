@@ -161,7 +161,8 @@ export function skinReady(mech, race) {
 
 /** [basic-m1] Colour of a mounted part: its paint team's (a captured part keeps the painter's until an assembly bay) */
 function paintColor(mech, part) {
-  return TEAMS[part.paintTeam ?? mech.team]?.color ?? TEAMS[mech.team]?.color;
+  const own = mech.paintTeam ?? mech.team; // [P2711-W1] a captured mech keeps its original owner's colours
+  return TEAMS[part.paintTeam ?? own]?.color ?? TEAMS[own]?.color;
 }
 
 /** [basic-m1] 'native' team paint: the owner's colour, luminance clamped (no allocation) */

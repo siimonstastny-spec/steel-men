@@ -15,10 +15,33 @@
 //   allianceIds()                       distinct ids in seat order (order of first appearance)
 //   startOrder(count, alliances, map)   start position index for each seat
 //   clampPlayerCount(value)             settings.playerCount -> PLAYERS.min..MAX_PLAYERS (missing = PLAYERS.default)
+// [K1] Scenario relations (campaign missions only; docs/notes/k1b-tech.md). Without a scenario (null) everything is
+// exactly as above: areHostile = !areAllies. With a scenario a symmetric team × team table holds 'allied' / 'hostile' /
+// 'neutral' (default from the alliances, exceptions from the mission and the action `relation`). It decides only
+// hostility (Combat.areEnemies → targeting, attack orders); fog, victory, research network stay on areAllies.
+//   setRelations(list | null)           [[a, b, 'neutral'|'hostile'|'allied'], …] team pairs; null = no scenario
+//   setRelation(a, b, rel)              one pair (both directions)
+//   relation(a, b)                      'allied' | 'hostile' | 'neutral'
+//   areHostile(a, b)                    Combat.areEnemies – hot path
+//   hashRelations(mix)                  scenario state hash
+//   [K3a] areNeutral(a, b)              both in the table and 'neutral' (Combat collateral hook) – false without a scenario
+//   [K3a] relationsVersion()            grows with every change of the table (flip detection, docs/notes/k3a-forces.md)
 import { MAX_PLAYERS, PLAYERS } from '../config.js';
 
 let table = [];    // team -> alliance id
 let leaders = [];  // team -> lowest team with the same alliance id
+
+const REL_ALLIED = 1;
+const REL_HOSTILE = 2;
+const REL_NEUTRAL = 3;
+const REL_CODE = { allied: REL_ALLIED, hostile: REL_HOSTILE, neutral: REL_NEUTRAL };
+const REL_NAME = ['', 'allied', 'hostile', 'neutral'];
+let relSize = 0;      // teams covered by relCodes
+let relCodes = null;  // Uint8Array relSize × relSize (a * relSize + b), null = no scenario
+let relVersion = 0;   // [K3a] change counter (not simulation state: derived, never hashed)
+
+/** [K3a] Grows with every setRelations / setRelation call – a scenario compares it to react to a relation flip */
+export const relationsVersion = () => relVersion;
 
 /** Everybody alone: [0, 1, …, count - 1] */
 const everybodyAlone = (count) => Array.from({ length: count }, (_, team) => team);
@@ -42,6 +65,74 @@ export function normalizeAlliances(count, arr) {
 export function setAlliances(arr) {
   table = Array.isArray(arr) && arr.every((id) => Number.isInteger(id)) ? [...arr] : [];
   leaders = table.map((id) => table.indexOf(id));
+  setRelations(null); // [K1] a new match starts without scenario relations (the Scenario sets them afterwards)
+}
+
+// ---------- [K1] scenario relations ----------
+
+const inRelations = (t) => Number.isInteger(t) && t >= 0 && t < relSize;
+
+/**
+ * Scenario relations: null = none (areHostile = !areAllies, MP unchanged). A list builds the table from the current
+ * alliances (same alliance = allied, else hostile) and applies the pairs in list order (a later pair wins).
+ * Call after setAlliances (the Scenario constructor does).
+ * @param {Array<[number, number, string]>|null} list
+ */
+export function setRelations(list) {
+  relVersion++;
+  if (!Array.isArray(list)) { relCodes = null; relSize = 0; return; }
+  let n = table.length;
+  for (const r of list) {
+    if (Array.isArray(r) && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= 0 && r[1] >= 0) n = Math.max(n, r[0] + 1, r[1] + 1);
+  }
+  relSize = n;
+  relCodes = new Uint8Array(n * n);
+  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) relCodes[a * n + b] = areAllies(a, b) ? REL_ALLIED : REL_HOSTILE;
+  for (const r of list) if (Array.isArray(r)) setRelation(r[0], r[1], r[2]);
+}
+
+/** One pair, both directions ('allied' | 'hostile' | 'neutral'); a team with itself stays allied. Without relations
+ *  (no scenario) the table is created first from the alliances. Unknown relation / team = ignored. */
+export function setRelation(a, b, rel) {
+  const code = REL_CODE[rel];
+  if (!code || a === b || !Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return;
+  if (relCodes === null || a >= relSize || b >= relSize) {
+    const pairs = [];
+    if (relCodes !== null) for (let x = 0; x < relSize; x++) for (let y = 0; y < relSize; y++) pairs.push([x, y, REL_NAME[relCodes[x * relSize + y]]]);
+    pairs.push([Math.max(a, b), Math.max(a, b), 'allied']); // only widens the table
+    setRelations(pairs);
+  }
+  relCodes[a * relSize + b] = code;
+  relCodes[b * relSize + a] = code;
+  relVersion++;
+}
+
+/** [K3a] Neutral pair of the scenario table (no scenario / outside the table = false). Hot path: Combat collateral. */
+export function areNeutral(a, b) {
+  if (relCodes === null || a === b || !(a >= 0 && a < relSize && b >= 0 && b < relSize)) return false;
+  return relCodes[a * relSize + b] === REL_NEUTRAL;
+}
+
+/** 'allied' | 'hostile' | 'neutral' (without scenario relations: from the alliances) */
+export function relation(a, b) {
+  if (a === b) return 'allied';
+  if (relCodes === null || !inRelations(a) || !inRelations(b)) return areAllies(a, b) ? 'allied' : 'hostile';
+  return REL_NAME[relCodes[a * relSize + b]];
+}
+
+/** Do these teams fight? Hot path (Combat.areEnemies): without scenario relations exactly !areAllies */
+export function areHostile(a, b) {
+  if (relCodes === null) return !areAllies(a, b);
+  if (a === b) return false;
+  if (!(a >= 0 && a < relSize && b >= 0 && b < relSize)) return !areAllies(a, b);
+  return relCodes[a * relSize + b] === REL_HOSTILE;
+}
+
+/** Scenario state hash: table size and every code (nothing without relations) */
+export function hashRelations(mix) {
+  if (relCodes === null) { mix(0); return; }
+  mix(relSize);
+  for (let i = 0; i < relCodes.length; i++) mix(relCodes[i]);
 }
 
 /** Alliance id of a team, or null when the team is not in the table */

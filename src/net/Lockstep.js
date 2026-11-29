@@ -55,6 +55,9 @@
 // Continued match [A2-net] (docs/notes/a2-net.md): option startTick = the saved tick every client replayed to; the
 // turn of startTick + 1 and the D - 1 after it are empty (like turns 0..D-1). Long stall: onStallLong / status.stuckMs;
 // the host may endMatch() (header-only message { z: 1 }) → status.ended + onEnded on every client.
+// Drop policy [K7-net] (docs/notes/k7-net.md): option dropPolicy 'default' (above) | 'never' (co-op campaign): a vanished
+// player is never dropped (no 'playerLeft', no AI takeover, drops from others ignored) – the match simply waits
+// ("waiting for players"), onStallLong offers the host to save and quit. Every client of the match passes the same value.
 import { NET, NET_LEAVE, NET_LEAVE_WIN, SIM, PAUSE, GAME_SPEED, NET_CONTINUE } from '../config.js';
 import { gameSpeed } from '../game/GameSpeed.js';
 import { NET_SECURITY, wellFormedCommand, jsonLength } from './netSecurity.js'; // [MP-SEC]
@@ -83,9 +86,11 @@ export class Lockstep {
    * @param {number[]} [o.aiTeams]    [MP-LEAVE] computer teams (commanded by the host; idle when the host is dropped)
    * @param {object} [o.leaveConfig]  [MP-LEAVE] overrides of NET_LEAVE (selftest)
    * @param {object} [o.leaveWinConfig] [B6] overrides of NET_LEAVE_WIN (selftest)
+   * @param {'default'|'never'} [o.dropPolicy] [K7-net] 'never' = vanished players are waited for, never dropped (co-op)
    * players[].name = lobby nickname (optional, nameOf)
    */
-  constructor({ channel, world, commandBus, players, localTeam, hostId = null, timers = true, now = null, config = null, aiTeams = [], leaveConfig = null, leaveWinConfig = null, startTick = 0, continueConfig = null }) {
+  constructor({ channel, world, commandBus, players, localTeam, hostId = null, timers = true, now = null, config = null, aiTeams = [], leaveConfig = null, leaveWinConfig = null, startTick = 0, continueConfig = null, dropPolicy = 'default' }) {
+    this.neverDrop = dropPolicy === 'never'; // [K7-net]
     this.cfg = { ...NET, ...(config ?? {}) };
     this.lcfg = { ...NET_LEAVE, ...(leaveConfig ?? {}) };
     this.wcfg = { ...NET_LEAVE_WIN, ...(leaveWinConfig ?? {}) }; // [B6]
@@ -750,6 +755,8 @@ export class Lockstep {
    */
   #continuesWithout(team, gone) {
     if (this.retiredFrom.has(team)) return true;
+    if (this.neverDrop) return false; // [K7-net] co-op: always wait for the player
+
     let playing = 0;
     for (const p of this.players) {
       if (p.team === team || gone.has(p.team) || this.dropFrom.has(p.team) || this.retiredFrom.has(p.team)) continue;
@@ -771,6 +778,7 @@ export class Lockstep {
 
   /** Coordinator: drops a vanished player once the grace time is over and nobody holds more of its turns */
   #maybeDrop(now) {
+    if (this.neverDrop) return; // [K7-net]
     if (!this.isPlayer || !this.status.left.length || this.dropFrom.has(this.localTeam)) return;
     const gone = new Set(this.status.left);
     if (this.#coordinatorTeam(gone) !== this.localTeam) return;
@@ -819,6 +827,7 @@ export class Lockstep {
    * disconnected). Everybody still repeats `k`, but only the coordinator's copy counts.
    */
   #receiveDrops(fromTeam, k) {
+    if (this.neverDrop) return; // [K7-net] nobody drops anybody (a peer on another policy is ignored)
     const gone = new Set(this.status.left);
     if (fromTeam !== this.#coordinatorTeam(gone)) return;
     for (const team of this.teams) {

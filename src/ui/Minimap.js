@@ -6,7 +6,7 @@
 // Terrain and fog are drawn normally (live). Own units/buildings stay live (the player must see and order them);
 // allies and enemies are refreshed only when the sweep passes over them and fade (afterglow) until the next pass.
 import * as THREE from 'three';
-import { MINIMAP, TEAMS, R2, PLAYERS_UI, MAPS, RADAR, N2_UI, AIR, MAP_TERRAIN, MAP_STYLE } from '../config.js';
+import { OBJECTIVE_MARKER, MINIMAP, TEAMS, R2, PLAYERS_UI, MAPS, RADAR, N2_UI, AIR, MAP_TERRAIN, MAP_STYLE } from '../config.js';
 import { CELL } from '../game/AsciiMap.js'; // [MAPS] cell types of ASCII maps
 import { isLocal, localTeam } from '../core/LocalPlayer.js';
 import { areAllies } from '../game/Alliances.js'; // [N5a] alliances API
@@ -14,6 +14,7 @@ import { terrainHeight } from '../core/SceneSetup.js';
 import { getStats } from '../data/Stats.js';
 import { drawMinimapMarks, submitPing, isPingClick } from './Pings.js'; // [N7]
 import { drawStrikeMarks } from './SuperweaponUi.js'; // [A9-F4a] superweapon strikes on the way
+import { hudColorsFor } from './playerUiColor.js'; // [C1-hudColor]
 
 const MINIMAP_ORDER_EVENT = 'steelmen:minimapOrder'; // same name in input/CommandInput.js
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]]; // screen corners (NDC) for the camera view outline
@@ -71,6 +72,7 @@ export class Minimap {
     this.ctx = this.canvas.getContext('2d');
     this.overlay = null;
     this.trail = null;
+    this.markers = null;          // [C1-4] setMarkers()
     this.radarRace = undefined;   // race the radar layers were built for
     this.radarColor = RADAR.fallbackColor; // stats are not loaded yet here: the race colour is applied lazily in update()
     this.#buildLayers();
@@ -118,6 +120,7 @@ export class Minimap {
     this.ctx = null;
     this.canvas = null;
     this.onFocus = null;
+    this.markers = null;
   }
 
   // ---------- coordinates ----------
@@ -271,7 +274,10 @@ export class Minimap {
   #applyRace() {
     const race = this.world.economy?.races?.[localTeam()];
     this.radarRace = race;
-    const primary = getStats().races?.[race]?.uiColor?.primary;
+    // [C1-hudColor] the player's chosen colour (same function as the HUD); observer / invalid colour: the race colour as before
+    const team = localTeam();
+    const own = Number.isInteger(team) && team >= 0 ? hudColorsFor(TEAMS[team]?.color)?.primary : null;
+    const primary = own ?? getStats().races?.[race]?.uiColor?.primary;
     this.radarColor = typeof primary === 'string' && /^#[0-9a-f]{6}$/i.test(primary) ? primary : RADAR.fallbackColor;
     this.#buildLayers();
   }
@@ -459,7 +465,41 @@ export class Minimap {
     ctx.globalAlpha = 1;
     drawMinimapMarks(ctx, this._toMiniFn, this.world); // [N7] pings + lost arms of the own team
     drawStrikeMarks(ctx, n, this.world, this.time); // [A9-F4a] impact circles of superweapon strikes (all teams see them)
+    this.#drawMarkers(ctx, dotScale);
     this.#drawView(ctx);
+  }
+
+  /**
+   * [C1-4] General marks drawn above the units: list of { x, z, color } in world coordinates (the caller decides what is shown,
+   * e.g. ObjectiveMarkers). The array is kept by reference and may be mutated in place by the owner; setMarkers(null) clears it.
+   */
+  setMarkers(list) { this.markers = list ?? null; }
+
+  // Pulsing diamond + ring per mark (no allocations: toMini inline)
+  #drawMarkers(ctx, scale) {
+    const list = this.markers;
+    if (!list?.length) return;
+    const M = OBJECTIVE_MARKER;
+    const size = this.world.map.size;
+    const pulse = (Math.sin(this.time * M.minimapPulseSpeed) + 1) / 2;
+    const r = M.minimapRadius * scale;
+    ctx.lineWidth = M.minimapLineWidth;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const x = (m.x / size + 0.5) * this.mapSize, y = (m.z / size + 0.5) * this.mapSize;
+      ctx.fillStyle = m.color;
+      ctx.strokeStyle = m.color;
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1 - pulse * 0.7;
+      ctx.beginPath();
+      ctx.arc(x, y, (M.minimapRingRadius + pulse * M.minimapRingRadius * 0.4) * scale, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
 
   // Outline of what the camera sees: screen corners projected onto the ground plane

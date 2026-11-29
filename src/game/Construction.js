@@ -18,6 +18,7 @@ import { modelFootprint } from '../units/Structure.js';
 import { commandBus } from './commands/CommandBus.js';
 import { newTicket, eidsOf, quantizeYaw } from './commands/buildCommands.js'; // also registers the build commands
 import { buildFactor } from './Auras.js'; // [A9-buildings]
+import { announce } from '../audio/Announcer.js'; // [Z4] "Cannot build there."
 
 /**
  * Ground box (world axes) of a footprint turned to ANY yaw: the bounding box of the turned rectangle (pathfinding
@@ -291,7 +292,7 @@ export class PlacementGhost {
    */
   confirm(point, keep = false) {
     this.move(point);
-    if (!this.valid || !this.object) return false;
+    if (!this.valid || !this.object) { if (this.object) announce('buildInvalid'); return false; } // [Z4] local placement only (presentation)
     const reason = this.blockedReason?.() ?? '';
     if (reason) { this.onPlaced?.({ error: 'limit', reason }); this.cancel(); return true; }
     const { x, z } = point;

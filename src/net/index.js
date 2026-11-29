@@ -5,3 +5,4 @@
 export { createTransport, RoomTransport, BroadcastTransport, P2PTransport } from './transports/index.js';
 export { Lobby, normalizeCode, roomName } from './Lobby.js';
 export { Lockstep } from './Lockstep.js';
+export { CoopSession, coopMatchInfo, loadCoopDef } from './CoopSession.js'; // [K7-net] co-op campaign (docs/notes/k7-net.md)

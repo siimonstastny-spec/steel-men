@@ -1,44 +1,74 @@
 {
   "_doc": {
-    "about": "Synthesized retro sounds (src/audio/Sound.js + Synth.js). Nothing here touches the simulation.",
-    "events": "eventName -> { synth: patchId } | { file: 'path.ogg', synth?: fallbackPatchId } | { alias: otherEvent }. Optional: category ('effects'|'ui'), gain, priority (voice stealing weight), minIntervalMs, maxPerEvent. A file path is relative to AUDIO.basePath (sounds/). Missing file -> synth fallback, else silent.",
+    "about": "Sound events (src/audio/Sound.js + Synth.js), announcements (Announcer.js), loops (Loops.js). Nothing here touches the simulation.",
+    "events": "eventName -> { synth: patchId } | { files: ['a.mp3', 'b.mp3'], synth?: fallbackPatchId } | { file: 'a.ogg', synth? } | { alias: otherEvent }. Optional: category ('effects'|'ui'|'alerts'), gain, priority (voice stealing weight), minIntervalMs, maxPerEvent, pitchVar / gainVar (± fraction per play; default = patch's, else AUDIO), global (true = no distance falloff, no fog), radio (true = AUDIO.radioPresets.default, or a preset name: band-pass 300-3400 Hz, soft clip, hiss, radioClick before / after). File processing (s of the file): start, end (0 = file end), fadeIn, fadeOut, rate (playbackRate × random pitch). File paths are relative to AUDIO.basePath (sounds/) unless absolute (http:, /, ./). Variants alternate, never the same one twice in a row. Files are decoded by preloadSounds() (match loading) or on first use; until decoded / when missing the synth plays, without synth silence.",
+    "announcementClasses": "class -> { rank (higher jumps the queue), earcon: default eventName, duckGain? (effects bus × this while it plays, default AUDIO.announcer.duckGain), earconWithVoice? (false = the earcon plays only when the voice is off or its file is missing) }",
+    "unitSounds": "UnitSounds.js (Z5): updateHz scans/s; maxEngines nearest moving vehicles get a loop (engines: mobility.movementType -> event, 'default' for others; idle true = also standing vehicles); engineMinSpeed units/s; drill: vehicle.activity == activity plays event instead of the engine; steps: maxMechs nearest walking mechs (speed > minSpeed), one step per intervalAtRef s at the legs' walk-animation reference speed (shorter when faster, not below minInterval), pitch (massRef / mech mass)^massExponent clamped to minRate..maxRate; servo: mechs within maxDistance that turn by yawThreshold rad or switch attack target, at most once per cooldownMs. Hostile units hidden by fog are silent.",
+    "crew": "Crew responses (CrewVoice.respond): enabled, speakers (folders), lines kind -> { line (file prefix), count (variants _0.._count-1), cooldownMs }, event = event fields (gain, radio …) over AUDIO.crewEvent. File = AUDIO.basePath + AUDIO.crewPath ('voice/crew/{speaker}/{line}_{n}.wav'). Off by settings.audio.unitVoices.",
+    "announcements": "id -> { class, cooldownMs? (per id, real time), earcon?: eventName (default = class earcon), voice?: voiceLineId, duckGain? }. Announcer.announce(id, { position? }); the id need not be an event. Ids without a hook yet are prepared for later phases.",
+    "voices": "Voice lines: file = AUDIO.basePath + AUDIO.voicePath ('voice/{voice}/{id}.wav'), {voice} = settings.audio.voice ('female'|'male'; 'off' = earcon only), {id} = announcement 'voice'. enabled false = no voice at all (until the files exist: avoids 404s). event = event fields of every voice line over AUDIO.voiceEvent (gain, radio, start, end, fadeOut …). preloadSounds() loads only the chosen speaker.",
+    "loops": "Loops.startLoop(eventName, { position }) loops any event: a file between start and end, else the synth patch holding its sustain (layers: a, d, s; st / r / notes / delay ignored).",
     "patches": "patchId -> { layers: [1-3 layers], gain?, pitchVar?, gainVar? }",
     "layer": "type: square|sawtooth|triangle|sine|pulse25|pulse12 (oscillators) or white|pink|crunch (noise). freq/freqEnd Hz (noise: rate/rateEnd = playback rate), sweep 'exp'|'lin', sweepTime s (default = layer length). Envelope a (attack), d (decay), s (sustain level 0-1), st (sustain time), r (release) in s; gain = peak; delay = start offset s. filter { type lowpass|highpass|bandpass, freq, freqEnd?, q?, time? }. notes [[semitones, start s, duration s, gain?], ...] = jingle on one oscillator (a/r used per note, freq = base note).",
     "weapons": "weapon id (stats.json) -> event; weapons not listed fall back by their data (Sound.js weaponSoundEvent)"
   },
   "events": {
-    "shotCannon":        { "synth": "shotCannon", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 4 },
-    "shotGatling":       { "synth": "shotGatling", "priority": 1, "minIntervalMs": 60, "maxPerEvent": 3, "gain": 0.8 },
-    "shotLaser":         { "synth": "shotLaser", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 4 },
-    "shotPlasma":        { "synth": "shotPlasma", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 4 },
-    "shotRocket":        { "synth": "shotRocket", "priority": 2, "minIntervalMs": 70, "maxPerEvent": 4 },
-    "shotFlame":         { "synth": "shotFlame", "priority": 1, "minIntervalMs": 90, "maxPerEvent": 2 },
-    "shotRifle":         { "synth": "shotRifle", "priority": 1, "minIntervalMs": 45, "maxPerEvent": 4 },
-    "shotPulse":         { "synth": "shotPulse", "priority": 3, "minIntervalMs": 120, "maxPerEvent": 2 },
-    "shotArtillery":     { "synth": "shotArtillery", "priority": 3, "minIntervalMs": 90, "maxPerEvent": 3 },
-    "meleeHit":          { "synth": "meleeHit", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 3 },
-    "impact":            { "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.7 },
-    "explosionSmall":    { "synth": "explosionSmall", "priority": 4, "minIntervalMs": 60, "maxPerEvent": 4 },
+    "shotCannon":        { "files": ["sfx/shotCannon.mp3"], "end": 1.6, "fadeOut": 0.4, "synth": "shotCannon", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 4 },
+    "shotGatling":       { "files": ["sfx/shotGatling.mp3"], "synth": "shotGatling", "priority": 1, "minIntervalMs": 60, "maxPerEvent": 3, "gain": 0.8 },
+    "shotLaser":         { "files": ["sfx/shotLaser_0.ogg", "sfx/shotLaser_1.ogg", "sfx/shotLaser_2.ogg", "sfx/shotLaser_3.ogg", "sfx/shotLaser_4.ogg"], "synth": "shotLaser", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 4 },
+    "shotPlasma":        { "files": ["sfx/shotPlasma_0.ogg", "sfx/shotPlasma_1.ogg", "sfx/shotPlasma_2.ogg", "sfx/shotPlasma_3.ogg", "sfx/shotPlasma_4.ogg"], "synth": "shotPlasma", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 4 },
+    "shotRocket":        { "files": ["sfx/shotRocket.mp3"], "synth": "shotRocket", "priority": 2, "minIntervalMs": 70, "maxPerEvent": 4 },
+    "shotFlame":         { "files": ["sfx/shotFlame.mp3"], "synth": "shotFlame", "priority": 1, "minIntervalMs": 90, "maxPerEvent": 2 },
+    "shotRifle":         { "files": ["sfx/shotRifle.mp3"], "synth": "shotRifle", "priority": 1, "minIntervalMs": 45, "maxPerEvent": 4 },
+    "shotPulse":         { "files": ["sfx/shotPulse_0.ogg", "sfx/shotPulse_1.ogg", "sfx/shotPulse_2.ogg", "sfx/shotPulse_3.ogg", "sfx/shotPulse_4.ogg"], "synth": "shotPulse", "priority": 3, "minIntervalMs": 120, "maxPerEvent": 2 },
+    "shotArtillery":     { "files": ["sfx/shotArtillery.mp3"], "end": 1.8, "fadeOut": 0.5, "synth": "shotArtillery", "priority": 3, "minIntervalMs": 90, "maxPerEvent": 3 },
+    "meleeHit":          { "alias": "meleeCrush" },
+    "meleeCrush":        { "files": ["sfx/meleeCrush_0.ogg", "sfx/meleeCrush_1.ogg", "sfx/meleeCrush_2.ogg", "sfx/meleeCrush_3.ogg", "sfx/meleeCrush_4.ogg"], "synth": "meleeHit", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 3 },
+    "meleeSlash":        { "files": ["sfx/meleeSlash_0.ogg", "sfx/meleeSlash_1.ogg", "sfx/meleeSlash_2.ogg", "sfx/meleeSlash_3.ogg", "sfx/meleeSlash_4.ogg"], "synth": "meleeHit", "priority": 2, "minIntervalMs": 50, "maxPerEvent": 3 },
+    "impact":            { "alias": "impactMetal" },
+    "impactMetal":       { "files": ["sfx/impactMetal_0.ogg", "sfx/impactMetal_1.ogg", "sfx/impactMetal_2.ogg", "sfx/impactMetal_3.ogg", "sfx/impactMetal_4.ogg"], "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.7 },
+    "impactGround":      { "files": ["sfx/impactGround_0.ogg", "sfx/impactGround_1.ogg", "sfx/impactGround_2.ogg", "sfx/impactGround_3.ogg", "sfx/impactGround_4.ogg"], "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.7 },
+    "impactEnergy":      { "files": ["sfx/impactEnergy_0.ogg", "sfx/impactEnergy_1.ogg"], "end": 0.5, "fadeOut": 0.15, "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.6 },
+    "explosionSmall":    { "files": ["sfx/explosionSmall.mp3"], "synth": "explosionSmall", "priority": 4, "minIntervalMs": 60, "maxPerEvent": 4 },
     "explosion":         { "alias": "explosionSmall" },
-    "explosionLarge":    { "synth": "explosionLarge", "priority": 5, "minIntervalMs": 90, "maxPerEvent": 3 },
-    "explosionBuilding": { "synth": "explosionBuilding", "priority": 6, "minIntervalMs": 150, "maxPerEvent": 2 },
-    "armDropped":        { "synth": "armDropped", "priority": 3, "minIntervalMs": 80, "maxPerEvent": 2 },
-    "mechDestroyed":     { "synth": "mechDestroyed", "priority": 6, "minIntervalMs": 120, "maxPerEvent": 2 },
-    "crewBoard":         { "synth": "crewBoard", "priority": 3, "minIntervalMs": 100, "maxPerEvent": 2 },
+    "explosionLarge":    { "files": ["sfx/explosionLarge.mp3"], "synth": "explosionLarge", "priority": 5, "minIntervalMs": 90, "maxPerEvent": 3 },
+    "explosionBuilding": { "files": ["sfx/explosionBuilding.mp3"], "synth": "explosionBuilding", "priority": 6, "minIntervalMs": 150, "maxPerEvent": 2 },
+    "armDropped":        { "files": ["sfx/armDropped_0.ogg", "sfx/armDropped_1.ogg", "sfx/armDropped_2.ogg", "sfx/armDropped_3.ogg", "sfx/armDropped_4.ogg"], "synth": "armDropped", "priority": 3, "minIntervalMs": 80, "maxPerEvent": 2 },
+    "mechDestroyed":     { "files": ["sfx/mechDestroyed.mp3"], "end": 3, "fadeOut": 0.8, "synth": "mechDestroyed", "priority": 6, "minIntervalMs": 120, "maxPerEvent": 2 },
+    "crewBoard":         { "files": ["sfx/crewBoard_0.ogg", "sfx/crewBoard_1.ogg", "sfx/crewBoard_2.ogg"], "synth": "crewBoard", "priority": 3, "minIntervalMs": 100, "maxPerEvent": 2 },
+    "shotRailgun":       { "files": ["sfx/shotRailgun.mp3"], "synth": "shotLaser", "priority": 3, "minIntervalMs": 90, "maxPerEvent": 3 },
+    "mechStep":          { "files": ["sfx/mechStep.mp3"], "priority": 1, "minIntervalMs": 60, "maxPerEvent": 4, "gain": 0.6 },
+    "mechServo":         { "files": ["sfx/mechServo.mp3"], "priority": 1, "minIntervalMs": 300, "maxPerEvent": 2, "gain": 0.5 },
+    "engineTracked":     { "files": ["sfx/engineTracked.mp3"], "synth": "loopEngine", "priority": 2, "gain": 0.5 },
+    "drillLoop":         { "files": ["sfx/drillLoop.mp3"], "synth": "loopEngine", "priority": 2, "gain": 0.4 },
+    "jumpJet":           { "files": ["sfx/jumpJet_0.ogg", "sfx/jumpJet_1.ogg", "sfx/jumpJet_2.ogg", "sfx/jumpJet_3.ogg", "sfx/jumpJet_4.ogg"], "end": 1.6, "fadeOut": 0.5, "priority": 3, "minIntervalMs": 100, "maxPerEvent": 3 },
+    "buildPlace":        { "files": ["sfx/buildPlace_0.ogg", "sfx/buildPlace_1.ogg", "sfx/buildPlace_2.ogg", "sfx/buildPlace_3.ogg", "sfx/buildPlace_4.ogg"], "priority": 4, "minIntervalMs": 100, "maxPerEvent": 2 },
+    "cloakOn":           { "files": ["sfx/cloakOn_0.ogg"], "priority": 3, "minIntervalMs": 150, "maxPerEvent": 2 },
+    "engineHover":       { "files": ["sfx/engineHover_0.ogg", "sfx/engineHover_1.ogg", "sfx/engineHover_2.ogg", "sfx/engineHover_3.ogg", "sfx/engineHover_4.ogg"], "synth": "loopEngine", "priority": 2, "gain": 0.5 },
 
-    "buildingComplete":  { "synth": "jingleBuilding", "category": "ui", "priority": 10, "minIntervalMs": 600, "maxPerEvent": 1 },
-    "unitReady":         { "synth": "jingleUnit", "category": "ui", "priority": 10, "minIntervalMs": 400, "maxPerEvent": 1 },
-    "researchComplete":  { "synth": "jingleResearch", "category": "ui", "priority": 10, "minIntervalMs": 800, "maxPerEvent": 1 },
-    "lowPower":          { "synth": "jingleLowPower", "category": "ui", "priority": 10, "minIntervalMs": 1500, "maxPerEvent": 1 },
-    "lowFunds":          { "synth": "jingleLowFunds", "category": "ui", "priority": 10, "minIntervalMs": 1500, "maxPerEvent": 1 },
-    "baseUnderAttack":   { "synth": "jingleAttack", "category": "ui", "priority": 10, "minIntervalMs": 2000, "maxPerEvent": 1 },
-    "partLost":          { "synth": "jinglePartLost", "category": "ui", "priority": 9, "minIntervalMs": 600, "maxPerEvent": 1 },
-    "ping":              { "synth": "ping", "category": "ui", "priority": 9, "minIntervalMs": 300, "maxPerEvent": 2 },
+    "buildingComplete":  { "synth": "jingleBuilding", "category": "alerts", "priority": 10, "minIntervalMs": 600, "maxPerEvent": 1 },
+    "unitReady":         { "synth": "jingleUnit", "category": "alerts", "priority": 10, "minIntervalMs": 400, "maxPerEvent": 1 },
+    "researchComplete":  { "synth": "jingleResearch", "category": "alerts", "priority": 10, "minIntervalMs": 800, "maxPerEvent": 1 },
+    "lowPower":          { "synth": "jingleLowPower", "category": "alerts", "priority": 10, "minIntervalMs": 1500, "maxPerEvent": 1 },
+    "lowFunds":          { "synth": "jingleLowFunds", "category": "alerts", "priority": 10, "minIntervalMs": 1500, "maxPerEvent": 1 },
+    "baseUnderAttack":   { "synth": "jingleAttack", "category": "alerts", "priority": 10, "minIntervalMs": 2000, "maxPerEvent": 1 },
+    "partLost":          { "synth": "jinglePartLost", "category": "alerts", "priority": 9, "minIntervalMs": 600, "maxPerEvent": 1 },
+    "ping":              { "files": ["sfx/earconSignal_0.ogg"], "synth": "ping", "category": "alerts", "priority": 9, "minIntervalMs": 300, "maxPerEvent": 2 },
 
-    "uiClick":           { "synth": "uiClick", "category": "ui", "priority": 8, "minIntervalMs": 30, "maxPerEvent": 2 },
-    "uiHover":           { "synth": "uiHover", "category": "ui", "priority": 7, "minIntervalMs": 40, "maxPerEvent": 1 },
-    "uiError":           { "synth": "uiError", "category": "ui", "priority": 8, "minIntervalMs": 150, "maxPerEvent": 1 },
-    "orderAck":          { "synth": "orderAck", "category": "ui", "priority": 8, "minIntervalMs": 80, "maxPerEvent": 1 }
+    "earconCritical":    { "synth": "earconCritical", "category": "alerts", "priority": 10, "minIntervalMs": 300, "maxPerEvent": 1 },
+    "earconWarning":     { "synth": "earconWarning", "category": "alerts", "priority": 10, "minIntervalMs": 300, "maxPerEvent": 1 },
+    "earconInfo":        { "synth": "earconInfo", "category": "alerts", "priority": 10, "minIntervalMs": 300, "maxPerEvent": 1 },
+    "earconSignal":      { "alias": "ping" },
+    "radioClick":        { "synth": "radioClick", "category": "alerts", "priority": 10, "minIntervalMs": 0, "maxPerEvent": 2, "pitchVar": 0.04, "gainVar": 0.05 },
+
+    "loopEngine":        { "synth": "loopEngine", "priority": 2, "gain": 0.5 },
+
+    "uiClick":           { "files": ["sfx/uiClick_0.ogg"], "synth": "uiClick", "category": "ui", "priority": 8, "minIntervalMs": 30, "maxPerEvent": 2 },
+    "uiHover":           { "files": ["sfx/uiHover_0.ogg"], "synth": "uiHover", "category": "ui", "priority": 7, "minIntervalMs": 40, "maxPerEvent": 1 },
+    "uiError":           { "files": ["sfx/uiError_0.ogg"], "synth": "uiError", "category": "ui", "priority": 8, "minIntervalMs": 150, "maxPerEvent": 1 },
+    "uiOpen":            { "files": ["sfx/uiOpen_0.ogg"], "synth": "uiClick", "category": "ui", "priority": 7, "minIntervalMs": 80, "maxPerEvent": 1 },
+    "select":            { "files": ["sfx/select_0.ogg"], "synth": "orderAck", "category": "ui", "priority": 8, "minIntervalMs": 80, "maxPerEvent": 1 },
+    "orderAck":          { "files": ["sfx/orderAck_0.ogg"], "synth": "orderAck", "category": "ui", "priority": 8, "minIntervalMs": 80, "maxPerEvent": 1 }
   },
   "patches": {
     "shotCannon": { "pitchVar": 0.06, "gainVar": 0.1, "layers": [
@@ -140,6 +170,28 @@
       { "type": "pulse12", "freq": 1046.5, "a": 0.003, "r": 0.04, "gain": 0.06,
         "notes": [[0, 0, 0.06], [12, 0.11, 0.08]] } ] },
 
+    "earconCritical": { "pitchVar": 0, "gainVar": 0, "layers": [
+      { "type": "sawtooth", "freq": 620, "a": 0.01, "r": 0.04, "gain": 0.16, "filter": { "type": "lowpass", "freq": 2600 },
+        "notes": [[0, 0, 0.22], [5, 0.24, 0.22], [0, 0.48, 0.22], [5, 0.72, 0.3]] },
+      { "type": "square", "freq": 155, "a": 0.01, "r": 0.1, "gain": 0.1, "filter": { "type": "lowpass", "freq": 600 },
+        "notes": [[0, 0, 0.46], [0, 0.48, 0.54]] } ] },
+    "earconWarning": { "pitchVar": 0, "gainVar": 0, "layers": [
+      { "type": "pulse25", "freq": 740, "a": 0.004, "r": 0.06, "gain": 0.2,
+        "notes": [[0, 0, 0.16], [-5, 0.2, 0.3]] },
+      { "type": "triangle", "freq": 185, "a": 0.004, "r": 0.1, "gain": 0.24,
+        "notes": [[0, 0, 0.18], [-5, 0.2, 0.3]] } ] },
+    "earconInfo": { "pitchVar": 0, "gainVar": 0, "layers": [
+      { "type": "sine", "freq": 659.25, "a": 0.004, "r": 0.08, "gain": 0.32,
+        "notes": [[0, 0, 0.1], [5, 0.11, 0.1], [12, 0.22, 0.22]] },
+      { "type": "pulse12", "freq": 1318.5, "a": 0.003, "r": 0.04, "gain": 0.05,
+        "notes": [[0, 0, 0.06], [5, 0.11, 0.06], [12, 0.22, 0.1]] } ] },
+    "radioClick": { "pitchVar": 0.04, "gainVar": 0.05, "layers": [
+      { "type": "crunch", "rate": 1, "a": 0.001, "d": 0.035, "gain": 0.35, "filter": { "type": "bandpass", "freq": 2200, "q": 1.5 } },
+      { "type": "square", "freq": 1800, "freqEnd": 900, "a": 0.001, "d": 0.02, "gain": 0.06 } ] },
+    "loopEngine": { "pitchVar": 0.05, "gainVar": 0, "layers": [
+      { "type": "sawtooth", "freq": 55, "a": 0.15, "d": 0.2, "s": 0.8, "gain": 0.3, "filter": { "type": "lowpass", "freq": 420, "q": 2 } },
+      { "type": "pink", "rate": 0.6, "a": 0.15, "d": 0.2, "s": 0.7, "gain": 0.18, "filter": { "type": "bandpass", "freq": 300, "q": 1.2 } } ] },
+
     "uiClick": { "pitchVar": 0.02, "gainVar": 0, "layers": [
       { "type": "pulse25", "freq": 1400, "freqEnd": 950, "a": 0.001, "d": 0.03, "gain": 0.22 } ] },
     "uiHover": { "pitchVar": 0.02, "gainVar": 0, "layers": [
@@ -150,6 +202,80 @@
     "orderAck": { "pitchVar": 0.02, "gainVar": 0, "layers": [
       { "type": "pulse25", "freq": 880, "a": 0.002, "r": 0.03, "gain": 0.18,
         "notes": [[0, 0, 0.04], [5, 0.05, 0.06]] } ] }
+  },
+  "unitSounds": {
+    "updateHz": 10,
+    "maxEngines": 6,
+    "engineMinSpeed": 0.5,
+    "idle": false,
+    "engines": { "hover": "engineHover", "air": "engineHover", "ground": "engineTracked", "default": "engineTracked" },
+    "drill": { "activity": "harvesting", "event": "drillLoop" },
+    "steps": { "event": "mechStep", "maxMechs": 4, "minSpeed": 0.5, "intervalAtRef": 0.55, "minInterval": 0.22,
+               "massRef": 150, "massExponent": 0.5, "minRate": 0.75, "maxRate": 1.3 },
+    "servo": { "event": "mechServo", "maxDistance": 90, "yawThreshold": 0.6, "cooldownMs": 1500 }
+  },
+  "announcementClasses": {
+    "critical": { "rank": 3, "earcon": "earconCritical", "duckGain": 0.35, "earconWithVoice": false },
+    "warning":  { "rank": 2, "earcon": "earconWarning", "duckGain": 0.5, "earconWithVoice": false },
+    "info":     { "rank": 1, "earcon": "earconInfo", "duckGain": 0.6, "earconWithVoice": false },
+    "signal":   { "rank": 0, "earcon": "earconSignal", "duckGain": 0.7 }
+  },
+  "crew": {
+    "enabled": true,
+    "speakers": ["fenrir", "onyx", "george", "kore"],
+    "lines": {
+      "select": { "line": "crewSelect", "count": 5, "cooldownMs": 1200 },
+      "move":   { "line": "crewMove", "count": 5, "cooldownMs": 900 },
+      "attack": { "line": "crewAttack", "count": 4, "cooldownMs": 900 }
+    },
+    "event": { "gain": 0.9, "radio": true }
+  },
+  "voices": {
+    "enabled": true,
+    "event": { "gain": 1, "radio": true }
+  },
+  "announcements": {
+    "baseUnderAttack":        { "class": "critical", "cooldownMs": 25000, "earcon": "baseUnderAttack", "voice": "baseUnderAttack" },
+    "unitsUnderAttack":       { "class": "warning", "cooldownMs": 20000, "voice": "unitsUnderAttack" },
+    "harvesterUnderAttack":   { "class": "warning", "cooldownMs": 20000, "voice": "harvesterUnderAttack" },
+    "allyUnderAttack":        { "class": "warning", "cooldownMs": 30000, "voice": "allyUnderAttack" },
+    "superweaponLaunchEnemy": { "class": "critical", "cooldownMs": 5000, "voice": "superweaponLaunchEnemy" },
+    "superweaponLaunchOwn":   { "class": "info", "cooldownMs": 5000, "voice": "superweaponLaunchOwn" },
+    "superweaponReady":       { "class": "info", "cooldownMs": 10000, "voice": "superweaponReady" },
+    "superweaponDetected":    { "class": "warning", "cooldownMs": 30000, "voice": "superweaponDetected" },
+    "lowPower":               { "class": "warning", "cooldownMs": 20000, "earcon": "lowPower", "voice": "lowPower" },
+    "powerRestored":          { "class": "info", "cooldownMs": 20000, "voice": "powerRestored" },
+    "lowFunds":               { "class": "warning", "cooldownMs": 1500, "earcon": "lowFunds", "voice": "lowFunds" },
+    "oreDepleted":            { "class": "warning", "cooldownMs": 10000, "voice": "oreDepleted" },
+    "buildingComplete":       { "class": "info", "cooldownMs": 600, "earcon": "buildingComplete", "voice": "buildingComplete" },
+    "unitReady":              { "class": "info", "cooldownMs": 1000, "earcon": "unitReady", "voice": "unitReady" },
+    "researchComplete":       { "class": "info", "cooldownMs": 800, "earcon": "researchComplete", "voice": "researchComplete" },
+    "partReady":              { "class": "info", "cooldownMs": 1000, "voice": "partReady" },
+    "unitLost":               { "class": "warning", "cooldownMs": 4000, "voice": "unitLost" },
+    "buildingLost":           { "class": "warning", "cooldownMs": 4000, "voice": "buildingLost" },
+    "partLost":               { "class": "warning", "cooldownMs": 600, "earcon": "partLost", "voice": "partLost" },
+    "crewLost":               { "class": "warning", "cooldownMs": 4000, "voice": "crewLost" },
+    "unitPromoted":           { "class": "info", "cooldownMs": 2000, "voice": "unitPromoted" },
+    "stealthDetected":        { "class": "warning", "cooldownMs": 15000, "voice": "stealthDetected" },
+    "victory":                { "class": "critical", "cooldownMs": 60000, "earcon": "earconInfo", "voice": "victory", "duckGain": 0.3 },
+    "defeat":                 { "class": "critical", "cooldownMs": 60000, "voice": "defeat", "duckGain": 0.3 },
+    "mechReady":              { "class": "info", "cooldownMs": 1000, "earcon": "unitReady", "voice": "mechReady" },
+    "vehicleReady":           { "class": "info", "cooldownMs": 1000, "earcon": "unitReady", "voice": "vehicleReady" },
+    "crewReady":              { "class": "info", "cooldownMs": 1000, "earcon": "unitReady", "voice": "crewReady" },
+    "allySignal":             { "class": "signal", "cooldownMs": 3000, "earcon": "ping", "voice": "allySignal" },
+    "supplyIncoming":         { "class": "info", "cooldownMs": 5000, "voice": "supplyIncoming" },
+    "playerJoined":           { "class": "info", "cooldownMs": 2000, "voice": "playerJoined" },
+    "playerLeft":             { "class": "warning", "cooldownMs": 2000, "voice": "playerLeft" },
+    "playerDisconnected":     { "class": "warning", "cooldownMs": 2000, "voice": "playerDisconnected" },
+    "allyDefeated":           { "class": "critical", "cooldownMs": 5000, "voice": "allyDefeated" },
+    "playerDefeated":         { "class": "info", "cooldownMs": 5000, "voice": "playerDefeated" },
+    "objectiveNew":           { "class": "info", "cooldownMs": 1500, "voice": "objectiveNew" },
+    "objectiveDone":          { "class": "info", "cooldownMs": 1500, "voice": "objectiveDone" },
+    "objectiveFailed":        { "class": "critical", "cooldownMs": 1500, "voice": "objectiveFailed" },
+    "repairComplete":         { "class": "info", "cooldownMs": 3000, "voice": "repairComplete" },
+    "queueFull":              { "class": "warning", "cooldownMs": 2000, "earcon": "uiError", "voice": "queueFull" },
+    "buildInvalid":           { "class": "warning", "cooldownMs": 1500, "earcon": "uiError", "voice": "buildInvalid" },
+    "ping":                   { "class": "signal", "cooldownMs": 300, "earcon": "ping" }
   },
   "weapons": {
     "fist": "meleeHit", "armorFist": "meleeHit", "frameFist": "meleeHit", "alienClaw": "meleeHit", "axe": "meleeHit",
@@ -177,6 +303,6 @@
     "turretLaser": "shotLaser", "roofLaser": "shotLaser", "jetLaser": "shotLaser", "jetLaserTwin": "shotLaser", "nemesisLaser": "shotLaser",
     "alienBeam": "shotLaser", "lightningGun": "shotLaser",
 
-    "railGun": "shotRifle"
+    "railGun": "shotRailgun"
   }
 }

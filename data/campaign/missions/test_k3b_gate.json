@@ -1,0 +1,37 @@
+{
+  "id": "TEST_K3B_GATE", "map": "C_M02", "profile": "test",
+  "titleKey": "mission.TEST_K3B_GATE.title", "briefingKey": "mission.TEST_K3B_GATE.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "guards", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" },
+      "place": [ { "entity": "gate", "marker": "m:g1", "tag": "gate" },
+                 { "entity": "gate", "marker": "m:g2", "tag": "gate" },
+                 { "entity": "gate", "marker": "m:g3", "tag": "gate" },
+                 { "entity": "gate", "marker": "m:g4", "tag": "gate" },
+                 { "entity": "terminal", "marker": "m:u1", "tag": "terminal" },
+                 { "entity": "objective", "marker": "m:t1", "tag": "velin" } ] } ],
+  "relations": [ ["guards", "player", "neutral"] ],
+  "objectives": [
+    { "id": "hack", "kind": "main", "textKey": "mission.TEST_K3B_GATE.obj.hack", "marker": "m:c3", "start": "active" },
+    { "id": "velin", "kind": "main", "textKey": "mission.TEST_K3B_GATE.obj.velin", "marker": "m:t1", "start": "active" } ],
+  "triggers": [
+    { "id": "hack", "when": { "type": "zoneHeld", "zone": "m:c3", "by": "@players", "seconds": 5 },
+      "do": [ { "type": "gate", "gate": "m:g4", "op": "open" }, { "type": "objective", "id": "hack", "state": "done" },
+              { "type": "relation", "a": "guards", "b": "player", "to": "hostile" } ] },
+    { "id": "timedOpen", "when": { "type": "time", "atLeast": 20 }, "do": [ { "type": "gate", "gate": "m:g2", "op": "open" } ] },
+    { "id": "timedClose", "when": { "type": "time", "atLeast": 40 }, "do": [ { "type": "gate", "gate": "m:g2", "op": "close" } ] },
+    { "id": "g2seen", "when": { "type": "gateOpen", "gate": "m:g2" }, "do": [ { "type": "flag", "id": "g2seen", "set": true } ] },
+    { "id": "g2notOpened", "when": { "all": [ { "type": "time", "atLeast": 30 }, { "not": { "type": "flag", "id": "g2seen", "is": true } } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "g2notClosed", "when": { "all": [ { "type": "time", "atLeast": 45 }, { "type": "gateOpen", "gate": "m:g2" } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "win", "when": { "all": [ { "type": "destroyed", "target": "tag:velin" }, { "type": "gateOpen", "gate": "m:g4" },
+                                      { "type": "flag", "id": "g2seen", "is": true }, { "not": { "type": "gateOpen", "gate": "m:g2" } } ] },
+      "do": [ { "type": "objective", "id": "velin", "state": "done" }, { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 420 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["tag:velin"], "finalAt": "m:c3" }, "expect": "victory", "maxMinutes": 8 }
+}

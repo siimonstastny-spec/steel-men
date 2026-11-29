@@ -5,6 +5,7 @@
   "mission": "R8",
   "modes": ["campaign"],
   "planet": "mars",
+  "culture": "mars",
   "sunScale": 1,
   "symmetry": "none",
   "oreMultiplier": 1,
@@ -156,10 +157,19 @@
     { "key": "d", "index": 1, "id": "d1", "type": "decor", "substrate": ".", "rect": [12, 60, 15, 67], "col": 14, "row": 64, "cells": 32, "label": "Obrazovka s venušským vysíláním (spouští zvrat)" },
     { "key": "e", "index": 1, "id": "e1", "type": "explosive", "substrate": "B", "rect": [84, 52, 87, 55], "col": 86, "row": 54, "cells": 16, "label": "Bedny merkurských zbraní a munice (řetězový výbuch uvnitř skladu)" },
     { "key": "e", "index": 2, "id": "e2", "type": "explosive", "substrate": "B", "rect": [84, 76, 87, 79], "col": 86, "row": 78, "cells": 16, "label": "Bedny merkurských zbraní a munice (řetězový výbuch uvnitř skladu)" },
-    { "key": "m", "index": 1, "id": "m1", "type": "base", "substrate": ".", "rect": [68, 48, 99, 83], "col": 84, "row": 66, "cells": 944, "label": "Merkurský sklad zbraní (AI-pevnost strany 2): do poloviny mise spojenec, po vysílání z Venuše nepřítel; široká brána k domobraně, úzká na východ" },
+    { "key": "m", "index": 1, "id": "m1", "type": "base", "substrate": ".", "rect": [68, 48, 99, 83], "col": 84, "row": 66, "cells": 912, "label": "Merkurský sklad zbraní (AI-pevnost strany 2): do poloviny mise spojenec, po vysílání z Venuše nepřítel; široká brána k domobraně, úzká na východ" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [116, 72, 119, 75], "col": 118, "row": 74, "cells": 16, "label": "Kooperace: start B ve východní pánvi u bohatého pole (coop.startAt, K10 W5; druhý start 1b doplní K11)" },
+    { "key": "v", "index": 1, "id": "v1", "type": "spawn", "substrate": ".", "rect": [72, 64, 75, 67], "col": 74, "row": 66, "cells": 16, "label": "Výpady merkurské posádky po zvratu: v1 za západní branou (na domobranu), v2 za východní branou (do pánve) (K10 W5)" },
+    { "key": "v", "index": 2, "id": "v2", "type": "spawn", "substrate": ".", "rect": [92, 64, 95, 67], "col": 94, "row": 66, "cells": 16, "label": "Výpady merkurské posádky po zvratu: v1 za západní branou (na domobranu), v2 za východní branou (do pánve) (K10 W5)" },
     { "key": "w", "index": 1, "id": "w1", "type": "spawn", "substrate": ".", "rect": [128, 60, 131, 71], "col": 130, "row": 66, "cells": 48, "label": "Východní ústí kaňonu – vstup pozdních vln Země (od vlny 5), přímo do bohatého pole za skladem" }
   ],
-  "zones": { "built": [[68, 44, 99, 47], [68, 48, 71, 55], [96, 48, 99, 63], [84, 52, 87, 55], [96, 72, 99, 87], [68, 76, 71, 87], [84, 76, 87, 79], [72, 84, 95, 87]], "liquid": [], "builtKinds": [] },
+  "zones": { "built": [[68, 44, 99, 47], [68, 48, 71, 55], [96, 48, 99, 63], [84, 52, 87, 55], [96, 72, 99, 87], [68, 76, 71, 87], [84, 76, 87, 79], [72, 84, 95, 87]], "liquid": [], "builtKinds": [],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "crates", "culture": "mercury", "rects": [[84, 52, 87, 55]], "dir": 0, "state": "intact", "marker": "e1", "seed": 2822814983 },
+      { "id": 2, "role": "object", "kind": "crates", "culture": "mercury", "rects": [[84, 76, 87, 79]], "dir": 0, "state": "intact", "marker": "e2", "seed": 2839592602 },
+      { "id": 3, "role": "wall", "kind": null, "culture": "", "rects": [[68, 44, 99, 47], [68, 48, 71, 55], [96, 48, 99, 63]], "dir": 0, "state": "intact", "marker": null, "seed": 2856370221 },
+      { "id": 4, "role": "wall", "kind": null, "culture": "", "rects": [[96, 72, 99, 87], [68, 76, 71, 87], [72, 84, 95, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2738926888 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_R08.txt",
   "rows": [
     "####################################################################################################################################",

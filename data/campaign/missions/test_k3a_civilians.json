@@ -1,0 +1,37 @@
+{
+  "id": "TEST_K3A_CIVILIANS", "map": "C_M01", "profile": "test",
+  "titleKey": "mission.TEST_K3A_CIVILIANS.title", "briefingKey": "mission.TEST_K3A_CIVILIANS.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 1600, "energy": 350 },
+      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
+                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+    { "id": "raiders", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "waves" } },
+    { "id": "civ", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+      "ai": { "mode": "civilians", "area": "m:c1" },
+      "place": [ { "unit": "crew", "n": 10, "at": "m:c1", "tag": "civ" } ] },
+    { "id": "miners", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 3,
+      "ai": { "mode": "hold", "provokeOnDamage": true },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:d2", "tag": "miners" } ] } ],
+  "relations": [ ["civ", "*", "neutral"], ["miners", "*", "neutral"] ],
+  "objectives": [
+    { "id": "raid", "kind": "main",  "textKey": "mission.TEST_K3A_CIVILIANS.obj.raid", "start": "active" },
+    { "id": "civ",  "kind": "bonus", "textKey": "mission.TEST_K3A_CIVILIANS.obj.civ", "marker": "m:c1", "start": "active" } ],
+  "waves": {
+    "raid": { "side": "raiders", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 2 }, { "unit": "vehicle:missileCar", "n": 1 } ],
+              "order": { "type": "attackMove", "to": "m:c1", "via": ["m:d2"] } } },
+  "triggers": [
+    { "id": "raid", "when": { "type": "time", "atLeast": 5 },
+      "do": [ { "type": "spawnWave", "wave": "raid", "label": "raid" }, { "type": "flag", "id": "raidSent", "set": true } ] },
+    { "id": "civLost", "when": { "type": "losses", "target": "tag:civ", "by": "@players", "atLeast": 1 },
+      "do": [ { "type": "objective", "id": "civ", "state": "failed" } ] },
+    { "id": "civLostRaid", "when": { "type": "losses", "target": "civ", "by": "raiders", "atLeast": 1 },
+      "do": [ { "type": "counter", "id": "civByRaiders", "add": 1 } ] },
+    { "id": "minersHit", "when": { "type": "losses", "target": "tag:miners", "by": "@players", "atLeast": 1 },
+      "do": [ { "type": "counter", "id": "minersKilled", "add": 1 } ] },
+    { "id": "win", "when": { "all": [ { "type": "flag", "id": "raidSent" }, { "type": "waveAlive", "label": "raid", "atMost": 0 } ] },
+      "do": [ { "type": "objective", "id": "raid", "state": "done" }, { "type": "objective", "id": "civ", "state": "doneIfActive" },
+              { "type": "after", "seconds": 3, "do": [ { "type": "victory" } ] } ] } ],
+  "test": { "autopilot": "destroyObjectives", "params": { "targets": ["wave:raid"] }, "expect": "victory", "maxMinutes": 6 }
+}

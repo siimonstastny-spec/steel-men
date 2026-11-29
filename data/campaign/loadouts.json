@@ -1,0 +1,21 @@
+{
+  "w_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "LaserRepeater", "rightArm": "LaserRepeater" },
+  "w_light":  { "legs": "ArmorSpeedLegs", "torso": "LightArmorTorso", "leftArm": "LaserRepeater", "rightArm": "LaserRepeater" },
+  "w_medium": { "legs": "ArmorSpeedLegs", "torso": "LightArmorTorso", "leftArm": "LaserRipper", "rightArm": "LaserShield" },
+  "w_heavy":  { "legs": "LaserShieldLegs", "torso": "LaserGunsTorso", "leftArm": "PhotonLauncher", "rightArm": "PhotonDeflector" },
+
+  "z_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "ElectroGrip", "rightArm": "ElectroGrip" },
+  "z_light":  { "legs": "HighSpeed", "torso": "LightenedTorso", "leftArm": "PlasmaCannon", "rightArm": "ElectroGrip" },
+  "z_medium": { "legs": "HighSpeed", "torso": "LightenedTorso", "leftArm": "PlasmaCannon", "rightArm": "EnergyShield" },
+  "z_heavy":  { "legs": "PlasmaLegs", "torso": "PlasmaGunsTorso", "leftArm": "PlasmaSniper", "rightArm": "PlasmaCutter" },
+
+  "x_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "KatanaSword", "rightArm": "KatanaSword" },
+  "x_light":  { "legs": "Basic", "torso": "Basic", "leftArm": "RocketArm", "rightArm": "KatanaSword" },
+  "x_medium": { "legs": "SprintLegs", "torso": "ObservingTorso", "leftArm": "RocketArm", "rightArm": "Shield" },
+  "x_heavy":  { "legs": "SprintLegs", "torso": "ObservingTorso", "leftArm": "TankCannon", "rightArm": "IonHeavySword" },
+
+  "y_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "HammerHand", "rightArm": "HammerHand" },
+  "y_light":  { "legs": "Basic", "torso": "Armor", "leftArm": "HammerHand", "rightArm": "GattlingGun" },
+  "y_medium": { "legs": "Basic", "torso": "ErgonomicsTorso", "leftArm": "GattlingGun", "rightArm": "Shield" },
+  "y_heavy":  { "legs": "HeavyShieldLegs", "torso": "BastionTorso", "leftArm": "HeavyRocketArm", "rightArm": "JetHammer" }
+}

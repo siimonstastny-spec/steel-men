@@ -1,0 +1,23 @@
+{
+  "id": "earth",
+  "race": "X",
+  "order": 3,
+  "titleKey": "campaign.earth.title",
+  "heroes": { "A": "reyes", "B": "lena" },
+  "difficultyProfile": "earth",
+  "missions": [
+    { "id": "Z01", "file": "z01", "unlocks": { "structures": ["matterConverter", "outpost", "solarPanel", "energyBank", "vehicleFactory", "mobileWall", "mobileWallSegment", "wallGate", "pointDefenseSystem"], "vehicles": ["hoverTruck", "drillTruck", "gunTank", "missileCar"], "tier": 1 } },
+    { "id": "Z02", "file": "z02", "unlocks": { "structures": ["cryoFarm", "robotPartFactory", "robotAssemblyBay", "mobileWallGunTurret", "mobileWallLaserTurret"], "parts": ["Basic", "Frame", "KatanaSword", "RocketArm", "Shield", "SelfRepair"] } },
+    { "id": "Z03", "file": "z03", "unlocks": {} },
+    { "id": "Z04", "file": "z04", "unlocks": { "structures": ["researchFacility", "reconTower"], "research": ["guidanceChips", "shieldCapacitors", "reinforcedJoints", "compositePlating", "weaponCalibration", "servoUpgrade", "fieldRepairKits", "salvageAnalysis", "efficientDrilling", "crewDrill", "vehicleArmor"], "maxResearchTier": 1 } },
+    { "id": "Z05", "file": "z05", "unlocks": { "structures": ["aircraftHangar"], "vehicles": ["hoverJet", "rocketHeavyTank"], "research": ["mk2Arms", "mk2Torso", "mk2Legs"], "tier": 2, "maxResearchTier": 2 } },
+    { "id": "Z06", "file": "z06", "unlocks": {} },
+    { "id": "Z07", "file": "z07", "unlocks": { "structures": ["aaTurret", "imagingPole", "reconEnhancer"], "parts": ["Armor", "ObservingTorso", "Recon", "Flak", "HighStrength"], "research": ["antiAirSystems", "sensorArrays"] } },
+    { "id": "Z08", "file": "z08", "unlocks": { "parts": ["IonKatana", "TankCannon"], "research": ["multiWarheads"] } },
+    { "id": "Z09", "file": "z09", "unlocks": { "structures": ["railGun"], "parts": ["DrunkMissile"], "research": ["fortificationTech"] } },
+    { "id": "Z10", "file": "z10", "unlocks": { "structures": ["advancedResearchFacility", "archeologyStation"], "research": ["nanoRepair", "dataNetwork", "xenoArchaeology"], "maxResearchTier": 3 } },
+    { "id": "Z11", "file": "z11", "unlocks": { "vehicles": ["advancedFighterJet"], "parts": ["IonPulseGun", "SprintLegs", "IonHeavySword", "PowerShield", "ForceField", "JetPack"], "research": ["mk3Arms", "mk3Torso", "mk3Legs"] } },
+    { "id": "Z12", "file": "z12", "unlocks": { "structures": ["attackEnhancer", "defenseEnhancer", "constructionEnhancer"], "research": ["fortressShields", "fieldProjectors", "rapidConstruction"] } },
+    { "id": "Z13", "file": "z13", "unlocks": { "structures": ["powerGenerator", "orbitalBomb"], "research": ["fusionPower", "orbitalBombProgram"] } }
+  ]
+}

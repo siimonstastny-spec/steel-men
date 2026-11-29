@@ -5,6 +5,7 @@
   "mission": "R9",
   "modes": ["campaign"],
   "planet": "mars",
+  "culture": "mars",
   "sunScale": 1,
   "symmetry": "rot4",
   "oreMultiplier": 1.2,
@@ -280,13 +281,34 @@
     { "seat": 4, "role": "enemy", "faction": "Věrní", "commander": "agenti", "start": 3, "ai": "AI-základna", "label": "AI-základna, JV roh" }
   ],
   "markers": [
+    { "key": "a", "index": 1, "id": "a1", "type": "landing", "substrate": "?", "rect": [36, 228, 39, 231], "col": 38, "row": 230, "cells": 16, "label": "Výsadek pozemských posil v prázdném JZ rohu (K10 W5)" },
     { "key": "s", "index": 1, "id": "s1", "type": "salvage", "substrate": "?", "rect": [88, 72, 95, 79], "col": 92, "row": 76, "cells": 64, "label": "Opuštěná stanice / zpracovna u ropovodu (salvage; s5 v prázdném JZ rohu = větší kořist)" },
     { "key": "s", "index": 2, "id": "s2", "type": "salvage", "substrate": "?", "rect": [180, 88, 187, 95], "col": 184, "row": 92, "cells": 64, "label": "Opuštěná stanice / zpracovna u ropovodu (salvage; s5 v prázdném JZ rohu = větší kořist)" },
     { "key": "s", "index": 3, "id": "s3", "type": "salvage", "substrate": "?", "rect": [72, 164, 79, 171], "col": 76, "row": 168, "cells": 64, "label": "Opuštěná stanice / zpracovna u ropovodu (salvage; s5 v prázdném JZ rohu = větší kořist)" },
     { "key": "s", "index": 4, "id": "s4", "type": "salvage", "substrate": "?", "rect": [164, 180, 171, 187], "col": 168, "row": 184, "cells": 64, "label": "Opuštěná stanice / zpracovna u ropovodu (salvage; s5 v prázdném JZ rohu = větší kořist)" },
-    { "key": "s", "index": 5, "id": "s5", "type": "salvage", "substrate": "?", "rect": [36, 220, 39, 223], "col": 38, "row": 222, "cells": 16, "label": "Opuštěná stanice / zpracovna u ropovodu (salvage; s5 v prázdném JZ rohu = větší kořist)" }
+    { "key": "s", "index": 5, "id": "s5", "type": "salvage", "substrate": "?", "rect": [36, 220, 39, 223], "col": 38, "row": 222, "cells": 16, "label": "Opuštěná stanice / zpracovna u ropovodu (salvage; s5 v prázdném JZ rohu = větší kořist)" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": ".", "rect": [128, 108, 131, 111], "col": 130, "row": 110, "cells": 16, "label": "Kooperace: start B v severní polovině uzlu (coop.startAt, K10 W5; druhý start 1b doplní K11)" },
+    { "key": "z", "index": 1, "id": "z1", "type": "zone", "substrate": ".", "rect": [108, 116, 151, 143], "col": 130, "row": 130, "cells": 512, "label": "Křižovatka: prstenec kolem uzlu (z1, obdélník = celý uzel s polem) – zóna, kterou domobrana musí udržet (K10 W5)" }
   ],
-  "zones": { "built": [[140, 8, 143, 15], [140, 28, 143, 35], [140, 52, 143, 59], [140, 72, 143, 91], [8, 116, 15, 119], [28, 116, 35, 119], [52, 116, 59, 119], [72, 116, 91, 119], [168, 140, 187, 143], [200, 140, 207, 143], [224, 140, 231, 143], [244, 140, 251, 143], [116, 168, 119, 187], [116, 200, 119, 207], [116, 224, 119, 231], [116, 244, 119, 251]], "liquid": [], "builtKinds": [] },
+  "zones": { "built": [[140, 8, 143, 15], [140, 28, 143, 35], [140, 52, 143, 59], [140, 72, 143, 91], [8, 116, 15, 119], [28, 116, 35, 119], [52, 116, 59, 119], [72, 116, 91, 119], [168, 140, 187, 143], [200, 140, 207, 143], [224, 140, 231, 143], [244, 140, 251, 143], [116, 168, 119, 187], [116, 200, 119, 207], [116, 224, 119, 231], [116, 244, 119, 251]], "liquid": [], "builtKinds": [],
+    "structures": [
+      { "id": 1, "role": "fence", "kind": null, "culture": "mars", "rects": [[140, 8, 143, 15]], "dir": 0, "state": "intact", "marker": null, "seed": 882652418 },
+      { "id": 2, "role": "fence", "kind": null, "culture": "mars", "rects": [[140, 28, 143, 35]], "dir": 0, "state": "intact", "marker": null, "seed": 865874799 },
+      { "id": 3, "role": "fence", "kind": null, "culture": "mars", "rects": [[140, 52, 143, 59]], "dir": 0, "state": "intact", "marker": null, "seed": 849097180 },
+      { "id": 4, "role": "fence", "kind": null, "culture": "mars", "rects": [[140, 72, 143, 91]], "dir": 0, "state": "intact", "marker": null, "seed": 832319561 },
+      { "id": 5, "role": "fence", "kind": null, "culture": "mars", "rects": [[8, 116, 15, 119]], "dir": 0, "state": "intact", "marker": null, "seed": 815541942 },
+      { "id": 6, "role": "fence", "kind": null, "culture": "mars", "rects": [[28, 116, 35, 119]], "dir": 0, "state": "intact", "marker": null, "seed": 798764323 },
+      { "id": 7, "role": "fence", "kind": null, "culture": "mars", "rects": [[52, 116, 59, 119]], "dir": 0, "state": "intact", "marker": null, "seed": 781986704 },
+      { "id": 8, "role": "fence", "kind": null, "culture": "mars", "rects": [[72, 116, 91, 119]], "dir": 0, "state": "intact", "marker": null, "seed": 1033650989 },
+      { "id": 9, "role": "fence", "kind": null, "culture": "mars", "rects": [[168, 140, 187, 143]], "dir": 0, "state": "intact", "marker": null, "seed": 1016873370 },
+      { "id": 10, "role": "fence", "kind": null, "culture": "mars", "rects": [[200, 140, 207, 143]], "dir": 0, "state": "intact", "marker": null, "seed": 65519030 },
+      { "id": 11, "role": "fence", "kind": null, "culture": "mars", "rects": [[224, 140, 231, 143]], "dir": 0, "state": "intact", "marker": null, "seed": 82296649 },
+      { "id": 12, "role": "fence", "kind": null, "culture": "mars", "rects": [[244, 140, 251, 143]], "dir": 0, "state": "intact", "marker": null, "seed": 31963792 },
+      { "id": 13, "role": "fence", "kind": null, "culture": "mars", "rects": [[116, 168, 119, 187]], "dir": 0, "state": "intact", "marker": null, "seed": 48741411 },
+      { "id": 14, "role": "fence", "kind": null, "culture": "mars", "rects": [[116, 200, 119, 207]], "dir": 0, "state": "intact", "marker": null, "seed": 132629506 },
+      { "id": 15, "role": "fence", "kind": null, "culture": "mars", "rects": [[116, 224, 119, 231]], "dir": 0, "state": "intact", "marker": null, "seed": 149407125 },
+      { "id": 16, "role": "fence", "kind": null, "culture": "mars", "rects": [[116, 244, 119, 251]], "dir": 0, "state": "intact", "marker": null, "seed": 99074268 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_R09.txt",
   "rows": [
     "####################################################################################################################################################################################################################################################################",

@@ -5,6 +5,7 @@
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",
+  "culture": "mars_native",
   "sunScale": 1,
   "symmetry": "rot4",
   "oreMultiplier": 1,
@@ -211,7 +212,9 @@
   "starts": [[41.5, 41.5], [153.5, 41.5], [153.5, 153.5], [41.5, 153.5]],
   "sides": [],
   "markers": [],
-  "zones": { "built": [], "liquid": [], "builtKinds": [] },
+  "zones": { "built": [], "liquid": [], "builtKinds": [],
+    "structures": [
+    ] },
   "blueprint": "docs/maps/blueprints/Map4_09.txt",
   "rows": [
     "####################################################################################################################################################################################################",

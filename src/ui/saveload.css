@@ -5,7 +5,7 @@
 }
 .saveload-overlay[hidden], .saveload-toast[hidden] { display: none; }
 .saveload-card { width: min(760px, 94vw); max-height: 86vh; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
-.saveload-card h2 { margin: 0; }
+.saveload-card h2 { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--menu-accent); } /* [C2-1] was .menu-card h2; the card now wears the frame2 frame (.p9.sym) */
 .saveload-card p { margin: 0; }
 .saveload-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
 

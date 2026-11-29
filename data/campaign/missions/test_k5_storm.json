@@ -1,0 +1,44 @@
+{
+  "id": "TEST_K5_STORM", "map": "C_M05", "profile": "test",
+  "titleKey": "mission.TEST_K5_STORM.title", "briefingKey": "mission.TEST_K5_STORM.briefing",
+  "sides": [
+    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+      "resources": { "ore": 400, "energy": 100 },
+      "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
+    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+      "ai": { "mode": "script" } } ],
+  "mechanics": {
+    "storm": { "period": 30, "warn": 5, "duration": 10, "sightMul": 0.4 }
+  },
+  "objectives": [
+    { "id": "storm", "kind": "main", "textKey": "mission.TEST_K5_STORM.obj.storm", "start": "active" } ],
+  "triggers": [
+    { "id": "warnSeen", "when": { "type": "mechanic", "id": "storm", "phase": "warning" },
+      "do": [ { "type": "flag", "id": "warned", "set": true } ] },
+    { "id": "stormSeen", "when": { "type": "mechanic", "id": "storm", "phase": "storm" },
+      "do": [ { "type": "flag", "id": "stormed", "set": true } ] },
+    { "id": "clearAgain", "when": { "all": [ { "type": "flag", "id": "stormed", "is": true },
+                                             { "type": "mechanic", "id": "storm", "phase": "clear" } ] },
+      "do": [ { "type": "flag", "id": "cleared", "set": true }, { "type": "mechanic", "id": "storm", "op": "off" },
+              { "type": "after", "seconds": 2, "do": [
+                { "type": "flag", "id": "reon", "set": true },
+                { "type": "mechanic", "id": "storm", "op": "on", "period": 10, "warn": 2, "duration": 4 } ] } ] },
+    { "id": "storm2", "when": { "all": [ { "type": "flag", "id": "reon", "is": true },
+                                         { "type": "mechanic", "id": "storm", "phase": "storm" } ] },
+      "do": [ { "type": "flag", "id": "storm2", "set": true } ] },
+    { "id": "badTiming", "when": { "any": [
+        { "all": [ { "type": "flag", "id": "warned", "is": true }, { "not": { "type": "time", "atLeast": 14.8 } } ] },
+        { "all": [ { "type": "flag", "id": "stormed", "is": true }, { "not": { "type": "time", "atLeast": 19.8 } } ] },
+        { "all": [ { "type": "flag", "id": "cleared", "is": true }, { "not": { "type": "time", "atLeast": 29.8 } } ] },
+        { "all": [ { "type": "flag", "id": "storm2", "is": true }, { "not": { "type": "time", "atLeast": 37.8 } } ] },
+        { "all": [ { "type": "time", "atLeast": 20.5 }, { "not": { "type": "flag", "id": "stormed", "is": true } } ] },
+        { "all": [ { "type": "time", "atLeast": 30.5 }, { "not": { "type": "flag", "id": "cleared", "is": true } } ] },
+        { "all": [ { "type": "flag", "id": "cleared", "is": true }, { "not": { "type": "flag", "id": "reon", "is": true } },
+                   { "type": "mechanic", "id": "storm", "on": true } ] } ] },
+      "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
+    { "id": "win", "when": { "all": [ { "type": "flag", "id": "storm2", "is": true }, { "type": "time", "atLeast": 39 },
+                                      { "type": "mechanic", "id": "storm", "on": true } ] },
+      "do": [ { "type": "objective", "id": "storm", "state": "done" }, { "type": "victory" } ] },
+    { "id": "late", "when": { "type": "time", "atLeast": 45 }, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ],
+  "test": { "expect": "victory", "maxMinutes": 1 }
+}

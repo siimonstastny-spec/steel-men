@@ -5,6 +5,7 @@
   "mission": "Z9",
   "modes": ["campaign"],
   "planet": "asteroid",
+  "culture": "mercury",
   "sunScale": 1.3,
   "symmetry": "none",
   "oreMultiplier": 0.6,
@@ -219,14 +220,24 @@
     { "key": "a", "index": 2, "id": "a2", "type": "landing", "substrate": ".", "rect": [152, 16, 163, 23], "col": 158, "row": 20, "cells": 96, "label": "Výsadková zóna (a1 Venuše SZ, a2 Země SV – posily hráče, a3 předmostí u dosedu SZ mostu na plošinu, a4 předmostí na východě plošiny u konce mostu M8 – po obsazení posily přímo sem)" },
     { "key": "a", "index": 3, "id": "a3", "type": "landing", "substrate": ".", "rect": [72, 104, 79, 111], "col": 76, "row": 108, "cells": 64, "label": "Výsadková zóna (a1 Venuše SZ, a2 Země SV – posily hráče, a3 předmostí u dosedu SZ mostu na plošinu, a4 předmostí na východě plošiny u konce mostu M8 – po obsazení posily přímo sem)" },
     { "key": "a", "index": 4, "id": "a4", "type": "landing", "substrate": ".", "rect": [120, 124, 131, 131], "col": 126, "row": 128, "cells": 96, "label": "Výsadková zóna (a1 Venuše SZ, a2 Země SV – posily hráče, a3 předmostí u dosedu SZ mostu na plošinu, a4 předmostí na východě plošiny u konce mostu M8 – po obsazení posily přímo sem)" },
+    { "key": "b", "index": 1, "id": "b1", "type": "base", "substrate": "?", "rect": [76, 148, 115, 167], "col": 96, "row": 158, "cells": 416, "label": "Oblast AI-pevnosti Věrných na plošině (obvod kolem startu 3; fortress area, K9 W3)" },
     { "key": "h", "index": 1, "id": "h1", "type": "objective", "substrate": "B", "rect": [88, 136, 99, 143], "col": 94, "row": 140, "cells": 96, "label": "Hangárové kupole Protektorova sídla (h1 severní, h2 jižní) – zničit" },
     { "key": "h", "index": 2, "id": "h2", "type": "objective", "substrate": "B", "rect": [116, 168, 123, 175], "col": 120, "row": 172, "cells": 64, "label": "Hangárové kupole Protektorova sídla (h1 severní, h2 jižní) – zničit" },
     { "key": "n", "index": 1, "id": "n1", "type": "structure", "substrate": "B", "rect": [92, 88, 95, 91], "col": 94, "row": 90, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály (silné; railGun a siegeArtillery je dostřelí z mostů)", "kind": "tower" },
     { "key": "n", "index": 2, "id": "n2", "type": "structure", "substrate": "B", "rect": [124, 108, 127, 111], "col": 126, "row": 110, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály (silné; railGun a siegeArtillery je dostřelí z mostů)", "kind": "tower" },
     { "key": "n", "index": 3, "id": "n3", "type": "structure", "substrate": "B", "rect": [68, 120, 71, 123], "col": 70, "row": 122, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály (silné; railGun a siegeArtillery je dostřelí z mostů)", "kind": "tower" },
-    { "key": "n", "index": 4, "id": "n4", "type": "structure", "substrate": "B", "rect": [132, 164, 135, 167], "col": 134, "row": 166, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály (silné; railGun a siegeArtillery je dostřelí z mostů)", "kind": "tower" }
+    { "key": "n", "index": 4, "id": "n4", "type": "structure", "substrate": "B", "rect": [132, 164, 135, 167], "col": 134, "row": 166, "cells": 16, "label": "tower – dělové hnízdo Věrných na hraně skály (silné; railGun a siegeArtillery je dostřelí z mostů)", "kind": "tower" },
+    { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [136, 24, 139, 27], "col": 138, "row": 26, "cells": 16, "label": "Kooperace: start zástupce (1b) na severozápadním cípu SV skály u pole [34–36,3–5] (K9 W3, coop.startAt [138,26])" }
   ],
-  "zones": { "built": [[92, 88, 95, 91], [124, 108, 127, 111], [68, 120, 71, 123], [88, 136, 99, 143], [132, 164, 135, 167], [116, 168, 123, 175]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "n1", "rects": [[92, 88, 95, 91]] }, { "kind": "tower", "marker": "n2", "rects": [[124, 108, 127, 111]] }, { "kind": "tower", "marker": "n3", "rects": [[68, 120, 71, 123]] }, { "kind": "tower", "marker": "n4", "rects": [[132, 164, 135, 167]] }] },
+  "zones": { "built": [[92, 88, 95, 91], [124, 108, 127, 111], [68, 120, 71, 123], [88, 136, 99, 143], [132, 164, 135, 167], [116, 168, 123, 175]], "liquid": [], "builtKinds": [{ "kind": "tower", "marker": "n1", "rects": [[92, 88, 95, 91]] }, { "kind": "tower", "marker": "n2", "rects": [[124, 108, 127, 111]] }, { "kind": "tower", "marker": "n3", "rects": [[68, 120, 71, 123]] }, { "kind": "tower", "marker": "n4", "rects": [[132, 164, 135, 167]] }],
+    "structures": [
+      { "id": 1, "role": "object", "kind": "dome", "culture": "", "rects": [[88, 136, 99, 143]], "dir": 0, "state": "intact", "marker": "h1", "seed": 342964281, "variant": "hangar" },
+      { "id": 2, "role": "object", "kind": "dome", "culture": "", "rects": [[116, 168, 123, 175]], "dir": 0, "state": "intact", "marker": "h2", "seed": 292631424, "variant": "hangar" },
+      { "id": 3, "role": "object", "kind": "gunnest", "culture": "", "rects": [[92, 88, 95, 91]], "dir": 0, "state": "intact", "marker": "n1", "seed": 309409043 },
+      { "id": 4, "role": "object", "kind": "gunnest", "culture": "", "rects": [[124, 108, 127, 111]], "dir": 0, "state": "intact", "marker": "n2", "seed": 393297138 },
+      { "id": 5, "role": "object", "kind": "gunnest", "culture": "", "rects": [[68, 120, 71, 123]], "dir": 0, "state": "intact", "marker": "n3", "seed": 410074757 },
+      { "id": 6, "role": "object", "kind": "gunnest", "culture": "", "rects": [[132, 164, 135, 167]], "dir": 0, "state": "intact", "marker": "n4", "seed": 359741900 }
+    ] },
   "blueprint": "docs/maps/blueprints/C_Z09.txt",
   "rows": [
     "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",
