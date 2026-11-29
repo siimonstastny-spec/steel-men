@@ -1,7 +1,7 @@
 {
   "name": "Map6_03",
   "title": "Rudá planeta",
-  "description": "Koncept:   Velká marťanská mapa z R12 pro 6 hráčů: šest základen na šestiúhelníku kolem kráteru se super nodem, mezi každými dvěma sousedy obezděná náhorní plošina s bonusovým polem.",
+  "description": { "cs": "Koncept:   Velká marťanská mapa z R12 pro 6 hráčů: šest základen na šestiúhelníku kolem kráteru se super nodem, mezi každými dvěma sousedy obezděná náhorní plošina s bonusovým polem.", "en": "Concept:   A large Martian map from R12 for 6 players: six bases on a hexagon around a crater with a super node, a walled plateau with a bonus field between each two neighbours." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

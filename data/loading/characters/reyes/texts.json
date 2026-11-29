@@ -1,0 +1,11 @@
+{
+  "showIn": ["X"],
+  "lines": [
+    { "kind": "joke", "cs": "Direktiva, odstavec 4: stížnosti podávejte písemně. Odstavec 5: papír nemáme.", "en": "Directive, paragraph 4: file complaints in writing. Paragraph 5: we are out of paper." },
+    { "kind": "joke", "cs": "Na arky se jde podle seznamu, ne podle toho, kdo nejvíc křičí. Merkur křičí nejvíc.", "en": "The arks board by the list, not by who shouts loudest. Mercury shouts loudest." },
+    { "kind": "tip", "cs": "Pozemské továrny vyrábějí a vyzkoumají o 10 % rychleji. Fronta vyhrává války, ne hrdinství.", "en": "Earth factories build and research 10 % faster. Queues win wars, not heroics." },
+    { "kind": "tip", "cs": "Shift + klik na tlačítko výroby zařadí pět kusů naráz.", "en": "Shift + click on a production button queues five at once." },
+    { "kind": "tip", "cs": "{key:repair} spustí polní opravu: mech se zastaví, vypne a pomalu se spraví. Ne uprostřed palby.", "en": "{key:repair} starts a field repair: the mech stops, powers down and slowly mends. Not under fire." },
+    { "kind": "tip", "cs": "Nečinné HoverTrucky umí samy dostavět a opravit budovy a vozidla v okolí – zapni to v Nastavení.", "en": "Idle HoverTrucks can finish and repair nearby buildings and vehicles on their own – switch it on in Settings." }
+  ]
+}

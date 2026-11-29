@@ -3,13 +3,13 @@
   --loading-fade: 250ms; /* = LOADING.fadeMs */
   position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
   background: #0b0e12 var(--loading-bg, none) center / cover no-repeat;
-  color: #d7e2ee; font-family: system-ui, sans-serif;
+  color: #d7e2ee; font-family: var(--ui-font);
   transition: opacity var(--loading-fade) ease;
 }
 .loading-screen[hidden] { display: none; }
 .loading-screen.loading--hide { opacity: 0; pointer-events: none; }
 .loading-box { width: min(480px, calc(100vw - 48px)); padding: 20px 24px; background: rgba(8, 12, 18, 0.78); border: 1px solid #2c3a4a; }
-.loading-title { font: 700 22px system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 12px; }
+.loading-title { font: 700 22px var(--ui-font); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 12px; }
 .loading-step { min-height: 1.3em; font-size: 14px; color: #9fb2c5; }
 .loading-bar { height: 6px; margin: 10px 0; background: #1a232d; overflow: hidden; }
 .loading-fill { height: 100%; width: 0; background: #3ea6ff; transition: width .15s linear; }
@@ -20,7 +20,7 @@
 /* [J2] cancel of a saved-game restore */
 .loading-cancel {
   display: block; margin: 14px 0 0 auto; padding: 6px 16px; color: #d9e0e7; background: #1d2329; border: 1px solid #3d4650;
-  border-radius: 0; cursor: pointer; font: 700 13px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .12em;
+  border-radius: 0; cursor: pointer; font: 700 13px var(--ui-font); text-transform: uppercase; letter-spacing: .12em;
 }
 .loading-cancel:hover { border-color: #3ea6ff; color: #f2f6f9; }
 .loading-cancel:disabled { color: #5d6772; border-color: #2b323a; cursor: default; }
@@ -35,3 +35,109 @@
   .loading-box { padding: 10px 14px; }
   .loading-bar { margin: 6px 0; }
 }
+
+/* ---- [LOADING] campaign look (LoadingScreen.setCampaign, data/loading/README.md) ----
+   Colours: --faction-primary / --faction-accent / --faction-neon = stats.json races[*].uiColor of the player's race. */
+.loading-campaign { display: none; }
+.loading-screen.loading--campaign {
+  --faction-primary: #3a7bd5; --faction-accent: #8cc4ff; --faction-neon: #3ea6ff;
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 55%, color-mix(in srgb, var(--faction-primary) 22%, transparent), transparent 70%),
+    radial-gradient(ellipse 120% 90% at 50% 110%, color-mix(in srgb, var(--faction-neon) 12%, transparent), transparent 60%),
+    #07090d;
+}
+/* the plain box only keeps its status line (co-op "Waiting for players"), next to the spinner */
+.loading--campaign .loading-box {
+  position: absolute; z-index: 1; left: calc(clamp(16px, 3vw, 36px) + 76px); bottom: clamp(16px, 3vh, 32px);
+  width: auto; padding: 0; background: none; border: 0;
+}
+.loading--campaign :is(.loading-title, .loading-step, .loading-bar, .loading-files) { display: none; }
+.loading--campaign .loading-campaign {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); position: absolute; inset: 0;
+  padding: clamp(18px, 4vh, 40px) clamp(16px, 4vw, 48px) clamp(84px, 12vh, 120px);
+}
+.loading-heading {
+  justify-self: center; display: flex; align-items: center; gap: .45em;
+  font: 800 clamp(30px, 5.5vh, 58px)/1 var(--ui-font); letter-spacing: .22em; text-transform: uppercase; color: #f1f5f9;
+  text-shadow: 0 0 22px var(--faction-neon), 0 0 2px var(--faction-neon);
+}
+.loading-emblem { width: 1.25em; height: 1.25em; flex: none; filter: drop-shadow(0 0 10px var(--faction-neon)); }
+.loading-emblem path { fill: var(--faction-accent); }
+.loading-stage { display: flex; align-items: center; justify-content: center; gap: clamp(20px, 4vw, 72px); min-height: 0; }
+.loading-stage[hidden] { display: none; }
+.loading-portrait {
+  height: min(100%, 760px); max-width: 42vw; aspect-ratio: 2 / 3; object-fit: cover; opacity: 0; transition: opacity .5s ease;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 82%, transparent 100%), linear-gradient(to right, transparent 0, #000 14%, #000 86%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 82%, transparent 100%), linear-gradient(to right, transparent 0, #000 14%, #000 86%, transparent 100%);
+  mask-composite: intersect;
+}
+.loading-portrait.is-loaded { opacity: 1; }
+.loading-quote {
+  width: min(520px, 40vw); padding: 18px 22px; border-left: 3px solid var(--faction-primary);
+  background: linear-gradient(to right, rgba(8, 12, 18, 0.72), rgba(8, 12, 18, 0));
+}
+.loading-kind { margin-bottom: 8px; font: 700 12px var(--ui-font); letter-spacing: .24em; text-transform: uppercase; color: var(--faction-accent); }
+.loading-kind[hidden] { display: none; }
+.loading-line { margin: 0; font: 400 clamp(17px, 2.4vh, 25px)/1.45 var(--ui-font); color: #e8eef4; }
+.loading-line kbd {
+  display: inline-block; min-width: 1.6em; padding: 0 .4em; margin: 0 .1em; text-align: center;
+  font: 700 .85em/1.5 var(--ui-font); color: #fff; border: 1px solid var(--faction-accent); border-bottom-width: 3px;
+  background: color-mix(in srgb, var(--faction-primary) 30%, #0d1117);
+}
+.loading-who { display: flex; flex-direction: column; gap: 2px; margin-top: 16px; }
+.loading-name { font: 700 15px var(--ui-font); color: var(--faction-accent); }
+.loading-name::before { content: '— '; }
+.loading-role { font-size: 12px; color: #8d9aa8; letter-spacing: .04em; }
+.loading-spinner { position: absolute; left: clamp(16px, 3vw, 36px); bottom: clamp(16px, 3vh, 32px); width: 60px; height: 60px; }
+.loading-continue {
+  position: absolute; right: clamp(16px, 3vw, 44px); bottom: clamp(16px, 3vh, 32px);
+  min-height: var(--ui-hit-target, 32px); padding: 10px 34px; cursor: pointer;
+  font: 800 16px var(--ui-font); letter-spacing: .2em; text-transform: uppercase; color: #f4f7fa;
+  background: color-mix(in srgb, var(--faction-primary) 35%, #10151c); border: 1px solid var(--faction-neon); border-radius: 0;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--faction-neon) 45%, transparent);
+  animation: loading-continue-in .3s ease both, loading-continue-glow 1.8s ease-in-out .3s infinite alternate;
+}
+.loading-continue:hover, .loading-continue:focus-visible { background: color-mix(in srgb, var(--faction-primary) 60%, #10151c); outline: none; }
+.loading-continue[hidden] { display: none; }
+@keyframes loading-continue-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes loading-continue-glow { to { box-shadow: 0 0 30px color-mix(in srgb, var(--faction-neon) 75%, transparent); } }
+@media (max-width: 760px) {
+  .loading-stage { flex-direction: column; gap: 12px; }
+  .loading-portrait { height: auto; max-height: 48vh; max-width: 60vw; }
+  .loading-quote { width: min(520px, 100%); }
+}
+
+/* spinners (src/ui/LoadingContent.js spinnerSvg): SVG viewBox 100×100, rotation about the centre */
+.sp { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 0 6px var(--faction-neon)); }
+.sp .sp-spin, .sp .sp-spin-rev, .sp .sp-tick { transform-origin: 50px 50px; }
+.sp .sp-line { fill: none; stroke-linecap: round; }
+.sp-done { fill: none; stroke: var(--faction-accent); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.loading--ready .sp > :not(.sp-done) { opacity: .25; animation-play-state: paused; }
+.loading--ready .sp .sp-done { opacity: 1; transition: opacity .3s ease; }
+/* sun: glowing core, rotating corona, slow counter-rotating halo */
+.sp--sun .sp-core { fill: var(--faction-accent); transform-origin: 50px 50px; animation: sp-pulse 1.4s ease-in-out infinite alternate; }
+.sp--sun .sp-corona { stroke: var(--faction-primary); stroke-width: 6; }
+.sp--sun .sp-halo { stroke: var(--faction-neon); stroke-width: 3; }
+.sp--sun .sp-spin { animation: sp-rot 3s linear infinite; }
+.sp--sun .sp-spin-rev { animation: sp-rot 7s linear infinite reverse; }
+/* radar: rings, sweeping beam, blinking contact */
+.sp--radar .sp-ring { stroke: var(--faction-primary); stroke-width: 3; }
+.sp--radar .sp-thin { stroke: var(--faction-primary); stroke-width: 1.5; opacity: .55; }
+.sp--radar .sp-sweep { fill: var(--faction-neon); opacity: .35; }
+.sp--radar .sp-beam { stroke: var(--faction-accent); stroke-width: 2.5; }
+.sp--radar .sp-spin { animation: sp-rot 1.8s linear infinite; }
+.sp--radar .sp-blip { fill: var(--faction-accent); animation: sp-blip 1.8s ease-out infinite; }
+/* gear: heavy cog turning in ticks */
+.sp--gear .sp-gear { fill: var(--faction-primary); stroke: var(--faction-accent); stroke-width: 1.5; }
+.sp--gear .sp-mark { fill: var(--faction-accent); }
+.sp--gear .sp-tick { animation: sp-rot 2.4s steps(16) infinite; }
+/* plasma: two counter-rotating arcs around a bright orb */
+.sp--plasma .sp-core { fill: var(--faction-accent); transform-origin: 50px 50px; animation: sp-pulse .9s ease-in-out infinite alternate; }
+.sp--plasma .sp-arc-a { stroke: var(--faction-primary); stroke-width: 7; }
+.sp--plasma .sp-arc-b { stroke: var(--faction-accent); stroke-width: 5; }
+.sp--plasma .sp-spin { animation: sp-rot 1.2s linear infinite; }
+.sp--plasma .sp-spin-rev { animation: sp-rot .9s linear infinite reverse; }
+@keyframes sp-rot { to { transform: rotate(360deg); } }
+@keyframes sp-pulse { from { transform: scale(.85); opacity: .8; } to { transform: scale(1.1); opacity: 1; } }
+@keyframes sp-blip { 0%, 55% { opacity: 0; } 60% { opacity: 1; } 100% { opacity: 0; } }

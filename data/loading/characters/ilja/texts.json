@@ -1,0 +1,12 @@
+{
+  "showIn": ["W", "X", "Y"],
+  "lines": [
+    { "kind": "tip", "cs": "Podrž Shift a rozdávej příkazy za sebou – fronta jich udrží šestnáct. Klid před kvotami.", "en": "Hold Shift and chain your orders – the queue holds sixteen. Calm before the quotas." },
+    { "kind": "tip", "cs": "Zkušenosti má posádka, ne mech. Mech postavíš znovu, veterána ne – {key:eject} ji vysadí včas.", "en": "Experience belongs to the crew, not the mech. You can rebuild a mech, not a veteran – {key:eject} gets them out in time." },
+    { "kind": "tip", "cs": "{key:attackMove} a klik do terénu: jednotky jdou a cestou střílejí po všem, co potkají. Pochod, ne procházka.", "en": "{key:attackMove} and click the ground: your units march there and shoot whatever they meet. A march, not a stroll." },
+    { "kind": "tip", "cs": "Ctrl + číslo uloží skupinu, číslo ji vybere a dvojí stisk na ni stočí kameru.", "en": "Ctrl + a number saves a group, the number selects it, a double press swings the camera onto it." },
+    { "kind": "joke", "cs": "Země nám přidělila místa na arkách. Na Merkur zbylo nejmíň. Prý „podle pořadníku“.", "en": "Earth handed out seats on the arks. Mercury got the fewest. „By the waiting list“, they said." },
+    { "kind": "joke", "cs": "Marťanům se stavba dostaví i bez stavitele. Nám se bez stavitele dostaví leda kvóta.", "en": "On Mars a building finishes itself without a builder. Here the only thing that arrives without one is a quota." },
+    { "kind": "joke", "cs": "Venuše má data, Země direktivy, Mars prach. My máme Slunce. Až moc.", "en": "Venus has data, Earth has directives, Mars has dust. We have the Sun. Too much of it." }
+  ]
+}

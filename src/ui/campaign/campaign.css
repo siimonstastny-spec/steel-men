@@ -177,9 +177,14 @@
   background: var(--k5-bg); border: 1px solid var(--k5-border); border-left: 3px solid var(--k5-neon); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
 }
 .k5-ico { font-style: normal; width: 1.3em; text-align: center; color: var(--k5-neon); }
-.k5-chip[data-id="sun"] .k5-ico::before { content: "\2600"; }   /* ☀ */
-.k5-chip[data-id="front"] .k5-ico::before { content: "\25B6"; } /* ▶ */
-.k5-chip[data-id="storm"] .k5-ico::before { content: "\2248"; } /* ≈ */
+/* icons from src/ui/icons.js as a mask painted by the chip colour; the k10 chips (vortex, charges, camp) set their own glyph in k10/shared.js */
+.k5-chip:is([data-id="sun"], [data-id="front"], [data-id="storm"], [data-id="vortex"], [data-id="charges"], [data-id="camp"]) .k5-ico::before { content: ""; display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em; background: currentColor; -webkit-mask: var(--k5-mask) center / contain no-repeat; mask: var(--k5-mask) center / contain no-repeat; }
+.k5-chip[data-id="sun"] .k5-ico { --k5-mask: var(--ico-sun); }
+.k5-chip[data-id="front"] .k5-ico { --k5-mask: var(--ico-play); }
+.k5-chip[data-id="storm"] .k5-ico { --k5-mask: var(--ico-waves); }
+.k5-chip[data-id="vortex"] .k5-ico { --k5-mask: var(--ico-rotate); } /* [UX1] K10 chips */
+.k5-chip[data-id="charges"] .k5-ico { --k5-mask: var(--ico-warning); }
+.k5-chip[data-id="camp"] .k5-ico { --k5-mask: var(--ico-grid); }
 .k5-name { font-size: var(--k5-fs-small); letter-spacing: 0.1em; text-transform: uppercase; color: var(--k5-muted); white-space: nowrap; }
 .k5-state { color: var(--menu-text-bright, #f2f6f9); white-space: nowrap; }
 .k5-time { font: 700 max(var(--ui-fs-main, 12px), calc(16 * var(--k5-u))) var(--menu-font, system-ui); font-variant-numeric: tabular-nums; color: var(--menu-text-bright, #f2f6f9); }

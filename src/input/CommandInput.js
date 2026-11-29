@@ -23,8 +23,9 @@ import { play } from '../audio/Sound.js';
 import { respond, speakerUnit } from '../audio/CrewVoice.js';
 import { setUnitHighlight } from '../core/Highlight.js';
 import { confirmDialog, isConfirmDialogOpen } from '../ui/ConfirmDialog.js';
+import { isLoadingScreenOpen } from '../ui/LoadingScreen.js'; // [LOADING]
 import { isServiceBay, bayAssembling, canRepairTarget, repairInterruptible } from '../game/Repair.js';
-import { ALLY_REPAIR, ORE_ICON, ORE_ICON_CURSOR } from '../config.js'; // [N5FIX] repair cursor, [N5] ore icon
+import { ALLY_REPAIR, ORE_ICON, ORE_ICON_CURSOR, BOARD_CURSOR } from '../config.js'; // [N5FIX] repair cursor, [N5] ore icon, [C6-cursor]
 
 // [N5] Sets --cursor-mine once from the shared ore icon (glyph -> SVG data URL, image path -> url(path)).
 function applyMineCursor() {
@@ -33,10 +34,14 @@ function applyMineCursor() {
     ? `url("${ORE_ICON}")`
     : `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${c.size}' height='${c.size}'><text x='${c.size / 2}' y='${c.baselineY}' font-size='${c.fontSize}' text-anchor='middle'>${ORE_ICON}</text></svg>`)}")`;
   document.documentElement.style.setProperty('--cursor-mine', `${img} ${c.hotspot} ${c.hotspot}, ${c.fallback}`);
+  // [C6-cursor] board cursor (crew -> own crewless mech, mech / crew -> own bay)
+  const b = BOARD_CURSOR;
+  document.documentElement.style.setProperty('--cursor-board', `url("${b.image}") ${b.hotspot} ${b.hotspot}, ${b.fallback}`);
 }
 // [W4] cursors are defined in ui/cursors.css (custom properties with a standard-cursor fallback)
 const CURSOR_MINE = 'var(--cursor-mine, copy)';
 const CURSOR_ATTACK = 'var(--cursor-attack, crosshair)';
+const CURSOR_BOARD = `var(--cursor-board, ${BOARD_CURSOR.fallback})`; // [C6-cursor]
 import { commandBus } from '../game/commands/CommandBus.js';
 import { SuperweaponTargeting } from '../ui/SuperweaponUi.js'; // [A9-F4a] superweapon launch targeting
 import { canUpgradeToGate, newTicket } from '../game/commands/buildCommands.js'; // [H1] gates (also registers upgradeGate)
@@ -437,6 +442,7 @@ export class CommandInput {
     if (e.target.closest?.('input, select, textarea')) return;
     if (document.getElementById('menu')?.hidden === false) return; // start menu / settings open
     if (isConfirmDialogOpen()) return;
+    if (isLoadingScreenOpen()) return; // [LOADING] the match waits for Continue under the loading screen
     const kb = KEYBINDINGS;
     const group = kb.controlGroups.findIndex((codes) => matches(codes, e.code));
     if (group >= 0) { this.controlGroup(group + 1, modifierDown(e, kb.groupModifier)); e.preventDefault(); return; }
@@ -611,12 +617,30 @@ export class CommandInput {
       && Boolean(this.#depositUnderCursor());
     // [W4] enemy unit / building under the cursor with armed units selected (mechs or armed vehicles): crosshair
     const canShoot = enemy && (this.selectedMechs.length > 0 || this.selectedVehicles.some((v) => v.canAttack));
+    // [C6-cursor] same conditions as the right click (#order): crew over an own crewless mech (board),
+    // mech / crew over an own service bay that is free (enterBay / joinBay)
+    const board = !this.pending && !enemy && this.#boardTarget(unit);
     this.dom.style.cursor = this.pending ? ORDER_BUTTONS.pendingCursor
       : mineable ? CURSOR_MINE
       : part?.wreck && part.isArm ? 'grab'
       : canShoot ? CURSOR_ATTACK
+      : board ? CURSOR_BOARD
       : repairable ? ALLY_REPAIR.cursor
       : unit ? 'pointer' : '';
+  }
+
+  /** [C6-cursor] True when a right click on `unit` (or on a bay under the ray) would board a crew / send a mech or crew into a bay */
+  #boardTarget(unit) {
+    const crews = this.selectedCrews;
+    const mechs = this.selectedMechs;
+    if (!crews.length && !mechs.length) return false;
+    const bay = this.#bayUnderCursor();
+    if (bay) {
+      if (mechs.length && !bayAssembling(bay)) return true;
+      return crews.some((c) => canTake('joinBay', c, bay, false));
+    }
+    if (!crews.length || !unit || !unit.isMech || unit.crew || !isLocal(unit)) return false;
+    return crews.some((c) => canTake('board', c, unit, false));
   }
 
   /**

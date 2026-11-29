@@ -1,7 +1,7 @@
 {
   "name": "Map4_09",
   "title": "Kaňony",
-  "description": "Koncept:   Systém kaňonů z R5 pro 4 hráče: z každé rohové kotliny vede hlavní kaňon (větrník) k ostrovu uprostřed, obehnanému soutěskou se čtyřmi skalními mosty.",
+  "description": { "cs": "Koncept:   Systém kaňonů z R5 pro 4 hráče: z každé rohové kotliny vede hlavní kaňon (větrník) k ostrovu uprostřed, obehnanému soutěskou se čtyřmi skalními mosty.", "en": "Concept:   A canyon system from R5 for 4 players: a main canyon (wind-turbine) leads from each corner basin to the island in the middle, ringed by a gorge with four rock bridges." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

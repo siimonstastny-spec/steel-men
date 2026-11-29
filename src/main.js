@@ -95,7 +95,7 @@ import { EconomyAlerts } from './ui/EconomyAlerts.js'; // [D2]
 import { spawnProceduralPreview } from './procedural/ProcPreview.js'; // [N3] prototype, console only
 import { spawnRobotPreview, spawnPartCompare, spawnRobotCompare } from './procedural/robots/RobotPreview.js'; // [proc-robot] experiment, console only
 import { spawnCrewCompare } from './procedural/crew/CrewPreview.js'; // [B6] GLB vs proc crew, console only
-import { loadBuildingStyles } from './procedural/BuildingStyle.js'; // [18A] faction building styles (data/buildingStyles.json)
+import { loadBuildingStyles, getBuildingStyle } from './procedural/BuildingStyle.js'; // [18A] faction building styles (data/buildingStyles.json)
 
 const { renderer, scene, camera, controls, ground } = createScene(document.getElementById('app'));
 // [W6] nothing is drawn behind the main menu: the canvas stays hidden and unrendered until startSimulation()
@@ -181,7 +181,7 @@ const saveView = new SaveLoadView({
   onRestored: onSaveRestored,
 });
 
-// Game menu (Esc / ☰) and the end-of-match screen; quit = reload (the start menu remembers the last choice)
+// Game menu (Esc / menu button) and the end-of-match screen; quit = reload (the start menu remembers the last choice)
 const matchUi = new MatchUi({
   saveLoad: saveView, // [J2] Save / Load buttons (single player only)
   teamName: (i) => (playerLabel(i) || (isLocal(i) ? (getSettings().nickname || t('common.player'))
@@ -468,6 +468,15 @@ async function startGame(settings) {
   world.scenario?.dispose?.();
   world.scenario = null;
   let campaign = null;
+  // [LOADING] faction look at once from the campaign file (prepareCampaign imports the scenario engine first – slow)
+  let lookRace = null;
+  if (settings.campaign?.campaignId) {
+    try {
+      const res = await fetch(`${SCENARIO.campaignsUrl}${settings.campaign.campaignId}.json`);
+      if (res.ok) lookRace = (await res.json()).race ?? null;
+    } catch { /* no early look: set below from the seats */ }
+    if (lookRace) await setCampaignLoadingLook(lookRace);
+  }
   if (settings.campaign) {
     try { campaign = await prepareCampaign(settings.campaign); } catch (err) {
       console.error(err); // invalid / missing mission: back to the mission map instead of a stuck loading screen
@@ -492,6 +501,7 @@ async function startGame(settings) {
   const [playerRace, enemyRace] = game.races;
   game.playerRace = playerRace;
   game.enemyRace = enemyRace;
+  if (campaign && !lookRace) await setCampaignLoadingLook(game.races[localTeam()] ?? playerRace); // [LOADING] test missions without a campaign
   game.victory = settings.victory; // VICTORY.conditions id (Match validates it)
   game.unlocks = game.races.map(() => createUnlocks());
   // Game rules from the menu; World.js owns the defaults, this only overrides the chosen ones
@@ -562,12 +572,15 @@ async function startGame(settings) {
   if (campaign && world.scenario) await setupK5Ui(); // [K5]
   if (campaign && world.scenario) await setupK10Ui(); // [K10]
   if (campaign && world.scenario) await setupK8Ui(); // [K8]
+  cameraKeys.focusStart(startCameraPoint(game.bases[localTeam()] ?? spawnBase)); // [UX1] HUD exists now: centre above it
   try { await preloadSounds(); } catch (err) { console.warn(err); } // [Z1] decode sound files before the match
   // [W6] the models of later productions are cached before the match starts: nothing pops in during play
   loading.step('models');
   try { await preloadModels(matchModelPaths(game.races)); } catch (err) { console.warn(err); }
   // ?seed=123 in the URL fixes the seed (determinism checks: same seed + same commands = same world.stateHash())
   noteMatchStart(settings, seed); // [J1] record: settings + seed, AI seats run live on restore
+  // [LOADING] solo campaign: the match is drawn under the loading screen (shaders warm up), but no tick runs until Continue
+  startHeld = Boolean(campaign) && !settings.multiplayer && !settings.campaign?.autopilot && loading.visible; // autopilot = test harness
   startSimulation(seed);
   // Idle HoverTrucks repair / finish nearby work if this player wants it (profile; a command, so every client agrees).
   // Multiplayer submits it in startMultiplayer AFTER net.start(): before that the bus is still local and the command
@@ -588,6 +601,33 @@ async function startGame(settings) {
     });
   }
   if (!settings.multiplayer) startAutosave(); else stopAutosave(); // [J1]
+  if (startHeld) { // [LOADING] time, AI, scenario and game sounds start with the Continue button (tick 0 until then)
+    await loading.waitForContinue();
+    simAccumulator = 0;
+    startHeld = false;
+  }
+}
+
+/** [LOADING] Campaign look of the loading screen for `race`: uiColor (stats.json) + logo (buildingStyles.json emblem) */
+async function setCampaignLoadingLook(race) {
+  if (!loading.visible) return;
+  const ui = getStats()?.races?.[race]?.uiColor ?? {};
+  let emblem = null;
+  try {
+    await loadBuildingStyles();
+    const e = getBuildingStyle(race)?.emblem;
+    if (e?.paths?.length) emblem = { path: e.paths.join(' '), color: e.color };
+  } catch (err) { console.warn('[loading] emblem', err); }
+  loading.setCampaign({ race, primary: ui.primary, accent: ui.accent, neon: ui.neon, emblem });
+}
+
+/** [UX1] Where the camera looks at match start: own main building, else the first own unit, else the start position */
+function startCameraPoint(fallback) {
+  const team = localTeam();
+  const own = (o) => o.team === team && !o.destroyed && !o.removed;
+  const pick = world.structures.find((s) => own(s) && s.stats?.hq)
+    ?? world.structures.find(own) ?? world.units.find(own);
+  return pick?.position ?? fallback;
 }
 
 /**
@@ -852,7 +892,7 @@ async function initUi() {
     econAlerts.setEconomy(world.economy);
     econAlerts.setMatch(game.match);
     game.match.begin();
-    { const endUi = game.match.onEnd; game.match.onEnd = (r) => { stockWindow.setMatch(null); disposeIconRenderer(); if (campaignHud) { k5Ui?.dispose(); k5Ui = null; /* [K5] */ k10Ui?.dispose(); k10Ui = null; /* [K10] */ k8Ui?.dispose(); k8Ui = null; /* [K8] */ campaignHud.showEnd(r); } else endUi?.(r); }; } // [N4] the stock window closes with the match, [K2] a mission ends on its own screen
+    { const endUi = game.match.onEnd; game.match.onEnd = (r) => { if (r?.scenario?.outcome === 'victory') world.paused = true; /* [C6-freeze] mission won: units stop, defeat keeps running */ stockWindow.setMatch(null); disposeIconRenderer(); if (campaignHud) { k5Ui?.dispose(); k5Ui = null; /* [K5] */ k10Ui?.dispose(); k10Ui = null; /* [K10] */ k8Ui?.dispose(); k8Ui = null; /* [K8] */ campaignHud.showEnd(r); } else endUi?.(r); }; } // [N4] the stock window closes with the match, [K2] a mission ends on its own screen
     if (world.scenario) game.match.onEliminated = null; // [K2] a mission decides its end itself (Match → scenario.defeat), no MatchUi defeat screen
     // [N8] start/end shown in the top banner (not as a long centre message)
     game.match.onPrebuildEnd = () => { prebuildEndedAt = performance.now(); };
@@ -1193,6 +1233,7 @@ function updateNetOverlay() {
 const SIM_DT = 1 / SIM.tickRate;
 let simRunning = false;   // ticks run only during a match (after all starting units exist)
 let simAccumulator = 0;   // real time not simulated yet (s)
+let startHeld = false;    // [LOADING] solo campaign: the built match waits for Continue on the loading screen
 
 /** New match: seeds world.rng, restarts the tick counter and the command queue, starts ticking */
 const damageSmoke = new DamageSmokeWiring(world);
@@ -1218,7 +1259,7 @@ function startSimulation(seed) {
   renderer.domElement.style.visibility = '';
 }
 
-function stopSimulation() { simRunning = false; }
+function stopSimulation() { simRunning = false; startHeld = false; }
 
 function simTick() {
   const perfT0 = performance.now(); // [A4] UI measurement only
@@ -1325,13 +1366,14 @@ function advanceSimulation(maxFrameTime, maxSteps) {
   const dt = Math.min((now - lastSimTime) / 1000, maxFrameTime);
   lastSimTime = now;
   if (!simRunning) return 1;
+  if (startHeld) { simAccumulator = 0; return 1; } // [LOADING] waiting for Continue on the loading screen
   if (world.paused) { simAccumulator = 0; return 1; } // [I1] a console harness ticks by itself (steelMen.det, ai.fastForward)
   if (matchUi.pausesSimulation) { simAccumulator = 0; return 1; } // single player: the open game menu pauses
   simAccumulator += dt * gameSpeed.value; // N4: game speed = ticks per real second, SIM_DT unchanged
   let steps = 0;
   // readyForTick: every match waits for a produced unit's model / tracked load (World.spawnDeferred, trackLoad)
   // net.canAdvance: a lockstep match also waits for every player's turn message
-  while (simAccumulator >= SIM_DT && steps < maxSteps && world.readyForTick()
+  while (simAccumulator >= SIM_DT && steps < maxSteps && !world.paused && world.readyForTick() // [C6-freeze] stop in the tick the mission was won
     && (!net || net.canAdvance(world.tick + 1))) {
     simTick();
     net?.onTick(world.tick);

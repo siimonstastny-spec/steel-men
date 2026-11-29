@@ -6,6 +6,7 @@ import { HUD } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { hpColor, unitHp } from './hudUtil.js';
 import { progressOf } from './ProductionQueue.js';
+import { iconHtml } from './icons.js';
 
 const _v = new THREE.Vector3();
 
@@ -75,7 +76,7 @@ export class UnitOverlays {
       const p = this.spawnPoint?.(item.producer);
       if (!p) continue;
       seen.add(item);
-      const e = this.#entry(item, cfg.barWidth.production, item.icon);
+      const e = this.#entry(item, cfg.barWidth.production, iconHtml(item.icon));
       e.hpWrap.hidden = true;
       e.progWrap.hidden = false;
       e.progBar.style.width = `${progressOf(item) * 100}%`;

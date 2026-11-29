@@ -11,6 +11,7 @@ export function setUnitHighlight(unit, on) {
   if (!unit) return;
   unit.procModel?.setHighlighted?.(on); // [18P] batched procedural body: instance attribute (other meshes continue below)
   if (unit.procModel?.isProcUnit) return; // procedural units: highlight is the instance attribute only (no material clones)
+  if (unit.procModel?.isGlbModel) return; // [glb-deploy] GLB models swap to a shared highlight paint (no material clones)
   if (unit.parts) { // mech
     for (const part of Object.values(unit.parts)) part?.setHighlighted(on);
     return;

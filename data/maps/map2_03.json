@@ -1,7 +1,7 @@
 {
   "name": "Map2_03",
   "title": "Kova",
-  "description": "Koncept:   Kova jako dvojasteroid pro 2 hráče: dvě hlavní plošiny proti sobě, mezi nimi skalní střed se super nodem a dvě boční skalky na mostech.",
+  "description": { "cs": "Koncept:   Kova jako dvojasteroid pro 2 hráče: dvě hlavní plošiny proti sobě, mezi nimi skalní střed se super nodem a dvě boční skalky na mostech.", "en": "Concept:   Kova as a twin asteroid for 2 players: two main plateaus facing each other, a rocky centre with a super node between them and two side rocks on the bridges." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",

@@ -15,6 +15,7 @@ import {
 } from '../procedural/IconScenes.js';
 import { TEAMS, ICON_RENDERER, PROC_ROBOTS } from '../config.js';
 import { procRobotsOn } from '../units/ProcMechVisual.js';   // [B6] robot / part icons follow the in-game switch
+import { glbModelNow, hasGlbStructure, hasGlbVehicle, loadGlbManifest } from '../units/glb/GlbModels.js'; // [glb-deploy] icons of the GLB models
 
 export { ICON_RENDERER };
 
@@ -73,8 +74,24 @@ function ensureGl(size) {
   return gl;
 }
 
+const PENDING = 'pending';   // [glb-deploy] the GLB of an entry is still loading: the entry is queued again when it is ready
+
+// [glb-deploy] puts an entry whose GLB just finished loading back into the queue (once; disposed / done entries are skipped)
+function requeue(e) {
+  if (disposed || cache.get(e.key) !== e || e.state !== 'queued' || queue.includes(e)) return;
+  queue.push(e);
+  schedule();
+}
+
 /** Model of an entry (building: structure model; unit / robot / part: procedural unit in its rest pose); null = none */
 function createModel(e) {
+  // [glb-deploy] GLB building / vehicle in its rest pose (finished building, LOD0) when the model has one
+  if (e.kind === 'building' && hasGlbStructure(e.id, e.race)) return glbModelNow('structures', e.id, e.race, e.color, () => requeue(e)) ?? PENDING;
+  if (e.kind === 'unit' && e.spec === 'glb') {
+    // (#7) a GLB that failed to load is skipped from then on: procedural icon (or letters) instead of waiting forever
+    if (!hasGlbVehicle(e.id, e.race)) { const proc = unitProcId(e.id); return proc ? createUnitIconModel(proc, e.race, e.color) : null; }
+    return glbModelNow('units', e.id, e.race, e.color, () => requeue(e)) ?? PENDING;
+  }
   switch (e.kind) {
     case 'unit': return createUnitIconModel(e.id, e.race, e.color);
     case 'robot': return createRobotIconModel(e.spec, e.race, e.color);
@@ -155,6 +172,7 @@ function renderEntry(e) {
       return;
     }
     model = createModel(e);
+    if (model === PENDING) { model = null; return; }   // [glb-deploy] stays queued, requeue() brings it back
     if (!model) { e.state = 'failed'; return; }
     const g = ensureGl(e.size);
     g.scene.add(model);
@@ -199,7 +217,7 @@ function schedule() {
 function ensureStyles() {
   if (stylesReady || stylesLoading) return;
   stylesLoading = true;
-  loadBuildingStyles().then(() => { stylesReady = true; schedule(); })
+  Promise.all([loadBuildingStyles(), loadGlbManifest()]).then(() => { stylesReady = true; schedule(); }) // [glb-deploy] manifest too
     .catch((err) => { stylesLoading = false; console.warn('[IconRenderer] styles not loaded', err); });
 }
 
@@ -220,7 +238,7 @@ export function getBuildingIcon(id, race, teamColor, size = ICON_RENDERER.size) 
 
 /** Cache entry (queued on first request); null after dispose (until initIconRenderer) or without a procedural model */
 function entryOf(id, race, teamColor, size) {
-  if (disposed || !hasProceduralModel(id)) return null;   // GLB buildings: fallback (letters), see note
+  if (disposed || !(hasProceduralModel(id) || hasGlbStructure(id, race))) return null;   // old GLB buildings: fallback (letters), see note
   const color = colorKey(teamColor);
   if (!color) return null;
   return cachedEntry(keyOf(id, race, color, size), 'building', id, race, color, size, null);
@@ -255,6 +273,8 @@ function unitEntry(unitId, race, teamColor, size) {
   const color = colorKey(teamColor);
   if (!color) return null;
   if (unitId === CREW_ID) return cachedEntry(keyOf(`crew:${CREW_ID}`, race, color, size), 'crew', CREW_ID, race, color, size, null);
+  // [glb-deploy] a vehicle id with an approved GLB: icon of the GLB (procedural ids keep their own icons)
+  if (hasGlbVehicle(unitId, race)) return cachedEntry(keyOf(`unit:glb:${unitId}`, race, color, size), 'unit', unitId, race, color, size, 'glb');
   const proc = unitProcId(unitId);
   return proc ? cachedEntry(keyOf(`unit:${proc}`, race, color, size), 'unit', proc, race, color, size, null) : null;
 }
@@ -357,6 +377,7 @@ export function getBuildingIconUrl(id, race, teamColor, size = ICON_RENDERER.siz
 export function initIconRenderer() {
   disposeIconRenderer();
   disposed = false;
+  loadGlbManifest(); // [glb-deploy] GLB icons are known before the first UI request
 }
 
 /** `<img class="ico-img">` of a building in the colour of a team, or '' (no model / not ready: the caller keeps its letters) */

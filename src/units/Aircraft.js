@@ -6,6 +6,7 @@ import { loadStats, getStats } from '../data/Stats.js';
 import * as THREE from 'three';
 import { AIR, RINGS, VFX, VEHICLE } from '../config.js';
 import { CombatVehicle, loadVehicle as loadGroundVehicle } from './CombatVehicle.js';
+import { glbCrashDriver } from './glb/GlbWreck.js'; // [glb-deploy] GLB aircraft burn while falling
 
 const DEG = Math.PI / 180;
 
@@ -75,6 +76,7 @@ export class Aircraft extends CombatVehicle {
     // A procedural model falls with the ghost: World must not dispose it with the unit, it is released when the fall ends
     const proc = this.procModel;
     this.procModel = null;
+    const crash = glbCrashDriver(proc); // [glb-deploy] 'burn' clip during the fall (visual only)
     world.scene.add(ghost);
     const sign = (this.eid ?? 0) & 1 ? 1 : -1;
     const heading = this.rotation.y;
@@ -87,6 +89,7 @@ export class Aircraft extends CombatVehicle {
     world.effects.custom(cfg.maxTime, (dt, item) => {
       t += dt;
       const k = Math.min(1, t / fallTime);
+      crash?.step(dt);
       ghost.position.x += dx * dt;
       ghost.position.z += dz * dt;
       ghost.position.y = y0 - 0.5 * cfg.gravity * t * t;

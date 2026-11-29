@@ -1,5 +1,20 @@
 /* Steel Men – start menu. All colours are the variables below – change the look here. */
 /* Industrial steel look: dark brushed plates, bevelled edges, one neon accent (teal). Variables live on :root so HUD/match/confirm share them. */
+/* [UX1] bundled fallback font (OFL, vendor/fonts/OFL.txt) for systems without Bahnschrift; missing files only fall through to system-ui.
+   Czech letters are in the latin-ext files. 700 asks use the 600 file. */
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
   --menu-text: #d9e0e7;
   --menu-text-bright: #f2f6f9;
@@ -28,7 +43,11 @@
   --menu-faction-bg: #1b2128;
   --menu-outline: rgba(255, 255, 255, 0.15);
   --menu-shadow: rgba(0, 0, 0, 0.6);
-  --menu-font: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+  /* [UX1] ONE UI font for menu, HUD, loading, panels: Bahnschrift (Windows) → bundled OFL Barlow Semi Condensed (vendor/fonts) → system.
+     --ui-font-narrow = the narrower cut for button labels in grids ("Aggressive", "Formation" stay whole); --menu-font stays as an alias. */
+  --ui-font: "Bahnschrift", "Barlow Semi Condensed", system-ui, sans-serif;
+  --ui-font-narrow: "Bahnschrift SemiCondensed", "Bahnschrift Condensed", "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --menu-font: var(--ui-font);
   /* brushed steel: fine horizontal grain over a vertical metal gradient */
   --menu-brushed: repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 1px, rgba(0,0,0,0.05) 1px 3px);
   --menu-plate: linear-gradient(180deg, #2c333b 0%, #1d2329 55%, #171b20 100%);

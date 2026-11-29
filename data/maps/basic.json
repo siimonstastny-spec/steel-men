@@ -1,6 +1,6 @@
 {
   "name": "gen_01AI",
-  "description": "Čtyři rohové základny, uprostřed super node se surovinami.",
+  "description": { "cs": "Čtyři rohové základny, uprostřed super node se surovinami.", "en": "Four corner bases, a super node with resources in the middle." },
   "startAssignment": "fixed",
   "oreMultiplier": 1,
   "terrainTypes": { "cellSize": 7, "cols": 129, "rows": [

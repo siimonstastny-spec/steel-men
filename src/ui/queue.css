@@ -1,6 +1,6 @@
 /* Steel Men – [W3] queue frame above the player statistics (src/ui/QueueFrame.js; numbers: config.js QUEUE_FRAME).
    --qf-bottom (base px) is set by QueueFrame.js from the height of #player-stats-bar. Look like the construction menu. */
-#queue-frame { position: absolute; z-index: 3; right: calc(25 * var(--hud-u)); bottom: calc(var(--qf-bottom, 420) * var(--hud-u)); width: calc(255 * var(--hud-u)); box-sizing: border-box; pointer-events: auto; color: var(--hud-text); font: max(var(--ui-fs-small), calc(12 * var(--hud-u))) system-ui, sans-serif; }
+#queue-frame { position: absolute; z-index: 3; right: calc(25 * var(--hud-u)); bottom: calc(var(--qf-bottom, 420) * var(--hud-u)); width: calc(255 * var(--hud-u)); box-sizing: border-box; pointer-events: auto; color: var(--hud-text); font: max(var(--ui-fs-small), calc(12 * var(--hud-u))) var(--ui-font); }
 #queue-frame[hidden] { display: none; }
 /* [C2-2] universal frame (class "p9 cmp", frame2/panel-compact.png) – self-contained, thin variant: border 22 × 20 base px, the panel colour is
    an underlay inside it; the frame art is recoloured like all HUD frames (--hud-frame-filter) */

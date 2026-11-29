@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, crewStats, rankFor, applyArmor, raceName } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
+import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, CREW, ARRIVE_DISTANCE, BEHAVIOUR, CREW_EVAC, MECH_COLLISION_H2, CREW_ANIM, BLOOD_STAINS } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { blockedOnTheWay, followPath, contactDistance } from '../game/Movement.js';
@@ -14,6 +15,7 @@ import { play } from '../audio/Sound.js';
 import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { isCrewBay, approachCrewBay } from '../game/BayCrew.js';
 import { hasProcCrew, createProcCrewMember } from '../procedural/crew/ProcCrew.js'; // [B5] procedural crew (visual only)
+import { prepareGlbCrew } from './glb/GlbModels.js'; // [glb-deploy] approved GLB crew figures (visual only)
 import { loadBuildingStyles } from '../procedural/registry.js';
 
 const DEG = Math.PI / 180;
@@ -100,8 +102,10 @@ export class Crew extends THREE.Group {
     const n = this.stats.squadSize;
     // [B5] Procedural figures (visual only): one GLB is still loaded – it alone gives bodyHeight / aimHeight below,
     // so the simulation is the same with procedural models on or off
-    const procOn = hasProcCrew(this.race);
-    if (procOn) await loadBuildingStyles();
+    // [glb-deploy] approved GLB figures first (same member API as the procedural ones), else procedural, else the old GLB
+    const glbCrew = await prepareGlbCrew(this.race, this.stats);
+    const procOn = !!glbCrew || hasProcCrew(this.race);
+    if (procOn && !glbCrew) await loadBuildingStyles();
     const [animSource, ...objects] = await Promise.all([
       loadGltf(this.stats.animationSource),
       ...Array.from({ length: procOn ? 1 : n }, () => loadModel(this.stats.model)),
@@ -115,8 +119,8 @@ export class Crew extends THREE.Group {
     if (procOn) {
       const color = TEAMS[this.team].color;
       for (let i = 0; i < n; i++) {
-        const object = createProcCrewMember(this.race, color, i);
-        object.scale.setScalar(this.stats.modelScale ?? 1);
+        const object = glbCrew ? glbCrew.create(color, ((i + 1) * CREW_ANIM.phaseStep) % 1) : createProcCrewMember(this.race, color, i);
+        object.scale.setScalar(glbCrew ? object.glbScale : (this.stats.modelScale ?? 1));
         object.userData.crew = this;
         object.position.copy(offsets[i]); // y = 0: the procedural figure stands on its feet
         this.add(object);
@@ -200,6 +204,14 @@ export class Crew extends THREE.Group {
       else applyTeamColor(m.object, color);
     }
     this.teamRing?.material.color.set(color);
+  }
+
+  /**
+   * [glb-deploy QA #8] Releases the GLB / procedural figures (team paint references, mixers, batched instances). World calls
+   * it for every removed squad (dead, or boarded into a vehicle – it never comes back). Idempotent.
+   */
+  dispose() {
+    for (const m of this.members) if (m.proc) m.object.dispose();
   }
 
   // ---------- experience ----------
@@ -374,6 +386,8 @@ export class Crew extends THREE.Group {
     if (this.dead) return;
     this.calmTime += dt; // [P2711-W1] runs inside a mech / bay too (no healing there, see #heal)
     if (this.inside) return;
+    drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
+    drapeRing(this.teamRing, this);
     this.#heal(dt);
     for (const m of this.members) {
       if (m.proc) { m.object.setMotion(this.speed); m.object.tick(dt); } else m.mixer.update(dt); // [B5] visual only

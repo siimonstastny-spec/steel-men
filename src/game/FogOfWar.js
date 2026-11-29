@@ -19,6 +19,7 @@ import { localTeam } from '../core/LocalPlayer.js';
 import { areAllies, allianceLeader } from './Alliances.js';
 import { sightFactor } from './Auras.js'; // [A9-buildings]
 import { applyWreckFog } from '../units/MechPart.js'; // [P2711] wrecks follow the fog also after a seat switch
+import { FogSoftener } from '../render/FogSoften.js'; // soft fog edge (presentation only)
 
 const BYTE = 255;
 const _reveal = []; // [K1c] scenario reveal boxes of one team (recompute, reused)
@@ -44,7 +45,9 @@ export class FogOfWar {
     this.lastMode = null;
     this.lastLocal = null;
     this.version = 0; // bumped after every recompute (the minimap redraws its fog layer then)
-    this.texture = new THREE.DataTexture(new Uint8Array(n), this.cols, this.cols, THREE.RedFormat, THREE.UnsignedByteType);
+    this.softener = new FogSoftener(this.cols); // presentation: smooth brightness map, texture is scale× finer than the grid
+    const texSize = this.softener.size;
+    this.texture = new THREE.DataTexture(new Uint8Array(texSize * texSize), texSize, texSize, THREE.RedFormat, THREE.UnsignedByteType);
     this.texture.unpackAlignment = 1; // one byte per texel – rows are not 4-byte aligned
     this.texture.magFilter = THREE.LinearFilter;
     this.texture.minFilter = THREE.LinearFilter;
@@ -225,13 +228,10 @@ export class FogOfWar {
 
   #writeTexture(mode) {
     const data = this.texture.image.data;
-    const vis = Math.round(FOG.visibleBrightness * BYTE);
-    const shroud = Math.round(FOG.exploredBrightness * BYTE);
-    const black = Math.round(FOG.unexploredBrightness * BYTE);
-    const { visible, explored } = this.#grid(localTeam());
-    for (let i = 0; i < data.length; i++) {
-      data[i] = mode === 'off' || visible[i] ? vis
-        : mode === 'explored' || explored[i] ? shroud : black;
+    if (mode === 'off') data.fill(Math.round(FOG.visibleBrightness * BYTE));
+    else {
+      const { visible, explored } = this.#grid(localTeam());
+      this.softener.build(visible, explored, mode, data);
     }
     this.texture.needsUpdate = true;
   }

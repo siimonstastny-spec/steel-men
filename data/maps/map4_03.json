@@ -1,7 +1,7 @@
 {
   "name": "Map4_03",
   "title": "Lakšmí",
-  "description": "Koncept:   Lávové pole Lakšmí z V3 pro 2–4 hráče: každý na svém ostrově, observatoř uprostřed jako super node, lávky se střídavě zalévají.",
+  "description": { "cs": "Koncept:   Lávové pole Lakšmí z V3 pro 2–4 hráče: každý na svém ostrově, observatoř uprostřed jako super node, lávky se střídavě zalévají.", "en": "Concept:   The Lakshmi lava field from V3 for 2-4 players: each on their own island, an observatory in the middle as the super node, walkways that flood in turns." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "venus",

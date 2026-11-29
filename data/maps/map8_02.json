@@ -1,7 +1,7 @@
 {
   "name": "Map8_02",
   "title": "HELIOVRT",
-  "description": "Koncept:   Celý uzel HELIOVRT jako aréna pro 8 hráčů: osm vnějších plošin kolem prstence, uprostřed citadela s řídicím jádrem jako super node.",
+  "description": { "cs": "Koncept:   Celý uzel HELIOVRT jako aréna pro 8 hráčů: osm vnějších plošin kolem prstence, uprostřed citadela s řídicím jádrem jako super node.", "en": "Concept:   The whole HELIOVRT node as an arena for 8 players: eight outer platforms around a ring, a citadel with the control core as the super node in the middle." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",

@@ -1,7 +1,7 @@
 {
   "name": "Map4_11",
   "title": "Olymp",
-  "description": "Koncept:   Olympus Mons z R13 pro 4 hráče: starty na úpatí v rozích, kaldera na vrcholu je super node – král kopce.",
+  "description": { "cs": "Koncept:   Olympus Mons z R13 pro 4 hráče: starty na úpatí v rozích, kaldera na vrcholu je super node – král kopce.", "en": "Concept:   Olympus Mons from R13 for 4 players: starts at the foot in the corners, the caldera at the summit is the super node - king of the hill." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

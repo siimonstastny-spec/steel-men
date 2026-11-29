@@ -68,6 +68,7 @@ export class ProcDriver {
     this.cloaks = Boolean(cloak);
     this.cloakWhileMoving = cloak?.whileMoving === true;
     this.moveSpeed = stats.mobility?.moveSpeed || 1;
+    this.lastHp = vehicle.hp;  // [glb-deploy] HP drop → model.hit() (GLB shake clip)
   }
 
   /** Called once per simulation step after the vehicle logic; dt in seconds */
@@ -104,6 +105,7 @@ export class ProcDriver {
       else this.workKind = 'none';
       m.setWork(v.dead ? 'none' : this.workKind, 1);
     }
+    if (m.hit) { if (v.hp < this.lastHp) m.hit(); this.lastHp = v.hp; }
     this.#lamp(m, standing, attacking);
     m.tick(dt);
     // [B1-W3] work particles from the `work` socket while a tool state is shown (level = eased tool deployment)

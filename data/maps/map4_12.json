@@ -1,7 +1,7 @@
 {
   "name": "Map4_12",
   "title": "Sopečný kotel",
-  "description": "Koncept:   Hořící kosmodrom Ištar pro 4 hráče: kotel obklopený lávou, která po etapách stoupá od okrajů, uprostřed startovní rampy se super nodem.",
+  "description": { "cs": "Koncept:   Hořící kosmodrom Ištar pro 4 hráče: kotel obklopený lávou, která po etapách stoupá od okrajů, uprostřed startovní rampy se super nodem.", "en": "Concept:   The burning Ishtar spaceport for 4 players: a cauldron surrounded by lava that rises in stages from the edges, a super node among the launch ramps in the middle." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "venus",

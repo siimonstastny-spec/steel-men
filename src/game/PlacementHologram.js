@@ -8,6 +8,7 @@ import { getRenderClock } from '../core/Graphics.js';
 import { PLACEMENT, TEAMS } from '../config.js';
 import { structureScale } from '../units/Structure.js';
 import { useProceduralModel, createProceduralStructure, loadBuildingStyles } from '../procedural/registry.js';
+import { prepareGlbStructure } from '../units/glb/GlbModels.js'; // [glb-deploy] approved GLB buildings
 
 const VERTEX = /* glsl */`
 #include <common>
@@ -136,14 +137,22 @@ export class PlacementHologram {
  * @returns {Promise<{ proc: boolean, create(): THREE.Object3D, release(model): void }>}
  */
 export async function createPreviewSource({ id, race, team, stats, fp }) {
-  const proc = useProceduralModel(id);
-  if (proc) await loadBuildingStyles();
+  // [glb-deploy] the approved GLB first (a new instance per piece, the same footprint-matched scale as in the game;
+  // apply() hides its emblem and glow meshes like the procedural extras, its LOD1 / LOD2 meshes stay off)
+  const glbFactory = await prepareGlbStructure(id, stats, race);
+  const proc = !!glbFactory || useProceduralModel(id);
+  if (proc && !glbFactory) await loadBuildingStyles();
   const glb = proc ? null : await loadModel(stats.model);
   const scale = structureScale(stats);
   return {
     proc,
     create() {
       let model;
+      if (glbFactory) {
+        model = glbFactory.create(TEAMS[team].color);
+        model.scale.setScalar(glbFactory.scale);   // built around the footprint centre (no offset)
+        return model;
+      }
       if (proc) model = createProceduralStructure(id, race, TEAMS[team].color);
       else model = glb.clone(true); // every piece is a clone of the untouched template (no preview state on it)
       model.scale.setScalar(scale);

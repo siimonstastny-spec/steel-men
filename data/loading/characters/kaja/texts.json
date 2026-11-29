@@ -1,0 +1,11 @@
+{
+  "showIn": ["Y"],
+  "lines": [
+    { "kind": "joke", "cs": "Venušani nám říkají skládka. Na skládce aspoň něco roste. Na Venuši jen kyselá mlha.", "en": "The Venusians call us a dump. At least something grows on a dump. On Venus only the acid fog does." },
+    { "kind": "joke", "cs": "Kolonisté přiletěli s papíry na naši půdu. Půda o tom neví.", "en": "The colonists flew in with papers for our soil. The soil was never told." },
+    { "kind": "tip", "cs": "Marťanská stavba jede dál i bez stavitele. Polož základ a pošli vůz jinam.", "en": "A Martian building keeps going without its builder. Lay the foundation and send the truck elsewhere." },
+    { "kind": "tip", "cs": "Mars bojuje zblízka: {key:stanceMelee} pošle mechy na tělo, {key:stanceRanged} je vrátí ke střelbě.", "en": "Mars fights up close: {key:stanceMelee} sends mechs into melee, {key:stanceRanged} brings them back to shooting." },
+    { "kind": "tip", "cs": "Zeď táhni myší – položíš celou linii naráz. Hotový segment přestavíš na bránu: svoji projdou, nepřítel narazí.", "en": "Drag a wall with the mouse to lay a whole line at once. Turn a finished segment into a gate: yours pass, the enemy hits a wall." },
+    { "kind": "tip", "cs": "{key:behaviourAggressive} / {key:behaviourDefensive} / {key:behaviourPassive}: útočit, bránit, nebo se nehnout. Domobrana ví, kdy co.", "en": "{key:behaviourAggressive} / {key:behaviourDefensive} / {key:behaviourPassive}: attack, defend or hold still. The militia knows when." }
+  ]
+}

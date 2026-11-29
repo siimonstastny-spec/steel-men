@@ -1,7 +1,7 @@
 {
   "name": "Map2_02",
   "title": "Kalorská pánev",
-  "description": "Koncept:   Kalorská pánev z M1 pro 2 hráče: dva tábory proti sobě přes pásový dopravník, boj o přejezdy a o rudnou jámu pod pásem.",
+  "description": { "cs": "Koncept:   Kalorská pánev z M1 pro 2 hráče: dva tábory proti sobě přes pásový dopravník, boj o přejezdy a o rudnou jámu pod pásem.", "en": "Concept:   The Kalor Basin from M1 for 2 players: two camps facing each other across a belt conveyor, fighting over the crossings and the ore pit under the belt." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mercury",

@@ -16,7 +16,7 @@ import { unitIconUrl, robotIconUrl, partIconUrl } from './IconRenderer.js';
 
 /** Grid / queue icon per production item kind */
 export const ITEM_ICONS = {
-  vehicle: '🚚', crew: '👥', part: ROBOT_PRODUCTION.partIcon, mech: ROBOT_PRODUCTION.mechIcon,
+  vehicle: 'truck', crew: 'people', part: ROBOT_PRODUCTION.partIcon, mech: ROBOT_PRODUCTION.mechIcon,
   research: RESEARCH.researchIcon, analysis: RESEARCH.analysisIcon,
 };
 

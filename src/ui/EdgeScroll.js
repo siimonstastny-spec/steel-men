@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CAMERA } from '../config.js';
 import { getSettings } from '../core/Profile.js';
 import { clampToMap } from '../core/CameraBounds.js';
+import { isLoadingScreenOpen } from './LoadingScreen.js'; // [LOADING]
 
 const ROTATE_OR_PAN_BUTTONS = 2 | 4; // right (map drag) or middle (rotate) held – the camera is already moving
 
@@ -46,7 +47,8 @@ export class EdgeScroll {
 
   get enabled() {
     return !!getSettings().ui?.edgeScroll && document.hasFocus()
-      && document.getElementById('menu')?.hidden !== false; // start menu / settings open = no scrolling
+      && document.getElementById('menu')?.hidden !== false // start menu / settings open = no scrolling
+      && !isLoadingScreenOpen(); // [LOADING]
   }
 
   update(dt) {

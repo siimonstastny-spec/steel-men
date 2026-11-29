@@ -1,7 +1,7 @@
 {
   "name": "Map2_09",
   "title": "Ledový důl",
-  "description": "Koncept:   Ledový kráter z R4 pro 2 hráče: dvě základny Z a V, důl (super node) uprostřed kráteru obklopený neutrálním táborem.",
+  "description": { "cs": "Koncept:   Ledový kráter z R4 pro 2 hráče: dvě základny Z a V, důl (super node) uprostřed kráteru obklopený neutrálním táborem.", "en": "Concept:   An ice crater from R4 for 2 players: two bases, Z and V, with a mine (super node) in the middle of the crater surrounded by a neutral camp." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

@@ -1,7 +1,7 @@
 {
   "name": "Map2_06",
   "title": "Selene",
-  "description": "Koncept:   Opuštěná měsíční stanice Selene v kráteru mezi dvěma hráči: kdo ovládne kráter se super nodem, ovládne mapu.",
+  "description": { "cs": "Koncept:   Opuštěná měsíční stanice Selene v kráteru mezi dvěma hráči: kdo ovládne kráter se super nodem, ovládne mapu.", "en": "Concept:   The abandoned lunar station Selene in a crater between two players: whoever controls the crater with the super node controls the map." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "moon",

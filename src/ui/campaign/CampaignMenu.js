@@ -8,6 +8,7 @@ import { getStats } from '../../data/Stats.js';
 import {
   CAMPAIGN_DIFFICULTIES, isOpen, progress, setOrder, getDifficulty, setDifficulty,
 } from '../../core/CampaignProgress.js';
+import { iconHtml } from '../icons.js';
 import { Briefing } from './Briefing.js';
 import { CoopLobby, coopStripHtml, partnerHtml } from './CoopLobby.js'; // [K7] co-op entry, status strip
 import { COOP_UI } from './coopShared.js'; // [K7]
@@ -470,7 +471,7 @@ export class CampaignMenu {
     return `<button class="cmp-node" data-mission="${escapeHtml(m.id)}" data-state="${state}"${state === 'open' && i === p.unlocked ? ' data-current' : ''}${ro}
         aria-pressed="${selected}" aria-label="${escapeHtml(`${i + 1}. ${title} – ${stateText}${best ? `, ${t(`ai.difficulty.${best}`)}` : ''}`)}"
         title="${escapeHtml(stateText)}"${state === 'locked' || state === 'soon' ? ' disabled' : ''}>
-      <span class="cmp-node-no">${state === 'done' ? '✓' : i + 1}</span>
+      <span class="cmp-node-no">${state === 'done' ? iconHtml('check') : i + 1}</span>
       <span class="cmp-node-title">${escapeHtml(title)}</span>${pips}
     </button>`;
   }

@@ -1,7 +1,7 @@
 {
   "name": "Map2_10",
   "title": "Loděnice",
-  "description": "Koncept:   Loděnice arch z R7 pro 2 hráče: dvě loděnice proti sobě přes spouštěcí dok se třemi mosty a jeřáby.",
+  "description": { "cs": "Koncept:   Loděnice arch z R7 pro 2 hráče: dvě loděnice proti sobě přes spouštěcí dok se třemi mosty a jeřáby.", "en": "Concept:   The ark shipyard from R7 for 2 players: two shipyards facing each other across a launch dock with three bridges and cranes." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

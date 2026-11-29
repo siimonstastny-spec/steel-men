@@ -1,7 +1,7 @@
 {
   "name": "Map4_06",
   "title": "Roj",
-  "description": "Koncept:   Roj trosek z M11 pro 4 hráče: každý na svém vnějším asteroidu, uprostřed sporný centrální asteroid se super nodem.",
+  "description": { "cs": "Koncept:   Roj trosek z M11 pro 4 hráče: každý na svém vnějším asteroidu, uprostřed sporný centrální asteroid se super nodem.", "en": "Concept:   The debris swarm from M11 for 4 players: each on their own outer asteroid, a contested central asteroid with a super node in the middle." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",

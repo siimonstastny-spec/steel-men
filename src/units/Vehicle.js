@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { loadModel } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, applyArmor } from '../data/Stats.js';
+import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, ARRIVE_DISTANCE, VEHICLE, VFX, MISC, SALVAGE_DROP, AUTO_ASSIST, MINOR_FIXES, N2_UI, N1B } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { blockedOnTheWay, followPath } from '../game/Movement.js';
@@ -15,6 +16,8 @@ import { issueOrder, advanceQueue, clearQueue } from './OrderQueue.js';
 import { statusOf } from '../game/StatusEffects.js'; // [A9-F3] crewless vehicle
 import { continuesAlone } from '../game/Construction.js';
 import { createVehicleProc, socketHeight, ProcDriver, PROC_VEHICLE } from './ProcVehicle.js';
+import { createGlbVehicle } from './glb/GlbModels.js'; // [glb-deploy] approved GLB models (visual only)
+import { startGlbWreck } from './glb/GlbWreck.js';
 
 const DEG = Math.PI / 180;
 
@@ -93,12 +96,14 @@ export class Vehicle extends THREE.Group {
     await loadStats();
     this.stats = unitStats('vehicles', this.unitId, this.race, this.team);
     this.maxHp = this.hp = this.stats.hp;
-    // Procedural model (stats.procModel) instead of the GLB when the models are on; otherwise the GLB is the fallback
-    const proc = await createVehicleProc(this.stats, this.race, TEAMS[this.team].color);
+    // [glb-deploy] approved GLB (blender/units/final, footprint-matched scale) first, then the procedural model
+    // (stats.procModel), the old GLB last. Same API for both models (procModel); the simulation body stays from data.
+    const glb = await createGlbVehicle(this.unitId, this.stats, this.race, TEAMS[this.team].color, { air: this.airborne });
+    const proc = glb ?? await createVehicleProc(this.stats, this.race, TEAMS[this.team].color);
     const model = proc ?? await loadModel(this.stats.model);
     // VEHICLE.modelScale for all vehicles × the vehicle's own stats.modelScale (data, default 1)
-    // (procScale: own scale of the procedural model when it differs from the GLB's modelScale)
-    const scale = VEHICLE.modelScale * ((proc ? this.stats.procScale : null) ?? this.stats.modelScale ?? 1);
+    // (procScale: own scale of the procedural model when it differs from the GLB's modelScale; GLB: its own footprint scale)
+    const scale = glb ? glb.glbScale : VEHICLE.modelScale * ((proc ? this.stats.procScale : null) ?? this.stats.modelScale ?? 1);
     model.scale.setScalar(scale);
     let sizeXZ;
     let height;
@@ -248,6 +253,12 @@ export class Vehicle extends THREE.Group {
     this.#dropCargo();
     this.setSelected(false);
     this.world?.effects.explodeUnit(this, { fallbackSize: VEHICLE.explosionSize }); // [R9] style by kind x race
+    // [glb-deploy] a GLB model stays as a wreck playing its destroy clip (visual only); World must not dispose it then
+    if (this.procModel?.isGlbModel && startGlbWreck(this.world, this, this.procModel)) {
+      this.procDriver?.dispose();
+      this.procDriver = null;
+      this.procModel = null;
+    }
     this.removed = true; // World removes the unit
   }
 
@@ -445,7 +456,12 @@ export class Vehicle extends THREE.Group {
   }
 
   /** Visual state of a procedural model (motion, lamp, cloak, anchoring); no-op for GLB vehicles */
-  tickProc(dt) { if (!this.dead) this.procDriver?.update(dt); }
+  tickProc(dt) {
+    if (this.dead) return;
+    this.procDriver?.update(dt);
+    drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
+    drapeRing(this.teamRing, this);
+  }
 
   // ---------- auto assist ([R6], reminder 19) ----------
 
@@ -631,7 +647,7 @@ export class Vehicle extends THREE.Group {
         new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = RINGS.height - (this.hover ? VEHICLE.hoverHeight : 0);
+      ring.position.y = RINGS.height - (this.hover ? VEHICLE.hoverHeight : 0); // [C6-ring] drapeRing() then sets the height per vertex
       this.add(ring);
       return ring;
     };

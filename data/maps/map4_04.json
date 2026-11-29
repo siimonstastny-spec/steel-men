@@ -1,7 +1,7 @@
 {
   "name": "Map4_04",
   "title": "Archiv",
-  "description": "Koncept:   Archiv pod Hermopolem z M7 pro 4 hráče: každý sjede svým výtahem do rohového sálu a bojuje o serverovnu uprostřed.",
+  "description": { "cs": "Koncept:   Archiv pod Hermopolem z M7 pro 4 hráče: každý sjede svým výtahem do rohového sálu a bojuje o serverovnu uprostřed.", "en": "Concept:   The archive under Hermopolis from M7 for 4 players: each rides their own lift down to a corner hall and fights for the server room in the middle." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "interior",

@@ -1,7 +1,7 @@
 {
   "name": "Map2_04",
   "title": "Ištar",
-  "description": "Koncept:   Elektrárna Ištar z V1 pro 2 hráče: dva tábory u plazmových kopulí, každý za svým chladicím kanálem, a mezi nimi prstenec výbojových věží s plazmovým rozvaděčem (super node) sevřeným kondenzátory.",
+  "description": { "cs": "Koncept:   Elektrárna Ištar z V1 pro 2 hráče: dva tábory u plazmových kopulí, každý za svým chladicím kanálem, a mezi nimi prstenec výbojových věží s plazmovým rozvaděčem (super node) sevřeným kondenzátory.", "en": "Concept:   The Ishtar Power Plant from V1 for 2 players: two camps by the plasma domes, each behind its own cooling channel, with a ring of discharge towers between them and a plasma switchboard (super node) hemmed in by capacitors." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "venus",

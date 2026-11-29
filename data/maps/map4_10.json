@@ -1,7 +1,7 @@
 {
   "name": "Map4_10",
   "title": "Polární čepička",
-  "description": "Koncept:   Polární čepička z R11 pro 4 hráče: čtyři sektory mezi spirálovými rameny trogů, doly v mezerách ramen a velký důl uprostřed.",
+  "description": { "cs": "Koncept:   Polární čepička z R11 pro 4 hráče: čtyři sektory mezi spirálovými rameny trogů, doly v mezerách ramen a velký důl uprostřed.", "en": "Concept:   The polar cap from R11 for 4 players: four sectors between the spiral arms of troughs, mines in the gaps between the arms and a large mine in the middle." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

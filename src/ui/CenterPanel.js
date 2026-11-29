@@ -11,6 +11,8 @@ import { buildingIconHtml, unitIconHtml, robotIconHtml } from './IconRenderer.js
 import { unitName, incomeText, storageText, incomeOf } from './BuildMenu.js';
 import { serviceState } from './RobotProduction.js';
 import { ITEM_ICONS, itemIconUrl, itemLabel, isWaitingEnergy, progressOf } from './ProductionQueue.js';
+import { iconHtml } from './icons.js';
+import { codeAttr } from './markings.js';
 import {
   esc, unitHp, unitIcon, hpColorOf, slimBar, pct, bonusText, VEHICLE_BONUS_KEYS, weaponDps, weaponState, weaponName, maxRange,
   damageOf, teamTag, wreckInfo,
@@ -60,10 +62,10 @@ function unitIconMarkup(u, world) {
   return html || unitIcon(u);
 }
 
-/** Icon of a production item: rendered image, the emoji of ITEM_ICONS until it is ready */
+/** Icon of a production item: rendered image, the icon of ITEM_ICONS until it is ready */
 function queueIcon(item, world) {
   const url = itemIconUrl(item, world);
-  return url ? `<img class="ico-img" src="${esc(url)}" alt="">` : esc(ITEM_ICONS[item.kind] ?? '');
+  return url ? `<img class="ico-img" src="${esc(url)}" alt="">` : iconHtml(ITEM_ICONS[item.kind] ?? '');
 }
 
 /** Sort rank by type: mechs first, then crews, armed vehicles, other vehicles, buildings */
@@ -130,7 +132,7 @@ export class CenterPanel {
         + `<span class="pct" style="color:${hpColorOf(hp, max)}">${pct(ratio)}%</span></button>`;
     }).join('');
     const vars = `--cp-cw:${C.memberWidth};--cp-ch:${C.memberHeight};--cp-gap:${C.memberGap}`;
-    return frame(`<div class="cp-title">${esc(t('sel.count', { count: units.length }))}</div><div class="cp-group">${cells}</div>`, vars);
+    return frame(`<div class="cp-title"${codeAttr('selection')}><span class="cp-t">${esc(t('sel.count', { count: units.length }))}</span></div><div class="cp-group">${cells}</div>`, vars);
   }
 
   // ---------- single unit ----------
@@ -144,7 +146,7 @@ export class CenterPanel {
 
   #sheet(title, rows) {
     const cells = rows.map(([label, value]) => `<div class="cp-row"><span class="cp-k">${esc(label)}</span><span class="cp-v">${value}</span></div>`).join('');
-    return frame(`<div class="cp-title">${title}</div><div class="cp-stats" style="--cp-stat-rows:${C.statRows}">${cells}</div>`);
+    return frame(`<div class="cp-title"${codeAttr('selection')}><span class="cp-t">${title}</span></div><div class="cp-stats" style="--cp-stat-rows:${C.statRows}">${cells}</div>`);
   }
 
   /** Rows shared by every armed unit: damage, DPS, range, weapons with cooldown */

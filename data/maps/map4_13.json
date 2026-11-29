@@ -1,7 +1,7 @@
 {
   "name": "Map4_13",
   "title": "Křižovatka",
-  "description": "Koncept:   Křižovatka pod Olympem z R9 pro 4 hráče: starty v rozích, rozbitý dopravní uzel se super nodem uprostřed.",
+  "description": { "cs": "Koncept:   Křižovatka pod Olympem z R9 pro 4 hráče: starty v rozích, rozbitý dopravní uzel se super nodem uprostřed.", "en": "Concept:   The crossroads under Olympus from R9 for 4 players: starts in the corners, a broken transport hub with a super node in the middle." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

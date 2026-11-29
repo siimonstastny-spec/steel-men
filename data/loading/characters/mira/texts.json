@@ -1,0 +1,12 @@
+{
+  "showIn": ["W"],
+  "lines": [
+    { "kind": "tip", "cs": "{key:formation} přepíná formaci: volná, čtverec, kolona, klín. Tažením pravým tlačítkem po zemi určíš, kam se dívají.", "en": "{key:formation} cycles the formation: free, box, column, wedge. Right-drag on the ground to set where they face." },
+    { "kind": "tip", "cs": "Vyber továrnu a klikni pravým do pole – nové jednotky půjdou rovnou tam. Se Shiftem nakreslíš celou trasu.", "en": "Select a factory and right-click the field – new units head straight there. Add Shift to draw a whole route." },
+    { "kind": "tip", "cs": "Ruka z vraku je pořád ruka. Dojeď k ní mechem a namontuje si ji – na půl zdraví, ale zadarmo.", "en": "An arm from a wreck is still an arm. Walk a mech up to it and it bolts it on – half health, but free." },
+    { "kind": "tip", "cs": "Dvojklik na jednotku vybere všechny stejného typu na obrazovce. Se Shiftem je přidá k výběru.", "en": "Double-click a unit to select every unit of that type on screen. With Shift they are added to the selection." },
+    { "kind": "tip", "cs": "Hrajeme ve dvou? Alt + klik do mapy nebo minimapy pošle spojenci značku. Rychlejší než křičet.", "en": "Playing as two? Alt + click on the map or minimap pings your ally. Faster than shouting." },
+    { "kind": "joke", "cs": "Ivi si prý zaznamenává všechno. Včetně toho, kolikrát jsem zívla na poradě.", "en": "Ivi apparently records everything. Including how many times I yawned at the briefing." },
+    { "kind": "joke", "cs": "Ilja říká „Jedeme.“ Ilja vždycky říká „Jedeme.“ Jednou ho naučím říct „Prosím.“", "en": "Ilja says „Let’s go.“ Ilja always says „Let’s go.“ One day I’ll teach him „Please.“" }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "Map4_01",
-  "description": "4 hráči: základny v rozích, osm polí surovin, uprostřed super node.",
+  "description": { "cs": "4 hráči: základny v rozích, osm polí surovin, uprostřed super node.", "en": "4 players: bases in the corners, eight resource fields, a super node in the middle." },
   "oreMultiplier": 1,
   "terrainTypes": { "cellSize": 7, "cols": 196, "rows": [
     "196s",

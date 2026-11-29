@@ -1,0 +1,16 @@
+{
+  "_doc": "Campaign dubbing cast (docs/audio/DUB-PLAN.md). character id (data/campaign/characters.json) -> Kokoro voice. sid = speaker id in kokoro-multi-lang-v1_0, length = tempo (larger = slower), filter = runtime radio preset. One voice = one named character across all campaigns. narrator reads mission briefings with the announcer voice chosen in audio settings (audio.voice female|male; off = no narration).",
+  "characters": {
+    "ilja":           { "voice": "am_liam",   "sid": 15, "length": 1.0,  "filter": "radio" },
+    "mira":           { "voice": "af_bella",  "sid": 2,  "length": 1.0,  "filter": "radio" },
+    "engineer":       { "voice": "am_onyx",   "sid": 17, "length": 1.0,  "filter": "radio" },
+    "dispatcher":     { "voice": "bf_lily",   "sid": 23, "length": 1.0,  "filter": "radio" },
+    "protector":      { "voice": "bm_lewis",  "sid": 27, "length": 1.08, "filter": "radio" },
+    "earthCommander": { "voice": "bm_george", "sid": 26, "length": 1.0,  "filter": "radio" },
+    "loyalist":       { "voice": "em_alex",   "sid": 29, "length": 1.0,  "filter": "radio" },
+    "venusCommander": { "voice": "im_nicola", "sid": 36, "length": 1.0,  "filter": "radio" },
+    "selene":         { "voice": "bf_alice",  "sid": 20, "length": 1.0,  "filter": "radio" },
+    "marsCommander":  { "voice": "am_adam",   "sid": 11, "length": 1.0,  "filter": "radio" }
+  },
+  "narrator": { "followAnnouncer": true, "sids": { "female": 3, "male": 16 }, "length": 1.05, "filter": "clean" }
+}

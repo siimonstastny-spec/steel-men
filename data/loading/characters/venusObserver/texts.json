@@ -1,0 +1,12 @@
+{
+  "showIn": ["Z"],
+  "lines": [
+    { "kind": "joke", "cs": "Děkuji vesmíru, že nás od té špinavé skládky zvané Mars oddělil aspoň jednou planetou.", "en": "I thank the universe for putting at least one planet between us and that filthy dump called Mars." },
+    { "kind": "joke", "cs": "Země nám poslala Evakuační direktivu. Zaznamenala jsem ji. Do složky Beletrie.", "en": "Earth sent us its Evacuation Directive. I filed it. Under Fiction." },
+    { "kind": "joke", "cs": "Kyselá mlha venku, čistota uvnitř. Tomu se říká civilizace, Marťané.", "en": "Acid fog outside, spotless inside. That is called civilisation, Martians." },
+    { "kind": "joke", "cs": "Merkur tvrdí, že má Slunce pod kontrolou. Data tvrdí opak. Data nelžou.", "en": "Mercury claims it has the Sun under control. The data says otherwise. Data does not lie." },
+    { "kind": "tip", "cs": "Maskovaný robot není neviditelný navždy. Po výstřelu je 3 s vidět – střílej až na jistotu.", "en": "A cloaked robot is not invisible forever. After firing it shows for 3 s – shoot only when it counts." },
+    { "kind": "tip", "cs": "Ukořistěný díl cizí frakce odvez do výzkumného zařízení. Po chvíli víme, jak funguje – a díl ti zůstane.", "en": "Take a captured part of another faction to a research facility. Soon we know how it works – and you keep the part." },
+    { "kind": "tip", "cs": "{key:jumpToAlert} stočí kameru na místo posledního hlášení. Zaznamenávám to, ať se nic nehledá.", "en": "{key:jumpToAlert} swings the camera to the last alert. I log it so you don’t have to search." }
+  ]
+}

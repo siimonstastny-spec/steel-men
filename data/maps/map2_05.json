@@ -1,7 +1,7 @@
 {
   "name": "Map2_05",
   "title": "Doky",
-  "description": "Koncept:   Flotilová základna v pásu pro 2 hráče: dva kusy asteroidu s doky proti sobě, mezi nimi vesmír, tři mosty a kotevní skála se super nodem.",
+  "description": { "cs": "Koncept:   Flotilová základna v pásu pro 2 hráče: dva kusy asteroidu s doky proti sobě, mezi nimi vesmír, tři mosty a kotevní skála se super nodem.", "en": "Concept:   A fleet base in the asteroid belt for 2 players: two asteroid chunks with docks facing each other, open space between them, three bridges and an anchor rock with a super node." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "asteroid",

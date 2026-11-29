@@ -7,6 +7,7 @@ import { avatarForNetwork, avatarHtml, humanAvatarHtml } from './Avatar.js';
 import { validPrebuild } from '../game/PreBuild.js'; // [N8] pre-build phase option
 import { validStartSet } from '../game/StartSets.js'; // [N15] start set
 import { getStats } from '../data/Stats.js';
+import { iconHtml } from './icons.js';
 import { validConditionForSet } from '../game/Victory.js';
 import { oreMultiplierFromSettings } from '../game/OreMultiplier.js'; // [B1]
 import { startMultiplierFromSettings } from '../game/StartMultiplier.js'; // [D4]
@@ -16,7 +17,7 @@ import { allianceLetter, ffaAlliances, hasEnoughAlliances, presetAlliances, alli
 import { colorsTooSimilar, firstDistinctColor } from '../core/ColorCheck.js';
 import { getAvatarImage, getSettings, getLobbyPrefs, saveLobbyPrefs, getFavoriteColor } from '../core/Profile.js';
 import { colorPickerHtml } from './ColorPicker.js'; // [C1-3]
-import { t } from '../i18n/i18n.js';
+import { t, onLanguageChange } from '../i18n/i18n.js';
 import { loadMapCatalog, validMapId, validMapChoice, isRandomMap, maxMapPlayers } from '../game/MapCatalog.js'; // [MAPS]
 import { cleanPicks } from '../game/MapStarts.js';
 import { MapPreview, applyStartPick } from './MapPreview.js';
@@ -111,6 +112,7 @@ export class LobbyScreen {
     this.preview = null; // created on demand, disposed with the connection (#teardown)
     this.pickTeam = null;
     loadMapCatalog(MAP_MODES.multiplayer).then((maps) => { this.maps = maps; this.#render(); });
+    this.offLanguage = onLanguageChange(() => this.#render()); // map descriptions are localized
   }
 
   attach(el) {
@@ -209,6 +211,8 @@ export class LobbyScreen {
 
   /** [A2-ui] Drops the connection and the drag & drop listeners (the menu itself keeps the screen for its whole life) */
   dispose() {
+    this.offLanguage?.();
+    this.offLanguage = null;
     this.#teardown();
     this.#detachDnd();
     this.continueSave = null;
@@ -975,7 +979,7 @@ export class LobbyScreen {
       return `<button class="lobby-game${off ? ' off' : ''}${sel ? ' on' : ''}" data-lb="pickGame" data-key="${escapeHtml(e.key)}"${off ? ' disabled' : ''}
           title="${escapeHtml(why || e.name)}">
         <b>${escapeHtml(e.name)}</b><span>${escapeHtml(e.host || t('common.player'))}</span><span>${escapeHtml(this.#mapLabel(e.map))}</span>
-        <span>${e.n}/${e.max}</span><span class="lobby-lock" ${e.lock ? `title="${escapeHtml(t('lobby.locked'))}"` : 'aria-hidden="true"'}>${e.lock ? '🔒' : ''}</span>
+        <span>${e.n}/${e.max}</span><span class="lobby-lock" ${e.lock ? `title="${escapeHtml(t('lobby.locked'))}"` : 'aria-hidden="true"'}>${e.lock ? iconHtml('lock') : ''}</span>
       </button>`;
     }).join('');
     return `<div class="lobby-games" role="list">${head}${rows}</div>`;
@@ -1042,7 +1046,7 @@ export class LobbyScreen {
   #lobbyHeader(st, host) {
     const name = cleanGameName(st.name);
     if (!name && !host) return '';
-    const lock = host && this.lobby?.locked ? `<span class="lobby-lock" title="${escapeHtml(t('lobby.locked'))}" aria-label="${escapeHtml(t('lobby.locked'))}">🔒</span>` : '';
+    const lock = host && this.lobby?.locked ? `<span class="lobby-lock" title="${escapeHtml(t('lobby.locked'))}" aria-label="${escapeHtml(t('lobby.locked'))}">${iconHtml('lock')}</span>` : '';
     const vis = host ? `
       <div class="lobby-visibility-box">
         <span class="row-label">${t('lobby.form.visibility')}</span>

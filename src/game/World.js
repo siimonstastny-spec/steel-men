@@ -16,6 +16,7 @@ import { Stealth } from './Stealth.js'; // [A9-buildings]
 import { Superweapons } from './Superweapons.js'; // [A9-superweapons]
 import { buildTerrainGeometry, sampleHeightField } from '../core/SceneSetup.js';
 import { Rng } from '../core/Rng.js';
+import { disposeGlbAssets } from '../units/glb/GlbAssets.js'; // [glb-deploy QA #13]
 import { TEAMS, VFX, FOG, SIM } from '../config.js';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -129,6 +130,7 @@ export class World {
     const mapObjects = new MapObjectsRenderer(map); // [K11-mapObjects] GLB loaded before the map builds its stone
     await mapObjects.load();
     this.mapObjects?.dispose(); // [K11-mapObjects] previous map's objects
+    disposeGlbAssets(); // [glb-deploy QA #13] GLB templates no unit uses any more (live ones stay)
     this.map?.dispose();
     this.map = map;
     this.mapObjects = mapObjects;
@@ -598,7 +600,7 @@ export class World {
     for (const mech of this.mechs.filter((m) => m.removed)) { this.scene.remove(mech); mech.procVisual?.dispose(); mech.attackFx?.dispose(); } // [proc-robot] [B5 glb-fx]
     this.mechs = this.mechs.filter((m) => !m.removed);
     for (const crew of this.crews) crew.update(dt);
-    for (const crew of this.crews.filter((c) => c.removed)) this.scene.remove(crew);
+    for (const crew of this.crews.filter((c) => c.removed)) { this.scene.remove(crew); crew.dispose?.(); } // [glb-deploy QA #8] figures released
     this.crews = this.crews.filter((c) => !c.removed);
     for (const v of this.vehicles) v.update(dt);
     for (const s of this.structures) s.update(dt); // after the vehicles: builders registered this frame

@@ -9,6 +9,8 @@ import { avatarHtml } from './Avatar.js';
 import { accuracyText } from './CenterPanel.js';
 import { pilotSlot } from '../units/ModularMech.js';
 import { esc, partLabel, mechState, teamTag, bonusText, weaponState, weaponName, slimBar, pct, plainText } from './hudUtil.js';
+import { iconHtml } from './icons.js';
+import { codeAttr } from './markings.js';
 
 const R = HUD_PANELS.robot;
 // Panel side (pilot's view) -> input command (CommandInput maps dropLeft -> the pilot's left hand = slot rightArm)
@@ -69,7 +71,7 @@ export class RobotPanel {
       + `<i class="rp-bg rp-bg-m" style="background-image:url(${dir}${R.pieces.mid})"></i>`
       + `<img class="rp-bg rp-bg-r" src="${dir}${R.pieces.right}" alt="" draggable="false">`
       + `${masks}`
-      + `<div class="rp-title" style="${rect(R.titleSlot)}" title="${esc(`${mech.name} – ${state}`)}">`
+      + `<div class="rp-title"${codeAttr('robot')} style="${rect(R.titleSlot)}" title="${esc(`${mech.name} – ${state}`)}">`
       + `<b>${esc(mech.name)}${teamTag(mech)}</b></div>`
       + `${column}${labels}</div>`;
   }
@@ -80,13 +82,13 @@ export class RobotPanel {
     const isCrew = c.slot === 'crew';
     const ok = present(mech, c.slot);
     let icon;
-    if (!ok) icon = `<span class="rp-glyph muted">${R.glyphs.empty}</span>`;
+    if (!ok) icon = `<span class="rp-glyph muted">${iconHtml(R.glyphs.empty)}</span>`;
     else if (isCrew) {
       const index = nameHash(mech.crew.name) % HUD_PANELS.crewAvatarVariants;
       icon = avatarHtml({ name: mech.crew.displayName, avatar: index, color: TEAMS[mech.team]?.color, size: R.crewAvatarSize });
     } else {
       const w = mech.parts[pilotSlot(c.slot)].weapons[0];
-      icon = `<span class="rp-glyph">${w?.def.class === 'melee' ? R.glyphs.melee : R.glyphs.ranged}</span>`;
+      icon = `<span class="rp-glyph">${w?.def.class === 'melee' ? iconHtml(R.glyphs.melee) : iconHtml(R.glyphs.ranged)}</span>`;
     }
     const name = isCrew ? t('rp.crew') : partLabel(pilotSlot(c.slot)); // labels are by mech slot (i18n swapped), c.slot is the pilot side
     const weapon = !isCrew && ok ? mech.parts[pilotSlot(c.slot)].weapons.map((w) => weaponName(w.def.id)).join(SEP) : '';

@@ -56,7 +56,7 @@
 #match-menu-btn:hover { border-color: var(--menu-accent); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
 #match-menu-btn:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; }
 #match-menu-btn[hidden] { display: none; }
-/* [R5] multiplayer pause banner: below the ☰ button, the map stays usable (camera, selection) */
+/* [R5] multiplayer pause banner: below the menu button, the map stays usable (camera, selection) */
 #match-pause {
   position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 25; pointer-events: none;
   font-family: var(--menu-font); color: var(--menu-text);
@@ -65,7 +65,7 @@
 }
 #match-pause[hidden] { display: none; }
 #match-pause .match-card { pointer-events: auto; align-items: center; text-align: center; }
-/* [N5FIX] small observer label of an eliminated player whose allies play on (below the ☰ button) */
+/* [N5FIX] small observer label of an eliminated player whose allies play on (below the menu button) */
 #match-observer {
   position: fixed; top: 40px; left: 50%; transform: translateX(-50%); z-index: 20; pointer-events: none;
   padding: 2px 8px; font-family: var(--menu-font); font-size: 12px; color: var(--menu-text); opacity: 0.8;
@@ -99,3 +99,9 @@
 .match-stats.many th, .match-stats.many td { padding-left: 4px; padding-right: 4px; }
 .match-stats.many thead th { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .match-stats.many th .ai-avatar, .match-stats.many th .human-avatar { transform: scale(0.8); margin-right: 2px; }
+
+/* [UX1] hazard stripe + yellow frame on irreversible actions of the match menu (surrender, leave): stripe on the left inside the button */
+.match-card button.danger { position: relative; padding-left: 30px; border-color: var(--hud-hazard, #e8b423); }
+.match-card button.danger::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 14px; pointer-events: none;
+  background: repeating-linear-gradient(-45deg, var(--hud-hazard, #e8b423) 0 4px, var(--hud-hazard-ink, #111) 4px 8px); }
+.match-card button.danger:hover:not(:disabled) { border-color: var(--hud-hazard, #e8b423); }

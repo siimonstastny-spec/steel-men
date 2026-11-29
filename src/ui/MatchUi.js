@@ -1,4 +1,4 @@
-// Steel Men – in-game menu (Esc when there is nothing to cancel, F10, or the ☰ button) and the end-of-match
+// Steel Men – in-game menu (Esc when there is nothing to cancel, F10, or the menu button) and the end-of-match
 // screen with the statistics of all teams.
 //   resume · [multiplayer: pause] · settings (the start menu's Settings screen, returns here) · surrender (confirm)
 //   · quit to menu (confirm)
@@ -14,6 +14,7 @@ import { MATCH_STATS, MATCH_UI, TEAMS, PAUSE, GAME_SPEED, A4_UI } from '../confi
 import { gameSpeed, speedLabel } from '../game/GameSpeed.js';
 import { getStats } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
+import { iconHtml } from './icons.js';
 import { confirmDialog, isConfirmDialogOpen } from './ConfirmDialog.js';
 import { isSaveLoadOpen } from './SaveLoadView.js'; // [J2]
 import { localTeam, isLocal } from '../core/LocalPlayer.js';
@@ -23,8 +24,9 @@ import { allianceLetter } from '../core/AllianceSetup.js';
 import { playerAvatarHtml } from './Avatar.js'; // [N6] computer players' avatars in the stats header
 import { supplyCommand } from '../game/commands/supplyCommands.js'; // [P2711-W3] also registers the requestSupply command
 import { supplyNeeded, canRequestSupply, supplyCost, supplyCooldownLeft } from '../game/Supply.js';
+import { codeAttr } from './markings.js';
 
-// [P2711-W3] supply button (top centre, under the ☰ button) and the defeat notice fallback
+// [P2711-W3] supply button (top centre, under the menu button) and the defeat notice fallback
 const SUPPLY_REFRESH_MS = 250;     // real ms between checks of the button state
 const NOTICE_MS = 6000;            // fallback notice (no notify callback) stays this long
 const SUPPLY_STYLE_ID = 'match-supply-style';
@@ -86,8 +88,9 @@ export class MatchUi {
     document.body.appendChild(this.pauseEl);
     this.button = document.createElement('button');
     this.button.id = 'match-menu-btn';
-    this.button.textContent = MATCH_UI.menuButtonIcon;
+    this.button.innerHTML = iconHtml(MATCH_UI.menuButtonIcon);
     this.button.title = t('match.menu.title');
+    this.button.setAttribute('aria-label', this.button.title);
     this.button.hidden = true;
     this.button.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleMenu(); });
     document.body.appendChild(this.button);
@@ -223,7 +226,7 @@ export class MatchUi {
     return !!this.match && me != null && !this.left && !this.match.surrendered?.has(me) && !!this.match.isObserving?.(me);
   }
 
-  /** [N5FIX] Small label "Observer – allies play on" under the ☰ button */
+  /** [N5FIX] Small label "Observer – allies play on" under the menu button */
   #setObserver(on) {
     if (!this.observerEl) {
       this.observerEl = document.createElement('div');
@@ -280,7 +283,7 @@ export class MatchUi {
       const name = paused ? (paused.name || this.teamName(paused.team)) : (this.pausePendingName || this.teamName(localTeam()));
       this.pauseEl.innerHTML = `<div class="match-card p9 sym">
 <div class="match-scroll">
-        <h2>${t('match.pause.title')}</h2>
+        <h2${codeAttr('matchPause')}>${t('match.pause.title')}</h2>
         <p class="match-reason">${esc(t('match.pause.by', { name }))}</p>
         ${canResume ? `<button data-act="unpause" class="primary">${t('match.pause.resume')}</button>` : ''}
       </div>
@@ -323,7 +326,7 @@ export class MatchUi {
       </div>`;
     this.menuEl.innerHTML = `<div class="match-card p9 sym">
 <div class="match-scroll">
-      <h2>${t('match.menu.title')}</h2>
+      <h2${codeAttr('matchMenu')}>${t('match.menu.title')}</h2>
       ${pauseRow}
       ${speedRow}
       ${this.saveLoad && !net ? `${over ? '' : `<button data-act="save">${t('match.menu.save')}</button>`}

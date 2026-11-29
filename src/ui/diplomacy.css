@@ -3,7 +3,7 @@
   position: fixed; inset: 0; z-index: 20;
   display: flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, 0.45);
-  font: 13px system-ui, sans-serif; color: var(--hud-text, #dfe6ee);
+  font: 13px var(--ui-font); color: var(--hud-text, #dfe6ee);
 }
 #diplomacy-view[hidden] { display: none; }
 #diplomacy-view .dip-panel {

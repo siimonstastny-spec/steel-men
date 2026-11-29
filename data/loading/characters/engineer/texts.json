@@ -1,0 +1,11 @@
+{
+  "showIn": ["W"],
+  "lines": [
+    { "kind": "tip", "cs": "Pod deseti procenty energie jedou spotřebiče na čtvrt výkonu a věže zhasnou. Hlídej baterie dřív než obranu.", "en": "Below ten percent energy, consumers run at a quarter and towers go dark. Watch the batteries before the defences." },
+    { "kind": "tip", "cs": "{key:stockWindow} otevře sklad dílů. Přebytky prodáš, se Shiftem všechny kusy naráz.", "en": "{key:stockWindow} opens the part stock. Sell the surplus – with Shift every piece at once." },
+    { "kind": "tip", "cs": "Při stavbě {key:rotateBuilding} otočí budovu, se Shiftem na druhou stranu. Shift + klik postaví další kopii.", "en": "While placing, {key:rotateBuilding} turns the building, with Shift the other way. Shift + click places another copy." },
+    { "kind": "tip", "cs": "Mech s trupem JetPack přeletí zeď, útes i trhlinu. Inženýrství, ne zázrak.", "en": "A mech with a JetPack torso flies over walls, cliffs and rifts. Engineering, not a miracle." },
+    { "kind": "joke", "cs": "Zeptali se mě, jestli jde Slunce vypnout. Řekl jsem, že na to je formulář.", "en": "They asked me if the Sun can be switched off. I said there is a form for that." },
+    { "kind": "joke", "cs": "Zrcadla, kolektory, radiátory. Na Merkuru je všechno buď zdroj energie, nebo ochrana před ní.", "en": "Mirrors, collectors, radiators. On Mercury everything is either a power source or a shield against one." }
+  ]
+}

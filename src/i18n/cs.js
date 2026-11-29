@@ -516,6 +516,16 @@ export default {
   'cmd.move.tip': 'Klikni na místo: jednotky tam dojdou (jako pravý klik)',
   'cmd.attackMove': 'Útok za pochodu',
   'cmd.attackMove.short': 'Útok', // [C2] short labels of the command grid (fall back to the full text)
+  // [UX1] used only when the full label does not fit the cell (low resolutions)
+  'cmd.behaviourAggressive.short': 'Agres.',
+  'cmd.behaviourDefensive.short': 'Obran.',
+  'cmd.behaviourPassive.short': 'Pasiv.',
+  'cmd.stanceRanged.short': 'Dálka',
+  'cmd.stanceMelee.short': 'Blízko',
+  'cmd.dropLeft.short': 'Vlevo',
+  'cmd.dropRight.short': 'Vpravo',
+  'cmd.repairUnit.short': 'Opr. cíl',
+  'cmd.stop.short': 'Zrušit',
   'formation.free.short': 'Form.:\nvolná',
   'formation.box.short': 'Form.:\nčtverec',
   'formation.column.short': 'Form.:\nzástup',
@@ -697,6 +707,10 @@ export default {
   'loading.waitingPlayers': 'Čekání na hráče: {ready}/{total}',
   'loading.playerLeft': 'Hráč se odpojil při načítání: {players}',
   'loading.timeout': 'Hráč se nenačetl včas: {players}. Hra pokračuje.',
+  'loading.heading': 'Loading', // [LOADING] campaign loading screen (wording chosen by the user)
+  'loading.ready': 'Připraveno',
+  'loading.continue': 'Continue',
+  'loading.tip': 'Tip',
   'setup.map.random': 'Random',
   'lobby.map.randomHint': 'Mapu vylosuje hostitel při startu z map, kam se vejdou všichni hráči.',
   'setup.populationCap': 'Strop populace',
@@ -817,6 +831,7 @@ export default {
   'structure.outpost': 'Outpost',
   'structure.solarPanel': 'Solární panel',
   'structure.energyBank': 'Energetická banka',
+  'structure.energyBank.short': 'Energ. banka', // [UX1] build grid label
   'structure.matterConverter': 'Konvertor hmoty',
   'structure.cryoFarm': 'Ubikace',
   'structure.crewQuarters': 'Kvartýry posádek',
@@ -827,6 +842,7 @@ export default {
   'structure.crewTrainingFacility': 'Trénovací centrum',
   'structure.researchFacility': 'Výzkumné centrum',
   'structure.advancedResearchFacility': 'Pokročilé výzkumné centrum',
+  'structure.advancedResearchFacility.short': 'Pokr. výzkum', // [UX1] build grid label
   'build.limit': 'Nejvýš {max} na hráče',
   'build.requiresTier': 'Vyžaduje otevřený výzkum tier {tier}',
   'research.tier': 'Tier {tier}',

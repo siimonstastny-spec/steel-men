@@ -676,7 +676,7 @@
       "producedAt": "vehicleFactory", "supply": 2,
       "cost": { "ore": 160, "energy": 40 }, "buildTime": 16,
       "hp": 220, "mass": 180, "armor": { "physical": 15, "energy": 10 }, "sightRange": 100,
-      "mobility": { "movementType": "hover", "moveSpeed": 22, "turnSpeed": 150, "acceleration": 26, "deceleration": 36 },
+      "mobility": { "movementType": "ground", "chassis": "wheels", "moveSpeed": 22, "turnSpeed": 150, "acceleration": 26, "deceleration": 36 },
       "turret": { "socket": "socket_c6e5475c", "launchSocket": "socket_Launch_1", "turnSpeed": 120,
                   "models": { "X": "3DVehicles/07ffdb79.glb", "Y": "3DVehicles/cca308dc.glb", "Z": "3DVehicles/4a377a72.glb" } },
       "weapons": [{ "id": "carMissiles", "mount": "turret", "launchSockets": ["launch_1", "launch_2", "launch_3", "launch_4", "launch_5", "launch_6", "launch_7", "launch_8"], "fireArc": 30, "damage": { "physical": 25, "energy": 0 }, "burst": 2, "range": 110, "minRange": 20, "attackTime": 1.5, "cooldown": 4,

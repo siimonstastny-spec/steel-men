@@ -1,6 +1,6 @@
 {
   "name": "Map4_02",
-  "description": "4 hráči na Merkuru: základny v rozích, osm polí surovin, uprostřed super node.",
+  "description": { "cs": "4 hráči na Merkuru: základny v rozích, osm polí surovin, uprostřed super node.", "en": "4 players on Mercury: bases in the corners, eight resource fields, a super node in the middle." },
   "planet": "mercury",
   "oreMultiplier": 1,
   "terrainTypes": { "cellSize": 7, "cols": 196, "rows": [

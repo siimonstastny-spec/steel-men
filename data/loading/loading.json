@@ -1,0 +1,5 @@
+{
+  "_doc": "Campaign loading screen (data/loading/README.md). spinners: race -> spinner kind drawn by src/ui/LoadingContent.js (sun | radar | gear | plasma); colours come from stats.json races[*].uiColor, the logo from buildingStyles.json emblem.",
+  "spinners": { "W": "sun", "X": "radar", "Y": "gear", "Z": "plasma" },
+  "defaultSpinner": "radar"
+}

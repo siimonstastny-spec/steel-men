@@ -23,7 +23,7 @@ import '../game/commands/productionCommands.js'; // registers the production com
 import { REASON, canGather } from '../game/Production.js';
 import { formatAmount } from './formatAmount.js';
 
-const ICONS = { structure: '🏗', vehicle: '🚚', crew: '👥', cancel: '✖' };
+const ICONS = { structure: 'building', vehicle: 'truck', crew: 'people', cancel: 'delete' }; // icon names (icons.js; OptionGrid draws them)
 const PERCENT = 100;
 const ICON_LETTERS = 3;      // letters of a building / vehicle name shown as its grid icon
 const RATE_DECIMALS = 2;
@@ -33,6 +33,13 @@ export function unitName(group, id) {
   const key = `${group === 'structures' ? 'structure' : 'vehicle'}.${id}`;
   const text = t(key);
   return text === key ? id : text;
+}
+
+/** [UX1] Cell label: i18n `<key>.short` when it exists (t() returns the key when missing), else the full name; the tooltip keeps the full name */
+function shortName(group, id, full) {
+  const key = `${group === 'structures' ? 'structure' : 'vehicle'}.${id}.short`;
+  const text = t(key);
+  return text === key ? full : text;
 }
 
 export class BuildMenu {
@@ -300,7 +307,7 @@ export class BuildMenu {
       ];
       return {
         icon: name.slice(0, ICON_LETTERS), iconUrl: getBuildingIconUrl(id, this.race, TEAMS[localTeam()]?.color) ?? undefined,
-        label: name, disabled: Boolean(req) || !afford,
+        label: name, shortLabel: shortName('structures', id, ''), disabled: Boolean(req) || !afford,
         tip: [name, ...this.#costTip(s), ...extra].filter(Boolean).join('\n'),
         onClick: () => this.startPlacement(id, builders),
       };

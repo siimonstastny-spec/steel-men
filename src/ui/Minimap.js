@@ -6,7 +6,7 @@
 // Terrain and fog are drawn normally (live). Own units/buildings stay live (the player must see and order them);
 // allies and enemies are refreshed only when the sweep passes over them and fade (afterglow) until the next pass.
 import * as THREE from 'three';
-import { OBJECTIVE_MARKER, MINIMAP, TEAMS, R2, PLAYERS_UI, MAPS, RADAR, N2_UI, AIR, MAP_TERRAIN, MAP_STYLE } from '../config.js';
+import { FOG, OBJECTIVE_MARKER, MINIMAP, TEAMS, R2, PLAYERS_UI, MAPS, RADAR, N2_UI, AIR, MAP_TERRAIN, MAP_STYLE } from '../config.js';
 import { CELL } from '../game/AsciiMap.js'; // [MAPS] cell types of ASCII maps
 import { isLocal, localTeam } from '../core/LocalPlayer.js';
 import { areAllies } from '../game/Alliances.js'; // [N5a] alliances API
@@ -110,10 +110,10 @@ export class Minimap {
     this.layersDisposed = true;
     window.removeEventListener('resize', this._onResize);
     this.el?.remove();
-    for (const c of [this.background, this.fogLayer, this.overlay, this.trail, this.canvas]) {
+    for (const c of [this.background, this.fogLayer, this.fogCells, this.overlay, this.trail, this.canvas]) {
       if (c) { c.width = 0; c.height = 0; }
     }
-    this.background = this.fogLayer = this.overlay = this.trail = null;
+    this.background = this.fogLayer = this.fogCells = this.overlay = this.trail = null;
     this.blips.clear();
     this.hp = new WeakMap();
     this.flashUntil = new WeakMap();
@@ -237,16 +237,34 @@ export class Minimap {
     if (!fog || fog.mode === 'off') return null;
     if (this.fogLayer && this.fogVersion === fog.version) return this.fogLayer;
     const n = fog.cols;
-    const layer = this.fogLayer?.width === n ? this.fogLayer : Object.assign(document.createElement('canvas'), { width: n, height: n });
-    const ctx = layer.getContext('2d');
-    ctx.clearRect(0, 0, n, n);
+    const s = Math.max(1, Math.round(FOG.minimapUpscale));
+    // 1) one pixel per cell with a replicated 1-cell border (so the blur does not fade out at the map edge)
+    const cells = this.fogCells?.width === n + 2 ? this.fogCells : (this.fogCells = Object.assign(document.createElement('canvas'), { width: n + 2, height: n + 2 }));
+    const cctx = cells.getContext('2d');
+    cctx.clearRect(0, 0, n + 2, n + 2);
     const shroud = MINIMAP.shroudColor;
     const black = MINIMAP.unexploredColor;
+    const vis = fog.visible;
+    const exp = fog.explored;
+    const unexplored = fog.mode === 'unexplored';
     for (let i = 0; i < n * n; i++) {
-      if (fog.visible[i]) continue;
-      ctx.fillStyle = fog.mode === 'unexplored' && !fog.explored[i] ? black : shroud;
-      ctx.fillRect(i % n, Math.floor(i / n), 1, 1);
+      if (vis[i]) continue;
+      cctx.fillStyle = unexplored && !exp[i] ? black : shroud;
+      cctx.fillRect((i % n) + 1, Math.floor(i / n) + 1, 1, 1);
     }
+    // columns first, then full-width rows: the corners get filled too
+    cctx.drawImage(cells, 1, 1, 1, n, 0, 1, 1, n);
+    cctx.drawImage(cells, n, 1, 1, n, n + 1, 1, 1, n);
+    cctx.drawImage(cells, 0, 1, n + 2, 1, 0, 0, n + 2, 1);
+    cctx.drawImage(cells, 0, n, n + 2, 1, 0, n + 1, n + 2, 1);
+    // 2) smooth upscale + blur into the layer (n*s px, border cropped), only when the fog recomputed
+    const layer = this.fogLayer?.width === n * s ? this.fogLayer : Object.assign(document.createElement('canvas'), { width: n * s, height: n * s });
+    const ctx = layer.getContext('2d');
+    ctx.clearRect(0, 0, n * s, n * s);
+    ctx.imageSmoothingEnabled = true;
+    ctx.filter = `blur(${(FOG.minimapBlurCells * s).toFixed(2)}px)`;
+    ctx.drawImage(cells, 0, 0, n + 2, n + 2, -s, -s, (n + 2) * s, (n + 2) * s);
+    ctx.filter = 'none';
     this.fogLayer = layer;
     this.fogVersion = fog.version;
     return layer;

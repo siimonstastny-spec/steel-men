@@ -1,7 +1,7 @@
 {
   "name": "Map4_05",
   "title": "Terminál",
-  "description": "Koncept:   Terminál Sever z M3 jako neutrální střed pro 4 hráče: kdo ovládne přístav a jeho předpolí se super nodem, ovládne pánev.",
+  "description": { "cs": "Koncept:   Terminál Sever z M3 jako neutrální střed pro 4 hráče: kdo ovládne přístav a jeho předpolí se super nodem, ovládne pánev.", "en": "Concept:   Terminal North from M3 as a neutral centre for 4 players: whoever controls the harbour and its forefield with the super node controls the basin." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mercury",

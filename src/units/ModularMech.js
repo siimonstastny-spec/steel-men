@@ -7,6 +7,7 @@ import { MechPart } from './MechPart.js';
 import { ProcRobotAnimator } from '../procedural/robots/ProcRobotAnimator.js'; // [proc-robot]
 import { ProcMechVisual, procRobotCandidate, prepareProcRobots } from './ProcMechVisual.js'; // [proc-robot]
 import { hasGlbSkins, missingGlbSkins } from './GlbSkinVisual.js'; // [basic-m1] hand-made GLB parts of every race
+import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { GlbAttackFx } from '../procedural/robots/GlbAttackFx.js'; // [B5 glb-fx] visual only
 import {
   SOCKETS, MECH, MOVEMENT, TEAMS, PLAYER_TEAM, VFX, ORDERS, RINGS, ARRIVE_DISTANCE, BEHAVIOUR, basicLoadout, PING,
@@ -684,6 +685,8 @@ export class ModularMech extends THREE.Group {
   }
 
   update(dt) {
+    drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
+    drapeRing(this.teamRing, this);
     this.animator?.update(dt);
     this.attackFx?.update(dt); // [B5 glb-fx] after the mixer (additive recoil)
     this.procModel?.setCloaked?.(this.cloaked && !this.destroyed ? 1 : 0); // [A9] Camo torso look (visual only, idempotent; enemies: FogOfWar hides)

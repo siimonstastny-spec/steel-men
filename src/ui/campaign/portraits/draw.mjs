@@ -773,10 +773,13 @@ export const DRAWN_PORTRAIT_IDS = Object.freeze([
 ${ids.map((id) => `  '${id}',`).join('\n')}
 ]);
 const DRAWN = new Set(DRAWN_PORTRAIT_IDS);
+// [AI portraits] AI-rendered <id>.jpg (240×300, tools/portraits-ai) replaces the SVG except for these ids
+const SVG_ONLY = new Set(['venusCommander']);
 
 /** URL of the drawn portrait of a character id, or null (the caller keeps the generated renderer) */
 export function drawnPortraitUrl(id) {
-  return typeof id === 'string' && DRAWN.has(id) ? new URL(\`./\${id}.svg\`, import.meta.url).href : null;
+  if (typeof id !== 'string' || !DRAWN.has(id)) return null;
+  return new URL(\`./\${id}.\${SVG_ONLY.has(id) ? 'svg' : 'jpg'}\`, import.meta.url).href;
 }
 `;
 writeFileSync(join(OUT, 'index.js'), index, 'utf8');

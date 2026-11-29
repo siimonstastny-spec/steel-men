@@ -4,9 +4,32 @@
 //   loading.show();                       // sync: overlay is in the DOM; `loading.painted` = Promise after the first paint
 //   loading.begin(5); loading.step('map'); // "step 2/5: map", bar = steps done / steps
 //   loading.setStatus(text); loading.hide();
+// [LOADING] campaign look (docs/notes/loading-campaign.md, data/loading/README.md):
+//   loading.setCampaign({ race, primary, accent, neon, emblem: { path, color } }); // heading + logo, character, faction spinner
+//   await loading.waitForContinue();       // spinner → check mark, Continue button / KEYBINDINGS.loadingContinue
 import * as THREE from 'three';
 import { t } from '../i18n/i18n.js';
-import { LOADING } from '../config.js';
+import { KEYBINDINGS, LOADING } from '../config.js';
+import { pickLoadingContent, spinnerKindOf, spinnerSvg } from './LoadingContent.js';
+
+/** [LOADING] true while a loading screen covers the game (game keys / edge scrolling are ignored meanwhile) */
+const openScreens = new Set(); // shown and not yet hiding (no DOM query per key / frame)
+export const isLoadingScreenOpen = () => openScreens.size > 0;
+
+/** [LOADING] Repeats of the key that answered Continue are eaten until it is released */
+function swallowUntilKeyUp(code) {
+  const eat = (e) => { if (e.code === code) { e.preventDefault(); e.stopImmediatePropagation(); } };
+  const up = (e) => {
+    if (e.code !== code) return;
+    window.removeEventListener('keydown', eat, true);
+    window.removeEventListener('keyup', up, true);
+    window.removeEventListener('blur', onBlur);
+  };
+  const onBlur = () => up({ code }); // released outside the window
+  window.addEventListener('keydown', eat, true);
+  window.addEventListener('keyup', up, true);
+  window.addEventListener('blur', onBlur);
+}
 
 export class LoadingScreen {
   /** @param {{parent?: HTMLElement}} [o] */
@@ -49,8 +72,117 @@ export class LoadingScreen {
     this.cancelEl.addEventListener('click', () => { this.cancelEl.disabled = true; this.onCancel?.(); });
     box.append(this.titleEl, this.stepEl, bar, this.filesEl, this.statusEl, this.cancelEl);
     el.appendChild(box);
+    // [LOADING] campaign look (setCampaign): heading + faction logo, character picture + line, spinner, Continue
+    const camp = document.createElement('div');
+    camp.className = 'loading-campaign';
+    camp.innerHTML = `<div class="loading-heading"><span class="loading-heading-text"></span>
+      <svg class="loading-emblem" viewBox="0 0 100 100" aria-hidden="true"><path fill-rule="evenodd"/></svg></div>
+      <div class="loading-stage" hidden><img class="loading-portrait" alt="">
+        <div class="loading-quote"><div class="loading-kind"></div><p class="loading-line"></p>
+          <div class="loading-who"><span class="loading-name"></span><span class="loading-role"></span></div></div></div>
+      <div class="loading-spinner"></div>
+      <button type="button" class="loading-continue" hidden></button>`;
+    el.appendChild(camp);
+    const q = (sel) => camp.querySelector(sel);
+    this.camp = {
+      heading: q('.loading-heading-text'), emblem: q('.loading-emblem'), emblemPath: q('.loading-emblem path'),
+      stage: q('.loading-stage'), portrait: q('.loading-portrait'), kind: q('.loading-kind'), line: q('.loading-line'),
+      name: q('.loading-name'), role: q('.loading-role'), spinner: q('.loading-spinner'), cont: q('.loading-continue'),
+    };
+    this.campToken = 0;       // a newer show() / setCampaign() drops late content of an older one
+    this.continueDone = null; // resolves a pending waitForContinue()
+    this.camp.portrait.addEventListener('load', () => this.camp.portrait.classList.add('is-loaded'));
+    this.camp.portrait.addEventListener('error', () => { this.camp.portrait.style.display = 'none'; }); // the line stays alone
+    this.camp.cont.addEventListener('click', () => this.continueDone?.());
     parent.appendChild(el);
     this.el = el;
+  }
+
+  /**
+   * [LOADING] Switches the shown overlay to the campaign look of `race`: colours (stats.json uiColor), logo (SVG path of
+   * buildingStyles.json emblem), spinner kind + character from data/loading. show() switches back to the plain look.
+   * @param {{race: string, primary?: string, accent?: string, neon?: string, emblem?: {path: string, color?: string}|null}} look
+   */
+  setCampaign(look) {
+    if (this.el.hidden || !look) return;
+    const token = ++this.campToken;
+    const style = this.el.style;
+    const vars = [['--faction-primary', look.primary], ['--faction-accent', look.accent], ['--faction-neon', look.neon ?? look.accent]];
+    for (const [name, value] of vars) { if (value) style.setProperty(name, value); else style.removeProperty(name); }
+    const c = this.camp;
+    c.heading.textContent = t('loading.heading');
+    c.emblemPath.setAttribute('d', look.emblem?.path ?? '');
+    c.emblemPath.style.fill = look.emblem?.color ?? '';
+    c.emblem.style.display = look.emblem?.path ? '' : 'none';
+    c.spinner.innerHTML = '';
+    this.el.classList.add('loading--campaign');
+    spinnerKindOf(look.race).then((kind) => { if (token === this.campToken) c.spinner.innerHTML = spinnerSvg(kind); });
+    pickLoadingContent(look.race).then((content) => {
+      if (token !== this.campToken || !content) return;
+      c.portrait.classList.remove('is-loaded');
+      c.portrait.style.display = '';
+      c.portrait.alt = content.name;
+      c.portrait.src = content.image;
+      c.kind.textContent = content.kind === 'tip' ? t('loading.tip') : '';
+      c.kind.hidden = content.kind !== 'tip';
+      c.line.replaceChildren(...content.segments.map((s) => {
+        if (!s.key) return document.createTextNode(s.text);
+        const kbd = document.createElement('kbd');
+        kbd.textContent = s.key;
+        return kbd;
+      }));
+      c.name.textContent = content.name;
+      c.role.textContent = content.role;
+      c.stage.hidden = false;
+    });
+  }
+
+  /**
+   * [LOADING] Loading has ended: check mark, heading "Ready", Continue button. Resolves on the button or a
+   * KEYBINDINGS.loadingContinue key (caught before the game sees it), or when the overlay is hidden / disposed.
+   */
+  waitForContinue() {
+    if (this.el.hidden) return Promise.resolve();
+    this.continueDone?.();
+    this.#unwatchFiles();
+    this.#setFill(1);
+    const c = this.camp;
+    this.el.classList.add('loading--ready');
+    c.heading.textContent = t('loading.ready');
+    c.cont.textContent = t('loading.continue');
+    c.cont.hidden = false;
+    c.cont.focus({ preventScroll: true });
+    return new Promise((resolve) => {
+      const onKey = (e) => {
+        if (!KEYBINDINGS.loadingContinue.includes(e.code)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return; // a held key / Alt+Enter is no answer
+        finish(e.code);
+      };
+      const finish = (code = null) => {
+        if (this.continueDone !== finish) return;
+        this.continueDone = null;
+        window.removeEventListener('keydown', onKey, true);
+        if (code) swallowUntilKeyUp(code); // the rest of this key press must not reach the game (Space = skip dialog)
+        c.cont.hidden = true;
+        resolve();
+      };
+      this.continueDone = finish;
+      window.addEventListener('keydown', onKey, true);
+    });
+  }
+
+  #resetCampaign() {
+    this.campToken++;
+    this.continueDone?.();
+    this.el.classList.remove('loading--campaign', 'loading--ready');
+    const c = this.camp;
+    c.cont.hidden = true;
+    c.stage.hidden = true;
+    c.portrait.classList.remove('is-loaded');
+    c.portrait.removeAttribute('src');
+    c.spinner.innerHTML = '';
   }
 
   get visible() { return !this.el.hidden; }
@@ -60,6 +192,7 @@ export class LoadingScreen {
     clearTimeout(this.hideTimer);
     this.el.classList.remove('loading--hide');
     this.el.hidden = false;
+    openScreens.add(this); // [LOADING]
     this.titleEl.textContent = t('loading.title');
     this.stepEl.textContent = '';
     this.statusEl.textContent = '';
@@ -69,6 +202,7 @@ export class LoadingScreen {
     this.#setFill(null);
     this.onCancel = null;      // [J2]
     this.cancelEl.hidden = true;
+    this.#resetCampaign();     // [LOADING] plain look until setCampaign()
     this.#watchFiles();
     this.painted = new Promise((resolve) => {
       const done = () => { clearTimeout(timer); resolve(); };
@@ -132,6 +266,8 @@ export class LoadingScreen {
 
   /** Fades out; no-op when not shown */
   hide() {
+    this.continueDone?.(); // [LOADING] a pending waitForContinue() never hangs
+    openScreens.delete(this);
     if (this.el.hidden) return;
     this.#unwatchFiles();
     this.#setFill(1);
@@ -141,6 +277,8 @@ export class LoadingScreen {
   }
 
   dispose() {
+    this.continueDone?.(); // [LOADING]
+    openScreens.delete(this);
     clearTimeout(this.hideTimer);
     this.#unwatchFiles();
     this.onCancel = null;

@@ -10,7 +10,7 @@
   background: none; border: 0; box-shadow: none; clip-path: none; padding: 0; min-height: 0;
   min-width: 0; width: 100%; max-width: 100%;
   display: flex; justify-content: center; align-items: flex-end;
-  color: #dff4ff; font-family: system-ui, sans-serif;
+  color: #dff4ff; font-family: var(--ui-font);
   pointer-events: none;
 }
 #hud-root .sp-root .rp, #hud-root .sp-root .cp { pointer-events: auto; }
@@ -53,12 +53,14 @@
   -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   filter: brightness(1.2); pointer-events: none;
 }
-.rp-title { display: flex; align-items: center; gap: .35em; line-height: 1.1; overflow: hidden; white-space: nowrap; }
+.rp-title { display: flex; align-items: center; gap: 0; /* [UX1] no gap: a shrunk plate code must take no room at all */ line-height: 1.1; overflow: hidden; white-space: nowrap; }
 .rp-title b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rp-title span { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: max(var(--ui-fs-small),.85em); opacity: .75; }
 .rp-icon { display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .rp-icon .ai-avatar { width: 100%; height: 100%; }
 .rp-glyph { font-size: calc(46 * var(--rp-u)); line-height: 1; }
+.rp-glyph .ico-svg, .cp-unit .ico .ico-svg { color: var(--hud-accent, #9cc7ff); } /* [UX1] line icons (icons.js) in the accent colour */
+.rp-glyph.muted .ico-svg { opacity: .45; }
 .rp-name { display: flex; align-items: center; gap: .4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-eject {
   display: flex; align-items: center; justify-content: center;
@@ -72,6 +74,9 @@
 .rp-eject:disabled { cursor: default; background: #3a2a2a; color: #8a7a7a; filter: saturate(.4); }
 .rp-lhead { display: flex; align-items: center; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--hud-neon, #4fd8ff); white-space: nowrap; overflow: hidden; }
 .rp-lhead { gap: 1em; }
+/* [UX1] the header strip of the artwork is short at low resolutions: the font follows the strip height (may go below
+   --rp-min-font) so the caps never cross the frame line above it */
+.rp-lhead { font-size: min(1em, calc(var(--h) * var(--rp-u))); line-height: 1; }
 .rp-hname { flex: 0 0 auto; }
 .rp-state { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: 0; font-weight: 400; color: #dff4ff; opacity: .85; }
 /* Two lines must fit even the lowest box (legs, 42 image px): tight line height, box may overflow by a pixel or two */

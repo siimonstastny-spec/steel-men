@@ -1,6 +1,6 @@
 {
   "name": "Map2_01",
-  "description": "1v1: dvě základny nahoře a dole, čtyři pole surovin.",
+  "description": { "cs": "1v1: dvě základny nahoře a dole, čtyři pole surovin.", "en": "1v1: two bases at the top and bottom, four resource fields." },
   "oreMultiplier": 1,
   "terrainTypes": { "cellSize": 7, "cols": 132, "rows": [
     "132s",

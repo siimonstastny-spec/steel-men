@@ -1,7 +1,7 @@
 {
   "name": "Map4_07",
   "title": "Afrodita",
-  "description": "Koncept:   Venušské město Afrodita pro 4 hráče: čtyři čtvrti s náměstím mezi obřími kopulemi v rozích, uprostřed neutrální uprchlická čtvrť v kruhu bulváru.",
+  "description": { "cs": "Koncept:   Venušské město Afrodita pro 4 hráče: čtyři čtvrti s náměstím mezi obřími kopulemi v rozích, uprostřed neutrální uprchlická čtvrť v kruhu bulváru.", "en": "Concept:   The Venusian city of Aphrodite for 4 players: four districts with a square between giant domes in the corners, a neutral refugee quarter in the middle inside a ring boulevard." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "venus",

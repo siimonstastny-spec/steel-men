@@ -1,7 +1,7 @@
 {
   "name": "Map4_08",
   "title": "Vyschlá řeka",
-  "description": "Koncept:   Megaměsto rozdělené vyschlou řekou se třemi mosty: dva hráči na každém břehu, uprostřed koryta ostrov se super nodem.",
+  "description": { "cs": "Koncept:   Megaměsto rozdělené vyschlou řekou se třemi mosty: dva hráči na každém břehu, uprostřed koryta ostrov se super nodem.", "en": "Concept:   A megacity split by a dried-up river with three bridges: two players on each bank, an island with a super node in the middle of the riverbed." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "earth",

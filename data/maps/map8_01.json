@@ -1,6 +1,6 @@
 {
   "name": "Map8_01",
-  "description": "Eight players, city environment with a super node in the middle.",
+  "description": { "cs": "Osm hráčů, městské prostředí se super nodem uprostřed.", "en": "Eight players, city environment with a super node in the middle." },
   "planet": "earth",
   "oreMultiplier": 1,
   "terrainTypes": { "cellSize": 7, "cols": 260, "rows": [

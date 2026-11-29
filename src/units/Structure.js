@@ -19,6 +19,8 @@ import { applyTeamColor } from '../core/TeamColor.js';
 import { structureBuildRate, markConstructionStarted } from '../game/Construction.js';
 import { useProceduralModel, createProceduralStructure, loadBuildingStyles } from '../procedural/registry.js';
 import { createChargeState } from '../game/Superweapons.js'; // [A9-F3]
+import { createGlbStructure } from './glb/GlbModels.js'; // [glb-deploy] approved GLB buildings (visual only)
+import { startGlbWreck } from './glb/GlbWreck.js';
 
 const QUARTER_TURNS = 4;
 
@@ -189,11 +191,13 @@ export class Structure extends THREE.Group {
     this.setup(fp);
     // Procedural model instead of the GLB when the id has one (PROC_BUILDINGS, docs/notes/proc-style-kit.md);
     // footprint and simulation body stay from stats simBody (A1-6)
-    const proc = useProceduralModel(this.unitId);
-    if (proc) await loadBuildingStyles();
-    const model = proc
+    // [glb-deploy] approved GLB (blender/buildings/final, footprint-matched scale) first – same API as a procedural model
+    const glb = await createGlbStructure(this.unitId, this.stats, this.race, TEAMS[this.team].color);
+    const proc = !!glb || useProceduralModel(this.unitId);
+    if (proc && !glb) await loadBuildingStyles();
+    const model = glb ?? (proc
       ? createProceduralStructure(this.unitId, this.race, TEAMS[this.team].color)
-      : await loadModel(this.stats.model);
+      : await loadModel(this.stats.model));
     this.procModel = proc ? model : null;
     try {
       this.#attachModel(model, fp, proc ? null : (await loadGltf(this.stats.model)).animations[STRUCTURE.animClipIndex]);
@@ -212,13 +216,14 @@ export class Structure extends THREE.Group {
   }
 
   #attachModel(model, fp, clip) {
-    model.scale.setScalar(structureScale(this.stats));
+    model.scale.setScalar(this.procModel?.isGlbModel ? this.procModel.glbScale : structureScale(this.stats)); // [glb-deploy]
     // GLB: centre the model box on the origin. Procedural models are built around the footprint origin already,
     // unless they declare `glbCentre` (built in GLB coordinates, e.g. the aircraft hangar): centre that point instead.
     const c = this.procModel?.glbCentre;
     if (this.procModel) model.position.set(c ? -c.x * model.scale.x : 0, 0, c ? -c.z * model.scale.x : 0);
     else model.position.set(-fp.offsetX, 0, -fp.offsetZ);
-    model.traverse((o) => {
+    // ([glb-deploy] QA #3) a GLB sets its own shadows: no cast for glow / LOD2, no receive for glow
+    if (!this.procModel?.isGlbModel) model.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.receiveShadow = true;
@@ -317,6 +322,8 @@ export class Structure extends THREE.Group {
     this.dead = true;
     this.setSelected(false);
     if (explode) this.world?.effects.burst(VFX.mechExplosion, this.position.clone(), { size: STRUCTURE.explosionSize, sound: 'explosionBuilding' }); // [A6]
+    // [glb-deploy] a GLB building stays as a ruin playing its destroy / explode clip (visual only); World must not dispose it
+    if (explode && this.procModel?.isGlbModel && startGlbWreck(this.world, this, this.procModel)) this.procModel = null;
     this.removed = true; // World removes it (and its pathfinding box)
     // Death blast (stats.explosion, a finished power generator): origin read now, blast after GENERATOR_BLAST.delay
     const ex = this.stats?.explosion;
@@ -503,6 +510,12 @@ export class Structure extends THREE.Group {
 
   #refreshVisual() {
     if (!this.holder) return;
+    // [glb-deploy] a GLB with a construct clip shows the progress with its stages (clip time), not by a squeezed height
+    if (this.procModel?.hasConstruct) {
+      this.holder.scale.y = 1;
+      this.procModel.setConstruction(this.complete ? 1 : this.progress);
+      return;
+    }
     const min = STRUCTURE.constructionMinHeight;
     this.holder.scale.y = this.complete ? 1 : min + (1 - min) * this.progress;
   }

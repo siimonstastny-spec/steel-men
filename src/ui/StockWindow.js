@@ -20,6 +20,7 @@ import { partStats, raceName } from '../data/Stats.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { isConfirmDialogOpen } from './ConfirmDialog.js';
 import { setHtmlKeepScroll } from './scrollKeep.js';
+import { codeAttr } from './markings.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -143,7 +144,7 @@ export class StockWindow {
     const pct = Math.round(sellFactor() * PART_SALE.percent);
 
     setHtmlKeepScroll(this.el, `<div class="stk-panel p9 sym" role="dialog" aria-label="${esc(t('stock.title'))}">
-      <h2>${esc(t('stock.title'))}</h2>
+      <h2${codeAttr('stock')}>${esc(t('stock.title'))}</h2>
       <p class="stk-hint">${esc(t('stock.hint', { pct }))}</p>
       <div class="stk-list" data-scroll-key="stock-list">${body}</div>
       ${can ? '' : `<p class="stk-warn">${esc(t('stock.needBuilding'))}</p>`}

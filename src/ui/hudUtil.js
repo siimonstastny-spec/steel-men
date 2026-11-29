@@ -4,6 +4,7 @@ import { isLocal, localTeam } from '../core/LocalPlayer.js';
 import { areAllies } from '../game/Alliances.js';
 import { raceName } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
+import { iconHtml } from './icons.js';
 
 export const esc = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
 
@@ -45,8 +46,8 @@ export function wreckInfo(wreck) {
   };
 }
 
-/** Text icon of a unit for group lists and the production queue */
-export const unitIcon = (u) => (u.isMech ? '🤖' : u.isVehicle ? (u.canAttack ? '🛻' : '🚚') : u.isStructure ? '🏗' : '👥');
+/** Icon (HTML, src/ui/icons.js) of a unit for group lists and the production queue */
+export const unitIcon = (u) => iconHtml(u.isMech ? 'mech' : u.isVehicle ? (u.canAttack ? 'tank' : 'truck') : u.isStructure ? 'building' : 'people');
 
 // ---------- HUD v2 panels (RobotPanel / CenterPanel) ----------
 
@@ -96,10 +97,10 @@ export function weaponName(id) {
   return name === key ? id : name;
 }
 
-/** "Fist 0.6s" / "Fist ✓" for weapons with their cooldown state */
+/** "Fist 0.6s" while the weapon cools down, "Fist" when it is ready */
 export function weaponState(w) {
   const name = weaponName(w.def?.id ?? w.stats?.id);
-  return w.cooldown > 0 ? `${name} ${w.cooldown.toFixed(1)}s` : `${name} ✓`;
+  return w.cooldown > 0 ? `${name} ${w.cooldown.toFixed(1)}s` : name;
 }
 
 /** Current activity of a mech as text */

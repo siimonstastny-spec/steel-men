@@ -13,3 +13,7 @@
 /* "Launch" button in the centre panel (CenterPanel.js) */
 .cp-sw-launch { cursor: pointer; padding: 1px 12px; background: #7a1f16; border: 1px solid #ff4a3a; color: #fff; font: inherit; font-weight: 700; }
 .cp-sw-launch:hover { background: #a82a1d; }
+/* [UX1] hazard stripe on the Launch button (irreversible strike): stripe on the left inside the button */
+.cp-sw-launch { position: relative; padding-left: 20px; border-color: var(--hud-hazard, #e8b423); font-family: var(--ui-font-narrow); text-transform: uppercase; letter-spacing: .12em; }
+.cp-sw-launch::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 10px; pointer-events: none;
+  background: repeating-linear-gradient(-45deg, var(--hud-hazard, #e8b423) 0 3px, var(--hud-hazard-ink, #111) 3px 6px); }

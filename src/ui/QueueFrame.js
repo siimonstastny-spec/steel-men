@@ -14,11 +14,13 @@ import { unitName } from './BuildMenu.js';
 import { buildingIconHtml, iconVersion } from './IconRenderer.js';
 import { progressOf, isWaitingEnergy } from './ProductionQueue.js';
 import { setHtmlKeepScroll } from './scrollKeep.js';
+import { iconHtml } from './icons.js';
 import { esc } from './hudUtil.js';
+import { codeAttr } from './markings.js';
 
 const Q = QUEUE_FRAME;
 const ICON_LETTERS = 3;          // letters of a building name used as its icon (same as the construction grid)
-const ENERGY_ICON = '⚡';
+const ENERGY_ICON = iconHtml('bolt');
 const STATS_ID = 'player-stats-bar';
 
 /** `<img class="ico-img">` of a rendered icon URL, '' when it is not ready (the caller keeps its emoji) */
@@ -118,7 +120,7 @@ export class QueueFrame {
       const left = Math.max(0, it.total - it.elapsed).toFixed(Q.progressDecimals);
       const tip = [it.label, `${left} s`, waiting ? t('econ.waitingEnergy') : '', t('hud.queue.hint')].filter(Boolean).join(' – ');
       cells += `<div class="qf-item ${head ? 'active' : ''} ${waiting ? 'energy' : ''}" data-q="${it.id}" title="${esc(tip)}">`
-        + `<span class="ico">${iconImg(it.iconUrl) || esc(it.icon)}</span>${waiting ? `<span class="wait">${ENERGY_ICON}</span>` : ''}`
+        + `<span class="ico">${iconImg(it.iconUrl) || iconHtml(it.icon)}</span>${waiting ? `<span class="wait">${ENERGY_ICON}</span>` : ''}`
         + `<span class="bar" style="width:${pct}%"></span></div>`;
     }
     flush();
@@ -217,7 +219,7 @@ export class QueueFrame {
       const html = this.#buildsGroup() + this.#productionGroups();
       this.el.hidden = html === '';
       if (html) {
-        setHtmlKeepScroll(this.body, `<h3>${esc(t('hud.queue.title'))}</h3>${html}`);
+        setHtmlKeepScroll(this.body, `<h3${codeAttr('queue')}>${esc(t('hud.queue.title'))}</h3>${html}`);
         this.#cacheItems();
       } else {
         this.cellEls.length = 0;

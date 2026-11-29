@@ -516,6 +516,16 @@ export default {
   'cmd.move.tip': 'Click a spot: units walk there (same as a right click)',
   'cmd.attackMove': 'Attack-move',
   'cmd.attackMove.short': 'A-move', // [C2] short labels of the command grid (fall back to the full text)
+  // [UX1] used only when the full label does not fit the cell (low resolutions)
+  'cmd.behaviourAggressive.short': 'Aggr.',
+  'cmd.behaviourDefensive.short': 'Def.',
+  'cmd.behaviourPassive.short': 'Pass.',
+  'cmd.stanceRanged.short': 'Range',
+  'cmd.stanceMelee.short': 'Melee',
+  'cmd.dropLeft.short': 'Drop L',
+  'cmd.dropRight.short': 'Drop R',
+  'cmd.repairUnit.short': 'Rep. tgt',
+  'cmd.stop.short': 'Cancel',
   'formation.free.short': 'Form.:\nfree',
   'formation.box.short': 'Form.:\nbox',
   'formation.column.short': 'Form.:\ncolumn',
@@ -697,6 +707,10 @@ export default {
   'loading.waitingPlayers': 'Waiting for players: {ready}/{total}',
   'loading.playerLeft': 'A player disconnected while loading: {players}',
   'loading.timeout': 'A player did not finish loading in time: {players}. Continuing.',
+  'loading.heading': 'Loading', // [LOADING] campaign loading screen
+  'loading.ready': 'Ready',
+  'loading.continue': 'Continue',
+  'loading.tip': 'Tip',
   'setup.map.random': 'Random',
   'lobby.map.randomHint': 'The host draws the map at start, only from maps with enough start positions for everybody.',
   'setup.populationCap': 'Population cap',
@@ -827,6 +841,7 @@ export default {
   'structure.crewTrainingFacility': 'Training centre',
   'structure.researchFacility': 'Research facility',
   'structure.advancedResearchFacility': 'Advanced research facility',
+  'structure.advancedResearchFacility.short': 'Adv. research', // [UX1] build grid label
   'build.limit': 'At most {max} per player',
   'build.requiresTier': 'Requires research tier {tier} to be open',
   'research.tier': 'Tier {tier}',

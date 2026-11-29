@@ -2,7 +2,7 @@
 //   frame         fixed pieces + stretched strips for any aspect ratio, recoloured per faction (--hud-frame-filter)
 //   top left      ore / energy / population in the resource bar; production panel under it: option grid 4×4
 //                 (BuildMenu: buildings, production inside buildings, robot parts / assembly) + production queue rows
-//   top centre    ☰ menu button (MatchUi) + game clock;  top right  diplomacy ⚑ + help ?
+//   top centre    menu button (icon) (MatchUi) + game clock;  top right  diplomacy flag + help ?
 //   top           control group chips (Ctrl + 1–9) under the bar
 //   bottom left   idle crew / idle builder buttons + universal command grid 4×4 (RTS orders)
 //   bottom centre container for SelectionPanel / RobotPanel (their look is not made here)
@@ -11,7 +11,7 @@
 // --hud-scale (unitless, on :root) = clamp(min(W / 1920, H / 1080), HUD_V2.scaleMin, HUD_V2.scaleMax), updated on resize.
 import * as THREE from 'three';
 import { hudColorsFor } from './playerUiColor.js'; // [C1-hudColor]
-import { HUD, HUD_V2, TEAMS, UI_SCALE, ECONOMY_ALERTS, KEYBINDINGS, FORMATION, SIM, GAME_CLOCK, GAME_SPEED, IDLE_BUILDER, IDLE_DRILL, ORE_ICON } from '../config.js';
+import { HUD, HUD_V2, TEAMS, UI_SCALE, ECONOMY_ALERTS, KEYBINDINGS, FORMATION, SIM, GAME_CLOCK, GAME_SPEED, IDLE_BUILDER, IDLE_DRILL, HUD_ICONS, HUD_MARKINGS } from '../config.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { getSettings, onSettingsChange } from '../core/Profile.js';
 import { formatGameTime, gameSpeed, speedLabel } from '../game/GameSpeed.js';
@@ -29,8 +29,11 @@ import { ProductionQueue } from './ProductionQueue.js';
 import { QueueFrame } from './QueueFrame.js'; // [W3] all queues of the player in a frame above the statistics
 import { esc, wreckInfo } from './hudUtil.js';
 import { formatAmount } from './formatAmount.js';
+import { iconHtml } from './icons.js';
 
-const ICONS = { ore: ORE_ICON, energy: '⚡', population: '👥', idleCrew: '👷' };
+const ICONS = { ore: iconHtml(HUD_ICONS.ore), energy: iconHtml(HUD_ICONS.energy), population: iconHtml(HUD_ICONS.population), idleCrew: iconHtml(HUD_ICONS.idleCrew) };
+const IDLE_BUILDER_ICON = iconHtml(IDLE_BUILDER.icon);
+const IDLE_DRILL_ICON = iconHtml(IDLE_DRILL.icon);
 const GROUP_COUNT = 9;
 const GEOMETRY_VARS = ['--hud-prod-y', '--hud-prod-top-h', '--hud-prod-bottom-h', '--hud-prod-row-h', '--hud-prod-col-y', '--hud-idle-from-bottom',
   '--hud-ml', '--hud-mr', '--hud-mt', '--hud-mb', '--hud-idle-left', '--hud-idle-size', '--hud-idle-gap', '--hud-backdrop'];
@@ -159,6 +162,8 @@ export class Hud {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('resize', this.onResize);
     this.offSettings?.();
+    this.optionGrid?.dispose();
+    this.commandGrid?.dispose();
     document.documentElement.classList.remove('ui-compact', 'ui-tiny');
     for (const name of UI_SCALE_VARS) document.documentElement.style.removeProperty(name);
     if (this.input.onIdleCrew === this.idleCrewHandler) this.input.onIdleCrew = null;
@@ -344,7 +349,7 @@ export class Hud {
       <div class="hud-resources" data-el="resources"></div>
       <div class="hud-groups" data-el="groups"></div>
       <div class="hud-clock" data-el="clock" hidden></div>
-      <button class="hud-top-btn hud-dip-btn" data-el="dipBtn" hidden>⚑</button>
+      <button class="hud-top-btn hud-dip-btn" data-el="dipBtn" hidden>${iconHtml(HUD_ICONS.diplomacy)}</button>
       <button class="hud-top-btn hud-help-btn" data-el="helpBtn">?</button>
       <div class="hud-popup hud-help" data-el="help" hidden></div>
       <div class="hud-prod" data-el="prod">
@@ -395,7 +400,10 @@ export class Hud {
   setDiplomacy(view) {
     this.diplomacy = view ?? null;
     this.el.dipBtn.hidden = !view;
-    if (view) this.el.dipBtn.title = t('dip.button.hint', { key: (KEYBINDINGS.diplomacy ?? []).map(keyLabel).join('/') });
+    if (view) {
+      this.el.dipBtn.title = t('dip.button.hint', { key: (KEYBINDINGS.diplomacy ?? []).map(keyLabel).join('/') });
+      this.el.dipBtn.setAttribute('aria-label', this.el.dipBtn.title);
+    }
   }
 
   // ---------- top left: resources + production queue ----------
@@ -407,7 +415,7 @@ export class Hud {
     for (const c of this.world.crews) if (c.team === localT && !c.dead) pop += c.supply ?? 0;
     const res = (key, icon, value, disabled, tip = t(`hud.${key}`), warn = false) =>
       `<span class="hud-res hud-res-${key} ${disabled ? 'disabled' : ''} ${warn === 'lowEnergy' ? 'lowEnergy' : warn ? 'warn' : ''}" title="${esc(tip)}${disabled ? ` – ${esc(t('hud.noEconomy'))}` : ''}">`
-      + `<i>${icon}</i><b>${value}</b></span>`;
+      + `<i>${icon}</i><span class="hud-res-val">${HUD_MARKINGS.resourceLabels ? `<small>${esc(t(`hud.${key}`))}</small>` : ''}<b>${value}</b></span></span>`;
     if (!eco) { // before a game starts: ore and energy show a dash
       this.#set(this.el.resources, res('ore', ICONS.ore, '–', true) + res('energy', ICONS.energy, '–', true)
         + res('population', ICONS.population, pop, false));
@@ -557,8 +565,9 @@ export class Hud {
       const fullKey = isFormation && formation ? `formation.${formation}` : `cmd.${look}`; // formation shows the current mode
       const shortKey = `${fullKey}.short`;
       const shortText = t(shortKey);
-      let label = shortText !== shortKey ? shortText : t(fullKey);
-      if (isFormation && shortText === shortKey) { // [C1-4] "Formace: volná" → two lines ("Formace:" / "volná"; .lbl is white-space: pre-line) so the cell does not clip it
+      const hasShort = shortText !== shortKey;
+      let label = t(fullKey); // [UX1] the full text first; OptionGrid falls back to the short one (it.shortLabel) when the full one does not fit
+      if (isFormation) { // [C1-4] "Formace: volná" → two lines ("Formace:" / "volná"; .lbl is white-space: pre-line) so the cell does not clip it
         const cut = label.indexOf(': ');
         if (cut > 0) label = `${label.slice(0, cut + 1)}\n${label.slice(cut + 2)}`;
       }
@@ -567,6 +576,7 @@ export class Hud {
       // Long key names (Delete) are not drawn in the corner – they would be a second text next to the label; the tooltip has them
       it.icon = HUD.commandIcons[look] ?? '';
       it.label = label;
+      it.shortLabel = hasShort ? shortText : '';
       it.hotkey = keyText.length > HUD.commandGrid.hotkeyMaxLength ? '' : keyText;
       it.tip = t(`cmd.${look}.tip`) + (key ? ` [${keyText}]` : '');
       it.disabled = isFormation ? formation === null : !enabled[name];
@@ -574,6 +584,7 @@ export class Hud {
         || (name === 'stanceRanged' && stance === 'ranged') || (name === 'stanceMelee' && stance === 'melee')
         || (BEHAVIOUR_CELLS[name] !== undefined && BEHAVIOUR_CELLS[name] === behaviour);
       it.pending = TARGETED_ORDERS.includes(name) && pending === name;
+      it.variant = HUD.commandGrid.dangerCommands.includes(name) ? 'danger' : '';
       items[i] = it;
     }
     this.commandGrid.show(this.cmdView);
@@ -633,11 +644,11 @@ export class Hud {
     this.el.idle.title = t('idle.title', { count: n });
     const builders = this.idleBuilders.length;
     this.el.idleBuilder.hidden = builders === 0;
-    this.#set(this.el.idleBuilder, `${IDLE_BUILDER.icon}<b>${builders}</b>`);
+    this.#set(this.el.idleBuilder, `${IDLE_BUILDER_ICON}<b>${builders}</b>`);
     this.el.idleBuilder.title = t('idle.builders.title', { count: builders });
     const drills = this.idleDrills.length;
     this.el.idleDrill.hidden = drills === 0;
-    this.#set(this.el.idleDrill, `${IDLE_DRILL.icon}<b>${drills}</b>`);
+    this.#set(this.el.idleDrill, `${IDLE_DRILL_ICON}<b>${drills}</b>`);
     this.el.idleDrill.title = t('idle.drills.title', { count: drills });
   }
 

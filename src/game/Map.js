@@ -17,7 +17,8 @@
 // (old id 'basic' = 'gen_01AI').
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MAP, MAPS, MAP_PLANETS, MAP_TERRAIN, MAP_STYLE, ROCK_LOOK } from '../config.js';
+import { MAP, MAPS, MAP_PLANETS, MAP_TERRAIN, MAP_STYLE, ROCK_LOOK, I18N } from '../config.js';
+import { getLanguage } from '../i18n/i18n.js';
 import { applyPlanetLook } from '../core/SceneSetup.js';
 import { parseAsciiMap, cellAt, CELL, hashSeed } from './AsciiMap.js';
 import { applyMapEdgeFade } from './MapEdgeFade.js'; // [W9]
@@ -28,6 +29,13 @@ import { applyTerrainLook } from '../render/terrain/TerrainMaterial.js'; // [K11
 import { logTerrainTiming } from '../render/terrain/ShaderChain.js';
 import { buildRockField, createRockGeometry, finishRockGeometry } from '../render/terrain/RockGeometry.js';
 import { createRockMaterial, patchRockMaterial } from '../render/terrain/RockMaterial.js';
+
+/** Text in the UI language from a plain string or a { lang: text } object (UI language → fallback language → first entry) */
+export function localizedMapText(value) {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  return value[getLanguage()] ?? value[I18N.fallback] ?? Object.values(value)[0] ?? '';
+}
 
 /** Canonical map id for an id or alias (unknown ids are returned unchanged and loaded as data/maps/<id>.json) */
 export function resolveMapId(name) {
@@ -115,11 +123,15 @@ export class GameMap {
     return new GameMap(await res.json(), id);
   }
 
+  /** Map description in the UI language (object form: UI language, then the fallback language, then any entry; string = as is) */
+  get description() { return localizedMapText(this.descriptions); }
+
   constructor(def, id = def.name) {
     this.id = id;
     this.def = def;
     this.name = def.name ?? id;
-    this.description = def.description ?? '';
+    // [MAPS] description: a plain string (any language) or { cs, en, ... }; see the `description` getter
+    this.descriptions = def.description ?? '';
     // [MAPS] planet look (MAP_PLANETS key in the file's "planet"); null = default look
     this.planetId = MAP_PLANETS[def.planet] ? def.planet : null;
     this.planet = this.planetId ? MAP_PLANETS[this.planetId] : null;

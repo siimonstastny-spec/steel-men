@@ -1,7 +1,7 @@
 {
   "name": "Map2_08",
   "title": "Marineris",
-  "description": "Koncept:   Okraj Valles Marineris z R1 pro 2 hráče: dvě osady proti sobě přes přistálou archu, boj o super node pod zádí archy nad propastí.",
+  "description": { "cs": "Koncept:   Okraj Valles Marineris z R1 pro 2 hráče: dvě osady proti sobě přes přistálou archu, boj o super node pod zádí archy nad propastí.", "en": "Concept:   The edge of Valles Marineris from R1 for 2 players: two settlements facing each other across a landed ark, fighting for the super node under the ark's stern above the abyss." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "mars",

@@ -19,9 +19,11 @@ import { localTeam } from '../core/LocalPlayer.js';
 import { playerLabel } from '../core/PlayerLabels.js';
 import { raceName } from '../data/Stats.js';
 import { isConfirmDialogOpen } from './ConfirmDialog.js';
+import { isLoadingScreenOpen } from './LoadingScreen.js'; // [LOADING]
 import { playerAvatarHtml } from './Avatar.js';
 import { formatAmount } from './formatAmount.js';
 import { setHtmlKeepScroll } from './scrollKeep.js';
+import { codeAttr } from './markings.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
 
 const U = DIPLOMACY.ui;
@@ -110,7 +112,7 @@ export class DiplomacyView {
   // ---------- keys ----------
 
   #key(e) {
-    if (!this.match || e.repeat || isConfirmDialogOpen()) return;
+    if (!this.match || e.repeat || isConfirmDialogOpen() || isLoadingScreenOpen()) return; // [LOADING] not under the loading screen
     if (document.getElementById('menu')?.hidden === false) return; // start menu / settings open
     if (this.isOpen && KEYBINDINGS.cancel.includes(e.code)) {
       this.close(); e.preventDefault(); e.stopPropagation(); return;
@@ -164,7 +166,7 @@ export class DiplomacyView {
     }).join('');
     // [A4-UI] 5–8 players: tighter rows, the table scrolls with a sticky header (diplomacy.css .dip-many)
     setHtmlKeepScroll(this.el, `<div class="dip-panel p9 sym${teams.length > A4_UI.dipManyRowsAbove ? ' dip-many' : ''}" role="dialog" aria-label="${esc(t('dip.title'))}">
-      <h2>${esc(t('dip.title'))}</h2>
+      <h2${codeAttr('diplomacy')}>${esc(t('dip.title'))}</h2>
       <p class="dip-own" data-own></p>
       <div class="dip-scroll" data-scroll-key="dip-scroll"><table class="dip-table">
         <thead><tr><th></th><th>${esc(t('dip.col.player'))}</th><th>${esc(t('dip.col.team'))}</th>

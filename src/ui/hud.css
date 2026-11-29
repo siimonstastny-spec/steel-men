@@ -14,6 +14,8 @@
   --hud-cell-on: color-mix(in srgb, var(--hud-primary) 55%, #161b21);
   --hud-warn: var(--menu-warn);
   --hud-pending: #ffd166;
+  --hud-danger: #a8514a;         /* [UX1] destructive buttons at rest (muted red) */
+  --hud-danger-strong: #e0574d;  /* [UX1] destructive buttons on hover / focus */
   --hud-gap: 8px;
   /* ---- HUD v2 layout (docs/roadmap/hud-v2.md, docs/notes/hud2-layout.md) ----
      --hud-scale (unitless, set on :root by Hud.js = clamp(min(W/1920, H/1080), HUD_V2.scaleMin, HUD_V2.scaleMax)).
@@ -46,7 +48,7 @@
 
 /* The frame artwork has a transparent margin on every side (HUD_V2.frameBleed, base px, published by Hud.js as --hud-ml/-mr/-mt/-mb):
    the root is pushed out by it, so the frame reaches the screen edge while every slot keeps its base coordinates. */
-#hud-root { position: fixed; inset: calc(-1 * var(--hud-mt, 0) * var(--hud-u)) calc(-1 * var(--hud-mr, 0) * var(--hud-u)) calc(-1 * var(--hud-mb, 0) * var(--hud-u)) calc(-1 * var(--hud-ml, 0) * var(--hud-u)); pointer-events: none; z-index: 3; color: var(--hud-text); font-family: system-ui, sans-serif; font-size: max(var(--ui-fs-small), calc(13 * var(--hud-u))); }
+#hud-root { position: fixed; inset: calc(-1 * var(--hud-mt, 0) * var(--hud-u)) calc(-1 * var(--hud-mr, 0) * var(--hud-u)) calc(-1 * var(--hud-mb, 0) * var(--hud-u)) calc(-1 * var(--hud-ml, 0) * var(--hud-u)); pointer-events: none; z-index: 3; color: var(--hud-text); font-family: var(--ui-font); font-size: max(var(--ui-fs-small), calc(13 * var(--hud-u))); }
 #hud-root[hidden] { display: none; }
 body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { visibility: hidden; }
 /* floating popup (help) – the only steel box left; everything else is frame artwork */
@@ -100,8 +102,9 @@ body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { vis
 .hud-res-ore { left: calc(2 * var(--hud-u)); width: calc(100 * var(--hud-u)); }
 .hud-res-energy { left: calc(105 * var(--hud-u)); width: calc(117 * var(--hud-u)); }
 .hud-res-population { left: calc(225 * var(--hud-u)); width: calc(105 * var(--hud-u)); }
-.hud-res i { font-style: normal; flex: 0 0 auto; width: calc(20 * var(--hud-u)); text-align: center; font-size: max(var(--ui-fs-small), calc(14 * var(--hud-u))); }
-.hud-res b { font-weight: 600; font-size: max(var(--ui-fs-main), calc(15 * var(--hud-u))); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.hud-res i { font-style: normal; flex: 0 0 auto; width: calc(20 * var(--hud-u)); text-align: center; font-size: max(var(--ui-fs-small), calc(17 * var(--hud-u))); color: var(--hud-accent, currentColor); line-height: 0; }
+/* [UX1] main numbers (ore, energy, population): 16 base px = 13.5 px at 1600×900, 16 px at 1920×1080; never under the --ui-fs-main floor */
+.hud-res b { font-weight: 600; font-size: max(var(--ui-fs-main), calc(16 * var(--hud-u))); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .hud-res.disabled b { color: var(--hud-muted); }
 .hud-res.warn b { color: var(--hud-warn, #f0a030); } /* energy at its cap, population full */
 
@@ -175,14 +178,26 @@ body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { vis
 /* Building icons rendered at runtime (src/ui/IconRenderer.js); the letters stay as the fallback */
 .ico-img { display: block; width: 1em; height: 1em; object-fit: contain; pointer-events: none; }
 /* icon box fills the cell above the label (label keeps its 2 lines, the icon never overlaps it); letters / emoji stay centred in it */
+/* [UX1] line icons (icons.js): painted by the accent colour of the button, a little larger than a letter glyph */
+.hud-cell .ico .ico-svg { width: 1.45em; height: 1.45em; color: var(--hud-accent, currentColor); }
+.hud-cell.on .ico-svg, .hud-cell:hover:not(:disabled) .ico-svg { color: #fff; }
+/* [UX1] destructive command (data-variant="danger", e.g. Delete): muted red frame + icon at rest, stronger on hover; never the loudest button */
+.hud-cell[data-variant="danger"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hud-danger) 55%, transparent); }
+.hud-cell[data-variant="danger"] .ico-svg { color: var(--hud-danger); }
+.hud-cell[data-variant="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--hud-danger-strong) 22%, rgba(8, 24, 44, .6)); box-shadow: inset 0 0 0 2px var(--hud-danger-strong); }
+.hud-cell[data-variant="danger"]:hover:not(:disabled) .ico-svg { color: var(--hud-danger-strong); }
+.hud-cell[data-variant="danger"]:focus-visible { outline-color: var(--hud-danger-strong); }
+.hud-idle .ico-svg { color: var(--hud-accent, currentColor); width: 1.1em; height: 1.1em; }
+.hud-top-btn .ico-svg { width: 1.1em; height: 1.1em; }
+.hud-qitem .ico .ico-svg, .uo .ico .ico-svg { width: 1em; height: 1em; }
 .hud-cell .ico { flex: 1 1 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .hud-cell .lbl { flex: 0 0 auto; }
 .hud-cell .ico-img { width: 100%; height: 100%; object-fit: contain; }
 #queue-frame .qf-item .ico-img { width: calc(34 * var(--hud-u)); height: calc(34 * var(--hud-u)); }
 .stk-name .ico-img { display: inline-block; width: 2em; height: 2em; vertical-align: middle; margin-right: .4em; } /* part stock window rows */
 /* label: up to 2 lines (min 11 px), long words break; the full text is in the tooltip (title of the cell) */
-.hud-cell .lbl { font-size: max(var(--ui-fs-small), calc(10 * var(--hud-u))); line-height: 1.05; text-align: center; max-width: 100%; overflow: hidden; overflow-wrap: normal; word-break: normal; hyphens: manual; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.hud-cell kbd { position: absolute; right: calc(3 * var(--hud-u)); top: calc(1 * var(--hud-u)); max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1; box-sizing: border-box; font: max(var(--ui-fs-small), calc(9 * var(--hud-u))) system-ui, sans-serif; color: var(--hud-muted); }
+.hud-cell .lbl { font-family: var(--ui-font-narrow); font-size: max(var(--ui-fs-small), calc(10 * var(--hud-u))); line-height: 1.05; text-align: center; max-width: 100%; overflow: hidden; overflow-wrap: normal; word-break: keep-all; hyphens: none; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.hud-cell kbd { position: absolute; right: calc(3 * var(--hud-u)); top: calc(1 * var(--hud-u)); max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1; box-sizing: border-box; font: max(var(--ui-fs-small), calc(9 * var(--hud-u))) var(--ui-font); color: var(--hud-muted); }
 .hud-summary div { display: flex; justify-content: space-between; gap: 8px; margin: 1px 0; }
 .hud-summary b { color: var(--hud-text); font-weight: 600; text-align: right; }
 .hud-action { width: 100%; margin-top: 4px; padding: 5px; border: 1px solid var(--menu-accent); border-radius: 0; color: #fff !important; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; text-shadow: 0 1px 2px rgba(0,0,0,.6); cursor: pointer; background: linear-gradient(180deg, color-mix(in srgb, var(--hud-neon, #3ea6ff) 22%, #0a1018), color-mix(in srgb, var(--hud-neon, #3ea6ff) 10%, #060a10)); box-shadow: var(--menu-neon-inset); }
@@ -247,10 +262,10 @@ body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { vis
 .uo .b { height: var(--uo-h, 5px); background: rgba(0, 0, 0, .55); border: 1px solid var(--uo-border, #000); border-radius: 0; overflow: hidden; box-sizing: content-box; }
 .uo .b > i { display: block; height: 100%; }
 .uo .ico { font-size: 12px; line-height: 1; text-shadow: 0 0 2px #000; }
-.hud-tooltip { position: fixed; z-index: 6; pointer-events: none; background: var(--hud-bg-strong); border: 1px solid var(--hud-border); border-radius: 0; box-shadow: var(--menu-edge), 0 3px 10px rgba(0,0,0,.6); padding: 6px 8px; font: var(--ui-fs-dialog) system-ui, sans-serif; color: var(--hud-text); white-space: nowrap; }
+.hud-tooltip { position: fixed; z-index: 6; pointer-events: none; background: var(--hud-bg-strong); border: 1px solid var(--hud-border); border-radius: 0; box-shadow: var(--menu-edge), 0 3px 10px rgba(0,0,0,.6); padding: 6px 8px; font: var(--ui-fs-dialog) var(--ui-font); color: var(--hud-text); white-space: nowrap; }
 .hud-tooltip[hidden] { display: none; }
 .hud-tooltip b { color: var(--hud-accent); }
-#hud-message { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 7; max-width: 480px; padding: 12px 16px; border-radius: 0; border: 1px solid var(--hud-warn); box-shadow: var(--menu-edge), 0 0 10px rgba(255,180,84,.3); background: var(--hud-bg-strong); color: var(--hud-warn); font: 700 14px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .08em; }
+#hud-message { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 7; max-width: 480px; padding: 12px 16px; border-radius: 0; border: 1px solid var(--hud-warn); box-shadow: var(--menu-edge), 0 0 10px rgba(255,180,84,.3); background: var(--hud-bg-strong); color: var(--hud-warn); font: 700 14px var(--ui-font); text-transform: uppercase; letter-spacing: .08em; }
 #hud-message:empty { display: none; }
 
 /* ---- Faction neon (stats.json races[*].uiColor.neon, set by Hud.js); the frame artwork is blue and recoloured by
@@ -262,7 +277,7 @@ body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { vis
 }
 
 /* ---- player statistics above the minimap: stats_top (header) + one stats_row per team + stats_bottom (PlayerStatsBar.js) ---- */
-#player-stats-bar { position: absolute; z-index: 3; right: calc(25 * var(--hud-u)); bottom: calc(305 * var(--hud-u)); width: calc(255 * var(--hud-u)); isolation: isolate; pointer-events: auto; color: var(--hud-text); font: max(var(--ui-fs-small), calc(12 * var(--hud-u))) system-ui, sans-serif; }
+#player-stats-bar { position: absolute; z-index: 3; right: calc(25 * var(--hud-u)); bottom: calc(305 * var(--hud-u)); width: calc(255 * var(--hud-u)); isolation: isolate; pointer-events: auto; color: var(--hud-text); font: max(var(--ui-fs-small), calc(12 * var(--hud-u))) var(--ui-font); }
 #player-stats-bar[hidden] { display: none; }
 #player-stats-bar .psb-row, #player-stats-bar .psb-foot { position: relative; box-sizing: border-box; }
 #player-stats-bar .psb-row::before, #player-stats-bar .psb-foot::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; filter: var(--hud-frame-filter, none); background: no-repeat 0 0 / 100% 100% url("../../data/image/ui/hud2/stats_row.png"); }
@@ -284,7 +299,7 @@ body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { vis
 .hud-clock {
   position: absolute; z-index: 2; left: calc(50% - 16 * var(--hud-u)); top: calc(17 * var(--hud-u)); width: calc(77 * var(--hud-u)); height: calc(35 * var(--hud-u)); box-sizing: border-box;
   display: flex; align-items: center; justify-content: center; gap: 4px; pointer-events: none; white-space: nowrap;
-  font: 700 max(var(--ui-fs-small), calc(14 * var(--hud-u))) var(--menu-font, system-ui, sans-serif); letter-spacing: 0.06em; font-variant-numeric: tabular-nums;
+  font: 700 max(var(--ui-fs-small), calc(14 * var(--hud-u))) var(--menu-font, var(--ui-font)); letter-spacing: 0.06em; font-variant-numeric: tabular-nums;
   color: var(--hud-text);
 }
 .hud-clock[hidden] { display: none; }
@@ -315,7 +330,7 @@ body:has(#menu:not([hidden])) :is(#ping-layer, #hud-alerts) { visibility: hidden
 @keyframes ping-pulse { from { transform: scale(0.15); opacity: 1; } to { transform: scale(1); opacity: 0; } }
 @keyframes ping-fade { 0% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; } }
 .ping-badge {
-  font: 700 18px system-ui, sans-serif; color: var(--hud-warn, #ffb454); text-shadow: 0 0 6px #000, 0 0 3px #000;
+  font: 700 18px var(--ui-font); color: var(--hud-warn, #ffb454); text-shadow: 0 0 6px #000, 0 0 3px #000;
   animation: ping-badge-blink 0.8s ease-in-out infinite alternate;
 }
 @keyframes ping-badge-blink { from { opacity: 1; } to { opacity: 0.35; } }
@@ -324,7 +339,7 @@ body:has(#menu:not([hidden])) :is(#ping-layer, #hud-alerts) { visibility: hidden
   display: flex; flex-direction: column; align-items: center; gap: 4px;
 }
 .hud-alert {
-  pointer-events: auto; cursor: pointer; padding: 5px 12px; font: 700 12px system-ui, sans-serif; letter-spacing: 0.05em;
+  pointer-events: auto; cursor: pointer; padding: 5px 12px; font: 700 12px var(--ui-font); letter-spacing: 0.05em;
   color: var(--hud-warn, #ffb454); background: var(--hud-bg-strong, rgba(14, 18, 22, 0.92)); border: 1px solid var(--hud-warn, #ffb454);
   box-shadow: 0 0 8px rgba(255, 180, 84, 0.3);
 }
@@ -343,7 +358,7 @@ body:has(#menu:not([hidden])) :is(#ping-layer, #hud-alerts) { visibility: hidden
 .hud-econ-alerts { position: fixed; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; flex-direction: column;
   align-items: center; gap: 4px; pointer-events: none;
   top: calc(104 * var(--hud-u)); /* below the pre-build banner, under the new top bar */ }
-/* banners from match.css that sat under the old ☰ button: move them under the new top bar */
+/* banners from match.css that sat under the old menu button: move them under the new top bar */
 body #match-pause { top: calc(72 * var(--hud-u)); }
 body #match-observer { top: calc(70 * var(--hud-u)); }
 .hud-econ-alerts[hidden], .hud-econ-alert[hidden] { display: none; }
@@ -354,7 +369,7 @@ body #match-observer { top: calc(70 * var(--hud-u)); }
 .hud-res.lowEnergy b { color: #ff5a4d; animation: hud-prebuild-blink 1s steps(2, jump-none) infinite; }
 
 /* [UISMALL] price label at the cursor while placing a wall (Walls.js WallPlacement) */
-.wall-cost-tip { position: fixed; z-index: 6; pointer-events: none; display: flex; flex-direction: column; gap: 1px; padding: 4px 7px; background: var(--hud-bg-strong); border: 1px solid var(--hud-border); border-radius: 0; box-shadow: var(--menu-edge), 0 3px 10px rgba(0,0,0,.6); font: 700 12px system-ui, sans-serif; color: var(--hud-text); white-space: nowrap; }
+.wall-cost-tip { position: fixed; z-index: 6; pointer-events: none; display: flex; flex-direction: column; gap: 1px; padding: 4px 7px; background: var(--hud-bg-strong); border: 1px solid var(--hud-border); border-radius: 0; box-shadow: var(--menu-edge), 0 3px 10px rgba(0,0,0,.6); font: 700 12px var(--ui-font); color: var(--hud-text); white-space: nowrap; }
 .wall-cost-tip[hidden] { display: none; }
 .wall-cost-tip .bad { color: #ff5a4d; }
 .wall-cost-tip .muted { color: var(--hud-muted); font-weight: 400; }
@@ -383,10 +398,10 @@ body #match-observer { top: calc(70 * var(--hud-u)); }
 #hud-root.hud-tiny .hud-prod-col .hud-grid { overscroll-behavior: contain; }
 /* long cell labels: break instead of overflowing the 60 px cell */
 .hud-cell .lbl { white-space: pre-line; } /* [C1-4] a "\n" in a label (formation button: "Formace:" / mode) is a line break; other labels have none */
-.hud-cell .lbl { word-break: normal; overflow-wrap: normal; } /* never break inside a word; a word wider than the cell is clipped (full text in the tooltip) */
+.hud-cell .lbl { word-break: keep-all; overflow-wrap: normal; } /* never break inside a word; a word wider than the cell is clipped (full text in the tooltip) */
 /* [C2-2] cell labels (command + production grids): 2 lines, breaks only at soft hyphens (U+00AD from i18n / OptionGrid.hyphenate) or spaces;
    the 11 px floor stays, so at 1280×720 (cell 48 px, ~42 px of text) a long word must carry soft hyphens or have a short text (cmd.*.short) */
-.hud-cell .lbl { hyphens: manual; -webkit-hyphens: manual; box-sizing: border-box; padding: 0 1px; min-width: 0; line-height: 1.05; }
+.hud-cell .lbl { hyphens: none; -webkit-hyphens: none; word-break: keep-all; overflow-wrap: normal; box-sizing: border-box; padding: 0 1px; min-width: 0; line-height: 1.05; }
 
 /* [C2-2] universal frame (frame2/panel-compact.png, same look as the .p9.cmp class of frame2.css) for the small floating HUD panels that had
    none: tooltip, help popup, control group strip, wall price tag, idle buttons. Self-contained (does not need frame2.css); the thin variant of
@@ -408,3 +423,59 @@ body #match-observer { top: calc(70 * var(--hud-u)); }
 
 /* robot panel EJECT: visible size unchanged, invisible layer grows the hit area to --ui-hit real px (--h / --rp-u: slot height in image px) */
 .rp-eject::after { content: ""; position: absolute; left: 0; right: 0; top: calc(-0.5 * max(0px, var(--ui-hit-px) - var(--h) * var(--rp-u))); bottom: calc(-0.5 * max(0px, var(--ui-hit-px) - var(--h) * var(--rp-u))); }
+
+/* ======================= [UX1] industrial marking (docs/notes/ux1-industrial.md, switches: config.js HUD_MARKINGS) =======================
+   Everything lies inside the visible face of a panel: headings keep their art slot (the code is inside the slot, the text gives way with an
+   ellipsis), slot numbers sit inside the cell's padding box, stripes inside the cell / button. Nothing has a z-index above the frame art. */
+:root {
+  --hud-hazard: #e8b423;         /* [UX1] yellow of the hazard stripes (dangerous actions only) */
+  --hud-hazard-ink: #111;        /* [UX1] black of the hazard stripes */
+  --hud-mark-text: #c9d2db;      /* [UX1] heading / label ink */
+  --hud-mark-dim: var(--hud-muted); /* [UX1] plate codes, slot numbers */
+}
+/* panel headings: capitals, narrow face, tracking, vertical bar in the player colour; the plate code (data-code, markings.js) at the right end */
+#hud-root .hud-prod-col h3, .cp-title, #queue-frame h3, .rp-title, #stock-window h2, #diplomacy-view h2, .match-card h2 {
+  font-family: var(--ui-font-narrow); font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: var(--hud-mark-text);
+}
+#hud-root .hud-prod-col h3::before, .cp-title::before, #queue-frame h3::before, .rp-title::before, #stock-window h2::before, #diplomacy-view h2::before, .match-card h2::before {
+  content: ""; display: inline-block; flex: 0 0 auto; width: calc(3 * var(--hud-u)); height: .95em; margin-right: .55em; vertical-align: -.1em; background: var(--hud-neon, #3ea6ff);
+}
+.match-card h2::before { margin-right: .7em; }
+.rp-title { letter-spacing: .04em; } /* [UX1] narrow robot panel slot: the unit name must fit next to the mark */
+.rp-title::before { margin-right: .35em; }
+#hud-root .hud-prod-col h3[data-code]::after, .cp-title[data-code]::after, #queue-frame h3[data-code]::after, #stock-window h2[data-code]::after, #diplomacy-view h2[data-code]::after {
+  content: attr(data-code); flex: 0 1000 auto; min-width: 0; overflow: hidden; margin-left: auto; text-indent: .8em; pointer-events: none;
+  font-size: max(var(--ui-fs-small), calc(10 * var(--hud-u))); font-weight: 400; letter-spacing: .1em; color: var(--hud-mark-dim); white-space: nowrap; text-overflow: clip;
+}
+/* the heading is a flex row: the name keeps its room, the code shrinks first (down to nothing) when the two do not fit together */
+#hud-root .hud-prod-col h3, .cp-title, #queue-frame h3, #stock-window h2, #diplomacy-view h2 { display: flex; align-items: center; }
+#hud-root .hud-prod-col h3[data-code] { position: absolute; } /* the title slot of the panel art (rule above in this file) */
+.cp-title > .cp-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* the "back" button takes the place of the code: it sits at the right end of the slot */
+#hud-root .hud-prod-col h3:has(.hud-back)::after { display: none; }
+#hud-root .hud-prod-col h3 .hud-back { float: none; position: absolute; right: calc(4 * var(--hud-u)); top: 50%; transform: translateY(-50%); margin: 0; }
+#hud-root .hud-prod-col h3 .hud-back::after { inset: -8px -4px; }
+/* robot panel: flex row, the name gives way (ellipsis, full text in the tooltip); a narrow panel drops the code */
+.rp-title[data-code]::after { content: attr(data-code); flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; margin-left: auto; text-indent: .6em; font-size: max(var(--ui-fs-small), .7em); font-weight: 400; letter-spacing: .1em; color: var(--hud-mark-dim); }
+@container (max-width: 1000px) { .rp-title[data-code]::after { display: none; } }
+/* match menu: centred headings, the code follows the text in the flow */
+.match-card h2 { display: flex; align-items: center; justify-content: center; }
+.match-card h2[data-code]::after { content: attr(data-code); margin-left: .9em; font-size: .65em; font-weight: 400; letter-spacing: .1em; color: var(--menu-muted, var(--hud-mark-dim)); }
+
+/* grid cell labels: capitals, narrow face, light tracking (OptionGrid.#fitLabels measures with this style) */
+.hud-cell .lbl { text-transform: uppercase; letter-spacing: .02em; font-weight: 600; color: var(--hud-mark-text); }
+.hud-cell:disabled .lbl { color: inherit; }
+/* slot numbers 01–16 (top left corner; the hotkey is in the top right corner, the icon and label are centred) */
+.hud-cell .no { position: absolute; left: calc(2 * var(--hud-u)); top: calc(1 * var(--hud-u)); pointer-events: none; font: 400 max(8px, calc(8 * var(--hud-u)))/1 var(--ui-font-narrow); letter-spacing: 0; color: var(--hud-mark-dim); opacity: .75; }
+/* hazard stripes: dangerous actions only (Delete here, "Surrender" in match.css, superweapon launch in superweapon.css) */
+.hud-cell[data-variant="danger"] { padding-bottom: calc(5 * var(--hud-u)); }
+.hud-cell[data-variant="danger"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(5 * var(--hud-u)); pointer-events: none; opacity: .7;
+  background: repeating-linear-gradient(-45deg, var(--hud-hazard) 0 calc(5 * var(--hud-u)), var(--hud-hazard-ink) calc(5 * var(--hud-u)) calc(10 * var(--hud-u))); }
+.hud-cell[data-variant="danger"]:hover:not(:disabled)::after { opacity: 1; }
+
+/* resource bar: small capital label above the number (the slots are only 100–117 base px wide: beside the number it would not fit) */
+.hud-res-val { display: flex; flex-direction: column; justify-content: center; min-width: 0; line-height: 1; }
+.hud-res-val b { line-height: 1.05; }
+.hud-res small { font-family: var(--ui-font-narrow); font-size: max(9px, calc(9 * var(--hud-u))); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--hud-mark-dim); overflow: hidden; text-overflow: ellipsis; }
+#hud-root.hud-compact .hud-res small, #hud-root.hud-tiny .hud-res small { display: none; }
+#hud-root .hud-prod-col h3:has(.hud-back) { padding-right: 5em; }

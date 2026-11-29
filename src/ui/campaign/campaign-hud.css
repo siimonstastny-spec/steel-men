@@ -10,6 +10,10 @@
   --chud-neon: var(--hud-neon, var(--menu-accent, #3ea6ff));
   --chud-ok: #6fdc8c;
   --chud-warn: var(--menu-warn, #ffb454);
+  --chud-gold: #f2c230;        /* [C6] yellow "next mission" button */
+  --chud-gold-bg: #f2c230;
+  --chud-gold-text: #1a1400;   /* dark text on the yellow fill (contrast > 10:1) */
+  --chud-gold-hover: #ffd94d;
   --chud-bad: #ff5a4d;
   --chud-bg: rgba(8, 11, 14, 0.9);
   --chud-border: var(--hud-border, var(--menu-border, #3d4650));
@@ -70,12 +74,13 @@
 .chud-obj-group ul, .chud-end-group ul { list-style: none; margin: 0; padding: 0; }
 .chud-obj { display: grid; grid-template-columns: 1.4em minmax(0, 1fr) auto auto; align-items: baseline; gap: 0 6px; padding: 2px 0; line-height: 1.3; overflow-wrap: anywhere; }
 .chud-obj-icon { font-style: normal; text-align: center; color: var(--chud-neon); }
-.chud-obj-icon::before { content: "\25C7"; } /* ◇ open */
+/* icons from src/ui/icons.js as a mask painted by the text colour: open = diamond, done = check, failed = cross */
+.chud-obj-icon::before { content: ""; display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em; background: currentColor; -webkit-mask: var(--ico-diamond) center / contain no-repeat; mask: var(--ico-diamond) center / contain no-repeat; }
 .chud-obj.done .chud-obj-icon { color: var(--chud-ok); }
-.chud-obj.done .chud-obj-icon::before { content: "\2713"; } /* ✓ */
+.chud-obj.done .chud-obj-icon::before { -webkit-mask-image: var(--ico-check); mask-image: var(--ico-check); }
 .chud-obj.done .chud-obj-text { color: var(--chud-muted); text-decoration: line-through; }
 .chud-obj.failed .chud-obj-icon { color: var(--chud-bad); }
-.chud-obj.failed .chud-obj-icon::before { content: "\2715"; } /* ✕ */
+.chud-obj.failed .chud-obj-icon::before { -webkit-mask-image: var(--ico-cross); mask-image: var(--ico-cross); }
 .chud-obj.failed .chud-obj-text { color: var(--chud-bad); }
 .chud-obj-prog { font-variant-numeric: tabular-nums; color: var(--chud-muted); }
 .chud-obj-mark {
@@ -148,6 +153,10 @@
 .chud-end-note.warn { color: var(--chud-warn); }
 .chud-end-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
 .chud-btn.primary { border-color: var(--chud-neon); background: var(--menu-selected-bg, rgba(24, 74, 128, 0.4)); color: var(--menu-text-bright, #f2f6f9); box-shadow: var(--menu-edge, none), inset 0 0 12px color-mix(in srgb, var(--chud-neon) 35%, transparent); }
+/* [C6] "Next mission": yellow primary button (hover / focus keep their own highlight) */
+.chud-btn.primary[data-act="next"] { border-color: var(--chud-gold); background: var(--chud-gold-bg); color: var(--chud-gold-text); box-shadow: 0 0 10px color-mix(in srgb, var(--chud-gold) 40%, transparent); }
+.chud-btn.primary[data-act="next"]:hover:not(:disabled) { background: var(--chud-gold-hover); border-color: var(--chud-gold-hover); color: var(--chud-gold-text); box-shadow: 0 0 14px color-mix(in srgb, var(--chud-gold) 70%, transparent); }
+.chud-btn.primary[data-act="next"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 /* ---------- animations ---------- */
 @keyframes chud-dialog-time { from { transform: scaleX(1); } to { transform: scaleX(0); } }

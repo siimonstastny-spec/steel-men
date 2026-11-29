@@ -1,7 +1,7 @@
 {
   "name": "Map2_07",
   "title": "Baterie",
-  "description": "Koncept:   Orbitální baterie na Měsíci pro dva hráče: každý v kráteru u svého obřího děla, mezi nimi energetický kanál, reaktor a super node na rovníku.",
+  "description": { "cs": "Koncept:   Orbitální baterie na Měsíci pro dva hráče: každý v kráteru u svého obřího děla, mezi nimi energetický kanál, reaktor a super node na rovníku.", "en": "Concept:   An orbital battery on the Moon for two players: each in a crater by their giant cannon, with an energy channel, a reactor and a super node on the equator between them." },
   "mission": "MP",
   "modes": ["skirmish", "multiplayer"],
   "planet": "moon",

@@ -65,9 +65,6 @@ const STYLE_ID = 'k10-ui-style';
 const CSS = `
 html.k5-cine .k10-hud, html.k5-cine .k10-labels { display: none; }
 .k10-hud { left: 50%; top: calc(${HUD_TOP_U} * var(--k5-u)); transform: translateX(-50%); z-index: 4; display: flex; flex-direction: column; align-items: center; gap: calc(6 * var(--k5-u)); max-width: 92vw; }
-.k5-chip[data-id="vortex"] .k5-ico::before { content: "\\21BB"; }
-.k5-chip[data-id="charges"] .k5-ico::before { content: "\\26A0"; }
-.k5-chip[data-id="camp"] .k5-ico::before { content: "\\25A6"; }
 .k10-labels { left: 0; top: 0; width: 0; height: 0; z-index: 3; }
 .k10-charge { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 6px;
   background: var(--k5-bg); border: 1px solid var(--k5-bad); font-size: var(--k5-fs-small); white-space: nowrap; will-change: transform; }

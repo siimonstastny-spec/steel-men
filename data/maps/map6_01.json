@@ -1,6 +1,6 @@
 {
   "name": "Map6_01",
-  "description": "Six players, completely destroyed city: ruined buildings as walls, concrete streets with patches of grass.",
+  "description": { "cs": "Šest hráčů, úplně zničené město: zříceniny budov jako zdi, betonové ulice se záplatami trávy.", "en": "Six players, completely destroyed city: ruined buildings as walls, concrete streets with patches of grass." },
   "planet": "venus",
   "oreMultiplier": 1,
   "terrainTypes": { "cellSize": 7, "cols": 260, "rows": [
