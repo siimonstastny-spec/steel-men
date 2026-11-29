@@ -1,7 +1,7 @@
 {
   "id": "M02", "map": "C_M02",
   "titleKey": "mission.M02.title", "briefingKey": "mission.M02.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "dispatcher", "seconds": 6 }, { "id": "b2", "speaker": "ilja", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "dispatcher", "seconds": 7.5 }, { "id": "b2", "speaker": "ilja", "seconds": 5 } ],
   "sides": [
     { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1800, "energy": 400 },
@@ -47,7 +47,7 @@
     { "id": "nextDrop",  "seconds": 210, "lever": "waveInterval", "visible": true, "labelKey": "mission.M02.timer.drop" } ],
   "triggers": [
     { "id": "intro", "when": { "type": "time", "atLeast": 1 },
-      "do": [ { "type": "dialog", "lines": [ { "id": "i1", "speaker": "ilja", "seconds": 5 }, { "id": "i2", "speaker": "dispatcher", "seconds": 6 },
+      "do": [ { "type": "dialog", "lines": [ { "id": "i1", "speaker": "ilja", "seconds": 5.5 }, { "id": "i2", "speaker": "dispatcher", "seconds": 6.5 },
                                              { "id": "i3c", "speaker": "mira", "seconds": 6, "coopOnly": true } ] },
               { "type": "cameraLook", "at": "start:1" },
               { "type": "hint", "textKey": "mission.M02.hint.mechs", "seconds": 12 } ] },
@@ -95,7 +95,7 @@
                                              { "id": "s5c", "speaker": "mira", "seconds": 5, "coopOnly": true } ] },
               { "type": "flag", "id": "speech", "set": true } ] },
     { "id": "civLost", "when": { "type": "losses", "target": "tag:civ", "by": "@players", "atLeast": 1 },
-      "do": [ { "type": "objective", "id": "civ", "state": "failed" }, { "type": "dialog", "lines": [ { "id": "c1", "speaker": "dispatcher", "seconds": 5 } ] } ] } ],
+      "do": [ { "type": "objective", "id": "civ", "state": "failed" }, { "type": "dialog", "lines": [ { "id": "c1", "speaker": "dispatcher", "seconds": 5.5 } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [70, 94], "split": "byDistance",
             "waves": { "drop": { "order": { "type": "attackMove", "to": "start:playerB" } } } },
   "test": { "autopilot": "destroyObjectives",

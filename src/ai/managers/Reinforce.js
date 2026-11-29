@@ -1,4 +1,4 @@
-// Steel Men AI – [P2711-W4] reinforcements and supply (AiData ATTACK_PLAN[difficulty].reinforce / .supply).
+// Steel Men AI – [P2711-W4] reinforcements and supply (difficulty.json attackPlan.reinforce / .supply).
 // Reinforcements: an own unit outside the base (farther than AI.baseRadius from the HQ – the base itself is the
 // Strategy 'defend' state) that lost HP since the last scan is "attacked". After difficulty.reactionDelay s a group of
 // home units (share × home units, at least min, at most max, nearest to the spot first) attack-moves there; the group

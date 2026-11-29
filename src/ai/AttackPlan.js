@@ -1,6 +1,6 @@
-// Steel Men AI – [P2711-W4] attack plan, phase 1 (docs/roadmap/ai-rework.md, data ATTACK_PLAN in AiData.js).
+// Steel Men AI – [P2711-W4] attack plan, phase 1 (docs/roadmap/ai-rework.md; data: difficulty.json attackPlan, [A10-attack]).
 // State of when and how big the team attacks; Strategy decides with it, Military / Production read it:
-//   firstAttackAt        – drawn once from ai.rng in ATTACK_PLAN[difficulty].firstAttack (deterministic per seed)
+//   firstAttackAt        – drawn once from ai.rng in difficulty.attackPlan.firstAttack (deterministic per seed)
 //   raidAt / raidPrepareAt – harass with cheap combat vehicles before the army (Military #harass, Production wants)
 //   waveSize             – first + growth × lost waves (up to max); grows only after a wave was lost
 //   allIn(now)           – the team sits at its population limit: the next wave takes everything
@@ -9,10 +9,10 @@
 import { attackPlanOf } from './AiData.js';
 
 export class AttackPlan {
-  /** @param {import('./AiPlayer.js').AiPlayer} ai  AI whose data (diff) is loaded */
+  /** @param {import('./AiPlayer.js').AiPlayer} ai  AI whose data (ai.data, ai.diff) is loaded */
   constructor(ai) {
     this.ai = ai;
-    this.cfg = attackPlanOf(ai.diff.id);
+    this.cfg = attackPlanOf(ai.data, ai.diff.id);
     const [lo, hi] = this.cfg.firstAttack;
     this.firstAttackAt = Math.round(ai.rng.range(lo, hi));
     const raid = this.cfg.raid;

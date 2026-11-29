@@ -116,7 +116,7 @@ export class MilitaryManager {
 
   /**
    * [A2-ai] The AI took over the team (src/ai/Resume.js). Army units far from the base on an attack order (a wave of
-   * the previous owner) become this AI's wave in its 'go' phase when there are at least ATTACK_PLAN wave.first of them ([P2711-W4]) – Strategy
+   * the previous owner) become this AI's wave in its 'go' phase when there are at least attackPlan wave.first of them ([P2711-W4]) – Strategy
    * goes to 'attack' and the wave picks its target / retreats as usual. Home units on orders this AI never gives
    * (AI_RESUME.releaseOrders: patrol, guard) or with an order queue are sent to the rally point; others finish their
    * current order and #rest brings them home once idle.

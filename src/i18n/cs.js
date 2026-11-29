@@ -408,6 +408,7 @@ export default {
   'settings.audio.voice.male': 'Mužský',
   'settings.audio.voice.off': 'Vypnuto (jen tóny)',
   'settings.audio.unitVoices': 'Hlasy jednotek (odpovědi posádky)', // [Z4]
+  'settings.audio.dub': 'Dabing kampaně (anglické hlasy replik)', // [D3]
   'settings.audio.note': 'Zvuky se syntetizují v prohlížeči a zazní po prvním kliknutí nebo stisku klávesy.',
 
   'settings.graphics.quality': 'Kvalita grafiky',
@@ -711,6 +712,14 @@ export default {
   'loading.ready': 'Připraveno',
   'loading.continue': 'Continue',
   'loading.tip': 'Tip',
+  'loading.continueIn': 'Continue ({s})', // [LOADING-MP]
+  'loading.waitingContinue': 'Čekání na Continue ostatních: {ready}/{total}',
+  'loading.continueTimeout': 'Hráč nedal Continue včas: {players}. Hra pokračuje.',
+  'loading.player.self': '{name} (ty)',
+  'loading.player.loading': 'Načítá…',
+  'loading.player.ready': 'Načteno',
+  'loading.player.continued': 'Připraven ke startu',
+  'loading.player.left': 'Odpojen',
   'setup.map.random': 'Random',
   'lobby.map.randomHint': 'Mapu vylosuje hostitel při startu z map, kam se vejdou všichni hráči.',
   'setup.populationCap': 'Strop populace',

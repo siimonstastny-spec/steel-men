@@ -170,7 +170,7 @@ export function loadSounds(url = AUDIO.dataUrl) {
       return res.json();
     })
     .then((d) => { data = d; buildEvents(d); return d; })
-    .catch((err) => { console.warn('[sound]', err); dataPromise = null; return null; });
+    .catch((err) => { console.warn('[sound]', err); markMissing(url, err?.message ?? String(err)); dataPromise = null; return null; }); // [D3] reported too
   return dataPromise;
 }
 
@@ -375,24 +375,73 @@ function decoder() {
   return decodeCtx;
 }
 
+const missingListeners = [];     // [D3] onSoundFileMissing(fn)
+const missingReported = new Set(); // [D3] urls already reported (replayed to a listener registered later)
+
+/** [D3] Marks a file as failed (once) and tells the listeners; a listener's error never reaches the game */
+function markMissing(file, reason) {
+  const url = fileUrl(file);
+  if (missingReported.has(url)) return;
+  fileMissing.add(file);
+  missingReported.add(url);
+  console.warn('[sound] file failed', file, reason ?? '');
+  for (let i = 0; i < missingListeners.length; i++) {
+    try { missingListeners[i](url, reason); } catch (err) { console.warn('[sound] missing-file listener failed', err); }
+  }
+}
+
+/**
+ * [D3] fn(url, reason) is called once for every sound file that could not be loaded / decoded (any sound: events, voices,
+ * loops, music, dubbing); files that failed before the registration are replayed at once. DevNotice shows them in a corner.
+ * @returns {() => void} unsubscribe
+ */
+export function onSoundFileMissing(fn) {
+  if (typeof fn !== 'function') return noop;
+  missingListeners.push(fn);
+  for (const url of missingReported) {
+    try { fn(url, null); } catch (err) { console.warn('[sound] missing-file listener failed', err); }
+  }
+  return () => { const i = missingListeners.indexOf(fn); if (i >= 0) missingListeners.splice(i, 1); };
+}
+
+/** [D3] Reports a file that is expected but is known not to exist (e.g. a dub line missing from the index). Never throws. */
+export function reportMissingSound(file, reason) {
+  if (file) markMissing(file, reason);
+}
+
 function loadFile(file) {
   if (fileBuffers.has(file)) return Promise.resolve(fileBuffers.get(file));
   const dec = decoder();
   if (fileMissing.has(file) || !dec || typeof fetch !== 'function') return Promise.resolve(null);
   let p = fileLoading.get(file);
   if (!p) {
-    p = fetch(fileUrl(file))
-      .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.arrayBuffer(); })
-      .then((buf) => dec.decodeAudioData(buf))
-      .then((audio) => { fileBuffers.set(file, audio); fileLoading.delete(file); return audio; })
-      .catch((err) => {
-        fileMissing.add(file); fileLoading.delete(file);
-        console.warn('[sound] file failed', file, err?.message ?? err);
-        return null;
-      });
+    try {
+      p = fetch(fileUrl(file))
+        .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.arrayBuffer(); })
+        .then((buf) => dec.decodeAudioData(buf))
+        .then((audio) => { fileBuffers.set(file, audio); fileLoading.delete(file); return audio; })
+        .catch((err) => {
+          fileLoading.delete(file);
+          markMissing(file, err?.message ?? String(err));
+          return null;
+        });
+    } catch (err) { // fetch() itself threw (bad URL …)
+      markMissing(file, err?.message ?? String(err));
+      return Promise.resolve(null);
+    }
     fileLoading.set(file, p);
   }
   return p;
+}
+
+/**
+ * [D3] Decodes the given files (paths under AUDIO.basePath) ahead of time – the dubbing of one mission. Works before the first
+ * gesture; failures are reported (onSoundFileMissing) and never reject. @returns {Promise<number>} how many loaded
+ */
+export function preloadFiles(files) {
+  const jobs = [];
+  for (const f of files ?? []) if (f) jobs.push(loadFile(f));
+  return Promise.all(jobs).then((list) => list.reduce((n, b) => n + (b ? 1 : 0), 0), () => 0);
 }
 
 /**

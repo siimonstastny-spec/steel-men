@@ -2,9 +2,9 @@
 //   build  – economy and army grow (the opening build order runs in Construction)
 //   attack – Military forms a wave and attacks; ends when the wave is spent or retreats
 //   defend – enemies at the base for longer than the reaction delay; ends when the threat is gone
-// [P2711-W4] Attacking follows ai.attackPlan (src/ai/AttackPlan.js, AiData ATTACK_PLAN): no wave before the drawn
-// firstAttackAt, then a wave of waveSize units (it grows after every lost wave) once the cooldown after the last
-// wave is over; at the population limit everything goes (bb.allIn). Strength ratio / maxWait are no longer used.
+// [P2711-W4] Attacking follows ai.attackPlan (src/ai/AttackPlan.js, difficulty.json attackPlan): no wave before the
+// drawn firstAttackAt, then a wave of waveSize units (it grows after every lost wave) once the cooldown after the last
+// wave is over; at the population limit everything goes (bb.allIn). The enemy estimate is status only.
 // stats.wavesSent counts waves that LEFT the rally point (Military, v2 fix: it stayed 0 while a wave never ended).
 // v3: in 'build', an ally's base under attack (Perception.allyThreat, longer than the reaction delay, within
 // AI.allyHelp.radius, our home units strong enough for minShare of the attackers) sets bb.allyHelp = point: Military

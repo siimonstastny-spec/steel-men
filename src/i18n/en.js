@@ -408,6 +408,7 @@ export default {
   'settings.audio.voice.male': 'Male',
   'settings.audio.voice.off': 'Off (tones only)',
   'settings.audio.unitVoices': 'Unit voices (crew responses)', // [Z4]
+  'settings.audio.dub': 'Campaign dubbing (English voices)', // [D3]
   'settings.audio.note': 'Sounds are synthesized in the browser and start after the first click or key press.',
 
   'settings.graphics.quality': 'Graphics quality',
@@ -711,6 +712,14 @@ export default {
   'loading.ready': 'Ready',
   'loading.continue': 'Continue',
   'loading.tip': 'Tip',
+  'loading.continueIn': 'Continue ({s})', // [LOADING-MP]
+  'loading.waitingContinue': 'Waiting for the others to continue: {ready}/{total}',
+  'loading.continueTimeout': 'A player did not press Continue in time: {players}. Continuing.',
+  'loading.player.self': '{name} (you)',
+  'loading.player.loading': 'Loading…',
+  'loading.player.ready': 'Loaded',
+  'loading.player.continued': 'Ready to start',
+  'loading.player.left': 'Disconnected',
   'setup.map.random': 'Random',
   'lobby.map.randomHint': 'The host draws the map at start, only from maps with enough start positions for everybody.',
   'setup.populationCap': 'Population cap',

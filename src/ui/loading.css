@@ -17,6 +17,22 @@
 @keyframes loading-slide { from { margin-left: 0; } to { margin-left: 65%; } }
 .loading-files, .loading-status { min-height: 1.3em; font-size: 12px; color: #7d8fa1; }
 .loading-status { color: #ffb454; }
+/* [LOADING-MP] human players of a multiplayer / co-op match: colour, name, loading state (LoadingScreen.setPlayers) */
+.loading-players { list-style: none; margin: 8px 0 6px; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.loading-players[hidden] { display: none; }
+.loading-player { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 240px; }
+.loading-player-dot { width: 10px; height: 10px; background: var(--player-color, #7d8fa1); box-shadow: 0 0 6px var(--player-color, transparent); }
+.loading-player-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d7e2ee; }
+.loading-player.is-self .loading-player-name { font-weight: 700; }
+.loading-player-state { font: 700 11px var(--ui-font); letter-spacing: .12em; text-transform: uppercase; color: #7d8fa1; }
+.loading-player.is-loading .loading-player-state { color: #9fb2c5; animation: loading-player-blink 1.2s ease-in-out infinite alternate; }
+.loading-player.is-ready .loading-player-state { color: #ffb454; }
+.loading-player.is-continued .loading-player-state { color: #6fdc8c; }
+.loading-player.is-left .loading-player-name { color: #6b7783; text-decoration: line-through; }
+.loading-player.is-left .loading-player-state { color: #e06c6c; }
+@keyframes loading-player-blink { from { opacity: .45; } }
+.loading--campaign .loading-players { padding: 8px 12px; background: rgba(8, 12, 18, 0.66); border-left: 2px solid var(--faction-primary); }
+.loading--campaign .loading-player.is-continued .loading-player-state { color: var(--faction-accent); }
 /* [J2] cancel of a saved-game restore */
 .loading-cancel {
   display: block; margin: 14px 0 0 auto; padding: 6px 16px; color: #d9e0e7; background: #1d2329; border: 1px solid #3d4650;

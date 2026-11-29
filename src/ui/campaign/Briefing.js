@@ -3,6 +3,7 @@
 // to onStart (CampaignMenu -> MainMenu -> startMission from main.js). Texts only through t(key); the DOM changes only on events.
 import { t } from '../../i18n/i18n.js';
 import { drawnPortraitUrl } from './portraits/index.js'; // [P1] small speaker portraits next to the briefing lines
+import { CampaignVoice } from '../../audio/CampaignVoice.js'; // [D3] narrator + briefing lines
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const OBJECTIVE_ORDER = ['main', 'side', 'bonus']; // 'hidden' objectives never appear in the briefing
@@ -30,6 +31,16 @@ export class Briefing {
     this.mission = null;   // loaded mission JSON | null
     this.state = 'idle';   // 'idle' | 'loading' | 'ready' | 'failed'
     this.starting = false; // Start was pressed: no second launch
+    this.voice = new CampaignVoice(); // [D3]
+    this.spokenKey = null; // [D3] mission whose briefing was read (render() redraws often: no restart)
+    // [D3] CampaignMenu hides this view without calling close() on some routes: leaving the screen stops the voice
+    this.watcher = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+        const last = entries[entries.length - 1];
+        if (last && !last.isIntersecting) { this.voice.stop(); if (this.ctx) this.spokenKey = null; }
+      })
+      : null;
+    this.watcher?.observe(this.el);
     this.onClick = (e) => this.#click(e);
     this.el.addEventListener('click', this.onClick);
   }
@@ -40,6 +51,9 @@ export class Briefing {
     this.mission = null;
     this.state = 'loading';
     this.starting = false;
+    // a redraw of the same mission (language change) keeps the narration running; another mission starts over
+    if (this.spokenKey !== `${ctx?.campaignId}/${ctx?.entry?.id}`) { this.voice.stop(); this.spokenKey = null; }
+    if (ctx?.campaignId && ctx.entry?.id) this.voice.load(ctx.campaignId, ctx.entry.id); // [D3] decode while the player reads
     this.render();
   }
 
@@ -48,9 +62,22 @@ export class Briefing {
     this.mission = mission;
     this.state = mission ? 'ready' : 'failed';
     this.render();
+    if (mission) this.#narrate();
+  }
+
+  /** [D3] The narrator reads the briefing, then its dialogue lines (once per opening; the voice stops on leaving / starting) */
+  #narrate() {
+    const { campaignId, entry } = this.ctx;
+    const key = `${campaignId}/${entry.id}`;
+    if (this.spokenKey === key || !campaignId) return;
+    this.spokenKey = key;
+    const lines = this.#dialogLines(this.mission).map((l) => ({ id: l.id, speaker: l.speaker }));
+    this.voice.playBriefing(campaignId, entry.id, lines);
   }
 
   close() {
+    this.voice?.stop(); // [D3]
+    this.spokenKey = null;
     this.ctx = null;
     this.mission = null;
     this.state = 'idle';
@@ -165,6 +192,7 @@ export class Briefing {
     if (this.coopView) { // [K7] host starts the shared mission through CoopSession (the game start comes back via CoopSession.onStart)
       if (this.coopView.role !== 'host' || this.coopView.startKey != null || this.coopView.canStart === false) return;
       this.starting = true;
+      this.voice.stop(); // [D3]
       this.el.querySelector('[data-cmp="start"]')?.setAttribute('disabled', '');
       let res;
       try { res = this.onCoopStart?.(); } catch (err) { console.error('[Briefing] coop start failed', err); res = Promise.reject(err); }
@@ -176,6 +204,7 @@ export class Briefing {
     }
     if (!this.canStart) return;
     this.starting = true;
+    this.voice.stop(); // [D3]
     const { campaignId, entry, difficulty } = this.ctx;
     this.el.querySelector('[data-cmp="start"]')?.setAttribute('disabled', '');
     this.onStart?.({ campaignId, missionId: entry.id, mission: this.mission, difficulty, coop: false });
@@ -184,6 +213,9 @@ export class Briefing {
   dispose() {
     this.el.removeEventListener('click', this.onClick);
     this.close();
+    this.watcher?.disconnect(); // [D3]
+    this.watcher = null;
+    this.voice.dispose();
     this.onStart = null;
     this.onBack = null;
     this.onReady = null;

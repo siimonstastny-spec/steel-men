@@ -7,6 +7,9 @@
 // [LOADING] campaign look (docs/notes/loading-campaign.md, data/loading/README.md):
 //   loading.setCampaign({ race, primary, accent, neon, emblem: { path, color } }); // heading + logo, character, faction spinner
 //   await loading.waitForContinue();       // spinner → check mark, Continue button / KEYBINDINGS.loadingContinue
+// [LOADING-MP] multiplayer / co-op (docs/notes/loading-mp-continue.md):
+//   loading.setPlayers([{ name, state, self, color }]); // state 'loading' | 'ready' | 'continued' | 'left'; null clears
+//   await loading.waitForContinue({ autoMs });          // resolves by itself after autoMs (countdown on the button)
 import * as THREE from 'three';
 import { t } from '../i18n/i18n.js';
 import { KEYBINDINGS, LOADING } from '../config.js';
@@ -70,7 +73,11 @@ export class LoadingScreen {
     this.cancelEl.hidden = true;
     this.onCancel = null;
     this.cancelEl.addEventListener('click', () => { this.cancelEl.disabled = true; this.onCancel?.(); });
-    box.append(this.titleEl, this.stepEl, bar, this.filesEl, this.statusEl, this.cancelEl);
+    this.playersEl = document.createElement('ul'); // [LOADING-MP] human players and their loading state
+    this.playersEl.className = 'loading-players';
+    this.playersEl.hidden = true;
+    this.playersSig = '';
+    box.append(this.titleEl, this.stepEl, bar, this.filesEl, this.playersEl, this.statusEl, this.cancelEl);
     el.appendChild(box);
     // [LOADING] campaign look (setCampaign): heading + faction logo, character picture + line, spinner, Continue
     const camp = document.createElement('div');
@@ -93,7 +100,7 @@ export class LoadingScreen {
     this.continueDone = null; // resolves a pending waitForContinue()
     this.camp.portrait.addEventListener('load', () => this.camp.portrait.classList.add('is-loaded'));
     this.camp.portrait.addEventListener('error', () => { this.camp.portrait.style.display = 'none'; }); // the line stays alone
-    this.camp.cont.addEventListener('click', () => this.continueDone?.());
+    this.camp.cont.addEventListener('click', () => this.continueDone?.(null, 'click'));
     parent.appendChild(el);
     this.el = el;
   }
@@ -138,10 +145,41 @@ export class LoadingScreen {
   }
 
   /**
+   * [LOADING-MP] Human players of a multiplayer / co-op match with their loading state (rows: colour, name, state).
+   * Same list again = no DOM change. null / [] hides the list (show() clears it too).
+   * @param {{name: string, state: 'loading'|'ready'|'continued'|'left', self?: boolean, color?: string}[]|null} list
+   */
+  setPlayers(list) {
+    const rows = Array.isArray(list) ? list : [];
+    const sig = rows.map((p) => `${p.name}|${p.state}|${p.self ? 1 : 0}|${p.color ?? ''}`).join('\n');
+    if (sig === this.playersSig) return;
+    this.playersSig = sig;
+    this.playersEl.replaceChildren(...rows.map((p) => {
+      const li = document.createElement('li');
+      li.className = `loading-player is-${p.state}${p.self ? ' is-self' : ''}`;
+      const dot = document.createElement('span');
+      dot.className = 'loading-player-dot';
+      if (p.color) dot.style.setProperty('--player-color', p.color);
+      const name = document.createElement('span');
+      name.className = 'loading-player-name';
+      name.textContent = p.self ? t('loading.player.self', { name: p.name }) : p.name;
+      const state = document.createElement('span');
+      state.className = 'loading-player-state';
+      state.textContent = t(`loading.player.${p.state}`);
+      li.append(dot, name, state);
+      return li;
+    }));
+    this.playersEl.hidden = rows.length === 0;
+  }
+
+  /**
    * [LOADING] Loading has ended: check mark, heading "Ready", Continue button. Resolves on the button or a
    * KEYBINDINGS.loadingContinue key (caught before the game sees it), or when the overlay is hidden / disposed.
+   * [LOADING-MP] autoMs > 0: also resolves by itself after autoMs (the button counts down the last
+   * LOADING.multiplayer.countdownMs). Resolves with 'key' | 'click' | 'auto' | undefined (hidden / disposed).
+   * @param {{autoMs?: number}} [o]
    */
-  waitForContinue() {
+  waitForContinue({ autoMs = 0 } = {}) {
     if (this.el.hidden) return Promise.resolve();
     this.continueDone?.();
     this.#unwatchFiles();
@@ -158,18 +196,33 @@ export class LoadingScreen {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return; // a held key / Alt+Enter is no answer
-        finish(e.code);
+        finish(e.code, 'key');
       };
-      const finish = (code = null) => {
+      // [LOADING-MP] automatic Continue: countdown on the button during the last countdownMs
+      const mcfg = LOADING.multiplayer;
+      const deadline = autoMs > 0 ? performance.now() + autoMs : 0;
+      let lastShown = -1;
+      const countdown = () => {
+        const left = deadline - performance.now();
+        if (left <= 0) { finish(null, 'auto'); return; }
+        const secs = left <= mcfg.countdownMs ? Math.ceil(left / 1000) : 0;
+        if (secs === lastShown) return;
+        lastShown = secs;
+        c.cont.textContent = secs ? t('loading.continueIn', { s: secs }) : t('loading.continue');
+      };
+      const timer = deadline ? setInterval(countdown, mcfg.countdownStepMs) : null;
+      const finish = (code = null, reason = undefined) => {
         if (this.continueDone !== finish) return;
         this.continueDone = null;
+        if (timer) clearInterval(timer);
         window.removeEventListener('keydown', onKey, true);
         if (code) swallowUntilKeyUp(code); // the rest of this key press must not reach the game (Space = skip dialog)
         c.cont.hidden = true;
-        resolve();
+        resolve(reason);
       };
       this.continueDone = finish;
       window.addEventListener('keydown', onKey, true);
+      if (timer) countdown();
     });
   }
 
@@ -202,6 +255,7 @@ export class LoadingScreen {
     this.#setFill(null);
     this.onCancel = null;      // [J2]
     this.cancelEl.hidden = true;
+    this.setPlayers(null);     // [LOADING-MP]
     this.#resetCampaign();     // [LOADING] plain look until setCampaign()
     this.#watchFiles();
     this.painted = new Promise((resolve) => {

@@ -18,7 +18,7 @@ import { FullscreenOffer } from './ui/FullscreenOffer.js'; // [A5] one-time "tur
 import { Minimap } from './ui/Minimap.js';
 import { Hud } from './ui/Hud.js';
 import { EdgeScroll } from './ui/EdgeScroll.js';
-import { MAP, MENU, PLAYER_TEAM, TEAMS, basicLoadout, ECONOMY, START_LAYOUT, TEST_SCENE, SIM, NET, NET_LEAVE, SEATS, AIMENU, MAP_MODE_ANY, A4_UI, PLAYER_OPTIONS, SCENARIO } from './config.js';
+import { MAP, MENU, PLAYER_TEAM, TEAMS, basicLoadout, ECONOMY, START_LAYOUT, TEST_SCENE, SIM, NET, NET_LEAVE, SEATS, AIMENU, MAP_MODE_ANY, A4_UI, PLAYER_OPTIONS, SCENARIO, LOADING } from './config.js';
 import { assignStarts } from './game/MapStarts.js';
 import { validMapId } from './game/MapCatalog.js';
 import { loadStats, raceList, raceName, createUnlocks, getStats, unitStats, crewStats, modelRaceOf, partStats, setScenarioContext } from './data/Stats.js';
@@ -61,6 +61,8 @@ import { UnitSounds } from './audio/UnitSounds.js'; // [Z5] engines, drilling, m
 import { GameSounds } from './audio/GameSounds.js'; // [A6] announcements (unit ready, research, under attack…)
 import { AttackFlash } from './ui/AttackFlash.js'; // [C1-1]
 import { install as installUiSounds } from './audio/UiSounds.js'; // [A6] UI click / hover
+import { installDevNotice } from './ui/DevNotice.js'; // [D3] plain corner notice for missing sound files (all sounds)
+installDevNotice();
 import { RallyMarkers } from './ui/RallyMarkers.js';
 import { createAi, updateAis, clearAis, aiTickStats } from './ai/index.js';
 import { PerfPanel } from './ui/PerfPanel.js'; // [A4] F2 performance overlay
@@ -501,7 +503,7 @@ async function startGame(settings) {
   const [playerRace, enemyRace] = game.races;
   game.playerRace = playerRace;
   game.enemyRace = enemyRace;
-  if (campaign && !lookRace) await setCampaignLoadingLook(game.races[localTeam()] ?? playerRace); // [LOADING] test missions without a campaign
+  if (!lookRace) await setCampaignLoadingLook(game.races[localTeam()] ?? playerRace); // [LOADING] every match (skirmish, MP, test missions): own faction look
   game.victory = settings.victory; // VICTORY.conditions id (Match validates it)
   game.unlocks = game.races.map(() => createUnlocks());
   // Game rules from the menu; World.js owns the defaults, this only overrides the chosen ones
@@ -579,8 +581,9 @@ async function startGame(settings) {
   try { await preloadModels(matchModelPaths(game.races)); } catch (err) { console.warn(err); }
   // ?seed=123 in the URL fixes the seed (determinism checks: same seed + same commands = same world.stateHash())
   noteMatchStart(settings, seed); // [J1] record: settings + seed, AI seats run live on restore
-  // [LOADING] solo campaign: the match is drawn under the loading screen (shaders warm up), but no tick runs until Continue
-  startHeld = Boolean(campaign) && !settings.multiplayer && !settings.campaign?.autopilot && loading.visible; // autopilot = test harness
+  // [LOADING] solo match (skirmish or campaign): the match is drawn under the loading screen (shaders warm up), but no tick
+  // runs until Continue; multiplayer / co-op: Continue of every human in startMultiplayer ([LOADING-MP])
+  startHeld = !settings.multiplayer && !settings.campaign?.autopilot && !fixedPlayerOptions && loading.visible; // autopilot / fixedPlayerOptions = test harnesses
   startSimulation(seed);
   // Idle HoverTrucks repair / finish nearby work if this player wants it (profile; a command, so every client agrees).
   // Multiplayer submits it in startMultiplayer AFTER net.start(): before that the bus is still local and the command
@@ -1174,20 +1177,39 @@ async function startMultiplayer(info) {
   const lock = net;
   if (lock) {
     loading.step('players');
-    const names = (teams) => teams.map((tm) => lock.nameOf(tm) || t('lobby.seat', { n: tm + 1 })).join(', ');
+    const nameOf = (tm) => lock.nameOf(tm) || t('lobby.seat', { n: tm + 1 });
+    const names = (teams) => teams.map(nameOf).join(', ');
+    // [LOADING-MP] player list on the loading screen: loading / loaded / continued / left (docs/notes/loading-mp-continue.md)
+    const unsubStates = lock.onLoadingStates((list) => loading.setPlayers(list.map((p) => ({
+      name: nameOf(p.team), state: p.state, self: p.self, color: TEAMS[p.team]?.color,
+    }))));
     simRunning = false; // no tick runs while we wait (the first empty turns must not be played before net.start())
     let res;
+    let cont = null;
     try {
       res = await lock.waitForPlayers({
         onProgress: ({ ready, total }) => loading.setStatus(t('loading.waitingPlayers', { ready, total })),
       });
+      if (!res.cancelled && net === lock) {
+        loading.setStatus('');
+        // [LOADING-MP] own Continue (spectators skip it); automatic after LOADING.multiplayer.autoContinueMs, never after stopNet()
+        if (lock.isPlayer) await Promise.race([loading.waitForContinue({ autoMs: LOADING.multiplayer.autoContinueMs }), lock.whenStopped]);
+        if (net === lock) {
+          cont = await lock.waitForAllContinue({
+            onProgress: ({ ready, total }) => loading.setStatus(total ? t('loading.waitingContinue', { ready, total }) : ''),
+          });
+        }
+      }
     } finally {
+      unsubStates();
       simAccumulator = 0;
       simRunning = true; // never leave the simulation frozen, even when the barrier throws
     }
-    if (res.cancelled || net !== lock) { simRunning = false; return; } // stopNet() in the meantime
-    if (res.left.length) hud.message(t('loading.playerLeft', { players: names(res.left) }));
+    if (res.cancelled || !cont || cont.cancelled || net !== lock) { simRunning = false; return; } // stopNet() in the meantime
+    const left = [...new Set([...res.left, ...cont.left])];
+    if (left.length) hud.message(t('loading.playerLeft', { players: names(left) }));
     else if (res.timedOut) hud.message(t('loading.timeout', { players: names(res.missing) }));
+    else if (cont.timedOut) hud.message(t('loading.continueTimeout', { players: names(cont.missing) }));
   }
   net?.start(); // after startSimulation: tick 0, empty bus; switches commandBus.schedule to the network
   if (net && (coop ? coop.lockstep.localTeam : info.localTeam) != null) { submitAutoAssist(); submitPlayerOptions(); } // through the lockstep: same tick everywhere
@@ -1233,7 +1255,7 @@ function updateNetOverlay() {
 const SIM_DT = 1 / SIM.tickRate;
 let simRunning = false;   // ticks run only during a match (after all starting units exist)
 let simAccumulator = 0;   // real time not simulated yet (s)
-let startHeld = false;    // [LOADING] solo campaign: the built match waits for Continue on the loading screen
+let startHeld = false;    // [LOADING] solo match: the built match waits for Continue on the loading screen
 
 /** New match: seeds world.rng, restarts the tick counter and the command queue, starts ticking */
 const damageSmoke = new DamageSmokeWiring(world);

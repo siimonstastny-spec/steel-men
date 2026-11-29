@@ -394,6 +394,13 @@ export const LOADING = {
     charactersUrl: 'data/campaign/characters.json', // nameKey / roleKey of the character ids
     lastLineKey: 'steelMen.loading.lastLine',    // localStorage: the line shown last is not repeated next time
   },
+  // [LOADING-MP] multiplayer / co-op: every human presses Continue, the match starts when all did (docs/notes/loading-mp-continue.md)
+  multiplayer: {
+    autoContinueMs: 60000,     // a loaded player who does not press Continue is continued automatically after this long (nobody waits for ever)
+    countdownMs: 10000,        // the Continue button shows the seconds left of autoContinueMs during its last this many ms
+    countdownStepMs: 250,      // how often the countdown text is refreshed
+    continueTimeoutMs: 75000,  // Lockstep.waitForAllContinue: longest wait for the others' Continue before the match goes on (> autoContinueMs)
+  },
 };
 
 export const NET = {
@@ -1329,7 +1336,7 @@ export const SETTINGS_DEFAULTS = {
   favoriteColor: '',              // [C1-3] favourite team colour '#rrggbb', '' = none (Settings → Game)
   keybindings: {},                // action -> list of KeyboardEvent.code, only the remapped ones
   mouse: { rotateSensitivity: 1, zoomSensitivity: 1, panSensitivity: 1, invertRotate: false, invertZoom: false, invertPan: false },
-  audio: { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', unitVoices: true }, // [A6] ui = UI clicks; [Z1] alerts = announcements + voice, voice = 'female'|'male'|'off'
+  audio: { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', unitVoices: true, dub: true }, // [D3] dub = campaign dubbing; [A6] ui = UI clicks; [Z1] alerts = announcements + voice, voice = 'female'|'male'|'off'
   // quality: 'full' | 'reduced' | 'custom' (always derived from `advanced`, see GRAPHICS); advanced: the individual options
   graphics: { quality: 'full', advanced: { ...GRAPHICS_FULL } },
   ui: { alwaysShowHealthBars: false, alwaysShowBuildProgress: false, edgeScroll: true, autoAssist: true, noAttackEmptyMechs: false }, // noAttackEmptyMechs → setPlayerOption command (P2711-W1); autoAssist → setAutoAssist command at match start; copied to world.settings.ui by main.js; edgeScroll is read live
@@ -1503,6 +1510,34 @@ export const AUDIO = {
   loopFadeOutSec: 0.35,
   loopUpdateSec: 0.2,              // real seconds between two re-rankings / gain updates (updateLoops)
   loopGainSmoothSec: 0.12,         // time constant of a loop's gain / pan changes
+};
+
+/**
+ * [D3] Campaign dubbing (src/audio/CampaignVoice.js, docs/audio/DUB-PLAN.md) + the missing-sound corner notice (src/ui/DevNotice.js).
+ * Files: AUDIO.basePath + root + <campaign>/<mission>/<line id> + ext (the extension changes with the final format: only here).
+ */
+export const DUB = {
+  root: 'dub/',                               // under AUDIO.basePath
+  ext: '.wav',                                // file extension of a line (later e.g. '.opus')
+  indexFile: 'index.json',                    // per campaign: { MISSION: { lineId: seconds, briefing: { female, male } } }
+  briefingName: 'briefing_{voice}',           // narrator file of a briefing ({voice} = settings.audio.voice)
+  briefingKey: 'briefing',                    // key of the briefing durations in the index
+  voicesFile: 'voices.json',                  // next to the campaign data (SCENARIO.campaignsUrl)
+  filterClean: 'clean',                       // voices.json filter without a radio
+  filterRadio: 'radio',                       // voices.json filter = the default radio preset
+  event: { category: 'alerts', gain: 1, priority: 10, maxPerEvent: 1, minIntervalMs: 0, pitchVar: 0, gainVar: 0 }, // base of a line event
+  duckGain: 0.35,                             // effects bus × this while a line plays
+  queueGapSec: 0.35,                          // pause between two briefing lines
+  notice: {                                   // DevNotice: deliberately NOT in the game style – plain system look
+    maxLines: 5,                              // listed files, the rest is "+N more"
+    hideSec: 8,                               // disappears this long after the last report
+    zIndex: 100000,
+    style: 'position:fixed;left:8px;bottom:8px;max-width:min(560px,92vw);padding:6px 8px;background:#555;color:#fff;'
+      + 'font:12px/1.35 Consolas,"Courier New",monospace;border:1px solid #999;white-space:pre-wrap;word-break:break-all;'
+      + 'pointer-events:none;',
+    prefix: 'Missing sound: ',                // technical text, not translated on purpose
+    more: '+{n} more',
+  },
 };
 
 /**
@@ -4220,7 +4255,8 @@ export const TOUR = {
   sampleSeconds: 1,            // game seconds between two samples (types built, tier, eliminations)
   chunkMs: 40,                 // wall ms of ticking before the page gets a task (model loads, the odd render)
   timeCheckTicks: 16,          // ticks between two wall-clock checks inside a chunk
-  renderEveryMs: 1000,         // render at most one frame per this many wall ms during a match (0 = render normally)
+  renderEveryMs: 1e9,          // render at most one frame per this many wall ms during a match (0 = render normally; 1e9 = never, night mode)
+  restMs: 40,                  // wall ms of setTimeout rest after every chunk (≈ 50 % of one core; 0 = MessageChannel yield, full speed)
   stallMs: 60000,              // wall ms without a tick (model load hangs) → the match ends as 'stalled'
   maxAttempts: 2,              // a job whose page crashed / reloaded mid-match this often is saved as 'crashed' and skipped
   menuWaitMs: 200,             // after a reload: poll period until the main menu stands

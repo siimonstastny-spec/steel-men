@@ -2,7 +2,7 @@
 // the Save button writes them to the player profile (src/core/Profile.js) and applies them. Leaving with unsaved
 // changes asks: Save / Discard / Back (ChoiceDialog.js). Works the same when opened from the game menu.
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
-import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, UI_SCALE, UI_SMALL } from '../config.js';
+import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, SETTINGS_DEFAULTS, UI_SCALE, UI_SMALL } from '../config.js';
 import { cleanAvatarImage } from '../core/PlayerLabels.js';
 import { pickAvatarData, humanAvatarHtml } from './Avatar.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
@@ -206,6 +206,7 @@ export class SettingsScreen {
         <select data-path="audio.voice" data-type="string">${[...AUDIO.voices, AUDIO.voiceOff].map((v) =>
           `<option value="${v}" ${v === a.voice ? 'selected' : ''}>${esc(t(`settings.audio.voice.${v}`))}</option>`).join('')}</select></label>
       ${this.#check('audio.unitVoices', t('settings.audio.unitVoices'), a.unitVoices)}
+      ${this.#check('audio.dub', t('settings.audio.dub'), a.dub ?? SETTINGS_DEFAULTS.audio.dub)}
       <p class="menu-muted small">${t('settings.audio.note')}</p>
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-audio">${t('common.reset')}</button></div>`;
   }

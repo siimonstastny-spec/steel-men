@@ -16,6 +16,7 @@ import { EvacPods } from './EvacPod.js';     // [K7]
 import { ObjectiveMarkers } from './ObjectiveMarkers.js'; // [C1-4]
 import { ensureCoopCss } from './coopShared.js'; // [K7]
 import { scnSkipCommand } from '../../game/commands/scenarioCommands.js';
+import { CampaignVoice } from '../../audio/CampaignVoice.js'; // [D3] dubbing (local only, outside the simulation)
 
 const EVENTS = ['dialogLine', 'dialogEnd', 'objective', 'timer', 'hint', 'cameraLook', 'hero', 'skipVotes', 'missionEnd'];
 const HINT_FALLBACK_S = SCENARIO?.hintDefaultSeconds ?? 6; // hint without `seconds` (same default as the engine)
@@ -68,6 +69,8 @@ export class CampaignHud {
     this.heroes = new Map();                 // slot → { slot, team, state, character }
     this.outcome = null;                     // { outcome, reason } once the scenario ended
     this.hintTimer = 0;
+    this.voice = new CampaignVoice(); // [D3]
+    this.wasPaused = false;           // [D3] world.paused seen last frame (pause stops the dubbing)
     this.disposed = false;
     this.handlers = new Map(EVENTS.map((type) => [type, (p) => this.#on(type, p)]));
 
@@ -135,6 +138,7 @@ export class CampaignHud {
     if (!snap) return;
     this.campaign.campaignId ??= snap.campaignId;
     this.campaign.missionId ??= snap.missionId;
+    this.voice.load(this.campaign.campaignId, this.campaign.missionId); // [D3] decode this mission's dubbing
     this.objectives.setAll(snap.objectives);
     this.markers?.setAll(snap.objectives);
     this.timers.setAll(snap.timers);
@@ -147,11 +151,17 @@ export class CampaignHud {
   }
 
   /** [C1-4] Every frame (render loop): fog check + animation of the objective markers. Without scene / minimap it does nothing. */
-  update(dt) { this.markers?.tick(dt); }
+  update(dt) {
+    this.markers?.tick(dt);
+    const paused = this.scenario?.world?.paused === true; // [D3] a paused game does not talk on
+    if (paused && !this.wasPaused) this.voice.stop();
+    this.wasPaused = paused;
+  }
 
   /** Unsubscribes from the scenario (the panels keep their last state until the next attach) */
   detach() {
-    if (this.scenario) for (const [type, fn] of this.handlers) this.scenario.off(type, fn);
+    this.voice?.stop(); // [D3]
+    if (this.scenario)for (const [type, fn] of this.handlers) this.scenario.off(type, fn);
     this.scenario = null;
     this.coopPanel?.detach(); // [K7]
   }
@@ -168,6 +178,7 @@ export class CampaignHud {
     const outcome = sc.outcome ?? this.outcome?.outcome ?? 'defeat';
     const reason = sc.reason ?? this.outcome?.reason ?? outcome;
     this.dialog.hide();
+    this.voice.stop(); // [D3]
     this.#hideHint();
     return this.end.show({
       outcome, reason, campaignId: this.campaign.campaignId, missionId: this.campaign.missionId, difficulty: this.campaign.difficulty,
@@ -181,6 +192,7 @@ export class CampaignHud {
     this.detach();
     this.unsubLang?.();
     this.#hideHint();
+    this.voice.dispose(); // [D3]
     this.dialog.dispose();
     this.objectives.dispose();
     this.timers.dispose();
@@ -230,8 +242,8 @@ export class CampaignHud {
 
   #on(type, p) {
     switch (type) {
-      case 'dialogLine': this.dialog.show(p); break;
-      case 'dialogEnd': this.dialog.hide(); break;
+      case 'dialogLine': this.dialog.show(p); this.voice.playLine(p); break; // [D3]
+      case 'dialogEnd': this.dialog.hide(); this.voice.stop(); break;       // [D3]
       case 'objective': this.objectives.update(p); this.markers?.update(p); break;
       case 'timer': this.timers.update(p); break;
       case 'hint': this.#showText(() => t(p.textKey), p.seconds); break;
@@ -244,6 +256,7 @@ export class CampaignHud {
       case 'missionEnd':
         this.outcome = { outcome: p.outcome, reason: p.reason };
         this.dialog.hide();
+        this.voice.stop(); // [D3]
         this.#hideHint();
         break;
       default: break;

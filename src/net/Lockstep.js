@@ -20,6 +20,8 @@
 //     h: [[n, hash], …] }
 // topic 'hash': { n, h }
 // topic 'ready' [W6]: { r: 1 } – start barrier, see waitForPlayers() (docs/notes/w6-loading.md)
+//   [LOADING-MP] { r: 1, c: 1 } = loaded AND pressed Continue; second barrier phase waitForAllContinue()
+//   (docs/notes/loading-mp-continue.md). Only the moment of start() changes – every client still begins at tick 0.
 //
 // Pause [R5] (docs/notes/r5-pause.md): a pause request is a control entry { type: PAUSE.commandType, team, name }
 // inside the requester's next open turn n – it travels, is acknowledged and resent like any command, so every client
@@ -58,7 +60,7 @@
 // Drop policy [K7-net] (docs/notes/k7-net.md): option dropPolicy 'default' (above) | 'never' (co-op campaign): a vanished
 // player is never dropped (no 'playerLeft', no AI takeover, drops from others ignored) – the match simply waits
 // ("waiting for players"), onStallLong offers the host to save and quit. Every client of the match passes the same value.
-import { NET, NET_LEAVE, NET_LEAVE_WIN, SIM, PAUSE, GAME_SPEED, NET_CONTINUE } from '../config.js';
+import { NET, NET_LEAVE, NET_LEAVE_WIN, SIM, PAUSE, GAME_SPEED, NET_CONTINUE, LOADING } from '../config.js';
 import { gameSpeed } from '../game/GameSpeed.js';
 import { NET_SECURITY, wellFormedCommand, jsonLength } from './netSecurity.js'; // [MP-SEC]
 import { splitCommand } from '../game/commands/CommandBus.js'; // [A1-3] big selections travel as chunks
@@ -87,9 +89,10 @@ export class Lockstep {
    * @param {object} [o.leaveConfig]  [MP-LEAVE] overrides of NET_LEAVE (selftest)
    * @param {object} [o.leaveWinConfig] [B6] overrides of NET_LEAVE_WIN (selftest)
    * @param {'default'|'never'} [o.dropPolicy] [K7-net] 'never' = vanished players are waited for, never dropped (co-op)
+   * @param {object} [o.startConfig]  [LOADING-MP] overrides of LOADING.multiplayer (selftest)
    * players[].name = lobby nickname (optional, nameOf)
    */
-  constructor({ channel, world, commandBus, players, localTeam, hostId = null, timers = true, now = null, config = null, aiTeams = [], leaveConfig = null, leaveWinConfig = null, startTick = 0, continueConfig = null, dropPolicy = 'default' }) {
+  constructor({ channel, world, commandBus, players, localTeam, hostId = null, timers = true, now = null, config = null, aiTeams = [], leaveConfig = null, leaveWinConfig = null, startTick = 0, continueConfig = null, dropPolicy = 'default', startConfig = null }) {
     this.neverDrop = dropPolicy === 'never'; // [K7-net]
     this.cfg = { ...NET, ...(config ?? {}) };
     this.lcfg = { ...NET_LEAVE, ...(leaveConfig ?? {}) };
@@ -167,6 +170,17 @@ export class Lockstep {
     this.selfReady = false;
     this.barrier = null;            // { resolve, onProgress, timer, startedAt } while waitForPlayers() runs
     this.lastReadyAt = -Infinity;
+    // [LOADING-MP] second phase: topic 'ready' { r: 1, c: 1 } – "I pressed Continue"; a 'turn' message also proves it
+    this.scfg = { ...LOADING.multiplayer, ...(startConfig ?? {}) };
+    this.continuedTeams = new Set(); // remote teams known to have pressed Continue (or already playing)
+    this.selfContinued = false;
+    this.loadGivenUp = new Set();    // teams the load barrier timed out on: not waited for in the Continue phase while unloaded
+    this.contBarrier = null;         // { resolve, onProgress, timer, startedAt } while waitForAllContinue() runs
+    this.stateListeners = new Set(); // onLoadingStates
+    this.stateSig = '';
+    this.resolveStopped = null;
+    /** [LOADING-MP] resolves when stop() runs (main.js: a Continue button never hangs after the match was left) */
+    this.whenStopped = new Promise((resolve) => { this.resolveStopped = resolve; });
     /**
      * Read by main.js every frame (same object for the whole match).
      * paused: null | { turn, team, name } – the match stands before the first tick of `turn` ([R5])
@@ -223,6 +237,10 @@ export class Lockstep {
     if (this.stopped) return;
     this.stopped = true;
     this.#endBarrier({ ok: false, cancelled: true, timedOut: false, missing: [], left: [] }); // [W6]
+    this.#endContinue({ ok: false, cancelled: true, timedOut: false, missing: [], left: [] }); // [LOADING-MP]
+    this.stateListeners.clear();
+    this.resolveStopped?.();
+    this.resolveStopped = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const u of this.unsubs) { try { u(); } catch { /* gone */ } }
@@ -256,6 +274,7 @@ export class Lockstep {
     if (this.stopped) return Promise.resolve({ ok: false, cancelled: true, timedOut: false, missing: [], left: [] });
     if (this.barrier) return Promise.reject(new Error('waitForPlayers already running'));
     this.selfReady = true;
+    this.#emitStates(); // [LOADING-MP]
     return new Promise((resolve) => {
       const resend = this.cfg.readyResendMs;
       this.barrier = { resolve, onProgress, startedAt: this.now(), timer: null };
@@ -275,7 +294,7 @@ export class Lockstep {
     const now = this.now();
     if (!force && now - this.lastReadyAt < (this.cfg.readyResendMs)) return;
     this.lastReadyAt = now;
-    this.channel.send('ready', { r: 1 });
+    this.channel.send('ready', this.selfContinued ? { r: 1, c: 1 } : { r: 1 }); // [LOADING-MP] c = pressed Continue
   }
 
   #tickBarrier() {
@@ -285,12 +304,109 @@ export class Lockstep {
     this.#sendReady();
     const missing = this.notReady;
     const total = this.remoteTeams.length;
-    try { b.onProgress?.({ ready: total - missing.length - this.status.left.filter((tm) => !this.readyTeams.has(tm)).length, total, missing }); } catch (err) { console.error(err); }
+    try { b.onProgress?.({ ready: total - missing.length - this.status.left.filter((tm) => !this.readyTeams.has(tm)).length, total, missing, players: this.playerStates() }); } catch (err) { console.error(err); }
     if (!missing.length) {
       this.#endBarrier({ ok: true, timedOut: false, missing: [], left: [...this.status.left] });
     } else if (this.now() - b.startedAt >= (this.cfg.readyTimeoutMs)) {
+      for (const team of missing) this.loadGivenUp.add(team); // [LOADING-MP] the Continue phase does not wait for them either
       this.#endBarrier({ ok: false, timedOut: true, missing, left: [...this.status.left] });
     }
+  }
+
+  // ---------- Continue phase [LOADING-MP] ----------
+
+  /**
+   * Second start barrier: call after waitForPlayers() once this player pressed Continue on the loading screen (a
+   * spectator calls it right away). Tells the others { r: 1, c: 1 } (repeated) and resolves once every other human
+   * pressed Continue too (their 'ready' with c, or any turn message = already playing). Players gone from the room, and
+   * players the load barrier timed out on while still unloaded, do not block. Timeout: LOADING.multiplayer
+   * continueTimeoutMs (the caller goes on, like after waitForPlayers). onProgress({ ready, total, missing, players }).
+   * Never rejects (except when already running); touches no simulation state.
+   * @param {{onProgress?: Function}} [o]
+   * @returns {Promise<{ok: boolean, timedOut: boolean, cancelled?: boolean, missing: number[], left: number[]}>}
+   */
+  waitForAllContinue({ onProgress = null } = {}) {
+    if (this.stopped) return Promise.resolve({ ok: false, cancelled: true, timedOut: false, missing: [], left: [] });
+    if (this.contBarrier) return Promise.reject(new Error('waitForAllContinue already running'));
+    this.selfReady = true;
+    this.selfContinued = true;
+    this.#emitStates();
+    return new Promise((resolve) => {
+      this.contBarrier = { resolve, onProgress, startedAt: this.now(), timer: null };
+      this.contBarrier.timer = setInterval(() => this.#tickContinue(), Math.max(NET.minPumpMs, this.cfg.readyResendMs));
+      this.#sendReady(true);
+      this.#tickContinue();
+    });
+  }
+
+  /** Remote teams still expected to press Continue (in the room, and loaded or not given up on) */
+  get notContinued() {
+    return this.remoteTeams.filter((team) => !this.continuedTeams.has(team) && !this.status.left.includes(team)
+      && !(this.loadGivenUp.has(team) && !this.readyTeams.has(team)));
+  }
+
+  /**
+   * Loading state of every human seat (team order), for the loading screen:
+   * state 'loading' | 'ready' (loaded) | 'continued' (pressed Continue / playing) | 'left' (gone from the room)
+   * @returns {{team: number, self: boolean, state: string}[]}
+   */
+  playerStates() {
+    return this.players.map(({ team }) => {
+      const self = team === this.localTeam;
+      let state;
+      if (self) state = this.selfContinued ? 'continued' : this.selfReady ? 'ready' : 'loading';
+      else if (this.status.left.includes(team)) state = 'left';
+      else state = this.continuedTeams.has(team) ? 'continued' : this.readyTeams.has(team) ? 'ready' : 'loading';
+      return { team, self, state };
+    });
+  }
+
+  /**
+   * fn(playerStates()) at once and on every change until start() (messages, peers, own progress). Returns unsubscribe.
+   */
+  onLoadingStates(fn) {
+    this.stateListeners.add(fn);
+    try { fn(this.playerStates()); } catch (err) { console.error(err); }
+    return () => this.stateListeners.delete(fn);
+  }
+
+  #emitStates() {
+    if (!this.stateListeners.size || this.started || this.stopped) return; // not polled during the match
+    const list = this.playerStates();
+    const sig = list.map((p) => `${p.team}:${p.state}`).join(',');
+    if (sig === this.stateSig) return;
+    this.stateSig = sig;
+    for (const fn of [...this.stateListeners]) { try { fn(list); } catch (err) { console.error(err); } }
+  }
+
+  #tickContinue() {
+    const b = this.contBarrier;
+    if (!b) return;
+    this.#updateLeft();
+    this.#sendReady();
+    const missing = this.notContinued;
+    const waited = this.remoteTeams.filter((team) => !this.status.left.includes(team) && !(this.loadGivenUp.has(team) && !this.readyTeams.has(team)));
+    try { b.onProgress?.({ ready: waited.length - missing.length, total: waited.length, missing, players: this.playerStates() }); } catch (err) { console.error(err); }
+    if (!missing.length) {
+      this.#endContinue({ ok: true, timedOut: false, missing: [], left: [...this.status.left] });
+    } else if (this.now() - b.startedAt >= this.scfg.continueTimeoutMs) {
+      this.#endContinue({ ok: false, timedOut: true, missing, left: [...this.status.left] });
+    }
+  }
+
+  #endContinue(result) {
+    const b = this.contBarrier;
+    if (!b) return;
+    this.contBarrier = null;
+    clearInterval(b.timer);
+    b.resolve(result);
+  }
+
+  #markContinued(team) {
+    if (this.continuedTeams.has(team)) return;
+    this.continuedTeams.add(team);
+    this.#emitStates();
+    if (this.contBarrier) this.#tickContinue();
   }
 
   #endBarrier(result) {
@@ -301,11 +417,12 @@ export class Lockstep {
     b.resolve(result);
   }
 
-  #onReadyMessage({ from }) {
+  #onReadyMessage({ from, data }) {
     if (this.stopped) return;
     const team = this.teamByPeer.get(from);
     if (team === undefined || team === this.localTeam) return;
     this.#markReady(team);
+    if (data && typeof data === 'object' && data.c === 1) this.#markContinued(team); // [LOADING-MP]
     // a late client asks again until it hears us: answer even when our barrier is over (rate limited)
     if (this.selfReady) this.#sendReady();
   }
@@ -313,7 +430,9 @@ export class Lockstep {
   #markReady(team) {
     if (this.readyTeams.has(team)) return;
     this.readyTeams.add(team);
+    this.#emitStates(); // [LOADING-MP]
     if (this.barrier) this.#tickBarrier();
+    if (this.contBarrier) this.#tickContinue(); // [LOADING-MP] a team given up on loaded after all: it is waited for now
   }
 
   /**
@@ -730,7 +849,7 @@ export class Lockstep {
     const left = this.players.filter((p) => p.team !== this.localTeam && !present.has(p.playerId)).map((p) => p.team);
     this.status.left = left;
     this.#updateLeaving();
-    if (!this.started) return; // the grace time counts from the match start (peers may still be loading before)
+    if (!this.started) { this.#emitStates(); return; } // the grace time counts from the match start (peers may still be loading before); [LOADING-MP] list
     for (const team of left) if (!this.goneSince.has(team)) this.goneSince.set(team, now);
     for (const team of [...this.goneSince.keys()]) if (!left.includes(team)) this.goneSince.delete(team);
     for (const team of left) {
@@ -908,6 +1027,7 @@ export class Lockstep {
     if (jsonLength(data) > NET_SECURITY.maxIncomingChars) { console.warn('[net] oversized turn message ignored'); return; } // [MP-SEC]
     const now = this.now();
     this.#markReady(team); // [W6] it only sends turns after its own barrier: it is loaded
+    this.#markContinued(team); // [LOADING-MP] …and past its Continue phase (playing)
     // their acknowledgement of our turns
     const ack = data.a?.[this.localTeam];
     if (Number.isInteger(ack) && ack > this.ackFrom.get(team)) { this.ackFrom.set(team, ack); this.#pruneLocal(); }
