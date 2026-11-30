@@ -17,6 +17,9 @@ export default {
   'mission.Z05.hint.outpost': 'The abandoned concrete platform west of the landing pad is the place for a forward base.',
   'mission.Z05.hint.core': 'Hold the capture zone by the core for 30 seconds with no enemy in it – the core becomes yours. The back way through the gorge behind the east dome is the shortest.',
 
+  'dlg.Z05.rl13': 'Hart, intelligence. Three capacitor banks, one core, about sixty guards on duty. The power of the whole hemisphere hangs on this plant. Millions of homes, Major. That is what is on the other side of the switch.',
+  'dlg.Z05.rl14': 'The hospitals on Venus are switching to backup power. Seventy-two hours of it. I am noting that, Major.',
+  'dlg.Z05.rl15': 'The Ishtar data hold solar measurements nobody has explained. I want to see them, Major.',
   'dlg.Z05.b1': 'Ishtar powers every Venusian weapon. Cut it and the uprising goes blind. But we want the core intact, Major. After the war Venus will need light.',
   'dlg.Z05.b2': 'Disconnect, not demolish. Understood.',
   'dlg.Z05.i1': 'Landing confirmed. The plant is beyond the escarpment, three passes. Venus has not seen you yet.',

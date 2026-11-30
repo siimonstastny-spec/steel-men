@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v37';
+export const GAME_VERSION = 'v38';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -142,10 +142,10 @@ export const MAP = {
   defaultSize: 600,          // units – terrain before a map is loaded (menu background)
   segmentsPerUnit: 0.2,      // terrain mesh resolution (vertices per unit along an edge)
   terrain: {
-    hillAmplitude: [6, 10],  // units – height of the two hill layers
+    hillAmplitude: [4, 10],  // units – height of the two hill layers ([C8] layer 0 was 6: its short bumps were the steepest)
     hillFrequency: [[0.03, 0.025], [0.011, 0.017]], // per unit, [x, z] of each layer
     flatRadius: 70,          // units – fully flat around starts / super node
-    flatFalloff: 90,         // units – hills fade in over this distance beyond flatRadius
+    flatFalloff: 140,        // units – hills fade in over this distance beyond flatRadius ([C8] was 90)
     color: 0x5f6148,         // [A8-style] dead ground
     colorHigh: 0x6e6c52,    // tint of the hill tops
     colorVariation: 0.5,     // 0 = single colour, 1 = full tint at the highest point
@@ -386,6 +386,11 @@ export const LOADING = {
   backgroundImage: '',   // path of the loading picture, e.g. 'data/image/loading.jpg' ('' = none, plain dark background)
   fadeMs: 250,           // fade-out time
   paintTimeoutMs: 100,   // show(): paint is awaited at most this long (hidden tabs run no animation frames)
+  // [LOADING-CSS] stylesheet images (frames, HUD art) are fetched under the loading screen (src/ui/CssImagePreload.js)
+  cssImages: {
+    menuSheets: ['menu.css', 'frame2.css', 'cursors.css', 'saveload.css', 'confirmDialog.css'], // before the main menu shows; the match waits for all sheets
+    timeoutMs: 20000,    // longest wait; on a slower connection the rest keeps loading in the background
+  },
   // [LOADING] campaign look (src/ui/LoadingContent.js, data/loading/README.md)
   campaign: {
     configUrl: 'data/loading/loading.json',      // race → spinner kind
@@ -683,7 +688,7 @@ export const AI_RESUME = {
   // wallShiftStep × ceil(wallTries / 2) + slack of the point edgeProbePosts posts out along it
   defense: { slack: 20, edgeProbePosts: 2 },
   // Army units farther than baseRadius × awayRadiusFactor from the base on an attack order = the previous owner's wave
-  // (adopted when at least difficulty.attack.minWave); units on releaseOrders (orders the AI never gives) go home
+  // (adopted when at least difficulty.attackPlan.wave.first); units on releaseOrders (orders the AI never gives) go home
   military: { awayRadiusFactor: 2, releaseOrders: ['patrol', 'guard'] },
 };
 // --- [A2-ai] end ---
@@ -1639,6 +1644,11 @@ export const HUD_LABEL = {
   maxLabelShareLast: 0.85,   // [UX1] same, last resort when 3 lines do not fit the normal share even at the smallest size
   lineRatio: 1.05,           // [UX1] line-height ratio of a label when the browser reports none
   fitSlackPx: 1,             // [UX1] extra px a label must fit with, on top of 1 px padding used while measuring (sub-pixel overflow)
+  bigIconOneLineBelowScale: 0.75, // [ux1-big-icons] cells with a 3D icon whose scale (cell height / cellBasePx) is below this get a ONE-line label (full → .short → emergency size → ellipsis)
+  fitVarIcon: '--hud-lbl-fs-icon',   // [ux1-big-icons] CSS variable (on the grid root): common label font size of cells with a 3D icon (hud.css)
+  fitVarPlain: '--hud-lbl-fs',       // [ux1-big-icons] same for the other cells (SVG commands, letters)
+  oneLineHeightRatio: 1.1,   // [ux1-big-icons] line-height of the one-line label (hud.css) for its min-height computed from the floor size
+  cellBasePx: 60,          // [ux1-big-icons] base height of a grid cell (= 60 × --hud-u in hud.css)
   fitEmergencyScale: 0.68,   // [UX1] a label that fits neither full nor short may go down to this share of its font size (~7.5 px), then an ellipsis
   vowels: 'aeiouyáéíóúůýěöüäAEIOUYÁÉÍÓÚŮÝĚÖÜÄ',
   letters: 'a-zA-ZáéíóúůýěčďňřšťžÁÉÍÓÚŮÝĚČĎŇŘŠŤŽöüäÖÜÄ',
@@ -2574,7 +2584,7 @@ export const MAPS = {
     // Ground tint per cell type, mixed into the terrain colour by tintStrength
     colors: { grass: 0x5a5c48, concrete: 0x757672, field: 0x5c5440, fieldCore: 0x66523a, rift: 0x1a1918, wall: 0x2f302f }, // [A8-style] dead, desaturated
     tintStrength: 0.75,
-    terrain: { hillAmplitude: [2, 3], flatRadius: 80, flatFalloff: 60 }, // gentler hills than MAP.terrain
+    terrain: { hillAmplitude: [2, 3], flatRadius: 80, flatFalloff: 100 }, // gentler hills than MAP.terrain ([C8] falloff was 60)
     // Starts are pushed away from walls until no '#' cell is within startClearance (room for the base behind the
     // start: START_LAYOUT matterConverter forward −75), at most startMaxShift
     startClearance: 100,       // units
@@ -3419,12 +3429,14 @@ export const PART_SALE = {
 
 // --- [ICON] building icons rendered at runtime (src/ui/IconRenderer.js, docs/notes/icon-renderer.md) ---
 export const ICON_RENDERER = {
-  size: 96,                         // px, default icon edge
+  size: 128,                        // px, default icon edge ([ux1-big-icons] 96 → 128: grid icons are ~62 % of a cell, sharp up to ~1.5 scale × DPR 2; rendered once per icon)
+  cellShare: 0.62,                  // [ux1-big-icons] height of a 3D icon in a grid cell as a share of the cell height (OptionGrid → CSS --hud-icon-share)
   perFrame: 1,                      // icons rendered per animation frame (minimum, even when a frame is already slow)
   maxPerFrame: 6,                   // [B5] cap per frame while a backlog waits
   frameBudgetMs: 6,                 // [B5] extra icons are rendered in the same frame only while this time budget is not used up
   fov: 26,                          // deg
-  fitMargin: 1.12,                  // > 1: free space around the bounding sphere
+  cellShareOneLine: 0.55,           // [ux1-big-icons] icon share in the small HUD (HUD_LABEL.bigIconOneLineBelowScale): leaves a whole line (~8.6 px + line-height) for the label
+  fitMargin: 1.05,                 // > 1: free space around the bounding sphere ([ux1-big-icons] 1.12 → 1.05, the object fills more of the icon)
   viewDir: [0.8, 0.7, 1],           // camera direction from the model centre (+Z = gate side, front-right, above)
   targetLift: 0.04,                 // share of radius the look-at point is lowered
   nearMin: 0.1,                     // camera near plane lower bound
@@ -3646,7 +3658,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 18; // 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 21; // 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4311,6 +4323,12 @@ export const AI_BASE = {
   // Population: a supply building is wanted while the headroom is below max(difficulty.supplyHeadroom, this × the
   // biggest supply of a combat vehicle of the race) – a supply-5 tank never fitted a headroom of 8 next to crews
   supplyVehicleFactor: 2,
+  // [A10-base r2] campaign AI (ai.campaign) keeps its pre-A10 behaviour unless switched on here: placementInCampaign =
+  // passage 13.4 u, the split padded test (#fits), the fallback search and the deep extractor range; deferredInCampaign
+  // = deferred build order steps (else skipped for good as before); supplyInCampaign = the vehicle-based supply headroom
+  placementInCampaign: false,
+  deferredInCampaign: false,
+  supplyInCampaign: false,
   // Expansion defaults (buildOrders.json economy.<name>.expansion overrides): deposits farther than safeRadius from
   // the HQ are mined only while no known armed enemy (unit or building) is within threatRadius of them, never farther
   // than maxDistance; a deposit where an own truck was destroyed is avoided for lossAvoidSeconds; extraHarvesters =
@@ -4362,3 +4380,47 @@ export const GLB_MODELS = {
   sequenceSlots: 8,                          // queued one-shot clips per unit (fixed ring buffer: bomb bay, reload, drill)
 };
 // --- [glb-deploy] end ---
+// --- [C7-shot] direct fire stopped by walls (src/game/ShotLine.js, Combat.clearShot / releaseAttack) ---
+// Every weapon class but 'artillery' (indirect fire) needs a free 2D line when neither side is in the air: tall map
+// obstacles (>= LOS.minHeight, their height ignored) and player walls / gates / posts stop it.
+export const C7_SHOT = {
+  wallsBlock: true,       // player-built walls (segments, gates, posts) stop direct shots
+  gridCell: 32,           // units – cell of the spatial grids of map blockers / walls
+  wallTargetSlack: 2,     // units – target = wall piece: wall boxes entered this close to its aim point do not block
+};
+// --- [C7-shot] end ---
+// --- [C7-corner] units pushed off their path cannot cut through wall corners (Movement.groundPath, Pathfinding.segmentHits) ---
+export const C7_CORNER = {
+  legCheck: true,         // re-check the straight line to the next path point; blocked → re-plan from where the unit is
+  checkTicks: 2,          // ticks between the checks of one unit (shifted per eid; every tick while it waits)
+  replanTicks: 6,         // ticks – at most one such re-plan per order in this time (the unit holds in between)
+};
+// --- [C7-corner] end ---
+// --- [C7-gate] a destroyed scenario gate keeps its lintel (k3b/nav.js applyEntityNav → GameMap.blockArea clearHeight) ---
+export const C7_GATE = {
+  lintelEntities: ['gate'], // entities.json ids whose ruin has a lintel (an entity's own `clearHeight` wins)
+  clearHeight: 7,           // units – passage height; mechs taller than this cannot pass (mechs ≈ 7.8–8.7), crews / vehicles can
+};
+// --- [C7-gate] end ---
+// --- [C8-terrain] smooth terrain heights + hand-placed height zones of a map (docs/notes/c8-teren.md) ---
+// Heights = hills (MAP.terrain / MAPS.ascii.terrain) → height zones of the map file ("heightZones") → rift dip → slope
+// limit → blur. Zone falloffs and the limit keep the slope under maxSlopeDeg; buildTerrainGeometry stores the measured
+// maximum in heightField.maxSlopeDeg (console check). Changes heightAt = simulation (SIM_VERSION).
+export const C8_TERRAIN = {
+  maxSlopeDeg: 25,           // degrees – zone falloffs are widened until their smoothstep edge stays under this slope (docs / tools)
+  maxSlopeTan: 0.4663,       // tan(maxSlopeDeg) as a constant: the simulation never calls Math.tan (lockstep between engines) – keep in step
+  limitSlope: true,          // raise-only limit: a vertex is never more than tan(maxSlopeDeg) × grid step below a neighbour (rift edges)
+  smoothPasses: 2,           // box-blur passes over the height field after generation (0 = off); 2 ≈ triangle kernel
+  smoothRadius: 1,           // vertices (5-unit grid, MAP.segmentsPerUnit) on each side of one blur pass
+  riftInHeights: true,       // the rift dip is part of the generated heights (smoothed edges) instead of a per-vertex step
+  flattenBlend: 10,          // units – band outside TERRAIN_FLATTEN.margin where the levelled ground under a building blends (smoothstep) back to the terrain
+  // zone defaults (map file "heightZones" entries may override); units unless stated
+  zone: {
+    falloff: 3,              // cells of the map grid: smooth edge outside the shape (widened to respect maxSlopeDeg)
+    ringWidth: 2,            // cells: width of a 'ring' (val) when the entry has none
+  },
+  // kind (blueprint word / JSON "kind") → how the zone combines with the ground below it
+  //   set = blends the ground to the absolute height (flat top, buildable)   add = adds the height on top of the hills
+  kinds: { plateau: 'set', ramp: 'set', basin: 'set', crater: 'add', mound: 'add', val: 'add' },
+};
+// --- [C8-terrain] end ---

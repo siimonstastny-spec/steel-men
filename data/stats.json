@@ -340,7 +340,7 @@
                 "abilities": [{ "type": "damageBonus", "weaponClass": "melee", "multiplier": 1.25 }] }
     },
     "Laser": {
-      "legs": { "requiresTier": 2, "cost": { "ore": 110, "energy": 60 }, "buildTime": 10, "hp": 150, "armor": { "physical": 15, "energy": 20 }, "mass": 55, "loadCapacity": 90,
+      "legs": { "requiresTier": 2, "cost": { "ore": 110, "energy": 50 }, "buildTime": 10, "hp": 150, "armor": { "physical": 15, "energy": 20 }, "mass": 55, "loadCapacity": 90,
                 "mobility": { "speedModifier": 0.94, "turnSpeed": 230, "acceleration": 28, "deceleration": 42 },
                 "weapons": [{ "id": "legLaser", "stopsToFire": true, "damage": { "physical": 0, "energy": 18 }, "range": 55, "attackTime": 1.0, "cooldown": 1.5, "accuracy": 0.95, "projectileColor": "#ffb62e",
                               "pierce": { "count": 2, "damageFactor": 0.6, "length": 50 } }] }
@@ -432,7 +432,7 @@
       "arm": { "cost": { "ore": 80, "energy": 0 }, "buildTime": 9, "hp": 150, "armor": { "physical": 70, "energy": 20 }, "mass": 25 }
     },
     "SniperLaser": {
-      "arm": { "cost": { "ore": 120, "energy": 80 }, "buildTime": 12, "hp": 65, "armor": { "physical": 5, "energy": 20 }, "mass": 18,
+      "arm": { "cost": { "ore": 120, "energy": 70 }, "buildTime": 12, "hp": 65, "armor": { "physical": 5, "energy": 20 }, "mass": 18,
                "requires": ["researchFacility"], "requiresTier": 2, "requiresResearch": ["plasmaWeapons"],
                "weapons": [{ "id": "sniperLaser", "stopsToFire": true, "damage": { "physical": 0, "energy": 55 }, "range": 160, "attackTime": 2.0, "hitAt": 0.7, "cooldown": 4, "accuracy": 0.95, "accuracyLongFactor": 0.95, "projectileColor": "#ffb62e" }] }
     },
@@ -488,31 +488,31 @@
                               "projectileSpeed": 80, "projectileSize": 1.3, "projectileShape": "orb", "projectileColor": "#7dff9a", "splashRadius": 4, "accuracy": 0.9 }] }
     },
     "LaserDisc": {
-      "arm": { "standInModel": "RobotPartsRotaryBlade/{side}RotaryBladeArm{race}_Skel.glb", "procModel": "laserDisc", "cost": { "ore": 100, "energy": 60 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 25 }, "mass": 19,
+      "arm": { "standInModel": "RobotPartsRotaryBlade/{side}RotaryBladeArm{race}_Skel.glb", "procModel": "laserDisc", "cost": { "ore": 100, "energy": 50 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 25 }, "mass": 19,
                "requiresTier": 2,
                "weapons": [{ "id": "laserDisc", "stopsToFire": true, "class": "melee", "damage": { "physical": 8, "energy": 24 }, "range": 14, "attackTime": 1.4, "cooldown": 0.4 }] }
     },
     "PhotonLauncher": {
-      "arm": { "standInModel": "RobotPartsProtoBlast/{side}ProtoBlastArm{race}_Skel.glb", "procModel": "photonLauncher", "cost": { "ore": 130, "energy": 100 }, "buildTime": 13, "hp": 80, "armor": { "physical": 5, "energy": 35 }, "mass": 22,
+      "arm": { "standInModel": "RobotPartsProtoBlast/{side}ProtoBlastArm{race}_Skel.glb", "procModel": "photonLauncher", "cost": { "ore": 130, "energy": 85 }, "buildTime": 13, "hp": 80, "armor": { "physical": 5, "energy": 35 }, "mass": 22,
                "requiresTier": 3,
                "weapons": [{ "id": "photonLauncher", "damage": { "physical": 0, "energy": 45 }, "range": 70, "minRange": 15, "attackTime": 1.5, "cooldown": 3.5,
                              "projectileSpeed": 70, "projectileSize": 1.6, "projectileShape": "orb", "projectileColor": "#ffd75e", "splashRadius": 8, "accuracy": 0.85 }] }
     },
     "LaserRepeater": {
-      "arm": { "standInSet": "GattlingGun", "procModel": "gattling", "cost": { "ore": 100, "energy": 40 }, "buildTime": 10, "hp": 80, "armor": { "physical": 10, "energy": 20 }, "mass": 22,
+      "arm": { "standInSet": "GattlingGun", "procModel": "gattling", "cost": { "ore": 100, "energy": 35 }, "buildTime": 10, "hp": 80, "armor": { "physical": 10, "energy": 20 }, "mass": 22,
                "weapons": [{ "id": "laserRepeater", "damage": { "physical": 0, "energy": 2 }, "burst": 16, "range": 58, "attackTime": 1.4, "cooldown": 0.3, "spread": 8, "projectileColor": "#ffb62e",
                              "targets": ["ground", "air"] }] }
     },
     "LaserRipper": {
-      "arm": { "standInModel": "RobotPartsLaserSword/{side}LaserSwordArm{race}_Skel.glb", "procModel": "laserSword", "cost": { "ore": 85, "energy": 45 }, "buildTime": 9, "hp": 85, "armor": { "physical": 10, "energy": 20 }, "mass": 17,
+      "arm": { "standInModel": "RobotPartsLaserSword/{side}LaserSwordArm{race}_Skel.glb", "procModel": "laserSword", "cost": { "ore": 85, "energy": 40 }, "buildTime": 9, "hp": 85, "armor": { "physical": 10, "energy": 20 }, "mass": 17,
                "weapons": [{ "id": "laserRipper", "stopsToFire": true, "class": "melee", "damage": { "physical": 6, "energy": 22 }, "range": 12, "attackTime": 1.4, "cooldown": 0.35 }] }
     },
     "LaserShield": {
-      "arm": { "standInSet": "EnergyShield", "procModel": "energyShield", "cost": { "ore": 80, "energy": 60 }, "buildTime": 10, "hp": 120, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
+      "arm": { "standInSet": "EnergyShield", "procModel": "energyShield", "cost": { "ore": 80, "energy": 50 }, "buildTime": 10, "hp": 120, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
                "abilities": [{ "type": "shield", "absorbs": ["energy"], "capacity": 110, "regenPerSecond": 6 }] }
     },
     "LaserShieldLegs": {
-      "legs": { "standInSet": "PowerShield", "procModel": "laserShieldLegs", "cost": { "ore": 140, "energy": 100 }, "buildTime": 13, "hp": 180, "armor": { "physical": 20, "energy": 35 }, "mass": 62, "loadCapacity": 100,
+      "legs": { "standInSet": "PowerShield", "procModel": "laserShieldLegs", "cost": { "ore": 140, "energy": 85 }, "buildTime": 13, "hp": 180, "armor": { "physical": 20, "energy": 35 }, "mass": 62, "loadCapacity": 100,
                 "requiresTier": 3,
                 "mobility": { "speedModifier": 0.89, "turnSpeed": 210, "acceleration": 26, "deceleration": 40 },
                 "abilities": [{ "type": "shield", "absorbs": ["physical", "energy"], "capacity": 180, "regenPerSecond": 5 }] }
@@ -607,28 +607,28 @@
                  "mobility": { "speedModifier": 1.06 } }
     },
     "LightbendingTorso": {
-      "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 90 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 25 }, "mass": 40, "sightRange": 95,
+      "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 75 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 25 }, "mass": 40, "sightRange": 95,
                  "requiresTier": 2,
                  "abilities": [{ "type": "cloak", "duration": 14, "cooldown": 30, "breaksOnAttack": true }] }
     },
     "LaserGunsTorso": {
-      "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 120 }, "buildTime": 15, "hp": 210, "armor": { "physical": 15, "energy": 35 }, "mass": 50, "sightRange": 100,
+      "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 100 }, "buildTime": 15, "hp": 210, "armor": { "physical": 15, "energy": 35 }, "mass": 50, "sightRange": 100,
                  "requiresTier": 3,
                  "weapons": [{ "id": "laserGunsTorso", "damage": { "physical": 0, "energy": 16 }, "burst": 2, "range": 65, "attackTime": 1.0, "cooldown": 1.6, "accuracy": 0.95, "projectileColor": "#ffb62e",
                                "pierce": { "count": 2, "damageFactor": 0.6, "length": 50 } }] }
     },
     "PhotonDeflector": {
-      "arm": { "standInSet": "Shield", "procModel": "photonDeflector", "cost": { "ore": 110, "energy": 90 }, "buildTime": 11, "hp": 130, "armor": { "physical": 30, "energy": 45 }, "mass": 22,
+      "arm": { "standInSet": "Shield", "procModel": "photonDeflector", "cost": { "ore": 110, "energy": 75 }, "buildTime": 11, "hp": 130, "armor": { "physical": 30, "energy": 45 }, "mass": 22,
                "requiresTier": 3,
                "abilities": [{ "type": "deflect", "chance": 0.25, "beams": false }] }
     },
     "PhotonDeflectorTorso": {
-      "torso": { "standInSet": "ForceField", "procModel": "photonDeflectorTorso", "cost": { "ore": 200, "energy": 130 }, "buildTime": 16, "hp": 260, "armor": { "physical": 35, "energy": 50 }, "mass": 55, "sightRange": 90,
+      "torso": { "standInSet": "ForceField", "procModel": "photonDeflectorTorso", "cost": { "ore": 200, "energy": 110 }, "buildTime": 16, "hp": 260, "armor": { "physical": 35, "energy": 50 }, "mass": 55, "sightRange": 90,
                  "requiresTier": 3,
                  "abilities": [{ "type": "deflect", "chance": 0.2, "beams": false }] }
     },
     "PhotonJetLegs": {
-      "legs": { "standInSet": "HighSpeed", "procModel": "photonJetLegs", "cost": { "ore": 150, "energy": 110 }, "buildTime": 13, "hp": 160, "armor": { "physical": 20, "energy": 30 }, "mass": 52, "loadCapacity": 90,
+      "legs": { "standInSet": "HighSpeed", "procModel": "photonJetLegs", "cost": { "ore": 150, "energy": 95 }, "buildTime": 13, "hp": 160, "armor": { "physical": 20, "energy": 30 }, "mass": 52, "loadCapacity": 90,
                 "requiresTier": 3,
                 "mobility": { "movementType": "hover", "speedModifier": 1.2, "turnSpeed": 260, "acceleration": 40, "deceleration": 55 } }
     }
@@ -868,7 +868,7 @@
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "Y": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "Z": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 } } },
       "producedAt": "vehicleFactory", "supply": 2,
-      "cost": { "ore": 130, "energy": 50 }, "buildTime": 13,
+      "cost": { "ore": 130, "energy": 45 }, "buildTime": 13,
       "hp": 210, "mass": 150, "armor": { "physical": 12, "energy": 25 }, "sightRange": 95,
       "mobility": { "movementType": "hover", "moveSpeed": 23, "turnSpeed": 150, "acceleration": 27, "deceleration": 35 },
       "weapons": [{ "id": "lightLaser", "mount": "turret", "fireArc": 25, "damage": { "physical": 0, "energy": 18 }, "range": 70, "attackTime": 0.8, "cooldown": 1.4,
@@ -880,7 +880,7 @@
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "Y": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "Z": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 } } },
       "producedAt": "vehicleFactory", "supply": 3,
-      "cost": { "ore": 200, "energy": 80 }, "buildTime": 20,
+      "cost": { "ore": 200, "energy": 70 }, "buildTime": 20,
       "hp": 340, "mass": 230, "armor": { "physical": 22, "energy": 32 }, "sightRange": 100,
       "mobility": { "movementType": "hover", "moveSpeed": 19, "turnSpeed": 120, "acceleration": 22, "deceleration": 30 },
       "weapons": [
@@ -896,7 +896,7 @@
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "Y": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "Z": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 } } },
       "producedAt": "vehicleFactory", "supply": 5, "requires": ["researchFacility"], "requiresTier": 2,
-      "cost": { "ore": 360, "energy": 160 }, "buildTime": 34,
+      "cost": { "ore": 360, "energy": 135 }, "buildTime": 34,
       "hp": 520, "mass": 360, "armor": { "physical": 35, "energy": 40 }, "sightRange": 110,
       "mobility": { "movementType": "hover", "moveSpeed": 14, "turnSpeed": 90, "acceleration": 14, "deceleration": 26 },
       "weapons": [{ "id": "heavyLaser", "mount": "turret", "fireArc": 20, "damage": { "physical": 0, "energy": 75 }, "range": 160, "minRange": 25, "attackTime": 1.6, "cooldown": 4,
@@ -909,7 +909,7 @@
       "simBody": { "radius": 5.43, "bodyHeight": 5.87, "aimHeight": 2.93,
         "byRace": { "Y": { "radius": 5.24, "bodyHeight": 4.84, "aimHeight": 2.42 }, "Z": { "radius": 5.8, "bodyHeight": 5.24, "aimHeight": 2.62 } } },
       "producedAt": "vehicleFactory", "supply": 2, "requires": ["researchFacility"], "requiresTier": 3, "requiresResearch": ["lidarMapping"],
-      "cost": { "ore": 180, "energy": 90 }, "buildTime": 18,
+      "cost": { "ore": 180, "energy": 75 }, "buildTime": 18,
       "hp": 220, "mass": 150, "armor": { "physical": 12, "energy": 20 }, "sightRange": 200,
       "mobility": { "movementType": "hover", "moveSpeed": 22, "turnSpeed": 140, "acceleration": 24, "deceleration": 32 }
     },
@@ -919,7 +919,7 @@
       "simBody": { "radius": 8.03, "bodyHeight": 5.34, "aimHeight": 2.67,
         "byRace": { "Y": { "radius": 8.57, "bodyHeight": 4.65, "aimHeight": 2.32 }, "Z": { "radius": 12.99, "bodyHeight": 4.92, "aimHeight": 2.46 } } },
       "producedAt": "aircraftHangar", "supply": 2, "requiresTier": 2,
-      "cost": { "ore": 190, "energy": 90 }, "buildTime": 19,
+      "cost": { "ore": 190, "energy": 75 }, "buildTime": 19,
       "hp": 220, "armor": { "physical": 15, "energy": 25 }, "sightRange": 120,
       "mobility": { "movementType": "air", "moveSpeed": 42, "turnSpeed": 150, "acceleration": 30, "deceleration": 30 },
       "weapons": [{ "id": "jetLaser", "damage": { "physical": 0, "energy": 14 }, "burst": 2, "range": 65, "attackTime": 1.0, "cooldown": 1.4, "projectileSpeed": 0,
@@ -931,7 +931,7 @@
       "simBody": { "radius": 8.53, "bodyHeight": 5.67, "aimHeight": 2.83,
         "byRace": { "Y": { "radius": 9.1, "bodyHeight": 4.94, "aimHeight": 2.47 }, "Z": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 } } },
       "producedAt": "aircraftHangar", "supply": 4, "requires": ["researchFacility"], "requiresTier": 3,
-      "cost": { "ore": 330, "energy": 170 }, "buildTime": 30,
+      "cost": { "ore": 330, "energy": 145 }, "buildTime": 30,
       "hp": 400, "armor": { "physical": 25, "energy": 35 }, "sightRange": 125,
       "mobility": { "movementType": "air", "moveSpeed": 38, "turnSpeed": 130, "acceleration": 28, "deceleration": 28 },
       "weapons": [
@@ -1374,7 +1374,10 @@
     },
     "plasmaWeapons": {
       "tier": 1, "researchedAt": "researchFacility", "cost": { "ore": 150, "energy": 110 }, "researchTime": 50,
-      "effects": []
+      "effects": [
+        { "type": "modify", "target": { "category": "weapon", "damageType": "energy", "set": ["Laser", "SniperLaser", "LaserDisc", "PhotonLauncher", "LaserShieldLegs", "LaserRepeater", "LaserRipper", "LaserGunsTorso"] }, "stat": "damage.energy", "op": "mul", "value": 1.08 },
+        { "type": "modify", "target": { "category": "weapon", "damageType": "energy", "id": ["lightLaserHover", "mediumLaserHover", "heavyLaserHover", "lightLaserJet", "laserHeavyFighterJet"] }, "stat": "damage.energy", "op": "mul", "value": 1.08 }
+      ]
     },
     "pulseTechnology": {
       "tier": 1, "researchedAt": "researchFacility", "cost": { "ore": 140, "energy": 110 }, "researchTime": 50,

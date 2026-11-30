@@ -11,6 +11,8 @@
 //         { x, z, halfX, halfZ, owner }        – axis-aligned box (buildings)
 // owner = the unit / building the shape belongs to (used to ignore the target of an order).
 // rift: true = terrain rift (ASCII maps, '-'): blocks everybody except queries with crossRift (hover / air units).
+// clearHeight: [C7-gate] a passage under a lintel (destroyed scenario gate): queries with a body skip the shape unless the
+//   body is a mech taller than this (tallerThan); queries without a body still see it.
 // passTeam: team number = [H1] a passable gate of that team: queries of that team or an allied one (Alliances.areAllies)
 //   skip the shape (the gate opens when they arrive); everybody else, queries without a team and obstacles() (building
 //   placement, spawn spots) still see it. undefined = blocks everybody.
@@ -48,6 +50,7 @@ import { terrainFactorByIndex, terrainRulesReady } from './TerrainTypes.js';
 
 const SQRT2 = Math.SQRT2;
 const EPSILON = 1e-9; // numeric guard against division by zero (not a tuning value)
+const INSIDE_EPSILON = 1e-6; // [C7-corner] segment from inside a box: depth margin of the "no deeper" test (geometry guard)
 const NEIGHBOURS = [
   [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
   [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2],
@@ -473,6 +476,7 @@ export class NavGrid {
       const s = list[i];
       if (ignore.includes(s.owner) || (crossRift && s.rift)) continue;
       if (hasTeam && s.passTeam !== undefined && areAllies(team, s.passTeam)) continue; // [H1] own / allied gate
+      if (s.clearHeight !== undefined && body && !tallerThan(body, s.clearHeight)) continue; // [C7-gate] fits under the lintel
       let own = s.radius;
       let pad = radius;
       if (body) {
@@ -919,6 +923,14 @@ export function collisionReach(unit, otherIsMech, otherHeight) {
   return otherIsMech || otherHeight >= unit.shoulderHeight ? unit.radius : unit.footRadius;
 }
 
+/**
+ * [C7-gate] Does a moving body stand higher than a passage's clear height (shape `clearHeight`: a destroyed gate's
+ * lintel)? Only mechs are measured (bodyHeight from the model); crews and vehicles always fit.
+ */
+export function tallerThan(body, clearHeight) {
+  return Boolean(body?.isMech) && (body.bodyHeight ?? 0) > clearHeight;
+}
+
 /** Height of a pathfinding obstacle: own `height`, the building's height, 0 for a rift, else MECH_COLLISION default */
 function obstacleHeight(s) {
   if (s.rift) return 0;
@@ -1010,7 +1022,8 @@ function rayEntry(px, pz, dx, dz, s) {
 
 /**
  * Does the segment a -> b enter shape s? A segment starting inside the shape only counts when it
- * heads deeper in (a unit pressed against an obstacle may still walk away from it).
+ * heads deeper in (a unit pressed against an obstacle may still walk away from it or along it – [C7-corner] for a box:
+ * never deeper than its start depth on any side).
  */
 function segmentHits(a, b, s) { return segmentHitsXZ(a.x, a.z, b.x, b.z, s); }
 
@@ -1024,21 +1037,31 @@ function segmentHitsXZ(ax, az, bx, bz, s) {
     const t = THREE.MathUtils.clamp(-(fx * dx + fz * dz) / len2, 0, 1);
     return Math.hypot(fx + dx * t, fz + dz * t) < s.radius;
   }
-  if (insideXZ(ax, az, s)) { // inside a box: allowed only if moving away from its centre
-    return (ax - s.x) * dx + (az - s.z) * dz < 0;
+  if (insideXZ(ax, az, s)) {
+    // [C7-corner] inside a box (pressed into its padding): allowed only when the segment never gets deeper than the start,
+    // i.e. it misses the box shrunk by the start's depth on every side. The old rule ("away from the box centre") let a
+    // unit at the joint of two wall boxes of different sizes walk diagonally through the corner gap between them.
+    const depth = Math.min(s.halfX - Math.abs(ax - s.x), s.halfZ - Math.abs(az - s.z)) + INSIDE_EPSILON;
+    const hx = s.halfX - depth, hz = s.halfZ - depth;
+    if (hx <= 0 || hz <= 0) return false; // past the middle of a thin box: any way out
+    return slabHits(ax, az, dx, dz, s.x, s.z, hx, hz);
   }
-  // Slab test against the box
+  return slabHits(ax, az, dx, dz, s.x, s.z, s.halfX, s.halfZ);
+}
+
+// Does the segment (ax, az) + t·(dx, dz), t ∈ [0, 1], enter the axis box (x, z, hx, hz)? (start outside it)
+function slabHits(ax, az, dx, dz, x, z, hx, hz) {
   // x slab, then z slab (inline: no temporary arrays)
   let t0 = 0, t1 = 1;
-  if (Math.abs(dx) < EPSILON) { if (Math.abs(ax - s.x) >= s.halfX) return false; } else {
-    let ta = (s.x - s.halfX - ax) / dx, tb = (s.x + s.halfX - ax) / dx;
+  if (Math.abs(dx) < EPSILON) { if (Math.abs(ax - x) >= hx) return false; } else {
+    let ta = (x - hx - ax) / dx, tb = (x + hx - ax) / dx;
     if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
     t0 = Math.max(t0, ta);
     t1 = Math.min(t1, tb);
     if (t0 >= t1) return false;
   }
-  if (Math.abs(dz) < EPSILON) { if (Math.abs(az - s.z) >= s.halfZ) return false; } else {
-    let ta = (s.z - s.halfZ - az) / dz, tb = (s.z + s.halfZ - az) / dz;
+  if (Math.abs(dz) < EPSILON) { if (Math.abs(az - z) >= hz) return false; } else {
+    let ta = (z - hz - az) / dz, tb = (z + hz - az) / dz;
     if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
     t0 = Math.max(t0, ta);
     t1 = Math.min(t1, tb);

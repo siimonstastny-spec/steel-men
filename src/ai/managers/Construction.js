@@ -4,7 +4,7 @@
 // free gap around every building; the cone in front of the HQ stays free for the army and the defences.
 // Buildings are ordered with placeStructure / placeWall / placeTurret commands; their result comes back through a
 // ticket (buildCommands.newTicket), a refused spot is avoided for a while.
-import { AI, AI_RESUME, WALL, CMD_WALL } from '../../config.js';
+import { AI, AI_RESUME, WALL, CMD_WALL, AI_BASE, PATHFINDING, PLACEMENT } from '../../config.js';
 import { passageWidth } from '../../game/Pathfinding.js';
 import { getStats, unitStats } from '../../data/Stats.js';
 import { cachedFootprint, modelFootprint } from '../../units/Structure.js';
@@ -12,7 +12,7 @@ import { canPlace, placementBox, terrainFit } from '../../game/Construction.js';
 import { boxInArea } from '../../game/PreBuild.js';
 import { newTicket, quantizeYaw, checkRules } from '../../game/commands/buildCommands.js';
 import { planWallLine, wallCommandOf, checkWallCommand } from '../../game/Walls.js';
-import { PRIORITY, dist, posOf, rotate, add, isIdle, nearest, quarterYaw, yawOf, sumCost, affordsAbove } from '../util.js';
+import { PRIORITY, dist, posOf, rotate, add, isIdle, nearest, quarterYaw, yawOf, sumCost, affordsAbove, boxHitsShape } from '../util.js';
 import { resolveStructure, structureMatches, buildableStructures, STRUCTURE_ROLES } from '../AiData.js';
 import { plannedPower, powerGap } from '../power.js';
 import { TECH_BACK_ROLES } from './Tech.js';
@@ -68,7 +68,8 @@ export class ConstructionManager {
     this.defense = { index: 0, jobs: [], done: false };
     this.noSpot = new Map();   // structure id -> { count, retryAt, gaveUp } (no free spot found)
     this.builderWantedAt = -Infinity; // last sim time a task waited for a builder (Maintenance leaves trucks alone)
-    this.searchStats = { searches: 0, tests: 0 }; // spot searches / canPlace tests (performance check in status())
+    this.searchStats = { searches: 0, tests: 0, fallbacks: 0 }; // spot searches / canPlace tests / [A10-base] spots found by the fallback search
+    this.deferred = [];        // [A10-base] build order steps with no room yet: { value, count } (wanted until owned)
   }
 
   /** Did construction need a builder recently? (other managers borrow HoverTrucks only when it did not) */
@@ -323,7 +324,17 @@ export class ConstructionManager {
       const id = resolveStructure(s.build, ai.race, ai.teamUnlocks);
       // nothing fits this race / no room even with the widest search ([A1-5 r2] was 3 failures: a step could be dropped
       // before its widest search, and nothing wanted e.g. the assembly bay again until a later step)
-      if (!id || (this.skips.get(id) ?? 0) >= AI.noSpot.giveUpAfter) { this.step++; continue; }
+      if (!id) { this.step++; continue; }
+      if ((this.skips.get(id) ?? 0) >= AI.noSpot.giveUpAfter) {
+        // [A10-base] the step stays wanted (#nextTasks) – before, a skipped assembly bay was never built again
+        // [A10-base r2] campaign: skipped for good as before (AI_BASE.deferredInCampaign)
+        if ((!ai.campaign || AI_BASE.deferredInCampaign) && !this.deferred.some((d) => d.value === s.build)) {
+          this.deferred.push({ value: s.build, count: s.count ?? 1 });
+          ai.note(`build order: ${id} deferred (no room yet)`);
+        }
+        this.step++;
+        continue;
+      }
       if (this.ownedCount(s.build) >= (s.count ?? 1)) {
         this.step++;
         this.stepAt = now + (ai.diff.buildStepDelay ?? 0);
@@ -351,6 +362,13 @@ export class ConstructionManager {
     // [E1] economy hold after the opening (too few trucks): only economy builds – before, defences, plants and supply
     // ate the ore of the one truck left and the hold never ended (wave E2: normal "trucks 1/3" for 20 min)
     const hold = ai.bb.openingDone && ai.bb.econ?.hold;
+    // [A10-base] deferred build order steps (no room at their turn): wanted until owned, after the noSpot pauses
+    for (let i = ai.campaign?.blocksWishes ? -1 : this.deferred.length - 1; i >= 0; i--) { // [A10-base r2] not in a fortress
+      const d = this.deferred[i];
+      if (this.ownedCount(d.value) >= d.count) { this.deferred.splice(i, 1); continue; }
+      if (hold && !(ai.bb.econ.structures ?? []).includes(d.value)) continue;
+      if (!blocked(d.value)) tasks.push({ value: d.value, priority: PRIORITY[AI_BASE.deferredPriority] ?? PRIORITY.high, near: null });
+    }
     for (const w of ai.bb.wantStructures ?? []) {
       if (ai.campaign?.blocksWishes) break; // [K3a] fortress: only its own rebuilds (campaign/Fortress.js)
       if (hold && !(ai.bb.econ.structures ?? []).includes(w.value)) continue;
@@ -423,10 +441,18 @@ export class ConstructionManager {
     // [A9-F4b] a wish with its own spot: rings around that point (no front cone – it may stand in front on purpose),
     // reaching AI.placement.defenseSearchRadius farther with every failure
     const search = this.#searchOf(id);
-    const spot = near
-      ? this.findSpot(id, { near, builders: [builder], prefer: 'any', gap: this.#passageGap(), keepFront: false, minRadius: 0,
+    // [A10-base] deep extractors stay inside the protected base (user 2026-11-24: at most ~300 u from the HQ)
+    const a10 = this.#a10Placement;
+    const limit = a10 && STRUCTURE_ROLES.deepMining(stats, id) ? (ai.diff.deepExtractor?.maxDistance ?? AI_BASE.deepExtractorMaxDistance) : Infinity;
+    search.maxRadius = Math.min(search.maxRadius, limit);
+    const gap = this.#passageGap();
+    let spot = near
+      ? this.findSpot(id, { near, builders: [builder], prefer: 'any', gap, keepFront: false, minRadius: 0,
         maxRadius: AI.placement.defenseSearchRadius * (1 + (this.noSpot.get(id)?.count ?? 0)), dense: search.dense })
-      : this.findSpot(id, { near: anchor, builders: [builder], prefer: back ? 'back' : 'sides', gap: this.#passageGap(), ...search });
+      : this.findSpot(id, { near: anchor, builders: [builder], prefer: back ? 'back' : 'sides', gap, ...search });
+    // [A10-base] after a failure around the HQ (the HQ may stand in a corner of its plateau): rings around the other
+    // own buildings – the base can grow along its own buildings, also far from the HQ
+    if (!spot && !near && search.dense && anchor && a10) spot = this.#fallbackSpot(id, builder, back, gap, search.keepFront, limit);
     if (!spot) {
       this.skips.set(id, (this.skips.get(id) ?? 0) + 1);
       this.#spotFailed(id, now);
@@ -481,7 +507,86 @@ export class ConstructionManager {
     for (const c of this.own.crews) radius = Math.max(radius, c.radius ?? 0);
     if (!(radius > 0)) radius = AI.placement.passRadius;
     radius = Math.max(radius, builderVehicleRadius(this.ai.race));
-    return Math.max(AI.placement.gap, passageWidth(radius));
+    // [A10-base] reserve of AI_BASE.passageAnchorSteps anchor-lattice steps instead of a whole nav cell (17.6 → 13.4 u)
+    if (!this.#a10Placement) return Math.max(AI.placement.gap, passageWidth(radius)); // [A10-base r2] campaign: as before
+    const reserve = (PATHFINDING.cellSize / Math.max(1, PATHFINDING.anchorSubdiv | 0)) * AI_BASE.passageAnchorSteps;
+    return Math.max(AI.placement.gap, passageWidth(radius, reserve));
+  }
+
+  /** [A10-base r2] A10 placement rules apply (always outside a campaign; in one only with AI_BASE.placementInCampaign) */
+  get #a10Placement() { return !this.ai.campaign || AI_BASE.placementInCampaign; }
+
+  /**
+   * [A10-base] Fallback spot: dense rings (AI_BASE.fallback) around own buildings other than the HQ, nearest the HQ
+   * first (ties: eid), at most maxCentres of them; the front cone rule of the current search stays. `limit` = most
+   * distance of the spot from the HQ (deep extractors). @returns {{x, z, yaw} | null}
+   */
+  #fallbackSpot(id, builder, back, gap, keepFront, limit) {
+    const cfg = AI_BASE.fallback;
+    const anchor = this.own.anchor;
+    const list = FALLBACK;
+    list.length = 0;
+    for (const s of this.own.structures) {
+      if (s === this.own.hq || isWallPiece(s)) continue;
+      const d = Math.hypot(s.position.x - anchor.x, s.position.z - anchor.z);
+      if (d - cfg.maxRadius > limit) continue;
+      list.push(s);
+    }
+    SORT_ANCHOR.x = anchor.x;
+    SORT_ANCHOR.z = anchor.z;
+    list.sort(byFallbackDist);
+    BUILDERS[0] = builder;
+    FALLBACK_ARGS.id = id;
+    FALLBACK_ARGS.n = Math.min(list.length, cfg.maxCentres);
+    const o = FALLBACK_OPTS;
+    o.prefer = back ? 'back' : 'sides';
+    o.keepFront = keepFront;
+    o.minRadius = cfg.minRadius;
+    o.maxRadius = cfg.maxRadius;
+    o.gap = gap;
+    o.limit = limit;
+    const nav = this.world.nav;
+    try {
+      return nav?.withObstacleSnapshot ? nav.withObstacleSnapshot(this.#fallbackRun) : this.#fallbackRun();
+    } finally { // [A10-base r2] no references kept, also when a search throws
+      list.length = 0;
+      BUILDERS[0] = null;
+    }
+  }
+
+  /** [A10-base r2] Body of #fallbackSpot (FALLBACK_ARGS / FALLBACK_OPTS filled; one bound function, no closure per call) */
+  #fallbackRun = () => {
+    for (let i = 0; i < FALLBACK_ARGS.n; i++) {
+      const s = FALLBACK[i];
+      CENTRE.x = s.position.x;
+      CENTRE.z = s.position.z;
+      const spot = this.#search(FALLBACK_ARGS.id, FALLBACK_OPTS);
+      if (spot) { this.searchStats.fallbacks++; return spot; }
+    }
+    return null;
+  };
+
+  /**
+   * [A10-base] Placement test of one candidate: the padded box (building + `gap` passage) against static obstacles
+   * (buildings, map ridges, crewless mechs) and the map edge; then the building's own box with the game's full test
+   * (canPlace: units, deposits, obstacles, edge) – units and deposits no longer block the passage margin (an army at
+   * the rally point or crews near the HQ blocked every spot within ~25 u of them). No allocation.
+   */
+  #fits(box, gap, builders) {
+    const world = this.world;
+    const padded = Object.assign(PADDED, box);
+    padded.halfX = box.halfX + gap;
+    padded.halfZ = box.halfZ + gap;
+    if (!this.#a10Placement) return canPlace(world, padded, builders); // [A10-base r2] campaign: the old padded test
+    const lim = (world.map?.half ?? world.nav.half) - PLACEMENT.mapMargin;
+    if (Math.abs(padded.x) + padded.halfX > lim || Math.abs(padded.z) + padded.halfZ > lim) return false;
+    const shapes = world.nav.obstacles();
+    for (let i = 0; i < shapes.length; i++) {
+      const s = shapes[i];
+      if (s.owner && builders.includes(s.owner)) continue;
+      if (boxHitsShape(padded, s)) return false;
+    }
+    return canPlace(world, box, builders);
   }
 
   /** v4: what the next building waits for (status().econBlock / buildWait): { id, econ, why, since } */
@@ -552,7 +657,7 @@ export class ConstructionManager {
     return nav?.withObstacleSnapshot ? nav.withObstacleSnapshot(() => this.#search(id, opts)) : this.#search(id, opts);
   }
 
-  #search(id, { near, builders = [], prefer = 'any', keepFront = true, minRadius = AI.placement.minRadius, maxRadius = AI.placement.maxRadius, gap = AI.placement.gap, dense = false }) {
+  #search(id, { near, builders = [], prefer = 'any', keepFront = true, minRadius = AI.placement.minRadius, maxRadius = AI.placement.maxRadius, gap = AI.placement.gap, dense = false, limit = Infinity }) {
     const cfg = AI.placement;
     this.searchStats.searches++;
     const fp = cachedFootprint(id, this.ai.race);
@@ -573,13 +678,14 @@ export class ConstructionManager {
       const n = dense ? Math.ceil((2 * Math.PI * r) / cfg.denseSpacing) : 0;
       const useDense = n > cfg.angles;
       if (useDense) ringAngles(n, prefDirs, phase);
-      const count = useDense ? n : cfg.angles;
+      const count = r > 0 ? (useDense ? n : cfg.angles) : 1; // [A10-base] r 0: one point, not 24 copies of it
       for (let i = 0; i < count; i++) {
         let dx, dz;
         if (useDense) { const k = RING.order[i]; dx = RING.x[k]; dz = RING.z[k]; } else { dx = angles[i].x; dz = angles[i].z; }
         const x = near.x + dx * r;
         const z = near.z + dz * r;
         if (this.#nearFailed(x, z)) continue;
+        if (limit < Infinity && Math.hypot(x - anchor.x, z - anchor.z) > limit) continue; // [A10-base] deep extractor range
         if (keepFront) {
           const ox = x - anchor.x;
           const oz = z - anchor.z;
@@ -588,13 +694,11 @@ export class ConstructionManager {
         }
         const box = placementBox(fp, x, z, yaw);
         if (this.ai.campaign && !this.ai.campaign.allowsBox(box)) continue; // [K3a] fortress: only inside its area
-        const padded = Object.assign(PADDED, box);
-        padded.halfX = box.halfX + gap;
-        padded.halfZ = box.halfZ + gap;
         this.searchStats.tests++;
         // v4: the same tests as the placeStructure command (buildCommands.checkPlace) – without the slope (R6) and
         // pre-build square (N8) checks the game refused the spot as 'blocked' again and again (vehicle factory never built)
-        if (canPlace(this.world, padded, builders) && boxInArea(this.world, this.ai.team, box) && terrainFit(this.world, box).ok) return { x, z, yaw };
+        // [A10-base] #fits: passage margin against static obstacles only, the building's own box against everything
+        if (this.#fits(box, gap, builders) && boxInArea(this.world, this.ai.team, box) && terrainFit(this.world, box).ok) return { x, z, yaw };
       }
     }
     return null;
@@ -853,6 +957,16 @@ function prefScore(prefDirs, x, z) {
 // [A1-5 r2] Recycled spot-search lists (no allocation per search; the AI thinks between ticks, never re-entrantly)
 /** Padded placement box handed to canPlace */
 const PADDED = { x: 0, z: 0, halfX: 0, halfZ: 0 };
+/** [A10-base] Fallback search: candidate buildings, the ring centre and the one-builder list (recycled) */
+const FALLBACK = [];
+const CENTRE = { x: 0, z: 0 };
+const BUILDERS = [null];
+const fallbackDist = (s, anchor) => Math.hypot(s.position.x - anchor.x, s.position.z - anchor.z);
+const SORT_ANCHOR = { x: 0, z: 0 };
+const byFallbackDist = (a, b) => fallbackDist(a, SORT_ANCHOR) - fallbackDist(b, SORT_ANCHOR) || a.eid - b.eid;
+const FALLBACK_ARGS = { id: null, n: 0 };
+/** #search options of the fallback rings (near = CENTRE, builders = BUILDERS; the rest set per call) */
+const FALLBACK_OPTS = { near: CENTRE, builders: BUILDERS, prefer: 'sides', keepFront: true, minRadius: 0, maxRadius: 0, gap: 0, dense: true, limit: Infinity };
 /** Base angles of the ring search: { k, x, z, score } */
 const BASE = [];
 const byBaseScore = (a, b) => b.score - a.score || a.k - b.k; // ties: natural order (as the stable sort of a fresh list)

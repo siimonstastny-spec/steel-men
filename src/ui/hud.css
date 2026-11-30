@@ -193,10 +193,19 @@ body:has(#menu:not([hidden])) :is(#hud-root, #unit-overlays, .hud-tooltip) { vis
 .hud-cell .ico { flex: 1 1 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .hud-cell .lbl { flex: 0 0 auto; }
 .hud-cell .ico-img { width: 100%; height: 100%; object-fit: contain; }
+/* [ux1-big-icons] 3D icon: height = --hud-icon-share (ICON_RENDERER.cellShare) of the cell (60 base px), centred at the top; the label sits under it
+   at the bottom (its backing covers only the icon's empty lower margin); slot number / key / badges are above it (z-index) */
+.hud-cell.big-ico .ico { position: absolute; left: 0; right: 0; top: calc(1 * var(--hud-u)); height: calc(var(--hud-icon-share, .62) * 60 * var(--hud-u)); flex: none; padding: 0 calc(6 * var(--hud-u)); box-sizing: border-box; }
+.hud-cell.big-ico.one-line .ico { height: calc(var(--hud-icon-share-one-line, .55) * 60 * var(--hud-u)); }
+.hud-cell.big-ico.one-line .lbl { line-height: 1.1; } /* min-height is set by OptionGrid from the floor size (HUD_LABEL.oneLineHeightRatio) */
+.hud-cell.big-ico .ico-img { width: auto; height: 100%; max-width: 100%; aspect-ratio: 1; }
+.hud-cell.big-ico .lbl { position: relative; z-index: 1; margin-top: auto; width: 100%; background: linear-gradient(to bottom, transparent, rgba(6, 12, 22, .72) 40%); text-shadow: 0 1px 1px #000; }
+.hud-cell.big-ico .lbl { font-size: var(--hud-lbl-fs-icon, max(var(--ui-fs-small), calc(10 * var(--hud-u)))); }
+.hud-cell.big-ico kbd,.hud-cell.big-ico .no { z-index: 2; }
 #queue-frame .qf-item .ico-img { width: calc(34 * var(--hud-u)); height: calc(34 * var(--hud-u)); }
 .stk-name .ico-img { display: inline-block; width: 2em; height: 2em; vertical-align: middle; margin-right: .4em; } /* part stock window rows */
 /* label: up to 2 lines (min 11 px), long words break; the full text is in the tooltip (title of the cell) */
-.hud-cell .lbl { font-family: var(--ui-font-narrow); font-size: max(var(--ui-fs-small), calc(10 * var(--hud-u))); line-height: 1.05; text-align: center; max-width: 100%; overflow: hidden; overflow-wrap: normal; word-break: keep-all; hyphens: none; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.hud-cell .lbl { font-family: var(--ui-font-narrow); font-size: var(--hud-lbl-fs, max(var(--ui-fs-small), calc(10 * var(--hud-u)))); line-height: 1.05; text-align: center; max-width: 100%; overflow: hidden; overflow-wrap: normal; word-break: keep-all; hyphens: none; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .hud-cell kbd { position: absolute; right: calc(3 * var(--hud-u)); top: calc(1 * var(--hud-u)); max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1; box-sizing: border-box; font: max(var(--ui-fs-small), calc(9 * var(--hud-u))) var(--ui-font); color: var(--hud-muted); }
 .hud-summary div { display: flex; justify-content: space-between; gap: 8px; margin: 1px 0; }
 .hud-summary b { color: var(--hud-text); font-weight: 600; text-align: right; }

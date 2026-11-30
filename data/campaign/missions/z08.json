@@ -1,7 +1,7 @@
 {
   "id": "Z08", "map": "C_Z08",
   "titleKey": "mission.Z08.title", "briefingKey": "mission.Z08.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "venusCommander", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "venusCommander", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "rl22", "speaker": "lena", "seconds": 9.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 2000, "energy": 600 },
@@ -98,7 +98,7 @@
       "do": [ { "type": "if", "cond": { "type": "flag", "id": "routeWest" },
                 "do": [ { "type": "spawnWave", "wave": "ambW1", "label": "amb" } ],
                 "else": [ { "type": "spawnWave", "wave": "ambE1", "label": "amb" } ] },
-              { "type": "dialog", "lines": [ { "id": "a1", "speaker": "loyalist", "seconds": 5 }, { "id": "a2", "speaker": "reyes", "seconds": 4 } ] } ] },
+              { "type": "dialog", "lines": [ { "id": "a1", "speaker": "loyalist", "seconds": 5 }, { "id": "a2", "speaker": "reyes", "seconds": 4 }, { "id": "rl23", "speaker": "lena", "seconds": 8, "soloOnly": true } ] } ] },
     { "id": "ambush2", "when": { "all": [ { "type": "flag", "id": "departed" }, { "type": "time", "since": "departed", "atLeast": 150 } ] },
       "do": [ { "type": "if", "cond": { "type": "flag", "id": "routeWest" },
                 "do": [ { "type": "spawnWave", "wave": "ambW2", "label": "amb" } ],
@@ -120,7 +120,7 @@
     { "id": "win", "when": { "all": [ { "type": "flag", "id": "departed" }, { "type": "arrived", "tag": "delegation", "zone": "m:t1" } ] },
       "do": [ { "type": "objective", "id": "escort", "state": "done" }, { "type": "objective", "id": "intact", "state": "doneIfActive" },
               { "type": "dialog", "lines": [ { "id": "v1", "speaker": "venusCommander", "seconds": 7 }, { "id": "v2", "speaker": "earthCommander", "seconds": 6 },
-                                             { "id": "v3", "speaker": "reyes", "seconds": 5 }, { "id": "v4c", "speaker": "lena", "seconds": 6, "coopOnly": true } ] },
+                                             { "id": "v3", "speaker": "reyes", "seconds": 5 }, { "id": "rl24", "speaker": "lena", "seconds": 6.5, "soloOnly": true }, { "id": "v4c", "speaker": "lena", "seconds": 6, "coopOnly": true } ] },
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [170, 86], "split": "byDistance",
             "triggers": [ { "id": "raidB", "when": { "all": [ { "type": "flag", "id": "departed" }, { "type": "time", "since": "departed", "atLeast": 90 } ] },

@@ -213,6 +213,13 @@
   ],
   "superNode": "none",
   "starts": [[97.5, 169.5], [177.5, 33.5]],
+  "heightZones": [
+    { "kind": "plateau", "shape": "rect", "rect": [80, 48, 115, 83], "height": 5, "falloff": 3.2 },
+    { "kind": "ramp", "shape": "ramp", "rect": [92, 44, 103, 47], "height": 5, "falloff": 2.4, "dir": "s" },
+    { "kind": "ramp", "shape": "ramp", "rect": [76, 60, 79, 71], "height": 5, "falloff": 2.4, "dir": "e" },
+    { "kind": "ramp", "shape": "ramp", "rect": [116, 60, 119, 71], "height": 5, "falloff": 2.4, "dir": "w" },
+    { "kind": "ramp", "shape": "ramp", "rect": [92, 84, 103, 87], "height": 5, "falloff": 2.4, "dir": "n" }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Venuše", "commander": "Selene Arvo", "start": 0, "ai": null, "label": "start přistávací plochy jih, plná základna; evakuace" },
     { "seat": 2, "role": "enemy", "faction": "Země", "start": 1, "ai": "AI-základna SV za valem Hermopolu", "label": "AI-základna SV za valem Hermopolu" },

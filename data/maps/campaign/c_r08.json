@@ -146,6 +146,14 @@
   "lavaCracks": [],
   "superNode": "none",
   "starts": [[33.5, 65.5]],
+  "heightZones": [
+    { "kind": "plateau", "shape": "rect", "rect": [28, 4, 103, 19], "height": 6, "falloff": 4 },
+    { "kind": "plateau", "shape": "rect", "rect": [28, 112, 103, 127], "height": 6, "falloff": 4 },
+    { "kind": "ramp", "shape": "ramp", "rect": [48, 20, 63, 39], "height": 6, "falloff": 2.4, "dir": "n" },
+    { "kind": "ramp", "shape": "ramp", "rect": [96, 20, 107, 39], "height": 6, "falloff": 2.4, "dir": "n" },
+    { "kind": "ramp", "shape": "ramp", "rect": [48, 92, 63, 111], "height": 6, "falloff": 2.4, "dir": "s" },
+    { "kind": "ramp", "shape": "ramp", "rect": [96, 92, 107, 111], "height": 6, "falloff": 2.4, "dir": "s" }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Mars – domobrana", "commander": "Kaja Orlov", "start": 0, "ai": null, "label": "start západ, základna v kaňonu" },
     { "seat": 2, "role": "ally", "faction": "Merkur – sklad zbraní", "start": null, "ai": null, "label": "skript, nostart, AI-pevnost ve skladu m; po vysílání z Venuše (polovina mise) nepřítel" },

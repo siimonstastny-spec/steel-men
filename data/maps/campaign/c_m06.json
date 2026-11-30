@@ -277,6 +277,11 @@
   ],
   "superNode": "none",
   "starts": [[21.5, 129.5], [129.5, 85.5], [189.5, 173.5]],
+  "heightZones": [
+    { "kind": "basin", "shape": "rect", "rect": [108, 124, 151, 135], "height": -5, "falloff": 4 },
+    { "kind": "ramp", "shape": "ramp", "rect": [132, 104, 139, 123], "height": 0, "falloff": 2, "dir": "n", "from": -5 },
+    { "kind": "plateau", "shape": "rect", "rect": [220, 68, 255, 191], "height": 4, "falloff": 4 }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Merkur", "commander": "Ilja Voss", "start": 0, "ai": null, "label": "start v osadě na západě, plná základna" },
     { "seat": 2, "role": "enemy", "faction": "Země", "start": 1, "ai": "AI-pevnost na severu u 2. průsmyku (kaňon)", "label": "AI-pevnost na severu u 2. průsmyku (kaňon)" },

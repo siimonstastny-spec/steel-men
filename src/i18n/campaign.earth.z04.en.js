@@ -24,6 +24,9 @@ export default {
   'mission.Z04.hint.clear': 'The ark is circling the zone. Clear the landing zone of enemies and put one of your own units in it.',
   'mission.Z04.cine.land': 'The ark settles on the red ground. Thousands of people who will live here.',
 
+  'dlg.Z04.rl10': 'Hart, intelligence. Three native settlements within a mile of the zone, about four hundred people, mostly farmers. The colonial survey does not list them. I do.',
+  'dlg.Z04.rl11': 'Somebody fired first, Major, and I do not think it was them. I am checking the shell casings.',
+  'dlg.Z04.rl12': 'The ark stands on their field. I will write it in the report exactly like that.',
   'dlg.Z04.b1': 'Mars is the only planet with room for everyone. The first Earth ark lands here tomorrow. The zone must be clean.',
   'dlg.Z04.b2': 'The Colonial Administration welcomes you, Major. The zone is staked, the compound is being built. The natives will… get used to it.',
   'dlg.Z04.b3': 'Everyone will have to get used to things. Just make sure the ark sets down.',

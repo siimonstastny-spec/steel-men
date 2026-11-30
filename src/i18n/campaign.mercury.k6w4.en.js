@@ -21,6 +21,8 @@ export default {
   'mission.M13.cine.s1': 'The HELIOVRT beam has gone dark.',
   'mission.M13.cine.s2': 'The Protector is gone – with the drill\'s plans.',
   'mission.M13.cine.s3': 'Mercury has no home and no honour left. But it is redeemed.',
+  'dlg.M13.rm33': 'Kade here. The second supply column goes by the eastern crossroads. Whatever you need at the console will be waiting on the platform.',
+  'dlg.M13.rm34': 'Rear fleet, Kade. Everyone is out, Ilja. I counted twice. You too. Especially you. Welcome home, whatever that means now.',
   'dlg.M13.b1': 'The codes are good, commander. Just get me to the console under the core and give me eight minutes. Then the drill falls asleep and never wakes up.',
   'dlg.M13.b2': 'You will have your eight minutes. Renegades, Earth, Venus – today everyone stands on one side. Except him.',
   'dlg.M13.i1': 'We are on the Landing deck. The Shutdown Bridge leads straight to the south gate – the shortest way, and the most guns above it.',

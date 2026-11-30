@@ -16,7 +16,7 @@ import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, rankFor, applyExperience } from '../data/Stats.js';
 import { VEHICLE } from '../config.js';
 import { Vehicle } from './Vehicle.js';
-import { isTargetable, areEnemies, angleTo, inWeaponRange, inFireArc, releaseAttack, pickTarget } from '../game/Combat.js';
+import { isTargetable, areEnemies, angleTo, inWeaponRange, inFireArc, releaseAttack, pickTarget, clearShot } from '../game/Combat.js';
 import * as UnitCombat from './UnitCombat.js';
 import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { PROC_VEHICLE } from './ProcVehicle.js';
@@ -336,7 +336,8 @@ export class CombatVehicle extends Vehicle {
 
   #canFireAt(w, target, arc = true) {
     return isTargetable(target) && areEnemies(this, target) && inWeaponRange(this, w.stats, target)
-      && (!arc || this.#inArc(w, target));
+      && (!arc || this.#inArc(w, target))
+      && (w.stats.class === 'artillery' || clearShot(this.world, this, target)); // [C7-shot] no direct fire through walls
   }
 
   /**

@@ -26,6 +26,9 @@ export default {
   'mission.Z12.hint.coop': 'Kooperace: A drží severní polovinu plošiny, B jižní. Lodě uprchlíků na jihu hlídejte společně.',
   'mission.Z12.cine.end': 'Příměří drží. Pod rudou oblohou stojí vedle sebe lodě i osady.',
 
+  'dlg.Z12.rl34': 'Hartová, rozvědka. Dvě lodě, asi devět tisíc lidí, dvě věže, osady na dohled a radikálové v každém kaňonu. Držíme zónu, nic víc. Tomasi, kaňony ti pohlídám.',
+  'dlg.Z12.rl35': 'Hlídky Věrných mají neoznačenou výstroj. Mám trasu, kudy šly. Posílám ti ji.',
+  'dlg.Z12.rl36': 'Příměří drží, majore. Zatím. Zapsala jsem si to, abychom si pamatovali, že to šlo.',
   'dlg.Z12.b1': 'Uprchlické lodě přistály v údolí uprostřed domorodých osad. Mars je nezvládne a my nemáme kam jinam.',
   'dlg.Z12.b2': 'Majore, lidé na lodích nemají vodu na týden. Klany nás nechtějí. Prosím, nedovolte, aby nás vyhnali.',
   'dlg.Z12.b3': 'Nikdo nikoho nevyžene. Držíme zónu, žádné dobývání.',

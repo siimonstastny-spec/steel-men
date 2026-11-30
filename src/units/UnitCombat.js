@@ -13,7 +13,9 @@ import { getStats } from '../data/Stats.js';
 import { MOVEMENT, ORDERS, ARRIVE_DISTANCE, BEHAVIOUR, FOG_REACTION, SIM } from '../config.js';
 import {
   isTargetable, areEnemies, edgeDistance, angleTo, engagementRange, pickTarget, betterAutoTarget, ignoredAutoTarget,
+  clearShot, firesIndirect,
 } from '../game/Combat.js';
+import { blockingWall } from '../game/ShotLine.js'; // [C7-shot] breach a hostile wall when no way around it
 import { blockedOnTheWay, followPath } from '../game/Movement.js';
 import { scenarioSightMul } from '../game/Auras.js'; // [K5] STORM
 
@@ -295,12 +297,23 @@ export function moveByOrder(unit, dt) {
     // [E2] aircraft never collide with the ground, so "touching" does not stop them: a bomber (radius > bomb range)
     // must fly on until the target is really in weapon range
     const touching = !unit.airborne && edgeDistance(unit, o.target) <= unit.radius + MOVEMENT.contactSlack;
-    if (edgeDistance(unit, o.target) <= range || touching) {
+    // [C7-shot] in range only counts with a free direct line (walls); artillery / aircraft lob or fly over
+    const lineClear = clearShot(unit.world, unit, o.target, firesIndirect(unit.weapons));
+    if ((edgeDistance(unit, o.target) <= range || touching) && lineClear) {
       o.approachBest = undefined;
       if (unit.turnsHullToTarget) turnTowards(unit, o.target.position, dt);
       return false;
     }
-    if (approachStuck(o, edgeDistance(unit, o.target), dt)) pickApproachSlot(unit, o);
+    if (approachStuck(o, edgeDistance(unit, o.target), dt)) {
+      // [C7-shot] no way around the wall: breach it (attack the hostile wall piece in the way, then resume the attack)
+      const wall = lineClear ? null : blockingWall(unit.world, unit, o.target);
+      if (wall && areEnemies(unit, wall) && isTargetable(wall)) {
+        o.approachBest = undefined; // the resumed attack starts its progress check afresh
+        unit.order = { type: 'attack', target: wall, auto: true, resume: o };
+        return false;
+      }
+      pickApproachSlot(unit, o);
+    }
     target = approachPoint(unit, o);
     ignore = [o.target]; // the target itself is never an obstacle on the way to it
   } else if (o.type === 'guard') {

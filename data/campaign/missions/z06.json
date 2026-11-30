@@ -1,7 +1,7 @@
 {
   "id": "Z06", "map": "C_Z06",
   "titleKey": "mission.Z06.title", "briefingKey": "mission.Z06.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "earthCommander", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 4 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "earthCommander", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 4 }, { "id": "rl16", "speaker": "lena", "seconds": 9, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 600, "energy": 200 },
@@ -81,7 +81,7 @@
                                             { "not": { "type": "zoneClear", "zone": "m:s", "of": "@enemies" } } ] },
       "do": [ { "type": "hint", "textKey": "mission.Z06.hint.blocked", "seconds": 8 } ] },
     { "id": "dlHalf", "when": { "type": "counter", "id": "dl", "atLeast": 4 },
-      "do": [ { "type": "dialog", "lines": [ { "id": "m1", "speaker": "earthCommander", "seconds": 5 }, { "id": "m2", "speaker": "reyes", "seconds": 3 },
+      "do": [ { "type": "dialog", "lines": [ { "id": "m1", "speaker": "earthCommander", "seconds": 5 }, { "id": "m2", "speaker": "reyes", "seconds": 3 }, { "id": "rl17", "speaker": "lena", "seconds": 7, "soloOnly": true },
                                              { "id": "m3c", "speaker": "lena", "seconds": 4, "coopOnly": true } ] } ] },
     { "id": "boom", "when": { "any": [ { "type": "counter", "id": "dl", "atLeast": 9 },
                                        { "all": [ { "type": "flag", "id": "alarm" }, { "type": "counter", "id": "dl", "atLeast": 6 } ] },
@@ -109,7 +109,7 @@
               { "type": "objective", "id": "escape", "state": "done" }, { "type": "objective", "id": "silent", "state": "doneIfActive" },
               { "type": "cinematic", "id": "outro", "letterbox": true,
                 "steps": [ { "at": "m:v1", "seconds": 5, "titleKey": "cine.Z06.end", "speaker": "reyes" } ] },
-              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "reyes", "seconds": 5 }, { "id": "v2", "speaker": "earthCommander", "seconds": 5 },
+              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "reyes", "seconds": 5 }, { "id": "v2", "speaker": "earthCommander", "seconds": 5 }, { "id": "rl18", "speaker": "lena", "seconds": 5.5, "soloOnly": true },
                                              { "id": "v3c", "speaker": "lena", "seconds": 4, "coopOnly": true } ] },
               { "type": "after", "seconds": 10, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": 3, "split": "byDistance",

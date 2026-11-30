@@ -1,7 +1,7 @@
 {
   "id": "Z04", "map": "C_Z04",
   "titleKey": "mission.Z04.title", "briefingKey": "mission.Z04.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "earthHQ", "seconds": 7 }, { "id": "b2", "speaker": "colonialGovernor", "seconds": 6 }, { "id": "b3", "speaker": "reyes", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "earthHQ", "seconds": 7 }, { "id": "b2", "speaker": "colonialGovernor", "seconds": 6 }, { "id": "b3", "speaker": "reyes", "seconds": 5 }, { "id": "rl10", "speaker": "lena", "seconds": 10.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 2000, "energy": 500 },
@@ -120,7 +120,7 @@
                 "at": "m:c3", "tag": "warband", "order": { "type": "attackMove", "to": "m:b2" } },
               { "type": "order", "target": "tag:natGuard", "orderType": "attackMove", "to": "m:l1" },
               { "type": "dialog", "lines": [ { "id": "pv1", "speaker": "clanElder", "seconds": 6 }, { "id": "pv2", "speaker": "colonialGovernor", "seconds": 5 },
-                                             { "id": "pv3", "speaker": "reyes", "seconds": 5 }, { "id": "pv4c", "speaker": "lena", "seconds": 5, "coopOnly": true } ] },
+                                             { "id": "pv3", "speaker": "reyes", "seconds": 5 }, { "id": "rl11", "speaker": "lena", "seconds": 7, "soloOnly": true }, { "id": "pv4c", "speaker": "lena", "seconds": 5, "coopOnly": true } ] },
               { "type": "hint", "textKey": "mission.Z04.hint.provoked", "seconds": 10 } ] },
     { "id": "bridgeLost", "when": { "type": "destroyed", "target": "tag:bridge" },
       "do": [ { "type": "objective", "id": "bridge", "state": "failed" },
@@ -142,7 +142,7 @@
       "do": [ { "type": "objective", "id": "zone", "state": "done" }, { "type": "objective", "id": "colony", "state": "done" },
               { "type": "objective", "id": "bridge", "state": "doneIfActive" }, { "type": "objective", "id": "natives", "state": "doneIfActive" },
               { "type": "cinematic", "id": "arkLanding", "steps": [ { "at": "m:l1", "zoom": 0.6, "seconds": 7, "titleKey": "mission.Z04.cine.land" } ] },
-              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "colonialGovernor", "seconds": 5 }, { "id": "v2", "speaker": "reyes", "seconds": 5 },
+              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "colonialGovernor", "seconds": 5 }, { "id": "v2", "speaker": "reyes", "seconds": 5 }, { "id": "rl12", "speaker": "lena", "seconds": 6, "soloOnly": true },
                                              { "id": "v3c", "speaker": "lena", "seconds": 6, "coopOnly": true } ] },
               { "type": "if", "cond": { "type": "flag", "id": "provoked", "is": false },
                 "do": [ { "type": "dialog", "lines": [ { "id": "v4", "speaker": "clanElder", "seconds": 6 } ] } ],

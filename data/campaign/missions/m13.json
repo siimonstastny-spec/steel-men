@@ -96,7 +96,7 @@
   "triggers": [
     { "id": "intro", "when": { "type": "time", "atLeast": 1 },
       "do": [ { "type": "timer", "id": "firstRaid", "op": "start" },
-              { "type": "dialog", "lines": [ { "id": "i1", "speaker": "engineer", "seconds": 8 }, { "id": "i2", "speaker": "ilja", "seconds": 6.5 },
+              { "type": "dialog", "lines": [ { "id": "i1", "speaker": "engineer", "seconds": 8 }, { "id": "i2", "speaker": "ilja", "seconds": 6.5 }, { "id": "rm33", "speaker": "mira", "seconds": 8, "soloOnly": true },
                                              { "id": "i3c", "speaker": "mira", "seconds": 6.5, "coopOnly": true }, { "id": "i4c", "speaker": "ilja", "seconds": 5.5, "coopOnly": true } ] },
               { "type": "cameraLook", "at": "m:t1" },
               { "type": "hint", "textKey": "mission.M13.hint.routes", "seconds": 14 } ] },
@@ -202,7 +202,7 @@
                            { "at": "start:1", "zoom": 0.8, "seconds": 9, "titleKey": "mission.M13.cine.s3", "speaker": "ilja" } ] },
               { "type": "dialog", "lines": [ { "id": "o1", "speaker": "ilja", "seconds": 7 }, { "id": "o2", "speaker": "engineer", "seconds": 6 },
                                              { "id": "o3", "speaker": "selene", "seconds": 6 }, { "id": "o4c", "speaker": "mira", "seconds": 6, "coopOnly": true },
-                                             { "id": "o5", "speaker": "ilja", "seconds": 6 } ] },
+                                             { "id": "o5", "speaker": "ilja", "seconds": 6 }, { "id": "rm34", "speaker": "mira", "seconds": 8, "soloOnly": true } ] },
               { "type": "after", "seconds": 34, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:s1", "startAt": [196, 172], "split": "byDistance", "coefficient": 1.4, "maxUnits": 200,
             "objectives": [ { "id": "reach", "patch": { "textKey": "mission.M13.obj.reachCoop", "count": 2 } } ],

@@ -8,7 +8,7 @@
 //                        missing – 'open' on a wall marker (substrate `B`, DESIGN 2.2), else 'keep'
 // Gate state = scenario flag `gate:<markerId>` (hashed, O(1) for `gateOpen`); set by the `gate` action and when an entity
 // on that marker is destroyed with nav 'open'.
-import { MAPS } from '../../../config.js';
+import { MAPS, C7_GATE } from '../../../config.js';
 
 export const NAV_OPEN = 'open';
 export const NAV_CLOSE = 'close';
@@ -53,6 +53,16 @@ export function entityPlacedOnWall(map, rect) {
   map?.setWallOverride?.(rect, { los: true, visual: true });
 }
 
+/**
+ * [C7-gate] Clear height under the lintel of a destroyed gate entity: entities.json `clearHeight`, else C7_GATE.clearHeight
+ * for the entity ids in C7_GATE.lintelEntities; undefined = no lintel (the opening is free for everybody).
+ */
+export function lintelHeight(entity) {
+  const own = entity?.def?.clearHeight; // only a real number (null / '' must not become 0)
+  if (typeof own === 'number' && Number.isFinite(own)) return own;
+  return C7_GATE.lintelEntities.includes(entity?.entityId) ? C7_GATE.clearHeight : undefined;
+}
+
 /** ScenarioEntity.destroy (inside the tick): applies `nav` of the destroyed entity */
 export function applyEntityNav(entity) {
   const world = entity.world;
@@ -62,6 +72,9 @@ export function applyEntityNav(entity) {
   const mode = navModeOf(entity);
   if (mode === NAV_OPEN || entity.gateOpen) { // an opened gate stays open when destroyed
     map.setWallOverride(rect, { nav: true, los: true, visual: true });
+    // [C7-gate] the ruin keeps its lintel: mechs taller than the clear height cannot pass (crews / vehicles can)
+    const clear = lintelHeight(entity);
+    if (clear !== undefined) map.blockArea(rect, { clearHeight: clear });
     if (entity.markerId && world.scenario?.setFlag && !world.scenario.disposed) world.scenario.setFlag(gateFlag(entity.markerId), true);
     return;
   }

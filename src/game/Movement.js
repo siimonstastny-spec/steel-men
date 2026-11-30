@@ -1,6 +1,6 @@
 // Steel Men – unit collisions, path following and "give up when blocked" for move orders
 import * as THREE from 'three';
-import { MOVEMENT, PATHFINDING, VEHICLE, MAPS, JUMP_JET, FORMATION, TERRAIN_COST } from '../config.js';
+import { MOVEMENT, PATHFINDING, VEHICLE, MAPS, JUMP_JET, FORMATION, TERRAIN_COST, C7_CORNER } from '../config.js';
 import { clampToArea, confineUnits } from './PreBuild.js';
 import { collisionReach } from './Pathfinding.js';
 import { updateGroupOnce, noteLeaderPath, memberSpeedCap, leaderHeld } from './Formation.js';
@@ -244,11 +244,13 @@ function groundPath(unit, order, goal, ignore, dt) {
   const wp = plan.waypoints;
   // Drop reached waypoints, and skip ahead when the next one is already in plain sight
   // ([A14-terrain] and the straight leg is not dearer over the terrain than the planned one: no cutting through mud)
+  // ([C7-corner] the inflated shapes are built once per call – the list does not depend on the unit's position)
+  let shapes = null;
   while (wp.length) {
     const near = Math.hypot(wp[0].x - unit.position.x, wp[0].z - unit.position.z) <= PATHFINDING.waypointReach;
     const next = wp[1] ?? end;
-    if (near || (nav.segmentClear(unit.position, next, nav.shapesFor(unit.radius, ignoreList(unit, ignore), canCrossRift(unit), unit))
-      && nav.shortcutOk(unit.position, wp[0], next, cls))) wp.shift();
+    if (!near) shapes ??= nav.shapesFor(unit.radius, ignoreList(unit, ignore), canCrossRift(unit), unit);
+    if (near || (nav.segmentClear(unit.position, next, shapes) && nav.shortcutOk(unit.position, wp[0], next, cls))) wp.shift();
     else break;
   }
   IGNORE.length = 0;
@@ -256,6 +258,28 @@ function groundPath(unit, order, goal, ignore, dt) {
   const point = wp[0] ?? end;
   const fly = wp.length ? wp[0].fly === true : plan.goalFly === true;
   const hop = wp.length ? wp[0].hop === true : plan.goalHop === true;
+  // [C7-corner] Pushed off its planned leg (crowding at a wall corner), a unit heading straight for its next point could cut
+  // through the corner (nothing else keeps units out of walls). When that line crosses an obstacle: re-plan from here (at
+  // most every C7_CORNER.replanTicks; in between the unit holds). A fresh plan is trusted as it is (never a freeze loop).
+  // Checked every C7_CORNER.checkTicks ticks (shifted per eid), on a fresh plan and while waiting; the shapes built above are
+  // reused (built here only when the waypoint loop did not need them).
+  // A unit waiting for its re-plan keeps holding between the checks (order.legHold).
+  const tick = unit.world.tick;
+  const checkLeg = C7_CORNER.legCheck && !fly && !hop && !unit.hopping && !plan.noLegCheck;
+  if (!checkLeg) order.legHold = false;
+  else if (replan || order.legHold || (tick + (unit.eid ?? 0)) % C7_CORNER.checkTicks === 0) {
+    shapes ??= nav.shapesFor(unit.radius, ignoreList(unit, ignore), canCrossRift(unit), unit);
+    IGNORE.length = 0;
+    if (nav.segmentClear(unit.position, point, shapes)) order.legHold = false;
+    else if (replan) { plan.noLegCheck = true; order.legHold = false; } // fresh plan: trusted as it is
+    else if (tick - (order.legReplanTick ?? -Infinity) >= C7_CORNER.replanTicks) {
+      order.legReplanTick = tick;
+      order.legHold = false;
+      order.nav = null;
+      return groundPath(unit, order, goal, ignore, 0);
+    } else order.legHold = true;
+  }
+  const hold = order.legHold === true;
   let remaining = Math.hypot(point.x - unit.position.x, point.z - unit.position.z);
   let prev = point;
   for (let i = 1; i <= wp.length; i++) {
@@ -269,6 +293,7 @@ function groundPath(unit, order, goal, ignore, dt) {
   GROUND_PATH.final = wp.length === 0;
   GROUND_PATH.fly = fly;
   GROUND_PATH.hop = hop;
+  if (hold) holdStill(unit, GROUND_PATH); // [C7-corner] waits for its re-plan (remaining stays the path length)
   return GROUND_PATH;
 }
 

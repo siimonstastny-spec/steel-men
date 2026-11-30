@@ -1,7 +1,7 @@
 {
   "id": "Z09", "map": "C_Z09",
   "titleKey": "mission.Z09.title", "briefingKey": "mission.Z09.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "rl25", "speaker": "lena", "seconds": 11.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 2200, "energy": 600 },
@@ -83,7 +83,7 @@
       "do": [ { "type": "objective", "id": "nests", "state": "done" }, { "type": "dialog", "lines": [ { "id": "n2", "speaker": "engineer", "seconds": 5 } ] } ] },
     { "id": "dome1", "when": { "type": "destroyed", "target": "tag:dome", "atLeast": 1 },
       "do": [ { "type": "objective", "id": "domes", "progress": { "set": 1 } },
-              { "type": "dialog", "lines": [ { "id": "d1", "speaker": "ilja", "seconds": 6 }, { "id": "d2", "speaker": "reyes", "seconds": 5 },
+              { "type": "dialog", "lines": [ { "id": "d1", "speaker": "ilja", "seconds": 6 }, { "id": "d2", "speaker": "reyes", "seconds": 5 }, { "id": "rl26", "speaker": "lena", "seconds": 6, "soloOnly": true },
                                              { "id": "d3c", "speaker": "lena", "seconds": 7, "coopOnly": true } ] } ] },
     { "id": "hawksLate", "when": { "type": "timer", "id": "hawks", "is": "expired" },
       "do": [ { "type": "objective", "id": "hawks", "state": "failed" }, { "type": "dialog", "lines": [ { "id": "hl1", "speaker": "councilHawk", "seconds": 5 } ] } ] },
@@ -92,7 +92,7 @@
     { "id": "win", "when": { "type": "destroyed", "target": "tag:dome" },
       "do": [ { "type": "objective", "id": "domes", "state": "done" }, { "type": "objective", "id": "ally", "state": "doneIfActive" },
               { "type": "objective", "id": "hawks", "state": "doneIfActive" }, { "type": "timer", "id": "hawks", "op": "stop" },
-              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "reyes", "seconds": 6 }, { "id": "v2", "speaker": "venusCommander", "seconds": 5 }, { "id": "v3", "speaker": "councilHawk", "seconds": 5 },
+              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "reyes", "seconds": 6 }, { "id": "v2", "speaker": "venusCommander", "seconds": 5 }, { "id": "v3", "speaker": "councilHawk", "seconds": 5 }, { "id": "rl27", "speaker": "lena", "seconds": 8, "soloOnly": true },
                                              { "id": "v4c", "speaker": "lena", "seconds": 7, "coopOnly": true } ] },
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [138, 26], "split": "byDistance",

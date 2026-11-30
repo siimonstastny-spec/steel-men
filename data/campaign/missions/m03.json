@@ -1,7 +1,7 @@
 {
   "id": "M03", "map": "C_M03",
   "titleKey": "mission.M03.title", "briefingKey": "mission.M03.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "ilja", "seconds": 4.5 }, { "id": "b2", "speaker": "venusCommander", "seconds": 6 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "ilja", "seconds": 4.5 }, { "id": "b2", "speaker": "venusCommander", "seconds": 6 }, { "id": "rm06", "speaker": "mira", "seconds": 6.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 2000, "energy": 500 },
@@ -76,7 +76,7 @@
               { "type": "if", "cond": { "type": "counter", "id": "landings", "atLeast": 7 },
                 "do": [ { "type": "timer", "id": "landing", "op": "stop" } ], "else": [ { "type": "timer", "id": "landing", "op": "restart" } ] } ] },
     { "id": "fuelBlown", "when": { "type": "destroyed", "target": "tag:fuel" },
-      "do": [ { "type": "objective", "id": "fuel", "state": "done" }, { "type": "dialog", "lines": [ { "id": "f1", "speaker": "ilja", "seconds": 4 } ] } ] },
+      "do": [ { "type": "objective", "id": "fuel", "state": "done" }, { "type": "dialog", "lines": [ { "id": "f1", "speaker": "ilja", "seconds": 4 }, { "id": "rm07", "speaker": "mira", "seconds": 5.5, "soloOnly": true } ] } ] },
     { "id": "streetBlocked", "when": { "type": "destroyed", "target": "tag:streetCrane" },
       "do": [ { "type": "objective", "id": "street", "state": "done" }, { "type": "dialog", "lines": [ { "id": "s1", "speaker": "venusCommander", "seconds": 5 } ] } ] },
     { "id": "allyDown", "when": { "type": "eliminated", "side": "venus" },
@@ -84,7 +84,7 @@
     { "id": "win", "when": { "type": "destroyed", "target": "tag:portHQ" },
       "do": [ { "type": "objective", "id": "port", "state": "done" }, { "type": "objective", "id": "ally", "state": "doneIfActive" },
               { "type": "timer", "id": "landing", "op": "stop" }, { "type": "timer", "id": "firstLanding", "op": "stop" },
-              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "ilja", "seconds": 5 }, { "id": "v2", "speaker": "venusCommander", "seconds": 5 },
+              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "ilja", "seconds": 5 }, { "id": "v2", "speaker": "venusCommander", "seconds": 5 }, { "id": "rm08", "speaker": "mira", "seconds": 5.5, "soloOnly": true },
                                              { "id": "v3c", "speaker": "mira", "seconds": 5, "coopOnly": true } ] },
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [42, 178], "split": "byDistance" },

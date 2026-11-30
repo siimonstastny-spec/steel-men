@@ -3,12 +3,14 @@
 // now (data/ai/armies.json: role weights, cost limits, score weights) – no part or faction names in the code.
 // Everything is queued through the production commands after world.production.check() says they can run; the
 // resources Construction keeps for its next building (bb.reserved) are not spent on normal-priority items.
-import { AI, ARMS } from '../../config.js';
+import { AI, ARMS, AI_TECH } from '../../config.js';
 import { partStats, weaponDps, unitStats, applyArmor, crewStats } from '../../data/Stats.js';
 import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, stockKey, armModel, catalogSlot } from '../../game/PartStock.js';
 import { PRODUCES, REASON } from '../../game/Production.js';
+import { terrainClassOf } from '../../game/TerrainTypes.js';
 import { PRIORITY, weightedPick, affordsAbove, weaponDefsOf } from '../util.js';
-import { vehicleMatches, resolveVehicles, hitsAir } from '../AiData.js';
+import { vehicleMatches, resolveVehicles, hitsAir, merge } from '../AiData.js';
+import { a10Active } from './Tech.js';
 
 /** Items a producer may hold before the AI queues more there (keeps queues short and flexible) */
 const MAX_AI_QUEUE = 2;
@@ -47,7 +49,9 @@ export class ProductionManager {
       this.listenProd = this.prod;
     }
     if (!this.unlisten) this.#trackFinished(now);
+    this.#updateSurplus();
     this.#airPlan(now);
+    this.#vehicleHold(now);
     this.#vehicles(now);
     this.#releasePopulation(now);
     // v4: economy hold (Economy #econ: too few trucks) – no crews, parts or robots until the trucks are ordered
@@ -114,6 +118,156 @@ export class ProductionManager {
   /** Removes the completion listener (AiPlayer.stop) */
   dispose() { this.unlisten?.(); this.unlisten = null; }
 
+  // ---------- [A10-tech] surplus, combat vehicle hold, score ----------
+
+  /**
+   * Surplus mode (armies.json surplus): after the opening, outside the economy hold, ore ≥ surplus.ore and energy ≥
+   * surplus.energy (off again below AI_TECH.surplusOffShare of both). Meanwhile: dearer loadouts (mechCostFactor ×
+   * the phase limits), every part factory, extraPlans more robot plans, vehicleShareFactor × combat vehicles, the
+   * strongest vehicles (surplusCostExponent); Tech.js reads bb.surplus and wants more production lines.
+   */
+  #updateSurplus() {
+    const ai = this.ai;
+    const cfg = ai.armies.surplus;
+    const eco = ai.world.economy;
+    let on = false;
+    if (eco && a10Active(ai, cfg) && ai.bb.openingDone && !ai.bb.econ?.hold) {
+      const share = this.surplus ? AI_TECH.surplusOffShare : 1;
+      on = eco.amount(this.team, 'ore') >= (cfg.ore ?? Infinity) * share && eco.amount(this.team, 'energy') >= (cfg.energy ?? 0) * share;
+    }
+    if (on !== Boolean(this.surplus)) ai.note(on ? 'surplus on – more lines, dearer parts' : 'surplus off');
+    this.surplus = on;
+    ai.bb.surplus = on;
+  }
+
+  /**
+   * Combat vehicle hold (armies.json vehicles.hold): a combat vehicle refused for population / money since
+   * afterSeconds (last refusal at most staleSeconds ago) gets its supply and cost kept free for maxSeconds – crews
+   * (and so robot assembly) and normal-priority parts leave them, Economy counts the supply in its headroom
+   * (bb.airPopReserve) and builds supply first – then cooldown s without a hold. A15: Mars' only combat vehicles cost
+   * 460+ and 5 population; the free headroom (supplyHeadroom 8 − the aircraft reserve) always went to crews first.
+   */
+  #vehicleHold(now) {
+    const ai = this.ai;
+    const vcfg = ai.armies.vehicles;
+    const cfg = vcfg?.hold;
+    this.vehPop = 0;
+    this.vehCost = null;
+    if (this.vehWaitSince === null || this.vehWaitSince === undefined || !cfg || !a10Active(ai, vcfg)) return;
+    const waited = now - this.vehWaitSince;
+    if (now - (this.vehFailAt ?? -Infinity) > (cfg.staleSeconds ?? Infinity)) {
+      this.vehWaitSince = null; // not tried any more (want met, trucks first …)
+    } else if (waited >= (cfg.afterSeconds ?? Infinity) + (cfg.maxSeconds ?? 0)) {
+      this.vehWaitSince = null;
+      this.vehHoldUntil = now + (cfg.cooldown ?? 0);
+      ai.note('combat vehicle hold ended');
+    } else if (waited >= (cfg.afterSeconds ?? Infinity) && ai.bb.state !== 'defend') {
+      if (!this.vehHolding) ai.note('combat vehicle hold – population and ore kept for it');
+      this.vehPop = this.vehWait?.supply ?? 0;
+      this.vehCost = this.vehWait?.cost ?? null;
+      this.vehHolds = (this.vehHolds ?? 0) + 1;
+    }
+    this.vehHolding = this.vehPop > 0 || this.vehCost !== null;
+    ai.bb.airPopReserve = (this.airPop ?? 0) + this.vehPop;
+  }
+
+  /** A combat vehicle was tried (#vehicles): issued ends the wait; refused for population / money starts it */
+  #vehicleTried(issued, now) {
+    if (issued) { this.vehWaitSince = null; return; }
+    if (this.lastFail !== REASON.population && this.lastFail !== REASON.resources) return;
+    // [A10-tech r2] hold.maxHave: only a team with (almost) no combat vehicle holds crews / parts for one – Z hard
+    // poured robots' population and ore into replacing lost light tanks (A10 tournament: 0/4 wins)
+    const max = this.ai.armies.vehicles?.hold?.maxHave;
+    if (max !== undefined && this.#haveVehicles('@combatVehicle') >= max) { this.vehWaitSince = null; return; }
+    this.vehFailAt = now;
+    if ((this.vehWaitSince === null || this.vehWaitSince === undefined) && now >= (this.vehHoldUntil ?? -Infinity)) this.vehWaitSince = now;
+    this.vehWait ??= { supply: 0, cost: null };
+    this.vehWait.supply = this.lastSupply ?? 0;
+    this.vehWait.cost = this.lastCost;
+  }
+
+  /** Money normal-priority items leave: the waiting aircraft (E1) and the held combat vehicle (one reused object) */
+  #partKeep(what) {
+    const air = what !== '@aircraft' ? this.airCost : null;
+    const veh = what !== '@aircraft' && what !== '@combatVehicle' ? this.vehCost : null;
+    if (!veh) return air;
+    if (!air) return veh;
+    const buf = this.keepBuf ??= {};
+    for (const r in buf) buf[r] = 0;
+    for (const r in air) buf[r] = (buf[r] ?? 0) + (air[r] ?? 0);
+    for (const r in veh) buf[r] = (buf[r] ?? 0) + (veh[r] ?? 0);
+    return buf;
+  }
+
+  /** Loadout score weights: armies.json score, for campaign AIs with armies.json campaignScore merged in (A16 values) */
+  #scoreCfg() {
+    const armies = this.ai.armies;
+    if (this.scoreSrc !== armies) {
+      this.scoreSrc = armies;
+      this.scoreCfg = this.ai.campaign && armies.campaignScore ? merge(armies.score, armies.campaignScore) : armies.score;
+    }
+    return this.scoreCfg;
+  }
+
+  /**
+   * score.abilityShare { ability type / movement type: wanted army share }: factor 0..1 of that feature's score bonus
+   * = 1 − (own robots + robots in assembly + plans having it) / (all of them × share) – the deflector / photon jets show
+   * up in part of the army instead of all or none. null without the table. Reused object.
+   */
+  #abilityScale(w) {
+    const target = w.abilityShare;
+    if (!target) return null;
+    const count = this.abilityCount ??= {};
+    const scale = this.abilityScaleBuf ??= {};
+    for (const k in target) count[k] = 0;
+    let total = 0;
+    for (const m of this.ai.perception.own.mechs) total += this.#countFeatures(m.loadout, target, count);
+    for (const i of this.#items('mech')) total += this.#countFeatures(i.loadout, target, count);
+    for (const plan of this.plans) total += this.#countFeatures(plan.loadout, target, count);
+    for (const k in target) scale[k] = total > 0 ? (target[k] > 0 ? Math.max(0, 1 - count[k] / (total * target[k])) : 0) : 1;
+    return scale;
+  }
+
+  /** Adds a loadout's features (deflect…, legs movement type) to `count`; 1 = counted, 0 = no loadout */
+  #countFeatures(loadout, target, count) {
+    if (!loadout) return 0;
+    for (const k in target) {
+      let has = false;
+      for (const slot of MECH_SLOTS) {
+        const path = loadout[slot];
+        if (!path) continue;
+        const st = this.#stat(path, slot);
+        if (slot === 'legs' && st?.mobility?.movementType === k) { has = true; break; }
+        if ((st?.abilities ?? []).some((a) => a.type === k)) { has = true; break; }
+      }
+      if (has) count[k]++;
+    }
+    return 1;
+  }
+
+  /**
+   * [A10-tech r2] Cost exponent of the loadout value: score.rich { ore, energy, costExponent, difficulties } – a team
+   * of one of `difficulties` (difficulty id) with at least that much ore and energy in store weighs cost less, so the
+   * researched torsos / legs beat the cheap Basic ones (tournament: 80–90 % Basic/Basic robots on hard). Else
+   * score.costExponent.
+   */
+  #costExponent(w) {
+    const rich = w.rich;
+    const ai = this.ai;
+    if (!a10Active(ai, rich) || (rich.difficulties && !rich.difficulties.includes(ai.diff.id))) return w.costExponent;
+    const eco = ai.world.economy;
+    if (!eco || eco.amount(this.team, 'ore') < (rich.ore ?? Infinity) || eco.amount(this.team, 'energy') < (rich.energy ?? 0)) return w.costExponent;
+    this.richPlans = (this.richPlans ?? 0) + 1;
+    return rich.costExponent ?? w.costExponent;
+  }
+
+  /** armies.json terrain on: map speed factor of a chassis class ^ terrain.weight (1 when off / unknown class) */
+  #terrainFactor(cls) {
+    const cfg = this.ai.armies.terrain;
+    if (!a10Active(this.ai, cfg)) return 1;
+    return (this.ai.perception.terrainFactors()[cls] ?? 1) ** (cfg.weight ?? 0);
+  }
+
   /** Finished own producers of `what`, least busy first (only those with room in the AI's short queue) */
   #producers(what, limit = Infinity) {
     return this.prod.producersOf(this.team, what).slice(0, limit)
@@ -132,7 +286,8 @@ export class ProductionManager {
     const econExempt = what === '@harvester' || bb.state === 'defend';
     const reserved = priority >= PRIORITY.high ? (econExempt ? {} : (bb.econReserve ?? {})) : (bb.reserved ?? {});
     // [E1] parts (normal priority, not the aircraft itself) leave the ore of an aircraft that waits for money
-    const air = priority < PRIORITY.high && what !== '@aircraft' && bb.state !== 'defend' ? this.airCost : null;
+    // [A10-tech] … and of a held combat vehicle (#vehicleHold)
+    const air = priority < PRIORITY.high && bb.state !== 'defend' ? this.#partKeep(what) : null;
     const ok = affordsAbove(eco, this.team, cost, reserved, air);
     if (!ok && priority >= PRIORITY.high && !econExempt && Object.keys(bb.econReserve ?? {}).length) this.econReserved = (this.econReserved ?? 0) + 1;
     return ok;
@@ -154,6 +309,7 @@ export class ProductionManager {
     const res = this.prod.check({ ...cmd, team: this.team });
     this.lastFail = '';
     this.lastCost = res.cost ?? null; // [A1-5] #parts: was it a part with an energy cost?
+    this.lastSupply = res.supply ?? 0; // [A10-tech] combat vehicle hold
     if (!res.ok) {
       this.lastFail = res.reason;
       if (res.reason === REASON.resources) this.#starve(res.cost);
@@ -187,11 +343,18 @@ export class ProductionManager {
     const own = ai.perception.own;
     const wants = { ...ai.bb.minVehicles };
     if (ai.bb.openingDone && ai.diff.combatVehicleShare > 0) {
-      wants['@combatVehicle'] = Math.floor(own.crewedMechs.length * ai.diff.combatVehicleShare);
+      const k = this.surplus ? (ai.armies.surplus?.vehicleShareFactor ?? 1) : 1; // [A10-tech] surplus: more vehicles
+      wants['@combatVehicle'] = Math.floor(own.crewedMechs.length * ai.diff.combatVehicleShare * k);
+      // [A10-tech r2] armies.json vehicles.maxPerMech: the army stays mostly robots whatever the share / surplus
+      const vcfg = ai.armies.vehicles;
+      if (a10Active(ai, vcfg) && vcfg.maxPerMech !== undefined) {
+        wants['@combatVehicle'] = Math.min(wants['@combatVehicle'], Math.floor(own.crewedMechs.length * vcfg.maxPerMech));
+      }
     }
     // [P2711-W4] the attack plan's raid wants its cheap combat vehicles (#vehicleFor picks the cheapest) before the army
     const raid = ai.attackPlan?.raidVehiclesWanted(now) ?? 0;
-    if (raid > (wants['@combatVehicle'] ?? 0)) wants['@combatVehicle'] = raid;
+    let raidPick = false; // [A10-tech] raid vehicles: cheap by armies.json vehicles.raidCostExponent
+    if (raid > (wants['@combatVehicle'] ?? 0)) { wants['@combatVehicle'] = raid; raidPick = true; }
     // R3 (difficulty.air): aircraft – the number #airPlan wants
     const waited = this.airWaitsForPopulation;
     this.airWaitsForPopulation = false;
@@ -223,14 +386,16 @@ export class ProductionManager {
       let factory = null;
       let id = null;
       for (const f of candidates) {
-        id = this.#vehicleFor(value, f);
+        id = this.#vehicleFor(value, f, raidPick);
         if (id) { factory = f; break; }
       }
       if (!id) continue;
       const priority = value === '@combatVehicle' || value === '@aircraft' ? PRIORITY.normal : PRIORITY.high;
       const cmd = { type: 'queueUnit', producer: factory.eid, kind: 'vehicle', unitId: id };
       // [E1] combat vehicles leave the aircraft reserve free; trucks / builders (economy) do not wait for it
-      const issued = this.#try(cmd, priority, value, { popReserve: value === '@combatVehicle' });
+      // [A10-tech] 'air': only the aircraft reserve, not the population held for this very vehicle
+      const issued = this.#try(cmd, priority, value, { popReserve: value === '@combatVehicle' ? 'air' : false });
+      if (value === '@combatVehicle') this.#vehicleTried(issued, now);
       if (issued || value !== '@aircraft') return; // one per think: the factory list changed
       if (this.lastFail === REASON.population) {
         // the population is full (the reserve came too late or the army took no losses): crews and combat vehicles
@@ -312,7 +477,10 @@ export class ProductionManager {
     return n;
   }
 
-  /** Does a unit of `supply` fit next to the population kept for aircraft? (reserve false: only the real free room) */
+  /**
+   * Does a unit of `supply` fit next to the population kept for aircraft? (reserve false: only the real free room;
+   * true: also the held combat vehicle's, [A10-tech] 'air': only the aircraft reserve)
+   */
   #fitsPopulation(supply, reserve = true) {
     if (!(supply > 0)) return true;
     return this.#freePopulation(reserve) >= supply;
@@ -331,7 +499,8 @@ export class ProductionManager {
     for (const s of this.spawning) {
       if (s.until > this.ai.now && !(s.eid != null && world.entityById(s.eid))) spawning += s.supply;
     }
-    return eco.populationCap(this.team) - eco.populationUsed(this.team) - spawning - (reserve ? (this.airPop ?? 0) : 0);
+    const keep = reserve === 'air' ? (this.airPop ?? 0) : reserve ? (this.airPop ?? 0) + (this.vehPop ?? 0) : 0;
+    return eco.populationCap(this.team) - eco.populationUsed(this.team) - spawning - keep;
   }
 
   /**
@@ -360,19 +529,34 @@ export class ProductionManager {
     this.ai.note(`cancel ${item.kind} ${item.unitId ?? ''} – population for an aircraft`);
   }
 
-  /** Vehicle id for a role: cheapest truck / builder, the best value combat vehicle the factory can make */
-  #vehicleFor(value, factory) {
+  /**
+   * Vehicle id for a role: cheapest truck / builder, the best value combat vehicle the factory can make.
+   * [A10-tech] armies.json vehicles: value = √(hp × dps × (1 + rangeBonus × range)) / cost^costExponent (raids:
+   * raidCostExponent, surplus: surplusCostExponent) – with exponent 1 (before) the cheapest T1 tank always won, so no
+   * T2 / T3 vehicle was ever made; armies.json terrain: × map speed factor of its chassis class ^ weight (hover on mud).
+   */
+  #vehicleFor(value, factory, raid = false) {
     const ai = this.ai;
     const usable = resolveVehicles(value, ai.race, ai.teamUnlocks).filter((id) => {
       const r = this.prod.check({ type: 'queueUnit', team: this.team, producer: factory.eid, kind: 'vehicle', unitId: id }).reason;
       return r !== REASON.locked && r !== REASON.producer && r !== REASON.requires;
     });
+    const vcfg = a10Active(ai, ai.armies.vehicles) ? ai.armies.vehicles : null;
+    const exp = !vcfg ? 1 : raid ? (vcfg.raidCostExponent ?? 1)
+      : this.surplus ? (vcfg.surplusCostExponent ?? vcfg.costExponent ?? 1) : (vcfg.costExponent ?? 1);
     const scored = usable.map((id) => {
       const s = unitStats('vehicles', id, ai.race, this.team);
       const cost = (s.cost?.ore ?? 0) + (s.cost?.energy ?? 0);
-      const dps = groundWeapons(s).reduce((sum, w) => sum + weaponDps(w), 0);
+      const weapons = groundWeapons(s);
+      const dps = weapons.reduce((sum, w) => sum + weaponDps(w), 0);
       const combat = value === '@combatVehicle' || value === '@aircraft';
-      const score = combat ? Math.sqrt(s.hp * dps) / Math.max(1, cost) : -cost;
+      let score = -cost;
+      if (combat && !vcfg) score = Math.sqrt(s.hp * dps) / Math.max(1, cost);
+      else if (combat) {
+        const range = weapons.reduce((m, w) => Math.max(m, w.range ?? 0), 0);
+        score = Math.sqrt(s.hp * dps * (1 + (vcfg.rangeBonus ?? 0) * range)) / Math.max(1, cost) ** exp
+          * this.#terrainFactor(terrainClassOf(s));
+      }
       return { id, score };
     });
     scored.sort((a, b) => b.score - a.score);
@@ -420,7 +604,8 @@ export class ProductionManager {
     const early = !bays.length && this.prod.producersOf(this.team, PRODUCES.part).some((s) => s.complete);
     if (!bays.length && !early) { this.mechWhy = 'no bay'; return; }
     this.#dropStalePlans(now);
-    while (this.plans.length < bays.length + 1) {
+    const extra = this.surplus ? (this.ai.armies.surplus?.extraPlans ?? 0) : 0; // [A10-tech] surplus: more plans in work
+    while (this.plans.length < bays.length + 1 + extra) {
       const plan = this.#planFromStock() ?? (this.#antiAirWanted() ? this.#makeAntiAirPlan() : null) ?? this.#makePlan(now);
       if (!plan) break;
       plan.since = now;
@@ -437,14 +622,46 @@ export class ProductionManager {
   /** [A1-5] Was a part with an energy cost held back (resources / budget) within AI.mechEnergy.energyTightSeconds? */
   #energyTight(now) { return now - (this.energyHeldAt ?? -Infinity) < AI.mechEnergy.energyTightSeconds; }
 
-  /** [A1-5] Energy cost of a plan's parts (stock keys; both arms count) */
-  #planEnergy(plan) {
+  /**
+   * [A1-5] Energy cost of a plan's parts (stock keys; both arms count). [A10-tech r2] missingOnly: only parts not in
+   * `stock` yet (a plan whose energy parts are made does not wait for energy any more)
+   */
+  #planEnergy(plan, stock = null) {
     let energy = 0;
     for (const slot of MECH_SLOTS) {
       const path = plan.loadout[slot];
-      if (path) energy += this.#stat(path, slot)?.cost?.energy ?? 0;
+      if (!path) continue;
+      if (stock) {
+        const key = stockKey(path);
+        const n = stock.get(key) ?? 0;
+        if (n > 0) { stock.set(key, n - 1); continue; } // counted as made (the copy is used up per plan)
+      }
+      energy += this.#stat(path, slot)?.cost?.energy ?? 0;
     }
     return energy;
+  }
+
+  /** [A10-tech r2] Is energy (not ore) what a part of `cost` lacks above the reserves it must leave? */
+  #energyMissing(cost, what) {
+    const eco = this.ai.world.economy;
+    if (!eco || eco.infiniteResources) return false;
+    const keep = (this.ai.bb.reserved?.energy ?? 0) + (this.#partKeep(what)?.energy ?? 0);
+    return eco.amount(this.team, 'energy') - keep < (cost.energy ?? 0);
+  }
+
+  /**
+   * [A10-tech r2] Parts wait for energy: bb.powerRequest asks Economy for armies.json energy.requestUse energy/s more
+   * (the larger of this and a running Construction request, for difficulty.power.requestSeconds). Part production is no
+   * building consumer, so the power plan never counted it – robots waited for energy that no plant was planned for.
+   */
+  #requestPower(now, cfg) {
+    const use = cfg.requestUse ?? 0;
+    if (!(use > 0)) return;
+    const bb = this.ai.bb;
+    bb.powerRequest ??= { use: 0, until: -Infinity };
+    if (bb.powerRequest.until <= now) bb.powerRequest.use = 0;
+    bb.powerRequest.use = Math.max(bb.powerRequest.use, use);
+    bb.powerRequest.until = Math.max(bb.powerRequest.until, now + (this.ai.diff.power?.requestSeconds ?? cfg.requestSeconds ?? 0));
   }
 
   /**
@@ -454,8 +671,13 @@ export class ProductionManager {
   #dropStalePlans(now) {
     if (!this.plans.length || !this.#energyTight(now)) return;
     const before = this.plans.length;
-    this.plans = this.plans.filter((plan) => plan.role === 'stock' || now - (plan.since ?? now) < AI.mechEnergy.planStaleSeconds
-      || this.#planEnergy(plan) <= 0);
+    // [A10-tech r2] armies.json energy: a later drop (dropAfter s) and only the energy of parts still to make counts
+    const ecfg = this.ai.armies.energy;
+    const a10 = a10Active(this.ai, ecfg);
+    const stale = a10 ? (ecfg.dropAfter ?? AI.mechEnergy.planStaleSeconds) : AI.mechEnergy.planStaleSeconds;
+    const stock = a10 ? this.#stockCopy() : null;
+    this.plans = this.plans.filter((plan) => plan.role === 'stock' || now - (plan.since ?? now) < stale
+      || this.#planEnergy(plan, stock) <= 0);
     if (this.plans.length < before) {
       this.droppedPlans = (this.droppedPlans ?? 0) + before - this.plans.length;
       this.ai.note('robot plan dropped – energy tight');
@@ -537,11 +759,25 @@ export class ProductionManager {
     for (const [path, { count, slot }] of need) {
       const have = (stock?.count(this.team, path) ?? 0) + queued.filter((i) => i.path === path).length + this.#inflightCount(path);
       if (have >= count) continue;
-      const factory = this.#producers(PRODUCES.part, ai.diff.partFactoriesUsed ?? Infinity)[0];
+      // [A10-tech] surplus: every part factory (difficulty.partFactoriesUsed limits it otherwise)
+      const all = this.surplus && ai.armies.surplus?.allPartFactories;
+      const factory = this.#producers(PRODUCES.part, all ? Infinity : (ai.diff.partFactoriesUsed ?? Infinity))[0];
       if (!factory) { this.partsWhy = 'factories full'; return; }
       if (!this.#try({ type: 'queuePart', producer: factory.eid, slot, path }, PRIORITY.normal, path)) {
         this.partsWhy = this.lastFail;
-        if ((this.lastCost?.energy ?? 0) > 0 && (this.lastFail === REASON.resources || this.lastFail === 'budget')) this.energyHeldAt = ai.now;
+        // [A10-tech r2] energy tight only when energy itself is missing (before: also missing ore and the research
+        // budget – plans were dropped 40–97× a game and loadouts fell back to ore-only Basic parts); then Economy
+        // gets a power request (bb.powerRequest) so plants come
+        const ecfg = ai.armies.energy;
+        if ((this.lastCost?.energy ?? 0) > 0) {
+          if (!a10Active(ai, ecfg)) {
+            if (this.lastFail === REASON.resources || this.lastFail === 'budget') this.energyHeldAt = ai.now;
+          } else if (this.lastFail === REASON.resources && this.#energyMissing(this.lastCost, path)) {
+            this.energyHeldAt = ai.now;
+            this.energyHolds = (this.energyHolds ?? 0) + 1;
+            this.#requestPower(ai.now, ecfg);
+          }
+        }
         // [A1-5] the next part may still fit: before, one part that could not be paid (energy) stopped the parts of
         // every other plan – X hard kept 3000 ore and never got a robot
         continue;
@@ -693,7 +929,13 @@ export class ProductionManager {
     const ai = this.ai;
     const armies = ai.armies;
     const phase = armies.phases.find((p) => p.until === null || p.until === undefined || now < p.until) ?? armies.phases.at(-1);
-    const w = armies.score;
+    const w = this.#scoreCfg();
+    const scale = this.#abilityScale(w); // [A10-tech] deflect / hover bonus fades as the army gets its share
+    // [A10-tech] surplus: dearer loadouts allowed
+    const costK = this.surplus ? (armies.surplus?.mechCostFactor ?? 1) : 1;
+    const maxOre = phase.maxMechOre * costK;
+    const maxEnergy = phase.maxMechEnergy * costK;
+    const costExp = this.#costExponent(w);
     const counter = this.#counter();
     let role = weightedPick(counter.roles(phase.roles), ai.rng) ?? armies.fallbackRole;
     const opts = Object.fromEntries(PART_SLOTS.map((slot) => [slot, this.prod.partOptions(this.team, slot)]));
@@ -704,7 +946,7 @@ export class ProductionManager {
       const st = this.#stat(arm.path, ARMS.canonicalSlot);
       const weapons = groundWeapons(st);
       if (!weapons.length) {
-        const boost = abilityBoost(w, [st], NO_CLASSES);
+        const boost = abilityBoost(w, [st], NO_CLASSES, scale);
         const cost = (st.cost?.ore ?? 0) + w.energyWeight * (st.cost?.energy ?? 0);
         if (boost > 1 && (!shield || (boost - 1) / Math.max(1, cost) > shield.rate)) {
           shield = { right: armModel(arm.path, 'rightArm'), part: this.#stat(armModel(arm.path, 'rightArm'), 'rightArm'), rate: (boost - 1) / Math.max(1, cost) };
@@ -740,11 +982,15 @@ export class ProductionManager {
       fitting = fitting.concat(fitting.map((a) => ({ ...a, right: shield.right, parts: [a.parts[0], shield.part], dps: a.dps / 2 })));
     }
     // [A16] torsos: abilities armies.json values (deflect…) raise the hp share of the pre-selection
-    const torsoKey = (st) => ((st.hp + 10 * dpsOf(st)) * abilityBoost(w, [st], NO_CLASSES)) / Math.max(1, partCost(st));
+    const torsoKey = (st) => ((st.hp + 10 * dpsOf(st)) * abilityBoost(w, [st], NO_CLASSES, scale)) / Math.max(1, partCost(st));
     const torsos = opts.torso.map((e) => ({ path: e.path, st: this.#stat(e.path, 'torso') }))
       .sort((a, b) => torsoKey(b.st) - torsoKey(a.st))
       .slice(0, TOP_TORSOS);
-    const legs = opts.legs.map((e) => ({ path: e.path, st: this.#stat(e.path, 'legs') }));
+    // [A10-tech] map terrain (armies.json terrain): hover legs drive mud / dust at full speed, walking legs do not
+    const legs = opts.legs.map((e) => {
+      const st = this.#stat(e.path, 'legs');
+      return { path: e.path, st, terrain: this.#terrainFactor(st.mobility?.movementType === 'hover' ? 'hover' : 'legs') };
+    });
     const combos = [];
     const armless = fitting.length ? fitting : [null];
     for (const a of armless) {
@@ -760,19 +1006,20 @@ export class ProductionManager {
           const range = Math.max(a?.range ?? 0, ...groundWeapons(t.st).map((x) => x.range ?? 0));
           const carried = (t.st.mass ?? 0) + (a ? a.parts.reduce((s, p) => s + (p.mass ?? 0), 0) : 0);
           let value = Math.sqrt(hp * (1 + w.armor * armor / 100) * dps * (1 + w.rangeBonus * range))
-            / Math.max(1, ore + w.energyWeight * energy) ** w.costExponent;
+            / Math.max(1, ore + w.energyWeight * energy) ** costExp;
           if (carried > (l.st.loadCapacity ?? Infinity)) value *= w.overloadPenalty;
-          value *= abilityBoost(w, parts, a?.classes ?? NO_CLASSES); // [A16] deflect / charge / hover legs (armies.json score)
+          value *= abilityBoost(w, parts, a?.classes ?? NO_CLASSES, scale); // [A16] deflect / charge / hover legs (armies.json score)
+          value *= l.terrain; // [A10-tech]
           combos.push({ value, ore, energy, loadout: { legs: l.path, torso: t.path, leftArm: a?.left ?? null, rightArm: a?.right ?? null } });
         }
       }
     }
     if (!combos.length) return null;
-    let pool = combos.filter((c) => c.ore <= phase.maxMechOre && c.energy <= phase.maxMechEnergy);
+    let pool = combos.filter((c) => c.ore <= maxOre && c.energy <= maxEnergy);
     if (!pool.length) pool = [combos.sort((a, b) => a.ore + a.energy - b.ore - b.energy)[0]];
     // [A1-5] energy tight: an ore-only loadout (torso / legs too) when there is one
     if (this.#energyTight(now)) {
-      const oreOnly = combos.filter((c) => c.energy <= 0 && c.ore <= phase.maxMechOre);
+      const oreOnly = combos.filter((c) => c.energy <= 0 && c.ore <= maxOre);
       if (oreOnly.length) pool = oreOnly;
     }
     pool.sort((a, b) => b.value - a.value);
@@ -793,7 +1040,7 @@ const NO_CLASSES = Object.freeze([]);
  * only when an arm weapon of that class is mounted (a charge needs a melee weapon) – + the value of the legs'
  * mobility.movementType. 1 without the tables (old data: scores unchanged).
  */
-function abilityBoost(w, parts, classes) {
+function abilityBoost(w, parts, classes, scale = null) {
   const table = w.abilities;
   const moves = w.movementTypes;
   if (!table && !moves) return 1;
@@ -803,10 +1050,13 @@ function abilityBoost(w, parts, classes) {
       for (const a of p.abilities ?? []) {
         const e = table[a.type];
         if (!e || (e.needsClass && !classes.includes(e.needsClass))) continue;
-        k += e.value * (a.chance ?? 1);
+        k += e.value * (a.chance ?? 1) * (scale?.[a.type] ?? 1); // [A10-tech] score.abilityShare
       }
     }
-    if (moves && p.kind === 'legs') k += moves[p.mobility?.movementType] ?? 0;
+    if (moves && p.kind === 'legs') {
+      const mt = p.mobility?.movementType;
+      k += (moves[mt] ?? 0) * (scale?.[mt] ?? 1);
+    }
   }
   return k;
 }

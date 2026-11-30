@@ -1,7 +1,7 @@
 {
   "id": "Z01", "map": "C_Z01",
   "titleKey": "mission.Z01.title", "briefingKey": "mission.Z01.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "earthHQ", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 6 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "earthHQ", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 6 }, { "id": "rl01", "speaker": "lena", "seconds": 12.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1500, "energy": 400 },
@@ -80,7 +80,7 @@
                   "2": [ { "type": "spawnWave", "wave": "west", "label": "reb" },
                          { "type": "dialog", "lines": [ { "id": "w2", "speaker": "earthHQ", "seconds": 5 } ] } ],
                   "3": [ { "type": "spawnWave", "wave": "east", "label": "reb" },
-                         { "type": "dialog", "lines": [ { "id": "w3", "speaker": "earthHQ", "seconds": 5 }, { "id": "w3b", "speaker": "reyes", "seconds": 5 } ] } ],
+                         { "type": "dialog", "lines": [ { "id": "w3", "speaker": "earthHQ", "seconds": 5 }, { "id": "w3b", "speaker": "reyes", "seconds": 5 }, { "id": "rl02", "speaker": "lena", "seconds": 7, "soloOnly": true } ] } ],
                   "4": [ { "type": "spawnWave", "wave": "breach", "label": "reb" }, { "type": "spawnWave", "wave": "north", "label": "reb" },
                          { "type": "dialog", "lines": [ { "id": "w4", "speaker": "rebelLeader", "seconds": 5 }, { "id": "w4b", "speaker": "reyes", "seconds": 5 } ] },
                          { "type": "hint", "textKey": "mission.Z01.hint.fence", "seconds": 10 } ],
@@ -116,7 +116,7 @@
               { "type": "objective", "id": "civ", "state": "doneIfActive" },
               { "type": "if", "cond": { "type": "alive", "target": "tag:registry", "hpBelow": 0.75, "atMost": 0 },
                 "do": [ { "type": "objective", "id": "spotless", "state": "done" } ] },
-              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "reyes", "seconds": 6 }, { "id": "v2c", "speaker": "lena", "seconds": 6, "coopOnly": true },
+              { "type": "dialog", "lines": [ { "id": "v1", "speaker": "reyes", "seconds": 6 }, { "id": "rl03", "speaker": "lena", "seconds": 7, "soloOnly": true }, { "id": "v2c", "speaker": "lena", "seconds": 6, "coopOnly": true },
                                              { "id": "v3", "speaker": "reyes", "seconds": 5 } ] },
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] },
     { "id": "registryLost", "when": { "type": "destroyed", "target": "tag:registry" },

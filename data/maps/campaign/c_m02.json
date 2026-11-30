@@ -148,6 +148,13 @@
   ],
   "superNode": "none",
   "starts": [[37.5, 93.5], [65.5, 65.5]],
+  "heightZones": [
+    { "kind": "plateau", "shape": "rect", "rect": [48, 48, 83, 83], "height": 5, "falloff": 3.2 },
+    { "kind": "ramp", "shape": "ramp", "rect": [60, 44, 71, 47], "height": 5, "falloff": 2.4, "dir": "s" },
+    { "kind": "ramp", "shape": "ramp", "rect": [44, 60, 47, 71], "height": 5, "falloff": 2.4, "dir": "e" },
+    { "kind": "ramp", "shape": "ramp", "rect": [84, 60, 87, 71], "height": 5, "falloff": 2.4, "dir": "w" },
+    { "kind": "ramp", "shape": "ramp", "rect": [60, 84, 71, 87], "height": 5, "falloff": 2.4, "dir": "n" }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Merkur", "commander": "Ilja Voss", "start": 0, "ai": null, "label": "start na jihozápadním předměstí, plná základna" },
     { "seat": 2, "role": "enemy", "faction": "Země", "start": 1, "ai": "AI-pevnost na vyvýšeném náměstí – registrační stanice arch", "label": "AI-pevnost na vyvýšeném náměstí – registrační stanice arch" },

@@ -2,7 +2,8 @@
 // while the team's fog of war shows them (fog.canTeamSee). Enemies that drop out of sight are remembered where
 // they were last seen; a memory is dropped when the team looks at that spot again and the unit is not there.
 // No other knowledge of the enemy is used (no cheating on any difficulty).
-import { AI } from '../config.js';
+import { AI, AI_TECH } from '../config.js';
+import { terrainFactorByIndex } from '../game/TerrainTypes.js';
 import { resolve } from '../game/commands/CommandBus.js';
 import { areAllies, areHostile, relation } from '../game/Alliances.js';
 import { dist, posOf, centroid, dirTo, strengthOf, hpOf, alive, nearest, weaponDefsOf, roleOfClasses, armorOf } from './util.js';
@@ -351,6 +352,32 @@ export class Perception {
 
   /** [A9-F4b] Was a cloaked / cloak-capable enemy seen within AI.air.forgetSeconds (same memory as enemy aircraft)? */
   cloakSeen(now = this.ai.now) { return now - this.cloakLastSeen <= AI.air.forgetSeconds; }
+
+  /**
+   * [A10-tech] Average speed factor of the whole map per chassis class (AI_TECH.terrainClasses → 0..1; 1 everywhere
+   * without a terrain layer / slow terrain): the share of every terrain type × its rules.terrain.speed factor. The map
+   * is public knowledge (the player sees it too). Computed once per terrain grid; the returned object is reused.
+   * @returns {Record<string, number>}
+   */
+  terrainFactors() {
+    const grid = this.world.terrainTypes ?? null;
+    if (this.terrainCache && this.terrainGrid === grid) return this.terrainCache;
+    const out = this.terrainCache ?? {};
+    for (const cls of AI_TECH.terrainClasses) out[cls] = 1;
+    const data = grid?.data;
+    if (data?.length) {
+      const counts = new Map(); // type index -> cells
+      for (let i = 0; i < data.length; i++) counts.set(data[i], (counts.get(data[i]) ?? 0) + 1);
+      for (const cls of AI_TECH.terrainClasses) {
+        let sum = 0;
+        for (const [type, n] of counts) sum += terrainFactorByIndex(type, cls) * n;
+        out[cls] = sum / data.length;
+      }
+    }
+    this.terrainGrid = grid;
+    this.terrainCache = out;
+    return out;
+  }
 
   /** Remembered enemy harvesters (memory entries) */
   knownHarvesters() { return this.known().filter((m) => m.harvester); }

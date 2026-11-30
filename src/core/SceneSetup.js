@@ -1,7 +1,7 @@
 // Steel Men – scéna, kamera, světla, terén – SIT
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MAP, R2, MAP_EDGE_FADE } from '../config.js';
+import { MAP, R2, MAP_EDGE_FADE, C8_TERRAIN } from '../config.js';
 
 export function createScene(container) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -107,12 +107,60 @@ function createTerrain() {
 /**
  * Terrain height at a point: hills (MAP.terrain layers) fading out near the flat spots (starts,
  * super node). symmetry 'rotate4' averages the four 90° rotations so all four quadrants get the
- * same hills (balanced 4-player map).
+ * same hills (balanced 4-player map). [C8-terrain] then the map's height zones (GameMap.heightZones, world units).
  */
-export function terrainHeight(x, z, { terrain = {}, flats = [], symmetry = null } = {}) {
+export function terrainHeight(x, z, { terrain = {}, flats = [], symmetry = null, zones = null } = {}) {
+  const h = hillHeight(x, z, terrain, flats, symmetry);
+  return zones?.length ? applyHeightZones(h, x, z, zones) : h;
+}
+
+/**
+ * [C8-terrain] Weight 0..1 of a height zone at x, z: 1 inside the shape, smoothstep down to 0 over `falloff` units outside.
+ * Zones come from GameMap.heightZones (world units): { shape: 'rect'|'ramp' (x0, z0, x1, z1) | 'circle' (cx, cz, r) |
+ * 'ring' (cx, cz, r, width), falloff }.
+ */
+function zoneWeight(zone, x, z) {
+  let d;
+  if (zone.shape === 'circle' || zone.shape === 'ring') {
+    const ax = x - zone.cx, az = z - zone.cz;
+    const dist = Math.sqrt(ax * ax + az * az); // sqrt, not hypot: correctly rounded in every engine (lockstep)
+    d = zone.shape === 'ring' ? Math.abs(dist - zone.r) - zone.width / 2 : dist - zone.r;
+  } else {
+    const dx = Math.max(zone.x0 - x, 0, x - zone.x1);
+    const dz = Math.max(zone.z0 - z, 0, z - zone.z1);
+    d = dx === 0 || dz === 0 ? dx + dz : Math.sqrt(dx * dx + dz * dz);
+  }
+  if (d <= 0) return 1;
+  return zone.falloff > 0 ? 1 - THREE.MathUtils.smoothstep(d, 0, zone.falloff) : 0;
+}
+
+/**
+ * [C8-terrain] Applies the height zones in order: mode 'set' blends the ground to the zone height (flat top), 'add' adds
+ * it; a 'ramp' blends from the ground (t = 0) to its height (t = 1) along `dir` ('n' = high end at −Z, 's' +Z, 'w' −X, 'e' +X);
+ * with `from` (number) the low end is that absolute height instead of the ground.
+ */
+export function applyHeightZones(h, x, z, zones) {
+  for (const zone of zones) {
+    let w = zoneWeight(zone, x, z);
+    if (w === 0) continue;
+    let target = zone.height;
+    if (zone.shape === 'ramp') {
+      const t = THREE.MathUtils.clamp(zone.dir === 'n' ? (zone.z1 - z) / (zone.z1 - zone.z0)
+        : zone.dir === 's' ? (z - zone.z0) / (zone.z1 - zone.z0)
+          : zone.dir === 'w' ? (zone.x1 - x) / (zone.x1 - zone.x0) : (x - zone.x0) / (zone.x1 - zone.x0), 0, 1);
+      // low end: the ground below (no `from`) or the absolute height `from` (ramp out of a basin)
+      if (zone.from == null) w *= t; else target = zone.from + (zone.height - zone.from) * t;
+    }
+    h = zone.mode === 'add' ? h + target * w : h + (target - h) * w;
+  }
+  return h;
+}
+
+/** Hills of MAP.terrain (+ map overrides) fading out near the flat spots */
+function hillHeight(x, z, terrain, flats, symmetry) {
   const t = { ...MAP.terrain, ...terrain };
   let near = Infinity;
-  for (const f of flats) near = Math.min(near, Math.hypot(x - f.x, z - f.z));
+  for (const f of flats) { const fx = x - f.x, fz = z - f.z; near = Math.min(near, Math.sqrt(fx * fx + fz * fz)); } // [C8] sqrt (lockstep)
   const falloff = flats.length ? THREE.MathUtils.smoothstep(near, t.flatRadius, t.flatRadius + t.flatFalloff) : 1;
   if (falloff === 0) return 0;
   const hills = (px, pz) => t.hillAmplitude.reduce((sum, amp, i) => {
@@ -130,7 +178,9 @@ export function terrainHeight(x, z, { terrain = {}, flats = [], symmetry = null 
 /**
  * Plane geometry of the terrain with heights and vertex colours. The height grid is kept in
  * geometry.userData.heightField so World.heightAt can read heights without ray casting.
- * @param {object} opts  { size, flats, terrain, symmetry } – see terrainHeight
+ * @param {object} opts  { size, flats, terrain, symmetry, zones, riftAt?(x, z) → bool, riftDepth? } – see terrainHeight;
+ *   [C8-terrain] the generated heights get the raise-only slope limit and the box blur (C8_TERRAIN) before the mesh /
+ *   height field get them
  */
 export function buildTerrainGeometry(opts) {
   const { size } = opts;
@@ -145,10 +195,20 @@ export function buildTerrainGeometry(opts) {
   const high = new THREE.Color(t.colorHigh);
   const maxHeight = t.hillAmplitude.reduce((a, b) => a + b, 0) || 1;
   const c = new THREE.Color();
+  // [C8-terrain] rift dip inside the generated heights, so the blur below smooths its edge (was a one-cell step)
+  const riftAt = C8_TERRAIN.riftInHeights ? opts.riftAt ?? null : null;
+  const riftDepth = opts.riftDepth ?? 0;
   for (let i = 0; i < pos.count; i++) {
-    const h = terrainHeight(pos.getX(i), pos.getZ(i), opts);
+    const x = pos.getX(i), z = pos.getZ(i);
+    heights[i] = terrainHeight(x, z, opts) - (riftAt && riftAt(x, z) ? riftDepth : 0);
+  }
+  if (C8_TERRAIN.limitSlope) {
+    limitSlope(heights, segments + 1, C8_TERRAIN.maxSlopeTan * (size / segments));
+  }
+  smoothHeights(heights, segments + 1, C8_TERRAIN.smoothPasses, C8_TERRAIN.smoothRadius);
+  for (let i = 0; i < pos.count; i++) {
+    const h = heights[i];
     pos.setY(i, h);
-    heights[i] = h;
     const k = THREE.MathUtils.clamp((h / maxHeight + 1) / 2, 0, 1) * t.colorVariation;
     c.copy(low).lerp(high, k).toArray(colors, i * 3);
   }
@@ -156,7 +216,73 @@ export function buildTerrainGeometry(opts) {
   geo.computeVertexNormals();
   geo.computeBoundingBox();
   geo.userData.heightField = { size, segments, heights };
+  geo.userData.heightField.maxSlopeDeg = maxSlopeDeg(geo.userData.heightField); // [C8-terrain] console check only
   return geo;
+}
+
+/**
+ * [C8-terrain] Separable box blur of a square height grid (n × n vertices) in place: `passes` × (rows, then columns),
+ * `radius` vertices on each side, edges clamped. Fixed order and float32 storage: identical on every client.
+ */
+function smoothHeights(heights, n, passes, radius) {
+  if (!(passes > 0) || !(radius > 0)) return;
+  const tmp = new Float32Array(heights.length); // build time only (map load), not per frame
+  const span = 2 * radius + 1;
+  for (let p = 0; p < passes; p++) {
+    for (let r = 0; r < n; r++) {
+      const row = r * n;
+      for (let c = 0; c < n; c++) {
+        let sum = 0;
+        for (let k = -radius; k <= radius; k++) sum += heights[row + Math.min(n - 1, Math.max(0, c + k))];
+        tmp[row + c] = sum / span;
+      }
+    }
+    for (let c = 0; c < n; c++) {
+      for (let r = 0; r < n; r++) {
+        let sum = 0;
+        for (let k = -radius; k <= radius; k++) sum += tmp[Math.min(n - 1, Math.max(0, r + k)) * n + c];
+        heights[r * n + c] = sum / span;
+      }
+    }
+  }
+}
+
+/**
+ * [C8-terrain] Raise-only slope limit of a square height grid (n × n) in place: no vertex stays more than `maxStep` below a
+ * grid neighbour (rift floors next to a plateau fill up into a slope of maxSlopeDeg; tops never move). Two sweeps (forward:
+ * left / up neighbours, backward: right / down) give the exact result for this 4-neighbour max-plus rule. Deterministic.
+ */
+function limitSlope(heights, n, maxStep) {
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const i = r * n + c;
+      if (c > 0 && heights[i - 1] - maxStep > heights[i]) heights[i] = heights[i - 1] - maxStep;
+      if (r > 0 && heights[i - n] - maxStep > heights[i]) heights[i] = heights[i - n] - maxStep;
+    }
+  }
+  for (let r = n - 1; r >= 0; r--) {
+    for (let c = n - 1; c >= 0; c--) {
+      const i = r * n + c;
+      if (c < n - 1 && heights[i + 1] - maxStep > heights[i]) heights[i] = heights[i + 1] - maxStep;
+      if (r < n - 1 && heights[i + n] - maxStep > heights[i]) heights[i] = heights[i + n] - maxStep;
+    }
+  }
+}
+
+/** [C8-terrain] Steepest slope of a height field in degrees (largest edge gradient along x, z of each cell) */
+export function maxSlopeDeg(field) {
+  const { size, segments, heights } = field;
+  const cell = size / segments;
+  const n = segments + 1;
+  let max = 0;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const h = heights[r * n + c];
+      if (c + 1 < n) max = Math.max(max, Math.abs(heights[r * n + c + 1] - h));
+      if (r + 1 < n) max = Math.max(max, Math.abs(heights[(r + 1) * n + c] - h));
+    }
+  }
+  return THREE.MathUtils.radToDeg(Math.atan(max / cell));
 }
 
 /**

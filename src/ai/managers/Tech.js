@@ -6,6 +6,7 @@
 //   Military.think    → evacuate(now)       own units inside an active strike circle run out of it (bb.evacuating)
 // Settings: difficulty.json `tech` (missing / enabled false = nothing of this). No faction or building names: buildings
 // are found by role (AiData STRUCTURE_ROLES) or from rules.research.tiers; only what Perception knows is used.
+import { AI_TECH } from '../../config.js';
 import { getStats, unitStats } from '../../data/Stats.js';
 import { checkRules } from '../../game/commands/buildCommands.js';
 import { launchCommand } from '../../game/commands/superweaponCommands.js';
@@ -19,6 +20,15 @@ const PRODUCTION_ROLES = ['@parts', '@assembly', '@vehicles', '@aircraft'];
 /** Enhancer kinds (aura roles) and where they stand: the army rally point or the production buildings */
 const ENHANCER_SPOT = { attackAura: 'rally', reconAura: 'rally', defenseAura: 'production', buildAura: 'production' };
 const NO_STRIKES = Object.freeze([]);
+
+/**
+ * [A10-tech] Is an A10 mechanism on for this AI? `cfg` = its data block: missing / enabled false = off; campaign AIs
+ * (ai.campaign) only with inCampaign true – the 52 missions keep their behaviour unless the data says otherwise.
+ */
+export function a10Active(ai, cfg) {
+  if (!cfg || cfg.enabled === false) return false;
+  return !ai.campaign || cfg.inCampaign === true;
+}
 
 /** The team's TechManager (created on first use) */
 export function techOf(ai) {
@@ -70,7 +80,27 @@ export class TechManager {
     this.#railGuns(list);
     this.#watchPosts(list, now);
     this.#archeology(list);
+    this.#surplusBuildings(list);
     this.#push(wants, list);
+  }
+
+  /**
+   * [A10-tech] Surplus mode (Production sets bb.surplus from armies.json surplus): one more production line at a time
+   * – the first role of surplus.buildings ({ role: most owned }, data order) below its count that the team may build.
+   */
+  #surplusBuildings(list) {
+    const ai = this.ai;
+    const cfg = ai.armies?.surplus;
+    if (!ai.bb.surplus || !a10Active(ai, cfg) || !cfg.buildings) return;
+    for (const value in cfg.buildings) {
+      const have = this.#owned(value);
+      if (have >= cfg.buildings[value]) continue;
+      const id = this.#buildable(value);
+      if (!id) continue;
+      list.push({ value: id, count: have + 1, priority: PRIORITY[cfg.buildingPriority] ?? PRIORITY.normal });
+      this.#noteOnce(`surplus:${id}:${have + 1}`, `surplus: production line ${id} #${have + 1}`);
+      return;
+    }
   }
 
   #push(wants, list) {
@@ -121,17 +151,31 @@ export class TechManager {
         if (m.type !== 'structure' || this.#owned(m.id) > 0) continue;
         if (!this.#buildable(m.id)) continue; // research facility: Economy wants it; requiresTier not open yet: later
         const rebuild = tier <= this.maxTier;
-        if (!rebuild) {
+        // [A10-tech] research ran dry at its tier (Research.stalledSince): the gates below must not keep the DataRelay
+        // back for good (A9: X hard "no research for roles" from 840 s with 29 600 ore and no DataRelay – e.g. 'defend')
+        const stalled = !rebuild && this.#researchStalled();
+        if (!rebuild && !stalled) {
           const producers = this.own.complete.filter((s) => PRODUCTION_ROLES.some((r) => structureMatches(r, s.unitId))).length;
-          if (producers < (cfg.minProducers ?? 0) || this.own.harvesters.length < (cfg.minHarvesters ?? 0)) continue;
+          if (producers < (cfg.minProducers ?? 0)) { this.#noteOnce(`tierwait:${m.id}:p`, `tier ${tier} building waits: producers ${producers}/${cfg.minProducers}`); continue; }
+          if (this.own.harvesters.length < (cfg.minHarvesters ?? 0)) { this.#noteOnce(`tierwait:${m.id}:h`, `tier ${tier} building waits: trucks ${this.own.harvesters.length}/${cfg.minHarvesters}`); continue; }
           if (ai.bb.econ?.hold || ai.bb.state === 'defend') continue;
         }
-        const priority = rebuild ? PRIORITY.urgent : PRIORITY[cfg.priority] ?? PRIORITY.normal;
+        if (stalled && ai.bb.econ?.hold) continue;
+        if (stalled) this.#noteOnce(`tierstall:${m.id}`, `tier ${tier} building ${m.id}: research stalled`);
+        const priority = rebuild || stalled ? PRIORITY.urgent : PRIORITY[cfg.priority] ?? PRIORITY.normal;
         list.unshift({ value: m.id, count: 1, priority });
         if (!rebuild) this.#noteOnce(`tier:${m.id}`, `tier ${tier} needs ${m.id}`);
         return;
       }
     }
+  }
+
+  /** [A10-tech] Has the research manager had nothing to queue for AI_TECH.tierStall.seconds? */
+  #researchStalled() {
+    const ai = this.ai;
+    const since = ai.researcher?.stalledSince;
+    return since !== null && since !== undefined && a10Active(ai, AI_TECH.tierStall)
+      && ai.now - since >= AI_TECH.tierStall.seconds;
   }
 
   /** The superweapon building (role @superweapon, one per team): Normal+ (tech.superweapon) and the match option on */

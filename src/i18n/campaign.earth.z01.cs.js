@@ -22,6 +22,9 @@ export default {
   'mission.Z01.hint.crowd': 'Jižní útok jde frontou před hlavní branou. Plošná palba do davu zabíjí civilisty.',
   'mission.Z01.hint.apron': 'Minuta do startu: stáhni jednotky ze zástěry rampy, plamen spálí vše, co na ní stojí.',
 
+  'dlg.Z01.rl01': 'Hartová, rozvědka. V registru je dvanáct tisíc jmen a za plotem nejméně třikrát tolik lidí. A nevím, kdo je vyzbrojuje, majore. To mě znepokojuje.',
+  'dlg.Z01.rl02': 'Podle záznamů skladů byly kódy použity zevnitř. Zapisuji to do hlášení, majore.',
+  'dlg.Z01.rl03': 'Dvanáct tisíc podle seznamu. Ti ostatní mají taky jména, majore. Vedu je v jiném souboru.',
   'dlg.Z01.b1': 'Velitelství Direktivy všem jednotkám: od dnešní půlnoci platí Evakuační direktiva. Místa na archách se přidělují výhradně přes registr.',
   'dlg.Z01.b2': 'Rozumím. Archa Atlas odletí plná a podle seznamu. Ne podle toho, kdo nejvíc křičí.',
   'dlg.Z01.i1': 'Majore, dav u hlavní brány roste a v ulicích se ozbrojují skupiny Bez kvót. Do startu nesmí registr padnout.',

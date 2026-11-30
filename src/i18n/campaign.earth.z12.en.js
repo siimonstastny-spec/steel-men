@@ -26,6 +26,9 @@ export default {
   'mission.Z12.hint.coop': 'Co-op: A holds the northern half of the plateau, B the southern. Guard the refugee ships in the south together.',
   'mission.Z12.cine.end': 'The truce holds. Under the red sky, ships and settlements stand side by side.',
 
+  'dlg.Z12.rl34': 'Hart, intelligence. Two ships, about nine thousand people, two towers, native settlements in sight and radicals in every canyon. We hold the zone, nothing more. Tomas, I will watch the canyons for you.',
+  'dlg.Z12.rl35': 'The Loyalist patrols wear unmarked gear. I have the route they took. I am sending it to you.',
+  'dlg.Z12.rl36': 'The truce holds, Major. For now. I wrote it down so that we remember it was possible.',
   'dlg.Z12.b1': 'The refugee ships have landed in the valley among the native settlements. Mars cannot cope with them and we have nowhere else to go.',
   'dlg.Z12.b2': 'Major, the people on the ships have no water for a week. The clans do not want us. Please do not let them drive us out.',
   'dlg.Z12.b3': 'Nobody is driving anybody out. We hold the zone, no conquest.',

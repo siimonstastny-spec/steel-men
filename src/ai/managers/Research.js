@@ -9,6 +9,7 @@ import { resolve } from '../../game/commands/CommandBus.js';
 import { PRIORITY, dist, posOf, isIdle, alive, nearest, weaponDefsOf, sumCost, affordsAbove } from '../util.js';
 import { researchRolesOf, researchFitsWeapons, resolveStructure } from '../AiData.js';
 import { unitStats, getStats } from '../../data/Stats.js';
+import { a10Active } from './Tech.js';
 
 /** [A9-F4b] how many levels of missing prerequisites a tech goal pulls in (goal → its requirement → that one's) */
 const PREREQ_DEPTH = 2;
@@ -134,10 +135,15 @@ export class ResearchManager {
     const phase = this.#phase(now);
     if (!phase) return null;
     const weapons = this.#ownWeapons();
-    const options = this.prod.researchOptions(facility).filter((id) => {
+    let options = this.prod.researchOptions(facility).filter((id) => {
       if (this.inflight.has(id) || r.hasPendingEffects(id) && !(r.defs[id].effects ?? []).some((e) => !e.pending)) return false;
       return r.status(team, id).ok && this.#techAllowed(id); // [A9-F4b] programs / Data network only when they make sense
     });
+    this.noOptions = options.length === 0;
+    // [A10-tech] a further superweapon program (tech.a10.maxPrograms) only when nothing else is left
+    if (this.#a10() && options.some((id) => this.#lateProgram(id)) && options.some((id) => !this.#lateProgram(id))) {
+      options = options.filter((id) => !this.#lateProgram(id));
+    }
     const costOf = (id) => Object.values(r.defs[id].cost ?? {}).reduce((s, v) => s + (v ?? 0), 0);
     // [E1] the air plan needs a research tier (hangar requiresTier): the cheapest research of the tier whose
     // completions are missing comes first (v20b/wave E2: normal opened tier 2 too late or never – no hangar)
@@ -161,7 +167,8 @@ export class ResearchManager {
     }
     // [A9-F4b] nothing fits the phase roles: any research left (cheapest) – the AI never stalls on a missing id
     if (this.plan.tech?.fallbackAny && options.length) {
-      const any = [...options].sort((a, b) => costOf(a) - costOf(b));
+      const idleLast = this.#a10() && this.plan.tech.a10.idleLast; // [A10-tech] research with an effect first
+      const any = [...options].sort((a, b) => (idleLast ? Number(this.#idle(a)) - Number(this.#idle(b)) : 0) || costOf(a) - costOf(b));
       return { id: any[0], role: 'any' };
     }
     return null;
@@ -215,10 +222,42 @@ export class ResearchManager {
     const { cat } = this.#categoryOf(id);
     if (cat === 'program') {
       if (!this.ai.diff.tech?.superweapon || this.plan.tech?.programs === false || !r.superweaponsEnabled?.()) return false;
-      return (r.doneWithFlag?.(this.ai.team, RESEARCH_A9.programFlag) ?? 0) === 0; // one program is enough (1 superweapon)
+      // one program is enough (1 superweapon); [A10-tech] tech.a10.maxPrograms allows more (#choose: only as the last option)
+      const max = this.#a10() ? (this.plan.tech.a10.maxPrograms ?? 1) : 1;
+      return (r.doneWithFlag?.(this.ai.team, RESEARCH_A9.programFlag) ?? 0) < max;
     }
     if (cat === 'network') return this.ai.perception.own.allyStructures.length > 0;
     return true;
+  }
+
+  /** [A10-tech] research.json tech.a10 on for this AI (Tech.a10Active: not in the campaign unless inCampaign) */
+  #a10() { return a10Active(this.ai, this.plan.tech?.a10); }
+
+  /** [A10-tech] A program while the team already finished one (the 2nd superweapon program) */
+  #lateProgram(id) {
+    return this.#categoryOf(id).cat === 'program' && (this.research.doneWithFlag?.(this.ai.team, RESEARCH_A9.programFlag) ?? 0) > 0;
+  }
+
+  /**
+   * [A10-tech] Research that changes nothing by itself: no live effect and every item it unlocks is unbuildable
+   * (buildable: false – the disabled enhancers / archeology / superweapons, docs/roadmap/20) or none. It still counts
+   * for the next tier and as a prerequisite, so it is ranked last (tech.a10.idleLast), not skipped. Cached per id.
+   */
+  #idle(id) {
+    this.idleCache ??= new Map();
+    if (this.idleCache.has(id)) return this.idleCache.get(id);
+    const r = this.research;
+    const s = getStats();
+    let idle = !(r.defs[id]?.effects ?? []).some((e) => !e.pending);
+    if (idle) {
+      for (const u of r.unlocksOf(id)) {
+        const section = u.group === 'vehicles' || u.group === 'structures' ? u.group : 'parts'; // part unlock group = partSets
+        const raw = u.sub ? s[section]?.[u.id]?.[u.sub] : s[section]?.[u.id];
+        if (raw && raw.buildable !== false) { idle = false; break; }
+      }
+    }
+    this.idleCache.set(id, idle);
+    return idle;
   }
 
   /** Sort key of a research in the tech plan: category rank (tech.order), Mk part kind rank (tech.mkOrder), cost */
@@ -226,7 +265,9 @@ export class ResearchManager {
     const { cat, kind } = this.#categoryOf(id);
     const i = cat ? order.indexOf(cat) : -1;
     const k = cat === 'mk' ? mkOrder.indexOf(kind) : 0;
-    return (i < 0 ? order.length : i) * 100 + (k < 0 ? mkOrder.length : k) * 10 + (prereq ? 5 : 0);
+    // [A10-tech] idle research (no effect of its own) after every category; a program stays a program (tier 4 flag)
+    const idle = cat !== 'program' && this.#a10() && this.plan.tech.a10.idleLast && this.#idle(id) ? (order.length + 1) * 100 : 0;
+    return idle + (i < 0 ? order.length : i) * 100 + (k < 0 ? mkOrder.length : k) * 10 + (prereq ? 5 : 0);
   }
 
   /**
@@ -322,7 +363,11 @@ export class ResearchManager {
     const facility = this.#freeFacility(facilities);
     if (!facility) return this.#block('facility queue full');
     const pick = this.#choose(facility, now);
-    if (!pick) return this.#block(`no research for roles ${(this.#phase(now)?.roles ?? []).join(',')}`);
+    // [A10-tech] nothing researchable at all (the open tiers are done): Tech wants the next tier building at once
+    if (!pick && this.noOptions) this.stalledSince ??= now;
+    else this.stalledSince = null;
+    if (!pick) return this.#block(this.noOptions ? `no research left at tier ${this.research.openTier(this.ai.team)}`
+      : `no research for roles ${(this.#phase(now)?.roles ?? []).join(',')}`);
     const cmd = { type: 'queueResearch', producer: facility.eid, researchId: pick.id };
     const res = this.prod.check({ ...cmd, team: this.ai.team });
     const cost = res.cost ?? this.research.defs[pick.id]?.cost ?? {};

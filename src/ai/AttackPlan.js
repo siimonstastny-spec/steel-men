@@ -6,13 +6,15 @@
 //   allIn(now)           – the team sits at its population limit: the next wave takes everything
 // No real time and no world.rng: only sim time (ai.now) and the AI's own generator.
 
-import { attackPlanOf } from './AiData.js';
+import { attackPlanOf, merge } from './AiData.js';
 
 export class AttackPlan {
   /** @param {import('./AiPlayer.js').AiPlayer} ai  AI whose data (ai.data, ai.diff) is loaded */
   constructor(ai) {
     this.ai = ai;
-    this.cfg = attackPlanOf(ai.data, ai.diff.id);
+    // [A10-attack] campaign sides keep their pre-A10 values: difficulty.campaignAttackPlan is merged over attackPlan
+    const plan = attackPlanOf(ai.data, ai.diff.id);
+    this.cfg = ai.campaign && ai.diff.campaignAttackPlan ? merge(plan, ai.diff.campaignAttackPlan) : plan;
     const [lo, hi] = this.cfg.firstAttack;
     this.firstAttackAt = Math.round(ai.rng.range(lo, hi));
     const raid = this.cfg.raid;

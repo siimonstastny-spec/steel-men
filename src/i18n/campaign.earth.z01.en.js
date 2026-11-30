@@ -22,6 +22,9 @@ export default {
   'mission.Z01.hint.crowd': 'The southern attack comes through the queue at the main gate. Area fire into the crowd kills civilians.',
   'mission.Z01.hint.apron': 'One minute to launch: pull your units off the pad apron, the exhaust burns everything on it.',
 
+  'dlg.Z01.rl01': 'Hart, intelligence. The registry lists twelve thousand names and there are at least three times as many people outside the fence. And I do not know who is arming them, Major. That bothers me.',
+  'dlg.Z01.rl02': 'The depot logs say the codes were used from inside. I am writing it into the report, Major.',
+  'dlg.Z01.rl03': 'Twelve thousand by the list. The others have names too, Major. I keep them in a different file.',
   'dlg.Z01.b1': 'Directive Command to all units: as of midnight the Evacuation Directive is in force. Ark berths are assigned through the registry only.',
   'dlg.Z01.b2': 'Understood. Ark Atlas leaves full and by the list. Not by who shouts loudest.',
   'dlg.Z01.i1': 'Major, the crowd at the main gate keeps growing and No Quotas cells are arming in the streets. The registry must not fall before launch.',

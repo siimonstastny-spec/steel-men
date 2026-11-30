@@ -274,6 +274,15 @@
   "lavaCracks": [],
   "superNode": { "col": 130, "row": 130 },
   "starts": [[129.5, 225.5], [77.5, 77.5], [181.5, 77.5]],
+  "heightZones": [
+    { "kind": "crater", "shape": "circle", "center": [130, 130], "radius": 12, "height": -4, "falloff": 12 },
+    { "kind": "plateau", "shape": "rect", "rect": [84, 32, 111, 59], "height": 4, "falloff": 4 },
+    { "kind": "plateau", "shape": "rect", "rect": [148, 32, 175, 59], "height": 4, "falloff": 4 },
+    { "kind": "plateau", "shape": "rect", "rect": [148, 200, 175, 227], "height": 4, "falloff": 4 },
+    { "kind": "plateau", "shape": "rect", "rect": [84, 200, 111, 227], "height": 4, "falloff": 4 },
+    { "kind": "plateau", "shape": "rect", "rect": [64, 116, 91, 143], "height": 4, "falloff": 4 },
+    { "kind": "plateau", "shape": "rect", "rect": [168, 116, 195, 143], "height": 4, "falloff": 4 }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Mars – domobrana", "commander": "Kaja Orlov", "start": 0, "ai": null, "label": "start střed–jih, plná základna" },
     { "seat": 2, "role": "enemy", "faction": "Země", "start": 1, "ai": "AI-základna", "label": "AI-základna, SZ" },

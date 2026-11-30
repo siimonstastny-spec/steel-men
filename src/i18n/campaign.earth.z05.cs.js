@@ -17,6 +17,9 @@ export default {
   'mission.Z05.hint.outpost': 'Opuštěná betonová plošina západně od přistávací plochy je místo pro předsunutou základnu.',
   'mission.Z05.hint.core': 'Drž obsazovací zónu u jádra 30 sekund bez nepřítele – jádro přejde k tobě. Zadní cesta roklí za východní kopulí je nejkratší.',
 
+  'dlg.Z05.rl13': 'Hartová, rozvědka. Tři kondenzátorové baterie, jedno jádro, asi šedesát strážců ve službě. Na téhle elektrárně visí energie celé polokoule. Miliony domovů, majore. To je na druhé straně vypínače.',
+  'dlg.Z05.rl14': 'Nemocnice na Venuši přecházejí na záložní zdroje. Na sedmdesát dva hodin. Poznamenávám si to, majore.',
+  'dlg.Z05.rl15': 'Data z Ištar obsahují sluneční měření, která nikdo nevysvětlil. Chci je vidět, majore.',
   'dlg.Z05.b1': 'Ištar dává energii každé venušské zbrani. Odpojíme ji a povstání oslepne. Ale jádro chceme celé, majore. Po válce bude Venuše potřebovat světlo.',
   'dlg.Z05.b2': 'Odpojit, ne zbourat. Rozumím.',
   'dlg.Z05.i1': 'Přistání potvrzeno. Elektrárna je za srázem, tři průsmyky. Venuše vás zatím nevidí.',

@@ -19,6 +19,9 @@ export default {
   'mission.Z02.hint.landings': 'Výsadky přistávají na severní a jižní pláni a jdou chodbami podél tunelů přímo na kopule. Dokud stojí radarová věž, uvidíš je přistávat.',
   'mission.Z02.hint.allOut': 'Oba nepřátelé útočí naráz. Vydrž do příletu flotily.',
 
+  'dlg.Z02.rl04': 'Hartová, rozvědka. Dvě základny, merkurská na západě a venušská na východě, každá asi dvě stě vojáků. Nevím jen, proč začaly stavět ve stejnou minutu.',
+  'dlg.Z02.rl05': 'Mezi přistáním na severu a na jihu je šest minut. To je vaše okno, majore.',
+  'dlg.Z02.rl06': 'Mimo pořadí, majore. Zapíšu to jako výjimku. Hlášení jich bude mít dlouhý seznam.',
   'dlg.Z02.b1': 'Selene je naše oko nad celou evakuací. Bez ní archy létají naslepo. Majore, flotila je na cestě, potřebujeme dvacet minut.',
   'dlg.Z02.b2': 'Dvacet minut. Kolonisté zůstávají v kopuli, tam jsou nejbezpečnější.',
   'dlg.Z02.i1': 'Radar hlásí stavbu dvou základen na pláních. Západ merkurská, východ venušská. Zatím nestřílí.',

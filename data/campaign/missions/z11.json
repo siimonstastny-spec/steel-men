@@ -1,7 +1,7 @@
 {
   "id": "Z11", "map": "C_Z11",
   "titleKey": "mission.Z11.title", "briefingKey": "mission.Z11.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 8 }, { "id": "b2", "speaker": "reyes", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 8 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "rl31", "speaker": "lena", "seconds": 11.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1600, "energy": 500 },
@@ -74,7 +74,7 @@
               { "type": "setOwner", "target": "tag:control", "side": "@players" },
               { "type": "objective", "id": "strike", "state": "done" }, { "type": "objective", "id": "intact", "state": "doneIfActive" },
               { "type": "dialog", "lines": [ { "id": "c1", "speaker": "engineer", "seconds": 6 }, { "id": "c2", "speaker": "councilHawk", "seconds": 5 },
-                                             { "id": "c3", "speaker": "reyes", "seconds": 5 }, { "id": "c4c", "speaker": "lena", "seconds": 6, "coopOnly": true } ] },
+                                             { "id": "c3", "speaker": "reyes", "seconds": 5 }, { "id": "rl32", "speaker": "lena", "seconds": 7.5, "soloOnly": true }, { "id": "c4c", "speaker": "lena", "seconds": 6, "coopOnly": true } ] },
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] },
     { "id": "reactor", "when": { "all": [ { "type": "destroyed", "target": "tag:reactor" }, { "type": "flag", "id": "strikeStopped", "is": false } ] },
       "do": [ { "type": "flag", "id": "strikeStopped", "set": true }, { "type": "flag", "id": "reactorDown", "set": true },
@@ -85,7 +85,7 @@
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] },
     { "id": "fired", "when": { "all": [ { "type": "timer", "id": "strike", "is": "expired" }, { "type": "flag", "id": "strikeStopped", "is": false } ] },
       "do": [ { "type": "objective", "id": "strike", "state": "failed" },
-              { "type": "dialog", "lines": [ { "id": "f1", "speaker": "earthHQ", "seconds": 4 }, { "id": "f2", "speaker": "reyes", "seconds": 4 } ] },
+              { "type": "dialog", "lines": [ { "id": "f1", "speaker": "earthHQ", "seconds": 4 }, { "id": "f2", "speaker": "reyes", "seconds": 4 }, { "id": "rl33", "speaker": "lena", "seconds": 4.5, "soloOnly": true } ] },
               { "type": "after", "seconds": 5, "do": [ { "type": "defeat", "reason": "timeUp" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [58, 106], "split": "byDistance",
             "triggers": [ { "id": "coopHint", "when": { "type": "time", "atLeast": 30 },

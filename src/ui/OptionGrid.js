@@ -9,7 +9,7 @@
 //     action:  { label, tip, disabled, onClick }      optional wide button at the bottom
 // The DOM is rebuilt only when the visible content changes, so buttons keep hover / focus between refreshes.
 import { t, onLanguageChange } from '../i18n/i18n.js';
-import { HUD_LABEL } from '../config.js';
+import { HUD_LABEL, ICON_RENDERER } from '../config.js';
 import { setHtmlKeepScroll } from './scrollKeep.js';
 import { iconHtml } from './icons.js';
 import { codeAttr, slotNumberHtml } from './markings.js';
@@ -54,6 +54,8 @@ export class OptionGrid {
     this.view = null;
     this.signature = '';
     el.style.setProperty('--hud-cols', columns);
+    el.style.setProperty('--hud-icon-share', ICON_RENDERER.cellShare); // [ux1-big-icons] 3D icon height / cell height (hud.css)
+    el.style.setProperty('--hud-icon-share-one-line', ICON_RENDERER.cellShareOneLine); // same in the small HUD (one-line label)
     // pointerdown: the panel may be refreshed between press and release, a click would get lost
     el.addEventListener('pointerdown', (e) => this.#onPointer(e));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -95,9 +97,13 @@ export class OptionGrid {
   // Measured when the content changes and when the panel width changes (window resize, --hud-scale), not every frame.
   #fitLabels() {
     const H = HUD_LABEL;
+    // [ux1-big-icons] uniform size: every label of a group (3D-icon cells / the others) gets the smallest size found in that group,
+    // set as ONE CSS variable on the grid root (hud.css); per label only the text variant and the line count stay inline.
+    this.el.style.removeProperty(H.fitVarIcon); this.el.style.removeProperty(H.fitVarPlain); // so the base size is measured without the previous result
+    const found = [];
     for (const l of this.el.querySelectorAll('.lbl')) {
       const st = l.style;
-      st.fontSize = ''; st.webkitLineClamp = ''; st.lineClamp = ''; st.whiteSpace = ''; st.textOverflow = '';
+      st.fontSize = ''; st.webkitLineClamp = ''; st.lineClamp = ''; st.whiteSpace = ''; st.textOverflow = ''; st.minHeight = '';
       if (l.dataset.full !== undefined) l.textContent = l.dataset.full;
       st.display = 'block'; st.overflow = 'visible'; // measure the real width and height, unclamped
       st.paddingRight = `${H.fitSlackPx + 1}px`; // [UX1] spare px: sub-pixel overflow of capitals + tracking must count as not fitting (scrollWidth is rounded)
@@ -105,19 +111,29 @@ export class OptionGrid {
       const base = parseFloat(cs.fontSize);
       const ratio = parseFloat(cs.lineHeight) / base || H.lineRatio;
       const cellH = l.closest('.hud-cell')?.clientHeight ?? 0;
+      let oneLine = false; // set below (before the first fits() call)
       const fits = (size, lines, share) => {
         st.fontSize = `${size}px`;
         const room = lines <= 2 || size * ratio * lines <= cellH * share;
-        return room && l.scrollWidth <= l.clientWidth && l.scrollHeight <= Math.ceil(size * ratio * lines);
+        // one-line mode: only the width decides (the height of one line is guaranteed by CSS, sub-pixel line heights must not fail it)
+        return room && l.scrollWidth <= l.clientWidth && (oneLine || l.scrollHeight <= Math.ceil(size * ratio * lines));
       };
       const shrink = (lines, share, minScale = H.fitMinScale) => {
         for (let size = base; size >= base * minScale - 0.01; size -= H.fitStepPx) if (fits(size, lines, share)) return size;
         return 0;
       };
       // the whole text on 2 lines, else on 3 (share of the cell), else 3 lines with more share
+      const cellEl = l.closest('.hud-cell');
+      const bigIco = cellEl?.classList.contains('big-ico'); // [ux1-big-icons] cells with a large 3D icon: max. 2 lines, the short variant comes first
+      // small HUD (cell scale below HUD_LABEL.bigIconOneLineBelowScale): one line only, so the label does not cover the icon
+      oneLine = Boolean(bigIco) && cellEl.offsetHeight < HUD_LABEL.bigIconOneLineBelowScale * HUD_LABEL.cellBasePx;
+      cellEl?.classList.toggle('one-line', oneLine); // CSS: smaller icon (--hud-icon-share-one-line) so a whole line of the label fits under it
+      if (oneLine) st.whiteSpace = 'nowrap'; // measures the real one-line width (scrollWidth > clientWidth = does not fit)
       const attempt = () => {
         let n = 2;
+        if (oneLine) { const s1 = shrink(1, 1); return s1 ? [s1, 1] : null; }
         let s = shrink(2, 1);
+        if (!s && bigIco) return null;
         if (!s) { n = 3; s = shrink(3, H.maxLabelShare); }
         if (!s) s = shrink(3, H.maxLabelShareLast);
         return s ? [s, n] : null;
@@ -125,18 +141,33 @@ export class OptionGrid {
       let lines = 2;
       let size = 0;
       let res = attempt();
-      if (!res && l.dataset.short) { l.textContent = l.dataset.short; res = attempt(); } // [UX1] the short i18n variant (<key>.short); the tooltip keeps the full text
-      if (!res) { // emergency: below the floor (never inside a word), then an ellipsis
-        const s = shrink(2, 1, H.fitEmergencyScale);
-        if (s) res = [s, 2];
+      let useShort = false;
+      // [UX1] the short i18n variant (<key>.short); the tooltip keeps the full text. [ux1-big-icons] also preferred when the full text only
+      // fits below the normal size and the short one fits larger: one long name must not shrink the whole grid
+      if (l.dataset.short && (!res || res[0] < base - 0.01)) {
+        l.textContent = l.dataset.short;
+        const r2 = attempt();
+        if (r2 && (!res || r2[0] > res[0])) { res = r2; useShort = true; } else l.textContent = l.dataset.full;
       }
+      // never below the floor (base × fitMinScale) in a grid: a label that fits neither full nor short on the floor shows the short text
+      // (or the full one) with an ellipsis on one line in the common size and does not pull the group down (size 0 = not counted)
       if (res) [size, lines] = res;
-      else { size = base * H.fitEmergencyScale; st.fontSize = `${size}px`; st.whiteSpace = 'nowrap'; st.textOverflow = 'ellipsis'; st.overflow = 'hidden'; }
+      else { if (l.dataset.short) l.textContent = l.dataset.short; st.whiteSpace = 'nowrap'; st.textOverflow = 'ellipsis'; st.overflow = 'hidden'; }
+      if (oneLine) st.minHeight = `${base * H.fitMinScale * H.oneLineHeightRatio}px`; // from the floor, not from the (shrunk) label size
       st.paddingRight = '';
-      if (res) { st.display = ''; st.overflow = ''; } // no fit at all: stays a one-line block with an ellipsis (tooltip = full text)
-      st.fontSize = size === base ? '' : `${size}px`;
+      if (res) { st.display = ''; st.overflow = ''; if (lines === 1) { st.webkitLineClamp = '1'; st.lineClamp = '1'; } else if (oneLine) st.whiteSpace = ''; } // no fit at all: stays a one-line block with an ellipsis (tooltip = full text)
+      st.fontSize = '';
       if (lines === 3) { st.webkitLineClamp = '3'; st.lineClamp = '3'; }
+      if (size) found.push({ size, base, big: Boolean(bigIco), useShort });
+      else found.push({ size: Infinity, base, big: Boolean(bigIco), useShort }); // overflowing label: does not count, but its base is known
     }
+    // the common size of each group = the smallest found; a smaller font never wraps a label into more lines, so nothing needs re-measuring
+    let minIcon = Infinity; let minPlain = Infinity; let baseIcon = 0; let basePlain = 0;
+    for (const f of found) {
+      if (f.big) { minIcon = Math.min(minIcon, f.size); baseIcon = f.base; } else { minPlain = Math.min(minPlain, f.size); basePlain = f.base; }
+    }
+    if (minIcon < baseIcon - 0.01) this.el.style.setProperty(H.fitVarIcon, `${minIcon}px`);
+    if (minPlain < basePlain - 0.01) this.el.style.setProperty(H.fitVarPlain, `${minPlain}px`);
   }
 
   // Content taller than the window: one extra grid column (CSS class "wide" widens the panel); when even that does
@@ -156,7 +187,7 @@ export class OptionGrid {
     for (let i = 0; i < slots; i++) {
       const it = items[i];
       if (!it) { cells.push('<button class="hud-cell empty" tabindex="-1"></button>'); continue; }
-      const cls = ['hud-cell', it.on ? 'on' : '', it.pending ? 'pending' : ''].join(' ');
+      const cls = ['hud-cell', it.on ? 'on' : '', it.pending ? 'pending' : '', it.iconUrl ? 'big-ico' : ''].join(' ');
       const full = plainLabel(it.label);
       const short = it.shortLabel && it.shortLabel !== it.label ? plainLabel(it.shortLabel) : '';
       cells.push(`<button class="${cls}" data-i="${i}"${it.variant ? ` data-variant="${esc(it.variant)}"` : ''} title="${esc(it.tip)}" ${it.disabled ? 'disabled' : ''}>`

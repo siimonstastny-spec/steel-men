@@ -17,7 +17,7 @@
 // (old id 'basic' = 'gen_01AI').
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MAP, MAPS, MAP_PLANETS, MAP_TERRAIN, MAP_STYLE, ROCK_LOOK, I18N } from '../config.js';
+import { MAP, MAPS, MAP_PLANETS, MAP_TERRAIN, MAP_STYLE, ROCK_LOOK, I18N, C8_TERRAIN } from '../config.js';
 import { getLanguage } from '../i18n/i18n.js';
 import { applyPlanetLook } from '../core/SceneSetup.js';
 import { parseAsciiMap, cellAt, CELL, hashSeed } from './AsciiMap.js';
@@ -170,6 +170,58 @@ export class GameMap {
     // cells, inclusive) and map-object zones (built / liquid …) as in the file; [] / null on other maps
     this.markers = Array.isArray(def.markers) ? def.markers : [];
     this.zones = def.zones ?? null;
+    // [C8-terrain] hand-placed height zones (plateau, crater, val, ramp …) in world units; [] = hills only
+    this.heightZones = this.#parseHeightZones(def.heightZones);
+  }
+
+  /**
+   * [C8-terrain] File "heightZones" (ASCII maps: grid cells of the file rows like marker rects; other maps: world units with
+   * "units": true) → world-unit zones for SceneSetup.terrainHeight. Entry: { kind, shape?, rect: [c0, r0, c1, r1] (inclusive
+   * cells) | center: [col, row] (cell centre = i + 0.5) + radius (+ width for 'ring'), height (units), falloff (cells),
+   * dir ('n'|'s'|'w'|'e', ramps: side of the high end), from? (ramps: height of the low end, default the ground), mode? }.
+   * The falloff is widened until the smoothstep edge stays under C8_TERRAIN.maxSlopeDeg.
+   */
+  #parseHeightZones(list) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const a = this.ascii;
+    const n = a?.cols ?? 0;
+    const rows = this.def.rows ?? [];
+    const padTop = a ? Math.floor((n - rows.length) / 2) : 0;
+    // parseAsciiMap centres each short row on its own: take the row the zone starts on (like markerRect); generated maps are square
+    const padLeftAt = (r) => (a ? Math.floor((n - String(rows[Math.max(0, Math.min(rows.length - 1, Math.floor(r)))] ?? '').length) / 2) : 0);
+    const cfg = C8_TERRAIN;
+    const tan = cfg.maxSlopeTan; // constant, not Math.tan (lockstep between engines)
+    const out = [];
+    for (const e of list) {
+      const units = !a || e.units === true;
+      const s = units ? 1 : a.cellSize;
+      const ox = units ? 0 : padLeftAt(Array.isArray(e.center) ? e.center[1] : Math.min(e.rect?.[1] ?? 0, e.rect?.[3] ?? 0)) * s - a.half;
+      const oz = units ? 0 : padTop * s - a.half;
+      const height = Number(e.height) || 0;
+      const kind = e.kind ?? 'plateau';
+      const shape = e.shape ?? (kind === 'ramp' ? 'ramp' : Array.isArray(e.center) ? 'circle' : 'rect');
+      const from = Number.isFinite(e.from) ? e.from : null; // ramps: absolute height of the low end (null = the ground)
+      const z = { kind, shape, mode: e.mode ?? cfg.kinds[kind] ?? 'set', height, dir: e.dir ?? 'n', from };
+      if (shape === 'circle' || shape === 'ring') {
+        if (!Array.isArray(e.center)) continue;
+        z.cx = e.center[0] * s + ox; z.cz = e.center[1] * s + oz;
+        z.r = (Number(e.radius) || 0) * s;
+        z.width = (Number(e.width) || cfg.zone.ringWidth) * s;
+      } else {
+        const r = e.rect;
+        if (!Array.isArray(r) || r.length < 4) continue;
+        const far = units ? 0 : s; // inclusive cells: the far edge is one cell further
+        z.x0 = Math.min(r[0], r[2]) * s + ox; z.x1 = Math.max(r[0], r[2]) * s + far + ox;
+        z.z0 = Math.min(r[1], r[3]) * s + oz; z.z1 = Math.max(r[1], r[3]) * s + far + oz;
+      }
+      if (shape === 'ramp' && (z.x1 <= z.x0 || z.z1 <= z.z0)) continue; // zero-length ramp (t would divide by 0)
+      // smoothstep's steepest point: 1.5 × rise / falloff; rise = biggest step the zone makes against the ground / its low end
+      const rise = Math.max(Math.abs(height), Math.abs(from ?? 0), Math.abs(height - (from ?? 0)));
+      const minFalloff = 1.5 * rise / tan;
+      z.falloff = Math.max((Number(e.falloff ?? cfg.zone.falloff) || 0) * s, minFalloff);
+      out.push(z);
+    }
+    return out;
   }
 
   /** [K1a] Marker instance by id ('t1'), or null */
@@ -239,8 +291,14 @@ export class GameMap {
 
   /** Options for SceneSetup.buildTerrainGeometry */
   get terrainOptions() {
-    return { size: this.size, flats: this.flats, terrain: this.terrain, symmetry: this.symmetry };
+    // [C8-terrain] zones + rift dip (ASCII '-' cells) go into the generated heights, which are then smoothed
+    return {
+      size: this.size, flats: this.flats, terrain: this.terrain, symmetry: this.symmetry, zones: this.heightZones,
+      riftAt: this.ascii ? this.#riftAt : null, riftDepth: MAPS.ascii.riftDepth,
+    };
   }
+
+  #riftAt = (x, z) => cellAt(this.ascii, x, z) === CELL.rift;
 
   /** Index of the start position farthest from start i (the "opposite" base) */
   opposite(i) {
@@ -300,7 +358,7 @@ export class GameMap {
   // fallen crane, a destroyed bridge). Changed only by scenario mechanics at fixed points of a tick (entity placed /
   // destroyed, action `gate`) – never without a scenario, so other games keep the untouched lists.
   #overrides = [];        // { key, x0, z0, x1, z1, nav, los, visual } (insertion order: deterministic)
-  #blocks = [];           // { key, x0, z0, x1, z1, rift, height }
+  #blocks = [];           // { key, x0, z0, x1, z1, rift, height, clearHeight? }
   overrideVersion = 0;    // [K11-mapObjects] bumped by setWallOverride / blockArea changes (cheap state check)
   #baseObstacles = null;  // this.obstacles before the first los change (this.obstacles = base cut by the los rects)
   #navBase = null;        // obstacleShapes() of the untouched map (first navShapes call = World.#createNav)
@@ -332,6 +390,7 @@ export class GameMap {
     for (const b of this.#blocks) {
       const shape = { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, halfX: (b.x1 - b.x0) / 2, halfZ: (b.z1 - b.z0) / 2, owner: this };
       if (b.rift) shape.rift = true;
+      if (b.clearHeight !== undefined) shape.clearHeight = b.clearHeight; // [C7-gate]
       out.push(shape);
     }
     return out;
@@ -370,12 +429,14 @@ export class GameMap {
    * [K3b] Blocks a world rect for pathfinding / collisions (fallen crane, destroyed bridge). rift = only hover / air units
    * cross it (NavGrid `rift`); height > 0 = a low rubble block of that height is drawn (visual only). Same rect twice = once.
    */
-  blockArea(rect, { rift = false, height = 0 } = {}) {
+  blockArea(rect, { rift = false, height = 0, clearHeight } = {}) {
     if (!rect || !Number.isFinite(rect.x0)) return;
     this.navShapes();
     const key = rectKey(rect);
     if (this.#blocks.some((b) => b.key === key)) return;
     const b = { key, x0: rect.x0, z0: rect.z0, x1: rect.x1, z1: rect.z1, rift: Boolean(rift), height: Number(height) || 0 };
+    // [C7-gate] a passage under a lintel: blocks only mechs taller than clearHeight (Pathfinding.tallerThan)
+    if (Number.isFinite(clearHeight)) b.clearHeight = clearHeight;
     this.#blocks.push(b);
     this.#nav = null;
     this.#addRubble(b);
@@ -789,7 +850,7 @@ export class GameMap {
         c.fromBufferAttribute(col, i).lerp(tints[type], cfg.tintStrength);
         col.setXYZ(i, c.r, c.g, c.b);
       }
-      if (type === CELL.rift) {
+      if (type === CELL.rift && !C8_TERRAIN.riftInHeights) { // [C8-terrain] else already in the generated (smoothed) heights
         const h = pos.getY(i) - cfg.riftDepth;
         pos.setY(i, h);
         if (heights) heights[i] = h;

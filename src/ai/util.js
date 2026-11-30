@@ -150,6 +150,19 @@ export function affordsAbove(eco, team, cost, keepA = null, keepB = null) {
   return true;
 }
 
+/**
+ * [A10-base] Does a box { x, z, halfX, halfZ } overlap a NavGrid shape (circle { x, z, radius } or box)? Same test as
+ * game/Construction.js (overlaps) without the square root. No allocation.
+ */
+export function boxHitsShape(box, s) {
+  if (s.radius !== undefined) {
+    const dx = Math.max(Math.abs(s.x - box.x) - box.halfX, 0);
+    const dz = Math.max(Math.abs(s.z - box.z) - box.halfZ, 0);
+    return dx * dx + dz * dz < s.radius * s.radius;
+  }
+  return Math.abs(s.x - box.x) < s.halfX + box.halfX && Math.abs(s.z - box.z) < s.halfZ + box.halfZ;
+}
+
 /** Picks a key of a { key: weight } object at random, drawing from the AI's seeded generator `rng` (ai.rng) */
 export function weightedPick(weights, rng) {
   const entries = Object.entries(weights ?? {}).filter(([, w]) => w > 0);

@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { getStats, unitStats } from '../data/Stats.js';
 import { PlacementHologram, createPreviewSource } from './PlacementHologram.js'; // [hologram]
-import { PLACEMENT, CMD_BUILD, TERRAIN_FLATTEN } from '../config.js';
+import { PLACEMENT, CMD_BUILD, TERRAIN_FLATTEN, C8_TERRAIN } from '../config.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { modelFootprint } from '../units/Structure.js';
 import { commandBus } from './commands/CommandBus.js';
@@ -161,7 +161,8 @@ export function terrainFit(world, box) {
 
 /**
  * Levels the terrain under a building: every height-field vertex inside the footprint box (plus TERRAIN_FLATTEN.margin)
- * gets `level`, except vertices under another building (their ground stays). Changes the height field (heightAt for
+ * gets `level`, [C8-terrain] vertices in a band of C8_TERRAIN.flattenBlend around it blend smoothly back to their
+ * height, except vertices under another building or its margin (their ground stays). Changes the height field (heightAt for
  * units, line of sight) and the terrain mesh. Call it from a command executor only, on every client in the same order.
  */
 export function flattenTerrain(world, box, level) {
@@ -172,12 +173,14 @@ export function flattenTerrain(world, box, level) {
   const cell = size / segments;
   const row = segments + 1;
   const m = TERRAIN_FLATTEN.margin;
+  const blend = C8_TERRAIN.flattenBlend; // [C8-terrain] smooth edge: blends from `level` back to the ground over this band
+  const reach = m + blend;
   const half = size / 2;
   const toIndex = (v) => (v + half) / cell;
-  const ix0 = Math.max(0, Math.ceil(toIndex(box.x - box.halfX - m)));
-  const ix1 = Math.min(segments, Math.floor(toIndex(box.x + box.halfX + m)));
-  const iz0 = Math.max(0, Math.ceil(toIndex(box.z - box.halfZ - m)));
-  const iz1 = Math.min(segments, Math.floor(toIndex(box.z + box.halfZ + m)));
+  const ix0 = Math.max(0, Math.ceil(toIndex(box.x - box.halfX - reach)));
+  const ix1 = Math.min(segments, Math.floor(toIndex(box.x + box.halfX + reach)));
+  const iz0 = Math.max(0, Math.ceil(toIndex(box.z - box.halfZ - reach)));
+  const iz1 = Math.min(segments, Math.floor(toIndex(box.z + box.halfZ + reach)));
   const others = (world.structures ?? []).filter((s) => !s.destroyed && !s.removed && s.obstacle);
   const pos = geo.attributes.position;
   let changed = false;
@@ -185,10 +188,25 @@ export function flattenTerrain(world, box, level) {
     for (let ix = ix0; ix <= ix1; ix++) {
       const x = ix * cell - half;
       const z = iz * cell - half;
-      if (others.some((s) => Math.abs(x - s.obstacle.x) <= s.obstacle.halfX && Math.abs(z - s.obstacle.z) <= s.obstacle.halfZ)) continue;
+      let underOther = false;
+      for (let k = 0; k < others.length && !underOther; k++) {
+        const o = others[k].obstacle;
+        // [C8-terrain] incl. its levelled margin: a new building never bends the edge of an older neighbour
+        underOther = Math.abs(x - o.x) <= o.halfX + m && Math.abs(z - o.z) <= o.halfZ + m;
+      }
+      if (underOther) continue;
+      // distance outside the levelled box (footprint + margin); 0 inside
+      const d = Math.max(Math.abs(x - box.x) - box.halfX - m, Math.abs(z - box.z) - box.halfZ - m, 0);
+      if (d >= blend) continue;
       const i = iz * row + ix;
-      heights[i] = level;
-      pos.setY(i, level);
+      let h = level;
+      if (d > 0) {
+        const t = 1 - d / blend;        // 1 at the levelled edge → 0 at the outer edge of the band
+        const w = t * t * (3 - 2 * t);  // smoothstep
+        h = heights[i] + (level - heights[i]) * w;
+      }
+      heights[i] = h;
+      pos.setY(i, heights[i]);
       changed = true;
     }
   }

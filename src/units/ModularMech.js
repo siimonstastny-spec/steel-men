@@ -18,6 +18,7 @@ import {
   isTargetable, areEnemies, edgeDistance, angleTo, canFireAt, engagementRange, releaseAttack, clipHitType, pickTarget,
   dealDamage, clearShot, ignoredAutoTarget,
 } from '../game/Combat.js';
+import { blockingWall } from '../game/ShotLine.js'; // [C7-shot] breach a hostile wall when no way around it
 import { fogReaction, retargetAuto, lostTargetOrder, orderExpired, acquireRange } from './UnitCombat.js'; // [K5] acquireRange
 import { blockedOnTheWay, followPath, contactDistance, canCrossRift } from '../game/Movement.js';
 import { unitTerrainFactor } from '../game/TerrainTypes.js';
@@ -920,7 +921,9 @@ export class ModularMech extends THREE.Group {
       // In range – or already touching the target (collision radii keep us from getting closer)
       const edge = edgeDistance(this, o.target);
       const touching = edge <= this.radius + MOVEMENT.contactSlack;
-      if (edge <= range || touching) {
+      // [C7-shot] in range only counts with a free direct line (walls); artillery lobs over
+      const lineClear = clearShot(this.world, this, o.target, this.#firesIndirect());
+      if ((edge <= range || touching) && lineClear) {
         if (this.charging) this.#endCharge(o.target); // [A16] the charge arrived: impact, then the melee blow (#fire)
         o.approachBest = undefined; // made it – the next approach starts its progress check afresh
         this.#turnTo(o.target.position, dt);
@@ -929,7 +932,16 @@ export class ModularMech extends THREE.Group {
       // [A16] attack charge: a straight dash at a ground target in charge range (legs 'charge' ability)
       if (this.charging || this.#canCharge(o.target, edge, range)) return this.#chargeStep(o.target, edge, range, dt);
       // An attack never gives up: when other units block the way, walk to a free spot around the target
-      if (this.#approachStuck(o, edgeDistance(this, o.target), dt)) this.#pickApproachSlot(o);
+      if (this.#approachStuck(o, edgeDistance(this, o.target), dt)) {
+        // [C7-shot] no way around the wall: breach it (attack the hostile wall piece in the way, then resume the attack)
+        const wall = lineClear ? null : blockingWall(this.world, this, o.target);
+        if (wall && areEnemies(this, wall) && isTargetable(wall)) {
+          o.approachBest = undefined; // the resumed attack starts its progress check afresh
+          this.order = { type: 'attack', target: wall, auto: true, resume: o };
+          return false;
+        }
+        this.#pickApproachSlot(o);
+      }
       target = this.#approachPoint(o);
       ignore = [o.target]; // the target itself is never an obstacle on the way to it
     } else if (o.type === 'enterBay') {
@@ -1124,6 +1136,17 @@ export class ModularMech extends THREE.Group {
     if (!this.#chargesInMelee(range)) return false;
     if (!clearShot(this.world, this, target)) return false;
     return this.world.nav.segmentClear(this.position, target.position, this.#chargeShapes(target));
+  }
+
+  // [C7-shot] Any live artillery weapon (indirect fire over walls)? Walks the parts directly (the `weapons` getter allocates)
+  #firesIndirect() {
+    for (let i = 0; i < WEAPON_SLOTS.length; i++) {
+      const part = this.parts[WEAPON_SLOTS[i]];
+      if (!part?.alive) continue;
+      const ws = part.weapons;
+      for (let k = 0; k < ws.length; k++) if (ws[k].stats?.class === 'artillery') return true;
+    }
+    return false;
   }
 
   // The engagement range is the melee one (engagementRange picked a melee weapon for this stance)

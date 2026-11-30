@@ -27,6 +27,7 @@ import { localTeam, setLocalTeam, isLocal } from './core/LocalPlayer.js';
 import { randomSeed } from './core/Rng.js';
 import { preloadModels } from './core/AssetLoader.js';
 import { LoadingScreen } from './ui/LoadingScreen.js'; // [W6]
+import { preloadCssImages } from './ui/CssImagePreload.js'; // [LOADING-CSS] frames / HUD art before the loading screen hides
 import { Economy, validPopulationCap } from './game/Economy.js';
 import { loadVehicle } from './units/Aircraft.js'; // aircraft → Aircraft, other vehicles → CombatVehicle loader
 import { Structure } from './units/Structure.js';
@@ -69,6 +70,7 @@ import { PerfPanel } from './ui/PerfPanel.js'; // [A4] F2 performance overlay
 import { setAlliances, normalizeAlliances, startOrder, alliesOf, areAllies, clampPlayerCount } from './game/Alliances.js';
 import { installAiConsole } from './ai/aiVsAi.js';
 import { installDeterminismConsole } from './debug/DeterminismHarness.js';
+import { installTournamentConsole } from './debug/Tournament.js'; // [A10-tour]
 import { saveGame, noteMatchStart, startAutosave, stopAutosave, autosaveNow, isRestoring, canRestoreHere } from './game/SaveGame.js'; // [J1]
 import { saveStore, scheduleRestore, takeScheduledRestore } from './core/SaveStore.js'; // [J1]
 import { SaveLoadView } from './ui/SaveLoadView.js'; // [J2]
@@ -218,6 +220,7 @@ let econAlerts = null; // [D2] no main building / low energy; created at the fir
 // startGame(settings): console tests of N players, e.g. steelMen.startGame({ playerCount: 4, alliances: [0, 0, 1, 1], … })
 window.steelMen = { renderer, world, input, scene, camera, controls, game, minimap, hud, edgeScroll, commandBus, gameSpeed, startGame, statsBar, diplomacy, loading, stockWindow, saveGame, saveStore, perfPanel, aiTickStats };installAiConsole(); // steelMen.ai.start / fastForward / report / log / stop (AI vs AI test)
 installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/notes/i1-determinism.md)
+installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
 window.steelMen.modelBudget = (opts) => import('./procedural/debug/ModelBudget.js').then((B) => B.runModelBudget(opts)); // [B4] model triangle / draw call budget
 window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent, define: defineSoundEvent, preload: preloadSounds, announce, announcer: announcerState, lastAlert: lastAlertPosition, startLoop, setLoopPosition, stopLoop, loops: loopStats, respond }; // [A6] steelMen.sound.play('shotCannon'), [Z1], [Z4]
@@ -576,6 +579,7 @@ async function startGame(settings) {
   if (campaign && world.scenario) await setupK8Ui(); // [K8]
   cameraKeys.focusStart(startCameraPoint(game.bases[localTeam()] ?? spawnBase)); // [UX1] HUD exists now: centre above it
   try { await preloadSounds(); } catch (err) { console.warn(err); } // [Z1] decode sound files before the match
+  await preloadCssImages(); // [LOADING-CSS] HUD frames / panel art are drawn complete when the loading screen goes
   // [W6] the models of later productions are cached before the match starts: nothing pops in during play
   loading.step('models');
   try { await preloadModels(matchModelPaths(game.races)); } catch (err) { console.warn(err); }
@@ -928,6 +932,7 @@ async function showMenu() {
     });
     game.fullscreenOffer ??= new FullscreenOffer({ parent: document.body, canShow: () => !document.getElementById('menu').hidden }); // never over a running game // [A5] lives for the page; checks on resize until shown once
     game.fullscreenOffer.check();
+    await preloadCssImages(LOADING.cssImages.menuSheets); // [LOADING-CSS] menu / button frames before the loading screen hides
   } catch (err) {
     console.error(err);
     loading.hide();

@@ -1,7 +1,7 @@
 {
   "id": "Z02", "map": "C_Z02",
   "titleKey": "mission.Z02.title", "briefingKey": "mission.Z02.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "earthHQ", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "earthHQ", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "rl04", "speaker": "lena", "seconds": 11.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1800, "energy": 500 },
@@ -72,7 +72,7 @@
               { "type": "if", "cond": { "type": "flag", "id": "radarSLost", "is": false },
                 "do": [ { "type": "reveal", "at": "m:a2", "side": "@players", "seconds": 20 } ] },
               { "type": "timer", "id": "landing", "op": "start" },
-              { "type": "dialog", "lines": [ { "id": "p1", "speaker": "earthHQ", "seconds": 6 }, { "id": "p2", "speaker": "reyes", "seconds": 5 } ] },
+              { "type": "dialog", "lines": [ { "id": "p1", "speaker": "earthHQ", "seconds": 6 }, { "id": "p2", "speaker": "reyes", "seconds": 5 }, { "id": "rl05", "speaker": "lena", "seconds": 7, "soloOnly": true } ] },
               { "type": "hint", "textKey": "mission.Z02.hint.landings", "seconds": 10 } ] },
     { "id": "landing", "when": { "type": "timer", "id": "landing", "is": "expired" }, "repeat": { "times": 3 },
       "do": [ { "type": "counter", "id": "drops", "add": 1 },
@@ -123,7 +123,7 @@
                 "do": [ { "type": "objective", "id": "intact", "state": "done" } ] },
               { "type": "aiMode", "side": "mercury", "mode": "script" }, { "type": "aiMode", "side": "venus", "mode": "script" },
               { "type": "dialog", "lines": [ { "id": "v1", "speaker": "earthHQ", "seconds": 5 }, { "id": "v2", "speaker": "reyes", "seconds": 6 },
-                                             { "id": "v3c", "speaker": "lena", "seconds": 6, "coopOnly": true }, { "id": "v4", "speaker": "reyes", "seconds": 5 } ] },
+                                             { "id": "v3c", "speaker": "lena", "seconds": 6, "coopOnly": true }, { "id": "v4", "speaker": "reyes", "seconds": 5 }, { "id": "rl06", "speaker": "lena", "seconds": 7, "soloOnly": true } ] },
               { "type": "after", "seconds": 8, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [66, 82], "split": "byDistance",
             "triggers": [ { "id": "coopSplit", "when": { "type": "time", "atLeast": 20 },

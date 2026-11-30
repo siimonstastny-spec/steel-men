@@ -90,9 +90,12 @@ function findCrew(object) {
   return null;
 }
 
-/** Vehicle or building under a picked object (model root carries userData.unit) */
+/**
+ * Vehicle or building under a picked object (model root carries userData.unit). Only an object counts: unit GLBs carry
+ * a glTF extra `unit` = model name string on their own root node (e.g. "HoverTruckX"), which sits below our model root.
+ */
 function findUnit(object) {
-  for (let o = object; o; o = o.parent) if (o.userData.unit) return o.userData.unit;
+  for (let o = object; o; o = o.parent) if (typeof o.userData.unit === 'object' && o.userData.unit) return o.userData.unit;
   return null;
 }
 

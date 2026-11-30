@@ -210,6 +210,9 @@
   "lavaCracks": [],
   "superNode": "none",
   "starts": [[161.5, 37.5], [33.5, 37.5], [97.5, 157.5]],
+  "heightZones": [
+    { "kind": "plateau", "shape": "rect", "rect": [64, 104, 143, 171], "height": 5, "falloff": 4 }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Země", "commander": "major Tomas Reyes", "start": 0, "ai": null, "label": "výsadek na SV skále, plná základna, útok" },
     { "seat": 2, "role": "ally", "faction": "Venuše", "start": 1, "ai": "AI-základna na SZ skále (útočí přes vlastní most a šíji)", "label": "AI-základna na SZ skále (útočí přes vlastní most a šíji)" },

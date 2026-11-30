@@ -1,7 +1,7 @@
 {
   "id": "Z10", "map": "C_Z10",
   "titleKey": "mission.Z10.title", "briefingKey": "mission.Z10.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "b3", "speaker": "councilHawk", "seconds": 4 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "b3", "speaker": "councilHawk", "seconds": 4 }, { "id": "rl28", "speaker": "lena", "seconds": 10.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 2400, "energy": 700 },
@@ -120,7 +120,7 @@
                             "radius": 20, "warn": 4, "interval": 45, "damage": 160, "spread": 8 } },
               { "type": "dialog", "lines": [ { "id": "c3", "speaker": "artilleryOfficer", "seconds": 5 } ] } ] },
     { "id": "capFirst", "when": { "type": "counter", "id": "captured", "atLeast": 1 },
-      "do": [ { "type": "dialog", "lines": [ { "id": "cf1", "speaker": "reyes", "seconds": 5 }, { "id": "cf2", "speaker": "councilHawk", "seconds": 5 } ] },
+      "do": [ { "type": "dialog", "lines": [ { "id": "cf1", "speaker": "reyes", "seconds": 5 }, { "id": "cf2", "speaker": "councilHawk", "seconds": 5 }, { "id": "rl29", "speaker": "lena", "seconds": 6, "soloOnly": true } ] },
               { "type": "hint", "textKey": "mission.Z10.hint.support", "seconds": 10 } ] },
     { "id": "capAll", "when": { "type": "counter", "id": "captured", "atLeast": 3 },
       "do": [ { "type": "objective", "id": "capture", "state": "done" } ] },
@@ -194,7 +194,7 @@
               { "type": "objective", "id": "tents", "state": "doneIfActive" },
               { "type": "cinematic", "id": "evacuated", "steps": [ { "at": "m:c2", "zoom": 0.6, "seconds": 6, "titleKey": "mission.Z10.cine.end" } ] },
               { "type": "dialog", "lines": [ { "id": "v1", "speaker": "venusCommander", "seconds": 5 }, { "id": "v2", "speaker": "ilja", "seconds": 5 },
-                                             { "id": "v3", "speaker": "councilHawk", "seconds": 6 }, { "id": "v4", "speaker": "reyes", "seconds": 4 },
+                                             { "id": "v3", "speaker": "councilHawk", "seconds": 6 }, { "id": "v4", "speaker": "reyes", "seconds": 4 }, { "id": "rl30", "speaker": "lena", "seconds": 5.5, "soloOnly": true },
                                              { "id": "v5c", "speaker": "lena", "seconds": 6, "coopOnly": true } ] },
               { "type": "after", "seconds": 10, "do": [ { "type": "victory" } ] } ] } ],
   "coop": { "start": "1b", "startMarker": "m:u1", "startAt": [94, 42], "split": "byDistance",

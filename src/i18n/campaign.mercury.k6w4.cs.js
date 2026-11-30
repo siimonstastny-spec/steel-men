@@ -21,6 +21,8 @@ export default {
   'mission.M13.cine.s1': 'Paprsek HELIOVRTU pohasl.',
   'mission.M13.cine.s2': 'Protektor zmizel – i s plány vrtu.',
   'mission.M13.cine.s3': 'Merkur je bez domova a bez cti. Ale vykoupený.',
+  'dlg.M13.rm33': 'Tady Kadeová. Druhá zásobovací kolona jede přes východní křižovatku. Co budeš u konzole potřebovat, bude čekat na plošině.',
+  'dlg.M13.rm34': 'Týlová flotila, Kadeová. Všichni jsou venku, Iljo. Počítala jsem dvakrát. Tebe taky. Hlavně tebe. Vítej doma, ať už to znamená cokoli.',
   'dlg.M13.b1': 'Kódy jsou v pořádku, veliteli. Stačí dojít k pultu pod jádrem a dát mi osm minut. Pak vrt usne a už se neprobudí.',
   'dlg.M13.b2': 'Osm minut dostaneš. Odpadlíci, Země, Venuše – dneska stojí všichni na jedné straně. Kromě něj.',
   'dlg.M13.i1': 'Jsme na Nástupišti. Most odstavení vede rovnou k jižní bráně – nejkratší cesta, ale i nejvíc hlavní nad ní.',

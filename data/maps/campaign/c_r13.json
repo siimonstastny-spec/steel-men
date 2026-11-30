@@ -210,6 +210,15 @@
   "lavaCracks": [],
   "superNode": "none",
   "starts": [[97.5, 113.5]],
+  "heightZones": [
+    { "kind": "mound", "shape": "circle", "center": [98, 98], "radius": 70, "height": 4, "falloff": 4.8 },
+    { "kind": "mound", "shape": "circle", "center": [98, 98], "radius": 36, "height": 4, "falloff": 22 },
+    { "kind": "basin", "shape": "circle", "center": [98, 98], "radius": 24.8, "height": 5, "falloff": 6 },
+    { "kind": "ramp", "shape": "ramp", "rect": [92, 12, 103, 39], "height": 4, "falloff": 2.4, "dir": "s" },
+    { "kind": "ramp", "shape": "ramp", "rect": [92, 156, 103, 183], "height": 4, "falloff": 2.4, "dir": "n" },
+    { "kind": "ramp", "shape": "ramp", "rect": [12, 92, 39, 103], "height": 4, "falloff": 2.4, "dir": "e" },
+    { "kind": "ramp", "shape": "ramp", "rect": [156, 92, 183, 103], "height": 4, "falloff": 2.4, "dir": "w" }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Mars – domobrana", "commander": "Kaja Orlov", "start": 0, "ai": null, "label": "start v kaldeře, obrana místa jednání" },
     { "seat": 2, "role": "enemy", "faction": "Věrní", "start": null, "ai": "AI-vlny", "label": "AI-vlny, nostart, po rampách S a V" },

@@ -16,7 +16,7 @@ import { unitStats } from '../data/Stats.js';
 import { WALL, R2 } from '../config.js';
 import { Structure } from './Structure.js';
 import { registerStructureClass } from './structureClasses.js';
-import { isTargetable, areEnemies, inWeaponRange, releaseAttack, pickTarget } from '../game/Combat.js';
+import { isTargetable, areEnemies, inWeaponRange, releaseAttack, pickTarget, clearShot, firesIndirect } from '../game/Combat.js';
 
 const DEG = Math.PI / 180;
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -150,7 +150,8 @@ export class DefenseStructure extends Structure {
 
   #canHit(u) {
     return isTargetable(u) && areEnemies(this, u) && this.world.canSee(this, u)
-      && this.weapons.some((w) => inWeaponRange(this, w.stats, u));
+      && this.weapons.some((w) => inWeaponRange(this, w.stats, u))
+      && clearShot(this.world, this, u, firesIndirect(this.weapons)); // [C7-shot] a kept target that moved behind a wall is dropped
   }
 
   // Building-relative angle to a unit

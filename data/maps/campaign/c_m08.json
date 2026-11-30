@@ -146,6 +146,9 @@
   "lavaCracks": [],
   "superNode": "none",
   "starts": [[65.5, 93.5]],
+  "heightZones": [
+    { "kind": "plateau", "shape": "rect", "rect": [32, 40, 111, 107], "height": 5, "falloff": 4 }
+  ],
   "sides": [
     { "seat": 1, "role": "player", "faction": "Merkur", "commander": "Ilja Voss", "start": 0, "ai": null, "label": "start na hlavní plošině, plná základna" },
     { "seat": 2, "role": "enemy", "faction": "Země – průzkum", "start": null, "ai": "AI-vlny", "label": "AI-vlny, nostart – slabé výsadky na okrajích (a)" }

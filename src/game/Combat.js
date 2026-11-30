@@ -9,6 +9,7 @@ import { areHostile } from './Alliances.js';
 import { attacksAllowed } from './PreBuild.js';
 import { dealtFactor, takenFactor, isDesignatedFor, auraRule } from './Auras.js'; // [A9-buildings] (call-time only: Auras imports Combat)
 import { playerOption } from './commands/optionCommands.js'; // [P2711-W1] noAttackEmptyMechs (also registers the command)
+import { directBlockT, lastShotBlocker } from './ShotLine.js'; // [C7-shot] walls stop direct fire (2D)
 
 const DEG = Math.PI / 180;
 const BURST_INTERVAL = 0.08;          // s between shots of one burst (visual spacing)
@@ -105,13 +106,26 @@ export function losImpact(world, from, to, out = _losHit) {
   return t < 0 ? null : out.lerpVectors(from, to, t);
 }
 
-const _losFrom = new THREE.Vector3();
-const _losTo = new THREE.Vector3();
+/**
+ * [N7-los][C7-shot] Direct-fire line between two units (centre to centre, 2D): tall map obstacles and player walls stop
+ * it whatever their height (src/game/ShotLine.js). Aircraft fly over and `indirect` (artillery) lobs over: always clear.
+ * A wall-mounted turret shoots over its own walls; a wall target is aimed at on its nearest box point.
+ */
+export function clearShot(world, unit, other, indirect = false) {
+  if (indirect || other.airborne || unit.airborne || !world) return true;
+  return directBlockT(world, unit, other, unit.position.x, unit.position.z, other.position.x, other.position.z) < 0;
+}
 
-/** [N7-los] Centre-to-centre line of sight between two units (aircraft fly over: always clear) */
-export function clearShot(world, unit, other) {
-  if (!LOS.enabled || other.airborne || unit.airborne || !world) return true;
-  return hasLineOfSight(world, aimPoint(unit, _losFrom), aimPoint(other, _losTo));
+/** [C7-shot] Does a unit fire indirectly (any artillery weapon)? `ws` = its weapon list (read once by the caller) */
+export function firesIndirect(ws) {
+  if (!ws) return false;
+  for (let i = 0; i < ws.length; i++) if (ws[i].stats?.class === 'artillery') return true;
+  return false;
+}
+
+/** [C7-shot] Free line for one weapon (stats): artillery always, other classes need clearShot */
+export function weaponLineClear(unit, weapon, target) {
+  return weapon?.class === 'artillery' || clearShot(unit.world, unit, target);
 }
 
 /**
@@ -234,7 +248,8 @@ export function canFireAt(unit, weapon, target) {
   return unit.scnUnarmed !== true // [K3a] scenario civilians never fire
     && attacksAllowed(unit.world) && isTargetable(target) && areEnemies(unit, target)
     && !unit.world?.stealth?.hiddenFrom(unit.team, target) // [A9-buildings] an undetected cloaked unit cannot be targeted
-    && inWeaponRange(unit, weapon, target) && inFireArc(unit, weapon, target);
+    && inWeaponRange(unit, weapon, target) && inFireArc(unit, weapon, target)
+    && weaponLineClear(unit, weapon, target); // [C7-shot] no direct fire through walls
 }
 
 // ---------- automatic target choice (TARGET_PRIORITY) ----------
@@ -286,6 +301,7 @@ export function pickTarget(unit, range, filter = () => true, world = unit.world)
   let bestCost = Infinity;
   const skipEmpty = playerOption(world, unit.team, 'noAttackEmptyMechs'); // [P2711-W1] the player's option (AI: off)
   const ws = unit.weapons ?? null; // [R1] read once (getter allocates); null = not restricted, as in canEngage
+  const indirect = firesIndirect(ws); // [C7-shot] artillery picks targets behind walls (its other weapons check per weapon)
   for (const other of world.units) {
     if (!areEnemies(unit, other) || !canEngage(unit, other, ws) || !filter(other) || !world.canSee(unit, other)) continue;
     if (skipEmpty && other.isMech && !other.crew) continue; // [P2711-W1] crewless mech: never an automatic target
@@ -293,7 +309,7 @@ export function pickTarget(unit, range, filter = () => true, world = unit.world)
     // (world.canSee reads only viewer.team – a plain { position, team } works as the viewer)
     const d = edgeDistance(unit, other);
     if (d > range) continue;
-    if (!clearShot(world, unit, other)) continue; // [N7-los] not behind a tall map obstacle
+    if (!clearShot(world, unit, other, indirect)) continue; // [N7-los][C7-shot] not behind a tall map obstacle / wall
     const cost = targetCost(unit, other, d);
     if (cost < bestCost) { best = other; bestCost = cost; }
   }
@@ -383,11 +399,20 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
       const aim = aimPoint(target);
       const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part, not the part origin
       play(weaponSoundEvent(s), { position: from }); // [A6] presentation only: never read back
-      // [N7-los] a tall map obstacle in the way: the shot hits it and does nothing (no damage, no splash)
-      if (!attacker.airborne && !target.airborne && losImpact(world, from, aim)) { // aircraft fly over obstacles (as clearShot)
-        const stop = _losHit.clone(); // allocation only on a blocked shot
-        if (s.projectileSpeed > 0) world.effects.projectile(from, () => stop, s.projectileSpeed, color, () => {}, projectileLook(s, impactSoundEvent(s, true)));
-        else world.effects.tracer(from, stop, s.projectileColor || color, impactSoundEvent(s, true)); // [Z4] obstacle = ground sound
+      // [N7-los][C7-shot] a wall / tall map obstacle in the way (2D line from the shooter's centre, as clearShot): the shot
+      // stops there. Artillery lobs over, aircraft fly over. canFireAt already demanded a free line when the attack began,
+      // so this only happens when the line closed since (target moved behind a wall, a wall finished meanwhile).
+      // A map obstacle takes nothing; a wall piece (player wall / gate / post, scenario entity on walls) takes the hit as a
+      // normal weapon hit (its armour, no splash) when sideFactor allows it – an own wall only with friendly fire.
+      const blockT = s.class === 'artillery' || attacker.airborne || target.airborne ? -1
+        : directBlockT(world, attacker, target, attacker.position.x, attacker.position.z, aim.x, aim.z);
+      if (blockT >= 0) {
+        const wall = lastShotBlocker();
+        const stop = _losHit.lerpVectors(from, aim, blockT).clone(); // allocation only on a blocked shot
+        const hitWall = wall && isTargetable(wall) && sideFactor(world, attacker, wall, s) > 0
+          ? () => hitBlockingWall(world, attacker, s, wall) : NO_OP;
+        if (s.projectileSpeed > 0) world.effects.projectile(from, () => stop, s.projectileSpeed, color, hitWall, projectileLook(s, impactSoundEvent(s, !wall)));
+        else { world.effects.tracer(from, stop, s.projectileColor || color, impactSoundEvent(s, !wall)); hitWall(); } // [Z4] obstacle = ground sound
         return;
       }
       if (s.cone) { fireCone(world, attacker, s, from); return; } // [A16] flamethrower: everything in the cone
@@ -439,6 +464,21 @@ function projectileLook(s, impact = impactSoundEvent(s, false)) {
  * (target surface on a hit, the ground beside it on a miss); piercing into units behind. XP for the crew.
  * @param {THREE.Vector3} from  where the shot came from (direction of the pierce)
  */
+const NO_OP = () => {}; // [C7-shot] landing of a shot stopped by a map obstacle
+
+/**
+ * [C7-shot] A shot stopped by a wall piece hits it (decision 30. 11.): one normal weapon hit (armour, auras, weapon
+ * effects, XP for an enemy wall) scaled by sideFactor, no splash. Called when the shot lands (projectile) or at once.
+ */
+function hitBlockingWall(world, attacker, s, wall) {
+  if (!isTargetable(wall)) return;
+  const ff = sideFactor(world, attacker, wall, s);
+  if (ff <= 0) return;
+  const score = { dealt: 0, kills: 0 };
+  applyHit(world, attacker, s, wall, ff, attacker.position, 1, score);
+  awardXp(attacker, score.dealt, score.kills);
+}
+
 function resolveShot(world, attacker, s, target, point, from, hit, factor = 1) {
   const score = { dealt: 0, kills: 0 };
   const landed = hit && isTargetable(target);

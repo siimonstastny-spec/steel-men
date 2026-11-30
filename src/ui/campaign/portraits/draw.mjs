@@ -774,7 +774,7 @@ ${ids.map((id) => `  '${id}',`).join('\n')}
 ]);
 const DRAWN = new Set(DRAWN_PORTRAIT_IDS);
 // [AI portraits] AI-rendered <id>.jpg (240×300, tools/portraits-ai) replaces the SVG except for these ids
-const SVG_ONLY = new Set(['venusCommander']);
+const SVG_ONLY = new Set([]);
 
 /** URL of the drawn portrait of a character id, or null (the caller keeps the generated renderer) */
 export function drawnPortraitUrl(id) {

@@ -24,6 +24,9 @@ export default {
   'mission.Z04.hint.clear': 'Archa krouží nad zónou. Vyčisti přistávací zónu od nepřátel a postav do ní vlastní jednotku.',
   'mission.Z04.cine.land': 'Archa dosedá na rudou zem. Tisíce lidí, kteří tu budou žít.',
 
+  'dlg.Z04.rl10': 'Hartová, rozvědka. V okruhu míle od zóny jsou tři osady domorodců, asi čtyři sta lidí, hlavně rolníci. Koloniální průzkum je neuvádí. Já ano.',
+  'dlg.Z04.rl11': 'Někdo vystřelil první, majore, a nemyslím, že to byli oni. Kontroluji nábojnice.',
+  'dlg.Z04.rl12': 'Archa stojí na jejich poli. Do hlášení to napíšu přesně takhle.',
   'dlg.Z04.b1': 'Mars je jediná planeta, kam se všichni vejdou. První pozemská archa tu přistane zítra. Zóna musí být čistá.',
   'dlg.Z04.b2': 'Koloniální správa vás vítá, majore. Zónu jsme vytyčili, ohradu stavíme. Domorodci… si zvyknou.',
   'dlg.Z04.b3': 'Zvykat si budou všichni. Hlavně ať archa dosedne.',

@@ -42,5 +42,35 @@
       { "build": "@power", "count": 8 }
     ]
   },
-  "races": {}
+  "races": {},
+  "economy": {
+    "_doc": "[A10-base] (docs/notes/a10-base.md) Economy settings per build order name (difficulty.buildOrder); defaults in src/config.js AI_BASE, difficulty.json `expansion` / `surplus` override these. expansion { safeRadius u around the HQ where deposits are always mined, threatRadius = beyond it a deposit is mined only with no known armed enemy unit / building this close, maxDistance u = never farther, lossAvoidSeconds = a deposit where an own truck was destroyed is avoided this long, extraHarvesters = trucks above difficulty.harvesters after the opening while free safe slots exist, inCampaign }. surplus { ore = from this much ore after the opening (not in the economy hold) one more building of the next builds entry below its max is wished, parallel = surplus builds under construction at once, priority, towerDistance u in front of the HQ for near 'front', builds [{ build role / id, max, maxKey = difficulty key capping max (partFactoriesUsed: Production uses no more part factories), near 'front' }], inCampaign }.",
+    "easy": {
+      "expansion": { "maxDistance": 450, "extraHarvesters": 0 },
+      "surplus": { "ore": 3000, "parallel": 1, "builds": [
+        { "build": "@supply", "max": 4 },
+        { "build": "@tower", "max": 2, "near": "front" }
+      ] }
+    },
+    "normal": {
+      "expansion": { "maxDistance": 700, "extraHarvesters": 2 },
+      "surplus": { "ore": 2500, "parallel": 1, "builds": [
+        { "build": "@parts", "max": 2, "maxKey": "partFactoriesUsed" },
+        { "build": "@assembly", "max": 2 },
+        { "build": "@supply", "max": 5 },
+        { "build": "@vehicles", "max": 2 },
+        { "build": "@tower", "max": 3, "near": "front" }
+      ] }
+    },
+    "hard": {
+      "expansion": { "maxDistance": 1000, "extraHarvesters": 4 },
+      "surplus": { "ore": 2000, "parallel": 2, "builds": [
+        { "build": "@parts", "max": 3, "maxKey": "partFactoriesUsed" },
+        { "build": "@assembly", "max": 3 },
+        { "build": "@supply", "max": 6 },
+        { "build": "@vehicles", "max": 2 },
+        { "build": "@tower", "max": 4, "near": "front" }
+      ] }
+    }
+  }
 }

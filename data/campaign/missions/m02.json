@@ -1,7 +1,7 @@
 {
   "id": "M02", "map": "C_M02",
   "titleKey": "mission.M02.title", "briefingKey": "mission.M02.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "dispatcher", "seconds": 7.5 }, { "id": "b2", "speaker": "ilja", "seconds": 5 } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "dispatcher", "seconds": 7.5 }, { "id": "b2", "speaker": "ilja", "seconds": 5 }, { "id": "rm04", "speaker": "mira", "seconds": 7, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1800, "energy": 400 },
@@ -91,7 +91,7 @@
               { "type": "timer", "id": "nextDrop", "op": "stop" }, { "type": "timer", "id": "firstDrop", "op": "stop" },
               { "type": "aiMode", "side": "registry", "mode": "script" },
               { "type": "dialog", "lines": [ { "id": "s1", "speaker": "protector", "seconds": 7 }, { "id": "s2", "speaker": "protector", "seconds": 8 },
-                                             { "id": "s3", "speaker": "protector", "seconds": 5 }, { "id": "s4", "speaker": "ilja", "seconds": 4 },
+                                             { "id": "s3", "speaker": "protector", "seconds": 5 }, { "id": "s4", "speaker": "ilja", "seconds": 4 }, { "id": "rm05", "speaker": "mira", "seconds": 5.5, "soloOnly": true },
                                              { "id": "s5c", "speaker": "mira", "seconds": 5, "coopOnly": true } ] },
               { "type": "flag", "id": "speech", "set": true } ] },
     { "id": "civLost", "when": { "type": "losses", "target": "tag:civ", "by": "@players", "atLeast": 1 },

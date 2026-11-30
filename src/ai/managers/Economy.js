@@ -1,10 +1,10 @@
 // Steel Men AI – economy: DrillTrucks on deposits, how many trucks / builders / power plants / supply buildings
 // the team wants. It writes wishes to the blackboard (bb.minVehicles, bb.wantStructures); Production and
 // Construction carry them out. Harvest orders are given here.
-import { AI } from '../../config.js';
+import { AI, AI_BASE } from '../../config.js';
 import { getStats, unitStats } from '../../data/Stats.js';
-import { PRIORITY, dist, isIdle, posOf, nearest, affordsAbove } from '../util.js';
-import { fullPopulation, resolveStructure, resolveVehicle, vehicleMatches, structureMatches, buildableStructures } from '../AiData.js';
+import { PRIORITY, dist, isIdle, posOf, nearest, affordsAbove, add } from '../util.js';
+import { fullPopulation, resolveStructure, resolveVehicle, vehicleMatches, structureMatches, buildableStructures, producibleVehicles, merge, STRUCTURE_ROLES } from '../AiData.js';
 import { checkRules } from '../../game/commands/buildCommands.js';
 import { plannedPower, powerGap } from '../power.js';
 import { techOf } from './Tech.js';
@@ -14,11 +14,28 @@ export class EconomyManager {
     this.ai = ai;
     this.holdSeconds = 0;   // v4: sim seconds spent in the economy hold (status().econHold)
     this.lastThink = null;
+    this.truckJobs = new Map(); // [A10-base] harvester eid -> { unit, deposit } (deposit losses: lostAt)
+    this.lostAt = new Map();    // [A10-base] deposit eid -> sim time an own truck was destroyed on its way / there
+    this.expansionCfg = null;   // [A10-base] AI_BASE.expansion <- buildOrders.json economy.<name>.expansion <- difficulty.expansion
+    this.surplusCfg = null;     // [A10-base] same for surplus
+  }
+
+  /**
+   * [A10-base] Settings of a mechanism: AI_BASE[key] (defaults) <- data/ai/buildOrders.json economy[build order name][key]
+   * <- difficulty[key]. Read once (the data does not change during a match).
+   */
+  #settings(key) {
+    const ai = this.ai;
+    const byOrder = ai.data?.buildOrders?.economy?.[ai.diff.buildOrder]?.[key];
+    return merge(merge(AI_BASE[key], byOrder), ai.diff[key]);
   }
 
   think(now) {
     const dt = this.lastThink === null ? 0 : now - this.lastThink;
     this.lastThink = now;
+    this.expansionCfg ??= this.#settings('expansion');
+    this.surplusCfg ??= this.#settings('surplus');
+    this.#trackTrucks(now);
     this.#assignHarvesters(now);
     this.#wishes(now, dt);
     if (this.ai.bb.econ?.hold) this.holdSeconds += dt;
@@ -116,8 +133,15 @@ export class EconomyManager {
     return `${this.avgIncome.toFixed(1)}/${this.avgDemand.toFixed(1)}`;
   }
 
-  /** Deposits the team may mine now, nearest first: { deposit, free, superNode } */
-  #deposits() {
+  /**
+   * Deposits the team may mine now, nearest first: { deposit, free, assigned, superNode, d, safe }.
+   * [A10-base] expansion (AI_BASE.expansion / buildOrders.json economy.<name>.expansion): a deposit farther than
+   * safeRadius from the HQ is `safe` only while no known armed enemy unit or building is within threatRadius of it and no
+   * own truck was lost there within lossAvoidSeconds; farther than maxDistance it is never mined. New trucks go to safe
+   * deposits only; trucks on an unsafe one move to a free safe one (#assignHarvesters). Off in a campaign unless
+   * expansion.inCampaign (the campaign's own mayMine rule stays).
+   */
+  #deposits(now) {
     const ai = this.ai;
     const p = ai.perception;
     const anchor = p.own.anchor;
@@ -126,6 +150,15 @@ export class EconomyManager {
     const mine = p.own.harvesters;
     const out = [];
     const allies = p.own.allyStructures;
+    const exp = this.expansionCfg ?? AI_BASE.expansion;
+    const expand = !ai.campaign || exp.inCampaign;
+    // [A10-base r2] trucks per deposit in one pass (recycled map) instead of a filter per deposit
+    const perDeposit = this.perDeposit ??= new Map();
+    perDeposit.clear();
+    for (const v of mine) {
+      const t = this.#target(v);
+      if (t) perDeposit.set(t, (perDeposit.get(t) ?? 0) + 1);
+    }
     for (const d of ai.world.economy.deposits ?? []) {
       if (d.depleted || d.eid == null) continue;
       if (ai.campaign && !ai.campaign.mayMine(d)) continue; // [K3a] no expansion (fortress area / profile homeRadius)
@@ -139,12 +172,43 @@ export class EconomyManager {
         if (!ai.diff.useSuperNode) continue;
         if (enemyArmy.some((m) => dist(m, d) < AI.superNodeSafeRadius)) continue;
       }
-      const assigned = mine.filter((v) => this.#target(v) === d).length;
+      const away = anchor ? dist(anchor, d) : 0;
+      let safe = true;
+      if (expand && !d.superNode && away > exp.safeRadius) {
+        if (away > exp.maxDistance) continue;
+        const r = exp.threatRadius;
+        safe = now - (this.lostAt.get(d.eid) ?? -Infinity) >= exp.lossAvoidSeconds
+          && !enemyArmy.some((m) => dist(m, d) < r)
+          && !enemyBuildings.some((m) => m.armed && dist(m, d) < r);
+      }
+      const assigned = perDeposit.get(d) ?? 0;
       let free = Math.max(0, (Number.isFinite(d.maxHarvesters) ? d.maxHarvesters : Infinity) - assigned);
       if (d.superNode) free = Math.min(free, Math.max(0, ai.diff.superNodeHarvesters - assigned));
-      out.push({ deposit: d, free, assigned, superNode: d.superNode, d: dist(anchor, d) });
+      out.push({ deposit: d, free, assigned, superNode: d.superNode, d: away, safe });
     }
     return out.sort((a, b) => a.d - b.d);
+  }
+
+  /**
+   * [A10-base] Remembers which deposit every own truck works on; a truck destroyed meanwhile marks its deposit as lost
+   * (lostAt – avoided for expansion.lossAvoidSeconds when it lies outside the safe radius).
+   */
+  #trackTrucks(now) {
+    const own = this.ai.perception.own.harvesters;
+    // [A10-base r2] forget losses older than lossAvoidSeconds (the map stays small)
+    const avoid = (this.expansionCfg ?? AI_BASE.expansion).lossAvoidSeconds;
+    for (const [dep, time] of this.lostAt) if (now - time >= avoid) this.lostAt.delete(dep);
+    for (const [eid, job] of this.truckJobs) {
+      if (!job.unit.destroyed && !job.unit.removed && own.includes(job.unit)) continue;
+      if (job.unit.destroyed && job.deposit != null) this.lostAt.set(job.deposit, now);
+      this.truckJobs.delete(eid);
+    }
+    for (const v of own) {
+      const dep = this.#target(v)?.eid ?? null;
+      const job = this.truckJobs.get(v.eid);
+      if (job) job.deposit = dep ?? job.deposit;
+      else this.truckJobs.set(v.eid, { unit: v, deposit: dep });
+    }
   }
 
   /** Deposit a truck mines or drives to (current or queued harvest order) */
@@ -153,17 +217,25 @@ export class EconomyManager {
     return v.orderQueue?.find((e) => e.type === 'harvest')?.ref?.deposit ?? null;
   }
 
-  #assignHarvesters() {
+  #assignHarvesters(now) {
     const ai = this.ai;
-    const deposits = this.#deposits();
+    const deposits = this.#deposits(now);
+    this.depositList = deposits; // [A10-base] reused by #wishes this think (slots)
     for (const v of ai.perception.own.harvesters) {
       if (ai.bb.evacuating?.has(v.eid)) continue; // [A9-F4b] running from a superweapon strike
       const current = this.#target(v);
-      if (current && !current.depleted) continue;
+      // [A10-base] a truck on a deposit that became unsafe (threat / truck lost there) moves to a free safe one
+      const unsafe = current && !current.depleted && deposits.some((e) => e.deposit === current && !e.safe);
+      if (current && !current.depleted && !unsafe) continue;
       if (!isIdle(v) && !current) continue; // driving somewhere on another order
-      const slot = deposits.find((e) => e.free > 0);
-      if (!slot) return;
+      const slot = deposits.find((e) => e.free > 0 && e.safe);
+      if (!slot) { if (unsafe) continue; return; }
+      if (unsafe) {
+        const old = deposits.find((e) => e.deposit === current);
+        if (old) { old.free++; old.assigned--; }
+      }
       slot.free--;
+      slot.assigned++;
       ai.issue({ type: 'harvest', units: [v.eid], deposit: slot.deposit.eid, queued: false },
         { priority: PRIORITY.high, key: `harvest:${v.eid}` });
     }
@@ -182,8 +254,11 @@ export class EconomyManager {
     // Trucks: as many as the reachable deposit slots allow, up to the difficulty's numbers
     // v2: the base number of trucks is wanted from the start (not only after the build order) – a lost truck is
     // replaced as soon as a vehicle factory stands; super node trucks come once the opening is done
-    const slots = this.#deposits().reduce((s, e) => s + e.free + e.assigned, 0);
-    const base = diff.harvesters + (diff.useSuperNode && bb.openingDone ? diff.superNodeHarvesters : 0);
+    // [A10-base] slots of safe deposits (+ trucks still on unsafe ones); expansion.extraHarvesters once the opening is done
+    const slots = (this.depositList ?? this.#deposits(now)).reduce((s, e) => s + (e.safe ? e.free : 0) + e.assigned, 0);
+    const exp = this.expansionCfg ?? AI_BASE.expansion;
+    const extra = bb.openingDone && (!ai.campaign || exp.inCampaign) ? exp.extraHarvesters ?? 0 : 0;
+    const base = diff.harvesters + extra + (diff.useSuperNode && bb.openingDone ? diff.superNodeHarvesters : 0);
     const wantHarvesters = Math.min(slots, base);
     if (resolveVehicle('@harvester', ai.race, unlocks)) {
       bb.minVehicles['@harvester'] = Math.max(bb.minVehicles['@harvester'] ?? 0, wantHarvesters);
@@ -203,7 +278,7 @@ export class EconomyManager {
       const supply = p.own.structures.filter((s) => (s.stats.supplyProvided ?? 0) > 0 && !s.stats.hq);
       const pending = supply.some((s) => !s.complete);
       const headroom = cap - eco.populationUsed(team) - (bb.airPopReserve ?? 0);
-      if (cap < max && headroom < diff.supplyHeadroom && !pending) {
+      if (cap < max && headroom < this.#supplyHeadroom() && !pending) {
         wants.push({ value: '@supply', count: supply.length + 1, priority: PRIORITY.high });
       }
     }
@@ -233,7 +308,64 @@ export class EconomyManager {
     this.#air(wants, now);
     this.#deepMining(wants, now);
     techOf(ai).wishes(wants, now); // [A9-F4b] DataRelay, enhancers, imaging poles, detectors, railguns, superweapon…
+    this.#surplus(wants);
     bb.wantStructures = wants;
+  }
+
+  /**
+   * [A10-base] Supply headroom wanted: max(difficulty.supplyHeadroom, AI_BASE.supplyVehicleFactor × the biggest supply
+   * of a combat vehicle the team may produce now) – with a headroom of 8 a supply-5 tank waited behind every crew.
+   */
+  #supplyHeadroom() {
+    const ai = this.ai;
+    // [A10-base r2] campaign: the difficulty's headroom only (pre-A10 behaviour) unless AI_BASE.supplyInCampaign
+    if (ai.campaign && !AI_BASE.supplyInCampaign) return (this.supplyWanted = ai.diff.supplyHeadroom ?? 0);
+    let biggest = 0;
+    const all = getStats().vehicles ?? {};
+    for (const id of producibleVehicles(ai.race, ai.teamUnlocks)) {
+      if (vehicleMatches('@combatVehicle', id)) biggest = Math.max(biggest, all[id]?.supply ?? 0);
+    }
+    this.supplyWanted = Math.max(ai.diff.supplyHeadroom ?? 0, biggest * AI_BASE.supplyVehicleFactor);
+    return this.supplyWanted;
+  }
+
+  /**
+   * [A10-base] Spending the ore surplus on buildings (AI_BASE.surplus <- buildOrders.json economy.<name>.surplus):
+   * with at least `ore` after the opening (not in the economy hold, not in a campaign unless inCampaign), the next
+   * `builds` entries ({ build: role / id, max, maxKey?: difficulty key capping max, near?: 'front' }) below their max
+   * are wished one each, while fewer than `parallel` (default 1) surplus builds are under construction. Entries whose
+   * rules are not met yet (tier, requirement) are passed; supply buildings only while the population cap can grow.
+   * Research and production spending is a10-tech's (Production / Research); this only adds buildings.
+   */
+  #surplus(wants) {
+    const ai = this.ai;
+    const cfg = this.surplusCfg ?? AI_BASE.surplus;
+    this.surplusOn = false;
+    if (!cfg.builds?.length || !ai.bb.openingDone || ai.bb.econ?.hold) return;
+    if (ai.campaign && !cfg.inCampaign) return;
+    const eco = ai.world.economy;
+    if (eco.infiniteResources || eco.amount(ai.team, 'ore') < cfg.ore) return;
+    this.surplusOn = true;
+    const own = ai.perception.own;
+    const parallel = cfg.parallel ?? 1;
+    let active = 0;
+    for (const b of cfg.builds) if (own.building.some((s) => structureMatches(b.build, s.unitId))) active++;
+    for (const b of cfg.builds) {
+      if (active >= parallel) return;
+      if (own.building.some((s) => structureMatches(b.build, s.unitId))) continue;
+      const max = Math.min(b.max ?? 0, b.maxKey ? (ai.diff[b.maxKey] ?? Infinity) : Infinity);
+      const owned = ai.construction?.ownedCount(b.build) ?? 0;
+      if (owned >= max || wants.some((w) => w.value === b.build && w.count > owned)) continue;
+      const id = resolveStructure(b.build, ai.race, ai.teamUnlocks);
+      if (!id) continue;
+      const stats = unitStats('structures', id, ai.race, ai.team);
+      if (checkRules(ai.world, ai.team, ai.race, id, stats) !== '') continue;
+      if (STRUCTURE_ROLES.supply(stats, id) && (fullPopulation(ai.race) || eco.populationCap(ai.team) >= eco.populationMaxOf(ai.team))) continue;
+      const anchor = own.anchor;
+      const near = b.near === 'front' && anchor ? add(anchor, ai.perception.frontDir(), cfg.towerDistance) : null;
+      wants.push({ value: b.build, count: owned + 1, priority: PRIORITY[cfg.priority] ?? PRIORITY.normal, near });
+      active++;
+    }
   }
 
   /**

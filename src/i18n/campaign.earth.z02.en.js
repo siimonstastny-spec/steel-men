@@ -19,6 +19,9 @@ export default {
   'mission.Z02.hint.landings': 'Landers touch down on the north and south plains and come along the tunnels straight at the domes. While a radar tower stands, you see them land.',
   'mission.Z02.hint.allOut': 'Both enemies attack at once. Hold until the fleet arrives.',
 
+  'dlg.Z02.rl04': 'Hart, intelligence. Two bases, Mercurian in the west and Venusian in the east, about two hundred troops each. What I do not know is why they started building in the same minute.',
+  'dlg.Z02.rl05': 'There is a six-minute gap between the north and the south landing. That is your window, Major.',
+  'dlg.Z02.rl06': 'Out of turn, Major. I will log it as an exception. The report will have a long list of them.',
   'dlg.Z02.b1': 'Selene is our eye over the whole evacuation. Without it the arks fly blind. Major, the fleet is on its way – we need twenty minutes.',
   'dlg.Z02.b2': 'Twenty minutes. The colonists stay in the dome, they are safest there.',
   'dlg.Z02.i1': 'Radar shows two bases going up on the plains. Mercurian to the west, Venusian to the east. No fire yet.',

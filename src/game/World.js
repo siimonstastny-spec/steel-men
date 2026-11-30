@@ -18,6 +18,7 @@ import { buildTerrainGeometry, sampleHeightField } from '../core/SceneSetup.js';
 import { Rng } from '../core/Rng.js';
 import { disposeGlbAssets } from '../units/glb/GlbAssets.js'; // [glb-deploy QA #13]
 import { TEAMS, VFX, FOG, SIM } from '../config.js';
+import { resetShotLine } from './ShotLine.js'; // [C7-shot]
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 
@@ -132,6 +133,7 @@ export class World {
     this.mapObjects?.dispose(); // [K11-mapObjects] previous map's objects
     disposeGlbAssets(); // [glb-deploy QA #13] GLB templates no unit uses any more (live ones stay)
     this.map?.dispose();
+    resetShotLine(); // [C7-shot] the shot-line caches drop the old world's map blockers / walls
     this.map = map;
     this.mapObjects = mapObjects;
     this.terrainTypes = map.terrainTypes; // [A8-terrain] TerrainTypeGrid built by GameMap (A14 reads it)

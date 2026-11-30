@@ -11,6 +11,17 @@ import { drawnPortraitUrl } from './portraits/index.js'; // [P1] hand-drawn SVG 
 
 export const PORTRAIT_WIDTH = 120;   // viewBox
 export const PORTRAIT_HEIGHT = 150;
+// faction frame: thin border in the race's uiColor.neon + soft outer and inner glow (so the faction is clear at a glance)
+const FRAME_BORDER_PX = 1;
+const FRAME_GLOW_PX = 7;
+const FRAME_INNER_GLOW_PX = 4;
+
+/** Inline CSS of the glowing faction frame of a portrait ('' for an unknown race) */
+export function portraitFrameCss(race) {
+  if (!race) return '';
+  const c = raceColors(race).neon;
+  return `border:${FRAME_BORDER_PX}px solid ${c};box-shadow:0 0 ${FRAME_GLOW_PX}px ${c},inset 0 0 ${FRAME_INNER_GLOW_PX}px ${c};`;
+}
 
 const FALLBACK_COLORS = { primary: '#3a7bd5', accent: '#8cc4ff', neon: '#3ea6ff' };
 const CX = 60;                       // head axis
@@ -378,6 +389,7 @@ export class Portrait {
     } else {
       this.el.innerHTML = params ? portraitSvg(params, opts) : '';
     }
+    this.el.style.cssText = portraitFrameCss(opts.race);
     this.el.hidden = !params;
   }
 
