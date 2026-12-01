@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v39';
+export const GAME_VERSION = 'v39.1';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -3108,6 +3108,17 @@ const T_PARTS = {
     ['PlasmaGunsTorso', 'torso', 'PlasmaGunsTorso'], ['PlasmaLegs', 'legs', 'PlasmaLegs'], ['Recon', 'legs', 'ReconLegs'],
     ['StealthLegs', 'legs', 'StealthLegs'],
   ],
+  // [t-parts-W] 2026-12-01 user: Mercury's unapproved working exports go in too (the user remodels every part later)
+  W: [
+    ['ArmorSpeedLegs', 'legs', 'ArmorSpeedLegs'], ['Flak', 'torso', 'FlakTorso'], ['HighStrength', 'legs', 'HighStrengthLegs'],
+    ['LaserGunsTorso', 'torso', 'LaserGunsTorso'], ['Laser', 'legs', 'LaserLegs'], ['LaserShieldLegs', 'legs', 'LaserShieldLegs'],
+    ['LaserDisc', 'arm', 'LaserDiscArm'], ['LaserRepeater', 'arm', 'LaserRepeaterArm'], ['LaserRipper', 'arm', 'LaserRipperArm'],
+    ['LaserShield', 'arm', 'LaserShieldArm'], ['PhotonDeflector', 'arm', 'PhotonDeflectorArm'],
+    ['PhotonLauncher', 'arm', 'PhotonLauncherArm'], ['SniperLaser', 'arm', 'SniperLaserArm'],
+    ['LightArmorTorso', 'torso', 'LightArmorTorso'], ['LightbendingTorso', 'torso', 'LightbendingTorso'],
+    ['PhotonDeflectorTorso', 'torso', 'PhotonDeflectorTorso'], ['PhotonJetLegs', 'legs', 'PhotonJetLegs'],
+    ['Recon', 'legs', 'ReconLegs'], ['Recon', 'torso', 'ReconTorso'],
+  ],
 };
 /** GLB_SKINS sets of a race from T_PARTS (style native; `own` = explicitly listed sets, they win) */
 function tPartSets(race, own = {}) {
@@ -3179,27 +3190,9 @@ export const GLB_SKINS = {
     Z: { enabled: true, sets: tPartSets('Z', { Basic: basicM1Set('Z') }) },
     W: {
       enabled: true,
-      // [basic-m1] the approved W set replaces the draft Basic (models/RobotPartsMercuryDraft stays on disk). The draft
-      // weapon arms have their origin at the draft shoulder: no shift; on the new W torso they follow its own arm
-      // sockets (socket shift measured from the GLB), on a stand-in torso they sit at the stand-in's sockets.
-      sets: {
-        Basic: basicM1Set('W'),
-        LaserRepeater: {
-          style: 'draft',
-          leftArm:  { path: 'RobotPartsMercuryDraft/LaserRepeaterArmW_Left_T1.glb' },
-          rightArm: { path: 'RobotPartsMercuryDraft/LaserRepeaterArmW_Right_T1.glb' },
-        },
-        LaserRipper: {
-          style: 'draft',
-          leftArm:  { path: 'RobotPartsMercuryDraft/LaserRipperArmW_Left_T1.glb' },
-          rightArm: { path: 'RobotPartsMercuryDraft/LaserRipperArmW_Right_T1.glb' },
-        },
-        LaserShield: {
-          style: 'draft',
-          leftArm:  { path: 'RobotPartsMercuryDraft/LaserShieldArmW_Left_T1.glb' },
-          rightArm: { path: 'RobotPartsMercuryDraft/LaserShieldArmW_Right_T1.glb' },
-        },
-      },
+      // [basic-m1] the approved W set replaces the draft Basic. [t-parts-W] the modeller's working exports (T_PARTS.W)
+      // replace the colleague's draft weapon arms too (models/RobotPartsMercuryDraft stays on disk, unused).
+      sets: tPartSets('W', { Basic: basicM1Set('W') }),
     },
   },
 };
