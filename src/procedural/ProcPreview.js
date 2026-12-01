@@ -10,6 +10,7 @@ import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { applyTeamColor } from '../core/TeamColor.js';
 import { loadStats, unitStats } from '../data/Stats.js';
 import { structureScale } from '../units/Structure.js';
+import { createFrameGate } from '../core/Graphics.js';
 
 /** Preview tuning */
 export const PROC_PREVIEW = {
@@ -63,14 +64,14 @@ export async function spawnProceduralPreview(scene, position = { x: 0, y: 0, z: 
     }
   }
 
-  let last = performance.now();
+  const gate = createFrameGate();   // [GFX1] FPS cap of the setting; dt covers the skipped rAFs
   let raf = 0;
   const tick = (now) => {
-    const dt = Math.min(PROC_PREVIEW.maxDelta, (now - last) / 1000);
-    last = now;
+    raf = requestAnimationFrame(tick);
+    if (!gate.shouldRender(now)) return;
+    const dt = Math.min(PROC_PREVIEW.maxDelta, gate.dt);
     model.update(dt, handle.producing);
     handle.mixer?.update(dt);
-    raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
 

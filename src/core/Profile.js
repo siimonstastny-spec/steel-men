@@ -56,14 +56,17 @@ function cleanAdvanced(data, fallback = graphicsPresetOptions('full')) {
 }
 
 /** Settings graphics group made consistent: an old profile (only `quality`) takes over that preset's options;
- *  `quality` is always derived from the options, so it is 'custom' when they match no preset */
+ *  `quality` is always derived from the options, so it is 'custom' when they match no preset.
+ *  [GFX1] a profile saved before an option existed (maxRenderResolution, fpsCap, antialias, effectDensity) gets that option
+ *  from its saved preset (custom → Full), so a saved Medium / Reduced stays Medium / Reduced */
 function normalizeGraphics(g) {
   const legacy = GRAPHICS.qualities.includes(g?.quality) ? g.quality : 'full';
   const advanced = cleanAdvanced(g?.advanced, graphicsPresetOptions(legacy));
   return { quality: graphicsPresetOf(advanced), advanced };
 }
 
-/** Advanced graphics options in effect (the same shape as a GRAPHICS preset, without antialiasHint) */
+/** Advanced graphics options in effect (the same shape as a GRAPHICS preset); allocates – never call it per frame
+ *  (Graphics.js keeps a cached copy for the frame loop) */
 export const getGraphicsOptions = (graphics = getSettings().graphics) => cleanAdvanced(graphics?.advanced);
 
 function defaults() {

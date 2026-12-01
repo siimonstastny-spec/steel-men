@@ -2,6 +2,7 @@
 // the Save button writes them to the player profile (src/core/Profile.js) and applies them. Leaving with unsaved
 // changes asks: Save / Discard / Back (ChoiceDialog.js). Works the same when opened from the game menu.
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
+import { getAntialiasState } from '../core/Graphics.js'; // [GFX1] antialias applies to the main renderer after a reload
 import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, SETTINGS_DEFAULTS, UI_SCALE, UI_SMALL } from '../config.js';
 import { cleanAvatarImage } from '../core/PlayerLabels.js';
 import { pickAvatarData, humanAvatarHtml } from './Avatar.js';
@@ -218,7 +219,7 @@ export class SettingsScreen {
     const advRows = Object.entries(GRAPHICS.advanced).map(([key, spec]) => {
       const label = t(`settings.graphics.adv.${key}`);
       if (spec.type === 'boolean') {
-        return `<label class="setting-row check"><input type="checkbox" data-role="gfx-adv" data-key="${key}" ${adv[key] ? 'checked' : ''}><span>${label}</span></label>`;
+        return `<label class="setting-row check"><input type="checkbox" data-role="gfx-adv" data-key="${key}" ${adv[key] ? 'checked' : ''}><span>${label}</span></label>${spec.reload ? this.#reloadHint(key, adv[key]) : ''}`;
       }
       const opts = spec.values.map((v) => {
         const text = spec.percent ? `${Math.round(v * PERCENT)} %` : t(`settings.graphics.adv.${key}.${v}`);
@@ -240,6 +241,16 @@ export class SettingsScreen {
       <p class="menu-muted small gfx-custom" ${current === GRAPHICS.customQuality ? '' : 'hidden'}>${t('settings.graphics.custom')}</p>
       <div class="row-label gfx-advanced-title">${t('settings.graphics.advanced')}</div>
       <div class="gfx-advanced">${advRows}</div>`;
+  }
+
+  /** [GFX1] Hint under an option that applies only when a renderer is created (GRAPHICS.advanced[key].reload; today
+   *  antialias): changed vs. the main renderer → "after reload"; on but switched off by the size rule → "off automatically" */
+  #reloadHint(key, value) {
+    const state = getAntialiasState();
+    if (state.option === null) return '';
+    if (value !== state.option) return `<p class="menu-warn small">${t(`settings.graphics.adv.${key}.reload`)}</p>`;
+    if (value && state.autoOff) return `<p class="menu-muted small">${t(`settings.graphics.adv.${key}.autoOff`)}</p>`;
+    return '';
   }
 
   /** [A5] True when the window is smaller than UI_SCALE.fullscreenOffer in either direction */

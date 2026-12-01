@@ -3,6 +3,7 @@
 // Own PRNG (never world.rng): rotation / size / scatter do not touch the deterministic state.
 import * as THREE from 'three';
 import { BLOOD_STAINS as B } from '../config.js';
+import { effectCount } from '../core/Graphics.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _pos = new THREE.Vector3();
@@ -70,7 +71,8 @@ export class BloodStains {
     crew.updateMatrixWorld(true);
     for (const member of crew.members) {
       member.object.getWorldPosition(_pos);
-      for (let i = 0; i < B.perMember; i++) this.spawn(_pos.x, _pos.z);
+      const stains = effectCount(B.perMember, 1);   // [GFX1] fewer decals on lower effect density (own prng, display only)
+      for (let i = 0; i < stains; i++) this.spawn(_pos.x, _pos.z);
     }
   }
 

@@ -13,7 +13,7 @@ import { emblemPathData } from '../procedural/ProcModules.js';
 import {
   unitProcId, partProcId, partHasOwnProc, partHasStandIn, createUnitIconModel, createRobotIconModel, createPartIconModel, iconBounds, drawCrewIcon,
 } from '../procedural/IconScenes.js';
-import { TEAMS, ICON_RENDERER, PROC_ROBOTS } from '../config.js';
+import { TEAMS, ICON_RENDERER, PROC_ROBOTS, GRAPHICS } from '../config.js';
 import { procRobotsOn } from '../units/ProcMechVisual.js';   // [B6] robot / part icons follow the in-game switch
 import { glbModelNow, hasGlbStructure, hasGlbVehicle, loadGlbManifest } from '../units/glb/GlbModels.js'; // [glb-deploy] icons of the GLB models
 
@@ -57,7 +57,10 @@ const keyOf = (id, race, color, size) => `${id}|${race}|${color}|${size}`;
 
 function ensureGl(size) {
   if (!gl) {
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false });
+    // [GFX1] one-shot tiny icons: AA stays on whatever the setting says (cheap at this size), density fixed at 1 (buffer = icon
+    // size, independent of the display). rendererOptions() is not used on purpose: it would register this renderer as the
+    // "main" one for getAntialiasState when the menu icons are created before the game renderer.
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: GRAPHICS.powerPreference });
     renderer.setPixelRatio(1);
     renderer.setClearColor(_bg, 0);
     renderer.shadowMap.enabled = false;

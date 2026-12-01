@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MAP, R2, MAP_EDGE_FADE, C8_TERRAIN } from '../config.js';
+import { rendererOptions, applyRendererSize } from './Graphics.js';
 
 export function createScene(container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(container.clientWidth, container.clientHeight);
+  // [GFX1] antialias / pixel ratio / resolution cap from the graphics setting (Graphics.js)
+  const renderer = new THREE.WebGLRenderer(rendererOptions(null, container.clientWidth, container.clientHeight));
+  applyRendererSize(renderer, container.clientWidth, container.clientHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -58,7 +59,7 @@ export function createScene(container) {
   window.addEventListener('resize', () => {
     camera.aspect = container.clientWidth / container.clientHeight;
     camera.updateProjectionMatrix();
-    renderer.setSize(container.clientWidth, container.clientHeight);
+    applyRendererSize(renderer, container.clientWidth, container.clientHeight);
   });
 
   return { renderer, scene, camera, controls, ground };

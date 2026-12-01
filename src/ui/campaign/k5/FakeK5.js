@@ -6,6 +6,7 @@
 // (solo 1 vote, coop every human team – the partner's vote: `d.scenario.skipVote(1)`).
 import { LANGUAGES } from '../../../i18n/i18n.js';
 import { startFakeDemo } from '../FakeScenario.js';
+import { createFrameGate } from '../../../core/Graphics.js';
 
 const DEV_TEXTS = {
   cs: { 'fake.k5.t1': 'Kolona míří k výhni. Nad rozpálenou pláni se chvěje vzduch.', 'fake.k5.t2': 'Za hřebenem se zvedá prachová stěna.', 'fake.k5.t3': 'Pozor – hranice žáru postupuje od západu.' },
@@ -166,9 +167,9 @@ export async function startFakeK5({ coop = false, team = 0 } = {}) {
   };
   const commandBus = { submit: (cmd) => { if (cmd.type === 'scnSkip') scenario.skipVote(cmd.team); else console.info('[fake] command', cmd); } };
   const k5 = attachK5Ui({ world, scene: sm.scene, camera: sm.camera, cameraCtl: { controls: sm.controls }, commandBus, localTeam: team });
-  let last = performance.now();
+  const gate = createFrameGate();   // [GFX1] FPS cap of the setting
   let raf = 0;
-  const loop = (now) => { const dt = Math.min(0.1, (now - last) / 1000); last = now; k5.update(dt); raf = requestAnimationFrame(loop); };
+  const loop = (now) => { raf = requestAnimationFrame(loop); if (gate.shouldRender(now)) k5.update(Math.min(0.1, gate.dt)); };
   raf = requestAnimationFrame(loop);
   const handle = {
     scenario, k5, hud: demo.hud,

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { SOLAR_INTERLUDE as S, SOLAR_PROLOGUE as SP } from '../../../config.js';
 import * as SH from './shaders.js';
+import { effectCount, effectScale } from '../../../core/Graphics.js'; // [GFX1] effect density (stars, rocks, dust, arks, Sun detail)
 import {
   paintRocky, paintClouds, paintEarth, paintEarthClouds, paintMars, paintGas, paintNebula, paintGlow, paintRings,
   makeNoise, mulberry32, hashString,
@@ -134,7 +135,9 @@ export class SolarScene {
     this.frameNdc = new THREE.Vector2();         // focus centre in NDC at the end
     this.frameSize = S.camera.frameSize;         // [SOL1-3] focus radius in NDC of the height at the end
     this.labelLeft = false;                      // [SOL1-3] planet label left of the reticle (overlay class is-left)
-    this._sunDetail = { value: 0 };              // [SOL1-2] sun shader uDetail (Sun radius on screen)
+    // [GFX1] fine Sun granulation (extra noise per pixel) only when effect density allows it; lower = capped below the shader's branch threshold
+    this._detailMul = effectScale() >= S.gfx.sunDetailMinScale ? 1 : S.gfx.sunDetailLowMul;
+    this._sunDetail = { value: 0 };            // [SOL1-2] sun shader uDetail (Sun radius on screen)
     this._tanHalfY = Math.tan(THREE.MathUtils.degToRad(S.render.fov) / 2);
   }
 
@@ -197,7 +200,7 @@ export class SolarScene {
     this.scene.add(nebMesh);
 
     const rand = mulberry32(0x57a25);
-    const n = st.count;
+    const n = effectCount(st.count, S.gfx.minStars);
     const pos = new Float32Array(n * 3); const size = new Float32Array(n); const phase = new Float32Array(n); const colr = new Float32Array(n * 3);
     const tints = STAR_TINTS.map((h) => new THREE.Color(h));
     // basis of the band plane
@@ -484,11 +487,13 @@ export class SolarScene {
     const group = new THREE.Group();
     const rockGeo = this.#geo(new THREE.IcosahedronGeometry(1, 0));
     const rockMat = this.#mat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: true }));
-    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, b.count);
+    const rockCount = effectCount(b.count, S.gfx.minRocks);
+    const dustCount = effectCount(b.dust, S.gfx.minDust);
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
     const dummy = new THREE.Object3D();
     const base = new THREE.Color(b.color);
     const tint = new THREE.Color();
-    for (let i = 0; i < b.count; i++) {
+    for (let i = 0; i < rockCount; i++) {
       const r = b.inner + (b.outer - b.inner) * (rand() + rand()) * 0.5;
       const a = rand() * Math.PI * 2;
       dummy.position.set(Math.cos(a) * r, (rand() + rand() - 1) * b.thickness * 0.5, Math.sin(a) * r);
@@ -505,8 +510,8 @@ export class SolarScene {
     if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
     group.add(rocks);
 
-    const dust = new Float32Array(b.dust * 3);
-    for (let i = 0; i < b.dust; i++) {
+    const dust = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
       const r = b.inner - 2 + (b.outer - b.inner + 4) * (rand() + rand() + rand()) / 3;
       const a = rand() * Math.PI * 2;
       dust[i * 3] = Math.cos(a) * r; dust[i * 3 + 1] = (rand() - 0.5) * b.thickness * 1.4; dust[i * 3 + 2] = Math.sin(a) * r;
@@ -603,7 +608,7 @@ export class SolarScene {
     const level = clamp01(Number(this.entry.arks) || 0);
     const sources = (this.entry.arksFrom || []).filter((k) => this._planetPos[k] && k !== 'mars');
     const dest = this._planetPos.mars;
-    const n = Math.round(level * ak.max);
+    const n = level > 0 ? effectCount(Math.round(level * ak.max), S.gfx.minArks) : 0;
     if (!n || !sources.length || !dest) return;
     const rand = mulberry32(hashString(this.missionId) ^ 0xa4c5);
     const curves = new Float32Array(n * 6);
@@ -1021,7 +1026,7 @@ export class SolarScene {
     if (this._corona) this._corona.quaternion.copy(this.camera.quaternion);
     const sunDist = Math.max(this.sunRadius * 1.01, this.camera.position.length());
     const sunPx = (this.sunRadius / (sunDist * this._tanHalfY)) * (this._vh / 2);
-    this._sunDetail.value = smoothstep(S.sun.detailFromPx, S.sun.detailFullPx, sunPx);
+    this._sunDetail.value = smoothstep(S.sun.detailFromPx, S.sun.detailFullPx, sunPx) * this._detailMul;
   }
 
   /** Caption value: Sun radius growth in percent. */

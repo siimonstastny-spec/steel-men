@@ -7,7 +7,7 @@ import { Crew } from './units/Crew.js';
 import { CommandInput } from './input/CommandInput.js';
 import { CameraKeys, initMouseSettings } from './input/CameraKeys.js';
 import { installEmbedGuard } from './input/EmbedGuard.js';
-import { initGraphics } from './core/Graphics.js';
+import { initGraphics, frameGate } from './core/Graphics.js'; // [GFX1] frameGate = FPS cap of the main loop
 import { getSettings, getAvatarImage, onSettingsChange } from './core/Profile.js';
 import { applySavedKeybindings } from './ui/SettingsKeybindings.js';
 import { t } from './i18n/i18n.js';
@@ -456,6 +456,14 @@ function enemyJobs(race, loadouts) {
  */
 async function startGame(settings) {
   stopSimulation();
+  // [GFX1] campaign solar interlude BEFORE loading: nothing of the mission is loaded yet and its own renderer is gone before
+  // loading starts. Solo: first time per mission; co-op: every time on both sides (the loading barrier keeps them together).
+  const sc = settings.campaign;
+  if (sc?.campaignId && !sc.autopilot && !settings.fixedPlayerOptions
+    && SolarInterlude.shouldPlay(sc, { ignoreSeen: Boolean(settings.multiplayer) })) {
+    const si = new SolarInterlude({ parent: document.body });
+    try { await si.play({ campaignId: sc.campaignId, missionId: sc.missionId }); } finally { si.dispose(); }
+  }
   loading.begin(settings.multiplayer ? 6 : 5); // [W6] steps: data, map, base, units, models (+ players in multiplayer)
   clearAis();
   if (!settings.multiplayer) stopNet(); // a single-player start ends any previous lockstep match
@@ -611,13 +619,7 @@ async function startGame(settings) {
   }
   if (!settings.multiplayer) startAutosave(); else stopAutosave(); // [J1]
   if (startHeld) { // [LOADING] time, AI, scenario and game sounds start with the Continue button (tick 0 until then)
-    await loading.waitForContinue();
-    const sc = settings.campaign; // [SOL1] solar interlude (solo campaign, first time per mission, not skippable); the match stays at tick 0; co-op: startMultiplayer
-    if (sc?.campaignId && !settings.multiplayer && SolarInterlude.shouldPlay(sc)) {
-      const si = new SolarInterlude({ parent: document.body });
-      await si.play({ campaignId: sc.campaignId, missionId: sc.missionId });
-      si.dispose();
-    }
+    await loading.waitForContinue(); // [SOL1] the solar interlude now plays before loading (top of startGame, [GFX1])
     simAccumulator = 0;
     startHeld = false;
   }
@@ -1213,15 +1215,6 @@ async function startMultiplayer(info) {
           cont = await lock.waitForAllContinue({
             onProgress: ({ ready, total }) => loading.setStatus(total ? t('loading.waitingContinue', { ready, total }) : ''),
           });
-          // [SOL1] co-op campaign: both partners watch the same non-skippable interlude after the common Continue, before
-          // tick 0 (every time, seen or not, so neither waits for the other); a continued save goes straight on
-          const cc = coopMatch?.campaign;
-          if (cc?.campaignId && !info.continue && !cont.cancelled && net === lock && SolarInterlude.shouldPlay(cc, { ignoreSeen: true })) {
-            loading.setStatus('');
-            const si = new SolarInterlude({ parent: document.body });
-            await Promise.race([si.play({ campaignId: cc.campaignId, missionId: cc.missionId }), lock.whenStopped]);
-            si.dispose();
-          }
         }
       }
     } finally {
@@ -1445,8 +1438,9 @@ setInterval(() => {
 
 renderer.setAnimationLoop(() => {
   lastFrameTime = performance.now();
-  const dt = Math.min(clock.getDelta(), SIM.maxFrameTime);
-  const alpha = advanceSimulation(SIM.maxFrameTime, SIM.maxStepsPerFrame);
+  const alpha = advanceSimulation(SIM.maxFrameTime, SIM.maxStepsPerFrame); // simulation every rAF (real-time accumulator)
+  if (!frameGate.shouldRender(lastFrameTime)) return; // [GFX1] FPS cap: only drawing waits
+  const dt = Math.min(clock.getDelta(), SIM.maxFrameTime); // after the gate → covers the skipped rAFs
   const swHeadless = isRestoring(); // [A9] a replaying save draws no superweapon visuals
   if (swHeadless !== superweaponFxHeadless) superweaponFx.setHeadless(superweaponFxHeadless = swHeadless);
   superweaponFx.update(dt);

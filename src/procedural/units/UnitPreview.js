@@ -14,6 +14,7 @@ import { loadModel } from '../../core/AssetLoader.js';
 import { applyTeamColor } from '../../core/TeamColor.js';
 import { loadStats, unitStats } from '../../data/Stats.js';
 import { VEHICLE } from '../../config.js';
+import { createFrameGate } from '../../core/Graphics.js';
 import { UnitBuilder, ProcUnit, createUnitCache, registerProcUnit, createProceduralUnit, unitBatchStats } from './UnitKit.js';
 import { fuselage, wings, tailFins, exhaust, weapon, statusLamp } from './UnitModules.js';
 import './index.js';   // registers every procedural unit
@@ -162,13 +163,13 @@ export async function spawnUnitPreview(scene, position = { x: 0, y: 0, z: 0 }, {
 
   const D = UNIT_PREVIEW.demo;
   const fireIndex = handle.models.map(() => 0);
-  let last = performance.now();
+  const gate = createFrameGate();   // [GFX1] FPS cap of the setting; dt covers the skipped rAFs
   let raf = 0;
   let statusIndex = -1;
   const loop = (now) => {
-    // the first rAF timestamp can precede `last` (taken before the first frame): never step back in time
-    const dt = Math.max(0, Math.min(UNIT_PREVIEW.maxDelta, (now - last) / 1000));
-    last = now;
+    raf = requestAnimationFrame(loop);
+    if (!gate.shouldRender(now)) return;
+    const dt = Math.max(0, Math.min(UNIT_PREVIEW.maxDelta, gate.dt));
     const prev = handle.time;
     handle.time += dt;
     const t = handle.time;
@@ -191,7 +192,6 @@ export async function spawnUnitPreview(scene, position = { x: 0, y: 0, z: 0 }, {
       m.tick(dt);
     }
     if (handle.demo) statusIndex = si;
-    raf = requestAnimationFrame(loop);
   };
   raf = requestAnimationFrame(loop);
 

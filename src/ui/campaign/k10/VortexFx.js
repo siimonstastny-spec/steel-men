@@ -4,6 +4,7 @@
 // The clock stops while world.paused; puff randomness is an own LCG (visual only). No allocation in update(); dispose().
 import * as THREE from 'three';
 import { VORTEX_FX as FX } from './shared.js';
+import { effectCount } from '../../../core/Graphics.js';
 
 const TAU = Math.PI * 2;
 const LCG_A = 1664525;     // Numerical Recipes LCG (visual only)
@@ -25,7 +26,7 @@ export class VortexFx {
     this.puffs = null;
     this.rings = null;
     this.max = 0;
-    this.per = Math.max(1, FX.particles | 0);
+    this.per = effectCount(Math.max(1, FX.particles | 0), 1);   // [GFX1] puffs per vortex follow the effect density (buffer built once)
     this.disposed = false;
   }
 

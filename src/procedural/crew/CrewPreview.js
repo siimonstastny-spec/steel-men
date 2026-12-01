@@ -11,6 +11,7 @@ import { loadModel } from '../../core/AssetLoader.js';
 import { applyTeamColor } from '../../core/TeamColor.js';
 import { loadStats, getStats, crewStats } from '../../data/Stats.js';
 import { PROC_CREW } from '../../config.js';
+import { createFrameGate } from '../../core/Graphics.js';
 import { ProcCrewMember, hasProcCrew } from './ProcCrew.js';
 
 const P = PROC_CREW.preview;
@@ -81,18 +82,18 @@ export async function spawnCrewPreview(scene, position = { x: 0, y: 0, z: 0 }, {
     throw err;
   }
 
-  let last = performance.now();
+  const gate = createFrameGate();   // [GFX1] FPS cap of the setting; dt covers the skipped rAFs
   let raf = 0;
   const loop = (now) => {
-    const dt = Math.max(0, Math.min(P.maxDelta, (now - last) / 1000));
-    last = now;
+    raf = requestAnimationFrame(loop);
+    if (!gate.shouldRender(now)) return;
+    const dt = Math.max(0, Math.min(P.maxDelta, gate.dt));
     handle.time += dt;
     const run = handle.mode === 'run' || (handle.mode === 'auto' && Math.floor(handle.time / P.switchEvery) % 2 === 1);
     for (const m of handle.models) {
       m.setMotion(run ? P.runSpeed : 0);
       m.tick(dt);
     }
-    raf = requestAnimationFrame(loop);
   };
   raf = requestAnimationFrame(loop);
 

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { loadModel } from '../core/AssetLoader.js';
 import { VFX, R2, SOUND_HOOKS, A16, AUDIO } from '../config.js';
 import { play } from '../audio/Sound.js';
+import { effectScale, effectCount } from '../core/Graphics.js';
 import { loadExplosionData, explosionData, explosionPlan, damagePlan, ParticleField } from './ExplosionStyles.js';
 
 const TRACER_LIFE = VFX.tracerLife;
@@ -221,8 +222,9 @@ export class Effects {
       life: duration,
       update: (dt) => {
         if (!b) return;
-        flames += b.flameRate * dt;
-        puffs += b.smokeRate * dt;
+        const density = effectScale();   // [GFX1] visual particle density (own field rng, never world.rng)
+        flames += b.flameRate * dt * density;
+        puffs += b.smokeRate * dt * density;
         const p = follow.position;
         const y = p.y + aim * b.height;
         while (flames >= 1) { flames -= 1; field.puff(false, b, p.x + (field.rand() - 0.5) * 2 * spread, y, p.z + (field.rand() - 0.5) * 2 * spread); }
@@ -255,7 +257,7 @@ export class Effects {
         const hp = hpFraction();
         if (hp >= spec.threshold || hp <= 0 || !isShown()) { puffs = 0; return; }
         const sev = Math.min(1, (spec.threshold - hp) / spec.threshold);
-        puffs += (spec.rateMin + (spec.rateMax - spec.rateMin) * sev) * dt;
+        puffs += (spec.rateMin + (spec.rateMax - spec.rateMin) * sev) * dt * effectScale();   // [GFX1]
         if (puffs < 1) return;
         const spread = (target.radius ?? 1) * spec.spread;
         const p = target.position;
@@ -295,7 +297,8 @@ export class Effects {
     const pool = field.pools.glow;
     const near = fx.flameColorNear;
     const far = fx.flameColorFar;
-    for (let n = 0; n < fx.flamePerShot; n++) {
+    const puffsNow = effectCount(fx.flamePerShot, 1);   // [GFX1] density of the setting, at least one puff so the cone stays visible
+    for (let n = 0; n < puffsNow; n++) {
       const a = yaw + (field.rand() * 2 - 1) * half;
       const life = fx.flameLife[0] + field.rand() * (fx.flameLife[1] - fx.flameLife[0]);
       // start speed that covers `range` within the life despite the pool's drag (distance = v0 · (1 − e^(−drag·life)) / drag)

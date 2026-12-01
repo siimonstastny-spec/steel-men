@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v39.1';
+export const GAME_VERSION = 'v40';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -1332,6 +1332,8 @@ export const I18N = {
 const GRAPHICS_FULL = {
   pixelRatioCap: 2, pixelRatioScale: 1, shadows: true, shadowMapSize: 2048, shadowType: 'PCFSoftShadowMap',
   buildingDetail: 'high', buildingShadows: true, buildingAnimations: 'full',
+  // [GFX1] render resolution cap (a monitor resolution, independent of the real monitor), FPS cap (0 = none), MSAA, effect density
+  maxRenderResolution: '3840x2160', fpsCap: 60, antialias: true, effectDensity: 'full',
 };
 
 /** Defaults of the player settings saved in the profile (see Settings screen) */
@@ -1358,19 +1360,41 @@ export const MOUSE = {
 export const GRAPHICS = {
   qualities: ['full', 'medium', 'reduced'],
   presets: {
-    full: { ...GRAPHICS_FULL, antialiasHint: true },
-    // medium = slightly lower resolution, smaller shadows, buildings animated only near the camera
+    full: { ...GRAPHICS_FULL },
+    // medium = slightly lower resolution, smaller shadows, buildings animated only near the camera, fewer effects
     medium: {
       pixelRatioCap: 1.5, pixelRatioScale: 0.8, shadows: true, shadowMapSize: 1024, shadowType: 'PCFShadowMap',
-      buildingDetail: 'medium', buildingShadows: true, buildingAnimations: 'near', antialiasHint: true,
+      buildingDetail: 'medium', buildingShadows: true, buildingAnimations: 'near',
+      maxRenderResolution: '2560x1440', fpsCap: 60, antialias: true, effectDensity: 'reduced',
     },
-    // reduced = render at a lower resolution (downscale) and cheaper, smaller shadows, simple buildings without shadows
+    // reduced = render at a lower resolution (downscale) and cheaper, smaller shadows, simple buildings without shadows,
+    // no MSAA, minimal effects
     reduced: {
       pixelRatioCap: 1, pixelRatioScale: 0.6, shadows: true, shadowMapSize: 512, shadowType: 'BasicShadowMap',
-      buildingDetail: 'low', buildingShadows: false, buildingAnimations: 'off', antialiasHint: false,
+      buildingDetail: 'low', buildingShadows: false, buildingAnimations: 'off',
+      maxRenderResolution: '1920x1080', fpsCap: 60, antialias: false, effectDensity: 'minimal',
     },
   },
-  minPixelRatio: 0.4,
+  minPixelRatio: 0.4,             // floor of the scale / cap result (pixelRatioScale × device ratio)
+  // [GFX1] render resolution cap: the final pixel ratio is min(scale / cap result, sqrt(cap pixels / CSS area)), never
+  // below absoluteMinPixelRatio. The cap is chosen as a usual monitor resolution (the buffer keeps the window's aspect,
+  // only its pixel count is limited to width × height of the choice).
+  renderResolutions: { '3840x2160': [3840, 2160], '2560x1440': [2560, 1440], '1920x1080': [1920, 1080], '1280x720': [1280, 720] },
+  pixelsPerMpx: 1e6,              // only for the antialiasAuto.maxMpx comparison
+  absoluteMinPixelRatio: 0.25,
+  // [GFX1] MSAA is switched off by itself when the render buffer is already dense / large enough (checked when the
+  // renderer is created: WebGL decides antialiasing only at context creation)
+  antialiasAuto: { maxPixelRatio: 1.5, maxMpx: 6 },
+  // [GFX1] WebGLRenderer powerPreference of every renderer (rendererOptions in Graphics.js)
+  powerPreference: 'high-performance',
+  // [GFX1] FPS cap (frame gate, Graphics.js): a frame may come this early and still be drawn (rAF timestamps jitter);
+  // the long-run rate never exceeds the cap (the next frame time advances by a whole interval per drawn frame)
+  frameGate: { toleranceMs: 2, msPerSecond: 1000 },
+  // [GFX1] multiplier of effect counts (particles, stars, asteroids, debris, smoke…) per effectDensity choice
+  effectDensityScale: { full: 1, reduced: 0.5, minimal: 0.2 },
+  // [GFX1] building auto LOD under an FPS cap: the frame-time thresholds grow to at least cap interval × factor
+  // (otherwise a 30 FPS cap reads as "slow" and walks the level down, and never up)
+  fpsCapLod: { degradeFactor: 1.25, upgradeFactor: 1.05 },
   customQuality: 'custom',  // quality id shown when the advanced options match no preset (not selectable)
   // Advanced options (Settings → Graphics → Advanced). Order = display order; `values` = allowed choices (select box),
   // type 'boolean' = checkbox. i18n: `settings.graphics.adv.<key>`, choice labels `settings.graphics.adv.<key>.<value>`.
@@ -1384,6 +1408,11 @@ export const GRAPHICS = {
     buildingDetail: { values: ['high', 'medium', 'low', 'auto'] },
     buildingShadows: { type: 'boolean' },                                  // buildings cast shadows
     buildingAnimations: { values: ['full', 'near', 'off'] },               // animated parts + glow meshes: LOD0 range full / reduced / none
+    // [GFX1] render resolution cap as a monitor resolution (keys of renderResolutions)
+    maxRenderResolution: { values: ['3840x2160', '2560x1440', '1920x1080', '1280x720'] },
+    fpsCap: { values: [30, 60, 120, 0] },                                  // 0 = no cap
+    antialias: { type: 'boolean', reload: true },                          // reload: takes effect when a renderer is created
+    effectDensity: { values: ['full', 'reduced', 'minimal'] },
   },
 };
 
@@ -4446,7 +4475,14 @@ export const SOLAR_INTERLUDE = {
     duckGain: 0.35,    // effects bus × this while the voice plays
     event: { category: 'alerts', gain: 1, priority: 10, maxPerEvent: 1, minIntervalMs: 0, pitchVar: 0, gainVar: 0, radio: false },
   },
-  render: { maxPixelRatio: 1.5, fov: 38, near: 0.1, far: 4000, exposure: 1.05 },
+  // [GFX1] maxPixelRatio = extra cap on top of the graphics setting (Graphics.renderPixelRatio: resolution cap in Mpx, scale)
+  render: { maxPixelRatio: 1.5, dtMaxS: 0.05, fov: 38, near: 0.1, far: 4000, exposure: 1.05 },
+  // [GFX1] effect density (Graphics.effectCount) of the scene built at start: minimums keep the look recognisable at "minimal"
+  gfx: {
+    minStars: 400, minRocks: 200, minDust: 300, minArks: 4,
+    sunDetailMinScale: 0.5,  // fine Sun granulation only when effectScale() ≥ this …
+    sunDetailLowMul: 0.35,   // … otherwise uDetail is multiplied by this (stays under the shader's 0.4 branch threshold)
+  },
   camera: {
     startDist: 235, startElev: 0.66, startAzOffset: 0.85,  // establishing shot around the Sun (azimuth relative to the focus)
     midDist: 140, midElev: 0.5, midAzOffset: 0.45,         // control point of the fly path

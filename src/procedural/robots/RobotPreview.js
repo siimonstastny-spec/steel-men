@@ -17,6 +17,7 @@ import { basicLoadout, SOCKETS } from '../../config.js';
 import { partStats } from '../../data/Stats.js';
 import { ProcRobot, ProcRobotPart, robotPartIds } from './RobotParts.js';
 import { procPartId } from './RobotPartMap.js';
+import { createFrameGate } from '../../core/Graphics.js';
 
 const TAU = Math.PI * 2;
 
@@ -157,13 +158,13 @@ export async function spawnRobotPreview(scene, race = 'W', color = ROBOT_PREVIEW
     throw err;
   }
 
-  let last = performance.now();
+  const gate = createFrameGate();   // [GFX1] FPS cap of the setting; dt covers the skipped rAFs
   let raf = 0;
   let attackCount = 0;
   const loop = (now) => {
-    // the first rAF timestamp can precede `last`: never step back in time
-    const dt = Math.max(0, Math.min(ROBOT_PREVIEW.maxDelta, (now - last) / 1000));
-    last = now;
+    raf = requestAnimationFrame(loop);
+    if (!gate.shouldRender(now)) return;
+    const dt = Math.max(0, Math.min(ROBOT_PREVIEW.maxDelta, gate.dt));
     const prev = handle.time;
     handle.time += dt;
     const t = handle.time;
@@ -190,7 +191,6 @@ export async function spawnRobotPreview(scene, race = 'W', color = ROBOT_PREVIEW
       }
       r.tick(dt);
     }
-    raf = requestAnimationFrame(loop);
   };
   raf = requestAnimationFrame(loop);
 

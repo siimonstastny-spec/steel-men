@@ -3,6 +3,7 @@
 // never world.rng, never touches the simulation. Played by Effects (unitDeath / explodeUnit / burn).
 import * as THREE from 'three';
 import { VFX } from '../config.js';
+import { effectCount } from '../core/Graphics.js';
 
 const DATA_URL = './data/explosions.json';
 const DEFAULT_RACE = 'default';
@@ -228,7 +229,8 @@ export class ParticleField {
   spray(name, spec, x, y, z, gy) {
     if (!spec) return;
     const pool = this.pools[name];
-    for (let n = 0; n < spec.count; n++) {
+    const count = effectCount(spec.count, 1);   // [GFX1] density of the setting (own rng below, never world.rng)
+    for (let n = 0; n < count; n++) {
       const u = this.rand() * 2 - 1;
       const a = this.rand() * Math.PI * 2;
       const r = Math.sqrt(1 - u * u);

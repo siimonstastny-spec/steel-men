@@ -5,6 +5,7 @@
 // Ground height = `at.y` / `to.y` (the caller passes points already on the terrain).
 import * as THREE from 'three';
 import { PROC_SUPERWEAPON_FX as CFG } from '../../config.js';
+import { createFrameGate, effectScale } from '../../core/Graphics.js';
 
 const KINDS = ['orbitalBomb', 'tectonicTorpedo', 'phaseCharge', 'neutronBomb'];
 const SHAPE_MAX = 96;
@@ -319,6 +320,7 @@ export class SuperweaponFx {
   /** Burst into a pool. speed/up/life/size are [min,max]; a, b = colours mixed per particle */
   #burst(e, pool, n, x, y, z, speed, up, life, s0, s1, a, b, grav, drag, gy, spread) {
     const p = this.pools[pool];
+    n = Math.max(1, Math.round(n * effectScale()));   // [GFX1] burst density follows the setting (visual only, own seeded rng)
     for (let i = 0; i < n; i++) {
       const ang = this.#rnd(e) * TAU;
       const sp = this.#range(e, speed);
@@ -456,7 +458,7 @@ export class SuperweaponFx {
       const hs = c.headSize * (c.beamWidthGrow + k);
       this.sph.add(e.tx, hy, e.tz, hs, hs * c.headStretch, hs, pal.core[0], pal.core[1], pal.core[2]);
       const hp = c.headParticle;
-      e.acc += dt * c.beamParticleRate;
+      e.acc += dt * c.beamParticleRate * effectScale();   // [GFX1] particle density follows the setting
       while (e.acc >= 1) {
         e.acc -= 1;
         pools[0].add(e.tx + (this.#rnd(e) - 0.5) * hp.jitter, hy + this.#rnd(e) * hp.height, e.tz + (this.#rnd(e) - 0.5) * hp.jitter, 0, hp.rise, 0, hp.life, hp.size, hp.sizeEnd, pal.glow[0], pal.glow[1], pal.glow[2], 0, 1, e.ty);
@@ -472,7 +474,7 @@ export class SuperweaponFx {
         this.cyl.addDir(e.fx, e.fy + c.fissureLift, e.fz, ux, 0, uz, c.fissureRadius, len, pal.accent[0] * fade, pal.accent[1] * fade, pal.accent[2] * fade);
       }
       this.sph.add(hx, hy + c.fissureLift, hz, c.glowSize, c.glowSize * c.capHeight, c.glowSize, pal.glow[0], pal.glow[1], pal.glow[2]);
-      e.acc += dt * (c.crackCount + c.crackPerUnit * (e.dist / e.flight));
+      e.acc += dt * (c.crackCount + c.crackPerUnit * (e.dist / e.flight)) * effectScale();
       while (e.acc >= 1) {
         e.acc -= 1;
         const cd = c.crackDust, cs = c.crackSpark;
@@ -493,7 +495,7 @@ export class SuperweaponFx {
       const hs = s * c.ballHaloSize, hb = c.ballHaloShare;
       this.sph.add(_pos[0], _pos[1], _pos[2], hs, hs, hs, pal.glow[0] * hb, pal.glow[1] * hb, pal.glow[2] * hb);
       this.sph.add(_pos[0], _pos[1], _pos[2], s, s, s, pal.core[0], pal.core[1], pal.core[2]);
-      e.acc += dt * c.trailRate;
+      e.acc += dt * c.trailRate * effectScale();
       while (e.acc >= 1) {
         e.acc -= 1;
         const a = this.#rnd(e) * TAU, sp = c.trailSpeed + this.#rnd(e) * c.trailSpeedRange;
@@ -510,7 +512,7 @@ export class SuperweaponFx {
       const L = c.bodyLength, hl = L * c.bodyHalf, ns = c.bodyRadius * c.noseSize, nb = c.noseShare;
       this.cyl.addDir(_pos[0] - dx * hl, _pos[1] - dy * hl, _pos[2] - dz * hl, dx, dy, dz, c.bodyRadius, L, pal.accent[0], pal.accent[1], pal.accent[2]);
       this.sph.add(_pos[0] - dx * hl, _pos[1] - dy * hl, _pos[2] - dz * hl, ns, ns, ns, pal.core[0] * nb, pal.core[1] * nb, pal.core[2] * nb);
-      e.acc += dt * c.trailRate;
+      e.acc += dt * c.trailRate * effectScale();
       while (e.acc >= 1) {
         e.acc -= 1;
         const a = this.#rnd(e) * TAU, sp = c.trailSpeed + this.#rnd(e) * c.trailSpeedRange, tb = c.trailBack;
@@ -658,7 +660,7 @@ export function demo(scene, at, race = 'default') {
   const d = CFG.demo;
   const cycle = d.flightTime + 7;
   let timer = 0;
-  let last = 0;
+  const gate = createFrameGate();   // [GFX1] FPS cap of the setting
   let raf = 0;
   let stopped = false;
   const from = { x: 0, y: 0, z: 0 };
@@ -674,12 +676,12 @@ export function demo(scene, at, race = 'default') {
   };
   const frame = (now) => {
     if (stopped) return;
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
-    last = now;
+    raf = requestAnimationFrame(frame);
+    if (!gate.shouldRender(now)) return;
+    const dt = Math.min(0.1, gate.dt);
     timer -= dt;
     if (timer <= 0) { timer = cycle; play(); }
     fx.update(dt);
-    raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
   return {

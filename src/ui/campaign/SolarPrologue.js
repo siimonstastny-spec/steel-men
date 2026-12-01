@@ -15,6 +15,7 @@ import { SOLAR_PROLOGUE as P, SOLAR_INTERLUDE as S, KEYBINDINGS } from '../../co
 import { t } from '../../i18n/i18n.js';
 import { SolarScene } from './solar/SolarScene.js';
 import { playFile, stopFile, preloadFiles, currentVoice, duckEffects, audioTime } from '../../audio/Sound.js';
+import { rendererOptions, renderPixelRatio, createFrameGate, onGraphicsChange } from '../../core/Graphics.js'; // [GFX1]
 
 const PASS_THROUGH_KEY = /^F\d{1,2}$/;   // F-keys (F5 reload, F11 fullscreen, F12 devtools) are never swallowed
 const DEFAULT_SKIP_KEYS = ['Space'];     // KEYBINDINGS.skipDialog fallback
@@ -67,7 +68,8 @@ export class SolarPrologue {
     this._data = null;
     this._darkenFrom = Infinity; // scene time the slow fade to black starts (data darkenFromS; Infinity = fade over fadeOutMs at the end)
     this._raf = 0;
-    this._last = 0;
+    this._gate = null;       // [GFX1] FPS cap of this loop (createFrameGate)
+    this._offGfx = null;     // [GFX1] onGraphicsChange unsubscribe
     this._revealAt = 0;
     this._playing = false;
     this._disposed = false;
@@ -142,7 +144,10 @@ export class SolarPrologue {
     await wait(tm.fadeInMs);
     if (this._aborted()) { await this._outro(); return; }
 
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this._w = Math.max(1, window.innerWidth);
+    this._h = Math.max(1, window.innerHeight);
+    this.renderer = new THREE.WebGLRenderer(rendererOptions({ canvas: this.canvas }, this._w, this._h)); // [GFX1] AA by setting + auto-off
+    this._offGfx = onGraphicsChange(this._onResize); // resolution cap changed meanwhile → resize the buffer (effects are read at build)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = S.render.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -158,8 +163,8 @@ export class SolarPrologue {
     this.renderer.compile(this.solar.scene, this.solar.camera);
     this.renderer.render(this.solar.scene, this.solar.camera);
 
-    this._last = now();
-    this._revealAt = this._last;
+    this._gate = createFrameGate();
+    this._revealAt = now();
     this._raf = requestAnimationFrame(this._frame);
     this.black.style.transitionDuration = `${tm.revealMs}ms`;
     this.black.classList.remove('is-on');
@@ -205,12 +210,14 @@ export class SolarPrologue {
     this._raf = 0;
     if (!this.renderer || !this.solar || this._disposed) return;
     const tNow = now();
-    const dt = Math.min(P.dtMaxS, Math.max(0, (tNow - this._last) / 1000));
-    this._last = tNow;
     const sol = this.solar;
-    if (!this._finished) sol.update(dt);
-    this.renderer.render(sol.scene, sol.camera);
-    if (!this._finished) this._updateOverlay(tNow);
+    // [GFX1] FPS cap: skipped rAFs only wait; gate.dt covers them, so scene time (sentence times) runs at the same speed
+    if (this._gate.shouldRender(tNow)) {
+      const dt = Math.min(P.dtMaxS, Math.max(0, this._gate.dt));
+      if (!this._finished) sol.update(dt);
+      this.renderer.render(sol.scene, sol.camera);
+      if (!this._finished) this._updateOverlay(tNow);
+    }
     if (!this._finished && sol.time >= sol.duration) this._finish();
     this._raf = requestAnimationFrame(this._frame);
   }
@@ -398,9 +405,8 @@ export class SolarPrologue {
     this._w = Math.max(1, window.innerWidth);
     this._h = Math.max(1, window.innerHeight);
     if (!this.renderer) return;
-    const pr = Math.min(window.devicePixelRatio || 1, S.render.maxPixelRatio);
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(this._w, this._h, false);
+    const pr = Math.min(renderPixelRatio(this._w, this._h), S.render.maxPixelRatio); // [GFX1] setting (Mpx cap…) + own extra cap
+    this.renderer.setDrawingBufferSize(this._w, this._h, pr); // canvas CSS size comes from solar.css
     this.solar?.setSize(this._w, this._h, pr);
   }
 
@@ -408,6 +414,8 @@ export class SolarPrologue {
   _stopRenderer() {
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = 0;
+    if (this._offGfx) { this._offGfx(); this._offGfx = null; }
+    this._gate = null;
     if (this.solar) { this.solar.dispose(); this.solar = null; }
     if (this.renderer) {
       this.renderer.dispose();

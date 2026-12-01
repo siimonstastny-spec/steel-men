@@ -5,6 +5,7 @@
 // (src/units/ProcVehicle.js) through `emit()` from the world position of the model socket `work`.
 import * as THREE from 'three';
 import { PROC_WORK_FX as FX } from '../../config.js';
+import { effectScale } from '../../core/Graphics.js';
 
 const _white = new THREE.Color(1, 1, 1);
 const _c = new THREE.Color();
@@ -186,10 +187,11 @@ class WorkFxSystem {
     if (!defs) return carry;
     const colors = kindColors(m);
     const rnd = this.rnd;
+    const density = effectScale();
     for (let d = 0; d < defs.length; d++) {
       const e = defs[d];
       const c = colors[e.color];
-      const want = e.rate * level * dt + carry[d];
+      const want = e.rate * level * dt * density + carry[d];   // [GFX1] density of the setting; the carry keeps low rates alive
       const n = Math.floor(want);
       carry[d] = want - n;
       const pool = e.group === 'add' ? this.add : this.norm;

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { uiConst, smooth01 } from './shared.js';
+import { effectCount, effectScale } from '../../../core/Graphics.js';
 
 const SHIP_MAX = uiConst('shipMax', 6);                 // ships in flight at once (the oldest is replaced)
 const SMOKE_MAX = uiConst('shipSmokeMax', 120);
@@ -126,7 +127,8 @@ export class ShipLaunchFx {
     this.age[i] = 0;
     this.dur[i] = p.seconds > 0 ? p.seconds : LAUNCH_SECONDS;
     this.emit[i] = 0;
-    for (let k = 0; k < IGNITION_PUFFS; k++) this.#puff(this.sx[i], this.sy[i] + 1, this.sz[i], IGNITION_SPREAD); // ignition blast
+    const ignition = effectCount(IGNITION_PUFFS, 1);   // [GFX1] density of the setting
+    for (let k = 0; k < ignition; k++) this.#puff(this.sx[i], this.sy[i] + 1, this.sz[i], IGNITION_SPREAD); // ignition blast
   }
 
   #puff(x, y, z, spread) {
@@ -175,7 +177,7 @@ export class ShipLaunchFx {
       n++;
       // smoke trail: dense at the pad, thinner as the ship climbs
       const onPad = rise < PAD_HEIGHT;
-      this.emit[i] += dt * SMOKE_RATE * (1 - u) * (onPad ? 1 : CLIMB_SMOKE_SHARE);
+      this.emit[i] += dt * SMOKE_RATE * effectScale() * (1 - u) * (onPad ? 1 : CLIMB_SMOKE_SHARE);   // [GFX1]
       while (this.emit[i] >= 1) {
         this.emit[i] -= 1;
         this.#puff(this.sx[i], onPad ? this.sy[i] + 1 : y, this.sz[i], onPad ? PAD_SPREAD : CLIMB_SPREAD);

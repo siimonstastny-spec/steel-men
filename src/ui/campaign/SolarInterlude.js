@@ -13,6 +13,7 @@ import { SOLAR_INTERLUDE as S } from '../../config.js';
 import { t } from '../../i18n/i18n.js';
 import { SolarScene } from './solar/SolarScene.js';
 import { playFile, stopFile, preloadFiles, currentVoice, duckEffects, audioTime } from '../../audio/Sound.js';
+import { rendererOptions, renderPixelRatio, createFrameGate, onGraphicsChange } from '../../core/Graphics.js'; // [GFX1]
 
 // Not skippable (user decision 2026-12-01): in the co-op campaign both players watch it before tick 0 and must
 // finish together; the end is wall-clock (reveal + duration), so slow frames do not stretch it on one machine.
@@ -69,7 +70,8 @@ export class SolarInterlude {
     this.renderer = null;
     this.solar = null;
     this._raf = 0;
-    this._last = 0;
+    this._gate = null;       // [GFX1] FPS cap of this loop (createFrameGate)
+    this._offGfx = null;     // [GFX1] onGraphicsChange unsubscribe
     this._playing = false;
     this._disposed = false;
     this._finished = false;
@@ -147,7 +149,10 @@ export class SolarInterlude {
     if (this._aborted()) { await this._outro(); return; }
 
     // renderer + scene (texture painting yields between planets)
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this._w = Math.max(1, window.innerWidth);
+    this._h = Math.max(1, window.innerHeight);
+    this.renderer = new THREE.WebGLRenderer(rendererOptions({ canvas: this.canvas }, this._w, this._h)); // [GFX1] AA by setting + auto-off
+    this._offGfx = onGraphicsChange(this._onResize); // resolution cap changed meanwhile → resize the buffer (effects are read at build)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = S.render.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -167,8 +172,8 @@ export class SolarInterlude {
     this.renderer.render(this.solar.scene, this.solar.camera);
 
     // reveal and run
-    this._last = now();
-    this._revealAt = this._last;
+    this._gate = createFrameGate();
+    this._revealAt = now();
     this._raf = requestAnimationFrame(this._frame);
     this.black.style.transitionDuration = `${tm.revealMs}ms`;
     this.black.classList.remove('is-on');
@@ -210,12 +215,14 @@ export class SolarInterlude {
     this._raf = 0;
     if (!this.renderer || !this.solar || this._disposed) return;
     const tNow = now();
-    const dt = Math.min(0.05, Math.max(0, (tNow - this._last) / 1000));
-    this._last = tNow;
     const sol = this.solar;
-    if (!this._finished) sol.update(dt);
-    this.renderer.render(sol.scene, sol.camera);
-    this._updateOverlay();
+    // [GFX1] FPS cap: skipped rAFs only wait; the wall-clock end is still checked every rAF (co-op sync), gate.dt covers skipped frames
+    if (this._gate.shouldRender(tNow)) {
+      const dt = Math.min(S.render.dtMaxS, Math.max(0, this._gate.dt));
+      if (!this._finished) sol.update(dt);
+      this.renderer.render(sol.scene, sol.camera);
+      this._updateOverlay();
+    }
     if (!this._finished && (sol.time >= sol.duration || tNow - this._revealAt >= sol.duration * 1000)) this._finish();
     this._raf = requestAnimationFrame(this._frame);
   }
@@ -330,9 +337,8 @@ export class SolarInterlude {
     this._w = Math.max(1, window.innerWidth);
     this._h = Math.max(1, window.innerHeight);
     if (!this.renderer) return;
-    const pr = Math.min(window.devicePixelRatio || 1, S.render.maxPixelRatio);
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(this._w, this._h, false);
+    const pr = Math.min(renderPixelRatio(this._w, this._h), S.render.maxPixelRatio); // [GFX1] setting (Mpx cap…) + own extra cap
+    this.renderer.setDrawingBufferSize(this._w, this._h, pr); // canvas CSS size comes from solar.css
     const label = this.root?.querySelector('.solar-label');           // font sizes use vw → re-measure
     if (label?.offsetWidth) this.solar?.setLabelWidth(label.offsetWidth);
     this.solar?.setSize(this._w, this._h, pr);
@@ -343,6 +349,8 @@ export class SolarInterlude {
   _stopRenderer() {
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = 0;
+    if (this._offGfx) { this._offGfx(); this._offGfx = null; }
+    this._gate = null;
     if (this.solar) { this.solar.dispose(); this.solar = null; }
     if (this.renderer) {
       this.renderer.dispose();

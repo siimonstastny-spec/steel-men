@@ -2,6 +2,7 @@
 // screen tint (one DOM layer, opacity × intensity). Visual only: the random numbers are a private LCG, not world.rng.
 import * as THREE from 'three';
 import { uiConst, clamp01 } from './shared.js';
+import { effectScale } from '../../../core/Graphics.js';
 
 const MAX_STREAKS = uiConst('stormStreaks', 260);        // particles at intensity 1
 const BOX = uiConst('stormBox', 170);                    // edge (units) of the dust volume around the camera target
@@ -71,7 +72,8 @@ export class StormFx {
     const k = this.intensity;
     const op = Math.round(k * OVERLAY_MAX * OPACITY_STEPS) / OPACITY_STEPS;
     if (op !== this.shownOpacity) { this.shownOpacity = op; this.overlay.style.opacity = String(op); }
-    const count = k > MIN_INTENSITY ? Math.ceil(MAX_STREAKS * k) : 0;
+    // [GFX1] streak count follows the effect density (live, the buffer is sized for full density); at least one while visible
+    const count = k > MIN_INTENSITY ? Math.max(1, Math.ceil(MAX_STREAKS * k * effectScale())) : 0;
     this.mesh.visible = count > 0;
     if (!count) { this.mesh.count = 0; return; }
     this.material.opacity = STREAK_OPACITY * (STREAK_MIN_OPACITY + (1 - STREAK_MIN_OPACITY) * k);
