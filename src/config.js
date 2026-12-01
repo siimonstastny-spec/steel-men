@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v38';
+export const GAME_VERSION = 'v39';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -4424,3 +4424,186 @@ export const C8_TERRAIN = {
   kinds: { plateau: 'set', ramp: 'set', basin: 'set', crater: 'add', mound: 'add', val: 'add' },
 };
 // --- [C8-terrain] end ---
+// --- [SOL1] solar system interlude after Continue on a campaign mission loading screen (src/ui/campaign/SolarInterlude.js,
+// docs/notes/sol1-solar-interlude.md). Pure UI (own WebGLRenderer), never touches the simulation. Distances are scene
+// units, angles radians (planet angle 0 = +X, π/2 = +Z), colours hex strings. The scale is deliberately not astronomical.
+export const SOLAR_INTERLUDE = {
+  dataUrl: 'data/campaign/solar.json',
+  seenStorageKey: 'steelMen.solarSeen', // localStorage: JSON array of "<campaignId>:<missionId>" already shown
+  urlParam: 'solar',                    // ?solar=1 = play always, ?solar=0 = never
+  timing: {
+    fadeInMs: 300,       // black fade-in of the overlay over the loading screen
+    revealMs: 700,       // black → scene once everything is built
+    establishS: 2.2,     // slow drift over the whole system
+    flyS: 3.8,           // glide to the mission's planet
+    holdS: 2.0,          // rest on the planet (label + caption)
+    fadeOutMs: 600,      // end: fade to black
+    outroMs: 350,        // black overlay → game
+    captionAtS: 0.9,     // bottom caption fades in
+    labelLeadS: 0.9,     // planet label appears this long before the fly ends
+  },
+  // [SOL1-N] narrator line of a mission (solar.json narrationKey): subtitle + voice, English voice only (Kokoro), rendered for
+  // both announcer voices (settings audio.voice female|male; off = subtitle only). Must fit the scene in every language.
+  narration: {
+    file: 'dub/solar/{campaign}/{mission}_{voice}.mp3', // under AUDIO.basePath
+    atS: 1.0,          // scene time the voice + subtitle start
+    textHoldS: 0.5,    // subtitle stays this long after the voice ended
+    silentTextS: 5.5,  // minimum subtitle length without a voice (voice off / audio locked / file missing) …
+    silentCharsPerS: 14, // … longer texts stay text length / this (capped at the scene end)
+    duckGain: 0.35,    // effects bus × this while the voice plays
+    event: { category: 'alerts', gain: 1, priority: 10, maxPerEvent: 1, minIntervalMs: 0, pitchVar: 0, gainVar: 0, radio: false },
+  },
+  render: { maxPixelRatio: 1.5, fov: 38, near: 0.1, far: 4000, exposure: 1.05 },
+  camera: {
+    startDist: 235, startElev: 0.66, startAzOffset: 0.85,  // establishing shot around the Sun (azimuth relative to the focus)
+    midDist: 140, midElev: 0.5, midAzOffset: 0.45,         // control point of the fly path
+    focusSide: 0.68,       // end offset direction: tangent share (rest = outward from the Sun) – larger = more of the day side
+    focusUp: 0.3,          // … and up share
+    approachLen: 4.5,      // last bezier handle = end offset × this (straight final approach)
+    holdDrift: 0.05,       // slow orbit around the focus during the hold (rad/s)
+    targetFrom: 0.28,      // view blends Sun → framed focus over this …
+    targetTo: 0.9,         // … part of the fly
+    // [SOL1-2] end framing in NDC (−1..1), any aspect: the planet sits on the side away from the Sun; planet + reticle +
+    // label must stay inside the safe zone, otherwise the planet moves towards the centre and then the camera backs off
+    framePlanetX: 0.33,    // wanted |x| of the planet centre
+    frameMaxX: 0.6,        // never further out than this
+    framePlanetY: 0.06,    // wanted y of the planet centre
+    frameMaxY: 0.55,
+    safeX: 0.94,           // planet ring + label inside ±safeX …
+    safeTop: 0.88,         // … and between safeBottom and safeTop (bottom keeps the caption free)
+    safeBottom: -0.58,
+    // [SOL1-3] planet size = its radius in NDC of the screen height (same for every aspect); the camera distance is
+    // derived from it. Label goes to the side facing the screen centre, flips if it does not fit; only then the size
+    // shrinks by sizeStep down to frameSizeMin, below that ×0.9 down to frameSizeFloor (last resort)
+    frameSize: 0.2,
+    frameSizeMin: 0.16,
+    frameSizeFloor: 0.08,
+    sizeStep: 0.01,
+  },
+  reticle: { ringScale: 1.3, ringPadPx: 10, labelGapPx: 14, labelFallbackPx: 260 }, // ring radius = planet px × scale + pad; label right of it
+  sun: {
+    radius: 6,           // radius at sun = 0
+    growth: 2.1,         // radius × (1 + sun × growth); caption shows +round(sun × growth × 100) %
+    coronaHalf: 3.3,     // corona billboard half-size in Sun radii
+    brightness: 1.55,    // surface colour multiplier (HDR before tone mapping)
+    coronaIntensity: 1.25,
+    flareFrom: 0.22,     // flares / prominences start at this sun value …
+    flareFull: 0.75,     // … and are at full strength here
+    spotsFrom: 0.15, spotsFull: 0.9,
+    spin: 0.025,         // surface rotation (rad/s)
+    detailFromPx: 140,   // [SOL1-2] fine granulation fades in from this Sun radius on screen (px) …
+    detailFullPx: 700,   // … to full here
+    limbMin: 0.3,        // brightness at the very limb (limb darkening)
+    lightIntensity: 3.4, // point light at the Sun (decay 0; three r160: radiance ≈ intensity × albedo / π)
+    ambient: 0.35, ambientColor: '#4a5878',
+    // colour keys by sun value (interpolated): a = bright granules, b = base, c = spots / dark lanes, corona, flare
+    stops: [
+      { at: 0.0, a: '#fff6dc', b: '#ffc451', c: '#b8500e', corona: '#ffd68a', flare: '#ffb050' },
+      { at: 0.45, a: '#ffd48c', b: '#ff8c2c', c: '#8c2a08', corona: '#ffa24a', flare: '#ff7a2a' },
+      { at: 1.0, a: '#ffa070', b: '#e8381a', c: '#560a04', corona: '#ff5530', flare: '#ff4a1e' },
+    ],
+  },
+  // planets: orbit, radius, angle, axial spin, tilt, surface generator, atmosphere colour per state, texture sizes
+  planets: {
+    mercury: { orbit: 22, radius: 1.0, angle: 0.35, spin: 0.08, tilt: 0.02, surface: 'rocky', atmo: { normal: null, hot: null, scorched: '#ff5a1a' } }, // [SOL1-2] hot = heat glow only
+    venus: { orbit: 32, radius: 1.7, angle: 2.5, spin: 0.03, tilt: 0.05, surface: 'clouds', atmo: { normal: '#ffe0a0', hot: '#ffb060', scorched: '#ff5a24' } },
+    earth: { orbit: 43, radius: 1.8, angle: 1.08, spin: 0.12, tilt: 0.41, surface: 'earth', atmo: { normal: '#6aa8ff', hot: '#ffb070', scorched: '#ff6030' } },
+    mars: { orbit: 56, radius: 1.3, angle: 1.85, spin: 0.11, tilt: 0.44, surface: 'mars', atmo: { normal: '#ffae80', hot: '#ff9050', scorched: '#ff6030' } },
+    jupiter: { orbit: 112, radius: 5.6, angle: 2.75, spin: 0.2, tilt: 0.05, surface: 'gas', atmo: { normal: '#ffe2b8', hot: '#ffe2b8', scorched: '#ffe2b8' } },
+  },
+  moon: { parent: 'earth', orbit: 3.9, radius: 0.42, angle: 0.9, spin: 0.05 },
+  // [PRO1-4] outer planets beyond Jupiter: static scenery (no label / camera target), gas surface from its own band palette,
+  // rings optional (inner / outer radius in planet radii, ring colour + alpha bands from textures.paintRings)
+  outer: {
+    orbitOpacity: 0.07,   // faint orbit lines
+    saturn: { orbit: 150, radius: 4.8, angle: 4.4, spin: 0.18, tilt: 0.47, pal: ['#8a6a3c', '#d8bc84', '#f0e2b8', '#b88a4a'], rings: { inner: 1.35, outer: 2.35, color: '#d9c7a0' } },
+    uranus: { orbit: 188, radius: 3.1, angle: 0.3, spin: 0.1, tilt: 1.7, pal: ['#6fa8b0', '#9fd4d8', '#c8eef0', '#84bcc4'], rings: { inner: 1.6, outer: 1.95, color: '#b8d4d8', alpha: 0.35 } },
+    neptune: { orbit: 222, radius: 3.0, angle: 3.5, spin: 0.11, tilt: 0.5, pal: ['#1c3f8c', '#3a6ad0', '#6a96e8', '#2a4ca8'], rings: null },
+    ringTexture: 256,
+  },
+  textures: { focus: 512, other: 256, nebula: 512 }, // equirect width (height = half); generated in a canvas, never downloaded
+  atmosphere: { shell: 1.13, intensity: 1.35, hotIntensity: 1.9, nightGlowHot: 0.25, nightGlowScorched: 0.75 },
+  lava: { hot: 0.5, scorched: 1.25, hotWidth: 0.008, scorchedWidth: 0.03 }, // emissive strength + crack width (noise iso-line half width) per state
+  heat: { color: '#ff3a12', hot: 0.4, scorched: 0.7 },  // [SOL1-2] additive glow on the Sun-facing side of hot / scorched planets
+  cityLights: 0.6,                       // emissive strength of city lights (inhabited planets)
+  belt: {
+    inner: 68, outer: 81, thickness: 2.6, count: 1500, dust: 2600, rockMin: 0.12, rockMax: 0.62, spin: 0.006,
+    color: '#8a7f72', dustColor: '#b8a890', dustOpacity: 0.32, dustSize: 0.55, // dust point size in scene units (attenuated)
+    anchorAngle: 0.62, anchorRadius: 74, heroRadius: 1.4,   // hero asteroid = belt focus + HELIOVRT node position
+    baseLights: '#ffb766',                                 // warm glow of a base on the hero asteroid (belt focus)
+  },
+  beam: { radius: 0.21, color: '#7fe8ff', core: '#e8fdff', pulses: 7, speed: 0.55, intensity: 1.6, nodeColor: '#8ff0ff', faintFlicker: 0.35 },
+  arks: { max: 26, trail: 5, trailStep: 0.012, size: 7, color: '#bfe6ff', speedMin: 0.05, speedMax: 0.09,
+    // [PRO1-3] path = prograde transfer arc around the Sun: angle grows linearly in the orbit direction (source angle → Mars
+    // angle, mod 2π; at least sweepMinDeg more is added as a full turn), radius eases from the source orbit to Mars' orbit
+    sweepMinDeg: 30, lane: 1.2, lift: 0.8 }, // lane: ± radial spread of the arks, lift: ± height spread (both scene units)
+  orbits: { segments: 256, color: '#9fb6d8', opacity: 0.16, focusOpacity: 0.42 },
+  stars: { count: 3400, radius: 1600, bandShare: 0.45, bandWidth: 0.16, sizeMin: 1.0, sizeMax: 3.2, twinkle: 0.25 },
+  nebula: { opacity: 0.9, colors: ['#05060c', '#1a1438', '#0f2a3a', '#3a1630'] },
+  // surface palettes per generator and planet state (state missing → normal)
+  palettes: {
+    rocky: { normal: ['#3c3834', '#7a736a', '#a59d92'], hot: ['#3a2a22', '#7a5a46', '#a8826a'], scorched: ['#120c0a', '#2e221c', '#4a3a30'], lava: '#ff6a1c' },
+    moon: { normal: ['#3a3a3c', '#7c7c80', '#b0b0b4'] },
+    clouds: { normal: ['#b89a5c', '#e2c88e', '#f6e8c4'], hot: ['#9a5e2a', '#d08a44', '#f0be7a'], scorched: ['#2a120a', '#5a2410', '#8a4018'], lava: '#ff5a18' },
+    earth: { normal: { deep: '#0c2a5a', shallow: '#1d5e9a', land: ['#3a6a2c', '#7a8a4a', '#a8915e'], ice: '#eef4ff', sea: 0.5 },
+      hot: { deep: '#1a3a5a', shallow: '#3a7090', land: ['#7a6a3a', '#a8804a', '#c89a62'], ice: null, sea: 0.4 },
+      scorched: { deep: '#1a0e0a', shallow: '#2a1a12', land: ['#3a2418', '#5a3a26', '#7a5236'], ice: null, sea: 0.25 }, lava: '#ff5a18', clouds: '#ffffff', hotClouds: '#f4dcb0' },
+    mars: { normal: ['#5a2414', '#a8502a', '#d08050'], hot: ['#5a2010', '#b04a22', '#d87a44'], scorched: ['#1a0a06', '#3a1a10', '#5a2a18'], ice: '#f4eee8', lava: '#ff5a18' },
+    gas: { normal: ['#7a5236', '#c89a6a', '#efdcc0', '#b0603a'] },
+    lights: '#ffcc88',
+  },
+};
+// --- [SOL1] end ---
+// --- [PRO1] prologue cutscene "One Sun" (src/ui/campaign/SolarPrologue.js, data/campaign/prologue.json, docs/blocks/PRO1.md).
+// Same engine as SOL1 (SolarScene, overlay classes of solar.css). Pure UI, never touches the simulation.
+export const SOLAR_PROLOGUE = {
+  dataUrl: 'data/campaign/prologue.json',
+  seenStorageKey: 'steelMen.prologueSeen', // localStorage '1' once the automatic first play happened
+  urlParam: 'prologue',                    // ?prologue=1 = auto-play on every campaign menu open, ?prologue=0 = never auto-play
+  skipAfterMs: 2000,                       // Esc / skipDialog key / button work only after this long since the reveal
+  skipFadeMs: 500,                         // fade to black after a skip
+  timing: {
+    fadeInMs: 350,       // black overlay fade-in over the menu
+    revealMs: 900,       // black → first shot once everything is built
+    fadeOutMs: 900,      // end: fade to black
+    outroMs: 350,        // black overlay → menu
+    safetyExtraS: 6,     // wall-clock end = duration × safetyFactor + this (hidden tab: no animation frames)
+  },
+  dtMaxS: 0.05,            // frame step cap (slow frames slow the scene instead of jumping)
+  safetyFactor: 1.5,       // wall-clock end = duration × this + safetyExtraS (scene time lags at low FPS)
+  camera: { ease: 0.7 }, // default easing of a shot: 0 = linear, 1 = smoothstep
+  // prologue-only ark look / launch (SOL1 arks unchanged): bigger + brighter points, launched from the source one after another
+  arks: { sizeMul: 2.5, alphaMul: 1.6, launchSpreadS: 6, speedMul: 1.4 }, // launchSpreadS: arks leave over this many seconds from the first ark shot
+  // planned ark routes (shot "routes"): dashed prograde transfer arcs Mercury / Venus / Earth → Mars, drawn in, one marker per source
+  routes: {
+    dashes: 44, dashFrac: 0.55, subSegs: 5, // dashes per route, share of a dash that is drawn, line pieces per dash (arc is curved)
+    color: '#9fe6ff', opacity: 0.8, y: 0.05,
+    markerSize: 3.4, markerColor: '#ffd9a0', markerOpacity: 0.95, markerLift: 1.8, markerRampP: 0.08, // marker above the planet (× its radius)
+  },
+  // SolarScene prologue mode: fallbacks for fields missing in prologue.json and visual constants
+  scene: {
+    defaultPose: { target: 'sun', dist: 150, elev: 0.4, az: 0.8 }, // pose before the first shot defines one
+    beamStartFrac: 0.9,    // beam start in Sun radii (inside the Sun, hidden by it)
+    beamEndGap: 1.3,       // beam ends this many Mercury radii before the planet centre
+    beamRadiusMul: 0.5,    // × S.beam.radius
+    beamIntensityMul: 0.35, // × S.beam.intensity
+    beamHaloMul: 0.8,      // halo layer intensity share
+    beamHaloRadiusMul: 3.2, // halo layer radius × beam radius
+    beamDefaultDurS: 1.5, beamDefaultFadeS: 0.35, beamMinFadeS: 0.01,
+    shellScale: 1.003,     // end-state surface shell over the body
+    heatScale: 1.004,      // heat glow shell
+    onEps: 0.002,          // heat level / beam envelope below this = hidden
+  },
+  label: { fadeInMs: 700, offsetPx: 14 }, // planet tags of the opening shot
+  title: { fadeInMs: 1800 },              // "STEEL MEN" at the end
+  // narrator: one MP3 per sentence (rendered for both announcer voices; audio.voice off / file missing = subtitle only)
+  narration: {
+    file: 'dub/prologue/n{n}_{voice}.mp3', // under AUDIO.basePath
+    textHoldS: 0.6,    // subtitle stays this long after the voice ended
+    silentTextS: 5.5,  // minimum subtitle length without a voice …
+    silentCharsPerS: 14, // … longer texts stay text length / this (capped at the end of their shot)
+    duckGain: 0.35,    // effects bus × this while the voice plays
+    event: { category: 'alerts', gain: 1, priority: 10, maxPerEvent: 1, minIntervalMs: 0, pitchVar: 0, gainVar: 0, radio: false },
+  },
+};
+// --- [PRO1] end ---

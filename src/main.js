@@ -27,6 +27,8 @@ import { localTeam, setLocalTeam, isLocal } from './core/LocalPlayer.js';
 import { randomSeed } from './core/Rng.js';
 import { preloadModels } from './core/AssetLoader.js';
 import { LoadingScreen } from './ui/LoadingScreen.js'; // [W6]
+import { SolarInterlude, isSolarInterludeOpen } from './ui/campaign/SolarInterlude.js'; // [SOL1]
+import { SolarPrologue } from './ui/campaign/SolarPrologue.js'; // [PRO1] prologue cutscene (runs from CampaignMenu)
 import { preloadCssImages } from './ui/CssImagePreload.js'; // [LOADING-CSS] frames / HUD art before the loading screen hides
 import { Economy, validPopulationCap } from './game/Economy.js';
 import { loadVehicle } from './units/Aircraft.js'; // aircraft → Aircraft, other vehicles → CombatVehicle loader
@@ -610,6 +612,12 @@ async function startGame(settings) {
   if (!settings.multiplayer) startAutosave(); else stopAutosave(); // [J1]
   if (startHeld) { // [LOADING] time, AI, scenario and game sounds start with the Continue button (tick 0 until then)
     await loading.waitForContinue();
+    const sc = settings.campaign; // [SOL1] solar interlude (solo campaign, first time per mission, not skippable); the match stays at tick 0; co-op: startMultiplayer
+    if (sc?.campaignId && !settings.multiplayer && SolarInterlude.shouldPlay(sc)) {
+      const si = new SolarInterlude({ parent: document.body });
+      await si.play({ campaignId: sc.campaignId, missionId: sc.missionId });
+      si.dispose();
+    }
     simAccumulator = 0;
     startHeld = false;
   }
@@ -785,6 +793,8 @@ async function startMissionById(id, opts = {}) {
   return startGame(s);
 }
 window.steelMen.startMission = startMissionById;
+window.steelMen.solar = (c, m) => SolarInterlude.debugPlay(c, m); // [SOL1] steelMen.solar('mercury', 'M05')
+window.steelMen.prologue = () => SolarPrologue.debugPlay(); // [PRO1]
 const urlMissionId = () => new URLSearchParams(window.location.search).get('mission');
 // [K2] debug: ?testCampaign=1 lists the test missions as a campaign in the menu (menu → briefing → mission → end → progress)
 if (new URLSearchParams(window.location.search).get('testCampaign') === '1') SCENARIO.campaigns = [...SCENARIO.campaigns, ...SCENARIO.debugCampaigns];
@@ -1203,6 +1213,15 @@ async function startMultiplayer(info) {
           cont = await lock.waitForAllContinue({
             onProgress: ({ ready, total }) => loading.setStatus(total ? t('loading.waitingContinue', { ready, total }) : ''),
           });
+          // [SOL1] co-op campaign: both partners watch the same non-skippable interlude after the common Continue, before
+          // tick 0 (every time, seen or not, so neither waits for the other); a continued save goes straight on
+          const cc = coopMatch?.campaign;
+          if (cc?.campaignId && !info.continue && !cont.cancelled && net === lock && SolarInterlude.shouldPlay(cc, { ignoreSeen: true })) {
+            loading.setStatus('');
+            const si = new SolarInterlude({ parent: document.body });
+            await Promise.race([si.play({ campaignId: cc.campaignId, missionId: cc.missionId }), lock.whenStopped]);
+            si.dispose();
+          }
         }
       }
     } finally {
@@ -1442,7 +1461,7 @@ renderer.setAnimationLoop(() => {
   k8Ui?.update(dt); // [K8]
   controls.update();
   listenerRight.setFromMatrixColumn(camera.matrixWorld, 0); // [A6] stereo pan follows the camera
-  if (worldVisible && !isRestoring()) { // [W6] nothing behind the main menu; [J1] no drawing while a save replays
+  if (worldVisible && !isRestoring() && !isSolarInterludeOpen()) { // [SOL1] not under the interlude overlay; [W6] nothing behind the main menu; [J1] no drawing while a save replays
     world.map?.update(dt); // [A8] lava animation (visual time)
     world.mapObjects?.update(dt); // [K11-mapObjects] clips, gates, map-state check
     applyInterpolation(alpha);

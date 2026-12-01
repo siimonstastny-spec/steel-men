@@ -26,12 +26,14 @@ import earthCs from './campaign.earth.cs.js'; // [K9] Earth mission texts
 import earthEn from './campaign.earth.en.js';
 import marsCs from './campaign.mars.cs.js'; // [K10] Mars mission texts
 import marsEn from './campaign.mars.en.js';
+import solarCs from './campaign.solar.cs.js'; // [SOL1] solar interlude texts
+import solarEn from './campaign.solar.en.js';
 
 const MERCURY_CS = { ...mercuryCs, ...mercuryK6w1Cs, ...mercuryK6w2Cs, ...mercuryK6w3Cs, ...mercuryK6w4Cs };
 const MERCURY_EN = { ...mercuryEn, ...mercuryK6w1En, ...mercuryK6w2En, ...mercuryK6w3En, ...mercuryK6w4En };
 export const LANGUAGES = {
-  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs },
-  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn },
+  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs, ...solarCs },
+  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn, ...solarEn },
 };
 export const DEFAULT_LANGUAGE = I18N.fallback;
 

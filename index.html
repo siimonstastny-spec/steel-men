@@ -64,6 +64,7 @@
   <link rel="stylesheet" href="./src/ui/campaign/campaign.css" />
   <link rel="stylesheet" href="./src/ui/hud.css" />
   <link rel="stylesheet" href="./src/ui/campaign/campaign-hud.css" />
+  <link rel="stylesheet" href="./src/ui/campaign/solar.css" />
   <link rel="stylesheet" href="./src/ui/queue.css" />
   <link rel="stylesheet" href="./src/ui/selection-panel.css" />
   <link rel="stylesheet" href="./src/ui/confirmDialog.css" />
@@ -86,6 +87,54 @@
   <!-- In-game HUD is built by src/ui/Hud.js (styles: src/ui/hud.css); help text is behind its "?" button -->
   <div id="menu" hidden></div>
   <div id="net-wait" class="net-wait" hidden role="status" aria-live="polite"></div>
-  <script type="module" src="./src/main.js"></script>
+  <!-- Boot loader: one failed module (network hiccup, stale cache) stops the whole import graph and a failed
+       import cannot be retried in the same page, so on failure reload the page a few times, then show an error.
+       Texts are inline on purpose: i18n is itself a module that may be the one that failed. -->
+  <script>
+    (function () {
+      var BOOT_ENTRY = './src/main.js';
+      var BOOT_MAX_RELOADS = 3;              // automatic reloads before the error box is shown
+      var BOOT_RELOAD_DELAY_MS = 500;        // multiplied by the attempt number
+      var BOOT_KEY = 'steelMen.bootAttempts';
+      var store = null;
+      try { store = window.sessionStorage; } catch (e) { /* storage blocked: no auto reload */ }
+      var attempts = store ? Number(store.getItem(BOOT_KEY)) || 0 : BOOT_MAX_RELOADS;
+      function showError(err) {
+        var cs = /^cs\b/i.test(navigator.language || '');
+        var box = document.createElement('div');
+        box.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:1000;background:#1b1f24;color:#dfe6ee;font:15px system-ui,sans-serif;';
+        var inner = document.createElement('div');
+        inner.style.cssText = 'max-width:520px;padding:20px 24px;border-radius:8px;background:rgba(10,14,18,0.85);text-align:center;';
+        var h = document.createElement('h2');
+        h.style.cssText = 'margin:0 0 10px;font-size:18px;';
+        h.textContent = cs ? 'Hru se nepodařilo načíst' : 'The game failed to load';
+        var p = document.createElement('p');
+        p.style.cssText = 'margin:0 0 14px;color:#b9c4cf;';
+        p.textContent = cs ? 'Zkontroluj připojení a zkus to znovu.' : 'Check your connection and try again.';
+        var btn = document.createElement('button');
+        btn.style.cssText = 'padding:8px 18px;border:0;border-radius:4px;background:#4cc38a;color:#0d1a13;font-weight:600;cursor:pointer;';
+        btn.textContent = cs ? 'Obnovit' : 'Reload';
+        btn.onclick = function () { if (store) store.removeItem(BOOT_KEY); location.reload(); };
+        var code = document.createElement('pre');
+        code.style.cssText = 'margin:14px 0 0;max-height:120px;overflow:auto;color:#8a96a3;font-size:11px;white-space:pre-wrap;text-align:left;user-select:text;';
+        code.textContent = String((err && (err.stack || err.message)) || err);
+        inner.append(h, p, btn, code);
+        box.appendChild(inner);
+        document.body.appendChild(box);
+      }
+      import(BOOT_ENTRY).then(function () {
+        if (store) store.removeItem(BOOT_KEY);
+      }, function (err) {
+        console.error('[boot] loading failed (attempt ' + (attempts + 1) + ')', err);
+        if (attempts < BOOT_MAX_RELOADS) {
+          store.setItem(BOOT_KEY, String(attempts + 1));
+          setTimeout(function () { location.reload(); }, BOOT_RELOAD_DELAY_MS * (attempts + 1));
+        } else {
+          if (store) store.removeItem(BOOT_KEY);
+          showError(err);
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

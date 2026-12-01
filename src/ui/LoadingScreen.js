@@ -84,7 +84,7 @@ export class LoadingScreen {
     camp.className = 'loading-campaign';
     camp.innerHTML = `<div class="loading-heading"><span class="loading-heading-text"></span>
       <svg class="loading-emblem" viewBox="0 0 100 100" aria-hidden="true"><path fill-rule="evenodd"/></svg></div>
-      <div class="loading-stage" hidden><img class="loading-portrait" alt="">
+      <div class="loading-stage" hidden><div class="loading-portrait-wrap"><img class="loading-portrait" alt=""></div>
         <div class="loading-quote"><div class="loading-kind"></div><p class="loading-line"></p>
           <div class="loading-who"><span class="loading-name"></span><span class="loading-role"></span></div></div></div>
       <div class="loading-spinner"></div>
@@ -93,13 +93,13 @@ export class LoadingScreen {
     const q = (sel) => camp.querySelector(sel);
     this.camp = {
       heading: q('.loading-heading-text'), emblem: q('.loading-emblem'), emblemPath: q('.loading-emblem path'),
-      stage: q('.loading-stage'), portrait: q('.loading-portrait'), kind: q('.loading-kind'), line: q('.loading-line'),
+      stage: q('.loading-stage'), portrait: q('.loading-portrait'), portraitWrap: q('.loading-portrait-wrap'), kind: q('.loading-kind'), line: q('.loading-line'),
       name: q('.loading-name'), role: q('.loading-role'), spinner: q('.loading-spinner'), cont: q('.loading-continue'),
     };
     this.campToken = 0;       // a newer show() / setCampaign() drops late content of an older one
     this.continueDone = null; // resolves a pending waitForContinue()
-    this.camp.portrait.addEventListener('load', () => this.camp.portrait.classList.add('is-loaded'));
-    this.camp.portrait.addEventListener('error', () => { this.camp.portrait.style.display = 'none'; }); // the line stays alone
+    this.camp.portrait.addEventListener('load', () => { this.camp.portrait.classList.add('is-loaded'); this.camp.portraitWrap.classList.add('is-loaded'); });
+    this.camp.portrait.addEventListener('error', () => { this.camp.portraitWrap.style.display = 'none'; }); // the line stays alone
     this.camp.cont.addEventListener('click', () => this.continueDone?.(null, 'click'));
     parent.appendChild(el);
     this.el = el;
@@ -127,7 +127,9 @@ export class LoadingScreen {
     pickLoadingContent(look.race).then((content) => {
       if (token !== this.campToken || !content) return;
       c.portrait.classList.remove('is-loaded');
+      c.portraitWrap.classList.remove('is-loaded');
       c.portrait.style.display = '';
+      c.portraitWrap.style.display = '';
       c.portrait.alt = content.name;
       c.portrait.src = content.image;
       c.kind.textContent = content.kind === 'tip' ? t('loading.tip') : '';
@@ -234,6 +236,7 @@ export class LoadingScreen {
     c.cont.hidden = true;
     c.stage.hidden = true;
     c.portrait.classList.remove('is-loaded');
+    c.portraitWrap.classList.remove('is-loaded');
     c.portrait.removeAttribute('src');
     c.spinner.innerHTML = '';
   }

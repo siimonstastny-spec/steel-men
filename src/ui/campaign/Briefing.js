@@ -3,11 +3,26 @@
 // to onStart (CampaignMenu -> MainMenu -> startMission from main.js). Texts only through t(key); the DOM changes only on events.
 import { t } from '../../i18n/i18n.js';
 import { drawnPortraitUrl } from './portraits/index.js'; // [P1] small speaker portraits next to the briefing lines
+import { portraitFrameClass, portraitFrameVars } from './Portrait.js';
+import { SCENARIO } from '../../config.js';
 import { CampaignVoice } from '../../audio/CampaignVoice.js'; // [D3] narrator + briefing lines
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const OBJECTIVE_ORDER = ['main', 'side', 'bonus']; // 'hidden' objectives never appear in the briefing
 const has = (key) => t(key) !== key; // t() returns the key itself for a missing text
+const BRIEF_PORTRAIT_W = 48; // px, speaker portrait next to a briefing line
+const BRIEF_PORTRAIT_H = 60;
+
+// data/campaign/characters.json (race of a speaker → faction frame); fetched once, the briefing redraws when it arrives
+let charactersCache = null;
+let charactersPromise = null;
+function loadCharacters() {
+  charactersPromise ??= fetch(SCENARIO.campaignsUrl + 'characters.json')
+    .then((r) => (r.ok ? r.json() : {}))
+    .then((j) => { charactersCache = j && typeof j === 'object' ? j : {}; })
+    .catch(() => { charactersCache = {}; });
+  return charactersPromise;
+}
 
 export class Briefing {
   /**
@@ -41,6 +56,7 @@ export class Briefing {
       })
       : null;
     this.watcher?.observe(this.el);
+    if (!charactersCache) loadCharacters().then(() => { if (this.ctx && this.el?.isConnected && this.state === 'ready') this.render(); });
     this.onClick = (e) => this.#click(e);
     this.el.addEventListener('click', this.onClick);
   }
@@ -155,14 +171,16 @@ export class Briefing {
       return `<li class="cmp-obj-kind"><span class="cmp-chip" data-kind="${kind}">${t(`campaignUi.obj.${kind}`)}</span><ul>${
         list.map((o) => `<li>${escapeHtml(t(o.textKey ?? `mission.${mid}.obj.${o.id}`))}</li>`).join('')}</ul></li>`;
     }).join('');
+    const characters = charactersCache ?? {};
     const dialog = this.#dialogLines(m);
     const dlgHtml = dialog.map((l) => {
       const who = l.speaker && has(`char.${l.speaker}.name`) ? t(`char.${l.speaker}.name`) : (l.speaker ?? '');
       const text = `<b>${escapeHtml(who)}</b><span>${escapeHtml(t(l.textKey ?? `dlg.${mid}.${l.id}`))}</span>`;
       // [P1] a speaker with a hand-drawn portrait gets a small one next to the line (no portrait = the line as before)
       const art = drawnPortraitUrl(l.speaker);
+      const race = characters[l.speaker]?.race; // faction frame as in the in-game dialog (no race = neutral border)
       return art
-        ? `<div class="cmp-line" style="display:flex;flex-direction:row;gap:10px;align-items:flex-start"><img src="${escapeHtml(art)}" alt="" draggable="false" style="flex:0 0 auto;width:48px;height:60px;border:1px solid var(--menu-border)"><div style="display:flex;flex-direction:column;min-width:0">${text}</div></div>`
+        ? `<div class="cmp-line" style="display:flex;flex-direction:row;gap:10px;align-items:flex-start"><img class="${portraitFrameClass(race)}" src="${escapeHtml(art)}" alt="" draggable="false" style="flex:0 0 auto;width:${BRIEF_PORTRAIT_W}px;height:${BRIEF_PORTRAIT_H}px;${portraitFrameVars(race, BRIEF_PORTRAIT_W)}"><div style="display:flex;flex-direction:column;min-width:0">${text}</div></div>`
         : `<div class="cmp-line">${text}</div>`;
     }).join('');
     return `

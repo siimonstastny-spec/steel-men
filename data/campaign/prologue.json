@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "_doc": "Prologue shots (docs/notes/pro1-prologue.md). Shot: durationS; camera {from?, to} poses {target: sun|mercury|venus|earth|moon|mars|jupiter, dist (scene units), elev (rad above the orbital plane), az (rad around the target; 0 = outward from the Sun, +pi/2 = along the orbit)}, from defaults to the previous 'to'; moveS (move ends then camera rests, default durationS), ease 0..1 (0 linear, 1 smoothstep), lift (arc height); sun [from,to] story value, kept when missing; heat {planet: [from,to]} 0 normal .. 1 end state; arks [from,to] 0..1 (flying arks, unused by the current prologue); routes [from,to] draw-in of the dashed planned routes (routesFrom); narration {n, key, atS (seconds from the shot start)}.",
+  "sunVisualMul": 5,
+  "planetsEnd": { "mercury": "hot", "venus": "hot" },
+  "routesFrom": ["mercury", "venus", "earth"],
+  "beamMercury": { "atS": 16.8, "durS": 1.5, "fadeS": 0.35 },
+  "beamStyle": { "radius": 0.1, "intensity": 0.35, "startFrac": 0.9, "endGap": 1.3 },
+  "labels": [
+    { "planet": "mars", "atS": 2.0, "untilS": 8.4 },
+    { "planet": "venus", "atS": 2.6, "untilS": 8.4 },
+    { "planet": "mercury", "atS": 3.7, "untilS": 8.4 },
+    { "planet": "earth", "atS": 0.9, "untilS": 8.4 }
+  ],
+  "_timing": "Narration flows with ~0.8 s gaps (male voice lengths n1..n7: 7.6, 7.4, 2.9, 13.1, 7.0, 11.7, 3.8 s); the camera moves while the narrator speaks. n2 → beam → n3 needs the ~2.4 s gap.",
+  "titleAtS": 58.5,
+  "darkenFromS": 60.5,
+  "shots": [
+    {
+      "id": "system", "durationS": 8, "moveS": 8, "ease": 0.6,
+      "camera": { "from": { "target": "sun", "dist": 235, "elev": 0.66, "az": 0.85 }, "to": { "target": "sun", "dist": 150, "elev": 0.3, "az": 1.9 } },
+      "sun": [0, 0],
+      "narration": { "n": 1, "key": "prologue.n1", "atS": 0.6 }
+    },
+    {
+      "id": "mercury", "durationS": 10.6, "moveS": 3.5, "ease": 0.8,
+      "camera": { "to": { "target": "mercury", "dist": 22, "elev": 0.2, "az": 1.6 } },
+      "narration": { "n": 2, "key": "prologue.n2", "atS": 1.0 }
+    },
+    {
+      "id": "turn", "durationS": 3.6, "moveS": 3.6, "ease": 0.7,
+      "camera": { "to": { "target": "sun", "dist": 70, "elev": 0.3, "az": 1.2 } },
+      "sun": [0, 0.01],
+      "narration": { "n": 3, "key": "prologue.n3", "atS": 0.2 }
+    },
+    {
+      "id": "swelling", "durationS": 13.8, "moveS": 8, "ease": 0.7,
+      "camera": { "to": { "target": "sun", "dist": 40, "elev": 0.2, "az": 1.5 } },
+      "sun": [0.01, 0.05],
+      "heat": { "mercury": [0, 1], "venus": [0, 0.35] },
+      "narration": { "n": 4, "key": "prologue.n4", "atS": 0.3 }
+    },
+    {
+      "id": "earth", "durationS": 7.9, "moveS": 4, "ease": 0.7,
+      "camera": { "to": { "target": "earth", "dist": 24, "elev": 0.35, "az": 1.9 } },
+      "narration": { "n": 5, "key": "prologue.n5", "atS": 0.4 }
+    },
+    {
+      "id": "routes", "durationS": 12.5, "moveS": 4, "ease": 0.7,
+      "camera": { "to": { "target": "sun", "dist": 135, "elev": 1.05, "az": 1.0 } },
+      "routes": [0, 1],
+      "narration": { "n": 6, "key": "prologue.n6", "atS": 0.3 }
+    },
+    {
+      "id": "outro", "durationS": 8, "moveS": 8, "ease": 0.3,
+      "camera": { "to": { "target": "sun", "dist": 270, "elev": 0.95, "az": 1.4 } },
+      "narration": { "n": 7, "key": "prologue.n7", "atS": 0.3 }
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import { Briefing } from './Briefing.js';
 import { CoopLobby, coopStripHtml, partnerHtml } from './CoopLobby.js'; // [K7] co-op entry, status strip
 import { COOP_UI } from './coopShared.js'; // [K7]
 import { canRestoreHere } from '../../game/SaveGame.js'; // [K7] a loaded co-op save needs a fresh page
+import { SolarPrologue } from './SolarPrologue.js'; // [PRO1] prologue cutscene (auto once, button "Prologue")
 
 const MAP_COLUMNS = 5; // missions per row of the route map (rows are drawn as separate flex rows; arrow Up / Down jumps this far)
 const COLOR_RE = /^#[0-9a-f]{3,8}$/i;
@@ -89,7 +90,8 @@ export class CampaignMenu {
     this.wanted = null;         // { campaignId, missionId } from preselect()
     this.difficulty = getDifficulty();
     this.disposed = false;
-    this.briefToken = 0;        // drops a mission fetch that finished after Back / another mission
+    this.prologue = null;       // [PRO1] running SolarPrologue (solo only)
+    this.briefToken = 0;       // drops a mission fetch that finished after Back / another mission
     this.onKey = (e) => this.#key(e);
     this.onClick = (e) => this.#click(e);
   }
@@ -141,9 +143,29 @@ export class CampaignMenu {
     this.#applyView();
     if (this.loaded) { this.#pickSelection(true); this.#renderMap(true); }
     else { this.#renderMap(); this.#loadAll(); }
+    if (!this.#sess() && SolarPrologue.shouldAutoPlay()) this.#playPrologue(); // [PRO1] first visit: once, before choosing a campaign
+  }
+
+  /** [PRO1] Plays the prologue over the menu (solo only; the overlay swallows the keys). Called by open() once and by the Prologue button. */
+  async #playPrologue() {
+    if (this.prologue || this.disposed || this.#sess()) return;
+    const p = new SolarPrologue({ parent: document.body });
+    this.prologue = p;
+    try { await p.play(); } finally {
+      p.dispose();
+      if (this.prologue === p) this.prologue = null;
+    }
+    if (!this.disposed && this.isOpenNow) this.el?.querySelector('[data-cmp="prologue"]')?.focus({ preventScroll: true });
+  }
+
+  #stopPrologue() {
+    const p = this.prologue;
+    this.prologue = null;
+    p?.dispose();
   }
 
   close() {
+    this.#stopPrologue(); // [PRO1]
     this.isOpenNow = false;
     document.removeEventListener('keydown', this.onKey);
     this.coopCtl?.leave(); // [K7] leaving the screen drops an unstarted co-op session (after the game start the session is the game's)
@@ -152,6 +174,7 @@ export class CampaignMenu {
   /** [K7] Enter a restored co-op session (CoopSession.pendingResume() after a reload); call after show('campaign') / openCoopResume() */
   resumeCoop(pending) {
     if (!this.coopCtl || !pending) return;
+    this.#stopPrologue(); // [PRO1] never in co-op
     this.view = 'coop';
     this.#applyView();
     this.coopCtl.resume(pending);
@@ -347,6 +370,7 @@ export class CampaignMenu {
 
   #showCoopEntry() {
     if (!this.coopCtl) return;
+    this.#stopPrologue(); // [PRO1]
     this.view = 'coop';
     this.#applyView();
     this.coopCtl.open();
@@ -412,6 +436,7 @@ export class CampaignMenu {
     const strip = sess ? coopStripHtml(this.coopCtl) : '';
     const backBtn = `<button class="menu-btn" data-cmp="back">${t(sess ? 'campaignUi.coop.leave' : 'common.back')}</button>`;
     const coopBtn = !sess && this.coopCtl ? `<button class="menu-btn" data-cmp="coop">${t('campaignUi.coop.play')}</button>` : '';
+    const prologueBtn = sess ? '' : `<button class="menu-btn" data-cmp="prologue">${t('prologue.button')}</button>`; // [PRO1] solo only
     const briefBtn = this.#isGuest() ? '' : `<button class="menu-btn primary" data-cmp="briefing"${canBrief ? '' : ' disabled'}>${t('campaignUi.briefing')}</button>`;
     root.innerHTML = `
       <h2>${t('campaignUi.title')}</h2>
@@ -420,7 +445,7 @@ export class CampaignMenu {
         <nav class="cmp-camps" aria-label="${escapeHtml(t('campaignUi.title'))}">${camps}</nav>
         <div class="cmp-main">${main}</div>
       </div>
-      <div class="menu-actions">${backBtn}${coopBtn}${briefBtn}</div>`;
+      <div class="menu-actions">${backBtn}${prologueBtn}${coopBtn}${briefBtn}</div>`;
     if (focusSelected) {
       const sel = this.selectedMission && root.querySelector(`[data-mission="${CSS.escape(this.selectedMission)}"]`);
       (sel ?? root.querySelector('[data-cmp="briefing"]:not(:disabled)'))?.focus({ preventScroll: true });
@@ -555,6 +580,7 @@ export class CampaignMenu {
     if (btn.closest('[data-cmp-view="briefing"], [data-cmp-view="coop"]')) return; // the Briefing / CoopLobby handle their own buttons
     const ds = btn.dataset;
     if (ds.cmp === 'back') { if (this.#sess()) this.#leaveCoop(); else this.onBack?.(); } // [K7] in a co-op session Back leaves it
+    else if (ds.cmp === 'prologue') this.#playPrologue(); // [PRO1]
     else if (ds.cmp === 'coop') this.#showCoopEntry();
     else if (ds.cmp === 'copycode') this.coopCtl?.copyCode();
     else if (ds.cmp === 'briefing') this.#openBriefing();

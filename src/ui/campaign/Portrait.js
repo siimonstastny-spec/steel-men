@@ -12,15 +12,36 @@ import { drawnPortraitUrl } from './portraits/index.js'; // [P1] hand-drawn SVG 
 export const PORTRAIT_WIDTH = 120;   // viewBox
 export const PORTRAIT_HEIGHT = 150;
 // faction frame: thin border in the race's uiColor.neon + soft outer and inner glow (so the faction is clear at a glance)
-const FRAME_BORDER_PX = 1;
 const FRAME_GLOW_PX = 7;
 const FRAME_INNER_GLOW_PX = 4;
+const FRAME_SMALL_MAX_PX = 80;       // portraits up to this width (briefing 48 px, co-op rows) get a milder glow
+const FRAME_SMALL_GLOW_SCALE = 0.5;  // glow factor of those small portraits
+export const PORTRAIT_FRAME_CLASS = 'portrait-frame';  // shared look, rules in campaign-hud.css (reads --portrait-neon / glow vars)
+const PORTRAIT_NEUTRAL_CLASS = 'is-neutral';           // no race: plain menu border, no glow
 
-/** Inline CSS of the glowing faction frame of a portrait ('' for an unknown race) */
-export function portraitFrameCss(race) {
+/**
+ * Inline CSS custom properties of the faction frame: --portrait-neon (uiColor.neon of the race) + glow radii.
+ * '' for an unknown race. widthPx (optional) = displayed width, small portraits get a milder glow.
+ */
+export function portraitFrameVars(race, widthPx = Infinity) {
   if (!race) return '';
-  const c = raceColors(race).neon;
-  return `border:${FRAME_BORDER_PX}px solid ${c};box-shadow:0 0 ${FRAME_GLOW_PX}px ${c},inset 0 0 ${FRAME_INNER_GLOW_PX}px ${c};`;
+  const k = widthPx <= FRAME_SMALL_MAX_PX ? FRAME_SMALL_GLOW_SCALE : 1;
+  return `--portrait-neon:${raceColors(race).neon};--portrait-glow:${FRAME_GLOW_PX * k}px;--portrait-glow-in:${FRAME_INNER_GLOW_PX * k}px;`;
+}
+
+/** class attribute value for HTML strings: `<img class="${portraitFrameClass(race)}" style="${portraitFrameVars(race, w)}">` */
+export function portraitFrameClass(race) {
+  return race ? PORTRAIT_FRAME_CLASS : `${PORTRAIT_FRAME_CLASS} ${PORTRAIT_NEUTRAL_CLASS}`;
+}
+
+/** Applies the shared faction frame to a live element (call again to change race; null/'' race = neutral) */
+export function applyPortraitFrame(el, race, widthPx = Infinity) {
+  if (!el) return;
+  el.classList.add(PORTRAIT_FRAME_CLASS);
+  el.classList.toggle(PORTRAIT_NEUTRAL_CLASS, !race);
+  for (const v of ['--portrait-neon', '--portrait-glow', '--portrait-glow-in']) el.style.removeProperty(v);
+  const vars = portraitFrameVars(race, widthPx);
+  if (vars) el.style.cssText += vars;
 }
 
 const FALLBACK_COLORS = { primary: '#3a7bd5', accent: '#8cc4ff', neon: '#3ea6ff' };
@@ -389,7 +410,7 @@ export class Portrait {
     } else {
       this.el.innerHTML = params ? portraitSvg(params, opts) : '';
     }
-    this.el.style.cssText = portraitFrameCss(opts.race);
+    applyPortraitFrame(this.el, opts.race);
     this.el.hidden = !params;
   }
 
