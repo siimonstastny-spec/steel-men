@@ -64,6 +64,9 @@ export class Scenario {
     this.missionId = opts.missionId ?? def.id;
     this.difficulty = opts.difficulty ?? 'normal';
     this.coop = Boolean(opts.coop ?? def.coopActive);
+    // [UPR2b] id of the running tutorial ('m01') or null: start choice (settings.campaign.tutorial → validateMission
+    // def.tutorialActive), the same on every client; read by the condition `tutorial` and the UI TutorialCoach
+    this.tutorial = def.tutorialActive ?? null;
     this.diff = opts.diff ?? {};
     this.data = opts.data ?? {};
     this.tech = opts.tech ?? null;
@@ -739,6 +742,7 @@ export class Scenario {
     mix(OUTCOME_CODE[this.outcome?.outcome] ?? 0);
     text(this.outcome?.reason ?? '');
     mix(this.ended ? 1 : 0); mix(this.endCapTick); // [UPR1]
+    if (this.tutorial) text(this.tutorial); // [UPR2b] only with a tutorial on: hashes of every other run stay unchanged
     for (const k of Object.keys(this.flags).sort()) { text(k); mix(this.flags[k] ? 1 : 0); mix(this.flagTicks[k] ?? -1); }
     for (const k of Object.keys(this.counters).sort()) { text(k); num(this.counters[k]); }
     for (const k of Object.keys(this.cmdState).sort()) { text(k); num(this.cmdState[k]); }
@@ -778,9 +782,13 @@ export class Scenario {
       missionId: this.missionId,
       campaignId: this.campaignId,
       coop: this.coop,
+      tutorial: this.tutorial, // [UPR2b]
       objectives: this.objectives.snapshot(),
       timers: this.timers.map((t) => ({
-        id: t.id, running: t.running, expired: t.expired, visible: !!t.def.visible, labelKey: t.def.labelKey ?? null,
+        // [UPR2b] a timer never started (full time left, not running / expired) reports invisible: the panel would show it
+        // "paused" from the mission start; its `start` event carries visible from the definition
+        id: t.id, running: t.running, expired: t.expired, labelKey: t.def.labelKey ?? null,
+        visible: !!t.def.visible && (t.running || t.expired || t.left < t.duration),
         secondsLeft: (t.running ? Math.max(0, t.endTick - tick) : t.left) / SIM.tickRate,
       })),
       dialog: this.dlgCurrent ? { ...this.#linePayload(this.dlgCurrent), secondsLeft: Math.max(0, this.dlgEnd - tick) / SIM.tickRate } : null,

@@ -56,8 +56,11 @@
 // [K7-net] Co-op campaign lobby (docs/notes/k7-net.md; src/net/CoopSession.js drives it):
 //   await lobby.create({ ..., mode: 'coop', code?, coop?: { choice, gen }, continueFrom? }) / await lobby.join(code, { ..., mode: 'coop', gen? })
 //   state.mode = 'coop', state.dataFp (campaign data fingerprint), state.coopGen (session generation: Next / Retry reload),
-//   COOP_SEATS seats (seat 0 = side A, seat 1 = side B), no AI, no skirmish settings, never in the public game list,
-//   no spectators. state.settings.coop = { choice: {campaignId, missionId, difficulty}|null, n (choice counter),
+//   COOP_SEATS seats (seat 0 = side A, seat 1 = side B), no AI, no skirmish settings, never in the skirmish game list,
+//   no spectators. [UPR2] visibility 'public' announces the room in the separate CO-OP room list (LobbyDirectory kind
+//   'coop': campaign / mission / difficulty, sim, fp; setVisibility works too). After a resume (fixed code) the room is
+//   listed only once the partner is back or COOP_UI.resumeReserveMs passed (a stranger must not take their seat).
+//   state.settings.coop = { choice: {campaignId, missionId, difficulty}|null, n (choice counter),
 //   ready: {host, guest}, hostProgress }. A ready flag counts only for the current choice (presence `cn` === n).
 //   Presence of a co-op peer: + { mode, fp, gen, cn }; the host never seats a peer of another mode, fingerprint
 //   (lobby.error.dataVersion) or generation (stale tab of an earlier page). Host only: setCoopChoice(choice),
@@ -65,7 +68,7 @@
 //   start(): payload.coop = { choice, gen }, the seats keep their index (no packing); continue: save of a co-op mission
 //   (settings.campaign.coop), both seats human, no AI fill. Errors of join() carry err.key.
 import { NET_SECURITY } from './netSecurity.js'; // [MP-SEC]
-import { NET, TEAMS, LOBBY, PROFILE, AIMENU, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, PREBUILD, UI_SMALL, MENU, ORE_MULTIPLIER, START_MULTIPLIER, START_RESEARCH, ECONOMY, SIM_VERSION, NET_CONTINUE, MAP_MODES, SUPERWEAPON, SPECTATORS, COOP } from '../config.js';
+import { NET, TEAMS, LOBBY, PROFILE, AIMENU, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, PREBUILD, UI_SMALL, MENU, ORE_MULTIPLIER, START_MULTIPLIER, START_RESEARCH, ECONOMY, SIM_VERSION, NET_CONTINUE, MAP_MODES, SUPERWEAPON, SPECTATORS, COOP, COOP_UI } from '../config.js';
 import { ensureFingerprint, isCompatible } from '../core/SaveStore.js'; // [A2-net]
 import { SaveSender, SaveReceiver, encodeSave } from './SaveTransfer.js'; // [A2-net]
 import { loadMapCatalog, validMapChoice, isRandomMap, pickRandomMap, maxMapPlayers } from '../game/MapCatalog.js'; // [W5a] Random map
@@ -85,6 +88,7 @@ const COOP_ID_MAX = COOP.idMaxLength; // campaign / mission id length accepted i
 const COOP_PROGRESS_MAX_BYTES = COOP.progressMaxBytes; // published host progress (bonus lists dropped above, then done)
 const COOP_PROGRESS_MAX_CAMPAIGNS = COOP.progressMaxCampaigns;
 const COOP_FP_MAX = COOP.fingerprintMaxLength; // presence / state fingerprint length accepted
+const COOP_FP_RE = /^[0-9a-f]+$/; // [UPR2] a computed fingerprint (hex) – only then is the room announced
 const COOP_ROLE_SEAT = { host: 0, guest: 1 }; // seat of a co-op role (side A / side B)
 
 // [UISMALL] A message / presence of the room is at most NET.maxMessageBytes, and the lobby state already travels in the
@@ -156,7 +160,7 @@ export function cleanCoopChoice(c) {
   const campaignId = c.campaignId == null ? null : coopId(c.campaignId);
   if (c.campaignId != null && !campaignId) return null;
   const difficulty = AIMENU.difficulties.includes(c.difficulty) ? c.difficulty : AIMENU.defaultDifficulty;
-  return { campaignId, missionId, difficulty };
+  return { campaignId, missionId, difficulty, tutorial: c.tutorial === true }; // [UPR2b] host's tutorial start option
 }
 
 /**
@@ -299,6 +303,9 @@ export class Lobby {
     this.coopGen = null;         // co-op: session generation (host: own; client: expected on a resume, else the host's)
     this.dataMismatch = false;   // client: the host has other campaign data (join fails with lobby.error.dataVersion)
     this.modeMismatch = false;   // client: co-op client in an ordinary lobby or the other way round (lobby.error.wrongMode)
+    // [UPR2] co-op room list
+    this.coopReserveUntil = 0;   // host after a resume: not listed before this (Date.now ms) unless the partner is back
+    this.reserveTimer = null;
   }
 
   /** [K7-net] Is this a co-op campaign lobby? */
@@ -385,8 +392,9 @@ export class Lobby {
     if (!isCoop && !continueFrom && typeof color === 'string' && COLOR_RE.test(color)) this.mine.color = color.toLowerCase(); // [C1-3] favourite colour = starting pick
     const pw = cleanPassword(password); // [LOBBY_LIST] kept only inside the transport's room, never in the state
     this.locked = !!pw && supportsDirectory(this.transport);
-    // only P2P has the game list: elsewhere the game is always 'code'; [K7-net] a co-op game is never listed
-    this.visibility = isCoop || !supportsDirectory(this.transport) ? 'code' : LOBBY.visibilities.includes(visibility) ? visibility : LOBBY.defaultVisibility;
+    // only P2P has the game list: elsewhere the game is always 'code'; [UPR2] a co-op room goes to the co-op room list
+    const defVis = isCoop ? COOP_UI.defaultVisibility : LOBBY.defaultVisibility;
+    this.visibility = !supportsDirectory(this.transport) ? 'code' : LOBBY.visibilities.includes(visibility) ? visibility : defVis;
     const title = cleanGameName(gameName) || cleanGameName(t('lobby.defaultName', { name: this.mine.nick || t('common.player') }));
     let code = null;
     const fixed = normalizeCode(fixedCode);
@@ -395,6 +403,7 @@ export class Lobby {
       if (fixed.length > LOBBY.codeMaxLength) throw Object.assign(new Error(t('lobby.error.badCode')), { key: 'lobby.error.badCode' });
       this.channel = await this.transport.join(roomName(fixed), { password: pw });
       code = fixed;
+      if (isCoop) this.coopReserveUntil = Date.now() + COOP_UI.resumeReserveMs; // [UPR2] the partner's seat is kept for a while
     }
     for (let attempt = 0; attempt < 4 && !code; attempt++) {
       const candidate = randomCode();
@@ -859,6 +868,7 @@ export class Lobby {
     co.n++;
     this.mine.ready = false;
     this.mine.coopN = co.n;
+    this.announcer?.update(); // [UPR2] the co-op room list shows the mission
     return this.#pushPresence(); // the host's push recomputes and publishes
   }
 
@@ -928,10 +938,9 @@ export class Lobby {
     };
   }
 
-  /** [LOBBY_LIST] Host only: 'public' (in the game list, P2P only) or 'code' (join by code only) */
+  /** [LOBBY_LIST] Host only: 'public' (in the game list, P2P only) or 'code' (join by code only); [UPR2] co-op: the co-op room list */
   setVisibility(visibility) {
     if (!this.isHost || !this.state || this.started) throw new Error(t('lobby.error.hostOnly'));
-    if (this.isCoop) return; // [K7-net] a co-op game is never listed
     if (!LOBBY.visibilities.includes(visibility) || visibility === this.visibility) return;
     if (visibility === 'public' && !supportsDirectory(this.transport)) return; // no game list outside P2P
     this.visibility = visibility;
@@ -961,6 +970,7 @@ export class Lobby {
     const ch = this.channel;
     this.#stopListening();
     this.#stopAnnouncer(); // [LOBBY_LIST] 'closed' to the game list
+    this.#clearReserveTimer(); // [UPR2]
     this.closed = true;
     this.sender?.cancel(); // [A2-net]
     this.receiver?.dispose();
@@ -1045,7 +1055,27 @@ export class Lobby {
   // ---- [LOBBY_LIST] public game list (host) ----
 
   #wantsAnnouncer() {
-    return this.isHost && !!this.state && !this.started && !this.closed && this.visibility === 'public' && supportsDirectory(this.transport);
+    return this.isHost && !!this.state && !this.started && !this.closed && this.visibility === 'public' && supportsDirectory(this.transport)
+      && !this.#coopReserved();
+  }
+
+  /** [UPR2] Host after a co-op resume: the partner is not back yet and the reserve time runs (the room stays unlisted) */
+  #coopReserved() {
+    if (!this.isCoop || !this.coopReserveUntil) return false;
+    const st = this.state;
+    const humans = st ? st.seats.slice(0, COOP_SEATS).filter((s) => s.open && s.controller === 'human' && s.playerId).length : 0;
+    if (humans >= COOP_SEATS || Date.now() >= this.coopReserveUntil) {
+      this.coopReserveUntil = 0; // over for good: a later leave of the partner lists the room as usual
+      this.#clearReserveTimer();
+      return false;
+    }
+    this.reserveTimer ??= setTimeout(() => { this.reserveTimer = null; this.#syncAnnouncer(); }, Math.max(0, this.coopReserveUntil - Date.now()));
+    return true;
+  }
+
+  #clearReserveTimer() {
+    if (this.reserveTimer) clearTimeout(this.reserveTimer);
+    this.reserveTimer = null;
   }
 
   /** Starts / stops the announcer to match the visibility (creation is async: re-checked when it resolves) */
@@ -1053,7 +1083,7 @@ export class Lobby {
     if (!this.#wantsAnnouncer()) { this.#stopAnnouncer(); return; }
     if (this.announcer || this.announcerPending) return;
     this.announcerPending = true;
-    LobbyAnnouncer.create(() => this.#directoryInfo()).then((a) => {
+    LobbyAnnouncer.create(() => this.#directoryInfo(), { kind: this.isCoop ? 'coop' : 'game' }).then((a) => {
       this.announcerPending = false;
       if (!a) return;
       if (this.announcer || !this.#wantsAnnouncer()) { a.dispose(); return; }
@@ -1072,6 +1102,23 @@ export class Lobby {
     const st = this.state;
     if (!st) return null;
     const open = st.seats.filter((s) => s.open);
+    if (this.isCoop) { // [UPR2] co-op room list: mission instead of map, versions for the compatibility check
+      // no fingerprint yet = nothing to announce (parseCoopEntry would refuse it); the announcer asks again on its next send
+      if (typeof this.dataFp !== 'string' || !COOP_FP_RE.test(this.dataFp)) return null;
+      const choice = st.settings?.coop?.choice ?? null;
+      return {
+        code: st.code,
+        name: st.name,
+        host: this.mine.nick,
+        campaign: choice?.campaignId ?? null,
+        mission: choice?.missionId ?? null,
+        diff: choice?.difficulty ?? null,
+        n: open.filter((s) => s.controller !== 'open').length,
+        max: open.length,
+        lock: this.locked,
+        fp: this.dataFp,
+      };
+    }
     return {
       code: st.code,
       name: st.name,
@@ -1285,6 +1332,7 @@ export class Lobby {
       this.#publish();
       this.#notify();
       this.announcer?.update(); // [LOBBY_LIST] players / map changed: refresh the game list entry (rate limited)
+      if (this.isCoop) this.#syncAnnouncer(); // [UPR2] the partner is back after a resume: the room may be listed now
     }
   }
 
@@ -1375,6 +1423,7 @@ export class Lobby {
     this.started = true;
     this.#stopListening();
     this.#stopAnnouncer(); // [LOBBY_LIST] the game left the list ('closed')
+    this.#clearReserveTimer(); // [UPR2]
     const seats = clone(payload.seats);
     const me = this.selfId;
     const mySeat = seats.find((s) => s.controller === 'human' && s.playerId && s.playerId === me);

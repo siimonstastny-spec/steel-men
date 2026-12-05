@@ -1,7 +1,10 @@
 // Steel Men – mission briefing screen (campaign menu, DESIGN.md chap. 2.2 / 4.1 / 10): title, text, objectives, briefing dialogue
-// lines, Start / Back. Start builds settings.campaign = { campaignId, missionId, mission, difficulty, coop: false } and hands it
-// to onStart (CampaignMenu -> MainMenu -> startMission from main.js). Texts only through t(key); the DOM changes only on events.
+// lines, Start / Back. Start builds settings.campaign = { campaignId, missionId, mission, difficulty, coop: false, tutorial } and
+// hands it to onStart (CampaignMenu -> MainMenu -> startMission from main.js). Texts only through t(key); the DOM changes only on events.
+// [UPR2b] a mission with `tutorial` shows the switch "Tutorial on / off" (default Profile.isTutorialOn; co-op: the host switches,
+// the guest sees the host's choice).
 import { t } from '../../i18n/i18n.js';
+import { isTutorialOn, setTutorialOn } from '../../core/Profile.js'; // [UPR2b]
 import { drawnPortraitUrl } from './portraits/index.js'; // [P1] small speaker portraits next to the briefing lines
 import { portraitFrameClass, portraitFrameVars } from './Portrait.js';
 import { SCENARIO } from '../../config.js';
@@ -33,14 +36,19 @@ export class Briefing {
    * @param {boolean} [opts.canStart]  false = no engine wired yet (Start disabled, hint shown)
    * @param {(ready: boolean) => void} [opts.onReady]  [K7] co-op: the "Ready" button (the new state)
    * @param {() => (Promise|void)} [opts.onCoopStart]  [K7] co-op host: Start pressed (a rejected promise re-enables the button)
+   * @param {(on: boolean) => void} [opts.onTutorial]  [UPR2b] co-op host switched the tutorial (CampaignMenu publishes the choice)
    */
-  constructor(el, { onStart, onBack, canStart = true, onReady = null, onCoopStart = null }) {
+  constructor(el, { onStart, onBack, canStart = true, onReady = null, onCoopStart = null, onTutorial = null }) {
     this.el = el;
     this.onStart = onStart;
     this.onBack = onBack;
     this.onReady = onReady;
     this.onCoopStart = onCoopStart;
-    this.coopView = null;  // [K7] co-op state { role, partnerHtml, partnerHere, myReady, partnerReady, startKey, notOpen, canStart } | null = solo
+    this.onTutorial = onTutorial;
+    this.tutorialOn = false; // [UPR2b] own switch (solo, co-op host); the guest shows coopView.tutorial
+    // [K7] co-op state { role, partnerHtml, partnerHere, myReady, partnerReady, startKey, notOpen, canStart,
+    //   tutorial (the host's published choice), tutorialLocked (guest / loaded save) } | null = solo
+    this.coopView = null;
     this.canStart = canStart;
     this.ctx = null;       // { campaignId, entry: {id,...}, index, difficulty }
     this.mission = null;   // loaded mission JSON | null
@@ -53,6 +61,7 @@ export class Briefing {
       ? new IntersectionObserver((entries) => {
         const last = entries[entries.length - 1];
         if (last && !last.isIntersecting) { this.voice.stop(); if (this.ctx) this.spokenKey = null; }
+        else if (last && this.ctx && this.mission && this.state === 'ready' && !this.starting) this.#narrate(); // [UPR2] shown again: read again (no-op while it runs)
       })
       : null;
     this.watcher?.observe(this.el);
@@ -67,6 +76,7 @@ export class Briefing {
     this.mission = null;
     this.state = 'loading';
     this.starting = false;
+    this.tutorialOn = isTutorialOn(ctx?.campaignId, ctx?.entry?.id); // [UPR2b] a switch made here is saved, so a redraw keeps it
     // a redraw of the same mission (language change) keeps the narration running; another mission starts over
     if (this.spokenKey !== `${ctx?.campaignId}/${ctx?.entry?.id}`) { this.voice.stop(); this.spokenKey = null; }
     if (ctx?.campaignId && ctx.entry?.id) this.voice.load(ctx.campaignId, ctx.entry.id); // [D3] decode while the player reads
@@ -138,11 +148,13 @@ export class Briefing {
           ${!host && this.state === 'ready' ? `<span class="menu-muted">${escapeHtml(t('campaignUi.coop.waitStart'))}</span>` : ''}
         </div>`;
       actions = `<button class="menu-btn" data-cmp="back">${t(host && !coop.leaveOnBack ? 'common.back' : 'campaignUi.coop.leave')}</button>
+        ${this.#tutorialHtml()}
         <button class="menu-btn${coop.myReady ? ' primary' : ''}" data-cmp="ready" aria-pressed="${coop.myReady ? 'true' : 'false'}"${this.state === 'ready' && !coop.needsReload ? '' : ' disabled'}>${
   escapeHtml(t(coop.myReady ? 'campaignUi.coop.notReady' : 'campaignUi.coop.ready'))}</button>
         ${host ? `<button class="menu-btn primary" data-cmp="start"${startOff ? ' disabled' : ''}${startTitle}>${t('campaignUi.start')}</button>` : ''}`;
     } else {
       actions = `<button class="menu-btn" data-cmp="back">${t('common.back')}</button>
+        ${this.#tutorialHtml()}
         <button class="menu-btn primary" data-cmp="start"${startOff ? ' disabled' : ''}${startTitle}>${t('campaignUi.start')}</button>`;
     }
     this.el.innerHTML = `
@@ -159,6 +171,37 @@ export class Briefing {
       const again = focusKey && this.el.querySelector(`[data-cmp="${focusKey}"]:not(:disabled)`);
       (again || this.el.querySelector('[data-cmp="ready"]:not(:disabled)'))?.focus({ preventScroll: true });
     } else if (!startOff) this.el.querySelector('[data-cmp="start"]')?.focus({ preventScroll: true });
+  }
+
+  // ---------- [UPR2b] tutorial switch ----------
+
+  /** May this client switch the tutorial? (solo, co-op host of a new mission; not the guest, not a loaded save) */
+  #tutorialEditable() {
+    const coop = this.coopView;
+    return !coop || (coop.role === 'host' && !coop.tutorialLocked);
+  }
+
+  /** Switch state shown / started with: own switch, or the host's published choice for the guest / a loaded save */
+  #tutorialValue() {
+    return this.#tutorialEditable() ? this.tutorialOn : this.coopView?.tutorial === true;
+  }
+
+  /** "Tutorial on / off" button: only for a loaded mission with a `tutorial`, '' otherwise */
+  #tutorialHtml() {
+    if (this.state !== 'ready' || !this.mission?.tutorial) return '';
+    const on = this.#tutorialValue();
+    const off = !this.#tutorialEditable() || this.starting;
+    return `<button class="menu-btn" data-cmp="tutorial" aria-pressed="${on ? 'true' : 'false'}"${off ? ' disabled' : ''}
+        title="${escapeHtml(t('campaignUi.tutorial.hint'))}">${escapeHtml(t(on ? 'campaignUi.tutorial.on' : 'campaignUi.tutorial.off'))}</button>`;
+  }
+
+  #toggleTutorial() {
+    if (!this.ctx || this.state !== 'ready' || !this.mission?.tutorial || this.starting || !this.#tutorialEditable()) return;
+    this.tutorialOn = !this.tutorialOn;
+    setTutorialOn(this.ctx.campaignId, this.ctx.entry.id, this.tutorialOn);
+    if (this.coopView) this.onTutorial?.(this.tutorialOn); // [K7] the host publishes it with the mission choice
+    this.render();
+    this.el.querySelector('[data-cmp="tutorial"]:not(:disabled)')?.focus({ preventScroll: true });
   }
 
   #bodyHtml(m, mid) {
@@ -202,6 +245,7 @@ export class Briefing {
     if (!btn || btn.disabled) return;
     if (btn.dataset.cmp === 'back') this.onBack?.();
     else if (btn.dataset.cmp === 'ready') this.onReady?.(!this.coopView?.myReady);
+    else if (btn.dataset.cmp === 'tutorial') this.#toggleTutorial(); // [UPR2b]
     else if (btn.dataset.cmp === 'start') this.#start();
   }
 
@@ -225,7 +269,8 @@ export class Briefing {
     this.voice.stop(); // [D3]
     const { campaignId, entry, difficulty } = this.ctx;
     this.el.querySelector('[data-cmp="start"]')?.setAttribute('disabled', '');
-    this.onStart?.({ campaignId, missionId: entry.id, mission: this.mission, difficulty, coop: false });
+    // [UPR2b] tutorial = start choice (saved with the match settings, replayed the same); false for a mission without one
+    this.onStart?.({ campaignId, missionId: entry.id, mission: this.mission, difficulty, coop: false, tutorial: Boolean(this.mission.tutorial) && this.tutorialOn });
   }
 
   dispose() {
@@ -238,5 +283,6 @@ export class Briefing {
     this.onBack = null;
     this.onReady = null;
     this.onCoopStart = null;
+    this.onTutorial = null;
   }
 }

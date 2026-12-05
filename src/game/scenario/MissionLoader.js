@@ -2,12 +2,14 @@
 //   loadMissionJson(id)     data/campaign/missions/<id>.json (tries the id as given, then lower case: 'M01' → m01.json)
 //   loadCampaign(cid)       data/campaign/<cid>.json, null when missing
 //   loadCampaignData()      { profiles, loadouts, entities, characters } – a missing file is an empty object
-//   validateMission(json, data, { coop }) → { def, errors[] }
+//   validateMission(json, data, { coop, tutorial }) → { def, errors[] }
 // validateMission never changes `json` (settings.campaign.mission keeps the raw file for saves / replays). The returned
 // MissionDef is a deep copy with: coop patch applied (opts.coop, DESIGN 8), side `team` / `seat` / `colorHex`, seconds
 // converted to ticks once (round(s × SIM.tickRate)) next to the seconds, conditions / actions linked to the registry
 // (`_h`, `_op`) and checked (unknown types, unknown ids). Errors do not stop loading – the caller decides.
-import { SCENARIO, SIM } from '../../config.js';
+// [UPR2b] opts.tutorial (settings.campaign.tutorial, a start choice like the difficulty): def.tutorialActive = the mission's
+// `tutorial` id when the choice is on and the mission has one, else null (Scenario → world.scenario.tutorial).
+import { SCENARIO, SIM, TUTORIAL } from '../../config.js';
 import { getCondition, getAction } from './registry.js';
 import './conditions.js'; // K1 catalog registers itself
 import './actions.js';
@@ -189,10 +191,10 @@ function compileList(list, ctx, path) {
 /**
  * @param {object} json   mission file (never changed)
  * @param {object} [data] { profiles, loadouts, entities, characters, campaign? }
- * @param {{coop?: boolean}} [opts]
+ * @param {{coop?: boolean, tutorial?: boolean}} [opts]  tutorial: the player's start choice (true = tutorial on)
  * @returns {{def: object|null, errors: string[]}}
  */
-export function validateMission(json, data = {}, { coop = false } = {}) {
+export function validateMission(json, data = {}, { coop = false, tutorial = false } = {}) {
   const errors = [];
   if (!isObj(json)) return { def: null, errors: ['mission: not an object'] };
   const def = clone(json);
@@ -207,6 +209,12 @@ export function validateMission(json, data = {}, { coop = false } = {}) {
   def.relations = Array.isArray(def.relations) ? def.relations : [];
   def.coopActive = Boolean(coop);
   if (coop) applyCoop(def, errors);
+  // [UPR2b] tutorial id of the mission (data/campaign/tutorials/<id>.json); active only when the start choice says so
+  if (def.tutorial != null && !(typeof def.tutorial === 'string' && TUTORIAL.idPattern.test(def.tutorial))) {
+    errors.push(`mission: tutorial must be an id (${TUTORIAL.idPattern})`);
+    def.tutorial = null;
+  }
+  def.tutorialActive = tutorial === true && def.tutorial ? def.tutorial : null;
 
   // sides = teams in order
   const palette = data?.profiles?.palette ?? {};

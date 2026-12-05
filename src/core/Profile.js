@@ -3,6 +3,7 @@
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
 import { PROFILE, SETTINGS_DEFAULTS, ORE_MULTIPLIER, GRAPHICS, LOBBY } from '../config.js';
 import { cleanAvatarImage } from './PlayerLabels.js';
+import { progress } from './CampaignProgress.js'; // [UPR2b] tutorial default = mission not won yet
 
 // [C1-3] favourite team colour ('#rrggbb', '' = none); default SETTINGS_DEFAULTS.favoriteColor in config.js
 const FAVORITE_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -104,7 +105,21 @@ function readTestOverride() {
 }
 
 function defaults() {
-  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), newGame: null };
+  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), newGame: null, tutorials: {}, tutorialsOff: false };
+}
+
+// [UPR2b] the player's own tutorial choice per mission (briefing switch): { '<campaignId>/<missionId>': { on, doneAt } }.
+// doneAt = CampaignProgress done[mission].at when the choice was made (-1 = not won then); a later win changes `at`, so the
+// choice expires and the tutorial is off again ("tutorial only the first time").
+const TUTORIAL_KEY_RE = /^[\w-]{1,32}\/[\w-]{1,32}$/;
+const NOT_WON = -1;
+function cleanTutorials(raw) {
+  const out = {};
+  if (!isObject(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (TUTORIAL_KEY_RE.test(k) && isObject(v) && typeof v.on === 'boolean' && Number.isFinite(v.doneAt)) out[k] = { on: v.on, doneAt: v.doneAt };
+  }
+  return out;
 }
 
 function readStorage(key) {
@@ -138,6 +153,8 @@ function load() {
     // [GFX3] a profile from before the graphics test existed that already has graphics: the player chose, no offer of the test
     if (!isObject(stored.settings?.graphicsTest)) profile.settings.graphicsTest = { offered: !graphicsFirstRun };
     profile.newGame = isObject(stored.newGame) ? stored.newGame : null;
+    profile.tutorials = cleanTutorials(stored.tutorials); // [UPR2b]
+    profile.tutorialsOff = stored.tutorialsOff === true; // [UPR2b] "Cancel tutorial" in a mission: off everywhere until switched on in a briefing
   } else {
     // First run with the profile: take over the last new-game choice from the older key
     for (const key of PROFILE.legacyKeys) {
@@ -239,6 +256,52 @@ export const getNewGame = () => getProfile().newGame;
 export function saveNewGame(patch) {
   const p = getProfile();
   p.newGame = { ...p.newGame, ...clone(patch) };
+  persist();
+}
+
+// ---------- [UPR2b] tutorial start choice ----------
+
+const tutorialKey = (campaignId, missionId) => `${campaignId || '-'}/${missionId}`;
+/** CampaignProgress stamp of the mission's last win, NOT_WON when never won */
+function wonAt(campaignId, missionId) {
+  if (!campaignId) return NOT_WON;
+  const d = progress(campaignId).done[missionId];
+  return d ? d.at : NOT_WON;
+}
+
+/**
+ * Should the briefing start this mission with its tutorial on? On until the mission is won; a choice made in the briefing
+ * (setTutorialOn) holds until the next win of the mission, then the tutorial is off again. Only meaningful for a mission
+ * with a `tutorial` field; UI code (real storage), never the simulation – the result travels as settings.campaign.tutorial.
+ */
+export function isTutorialOn(campaignId, missionId) {
+  if (!missionId) return false;
+  if (getProfile().tutorialsOff) return false; // [UPR2b] cancelled in a mission (cancelTutorials)
+  const at = wonAt(campaignId, missionId);
+  const own = getProfile().tutorials?.[tutorialKey(campaignId, missionId)];
+  if (own && own.doneAt === at) return own.on;
+  return at === NOT_WON;
+}
+
+/** The player switched the tutorial in the briefing: remembered until the next win of the mission */
+export function setTutorialOn(campaignId, missionId, on) {
+  const key = tutorialKey(campaignId, missionId);
+  if (!TUTORIAL_KEY_RE.test(key)) return;
+  const p = getProfile();
+  p.tutorials = { ...p.tutorials, [key]: { on: Boolean(on), doneAt: wonAt(campaignId, missionId) } };
+  if (on) p.tutorialsOff = false; // switching it on by hand allows tutorials again
+  persist();
+}
+
+/**
+ * [UPR2b] "Cancel tutorial" in a running mission (TutorialCoach): tutorials are off by default in this and every later mission
+ * (isTutorialOn = false) until the player switches one on in a briefing (setTutorialOn(…, true)). The running mission keeps its
+ * start choice (wave timing is a start setting of the simulation), only the guide goes away.
+ */
+export function cancelTutorials() {
+  const p = getProfile();
+  if (p.tutorialsOff) return;
+  p.tutorialsOff = true;
   persist();
 }
 

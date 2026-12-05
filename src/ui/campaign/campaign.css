@@ -21,6 +21,7 @@
 .cmp-camp:hover:not(:disabled) { background: var(--menu-brushed), var(--menu-plate-hi); border-color: var(--cmp-accent); }
 .cmp-camp:focus-visible, .cmp-node:focus-visible, .cmp-diff-btn:focus-visible { outline: 2px solid var(--menu-accent-hover); outline-offset: 1px; }
 .cmp-camp[aria-pressed="true"] { background: var(--menu-selected-bg); border-color: var(--cmp-accent); box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.cmp-camp[data-recommend="yes"] { border-color: var(--cmp-accent); box-shadow: var(--menu-edge), 0 0 0 1px var(--cmp-accent); } /* [UPR2b] recommended first campaign */
 .cmp-camp:disabled { cursor: default; color: var(--menu-faint); border-left-color: var(--menu-border-soft); background: #1a1e23; box-shadow: none; }
 .cmp-camp-title { font-size: 15px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--menu-text-bright); }
 .cmp-camp:disabled .cmp-camp-title { color: var(--menu-faint); }

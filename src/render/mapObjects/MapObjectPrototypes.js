@@ -63,6 +63,9 @@ export function buildPrototype(gltf, roots, file, name) {
   };
   const openNode = findByPrefix(node, 'anim_open');
   const idle = clip('idle');
+  // [UPR2c] turning part without a clip in the GLB (extras <node name>: "rotate_z" = about the model's vertical axis): drawn as an own copy
+  const rotNode = idle ? null : findByPrefix(node, 'anim_rotate');
+  const rotateNode = rotNode && extras[rotNode.name] === 'rotate_z' ? rotNode.name : null;
   // effect anchors kept for later (smoke particles, screen image, crane beam): node name → matrix relative to the root
   const anchors = {};
   for (const [key, prefix] of [['smoke', extras.smoke_node], ['screen', extras.screen_node], ['beam', ANCHOR_BEAM]]) {
@@ -81,12 +84,13 @@ export function buildPrototype(gltf, roots, file, name) {
     size: [2 * halfX, 2 * halfZ], // real width (model X) and depth (model Z), symmetric about the origin
     clips: { idle, open: clip('open'), destroy: clip('destroy') },
     openNode: openNode ? openNode.name : null,
+    rotateNode,
     openMode: typeof extras.anim_open === 'string' ? extras.anim_open : null,
     openTravel: travel > 0 ? travel : null, // GLB slide length (leaf hidden when fully open), else MAP_OBJECTS.gateSlide
     openRest: extras.anim_open_rest === 'open', // leaf modelled open (closing = anim_open_close_deg from the rest pose)
     openCloseRad: THREE.MathUtils.degToRad(Number(extras.anim_open_close_deg) || 0),
     anchors,
     // own animated copy: a looping idle clip, or a gate leaf (opened by the map state)
-    animated: Boolean((idle && extras.anim_idle_loop !== false) || openNode),
+    animated: Boolean((idle && extras.anim_idle_loop !== false) || openNode || rotateNode),
   };
 }

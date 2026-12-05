@@ -9,10 +9,12 @@
 //   CoopSession.clearResume()
 //   s.role 'host'|'guest' (network role), s.code, s.selfId, s.lobby
 //   s.state { phase: 'lobby'|'briefing'|'starting'|'playing', partner: {name, playerId}|null, choice: {campaignId, missionId,
-//     difficulty}|null, ready: {host, guest}, versionOk: bool|null, hostProgress, isContinue, error: i18nKey|null }
+//     difficulty, tutorial?}|null, ready: {host, guest}, versionOk: bool|null, hostProgress, isContinue, error: i18nKey|null }
+//   [UPR2b] choice.tutorial (bool) = the host's tutorial switch, a start choice like the difficulty → campaign.tutorial
+//     (needs Lobby.cleanCoopChoice to keep the field; without it both clients start with the tutorial off – still in sync)
 //   host: setChoice(choice), setHostProgress(obj), canStart() → null|i18nKey, await start(), requestNext(missionId), requestRetry()
 //   both: setReady(bool), onChange(fn(state)) / onStart(fn(info)) / onError(fn(key)) → unsubscribe, await leave()
-//   onStart info = Lobby onStart info + info.coop = { role, gen, choice, session, campaign: { campaignId, missionId, mission, difficulty, coop: true } }
+//   onStart info = Lobby onStart info + info.coop = { role, gen, choice, session, campaign: { campaignId, missionId, mission, difficulty, coop: true, tutorial } }
 //     info.coop.role = the co-op SEAT this client plays: 'host' = side A (lobby seat 0), 'guest' = side B (seat 1). Equal to
 //     the network role, except in a continue lobby where the host swapped the seats (moveSeat). Each client loads the
 //     mission JSON itself (the data fingerprint guarantees the same file); a continued match takes it from the save.
@@ -316,18 +318,20 @@ export class CoopSession {
     try {
       if (info.continue) {
         const c = info.continue.save?.settings?.campaign;
-        if (c?.mission) campaign = { campaignId: c.campaignId ?? null, missionId: c.missionId, mission: c.mission, difficulty: c.difficulty, coop: true };
+        // [UPR2b] tutorial: the saved start choice
+        if (c?.mission) campaign = { campaignId: c.campaignId ?? null, missionId: c.missionId, mission: c.mission, difficulty: c.difficulty, coop: true, tutorial: c.tutorial === true };
       } else {
         const choice = cleanCoopChoice(info.coop?.choice);
         const mission = choice ? await loadCoopMission(choice) : null;
-        if (mission) campaign = { ...choice, mission, coop: true };
+        // [UPR2b] tutorial: the host's published choice (both clients read the same lobby state → the same simulation)
+        if (mission) campaign = { ...choice, mission, coop: true, tutorial: choice.tutorial === true };
       }
     } catch (err) {
       console.error('[coop] mission load failed', err);
     }
     if (this.closed) return;
     if (!campaign) { this.starting = false; this.#fail('coop.error.mission'); return; }
-    const choice = { campaignId: campaign.campaignId, missionId: campaign.missionId, difficulty: campaign.difficulty };
+    const choice = { campaignId: campaign.campaignId, missionId: campaign.missionId, difficulty: campaign.difficulty, tutorial: campaign.tutorial === true };
     info.coop = { role, gen, choice, campaign, session: this }; // session: main.js calls requestNext / requestRetry on it
     this.info = info;
     this.gen = gen;

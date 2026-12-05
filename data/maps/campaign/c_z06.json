@@ -156,9 +156,9 @@
     { "key": "g", "index": 1, "id": "g1", "type": "gate", "substrate": "B", "rect": [60, 44, 67, 47], "col": 64, "row": 46, "cells": 32, "label": "Pancéřové dveře serverovny (g1 sever, g2 západ, g3 východ) – otevře je terminál m, nebo je komando prorazí" },
     { "key": "g", "index": 2, "id": "g2", "type": "gate", "substrate": "B", "rect": [44, 60, 47, 67], "col": 46, "row": 64, "cells": 32, "label": "Pancéřové dveře serverovny (g1 sever, g2 západ, g3 východ) – otevře je terminál m, nebo je komando prorazí" },
     { "key": "g", "index": 3, "id": "g3", "type": "gate", "substrate": "B", "rect": [84, 60, 87, 67], "col": 86, "row": 64, "cells": 32, "label": "Pancéřové dveře serverovny (g1 sever, g2 západ, g3 východ) – otevře je terminál m, nebo je komando prorazí" },
-    { "key": "m", "index": 1, "id": "m1", "type": "terminal", "substrate": ".", "rect": [84, 32, 87, 35], "col": 86, "row": 34, "cells": 16, "label": "Terminál ochranky v serverové komoře (m1 severní komora → g1, m2 západní komora → g2, m3 východní komora → g3)" },
-    { "key": "m", "index": 2, "id": "m2", "type": "terminal", "substrate": ".", "rect": [28, 44, 31, 47], "col": 30, "row": 46, "cells": 16, "label": "Terminál ochranky v serverové komoře (m1 severní komora → g1, m2 západní komora → g2, m3 východní komora → g3)" },
-    { "key": "m", "index": 3, "id": "m3", "type": "terminal", "substrate": ".", "rect": [104, 80, 107, 83], "col": 106, "row": 82, "cells": 16, "label": "Terminál ochranky v serverové komoře (m1 severní komora → g1, m2 západní komora → g2, m3 východní komora → g3)" },
+    { "key": "m", "index": 1, "id": "m1", "type": "terminal", "substrate": ".", "rect": [84, 32, 87, 35], "col": 86, "row": 34, "cells": 16, "label": "[object] Terminál ochranky v serverové komoře (m1 severní komora → g1, m2 západní komora → g2, m3 východní komora → g3)" },
+    { "key": "m", "index": 2, "id": "m2", "type": "terminal", "substrate": ".", "rect": [28, 44, 31, 47], "col": 30, "row": 46, "cells": 16, "label": "[object] Terminál ochranky v serverové komoře (m1 severní komora → g1, m2 západní komora → g2, m3 východní komora → g3)" },
+    { "key": "m", "index": 3, "id": "m3", "type": "terminal", "substrate": ".", "rect": [104, 80, 107, 83], "col": 106, "row": 82, "cells": 16, "label": "[object] Terminál ochranky v serverové komoře (m1 severní komora → g1, m2 západní komora → g2, m3 východní komora → g3)" },
     { "key": "r", "index": 1, "id": "r1", "type": "structure", "substrate": "B", "rect": [124, 4, 127, 15], "col": 126, "row": 10, "cells": 48, "label": "server – řady serverů a chladičů v sálech a serverových komorách (kryt)", "kind": "server" },
     { "key": "r", "index": 2, "id": "r2", "type": "structure", "substrate": "B", "rect": [4, 28, 7, 39], "col": 6, "row": 34, "cells": 48, "label": "server – řady serverů a chladičů v sálech a serverových komorách (kryt)", "kind": "server" },
     { "key": "r", "index": 3, "id": "r3", "type": "structure", "substrate": "B", "rect": [76, 28, 83, 31], "col": 80, "row": 30, "cells": 32, "label": "server – řady serverů a chladičů v sálech a serverových komorách (kryt)", "kind": "server" },
@@ -200,7 +200,10 @@
       { "id": 17, "role": "bunker", "kind": null, "culture": "earth", "rects": [[44, 44, 59, 47], [44, 48, 47, 59]], "dir": 0, "state": "intact", "marker": null, "seed": 2808671912 },
       { "id": 18, "role": "bunker", "kind": null, "culture": "earth", "rects": [[68, 44, 87, 47], [84, 48, 87, 59]], "dir": 0, "state": "intact", "marker": null, "seed": 2791894293 },
       { "id": 19, "role": "bunker", "kind": null, "culture": "earth", "rects": [[44, 68, 47, 87], [48, 84, 59, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2775116674 },
-      { "id": 20, "role": "bunker", "kind": null, "culture": "earth", "rects": [[84, 68, 87, 87], [68, 84, 83, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2490044246 }
+      { "id": 20, "role": "bunker", "kind": null, "culture": "earth", "rects": [[84, 68, 87, 87], [68, 84, 83, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2490044246 },
+      { "id": 21, "role": "object", "kind": "terminal", "culture": "", "rects": [[84, 32, 87, 35]], "dir": 0, "state": "intact", "marker": "m1", "seed": 2506821865 },
+      { "id": 22, "role": "object", "kind": "terminal", "culture": "", "rects": [[28, 44, 31, 47]], "dir": 0, "state": "intact", "marker": "m2", "seed": 2456489008 },
+      { "id": 23, "role": "object", "kind": "terminal", "culture": "", "rects": [[104, 80, 107, 83]], "dir": 0, "state": "intact", "marker": "m3", "seed": 2473266627 }
     ] },
   "blueprint": "docs/maps/blueprints/C_Z06.txt",
   "rows": [

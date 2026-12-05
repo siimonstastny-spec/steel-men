@@ -30,6 +30,33 @@ export function ensureCoopCss() {
   } catch { /* no DOM / odd URL: the UI still works, just unstyled */ }
 }
 
+let lobbyLinked = false;
+/** [UPR2] lobby.css (game list rows, visibility buttons, spinner) – LobbyScreen links it too; a second call is harmless */
+export function ensureLobbyCss() {
+  if (lobbyLinked || typeof document === 'undefined') return;
+  lobbyLinked = true;
+  try {
+    const href = new URL('../lobby.css', import.meta.url).href;
+    if (document.querySelector(`link[href="${href}"]`)) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    document.head.appendChild(link);
+  } catch { /* unstyled */ }
+}
+
+/** [UPR2] The host's last room visibility in this tab (survives the Next / Retry reload), else COOP_UI.defaultVisibility */
+export function loadCoopVisibility() {
+  let v = null;
+  try { v = globalThis.sessionStorage?.getItem(COOP_UI.visibilityKey) ?? null; } catch { v = null; }
+  return LOBBY.visibilities.includes(v) ? v : COOP_UI.defaultVisibility;
+}
+
+export function saveCoopVisibility(v) {
+  if (!LOBBY.visibilities.includes(v)) return;
+  try { globalThis.sessionStorage?.setItem(COOP_UI.visibilityKey, v); } catch { /* private mode: default next time */ }
+}
+
 const has = (key) => t(key) !== key;
 
 /** Text of an error from CoopSession / the transport: an Error with i18nKey, an i18n key, a code (`lobby.error.<code>`), a message */

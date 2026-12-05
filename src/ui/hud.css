@@ -522,3 +522,39 @@ body #match-observer { top: calc(70 * var(--hud-u)); }
 .hud-res small { font-family: var(--ui-font-narrow); font-size: max(9px, calc(9 * var(--hud-u))); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--hud-mark-dim); overflow: hidden; text-overflow: ellipsis; }
 #hud-root.hud-compact .hud-res small, #hud-root.hud-tiny .hud-res small { display: none; }
 #hud-root .hud-prod-col h3:has(.hud-back) { padding-right: 5em; }
+
+/* [UPR2b] Tutorial highlight (src/ui/tutorialHighlight.js, TUTORIAL_FX in config.js; --tut-* variables are set by that module).
+   A highlighted cell / tab pulses; with html.tut-static (graphics: minimal effect density) or reduced motion it is a static frame. */
+.hud-cell.tut-pulse, .hud-tabs button.tut-tab {
+  z-index: 1; outline: calc(2 * var(--hud-u)) solid var(--tut-color, #ffd23f); outline-offset: calc(-3 * var(--hud-u));
+  box-shadow: inset 0 0 calc(10 * var(--hud-u)) var(--tut-color, #ffd23f), 0 0 calc(8 * var(--hud-u)) var(--tut-color, #ffd23f);
+  animation: tut-cell-pulse var(--tut-period, 1.1s) ease-in-out infinite;
+}
+.hud-cell.tut-pulse:disabled { opacity: 1; }
+.hud-cell.tut-dim { opacity: var(--tut-dim, .55); }
+.hud-cell.tut-dim:disabled { opacity: calc(var(--tut-dim, .55) * .6); }
+@keyframes tut-cell-pulse {
+  50% { box-shadow: inset 0 0 calc(2 * var(--hud-u)) var(--tut-color, #ffd23f), 0 0 calc(2 * var(--hud-u)) var(--tut-color, #ffd23f); outline-color: color-mix(in srgb, var(--tut-color, #ffd23f) 45%, transparent); }
+}
+html.tut-static .hud-cell.tut-pulse, html.tut-static .hud-tabs button.tut-tab { animation: none; }
+/* edge arrow towards a highlighted target outside the view (TutorialMarkers); the element is placed by JS (left / top / rotation) */
+.tut-arrow {
+  position: fixed; left: 0; top: 0; z-index: var(--tut-arrow-z, 4); pointer-events: none; display: none; will-change: transform;
+  width: calc(var(--tut-arrow-size, 34) * var(--hud-u)); height: calc(var(--tut-arrow-size, 34) * var(--hud-u)); margin: calc(var(--tut-arrow-size, 34) * var(--hud-u) / -2) 0 0 calc(var(--tut-arrow-size, 34) * var(--hud-u) / -2);
+  background: var(--tut-color, #ffd23f); clip-path: polygon(100% 50%, 12% 4%, 34% 50%, 12% 96%);
+  filter: drop-shadow(0 0 calc(4 * var(--hud-u)) rgba(0, 0, 0, .8));
+}
+.tut-arrow.on { display: block; animation: tut-arrow-pulse var(--tut-period, 1.1s) ease-in-out infinite; }
+@keyframes tut-arrow-pulse { 50% { opacity: .45; } }
+html.tut-static .tut-arrow.on { animation: none; }
+/* minimap dot of a highlighted place (TutorialMarkers, child of #minimap) */
+.tut-mini-dot {
+  position: absolute; display: none; pointer-events: none; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid var(--tut-color, #ffd23f); background: color-mix(in srgb, var(--tut-color, #ffd23f) 45%, transparent);
+  transform: translate(-50%, -50%);
+}
+.tut-mini-dot.on { display: block; animation: tut-arrow-pulse var(--tut-period, 1.1s) ease-in-out infinite; }
+html.tut-static .tut-mini-dot.on { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .hud-cell.tut-pulse, .hud-tabs button.tut-tab, .tut-arrow.on, .tut-mini-dot.on { animation: none; }
+}

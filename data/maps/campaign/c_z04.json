@@ -217,8 +217,8 @@
     { "seat": 4, "role": "neutral", "faction": "Domorodí Marťané", "commander": "klan Orlov a severní osada", "start": null, "ai": null, "label": "skript, nostart – osady na útesech; při provokaci nepřátelské" }
   ],
   "markers": [
-    { "key": "a", "index": 1, "id": "a1", "type": "landing", "substrate": "?", "rect": [60, 156, 71, 163], "col": 66, "row": 160, "cells": 96, "label": "Přistávací plochy hráče – výsadkové moduly s posilami (a1 západní, a2 východní)" },
-    { "key": "a", "index": 2, "id": "a2", "type": "landing", "substrate": "?", "rect": [116, 156, 127, 163], "col": 122, "row": 160, "cells": 96, "label": "Přistávací plochy hráče – výsadkové moduly s posilami (a1 západní, a2 východní)" },
+    { "key": "a", "index": 1, "id": "a1", "type": "landing", "substrate": "?", "rect": [60, 156, 71, 163], "col": 66, "row": 160, "cells": 96, "label": "[object] Přistávací plochy hráče – výsadkové moduly s posilami (a1 západní, a2 východní)" },
+    { "key": "a", "index": 2, "id": "a2", "type": "landing", "substrate": "?", "rect": [116, 156, 127, 163], "col": 122, "row": 160, "cells": 96, "label": "[object] Přistávací plochy hráče – výsadkové moduly s posilami (a1 západní, a2 východní)" },
     { "key": "b", "index": 1, "id": "b1", "type": "base", "substrate": "?", "rect": [32, 148, 55, 163], "col": 44, "row": 156, "cells": 384, "label": "Předpostavená základna hráče (b1 u startu 1 – Reyes, b2 západně u plochy a1 – v kooperaci Hartová podle vzdálenosti; K9 W2)" },
     { "key": "b", "index": 2, "id": "b2", "type": "base", "substrate": "?", "rect": [92, 172, 127, 187], "col": 110, "row": 180, "cells": 576, "label": "Předpostavená základna hráče (b1 u startu 1 – Reyes, b2 západně u plochy a1 – v kooperaci Hartová podle vzdálenosti; K9 W2)" },
     { "key": "c", "index": 1, "id": "c1", "type": "civilians", "substrate": ".", "rect": [28, 8, 35, 19], "col": 32, "row": 14, "cells": 96, "label": "Náves domorodé osady (neutrální; zabití nebo poškození osady = provokace, osada se přidá k nepřátelům)" },
@@ -240,7 +240,7 @@
     { "key": "v", "index": 1, "id": "v1", "type": "spawn", "substrate": "-", "rect": [16, 184, 19, 187], "col": 18, "row": 186, "cells": 16, "label": "[hover] Konec kaňonu na jižním okraji – pozdní vlna venušských hoverů kaňonem (k přistávacím plochám nebo jazykem k zóně archy)", "hover": true },
     { "key": "w", "index": 1, "id": "w1", "type": "spawn", "substrate": "?", "rect": [80, 4, 87, 7], "col": 84, "row": 6, "cells": 32, "label": "Vstup vln ze severu (w1 průsmyk nad severní osadou – Merkur, w2 vysočina SV – Venuše)" },
     { "key": "w", "index": 2, "id": "w2", "type": "spawn", "substrate": "?", "rect": [164, 4, 171, 7], "col": 168, "row": 6, "cells": 32, "label": "Vstup vln ze severu (w1 průsmyk nad severní osadou – Merkur, w2 vysočina SV – Venuše)" },
-    { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [48, 124, 55, 147], "col": 52, "row": 136, "cells": 192, "label": "Koloniální pontonový most přes kaňon (2 znaky) – krátká cesta na sever přes území klanu; domorodci ho mohou při provokaci zničit" }
+    { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [48, 124, 55, 147], "col": 52, "row": 136, "cells": 192, "label": "[object] Koloniální pontonový most přes kaňon (2 znaky) – krátká cesta na sever přes území klanu; domorodci ho mohou při provokaci zničit" }
   ],
   "zones": { "built": [[20, 4, 27, 11], [36, 4, 43, 11], [16, 24, 39, 27], [16, 32, 39, 35], [12, 40, 19, 47], [92, 52, 107, 55], [116, 52, 127, 55], [92, 56, 95, 63], [120, 56, 127, 63], [44, 60, 51, 63], [88, 60, 91, 63], [96, 60, 99, 67], [96, 88, 99, 95], [44, 92, 51, 95], [88, 92, 95, 95], [92, 96, 95, 103], [96, 100, 107, 103], [116, 100, 127, 103], [12, 104, 19, 111]], "liquid": [], "builtKinds": [{ "kind": "farm", "marker": "f1", "rects": [[16, 24, 39, 27]] }, { "kind": "farm", "marker": "f2", "rects": [[16, 32, 39, 35]] }, { "kind": "farm", "marker": "f3", "rects": [[44, 60, 51, 63]] }, { "kind": "farm", "marker": "f4", "rects": [[88, 60, 95, 63]] }, { "kind": "farm", "marker": "f5", "rects": [[44, 92, 51, 95]] }, { "kind": "farm", "marker": "f6", "rects": [[88, 92, 95, 95]] }, { "kind": "dome", "marker": "h1", "rects": [[20, 4, 27, 11]] }, { "kind": "dome", "marker": "h2", "rects": [[36, 4, 43, 11]] }, { "kind": "dome", "marker": "h3", "rects": [[12, 40, 19, 47]] }, { "kind": "dome", "marker": "h4", "rects": [[12, 104, 19, 111]] }, { "kind": "hall", "marker": "t1", "rects": [[120, 56, 127, 63]] }],
     "structures": [
@@ -260,7 +260,10 @@
       { "id": 14, "role": "fence", "kind": null, "culture": "earth_colonial", "rects": [[96, 60, 99, 67]], "dir": 0, "state": "intact", "marker": null, "seed": 104805469 },
       { "id": 15, "role": "fence", "kind": null, "culture": "earth_colonial", "rects": [[96, 88, 99, 95]], "dir": 0, "state": "intact", "marker": null, "seed": 88027850 },
       { "id": 16, "role": "wall", "kind": null, "culture": "earth_colonial", "rects": [[92, 96, 95, 103], [96, 100, 107, 103]], "dir": 0, "state": "intact", "marker": null, "seed": 71250231 },
-      { "id": 17, "role": "fence", "kind": null, "culture": "earth_colonial", "rects": [[116, 100, 127, 103]], "dir": 0, "state": "intact", "marker": null, "seed": 54472612 }
+      { "id": 17, "role": "fence", "kind": null, "culture": "earth_colonial", "rects": [[116, 100, 127, 103]], "dir": 0, "state": "intact", "marker": null, "seed": 54472612 },
+      { "id": 18, "role": "object", "kind": "lander", "culture": "", "rects": [[60, 156, 71, 163]], "dir": 0, "state": "intact", "marker": "a1", "seed": 4198441337 },
+      { "id": 19, "role": "object", "kind": "lander", "culture": "", "rects": [[116, 156, 127, 163]], "dir": 0, "state": "intact", "marker": "a2", "seed": 4181663718 },
+      { "id": 20, "role": "object", "kind": "bridge", "culture": "", "rects": [[48, 124, 55, 147]], "dir": 0, "state": "intact", "marker": "x1", "seed": 2286043034, "variant": "pontoon" }
     ] },
   "blueprint": "docs/maps/blueprints/C_Z04.txt",
   "rows": [

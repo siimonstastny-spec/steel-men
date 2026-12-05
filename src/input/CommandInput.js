@@ -561,6 +561,20 @@ export class CommandInput {
     return null;
   }
 
+  /**
+   * [UPR2-W4] The crewless mech of another team a crew may capture: the enemy one found by #enemyUnderCursor, else the first
+   * allied / neutral empty mech along the ray (own mechs board through the normal path). Call after #pick / #setPointer.
+   */
+  #foreignEmptyMechUnderCursor(enemy) {
+    if (enemy?.isMech && !enemy.crew) return enemy;
+    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+      const mech = findMechPart(hit.object)?.mech;
+      if (!mech || isLocal(mech)) continue; // own units (and wrecks) in front do not block
+      return !mech.crew && isTargetable(mech) ? mech : null; // the first foreign mech decides
+    }
+    return null;
+  }
+
   /** First own assembly bay among all hits of the current ray, even behind own units (call after #pick / #setPointer) */
   #bayUnderCursor() {
     for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
@@ -614,7 +628,9 @@ export class CommandInput {
     this.#setHover(part, unit);
     const enemy = unit && areEnemies({ team: localTeam() }, unit);
     // [N5FIX] selected repair vehicles over a unit they can repair (own, or an ally's finished building): repair cursor
-    const repairable = unit && !enemy && this.selectedVehicles.some((v) => v.repairer && canRepairTarget(v, unit));
+    // [UPR2-W4] also an ally's unfinished building the selected builder trucks can help finish
+    const repairable = unit && !enemy && this.selectedVehicles.some((v) => (v.repairer && canRepairTarget(v, unit))
+      || (unit.isStructure && unit.team !== v.team && v.canBuild?.(unit)));
     // [N2] selected harvesters over an ore deposit they can mine: mining cursor
     const mineable = !this.pending && this.selectedVehicles.some((v) => v.harvester)
       && Boolean(this.#depositUnderCursor());
@@ -622,12 +638,13 @@ export class CommandInput {
     const canShoot = enemy && (this.selectedMechs.length > 0 || this.selectedVehicles.some((v) => v.canAttack));
     // [C6-cursor] same conditions as the right click (#order): crew over an own crewless mech (board),
     // mech / crew over an own service bay that is free (enterBay / joinBay)
-    const board = !this.pending && !enemy && this.#boardTarget(unit);
+    // [UPR2-W4] also over a foreign empty mech (capture wins over the crosshair); a manned enemy is just a target
+    const board = !this.pending && (!enemy || (unit.isMech && !unit.crew)) && this.#boardTarget(unit);
     this.dom.style.cursor = this.pending ? ORDER_BUTTONS.pendingCursor
       : mineable ? CURSOR_MINE
       : part?.wreck && part.isArm ? 'grab'
-      : canShoot ? CURSOR_ATTACK
       : board ? CURSOR_BOARD
+      : canShoot ? CURSOR_ATTACK
       : repairable ? ALLY_REPAIR.cursor
       : unit ? 'pointer' : '';
   }
@@ -642,8 +659,12 @@ export class CommandInput {
       if (mechs.length && !bayAssembling(bay)) return true;
       return crews.some((c) => canTake('joinBay', c, bay, false));
     }
-    if (!crews.length || !unit || !unit.isMech || unit.crew || !isLocal(unit)) return false;
-    return crews.some((c) => canTake('board', c, unit, false));
+    // [UPR2-W4] own, enemy, allied and neutral empty mechs alike: canTake -> canCrewBoard decides (capture rule). The
+    // same pick as the right click: a foreign empty mech along the ray wins even behind an own unit.
+    if (!crews.length) return false;
+    const target = this.#foreignEmptyMechUnderCursor(null) ?? unit;
+    if (!target || !target.isMech || target.crew || !isTargetable(target)) return false;
+    return crews.some((c) => canTake('board', c, target, false));
   }
 
   /**
@@ -894,7 +915,8 @@ export class CommandInput {
       return takers;
     };
     // Vehicles: builders take over an own unfinished building, harvesters mine a deposit; the rest just moves
-    if (unit?.isStructure && isLocal(unit) && unit.underConstruction && !unit.stats?.selfBuild) offer('helpBuild', vehicles, unit, { structure: unit.eid }); // [H1] a gate builds itself
+    // [H1] a gate builds itself; [UPR2-W4] an ally's unfinished building too (canTake -> Vehicle.canBuild decides who may)
+    if (unit?.isStructure && unit.underConstruction && !unit.stats?.selfBuild) offer('helpBuild', vehicles, unit, { structure: unit.eid });
     const deposit = vehicles.some((v) => v.harvester) ? this.#depositUnderCursor() : null;
     if (deposit) offer('harvest', vehicles, deposit, { deposit: deposit.eid });
     // Salvage carriers (HoverTruck): load a legs / torso wreck (one truck per wreck), or unload at an own building
@@ -926,8 +948,10 @@ export class CommandInput {
     // so a right click on the enemy always (re)issues the attack
     // [P2711] enemy crewless mech + crews selected: the first crew that can captures it, the mechs only walk there
     const enemyAny = this.#enemyUnderCursor();
-    if (enemyAny?.isMech && !enemyAny.crew && crews.length && offer('board', crews, enemyAny, { mech: enemyAny.eid }).length) {
-      if (mechs.length) send('move', mechs, { point: pt(this.#pickGround() ?? enemyAny.position) });
+    // [UPR2-W4] the same for an allied / neutral crewless mech (any other team's; canTake -> canCrewBoard decides)
+    const foreignEmpty = crews.length ? this.#foreignEmptyMechUnderCursor(enemyAny) : null;
+    if (foreignEmpty && offer('board', crews, foreignEmpty, { mech: foreignEmpty.eid }).length) {
+      if (mechs.length) send('move', mechs, { point: pt(this.#pickGround() ?? foreignEmpty.position) });
       return;
     }
     const enemy = mechs.length ? enemyAny : null;

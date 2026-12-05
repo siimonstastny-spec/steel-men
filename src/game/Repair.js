@@ -25,7 +25,7 @@ import { getStats, teamRule } from '../data/Stats.js';
 import { STRUCTURE, ROBOT_PRODUCTION, HOLOGRAM, ALLY_REPAIR, N1B, BAY_CREW } from '../config.js';
 import { admitCrew, takeThisCrew } from './BayCrew.js'; // [W7] the serviced mech's crew waits inside the bay
 import { distanceToBox } from '../units/Vehicle.js';
-import { areAllies } from './Alliances.js'; // [N5FIX] allies repair each other's finished buildings
+import { relation } from './Alliances.js'; // [N5FIX] allies repair each other's finished buildings
 import { buildFactor } from './Auras.js'; // [A9-buildings]
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -275,13 +275,22 @@ export function releaseMech(bay, { force = false } = {}) {
 // ---------- repair by vehicles ----------
 
 /**
+ * [UPR2-W4] Are these two different teams allies for helping each other (repair, finishing a building)? Reads the
+ * relation, not the bare alliance table: a campaign mission may declare a pair allied / hostile / neutral by scenario
+ * relations (Alliances.relation), which is what the players see; without a scenario it is exactly the alliance table.
+ */
+export function isAllyTeam(a, b) {
+  return a !== b && relation(a, b) === 'allied';
+}
+
+/**
  * [N5FIX] May the vehicle's team repair a unit of the target's team? Own units always; an ally's FINISHED building
- * when ALLY_REPAIR.structures, an ally's mech / vehicle when ALLY_REPAIR.units. Unfinished buildings of an ally are
- * never touched (finishing them is construction: Vehicle.canBuild stays own-only).
+ * when ALLY_REPAIR.structures, an ally's mech / vehicle when ALLY_REPAIR.units. An unfinished ally building is not
+ * repaired – a builder truck finishes it instead (Vehicle.canBuild, ALLY_REPAIR.unfinished).
  */
 export function repairAllowed(vehicle, target) {
   if (target.team === vehicle.team) return true;
-  if (!areAllies(vehicle.team, target.team)) return false;
+  if (!isAllyTeam(vehicle.team, target.team)) return false;
   return target.isStructure ? ALLY_REPAIR.structures && Boolean(target.complete) : ALLY_REPAIR.units;
 }
 

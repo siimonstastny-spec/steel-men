@@ -16,6 +16,7 @@ import { Stealth } from './Stealth.js'; // [A9-buildings]
 import { Superweapons } from './Superweapons.js'; // [A9-superweapons]
 import { buildTerrainGeometry, sampleHeightField } from '../core/SceneSetup.js';
 import { Rng } from '../core/Rng.js';
+import { getStats } from '../data/Stats.js'; // [UPR2-W4] rules.wrecks (wreck damping)
 import { disposeGlbAssets } from '../units/glb/GlbAssets.js'; // [glb-deploy QA #13]
 import { TEAMS, VFX, FOG, SIM } from '../config.js';
 import { resetShotLine } from './ShotLine.js'; // [C7-shot]
@@ -463,6 +464,32 @@ export class World {
   /** Every unit kind in the world (mechs, crews, vehicles, structures), alive or not – for HUD / fog / minimap */
   get allUnits() {
     return [...this.mechs, ...this.crews, ...this.vehicles, ...this.structures];
+  }
+
+  /**
+   * [UPR2-W4] Wrecks lying on the map: arms plus legs / torso loot (and, for a few seconds, charred debris). The two list
+   * lengths – O(1), always in step with the lists (also after a save restore); wrecks never disappear on their own.
+   */
+  get wreckCount() { return this.wrecks.length + this.salvage.length; }
+
+  /**
+   * [UPR2-W4] Chance factor of a new wreck: 1 below rules.wrecks.dampStart wrecks on the map, then × dampFactor at
+   * dampStart and again at every further dampStep (40 → 0.5, 60 → 0.25, 80 → 0.125 …).
+   */
+  wreckDamping() {
+    const n = this.wreckCount;
+    const r = getStats().rules.wrecks;
+    if (!r.dampStart || n < r.dampStart) return 1;
+    return r.dampFactor ** (1 + Math.floor((n - r.dampStart) / r.dampStep));
+  }
+
+  /**
+   * [UPR2-W4] Rolls whether a wreck comes into being: `chance` (1 = certain) × wreckDamping(). Seeded (world.rng, drawn
+   * only when the result is not certain) – part of the simulation. A part whose roll fails just vanishes.
+   */
+  rollWreck(chance = 1) {
+    const p = chance * this.wreckDamping();
+    return p >= 1 || this.rng.next() < p;
   }
 
   spawnWreck(part, fromMech) {

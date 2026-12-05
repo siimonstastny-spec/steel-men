@@ -14,15 +14,32 @@
 // Wire (event content, JSON):  {t:'game', code, name, host, map, n, max, lock, build} | {t:'closed', code} | {t:'query'}
 // A viewer sends 'query' when a relay opens; hosts answer with jitter and at most every replyMinIntervalMs. The
 // password itself or any hash of it is never published (only `lock`).
-import { NET, LOBBY, TEAMS, GAME_VERSION, PROFILE } from '../config.js';
+//
+// [UPR2] Co-op rooms (kind 'coop'): the same machinery on ANOTHER topic (COOP_UI.directory.topicSuffix), so skirmish
+// viewers (old builds included) never receive them and the skirmish wire above is unchanged.
+//   LobbyDirectory.create({ kind: 'coop', fp })   fp = own campaign data fingerprint (compatibility)
+//   LobbyAnnouncer.create(getInfo, { kind: 'coop' })  getInfo() -> { code, name, host, campaign, mission, diff, n, max, lock, sim, fp }
+//   wire: {t:'coop', code, name, host, campaign, mission, diff, n, max, lock, build, sim, fp} | {t:'closed', code} | {t:'query'}
+//   entries additionally carry campaign, mission, diff (null when not chosen yet), sim, fp and
+//   why: null | 'build' | 'sim' | 'data' (first mismatch; compatible = why === null)
+import { NET, LOBBY, TEAMS, GAME_VERSION, PROFILE, SIM_VERSION, COOP, COOP_UI, AIMENU } from '../config.js';
 import { cleanText } from './textClean.js';
 
 const LIB_URL = new URL(`../../vendor/trystero/${NET.p2p.strategy}.mjs`, import.meta.url).href;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const MAP_RE = /^[A-Za-z0-9_.-]*$/;
+const COOP_ID_RE = /^[\w-]+$/;  // campaign / mission id (as cleanCoopChoice in Lobby.js accepts it)
+const FP_RE = /^[0-9a-f]+$/;    // campaign data fingerprint (hex, net/campaignFingerprint.js)
+const KIND_GAME = 'game';
+const KIND_COOP = 'coop';
 
 /** Directory topic (Nostr `x` tag) – derived from the Trystero app id, so incompatible builds never meet */
 export const directoryTopic = () => `${NET.p2p.appId}:${NET.directory.topicSuffix}`;
+
+/** [UPR2] Topic of the co-op room list (never the skirmish one) */
+export const coopDirectoryTopic = () => `${NET.p2p.appId}:${COOP_UI.directory.topicSuffix}`;
+
+const topicOf = (kind) => (kind === KIND_COOP ? coopDirectoryTopic() : directoryTopic());
 
 /** Directory works only where the P2P transport could (plain WebSocket + WebCrypto for signing) */
 export const directoryAvailable = () => typeof globalThis.WebSocket === 'function' && !!globalThis.crypto?.subtle
@@ -79,16 +96,45 @@ export function parseGameEntry(c) {
   };
 }
 
+const coopId = (v) => v === null || (typeof v === 'string' && v.length > 0 && v.length <= COOP.idMaxLength && COOP_ID_RE.test(v));
+
+/**
+ * [UPR2] Validated co-op room entry from untrusted content, or null. `ownFp` = the viewer's campaign data fingerprint
+ * (null = unknown: data not compared). why: first mismatch 'build' | 'sim' | 'data', else null.
+ */
+export function parseCoopEntry(c, ownFp = null) {
+  const d = NET.directory;
+  if (!c || typeof c !== 'object' || c.t !== KIND_COOP) return null;
+  if (!validDirectoryCode(c.code)) return null;
+  if (typeof c.name !== 'string' || c.name.length > LOBBY.nameMaxLength) return null;
+  if (typeof c.host !== 'string' || c.host.length > PROFILE.nicknameMaxLength) return null;
+  if (!coopId(c.campaign) || !coopId(c.mission)) return null;
+  if (c.diff !== null && !AIMENU.difficulties.includes(c.diff)) return null;
+  if (!isCount(c.n) || !isCount(c.max) || c.max < 1 || c.n > c.max) return null;
+  if (typeof c.lock !== 'boolean') return null;
+  if (typeof c.build !== 'string' || c.build.length > d.buildMaxLength) return null;
+  if (!Number.isInteger(c.sim) || c.sim < 0 || c.sim > COOP_UI.directory.maxSim) return null;
+  if (typeof c.fp !== 'string' || c.fp.length > COOP.fingerprintMaxLength || !FP_RE.test(c.fp)) return null;
+  const name = cleanText(c.name, LOBBY.nameMaxLength);
+  if (!name) return null;
+  const why = c.build !== GAME_VERSION ? 'build' : c.sim !== SIM_VERSION ? 'sim' : ownFp && c.fp !== ownFp ? 'data' : null;
+  return {
+    code: c.code, name, host: cleanText(c.host, PROFILE.nicknameMaxLength), map: '', campaign: c.campaign, mission: c.mission,
+    diff: c.diff, n: c.n, max: c.max, lock: c.lock, build: cleanText(c.build, d.buildMaxLength), sim: c.sim, fp: c.fp,
+    why, compatible: why === null, full: c.n >= c.max,
+  };
+}
+
 /**
  * A few relay WebSockets with reconnect (backoff). onOpen(url) after every (re)connect, onEvent(event) for each
  * EVENT of our subscription, deduplicated by event id over all relays.
  */
 class RelayPool {
-  constructor(lib, { onOpen, onEvent }) {
+  constructor(lib, { onOpen, onEvent, topic = directoryTopic() }) {
     this.lib = lib;
     this.onOpen = onOpen;
     this.onEvent = onEvent;
-    this.topic = directoryTopic();
+    this.topic = topic;
     this.subId = randomId(NET.directory.subIdLength);
     this.relays = relayUrls(lib).map((url) => ({ url, socket: null, timer: null, backoff: NET.directory.reconnectMinMs }));
     this.seen = new Map(); // event id -> received at (dedup across relays)
@@ -187,14 +233,16 @@ class RelayPool {
   }
 }
 
-/** Viewer: live list of public games */
+/** Viewer: live list of public games ([UPR2] or of co-op rooms: { kind: 'coop', fp }) */
 export class LobbyDirectory {
-  static async create() {
+  static async create({ kind = KIND_GAME, fp = null } = {}) {
     if (!directoryAvailable()) return null;
-    try { return new LobbyDirectory(await loadLib()); } catch (e) { console.warn('[lobbydir] library failed', e?.message ?? e); return null; }
+    try { return new LobbyDirectory(await loadLib(), { kind, fp }); } catch (e) { console.warn('[lobbydir] library failed', e?.message ?? e); return null; }
   }
 
-  constructor(lib) {
+  constructor(lib, { kind = KIND_GAME, fp = null } = {}) {
+    this.kind = kind === KIND_COOP ? KIND_COOP : KIND_GAME;
+    this.fp = typeof fp === 'string' && fp ? fp : null; // co-op: own campaign data fingerprint
     this.map = new Map();           // pubkey -> entry (one entry per sender)
     this.tombs = new Map();         // pubkey -> { code, createdAt, at } after a 'closed' (NET.directory.tombstoneMs)
     this.listeners = new Set();
@@ -204,6 +252,7 @@ export class LobbyDirectory {
     this.disposed = false;
     this.startedAt = Date.now();
     this.pool = new RelayPool(lib, {
+      topic: topicOf(this.kind),
       onOpen: (url) => { this.pool.publish({ t: 'query' }, url); this.#emit(); }, // ask the hosts on this relay
       onEvent: (ev) => this.#onEvent(ev),
     });
@@ -246,7 +295,7 @@ export class LobbyDirectory {
       if (old && content.code === old.code) { this.map.delete(pubkey); this.#rebuild(); }
       return;
     }
-    const entry = parseGameEntry(content);
+    const entry = this.kind === KIND_COOP ? parseCoopEntry(content, this.fp) : parseGameEntry(content);
     if (!entry) return;
     const tomb = this.tombs.get(pubkey);
     if (tomb && tomb.code === entry.code && createdAt <= tomb.createdAt) return;
@@ -276,7 +325,9 @@ export class LobbyDirectory {
     const rank = (e) => (e.compatible && !e.full ? 0 : 1);
     const list = [...this.map.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
     // only what the list shows: a mere refresh (seenAt / createdAt) must not redraw the list (a click would be lost)
-    const sig = JSON.stringify(list.map((e) => [e.key, e.code, e.name, e.host, e.map, e.n, e.max, e.lock, e.build]));
+    const sig = JSON.stringify(list.map((e) => (this.kind === KIND_COOP
+      ? [e.key, e.code, e.name, e.host, e.campaign, e.mission, e.diff, e.n, e.max, e.lock, e.build, e.why]
+      : [e.key, e.code, e.name, e.host, e.map, e.n, e.max, e.lock, e.build])));
     if (sig === this.sig) return;
     this.sig = sig;
     this.list = Object.freeze(list.map((e) => Object.freeze({ ...e })));
@@ -291,19 +342,24 @@ export class LobbyDirectory {
 
 /** Host of a public game: announces it until close() */
 export class LobbyAnnouncer {
-  /** @param {() => {code, name, host, map, n, max, lock}} getInfo */
-  static async create(getInfo) {
+  /**
+   * @param {() => {code, name, host, map, n, max, lock}} getInfo  ([UPR2] kind 'coop': map → campaign, mission, diff, sim, fp)
+   * @param {{ kind?: 'game'|'coop' }} [opts]
+   */
+  static async create(getInfo, { kind = KIND_GAME } = {}) {
     if (!directoryAvailable()) return null;
-    try { return new LobbyAnnouncer(await loadLib(), getInfo); } catch (e) { console.warn('[lobbydir] library failed', e?.message ?? e); return null; }
+    try { return new LobbyAnnouncer(await loadLib(), getInfo, { kind }); } catch (e) { console.warn('[lobbydir] library failed', e?.message ?? e); return null; }
   }
 
-  constructor(lib, getInfo) {
+  constructor(lib, getInfo, { kind = KIND_GAME } = {}) {
+    this.kind = kind === KIND_COOP ? KIND_COOP : KIND_GAME;
     this.getInfo = getInfo;
     this.disposed = false;
     this.closing = false;
     this.lastSentAt = -Infinity;
     this.replyTimer = null;
     this.pool = new RelayPool(lib, {
+      topic: topicOf(this.kind),
       onOpen: () => this.#scheduleSend(0),
       onEvent: (ev) => { if (ev.content.t === 'query') this.#scheduleSend(Math.random() * NET.directory.replyJitterMs); },
     });
@@ -354,6 +410,21 @@ export class LobbyAnnouncer {
     const i = this.#info();
     if (!i) return;
     const d = NET.directory;
+    if (this.kind === KIND_COOP) {
+      const id = (v) => (typeof v === 'string' && v && coopId(v) ? v : null); // an odd id is left out, the room still listed
+      const coop = {
+        t: KIND_COOP,
+        code: String(i.code ?? ''),
+        name: cleanText(i.name, LOBBY.nameMaxLength),
+        host: cleanText(i.host, PROFILE.nicknameMaxLength),
+        campaign: id(i.campaign), mission: id(i.mission), diff: id(i.mission) && AIMENU.difficulties.includes(i.diff) ? i.diff : null,
+        n: i.n, max: i.max, lock: !!i.lock, build: GAME_VERSION, sim: SIM_VERSION, fp: String(i.fp ?? ''),
+      };
+      if (!parseCoopEntry(coop)) return; // we would refuse it ourselves: do not spam relays with it
+      this.lastSentAt = Date.now();
+      this.pool.publish(coop);
+      return;
+    }
     const content = {
       t: 'game',
       code: String(i.code ?? ''),

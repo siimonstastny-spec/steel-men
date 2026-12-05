@@ -70,6 +70,8 @@ const VIA_ELBOW_A = 1;
 const VIA_ELBOW_B = 2;
 const NO_LINK = -1;      // end of a cell's shape list
 const LINK_START_CAPACITY = 4096; // initial size of the link buffers (buffer size, not tuning)
+const REACHED = 1;       // [UPR2] reachableSpots: #seen value of a reached cell
+const FAR = 2;           // [UPR2] reachableSpots: free cell beyond maxDist (seen, not reached)
 const sameNum = (a, b) => a === b || (a !== a && b !== b);
 
 export class NavGrid {
@@ -431,6 +433,77 @@ export class NavGrid {
   pointClear(p, shapes) { return !insideAny(p, shapes); }
 
   /**
+   * [UPR2] Free spots reachable on foot from `from` within `maxDist` of it (formation end spots, Formation.snapSlots).
+   * Flood fill over the rasterized grid with the step rule of A* (exact edges, corner cutting as A*, no jet crossings,
+   * impassable terrain of `terrainClass` blocked). A start inside an obstacle begins at the nearest free cell (that cell
+   * is kept even beyond maxDist). Writes the cell anchors as x, z pairs into `out` in breadth-first order (fixed
+   * neighbour order = deterministic) and returns their count. Command-time query (not for per-tick use).
+   * reachedAnchor(p, out) right afterwards tells whether the cell of p was reached.
+   * @param {{x:number,z:number}} from
+   * @param {number} maxDist  units (straight line from `from` to a cell anchor)
+   * @param {object} opts     radius, ignore, crossRift, team, terrainClass – as findPath (no body: plain radius)
+   * @param {number[]} out    cleared, then filled with x0, z0, x1, z1, …
+   */
+  reachableSpots(from, maxDist, { radius = 0, ignore = [], crossRift = false, team = undefined, terrainClass = null } = {}, out) {
+    out.length = 0;
+    const shapes = this.#inflated(radius, ignore, crossRift, null, team);
+    const blocked = this.#rasterize(shapes, this.#terrainOf(terrainClass) ?? null);
+    const start = this.#nearestFree(this.#cellOf(from), blocked, null, from);
+    const seen = this.#seen.fill(0); // (#nearestFree used it too) 0 unseen, REACHED, FAR = beyond maxDist
+    if (start < 0) { this.#floodFresh = true; return 0; }
+    const n = this.cols;
+    const head = this.#head;
+    const exact = PATHFINDING.exactEdges;
+    const queue = this.#ringA;
+    queue.length = 0;
+    queue.push(start);
+    seen[start] = REACHED;
+    for (let q = 0; q < queue.length; q++) {
+      const cur = queue[q];
+      out.push(this.#anchorX(cur), this.#anchorZ(cur));
+      const cx = cur % n, cz = Math.floor(cur / n);
+      for (let k = 0; k < NEIGHBOURS.length; k++) {
+        const dx = NEIGHBOURS[k][0], dz = NEIGHBOURS[k][1];
+        const nx = cx + dx, nz = cz + dz;
+        if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
+        const ni = nz * n + nx;
+        if (blocked[ni] || seen[ni]) continue;
+        let side1 = -1, side2 = -1;
+        if (dx && dz) {
+          side1 = cz * n + nx;
+          side2 = nz * n + cx;
+          if (!exact) { if (blocked[side1] || blocked[side2]) continue; }
+          else if (blocked[side1] === BLOCK_TERRAIN || blocked[side2] === BLOCK_TERRAIN) continue;
+        }
+        if (exact && (head[cur] !== NO_LINK || head[ni] !== NO_LINK
+          || (side1 >= 0 && (head[side1] !== NO_LINK || head[side2] !== NO_LINK)))
+          && this.#edgeVia(cur, ni, side1, side2, shapes) === VIA_NONE) continue; // (may become reachable over another edge)
+        if (Math.hypot(this.#anchorX(ni) - from.x, this.#anchorZ(ni) - from.z) > maxDist) { seen[ni] = FAR; continue; }
+        seen[ni] = REACHED;
+        queue.push(ni);
+      }
+    }
+    const count = queue.length;
+    queue.length = 0;
+    this.#floodFresh = true;
+    return count;
+  }
+
+  /**
+   * [UPR2] After reachableSpots (and before any other query of this grid): was the cell of p reached? Writes the cell's
+   * anchor into out. False when another query ran in between.
+   */
+  reachedAnchor(p, out) {
+    if (!this.#floodFresh) return false;
+    const i = this.#cellOf(p);
+    if (this.#seen[i] !== REACHED) return false;
+    this.#cellAnchor(i, out);
+    return true;
+  }
+
+  #floodFresh = false; // [UPR2] #seen / anchors still hold the last reachableSpots flood
+
+  /**
    * [A7b] Free distance from p along the unit direction (dx, dz) to the first shape (shapes from shapesFor), at most
    * maxDist; 0 when p lies inside a shape. Corridor width across a path = rayClearance(+side) + rayClearance(-side).
    * Read-only query, no allocation.
@@ -499,6 +572,7 @@ export class NavGrid {
   // Cell values: 0 free, BLOCK_SOLID (any obstacle but a rift), BLOCK_RIFT (only rifts) – [R2] hops cross BLOCK_RIFT only
   // [A14-terrain] terrain (or null): its impassable cells (speed factor 0) are BLOCK_TERRAIN (solid for jets / hops)
   #rasterize(shapes, terrain = null) {
+    this.#floodFresh = false; // [UPR2] anchors change: an earlier flood is no longer valid
     this.#touched.length = 0;
     this.#head.fill(NO_LINK);
     const blocked = PATHFINDING.exactEdges ? this.#rasterizeExact(shapes) : this.#rasterizeCentres(shapes);
@@ -780,6 +854,7 @@ export class NavGrid {
   // so once a free cell shows up, a few more rings are checked for a cell that is really (Euclidean)
   // nearer; `prefer` (the unit's position) slightly favours the side the unit comes from.
   #nearestFree(cell, blocked, prefer = null, point = null) {
+    this.#floodFresh = false; // [UPR2] #seen is reused below
     const n = this.cols;
     if (!blocked[cell]) return cell;
     const seen = this.#seen.fill(0);

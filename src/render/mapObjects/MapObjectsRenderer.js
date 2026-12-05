@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { MAP_OBJECTS } from '../../config.js';
 import { loadGltf } from '../../core/AssetLoader.js';
+import { getBuildingQuality } from '../../core/Graphics.js';
 import { loadMapObjectTable, MapObjectCatalog } from './MapObjectCatalog.js';
 import { MapObjectLayout } from './MapObjectLayout.js';
 import { MapObjectMaterials, LOOK_NORMAL, LOOK_SHIELD } from './MapObjectMaterials.js';
@@ -27,6 +28,7 @@ const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const AXIS_HINGE_Y = new THREE.Vector3(0, 0, -1); // Blender local Y in the glTF frame (hinge_y ramps)
 const QUARTER = Math.PI / 2;
+const ROTATE_PHASE_STEP = 7; // seconds of phase between two turning copies (several observatories do not move in step)
 
 export class MapObjectsRenderer {
   /** @param {import('../../game/Map.js').GameMap} map */
@@ -43,6 +45,7 @@ export class MapObjectsRenderer {
     this.meshes = [];            // InstancedMesh
     this.anims = [];             // own copies { object, mixer, openAction, openNode, openMode, rest, t, target, done }
     this.tracked = [];           // structures on scenario markers (state read from the map)
+    this.bound = [];             // [UPR2c] tracked structures with a live scenario entity (bindEntity): gone when the entity dies
     this.geometries = new Set(); // geometries drawn (disposed with the renderer)
     this.loading = new Map();    // file → Promise (lazy destroy GLBs)
     this.disposed = false;
@@ -104,6 +107,7 @@ export class MapObjectsRenderer {
     const out = [];
     if (!this.layout) return out;
     for (const sid of this.placed) {
+      if (this.layout.isPassable(sid)) continue; // [UPR2c] [object] on walkable ground (bridge, pad, terminal): no rock to leave out
       for (const r of this.layout.structures[sid].rects ?? []) {
         const w = this.layout.rectOf(r);
         if (w) out.push({ x0: w.x0, z0: w.z0, x1: w.x1, z1: w.z1 });
@@ -142,13 +146,18 @@ export class MapObjectsRenderer {
     const cpsObj = Math.max(1, MAP_OBJECTS.chunksPerSide);
     const cpsKit = Math.max(1, MAP_OBJECTS.kitChunksPerSide ?? cpsObj);
     const half = this.map.half;
+    const decks = new Map(); // [UPR2c] sid → highest ground point of a `base: "high"` structure (bridge deck stays level over a rift)
     for (const p of this.placements) {
-      p.y = p.topOf ? p.topOf.y + p.topOf.proto.topY * p.topOf.scale : this.#baseHeight(p, heightAt) - MAP_OBJECTS.sink;
+      if (p.high) decks.set(p.sid, Math.max(decks.get(p.sid) ?? -Infinity, this.#baseHeight(p, heightAt, true)));
+    }
+    for (const p of this.placements) {
+      p.y = p.topOf ? p.topOf.y + p.topOf.proto.topY * p.topOf.scale
+        : (p.high ? decks.get(p.sid) : this.#baseHeight(p, heightAt, false)) - MAP_OBJECTS.sink + (p.persist ? MAP_OBJECTS.underlayLift : 0);
       p.matrix = new THREE.Matrix4().compose(_pos.set(p.x, p.y, p.z), _quat.setFromAxisAngle(AXIS_Y, p.rot), _scale.setScalar(p.scale));
-      const t = trackedOf.get(p.sid) ?? null;
+      const t = p.persist ? null : trackedOf.get(p.sid) ?? null; // [UPR2c] a persistent underlay (pad) is not part of the tracked state
       if (t) t.placements.push(p);
       // own copy: looping idle clip, or a gate on a marker (opened by its clip, its leaf node, or by hiding it)
-      if ((p.proto.animated && (p.proto.clips.idle || t)) || t?.isGate) { this.#spawnCopy(p, p.proto, p.look, t); continue; }
+      if ((p.proto.animated && (p.proto.clips.idle || p.proto.rotateNode || t)) || t?.isGate) { this.#spawnCopy(p, p.proto, p.look, t); continue; }
       const cps = kitFiles.has(p.proto.file) ? cpsKit : cpsObj; // ≤ cps² pieces per (geometry, material)
       const chunk = this.map.size / cps;
       const ck = `${cps}:${Math.min(cps - 1, Math.floor((p.x + half) / chunk))},${Math.min(cps - 1, Math.floor((p.z + half) / chunk))}`;
@@ -180,9 +189,14 @@ export class MapObjectsRenderer {
     return group;
   }
 
-  /** Lowest terrain point under the placement footprint (no gap on slopes), like GameMap walls */
-  #baseHeight(p, heightAt) {
+  /** Lowest terrain point under the placement footprint (no gap on slopes), like GameMap walls; highest when `high` */
+  #baseHeight(p, heightAt, high) {
     const { x, z, hx, hz } = p;
+    if (high) { // [UPR2c] 3 × 3 samples over the footprint: the plate / deck must not end up under a bump of the ground
+      let top = -Infinity;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) top = Math.max(top, heightAt(x + i * hx, z + j * hz));
+      return top;
+    }
     return Math.min(heightAt(x, z), heightAt(x - hx, z - hz), heightAt(x + hx, z - hz), heightAt(x - hx, z + hz), heightAt(x + hx, z + hz));
   }
 
@@ -200,6 +214,25 @@ export class MapObjectsRenderer {
         open: false, destroyed: false, hidden: false, prevVisual: false,
       });
     }
+  }
+
+  /**
+   * [UPR2c] A scenario entity stands on the marker rect of a tracked structure and this model is its look (Entities.js
+   * entityJob.add): when the entity dies the model goes (or turns into its ruin). Needed where the destruction changes no
+   * wall override: bridges (nav close), landers leaving (shipLaunch), entities with nav keep. Gates follow their override.
+   * @returns {boolean} true when a drawn structure was bound to the entity
+   */
+  bindEntity(rect, entity) {
+    if (!rect || !entity) return false;
+    for (const t of this.tracked) {
+      const r = t.rect;
+      if (!t.placements.length || t.isGate || r.c0 !== rect.c0 || r.r0 !== rect.r0 || r.c1 !== rect.c1 || r.r1 !== rect.r1) continue;
+      const old = this.bound.find((b) => b.t === t);
+      if (old) old.entity = entity; // a newer entity on the same structure (re-placed) replaces the old binding
+      else this.bound.push({ t, entity });
+      return true;
+    }
+    return false;
   }
 
   /** Own copy of a root (animated or a tracked gate / destroy / ruin), materials swapped for the shared ones */
@@ -222,6 +255,11 @@ export class MapObjectsRenderer {
       object, mixer: null, openAction: null, openNode: null, openMode: proto.openMode, openTravel: proto.openTravel,
       openRest: proto.openRest, closeRad: proto.openCloseRad, rest: null, t: t0, target: t0,
     };
+    // [UPR2c] turning part without a clip (proto.rotateNode): swept procedurally in update(), phase from its own copy index
+    if (proto.rotateNode) {
+      const node = object.getObjectByName(proto.rotateNode) ?? null;
+      if (node) anim.rotate = { node, rest: node.quaternion.clone(), t: this.anims.length * ROTATE_PHASE_STEP };
+    }
     const clips = proto.clips;
     if (clips.idle || clips.open || clips.destroy) anim.mixer = new THREE.AnimationMixer(object);
     if (clips.idle && proto.extras.anim_idle_loop !== false) anim.mixer.clipAction(clips.idle).play();
@@ -251,10 +289,19 @@ export class MapObjectsRenderer {
   /** Clips, gate motion and the map state check. Visual time, once per rendered frame; no allocations. */
   update(dt) {
     const anims = this.anims;
+    const spin = getBuildingQuality().full > 0; // [UPR2c] buildingAnimations = off stops the procedural turning (the rest pose stays)
     for (let i = 0; i < anims.length; i++) {
       const a = anims[i];
       if (a.mixer) a.mixer.update(dt);
       if (a.openNode && a.t !== a.target) this.#stepGate(a, dt);
+      if (a.rotate && spin) this.#stepRotate(a.rotate, dt);
+    }
+    const bound = this.bound; // [UPR2c] entity gone → its model goes (no allocation unless one dies)
+    for (let i = bound.length - 1; i >= 0; i--) {
+      if (!bound[i].entity.dead) continue;
+      const t = bound[i].t;
+      bound.splice(i, 1);
+      if (!t.destroyed) this.#destroy(t);
     }
     if (!this.tracked.length) return;
     const v = this.map.overrideVersion;
@@ -295,6 +342,14 @@ export class MapObjectsRenderer {
       } else if (a.openNode) a.target = open ? 1 : 0;
       else a.object.visible = !open; // gate model without an open clip / leaf: an open gate just goes
     }
+  }
+
+  /** Dome-like part: sweeps about the vertical axis between centre ± amplitude (MAP_OBJECTS.rotate) */
+  #stepRotate(r, dt) {
+    const R = MAP_OBJECTS.rotate;
+    r.t += dt;
+    const angle = THREE.MathUtils.degToRad(R.centerDeg + R.amplitudeDeg * Math.sin((r.t / R.periodSeconds) * Math.PI * 2));
+    r.node.quaternion.copy(r.rest).multiply(_q2.setFromAxisAngle(AXIS_Y, angle));
   }
 
   /** Procedural gate leaf (GLB without an `open` clip yet): extras anim_open slide_* / swing* / fade */
@@ -357,7 +412,10 @@ export class MapObjectsRenderer {
           }
           return;
         }
-        const ruin = typeof p.proto.extras.ruin === 'string' ? this.#proto(p.proto.file, p.proto.extras.ruin) : null;
+        // ruin root: the GLB's own extras.ruin, else the table entry's `ruin` (same file; e.g. Map_Bridge_Ruin)
+        const ruinRoot = typeof p.proto.extras.ruin === 'string' ? p.proto.extras.ruin
+          : this.catalog.entryFor(this.layout.structures[p.sid])?.ruin;
+        const ruin = typeof ruinRoot === 'string' ? this.#proto(p.proto.file, ruinRoot) : null;
         if (ruin) this.#spawnCopy(p, ruin, LOOK_NORMAL, null);
       });
     }
@@ -373,6 +431,7 @@ export class MapObjectsRenderer {
     this.meshes = [];
     this.anims = [];
     this.tracked = [];
+    this.bound = [];
   }
 
   /** Removes everything from the scene and frees instance buffers, geometries, materials and textures */

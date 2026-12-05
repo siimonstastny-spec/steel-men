@@ -3,6 +3,7 @@
 //   const hud = new CampaignHud({ parent, scenario, team, campaign, onNext, onRetry, onMenu, submit, onCameraLook });
 //   hud.attach(world.scenario);   // (re)subscribes + initial state from snapshot() (also after a restore)
 //   hud.showEnd(match.result);    // at the end of the match
+//   hud.setCoachHint(textFn, { line, onSkipStep, onCancel, pulse }) / hud.pulseCoachHint();   // [UPR2b] lasting tutorial guide hint (TutorialCoach)
 //   hud.dispose();
 // UI only: reads the scenario (events, snapshot), the one thing it writes is the command `scnSkip` through `submit`.
 import { SCENARIO, SIM } from '../../config.js';
@@ -92,6 +93,7 @@ export class CampaignHud {
     this.hintEl.hidden = true;
     this.hintEl.setAttribute('role', 'status');
     this.bottom.appendChild(this.hintEl);
+    this.#buildCoach(); // [UPR2b] tutorial guide hint (look of the hint, above the bottom HUD)
 
     this.timers = new MissionTimers({ parent: this.side, now: () => this.#now() });
     if (coop) { // [K7] panel between the timers and the objectives
@@ -158,6 +160,33 @@ export class CampaignHud {
     this.wasPaused = paused;
   }
 
+  /**
+   * [UPR2b] Lasting hint of the tutorial guide (TutorialCoach): look of the scenario hint, placed ABOVE the bottom HUD (never
+   * covers the info panel), stays until replaced or null; hidden by the mission end. Functions are re-run on a language change.
+   * @param {(() => string)|null} text  instruction text ('' = only the line), null hides the guide hint
+   * @param {{ line?: (() => string|null)|null, onSkipStep?: (() => void)|null, onCancel?: (() => void)|null, pulse?: boolean }} [opts]
+   *        line = subtitle of the guide line playing (null = none); onSkipStep / onCancel = show the "Skip step" / "Cancel tutorial"
+   *        buttons; pulse = fade in again
+   */
+  setCoachHint(text, { line = null, onSkipStep = null, onCancel = null, pulse = false } = {}) {
+    if (this.disposed) return;
+    const wasOff = !this.coachFn;
+    this.coachFn = typeof text === 'function' ? text : null;
+    this.coachLineFn = this.coachFn ? line : null;
+    this.coachSkipStep = this.coachFn ? onSkipStep : null;
+    this.coachCancel = this.coachFn ? onCancel : null;
+    this.#paintCoach();
+    if (this.coachFn && (pulse || wasOff)) this.pulseCoachHint();
+  }
+
+  /** [UPR2b] Fades the guide hint in again (the guide's idle reminder) */
+  pulseCoachHint() {
+    if (this.disposed || this.coachEl.hidden) return;
+    this.coachEl.classList.remove('show');
+    void this.coachEl.offsetWidth;           // restart the fade-in (event time only)
+    this.coachEl.classList.add('show');
+  }
+
   /** Unsubscribes from the scenario (the panels keep their last state until the next attach) */
   detach() {
     this.voice?.stop(); // [D3]
@@ -179,6 +208,8 @@ export class CampaignHud {
     const reason = sc.reason ?? this.outcome?.reason ?? outcome;
     this.dialog.hide();
     this.voice.stop(); // [D3]
+    this.coachFn = null; // [UPR2b] the guide is over with the mission
+    this.#paintCoach();
     this.#hideHint();
     return this.end.show({
       outcome, reason, campaignId: this.campaign.campaignId, missionId: this.campaign.missionId, difficulty: this.campaign.difficulty,
@@ -191,7 +222,10 @@ export class CampaignHud {
     this.disposed = true;
     this.detach();
     this.unsubLang?.();
+    this.coachActionsEl.removeEventListener('click', this.onCoachClick); // [UPR2b]
+    this.coachFn = this.coachLineFn = this.coachSkipStep = this.coachCancel = this.onCoachClick = null;
     this.#hideHint();
+    this.coachWrap.remove(); // [UPR2b]
     this.voice.dispose(); // [D3]
     this.dialog.dispose();
     this.objectives.dispose();
@@ -257,6 +291,8 @@ export class CampaignHud {
         this.outcome = { outcome: p.outcome, reason: p.reason };
         this.dialog.hide();
         this.voice.stop(); // [D3]
+        this.coachFn = null; // [UPR2b] the guide hint goes with the mission
+        this.#paintCoach();
         this.#hideHint();
         break;
       default: break;
@@ -284,7 +320,7 @@ export class CampaignHud {
     this.hintFn = text;
     this.hintEl.textContent = text();
     this.hintEl.hidden = false;
-    this.hintEl.classList.remove('show');
+        this.hintEl.classList.remove('show');
     void this.hintEl.offsetWidth;            // restart the fade-in (event time only)
     this.hintEl.classList.add('show');
     clearTimeout(this.hintTimer);
@@ -299,7 +335,76 @@ export class CampaignHud {
     this.hintFn = null;
   }
 
+  /**
+   * [UPR2b] Guide hint: subtitle line, instruction, buttons "Skip step" / "Cancel tutorial". Own centred strip ABOVE the bottom HUD:
+   * its bottom edge = --chud-bottom-reserve (top of the bottom frame blocks and of the tallest centre info panel, 24 + 320 base px)
+   * + a gap, all in --chud-u (= --hud-u, so HUD scaling / compact modes follow). Layout inline: campaign-hud.css is not touched.
+   */
+  #buildCoach() {
+    this.coachFn = this.coachLineFn = this.coachSkipStep = this.coachCancel = null;
+    this.coachWrap = document.createElement('div');
+    this.coachWrap.className = 'chud-coach-wrap';
+    this.coachWrap.style.cssText = 'position: absolute; left: 0; width: 100%; bottom: calc(var(--chud-bottom-reserve) + 8 * var(--chud-u));'
+      + ' display: flex; justify-content: center; box-sizing: border-box; padding: 0 calc(80 * var(--chud-u)); pointer-events: none;';
+    this.coachEl = document.createElement('div');
+    this.coachEl.className = 'chud-hint chud-coach';
+    this.coachEl.hidden = true;
+    this.coachEl.setAttribute('role', 'status');
+    this.coachLineEl = document.createElement('div');
+    this.coachLineEl.className = 'chud-coach-line';
+    this.coachLineEl.style.cssText = 'font-weight: 400; font-style: italic; opacity: 0.85; margin-bottom: 4px;';
+    this.coachTextEl = document.createElement('div');
+    this.coachTextEl.className = 'chud-coach-text';
+    this.coachActionsEl = document.createElement('div');
+    this.coachActionsEl.className = 'chud-coach-actions';
+    this.coachActionsEl.style.cssText = 'display: flex; justify-content: center; gap: 10px; margin-top: 6px;';
+    const btnCss = 'pointer-events: auto; cursor: pointer; padding: 1px 10px; font: inherit; font-size: 0.8em; font-weight: 400;'
+      + ' color: inherit; background: transparent; border: 1px solid var(--chud-neon);';
+    this.coachSkipStepEl = document.createElement('button');
+    this.coachSkipStepEl.type = 'button';
+    this.coachSkipStepEl.className = 'chud-coach-skipstep';
+    this.coachSkipStepEl.dataset.act = 'step';
+    this.coachSkipStepEl.style.cssText = btnCss;
+    this.coachCancelEl = document.createElement('button');
+    this.coachCancelEl.type = 'button';
+    this.coachCancelEl.className = 'chud-coach-cancel';
+    this.coachCancelEl.dataset.act = 'cancel';
+    this.coachCancelEl.style.cssText = btnCss;
+    this.coachActionsEl.append(this.coachSkipStepEl, this.coachCancelEl);
+    this.coachActionsEl.addEventListener('click', this.onCoachClick = (e) => {
+      const act = e.target.closest?.('button')?.dataset.act;
+      if (!act) return;
+      e.stopPropagation();
+      if (act === 'step') this.coachSkipStep?.(); else this.coachCancel?.();
+    });
+    this.coachEl.append(this.coachLineEl, this.coachTextEl, this.coachActionsEl);
+    this.coachWrap.appendChild(this.coachEl);
+    this.root.appendChild(this.coachWrap);
+  }
+
+  /** [UPR2b] Repaints the guide hint (own place, so a timed hint does not hide it); hidden by the mission end */
+  #paintCoach() {
+    if (!this.coachEl) return;
+    const show = !!this.coachFn && !this.end?.visible && !this.disposed;
+    this.coachEl.hidden = !show;
+    if (!show) return;
+    const line = this.coachLineFn?.() ?? null;
+    this.coachLineEl.textContent = line ?? '';
+    this.coachLineEl.hidden = !line;
+    const text = this.coachFn() ?? '';
+    this.coachTextEl.textContent = text;
+    this.coachTextEl.hidden = !text;
+    this.coachSkipStepEl.hidden = !this.coachSkipStep;
+    this.coachSkipStepEl.textContent = t('tutorial.skipStep');
+    this.coachSkipStepEl.title = t('tutorial.skipStep.title');
+    this.coachCancelEl.hidden = !this.coachCancel;
+    this.coachCancelEl.textContent = t('tutorial.cancel');
+    this.coachCancelEl.title = t('tutorial.cancel.title');
+    this.coachActionsEl.hidden = !this.coachSkipStep && !this.coachCancel;
+  }
+
   #refresh() {
+    this.#paintCoach(); // [UPR2b]
     if (this.hintFn && !this.hintEl.hidden) this.hintEl.textContent = this.hintFn();
     this.objectives.refresh();
     this.timers.refresh();

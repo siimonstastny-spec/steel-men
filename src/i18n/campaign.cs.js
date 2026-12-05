@@ -35,10 +35,23 @@ export default {
   'campaignUi.notOpen': 'Tuto misi nemáte otevřenou, její dokončení vám neodemkne další misi.', // [K7] wording from kampan-coop.md 4
   // [K7] co-op campaign (docs/notes/k7-ui.md, k7-sim.md)
   'campaignUi.coop.title': 'Kooperace',
-  'campaignUi.coop.intro': 'Hrajte kampaň ve dvou. Jeden hráč založí hru, druhý se připojí kódem. Misi vybírá hostitel.',
+  'campaignUi.coop.intro': 'Hrajte kampaň ve dvou. Jeden hráč založí hru, druhý si ji vybere ze seznamu místností nebo se připojí kódem. Misi vybírá hostitel.',
   'campaignUi.coop.play': 'Hrát ve dvou',
   'campaignUi.coop.create': 'Založit hru',
-  'campaignUi.coop.join': 'Připojit kódem',
+  'campaignUi.coop.join': 'Připojit se',
+  // [UPR2] co-op room list (docs/notes/upr2-coop-rooms.md)
+  'campaignUi.coop.rooms.title': 'Otevřené místnosti',
+  'campaignUi.coop.rooms.searching': 'Hledám místnosti…',
+  'campaignUi.coop.rooms.empty': 'Žádné otevřené místnosti',
+  'campaignUi.coop.rooms.col.mission': 'Mise',
+  'campaignUi.coop.rooms.noMission': 'Mise zatím nevybrána',
+  'campaignUi.coop.rooms.publicHint': 'Veřejná místnost je v seznamu kooperačních her. Heslo se nikdy nezveřejní.',
+  // [UPR2b] tutorial switch + Mercury recommendation (docs/notes/upr2b-tutorial-sim.md)
+  'campaignUi.tutorial.on': 'Výuka: zapnuta',
+  'campaignUi.tutorial.off': 'Výuka: vypnuta',
+  'campaignUi.tutorial.hint': 'Výuka provede prvními kroky a vlny nepřátel pustí, až začneš těžit (nejpozději po 15 minutách).',
+  'campaignUi.tutorial.recommend': 'Výuková kampaň Merkuru je doporučena jako první. Opravdu chceš hrát jinou kampaň?',
+  'campaignUi.tutorial.recommendOk': 'OK',
   'campaignUi.coop.load': 'Načíst kooperaci',
   'campaignUi.coop.connecting': 'Připojování…',
   'campaignUi.coop.unavailable': 'Kooperace není k dispozici (chybí síťová část hry).',

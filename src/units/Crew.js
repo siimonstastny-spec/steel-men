@@ -33,16 +33,21 @@ const BOARD_IGNORE = [null, null]; // scratch of #clearTo: [crew, mech], read by
 export function canCrewBoard(crew, target, { explicit = false, queued = false } = {}) {
   if (!target) return false;
   if (target.isMech) {
-    if (target.team !== crew.team && !mayCapture(crew, target)) return false;
+    if (target.team !== crew.team && !mayCapture(crew, target, explicit)) return false;
     return queued || (!crew.dead && !crew.inside && target.canBoardBy(crew, explicit));
   }
   if (!target.crewless || target.team !== crew.team) return false; // [A9-F3] crewless vehicle after a neutron bomb
   return queued || (!crew.dead && !crew.inside && Boolean(target.canBoard));
 }
 
-/** [P2711-W1] Capture rule: the crew may take over a mech of an enemy team (rules.crew.capture.enabled) */
-export function mayCapture(crew, mech) {
-  return Boolean(getStats().rules.crew.capture?.enabled) && areEnemies(crew, mech);
+/**
+ * [P2711-W1][UPR2-W4] Capture rule (rules.crew.capture.enabled): the crew may take over an empty mech of ANOTHER team –
+ * an enemy one always, an allied or neutral one only on a player's command (explicit; nothing automatic – AI, auto
+ * boarding after repair – ever walks into a foreign mech). Own team is no capture (plain boarding).
+ */
+export function mayCapture(crew, mech, explicit = false) {
+  if (!getStats().rules.crew.capture?.enabled || crew.team === mech.team) return false;
+  return explicit || areEnemies(crew, mech);
 }
 
 function formation(n, spacing) {

@@ -7,17 +7,18 @@ import * as THREE from 'three';
 import { loadModel } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, applyArmor } from '../data/Stats.js';
 import { drapeRing } from './TerrainRing.js'; // [C6-ring]
-import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, ARRIVE_DISTANCE, VEHICLE, VFX, MISC, SALVAGE_DROP, AUTO_ASSIST, MINOR_FIXES, N2_UI, N1B } from '../config.js';
+import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, ARRIVE_DISTANCE, VEHICLE, VFX, MISC, SALVAGE_DROP, AUTO_ASSIST, MINOR_FIXES, N2_UI, N1B, ALLY_REPAIR } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { blockedOnTheWay, followPath } from '../game/Movement.js';
 import { applyTeamColor } from '../core/TeamColor.js';
-import { canRepairTarget, vehicleRepairStep } from '../game/Repair.js';
+import { canRepairTarget, vehicleRepairStep, isAllyTeam } from '../game/Repair.js';
 import { issueOrder, advanceQueue, clearQueue } from './OrderQueue.js';
 import { statusOf } from '../game/StatusEffects.js'; // [A9-F3] crewless vehicle
 import { continuesAlone } from '../game/Construction.js';
 import { createVehicleProc, socketHeight, ProcDriver, PROC_VEHICLE } from './ProcVehicle.js';
 import { createGlbVehicle } from './glb/GlbModels.js'; // [glb-deploy] approved GLB models (visual only)
 import { startGlbWreck } from './glb/GlbWreck.js';
+import { discardPart } from './ArmWreck.js'; // [UPR2-W4]
 
 const DEG = Math.PI / 180;
 
@@ -298,9 +299,10 @@ export class Vehicle extends THREE.Group {
     return issueOrder(this, { type: 'build', ref: { structure }, run: () => this.build(structure) }, true);
   }
 
-  /** Can this vehicle build that structure (own, unfinished, construct ability)? */
+  /** Can this vehicle build that structure (own or – ALLY_REPAIR.unfinished – an ally's, unfinished, construct ability)? */
   canBuild(s) {
-    return !this.dead && this.canConstruct && Boolean(s) && !s.complete && !s.destroyed && s.team === this.team
+    return !this.dead && this.canConstruct && Boolean(s) && !s.complete && !s.destroyed && !s.removed
+      && (s.team === this.team || (ALLY_REPAIR.unfinished && isAllyTeam(this.team, s.team))) // [UPR2-W4]
       && !s.stats?.selfBuild; // [H1] self-building structures (wall gate) take no builders
   }
 
@@ -433,6 +435,7 @@ export class Vehicle extends THREE.Group {
     for (const { part, scale } of this.cargo) {
       part.object.scale.copy(scale);
       part.wreck = null;
+      if (!this.world.rollWreck(1)) { discardPart(part); continue; } // [UPR2-W4] too many wrecks on the map: the cargo is lost
       if (part.isArm) this.world.spawnWreck(part, this); // [R3] an arm falls as a collectable arm wreck again
       else this.world.spawnSalvage(part, this);
     }

@@ -8,6 +8,7 @@
 //            gates and other wall-like objects (table wall.neighborKinds) count as neighbours
 //   fence  – low fence pieces along the tile lines; bunker / rock – nothing (procedural wall / rock as before)
 import { MAP_OBJECTS, MAPS } from '../../config.js';
+import { CELL } from '../../game/AsciiMap.js';
 import { seededRng, hashInts } from './MapObjectCatalog.js';
 import { LOOK_NORMAL, LOOK_DARK } from './MapObjectMaterials.js';
 
@@ -76,6 +77,23 @@ export class MapObjectLayout {
   /** World box { c0, r0, c1, r1, x0, z0, x1, z1 } of a structure rect (padded like markers), or null */
   rectOf(rect) { return this.map.markerRect({ rect }); }
 
+  /**
+   * [UPR2c] True when no cell of the structure is wall: an `[object]` marker on walkable ground (bridge, landing pad,
+   * terminal). Such a structure replaces no rock, so it takes no part in stoneExclusions.
+   */
+  isPassable(sid) {
+    const s = this.structures[sid];
+    const cs = this.cellSize;
+    for (const r of s?.rects ?? []) {
+      const w = this.rectOf(r);
+      if (!w) continue;
+      for (let z = w.z0 + cs / 2; z < w.z1; z += cs) {
+        for (let x = w.x0 + cs / 2; x < w.x1; x += cs) if (this.map.cellAt(x, z) === CELL.wall) return false;
+      }
+    }
+    return true;
+  }
+
   /** Culture of a structure ("" = map culture) */
   cultureOf(s) { return s.culture || this.culture; }
 
@@ -103,6 +121,7 @@ export class MapObjectLayout {
           if (kit) files.add(kit);
         }
         for (const c of entry.mix || entry.pick === 'rect' ? cands : [job.model]) files.add(c.file);
+        if (entry.underlay?.file) files.add(entry.underlay.file);
         jobs.push(job);
         return;
       }
@@ -163,7 +182,10 @@ export class MapObjectLayout {
   }
 
   #push(out, job, proto, look, x, z, rot, scale, hx, hz) {
-    const p = { sid: job.sid, proto, look, x, z, rot, scale, hx, hz, y: 0, topOf: null, atlas: job.atlas ?? null };
+    // high: the whole structure stands at its highest ground point (flat bridge deck, entry `base: "high"`);
+    // persist: stays when the structure is destroyed (landing pad under a ship, entry `underlay`)
+    const p = { sid: job.sid, proto, look, x, z, rot, scale, hx, hz, y: 0, topOf: null, atlas: job.atlas ?? null,
+      high: job.entry?.base === 'high', persist: false };
     out.push(p);
     return p;
   }
@@ -217,8 +239,21 @@ export class MapObjectLayout {
       const sw = odd ? first.size[1] : first.size[0], sd = odd ? first.size[0] : first.size[1];
       if (sw > EPS && sd > EPS) s = Math.max(MAP_OBJECTS.scale.min, Math.min(1, w / sw, d / sd));
     }
+    if (entry.underlay) this.#underlay(job, entry.underlay, rect, out);
     const { proto, look } = this.#withState(first, job.state);
     this.#push(out, job, proto, look, cx, cz, rot, s, (fwR * s) / 2, (fdR * s) / 2);
+  }
+
+  /** [UPR2c] Flat plate under an object (table entry `underlay`: landing pad under the docked ship): fills the rect, stays after the object goes */
+  #underlay(job, ref, rect, out) {
+    const U = MAP_OBJECTS.footprintUnits;
+    const proto = this.#proto(ref.file, ref.root);
+    if (!proto) return;
+    const w = rect.x1 - rect.x0, d = rect.z1 - rect.z0;
+    const fw = proto.footprint[0] * U, fd = proto.footprint[1] * U;
+    const s = Math.min(MAP_OBJECTS.scale.max, Math.max(MAP_OBJECTS.scale.min, Math.min(w / fw, d / fd)));
+    const p = this.#push(out, job, proto, LOOK_NORMAL, (rect.x0 + rect.x1) / 2, (rect.z0 + rect.z1) / 2, 0, s, (fw * s) / 2, (fd * s) / 2);
+    p.persist = true;
   }
 
   /**
@@ -253,10 +288,21 @@ export class MapObjectLayout {
     const rot = alongX ? (job.dir === 2 ? Math.PI : 0) : (job.dir === 3 ? 3 * QUARTER : QUARTER);
     const { proto, look } = this.#withState(first, job.state);
     const hl = step / 2, ht = (first.footprint[1] * U) / 2;
-    for (let i = 0; i < count; i++) {
-      const t = (alongX ? rect.x0 : rect.z0) + (i + 0.5) * step;
-      if (alongX) this.#push(out, job, proto, look, t, (rect.z0 + rect.z1) / 2, rot, 1, hl, ht);
-      else this.#push(out, job, proto, look, (rect.x0 + rect.x1) / 2, t, rot, 1, ht, hl);
+    // [UPR2c] entry `lanes` (bridges): a rect wider than one piece = several rows of pieces side by side, no scaling;
+    // model `mid` (root in the same file, e.g. the arched Map_Bridge_AsteroidBent) replaces the centre piece of a row of 3+
+    const across = alongX ? d : w;
+    const lanes = job.entry.lanes ? Math.max(1, Math.round(across / (ht * 2))) : 1;
+    const laneStep = across / lanes;
+    const midRoot = count >= 3 && typeof job.model?.mid === 'string' ? this.#proto(first.file, job.model.mid) : null;
+    const mid = midRoot ? this.#withState(midRoot, job.state) : null;
+    for (let j = 0; j < lanes; j++) {
+      const off = (j - (lanes - 1) / 2) * laneStep;
+      for (let i = 0; i < count; i++) {
+        const t = (alongX ? rect.x0 : rect.z0) + (i + 0.5) * step;
+        const m = mid && i === Math.floor(count / 2) ? mid : { proto, look };
+        if (alongX) this.#push(out, job, m.proto, m.look, t, (rect.z0 + rect.z1) / 2 + off, rot, 1, hl, ht);
+        else this.#push(out, job, m.proto, m.look, (rect.x0 + rect.x1) / 2 + off, t, rot, 1, ht, hl);
+      }
     }
   }
 

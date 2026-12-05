@@ -105,6 +105,7 @@ export class MapObjectCatalog {
       const ref = m.kitModule ? this.kitRoot(culture, m.kitModule) : (m.file && m.root ? { file: m.file, root: m.root } : null);
       if (!ref) continue;
       if (m.cultureAtlas) ref.cultureAtlas = true; // drawn with the structure culture's atlas + colours
+      if (m.mid) ref.mid = m.mid; // [UPR2c] root (same file) of the centre piece of a line, e.g. the arched bridge piece
       if (score > best) { best = score; out.length = 0; }
       if (score === best) out.push(ref);
     }

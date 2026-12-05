@@ -134,23 +134,26 @@ export function followPath(unit, order, goal, ignore, dt) {
     group = fm.group;
     if (group && !group.done) updateGroupOnce(group, unit.world, dt);
     if (!group || group.done) group = null;
-    const mode = !group ? 'off' : fm === group.leader ? 'leader' : fm.regroup ? 'regroup' : 'slot';
+    // [UPR2] loose = a member that did not get on towards its spot (Formation.updateLoose)
+    const mode = !group ? 'off' : fm === group.leader ? 'leader' : fm.loose ? 'loose' : fm.regroup ? 'regroup' : 'slot';
     if (fm.mode !== mode) { fm.mode = mode; order.nav = null; order.best = undefined; } // the old plan led elsewhere
     if (mode === 'slot') return slotPath(unit, order, fm, dt);
-    if (mode === 'regroup') goal = fm.target; // own path to the live spot (planned below like any moving goal)
+    if (mode === 'loose' && fm.looseHold) return looseHoldPath(unit, order, fm);
+    if (mode === 'regroup' || mode === 'loose') goal = fm.target; // own path to the live spot (planned below like any moving goal)
   }
   // Formation speed limit (order.maxSpeed, set by unitCommands for shaped formations; [A7b] the leader's limit while
-  // marching, none for a regrouping member): the unit's own code accelerates by acceleration × dt right after this
+  // marching, none for a regrouping / loose member): the unit's own code accelerates by acceleration × dt right after this
   // call, so clamp one step below the limit to end exactly on it
   const cap = !group ? order.maxSpeed : fm.mode === 'leader' ? group.leaderCap : undefined;
   if (cap !== undefined && cap !== Infinity) clampSpeed(unit, cap, dt);
-  if (group && (fm.mode === 'regroup' || leaderHeld(group))) order.best = undefined; // no give-up while waiting / regrouping
+  // no give-up while waiting / regrouping / walking loose
+  if (group && (fm.mode === 'regroup' || fm.mode === 'loose' || leaderHeld(group))) order.best = undefined;
   const path = groundPath(unit, order, goal, ignore, dt);
   if (group) {
     if (fm.mode === 'leader') {
       noteLeaderPath(group, unit, path.point, path.remaining);
       if (group.leaderCap <= 0) holdStill(unit, path); // gathering / fight: stand exactly (no creeping by acceleration)
-    } else { // regroup: the march is not over before the leader's path is
+    } else { // regroup / loose: the march is not over before the leader's path is
       path.remaining = Math.max(FORMATION.minRemaining, path.remaining + group.leaderRemaining);
       path.final = false;
     }
@@ -190,6 +193,18 @@ function slotPath(unit, order, fm, dt) {
   GROUND_PATH.fly = false;
   GROUND_PATH.hop = false;
   if (cap <= 0) holdStill(unit, GROUND_PATH); // ahead of its spot / holding in a fight
+  return GROUND_PATH;
+}
+
+// [UPR2] A loose member stuck close to the group stands (no pushing) until the leader walks away (Formation.updateLoose);
+// never an early arrival or a give-up. Its plan is kept for when it walks on.
+function looseHoldPath(unit, order, fm) {
+  order.best = undefined;
+  GROUND_PATH.point = unit.position;
+  GROUND_PATH.remaining = Math.max(FORMATION.minRemaining, fm.dist + fm.group.leaderRemaining);
+  GROUND_PATH.fly = false;
+  GROUND_PATH.hop = false;
+  holdStill(unit, GROUND_PATH);
   return GROUND_PATH;
 }
 

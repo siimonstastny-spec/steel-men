@@ -1,0 +1,113 @@
+{
+  "_doc": "Tutorial steps of mission M01 for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md. Texts: src/i18n/campaign.tutorial.*.js. Guide lines are dubbed into sounds/dub/<voice.campaign>/<voice.mission>/<id>.mp3 (default i18n key dlg.<mission>.<id>).",
+  "id": "m01",
+  "voice": { "campaign": "mercury", "mission": "M01" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "doneSeconds": 10
+  },
+  "doneKey": "tutorial.m01.done",
+  "doneLine": { "id": "t9", "speaker": "ilja", "seconds": 3 },
+  "steps": [
+    {
+      "id": "select",
+      "textKey": "tutorial.m01.select",
+      "impliedByLater": true,
+      "done": { "type": "selected", "of": ["lightLaserHover"], "atLeast": 2 },
+      "highlight": { "units": { "of": ["lightLaserHover"] } },
+      "line": { "id": "t1", "speaker": "dispatcher", "seconds": 5.5 }
+    },
+    {
+      "id": "move",
+      "textKey": "tutorial.m01.move",
+      "keys": { "keyMove": "move" },
+      "impliedByLater": true,
+      "point": { "from": "start", "forward": 55, "side": 0, "radius": 16 },
+      "done": { "type": "near", "of": ["lightLaserHover"], "radius": 22 },
+      "highlight": { "point": true },
+      "line": { "id": "t2", "speaker": "dispatcher", "seconds": 3.5 }
+    },
+    {
+      "id": "selectTruck",
+      "textKey": "tutorial.m01.selectTruck",
+      "impliedByLater": true,
+      "done": { "type": "selected", "of": ["hoverTruck"] },
+      "highlight": { "units": { "of": ["hoverTruck"] } }
+    },
+    {
+      "id": "converter",
+      "textKey": "tutorial.m01.converter",
+      "explainKey": "tutorial.m01.converter.explain",
+      "waitTextKey": "tutorial.m01.converter.wait",
+      "wait": { "type": "structures", "of": ["matterConverter"], "complete": false },
+      "done": { "type": "structures", "of": ["matterConverter"] },
+      "highlight": { "ui": ["matterConverter"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t3", "speaker": "ilja", "seconds": 5.9 }
+    },
+    {
+      "id": "power",
+      "textKey": "tutorial.m01.power",
+      "explainKey": "tutorial.m01.power.explain",
+      "waitTextKey": "tutorial.m01.power.wait",
+      "wait": { "type": "structures", "of": ["solarPanel"], "complete": false },
+      "done": { "type": "structures", "of": ["solarPanel"] },
+      "highlight": { "ui": ["solarPanel"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t6", "speaker": "engineer", "seconds": 6.5 }
+    },
+    {
+      "id": "drill",
+      "textKey": "tutorial.m01.drill",
+      "variants": { "coopA": "tutorial.m01.drill.coopA" },
+      "point": { "deposit": "nearStart" },
+      "done": { "any": [ { "type": "harvesting", "of": ["drillTruck"] }, { "type": "gathered", "resource": "ore", "atLeast": 1 } ] },
+      "highlight": { "units": { "of": ["drillTruck"] }, "point": true },
+      "line": { "id": "t4", "speaker": "ilja", "seconds": 3.8 }
+    },
+    {
+      "id": "delivery",
+      "textKey": "tutorial.m01.delivery",
+      "done": { "type": "gathered", "resource": "ore", "atLeast": 1 },
+      "highlight": { "units": { "of": ["drillTruck"] } },
+      "doneLine": { "id": "t5", "speaker": "dispatcher", "seconds": 4.6 }
+    },
+    {
+      "id": "factory",
+      "textKey": "tutorial.m01.factory",
+      "explainKey": "tutorial.m01.factory.explain",
+      "waitTextKey": "tutorial.m01.factory.wait",
+      "wait": { "type": "structures", "of": ["vehicleFactory"], "complete": false },
+      "done": { "type": "structures", "of": ["vehicleFactory"] },
+      "highlight": { "ui": ["vehicleFactory"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t7", "speaker": "ilja", "seconds": 4 }
+    },
+    {
+      "id": "produce",
+      "textKey": "tutorial.m01.produce",
+      "done": { "any": [ { "type": "command", "types": ["queueUnit"], "kind": "vehicle" }, { "type": "produced", "kind": "vehicle", "atLeast": 1 } ] },
+      "highlight": { "ui": ["lightLaserHover"], "units": { "of": ["vehicleFactory"] }, "unitsUnless": { "type": "selected", "of": ["vehicleFactory"] } }
+    },
+    {
+      "id": "defend",
+      "textKey": "tutorial.m01.defend",
+      "variants": { "coopB": "tutorial.m01.defend.coopB" },
+      "keys": { "keyAttackMove": "attackMove" },
+      "when": { "type": "objective", "id": "waves", "state": ["active", "done"] },
+      "done": { "any": [ { "type": "command", "types": ["attackMove", "attack"] }, { "type": "objective", "id": "waves", "state": "done" } ] },
+      "highlight": { "units": { "of": ["lightLaserHover"] } },
+      "line": { "id": "t8", "speaker": "dispatcher", "seconds": 5.3 }
+    },
+    {
+      "id": "groups",
+      "textKey": "tutorial.m01.groups",
+      "keys": { "keyGroup": "controlGroup1" },
+      "optional": true,
+      "done": { "type": "groups", "atLeast": 1 }
+    }
+  ]
+}

@@ -159,6 +159,7 @@ let k5Ui = null; // [K5] mechanics HUD / effects / cutscene (src/ui/campaign/k5U
 let k10Ui = null; // [K10] VORTEX / COUNT UI
 let k8Ui = null; // [K8] ARTY / SHIELD / FLOOD effects (src/ui/campaign/k8/k8Ui.js)
 let campaignHud = null; // [K2] in-game campaign layer (objectives, dialog, timers, mission end) of the running mission
+let tutorialCoach = null; // [UPR2b] tutorial guide of the running mission (UI only, reads world.scenario.tutorial)
 
 /** [J1] player text of a failed restore (hash mismatch / incompatible save / anything else) */
 function restoreErrorText(err) {
@@ -229,6 +230,7 @@ window.steelMen = { renderer, world, input, scene, camera, controls, game, minim
 installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/notes/i1-determinism.md)
 installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
+window.steelMen.formation = { run: (opts) => import('./debug/formationProbe.js').then((F) => F.runFormationProbe(opts)) }; // [UPR2] steelMen.formation.run({ scenario: 'gap', n: 8, mode: 'box' })
 window.steelMen.modelBudget = (opts) => import('./procedural/debug/ModelBudget.js').then((B) => B.runModelBudget(opts)); // [B4] model triangle / draw call budget
 window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent, define: defineSoundEvent, preload: preloadSounds, announce, announcer: announcerState, lastAlert: lastAlertPosition, startLoop, setLoopPosition, stopLoop, loops: loopStats, respond }; // [A6] steelMen.sound.play('shotCannon'), [Z1], [Z4]
 input.onJumpToAlert = () => { const p = lastAlertPosition(); if (p) cameraKeys.focus(p); }; // [Z1]
@@ -480,6 +482,7 @@ async function startGame(settings) {
   game.startSet = null; // [N15] validated below, once stats.json is loaded (menu / profile / host message value)
   fixedPlayerOptions = Boolean(settings.fixedPlayerOptions); // [K1] determinism harness
   // [K1] campaign mission: the previous scenario goes first, then the mission derives the ordinary settings (DESIGN.md 4.1)
+  tutorialCoach?.dispose(); tutorialCoach = null; // [UPR2b] before the HUD it draws into
   campaignHud?.dispose();
   campaignHud = null;
   k5Ui?.dispose(); k5Ui = null; // [K5]
@@ -672,7 +675,7 @@ async function prepareCampaign(c) {
   data.campaign = c.campaignId ? await loadCampaign(c.campaignId) : null; // ?mission=<id> test missions belong to no campaign
   data.campaignInfo = data.campaign; // [K2] mission order for the progress (CampaignHud), also of the debug campaign
   if (data.campaign?.debug) data.campaign = null; // debug test campaign (menu ?testCampaign=1): no tech filter, the mission's own profile
-  const { def, errors } = validateMission(c.mission, data, { coop: Boolean(c.coop) });
+  const { def, errors } = validateMission(c.mission, data, { coop: Boolean(c.coop), tutorial: c.tutorial === true }); // [UPR2b] tutorial = start option
   if (errors?.length) console.warn(`[K1] mission ${c.missionId}:`, errors);
   if (!def) throw new Error(`mission ${c.missionId} is not valid`);
   return { def, data, settings: missionSettings(c, def) };
@@ -767,6 +770,16 @@ async function setupCampaignHud(c) {
     onCameraLook: (p) => cameraKeys.focus(p),
     submit: (cmd) => commandBus.submit(cmd),
   });
+  // [UPR2b] tutorial guide (docs/notes/upr2b-tutorial-coach.md); only for a mission started with its tutorial on
+  if (!world.scenario?.tutorial) return;
+  const [{ TutorialCoach }, { TutorialMarkers }] = await Promise.all([
+    import('./ui/campaign/TutorialCoach.js'), import('./ui/campaign/TutorialMarkers.js')]);
+  tutorialCoach = new TutorialCoach({
+    world, input, commandBus, hud: campaignHud,
+    markers: new TutorialMarkers({ scene, camera, minimap, world }),
+    team: () => localTeam(), role: coopMatch?.role ?? null, getStats: () => game.match?.stats ?? null,
+  });
+  window.steelMen.tutorialCoach = tutorialCoach;
 }
 
 /** [K5] mechanics HUD / effects / cutscene (src/ui/campaign/k5Ui.js); does nothing without world.scenario.k5 / k5cine */
@@ -794,6 +807,7 @@ async function startMissionById(id, opts = {}) {
   const s = { campaign: {
     campaignId: opts.campaign ?? null, missionId: mission?.id ?? id, mission,
     difficulty: opts.difficulty ?? 'normal', coop: Boolean(opts.coop), autopilot: Boolean(opts.autopilot),
+    tutorial: Boolean(opts.tutorial), // [UPR2b] ?tutorial=1
   } };
   lastSoloSettings = s;
   world.paused = false;
@@ -994,6 +1008,7 @@ async function showMenu() {
       try {
         await startMissionById(urlMissionId(), {
           campaign: p.get('campaign'), difficulty: p.get('difficulty') ?? undefined, coop: p.get('coop') === '1', autopilot: p.get('autopilot') === '1',
+          tutorial: p.get('tutorial') === '1', // [UPR2b]
         });
       } finally { loading.hide(); }
     } else {
@@ -1484,6 +1499,7 @@ renderer.setAnimationLoop((time) => { // time = rAF timestamp (same clock as per
   superweaponFx.update(dt);
   minimap.update(dt);
   campaignHud?.update(dt); // [C1-4] objective markers (world pin + minimap)
+  tutorialCoach?.update(dt); // [UPR2b] tutorial steps + markers
   statsBar.update(dt);
   input.cleanSelection();
   cameraKeys.update(dt);

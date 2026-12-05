@@ -190,7 +190,8 @@ export class GameSounds {
     const out = this.#teamOut(team); // surrender / disconnect / elimination removes everything: no burst of losses
     for (const u of this.hp.keys()) {
       if (!gone(u) && u.team === team) continue;
-      if (!out && u.team === team && (u.destroyed || u.dead)) { // [Z4] destroyed, not boarded / sold / captured
+      // [Z4] destroyed, not boarded / sold / captured; [UPR2-W4] nor a wall segment rebuilt into a gate (upgradeGate: .upgraded)
+      if (!out && u.team === team && (u.destroyed || u.dead) && !u.upgraded) {
         if (u.isStructure) lostBuilding ??= u;
         else if (isCrewUnit(u)) { if (!u.inside) lostCrew ??= u; } // a crew inside a mech: the mech's loss is reported
         else lostUnit ??= u;

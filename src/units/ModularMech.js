@@ -29,6 +29,7 @@ import { approachBay, updateService, activeRepairers, isServiceBay } from '../ga
 import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { mayCapture } from './Crew.js'; // [P2711-W1] capture of an enemy crewless mech
+import { discardPart } from './ArmWreck.js'; // [UPR2-W4] a detached arm without a wreck
 
 const DEG = Math.PI / 180;
 
@@ -230,7 +231,7 @@ export class ModularMech extends THREE.Group {
    */
   canBoardBy(crew, explicit = false) {
     if (this.destroyed || this.crew !== null || this.bay || (!explicit && this.reboardBlock > 0)) return false;
-    return crew.team === this.team || mayCapture(crew, this);
+    return crew.team === this.team || mayCapture(crew, this, explicit);
   }
 
   /** [P2711-W1] Team whose colours the mech wears (the owner's, or the original owner's after a capture) */
@@ -313,8 +314,11 @@ export class ModularMech extends THREE.Group {
     this.reboardBlock = 0;
     for (const part of Object.values(this.parts)) part.setStats(partStats(part.stats.path, part.key, this.race, team));
     for (const u of this.world?.units ?? []) {
-      // [P2711] attacks of the new side end; guard / repair / other orders of the old side on this mech end too
-      if (u !== this && u.order?.target === this && (u.order.type === 'attack' ? !areEnemies(u, this) : areEnemies(u, this))) u.order = null;
+      // [P2711][UPR2-W4] attacks that are no longer against an enemy end (new side, and allies of the new owner); guard /
+      // repair / other orders of any team except the new owner on this mech end too (old owner, now enemy or ally)
+      const o = u !== this ? u.order : null;
+      if (o?.target !== this) continue;
+      if (o.type === 'attack' ? !areEnemies(u, this) : u.team !== team) u.order = null;
     }
     this.#refreshTeamRing();
   }
@@ -372,7 +376,7 @@ export class ModularMech extends THREE.Group {
   /** Drops a mounted arm on the ground as a wreck (it keeps its HP and can be picked up again) */
   dropArm(slot) {
     if (!this.active || !this.parts[slot]) return null;
-    return this.detachArm(slot, false); // the player's own choice: no "part lost" alert
+    return this.detachArm(slot, false, null); // the player's own choice: no "part lost" alert, always leaves a wreck
   }
 
   /** Called by Crew when its rank changes – experience bonuses apply immediately */
@@ -396,15 +400,19 @@ export class ModularMech extends THREE.Group {
     }
   }
 
-  /** Odpojí ruku ze slotu a pustí ji na zem jako vrak */
-  detachArm(slot, alert = true) {
+  /**
+   * Odpojí ruku ze slotu a pustí ji na zem jako vrak.
+   * [UPR2-W4] wreckChance = chance that the arm leaves a wreck (World.rollWreck: damped by the number of wrecks on the map);
+   * without a wreck the arm still comes off the mech and simply disappears. null = no roll (the player's own drop).
+   */
+  detachArm(slot, alert = true, wreckChance = 1) {
     const part = this.parts[slot];
     if (!part) return null;
     delete this.parts[slot];
     play('armDropped', { position: this.position });
     let wreck = null;
-    if (this.world) wreck = this.world.spawnWreck(part, this);
-    else { part.object.removeFromParent(); part.mech = null; }
+    if (this.world && (wreckChance === null || this.world.rollWreck(wreckChance))) wreck = this.world.spawnWreck(part, this);
+    else discardPart(part); // [UPR2-W4] no wreck: the part's own materials are released
     this.#refreshStats(); // lighter mech = faster, one weapon less
     if (!this.destroyed) this.#rebuildAnimation();
     // [N7] UI notice only (HUD alert, badge, minimap marker): reads nothing back, changes nothing in the simulation.
@@ -435,7 +443,13 @@ export class ModularMech extends THREE.Group {
     } else {
       this.crew = null; // crew dies with the mech
     }
-    for (const slot of ARM_SLOTS) this.detachArm(slot);
+    // [UPR2-W4] an arm that still has HP flies off only with a chance (rules.combat.armDetachOnDeathChance, seeded) and
+    // leaves a wreck only if the wreck damping lets it; a broken arm (0 HP) stays on the hulk
+    const armChance = getStats().rules.combat.armDetachOnDeathChance ?? 1;
+    for (const slot of ARM_SLOTS) {
+      const arm = this.parts[slot];
+      if (arm?.alive && (!this.world || this.world.rng.next() < armChance)) this.detachArm(slot);
+    }
     this.#throwOffSalvage();
     for (const part of Object.values(this.parts)) part.setCharred(true);
     this.procVisual?.setCharred(true); // [proc-robot] hides the slots that flew off, darkens the whole robot
@@ -457,7 +471,8 @@ export class ModularMech extends THREE.Group {
     const killerTeam = this.lastAttacker?.team ?? null;
     const dropChance = (k) => (killerTeam === null ? chance[k] : teamRule(killerTeam, `salvageDrop.${k}`)) ?? 0;
     const rng = this.world.rng; // seeded – which loot survives is simulation state
-    const drop = ['torso', 'legs'].filter((k) => this.parts[k]?.alive && rng.next() < dropChance(k));
+    // [UPR2-W4] the loot chance is damped by the number of wrecks on the map (World.rollWreck)
+    const drop = ['torso', 'legs'].filter((k) => this.parts[k]?.alive && this.world.rollWreck(dropChance(k)));
     if (drop.includes('legs') && this.parts.torso && !drop.includes('torso')) {
       const torso = this.parts.torso;
       delete this.parts.torso;

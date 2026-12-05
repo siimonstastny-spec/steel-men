@@ -264,3 +264,100 @@ registerCondition('coop', { evaluate: (sc, c) => sc.coop === (c.is ?? true) });
 registerCondition('difficulty', {
   evaluate: (sc, c) => (Array.isArray(c.is) ? c.is.includes(sc.difficulty) : sc.difficulty === c.is),
 });
+
+// ---------- [UPR2b] tutorial mission (docs/notes/upr2b-tutorial-sim.md) ----------
+
+/** { type: 'tutorial', is?: true|false, id? } – a tutorial is running (world.scenario.tutorial, a start choice); id = that one */
+registerCondition('tutorial', {
+  compile(c, ctx, path) {
+    if (c.is != null && typeof c.is !== 'boolean') ctx.error(`${path}.is: true / false expected`);
+    if (c.id != null && typeof c.id !== 'string') ctx.error(`${path}.id: tutorial id expected`);
+  },
+  evaluate(sc, c) {
+    const on = c.id != null ? sc.tutorial === c.id : sc.tutorial != null;
+    return on === (c.is ?? true);
+  },
+});
+
+/**
+ * Ore / energy MINED by every team since the mission start (Economy.add kind 'mined': drill trucks at deposits, deep
+ * extractors), as credited after the economy factors. Building income (the matter converter's own ore, solar panels) and
+ * start / refund / tribute flows do not count – MatchStats.gathered mixes in the income, so it cannot tell "the first ore
+ * delivery" from "the converter stands". Created by the first `gathered` condition of a mission (prepare), lives as a scenario
+ * extension instance (hashInto, dispose). It sits on Economy.onFlow as an accessor: whoever sets onFlow (MatchStats.begin,
+ * before or after) becomes `next` and still gets every call – the order of installation does not matter.
+ */
+class MinedTracker {
+  constructor(sc) {
+    this.eco = sc.world.economy;
+    this.tutorialOn = sc.tutorial != null; // [QA-UPR2b 6] constant for the whole mission (start choice)
+    const n = sc.teamCount;
+    this.mined = { ore: new Float64Array(n), energy: new Float64Array(n) };
+    this.next = this.eco.onFlow ?? null;
+    this.tap = (team, resource, change, kind) => {
+      if (kind === 'mined' && change > 0) {
+        const list = this.mined[resource];
+        if (list && team >= 0 && team < list.length) list[team] += change;
+      }
+      this.next?.(team, resource, change, kind);
+    };
+    Object.defineProperty(this.eco, 'onFlow', {
+      configurable: true, enumerable: true, get: () => this.tap, set: (fn) => { this.next = fn ?? null; },
+    });
+  }
+
+  amount(team, resource) { return this.mined[resource]?.[team] ?? 0; }
+
+  hashInto(mix) {
+    // [QA-UPR2b 6] only with a tutorial on: a run without it hashes as if the tracker did not exist (mined ore is already in
+    // the economy accounts, so a desync would show there anyway)
+    if (!this.tutorialOn) return;
+    for (let k = 0; k < RESOURCES.length; k++) {
+      const list = this.mined[RESOURCES[k]];
+      for (let i = 0; i < list.length; i++) mix(Math.round(list[i] * 1000));
+    }
+  }
+
+  dispose() {
+    if (!this.eco) return;
+    const next = this.next;
+    delete this.eco.onFlow;
+    if (next) this.eco.onFlow = next;
+    this.eco = null;
+    this.next = null;
+  }
+}
+const MINED_TRACKERS = new WeakMap(); // Scenario -> MinedTracker (one per mission, shared by every `gathered`)
+/** [UPR2b] Read only (TutorialCoach): ore / energy mined by one team in this mission; 0 when the mission has no `gathered` tracker */
+export const minedAmount = (sc, team, res) => MINED_TRACKERS.get(sc)?.amount(team, res) ?? 0;
+
+function minedTracker(sc) {
+  let tr = MINED_TRACKERS.get(sc);
+  if (!tr && sc.world?.economy) {
+    tr = new MinedTracker(sc);
+    MINED_TRACKERS.set(sc, tr);
+    sc.ext.push(tr); // Scenario.hashInto / dispose walk sc.ext (created in the constructor before the prepare hooks)
+  }
+  return tr ?? null;
+}
+
+/** { type: 'gathered', side, resource: 'ore'|'energy', atLeast / atMost / eq } – mined by the side's teams (sum). The first ore
+ *  delivery = atLeast 1 (default without a comparison: > 0). */
+registerCondition('gathered', {
+  compile(c, ctx, path) {
+    ctx.checkSide(c.side ?? '@players', `${path}.side`);
+    if (!RESOURCES.includes(c.resource ?? 'ore')) ctx.error(`${path}.resource: ${RESOURCES.join(' / ')} expected`);
+  },
+  prepare(sc, c) { // non-enumerable: the tracker holds the economy (a def must stay JSON-safe)
+    Object.defineProperty(c, '_tracker', { value: minedTracker(sc), enumerable: false, configurable: true, writable: true });
+  },
+  evaluate(sc, c) {
+    const tr = c._tracker;
+    if (!tr) return false;
+    const teams = sc.teams(c.side ?? '@players');
+    const r = c.resource ?? 'ore';
+    let sum = 0;
+    for (let i = 0; i < teams.length; i++) sum += tr.amount(teams[i], r);
+    return c.atLeast == null && c.atMost == null && c.eq == null ? sum > 0 : compare(sum, c);
+  },
+});

@@ -304,14 +304,16 @@
     { "key": "s", "index": 2, "id": "s2", "type": "salvage", "substrate": "%", "rect": [212, 128, 215, 131], "col": 214, "row": 130, "cells": 16, "label": "Vraky dřívějšího konvoje u silnice" },
     { "key": "s", "index": 3, "id": "s3", "type": "salvage", "substrate": "%", "rect": [152, 132, 155, 135], "col": 154, "row": 134, "cells": 16, "label": "Vraky dřívějšího konvoje u silnice" },
     { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": ".", "rect": [224, 120, 235, 139], "col": 230, "row": 130, "cells": 240, "label": "Nakládací plocha u ramp – sem musí dojet konvoj (cíl)" },
-    { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [60, 124, 67, 135], "col": 64, "row": 130, "cells": 96, "label": "Hlavní most přes trhlinu (3 znaky) – po zničení přejdou jen hovery a letectvo" },
-    { "key": "y", "index": 1, "id": "y1", "type": "destructible", "substrate": "=", "rect": [56, 84, 63, 91], "col": 60, "row": 88, "cells": 64, "label": "Úzká lávka přes trhlinu na severu (2 znaky) – boční přechod, po zničení jen hover" }
+    { "key": "x", "index": 1, "id": "x1", "type": "destructible", "substrate": "=", "rect": [60, 124, 67, 135], "col": 64, "row": 130, "cells": 96, "label": "[object] Hlavní most přes trhlinu (3 znaky) – po zničení přejdou jen hovery a letectvo" },
+    { "key": "y", "index": 1, "id": "y1", "type": "destructible", "substrate": "=", "rect": [56, 84, 63, 91], "col": 60, "row": 88, "cells": 64, "label": "[object] Úzká lávka přes trhlinu na severu (2 znaky) – boční přechod, po zničení jen hover" }
   ],
   "zones": { "built": [[236, 80, 247, 95], [244, 120, 255, 139], [236, 164, 247, 179]], "liquid": [], "builtKinds": [{ "kind": "ship", "marker": "r1", "rects": [[236, 80, 247, 95]] }, { "kind": "ship", "marker": "r2", "rects": [[244, 120, 255, 139]] }, { "kind": "ship", "marker": "r3", "rects": [[236, 164, 247, 179]] }],
     "structures": [
       { "id": 1, "role": "object", "kind": "launchramp", "culture": "", "rects": [[236, 80, 247, 95]], "dir": 1, "state": "intact", "marker": "r1", "seed": 3225512650 },
       { "id": 2, "role": "object", "kind": "launchramp", "culture": "", "rects": [[244, 120, 255, 139]], "dir": 3, "state": "intact", "marker": "r2", "seed": 3208735031 },
-      { "id": 3, "role": "object", "kind": "launchramp", "culture": "", "rects": [[236, 164, 247, 179]], "dir": 1, "state": "intact", "marker": "r3", "seed": 3191957412 }
+      { "id": 3, "role": "object", "kind": "launchramp", "culture": "", "rects": [[236, 164, 247, 179]], "dir": 1, "state": "intact", "marker": "r3", "seed": 3191957412 },
+      { "id": 4, "role": "object", "kind": "bridge", "culture": "", "rects": [[60, 124, 67, 135]], "dir": 0, "state": "intact", "marker": "x1", "seed": 3175179793 },
+      { "id": 5, "role": "object", "kind": "bridge", "culture": "", "rects": [[56, 84, 63, 91]], "dir": 0, "state": "intact", "marker": "y1", "seed": 3158402174 }
     ] },
   "blueprint": "docs/maps/blueprints/C_M06.txt",
   "rows": [

@@ -10,7 +10,7 @@ import { issueOrder, clearQueue, queueOf, playerOrder } from '../../units/OrderQ
 import { isTargetable, areEnemies, canEngage } from '../Combat.js';
 import { canRepairTarget, isServiceBay, repairInterruptible } from '../Repair.js';
 import { isCrewBay, crewBayAt } from '../BayCrew.js';
-import { beginGroup, joinGroup, endGroup } from '../Formation.js';
+import { beginGroup, joinGroup, endGroup, snapSlots } from '../Formation.js';
 import { canCrewBoard } from '../../units/Crew.js'; // [P2711-W1] board / capture rule
 
 const DEBUG_XP = 100;             // XP of the debugXp command
@@ -236,6 +236,12 @@ const withCap = (unit, cap, start, slot = null, spacing = 0) => () => {
   return result;
 };
 
+/**
+ * [UPR2] Spot of a shaped formation (collected first, snapped by Formation.snapSlots, then given): x / z = the end spot
+ * (moved when blocked), sx / sz = the spot in the shape (the live march offsets, Formation.joinGroup)
+ */
+const shapeSpot = (unit, p, spacing) => ({ unit, x: p.x, z: p.z, sx: p.x, sz: p.z, spacing, fixed: false });
+
 /** [A7b] Runs `body` building a marching group (Formation.js) when `march`; the group starts after the last order */
 function marching(march, centre, dir, cap, body) {
   if (!march) { body(); return; }
@@ -276,17 +282,21 @@ registerCommand('move', {
       for (const kind of blocks) total += slotsFor(mode, groups[kind].length, FORMATION_SPACING[kind]).depth;
       // [A7b] the group marches (one leader path, Formation.js)
       marching(FORMATION.marchOrders.includes('move'), cmd.point, dir, cap, () => {
+        const spots = [];
         let cursor = -total / 2; // distance behind the point of the front edge of the next block
         for (const kind of blocks) {
           const spacing = FORMATION_SPACING[kind];
           const depth = slotsFor(mode, groups[kind].length, spacing).depth;
           const back = cursor + depth / 2;
           const centre = { x: cmd.point.x - dir.x * back, z: cmd.point.z - dir.z * back };
-          shapedFormation(groups[kind], mode, spacing, centre, dir, (u, p) => {
-            const target = toVec(world, p.x, p.z);
-            give(u, 'move', { target }, withCap(u, cap, () => u.moveTo(target), p, spacing), cmd.queued);
-          });
+          shapedFormation(groups[kind], mode, spacing, centre, dir, (u, p) => spots.push(shapeSpot(u, p, spacing)));
           cursor += depth + FORMATION.kindGap;
+        }
+        snapSlots(world, spots, cmd.point, cmd.team); // [UPR2] blocked end spots -> nearest free reachable ones
+        for (const s of spots) {
+          const u = s.unit;
+          const target = toVec(world, s.x, s.z);
+          give(u, 'move', { target }, withCap(u, cap, () => u.moveTo(target), s, s.spacing), cmd.queued);
         }
       });
       return;
@@ -320,7 +330,10 @@ function registerPointOrder(type, method) {
       const dir = facingOf(cmd) ?? headingTo(fighters, cmd.point);
       const march = FORMATION.marchOrders.includes(type); // [A7b] attack-move marches as a group, patrol keeps the P1 shape
       marching(march, cmd.point, dir, cap, () => {
-        shapedFormation(fighters, mode, MECH.groupSpacing, cmd.point, dir, (u, p) => place(u, p, cap, march ? p : null));
+        const spots = [];
+        shapedFormation(fighters, mode, MECH.groupSpacing, cmd.point, dir, (u, p) => spots.push(shapeSpot(u, p, MECH.groupSpacing)));
+        snapSlots(world, spots, cmd.point, cmd.team); // [UPR2] blocked end spots -> nearest free reachable ones
+        for (const s of spots) place(s.unit, s, cap, march ? s : null);
       });
     },
   });
@@ -353,7 +366,10 @@ registerCommand('guard', {
     if (mode === FORMATION.defaultMode) { formation(units, MECH.groupSpacing, cmd.point, place); return; }
     const cap = slowestSpeed(units);
     const dir = facingOf(cmd) ?? headingTo(units, cmd.point); // [A7b] front by right-drag
-    shapedFormation(units, mode, MECH.groupSpacing, cmd.point, dir, (u, p) => place(u, p, cap));
+    const spots = [];
+    shapedFormation(units, mode, MECH.groupSpacing, cmd.point, dir, (u, p) => spots.push(shapeSpot(u, p, MECH.groupSpacing)));
+    snapSlots(world, spots, cmd.point, cmd.team); // [UPR2] blocked end spots -> nearest free reachable ones
+    for (const s of spots) place(s.unit, s, cap);
   },
 });
 

@@ -35,10 +35,23 @@ export default {
   'campaignUi.notOpen': 'You do not have this mission open; completing it will not unlock the next mission for you.', // [K7] wording from kampan-coop.md 4
   // [K7] co-op campaign (docs/notes/k7-ui.md, k7-sim.md)
   'campaignUi.coop.title': 'Co-op',
-  'campaignUi.coop.intro': 'Play the campaign with two players. One creates a game, the other joins with the code. The host picks the mission.',
+  'campaignUi.coop.intro': 'Play the campaign with two players. One creates a game, the other picks it from the room list or joins with the code. The host picks the mission.',
   'campaignUi.coop.play': 'Play with two',
   'campaignUi.coop.create': 'Create game',
-  'campaignUi.coop.join': 'Join with a code',
+  'campaignUi.coop.join': 'Join a game',
+  // [UPR2] co-op room list (docs/notes/upr2-coop-rooms.md)
+  'campaignUi.coop.rooms.title': 'Open rooms',
+  'campaignUi.coop.rooms.searching': 'Looking for rooms…',
+  'campaignUi.coop.rooms.empty': 'No open rooms',
+  'campaignUi.coop.rooms.col.mission': 'Mission',
+  'campaignUi.coop.rooms.noMission': 'No mission chosen yet',
+  'campaignUi.coop.rooms.publicHint': 'A public room is shown in the co-op room list. The password is never published.',
+  // [UPR2b] tutorial switch + Mercury recommendation (docs/notes/upr2b-tutorial-sim.md)
+  'campaignUi.tutorial.on': 'Tutorial: on',
+  'campaignUi.tutorial.off': 'Tutorial: off',
+  'campaignUi.tutorial.hint': 'The tutorial guides your first steps; enemy waves start once you are mining (15 minutes at the latest).',
+  'campaignUi.tutorial.recommend': 'The Mercury tutorial campaign is recommended first. Play another campaign anyway?',
+  'campaignUi.tutorial.recommendOk': 'OK',
   'campaignUi.coop.load': 'Load co-op game',
   'campaignUi.coop.connecting': 'Connecting…',
   'campaignUi.coop.unavailable': 'Co-op is not available (the network part is missing).',

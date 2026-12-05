@@ -3,13 +3,16 @@
 //   grid.show({ title, back, tabs, items, summary, action })
 //     items:   [{ icon, label, tip, hotkey, disabled, on, pending, onClick, onContext } | null (empty slot)]
 //              onClick receives { shift } (modifier keys of the click)
-//     tabs:    [{ label, on, onClick }]               optional row above the cells
+//              id (building / vehicle / part id from stats.json) → data-id; the tutorial highlight (tutorialHighlight.js) marks by it
+//     tabs:    [{ label, on, onClick, ids? }]         optional row above the cells; ids = item ids reachable through this tab
+//              (the tab is highlighted when a highlighted item is not on the current page)
 //     back:    () => {}                               optional "back" button in the title
 //     summary: [{ label, value, warn }]               optional rows under the cells
 //     action:  { label, tip, disabled, onClick }      optional wide button at the bottom
 // The DOM is rebuilt only when the visible content changes, so buttons keep hover / focus between refreshes.
 import { t, onLanguageChange } from '../i18n/i18n.js';
-import { HUD_LABEL, ICON_RENDERER } from '../config.js';
+import { HUD_LABEL, ICON_RENDERER, TUTORIAL_FX } from '../config.js';
+import { getUiHighlight, onUiHighlightChange } from './tutorialHighlight.js';
 import { setHtmlKeepScroll } from './scrollKeep.js';
 import { iconHtml } from './icons.js';
 import { codeAttr, slotNumberHtml } from './markings.js';
@@ -72,6 +75,8 @@ export class OptionGrid {
     // a language change: the next show() redraws with the new texts (and fits them); webfonts arriving later change text widths too
     this.offLanguage = onLanguageChange(() => { this.signature = ''; });
     document.fonts?.ready.then(() => { if (this.resizeObserver) this.#fitLabels(); });
+    // [UPR2b] a changed tutorial highlight redraws the grid at once (not only with the next HUD refresh)
+    this.offHighlight = onUiHighlightChange(() => { if (this.view) this.show(this.view); });
   }
 
   /** Stops watching the panel width */
@@ -80,6 +85,8 @@ export class OptionGrid {
     this.resizeObserver = null;
     this.offLanguage?.();
     this.offLanguage = null;
+    this.offHighlight?.();
+    this.offHighlight = null;
   }
 
   show(view) {
@@ -184,20 +191,29 @@ export class OptionGrid {
   #html({ title = '', back, tabs = [], items = [], summary = [], action } = {}) {
     const slots = Math.max(items.length, this.minRows * this.columns);
     const cells = [];
+    // [UPR2b] tutorial highlight: cells whose id is highlighted pulse, the rest of the grid is dimmed (only when this grid holds a
+    // highlighted cell or a tab that leads to one); applied here, so every redraw of the menu keeps it
+    const marked = getUiHighlight();
+    const hit = (id) => Boolean(marked) && id !== undefined && marked.includes(id);
+    const cellHit = marked ? items.some((it) => it && hit(it.id)) : false;
+    const tabHit = marked && !cellHit ? tabs.map((tb) => Boolean(!tb.on && tb.ids?.some(hit))) : [];
+    const dimming = cellHit || tabHit.includes(true);
     for (let i = 0; i < slots; i++) {
       const it = items[i];
       if (!it) { cells.push('<button class="hud-cell empty" tabindex="-1"></button>'); continue; }
-      const cls = ['hud-cell', it.on ? 'on' : '', it.pending ? 'pending' : '', it.iconUrl ? 'big-ico' : ''].join(' ');
+      const lit = cellHit && hit(it.id);
+      const cls = ['hud-cell', it.on ? 'on' : '', it.pending ? 'pending' : '', it.iconUrl ? 'big-ico' : '',
+        lit ? TUTORIAL_FX.pulseClass : dimming ? TUTORIAL_FX.dimClass : ''].join(' ');
       const full = plainLabel(it.label);
       const short = it.shortLabel && it.shortLabel !== it.label ? plainLabel(it.shortLabel) : '';
-      cells.push(`<button class="${cls}" data-i="${i}"${it.variant ? ` data-variant="${esc(it.variant)}"` : ''} title="${esc(it.tip)}" ${it.disabled ? 'disabled' : ''}>`
+      cells.push(`<button class="${cls}" data-i="${i}"${it.id !== undefined ? ` data-id="${esc(it.id)}"` : ''}${it.variant ? ` data-variant="${esc(it.variant)}"` : ''} title="${esc(it.tip)}" ${it.disabled ? 'disabled' : ''}>`
         + `${slotNumberHtml(i)}<span class="ico">${it.iconUrl ? `<img class="ico-img" src="${esc(it.iconUrl)}" alt="">` : iconHtml(it.icon)}</span><span class="lbl"${short ? ` data-full="${esc(full)}" data-short="${esc(short)}"` : ''}>${esc(full)}</span>`
         + (it.hotkey ? `<kbd>${esc(it.hotkey)}</kbd>` : '') + '</button>');
     }
     const head = title || back
       ? `<h3${codeAttr('grid', items.reduce((n, it) => n + (it ? 1 : 0), 0))}>${esc(title)}${back ? `<button class="hud-back" data-back="1">${esc(t('grid.back'))}</button>` : ''}</h3>` : '';
     const tabRow = tabs.length
-      ? `<div class="hud-tabs">${tabs.map((tb, i) => `<button class="${tb.on ? 'on' : ''}" data-tab="${i}">${esc(tb.label)}</button>`).join('')}</div>` : '';
+      ? `<div class="hud-tabs">${tabs.map((tb, i) => `<button class="${[tb.on ? 'on' : '', tabHit[i] ? TUTORIAL_FX.tabClass : ''].join(' ').trim()}" data-tab="${i}">${esc(tb.label)}</button>`).join('')}</div>` : '';
     const sum = summary.length
       ? `<div class="hud-summary" data-scroll-key="summary">${summary.map((r) => `<div class="${r.warn ? 'warn' : ''}"><span>${esc(r.label)}</span><b>${esc(r.value)}</b></div>`).join('')}</div>` : '';
     const act = action

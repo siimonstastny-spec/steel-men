@@ -116,7 +116,8 @@
         "missHitsInPath": true
       },
       "hitLocationWeights": { "torso": 0.4, "legs": 0.3, "leftArm": 0.15, "rightArm": 0.15 },
-      "brokenArmDetachChance": 0.1,
+      "brokenArmDetachChance": 0.04,
+      "armDetachOnDeathChance": 0.25,
       "damageSyncThreshold": 0.4,
       "deflect": { "maxChance": 0.45, "reflectDamageFactor": 1 }
     },
@@ -131,7 +132,7 @@
       }
     },
     "friendlyFire": { "reducedFactor": 0.5 },
-    "wrecks": { "damageFactor": 1 },
+    "wrecks": { "damageFactor": 1, "dampStart": 40, "dampStep": 20, "dampFactor": 0.5 },
     "effects": {
       "splashEffectFactor": 1,
       "stunMaxDuration": 4,

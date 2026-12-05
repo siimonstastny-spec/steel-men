@@ -2,12 +2,16 @@
 // data file is locked), mission route map (open / done / locked + highest difficulty finished), difficulty choice, Briefing.
 // Progress comes from src/core/CampaignProgress.js. Nothing here touches the simulation. The DOM is redrawn only on events
 // (data loaded, click, key, language change = MainMenu re-attach). Mouse and keyboard: Tab / arrows / Enter, Esc = back.
-import { SCENARIO } from '../../config.js';
+// [UPR2b] Until TUTORIAL.recommendedMission of TUTORIAL.recommendedCampaign is won, only that campaign is highlighted and picking
+// another one asks first (ConfirmDialog); the co-op host publishes the briefing's tutorial switch with the mission choice.
+import { SCENARIO, TUTORIAL } from '../../config.js';
 import { t } from '../../i18n/i18n.js';
 import { getStats } from '../../data/Stats.js';
 import {
   CAMPAIGN_DIFFICULTIES, isOpen, progress, setOrder, getDifficulty, setDifficulty,
 } from '../../core/CampaignProgress.js';
+import { isTutorialOn } from '../../core/Profile.js'; // [UPR2b]
+import { confirmDialog } from '../ConfirmDialog.js'; // [UPR2b]
 import { iconHtml } from '../icons.js';
 import { Briefing } from './Briefing.js';
 import { CoopLobby, coopStripHtml, partnerHtml } from './CoopLobby.js'; // [K7] co-op entry, status strip
@@ -92,6 +96,7 @@ export class CampaignMenu {
     this.disposed = false;
     this.prologue = null;       // [PRO1] running SolarPrologue (solo only)
     this.briefToken = 0;       // drops a mission fetch that finished after Back / another mission
+    this.otherCampaignOk = false; // [UPR2b] the player confirmed another campaign than the recommended one (asked once per page)
     this.onKey = (e) => this.#key(e);
     this.onClick = (e) => this.#click(e);
   }
@@ -110,6 +115,7 @@ export class CampaignMenu {
       canStart: this.canStart,
       onReady: (ready) => this.#coopCall((s) => s.setReady(ready)), // [K7]
       onCoopStart: () => this.#sess()?.start(),                      // [K7]
+      onTutorial: (on) => this.#coopTutorial(on),                    // [UPR2b]
     });
     this.coopCtl?.attach(el.querySelector('[data-cmp-view="coop"]')); // [K7]
     el.addEventListener('click', this.onClick);
@@ -282,7 +288,15 @@ export class CampaignMenu {
     if (!c || typeof c !== 'object') return null;
     const m = this.#campaign(String(c.campaignId))?.missions.find((x) => x.id === c.missionId && x.file);
     if (!m || !CAMPAIGN_DIFFICULTIES.includes(c.difficulty)) return null;
-    return { campaignId: String(c.campaignId), missionId: m.id, difficulty: c.difficulty };
+    return { campaignId: String(c.campaignId), missionId: m.id, difficulty: c.difficulty, tutorial: c.tutorial === true }; // [UPR2b]
+  }
+
+  /** [UPR2b] Co-op host switched the tutorial in the briefing: the same mission choice with the new switch (clears the ready flags) */
+  #coopTutorial(on) {
+    const s = this.#sess();
+    if (!s || s.role !== 'host' || this.#isContinueHost()) return;
+    const c = this.#choice();
+    if (c) this.#coopCall((x) => x.setChoice({ ...c, tutorial: Boolean(on) }));
   }
 
   #coopCall(fn) {
@@ -338,18 +352,32 @@ export class CampaignMenu {
     // a loaded save (or a resumed session) goes straight to the briefing of its mission – the host cannot pick another one
     if ((this.autoBrief || this.#isContinueHost()) && this.loaded && this.view === 'map' && this.#choice()) {
       this.autoBrief = false;
-      this.#pickSelection(true);
+      this.#applyRestoredChoice();
       this.#openBriefing();
       return;
     }
     if (this.autoBrief && this.loaded && this.view === 'map') {
       this.autoBrief = false;
-      this.#pickSelection(true);
+      this.#applyRestoredChoice();
       this.#openBriefing();
       return;
     }
     if (this.view === 'briefing') this.#pushBriefingCoop();
     else if (this.view === 'map') this.#renderMap();
+  }
+
+  /**
+   * [UPR2] A restored host session (Next / Retry reload) opens the briefing of the choice it was resumed with: the mission after the
+   * one just played (or the same one for Retry), NOT the profile's first unfinished mission – a reset pick would jump to the
+   * newest open mission when the host already has later ones unlocked. Without a usable choice: the normal pick.
+   */
+  #applyRestoredChoice() {
+    const c = this.#choice();
+    if (!c) { this.#pickSelection(true); return; }
+    this.wanted = null;
+    this.selectedCid = c.campaignId;
+    this.selectedMission = c.missionId;
+    this.difficulty = c.difficulty;
   }
 
   #onCoopLeft() {
@@ -398,6 +426,8 @@ export class CampaignMenu {
       leaveOnBack: !host || this.#isContinueHost(), // a loaded save cannot go back to the map: Back = leave
       // a loaded save is restored from a fresh page only (as in the MP lobby: LobbyScreen.#needsReload) – the guest must reload first
       needsReload: !host && !!st.isContinue && !this.#canRestore(),
+      tutorial: this.#choice()?.tutorial === true, // [UPR2b] the host's published switch (what the mission starts with)
+      tutorialLocked: this.#readOnly(),            // [UPR2b] guest / loaded save: shown, not switched
     };
   }
 
@@ -459,8 +489,11 @@ export class CampaignMenu {
     const p = this.#progressOf(cid);
     const done = d ? d.missions.filter((m) => m.file && p.done[m.id]).length : 0;
     const meta = locked ? t('campaignUi.campaignLocked') : t('campaignUi.progress', { done, total: d.missions.filter((m) => m.file).length });
+    // [UPR2b] beginning of the game: the recommended campaign is marked, the others are dimmed (still clickable, with a question)
+    const rec = !locked && this.#recommendHolds() ? (cid === TUTORIAL.recommendedCampaign ? 'yes' : 'other') : null;
+    const style = [accent ? `--cmp-accent:${accent}` : '', rec === 'other' ? `opacity:${TUTORIAL.otherCampaignOpacity}` : ''].filter(Boolean).join(';');
     return `<button class="cmp-camp" data-campaign="${escapeHtml(cid)}" aria-pressed="${cid === this.selectedCid}"
-        ${locked ? 'disabled' : ''}${accent ? ` style="--cmp-accent:${accent}"` : ''}>
+        ${locked ? 'disabled' : ''}${rec ? ` data-recommend="${rec}"` : ''}${style ? ` style="${style}"` : ''}>
       <span class="cmp-camp-title">${escapeHtml(t(d?.titleKey ?? `campaign.${cid}.title`))}</span>
       <span class="cmp-camp-desc">${escapeHtml(t(`campaign.${cid}.desc`))}</span>
       <span class="cmp-camp-meta">${escapeHtml(meta)}</span>
@@ -535,7 +568,8 @@ export class CampaignMenu {
       if (sess.role !== 'host') return;
       const ok = this.#coopCall((s) => {
         s.setHostProgress(this.#allProgress());
-        if (!keep) s.setChoice({ campaignId: cid, missionId: this.selectedMission, difficulty: this.difficulty });
+        // [UPR2b] tutorial: the host's default for this mission (the briefing switch republishes it)
+        if (!keep) s.setChoice({ campaignId: cid, missionId: this.selectedMission, difficulty: this.difficulty, tutorial: isTutorialOn(cid, this.selectedMission) });
         return true;
       });
       if (!ok) return;
@@ -583,13 +617,13 @@ export class CampaignMenu {
     else if (ds.cmp === 'prologue') this.#playPrologue(); // [PRO1]
     else if (ds.cmp === 'coop') this.#showCoopEntry();
     else if (ds.cmp === 'copycode') this.coopCtl?.copyCode();
+    else if (ds.cmp === 'coopvis') this.coopCtl?.toggleVisibility(); // [UPR2] public / code-only co-op room
     else if (ds.cmp === 'briefing') this.#openBriefing();
     else if (ds.campaign !== undefined) {
       if (ds.campaign === this.selectedCid) return;
-      this.selectedCid = ds.campaign;
-      this.selectedMission = null;
-      this.#pickSelection(true);
-      this.#renderMap();
+      // [UPR2b] another campaign than the recommended (tutorial) one at the beginning: ask first
+      if (this.#asksForCampaign(ds.campaign)) { this.#confirmCampaign(ds.campaign); return; }
+      this.#selectCampaign(ds.campaign);
     } else if (ds.mission !== undefined) {
       if (this.#readOnly()) return; // [K7] read-only for the guest and for the host of a loaded save
       if (ds.mission === this.selectedMission) { this.#openBriefing(); return; } // second click / Enter on the selected node
@@ -601,6 +635,38 @@ export class CampaignMenu {
       setDifficulty(ds.difficulty);
       this.#renderMap();
     }
+  }
+
+  #selectCampaign(cid) {
+    this.selectedCid = cid;
+    this.selectedMission = null;
+    this.#pickSelection(true);
+    this.#renderMap();
+  }
+
+  // ---------- [UPR2b] recommended first campaign ----------
+
+  /** The beginning of the game: the recommended campaign exists and its recommended mission is not won yet (own progress) */
+  #recommendHolds() {
+    const rc = TUTORIAL.recommendedCampaign;
+    return !!this.#campaign(rc) && !progress(rc).done[TUTORIAL.recommendedMission];
+  }
+
+  #asksForCampaign(cid) {
+    return !this.otherCampaignOk && !this.#readOnly() && cid !== TUTORIAL.recommendedCampaign && this.#recommendHolds();
+  }
+
+  /** "The Mercury tutorial campaign is recommended first": OK = go to the chosen campaign, Back = stay */
+  async #confirmCampaign(cid) {
+    const ok = await confirmDialog({
+      messageKey: 'campaignUi.tutorial.recommend', confirmKey: 'campaignUi.tutorial.recommendOk', cancelKey: 'common.back',
+    });
+    if (this.disposed || !this.el || this.view !== 'map') return;
+    if (ok && !this.#locked(cid)) {
+      this.otherCampaignOk = true;
+      this.#selectCampaign(cid);
+    }
+    this.el.querySelector(`[data-campaign="${CSS.escape(ok ? cid : this.selectedCid ?? '')}"]`)?.focus({ preventScroll: true });
   }
 
   #key(e) {

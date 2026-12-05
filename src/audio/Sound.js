@@ -114,7 +114,28 @@ function removeGestureListeners() {
   window.removeEventListener('keydown', onGesture, true);
 }
 
-function onResumed() { if (ctx && ctx.state === 'running') removeGestureListeners(); }
+function onResumed() { if (ctx && ctx.state === 'running') removeGestureListeners(); checkRunning(); }
+
+// [UPR2] "audio unlocked" hook: dubbing that was due before the first gesture (a briefing opened right after a reload) waits for it
+const runningListeners = [];
+let runningNotified = false;
+
+/** fn() is called each time the AudioContext starts running (first gesture, resume after a suspend). @returns {() => void} unsubscribe */
+export function onAudioRunning(fn) {
+  if (typeof fn !== 'function') return noop;
+  runningListeners.push(fn);
+  return () => { const i = runningListeners.indexOf(fn); if (i >= 0) runningListeners.splice(i, 1); };
+}
+
+function checkRunning() {
+  if (!ctx || ctx.state !== 'running') { runningNotified = false; return; }
+  if (runningNotified) return;
+  runningNotified = true;
+  // backwards: a listener may unsubscribe itself (CampaignVoice.dispose) during the call without the splice skipping another one
+  for (let i = runningListeners.length - 1; i >= 0; i--) {
+    try { runningListeners[i]?.(); } catch (err) { console.warn('[sound] audio-running listener failed', err); }
+  }
+}
 
 /**
  * Creates (first call) and resumes the AudioContext. Call from a user gesture; a one-time pointerdown/keydown listener
@@ -126,13 +147,14 @@ export function unlockAudio() {
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) { removeGestureListeners(); return null; }
     ctx = new Ctor();
+    ctx.addEventListener('statechange', checkRunning); // [UPR2]
     buildGraph();
     prepareSynth(ctx);
     for (let i = 0; i < AUDIO.maxVoices; i++) voices.push(new Voice());
     refreshVolumes();
     if (musicTrack) startMusic(musicTrack);
   }
-  if (ctx.state === 'running') removeGestureListeners();
+  if (ctx.state === 'running') { removeGestureListeners(); checkRunning(); }
   else ctx.resume().then(onResumed, noop);
   return ctx;
 }

@@ -11,6 +11,22 @@ const _box = new THREE.Box3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 
+/**
+ * [UPR2-W4] A part that leaves the game without a wreck (World.rollWreck failed): detached from the scene and the mech and
+ * its own per-part material clones (MechPart makes them unique, shared geometries / textures stay) are released.
+ */
+export function discardPart(part) {
+  part.object.removeFromParent();
+  part.setHighlighted(false);
+  part.mech = null;
+  part.slot = null;
+  part.wreck = null;
+  for (const mesh of part.meshes) {
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) if (m?.userData?.unique) m.dispose();
+  }
+  part.meshes.length = 0; // nothing may pick it any more
+}
+
 export class ArmWreck {
   /**
    * @param {import('./MechPart.js').MechPart} part  utržená ruka

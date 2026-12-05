@@ -323,7 +323,10 @@ export function entityJob(world, id, rect, team, tag, data) {
       world.addStructure(entity, cx, cz);
       entity.markerId = markerIdOf(world.map, box); // [K3b] gate flag `gate:<id>` when it opens
       if (wall) entityPlacedOnWall(world.map, box);  // walls under it: no LOS block (the entity is the target), not drawn
-      if (mapObjectCovers(world, box)) entity.hideBlock(); // [K11] a map object (GLB) stands there: it is the look, no block
+      if (mapObjectCovers(world, box)) { // [K11] a map object (GLB) stands there: it is the look, no block
+        entity.hideBlock();
+        world.mapObjects?.bindEntity?.(box, entity); // [UPR2c] the model goes / turns to ruin when the entity dies (visual only)
+      }
       if (tag) {
         entity.scnTags ??= [];
         if (!entity.scnTags.includes(tag)) entity.scnTags.push(tag);

@@ -10,7 +10,7 @@
 //   voice.stop(); voice.dispose();
 import { AUDIO, DUB, SCENARIO, SETTINGS_DEFAULTS } from '../config.js';
 import { getSettings } from '../core/Profile.js';
-import { playFile, stopFile, preloadFiles, reportMissingSound, duckEffects, audioTime, currentVoice, loadSounds } from './Sound.js';
+import { playFile, stopFile, preloadFiles, reportMissingSound, duckEffects, audioTime, currentVoice, loadSounds, isAudioRunning, onAudioRunning } from './Sound.js';
 import { installDevNotice } from '../ui/DevNotice.js';
 
 const MS_PER_SEC = 1000;
@@ -33,7 +33,7 @@ function fetchIndex(campaignId) {
   let p = indexCache.get(campaignId);
   if (!p) {
     const file = `${DUB.root}${campaignId}/${DUB.indexFile}`;
-    p = fetchJson(AUDIO.basePath + file, file);
+    p = fetchJson(AUDIO.basePath + file, file).then((j) => { if (!j) indexCache.delete(campaignId); return j; }); // [UPR2] a failed fetch is retried
     indexCache.set(campaignId, p);
   }
   return p;
@@ -41,7 +41,7 @@ function fetchIndex(campaignId) {
 
 function fetchVoices() {
   const url = `${campaignsBase()}${DUB.voicesFile}`;
-  voicesPromise ??= fetchJson(url, url);
+  voicesPromise ??= fetchJson(url, url).then((j) => { if (!j) voicesPromise = null; return j; }); // [UPR2] a failed fetch is retried
   return voicesPromise;
 }
 
@@ -69,6 +69,11 @@ export class CampaignVoice {
     this.queue = null;       // briefing items still to play
     this.queueAt = 0;
     this.disposed = false;
+    // [UPR2] before the first user gesture the AudioContext does not exist (a briefing opened right after a co-op reload): the line /
+    // briefing queue is kept here and starts when the audio unlocks – as long as it was not stopped meanwhile (stop = window over)
+    this.parkedLine = null;  // { payload, tk } dialogue line waiting for the unlock
+    this.parkedQueue = 0;    // token of the briefing queue waiting for the unlock
+    this.offRunning = onAudioRunning(() => this.#onUnlocked());
   }
 
   /** settings.audio.dub (default on) */
@@ -83,6 +88,7 @@ export class CampaignVoice {
     this.mission = null;
     this.ready = Promise.all([fetchIndex(campaignId), fetchVoices(), loadSounds()]).then(async ([index, voices]) => { // sounds.json first: currentVoice() needs it
       if (this.disposed || this.loadedKey !== key) return;
+      if (!index) this.loadedKey = null; // [UPR2] the index failed to load (network): the next load() tries again, no silent campaign
       const entry = index?.[missionId] ?? null;
       this.mission = { campaignId, missionId, entry, voices: voices ?? {} };
       if (entry && this.enabled()) await preloadFiles(this.#files(this.mission)); // ready = decoded
@@ -106,7 +112,9 @@ export class CampaignVoice {
     if (!payload?.line || !this.enabled()) return;
     const tk = this.token;
     this.ready.then(() => {
-      if (tk === this.token && !this.disposed) this.#speak(payload.line, payload.speaker, tk);
+      if (tk !== this.token || this.disposed) return;
+      if (!isAudioRunning()) { this.parkedLine = { payload, tk }; return; } // [UPR2] played by #onUnlocked while the line is still on screen
+      this.#speak(payload.line, payload.speaker, tk);
     });
   }
 
@@ -136,20 +144,39 @@ export class CampaignVoice {
     this.#halt();
     this.disposed = true;
     this.mission = null;
+    this.offRunning?.();
+    this.offRunning = null;
   }
 
   // ---------- internals ----------
+
+  /** [UPR2] The AudioContext started running: speaks the parked dialogue line / continues the parked briefing queue */
+  #onUnlocked() {
+    if (this.disposed) return;
+    const tk = this.token;
+    const line = this.parkedLine;
+    if (line) {
+      this.parkedLine = null;
+      if (line.tk === tk) this.#speak(line.payload.line, line.payload.speaker, tk);
+    } else if (this.parkedQueue === tk && this.queue) {
+      this.parkedQueue = 0;
+      this.#next(tk);
+    }
+  }
 
   #halt() {
     this.token++;
     clearTimeout(this.timer);
     this.timer = 0;
     this.queue = null;
+    this.parkedLine = null;
+    this.parkedQueue = 0;
     if (this.key) { stopFile(this.key); this.key = null; }
   }
 
   async #next(tk) {
     while (this.queue && tk === this.token && this.queueAt < this.queue.length) {
+      if (!isAudioRunning()) { this.parkedQueue = tk; return; } // [UPR2] locked: keep the queue position, #onUnlocked continues
       const item = this.queue[this.queueAt++];
       const sec = item.narrator ? await this.#speakNarrator(tk) : await this.#speak(item.id, item.speaker, tk);
       if (tk !== this.token) return; // stopped while the file decoded

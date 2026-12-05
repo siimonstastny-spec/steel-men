@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v41.1';
+export const GAME_VERSION = 'v42';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -345,6 +345,16 @@ export const FORMATION = {
   unfoldMargin: 10,         // units the leader walks in the open beyond the column length before the shape unfolds again
   columnSpacingFactor: 1,   // column gap = the member's formation spacing × this
   leaderRadiusShare: 0.75,  // leader candidates: path radius at least this share of the widest member's (then the front rank leads)
+  // [UPR2] soft spots – a spot is a wish, not an order (Formation.js, docs/notes/upr2-formation-soft.md)
+  snapSearchMargin: 40,     // units – blocked end spots look for a free reachable spot up to the farthest spot + this from the point
+  snapGapShare: 0.6,        // a moved end spot keeps spacing × this from the other spots when it can (else simply the nearest)
+  foldOnBlockedSlot: false, // live spot in / behind an obstacle: false = pulled towards the leader, true = whole group folds (A7b)
+  snapMargin: 2,            // units – a pulled live spot stays this far before the obstacle on the line from the leader
+  stuckProgress: 1,         // units – a lagging member getting this much closer to its spot makes progress…
+  stuckMove: 8,             // units – …and so does one moving this far (sliding along a wall, catching up)
+  looseAfter: 2,            // s without progress -> the member walks loose (own path, does not slow the leader, nobody waits)
+  looseRetry: 4,            // s – a loose member tries its spot again this often (when the line to it is clear)
+  looseCohesion: 20,        // units – a loose member stuck within its offset from the leader + this stands instead of pushing
 };
 
 /** Building placement and deleting (Construction.js, Walls.js, buildCommands.js, CommandInput.js) */
@@ -1749,6 +1759,42 @@ export const OBJECTIVE_MARKER = {
 };
 // --- [C1-objMarker] end ---
 
+// --- [UPR2b] tutorial highlights (src/ui/tutorialHighlight.js, OptionGrid cells, src/ui/campaign/TutorialMarkers.js) ---
+export const TUTORIAL_FX = {
+  color: '#ffd23f',            // ring, minimap dot, arrow
+  pulseMinEffectScale: 0.5,    // GRAPHICS effectDensityScale at or above this = pulsing; below (minimal density) = static frame, no animation
+  staticClass: 'tut-static',   // class on <html> while pulsing is off (hud.css has no animation then)
+  pulseClass: 'tut-pulse',     // highlighted menu cell
+  dimClass: 'tut-dim',         // the other cells while a highlight is active
+  tabClass: 'tut-tab',         // category tab that leads to a highlighted item
+  // world rings
+  unitRingRadius: 4.5,         // ring under a highlighted unit (world units)
+  ringInnerRatio: 0.84,        // inner / outer radius of every ring (thickness = 1 - ratio)
+  ringSegments: 40,
+  ringLift: 0.35,              // height above the terrain at the ring centre
+  ringOpacity: 0.9,
+  ringDepthTest: false,        // the ring is also seen behind relief / buildings
+  ringRenderOrder: 5,
+  pulseSpeed: 4,               // rad/s
+  pulseScale: 0.18,            // ring grows by this share at the top of the pulse
+  pulseOpacityDrop: 0.45,      // opacity falls by this share at the top of the pulse
+  pointDefaultRadius: 8,       // setPoint without r
+  // minimap dot (DOM, inside #minimap: Minimap.setMarkers belongs to ObjectiveMarkers)
+  minimapDotPx: 10,
+  minimapZIndex: 2,
+  // edge arrow (DOM) towards a target outside the view
+  arrowSizePx: 34,             // base px, multiplied by --hud-scale
+  arrowMarginPx: 56,           // distance of the arrow centre from the window edge (base px, × --hud-scale)
+  arrowMarginBottomPx: 200,    // bottom edge: the HUD panels cover it (base px, × --hud-scale)
+  arrowZIndex: 4,              // above #hud-root (3), under the campaign layer (5)
+  arrowMovePx: 0.5,            // the arrow is moved only when it shifted more than this
+  arrowOffscreenZ: 1,          // NDC z above this = behind the camera
+  // menu cell highlight (hud.css): ring colour, dim of the other cells
+  dimOpacity: 0.55,
+  pulseSeconds: 1.1,           // CSS animation period of the cell / tab / arrow
+};
+// --- [UPR2b] end ---
+
 // --- [C1-hudColor] HUD / radar colour from the player's chosen colour (src/ui/playerUiColor.js) ---
 export const HUD_COLOR = {
   minLightness: 0.52,        // primary is lightened to at least this HSL lightness (dark / black player colours stay readable)
@@ -2527,6 +2573,7 @@ export const PREBUILD = {
 export const ALLY_REPAIR = {
   structures: true,   // a repair vehicle may repair an ally's FINISHED building (never finish an unfinished one)
   units: false,       // allies' mechs / vehicles stay with their owner (no external repair across seats)
+  unfinished: true,   // [UPR2] a builder truck may also help build (finish) an ally's UNFINISHED building (the owner paid for it)
   cursor: 'cell',     // CSS cursor over a unit the selected repair vehicles can repair (own or ally), CommandInput
 };
 // --- [N5FIX] end ---
@@ -3795,7 +3842,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 23; // 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 24; // 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4199,7 +4246,13 @@ export const COOP = {
 };
 // --- [K7-ui] co-op campaign UI (src/ui/campaign/CoopLobby.js, CoopPanel.js, docs/notes/k7-ui.md) ---
 export const COOP_UI = {
-  visibility: 'code',        // coop games are joined by code only (not listed in the MP game list)
+  defaultVisibility: 'public', // [UPR2] new co-op room: 'public' = in the co-op room list (P2P only), 'code' = join by code only
+  visibilityKey: 'steelMen.coopVisibility', // [UPR2] sessionStorage: the host's last choice (kept over the Next / Retry reload)
+  resumeReserveMs: 95000,    // [UPR2] host after Next / Retry: not listed until the partner is back or this passes (seat kept for them)
+  directory: {               // [UPR2] co-op room list (src/net/LobbyDirectory.js kind 'coop'); timings / limits = NET.directory
+    topicSuffix: 'coop-dir-v1', // own Nostr `x` tag (p2p.appId + ':' + this): skirmish lists never see co-op rooms
+    maxSim: 1000000,         // sanity cap of the SIM_VERSION number read from an entry
+  },
   givePresets: [{ ore: 100 }, { ore: 500 }, { energy: 100 }, { energy: 500 }], // "send resources" buttons (simulation caps: SCENARIO.coop.giveMax)
   statusPollMs: 500,         // in-game panel: how often world.scenario.coopStatus() is read (wall clock, UI only)
   sentFlashMs: 700,          // "sent" flash on a button (CSS 0.7s)
@@ -4376,6 +4429,10 @@ export const MAP_OBJECTS = {
   gateSlide: 14,                       // units a sliding gate leaf moves (slide_up / slide_down / slide_x)
   stateCheckSeconds: 0.25,             // wall-override poll period when GameMap has no overrideVersion counter
   hideUnderEntity: false,              // true = a model under a live scenario entity block (setWallOverride visual) is hidden
+  // [UPR2c] procedural turning of a node `anim_rotate_*` (extras "rotate_z", e.g. the observatory dome) while its GLB has no idle clip yet
+  // (ANIM-6); a sweep between centre ± amplitude, off when buildingAnimations = off (BUILDING_LOD.animations)
+  rotate: { centerDeg: 15, amplitudeDeg: 60, periodSeconds: 32 },
+  underlayLift: 0.3,                   // [UPR2c] a flat plate under an object (landing pad) is raised this much over its highest ground point (stays visible)
 };
 // --- [K11-mapObjects] end ---
 
@@ -4797,3 +4854,16 @@ export const RANK_INSIGNIA = {
   },
 };
 // --- [UPR1-rank-insignia] end ---
+
+// --- [UPR2b] tutorial mission option (docs/notes/upr2b-tutorial-sim.md): start choice settings.campaign.tutorial,
+// world.scenario.tutorial, profile default, campaign menu recommendation ---
+export const TUTORIAL = {
+  // "beginning" of the game: until this mission of this campaign is won, only that campaign is highlighted in the menu and
+  // picking another one asks first (CampaignMenu)
+  recommendedCampaign: 'mercury',
+  recommendedMission: 'M01',
+  otherCampaignOpacity: 0.55,  // campaign cards other than the recommended one while the recommendation holds
+  idPattern: /^[a-z0-9_-]{1,32}$/i, // mission field `tutorial` = data/campaign/tutorials/<id>.json
+  dataUrl: 'data/campaign/tutorials/', // + <id>.json (tools/validate-missions.mjs checks the file exists)
+};
+// --- [UPR2b] tutorial end ---

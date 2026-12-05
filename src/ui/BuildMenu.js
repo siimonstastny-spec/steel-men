@@ -306,6 +306,7 @@ export class BuildMenu {
         req, afford ? '' : this.#missingText(s.cost),
       ];
       return {
+        id, // [UPR2b] data-id of the cell (tutorial highlight)
         icon: name.slice(0, ICON_LETTERS), iconUrl: getBuildingIconUrl(id, this.race, TEAMS[localTeam()]?.color) ?? undefined,
         label: name, shortLabel: shortName('structures', id, ''), disabled: Boolean(req) || !afford,
         tip: [name, ...this.#costTip(s), ...extra].filter(Boolean).join('\n'),
@@ -421,22 +422,23 @@ export class BuildMenu {
     const color = TEAMS[localTeam()]?.color;
     const items = options.map(({ kind, unitId, stats }) => (kind === 'crew'
       ? this.#option(t('grid.training'), ICONS.crew, stats, { producer: s.eid, kind }, t('grid.training.tip', { size: stats.squadSize }),
-        unitIconUrl('crew', this.race, color))
+        unitIconUrl('crew', this.race, color), 'crew')
       : this.#option(unitName('vehicles', unitId), ICONS.vehicle, stats, { producer: s.eid, kind, unitId }, '',
-        unitIconUrl(unitId, this.race, color))));
+        unitIconUrl(unitId, this.race, color), unitId)));
     // [A15] vehicles of a research tier not open yet: shown disabled with the reason (Stats.tierLocked)
     for (const { unitId, tier } of this.production?.tierLockedUnits?.(s) ?? []) {
       const label = unitName('vehicles', unitId);
-      items.push({ icon: ICONS.vehicle, iconUrl: unitIconUrl(unitId, this.race, color) ?? undefined, label, disabled: true,
+      items.push({ id: unitId, icon: ICONS.vehicle, iconUrl: unitIconUrl(unitId, this.race, color) ?? undefined, label, disabled: true,
         tip: [label, t('build.requiresTier', { tier })].join('\n') });
     }
     return items;
   }
 
-  #option(label, icon, stats, payload, desc = '', iconUrl = null) {
+  #option(label, icon, stats, payload, desc = '', iconUrl = null, id = undefined) {
     const req = this.#requiresText(stats.requires);
     const supply = stats.supply ?? 0;
     return {
+      id, // [UPR2b] data-id of the cell (vehicle id, 'crew' for the crew button): tutorial highlight
       icon, iconUrl: iconUrl ?? undefined, label, disabled: Boolean(req),
       tip: [label, desc, ...this.#costTip(stats), supply ? `${t('hud.population')}: ${supply}` : '', req,
         t('grid.shiftBatch', { n: SHIFT_BATCH.count })].filter(Boolean).join('\n'),
