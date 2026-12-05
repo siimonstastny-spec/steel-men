@@ -229,6 +229,24 @@ body:has(#hud-root:not([hidden])) #menu {
 .gfx-advanced-title { margin-top: 18px; }
 .gfx-advanced { padding-left: 12px; border-left: 2px solid var(--menu-border); }
 .gfx-custom { margin: 8px 0 0; color: var(--menu-accent); }
+.gfx-detect { margin-top: 10px; }                                 /* [GFX3] "Detect automatically" button (graphics test) */
+.gfx-detect-hint { margin: 4px 0 0; }                             /* [GFX3] what the test does / why it is off in a match */
+.gfx-detected { margin: 6px 0 0; word-break: break-word; }        /* [GFX3] detected graphics card line (muted) */
+/* [GFX3] graphics test: shield over the page while it runs (keeps the player out of the scene), the panel, the result window */
+.bench-shield { position: fixed; inset: 0; z-index: 30; cursor: default; font-family: var(--menu-font); }
+.bench-panel { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 18px; color: var(--menu-text); background: rgba(18, 22, 27, 0.85); border: 1px solid var(--menu-border); border-top: 2px solid var(--menu-accent); pointer-events: none; }
+.bench-title { font-size: 14px; letter-spacing: 0.06em; }
+.bench-status { font-size: 13px; color: var(--menu-muted); }
+.bench-hint { font-size: 11px; color: var(--menu-faint); }
+.confirm-dialog.bench-result { max-width: min(520px, calc(100vw - 24px)); }
+.bench-result-title { margin: 0 0 10px; font-size: 15px; color: var(--menu-accent); text-transform: uppercase; letter-spacing: 0.1em; }
+.bench-table { width: 100%; margin: 0 0 12px; border-collapse: collapse; font-size: 13px; }
+.bench-table th { text-align: left; font-weight: 700; color: var(--menu-muted); border-bottom: 1px solid var(--menu-border-soft); padding: 4px 8px 4px 0; }
+.bench-table td { padding: 4px 8px 4px 0; }
+.bench-table tr.pass td:nth-child(2) { color: var(--menu-accent); }
+.bench-table tr.fail td:nth-child(2) { color: var(--menu-danger, #c0504d); }
+.bench-recommended { font-weight: 700; }
+.bench-warn { color: var(--menu-danger, #c0504d); }
 .setting-row.check { gap: 8px; cursor: pointer; }
 .setting-row.check > span { flex: 0 1 auto; }
 .setting-row.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--menu-accent); }

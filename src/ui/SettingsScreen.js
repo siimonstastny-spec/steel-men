@@ -2,7 +2,8 @@
 // the Save button writes them to the player profile (src/core/Profile.js) and applies them. Leaving with unsaved
 // changes asks: Save / Discard / Back (ChoiceDialog.js). Works the same when opened from the game menu.
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
-import { getAntialiasState } from '../core/Graphics.js'; // [GFX1] antialias applies to the main renderer after a reload
+import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js'; // [GFX1] antialias applies to the main renderer after a reload; [GFX2] detected graphics card
+import { confirmBenchmarkStart } from './BenchmarkUi.js'; // [GFX3] "Detect automatically" = the graphics test
 import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, SETTINGS_DEFAULTS, UI_SCALE, UI_SMALL } from '../config.js';
 import { cleanAvatarImage } from '../core/PlayerLabels.js';
 import { pickAvatarData, humanAvatarHtml } from './Avatar.js';
@@ -21,10 +22,12 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 export class SettingsScreen {
   /**
    * @param {HTMLElement} el  container (the screen section inside the menu)
-   * @param {{onBack?: () => void}} opts
+   * @param {{onBack?: () => void, inMatch?: () => boolean}} opts  [GFX3] inMatch: a match is running (the graphics test is only
+   *   offered from the main menu – it reloads the page and would end the match); default = the debug handle has a match
    */
-  constructor(el, { onBack } = {}) {
+  constructor(el, { onBack, inMatch } = {}) {
     this.onBack = onBack;
+    this.inMatch = inMatch ?? (() => Boolean(window.steelMen?.game?.match));
     this.tab = TABS[0];
     this.keyCat = KEY_CATEGORIES[0].id; // open vertical tab of Controls
     this.listening = null;   // { action, slot } while waiting for a key
@@ -216,13 +219,15 @@ export class SettingsScreen {
     const current = this.draft.settings.graphics.quality;
     const adv = this.draft.settings.graphics.advanced;
     const fsOk = fullscreenAvailable();
+    const detected = this.#detectedText();
+    const inMatch = this.inMatch();   // [GFX3] the test reloads the page: only from the main menu
     const advRows = Object.entries(GRAPHICS.advanced).map(([key, spec]) => {
       const label = t(`settings.graphics.adv.${key}`);
       if (spec.type === 'boolean') {
         return `<label class="setting-row check"><input type="checkbox" data-role="gfx-adv" data-key="${key}" ${adv[key] ? 'checked' : ''}><span>${label}</span></label>${spec.reload ? this.#reloadHint(key, adv[key]) : ''}`;
       }
       const opts = spec.values.map((v) => {
-        const text = spec.percent ? `${Math.round(v * PERCENT)} %` : t(`settings.graphics.adv.${key}.${v}`);
+        const text = spec.percent ? `${Math.round(v * PERCENT)} %` : t(`settings.graphics.adv.${key}.${v}`);   // fpsCap 0 = settings.graphics.adv.fpsCap.0 (Unlimited)
         return `<option value="${v}" ${v === adv[key] ? 'selected' : ''}>${esc(text)}</option>`;
       }).join('');
       return `<label class="setting-row"><span>${label}</span><select data-role="gfx-adv" data-key="${key}">${opts}</select></label>`;
@@ -239,8 +244,25 @@ export class SettingsScreen {
           <b>${t(`settings.graphics.${q}`)}</b><small>${t(`settings.graphics.${q}.hint`)}</small>
         </button>`).join('')}</div>
       <p class="menu-muted small gfx-custom" ${current === GRAPHICS.customQuality ? '' : 'hidden'}>${t('settings.graphics.custom')}</p>
+      <div class="menu-actions left gfx-detect"><button class="menu-btn" data-action="gfx-detect" ${inMatch ? 'disabled' : ''}
+        title="${esc(t(inMatch ? 'settings.graphics.detect.inMatch' : 'settings.graphics.detect.hint'))}">${t('settings.graphics.detect')}</button></div>
+      <p class="menu-muted small gfx-detect-hint">${t(inMatch ? 'settings.graphics.detect.inMatch' : 'settings.graphics.detect.hint')}</p>
+      <p class="menu-muted small gfx-detected" ${detected ? '' : 'hidden'}>${esc(detected)}</p>
       <div class="row-label gfx-advanced-title">${t('settings.graphics.advanced')}</div>
       <div class="gfx-advanced">${advRows}</div>`;
+  }
+
+  /** [GFX3] The graphics card the game found (the WebGL renderer name); '' = unknown */
+  #detectedText() {
+    const d = getDisplayInfo();
+    const gpu = d.gpuLabel || d.gpuName;
+    return gpu ? t('settings.graphics.detected', { items: gpu }) : '';
+  }
+
+  /** [GFX3] "Detect automatically": asks, then starts the graphics test (the page reloads; unsaved changes of this screen are lost) */
+  async #detectAutomatically() {
+    if (this.inMatch()) return;
+    await confirmBenchmarkStart('settings');
   }
 
   /** [GFX1] Hint under an option that applies only when a renderer is created (GRAPHICS.advanced[key].reload; today
@@ -331,6 +353,7 @@ export class SettingsScreen {
     else if (d.action === 'avatar-remove') { this.draft.set('avatar', ''); this.avatarError = ''; this.render(); }
     else if (d.action === 'reset-mouse') { this.draft.resetGroup('mouse'); this.render(); }
     else if (d.action === 'reset-audio') { this.draft.resetGroup('audio'); this.render(); }
+    else if (d.action === 'gfx-detect') this.#detectAutomatically(); // [GFX3]
     else if (d.quality) { this.#setPreset(d.quality); this.render(); }
   }
 

@@ -58,16 +58,50 @@ function cleanAdvanced(data, fallback = graphicsPresetOptions('full')) {
 /** Settings graphics group made consistent: an old profile (only `quality`) takes over that preset's options;
  *  `quality` is always derived from the options, so it is 'custom' when they match no preset.
  *  [GFX1] a profile saved before an option existed (maxRenderResolution, fpsCap, antialias, effectDensity) gets that option
- *  from its saved preset (custom → Full), so a saved Medium / Reduced stays Medium / Reduced */
+ *  from its saved preset (custom → Full), so a saved Medium / Reduced stays Medium / Reduced.
+ *  [GFX3] a group without `version` (released GFX1, development GFX2) is migrated once: fpsCap 60 / 'auto' → 0 (Unlimited),
+ *  dynamicResolution → off, the GFX2 flag `auto` dropped – so a player on a preset of the released version is on that preset
+ *  again, not on "Custom". A value the player chose on purpose (30, 120) stays. */
 function normalizeGraphics(g) {
   const legacy = GRAPHICS.qualities.includes(g?.quality) ? g.quality : 'full';
+  const migrate = isObject(g) && g.version !== GRAPHICS.settingsVersion;
   const advanced = cleanAdvanced(g?.advanced, graphicsPresetOptions(legacy));
-  return { quality: graphicsPresetOf(advanced), advanced };
+  if (migrate) {
+    if (GRAPHICS.legacyFpsCaps.includes(g?.advanced?.fpsCap)) advanced.fpsCap = graphicsPresetOptions(legacy).fpsCap;
+    advanced.dynamicResolution = graphicsPresetOptions(legacy).dynamicResolution;
+  }
+  return { quality: graphicsPresetOf(advanced), version: GRAPHICS.settingsVersion, advanced };
 }
 
 /** Advanced graphics options in effect (the same shape as a GRAPHICS preset); allocates – never call it per frame
  *  (Graphics.js keeps a cached copy for the frame loop) */
 export const getGraphicsOptions = (graphics = getSettings().graphics) => cleanAdvanced(graphics?.advanced);
+
+// [GFX2] the profile had no graphics settings when it was loaded (first run): Graphics.js picks the preset from the device,
+// saves it and calls finishGraphicsFirstRun. Kept in memory, so a save of another setting before that does not lose it.
+let graphicsFirstRun = false;
+export function isGraphicsFirstRun() { getProfile(); return graphicsFirstRun; }
+export function finishGraphicsFirstRun() { graphicsFirstRun = false; }
+
+/** [GFX3] true until the main-menu offer of the graphics test was dealt with (Run or Later; the Settings button stays) */
+export const isGraphicsTestOfferDue = () => getSettings().graphicsTest?.offered !== true;
+/** [GFX3] The offer of the graphics test was dealt with: never offered again (saved) */
+export function markGraphicsTestOffered() {
+  if (isGraphicsTestOfferDue()) updateSettings({ graphicsTest: { offered: true } });
+}
+
+// [GFX3] While a graphics test runs (state in sessionStorage, GRAPHICS.benchmark.sessionKey, field `override` = { quality, advanced }
+// of the preset under test) the profile shows that preset to the whole game – the renderer is created with it – but is never
+// SAVED with it: persist() writes the real graphics group (kept here). When the test ends the override is gone and the next
+// page load reads the saved graphics again; a tab closed in the middle of the test loses nothing.
+let testActive = false;
+let testSavedGraphics = null;
+function readTestOverride() {
+  try {
+    const state = JSON.parse(sessionStorage.getItem(GRAPHICS.benchmark.sessionKey));
+    return isObject(state?.override) ? state.override : null;
+  } catch { return null; }
+}
 
 function defaults() {
   return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), newGame: null };
@@ -95,11 +129,14 @@ function load() {
     }
   }
   const profile = defaults();
+  graphicsFirstRun = !(stored && isObject(stored.settings) && isObject(stored.settings.graphics)); // [GFX2]
   if (stored) {
     profile.settings = sanitize(SETTINGS_DEFAULTS, stored.settings);
     profile.settings.avatar = cleanAvatarImage(profile.settings.avatar); // [UISMALL] hand-edited garbage becomes the silhouette
     profile.settings.favoriteColor = cleanFavoriteColor(profile.settings.favoriteColor); // [C1-3]
     profile.settings.graphics = normalizeGraphics(isObject(stored.settings) ? stored.settings.graphics : null); // old profiles: only `quality`
+    // [GFX3] a profile from before the graphics test existed that already has graphics: the player chose, no offer of the test
+    if (!isObject(stored.settings?.graphicsTest)) profile.settings.graphicsTest = { offered: !graphicsFirstRun };
     profile.newGame = isObject(stored.newGame) ? stored.newGame : null;
   } else {
     // First run with the profile: take over the last new-game choice from the older key
@@ -114,12 +151,25 @@ function load() {
     if (ng.infiniteDeposits === true && ng.oreMultiplier === undefined) ng.oreMultiplier = ORE_MULTIPLIER.infinite;
     delete ng.infiniteDeposits;
   }
+  // [GFX3] a graphics test is running: the game sees the preset under test, the saved graphics are kept for persist()
+  const override = readTestOverride();
+  if (override) {
+    testActive = true;
+    testSavedGraphics = graphicsFirstRun ? null : clone(profile.settings.graphics);   // null = nothing was saved yet: persist() saves no graphics
+    profile.settings.graphics = normalizeGraphics({ ...override, version: GRAPHICS.settingsVersion });
+    graphicsFirstRun = false;
+  }
   return profile;
 }
 
 function persist() {
   try {
-    localStorage.setItem(PROFILE.storageKey, JSON.stringify(cache));
+    let out = cache;
+    if (testActive) { // [GFX3] the preset under test is never saved: the real group, or none (the device estimate runs on the next load)
+      out = { ...cache, settings: { ...cache.settings } };
+      if (testSavedGraphics) out.settings.graphics = testSavedGraphics; else delete out.settings.graphics;
+    }
+    localStorage.setItem(PROFILE.storageKey, JSON.stringify(out));
   } catch { /* storage unavailable – settings just won't survive a reload */ }
 }
 

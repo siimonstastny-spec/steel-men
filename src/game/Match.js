@@ -21,7 +21,8 @@
 // defeat); the match ends when at most one alliance has a team left. A match that starts with a single alliance
 // (sandbox) ends only when every team is out (a draw).
 // [K1a] new Match(world, { …, scenario }) – campaign mission (docs/campaign/DESIGN.md 4.1): the scenario decides the end.
-// scenario.outcome (checked every tick, right after World.update) ends the match: 'victory' → the alliances of the
+// scenario.outcome, once final (scenario.ended – [UPR1] after its closing dialog; checked every tick, right after
+// World.update) ends the match: 'victory' → the alliances of the
 // human sides win, 'defeat' → everybody else; result.reason = 'scenario', result.scenario = { outcome, reason }.
 // No side is eliminated by the victory condition (a human side may come back: coop reinforcements); only surrender /
 // disconnect take a team out for good. When every human side is out (surrendered, disconnected or – the scenario's own
@@ -84,7 +85,7 @@ export class Match {
       this.onPrebuildEnd?.();
     }
     this.stats.update(dt);
-    if (this.scenario?.outcome) { this.#endScenario(); return; } // [K1a] read in the tick the scenario decided
+    if (this.scenario?.ended) { this.#endScenario(); return; } // [K1a] read in the tick the outcome became final ([UPR1] after the closing dialog)
     if ((this.timer += dt) < VICTORY.checkInterval) return;
     this.timer = 0;
     this.stats.poll();
@@ -163,8 +164,9 @@ export class Match {
   #evaluate(reason) {
     if (this.scenario) { // [K1a]
       // only surrender / disconnect reach this (permanent): every human side gone that way or eliminated → defeat
-      if (!this.scenario.outcome && this.scenario.humansOut(this.surrendered, this.disconnected)) this.scenario.defeat(reason);
-      if (this.scenario.outcome) this.#endScenario();
+      // [UPR1] endNow: final at once, also over a victory still waiting for its closing dialog
+      if (!this.scenario.ended && this.scenario.humansOut(this.surrendered, this.disconnected)) this.scenario.endNow('defeat', reason);
+      if (this.scenario.ended) this.#endScenario();
       else this.#flushEliminations();
       return;
     }

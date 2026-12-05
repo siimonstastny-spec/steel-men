@@ -43,7 +43,7 @@ export class AttackPlan {
     if (!eco || armyCount < this.cfg.allIn.minUnits) return false;
     const max = eco.populationMaxOf?.(team) ?? Infinity;
     const limit = Number.isFinite(max) ? max : eco.populationCap(team);
-    return limit > 0 && eco.populationUsed(team) >= limit * this.cfg.allIn.popShare;
+    return limit > 0 && eco.populationUsed(team) + (this.ai.world.production?.queuedSupply?.(team) ?? 0) >= limit /* [UPR1] queued, not yet reserved */ * this.cfg.allIn.popShare;
   }
 
   /** Combat vehicles the raid wants owned now (Production) */

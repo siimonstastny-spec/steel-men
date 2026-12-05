@@ -4,7 +4,8 @@
 //
 //   economy.canAfford(team, cost) / pay(team, cost) / refund(team, cost, factor) / add(team, resource, amount)
 //   economy.populationCap(team) / populationUsed(team) / canSupport(team, supply)
-//   economy.reserve(team, supply) / release(team, supply) – population held by queued production
+//   economy.reserve(team, supply) / release(team, supply) – population held by started production ([UPR1] reserved
+//   when an item really starts, not at queueing – Production.queuedSupply has the waiting rest)
 //
 // [D1] Power (docs/notes/d1-economy-sim.md):
 //   • start: energy = rules.economy.startEnergyShare × cap, ore = startResources; both × startMultiplier
@@ -387,17 +388,17 @@ export class Economy {
 
   /**
    * Population in use: crews, vehicles and mechs (stats supply) + what queued production holds + finished units
-   * waiting for their spawn tick (World.pendingSupply, held from completion until the unit enters the world)
+   * waiting for their spawn tick (World.pendingSupply, held from completion until the unit enters the world).
+   * [UPR1] No allocation (Production.update asks every tick while a head item waits for population); same summing
+   * order as before (crews, vehicles, mechs).
    */
   populationUsed(team) {
     const w = this.world;
-    const supplyOf = (u) => u.supply ?? u.stats?.supply ?? 0;
-    const units = [
-      ...w.crews.filter((c) => !c.dead),
-      ...w.vehicles.filter((v) => !v.destroyed),
-      ...w.mechs.filter((m) => !m.destroyed),
-    ].filter((u) => u.team === team);
-    return units.reduce((sum, u) => sum + supplyOf(u), 0) + (this.reserved[team] ?? 0) + (w.pendingSupply?.(team) ?? 0);
+    let sum = 0;
+    for (const c of w.crews) if (!c.dead && c.team === team) sum += c.supply ?? c.stats?.supply ?? 0;
+    for (const v of w.vehicles) if (!v.destroyed && v.team === team) sum += v.supply ?? v.stats?.supply ?? 0;
+    for (const m of w.mechs) if (!m.destroyed && m.team === team) sum += m.supply ?? m.stats?.supply ?? 0;
+    return sum + (this.reserved[team] ?? 0) + (w.pendingSupply?.(team) ?? 0);
   }
 
   canSupport(team, supply = 0) {

@@ -132,8 +132,9 @@ export class BuildMenu {
 
   /**
    * Shift + click: up to `count` copies of a paid production command, each an ordinary command (as if clicked
-   * `count` times). Commands run on the next tick, so check() does not see the earlier copies – queue space, cost
-   * and population are summed here. When a copy does not fit, the rest is dropped and the reason shown once.
+   * `count` times). Commands run on the next tick, so check() does not see the earlier copies – queue space and cost
+   * are summed here. When a copy does not fit, the rest is dropped and the reason shown once. [UPR1] Population is
+   * not a limit: queued items wait for free population when they are about to start (Production.update).
    * @returns {number} commands sent
    */
   submitBatch(cmd, count = SHIFT_BATCH.count) {
@@ -144,16 +145,15 @@ export class BuildMenu {
     const team = localTeam();
     const eco = this.economy;
     const space = HUD.production.maxQueue - this.production.itemsOf(full.producer).length;
-    const { cost = {}, supply = 0 } = first;
+    const { cost = {} } = first;
     const scaled = (k) => Object.fromEntries(Object.entries(cost).map(([r, v]) => [r, (v ?? 0) * k]));
     let n = 1;
-    while (n < count && n < space && eco.canAfford(team, scaled(n + 1)) && eco.canSupport(team, supply * (n + 1))) n++;
+    while (n < count && n < space && eco.canAfford(team, scaled(n + 1))) n++;
     for (let i = 0; i < n; i++) commandBus.submit(full);
     this.hud.refresh?.();
     if (n < count) { // why the next copy was not queued (one message)
       if (n >= space) this.notifyRefusal({ reason: REASON.full });
-      else if (!eco.canAfford(team, scaled(n + 1))) this.notify(this.#missingText(scaled(n + 1)), SOUND_HOOKS.fundsSound);
-      else this.notifyRefusal({ reason: REASON.population });
+      else this.notify(this.#missingText(scaled(n + 1)), SOUND_HOOKS.fundsSound);
     }
     return n;
   }

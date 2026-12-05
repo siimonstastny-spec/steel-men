@@ -20,7 +20,8 @@ export class SettingsDraft {
 
   /** (Re)starts the draft from the saved settings and the live key bindings */
   discard() {
-    const { keybindings, ...rest } = getSettings();
+    // [GFX3] graphicsTest (the offer of the graphics test was dealt with) is not edited here: a draft must never overwrite it
+    const { keybindings, graphicsTest, ...rest } = getSettings();
     this.settings = clone(rest);
     this.keys = Object.fromEntries(REMAPPABLE.map((a) => [a, [...KEYBINDINGS[a]]]));
     // Fullscreen is browser state, not profile data (a browser only enters it from a user gesture): the draft starts

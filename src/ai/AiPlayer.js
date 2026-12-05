@@ -286,7 +286,7 @@ export class AiPlayer {
       enemyKnown: Math.round(this.perception.knownEnemyStrength()),
       ore: Math.round(eco?.amount(this.team, 'ore') ?? 0),
       energy: Math.round(eco?.amount(this.team, 'energy') ?? 0),
-      pop: `${eco?.populationUsed(this.team) ?? 0}/${eco?.populationCap(this.team) ?? 0}`,
+      pop: `${(eco?.populationUsed(this.team) ?? 0) + (this.world.production?.queuedSupply?.(this.team) ?? 0)}/${eco?.populationCap(this.team) ?? 0}`,
       waves: this.stats.wavesSent,
       recalled: this.stats.wavesRecalled,
       firstAttack: this.stats.firstAttackAt === null ? '-' : Math.round(this.stats.firstAttackAt),

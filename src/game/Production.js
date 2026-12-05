@@ -3,9 +3,13 @@
 // (src/game/commands/productionCommands.js); the AI and remote players use exactly the same commands.
 //
 //   • one sequential queue per producer building (key = structure eid), HUD.production.maxQueue items each
-//   • queueing pays the cost at once and holds the population (supply) until the unit exists – [W5b] except the
-//     deferred resources (ECONOMY.deferredResources, energy): the first item of a queue pays them when it really
-//     starts (item.due → item.paid, Economy.payDue) and waits without progress until the team has them
+//   • queueing pays the cost at once – [W5b] except the deferred resources (ECONOMY.deferredResources, energy): the
+//     first item of a queue pays them when it really starts (item.due → item.paid, Economy.payDue) and waits without
+//     progress until the team has them
+//   • [UPR1] population is not checked at queueing: an item with supply > 0 reserves it when it really starts (first
+//     of its queue, item.reserved false → true, Economy.reserve) and holds it until the unit exists; without free
+//     population the head item waits (item.waitingPopulation) without progress and without drawing energy. Producers
+//     try in eid order, so with one free slot the lower eid starts first; a waiting item blocks only its own queue
 //   • build time = stats buildTime × HUD.production.timeScale, advanced by the simulation dt only
 //   • completion: vehicles / crews / mechs are spawned through injected callbacks (model loading lives in
 //     main.js), parts go into the team's PartStock, research / salvage analysis complete in world.research
@@ -16,7 +20,9 @@
 // Queue items are plain JSON (no object references):
 //   { id, team, producer (eid), kind: 'vehicle'|'crew'|'part'|'mech'|'research'|'analysis',
 //     unitId?, slot?, path?, set?, loadout?, parts?, researchId?, lootKey?, lootKind?,
-//     cost, supply, total, elapsed, due?, paid? }   ([W5b] due / paid: deferred part of the cost, e.g. { energy: 40 })
+//     cost, supply, total, elapsed, due?, paid?, reserved?, waitingPopulation? }
+//   ([W5b] due / paid: deferred part of the cost, e.g. { energy: 40 }; [UPR1] reserved / waitingPopulation: only on
+//   items with supply > 0 – population held by this item / head item waiting for free population)
 import { getStats, canProduce, tierLocked, unitStats, crewStats, partStats, mechStatsFromLoadout, mechAssemblyStats } from '../data/Stats.js';
 import * as THREE from 'three';
 import { HUD, ROBOT_PRODUCTION, RALLY, BAY_CREW } from '../config.js';
@@ -44,7 +50,7 @@ export const REASON = {
   locked: 'locked',             // faction / research does not allow it, or unknown id
   requires: 'requires',         // a required own building is missing (stats.requires)
   full: 'full',                 // the producer's queue is full
-  population: 'population',     // not enough free population
+  population: 'population',     // not enough free population ([UPR1] no longer returned by check – queued items wait; AI / UI use)
   resources: 'resources',       // not enough resources (check(cmd).cost has the price)
   parts: 'parts',               // assembly: parts not in stock / incomplete loadout
   service: 'service',           // assembly bay: a mech is being serviced
@@ -153,6 +159,24 @@ export class Production {
 
   /** Progress 0..1 of an item */
   static progressOf(item) { return item.total > 0 ? Math.min(1, item.elapsed / item.total) : 1; }
+
+  /** [UPR1] Head item that waits for free population before it can start (UI marker) */
+  static isWaitingPopulation(item) { return Boolean(item?.waitingPopulation) && item.reserved === false; }
+
+  /**
+   * [UPR1] Population of a team's queued items that have not reserved it yet (they start only when it is free).
+   * populationUsed + this = what the team would use with every queued item running (AI planning). No allocation.
+   */
+  queuedSupply(team) {
+    let sum = 0;
+    for (const items of this.queues.values()) {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.team === team && it.reserved === false) sum += it.supply ?? 0;
+      }
+    }
+    return sum;
+  }
 
   /** Own finished buildings of a team that make `what` (PRODUCES.*), by eid */
   producersOf(team, what) {
@@ -328,12 +352,11 @@ export class Production {
     return s.produces.includes(what) ? s : null;
   }
 
-  /** Common checks of a paid item: queue space, population, resources */
-  #affordable(team, producer, cost = {}, supply = 0) {
+  /** Common checks of a paid item: queue space, resources ([UPR1] population is reserved when the item starts) */
+  #affordable(team, producer, cost = {}) {
     if (this.isFull(producer.eid)) return REASON.full;
     const eco = this.economy;
     if (!eco) return REASON.none;
-    if (!eco.canSupport(team, supply)) return REASON.population;
     if (!eco.canAffordUpfront(team, cost)) return REASON.resources; // [W5b] deferred energy is paid at the start
     return REASON.none;
   }
@@ -352,7 +375,7 @@ export class Production {
     const cost = stats.cost ?? {};
     const supply = stats.supply ?? 0;
     if (!this.requirementsMet(cmd.team, stats.requires)) return no(REASON.requires, { cost, supply });
-    const reason = this.#affordable(cmd.team, s, cost, supply);
+    const reason = this.#affordable(cmd.team, s, cost);
     if (reason) return no(reason, { cost, supply });
     return ok({
       cost, supply,
@@ -369,7 +392,7 @@ export class Production {
     if (!entry) return no(REASON.locked);
     const stats = partStats(entry.path, catalogSlot(cmd.slot), this.raceOf(cmd.team));
     const cost = stats.cost ?? {};
-    const reason = this.#affordable(cmd.team, s, cost, 0);
+    const reason = this.#affordable(cmd.team, s, cost);
     if (reason) return no(reason, { cost, supply: 0 });
     return ok({
       cost, supply: 0,
@@ -402,7 +425,7 @@ export class Production {
     const race = this.raceOf(cmd.team);
     const { supply = 0 } = mechStatsFromLoadout(loadout, race);
     const { cost, buildTime } = mechAssemblyStats(race);
-    const reason = this.#affordable(cmd.team, s, cost, supply);
+    const reason = this.#affordable(cmd.team, s, cost);
     if (reason) return no(reason, { cost, supply });
     return ok({
       cost, supply,
@@ -423,7 +446,7 @@ export class Production {
     const cost = r.defs[id].cost ?? {};
     const status = r.status(cmd.team, id);
     if (!status.ok) return no(status.reason === 'done' || status.reason === 'active' ? REASON.active : REASON.locked, { cost, supply: 0 });
-    const reason = this.#affordable(cmd.team, s, cost, 0);
+    const reason = this.#affordable(cmd.team, s, cost);
     if (reason) return no(reason, { cost, supply: 0 });
     return ok({
       cost, supply: 0,
@@ -442,7 +465,7 @@ export class Production {
     if (!loot) return no(REASON.locked);
     if (r.isActive(cmd.team, loot.key)) return no(REASON.active);
     const { cost, buildTime } = r.analysisStats(cmd.team, loot);
-    const reason = this.#affordable(cmd.team, s, cost, 0);
+    const reason = this.#affordable(cmd.team, s, cost);
     if (reason) return no(reason, { cost, supply: 0 });
     return ok({
       cost, supply: 0,
@@ -615,15 +638,14 @@ export class Production {
     const team = structure.team;
     const eco = this.economy;
     const due = eco?.dueOf(data.cost ?? {}) ?? null; // [W5b] paid when the item really starts (update)
-    if (eco) {
-      eco.payUpfront(team, data.cost ?? {});
-      eco.reserve(team, data.supply ?? 0);
-    }
+    eco?.payUpfront(team, data.cost ?? {});
     const item = {
       id: this.nextItemId++, team, producer: eid, ...data,
       total: Math.max(0, (buildTime ?? 0) * HUD.production.timeScale), elapsed: 0,
     };
     if (due) { item.due = due; item.paid = {}; }
+    // [UPR1] the population is reserved when the item really starts (update)
+    if ((item.supply ?? 0) > 0) { item.reserved = false; item.waitingPopulation = false; }
     this.queues.get(eid).push(item);
     return item;
   }
@@ -644,7 +666,7 @@ export class Production {
   #refund(item) {
     const eco = this.economy;
     if (eco) {
-      eco.release(item.team, item.supply ?? 0);
+      if (item.reserved) eco.release(item.team, item.supply ?? 0); // [UPR1] only a started item holds population
       // [W5b] the deferred part comes back only when it was paid (item.paid)
       eco.refundPaid(item.team, item.cost ?? {}, item.paid ?? null, getStats().rules.production?.cancelRefund ?? 1);
     }
@@ -686,9 +708,21 @@ export class Production {
         continue;
       }
       // One place in the bay: an assembly does not start while a mech is serviced there
+      if (item.reserved === false) item.waitingPopulation = false; // [UPR1] re-evaluated below; a service wait is not a population wait
       if (item.kind === 'mech' && item.elapsed <= 0 && structure.service) continue;
+      // [UPR1] the real start needs free population: without it the item waits (no progress, no energy drawn)
+      if (item.reserved === false) {
+        const free = !this.economy || this.economy.canSupport(item.team, item.supply ?? 0);
+        item.waitingPopulation = !free;
+        if (!free) continue;
+      }
       // [W5b] the real start: the deferred part of the cost (energy); without it the item waits, drawing nothing
       if (item.due && this.economy?.hasDue(item.due) && !this.economy.payDue(item.team, item.due, item.paid)) continue;
+      // [UPR1] started: the population is held from now on (released at completion → World.holdSupply, or cancel)
+      if (item.reserved === false) {
+        this.economy?.reserve(item.team, item.supply ?? 0);
+        item.reserved = true;
+      }
       // [D1] a working producer draws its energy; low energy slows it (Economy.drawPower → work rate)
       // [A9-buildings] × construction enhancer production aura (Auras.js) – not for research / analysis
       if (item.elapsed < item.total) {
@@ -723,7 +757,7 @@ export class Production {
     const spawn = (fn, ...args) => {
       // The queue's reservation ends now; a spawned unit's population moves to its pending spawn (World.holdSupply)
       // and counts until the unit enters the world – no gap where canSupport lets another item over the cap
-      eco?.release(team, item.supply);
+      if (item.reserved) eco?.release(team, item.supply); // [UPR1] reserved at the real start
       if (typeof fn !== 'function') return;
       const at = structure.nextSpawnPoint(); // taken now, in tick order (deterministic spot)
       try {

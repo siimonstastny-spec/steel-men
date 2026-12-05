@@ -7,6 +7,7 @@ import { isLocal } from '../core/LocalPlayer.js';
 import { hpColor, unitHp } from './hudUtil.js';
 import { progressOf } from './ProductionQueue.js';
 import { iconHtml } from './icons.js';
+import { rankIndexOf, rankInsigniaSvg } from './RankInsignia.js'; // [UPR1]
 
 const _v = new THREE.Vector3();
 
@@ -54,6 +55,12 @@ export class UnitOverlays {
 
       // [N2] compare as displayed (rounded): a finished building at 439.9 / 440 shows 440/440 and must be "full"
       const ratio = maxHp ? (Math.round(hp) >= Math.round(maxHp) ? 1 : hp / maxHp) : 0;
+      const rankIdx = rankIndexOf(u); // [UPR1] small insignia above the bar of a promoted unit (a mech: its crew's rank)
+      if (e.rankIdx !== rankIdx) {
+        e.rankIdx = rankIdx;
+        e.rankEl.innerHTML = rankIdx > 0 ? rankInsigniaSvg(rankIdx) : '';
+        e.rankEl.hidden = rankIdx <= 0;
+      }
       e.hpWrap.hidden = !showHp;
       e.hpBar.style.width = `${ratio * 100}%`;
       e.hpBar.style.background = hpColor(ratio);
@@ -104,12 +111,12 @@ export class UnitOverlays {
     const el = document.createElement('div');
     el.className = 'uo';
     el.style.setProperty('--uo-h', `${HUD.overlays.barHeight}px`);
-    el.innerHTML = `${icon ? `<span class="ico">${icon}</span>` : ''}`
+    el.innerHTML = `${icon ? `<span class="ico">${icon}</span>` : ''}<span class="ri-ov" hidden></span>`
       + `<div class="b hp" style="width:${width}px"><i></i></div>`
       + `<div class="b prog" style="width:${width}px"><i style="background:${HUD.overlays.progressColor}"></i></div>`;
     this.root.appendChild(el);
     e = {
-      el, lastHp: null, damagedFor: 0, boardTotal: 0,
+      el, lastHp: null, damagedFor: 0, boardTotal: 0, rankIdx: -2, rankEl: el.querySelector('.ri-ov'),
       hpWrap: el.querySelector('.hp'), hpBar: el.querySelector('.hp > i'),
       progWrap: el.querySelector('.prog'), progBar: el.querySelector('.prog > i'),
     };

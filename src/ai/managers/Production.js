@@ -500,7 +500,10 @@ export class ProductionManager {
       if (s.until > this.ai.now && !(s.eid != null && world.entityById(s.eid))) spawning += s.supply;
     }
     const keep = reserve === 'air' ? (this.airPop ?? 0) : reserve ? (this.airPop ?? 0) + (this.vehPop ?? 0) : 0;
-    return eco.populationCap(this.team) - eco.populationUsed(this.team) - spawning - keep;
+    // [UPR1] queued items reserve their population only when they start: count the waiting ones as used, so the AI
+    // never queues more than it can support (same totals as before UPR1)
+    const queued = this.prod.queuedSupply?.(this.team) ?? 0;
+    return eco.populationCap(this.team) - eco.populationUsed(this.team) - queued - spawning - keep;
   }
 
   /**

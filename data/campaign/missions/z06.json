@@ -1,7 +1,7 @@
 {
   "id": "Z06", "map": "C_Z06",
   "titleKey": "mission.Z06.title", "briefingKey": "mission.Z06.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "earthCommander", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 4 }, { "id": "rl16", "speaker": "lena", "seconds": 9, "soloOnly": true } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "earthCommander", "seconds": 9.5 }, { "id": "b2", "speaker": "reyes", "seconds": 4 }, { "id": "rl16", "speaker": "lena", "seconds": 9, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 600, "energy": 200 },
@@ -48,7 +48,7 @@
   "triggers": [
     { "id": "intro", "when": { "type": "time", "atLeast": 1 },
       "do": [ { "type": "timer", "id": "fuse", "op": "start" },
-              { "type": "dialog", "lines": [ { "id": "i1", "speaker": "earthCommander", "seconds": 7 }, { "id": "i2", "speaker": "reyes", "seconds": 5 },
+              { "type": "dialog", "lines": [ { "id": "i1", "speaker": "earthCommander", "seconds": 8.5 }, { "id": "i2", "speaker": "reyes", "seconds": 6 },
                                              { "id": "i3c", "speaker": "lena", "seconds": 5, "coopOnly": true } ] },
               { "type": "cameraLook", "at": "m:s1" },
               { "type": "hint", "textKey": "mission.Z06.hint.terminal", "seconds": 12 } ] },
@@ -63,7 +63,7 @@
     { "id": "alarm", "when": { "any": [ { "type": "destroyed", "target": "tag:door1", "atLeast": 1 }, { "type": "destroyed", "target": "tag:door2", "atLeast": 1 },
                                         { "type": "destroyed", "target": "tag:door3", "atLeast": 1 } ] },
       "do": [ { "type": "flag", "id": "alarm", "set": true }, { "type": "objective", "id": "silent", "state": "failed" },
-              { "type": "dialog", "lines": [ { "id": "a1", "speaker": "dispatcher", "seconds": 4 }, { "id": "a2", "speaker": "protector", "seconds": 5 } ] },
+              { "type": "dialog", "lines": [ { "id": "a1", "speaker": "dispatcher", "seconds": 4 }, { "id": "a2", "speaker": "protector", "seconds": 5.5 } ] },
               { "type": "spawnWave", "wave": "guards", "label": "guards" },
               { "type": "hint", "textKey": "mission.Z06.hint.alarm", "seconds": 10 } ] },
     { "id": "enter", "when": { "type": "unitsInZone", "side": "@players", "zone": "m:s", "atLeast": 1 },
@@ -81,8 +81,8 @@
                                             { "not": { "type": "zoneClear", "zone": "m:s", "of": "@enemies" } } ] },
       "do": [ { "type": "hint", "textKey": "mission.Z06.hint.blocked", "seconds": 8 } ] },
     { "id": "dlHalf", "when": { "type": "counter", "id": "dl", "atLeast": 4 },
-      "do": [ { "type": "dialog", "lines": [ { "id": "m1", "speaker": "earthCommander", "seconds": 5 }, { "id": "m2", "speaker": "reyes", "seconds": 3 }, { "id": "rl17", "speaker": "lena", "seconds": 7, "soloOnly": true },
-                                             { "id": "m3c", "speaker": "lena", "seconds": 4, "coopOnly": true } ] } ] },
+      "do": [ { "type": "dialog", "lines": [ { "id": "m1", "speaker": "earthCommander", "seconds": 7 }, { "id": "m2", "speaker": "reyes", "seconds": 3 }, { "id": "rl17", "speaker": "lena", "seconds": 7, "soloOnly": true },
+                                             { "id": "m3c", "speaker": "lena", "seconds": 6.5, "coopOnly": true } ] } ] },
     { "id": "boom", "when": { "any": [ { "type": "counter", "id": "dl", "atLeast": 9 },
                                        { "all": [ { "type": "flag", "id": "alarm" }, { "type": "counter", "id": "dl", "atLeast": 6 } ] },
                                        { "type": "timer", "id": "fuse", "is": "expired" } ] },

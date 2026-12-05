@@ -235,8 +235,9 @@ registerAction('switch', {
   },
 });
 
-registerAction('victory', { run(sc, a) { sc.victory(a.reason ?? 'victory'); } });
-registerAction('defeat', { run(sc, a) { sc.defeat(a.reason ?? 'defeat'); } });
+// [UPR1] both wait for the queued dialog lines (closing speech) before the end screen – Scenario.#closing
+registerAction('victory', { run(sc, a) { sc.victory(a.reason ?? 'victory', true); } });
+registerAction('defeat', { run(sc, a) { sc.defeat(a.reason ?? 'defeat', true); } });
 
 const checkTargetOrArea = (a, ctx, path) => {
   if (a.target != null) ctx.checkTarget(a.target, `${path}.target`);

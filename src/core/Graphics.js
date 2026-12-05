@@ -5,9 +5,19 @@
 // [GFX1] One graphics setting for every renderer and animation of the game (main renderer, cutscenes, previews, effects):
 // render resolution cap (maxRenderResolution), FPS cap (frame gate), MSAA (rendererOptions) and effect density (effectScale).
 // API and examples: docs/notes/gfx1-core.md. Nothing here allocates per frame; the simulation never reads any of it.
+// [GFX2] Automatic graphics (device detection, dynamic resolution, first-run preset) – the numbers and the regulator are in
+// GraphicsAuto.js, this file wires them in: the resolution multiplier inside renderPixelRatio, the preset on the first run.
+// [GFX3] Nothing changes the preset or the FPS limit during a game; the preset is chosen by the graphics test
+// (GraphicsBenchmark.js). The dynamic resolution is an Advanced option (off by default) that changes the resolution only.
+// Description: docs/notes/gfx2-auto.md, docs/notes/gfx3-benchmark.md.
 import * as THREE from 'three';
 import { GRAPHICS, BUILDING_LOD } from '../config.js';
-import { onSettingsChange, getGraphicsOptions } from './Profile.js';
+import {
+  onSettingsChange, getGraphicsOptions, graphicsPresetOptions, updateSettings, isGraphicsFirstRun, finishGraphicsFirstRun,
+} from './Profile.js';
+import { getDisplayInfo, presetForDevice, ResolutionGovernor } from './GraphicsAuto.js';
+
+export { getDisplayInfo } from './GraphicsAuto.js';   // [GFX2] console / Settings screen
 
 // ---------------------------------------------------------------- [GFX1] render settings (cached for the frame loop)
 
@@ -17,24 +27,36 @@ const render = {
   pixelRatioScale: GRAPHICS.presets.full.pixelRatioScale,
   maxRenderResolution: GRAPHICS.presets.full.maxRenderResolution,
   fpsCap: GRAPHICS.presets.full.fpsCap,
+  dynamicResolution: GRAPHICS.presets.full.dynamicResolution,
   antialias: GRAPHICS.presets.full.antialias,
   effectDensity: GRAPHICS.presets.full.effectDensity,
   shadows: GRAPHICS.presets.full.shadows,
   shadowMapSize: GRAPHICS.presets.full.shadowMapSize,
   shadowType: GRAPHICS.presets.full.shadowType,
   maxRenderPixels: 0,   // derived: pixel count of maxRenderResolution (GRAPHICS.renderResolutions)
-  frameIntervalMs: 0,   // derived: ms between drawn frames under the FPS cap, 0 = no cap
+  frameIntervalMs: 0,   // derived: ms between drawn frames under the FPS cap, 0 = no cap (Unlimited)
+  resolutionScale: 1,   // derived: dynamic resolution multiplier of the current step (1 = full), see renderPixelRatio
   effectScale: 1,       // derived: GRAPHICS.effectDensityScale[effectDensity]
   ready: false,
 };
 // option keys mirrored into `render`; a change of any of them notifies onGraphicsChange (building keys have their own listener)
-const RENDER_KEYS = ['pixelRatioCap', 'pixelRatioScale', 'maxRenderResolution', 'fpsCap', 'antialias', 'effectDensity',
-  'shadows', 'shadowMapSize', 'shadowType'];
+const RENDER_KEYS = ['pixelRatioCap', 'pixelRatioScale', 'maxRenderResolution', 'fpsCap', 'dynamicResolution', 'antialias',
+  'effectDensity', 'shadows', 'shadowMapSize', 'shadowType'];
 const renderListeners = new Set();
 // antialias of the first renderer created through rendererOptions (the main renderer at page load): the option value and
 // whether the size rule switched it off. null until then. Read by the Settings screen (hint "applies after reload").
 const antialiasState = { option: null, effective: null, autoOff: false };
 const tmpSize = new THREE.Vector2();
+
+// [GFX2] the dynamic resolution regulator (main loop only; works only while the option is on)
+const governor = new ResolutionGovernor();
+
+/** Frame interval of the FPS cap option (0 = Unlimited = no interval); true when it changed */
+function deriveFrameRate() {
+  const before = render.frameIntervalMs;
+  render.frameIntervalMs = render.fpsCap > 0 ? GRAPHICS.frameGate.msPerSecond / render.fpsCap : 0;
+  return before !== render.frameIntervalMs;
+}
 
 function readRenderOptions(opts) {
   let changed = false;
@@ -43,28 +65,93 @@ function readRenderOptions(opts) {
   }
   const res = GRAPHICS.renderResolutions[render.maxRenderResolution] ?? GRAPHICS.renderResolutions[GRAPHICS.presets.full.maxRenderResolution];
   render.maxRenderPixels = res[0] * res[1];
-  render.frameIntervalMs = render.fpsCap > 0 ? GRAPHICS.frameGate.msPerSecond / render.fpsCap : 0;
+  if (deriveFrameRate()) changed = true;
+  if (!render.dynamicResolution && render.resolutionScale !== 1) {   // switched off: back to full resolution
+    governor.reset(true);
+    render.resolutionScale = 1;
+    changed = true;
+  }
   render.effectScale = GRAPHICS.effectDensityScale[render.effectDensity] ?? 1;
   return changed;
 }
 
+const notifyRender = () => { for (const fn of renderListeners) fn(render); };
+
+/** [GFX2] The target or a setting changed: the numbers of a running step judgement are stale – give it up (the step goes back
+ *  to where the descent began), forget the averages, and make the scale in effect follow the regulator (the caller notifies) */
+function restartExperiment() {
+  governor.abortCheck();
+  governor.resetMeasure();
+  render.resolutionScale = governor.scale;
+}
+
+/** [GFX2] First run (no saved graphics): the preset from the device class, saved with the profile. Runs before the first
+ *  renderer is created, because MSAA is decided when the WebGL context is created. */
+function applyFirstRunPreset() {
+  if (!isGraphicsFirstRun()) return;
+  finishGraphicsFirstRun();
+  const quality = presetForDevice(getDisplayInfo());
+  updateSettings({ graphics: { quality, advanced: graphicsPresetOptions(quality) } });
+}
+
 function ensureRender() {
   if (render.ready) return;
+  render.ready = true;   // first: a settings listener woken by the first-run save below may call back into this module
+  applyFirstRunPreset();
   readRenderOptions(getGraphicsOptions());
-  render.ready = true;
   onSettingsChange((s) => {   // live change, no reload (antialias only for renderers created later)
     if (!readRenderOptions(getGraphicsOptions(s.graphics))) return;
-    for (const fn of renderListeners) fn(render);
+    restartExperiment();
+    notifyRender();
   });
 }
 
 /**
- * Render options in effect: { pixelRatioCap, pixelRatioScale, maxRenderResolution, fpsCap, antialias, effectDensity, shadows,
- * shadowMapSize, shadowType, frameIntervalMs, effectScale }. One live object (updated in place), read-only for callers.
+ * Render options in effect: { pixelRatioCap, pixelRatioScale, maxRenderResolution, fpsCap (0 = Unlimited), dynamicResolution,
+ * antialias, effectDensity, shadows, shadowMapSize, shadowType, frameIntervalMs, resolutionScale, effectScale }. One live
+ * object (updated in place), read-only for callers.
  */
 export function getRenderSettings() {
   ensureRender();
   return render;
+}
+
+// [GFX2] The regulator only runs while the caller says the world is being drawn (setRegulationActive)
+let regulationActive = false;
+
+/**
+ * [GFX2] Switches the dynamic resolution regulator on while the game world is drawn, off in menus, loading, interludes and
+ * while a saved game replays. Call it every drawn frame of the main loop with a boolean: the same value again does nothing and
+ * allocates nothing. Inactive = nothing is measured and no step happens, the last step stays in effect; becoming active
+ * restarts the measurement with the start-up grace period.
+ */
+export function setRegulationActive(active) {
+  const on = active === true;
+  if (on === regulationActive) return;
+  regulationActive = on;
+  if (on) governor.restart(); else { governor.abortCheck(); governor.resetMeasure(); }   // an unfinished judgement is given up
+  syncResolutionScale();
+}
+
+/** [GFX2] Makes what is drawn follow the regulator: when its step changed on its own (an interrupted check was put back) the
+ *  render scale is updated and the renderers resize */
+function syncResolutionScale() {
+  if (render.resolutionScale === governor.scale) return;
+  render.resolutionScale = governor.scale;
+  resetBuildingMeasure();   // the building LOD must not react to the same slowdown
+  notifyRender();           // renderers resize through followGraphics
+}
+
+/** [GFX2] The frame time the regulator holds: the longer of the FPS cap interval and 1000 / dynamicResolution.targetFps ([GFX3]
+ *  60: a cap above it cannot be asked for; Unlimited = 60 FPS) */
+function regulationTargetMs() {
+  return Math.max(render.frameIntervalMs, GRAPHICS.frameGate.msPerSecond / GRAPHICS.dynamicResolution.targetFps);
+}
+
+/** [GFX2] Regulator input: ms since the previous drawn frame of the main loop (called by the main FrameGate) */
+function regulate(ms) {
+  governor.note(ms, regulationTargetMs(), render.dynamicResolution);
+  if (render.resolutionScale !== governor.scale) syncResolutionScale();   // a step (or a step put back by a restart inside note)
 }
 
 /**
@@ -79,8 +166,9 @@ export function onGraphicsChange(fn) {
 
 /**
  * Pixel ratio for a canvas of cssW × cssH CSS px: min(device ratio, pixelRatioCap) × pixelRatioScale (not below
- * GRAPHICS.minPixelRatio), then capped so the drawing buffer stays within the pixel count of maxRenderResolution; never below
- * GRAPHICS.absoluteMinPixelRatio. No allocation.
+ * GRAPHICS.minPixelRatio), then capped so the drawing buffer stays within the pixel count of maxRenderResolution;
+ * [GFX2] then multiplied by the dynamic resolution step (render.resolutionScale, 1 = full; it never pushes the result below
+ * minPixelRatio, only the caps can); never below GRAPHICS.absoluteMinPixelRatio. No allocation.
  */
 export function renderPixelRatio(cssW, cssH) {
   ensureRender();
@@ -88,7 +176,8 @@ export function renderPixelRatio(cssW, cssH) {
   const scaled = Math.max(GRAPHICS.minPixelRatio, Math.min(device, render.pixelRatioCap) * render.pixelRatioScale);
   const area = cssW * cssH;
   const capped = area > 0 ? Math.min(scaled, Math.sqrt(render.maxRenderPixels / area)) : scaled;
-  return Math.max(GRAPHICS.absoluteMinPixelRatio, capped);
+  const dynamic = Math.max(Math.min(capped, GRAPHICS.minPixelRatio), capped * render.resolutionScale);
+  return Math.max(GRAPHICS.absoluteMinPixelRatio, dynamic);
 }
 
 /**
@@ -168,9 +257,11 @@ export function effectCount(n, min = 0) {
  * game loop uses `frameGate`. shouldRender(now) – now = the rAF timestamp or performance.now() – says whether to draw
  * this frame; on true, `dt` holds the seconds since the previously drawn frame (0 on the first; not clamped – clamp it
  * yourself after a hidden tab). The long-run rate never exceeds fpsCap; 0 = every frame. Reads the cap live, no allocation.
+ * [GFX2] The main gate (`main` = true, only `frameGate`) also feeds the dynamic resolution regulator with the interval of every
+ * drawn frame (when the option is on); other gates measure nothing.
  */
 export class FrameGate {
-  constructor() { this.reset(); }
+  constructor(main = false) { this.main = main; this.reset(); }
 
   shouldRender(now) {
     ensureRender();
@@ -180,8 +271,10 @@ export class FrameGate {
       // advance by whole intervals (keeps the average at the cap); after a stall or a cap change start over from now
       this.next = this.started && now - this.next <= interval ? this.next + interval : now + interval;
     }
-    this.dt = this.started ? (now - this.last) / GRAPHICS.frameGate.msPerSecond : 0;
+    const elapsedMs = this.started ? now - this.last : 0;
+    this.dt = elapsedMs / GRAPHICS.frameGate.msPerSecond;
     this.last = now;
+    if (this.main && this.started && regulationActive) regulate(elapsedMs);
     this.started = true;
     return true;
   }
@@ -194,7 +287,7 @@ export class FrameGate {
 export const createFrameGate = () => new FrameGate();
 
 /** The main game loop's gate (main.js only – any other loop creates its own, two loops must never share one) */
-export const frameGate = new FrameGate();
+export const frameGate = new FrameGate(true);
 
 /** Shorthand for frameGate.shouldRender(now) (main game loop) */
 export const shouldRenderFrame = (now) => frameGate.shouldRender(now);
@@ -213,6 +306,8 @@ const quality = {
 const qualityListeners = new Set();
 
 const levelNow = () => (quality.detail === 'auto' ? quality.autoLevel : quality.detail);
+/** [GFX2] Forgets the frame time measurement of the auto building level (the render scale just changed: the numbers are old) */
+function resetBuildingMeasure() { quality.ema = 0; quality.slowTime = 0; quality.fastTime = 0; quality.lastMs = 0; }
 const notifyQuality = () => { refreshCurrent(); for (const fn of qualityListeners) fn(current); };
 
 // The effective quality object handed out by getBuildingQuality (one object, updated in place – no allocation per call)

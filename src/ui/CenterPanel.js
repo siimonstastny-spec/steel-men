@@ -10,9 +10,10 @@ import { accuracyProfile } from '../data/Stats.js';
 import { buildingIconHtml, unitIconHtml, robotIconHtml } from './IconRenderer.js';
 import { unitName, incomeText, storageText, incomeOf } from './BuildMenu.js';
 import { serviceState } from './RobotProduction.js';
-import { ITEM_ICONS, itemIconUrl, itemLabel, isWaitingEnergy, progressOf } from './ProductionQueue.js';
+import { ITEM_ICONS, itemIconUrl, itemLabel, isWaitingEnergy, isWaitingPopulation, progressOf } from './ProductionQueue.js';
 import { iconHtml } from './icons.js';
 import { codeAttr } from './markings.js';
+import { rankBadgeHtml, rankName, unitRankBadge } from './RankInsignia.js'; // [UPR1]
 import {
   esc, unitHp, unitIcon, hpColorOf, slimBar, pct, bonusText, VEHICLE_BONUS_KEYS, weaponDps, weaponState, weaponName, maxRange,
   damageOf, teamTag, wreckInfo,
@@ -81,7 +82,7 @@ const frame = (inner, style = '') => `<div class="cp" style="${GEOMETRY}${style}
 const hpValue = (hp, max) => `${Math.ceil(hp)}/${max}${SEP}${pct(max ? hp / max : 0)} % ${slimBar(hp, max)}`;
 const xpValue = (u) => {
   const r = u.rank;
-  return `${esc(r.name)} ${slimBar(u.xp, r.next ?? r.xp, 'var(--hud-accent)')} ${Math.floor(u.xp)}${r.next ? `/${r.next}` : ''} XP`;
+  return `${rankBadgeHtml(r, u.xp)}${esc(rankName(r))} ${slimBar(u.xp, r.next ?? r.xp, 'var(--hud-accent)')} ${Math.floor(u.xp)}${r.next ? `/${r.next}` : ''} XP`;
 };
 
 export class CenterPanel {
@@ -129,6 +130,7 @@ export class CenterPanel {
       const [hp, max] = unitHp(u);
       const ratio = max ? hp / max : 0;
       return `<button class="cp-unit" data-unit="${u.eid}" title="${esc(unitLabel(u))}"><span class="ico">${unitIconMarkup(u, this.world)}</span>`
+        + `${unitRankBadge(u, 'ri-mini', false)}` // [UPR1] corner sign of a promoted unit (a mech: its crew's rank)
         + `<span class="pct" style="color:${hpColorOf(hp, max)}">${pct(ratio)}%</span></button>`;
     }).join('');
     const vars = `--cp-cw:${C.memberWidth};--cp-ch:${C.memberHeight};--cp-gap:${C.memberGap}`;
@@ -277,7 +279,8 @@ export class CenterPanel {
     const waiting = isWaitingEnergy(head, this.world?.economy);
     let html = `<span class="cp-qhead">${queueIcon(head, this.world)} ${esc(itemLabel(head, this.world))} `
       + `${slimBar(head.elapsed, head.total, 'var(--hud-accent)')} ${pct(progressOf(head))} %</span>`;
-    if (waiting) html += ` <span class="warn">${esc(t('econ.waitingEnergy'))}</span>`;
+    if (isWaitingPopulation(head)) html += ` <span class="warn">${esc(t('econ.waitingPopulation'))}</span>`; // [UPR1]
+    else if (waiting) html += ` <span class="warn">${esc(t('econ.waitingEnergy'))}</span>`;
     if (items.length > 1) {
       html += '<span class="cp-qrest">';
       for (let i = 1; i < items.length; i++) html += `<i title="${esc(itemLabel(items[i], this.world))}">${queueIcon(items[i], this.world)}</i>`;

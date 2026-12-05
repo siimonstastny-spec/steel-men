@@ -277,7 +277,9 @@ export class EconomyManager {
       const cap = eco.populationCap(team);
       const supply = p.own.structures.filter((s) => (s.stats.supplyProvided ?? 0) > 0 && !s.stats.hq);
       const pending = supply.some((s) => !s.complete);
-      const headroom = cap - eco.populationUsed(team) - (bb.airPopReserve ?? 0);
+      // [UPR1] queued items waiting to reserve their population count as used (as before UPR1)
+      const queuedPop = ai.world.production?.queuedSupply?.(team) ?? 0;
+      const headroom = cap - eco.populationUsed(team) - queuedPop - (bb.airPopReserve ?? 0);
       if (cap < max && headroom < this.#supplyHeadroom() && !pending) {
         wants.push({ value: '@supply', count: supply.length + 1, priority: PRIORITY.high });
       }
@@ -471,7 +473,7 @@ export class EconomyManager {
 
     // Population: full (no room for a truck) – a supply building first
     const cap = eco.populationCap(team);
-    const used = eco.populationUsed(team);
+    const used = eco.populationUsed(team) + (ai.world.production?.queuedSupply?.(team) ?? 0); // [UPR1] + waiting items
     const max = eco.populationMaxOf(team); // [W5b] rules populationMax and the menu's population limit
     const truckSupply = truckId ? (unitStats('vehicles', truckId, ai.race, team)?.supply ?? 1) : 1;
     const popFull = !fullPopulation(ai.race) && cap < max && used + truckSupply > cap;

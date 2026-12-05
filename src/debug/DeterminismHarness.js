@@ -152,6 +152,7 @@ export function hashParts(world = handle().world, withTypes = true) {
       for (const it of prod.queues.get(eid)) {
         hs.mix(it.id); hs.mix(it.team); hs.text(it.kind); hs.text(it.unitId ?? it.researchId ?? it.path ?? '');
         hs.mix(Math.round((it.elapsed ?? 0) * EVENT_TIME_SCALE));
+        hs.mix(it.reserved === false ? 0 : 1); // [UPR1] population reserved at the real start
       }
     }
     hs.mix(prod.nextItemId ?? 0);

@@ -4,6 +4,8 @@
 // Per tick (end of World.update): timers, `after` queue, dialog queue, scripts. Every SCENARIO.evalEveryTicks
 // (tick % n === 0): zone recount → heroes → built-in "all humans eliminated" → triggers (array order). Every
 // SCENARIO.forcesEveryTicks: Forces.update(). Randomness only world.rng, time only world.tick, units in eid order.
+// [UPR1] Once an outcome is decided (`outcome`) only the dialog queue runs on; the outcome is final (`ended`, missionEnd,
+// Match ends the match) when the closing lines are over / skipped or after SCENARIO.endDialogMaxSeconds (#closing).
 // Never reads the local player or UI; the UI listens (on / off) and asks snapshot().
 //
 // API for other modules (docs/notes/k1-interfaces.md): world, def, diff, data, teamOf(sideId), sideOf(team) → side def,
@@ -68,7 +70,12 @@ export class Scenario {
     this.events = new ScenarioEvents();
     this.teamCount = def.sides.length;
     this.startTick = 0;  // startSimulation resets world.tick to 0 right after construction
-    this.outcome = null; // { outcome: 'victory' | 'defeat', reason }
+    this.outcome = null; // { outcome: 'victory' | 'defeat', reason } – decided (scenario logic stops)
+    // [UPR1] closing dialog: a decided outcome becomes final (`ended`, event missionEnd, Match ends the match) only once the
+    // queued dialog lines are over (or skipped), at the latest at endCapTick (SCENARIO.endDialogMaxSeconds)
+    this.ended = false;
+    this.endCapTick = 0;
+    this.endWaitTicks = Math.max(0, Math.round((SCENARIO.endDialogMaxSeconds ?? 0) * SIM.tickRate));
     this.disposed = false;
     this.warned = new Set(); // console only, not simulation state
     this.evalEvery = Math.max(1, SCENARIO.evalEveryTicks);
@@ -505,7 +512,7 @@ export class Scenario {
    * Votes reset with every new sequence.
    */
   skipVote(team) {
-    if (!this.dlgCurrent || !this.isHuman(team) || this.outcome) return;
+    if (!this.dlgCurrent || !this.isHuman(team) || this.ended) return; // [UPR1] the closing dialog can be skipped too
     this.skipVotes |= 1 << team;
     let votes = 0;
     for (const t of this.humanTeams) if (this.skipVotes & (1 << t)) votes++;
@@ -594,14 +601,45 @@ export class Scenario {
     return inst;
   }
 
-  victory(reason = 'victory') { this.#end('victory', reason); }
+  /**
+   * Decides the outcome; the first decision stands. [UPR1] `waitDialog`: the outcome becomes final only after the dialog
+   * lines queued so far (and by the rest of the running action list) are over or skipped, at the latest after
+   * SCENARIO.endDialogMaxSeconds – checked at the end of every tick (update → #closing). Without it the outcome is final
+   * in this tick. Scripted victory waits (action `victory`); built-in defeats (eliminated, hero dead) do not, the
+   * `defeat` action does (actions.js).
+   */
+  victory(reason = 'victory', waitDialog = true) { this.#end('victory', reason, waitDialog); }
 
-  defeat(reason = 'defeat') { this.#end('defeat', reason); }
+  defeat(reason = 'defeat', waitDialog = false) { this.#end('defeat', reason, waitDialog); }
 
-  #end(outcome, reason) {
+  /**
+   * [UPR1] Match (surrender / disconnect of the last human side): final at once, also over an outcome still waiting
+   * for its closing dialog
+   */
+  endNow(outcome, reason) {
+    if (this.ended) return;
+    this.outcome = null;
+    this.#end(outcome, reason, false);
+  }
+
+  #end(outcome, reason, waitDialog) {
     if (this.outcome) return;
     this.outcome = { outcome, reason: String(reason) };
-    this.emit('missionEnd', { outcome, reason: this.outcome.reason });
+    this.endCapTick = this.world.tick + this.endWaitTicks;
+    if (!waitDialog) this.#finish();
+  }
+
+  /** [UPR1] The decided outcome is final: event missionEnd (UI end screen), Match ends the match in this tick */
+  #finish() {
+    if (this.ended) return;
+    this.ended = true;
+    this.emit('missionEnd', { outcome: this.outcome.outcome, reason: this.outcome.reason });
+  }
+
+  /** [UPR1] Closing dialog of a decided outcome: lines play on (and can be skipped), nothing else of the scenario runs */
+  #closing(tick) {
+    if (this.dlgCurrent && tick >= this.dlgEnd) this.#nextLine();
+    if (!this.dlgCurrent || tick >= this.endCapTick) this.#finish();
   }
 
   // ---------- evaluation ----------
@@ -627,8 +665,14 @@ export class Scenario {
 
   /** One simulation tick (called at the end of World.update) */
   update(dt) {
-    if (this.disposed || this.outcome) return;
+    if (this.disposed || this.ended) return;
     const tick = this.world.tick;
+    if (!this.outcome) this.#play(tick, dt);
+    if (this.outcome) this.#closing(tick); // [UPR1] also in the tick the outcome was decided (after the whole action list)
+  }
+
+  /** Mission logic of one tick (until an outcome is decided) */
+  #play(tick, dt) {
     for (let i = 0; i < this.ext.length; i++) this.ext[i].update?.(tick); // [K3a] provocations, relation flips
     // 1. every tick: timers, `after` queue, dialog
     for (const t of this.timers) {
@@ -652,7 +696,7 @@ export class Scenario {
       this.zones.recount();
       this.#pruneTags();
       this.heroes.update();
-      if (!this.outcome && this.#humansEliminated()) this.defeat('eliminated');
+      if (!this.outcome && this.#humansEliminated()) this.defeat('eliminated'); // immediate (no closing dialog)
       this.#pruneReveals(tick);
       if (!this.outcome) this.triggers.evaluate();
     }
@@ -694,6 +738,7 @@ export class Scenario {
     mix(0x5ce7a210);
     mix(OUTCOME_CODE[this.outcome?.outcome] ?? 0);
     text(this.outcome?.reason ?? '');
+    mix(this.ended ? 1 : 0); mix(this.endCapTick); // [UPR1]
     for (const k of Object.keys(this.flags).sort()) { text(k); mix(this.flags[k] ? 1 : 0); mix(this.flagTicks[k] ?? -1); }
     for (const k of Object.keys(this.counters).sort()) { text(k); num(this.counters[k]); }
     for (const k of Object.keys(this.cmdState).sort()) { text(k); num(this.cmdState[k]); }
@@ -740,7 +785,7 @@ export class Scenario {
       })),
       dialog: this.dlgCurrent ? { ...this.#linePayload(this.dlgCurrent), secondsLeft: Math.max(0, this.dlgEnd - tick) / SIM.tickRate } : null,
       heroes: this.heroes.snapshot(),
-      outcome: this.outcome ? { ...this.outcome } : null,
+      outcome: this.ended ? { ...this.outcome } : null, // [UPR1] only once final (closing dialog over)
       skipVotes: this.dlgCurrent ? this.#skipVotesPayload() : null, // [K7] restore in the middle of a vote (same shape as the event)
     };
   }

@@ -3,13 +3,15 @@
 // src/game/Production.js); this only reads them for localTeam(), adds display label / icon, and turns a cancel
 // click into a 'cancelProduction' command. View items are cached per sim item id, so they stay the same object
 // while the item exists (UnitOverlays keys its bars by item):
-//   { id, producer (structure eid), kind, icon, label, elapsed, total }  (elapsed / total read live)
+//   { id, producer (structure eid), kind, icon, label, elapsed, total, waitingPopulation }  (elapsed / total /
+//   waitingPopulation read live; [UPR1] waitReason(item, economy) → WAIT.* for the queue strip / centre panel)
 import { ROBOT_PRODUCTION, RESEARCH, TEAMS, ARMS } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { commandBus } from '../game/commands/CommandBus.js';
 import '../game/commands/productionCommands.js';
 import { armModel } from '../game/PartStock.js';
+import { Production } from '../game/Production.js';
 import { unitName } from './BuildMenu.js';
 import { researchName } from './ResearchView.js';
 import { unitIconUrl, robotIconUrl, partIconUrl } from './IconRenderer.js';
@@ -74,6 +76,7 @@ export class ProductionQueue {
         get iconUrl() { return itemIconUrl(item, world); }, // null until the icon is rendered (then the emoji stays)
         get elapsed() { return item.elapsed; },
         get total() { return item.total; },
+        get waitingPopulation() { return isWaitingPopulation(item); }, // [UPR1]
       };
       this.views.set(item.id, v);
     }
@@ -109,6 +112,25 @@ export function isWaitingEnergy(item, economy) {
   const sim = item.sim ?? item;
   return Boolean(sim.due) && Boolean(economy?.hasDue(sim.due));
 }
+
+/**
+ * [UPR1] The head item of a queue is not running yet because the team has no free population for it
+ * (Production.update sets item.waitingPopulation until it can reserve its supply). Sim item or view item.
+ */
+export function isWaitingPopulation(item) {
+  const sim = item.sim ?? item;
+  return Production.isWaitingPopulation(sim);
+}
+
+/** What the head item waits for: 'population' | 'energy' | '' (running / not the head). Population is checked first. */
+export function waitReason(item, economy) {
+  if (isWaitingPopulation(item)) return WAIT.population;
+  return isWaitingEnergy(item, economy) ? WAIT.energy : WAIT.none;
+}
+
+/** [UPR1] waitReason values; i18n key of the tooltip text per reason (WAIT_TEXT), CSS class = the value */
+export const WAIT = Object.freeze({ none: '', population: 'population', energy: 'energy' });
+export const WAIT_TEXT = Object.freeze({ population: 'econ.waitingPopulation', energy: 'econ.waitingEnergy' });
 
 /** Progress 0..1 of a queue item (sim item or view item) */
 export const progressOf = (item) => (item.total > 0 ? Math.min(1, item.elapsed / item.total) : 1);

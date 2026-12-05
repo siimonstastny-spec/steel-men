@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v40';
+export const GAME_VERSION = 'v41';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -1328,12 +1328,19 @@ export const I18N = {
   names: { cs: 'Čeština', en: 'English' },  // each language written in itself
 };
 
+/** [GFX3] Version of the saved graphics settings (settings.graphics.version, Profile.js normalizeGraphics): a profile without it
+ *  (released GFX1, development GFX2) is migrated once; see GRAPHICS.legacyFpsCaps */
+const GRAPHICS_VERSION = 2;
+
 /** Advanced graphics options of the Full preset (the shipped default of settings.graphics.advanced; see GRAPHICS) */
 const GRAPHICS_FULL = {
   pixelRatioCap: 2, pixelRatioScale: 1, shadows: true, shadowMapSize: 2048, shadowType: 'PCFSoftShadowMap',
   buildingDetail: 'high', buildingShadows: true, buildingAnimations: 'full',
-  // [GFX1] render resolution cap (a monitor resolution, independent of the real monitor), FPS cap (0 = none), MSAA, effect density
-  maxRenderResolution: '3840x2160', fpsCap: 60, antialias: true, effectDensity: 'full',
+  // [GFX1] render resolution cap (a monitor resolution, independent of the real monitor), FPS cap (0 = none = Unlimited, the
+  // default of every preset: the PC does what it can), MSAA, effect density
+  // [GFX2] dynamicResolution = the game lowers / restores the render scale by itself when it cannot keep the target FPS; [GFX3]
+  // an option in Advanced, off in every preset (the graphics test "Detect automatically" picks the preset instead)
+  maxRenderResolution: '3840x2160', fpsCap: 0, dynamicResolution: false, antialias: true, effectDensity: 'full',
 };
 
 /** Defaults of the player settings saved in the profile (see Settings screen) */
@@ -1344,8 +1351,10 @@ export const SETTINGS_DEFAULTS = {
   keybindings: {},                // action -> list of KeyboardEvent.code, only the remapped ones
   mouse: { rotateSensitivity: 1, zoomSensitivity: 1, panSensitivity: 1, invertRotate: false, invertZoom: false, invertPan: false },
   audio: { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', unitVoices: true, dub: true }, // [D3] dub = campaign dubbing; [A6] ui = UI clicks; [Z1] alerts = announcements + voice, voice = 'female'|'male'|'off'
-  // quality: 'full' | 'reduced' | 'custom' (always derived from `advanced`, see GRAPHICS); advanced: the individual options
-  graphics: { quality: 'full', advanced: { ...GRAPHICS_FULL } },
+  // quality: 'full' | 'reduced' | 'custom' (always derived from `advanced`, see GRAPHICS); advanced: the individual options;
+  // [GFX3] version: GRAPHICS_VERSION (a profile without it is migrated by Profile.js); the game picks the preset from the device on
+  // the first run, nothing changes it by itself afterwards (only the player: the preset buttons or "Detect automatically")
+  graphics: { quality: 'full', version: GRAPHICS_VERSION, advanced: { ...GRAPHICS_FULL } },
   ui: { alwaysShowHealthBars: false, alwaysShowBuildProgress: false, edgeScroll: true, autoAssist: true, noAttackEmptyMechs: false }, // noAttackEmptyMechs → setPlayerOption command (P2711-W1); autoAssist → setAutoAssist command at match start; copied to world.settings.ui by main.js; edgeScroll is read live
 };
 
@@ -1365,14 +1374,14 @@ export const GRAPHICS = {
     medium: {
       pixelRatioCap: 1.5, pixelRatioScale: 0.8, shadows: true, shadowMapSize: 1024, shadowType: 'PCFShadowMap',
       buildingDetail: 'medium', buildingShadows: true, buildingAnimations: 'near',
-      maxRenderResolution: '2560x1440', fpsCap: 60, antialias: true, effectDensity: 'reduced',
+      maxRenderResolution: '2560x1440', fpsCap: 0, dynamicResolution: false, antialias: true, effectDensity: 'reduced',
     },
     // reduced = render at a lower resolution (downscale) and cheaper, smaller shadows, simple buildings without shadows,
     // no MSAA, minimal effects
     reduced: {
       pixelRatioCap: 1, pixelRatioScale: 0.6, shadows: true, shadowMapSize: 512, shadowType: 'BasicShadowMap',
       buildingDetail: 'low', buildingShadows: false, buildingAnimations: 'off',
-      maxRenderResolution: '1920x1080', fpsCap: 60, antialias: false, effectDensity: 'minimal',
+      maxRenderResolution: '1920x1080', fpsCap: 0, dynamicResolution: false, antialias: false, effectDensity: 'minimal',
     },
   },
   minPixelRatio: 0.4,             // floor of the scale / cap result (pixelRatioScale × device ratio)
@@ -1395,6 +1404,94 @@ export const GRAPHICS = {
   // [GFX1] building auto LOD under an FPS cap: the frame-time thresholds grow to at least cap interval × factor
   // (otherwise a 30 FPS cap reads as "slow" and walks the level down, and never up)
   fpsCapLod: { degradeFactor: 1.25, upgradeFactor: 1.05 },
+  // [GFX3] graphics settings migration (Profile.js normalizeGraphics): a saved profile without settings.graphics.version
+  // (released GFX1, development GFX2) has these fpsCap values converted to 0 (Unlimited; 60 was the GFX1 default of every preset,
+  // 'auto' the GFX2 one), its dynamicResolution switched off and the GFX2 flag `auto` dropped
+  settingsVersion: GRAPHICS_VERSION,
+  legacyFpsCaps: [60, 'auto'],
+  // [GFX2] device class from the WebGL renderer name (WEBGL_debug_renderer_info), regex sources joined by '|', case
+  // insensitive; the first class in `order` that matches wins; no name / no match = 'unknown'
+  deviceClasses: {
+    order: ['software', 'discrete', 'integrated'],
+    unknown: 'unknown',
+    patterns: {
+      software: ['swiftshader', 'llvmpipe', 'softpipe', 'software', 'microsoft basic render'],
+      discrete: ['nvidia', 'geforce', 'rtx', 'gtx', 'quadro', 'radeon rx (?!vega\\s*(3|6|7|8|10|11)\\b)', 'radeon pro', 'arc\\s*[ab]\\d{3}'],
+      integrated: ['intel', 'uhd', 'iris', 'hd graphics', 'vega\\s*(3|6|7|8|10|11)\\b', 'radeon\\(tm\\) graphics', 'radeon\\s+\\d{3}m',
+        'apple', 'adreno', 'mali', 'powervr', 'videocore'],
+    },
+  },
+  // [GFX2] preset picked from the device on the first run (an instant guess until the graphics test runs): by class; a mobile
+  // device takes `mobile` whatever its GPU is
+  autoPreset: { software: 'reduced', integrated: 'medium', discrete: 'full', unknown: 'full', mobile: 'reduced' },
+  // [GFX2] dynamic resolution (regulator in GraphicsAuto.js, only when the player switches the option on in Advanced – off in every
+  // preset; it changes the resolution only, never the preset): `steps` = render scale multipliers, first = 1 (full). The target
+  // is the LONGER of the FPS cap interval and 1000 / targetFps ([GFX3] 60: a cap above that cannot be asked for; without a
+  // cap 60 FPS). The frame time of the main loop (EMA, `smoothing`) above target × slowFactor for slowSeconds →
+  // one step down. Up: the slower EMA (`fastSmoothing`, a hitch hardly moves it) below target × fastFactor for upSeconds →
+  // one step up (a trial). A step down within trialFailSeconds after a step up means the trial failed: the next wait is
+  // multiplied by upBackoff (at most upMaxSeconds); the wait returns to upSeconds only after upResetSeconds without a step.
+  // Intervals above maxFrameMs are no measurement (hitch / hidden tab); above loadGapMs the grace period starts again; no step
+  // during the first graceSeconds of measured time. "Lowering does not help" guard: stepCheckSeconds after a step down the
+  // frame time must have improved by minGain (a share, 0.08 = 8 %), else the step is undone and further steps down wait
+  // ineffectiveBackoffSeconds (× ineffectiveBackoffGrow each repeat, at most ineffectiveMaxSeconds) – the slowness is not the
+  // resolution (CPU). The verdict waits until the EMA has verdictSamples samples since its last reset (a reset right before the
+  // end would judge by one frame). A check that is interrupted (restart, regulation switched off, a changed setting) puts the
+  // step back where the descent began, no hold. Resolution reacts before the building LOD (BUILDING_LOD.auto: 3 s, 30 ms).
+  dynamicResolution: {
+    targetFps: 60,
+    steps: [1, 0.85, 0.7, 0.55],
+    slowFactor: 1.2, fastFactor: 1.1, smoothing: 0.08, fastSmoothing: 0.02, slowSeconds: 2.5, upSeconds: 20,
+    // upResetSeconds must stay above upMaxSeconds, otherwise the reset shortens the wait before the longest one is reached
+    trialFailSeconds: 45, upResetSeconds: 900, upBackoff: 2, upMaxSeconds: 600,
+    maxFrameMs: 250, loadGapMs: 2000, graceSeconds: 6,
+    stepCheckSeconds: 5, minGain: 0.08, ineffectiveBackoffSeconds: 300, ineffectiveBackoffGrow: 2, ineffectiveMaxSeconds: 1800,
+    verdictSamples: 60,
+  },
+  // [GFX3] graphics test ("Detect automatically": src/core/GraphicsBenchmark.js = run + evaluation, src/game/BenchmarkScene.js =
+  // the scene, src/ui/BenchmarkUi.js = panel / dialogs). Every preset (GRAPHICS.qualities order, the best first) is one page load
+  // with the same fixed battle; the first preset that passes is the result, none passing = the last one + a warning.
+  // sessionKey = sessionStorage state (survives the reloads of the test only). One run = monitor calibration (calibrationFrames
+  // intervals of the menu loop, the median = monitor period; the target is the longer of 1000 / targetFps and the period),
+  // loading, warmupSeconds (not measured), measureSeconds. FPS limit 0 during the run. Passes when at least passShare of the
+  // frame intervals are ≤ target × tolerance (and at least minFrames were drawn). Shown: average FPS and the FPS of the worst
+  // lowShare of the frames. An interval above hiddenGapMs while measuring = a hidden tab: the test is aborted ('hidden'); while
+  // warming up it only restarts the warm-up (a stall of the page load). maxFps = the most frames per second the frame time
+  // array can hold (more are not recorded).
+  benchmark: {
+    sessionKey: 'steelMen.graphicsBenchmark',
+    targetFps: 60, calibrationFrames: 60, warmupSeconds: 3, measureSeconds: 8,
+    passShare: 0.95, tolerance: 1.15, lowShare: 0.01, minFrames: 10, hiddenGapMs: 1500, maxFps: 1000,
+    panelUpdateMs: 250,        // the panel text is rewritten at most this often (no DOM work per frame)
+    loadTimeoutSeconds: 60,    // the load phase (scene loading) longer than this aborts the test ('error')
+    blurGraceMs: 500,          // lost window focus cancels the test only when it stays lost this long (a hidden tab at once)
+    // The scene: a 2-player map, the first two factions of the data (raceIndexes into the race list), no fog of war. armySize
+    // robots with a crew per side (loadouts cycle through LOADOUT.player), columns × (columnSpacing, rowSpacing) = the formation
+    // (a robot is 20–30 units high: no overlap at the spawn); the armies start engageGap units between the front ranks (at most
+    // the distance of the two starts) on the line between the two start positions and attack-move at each other, so the fight
+    // begins during the warm-up / measurement (the crews board first, ~1.5 s; the attack orders are queued by go() for the tick
+    // after that: orderMarginTicks; first shots ~3 s after go() with the 100 gap and weapon ranges of 55–90). cameraPath = a slow looping orbit like the player's view: each point looks at
+    // [along, across] (units from the battle centre, along = from team 0 towards team 1) at lookHeight from azimuthDeg
+    // (0 = from the team 0 side, 90 = from the side) at distance and elevationDeg; cycleSeconds for the whole loop. Higher and
+    // farther than the start view of a match (distance 80, elevation 20.5°): both armies and the terrain around them in view,
+    // like a player zoomed out over a big battle (OrbitControls allow up to 400).
+    scene: {
+      mapId: 'Map2_01', seed: 42, playerCount: 2, raceIndexes: [0, 1], fogOfWar: 'off',
+      armySize: 14, columns: 5, columnSpacing: 30, rowSpacing: 36, engageGap: 100,
+      orderMarginTicks: 2,   // the attack orders run this many ticks after the longest crew boarding ends (go() queues them)
+      cameraPath: {
+        cycleSeconds: 24, lookHeight: 12,
+        points: [
+          { look: [-10, 0], azimuthDeg: 0, distance: 190, elevationDeg: 42 },
+          { look: [0, 0], azimuthDeg: 45, distance: 220, elevationDeg: 48 },
+          { look: [10, 0], azimuthDeg: 100, distance: 190, elevationDeg: 42 },
+          { look: [0, 0], azimuthDeg: 170, distance: 220, elevationDeg: 48 },
+          { look: [-5, 0], azimuthDeg: 250, distance: 190, elevationDeg: 42 },
+          { look: [0, 0], azimuthDeg: 310, distance: 220, elevationDeg: 48 },
+        ],
+      },
+    },
+  },
   customQuality: 'custom',  // quality id shown when the advanced options match no preset (not selectable)
   // Advanced options (Settings → Graphics → Advanced). Order = display order; `values` = allowed choices (select box),
   // type 'boolean' = checkbox. i18n: `settings.graphics.adv.<key>`, choice labels `settings.graphics.adv.<key>.<value>`.
@@ -1410,11 +1507,15 @@ export const GRAPHICS = {
     buildingAnimations: { values: ['full', 'near', 'off'] },               // animated parts + glow meshes: LOD0 range full / reduced / none
     // [GFX1] render resolution cap as a monitor resolution (keys of renderResolutions)
     maxRenderResolution: { values: ['3840x2160', '2560x1440', '1920x1080', '1280x720'] },
-    fpsCap: { values: [30, 60, 120, 0] },                                  // 0 = no cap
+    fpsCap: { values: [0, 30, 60, 120] },                                  // 0 = Unlimited (the default)
+    dynamicResolution: { type: 'boolean' },                                // [GFX2] pixelRatioScale becomes the upper bound; [GFX3] off by default
     antialias: { type: 'boolean', reload: true },                          // reload: takes effect when a renderer is created
     effectDensity: { values: ['full', 'reduced', 'minimal'] },
   },
 };
+// [GFX3] the main-menu offer of the graphics test was dealt with (Run or Later both set it; the Settings button stays); kept
+// beside `graphics` on purpose so a Settings draft never overwrites it (SettingsDraft skips this key)
+SETTINGS_DEFAULTS.graphicsTest = { offered: false };
 
 /** Remappable actions shown in Settings → Controls (order = display order). Camera keys are fixed to camera actions. */
 // Categories = vertical tabs of Settings → Controls (order = tab order; i18n key `settings.controls.<id>`).
@@ -1552,7 +1653,7 @@ export const AUDIO = {
  */
 export const DUB = {
   root: 'dub/',                               // under AUDIO.basePath
-  ext: '.wav',                                // file extension of a line (later e.g. '.opus')
+  ext: '.mp3',                                // file extension of a line (MP3 48 kbps, WAV masters in sounds-src/dub)
   indexFile: 'index.json',                    // per campaign: { MISSION: { lineId: seconds, briefing: { female, male } } }
   briefingName: 'briefing_{voice}',           // narrator file of a briefing ({voice} = settings.audio.voice)
   briefingKey: 'briefing',                    // key of the briefing durations in the index
@@ -3680,7 +3781,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 21; // 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 23; // 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4043,6 +4144,7 @@ export const SCENARIO = {
   entityAimFactor: 0.5,        // aim point of an entity at this share of its block height
   autopilot: { everyTicks: 30, reissueTicks: 150, holdRadius: 40, engageRadius: 120, strayFactor: 3, heroSafeDist: 150, heroThreatRadius: 120, heroZoneWaitSeconds: 8 }, // test driver (scripts/autopilot.js): think, re-order, hold radius, holdBase goes after enemies this close to the held point; strayFactor: holdBase / route calls back a unit further than strayFactor × radius from the point; heroSafeDist: hero keeps this far behind the group / runs this far from a threat; heroThreatRadius: a hostile mobile unit this close makes the hero walk away; heroZoneWaitSeconds: the group holds a hero zone this long → the hero goes in even with hostiles around
   dialogDefaultSeconds: 4,     // dialog line without `seconds`
+  endDialogMaxSeconds: 90,     // [UPR1] a decided victory / scripted defeat waits for the queued dialog at most this long (sim time)
   hintDefaultSeconds: 6,       // hint without `seconds`
   heroHpMul: 1,                // fallback hero HP multiplier when the difficulty profile has none
   coop: {
@@ -4636,3 +4738,48 @@ export const SOLAR_PROLOGUE = {
   },
 };
 // --- [PRO1] end ---
+
+// --- [UPR1-rank-insignia] Rank insignia (military style signs) in the HUD and the promotion animation above a unit ---
+// src/ui/RankInsignia.js (SVG markup per rank index), src/ui/RankPromotion.js (animation), styles in src/ui/hud.css (.ri*, .rpro*).
+// Presentation only: reads the rank of units, never writes anything. Rank ids / count come from stats.json experience.ranks.
+export const RANK_INSIGNIA = {
+  viewBox: 24,                 // the sign is drawn in a square viewBox of this size
+  // chevron band (V pointing up): a polygon halfWidth wide each side, `rise` high at the middle, `thickness` thick;
+  // the lowest one ends at `bottom`, the next ones are `pitch` higher
+  chevron: { halfWidth: 9, rise: 5.5, thickness: 3, pitch: 4.4, bottom: 22 },
+  // star above the chevrons (cx / cy = centre, outer / inner radius, points)
+  star: { cx: 12, cy: 5.2, outer: 5, inner: 2.1, points: 5 },
+  // Sign per rank INDEX (= position in experience.ranks): how many chevrons, whether there is a star. Index 0 (no bonus) draws an
+  // empty plate (dashed outline of one chevron, `plate`). An index beyond the list reuses the last design (graceful fallback).
+  designs: [
+    { chevrons: 1, star: false, plate: true },
+    { chevrons: 1, star: false },
+    { chevrons: 2, star: false },
+    { chevrons: 3, star: false },
+    { chevrons: 2, star: true },
+  ],
+  decimals: 2,                 // coordinates in the markup are rounded to this many decimals
+  // --- promotion animation (RankPromotion.js) ---
+  promotion: {
+    pollIntervalSec: 0.25,     // real seconds between two rank polls (like GameSounds)
+    maxSimultaneous: 10,       // pool size at full effect density (scaled by effectCount, at least minSimultaneous)
+    minSimultaneous: 3,
+    sizePx: 38,                // sign size on screen at full density (px, before the HUD scale)
+    clearancePx: 16,           // px between the top of the unit's health bar position and the sign (extra above the bar)
+    heightOffset: 8,           // world units above the unit's body top (health bar sits at HUD.overlays.heightOffset)
+    // timeline as fractions of the duration: appear (scale up with overshoot) → hold → fade out
+    appearEnd: 0.22,
+    holdEnd: 0.68,
+    startScale: 0.35,
+    peakScale: 1.3,            // overshoot at the end of the appear phase, settles to 1 over the next phase
+    // per effectDensity (config GRAPHICS.effectDensityScale keys): duration (s), rise (px over the whole time), glow ring on/off
+    byDensity: {
+      full:    { durationSec: 1.9, risePx: 34, glow: true },
+      reduced: { durationSec: 1.3, risePx: 16, glow: false },
+      minimal: { durationSec: 0.9, risePx: 0, glow: false },
+    },
+    fallbackDensity: 'full',
+    zIndex: 2,                 // like #unit-overlays
+  },
+};
+// --- [UPR1-rank-insignia] end ---

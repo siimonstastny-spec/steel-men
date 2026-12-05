@@ -1,7 +1,7 @@
 {
   "id": "Z09", "map": "C_Z09",
   "titleKey": "mission.Z09.title", "briefingKey": "mission.Z09.briefing",
-  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 7 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "rl25", "speaker": "lena", "seconds": 11.5, "soloOnly": true } ],
+  "briefingDialog": [ { "id": "b1", "speaker": "councilHawk", "seconds": 9.5 }, { "id": "b2", "speaker": "reyes", "seconds": 5 }, { "id": "rl25", "speaker": "lena", "seconds": 11.5, "soloOnly": true } ],
   "sides": [
     { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 2200, "energy": 600 },
@@ -45,15 +45,15 @@
   "triggers": [
     { "id": "intro", "when": { "type": "time", "atLeast": 1 },
       "do": [ { "type": "timer", "id": "hawks", "op": "start" },
-              { "type": "dialog", "lines": [ { "id": "i1", "speaker": "earthCommander", "seconds": 6 }, { "id": "i2", "speaker": "reyes", "seconds": 5 }, { "id": "i3", "speaker": "venusCommander", "seconds": 5 },
-                                             { "id": "i4c", "speaker": "lena", "seconds": 7, "coopOnly": true }, { "id": "i5c", "speaker": "reyes", "seconds": 4, "coopOnly": true } ] },
+              { "type": "dialog", "lines": [ { "id": "i1", "speaker": "earthCommander", "seconds": 8.5 }, { "id": "i2", "speaker": "reyes", "seconds": 5 }, { "id": "i3", "speaker": "venusCommander", "seconds": 5 },
+                                             { "id": "i4c", "speaker": "lena", "seconds": 9.5, "coopOnly": true }, { "id": "i5c", "speaker": "reyes", "seconds": 4, "coopOnly": true } ] },
               { "type": "cameraLook", "at": "m:h1" },
               { "type": "hint", "textKey": "mission.Z09.hint.bridges", "seconds": 12 } ] },
     { "id": "hawkPush", "when": { "type": "time", "atLeast": 420 },
-      "do": [ { "type": "dialog", "lines": [ { "id": "h1", "speaker": "councilHawk", "seconds": 6 } ] } ] },
+      "do": [ { "type": "dialog", "lines": [ { "id": "h1", "speaker": "councilHawk", "seconds": 8.5 } ] } ] },
     { "id": "allyGo", "when": { "type": "time", "atLeast": 240 },
       "do": [ { "type": "aiMode", "side": "venus", "mode": "ally", "attackTarget": "tag:dome" },
-              { "type": "dialog", "lines": [ { "id": "a1", "speaker": "venusCommander", "seconds": 5 } ] } ] },
+              { "type": "dialog", "lines": [ { "id": "a1", "speaker": "venusCommander", "seconds": 6.5 } ] } ] },
     { "id": "held", "when": { "any": [ { "type": "zoneHeld", "zone": "m:a4", "by": "@players", "seconds": 10 }, { "type": "zoneHeld", "zone": "m:a3", "by": "@players", "seconds": 10 } ] },
       "do": [ { "type": "flag", "id": "bridgehead", "set": true },
               { "type": "dialog", "lines": [ { "id": "bh1", "speaker": "earthCommander", "seconds": 5 } ] } ] },

@@ -171,7 +171,7 @@
       "description": "Všestranná frakce: rakety, štíty, opravy a detekce. Vyrábí rychleji.",
       "descriptionKey": "race.X.description",
       "uiColor": { "primary": "#3a7bd5", "accent": "#8cc4ff", "neon": "#3ea6ff" },
-      "modifiers": { "buildTime": 0.9, "researchTime": 0.9 },
+      "modifiers": { "buildTime": 0.9, "researchTime": 0.9, "hp": 1.06 },
       "exclusive": {
         "partSets": ["DrunkMissile", "PowerShield", "ForceField", "SelfRepair", "JetPack",
                      "KatanaSword", "Shield", "Armor",
@@ -191,7 +191,7 @@
       "description": "Těžký pancíř, boj zblízka a těžké dělostřelectvo. Odolná, ale pomalejší.",
       "descriptionKey": "race.Y.description",
       "uiColor": { "primary": "#c0392b", "accent": "#ff9a6b", "neon": "#ff3b30", "frameFilter": "hue-rotate(150deg) saturate(1.4)" },
-      "modifiers": { "hp": 1.1, "armor": 1.05, "moveSpeed": 0.95 },
+      "modifiers": { "hp": 1.07, "armor": 1.05, "moveSpeed": 0.95 },
       "exclusive": {
         "partSets": ["Armor", "HTHupgrade", "Howitzer",
                      "HammerHand", "Shield", "GattlingGun", "CarpetBomb",
@@ -819,7 +819,7 @@
         "byRace": { "Y": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "Z": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 } } },
       "producedAt": "vehicleFactory", "supply": 2,
       "cost": { "ore": 130, "energy": 50 }, "buildTime": 13,
-      "hp": 200, "mass": 150, "armor": { "physical": 10, "energy": 25 }, "sightRange": 95,
+      "hp": 180, "mass": 150, "armor": { "physical": 10, "energy": 25 }, "sightRange": 95,
       "mobility": { "movementType": "hover", "moveSpeed": 24, "turnSpeed": 160, "acceleration": 28, "deceleration": 36 },
       "weapons": [{ "id": "plasmaGun", "mount": "turret", "fireArc": 25, "damage": { "physical": 0, "energy": 26 }, "range": 70, "attackTime": 1.0, "cooldown": 1.6,
                     "projectileSpeed": 80, "splashRadius": 2, "accuracy": 0.9, "targets": ["ground", "air"] }]

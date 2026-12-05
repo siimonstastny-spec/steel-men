@@ -7,7 +7,10 @@ import { Crew } from './units/Crew.js';
 import { CommandInput } from './input/CommandInput.js';
 import { CameraKeys, initMouseSettings } from './input/CameraKeys.js';
 import { installEmbedGuard } from './input/EmbedGuard.js';
-import { initGraphics, frameGate } from './core/Graphics.js'; // [GFX1] frameGate = FPS cap of the main loop
+import { initGraphics, frameGate, setRegulationActive } from './core/Graphics.js'; // [GFX1] frameGate = FPS cap of the main loop; [GFX2] dynamic resolution on / off
+import { pendingBenchmark, pendingBenchmarkResult, startBenchmarkRun, benchmarkRun, benchmarkSceneReady, noteBenchmarkFrame, abortBenchmark, setBenchmarkReload } from './core/GraphicsBenchmark.js'; // [GFX3] graphics test
+import { BenchmarkScene } from './game/BenchmarkScene.js'; // [GFX3]
+import { BenchmarkPanel, presentBenchmarkOutcome, offerBenchmarkIfDue } from './ui/BenchmarkUi.js'; // [GFX3]
 import { getSettings, getAvatarImage, onSettingsChange } from './core/Profile.js';
 import { applySavedKeybindings } from './ui/SettingsKeybindings.js';
 import { t } from './i18n/i18n.js';
@@ -38,6 +41,7 @@ import { disposeIconRenderer, initIconRenderer, onIconReady, prewarmBuildingIcon
 import { Research } from './game/Research.js';
 import { superweaponsFromSettings } from './game/Superweapons.js'; // [A9] match option
 import { SuperweaponFx } from './procedural/fx/SuperweaponFx.js'; // [A9/B3] superweapon flight + impact visuals
+import { RankPromotion } from './ui/RankPromotion.js'; // [UPR1] promotion animation above units
 import { SuperweaponWarnings, RangeRings } from './ui/SuperweaponUi.js'; // [A9-F4a] strike warnings, aura / detection rings
 import { ResearchView } from './ui/ResearchView.js';
 import { Match } from './game/Match.js';
@@ -123,6 +127,7 @@ installEmbedGuard();                // iframe (itch.io): keyboard focus, no page
 const cameraKeys = new CameraKeys(camera, controls);
 const input = new CommandInput(camera, renderer.domElement, world, { onFocus: (p) => cameraKeys.focus(p), controls }); // right drag = pan
 const minimap = new Minimap(world, camera, { onFocus: (p) => cameraKeys.focus(p) }); // #minimap, bottom right
+const rankPromotion = new RankPromotion({ world, camera, dom: renderer.domElement }); // [UPR1] one for all matches
 const swWarnings = new SuperweaponWarnings({ world, camera, dom: renderer.domElement }); // [A9-F4a] one for all matches (world is one instance)
 let rangeRings = null; // [A9-F4a] aura / detection rings of the local player's selection and placement (per match)
 const rallyMarkers = new RallyMarkers({ world, input }); // rally point lines of production buildings
@@ -220,7 +225,7 @@ let econAlerts = null; // [D2] no main building / low energy; created at the fir
 // Debug handle for the browser console, e.g. steelMen.input.selection, steelMen.game.playerRace
 // commandBus: steelMen.commandBus.submit({...}); world.stateHash() / world.rng / world.tick for determinism checks
 // startGame(settings): console tests of N players, e.g. steelMen.startGame({ playerCount: 4, alliances: [0, 0, 1, 1], … })
-window.steelMen = { renderer, world, input, scene, camera, controls, game, minimap, hud, edgeScroll, commandBus, gameSpeed, startGame, statsBar, diplomacy, loading, stockWindow, saveGame, saveStore, perfPanel, aiTickStats };installAiConsole(); // steelMen.ai.start / fastForward / report / log / stop (AI vs AI test)
+window.steelMen = { renderer, world, input, scene, camera, controls, game, minimap, hud, edgeScroll, commandBus, gameSpeed, startGame, statsBar, diplomacy, loading, stockWindow, saveGame, saveStore, perfPanel, aiTickStats, rankPromotion };installAiConsole(); // steelMen.ai.start / fastForward / report / log / stop (AI vs AI test)
 installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/notes/i1-determinism.md)
 installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
@@ -981,6 +986,8 @@ async function showMenu() {
       lastSoloSettings = s;
       game.menu.show(false);
       try { await startGame(s); } finally { loading.hide(); } // the loading screen stays up from the page start
+    } else if (pendingBenchmark()) { // [GFX3] a graphics test is running: this page is one of its runs
+      await runBenchmarkPage();
     } else if (urlMissionId()) { // [K1] debug: ?mission=<id>
       const p = new URLSearchParams(window.location.search);
       game.menu.show(false);
@@ -1005,8 +1012,30 @@ async function showMenu() {
         else game.menu.show('campaign');
       }
       loading.hide();
+      if (!coopResume && !back) { // [GFX3] result of a graphics test just finished, otherwise the one-off offer
+        const outcome = pendingBenchmarkResult();
+        if (outcome) { if (await presentBenchmarkOutcome(outcome)) window.location.reload(); } // applied → a new renderer takes the MSAA of the preset
+        else await offerBenchmarkIfDue();
+      }
     }
   } catch (err) { console.error(err); loading.hide(); }
+}
+
+/** [GFX3] One run of the graphics test (one preset per page load): calibrate the monitor → load the fixed battle → warm up → measure → reload */
+async function runBenchmarkPage() {
+  const pending = pendingBenchmark();
+  game.menu.show(false);
+  setBenchmarkReload(() => { disposeIconRenderer(); disposeAudio(); window.location.reload(); }); // like quit: free the icon renderer and audio first
+  Object.assign(benchmarkInfo, { preset: pending.preset, index: pending.index, total: pending.total });
+  benchmarkPanel = new BenchmarkPanel({ onCancel: () => abortBenchmark('cancel'), onHidden: () => abortBenchmark('hidden') });
+  try {
+    await startBenchmarkRun(); // resolves after the monitor calibration (the main loop feeds noteBenchmarkFrame)
+    benchmarkScene = new BenchmarkScene({ world, game, commandBus, camera, controls, startGame });
+    await benchmarkScene.start(); // match + armies + orders, still paused
+    loading.hide();
+    benchmarkScene.go();
+    benchmarkSceneReady();
+  } catch (err) { console.error(err); loading.hide(); abortBenchmark('error'); }
 }
 
 // ---------- multiplayer: lockstep over src/net (docs/MULTIPLAYER.md) ----------
@@ -1393,6 +1422,10 @@ function updatePrebuildBanner() {
   prebuildEl.classList.add('ended');
 }
 
+// [GFX3] graphics test of this page (GraphicsBenchmark.js): the scene, the panel and the reused info object of the panel (no allocation per frame)
+let benchmarkScene = null;
+let benchmarkPanel = null;
+const benchmarkInfo = { preset: '', index: 0, total: 0, phase: '', leftMs: 0 };
 const clock = new THREE.Clock();
 let lastSimTime = performance.now();
 
@@ -1436,10 +1469,15 @@ setInterval(() => {
   }
 }, NET.hiddenPumpMs);
 
-renderer.setAnimationLoop(() => {
+renderer.setAnimationLoop((time) => { // time = rAF timestamp (same clock as performance.now, without the callback jitter)
   lastFrameTime = performance.now();
+  noteBenchmarkFrame(time); // [GFX3] every rAF of the main loop (same clock as the frame gate); nothing when no graphics test runs
+  if (benchmarkPanel) { benchmarkInfo.phase = benchmarkRun.phase; benchmarkInfo.leftMs = benchmarkRun.leftMs; benchmarkPanel.update(benchmarkInfo, time); }
   const alpha = advanceSimulation(SIM.maxFrameTime, SIM.maxStepsPerFrame); // simulation every rAF (real-time accumulator)
-  if (!frameGate.shouldRender(lastFrameTime)) return; // [GFX1] FPS cap: only drawing waits
+  // [SOL1] not under the interlude overlay; [W6] nothing behind the main menu; [J1] no drawing while a save replays
+  const drawWorld = worldVisible && !isRestoring() && !isSolarInterludeOpen();
+  setRegulationActive(drawWorld); // [GFX2] dynamic resolution / automatic preset measure only while the world is drawn
+  if (!frameGate.shouldRender(time)) return; // [GFX1] FPS cap: only drawing waits; [GFX2] rAF time feeds the refresh-rate meter
   const dt = Math.min(clock.getDelta(), SIM.maxFrameTime); // after the gate → covers the skipped rAFs
   const swHeadless = isRestoring(); // [A9] a replaying save draws no superweapon visuals
   if (swHeadless !== superweaponFxHeadless) superweaponFx.setHeadless(superweaponFxHeadless = swHeadless);
@@ -1453,9 +1491,10 @@ renderer.setAnimationLoop(() => {
   k5Ui?.update(dt); // [K5]
   k10Ui?.update(dt); // [K10]
   k8Ui?.update(dt); // [K8]
+  benchmarkScene?.update(time); // [GFX3] the camera flies the fixed path (after every other camera mover)
   controls.update();
   listenerRight.setFromMatrixColumn(camera.matrixWorld, 0); // [A6] stereo pan follows the camera
-  if (worldVisible && !isRestoring() && !isSolarInterludeOpen()) { // [SOL1] not under the interlude overlay; [W6] nothing behind the main menu; [J1] no drawing while a save replays
+  if (drawWorld) {
     world.map?.update(dt); // [A8] lava animation (visual time)
     world.mapObjects?.update(dt); // [K11-mapObjects] clips, gates, map-state check
     applyInterpolation(alpha);
@@ -1464,6 +1503,7 @@ renderer.setAnimationLoop(() => {
   }
   hud.update(dt);
   gameSounds?.update(dt); // [A6]
+  rankPromotion.update(dt); // [UPR1]
   attackFlash?.update(dt); // [C1-1]
   unitSounds?.update(dt); // [Z5] before updateLoops
   updateLoops(dt); // [Z1]

@@ -11,6 +11,7 @@ import { pilotSlot } from '../units/ModularMech.js';
 import { esc, partLabel, mechState, teamTag, bonusText, weaponState, weaponName, slimBar, pct, plainText } from './hudUtil.js';
 import { iconHtml } from './icons.js';
 import { codeAttr } from './markings.js';
+import { rankBadgeHtml, rankName } from './RankInsignia.js'; // [UPR1]
 
 const R = HUD_PANELS.robot;
 // Panel side (pilot's view) -> input command (CommandInput maps dropLeft -> the pilot's left hand = slot rightArm)
@@ -96,7 +97,8 @@ export class RobotPanel {
       ? `<button class="rp-eject" data-eject="${isCrew ? 'eject' : DROP_COMMAND[c.slot]}" style="${rect({ ...c.ejectSlot, y: c.ejectSlot.y - R.ejectGrow, h: c.ejectSlot.h + R.ejectGrow })}"`
         + `${ok && cmds[isCrew ? 'eject' : DROP_COMMAND[c.slot]] ? '' : ' disabled'}>${esc(t('rp.eject'))}</button>`
       : '';
-    return `<div class="rp-icon${ok ? '' : ' missing'}" style="${rect(c.iconBox)}">${icon}</div>`
+    const corner = isCrew && ok ? rankBadgeHtml(mech.crew.rank, mech.crew.xp, 'ri-mini', false) : ''; // [UPR1] sign on the avatar corner
+    return `<div class="rp-icon${ok ? '' : ' missing'}" style="${rect(c.iconBox)}">${icon}${corner}</div>`
       + `<div class="rp-name${ok ? '' : ' muted'}" style="${rect(c.nameSlot)}">${esc(name)}${weapon ? ` <small class="muted">${esc(weapon)}</small>` : ''}</div>`
       + eject;
   }
@@ -123,7 +125,7 @@ export class RobotPanel {
     const bonus = bonusText(r.bonuses, undefined, true) || t('unit.noBonus');
     const xp = `${Math.floor(c.xp)}${r.next ? `/${r.next}` : ''} XP`;
     return [
-      esc([c.displayName, r.name, t('rp.members', { size: c.size })].join(SEP)),
+      `${esc(c.displayName)}${SEP}${rankBadgeHtml(c.rank, c.xp)}${esc(rankName(r))}${SEP}${esc(t('rp.members', { size: c.size }))}`, // [UPR1] insignia before the rank name
       `${esc(xp)}${SEP}<span class="bonus" title="${esc(bonusFull)}"><span class="b-full">${esc(bonusFull)}</span>`
         + `<span class="b-short">${esc(bonus)}</span></span>`,
       bonusFull,

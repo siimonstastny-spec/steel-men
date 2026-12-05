@@ -12,7 +12,7 @@ import { t } from '../i18n/i18n.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { unitName } from './BuildMenu.js';
 import { buildingIconHtml, iconVersion } from './IconRenderer.js';
-import { progressOf, isWaitingEnergy } from './ProductionQueue.js';
+import { progressOf, isWaitingEnergy, isWaitingPopulation, waitReason, WAIT, WAIT_TEXT } from './ProductionQueue.js'; // [UPR1] wait reason
 import { setHtmlKeepScroll } from './scrollKeep.js';
 import { iconHtml } from './icons.js';
 import { esc } from './hudUtil.js';
@@ -21,6 +21,7 @@ import { codeAttr } from './markings.js';
 const Q = QUEUE_FRAME;
 const ICON_LETTERS = 3;          // letters of a building name used as its icon (same as the construction grid)
 const ENERGY_ICON = iconHtml('bolt');
+const POP_ICON = iconHtml('people'); // [UPR1] waiting for free population
 const STATS_ID = 'player-stats-bar';
 
 /** `<img class="ico-img">` of a rendered icon URL, '' when it is not ready (the caller keeps its emoji) */
@@ -115,12 +116,12 @@ export class QueueFrame {
       const it = items[i];
       if (it.producer !== producer) { flush(); producer = it.producer; cells = ''; }
       const head = cells === '';
-      const waiting = head && isWaitingEnergy(it, eco);
+      const why = head ? waitReason(it, eco) : WAIT.none; // [UPR1]
       const pct = head ? Math.floor(progressOf(it) * Q.percent) : 0;
       const left = Math.max(0, it.total - it.elapsed).toFixed(Q.progressDecimals);
-      const tip = [it.label, `${left} s`, waiting ? t('econ.waitingEnergy') : '', t('hud.queue.hint')].filter(Boolean).join(' – ');
-      cells += `<div class="qf-item ${head ? 'active' : ''} ${waiting ? 'energy' : ''}" data-q="${it.id}" title="${esc(tip)}">`
-        + `<span class="ico">${iconImg(it.iconUrl) || iconHtml(it.icon)}</span>${waiting ? `<span class="wait">${ENERGY_ICON}</span>` : ''}`
+      const tip = [it.label, `${left} s`, why ? t(WAIT_TEXT[why]) : '', t('hud.queue.hint')].filter(Boolean).join(' – ');
+      cells += `<div class="qf-item ${head ? 'active' : ''} ${why}" data-q="${it.id}" title="${esc(tip)}">`
+        + `<span class="ico">${iconImg(it.iconUrl) || iconHtml(it.icon)}</span>${why ? `<span class="wait">${why === WAIT.population ? POP_ICON : ENERGY_ICON}</span>` : ''}`
         + `<span class="bar" style="width:${pct}%"></span></div>`;
     }
     flush();
@@ -143,7 +144,7 @@ export class QueueFrame {
       const it = items[i];
       const head = it.producer !== producer;
       if (head) producer = it.producer;
-      sig.push(it.producer, it.id, head && isWaitingEnergy(it, eco) ? 1 : 0);
+      sig.push(it.producer, it.id, head ? (isWaitingPopulation(it) ? 2 : isWaitingEnergy(it, eco) ? 1 : 0) : 0); // [UPR1]
     }
   }
 
@@ -200,12 +201,12 @@ export class QueueFrame {
       const bar = el.lastElementChild;
       if (bar) bar.style.width = `${pct}%`;
       if (isBuild) el.title = `${unitName('structures', src.unitId)} – ${pct} %`;
-      else el.title = this.#itemTip(src, el.classList.contains('energy'), left);
+      else el.title = this.#itemTip(src, el.classList.contains(WAIT.population) ? WAIT.population : el.classList.contains(WAIT.energy) ? WAIT.energy : WAIT.none, left);
     }
   }
 
-  #itemTip(it, waiting, left) {
-    return [it.label, `${left} s`, waiting ? t('econ.waitingEnergy') : '', t('hud.queue.hint')].filter(Boolean).join(' – ');
+  #itemTip(it, why, left) {
+    return [it.label, `${left} s`, why ? t(WAIT_TEXT[why]) : '', t('hud.queue.hint')].filter(Boolean).join(' – ');
   }
 
   /** Per refresh: rebuilds the frame only when its structure changed; progress is written in place */
