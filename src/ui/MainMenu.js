@@ -3,6 +3,7 @@
 // (src/core/Profile.js) and handed to the game through onStart(settings). All texts go through i18n.
 import { MENU, ECONOMY, AIMENU, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, GAME_VERSION, GAME_NAME, A4_UI } from '../config.js';
 import { pickAiNames } from '../ai/AiProfiles.js'; // [N6] call signs of computer players
+import { doctrineSelectHtml, syncDoctrineSelect, choiceOrDefault } from './DoctrineSelect.js'; // [AID1]
 import { avatarHtml, humanAvatarHtml } from './Avatar.js';
 import { validPrebuild } from '../game/PreBuild.js'; // [N8] pre-build phase option
 import { validStartSet } from '../game/StartSets.js'; // [N15] start set (units a team starts with)
@@ -52,7 +53,7 @@ export class MainMenu {
    * @param {{key: string, name: string, description?: string, modifiers?: object}[]} opts.races  factions (Stats.raceList)
    * @param {{name: string, color: string}[]} opts.teams                  default team colours (config TEAMS)
    * @param {(settings: {playerCount: number, alliances: number[], races: string[], colors: string[], seats: string[],
-   *          aiDifficulty: (string|null)[], friendlyFire: object, fogOfWar: string}) => void} opts.onStart
+   *          aiDifficulty: (string|null)[], aiDoctrine: (string|null)[], friendlyFire: object, fogOfWar: string}) => void} opts.onStart
    *        [N5b] playerCount = 2..teams.length; races / colors / seats / aiDifficulty / alliances have length playerCount,
    *        index = team (seat); seats = 'human' (seat 0) | 'ai'; alliances[team] = alliance id (equal = allies)
    * @param {{createTransport: Function, Lobby: Function}} [opts.multiplayer]  src/net/ API; without it the
@@ -118,6 +119,12 @@ export class MainMenu {
         return;
       }
       if (d.aiDiffSelect !== undefined) { this.settings.aiDifficulty[Number(d.aiDiffSelect)] = e.target.value; return; }
+      if (d.aiDoctrineSelect !== undefined) { // [AID1] doctrine choice of the seat (random stays secret)
+        const team = Number(d.aiDoctrineSelect);
+        this.settings.aiDoctrine[team] = choiceOrDefault(e.target.value);
+        syncDoctrineSelect(e.target, this.settings.aiDoctrine[team], this.settings.races[team]);
+        return;
+      }
       const rule = e.target.dataset.rule;
       if (rule === undefined) return;
       this.settings.friendlyFire[rule] = e.target.checked;
@@ -148,6 +155,8 @@ export class MainMenu {
       seats: this.teams.map((_, i) => (i === 0 ? 'human' : 'ai')),
       // Difficulty of every team (used only where the seat is 'ai'; remembered in the profile)
       aiDifficulty: this.teams.map((_, i) => (AIMENU.difficulties.includes(saved.aiDifficulty?.[i]) ? saved.aiDifficulty[i] : AIMENU.defaultDifficulty)),
+      // [AID1] doctrine choice of every team (doctrine id or random; used only where the seat is 'ai'; the default is random)
+      aiDoctrine: this.teams.map((_, i) => choiceOrDefault(saved.aiDoctrine?.[i])),
       friendlyFire: Object.fromEntries(Object.entries(FRIENDLY_FIRE_DEFAULTS).map(([k, def]) =>
         [k, typeof saved.friendlyFire?.[k] === 'boolean' ? saved.friendlyFire[k] : def])),
       fogOfWar: MENU.fogModes.includes(saved.fogOfWar) ? saved.fogOfWar : MENU.defaultFogMode,
@@ -463,7 +472,7 @@ export class MainMenu {
             <div class="setup-main">
               ${this.#playersBlock()}
               <div class="setup-seats" data-role="seats">
-                <div class="setup-seat head"><span>${t('setup.player')}</span><span>${t('setup.faction')}</span><span>${t('setup.teamColor')}</span><span>${t('setup.alliance.short')}</span><span>${t('ai.difficulty')}</span></div>
+                <div class="setup-seat head"><span>${t('setup.player')}</span><span>${t('setup.faction')}</span><span>${t('setup.teamColor')}</span><span>${t('setup.alliance.short')}</span><span>${t('ai.difficulty')} / ${t('ai.doctrine')}</span></div>
                 ${this.teams.map((tm, i) => this.#teamBlock(i)).join('')}
               </div>
               <p class="menu-warn" data-role="color-message" hidden></p>
@@ -564,9 +573,10 @@ export class MainMenu {
         ${picker}
         <select class="seat-select" data-alliance-select="${i}" title="${escapeHtml(t('setup.alliance.hint'))}" aria-label="${escapeHtml(t('setup.alliance'))}">${Array.from({ length: this.maxPlayers }, (_, id) => `
           <option value="${id}">${escapeHtml(allianceLetter(id))}</option>`).join('')}</select>
-        <div class="seat-cell" data-role="ai-block" hidden>
+        <div class="seat-cell col" data-role="ai-block" hidden>
           <select class="seat-select" data-ai-diff-select="${i}" aria-label="${escapeHtml(t('ai.difficulty'))}">${AIMENU.difficulties.map((id) => `
             <option value="${id}" title="${escapeHtml(t(`ai.difficulty.${id}.hint`))}">${t(`ai.difficulty.${id}`)}</option>`).join('')}</select>
+          ${doctrineSelectHtml(`data-ai-doctrine-select="${i}"`, this.settings.aiDoctrine[i], this.settings.races[i])}
         </div>
       </div>`;
   }
@@ -647,6 +657,7 @@ export class MainMenu {
     const aiBlock = block.querySelector('[data-role="ai-block"]');
     aiBlock.hidden = this.settings.seats[i] !== 'ai';
     block.querySelector('[data-ai-diff-select]').value = this.settings.aiDifficulty[i];
+    syncDoctrineSelect(block.querySelector('[data-ai-doctrine-select]'), this.settings.aiDoctrine[i], races[i]); // [AID1] names follow the faction
     syncColorPicker(block, colors[i], others); // [C1-3]
     block.querySelector('[data-role="dot"]').style.background = colors[i];
     block.querySelector('[data-role="team-name"]').textContent = this.#teamName(i);
@@ -670,6 +681,8 @@ export class MainMenu {
       colors: this.settings.colors.slice(0, n),
       seats: this.settings.seats.slice(0, n),
       aiDifficulty: this.settings.seats.slice(0, n).map((s, i) => (s === 'ai' ? this.settings.aiDifficulty[i] : null)),
+      // [AID1] doctrine choice (doctrine id or random; random is resolved from the seed by main.js) of every computer seat
+      aiDoctrine: this.settings.seats.slice(0, n).map((s, i) => (s === 'ai' ? this.settings.aiDoctrine[i] : null)),
       // [N6] call sign / avatar index of every computer seat (null for the human); same indices as seats
       aiNames: this.settings.seats.slice(0, n).map((s, i) => (s === 'ai' ? (this.#aiIdentity(i)?.name ?? null) : null)),
       avatars: this.settings.seats.slice(0, n).map((s, i) => (s === 'ai' ? (this.#aiIdentity(i)?.avatar ?? null) : null)),

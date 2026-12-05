@@ -9,13 +9,15 @@
 // (joinBay) – a new robot is crewed and walks to the rally point by itself; home units help an ally whose base is
 // attacked (bb.allyHelp); a small squad holds the super node; allied AIs prefer the same enemy team (allyBoard.js);
 // with nothing known the wave explores the start most likely held by an enemy first (map symmetry).
-import { AI, AI_RESUME, BAY_CREW } from '../../config.js';
+import { AI, AID1, AI_RESUME, BAY_CREW } from '../../config.js';
 import { resolve } from '../../game/commands/CommandBus.js';
 import { PRODUCES } from '../../game/Production.js';
 import { canEngage } from '../../game/Combat.js';
-import { PRIORITY, dist, posOf, centroid, add, dirTo, isIdle, strengthOf, nearest, hpOf, alive, weaponDefsOf, roleOfClasses, rangeOf } from '../util.js';
+import { PRIORITY, dist, posOf, centroid, add, dirTo, isIdle, strengthOf, nearest, hpOf, alive, weaponDefsOf, roleOfClasses, rangeOf, unitValue } from '../util.js';
 import { shareIntent, intentOf } from '../allyBoard.js';
 import { techOf } from './Tech.js';
+
+const LEASH_POINT = { x: 0, z: 0 }; // [AID1] #defend: recycled point on the defend.leash edge
 
 /** Re-issue the same order to a busy unit only after this long (s) */
 const ORDER_REFRESH = 20;
@@ -64,24 +66,52 @@ export class MilitaryManager {
     for (const eid of this.harass?.units ?? []) ids.add(eid);
     for (const eid of this.node?.units ?? []) ids.add(eid);
     for (const eid of bb.reinforce?.units ?? []) ids.add(eid); // [P2711-W4] Reinforce manager's group
+    // [AID1] doctrine squads away from the base: harvester guard (Defender), deposit patrol (Vehicles) – managers/Garrison.js, Prowl.js
+    for (const eid of bb.guard?.units ?? []) ids.add(eid);
+    for (const eid of bb.prowl?.units ?? []) ids.add(eid);
     return ids;
   }
 
-  /** Units of the separate squads (harass, super node, [P2711-W4] reinforcements): never part of an attack wave */
+  /**
+   * Units of the separate squads (harass, super node, [P2711-W4] reinforcements, [AID1] garrison / harvester guard /
+   * deposit patrol): never part of an attack wave
+   */
   #squadIds() {
-    return new Set([...(this.harass?.units ?? []), ...(this.node?.units ?? []), ...(this.ai.bb.reinforce?.units ?? [])]);
+    const bb = this.ai.bb;
+    return new Set([...(this.harass?.units ?? []), ...(this.node?.units ?? []), ...(bb.reinforce?.units ?? []),
+      ...(bb.garrison?.units ?? []), ...(bb.guard?.units ?? []), ...(bb.prowl?.units ?? [])]);
   }
+
+  /** [AID1 r7b] Can the unit join a wave now (the same test as the wave's own filter in #attack)? */
+  #ready(u) { return alive(u) && (u.isMech ? u.active : true) && !this.ai.bb.maintaining?.has(u.eid); }
 
   /** Units in the super node squad now (Strategy: they do not join waves) */
   get nodeCount() { return this.node?.units.length ?? 0; }
 
-  /** [P2711-W4] Units in the harass (raid) squad and the reinforcement group now (Strategy: not in the wave pool) */
-  get squadCount() { return (this.harass?.units.length ?? 0) + (this.ai.bb.reinforce?.units.size ?? 0); }
+  /**
+   * [P2711-W4] Units in the harass (raid) squad and the reinforcement group now (Strategy: not in the wave pool);
+   * [AID1] + garrison, harvester guard and deposit patrol
+   */
+  get squadCount() {
+    const bb = this.ai.bb;
+    return (this.harass?.units.length ?? 0) + (bb.reinforce?.units.size ?? 0)
+      + (bb.garrison?.units.length ?? 0) + (bb.guard?.units.length ?? 0) + (bb.prowl?.units.length ?? 0);
+  }
 
   /** Army units at home (not in the wave, not harassing) */
   homeUnits() {
     const away = this.#awayIds();
     return this.army.filter((u) => !away.has(u.eid));
+  }
+
+  /**
+   * [AID1] Home units without the garrison (Defender base patrol, managers/Garrison.js): raids, reinforcements, ally
+   * help, the super node squad and the rest at the rally point use these. No garrison = homeUnits() itself.
+   */
+  freeHome() {
+    const home = this.homeUnits();
+    const g = this.ai.bb.garrison?.units;
+    return g?.length ? home.filter((u) => !g.includes(u.eid)) : home;
   }
 
   /** Strength of the units at home (Strategy: can they handle a threat while the wave goes on?) */
@@ -96,10 +126,12 @@ export class MilitaryManager {
     this.#board(now);
     this.#bays(now);
     this.#configure();
+    // [AID1] squads.superNode.holdInDefense (Defender): the super node squad keeps the node while the base is defended
+    const holdNode = Boolean(this.ai.diff.squads?.superNode?.holdInDefense);
     if (bb.state === 'defend') {
       if (bb.wave) bb.wave = null; // the attack is called off
       this.#endHarass('defend');
-      this.#endNode('defend');
+      if (!holdNode) this.#endNode('defend');
     }
     this.#artillery(now); // first: artillery with something in range keeps that order this think
     if (bb.state === 'defend') this.#defend(now);
@@ -107,7 +139,7 @@ export class MilitaryManager {
       this.#attack(now);
       if (bb.homeDefense) this.#defendHome(now);
     } else if (bb.allyHelp) this.#helpAlly(now);
-    if (bb.state !== 'defend') { this.#harass(now); this.#holdNode(now); }
+    if (bb.state !== 'defend') { this.#harass(now); this.#holdNode(now); } else if (holdNode) this.#holdNode(now);
     this.#rest(now);
     this.ai.campaign?.leash(this, now); // [K3a] fortress: units past area + leash margin come back
   }
@@ -227,7 +259,7 @@ export class MilitaryManager {
   #helpAlly(now) {
     const point = this.ai.bb.allyHelp;
     const anchor = this.own.anchor;
-    const home = this.homeUnits().sort((a, b) => dist(posOf(a), anchor) - dist(posOf(b), anchor));
+    const home = this.freeHome().sort((a, b) => dist(posOf(a), anchor) - dist(posOf(b), anchor)); // [AID1] garrison stays
     const keep = Math.floor(home.length * AI.allyHelp.keepHome);
     this.order(home.slice(keep), 'attackMove', point, now, PRIORITY.high);
   }
@@ -257,9 +289,9 @@ export class MilitaryManager {
       return;
     }
     if (now >= cfg.startAt && now >= n.nextAt && units.length < cfg.size && this.army.length >= cfg.minArmy
-      && ai.bb.wave?.phase !== 'gather' && !ai.bb.allyHelp && danger <= 0) {
+      && ai.bb.wave?.phase !== 'gather' && !ai.bb.allyHelp && danger <= 0 && ai.bb.state !== 'defend') { // [AID1] holdInDefense: no new members while defending
       const taken = new Set(units.map((u) => u.eid));
-      const pool = this.homeUnits().filter((u) => !taken.has(u.eid)).sort((a, b) => dist(posOf(a), node) - dist(posOf(b), node));
+      const pool = this.freeHome().filter((u) => !taken.has(u.eid)).sort((a, b) => dist(posOf(a), node) - dist(posOf(b), node));
       const added = pool.slice(0, cfg.size - units.length);
       if (added.length && !units.length) ai.note(`super node squad of ${added.length} sent`);
       units = units.concat(added);
@@ -313,7 +345,13 @@ export class MilitaryManager {
         const targets = p.knownHarvesters();
         const pick = nearest(targets, centre, (m) => m);
         h.retargetAt = now + AI.harassRetarget;
-        if (!pick) {
+        // [AID1] raid.edgeTargets (Vehicles): with no enemy truck known, the nearest known edge building of an enemy base
+        const edge = !pick && cfg.edgeTargets ? p.nearestEdgeStructure(centre, AID1.edgeDistance) : null;
+        if (pick) ai.tracker?.target(pick, 'raid');
+        if (edge) {
+          h.target = { x: edge.x, z: edge.z };
+          ai.tracker?.target(edge, 'raid');
+        } else if (!pick) {
           // Nothing known: mining spots near known enemy buildings
           const deposits = (ai.world.economy?.deposits ?? []).filter((d) => !d.depleted && !d.superNode
             && p.knownStructures().some((m) => dist(m, d) < AI.baseRadius));
@@ -321,6 +359,7 @@ export class MilitaryManager {
           const guess = !d && cfg.explore ? p.enemyStartGuesses().find((s) => !p.isExplored(s)) : null; // [P2711-W4]
           if (!d && !guess) { this.order(units, 'move', ai.bb.rally, now, PRIORITY.normal); this.#endHarass('no target'); return; }
           h.target = d ? { x: d.x, z: d.z } : { x: guess.x, z: guess.z };
+          ai.tracker?.area(h.target); // [AID1] metrics: raid place without a known target
         } else h.target = { x: pick.x, z: pick.z };
       }
       const visible = p.visibleEnemies.filter((e) => e.harvester && dist(posOf(e), centre) < FOCUS_RADIUS);
@@ -335,13 +374,34 @@ export class MilitaryManager {
       && !(cfg.explore && p.enemyStartGuesses().some((s) => !p.isExplored(s)))) return;
     const speed = (u) => u.stats?.mobility?.moveSpeed ?? 0;
     // [P2711-W4] vehiclesOnly: the raid takes ground combat vehicles only (robots stay for the waves)
-    const fits = cfg.vehiclesOnly ? (u) => !u.isMech && !u.airborne : (u) => !u.isMech || this.#roleOf(u) === 'ranged';
-    const pool = this.homeUnits().filter(fits).sort((a, b) => speed(b) - speed(a) || a.eid - b.eid);
+    // [AID1] raid.lowTier (Defender): any ground unit, the cheapest first; raid.air (Vehicles): aircraft too
+    const fits = cfg.lowTier ? (u) => !u.airborne
+      : cfg.air ? (u) => !u.isMech
+        : cfg.vehiclesOnly ? (u) => !u.isMech && !u.airborne : (u) => !u.isMech || this.#roleOf(u) === 'ranged';
+    const pool = this.freeHome().filter(fits);
+    if (cfg.lowTier) this.#lowTier(pool, cfg.maxTier);
+    else pool.sort((a, b) => speed(b) - speed(a) || a.eid - b.eid);
     if (pool.length < (cfg.minSize ?? cfg.size)) return;
     const squad = pool.slice(0, cfg.size);
     Object.assign(h, { units: squad.map((u) => u.eid), initial: squad.reduce((s, u) => s + strengthOf(u), 0), target: null, retargetAt: 0 });
     ai.stats.harassRuns = (ai.stats.harassRuns ?? 0) + 1;
+    ai.tracker?.raid(squad, this.army);
     ai.note(`harass squad of ${squad.length} sent`);
+  }
+
+  /**
+   * [AID1] Raid of the lower tier: keeps (in place) only units whose value (util.unitValue: cost of parts / price) is
+   * at most maxTier × the mean value of the army, cheapest first (ties: lower eid) – the best stay home.
+   */
+  #lowTier(pool, maxTier = 1) {
+    const army = this.army;
+    let sum = 0;
+    for (const u of army) sum += unitValue(u);
+    const limit = army.length ? (sum / army.length) * maxTier : Infinity;
+    let n = 0;
+    for (const u of pool) if (unitValue(u) <= limit) pool[n++] = u;
+    pool.length = n;
+    pool.sort((a, b) => unitValue(a) - unitValue(b) || a.eid - b.eid);
   }
 
   #endHarass(why) {
@@ -553,8 +613,31 @@ export class MilitaryManager {
     if (!point) return;
     if (this.ai.campaign?.mode === 'fortress') point = this.ai.campaign.clamp(point); // [K3a] chase only to the leash edge
     const anchor = this.own.anchor;
-    const units = this.ai.diff.defend?.pullAll ? this.army
+    // [AID1] defend.leash (Defender): the army fights within leash u of the HQ (under its towers) – a threat farther
+    // out (raiders at a remote guard tower / deposit) is met at the leash edge instead of chased into the open
+    const leash = this.ai.diff.defend?.leash;
+    const d = anchor ? dist(point, anchor) : 0;
+    if (leash > 0 && d > leash) { // recycled module point (order() copies it)
+      LEASH_POINT.x = anchor.x + ((point.x - anchor.x) / d) * leash;
+      LEASH_POINT.z = anchor.z + ((point.z - anchor.z) / d) * leash;
+      point = LEASH_POINT;
+    }
+    let units = this.ai.diff.defend?.pullAll ? this.army
       : this.army.filter((u) => dist(posOf(u), anchor) < AI.baseRadius * 1.5);
+    // [AID1] defend.keepSquads (Defender): squads away from the base (super node, harvester guard, reinforcements) keep
+    // their own orders – before, pullAll took them home and the super node was never held while defending;
+    // [AID1 r6] with a far threat (bb.farThreat) the garrison too (it patrols on, Garrison.js). One recycled Set.
+    if (this.ai.diff.defend?.keepSquads) {
+      const bb = this.ai.bb;
+      const away = this.defendAway ??= new Set();
+      away.clear();
+      for (const eid of this.node?.units ?? []) away.add(eid);
+      for (const eid of bb.reinforce?.units ?? []) away.add(eid);
+      for (const eid of bb.guard?.units ?? []) away.add(eid);
+      for (const eid of bb.prowl?.units ?? []) away.add(eid);
+      if (bb.farThreat) for (const eid of bb.garrison?.units ?? []) away.add(eid);
+      units = units.filter((u) => !away.has(u.eid));
+    }
     this.order(units, 'attackMove', point, now, PRIORITY.urgent);
   }
 
@@ -565,6 +648,8 @@ export class MilitaryManager {
     const bb = ai.bb;
     const diff = ai.diff;
     const rally = bb.rally;
+    // [AID1] attackPlan.allIn.keepHome (Defender): this share of the pool stays home even in an all-in / main attack
+    const keep = ai.attackPlan.cfg.allIn?.keepHome ?? 0;
     if (!bb.wave) {
       // v2: a share of the army (difficulty.squads.homeGuard, nearest to the base) stays home; the harass squad too
       // (v3: and the super node squad). [P2711-W4] The wave takes at most AttackPlan.waveSize units (nearest the
@@ -573,8 +658,15 @@ export class MilitaryManager {
       const pool = this.army.filter((u) => !squads.has(u.eid));
       const anchor = this.own.anchor;
       const cap = bb.allIn ? Infinity : ai.attackPlan.waveSize;
-      const guards = bb.allIn ? 0 : Math.floor(pool.length * (diff.squads?.homeGuard ?? 0));
+      const guards = bb.allIn ? Math.floor(pool.length * keep) : Math.floor(pool.length * (diff.squads?.homeGuard ?? 0));
       pool.sort((a, b) => dist(posOf(a), anchor) - dist(posOf(b), anchor) || a.eid - b.eid);
+      // [AID1 r7] attackPlan.main.strongest (Defender): the main attack takes the strongest units (unitValue) – the
+      // weakest stay home as its keepHome reserve (the garrison stays anyway and is refilled from the weaker ones).
+      // [r7b] Units that cannot go now (mech without crew, in repair) are sorted last: the reserve is the weakest of
+      // the units that CAN go (else the strongest stayed out of the wave anyway and the weak ones went – tier < 1)
+      if (bb.allIn && ai.attackPlan.main?.strongest) {
+        pool.sort((a, b) => (this.#ready(a) ? 0 : 1) - (this.#ready(b) ? 0 : 1) || unitValue(a) - unitValue(b) || a.eid - b.eid);
+      }
       const goers = pool.slice(guards);
       if (Number.isFinite(cap)) goers.sort((a, b) => dist(posOf(a), rally) - dist(posOf(b), rally) || a.eid - b.eid);
       const wave = goers.slice(0, cap);
@@ -588,11 +680,11 @@ export class MilitaryManager {
     if (bb.allIn && Number.isFinite(wave.cap ?? Infinity)) {
       // [P2711-W4] all-in declared while the wave was out: the home guard and every later unit join it
       wave.cap = Infinity;
-      this.homeGuard = new Set();
+      if (!(keep > 0)) this.homeGuard = new Set(); // [AID1] keepHome: the home guard stays home
     }
     if (bb.allIn && wave.phase === 'go') {
       const squads = this.#squadIds();
-      for (const u of this.army) if (!squads.has(u.eid)) wave.units.add(u.eid);
+      for (const u of this.army) if (!squads.has(u.eid) && !(keep > 0 && this.homeGuard?.has(u.eid))) wave.units.add(u.eid);
     }
     if (wave.phase === 'gather' && wave.units.size < (wave.cap ?? Infinity)) {
       // late arrivals join while gathering up to the wave size (not the home guard / harass / super node squad)
@@ -616,6 +708,12 @@ export class MilitaryManager {
         wave.initial = strength;
         wave.target = null;
         ai.stats.wavesSent++; // counted when it leaves (v1 counted only ended waves, so `waves` stayed 0)
+        ai.tracker?.waveGo(units.length, this.army.length, bb.allIn); // [AID1] share of the army left home
+        // [AID1 r7] main wave tier – [r7b] against the units it was picked from (no squads, only units that can go)
+        if (bb.allIn && ai.attackPlan.main && ai.tracker) {
+          const squads = this.#squadIds();
+          ai.tracker.mainWave(units, this.army.filter((u) => !squads.has(u.eid) && this.#ready(u)));
+        }
         ai.note(`wave of ${units.length} attacks (strength ${Math.round(strength)})`);
       }
       return;
@@ -638,6 +736,7 @@ export class MilitaryManager {
       wave.reorderAt = now + AI.waveReorderInterval;
       // v3: allied AIs read which enemy team we go for (allyBoard.js)
       if (wave.target?.kind === 'structure') shareIntent(ai.team, { targetTeam: wave.target.team, point: wave.target.point, time: now });
+      ai.tracker?.target(wave.target, 'wave'); // [AID1] edge / HQ targets, attacks on unseen targets (metrics only)
     }
     if (!wave.target) return;
     let fighters = units;
@@ -717,6 +816,13 @@ export class MilitaryManager {
       const t = ai.campaign.target(from, this);
       if (t !== undefined) return t;
     }
+    // [AID1] attack.edgeFirst (Vehicles): the nearest known edge building of an enemy base first; the HQ area (the
+    // nearest building as below) only once more than hqAfterWaves waves left – the growing waves go for the base
+    const edgeFirst = ai.diff.attack?.edgeFirst;
+    if (edgeFirst?.enabled && ai.stats.wavesSent <= (edgeFirst.hqAfterWaves ?? Infinity)) {
+      const m = p.nearestEdgeStructure(from, edgeFirst.distance ?? AID1.edgeDistance);
+      if (m) return { dist: dist(from, m), kind: 'structure', point: { x: m.x, z: m.z }, eid: m.eid, team: m.team, key: `s${m.eid}` };
+    }
     const focus = this.#allyTargets(now);
     let best = null;
     for (const team of p.enemyTeams) { // ascending team order: a tie keeps the lower team
@@ -767,7 +873,7 @@ export class MilitaryManager {
   #rest(now) {
     const bb = this.ai.bb;
     if (bb.state === 'defend' || bb.homeDefense || (bb.state === 'build' && bb.allyHelp)) return;
-    const home = this.homeUnits();
+    const home = this.freeHome(); // [AID1] the garrison patrols instead (managers/Garrison.js)
     const rally = bb.rally;
     const away = home.filter((u) => isIdle(u) && dist(posOf(u), rally) > AI.gatherRadius);
     this.order(away, 'attackMove', rally, now, PRIORITY.low);

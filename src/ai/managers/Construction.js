@@ -4,7 +4,7 @@
 // free gap around every building; the cone in front of the HQ stays free for the army and the defences.
 // Buildings are ordered with placeStructure / placeWall / placeTurret commands; their result comes back through a
 // ticket (buildCommands.newTicket), a refused spot is avoided for a while.
-import { AI, AI_RESUME, WALL, CMD_WALL, AI_BASE, PATHFINDING, PLACEMENT } from '../../config.js';
+import { AI, AI_RESUME, WALL, CMD_WALL, AI_BASE, PATHFINDING, PLACEMENT, AID1 } from '../../config.js';
 import { passageWidth } from '../../game/Pathfinding.js';
 import { getStats, unitStats } from '../../data/Stats.js';
 import { cachedFootprint, modelFootprint } from '../../units/Structure.js';
@@ -12,7 +12,7 @@ import { canPlace, placementBox, terrainFit } from '../../game/Construction.js';
 import { boxInArea } from '../../game/PreBuild.js';
 import { newTicket, quantizeYaw, checkRules } from '../../game/commands/buildCommands.js';
 import { planWallLine, wallCommandOf, checkWallCommand } from '../../game/Walls.js';
-import { PRIORITY, dist, posOf, rotate, add, isIdle, nearest, quarterYaw, yawOf, sumCost, affordsAbove, boxHitsShape } from '../util.js';
+import { PRIORITY, dist, posOf, rotate, add, isIdle, nearest, quarterYaw, yawOf, sumCost, affordsAbove, boxHitsShape, alive } from '../util.js';
 import { resolveStructure, structureMatches, buildableStructures, STRUCTURE_ROLES } from '../AiData.js';
 import { plannedPower, powerGap } from '../power.js';
 import { TECH_BACK_ROLES } from './Tech.js';
@@ -126,8 +126,10 @@ export class ConstructionManager {
     const tasks = this.#nextTasks(now);
     const task = tasks[0] ?? null;
     if (task && prevWait) this.waiting = prevWait; // #start sets it again (keeps `since` while the reason stays)
+    this.defenseStep = task?.value ?? null; // [AID1] defenseText: the build step a beforeOpening plan runs beside
     if (!task) { this.#defense(now); return; }
-    if (!this.defense.done) this.defenseWhy = `after ${task.value}`; // [v20] status(): other builds come first
+    // [v20] status(): other builds come first; [AID1] a beforeOpening plan sets its own reason below (it runs beside)
+    if (!this.defense.done && !this.ai.defensePlan?.beforeOpening) this.defenseWhy = `after ${task.value}`;
     let short = this.#start(task, now);
     // [A1-5 r2] the first task waits for its requirement to finish (assembly bay → part factory being built): the
     // next task may start meanwhile – before, nothing else was built while the part factory went up
@@ -138,6 +140,9 @@ export class ConstructionManager {
       const power = tasks.find((t) => t !== task && structureMatches('@power', resolveStructure(t.value, this.ai.race, this.ai.teamUnlocks) ?? ''));
       if (power) this.#start(power, now, { keepReserve: true });
     }
+    // [AID1] plan.beforeOpening (Defender plans): the defence plan also runs BESIDE the build order (before, only in its
+    // gaps) – with spare money only: no reserve of its own, the build order keeps the money it waits for
+    if (this.ai.defensePlan?.beforeOpening && !this.defense.done) this.#defense(now, true);
   }
 
   /** v4: is this building an economy build Economy marked (bb.econ.structures: vehicle factory / supply in a trap)? */
@@ -706,37 +711,242 @@ export class ConstructionManager {
 
   // ---------- defence plan ----------
 
-  #defense(now) {
+  #defense(now, beside = false) {
     const ai = this.ai;
     const plan = ai.defensePlan;
     const d = this.defense;
-    if (d.done || !plan?.items?.length) return;
-    if (!ai.bb.openingDone || now < (plan.startAfter ?? 0)) { this.defenseWhy = 'later'; return; }
+    this.defenseBeside = beside; // [AID1] #defenseWait / #defenseAffords: beside the build order = no reserve
+    if (!plan?.items?.length) return;
+    if (d.done) { if (plan.rebuild?.enabled) this.#rebuildCheck(now, plan.rebuild); return; } // [AID1 r7] plan.rebuild
+    // [AID1] plan.beforeOpening (Defender plans): the defence starts at startAfter even while the build order still runs
+    if ((!ai.bb.openingDone && !plan.beforeOpening) || now < (plan.startAfter ?? 0)) { this.defenseWhy = 'later'; return; }
     if (ai.bb.econ?.hold) { this.defenseWhy = 'econ hold'; return; } // [E1] trucks first (see #nextTasks)
     if (this.pending.length || this.activeBuilds >= ai.diff.parallelBuilds) { this.defenseWhy = 'slots'; return; }
     const ready = (plan.requires ?? []).every((r) => this.own.complete.some((s) => structureMatches(r, s.unitId)));
     if (!ready) { this.defenseWhy = 'requires'; return; }
     if (!d.jobs.length) {
-      if (d.index >= plan.items.length) { d.done = true; ai.note('defence plan done'); return; }
+      if (d.index >= plan.items.length) {
+        d.done = true;
+        if (d.rebuilding) this.rebuildCountAt = now + AI.perceptionInterval * 4; // [AID1 r7b] counted once Perception lists the new pieces
+        else ai.note('defence plan done');
+        d.rebuilding = false;
+        return;
+      }
       d.jobs = this.#expand(plan.items[d.index++]);
       return;
     }
     const job = d.jobs[0];
     if (job.state === 'waiting') {
       // Its command is under way; no result in time (dropped / lost) = try again
-      if (now - job.waitingSince > AI.buildResultTimeout) { job.state = null; job.tries = (job.tries ?? 0) + 1; }
+      if (now - job.waitingSince > AI.buildResultTimeout) { job.state = null; job.tries = (job.tries ?? 0) + 1; job.why = 'no result'; }
       if ((job.tries ?? 0) >= AI.wallTries) job.state = 'failed';
       return;
     }
     job.waitingSince = now;
     if (job.state === 'done' || job.state === 'failed') { d.jobs.shift(); return; }
+    // [AID1] plan.armyGate { after, minArmy } (bastion): items from index `after` on (walls, turrets) start no new job
+    // and keep no reserve while the army has fewer than minArmy units – the towers come first, then an army, then walls
+    const gate = plan.armyGate;
+    if (gate && !d.rebuilding && d.index - 1 >= (gate.after ?? 0)) { // [AID1 r7] a rebuild is not gated
+      const army = ai.military?.army.length ?? 0;
+      if (army < (gate.minArmy ?? 0)) { this.defenseWhy = `army ${army}<${gate.minArmy}`; return; }
+    }
     if (job.kind === 'turrets') { this.#turrets(job, now); return; }
     this.defenseMinOre ??= { ore: plan.minOre ?? 0 };
     // spare ore above the plan's minOre. [v20] Kept as the build reserve meanwhile: Production spent every ore on
     // parts (normal priority) and the spare ore never came – no tower in 20 min
-    if (!affordsAbove(this.world.economy, ai.team, this.defenseMinOre)) { this.#defenseWait('ore', this.defenseMinOre); return; }
+    if (!affordsAbove(this.world.economy, ai.team, this.defenseMinOre, this.defenseBeside ? ai.bb.buildReserve : null)) { this.#defenseWait('ore', this.defenseMinOre); return; }
     if (job.kind === 'tower') this.#tower(job, now);
     else if (job.kind === 'wall') this.#wall(job, now);
+    else if (job.kind === 'wallFix') this.#wallFix(job, now); // [AID1 r7] rebuild of a wall gap
+  }
+
+  // ---------- [AID1 r7] rebuild of the defence plan (plan.rebuild { enabled, afterSeconds, minOre }) ----------
+  // While the plan is built, every finished piece is remembered (this.defenseBuilt: towers with their structure, walls
+  // with the placed line). Once the plan is done, Construction checks them: a destroyed tower, wall segment / post or
+  // turret is built again ON THE SAME PLACE – after afterSeconds since the loss was noticed, with minOre spare ore, not
+  // during a fight at the base (state defend, unless bb.farThreat). The missing pieces become jobs of the normal defence
+  // flow (d.done = false, d.rebuilding = true; no armyGate), which marks the plan done again when they are finished.
+  // [r7b] A piece counts as rebuilt (defenseRebuilt) when it stands again at the end of its round – read from the world,
+  // not from command results (one per tower, wall gap / post, turret). Rounds that build nothing (blocked, rules) are
+  // tried at most AID1.rebuildMaxFails times in a row, then not again until the number of missing pieces changes.
+
+  /** Plan done: anything to rebuild? Sets the jobs when its time has come */
+  #rebuildCheck(now, cfg) {
+    const ai = this.ai;
+    const d = this.defense;
+    if (this.rebuildRound) { // [r7b] the last round is counted first (its new pieces must be in Perception's lists)
+      if (now < this.rebuildCountAt) return;
+      this.#rebuildDone();
+    }
+    if (ai.bb.state === 'defend' && !ai.bb.farThreat) { this.defenseWhy = 'rebuild after the fight'; return; }
+    const jobs = this.rebuildScan ??= [];
+    if (now >= (this.rebuildScanAt ?? 0)) { // the scan reads every own building: only every AID1.rebuildScanSeconds
+      this.rebuildScanAt = now + AID1.rebuildScanSeconds;
+      this.rebuildPieces = this.#missingDefense(jobs);
+    }
+    const pieces = this.rebuildPieces ?? 0;
+    if (!pieces) { this.rebuildSince = null; this.rebuildFails = 0; this.rebuildNoted = 0; this.defenseWhy = null; return; }
+    if ((this.rebuildFails ?? 0) >= AID1.rebuildMaxFails && pieces === this.rebuildFailPieces) {
+      this.rebuildSince = null;
+      this.defenseWhy = `rebuild ${pieces}: gave up`;
+      return;
+    }
+    this.rebuildSince ??= now;
+    if (now - this.rebuildSince < (cfg.afterSeconds ?? 0)) { this.defenseWhy = `rebuild ${pieces} soon`; return; }
+    this.rebuildOre ??= { ore: cfg.minOre ?? 0 };
+    if (!affordsAbove(this.world.economy, ai.team, this.rebuildOre)) { this.defenseWhy = `rebuild ${pieces}: ore`; return; }
+    this.rebuildRound = jobs.slice(); // checked when the round is done (d.jobs is used up)
+    this.rebuildRoundPieces = pieces;
+    d.jobs = jobs.slice();
+    d.done = false;
+    d.rebuilding = true;
+    this.rebuildSince = null;
+    if (pieces !== this.rebuildNoted) { ai.note(`defence rebuild: ${pieces} piece(s)`); this.rebuildNoted = pieces; }
+  }
+
+  /** A rebuild round is done: counts the pieces of its jobs that stand again */
+  #rebuildDone() {
+    const ai = this.ai;
+    let n = 0;
+    for (const job of this.rebuildRound ?? []) {
+      if (job.kind === 'tower') { if (alive(job.rebuild.structure)) n++; continue; }
+      if (job.kind === 'wallFix') {
+        const seg = job.segments.length > 0;
+        if (this.#wallPieceAt(seg ? job.segments[0] : job.posts[0], seg ? job.entry.segId : null, seg ? AID1.rebuildSegmentRadius : WALL.snapRadius)) n++;
+        continue;
+      }
+      for (let i = 0; i < job.all.length; i++) if (this.#turretAt(job.all[i])) n++; // turrets
+    }
+    const why = n < this.rebuildRoundPieces ? this.#rebuildWhy() : ''; // [r7c] why pieces are missing (rare: a string)
+    this.rebuildRound = null;
+    this.rebuildScanAt = 0; // a fresh scan before the next round
+    this.defenseRebuilt = (this.defenseRebuilt ?? 0) + n;
+    if (n > 0) { this.rebuildFails = 0; ai.note(`defence rebuilt: ${n} piece(s)${why ? `; not built: ${why}` : ''}`); return; }
+    this.rebuildFails = (this.rebuildFails ?? 0) + 1;
+    this.rebuildFailPieces = this.rebuildRoundPieces;
+    if (this.rebuildFails === 1) ai.note(`defence rebuild failed: ${why}`);
+    else if (this.rebuildFails === AID1.rebuildMaxFails) ai.note(`defence rebuild given up: ${why}`);
+  }
+
+  /** [AID1 r7c] Reasons of the round's jobs that ended without their piece ('tower rules tier (id), wallFix check blocked') */
+  #rebuildWhy() {
+    let text = '';
+    for (const job of this.rebuildRound ?? []) {
+      if (job.state === 'done' && !job.why) continue;
+      if (job.kind === 'tower' && alive(job.rebuild.structure)) continue;
+      text += `${text ? ', ' : ''}${job.kind} ${job.why ?? job.state ?? 'unfinished'}`;
+    }
+    return text || 'not standing';
+  }
+
+  /**
+   * Fills `out` with jobs for the destroyed pieces of the built plan (towers, wall gaps / posts, turrets of standing
+   * posts) and returns the number of missing pieces. Allocates only for a missing piece.
+   */
+  #missingDefense(out) {
+    out.length = 0;
+    const built = this.defenseBuilt;
+    if (!built) return 0;
+    let pieces = 0;
+    for (let k = 0; k < built.length; k++) {
+      const e = built[k];
+      if (e.kind === 'tower') {
+        if (alive(e.structure)) continue;
+        out.push({ kind: 'tower', point: { x: e.x, z: e.z }, tries: 0, rebuild: e });
+        pieces++;
+        continue;
+      }
+      // wall: a missing segment = a 2-post line over its gap (standing posts are reused by position); a missing post
+      // between standing segments = a single new post. gaps: bit i = segment i missing (≤ WALL.maxSegments)
+      let gaps = 0;
+      for (let i = 0; i < e.segments.length; i++) {
+        if (this.#wallPieceAt(e.segments[i], e.segId, AID1.rebuildSegmentRadius)) continue;
+        gaps |= 1 << i;
+        out.push({ kind: 'wallFix', entry: e, posts: [e.posts[i], e.posts[i + 1]], segments: [e.segments[i]], tries: 0, rebuild: true });
+        pieces++;
+      }
+      for (let i = 0; i < e.posts.length; i++) {
+        if ((gaps & (1 << i)) || (i > 0 && (gaps & (1 << (i - 1))))) continue; // built by a gap job
+        if (this.#wallPieceAt(e.posts[i], null, WALL.snapRadius)) continue;
+        out.push({ kind: 'wallFix', entry: e, posts: [e.posts[i]], segments: [], tries: 0, rebuild: true });
+        pieces++;
+      }
+      let turrets = 0;
+      for (let i = 0; i < e.turrets.length; i++) { const p = e.posts[e.turrets[i]]; if (p && !this.#turretAt(p)) turrets++; }
+      if (!turrets) continue;
+      const points = [];
+      for (let i = 0; i < e.turrets.length; i++) { const p = e.posts[e.turrets[i]]; if (p && !this.#turretAt(p)) points.push(p); }
+      out.push({ kind: 'turrets', points, all: points.slice(), since: null, rebuild: true });
+      pieces += turrets;
+    }
+    return pieces;
+  }
+
+  /** Does an own wall piece stand within r of p (segId: a segment of that id; null: a wall post)? */
+  #wallPieceAt(p, segId, r) {
+    const list = this.own.structures;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!(segId ? s.unitId === segId : s.stats.placement === 'wall')) continue;
+      if (dist(s.position, p) <= r) return true;
+    }
+    return false;
+  }
+
+  /** Does an own wall post with a turret stand at p? */
+  #turretAt(p) {
+    const list = this.own.structures;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (s.stats.placement === 'wall' && s.hasTurret && dist(s.position, p) <= WALL.snapRadius) return true;
+    }
+    return false;
+  }
+
+  /**
+   * [AID1 r7c] Tower id of a rebuild: the destroyed tower's own type while the rules allow it, else today's @tower
+   * (as the plan's first build)
+   */
+  #rebuildTowerId(job) {
+    const ai = this.ai;
+    const old = job.rebuild.structure?.unitId;
+    if (old) {
+      const stats = unitStats('structures', old, ai.race, ai.team);
+      if (stats && !checkRules(this.world, ai.team, ai.race, old, stats)) return old;
+    }
+    return resolveStructure('@tower', ai.race, ai.teamUnlocks);
+  }
+
+  /** Remembers a finished piece of the defence plan for plan.rebuild (callers check plan.rebuild.enabled first) */
+  #rememberDefense(entry) { (this.defenseBuilt ??= []).push(entry); }
+
+  /** [AID1 r7b] Does the defence plan rebuild its pieces (plan.rebuild)? */
+  get #rebuilds() { return Boolean(this.ai.defensePlan?.rebuild?.enabled); }
+
+  /** Builds one wall gap again: the same posts / segment as the placed line (checked like the player's placement) */
+  #wallFix(job, now) {
+    const ai = this.ai;
+    const e = job.entry;
+    const builder = this.idleBuilders(job.posts[0])[0];
+    if (!builder) { this.#defenseWait('builder'); return; }
+    const cmd = {
+      type: 'placeWall', race: ai.race, unitId: e.postId, yaw: e.yaw, team: ai.team,
+      posts: job.posts.map((p) => ({ x: p.x, z: p.z, eid: null })), segments: job.segments,
+      builders: [builder.eid], queued: false,
+    };
+    const res = checkWallCommand(this.world, cmd);
+    if (res.error === 'resources') { this.#defenseWait('money', res.cost); return; }
+    if (res.error) { job.state = 'failed'; job.why = `check ${res.error}`; return; } // blocked / nothing to build (the post stands again)
+    job.state = 'waiting';
+    this.#reserveBuilder(builder, now);
+    const ticket = newTicket(ai.team, (r) => {
+      if (r?.error) { job.state = null; job.why = `place ${r.error}`; job.tries++; if (job.tries >= AI.wallTries) job.state = 'failed'; return; }
+      job.state = 'done'; // [r7b] counted by #rebuildDone (what stands again)
+      job.why = null;
+    });
+    const { team: _team, ...payload } = cmd;
+    ai.issue({ ...payload, ticket }, { priority: PRIORITY.normal, onDrop: () => { job.state = null; } });
   }
 
   /** Data item → jobs: { kind: 'tower', point } | { kind: 'wall', posts: [p], turrets: [index], dir } */
@@ -778,20 +988,31 @@ export class ConstructionManager {
 
   #tower(job, now) {
     const ai = this.ai;
-    const id = resolveStructure('@tower', ai.race, ai.teamUnlocks);
-    if (!id) { job.state = 'failed'; return; }
+    const id = job.rebuild ? this.#rebuildTowerId(job) : resolveStructure('@tower', ai.race, ai.teamUnlocks);
+    if (!id) { job.state = 'failed'; job.why = 'no tower id'; return; }
     const stats = unitStats('structures', id, ai.race, ai.team);
-    if (checkRules(this.world, ai.team, ai.race, id, stats)) { job.state = 'failed'; return; }
-    if (!this.world.economy.canAffordUpfront(ai.team, stats.cost)) { this.#defenseWait('money', stats.cost); return; }
+    const rules = checkRules(this.world, ai.team, ai.race, id, stats);
+    if (rules) { job.state = 'failed'; job.why = `rules ${rules} (${id})`; return; } // job.why: [AID1 r7c] rebuild log
+    if (!this.#defenseAffords(stats.cost)) { this.#defenseWait('money', stats.cost); return; }
     if (!this.#defensePowered(job, stats, now)) { this.#defenseWait('power'); return; } // D3: plants first
     const builder = this.idleBuilders(job.point)[0];
     if (!builder) { this.#defenseWait('builder', stats.cost); return; }
     this.defenseWhy = null;
-    const spot = this.findSpot(id, { near: job.point, builders: [builder], keepFront: false, minRadius: 0, maxRadius: AI.placement.defenseSearchRadius });
-    if (!spot) { job.state = 'failed'; return; }
+    // [AID1 r7c] a rebuilt tower: the nearest free spot around the old one within a wider ring (the old place may be
+    // blocked – ruin, units); one search from radius 0 outwards, so the same random draws as a normal tower
+    const reach = AI.placement.defenseSearchRadius * (job.rebuild ? AID1.rebuildSearchFactor : 1);
+    const spot = this.findSpot(id, { near: job.point, builders: [builder], keepFront: false, minRadius: 0, maxRadius: reach });
+    if (!spot) { job.state = 'failed'; job.why = `no spot within ${reach} (${id})`; return; }
     job.state = 'waiting';
     const placed = this.place(id, spot, builder, now, 'structure');
-    placed.onResult = (res) => { job.state = res?.structure ? 'done' : (++job.tries >= AI.wallTries ? 'failed' : null); };
+    placed.onResult = (res) => {
+      job.state = res?.structure ? 'done' : (++job.tries >= AI.wallTries ? 'failed' : null);
+      if (!res?.structure) { job.why = `place ${res?.error ?? '?'} (${id})`; return; }
+      // [AID1 r7] plan.rebuild: remember the tower (its place) / the rebuilt one (counted by #rebuildDone)
+      job.why = null;
+      if (job.rebuild) job.rebuild.structure = res.structure;
+      else if (this.#rebuilds) this.#rememberDefense({ kind: 'tower', x: spot.x, z: spot.z, structure: res.structure });
+    };
   }
 
   /**
@@ -858,6 +1079,12 @@ export class ConstructionManager {
       job.state = 'done';
       const points = job.turrets.map((i) => plan.posts[i]).filter(Boolean);
       if (points.length) this.defense.jobs.splice(1, 0, { kind: 'turrets', points, since: this.ai.now });
+      // [AID1 r7] plan.rebuild: remember the placed line (posts, segments, turret posts) for gaps later
+      if (this.#rebuilds) {
+        this.#rememberDefense({ kind: 'wall', postId: cmd.unitId, segId, yaw: cmd.yaw, turrets: job.turrets.filter((i) => i < plan.posts.length),
+          posts: cmd.posts.map((p) => ({ x: p.x, z: p.z })),
+          segments: cmd.segments.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw, length: s.length, trim: s.trim })) });
+      }
     });
     const { team: _team, ...payload } = cmd;
     ai.issue({ ...payload, ticket }, { priority: PRIORITY.normal, onDrop: () => { job.state = null; } });
@@ -866,7 +1093,12 @@ export class ConstructionManager {
 
   #turrets(job, now) {
     const ai = this.ai;
-    if (now - job.since > AI.turretWaitSeconds || !job.points.length) { job.state = 'done'; return; }
+    job.since ??= now; // [AID1 r7] a rebuild turret job starts its wait when it comes up
+    if (now - job.since > AI.turretWaitSeconds || !job.points.length) {
+      job.state = 'done';
+      if (job.points.length) job.why = 'turret wait over'; // [AID1 r7c] rebuild log
+      return;
+    }
     const posts = this.own.structures.filter((s) => s.stats.placement === 'wall');
     const point = job.points[0];
     const post = nearest(posts, point);
@@ -877,9 +1109,9 @@ export class ConstructionManager {
     if (post.hasTurret) { job.points.shift(); return; }
     if (!post.complete) return;
     const turretId = this.#turretFor(post);
-    if (!turretId) { job.state = 'done'; return; }
+    if (!turretId) { job.state = 'done'; job.why = 'no turret id'; return; }
     const stats = unitStats('structures', turretId, ai.race, ai.team);
-    if (!this.world.economy.canAffordUpfront(ai.team, stats.cost)) { this.#defenseWait('money', stats.cost); return; }
+    if (!this.#defenseAffords(stats.cost)) { this.#defenseWait('money', stats.cost); return; }
     if (!this.#defensePowered(job, stats, now)) { this.#defenseWait('power'); return; } // D3: plants first
     const builder = this.idleBuilders(point)[0];
     if (!builder) { this.#defenseWait('builder', stats.cost); return; }
@@ -900,7 +1132,17 @@ export class ConstructionManager {
    */
   #defenseWait(why, cost = null) {
     this.defenseWhy = why;
-    if (cost) this.#reserve(cost);
+    if (cost && !this.defenseBeside) this.#reserve(cost); // [AID1] beside the build order: its reserve stays
+  }
+
+  /** May the defence pay `cost` now? [AID1] Beside the build order (plan.beforeOpening) only ore above its reserve */
+  #defenseAffords(cost) {
+    const eco = this.world.economy;
+    if (!eco.canAffordUpfront(this.ai.team, cost)) return false;
+    if (!this.defenseBeside) return true;
+    const ore = this.defenseOre ??= { ore: 0 };
+    ore.ore = cost.ore ?? 0;
+    return affordsAbove(eco, this.ai.team, ore, this.ai.bb.buildReserve);
   }
 
   /** [v20] status(): "2/6" (defence items started / all), "done", "-" (no plan) + what it waits for */
@@ -908,7 +1150,8 @@ export class ConstructionManager {
     const items = this.ai.defensePlan?.items?.length ?? 0;
     if (!items) return '-';
     if (this.defense.done) return 'done';
-    return `${this.defense.index}/${items}${this.defenseWhy ? ` ${this.defenseWhy}` : ''}`;
+    const beside = this.defenseBeside && this.defenseStep ? `, beside ${this.defenseStep}` : ''; // [AID1] beforeOpening
+    return `${this.defense.index}/${items}${this.defenseWhy ? ` ${this.defenseWhy}` : ''}${beside}`;
   }
 
   /**

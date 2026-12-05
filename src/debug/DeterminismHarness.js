@@ -473,7 +473,7 @@ function saveable(run) {
 
 const autoKey = (c) => (c.mode === 'human'
   ? `human:${c.races.join('-')}:${c.startSet ?? 'default'}${c.loop ? ':loop' : ''}`
-  : `ai:${c.races.join('-')}:${[].concat(c.difficulty).join('-')}:t${c.startResearch ?? 0}:${c.startSet ?? 'default'}:${c.seconds}${c.loop ? ':loop' : ''}${c.races.length > 2 && c.map ? `:${c.map}` : ''}${c.alliances ? `:a${c.alliances.join('')}` : ''}`); // [A4-SIM] map (3+ seats) / alliances: old 2-seat keys unchanged
+  : `ai:${c.races.join('-')}:${[].concat(c.difficulty).join('-')}:t${c.startResearch ?? 0}:${c.startSet ?? 'default'}:${c.seconds}${c.loop ? ':loop' : ''}${c.races.length > 2 && c.map ? `:${c.map}` : ''}${c.alliances ? `:a${c.alliances.join('')}` : ''}${c.doctrine != null ? `:d${[].concat(c.doctrine).join('-')}` : ''}`); // [A4-SIM] map (3+ seats) / alliances: old 2-seat keys unchanged; [AID1] doctrine only when given
 
 // Save key and reference key of a run (opts.save / opts.compareWith / opts.compare)
 function keysOf(config, opts) {
@@ -558,6 +558,8 @@ function submitAttackMoves(h) {
  *   [A4-SIM] 2–8 players: players = seat count when races is missing (races repeat), races.length = seat count,
  *   alliances = alliance id per seat (missing = everybody alone), e.g.
  *   det.ai({ players: 8, map: 'Map8_01', alliances: [0, 0, 0, 0, 1, 1, 1, 1], seconds: 600 })
+ *   [AID1] doctrine = one id or one per team (AID1.random drawn from the seed); adds ':d…' to the key. Without it the
+ *   run is exactly the pre-AID1 one (same key) – the Balanced reference; det.ai({ doctrine: 'balanced' }) must match it
  */
 export async function runAi(opts = {}) {
   const h = handle();
@@ -569,6 +571,7 @@ export async function runAi(opts = {}) {
     seed: opts.seed ?? DETERMINISM.seed, seconds: opts.seconds ?? DETERMINISM.aiSeconds,
     points: opts.points ?? DETERMINISM.aiPoints, loop: Boolean(opts.loop), delayMs: opts.delayMs ?? 0,
     speed: opts.speed ?? Math.max(...GAME_SPEED.options), detailAt: opts.detailAt ?? [], ...fineOptions(opts),
+    ...(opts.doctrine != null ? { doctrine: opts.doctrine } : {}), // [AID1] absent = today's config / key (Balanced reference)
   };
   const keys = keysOf(config, opts);
   const ref = await loadReference(keys.against);
@@ -576,7 +579,7 @@ export async function runAi(opts = {}) {
     playerCount: config.races.length, races: config.races, seats: config.races.map(() => 'human'), seed: config.seed, // [A4-SIM] 2–8 seats
     startSet: config.startSet, map: config.map, startResearch: config.startResearch, alliances: config.alliances,
   });
-  await startAiVsAi({ difficulty: config.difficulty }); // AI data loaded, tick still 0 (world.paused)
+  await startAiVsAi({ difficulty: config.difficulty, doctrine: config.doctrine, seed: config.seed }); // AI data loaded, tick still 0 (world.paused); [AID1] no doctrine = fallback
   if (h.world.tick !== 0) throw loopTickedError();
   const endTick = Math.round(config.seconds * SIM.tickRate);
   const run = newRun(config, endTick, Math.max(1, Math.floor(endTick / config.points)), ref);

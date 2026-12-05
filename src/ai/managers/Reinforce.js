@@ -53,7 +53,7 @@ export class ReinforceManager {
     if (!a || now - a.last >= cfg.calmSeconds) { this.alert = null; return; }
     if (now - a.since < (ai.diff.reactionDelay ?? 0) || now < this.nextAt) return;
     const point = a.point;
-    const pool = ai.military.homeUnits()
+    const pool = ai.military.freeHome() // [AID1] the garrison stays on its patrol
       .sort((x, y) => dist(posOf(x), point) - dist(posOf(y), point) || x.eid - y.eid);
     const count = Math.min(cfg.max, pool.length, Math.max(cfg.min, Math.ceil(pool.length * cfg.share)));
     if (count <= 0) return;
@@ -73,6 +73,7 @@ export class ReinforceManager {
     const bb = this.ai.bb;
     this.scanWave = bb.wave && !bb.wave.ended ? bb.wave.units : null;
     this.scanRaid = this.ai.military?.harass?.units ?? null;
+    this.scanProwl = bb.prowl?.units ?? null; // [AID1] deposit patrol: attacker like the raid
     this.scanHit = null;
     this.seen.clear();
     for (const m of own.crewedMechs) this.#check(m, own.anchor);
@@ -96,7 +97,7 @@ export class ReinforceManager {
     this.seen.set(u.eid, hp);
     const before = this.hp.get(u.eid);
     if (this.scanHit || before === undefined || before - hp < REINFORCE_MIN_HP_DROP) return;
-    if (this.scanWave?.has(u.eid) || this.scanRaid?.includes(u.eid)) return;
+    if (this.scanWave?.has(u.eid) || this.scanRaid?.includes(u.eid) || this.scanProwl?.includes(u.eid)) return;
     if (anchor && dist(posOf(u), anchor) <= AI.baseRadius) return; // the base: Strategy 'defend'
     this.scanHit = u;
   }

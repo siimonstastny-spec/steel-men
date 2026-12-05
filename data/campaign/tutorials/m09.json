@@ -1,0 +1,58 @@
+{
+  "_doc": "Tutorial steps of mission M09 (Propaganda?) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md + upr2e-p1.md. Texts: src/i18n/campaign.tutorial.mercury.3.*.js. Guide lines are dubbed into sounds/dub/mercury/M09/t*.mp3 (key dlg.M09.t*). Both steps are tips (nothing blocks the mission): the AI sides may or may not build aircraft, so the anti-air turret is only advice. The aaTurret needs research antiAirSystems (tier 2: researchFacility + 3 completed tier-1 researches, M08 grants one: efficientDrilling) – steps aaBasics (2 tier-1 queueResearch), aaResearch (antiAirSystems), aa. Notes: docs/notes/upr2f-d3.md.",
+  "id": "m09",
+  "voice": { "campaign": "mercury", "mission": "M09" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "aaBasics",
+      "tip": true,
+      "tipSeconds": 45,
+      "textKey": "tutorial.m09.aaBasics",
+      "when": { "any": [ { "type": "triggered", "id": "drop1" }, { "type": "time", "atLeast": 60 } ] },
+      "done": { "any": [ { "type": "researched", "id": "antiAirSystems" }, { "type": "command", "types": ["queueResearch"], "atLeast": 2, "sinceStep": true } ] },
+      "highlight": { "ui": ["researchTier:1", "research:crewDrill", "research:salvageAnalysis"], "units": { "of": ["researchFacility"] }, "unitsUnless": { "type": "selected", "of": ["researchFacility"] } }
+    },
+    {
+      "id": "aaResearch",
+      "tip": true,
+      "tipSeconds": 120,
+      "textKey": "tutorial.m09.aaResearch",
+      "when": { "any": [ { "type": "triggered", "id": "drop1" }, { "type": "time", "atLeast": 60 } ] },
+      "done": { "any": [ { "type": "researched", "id": "antiAirSystems" }, { "type": "command", "types": ["queueResearch"], "match": { "researchId": "antiAirSystems" } } ] },
+      "highlight": { "ui": ["researchTier:2", "research:antiAirSystems"], "units": { "of": ["researchFacility"] }, "unitsUnless": { "type": "selected", "of": ["researchFacility"] } }
+    },
+    {
+      "id": "aa",
+      "tip": true,
+      "tipSeconds": 45,
+      "textKey": "tutorial.m09.aa",
+      "explainKey": "tutorial.m09.aa.explain",
+      "waitTextKey": "tutorial.m09.aa.wait",
+      "when": { "type": "researched", "id": "antiAirSystems" },
+      "wait": { "type": "structures", "of": ["aaTurret"], "complete": false },
+      "done": { "type": "structures", "of": ["aaTurret"] },
+      "highlight": { "ui": ["aaTurret"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] }, "entities": ["tag:dome"] },
+      "line": { "id": "t1", "speaker": "engineer", "seconds": 3.6 }
+    },
+    {
+      "id": "bridges",
+      "tip": true,
+      "textKey": "tutorial.m09.bridges",
+      "when": { "type": "structures", "of": ["aaTurret"] },
+      "done": { "type": "structures", "of": ["aaTurret"], "atLeast": 2 },
+      "highlight": { "ui": ["aaTurret"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t2", "speaker": "scout", "seconds": 2.4 }
+    }
+  ]
+}

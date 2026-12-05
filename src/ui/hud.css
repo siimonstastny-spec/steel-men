@@ -400,7 +400,9 @@ body:has(#menu:not([hidden])) :is(#ping-layer, #hud-alerts) { visibility: hidden
 /* ---- [D2] economy alerts (EconomyAlerts.js), stacked under the pre-build banner ---- */
 .hud-econ-alerts { position: fixed; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; flex-direction: column;
   align-items: center; gap: 4px; pointer-events: none;
-  top: calc(104 * var(--hud-u)); /* below the pre-build banner, under the new top bar */ }
+  top: calc(104 * var(--hud-u)); /* below the pre-build banner, under the new top bar */
+  /* and below the campaign mechanics chips + warning (MechanicsHud publishes --k5-mech-bottom, 0px when hidden) */
+  top: max(calc(104 * var(--hud-u)), calc(var(--k5-mech-bottom, 0px) + 6 * var(--hud-u))); }
 /* banners from match.css that sat under the old menu button: move them under the new top bar */
 body #match-pause { top: calc(72 * var(--hud-u)); }
 body #match-observer { top: calc(70 * var(--hud-u)); }
@@ -525,18 +527,18 @@ body #match-observer { top: calc(70 * var(--hud-u)); }
 
 /* [UPR2b] Tutorial highlight (src/ui/tutorialHighlight.js, TUTORIAL_FX in config.js; --tut-* variables are set by that module).
    A highlighted cell / tab pulses; with html.tut-static (graphics: minimal effect density) or reduced motion it is a static frame. */
-.hud-cell.tut-pulse, .hud-tabs button.tut-tab {
+.hud-cell.tut-pulse, .hud-tabs button.tut-tab, .hud-action.tut-pulse {
   z-index: 1; outline: calc(2 * var(--hud-u)) solid var(--tut-color, #ffd23f); outline-offset: calc(-3 * var(--hud-u));
   box-shadow: inset 0 0 calc(10 * var(--hud-u)) var(--tut-color, #ffd23f), 0 0 calc(8 * var(--hud-u)) var(--tut-color, #ffd23f);
   animation: tut-cell-pulse var(--tut-period, 1.1s) ease-in-out infinite;
 }
-.hud-cell.tut-pulse:disabled { opacity: 1; }
+.hud-cell.tut-pulse:disabled, .hud-action.tut-pulse:disabled { opacity: 1; }
 .hud-cell.tut-dim { opacity: var(--tut-dim, .55); }
 .hud-cell.tut-dim:disabled { opacity: calc(var(--tut-dim, .55) * .6); }
 @keyframes tut-cell-pulse {
   50% { box-shadow: inset 0 0 calc(2 * var(--hud-u)) var(--tut-color, #ffd23f), 0 0 calc(2 * var(--hud-u)) var(--tut-color, #ffd23f); outline-color: color-mix(in srgb, var(--tut-color, #ffd23f) 45%, transparent); }
 }
-html.tut-static .hud-cell.tut-pulse, html.tut-static .hud-tabs button.tut-tab { animation: none; }
+html.tut-static .hud-cell.tut-pulse, html.tut-static .hud-tabs button.tut-tab, html.tut-static .hud-action.tut-pulse { animation: none; }
 /* edge arrow towards a highlighted target outside the view (TutorialMarkers); the element is placed by JS (left / top / rotation) */
 .tut-arrow {
   position: fixed; left: 0; top: 0; z-index: var(--tut-arrow-z, 4); pointer-events: none; display: none; will-change: transform;
@@ -556,5 +558,5 @@ html.tut-static .tut-arrow.on { animation: none; }
 .tut-mini-dot.on { display: block; animation: tut-arrow-pulse var(--tut-period, 1.1s) ease-in-out infinite; }
 html.tut-static .tut-mini-dot.on { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .hud-cell.tut-pulse, .hud-tabs button.tut-tab, .tut-arrow.on, .tut-mini-dot.on { animation: none; }
+  .hud-cell.tut-pulse, .hud-tabs button.tut-tab, .hud-action.tut-pulse, .tut-arrow.on, .tut-mini-dot.on { animation: none; }
 }

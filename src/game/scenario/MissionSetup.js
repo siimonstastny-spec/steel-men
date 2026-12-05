@@ -133,10 +133,29 @@ export function resolvePoints(map, def, ref, side = null) {
   return [];
 }
 
-/** Square base area around a start (place { base: 'start' }) */
-function startBox(p) {
+/** Square base area around a start (place { base: 'start' }); clearHalf = free middle for `units` spawn slots */
+function startBox(p, clearHalf = 0) {
   const h = SCENARIO.startBaseHalf;
-  return { x0: p.x - h, z0: p.z - h, x1: p.x + h, z1: p.z + h, yaw: p.yaw };
+  return { x0: p.x - h, z0: p.z - h, x1: p.x + h, z1: p.z + h, yaw: p.yaw, clearHalf };
+}
+
+/**
+ * Half side of the free middle a side's start base needs: the outermost spawn-spiral ring (Forces.slotOffset) of
+ * everything placed at the start (units + hero at 'start') plus SCENARIO.baseClearUnitMargin. Upper bound: crew n
+ * counts members, not squads.
+ */
+function startClearHalf(def, side) {
+  let slots = 0;
+  let spacing = SCENARIO.spawnSpacing;
+  for (const e of side.place) {
+    if (e.unit === undefined || (e.at ?? 'start') !== 'start') continue;
+    slots += Math.max(1, Math.round(e.n ?? 1));
+    if (/^(structure|entity):/.test(e.unit)) spacing = SCENARIO.spawnSpacing * SCENARIO.structureSpacingMul;
+  }
+  for (const h of Object.values(def.heroes ?? {})) if (h?.side === side.id && (h.at ?? 'start') === 'start') slots += 1;
+  if (!slots) return 0;
+  const ring = Math.ceil((Math.sqrt(slots) - 1) / 2);
+  return ring * spacing + SCENARIO.baseClearUnitMargin;
 }
 
 const markTag = (unit, tag) => {
@@ -216,7 +235,7 @@ function placeEntryJobs(world, def, side, entry, { map, data, footprintOf, catal
     if (!rect) {
       const p = resolvePoints(map, def, entry.base === 'start' ? 'start' : entry.base, side)[0];
       if (!p) throw new Error(`base area "${entry.base}" not found`);
-      rect = startBox(p);
+      rect = startBox(p, entry.base === 'start' ? startClearHalf(def, side) : 0);
     }
     const layout = layoutBase(rect, entry.structures ?? [], race, footprintOf);
     const out = [];

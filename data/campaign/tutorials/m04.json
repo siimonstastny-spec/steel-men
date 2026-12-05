@@ -1,0 +1,63 @@
+{
+  "_doc": "Tutorial steps of mission M04 (Collectors) for src/ui/campaign/TutorialCoach.js (UI only). Format: docs/notes/upr2b-tutorial-coach.md, upr2e-p1.md, upr2e-p3.md. Texts: src/i18n/campaign.tutorial.mercury.1.*.js. Guide lines dubbed into sounds/dub/mercury/M04/t*.mp3 (i18n key dlg.M04.t*). Timing of the mission is unchanged (the wave countdown runs from the start).",
+  "id": "m04",
+  "voice": { "campaign": "mercury", "mission": "M04" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "tower",
+      "textKey": "tutorial.m04.tower",
+      "explainKey": "tutorial.m04.tower.explain",
+      "waitTextKey": "tutorial.m04.tower.wait",
+      "wait": { "type": "structures", "of": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"], "complete": false },
+      "done": { "any": [ { "type": "structures", "of": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"] }, { "type": "objective", "id": "towers", "state": "done" } ] },
+      "highlight": {
+        "ui": ["pointDefenseSystem"],
+        "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] },
+        "points": [ { "marker": "m:w1", "towardCentre": 250, "radius": 18 }, { "marker": "m:w2", "towardCentre": 250, "radius": 18 }, { "marker": "m:w3", "towardCentre": 250, "radius": 18 } ]
+      },
+      "line": { "id": "t1", "speaker": "engineer", "seconds": 3.1 }
+    },
+    {
+      "id": "towers3",
+      "textKey": "tutorial.m04.towers3",
+      "variants": { "coopB": "tutorial.m04.towers3.coopB" },
+      "done": { "any": [ { "type": "structures", "of": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"], "atLeast": 3 }, { "type": "objective", "id": "towers", "state": "done" } ] },
+      "highlight": {
+        "ui": ["pointDefenseSystem"],
+        "points": [ { "marker": "m:w1", "towardCentre": 250, "radius": 18 }, { "marker": "m:w2", "towardCentre": 250, "radius": 18 }, { "marker": "m:w3", "towardCentre": 250, "radius": 18 } ]
+      }
+    },
+    {
+      "id": "guard",
+      "textKey": "tutorial.m04.guard",
+      "keys": { "keyGuard": "guard" },
+      "done": { "any": [ { "type": "command", "types": ["guard"], "sinceStep": true }, { "type": "objective", "id": "hold", "state": "done" } ] },
+      "highlight": {
+        "ui": ["cmd:guard"],
+        "units": { "kind": "mech" }, "unitsUnless": { "type": "selected", "kind": "mech" },
+        "points": [ { "marker": "m:w1", "towardCentre": 250, "radius": 18 }, { "marker": "m:w2", "towardCentre": 250, "radius": 18 }, { "marker": "m:w3", "towardCentre": 250, "radius": 18 } ]
+      },
+      "line": { "id": "t2", "speaker": "ilja", "seconds": 4.2 }
+    },
+    {
+      "id": "recon",
+      "tip": true,
+      "textKey": "tutorial.m04.recon",
+      "explainKey": "tutorial.m04.recon.explain",
+      "done": { "type": "structures", "of": ["reconTower"], "complete": "any" },
+      "highlight": { "ui": ["reconTower"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t3", "speaker": "engineer", "seconds": 3.1 }
+    }
+  ]
+}

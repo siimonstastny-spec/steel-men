@@ -2,12 +2,15 @@
 // Reads `world.scenario.k5` (events `mechanic`, `shipLaunch`, instances via `k5.get(id)`, state after a restore via
 // `k5.snapshot()`); never changes the simulation. Everything is batched: one ground overlay mesh (GroundFx), one storm
 // InstancedMesh + one DOM tint (StormFx), four InstancedMeshes for the ships (ShipLaunchFx). No allocations in update().
+// While sun / front run, the ground carries a permanent night (shade) / day (lit) tint. A cutscene step with `demo`
+// (events cinematicStep / cinematic) previews a mechanic: 'shade' pulses the shade blue, 'sun' plays a heat wave,
+// 'front' sweeps the front line from the edge over `bands` strips – visual only, the real state returns afterwards.
 //   const fx = new MechanicsFx({ scene, world, camera, controls, parent });
 //   fx.attach(world.scenario);  fx.update(dt);  fx.dispose();
 import { GroundFx } from './k5/GroundFx.js';
 import { StormFx } from './k5/StormFx.js';
 import { ShipLaunchFx } from './k5/ShipLaunchFx.js';
-import { uiConst, clamp01, bandOfPhase, TICK_RATE } from './k5/shared.js';
+import { uiConst, clamp01, smooth01, bandOfPhase, TICK_RATE } from './k5/shared.js';
 
 const SUN_WARN_LEVEL = uiConst('sunWarnLevel', 0.3);     // glow strength in the warning phase (burn = 1)
 const SUN_FADE_RATE = uiConst('sunFadeRate', 1.4);       // 1/s, approach speed of the glow
@@ -23,6 +26,11 @@ const STORM_OFF_EPSILON = 0.01;
 const FRONT_DONE_GLOW = uiConst('frontDoneGlow', 0.45);  // edge glow strength once every band is burnt (0..1)
 const PULSE_WRAP = 1e4;                                  // pulse clock wraps after this many periods
 const TWO_PI = Math.PI * 2;
+const AMBIENT_FADE_RATE = uiConst('shadeAmbientFadeRate', 1.2); // 1/s, fade of the permanent night / day tint
+const GLOW_FADE_RATE = uiConst('shadeGlowFadeRate', 3);         // 1/s, fade of the demo shade highlight
+const DEMO_FRONT_SHARE = uiConst('demoFrontShare', 0.8);        // the demo front reaches its band at this share of the step
+const DEMO_GLOW_PULSE_S = uiConst('demoGlowPulseSeconds', 1.2); // pulse period while a demo runs
+const DEFAULT_BANDS = 8;                                        // demo front without a front mechanic / bands
 
 export class MechanicsFx {
   /**
@@ -38,6 +46,7 @@ export class MechanicsFx {
     this.state = { sun: { on: false, phase: '' }, front: { on: false, phase: '' }, storm: { on: false, phase: '' } };
     this.shade = Array.from({ length: MAX_SHADE }, () => ({ x0: 0, z0: 0, x1: 0, z1: 0 }));
     this.shadeN = 0;
+    this.frontShade = Array.from({ length: MAX_SHADE }, () => ({ x0: 0, z0: 0, x1: 0, z1: 0 }));
     this.time = 0;              // visual clock (does not run while the game is paused)
     this.pulsePhase = 0;
     this.sunLevel = 0;
@@ -46,9 +55,14 @@ export class MechanicsFx {
     this.frontAxis = '';
     this.frontDir = 0;
     this.frontInit = false;
+    this.ambientLevel = 0;
+    this.glowLevel = 0;
+    this.demo = { type: '', bands: 0, t: 0, seconds: 0 }; // [M05] cutscene step preview (type '' = none)
     this.disposed = false;
     this._onMechanic = (p) => this.#onMechanic(p);
     this._onLaunch = (p) => this.ships.launch(p);
+    this._onCine = (p) => { if (p && !p.on) this.#setDemo(null, 0, 0); };
+    this._onCineStep = (p) => this.#setDemo(p?.demo, p?.seconds, 0);
   }
 
   /** (Re)subscribes to a scenario and takes the current state from `k5.snapshot()` (no fade-in after a restore) */
@@ -58,19 +72,30 @@ export class MechanicsFx {
     this.ships.clear();
     for (const s of Object.values(this.state)) { s.on = false; s.phase = ''; }
     this.frontInit = false;
+    this.#setDemo(null, 0, 0);
     if (!scenario?.k5 && !scenario?.k5cine) return;
     scenario.on('mechanic', this._onMechanic);
     scenario.on('shipLaunch', this._onLaunch);
+    scenario.on('cinematic', this._onCine);
+    scenario.on('cinematicStep', this._onCineStep);
     let snap = null;
     try { snap = scenario.k5?.snapshot?.(); } catch (err) { console.error('[MechanicsFx] snapshot failed', err); }
     if (Array.isArray(snap)) for (const p of snap) this.#apply(p);
+    let cine = null;
+    try { cine = scenario.k5cine?.snapshot?.(); } catch (err) { console.error('[MechanicsFx] cinematic snapshot failed', err); }
+    if (cine?.demo) this.#setDemo(cine.demo, cine.stepSeconds, Math.max(0, cine.stepSeconds - cine.stepSecondsLeft));
     this.#readShade();
+    this.#readFrontShade();
     this.sunLevel = this.#sunTarget();   // snap
     this.stormLevel = this.#stormTarget();
+    this.ambientLevel = this.#ambientTarget();
   }
 
   detach() {
-    if (this.sc) { this.sc.off('mechanic', this._onMechanic); this.sc.off('shipLaunch', this._onLaunch); }
+    if (this.sc) {
+      this.sc.off('mechanic', this._onMechanic); this.sc.off('shipLaunch', this._onLaunch);
+      this.sc.off('cinematic', this._onCine); this.sc.off('cinematicStep', this._onCineStep);
+    }
     this.sc = null;
   }
 
@@ -81,12 +106,16 @@ export class MechanicsFx {
     this.time += step;
     const k5 = this.sc?.k5;
     const st = this.state;
+    const demo = this.demo;
+    if (demo.type) demo.t += dt;          // cutscene preview runs on the visual clock
 
     // pulse clock: fast in the burn phase, slow while warning / front only
     const sunInst = st.sun.on ? k5?.get?.('sun') : null;
-    const period = st.sun.phase === 'burn'
-      ? (sunInst?.p?.pulse > 0 ? sunInst.p.pulse / TICK_RATE : SUN_PULSE_S)  // k5 Sun keeps its params in `p`, in TICKS
-      : (st.front.on ? FRONT_PULSE_S : WARN_PULSE_S);
+    const period = demo.type === 'sun' ? SUN_PULSE_S
+      : demo.type ? DEMO_GLOW_PULSE_S
+      : st.sun.phase === 'burn'
+        ? (sunInst?.p?.pulse > 0 ? sunInst.p.pulse / TICK_RATE : SUN_PULSE_S)  // k5 Sun keeps its params in `p`, in TICKS
+        : (st.front.on ? FRONT_PULSE_S : WARN_PULSE_S);
     this.pulsePhase += step / period;
     if (this.pulsePhase > PULSE_WRAP) this.pulsePhase -= PULSE_WRAP;   // keep the float precise in long sessions
     const pulse = 0.5 + 0.5 * Math.sin(this.pulsePhase * TWO_PI);
@@ -97,10 +126,30 @@ export class MechanicsFx {
     if (sunTarget === 0 && this.sunLevel < SUN_OFF_EPSILON) this.sunLevel = 0;
     this.ground.setSun(this.sunLevel);
 
-    // front: the drawn line follows the simulated one
+    // permanent night / day light while a furnace mechanic runs (or a cutscene preview); demo highlight of the shade
+    const ambientTarget = this.#ambientTarget();
+    this.ambientLevel += (ambientTarget - this.ambientLevel) * Math.min(1, dt * AMBIENT_FADE_RATE);
+    if (ambientTarget === 0 && this.ambientLevel < SUN_OFF_EPSILON) this.ambientLevel = 0;
+    this.ground.setAmbient(this.ambientLevel);
+    const glowTarget = demo.type === 'shade' ? 1 : 0;
+    this.glowLevel += (glowTarget - this.glowLevel) * Math.min(1, dt * GLOW_FADE_RATE);
+    this.ground.setShadeGlow(this.glowLevel);
+
+    // front: the drawn line follows the simulated one; a 'front' preview sweeps it from the edge instead
     const inst = st.front.on ? k5?.get?.('front') : null;
     const line = inst?.line;
-    if (line && Number.isFinite(line.pos)) {
+    if (demo.type === 'front') {
+      const fi = k5?.get?.('front');
+      const size = this.world?.map?.size ?? 0;
+      const axis = fi?.line?.axis ?? 'x';
+      const dir = fi?.line?.dir ?? 1;
+      const bands = fi?.bands > 0 ? fi.bands : DEFAULT_BANDS;
+      const reach = Math.min(bands, demo.bands > 0 ? demo.bands : bands);
+      const t = demo.seconds > 0 ? smooth01(demo.t / (demo.seconds * DEMO_FRONT_SHARE)) : 1;
+      this.frontPos = -dir * size / 2 + dir * (size / bands) * reach * t;
+      this.frontInit = false;            // the real line snaps back after the preview
+      this.ground.setFront(true, axis, dir, this.frontPos, 1);
+    } else if (line && Number.isFinite(line.pos)) {
       if (!this.frontInit || line.axis !== this.frontAxis || line.dir !== this.frontDir) {
         this.frontPos = line.pos; this.frontAxis = line.axis; this.frontDir = line.dir; this.frontInit = true;
       } else this.frontPos += (line.pos - this.frontPos) * Math.min(1, dt * FRONT_FOLLOW_RATE);
@@ -136,6 +185,23 @@ export class MechanicsFx {
   #onMechanic(p) {
     this.#apply(p);
     if (p?.id === 'sun') this.#readShade();
+    else if (p?.id === 'front') this.#readFrontShade();
+  }
+
+  /** Zones that protect against the front (front.mask, only with shadeProtects) → no lava drawn there */
+  #readFrontShade() {
+    const inst = this.sc?.k5?.get?.('front');
+    const rects = inst && inst.p?.shadeProtects !== false ? inst.mask?.rects : null;
+    let n = 0;
+    if (rects) {
+      for (let i = 0; i < rects.length && n < MAX_SHADE; i++) {
+        const r = rects[i];
+        if (!Number.isFinite(r?.x0) || !Number.isFinite(r?.z1)) continue;
+        const d = this.frontShade[n++];
+        d.x0 = r.x0; d.z0 = r.z0; d.x1 = r.x1; d.z1 = r.z1;
+      }
+    }
+    this.ground.setFrontShade(this.frontShade, n);
   }
 
   #apply(p) {
@@ -146,7 +212,26 @@ export class MechanicsFx {
     if (p.id === 'front' && bandOfPhase(s.phase) >= 0) s.phase = 'advancing';
   }
 
+  /** [M05] Mission intro (local, no simulation): same preview as a cutscene step; demo = null | 'shade' | { type, bands? } */
+  preview(demo, seconds = 0) {
+    this.#setDemo(typeof demo === 'string' ? { type: demo } : demo, seconds, 0);
+  }
+
+  /** Cutscene step preview: demo = null | { type, bands? }; seconds = step length; t = time already spent in the step */
+  #setDemo(demo, seconds, t) {
+    const d = this.demo;
+    d.type = demo?.type ?? '';
+    d.bands = demo?.bands > 0 ? demo.bands : 0;
+    d.seconds = seconds > 0 ? seconds : 0;
+    d.t = t > 0 ? t : 0;
+  }
+
+  #ambientTarget() {
+    return this.demo.type || this.state.sun.on || this.state.front.on ? 1 : 0;
+  }
+
   #sunTarget() {
+    if (this.demo.type === 'sun') return 1;
     const s = this.state.sun;
     if (!s.on) return 0;
     return s.phase === 'burn' ? 1 : (s.phase === 'warning' ? SUN_WARN_LEVEL : 0);

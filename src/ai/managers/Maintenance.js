@@ -65,6 +65,8 @@ export class MaintenanceManager {
     const bb = this.ai.bb;
     const ids = new Set(bb.wave && !bb.wave.ended && bb.wave.phase === 'go' ? bb.wave.units : []);
     for (const eid of this.ai.military?.harass?.units ?? []) ids.add(eid);
+    for (const eid of bb.guard?.units ?? []) ids.add(eid); // [AID1] harvester guard / deposit patrol are away too
+    for (const eid of bb.prowl?.units ?? []) ids.add(eid);
     return ids;
   }
 

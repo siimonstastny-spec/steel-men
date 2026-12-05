@@ -8,6 +8,9 @@
 //     edgeScroll.update() and before controls.update(),
 //   - skip = command `scnSkip { team }` (key = KEYBINDINGS.skipDialog like the dialog box).
 // After the end the camera glides back to where the player left it, then control returns.
+// [M05] Local mode (mission intro before the simulation starts, MissionIntro.js): playLocal() runs the same presentation on
+// the visual clock with no scenario events and no commands (skip ends it on this client only); holdLocal(text) keeps the
+// last shot with a waiting line (co-op: the others are still watching); endLocal() returns the camera.
 import * as THREE from 'three';
 import { t, onLanguageChange } from '../../i18n/i18n.js';
 import { KEYBINDINGS } from '../../config.js';
@@ -61,6 +64,7 @@ export class Cinematic {
     this.t = 0;
     this.dur = 1;
     this.characters = {};
+    this.local = null;               // [M05] { steps, index, left, onStep, resolve, done } while playLocal() runs
 
     this.el = document.createElement('div');
     this.el.className = 'k5-root k5-cine';
@@ -119,6 +123,14 @@ export class Cinematic {
     const ctl = this.controls;
     if (!ctl) return;
     this.keys?.down?.clear?.();                 // no held WASD moves the camera under the cutscene
+    const lc = this.local;
+    if (lc && !lc.done && this.state === RUN) {  // [M05] local timeline on the visual clock
+      lc.left -= dt;
+      if (lc.left <= 0) {
+        if (lc.index + 1 < lc.steps.length) this.#localStep(lc.index + 1);
+        else this.#localDone('done');
+      }
+    }
     this.t += dt;
     const e = smooth01(this.t / this.dur);
     this.curX = this.fromX + (this.toX - this.fromX) * e;
@@ -143,6 +155,59 @@ export class Cinematic {
     this.state = IDLE;
     this.el.remove();
     this.commandBus = this.camera = this.controls = this.keys = null;
+  }
+
+  // ---------- [M05] local playback (mission intro, no simulation) ----------
+  /**
+   * Plays steps [{ x, z, zoom, seconds, titleKey, speaker, demo }] (points already resolved) on this client only.
+   * onStep(step | null) is told every step (null at the end). Resolves 'done' or 'skipped'; the shot stays until endLocal().
+   * @returns {Promise<'done'|'skipped'>}
+   */
+  playLocal({ steps, skippable = true, letterbox = true, onStep = null }) {
+    if (this.state === RUN || !steps?.length || !this.controls) return Promise.resolve('done');
+    return new Promise((resolve) => {
+      this.local = { steps, index: 0, left: 0, onStep, resolve, done: false };
+      this.#start({ on: true, skippable, letterbox });
+      this.#localStep(0);
+    });
+  }
+
+  /** Keeps the last shot with a waiting line (no skip button) until endLocal() */
+  holdLocal(text) {
+    const lc = this.local;
+    if (!lc || this.state !== RUN) return;
+    this.skippable = false;
+    this.#paintSkip();
+    if (lc.holding) { this.subFn = () => ({ who: '', text }); this.#paintSub(); return; } // progress update: no new fade-in
+    lc.holding = true;
+    this.#setSub(() => ({ who: '', text }));
+  }
+
+  /** Ends the local playback: camera back to the player's view, HUD back */
+  endLocal() {
+    if (!this.local) return;
+    this.#localDone('skipped');
+    this.local = null;
+    this.#end();
+  }
+
+  #localStep(i) {
+    const lc = this.local;
+    const s = lc.steps[i];
+    lc.index = i;
+    lc.left = s.seconds > 0 ? s.seconds : DEFAULT_STEP_S;
+    this.#onStep(s);
+    try { lc.onStep?.(s); } catch (err) { console.error('[Cinematic] intro step', err); }
+  }
+
+  #localDone(result) {
+    const lc = this.local;
+    if (!lc || lc.done) return;
+    lc.done = true;
+    this.skippable = false;           // a second Space press is no longer swallowed
+    this.#paintSkip();
+    try { lc.onStep?.(null); } catch (err) { console.error('[Cinematic] intro end', err); }
+    lc.resolve(result);
   }
 
   // ---------- events ----------
@@ -273,6 +338,7 @@ export class Cinematic {
 
   #requestSkip() {
     if (this.state !== RUN || !this.skippable || this.skipEl.disabled) return;
+    if (this.local) { this.#localDone('skipped'); return; } // [M05] local intro: this client only, no command
     this.commandBus?.submit(scnSkipCommand(this.#team()));
   }
 

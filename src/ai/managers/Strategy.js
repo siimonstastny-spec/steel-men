@@ -47,14 +47,24 @@ export class StrategyManager {
 
     this.#allyHelp(now, threatened);
     techOf(ai).superweapon(now); // [A9-F4b] a ready superweapon fires at the best known enemy cluster
+    // [AID1 r5] attackPlan.main.homeRadius (Defender): a threat farther than homeRadius from the HQ (raiders at a remote
+    // deposit / tower, at the super node) neither holds the main attack back nor recalls it – the Defender is in
+    // 'defend' most of the game and never attacked. A threat at the HQ still does both.
+    const main = ai.attackPlan.main;
+    const anchor = p.own.anchor;
+    const far = main?.homeRadius > 0 && Boolean(threat.point && anchor) && dist(threat.point, anchor) > main.homeRadius;
+    if (main) bb.farThreat = far; // [AID1 r6] Garrison / Prowl / Military #defend: a far threat is not a base fight
     if (bb.state === 'defend') {
       if (!threat.active) this.#set('build', now, 'threat over');
+      else if (far) this.#mainAttack(now, ai.attackPlan, this.lastEstimate ?? 0); // sets mainWhy while it waits
+      else ai.attackPlan.mainWhy?.set('defend'); // [AID1] status: why the main attack waits
       return;
     }
+    const recall = threatened && !(far && bb.state === 'attack' && bb.allIn); // [AID1 r5] main attack vs a far threat goes on
     // v2: while a wave is on its way, the home squad handles a threat it can beat (bb.homeDefense); the wave is
     // recalled (state defend) only when the units at home are too weak
     bb.homeDefense = false;
-    if (threatened && bb.state === 'attack' && bb.wave?.phase === 'go' && !bb.wave.ended && diff.squads?.concurrentDefense) {
+    if (recall && bb.state === 'attack' && bb.wave?.phase === 'go' && !bb.wave.ended && diff.squads?.concurrentDefense) {
       const home = ai.military?.homeStrength() ?? 0;
       if (home >= threat.strength) {
         bb.homeDefense = true;
@@ -63,7 +73,7 @@ export class StrategyManager {
       }
     }
     this.homeNoted = false;
-    if (threatened && bb.state !== 'defend') {
+    if (recall && bb.state !== 'defend') {
       if (bb.wave && !bb.wave.ended) {
         ai.stats.wavesRecalled++;
         ai.attackPlan.waveEnded(now, 'recalled'); // [P2711-W4] not lost: the next wave keeps its size
@@ -73,6 +83,7 @@ export class StrategyManager {
       return;
     }
     if (bb.state === 'attack') {
+      ai.attackPlan.mainWhy?.set('attacking');
       if (bb.wave?.ended) {
         ai.attackPlan.waveEnded(now, bb.wave.ended); // [P2711-W4] a lost wave makes the next one bigger
         this.#set('build', now, `wave over (${bb.wave.ended}), next ${this.waveSize}`);
@@ -93,6 +104,7 @@ export class StrategyManager {
     const enemy = p.enemyEstimate(now); // v5: grows while the enemy army is unseen (difficulty.estimate)
     this.lastEstimate = enemy;
     if (ai.campaign && !ai.campaign.mayAttack(now)) return; // [K3a] fortress / ally without a scenario target: no waves
+    if (plan.main) { this.#mainAttack(now, plan, enemy); return; } // [AID1] Defender: main attacks only (no normal waves)
     if (!plan.canAttack(now)) return;
     if (bb.allyHelp) return; // v3: helping an ally first
     const squads = (ai.military?.nodeCount ?? 0) + (ai.military?.squadCount ?? 0); // super node / raid / reinforcements
@@ -104,6 +116,26 @@ export class StrategyManager {
     bb.allIn = allIn;
     if (allIn) plan.allInSent++;
     this.#set('attack', now, `${allIn ? 'ALL-IN ' : ''}army ${pool}, wave ${allIn ? pool : this.waveSize} vs est. ${Math.round(enemy)} (known ${Math.round(p.knownEnemyStrength())})`);
+  }
+
+  /**
+   * [AID1] attackPlan.main (Defender): a main attack leaves at ~popShare of the population limit or by the time guard
+   * (AttackPlan.mainReady). It is an all-in wave (bb.allIn) – Military still keeps the garrison and allIn.keepHome home.
+   */
+  #mainAttack(now, plan, enemy) {
+    const ai = this.ai;
+    const bb = ai.bb;
+    if (bb.allyHelp) { plan.mainWhy.set('ally'); return; }
+    // [AID1 r5] the harvester guard joins the main attack (Garrison ends it then): it counts for the pool
+    const squads = (ai.military?.nodeCount ?? 0) + (ai.military?.squadCount ?? 0) - (bb.guard?.units.length ?? 0);
+    const pool = ai.perception.own.army.length - squads;
+    const why = plan.mainReady(now, pool); // sets plan.mainWhy while it waits
+    if (!why) return;
+    if (!this.#recon(now)) { plan.mainWhy.set('recon'); return; }
+    bb.allIn = true;
+    plan.mainSent++;
+    ai.tracker?.mainAttack(now, why);
+    this.#set('attack', now, `MAIN ATTACK (${why}) army ${pool} vs est. ${Math.round(enemy)} (known ${Math.round(ai.perception.knownEnemyStrength())})`);
   }
 
   /**

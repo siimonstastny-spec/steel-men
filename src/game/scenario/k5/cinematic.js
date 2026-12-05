@@ -1,12 +1,15 @@
 // Steel Men – [K5-W3] cutscenes (CINE, docs/notes/k5-interfaces.md, DESIGN 3.2 `cinematic`).
-//   action    { "type": "cinematic", "id", "steps": [ { "at": "m:t1" | { x, z }, "zoom"?, "seconds", "titleKey"?, "speaker"? } ],
-//               "skippable"?: true, "letterbox"?: true, "replace"?: false }
+//   action    { "type": "cinematic", "id", "steps": [ { "at": "m:t1" | { x, z }, "zoom"?, "seconds", "titleKey"?, "speaker"?,
+//               "demo"?: "shade" | "sun" | "front" | { "type": "front", "bands": n } } ], "skippable"?: true, "letterbox"?: true,
+//               "replace"?: false }
+//   `demo` = a UI-only preview of a map mechanic during the step (MechanicsFx: shade highlight, heat wave, front sweep);
+//   it is passed through to the events and never touches the simulation.
 //   condition { "type": "cinematicIdle", "id"? }   no cutscene runs (with id: that one neither runs nor waits in the queue)
 //   extension sc.k5cine (registerScenarioExtension 'k5cine'): queue + running cutscene, hashed, snapshot() for the UI.
 // The simulation keeps running during a cutscene (lockstep); the cutscene only drives camera / UI through events:
-//   cinematic     { on: true, id, steps: [{ x, z, zoom, titleKey, speaker, seconds }], seconds, skippable, letterbox }
+//   cinematic     { on: true, id, steps: [{ x, z, zoom, titleKey, speaker, seconds, demo }], seconds, skippable, letterbox }
 //   cinematic     { on: false, id, skipped, replaced }
-//   cinematicStep { id, index, x, z, zoom, titleKey, speaker, seconds }
+//   cinematicStep { id, index, x, z, zoom, titleKey, speaker, seconds, demo }   (demo: null | { type, bands? })
 //   skipVotes     { teams, needed }  (same event as the dialog; during a cutscene the votes belong to the cutscene)
 // A second cutscene while one runs waits in a FIFO queue (`replace: true` ends the running one instead). A cutscene whose id
 // already runs or waits is ignored (a repeating trigger never stacks it). Seconds → ticks once in compile; the step points
@@ -18,6 +21,7 @@ import * as cfg from '../../../config.js';
 const DEFAULT_STEP_SECONDS = 3; // fallback of MECHANICS.cineStepSeconds (step without `seconds`)
 const DEFAULT_QUEUE_MAX = 8;    // fallback of MECHANICS.cineQueueMax (waiting cutscenes; more are dropped with a warning)
 const DEFAULT_ID = 'cinematic';
+const DEMO_TYPES = ['shade', 'sun', 'front']; // step.demo: UI-only previews (MechanicsFx)
 
 const stepSeconds = () => cfg.MECHANICS?.cineStepSeconds ?? DEFAULT_STEP_SECONDS;
 const queueMax = () => cfg.MECHANICS?.cineQueueMax ?? DEFAULT_QUEUE_MAX;
@@ -110,6 +114,7 @@ export class K5Cine {
         on: true, id: a.id, seconds: a.totalTicks / rate, skippable: a.skippable, letterbox: a.letterbox,
         steps: a.steps.map((s, i) => ({
           x: this.xs[i], z: this.zs[i], zoom: s.zoom ?? null, titleKey: s.titleKey ?? null, speaker: s.speaker ?? null, seconds: s.ticks / rate,
+          demo: s.demo ?? null,
         })),
       });
     }
@@ -123,7 +128,7 @@ export class K5Cine {
     const s = a.steps[this.index];
     sc.emit('cinematicStep', {
       id: a.id, index: this.index, x: this.xs[this.index], z: this.zs[this.index], zoom: s.zoom ?? null,
-      titleKey: s.titleKey ?? null, speaker: s.speaker ?? null, seconds: s.ticks / tickRate(),
+      titleKey: s.titleKey ?? null, speaker: s.speaker ?? null, seconds: s.ticks / tickRate(), demo: s.demo ?? null,
     });
   }
 
@@ -163,6 +168,7 @@ export class K5Cine {
     return {
       id: a.id, index: this.index, skippable: a.skippable, letterbox: a.letterbox,
       x: this.xs[this.index], z: this.zs[this.index], zoom: s.zoom ?? null, titleKey: s.titleKey ?? null, speaker: s.speaker ?? null,
+      demo: s.demo ?? null, stepSeconds: s.ticks / rate,
       stepSecondsLeft: Math.max(0, this.stepEnd - tick) / rate, secondsLeft: Math.max(0, this.endTick - tick) / rate,
       votes: humans.filter((t) => this.votes & (1 << t)), needed: humans.length, queued: this.queue.length,
     };
@@ -196,6 +202,12 @@ registerAction('cinematic', {
       if (s.seconds != null && !(Number(s.seconds) > 0)) ctx.error(`${p}.seconds: > 0 expected`);
       if (s.zoom != null && !Number.isFinite(s.zoom)) ctx.error(`${p}.zoom: number expected`);
       if (s.titleKey != null && typeof s.titleKey !== 'string') ctx.error(`${p}.titleKey: string expected`);
+      if (s.demo != null) { // UI-only mechanic preview → normalised { type, bands? }
+        const d = typeof s.demo === 'string' ? { type: s.demo } : s.demo;
+        if (!d || !DEMO_TYPES.includes(d.type)) ctx.error(`${p}.demo: one of ${DEMO_TYPES.join(', ')} expected`);
+        else if (d.bands != null && !(Number.isInteger(d.bands) && d.bands > 0)) ctx.error(`${p}.demo.bands: positive integer expected`);
+        s.demo = d && DEMO_TYPES.includes(d.type) ? Object.freeze({ type: d.type, bands: d.bands ?? null }) : null;
+      }
       s.ticks = Math.max(1, ctx.ticks(s.seconds ?? stepSeconds()));
       total += s.ticks;
     });

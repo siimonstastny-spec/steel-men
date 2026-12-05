@@ -1,5 +1,5 @@
 {
-  "id": "M03", "map": "C_M03",
+  "id": "M03", "map": "C_M03", "tutorial": "m03",
   "titleKey": "mission.M03.title", "briefingKey": "mission.M03.briefing",
   "briefingDialog": [ { "id": "b1", "speaker": "ilja", "seconds": 4.5 }, { "id": "b2", "speaker": "venusCommander", "seconds": 6 }, { "id": "rm06", "speaker": "mira", "seconds": 6.5, "soloOnly": true } ],
   "sides": [

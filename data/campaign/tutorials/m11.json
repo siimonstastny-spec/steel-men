@@ -1,0 +1,36 @@
+{
+  "_doc": "Tutorial steps of mission M11 (Homeless) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md + upr2e-p1.md. Texts: src/i18n/campaign.tutorial.mercury.3.*.js. Guide lines are dubbed into sounds/dub/mercury/M11/t*.mp3 (key dlg.M11.t*). `truce` starts when the scenario objective `truce` turns active (depot captured, flag `truce`). Passive behaviour = an idle unit does not fire at all (UnitCombat idleReaction); explicit attack orders still fire and a kill of an Earth unit after the truce fails the objective (trigger truceBroken). The advanced research facility is buildable through the granted tier 3 + mission unlock. Notes: docs/notes/upr2f-d3.md.",
+  "id": "m11",
+  "voice": { "campaign": "mercury", "mission": "M11" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "truce",
+      "textKey": "tutorial.m11.truce",
+      "keys": { "keyPassive": "behaviourPassive" },
+      "when": { "type": "objective", "id": "truce", "state": ["active", "done"] },
+      "done": { "any": [ { "type": "command", "types": ["behaviour"], "match": { "mode": "passive" }, "sinceStep": true }, { "type": "objective", "id": "truce", "state": "done" } ] },
+      "highlight": { "ui": ["cmd:behaviourPassive"], "units": { "kind": "mech" }, "unitsUnless": { "type": "selected", "kind": "mech", "atLeast": 3 } },
+      "line": { "id": "t1", "speaker": "dispatcher", "seconds": 4.8 }
+    },
+    {
+      "id": "lab3",
+      "tip": true,
+      "textKey": "tutorial.m11.lab3",
+      "explainKey": "tutorial.m11.lab3.explain",
+      "done": { "type": "structures", "of": ["advancedResearchFacility"] },
+      "highlight": { "ui": ["advancedResearchFacility"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t2", "speaker": "engineer", "seconds": 3.8 }
+    }
+  ]
+}

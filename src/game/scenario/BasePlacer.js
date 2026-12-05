@@ -3,8 +3,9 @@
 // Pure and deterministic (no randomness, no world access): the same rect + ids + footprints give the same layout on
 // every client. First-fit over a grid of candidate centres sorted by distance from the rect centre (a compact base),
 // biggest buildings first; every building keeps SCENARIO.baseGap free around it (passages). A rect with `yaw` (the
-// square around a start, MissionSetup.startBox) keeps a clear square of SCENARIO.baseClearHalf in its middle for the
-// units placed at the start. A building that does not fit is put outside the rect (`overflow: true`).
+// square around a start, MissionSetup.startBox) keeps a clear square in its middle for the units placed at the start
+// (rect.clearHalf, at least SCENARIO.baseClearHalf) and 4 axis roads of SCENARIO.baseRoadHalf leading out of it, wide
+// enough for the biggest unit. A building that does not fit is put outside the rect (`overflow: true`).
 import { SCENARIO } from '../../config.js';
 
 const QUARTER = Math.PI / 2;
@@ -72,15 +73,20 @@ export function layoutBase(rect, structureIds, race, footprintOf) {
   const order = [...items].sort((a, b) => (b.hx * b.hz) - (a.hx * a.hz) || a.index - b.index);
 
   const placed = [];
-  if (rect.yaw !== undefined) { // start base: keep the middle free for the units placed at the start
-    const clear = SCENARIO.baseClearHalf;
-    placed.push({ x: cx, z: cz, hx: clear, hz: clear });
-  }
   const margin = gap / 2;
   const grown = {
     x0: area.x0 - (area.x1 - area.x0) * OVERFLOW_GROW, x1: area.x1 + (area.x1 - area.x0) * OVERFLOW_GROW,
     z0: area.z0 - (area.z1 - area.z0) * OVERFLOW_GROW, z1: area.z1 + (area.z1 - area.z0) * OVERFLOW_GROW,
   };
+  if (rect.yaw !== undefined) { // start base: keep the middle free for the units placed at the start …
+    const clear = Math.max(SCENARIO.baseClearHalf, Number.isFinite(rect.clearHalf) ? rect.clearHalf : 0);
+    placed.push({ x: cx, z: cz, hx: clear, hz: clear });
+    // … and 4 roads (2·baseRoadHalf free, the gap included) from the middle out through the whole search area, so
+    // buildings never ring the units in (overflow buildings included)
+    const road = Math.max(0, SCENARIO.baseRoadHalf - gap);
+    placed.push({ x: cx, z: cz, hx: (grown.x1 - grown.x0) / 2, hz: road });
+    placed.push({ x: cx, z: cz, hx: road, hz: (grown.z1 - grown.z0) / 2 });
+  }
   for (const it of order) {
     let spot = null;
     for (const c of candidates(area, it.hx, it.hz, margin, step, cx, cz)) {

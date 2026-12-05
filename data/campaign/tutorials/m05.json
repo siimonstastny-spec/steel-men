@@ -1,0 +1,74 @@
+{
+  "_doc": "Tutorial steps of mission M05 (Scorched Plain: shade, research, repair, salvage) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md, conditions docs/notes/upr2e-p1.md, UI ids upr2e-p2.md, markers upr2e-p3.md. Texts: src/i18n/campaign.tutorial.mercury.2.*.js. Guide lines are dubbed into sounds/dub/mercury/M05/t*.mp3 (i18n key dlg.M05.t*). Every step ends by itself (done / impliedByLater / optional / tip), a step can never block the mission. `heat` is first in the list on purpose: the first heat wave (trigger sunWarn) preempts the shade step for its 25 s.",
+  "id": "m05",
+  "voice": { "campaign": "mercury", "mission": "M05" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "heat",
+      "textKey": "tutorial.m05.heat",
+      "optional": true,
+      "when": { "type": "triggered", "id": "sunWarn" },
+      "done": { "type": "command", "types": ["move"], "sinceStep": true },
+      "highlight": { "zones": ["m:u1", "m:u2", "m:u3", "m:u4"] },
+      "line": { "id": "t2", "speaker": "scout", "seconds": 2.7 }
+    },
+    {
+      "id": "shade",
+      "textKey": "tutorial.m05.shade",
+      "variants": { "coopA": "tutorial.m05.shade.coopA", "coopB": "tutorial.m05.shade.coopB" },
+      "done": { "type": "objective", "id": "move", "state": "done" },
+      "highlight": { "zones": ["m:m1"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "highlightVariants": { "coopA": { "zones": ["m:m1"] }, "coopB": { "zones": ["m:u4"] } },
+      "line": { "id": "t1", "speaker": "scout", "seconds": 4.1 }
+    },
+    {
+      "id": "lab",
+      "textKey": "tutorial.m05.lab",
+      "explainKey": "tutorial.m05.lab.explain",
+      "waitTextKey": "tutorial.m05.lab.wait",
+      "when": { "type": "objective", "id": "move", "state": "done" },
+      "wait": { "type": "structures", "of": ["researchFacility"], "complete": false },
+      "done": { "type": "structures", "of": ["researchFacility"] },
+      "highlight": { "ui": ["researchFacility"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t3", "speaker": "engineer", "seconds": 4.5 }
+    },
+    {
+      "id": "research",
+      "textKey": "tutorial.m05.research",
+      "when": { "type": "structures", "of": ["researchFacility"] },
+      "done": { "any": [ { "type": "researched", "id": "fieldRepairKits" },
+                         { "type": "command", "types": ["queueResearch"], "match": { "researchId": "fieldRepairKits" } } ] },
+      "highlight": { "ui": ["research:fieldRepairKits"], "units": { "of": ["researchFacility"] }, "unitsUnless": { "type": "selected", "of": ["researchFacility"] } },
+      "line": { "id": "t4", "speaker": "engineer", "seconds": 2.8 }
+    },
+    {
+      "id": "repair",
+      "textKey": "tutorial.m05.repair",
+      "keys": { "keyRepair": "repair" },
+      "tip": true,
+      "when": { "type": "researched", "id": "fieldRepairKits" },
+      "done": { "type": "command", "types": ["repair"], "match": { "start": true }, "sinceStep": true },
+      "highlight": { "ui": ["cmd:repair"] }
+    },
+    {
+      "id": "salvage",
+      "textKey": "tutorial.m05.salvage",
+      "tip": true,
+      "when": { "type": "objective", "id": "move", "state": "done" },
+      "done": { "type": "counter", "id": "salvaged", "atLeast": 1 },
+      "highlight": { "points": [ { "marker": "m:s", "radius": 16 } ] },
+      "line": { "id": "t5", "speaker": "dispatcher", "seconds": 4.2 }
+    }
+  ]
+}

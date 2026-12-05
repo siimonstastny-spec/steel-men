@@ -1,0 +1,55 @@
+{
+  "_doc": "Tutorial steps of mission M08 (The Belt: deep extraction, power) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md, conditions docs/notes/upr2e-p1.md, UI ids upr2e-p2.md, markers upr2e-p3.md. Texts: src/i18n/campaign.tutorial.mercury.2.*.js. Guide lines are dubbed into sounds/dub/mercury/M08/t*.mp3 (i18n key dlg.M08.t*). Deep extractor and power generator are buildable from the start (M08 grants deepExtraction + fusionPower + tier 3). Note: a `done` is checked from the start for every step, so the `energy` step's done must not be a state that is true at the start (it is the generator being built).",
+  "id": "m08",
+  "voice": { "campaign": "mercury", "mission": "M08" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "deep",
+      "textKey": "tutorial.m08.deep",
+      "explainKey": "tutorial.m08.deep.explain",
+      "waitTextKey": "tutorial.m08.deep.wait",
+      "wait": { "type": "structures", "of": ["oreDeepExtractor"], "complete": false },
+      "done": { "type": "structures", "of": ["oreDeepExtractor"] },
+      "highlight": { "ui": ["oreDeepExtractor"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t1", "speaker": "engineer", "seconds": 4.6 }
+    },
+    {
+      "id": "energy",
+      "textKey": "tutorial.m08.energy",
+      "optional": true,
+      "when": { "any": [ { "type": "resources", "lowEnergy": true },
+                         { "all": [ { "type": "structures", "of": ["oreDeepExtractor"], "complete": "any" }, { "type": "resources", "netAtMost": 0 } ] } ] },
+      "done": { "type": "structures", "of": ["powerGenerator"] },
+      "line": { "id": "t2", "speaker": "engineer", "seconds": 4.1 }
+    },
+    {
+      "id": "fusion",
+      "textKey": "tutorial.m08.fusion",
+      "explainKey": "tutorial.m08.fusion.explain",
+      "waitTextKey": "tutorial.m08.fusion.wait",
+      "wait": { "type": "structures", "of": ["powerGenerator"], "complete": false },
+      "done": { "any": [ { "type": "structures", "of": ["powerGenerator"] }, { "type": "objective", "id": "power", "state": "done" } ] },
+      "highlight": { "ui": ["powerGenerator"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t3", "speaker": "engineer", "seconds": 3.9 }
+    },
+    {
+      "id": "three",
+      "textKey": "tutorial.m08.three",
+      "variants": { "coopA": "tutorial.m08.three.coop", "coopB": "tutorial.m08.three.coop" },
+      "when": { "type": "structures", "of": ["oreDeepExtractor"], "complete": "any" },
+      "done": { "any": [ { "type": "objective", "id": "deep", "state": "done" }, { "type": "structures", "of": ["oreDeepExtractor"], "atLeast": 3 } ] },
+      "highlight": { "ui": ["oreDeepExtractor"] }
+    }
+  ]
+}

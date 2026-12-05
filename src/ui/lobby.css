@@ -133,7 +133,8 @@
 .lobby-continue-name { color: var(--menu-text-bright); font-size: 16px; overflow-wrap: anywhere; }
 .lobby-continue-note { margin: 4px 0 0; color: var(--menu-text); }
 .setup-side.locked .setup-options, .setup-side.locked .setup-ff { opacity: 0.55; filter: grayscale(1); pointer-events: none; }
-.setup-seat.locked .seat-cell select:not([data-lb-ai-diff]) { opacity: 0.55; }
+.setup-seat.locked .seat-cell select:not([data-lb-ai-diff]):not([data-lb-ai-doctrine]) { opacity: 0.55; }
+.seat-cell.col > .lobby-tag { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* [AID1] difficulty + doctrine tags */
 .seat-was { margin-left: 8px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 18ch; }
 
 /* drag handle: two columns of rivet dots in the style of the menu-card corner rivets */

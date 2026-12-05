@@ -4,9 +4,25 @@
 //   setUiHighlight('matterConverter')    setUiHighlight(['solarPanel', 'vehicleFactory'])    setUiHighlight(null)  // off
 //   getUiHighlight()  → string[] | null  (read-only)      onUiHighlightChange(fn) → unsubscribe     (fn(ids|null))
 //   isUiPulsing()     → false when the graphics setting asks for less animation (static frame instead of a pulse)
+//   uiId(kind, key)   → 'cmd:guard', 'slot:torso', 'part:torso:Basic', 'research:<id>', 'researchTier:2', 'btn:assemble' (UPR2e; see UI_ID)
+//   isUiHighlighted(id) → true when id is in the current highlight (cheap; views use it to compute tab ids only while a highlight is on)
+// Plain ids (no prefix) stay the stats.json building / vehicle ids of the build and production menus ('crew' = crew training button).
 // UI only: nothing here touches the simulation. Pulsing follows the graphics setting (effect density, src/core/Graphics.js).
 import { TUTORIAL_FX as FX } from '../config.js';
 import { effectScale, onGraphicsChange } from '../core/Graphics.js';
+
+/** [UPR2e] Prefixes of the highlightable ids outside the build / vehicle menus (cell / tab / button id = prefix + key) */
+export const UI_ID = {
+  cmd: 'cmd:',                        // command grid cell: key = command name (Hud.js HUD.commandGrid.layouts), e.g. cmd:guard
+  slot: 'slot:',                      // robot production slot tab: key = mech slot (torso, legs, leftArm, rightArm) or factory slot (legs, torso, arm)
+  part: 'part:',                      // part cell of a robot production page: key = '<slot>:<set>' (slot as in the tab, set = catalog set name)
+  btn: 'btn:',                        // single buttons: assemble, noArm, clearDraft, releaseCrew, stock, stance, clearRally
+  research: 'research:',              // research cell: key = research id (stats.json research)
+  researchTier: 'researchTier:',      // research tier tab: key = tier number, or 'salvage' (RESEARCH.analysisTab) for the salvage analysis tab
+};
+
+/** 'cmd' + 'guard' → 'cmd:guard' */
+export const uiId = (kind, key) => UI_ID[kind] + key;
 
 let ids = null;                       // current highlight (array of ids) or null
 const listeners = new Set();
@@ -50,6 +66,16 @@ export function setUiHighlight(value) {
 
 /** The highlighted ids (array, do not modify) or null */
 export const getUiHighlight = () => ids;
+
+/** True when some highlighted id starts with `prefix` (no allocation) */
+export function hasUiHighlightPrefix(prefix) {
+  if (ids === null) return false;
+  for (let i = 0; i < ids.length; i++) if (ids[i].startsWith(prefix)) return true;
+  return false;
+}
+
+/** True when `id` is currently highlighted */
+export const isUiHighlighted = (id) => ids !== null && ids.includes(id);
 
 /** Calls fn(ids|null) on every change; returns unsubscribe */
 export function onUiHighlightChange(fn) {

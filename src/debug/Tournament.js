@@ -5,12 +5,13 @@
 // A crashed tab resumes on the next load; a job that crashed TOUR.maxAttempts times is saved as 'crashed'.
 //   steelMen.tour.run({ players: 2, races: 'allPairs', difficulty: ['hard'], startSet: [2], seconds: 1800 })
 //   steelMen.tour.run({ ..., dryRun: true })   – only lists the jobs
+//   [AID1] steelMen.tour.run({ ..., doctrine: ['balanced', 'defender', 'vehicles'], swap: true }) – doctrine axis
 //   await steelMen.tour.one({ ... })           – first job of the matrix on this page, no reload (speed measurement)
 //   steelMen.tour.status() / stop() / resume(); await tour.results(); copy(await tour.markdown()); await tour.clear()
 // Debug code only: it starts the match and the AIs like steelMen.det.ai, then ticks the simulation itself (world.paused)
 // and READS the world, the match statistics and the AI state. No world.rng, no commands. Wall-clock time is used for
 // chunking, the render throttle and the printout only.
-import { SIM, TOUR, MAP_MODES } from '../config.js';
+import { SIM, TOUR, MAP_MODES, AID1 } from '../config.js';
 import { updateAis, aiPlayers } from '../ai/index.js';
 import { startAiVsAi } from '../ai/aiVsAi.js';
 import { strengthOf } from '../ai/util.js';
@@ -158,7 +159,7 @@ const alliancesFor = (alliances, p) => {
   return Array.isArray(a) ? fill(a, p) : null;
 };
 
-/** All jobs of the options, in a fixed order (players, map, line-up, difficulty, research, set, seed) */
+/** All jobs of the options, in a fixed order (players, map, line-up, difficulty, doctrine, research, set, seed) */
 export async function buildJobs(o = {}) {
   await loadStats();
   const catalog = await loadMapCatalog(MAP_MODES.skirmish);
@@ -168,6 +169,9 @@ export async function buildJobs(o = {}) {
   const sets = (o.startSet != null ? [].concat(o.startSet) : [null]).map(resolveSet);
   const research = o.startResearch != null ? [].concat(o.startResearch) : [0];
   const diffs = [].concat(o.difficulty ?? 'hard');
+  // [AID1] doctrine axis like difficulty (entry = one job: a string = every seat, a list = per seat, cyclic); missing =
+  // no axis: job.doctrine null, the AIs get AID1.fallback and the job key stays the pre-AID1 one
+  const docs = o.doctrine != null ? [].concat(o.doctrine) : [null];
   const jobs = [];
   for (const p of [].concat(o.players ?? 2)) {
     const alliances = alliancesFor(o.alliances, p);
@@ -175,13 +179,17 @@ export async function buildJobs(o = {}) {
       for (const races of lineupsFor(o.races, p, o)) {
         for (const d of diffs) {
           const difficulty = fill([].concat(d), p);
-          for (const startResearch of research) {
-            for (const startSet of sets) {
-              for (const seed of seeds) {
-                const key = [label, `p${p}`, map, races.join('-'), difficulty.join('-'), `r${startResearch}`, startSet ?? 'default',
-                  `s${seed}`, seconds, alliances ? `a${alliances.join('')}` : ''].join('|');
-                jobs.push({ key, label, players: p, map, races, difficulty, startResearch, startSet, seed, seconds,
-                  alliances, victory: o.victory ?? null });
+          for (const dc of docs) {
+            const doctrine = dc === null ? null : fill([].concat(dc), p);
+            for (const startResearch of research) {
+              for (const startSet of sets) {
+                for (const seed of seeds) {
+                  const parts = [label, `p${p}`, map, races.join('-'), difficulty.join('-'), `r${startResearch}`, startSet ?? 'default',
+                    `s${seed}`, seconds, alliances ? `a${alliances.join('')}` : ''];
+                  if (doctrine) parts.push(`d${doctrine.join('-')}`);
+                  jobs.push({ key: parts.join('|'), label, players: p, map, races, difficulty, doctrine, startResearch, startSet, seed,
+                    seconds, alliances, victory: o.victory ?? null });
+                }
               }
             }
           }
@@ -199,6 +207,13 @@ function countNote(bag, text) {
   bag.set(k, (bag.get(k) ?? 0) + 1);
 }
 
+/** [AID1] Copy of ai.metrics for the saved result (the AI keeps changing its own object) */
+function copyMetrics(metrics) {
+  if (!metrics) return {};
+  try { return structuredClone(metrics); } catch { /* functions inside – plain JSON copy below */ }
+  try { return JSON.parse(JSON.stringify(metrics)); } catch { return {}; }
+}
+
 /** Reads the running match (never writes it) and turns it into a result record */
 class MatchTracker {
   constructor(h, job) {
@@ -211,7 +226,7 @@ class MatchTracker {
     this.nextProgress = this.progressEvery;
     this.seen = new Set(); // unit objects already counted (debug memory, dropped with the page)
     this.teams = job.races.map((race, team) => ({
-      team, race, difficulty: job.difficulty[team], ai: null, wavesSeen: 0, waves: [], allInPrev: false, allInAt: null,
+      team, race, difficulty: job.difficulty[team], doctrine: job.doctrine?.[team] ?? null, ai: null, wavesSeen: 0, waves: [], allInPrev: false, allInAt: null,
       allInCount: 0, maxTier: 0, eliminatedAt: null, notes: new Map(),
       built: { mech: {}, crew: {}, vehicle: {}, structure: {} },
     }));
@@ -312,6 +327,7 @@ class MatchTracker {
       const sizes = rec.waves.map((v) => v.size);
       return {
         team: rec.team, race: rec.race, difficulty: rec.difficulty, side: sideOf(rec.team),
+        doctrine: rec.doctrine ? rec.ai?.doctrineId ?? rec.doctrine : null, metrics: copyMetrics(rec.ai?.metrics), // [AID1] doctrine in use (null = job without doctrine axis), its metrics
         eliminatedAt: rec.eliminatedAt, score: this.#score(rec.team),
         oreGathered: Math.round(ore), orePerMin: now > 0 ? round1(ore / (now / 60)) : 0,
         energyGathered: Math.round(st.gathered?.energy ?? 0),
@@ -386,7 +402,7 @@ export async function playMatch(job, { title = '' } = {}) {
   await h.startGame(Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined && v !== null)));
   stopAutosave(); // the tour must not overwrite the player's autosave nor spend time on saves
   if (h.world.tick !== 0) throw new Error('[tour] the game loop ticked while world.paused');
-  await startAiVsAi({ difficulty: job.difficulty });
+  await startAiVsAi({ difficulty: job.difficulty, doctrine: job.doctrine ?? null, seed: job.seed }); // [AID1] null = fallback
   const tracker = new MatchTracker(h, job);
   const { world, game } = h;
   const endTick = Math.round(job.seconds * SIM.tickRate);
@@ -428,7 +444,7 @@ function urlProblem() {
 }
 
 function printMatch(r, i, total) {
-  const teams = r.teams.map((t) => `${t.race}/${t.difficulty} #${t.place} ore ${t.orePerMin}/min atk ${t.firstAttack ?? '-'} w${t.waves}`).join(' | ');
+  const teams = r.teams.map((t) => `${t.race}/${t.difficulty}${t.doctrine ? `/${t.doctrine}` : ''} #${t.place} ore ${t.orePerMin}/min atk ${t.firstAttack ?? '-'} w${t.waves}`).join(' | ');
   console.info(`[tour] ${i}/${total} ${r.map} ${r.end} ${r.duration} s (${Math.round(r.wallMs / 1000)} s wall, ×${r.speed})  ${teams}`);
 }
 
@@ -497,6 +513,8 @@ async function continueTour() {
  *   races: 'allPairs' (default 2p; seats alternate A/B with more players) | 'rotate' (default 3+ p) | [[race, …], …];
  *     mirror (A vs A too), swap (B/A too – other start positions)
  *   difficulty: ['hard', ['hard', 'normal'], …] – each entry = one job; a string = every seat, a list = per seat (cyclic)
+ *   [AID1] doctrine: ['defender', ['defender', 'vehicles'], …] – like difficulty (AID1.random drawn from the job seed);
+ *     missing = no axis (AIs play AID1.fallback, job keys as before). Results: team.doctrine, team.metrics (ai.metrics copy)
  *   startResearch: [0..3]; startSet: [1..4 | id]; seeds: [...]; seconds: game time limit; alliances: [per seat] | { 4: [...] }
  *   victory: condition id; label: tag of the results ('before' / 'after'); rerun: true = also jobs already saved;
  *   dryRun: true = only return the jobs
@@ -579,10 +597,13 @@ const pct = (a, b) => (b ? `${Math.round((100 * a) / b)} %` : '-');
 const row = (cells) => `| ${cells.join(' | ')} |`;
 const head = (cells) => `${row(cells)}\n${row(cells.map(() => '---'))}`;
 
+/** [AID1] Group label of a team: race and difficulty, + doctrine when the job had a doctrine axis (old keys unchanged) */
+const teamLabel = (r, t) => `${t.race} ${t.difficulty}${r.doctrine && t.doctrine ? ` ${t.doctrine}` : ''}`;
+
 function groupTeams(results) {
   const groups = new Map(); // "X hard" -> [{ r, t }]
   for (const r of results) for (const t of r.teams) {
-    const k = `${t.race} ${t.difficulty}`;
+    const k = teamLabel(r, t);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({ r, t });
   }
@@ -609,7 +630,7 @@ function pairTable(results) {
   for (const r of results) {
     if (r.players !== 2 || r.teams.length !== 2) continue;
     const [a, b] = r.teams;
-    const k = `${a.race} ${a.difficulty} vs ${b.race} ${b.difficulty}`;
+    const k = `${teamLabel(r, a)} vs ${teamLabel(r, b)}`;
     const p = pairs.get(k) ?? { games: 0, a: 0, b: 0, timeout: 0, draw: 0, dur: [] };
     p.games++;
     if (r.end === 'draw') p.draw++;
@@ -626,12 +647,94 @@ function pairTable(results) {
 }
 
 function matchTable(results) {
-  const lines = [head(['#', 'map', 'set', 'res', 'seed', 'end', 'length s', 'wall s', 'teams (race/diff #place · ore/min · 1st attack · waves(avg) · all-in · tier · lost mech)'])];
+  const lines = [head(['#', 'map', 'set', 'res', 'seed', 'end', 'length s', 'wall s', 'teams (race/diff/doctrine #place · ore/min · 1st attack · waves(avg) · all-in · tier · lost mech · metrics)'])];
   results.forEach((r, i) => {
-    const teams = r.teams.map((t) => `${t.race}/${t.difficulty} #${t.place} · ${t.orePerMin} · ${t.firstAttack ?? '-'} · ${t.waves}(${t.waveAvg}) · ${t.allInAt ?? '-'} · t${t.maxTier} · ${t.lost?.mech ?? 0}`).join('<br>');
+    const teams = r.teams.map((t) => `${t.race}/${t.difficulty}${t.doctrine ? `/${t.doctrine}` : ''} #${t.place} · ${t.orePerMin} · ${t.firstAttack ?? '-'} · ${t.waves}(${t.waveAvg}) · ${t.allInAt ?? '-'} · t${t.maxTier} · ${t.lost?.mech ?? 0}${metricsText(t.metrics)}`).join('<br>');
     lines.push(row([i + 1, r.map, r.startSet ?? 'default', r.startResearch, r.seed, r.end, r.duration, Math.round(r.wallMs / 1000), teams || r.reason]));
   });
   return lines.join('\n');
+}
+
+// ---------- [AID1] doctrines ----------
+
+const SECONDS_PER_MINUTE = 60;
+
+/** [key, value] pairs of a metrics object: nested objects as dotted keys, arrays as `key.count`, primitives as they are */
+function flattenMetrics(obj, prefix = '', out = []) {
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (Array.isArray(v)) out.push([`${key}.count`, v.length]);
+    else if (v !== null && typeof v === 'object') flattenMetrics(v, key, out);
+    else if (v !== null && v !== undefined) out.push([key, v]);
+  }
+  return out;
+}
+
+const metricValue = (v) => (typeof v === 'number' ? String(round1(v)) : String(v).replace(/\|/g, '/'));
+/** " · key: value, …" of a team's metrics ('' without any) */
+function metricsText(metrics) {
+  const list = flattenMetrics(metrics);
+  return list.length ? ` · ${list.map(([k, v]) => `${k}: ${metricValue(v)}`).join(', ')}` : '';
+}
+
+/** Index of the AID1.lengthBuckets bucket of a match length (s) */
+function lengthBucket(seconds) {
+  const i = AID1.lengthBuckets.findIndex((limit) => seconds <= limit);
+  return i < 0 ? AID1.lengthBuckets.length : i;
+}
+
+function bucketNames() {
+  const mins = AID1.lengthBuckets.map((s) => Math.round(s / SECONDS_PER_MINUTE));
+  return [...mins.map((m, i) => (i ? `${mins[i - 1]}–${m} min` : `≤ ${m} min`)), `${mins[mins.length - 1]}+ min`];
+}
+
+const byDoctrine = (results) => {
+  const groups = new Map(); // doctrine -> [{ r, t }]
+  for (const r of results) for (const t of r.teams) {
+    if (!t.doctrine) continue;
+    if (!groups.has(t.doctrine)) groups.set(t.doctrine, []);
+    groups.get(t.doctrine).push({ r, t });
+  }
+  return [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+};
+
+/** Wins per doctrine, overall and by match length (overview only, no target ratio) */
+function doctrineTable(results) {
+  const groups = byDoctrine(results);
+  if (!groups.length) return '';
+  const names = bucketNames();
+  const lines = [head(['doctrine', 'games', 'wins', 'win %', ...names.map((n) => `wins ${n}`)])];
+  for (const [doctrine, list] of groups) {
+    const wins = list.filter((x) => x.t.won).length;
+    const cells = names.map((_, b) => {
+      const inB = list.filter((x) => lengthBucket(x.r.duration) === b);
+      const w = inB.filter((x) => x.t.won).length;
+      return `${w}/${inB.length} (${pct(w, inB.length)})`;
+    });
+    lines.push(row([doctrine, list.length, wins, pct(wins, list.length), ...cells]));
+  }
+  return lines.join('\n');
+}
+
+/** Character metrics per doctrine: numbers averaged, booleans as share true, other values counted */
+function metricsTable(results) {
+  const rows = [];
+  for (const [doctrine, list] of byDoctrine(results)) {
+    const acc = new Map(); // key -> { sum, n, yes, other: Map(value -> count) }
+    for (const { t } of list) for (const [k, v] of flattenMetrics(t.metrics)) {
+      const a = acc.get(k) ?? { sum: 0, n: 0, yes: 0, bools: 0, other: new Map() };
+      if (typeof v === 'number') { a.sum += v; a.n++; } else if (typeof v === 'boolean') { a.bools++; if (v) a.yes++; } else a.other.set(v, (a.other.get(v) ?? 0) + 1);
+      acc.set(k, a);
+    }
+    if (!acc.size) continue;
+    const cells = [...acc.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, a]) => {
+      if (a.n) return `${k}: ${fmt(a.sum / a.n, 1)}`;
+      if (a.bools) return `${k}: ${pct(a.yes, a.bools)}`;
+      return `${k}: ${[...a.other.entries()].map(([v, n]) => `${metricValue(v)} ×${n}`).join(', ')}`;
+    });
+    rows.push(row([doctrine, list.length, cells.join('<br>')]));
+  }
+  return rows.length ? [head(['doctrine', 'teams', 'metrics (average per team)']), ...rows].join('\n') : '';
 }
 
 function problemTable(results) {
@@ -699,6 +802,10 @@ export async function tourMarkdown({ label = null, matches = true } = {}) {
       `End: ${['win', 'draw', 'timeout', 'stalled'].map((e) => `${e} ${played.filter((r) => r.end === e).length}`).join(', ')}; `
       + `avg wall ${fmt(wall)} s per match, avg speed ×${fmt(avg(played.map((r) => r.speed)), 1)}.`,
       '### Per race and difficulty', summaryTable(played));
+    const doctrines = doctrineTable(played); // [AID1]
+    if (doctrines) out.push('### Per doctrine (wins by match length)', doctrines);
+    const metrics = metricsTable(played);
+    if (metrics) out.push('### Doctrine metrics', metrics);
     const pairs = pairTable(played);
     if (pairs) out.push('### 1v1 pairings', pairs);
     out.push('### AI log problems', problemTable(played), '### Built (finished buildings, produced units)', builtTable(played));

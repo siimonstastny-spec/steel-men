@@ -1,5 +1,5 @@
 {
-  "id": "M05", "map": "C_M05",
+  "id": "M05", "map": "C_M05", "tutorial": "m05",
   "titleKey": "mission.M05.title", "briefingKey": "mission.M05.briefing",
   "briefingDialog": [ { "id": "b1", "speaker": "protector", "seconds": 8.5 }, { "id": "b2", "speaker": "ilja", "seconds": 4 } ],
   "sides": [
@@ -29,8 +29,13 @@
     "sun": { "shade": ["m:u", "m:m", "m:n"], "mode": "cycle", "period": 100, "warn": 10, "burn": 12, "pulse": 1, "damage": 10,
              "sides": ["@players", "earth"] },
     "front": { "from": "west", "bands": 8, "bandSeconds": 3600, "damage": 50, "pulse": 1, "shadeProtects": true,
-               "shade": ["m:u", "m:m", "m:n"], "hitStructures": true, "sides": ["@players", "earth"] }
+               "shade": ["m:m", "m:n"], "hitStructures": true, "sides": ["@players", "earth"] }
   },
+  "intro": { "hide": ["units", "structures"], "fog": false, "letterbox": true, "skippable": true,
+    "steps": [ { "id": "cineShade", "speaker": "engineer", "seconds": 6.5, "at": { "x": -390, "z": 0 }, "zoom": 0.25, "titleKey": "cine.M05.shade", "demo": "shade" },
+               { "id": "cineSun", "speaker": "engineer", "seconds": 8, "at": { "x": -390, "z": 0 }, "zoom": 0.25, "titleKey": "cine.M05.sun", "demo": "sun" },
+               { "id": "cineFront", "speaker": "engineer", "seconds": 7.5, "at": { "x": -260, "z": 0 }, "zoom": 0.25, "titleKey": "cine.M05.front", "demo": { "type": "front", "bands": 3 } },
+               { "id": "cineBasin", "speaker": "engineer", "seconds": 6, "at": "m:m1", "zoom": 0.3, "titleKey": "cine.M05.basin", "demo": "shade" } ] },
   "objectives": [
     { "id": "move",    "kind": "main",   "textKey": "mission.M05.obj.move",    "marker": "m:m1", "count": 3, "start": "active" },
     { "id": "survive", "kind": "main",   "textKey": "mission.M05.obj.survive", "count": 6, "start": "active" },

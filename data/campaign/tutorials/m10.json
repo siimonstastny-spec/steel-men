@@ -1,0 +1,39 @@
+{
+  "_doc": "Tutorial steps of mission M10 (Schism) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md + upr2e-p1.md. Texts: src/i18n/campaign.tutorial.mercury.3.*.js. Guide lines are dubbed into sounds/dub/mercury/M10/t*.mp3 (key dlg.M10.t*). Engineers = crew with tag `eng`; bulkheads = gate entities with tags bulkG1..bulkG8 (g4, g5, g7 start closed, the rest is closed by the `bulk` trigger). Every step has a fallback (optional / any). Notes: docs/notes/upr2f-d3.md.",
+  "id": "m10",
+  "voice": { "campaign": "mercury", "mission": "M10" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 40,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "guardEng",
+      "optional": true,
+      "textKey": "tutorial.m10.guardEng",
+      "variants": { "coopA": "tutorial.m10.guardEng.coopA", "coopB": "tutorial.m10.guardEng.coopB" },
+      "keys": { "keyGuard": "guard" },
+      "done": { "any": [ { "type": "command", "types": ["guard"] }, { "type": "triggered", "id": "bulk" } ] },
+      "highlight": { "ui": ["cmd:guard"], "units": { "kind": "mech" }, "unitsUnless": { "type": "selected", "kind": "mech" }, "entities": ["tag:eng"] },
+      "line": { "id": "t2", "speaker": "ilja", "seconds": 4.0 }
+    },
+    {
+      "id": "bulk",
+      "textKey": "tutorial.m10.bulk",
+      "when": { "type": "triggered", "id": "bulk" },
+      "done": { "any": [ { "type": "destroyed", "tag": "bulkG1" }, { "type": "destroyed", "tag": "bulkG2" }, { "type": "destroyed", "tag": "bulkG3" }, { "type": "destroyed", "tag": "bulkG4" },
+                         { "type": "destroyed", "tag": "bulkG5" }, { "type": "destroyed", "tag": "bulkG6" }, { "type": "destroyed", "tag": "bulkG7" }, { "type": "destroyed", "tag": "bulkG8" },
+                         { "type": "objective", "id": "escape", "state": "done" } ] },
+      "optional": true,
+      "highlight": { "entities": ["tag:bulkG1", "tag:bulkG2", "tag:bulkG3", "tag:bulkG4", "tag:bulkG5", "tag:bulkG6", "tag:bulkG7", "tag:bulkG8"] },
+      "line": { "id": "t3", "speaker": "ilja", "seconds": 4.3 }
+    }
+  ]
+}

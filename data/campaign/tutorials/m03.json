@@ -1,0 +1,41 @@
+{
+  "_doc": "Tutorial steps of mission M03 (Brotherly hand) for src/ui/campaign/TutorialCoach.js (UI only). Format: docs/notes/upr2b-tutorial-coach.md, upr2e-p1.md. Texts: src/i18n/campaign.tutorial.mercury.1.*.js. Guide lines dubbed into sounds/dub/mercury/M03/t*.mp3 (i18n key dlg.M03.t*). Wall / gate are only an optional tip: the mission does not need them.",
+  "id": "m03",
+  "voice": { "campaign": "mercury", "mission": "M03" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "ally",
+      "textKey": "tutorial.m03.ally",
+      "done": { "any": [ { "type": "time", "atLeast": 40 }, { "type": "objective", "id": "ally", "state": ["done", "failed"] } ] },
+      "highlight": { "points": [ { "ref": "start:venus", "radius": 30 } ] },
+      "line": { "id": "t2", "speaker": "dispatcher", "seconds": 4.3 }
+    },
+    {
+      "id": "fuel",
+      "textKey": "tutorial.m03.fuel",
+      "done": { "any": [ { "type": "objective", "id": "fuel", "state": "done" }, { "type": "destroyed", "tag": "fuel" } ] },
+      "highlight": { "entities": ["tag:fuel"] },
+      "line": { "id": "t1", "speaker": "ilja", "seconds": 2.9 }
+    },
+    {
+      "id": "wall",
+      "tip": true,
+      "textKey": "tutorial.m03.wall",
+      "explainKey": "tutorial.m03.wall.explain",
+      "done": { "type": "structures", "of": ["mobileWall", "mobileWallSegment"], "complete": "any" },
+      "highlight": { "ui": ["mobileWall", "cmd:wallGate"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t3", "speaker": "engineer", "seconds": 3.7 }
+    }
+  ]
+}

@@ -141,7 +141,8 @@ registerCondition('destroyed', {
   evaluate(sc, c) {
     // tag / hero references count their dead (sc.deadCount): atLeast = destroyed members (default: all, at least one died)
     // other references (side, marker) have no dead count: destroyed = none left
-    sc.collectUnits(c.target, SCRATCH);
+    // [capture] a tag / wave member lost to a hostile team (a crew captured the crewless mech, defection) counts as destroyed
+    sc.collectUnits(c.target, SCRATCH, true);
     const live = SCRATCH.length;
     SCRATCH.length = 0;
     if (!sc.keepsDead(c.target)) return live === 0;
@@ -154,7 +155,7 @@ registerCondition('destroyed', {
 registerCondition('alive', {
   compile(c, ctx, path) { ctx.checkTarget(c.target, `${path}.target`); },
   evaluate(sc, c) {
-    sc.collectUnits(c.target, SCRATCH);
+    sc.collectUnits(c.target, SCRATCH, true); // [capture] members lost to a hostile team are not alive for the group
     let n = 0;
     for (let i = 0; i < SCRATCH.length; i++) {
       if (c.hpBelow == null || sc.hpFraction(SCRATCH[i]) < c.hpBelow) n++;

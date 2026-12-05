@@ -1,5 +1,5 @@
 {
-  "id": "M11", "map": "C_M11",
+  "id": "M11", "map": "C_M11", "tutorial": "m11",
   "titleKey": "mission.M11.title", "briefingKey": "mission.M11.briefing",
   "briefingDialog": [ { "id": "b1", "speaker": "ilja", "seconds": 6 }, { "id": "b2", "speaker": "engineer", "seconds": 6 } ],
   "sides": [

@@ -3,6 +3,8 @@
 // host game settings, Start. Texts go through t('lobby.*'); styles in lobby.css (loaded by this module).
 import { NET, MENU, ECONOMY, VICTORY, LOBBY, AIMENU, GAME_SPEED, AI_PLAYERS, LOBBY_CONTINUE, MAP_MODES, A4_UI } from '../config.js';
 import { cleanAiIdentity } from '../ai/AiProfiles.js'; // [N6]
+import { normalizeDoctrineChoice } from '../ai/Doctrine.js'; // [AID1]
+import { doctrineSelectHtml, doctrineLabel, doctrineHint } from './DoctrineSelect.js'; // [AID1]
 import { avatarForNetwork, avatarHtml, humanAvatarHtml } from './Avatar.js';
 import { validPrebuild } from '../game/PreBuild.js'; // [N8] pre-build phase option
 import { validStartSet } from '../game/StartSets.js'; // [N15] start set
@@ -628,6 +630,7 @@ export class LobbyScreen {
     } else if (d.lbCustom !== undefined) this.#setColor(e.target.value);
     else if (d.lbAiCustom !== undefined) this.#setAiColor(Number(d.lbAiCustom), e.target.value);
     else if (d.lbAiDiff !== undefined && this.#isHost()) this.#call(() => this.lobby.setAi(Number(d.lbAiDiff), { difficulty: e.target.value }));
+    else if (d.lbAiDoctrine !== undefined && this.#isHost()) this.#call(() => this.lobby.setAi(Number(d.lbAiDoctrine), { doctrine: e.target.value })); // [AID1]
     else if (d.lbAiRace !== undefined && this.#isHost()) this.#call(() => this.lobby.setAi(Number(d.lbAiRace), { race: e.target.value }));
     else if (d.lbRace !== undefined) this.#call(() => this.lobby.setRace(e.target.value));
     else if (d.lbFf !== undefined) {
@@ -1238,6 +1241,7 @@ export class LobbyScreen {
     let raceCell = `<span>${escapeHtml(raceName)}</span>`;
     let colorCell = dot;
     let stateCell = '';
+    let stateCls = ''; // ' col' = two lines (AI seat: difficulty + doctrine)
     let actions = '';
     if (isMine) {
       const others = this.#seats().filter((s) => s !== seat && s.color).map((s) => safeColor(s.color, null)).filter(Boolean);
@@ -1266,7 +1270,14 @@ export class LobbyScreen {
         }
         stateCell = `<select class="seat-select" data-lb-ai-diff="${team}" aria-label="${escapeHtml(t('ai.difficulty'))}">${AIMENU.difficulties.map((id) => `<option value="${id}" title="${escapeHtml(t(`ai.difficulty.${id}.hint`))}"${id === diff ? ' selected' : ''}>${t(`ai.difficulty.${id}`)}</option>`).join('')}</select>`;
         actions = `<button class="menu-btn" data-lb="removeAi" data-team="${team}">${t('lobby.removeAi')}</button>`;
-      } else stateCell = `<span class="lobby-tag">${t(`ai.difficulty.${diff}`)}</span>`;
+        stateCell += doctrineSelectHtml(`data-lb-ai-doctrine="${team}"`, seat.doctrine, raceKey); // [AID1] under the difficulty; Random shows only "Random"
+        stateCls = ' col';
+      } else {
+        const choice = normalizeDoctrineChoice(seat.doctrine);
+        stateCell = `<span class="lobby-tag">${t(`ai.difficulty.${diff}`)}</span>
+          <span class="lobby-tag" title="${escapeHtml(doctrineHint(choice))}">${escapeHtml(doctrineLabel(choice, raceKey))}</span>`;
+        stateCls = ' col';
+      }
     } else if (seat.controller === 'open' || !seat.controller) {
       if (!cont) { raceCell = ''; colorCell = ''; }
       actions = `<button class="menu-btn" data-lb="take" data-team="${team}">${t(mine ? 'lobby.moveSeat' : 'lobby.takeSeat')}</button>
@@ -1287,7 +1298,7 @@ export class LobbyScreen {
         <div class="seat-cell">${raceCell}</div>
         <div class="seat-cell">${colorCell}</div>
         <div class="seat-cell">${this.#allianceCell(seat, team, host)}</div>
-        <div class="seat-cell">${stateCell}</div>
+        <div class="seat-cell${stateCls}">${stateCell}</div>
         <div class="seat-actions">${actions}</div>
       </div>`;
   }

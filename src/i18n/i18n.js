@@ -30,12 +30,18 @@ import solarCs from './campaign.solar.cs.js'; // [SOL1] solar interlude texts
 import solarEn from './campaign.solar.en.js';
 import tutorialCs from './campaign.tutorial.cs.js'; // [UPR2b] tutorial guide texts
 import tutorialEn from './campaign.tutorial.en.js';
+import tutorialMerc1Cs from './campaign.tutorial.mercury.1.cs.js'; // [UPR2e] Mercury tutorial texts M02–M04
+import tutorialMerc1En from './campaign.tutorial.mercury.1.en.js';
+import tutorialMerc2Cs from './campaign.tutorial.mercury.2.cs.js'; // [UPR2f] Mercury tutorial texts M05–M08
+import tutorialMerc2En from './campaign.tutorial.mercury.2.en.js';
+import tutorialMerc3Cs from './campaign.tutorial.mercury.3.cs.js'; // [UPR2f] Mercury tutorial texts M09–M12
+import tutorialMerc3En from './campaign.tutorial.mercury.3.en.js';
 
 const MERCURY_CS = { ...mercuryCs, ...mercuryK6w1Cs, ...mercuryK6w2Cs, ...mercuryK6w3Cs, ...mercuryK6w4Cs };
 const MERCURY_EN = { ...mercuryEn, ...mercuryK6w1En, ...mercuryK6w2En, ...mercuryK6w3En, ...mercuryK6w4En };
 export const LANGUAGES = {
-  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs, ...solarCs, ...tutorialCs },
-  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn, ...solarEn, ...tutorialEn },
+  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs, ...solarCs, ...tutorialCs, ...tutorialMerc1Cs, ...tutorialMerc2Cs, ...tutorialMerc3Cs },
+  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn, ...solarEn, ...tutorialEn, ...tutorialMerc1En, ...tutorialMerc2En, ...tutorialMerc3En },
 };
 export const DEFAULT_LANGUAGE = I18N.fallback;
 

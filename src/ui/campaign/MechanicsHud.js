@@ -8,6 +8,7 @@ import { formatClock } from './MissionTimers.js';
 import { MECHANIC_IDS, phaseLevel, bandOfPhase, simSeconds, uiConst } from './k5/shared.js';
 
 const WARN_SHOW_S = uiConst('warnShowSeconds', 5);       // warning banner time (visual seconds)
+const BOTTOM_VAR = '--k5-mech-bottom';                    // read by hud.css (.hud-econ-alerts)
 
 export class MechanicsHud {
   /** @param {{ parent?: HTMLElement }} opts */
@@ -49,6 +50,11 @@ export class MechanicsHud {
     }
     this._onMechanic = (p) => this.#onMechanic(p);
     this.unsubLang = onLanguageChange(() => this.#retranslate());
+    // bottom edge of the chips + warning → CSS var, so the economy alerts (hud.css) stack below instead of overlapping
+    this._publishBottom = () => this.#publishBottom();
+    this.resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(this._publishBottom) : null;
+    this.resizeObs?.observe(this.root);
+    window.addEventListener('resize', this._publishBottom);
   }
 
   /** (Re)subscribes to a scenario; state from `k5.snapshot()` (also after a restore) */
@@ -90,12 +96,23 @@ export class MechanicsHud {
     this.disposed = true;
     this.detach();
     this.unsubLang?.();
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
+    window.removeEventListener('resize', this._publishBottom);
+    document.documentElement.style.removeProperty(BOTTOM_VAR);
     this.root.remove();
     this.chips.clear();
     this.warnFn = null;
   }
 
   // ---------- internals ----------
+  /** Layout change only (ResizeObserver / window resize), never per frame */
+  #publishBottom() {
+    if (this.disposed) return;
+    const bottom = this.root.hidden ? 0 : Math.ceil(this.root.getBoundingClientRect().bottom);
+    document.documentElement.style.setProperty(BOTTOM_VAR, `${bottom}px`);
+  }
+
   #onMechanic(p) {
     const c = p ? this.chips.get(p.id) : null;
     if (!c) return;

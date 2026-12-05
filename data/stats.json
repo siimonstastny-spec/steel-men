@@ -8,6 +8,7 @@
     "armorScale": 100,
     "mechAssembly": { "cost": { "ore": 40, "energy": 0 }, "buildTime": 8 },
     "mechSupply": 0,
+    "mechModifiers": { "cost": 1.75, "buildTime": 2, "hp": 1.75, "armor": 1.5 },
     "supply": { "builderUnit": "hoverTruck", "costFactor": 2, "cooldown": 300, "costResource": "ore" },
     "overload": { "minSpeedFactor": 0.4 },
     "crew": { "boardRange": 20, "boardTime": 1.5, "ejectDistance": 16, "ejectOnDestroy": true, "defaultBehaviour": "defensive",
@@ -646,9 +647,9 @@
     "modelScale": 0.5,
     "formationSpacing": 2.5,
     "costPerMember": { "ore": 10, "energy": 5 },
-    "supplyPerMember": 1,
+    "supplyPerMember": 2,
     "hpPerMember": 30,
-    "buildTime": 12,
+    "buildTime": 40,
     "armor": { "physical": 0, "energy": 0 }, "sightRange": 60,
     "mobility": { "movementType": "ground", "moveSpeed": 14, "turnSpeed": 540, "acceleration": 40, "deceleration": 60 },
     "runAnimRefSpeed": 7
@@ -1091,7 +1092,7 @@
       "model": "3DStructures{race}/SolarPanel{race}_Anim.glb", "role": "pointDefense",
       "simBody": { "halfX": 6.7378, "halfZ": 6.4482, "bodyHeight": 14.0521 },
       "cost": { "ore": 120, "energy": 60 }, "buildTime": 20,
-      "hp": 500, "armor": { "physical": 20, "energy": 20 }, "sightRange": 170, "revealsWhileBuilding": true,
+      "hp": 500, "armor": { "physical": 20, "energy": 20 }, "sightRange": 170,
       "abilities": [{ "type": "detection", "radius": 150 }], "energyUse": 1.5
     },
     "powerGenerator": {

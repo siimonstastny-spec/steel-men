@@ -131,6 +131,36 @@ export function missingArmSlots(mech) {
 /** Total of a cost object's resources (ore + energy…) */
 export const costTotal = (cost = {}) => Object.values(cost).reduce((s, v) => s + (v ?? 0), 0);
 
+/** [AID1] "Tier" of a unit = total cost of what it is made of (robot: its parts, vehicle: its price); 0 without stats */
+export const unitValue = (u) => costTotal(u?.stats?.cost ?? {});
+
+/**
+ * [AID1] Why an AI part does nothing now (status column squadsD, ai.log). `texts` = { kind: (a, b, c, d) => string }
+ * defined once per module; set(kind, a, b, c, d) rebuilds the text only when the kind or one of its numbers changed
+ * (no string per think) and notes it in ai.log when the kind changed – except the `quiet` kinds (frequent ones such
+ * as 'base defended' would push important notes out of the 60-line log). kind null = the part works (text null).
+ */
+export class Reason {
+  constructor(ai, prefix, texts, quiet = null) {
+    this.ai = ai;
+    this.prefix = prefix;
+    this.texts = texts;
+    this.quiet = quiet; // kinds never noted in ai.log (status text only)
+    this.kind = null;
+    this.a = this.b = this.c = this.d = undefined;
+    this.text = null;
+  }
+
+  set(kind, a, b, c, d) {
+    if (kind === this.kind && a === this.a && b === this.b && c === this.c && d === this.d) return;
+    const newKind = kind !== this.kind;
+    this.kind = kind;
+    this.a = a; this.b = b; this.c = c; this.d = d;
+    this.text = kind ? this.texts[kind](a, b, c, d) : null;
+    if (newKind && this.text && !this.quiet?.includes(kind)) this.ai.note(`${this.prefix}: ${this.text}`);
+  }
+}
+
 /** Adds cost objects */
 export function sumCost(...costs) {
   const out = {};

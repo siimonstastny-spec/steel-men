@@ -40,11 +40,12 @@
 .setup-seats { display: flex; flex-direction: column; gap: 6px; }
 .setup-seat {
   display: grid; align-items: center; gap: 8px 10px; padding: 7px 10px;
-  grid-template-columns: minmax(130px, 1.3fr) minmax(110px, 1fr) minmax(150px, 1.2fr) 64px minmax(90px, 0.8fr);
+  /* last column = difficulty + AI doctrine select under each other [AID1] (wider than before, the first column gave 14px) */
+  grid-template-columns: minmax(116px, 1.2fr) minmax(110px, 1fr) minmax(150px, 1.2fr) 64px minmax(104px, 1fr);
   border: 1px solid var(--menu-border); border-left: 3px solid var(--menu-border-hover);
   background: var(--menu-brushed), var(--menu-faction-bg); box-shadow: var(--menu-edge);
 }
-.setup-seat.with-actions { grid-template-columns: minmax(130px, 1.3fr) minmax(110px, 1fr) minmax(150px, 1.2fr) 64px minmax(90px, 0.8fr) auto; }
+.setup-seat.with-actions { grid-template-columns: minmax(116px, 1.2fr) minmax(110px, 1fr) minmax(150px, 1.2fr) 64px minmax(104px, 1fr) auto; }
 .seat-cell.col { flex-direction: column; align-items: stretch; gap: 2px; }
 .setup-seat.head { border: 0; background: none; box-shadow: none; padding-top: 0; padding-bottom: 0; }
 .setup-seat.head > span { color: var(--menu-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; }

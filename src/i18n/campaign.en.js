@@ -27,6 +27,7 @@ export default {
   'campaignUi.showOnMap': 'Show on map',
   'campaignUi.skip': 'Skip',
   'campaignUi.skipWaiting': 'Waiting for others',
+  'campaignUi.introWaiting': 'The other players are still watching the intro… ({ready}/{total})',
   'campaignUi.skipVotesHint': 'All players must agree to skip',
   'campaignUi.next': 'Next mission',
   'campaignUi.retry': 'Retry',

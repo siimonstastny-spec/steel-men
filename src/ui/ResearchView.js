@@ -11,6 +11,7 @@ import { HUD, RESEARCH, TEAMS } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { unitName } from './BuildMenu.js';
 import { unitIconUrl } from './IconRenderer.js';
+import { uiId, UI_ID, hasUiHighlightPrefix } from './tutorialHighlight.js';
 
 /** [A9-F4a] Tab label of a tier: a tier may have its own name (i18n research.tier<N>, e.g. the super tier), else "Tier N" */
 function tierLabel(tier) {
@@ -52,11 +53,22 @@ export class ResearchView {
     const summary = analysis ? this.#analysisSummary(items) : this.#tierSummary(this.tab, items);
     summary.push({ label: t('hud.queue.title'), value: `${this.queue.itemsOf(producer).length} / ${HUD.production.maxQueue}` });
     const lootCount = this.research.analyses(this.team).length;
+    // [UPR2e] tutorial highlight: tab id researchTier:<n> (analysis tab: researchTier:salvage); ids = research cells reachable through it,
+    // listed only for a closed tier tab and only while a research:<id> is highlighted (no arrays otherwise)
+    const lit = hasUiHighlightPrefix(UI_ID.research);
     const tabs = [
-      ...tiers.map((tier) => ({ label: tierLabel(tier), on: this.tab === tier, onClick: () => this.#select(tier) })),
-      { label: t('research.analysis.tab', { n: lootCount }), on: analysis, onClick: () => this.#select(RESEARCH.analysisTab) },
+      ...tiers.map((tier) => ({ label: tierLabel(tier), on: this.tab === tier, onClick: () => this.#select(tier),
+        id: uiId('researchTier', tier), ids: lit && this.tab !== tier ? this.#tierIds(structure, tier) : undefined })),
+      { label: t('research.analysis.tab', { n: lootCount }), on: analysis, onClick: () => this.#select(RESEARCH.analysisTab),
+        id: uiId('researchTier', RESEARCH.analysisTab) }, // researchTier:salvage
     ];
     return { title, items, tabs, summary };
+  }
+
+  /** [UPR2e] Highlight ids (research:<id>) of the research this facility shows on the page of `tier` */
+  #tierIds(structure, tier) {
+    const r = this.research;
+    return r.available(this.team).filter((id) => r.defs[id].tier === tier && this.#researchedHere(r.defs[id], structure)).map((id) => uiId('research', id));
   }
 
   #select(tab) { this.tab = tab; this.buildMenu.hud.refresh?.(); }
@@ -85,6 +97,7 @@ export class ResearchView {
           why, !st.ok || !full ? '' : t('hud.queue.full', { max: HUD.production.maxQueue }),
         ].filter(Boolean).join('\n');
         return {
+          id: uiId('research', id),
           icon: done ? RESEARCH.doneIcon : st.reason === 'tier' ? RESEARCH.lockedIcon : name.slice(0, RESEARCH.iconLetters),
           label: r.hasPendingEffects(id) ? `${name} *` : name,
           on: done, pending: st.reason === 'active', disabled: !st.ok || full, tip,

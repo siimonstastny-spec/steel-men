@@ -382,6 +382,35 @@ export class Perception {
   /** Remembered enemy harvesters (memory entries) */
   knownHarvesters() { return this.known().filter((m) => m.harvester); }
 
+  /**
+   * [AID1] Is a remembered enemy building on the edge of its base: not an HQ and at least `distance` from the team's
+   * base centre = its nearest known HQ, else the nearest map start (starts are public). Memory only (fog of war).
+   */
+  isEdgeStructure(m, distance) {
+    if (!m?.isStructure || m.hq) return false;
+    let centre = null;
+    let best = Infinity;
+    for (const e of this.memory.values()) {
+      if (!e.hq || e.team !== m.team) continue;
+      const d = dist(e, m);
+      if (d < best) { best = d; centre = e; }
+    }
+    centre ??= nearest(this.world.map?.startPositions ?? [], m, (p) => p);
+    return !centre || dist(m, centre) >= distance;
+  }
+
+  /** [AID1] Nearest remembered edge building of any enemy team to `from` (memory entry; ties: lower eid) or null */
+  nearestEdgeStructure(from, distance) {
+    let best = null;
+    let bestD = Infinity;
+    for (const m of this.memory.values()) {
+      if (!m.isStructure || !this.isEnemyTeam(m.team) || !this.isEdgeStructure(m, distance)) continue;
+      const d = dist(from, m);
+      if (d < bestD || (d === bestD && m.eid < best.eid)) { best = m; bestD = d; }
+    }
+    return best;
+  }
+
   /** Live object of a remembered entry only when the team sees it now (else null) */
   visibleObject(entry) {
     const u = resolve(this.world, entry.eid);

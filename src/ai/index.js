@@ -1,5 +1,6 @@
 // Steel Men AI – entry point for main.js: the list of computer players of the running match.
-//   createAi({ world, commandBus, team, race, difficulty, unlocks, allies }) – adds one AI team (AiPlayer)
+//   createAi({ world, commandBus, team, race, difficulty, unlocks, allies, doctrine }) – adds one AI team (AiPlayer)
+//     [AID1] doctrine = resolved doctrine id (src/ai/Doctrine.js resolveDoctrine); missing / unknown = AID1.fallback
 //     [A2-ai] also during the match (tick > 0, e.g. a loaded MP game at tick T): it continues the base it finds
 //     (src/ai/Resume.js); opts.resumed forces / disables that (debugging)
 //   updateAis(simTimeSeconds)  – after each simulation tick (host / single player only)

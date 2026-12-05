@@ -27,5 +27,25 @@
       { "type": "edgeWall", "distance": 95, "angleOffset": 1.5708, "turrets": 1, "maxLength": 360 },
       { "type": "edgeWall", "distance": 95, "angleOffset": -1.5708, "turrets": 1, "maxLength": 360 }
     ]
+  },
+  "bastion": {
+    "_doc": "[AID1] Defender doctrine (data/ai/doctrines.json): towers first, then the killbox walls; beforeOpening = starts at startAfter and runs beside the build order with spare money only (no reserve of its own; Construction #defense); armyGate { after, minArmy } = items from index `after` on (here: after the first 3 towers) start no job and keep no reserve while the army has fewer than minArmy units (towers, then an army, then walls); rebuild { enabled, afterSeconds, minOre } = once the plan is done, destroyed towers, wall segments / posts and turrets of the plan are built again on the same places (afterSeconds after the loss was noticed, with minOre spare ore, not during a fight at the base; Construction #rebuildCheck).",
+    "startAfter": 150,
+    "beforeOpening": true,
+    "armyGate": { "after": 2, "minArmy": 4 },
+    "rebuild": { "enabled": true, "afterSeconds": 30, "minOre": 150 },
+    "requires": [],
+    "minOre": 100,
+    "items": [
+      { "type": "tower", "count": 1, "distance": 60, "spread": 0, "angleOffset": 0 },
+      { "type": "tower", "count": 2, "distance": 85, "spread": 0.25, "angleOffset": 0 },
+      { "type": "tower", "count": 1, "distance": 50, "spread": 0, "angleOffset": 1.3 },
+      { "type": "tower", "count": 1, "distance": 50, "spread": 0, "angleOffset": -1.3 },
+      { "type": "funnel", "distance": 115, "gap": 44, "armPosts": 4, "flare": 0.45, "turretsPerArm": 2, "angleOffset": 0 },
+      { "type": "wall", "distance": 80, "posts": 3, "turrets": 1, "angleOffset": 1.35 },
+      { "type": "wall", "distance": 80, "posts": 3, "turrets": 1, "angleOffset": -1.35 },
+      { "type": "edgeWall", "distance": 95, "angleOffset": 1.5708, "turrets": 1, "maxLength": 360 },
+      { "type": "edgeWall", "distance": 95, "angleOffset": -1.5708, "turrets": 1, "maxLength": 360 }
+    ]
   }
 }

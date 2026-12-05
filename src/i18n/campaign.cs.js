@@ -27,6 +27,7 @@ export default {
   'campaignUi.showOnMap': 'Ukázat na mapě',
   'campaignUi.skip': 'Přeskočit',
   'campaignUi.skipWaiting': 'Čekání na ostatní',
+  'campaignUi.introWaiting': 'Ostatní hráči ještě sledují úvod… ({ready}/{total})',
   'campaignUi.skipVotesHint': 'Přeskočení musí potvrdit všichni hráči',
   'campaignUi.next': 'Další mise',
   'campaignUi.retry': 'Opakovat',

@@ -21,6 +21,7 @@ import { progressOf } from './ProductionQueue.js';
 import { MechHologram, PartHologram } from '../units/MechHologram.js';
 import { taskProgress, waitingMech, canRelease } from '../game/Repair.js';
 import { localTeam } from '../core/LocalPlayer.js';
+import { uiId, UI_ID, hasUiHighlightPrefix } from './tutorialHighlight.js'; // [UPR2e] tutorial highlight ids (slot:, part:, btn:)
 
 const PERCENT = 100;
 
@@ -78,9 +79,29 @@ export class RobotProduction {
   get queue() { return this.buildMenu.production; }
   get stock() { return this.buildMenu.economy.parts; }
 
-  #tabs(current, select, slots = MECH_SLOTS) {
-    return slots.map((s) => ({ label: t(`part.${s}`), on: s === current, onClick: () => select(s) }));
+  /**
+   * Slot tabs. [UPR2e] id = slot:<slot> (tutorial highlight); ids = part ids reachable through the tab (partIds(slot) → string[]),
+   * computed only while a tutorial highlight is active
+   */
+  #tabs(current, select, slots = MECH_SLOTS, partIds = null) {
+    // part ids are listed only for a closed tab and only when a part:<slot>:… id of that slot is highlighted (no arrays otherwise)
+    const lit = partIds !== null && hasUiHighlightPrefix(UI_ID.part);
+    return slots.map((s) => ({ label: t(`part.${s}`), on: s === current, onClick: () => select(s), id: uiId('slot', s),
+      ids: lit && s !== current && hasUiHighlightPrefix(`${UI_ID.part}${s}:`) ? partIds(s) : undefined }));
   }
+
+  /** [UPR2e] Highlight id of a part cell: part:<slot>:<set> (slot as in the tabs: factory legs / torso / arm, mech slots in the bay) */
+  #partId(slot, p) { return uiId('part', `${slot}:${p.set}`); }
+
+  /** [UPR2e] Ids of the parts a factory slot page offers (also the tier-locked ones, shown disabled) */
+  #factoryPartIds(slot) {
+    const ids = partOptions(this.catalog, slot, this.race, this.buildMenu.unlocks).map((p) => this.#partId(slot, p));
+    for (const { entry: p } of tierLockedParts(this.catalog, slot, this.race, this.buildMenu.unlocks)) ids.push(this.#partId(slot, p));
+    return ids;
+  }
+
+  /** [UPR2e] Ids of the stocked parts of a bay slot page */
+  #stockedPartIds(slot) { return this.#stocked(slot).map((p) => this.#partId(slot, p)); }
 
   /** Stock / factory slot of a mech slot: both arms are the universal 'arm' */
   #stockSlot(slot) { return ARM_SLOTS.includes(slot) ? ARMS.slot : slot; }
@@ -105,7 +126,7 @@ export class RobotProduction {
 
   /** [F1] Grid button that opens the part stock window (where parts are sold) */
   #stockItem() {
-    return { icon: PART_SALE.windowIcon, label: t('stock.open'), tip: t('stock.open.tip'), onClick: () => this.onOpenStock?.() };
+    return { id: uiId('btn', 'stock'), icon: PART_SALE.windowIcon, label: t('stock.open'), tip: t('stock.open.tip'), onClick: () => this.onOpenStock?.() };
   }
 
   #fullTip(producer) {
@@ -119,21 +140,21 @@ export class RobotProduction {
     const slot = this.factorySlot;
     const full = this.queue.isFull(producer);
     const items = partOptions(this.catalog, slot, this.race, this.buildMenu.unlocks).map((p) => ({
-      icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, disabled: full,
+      id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, disabled: full,
       tip: [this.#partTip(p, slot), t('grid.shiftBatch', { n: SHIFT_BATCH.count }), this.#fullTip(producer)].filter(Boolean).join('\n'),
       onClick: (e) => this.#queuePart(structure, slot, p, e?.shift),
     }));
     // [A15] parts of a research tier not open yet: shown disabled with the reason (Stats.tierLocked)
     for (const { entry: p, tier } of tierLockedParts(this.catalog, slot, this.race, this.buildMenu.unlocks)) {
       items.push({
-        icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, disabled: true,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, disabled: true,
         tip: [this.#partTip(p, slot), t('build.requiresTier', { tier })].filter(Boolean).join('\n'),
       });
     }
     items.push(this.#stockItem());
     return {
       title, items,
-      tabs: this.#tabs(slot, (s) => { this.factorySlot = s;this.buildMenu.hud.refresh?.(); }, PART_SLOTS),
+      tabs: this.#tabs(slot, (s) => { this.factorySlot = s;this.buildMenu.hud.refresh?.(); }, PART_SLOTS, (s) => this.#factoryPartIds(s)),
       summary: [
         { label: t('hud.queue.title'), value: `${this.queue.itemsOf(producer).length} / ${HUD.production.maxQueue}` },
         { label: t('parts.stock'), value: this.stock.total(this.team) },
@@ -210,30 +231,31 @@ export class RobotProduction {
       const left = this.#available(slot, p.path); // arms: one in stock cannot go on both sides
       const model = this.#modelFor(p, slot);
       return {
-        icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, on: this.loadout[slot] === model,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, on: this.loadout[slot] === model,
         disabled: left <= 0 && this.loadout[slot] !== model,
         tip: [this.#partTip(p, slot), left <= 0 && ARM_SLOTS.includes(slot) ? t('assembly.armOther') : ''].filter(Boolean).join('\n'),
         onClick: () => this.#choose(structure, slot, model),
       };
     });
     if (this.#optional(slot)) {
-      items.unshift({ icon: ROBOT_PRODUCTION.noArmIcon, label: t('assembly.noArm'), on: !this.loadout[slot],
+      items.unshift({ id: uiId('btn', 'noArm'), icon: ROBOT_PRODUCTION.noArmIcon, label: t('assembly.noArm'), on: !this.loadout[slot],
         tip: t('assembly.noArm.tip'), onClick: () => this.#choose(structure, slot, null) });
     }
     if (structure.assemblyDraft) { // the started choice can be dropped – the bay is free for service again
-      items.unshift({ icon: ROBOT_PRODUCTION.serviceIcons.stop, label: t('assembly.clearDraft'), tip: t('assembly.clearDraft.tip'),
+      items.unshift({ id: uiId('btn', 'clearDraft'), icon: ROBOT_PRODUCTION.serviceIcons.stop, label: t('assembly.clearDraft'), tip: t('assembly.clearDraft.tip'),
         onClick: () => this.buildMenu.submit({ type: 'setAssemblyDraft', bay: structure.eid, on: false }) });
     }
-    items.push(...this.buildMenu.gatherItems(structure)); // [R4] stance of new mechs, clear rally
+    items.push(...this.#gatherItems(structure)); // [R4] stance of new mechs, clear rally
     items.push(this.#releaseCrewItem(structure)); // [N2]
     items.push(this.#stockItem()); // [F1]
     const full = this.queue.isFull(producer);
     const complete = this.#complete;
     return {
       title, items,
-      tabs: this.#tabs(slot, (s) => { this.assemblySlot = s; this.buildMenu.hud.refresh?.(); }),
+      tabs: this.#tabs(slot, (s) => { this.assemblySlot = s; this.buildMenu.hud.refresh?.(); }, MECH_SLOTS, (s) => this.#stockedPartIds(s)),
       summary: this.#summaryRows(producer, structure),
       action: {
+        id: uiId('btn', 'assemble'),
         label: full ? t('hud.queue.full', { max: HUD.production.maxQueue }) : t('assembly.start'),
         tip: complete ? t('assembly.start.tip') : t('assembly.missing'),
         disabled: full || !complete, onClick: () => this.#queueMech(structure),
@@ -280,10 +302,19 @@ export class RobotProduction {
     return { label: t('bayCrew.title'), value: `${n} / ${BAY_CREW.capacity}`, warn: n === 0 };
   }
 
+  /** [UPR2e] BuildMenu.gatherItems (stance of new units, clear rally) with tutorial ids – BuildMenu itself sets none */
+  #gatherItems(structure) {
+    const items = this.buildMenu.gatherItems(structure);
+    if (items[0]) items[0].id = uiId('btn', 'stance');
+    if (items[1]) items[1].id = uiId('btn', 'clearRally');
+    return items;
+  }
+
   /** Grid button: every waiting crew walks out ('releaseBayCrew') */
   #releaseCrewItem(structure) {
     const n = bayCrewCount(structure);
     return {
+      id: uiId('btn', 'releaseCrew'),
       icon: BAY_CREW.releaseIcon, label: t('bayCrew.release'), disabled: n === 0,
       tip: t(n ? 'bayCrew.release.tip' : 'bayCrew.empty'),
       onClick: () => this.buildMenu.submit({ type: 'releaseBayCrew', bay: structure.eid }),
@@ -302,17 +333,17 @@ export class RobotProduction {
     const locked = Boolean(task?.mounting);
     const mounted = mech.parts[slot] ?? null;
     const items = [task
-      ? { icon: icons.stop, label: t('service.stop'), tip: t('service.stop.tip'), disabled: locked, onClick: () => this.#act(structure, { type: 'serviceCancel' }) }
-      : { icon: icons.repair, label: t('service.repair'), tip: t('service.repair.tip'), disabled: !mech.damaged,
+      ? { id: uiId('btn', 'serviceStop'), icon: icons.stop, label: t('service.stop'), tip: t('service.stop.tip'), disabled: locked, onClick: () => this.#act(structure, { type: 'serviceCancel' }) }
+      : { id: uiId('btn', 'serviceRepair'), icon: icons.repair, label: t('service.repair'), tip: t('service.repair.tip'), disabled: !mech.damaged,
         onClick: () => this.#act(structure, { type: 'serviceRepair' }) }];
     if (this.#optional(slot) && mounted) {
-      items.push({ icon: icons.removeArm, label: t('service.removeArm'), tip: t('service.removeArm.tip'), disabled: locked,
+      items.push({ id: uiId('btn', 'removeArm'), icon: icons.removeArm, label: t('service.removeArm'), tip: t('service.removeArm.tip'), disabled: locked,
         on: task?.type === 'swap' && task.slot === slot && !task.path, onClick: () => this.#act(structure, { type: 'serviceSwap', slot, path: null }) });
     }
     for (const p of this.#stocked(slot)) {
       const model = this.#modelFor(p, slot); // arms from the shared stock, model of this side
       items.push({
-        icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set,
         on: task?.type === 'swap' && task.slot === slot && task.path === model,
         disabled: locked || mounted?.stats.path === model,
         tip: [this.#partTip(p, slot), t(mounted ? 'service.swap.tip' : 'service.mount.tip')].join('\n'),
@@ -331,10 +362,10 @@ export class RobotProduction {
     items.push(this.#releaseCrewItem(structure));
     return {
       title: t('service.title', { name: title }), items,
-      tabs: this.#tabs(slot, (sl) => { this.serviceSlot = sl; this.buildMenu.hud.refresh?.(); }),
+      tabs: this.#tabs(slot, (sl) => { this.serviceSlot = sl; this.buildMenu.hud.refresh?.(); }, MECH_SLOTS, (s) => this.#stockedPartIds(s)),
       summary: rows,
       // No release during a part swap (Repair.canRelease): it has to finish or be interrupted first
-      action: { label: t('service.release'), disabled: !canRelease(structure),
+      action: { id: uiId('btn', 'serviceRelease'), label: t('service.release'), disabled: !canRelease(structure),
         tip: t(canRelease(structure) ? 'service.release.tip' : 'service.release.blocked'), onClick: () => this.#act(structure, { type: 'serviceRelease' }) },
     };
   }

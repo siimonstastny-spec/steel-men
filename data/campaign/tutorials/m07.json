@@ -1,0 +1,35 @@
+{
+  "_doc": "Tutorial steps of mission M07 (Last Night: hero escape; tips) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md, conditions docs/notes/upr2e-p1.md, UI ids upr2e-p2.md, markers upr2e-p3.md. Texts: src/i18n/campaign.tutorial.mercury.2.*.js. Guide lines are dubbed into sounds/dub/mercury/M07/t*.mp3 (i18n key dlg.M07.t*). The escape step starts when the objective `escape` turns active (after the blast); before it only tips run. The imaging pole is not taught (no research facility in M07, see docs/notes/upr2f-d2.md).",
+  "id": "m07",
+  "voice": { "campaign": "mercury", "mission": "M07" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "escape",
+      "textKey": "tutorial.m07.escape",
+      "variants": { "coopA": "tutorial.m07.escape.coopA", "coopB": "tutorial.m07.escape.coopB" },
+      "when": { "type": "objective", "id": "escape", "state": "active" },
+      "done": { "any": [ { "type": "objective", "id": "escape", "state": ["done", "failed"] }, { "type": "flag", "id": "escaped" } ] },
+      "highlight": { "zones": ["m:v1"], "units": { "hero": true, "kind": ["mech", "crew"] } },
+      "line": { "id": "t1", "speaker": "ilja", "seconds": 3.9 }
+    },
+    {
+      "id": "patrol",
+      "textKey": "tutorial.m07.patrol",
+      "keys": { "keyPatrol": "patrol" },
+      "tip": true,
+      "done": { "type": "command", "types": ["patrol"], "sinceStep": true },
+      "highlight": { "ui": ["cmd:patrol"] }
+    }
+  ]
+}

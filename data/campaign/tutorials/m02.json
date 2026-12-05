@@ -1,0 +1,100 @@
+{
+  "_doc": "Tutorial steps of mission M02 (Quota) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md; conditions / highlights / markers marked (P1/P2/P3) follow docs/campaign/tutorial-mercury.md chap. 3 (notes docs/notes/upr2e-p1|p2|p3.md). Texts: src/i18n/campaign.tutorial.mercury.1.*.js. Guide lines are dubbed into sounds/dub/mercury/M02/t*.mp3 (i18n key dlg.M02.t*). Every step has a fallback in `done` (or impliedByLater) so a condition the coach does not know yet only delays the step, never blocks the tutorial.",
+  "id": "m02",
+  "voice": { "campaign": "mercury", "mission": "M02" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "quarters",
+      "textKey": "tutorial.m02.quarters",
+      "explainKey": "tutorial.m02.quarters.explain",
+      "waitTextKey": "tutorial.m02.quarters.wait",
+      "wait": { "type": "structures", "of": ["crewQuarters"], "complete": false },
+      "done": { "type": "structures", "of": ["crewQuarters"] },
+      "highlight": { "ui": ["crewQuarters"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t1", "speaker": "engineer", "seconds": 4.5 }
+    },
+    {
+      "id": "partFactory",
+      "textKey": "tutorial.m02.partFactory",
+      "explainKey": "tutorial.m02.partFactory.explain",
+      "waitTextKey": "tutorial.m02.partFactory.wait",
+      "wait": { "type": "structures", "of": ["robotPartFactory"], "complete": false },
+      "done": { "type": "structures", "of": ["robotPartFactory"] },
+      "highlight": { "ui": ["robotPartFactory"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t2", "speaker": "engineer", "seconds": 4.9 }
+    },
+    {
+      "id": "bay",
+      "textKey": "tutorial.m02.bay",
+      "explainKey": "tutorial.m02.bay.explain",
+      "waitTextKey": "tutorial.m02.bay.wait",
+      "wait": { "type": "structures", "of": ["robotAssemblyBay"], "complete": false },
+      "done": { "type": "structures", "of": ["robotAssemblyBay"] },
+      "highlight": { "ui": ["robotAssemblyBay"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "t3", "speaker": "engineer", "seconds": 3.2 }
+    },
+    {
+      "id": "parts",
+      "textKey": "tutorial.m02.parts",
+      "impliedByLater": true,
+      "done": { "any": [ { "all": [ { "type": "command", "types": ["queuePart"], "match": { "slot": "legs" } },
+                                    { "type": "command", "types": ["queuePart"], "match": { "slot": "torso" } } ] },
+                         { "type": "command", "types": ["queueMech"] } ] },
+      "highlight": { "ui": ["slot:legs", "slot:torso", "part:legs:Basic", "part:torso:Basic"], "units": { "of": ["robotPartFactory"] }, "unitsUnless": { "type": "selected", "of": ["robotPartFactory"] } }
+    },
+    {
+      "id": "crew",
+      "textKey": "tutorial.m02.crew",
+      "impliedByLater": true,
+      "done": { "any": [ { "type": "command", "types": ["queueUnit"], "kind": "crew" }, { "type": "command", "types": ["queueMech"] } ] },
+      "highlight": { "ui": ["crew"], "units": { "of": ["crewQuarters"] }, "unitsUnless": { "type": "selected", "of": ["crewQuarters"] } }
+    },
+    {
+      "id": "crewBay",
+      "textKey": "tutorial.m02.crewBay",
+      "impliedByLater": true,
+      "done": { "any": [ { "type": "bayCrew", "atLeast": 1 }, { "type": "command", "types": ["queueMech"] } ] },
+      "highlight": { "units": { "kind": "crew" } },
+      "line": { "id": "t4", "speaker": "dispatcher", "seconds": 4.5 }
+    },
+    {
+      "id": "assemble",
+      "textKey": "tutorial.m02.assemble",
+      "done": { "any": [ { "type": "command", "types": ["queueMech"] }, { "type": "units", "kind": "mech", "atLeast": 1 } ] },
+      "highlight": { "ui": ["slot:legs", "slot:torso", "part:legs:Basic", "part:torso:Basic", "btn:assemble"], "units": { "of": ["robotAssemblyBay"] }, "unitsUnless": { "type": "selected", "of": ["robotAssemblyBay"] } }
+    },
+    {
+      "id": "firstMech",
+      "textKey": "tutorial.m02.firstMech",
+      "done": { "any": [ { "type": "units", "kind": "mech", "atLeast": 1 }, { "type": "objective", "id": "gate", "state": ["active", "done"] } ] },
+      "doneLine": { "id": "t5", "speaker": "dispatcher", "seconds": 4.5 }
+    },
+    {
+      "id": "gate",
+      "textKey": "tutorial.m02.gate",
+      "variants": { "coopA": "tutorial.m02.gate.coopA", "coopB": "tutorial.m02.gate.coopB" },
+      "when": { "type": "objective", "id": "gate", "state": ["active", "done"] },
+      "done": { "any": [ { "type": "objective", "id": "gate", "state": "done" }, { "type": "destroyed", "tag": "gate" } ] },
+      "highlight": { "entities": ["tag:gate"] },
+      "line": { "id": "t6", "speaker": "ilja", "seconds": 5 }
+    },
+    {
+      "id": "capture",
+      "textKey": "tutorial.m02.capture",
+      "when": { "type": "objective", "id": "registry", "state": ["active", "done"] },
+      "done": { "type": "objective", "id": "registry", "state": "done" },
+      "highlight": { "zones": ["m:t1"] },
+      "line": { "id": "t7", "speaker": "dispatcher", "seconds": 5.5 }
+    }
+  ]
+}

@@ -26,7 +26,8 @@ export class EconomyManager {
    */
   #settings(key) {
     const ai = this.ai;
-    const byOrder = ai.data?.buildOrders?.economy?.[ai.diff.buildOrder]?.[key];
+    // [AID1] difficulty.economyOrder: a doctrine with its own build order keeps the economy settings of this one
+    const byOrder = ai.data?.buildOrders?.economy?.[ai.diff.economyOrder ?? ai.diff.buildOrder]?.[key];
     return merge(merge(AI_BASE[key], byOrder), ai.diff[key]);
   }
 
@@ -223,6 +224,7 @@ export class EconomyManager {
     this.depositList = deposits; // [A10-base] reused by #wishes this think (slots)
     for (const v of ai.perception.own.harvesters) {
       if (ai.bb.evacuating?.has(v.eid)) continue; // [A9-F4b] running from a superweapon strike
+      if (ai.bb.fleeing?.has(v.eid)) continue; // [AID1] attacked truck driving home (Garrison harvesterGuard.flee)
       const current = this.#target(v);
       // [A10-base] a truck on a deposit that became unsafe (threat / truck lost there) moves to a free safe one
       const unsafe = current && !current.depleted && deposits.some((e) => e.deposit === current && !e.safe);
@@ -310,6 +312,7 @@ export class EconomyManager {
     this.#air(wants, now);
     this.#deepMining(wants, now);
     techOf(ai).wishes(wants, now); // [A9-F4b] DataRelay, enhancers, imaging poles, detectors, railguns, superweapon…
+    ai.garrison?.wishes(wants, now); // [AID1] Defender: guard towers at remote mined deposits (managers/Garrison.js)
     this.#surplus(wants);
     bb.wantStructures = wants;
   }

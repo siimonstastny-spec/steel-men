@@ -14,7 +14,7 @@
 // coopStatus(team, out) [K7].
 import { SCENARIO, SIM, VICTORY } from '../../config.js';
 import { ScenarioEvents } from './ScenarioEvents.js';
-import { Zones, isLive } from './Zones.js';
+import { Zones, isLive, lostFrom } from './Zones.js';
 import { Triggers } from './Triggers.js';
 import { Objectives } from './Objectives.js';
 import { Heroes } from './Hero.js';
@@ -118,6 +118,7 @@ export class Scenario {
     // tags placed by MissionSetup (unit.scnTags)
     this.tagIndex = new Map();         // tag -> live units sorted by eid (dead ones are pruned every evaluation …)
     this.tagDead = new Map();          // tag -> … and counted here (`destroyed`)
+    this.tagTeams = new Map();         // [capture] tag -> team of each member when it was tagged (parallel to tagIndex; lostFrom)
     for (const key of UNIT_LISTS) for (const u of world[key]) for (const tag of u.scnTags ?? EMPTY) this.#indexTag(u, tag);
 
     this.zones = new Zones(this);
@@ -229,13 +230,14 @@ export class Scenario {
   /** Does `ref` count its dead members (tag / hero lists – `destroyed`)? */
   keepsDead(ref) { return typeof ref === 'string' && (ref.startsWith('tag:') || ref.startsWith('@hero')); }
 
-  /** Destroyed members of a tag / hero reference (0 for other references) */
+  /** Destroyed members of a tag / hero reference (0 for other references); [capture] a tag member lost to a hostile team counts */
   deadCount(ref) {
     if (typeof ref !== 'string') return 0;
     if (ref.startsWith('tag:')) {
       let n = this.tagDead.get(ref) ?? 0;
       const list = this.tagIndex.get(ref); // dead ones not pruned yet (died since the last evaluation)
-      if (list) for (let i = 0; i < list.length; i++) if (!isLive(list[i])) n++;
+      const teams = this.tagTeams.get(ref);
+      if (list) for (let i = 0; i < list.length; i++) if (!isLive(list[i]) || lostFrom(list[i], teams[i])) n++;
       return n;
     }
     if (ref === '@hero' || ref.startsWith('@hero:')) {
@@ -252,13 +254,15 @@ export class Scenario {
   /**
    * Appends the live units of a reference to `out`, sorted by eid: 'tag:x', '@hero', '@hero:A', 'm:t1' (units standing in
    * the marker zone), 'wave:label', 'entity:id', side references. Dead members of tags / heroes: deadCount(ref).
+   * [capture] skipLost: tag / wave members lost to a hostile team (lostFrom: captured mech, defector) are left out.
    */
-  collectUnits(ref, out) {
+  collectUnits(ref, out, skipLost = false) {
     const start = out.length;
     if (typeof ref !== 'string') return out;
     if (ref.startsWith('tag:')) {
       const list = this.tagIndex.get(ref); // keyed by the whole reference: no string slicing per evaluation
-      if (list) for (let i = 0; i < list.length; i++) if (isLive(list[i])) out.push(list[i]);
+      const teams = this.tagTeams.get(ref);
+      if (list) for (let i = 0; i < list.length; i++) if (isLive(list[i]) && !(skipLost && lostFrom(list[i], teams[i]))) out.push(list[i]);
       return out; // kept in eid order
     }
     if (ref === '@hero' || ref.startsWith('@hero:')) {
@@ -270,10 +274,14 @@ export class Scenario {
       const label = ref.slice(5);
       if (typeof this.forces?.unitsOf === 'function') {
         const list = this.forces.unitsOf(label);
-        for (let i = 0; i < (list?.length ?? 0); i++) if (isLive(list[i])) out.push(list[i]);
+        const teams = this.forces.teamsOf?.(label); // [capture] parallel join teams
+        for (let i = 0; i < (list?.length ?? 0); i++) {
+          if (isLive(list[i]) && !(skipLost && teams && lostFrom(list[i], teams[i]))) out.push(list[i]);
+        }
       } else {
         const list = this.tagIndex.get(`tag:${ref}`); // fallback: wave units tagged 'wave:<label>'
-        if (list) for (let i = 0; i < list.length; i++) if (isLive(list[i])) out.push(list[i]);
+        const teams = this.tagTeams.get(`tag:${ref}`);
+        if (list) for (let i = 0; i < list.length; i++) if (isLive(list[i]) && !(skipLost && lostFrom(list[i], teams[i]))) out.push(list[i]);
       }
       this.#sortFrom(out, start);
       return out;
@@ -348,25 +356,28 @@ export class Scenario {
   #indexTag(unit, tag) {
     const key = `tag:${tag}`;
     let list = this.tagIndex.get(key);
-    if (!list) this.tagIndex.set(key, list = []);
+    let teams = this.tagTeams.get(key);
+    if (!list) { this.tagIndex.set(key, list = []); this.tagTeams.set(key, teams = []); }
     if (list.includes(unit)) return;
     let i = list.length;
     while (i > 0 && (list[i - 1].eid ?? 0) > (unit.eid ?? 0)) i--;
     list.splice(i, 0, unit);
+    teams.splice(i, 0, unit.team); // [capture] the team it joins with (lostFrom)
   }
 
   /** Every evaluation: dead tagged units leave the lists (their objects are freed) and are counted in tagDead */
   #pruneTags() { this.tagIndex.forEach(this.#pruneTag); } // order does not matter: each list is independent
 
   #pruneTag = (list, key) => { // one closure per scenario, no allocation per call
+    const teams = this.tagTeams.get(key); // [capture] kept parallel to the list
     let w = 0;
     let dead = 0;
     for (let i = 0; i < list.length; i++) {
-      if (isLive(list[i])) list[w++] = list[i];
-      else dead++;
+      if (isLive(list[i])) { teams[w] = teams[i]; list[w++] = list[i]; } else dead++;
     }
     if (!dead) return;
     list.length = w;
+    teams.length = w;
     this.tagDead.set(key, (this.tagDead.get(key) ?? 0) + dead);
   };
 
@@ -538,12 +549,13 @@ export class Scenario {
   setOwner(unit, team) {
     if (!unit || unit.team === team || !isLive(unit)) return;
     unit.team = team;
+    this.#rejoin(unit); // [capture] a scripted owner change is no loss for the unit's groups (lostFrom)
     if (this.isHuman(team)) { // [K3a] the player's now (Forces drops it; a K3b convoy mark stays)
       if (unit.scnDriven === true) unit.scnDriven = false;
       if (unit.crew?.scnDriven === true) unit.crew.scnDriven = false;
       unit.scnUnarmed = false;
     }
-    if (unit.crew && typeof unit.crew === 'object') { unit.crew.team = team; unit.crew.refreshTeamColor?.(); }
+    if (unit.crew && typeof unit.crew === 'object') { unit.crew.team = team; this.#rejoin(unit.crew); unit.crew.refreshTeamColor?.(); }
     if ('order' in unit) unit.order = null;
     clearQueue(unit); // [K3a] queued orders of the old owner end too (vehicles, mechs, crews)
     if (unit.isMech) { // [K3a] a mech keeps its previous owner's paint otherwise (as scripts/defectHalf.js repaint)
@@ -551,6 +563,16 @@ export class Scenario {
       if (unit.parts) for (const key in unit.parts) unit.parts[key].paintTeam = undefined;
     }
     unit.refreshTeamColor?.();
+  }
+
+  /** [capture] Records the unit's current team as its join team in its tag lists and wave labels (setOwner only, rare) */
+  #rejoin(unit) {
+    for (const tag of unit.scnTags ?? EMPTY) {
+      const key = `tag:${tag}`;
+      const i = this.tagIndex.get(key)?.indexOf(unit) ?? -1;
+      if (i >= 0) this.tagTeams.get(key)[i] = unit.team;
+    }
+    this.forces?.rejoin?.(unit);
   }
 
   setRelation(aRef, bRef, rel, cause = 'action') {
@@ -824,6 +846,7 @@ export class Scenario {
     this.events.dispose();
     this.tagIndex.clear();
     this.tagDead.clear();
+    this.tagTeams.clear();
     this.pending.length = 0;
   }
 }

@@ -4,11 +4,12 @@
 //     items:   [{ icon, label, tip, hotkey, disabled, on, pending, onClick, onContext } | null (empty slot)]
 //              onClick receives { shift } (modifier keys of the click)
 //              id (building / vehicle / part id from stats.json) → data-id; the tutorial highlight (tutorialHighlight.js) marks by it
-//     tabs:    [{ label, on, onClick, ids? }]         optional row above the cells; ids = item ids reachable through this tab
-//              (the tab is highlighted when a highlighted item is not on the current page)
+//     tabs:    [{ label, on, onClick, id?, ids? }]    optional row above the cells; ids = item ids reachable through this tab
+//              (the tab is highlighted when a highlighted item is not on the current page); id = the tab's own id
+//              (data-id, e.g. 'slot:torso' – the tab pulses when that id is highlighted and the tab is not the open one)
 //     back:    () => {}                               optional "back" button in the title
 //     summary: [{ label, value, warn }]               optional rows under the cells
-//     action:  { label, tip, disabled, onClick }      optional wide button at the bottom
+//     action:  { label, tip, disabled, onClick, id? } optional wide button at the bottom (id → data-id, e.g. 'btn:assemble')
 // The DOM is rebuilt only when the visible content changes, so buttons keep hover / focus between refreshes.
 import { t, onLanguageChange } from '../i18n/i18n.js';
 import { HUD_LABEL, ICON_RENDERER, TUTORIAL_FX } from '../config.js';
@@ -196,8 +197,10 @@ export class OptionGrid {
     const marked = getUiHighlight();
     const hit = (id) => Boolean(marked) && id !== undefined && marked.includes(id);
     const cellHit = marked ? items.some((it) => it && hit(it.id)) : false;
-    const tabHit = marked && !cellHit ? tabs.map((tb) => Boolean(!tb.on && tb.ids?.some(hit))) : [];
-    const dimming = cellHit || tabHit.includes(true);
+    // [UPR2e] a tab pulses for its own id (slot:torso) or, while no cell of this page is highlighted, for an item reachable through it
+    const tabHit = marked ? tabs.map((tb) => Boolean(!tb.on && (hit(tb.id) || (!cellHit && tb.ids?.some(hit))))) : [];
+    const actionHit = marked && action ? hit(action.id) : false;
+    const dimming = cellHit || tabHit.includes(true) || actionHit;
     for (let i = 0; i < slots; i++) {
       const it = items[i];
       if (!it) { cells.push('<button class="hud-cell empty" tabindex="-1"></button>'); continue; }
@@ -213,11 +216,11 @@ export class OptionGrid {
     const head = title || back
       ? `<h3${codeAttr('grid', items.reduce((n, it) => n + (it ? 1 : 0), 0))}>${esc(title)}${back ? `<button class="hud-back" data-back="1">${esc(t('grid.back'))}</button>` : ''}</h3>` : '';
     const tabRow = tabs.length
-      ? `<div class="hud-tabs">${tabs.map((tb, i) => `<button class="${[tb.on ? 'on' : '', tabHit[i] ? TUTORIAL_FX.tabClass : ''].join(' ').trim()}" data-tab="${i}">${esc(tb.label)}</button>`).join('')}</div>` : '';
+      ? `<div class="hud-tabs">${tabs.map((tb, i) => `<button class="${[tb.on ? 'on' : '', tabHit[i] ? TUTORIAL_FX.tabClass : ''].join(' ').trim()}" data-tab="${i}"${tb.id !== undefined ? ` data-id="${esc(tb.id)}"` : ''}>${esc(tb.label)}</button>`).join('')}</div>` : '';
     const sum = summary.length
       ? `<div class="hud-summary" data-scroll-key="summary">${summary.map((r) => `<div class="${r.warn ? 'warn' : ''}"><span>${esc(r.label)}</span><b>${esc(r.value)}</b></div>`).join('')}</div>` : '';
     const act = action
-      ? `<button class="hud-action" data-action="1" title="${esc(action.tip)}" ${action.disabled ? 'disabled' : ''}>${esc(action.label)}</button>` : '';
+      ? `<button class="hud-action${actionHit ? ` ${TUTORIAL_FX.pulseClass}` : ''}" data-action="1"${action.id !== undefined ? ` data-id="${esc(action.id)}"` : ''} title="${esc(action.tip)}" ${action.disabled ? 'disabled' : ''}>${esc(action.label)}</button>` : '';
     return `${head}${tabRow}<div class="hud-grid" data-scroll-key="grid">${cells.join('')}</div>${sum}${act}`;
   }
 

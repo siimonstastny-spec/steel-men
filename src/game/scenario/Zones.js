@@ -16,6 +16,14 @@ const LIST_KIND = [ZONE_KIND.mech, ZONE_KIND.vehicle, ZONE_KIND.crew, ZONE_KIND.
 
 export const isLive = (u) => !!u && !u.destroyed && !u.dead && !u.removed;
 
+/**
+ * [capture] A group member (tag / wave) the group lost without it dying: it now belongs to another team than `team`, the one
+ * it had when it joined – enemy, ally or neutral alike (a crew captured the crewless mech). An owner change made by the
+ * scenario itself (Scenario.setOwner: action, defectHalf, clanJoins) is no loss: setOwner moves the join team along.
+ * A lost member counts as destroyed for that group (`destroyed`, `alive`, `waveAlive`); `captured` still sees it.
+ */
+export const lostFrom = (u, team) => u.team !== team;
+
 export class Zones {
   /** @param {import('./Scenario.js').Scenario} sc */
   constructor(sc) {

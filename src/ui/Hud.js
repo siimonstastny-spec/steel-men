@@ -19,6 +19,7 @@ import { getStats } from '../data/Stats.js';
 import { t, getLanguage } from '../i18n/i18n.js';
 import { keyLabel, TARGETED_ORDERS } from '../input/CommandInput.js';
 import { OptionGrid } from './OptionGrid.js';
+import { uiId } from './tutorialHighlight.js'; // [UPR2e] cmd:<name> ids of command cells (tutorial highlight)
 import { setHtmlKeepScroll } from './scrollKeep.js';
 import { SelectionPanel } from './SelectionPanel.js';
 import { UnitOverlays } from './UnitOverlays.js';
@@ -573,6 +574,7 @@ export class Hud {
       }
       const keyText = key ? keyLabel(key) : '';
       const it = this.cmdItemPool[i];
+      it.id = uiId('cmd', name); // [UPR2e] stays cmd:repair also while the cell shows "stop repair"
       // Long key names (Delete) are not drawn in the corner – they would be a second text next to the label; the tooltip has them
       it.icon = HUD.commandIcons[look] ?? '';
       it.label = label;

@@ -13,6 +13,8 @@
 //   lobby.state  { code, name, kicked?: [playerId], hostId, seats: [{ team, controller: 'human'|'ai'|'open', playerId, nickname, race, color, ready,
 //                  open (false = the seat is not in the game), alliance (id, equal = allies),
 //                  difficulty (AI seats only: 'easy'|'normal'|'hard'),
+//                  doctrine (AI seats only [AID1]: AID1.doctrines id or AID1.random = the choice; unknown → AID1.fallback;
+//                  Random is resolved from the match seed by main.js, never published),
 //                  aiName + avatar (AI seats only [N6]: call sign and avatar index, chosen by the host) }],     [N5b] TEAMS.length seats
 //                  settings, v, hostLeft? }
 //   [N5b] host only: setSeatOpen(team, bool) / setSeatAlliance(team, id) / setAllianceLayout(ids) (ids in order of the open seats)
@@ -29,10 +31,10 @@
 //                             speed [N4]: one of GAME_SPEED.options, anything else is dropped,
 //                             prebuild [N8]: minutes, one of PREBUILD.options (0 = off), anything else is dropped,
 //                             startSet [N15]: start set id of stats.json (unknown = the default set))
-//   lobby.addAi(team, {difficulty, race, color}) / removeAi(team) / setAi(team, {difficulty?, race?, color?})  host only
+//   lobby.addAi(team, {difficulty, race, color, doctrine}) / removeAi(team) / setAi(team, {difficulty?, race?, color?, doctrine?})  host only
 //   lobby.start()             host only, all human seats ready (AI seats count as ready) → 'start' to everyone
 //   onStart payload: { settings, seats, seed, localTeam, startAtMs, hostId, code, players: [{team, playerId, name}],
-//                      aiSeats: [{team, difficulty}],
+//                      aiSeats: [{team, difficulty, doctrine, aiName, avatar}],
 //                      channel, transport, selfId }   – channel stays open for the Lockstep
 //   lobby.leave()
 // [A2-net] Continue lobby (saved multiplayer game, docs/notes/a2-net.md, contract docs/blocks/A2-contract.md §2):
@@ -68,7 +70,8 @@
 //   start(): payload.coop = { choice, gen }, the seats keep their index (no packing); continue: save of a co-op mission
 //   (settings.campaign.coop), both seats human, no AI fill. Errors of join() carry err.key.
 import { NET_SECURITY } from './netSecurity.js'; // [MP-SEC]
-import { NET, TEAMS, LOBBY, PROFILE, AIMENU, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, PREBUILD, UI_SMALL, MENU, ORE_MULTIPLIER, START_MULTIPLIER, START_RESEARCH, ECONOMY, SIM_VERSION, NET_CONTINUE, MAP_MODES, SUPERWEAPON, SPECTATORS, COOP, COOP_UI } from '../config.js';
+import { normalizeDoctrineChoice } from '../ai/Doctrine.js'; // [AID1]
+import { NET, TEAMS, LOBBY, PROFILE, AIMENU, AID1, GAME_SPEED, PLAYERS_UI, AI_PLAYERS, PREBUILD, UI_SMALL, MENU, ORE_MULTIPLIER, START_MULTIPLIER, START_RESEARCH, ECONOMY, SIM_VERSION, NET_CONTINUE, MAP_MODES, SUPERWEAPON, SPECTATORS, COOP, COOP_UI } from '../config.js';
 import { ensureFingerprint, isCompatible } from '../core/SaveStore.js'; // [A2-net]
 import { SaveSender, SaveReceiver, encodeSave } from './SaveTransfer.js'; // [A2-net]
 import { loadMapCatalog, validMapChoice, isRandomMap, pickRandomMap, maxMapPlayers } from '../game/MapCatalog.js'; // [W5a] Random map
@@ -104,7 +107,7 @@ const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const NICK_MAX = PROFILE.nicknameMaxLength; // [LOBBY_LIST] same limit as the profile and the game list
 const RACE_MAX = 32;
 // [A2-net] start settings that belong to the seats or to one client: not shown as locked lobby settings of a continue lobby
-const CONTINUE_SEAT_KEYS = new Set(['races', 'colors', 'seats', 'aiDifficulty', 'aiNames', 'avatars', 'avatarImgs', 'seed', 'localTeam', 'isHost', 'multiplayer', 'playerCount', 'alliances']);
+const CONTINUE_SEAT_KEYS = new Set(['races', 'colors', 'seats', 'aiDifficulty', 'aiDoctrine', 'aiNames', 'avatars', 'avatarImgs', 'seed', 'localTeam', 'isHost', 'multiplayer', 'playerCount', 'alliances']);
 
 /** [LOBBY_LIST] Game name as shown / published: no control or bidi characters, trimmed, at most LOBBY.nameMaxLength */
 export function cleanGameName(name) {
@@ -221,6 +224,7 @@ const newSeat = (team) => ({
 function clearSeat(seat) {
   Object.assign(seat, { controller: 'open', playerId: null, nickname: '', race: null, color: null, ready: false });
   delete seat.difficulty;
+  delete seat.doctrine; // [AID1]
   delete seat.aiName; // [N6]
   delete seat.avatar;
   return seat;
@@ -542,17 +546,17 @@ export class Lobby {
     this.#recompute(true);
   }
 
-  /** Host only: a free seat becomes a computer player { difficulty, race, color } (all optional, validated) */
-  async addAi(team, { difficulty, race, color } = {}) {
+  /** Host only: a free seat becomes a computer player { difficulty, race, color, doctrine } (all optional, validated) */
+  async addAi(team, { difficulty, race, color, doctrine } = {}) {
     const seat = this.#hostSeat(team);
     if (seat.controller !== 'open' || !seat.open || this.isCoop) return; // [K7-net] no AI seat in co-op
     Object.assign(clearSeat(seat), { controller: 'ai', ready: true });
-    if (this.isContinue) { // [A2-net] race / colour fixed; an original AI seat gets its own call sign back
+    if (this.isContinue) { // [A2-net] race / colour fixed; an original AI seat gets its own call sign (and doctrine choice) back
       const o = this.contOrig[team];
-      this.#applyAiFields(seat, { difficulty: difficulty ?? o?.difficulty ?? AIMENU.defaultDifficulty });
+      this.#applyAiFields(seat, { difficulty: difficulty ?? o?.difficulty ?? AIMENU.defaultDifficulty, doctrine: doctrine ?? o?.doctrine ?? AID1.defaultChoice });
       if (o?.aiName) { seat.aiName = o.aiName; seat.avatar = o.avatar; } else this.#assignAiName(seat);
     } else {
-      this.#applyAiFields(seat, { difficulty: difficulty ?? AIMENU.defaultDifficulty, race, color });
+      this.#applyAiFields(seat, { difficulty: difficulty ?? AIMENU.defaultDifficulty, race, color, doctrine: doctrine ?? AID1.defaultChoice });
       this.#assignAiName(seat);
     }
     this.#recompute(true);
@@ -609,11 +613,11 @@ export class Lobby {
     return lobbyStartProblem(this.state.seats, { mapPlayers: this.isContinue ? null : this.mapSeatLimit(), spectators: this.spectatorCount() }); // [A4-SIM]
   }
 
-  /** Host only: change of an AI seat. patch = { difficulty?, race?, color? } */
+  /** Host only: change of an AI seat. patch = { difficulty?, race?, color?, doctrine? } */
   async setAi(team, patch) {
     const seat = this.#hostSeat(team);
     if (seat.controller !== 'ai') return;
-    this.#applyAiFields(seat, this.isContinue ? { difficulty: patch?.difficulty } : (patch ?? {})); // [A2-net] race / colour fixed
+    this.#applyAiFields(seat, this.isContinue ? { difficulty: patch?.difficulty, doctrine: patch?.doctrine } : (patch ?? {})); // [A2-net] race / colour fixed
     this.#recompute(true);
   }
 
@@ -691,7 +695,7 @@ export class Lobby {
 
   #occupant(seat) {
     if (seat.controller === 'human' && seat.playerId) return { pid: seat.playerId };
-    if (seat.controller === 'ai') return { ai: { difficulty: seat.difficulty, aiName: seat.aiName, avatar: seat.avatar } };
+    if (seat.controller === 'ai') return { ai: { difficulty: seat.difficulty, doctrine: seat.doctrine, aiName: seat.aiName, avatar: seat.avatar } };
     return null;
   }
 
@@ -700,7 +704,7 @@ export class Lobby {
     if (!occ) return;
     if (occ.ai) {
       Object.assign(seat, { controller: 'ai', ready: true });
-      for (const k of ['difficulty', 'aiName', 'avatar']) if (occ.ai[k] !== undefined) seat[k] = occ.ai[k];
+      for (const k of ['difficulty', 'doctrine', 'aiName', 'avatar']) if (occ.ai[k] !== undefined) seat[k] = occ.ai[k];
       return;
     }
     seat.controller = 'human';
@@ -742,6 +746,7 @@ export class Lobby {
       });
       orig.push(ai ? {
         difficulty: AIMENU.difficulties.includes(s.aiDifficulty?.[team]) ? s.aiDifficulty[team] : AIMENU.defaultDifficulty,
+        doctrine: normalizeDoctrineChoice(s.aiDoctrine?.[team]), // [AID1] an older save has none = Balanced
         aiName: s.aiNames?.[team] ?? null, avatar: s.avatars?.[team] ?? null,
       } : null);
     }
@@ -771,7 +776,7 @@ export class Lobby {
       seat.alliance = c.alliance;
       const o = cont.orig[seat.team];
       if (o) {
-        Object.assign(seat, { controller: 'ai', ready: true, difficulty: o.difficulty });
+        Object.assign(seat, { controller: 'ai', ready: true, difficulty: o.difficulty, doctrine: o.doctrine });
         if (o.aiName) { seat.aiName = o.aiName; seat.avatar = o.avatar; }
       }
     }
@@ -795,6 +800,7 @@ export class Lobby {
       const o = this.contOrig[s.team];
       Object.assign(s, { controller: 'ai', ready: true, playerId: null, nickname: '' });
       s.difficulty = o?.difficulty ?? (AIMENU.difficulties.includes(NET_CONTINUE.aiFallbackDifficulty) ? NET_CONTINUE.aiFallbackDifficulty : AIMENU.defaultDifficulty);
+      s.doctrine = o?.doctrine ?? AID1.defaultChoice; // [AID1] a new AI seat: the default choice
       if (o?.aiName) { s.aiName = o.aiName; s.avatar = o.avatar; } else this.#assignAiName(s, seats);
     }
     if (lobbyStartProblem(seats, { spectators: this.spectatorCount() })) throw new Error(t('lobby.error.notReady')); // [A4-SIM]
@@ -1006,8 +1012,9 @@ export class Lobby {
     seat.avatar = id.avatar;
   }
 
-  #applyAiFields(seat, { difficulty, race, color }) {
+  #applyAiFields(seat, { difficulty, race, color, doctrine }) {
     if (AIMENU.difficulties.includes(difficulty)) seat.difficulty = difficulty;
+    if (doctrine !== undefined) seat.doctrine = normalizeDoctrineChoice(doctrine); // [AID1] unknown → AID1.fallback
     if (typeof race === 'string' && race) seat.race = race.slice(0, RACE_MAX);
     if (typeof color === 'string' && COLOR_RE.test(color)) seat.color = color.toLowerCase();
   }
@@ -1307,6 +1314,7 @@ export class Lobby {
         s.nickname = '';
         s.ready = true;
         if (!AIMENU.difficulties.includes(s.difficulty)) s.difficulty = AIMENU.defaultDifficulty;
+        s.doctrine = s.doctrine === undefined ? AID1.defaultChoice : normalizeDoctrineChoice(s.doctrine); // [AID1]
         const id = cleanAiIdentity(s);
         if (id) { s.aiName = id.name; s.avatar = id.avatar; } else this.#assignAiName(s, seats); // [N6] never without a call sign
       }
@@ -1434,7 +1442,7 @@ export class Lobby {
       // [MP-LEAVE] name = lobby nickname (Lockstep.nameOf: "player X left" messages)
       players: seats.filter((s) => s.controller === 'human' && s.playerId).map((s) => ({ team: s.team, playerId: s.playerId, name: s.nickname ?? '' })),
       // computer players (main.js creates the AI only on the host: info.hostId === info.selfId)
-      aiSeats: seats.filter((s) => s.controller === 'ai').map((s) => ({ team: s.team, difficulty: s.difficulty ?? AIMENU.defaultDifficulty, aiName: s.aiName ?? null, avatar: s.avatar ?? null })),
+      aiSeats: seats.filter((s) => s.controller === 'ai').map((s) => ({ team: s.team, difficulty: s.difficulty ?? AIMENU.defaultDifficulty, doctrine: normalizeDoctrineChoice(s.doctrine), aiName: s.aiName ?? null, avatar: s.avatar ?? null })),
       // [UISMALL] thumbnail of each seat's human ('' = silhouette), same order as seats; read now, while the peers are known
       avatarImgs: seats.map((s) => (s.controller === 'human' ? this.avatarOf(s.playerId) : '')),
       channel: this.channel,

@@ -395,7 +395,10 @@ export function partStats(path, slot, ownerRace = null, team = null) {
 
   // [R2] mobility race modifiers belong to the mech's owner (composeMech), not to the faction that made the part
   applyRaceModifiers(part, s.races?.[race]?.modifiers, { mobility: false });
-  return applyResearch(applyOverride(part, s.overrides?.[path]), 'part', team);
+  const resolved = applyOverride(part, s.overrides?.[path]);
+  // Global mech balance vs vehicles / structures (rules.mechModifiers: cost, buildTime, hp, armor) – after faction and overrides
+  applyRaceModifiers(resolved, s.rules.mechModifiers, { mobility: false });
+  return applyResearch(resolved, 'part', team);
 }
 
 /**
@@ -436,8 +439,7 @@ export function composeMech(parts, bonuses = {}, ownerRace = null) {
 
   // Assembly belongs to the faction of the chassis (legs, else torso); parts already carry their own modifiers
   const race = legs?.race ?? parts.torso?.race ?? null;
-  const assembly = { cost: structuredClone(s.rules.mechAssembly.cost), buildTime: s.rules.mechAssembly.buildTime };
-  applyRaceModifiers(assembly, s.races?.[race]?.modifiers);
+  const assembly = mechAssemblyStats(race);
 
   return {
     race,
@@ -461,11 +463,13 @@ export function composeMech(parts, bonuses = {}, ownerRace = null) {
   };
 }
 
-/** Cost and time of assembling a mech from finished parts (rules.mechAssembly with the race modifiers) */
+/** Cost and time of assembling a mech from finished parts (rules.mechAssembly with the race and global mech modifiers) */
 export function mechAssemblyStats(race) {
   const s = getStats();
   const assembly = { cost: structuredClone(s.rules.mechAssembly.cost), buildTime: s.rules.mechAssembly.buildTime };
   applyRaceModifiers(assembly, s.races?.[race]?.modifiers);
+  const m = s.rules.mechModifiers;
+  if (m) applyRaceModifiers(assembly, { cost: m.cost, buildTime: m.buildTime });
   return assembly;
 }
 

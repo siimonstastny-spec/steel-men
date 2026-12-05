@@ -325,14 +325,14 @@ export class Lockstep {
    * @param {{onProgress?: Function}} [o]
    * @returns {Promise<{ok: boolean, timedOut: boolean, cancelled?: boolean, missing: number[], left: number[]}>}
    */
-  waitForAllContinue({ onProgress = null } = {}) {
+  waitForAllContinue({ onProgress = null, extraMs = 0 } = {}) { // [M05] extraMs: the mission intro the others may still watch
     if (this.stopped) return Promise.resolve({ ok: false, cancelled: true, timedOut: false, missing: [], left: [] });
     if (this.contBarrier) return Promise.reject(new Error('waitForAllContinue already running'));
     this.selfReady = true;
     this.selfContinued = true;
     this.#emitStates();
     return new Promise((resolve) => {
-      this.contBarrier = { resolve, onProgress, startedAt: this.now(), timer: null };
+      this.contBarrier = { resolve, onProgress, startedAt: this.now(), timer: null, extraMs: Math.max(0, extraMs || 0) };
       this.contBarrier.timer = setInterval(() => this.#tickContinue(), Math.max(NET.minPumpMs, this.cfg.readyResendMs));
       this.#sendReady(true);
       this.#tickContinue();
@@ -389,7 +389,7 @@ export class Lockstep {
     try { b.onProgress?.({ ready: waited.length - missing.length, total: waited.length, missing, players: this.playerStates() }); } catch (err) { console.error(err); }
     if (!missing.length) {
       this.#endContinue({ ok: true, timedOut: false, missing: [], left: [...this.status.left] });
-    } else if (this.now() - b.startedAt >= this.scfg.continueTimeoutMs) {
+    } else if (this.now() - b.startedAt >= this.scfg.continueTimeoutMs + b.extraMs) {
       this.#endContinue({ ok: false, timedOut: true, missing, left: [...this.status.left] });
     }
   }

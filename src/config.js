@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v42';
+export const GAME_VERSION = 'v43';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -415,6 +415,7 @@ export const LOADING = {
     countdownMs: 10000,        // the Continue button shows the seconds left of autoContinueMs during its last this many ms
     countdownStepMs: 250,      // how often the countdown text is refreshed
     continueTimeoutMs: 75000,  // Lockstep.waitForAllContinue: longest wait for the others' Continue before the match goes on (> autoContinueMs)
+    introTimeoutFactor: 1.5,   // [M05] the barrier also waits mission intro seconds × this (a slow / hidden tab plays it longer)
   },
 };
 
@@ -598,6 +599,38 @@ export const AIMENU = {
   defaultDifficulty: 'normal',
 };
 // --- [AIMENU] end ---
+// --- [AID1] AI doctrines (docs/roadmap/ai-doctrines.md; data/ai/doctrines.json, src/ai/Doctrine.js) ---
+// Seat / settings field: `doctrine` (lobby seat, New game row) and settings.aiDoctrine[team] = the CHOICE (id | random, also in
+// saves); main.js resolves it (resolveDoctrine: match seed + team) into game.aiDoctrineOf[team] for createAi and the stats bar.
+// i18n: ai.doctrine.<id>.<raceKey> = story name, ai.doctrine.<id>.hint = style bubble, ai.doctrine.random(.hint).
+export const AID1 = {
+  doctrines: ['balanced', 'defender', 'vehicles'], // UI order; each id has an entry in data/ai/doctrines.json
+  random: 'random',        // choice that is resolved from the match seed at the start (secret in the lobby)
+  defaultChoice: 'random', // a new AI seat
+  fallback: 'balanced',    // unknown / missing (old saves, older clients, campaign, debug harnesses) = today's AI
+  // steelMen.tour.markdown(): wins per doctrine by match length – bucket upper bounds in sim s (≤ 15 min, 15–30, 30+)
+  lengthBuckets: [900, 1800],
+  // AID1 task 2 – doctrine behaviour (docs/notes/aid1-behaviour.md; balance values live in data/ai/doctrines.json).
+  // Manager intervals (s, × difficulty.thinkScale): Garrison (base patrol + harvester guard), Prowl (deposit patrols),
+  // Metrics (character metrics in ai.metrics – read-only, runs for every non-campaign AI incl. Balanced)
+  intervals: { garrison: 2, prowl: 2, metrics: 5 },
+  edgeDistance: 110,       // u – a known enemy building this far from its base centre (known HQ, else nearest map start) is an edge building
+  metricsMinArmy: 4,       // army units before the vehicle share is sampled (an empty army says nothing)
+  garrisonHomeRadius: 1.5, // × AI.baseRadius – a garrison unit on patrol this close to the HQ counts as "patrolling at home"
+  guardTowerRadius: 45,    // u – an own tower this close to a remote mined deposit guards it (no further guard tower there)
+  guardTowerOffset: 18,    // u – a guard tower is wanted this far from the deposit towards the HQ
+  prowlArrival: 40,        // u – a deposit patrol reached its deposit
+  prowlEnemyRadius: 90,    // u – enemies / known armed buildings this close to a deposit (seen or remembered)
+  fleeHomeDistance: 35,    // u – a fleeing truck (harvesterGuard.flee) drives to this far from the HQ, on its own side
+  truckHitHp: 0.5,         // HP a truck must lose between two Garrison scans to count as attacked (regeneration / rounding)
+  rebuildScanSeconds: 5,   // s – defence plan rebuild (defense.json plan.rebuild): how often the built pieces are checked
+  rebuildSegmentRadius: 2, // u – an own wall segment this close to a remembered segment's centre still stands
+  rebuildMaxFails: 3,      // rebuild rounds in a row that build nothing, then no more tries until what is missing changes
+  rebuildSearchFactor: 3,  // × AI.placement.defenseSearchRadius – a rebuilt tower takes the nearest free spot this far around the old one
+  // fallbacks of doctrine keys the data normally sets (doctrines.json)
+  defaults: { legSeconds: 60, points: 4, mechShareSlack: 1 },
+};
+// --- [AID1] end ---
 // --- [AI] classic computer player (src/ai/, data/ai/*.json, docs/AI.md) ---
 /**
  * Technical constants of the AI. Everything that differs between difficulties or factions is data
@@ -1792,6 +1825,28 @@ export const TUTORIAL_FX = {
   // menu cell highlight (hud.css): ring colour, dim of the other cells
   dimOpacity: 0.55,
   pulseSeconds: 1.1,           // CSS animation period of the cell / tab / arrow
+  arrowBehindPenalty: 1000,    // a target behind the camera counts as this much further (screen-distance², "nearest out of view")
+  // [UPR2e-P3] setPoints / setZones / setEntities (TutorialMarkers.js)
+  pointMax: 8,                 // setPoints keeps at most this many points
+  zoneMax: 4,                  // setZones keeps at most this many zones
+  zoneSegmentsPerSide: 20,     // the zone outline follows the terrain: vertices per side of the rectangle
+  zoneBandRatio: 0.02,         // outline thickness = longer side × this, clamped to zoneBandMin..zoneBandMax (world units)
+  zoneBandMin: 1.2,
+  zoneBandMax: 3,
+  zoneBandMaxShare: 0.25,      // ...and at most this share of the shorter side (tiny zones)
+  zoneLift: 0.3,               // outline height above the terrain
+  zoneMinimapBorderPx: 2,      // zone rectangle on the minimap (base px, × --hud-scale)
+  zoneMinimapFillPercent: 12,  // its fill: share of the tutorial colour
+  entityMax: 24,               // setEntities highlights at most this many live units / buildings
+  entityRefreshSeconds: 0.5,   // tag / entity references are resolved again this often (units appear / die)
+  entityFallbackHalf: 3,       // half size of an entity without footprint and radius (world units)
+  entityOutlineMinHalf: 6,     // footprint half side from this size: outline of the footprint; smaller: ring
+  entityOutlineMax: 8,         // outlines at once (instanced bars, 4 per outline); more entities get a big ring
+  entityOutlineWidth: 1.2,     // outline thickness (world units)
+  entityOutlinePad: 1.5,       // outline distance from the footprint edge
+  entityOutlinePulse: 1,       // the outline moves outwards by this much at the top of the pulse
+  entityRingScale: 1.4,        // ring radius = entity half size × this (at least unitRingRadius)
+  entityRingMax: 14,           // ...and at most this
 };
 // --- [UPR2b] end ---
 
@@ -3842,7 +3897,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 24; // 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 26; // 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -3868,7 +3923,7 @@ export const SAVE = {
   fingerprintFiles: [
     './data/stats.json', './parts.json', './data/buildingStyles.json',
     './data/ai/difficulty.json', './data/ai/buildOrders.json', './data/ai/armies.json', './data/ai/defense.json',
-    './data/ai/research.json',
+    './data/ai/research.json', './data/ai/doctrines.json', // [AID1] doctrine layers change the AI that replays a save
   ],
 };
 // --- [J1] end ---
@@ -4193,7 +4248,9 @@ export const SCENARIO = {
   baseGap: 10,                 // world units – free lane between buildings of an auto-laid base
   baseScanStep: 2,             // world units – candidate grid step of BasePlacer.layoutBase
   baseDefaultHalf: 12,         // world units – half side of a building without a footprint
-  baseClearHalf: 14,           // world units – free square in the middle of a base laid around a start
+  baseClearHalf: 14,           // world units – smallest free square in the middle of a base laid around a start
+  baseClearUnitMargin: 14,     // world units – a start base keeps this much free beyond the outermost spawn ring of its units (≈ biggest unit radius + clearance)
+  baseRoadHalf: 16,            // world units – half width of the 4 free roads from the middle of a start base out of it (≥ biggest unit radius 13.8 + clearance)
   entityDefaultHalf: 10,       // world units – half side of an entity spawned at a point (no marker rect)
   entityDefaultHeight: 10,     // world units – block height without visual.height
   entityWallLift: 1,           // world units – an entity block on wall cells stands this much above the highest wall
@@ -4865,5 +4922,6 @@ export const TUTORIAL = {
   otherCampaignOpacity: 0.55,  // campaign cards other than the recommended one while the recommendation holds
   idPattern: /^[a-z0-9_-]{1,32}$/i, // mission field `tutorial` = data/campaign/tutorials/<id>.json
   dataUrl: 'data/campaign/tutorials/', // + <id>.json (tools/validate-missions.mjs checks the file exists)
+  cmdLogSize: 256,             // [UPR2e] ring of own executed commands the step conditions count (TutorialCoach, `command` atLeast / sinceStep)
 };
 // --- [UPR2b] tutorial end ---

@@ -73,6 +73,7 @@ export class Minimap {
     this.overlay = null;
     this.trail = null;
     this.markers = null;          // [C1-4] setMarkers()
+    this.layer = null;            // [K5] setLayer()
     this.radarRace = undefined;   // race the radar layers were built for
     this.radarColor = RADAR.fallbackColor; // stats are not loaded yet here: the race colour is applied lazily in update()
     this.#buildLayers();
@@ -121,6 +122,7 @@ export class Minimap {
     this.canvas = null;
     this.onFocus = null;
     this.markers = null;
+    this.layer = null;
   }
 
   // ---------- coordinates ----------
@@ -434,6 +436,7 @@ export class Minimap {
     const half = n / 2;
     ctx.clearRect(0, 0, n, n);
     ctx.drawImage(this.background, 0, 0, n, n);
+    if (this.layer) { this.layer.draw(ctx, n, this.res, this.time); ctx.globalAlpha = 1; } // [K5] map mechanics, under the fog of war
     const fog = this.#fogImage();
     if (fog) {
       // The fog grid covers whole cells, possibly a bit more than the map
@@ -492,6 +495,12 @@ export class Minimap {
    * e.g. ObjectiveMarkers). The array is kept by reference and may be mutated in place by the owner; setMarkers(null) clears it.
    */
   setMarkers(list) { this.markers = list ?? null; }
+
+  /**
+   * [K5] Map-mechanics layer drawn over the terrain and under the fog of war (radar rings, units): an object with
+   * draw(ctx, size, res, time) (logical px, `res` = backing pixels per px). The owner disposes it; setLayer(null) removes it.
+   */
+  setLayer(layer) { this.layer = layer ?? null; }
 
   // Pulsing diamond + ring per mark (no allocations: toMini inline)
   #drawMarkers(ctx, scale) {

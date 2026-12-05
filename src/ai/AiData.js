@@ -3,17 +3,25 @@
 import { getStats, loadStats, canProduce } from '../data/Stats.js';
 import { AI, AIR } from '../config.js';
 
-const FILES = ['difficulty', 'buildOrders', 'armies', 'defense', 'research'];
+const FILES = ['difficulty', 'buildOrders', 'armies', 'defense', 'research', 'doctrines'];
+/** [AID1] Files the AI plays without (missing / broken = null): doctrines.json – every doctrine then plays like AID1.fallback */
+const OPTIONAL_FILES = new Set(['doctrines']);
 let dataPromise = null;
 
-/** Loads data/ai/*.json once: { difficulty, buildOrders, armies, defense } */
+function fetchAiFile(name) {
+  const file = fetch(`${AI.dataPath}${name}.json`).then((res) => {
+    if (!res.ok) throw new Error(`AI data ${name}.json: HTTP ${res.status}`);
+    return res.json();
+  });
+  if (!OPTIONAL_FILES.has(name)) return file;
+  return file.catch((err) => { console.warn(`[AI] optional ${name}.json not loaded – defaults used`, err); return null; });
+}
+
+/** Loads data/ai/*.json once: { difficulty, buildOrders, armies, defense, research, doctrines } */
 export function loadAiData() {
   dataPromise ??= Promise.all([
     loadStats(),
-    ...FILES.map((name) => fetch(`${AI.dataPath}${name}.json`).then((res) => {
-      if (!res.ok) throw new Error(`AI data ${name}.json: HTTP ${res.status}`);
-      return res.json();
-    })),
+    ...FILES.map(fetchAiFile),
   ]).then(([, ...files]) => Object.fromEntries(FILES.map((name, i) => [name, files[i]])));
   return dataPromise;
 }
@@ -51,6 +59,63 @@ export function defensePlanOf(data, name) {
 /** Research plan by name (research.json); { enabled: false } when missing */
 export function researchPlanOf(data, name) {
   return data.research?.[name] ?? data.research?.none ?? { enabled: false };
+}
+
+// ---------- [AID1] doctrines (data/ai/doctrines.json _doc, docs/roadmap/ai-doctrines.md) ----------
+
+/** Keys of one doctrine layer (the entry itself and entry[difficulty id]) */
+const LAYER_KEYS = ['settings', 'armies', 'plans'];
+const hasValues = (v) => isObject(v) && Object.keys(v).length > 0;
+/** Does a layer change anything? */
+const layerActive = (layer) => isObject(layer) && LAYER_KEYS.some((k) => hasValues(layer[k]));
+
+/** Doctrine entry of doctrines.json, or null (unknown id / missing file) */
+export function doctrineEntryOf(data, id) {
+  const entry = data?.doctrines?.[id];
+  return isObject(entry) && id !== '_doc' ? entry : null;
+}
+
+/** Merges the layers' `key` blocks (plans: `plans[kind]`) over base, in order; base itself when no layer has one */
+function mergeLayers(base, layers, key, kind = null) {
+  let out = base;
+  for (const layer of layers) {
+    const extra = kind ? layer.plans?.[kind] : layer[key];
+    if (hasValues(extra)) out = merge(out, extra);
+  }
+  return out;
+}
+
+/**
+ * Settings of an AI team: difficulty → doctrine → doctrine[difficulty].
+ * Returns { data, diff, buildOrder, armies, defensePlan, researchPlan, doctrine } where `doctrine` is the id whose
+ * values were used (an unknown / valueless doctrine id → null: the AI plays today's AI). Without active doctrine
+ * layers every value is EXACTLY what the pre-AID1 code computed (same calls, same objects – Balanced stays bit for bit
+ * the same). With them `data` is a shallow copy whose difficulty[diff.id] is the composed diff, so code reading
+ * ai.data by difficulty id (AttackPlan attackPlanOf, Economy build-order economy) sees the doctrine's values.
+ * Pure: no rng, no world.
+ */
+export function aiSettingsOf(data, race, difficultyId, doctrineId) {
+  const base = difficultyOf(data, difficultyId);
+  const entry = doctrineEntryOf(data, doctrineId);
+  const layers = entry ? [entry, entry[base.id]].filter(layerActive) : [];
+  if (!layers.length) {
+    return {
+      data, diff: base, doctrine: entry ? doctrineId : null,
+      buildOrder: buildOrderOf(data, race, base.buildOrder),
+      armies: armiesOf(data, race),
+      defensePlan: defensePlanOf(data, base.defense),
+      researchPlan: researchPlanOf(data, base.research ?? 'none'),
+    };
+  }
+  const diff = { ...mergeLayers(base, layers, 'settings'), id: base.id };
+  const view = { ...data, difficulty: { ...data.difficulty, [diff.id]: diff } };
+  return {
+    data: view, diff, doctrine: doctrineId,
+    buildOrder: buildOrderOf(view, race, diff.buildOrder),
+    armies: mergeLayers(armiesOf(view, race), layers, 'armies'),
+    defensePlan: mergeLayers(defensePlanOf(view, diff.defense), layers, 'plans', 'defense'),
+    researchPlan: mergeLayers(researchPlanOf(view, diff.research ?? 'none'), layers, 'plans', 'research'),
+  };
 }
 
 // ---------- research roles ----------

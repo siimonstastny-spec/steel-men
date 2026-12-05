@@ -13,6 +13,7 @@
 import { SAVE, SIM_VERSION, GAME_VERSION, SIM, SEATS, PLAYER_TEAM, MAP_MODE_ANY } from '../config.js';
 import { commandBus, recordable } from './commands/CommandBus.js';
 import { updateAis } from '../ai/index.js';
+import { normalizeDoctrineChoice } from '../ai/Doctrine.js'; // [AID1]
 import { hashParts, PART_NAMES } from '../debug/DeterminismHarness.js';
 import { setSoundMuted } from '../audio/Sound.js';
 import { currentFingerprint, ensureFingerprint, isCompatible, put } from '../core/SaveStore.js';
@@ -263,7 +264,7 @@ export async function restore(save, { onProgress = null, signal = null, paused =
 }
 
 // [A2-net] start settings that describe who sits where now (taken from the continue lobby, never from the save)
-const SEAT_SETTINGS = ['seats', 'aiDifficulty', 'aiNames', 'avatars', 'avatarImgs', 'localTeam', 'isHost'];
+const SEAT_SETTINGS = ['seats', 'aiDifficulty', 'aiDoctrine', 'aiNames', 'avatars', 'avatarImgs', 'localTeam', 'isHost'];
 
 /**
  * [A2-net] Start settings of a continued multiplayer match: everything the simulation reads comes from the save
@@ -282,6 +283,8 @@ function continueSettings(save, info) {
     localTeam: info.localTeam ?? PLAYER_TEAM,
     seats: byTeam.map((s) => (s.playerId && s.playerId === info.selfId ? 'human' : s.controller === 'human' ? 'remote' : 'ai')),
     aiDifficulty: byTeam.map((s) => (s.controller === 'ai' ? s.difficulty ?? null : null)),
+    // [AID1] doctrine choice of the AI seat as the lobby holds it (old save / old client without it = AID1.fallback)
+    aiDoctrine: byTeam.map((s) => (s.controller === 'ai' ? normalizeDoctrineChoice(s.doctrine) : null)),
     aiNames: byTeam.map((s) => s.aiName ?? null),
     avatars: byTeam.map((s) => s.avatar ?? null),
     avatarImgs: byTeam.map((_, team) => info.avatarImgs?.[team] ?? ''),

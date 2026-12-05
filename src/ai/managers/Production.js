@@ -3,7 +3,7 @@
 // now (data/ai/armies.json: role weights, cost limits, score weights) – no part or faction names in the code.
 // Everything is queued through the production commands after world.production.check() says they can run; the
 // resources Construction keeps for its next building (bb.reserved) are not spent on normal-priority items.
-import { AI, ARMS, AI_TECH } from '../../config.js';
+import { AI, AID1, ARMS, AI_TECH } from '../../config.js';
 import { partStats, weaponDps, unitStats, applyArmor, crewStats } from '../../data/Stats.js';
 import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, stockKey, armModel, catalogSlot } from '../../game/PartStock.js';
 import { PRODUCES, REASON } from '../../game/Production.js';
@@ -350,6 +350,9 @@ export class ProductionManager {
       if (a10Active(ai, vcfg) && vcfg.maxPerMech !== undefined) {
         wants['@combatVehicle'] = Math.min(wants['@combatVehicle'], Math.floor(own.crewedMechs.length * vcfg.maxPerMech));
       }
+      // [AID1] a build order's @combatVehicle step stays a floor (Vehicles doctrine build orders; none in the others)
+      const floor = ai.bb.minVehicles['@combatVehicle'];
+      if (floor > wants['@combatVehicle']) wants['@combatVehicle'] = floor;
     }
     // [P2711-W4] the attack plan's raid wants its cheap combat vehicles (#vehicleFor picks the cheapest) before the army
     const raid = ai.attackPlan?.raidVehiclesWanted(now) ?? 0;
@@ -606,6 +609,7 @@ export class ProductionManager {
     // before, parts started only once the bay was placed and the first robot came long after the bay
     const early = !bays.length && this.prod.producersOf(this.team, PRODUCES.part).some((s) => s.complete);
     if (!bays.length && !early) { this.mechWhy = 'no bay'; return; }
+    if (this.#mechShareReached()) { this.mechWhy = 'robot share'; return; } // [AID1] Vehicles: robots ~mechShare of the army
     this.#dropStalePlans(now);
     const extra = this.surplus ? (this.ai.armies.surplus?.extraPlans ?? 0) : 0; // [A10-tech] surplus: more plans in work
     while (this.plans.length < bays.length + 1 + extra) {
@@ -620,6 +624,20 @@ export class ProductionManager {
     this.#assemble(bays);
     this.#parts();
     this.mechWhy = this.partsWhy ? `${this.assembleWhy} / parts ${this.partsWhy}` : this.assembleWhy;
+  }
+
+  /**
+   * [AID1] armies.mechShare (Vehicles doctrine): no new robot plans / assemblies while robots (own + assembling) ≥
+   * mechShare × (robots + combat vehicles incl. aircraft) + mechShareSlack. The slack (default 1) lets the next robot
+   * come once the vehicles grew past their share – combatVehicleShare wants vehicles per robot, so neither waits for
+   * the other. Not while defending (robots at home first). Without mechShare: never (today's AI).
+   */
+  #mechShareReached() {
+    const share = this.ai.armies.mechShare;
+    if (share === undefined || share === null || this.ai.bb.state === 'defend') return false;
+    const own = this.ai.perception.own;
+    const robots = own.mechs.length + this.#items('mech').length;
+    return robots >= share * (robots + own.combatVehicles.length) + (this.ai.armies.mechShareSlack ?? AID1.defaults.mechShareSlack);
   }
 
   /** [A1-5] Was a part with an energy cost held back (resources / budget) within AI.mechEnergy.energyTightSeconds? */
@@ -936,8 +954,10 @@ export class ProductionManager {
     const scale = this.#abilityScale(w); // [A10-tech] deflect / hover bonus fades as the army gets its share
     // [A10-tech] surplus: dearer loadouts allowed
     const costK = this.surplus ? (armies.surplus?.mechCostFactor ?? 1) : 1;
-    const maxOre = phase.maxMechOre * costK;
-    const maxEnergy = phase.maxMechEnergy * costK;
+    // [AID1] armies.costFactor (Defender: fewer, better robots) – dearer loadouts allowed in every phase
+    const docK = armies.costFactor ?? 1;
+    const maxOre = phase.maxMechOre * costK * docK;
+    const maxEnergy = phase.maxMechEnergy * costK * docK;
     const costExp = this.#costExponent(w);
     const counter = this.#counter();
     let role = weightedPick(counter.roles(phase.roles), ai.rng) ?? armies.fallbackRole;

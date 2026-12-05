@@ -1,0 +1,160 @@
+{
+  "_doc": "[AID1] AI doctrines (docs/roadmap/ai-doctrines.md, src/ai/Doctrine.js, src/ai/AiData.js aiSettingsOf). One entry per doctrine id of config AID1.doctrines (missing entry / missing file = the doctrine plays like AID1.fallback). An entry is a LAYER plus optional per-difficulty layers under the difficulty ids (easy / normal / hard). A layer = { settings: values merged over the difficulty (difficulty.json keys, nested objects merged, arrays and values replaced; may name another buildOrder / defense / research plan), armies: merged over the race's army (armies.json default + races), plans: { defense, research } = values merged over the plan the composed settings name (defense.json / research.json; items / phases arrays replaced) }. Composition: difficulty -> doctrine layer -> doctrine[difficulty] layer. The difficulty id itself cannot be changed. An entry without any value (balanced) changes nothing: the AI is today's AI bit for bit. Campaign AIs ignore doctrines. AID1 task 2 (docs/notes/aid1-behaviour.md) added doctrine-only keys – missing / enabled false = off = today's AI. settings: garrison { enabled, share × army units (at least min, at most max) stay home for good and patrol in groups of groupSize between `points` points on a ring of `radius` u around the HQ (point 0 = the approach), a group moves on every legSeconds, from startAt s; managers/Garrison.js }; harvesterGuard { enabled, from startAt s a squad of `size` fastest ground units stands at the deposit most own trucks mine farther than remoteDistance u from the HQ, back below retreatRatio of its strength (then cooldown s); towers = remote mined deposits that get a guard tower (one wish at a time, only with towerMinOre ore, towerPriority); react = the guard goes to an own truck hit within reactSeconds; flee = a hit truck farther than fleeDistance from the HQ drives home for fleeSeconds (no harvest order meanwhile); armyPerUnit = one guard unit per armyPerUnit army units (at most size) }; defend.leash = in the base defence (state defend) the army attack-moves at most leash u from the HQ (a farther threat is met at the leash edge, Military #defend); defend.keepSquads = squads away from the base (super node, guard, reinforcements) are not pulled home by the base defence; squads.superNode.holdInDefense = the super node squad stays at the node while the base is defended (no new members meanwhile); harvesterGuard.node = the super node counts as a remote deposit for the guard, harvesterGuard.nodeTowers = up to that many guard towers at the super node while own trucks mine it; attackPlan.main.homeRadius = a threat farther than this from the HQ neither holds the main attack back (it may leave from state defend) nor recalls it; the harvester guard joins a main attack; attackPlan.main.strongest = the main wave takes the strongest units (unitValue), the weakest stay home as keepHome; garrison.weakest = the garrison is refilled from the weakest home units; research of the easy Vehicles layer = plan normal reduced to the tier the aircraft hangar needs (tierRushFrom, maxTier 2), then vehicles / economy; expansion.safeRadius (existing A10-base key) small = trucks leave deposits where enemies were seen; defense.json plan key beforeOpening = the defence plan starts at startAfter while the build order still runs (plan bastion = towers first); depositPatrol { enabled, from startAt s with minArmy army units a squad of `size` (at least minSize) fastest home combat vehicles (aircraft only with air) visits ore deposits the team has explored, at least minDistance u from its HQ, without a known armed enemy building near them, not revisited for `revisit` s; known enemy activity near a deposit first; stays while enemies are seen there and `stay` s after; retreatRatio, cooldown; explore = with no such explored deposit the squad scouts the nearest unexplored one; managers/Prowl.js }; defense.json plan key armyGate { after, minArmy } = items from index `after` on wait (no reserve) until the army has minArmy units; attack.edgeFirst { enabled, waves target the nearest known edge building (≥ distance u from its base centre = known HQ, else nearest map start) until more than hqAfterWaves waves left }; attackPlan.raid { lowTier = any ground unit, cheapest first, none above maxTier × the army's mean unit value; air = aircraft join; edgeTargets = known edge buildings after enemy trucks }; attackPlan.main { enabled = no normal waves, a main (all-in) attack once population ≥ popShare × limit with minUnits army units, or by the time guard: fallback s (first) / repeat s after the last wave (later) with fallbackMinUnits; never before notBefore, never within max(wave.cooldown, regroup) s after a wave }; attackPlan.allIn.keepHome = share of the wave pool that stays home also in all-in / main attacks (the garrison stays anyway); economyOrder = buildOrders.json economy settings by this name instead of buildOrder's. armies: mechShare = no new robots while robots ≥ mechShare × (robots + combat vehicles incl. aircraft) + mechShareSlack (default 1); costFactor × the phase cost limits of a robot (fewer, better robots).",
+  "balanced": {},
+  "defender": {
+    "settings": {
+      "defense": "bastion",
+      "combatVehicleShare": 0.2,
+      "supplyHeadroom": 10,
+      "squads": { "homeGuard": 0.4, "superNode": { "enabled": true, "startAt": 480, "minArmy": 4, "size": 4, "cooldown": 60, "holdInDefense": true } },
+      "power": { "defenseWaitSeconds": 120, "coverage": 0.7, "reactShare": 0.85 },
+      "expansion": { "safeRadius": 220 },
+      "defend": { "leash": 130, "keepSquads": true },
+      "garrison": { "enabled": true, "weakest": true, "share": 0.2, "min": 2, "max": 10, "groupSize": 3, "radius": 85, "points": 6, "legSeconds": 50, "startAt": 0 },
+      "harvesterGuard": { "enabled": true, "startAt": 300, "remoteDistance": 100, "size": 2, "armyPerUnit": 4, "retreatRatio": 0.4, "cooldown": 90,
+                          "react": true, "reactSeconds": 20,
+                          "flee": true, "fleeSeconds": 15, "fleeDistance": 80,
+                          "towers": 0, "node": true, "nodeTowers": 2, "towerMinOre": 250, "towerPriority": "normal" },
+      "attackPlan": {
+        "raid": { "vehicles": 2, "minVehicles": 1, "cooldown": 360, "retreatRatio": 0.7, "lowTier": true, "maxTier": 0.9 },
+        "reinforce": { "enabled": true, "share": 0.3, "max": 3, "cooldown": 30 },
+        "main": { "enabled": true, "popShare": 0.75, "minUnits": 4, "notBefore": 900, "fallback": 1080, "fallbackMinUnits": 3,
+                  "repeat": 600, "regroup": 240, "homeRadius": 250, "strongest": true },
+        "allIn": { "keepHome": 0.2 }
+      }
+    },
+    "armies": { "vehicles": { "maxPerMech": 0.5 }, "costFactor": 1 },
+    "easy": {
+      "settings": {
+        "defense": "ring",
+        "loadoutQuality": 0.35,
+        "squads": { "homeGuard": 0.3 },
+        "garrison": { "max": 6, "groupSize": 2 },
+        "harvesterGuard": { "size": 1 },
+        "attackPlan": { "firstAttack": [2100, 2400], "main": { "notBefore": 1200, "fallback": 1200 } }
+      },
+      "plans": {
+        "defense": {
+          "startAfter": 240,
+          "beforeOpening": true,
+          "requires": [],
+          "minOre": 150,
+          "rebuild": { "enabled": true, "afterSeconds": 45, "minOre": 150 },
+          "items": [
+            { "type": "tower", "count": 1, "distance": 50, "spread": 0, "angleOffset": 0 },
+            { "type": "wall", "distance": 105, "posts": 3, "turrets": 0, "angleOffset": 0 },
+            { "type": "tower", "count": 1, "distance": 45, "spread": 0, "angleOffset": 1.2 },
+            { "type": "tower", "count": 1, "distance": 45, "spread": 0, "angleOffset": -1.2 }
+          ]
+        }
+      }
+    },
+    "normal": {
+      "settings": {
+        "loadoutQuality": 0.9,
+        "attackPlan": { "firstAttack": [1200, 1500], "wave": { "first": 8 } },
+        "repair": { "field": true, "fieldBelow": 0.7, "buildingBelow": 0.6, "trucks": 1 }
+      },
+      "plans": {
+        "research": {
+          "phases": [
+            { "until": 1080, "roles": ["armor", "weapons", "repair"] },
+            { "until": null, "roles": ["armor", "weapons", "repair", "unlock", "crew", "mobility"] }
+          ],
+          "tech": { "order": ["mk", "defense", "faction", "economy", "program", "enhancer", "vehicles", "salvage", "network"] }
+        }
+      }
+    },
+    "hard": {
+      "settings": {
+        "attackPlan": { "firstAttack": [900, 1200], "wave": { "first": 10 }, "main": { "notBefore": 720, "fallback": 960 } }
+      },
+      "plans": {
+        "research": {
+          "phases": [
+            { "until": 840, "roles": ["armor", "weapons", "unlock", "repair"] },
+            { "until": null, "roles": ["armor", "weapons", "repair", "unlock", "crew", "mobility", "economy"] }
+          ],
+          "tech": { "order": ["mk", "defense", "faction", "program", "economy", "enhancer", "salvage", "vehicles", "network"] }
+        }
+      }
+    }
+  },
+  "vehicles": {
+    "settings": {
+      "combatVehicleShare": 3,
+      "attack": { "edgeFirst": { "enabled": true, "distance": 110, "hqAfterWaves": 2 } },
+      "attackPlan": {
+        "raid": { "lead": 480, "cooldown": 90, "retreatRatio": 0.4, "air": true, "edgeTargets": true },
+        "wave": { "cooldown": 45 }
+      },
+      "depositPatrol": { "enabled": true, "startAt": 360, "size": 2, "minSize": 2, "minArmy": 4, "stay": 25, "revisit": 240,
+                         "minDistance": 200, "retreatRatio": 0.5, "cooldown": 60, "air": false, "explore": true }
+    },
+    "armies": {
+      "vehicles": { "maxPerMech": 3, "hold": { "maxHave": 4 } },
+      "surplus": { "buildings": { "@vehicles": 3 } },
+      "mechShare": 0.25,
+      "mechShareSlack": 1
+    },
+    "easy": {
+      "settings": {
+        "buildOrder": "vehiclesEasy",
+        "economyOrder": "easy",
+        "scout": { "enabled": true, "startAt": 300 },
+        "depositPatrol": { "minArmy": 3, "minSize": 1, "minDistance": 150 },
+        "attackPlan": { "raid": { "vehicles": 3 } },
+        "research": "normal",
+        "air": { "hangarAt": 720, "hangarPriority": "normal", "tierLead": 360, "reserveFrom": 660, "reserveAircraft": 1,
+                 "releaseAfter": 45, "aircraft": 3, "aircraftPerMechs": 1 }
+      },
+      "plans": {
+        "research": {
+          "buildAt": 420,
+          "beforeOpening": false,
+          "firstPriority": "normal",
+          "minOre": 200,
+          "analysis": false,
+          "budget": { "phases": [{ "until": null, "research": 0.12 }] },
+          "phases": [{ "until": null, "roles": ["vehicles", "economy", "mobility", "weapons"] }],
+          "tech": { "tierRushFrom": 360, "maxTier": 2, "programs": false,
+                    "order": ["vehicles", "mk", "economy", "faction", "salvage", "enhancer", "defense", "program", "network"] }
+        }
+      }
+    },
+    "normal": {
+      "settings": {
+        "buildOrder": "vehiclesNormal",
+        "economyOrder": "normal",
+        "attackPlan": { "raid": { "vehicles": 5, "minVehicles": 3 } },
+        "air": { "hangarAt": 540, "reserveFrom": 420, "aircraft": 6, "aircraftPerMechs": 1 }
+      },
+      "plans": {
+        "research": {
+          "phases": [
+            { "until": 1080, "roles": ["vehicles", "economy", "weapons"] },
+            { "until": null, "roles": ["vehicles", "unlock", "weapons", "mobility", "armor", "repair"] }
+          ],
+          "tech": { "order": ["mk", "vehicles", "faction", "economy", "program", "enhancer", "defense", "salvage", "network"] }
+        }
+      }
+    },
+    "hard": {
+      "settings": {
+        "buildOrder": "vehiclesHard",
+        "economyOrder": "hard",
+        "attackPlan": { "raid": { "vehicles": 6, "minVehicles": 4 } },
+        "air": { "hangarAt": 420, "reserveFrom": 300, "aircraft": 10, "aircraftPerMechs": 1 }
+      },
+      "plans": {
+        "research": {
+          "phases": [
+            { "until": 840, "roles": ["vehicles", "unlock", "weapons", "salvage"] },
+            { "until": null, "roles": ["vehicles", "unlock", "weapons", "mobility", "armor", "repair", "economy"] }
+          ],
+          "tech": { "order": ["mk", "vehicles", "faction", "program", "economy", "enhancer", "defense", "salvage", "network"] }
+        }
+      }
+    }
+  }
+}

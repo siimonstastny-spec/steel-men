@@ -22,7 +22,8 @@ export function resumeFromWorld(ai, now) {
   ai.stats.resumedAt = now;
   const research = ai.researcher?.summary() ?? '-';
   const running = ai.researcher?.running() ?? '-';
-  ai.note(`took over at ${Math.round(now)} s: ${own.complete.length} buildings + ${own.building.length} unfinished, `
+  // [AID1] the AI keeps the doctrine it was created with (createAi opts.doctrine) – nothing is drawn here
+  ai.note(`took over at ${Math.round(now)} s (doctrine ${ai.doctrineId}): ${own.complete.length} buildings + ${own.building.length} unfinished, `
     + `${own.crewedMechs.length}/${own.mechs.length} robots crewed, ${own.vehicles.length} vehicles, `
     + `build step ${built.step}/${ai.buildOrder?.length ?? 0}, defence items skipped ${built.defence}, `
     + `research ${research} (running ${running}), waves assumed ${ai.strategy.wavesBefore}, `

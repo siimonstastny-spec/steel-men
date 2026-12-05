@@ -1,6 +1,7 @@
 // Steel Men AI – one computer-controlled team (docs/AI.md, docs/notes/ai-core.md).
 //
-//   const ai = new AiPlayer({ world, commandBus, team, race, difficulty: 'easy'|'normal'|'hard', unlocks, allies })
+//   const ai = new AiPlayer({ world, commandBus, team, race, difficulty: 'easy'|'normal'|'hard', unlocks, allies, doctrine })
+//   [AID1] doctrine = resolved doctrine id (data/ai/doctrines.json); ai.doctrineId = the one in use, ai.metrics = its metrics
 //   ai.update(simTimeSeconds)   – call after each simulation tick (or less often); it thinks on its own intervals
 //
 // The AI runs OUTSIDE the simulation: it reads what its team may know (Perception) and acts only through
@@ -8,11 +9,12 @@
 // generator `ai.rng` (D1: reproducible AI-vs-AI; never world.rng); in multiplayer only the host runs it and its commands travel like a remote player's.
 // Managers (src/ai/managers/*) share a blackboard (`ai.bb`) and send commands through a rate limiter (`ai.issue`)
 // that enforces the difficulty's actions per minute.
-import { AI } from '../config.js';
+import { AI, AID1 } from '../config.js';
 import { Rng } from '../core/Rng.js';
 import { Perception } from './Perception.js';
 import { PRIORITY, weaponDefsOf } from './util.js';
-import { loadAiData, difficultyOf, buildOrderOf, armiesOf, defensePlanOf, researchPlanOf, hitsAir, REINFORCE_INTERVAL } from './AiData.js';
+import { loadAiData, aiSettingsOf, hitsAir, REINFORCE_INTERVAL } from './AiData.js';
+import { isDoctrine } from './Doctrine.js';
 import { StrategyManager } from './managers/Strategy.js';
 import { EconomyManager } from './managers/Economy.js';
 import { ConstructionManager } from './managers/Construction.js';
@@ -22,6 +24,9 @@ import { ScoutManager } from './managers/Scout.js';
 import { ResearchManager } from './managers/Research.js';
 import { MaintenanceManager } from './managers/Maintenance.js';
 import { ReinforceManager } from './managers/Reinforce.js';
+import { GarrisonManager } from './managers/Garrison.js';
+import { ProwlManager } from './managers/Prowl.js';
+import { MetricsManager } from './managers/Metrics.js';
 import { AttackPlan } from './AttackPlan.js';
 import { Budget } from './Budget.js';
 import { clearIntent } from './allyBoard.js';
@@ -46,10 +51,14 @@ export class AiPlayer {
    * @param {number[]} [opts.allies]   extra teams never attacked (match allies from src/game/Alliances.js are never attacked anyway)
    * @param {boolean} [opts.resumed]  [A2-ai] takes over a game in progress (default: created at tick > 0). The first
    *   update then derives the managers' memory from the world (src/ai/Resume.js); false forces a fresh start
+   * @param {string} [opts.doctrine] [AID1] resolved doctrine id (src/ai/Doctrine.js resolveDoctrine – never 'random');
+   *   missing / unknown → AID1.fallback; campaign sides always play AID1.fallback
    */
-  constructor({ world, commandBus, team, race, difficulty = 'normal', unlocks = null, allies = [], resumed = undefined }) {
+  constructor({ world, commandBus, team, race, difficulty = 'normal', unlocks = null, allies = [], resumed = undefined, doctrine = null }) {
     Object.assign(this, { world, commandBus, team, race, unlocks, allies: [...allies] });
     this.difficultyId = difficulty;
+    this.doctrineId = isDoctrine(doctrine) ? doctrine : AID1.fallback; // [AID1] id in use (campaign: fallback, below)
+    this.metrics = {};   // [AID1] character metrics of the doctrine (filled by the managers; debug tools only read it)
     // [A2-ai] an AI created during the match (loaded MP game, seat taken over from a human / another AI) continues
     // the base it finds; at tick 0 nothing changes (bootstrap only when resumed)
     this.resumed = resumed ?? world.tick > 0;
@@ -108,11 +117,14 @@ export class AiPlayer {
     };
     clearIntent(team);           // v3: a stale allyBoard entry of an earlier match
     this.budget = null;          // v3: Budget (research.json budget) once the data is loaded
+    this.garrison = null;        // [AID1] GarrisonManager (Defender: base patrol, harvester guard) when switched on
+    this.prowl = null;           // [AID1] ProwlManager (Vehicles: deposit patrols) when switched on
+    this.tracker = null;         // [AID1] MetricsManager (ai.metrics; every non-campaign AI, read-only)
     // [K3a] campaign mode of a scenario AI seat (null without a scenario: nothing below changes). Relations are read
     // live from Alliances (FLIP: an ally turned enemy is a target at once) – no allies list cached from the start.
     const side = campaignSideOf(world, team);
     this.campaign = side ? new CampaignMode(this, side) : null;
-    if (this.campaign) this.allies = [];
+    if (this.campaign) { this.allies = []; this.doctrineId = AID1.fallback; } // [AID1] campaign: own profiles, no doctrine
     this.perception = new Perception(this);
     this.managers = [];
     const loaded = this.campaign ? Promise.all([loadAiData(), this.campaign.load()]).then(([d]) => d) : loadAiData();
@@ -125,12 +137,18 @@ export class AiPlayer {
   }
 
   #init(data) {
-    this.data = data;
-    this.diff = difficultyOf(data, this.difficultyId);
-    this.buildOrder = buildOrderOf(data, this.race, this.diff.buildOrder);
-    this.armies = armiesOf(data, this.race);
-    this.defensePlan = defensePlanOf(data, this.diff.defense);
-    this.researchPlan = researchPlanOf(data, this.diff.research ?? 'none');
+    // [AID1] difficulty → doctrine → doctrine[difficulty] (AiData aiSettingsOf); fallback = the pre-AID1 values exactly
+    const s = aiSettingsOf(data, this.race, this.difficultyId, this.doctrineId);
+    if (!s.doctrine && this.doctrineId !== AID1.fallback) {
+      console.warn(`[AI ${this.team}] doctrine '${this.doctrineId}' has no data – ${AID1.fallback} used`);
+      this.doctrineId = AID1.fallback;
+    }
+    this.data = s.data;
+    this.diff = s.diff;
+    this.buildOrder = s.buildOrder;
+    this.armies = s.armies;
+    this.defensePlan = s.defensePlan;
+    this.researchPlan = s.researchPlan;
     this.budget = new Budget(this);
     this.attackPlan = new AttackPlan(this); // [P2711-W4] before the managers: draws the first attack time from ai.rng
     this.campaign?.setup(); // [K3a] patches diff / build order / defence / attack plan for the mode (no rng draws)
@@ -143,6 +161,14 @@ export class AiPlayer {
     this.researcher = new ResearchManager(this);
     this.maintenance = new MaintenanceManager(this);
     this.reinforce = new ReinforceManager(this); // [P2711-W4] reinforcements + supply drop
+    // [AID1] doctrine behaviour (docs/notes/aid1-behaviour.md) – only when the composed settings switch it on (never in
+    // the campaign); the metrics manager only reads (every skirmish / MP AI, Balanced too). All three come after the
+    // managers above, so their timer spread stays as before.
+    const d = this.diff;
+    const doctrinal = !this.campaign;
+    this.garrison = doctrinal && (d.garrison?.enabled || d.harvesterGuard?.enabled) ? new GarrisonManager(this) : null;
+    this.prowl = doctrinal && d.depositPatrol?.enabled ? new ProwlManager(this) : null;
+    this.tracker = doctrinal ? new MetricsManager(this) : null;
     const iv = AI.intervals;
     this.managers = [
       { m: this.strategy, interval: iv.strategy },
@@ -154,6 +180,9 @@ export class AiPlayer {
       { m: this.scout, interval: iv.scout },
       { m: this.researcher, interval: iv.research },
       { m: this.reinforce, interval: REINFORCE_INTERVAL }, // [P2711-W4] last: the other managers keep their timer spread
+      ...(this.garrison ? [{ m: this.garrison, interval: AID1.intervals.garrison }] : []), // [AID1]
+      ...(this.prowl ? [{ m: this.prowl, interval: AID1.intervals.prowl }] : []),
+      ...(this.tracker ? [{ m: this.tracker, interval: AID1.intervals.metrics }] : []),
     ].map((e, i) => ({ ...e, timer: i * 0.1 })); // spread over time
     if (this.campaign) this.managers = this.campaign.managers(this.managers); // [K3a] + fortress rebuild, scout off…
     return this;
@@ -272,6 +301,7 @@ export class AiPlayer {
       team: this.team,
       race: this.race,
       difficulty: this.diff?.id ?? this.difficultyId,
+      doctrine: this.doctrineId, // [AID1]
       time: Math.round(this.now),
       state: this.bb.state,
       buildStep: `${this.construction?.step ?? 0}/${this.buildOrder?.length ?? 0}`,
@@ -293,6 +323,10 @@ export class AiPlayer {
       // [P2711-W4] attack plan (planned first attack, next wave size, lost waves, raid time) and reinforcements
       plan: this.attackPlan?.summary() ?? '-',
       reinforce: this.reinforce?.summary() ?? '-',
+      // [AID1] doctrine squads + why the main attack waits (attackPlan.main)
+      squadsD: [this.garrison?.summary(), this.prowl?.summary(),
+        this.attackPlan?.mainWhy ? `main ${this.attackPlan.mainSent} (${this.attackPlan.mainWhy.text ?? '-'})` : null]
+        .filter(Boolean).join('; ') || '-',
       // v2
       harvWanted: this.bb.harvestersWanted ?? 0,
       research: this.researcher?.summary() ?? '-',      // completed research count

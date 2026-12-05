@@ -72,6 +72,7 @@ import { installDevNotice } from './ui/DevNotice.js'; // [D3] plain corner notic
 installDevNotice();
 import { RallyMarkers } from './ui/RallyMarkers.js';
 import { createAi, updateAis, clearAis, aiTickStats } from './ai/index.js';
+import { resolveDoctrine, normalizeDoctrineChoice, doctrineNameKey } from './ai/Doctrine.js'; // [AID1] AI doctrines
 import { PerfPanel } from './ui/PerfPanel.js'; // [A4] F2 performance overlay
 import { setAlliances, normalizeAlliances, startOrder, alliesOf, areAllies, clampPlayerCount } from './game/Alliances.js';
 import { installAiConsole } from './ai/aiVsAi.js';
@@ -150,6 +151,9 @@ const game = {
   buildMenu: null, robotProduction: null, match: null, playerCount: 0, alliances: [],
 };
 const raceOf = (team) => game.races[team] ?? game.races[0];
+/** [AID1] Story name of a skirmish / MP AI seat's doctrine (game.aiDoctrineOf = resolved ids, null = no doctrine) */
+const doctrineLabel = (team) => (game.aiDoctrineOf?.[team] ? t(doctrineNameKey(game.aiDoctrineOf[team], raceOf(team))) : '');
+const withDoctrine = (team) => { const label = doctrineLabel(team); return label ? ` · ${label}` : ''; };
 
 const RESTART_KEY = 'steelMen.restart'; // sessionStorage: settings of a solo restart (survives the reload only)
 let lastSoloSettings = null;             // settings of the running solo match (for Restart)
@@ -197,7 +201,7 @@ const saveView = new SaveLoadView({
 const matchUi = new MatchUi({
   saveLoad: saveView, // [J2] Save / Load buttons (single player only)
   teamName: (i) => (playerLabel(i) || (isLocal(i) ? (getSettings().nickname || t('common.player'))
-    : t(areAllies(i, localTeam()) ? 'common.ally' : 'common.enemy'))) + ` (${raceName(raceOf(i))})`,
+    : t(areAllies(i, localTeam()) ? 'common.ally' : 'common.enemy'))) + ` (${raceName(raceOf(i))})` + withDoctrine(i), // [AID1] doctrine revealed after the match
   openSettings: (returnTo) => game.menu?.openSettingsFrom(returnTo),
   quit: async () => { try { await autosaveNow(); } catch (err) { console.error(err); } disposeIconRenderer(); disposeAudio(); window.location.reload(); }, // [J1] autosave on leaving, [B2] icon renderer freed
   // [W5c] solo restart = reload + the last settings with a new seed (startGame does not tear down the previous match)
@@ -215,7 +219,7 @@ input.onGameMenu = () => matchUi.toggleMenu();
 // [B4] player score bar above the minimap and the diplomacy menu (U / HUD button)
 const nameOf = (team) => playerLabel(team) || (isLocal(team) ? (getSettings().nickname || t('common.player'))
   : window.steelMen?.net?.nameOf?.(team) || t('ping.player', { n: team + 1 }));
-const statsBar = new PlayerStatsBar({ nameOf });
+const statsBar = new PlayerStatsBar({ nameOf: (team) => nameOf(team) + withDoctrine(team) }); // [AID1] AI doctrine name visible in the match
 const perfPanel = new PerfPanel(); // [A4] measures outside the simulation only (performance.now never feeds the state)
 let perfTickMs = -1, perfAiMs = -1, perfTicks = 0, perfLastFrameMs = 0, perfCountFrames = 0; // tick / AI ms summed over the frame, perfTicks = ticks in it
 const diplomacy = new DiplomacyView({ nameOf });
@@ -612,6 +616,12 @@ async function startGame(settings) {
   // would run on this client only (desync 2026-11-22, docs/desync/).
   if (!settings.multiplayer) { submitAutoAssist(); submitPlayerOptions(); }
   game.aiDifficulty = settings.aiDifficulty ?? []; // [K7] AI of a continued co-op match is re-created with the same difficulty
+  // [AID1] doctrine choice per AI seat (id | random; missing = fallback) → resolved from the match seed on every machine
+  // (stats bar names it everywhere; only the host's AIs use it). Campaign sides have no doctrine.
+  game.seed = seed;
+  game.aiDoctrine = settings.aiDoctrine ?? [];
+  game.aiDoctrineOf = game.races.map((_, team) => ((settings.seats?.[team] ?? SEATS.defaults[team] ?? SEATS.defaultOther) === 'ai' && !campaign
+    ? resolveDoctrine(game.aiDoctrine[team], seed, team) : null));
   // Computer players (src/ai): outside the simulation, commands only; in multiplayer only the host runs them
   if (!settings.multiplayer || settings.isHost) {
     game.races.forEach((race, team) => {
@@ -619,6 +629,7 @@ async function startGame(settings) {
       if (seat !== 'ai') return;
       createAi({
         world, commandBus, team, race,
+        doctrine: game.aiDoctrineOf[team] ?? undefined, // [AID1]
         difficulty: settings.aiDifficulty?.[team] ?? AIMENU.defaultDifficulty,
         unlocks: game.unlocks[team],
         allies: alliesOf(team), // never attacked (Perception also asks Alliances directly)
@@ -628,6 +639,7 @@ async function startGame(settings) {
   if (!settings.multiplayer) startAutosave(); else stopAutosave(); // [J1]
   if (startHeld) { // [LOADING] time, AI, scenario and game sounds start with the Continue button (tick 0 until then)
     await loading.waitForContinue(); // [SOL1] the solar interlude now plays before loading (top of startGame, [GFX1])
+    if (startHeld && hasMissionIntro()) { loading.hide(); await k5Ui?.playIntro(); k5Ui?.finishIntro(); } // [M05] still tick 0
     simAccumulator = 0;
     startHeld = false;
   }
@@ -785,7 +797,12 @@ async function setupCampaignHud(c) {
 /** [K5] mechanics HUD / effects / cutscene (src/ui/campaign/k5Ui.js); does nothing without world.scenario.k5 / k5cine */
 async function setupK5Ui() {
   const { attachK5Ui } = await import('./ui/campaign/k5Ui.js');
-  k5Ui = attachK5Ui({ world, scene, camera, cameraCtl: { controls, keys: cameraKeys, edgeScroll }, hudRoot: document.body, commandBus, localTeam: () => localTeam() });
+  k5Ui = attachK5Ui({ world, scene, camera, cameraCtl: { controls, keys: cameraKeys, edgeScroll }, hudRoot: document.body, commandBus, localTeam: () => localTeam(), minimap, voice: campaignHud?.voice ?? null }); // [M05] voice: intro dubbing
+}
+
+/** [M05] The mission has a pre-start intro (mission JSON `intro`, src/ui/campaign/MissionIntro.js) and the match is fresh at tick 0 */
+function hasMissionIntro() {
+  return (k5Ui?.introSeconds ?? 0) > 0 && world.tick === 0 && !isRestoring() && worldVisible;
 }
 
 /** [K10] VORTEX / COUNT UI (src/ui/campaign/k10/k10Ui.js); no-op without sc.k10count / sc.k5 */
@@ -1119,12 +1136,20 @@ async function continueSavedMatch(info, coop = null) {
   info.continue.save = null; // [A2-net] the replayed save is not needed any more (memory)
   loading.setRestore(null);
   loading.setStatus('');
+  // [AID1] continue lobby: AI seats now = info.aiSeats (saved choice or the host's change), resolved from the saved match seed;
+  // every client names them in the stats bar (seats now played by humans lose the label)
+  if (!coop && game.aiDoctrineOf) {
+    game.aiDoctrineOf.fill(null);
+    for (const seat of info.aiSeats ?? []) game.aiDoctrineOf[seat.team] = resolveDoctrine(normalizeDoctrineChoice(seat.doctrine), game.seed, seat.team);
+  }
   if (info.selfId === info.hostId) {
     // [K7] co-op: the lobby has no AI seats – the AI sides of the mission (fullBase / fortress / ally) come back like at the mission start
     const aiSeats = coop ? coop.lockstep.aiTeams.map((team) => ({ team, difficulty: game.aiDifficulty?.[team] ?? null })) : (info.aiSeats ?? []);
     for (const seat of aiSeats) {
+      const doctrine = coop ? undefined : game.aiDoctrineOf?.[seat.team] ?? undefined; // [AID1]
       createAi({
         world, commandBus, team: seat.team, race: game.races[seat.team],
+        doctrine,
         difficulty: seat.difficulty ?? AIMENU.defaultDifficulty,
         unlocks: game.unlocks[seat.team], allies: alliesOf(seat.team), resumed: true,
       });
@@ -1228,6 +1253,7 @@ async function startMultiplayer(info) {
     superweapons: s.superweapons, energyCap: s.energyCap, populationCap: s.populationCap, oreMultiplier: s.oreMultiplier, startMultiplier: s.startMultiplier, startResearch: s.startResearch, speed: s.speed, prebuild: s.prebuild,
     startSet: s.startSet, // [N15] the host's start set (validated in startGame)
     aiDifficulty: byTeam.map((seat) => (seat.controller === 'ai' ? seat.difficulty ?? null : null)),
+    aiDoctrine: byTeam.map((seat) => (seat.controller === 'ai' ? normalizeDoctrineChoice(seat.doctrine) : null)), // [AID1] choice; resolved in startGame
     aiNames: byTeam.map((seat) => seat.aiName ?? null), avatars: byTeam.map((seat) => seat.avatar ?? null), // [N6] from the host
     avatarImgs: byTeam.map((_, team) => info.avatarImgs?.[team] ?? ''), // [UISMALL] thumbnails of the humans (lobby presence)
     isHost: info.selfId === info.hostId, // AI seats run only on the host; their commands travel like a player's
@@ -1255,14 +1281,24 @@ async function startMultiplayer(info) {
         loading.setStatus('');
         // [LOADING-MP] own Continue (spectators skip it); automatic after LOADING.multiplayer.autoContinueMs, never after stopNet()
         if (lock.isPlayer) await Promise.race([loading.waitForContinue({ autoMs: LOADING.multiplayer.autoContinueMs }), lock.whenStopped]);
+        // [M05] mission intro: this client's Continue goes out only after its intro ended / was skipped, so the barrier
+        // below waits until every player is through; meanwhile the last shot shows who is still watching
+        const intro = lock.isPlayer && net === lock && hasMissionIntro();
+        if (intro) { loading.hide(); await Promise.race([k5Ui.playIntro(), lock.whenStopped]); }
         if (net === lock) {
           cont = await lock.waitForAllContinue({
-            onProgress: ({ ready, total }) => loading.setStatus(total ? t('loading.waitingContinue', { ready, total }) : ''),
+            extraMs: (k5Ui?.introSeconds ?? 0) * 1000 * LOADING.multiplayer.introTimeoutFactor, // [M05]
+            onProgress: ({ ready, total }) => {
+              const text = total ? t('loading.waitingContinue', { ready, total }) : '';
+              loading.setStatus(text);
+              if (intro && text) k5Ui?.holdIntro(t('campaignUi.introWaiting', { ready, total }));
+            },
           });
         }
       }
     } finally {
       unsubStates();
+      k5Ui?.finishIntro(); // [M05] camera, units and fog back (no-op without an intro)
       simAccumulator = 0;
       simRunning = true; // never leave the simulation frozen, even when the barrier throws
     }

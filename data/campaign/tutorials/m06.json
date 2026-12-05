@@ -1,0 +1,65 @@
+{
+  "_doc": "Tutorial steps of mission M06 (Exodus: escort, bridges, air force) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md, conditions docs/notes/upr2e-p1.md, UI ids upr2e-p2.md, markers upr2e-p3.md. Texts: src/i18n/campaign.tutorial.mercury.2.*.js. Guide lines are dubbed into sounds/dub/mercury/M06/t*.mp3 (i18n key dlg.M06.t*). The two info steps (convoy, bridge) are optional (25 s) so that the hangar steps follow soon; the hangar is buildable from the start (M06 unlocks tier 2).",
+  "id": "m06",
+  "voice": { "campaign": "mercury", "mission": "M06" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 25,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "convoy",
+      "textKey": "tutorial.m06.convoy",
+      "variants": { "coopA": "tutorial.m06.convoy.coopA", "coopB": "tutorial.m06.convoy.coopB" },
+      "optional": true,
+      "done": { "type": "flag", "id": "leg1Done" },
+      "highlight": { "entities": ["tag:convoy"], "points": [ { "marker": "m:p", "radius": 16 } ] },
+      "line": { "id": "u1", "speaker": "dispatcher", "seconds": 4.7 }
+    },
+    {
+      "id": "bridge",
+      "textKey": "tutorial.m06.bridge",
+      "optional": true,
+      "when": { "type": "triggered", "id": "go" },
+      "highlight": { "entities": ["tag:bridgeMain", "tag:bridgeNorth"] },
+      "line": { "id": "u2", "speaker": "ilja", "seconds": 4.0 }
+    },
+    {
+      "id": "hangar",
+      "textKey": "tutorial.m06.hangar",
+      "explainKey": "tutorial.m06.hangar.explain",
+      "waitTextKey": "tutorial.m06.hangar.wait",
+      "wait": { "type": "structures", "of": ["aircraftHangar"], "complete": false },
+      "done": { "type": "structures", "of": ["aircraftHangar"] },
+      "highlight": { "ui": ["aircraftHangar"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "line": { "id": "u3", "speaker": "engineer", "seconds": 4.2 }
+    },
+    {
+      "id": "jets",
+      "textKey": "tutorial.m06.jets",
+      "impliedByLater": true,
+      "when": { "type": "structures", "of": ["aircraftHangar"] },
+      "done": { "any": [ { "type": "command", "types": ["queueUnit"], "match": { "unitId": "lightLaserJet" } },
+                         { "type": "units", "kind": "vehicle", "of": ["lightLaserJet"] } ] },
+      "highlight": { "ui": ["lightLaserJet"], "units": { "of": ["aircraftHangar"] }, "unitsUnless": { "type": "selected", "of": ["aircraftHangar"] } }
+    },
+    {
+      "id": "strike",
+      "textKey": "tutorial.m06.strike",
+      "keys": { "keyAttackMove": "attackMove" },
+      "when": { "type": "units", "kind": "vehicle", "of": ["lightLaserJet"] },
+      "done": { "any": [ { "type": "objective", "id": "fort", "state": "done" },
+                         { "all": [ { "type": "command", "types": ["attack", "attackMove"], "sinceStep": true },
+                                    { "type": "selected", "of": ["lightLaserJet"] } ] } ] },
+      "highlight": { "ui": ["cmd:attackMove"], "units": { "of": ["lightLaserJet"] }, "points": [ { "marker": "m:p4", "radius": 24 } ] },
+      "line": { "id": "u4", "speaker": "ilja", "seconds": 2.8 }
+    }
+  ]
+}

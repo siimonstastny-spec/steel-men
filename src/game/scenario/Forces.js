@@ -29,7 +29,7 @@ import { clearQueue, issueOrder } from '../../units/OrderQueue.js';
 import { resumeOrder } from '../../units/UnitCombat.js';
 import { isTargetable, areEnemies } from '../Combat.js';
 import { entityJob, disposeEntities } from './Entities.js';
-import { isLive } from './Zones.js';
+import { isLive, lostFrom } from './Zones.js';
 import { t } from '../../i18n/i18n.js';
 
 const FORCE_MODES = ['waves', 'patrol', 'hold', 'script', 'civilians'];
@@ -469,13 +469,13 @@ export class Forces {
 
   #label(name) {
     let l = this.labels.get(name);
-    if (!l) this.labels.set(name, l = { units: [], pending: 0 });
+    if (!l) this.labels.set(name, l = { units: [], teams: [], pending: 0 }); // teams: [capture] join team per unit (lostFrom)
     return l;
   }
 
   #adoptSpawned(u, { human, plan, slot, fallback, wave, group, tag }) {
     if (tag) this.sc.tag(u, tag);
-    if (group) group.units.push(u); // applied in request order = reserved eid order
+    if (group) { group.units.push(u); group.teams.push(u.team); } // applied in request order = reserved eid order
     if (!canMove(u)) return;          // structures / entities: counted, not driven
     if (human) { if (plan) this.#orderHuman(u, plan, slot); return; }
     const rec = this.#newRec(u, slot, plan, fallback, wave);
@@ -877,25 +877,40 @@ export class Forces {
     this.recs.length = w;
     for (const l of this.labels.values()) {
       let k = 0;
-      for (let i = 0; i < l.units.length; i++) if (isLive(l.units[i])) l.units[k++] = l.units[i];
+      for (let i = 0; i < l.units.length; i++) if (isLive(l.units[i])) { l.teams[k] = l.teams[i]; l.units[k++] = l.units[i]; }
       l.units.length = k;
+      l.teams.length = k;
     }
   }
 
   // ---------- queries ----------
 
-  /** Live units of a label + those still to appear (waveAlive). A mech counts once (its crew is not counted). */
+  /**
+   * Live units of a label + those still to appear (waveAlive). A mech counts once (its crew is not counted).
+   * [capture] A unit lost to a hostile team (captured crewless mech, defector – lostFrom) no longer counts.
+   */
   aliveCount(label) {
     const l = this.labels.get(label);
     if (!l) return 0;
     this.#reap();
     let n = l.pending;
-    for (let i = 0; i < l.units.length; i++) if (isLive(l.units[i])) n++;
+    for (let i = 0; i < l.units.length; i++) if (isLive(l.units[i]) && !lostFrom(l.units[i], l.teams[i])) n++;
     return n;
   }
 
   /** Units of a label in eid order (may contain dead ones until the next update – callers filter) */
   unitsOf(label) { return this.labels.get(label)?.units ?? EMPTY; }
+
+  /** [capture] Team each unit of unitsOf(label) had when it joined (same index) */
+  teamsOf(label) { return this.labels.get(label)?.teams ?? EMPTY; }
+
+  /** [capture] Scenario.setOwner: the unit's new team becomes its join team in every label (a scripted change is no loss) */
+  rejoin(unit) {
+    for (const l of this.labels.values()) {
+      const i = l.units.indexOf(unit);
+      if (i >= 0) l.teams[i] = unit.team;
+    }
+  }
 
   // ---------- hash / dispose ----------
 

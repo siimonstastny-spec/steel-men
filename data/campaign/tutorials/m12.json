@@ -1,0 +1,45 @@
+{
+  "_doc": "Tutorial steps of mission M12 (Codes) for src/ui/campaign/TutorialCoach.js (UI only, never the simulation). Format: docs/notes/upr2b-tutorial-coach.md + upr2e-p1.md. Texts: src/i18n/campaign.tutorial.mercury.3.*.js. Guide lines are dubbed into sounds/dub/mercury/M12/t*.mp3 (key dlg.M12.t*). Squad of 6 crews + 2 mechs, no base. Terminals = entities with tag `terminal` (markers m1..m4); a terminal opens its gate when an own unit holds the zone 6 s (triggers hack1..hack4, counter `hacked`). Groups are saved by the control-group keys (input.groups). Every step has a fallback. Notes: docs/notes/upr2f-d3.md.",
+  "id": "m12",
+  "voice": { "campaign": "mercury", "mission": "M12" },
+  "settings": {
+    "startDelaySeconds": 2,
+    "waitForDialog": true,
+    "idleSeconds": 45,
+    "highlightSeconds": 15,
+    "checkHz": 4,
+    "lineGapSeconds": 1,
+    "optionalSeconds": 40,
+    "tipSeconds": 25,
+    "doneSeconds": 10
+  },
+  "steps": [
+    {
+      "id": "groups",
+      "optional": true,
+      "textKey": "tutorial.m12.groups",
+      "keys": { "keyGroup": "controlGroup1" },
+      "done": { "any": [ { "type": "groups", "atLeast": 2 }, { "type": "counter", "id": "hacked", "atLeast": 1 } ] },
+      "highlight": { "units": { "kind": ["mech", "crew"] }, "unitsUnless": { "type": "selected", "atLeast": 3 } },
+      "line": { "id": "t1", "speaker": "ilja", "seconds": 4.0 }
+    },
+    {
+      "id": "terminal",
+      "textKey": "tutorial.m12.terminal",
+      "variants": { "coopA": "tutorial.m12.terminal.coopA", "coopB": "tutorial.m12.terminal.coopB" },
+      "done": { "any": [ { "type": "counter", "id": "hacked", "atLeast": 1 }, { "type": "objective", "id": "gates", "state": "done" }, { "type": "objective", "id": "codes", "state": "done" } ] },
+      "highlight": { "entities": ["tag:terminal"] },
+      "line": { "id": "t2", "speaker": "ilja", "seconds": 3.4 }
+    },
+    {
+      "id": "formation",
+      "tip": true,
+      "textKey": "tutorial.m12.formation",
+      "keys": { "keyFormation": "formation" },
+      "when": { "type": "triggered", "id": "hack4" },
+      "done": { "type": "command", "types": ["setFormation"], "sinceStep": true },
+      "highlight": { "ui": ["cmd:formation"] },
+      "line": { "id": "t3", "speaker": "dispatcher", "seconds": 3.2 }
+    }
+  ]
+}
