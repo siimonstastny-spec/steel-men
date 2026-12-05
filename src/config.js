@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v41';
+export const GAME_VERSION = 'v41.1';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -488,7 +488,21 @@ export const NET = {
       'stun:stun1.l.google.com:19302',
       'stun:stun.cloudflare.com:3478',
     ],
-    turnServers: [],             // optional TURN relays {urls, username, credential} for strict NAT (none yet)
+    // [TURN] relays used only when a direct connection fails (both players behind symmetric NAT / firewall).
+    // Metered Open Relay free plan (hard monthly quota, no card): these credentials are public by design, abuse can
+    // only use up the quota. Setup and replacement: docs/notes/turn-server.md. Entries {urls, username, credential}.
+    turnServers: [
+      {
+        urls: [
+          'turn:global.relay.metered.ca:80',
+          'turn:global.relay.metered.ca:80?transport=tcp',
+          'turn:global.relay.metered.ca:443',
+          'turns:global.relay.metered.ca:443?transport=tcp', // TLS on 443 passes most corporate firewalls
+        ],
+        username: '9239a679890eb4a015e26c3d',
+        credential: 've1Mjrr159BEACKg',
+      },
+    ],
     topics: ['lobby', 'turn', 'hash', 'start', 'ready', 'chat', 'save', 'cont'], // [A2-net] save transfer + continue sync; receivers registered as soon as a room is joined
     relayCheckTimeoutMs: 5000,   // relayCheck.js: a relay not answering a subscription (EOSE) by then counts as dead
     relayCheckKind: 20078,       // relayCheck.js: ephemeral event kind in the test subscription (any valid kind works)
