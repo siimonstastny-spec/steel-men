@@ -1,21 +1,46 @@
 {
-  "_comment": "STEEL MEN: Crew balance (block C1). Units: metres, seconds, degrees (converted to radians by the simulation), HP, heat points. The test arena layout lives here until arenas get their own data files.",
-  "mech": {
-    "hp": 600,
-    "walkSpeed": 11,
-    "reverseSpeed": 5.5,
-    "sprintSpeed": 18,
-    "accel": 5,
-    "brake": 9,
-    "legTurnRateDeg": 55,
-    "legTurnRateAtSprintDeg": 30,
-    "torsoTwistMaxDeg": 90,
-    "torsoTwistRateDeg": 110,
-    "pitchUpDeg": 20,
-    "pitchDownDeg": 20,
-    "pitchRateDeg": 90,
-    "sprintHeatPerSec": 14,
-    "weapons": ["autocannon", "cannon"]
+  "_comment": "STEEL MEN: Crew balance (blocks C1, C2). Units: metres, seconds, degrees (converted to radians by the simulation), HP, heat points, shares 0..1. Arena layouts live in data/arenas/<id>.json; modes pick the arena and the opponents.",
+  "defaultMode": "duel",
+  "modes": {
+    "targets": { "arena": "targets", "playerMech": "standard", "targets": true, "roundEndDelay": 2 },
+    "duel": {
+      "arena": "duel",
+      "playerMech": "standard",
+      "enemyMech": "standard",
+      "enemies": 2,
+      "maxEnemies": 3,
+      "difficulty": "medium",
+      "winOnNoEnemies": true,
+      "roundEndDelay": 2.5
+    }
+  },
+  "mechs": {
+    "standard": {
+      "parts": { "leftLeg": 170, "rightLeg": 170, "torso": 320, "leftArm": 110, "rightArm": 110 },
+      "walkSpeed": 11,
+      "reverseSpeed": 5.5,
+      "sprintSpeed": 18,
+      "strafeSpeedShare": 0.5,
+      "legAlignRateDeg": 45,
+      "accel": 5,
+      "brake": 9,
+      "legTurnRateDeg": 55,
+      "legTurnRateAtSprintDeg": 30,
+      "torsoTwistMaxDeg": 90,
+      "torsoTwistRateDeg": 110,
+      "pitchUpDeg": 20,
+      "pitchDownDeg": 20,
+      "pitchRateDeg": 90,
+      "sprintHeatPerSec": 14,
+      "weapons": ["autocannon", "cannon"]
+    }
+  },
+  "damage": {
+    "legDamagedMinSpeed": 0.7,
+    "oneLegSpeed": 0.45,
+    "leglessTurnShare": 0.35,
+    "destroyedLegTransfer": 0.5,
+    "hitWeights": { "torso": 0.4, "leftLeg": 0.15, "rightLeg": 0.15, "leftArm": 0.15, "rightArm": 0.15 }
   },
   "heat": {
     "max": 100,
@@ -31,6 +56,7 @@
       "spreadDeg": 0.7,
       "heatPerShot": 1.4,
       "range": 450,
+      "optimalRange": 55,
       "magazine": 40,
       "reloadTime": 2.4
     },
@@ -42,6 +68,7 @@
       "spreadDeg": 0.15,
       "heatPerShot": 15,
       "range": 600,
+      "optimalRange": 90,
       "magazine": 0,
       "reloadTime": 0
     },
@@ -80,35 +107,52 @@
       "hp": { "base": 320, "head": 180, "barrel": 60 }
     }
   },
-  "arena": {
-    "size": 200,
-    "wallHeight": 8,
-    "playerStart": { "x": 0, "z": 80, "yawDeg": 0 },
-    "obstacles": [
-      { "x": -30, "z": 50, "w": 10, "d": 10, "h": 6 },
-      { "x": 28, "z": 45, "w": 14, "d": 6, "h": 10 },
-      { "x": -55, "z": 10, "w": 8, "d": 24, "h": 14 },
-      { "x": 50, "z": 5, "w": 20, "d": 8, "h": 5 },
-      { "x": 0, "z": 15, "w": 6, "d": 6, "h": 18 },
-      { "x": -18, "z": -20, "w": 16, "d": 6, "h": 8 },
-      { "x": 22, "z": -30, "w": 6, "d": 16, "h": 12 },
-      { "x": -70, "z": -50, "w": 18, "d": 18, "h": 22 },
-      { "x": 70, "z": -60, "w": 12, "d": 12, "h": 7 },
-      { "x": 0, "z": -60, "w": 30, "d": 4, "h": 4 },
-      { "x": -40, "z": -80, "w": 10, "d": 10, "h": 10 },
-      { "x": 45, "z": 70, "w": 8, "d": 8, "h": 3 },
-      { "x": -75, "z": 70, "w": 12, "d": 6, "h": 9 },
-      { "x": 80, "z": 30, "w": 6, "d": 20, "h": 16 }
-    ],
-    "targets": [
-      { "kind": "dummy", "x": -12, "z": 40, "yawDeg": 0 },
-      { "kind": "dummy", "x": 12, "z": 30, "yawDeg": 20 },
-      { "kind": "dummy", "x": -35, "z": 0, "yawDeg": -30 },
-      { "kind": "dummy", "x": 35, "z": -10, "yawDeg": 45 },
-      { "kind": "dummy", "x": 0, "z": -35, "yawDeg": 0 },
-      { "kind": "mover", "path": [[-60, -25], [60, -25]] },
-      { "kind": "mover", "path": [[-80, 40], [-80, -20], [-40, -40], [-40, 40]] },
-      { "kind": "turret", "x": 0, "z": -85, "yawDeg": 0 }
-    ]
+  "ai": {
+    "defaultDifficulty": "medium",
+    "_comment": "AI difficulty levels (defaultDifficulty = for modes without their own).reactionTime s of line of sight before the first shot; aimErrorDeg max drifting aim offset; leadTarget share of target motion led; fireConeDeg fires when the torso is this close to its aim; aimRateShare of the torso turn rate; heatStopShare never fires past this heat share; coverHeatShare seeks cover above this heat share (>= 1 never); retreatBelow retreats under this core HP share (0 never); sightRange m; preferredRangeShare x the weapons' optimalRange; burstSeconds / burstPause rapid fire in bursts (0 = hold).",
+    "difficulty": {
+      "easy": {
+        "reactionTime": 1.2,
+        "aimErrorDeg": 4.5,
+        "leadTarget": 0,
+        "fireConeDeg": 7,
+        "aimRateShare": 0.6,
+        "heatStopShare": 0.97,
+        "coverHeatShare": 1.1,
+        "retreatBelow": 0,
+        "sightRange": 150,
+        "preferredRangeShare": 1.0,
+        "burstSeconds": 0.8,
+        "burstPause": 1.2
+      },
+      "medium": {
+        "reactionTime": 0.7,
+        "aimErrorDeg": 2.4,
+        "leadTarget": 0.5,
+        "fireConeDeg": 5,
+        "aimRateShare": 0.8,
+        "heatStopShare": 0.88,
+        "coverHeatShare": 0.8,
+        "retreatBelow": 0.3,
+        "sightRange": 190,
+        "preferredRangeShare": 1.0,
+        "burstSeconds": 1.4,
+        "burstPause": 0.6
+      },
+      "hard": {
+        "reactionTime": 0.35,
+        "aimErrorDeg": 1.1,
+        "leadTarget": 1,
+        "fireConeDeg": 3.5,
+        "aimRateShare": 1,
+        "heatStopShare": 0.82,
+        "coverHeatShare": 0.7,
+        "retreatBelow": 0.4,
+        "sightRange": 260,
+        "preferredRangeShare": 0.9,
+        "burstSeconds": 0,
+        "burstPause": 0
+      }
+    }
   }
 }

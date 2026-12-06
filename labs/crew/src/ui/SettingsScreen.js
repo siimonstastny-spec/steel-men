@@ -4,7 +4,7 @@
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js';
 import {
-  AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS, MOUSE_BUTTONS,
+  AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS, LEGS_MODES, MOUSE_BUTTONS,
   PERCENT_SCALE, SETTINGS_TABS,
 } from '../config.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
@@ -224,6 +224,11 @@ export class SettingsScreen {
       ${this.#slider('controls.mouseSensX', t('settings.controls.mouseSensX'), c.mouseSensX, R.mouseSensX)}
       ${this.#slider('controls.mouseSensY', t('settings.controls.mouseSensY'), c.mouseSensY, R.mouseSensY)}
       ${this.#check('controls.invertY', t('settings.controls.invertY'), c.invertY)}
+      <label class="setting-row"><span>${t('settings.controls.legsMode')}</span>
+        <select data-path="controls.legsMode" data-type="string">${LEGS_MODES.map((m) =>
+          `<option value="${m}" ${m === c.legsMode ? 'selected' : ''}>${esc(t(`settings.controls.legsMode.${m}`))}</option>`).join('')}</select></label>
+      ${this.#check('controls.touchFireButtons', t('settings.controls.touchFireButtons'), c.touchFireButtons)}
+      ${this.#slider('controls.touchSens', t('settings.controls.touchSens'), c.touchSens, R.touchSens)}
       ${this.#slider('controls.touchScale', t('settings.controls.touchScale'), c.touchScale, R.touchScale)}
       ${this.#check('controls.leftHanded', t('settings.controls.leftHanded'), c.leftHanded)}
       <label class="setting-row"><span>${t('settings.controls.gyroMode')}</span>

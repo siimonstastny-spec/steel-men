@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>STEEL MEN: Crew – models (dev)</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d1f; color: #e6e9ec;
+      font-family: system-ui, sans-serif; overscroll-behavior: none; }
+    #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px;
+      background: rgba(27, 29, 31, 0.72); }
+    #bar button { font: inherit; padding: 8px 14px; min-height: 40px; border: 1px solid #55595e; border-radius: 4px;
+      background: #2b2e31; color: inherit; }
+    #bar button.on { background: #4a6d9a; border-color: #7fa3d0; }
+    #info { position: fixed; left: 0; right: 0; bottom: 0; max-height: 34%; overflow: auto; margin: 0; padding: 8px 10px;
+      font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; background: rgba(27, 29, 31, 0.72); }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="bar"></div>
+  <pre id="info">loading…</pre>
+  <script type="module" src="./models.js"></script>
+</body>
+</html>

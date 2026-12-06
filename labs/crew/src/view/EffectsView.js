@@ -1,10 +1,10 @@
 // STEEL MEN: Crew - projectiles (tracers) and impact sparks, drawn in batches (InstancedMesh): one draw call per
-// tracer colour and one for all sparks. Tracers interpolate between simulation ticks; sparks are purely visual
-// (Math.random is fine here - nothing feeds back into the simulation). Spark count follows the graphics effect density.
+// tracer colour (player side / hostile) and one for all sparks. Tracers interpolate between simulation ticks; sparks
+// are purely visual and use the view's own PRNG (repeatable, nothing feeds back into the simulation). Spark count
+// follows the graphics effect density.
 
 import * as THREE from 'three';
 import { lerp } from '../sim/math.js';
-import { OWNER } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -22,11 +22,13 @@ export class EffectsView {
    * @param {object} sim           ArenaSim
    * @param {object} cfg           ARENA_FX
    * @param {number} effectScale   graphics effect density multiplier (Graphics.effectScale())
+   * @param {object} rng           the view's PRNG (sim/Rng.js instance, never the simulation's)
    */
-  constructor(scene, sim, cfg, effectScale) {
+  constructor(scene, sim, cfg, effectScale, rng) {
     this.scene = scene;
     this.sim = sim;
     this.cfg = cfg;
+    this.rng = rng;
     const cap = sim.projectiles.list.length;
     this.tracerGeo = new THREE.BoxGeometry(1, 1, 1);
     this.playerMat = new THREE.MeshBasicMaterial({ color: cfg.tracerColor.player });
@@ -66,10 +68,11 @@ export class EffectsView {
       if (this.sparkCount >= this.sparkCap) return;
       const k = this.sparkCount++;
       this.sp[k * 3] = x; this.sp[k * 3 + 1] = y; this.sp[k * 3 + 2] = z;
-      this.sv[k * 3] = (Math.random() - 0.5) * c.sparkSpread * c.sparkSpeed;
-      this.sv[k * 3 + 1] = c.sparkUp * (c.sparkUpMinShare + Math.random());
-      this.sv[k * 3 + 2] = (Math.random() - 0.5) * c.sparkSpread * c.sparkSpeed;
-      this.sl[k] = c.sparkSeconds * (c.sparkLifeMinShare + Math.random() * (1 - c.sparkLifeMinShare));
+      const rng = this.rng;
+      this.sv[k * 3] = (rng.next() - 0.5) * c.sparkSpread * c.sparkSpeed;
+      this.sv[k * 3 + 1] = c.sparkUp * (c.sparkUpMinShare + rng.next());
+      this.sv[k * 3 + 2] = (rng.next() - 0.5) * c.sparkSpread * c.sparkSpeed;
+      this.sl[k] = c.sparkSeconds * (c.sparkLifeMinShare + rng.next() * (1 - c.sparkLifeMinShare));
     }
   }
 
@@ -88,20 +91,22 @@ export class EffectsView {
   updateTracers(alpha) {
     const pool = this.sim.projectiles;
     const w = this.cfg.tracerWidth;
+    const myTeam = this.sim.player.team;
     let np = 0, ne = 0;
     for (let i = 0; i < pool.count; i++) {
       const p = pool.list[i];
       const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
       if (speed <= 0) continue;
       _d.set(p.vx / speed, p.vy / speed, p.vz / speed);
-      const len = p.owner === OWNER.PLAYER ? this.lengthByKind[p.kind] ?? this.cfg.tracerLength.projectile
+      // mech weapons by kind; turret shots (owner -1) have their own length
+      const len = p.owner >= 0 ? this.lengthByKind[p.kind] ?? this.cfg.tracerLength.projectile
         : this.cfg.tracerLength.enemy;
       const x = lerp(p.px, p.x, alpha), y = lerp(p.py, p.y, alpha), z = lerp(p.pz, p.z, alpha);
       _p.set(x - _d.x * len * 0.5, y - _d.y * len * 0.5, z - _d.z * len * 0.5);
       _q.setFromUnitVectors(Z_AXIS, _d);
       _s.set(w, w, len);
       _m.compose(_p, _q, _s);
-      if (p.owner === OWNER.PLAYER) this.playerTracers.setMatrixAt(np++, _m);
+      if (p.team === myTeam) this.playerTracers.setMatrixAt(np++, _m);
       else this.enemyTracers.setMatrixAt(ne++, _m);
     }
     this.playerTracers.count = np;

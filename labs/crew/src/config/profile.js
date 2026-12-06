@@ -4,6 +4,7 @@ import { STORAGE_PREFIX } from './app.js';
 import { AUDIO_DEFAULTS } from './audio.js';
 import { CONTROLS_DEFAULTS } from './controls.js';
 import { GRAPHICS } from './graphics.js';
+import { ARENA_MENU } from './ui.js';
 
 export const PROFILE = {
   storageKey: `${STORAGE_PREFIX}profile`,
@@ -20,4 +21,5 @@ export const SETTINGS_DEFAULTS = {
   // from the device on the first run, afterwards only the player changes it
   graphics: { quality: 'full', version: GRAPHICS.settingsVersion, advanced: { ...GRAPHICS.presets.full } },
   ui: { fullscreenOffered: false },   // the one-time "turn on full screen" offer was dealt with
+  arena: { mode: ARENA_MENU.defaultMode, enemies: ARENA_MENU.enemies.default, difficulty: ARENA_MENU.defaultDifficulty },   // last battle setup (Play screen)
 };

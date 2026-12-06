@@ -1,5 +1,5 @@
 // STEEL MEN: Crew - one frame of player actions, the common language of all input sources (keyboard + mouse, touch,
-// gamepad; gyroscope later). Sources write their own ActionState, InputManager merges them into one.
+// gamepad, gyroscope). Sources write their own ActionState, InputManager merges them into one.
 // Axes: moveY -1..1 (forward +), turnX -1..1 (right +). Aim deltas in radians since the last frame
 // (aimYaw + = left, aimPitch + = up), already scaled by the sensitivity settings. Edges are true for one frame.
 
@@ -14,7 +14,8 @@ export class ActionState {
     this.fireRight = false;
     this.aimYaw = 0;
     this.aimPitch = 0;
-    // reserved for the gyroscope (F1): fine aim added on top of the finger / mouse aim, radians per frame
+    // written by GyroSource: fine aim added on top of the finger / mouse aim, radians per frame (+ = left / up, invertY
+    // and gyroSens already applied); InputManager adds it to aimYaw / aimPitch
     this.gyroYaw = 0;
     this.gyroPitch = 0;
     this.centerTorso = false;   // edge

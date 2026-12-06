@@ -62,6 +62,34 @@ export const ARENA_CSS = `
   background: rgba(28, 31, 34, 0.6); font-size: 13px; visibility: hidden; }
 .smc-hint.smc-on { visibility: visible; }
 
+/* --- combat (block C2): own parts schematic, zone label, part messages, damage direction, enemy markers --- */
+.smc-mech-slot { display: flex; justify-content: center; margin: 2px 0 6px; }
+.smc-mech { position: relative; }
+.smc-mp { position: absolute; box-sizing: border-box; border: 1px solid rgba(20, 22, 24, 0.6); }
+.smc-p-ok { background: #9fbf98; }
+.smc-p-dmg { background: #d8c070; }
+.smc-p-crit { background: #e0704f; }
+.smc-p-dead { background: rgba(40, 42, 44, 0.8); border-color: #e0704f; }
+.smc-zone-label { position: absolute; left: 0; top: 44px; transform: translateX(-50%); white-space: nowrap;
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; visibility: hidden; color: #f2f4f6; }
+.smc-zone-label.smc-on { visibility: visible; }
+.smc-zone-label[data-role="core"] { color: #f6c35a; }
+.smc-zone-label[data-role="leg"] { color: #a8c8e8; }
+.smc-partmsg { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); padding: 4px 12px; white-space: nowrap;
+  background: rgba(28, 31, 34, 0.6); font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em;
+  visibility: hidden; color: #f6c35a; }
+.smc-partmsg.smc-on { visibility: visible; }
+.smc-partmsg.smc-own { color: #f08a6f; }
+.smc-hitdir { position: absolute; left: -72px; top: -72px; width: 144px; height: 144px; box-sizing: border-box;
+  border-radius: 50%; border: 5px solid transparent; border-top-color: rgba(240, 90, 60, 0.9); opacity: 0; }
+.smc-marker { position: absolute; left: 0; top: 0; box-sizing: border-box; visibility: hidden;
+  border: 2px solid rgba(255, 150, 120, 0.75); border-radius: 2px; }
+.smc-marker.smc-on { visibility: visible; }
+.smc-marker-dist { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 2px;
+  font-size: 11px; white-space: nowrap; color: rgba(255, 190, 170, 0.95); }
+.smc-arm.smc-lost { color: #8a8e92; text-decoration: line-through; }
+.smc-arm.smc-lost .smc-fill { background: transparent; }
+
 /* --- touch zone outlines (over the cockpit levers) --- */
 .smc-touch { visibility: hidden; }
 .smc-touch.smc-on { visibility: visible; }

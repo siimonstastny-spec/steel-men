@@ -18,7 +18,7 @@ export class SettingsDraft {
 
   /** (Re)starts the draft from the saved settings */
   discard() {
-    const { keybindings, ...rest } = getSettings();
+    const { keybindings, arena, ...rest } = getSettings();   // arena (battle setup) is edited on its own screen, a draft must never overwrite it
     this.settings = clone(rest);
     this.settings.controls = getControls();   // complete + clamped
     this.keys = resolveKeybindings(keybindings);

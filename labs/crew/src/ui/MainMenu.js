@@ -2,7 +2,8 @@
 // Play / Settings / Credits / Back to STEEL MEN, version bottom right. Esc in a sub-screen = back. Touch friendly:
 // large targets (menu.css), readable in landscape and portrait.
 // Contract with main.js: callbacks onPlay() and onExitToRts(); show(screen) / showError(text) / dispose().
-import { CREW_VERSION, GAME_NAME, GAME_NAME_SEPARATOR, MENU } from '../config.js';
+import { ARENA_MENU, CREW_VERSION, GAME_NAME, GAME_NAME_SEPARATOR, MENU } from '../config.js';
+import { getArenaSetup, saveArenaSetup } from '../core/Profile.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { SettingsScreen } from './SettingsScreen.js';
 
@@ -47,13 +48,41 @@ export class MainMenu {
     this.#syncError();
   }
 
-  /** Disables Play while the arena is loading (busy) and shows the loading text on it */
+  /** Disables Start while the arena is loading (busy) and shows the loading text on it */
   setBusy(busy) {
     this.busy = busy;
-    const btn = this.el.querySelector('[data-action="play"]');
+    const btn = this.el.querySelector('[data-action="start"]');
     if (!btn) return;
     btn.disabled = busy;
-    btn.textContent = t(busy ? 'menu.loading' : 'menu.play');
+    btn.textContent = t(busy ? 'menu.loading' : 'menu.start');
+  }
+
+  /** Battle setup screen: mode (duel / targets), enemies and difficulty (duel only); every choice is saved at once */
+  #battleHtml() {
+    const s = getArenaSetup();
+    const A = ARENA_MENU;
+    const choice = (attr, value, on, label) => `<button class="faction ${on ? 'on' : ''}" data-${attr}="${value}"><b>${label}</b></button>`;
+    const duel = s.mode === 'duel';
+    return `
+      <h2>${t('menu.battle')}</h2>
+      <div class="row-label">${t('menu.mode')}</div>
+      <div class="factions battle-choices">${A.modes.map((m) => choice('mode', m, m === s.mode, t(`menu.mode.${m}`))).join('')}</div>
+      <div ${duel ? '' : 'hidden'}>
+        <div class="row-label">${t('menu.enemies')}</div>
+        <div class="factions battle-choices">${Array.from({ length: A.enemies.max - A.enemies.min + 1 }, (_, i) => A.enemies.min + i)
+          .map((n) => choice('enemies', n, n === s.enemies, n)).join('')}</div>
+        <div class="row-label">${t('menu.difficulty')}</div>
+        <div class="factions battle-choices">${A.difficulties.map((d) => choice('difficulty', d, d === s.difficulty, t(`menu.difficulty.${d}`))).join('')}</div>
+      </div>
+      <div class="menu-actions">
+        <button class="menu-btn" data-action="home">${t('common.back')}</button>
+        <button class="menu-btn primary" data-action="start" ${this.busy ? 'disabled' : ''}>${t(this.busy ? 'menu.loading' : 'menu.start')}</button>
+      </div>`;
+  }
+
+  #renderBattle() {
+    const el = this.el.querySelector('[data-screen="battle"]');
+    if (el) el.innerHTML = this.#battleHtml();
   }
 
   #syncError() {
@@ -76,13 +105,15 @@ export class MainMenu {
         </header>
 
         <nav class="menu-home" data-screen="home">
-          <button class="menu-btn p9 cmp primary" data-action="play" ${this.busy ? 'disabled' : ''}>${t(this.busy ? 'menu.loading' : 'menu.play')}</button>
+          <button class="menu-btn p9 cmp primary" data-action="play">${t('menu.play')}</button>
           <button class="menu-btn p9 cmp" data-action="settings">${t('menu.settings')}</button>
           <button class="menu-btn p9 cmp" data-action="credits">${t('menu.credits')}</button>
           <button class="menu-btn p9 cmp" data-action="rts">${t('menu.backToRts')}</button>
           <small class="menu-warn menu-error" data-role="error" role="alert" hidden></small>
           <small class="menu-version">${t('menu.version', { v: CREW_VERSION })}</small>
         </nav>
+
+        <section class="menu-card battle" data-screen="battle"></section>
 
         <section class="menu-card settings" data-screen="settings"></section>
 
@@ -99,13 +130,20 @@ export class MainMenu {
     const settingsEl = this.el.querySelector('[data-screen="settings"]');
     if (this.settingsScreen) this.settingsScreen.attach(settingsEl);
     else this.settingsScreen = new SettingsScreen(settingsEl, { onBack: () => this.show(MENU.backScreen) });
+    this.#renderBattle();
     this.#syncError();
     this.show(this.screen);
   }
 
   #onClick(e) {
-    const action = e.target.closest('button')?.dataset.action;
-    if (action === 'play') this.onPlay?.();
+    const btn = e.target.closest('button');
+    const d = btn?.dataset ?? {};
+    const action = d.action;
+    if (d.mode !== undefined) { saveArenaSetup({ mode: d.mode }); this.#renderBattle(); }
+    else if (d.enemies !== undefined) { saveArenaSetup({ enemies: Number(d.enemies) }); this.#renderBattle(); }
+    else if (d.difficulty !== undefined) { saveArenaSetup({ difficulty: d.difficulty }); this.#renderBattle(); }
+    else if (action === 'play') this.show('battle');
+    else if (action === 'start') this.onPlay?.();   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
     else if (action === 'settings') this.show('settings');
     else if (action === 'credits') this.show('credits');
     else if (action === 'rts') this.onExitToRts?.();

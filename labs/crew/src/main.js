@@ -5,13 +5,15 @@
 // Console: window.steelMenCrew.
 import * as THREE from 'three';
 import { GAME_NAME, rtsUrl } from './config.js';
-import { getControls, getSettings } from './core/Profile.js';
+import { getArenaSetup, getControls, getSettings, onSettingsChange } from './core/Profile.js';
+import { ArenaAudio } from './audio/ArenaAudio.js'; // [C5]
 import { followGraphics, getRenderSettings, rendererOptions, setRegulationActive } from './core/Graphics.js';
 import { t } from './i18n/i18n.js';
 import { MainMenu } from './ui/MainMenu.js';
 import { FullscreenOffer } from './ui/FullscreenOffer.js';
 import { OrientationGuard } from './ui/OrientationGuard.js';
 import { resolveKeybindings } from './ui/SettingsKeybindings.js';
+import { requestGyroPermission } from './input/GyroSource.js'; // [C3]
 
 const menuEl = document.getElementById('menu');
 const arenaEl = document.getElementById('arena');
@@ -33,9 +35,29 @@ function ensureRenderer() {
   return renderer;
 }
 
+// ---------------------------------------------------------------- audio (one ArenaAudio for the menu clicks and the arena)
+
+let audio = null;
+
+/** Creates the shared ArenaAudio on first use and unlocks the AudioContext. Call it synchronously inside a click / key press
+ *  (a browser starts audio only from a user gesture). Never throws: no audio = null, the game runs silent. */
+function ensureAudio() {
+  try {
+    audio ??= new ArenaAudio({ settings: getSettings() });
+    audio.unlock();
+  } catch (err) {
+    console.error('[crew] audio unavailable', err);
+    audio = null;
+  }
+  return audio;
+}
+
+// saving the Settings screen: volumes apply at once
+onSettingsChange((s) => audio?.setVolumes(s.audio));
+
 // ---------------------------------------------------------------- arena
 
-let arena = null;        // { dispose, debug } of the running arena
+let arena = null;       // { dispose, debug } of the running arena
 let starting = false;    // the arena is being loaded / mounted
 let exitRequested = false;
 
@@ -66,7 +88,11 @@ async function play() {
   exitRequested = false;
   menu.setBusy(true);
   menu.showError('');
-  orientationGuard.lockLandscape();   // inside the click (user gesture): fullscreen + orientation lock on touch devices, failures ignored
+  // Everything that needs a user gesture happens here, synchronously inside the click on Start (before any await):
+  const sharedAudio = ensureAudio();           // [C5] unlock the AudioContext
+  orientationGuard.lockLandscape();            // fullscreen + orientation lock on touch devices, failures ignored
+  requestGyroPermission().catch(() => {});     // [C3] iOS asks only from a user gesture; no sensor / denied = gyro does nothing
+  const setup = getArenaSetup();               // the saved battle setup { mode, enemies, difficulty }
   try {
     const { mountArena } = await import('./game/Arena.js');
     arenaEl.hidden = false;           // visible BEFORE the renderer is sized: a hidden element measures 0 x 0
@@ -77,8 +103,13 @@ async function play() {
     const result = await mountArena({
       container: arenaEl,
       renderer,
-      settings: { ...getSettings(), controls: getControls() },   // the whole settings object; controls complete and clamped
+      settings: {
+        ...getSettings(), controls: getControls(),                // the whole settings object; controls complete and clamped
+        arenaMode: setup.mode,                                    // 'duel' | 'targets'
+        arenaOptions: { enemies: setup.enemies, difficulty: setup.difficulty },
+      },
       keybindings: resolveKeybindings(),                          // { action: string[] }
+      audio: sharedAudio,                                         // [C5] shared instance (null = the arena makes its own / plays silent)
       t,
       onExit: leaveArena,
     });
@@ -114,6 +145,12 @@ function pauseArena() {
 
 // touch devices: landscape lock on Play, "rotate your phone" overlay as the fallback (menu is not guarded)
 const orientationGuard = new OrientationGuard({ onPortrait: pauseArena });
+
+// menu sounds: the first click anywhere in the menu creates the shared audio and unlocks it; button clicks play the UI click
+menuEl.addEventListener('click', (e) => {
+  const a = ensureAudio();
+  if (a && e.target.closest?.('button:not(:disabled)')) a.playUi('click');
+});
 
 // one-time "turn on full screen" offer (small windows / phones), only while the menu is open
 const fullscreenOffer = new FullscreenOffer({ canShow: () => !menuEl.hidden });

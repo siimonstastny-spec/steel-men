@@ -9,11 +9,22 @@ import { ActionState } from './ActionState.js';
 import { KeyboardMouseSource } from './KeyboardMouseSource.js';
 import { TouchSource } from './TouchSource.js';
 import { GamepadSource } from './GamepadSource.js';
+import { GyroSource, requestGyroPermission } from './GyroSource.js';
 import { computeControlLayout, createControlLayout } from './controlLayout.js';
 
 const clamp1 = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
 
+/**
+ * Asks for gyroscope access (iOS needs it from a user gesture). Safe to call repeatedly, before the arena exists and on
+ * devices without a gyroscope; resolves to 'granted' | 'denied' | 'unsupported', never rejects. Call it synchronously
+ * inside the click handler (not after an await / dynamic import).
+ */
+export { requestGyroPermission };
+
 export class InputManager {
+  /** Same as the exported requestGyroPermission() (kept on the class for callers that already hold InputManager) */
+  static requestGyroPermission() { return requestGyroPermission(); }
+
   /**
    * @param {{ element: HTMLElement, keybindings: object, controls: object, inputCfg: object, layoutCfg: object,
    *           onPointerLockLost?: () => void, onTouchActive?: () => void }} opts
@@ -44,8 +55,12 @@ export class InputManager {
       },
     });
     this.gamepad = new GamepadSource({ controls, cfg: inputCfg });
-    this.sources = [this.keyboardMouse.state, this.touch.state, this.gamepad.state];
+    this.gyro = new GyroSource({ controls });
+    this.sources = [this.keyboardMouse.state, this.touch.state, this.gamepad.state, this.gyro.state];
   }
+
+  /** See the exported requestGyroPermission() */
+  requestGyroPermission() { return requestGyroPermission(); }
 
   /** Screen size changed: recompute the touch layout (CSS px) */
   resize(w, h) {
@@ -56,6 +71,11 @@ export class InputManager {
   /** Merges the sources into `actions` (call once per frame) */
   update(dt) {
     this.gamepad.update(dt);
+    // gyroscope (whileFiring mode): any weapon held, or pressed since the last tick, by a source other than the gyro
+    const km = this.keyboardMouse.state, ts = this.touch.state, gp = this.gamepad.state;
+    this.gyro.update(km.fireLeft || km.fireRight || ts.fireLeft || ts.fireRight || gp.fireLeft || gp.fireRight
+      || km.fireLeftPressed || km.fireRightPressed || ts.fireLeftPressed || ts.fireRightPressed
+      || gp.fireLeftPressed || gp.fireRightPressed);
     const a = this.actions;
     let moveY = 0, turnX = 0, aimYaw = 0, aimPitch = 0, gyroYaw = 0, gyroPitch = 0;
     let sprint = false, fireL = false, fireR = false, center = false, pause = false, firedL = false, firedR = false;
@@ -107,6 +127,7 @@ export class InputManager {
     this.keyboardMouse.setEnabled(on);
     this.touch.setEnabled(on);
     this.gamepad.setEnabled(on);
+    this.gyro.setEnabled(on);
     if (!on) {
       const a = this.actions;
       a.moveY = 0; a.turnX = 0; a.sprint = false; a.fireLeft = false; a.fireRight = false;
@@ -125,5 +146,6 @@ export class InputManager {
     this.keyboardMouse.dispose();
     this.touch.dispose();
     this.gamepad.dispose();
+    this.gyro.dispose();
   }
 }

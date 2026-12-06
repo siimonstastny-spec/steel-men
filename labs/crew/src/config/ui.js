@@ -2,7 +2,7 @@
 
 /** Screens of the main menu (MainMenu.show) */
 export const MENU = {
-  screens: ['home', 'settings', 'credits'],
+  screens: ['home', 'battle', 'settings', 'credits'],
   defaultScreen: 'home',
   backScreen: 'home',          // Esc in a sub-screen leads here
 };
@@ -27,4 +27,14 @@ export const ORIENTATION = {
   portraitMedia: '(orientation: portrait)',
   lockMode: 'landscape',                  // screen.orientation.lock() argument
   requestFullscreen: true,                // Play on a touch device also asks for fullscreen (the lock needs it on Android)
+};
+
+/** Battle setup screen (Play -> "Battle"; saved as settings.arena = { mode, enemies, difficulty }).
+ *  mode -> mountArena settings.arenaMode; enemies + difficulty -> settings.arenaOptions. Values are the ids of balance.modes / balance.ai. */
+export const ARENA_MENU = {
+  modes: ['duel', 'targets'],                  // order = button order (i18n: menu.mode.<id>)
+  defaultMode: 'duel',
+  enemies: { min: 1, max: 3, default: 2 },     // duel only
+  difficulties: ['easy', 'medium', 'hard'],    // i18n: menu.difficulty.<id>
+  defaultDifficulty: 'medium',
 };

@@ -1,7 +1,7 @@
 // STEEL MEN: Crew - local player profile in localStorage (one key, PROFILE.storageKey = 'steelMenCrew.profile').
 // Holds language, settings (key bindings, controls, audio, graphics, ui). Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
-import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, AUDIO_RANGE } from '../config.js';
+import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AUDIO_RANGE, ARENA_MENU } from '../config.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -34,6 +34,7 @@ function cleanControls(data) {
   const out = sanitize(CONTROLS_DEFAULTS, data);
   for (const [k, r] of Object.entries(CONTROLS_RANGES)) out[k] = Number.isFinite(out[k]) ? clamp(out[k], r.min, r.max) : CONTROLS_DEFAULTS[k];
   if (!GYRO_MODES.includes(out.gyroMode)) out.gyroMode = CONTROLS_DEFAULTS.gyroMode;
+  if (!LEGS_MODES.includes(out.legsMode)) out.legsMode = CONTROLS_DEFAULTS.legsMode; // [C3] leg control mode
   return out;
 }
 
@@ -44,6 +45,27 @@ function cleanAudio(data) {
   const out = sanitize(SETTINGS_DEFAULTS.audio, data);
   for (const k of Object.keys(out)) out[k] = Number.isFinite(out[k]) ? clamp(out[k], AUDIO_RANGE.min, AUDIO_RANGE.max) : SETTINGS_DEFAULTS.audio[k];
   return out;
+}
+
+// ---------- battle setup (settings.arena) ----------
+
+/** settings.arena made valid: unknown mode / difficulty = the default, enemies an integer within ARENA_MENU.enemies */
+function cleanArena(data) {
+  const A = ARENA_MENU;
+  const enemies = Number.isFinite(data?.enemies) ? Math.round(clamp(data.enemies, A.enemies.min, A.enemies.max)) : A.enemies.default;
+  return {
+    mode: A.modes.includes(data?.mode) ? data.mode : A.defaultMode,
+    enemies,
+    difficulty: A.difficulties.includes(data?.difficulty) ? data.difficulty : A.defaultDifficulty,
+  };
+}
+
+/** Battle setup in effect: { mode: 'duel' | 'targets', enemies, difficulty } (a fresh, valid object) */
+export const getArenaSetup = (settings = getSettings()) => cleanArena(settings?.arena);
+
+/** Saves a change of the battle setup ({ mode?, enemies?, difficulty? }); invalid values are replaced by valid ones */
+export function saveArenaSetup(patch) {
+  updateSettings({ arena: cleanArena({ ...getArenaSetup(), ...patch }) });
 }
 
 // ---------- graphics (quality preset + advanced options) ----------
@@ -116,6 +138,7 @@ function load() {
     profile.settings.graphics = normalizeGraphics(s?.graphics);
     profile.settings.controls = cleanControls(s?.controls);
     profile.settings.audio = cleanAudio(s?.audio);
+    profile.settings.arena = cleanArena(s?.arena);
   }
   return profile;
 }

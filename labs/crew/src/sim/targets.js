@@ -3,14 +3,16 @@
 // target respawns after balance.targets.<kind>.respawn seconds.
 
 import { angleDiff, approachAngle, yawOf } from './math.js';
-import { castSegment, OWNER } from './raycast.js';
+import { castSegment } from './raycast.js';
 import { EV } from './events.js';
+import { TEAM } from './world.js';
 
 export function createTargets(world) {
   return world.arena.spawns.map((spawn, index) => {
     const t = {
       index,
       kind: spawn.kind,
+      team: spawn.team,
       spawn,
       x: 0, z: 0, prevX: 0, prevZ: 0,
       yaw: 0, prevYaw: 0, cos: 1, sin: 0,          // body
@@ -72,11 +74,26 @@ function stepMover(t, dt) {
 // scratch
 const muzzle = { x: 0, y: 0, z: 0 };
 
+/** Nearest living mech of another team, or null */
+function nearestEnemy(sim, t) {
+  let best = null;
+  let bestD = Infinity;
+  const mechs = sim.mechs;
+  for (let i = 0; i < mechs.length; i++) {
+    const m = mechs[i];
+    if (!m.alive || m.team === t.team) continue;
+    const dx = m.x - t.x, dz = m.z - t.z;
+    const d = dx * dx + dz * dz;
+    if (d < bestD) { bestD = d; best = m; }
+  }
+  return best;
+}
+
 function stepTurret(sim, t, dt) {
   const k = t.kind;
-  const p = sim.player;
+  const p = nearestEnemy(sim, t);
   const shape = k.shape;
-  if (!p.alive) return;
+  if (!p) return;
   const dx = p.x - t.x;
   const dz = p.z - t.z;
   const want = yawOf(dx, dz);
@@ -90,15 +107,15 @@ function stepTurret(sim, t, dt) {
   muzzle.y = shape.muzzleHeight;
   muzzle.z = t.z - t.aimCos * shape.muzzleForward;
   const chestY = sim.rules.mech.height * sim.rules.sim.turretAimHeight;
-  // line of sight to the player's chest through the static world only
+  // line of sight to the mech's chest through the static world only
   const ax = p.x - muzzle.x, ay = chestY - muzzle.y, az = p.z - muzzle.z;
   const len = Math.sqrt(ax * ax + ay * ay + az * az);
   if (len < 1e-6) return;
   const keep = Math.max(0, len - sim.rules.mech.radius - sim.rules.sim.losClearance) / len;
   if (castSegment(sim, muzzle.x, muzzle.y, muzzle.z, muzzle.x + ax * keep, muzzle.y + ay * keep, muzzle.z + az * keep,
-    OWNER.WORLD, sim.scratchHit)) return;
+    TEAM.NONE, sim.scratchHit)) return;
 
-  sim.fireProjectile(muzzle.x, muzzle.y, muzzle.z, ax, ay, az, k.weapon, OWNER.ENEMY);
+  sim.fireProjectile(muzzle.x, muzzle.y, muzzle.z, ax, ay, az, k.weapon, t.team, -1);
   sim.events.push(EV.ENEMY_FIRE, t.index, 0, 0, muzzle.x, muzzle.y, muzzle.z);
   t.fireCooldown = k.weapon.fireInterval;
 }
@@ -121,8 +138,11 @@ export function stepTargets(sim, dt) {
   }
 }
 
-/** Damage to one zone; destroys the zone and, for a critical zone, the target. Returns true when the target died. */
-export function damageTarget(sim, t, zoneIndex, damage) {
+/**
+ * Damage to one zone; destroys the zone and, for a critical zone, the target. shooter = mech index.
+ * Returns true when the target died.
+ */
+export function damageTarget(sim, t, zoneIndex, damage, shooter) {
   if (!t.alive || t.zoneHp[zoneIndex] <= 0) return false;
   t.hitTick = sim.tick;
   t.zoneHp[zoneIndex] -= damage;
@@ -132,6 +152,7 @@ export function damageTarget(sim, t, zoneIndex, damage) {
   if (!t.kind.shape.zones[zoneIndex].critical) return false;
   t.alive = false;
   t.respawnTimer = t.kind.respawn;
-  sim.events.push(EV.TARGET_DESTROYED, t.index);
+  const e = sim.events.push(EV.TARGET_DESTROYED, t.index);
+  if (e) e.d = shooter;
   return true;
 }

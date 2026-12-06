@@ -332,3 +332,7 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .orientation-icon { color: var(--menu-accent); transform-origin: 50% 50%; animation: orientation-turn 2.4s ease-in-out infinite; }
 .orientation-text { margin: 0; font-size: 20px; text-align: center; letter-spacing: 0.06em; text-transform: uppercase; }
 @keyframes orientation-turn { 0%, 25% { transform: rotate(0deg); } 65%, 100% { transform: rotate(-90deg); } }
+
+/* battle setup screen (MainMenu #battleHtml): compact choice buttons, touch sized through --ui-hit-target */
+.battle-choices { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.battle-choices .faction { align-items: center; text-align: center; justify-content: center; }

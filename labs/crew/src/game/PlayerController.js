@@ -1,7 +1,8 @@
 // STEEL MEN: Crew - turns the frame's actions into the simulation command, with local aim prediction.
 // Torso model (user decision 2026-12-06): A / D (stick X) turns only the legs; the torso keeps its WORLD direction and
 // turns on its own (mouse, touch drag / fire buttons, right stick), at most ±twistMax against the legs - when the legs
-// turn past the limit, the torso is dragged along at the limit.
+// turn past the limit, the torso is dragged along at the limit. With settings.controls.legsMode 'strafe' /
+// 'strafeAlign' (C2 addendum) A / D steps sideways instead (command strafe), 'strafeAlign' also sets legsAlign.
 // The aim input moves an aim target (desired world yaw / pitch); the predicted torso chases it with the simulation's
 // own rate limits every drawn frame, so the camera (= torso) turns at once and smoothly. The command carries the
 // predicted world torso yaw as the aim target; the simulation applies the same limits and lands on the same angles
@@ -11,17 +12,46 @@
 // Angles: world yaw (0 = -Z, + = left), twist = torso relative to the legs (+ = left), pitch (+ = up), radians.
 
 import { approach, approachAngle, angleDiff, clamp, clampAngleAround, wrapAngle } from '../sim/math.js';
-import { legTurnRate } from '../sim/player.js';
+import { nextLegYaw } from '../sim/mech.js';
+
+/**
+ * What A / D, the joystick X axis and the left stick X (action turnX) do (settings.controls.legsMode):
+ * TURN = turn the legs; STRAFE = side step, legs keep their yaw; STRAFE_ALIGN = side step and the legs slowly turn
+ * towards the torso's world direction (where the player aims).
+ */
+export const LEGS_MODE = Object.freeze({ TURN: 'turn', STRAFE: 'strafe', STRAFE_ALIGN: 'strafeAlign' });
+
+/** Unknown / missing values fall back to TURN */
+export function normalizeLegsMode(mode) {
+  return mode === LEGS_MODE.STRAFE || mode === LEGS_MODE.STRAFE_ALIGN ? mode : LEGS_MODE.TURN;
+}
 
 export class PlayerController {
   /**
-   * @param {object} mech       prepared mech balance (sim.world.mech: twistMax, twistRate, pitchUp, pitchDown, pitchRate)
+   * @param {object} mech       prepared mech definition (sim.player.def: twistMax, twistRate, pitchUp, pitchDown, pitchRate)
    * @param {number} maxLead    the aim target never runs more than this ahead of the torso (rad)
+   * @param {string} [legsMode] LEGS_MODE value (settings.controls.legsMode); missing = 'turn'
    */
-  constructor(mech, maxLead) {
+  constructor(mech, maxLead, legsMode = LEGS_MODE.TURN) {
     this.mech = mech;
     this.maxLead = maxLead;
+    this.setLegsMode(legsMode);
     this.reset();
+  }
+
+  /** Settings changed (pause menu): takes effect from the next command */
+  setLegsMode(mode) {
+    this.legsMode = normalizeLegsMode(mode);
+  }
+
+  /** turnX -> command turn (only in TURN mode) */
+  turnInput(actions) {
+    return this.legsMode === LEGS_MODE.TURN ? clamp(actions.turnX, -1, 1) : 0;
+  }
+
+  /** turnX -> command strafe (the strafe modes) */
+  strafeInput(actions) {
+    return this.legsMode === LEGS_MODE.TURN ? 0 : clamp(actions.turnX, -1, 1);
   }
 
   /** @param {object} [player] sim.player to take the legs / torso from (new round) */
@@ -46,8 +76,14 @@ export class PlayerController {
    * the ticks of the frame. Derived from the sim state every time, so it never drifts. Drags the torso at the limit.
    */
   predictLegs(player, actions, ahead) {
-    const turn = clamp(actions.turnX, -1, 1);
-    this.legYaw = wrapAngle(player.legYaw - turn * legTurnRate(player.speed, this.mech) * ahead);
+    if (player.alive) {
+      // the simulation's own leg formula (damaged legs turn slower; strafeAlign turns them towards the torso)
+      const align = this.legsMode === LEGS_MODE.STRAFE_ALIGN;
+      this.legYaw = nextLegYaw(player.legYaw, this.turnInput(actions), align, wrapAngle(player.legYaw + player.twist),
+        player.speed, this.mech, player.turnShare, ahead);
+    } else {
+      this.legYaw = player.legYaw;
+    }
     this.clampToLegs();
   }
 
@@ -79,7 +115,9 @@ export class PlayerController {
   /** Fills the simulation command for one tick (aimYaw = predicted world torso yaw) */
   fillCommand(cmd, actions, fireLeft, fireRight) {
     cmd.throttle = clamp(actions.moveY, -1, 1);
-    cmd.turn = clamp(actions.turnX, -1, 1);
+    cmd.turn = this.turnInput(actions);
+    cmd.strafe = this.strafeInput(actions);
+    cmd.legsAlign = this.legsMode === LEGS_MODE.STRAFE_ALIGN;
     cmd.sprint = actions.sprint;
     cmd.aimYaw = this.torsoYaw;
     cmd.aimPitch = this.pitch;

@@ -20,6 +20,16 @@ function devControls() {
   try { return { ...CONTROLS_DEFAULTS, ...JSON.parse(q) }; } catch { return { ...CONTROLS_DEFAULTS }; }
 }
 
+// ?mode=duel&enemies=3&difficulty=hard&arena=duel -> settings.arenaMode / settings.arenaOptions (block C2)
+function devMatch() {
+  const q = new URLSearchParams(location.search);
+  const options = {};
+  if (q.has('enemies')) options.enemies = Number.parseInt(q.get('enemies'), 10);
+  if (q.has('difficulty')) options.difficulty = q.get('difficulty');
+  if (q.has('arena')) options.arena = q.get('arena');
+  return { arenaMode: q.get('mode') || undefined, arenaOptions: options };
+}
+
 function showMessage(text, buttonText, onClick) {
   msg.textContent = '';
   const p = document.createElement('div');
@@ -41,7 +51,7 @@ async function start() {
     arena = await mountArena({
       container,
       renderer,
-      settings: { controls: devControls() },
+      settings: { controls: devControls(), ...devMatch() },
       keybindings: KEYBINDINGS,
       t: (key) => key,
       onExit: () => {

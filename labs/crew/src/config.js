@@ -8,4 +8,6 @@ export * from './config/graphics.js';
 export * from './config/i18n.js';
 export * from './config/keys.js';
 export * from './config/profile.js';
+export * from './config/touch.js';   // [C3] touch fire gesture + hint
+export * from './config/models.js';  // [C2M] RTS model catalog paths, team paint, model quality
 export * from './config/ui.js';

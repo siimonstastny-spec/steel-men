@@ -1,16 +1,24 @@
 // STEEL MEN: Crew - touch input source (landscape, multi-touch via pointer events with pointerId).
 //   Move half (left; right when leftHanded): floating joystick created under the finger - Y = throttle, X = leg turn,
 //     a strong forward drag (beyond radius x sprintOverreach) = sprint.
-//   Aim half: drag = torso aim. Fire buttons (left / right arm): hold = fire, and dragging the held button aims too
-//     (fire and aim with one thumb). Small buttons: centre torso, pause.
+//   Aim half: drag = torso aim (sensitivity settings.controls.touchSens).
+//   Fire = double tap + hold: the move half (leg joystick) fires the LEFT arm, the aim half (torso drag) the RIGHT arm.
+//   The first touch only steers; a quick second tap on the same side (TOUCH_FIRE: window + max distance, the first touch
+//   must have been a short tap) steers AND fires that arm until the finger is lifted. The joystick then simply starts
+//   under the second touch. (Mirrored layout: the joystick is on the right but still fires the left arm.)
+//   Optional big fire buttons (settings.controls.touchFireButtons, layout.fireButtons): hold = fire, dragging the
+//   held button aims too. Small buttons: centre torso, pause.
 // Zones come from controlLayout.js (they sit over the cockpit levers). The visuals are drawn by TouchControlsView,
 // which reads `this.view`.
 
 import { ActionState } from './ActionState.js';
 import { inCircle } from './controlLayout.js';
+// Not through config.js until the coordinator re-exports touch.js there (a missing export would break the whole game).
+import { TOUCH_FIRE } from '../config/touch.js';
 
 const ROLE = Object.freeze({ NONE: 0, MOVE: 1, AIM: 2, FIRE_LEFT: 3, FIRE_RIGHT: 4, CENTER: 5, PAUSE: 6 });
 const MAX_POINTERS = 10;
+const ARM = Object.freeze({ NONE: 0, LEFT: 1, RIGHT: 2 });
 
 export class TouchSource {
   /**
@@ -27,11 +35,17 @@ export class TouchSource {
     this.originX = 0;
     this.originY = 0;
     this.slots = [];
-    for (let i = 0; i < MAX_POINTERS; i++) this.slots.push({ id: -1, role: ROLE.NONE, x: 0, y: 0, ox: 0, oy: 0 });
-    // read by TouchControlsView (no allocation per frame)
+    for (let i = 0; i < MAX_POINTERS; i++) {
+      // t0 = event time of the touch start, moved2 = largest squared travel from the start, arm = the arm this touch fires
+      this.slots.push({ id: -1, role: ROLE.NONE, x: 0, y: 0, ox: 0, oy: 0, t0: 0, moved2: 0, arm: ARM.NONE });
+    }
+    // last short tap per side (move half / aim half), waiting for its double tap
+    this.tapMove = { valid: false, t: 0, x: 0, y: 0 };
+    this.tapAim = { valid: false, t: 0, x: 0, y: 0 };
+    // read by TouchControlsView (no allocation per frame); doubleTapFired stays true once the gesture was used
     this.view = {
       joystick: false, baseX: 0, baseY: 0, knobX: 0, knobY: 0, sprint: false,
-      fireLeft: false, fireRight: false, center: false, pause: false,
+      fireLeft: false, fireRight: false, center: false, pause: false, doubleTapFired: false,
     };
 
     this.onDown = (e) => this.handleDown(e);
@@ -85,8 +99,8 @@ export class TouchSource {
     let role = ROLE.NONE;
     if (inCircle(L.pause, x, y, L.buttonHitScale)) role = ROLE.PAUSE;
     else if (!this.enabled) role = ROLE.NONE;
-    else if (inCircle(L.fireLeft, x, y, L.buttonHitScale)) role = ROLE.FIRE_LEFT;
-    else if (inCircle(L.fireRight, x, y, L.buttonHitScale)) role = ROLE.FIRE_RIGHT;
+    else if (L.fireButtons && inCircle(L.fireLeft, x, y, L.buttonHitScale)) role = ROLE.FIRE_LEFT;
+    else if (L.fireButtons && inCircle(L.fireRight, x, y, L.buttonHitScale)) role = ROLE.FIRE_RIGHT;
     else if (inCircle(L.centerTorso, x, y, L.buttonHitScale)) role = ROLE.CENTER;
     else if (y >= L.topDeadBand) {
       const moveSide = L.moveOnLeft ? x < L.splitX : x >= L.splitX;
@@ -97,6 +111,22 @@ export class TouchSource {
     slot.id = e.pointerId;
     slot.role = role;
     slot.ox = x; slot.oy = y;
+    slot.t0 = e.timeStamp;
+    slot.moved2 = 0;
+    slot.arm = ARM.NONE;
+    // double tap + hold: a second quick tap on the same side of a short first tap fires (move half = left arm)
+    if (role === ROLE.MOVE || role === ROLE.AIM) {
+      const tap = role === ROLE.MOVE ? this.tapMove : this.tapAim;
+      if (tap.valid) {
+        tap.valid = false;
+        const dx = x - tap.x, dy = y - tap.y;
+        const maxD = TOUCH_FIRE.doubleTapMaxDistU * L.u;
+        if (e.timeStamp - tap.t <= TOUCH_FIRE.doubleTapWindowMs && dx * dx + dy * dy <= maxD * maxD) {
+          slot.arm = role === ROLE.MOVE ? ARM.LEFT : ARM.RIGHT;
+        }
+      }
+    } else if (role === ROLE.FIRE_LEFT) slot.arm = ARM.LEFT;
+    else if (role === ROLE.FIRE_RIGHT) slot.arm = ARM.RIGHT;
     try { this.element.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     const s = this.state;
     const v = this.view;
@@ -104,12 +134,29 @@ export class TouchSource {
       case ROLE.MOVE:
         v.joystick = true; v.baseX = x; v.baseY = y; v.knobX = x; v.knobY = y; v.sprint = false;
         break;
-      case ROLE.FIRE_LEFT: s.fireLeft = true; s.fireLeftPressed = true; v.fireLeft = true; break;
-      case ROLE.FIRE_RIGHT: s.fireRight = true; s.fireRightPressed = true; v.fireRight = true; break;
       case ROLE.CENTER: s.centerTorso = true; v.center = true; break;
       case ROLE.PAUSE: s.pause = true; v.pause = true; break;
       default: break;
     }
+    if (slot.arm !== ARM.NONE) {
+      if (slot.arm === ARM.LEFT) s.fireLeftPressed = true; else s.fireRightPressed = true;
+      if (role === ROLE.MOVE || role === ROLE.AIM) v.doubleTapFired = true;
+      this.refreshFire();
+    }
+  }
+
+  /** fire = some live touch fires that arm (double tap + hold, or a big fire button) */
+  refreshFire() {
+    let left = false, right = false;
+    for (let i = 0; i < MAX_POINTERS; i++) {
+      const sl = this.slots[i];
+      if (sl.id === -1) continue;
+      if (sl.arm === ARM.LEFT) left = true;
+      else if (sl.arm === ARM.RIGHT) right = true;
+    }
+    const s = this.state, v = this.view;
+    s.fireLeft = left; s.fireRight = right;
+    v.fireLeft = left; v.fireRight = right;
   }
 
   handleMove(e) {
@@ -119,6 +166,9 @@ export class TouchSource {
     e.preventDefault();
     const px = slot.x, py = slot.y;
     this.localXY(e, slot);
+    const mx = slot.x - slot.ox, my = slot.y - slot.oy;
+    const m2 = mx * mx + my * my;
+    if (m2 > slot.moved2) slot.moved2 = m2;
     if (!this.enabled) return;
     const s = this.state;
     switch (slot.role) {
@@ -127,8 +177,8 @@ export class TouchSource {
       case ROLE.FIRE_LEFT:
       case ROLE.FIRE_RIGHT: {
         const c = this.controls;
-        s.aimYaw -= (slot.x - px) * this.radPerPx * c.mouseSensX;
-        s.aimPitch -= (slot.y - py) * this.radPerPx * c.mouseSensY * (c.invertY ? -1 : 1);
+        s.aimYaw -= (slot.x - px) * this.radPerPx * c.touchSens;
+        s.aimPitch -= (slot.y - py) * this.radPerPx * c.touchSens * (c.invertY ? -1 : 1);
         break;
       }
       default: break;
@@ -157,26 +207,37 @@ export class TouchSource {
   handleUp(e) {
     const slot = this.slotOf(e.pointerId);
     if (!slot) return;
-    this.endSlot(slot);
+    this.endSlot(slot, e.timeStamp);
   }
 
-  endSlot(slot) {
+  /** time = event time of the release (ms), or -1 when the touch is dropped (pause, dispose: it is no tap) */
+  endSlot(slot, time = -1) {
     const s = this.state;
     const v = this.view;
     switch (slot.role) {
       case ROLE.MOVE: s.moveY = 0; s.turnX = 0; s.sprint = false; v.joystick = false; v.sprint = false; break;
-      case ROLE.FIRE_LEFT: s.fireLeft = false; v.fireLeft = false; break;
-      case ROLE.FIRE_RIGHT: s.fireRight = false; v.fireRight = false; break;
       case ROLE.CENTER: v.center = false; break;
       case ROLE.PAUSE: v.pause = false; break;
       default: break;
     }
+    if (slot.role === ROLE.MOVE || slot.role === ROLE.AIM) {
+      // a short, nearly still touch that did not fire is the first tap of a possible double tap
+      const tap = slot.role === ROLE.MOVE ? this.tapMove : this.tapAim;
+      const maxMove = TOUCH_FIRE.tapMaxMoveU * this.layout.u;
+      tap.valid = slot.arm === ARM.NONE && time >= 0 && time - slot.t0 <= TOUCH_FIRE.tapMaxMs
+        && slot.moved2 <= maxMove * maxMove;
+      tap.t = time; tap.x = slot.ox; tap.y = slot.oy;
+    }
     slot.id = -1;
     slot.role = ROLE.NONE;
+    slot.arm = ARM.NONE;
+    this.refreshFire();
   }
 
   releaseAll() {
     for (let i = 0; i < MAX_POINTERS; i++) if (this.slots[i].id !== -1) this.endSlot(this.slots[i]);
+    this.tapMove.valid = false;
+    this.tapAim.valid = false;
   }
 
   setEnabled(on) {

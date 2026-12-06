@@ -1,0 +1,43 @@
+{
+  "_comment": "STEEL MEN: Crew model catalog (block C2M). GLB files are copied from the RTS by tools/sync-from-rts.ps1 into models/rts/. Paths are relative to the project root. mechTypes: hand-modelled Basic M1 parts of the RTS races (X = Earth, Y = Mars, W = Mercury; Z = Venus is 3.2 MB more and is not copied). Sides are Crew sides: armL / legL = the pilot's left = -x in the arena (the RTS models face +Z and the arena -Z, so the file called Right* of the RTS sits on the pilot's left). legNodes = the two thigh nodes (hip joints) of the legs; the one with the larger model x becomes legL. mapModels: a file may hold several models (root nodes); ruins and variants that do not suit cover are left out.",
+  "version": 1,
+  "mechDir": "models/rts/mech/",
+  "mapDir": "models/rts/map/",
+  "mechTypes": {
+    "earth": {
+      "race": "X",
+      "legs": { "file": "BasicLegsX.glb", "root": "BasicLegsX_Pelvis", "legNodes": ["BasicLegsX_ThighL", "BasicLegsX_ThighR"] },
+      "torso": { "file": "BasicTorsoX.glb", "root": "BasicTorsoX_Body" },
+      "armL": { "file": "RightBasicHandArmX.glb", "root": "RightBasicHandArmX_Upper", "socket": "socket_ArmRight" },
+      "armR": { "file": "LeftBasicHandArmX.glb", "root": "LeftBasicHandArmX_Upper", "socket": "socket_ArmLeft" }
+    },
+    "mars": {
+      "race": "Y",
+      "legs": { "file": "BasicLegsY.glb", "root": "BasicLegsY_Pelvis", "legNodes": ["BasicLegsY_ThighL", "BasicLegsY_ThighR"] },
+      "torso": { "file": "BasicTorsoY.glb", "root": "BasicTorsoY_Body" },
+      "armL": { "file": "RightBasicHandArmY.glb", "root": "RightBasicHandArmY_Upper", "socket": "socket_ArmRight" },
+      "armR": { "file": "LeftBasicHandArmY.glb", "root": "LeftBasicHandArmY_Upper", "socket": "socket_ArmLeft" }
+    },
+    "mercury": {
+      "race": "W",
+      "legs": { "file": "BasicLegsW.glb", "root": "BasicLegsW_Pelvis", "legNodes": ["BasicLegsW_ThighL", "BasicLegsW_ThighR"] },
+      "torso": { "file": "BasicTorsoW.glb", "root": "BasicTorsoW_Body" },
+      "armL": { "file": "RightBasicHandArmW.glb", "root": "RightBasicHandArmW_Upper", "socket": "socket_ArmRight" },
+      "armR": { "file": "LeftBasicHandArmW.glb", "root": "LeftBasicHandArmW_Upper", "socket": "socket_ArmLeft" }
+    }
+  },
+  "mapModels": [
+    { "file": "Map_Container.glb", "roots": ["Map_Container", "Map_Container_Open", "Map_Container_Stack2", "Map_Container_Stack3"] },
+    { "file": "Map_MercuryCrates.glb", "roots": ["Map_MercuryCrates"] },
+    { "file": "Map_Prefab.glb", "roots": ["Map_Prefab", "Map_Prefab_Workshop"] },
+    { "file": "Map_FuelTank.glb", "roots": ["Map_FuelTank"] },
+    { "file": "Map_PlasmaCapacitor.glb", "roots": ["Map_PlasmaCapacitor"] },
+    { "file": "Map_Pylon.glb", "roots": ["Map_Pylon", "Map_Pylon_Reactor"] },
+    { "file": "Map_Tower_Discharge.glb", "roots": ["Map_Tower_Discharge"] },
+    { "file": "Map_Radiator.glb", "roots": ["Map_Radiator"] },
+    { "file": "Map_HeatShield.glb", "roots": ["Map_HeatShield"] },
+    { "file": "Map_Pipeline.glb", "roots": ["Map_Pipeline"] },
+    { "file": "Map_Wreck.glb", "roots": ["Map_Wreck", "Map_Wreck_Mech", "Map_Wreck_Pile", "Map_Wreck_Vehicle"] },
+    { "file": "Map_GunNest.glb", "roots": ["Map_GunNest"] }
+  ]
+}

@@ -1,21 +1,21 @@
 // STEEL MEN: Crew - pause and round-over overlay of the arena (DOM over everything).
 //   pause:      Continue · Restart · Exit
-//   round over: round stats, Restart · Exit
+//   round over: result (victory / mech destroyed), round stats, Restart · Exit
 // Large touch targets; texts only through t(key).
 
 import { el } from '../view/dom.js';
-
-const PERCENT = 100;
-const SECONDS_PER_MINUTE = 60;
+import { RESULT } from '../sim/match.js';
 
 export class PauseOverlay {
   /**
    * @param {HTMLElement} parent arena root
    * @param {(key: string, params?: object) => string} t
+   * @param {object} cfg  ARENA_HUD (percent, secondsPerMinute)
    * @param {{ onResume: () => void, onRestart: () => void, onExit: () => void }} handlers
    */
-  constructor(parent, t, { onResume, onRestart, onExit }) {
+  constructor(parent, t, cfg, { onResume, onRestart, onExit }) {
     this.t = t;
+    this.cfg = cfg;
     this.root = el('div', 'smc-overlay', parent);
     const dialog = el('div', 'smc-dialog', this.root);
     this.title = el('h2', '', dialog, '');
@@ -55,14 +55,18 @@ export class PauseOverlay {
     this.mode = 'over';
     const t = this.t;
     const s = sim.stats;
+    const { percent, secondsPerMinute } = this.cfg;
     const secs = Math.floor(sim.roundSeconds());
-    const time = `${Math.floor(secs / SECONDS_PER_MINUTE)}:${String(secs % SECONDS_PER_MINUTE).padStart(2, '0')}`;
-    this.title.textContent = t('arena.over.title');
+    const time = `${Math.floor(secs / secondsPerMinute)}:${String(secs % secondsPerMinute).padStart(2, '0')}`;
+    this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : 'arena.over.title');
     this.stats.textContent = '';
     const lines = [
       [t('arena.hud.kills'), String(s.kills)],
-      [t('arena.hud.accuracy'), `${Math.round(sim.accuracy() * PERCENT)} %`],
+      [t('arena.hud.accuracy'), `${Math.round(sim.accuracy() * percent)} %`],
       [t('arena.over.shots'), `${s.hits} / ${s.shots}`],
+      [t('arena.over.damageDealt'), String(Math.round(s.damageDealt))],
+      [t('arena.over.damageTaken'), String(Math.round(s.damageTaken))],
+      [t('arena.over.partsDestroyed'), String(s.partsDestroyed)],
       [t('arena.hud.time'), time],
     ];
     for (const [label, value] of lines) {

@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "comment": "Arena sounds (block C5). sounds.<id>: files = variants played in turn (paths under root), or synth = a procedural buffer (src/audio/synth.js). gain 0..1, pitchVar = random +-share of the playback rate, rate = base playback rate, minIntervalMs = rate limit per sound and source mech, maxVoices = how many of this sound may play at once, priority 1..10 (more important sounds take over voices), range = m (not played farther), lowpass = fixed low-pass Hz (dull sound), bus = effects (default) | ui, own = always played at the listener (cockpit). Event names are the keys of EV in src/sim/events.js.",
+  "root": "sounds/rts/sfx/",
+
+  "sounds": {
+    "shot.autocannon": { "files": ["shotGatling.mp3"], "gain": 0.5, "pitchVar": 0.04, "minIntervalMs": 170, "maxVoices": 4, "priority": 5, "range": 280 },
+    "shot.cannon":     { "files": ["shotCannon.mp3"], "gain": 0.85, "pitchVar": 0.03, "minIntervalMs": 120, "maxVoices": 3, "priority": 6, "range": 450 },
+    "shot.turret":     { "files": ["shotArtillery.mp3"], "gain": 0.8, "pitchVar": 0.03, "minIntervalMs": 300, "maxVoices": 2, "priority": 5, "range": 400 },
+    "shot.missile":    { "files": ["shotRocket.mp3"], "gain": 0.7, "pitchVar": 0.04, "minIntervalMs": 150, "maxVoices": 4, "priority": 6, "range": 400 },
+    "shot.laser":      { "files": ["shotLaser_0.ogg", "shotLaser_1.ogg", "shotLaser_2.ogg", "shotLaser_3.ogg", "shotLaser_4.ogg"], "gain": 0.5, "rate": 0.9, "pitchVar": 0.03, "minIntervalMs": 260, "maxVoices": 3, "priority": 5, "range": 300 },
+    "melee.swing":     { "files": ["meleeSlash_0.ogg", "meleeSlash_1.ogg", "meleeSlash_2.ogg"], "gain": 0.8, "pitchVar": 0.05, "minIntervalMs": 200, "maxVoices": 2, "priority": 6, "range": 160 },
+    "melee.hit":       { "files": ["meleeCrush_0.ogg", "meleeCrush_1.ogg", "meleeCrush_2.ogg"], "gain": 1.0, "pitchVar": 0.05, "minIntervalMs": 150, "maxVoices": 2, "priority": 8, "range": 220 },
+    "laser.on":        { "files": ["shotLaser_2.ogg"], "gain": 0.35, "rate": 1.2, "minIntervalMs": 200, "maxVoices": 2, "priority": 5, "range": 250 },
+    "laser.off":       { "files": ["shotLaser_4.ogg"], "gain": 0.3, "rate": 0.7, "minIntervalMs": 200, "maxVoices": 2, "priority": 4, "range": 250 },
+
+    "impact.metal":    { "files": ["impactMetal_0.ogg", "impactMetal_1.ogg", "impactMetal_2.ogg", "impactMetal_3.ogg", "impactMetal_4.ogg"], "gain": 0.6, "pitchVar": 0.08, "minIntervalMs": 50, "maxVoices": 5, "priority": 3, "range": 170 },
+    "impact.ground":   { "files": ["impactGround_0.ogg", "impactGround_1.ogg", "impactGround_2.ogg", "impactGround_3.ogg"], "gain": 0.55, "pitchVar": 0.08, "minIntervalMs": 50, "maxVoices": 4, "priority": 2, "range": 150 },
+    "impact.energy":   { "files": ["impactEnergy_0.ogg", "impactEnergy_1.ogg"], "gain": 0.6, "pitchVar": 0.06, "minIntervalMs": 60, "maxVoices": 3, "priority": 3, "range": 170 },
+    "impact.missile":  { "files": ["explosionSmall.mp3"], "gain": 0.75, "pitchVar": 0.06, "minIntervalMs": 100, "maxVoices": 3, "priority": 6, "range": 320 },
+
+    "explosion.small": { "files": ["explosionSmall.mp3"], "gain": 0.8, "pitchVar": 0.05, "minIntervalMs": 120, "maxVoices": 3, "priority": 6, "range": 350 },
+    "explosion.mech":  { "files": ["mechDestroyed.mp3"], "gain": 1.0, "pitchVar": 0.03, "minIntervalMs": 200, "maxVoices": 3, "priority": 10, "range": 650 },
+    "explosion.large": { "files": ["explosionLarge.mp3"], "gain": 0.9, "pitchVar": 0.03, "minIntervalMs": 200, "maxVoices": 2, "priority": 9, "range": 650 },
+    "part.destroyed":  { "files": ["armDropped_0.ogg", "armDropped_1.ogg", "armDropped_2.ogg"], "gain": 0.9, "pitchVar": 0.05, "minIntervalMs": 120, "maxVoices": 3, "priority": 7, "range": 260 },
+
+    "step":            { "files": ["mechStep.mp3"], "gain": 0.75, "pitchVar": 0.05, "minIntervalMs": 100, "maxVoices": 6, "priority": 2, "range": 140 },
+    "servo.kick":      { "files": ["mechServo.mp3"], "gain": 0.35, "pitchVar": 0.04, "minIntervalMs": 900, "maxVoices": 1, "priority": 2, "own": true },
+
+    "hit.own":         { "files": ["armDropped_0.ogg", "armDropped_1.ogg", "armDropped_2.ogg"], "gain": 0.85, "rate": 0.85, "lowpass": 1400, "pitchVar": 0.04, "minIntervalMs": 80, "maxVoices": 3, "priority": 9, "own": true },
+    "reload.start":    { "files": ["crewBoard_0.ogg", "crewBoard_1.ogg"], "gain": 0.5, "rate": 0.95, "minIntervalMs": 300, "maxVoices": 2, "priority": 4, "own": true },
+    "reload.done":     { "files": ["buildPlace_0.ogg", "buildPlace_1.ogg"], "gain": 0.55, "rate": 1.15, "minIntervalMs": 300, "maxVoices": 2, "priority": 4, "own": true },
+    "dry":             { "files": ["uiClick_0.ogg"], "gain": 0.55, "rate": 0.6, "minIntervalMs": 150, "maxVoices": 1, "priority": 4, "own": true },
+    "lock.acquired":   { "files": ["earconSignal_0.ogg"], "gain": 0.55, "minIntervalMs": 300, "maxVoices": 1, "priority": 7, "own": true },
+    "round.win":       { "files": ["uiOpen_0.ogg"], "gain": 0.8, "minIntervalMs": 500, "maxVoices": 1, "priority": 10, "own": true, "bus": "ui" },
+    "round.lose":      { "files": ["uiError_0.ogg"], "gain": 0.8, "minIntervalMs": 500, "maxVoices": 1, "priority": 10, "own": true, "bus": "ui" },
+
+    "warn.hit":        { "synth": { "kind": "beeps", "period": 0.3, "beeps": [{ "freq": 1000, "dur": 0.07 }, { "freq": 1000, "dur": 0.07, "at": 0.13 }] }, "gain": 0.45, "minIntervalMs": 250, "maxVoices": 1, "priority": 9, "own": true },
+    "warn.overheat":   { "synth": { "kind": "sweep", "dur": 0.55, "from": 1100, "to": 420 }, "gain": 0.55, "minIntervalMs": 600, "maxVoices": 1, "priority": 10, "own": true },
+
+    "loop.alarm.overheat": { "synth": { "kind": "beeps", "loop": true, "period": 0.5, "beeps": [{ "freq": 880, "dur": 0.17 }, { "freq": 660, "dur": 0.17, "at": 0.25 }] }, "gain": 0.7 },
+    "loop.alarm.heat":     { "synth": { "kind": "beeps", "loop": true, "period": 1.2, "beeps": [{ "freq": 740, "dur": 0.1, "amp": 0.8 }] }, "gain": 0.5 },
+    "loop.lock.search":    { "synth": { "kind": "beeps", "loop": true, "period": 0.4, "beeps": [{ "freq": 1500, "dur": 0.07, "harmonic": 0 }] }, "gain": 0.45 },
+    "loop.lock.on":        { "synth": { "kind": "tone", "loop": true, "period": 0.5, "freq": 1800, "tremoloHz": 8, "tremoloDepth": 0.25 }, "gain": 0.4 },
+    "loop.servo":          { "synth": { "kind": "whine", "loop": true, "period": 1, "freqs": [140, 280, 421], "amps": [1, 0.55, 0.25], "noise": 0.18 }, "gain": 0.22 },
+    "loop.laser":          { "synth": { "kind": "whine", "loop": true, "period": 1, "freqs": [110, 220, 331], "amps": [1, 0.7, 0.3], "noise": 0.05 }, "gain": 0.4 },
+
+    "ui.click":   { "files": ["uiClick_0.ogg"], "gain": 0.8, "minIntervalMs": 40, "maxVoices": 3, "priority": 5, "own": true, "bus": "ui" },
+    "ui.hover":   { "files": ["uiHover_0.ogg"], "gain": 0.5, "minIntervalMs": 60, "maxVoices": 2, "priority": 3, "own": true, "bus": "ui" },
+    "ui.open":    { "files": ["uiOpen_0.ogg"], "gain": 0.8, "minIntervalMs": 80, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" },
+    "ui.error":   { "files": ["uiError_0.ogg"], "gain": 0.8, "minIntervalMs": 120, "maxVoices": 2, "priority": 6, "own": true, "bus": "ui" },
+    "ui.select":  { "files": ["select_0.ogg"], "gain": 0.7, "minIntervalMs": 60, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" },
+    "ui.confirm": { "files": ["orderAck_0.ogg"], "gain": 0.7, "minIntervalMs": 80, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" }
+  },
+
+  "weaponSounds": {
+    "comment": "FIRE carries no weapon id: the sound comes from sim.mechs[b].arms[a].weapon. byId first, then byType, then fallback.",
+    "byId":   { "autocannon": "shot.autocannon", "cannon": "shot.cannon", "turretGun": "shot.turret",
+                "missile": "shot.missile", "missiles": "shot.missile", "rocket": "shot.missile",
+                "laser": "shot.laser", "melee": "melee.swing", "fist": "melee.swing", "blade": "melee.swing" },
+    "byType": { "rapid": "shot.autocannon", "projectile": "shot.cannon", "enemy": "shot.turret",
+                "missile": "shot.missile", "homing": "shot.missile", "laser": "shot.laser", "beam": "shot.laser",
+                "melee": "melee.swing", "contact": "melee.swing" },
+    "fallback": "shot.cannon",
+    "laserTypes": ["laser", "beam"],
+    "ownerGainOthers": 0.8
+  },
+
+  "surfaces": {
+    "comment": "IMPACT.a (SURFACE.*): hits of targets / mechs have their own events, so TARGET and MECH are not played here.",
+    "GROUND": "impact.ground", "WALL": "impact.metal", "OBSTACLE": "impact.metal"
+  },
+
+  "ui": { "click": "ui.click", "hover": "ui.hover", "open": "ui.open", "error": "ui.error", "select": "ui.select", "confirm": "ui.confirm" },
+
+  "namedEvents": {
+    "comment": "Events of block C4 (not in events.js when C5 was written). A key is the name in EV; a missing name is skipped silently, so correct a wrong name here, no code change. owner = the event field holding the mech index (a | b | d), ownOnly = ignore events of other mechs, play = sound id, lock = 0 off / 1 searching / 2 locked (own mech only). The beam hum of the own laser follows the trigger of a laser arm, not an event.",
+    "MISSILE_HIT":     { "play": "impact.missile" },
+    "MELEE_HIT":       { "play": "melee.hit", "owner": "b" },
+    "LASER_ON":        { "play": "laser.on", "owner": "b" },
+    "LASER_OFF":       { "play": "laser.off", "owner": "b" },
+    "LOCK_START":      { "lock": 1, "owner": "b", "ownOnly": true },
+    "LOCK_ACQUIRED":   { "lock": 2, "play": "lock.acquired", "owner": "b", "ownOnly": true },
+    "LOCK_LOST":       { "lock": 0, "owner": "b", "ownOnly": true },
+    "LOCK_FAILED":     { "lock": 0, "owner": "b", "ownOnly": true },
+    "ENERGY_OVERLOAD": { "play": "warn.overheat", "owner": "b", "ownOnly": true },
+    "SHIELD_HIT":      { "play": "impact.energy", "owner": "b" },
+    "SHIELD_DOWN":     { "play": "part.destroyed", "owner": "b" }
+  }
+}

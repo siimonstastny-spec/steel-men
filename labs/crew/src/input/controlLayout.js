@@ -1,6 +1,6 @@
 // STEEL MEN: Crew - screen layout of the touch controls in CSS px, shared by the touch source (hit zones), the touch
 // outlines and the cockpit console (levers and triggers sit exactly under the zones). Pure function of the screen size
-// and settings.controls (touchScale, leftHanded); computed on resize only.
+// and settings.controls (touchScale, leftHanded, touchFireButtons); computed on resize only.
 //
 // leftHanded mirrors the layout (joystick on the right, weapon buttons on the left); the arm buttons keep their sides
 // (the left-arm button stays the left one of the pair).
@@ -10,6 +10,8 @@ const circle = () => ({ x: 0, y: 0, r: 0 });
 export function createControlLayout() {
   return {
     w: 1, h: 1, u: 1, mirror: false,
+    fireButtons: false,      // big L / R fire buttons active + drawn (settings.controls.touchFireButtons); the circles
+                             // fireLeft / fireRight below stay valid either way (the console triggers sit under them)
     moveOnLeft: true,        // joystick half of the screen
     splitX: 0.5,
     topDeadBand: 0,          // no joystick / aim starts above this y
@@ -29,7 +31,7 @@ export function createControlLayout() {
 /**
  * @param {number} w CSS px
  * @param {number} h CSS px
- * @param {{ touchScale: number, leftHanded: boolean }} controls
+ * @param {{ touchScale: number, leftHanded: boolean, touchFireButtons: boolean }} controls
  * @param {object} cfg CONTROL_LAYOUT
  * @param {object} out from createControlLayout (filled in place)
  */
@@ -38,6 +40,7 @@ export function computeControlLayout(w, h, controls, cfg, out) {
   const mirror = controls.leftHanded === true;
   const mx = (x) => (mirror ? w - x : x);
   out.w = w; out.h = h; out.u = u; out.mirror = mirror;
+  out.fireButtons = controls.touchFireButtons === true;
   out.moveOnLeft = !mirror;
   out.splitX = w / 2;
   out.topDeadBand = cfg.topDeadBand * u;

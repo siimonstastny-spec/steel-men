@@ -1,13 +1,15 @@
 // STEEL MEN: Crew - DOM instruments over the world (PoC; later real cockpit instruments). Only the top and the centre
-// of the screen: HP + round stats (top left), heat + torso / legs indicator (top centre), crosshair with the aim-target
-// marker, hit marker and the arm status beside it. Nothing important sits under the thumbs.
+// of the screen: HP + own parts schematic + round stats (top left), heat + torso / legs indicator (top centre),
+// crosshair with the aim-target marker, hit marker, zone label, damage direction arcs and the arm status beside it,
+// enemy markers over the world (HudCombat). Nothing important sits under the thumbs.
 // DOM is touched only when a shown value changes (no per-frame layout / string churn).
 
 import { EV } from '../sim/events.js';
+import { MODE } from '../sim/match.js';
 import { el } from './dom.js';
+import { HudCombat } from './HudCombat.js';
 
-const SECONDS_PER_MINUTE = 60;
-const PERCENT = 100;
+const ARM_STATE = Object.freeze({ READY: 0, RELOADING: 1, OVERHEATED: 2, DESTROYED: 3 });
 
 export class Hud {
   /**
@@ -30,7 +32,9 @@ export class Hud {
     this.hpText = el('span', '', hpRow, '');
     const hpBar = el('div', 'smc-bar smc-hp', tl);
     this.hpFill = el('div', 'smc-fill', hpBar);
-    this.statTargets = this.statRow(tl, t('arena.hud.targets'));
+    this.schematicSlot = el('div', 'smc-mech-slot', tl);
+    this.duel = sim.match.mode === MODE.DUEL;
+    this.statTargets = this.statRow(tl, t(this.duel ? 'arena.hud.enemies' : 'arena.hud.targets'));
     this.statKills = this.statRow(tl, t('arena.hud.kills'));
     this.statAcc = this.statRow(tl, t('arena.hud.accuracy'));
     this.statTime = this.statRow(tl, t('arena.hud.time'));
@@ -67,6 +71,7 @@ export class Hud {
 
     this.damage = el('div', 'smc-damage', root);
     this.hint = el('div', 'smc-hint', root, t('arena.hud.clickToAim'));
+    this.combat = new HudCombat(this.schematicSlot, cross, root, t, sim, cfg);
 
     this.hitTimer = 0;
     this.damageTimer = 0;
@@ -83,31 +88,50 @@ export class Hud {
   reset() {
     this.v = { hp: -1, hpFill: -1, heat: -1, heatFill: -1, hot: null, legs: 1e9, alive: -1, kills: -1, acc: -1, time: -1,
       aimX: 1e9, aimY: 1e9, aimOn: null, hint: null };
-    for (const a of this.arms) { a.fillV = -1; a.stateV = -1; a.ammoV = -1; a.blockedV = null; }
+    for (const a of this.arms) {
+      a.fillV = -1; a.stateV = -1; a.ammoV = -1; a.blockedV = null;
+      a.box.classList.remove('smc-lost', 'smc-blocked');
+    }
     this.hitTimer = 0;
     this.damageTimer = 0;
     this.hitMark.classList.remove('smc-on', 'smc-kill');
     this.damage.classList.remove('smc-on');
+    this.combat?.reset();
+  }
+
+  showHit(kill) {
+    if (kill) {
+      this.hitTimer = this.cfg.hitMarkerSeconds * this.cfg.killMarkerFactor;
+      this.hitMark.classList.add('smc-on', 'smc-kill');
+    } else if (!this.hitMark.classList.contains('smc-kill')) {
+      this.hitTimer = this.cfg.hitMarkerSeconds;
+      this.hitMark.classList.add('smc-on');
+    }
   }
 
   onEvent(e) {
-    if (e.type === EV.HIT_TARGET) {
-      this.hitTimer = this.cfg.hitMarkerSeconds;
-      this.hitMark.classList.add('smc-on');
-    } else if (e.type === EV.TARGET_DESTROYED) {
-      this.hitTimer = this.cfg.hitMarkerSeconds * this.cfg.killMarkerFactor;
-      this.hitMark.classList.add('smc-on', 'smc-kill');
-    } else if (e.type === EV.PLAYER_HIT) {
-      this.damageTimer = this.cfg.damageFlashSeconds;
-      this.damage.classList.add('smc-on');
+    const me = this.sim.playerIndex;
+    switch (e.type) {
+      case EV.HIT_TARGET: if (e.d === me) this.showHit(false); break;
+      case EV.TARGET_DESTROYED: if (e.d === me) this.showHit(true); break;
+      case EV.HIT_MECH:
+        if (e.a === me) {
+          this.damageTimer = this.cfg.damageFlashSeconds;
+          this.damage.classList.add('smc-on');
+        } else if (e.d === me) this.showHit(false);
+        break;
+      case EV.MECH_DESTROYED: if (e.d === me && e.a !== me) this.showHit(true); break;
+      default: break;
     }
+    this.combat.onEvent(e);
   }
 
   /**
    * @param {number} dt         frame seconds
-   * @param {object} aim        { twist (predicted), markerX, markerY (px from the crosshair), showHint }
+   * @param {object} aim        { twist (predicted), torsoYaw (view yaw), markerX, markerY (px from the crosshair), showHint }
+   * @param {Array} [markers]   ArenaView.markers (enemy markers, per mech index)
    */
-  update(dt, aim) {
+  update(dt, aim, markers) {
     const sim = this.sim;
     const p = sim.player;
     const v = this.v;
@@ -121,6 +145,7 @@ export class Hud {
       if (this.damageTimer <= 0) this.damage.classList.remove('smc-on');
     }
 
+    const PERCENT = this.cfg.percent;
     const hp = Math.ceil(p.hp);
     if (hp !== v.hp) { v.hp = hp; this.hpText.textContent = hp; }
     const hpFill = Math.round((p.hp / p.maxHp) * PERCENT);
@@ -137,19 +162,24 @@ export class Hud {
 
     // legs marker: where the legs point relative to the torso (= view direction)
     const half = this.cfg.twistIndicatorPx / 2;
-    const legs = Math.round((aim.twist / sim.world.mech.twistMax) * half);
+    const legs = Math.round((aim.twist / p.def.twistMax) * half);
     if (legs !== v.legs) { v.legs = legs; this.legsMark.style.transform = `translateX(${legs}px)`; }
 
-    const alive = sim.targetsAlive();
-    if (alive !== v.alive) { v.alive = alive; this.statTargets.textContent = `${alive} / ${sim.targets.length}`; }
+    // duel: enemies standing / total; targets: targets standing / total
+    const alive = this.duel ? sim.enemiesAlive() : sim.targetsAlive();
+    if (alive !== v.alive) {
+      v.alive = alive;
+      this.statTargets.textContent = `${alive} / ${this.duel ? sim.enemiesTotal() : sim.targets.length}`;
+    }
     const kills = sim.stats.kills;
     if (kills !== v.kills) { v.kills = kills; this.statKills.textContent = kills; }
     const acc = Math.round(sim.accuracy() * PERCENT);
     if (acc !== v.acc) { v.acc = acc; this.statAcc.textContent = `${acc} %`; }
     const secs = Math.floor(sim.roundSeconds());
-    if (secs !== v.time) { v.time = secs; this.statTime.textContent = formatTime(secs); }
+    if (secs !== v.time) { v.time = secs; this.statTime.textContent = formatTime(secs, this.cfg.secondsPerMinute); }
 
     for (let i = 0; i < this.arms.length; i++) this.updateArm(this.arms[i], p.arms[i], p.overheated);
+    this.combat.update(dt, aim.torsoYaw, markers);
 
     const minPx = this.cfg.aimMarkerMinPx;
     const aimOn = Math.abs(aim.markerX) >= minPx || Math.abs(aim.markerY) >= minPx;
@@ -166,22 +196,28 @@ export class Hud {
 
   updateArm(view, arm, overheated) {
     const w = arm.weapon;
+    const PERCENT = this.cfg.percent;
     let fill;
     let state;
-    if (arm.reloadTimer > 0) { fill = 1 - arm.reloadTimer / w.reloadTime; state = 1; }
-    else if (overheated) { fill = 0; state = 2; }
-    else { fill = 1 - Math.max(0, arm.cooldown) / w.fireInterval; state = 0; }
+    if (!arm.alive) { fill = 0; state = ARM_STATE.DESTROYED; }
+    else if (arm.reloadTimer > 0) { fill = 1 - arm.reloadTimer / w.reloadTime; state = ARM_STATE.RELOADING; }
+    else if (overheated) { fill = 0; state = ARM_STATE.OVERHEATED; }
+    else { fill = 1 - Math.max(0, arm.cooldown) / w.fireInterval; state = ARM_STATE.READY; }
     const f = Math.round(fill * PERCENT);
     if (f !== view.fillV) { view.fillV = f; view.fill.style.transform = `scaleX(${f / PERCENT})`; }
     const ammo = w.magazine > 0 ? arm.ammo : -1;
     if (state !== view.stateV || ammo !== view.ammoV) {
-      view.stateV = state; view.ammoV = ammo;
       const t = this.t;
-      if (state === 1) view.state.textContent = t('arena.hud.reloading');
-      else if (state === 2) view.state.textContent = t('arena.hud.overheat');
+      if (state === ARM_STATE.DESTROYED) view.state.textContent = t('arena.hud.weaponDestroyed');
+      else if (state === ARM_STATE.RELOADING) view.state.textContent = t('arena.hud.reloading');
+      else if (state === ARM_STATE.OVERHEATED) view.state.textContent = t('arena.hud.overheat');
       else view.state.textContent = ammo >= 0 ? `${t('arena.hud.ready')} ${ammo}` : t('arena.hud.ready');
+      if ((state === ARM_STATE.DESTROYED) !== (view.stateV === ARM_STATE.DESTROYED)) {
+        view.box.classList.toggle('smc-lost', state === ARM_STATE.DESTROYED);
+      }
+      view.stateV = state; view.ammoV = ammo;
     }
-    const blocked = state === 2;
+    const blocked = state === ARM_STATE.OVERHEATED;
     if (blocked !== view.blockedV) { view.blockedV = blocked; view.box.classList.toggle('smc-blocked', blocked); }
   }
 
@@ -190,8 +226,8 @@ export class Hud {
   }
 }
 
-function formatTime(secs) {
-  const m = Math.floor(secs / SECONDS_PER_MINUTE);
-  const s = secs % SECONDS_PER_MINUTE;
+function formatTime(secs, secondsPerMinute) {
+  const m = Math.floor(secs / secondsPerMinute);
+  const s = secs % secondsPerMinute;
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }

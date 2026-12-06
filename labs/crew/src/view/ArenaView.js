@@ -5,29 +5,40 @@
 // Grey boxes for the PoC; the look is tuned at the end of the project.
 
 import * as THREE from 'three';
-import { clamp, DEG_TO_RAD } from '../sim/math.js';
-import { eyePosition } from '../sim/player.js';
+import { clamp, lerp, DEG_TO_RAD } from '../sim/math.js';
+import { eyePosition } from '../sim/mech.js';
 import { EV } from '../sim/events.js';
-import { WEAPON_KIND } from '../sim/world.js';
+import { WEAPON_KIND, TEAM } from '../sim/world.js';
+import { castSegment, createHit } from '../sim/raycast.js';
+import { Rng } from '../sim/Rng.js';
 import { TargetsView } from './TargetsView.js';
 import { EffectsView } from './EffectsView.js';
+import { MechsView } from './MechsView.js';
 import { CockpitFrame } from './CockpitFrame.js';
 import { CockpitConsole } from './CockpitConsole.js';
+import { MapObjectModels, rectFromBox } from './assets/MapObjectModels.js';
 
 
 // scratch
 const _eye = { x: 0, y: 0, z: 0 };
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
+const _v = new THREE.Vector3();
 
 export class ArenaView {
   /**
    * @param {{ renderer: THREE.WebGLRenderer, sim: object, controls: object, layout: object, effectScale: number,
    *           cfg: { view, fx, frame, console, mech } }} opts
-   *   cfg = { view: ARENA_VIEW, fx: ARENA_FX, frame: COCKPIT_FRAME, console: COCKPIT_CONSOLE, mech: MECH_SHAPE }
+   *   cfg = { view: ARENA_VIEW, fx: ARENA_FX, frame: COCKPIT_FRAME, console: COCKPIT_CONSOLE, mech: MECH_SHAPE,
+   *           mechView: MECH_VIEW }
+   * @param {{ library: object, arenaId: string, mechTypes: string[] }} [opts.models]  RTS models (block C2M): shared
+   *   ModelLibrary (disposed by the caller after this view), arena id (seed of the map object pick), model type per
+   *   mech index. Until the library has loaded, obstacles and mechs stay grey boxes.
    */
-  constructor({ renderer, sim, controls, layout, effectScale, cfg }) {
+  constructor({ renderer, sim, controls, layout, effectScale, cfg, models = null }) {
     this.renderer = renderer;
+    this.disposed = false;
+    this.mapBuilt = null;
     this.sim = sim;
     this.controls = controls;
     this.cfg = cfg;
@@ -46,11 +57,26 @@ export class ArenaView {
     sun.position.set(v.sunDir.x, v.sunDir.y, v.sunDir.z);
     this.scene.add(hemi, sun);
 
+    // the view's own PRNG (camera shake, sparks, debris): repeatable, and never the simulation's generator
+    this.rng = new Rng(v.viewSeed);
     this.buildStatic();
     this.targets = new TargetsView(this.scene, sim, v);
-    this.effects = new EffectsView(this.scene, sim, cfg.fx, effectScale);
+    this.effects = new EffectsView(this.scene, sim, cfg.fx, effectScale, this.rng);
+    this.mechs = new MechsView(this.scene, sim, cfg.mechView, cfg.mech, this.rng,
+      models ? { library: models.library, types: models.mechTypes } : null);
+    if (models) {
+      models.library.loadMapObjects()
+        .then(() => this.applyMapModels(models.library, models.arenaId))
+        .catch((err) => console.warn('[crew] map objects not loaded', err));
+    }
     this.frame = new CockpitFrame(this.camera, cfg.frame);
     this.console = new CockpitConsole(cfg.console, layout);
+
+    // enemy markers for the HUD, one per mech (index = mech index): on screen + in line of sight, CSS px
+    this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0 }));
+    this.markerLos = new Uint8Array(sim.mechs.length);
+    this.losTimer = 0;
+    this.losHit = createHit();
 
     this.width = 1;
     this.height = 1;
@@ -89,13 +115,34 @@ export class ArenaView {
     this.scene.add(ground, this.grid, this.boxes);
   }
 
+  /**
+   * Obstacles as RTS map objects (each model fitted into its collision box, which stays the simulation's); the grey
+   * obstacle boxes are hidden, the outer walls stay boxes. No-op when the library has no map models (load failed).
+   */
+  applyMapModels(library, arenaId) {
+    if (this.disposed || this.mapBuilt) return;
+    const obstacles = this.sim.world.arena.obstacles;
+    this.mapBuilt = new MapObjectModels(library, { seed: arenaId }).build(obstacles.map(rectFromBox), { parent: this.scene });
+    if (!this.mapBuilt) return;
+    _m.makeScale(0, 0, 0);
+    for (let i = 0; i < obstacles.length; i++) this.boxes.setMatrixAt(i, _m);   // obstacles come first in buildStatic
+    this.boxes.instanceMatrix.needsUpdate = true;
+    this.boxes.computeBoundingSphere();
+  }
+
   /** New round: forget animation state */
   reset() {
     this.bobPhase = 0;
     this.bobY = 0;
     this.shakeTimer = 0;
     this.recoil = 0;
+    this.deathTime = 0;
+    this.losTimer = 0;
+    this.markerLos.fill(0);
+    for (const mk of this.markers) mk.on = false;
+    this.rng.seed(this.cfg.view.viewSeed);
     this.effects.clear();
+    this.mechs.reset();
     this.console.reset();
   }
 
@@ -113,8 +160,10 @@ export class ArenaView {
   /** One simulation event (called after each tick for every event of the tick) */
   onEvent(e) {
     const fx = this.cfg.fx;
+    const me = this.sim.playerIndex;
     switch (e.type) {
       case EV.FIRE: {
+        if (e.b !== me) { this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break; }   // other mech's muzzle
         this.console.onFire(e.a);
         const kind = this.sim.player.arms[e.a]?.weapon.kind;
         this.recoil += (kind === WEAPON_KIND.rapid ? this.cfg.view.recoilDeg.rapid : this.cfg.view.recoilDeg.projectile) * DEG_TO_RAD;
@@ -126,8 +175,50 @@ export class ArenaView {
         this.targets.onHit(e.a, e.b);
         this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
         break;
-      case EV.PLAYER_HIT: this.shakeTimer = this.cfg.view.shakeSeconds; break;
+      case EV.HIT_MECH:
+        if (e.a === me) this.shakeTimer = this.cfg.view.shakeSeconds;
+        else { this.mechs.onHit(e.a, e.b); this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit); }
+        break;
+      case EV.PART_DESTROYED: this.mechs.onPartDestroyed(e.a, e.b); break;
+      case EV.MECH_DESTROYED:
+        if (e.a !== me) this.effects.burst(e.x, this.cfg.mech.eyeHeight, e.z, fx.sparksPerWreck);
+        break;
       default: break;
+    }
+  }
+
+  /**
+   * Projects the other living mechs to the screen for the HUD markers (this.markers[mech index]): on = in front of the
+   * camera, on screen and in line of sight (re-checked every markerLosSeconds through the static world).
+   */
+  updateMarkers(dt, alpha) {
+    const sim = this.sim;
+    const v = this.cfg.view;
+    const cam = this.camera;
+    this.losTimer -= dt;
+    const checkLos = this.losTimer <= 0;
+    if (checkLos) this.losTimer = v.markerLosSeconds;
+    const ex = cam.position.x, ey = cam.position.y, ez = cam.position.z;
+    for (let i = 0; i < sim.mechs.length; i++) {
+      const mk = this.markers[i];
+      const m = sim.mechs[i];
+      mk.on = false;
+      if (i === sim.playerIndex || !m.alive) continue;
+      const x = lerp(m.prevX, m.x, alpha);
+      const z = lerp(m.prevZ, m.z, alpha);
+      const y = m.def.aimY;
+      if (checkLos) {
+        this.markerLos[i] = castSegment(sim, ex, ey, ez, x, y, z, TEAM.NONE, this.losHit) ? 0 : 1;
+      }
+      if (!this.markerLos[i]) continue;
+      _v.set(x, y, z).project(cam);
+      if (_v.z < -1 || _v.z > 1 || _v.x < -1 || _v.x > 1 || _v.y < -1 || _v.y > 1) continue;
+      const dist = Math.hypot(x - ex, y - ey, z - ez);
+      mk.on = true;
+      mk.x = (_v.x + 1) * 0.5 * this.width;
+      mk.y = (1 - _v.y) * 0.5 * this.height;
+      mk.dist = dist;
+      mk.pxPerM = dist > 0 ? this.focalPx / dist : 0;
     }
   }
 
@@ -156,7 +247,7 @@ export class ArenaView {
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye);
 
     // walk bob (settings.controls.walkBob): a dip per step, slight roll
-    const speed = Math.abs(p.speed);
+    const speed = Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
     this.bobPhase += (speed * dt * Math.PI) / v.bobStepLength;
     const amp = clamp(this.controls.walkBob, 0, 1) * clamp(speed / v.bobSpeedRef, 0, 1);
     this.bobY = -Math.abs(Math.sin(this.bobPhase)) * v.bobHeight * amp;
@@ -166,16 +257,30 @@ export class ArenaView {
     if (this.shakeTimer > 0) {
       this.shakeTimer -= dt;
       const s = v.shakeMeters * Math.max(0, this.shakeTimer / v.shakeSeconds);
-      sx = (Math.random() - 0.5) * 2 * s; sy = (Math.random() - 0.5) * 2 * s; sz = (Math.random() - 0.5) * 2 * s;
+      sx = this.rng.range(-s, s); sy = this.rng.range(-s, s); sz = this.rng.range(-s, s);
     }
     this.recoil *= Math.exp(-v.recoilReturnPerSec * dt);
 
-    this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy, _eye.z + sz);
-    this.camera.rotation.set(aim.pitch + this.recoil, torsoYaw, roll);
+    // own mech destroyed: the cockpit sinks and rolls over
+    let dropY = 0, deathRoll = 0, deathPitch = 0;
+    if (!p.alive) {
+      this.deathTime += dt;
+      const t = clamp(this.deathTime / v.deathSeconds, 0, 1);
+      const e = t * t * (3 - 2 * t);
+      dropY = v.deathDrop * e;
+      deathRoll = v.deathRollDeg * DEG_TO_RAD * e;
+      deathPitch = v.deathPitchDeg * DEG_TO_RAD * e;
+    }
+
+    this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy - dropY, _eye.z + sz);
+    this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
     this.frame.setBob(this.bobY, v.bobFrameFactor);
 
     this.targets.update(dt, alpha);
+    this.mechs.update(dt, alpha);
     this.effects.update(dt, alpha);
+    this.camera.updateMatrixWorld();
+    this.updateMarkers(dt, alpha);
     this.console.update(dt, levers);
     this.draw();
   }
@@ -191,7 +296,11 @@ export class ArenaView {
   }
 
   dispose() {
+    this.disposed = true;   // a map-object load finishing later builds nothing
+    this.mapBuilt?.dispose();
+    this.mapBuilt = null;
     this.targets.dispose();
+    this.mechs.dispose();
     this.effects.dispose();
     this.frame.dispose();
     this.console.dispose();

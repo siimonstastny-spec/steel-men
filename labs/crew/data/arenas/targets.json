@@ -1,0 +1,36 @@
+{
+  "_comment": "STEEL MEN: Crew arena layout (block C2, moved from balance.json). Test arena with targets (mode 'targets'). Metres, degrees; yaw 0 = facing -Z. Obstacles: centre x/z, width w (x), depth d (z), height h. Targets: kind from balance.targets, a fixed spot or a path. enemySpawns: where AI mechs start (empty = none).",
+  "id": "targets",
+  "size": 200,
+  "wallHeight": 8,
+  "playerStart": { "x": 0, "z": 80, "yawDeg": 0 },
+  "obstacles": [
+    { "x": -30, "z": 50, "w": 10, "d": 10, "h": 6 },
+    { "x": 28, "z": 45, "w": 14, "d": 6, "h": 10 },
+    { "x": -55, "z": 10, "w": 8, "d": 24, "h": 14 },
+    { "x": 50, "z": 5, "w": 20, "d": 8, "h": 5 },
+    { "x": 0, "z": 15, "w": 6, "d": 6, "h": 18 },
+    { "x": -18, "z": -20, "w": 16, "d": 6, "h": 8 },
+    { "x": 22, "z": -30, "w": 6, "d": 16, "h": 12 },
+    { "x": -70, "z": -50, "w": 18, "d": 18, "h": 22 },
+    { "x": 70, "z": -60, "w": 12, "d": 12, "h": 7 },
+    { "x": 0, "z": -60, "w": 30, "d": 4, "h": 4 },
+    { "x": -40, "z": -80, "w": 10, "d": 10, "h": 10 },
+    { "x": 45, "z": 70, "w": 8, "d": 8, "h": 3 },
+    { "x": -75, "z": 70, "w": 12, "d": 6, "h": 9 },
+    { "x": 80, "z": 30, "w": 6, "d": 20, "h": 16 }
+  ],
+  "targets": [
+    { "kind": "dummy", "x": -12, "z": 40, "yawDeg": 0 },
+    { "kind": "dummy", "x": 12, "z": 30, "yawDeg": 20 },
+    { "kind": "dummy", "x": -35, "z": 0, "yawDeg": -30 },
+    { "kind": "dummy", "x": 35, "z": -10, "yawDeg": 45 },
+    { "kind": "dummy", "x": 0, "z": -35, "yawDeg": 0 },
+    { "kind": "mover", "path": [[-60, -25], [60, -25]] },
+    { "kind": "mover", "path": [[-80, 40], [-80, -20], [-40, -40], [-40, 40]] },
+    { "kind": "turret", "x": 0, "z": -85, "yawDeg": 0 }
+  ],
+  "enemySpawns": [
+    { "x": 0, "z": -70, "yawDeg": 180, "model": "mars" }
+  ]
+}
