@@ -1,0 +1,114 @@
+{
+  "_comment": "STEEL MEN: Crew balance (block C1). Units: metres, seconds, degrees (converted to radians by the simulation), HP, heat points. The test arena layout lives here until arenas get their own data files.",
+  "mech": {
+    "hp": 600,
+    "walkSpeed": 11,
+    "reverseSpeed": 5.5,
+    "sprintSpeed": 18,
+    "accel": 5,
+    "brake": 9,
+    "legTurnRateDeg": 55,
+    "legTurnRateAtSprintDeg": 30,
+    "torsoTwistMaxDeg": 90,
+    "torsoTwistRateDeg": 110,
+    "pitchUpDeg": 20,
+    "pitchDownDeg": 20,
+    "pitchRateDeg": 90,
+    "sprintHeatPerSec": 14,
+    "weapons": ["autocannon", "cannon"]
+  },
+  "heat": {
+    "max": 100,
+    "dissipationPerSec": 11,
+    "recoverBelow": 45
+  },
+  "weapons": {
+    "autocannon": {
+      "type": "rapid",
+      "damage": 7,
+      "fireInterval": 0.1,
+      "projectileSpeed": 520,
+      "spreadDeg": 0.7,
+      "heatPerShot": 1.4,
+      "range": 450,
+      "magazine": 40,
+      "reloadTime": 2.4
+    },
+    "cannon": {
+      "type": "projectile",
+      "damage": 70,
+      "fireInterval": 1.1,
+      "projectileSpeed": 280,
+      "spreadDeg": 0.15,
+      "heatPerShot": 15,
+      "range": 600,
+      "magazine": 0,
+      "reloadTime": 0
+    },
+    "turretGun": {
+      "type": "projectile",
+      "damage": 35,
+      "fireInterval": 2.6,
+      "projectileSpeed": 110,
+      "spreadDeg": 1.6,
+      "heatPerShot": 0,
+      "range": 400,
+      "magazine": 0,
+      "reloadTime": 0
+    }
+  },
+  "targets": {
+    "dummy": {
+      "shape": "mech",
+      "respawn": 6,
+      "hp": { "legs": 140, "torso": 210, "leftArm": 70, "rightArm": 70 }
+    },
+    "mover": {
+      "shape": "mech",
+      "respawn": 8,
+      "speed": 7,
+      "hp": { "legs": 140, "torso": 210, "leftArm": 70, "rightArm": 70 }
+    },
+    "turret": {
+      "shape": "turret",
+      "respawn": 15,
+      "weapon": "turretGun",
+      "turnRateDeg": 28,
+      "range": 170,
+      "aimToleranceDeg": 5,
+      "firstShotDelay": 2,
+      "hp": { "base": 320, "head": 180, "barrel": 60 }
+    }
+  },
+  "arena": {
+    "size": 200,
+    "wallHeight": 8,
+    "playerStart": { "x": 0, "z": 80, "yawDeg": 0 },
+    "obstacles": [
+      { "x": -30, "z": 50, "w": 10, "d": 10, "h": 6 },
+      { "x": 28, "z": 45, "w": 14, "d": 6, "h": 10 },
+      { "x": -55, "z": 10, "w": 8, "d": 24, "h": 14 },
+      { "x": 50, "z": 5, "w": 20, "d": 8, "h": 5 },
+      { "x": 0, "z": 15, "w": 6, "d": 6, "h": 18 },
+      { "x": -18, "z": -20, "w": 16, "d": 6, "h": 8 },
+      { "x": 22, "z": -30, "w": 6, "d": 16, "h": 12 },
+      { "x": -70, "z": -50, "w": 18, "d": 18, "h": 22 },
+      { "x": 70, "z": -60, "w": 12, "d": 12, "h": 7 },
+      { "x": 0, "z": -60, "w": 30, "d": 4, "h": 4 },
+      { "x": -40, "z": -80, "w": 10, "d": 10, "h": 10 },
+      { "x": 45, "z": 70, "w": 8, "d": 8, "h": 3 },
+      { "x": -75, "z": 70, "w": 12, "d": 6, "h": 9 },
+      { "x": 80, "z": 30, "w": 6, "d": 20, "h": 16 }
+    ],
+    "targets": [
+      { "kind": "dummy", "x": -12, "z": 40, "yawDeg": 0 },
+      { "kind": "dummy", "x": 12, "z": 30, "yawDeg": 20 },
+      { "kind": "dummy", "x": -35, "z": 0, "yawDeg": -30 },
+      { "kind": "dummy", "x": 35, "z": -10, "yawDeg": 45 },
+      { "kind": "dummy", "x": 0, "z": -35, "yawDeg": 0 },
+      { "kind": "mover", "path": [[-60, -25], [60, -25]] },
+      { "kind": "mover", "path": [[-80, 40], [-80, -20], [-40, -40], [-40, 40]] },
+      { "kind": "turret", "x": 0, "z": -85, "yawDeg": 0 }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "id": "crew",
+  "title": { "cs": "STEEL MEN: Crew", "en": "STEEL MEN: Crew" },
+  "description": {
+    "cs": "Prototyp: pilotuj jednoho mecha z kokpitu.",
+    "en": "Prototype: pilot a single mech from the cockpit."
+  },
+  "version": "poc-0.1",
+  "entry": "index.html",
+  "files": ["index.html", "lab.json", "src", "data", "vendor", "models", "sounds", "dev"]
+}

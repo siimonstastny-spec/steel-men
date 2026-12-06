@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v43';
+export const GAME_VERSION = 'v43.1';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -1309,6 +1309,16 @@ export const PART_LABELS = {
   torso: 'part.torso',
   leftArm: 'part.leftArm',
   rightArm: 'part.rightArm',
+};
+
+/**
+ * [LABS1] Labs screen of the start menu (src/ui/LabsScreen.js): experimental projects shipped next to the game in labs/<id>/
+ * (lab.json). The browser cannot list folders, so tools/gen-labs-manifest.ps1 writes manifest (paths are relative to index.html).
+ */
+export const LABS = {
+  manifestUrl: 'labs/manifest.json', // { labs: [ { id, title, description, version, entry } ] }
+  baseDir: 'labs/',                  // a lab opens at baseDir + id + '/' + entry
+  textLanguages: ['en', 'cs'],       // fallback order of the lab title / description when the current language has none (then the id)
 };
 
 /**

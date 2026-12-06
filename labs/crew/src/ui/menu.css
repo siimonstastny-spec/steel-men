@@ -1,0 +1,334 @@
+/* Steel Men – start menu. All colours are the variables below – change the look here. */
+/* Industrial steel look: dark brushed plates, bevelled edges, one neon accent (teal). Variables live on :root so HUD/match/confirm share them. */
+/* [UX1] bundled fallback font (OFL, vendor/fonts/OFL.txt) for systems without Bahnschrift; missing files only fall through to system-ui.
+   Czech letters are in the latin-ext files. 700 asks use the 600 file. */
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Barlow Semi Condensed"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("../../vendor/fonts/BarlowSemiCondensed-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+:root {
+  --menu-text: #d9e0e7;
+  --menu-text-bright: #f2f6f9;
+  --menu-muted: #8f9aa5;
+  --menu-faint: #5d6772;
+  --menu-border: #3d4650;
+  --menu-border-soft: #2b323a;
+  --menu-border-hover: #7a8693;
+  --menu-accent: #3ea6ff;
+  --menu-accent-hover: #8fd0ff;
+  --menu-accent-text: #e9f5ff;
+  --menu-accent-glow: rgba(62, 166, 255, 0.10);
+  --menu-neon-glow: 0 0 8px rgba(62, 166, 255, 0.55), 0 0 2px rgba(62, 166, 255, 0.9);
+  --menu-neon-inset: inset 0 0 14px rgba(62, 166, 255, 0.40), inset 0 0 0 1px rgba(62, 166, 255, 0.85);
+  --menu-selected-bg: rgba(24, 74, 128, 0.40);
+  --menu-hover-bg: rgba(24, 74, 128, 0.55);
+  /* button plate cut at the bottom right like the menu artwork (data/image/background_menu) */
+  --menu-btn-cut: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
+  --menu-warn: #ffb454;
+  --menu-danger: #b24a4a;
+  --menu-danger-bg: #6e2626;
+  --menu-bg-strong: rgba(8, 11, 14, 0.97);
+  --menu-bg-weak: rgba(8, 11, 14, 0.82);
+  --menu-card-bg: rgba(18, 22, 27, 0.95);
+  --menu-btn-bg: rgba(40, 47, 55, 0.95);
+  --menu-faction-bg: #1b2128;
+  --menu-outline: rgba(255, 255, 255, 0.15);
+  --menu-shadow: rgba(0, 0, 0, 0.6);
+  /* [UX1] ONE UI font for menu, HUD, loading, panels: Bahnschrift (Windows) → bundled OFL Barlow Semi Condensed (vendor/fonts) → system.
+     --ui-font-narrow = the narrower cut for button labels in grids ("Aggressive", "Formation" stay whole); --menu-font stays as an alias. */
+  --ui-font: "Bahnschrift", "Barlow Semi Condensed", system-ui, sans-serif;
+  --ui-font-narrow: "Bahnschrift SemiCondensed", "Bahnschrift Condensed", "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --menu-font: var(--ui-font);
+  /* brushed steel: fine horizontal grain over a vertical metal gradient */
+  --menu-brushed: repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 1px, rgba(0,0,0,0.05) 1px 3px);
+  --menu-plate: linear-gradient(180deg, #2c333b 0%, #1d2329 55%, #171b20 100%);
+  --menu-plate-hi: linear-gradient(180deg, #3a434d 0%, #272e35 55%, #1e242a 100%);
+  --menu-edge: inset 1px 1px 0 rgba(255,255,255,0.10), inset -1px -1px 0 rgba(0,0,0,0.6);
+  --menu-drop: 0 3px 8px rgba(0,0,0,0.55);
+  --menu-bevel: 8px;
+  --ui-hit-target: 32px;       /* [A5] = UI_SCALE.hitTarget: min height of every clickable control */
+  --menu-font-main: 12px;      /* [A5] = UI_SCALE.fontMain (not --ui-font-*: Hud.js publishes those unitless on <html>) */
+  --menu-font-small: 11px;     /* [A5] = UI_SCALE.fontSmall */
+  --ui-font-dialog: 14px;      /* [A5] = UI_SCALE.dialogFont: dialogs and tooltips, never scaled */
+}
+#menu {
+  position: fixed; inset: 0; z-index: 20; color: var(--menu-text); font-family: var(--menu-font); overflow-y: auto; overflow-x: hidden;
+}
+#menu[hidden], #menu [hidden] { display: none !important; }
+.menu-bg {
+  position: fixed; inset: 0;
+  /* artwork (data/image/ui/menu-bg.jpg, made by tools/slice-ui.ps1); the left column is only lightly darkened so the menu stays readable */
+  background:
+    linear-gradient(90deg, rgba(5, 8, 12, 0.72) 0%, rgba(5, 8, 12, 0.55) 34%, rgba(5, 8, 12, 0.15) 52%, rgba(5, 8, 12, 0) 68%),
+    url("../../data/image/ui/menu-bg.jpg") center / cover no-repeat,
+    linear-gradient(115deg, var(--menu-bg-strong) 35%, var(--menu-bg-weak));
+}
+/* Sub-screens (settings, credits) live in ONE universal frame (.menu-frame.p9.sym, frame2.css), width follows the screen
+   (#menu[data-screen], set by MainMenu.show). The home screen has no common frame: title, tagline, version free on the background,
+   every button in its own compact frame (.menu-btn.p9.cmp). The full-screen perimeter (menu-bg::after) stays. */
+/* The artwork is much wider than 16:9, so `cover` crops its painted frame: draw the frame again as a 9-slice
+   around the whole screen (corners keep their shape, the straight parts stretch) */
+.menu-bg::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  border: var(--menu-frame-w, 30px) solid transparent;
+  border-image: url("../../data/image/ui/game-frame.png") 46 / var(--menu-frame-w, 30px) stretch;
+}
+.menu-content {
+  position: relative; min-height: 100%; box-sizing: border-box;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  padding: 24px max(12px, 6vw);
+}
+.menu-frame { --f2-w: 560px; width: min(var(--f2-w), 100%); display: flex; flex-direction: column; gap: 22px; }
+#menu[data-screen="settings"] .menu-frame { --f2-w: 880px; }
+/* sub-screens have their own h2: the big title is only on the home screen */
+#menu:not([data-screen="home"]) .menu-title { display: none; }
+/* the card inside the frame is plain content (no second border / plate / rivets) */
+#menu .menu-frame .menu-card { max-width: none; width: 100%; padding: 0; border: 0; background: none; box-shadow: none; box-sizing: border-box; }
+#menu .menu-frame .menu-card::before, #menu .menu-frame .menu-card::after { content: none; }
+.menu-frame .menu-home { align-items: stretch; }
+.menu-frame .menu-btn { text-align: left; }
+.menu-frame .menu-actions .menu-btn { text-align: center; }
+.menu-title h1 {
+  margin: 0; font-size: clamp(40px, 8vw, 88px); line-height: 0.95; letter-spacing: 0.08em;
+  text-transform: uppercase; font-weight: 800;
+  background: linear-gradient(180deg, var(--menu-text-bright), var(--menu-muted)); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.menu-title p { margin: 10px 0 0; color: var(--menu-muted); font-size: 15px; letter-spacing: 0.04em; }
+
+.menu-home { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.menu-btn {
+  min-width: 220px; padding: 11px 22px; border: 1px solid var(--menu-border); border-radius: 0;
+  background: var(--menu-brushed), var(--menu-plate); color: var(--menu-text); font: 700 15px var(--menu-font);
+  text-transform: uppercase; letter-spacing: 0.12em;
+  box-shadow: var(--menu-edge), var(--menu-drop);
+  text-align: left; cursor: pointer; transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.menu-btn { clip-path: var(--menu-btn-cut); position: relative; padding-right: 40px; }
+.menu-btn:hover { border-color: var(--menu-accent); background: var(--menu-brushed), var(--menu-plate-hi); color: var(--menu-text-bright); box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.menu-btn:active { box-shadow: inset 1px 2px 4px rgba(0,0,0,0.7), var(--menu-neon-inset); transform: translateY(1px); }
+.menu-btn:focus-visible { outline: none; box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.menu-btn:disabled { color: var(--menu-faint); border-color: var(--menu-border-soft); background: #1a1e23; box-shadow: none; }
+/* primary / hovered: dark glass with a neon frame and a chevron, like the highlighted button of the artwork */
+.menu-btn.primary { background: linear-gradient(180deg, rgba(14, 32, 52, 0.92), rgba(8, 18, 30, 0.92)); border-color: var(--menu-accent); color: var(--menu-accent-text); box-shadow: var(--menu-neon-inset); text-shadow: 0 0 6px rgba(62, 166, 255, 0.6); }
+.menu-btn.primary:hover { background: linear-gradient(180deg, rgba(22, 50, 80, 0.95), rgba(10, 24, 40, 0.95)); }
+.menu-btn.primary::after, .menu-btn:not(:disabled):hover::after {
+  content: "›"; position: absolute; right: 16px; top: 50%; transform: translateY(-52%);
+  font-size: 1.6em; line-height: 1; color: var(--menu-accent); text-shadow: 0 0 6px rgba(62, 166, 255, 0.8);
+}
+.menu-version { margin-top: 6px; color: var(--menu-faint); font-size: 12px; }
+
+.menu-card {
+  position: relative; max-width: 760px; padding: 18px 20px; border: 1px solid var(--menu-border); border-radius: 0;
+  background: var(--menu-brushed), linear-gradient(180deg, rgba(30,36,43,0.97), var(--menu-card-bg));
+  box-shadow: var(--menu-edge), 0 6px 18px rgba(0,0,0,0.6);
+}
+/* weld seam along the top edge + corner rivets */
+.menu-card::before {
+  content: ""; position: absolute; left: 12px; right: 12px; top: 5px; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(47,212,207,0.35), transparent);
+}
+.menu-card::after {
+  content: ""; position: absolute; inset: 4px; pointer-events: none;
+  background:
+    radial-gradient(circle, #6b7681 0 1.5px, transparent 2px) left top / 6px 6px no-repeat,
+    radial-gradient(circle, #6b7681 0 1.5px, transparent 2px) right top / 6px 6px no-repeat,
+    radial-gradient(circle, #6b7681 0 1.5px, transparent 2px) left bottom / 6px 6px no-repeat,
+    radial-gradient(circle, #6b7681 0 1.5px, transparent 2px) right bottom / 6px 6px no-repeat;
+}
+.menu-card h2 { margin: 0 0 12px; font-size: 18px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--menu-accent); text-shadow: 0 0 6px rgba(47,212,207,0.35); }
+.menu-muted { color: var(--menu-muted); }
+.menu-warn { color: var(--menu-warn); font-size: 13px; }
+/* [B1] Back / cancel on the left, continue / start / confirm on the right (rule of every screen) */
+.menu-actions { display: flex; gap: 10px; justify-content: space-between; margin-top: 16px; flex-wrap: wrap; }
+.menu-actions > .menu-btn.primary { margin-left: auto; }
+.menu-actions .menu-btn { min-width: 140px; text-align: center; }
+
+.row-label { margin: 10px 0 6px; color: var(--menu-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; }
+
+.factions { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.faction {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; text-align: left; cursor: pointer;
+  border: 1px solid var(--menu-border); border-radius: 0; background: var(--menu-brushed), var(--menu-faction-bg); color: var(--menu-text); font: 14px var(--menu-font);
+  box-shadow: var(--menu-edge); text-transform: uppercase; letter-spacing: 0.08em;
+}
+.faction small { color: var(--menu-muted); font-size: 11px; text-transform: none; letter-spacing: 0.02em; }
+.faction:hover { border-color: var(--menu-border-hover); }
+.faction:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; }
+.faction.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
+
+
+/* Settings screen */
+.menu-card.settings { max-width: 760px; width: 100%; box-sizing: border-box; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; border-bottom: 1px solid var(--menu-border-soft); }
+.tab { padding: 8px 16px; border: 1px solid transparent; border-bottom: 0; border-radius: 0; background: none; color: var(--menu-muted); font: 700 13px var(--menu-font); text-transform: uppercase; letter-spacing: 0.12em; cursor: pointer; }
+.tab:hover { color: var(--menu-text); }
+.tab:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: -2px; }
+.tab.on { background: var(--menu-selected-bg); color: var(--menu-accent); border-color: var(--menu-border); box-shadow: inset 0 2px 0 var(--menu-accent); }
+/* Settings → Controls: vertical tabs by area */
+.vtabs-layout { display: flex; gap: 16px; align-items: flex-start; }
+.vtabs { display: flex; flex-direction: column; flex: 0 0 150px; border-right: 1px solid var(--menu-border-soft); }
+.vtab { padding: 8px 12px; border: 1px solid transparent; border-right: 0; border-radius: 0; background: none; color: var(--menu-muted); font: 700 13px var(--menu-font); text-align: left; text-transform: uppercase; letter-spacing: 0.12em; cursor: pointer; }
+.vtab:hover { color: var(--menu-text); }
+.vtab:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: -2px; }
+.vtab.on { background: var(--menu-selected-bg); color: var(--menu-accent); border-color: var(--menu-border); box-shadow: inset 2px 0 0 var(--menu-accent); }
+.vtab-body { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 600px) { /* phone width (not a UI_SCALE value): vertical tabs become a row */
+  .vtabs-layout { flex-direction: column; }
+  .vtabs { flex-direction: row; flex-wrap: wrap; flex: none; border-right: 0; border-bottom: 1px solid var(--menu-border-soft); }
+}
+.tab-panel h3 { margin: 14px 0 6px; font-size: 13px; color: var(--menu-muted); text-transform: uppercase; letter-spacing: 0.14em; }
+.small { font-size: 12px; }
+.setting-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; font-size: 14px; }
+.setting-row > span { flex: 0 0 200px; }
+.setting-row input[type=range] { flex: 1; accent-color: var(--menu-accent); }
+.setting-row output { width: 52px; text-align: right; color: var(--menu-muted); }
+.gfx-advanced-title { margin-top: 18px; }
+.gfx-advanced { padding-left: 12px; border-left: 2px solid var(--menu-border); }
+.gfx-custom { margin: 8px 0 0; color: var(--menu-accent); }
+.gfx-detect { margin-top: 10px; }                                 /* [GFX3] "Detect automatically" button (graphics test) */
+.gfx-detect-hint { margin: 4px 0 0; }                             /* [GFX3] what the test does / why it is off in a match */
+.gfx-detected { margin: 6px 0 0; word-break: break-word; }        /* [GFX3] detected graphics card line (muted) */
+.setting-row.check { gap: 8px; cursor: pointer; }
+.setting-row.check > span { flex: 0 1 auto; }
+.setting-row.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--menu-accent); }
+.setting-row select, .setting-row input[type=text] { padding: 6px 8px; border: 1px solid var(--menu-border); border-radius: 0; background: var(--menu-faction-bg); box-shadow: inset 1px 1px 3px rgba(0,0,0,0.6); color: var(--menu-text); font: 14px var(--menu-font); }
+.key-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 14px; }
+.key-row > span { flex: 0 0 200px; }
+.key-slot { min-width: 96px; padding: 6px 10px; border: 1px solid var(--menu-border); border-radius: 0; background: var(--menu-brushed), var(--menu-plate); box-shadow: var(--menu-edge); color: var(--menu-text); font: 700 12px var(--menu-font); text-transform: uppercase; letter-spacing: 0.08em; cursor: pointer; }
+.key-slot:hover { border-color: var(--menu-border-hover); }
+.key-slot:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; }
+.key-slot.listening { border-color: var(--menu-accent); background: var(--menu-selected-bg); box-shadow: var(--menu-neon-glow); }
+.key-slot i { color: var(--menu-faint); font-weight: 400; }
+.menu-actions.left { justify-content: flex-start; }
+
+
+/* ---- [A5] UI scaling below full HD ------------------------------------------------------------------------------
+   Same breakpoints as the HUD (UI_SCALE in config.js; @media cannot read var()):
+   compact = height < 800 (max-height: 799px) or width < 1100 (max-width: 1099px); tiny = height < 650 (max-height: 649px).
+   Floors: main font 12 px, small 11 px, dialogs 14 px, clickable controls >= 32 px high. Scrolling inside a panel is fine. */
+.menu-btn, .tab, .vtab, .key-slot, .setting-row select, .setting-row input[type=text], .faction { min-height: var(--ui-hit-target); box-sizing: border-box; }
+.setting-row input[type=text] { min-width: 0; }
+.setting-row > select, .setting-row > input[type=text] { flex: 0 1 240px; min-width: 0; }
+.faction small, .row-label, small.menu-muted { font-size: var(--menu-font-small); } /* small.menu-muted: browser default 0.83em was 10.83 px */
+/* an unanswered fullscreen offer must not stay over the HUD (it may return with the menu; it is not marked as offered) */
+body:has(#menu[hidden]) .fullscreen-offer { display: none; }
+.fullscreen-offer {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; max-width: calc(100vw - 24px); box-sizing: border-box;
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px 12px; padding: 8px 14px;
+  color: var(--menu-text); font: var(--ui-font-dialog) var(--menu-font);
+  background: var(--menu-brushed), linear-gradient(180deg, #232a31, rgba(18, 22, 27, 0.98)); border: 1px solid var(--menu-border); border-top: 2px solid var(--menu-accent);
+  box-shadow: var(--menu-edge), 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+.fullscreen-offer .menu-btn { min-width: 0; padding: 6px 18px; font-size: var(--ui-font-main); text-align: center; } /* font = UI_SCALE.fontMain; 6px 18px = compact bar button padding (height comes from --ui-hit-target) */
+.fullscreen-offer .menu-btn::after { content: none; }
+@media (max-height: 799px), (max-width: 1099px) { /* = UI_SCALE.breakpoints.compact, UI_SCALE.narrowWidth: compact */
+  .menu-content { gap: 16px; padding: 12px max(12px, 4vw); }
+  .menu-frame { gap: 10px; }
+  .menu-title h1 { font-size: clamp(36px, 6vw, 64px); }
+  .menu-title p { margin-top: 6px; }
+  .menu-home { gap: 8px; }
+  .menu-btn { padding-top: 6px; padding-bottom: 6px; }
+  .menu-card { padding: 12px 16px; }
+  .menu-card h2 { margin-bottom: 8px; font-size: 16px; }
+  .menu-actions { margin-top: 10px; }
+  .row-label { margin: 6px 0 4px; }
+  .tab, .vtab { padding-top: 4px; padding-bottom: 4px; }
+  .tabs { margin-bottom: 8px; }
+  .tab-panel h3 { margin-top: 8px; }
+  .setting-row { margin: 4px 0; }
+  .key-row { margin: 2px 0; }
+}
+@media (max-height: 649px) { /* = UI_SCALE.breakpoints.tiny: tiny */
+  .menu-content { gap: 10px; padding: 12px max(10px, 3vw); }
+  .menu-title h1 { font-size: clamp(28px, 5vw, 44px); }
+  .menu-title p { font-size: 13px; }
+  .menu-home { gap: 6px; }
+  .menu-card { padding: 10px 12px; }
+  .menu-card h2 { margin-bottom: 6px; }
+  .menu-actions { margin-top: 8px; }
+  .factions { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+  .faction { padding: 5px 9px; }
+}
+@media (max-height: 649px) and (min-width: 1100px) { /* tiny + wide: the version line is not needed */
+  .menu-version { display: none; }
+}
+/* [C2-1] home screen: no common frame, buttons framed one by one (.p9.cmp from frame2.css) */
+#menu[data-screen="home"] .menu-frame { --f2-w: 420px; }
+#menu[data-screen="home"] .menu-frame.p9.p9 { padding: 0; }
+#menu[data-screen="home"] .menu-frame.p9::before { content: none; }
+.menu-home .menu-btn.p9.p9 {
+  clip-path: none; background: none; border: 0; box-shadow: none; text-align: left; position: relative;
+  --menu-home-text-inset: 22px; /* text distance from the inner edge of the frame */
+  padding-left: calc(var(--f2-bl) * 0.8 + var(--menu-home-text-inset));
+  padding-right: calc(var(--f2-br) * 0.8 + 22px); /* room for the chevron on hover / keyboard focus */
+}
+.menu-home { gap: 14px; }
+.menu-home .menu-btn.p9:not(:disabled):hover::before, .menu-home .menu-btn.p9:focus-visible::before {
+  filter: var(--f2-filter, var(--hud-frame-filter, none)) brightness(1.5);
+}
+.menu-home .menu-btn.p9:focus-visible { outline: none; }
+.menu-home .menu-btn.p9:disabled::before { filter: var(--f2-filter, var(--hud-frame-filter, none)) grayscale(1) brightness(0.6); }
+.menu-home .menu-btn.p9.primary { background: none; }
+@media (max-height: 799px), (max-width: 1099px) { .menu-home { gap: 8px; } }
+/* the chevron of the primary button shows only on hover or keyboard focus (not permanently / after load) */
+.menu-home .menu-btn.p9.primary:not(:hover):not(:focus-visible)::after { content: none; }
+.menu-home .menu-btn.p9:focus-visible::after { content: "›"; position: absolute; right: 16px; top: 50%; transform: translateY(-52%); font-size: 1.6em; line-height: 1; color: var(--menu-accent); text-shadow: 0 0 6px rgba(62, 166, 255, 0.8); }
+.credits-line { margin: 10px 0; font-size: 16px; letter-spacing: 0.04em; }
+
+
+/* ---- STEEL MEN: Crew additions (C0) ---- */
+/* Title: brand on the first line, the spin-off name smaller below */
+.menu-title h1 .menu-title-crew { display: block; margin-top: 0.12em; font-size: 0.5em; letter-spacing: 0.6em; font-weight: 600; }
+/* error line under the home buttons (arena module missing / crashed) */
+.menu-error { margin: 4px 0 0; max-width: 100%; white-space: pre-wrap; word-break: break-word; }
+.menu-error[hidden] { display: none; }
+/* arena container: fullscreen layer above the menu background, below dialogs */
+#arena { position: fixed; inset: 0; z-index: 10; background: #000; }
+#arena[hidden] { display: none; }
+/* touch screens: large targets */
+@media (pointer: coarse) {
+  :root { --ui-hit-target: 48px; }
+  .setting-row input[type=range] { min-height: 32px; }
+  .setting-row.check input { width: 22px; height: 22px; }
+}
+/* narrow / portrait screens: labels above the controls, everything readable and scrollable */
+@media (max-width: 700px) {
+  .menu-content { align-items: stretch; padding-left: 10px; padding-right: 10px; }
+  .menu-frame { --f2-w: 100%; }
+  #menu[data-screen="home"] .menu-frame { --f2-w: 100%; }
+  .setting-row, .key-row { flex-wrap: wrap; }
+  .setting-row > span, .key-row > span { flex: 1 1 100%; }
+  .setting-row.check > span { flex: 1 1 0; }
+  .setting-row input[type=range] { flex: 1 1 60%; }
+  .setting-row > select { flex: 1 1 100%; }
+  .menu-actions .menu-btn { flex: 1 1 40%; min-width: 0; }
+  .tab { padding-left: 10px; padding-right: 10px; }
+}
+/* a disabled primary button (Save without changes) looks disabled: no neon plate, no chevron */
+.menu-btn.primary:disabled, .menu-btn.primary:disabled:hover {
+  color: var(--menu-faint); border-color: var(--menu-border-soft); background: #1a1e23; box-shadow: none; text-shadow: none; cursor: default;
+}
+.menu-btn.primary:disabled::after { content: none; }
+/* narrow screens: the frames of the home buttons keep a visible thickness (the global compact scale 0.4px makes them hair-thin) */
+@media (max-width: 700px) {
+  .menu-home .menu-btn.p9 { --f2-u: 0.55px; }
+}
+
+/* "rotate your phone" overlay (OrientationGuard): above the arena, its HUD and its pause screen */
+.orientation-overlay {
+  position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  padding: 24px; box-sizing: border-box; background: rgba(8, 11, 14, 0.97); color: var(--menu-text-bright); font-family: var(--menu-font);
+  touch-action: none;
+}
+.orientation-icon { color: var(--menu-accent); transform-origin: 50% 50%; animation: orientation-turn 2.4s ease-in-out infinite; }
+.orientation-text { margin: 0; font-size: 20px; text-align: center; letter-spacing: 0.06em; text-transform: uppercase; }
+@keyframes orientation-turn { 0%, 25% { transform: rotate(0deg); } 65%, 100% { transform: rotate(-90deg); } }

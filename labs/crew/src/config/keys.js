@@ -1,0 +1,35 @@
+// Key bindings. KEYBINDINGS = the shipped defaults (docs/blocks/_interface.md); it is never modified at run time -
+// the profile stores only the remapped actions and src/ui/SettingsKeybindings.js merges them (resolveKeybindings).
+// A value is a KeyboardEvent.code or 'Mouse0' / 'Mouse1' / 'Mouse2' (mouse buttons).
+
+export const KEYBINDINGS = Object.freeze({
+  moveForward: Object.freeze(['KeyW']),
+  moveBack: Object.freeze(['KeyS']),
+  turnLeft: Object.freeze(['KeyA']),
+  turnRight: Object.freeze(['KeyD']),
+  sprint: Object.freeze(['ShiftLeft']),
+  fireLeft: Object.freeze(['Mouse0']),
+  fireRight: Object.freeze(['Mouse2']),
+  centerTorso: Object.freeze(['KeyC']),
+  lockTarget: Object.freeze(['KeyR']),
+  ability1: Object.freeze(['KeyQ']),
+  ability2: Object.freeze(['KeyE']),
+  ability3: Object.freeze(['KeyF']),
+  pause: Object.freeze(['Escape']),
+});
+
+/** Actions that cannot be remapped */
+export const KEYS_FIXED = Object.freeze(['pause']);
+
+/** Remappable actions in display order (i18n: key.<action>) */
+export const KEY_ACTIONS = Object.freeze(Object.keys(KEYBINDINGS).filter((a) => !KEYS_FIXED.includes(a)));
+
+/** Keys shown / editable per action (primary + alternative) */
+export const KEY_SLOTS = 2;
+
+/** Mouse buttons that can be bound (Mouse<button> = MouseEvent.button) */
+export const MOUSE_BUTTONS = Object.freeze([0, 1, 2]);
+export const MOUSE_CODE_PREFIX = 'Mouse';
+
+/** Keys that cannot be bound at all (browser keys, Escape = pause) */
+export const FORBIDDEN_KEYS = Object.freeze(['Escape', 'F5', 'F11', 'F12', 'Tab', 'MetaLeft', 'MetaRight', 'ContextMenu']);

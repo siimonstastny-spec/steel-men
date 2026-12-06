@@ -368,3 +368,17 @@ body:has(#hud-root:not([hidden])) #menu .menu-bg::after { filter: var(--hud-fram
 #menu .menu-frame .menu-card.setup:not([hidden]) { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 #menu .menu-card.setup .setup-layout { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
 #menu .menu-card.setup > h2, #menu .menu-card.setup > .menu-actions { flex: 0 0 auto; }
+
+/* [LABS1] Labs screen: a card per experimental project (LabsScreen.js) */
+#menu[data-screen="labs"] .menu-frame { --f2-w: 760px; }
+.labs-intro { margin: 0 0 14px; }
+.labs-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.labs-empty { margin: 8px 0; }
+.labs-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; box-sizing: border-box; padding: 12px 16px;
+  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-plate); color: var(--menu-text);
+  font: 14px var(--menu-font); text-align: left; cursor: pointer;
+}
+.labs-card:hover, .labs-card:focus-visible { border-color: var(--menu-accent); background: var(--menu-brushed), var(--menu-plate-hi); color: var(--menu-text-bright); outline: none; box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.labs-card-title { font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--menu-accent-text); }
+.labs-card-desc { color: var(--menu-text); }

@@ -1,0 +1,154 @@
+// STEEL MEN: Crew - projectiles (tracers) and impact sparks, drawn in batches (InstancedMesh): one draw call per
+// tracer colour and one for all sparks. Tracers interpolate between simulation ticks; sparks are purely visual
+// (Math.random is fine here - nothing feeds back into the simulation). Spark count follows the graphics effect density.
+
+import * as THREE from 'three';
+import { lerp } from '../sim/math.js';
+import { OWNER } from '../sim/raycast.js';
+import { WEAPON_KIND } from '../sim/world.js';
+
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+// scratch
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _d = new THREE.Vector3();
+
+export class EffectsView {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {object} sim           ArenaSim
+   * @param {object} cfg           ARENA_FX
+   * @param {number} effectScale   graphics effect density multiplier (Graphics.effectScale())
+   */
+  constructor(scene, sim, cfg, effectScale) {
+    this.scene = scene;
+    this.sim = sim;
+    this.cfg = cfg;
+    const cap = sim.projectiles.list.length;
+    this.tracerGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.playerMat = new THREE.MeshBasicMaterial({ color: cfg.tracerColor.player });
+    this.enemyMat = new THREE.MeshBasicMaterial({ color: cfg.tracerColor.enemy });
+    this.playerTracers = this.instanced(this.tracerGeo, this.playerMat, cap);
+    this.enemyTracers = this.instanced(this.tracerGeo, this.enemyMat, cap);
+    this.lengthByKind = [];
+    this.lengthByKind[WEAPON_KIND.projectile] = cfg.tracerLength.projectile;
+    this.lengthByKind[WEAPON_KIND.rapid] = cfg.tracerLength.rapid;
+
+    const sparks = Math.max(cfg.sparksMin, Math.round(cfg.sparksMax * effectScale));
+    this.sparkCap = sparks;
+    this.sparkScale = effectScale;
+    this.sparkGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.sparkMat = new THREE.MeshBasicMaterial({ color: cfg.sparkColor });
+    this.sparks = this.instanced(this.sparkGeo, this.sparkMat, sparks);
+    this.sp = new Float32Array(sparks * 3);   // positions
+    this.sv = new Float32Array(sparks * 3);   // velocities
+    this.sl = new Float32Array(sparks);       // life left (s)
+    this.sparkCount = 0;
+  }
+
+  instanced(geo, mat, cap) {
+    const m = new THREE.InstancedMesh(geo, mat, cap);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.count = 0;
+    m.frustumCulled = false;
+    this.scene.add(m);
+    return m;
+  }
+
+  /** n sparks at (x, y, z) (n is scaled by the effect density) */
+  burst(x, y, z, n) {
+    const c = this.cfg;
+    const count = Math.max(1, Math.round(n * this.sparkScale));
+    for (let i = 0; i < count; i++) {
+      if (this.sparkCount >= this.sparkCap) return;
+      const k = this.sparkCount++;
+      this.sp[k * 3] = x; this.sp[k * 3 + 1] = y; this.sp[k * 3 + 2] = z;
+      this.sv[k * 3] = (Math.random() - 0.5) * c.sparkSpread * c.sparkSpeed;
+      this.sv[k * 3 + 1] = c.sparkUp * (c.sparkUpMinShare + Math.random());
+      this.sv[k * 3 + 2] = (Math.random() - 0.5) * c.sparkSpread * c.sparkSpeed;
+      this.sl[k] = c.sparkSeconds * (c.sparkLifeMinShare + Math.random() * (1 - c.sparkLifeMinShare));
+    }
+  }
+
+  clear() {
+    this.sparkCount = 0;
+    this.sparks.count = 0;
+    this.playerTracers.count = 0;
+    this.enemyTracers.count = 0;
+  }
+
+  update(dt, alpha) {
+    this.updateTracers(alpha);
+    this.updateSparks(dt);
+  }
+
+  updateTracers(alpha) {
+    const pool = this.sim.projectiles;
+    const w = this.cfg.tracerWidth;
+    let np = 0, ne = 0;
+    for (let i = 0; i < pool.count; i++) {
+      const p = pool.list[i];
+      const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+      if (speed <= 0) continue;
+      _d.set(p.vx / speed, p.vy / speed, p.vz / speed);
+      const len = p.owner === OWNER.PLAYER ? this.lengthByKind[p.kind] ?? this.cfg.tracerLength.projectile
+        : this.cfg.tracerLength.enemy;
+      const x = lerp(p.px, p.x, alpha), y = lerp(p.py, p.y, alpha), z = lerp(p.pz, p.z, alpha);
+      _p.set(x - _d.x * len * 0.5, y - _d.y * len * 0.5, z - _d.z * len * 0.5);
+      _q.setFromUnitVectors(Z_AXIS, _d);
+      _s.set(w, w, len);
+      _m.compose(_p, _q, _s);
+      if (p.owner === OWNER.PLAYER) this.playerTracers.setMatrixAt(np++, _m);
+      else this.enemyTracers.setMatrixAt(ne++, _m);
+    }
+    this.playerTracers.count = np;
+    this.enemyTracers.count = ne;
+    if (np) this.playerTracers.instanceMatrix.needsUpdate = true;
+    if (ne) this.enemyTracers.instanceMatrix.needsUpdate = true;
+  }
+
+  updateSparks(dt) {
+    const c = this.cfg;
+    const sp = this.sp, sv = this.sv, sl = this.sl;
+    let i = 0;
+    while (i < this.sparkCount) {
+      sl[i] -= dt;
+      if (sl[i] <= 0) {
+        // swap-remove with the last spark
+        const last = --this.sparkCount;
+        if (i !== last) {
+          sp[i * 3] = sp[last * 3]; sp[i * 3 + 1] = sp[last * 3 + 1]; sp[i * 3 + 2] = sp[last * 3 + 2];
+          sv[i * 3] = sv[last * 3]; sv[i * 3 + 1] = sv[last * 3 + 1]; sv[i * 3 + 2] = sv[last * 3 + 2];
+          sl[i] = sl[last];
+        }
+        continue;
+      }
+      sv[i * 3 + 1] -= c.sparkGravity * dt;
+      sp[i * 3] += sv[i * 3] * dt;
+      sp[i * 3 + 1] = Math.max(0, sp[i * 3 + 1] + sv[i * 3 + 1] * dt);
+      sp[i * 3 + 2] += sv[i * 3 + 2] * dt;
+      const size = c.sparkSize * Math.min(1, sl[i] / (c.sparkSeconds * c.sparkFadeShare));
+      _m.makeScale(size, size, size);
+      _m.setPosition(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]);
+      this.sparks.setMatrixAt(i, _m);
+      i++;
+    }
+    this.sparks.count = this.sparkCount;
+    if (this.sparkCount) this.sparks.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose() {
+    this.scene.remove(this.playerTracers, this.enemyTracers, this.sparks);
+    this.playerTracers.dispose();
+    this.enemyTracers.dispose();
+    this.sparks.dispose();
+    this.tracerGeo.dispose();
+    this.sparkGeo.dispose();
+    this.playerMat.dispose();
+    this.enemyMat.dispose();
+    this.sparkMat.dispose();
+  }
+}

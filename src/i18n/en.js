@@ -14,6 +14,12 @@ export default {
   'menu.title.tagline': 'Giant modular robots · small crews · big battles',
   'menu.newGame': 'New game',
   'menu.settings': 'Settings',
+  'menu.labs': 'Labs', // [LABS1] experimental projects next to the game
+  'labs.title': 'Labs',
+  'labs.intro': 'Experimental projects. They may be unfinished or unstable.',
+  'labs.empty': 'Nothing here yet.',
+  'labs.loading': 'Loading…',
+  'labs.version': 'version {v}',
   'menu.credits': 'Credits', // [C2] credits screen
   'credits.title': 'Credits',
   'credits.idea': 'Idea and direction: Kraapt',

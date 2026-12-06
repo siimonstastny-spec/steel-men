@@ -1,0 +1,11 @@
+// STEEL MEN: Crew - configuration. This file only re-exports src/config/<area>.js; import from here, never from the parts.
+// Balance numbers live in data/balance.json, not here.
+export * from './config/app.js';
+export * from './config/arena.js';   // created by block C1 (the file may be missing until C1 lands - see docs/notes/c0-shell.md)
+export * from './config/audio.js';
+export * from './config/controls.js';
+export * from './config/graphics.js';
+export * from './config/i18n.js';
+export * from './config/keys.js';
+export * from './config/profile.js';
+export * from './config/ui.js';

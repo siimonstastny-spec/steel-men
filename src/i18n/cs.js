@@ -15,6 +15,12 @@ export default {
   'menu.newGame': 'Nová hra',
   'menu.settings': 'Nastavení',
   'menu.credits': 'Credits', // [C2] credits screen
+  'menu.labs': 'Labs', // [LABS1] experimental projects next to the game
+  'labs.title': 'Labs',
+  'labs.intro': 'Experimentální projekty. Nemusí být hotové ani stabilní.',
+  'labs.empty': 'Zatím tu nic není.',
+  'labs.loading': 'Načítám…',
+  'labs.version': 'verze {v}',
   'credits.title': 'Credits',
   'credits.idea': 'Nápad a vedení: Kraapt',
   'credits.creator': 'Tvůrce: AI',

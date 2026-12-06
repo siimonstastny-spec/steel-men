@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <!-- Board cursor: arrow entering a hatch (dark outline under the green stroke keeps it readable on any terrain) -->
+  <g stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 20v7h20v-7"/>
+    <path d="M16 3v16M10 13l6 6 6-6"/>
+  </g>
+  <g stroke="#4cc38a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 20v7h20v-7"/>
+    <path d="M16 3v16M10 13l6 6 6-6"/>
+  </g>
+</svg>

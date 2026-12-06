@@ -1,0 +1,129 @@
+// STEEL MEN: Crew - the action layer: owns the input sources (keyboard + mouse, touch, gamepad) and merges them into
+// one ActionState per frame (`actions`). The game reads only `actions`; it never sees devices.
+//   update(dt)     once per drawn frame, before the simulation ticks
+//   consumeTick()  after each simulation tick (clears the "pressed since the last tick" latches)
+//   endFrame()     after the frame (clears aim deltas and edges)
+// Fire for a tick = held OR pressed since the last tick, so a click shorter than one tick still fires.
+
+import { ActionState } from './ActionState.js';
+import { KeyboardMouseSource } from './KeyboardMouseSource.js';
+import { TouchSource } from './TouchSource.js';
+import { GamepadSource } from './GamepadSource.js';
+import { computeControlLayout, createControlLayout } from './controlLayout.js';
+
+const clamp1 = (v) => (v < -1 ? -1 : v > 1 ? 1 : v);
+
+export class InputManager {
+  /**
+   * @param {{ element: HTMLElement, keybindings: object, controls: object, inputCfg: object, layoutCfg: object,
+   *           onPointerLockLost?: () => void, onTouchActive?: () => void }} opts
+   *   element: full-screen layer that receives pointer events (touch-action: none); inputCfg = ARENA_INPUT,
+   *   layoutCfg = CONTROL_LAYOUT; controls = merged settings.controls.
+   */
+  constructor({ element, keybindings, controls, inputCfg, layoutCfg, onPointerLockLost = null, onTouchActive = null }) {
+    this.element = element;
+    this.controls = controls;
+    this.layoutCfg = layoutCfg;
+    this.layout = createControlLayout();
+    this.actions = new ActionState();
+    this.touchActive = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.onTouchActive = onTouchActive;
+    this.enabled = true;
+    this.pauseFromKeyboard = false;   // this frame's pause edge came from the keyboard
+
+    this.keyboardMouse = new KeyboardMouseSource({
+      element, keybindings, controls, radPerPx: inputCfg.mouseRadPerPx, onPointerLockLost,
+      isTouchActive: () => this.touchActive,
+    });
+    this.touch = new TouchSource({
+      element, layout: this.layout, controls, radPerPx: inputCfg.touchAimRadPerPx,
+      onFirstTouch: () => {
+        if (this.touchActive) return;
+        this.touchActive = true;
+        this.onTouchActive?.();
+      },
+    });
+    this.gamepad = new GamepadSource({ controls, cfg: inputCfg });
+    this.sources = [this.keyboardMouse.state, this.touch.state, this.gamepad.state];
+  }
+
+  /** Screen size changed: recompute the touch layout (CSS px) */
+  resize(w, h) {
+    computeControlLayout(w, h, this.controls, this.layoutCfg, this.layout);
+    this.touch.updateOrigin();
+  }
+
+  /** Merges the sources into `actions` (call once per frame) */
+  update(dt) {
+    this.gamepad.update(dt);
+    const a = this.actions;
+    let moveY = 0, turnX = 0, aimYaw = 0, aimPitch = 0, gyroYaw = 0, gyroPitch = 0;
+    let sprint = false, fireL = false, fireR = false, center = false, pause = false, firedL = false, firedR = false;
+    const src = this.sources;
+    this.pauseFromKeyboard = this.keyboardMouse.state.pause;   // Esc (PC) vs. the touch / gamepad pause button
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i];
+      moveY += s.moveY; turnX += s.turnX;
+      aimYaw += s.aimYaw; aimPitch += s.aimPitch;
+      gyroYaw += s.gyroYaw; gyroPitch += s.gyroPitch;
+      sprint = sprint || s.sprint;
+      fireL = fireL || s.fireLeft;
+      fireR = fireR || s.fireRight;
+      firedL = firedL || s.fireLeftPressed;
+      firedR = firedR || s.fireRightPressed;
+      center = center || s.centerTorso;
+      pause = pause || s.pause;
+      s.endFrame();
+      s.fireLeftPressed = false;
+      s.fireRightPressed = false;
+    }
+    a.moveY = clamp1(moveY);
+    a.turnX = clamp1(turnX);
+    a.sprint = sprint;
+    a.aimYaw = this.enabled ? aimYaw + gyroYaw : 0;
+    a.aimPitch = this.enabled ? aimPitch + gyroPitch : 0;
+    a.fireLeft = fireL;
+    a.fireRight = fireR;
+    a.fireLeftPressed = a.fireLeftPressed || firedL;
+    a.fireRightPressed = a.fireRightPressed || firedR;
+    a.centerTorso = center;
+    a.pause = pause;
+  }
+
+  /** Fire for the coming tick */
+  fireLeftForTick() { return this.actions.fireLeft || this.actions.fireLeftPressed; }
+  fireRightForTick() { return this.actions.fireRight || this.actions.fireRightPressed; }
+
+  consumeTick() {
+    this.actions.fireLeftPressed = false;
+    this.actions.fireRightPressed = false;
+  }
+
+  endFrame() { this.actions.endFrame(); }
+
+  /** Paused: devices are ignored (except pause) and everything held is released */
+  setEnabled(on) {
+    this.enabled = on;
+    this.keyboardMouse.setEnabled(on);
+    this.touch.setEnabled(on);
+    this.gamepad.setEnabled(on);
+    if (!on) {
+      const a = this.actions;
+      a.moveY = 0; a.turnX = 0; a.sprint = false; a.fireLeft = false; a.fireRight = false;
+      a.fireLeftPressed = false; a.fireRightPressed = false;
+    }
+  }
+
+  /** A gamepad is connected (it fires its connected event on the first input from it) */
+  gamepadActive() { return this.gamepad.connected > 0; }
+
+  requestPointerLock() { if (!this.touchActive) this.keyboardMouse.requestLock(); }
+  exitPointerLock() { this.keyboardMouse.exitLock(); }
+  isPointerLocked() { return this.keyboardMouse.isLocked(); }
+
+  dispose() {
+    this.keyboardMouse.dispose();
+    this.touch.dispose();
+    this.gamepad.dispose();
+  }
+}

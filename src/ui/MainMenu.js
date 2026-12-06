@@ -23,6 +23,7 @@ import { colorPickerHtml, syncColorPicker } from './ColorPicker.js'; // [C1-3]
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { LobbyScreen } from './LobbyScreen.js';
+import { LabsScreen } from './LabsScreen.js'; // [LABS1] experimental projects next to the game
 import { CampaignMenu } from './campaign/CampaignMenu.js'; // [K2a] "Campaign" screen (mission map, briefing)
 import { loadMapCatalog, validMapId, maxMapPlayers } from '../game/MapCatalog.js'; // [MAPS]
 import { cleanPicks } from '../game/MapStarts.js';
@@ -91,7 +92,7 @@ export class MainMenu {
       this.#refreshAll();
     });
     this.el.addEventListener('click', (e) => this.#onClick(e));
-    this.el.addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.screen === 'credits' && !this.el.hidden) { e.preventDefault(); this.show('home'); } });
+    this.el.addEventListener('keydown', (e) => { if (e.code === 'Escape' && (this.screen === 'credits' || this.screen === 'labs') && !this.el.hidden) { e.preventDefault(); this.show('home'); } });
     this.el.addEventListener('input', (e) => {
       const team = e.target.dataset.customColor;
       if (team !== undefined) this.#setColor(Number(team), e.target.value);
@@ -393,7 +394,7 @@ export class MainMenu {
     }
   }
 
-  /** Switches the visible screen: 'home' | 'setup' | 'settings' | 'lobby' | 'campaign'; false hides the whole menu */
+  /** Switches the visible screen: 'home' | 'setup' | 'settings' | 'lobby' | 'campaign' | 'credits' | 'labs'; false hides the whole menu */
   show(screen) {
     const prev = this.screen;
     const wasHidden = this.el.hidden;
@@ -406,6 +407,10 @@ export class MainMenu {
     if (screen === 'settings') this.settingsScreen?.open();
     if (screen === 'home') this.#refreshMultiplayerButton();
     if (screen === 'credits') this.el.querySelector('[data-screen="credits"] [data-action="home"]')?.focus(); // Esc (keydown below) needs focus inside the menu
+    if (screen === 'labs') { // [LABS1] same rules as credits (Esc needs focus inside the menu); the list is reloaded only on a fresh open
+      this.el.querySelector('[data-screen="labs"] [data-labs-back]')?.focus();
+      if (prev !== 'labs' || wasHidden) this.labsScreen?.open();
+    } else this.labsScreen?.close();
     if (screen === 'lobby' && (prev !== 'lobby' || wasHidden)) this.#openLobby(); // not on a re-render (language change)
     if (screen === 'campaign' && (prev !== 'campaign' || wasHidden)) this.campaignMenu?.open(); // [K2a] same rule: not on a re-render
     else if (screen !== 'campaign') this.campaignMenu?.close(); // [K2a] also for show(false): the Esc listener goes away
@@ -446,6 +451,7 @@ export class MainMenu {
           <button class="menu-btn p9 cmp" data-action="multiplayer">${t('menu.multiplayer')}</button>
           <small class="menu-warn" data-role="mp-note" hidden></small>
           <button class="menu-btn p9 cmp" data-action="load"${this.saveLoad ? '' : ' disabled'}>${t('menu.loadGame')}</button>
+          <button class="menu-btn p9 cmp" data-action="labs">${t('menu.labs')}</button>
           <button class="menu-btn p9 cmp" data-action="settings">${t('menu.settings')}</button>
           <button class="menu-btn p9 cmp" data-action="credits">${t('menu.credits')}</button>
           <small class="menu-version">${t('menu.version', { v: GAME_VERSION })}</small>
@@ -461,6 +467,8 @@ export class MainMenu {
             <button class="menu-btn" data-action="home">${t('common.back')}</button>
           </div>
         </section>
+
+        <section class="menu-card labs" data-screen="labs"></section>
 
         <section class="menu-card lobby" data-screen="lobby"></section>
 
@@ -492,6 +500,7 @@ export class MainMenu {
     if (this.settingsScreen) this.settingsScreen.attach(settingsEl);
     else this.settingsScreen = new SettingsScreen(settingsEl, { onBack: () => this.#settingsBack() });
     this.#mountPreview(); // [MAPS]
+    this.#renderLabs();
     this.#renderLobby();
     this.#renderCampaign();
     this.#refreshAll();
@@ -521,6 +530,12 @@ export class MainMenu {
       saveLoad: this.saveLoad,
     });
     this.campaignMenu.attach(el);
+  }
+
+  // [LABS1] The labs section is rebuilt with the menu; the LabsScreen object (loaded list) stays
+  #renderLabs() {
+    this.labsScreen ??= new LabsScreen({ onBack: () => this.show('home') });
+    this.labsScreen.attach(this.el.querySelector('[data-screen="labs"]'));
   }
 
   // The lobby section is rebuilt with the menu (language change); the LobbyScreen object and its connection stay
@@ -603,6 +618,7 @@ export class MainMenu {
     else if (action === 'campaign') this.show('campaign'); // [K2a]
     else if (action === 'settings') this.show('settings');
     else if (action === 'credits') this.show('credits');
+    else if (action === 'labs') this.show('labs'); // [LABS1]
     else if (action === 'home') this.show('home');
     else if (action === 'start') this.#start();
     else if (btn.dataset.pickSeat !== undefined) { this.pickSeat = Number(btn.dataset.pickSeat); this.#refreshMap(); }
