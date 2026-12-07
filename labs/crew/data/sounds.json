@@ -50,7 +50,15 @@
     "ui.open":    { "files": ["uiOpen_0.ogg"], "gain": 0.8, "minIntervalMs": 80, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" },
     "ui.error":   { "files": ["uiError_0.ogg"], "gain": 0.8, "minIntervalMs": 120, "maxVoices": 2, "priority": 6, "own": true, "bus": "ui" },
     "ui.select":  { "files": ["select_0.ogg"], "gain": 0.7, "minIntervalMs": 60, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" },
-    "ui.confirm": { "files": ["orderAck_0.ogg"], "gain": 0.7, "minIntervalMs": 80, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" }
+    "ui.confirm": { "files": ["orderAck_0.ogg"], "gain": 0.7, "minIntervalMs": 80, "maxVoices": 2, "priority": 5, "own": true, "bus": "ui" },
+
+    "boot.reactor":      { "synth": { "kind": "sweep", "dur": 1.4, "from": 70, "to": 230, "amp": 0.9, "harmonic": 0.35 }, "gain": 0.5, "minIntervalMs": 600, "maxVoices": 1, "priority": 8, "own": true },
+    "boot.relay":        { "files": ["uiClick_0.ogg"], "gain": 0.45, "rate": 0.9, "pitchVar": 0.04, "minIntervalMs": 150, "maxVoices": 2, "priority": 4, "own": true },
+    "boot.shutter":      { "files": ["uiOpen_0.ogg"], "gain": 0.7, "rate": 0.8, "minIntervalMs": 400, "maxVoices": 1, "priority": 8, "own": true },
+    "boot.fail":         { "files": ["uiError_0.ogg"], "gain": 0.8, "minIntervalMs": 300, "maxVoices": 1, "priority": 9, "own": true },
+    "boot.shutdown":     { "synth": { "kind": "sweep", "dur": 1.0, "from": 420, "to": 70, "amp": 0.9, "harmonic": 0.25 }, "gain": 0.5, "minIntervalMs": 600, "maxVoices": 1, "priority": 8, "own": true },
+    "boot.alarm":        { "synth": { "kind": "beeps", "period": 1.0, "beeps": [{ "freq": 880, "dur": 0.2 }, { "freq": 660, "dur": 0.2, "at": 0.3 }, { "freq": 880, "dur": 0.2, "at": 0.6 }] }, "gain": 0.55, "minIntervalMs": 1000, "maxVoices": 1, "priority": 10, "own": true },
+    "boot.shutterClose": { "files": ["impactMetal_1.ogg"], "gain": 0.85, "rate": 0.6, "minIntervalMs": 400, "maxVoices": 1, "priority": 8, "own": true }
   },
 
   "weaponSounds": {
@@ -72,6 +80,12 @@
   },
 
   "ui": { "click": "ui.click", "hover": "ui.hover", "open": "ui.open", "error": "ui.error", "select": "ui.select", "confirm": "ui.confirm" },
+
+  "boot": {
+    "comment": "Cockpit systems start-up / power-down (block C9, BOOT_SOUNDS in src/config/boot.js). Key = the event id BootSequence passes to onSound, value = a sound id above; played by ArenaAudio.playBoot at the listener. A missing key / sound is silent.",
+    "boot.reactor": "boot.reactor", "boot.relay": "boot.relay", "boot.shutter": "boot.shutter", "boot.fail": "boot.fail",
+    "boot.shutdown": "boot.shutdown", "boot.alarm": "boot.alarm", "boot.shutterClose": "boot.shutterClose"
+  },
 
   "namedEvents": {
     "comment": "Events of block C4 (not in events.js when C5 was written). A key is the name in EV; a missing name is skipped silently, so correct a wrong name here, no code change. owner = the event field holding the mech index (a | b | d), ownOnly = ignore events of other mechs, play = sound id, lock = 0 off / 1 searching / 2 locked (own mech only). The beam hum of the own laser follows the trigger of a laser arm, not an event.",

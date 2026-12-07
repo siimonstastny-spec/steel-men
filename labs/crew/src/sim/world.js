@@ -8,10 +8,14 @@ import { DEG_TO_RAD, clamp } from './math.js';
 /** Weapon type ids (projectile.kind, view tracer style) */
 export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5 });
 
-function prepareWeapon(id, w) {
+function prepareWeapon(id, w, raise = null) {
   if (!w) throw new Error(`balance: unknown weapon "${id}"`);
   const speed = w.projectileSpeed ?? 0;
+  const seconds = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
   return {
+    // [C13] arm raise (balance.armRaise): seconds from a lowered arm to the first shot; melee wind-up per blow
+    raiseSeconds: seconds(w.raiseSeconds ?? raise?.raiseSeconds?.[w.type]),
+    windupSeconds: seconds(w.windupSeconds ?? raise?.windupSeconds?.[w.type]),
     id,
     type: w.type,
     kind: WEAPON_KIND[w.type] ?? WEAPON_KIND.projectile,
@@ -41,6 +45,18 @@ function prepareWeapon(id, w) {
     // laser (C4): damage and heat per second of beam
     dps: w.dps ?? 0,
     heatPerSec: w.heatPerSec ?? 0,
+  };
+}
+
+/**
+ * [C13] Arm raise (balance.armRaise): an idle arm lowers after holdSeconds without trigger, over lowerSeconds.
+ * Without the section arms never lower (and raiseSeconds is 0: the old instant fire).
+ */
+function prepareArmRaise(r) {
+  const seconds = (v, fallback) => (Number.isFinite(v) && v >= 0 ? v : fallback);
+  return {
+    holdSeconds: seconds(r?.holdSeconds, Infinity),
+    lowerSeconds: seconds(r?.lowerSeconds, 0),
   };
 }
 
@@ -224,7 +240,7 @@ export const TEAM = Object.freeze({ NONE: -1, PLAYER: 0, HOSTILE: 1 });
  */
 export function buildWorld(balance, a, match, rules) {
   const weapons = {};
-  for (const [id, w] of Object.entries(balance.weapons)) weapons[id] = prepareWeapon(id, w);
+  for (const [id, w] of Object.entries(balance.weapons)) weapons[id] = prepareWeapon(id, w, balance.armRaise);
   const targetKinds = {};
   for (const [id, k] of Object.entries(balance.targets)) targetKinds[id] = prepareTargetKind(id, k, weapons, rules.targets);
   const damage = prepareDamage(balance.damage);
@@ -296,6 +312,7 @@ export function buildWorld(balance, a, match, rules) {
     energy: prepareEnergy(balance.energy),
     shield: { ...balance.shield },      // { max, regenPerSec, regenDelay, absorb } (damage.js, energy.js)
     weapons,
+    armRaise: prepareArmRaise(balance.armRaise),   // [C13] { holdSeconds, lowerSeconds } (mech.js stepArmRaise)
     targetKinds,
     difficulty,
     arena: {

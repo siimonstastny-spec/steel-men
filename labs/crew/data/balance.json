@@ -100,6 +100,13 @@
     "dissipationPerSec": 11,
     "recoverBelow": 45
   },
+  "armRaise": {
+    "_comment": "[C13] Arms hang along the body at rest and come up to aim first, like RTS attackTime x hitAt: a lowered arm fires only after raiseSeconds of trigger (per weapon type; a weapon may set its own raiseSeconds). A melee blow also winds up windupSeconds from each press (the strike lands then). With no trigger for holdSeconds the arm lowers over lowerSeconds.",
+    "holdSeconds": 1.2,
+    "lowerSeconds": 0.4,
+    "raiseSeconds": { "rapid": 0.18, "projectile": 0.22, "missile": 0.25, "melee": 0.2, "laser": 0.15 },
+    "windupSeconds": { "melee": 0.22 }
+  },
   "weapons": {
     "autocannon": {
       "type": "rapid",

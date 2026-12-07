@@ -4,7 +4,7 @@
 /** Game name (brand shown in the menu title and the page title; not translated). "Brand: Subtitle" - the menu splits it at the colon */
 export const GAME_NAME = 'STEEL MEN: Crew';
 export const GAME_NAME_SEPARATOR = ': ';
-export const CREW_VERSION = 'poc-0.4';
+export const CREW_VERSION = 'poc-0.5';
 
 /** Page paths containing this part mean the project runs as a lab inside the RTS */
 export const LAB_PATH_PART = '/labs/';

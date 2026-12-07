@@ -10,23 +10,57 @@
 // texture is re-uploaded only when the painter bumped screens.version. Parts carry fixed node names (console_legs,
 // console_torso, console_center, lever_legs, lever_torso, trigger_L, trigger_R, button_center, bezel_0/1, screens) -
 // see docs/notes/c10-blender-spec.md.
+// Block C12: optional model (COCKPIT_MODELS.console, console.glb, 1 unit = u): loaded here, placed by the same layout as
+// the placeholders (which stay on a load error). Static parts (side consoles, centre strip stretched in x, bezels, lever
+// boots) are merged per material on resize (PartBatch: one draw call per material); lever sticks tilt on their pivot,
+// triggers / centre button sink along their axis and light their body cap (emissive). The model's screen quads are
+// not drawn: the merged atlas quad mesh lies on the same rects (one draw call, also in split mode).
 
 import * as THREE from 'three';
 import { DEG_TO_RAD, approach, clamp, lerp } from '../sim/math.js';
 import { layoutScreens } from './cockpit/screens.js';
+import { disposeCockpitScene, loadCockpitPart } from './cockpit/cockpitModels.js';
+import { GLOW_PREFIX, PartBatch, addPartMeshes, collectPart, findPart, paintScene } from './cockpit/modelParts.js';
 
 const QUAD_VERTS = 4;
 const QUAD_INDEX = [0, 2, 1, 2, 3, 1];
+const MODEL_LEVERS = ['lever_legs', 'lever_torso'];               // index = moveLever / weaponLever
+const MODEL_BUTTONS = ['trigger_L', 'trigger_R', 'button_center']; // index = fireLeft / fireRight / centerTorso
+const BODY_PREFIX = /^body/i;
+
+// scratch (resize only)
+const _mat = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _scl = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _eul = new THREE.Euler();
+
+/** Matrix of a placed part: position, rotation about x, scale (resize only) */
+function placed(x, y, z, rx, sx, sy, sz) {
+  return _mat.compose(_pos.set(x, y, z), _quat.setFromEuler(_eul.set(rx, 0, 0)), _scl.set(sx, sy, sz));
+}
 
 export class CockpitConsole {
   /**
    * @param {object} cfg     COCKPIT_CONSOLE
    * @param {object} layout  control layout (controlLayout.js), updated in place on resize
-   * @param {{ screens?: object }} [opts]  screens = CockpitScreens (cockpit/screens.js); without it no screen panel
+   * @param {{ screens?: object, modelPath?: string, teamColor?: number }} [opts]  screens = CockpitScreens
+   *   (cockpit/screens.js; without it no screen panel); modelPath = console.glb (COCKPIT_MODELS.console, null =
+   *   placeholders); teamColor = paint of the model's team* materials
    */
-  constructor(cfg, layout, { screens = null } = {}) {
+  constructor(cfg, layout, { screens = null, modelPath = null, teamColor = null } = {}) {
     this.cfg = cfg;
     this.layout = layout;
+    this.disposed = false;
+    this.w = 1; this.h = 1;
+    this.model = null;           // C12: loaded parts (applyModel), null = placeholders
+    this.modelScene = null;
+    this.ownedMats = [];         // team / cap clones of the model materials
+    this.glowMats = [];          // model glow materials { mat, base } (follow the screen power)
+    this.power = 1;
+    if (modelPath) {
+      loadCockpitPart(modelPath).then((scene) => this.applyModel(scene, teamColor));
+    }
     this.scene = new THREE.Scene();
     this.camera = new THREE.OrthographicCamera(0, 1, 0, -1, 1, cfg.cameraFar);
     this.camera.position.z = cfg.cameraZ;
@@ -136,11 +170,13 @@ export class CockpitConsole {
     const z0 = depth / 2;   // bezels stand on the console front
     s.groups.forEach((g, i) => {
       const b = this.bezels[i];
-      b.visible = g.on;
+      b.visible = g.on && !this.model;
       if (g.on) this.placeBox(b, g.x, g.y, g.w, g.h, bezelDepth, 0);
       b.position.z = z0 + bezelDepth / 2;
     });
-    const zq = z0 + bezelDepth + 1;
+    // screen quads 1 px in front of the bezel (the model bezel's bed front, else the placeholder's front face)
+    const front = this.model ? this.model.bezel.box.max.z * this.u : bezelDepth / 2;
+    const zq = z0 + bezelDepth / 2 + front + 1;
     const pos = this.screenPos.array;
     s.cfg.order.forEach((id, q) => {
       const r = s.rects[id];
@@ -157,7 +193,136 @@ export class CockpitConsole {
 
   /** Screen brightness 0..1 (block C9 start sequence: the screens come up with the reactor) */
   setScreenPower(k) {
-    if (this.screenMat) this.screenMat.color.setScalar(lerp(this.screens.cfg.powerOff, 1, clamp(k, 0, 1)));
+    this.power = clamp(k, 0, 1);
+    if (this.screenMat) this.screenMat.color.setScalar(lerp(this.screens.cfg.powerOff, 1, this.power));
+    for (const g of this.glowMats) g.mat.emissiveIntensity = g.base * this.power;   // C12: model indicator lamps
+  }
+
+  // ------------------------------------------------------------------------------------------------ model (C12)
+
+  /**
+   * console.glb loaded: collects the parts (node names: docs/notes/c12-cockpit-models.md), paints team* materials,
+   * builds the moving parts and hides the placeholders. A missing part keeps the placeholders.
+   */
+  applyModel(scene, teamColor) {
+    if (!scene) return;
+    if (this.disposed) { disposeCockpitScene(scene); return; }
+    paintScene(scene, teamColor, this.ownedMats);
+    const part = (name, skipScreens = false) => collectPart(findPart(scene, name), null, skipScreens);
+    const levers = MODEL_LEVERS.map((name) => {
+      const node = findPart(scene, name);
+      const pivot = findPart(node, `${name}_pivot`);
+      return { boot: collectPart(node, pivot ? [pivot] : null), stick: collectPart(pivot) };
+    });
+    const M = {
+      legs: part('console_legs'), torso: part('console_torso'), center: part('console_center'),
+      bezel: part('bezel_0', true), levers, buttons: MODEL_BUTTONS.map((name) => part(name)),
+    };
+    const parts = [M.legs, M.torso, M.center, M.bezel, ...levers.map((l) => l.boot), ...levers.map((l) => l.stick),
+      ...M.buttons];
+    if (parts.some((p) => !p || !p.meshes.length)) {
+      console.warn('[crew] console model incomplete, placeholders kept');
+      for (const m of this.ownedMats) m.dispose();
+      this.ownedMats.length = 0;
+      disposeCockpitScene(scene);
+      return;
+    }
+    this.modelScene = scene;
+    // indicator lamps (glow*) follow the screen power
+    const seen = new Set();
+    for (const p of parts) for (const s of p.meshes) {
+      if (seen.has(s.material) || !GLOW_PREFIX.test(s.material.name ?? '')) continue;
+      seen.add(s.material);
+      this.glowMats.push({ mat: s.material, base: s.material.emissiveIntensity ?? 1 });
+    }
+    this.setScreenPower(this.power);
+    // lever sticks under the placeholder pivots (they tilt), scaled to u in resize
+    M.sticks = levers.map((l, i) => {
+      const g = new THREE.Group();
+      addPartMeshes(l.stick, g);
+      (i === 0 ? this.moveLever : this.weaponLever).pivot.add(g);
+      return g;
+    });
+    // triggers / centre button: own group each, the body cap a clone that lights up on a shot
+    const fire = new THREE.Color(this.cfg.triggerFireColor);
+    M.press = M.buttons.map((p) => {
+      const swap = new Map();
+      const caps = [];
+      for (const s of p.meshes) {
+        if (swap.has(s.material) || !BODY_PREFIX.test(s.material.name ?? '')) continue;
+        const cap = s.material.clone();
+        if (cap.emissive) { cap.emissive.copy(fire); cap.emissiveIntensity = 0; }
+        swap.set(s.material, cap);
+        caps.push(cap);
+        this.ownedMats.push(cap);
+      }
+      const group = new THREE.Group();
+      addPartMeshes(p, group, swap);
+      this.scene.add(group);
+      const b = p.box;
+      return { group, caps, r: Math.max(1e-6, (b.max.x - b.min.x) / 2), back: -b.min.z, z: 0, level: -1 };
+    });
+    M.batch = new PartBatch(this.scene);
+    this.model = M;
+    this.resize(this.w, this.h);
+  }
+
+  /** Static model parts merged per material, moving parts placed (end of resize, after placeScreens) */
+  layoutModel(w, h, depth, moveX0, weaponX0, centerW, showCenter) {
+    const c = this.cfg;
+    const L = this.layout;
+    const M = this.model;
+    const u = this.u;
+    const sideW = c.sideWidth * u, sideH = c.sideHeight * u, centerH = c.centerHeight * u;
+    const b = M.batch;
+    b.begin();
+    b.add(M.legs, placed(moveX0 + sideW / 2, -(h - sideH / 2), 0, 0, u, u, u));
+    b.add(M.torso, placed(weaponX0 + sideW / 2, -(h - sideH / 2), 0, 0, u, u, u));
+    if (showCenter) {
+      const cw = M.center.box.max.x - M.center.box.min.x;   // the strip stretches in x only (constant cross-section)
+      b.add(M.center, placed(sideW + centerW / 2, -(h - centerH / 2), 0, 0, centerW / cw, u, u));
+    }
+    if (this.screens) {
+      const bz = depth / 2 + this.screens.cfg.bezelDepth * u / 2;
+      const bw = M.bezel.box.max.x - M.bezel.box.min.x, bh = M.bezel.box.max.y - M.bezel.box.min.y;
+      for (const g of this.screens.groups) {
+        if (g.on) b.add(M.bezel, placed(g.x + g.w / 2, -(g.y + g.h / 2), bz, 0, g.w / bw, g.h / bh, u));
+      }
+    }
+    const lean = c.leverRestLeanDeg * DEG_TO_RAD;
+    const leverAt = [L.moveLever, L.weaponLever];
+    for (let i = 0; i < 2; i++) {
+      const at = leverAt[i];
+      b.add(M.levers[i].boot, placed(at.x, -at.y, depth / 2 + c.knobSize * u, lean, u, u, u));
+      M.sticks[i].scale.setScalar(u);
+    }
+    b.end();
+    const buttonAt = [L.fireLeft, L.fireRight, L.centerTorso];
+    for (let i = 0; i < M.press.length; i++) {
+      const p = M.press[i];
+      const at = buttonAt[i];
+      const s = (at.r * c.buttonFaceShare) / p.r;   // drawn radius as the placeholder: under its touch zone
+      p.z = depth / 2 + p.back * u;
+      p.group.scale.set(s, s, u);
+      p.group.position.set(at.x, -at.y, p.z);
+      p.level = -1;
+    }
+  }
+
+  /** Placeholder meshes off while the model is shown */
+  hidePlaceholders() {
+    for (const m of [this.panelMove, this.panelWeapon, this.panelCenter, this.stripMove, this.stripWeapon,
+      this.stripCenter, this.moveLever.stick, this.moveLever.knob, this.weaponLever.stick, this.weaponLever.knob,
+      ...this.triggers, this.centerButton, ...this.bezels]) m.visible = false;
+  }
+
+  /** Model trigger / button i (0 = left, 1 = right, 2 = centre): sunk by `level`, cap lit while `lit` */
+  pressModel(i, level, lit) {
+    const p = this.model.press[i];
+    if (p.level === level) return;
+    p.level = level;
+    p.group.position.z = p.z - this.cfg.triggerPressDepth * this.u * level;
+    for (const cap of p.caps) cap.emissiveIntensity = lit ? this.cfg.fireEmissive : 0;
   }
 
   makeLever(knobMat, grip) {
@@ -177,6 +342,7 @@ export class CockpitConsole {
     const L = this.layout;
     const u = L.u;
     this.u = u;
+    this.w = w; this.h = h;
     const cam = this.camera;
     cam.left = 0; cam.right = w; cam.top = 0; cam.bottom = -h;
     cam.updateProjectionMatrix();
@@ -209,6 +375,11 @@ export class CockpitConsole {
     this.placeButton(this.centerButton, L.centerTorso, depth);
     this.pressLevel[0] = this.pressLevel[1] = -1;   // re-apply the press scale on the next update
     if (this.screens) this.placeScreens(w, h, depth);
+    if (this.model) {
+      this.hidePlaceholders();
+      this.layoutModel(w, h, depth, moveX0, weaponX0, centerW, showCenter);
+      this.centerPressed = !this.centerPressed;     // re-apply the centre button press on the next update
+    }
   }
 
   /** Box from screen rect (x, y = top-left in CSS px), front face at z = depth / 2 (+ layer for strips) */
@@ -269,11 +440,13 @@ export class CockpitConsole {
       if (level !== this.pressLevel[i]) {
         this.pressLevel[i] = level;
         this.setPressed(this.triggers[i], level, level === 1 ? this.mat.fire : this.mat.trigger);
+        if (this.model) this.pressModel(i, level, level === 1);
       }
     }
     if (input.center !== this.centerPressed) {
       this.centerPressed = input.center;
       this.setPressed(this.centerButton, input.center ? 1 : 0, input.center ? this.mat.fire : this.mat.button);
+      if (this.model) this.pressModel(2, input.center ? 1 : 0, input.center);
     }
   }
 
@@ -292,6 +465,13 @@ export class CockpitConsole {
   }
 
   dispose() {
+    this.disposed = true;
+    if (this.model) this.model.batch.dispose();   // merged copies (own geometries)
+    for (const m of this.ownedMats) m.dispose();
+    this.ownedMats.length = 0;
+    disposeCockpitScene(this.modelScene);         // the loaded geometries / materials the moving parts share
+    this.modelScene = null;
+    this.model = null;
     this.box.dispose();
     this.cyl.dispose();
     this.stickGeo.dispose();

@@ -183,10 +183,35 @@ export const NET_ARENA = {
   hiddenMaxTicks: 45,       // ... at most this many ticks per timer call (timers in hidden tabs are throttled)
 };
 
+/**
+ * Link checks (block C7d): the lobby probes the match path (fast channel) of every player before Start
+ * (src/net/LinkProbe.js), the match watches it (src/net/LinkWatch.js) and tells the player at once when it fails.
+ */
+export const NET_LINK = {
+  // lobby: the host pings every player over the fast path (the path commands / snapshots use), the player answers
+  pingMs: 1000,             // host: a ping to each player this often (only while the lobby waits)
+  lobbyOkMs: 3500,          // a player whose last answer is older than this counts as not connected (Start blocked)
+  maxPingMs: 9999,          // ping shown / sent in the lobby state at most this (ms)
+  kindEvery: 5,             // the connection type (direct / TURN relay) is re-read every this many answers
+  // match, client: no snapshot (or the own mech driven by the host's AI) this long = a message at once
+  clientWarnMs: 2500,       // after the first snapshot
+  firstWarnMs: 8000,        // before it (the host may still be loading the arena: NET_LOBBY.startDelayMs + loading)
+  inputsWarnMs: 1000,       // the host's AI drives the own mech (our commands do not arrive) this long
+  giveUpMs: 20000,          // the message counts down this long (snapshots resuming clear it), then the match ends
+  // P2P fast path (P2PTransport): the unreliable data channel is trusted only while data arrives on it
+  fastVerifyMs: 2000,       // nothing received on it for this long = also send over the reliable path again
+  // in-arena message (shown by src/ui/NetScreen.js over the arena)
+  uiPollMs: 250,            // the message is re-read this often
+  noticeZIndex: 33,         // above the pause card (31), the cockpit start and the settings layer (32)
+  noticeTop: '12%',         // distance from the top of the screen
+  noticeMaxWidth: 'min(620px, 92vw)',
+};
+
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 4,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
-                            // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c)
+  version: 5,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+                            // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
+                            // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13)
   posScale: 100,            // mech position: int32 cm
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points

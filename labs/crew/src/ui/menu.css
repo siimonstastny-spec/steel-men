@@ -459,3 +459,19 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 @media (max-height: 420px) and (min-width: 700px) {   /* 740x360: no room for the preview, the parameters keep the column */
   .ws-left .mech-preview { display: none; }
 }
+
+/* ---- [C11] pause card and Settings over the paused arena (src/game/PauseOverlay.js, src/game/PauseSettings.js) ---- */
+.smc-dialog-fit { max-height: 100%; overflow-y: auto; box-sizing: border-box; }   /* the pause card scrolls inside a short landscape screen */
+.smc-settings-layer {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: center; box-sizing: border-box; padding: 6px;
+  background: rgba(6, 8, 11, 0.88); color: var(--menu-text); font-family: var(--menu-font); touch-action: pan-y;
+}
+.smc-settings-layer.smc-on { display: flex; }
+.smc-settings-layer [hidden] { display: none !important; }   /* the arena is not inside #menu, which owns this rule for the menu */
+.smc-settings-card { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
+/* Back / Save stay in reach at the bottom while the panel scrolls (nothing hides under the thumbs of a phone) */
+.smc-settings-card .menu-actions {
+  position: sticky; bottom: 0; z-index: 3; margin-top: 8px; padding: 6px 0 2px; background: var(--menu-bg-strong); flex-wrap: nowrap;
+}
+.smc-settings-card .tabs { position: sticky; top: 0; z-index: 3; padding-top: 2px; background: var(--menu-bg-strong); }
+@media (max-height: 500px) { .smc-settings-card h2 { display: none; } }   /* landscape phone: the tab bar says where we are */

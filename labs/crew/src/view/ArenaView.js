@@ -94,12 +94,18 @@ export class ArenaView {
         .then(() => this.applyMapModels(models.library, models.arenaId))
         .catch((err) => console.warn('[crew] map objects not loaded', err));
     }
-    this.frame = new CockpitFrame(this.camera, cfg.frame, COCKPIT_TOP);
+    // C12: team* materials of the cockpit models (arms, console, frame) take the own team's paint, as in the RTS
+    const teamColors = cfg.mechView?.modelTeamColors;
+    const teamColor = teamColors?.[sim.player.team] ?? teamColors?.[0] ?? null;
+    // frame / console: placeholders at once, the GLB models (COCKPIT_MODELS) replace them once loaded
+    this.frame = new CockpitFrame(this.camera, cfg.frame, COCKPIT_TOP, { modelPath: COCKPIT_MODELS.frame, teamColor });
     // instrument screens: the HUD's CockpitInstruments paints the same atlas (registry keyed by the simulation)
-    this.console = new CockpitConsole(cfg.console, layout, { screens: cockpitScreens(sim) });
+    this.console = new CockpitConsole(cfg.console, layout,
+      { screens: cockpitScreens(sim), modelPath: COCKPIT_MODELS.console, teamColor });
 
     // own arms (block C10): placeholders from the loadout, GLB models when COCKPIT_MODELS names any
-    this.arms = new ArmsView({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale, rng: this.rng });
+    this.arms = new ArmsView({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale, rng: this.rng,
+      teamColor });
     this.arms.setLoadout(mountTypes(sim.player, _types));
     this.armModels = null;
     if (hasCockpitModels(COCKPIT_MODELS)) {
@@ -379,6 +385,19 @@ export class ArenaView {
         const at = arms.lostAt;
         this.effects.burst(at.x, at.y, at.z, COCKPIT_ARMS.lostSparks);
       }
+      arms.setRaise(i, 0);     // [C13] shield / empty mounts (no sim arm) hang along the body
+      arms.setWindup(i, -1);
+    }
+    // [C13] raise and fist wind-up from the simulation's arms; a shot within the hold time counts as raised too
+    // (a client whose snapshots do not carry arm.raise yet still sees the arm up while it fires)
+    const sim = this.sim;
+    const hold = sim.world.armRaise?.holdSeconds ?? 0;
+    for (let i = 0; i < p.arms.length; i++) {
+      const arm = p.arms[i];
+      const recent = arm.firedTick >= 0 && (sim.tick - arm.firedTick) * sim.dt < hold;
+      arms.setRaise(arm.mount.index, recent ? 1 : (arm.raise ?? 0));
+      const ws = arm.weapon.windupSeconds;
+      if (ws > 0 && arm.swingTimer >= 0) arms.setWindup(arm.mount.index, 1 - arm.swingTimer / ws);
     }
     arms.update(dt, this.armMotion);
 

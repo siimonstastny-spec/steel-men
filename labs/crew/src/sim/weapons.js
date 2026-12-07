@@ -62,14 +62,24 @@ function overheatDry(sim, mech, arm, trigger) {
   }
 }
 
-/** Melee: on a press with the swing ready, strikes the nearest enemy (mech / target) in reach and cone, else straight */
+/**
+ * Melee: a press with the swing ready starts a blow; after its wind-up (weapon.windupSeconds, like the RTS hitAt) and
+ * with the arm up (arm.raise = 1, C13) it strikes the nearest enemy (mech / target) in reach and cone, else straight
+ */
 function stepMelee(sim, mech, arm, trigger, dt) {
   const w = arm.weapon;
   if (arm.cooldown > 0) arm.cooldown -= dt;
   const press = trigger && !arm.swingHeld;
   arm.swingHeld = trigger;
-  if (mech.overheated) { overheatDry(sim, mech, arm, trigger); return true; }
-  if (!press || arm.cooldown > 0) return true;
+  if (mech.overheated) { arm.swingTimer = -1; overheatDry(sim, mech, arm, trigger); return true; }
+  if (arm.swingTimer < 0) {
+    if (!press || arm.cooldown > 0) return true;
+    arm.swingTimer = w.windupSeconds;   // [C13] the blow is wound up; it lands when the timer runs out
+  } else {
+    arm.swingTimer = Math.max(0, arm.swingTimer - dt);
+  }
+  if (arm.swingTimer > 0 || arm.raise < 1) return true;
+  arm.swingTimer = -1;
 
   aimPoint(sim, mech, aim);
   muzzlePoint(sim, mech, arm, aim.eye, muzzle);
@@ -122,10 +132,10 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   return true;
 }
 
-/** Laser: a beam every tick while held (and not overheated): instant ray, damage and heat per second */
+/** Laser: a beam every tick while held, the arm up (C13) and not overheated: instant ray, damage and heat per second */
 function stepLaser(sim, mech, arm, trigger, dt) {
   const w = arm.weapon;
-  const on = trigger && !mech.overheated;
+  const on = trigger && !mech.overheated && arm.raise >= 1;
   if (!on) overheatDry(sim, mech, arm, trigger);
   if (on || arm.beamOn) {
     aimPoint(sim, mech, aim);

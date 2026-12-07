@@ -20,6 +20,14 @@ export const SETTINGS_TABS = Object.freeze(['game', 'graphics', 'audio', 'contro
 /** Factor of a 0-1 value shown as a percentage (sliders) */
 export const PERCENT_SCALE = 100;
 
+/** In-game Settings (block C11): the Settings screen opened from the pause menu over the running arena (src/game/PauseSettings.js) */
+export const INGAME_SETTINGS = Object.freeze({
+  hiddenTabs: Object.freeze(['game']),                   // language: the arena texts are built at mount, a change would show half-and-half
+  nextStartOptions: Object.freeze(['effectDensity']),    // graphics options that apply only in part at once (hint under them, i18n settings.graphics.adv.<key>.nextStart)
+  layoutKeys: Object.freeze(['touchScale', 'leftHanded', 'touchFireButtons']),   // controls that change the touch layout / the HUD side
+  zIndex: 32,                                            // above the pause card (BOOT_VIEW.overlayZIndex 31) and the cockpit start overlay
+});
+
 /** Forced landscape on touch devices (src/ui/OrientationGuard.js). Lock: fullscreen + screen.orientation.lock (Android only in fullscreen,
  *  iOS cannot lock); fallback: a full-screen "rotate your phone" overlay while the arena runs in portrait (the game is paused). */
 export const ORIENTATION = {

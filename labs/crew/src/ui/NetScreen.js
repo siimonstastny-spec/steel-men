@@ -17,7 +17,7 @@
 // private (code only). Every player brings its active workshop loadout (lobby presence); the host validates it at
 // start, onStart gets the balance patched with the accepted loadouts (matchSetup.startBalance).
 
-import { NET, NET_DIRECTORY, NET_LOBBY, NET_UI } from '../config.js';
+import { NET, NET_DIRECTORY, NET_LINK, NET_LOBBY, NET_UI } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { createTransport } from '../net/transports/index.js';
 import { Lobby, normalizeCode } from '../net/Lobby.js';
@@ -34,6 +34,12 @@ const VIEW = Object.freeze({ MENU: 'menu', BUSY: 'busy', LOBBY: 'lobby' });
 // the home screen (menu.css)
 const ROOM_CODE_STYLE = 'margin:4px 0 14px;font-family:ui-monospace,Consolas,monospace;font-size:clamp(34px,7vw,56px);'
   + 'font-weight:700;letter-spacing:0.25em;line-height:1.1;color:var(--menu-accent);user-select:all;';
+// [C7d] link message over the arena (a network match whose link fails / a player whose mech the host's AI took over)
+const NOTICE_STYLE = `position:fixed;left:50%;top:${NET_LINK.noticeTop};transform:translateX(-50%);z-index:${NET_LINK.noticeZIndex};`
+  + `max-width:${NET_LINK.noticeMaxWidth};box-sizing:border-box;padding:12px 18px;text-align:center;pointer-events:auto;`
+  + 'background:rgba(8,12,16,0.92);border:1px solid var(--menu-accent,#2fd4cf);color:var(--menu-text,#dfe9ea);'
+  + 'font:15px/1.45 var(--menu-font,sans-serif);';
+const NOTICE_LINE_STYLE = 'margin:0 0 6px;';
 
 async function loadJson(url) {
   const res = await fetch(url);
@@ -64,6 +70,7 @@ export class NetScreen {
     this.onStart = onStart;
     this.isOpen = false;
     this.inMatch = false;       // a match of this lobby runs (keep the room when the menu closes)
+    this.linkWatch = null;      // [C7d] the running network driver whose link message is shown over the arena
     this.view = VIEW.MENU;
     this.status = '';
     this.error = '';
@@ -130,6 +137,7 @@ export class NetScreen {
 
   dispose() {
     this.isOpen = false;
+    this.#unwatchDriver(null);
     this.#leave();
     this.#syncDirectory();
     if (this.el) {
@@ -279,7 +287,8 @@ export class NetScreen {
       }
       if (this.lobby !== lobby) return;   // left meanwhile
       this.inMatch = true;
-      const res = this.onStart?.({ lobby, start, balance, arenaData: data.arenaData });
+      const res = this.onStart?.({ lobby, start, balance, arenaData: data.arenaData,
+        onDriver: (driver) => this.#watchDriver(driver), onDriverGone: (driver) => this.#unwatchDriver(driver) });   // [C7d]
       res?.catch?.((err) => {   // the arena did not start (the call itself stays synchronous for the host's click)
         this.inMatch = false;
         this.error = errorText(err);
@@ -546,8 +555,9 @@ export class NetScreen {
         if (me) tags.push(t('net.lobby.you'));
         const name = s.peerId ? `${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}` : esc(t('net.lobby.bot'));
         const ready = s.peerId ? (s.ready ? t('net.lobby.ready') : t('net.lobby.notReady')) : '';
+        const link = s.peerId && s.peerId !== st.hostId ? this.#linkText(s) : '';   // [C7d] the host's probe of this player
         const move = host && s.peerId ? `<button class="menu-btn" data-net="move" data-peer="${esc(s.peerId)}">${t('net.lobby.move')}</button>` : '';
-        return `<div class="setting-row"><span>${name}</span><span class="menu-muted">${esc(ready)}</span>${move}</div>`;
+        return `<div class="setting-row"><span>${name}</span><span class="menu-muted">${esc(link ? `${ready} · ${link}` : ready)}</span>${move}</div>`;
       }).join('');
       const size = host ? `<label class="setting-row"><span>${t('net.lobby.teamSize')}</span>
         <select data-net-field="${team === 0 ? 'sizeA' : 'sizeB'}">${this.#options(max, st.sizes[team])}</select></label>` : '';
@@ -560,10 +570,14 @@ export class NetScreen {
         `<option value="${esc(id)}"${id === (st.difficulty ?? d.balance.modes?.[st.mode]?.difficulty) ? ' selected' : ''}>${esc(diffName(id))}</option>`).join('')}</select></label>`
       : (st.difficulty ? `<p class="menu-muted">${t('net.lobby.difficulty')}: ${esc(diffName(st.difficulty))}</p>` : '');
     const allReady = st.slots.every((s) => !s.peerId || s.ready);
+    const unlinked = st.slots.some((s) => s.peerId && s.peerId !== st.hostId && !s.linked);   // [C7d]
+    const mine = st.slots.find((s) => s.peerId === lobby.selfId);
+    const linkWarn = st.started ? '' : host && unlinked ? `<p class="menu-warn">${t('net.lobby.unlinkedWarn')}</p>`
+      : !host && mine && !mine.linked ? `<p class="menu-warn">${t('net.lobby.myUnlinked')}</p>` : '';
     let action;
     if (st.started) action = `<p class="menu-muted">${t('net.lobby.matchRunning')}</p>`;
     else if (host) {
-      action = `<button class="menu-btn primary" data-net="start"${d && allReady ? '' : ' disabled'}>${t('net.lobby.start')}</button>`;
+      action = `<button class="menu-btn primary" data-net="start"${d && allReady && !unlinked ? '' : ' disabled'}>${t('net.lobby.start')}</button>`;
     } else {
       // ready only once the data (and the workshop catalog: own loadout in presence) are there
       const canReady = lobby.ready || (d && (this.catalog || !this.catalogJob));
@@ -582,11 +596,65 @@ export class NetScreen {
       ${visibility}
       ${mech}
       ${status}${dataError}
+      ${linkWarn}
       <div class="menu-actions">
         <button class="menu-btn" data-net="leave">${t('net.lobby.leave')}</button>
         ${action}
       </div>
       ${this.#errorHtml()}`;
+  }
+
+  /** [C7d] Link of a player as the host's probe sees it: "42 ms · direct" / "not connected" */
+  #linkText(s) {
+    if (!s.linked) return t('net.lobby.unlinked');
+    const ms = t('net.lobby.link', { ms: s.ping });
+    return s.via ? `${ms} · ${t(`net.lobby.via.${s.via}`)}` : ms;
+  }
+
+  // ---------------------------------------------------------------- [C7d] link message over the arena
+
+  /** A network driver started (NetArena: net.onDriver): its linkNotice() is shown over the arena while it runs */
+  #watchDriver(driver) {
+    this.#unwatchDriver(null);
+    const box = document.createElement('div');
+    box.className = 'net-link-notice';
+    box.setAttribute('role', 'alert');
+    box.style.cssText = NOTICE_STYLE;
+    box.style.display = 'none';
+    const onClick = (e) => { if (e.target.closest?.('[data-net-link-back]')) driver.giveUp?.(); };
+    box.addEventListener('click', onClick);
+    document.body.appendChild(box);
+    const w = { driver, box, onClick, timer: 0, html: '', runs: -1 };
+    w.timer = setInterval(() => this.#pollDriver(w), NET_LINK.uiPollMs);
+    this.linkWatch = w;
+  }
+
+  #pollDriver(w) {
+    let n = null;
+    try { n = w.driver.linkNotice?.() ?? null; } catch (err) { console.error('[crew] link notice failed', err); }
+    const running = w.driver.runs !== w.runs;
+    w.runs = w.driver.runs;
+    // a waiting message (countdown, Back) only while the arena still runs the driver: after the arena ended the match
+    // its own card is there and a frozen countdown would mislead; final messages and the host's list stay
+    const show = n && n.lines.length > 0 && (running || !n.back);
+    const html = show
+      ? n.lines.map((l) => `<p style="${NOTICE_LINE_STYLE}">${esc(t(l.key, l.params))}</p>`).join('')
+        + (n.back ? `<button class="menu-btn" data-net-link-back>${t('net.link.back')}</button>` : '')
+      : '';
+    if (html === w.html) return;
+    w.html = html;
+    w.box.innerHTML = html;
+    w.box.style.display = html ? '' : 'none';
+  }
+
+  /** The driver is gone (NetArena dispose: net.onDriverGone) or the screen is disposed (driver null = any) */
+  #unwatchDriver(driver) {
+    const w = this.linkWatch;
+    if (!w || (driver && w.driver !== driver)) return;
+    clearInterval(w.timer);
+    w.box.removeEventListener('click', w.onClick);
+    w.box.remove();
+    this.linkWatch = null;
   }
 
   #options(max, value) {

@@ -235,6 +235,7 @@ function applyDiscrete(s, m) {
     const a = m.arms[i], b = s.arms[i];
     a.alive = b.alive; a.trigger = b.trigger; a.ammo = b.ammo; a.reloadTimer = b.reloadTimer; a.cooldown = b.cooldown;
     a.firedTick = b.firedTick;
+    a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13] arm pose (view)
     a.beamOn = b.beamOn; a.beamHit = b.beamHit;
     if (b.beamOn) {
       a.beamSX = b.beamSX; a.beamSY = b.beamSY; a.beamSZ = b.beamSZ;

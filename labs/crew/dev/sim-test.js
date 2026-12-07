@@ -386,6 +386,113 @@ function stepEvents(sim, cmd, n, each, until = null) {
   return n;
 }
 
+/** [C13] Ticks of cmd until the player's arm `armIndex` fires (FIRE, or LASER_ON for a beam); -1 = not within max */
+function ticksToFire(s, cmd, armIndex, max) {
+  let fired = false;
+  const n = stepEvents(s, cmd, max, (x) => {
+    if ((x.type === EV.FIRE || x.type === EV.LASER_ON) && x.b === 0 && x.a === armIndex) fired = true;
+  }, () => fired);
+  return fired ? n : -1;
+}
+
+/**
+ * [C13] Arm raise (balance.armRaise, like RTS attackTime x hitAt): a hanging arm fires only after its raiseSeconds,
+ * stays up while firing and for holdSeconds after, then lowers; a melee blow lands after its wind-up even when the
+ * trigger was released; the laser beam waits for the raise too; AI arms obey the same rule; deterministic.
+ */
+function armRaiseChecks() {
+  const hz = ARENA_SIM.hz;
+  const R = data.balance.armRaise;
+  const near = (ticks, seconds, extra = 1) => ticks >= seconds * hz - 1e-6 && ticks <= seconds * hz + extra;
+  {
+    const { s, p, e } = laneDuel(31, 80, { playerWeapons: ['autocannon', 'fist'] });
+    const cmd = createCommand();
+    cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
+    stepEvents(s, cmd, 2, () => {});
+    const gun = p.arms[0], fist = p.arms[1];
+    const rs = gun.weapon.raiseSeconds;
+    const lowered0 = gun.raise === 0 && fist.raise === 0;
+    cmd.fireLeft = true;
+    const t1 = ticksToFire(s, cmd, 0, hz);
+    let burst = 0;
+    stepEvents(s, cmd, hz / 2, (x) => { if (x.type === EV.FIRE && x.b === 0 && x.a === 0) burst++; });
+    check(lowered0 && rs > 0 && near(t1, rs) && burst >= 3,
+      'arm raise: a hanging arm fires only after its raise time, then keeps firing',
+      `first shot after ${t1} ticks (raise ${rs} s = ${(rs * hz).toFixed(1)} ticks), then ${burst} shots in 0.5 s`);
+
+    cmd.fireLeft = false;
+    stepEvents(s, cmd, Math.floor((R.holdSeconds / 2) * hz), () => {});
+    const up = gun.raise;
+    cmd.fireLeft = true;
+    const t2 = ticksToFire(s, cmd, 0, hz);
+    cmd.fireLeft = false;
+    stepEvents(s, cmd, Math.ceil((R.holdSeconds + R.lowerSeconds) * hz) + 2, () => {});
+    const down = gun.raise;
+    cmd.fireLeft = true;
+    const t3 = ticksToFire(s, cmd, 0, hz);
+    cmd.fireLeft = false;
+    check(up === 1 && t2 === 1 && down === 0 && near(t3, rs),
+      'arm raise: stays up within the hold time (fires at once), lowered again after hold + lower',
+      `raise after a short pause ${up}, shot after ${t2} tick(s); raise after a long pause ${down}, shot after ${t3} ticks`);
+
+    // melee: one press (released at once) - the blow lands after the wind-up
+    const ws = fist.weapon.windupSeconds;
+    cmd.fireRight = true;
+    stepEvents(s, cmd, 1, () => {});
+    const pending = fist.swingTimer >= 0;
+    cmd.fireRight = false;
+    const t4 = ticksToFire(s, cmd, 1, hz);
+    check(ws > 0 && pending && t4 > 0 && near(t4 + 1, Math.max(ws, fist.weapon.raiseSeconds), 2),
+      'melee: a press winds the blow up, it lands after the wind-up even with the trigger released',
+      `wind-up ${ws} s, strike ${t4 + 1} ticks after the press`);
+  }
+  {
+    const { s, p, e } = laneDuel(32, 80, { playerWeapons: ['laser', 'cannon'] });
+    const cmd = createCommand();
+    cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
+    stepEvents(s, cmd, 2, () => {});
+    cmd.fireLeft = true;
+    const rs = p.arms[0].weapon.raiseSeconds;
+    const t = ticksToFire(s, cmd, 0, hz);
+    check(near(t, rs), 'laser: the beam comes on once the arm is up', `beam after ${t} ticks (raise ${rs} s)`);
+    cmd.fireLeft = false;
+
+    // a short tap on a hanging cannon arm: the press commits one shot, it leaves once the arm is up
+    const cannon = p.arms[1];
+    const crs = cannon.weapon.raiseSeconds;
+    cmd.fireRight = true;
+    stepEvents(s, cmd, 1, () => {});
+    cmd.fireRight = false;
+    let shots = 0, at = -1, n = 2;   // n = ticks since the press, the press tick counted as 1
+    stepEvents(s, cmd, ARENA_SIM.hz, (x) => {
+      if (x.type === EV.FIRE && x.b === 0 && x.a === 1) { shots++; if (at < 0) at = n; }
+    }, () => { n++; return false; });
+    check(shots === 1 && near(at, crs, 2), 'arm raise: a tap on a hanging arm fires exactly one shot once it is up',
+      `shots ${shots}, after ${at} ticks from the press (raise ${crs} s = ${(crs * ARENA_SIM.hz).toFixed(1)} ticks)`);
+  }
+  {
+    // AI: every shot / blow of an AI arm leaves a fully raised arm; same seed = same state
+    const aiRun = () => {
+      const s = duelSim(33, { enemies: 2, enemyMechs: ['brawler', 'standard'], difficulty: 'hard' });
+      const cmd = createCommand();
+      let fires = 0, early = 0;
+      for (let i = 0; i < 20 * hz && s.phase === PHASE.PLAYING; i++) {
+        s.step(cmd);
+        for (let k = 0; k < s.events.count; k++) {
+          const x = s.events.list[k];
+          if (x.type !== EV.FIRE || x.b === 0) continue;
+          fires++;
+          if (s.mechs[x.b].arms[x.a].raise < 1) early++;
+        }
+      }
+      return { fires, early, hash: s.stateHash() };
+    };
+    const a = aiRun(), b = aiRun();
+    check(a.fires > 0 && a.early === 0 && a.hash === b.hash, 'arm raise: AI arms fire only when raised; deterministic',
+      `AI shots ${a.fires}, before the raise ${a.early}; hashes ${a.hash === b.hash ? 'equal' : 'differ'}`);
+  }
+}
+
 /** Missile run on the lane: optional lock first, then the torso turns `offYaw` off the target and one missile fires */
 function missileRun(lock, offYaw) {
   const { s, p, e } = laneDuel(21, 80);
@@ -408,7 +515,13 @@ function missileRun(lock, offYaw) {
   stepEvents(s, cmd, ARENA_SIM.hz, count);        // torso turns off the target (still in the keep cone)
   const lockedAfterTurn = p.lockState === LOCK.LOCKED && p.lockTarget === 1;
   cmd.fireRight = true;                            // right arm = missiles (standard mech)
-  stepEvents(s, cmd, 1, count);
+  // [C13] held until the (lowered) arm is up and the missile leaves, then released: one missile
+  const missileArm = p.arms.findIndex((a) => a.mount.trigger === 'fireRight');
+  let launched = false;
+  stepEvents(s, cmd, ARENA_SIM.hz, (x) => {
+    count(x);
+    if (x.type === EV.FIRE && x.b === 0 && x.a === missileArm) launched = true;
+  }, () => launched);
   cmd.fireRight = false;
   stepEvents(s, cmd, 4 * ARENA_SIM.hz, count);
   return { ev, lockedAfterTurn, p };
@@ -497,7 +610,8 @@ function c4Checks() {
     cmd.fireLeft = true;
     stepEvents(s, cmd, ARENA_SIM.hz, count);
     const heat1 = p.heat, hp1 = e.hp + e.shield;
-    const expect = p.arms[0].weapon.dps;   // about one second of beam (shield + parts)
+    // about one second of beam (shield + parts), minus the arm raise before the beam comes on (C13)
+    const expect = p.arms[0].weapon.dps * (1 - p.arms[0].weapon.raiseSeconds);
     check(on === 1 && heat1 > heat0 + 5 && hp0 - hp1 > expect * 0.8 && hp0 - hp1 < expect * 1.3,
       'laser: beam while held, burns about dps per second, heats',
       `on ${on}, damage ${(hp0 - hp1).toFixed(1)} / dps ${expect}, heat ${heat0.toFixed(1)} -> ${heat1.toFixed(1)}`);
@@ -1104,6 +1218,7 @@ async function main() {
   teamChecks();
   goalChecks();
   difficultyPartsChecks();
+  armRaiseChecks();
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

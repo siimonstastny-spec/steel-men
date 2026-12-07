@@ -4,8 +4,8 @@
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js';
 import {
-  AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS, LEGS_MODES, MOUSE_BUTTONS,
-  PERCENT_SCALE, SETTINGS_TABS,
+  AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, INGAME_SETTINGS, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS,
+  LEGS_MODES, MOUSE_BUTTONS, PERCENT_SCALE, SETTINGS_TABS,
 } from '../config.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { REMAPPABLE, keyLabel, mouseCode } from './SettingsKeybindings.js';
@@ -17,11 +17,14 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 export class SettingsScreen {
   /**
    * @param {HTMLElement} el  container (the screen section inside the menu)
-   * @param {{onBack?: () => void}} opts
+   * @param {{onBack?: () => void, inGame?: boolean}} opts  inGame (block C11): opened over the running arena from the pause menu -
+   *   the tabs of INGAME_SETTINGS.hiddenTabs are left out, options that apply only in part at once carry a hint
    */
-  constructor(el, { onBack } = {}) {
+  constructor(el, { onBack, inGame = false } = {}) {
     this.onBack = onBack;
-    this.tab = SETTINGS_TABS[0];
+    this.inGame = inGame;
+    this.tabs = inGame ? SETTINGS_TABS.filter((id) => !INGAME_SETTINGS.hiddenTabs.includes(id)) : SETTINGS_TABS;
+    this.tab = this.tabs[0];
     this.listening = null;   // { action, slot } while waiting for a key / mouse button
     this.message = '';
     this.fullscreenRefused = false; // the browser / iframe refused requestFullscreen (hint shown in the Graphics tab)
@@ -122,7 +125,7 @@ export class SettingsScreen {
   render() {
     this.el.innerHTML = `
       <h2>${t('settings.title')}</h2>
-      <div class="tabs">${SETTINGS_TABS.map((id) =>
+      <div class="tabs">${this.tabs.map((id) =>
         `<button class="tab ${id === this.tab ? 'on' : ''}" data-tab="${id}">${t(`settings.tab.${id}`)}</button>`).join('')}</div>
       <div class="tab-panel">${this.#panel()}</div>
       <p class="menu-warn small" data-role="dirty-note" ${this.draft.dirty ? '' : 'hidden'}>${t('settings.unsaved.note')}</p>
@@ -173,7 +176,9 @@ export class SettingsScreen {
         const text = spec.percent ? `${Math.round(v * PERCENT_SCALE)} %` : t(`settings.graphics.adv.${key}.${v}`);
         return `<option value="${v}" ${v === adv[key] ? 'selected' : ''}>${esc(text)}</option>`;
       }).join('');
-      return `<label class="setting-row"><span>${label}</span><select data-role="gfx-adv" data-key="${key}">${opts}</select></label>`;
+      const hint = this.inGame && INGAME_SETTINGS.nextStartOptions.includes(key)
+        ? `<p class="menu-muted small">${t(`settings.graphics.adv.${key}.nextStart`)}</p>` : '';   // [C11] only part of it applies at once
+      return `<label class="setting-row"><span>${label}</span><select data-role="gfx-adv" data-key="${key}">${opts}</select></label>${hint}`;
     }).join('');
     return `
       <label class="setting-row check" title="${esc(t('settings.graphics.fullscreen.hint'))}">

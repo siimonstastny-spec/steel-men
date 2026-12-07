@@ -15,10 +15,14 @@
 //   lobby.dispose();
 // Security: the host accepts only 'hello' (and presence) from clients, size / rate limited and validated; clients
 // accept 'lobby' / 'start' only from the pinned host.
+// Block C7d: the lobby's messages prove only the reliable channel - the match runs over the fast path. The host
+// probes every player there (LinkProbe); slots carry linked / ping / via (direct | relay) and Start refuses a player
+// whose probe answers do not come (LOBBY_ERROR.unlinked).
 
-import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS } from '../config/net.js';
+import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
 import { cleanNetLoadout, dataFingerprint, planMatch, readStartPayload, slotActive, slotTeam, startPayload } from './matchSetup.js';
+import { LinkProbe } from './LinkProbe.js';
 
 /** i18n keys of lobby errors */
 export const LOBBY_ERROR = Object.freeze({
@@ -31,6 +35,7 @@ export const LOBBY_ERROR = Object.freeze({
   full: 'net.error.full',
   startTooBig: 'net.error.startTooBig',
   plan: 'net.error.mode',
+  unlinked: 'net.error.unlinked',     // [C7d] a player's fast path does not answer (the match could not reach it)
 });
 
 const ROLE = Object.freeze({ HOST: 'host', CLIENT: 'client' });
@@ -62,9 +67,12 @@ export function randomSeed() {
   return b[0].toString(16) + b[1].toString(16);
 }
 
+/** [C7d] Link fields of a slot: linked = the fast path answers, ping in ms (-1 = none), via 'direct' | 'relay' | '' */
+const noLink = () => ({ linked: false, ping: -1, via: '' });
+
 function emptySlots() {
   const slots = [];
-  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: null, name: '', ready: false });
+  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: null, name: '', ready: false, ...noLink() });
   return slots;
 }
 
@@ -84,7 +92,9 @@ function readLobbyState(msg, code) {
     if (!plainObject(s)) return null;
     const peerId = s.peerId === null ? null : cleanPeerId(s.peerId);
     if (s.peerId !== null && !peerId) return null;
-    slots.push({ slot: i + 1, peerId, name: peerId ? cleanName(s.name) : '', ready: s.ready === true });
+    slots.push({ slot: i + 1, peerId, name: peerId ? cleanName(s.name) : '', ready: s.ready === true,
+      linked: !!peerId && s.linked === true, ping: peerId ? cleanInt(s.ping, -1, NET_LINK.maxPingMs, -1) : -1,
+      via: s.via === 'relay' || s.via === 'direct' ? s.via : '' });
   }
   return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, slots, started: msg.started === true };
 }
@@ -139,6 +149,8 @@ export class Lobby {
     this.limiter = new RateLimiter(NET_LIMITS.jsonPerSec, NET_LIMITS.jsonBurst);
     this.disposed = false;
     this.hostGone = false;     // client: hostLeft already reported (bye and peer-left both say it)
+    this.probe = new LinkProbe({ channel, isHost, hostId: this.hostId });   // [C7d] fast path check
+    this.unsubs.push(channel.onFast((from, data) => this.probe.receive(from, data, performance.now())));
     channel.setPresence({ v: NET_QUANT.version, role: isHost ? ROLE.HOST : ROLE.CLIENT, name: this.name,
       ready: this.ready, team: this.team, loadout: this.loadout });
   }
@@ -210,6 +222,7 @@ export class Lobby {
       if (changed) this.#refreshHost();
     }));
     this.#interval(() => this.#refreshHost(), NET_LOBBY.publishMs);   // also picks up rate-limited presence changes
+    this.#interval(() => this.#probeTick(), NET_LINK.pingMs);
     this.#refreshHost();
   }
 
@@ -265,7 +278,33 @@ export class Lobby {
       s.name = cleanName(pr?.name);
       s.ready = pr?.ready === true;
     }
+    this.#applyLinks(performance.now());
     this.#publish();
+  }
+
+  /** [C7d] Host: pings the players over the fast path while the lobby waits; publishes when a link changed */
+  #probeTick() {
+    if (!this.isHost || this.disposed || this.state.started) return;
+    const now = performance.now();
+    const ids = [];
+    for (const s of this.state.slots) if (s.peerId && s.peerId !== this.selfId) ids.push(s.peerId);
+    this.probe.update(now, ids);
+    if (this.#applyLinks(now)) this.#publish();
+  }
+
+  /** [C7d] Copies the probe's results into the slots; true when something shown changed */
+  #applyLinks(now) {
+    let changed = false;
+    for (const s of this.state.slots) {
+      let linked = false, ping = -1, via = '';
+      if (s.peerId === this.selfId) { linked = true; ping = 0; }
+      else if (s.peerId) {
+        const l = this.probe.status(s.peerId, now);
+        linked = l.ok; ping = l.ok ? Math.min(l.pingMs, NET_LINK.maxPingMs) : -1; via = l.kind === 'relay' || l.kind === 'direct' ? l.kind : '';
+      }
+      if (s.linked !== linked || s.ping !== ping || s.via !== via) { s.linked = linked; s.ping = ping; s.via = via; changed = true; }
+    }
+    return changed;
   }
 
   #placeInFreeSlot(peerId, team) {
@@ -320,6 +359,7 @@ export class Lobby {
     const st = this.state;
     if (st.slots.some((s) => s.peerId && !s.ready)) return { error: LOBBY_ERROR.notReady };
     if (!this.mySlot) return { error: LOBBY_ERROR.full };   // the host plays mech 0: it needs an active slot
+    if (st.slots.some((s) => s.peerId && s.peerId !== this.selfId && !s.linked)) return { error: LOBBY_ERROR.unlinked };
     let plan;
     try {
       plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id) });
@@ -379,6 +419,7 @@ export class Lobby {
         if (!state || state.hostId !== from) return;
         if (!this.hostId) {
           this.hostId = from;   // pinned: nobody else may speak for the host from now on
+          this.probe.hostId = from;   // [C7d] answer this host's link probes
           this.#clearTimer(helloTimer); this.#clearTimer(timeout);
           this.#initClient();
           resolve();
@@ -417,6 +458,9 @@ export class Lobby {
 
   // ---------------------------------------------------------------- both
 
+  /** [C7d] Client: ms since the host's last link probe arrived (-1 = none yet: the fast path host -> me is unproven) */
+  hostLinkMs() { return this.probe.hostHeardMs(performance.now()); }
+
   /** My slot (1..8) or 0 */
   get mySlot() { return this.state?.slots.find((s) => s.peerId === this.selfId)?.slot ?? 0; }
 
@@ -428,6 +472,7 @@ export class Lobby {
     this.timers.clear();
     for (const u of this.unsubs) u();
     this.unsubs.length = 0;
+    this.probe.dispose();
     this.listeners.clear();
     this.channel.leave();
   }

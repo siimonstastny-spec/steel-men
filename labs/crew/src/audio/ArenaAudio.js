@@ -7,6 +7,7 @@
 //   ...each frame, camera = the ears:               audio.setListener(x, y, z, yaw);   // yaw as the torso: 0 = -Z, + = left
 //   audio.pause(); audio.resume();                  // arena pause (fades out, then suspends the context)
 //   audio.playUi('click');                          // menu sounds (ids in data/sounds.json "ui")
+//   audio.playBoot('boot.reactor');                 // cockpit start-up / power-down sounds (BOOT_SOUNDS, data/sounds.json "boot")
 //   audio.setVolumes(settings.audio);               // live volume change
 //   audio.dispose();
 //
@@ -227,6 +228,14 @@ export class ArenaAudio {
   playUi(id) {
     if (!this.#isReady || this.#disposed) return;
     const sound = this.#sounds.get(this.#def.ui?.[id]);
+    if (sound) this.#play(sound, 0, 0, 0, 1, 1, 0, true);
+  }
+
+  /** [C9/C11] A sound of the cockpit systems start-up / power-down by its BOOT_SOUNDS id ('boot.reactor', ... see data/sounds.json "boot");
+   *  played at the listener on the effects bus, so master and effects volume rule it. Unknown id / sound not loaded = silent. */
+  playBoot(id) {
+    if (!this.#isReady || this.#disposed) return;
+    const sound = this.#sounds.get(this.#def.boot?.[id]);
     if (sound) this.#play(sound, 0, 0, 0, 1, 1, 0, true);
   }
 

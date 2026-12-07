@@ -16,7 +16,7 @@ import { ENERGY_SHARES } from '../sim/energy.js';
 export { PacketReader, PacketWriter };
 
 /** Packet types (header byte 1) */
-export const PACKET = Object.freeze({ COMMANDS: 1, SNAPSHOT: 2 });
+export const PACKET = Object.freeze({ COMMANDS: 1, SNAPSHOT: 2, PING: 3, PONG: 4 });   // PING / PONG: LinkProbe (C7d)
 
 const HEADER_BYTES = 4;
 const NONE_U8 = 255;          // "no value" in a uint8 field (your mech index: spectator; ticks-ago: never / long ago)
@@ -25,7 +25,7 @@ const Q = NET_QUANT;
 // mech flag bits
 const M_ALIVE = 1, M_OVERHEATED = 2, M_SPRINTING = 4, M_HUMAN = 8, M_DROPPED = 16;
 // arm flag bits
-const A_ALIVE = 1, A_TRIGGER = 2, A_RELOADING = 4, A_BEAM = 8, A_BEAM_HIT = 16;
+const A_ALIVE = 1, A_TRIGGER = 2, A_RELOADING = 4, A_BEAM = 8, A_BEAM_HIT = 16, A_RAISE_SHOT = 32, A_SWING = 64;   // C13: raise
 
 /** Controller of a mech as the snapshot reports it (host side) */
 export const CONTROL = Object.freeze({ AI: 0, LOCAL: 1, REMOTE: 2, DROPPED: 3 });
@@ -179,6 +179,36 @@ export function createCommandPacket() {
   return { round: 0, ackSnapTick: 0, ackEventTick: 0, stamp: 0, firstTick: 0, count: 0, cmds };
 }
 
+// ---------------------------------------------------------------- link probe (block C7d)
+
+const PROBE_BYTES = HEADER_BYTES + 8;
+
+/** Link probe packet (src/net/LinkProbe.js): header (PING / PONG) | u32 seq | u32 stamp (the pinger's ms, echoed back) */
+export function encodeProbe(w, type, seq, stamp) {
+  w.reset();
+  w.u8(Q.version); w.u8(type); w.u16(PROBE_BYTES);
+  w.u32(seq); w.u32(stamp);
+  return w.finish();
+}
+
+/** Decodes a probe (r attached) into out { type, seq, stamp }; false = not a probe of this version */
+export function decodeProbe(r, out) {
+  if (!r.ok || r.remaining < PROBE_BYTES) return false;
+  const v = r.u8(), type = r.u8(), len = r.u16();
+  if (v !== Q.version || (type !== PACKET.PING && type !== PACKET.PONG) || len !== PROBE_BYTES) return false;
+  out.type = type;
+  out.seq = r.u32();
+  out.stamp = r.u32();
+  return r.ok;
+}
+
+/** Is the attached packet a link probe? (sessions skip them silently: the lobby's LinkProbe answers them) */
+export function isProbePacket(r) {
+  if (!r.ok || r.remaining < HEADER_BYTES) return false;
+  const type = r.peekU8(1);
+  return r.peekU8(0) === Q.version && (type === PACKET.PING || type === PACKET.PONG);
+}
+
 function readHeader(r, type) {
   if (r.u8() !== Q.version || r.u8() !== type) return false;
   const len = r.u16();
@@ -278,10 +308,15 @@ function writeMech(w, sim, m, control) {
     if (a.reloadTimer > 0) af |= A_RELOADING;
     if (a.beamOn) af |= A_BEAM;
     if (a.beamHit >= 0) af |= A_BEAM_HIT;
+    if (a.raiseShot) af |= A_RAISE_SHOT;
+    if (a.swingTimer >= 0) af |= A_SWING;
     w.u8(af);
     w.u16(a.ammo);
     w.u16(a.reloadTimer * Q.timeScale);
     w.u16(Math.max(0, a.cooldown) * Q.timeScale);
+    w.u16(a.raise * Q.shareScale);              // [C13] arm raise 0 (hanging) .. 1 (aimed): uint16 thousandths
+    w.u16(a.raiseIdle * Q.timeScale);           // ... s without trigger (lowers after armRaise.holdSeconds): uint16 ms
+    if (a.swingTimer >= 0) w.u16(a.swingTimer * Q.timeScale);   // ... melee wind-up left (A_SWING): uint16 ms
     w.u8(ago(sim.tick, a.firedTick));
     if (a.beamOn) {
       const b = Q.beamPosScale;
@@ -335,6 +370,10 @@ function readMech(r, m, tick) {
     a.ammo = r.u16();
     a.reloadTimer = r.u16() / Q.timeScale;
     a.cooldown = r.u16() / Q.timeScale;
+    a.raiseShot = (af & A_RAISE_SHOT) !== 0;
+    a.raise = Math.min(1, r.u16() / Q.shareScale);
+    a.raiseIdle = r.u16() / Q.timeScale;
+    a.swingTimer = (af & A_SWING) !== 0 ? r.u16() / Q.timeScale : -1;
     const fa = r.u8();
     a.firedTick = fa === NONE_U8 ? -1 : tick - fa;
     a.beamOn = (af & A_BEAM) !== 0;
@@ -383,6 +422,7 @@ export function createSnapshot() {
     const arms = [];
     for (let k = 0; k < S.maxArms; k++) {
       arms.push({ alive: false, trigger: false, reloading: false, ammo: 0, reloadTimer: 0, cooldown: 0, firedTick: -1,
+        raise: 0, raiseIdle: 0, swingTimer: -1, raiseShot: false,
         beamOn: false, beamHit: -1, beamSX: 0, beamSY: 0, beamSZ: 0, beamX: 0, beamY: 0, beamZ: 0 });
     }
     mechs.push({
@@ -407,7 +447,8 @@ export function createSnapshot() {
     holdMs: 0,
     mechCount: 0, mechs,
     ownTimers: { count: 0, heat: 0, energy: new Float64Array(ENERGY_SHARES), cooldown: new Float64Array(S.maxArms),
-      reloadTimer: new Float64Array(S.maxArms) },
+      reloadTimer: new Float64Array(S.maxArms), raise: new Float64Array(S.maxArms), raiseIdle: new Float64Array(S.maxArms),
+      swingTimer: new Float64Array(S.maxArms) },
     projTotal: 0, projCount: 0, projectiles,
     eventsFrom: 0, eventsThrough: 0, eventCount: 0, events,
     receivedAt: 0,   // client time (s) when it arrived (set by ClientSession)
@@ -469,7 +510,8 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
  * at 30 Hz) reaches cooldown 0 exactly on a tick, where only floating-point noise decides "fire now or next tick";
  * the wire's ms rounding of the timers (and the 1/1000 of the energy split behind the fire rate factor) flipped that
  * and moved predicted shots by a tick. 0 arms = spectator.
- *   u8 arms | (arms > 0) f64 heat | f64 energy shield, weapons, move | arms x (f64 cooldown, f64 reloadTimer)
+ *   u8 arms | (arms > 0) f64 heat | f64 energy shield, weapons, move |
+ *   arms x (f64 cooldown, f64 reloadTimer, f64 raise, f64 raiseIdle, f64 swingTimer)   (v5: arm raise, C13)
  */
 function writeOwnTimers(w, m) {
   const n = m ? m.arms.length : 0;
@@ -477,7 +519,10 @@ function writeOwnTimers(w, m) {
   if (n === 0) return;
   w.f64(m.heat);
   w.f64(m.energy.shield); w.f64(m.energy.weapons); w.f64(m.energy.move);
-  for (let i = 0; i < n; i++) { w.f64(m.arms[i].cooldown); w.f64(m.arms[i].reloadTimer); }
+  for (let i = 0; i < n; i++) {
+    const a = m.arms[i];
+    w.f64(a.cooldown); w.f64(a.reloadTimer); w.f64(a.raise); w.f64(a.raiseIdle); w.f64(a.swingTimer);
+  }
 }
 
 function readOwnTimers(r, o) {
@@ -490,9 +535,9 @@ function readOwnTimers(r, o) {
   o.energy[0] = r.f64(); o.energy[1] = r.f64(); o.energy[2] = r.f64();
   for (let i = 0; i < ENERGY_SHARES; i++) if (!(o.energy[i] >= 0 && o.energy[i] <= 1)) return false;   // NaN too
   for (let i = 0; i < n; i++) {
-    const c = r.f64(), t = r.f64();
-    if (!Number.isFinite(c) || !Number.isFinite(t)) return false;
-    o.cooldown[i] = c; o.reloadTimer[i] = t;
+    const c = r.f64(), t = r.f64(), ra = r.f64(), ri = r.f64(), sw = r.f64();
+    if (!Number.isFinite(c) || !Number.isFinite(t) || !(ra >= 0 && ra <= 1) || !Number.isFinite(ri) || !Number.isFinite(sw)) return false;
+    o.cooldown[i] = c; o.reloadTimer[i] = t; o.raise[i] = ra; o.raiseIdle[i] = ri; o.swingTimer[i] = sw;
   }
   return r.ok;
 }

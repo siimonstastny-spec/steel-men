@@ -8,10 +8,15 @@
 //     (room.getPeers()). Until it opens - or when it cannot be created - fast messages go over a reliable Trystero
 //     binary action instead (NET.p2p.fastAction), so a match works either way (fastKind(peer) says which);
 //   - errors carry an i18n key (err.i18nKey); the UI translates it (this module imports only config/net.js).
+//   - block C7d: an "open" unreliable channel is not proof that it carries data (a negotiated channel opens on each end
+//     by itself - if the two ends sit on different connections or one end never created it, everything sent on it is
+//     lost without an error). It is trusted only while data arrives on it (NET_LINK.fastVerifyMs); until then every
+//     fast message also goes over the reliable path (the receivers drop duplicates by tick / sequence);
+//   - linkKind(peerId): 'direct' | 'relay' (TURN) from the connection's selected ICE candidate pair (lobby display).
 // Facts kept from the RTS adapter: Trystero has no presence (we send it as an action on every change and to each new
 // peer); Trystero never echoes our own messages; a peer joins (onPeerJoin) once its data channel is up; relay sockets
 // are module-wide and stay open for the life of the page.
-import { NET, NET_LIMITS } from '../../config/net.js';
+import { NET, NET_LIMITS, NET_LINK } from '../../config/net.js';
 import { ChannelBase } from './channelBase.js';
 
 const LIB_DIR = new URL('../../../vendor/trystero/', import.meta.url).href;
@@ -74,6 +79,9 @@ function waitForRelay(lib, timeoutMs, isCancelled) {
   });
 }
 
+/** [C7d] The unreliable channel of a peer carried data recently (only then is it trusted alone) */
+const fastVerified = (p) => p.dcOpen && p.dcHeardAt >= 0 && Date.now() - p.dcHeardAt <= NET_LINK.fastVerifyMs;
+
 class P2PChannel extends ChannelBase {
   constructor(transport, name, room, lib) {
     super(transport.selfId);
@@ -113,7 +121,22 @@ class P2PChannel extends ChannelBase {
     for (const id of this.remote.keys()) this.#fastTo(id, bytes);
   }
 
-  fastKind(peerId) { return this.remote.get(peerId)?.dcOpen ? 'unreliable' : 'reliable'; }
+  fastKind(peerId) { const p = this.remote.get(peerId); return p && fastVerified(p) ? 'unreliable' : 'reliable'; }
+
+  /** [C7d] 'direct' | 'relay' (TURN) | null: the connection's selected ICE candidate pair */
+  async linkKind(peerId) {
+    if (this.closed || typeof this.room.getPeers !== 'function') return null;
+    const pc = this.room.getPeers()[peerId];
+    if (!pc || typeof pc.getStats !== 'function') return null;
+    const report = await pc.getStats();
+    let pairId = null;
+    report.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pairId = s.selectedCandidatePairId; });
+    let pair = pairId ? report.get(pairId) : null;
+    if (!pair) report.forEach((s) => { if (!pair && s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+    if (!pair) return null;
+    const local = report.get(pair.localCandidateId), remote = report.get(pair.remoteCandidateId);
+    return local?.candidateType === 'relay' || remote?.candidateType === 'relay' ? 'relay' : 'direct';
+  }
 
   peers() {
     const list = [this.selfPeer()];
@@ -158,7 +181,8 @@ class P2PChannel extends ChannelBase {
     this.stats.fastOut++;
     this.stats.fastBytesOut += bytes.byteLength;
     if (p.dcOpen) {
-      try { p.dc.send(bytes); return; } catch { p.dcOpen = false; }   // fall through to the reliable path
+      try { p.dc.send(bytes); } catch { p.dcOpen = false; }
+      if (p.dcOpen && fastVerified(p)) return;   // [C7d] data arrives on it: no copy over the reliable path
     }
     // Trystero may send asynchronously: give it a copy (the caller reuses its buffer) - fallback path only
     swallow(this.fastAction.send(bytes.slice(), { target: id }), 'fast');
@@ -175,7 +199,7 @@ class P2PChannel extends ChannelBase {
       dc.onopen = () => { if (!this.closed) { p.dcOpen = true; clearTimeout(p.dcTimer); } };
       dc.onclose = () => { p.dcOpen = false; };
       dc.onerror = () => { p.dcOpen = false; };
-      dc.onmessage = (e) => this.#receiveFast(id, e.data);
+      dc.onmessage = (e) => { p.dcHeardAt = Date.now(); this.#receiveFast(id, e.data); };
       p.dc = dc;
       if (dc.readyState === 'open') p.dcOpen = true;
       // never opened: stay on the reliable path (logged once)
@@ -193,6 +217,7 @@ class P2PChannel extends ChannelBase {
     }
     p.dc = null;
     p.dcOpen = false;
+    p.dcHeardAt = -1;
   }
 
   #receiveFast(from, data) {
@@ -247,7 +272,7 @@ class P2PChannel extends ChannelBase {
     this.#sendPresence(id, true);
     this.#flushOutbox(id);
     if (this.remote.has(id)) return;
-    const p = { presence: {}, dc: null, dcOpen: false, dcTimer: 0 };
+    const p = { presence: {}, dc: null, dcOpen: false, dcTimer: 0, dcHeardAt: -1 };
     this.remote.set(id, p);
     this.#openFast(id, p);
     this.emitPeers([this.peerEntry(id, p.presence, false)], [], []);
@@ -275,7 +300,7 @@ class P2PChannel extends ChannelBase {
     let p = this.remote.get(id);
     const joined = !p;
     if (joined) {
-      p = { presence: {}, dc: null, dcOpen: false, dcTimer: 0 };
+      p = { presence: {}, dc: null, dcOpen: false, dcTimer: 0, dcHeardAt: -1 };
       this.remote.set(id, p);
       this.#openFast(id, p);
     } else if (JSON.stringify(clean) === JSON.stringify(p.presence)) return;

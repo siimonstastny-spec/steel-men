@@ -111,6 +111,9 @@ export class PacketReader {
 
   get remaining() { return this.end - this.pos; }
 
+  /** Byte at an absolute offset without moving the read position (0 past the end) */
+  peekU8(offset) { return this.view && offset < this.end ? this.view.getUint8(offset) : 0; }
+
   /** Reads a writer's own buffer again from the start (no new DataView): local round trips (quantizeCommand) */
   rewind(writer) {
     if (this.view?.buffer !== writer.buffer) this.view = writer.view;

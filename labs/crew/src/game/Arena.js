@@ -26,15 +26,18 @@
 // reactor (audio) -> diagnostics (mech models, parts of the loadout) -> sensors (balance, arena) -> targets (map models) ->
 // link (network: first snapshot of the host). Until the shutter has opened the match does not run (single player) / the mech
 // stands (network) and the input is off. Round end, destruction and Exit power the systems down (shutter closes) first; a new
-// round wakes them up again (short start).
+// round wakes them up again (short start). The start / power-down sounds come from the sequence (onSound -> audio.playBoot).
+// Block C11: the pause card has a Settings button (PauseSettings = the menu's SettingsScreen over the game). Saved settings apply
+// at once: controls (shared object), aim assist, legs mode, touch layout, left-handed, keys, volumes, spark density.
 
 import {
   ARENA_SIM, MECH_SHAPE, ARENA_RULES, ARENA_VIEW, ARENA_FX, MECH_VIEW, COCKPIT_FRAME, COCKPIT_CONSOLE,
   CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS, ARENA_KEY_DEFAULTS, NET_ARENA, AIM_ASSIST,
-  BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW,
+  BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW, INGAME_SETTINGS,
 } from '../config.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
-import { onSettingsChange, getProgress } from '../core/Profile.js';   // [C8] live aim assist / legs mode; [C9] active loadout names
+import { onSettingsChange, getControls, getProgress } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
+import { resolveKeybindings } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs
 import { hangarDataNow } from '../ui/HangarContext.js';
 import { partName } from '../ui/HangarFormat.js';
 import { BootSequence } from './BootSequence.js';
@@ -54,6 +57,7 @@ import { ModelLibrary } from '../view/assets/ModelLibrary.js';
 import { ArenaAudio } from '../audio/ArenaAudio.js';
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
+import { PauseSettings } from './PauseSettings.js';
 
 const BALANCE_URL = new URL('../../data/balance.json', import.meta.url);
 const MS = 1000;   // ms per second ([C9] fail-exit timer)
@@ -135,12 +139,14 @@ export async function mountArena({
   root.appendChild(inputLayer);
   container.appendChild(root);
 
-  let boot = new BootSequence({ net: !!net });
+  let audio = null;   // the arena's sounds (the shared ArenaAudio or its own), set below
+  const onBootSound = (id) => audio?.playBoot?.(id);   // [C11] sounds of the cockpit start / power-down (BOOT_SOUNDS -> data/sounds.json "boot"); volumes follow the settings
+  let boot = new BootSequence({ net: !!net, onSound: onBootSound });
   let bootView = new BootView(root, boot, { t: tr });
   let booted = false;          // the shutter has opened: the player may act (until then: no match / input)
 
   let balance, match, arenaData, netSetup = null, driver = null;
-  let library = null, models = null, audio = null;
+  let library = null, models = null;
   try {
     // reactor: RTS models (block C2M) start loading in the background, sounds (block C5) come up; one library for all rounds of
     // this arena, disposed after the view
@@ -167,7 +173,7 @@ export async function mountArena({
     }
 
     driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
-      : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, () => onHostLost());
+      : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, (key) => (key ? endMatch(key) : onHostLost()));
     boot.done('sensors');
     models = { library, arenaId: match.arena, mechTypes: mechModelTypes(driver.sim, balance, arenaData) };
 
@@ -245,6 +251,7 @@ export async function mountArena({
   let hud = null;
   let touchView = null;
   let overlay = null;
+  let settingsLayer = null;   // [C11] the Settings screen over the pause card
   try {
     input = new InputManager({
       element: inputLayer, keybindings: binds, controls, inputCfg: ARENA_INPUT, layoutCfg: CONTROL_LAYOUT,
@@ -271,14 +278,22 @@ export async function mountArena({
       onResume: () => resume(),
       onRestart: () => restart(),
       onExit: () => exitArena(),
+      onSettings: () => openSettings(),   // [C11]
     });
     overlay.root.style.zIndex = String(BOOT_VIEW.overlayZIndex);   // [C9] the cards stay usable above the shutter (round over after a shutdown)
+    settingsLayer = new PauseSettings(root, {   // [C11] Back / Esc: the pause card is in front again
+      onClose: () => {
+        lockLostAt = performance.now();   // the Esc that closed the screen also reaches the pause key: debounced like a pointer lock loss
+        overlay.focusSettings();
+        needsDraw = true;
+      },
+    });
     input.setEnabled(false);   // [C9] until the shutter has opened (onBooted)
     root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [overlay, touchView, hud, view, input, bootView, boot, library, driver]) {
+    for (const part of [settingsLayer, overlay, touchView, hud, view, input, bootView, boot, library, driver]) {
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
     if (sharedAudio) audio.reset(); else audio.dispose();
@@ -300,12 +315,55 @@ export async function mountArena({
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', resize);
 
-  // [C8] settings saved while the arena runs (menu over the paused game): aim assist level and legs mode apply at once
-  const offSettings = onSettingsChange((s) => {
-    if (disposed || !s?.controls) return;
-    const c = mergeControls(s.controls);
-    if (c.aimAssist !== controls.aimAssist) { controls.aimAssist = c.aimAssist; controller.setAimAssist(AIM_ASSIST, c.aimAssist); }
-    if (c.legsMode !== controls.legsMode) { controls.legsMode = c.legsMode; controller.setLegsMode(c.legsMode); }
+  // [C8, C11] settings saved while the arena runs (the Settings screen over the pause card): they apply at once.
+  // The `controls` object is shared with the input sources and the view, so changing it in place reaches them all (mouse /
+  // touch / gyro sensitivity, invert, walk bob, gyro mode); aim assist and legs mode live in the controller; the touch layout
+  // is recomputed; keys are rebuilt in the keyboard source; volumes follow in main.js (shared audio) or here (own audio).
+  function applyControls(next) {
+    let layoutChanged = false;
+    for (const k of Object.keys(CONTROLS_DEFAULTS)) {
+      if (controls[k] === next[k]) continue;
+      controls[k] = next[k];
+      if (k === 'aimAssist') controller.setAimAssist(AIM_ASSIST, next[k]);
+      else if (k === 'legsMode') controller.setLegsMode(next[k]);
+      else if (INGAME_SETTINGS.layoutKeys.includes(k)) layoutChanged = true;
+    }
+    if (!layoutChanged) return;
+    root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
+    resize();   // touch layout (scale, left-handed, fire buttons) + the view
+  }
+
+  /** Remapped keys (src/input is not part of block C11): the keyboard source's code map is rebuilt here; a KeyboardMouseSource
+   *  with its own setKeybindings() (proposal in docs/notes/c11-pause-settings.md) takes over */
+  function applyKeybindings(next) {
+    const km = input.keyboardMouse;
+    if (typeof km.setKeybindings === 'function') { km.setKeybindings(next); return; }
+    km.releaseAll();
+    km.codeActions.clear();
+    for (const [action, codes] of Object.entries(next)) {
+      if (!(action in km.held)) continue;   // the source knows only the actions of the arena
+      for (const code of codes || []) {
+        if (!code) continue;
+        const list = km.codeActions.get(code);
+        if (list) list.push(action); else km.codeActions.set(code, [action]);
+      }
+    }
+  }
+
+  /** Effect density: the spark count follows at once (EffectsView.sparkScale; its buffers keep the size of the arena start, so a
+   *  higher density than at the start is capped). The rest of the effect density applies to the next arena (hint in the screen). */
+  function applyEffectScale() {
+    const fx = view.effects;
+    if (fx && typeof fx.sparkScale === 'number') fx.sparkScale = effectScale();   // Graphics.js has already taken the new value (it listens first)
+  }
+
+  const offSettings = onSettingsChange((s, patch) => {
+    if (disposed || !s) return;
+    applyControls(mergeControls(getControls(s)));
+    if (patch?.keybindings !== undefined) applyKeybindings(mergeKeybindings(resolveKeybindings(s.keybindings)));
+    if (s.audio && !sharedAudio) audio.setVolumes(s.audio);
+    applyEffectScale();
+    needsDraw = true;
   });
 
   // ---------------------------------------------------------------- pause / round
@@ -320,8 +378,14 @@ export async function mountArena({
     needsDraw = true;
   }
 
+  /** [C11] Pause card -> Settings button: the Settings screen opens over the pause card (the game stays paused / covered) */
+  function openSettings() {
+    if (!paused || disposed || ended || exiting || settingsLayer.visible) return;
+    settingsLayer.show();
+  }
+
   function resume() {
-    if (!paused || disposed || ended || sim.phase !== PHASE.PLAYING) return;
+    if (!paused || disposed || ended || sim.phase !== PHASE.PLAYING || settingsLayer.visible) return;
     paused = false;
     overlay.hide();
     audio.resume();               // in a click / key handler: the browser lets the suspended context start
@@ -339,6 +403,7 @@ export async function mountArena({
     audio.reset();
     audio.resume();
     audio.unlock();
+    settingsLayer.close();   // [C11]
     overlay.hide();
     roundOverShown = false;
     paused = false;
@@ -378,7 +443,7 @@ export async function mountArena({
     input.setEnabled(false);
     bootView.dispose();
     boot.dispose();
-    boot = new BootSequence({ net: isNet, timing: { ...BOOT_TIMING, minSeconds: BOOT_TIMING.restartMinSeconds } });
+    boot = new BootSequence({ net: isNet, timing: { ...BOOT_TIMING, minSeconds: BOOT_TIMING.restartMinSeconds }, onSound: onBootSound });
     for (const s of BOOT_STEPS) boot.done(s.id);
     boot.setDiagnostics(bootDiagnostics());
     bootView = new BootView(root, boot, { t: tr });
@@ -392,10 +457,12 @@ export async function mountArena({
     const result = roundResult();   // read before the shutdown (dispose comes after onExit)
     if (boot.phase !== BOOT_PHASE.OPEN) { onExit?.(result); return; }   // still starting / already powered down: leave at once
     exiting = true;
+    settingsLayer.close();   // [C11]
     overlay.hide();
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
+    if (paused) audio.resume();   // [C11] Exit from the pause card (a click: the browser lets the sound start): the power-down is heard
     boot.shutdown('exit').then(() => { if (!disposed) onExit?.(result); });
   }
 
@@ -431,6 +498,7 @@ export async function mountArena({
   function showRoundOver() {
     roundOverShown = true;
     paused = false;
+    settingsLayer.close();   // [C11] a network round can end while the player is in Settings
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
@@ -450,6 +518,7 @@ export async function mountArena({
     if (ended || disposed) return;
     ended = true;
     paused = false;
+    settingsLayer.close();   // [C11]
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
@@ -528,7 +597,9 @@ export async function mountArena({
       if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) needsDraw = true;   // the cockpit lives behind the opening shutter
     }
 
-    if (booted && a.pause && sim.phase === PHASE.PLAYING && !ended && !exiting && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
+    // [C11] while the Settings screen is open the pause key / button belongs to it (Esc = Back, see PauseSettings)
+    if (booted && a.pause && !settingsLayer.visible && sim.phase === PHASE.PLAYING && !ended && !exiting
+      && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
       if (!paused) pause();
       // PC: Esc in the pause only focuses Continue - resuming needs a click (pointer lock wants a user activation)
       else if (input.pauseFromKeyboard) overlay.focusDefault();
@@ -607,6 +678,7 @@ export async function mountArena({
     document.removeEventListener('visibilitychange', onVisibility);
     setRegulationActive(false);
     input.dispose();
+    settingsLayer.dispose();   // [C11] before the pause card: closes the Settings screen (its window listeners)
     overlay.dispose();
     touchView.dispose();
     hud.dispose();

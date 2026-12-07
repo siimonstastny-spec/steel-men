@@ -69,7 +69,12 @@ export function createMech(spawn, index) {
       dryLatched: false,    // DRY_FIRE already reported for this pull
       firedTick: -1,        // last tick this arm fired (HUD / view)
       swingHeld: false,     // melee: trigger held last tick (one strike per press)
-      beamOn: false,        // laser: beam on this tick; beam from (beamS*) to (beam*) for the view
+      // [C13] arm raise (stepArmRaise): 0 = hanging along the body .. 1 = up and aiming (only then it fires)
+      raise: 0,
+      raiseIdle: 0,         // seconds without trigger (the arm lowers after world.armRaise.holdSeconds)
+      swingTimer: -1,       // melee: wind-up left of the pending blow (s), -1 = none
+      raiseShot: false,     // shot weapons: a press on a lowered arm commits one shot once it is up (like a blow)
+      beamOn: false,       // laser: beam on this tick; beam from (beamS*) to (beam*) for the view
       beamHit: -1,          // laser: body under the beam (accuracy counts once per body)
       beamSX: 0, beamSY: 0, beamSZ: 0, beamX: 0, beamY: 0, beamZ: 0,
     });
@@ -145,6 +150,7 @@ export function resetMech(m) {
     a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0;
     a.trigger = false; a.dryLatched = false; a.firedTick = -1;
     a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
+    a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
   }
   resetLock(m);
   resetMechStats(m.stats);
@@ -282,9 +288,32 @@ function collideBody(sim, p) {
   p.z = clamp(p.z, -lim, lim);
 }
 
+const RAISE_SNAP = 1e-6;   // [C13] arm raise within this of 1 / 0 counts as fully up / down (float sums of dt)
+
 // scratch (module constants, reused)
 const aim = createAim();
 const muzzle = { x: 0, y: 0, z: 0 };
+
+/**
+ * [C13] Arm raise, like the RTS attack (attackTime x hitAt): the trigger (or a pending melee blow / committed shot)
+ * brings a hanging arm up over weapon.raiseSeconds; it fires only once fully up (arm.raise = 1). Without trigger for
+ * armRaise.holdSeconds it lowers over armRaise.lowerSeconds. Deterministic, part of the state hash.
+ */
+export function stepArmRaise(sim, arm, dt) {
+  const w = arm.weapon;
+  if (arm.trigger || arm.swingTimer >= 0 || arm.raiseShot) {
+    arm.raiseIdle = 0;
+    const r = w.raiseSeconds > 0 ? arm.raise + dt / w.raiseSeconds : 1;
+    arm.raise = r >= 1 - RAISE_SNAP ? 1 : r;   // snap: a raise of exactly n ticks must not miss 1 by a rounding error
+    return;
+  }
+  const R = sim.world.armRaise;
+  if (arm.raiseIdle < R.holdSeconds) arm.raiseIdle += dt;   // bounded: stops counting once the hold is over
+  if (arm.raise > 0 && arm.raiseIdle >= R.holdSeconds - RAISE_SNAP) {
+    const r = R.lowerSeconds > 0 ? arm.raise - dt / R.lowerSeconds : 0;
+    arm.raise = r <= RAISE_SNAP ? 0 : r;
+  }
+}
 
 /** Lock, then the arms of one mech: triggers, cooldowns, magazines, firing (after all bodies moved this tick) */
 export function stepMechWeapons(sim, p, cmd, dt) {
@@ -298,8 +327,17 @@ export function stepMechWeapons(sim, p, cmd, dt) {
     const w = arm.weapon;
     if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off
     arm.trigger = arm.alive && cmd[arm.mount.trigger] === true;
-    if (!arm.alive) { arm.reloadTimer = 0; beamOff(sim, p, arm); continue; }   // a shot-off laser arm stops its beam
+    if (!arm.alive) {   // a shot-off laser arm stops its beam, a pending blow is lost
+      arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false;
+      beamOff(sim, p, arm);
+      continue;
+    }
     if (!arm.trigger) arm.dryLatched = false;
+    // [C13] a press while the arm is still coming up commits one shot (released early, it still fires once up);
+    // own-step types (melee wind-up, laser beam) keep their own rule
+    if (p.overheated || arm.reloadTimer > 0 || arm.handler.step) arm.raiseShot = false;
+    else if (arm.trigger && arm.raise < 1) arm.raiseShot = true;
+    stepArmRaise(sim, arm, dt);
 
     if (arm.reloadTimer > 0) {
       arm.reloadTimer -= dt * p.fireRateFactor;
@@ -312,8 +350,8 @@ export function stepMechWeapons(sim, p, cmd, dt) {
     if (arm.handler.step && arm.handler.step(sim, p, arm, arm.trigger, dt)) continue;
     arm.cooldown -= dt;
 
-    const blocked = p.overheated || arm.reloadTimer > 0;
-    if (!arm.trigger || blocked) {
+    const blocked = p.overheated || arm.reloadTimer > 0 || arm.raise < 1;   // [C13] a lowered arm comes up first
+    if (!(arm.trigger || arm.raiseShot) || blocked) {
       if (arm.cooldown < 0) arm.cooldown = 0;
       if (arm.trigger && p.overheated && !arm.dryLatched) {
         arm.dryLatched = true;
@@ -336,6 +374,7 @@ export function stepMechWeapons(sim, p, cmd, dt) {
       arm.firedTick = sim.tick;
       arm.cooldown += w.fireInterval / p.fireRateFactor;   // weapons energy: faster cycling
       shots++;
+      arm.raiseShot = false;
       p.heat += w.heatPerShot;
       checkHeat(sim, p);
       if (w.magazine > 0 && --arm.ammo <= 0) {
@@ -347,6 +386,7 @@ export function stepMechWeapons(sim, p, cmd, dt) {
           arm.ammo = w.magazine;
         }
       }
+      if (!arm.trigger) break;   // [C13] a committed shot (trigger already released): just the one
     }
     if (arm.cooldown < -w.fireInterval) arm.cooldown = 0;   // capped by maxShotsPerTick: never bank more shots
   }

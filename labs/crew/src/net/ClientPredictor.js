@@ -4,6 +4,7 @@
 // rewound to the host's state at the snapshot tick and the commands the host has not applied yet are replayed. The
 // visible jump of that correction is kept as an offset that decays (NET_PREDICT.correctionSeconds), large errors snap.
 // Block C7c: the own arms are predicted too (trigger, cooldown, magazine, reload, heat per shot - as stepMechWeapons):
+// (block C13: arm raise too - a shot only with the arm up, a press on a lowered arm commits one shot, melee wind-up)
 // a shot the host will fire is queued at once as a predicted FIRE (muzzle flash, recoil, sound without the round
 // trip; NetMirror matches the host's FIRE later and drops it). The rewind restores the arms from the snapshot and the
 // replay never queues a tick twice (firedUntil). The weapon timers come bit-exact (protocol v4, writeOwnTimers), so
@@ -17,7 +18,7 @@
 //   on a new snapshot: pred.reconcile(snap, client)       // client.commandAt(tick) = own command history
 //   every frame: pred.update(dt); pred.writeTo(mirror.mechs[me]);
 
-import { createMech, resetMech, stepMechBody } from '../sim/mech.js';
+import { createMech, resetMech, stepArmRaise, stepMechBody } from '../sim/mech.js';
 import { addHeat } from '../sim/heat.js';
 import { WEAPON_TYPES } from '../sim/weapons.js';
 import { eyePosition, muzzlePoint } from '../sim/aim.js';
@@ -134,39 +135,51 @@ export class ClientPredictor {
       if (arm.alive && m.partHp[arm.mount.part] <= 0) arm.alive = false;   // part shot off (as stepMechWeapons)
       const trigger = arm.alive && cmd[arm.mount.trigger] === true;
       arm.trigger = trigger;
-      if (!arm.alive) { arm.reloadTimer = 0; arm.beamOn = false; continue; }
+      if (!arm.alive) { arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; arm.beamOn = false; continue; }
+      // [C13] arm raise as stepMechWeapons: a press on a lowered arm commits one shot; fire only with the arm up
+      if (m.overheated || arm.reloadTimer > 0 || arm.handler.step) arm.raiseShot = false;
+      else if (trigger && arm.raise < 1) arm.raiseShot = true;
+      stepArmRaise(ctx, arm, dt);
       if (arm.reloadTimer > 0) {
         arm.reloadTimer -= dt * m.fireRateFactor;
         if (arm.reloadTimer <= 0) { arm.reloadTimer = 0; arm.ammo = w.magazine; }
       }
-      if (arm.handler === WEAPON_TYPES.melee) {   // one strike per press (weapons.js stepMelee)
+      if (arm.handler === WEAPON_TYPES.melee) {   // a press winds up one blow, it lands up and wound (weapons.js stepMelee)
         if (arm.cooldown > 0) arm.cooldown -= dt;
         const press = trigger && !arm.swingHeld;
         arm.swingHeld = trigger;
-        if (m.overheated || !press || arm.cooldown > 0) continue;
+        if (m.overheated) { arm.swingTimer = -1; continue; }
+        if (arm.swingTimer < 0) {
+          if (!press || arm.cooldown > 0) continue;
+          arm.swingTimer = w.windupSeconds;
+        } else arm.swingTimer = Math.max(0, arm.swingTimer - dt);
+        if (arm.swingTimer > 0 || arm.raise < 1) continue;
+        arm.swingTimer = -1;
         if (live) this.#shot(i, tick);
         arm.cooldown = w.fireInterval / m.fireRateFactor;
         addHeat(ctx, m, w.heatPerShot);
         continue;
       }
       if (arm.handler === WEAPON_TYPES.laser) {   // FIRE when the beam switches on (weapons.js stepLaser)
-        const on = trigger && !m.overheated;
+        const on = trigger && !m.overheated && arm.raise >= 1;
         if (on && !arm.beamOn && live) this.#shot(i, tick);
         arm.beamOn = on;
         if (on) addHeat(ctx, m, w.heatPerSec * dt);
         continue;
       }
       arm.cooldown -= dt;
-      if (!trigger || m.overheated || arm.reloadTimer > 0) { if (arm.cooldown < 0) arm.cooldown = 0; continue; }
+      if (!(trigger || arm.raiseShot) || m.overheated || arm.reloadTimer > 0 || arm.raise < 1) { if (arm.cooldown < 0) arm.cooldown = 0; continue; }
       let shots = 0;
       while (arm.cooldown <= 0 && shots < this.maxShots && !m.overheated && arm.reloadTimer <= 0) {
         if (live) this.#shot(i, tick);
         arm.cooldown += w.fireInterval / m.fireRateFactor;
         shots++;
+        arm.raiseShot = false;
         addHeat(ctx, m, w.heatPerShot);
         if (w.magazine > 0 && --arm.ammo <= 0) {
           if (w.reloadTime > 0) { arm.ammo = 0; arm.reloadTimer = w.reloadTime; } else arm.ammo = w.magazine;
         }
+        if (!trigger) break;   // a committed shot (trigger already released): just the one
       }
       if (arm.cooldown < -w.fireInterval) arm.cooldown = 0;
     }
@@ -269,6 +282,7 @@ export class ClientPredictor {
       // a reload under the wire's resolution still counts (flag), else ammo 0 would "fire" and start a new reload
       a.reloadTimer = b.reloading ? Math.max(b.reloadTimer, RELOAD_EPS) : 0;
       a.cooldown = b.cooldown; a.beamOn = b.beamOn;
+      a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13]
     }
     // exact weapon timers, heat and energy split (fire rate / cooling factors) of the own mech (protocol v4): the
     // replay then fires on the host's ticks, also where a cooldown runs out exactly on a tick
@@ -277,7 +291,11 @@ export class ClientPredictor {
       m.heat = ot.heat;
       m.energy.shield = ot.energy[0]; m.energy.weapons = ot.energy[1]; m.energy.move = ot.energy[2];
       const nt = Math.min(ot.count, na);
-      for (let i = 0; i < nt; i++) { m.arms[i].cooldown = ot.cooldown[i]; m.arms[i].reloadTimer = ot.reloadTimer[i]; }
+      for (let i = 0; i < nt; i++) {
+        const a = m.arms[i];
+        a.cooldown = ot.cooldown[i]; a.reloadTimer = ot.reloadTimer[i];
+        a.raise = ot.raise[i]; a.raiseIdle = ot.raiseIdle[i]; a.swingTimer = ot.swingTimer[i];   // [C13] the first shot's tick
+      }
     }
     // replay the commands the host has not applied yet: up to the client's command clock (it may be ahead of this
     // copy right after a new round reset it); none once the round is over (host tick frozen)
@@ -335,6 +353,7 @@ export class ClientPredictor {
       const a = dst.arms[i], b = m.arms[i];
       if (!a.alive) continue;
       a.trigger = b.trigger; a.ammo = b.ammo; a.reloadTimer = b.reloadTimer; a.cooldown = b.cooldown;
+      a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13] arm pose
     }
     dst.legCos = Math.cos(dst.legYaw); dst.legSin = Math.sin(dst.legYaw);
     const t = dst.legYaw + dst.twist;

@@ -4,7 +4,8 @@
 // cockpitModels.js). The rigs live in their own small scene whose root follows the world camera every frame
 // (syncToCamera), drawn after the world over a cleared depth buffer: walls never cut the arms, and bob / shake / recoil
 // of the view carry them along. All motion is procedural and purely visual:
-//   recoil (per weapon type), fist punch (wind-up, strike, hold, return), autocannon barrel spin, laser emitter glow,
+//   raise (C13: hanging along the body at rest, up to aim from the simulation's arm.raise, fist wind-up from its
+//   swing timer - setRaise / setWindup), recoil (per weapon type), fist punch (wind-up, strike, hold, return), autocannon barrel spin, laser emitter glow,
 //   muzzle flash, walk sway + torso-turn lag, hit jolt; a shot-off arm disappears (the caller adds sparks).
 // Graphics: cylinder segments and sway amount follow the effect density tier; no allocation per frame.
 
@@ -12,29 +13,49 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp } from '../../sim/math.js';
 import { qualityTier } from './screens.js';
+import { paintColor } from './modelParts.js';
 
 export const ARM_SIDES = ['L', 'R'];
 const SIDE_SIGN = [-1, 1];   // mount 0 = left arm (sim mount muzzle x < 0), mount 1 = right
 const FLASH_TYPES = new Set(['rapid', 'projectile', 'missile']);
 const MAT_SLOTS = ['body', 'dark', 'glow', 'spin'];
+const MODEL_JOINTS = ['shoulder', 'elbow', 'wrist', 'weapon'];   // looked up along the chain inside one arm
+const HAND_TYPES = new Set(['melee', 'none']);   // with a model arm its own fist is the weapon (placeholder hidden)
+const TEAM_PREFIX = /^team/i;                     // model material slots by name prefix (body*, dark*, team*)
 
 // scratch
 const _m = new THREE.Matrix4();
 const _e = new THREE.Euler();
 const _v = new THREE.Vector3();
+const _c = new THREE.Color();
 
 const smooth = (t) => t * t * (3 - 2 * t);
+
+/**
+ * First node in `root`'s subtree named `name` or `name_<n>`: GLTFLoader makes node names unique, so the second arm's
+ * joints load as shoulder_1, elbow_1, ... (load time only)
+ */
+function findNode(root, name) {
+  if (!root) return null;
+  const re = new RegExp(`^${name}(_\\d+)?$`);
+  let hit = null;
+  root.traverse((o) => { if (!hit && re.test(o.name)) hit = o; });
+  return hit;
+}
 
 export class ArmsView {
   /**
    * @param {{ camera: THREE.PerspectiveCamera, cfg: object, shapes: object, effectScale: number, rng: object }} o
-   *   cfg = COCKPIT_ARMS, shapes = COCKPIT_WEAPONS, rng = the view's PRNG (never the simulation's)
+   *   cfg = COCKPIT_ARMS, shapes = COCKPIT_WEAPONS, rng = the view's PRNG (never the simulation's),
+   *   teamColor = own team paint (0xRRGGBB; model materials team* are multiplied by it; null = unpainted)
    */
-  constructor({ camera, cfg, shapes, effectScale = 1, rng }) {
+  constructor({ camera, cfg, shapes, effectScale = 1, rng, teamColor = null }) {
     this.camera = camera;
     this.cfg = cfg;
     this.shapes = shapes;
     this.rng = rng;
+    this.teamColor = teamColor === null || teamColor === undefined ? null : paintColor(new THREE.Color(teamColor), new THREE.Color());
+    this.teamMats = new Map();   // model material -> its team-painted clone (owned here)
     const tier = qualityTier(effectScale);
     this.tier = tier;
     this.segments = cfg.segments[tier] ?? cfg.segments.full;
@@ -62,6 +83,9 @@ export class ArmsView {
     this.weaponGeo = new Map();   // shape key -> { body, dark, glow, spin } merged geometries (null = none)
     this.models = null;           // loaded GLB parts (applyModels)
 
+    this.band = { x: 0, y: 0 };       // muzzle anchor of this aspect ratio (cfg.aspectBands)
+    this.gripBand = { x: 0, y: 0 };   // fist anchor of a model arm holding a gun (cfg.model.gripBands)
+    this.ownGeos = [];                // merged model geometries (applyModels), disposed here
     this.arms = [this.makeArm(0), this.makeArm(1)];
     this.lostAt = new THREE.Vector3();
     this.hitT = 0;
@@ -98,9 +122,15 @@ export class ArmsView {
     return {
       index: i, side: SIDE_SIGN[i], arm, shoulder, elbow, wrist, weapon, muzzle, flash, glowMat,
       placeholders: [upper, fore], parts: [], spin: null, modelBarrels: null, type: null,
-      baseX: 0, baseY: 0, baseZ: c.rootZ,
+      model: false, modelParts: [],   // C12: model arm loaded (its fist holds the weapon), its mesh copies
+      weaponHome: new THREE.Vector3(), weaponBase: new THREE.Vector3(),   // weapon node: file position / with grip
+      gripLocal: new THREE.Vector3(), held: false,   // fist grip in the wrist; a model fist holding a gun (layout anchor)
+      aimPitch: c.restPitch, aimInward: c.inward, aimBend: c.elbowBend,   // aiming pose (raise 1) of this arm
+      baseX: 0, baseY: 0, baseZ: c.rootZ, dropY: 0,
       kick: 0, kickPitch: 0, punchT: -1, flashT: 0, glow: 0, beam: false, spinRate: 0, spinHold: 0,
       lagX: 0, lost: false,
+      raise: 0, raiseTarget: 0,   // [C13] drawn raise (0 = hanging .. 1 = aiming) following the sim's arm.raise
+      windup: 0, wound: false,    // [C13] sim melee wind-up progress 0..1; wound = this blow was wound up by the sim
     };
   }
 
@@ -151,7 +181,9 @@ export class ArmsView {
     a.type = key;
     const shape = this.shapes[key];
     const model = this.models?.weapons?.[key] ?? null;
+    const hand = a.model && !model && HAND_TYPES.has(key);   // C12: the model arm's own fist, no placeholder
     if (model) this.attachModel(a, model);
+    else if (hand) a.muzzle.position.fromArray(this.cfg.model.fistMuzzle);
     else {
       const g = this.weaponGeometry(key);
       const add = (geo, mat, parent) => {
@@ -173,14 +205,41 @@ export class ArmsView {
       }
       a.muzzle.position.set(shape.muzzle[0], shape.muzzle[1], shape.muzzle[2]);
     }
-    a.weapon.scale.setScalar(this.cfg.weaponScale[key] ?? 1);
+    // held = a model arm with a gun in its fist (C12 QA): own size, aiming pose and placement by the fist (layout)
+    const M = this.cfg.model;
+    a.held = a.model && !hand && key !== 'shield';
+    const sizes = a.held ? M.weaponScale : this.cfg.weaponScale;
+    const scale = hand || model ? 1 : (sizes[key] ?? 1);
+    a.weapon.scale.setScalar(scale);
+    this.gripWeapon(a, key, scale, !model && !hand);
+    const aim = a.held ? M.aim : null;
+    a.aimPitch = aim?.pitch ?? this.cfg.restPitch;
+    a.aimInward = aim?.inward ?? this.cfg.inward;
+    a.aimBend = aim?.bend ?? this.cfg.elbowBend;
     const size = this.cfg.flash.size[key] ?? 0;
     a.flash.scale.set(size, size, size * 1.6);
     a.flash.position.z = -size * 0.6;
     a.flash.visible = false;
     a.flashT = 0;
     a.punchT = -1;
+    a.windup = 0;
+    a.wound = false;
     a.spinRate = 0;
+  }
+
+  /**
+   * C12: weapon node position. Placeholder arms: the wrist mount (weaponHome). A model arm holds a placeholder weapon
+   * in its fist: the weapon's handle point (cfg.model.weaponGrip, scaled) lands on the fist's grip (cfg.model.grip, x
+   * mirrored for the right arm); its own fist (melee / none) puts the muzzle on the fist; a shield stays on the mount.
+   */
+  gripWeapon(a, key, scale, placeholder) {
+    const M = this.cfg.model;
+    const b = a.weaponBase.copy(a.weaponHome);
+    a.gripLocal.set(M.grip[0] * -a.side, M.grip[1], M.grip[2]);   // grip x is the left arm's (side -1)
+    if (!a.model || key === 'shield') return;
+    b.copy(a.gripLocal);
+    const h = placeholder ? M.weaponGrip[key] : null;
+    if (h) b.set(b.x - h[0] * scale, b.y - h[1] * scale, b.z - h[2] * scale);
   }
 
   /** GLB weapon: a clone of its 'weapon' node under our weapon node; muzzle / barrels / glow found by name */
@@ -188,9 +247,9 @@ export class ArmsView {
     const copy = model.clone(true);
     a.weapon.add(copy);
     a.parts.push(copy);
-    const muzzle = copy.getObjectByName('muzzle');
+    const muzzle = findNode(copy, 'muzzle');
     if (muzzle) a.muzzle.position.copy(muzzle.position);
-    a.modelBarrels = copy.getObjectByName('barrels') ?? null;   // spins like the placeholder barrels
+    a.modelBarrels = findNode(copy, 'barrels');   // spins like the placeholder barrels
     copy.traverse((o) => {
       if (o.isMesh && o.material && /glow|emission/i.test(o.material.name)) o.material = a.glowMat;
     });
@@ -204,19 +263,20 @@ export class ArmsView {
     this.models = models;
     if (models?.arms) {
       for (const a of this.arms) {
-        const src = models.arms.getObjectByName(a.arm.name);
-        if (!src) continue;
-        for (const name of ['shoulder', 'elbow', 'wrist']) {
-          const from = src.getObjectByName(name);
-          const to = a[name];
-          if (!from) continue;
-          if (name !== 'shoulder') to.position.copy(from.position);
-          for (const child of from.children) {
-            if (!child.isMesh) continue;
-            const m = child.clone();
-            to.add(m);
-          }
+        const src = findNode(models.arms, a.arm.name);
+        // the joint chain inside this arm only (names may carry the loader's _<n> suffix, see findNode)
+        const from = {};
+        let parent = src;
+        for (const name of MODEL_JOINTS) { from[name] = findNode(parent, name); parent = from[name] ?? parent; }
+        if (!from.shoulder || !from.elbow || !from.wrist) continue;   // incomplete arm: keep the placeholders
+        for (const name of MODEL_JOINTS) {
+          const f = from[name];
+          if (!f) continue;
+          if (name === 'weapon') { a.weaponHome.copy(f.position); continue; }
+          if (name !== 'shoulder') a[name].position.copy(f.position);   // joint lengths come from the file
+          this.addModelMeshes(a, a[name], f);
         }
+        a.model = true;
         for (const p of a.placeholders) p.visible = false;
       }
     }
@@ -225,39 +285,153 @@ export class ArmsView {
     this.setLoadout(types);
   }
 
+  /**
+   * The mesh children of model joint `from` onto our joint `to`, merged per material (C12 QA, fewer draw calls): one
+   * geometry per material and joint, baked with each mesh's local transform, so the joint pivot stays. A group that
+   * cannot be merged (different vertex attributes) is added as shared-geometry clones. Load time only.
+   */
+  addModelMeshes(a, to, from) {
+    const groups = new Map();   // final material -> source meshes
+    for (const child of from.children) {
+      if (!child.isMesh || !child.material) continue;
+      const mat = TEAM_PREFIX.test(child.material.name ?? '') ? this.teamMaterial(child.material) : child.material;
+      let list = groups.get(mat);
+      if (!list) { list = []; groups.set(mat, list); }
+      list.push(child);
+    }
+    for (const [mat, list] of groups) {
+      let merged = null;
+      if (list.length > 1) {
+        const geos = list.map((m) => { m.updateMatrix(); return m.geometry.clone().applyMatrix4(m.matrix); });
+        merged = mergeGeometries(geos);
+        for (const g of geos) g.dispose();
+      }
+      if (merged) {
+        const m = new THREE.Mesh(merged, mat);
+        m.name = list[0].name;
+        this.ownGeos.push(merged);
+        to.add(m);
+        a.modelParts.push(m);
+        continue;
+      }
+      for (const src of list) {
+        const m = src.clone();
+        m.material = mat;
+        to.add(m);
+        a.modelParts.push(m);
+      }
+    }
+  }
+
+  /** Team-painted clone of a model material team* (its colour x the team paint; one per source, owned here) */
+  teamMaterial(source) {
+    if (!this.teamColor || !source.color) return source;
+    let m = this.teamMats.get(source);
+    if (!m) {
+      m = source.clone();
+      m.color.multiply(_c.copy(this.teamColor));
+      this.teamMats.set(source, m);
+    }
+    return m;
+  }
+
   // ------------------------------------------------------------------------------------------------ layout
 
-  /** Places both arm roots so the rest-pose muzzle lands at cfg.muzzleAt of the view (call on resize / fov change) */
+  /**
+   * Places both arm roots so the aiming-pose muzzle lands at (aspectBands x, muzzleAt(Type) y + band y) of the view
+   * (call on resize / fov change). A model fist holding a gun (C12 QA) is placed by its grip instead
+   * (cfg.model.gripBands: x / y of the fist), so forearm, fist and gun show above the console. The lowered pose (C13)
+   * is relative to this.
+   */
   layout() {
     const c = this.cfg;
     const cam = this.camera;
     const tanH = Math.tan((cam.fov * Math.PI) / 360);
+    this.aspectBand(c.aspectBands, cam.aspect, this.band);
+    this.aspectBand(c.model.gripBands, cam.aspect, this.gripBand);
     for (const a of this.arms) {
-      // rest pose, root at the origin: where does the muzzle end up?
+      // aiming pose (raise 1), root at the origin: where does the anchor (muzzle / fist grip) end up?
       a.arm.position.set(0, 0, 0);
-      this.pose(a, 0, 0, 0);
+      this.pose(a, 0, 0, 0, 1);
       a.arm.updateMatrixWorld(true);
-      _v.setFromMatrixPosition(a.muzzle.matrixWorld);
+      if (a.held) _v.copy(a.gripLocal).applyMatrix4(a.wrist.matrixWorld);
+      else _v.setFromMatrixPosition(a.muzzle.matrixWorld);
       this.root.worldToLocal(_v);
       const z = c.rootZ + _v.z;
       const hh = -z * tanH;
-      const at = c.muzzleAtType[a.type] ?? c.muzzleAt;
-      const ax = cam.aspect < c.narrowAspect ? c.narrowMuzzleX : at.x;
-      a.baseX = a.side * ax * hh * cam.aspect - _v.x;
-      a.baseY = at.y * hh - _v.y;
+      const band = a.held ? this.gripBand : this.band;
+      const atY = a.held ? 0 : (c.muzzleAtType[a.type] ?? c.muzzleAt).y;
+      a.baseX = a.side * band.x * hh * cam.aspect - _v.x;
+      a.baseY = (atY + band.y) * hh - _v.y;
       a.baseZ = c.rootZ;
-      a.arm.position.set(a.baseX, a.baseY, a.baseZ);
+      // lowered: the shoulder pivot goes `clearance` below the view's bottom edge at its depth, so the hanging arm (all
+      // of it below the pivot) stays out of the frame on every aspect ratio / fov / arm model
+      const L = c.lowered;
+      const bottom = (a.baseZ + L.back) * tanH;   // view's bottom edge (y) at the shoulder depth (z < 0)
+      a.dropY = Math.max(0, a.baseY - (bottom - L.clearance));
+      this.place(a, 0, 0, 0, a.raise);
+      this.pose(a, 0, a.kick, a.kickPitch, a.raise);
     }
   }
 
-  /** Joint angles of arm a: extra elbow bend, weapon kick (m back) and kick pitch */
-  pose(a, bend, kick, kickPitch) {
+  /** Anchor x and y (shares of the half view) for this aspect ratio from a band table (linear, clamped) -> out.x / out.y */
+  aspectBand(bands, aspect, out) {
+    let lo = bands[0], hi = bands[0];
+    for (const b of bands) {
+      if (b.aspect <= aspect) lo = b;
+      if (b.aspect >= aspect) { hi = b; break; }
+      hi = b;
+    }
+    const t = hi.aspect > lo.aspect ? clamp((aspect - lo.aspect) / (hi.aspect - lo.aspect), 0, 1) : 0;
+    out.x = lerp(lo.x, hi.x, t);
+    out.y = lerp(lo.y, hi.y, t);
+  }
+
+  /**
+   * Joint angles of arm a: extra elbow bend, weapon kick (m back) and kick pitch; raise 0 = lowered pose (cfg.lowered),
+   * 1 = aiming pose (restPitch / inward / elbowBend), smoothstep in between (C13)
+   */
+  pose(a, bend, kick, kickPitch, raise) {
     const c = this.cfg;
-    a.shoulder.rotation.set(c.restPitch, a.side * c.inward, 0);
-    a.elbow.rotation.x = c.elbowBend + bend;
-    a.weapon.position.z = kick;
+    const L = c.lowered;
+    const e = smooth(raise);
+    a.shoulder.rotation.set(lerp(L.pitch, a.aimPitch, e), a.side * lerp(L.inward, a.aimInward, e), a.side * L.roll * (1 - e));
+    a.elbow.rotation.x = lerp(L.bend, a.aimBend, e) + bend;
+    const b = a.weaponBase;
+    a.weapon.position.set(b.x, b.y, b.z + kick);
     a.weapon.rotation.x = kickPitch;
   }
+
+  /**
+   * Arm root of a: its layout base + offset (x, y, z), moved down (dropY, from layout) / out / back towards the lowered
+   * pose by raise
+   */
+  place(a, x, y, z, raise) {
+    const L = this.cfg.lowered;
+    const d = 1 - smooth(raise);
+    a.arm.position.set(a.baseX + x + a.side * L.out * d, a.baseY + y - a.dropY * d, a.baseZ + z + L.back * d);
+  }
+
+  /**
+   * [C13] Raise of mount i from the simulation (arm.raise 0..1; shield / empty mounts 0): the drawn arm follows at
+   * cfg.raiseFollowPerSec
+   */
+  setRaise(i, raise) { if (this.arms[i]) this.arms[i].raiseTarget = clamp(raise, 0, 1); }
+
+  /**
+   * [C13] Melee wind-up of mount i from the simulation: 0..1 while a blow is pending (1 - swingTimer / windupSeconds),
+   * < 0 = none. The fist pulls back with it; the following FIRE then starts the punch at the strike.
+   */
+  setWindup(i, k) {
+    const a = this.arms[i];
+    if (!a) return;
+    if (k < 0) { a.windup = 0; return; }
+    a.windup = clamp(k, 0, 1);
+    a.wound = true;
+  }
+
+  /** [C13] Snap mount i's drawn raise to the simulation's (round start, dev page) */
+  snapRaise(i) { const a = this.arms[i]; if (a) a.raise = a.raiseTarget; }
 
   // ------------------------------------------------------------------------------------------------ events
 
@@ -271,7 +445,12 @@ export class ArmsView {
       a.kick = Math.min(c.recoilMax, a.kick + r.kick);
       a.kickPitch = Math.min(c.recoilMax, a.kickPitch + r.pitch);
     }
-    if (a.type === 'melee') a.punchT = 0;
+    if (a.type === 'melee') {
+      // the sim wound the blow up (setWindup): straight into the strike from the pulled-back pose
+      a.punchT = a.wound ? c.punch.windup : 0;
+      a.wound = false;
+      a.windup = 0;
+    }
     if (a.type === 'rapid') a.spinHold = c.barrelSpinHoldSeconds;
     if (FLASH_TYPES.has(a.type)) {
       a.flashT = c.flash.seconds;
@@ -327,6 +506,7 @@ export class ArmsView {
     const recoilDecay = Math.exp(-c.recoilReturnPerSec * dt);
     const lagTarget = clamp(motion.yawRate * c.sway.lagPerRadPerSec, -c.sway.lagMax, c.sway.lagMax) * k;
     const follow = Math.min(1, c.sway.followPerSec * dt);
+    const raiseStep = c.raiseFollowPerSec * dt;
     let shake = 0;
     if (this.hitT > 0) {
       this.hitT -= dt;
@@ -349,7 +529,15 @@ export class ArmsView {
         else if (t < t3) { pz = -P.reachZ; bend = P.reachBend; }
         else if (t < t4) { const e = smooth((t - t3) / P.back); pz = lerp(-P.reachZ, 0, e); bend = lerp(P.reachBend, 0, e); }
         else a.punchT = -1;
+      } else if (a.windup > 0) {
+        // [C13] sim wind-up of a pending blow: the fist pulls back and the elbow cocks
+        const e = smooth(a.windup);
+        pz = c.punch.pullZ * e; bend = c.punch.pullBend * e;
       }
+
+      // [C13] raise: towards the simulation's (hanging along the body .. aiming)
+      const dr = a.raiseTarget - a.raise;
+      a.raise = Math.abs(dr) <= raiseStep ? a.raiseTarget : a.raise + Math.sign(dr) * raiseStep;
 
       // sway: torso-turn lag (both arms) + walk (arms in opposite phase)
       a.lagX += (lagTarget - a.lagX) * follow;
@@ -358,8 +546,8 @@ export class ArmsView {
       const wy = Math.abs(Math.cos(ph)) * c.sway.y * motion.bobAmp * k;
       const sx = shake > 0 ? rng.range(-shake, shake) : 0;
       const sy = shake > 0 ? rng.range(-shake, shake) : 0;
-      a.arm.position.set(a.baseX + a.lagX + wx + sx, a.baseY + wy + sy, a.baseZ + pz);
-      this.pose(a, bend, a.kick, a.kickPitch);
+      this.place(a, a.lagX + wx + sx, wy + sy, pz, a.raise);
+      this.pose(a, bend, a.kick, a.kickPitch, a.raise);
 
       // laser emitter glow
       const G = c.laserGlow;
@@ -396,8 +584,12 @@ export class ArmsView {
       a.spinRate = a.spinHold = 0;
       a.lagX = 0;
       a.lost = false;
+      a.raise = a.raiseTarget = 0;   // [C13] a new round starts with the arms hanging
+      a.windup = 0;
+      a.wound = false;
       a.arm.visible = true;
-      a.arm.position.set(a.baseX, a.baseY, a.baseZ);
+      this.place(a, 0, 0, 0, 0);
+      this.pose(a, 0, 0, 0, 0);
     }
   }
 
@@ -420,6 +612,10 @@ export class ArmsView {
     this.weaponGeo.clear();
     for (const m of Object.values(this.mat)) m.dispose();
     for (const a of this.arms) a.glowMat.dispose();
+    for (const m of this.teamMats.values()) m.dispose();   // the clones only (textures stay the model's)
+    this.teamMats.clear();
+    for (const g of this.ownGeos) g.dispose();             // merged model geometries
+    this.ownGeos.length = 0;
     this.models = null;   // GLB resources belong to cockpitModels (disposeCockpitModels)
   }
 }

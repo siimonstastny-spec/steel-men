@@ -16,7 +16,7 @@
 import { angleDiff, clamp, lerp, lerpAngle } from '../sim/math.js';
 import { NET_SESSION, NET_LIMITS } from '../config/net.js';
 import {
-  CommandHistory, PacketReader, createPacketWriter, createSnapshot, decodeSnapshot, encodeCommands,
+  CommandHistory, PacketReader, createPacketWriter, createSnapshot, decodeSnapshot, encodeCommands, isProbePacket,
 } from './protocol.js';
 
 /** Interpolated state for the view (filled by ClientSession.sample) */
@@ -114,7 +114,9 @@ export class ClientSession {
     if (bytes > NET_LIMITS.maxPacketBytes) { this.st.oversize++; return; }
     const r = this.reader;
     const s = this.scratch;
-    if (!r.attach(data) || !decodeSnapshot(r, s)) { this.st.invalid++; return; }
+    if (!r.attach(data)) { this.st.invalid++; return; }
+    if (isProbePacket(r)) return;   // the lobby's link probe (LinkProbe) answers it
+    if (!decodeSnapshot(r, s)) { this.st.invalid++; return; }
     if (s.round !== this.round) {
       const ahead = (s.round - this.round) & 255;
       if (ahead === 0 || ahead >= 128) return;   // a straggler of an older round

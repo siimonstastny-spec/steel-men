@@ -22,7 +22,7 @@ import { clearCommand } from '../sim/mech.js';
 import { NET_SESSION, NET_LIMITS, NET_LOBBY } from '../config/net.js';
 import {
   CONTROL, EventHistory, PacketReader, copyCommand, createCommandPacket, createNetCommand, createPacketWriter,
-  decodeCommands, encodeSnapshot,
+  decodeCommands, encodeSnapshot, isProbePacket,
 } from './protocol.js';
 import { RateLimiter } from './security.js';
 
@@ -209,7 +209,9 @@ export class HostSession {
     if (!this.limiter.allow(from, this.time * 1000)) { st.refused++; return; }
     const r = this.reader;
     const p = this.packet;
-    if (!r.attach(data) || !decodeCommands(r, p)) { st.invalid++; return; }
+    if (!r.attach(data)) { st.invalid++; return; }
+    if (isProbePacket(r)) return;   // the lobby's link probe (LinkProbe) answers it
+    if (!decodeCommands(r, p)) { st.invalid++; return; }
     if (p.round !== this.round) return;   // straggler of another round
     st.packetsIn++;
     st.bytesIn += bytes;

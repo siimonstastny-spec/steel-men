@@ -9,6 +9,9 @@
 // prediction), run(fill, onTick) (fill(cmd) fills one tick's command, onTick() after each tick / event batch),
 // alpha (view interpolation), linked (C9: the "link" step of the cockpit start; client = first snapshot accepted), restart(),
 // dispose(). No DOM / three.js here.
+// Block C7d: the network drivers watch the link (src/net/LinkWatch.js) - linkNotice() is the message to show over the
+// arena (NetScreen shows it: net.onDriver / net.onDriverGone, set by the network screen), the client ends the match
+// through onHostLost(failKey) when the link does not come back.
 //
 // Network setup (prepareNetMatch): the start payload (src/net matchSetup.readStartPayload) + the game data the
 // network screen loaded (balance, arena) -> the same match on every machine (matchFromStart), checked against the
@@ -24,6 +27,7 @@ import { NetMirror } from '../net/NetMirror.js';
 import { copyCommand } from '../net/protocol.js';
 import { dataFingerprint, matchFromStart } from '../net/matchSetup.js';
 import { randomSeed } from '../net/Lobby.js';
+import { ClientLinkWatch, LINK, LINK_TEXT, hostLinkNotices } from '../net/LinkWatch.js';
 
 /** i18n keys of a network match that cannot start */
 export const NET_ARENA_ERROR = Object.freeze({
@@ -105,6 +109,10 @@ export class HostDriver {
     this.net = true;
     this.isHost = true;
     this.lost = false;   // the host never loses the host
+    this.names = setup.names;
+    this.runs = 0;
+    this.netHooks = net;
+    net.onDriver?.(this);   // [C7d] the network screen shows linkNotice() over the arena
   }
 
   get alpha() { return this.acc / this.sim.dt; }
@@ -120,6 +128,7 @@ export class HostDriver {
 
   run(fill, onTick, maxTicks = ARENA_SIM.maxTicksPerFrame) {
     const dt = this.sim.dt;
+    this.runs++;
     let ticks = 0;
     while (this.acc >= dt && ticks < maxTicks) {
       fill(this.cmd);
@@ -139,7 +148,13 @@ export class HostDriver {
 
   stats() { return this.host.stats(); }
 
-  dispose() { this.host.dispose(); }
+  /** [C7d] Message over the arena: players whose mechs the AI drives (link lost / left); null = nothing to show */
+  linkNotice() {
+    const lines = hostLinkNotices(this.host, this.names);
+    return lines.length ? { lines, back: false } : null;
+  }
+
+  dispose() { this.netHooks.onDriverGone?.(this); this.host.dispose(); }
 }
 
 // ---------------------------------------------------------------- network client
@@ -166,6 +181,13 @@ export class ClientDriver {
     this.newRound = false;
     this.net = true;
     this.isHost = false;
+    this.me = setup.me;
+    this.onHostLost = onHostLost;
+    this.watch = new ClientLinkWatch();   // [C7d] no snapshots / own mech driven by the host's AI -> message, then end
+    this.problem = LINK.OK;               // the last link problem (the message after FAILED names it)
+    this.runs = 0;
+    this.netHooks = net;
+    net.onDriver?.(this);
   }
 
   get lost() { return this.client.hostLost; }
@@ -183,10 +205,12 @@ export class ClientDriver {
   /** The session sends this frame's commands (fill per tick), then the mirror takes the network state */
   run(fill, onTick) {
     const before = this.client.cmdTick;
+    this.runs++;          // [C7d] the network screen hides a waiting message once the arena stops running the driver
     this.fill = fill;
     this.client.update(this.dt);
     this.fill = null;
     if (this.mirror.update(this.client, this.dt)) this.newRound = true;
+    this.#watchLink();
     // onTick once per command tick of this frame (sounds count ticks, e.g. footsteps); the events drained into
     // sim.events this frame go with the first call
     let ticks = this.client.cmdTick - before;
@@ -197,6 +221,36 @@ export class ClientDriver {
       onTick();
     }
     return this.client.acc;
+  }
+
+  /** [C7d] Link watch after the frame's network update; FAILED once = the match ends (onHostLost(key)) */
+  #watchLink() {
+    const w = this.watch;
+    if (w.state === LINK.FAILED) return;
+    if (this.newRound) w.reset();
+    const st = w.update(this.dt, this.client, this.me);
+    if (st !== LINK.OK && st !== LINK.FAILED) this.problem = st;
+    if (st === LINK.FAILED) this.onHostLost?.(w.failKey);   // Arena: endMatch (key: see docs/notes/c7-net.md C7d)
+  }
+
+  /** [C7d] The player leaves from the link message (Back): the match ends like a lost link */
+  giveUp() {
+    this.watch.giveUp();
+    this.#watchLink();
+  }
+
+  /**
+   * [C7d] Message over the arena: { lines: [{ key, params }], back } while the link fails (with the countdown), the
+   * reason after the match ended through it; null = link fine
+   */
+  linkNotice() {
+    const w = this.watch;
+    if (w.state === LINK.OK || this.client.hostLost) return null;   // host gone: the arena's own card says it
+    const head = { waiting: LINK_TEXT.waiting, lost: LINK_TEXT.lost, inputs: LINK_TEXT.inputs };
+    const reason = { key: head[w.state === LINK.FAILED ? this.problem : w.state] ?? LINK_TEXT.lost, params: {} };
+    const hint = { key: LINK_TEXT.blocked, params: {} };
+    if (w.state === LINK.FAILED) return { lines: [reason, hint, { key: LINK_TEXT.failed, params: {} }], back: false };
+    return { lines: [reason, hint, { key: LINK_TEXT.retry, params: { s: w.secondsLeft } }], back: true };
   }
 
   /** true once after the host started a new round (the arena resets its view / HUD / controller) */
@@ -212,5 +266,5 @@ export class ClientDriver {
 
   stats() { return { ...this.client.stats(), prediction: this.mirror.predictionStats() }; }
 
-  dispose() { this.client.dispose(); }
+  dispose() { this.netHooks.onDriverGone?.(this); this.client.dispose(); }
 }

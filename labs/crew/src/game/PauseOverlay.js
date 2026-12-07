@@ -1,5 +1,5 @@
 // STEEL MEN: Crew - pause and round-over overlay of the arena (DOM over everything).
-//   pause:      Continue · Restart · Exit
+//   pause:      Continue · Settings (block C11, opens PauseSettings over the game) · Restart · Exit
 //   round over: result (victory / mech destroyed), round stats, Restart · Exit
 //   network (block C7): pause / round over without Restart on a client, scoreboard per team, a message with Exit only
 // Large touch targets; texts only through t(key).
@@ -12,26 +12,30 @@ export class PauseOverlay {
    * @param {HTMLElement} parent arena root
    * @param {(key: string, params?: object) => string} t
    * @param {object} cfg  ARENA_HUD (percent, secondsPerMinute)
-   * @param {{ onResume: () => void, onRestart: () => void, onExit: () => void }} handlers
+   * @param {{ onResume: () => void, onRestart: () => void, onExit: () => void, onSettings?: () => void }} handlers
+   *   onSettings missing = no Settings button
    */
-  constructor(parent, t, cfg, { onResume, onRestart, onExit }) {
+  constructor(parent, t, cfg, { onResume, onRestart, onExit, onSettings = null }) {
     this.t = t;
     this.cfg = cfg;
     this.root = el('div', 'smc-overlay', parent);
-    const dialog = el('div', 'smc-dialog', this.root);
+    const dialog = el('div', 'smc-dialog smc-dialog-fit', this.root);   // -fit (menu.css): scrolls inside a short landscape screen
     this.title = el('h2', '', dialog, '');
     this.stats = el('div', 'smc-stats', dialog, '');
     this.resumeBtn = el('button', 'smc-btn', dialog, t('arena.pause.resume'));
+    this.settingsBtn = onSettings ? el('button', 'smc-btn', dialog, t('arena.pause.settings')) : null;
     this.restartBtn = el('button', 'smc-btn', dialog, t('arena.pause.restart'));
     this.exitBtn = el('button', 'smc-btn', dialog, t('arena.pause.exit'));
-    for (const b of [this.resumeBtn, this.restartBtn, this.exitBtn]) b.type = 'button';
-    this.handlers = { onResume, onRestart, onExit };
+    for (const b of [this.resumeBtn, this.settingsBtn, this.restartBtn, this.exitBtn]) if (b) b.type = 'button';
+    this.handlers = { onResume, onRestart, onExit, onSettings };
     this.onResumeClick = () => this.handlers.onResume();
+    this.onSettingsClick = () => this.handlers.onSettings?.();
     this.onRestartClick = () => this.handlers.onRestart();
     this.onExitClick = () => this.handlers.onExit();
     // the overlay must not leak pointer events to the game's input layer below
     this.stop = (e) => e.stopPropagation();
     this.resumeBtn.addEventListener('click', this.onResumeClick);
+    this.settingsBtn?.addEventListener('click', this.onSettingsClick);
     this.restartBtn.addEventListener('click', this.onRestartClick);
     this.exitBtn.addEventListener('click', this.onExitClick);
     this.root.addEventListener('pointerdown', this.stop);
@@ -48,10 +52,14 @@ export class PauseOverlay {
     this.stats.textContent = '';
     this.stats.style.display = 'none';
     this.resumeBtn.style.display = '';
+    if (this.settingsBtn) this.settingsBtn.style.display = '';
     this.restartBtn.style.display = canRestart ? '' : 'none';
     this.root.classList.add('smc-on');
     this.resumeBtn.focus({ preventScroll: true });
   }
+
+  /** Keyboard focus back on the Settings button (the Settings layer was closed) */
+  focusSettings() { (this.settingsBtn ?? this.resumeBtn).focus({ preventScroll: true }); }
 
   /**
    * @param {object} sim ArenaSim (round stats)
@@ -87,6 +95,7 @@ export class PauseOverlay {
     if (note) el('div', 'smc-row', this.stats, note);
     this.stats.style.display = '';
     this.resumeBtn.style.display = 'none';
+    if (this.settingsBtn) this.settingsBtn.style.display = 'none';
     this.restartBtn.style.display = canRestart ? '' : 'none';
     this.root.classList.add('smc-on');
     (canRestart ? this.restartBtn : this.exitBtn).focus({ preventScroll: true });
@@ -99,6 +108,7 @@ export class PauseOverlay {
     this.stats.textContent = text;
     this.stats.style.display = text ? '' : 'none';
     this.resumeBtn.style.display = 'none';
+    if (this.settingsBtn) this.settingsBtn.style.display = 'none';
     this.restartBtn.style.display = 'none';
     this.root.classList.add('smc-on');
     this.exitBtn.focus({ preventScroll: true });
@@ -135,6 +145,7 @@ export class PauseOverlay {
 
   dispose() {
     this.resumeBtn.removeEventListener('click', this.onResumeClick);
+    this.settingsBtn?.removeEventListener('click', this.onSettingsClick);
     this.restartBtn.removeEventListener('click', this.onRestartClick);
     this.exitBtn.removeEventListener('click', this.onExitClick);
     this.root.removeEventListener('pointerdown', this.stop);

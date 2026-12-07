@@ -4,35 +4,43 @@
 //   delay and jitter (RTT, B/s, lost commands, events delivered exactly once, AI takeover on silence / leave,
 //   determinism), a 1 v 3 match with bots, team sizes up to 4 v 4, a 2 v 2 match with bots and the phase B client
 //   stack (NetMirror: own mech predicted, prediction error at the snapshot tick, host restart), and a scan of the
-//   headless modules for forbidden APIs;
+//   headless modules for forbidden APIs; [C7d] link failures: a cut after the start (client message + countdown, host
+//   message, recovery, give-up), a match path that never comes up, a one-way link, the lobby's fast-path probe;
 //   live: two tabs over BroadcastChannel (or ?net=p2p) - lobby with a room code, then a scripted 1 v 1.
 // Open dev/net-test.html through the local server (two tabs side by side for the live test).
 import { HostSession, ClientSession, createInterpState, Lobby, createTransport, LoopbackHub, planMatch,
   readStartPayload, startPayload, dataFingerprint, matchFromStart, CONTROL } from '../src/net/index.js';
 import { NetMirror } from '../src/net/NetMirror.js';
+import { ClientPredictor } from '../src/net/ClientPredictor.js';
 import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId } from '../src/net/matchSetup.js';
 import { parseGameEntry, gameContent, validDirectoryCode } from '../src/net/LobbyDirectory.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
 import { PacketWriter, PacketReader, angleToI16, i16ToAngle } from '../src/net/packet.js';
 import { CommandHistory, EventHistory, createCommandPacket, createSnapshot, decodeCommands, decodeSnapshot,
-  encodeCommands, createPacketWriter } from '../src/net/protocol.js';
-import { NET_SESSION, NET_DEBUG, NET_QUANT, NET_LOBBY, NET_PREDICT } from '../src/config/net.js';
+  encodeCommands, createPacketWriter, encodeProbe, isProbePacket, PACKET, createNetCommand } from '../src/net/protocol.js';
+import { LinkProbe } from '../src/net/LinkProbe.js';
+import { ClientLinkWatch, LINK, LINK_TEXT, hostLinkNotices } from '../src/net/LinkWatch.js';
+import { NET_SESSION, NET_DEBUG, NET_QUANT, NET_LOBBY, NET_PREDICT, NET_LINK } from '../src/config/net.js';
 import { createBrain } from '../src/ai/MechBrain.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, yawOf } from '../src/sim/math.js';
 import { EV } from '../src/sim/events.js';
+import { clearCommand } from '../src/sim/mech.js';
 import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_RULES } from '../src/config.js';
 
 const rules = { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI };
 const HZ = ARENA_SIM.hz;
 const HEADLESS_FILES = ['HostSession.js', 'ClientSession.js', 'protocol.js', 'packet.js', 'matchSetup.js', 'security.js',
-  'ClientPredictor.js', 'NetMirror.js'];
+  'ClientPredictor.js', 'NetMirror.js', 'LinkProbe.js', 'LinkWatch.js'];
 const LOADOUT_TEST_SECONDS = 2;  // the host simulates a match with a workshop mech this long (no crash, mech used)
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage/;
 const ANGLE_EPS = Math.PI / 32768 + 1e-9;
 const FUZZ_PACKETS = 3000;
 const MID_FIGHT_EVENTS = 5;      // the mid-fight snapshot check waits for this many FIRE / HIT_MECH events
 const SHOWN_SPEED_SLACK = 2;     // m/s: speed changes within the client's lead (shown own mech vs. the host's current state)
+// [C13] arm raise test: the host's mech stands still, left trigger held, right trigger tapped once per tap tick
+const ARM_TEST = Object.freeze({ ticks: 150, holdFrom: 10, holdTo: 30, taps: [20, 110] });
+const RAISE_TICK_EPS = 1e-6;     // as mech.js RAISE_SNAP: a raise of exactly n ticks reaches 1 on tick n
 
 const out = document.getElementById('out');
 const lines = [];
@@ -169,6 +177,8 @@ function compareSnapshot(sim, snap, label) {
     for (let k = 0; k < m.arms.length; k++) {
       const a = m.arms[k], b = d.arms[k];
       if (a.ammo !== b.ammo || a.alive !== b.alive || !near(a.reloadTimer, b.reloadTimer, 0.0006)) errs.push(`mech ${i} arm ${k}`);
+      if (!near(a.raise, b.raise, 0.0006) || !near(a.raiseIdle, b.raiseIdle, 0.0006) || a.raiseShot !== b.raiseShot
+        || (a.swingTimer >= 0) !== (b.swingTimer >= 0) || !near(a.swingTimer, b.swingTimer, 0.0006)) errs.push(`mech ${i} arm ${k} raise`);
       if (a.beamOn !== b.beamOn || (a.beamOn && (!near(a.beamX, b.beamX, 0.051) || !near(a.beamZ, b.beamZ, 0.051)))) {
         errs.push(`mech ${i} arm ${k} beam`);
       }
@@ -179,12 +189,13 @@ function compareSnapshot(sim, snap, label) {
       || !near(s.damageDealt, q.damageDealt, 0.51) || !near(s.damageTaken, q.damageTaken, 0.51)) errs.push(`mech ${i} stats`);
   }
   if (snap.winnerTeam !== sim.winnerTeam) errs.push(`winner team ${snap.winnerTeam} vs ${sim.winnerTeam}`);
-  // protocol v4: the recipient's own weapon timers bit-exact (its prediction fires on the host's ticks)
+  // protocol v4 / v5: the recipient's own weapon timers (and arm raise) bit-exact (its prediction fires on the host's ticks)
   const own = snap.yourMech >= 0 ? sim.mechs[snap.yourMech] : null, ot = snap.ownTimers;
   if (!own) { if (ot.count !== 0) errs.push('own timers for a spectator'); }
   else if (ot.count !== own.arms.length || ot.heat !== own.heat || ot.energy[0] !== own.energy.shield
     || ot.energy[1] !== own.energy.weapons || ot.energy[2] !== own.energy.move
-    || own.arms.some((a, k) => a.cooldown !== ot.cooldown[k] || a.reloadTimer !== ot.reloadTimer[k])) errs.push('own weapon timers not exact');
+    || own.arms.some((a, k) => a.cooldown !== ot.cooldown[k] || a.reloadTimer !== ot.reloadTimer[k]
+      || a.raise !== ot.raise[k] || a.raiseIdle !== ot.raiseIdle[k] || a.swingTimer !== ot.swingTimer[k])) errs.push('own weapon timers not exact');
   const pr = sim.projectiles;
   const np = Math.min(pr.count, NET_SESSION.maxSnapshotProjectiles);
   if (snap.projCount !== np) errs.push(`projectile count ${snap.projCount} vs ${np}`);
@@ -490,6 +501,165 @@ function testTeamMatch() {
   for (const x of [m, a, b]) { x.client.dispose(); x.host.dispose(); }
 }
 
+// ------------------------------------------------------------------ [C7d] link failures
+
+/**
+ * 1 v 1 over the loopback hub with a script of link cuts: cut(t) -> { fast: true = every fast message lost (both
+ * directions), up: true = only the client's packets lost }. The client runs ClientLinkWatch, the host hostLinkNotices.
+ * probe(t, m) is called every frame (checks at given times).
+ */
+function linkMatch({ seconds, cut, probe }) {
+  const hub = new LoopbackHub({ drop: 0, latencyMs: NET_DEBUG.testLatencyMs, jitterMs: 0, seed: 'link' });
+  const hostCh = hub.join('host'), cCh = hub.join('c1');
+  let host = null, client = null;
+  const localCommand = (cmd, tick, i) => pilot(cmd, tick, host.sim.mechs[i], host.sim.mechs[1 - i], 0.3);
+  host = makeHost({ lobby: lobbyOf([1, 1], { 1: 'host', 5: 'c1' }), hostId: 'host', channel: hostCh, seed: 'link', localCommand });
+  client = new ClientSession({ channel: cCh, hostId: 'host', hz: HZ, round: host.round,
+    commandSource: (cmd, tick) => { const s = client.latest; pilot(cmd, tick, s?.mechs[s.yourMech], s?.mechs[1 - s.yourMech], 1.7); } });
+  const realSend = cCh.sendFast.bind(cCh);
+  const watch = new ClientLinkWatch();
+  const names = ['Host', 'Pilot'];
+  const frame = NET_DEBUG.testFrameMs, dt = frame / 1000;
+  const m = { hub, host, client, watch, names, notices: [] };
+  for (let f = 0, n = Math.round(seconds * 1000 / frame); f < n; f++) {
+    const t = f * dt;
+    const c = cut(t);
+    hub.drop = c.fast ? 1 : 0;
+    cCh.sendFast = c.up ? () => {} : realSend;
+    hub.advance(frame);
+    host.update(dt);
+    client.update(dt);
+    watch.update(dt, client, 1);
+    m.notices = hostLinkNotices(host, names);
+    probe(t, m);
+  }
+  return m;
+}
+
+/** At most once per check time: probe callback helper */
+const at = (when) => { let done = false; return (t) => (!done && t >= when ? (done = true) : false); };
+
+/**
+ * [C13] Arm raise: the host's mech (scripted triggers, standing still) and a free-running ClientPredictor of it fire
+ * on the same ticks; a lowered arm fires its first shot only once raised (ceil(raiseSeconds x hz) ticks), a tap on a
+ * lowered arm still fires one committed shot, and after holdSeconds + lowerSeconds idle the arm is down again.
+ */
+function testArmRaise() {
+  const T = ARM_TEST;
+  const fill = (cmd, tick) => {
+    clearCommand(cmd);
+    cmd.fireLeft = tick >= T.holdFrom && tick < T.holdTo;
+    cmd.fireRight = T.taps.includes(tick);
+  };
+  let cmdTick = -1;
+  const host = makeHost({ lobby: lobbyOf([1, 1], { 1: 'h' }), hostId: 'h',
+    localCommand: (cmd, tick, i) => { if (i === 0) { fill(cmd, tick); cmdTick = tick; } } });
+  const pred = new ClientPredictor({ world: host.sim.world, rules, mechs: host.sim.mechs, me: 0 });
+  const pcmd = createNetCommand();
+  const arms = host.sim.mechs[0].arms;
+  const L = arms.findIndex((a) => a.mount.trigger === 'fireLeft'), R = arms.findIndex((a) => a.mount.trigger === 'fireRight');
+  const hostShots = [], predShots = [];
+  const firstAfter = [-1, -1, -1];   // first shot tick of: left hold, right tap 1, right tap 2
+  for (let i = 0; i < T.ticks; i++) {
+    cmdTick = -1;
+    host.step();
+    if (cmdTick < 0) continue;   // no command for the host's mech this tick (not playing)
+    const ev = host.sim.events;
+    for (let k = 0; k < ev.count; k++) {
+      const e = ev.list[k];
+      if (e.type === EV.FIRE && e.b === 0) hostShots.push(`${e.a}@${cmdTick}`);
+    }
+    fill(pcmd, cmdTick);
+    pred.step(pcmd, cmdTick);
+    pred.drainShots((arm, tick) => {
+      predShots.push(`${arm}@${tick}`);
+      if (arm === L && firstAfter[0] < 0 && tick >= T.holdFrom) firstAfter[0] = tick;
+      if (arm === R && tick >= T.taps[0] && tick < T.taps[1] && firstAfter[1] < 0) firstAfter[1] = tick;
+      if (arm === R && tick >= T.taps[1] && firstAfter[2] < 0) firstAfter[2] = tick;
+    });
+  }
+  check(hostShots.length > 0 && hostShots.join() === predShots.join(), 'arm raise: the predictor fires on the host ticks',
+    `host ${hostShots.length} shots, predicted ${predShots.length}, first ${hostShots.slice(0, 4).join(' ')}`);
+  const raiseTicks = (a) => Math.ceil(arms[a].weapon.raiseSeconds * HZ - RAISE_TICK_EPS);
+  // first shot on the tick the raise reaches 1 (the press tick counts as raise tick 1); own-step types (melee wind-up,
+  // laser: a one-tick tap never lights the beam) keep their own rule - covered by the tick-for-tick match above
+  const delay = (a, from, at) => (arms[a].handler.step ? true : at >= 0 && at - from === raiseTicks(a) - 1);
+  check(L >= 0 && R >= 0 && delay(L, T.holdFrom, firstAfter[0])
+    && delay(R, T.taps[0], firstAfter[1]) && delay(R, T.taps[1], firstAfter[2]),
+    'arm raise: a lowered arm fires once raised; a tap fires one committed shot; the idle arm lowers again',
+    `left ${firstAfter[0] - T.holdFrom} ticks after the press (raise ${raiseTicks(L)}), right taps ${firstAfter[1] - T.taps[0]} / ${firstAfter[2] - T.taps[1]} (raise ${raiseTicks(R)})`);
+  host.dispose();
+}
+
+function testLinkOutage() {
+  const W = NET_LINK.clientWarnMs / 1000, G = NET_LINK.giveUpMs / 1000, D = NET_SESSION.dropAfterMs / 1000;
+  // a: link fine, cut after the start (both ways), back, cut for good
+  const cutFrom = 4, back = cutFrom + D + 2, again = back + 3, end = again + W + G + 1;
+  const res = {};
+  const atCut = at(back - 0.1), atBack = at(again - 0.1);
+  linkMatch({ seconds: end, cut: (t) => ({ fast: (t >= cutFrom && t < back) || t >= again }), probe: (t, m) => {
+    if (atCut(t)) res.cut = { state: m.watch.state, left: m.watch.secondsLeft, notices: m.notices.map((x) => x.key).join(','), control: m.host.controls[1] };
+    if (atBack(t)) res.back = { state: m.watch.state, notices: m.notices.length, control: m.host.controls[1] };
+    res.end = { state: m.watch.state, key: m.watch.failKey };
+  } });
+  check(res.cut?.state === LINK.LOST && res.cut.left > 0 && res.cut.left <= G, 'link cut after the start: the client shows "connection lost" with a countdown',
+    `state ${res.cut?.state}, ${res.cut?.left} s left`);
+  check(res.cut?.control === CONTROL.DROPPED && res.cut.notices === LINK_TEXT.playerLost, 'host: the player\'s mech goes to the AI and the host gets the message',
+    `control ${res.cut?.control}, notices ${res.cut?.notices || '-'}`);
+  check(res.back?.state === LINK.OK && res.back.notices === 0 && res.back.control === CONTROL.REMOTE, 'link back: both messages go away, the player drives again',
+    `state ${res.back?.state}, notices ${res.back?.notices}, control ${res.back?.control}`);
+  check(res.end?.state === LINK.FAILED && res.end.key === LINK_TEXT.errorLost, 'link gone for good: the client gives up after the countdown (match end card)',
+    `state ${res.end?.state}, key ${res.end?.key}`);
+  // b: the fast path never works (the lobby worked, the match path does not)
+  const never = {};
+  const atWait = at(NET_LINK.firstWarnMs / 1000 + 1);
+  linkMatch({ seconds: NET_LINK.firstWarnMs / 1000 + G + 1, cut: () => ({ fast: true }), probe: (t, m) => {
+    if (atWait(t)) never.wait = m.watch.state;
+    never.end = { state: m.watch.state, key: m.watch.failKey, notices: m.notices.map((x) => x.key).join(',') };
+  } });
+  check(never.wait === LINK.WAITING && never.end?.state === LINK.FAILED && never.end.key === LINK_TEXT.errorFailed,
+    'match path never up: "could not connect" at once, then the match ends', `${never.wait} -> ${never.end?.state} (${never.end?.key})`);
+  check(never.end?.notices === LINK_TEXT.playerLost, 'host: a player that never sent gets the AI and the message', never.end?.notices || '-');
+  // c: snapshots arrive, our commands do not (one-way): the client learns the host's AI drives its mech
+  let inputs = '', inputsLeft = 0;
+  linkMatch({ seconds: 2 + D + NET_LINK.inputsWarnMs / 1000 + 1.5, cut: (t) => ({ up: t >= 2 }), probe: (t, m) => { inputs = m.watch.state; inputsLeft = m.watch.secondsLeft; } });
+  check(inputs === LINK.INPUTS && inputsLeft > 0, 'one-way link: the client shows "the host does not get your controls"', `state ${inputs}, ${inputsLeft} s left`);
+}
+
+function testLinkProbe() {
+  const run = (drop, seconds, cutAt = -1) => {
+    const hub = new LoopbackHub({ drop, latencyMs: NET_DEBUG.testLatencyMs, jitterMs: 0, seed: 'probe' });
+    const hCh = hub.join('host'), cCh = hub.join('c1');
+    const hp = new LinkProbe({ channel: hCh, isHost: true }), cp = new LinkProbe({ channel: cCh, isHost: false, hostId: 'host' });
+    hCh.onFast((from, d) => hp.receive(from, d, hub.now));
+    cCh.onFast((from, d) => cp.receive(from, d, hub.now));
+    let okSeen = false;
+    for (let ms = 0; ms < seconds * 1000; ms += NET_DEBUG.testFrameMs) {
+      if (cutAt >= 0 && ms >= cutAt * 1000) hub.drop = 1;
+      hub.advance(NET_DEBUG.testFrameMs);
+      hp.update(hub.now, ['c1']);
+      if (hp.status('c1', hub.now).ok) okSeen = true;
+    }
+    return { st: hp.status('c1', hub.now), heard: cp.hostHeardMs(hub.now), okSeen };
+  };
+  const good = run(0, 4);
+  const rtt = 2 * NET_DEBUG.testLatencyMs;
+  check(good.st.ok && good.st.pingMs >= rtt && good.st.pingMs <= rtt + 2 * NET_DEBUG.testFrameMs && good.heard >= 0,
+    'lobby link probe: a working fast path answers (ping = round trip)', `ok ${good.st.ok}, ping ${good.st.pingMs} ms, host heard ${good.heard} ms ago`);
+  const never = run(1, 6);
+  check(!never.okSeen && never.st.pingMs === -1 && never.heard === -1, 'lobby link probe: a fast path that never works = not connected (Start blocked)',
+    `ok seen ${never.okSeen}, ping ${never.st.pingMs}`);
+  const cut = run(0, 3 + NET_LINK.lobbyOkMs / 1000 + 1, 3);
+  check(cut.okSeen && !cut.st.ok, 'lobby link probe: a fast path that stops = not connected again', `ok seen ${cut.okSeen}, now ${cut.st.ok}`);
+  // sessions skip probe packets silently (the lobby's probe answers them)
+  const w = new PacketWriter(64), r = new PacketReader();
+  const probeOk = r.attach(encodeProbe(w, PACKET.PING, 7, 123).slice().buffer) && isProbePacket(r);
+  const hist = new CommandHistory(8); hist.slot(1).tick = 1;
+  const cmdBytes = encodeCommands(createPacketWriter(), { round: 1, ackSnapTick: 0, ackEventTick: 0, stamp: 1 }, hist, 1, 1);
+  const cmdNot = r.attach(cmdBytes.slice().buffer) && !isProbePacket(r);
+  check(probeOk && cmdNot, 'probe packets are recognised (sessions skip them), command packets are not');
+}
+
 function testStartPayload() {
   const lobby = lobbyOf([1, 2], { 1: 'host', 5: 'c1' });
   const plan = planMatch(data.balance, data.duel, lobby, 'host');
@@ -607,7 +777,7 @@ async function runOffline() {
     data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
   } catch (e) { console.error('workshop data', e); }
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testLoadouts,
-    testLoopback, testBigMatch, testTeamMatch, testForbidden];
+    testLoopback, testBigMatch, testTeamMatch, testArmRaise, testLinkOutage, testLinkProbe, testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }
   }

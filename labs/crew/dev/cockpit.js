@@ -2,12 +2,16 @@
 // the instrument screens) and the own arms without the arena. A real ArenaSim (never stepped) feeds the instruments;
 // the panel switches weapons, fires (hold = repeat), punches, shoots arms off, moves the levers, walks / turns (sway),
 // changes the aspect ratio, touch scale, handedness and graphics tier, and shows draw calls / triangles per frame.
+// [C13] Arm states with the simulation's raise rules (balance.armRaise): Rest (both arms hanging), Shot (one tap: the
+// arm comes up, fires once, lowers after the hold time), Fire hold (continuous fire: stays up), a fist = punch.
 // Console: window.steelMenCrew = { sim, arms, console, frame, instruments, renderer }.
 import * as THREE from 'three';
 import {
   ARENA_FX, ARENA_HUD, ARENA_RULES, ARENA_VIEW, COCKPIT_CONSOLE, COCKPIT_FRAME, CONTROL_LAYOUT, CONTROLS_DEFAULTS, GRAPHICS,
 } from '../src/config.js';
-import { COCKPIT_ARMS, COCKPIT_TOP, COCKPIT_WEAPONS } from '../src/config/cockpit.js';
+import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS } from '../src/config/cockpit.js';
+import { MECH_VIEW } from '../src/config/arena.js';
+import { hasCockpitModels, loadCockpitModels } from '../src/view/cockpit/cockpitModels.js';
 import { ArenaSim } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
 import { Rng } from '../src/sim/Rng.js';
@@ -59,12 +63,14 @@ const grid = new THREE.GridHelper(400, 80, v.gridColor, v.gridColor);
 scene.add(grid);
 
 const rng = new Rng('crew-cockpit-dev');
-const frame = new CockpitFrame(camera, COCKPIT_FRAME, COCKPIT_TOP);
+let frame = null;   // [C12] rebuilt with / without its model (rebuild)
 const layout = createControlLayout();
 const state = {
-  balance: null, arena: null, sim: null, console: null, instruments: null, arms: null, effects: null,
+  balance: null, arena: null, sim: null, console: null, instruments: null, arms: null, effects: null, models: null,
   weapons: ['rapid', 'projectile'], tier: 'full', w: 1, h: 1,
   held: [false, false], cooldown: [0, 0], yaw: 0, bobPhase: 0, frameNo: 0,
+  // [C13] arm raise like the simulation (stepArmRaise / stepMelee): raise 0..1, idle s, committed shot, fist wind-up
+  raise: [0, 0], idle: [0, 0], queued: [false, false], swing: [-1, -1], press: [false, false],
   target: { shield: 1 / 3, weapons: 1 / 3, move: 1 / 3 },
   levers: { moveY: 0, turnX: 0, aimX: 0, aimY: 0, fireLeft: false, fireRight: false, center: false },
   motion: { bobPhase: 0, bobAmp: 0, yawRate: 0 },
@@ -83,7 +89,15 @@ function rebuild() {
   state.sim = sim;
   const scale = GRAPHICS.effectDensityScale[state.tier] ?? 1;   // tier names = effectDensity choices
   const screens = cockpitScreens(sim, state.tier);
-  state.console = new CockpitConsole(COCKPIT_CONSOLE, layout, { screens });
+  // [C12] console / frame models (COCKPIT_MODELS) or the grey placeholders (checkbox "Cockpit model")
+  const parts = $('usePartsModel').checked;
+  const teamColor = MECH_VIEW.modelTeamColors[0];
+  frame?.dispose();
+  frame = new CockpitFrame(camera, COCKPIT_FRAME, COCKPIT_TOP, { modelPath: parts ? COCKPIT_MODELS.frame : null, teamColor });
+  frame.setShutter(Number($('shutter').value));
+  frame.setLights(Number($('power').value));
+  state.console = new CockpitConsole(COCKPIT_CONSOLE, layout,
+    { screens, modelPath: parts ? COCKPIT_MODELS.console : null, teamColor });
   state.instruments = new CockpitInstruments(hudRoot, t, sim, ARENA_HUD, {
     onEnergy: (s, w, m) => {
       state.target.shield = s; state.target.weapons = w; state.target.move = m;
@@ -92,9 +106,15 @@ function rebuild() {
     },
   });
   state.effects = new EffectsView(scene, sim, ARENA_FX, scale, rng);
-  state.arms = new ArmsView({ camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale: scale, rng });
+  state.arms = new ArmsView({ camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale: scale, rng,
+    teamColor: MECH_VIEW.modelTeamColors[0] });
   state.arms.setLoadout(state.weapons);
+  if (state.models && $('useModel').checked) state.arms.applyModels(state.models);   // [C12] GLB arms (shared, loaded once)
+  for (let i = 0; i < 2; i++) {   // [C13] new loadout: arms hanging, nothing pending
+    state.raise[i] = 0; state.idle[i] = 0; state.queued[i] = false; state.swing[i] = -1; state.press[i] = false;
+  }
   resize();
+  state.console.setScreenPower(Number($('power').value));
   window.steelMenCrew = { sim, arms: state.arms, console: state.console, frame, instruments: state.instruments, renderer };
 }
 
@@ -123,7 +143,7 @@ function resize() {
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   computeControlLayout(w, h, controls(), CONTROL_LAYOUT, layout);
-  frame.layout();
+  frame?.layout();
   state.arms?.layout();
   state.console?.resize(w, h);
 }
@@ -135,6 +155,76 @@ function fire(i) {
   const p = state.sim.player;
   p.heat = Math.min(state.sim.world.heat.max, p.heat + HEAT_PER_SHOT * state.sim.world.heat.max);
   state.cooldown[i] = FIRE_INTERVAL[type] ?? Infinity;
+}
+
+/** Sim arm of mount i (null = shield / empty mount) */
+function simArm(i) {
+  const arms = state.sim.player.arms;
+  for (let k = 0; k < arms.length; k++) if (arms[k].mount.index === i) return arms[k];
+  return null;
+}
+
+/**
+ * [C13] Mount i for one frame, with the simulation's rules (mech.js stepArmRaise, weapons.js stepMelee): a press or
+ * held trigger raises the arm over weapon.raiseSeconds, it fires only fully up; a fist winds up first; without trigger
+ * for armRaise.holdSeconds it lowers over lowerSeconds
+ */
+function stepArm(i, dt) {
+  const arm = simArm(i);
+  const view = state.arms.arms[i];
+  const press = state.press[i];
+  state.press[i] = false;
+  if (!arm || view.lost) {
+    state.raise[i] = 0; state.queued[i] = false; state.swing[i] = -1;
+    state.arms.setRaise(i, 0);
+    state.arms.setWindup(i, -1);
+    state.arms.setBeam(i, false);
+    return;
+  }
+  const w = arm.weapon;
+  const type = state.weapons[i];
+  const R = state.sim.world.armRaise;
+  const held = state.held[i];
+  if (type === 'melee') {
+    if (state.swing[i] < 0) { if (press && state.cooldown[i] <= 0) state.swing[i] = w.windupSeconds; }
+    else state.swing[i] = Math.max(0, state.swing[i] - dt);
+  } else if (type !== 'laser' && held && state.raise[i] < 1) state.queued[i] = true;
+  if (held || state.swing[i] >= 0 || state.queued[i]) {
+    state.idle[i] = 0;
+    state.raise[i] = w.raiseSeconds > 0 ? Math.min(1, state.raise[i] + dt / w.raiseSeconds) : 1;
+  } else {
+    state.idle[i] += dt;
+    if (state.idle[i] >= R.holdSeconds) {
+      state.raise[i] = R.lowerSeconds > 0 ? Math.max(0, state.raise[i] - dt / R.lowerSeconds) : 0;
+    }
+  }
+  const up = state.raise[i] >= 1;
+  state.arms.setRaise(i, state.raise[i]);
+  state.arms.setWindup(i, state.swing[i] >= 0 && w.windupSeconds > 0 ? 1 - state.swing[i] / w.windupSeconds : -1);
+  state.arms.setBeam(i, type === 'laser' && held && up);
+  if (type === 'melee') {
+    if (state.swing[i] === 0 && up) { state.swing[i] = -1; state.arms.setWindup(i, -1); fire(i); }
+  } else if (type !== 'laser' && (held || state.queued[i]) && up && state.cooldown[i] <= 0 && FIRE_INTERVAL[type]) {
+    state.queued[i] = false;
+    fire(i);
+  }
+}
+
+/** [C13] Both arms straight back to the hanging rest pose */
+function rest() {
+  for (let i = 0; i < 2; i++) {
+    state.held[i] = false; state.queued[i] = false; state.swing[i] = -1;
+    state.raise[i] = 0; state.idle[i] = state.sim.world.armRaise.holdSeconds;
+    state.arms.setRaise(i, 0);
+    state.arms.setWindup(i, -1);
+    state.arms.snapRaise(i);
+  }
+}
+
+/** [C13] One committed shot / blow of mount i (a tap: the arm comes up, fires once, lowers after the hold time) */
+function tap(i) {
+  if (state.weapons[i] === 'melee') state.press[i] = true;
+  else if (state.weapons[i] !== 'laser') state.queued[i] = true;
 }
 
 function setLost(i, lost) {
@@ -156,12 +246,10 @@ function frameLoop(now) {
   const sim = state.sim;
   const p = sim.player;
 
-  // hold-to-fire, laser beam while held
+  // [C13] raise, then hold-to-fire / one blow per press / laser beam while held (stepArm)
   for (let i = 0; i < 2; i++) {
-    const type = state.weapons[i];
     state.cooldown[i] -= dt;
-    state.arms.setBeam(i, type === 'laser' && state.held[i] && !state.arms.arms[i].lost);
-    if (state.held[i] && type !== 'laser' && FIRE_INTERVAL[type] && state.cooldown[i] <= 0 && !state.arms.arms[i].lost) fire(i);
+    stepArm(i, dt);
   }
   p.heat = Math.max(0, p.heat - HEAT_DROP_PER_SEC * sim.world.heat.max * dt);
   p.overheated = p.heat >= sim.world.heat.max;
@@ -194,19 +282,27 @@ function frameLoop(now) {
   renderer.info.reset();
   renderer.autoClear = false;
   renderer.clear();
-  renderer.render(scene, camera);
+  const ri = renderer.info.render;
+  renderer.render(scene, camera);   // world + frame (the frame is a child of the camera)
+  const worldCalls = ri.calls;
   if (frame.shutter <= 0) {
     renderer.clearDepth();
     renderer.render(state.arms.scene, camera);
   }
+  const armsCalls = ri.calls - worldCalls;
   renderer.clearDepth();
   renderer.render(state.console.scene, state.console.camera);
+  const consoleCalls = ri.calls - worldCalls - armsCalls;
 
   if (++state.frameNo % SHOW_STATS_EVERY === 0) {
     const info = renderer.info.render;
     state.arms.stats(STATS);
     const s = cockpitScreens(sim);
+    // [C12] per pass; the frame's share = its visible meshes (grid + world are the rest of the world pass)
+    let frameCalls = 0;
+    frame.group.traverseVisible((o) => { if (o.isMesh) frameCalls++; });
     statsEl.textContent = `draw calls ${info.calls}  triangles ${info.triangles}\n`
+      + `passes: world ${worldCalls} (frame ${frameCalls})  arms ${armsCalls}  console ${consoleCalls}\n`
       + `arms: ${STATS.meshes} meshes, ${STATS.triangles} tris\n`
       + `screens ${s.split ? 'split' : 'centre'}  atlas ${s.canvas.width}x${s.canvas.height} (${s.tier})\n`
       + `view ${state.w}x${state.h}  u ${Math.round(layout.u)}`;
@@ -215,7 +311,7 @@ function frameLoop(now) {
 
 function bindHold(id, i) {
   const b = $(id);
-  const down = (e) => { e.preventDefault(); state.held[i] = true; if (state.cooldown[i] <= 0 && !state.arms.arms[i].lost && FIRE_INTERVAL[state.weapons[i]]) fire(i); };
+  const down = (e) => { e.preventDefault(); state.held[i] = true; state.press[i] = true; };   // fires in stepArm
   const up = () => { state.held[i] = false; };
   b.addEventListener('pointerdown', down);
   b.addEventListener('pointerup', up);
@@ -247,6 +343,9 @@ async function start() {
   bindHold('fireL', 0);
   bindHold('fireR', 1);
   $('hit').addEventListener('click', () => state.arms.onHit());
+  $('rest').addEventListener('click', rest);
+  $('tapL').addEventListener('click', () => tap(0));
+  $('tapR').addEventListener('click', () => tap(1));
   $('lostL').addEventListener('click', () => setLost(0, true));
   $('lostR').addEventListener('click', () => setLost(1, true));
   $('restore').addEventListener('click', () => { setLost(0, false); setLost(1, false); });
@@ -260,6 +359,10 @@ async function start() {
   state.balance = await (await fetch('../data/balance.json')).json();
   const match = resolveMatch(state.balance, 'duel', { enemies: DEV_ENEMIES });
   state.arena = await (await fetch(`../data/arenas/${match.arena}.json`)).json();
+  // [C12] arm model (COCKPIT_MODELS); a load error leaves models empty = placeholders
+  if (hasCockpitModels(COCKPIT_MODELS)) state.models = await loadCockpitModels(COCKPIT_MODELS);
+  $('useModel').addEventListener('change', rebuild);
+  $('usePartsModel').addEventListener('change', rebuild);
   rebuild();
   state.sim.player.heat = Number($('heat').value) * state.sim.world.heat.max;
   requestAnimationFrame(frameLoop);
