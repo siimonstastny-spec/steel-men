@@ -1,7 +1,7 @@
 // STEEL MEN: Crew - test page of block C9 (cockpit start-up): simulated loading (fast / slow / stuck step / failed step / network game),
 // the shutdown (destroyed / round end / exit) and a deterministic self-test of BootSequence (no DOM, fake time). Open dev/boot.html
 // through the local server (port 8090). Texts below are the proposed i18n texts (docs/notes/c9-boot.md); the real keys are added by the coordinator.
-import { BOOT_DIAGNOSTICS, BOOT_PHASE, BOOT_SOUNDS, BOOT_STEPS, BOOT_TIMING } from '../src/config.js';
+import { BOOT_DIAGNOSTICS, BOOT_PHASE, BOOT_SOUNDS, BOOT_STEPS, BOOT_TIMING, COCKPIT_LAYOUTS } from '../src/config.js';
 import { BOOT_PART, BOOT_STATE, BootSequence } from '../src/game/BootSequence.js';
 import { BootView } from '../src/view/BootView.js';
 
@@ -65,7 +65,22 @@ const MOCK_SCENE = {
     mockPlates[1].style.transform = `translateY(${(1 - k) * 100}%)`;
   },
   setCockpitPower(k) { stage.style.setProperty('--mock-power', String(k)); },
+  cockpitReady: true,      // [C39] the real cockpit model is laid out (false = still loading: the darkness stays)
+  shutterSpec: null,       // [C39] shutter entry of the cockpit layout (null = BOOT_TIMING)
 };
+
+/** [C39] the cockpit model comes in only after `ms`: until then the dark DOM plates stay (then the 3D shutter, if still closed) */
+function startLateCockpit(ms) {
+  if (!mock3d) { log('pozdní kokpit: zapni nejdřív „3D clona“', 'bad'); return; }
+  MOCK_SCENE.cockpitReady = false;
+  start(`late cockpit ${ms} ms`, { plan: slow() });
+  const mine = view;
+  later(ms, () => {
+    MOCK_SCENE.cockpitReady = true;
+    if (mine !== view) return;
+    log(`  cockpit ready -> sceneDrawn() = ${view.sceneDrawn()} (false = clona už se otevírá, tma se otevře jako DOM clona)`);
+  });
+}
 
 // -------------------------------------------------------------------------------------------------- scenarios (simulated loading)
 
@@ -86,10 +101,11 @@ function stop() {
 /** plan: [{ id, ms (duration of the step), from (delay start), stuckAt, stuckMs, fail, failAt }] - a fake loader that reports progress in 10 steps */
 function start(name, { net = false, plan }) {
   stop();
+  if (!name.startsWith('late cockpit')) MOCK_SCENE.cockpitReady = true;   // [C39]
   log(`> ${name}`);
   boot = new BootSequence({ net, onSound: (id) => log(`  sound: ${id}`) });
   boot.setDiagnostics(DIAGNOSTICS);
-  view = new BootView(stage, boot, { t });
+  view = new BootView(stage, boot, { t, expectScene: mock3d });   // [C39] with the stand-in: dark plates until its cockpit is ready
   if (mock3d) view.attachScene(MOCK_SCENE, { drawn: true });   // [C19] the stand-in 3D shutter is the armour, the panel turns into corner text
   const mine = boot;
   boot.finish().then((ok) => log(`  finish() -> ${ok}`, ok ? 'ok' : ''), (e) => log(`  finish() rejected: ${e.message}`, 'bad'));
@@ -121,6 +137,8 @@ const SCENARIOS = [
   ['Chyba kroku (kritický)', () => start('critical failure', { plan: slow({ sensors: { fail: 'arena.json 404', failAt: 0.4 } }) })],
   ['Chyba kroku (nekritický)', () => start('soft failure', { plan: slow({ targets: { fail: 'model missing', failAt: 0.6 } }) })],
   ['Síťová hra (spojení 6 s)', () => start('network', { net: true, plan: slow({ link: { ms: 6000, from: 800 } }) })],
+  ['Pozdní kokpit 1,5 s (C39)', () => startLateCockpit(1500)],
+  ['Kokpit až po otevření (C39)', () => startLateCockpit(12000)],
 ];
 
 const SHUTDOWNS = [['Vypnout: zničen', 'destroyed'], ['Vypnout: konec kola', 'roundEnd'], ['Vypnout: odchod', 'exit']];
@@ -271,6 +289,79 @@ async function runSelfTest() {
     const s = new BootSequence();
     s.update(5);
     check('maxDt: a huge frame counts as maxDt', s.model.time <= T.maxDt + 1e-9);
+  }
+  // 11. [C39] order: dark -> closed 3D shutter drawn -> opening (HUD from here) -> open; never the map / HUD earlier
+  {
+    const pushed = [];
+    const target = { cockpitReady: false, shutterSpec: null, setShutter: (k) => pushed.push(k), setCockpitPower() {} };
+    const s = new BootSequence();
+    const box = document.createElement('div');
+    const v = new BootView(box, s, { t, expectScene: true });
+    const order = [];
+    const note = (x) => { if (order[order.length - 1] !== x) order.push(x); };
+    const stateOf = () => {
+      if (s.phase === BOOT_PHASE.OPEN) return 'open';
+      if (s.phase === BOOT_PHASE.OPENING) return 'opening';
+      return v.root.classList.contains('smb-3d') ? 'closed3d' : 'dark';
+    };
+    note(stateOf());
+    check('order: dark plates first', v.root.classList.contains('smb-dark') && !v.root.classList.contains('smb-3d'));
+    v.attachScene(target, { drawn: true });   // the arena view exists, its cockpit model is still loading
+    check('order: no 3D before the cockpit model', !v.root.classList.contains('smb-3d'));
+    check('order: the 3D shutter is pushed closed at once', pushed[0] === 1, `pushed=${pushed.join(',')}`);
+    target.cockpitReady = true;
+    check('order: 3D takes over once the closed cockpit is drawn', v.sceneDrawn() === true);
+    note(stateOf());
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));
+    let early = false;   // HUD visible / shutter open before the opening phase
+    const n = Math.round(10 / FRAME);
+    for (let i = 0; i < n && s.phase !== BOOT_PHASE.OPEN; i++) {
+      s.update(FRAME);
+      const opening = s.phase === BOOT_PHASE.OPENING || s.phase === BOOT_PHASE.OPEN;
+      if (!opening && (s.hudVisible || s.model.shutter > 0)) early = true;
+      if (s.phase === BOOT_PHASE.OPENING && !s.hudVisible) early = true;
+      note(stateOf());
+    }
+    check('order: dark -> closed3d -> opening -> open', order.join('>') === 'dark>closed3d>opening>open', order.join('>'));
+    check('order: HUD / open shutter never before the opening', !early);
+    check('order: HUD on when open', s.hudVisible);
+    v.dispose();
+    // a cockpit that comes only while the shutter opens: the darkness stays (opens as the DOM shutter)
+    const s2 = new BootSequence();
+    const v2 = new BootView(box, s2, { t, expectScene: true });
+    const late = { cockpitReady: false, shutterSpec: null, setShutter() {}, setCockpitPower() {} };
+    v2.attachScene(late);
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s2.done(id));
+    run(s2, 10, () => s2.phase === BOOT_PHASE.OPENING);
+    s2.update(FRAME);
+    late.cockpitReady = true;
+    check('order: no 3D switch once the shutter opens', v2.sceneDrawn() === false && !v2.root.classList.contains('smb-3d'));
+    v2.dispose();
+    // shutdown: the HUD hides when the shutter starts to close
+    run(s, FRAME);
+    s.shutdown('roundEnd');
+    s.update(FRAME);
+    check('hud: still on while the lights go out', s.hudVisible);
+    run(s, T.shutdownSeconds + FRAME * 3);
+    check('hud: off once the shutter closes', !s.hudVisible);
+  }
+  // 12. [C39] shutter times per cockpit layout
+  {
+    const s = new BootSequence();
+    for (const [key, l] of Object.entries(COCKPIT_LAYOUTS)) {
+      check(`layout ${key}: has a shutter kind`, typeof l.shutter?.kind === 'string');
+      s.setShutterTiming(l.shutter);
+      check(`layout ${key}: today's times kept`, s.timing.shutterSeconds === T.shutterSeconds
+        && s.timing.skipShutterSeconds === T.skipShutterSeconds && s.timing.shutterCloseSeconds === T.shutterCloseSeconds);
+    }
+    s.setShutterTiming({ kind: 'test', openSeconds: 0.5 });
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));
+    run(s, 10, () => s.phase === BOOT_PHASE.OPENING);
+    s.setShutterTiming({ openSeconds: 3 });   // ignored while opening
+    const used = run(s, 5, () => s.phase === BOOT_PHASE.OPEN);
+    check('layout times: opening follows openSeconds', s.phase === BOOT_PHASE.OPEN && used <= 0.5 + 0.05 && used >= 0.5 - 0.05, `used=${used.toFixed(2)}`);
+    s.setShutterTiming(null);
+    check('layout times: null = base timing', s.timing.shutterSeconds === T.shutterSeconds);
   }
   log(`  samotest: ${pass} OK, ${fail} FAIL`, fail ? 'bad' : 'ok');
 }

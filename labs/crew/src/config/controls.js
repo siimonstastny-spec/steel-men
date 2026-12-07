@@ -1,11 +1,25 @@
 // Controls settings (settings.controls in the profile). Shape and ranges are fixed by docs/blocks/_interface.md;
 // the arena reads only settings.controls and fills missing fields from CONTROLS_DEFAULTS.
 
+/**
+ * [C38] Version of the saved controls settings (settings.controls.version; the pattern of graphics.version). A saved
+ * group without it (or older) is migrated once by Profile.js cleanControls (CONTROLS_MIGRATIONS), then the player's
+ * choices hold. Not the transfer code's PROFILE.version (the transfer code carries no settings).
+ */
+export const CONTROLS_SETTINGS_VERSION = 1;
+
+/** [C38] One-time migrations: a saved controls group older than `version` gets `set` (user 2026-12-07: legs default =
+ *  side-step with the legs turning towards the aim; old profiles had the old default 'turn' saved with the rest) */
+export const CONTROLS_MIGRATIONS = [
+  { version: 1, set: { legsMode: 'strafeAlign' } },
+];
+
 export const CONTROLS_DEFAULTS = {
+  version: CONTROLS_SETTINGS_VERSION,   // [C38] see CONTROLS_SETTINGS_VERSION
   mouseSensX: 1.0,   // 0.1-3
   mouseSensY: 1.0,   // 0.1-3
   invertY: false,
-  legsMode: 'turn',  // 'turn' | 'strafe' | 'strafeAlign' - what A/D, joystick X and left pad stick do (see LEGS_MODES)
+  legsMode: 'strafeAlign',  // 'turn' | 'strafe' | 'strafeAlign' - what A/D, joystick X and left pad stick do (see LEGS_MODES); [C38] default strafeAlign
   touchFireButtons: false, // show the big L / R fire buttons on the touch screen (default: double tap + hold fires)
   touchSens: 1.0,    // 0.1-3 aim sensitivity of the touch drag (separate from the mouse)
   touchScale: 1.0,   // 0.7-1.4 size of the touch controls
@@ -14,8 +28,14 @@ export const CONTROLS_DEFAULTS = {
   gyroSens: 1.0,     // 0.1-3
   walkBob: 0.2,      // 0-1 cockpit bob while walking
   aimAssist: 'low',  // 'off' | 'low' | 'medium' | 'high' - aim assist for touch and gamepad (AIM_ASSIST; the mouse has none)
-  hudLevel: 'full',  // [C32] 'full' | 'light' | 'clear' - cockpit / HUD level (see HUD_LEVELS)
+  hudLevel: 'full',  // [C32] 'full' | 'light' | 'clear' - cockpit / HUD level (see HUD_LEVELS); [C38] shown in the Game tab
+  hudScale: 1.0,     // [C38] 0.7-1.4 size of the 2D HUD (DOM HUD + glass HUD; not the 3D cockpit, not the touch controls)
+  crosshair: 'gapCross',      // [C38] crosshair shape (CROSSHAIRS)
+  crosshairColor: 'cockpit',  // [C38] crosshair colour (CROSSHAIR_COLORS; 'cockpit' = the glass glow of the cockpit in use)
 };
+
+/** [C38] Controls fields edited in the Game tab (HUD section): the Controls tab's reset leaves them alone */
+export const HUD_SETTING_KEYS = ['hudLevel', 'hudScale', 'crosshair', 'crosshairColor'];
 
 /** Allowed ranges of the numeric controls (min, max, step of the sliders; Profile.js clamps saved values) */
 export const CONTROLS_RANGES = {
@@ -25,6 +45,53 @@ export const CONTROLS_RANGES = {
   touchScale: { min: 0.7, max: 1.4, step: 0.1 },
   gyroSens: { min: 0.1, max: 3, step: 0.1 },
   walkBob: { min: 0, max: 1, step: 0.05 },
+  hudScale: { min: 0.7, max: 1.4, step: 0.05 },   // [C38]
+};
+
+/**
+ * [C38] HUD size (settings.controls.hudScale): shapes (crosshair, rings, bars, glass drawings) follow the value, text
+ * never goes below minTextScale of its design size (the smallest DOM HUD text is 10 px -> 8.5 px; glass labels the same
+ * share) so 0.7 stays readable. Glass HUD groups scale around their own anchors (side clusters around the rail of their
+ * side, so they grow inwards and never past the screen edge).
+ */
+export const HUD_SCALE = {
+  minTextScale: 0.85,
+};
+
+/** [C38] Crosshair shapes in display order (i18n: settings.game.crosshair.<key>); drawing: CROSSHAIR_SHAPES */
+export const CROSSHAIRS = ['gapCross', 'dot', 'ringDot', 'chevron', 'brackets', 'crossDot'];
+
+/**
+ * [C38] Crosshair drawings: inline SVG in a box of `size` CSS px around the centre (viewBox -half..half), stroked with the
+ * crosshair colour over a dark rim. lines: path data (stroke), dots: [x, y, r] (filled), rings: [x, y, r] (stroke).
+ * The DOM HUD and the settings preview both draw them (arenaStyles.js crosshairSvg).
+ */
+export const CROSSHAIR_SHAPES = {
+  size: 32,
+  stroke: 2,
+  rim: 1.5,                       // dark rim added on each side of a stroke
+  rimColor: 'rgba(0, 0, 0, 0.55)',
+  shapes: {
+    gapCross: { lines: ['M-12 0H-4M4 0H12M0 -12V-4M0 4V12'], dots: [], rings: [] },
+    dot: { lines: [], dots: [[0, 0, 2.5]], rings: [] },
+    ringDot: { lines: [], dots: [[0, 0, 1.6]], rings: [[0, 0, 10]] },
+    chevron: { lines: ['M-8 7L0 0L8 7'], dots: [], rings: [] },
+    brackets: { lines: ['M-11 -6V-11H-6M6 -11H11V-6M11 6V11H6M-6 11H-11V6'], dots: [], rings: [] },
+    crossDot: { lines: ['M-12 0H-5M5 0H12M0 -12V-5M0 5V12'], dots: [[0, 0, 1.6]], rings: [] },
+  },
+};
+
+/** [C38] Crosshair colours in display order (i18n: settings.game.crosshairColor.<key>); 'cockpit' = the cockpit's
+ *  glass glow (data/cockpit.json, the cockpit of the torso in use), the rest = CROSSHAIR_COLOR_VALUES */
+export const CROSSHAIR_COLORS = ['cockpit', 'white', 'green', 'cyan', 'yellow', 'orange', 'red', 'magenta'];
+export const CROSSHAIR_COLOR_VALUES = {
+  white: '#f2f4f6',
+  green: '#5cff7a',
+  cyan: '#46e8ff',
+  yellow: '#ffe14a',
+  orange: '#ff9a3c',
+  red: '#ff4a4a',
+  magenta: '#ff5ce1',
 };
 
 /** Values of legsMode in display order (i18n: settings.controls.legsMode.<value>): turn the legs / side-step /
@@ -47,7 +114,7 @@ export const GYRO_MODES = ['off', 'whileFiring', 'always'];
 export const AIM_ASSIST_LEVELS = ['off', 'low', 'medium', 'high'];
 
 /**
- * [C32] Values of hudLevel in display order (i18n: settings.controls.hudLevel.<value>): full = the faction's helmet
+ * [C32] Values of hudLevel in display order (i18n: [C38] settings.game.hudLevel.<value>): full = the faction's helmet
  * with the mask console (screens, ears, joysticks), light = only the helmet's visor edge, instruments and control
  * targets projected on the glass, clear = only the glass projection. Switchable in the pause Settings at once.
  */

@@ -19,16 +19,36 @@
 // readout, which the HUD painter fills), capsule walls at the side edges (level full) and a lower dome in level full.
 // A missing / incomplete helmet of another layout tries the Earth helmet first (COCKPIT_MODELS.helmet, Earth formulas),
 // then frame.glb.
+// Block C39: no placeholder box is drawn while a model is still loading (only when every model failed: the last-resort
+// cockpit); `cockpitReady` = a real model with its own shutter is laid out (the boot overlay's darkness stays until
+// then). The shutter animation follows the loaded model's layout (COCKPIT_LAYOUTS.<layout>.shutter.kind, SHUTTER_ANIMS);
+// `shutterSpec` = that entry (times for the boot sequence), read through ArenaView.shutterSpec.
 
 import * as THREE from 'three';
 import { DEG_TO_RAD, clamp } from '../sim/math.js';
 import { disposeCockpitScene, loadCockpitPart } from './cockpit/cockpitModels.js';
 import { GLOW_PREFIX, PartBatch, addPartMeshes, collectPart, findPart, paintScene } from './cockpit/modelParts.js';
 import { litOf } from './cockpit/hudValues.js';
-import { COCKPIT_DATA, COCKPIT_HELMET, COCKPIT_LAYOUTS, COCKPIT_MODELS } from '../config.js';
+import { COCKPIT_DATA, COCKPIT_HELMET, COCKPIT_LAYOUTS, COCKPIT_MODELS, COCKPIT_SHUTTER } from '../config.js';
 
 const FRAME_RENDER_ORDER = 10;
 const SHUTTER_TOOTH_PER_OVERLAP = 2;   // model shutter teeth are 2 x COCKPIT_TOP.shutterOverlap deep (c12 note)
+
+/**
+ * [C39] Shutter animations of the loaded model, by COCKPIT_LAYOUTS.<layout>.shutter.kind: (frame, hh, hw, d) lay the
+ * model's plates out for frame.shutter (0 open .. 1 closed). A new faction's opening = a new entry here (its model's
+ * plates are in frame.helmet.plateGroups / plates); Arena.js and BootView.js stay as they are.
+ */
+const SHUTTER_ANIMS = {
+  slide: (frame, hh, hw, d) => frame.shutterModel(hh, hw, d),   // two plates from the top and the bottom (Earth, Venus, frame.glb)
+};
+const DEFAULT_SHUTTER = Object.freeze({ kind: COCKPIT_SHUTTER.defaultKind });
+
+/** Shutter entry of the layout whose helmet formulas are H (constructor only) */
+function shutterOfHelmet(H) {
+  for (const l of Object.values(COCKPIT_LAYOUTS)) if (l.helmet === H && l.shutter) return l.shutter;
+  return DEFAULT_SHUTTER;
+}
 
 // scratch (layout only)
 const _mat = new THREE.Matrix4();
@@ -69,6 +89,9 @@ export class CockpitFrame {
     this.earLit = null;          // [C37] lit segments per ear (cached)
     this.earLamps = null;        // [C37] { on, off, base } materials of the ear segments
     this.level = level;
+    this.loadSettled = !top;     // [C39] the model chain has ended (a model applied or every file failed)
+    this.shutterSpec = DEFAULT_SHUTTER;   // [C39] shutter entry of the loaded model's layout (kind + times)
+    this.shutterAnim = SHUTTER_ANIMS[DEFAULT_SHUTTER.kind];
     this.modelScene = null;
     this.ownedMats = [];
     this.glowMats = [];          // { mat, base } of the cabin light lenses
@@ -109,17 +132,25 @@ export class CockpitFrame {
     camera.add(this.group);
     this.syncPlaceholders();
     if (!top) return;
-    const fallback = () => { if (modelPath && !this.disposed) loadCockpitPart(modelPath).then((scene) => this.applyModel(scene, teamColor)); };
+    const fallback = () => {
+      if (!modelPath || this.disposed) { this.settle(); return; }
+      loadCockpitPart(modelPath).then((scene) => { this.applyModel(scene, teamColor); this.settle(); });
+    };
     // [C37] the layout's helmet, then (another layout) the Earth helmet with the Earth formulas, then frame.glb
-    const H = (COCKPIT_LAYOUTS[layout] ?? COCKPIT_LAYOUTS[COCKPIT_DATA.layout])?.helmet ?? COCKPIT_HELMET;
+    const entry = COCKPIT_LAYOUTS[layout] ?? COCKPIT_LAYOUTS[COCKPIT_DATA.layout];
+    const H = entry?.helmet ?? COCKPIT_HELMET;
     const tries = [];
-    if (helmetPath) tries.push({ path: helmetPath, H });
-    if (H !== COCKPIT_HELMET && COCKPIT_MODELS.helmet) tries.push({ path: COCKPIT_MODELS.helmet, H: COCKPIT_HELMET });
+    if (helmetPath) tries.push({ path: helmetPath, H, shutter: entry?.shutter ?? shutterOfHelmet(H) });   // [C39]
+    if (H !== COCKPIT_HELMET && COCKPIT_MODELS.helmet) {
+      tries.push({ path: COCKPIT_MODELS.helmet, H: COCKPIT_HELMET, shutter: shutterOfHelmet(COCKPIT_HELMET) });
+    }
     const next = (i) => {
       if (this.disposed) return;
       if (i >= tries.length) { fallback(); return; }
       const last = i === tries.length - 1;
-      loadCockpitPart(tries[i].path).then((scene) => { if (!this.applyHelmet(scene, teamColor, tries[i].H, last)) next(i + 1); });
+      loadCockpitPart(tries[i].path).then((scene) => {
+        if (this.applyHelmet(scene, teamColor, tries[i].H, last, tries[i].shutter)) this.settle(); else next(i + 1);
+      });
     };
     next(0);
   }
@@ -134,17 +165,30 @@ export class CockpitFrame {
     this.layout();
   }
 
-  /** Placeholder boxes (no model yet / at all): struts, top bar, roof, lights only outside level clear */
+  /**
+   * Placeholder boxes (no model at all): struts, top bar, roof, lights only outside level clear. [C39] Never while a model
+   * is still loading (they were the "cube" flashing before the helmet), only once every file failed.
+   */
   syncPlaceholders() {
-    const on = !this.model && !this.helmet && this.level !== 'clear';
+    const on = this.loadSettled && !this.model && !this.helmet && this.level !== 'clear';
     for (const m of this.parts) if (!this.plates?.includes(m)) m.visible = on;
   }
+
+  /** [C39] The model chain has ended (applied or failed for good) */
+  settle() {
+    if (this.loadSettled || this.disposed) return;
+    this.loadSettled = true;
+    this.syncPlaceholders();
+  }
+
+  /** [C39] A real cockpit model (helmet or frame.glb) with its own shutter plates is laid out */
+  get cockpitReady() { return !!(this.helmet || this.model); }
 
   /**
    * helmet.glb loaded: collects the parts (COCKPIT_HELMET names), paints team* materials, builds the shutter plates,
    * hides the placeholders. Returns false (nothing kept) when it is missing / incomplete: the caller loads frame.glb.
    */
-  applyHelmet(scene, teamColor, H = COCKPIT_HELMET, last = true) {
+  applyHelmet(scene, teamColor, H = COCKPIT_HELMET, last = true, shutter = DEFAULT_SHUTTER) {
     if (!scene) return false;
     if (this.disposed) { disposeCockpitScene(scene); return true; }
     const owned = [];
@@ -176,6 +220,7 @@ export class CockpitFrame {
       return false;
     }
     this.H = H;
+    this.setShutterSpec(shutter);   // [C39] the opening of this model's layout
     this.ownedMats.push(...owned);
     this.modelScene = scene;
     // every glow* (cabin lights, visor lines, tab / nose lines) follows the cabin power
@@ -308,6 +353,7 @@ export class CockpitFrame {
       return;
     }
     this.modelScene = scene;
+    this.setShutterSpec(DEFAULT_SHUTTER);   // [C39] frame.glb: the two plates
     const seen = new Set();
     for (const p of M.lights) for (const s of p.meshes) {
       if (seen.has(s.material) || !GLOW_PREFIX.test(s.material.name ?? '')) continue;
@@ -407,7 +453,7 @@ export class CockpitFrame {
     const d = this.cfg.depth - t.shutterDepthShift;
     const ph = hh + t.shutterOverlap;               // plate height: half the view + the overlap
     const travel = (1 - this.shutter) * ph * t.shutterOverscan;
-    if (this.model || this.helmet) { this.shutterModel(hh, hw, d); return; }
+    if (this.model || this.helmet) { this.shutterAnim(this, hh, hw, d); return; }   // [C39] by the model's layout
     for (let i = 0; i < 2; i++) {
       const p = this.plates[i];
       const dir = i === 0 ? 1 : -1;                  // top plate comes down, bottom plate comes up
@@ -417,8 +463,20 @@ export class CockpitFrame {
     }
   }
 
+  /** [C39] Shutter entry of the loaded model's layout: its animation (unknown kind = the default, with a warning) */
+  setShutterSpec(spec) {
+    const s = spec ?? DEFAULT_SHUTTER;
+    let anim = SHUTTER_ANIMS[s.kind];
+    if (!anim) {
+      console.warn('[crew] unknown cockpit shutter kind, default used', s.kind);
+      anim = SHUTTER_ANIMS[COCKPIT_SHUTTER.defaultKind];
+    }
+    this.shutterSpec = s;
+    this.shutterAnim = anim;
+  }
+
   /**
-   * C12 model plates: both scaled alike (x to the view width, y so a plate reaches from the seam over the view's top),
+   * C12 model plates ([C39] SHUTTER_ANIMS.slide): both scaled alike (x to the view width, y so a plate reaches from the seam over the view's top),
    * closed the teeth of both plates fill the band seam +- tooth / 2 and interlock (shutter_bottom = shutter_top turned
    * 180 deg in the file); opening moves each plate away by its height x shutterOverscan
    */

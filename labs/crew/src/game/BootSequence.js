@@ -34,6 +34,7 @@ export class BootSequence {
    */
   constructor({ net = false, steps = BOOT_STEPS, timing = BOOT_TIMING, onSound = null } = {}) {
     this.timing = timing;
+    this.baseTiming = timing;    // [C39] setShutterTiming overrides only the shutter times of this
     this.onSound = onSound;
     this.list = steps.filter((s) => net || !s.netOnly).map((s) => ({
       id: s.id, weight: Math.max(0, s.weight ?? 1), critical: s.critical !== false,
@@ -171,6 +172,32 @@ export class BootSequence {
     if (BOOT_SHUTDOWN[this.reason].alarm) this.#sound(BOOT_SOUNDS.alarm);
     this.#settle();
     return job.promise;
+  }
+
+  /**
+   * [C39] Shutter times of the cockpit layout (COCKPIT_LAYOUTS.<layout>.shutter: { openSeconds, skipSeconds, closeSeconds },
+   * each optional; a missing / non-positive value keeps the base timing). Ignored while the shutter moves (opening /
+   * shutdown), so an animation never jumps. Not per frame: builds one timing object when a value changes.
+   */
+  setShutterTiming(spec) {
+    if (this.disposed || this.phase === BOOT_PHASE.OPENING || this.phase === BOOT_PHASE.SHUTDOWN) return;
+    const B = this.baseTiming;
+    const pick = (v, base) => (Number.isFinite(v) && v > 0 ? v : base);
+    const open = pick(spec?.openSeconds, B.shutterSeconds);
+    const skip = pick(spec?.skipSeconds, B.skipShutterSeconds);
+    const close = pick(spec?.closeSeconds, B.shutterCloseSeconds);
+    const T = this.timing;
+    if (open === T.shutterSeconds && skip === T.skipShutterSeconds && close === T.shutterCloseSeconds) return;
+    this.timing = Object.freeze({ ...B, shutterSeconds: open, skipShutterSeconds: skip, shutterCloseSeconds: close });
+  }
+
+  /**
+   * [C39] May the HUD (DOM HUD, glass HUD, touch controls, control targets) be seen: from the moment the shutter starts to
+   * open, and during a shutdown until the shutter starts to close. Never while loading / ready / failed / off.
+   */
+  get hudVisible() {
+    const p = this.phase;
+    return p === BOOT_PHASE.OPEN || p === BOOT_PHASE.OPENING || (p === BOOT_PHASE.SHUTDOWN && this.model.shutter >= 1);
   }
 
   /** Ends the sequence: pending promises are settled (finish -> false, shutdown resolved); update() does nothing afterwards */

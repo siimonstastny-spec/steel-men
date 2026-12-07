@@ -10,6 +10,12 @@ import {
   COCKPIT_DATA, COCKPIT_MODELS, COCKPIT_GLASS,
   COCKPIT_CAPSULE, COCKPIT_CAPSULE_SCREENS, COCKPIT_GLASS_VENUS, COCKPIT_CAMO_FIGURE, COCKPIT_LAYOUTS,   // [C37]
 } from '../src/config.js';
+import {
+  CROSSHAIRS, CROSSHAIR_COLORS, CROSSHAIR_COLOR_VALUES, CROSSHAIR_SHAPES, HUD_SCALE, HUD_SETTING_KEYS, CONTROLS_SETTINGS_VERSION,
+  INGAME_SETTINGS,
+} from '../src/config.js';   // [C38]
+import { cleanControls } from '../src/core/Profile.js';            // [C38]
+import { crosshairSvg } from '../src/view/arenaStyles.js';          // [C38]
 import { computeControlLayout, createControlLayout } from '../src/input/controlLayout.js';
 import { cockpitKeyFor, resolveCockpitStyle } from '../src/view/cockpit/cockpitStyle.js';
 import { litOf } from '../src/view/cockpit/hudValues.js';
@@ -115,6 +121,8 @@ async function run() {
   // --- lit dots
   check('litOf: 0 -> 0, tiny -> 1, full -> all', litOf(0, 6) === 0 && litOf(0.01, 6) === 1 && litOf(1, 6) === 6);
 
+  checkC38();
+
   // --- faction style
   const none = resolveCockpitStyle(null, 'X');
   check('no data: config models + Earth glass', none.models.helmet === COCKPIT_MODELS.helmet && none.glass.glow === COCKPIT_DATA.glass.glow
@@ -188,6 +196,97 @@ async function run() {
 
   lines.push('', failed ? `<span class="bad">${failed} FAILED</span>` : '<span class="ok">ALL PASSED</span>');
   out.innerHTML = lines.join('\n');
+}
+
+/**
+ * [C38] HUD settings: defaults, cleanControls (unknown shape / colour -> default, hudScale clamped), the one-time
+ * legsMode migration, crosshair drawings, and the HUD size on 4:3 / 16:9 / 19.5:9 / a landscape phone: the glass
+ * sides (scaled around their rail at scale.anchorY), the tape and the arm readouts stay inside the view and off the
+ * centre; text never below HUD_SCALE.minTextScale.
+ */
+function checkC38() {
+  // defaults
+  check('C38: default legs mode is strafeAlign', CONTROLS_DEFAULTS.legsMode === 'strafeAlign', CONTROLS_DEFAULTS.legsMode);
+  check('C38: default HUD look (size 1, gapCross, cockpit colour)', CONTROLS_DEFAULTS.hudScale === 1
+    && CONTROLS_DEFAULTS.crosshair === CROSSHAIRS[0] && CONTROLS_DEFAULTS.crosshairColor === 'cockpit');
+  check('C38: hudScale range 0.7-1.4 step 0.05', CONTROLS_RANGES.hudScale.min === 0.7 && CONTROLS_RANGES.hudScale.max === 1.4
+    && CONTROLS_RANGES.hudScale.step === 0.05);
+  check('C38: 5-6 crosshair shapes, each drawn', CROSSHAIRS.length >= 5 && CROSSHAIRS.length <= 6
+    && CROSSHAIRS.every((k) => !!CROSSHAIR_SHAPES.shapes[k]));
+  check('C38: every colour but cockpit has a value', CROSSHAIR_COLORS.every((k) => k === 'cockpit' || /^#[0-9a-f]{6}$/i.test(CROSSHAIR_COLOR_VALUES[k] ?? '')));
+  check('C38: HUD setting keys are controls fields', HUD_SETTING_KEYS.every((k) => k in CONTROLS_DEFAULTS));
+  check('C38: Game tab over the arena = HUD only, profile still hidden', INGAME_SETTINGS.gameSections.join() === 'hud'
+    && !INGAME_SETTINGS.hiddenTabs.includes('game') && INGAME_SETTINGS.hiddenTabs.includes('profile'));
+  for (const k of CROSSHAIRS) {
+    const svg = crosshairSvg(k, '#ffffff');
+    check(`C38: crosshair ${k} drawing`, svg.startsWith('<svg') && svg.includes('#ffffff') && !svg.includes('undefined'));
+  }
+  check('C38: unknown crosshair draws the first shape', crosshairSvg('nope', '#fff') === crosshairSvg(CROSSHAIRS[0], '#fff'));
+
+  // cleanControls
+  const cur = { version: CONTROLS_SETTINGS_VERSION };
+  const a = cleanControls({ ...cur, crosshair: 'star', crosshairColor: 'plaid', hudScale: 9 });
+  check('C38: unknown shape / colour -> default, hudScale above -> max', a.crosshair === CONTROLS_DEFAULTS.crosshair
+    && a.crosshairColor === CONTROLS_DEFAULTS.crosshairColor && a.hudScale === CONTROLS_RANGES.hudScale.max, JSON.stringify([a.crosshair, a.crosshairColor, a.hudScale]));
+  const b = cleanControls({ ...cur, hudScale: 0.1, crosshair: 'brackets', crosshairColor: 'red' });
+  check('C38: hudScale below -> min, valid shape / colour kept', b.hudScale === CONTROLS_RANGES.hudScale.min && b.crosshair === 'brackets'
+    && b.crosshairColor === 'red');
+  check('C38: hudScale not a number -> default', cleanControls({ ...cur, hudScale: 'big' }).hudScale === CONTROLS_DEFAULTS.hudScale);
+
+  // migration
+  const fresh = cleanControls(null);
+  check('C38: no saved controls -> strafeAlign, current version', fresh.legsMode === 'strafeAlign' && fresh.version === CONTROLS_SETTINGS_VERSION);
+  const old = cleanControls({ legsMode: 'turn', mouseSensX: 2 });
+  check('C38: old profile (no version, saved turn) -> strafeAlign once, rest kept', old.legsMode === 'strafeAlign' && old.mouseSensX === 2
+    && old.version === CONTROLS_SETTINGS_VERSION, old.legsMode);
+  const oldStrafe = cleanControls({ version: 0, legsMode: 'strafe' });
+  check('C38: version 0 -> migrated too', oldStrafe.legsMode === 'strafeAlign');
+  const chosen = cleanControls({ ...old, legsMode: 'turn' });
+  check('C38: after the migration the player\'s turn stays', chosen.legsMode === 'turn', chosen.legsMode);
+  check('C38: cleaned twice = same (idempotent)', JSON.stringify(cleanControls(chosen)) === JSON.stringify(chosen));
+
+  // text minimum
+  const R = CONTROLS_RANGES.hudScale;
+  const textAt = (s) => Math.max(s, HUD_SCALE.minTextScale);
+  check(`C38: smallest DOM text at ${R.min} >= 8 px`, 10 * textAt(R.min) >= 8, `${(10 * textAt(R.min)).toFixed(1)} px`);
+
+  // HUD size on the screens (glass HUD; drawing units, view height = unitsPerHeight)
+  const screens = [...SCREENS, { name: 'phone 800x360', w: 800, h: 360 }];
+  const G = COCKPIT_GLASS, V = COCKPIT_GLASS_VENUS;
+  for (const sc of screens) {
+    const W = (sc.w / sc.h) * G.unitsPerHeight;
+    const cx = W / 2;
+    for (const s of [R.min, 1, R.max]) {
+      const tag = `${sc.name}, HUD ${Math.round(s * 100)} %`;
+      const lx = W * G.heat.xW, rx = W * (1 - G.heat.xW), ay = G.scale.anchorY;
+      const L = (u) => lx + (u - lx) * s, Rr = (u) => rx + (u - rx) * s, Y = (u) => ay + (u - ay) * s;
+      // Earth: heat rail bulge / label, triangle (left); shield rail, sonar rings, schematic (right)
+      const labelHalf = G.fontSize * textAt(s) * 3;   // ~6 glyphs of the longest rail label
+      const left = Math.min(L(lx - W * G.heat.bulgeW), L(lx) - labelHalf, L(W * G.energyTri.xW - G.energyTri.size / 2));
+      const right = Math.max(Rr(rx + W * G.heat.bulgeW), Rr(rx) + labelHalf, Rr(W * G.sonar.xW + G.sonar.r * G.sonar.ring2));
+      const leftInner = L(W * G.energyTri.xW + G.energyTri.size / 2);
+      const rightInner = Rr(W * G.schematic.xW + G.schematic.dxC - G.schematic.size / 2);
+      const bottom = Math.max(Y(G.heat.labelY), G.weapons.y + (G.weapons.barGap + G.weapons.barH) * s);
+      const tape = G.tape.halfC * s;
+      check(`C38: Earth glass inside the view and off the centre (${tag})`,
+        left >= 0 && right <= W && leftInner < cx && rightInner > cx && bottom <= G.unitsPerHeight && tape < cx
+          && Y(G.heat.top) > G.tape.markerY,
+        `left ${left.toFixed(0)}, right ${right.toFixed(0)} of ${W.toFixed(0)}, inner ${leftInner.toFixed(0)} / ${rightInner.toFixed(0)}, bottom ${bottom.toFixed(0)}`);
+      // Venus: heat pills, core (with its hit area), speedometer (left); shield arcs, radar, cloak (right)
+      const vl = W * V.heat.xW, vr = W * (1 - V.heat.xW);
+      const VL = (u) => vl + (u - vl) * s, VR = (u) => vr + (u - vr) * s;
+      const vLeft = Math.min(VL(vl - V.heat.bulge - V.heat.pillW / 2), VL(vl) - labelHalf, VL(W * V.core.xW + V.core.dxC - V.core.r * (1 + V.core.hitPad)));
+      const vRight = Math.max(VR(W * V.shield.xW + V.shield.width / 2), VR(vr) + labelHalf, VR(W * V.sonar.xW + V.sonar.dxC + V.sonar.r));
+      const vLeftInner = VL(W * V.speed.xW + V.speed.dxC + V.speed.r);
+      const vRightInner = VR(W * V.camo.xW + V.camo.dxC - COCKPIT_CAMO_FIGURE.shoulderX);
+      check(`C38: Venus glass inside the view and off the centre (${tag})`,
+        vLeft >= 0 && vRight <= W && vLeftInner < cx && vRightInner > cx,
+        `left ${vLeft.toFixed(0)}, right ${vRight.toFixed(0)} of ${W.toFixed(0)}, inner ${vLeftInner.toFixed(0)} / ${vRightInner.toFixed(0)}`);
+      // DOM crosshair group (lock ring 24 px, hit direction arcs 72 px radius, arm readouts 22 + 92 px wide) on screen
+      const reach = Math.max(72, 22 + 92) * s;
+      check(`C38: DOM crosshair group on screen (${tag})`, reach < sc.h / 2 && reach < sc.w / 2, `${reach.toFixed(0)} px`);
+    }
+  }
 }
 
 run().catch((err) => { out.innerHTML = `<span class="bad">ERROR</span> ${err?.stack ?? err}`; });

@@ -7,7 +7,9 @@ import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js';
 import {
   AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, INGAME_SETTINGS, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS,
   LEGS_MODES, MOUSE_BUTTONS, PERCENT_SCALE, SETTINGS_TABS, HUD_LEVELS,
+  CROSSHAIRS, CROSSHAIR_COLORS, CROSSHAIR_COLOR_VALUES, HUD_SETTING_KEYS, COCKPIT_DATA,   // [C38] HUD section of the Game tab
 } from '../config.js';
+import { crosshairSvg } from '../view/arenaStyles.js';   // [C38] crosshair preview (the same drawing as the HUD)
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { REMAPPABLE, keyLabel, mouseCode } from './SettingsKeybindings.js';
 import { SettingsDraft, fullscreenAvailable, isFullscreen } from './SettingsDraft.js';
@@ -167,11 +169,38 @@ export class SettingsScreen {
 
   #game() {
     const lang = this.draft.language;
-    return `
+    // [C38] over the arena only INGAME_SETTINGS.gameSections (the HUD; language stays out)
+    const show = (section) => !this.inGame || INGAME_SETTINGS.gameSections.includes(section);
+    const language = show('language') ? `
       <label class="setting-row"><span>${t('settings.game.language')}</span>
         <select data-role="language">${I18N.languages.map((l) =>
           `<option value="${l}" ${l === lang ? 'selected' : ''}>${esc(I18N.names[l])}</option>`).join('')}</select></label>
-      <p class="menu-muted small">${t('settings.game.profileNote')}</p>`;
+      <p class="menu-muted small">${t('settings.game.profileNote')}</p>` : '';
+    return `${language}${show('hud') ? this.#hudSection() : ''}`;
+  }
+
+  /** [C38] HUD section of the Game tab: level, size, crosshair shape (with a preview in the chosen colour) and colour */
+  #hudSection() {
+    const c = this.draft.settings.controls;
+    const select = (key, values, labelKey) => `
+      <select data-path="controls.${key}" data-type="string">${values.map((m) =>
+        `<option value="${m}" ${m === c[key] ? 'selected' : ''}>${esc(t(`${labelKey}.${m}`))}</option>`).join('')}</select>`;
+    return `
+      <div class="row-label settings-hud-title">${t('settings.game.hud')}</div>
+      <label class="setting-row"><span>${t('settings.game.hudLevel')}</span>${select('hudLevel', HUD_LEVELS, 'settings.game.hudLevel')}</label>
+      ${this.#slider('controls.hudScale', t('settings.game.hudScale'), c.hudScale, { ...CONTROLS_RANGES.hudScale, percent: true })}
+      <label class="setting-row"><span>${t('settings.game.crosshair')}</span>${select('crosshair', CROSSHAIRS, 'settings.game.crosshair')}
+        <span class="crosshair-preview" data-role="crosshair-preview" aria-hidden="true">${this.#crosshairPreview()}</span></label>
+      <label class="setting-row"><span>${t('settings.game.crosshairColor')}</span>${select('crosshairColor', CROSSHAIR_COLORS, 'settings.game.crosshairColor')}</label>
+      <div class="menu-actions left"><button class="menu-btn" data-action="reset-hud">${t('common.reset')}</button></div>`;
+  }
+
+  /** [C38] Crosshair preview markup in the draft's shape and colour ('cockpit' = the default cockpit glow: the screen
+   *  does not know which cockpit the next match uses) */
+  #crosshairPreview() {
+    const c = this.draft.settings.controls;
+    const color = CROSSHAIR_COLOR_VALUES[c.crosshairColor] ?? COCKPIT_DATA.glass.glow;
+    return crosshairSvg(c.crosshair, color);
   }
 
   #graphics() {
@@ -247,9 +276,6 @@ export class SettingsScreen {
       <label class="setting-row"><span>${t('settings.controls.aimAssist')}</span>
         <select data-path="controls.aimAssist" data-type="string">${AIM_ASSIST_LEVELS.map((m) =>
           `<option value="${m}" ${m === c.aimAssist ? 'selected' : ''}>${esc(t(`settings.controls.aimAssist.${m}`))}</option>`).join('')}</select></label>
-      <label class="setting-row"><span>${t('settings.controls.hudLevel')}</span>
-        <select data-path="controls.hudLevel" data-type="string">${HUD_LEVELS.map((m) =>
-          `<option value="${m}" ${m === c.hudLevel ? 'selected' : ''}>${esc(t(`settings.controls.hudLevel.${m}`))}</option>`).join('')}</select></label>
       ${this.#check('controls.touchFireButtons', t('settings.controls.touchFireButtons'), c.touchFireButtons)}
       ${this.#slider('controls.touchSens', t('settings.controls.touchSens'), c.touchSens, R.touchSens)}
       ${this.#slider('controls.touchScale', t('settings.controls.touchScale'), c.touchScale, R.touchScale)}
@@ -301,7 +327,8 @@ export class SettingsScreen {
       this.message = '';
       this.render();
     } else if (d.action === 'reset-keys') { this.draft.resetKeys(); this.message = ''; this.render(); }
-    else if (d.action === 'reset-controls') { this.draft.resetGroup('controls'); this.render(); }
+    else if (d.action === 'reset-controls') { this.draft.resetGroup('controls', HUD_SETTING_KEYS); this.render(); }   // [C38] HUD fields: Game tab
+    else if (d.action === 'reset-hud') { this.draft.resetFields('controls', HUD_SETTING_KEYS); this.render(); }      // [C38]
     else if (d.action === 'reset-audio') { this.draft.resetGroup('audio'); this.render(); }
     else if (d.quality) { this.#setPreset(d.quality); this.render(); }
   }
@@ -333,6 +360,10 @@ export class SettingsScreen {
     this.draft.set(path, value);
     if (type === 'number') {
       target.nextElementSibling.textContent = target.dataset.percent === 'true' ? `${Math.round(value * PERCENT_SCALE)} %` : value.toFixed(Number(target.dataset.decimals));
+    }
+    if (path === 'controls.crosshair' || path === 'controls.crosshairColor') {   // [C38] the preview follows at once
+      const preview = this.el.querySelector('[data-role="crosshair-preview"]');
+      if (preview) preview.innerHTML = this.#crosshairPreview();
     }
     this.#syncSave();
   }

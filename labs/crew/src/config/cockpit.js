@@ -460,6 +460,10 @@ export const COCKPIT_GLASS = {
   steps: 40,                     // bars / tape quantised to this many steps (fewer repaints)
   degPerTurn: 360,
   boss: 1.6,                     // a boss monster's sonar dot vs. a monster's
+  // [C38] HUD size (settings.controls.hudScale): each side (rail + its cluster: triangle / core, speedometer; sonar /
+  // radar, schematic, cloak) scales around (its rail's x, anchorY), so it grows inwards and keeps its own proportions;
+  // the tape around its top line, each arm readout around its own centre, the lock box around the target
+  scale: { anchorY: 585 },
 };
 
 /**
@@ -656,6 +660,19 @@ export const COCKPIT_GLASS_VENUS = {
  * with this table's earth entry), then to frame.glb / console.glb.
  */
 export const COCKPIT_LAYOUTS = {
-  earth: { helmet: COCKPIT_HELMET, console: 'mask', glass: 'earth' },
-  venus: { helmet: COCKPIT_HELMET_VENUS, console: 'capsule', glass: 'venus' },
+  earth: { helmet: COCKPIT_HELMET, console: 'mask', glass: 'earth', shutter: { kind: 'slide' } },
+  venus: { helmet: COCKPIT_HELMET_VENUS, console: 'capsule', glass: 'venus', shutter: { kind: 'slide' } },
+};
+
+/**
+ * [C39] Viewport shutter of the cockpit (start / power-down). A layout's `shutter` = { kind, openSeconds?, skipSeconds?,
+ * closeSeconds? }: `kind` = the animation in CockpitFrame (SHUTTER_ANIMS; 'slide' = two plates from the top and the
+ * bottom, the Earth / Venus helmets and frame.glb), the times override BOOT_TIMING.shutterSeconds / skipShutterSeconds /
+ * shutterCloseSeconds (missing = BOOT_TIMING). A new faction adds its layout entry + its animation in CockpitFrame;
+ * Arena.js / BootView.js read it through ArenaView.shutterSpec. veilColor = what the world pass draws instead of the map
+ * while the shutter is fully closed (no map before / behind a closed shutter, ArenaView.draw); same as BOOT_VIEW.darkColor.
+ */
+export const COCKPIT_SHUTTER = {
+  defaultKind: 'slide',
+  veilColor: 0x050607,
 };

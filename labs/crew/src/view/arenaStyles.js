@@ -1,18 +1,47 @@
 // STEEL MEN: Crew - CSS of the arena's DOM layers (HUD, touch outlines, pause / round-over overlay). Injected by
 // Arena.js as one <style> element inside the arena root and removed with it. Class prefix: smc-.
 // Grey PoC look; the cockpit instruments get their real design at the end of the project.
+// [C38] HUD size: Hud.setLook sets --smc-hud-s (shapes: the crosshair group), --smc-hud-t (text panels, never below
+// HUD_SCALE.minTextScale) and --smc-hud-tc (= t / s: text inside the crosshair group) on .smc-hud; the panels use the
+// `scale` property (it composes with their own translateX(-50%); the origin is the point that must stay put).
+
+import { CROSSHAIRS, CROSSHAIR_SHAPES } from '../config.js';
+
+const attr = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+/**
+ * [C38] Crosshair drawing (inline SVG markup, CROSSHAIR_SHAPES): the shape over a dark rim in `color`. Used by the
+ * HUD (Hud.setLook, on change only) and the settings preview. An unknown shape = the first of CROSSHAIRS.
+ * @param {string} shape  CROSSHAIRS key
+ * @param {string} color  CSS colour
+ */
+export function crosshairSvg(shape, color) {
+  const C = CROSSHAIR_SHAPES;
+  const s = C.shapes[shape] ?? C.shapes[CROSSHAIRS[0]];
+  const h = C.size / 2;
+  const strokes = (stroke, width) => s.lines.map((d) =>
+    `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`).join('')
+    + s.rings.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${stroke}" stroke-width="${width}"/>`).join('');
+  const dots = (fill, extra) => s.dots.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r + extra}" fill="${fill}"/>`).join('');
+  const rim = attr(C.rimColor), col = attr(color);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${C.size}" height="${C.size}" viewBox="${-h} ${-h} ${C.size} ${C.size}" overflow="visible">`
+    + `${strokes(rim, C.stroke + 2 * C.rim)}${dots(rim, C.rim)}${strokes(col, C.stroke)}${dots(col, 0)}</svg>`;
+}
 
 export const ARENA_CSS = `
 .smc-arena { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none;
   touch-action: none; -webkit-touch-callout: none; font-family: inherit; color: #e6e9ec; }
 .smc-input { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
 .smc-hud, .smc-touch { position: absolute; inset: 0; pointer-events: none; }
+.smc-hud { --smc-hud-s: 1; --smc-hud-t: 1; --smc-hud-tc: 1; }   /* [C38] HUD size (Hud.setLook) */
 
 /* --- instruments (top / centre only) --- */
 .smc-panel { position: absolute; background: rgba(28, 31, 34, 0.55); border: 1px solid rgba(200, 205, 210, 0.25);
   padding: 6px 10px; font-size: 13px; line-height: 1.35; letter-spacing: 0.03em; }
-.smc-tl { top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); min-width: 150px; }
-.smc-tc { top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: 220px; text-align: center; }
+.smc-tl { top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); min-width: 150px;
+  scale: var(--smc-hud-t); transform-origin: 0 0; }
+.smc-tc { top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: 220px; text-align: center;
+  scale: var(--smc-hud-t); transform-origin: 0 0; }
 .smc-row { display: flex; justify-content: space-between; gap: 10px; }
 .smc-label { opacity: 0.7; text-transform: uppercase; font-size: 11px; }
 .smc-bar { position: relative; height: 7px; background: rgba(255, 255, 255, 0.12); margin: 3px 0 5px; overflow: hidden; }
@@ -24,10 +53,10 @@ export const ARENA_CSS = `
   border: 2px solid #e6e9ec; border-bottom: none; }
 
 /* --- crosshair and arm status --- */
-.smc-cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-.smc-cross-dot { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; background: #f2f4f6; border-radius: 50%; }
-.smc-cross-ring { position: absolute; left: -16px; top: -16px; width: 28px; height: 28px; border: 2px solid rgba(242,244,246,0.7);
-  border-radius: 50%; }
+.smc-cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; scale: var(--smc-hud-s); transform-origin: 0 0; }
+/* [C38] crosshair shape (inline SVG of crosshairSvg; box size / offset set by Hud from CROSSHAIR_SHAPES.size) */
+.smc-cross-shape { position: absolute; line-height: 0; }
+.smc-cross-shape svg { display: block; }
 .smc-aim { position: absolute; left: -6px; top: -6px; width: 8px; height: 8px; border: 2px solid rgba(160, 220, 255, 0.85);
   border-radius: 50%; visibility: hidden; }
 .smc-hitmark { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; opacity: 0;
@@ -36,10 +65,11 @@ export const ARENA_CSS = `
   -webkit-mask: radial-gradient(circle, transparent 9px, #000 10px); mask: radial-gradient(circle, transparent 9px, #000 10px); }
 .smc-hitmark.smc-on { opacity: 1; }
 .smc-hitmark.smc-kill { filter: drop-shadow(0 0 3px #f6c35a) sepia(1) saturate(4); }
-.smc-arm { position: absolute; top: 26px; width: 92px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.smc-arm { position: absolute; top: 26px; width: 92px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em;
+  scale: var(--smc-hud-tc); }
 .smc-arm > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.smc-arm-l { right: 22px; text-align: right; }
-.smc-arm-r { left: 22px; }
+.smc-arm-l { right: 22px; text-align: right; transform-origin: 100% 0; }
+.smc-arm-r { left: 22px; transform-origin: 0 0; }
 /* narrow screens (class set by Arena.js below ARENA_HUD.narrowWidthPx): smaller arm status under the crosshair */
 .smc-narrow .smc-arm { top: 22px; width: 72px; font-size: 10px; letter-spacing: 0.02em; }
 .smc-narrow .smc-arm-l { right: 6px; }
@@ -47,7 +77,7 @@ export const ARENA_CSS = `
 .smc-narrow .smc-panel { font-size: 12px; padding: 4px 8px; }
 .smc-narrow .smc-tc { width: 180px; }
 /* left-handed layout (mirrored touch controls, pause top-left): the stats panel moves to the top right */
-.smc-mirror .smc-tl { left: auto; right: max(10px, env(safe-area-inset-right)); }
+.smc-mirror .smc-tl { left: auto; right: max(10px, env(safe-area-inset-right)); transform-origin: 100% 0; }
 .smc-arm .smc-bar { height: 4px; margin: 2px 0; }
 .smc-arm.smc-blocked { color: #f08a6f; }
 .smc-arm.smc-blocked .smc-fill { background: #e07a5f; }
@@ -55,10 +85,10 @@ export const ARENA_CSS = `
   transition: opacity 0.25s ease-out; }
 .smc-damage.smc-on { opacity: 1; transition: none; }
 .smc-hint { position: absolute; left: 50%; top: 36%; transform: translateX(-50%); padding: 6px 12px; white-space: nowrap;
-  background: rgba(28, 31, 34, 0.6); font-size: 13px; visibility: hidden; }
+  background: rgba(28, 31, 34, 0.6); font-size: 13px; visibility: hidden; scale: var(--smc-hud-t); transform-origin: 0 0; }
 .smc-hint.smc-on { visibility: visible; }
 /* [C20] spectator strip (top, not over the watched mech); crosshair and target info hidden while spectating */
-.smc-spectate { top: max(64px, calc(env(safe-area-inset-top) + 54px)); text-align: center; }
+.smc-spectate { top: calc(max(10px, env(safe-area-inset-top)) + 54px * var(--smc-hud-t)); text-align: center; }
 .smc-spectating .smc-cross, .smc-spectating .smc-tc { visibility: hidden; }
 /* [C21] the own mech's armour and cockpit instruments (energy triangle) mean nothing while watching another mech */
 .smc-spectating .smc-own { display: none; }
@@ -77,13 +107,14 @@ export const ARENA_CSS = `
 .smc-p-crit { background: #e0704f; }
 .smc-p-dead { background: rgba(40, 42, 44, 0.8); border-color: #e0704f; }
 .smc-zone-label { position: absolute; left: 0; top: 44px; transform: translateX(-50%); white-space: nowrap;
-  font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; visibility: hidden; color: #f2f4f6; }
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; visibility: hidden; color: #f2f4f6;
+  scale: var(--smc-hud-tc); transform-origin: 0 0; }
 .smc-zone-label.smc-on { visibility: visible; }
 .smc-zone-label[data-role="core"] { color: #f6c35a; }
 .smc-zone-label[data-role="leg"] { color: #a8c8e8; }
 .smc-partmsg { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); padding: 4px 12px; white-space: nowrap;
   background: rgba(28, 31, 34, 0.6); font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em;
-  visibility: hidden; color: #f6c35a; }
+  visibility: hidden; color: #f6c35a; scale: var(--smc-hud-t); transform-origin: 0 0; }
 .smc-partmsg.smc-on { visibility: visible; }
 .smc-partmsg.smc-own { color: #f08a6f; }
 .smc-hitdir { position: absolute; left: -72px; top: -72px; width: 144px; height: 144px; box-sizing: border-box;
@@ -152,9 +183,9 @@ export const ARENA_CSS = `
 .smc-lockbar .smc-fill { background: currentColor; }
 
 /* --- block C25: Defense (wave panel, banner, building warning, respawn, blocked, monster lock) --- */
-.smc-def { top: max(66px, calc(env(safe-area-inset-top) + 56px)); left: 50%; transform: translateX(-50%); width: 220px;
-  text-align: center; }
-.smc-narrow .smc-def { width: 180px; top: max(58px, calc(env(safe-area-inset-top) + 48px)); }
+.smc-def { top: calc(max(10px, env(safe-area-inset-top)) + 56px * var(--smc-hud-t)); left: 50%; transform: translateX(-50%);
+  width: 220px; text-align: center; scale: var(--smc-hud-t); transform-origin: 0 0; }
+.smc-narrow .smc-def { width: 180px; top: calc(max(10px, env(safe-area-inset-top)) + 48px * var(--smc-hud-t)); }
 .smc-def-wave { font-size: 17px; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; color: #f6d68c; }
 .smc-def-status { font-size: 12px; opacity: 0.85; margin-bottom: 3px; font-variant-numeric: tabular-nums; }
 .smc-def .smc-row { font-size: 12px; }
@@ -166,23 +197,25 @@ export const ARENA_CSS = `
 .smc-def-boss .smc-label { color: #ff8a70; opacity: 1; }
 .smc-def-boss .smc-fill { background: #ff5a40; }
 /* banner / warning / respawn stacked under the wave panel (which grows by the boss bar): never over it, even at 720 px */
-.smc-def-banner { position: absolute; left: 50%; top: max(22%, calc(env(safe-area-inset-top) + 196px));
+.smc-def-banner { position: absolute; left: 50%;
+  top: min(max(22%, calc(env(safe-area-inset-top) + 196px * var(--smc-hud-t))), calc(100% - 64px));   /* [C38] under the scaled panel, on screen */
   transform: translateX(-50%); text-align: center;
   white-space: nowrap; font-size: 30px; font-weight: bold; letter-spacing: 0.14em; text-transform: uppercase;
   color: #f6d68c; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); visibility: hidden; }
 .smc-def-banner.smc-on { visibility: visible; }
 .smc-def-banner-sub { font-size: 18px; color: #ff7a60; }
 .smc-narrow .smc-def-banner { font-size: 22px; }
-.smc-narrow .smc-def-banner { top: max(22%, calc(env(safe-area-inset-top) + 176px)); }
-.smc-def-warn { position: absolute; left: 50%; top: max(31%, calc(env(safe-area-inset-top) + 268px)); transform: translateX(-50%); padding: 4px 12px; white-space: nowrap;
+.smc-narrow .smc-def-banner { top: min(max(22%, calc(env(safe-area-inset-top) + 176px * var(--smc-hud-t))), calc(100% - 52px)); }
+.smc-def-warn { position: absolute; left: 50%; top: min(max(31%, calc(env(safe-area-inset-top) + 268px * var(--smc-hud-t))), calc(100% - 34px)); transform: translateX(-50%); padding: 4px 12px; white-space: nowrap;
   background: rgba(60, 20, 16, 0.7); color: #ff9a80; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em;
   visibility: hidden; }
 .smc-def-warn.smc-on { visibility: visible; animation: smc-def-blink 0.6s steps(2, start) infinite; }
-.smc-def-respawn { position: absolute; left: 50%; top: max(42%, calc(env(safe-area-inset-top) + 306px)); transform: translateX(-50%); padding: 6px 14px; white-space: nowrap;
+.smc-def-respawn { position: absolute; left: 50%; top: min(max(42%, calc(env(safe-area-inset-top) + 306px * var(--smc-hud-t))), calc(100% - 40px)); transform: translateX(-50%); padding: 6px 14px; white-space: nowrap;
   background: rgba(28, 31, 34, 0.7); font-size: 18px; letter-spacing: 0.06em; visibility: hidden; }
 .smc-def-respawn.smc-on { visibility: visible; }
 .smc-def-blocked { position: absolute; left: 0; top: 60px; transform: translateX(-50%); white-space: nowrap; font-size: 13px;
-  font-weight: bold; text-transform: uppercase; letter-spacing: 0.08em; color: #8fe0ff; visibility: hidden; }
+  font-weight: bold; text-transform: uppercase; letter-spacing: 0.08em; color: #8fe0ff; visibility: hidden;
+  scale: var(--smc-hud-tc); transform-origin: 0 0; }
 .smc-def-blocked.smc-on { visibility: visible; }
 .smc-hitdir.smc-def-blockdir { border-top-color: rgba(120, 210, 255, 0.95); opacity: 0; }
 .smc-hitdir.smc-def-blockdir.smc-on { opacity: 1; }

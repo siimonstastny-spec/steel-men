@@ -17,6 +17,9 @@
 // closed) and the cabin lights / instrument screens come on step by step (view.setCockpitPower); the DOM plates go away (once the
 // arena has drawn its first picture: sceneDrawn()) and the panel becomes see-through text in a corner, so the plates stay visible.
 // Without a scene (dev page, before the arena view exists) the DOM plates are the armour, as before.
+// Block C39: the dark DOM plates stay until the target's real cockpit is laid out (target.cockpitReady) and drawn with its
+// shutter still closed; a cockpit that comes later (or never) leaves the darkness, which then opens as the DOM shutter.
+// The target's shutterSpec (cockpit layout) sets the shutter times of the sequence (boot.setShutterTiming).
 //
 //   bootView.attachScene(arenaView, { onChange: () => { needsDraw = true; }, drawn: false });   // values pushed at once
 //   bootView.sceneDrawn();                                                                    // after the arena's first draw
@@ -201,13 +204,25 @@ export class BootView {
     this.onSceneChange = onChange;
     this.sceneShutter = -1;
     this.scenePower = -1;
+    this.boot.setShutterTiming?.(target.shutterSpec);   // [C39] the opening of the cockpit's layout
     this.#pushScene(this.boot.model);
     if (drawn) this.sceneDrawn();
   }
 
-  /** [C19] The arena has drawn the (closed) 3D cockpit: the DOM plates are no longer needed, the panel turns into corner text */
+  /**
+   * [C19] The arena has drawn the (closed) 3D cockpit: the DOM plates are no longer needed, the panel turns into corner text.
+   * [C39] Only while the shutter is still fully closed and the target says its real cockpit is laid out (cockpitReady,
+   * when it has the flag); otherwise the dark DOM plates stay (they open as the shutter when no model came in time).
+   * Returns true when the 3D cockpit took over.
+   */
   sceneDrawn() {
-    if (this.scene && !this.disposed) this.root.classList.add('smb-3d');
+    const target = this.scene;
+    if (!target || this.disposed) return false;
+    if (this.root.classList.contains('smb-3d')) return true;
+    if (target.cockpitReady === false || this.boot.model.shutter !== 0 || this.boot.phase === BOOT_PHASE.OPEN) return false;
+    this.boot.setShutterTiming?.(target.shutterSpec);   // [C39] the model that loaded may be a fallback of another layout
+    this.root.classList.add('smb-3d');
+    return true;
   }
 
   /** [C19] Shutter and cabin power of the 3D cockpit from the model (no allocation; pushes only changed values) */

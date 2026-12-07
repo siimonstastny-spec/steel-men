@@ -3,7 +3,8 @@
 // with its own progress (credits, parts, tier, missions, saved loadouts); [C18] cosmetics owned by the device (shared by the
 // pilots); [C33] achievements owned by the device. Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
-import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU } from '../config.js';
+import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU,
+  CONTROLS_SETTINGS_VERSION, CONTROLS_MIGRATIONS, CROSSHAIRS, CROSSHAIR_COLORS } from '../config.js';   // [C38]
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
 import { PILOT_DEFAULTS, PILOT_ERROR, PILOT_LIMITS } from '../config/pilots.js';               // [C14] pilots (until config.js re-exports it)
 import { cleanCosmeticsShape, cleanCosmeticsState } from '../cosmetics/shape.js';             // [C18] cosmetics (shape only)
@@ -38,14 +39,25 @@ const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
 // ---------- controls ----------
 
-/** settings.controls made valid: numbers clamped to CONTROLS_RANGES, an unknown gyro mode = the default */
-function cleanControls(data) {
+/**
+ * settings.controls made valid: numbers clamped to CONTROLS_RANGES, an unknown gyro mode = the default.
+ * [C38] A saved group older than CONTROLS_SETTINGS_VERSION gets the CONTROLS_MIGRATIONS it missed (once: the result
+ * carries the current version, so later the player's choices hold); no saved group = the defaults.
+ */
+export function cleanControls(data) {
   const out = sanitize(CONTROLS_DEFAULTS, data);
+  if (isObject(data)) {
+    const saved = Number.isFinite(data.version) ? data.version : 0;
+    for (const m of CONTROLS_MIGRATIONS) if (saved < m.version) Object.assign(out, m.set);
+  }
+  out.version = CONTROLS_SETTINGS_VERSION;
   for (const [k, r] of Object.entries(CONTROLS_RANGES)) out[k] = Number.isFinite(out[k]) ? clamp(out[k], r.min, r.max) : CONTROLS_DEFAULTS[k];
   if (!GYRO_MODES.includes(out.gyroMode)) out.gyroMode = CONTROLS_DEFAULTS.gyroMode;
   if (!LEGS_MODES.includes(out.legsMode)) out.legsMode = CONTROLS_DEFAULTS.legsMode; // [C3] leg control mode
   if (!AIM_ASSIST_LEVELS.includes(out.aimAssist)) out.aimAssist = CONTROLS_DEFAULTS.aimAssist; // [C8] aim assist level
   if (!HUD_LEVELS.includes(out.hudLevel)) out.hudLevel = CONTROLS_DEFAULTS.hudLevel;           // [C32] HUD / cockpit level
+  if (!CROSSHAIRS.includes(out.crosshair)) out.crosshair = CONTROLS_DEFAULTS.crosshair;         // [C38] crosshair shape
+  if (!CROSSHAIR_COLORS.includes(out.crosshairColor)) out.crosshairColor = CONTROLS_DEFAULTS.crosshairColor;   // [C38]
   return out;
 }
 

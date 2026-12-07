@@ -124,6 +124,7 @@ export class CockpitConsole {
     this.maskPath = maskPath;
     this.teamColor = teamColor;
     this.loadStarted = false;
+    this.loadSettled = false;    // [C39] the model chain has ended (a model applied or every file failed): ArenaView.cockpitReady
     this.level = '';
     this.visible = true;         // [C32] false = HUD level without the console (ArenaView skips its pass)
     this.missilesReady = -1;
@@ -227,7 +228,8 @@ export class CockpitConsole {
   startLoad() {
     this.loadStarted = true;
     const fallback = () => {
-      if (this.modelPath && !this.disposed) loadCockpitPart(this.modelPath).then((scene) => this.applyModel(scene, this.teamColor));
+      if (!this.modelPath || this.disposed) { this.loadSettled = true; return; }
+      loadCockpitPart(this.modelPath).then((scene) => { this.applyModel(scene, this.teamColor); this.loadSettled = true; });
     };
     const tries = [];
     if (this.maskPath) tries.push({ path: this.maskPath, kind: this.kind });
@@ -238,7 +240,7 @@ export class CockpitConsole {
       const last = i === tries.length - 1;
       loadCockpitPart(tries[i].path).then((scene) => {
         const ok = tries[i].kind === 'capsule' ? this.applyCapsule(scene, last) : this.applyMask(scene, last);
-        if (!ok) next(i + 1);
+        if (ok) this.loadSettled = true; else next(i + 1);
       });
     };
     next(0);

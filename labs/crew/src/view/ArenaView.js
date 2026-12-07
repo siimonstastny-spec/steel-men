@@ -7,6 +7,11 @@
 // camera, over a cleared depth buffer so walls never cut them), then the console with the instrument screens. Own
 // tracers, missiles and laser beams start at the arm's barrel (EffectsView.setOwnMuzzles) and meet the simulation's
 // true path within COCKPIT_ARMS.tracerConvergeM.
+// Block C39: while the viewport shutter is fully closed the world pass draws only the cockpit (camera children) and the
+// lights on a dark background (COCKPIT_SHUTTER.veilColor): no map before / behind a closed shutter, even when the camera
+// is not posed yet or a model has no plates. poseCamera() puts the camera in the own cockpit before the first render().
+// cockpitReady / shutterSpec tell the boot overlay when the real (closed) cockpit can replace its darkness and which
+// opening the loaded cockpit has.
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
@@ -30,7 +35,7 @@ import { cockpitScreens } from './cockpit/screens.js';
 import { disposeCockpitModels, hasCockpitModels, loadCockpitModels } from './cockpit/cockpitModels.js';
 import { missileReadout } from './cockpit/hudValues.js';   // [C32] mask console's missile lights
 // [C10] own config area; to be re-exported through src/config.js by the coordinator (docs/notes/c10-cockpit.md)
-import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS } from '../config/cockpit.js';
+import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS, COCKPIT_SHUTTER } from '../config/cockpit.js';
 // [C25] Defense mode: monsters, portals, the building; the lock marker on a monster; the overview while waiting to respawn
 import { DEFENSE_VIEW, DEFENSE_SCENE } from '../config.js';
 import { MonstersView } from './MonstersView.js';
@@ -175,7 +180,68 @@ export class ArenaView {
     this.width = 1;
     this.height = 1;
     this.focalPx = 1;
+    // [C39] world veil while the shutter is closed: dark background, saved visibility of the scene's children
+    this.veilColor = new THREE.Color(COCKPIT_SHUTTER.veilColor);
+    this.veilSaved = [];
+    this.veilBackground = null;
+    this.veilShadowAuto = true;
+    this.veilShadowNeeds = false;
     this.reset();
+  }
+
+  /**
+   * [C39] The real cockpit is laid out: the helmet / frame model with its own shutter, and the console model (level full)
+   * has finished loading (applied or failed). Until then the boot overlay keeps its darkness.
+   */
+  get cockpitReady() {
+    return this.frame.cockpitReady && (!this.console.visible || this.console.loadSettled);
+  }
+
+  /** [C39] Shutter entry of the loaded cockpit's layout ({ kind, openSeconds?, skipSeconds?, closeSeconds? }) */
+  get shutterSpec() { return this.frame.shutterSpec; }
+
+  /**
+   * [C39] Camera at the own eye, aiming like `aim` ({ torsoYaw, pitch }), without bob / shake (before the first render():
+   * a boot draw must not show the world from the arena origin)
+   */
+  poseCamera(aim) {
+    if (this.spectate >= 0 || this.overview) return;
+    const p = this.sim.player;
+    eyePosition(p.x, p.z, aim.torsoYaw, this.cfg.mech, _eye);
+    this.camera.position.set(_eye.x, _eye.y, _eye.z);
+    this.camera.rotation.set(aim.pitch, aim.torsoYaw, 0);
+    this.camera.updateMatrixWorld();
+  }
+
+  /** [C39] Hides the world (everything but the camera with its cockpit and the lights) and darkens the background */
+  #veilWorld() {
+    const list = this.scene.children;
+    const saved = this.veilSaved;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      saved[i] = o.visible;
+      if (o !== this.camera && !o.isLight) o.visible = false;
+    }
+    this.veilBackground = this.scene.background;
+    this.scene.background = this.veilColor;
+    // the shadow map must not be rebuilt from the hidden world (MapWorld bakes it once: autoUpdate false + needsUpdate)
+    const sm = this.renderer.shadowMap;
+    this.veilShadowAuto = sm.autoUpdate;
+    this.veilShadowNeeds = sm.needsUpdate;
+    sm.autoUpdate = false;
+    sm.needsUpdate = false;
+  }
+
+  /** [C39] Restores what #veilWorld changed (the scene's children are the same: nothing is added during a draw) */
+  #unveilWorld() {
+    const list = this.scene.children;
+    const saved = this.veilSaved;
+    for (let i = 0; i < list.length; i++) list[i].visible = saved[i];
+    this.scene.background = this.veilBackground;
+    this.veilBackground = null;
+    const sm = this.renderer.shadowMap;
+    sm.autoUpdate = this.veilShadowAuto;
+    sm.needsUpdate = this.veilShadowNeeds;
   }
 
   buildStatic() {
@@ -699,7 +765,11 @@ export class ArenaView {
     const r = this.renderer;
     r.autoClear = false;
     r.clear();
+    // [C39] a fully closed shutter in the own cockpit: no map behind it (only the cockpit on the dark veil)
+    const veil = this.frame.shutter >= 1 && this.spectate < 0 && !this.overview;
+    if (veil) this.#veilWorld();
     r.render(this.scene, this.camera);
+    if (veil) this.#unveilWorld();
     if (this.spectate >= 0 || this.overview) return;   // [C20] spectator ([C25] overview): the world only
     // the arms over the world (never cut by walls); hidden behind a closing viewport shutter. [C17] Own camera: same
     // pose / fov, near plane close to the eye (the forearm comes ~0.14 m in front of it)

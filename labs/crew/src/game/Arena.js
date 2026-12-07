@@ -29,6 +29,8 @@
 // round wakes them up again (short start). The start / power-down sounds come from the sequence (onSound -> audio.playBoot).
 // Block C19: the armour is the cockpit model's own shutter (view.setShutter) and the cabin lights / screens come on with the steps
 // (view.setCockpitPower), both driven by BootView.attachScene; the DOM plates only cover the screen until the first 3D picture.
+// Block C39: ... of the real cockpit model with its shutter closed (view.cockpitReady); the world is not drawn behind a closed
+// shutter (ArenaView veil) and the HUD / touch layers show only from the opening on (boot.hudVisible, syncHudShown).
 // Block C11: the pause card has a Settings button (PauseSettings = the menu's SettingsScreen over the game). Saved settings apply
 // at once: controls (shared object), aim assist, legs mode, touch layout, left-handed, keys, volumes, spark density.
 
@@ -246,8 +248,9 @@ export async function mountArena({
   let pump = 0;              // network: timer that keeps the match running while the tab is hidden
   let lastStep = 0;          // performance.now() of the last frame / pump that ran the match
   let needsDraw = true;
-  let sceneShown = false;     // [C19] the arena has drawn the 3D cockpit once: the boot overlay drops its DOM plates
+  let sceneShown = false;     // [C19] the arena has drawn the 3D cockpit once: the boot overlay drops its DOM plates ([C39] only the real, closed cockpit)
   const onSceneChange = () => { needsDraw = true; };   // [C19] the boot sequence moved the 3D shutter / cabin power
+  let hudShown = true;        // [C39] HUD / touch layers visible (hidden until the shutter opens: syncHudShown)
   let roundOverShown = false;
   // [C26] Defense: result of the game whose building fell; [C33] also any other decided round (until the next round starts)
   let decidedResult = null;
@@ -329,7 +332,9 @@ export async function mountArena({
     });
     touchView = new TouchControlsView(root, input.touch.view, input.layout, tr);
     touchView.setVisible(input.touchActive);
+    syncHudShown();   // [C39] hidden from the start: no HUD before the shutter opens
     applyHudLevel(hudLevelOf(controls.hudLevel));   // [C32] glass HUD + control targets of the light / clear levels
+    hud.setLook(controls);   // [C38] HUD size, crosshair shape / colour
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
@@ -385,6 +390,7 @@ export async function mountArena({
       else if (k === 'hudLevel') applyHudLevel(hudLevelOf(next[k]));   // [C32] at once, no new arena
       else if (INGAME_SETTINGS.layoutKeys.includes(k)) layoutChanged = true;
     }
+    hud.setLook(controls);   // [C38] HUD size, crosshair shape / colour at once (the HUD compares, touches only changes)
     if (!layoutChanged) return;
     root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
     resize();   // touch layout (scale, left-handed, fire buttons) + the view
@@ -483,6 +489,20 @@ export async function mountArena({
   }
 
   // ---------------------------------------------------------------- [C9] cockpit start / power-down
+  /**
+   * [C39] HUD (DOM HUD with the glass HUD) and touch layer (controls, control targets) only from the moment the shutter
+   * starts to open until it starts to close (boot.hudVisible); opacity, so layouts and sizes stay measured. Per frame:
+   * writes only on change.
+   */
+  function syncHudShown() {
+    const on = boot.hudVisible;
+    if (on === hudShown) return;
+    hudShown = on;
+    const v = on ? '' : '0';
+    hud.root.style.opacity = v;
+    touchView.root.style.opacity = v;
+  }
+
   /** The shutter has opened: the player may act */
   function onBooted() {
     booted = true;
@@ -721,6 +741,7 @@ export async function mountArena({
       if (bootMechTotal > 0) boot.step('diagnostics', library.mechTypes.size / bootMechTotal);
       if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) needsDraw = true;   // the cockpit lives behind the opening shutter
     }
+    if (!booted && !sceneShown && view.cockpitReady) needsDraw = true;   // [C39] the cockpit model came in: draw it (closed) so the darkness can go
 
     // [C11] while the Settings screen is open the pause key / button belongs to it (Esc = Back, see PauseSettings)
     if (booted && a.pause && !settingsLayer.visible && sim.phase === PHASE.PLAYING && !ended && !exiting
@@ -783,14 +804,16 @@ export async function mountArena({
       audio.setListener(cam.position.x, cam.position.y, cam.position.z, cam.rotation.y);
       hud.update(dt, hudAim, view.markers);
       needsDraw = false;
-      if (!sceneShown) { sceneShown = true; bootView.sceneDrawn(); }   // [C19] the 3D cockpit is on screen: the DOM plates may go
+      if (!sceneShown && view.cockpitReady) sceneShown = bootView.sceneDrawn();   // [C19/C39] the real, closed cockpit is on screen: the DOM plates may go
     } else if (needsDraw) {
       hudAim.showHint = false;
       hud.update(0, hudAim, view.markers);
+      if (!booted) view.poseCamera(controller);   // [C39] never a picture from the arena origin before the first render()
       view.draw();
       needsDraw = false;
-      if (!sceneShown) { sceneShown = true; bootView.sceneDrawn(); }   // [C19]
+      if (!sceneShown && view.cockpitReady) sceneShown = bootView.sceneDrawn();   // [C19/C39]
     }
+    syncHudShown();   // [C39]
     touchView.update();
     input.endFrame();
   }

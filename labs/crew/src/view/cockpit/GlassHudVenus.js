@@ -74,7 +74,7 @@ export class GlassHudVenus extends GlassHud {
   /** Core centre in drawing units */
   coreX() { return this.W * this.cfg.core.xW + this.cfg.core.dxC; }
 
-  /** Hit area: a square around the energy core (CSS px) */
+  /** Hit area: a square around the energy core (CSS px, before the HUD size: the base applies it, C38) */
   layoutTri() {
     const C = this.cfg.core;
     const half = C.r * (1 + C.hitPad);
@@ -141,14 +141,20 @@ export class GlassHudVenus extends GlassHud {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(s, 0, 0, s, 0, 0);
+    this.S = s;   // [C38] base of group()
     ctx.globalAlpha = g.opacity;
     ctx.lineJoin = 'round';
     ctx.textBaseline = 'alphabetic';
     const glow = this.glow;
     const cx = W / 2;
 
+    this.group(cx, g.tape.y + this.tapeDy);   // [C38] the tape's top line stays, it grows down and sideways
     this.drawTape(cx, glow);
 
+    // [C38] left side (heat + core + speedometer) and right side (shield + cloak + radar), each scaled around its rail
+    // at scale.anchorY
+    const ay = g.scale.anchorY;
+    this.group(this.sideX(-1), ay);
     // heat pills on a bulge (left, from the bottom up), shield arcs (right, from the bottom up)
     const Hc = g.heat;
     const hx = W * Hc.xW;
@@ -159,6 +165,10 @@ export class GlassHudVenus extends GlassHud {
         i < v.heat ? (v.hot ? g.red : g.hot) : g.off);
     }
     this.label(v.hot ? this.text.overheat : this.text.heat, hx, Hc.labelY, g.fontSize, v.hot ? g.red : glow);
+    if (aim.energy) this.drawCore(aim.energy, glow);
+    this.drawSpeed(glow);
+
+    this.group(this.sideX(1), ay);
     const S = g.shield;
     const sx = W * S.xW;
     for (let i = 0; i < S.arcs.length; i++) {
@@ -166,9 +176,6 @@ export class GlassHudVenus extends GlassHud {
       this.arcStroke(sx - S.r, S.y, S.r, S.arcs[i][0], S.arcs[i][1], i < v.sh ? glow : g.off, S.width);
     }
     this.label(this.text.shield, sx, S.labelY, g.fontSize, glow);
-
-    if (aim.energy) this.drawCore(aim.energy, glow);
-    this.drawSpeed(glow);
     this.drawCloak(glow);
     this.drawRadar(aim.torsoYaw, glow);
 
@@ -181,6 +188,7 @@ export class GlassHudVenus extends GlassHud {
       const state = sig % 4;
       const w = arm.weapon;
       const x = cx + (arm.mount.index === 0 ? -1 : 1) * W * Wp.dxW;
+      this.group(x, Wp.y);   // [C38] around its own centre
       const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
         : w.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
       this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red);

@@ -53,8 +53,18 @@ export class SettingsDraft {
     target[last] = value;
   }
 
-  /** Puts one settings group back to the shipped defaults (in the draft only) */
-  resetGroup(key) { this.settings[key] = clone(SETTINGS_DEFAULTS[key]); }
+  /** Puts one settings group back to the shipped defaults (in the draft only); [C38] fields in `keep` stay as they are
+   *  (the HUD fields of settings.controls live in the Game tab, the Controls tab's reset leaves them) */
+  resetGroup(key, keep = []) {
+    const old = this.settings[key];
+    this.settings[key] = clone(SETTINGS_DEFAULTS[key]);
+    for (const k of keep) if (old && old[k] !== undefined) this.settings[key][k] = old[k];
+  }
+
+  /** [C38] Puts only `fields` of one settings group back to the shipped defaults (in the draft only) */
+  resetFields(key, fields) {
+    for (const k of fields) this.set(`${key}.${k}`, clone(SETTINGS_DEFAULTS[key][k]));
+  }
 
   // ---------- key bindings ----------
 

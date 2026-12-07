@@ -197,6 +197,10 @@
 .gfx-detect { margin-top: 10px; }                                 /* [GFX3] "Detect automatically" button (graphics test) */
 .gfx-detect-hint { margin: 4px 0 0; }                             /* [GFX3] what the test does / why it is off in a match */
 .gfx-detected { margin: 6px 0 0; word-break: break-word; }        /* [GFX3] detected graphics card line (muted) */
+.settings-hud-title { margin-top: 18px; }                         /* [C38] HUD section of the Game tab */
+.crosshair-preview { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px;
+  background: #0d1012; border: 1px solid var(--menu-border); box-shadow: inset 1px 1px 3px rgba(0,0,0,0.6); }   /* [C38] crosshair preview */
+.crosshair-preview svg { display: block; }
 .setting-row.check { gap: 8px; cursor: pointer; }
 .setting-row.check > span { flex: 0 1 auto; }
 .setting-row.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--menu-accent); }

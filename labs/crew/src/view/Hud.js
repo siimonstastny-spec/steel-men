@@ -11,7 +11,8 @@ import { el } from './dom.js';
 import { HudCombat } from './HudCombat.js';
 import { CockpitInstruments } from './CockpitInstruments.js';
 import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, building, boss, respawn, blocked, monster lock)
-import { COCKPIT_LAYOUTS, DEFENSE_HUD } from '../config.js';
+import { COCKPIT_LAYOUTS, DEFENSE_HUD, COCKPIT_DATA, CONTROLS_DEFAULTS, CONTROLS_RANGES, CROSSHAIR_COLOR_VALUES, CROSSHAIR_SHAPES, HUD_SCALE } from '../config.js';
+import { crosshairSvg } from './arenaStyles.js';   // [C38] crosshair shapes
 import { GlassHud } from './cockpit/GlassHud.js';   // [C32] HUD levels light / clear: instruments on the visor glass
 import { GlassHudVenus } from './cockpit/GlassHudVenus.js';   // [C37] the Venus variant (layout venus)
 import { qualityTier } from './cockpit/screens.js';
@@ -66,8 +67,17 @@ export class Hud {
 
     // crosshair
     const cross = el('div', 'smc-cross', root);
-    el('div', 'smc-cross-ring', cross);
-    el('div', 'smc-cross-dot', cross);
+    // [C38] crosshair shape + colour (setLook); the box is centred on the crosshair point
+    this.crossShape = el('div', 'smc-cross-shape', cross);
+    const half = CROSSHAIR_SHAPES.size / 2;
+    Object.assign(this.crossShape.style, { left: `${-half}px`, top: `${-half}px`, width: `${CROSSHAIR_SHAPES.size}px`, height: `${CROSSHAIR_SHAPES.size}px` });
+    this.scale = 1;             // [C38] HUD size: shapes ...
+    this.textScale = 1;         // ... and text (never below HUD_SCALE.minTextScale)
+    this.crosshair = null;      // [C38] shape / colour setting drawn now (null = not yet)
+    this.crosshairColor = null;
+    this.crossKey = '';         // shape + resolved colour of the markup in crossShape
+    this.glow = COCKPIT_DATA.glass.glow;   // [C38] the cockpit's glass glow ('cockpit' crosshair colour)
+    this.drawCrosshair();
     this.lockRing = el('div', 'smc-lockring', cross);   // block C4: lock progress around the crosshair
     this.hasLock = lockWeapon(sim.player) !== null;
     this.aimMark = el('div', 'smc-aim', cross);
@@ -118,11 +128,49 @@ export class Hud {
     if (onGlass && !this.glass) {
       const Variant = COCKPIT_LAYOUTS[glass?.layout]?.glass === 'venus' ? GlassHudVenus : GlassHud;
       this.glass = new Variant(this.root, this.t, this.sim, this.cfg, glass, qualityTier(effectScale()));
+      this.glass.setScale(this.scale, this.textScale);   // [C38]
     }
     this.glassStyle = onGlass ? glass : null;
     this.instruments.setGlass(this.glass);
     this.tcPanel.style.display = onGlass ? 'none' : '';
     for (const a of this.arms) a.box.style.display = onGlass ? 'none' : '';
+    // [C38] the 'cockpit' crosshair colour follows the glass glow of the cockpit in use (any level)
+    const glow = glass?.glow ?? COCKPIT_DATA.glass.glow;
+    if (glow !== this.glow) { this.glow = glow; this.drawCrosshair(); }
+  }
+
+  /**
+   * [C38] HUD look from settings.controls: size (hudScale: the DOM HUD by CSS variables, the glass HUD by setScale),
+   * crosshair shape and colour. Call at the start and on a settings change (it touches the DOM only when a value changed).
+   * @param {{ hudScale?: number, crosshair?: string, crosshairColor?: string }} controls
+   */
+  setLook(controls) {
+    const R = CONTROLS_RANGES.hudScale;
+    const raw = Number.isFinite(controls.hudScale) ? controls.hudScale : CONTROLS_DEFAULTS.hudScale;
+    const s = Math.min(R.max, Math.max(R.min, raw));
+    if (s !== this.scale) {
+      this.scale = s;
+      this.textScale = Math.max(s, HUD_SCALE.minTextScale);
+      const st = this.root.style;
+      st.setProperty('--smc-hud-s', String(s));
+      st.setProperty('--smc-hud-t', String(this.textScale));
+      st.setProperty('--smc-hud-tc', String(this.textScale / s));
+      this.glass?.setScale(s, this.textScale);
+      this.v.aimX = 1e9;   // the aim marker offset is divided by the scale: place it again
+    }
+    this.crosshair = controls.crosshair ?? CONTROLS_DEFAULTS.crosshair;
+    this.crosshairColor = controls.crosshairColor ?? CONTROLS_DEFAULTS.crosshairColor;
+    this.drawCrosshair();
+  }
+
+  /** [C38] Crosshair markup of the chosen shape in the resolved colour (only when one of them changed) */
+  drawCrosshair() {
+    const shape = this.crosshair ?? CONTROLS_DEFAULTS.crosshair;
+    const color = CROSSHAIR_COLOR_VALUES[this.crosshairColor] ?? this.glow;
+    const key = `${shape}|${color}`;
+    if (key === this.crossKey) return;
+    this.crossKey = key;
+    this.crossShape.innerHTML = crosshairSvg(shape, color);
   }
 
   statRow(parent, label) {
@@ -293,7 +341,8 @@ export class Hud {
       const ax = Math.round(aim.markerX), ay = Math.round(aim.markerY);
       if (ax !== v.aimX || ay !== v.aimY) {
         v.aimX = ax; v.aimY = ay;
-        this.aimMark.style.transform = `translate(${ax}px, ${ay}px)`;
+        // [C38] screen px inside the scaled crosshair group: divided by the HUD size so the marker stays on its point
+        this.aimMark.style.transform = `translate(${ax / this.scale}px, ${ay / this.scale}px)`;
       }
     }
     if (aim.showHint !== v.hint) { v.hint = aim.showHint; this.hint.classList.toggle('smc-on', aim.showHint); }
