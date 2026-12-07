@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – achievements test (dev)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="../src/ui/menu.css">
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8e0; }
+    #ui-host { position: absolute; left: -9999px; top: 0; width: 900px; height: 700px; }
+  </style>
+</head>
+<body>
+  <p>Block C33: achievements (data check, every kind of condition, network play only with another person, network Defense counts
+    for Defense only, retroactive unlocks from the profile, nothing twice, broken data, the simulation counters partsLost and
+    monsterKillsMelee, the profile section and the C34 transfer code, smoke of the Achievements screen and the toast).
+    Open through the local server (port 8090). The page saves and restores the real profile (localStorage steelMenCrew.profile
+    and steelMenCrew.profileBackup).</p>
+  <pre id="out">running…</pre>
+  <div id="ui-host"><section id="ui-ach" class="menu-card ach"></section><div id="ui-toast"></div></div>
+  <script type="module" src="./achievements-test.js"></script>
+</body>
+</html>

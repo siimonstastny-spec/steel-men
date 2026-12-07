@@ -10,7 +10,8 @@
 //   walk     - along the flow field to the building (defenseWorld.js); at a mech target straight when the ground between
 //              them is clear (rays at groundRayHeight: low walls block), else along that mech's flow field (mechFlow.js),
 //              so it goes around the building / walls. Next to the building with its mech out of reach it strikes the
-//              building instead
+//              building instead. C36 QA: near the building a melee monster walks to its own free place on a ring round
+//              it (thinkRing / ringDirection), so a crowd spreads round the walls instead of queueing at one corner
 //   attack   - in reach: 'windup' (visible, attack.windup s; it turns to its target) -> the strike at the start of
 //              'attack' (rules.defense.strikeSeconds) -> 'recover' (attack.recover s, helpless) -> walk. Melee hits the
 //              target (area attacks: every mech and the building) inside reach and attack.arcDeg in front; acid / plasma
@@ -18,7 +19,8 @@
 //   shield   - an arm shield covering the direction blocks the strike / projectile completely (damage.js
 //              damageMechByMonster); it loses only attack.shieldDrain x damage
 //   spacing  - monsters push themselves apart (spatial hash), out of obstacles and out of mechs (heavy ones push mechs
-//              aside instead: mech.js collideBody)
+//              aside instead: mech.js collideBody). C31 QA: a striking monster is anchored (those behind give way and
+//              slide round it), light melee monsters keep their strike distance - mechGapMargin from every mech
 //   death    - 'dying' for rules.defense.dyingSeconds (not hittable, the view plays its death), then the slot is free
 //
 // sim.monsters = { list, capacity, team, nextId, active, grid, mechFlow } (see createMonsterPool); monster fields: see
@@ -43,9 +45,13 @@ export const TARGET_CORE = -1;
 const EPS = 1e-6;
 const NONE = -1;          // empty spatial hash cell / list end
 const WHIFF = -2;         // MONSTER_ATTACK.b: the strike hit nothing
+const SLIDE_EPS = 0.05;   // slideRound: |sin| of the angle off "right behind" below this = no side (slot order picks one)
+const NO_RING = -1;       // monster.ringS: no place on the ring round the building
+const HALF_PI = Math.PI / 2;
 
 // scratch (module constants, reused)
 const dir = { x: 0, z: 0 };
+const goal = { x: 0, z: 0 };   // a point on the ring round the building
 const losHit = createHit();
 
 function createMonster(slot) {
@@ -74,6 +80,8 @@ function createMonster(slot) {
     bestDist: 0,            // nearest it got to its mech target since it took it (progress check)
     stuck: 0,               // s without getting closer to the mech target (giveUpSeconds -> back to the building)
     calm: 0,                // s left of ignoring mechs after giving up on one
+    anchor: false,          // striking or within strike distance of its mech: does not give way to monsters behind (C31)
+    ringS: NO_RING,         // C36 QA: its place round the building (ring coordinate, ringCoord), -1 = none
     thinkTimer: 0,
     hitTick: -1,            // last tick it took damage (view flash)
     lastHitBy: -1,          // mech index of the last hit
@@ -113,7 +121,7 @@ export function resetMonsterPool(pool) {
     const m = pool.list[i];
     m.active = false; m.alive = false; m.id = 0; m.state = MONSTER_STATE.WALK; m.timer = 0;
     m.target = TARGET_CORE; m.strikeTarget = TARGET_CORE; m.direct = false; m.hitTick = -1; m.lastHitBy = -1;
-    m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0;
+    m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; m.ringS = NO_RING;
   }
   pool.nextId = 1;
   pool.active = 0;
@@ -147,8 +155,8 @@ export function spawnMonster(sim, typeIndex, tierIndex, x, z, yaw, portal, hpMul
   m.speed = t.speed * tier.speed;
   m.state = MONSTER_STATE.WALK; m.timer = 0;
   m.target = TARGET_CORE; m.strikeTarget = TARGET_CORE; m.direct = false;
-  m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0;
-  m.thinkTimer = (R.thinkSeconds * (slot % 4)) / 4;   // staggered re-checks
+  m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; m.ringS = NO_RING;
+  m.thinkTimer =(R.thinkSeconds * (slot % 4)) / 4;   // staggered re-checks
   m.hitTick = -1; m.lastHitBy = -1; m.spawnTick = sim.tick;
   pool.active++;
   const d = sim.defense;
@@ -230,7 +238,17 @@ function stepMonster(sim, m, dt) {
       break;
     default: break;
   }
-  collide(sim, m);
+  m.anchor = m.alive && (m.state !== MONSTER_STATE.WALK || inStrikeDistance(sim, m, t));
+  collide(sim, m, t);
+}
+
+/** A melee monster within its strike distance (its radius + mech radius + attack range) of its mech target */
+function inStrikeDistance(sim, m, t) {
+  if (t.attack.ranged || m.target < 0) return false;
+  const o = sim.mechs[m.target];
+  const dx = o.x - m.x, dz = o.z - m.z;
+  const reach = m.radius + sim.rules.mech.radius + t.attack.range;
+  return dx * dx + dz * dz <= reach * reach;
 }
 
 /** Takes mech i as its target (progress check from here) */
@@ -267,7 +285,8 @@ function think(sim, m, t) {
   }
   m.direct = false;
   m.sight = false;
-  if (m.target < 0) return;
+  if (m.target < 0) { thinkRing(sim, m, t); return; }
+  m.ringS = NO_RING;
   const o = mechs[m.target];
   const dx = o.x - m.x, dz = o.z - m.z;
   const d = Math.sqrt(dx * dx + dz * dz);
@@ -313,6 +332,125 @@ function coreReach(m, t, R) {
   return t.attack.ranged ? m.radius + R.nearCoreMargin : m.radius + t.attack.range + R.coreReachMargin;
 }
 
+// ------------------------------------------------------------------------------------------------ places round the building
+// C36 QA: melee monsters going for the building take a place each on a ring round its box (the nearest free one, at least
+// (sum of radii) x coreSlotSpacing from every other claimed place), so late ones walk round the crowd to a free wall
+// instead of standing behind the strikers. Ring coordinate s: from the -Z side's -X end along -Z side, the +X corner
+// (quarter circle of coreSlotRingRef), +X side, +Z side, -X side and their corners, length ringLength.
+
+/** Length of the ring round building box c (its sides + 4 quarter circles of radius ref) */
+function ringLength(c, ref) {
+  return 2 * (c.maxX - c.minX) + 2 * (c.maxZ - c.minZ) + 4 * HALF_PI * ref;
+}
+
+/** Ring coordinate of the point (x, z) round building box c (by its nearest box point; corners by the angle) */
+function ringCoord(c, ref, x, z) {
+  const w = c.maxX - c.minX, d = c.maxZ - c.minZ, q = HALF_PI * ref;
+  if (z <= c.minZ) {
+    if (x > c.maxX) return w + Math.atan2(x - c.maxX, c.minZ - z) * ref;
+    if (x < c.minX) return 2 * w + 2 * d + 3 * q + Math.atan2(c.minZ - z, c.minX - x) * ref;
+    return x - c.minX;
+  }
+  if (z >= c.maxZ) {
+    if (x > c.maxX) return w + q + d + Math.atan2(z - c.maxZ, x - c.maxX) * ref;
+    if (x < c.minX) return 2 * w + 2 * q + d + Math.atan2(c.minX - x, z - c.maxZ) * ref;
+    return w + 2 * q + d + (c.maxX - x);
+  }
+  if (x >= c.maxX) return w + q + (z - c.minZ);
+  if (x <= c.minX) return 2 * w + 3 * q + d + (c.maxZ - z);
+  // inside the box (the obstacle push moves it out): by the nearest side
+  const dn = z - c.minZ, ds = c.maxZ - z, de = c.maxX - x, dw = x - c.minX;
+  if (dn <= ds && dn <= de && dn <= dw) return x - c.minX;
+  if (de <= ds && de <= dw) return w + q + (z - c.minZ);
+  if (ds <= dw) return w + 2 * q + d + (c.maxX - x);
+  return 2 * w + 3 * q + d + (c.maxZ - z);
+}
+
+/** The point at ring coordinate s, `off` metres out from building box c, into out (x, z) */
+function ringPoint(c, ref, s, off, out) {
+  const w = c.maxX - c.minX, d = c.maxZ - c.minZ, q = HALF_PI * ref;
+  const len = 2 * w + 2 * d + 4 * q;
+  s -= Math.floor(s / len) * len;
+  if (s < w) { out.x = c.minX + s; out.z = c.minZ - off; return; }
+  s -= w;
+  if (s < q) { const a = s / ref; out.x = c.maxX + Math.sin(a) * off; out.z = c.minZ - Math.cos(a) * off; return; }
+  s -= q;
+  if (s < d) { out.x = c.maxX + off; out.z = c.minZ + s; return; }
+  s -= d;
+  if (s < q) { const a = s / ref; out.x = c.maxX + Math.cos(a) * off; out.z = c.maxZ + Math.sin(a) * off; return; }
+  s -= q;
+  if (s < w) { out.x = c.maxX - s; out.z = c.maxZ + off; return; }
+  s -= w;
+  if (s < q) { const a = s / ref; out.x = c.minX - Math.sin(a) * off; out.z = c.maxZ + Math.cos(a) * off; return; }
+  s -= q;
+  if (s < d) { out.x = c.minX - off; out.z = c.maxZ - s; return; }
+  s -= d;
+  const a = (s < q ? s : q) / ref;
+  out.x = c.minX - Math.cos(a) * off; out.z = c.minZ - Math.sin(a) * off;
+}
+
+/** Shortest signed way from ring coordinate a to b on a ring of length len */
+function ringDelta(a, b, len) {
+  const d = b - a;
+  return d - Math.round(d / len) * len;
+}
+
+/** No other monster's place within (sum of radii) x coreSlotSpacing of ring coordinate s */
+function ringFree(sim, m, s, len) {
+  const list = sim.monsters.list;
+  const k = sim.rules.defense.coreSlotSpacing;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (o === m || !o.alive || o.ringS < 0) continue;
+    const gap = (m.radius + o.radius) * k;
+    const ds = ringDelta(s, o.ringS, len);
+    if (ds < gap && ds > -gap) return false;
+  }
+  return true;
+}
+
+/**
+ * At its think (target = the building): a walking melee monster near the building keeps its place while it is free, else
+ * takes the nearest free one from where it stands (searched both ways in coreSlotStep steps; a full ring = straight in).
+ * Farther away it holds none; a striking one keeps the place it strikes from.
+ */
+function thinkRing(sim, m, t) {
+  if (t.attack.ranged || m.state !== MONSTER_STATE.WALK) return;
+  const R = sim.rules.defense;
+  const c = sim.core;
+  if (!c.alive || distToBox(m.x, m.z, c) > coreReach(m, t, R) + R.coreSlotBand) { m.ringS = NO_RING; return; }
+  const ref = R.coreSlotRingRef;
+  const len = ringLength(c, ref);
+  if (m.ringS >= 0 && ringFree(sim, m, m.ringS, len)) return;
+  const sm = ringCoord(c, ref, m.x, m.z);
+  const step = R.coreSlotStep;
+  const n = Math.ceil(len / (2 * step));
+  for (let k = 0; k <= n; k++) {
+    let s = sm + k * step;
+    s -= Math.floor(s / len) * len;
+    if (ringFree(sim, m, s, len)) { m.ringS = s; return; }
+    if (k === 0) continue;
+    s = sm - k * step;
+    s -= Math.floor(s / len) * len;
+    if (ringFree(sim, m, s, len)) { m.ringS = s; return; }
+  }
+  m.ringS = sm;
+}
+
+/** Heading to its place: a point at most coreSlotLead ahead along the ring, in the front row (radius + coreSlotGap out) */
+function ringDirection(sim, m, out) {
+  const R = sim.rules.defense;
+  const c = sim.core;
+  const ref = R.coreSlotRingRef;
+  const sm = ringCoord(c, ref, m.x, m.z);
+  const ds = ringDelta(sm, m.ringS, ringLength(c, ref));
+  const lead = R.coreSlotLead;
+  ringPoint(c, ref, sm + (ds > lead ? lead : ds < -lead ? -lead : ds), m.radius + R.coreSlotGap, goal);
+  const dx = goal.x - m.x, dz = goal.z - m.z;
+  const l = Math.sqrt(dx * dx + dz * dz);
+  if (l > EPS) { out.x = dx / l; out.z = dz / l; } else flowDirection(sim.world.defense.flow, m.x, m.z, out);
+}
+
 /** Walks towards its target; starts the wind-up once in reach */
 function walk(sim, m, t, dt) {
   const at = t.attack;
@@ -332,8 +470,13 @@ function walk(sim, m, t, dt) {
     }
   } else {
     const reach = at.ranged ? at.range * R.rangedStopShare : coreReach(m, t, R);
-    if (core.alive && distToBox(m.x, m.z, core) <= reach) { startWindup(sim, m, t, TARGET_CORE); return; }
-    flowDirection(flow, m.x, m.z, dir);
+    if (core.alive && distToBox(m.x, m.z, core) <= reach) {
+      if (!at.ranged) m.ringS = ringCoord(core, R.coreSlotRingRef, m.x, m.z);   // it strikes from here: its place now
+      startWindup(sim, m, t, TARGET_CORE);
+      return;
+    }
+    if (m.ringS >= 0 && core.alive) ringDirection(sim, m, dir);   // C36 QA: to its free place round the building
+    else flowDirection(flow, m.x, m.z, dir);
   }
   m.yaw = approachAngle(m.yaw, yawOf(dir.x, dir.z), t.turnRate * dt);
   const step = m.speed * dt;
@@ -451,34 +594,45 @@ function fire(sim, m, t) {
   if (e) e.u = m.id;
 }
 
-/** Obstacles (the building too), mechs (light monsters give way), other monsters (spacing), the arena edge */
-function collide(sim, m) {
+/**
+ * Obstacles (the building too), other monsters (spacing), mechs (light monsters give way: melee ones keep their strike
+ * distance - mechGapMargin, C31 QA, so monsters pushed from behind never end up under the cockpit consoles), the edge
+ */
+function collide(sim, m, t) {
   const r = m.radius;
+  const R = sim.rules.defense;
   const obs = sim.world.arena.obstacles;
   for (let i = 0; i < obs.length; i++) {
     const o = obs[i];
     pushCircleOutOfRect(m, r, o.minX, o.minZ, o.maxX, o.maxZ);
   }
+  separate(sim, m);
   if (!m.heavy) {
     const mechR = sim.rules.mech.radius;
+    const gap = t.attack.ranged ? r : Math.max(r, r + t.attack.range - R.mechGapMargin);
     const mechs = sim.mechs;
     for (let i = 0; i < mechs.length; i++) {
       const o = mechs[i];
-      if (o.alive) pushCircleOutOfCircle(m, r, o.x, o.z, mechR);
+      if (o.alive) pushCircleOutOfCircle(m, gap, o.x, o.z, mechR);
     }
   }
-  separate(sim, m);
   const lim = sim.world.arena.half - r;
   m.x = m.x < -lim ? -lim : m.x > lim ? lim : m.x;
   m.z = m.z < -lim ? -lim : m.z > lim ? lim : m.z;
 }
 
-/** Spacing: moves m out of overlapping living monsters (share per tick; heavy ones do not give way to light ones) */
+/**
+ * Spacing: moves m out of overlapping living monsters (share per tick; heavy ones do not give way to light ones). C31 QA:
+ * an anchored monster (striking / within strike distance of its mech) does not give way to a free one, the free one gives
+ * way completely and slides sideways round it (spreadShare, towards the side of its goal), so a crowd surrounds the mech
+ * instead of pushing the front monster into it.
+ */
 function separate(sim, m) {
   const pool = sim.monsters;
   const g = pool.grid;
   const list = pool.list;
   const share = sim.rules.defense.separationShare;
+  const spread = sim.rules.defense.spreadShare;
   const span = Math.ceil((m.radius + pool.maxRadius) / g.cell);
   const c0 = cellCoord(g, m.x), r0 = cellCoord(g, m.z);
   const cMin = c0 - span < 0 ? 0 : c0 - span, cMax = c0 + span >= g.cols ? g.cols - 1 : c0 + span;
@@ -490,7 +644,11 @@ function separate(sim, m) {
         const o = list[j];
         if (!o.alive) continue;
         let s = share;
-        if (o.heavy && !m.heavy) s = 1;
+        let slide = false;
+        if (m.anchor !== o.anchor) {
+          if (m.anchor) continue;   // anchored: holds its place
+          s = 1; slide = true;      // free behind an anchored one: gives way and goes round it
+        } else if (o.heavy && !m.heavy) s = 1;
         else if (m.heavy && !o.heavy) continue;
         const dx = m.x - o.x, dz = m.z - o.z;
         const min = m.radius + o.radius;
@@ -498,15 +656,38 @@ function separate(sim, m) {
         if (d2 >= min * min) continue;
         if (d2 > EPS) {
           const d = Math.sqrt(d2);
+          const nx = dx / d, nz = dz / d;
           const push = (min - d) * s;
-          m.x += (dx / d) * push;
-          m.z += (dz / d) * push;
+          m.x += nx * push;
+          m.z += nz * push;
+          if (slide) slideRound(sim, m, o, nx, nz, (min - d) * spread);
         } else {
           m.x += (m.slot < j ? -min : min) * s;   // exactly on top: a fixed direction by slot order
         }
       }
     }
   }
+}
+
+/**
+ * Free monster m pressed against anchored monster o (n = unit o -> m): slides `amount` sideways round o, towards the side
+ * of m's goal (its mech target / its place round the building / the building); right behind o (no side) by slot order,
+ * so a queue fans out both ways
+ */
+function slideRound(sim, m, o, nx, nz, amount) {
+  if (!(amount > 0)) return;
+  let px, pz;
+  if (m.target >= 0) { const g = sim.mechs[m.target]; px = g.x; pz = g.z; } else if (m.ringS >= 0) {   // C36 QA: its place
+    const R = sim.rules.defense;
+    ringPoint(sim.core, R.coreSlotRingRef, m.ringS, m.radius + R.coreSlotGap, goal);
+    px = goal.x; pz = goal.z;
+  } else { px = sim.core.x; pz = sim.core.z; }
+  const gx = px - o.x, gz = pz - o.z;
+  const cross = nx * gz - nz * gx;   // > 0: the goal lies counter-clockwise from the direction o -> m
+  const gl = Math.sqrt(gx * gx + gz * gz);
+  const side = Math.abs(cross) > SLIDE_EPS * gl ? (cross > 0 ? 1 : -1) : ((m.slot & 1) === 0 ? 1 : -1);
+  m.x += -nz * side * amount;
+  m.z += nx * side * amount;
 }
 
 // ------------------------------------------------------------------------------------------------ damage
@@ -531,12 +712,31 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz) {
       const t = sim.world.defense.types[m.type];
       const dx = shooter.x - m.x, dz = shooter.z - m.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= t.aggroLose * t.aggroLose) { takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; m.thinkTimer = 0; }
+      if (d2 <= t.aggroLose * t.aggroLose) { takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; m.ringS = NO_RING; m.thinkTimer = 0; }
     }
     return false;
   }
   killMonster(sim, m, owner);
   return true;
+}
+
+/**
+ * [C33] Was the killing hit of mech k on monster m a melee strike? A melee weapon (weapon.kind from the data's weapon type) of k
+ * struck this very tick (weapons.js stepMelee sets arm.firedTick before it applies the hit) and m is within that weapon's reach
+ * (+ the mech radius, the monster's radius and the mech's bound, as stepMelee aims and casts). A shell / beam of the same mech in
+ * the same tick that kills a monster farther away is not counted. Reads the state only (deterministic, no allocation).
+ */
+function meleeKill(sim, k, m) {
+  const arms = k.arms;
+  for (let i = 0; i < arms.length; i++) {
+    const a = arms[i];
+    const w = a.weapon;
+    if (w.kind !== WEAPON_KIND.melee || a.firedTick !== sim.tick) continue;
+    const dx = m.x - k.x, dz = m.z - k.z;
+    const r = w.reach + sim.rules.mech.radius + m.radius + k.def.bound;
+    if (dx * dx + dz * dz <= r * r) return true;
+  }
+  return false;
 }
 
 function killMonster(sim, m, killer) {
@@ -545,6 +745,7 @@ function killMonster(sim, m, killer) {
   const tier = def.tiers[m.tier];
   m.alive = false;
   m.hp = 0;
+  m.ringS = NO_RING;
   m.state = MONSTER_STATE.DYING;
   m.timer = sim.rules.defense.dyingSeconds;
   const d = sim.defense;
@@ -561,6 +762,7 @@ function killMonster(sim, m, killer) {
     s.monsterCredits += t.credits * tier.reward;
     if (s.monsterKillsByType) s.monsterKillsByType[m.type]++;
     if (s.monsterKillsByTier) s.monsterKillsByTier[m.tier]++;
+    if (meleeKill(sim, k, m)) s.monsterKillsMelee++;   // [C33] achievements: kills with a melee weapon
   }
   const e = sim.events.push(EV.MONSTER_KILLED, m.slot, m.type, m.tier, m.x, 0, m.z);
   if (e) { e.d = killer; e.u = m.id; e.v = m.boss ? 1 : 0; }

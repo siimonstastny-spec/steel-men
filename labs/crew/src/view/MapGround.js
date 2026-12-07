@@ -11,7 +11,7 @@
 // arena.ground = { base: surface, margin?, rects: [{ surface, x, z, w, d }] (painted in order, the later wins),
 //   markings: [{ x1, z1, x2, z2, width, dash, gap, color, on? }] (dashes only where the ground is `on`, default asphalt) }
 import * as THREE from 'three';
-import { getGroundTextures, releaseGroundTextures } from './assets/groundTextures.js';
+import { getCrackTexture, getGroundTextures, getSoilTexture, releaseGroundTextures } from './assets/groundTextures.js';
 
 const LAYERS = 4;
 
@@ -31,6 +31,23 @@ uniform vec3 gColB[${LAYERS}];
 uniform vec4 gP1[${LAYERS}];  // blotch, grain, pebbles, scratches
 uniform vec4 gP2[${LAYERS}];  // slabs, slab tone, cracks, stains
 varying vec2 vGroundXZ;
+// [C28b] soil look (surfaces with a soil recipe)
+uniform sampler2D gSoil;
+uniform vec4 gSoilTiles;      // tile A (m), tile B (m), cos / sin of tile B's rotation
+uniform vec4 gSoilPatch;      // patch tile (m), -, relief gain, rim gain
+uniform vec4 gSoilRange;      // wet from, wet to, dust from, dust to
+uniform vec4 gSoilFade;       // fade near (m), fade far (m), far detail share, 1 / texture size
+uniform vec4 gS1[${LAYERS}];  // amount, stones, grain, relief
+uniform vec4 gS2[${LAYERS}];  // wet, dust, clods, rim
+uniform vec3 gColStone[${LAYERS}];
+uniform vec3 gColWet[${LAYERS}];
+uniform vec3 gColDust[${LAYERS}];
+uniform vec4 gS3[${LAYERS}];  // wear, cracks, share of sample B (larger stones), -
+uniform vec3 gColWear[${LAYERS}];
+uniform sampler2D gCrack;     // random wandering cracks (R), no cell network
+uniform vec4 gCrackTile;      // tile (m), cos / sin of its rotation, strength on this texture size
+uniform vec4 gCrackWear;      // crack presence from, to (macro noise); wear from, to
+uniform vec2 gWearTile;       // worn stripes: long, short tile (m) of the stretched blotch noise
 
 vec3 gLayer(int i, vec4 d1, vec4 d2) {
   vec4 p1 = gP1[i];
@@ -46,6 +63,35 @@ vec3 gLayer(int i, vec4 d1, vec4 d2) {
   return c;
 }
 
+// soil colour: clods / blotches mix the two base colours, fine grain, stones (two sizes) with a light rim, worn stripes,
+// cracks, wet and dusty patches; detail = 1 near the camera, gSoilFade.z far away (calm, no shimmer)
+vec3 gSoilColor(int i, vec4 d1, vec4 sa, vec4 sb, vec4 fx, float rim, float detail) {
+  vec4 a = gS1[i];
+  vec4 b = gS2[i];
+  vec4 e = gS3[i];
+  float clod = (sa.b + sb.b) * 0.5;
+  vec3 c = mix(gColA[i], gColB[i], clamp(d1.b * 0.7 + (clod - 0.5) * b.z * 2.0, 0.0, 1.0));
+  c *= 1.0 + (sa.a - 0.5) * a.z * detail;
+  float tone = max(sa.g, sb.g * e.z);
+  float stone = smoothstep(0.02, 0.12, tone);
+  vec3 sc = gColStone[i] * (0.65 + 0.55 * tone);
+  c = mix(c, sc, stone * a.y * detail);
+  c += vec3(rim * b.w * stone);
+  c = mix(c, gColWear[i], fx.z * e.x);
+  c *= 1.0 - fx.w * e.y * 0.65;
+  c = mix(c, gColWet[i], fx.x * b.x);
+  c = mix(c, gColDust[i], fx.y * b.y);
+  return c;
+}
+
+// fx = wet, dust, wear, crack
+vec3 gLayerSoil(int i, vec4 d1, vec4 d2, vec4 sa, vec4 sb, vec4 fx, float rim, float detail) {
+  vec3 c = gLayer(i, d1, d2);
+  float amount = gS1[i].x;
+  if (amount > 0.0) c = mix(c, gSoilColor(i, d1, sa, sb, fx, rim, detail), amount);
+  return c;
+}
+
 float gEdgeW(float w, float n) {
   float s = w + (n - 0.5) * gEdge.x * 4.0 * w * (1.0 - w);
   return smoothstep(0.5 - gEdge.y, 0.5 + gEdge.y, s) * step(0.002, w);
@@ -54,19 +100,72 @@ float gEdgeW(float w, float n) {
 
 const FRAG_MAIN = /* glsl */`
 #include <map_fragment>
+vec3 gNrmW = vec3(0.0, 1.0, 0.0);   // [C28b] world normal of the soil relief (used after normal_fragment_maps)
 {
   vec4 d1 = texture2D(gDetail1, vGroundXZ / gScales.x);
   vec4 d2 = texture2D(gDetail2, vGroundXZ / gScales.y);
   float macro = texture2D(gDetail1, vGroundXZ / gScales.z).b;
   vec3 m = texture2D(gMask, (vGroundXZ - gMaskRect.xy) * gMaskRect.z).rgb;
   float n = d1.b;
-  vec3 col = gLayer(0, d1, d2);
-  col = mix(col, gLayer(1, d1, d2), gEdgeW(m.r, n));
-  col = mix(col, gLayer(2, d1, d2), gEdgeW(m.g, n));
-  col = mix(col, gLayer(3, d1, d2), gEdgeW(m.b, n));
+  float w1 = gEdgeW(m.r, n), w2 = gEdgeW(m.g, n), w3 = gEdgeW(m.b, n);
+  // soil: two samples (B turned and larger), wet / dust patches, calm with distance
+  mat2 rotB = mat2(gSoilTiles.z, gSoilTiles.w, -gSoilTiles.w, gSoilTiles.z);
+  vec2 uvA = vGroundXZ / gSoilTiles.x;
+  vec2 uvB = rotB * vGroundXZ / gSoilTiles.y;
+  vec4 sa = texture2D(gSoil, uvA);
+  vec4 sb = texture2D(gSoil, uvB);
+  vec4 patchN = texture2D(gDetail1, vGroundXZ / gSoilPatch.x + 0.37);
+  float wet = smoothstep(gSoilRange.x, gSoilRange.y, patchN.b);
+  float dust = smoothstep(gSoilRange.z, gSoilRange.w, patchN.r) * (1.0 - wet);
+  float fade = smoothstep(gSoilFade.x, gSoilFade.y, length(vViewPosition));
+  float detail = mix(1.0, gSoilFade.z, fade);
+  // worn lighter stripes: blotch noise stretched along x or z (the direction changes with the macro noise)
+  float wearX = texture2D(gDetail1, vec2(vGroundXZ.x / gWearTile.x, vGroundXZ.y / gWearTile.y)).b;
+  float wearZ = texture2D(gDetail1, vec2(vGroundXZ.y / gWearTile.x, vGroundXZ.x / gWearTile.y) + 0.29).b;
+  float wear = smoothstep(gCrackWear.z, gCrackWear.w, mix(wearX, wearZ, smoothstep(0.42, 0.58, macro)));
+  // sparse wandering cracks, only in some areas (macro noise)
+  mat2 rotC = mat2(gCrackTile.y, gCrackTile.z, -gCrackTile.z, gCrackTile.y);
+  float crack = texture2D(gCrack, rotC * vGroundXZ / gCrackTile.x).r * smoothstep(gCrackWear.x, gCrackWear.y, macro)
+    * detail * gCrackTile.w;
+  vec4 fx = vec4(wet, dust, wear * (1.0 - wet), crack);
+  // share of sample B (larger stones) of the surface under the pixel
+  float shareB = gS3[0].z;
+  shareB = mix(shareB, gS3[1].z, w1);
+  shareB = mix(shareB, gS3[2].z, w2);
+  shareB = mix(shareB, gS3[3].z, w3);
+  vec2 grad = vec2(0.0);
+#ifdef G_RELIEF
+  float t = gSoilFade.w;
+  vec2 gA = vec2(texture2D(gSoil, uvA + vec2(t, 0.0)).r - sa.r, texture2D(gSoil, uvA + vec2(0.0, t)).r - sa.r);
+  vec2 gB = vec2(texture2D(gSoil, uvB + vec2(t, 0.0)).r - sb.r, texture2D(gSoil, uvB + vec2(0.0, t)).r - sb.r);
+  // gB is along B's turned axes: back to world x / z; slopes per metre scale with 1 / tile
+  grad = gA + (gB * rotB) * shareB * (gSoilTiles.x / gSoilTiles.y);
+  grad *= 1.0 - fade;
+#endif
+  float rim = clamp(length(grad) * gSoilPatch.w, 0.0, 1.0);
+  vec3 col = gLayerSoil(0, d1, d2, sa, sb, fx, rim, detail);
+  col = mix(col, gLayerSoil(1, d1, d2, sa, sb, fx, rim, detail), w1);
+  col = mix(col, gLayerSoil(2, d1, d2, sa, sb, fx, rim, detail), w2);
+  col = mix(col, gLayerSoil(3, d1, d2, sa, sb, fx, rim, detail), w3);
   col *= 1.0 + (macro - 0.5) * gScales.w;
   diffuseColor.rgb *= col;
+#ifdef G_RELIEF
+  // relief strength of the surface under the pixel (soil amount x relief), wet patches flatter
+  float rw = gS1[0].x * gS1[0].w;
+  rw = mix(rw, gS1[1].x * gS1[1].w, w1);
+  rw = mix(rw, gS1[2].x * gS1[2].w, w2);
+  rw = mix(rw, gS1[3].x * gS1[3].w, w3);
+  grad *= rw * gSoilPatch.z * (1.0 - 0.5 * wet);
+  gNrmW = normalize(vec3(-grad.x, 1.0, -grad.y));
+#endif
 }
+`;
+
+const FRAG_NORMAL = /* glsl */`
+#include <normal_fragment_maps>
+#ifdef G_RELIEF
+normal = normalize(mat3(viewMatrix) * gNrmW);
+#endif
 `;
 
 /** Surface at (x, z): the last rect containing the point, else the base */
@@ -105,12 +204,21 @@ export class MapGround {
       return s ?? Object.values(palette)[0];
     };
     const colA = [], colB = [], p1 = [], p2 = [];
+    const s1 = [], s2 = [], s3 = [], colStone = [], colWet = [], colDust = [], colWear = [];   // [C28b] soil recipes
     for (let i = 0; i < LAYERS; i++) {
       const s = recipe(names[Math.min(i, names.length - 1)]);
       colA.push(new THREE.Color(s.colorA));
       colB.push(new THREE.Color(s.colorB));
       p1.push(new THREE.Vector4(s.blotch, s.grain, s.pebbles, s.scratches));
       p2.push(new THREE.Vector4(s.slabs, s.slabTone, s.cracks, s.stains));
+      const so = s.soil;
+      s1.push(so ? new THREE.Vector4(so.amount, so.stones, so.grain, so.relief) : new THREE.Vector4());
+      s2.push(so ? new THREE.Vector4(so.wet, so.dust, so.clods, so.rim) : new THREE.Vector4());
+      colStone.push(new THREE.Color(so ? so.stone : s.colorA));
+      colWet.push(new THREE.Color(so ? so.wetColor : s.colorB));
+      colDust.push(new THREE.Color(so ? so.dustColor : s.colorA));
+      s3.push(so ? new THREE.Vector4(so.wear, so.cracks, so.stonesB ?? cfg.soil.weightB, 0) : new THREE.Vector4());
+      colWear.push(new THREE.Color(so?.wearColor ?? (so ? so.dustColor : s.colorA)));
     }
 
     this.mask = this.#buildMask(ground, names, half, graphics.maskTexelsPerM, cfg.mask);
@@ -128,13 +236,41 @@ export class MapGround {
       gP1: { value: p1 },
       gP2: { value: p2 },
     };
+    // [C28b] soil: relief / rim gains are per texel of the texture: scaled with its size so the look does not change
+    const so = cfg.soil;
+    const soilSize = graphics.groundTexture;
+    const texelK = soilSize / cfg.referenceSize;
+    const rot = so.rotationDeg * Math.PI / 180;
+    const crackRot = so.crackRotationDeg * Math.PI / 180;
+    Object.assign(uniforms, {
+      gSoil: { value: getSoilTexture(cfg, soilSize, graphics.anisotropy) },
+      gSoilTiles: { value: new THREE.Vector4(so.tileA, so.tileB, Math.cos(rot), Math.sin(rot)) },
+      gSoilPatch: { value: new THREE.Vector4(so.patchTile, 0, so.relief * texelK, so.rimGain * texelK) },
+      gSoilRange: { value: new THREE.Vector4(so.wet[0], so.wet[1], so.dust[0], so.dust[1]) },
+      gSoilFade: { value: new THREE.Vector4(so.fade[0], so.fade[1], so.farDetail, 1 / soilSize) },
+      gS1: { value: s1 },
+      gS2: { value: s2 },
+      gColStone: { value: colStone },
+      gColWet: { value: colWet },
+      gColDust: { value: colDust },
+      gS3: { value: s3 },
+      gColWear: { value: colWear },
+      gCrack: { value: getCrackTexture(cfg, soilSize, graphics.anisotropy) },
+      gCrackTile: { value: new THREE.Vector4(so.crackTile, Math.cos(crackRot), Math.sin(crackRot),
+        Math.min(1, texelK * so.crackLowResFade)) },
+      gCrackWear: { value: new THREE.Vector4(so.crackPresence[0], so.crackPresence[1], so.wear.range[0], so.wear.range[1]) },
+      gWearTile: { value: new THREE.Vector2(so.wear.long, so.wear.short) },
+    });
     this.material = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', VERT_PARS).replace('#include <begin_vertex>', VERT_MAIN);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', FRAG_PARS).replace('#include <map_fragment>', FRAG_MAIN);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', FRAG_PARS).replace('#include <map_fragment>', FRAG_MAIN)
+        .replace('#include <normal_fragment_maps>', FRAG_NORMAL);
     };
     this.material.customProgramCacheKey = () => 'crewMapGround';
+    this.material.defines = {};
+    this.setRelief(graphics.relief);
 
     const margin = ground.margin ?? cfg.defaultMargin;
     const size = half * 2 + margin * 2;
@@ -253,6 +389,15 @@ export class MapGround {
       this.markings.push(mesh);
       this.group.add(mesh);
     }
+  }
+
+  /** [C28b] Fake relief of the soil surfaces on / off (GRAPHICS.map.relief; recompiles once) */
+  setRelief(on) {
+    const defines = this.material.defines;
+    if (!!on === ('G_RELIEF' in defines)) return;
+    if (on) defines.G_RELIEF = '';
+    else delete defines.G_RELIEF;
+    this.material.needsUpdate = true;
   }
 
   /** Receive the sun's shadows (the materials recompile once) */

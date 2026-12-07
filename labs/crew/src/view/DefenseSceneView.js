@@ -11,13 +11,23 @@
 // so a change of speed never jumps. No allocation per frame.
 // Portals open one by one (portalState.js; missing state = all open): a closed portal is a dark ring without a swirl;
 // opening = the swirl grows out of the centre over portal.openSeconds with a burst of particles and sparks.
+// [C36] An arena building with core.piece (a map piece of data/mapPieces.json, e.g. earth_tower_control) is drawn as
+// that RTS model instead of the blocks (they stay until it loads, and when it fails): its bounds centred on the
+// simulation's box, own materials (MapAtlasMaterials) so the HP tint (darker, flash, glow colour, windows dimmed) touches
+// only this building; collapse = the whole model sinks and tilts. Smoke, sparks and the explosion use the box as before.
 
 import * as THREE from 'three';
 import { clamp, DEG_TO_RAD } from '../sim/math.js';
 import { EV } from '../sim/events.js';
-import { DEFENSE_SCENE, GRAPHICS } from '../config.js';
-import { getRenderSettings } from '../core/Graphics.js';
+import { DEFENSE_SCENE, GRAPHICS, MAP_PATHS, MAP_PLANETS, MODEL_ROOT_URL } from '../config.js';
+import { getRenderSettings, mapGraphics } from '../core/Graphics.js';
 import { openPortalMask, portalIsOpen } from './portalState.js';
+import { ModelLibrary } from './assets/ModelLibrary.js';
+import { MapAtlasMaterials, isGlowMaterial } from './assets/MapAtlasMaterials.js';
+import { MapPieceWorld, piecesToLoad } from './assets/MapPieceWorld.js';
+import { pieceCultures, placementBounds } from './assets/mapLayout.js';
+
+const NEUTRAL_CULTURE = 'neutral';
 
 const TAU = Math.PI * 2;
 const GOLDEN_ANGLE = 2.399963;   // rad: spreads the collapse tilt directions of the blocks evenly
@@ -95,9 +105,83 @@ export class DefenseSceneView {
     const def = sim.world.defense;
     this.portals = def.portals;
     this.coreDef = def.core;
+    this.disposed = false;
+    // [C36] the building as a map piece (null until loaded / without core.piece)
+    this.coreRoot = null;        // group at the box centre: sinks and tilts on collapse
+    this.coreModel = null;       // MapPieceWorld of the one piece
+    this.coreMaterials = null;   // its own MapAtlasMaterials (tinted by HP)
+    this.coreLibrary = null;     // ModelLibrary holding its GLB (source textures of the materials)
+    this.modelMats = null;       // [{ m, base }] lit materials and their own colours
+    this.modelGlowMats = null;   // [{ m, base }] glow materials and their own emission
+    this.modelWinMats = null;    // [{ m, base }] lit-window materials and their emission strength
+    this.coreK = 0;              // last collapse progress drawn
     this.buildPortals(cfg.portal);
     this.buildCore(cfg.core);
     this.reset();
+    if (this.coreDef.piece) this.loadCoreModel();
+  }
+
+  /** [C36] Loads the building's map piece (core.piece) and swaps it in for the blocks; a failure keeps the blocks */
+  async loadCoreModel() {
+    const c = this.coreDef;
+    try {
+      const res = await fetch(new URL(MAP_PATHS.pieces, MODEL_ROOT_URL));
+      if (!res.ok) throw new Error(`${MAP_PATHS.pieces}: HTTP ${res.status}`);
+      const catalog = await res.json();
+      if (this.disposed) return;
+      // bounds centre on the box centre; the placement is relative to the group (which stands at the box centre)
+      const b = placementBounds(catalog, { piece: c.piece, x: 0, z: 0, rot: c.rot });
+      const placement = { piece: c.piece, x: -(b.minX + b.maxX) / 2, z: -(b.minZ + b.maxZ) / 2, rot: c.rot };
+      const culture = pieceCultures(catalog, c.piece).find((k) => k !== NEUTRAL_CULTURE);
+      const planet = Object.values(MAP_PLANETS).find((p) => p.cultures.includes(culture)) ?? MAP_PLANETS.earth;
+      const graphics = mapGraphics();
+      this.coreLibrary = new ModelLibrary();
+      const models = await this.coreLibrary.loadMapPieces(catalog.dir, piecesToLoad(catalog, [placement]));
+      if (this.disposed) return;
+      this.coreMaterials = new MapAtlasMaterials({ windows: graphics.windows, windowEmit: planet.look.windowEmit,
+        anisotropy: graphics.anisotropy });
+      this.coreModel = new MapPieceWorld({ catalog, placements: [placement], models, materials: this.coreMaterials,
+        glow: graphics.glow });
+      if (this.coreModel.stats.missing.length) throw new Error(`model pieces missing: ${this.coreModel.stats.missing.join(', ')}`);
+    } catch (err) {
+      console.warn('[defense] building model not loaded (blocks stay)', err);
+      this.disposeCoreModel();
+      return;
+    }
+    if (this.disposed) { this.disposeCoreModel(); return; }
+    this.coreRoot = new THREE.Group();
+    this.coreRoot.name = 'defenseCore';
+    this.coreRoot.add(this.coreModel.group);
+    this.scene.add(this.coreRoot);
+    this.modelMats = [];
+    this.modelGlowMats = [];
+    this.modelWinMats = [];
+    for (const m of this.coreMaterials.all()) {
+      if (this.coreMaterials.emitting.includes(m)) this.modelWinMats.push({ m, base: m.emissiveIntensity });
+      if (isGlowMaterial(m) && !this.coreMaterials.emitting.includes(m)) this.modelGlowMats.push({ m, base: m.emissive.clone() });
+      else if (m.color) this.modelMats.push({ m, base: m.color.clone() });
+    }
+    this.coreBlocks.visible = false;
+    this.coreGlow.visible = false;
+    this.placeCore(this.coreK);
+    this.shownState = -1;
+    if (this.collapse >= 0) this.paintCore(-2, false);
+  }
+
+  /** [C36] Frees the building model (scene, merged geometry, its materials and library) */
+  disposeCoreModel() {
+    this.coreRoot?.removeFromParent();
+    this.coreModel?.dispose();
+    this.coreMaterials?.dispose();
+    this.coreLibrary?.dispose();
+    this.coreRoot = null;
+    this.coreModel = null;
+    this.coreMaterials = null;
+    this.coreLibrary = null;
+    this.modelMats = null;
+    this.modelGlowMats = null;
+    this.modelWinMats = null;
+    if (this.coreBlocks) { this.coreBlocks.visible = true; this.coreGlow.visible = true; }
   }
 
   buildPortals(pc) {
@@ -210,6 +294,11 @@ export class DefenseSceneView {
     put(this.coreBlocks, this.coreParts, 0);
     put(this.coreGlow, this.coreGlowParts, this.coreParts.length);
     if (k === 0) { this.coreBlocks.computeBoundingSphere(); this.coreGlow.computeBoundingSphere(); }
+    this.coreK = k;
+    if (this.coreRoot) {   // [C36] the model sinks as a whole and tilts one way
+      this.coreRoot.position.set(this.coreDef.x, -sink, this.coreDef.z);
+      this.coreRoot.rotation.set(this.tiltX[0] * k, 0, this.tiltZ[0] * k);
+    }
   }
 
   onEvent(e) {
@@ -356,9 +445,34 @@ export class DefenseSceneView {
     }
     this.coreBlocks.instanceColor.needsUpdate = true;
     this.coreGlow.instanceColor.needsUpdate = true;
+    if (this.modelMats) this.paintModel(share, flash, flicker, glow);
+  }
+
+  /** [C36] The same HP look on the building model's own materials (glow kept while healthy, windows dim with HP) */
+  paintModel(share, flash, flicker, glow) {
+    const cc = this.cfg.core;
+    const ruin = share === -2;
+    for (const e of this.modelMats) {
+      _c.copy(e.base);
+      if (ruin) _c.lerp(this.ruin, 0.85);
+      else {
+        _c.lerp(this.scorch, (1 - share) * cc.scorchShare);
+        if (flash) _c.lerp(this.coreFlash, cc.flashShare);
+      }
+      e.m.color.copy(_c);
+    }
+    for (const e of this.modelGlowMats) {
+      if (glow === this.glowOk) _c.copy(e.base);
+      else _c.copy(glow).multiplyScalar(Math.max(e.base.r, e.base.g, e.base.b));
+      if (!ruin && !flicker) _c.multiplyScalar(0.25);
+      e.m.emissive.copy(_c);
+    }
+    for (const e of this.modelWinMats) e.m.emissiveIntensity = ruin ? 0 : e.base * share;
   }
 
   dispose() {
+    this.disposed = true;
+    this.disposeCoreModel();
     this.scene.remove(this.rings, this.discs, this.grounds, this.coreBlocks, this.coreGlow);
     for (const m of [this.rings, this.discs, this.grounds, this.coreBlocks, this.coreGlow]) m.dispose();
     for (const g of [this.ringGeo, this.discGeo, this.groundGeo, this.boxGeo]) g.dispose();

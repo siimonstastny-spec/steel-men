@@ -3,6 +3,7 @@
 
 import { el } from './dom.js';
 import { STORAGE_PREFIX, TOUCH_HINT } from '../config.js';
+import { ControlRings } from './cockpit/ControlRings.js';
 
 const HINT_KEY = STORAGE_PREFIX + TOUCH_HINT.storageKey;
 
@@ -31,6 +32,8 @@ export class TouchControlsView {
   constructor(parent, touchView, layout, t) {
     this.tv = touchView;
     this.layout = layout;
+    this.t = t;
+    this.rings = null;          // [C32] control targets (HUD levels light / clear)
     this.root = el('div', 'smc-touch', parent);
     this.joyHint = el('div', 'smc-joy-hint', this.root);
     this.fireLeft = el('div', 'smc-zone', this.root, t('arena.touch.fireLeft'));
@@ -67,6 +70,27 @@ export class TouchControlsView {
     this.root.classList.toggle('smc-on', on);
   }
 
+  /**
+   * [C32] HUD level: 'full' = today's zone outlines (the mask console's levers do the rest); 'light' / 'clear' =
+   * control targets of the faction's style on the glass instead of the joystick zone outline.
+   * @param {string} level  'full' | 'light' | 'clear'
+   * @param {{ sim: object, glass: { glow: string, ring: string }, tier: string }} opts
+   */
+  setHudLevel(level, opts) {
+    const glass = level !== 'full';
+    // [C37] another glass style (cockpit set switch: shape / colour) rebuilds the targets
+    if (this.rings && (!glass || opts.glass !== this.ringStyle)) {
+      this.rings.dispose();
+      this.rings = null;
+    }
+    if (glass && !this.rings) {
+      this.rings = new ControlRings(this.root, this.t, opts.sim, opts.glass, opts.tier, this.joyBase);
+      this.rings.layout(this.layout);
+    }
+    this.ringStyle = glass ? opts.glass : null;
+    this.joyHint.style.display = glass ? 'none' : '';
+  }
+
   /** Layout changed (resize, settings) */
   resize() {
     const L = this.layout;
@@ -83,6 +107,7 @@ export class TouchControlsView {
     this.joyKnob.style.width = this.joyKnob.style.height = `${k}px`;
     this.knobHalf = k / 2;
     this.last.bx = this.last.kx = 1e9;
+    this.rings?.layout(L);
   }
 
   update() {
@@ -90,6 +115,7 @@ export class TouchControlsView {
     const tv = this.tv;
     const s = this.last;
     if (this.hintState !== 'done') this.updateHint(tv);
+    this.rings?.update(performance.now());
     if (tv.joystick !== s.joy) {
       s.joy = tv.joystick;
       this.joyBase.style.visibility = tv.joystick ? 'visible' : 'hidden';
@@ -133,6 +159,8 @@ export class TouchControlsView {
   }
 
   dispose() {
+    this.rings?.dispose();
+    this.rings = null;
     this.root.remove();
   }
 }

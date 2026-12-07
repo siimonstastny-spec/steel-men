@@ -3,6 +3,8 @@
 // DataTextures of "shape" values 0..1 (the colours come from the surface recipes of the planet, MapGround):
 //   detail1 (fine tile):   R grain fbm, G pebble domes, B blotch fbm, A scratches
 //   detail2 (coarse tile): R slab joints, G slab tone, B cracks, A stains (oil spots)
+//   soil (block C28b):     R height, G stone tone, B clods, A grain (surfaces with a soil recipe)
+//   cracks (block C28b):   R wandering cracks (soil recipes with cracks, i.e. asphalt)
 // Seeded (no Math.random), generated once per texture size and kept: the pixel data stays cached, release() frees only
 // the GPU copies (the next arena uploads them again without generating). Load-time work only, never per frame.
 import * as THREE from 'three';
@@ -214,6 +216,112 @@ function generateDetail2(cfg, s, px) {
   return [joints, tone, cracks, stains];
 }
 
+/**
+ * [C28b] Soil (trodden earth / gravel): R height (clods + grain + stones), G stone tone (0 = no stone, else 0.3..1),
+ * B clods, A grain. Stones are discs splatted from the 3 x 3 neighbouring cells of a jittered grid (each disc is whole:
+ * no Voronoi borders), with a wobbly outline and a dome profile; two stone sizes.
+ */
+function generateSoil(cfg, s) {
+  const seed = cfg.seed;
+  const tile = cfg.tileA;
+  const height = new Float32Array(s * s), tone = new Float32Array(s * s);
+  const clods = new Float32Array(s * s), grain = new Float32Array(s * s);
+  const H = cfg.height;
+  for (let y = 0; y < s; y++) {
+    const v = (y + 0.5) / s;
+    for (let x = 0; x < s; x++) {
+      const u = (x + 0.5) / s;
+      const i = y * s + x;
+      clods[i] = fbm(u, v, cfg.clods.period, cfg.clods.octaves, seed + 1);
+      grain[i] = fbm(u, v, cfg.grain.period, cfg.grain.octaves, seed + 2);
+    }
+  }
+  normalize(clods);
+  normalize(grain);
+  const stoneH = new Float32Array(s * s);
+  cfg.stones.forEach((st, k) => {
+    const g = st.cells;
+    const sd = seed + 10 + k * 20;
+    const cellPx = s / g;
+    for (let cy = 0; cy < g; cy++) {
+      for (let cx = 0; cx < g; cx++) {
+        if (hash(cx, cy, sd) >= st.chance) continue;
+        const px = (cx + hash(cx, cy, sd + 1)) * cellPx, py = (cy + hash(cx, cy, sd + 2)) * cellPx;
+        const r = (st.radius[0] + hash(cx, cy, sd + 3) * (st.radius[1] - st.radius[0])) / tile * s;   // px
+        const h = st.height[0] + hash(cx, cy, sd + 4) * (st.height[1] - st.height[0]);
+        const t = 0.3 + 0.7 * hash(cx, cy, sd + 5);
+        const p1 = hash(cx, cy, sd + 6) * Math.PI * 2, p2 = hash(cx, cy, sd + 7) * Math.PI * 2;
+        const reach = Math.ceil(r * (1 + cfg.wobble) + 1);
+        for (let oy = -reach; oy <= reach; oy++) {
+          for (let ox = -reach; ox <= reach; ox++) {
+            const ix = Math.floor(px) + ox, iy = Math.floor(py) + oy;
+            const dx = ix + 0.5 - px, dy = iy + 0.5 - py;
+            const ang = Math.atan2(dy, dx);
+            const re = r * (1 + cfg.wobble * (0.6 * Math.sin(3 * ang + p1) + 0.4 * Math.sin(5 * ang + p2)));
+            const d = Math.hypot(dx, dy) / Math.max(re, 0.5);
+            if (d >= 1) continue;
+            const dome = Math.sqrt(1 - d * d) * h;
+            const j = wrap(iy, s) * s + wrap(ix, s);
+            if (dome > stoneH[j]) { stoneH[j] = dome; tone[j] = t; }
+          }
+        }
+      }
+    }
+  });
+  for (let i = 0; i < s * s; i++) height[i] = clods[i] * H.clods + grain[i] * H.grain + stoneH[i] * H.stones;
+  return [height, tone, clods, grain];
+}
+
+/** Soft dot of radius `width` px (max-blended, wrap-around) */
+function stamp(out, s, px, py, width, value) {
+  const reach = Math.ceil(width) + 1;
+  const ix = Math.floor(px), iy = Math.floor(py);
+  for (let oy = -reach; oy <= reach; oy++) {
+    for (let ox = -reach; ox <= reach; ox++) {
+      const d = Math.hypot(ix + ox + 0.5 - px, iy + oy + 0.5 - py);
+      const w = Math.max(0, 1 - d / width) * value;
+      const i = wrap(iy + oy, s) * s + wrap(ix + ox, s);
+      if (w > out[i]) out[i] = w;
+    }
+  }
+}
+
+/** One wandering crack (1 px steps, smoothly changing direction, thinner ends), with short branches */
+function drawCrack(out, s, x, y, angle, len, width, value, cfg, rand, depth) {
+  const steps = Math.max(2, Math.ceil(len));
+  const branchP = depth === 0 ? cfg.branches / steps : 0;
+  let px = x, py = y, a = angle, turn = 0;
+  for (let t = 0; t <= steps; t++) {
+    turn = turn * 0.85 + (rand() - 0.5) * cfg.wander;
+    a += turn * 0.3;
+    px += Math.cos(a);
+    py += Math.sin(a);
+    const end = Math.min(1, t / (steps * 0.15 + 1), (steps - t) / (steps * 0.3 + 1));
+    stamp(out, s, px, py, width * (0.55 + 0.45 * end), value * (0.4 + 0.6 * end));
+    if (rand() < branchP) {
+      const side = rand() < 0.5 ? -1 : 1;
+      drawCrack(out, s, px, py, a + side * (0.5 + rand() * 0.6), len * (0.2 + rand() * 0.3), width * 0.75, value * 0.8,
+        cfg, rand, depth + 1);
+    }
+  }
+}
+
+/** [C28b] Cracks (asphalt): R = sparse wandering cracks with branches; G, B, A unused */
+function generateCracks(cfg, s, px) {
+  const c = cfg.cracks;
+  const out = new Float32Array(s * s);
+  const rand = rng(c.seed);
+  const width = c.width * Math.max(1, px);
+  for (let k = 0; k < c.count; k++) {
+    const x = rand() * s, y = rand() * s;
+    const len = (c.length[0] + rand() * (c.length[1] - c.length[0])) * s;
+    const value = c.strength[0] + rand() * (c.strength[1] - c.strength[0]);
+    drawCrack(out, s, x, y, rand() * Math.PI * 2, len, width, value, c, rand, 0);
+  }
+  const zero = new Float32Array(s * s);
+  return [out, zero, zero, zero];
+}
+
 // ---------------------------------------------------------------- cache
 
 const cache = new Map();   // `${size}|${config}` -> { d1, d2 } (textures keep their pixel data)
@@ -241,7 +349,40 @@ export function getGroundTextures(ground, size, anisotropy) {
   return entry;
 }
 
+const soilCache = new Map();   // `${size}|${config}` -> texture
+
+/**
+ * [C28b] The soil texture for a texture size and MAP_GROUND (generated on the first call for that size, then cached)
+ * @returns {THREE.DataTexture}
+ */
+export function getSoilTexture(ground, size, anisotropy) {
+  const key = `${size}|${JSON.stringify(ground.soil)}`;
+  let tex = soilCache.get(key);
+  if (!tex) {
+    tex = toTexture(toBytes(generateSoil(ground.soil, size), size), size, anisotropy);
+    soilCache.set(key, tex);
+  }
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
+const crackCache = new Map();   // `${size}|${config}` -> texture
+
+/** [C28b] The cracks texture for a texture size and MAP_GROUND (generated once per size, then cached) */
+export function getCrackTexture(ground, size, anisotropy) {
+  const key = `${size}|${JSON.stringify(ground.soil.cracks)}`;
+  let tex = crackCache.get(key);
+  if (!tex) {
+    tex = toTexture(toBytes(generateCracks(ground.soil, size, size / ground.referenceSize), size), size, anisotropy);
+    crackCache.set(key, tex);
+  }
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
 /** Frees the GPU copies of every cached detail texture (the pixel data stays: the next use uploads it again) */
 export function releaseGroundTextures() {
   for (const e of cache.values()) { e.d1.dispose(); e.d2.dispose(); }
+  for (const t of soilCache.values()) t.dispose();
+  for (const t of crackCache.values()) t.dispose();
 }

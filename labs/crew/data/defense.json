@@ -1,43 +1,43 @@
 {
   "_comment": "STEEL MEN: Crew - Defense mode (block C24): monsters (enslaved races of the Tyrants, docs/lore.md), their tiers, waves, bosses, the building (core) and mech respawn. Units: metres, seconds, degrees (converted to radians by the simulation), HP, shares. Loaded by Arena.js / the tests as balance.defense (src/sim/defenseWorld.js prepares it). Rules that are not balance (flow field grid, separation, AI tuning) live in src/config/arena.js ARENA_DEFENSE.",
   "monsters": {
-    "_comment": "Monster types (id = key). hp, speed m/s (a mech walks 11), radius / height m (hit box and collision; the view scales its shape to them; sized so a 10 m mech sees and hits them well: its guns reach about 20 degrees down, so a common monster is out of the guns' reach only within ~9 m of the mech centre - melee range), turnRateDeg per second, aggroRange m = a mech this close becomes the target instead of the building, aggroLose m = the mech target is dropped beyond this; a mech that hits the monster becomes its target too (while within aggroLose). heavy = pushes mechs aside instead of being pushed. boss = a boss type (waves.boss). attack: kind melee | acid | plasma (acid / plasma = a projectile), damage per hit, range m (melee: from the monster's edge to the mech's edge; ranged: centre to centre), windup s (visible wind-up, damage only after it), recover s (helpless after the strike), arcDeg = full arc in front that the strike covers, area = hits every mech (and the building) in reach and arc instead of only its target, projectileSpeed m/s (ranged), shieldDrain = share of the damage an arm shield loses when it blocks the attack (blocked attacks never hurt the mech; 0 = the shield keeps its HP). view = look key for block C25 (family of shapes, scale = size relative to the thrall (look proportion only; the real size in metres is radius / height), colour). xp / credits = reward per kill (x the tier's reward, read by block C26).",
+    "_comment": "Monster types (id = key). hp, speed m/s (a mech walks 11), radius / height m (hit box and collision; the view scales its shape to them; block C31: sized so the cockpit (eye 8 m, aim at most 20 degrees down, consoles at the bottom of the screen) shows at least the upper half of a melee monster with its raised arm when it strikes from its reach - calculation in docs/notes/c24-defense-sim.md, section C31; radius, attack range and aggro grew with the height), turnRateDeg per second, aggroRange m = a mech this close becomes the target instead of the building, aggroLose m = the mech target is dropped beyond this; a mech that hits the monster becomes its target too (while within aggroLose). heavy = pushes mechs aside instead of being pushed. boss = a boss type (waves.boss). attack: kind melee | acid | plasma (acid / plasma = a projectile), damage per hit, range m (melee: from the monster's edge to the mech's edge; ranged: centre to centre), windup s (visible wind-up, damage only after it), recover s (helpless after the strike), arcDeg = full arc in front that the strike covers, area = hits every mech (and the building) in reach and arc instead of only its target, projectileSpeed m/s (ranged), shieldDrain = share of the damage an arm shield loses when it blocks the attack (blocked attacks never hurt the mech; 0 = the shield keeps its HP). view = look key for block C25 (family of shapes, scale = size relative to the thrall (look proportion only; the real size in metres is radius / height), colour). xp / credits = reward per kill (x the tier's reward, read by block C26).",
     "thrall": {
-      "hp": 60, "speed": 6, "radius": 2.0, "height": 4.5, "turnRateDeg": 240, "aggroRange": 34, "aggroLose": 54,
-      "attack": { "kind": "melee", "damage": 15, "range": 3.5, "windup": 0.7, "recover": 0.8, "arcDeg": 100, "shieldDrain": 0 },
+      "hp": 60, "speed": 6, "radius": 3.8, "height": 8.5, "turnRateDeg": 240, "aggroRange": 39, "aggroLose": 59,
+      "attack": { "kind": "melee", "damage": 15, "range": 6.6, "windup": 0.7, "recover": 0.8, "arcDeg": 100, "shieldDrain": 0 },
       "view": { "family": "crawler", "scale": 1, "color": "#8a6a5a" },
       "xp": 4, "credits": 1
     },
     "runner": {
-      "hp": 32, "speed": 10, "radius": 1.7, "height": 3.5, "turnRateDeg": 320, "aggroRange": 42, "aggroLose": 64,
-      "attack": { "kind": "melee", "damage": 10, "range": 3.2, "windup": 0.55, "recover": 0.7, "arcDeg": 90, "shieldDrain": 0 },
-      "view": { "family": "hound", "scale": 0.78, "color": "#9a8a4a" },
+      "hp": 32, "speed": 10, "radius": 3.4, "height": 7, "turnRateDeg": 320, "aggroRange": 47, "aggroLose": 69,
+      "attack": { "kind": "melee", "damage": 10, "range": 6.4, "windup": 0.55, "recover": 0.7, "arcDeg": 90, "shieldDrain": 0 },
+      "view": { "family": "hound", "scale": 0.82, "color": "#9a8a4a" },
       "xp": 3, "credits": 1
     },
     "brute": {
-      "hp": 280, "speed": 4, "radius": 3.2, "height": 6.5, "turnRateDeg": 120, "aggroRange": 29, "aggroLose": 47,
+      "hp": 280, "speed": 4, "radius": 5.2, "height": 10.5, "turnRateDeg": 120, "aggroRange": 34, "aggroLose": 52,
       "heavy": true,
-      "attack": { "kind": "melee", "damage": 40, "range": 4.6, "windup": 1.0, "recover": 1.1, "arcDeg": 110, "shieldDrain": 0 },
-      "view": { "family": "ogre", "scale": 1.44, "color": "#6a5a7a" },
+      "attack": { "kind": "melee", "damage": 40, "range": 7.4, "windup": 1.0, "recover": 1.1, "arcDeg": 110, "shieldDrain": 0 },
+      "view": { "family": "ogre", "scale": 1.24, "color": "#6a5a7a" },
       "xp": 12, "credits": 3
     },
     "spitter": {
-      "hp": 70, "speed": 5, "radius": 1.8, "height": 4.0, "turnRateDeg": 200, "aggroRange": 48, "aggroLose": 66,
+      "hp": 70, "speed": 5, "radius": 3.4, "height": 7.5, "turnRateDeg": 200, "aggroRange": 48, "aggroLose": 66,
       "attack": { "kind": "acid", "damage": 18, "range": 44, "windup": 0.9, "recover": 1.6, "arcDeg": 30, "projectileSpeed": 38, "shieldDrain": 0 },
-      "view": { "family": "spitter", "scale": 0.89, "color": "#6a9a4a" },
+      "view": { "family": "spitter", "scale": 0.88, "color": "#6a9a4a" },
       "xp": 8, "credits": 2
     },
     "plasma": {
-      "hp": 90, "speed": 5, "radius": 1.7, "height": 4.5, "turnRateDeg": 200, "aggroRange": 56, "aggroLose": 72,
+      "hp": 90, "speed": 5, "radius": 3.2, "height": 8.5, "turnRateDeg": 200, "aggroRange": 56, "aggroLose": 72,
       "attack": { "kind": "plasma", "damage": 26, "range": 60, "windup": 1.1, "recover": 1.8, "arcDeg": 30, "projectileSpeed": 70, "shieldDrain": 0 },
       "view": { "family": "caster", "scale": 1, "color": "#4a7aaa" },
       "xp": 10, "credits": 3
     },
     "tyrant_warden": {
-      "hp": 2200, "speed": 3.2, "radius": 5.2, "height": 15, "turnRateDeg": 70, "aggroRange": 22, "aggroLose": 38,
+      "hp": 2400, "speed": 3.2, "radius": 7.6, "height": 22, "turnRateDeg": 70, "aggroRange": 28, "aggroLose": 44,
       "heavy": true, "boss": true,
-      "attack": { "kind": "melee", "damage": 70, "range": 7.5, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
-      "view": { "family": "tyrant", "scale": 3.33, "color": "#aa4a3a" },
+      "attack": { "kind": "melee", "damage": 70, "range": 11, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
+      "view": { "family": "tyrant", "scale": 2.59, "color": "#aa4a3a" },
       "xp": 150, "credits": 40
     }
   },
@@ -52,10 +52,10 @@
     ]
   },
   "waves": {
-    "_comment": "Wave w brings round((first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included). firstBreak / break = s of the countdown before wave 1 / after a cleared wave. spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
+    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave. spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
     "first": 6,
     "perWave": 2.5,
-    "perExtraMech": 0.3,
+    "perExtraMech": 1,
     "firstBreak": 15,
     "break": 10,
     "spawnInterval": 0.45,
@@ -78,13 +78,14 @@
     ]
   },
   "boss": {
-    "_comment": "Every `every`-th wave is a boss wave: `count` bosses of types[k % length] (k = 0 for the first boss wave, 1 for the second...) plus escortShare x the wave's normal count. Each further boss wave adds hpPerBoss / damagePerBoss to the boss (on top of the wave growth and the tier).",
+    "_comment": "Every `every`-th wave is a boss wave: `count` bosses of types[k % length] (k = 0 for the first boss wave, 1 for the second...) plus escortShare x the wave's normal count (x defenders like the waves). Each further boss wave adds hpPerBoss / damagePerBoss to the boss (on top of the wave growth and the tier). hpPerExtraMech (block C36): boss HP x (1 + hpPerExtraMech x (mechs - 1)) - only a share, because the boss comes through one gate and mostly the defenders of that gate fight it (C36 QA: 1 bot 15 s, 2 bots 33 s at hp 640 x 1; target 45-90 s).",
     "every": 10,
     "types": ["tyrant_warden"],
     "count": 1,
     "escortShare": 0.5,
     "hpPerBoss": 0.5,
-    "damagePerBoss": 0.2
+    "damagePerBoss": 0.2,
+    "hpPerExtraMech": 0.2
   },
   "core": {
     "_comment": "The building in the middle of the arena (position: data/arenas/<id>.json core): HP, footprint w (x) x d (z) and height h in metres. Destroyed = the game is over (the reached wave is the result).",

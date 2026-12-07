@@ -1,12 +1,16 @@
 // STEEL MEN: Crew - local player profile in localStorage (one key, PROFILE.storageKey = 'steelMenCrew.profile').
 // Holds language, settings (key bindings, controls, audio, graphics, ui) shared by the device, and [C14] two pilot slots, each
 // with its own progress (credits, parts, tier, missions, saved loadouts); [C18] cosmetics owned by the device (shared by the
-// pilots). Cut down from the RTS Profile.js.
+// pilots); [C33] achievements owned by the device. Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
-import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AIM_ASSIST_LEVELS, AUDIO_RANGE, ARENA_MENU } from '../config.js';
+import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU } from '../config.js';
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
 import { PILOT_DEFAULTS, PILOT_ERROR, PILOT_LIMITS } from '../config/pilots.js';               // [C14] pilots (until config.js re-exports it)
 import { cleanCosmeticsShape, cleanCosmeticsState } from '../cosmetics/shape.js';             // [C18] cosmetics (shape only)
+import { RANDOM_ARENA } from '../sim/match.js';                                             // [C29a] map choice "random"
+import { cleanAchievementsState, mergeAchievementsState } from '../achievements/state.js';   // [C33] achievements (shape, transfer merge)
+
+const ARENA_CHOICE_RE = /^[a-z0-9_-]{1,40}$/i;   // [C29a] a saved map choice (arena id shape; the menu checks it against the data)
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -41,6 +45,7 @@ function cleanControls(data) {
   if (!GYRO_MODES.includes(out.gyroMode)) out.gyroMode = CONTROLS_DEFAULTS.gyroMode;
   if (!LEGS_MODES.includes(out.legsMode)) out.legsMode = CONTROLS_DEFAULTS.legsMode; // [C3] leg control mode
   if (!AIM_ASSIST_LEVELS.includes(out.aimAssist)) out.aimAssist = CONTROLS_DEFAULTS.aimAssist; // [C8] aim assist level
+  if (!HUD_LEVELS.includes(out.hudLevel)) out.hudLevel = CONTROLS_DEFAULTS.hudLevel;           // [C32] HUD / cockpit level
   return out;
 }
 
@@ -64,13 +69,15 @@ function cleanArena(data) {
     enemies,
     allies: Number.isFinite(data?.allies) ? Math.round(clamp(data.allies, A.allies.min, A.allies.max)) : A.allies.default,   // [C26]
     difficulty: A.difficulties.includes(data?.difficulty) ? data.difficulty : A.defaultDifficulty,
+    // [C29a] map choice: RANDOM_ARENA or an arena id (checked against the mode's maps by the menu / resolveMatch)
+    arena: typeof data?.arena === 'string' && ARENA_CHOICE_RE.test(data.arena) ? data.arena : RANDOM_ARENA,
   };
 }
 
-/** Battle setup in effect: { mode: 'duel' | 'targets', enemies, difficulty } (a fresh, valid object) */
+/** Battle setup in effect: { mode: 'duel' | 'targets', enemies, difficulty, arena } (a fresh, valid object) */
 export const getArenaSetup = (settings = getSettings()) => cleanArena(settings?.arena);
 
-/** Saves a change of the battle setup ({ mode?, enemies?, difficulty? }); invalid values are replaced by valid ones */
+/** Saves a change of the battle setup ({ mode?, enemies?, difficulty?, arena? }); invalid values are replaced by valid ones */
 export function saveArenaSetup(patch) {
   updateSettings({ arena: cleanArena({ ...getArenaSetup(), ...patch }) });
 }
@@ -420,6 +427,203 @@ export function onCosmeticsChange(fn) {
   return () => cosmeticsListeners.delete(fn);
 }
 
+// ---------- achievements (profile.achievements, block C33) ----------
+//
+// profile.achievements = { unlocked: { id: isoTime }, counters: { name: n } } - owned by the device (like a Steam / Google account),
+// resetting a pilot does not touch it. What unlocks what: src/achievements/achievements.js with data/achievements.json.
+
+const achievementListeners = new Set();
+
+function notifyAchievements() { const a = getProfile().achievements; for (const fn of achievementListeners) fn(a); }
+
+/** Achievements of the device (live object, read only - change it with updateAchievements): { unlocked, counters } */
+export const getAchievements = () => getProfile().achievements;
+
+/**
+ * Changes profile.achievements: `change(draft)` gets a copy to modify or returns a replacement state ({ unlocked, counters }, e.g.
+ * applyRound(...).state); the result is cleaned, saved and the listeners are called. Returns whatever `change` returned.
+ */
+export function updateAchievements(change) {
+  const p = getProfile();
+  const draft = clone(p.achievements);
+  const result = change(draft);
+  p.achievements = cleanAchievementsState(isObject(result) && 'unlocked' in result && 'counters' in result ? result : draft);
+  persist();
+  notifyAchievements();
+  return result;
+}
+
+/** Calls fn(achievements) after every change of profile.achievements (also after an import / restore); returns an unsubscribe function */
+export function onAchievementsChange(fn) {
+  achievementListeners.add(fn);
+  return () => achievementListeners.delete(fn);
+}
+
+// ---------- transfer to another device (block C34) ----------
+//
+// The keys of PROFILE_TRANSFER.keys travel in the transfer code (src/core/ProfileTransfer.js); settings never do. Every key has a
+// cleaner (the same one load() uses) and the listeners to call when it is replaced. A new key = add it to PROFILE_TRANSFER.keys +
+// a line in TRANSFER_CLEANERS and TRANSFER_NOTIFY. A key with a TRANSFER_MERGE function is merged into this device's value
+// instead of replacing it (import and backup restore alike); the others are replaced.
+
+const TRANSFER_CLEANERS = { pilots: cleanPilots, cosmetics: cleanCosmeticsState, achievements: cleanAchievementsState };   // [C33]
+const TRANSFER_NOTIFY = {
+  pilots: () => { notifyPilots(); notifyProgress(); },
+  cosmetics: () => { const c = getProfile().cosmetics; for (const fn of cosmeticsListeners) fn(c); },
+  achievements: () => notifyAchievements(),   // [C33]
+};
+// [C33] merge(current, incoming) -> the value to keep. Achievements never lock again: unlocked = union (earlier time), counters = max
+const TRANSFER_MERGE = { achievements: mergeAchievementsState };
+
+/** The value key k gets from incoming clean data: merged with this device's (TRANSFER_MERGE) or the incoming one */
+const transferValue = (k, current, incoming) => (TRANSFER_MERGE[k] ? TRANSFER_MERGE[k](current, incoming) : incoming);
+const TRANSFER_ERROR_INVALID = 'invalid';
+
+const transferKeys = () => PROFILE_TRANSFER.keys.filter((k) => typeof TRANSFER_CLEANERS[k] === 'function');
+
+/** Same data: plain objects compared key by key whatever the order, arrays item by item */
+function sameData(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameData(v, b[i]));
+  if (!isObject(a) || !isObject(b)) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && sameData(a[k], b[k]));
+}
+
+/** Clean copy of the transferred keys (what the transfer code carries): { pilots, cosmetics, ... } */
+export function getTransferData() {
+  const p = getProfile();
+  return Object.fromEntries(transferKeys().map((k) => [k, TRANSFER_CLEANERS[k](clone(p[k]))]));
+}
+
+/** Incoming data cleaned key by key -> { ok, clean } | { ok: false, error: 'invalid' }. Refused when cleaning changes anything
+ *  (e.g. a pilot of an unknown faction would vanish): progress must never get lost quietly. A missing key stays as on this device. */
+function prepareTransfer(data) {
+  if (!isObject(data)) return { ok: false, error: TRANSFER_ERROR_INVALID };
+  const clean = {};
+  for (const k of transferKeys()) {
+    if (!Object.hasOwn(data, k) || data[k] === undefined) continue;
+    const c = TRANSFER_CLEANERS[k](clone(data[k]));
+    if (!sameData(c, data[k])) return { ok: false, error: TRANSFER_ERROR_INVALID };
+    clean[k] = c;
+  }
+  if (Object.keys(clean).length === 0) return { ok: false, error: TRANSFER_ERROR_INVALID };
+  return { ok: true, clean };
+}
+
+/**
+ * What importing `data` would bring, nothing is saved: { ok, summary } | { ok: false, error: 'invalid' }.
+ * summary = { savedAt, pilots: [{ slot, name, faction, xp, credits, active }], cosmetics (owned count), same (= this device's data) }.
+ * The level of a pilot comes from its xp (pilotLevel of src/ui/PilotFormat.js with the progression data).
+ * @param {object} data  the decoded data (decodeTransfer(...).data)
+ * @param {{ savedAt?: string }} [meta]  savedAt of the code, copied into the summary
+ */
+export function previewTransferData(data, { savedAt = null } = {}) {
+  const r = prepareTransfer(data);
+  if (!r.ok) return r;
+  const p = getProfile();
+  const pilots = r.clean.pilots ?? p.pilots;
+  const current = getTransferData();
+  return {
+    ok: true,
+    summary: {
+      savedAt,
+      pilots: pilots.slots.map((s, slot) => (s ? { slot, name: s.name, faction: s.faction, xp: s.xp, credits: s.progress.credits, active: slot === pilots.active } : null)).filter(Boolean),
+      cosmetics: (r.clean.cosmetics ?? p.cosmetics).owned.length,
+      same: Object.keys(r.clean).every((k) => sameData(transferValue(k, current[k], r.clean[k]), current[k])),   // [C33] merged keys: nothing new
+    },
+  };
+}
+
+/** Saves the current profile as the backup (PROFILE_TRANSFER.backupKey); false when the storage refused */
+function writeTransferBackup() {
+  try {
+    localStorage.setItem(PROFILE_TRANSFER.backupKey, JSON.stringify({ backedUpAt: new Date().toISOString(), profile: getProfile() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Puts cleaned transfer keys into the profile and saves it (its own write: persist() swallows errors). A refused write (e.g. a full
+ * quota - the backup doubles the size) puts the old keys back and returns false; the listeners of every replaced key are called
+ * only after a successful save.
+ */
+function replaceTransferKeys(clean) {
+  const p = getProfile();
+  const keys = Object.keys(clean);
+  const old = Object.fromEntries(keys.map((k) => [k, clone(p[k])]));
+  for (const k of keys) p[k] = transferValue(k, old[k], clean[k]);   // [C33] achievements merged, the rest replaced
+  try {
+    localStorage.setItem(PROFILE.storageKey, JSON.stringify(p));
+  } catch {
+    for (const k of keys) p[k] = old[k];
+    return false;
+  }
+  detached = null;
+  for (const k of keys) TRANSFER_NOTIFY[k]?.();
+  return true;
+}
+
+/** Raw text of the backup in the storage (null = none / unreadable), to put it back when an import or a restore fails */
+function rawTransferBackup() {
+  try {
+    return localStorage.getItem(PROFILE_TRANSFER.backupKey);
+  } catch {
+    return null;
+  }
+}
+
+function putBackTransferBackup(raw) {
+  try {
+    if (raw === null) localStorage.removeItem(PROFILE_TRANSFER.backupKey); else localStorage.setItem(PROFILE_TRANSFER.backupKey, raw);
+  } catch { /* storage unavailable: nothing more to do */ }
+}
+
+/** Backup of the current profile + replace the keys; any refused write leaves the profile and the old backup as they were */
+function swapInTransferKeys(clean) {
+  const raw = rawTransferBackup();
+  if (!writeTransferBackup()) return false;
+  if (replaceTransferKeys(clean)) return true;
+  putBackTransferBackup(raw);
+  return false;
+}
+
+/**
+ * Imports transferred data: the current profile goes to the backup first, then the transferred keys (pilots, cosmetics) are replaced,
+ * saved and all their listeners called (pilots, progress, cosmetics). Settings stay. false = refused (invalid data, or the storage
+ * refused the backup or the profile: then nothing changes, the old backup included).
+ */
+export function applyTransferData(data) {
+  const r = prepareTransfer(data);
+  return r.ok && swapInTransferKeys(r.clean);
+}
+
+/** The saved backup ({ backedUpAt, profile }) or null */
+function readTransferBackup() {
+  const b = readStorage(PROFILE_TRANSFER.backupKey);
+  return b && isObject(b.profile) ? b : null;
+}
+
+/** { backedUpAt } of the backup made by the last import, or null when there is none */
+export function getProfileBackupInfo() {
+  const b = readTransferBackup();
+  return b ? { backedUpAt: typeof b.backedUpAt === 'string' ? b.backedUpAt : null } : null;
+}
+
+/**
+ * Brings back the transferred keys of the backup (the progress before the last import); the current progress becomes the backup,
+ * so a second call undoes the first. Settings stay. false = no backup, or the storage refused (the profile and the backup stay).
+ */
+export function restoreProfileBackup() {
+  const b = readTransferBackup();
+  if (!b) return false;
+  const clean = {};
+  for (const k of transferKeys()) if (Object.hasOwn(b.profile, k) && b.profile[k] !== undefined) clean[k] = TRANSFER_CLEANERS[k](clone(b.profile[k]));
+  return Object.keys(clean).length > 0 && swapInTransferKeys(clean);
+}
+
 /** Forgets the in-memory profile and reads the storage again (a reload without reloading the page: tests) */
 export function reloadProfile() {
   cache = null;
@@ -430,7 +634,8 @@ export function reloadProfile() {
 // ---------- load / save ----------
 
 function defaults() {
-  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), pilots: cleanPilots(null), cosmetics: cleanCosmeticsState(null) };
+  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), pilots: cleanPilots(null), cosmetics: cleanCosmeticsState(null),
+    achievements: cleanAchievementsState(null) };   // [C33]
 }
 
 function readStorage(key) {
@@ -459,6 +664,7 @@ function load() {
     // [C14] pilots; an old profile (block C6) has only `progress`: it becomes pilot 1 (the old key is gone with the next save)
     profile.pilots = isObject(stored.pilots) ? cleanPilots(stored.pilots) : migrateProgress(stored.progress);
     profile.cosmetics = cleanCosmeticsState(stored.cosmetics);   // [C18] owned by the device, outside the pilots
+    profile.achievements = cleanAchievementsState(stored.achievements);   // [C33] owned by the device too
   }
   return profile;
 }

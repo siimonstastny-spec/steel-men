@@ -15,18 +15,40 @@
 // boots) are merged per material on resize (PartBatch: one draw call per material); lever sticks tilt on their pivot,
 // triggers / centre button sink along their axis and light their body cap (emissive). The model's screen quads are
 // not drawn: the merged atlas quad mesh lies on the same rects (one draw call, also in split mode).
+// Block C32: HUD levels. Level full shows the faction's mask console (mask_console.glb, COCKPIT_MASK; layout from
+// docs/notes/c30-helmet-models.md, Zapojení 4): mask sides anchored to the bottom corners, two stretched fill strips,
+// centre part, three MFDs placed by their screen rects, two ears (round screens; smaller on narrow screens), two
+// joysticks under the move joystick zone and its mirror (tilting like the old levers; ring / display / red fire lamp
+// light on tilt / shot), missile lights on the left MFD (one per ready missile, setMissiles). Parts keep the file's
+// depth (three z = file z x u), so the mask lies behind the MFDs / ears / joysticks. The five screens show the atlas'
+// mask profile (screens.setMode('mask')). A missing / incomplete mask file loads console.glb instead (then the
+// placeholders). Levels light / clear: the console is hidden (visible = false, ArenaView skips its pass) and the
+// screens are off; nothing is loaded until level full is first shown, and nothing is loaded twice.
+// Block C37: the console kind comes from the cockpit layout (COCKPIT_LAYOUTS[layout].console). 'capsule' = the Venus
+// capsule (capsule_console.glb, COCKPIT_CAPSULE; C35 Zapojení 3): sides in the corners, fill strips only on wide
+// screens, the centre part with the energy core (orb pulses, rings 0 / 1 / 2 glow by the shield / weapons / move share
+// of screens.readout; dragging over it sets the split: screens.rects.tri), four translucent holo boards (atlas profile
+// 'capsule'), two control spheres tilting on the file's pivot (base at +-(W/2 - 0.12 W)). A missing / incomplete
+// capsule tries the Earth mask console (COCKPIT_MODELS.maskConsole), then console.glb.
 
 import * as THREE from 'three';
 import { DEG_TO_RAD, approach, clamp, lerp } from '../sim/math.js';
 import { layoutScreens } from './cockpit/screens.js';
 import { disposeCockpitScene, loadCockpitPart } from './cockpit/cockpitModels.js';
-import { GLOW_PREFIX, PartBatch, addPartMeshes, collectPart, findPart, paintScene } from './cockpit/modelParts.js';
+import { GLOW_PREFIX, PartBatch, SCREEN_PREFIX, addPartMeshes, collectPart, findPart, paintScene } from './cockpit/modelParts.js';
+import {
+  COCKPIT_CAPSULE, COCKPIT_CAPSULE_SCREENS, COCKPIT_DATA, COCKPIT_LAYOUTS, COCKPIT_MASK, COCKPIT_MASK_SCREENS, COCKPIT_MODELS,
+} from '../config.js';
 
 const QUAD_VERTS = 4;
 const QUAD_INDEX = [0, 2, 1, 2, 3, 1];
 const MODEL_LEVERS = ['lever_legs', 'lever_torso'];               // index = moveLever / weaponLever
 const MODEL_BUTTONS = ['trigger_L', 'trigger_R', 'button_center']; // index = fireLeft / fireRight / centerTorso
 const BODY_PREFIX = /^body/i;
+const FIRE_PREFIX = /^glow_fire/i;
+const CORE_NODES = ['core_orb', 'core_ring_0', 'core_ring_1', 'core_ring_2'];   // [C37] orb, shield, weapons, move
+const TAU = Math.PI * 2;
+const EVEN = 1 / 3;
 
 // scratch (resize only)
 const _mat = new THREE.Matrix4();
@@ -34,33 +56,77 @@ const _pos = new THREE.Vector3();
 const _scl = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _eul = new THREE.Euler();
+const _inv = new THREE.Matrix4();
 
 /** Matrix of a placed part: position, rotation about x, scale (resize only) */
 function placed(x, y, z, rx, sx, sy, sz) {
   return _mat.compose(_pos.set(x, y, z), _quat.setFromEuler(_eul.set(rx, 0, 0)), _scl.set(sx, sy, sz));
 }
 
+/** [C32] Bounds of `child`'s meshes in `parent`'s node space (load time) */
+function boxIn(parent, child) {
+  const p = collectPart(child);
+  if (!p || !p.meshes.length) return null;
+  parent.updateWorldMatrix(true, true);
+  _inv.copy(parent.matrixWorld).invert();
+  return p.box.clone().applyMatrix4(_inv.multiply(child.matrixWorld));
+}
+
+/** [C32] File depth (three z) of a part's node (load time; the scene root is the identity) */
+const fileZ = (part) => part.node.matrixWorld.elements[14];
+
+/** [C37] Bounds of the screen* meshes of `node` (itself or its descendants) in the node's space, or null (load time) */
+function screenBoxOf(node) {
+  if (!node) return null;
+  node.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+  let box = null;
+  node.traverse((o) => {
+    if (!o.isMesh || !SCREEN_PREFIX.test(o.material?.name ?? '')) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const b = o.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+    box = box ? box.union(b) : b;
+  });
+  return box;
+}
+
 export class CockpitConsole {
   /**
    * @param {object} cfg     COCKPIT_CONSOLE
    * @param {object} layout  control layout (controlLayout.js), updated in place on resize
-   * @param {{ screens?: object, modelPath?: string, teamColor?: number }} [opts]  screens = CockpitScreens
-   *   (cockpit/screens.js; without it no screen panel); modelPath = console.glb (COCKPIT_MODELS.console, null =
-   *   placeholders); teamColor = paint of the model's team* materials
+   * @param {{ screens?: object, modelPath?: string, maskPath?: string, teamColor?: number, level?: string }} [opts]
+   *   screens = CockpitScreens (cockpit/screens.js; without it no screen panel); modelPath = console.glb
+   *   (COCKPIT_MODELS.console, null = placeholders); maskPath = [C32] the faction's mask_console.glb (tried first; a
+   *   load error / incomplete file falls back to modelPath); teamColor = paint of the model's team* materials;
+   *   level = [C32] HUD level ('full' shows the console, 'light' / 'clear' hide it); cockpit = [C37] cockpit layout
+   *   (COCKPIT_LAYOUTS key: 'mask' or 'capsule' console; maskPath is then the capsule file)
    */
-  constructor(cfg, layout, { screens = null, modelPath = null, teamColor = null } = {}) {
+  constructor(cfg, layout, { screens = null, modelPath = null, maskPath = null, teamColor = null, level = 'full',
+    cockpit = null } = {}) {
     this.cfg = cfg;
+    this.mcfg = COCKPIT_MASK;
+    this.ccfg = COCKPIT_CAPSULE;  // [C37]
+    this.kind = (COCKPIT_LAYOUTS[cockpit] ?? COCKPIT_LAYOUTS[COCKPIT_DATA.layout])?.console ?? 'mask';
     this.layout = layout;
     this.disposed = false;
     this.w = 1; this.h = 1;
     this.model = null;           // C12: loaded parts (applyModel), null = placeholders
+    this.mask = null;            // [C32] loaded mask console parts (applyMask)
+    this.capsule = null;         // [C37] loaded capsule parts (applyCapsule)
+    this.time = 0;               // [C37] seconds shown (core pulse)
+    this.core = null;            // [C37] core lamps { orb, rings[3] } of the capsule
     this.modelScene = null;
     this.ownedMats = [];         // team / cap clones of the model materials
     this.glowMats = [];          // model glow materials { mat, base } (follow the screen power)
+    this.lamps = [];             // [C32] mask lamps { mat, base, on } (power x on, or x lampOff)
     this.power = 1;
-    if (modelPath) {
-      loadCockpitPart(modelPath).then((scene) => this.applyModel(scene, teamColor));
-    }
+    this.modelPath = modelPath;
+    this.maskPath = maskPath;
+    this.teamColor = teamColor;
+    this.loadStarted = false;
+    this.level = '';
+    this.visible = true;         // [C32] false = HUD level without the console (ArenaView skips its pass)
+    this.missilesReady = -1;
     this.scene = new THREE.Scene();
     this.camera = new THREE.OrthographicCamera(0, 1, 0, -1, 1, cfg.cameraFar);
     this.camera.position.z = cfg.cameraZ;
@@ -120,12 +186,75 @@ export class CockpitConsole {
     this.pressLevel = [-1, -1];
     this.centerPressed = false;
     this.u = 1;
+    // [C32] mask placement (resize only): node origins of the MFDs / ears in px, ear scale
+    this.maskAt = { weapons: new THREE.Vector3(), heat: new THREE.Vector3(), tri: new THREE.Vector3(),
+      radar: new THREE.Vector3(), mid: new THREE.Vector3() };
+    this.earScale = 1;
+    this.setLevel(level);
   }
 
-  /** Bezel panels + one merged quad mesh for every screen; uv = the screen's atlas rect (fixed) */
+  // ------------------------------------------------------------------------------------------------ HUD level (C32)
+
+  /** HUD level: 'full' shows the console (loads the mask / console model the first time), others hide it */
+  setLevel(level) {
+    if (level === this.level) return;
+    this.level = level;
+    this.visible = level === 'full';
+    if (this.visible && !this.loadStarted) this.startLoad();
+    this.syncScreenMode();
+  }
+
+  /** Which atlas profile the screens show: the mask's, [C37] the capsule's, the panel's or none */
+  syncScreenMode() {
+    if (!this.screens) return;
+    const mode = !this.visible ? 'off' : this.capsule ? 'capsule' : this.mask ? 'mask' : 'panel';
+    const was = this.screens.mode;
+    this.screens.setMode(mode);
+    // [C37] the holo boards are translucent (their atlas rects are painted with alpha); the other profiles stay opaque
+    const clear = this.screens.mode === 'capsule';
+    if (this.screenMat && this.screenMat.transparent !== clear) {
+      this.screenMat.transparent = clear;
+      this.screenMat.depthWrite = !clear;
+      this.screenMat.needsUpdate = true;
+    }
+    if (mode !== was && mode !== 'off' && this.w > 1) this.resize(this.w, this.h);   // rects / quads of the profile
+  }
+
+  /**
+   * Mask console first, console.glb if it is missing or incomplete (each file at most once per console). [C37] A
+   * capsule layout tries its capsule, then the Earth mask console, then console.glb.
+   */
+  startLoad() {
+    this.loadStarted = true;
+    const fallback = () => {
+      if (this.modelPath && !this.disposed) loadCockpitPart(this.modelPath).then((scene) => this.applyModel(scene, this.teamColor));
+    };
+    const tries = [];
+    if (this.maskPath) tries.push({ path: this.maskPath, kind: this.kind });
+    if (this.kind !== 'mask' && COCKPIT_MODELS.maskConsole) tries.push({ path: COCKPIT_MODELS.maskConsole, kind: 'mask' });
+    const next = (i) => {
+      if (this.disposed) return;
+      if (i >= tries.length) { fallback(); return; }
+      const last = i === tries.length - 1;
+      loadCockpitPart(tries[i].path).then((scene) => {
+        const ok = tries[i].kind === 'capsule' ? this.applyCapsule(scene, last) : this.applyMask(scene, last);
+        if (!ok) next(i + 1);
+      });
+    };
+    next(0);
+  }
+
+  /**
+   * Bezel panels + one merged quad mesh for every screen of both profiles ([C32] panel quads first, then the mask's;
+   * the profile not shown keeps its quads collapsed); uv = the screen's atlas rect (fixed)
+   */
   buildScreens(mesh) {
     const s = this.screens;
     const ids = s.cfg.order;
+    const maskIds = s.maskCfg ? s.maskCfg.order : [];
+    const capIds = s.capsuleCfg ? s.capsuleCfg.order : [];   // [C37]
+    this.maskQuad0 = ids.length;   // index of the first mask quad
+    this.capsuleQuad0 = ids.length + maskIds.length;   // [C37] index of the first capsule quad
     for (let i = 0; i < s.groups.length; i++) {
       const b = mesh(this.box, this.mat.top);
       b.name = `bezel_${i}`;
@@ -138,20 +267,22 @@ export class CockpitConsole {
     this.screenTex.minFilter = THREE.LinearFilter;
     this.screenMat = new THREE.MeshBasicMaterial({ map: this.screenTex, toneMapped: false });
     const geo = new THREE.BufferGeometry();
-    const n = ids.length * QUAD_VERTS;
+    const n = (ids.length + maskIds.length + capIds.length) * QUAD_VERTS;
     this.screenPos = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
     this.screenPos.setUsage(THREE.DynamicDrawUsage);
     const uv = new Float32Array(n * 2);
     const index = [];
     const cw = s.canvas.width, ch = s.canvas.height;
-    ids.forEach((id, q) => {
-      const a = s.atlas[id];
+    const quad = (a, q) => {
       const u0 = a.x / cw, u1 = (a.x + a.w) / cw;
       const v1 = 1 - a.y / ch, v0 = 1 - (a.y + a.h) / ch;   // canvas y down, texture v up (flipY)
       // vertex order: top-left, top-right, bottom-left, bottom-right
       uv.set([u0, v1, u1, v1, u0, v0, u1, v0], q * QUAD_VERTS * 2);
       for (const k of QUAD_INDEX) index.push(q * QUAD_VERTS + k);
-    });
+    };
+    ids.forEach((id, q) => quad(s.atlas[id], q));
+    maskIds.forEach((id, q) => quad(s.maskAtlas[id], this.maskQuad0 + q));
+    capIds.forEach((id, q) => quad(s.capsuleAtlas[id], this.capsuleQuad0 + q));
     geo.setAttribute('position', this.screenPos);
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(index);
@@ -177,18 +308,24 @@ export class CockpitConsole {
     // screen quads 1 px in front of the bezel (the model bezel's bed front, else the placeholder's front face)
     const front = this.model ? this.model.bezel.box.max.z * this.u : bezelDepth / 2;
     const zq = z0 + bezelDepth / 2 + front + 1;
-    const pos = this.screenPos.array;
     s.cfg.order.forEach((id, q) => {
       const r = s.rects[id];
-      const o = q * QUAD_VERTS * 3;
-      const x0 = r.on ? r.x : 0, x1 = r.on ? r.x + r.w : 0;
-      const y0 = r.on ? -r.y : 0, y1 = r.on ? -(r.y + r.h) : 0;
-      pos[o] = x0; pos[o + 1] = y0; pos[o + 2] = zq;
-      pos[o + 3] = x1; pos[o + 4] = y0; pos[o + 5] = zq;
-      pos[o + 6] = x0; pos[o + 7] = y1; pos[o + 8] = zq;
-      pos[o + 9] = x1; pos[o + 10] = y1; pos[o + 11] = zq;
+      if (r.on) this.setQuad(q, r.x, -r.y, r.x + r.w, -(r.y + r.h), zq);
+      else this.setQuad(q, 0, 0, 0, 0, zq);
     });
+    const total = this.screenPos.count / QUAD_VERTS;
+    for (let q = this.maskQuad0; q < total; q++) this.setQuad(q, 0, 0, 0, 0, 0);   // [C32] mask profile hidden
     this.screenPos.needsUpdate = true;
+  }
+
+  /** Quad q of the screen mesh: left x0, top y0, right x1, bottom y1 (three px, y up), depth z (resize only) */
+  setQuad(q, x0, y0, x1, y1, z) {
+    const pos = this.screenPos.array;
+    const o = q * QUAD_VERTS * 3;
+    pos[o] = x0; pos[o + 1] = y0; pos[o + 2] = z;
+    pos[o + 3] = x1; pos[o + 4] = y0; pos[o + 5] = z;
+    pos[o + 6] = x0; pos[o + 7] = y1; pos[o + 8] = z;
+    pos[o + 9] = x1; pos[o + 10] = y1; pos[o + 11] = z;
   }
 
   /** Screen brightness 0..1 (block C9 start sequence: the screens come up with the reactor) */
@@ -196,6 +333,22 @@ export class CockpitConsole {
     this.power = clamp(k, 0, 1);
     if (this.screenMat) this.screenMat.color.setScalar(lerp(this.screens.cfg.powerOff, 1, this.power));
     for (const g of this.glowMats) g.mat.emissiveIntensity = g.base * this.power;   // C12: model indicator lamps
+    for (const l of this.lamps) this.lightLamp(l, l.on);                            // [C32] mask lamps
+  }
+
+  /** [C32] Mask lamp on / off (its glow x the power; off keeps lampOff of it) */
+  lightLamp(l, on) {
+    l.on = on;
+    l.mat.emissiveIntensity = l.base * this.power * (on ? 1 : this.mcfg.lampOff);
+  }
+
+  /** [C32] Ready missiles (missile lights on the left MFD; hudValues.missileReadout().ready, missiles only) */
+  setMissiles(ready) {
+    if (ready === this.missilesReady) return;
+    this.missilesReady = ready;
+    const lights = this.mask?.missileLights;
+    if (!lights) return;
+    for (let i = 0; i < lights.length; i++) lights[i].material = i < ready ? lights[i].userData.on : lights[i].userData.off;
   }
 
   // ------------------------------------------------------------------------------------------------ model (C12)
@@ -244,8 +397,398 @@ export class CockpitConsole {
       return g;
     });
     // triggers / centre button: own group each, the body cap a clone that lights up on a shot
+    M.press = this.buildPress(M.buttons);
+    M.batch = new PartBatch(this.scene);
+    this.model = M;
+    this.resize(this.w, this.h);
+  }
+
+  // ------------------------------------------------------------------------------------------------ mask console (C32)
+
+  /**
+   * mask_console.glb loaded: collects the parts (node names: docs/notes/c30-helmet-models.md), paints team* materials,
+   * builds the moving parts (joystick sticks, rings, triggers), the missile lights and the lamps, hides the
+   * placeholders. Returns false (scene disposed, nothing kept) when it is missing / incomplete: the caller loads the
+   * fallback console.
+   */
+  applyMask(scene, last = true) {
+    if (!scene) return false;
+    if (this.disposed) { disposeCockpitScene(scene); return true; }
+    const owned = [];
+    paintScene(scene, this.teamColor, owned);
+    const node = (name) => findPart(scene, name);
+    const part = (name, skipScreens = false, skip = null) => collectPart(node(name), skip, skipScreens);
+    const mc = COCKPIT_MASK_SCREENS;   // MFD boxes are needed for the layout even without a screens atlas
+    // left MFD without its missile lights (they light one by one, drawn apart)
+    const lightNodes = [];
+    for (let i = 0; i < this.mcfg.missileLights; i++) { const n = node(`missile_light_${i}`); if (n) lightNodes.push(n); }
+    // lamps by node (C30 Zapojení 7): ring + display light on tilt, fire on a shot, other glow* (line) power only
+    const levers = this.collectLevers(scene, ['display'], ['fire']);
+    const M = {
+      sides: [part('mask_side_L'), part('mask_side_R')], fill: part('mask_fill'), center: part('mask_center'),
+      bezels: [part('bezel_mask_L', true, lightNodes), part('bezel_mask_C', true), part('bezel_mask_R', true)],
+      ears: [part('ear_L', true), part('ear_R', true)],
+      lights: lightNodes.map((n) => collectPart(n)),
+      levers, buttons: MODEL_BUTTONS.map((name) => part(name)),
+    };
+    // screen rects in their parent part's space: weapons / heat / tri in the bezels, radar / mid in the ears
+    const parents = { weapons: M.bezels[0], heat: M.bezels[1], tri: M.bezels[2], radar: M.ears[0], mid: M.ears[1] };
+    M.screenBox = {};
+    for (const id of mc.order) M.screenBox[id] = parents[id] ? boxIn(parents[id].node, node(mc.mesh[id])) : null;
+    const parts = [...M.sides, M.fill, M.center, ...M.bezels, ...M.ears, ...levers.flatMap((l) => [l.boot, l.stick, l.ring]),
+      ...M.buttons];
+    const screensOk = mc.order.every((id) => M.screenBox[id]);
+    if (parts.some((p) => !p || !p.meshes.length) || !screensOk || M.lights.length !== this.mcfg.missileLights) {
+      console.warn(last ? '[crew] mask console model incomplete, console.glb used' : '[crew] mask console model incomplete');
+      for (const m of owned) m.dispose();
+      disposeCockpitScene(scene);
+      return false;
+    }
+    this.ownedMats.push(...owned);
+    this.modelScene = scene;
+    for (const p of [...M.sides, M.fill, M.center, ...M.bezels, ...M.ears]) p.z = fileZ(p);
+    // indicator lamps (glow*) of the static parts follow the screen power
+    const seen = new Set();
+    for (const p of [...M.sides, M.fill, M.center, ...M.bezels, ...M.ears, ...levers.map((l) => l.boot), ...M.buttons]) {
+      for (const s of p.meshes) {
+        if (seen.has(s.material) || !GLOW_PREFIX.test(s.material.name ?? '')) continue;
+        seen.add(s.material);
+        this.glowMats.push({ mat: s.material, base: s.material.emissiveIntensity ?? 1 });
+      }
+    }
+    // joysticks: stick under the placeholder pivot (tilts), ring under the base; their glow* materials cloned per
+    // joystick (ring / display light on tilt, the red fire lamp on a shot)
+    M.sticks = this.buildJoysticks(levers, seen);
+    // missile lights: one mesh each, swapping between a lit and an unlit clone of their glow material
+    const src = M.lights[0].meshes[0].material;
+    const onLamp = this.lamp(src), offLamp = this.lamp(src);
+    onLamp.on = true;
+    M.lightGroup = new THREE.Group();
+    M.missileLights = M.lights.map((p) => {
+      const s = p.meshes[0];
+      const m = new THREE.Mesh(s.geometry, offLamp.mat);
+      m.userData.on = onLamp.mat;
+      m.userData.off = offLamp.mat;
+      p.node.updateWorldMatrix(true, false);
+      // position inside the left MFD's node space (the group gets the MFD's placement)
+      _inv.copy(M.bezels[0].node.matrixWorld).invert().multiply(p.node.matrixWorld).multiply(s.matrix);
+      _inv.decompose(m.position, m.quaternion, m.scale);
+      m.frustumCulled = false;
+      M.lightGroup.add(m);
+      return m;
+    });
+    this.scene.add(M.lightGroup);
+    for (const l of this.lamps) this.lightLamp(l, l.on);
+    this.missilesReady = -1;
+    // triggers / centre button: as the console.glb ones (cap lights on a shot)
+    M.press = this.buildPress(M.buttons);
+    M.batch = new PartBatch(this.scene);
+    this.mask = M;
+    const was = this.screens?.mode;
+    this.syncScreenMode();   // re-lays out by itself when the profile changed
+    if (!this.screens || this.screens.mode === was) this.resize(this.w, this.h);
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------------------------ capsule (C37)
+
+  /**
+   * capsule_console.glb loaded (node names: docs/notes/c35-venus-helmet-models.md): static parts, the energy core (orb
+   * + three rings, own material clones), the holo boards' outlines and screen rects, the control spheres (stick on the
+   * file's pivot), triggers. Returns false (scene disposed, nothing kept) when it is missing / incomplete: the caller
+   * tries the next console.
+   */
+  applyCapsule(scene, last = true) {
+    if (!scene) return false;
+    if (this.disposed) { disposeCockpitScene(scene); return true; }
+    const C = this.ccfg, cs = COCKPIT_CAPSULE_SCREENS;
+    const owned = [];
+    paintScene(scene, this.teamColor, owned);
+    const node = (name) => findPart(scene, name);
+    const centerNode = node('mask_center');
+    const coreNodes = CORE_NODES.map((n) => findPart(centerNode, n));
+    const levers = this.collectLevers(scene, C.leverLamps.tilt, C.leverLamps.fire);
+    const M = {
+      sides: [collectPart(node('mask_side_L')), collectPart(node('mask_side_R'))],
+      fill: collectPart(node('mask_fill')),
+      center: collectPart(centerNode, coreNodes.filter(Boolean)),
+      holos: cs.order.map((id) => collectPart(node(cs.mesh[id]), null, true)),   // outlines; the quad is the atlas'
+      levers, buttons: MODEL_BUTTONS.map((name) => collectPart(node(name))),
+    };
+    M.screenBox = {};
+    for (const id of cs.order) M.screenBox[id] = screenBoxOf(node(cs.mesh[id]));
+    const parts = [...M.sides, M.fill, M.center, ...M.holos, ...levers.flatMap((l) => [l.boot, l.stick, l.ring]), ...M.buttons];
+    if (parts.some((p) => !p || !p.meshes.length) || coreNodes.some((n) => !n || !n.isMesh)
+      || cs.order.some((id) => !M.screenBox[id])) {
+      console.warn(last ? '[crew] capsule console model incomplete, console.glb used'
+        : '[crew] capsule console model incomplete, Earth mask console used');
+      for (const m of owned) m.dispose();
+      disposeCockpitScene(scene);
+      return false;
+    }
+    this.ownedMats.push(...owned);
+    this.modelScene = scene;
+    for (const p of [...M.sides, M.fill, M.center, ...M.holos]) p.z = fileZ(p);
+    M.center.fileY = centerNode.matrixWorld.elements[13];   // the centre part keeps its file height
+    for (const l of levers) l.z = l.base.matrixWorld.elements[14];
+    // indicator lamps (glow*) of the static parts follow the screen power
+    const seen = new Set();
+    for (const p of [...M.sides, M.fill, M.center, ...M.holos, ...levers.map((l) => l.boot), ...M.buttons]) {
+      for (const s of p.meshes) {
+        if (seen.has(s.material) || !GLOW_PREFIX.test(s.material.name ?? '')) continue;
+        seen.add(s.material);
+        this.glowMats.push({ mat: s.material, base: s.material.emissiveIntensity ?? 1 });
+      }
+    }
+    // energy core: one mesh per node in the centre part's space, each with its own glow clone (orb pulse, ring share)
+    M.coreGroup = new THREE.Group();
+    M.coreGroup.name = 'core';
+    const lamps = coreNodes.map((n) => {
+      const mat = n.material.clone();
+      this.ownedMats.push(mat);
+      const m = new THREE.Mesh(n.geometry, mat);
+      _inv.copy(centerNode.matrixWorld).invert().multiply(n.matrixWorld);
+      _inv.decompose(m.position, m.quaternion, m.scale);
+      m.frustumCulled = false;
+      M.coreGroup.add(m);
+      return { mat, base: n.material.emissiveIntensity ?? 1 };
+    });
+    this.core = { orb: lamps[0], rings: lamps.slice(1) };
+    M.orbPos = new THREE.Vector3().setFromMatrixPosition(_inv.copy(centerNode.matrixWorld).invert().multiply(coreNodes[0].matrixWorld));
+    this.scene.add(M.coreGroup);
+    // control spheres: the stick (orb, core, orbit ring) on the pivot, which stands on the file's *_pivot node
+    M.sticks = this.buildJoysticks(levers, seen);
+    // [C37 QA] the spheres' reach above / beside their base (u, file space): the holo boards keep clear of it
+    M.leverTop = 0; M.leverHalf = 0;
+    for (const l of levers) {
+      const ringY = l.ring.node.matrixWorld.elements[13] - l.base.matrixWorld.elements[13];
+      const ringX = l.ring.node.matrixWorld.elements[12] - l.base.matrixWorld.elements[12];
+      M.leverTop = Math.max(M.leverTop, l.boot.box.max.y, l.pivotPos.y + l.stick.box.max.y, ringY + l.ring.box.max.y);
+      M.leverHalf = Math.max(M.leverHalf, -l.boot.box.min.x, l.boot.box.max.x,
+        -(l.pivotPos.x + l.stick.box.min.x), l.pivotPos.x + l.stick.box.max.x, -(ringX + l.ring.box.min.x), ringX + l.ring.box.max.x);
+    }
+    for (const l of this.lamps) this.lightLamp(l, l.on);
+    M.press = this.buildPress(M.buttons);
+    M.batch = new PartBatch(this.scene);
+    M.at = {};
+    for (const id of cs.order) M.at[id] = { x: 0, y: 0, z: 0, k: 1 };
+    this.capsule = M;
+    const was = this.screens?.mode;
+    this.syncScreenMode();   // re-lays out by itself when the profile changed
+    if (!this.screens || this.screens.mode === was) this.resize(this.w, this.h);
+    return true;
+  }
+
+  /**
+   * Capsule laid out for a w x h screen (C35 Zapojení 3): static parts merged per material, holo boards and their
+   * screen quads, spheres, triggers, the core's drag area (end of resize)
+   */
+  layoutCapsule(w, h) {
+    const C = this.ccfg, M = this.capsule, L = this.layout, u = this.u;
+    const W = w / u;
+    const bottom = -h;
+    const X = (xu) => w / 2 + xu * u;     // u from the screen centre -> px
+    const Y = (zu) => bottom + zu * u;    // u above the bottom edge -> three y
+    const b = M.batch;
+    b.begin();
+    const [sl, sr] = M.sides;
+    b.add(sl, placed(-sl.box.min.x * u, Y(-sl.box.min.y), sl.z * u, 0, u, u, u));
+    b.add(sr, placed(w - sr.box.max.x * u, Y(-sr.box.min.y), sr.z * u, 0, u, u, u));
+    const c = M.center;
+    const cy = Y(c.fileY);
+    b.add(c, placed(X(0), cy, c.z * u, 0, u, u, u));
+    M.coreGroup.position.set(X(0), cy, c.z * u);
+    M.coreGroup.scale.setScalar(u);
+    // fill strips (only where the sides and the centre part leave a gap: 19.5:9)
+    if (W >= 2 * (C.sideInset + C.centerHalf)) {
+      const f = M.fill;
+      const fw = f.box.max.x - f.box.min.x;
+      const fillLen = W / 2 - C.sideInset - C.centerHalf + 2 * C.fillOverlap;
+      const sx = (fillLen * u) / fw;
+      const y = Y(-f.box.min.y);
+      b.add(f, placed(X(-W / 2 + C.sideInset - C.fillOverlap) - f.box.min.x * sx, y, f.z * u, 0, sx, u, u));
+      b.add(f, placed(X(W / 2 - C.sideInset + C.fillOverlap) - f.box.max.x * sx, y, f.z * u, 0, sx, u, u));
+    }
+    // holo boards: L / R at the side edges (smaller on narrow screens, in a smaller unit when their top would pass the
+    // console limit), radar / camo on the mask at -+ centerW x W
+    const cs = COCKPIT_CAPSULE_SCREENS, sb = M.screenBox, at = M.at;
+    const hs = lerp(C.holoScaleNarrow, 1, clamp((W - C.holoNarrowW) / (C.holoWideW - C.holoNarrowW), 0, 1));
+    const uh = Math.min(u, (this.cfg.sideHeight * h) / C.holoSide.top);
+    let kh = hs * uh;
+    let hbU = C.holoSide.bottom * uh;   // board bottom, px above the screen bottom
+    // [C37 QA] bigger touch scale = bigger spheres (u) while the boards are capped (uh): where a sphere reaches under a
+    // board, the board sits above the sphere and shrinks so its top stays within the console limit
+    const lx = W / 2 - C.lever.insetW * W;
+    const sphereIn = (w / 2 - lx * u) + M.leverHalf * u;            // inner edge of the left sphere (px from the left)
+    const boardOut = C.holoSide.fromEdge * uh;                     // outer edge of the left board
+    if (sphereIn > boardOut && (C.lever.height + M.leverTop) * u + C.holoLeverGap * u > hbU) {
+      hbU = (C.lever.height + M.leverTop + C.holoLeverGap) * u;
+      const room = this.cfg.sideHeight * h - hbU;
+      kh = Math.max(0, Math.min(kh, room / (C.holoSide.top - C.holoSide.bottom)));
+    }
+    const hb = bottom + hbU;
+    for (let i = 0; i < cs.order.length; i++) {
+      const id = cs.order[i], box = sb[id], a = at[id];
+      if (id === 'holoL' || id === 'holoR') {
+        a.k = kh;
+        a.x = id === 'holoL' ? C.holoSide.fromEdge * uh - box.min.x * kh : w - C.holoSide.fromEdge * uh - box.max.x * kh;
+        a.y = hb - box.min.y * kh;
+      } else {
+        a.k = u;
+        a.x = X((id === 'holoRadar' ? -1 : 1) * C.holoLow.centerW * W) - ((box.min.x + box.max.x) / 2) * u;
+        a.y = Y(C.holoLow.bottom) - box.min.y * u;
+      }
+      a.z = M.holos[i].z * u;
+      b.add(M.holos[i], placed(a.x, a.y, a.z, 0, a.k, a.k, a.k));
+    }
+    // control spheres: legs on the move side, torso mirrored; the pivot at the file's *_pivot node (x: lx above)
+    for (let i = 0; i < 2; i++) {
+      const left = (i === 0) === L.moveOnLeft;
+      const x = X(left ? -lx : lx), y = Y(C.lever.height), z = M.levers[i].z * u;
+      const lever = i === 0 ? this.moveLever : this.weaponLever;
+      lever.base.position.set(x, y, z);
+      lever.base.rotation.x = 0;
+      lever.pivot.position.copy(M.sticks[i].pivotPos).multiplyScalar(u);
+      b.add(M.levers[i].boot, placed(x, y, z, 0, u, u, u));
+      M.sticks[i].stick.scale.setScalar(u);
+      M.sticks[i].ring.scale.setScalar(u);
+    }
+    b.end();
+    // triggers under the fire zones (only with the big fire buttons), centre button per config (as the Earth mask)
+    const showTriggers = C.triggersWithFireButtons && L.fireButtons;
+    const buttonAt = [L.fireLeft, L.fireRight, L.centerTorso];
+    for (let i = 0; i < M.press.length; i++) {
+      const p = M.press[i];
+      const z0 = buttonAt[i];
+      p.group.visible = i < 2 ? showTriggers : C.showCenterButton;
+      const s = (z0.r * this.cfg.buttonFaceShare) / p.r;
+      p.z = p.back * u;
+      p.group.scale.set(s, s, u);
+      p.group.position.set(z0.x, -z0.y, p.z);
+      p.level = -1;
+    }
+    this.placeCapsuleScreens(X(0) + M.orbPos.x * u, cy + M.orbPos.y * u);
+  }
+
+  /** Capsule screen quads on their boards (+ CSS rects), the core's drag area = rects.tri; other profiles collapsed */
+  placeCapsuleScreens(coreX, coreY) {
+    const s = this.screens;
+    if (!s) return;
+    const cs = s.capsuleCfg, M = this.capsule, u = this.u;
+    for (let q = 0; q < this.capsuleQuad0; q++) this.setQuad(q, 0, 0, 0, 0, 0);
+    for (const id in s.rects) s.rects[id].on = false;
+    cs.order.forEach((id, i) => {
+      const box = M.screenBox[id], a = M.at[id], k = a.k;
+      const x0 = a.x + box.min.x * k, x1 = a.x + box.max.x * k;
+      const y1 = a.y + box.max.y * k, y0 = a.y + box.min.y * k;   // three y: top / bottom
+      this.setQuad(this.capsuleQuad0 + i, x0, y1, x1, y0, a.z + box.max.z * k + cs.quadLift * u);
+      const r = s.rects[id];
+      r.on = true; r.x = x0; r.y = -y1; r.w = x1 - x0; r.h = y1 - y0;
+    });
+    const R = this.ccfg.coreHit * u;
+    const t = s.rects.tri;
+    t.on = true; t.x = coreX - R; t.y = -coreY - R; t.w = 2 * R; t.h = 2 * R;
+    this.screenPos.needsUpdate = true;
+    s.split = false;
+    s.layoutVersion++;
+  }
+
+  /** [C37] Core lamps: the orb pulses, each ring glows by its energy share (screens.readout), all x the screen power */
+  updateCore(dt) {
+    const C = this.ccfg, core = this.core;
+    const period = 1 / C.corePulseHz;
+    this.time = (this.time + dt) % period;
+    const pulse = C.corePulseMin + (1 - C.corePulseMin) * (0.5 + 0.5 * Math.sin((this.time / period) * TAU));
+    core.orb.mat.emissiveIntensity = core.orb.base * this.power * pulse;
+    const rd = this.screens?.readout;
+    this.ringGlow(core.rings[0], rd ? rd.energyShield : EVEN);
+    this.ringGlow(core.rings[1], rd ? rd.energyWeapons : EVEN);
+    this.ringGlow(core.rings[2], rd ? rd.energyMove : EVEN);
+  }
+
+  ringGlow(l, share) {
+    const C = this.ccfg;
+    l.mat.emissiveIntensity = l.base * this.power * lerp(C.coreRingMin, 1, clamp(share / C.coreFullShare, 0, 1));
+  }
+
+  /**
+   * [C32 / C37] The two joysticks of a mask / capsule file: boot (static, without pivot and ring), stick (the pivot's
+   * subtree), ring, the base node, the materials of the pivot nodes named <lever>_<tilt suffix> (light on tilt) /
+   * <lever>_<fire suffix> (light on a shot), and the pivot's offset from the base (file units; Earth 0, Venus 0.072 u).
+   * Missing nodes give null parts (the caller's completeness check fails). Model load only.
+   */
+  collectLevers(scene, tiltSuffixes, fireSuffixes) {
+    const mats = (n) => new Set((collectPart(n)?.meshes ?? []).map((s) => s.material));
+    const union = (pivot, name, suffixes) => {
+      const out = new Set();
+      for (const sfx of suffixes) for (const m of mats(findPart(pivot, `${name}_${sfx}`))) out.add(m);
+      return out;
+    };
+    return MODEL_LEVERS.map((name) => {
+      const base = findPart(scene, name);
+      const pivot = findPart(base, `${name}_pivot`);
+      const ring = findPart(base, `${name}_ring`);
+      const pivotPos = new THREE.Vector3();
+      if (base && pivot) {
+        base.updateWorldMatrix(true, true);
+        pivotPos.setFromMatrixPosition(_inv.copy(base.matrixWorld).invert().multiply(pivot.matrixWorld));
+      }
+      return { boot: collectPart(base, [pivot, ring].filter(Boolean)), stick: collectPart(pivot), ring: collectPart(ring),
+        base, pivotPos, tiltMats: union(pivot, name, tiltSuffixes), fireMats: union(pivot, name, fireSuffixes) };
+    });
+  }
+
+  /** [C32] A lamp: clone of a glow material (owned), lit = its glow x the power, unlit = lampOff of it */
+  lamp(mat) {
+    const m = mat.clone();
+    this.ownedMats.push(m);
+    const l = { mat: m, base: mat.emissiveIntensity ?? 1, on: false };
+    this.lamps.push(l);
+    return l;
+  }
+
+  /**
+   * [C32 / C37] Joystick meshes: stick under the placeholder pivot (tilts), ring under the base; their glow* materials
+   * cloned per joystick into tilt / fire lamps, other glow* (e.g. the grip line) follow the screen power only (`seen`
+   * = glow materials already registered). Model load only.
+   */
+  buildJoysticks(levers, seen) {
+    return levers.map((l, i) => {
+      const swap = new Map();
+      const tilt = [], fire = [];
+      for (const s of l.ring.meshes) l.tiltMats.add(s.material);
+      for (const s of [...l.stick.meshes, ...l.ring.meshes]) {
+        const name = s.material.name ?? '';
+        if (swap.has(s.material) || !GLOW_PREFIX.test(name)) continue;
+        const isFire = l.fireMats.has(s.material) || FIRE_PREFIX.test(name);
+        if (!isFire && !l.tiltMats.has(s.material)) {   // e.g. the grip line: follows the screen power only
+          if (seen.has(s.material)) continue;
+          seen.add(s.material);
+          this.glowMats.push({ mat: s.material, base: s.material.emissiveIntensity ?? 1 });
+          continue;
+        }
+        const lp = this.lamp(s.material);
+        swap.set(s.material, lp.mat);
+        (isFire ? fire : tilt).push(lp);
+      }
+      const lever = i === 0 ? this.moveLever : this.weaponLever;
+      const stick = new THREE.Group();
+      addPartMeshes(l.stick, stick, swap);
+      lever.pivot.add(stick);
+      const ring = new THREE.Group();
+      addPartMeshes(l.ring, ring, swap);
+      // keep the ring's own offset from its lever node (file space = the base's space)
+      _mat.copy(l.base.matrixWorld).invert().multiply(l.ring.node.matrixWorld);
+      _mat.decompose(ring.position, ring.quaternion, ring.scale);
+      lever.base.add(ring);
+      return { stick, ring, tilt, fire, lit: null, fireLit: null, pivotPos: l.pivotPos };
+    });
+  }
+
+  /** Trigger / button groups: own group each, the body cap a clone that lights up on a shot (model load) */
+  buildPress(buttons) {
     const fire = new THREE.Color(this.cfg.triggerFireColor);
-    M.press = M.buttons.map((p) => {
+    return buttons.map((p) => {
       const swap = new Map();
       const caps = [];
       for (const s of p.meshes) {
@@ -262,9 +805,109 @@ export class CockpitConsole {
       const b = p.box;
       return { group, caps, r: Math.max(1e-6, (b.max.x - b.min.x) / 2), back: -b.min.z, z: 0, level: -1 };
     });
-    M.batch = new PartBatch(this.scene);
-    this.model = M;
-    this.resize(this.w, this.h);
+  }
+
+  /**
+   * Mask console laid out for a w x h screen (C30 Zapojení 4): static parts merged per material, screens on their
+   * meshes, joysticks under the move zone and its mirror, triggers under the fire zones (end of resize)
+   */
+  layoutMask(w, h) {
+    const mc = this.mcfg, M = this.mask, L = this.layout, u = this.u;
+    const W = w / u;
+    const bottom = -h;
+    const X = (xu) => w / 2 + xu * u;     // u from the screen centre -> px
+    const Y = (zu) => bottom + zu * u;    // u above the bottom edge -> three y
+    const b = M.batch;
+    b.begin();
+    // sides: their outer bottom corner on the screen corner
+    const [sl, sr] = M.sides;
+    b.add(sl, placed(-sl.box.min.x * u, Y(-sl.box.min.y), sl.z * u, 0, u, u, u));
+    b.add(sr, placed(w - sr.box.max.x * u, Y(-sr.box.min.y), sr.z * u, 0, u, u, u));
+    // centre part, bottom centre
+    const c = M.center;
+    b.add(c, placed(X(-(c.box.min.x + c.box.max.x) / 2), Y(-c.box.min.y), c.z * u, 0, u, u, u));
+    // fill strips between the sides and the centre (each fillOverlap under its neighbours)
+    const fillLen = W / 2 - mc.sideInset - mc.centerHalf + 2 * mc.fillOverlap;
+    if (W >= 2 * (mc.sideInset + mc.centerHalf)) {
+      const f = M.fill;
+      const fw = f.box.max.x - f.box.min.x;
+      const sx = (fillLen * u) / fw;
+      const y = Y(-f.box.min.y);
+      const left = -W / 2 + mc.sideInset - mc.fillOverlap;
+      b.add(f, placed(X(left) - f.box.min.x * sx, y, f.z * u, 0, sx, u, u));
+      const right = W / 2 - mc.sideInset + mc.fillOverlap;
+      b.add(f, placed(X(right) - f.box.max.x * sx, y, f.z * u, 0, sx, u, u));
+    }
+    // MFDs by their screen rects
+    const sb = M.screenBox;
+    const bez = M.bezels;
+    const at = this.maskAt;
+    at.weapons.set(-sb.weapons.min.x * u + mc.screenWeapons.fromEdge * u, Y(mc.screenWeapons.bottom - sb.weapons.min.y), bez[0].z * u);
+    at.heat.set(X(-(sb.heat.min.x + sb.heat.max.x) / 2), Y(mc.screenHeat.bottom - sb.heat.min.y), bez[1].z * u);
+    at.tri.set(w - mc.screenTri.fromEdge * u - sb.tri.max.x * u, Y(mc.screenTri.bottom - sb.tri.min.y), bez[2].z * u);
+    b.add(bez[0], placed(at.weapons.x, at.weapons.y, at.weapons.z, 0, u, u, u));
+    b.add(bez[1], placed(at.heat.x, at.heat.y, at.heat.z, 0, u, u, u));
+    b.add(bez[2], placed(at.tri.x, at.tri.y, at.tri.z, 0, u, u, u));
+    M.lightGroup.position.copy(at.weapons);
+    M.lightGroup.scale.setScalar(u);
+    // ears: disc centre earInset in from the edges, smaller on narrow screens
+    const k = clamp((W - mc.earNarrowW) / (mc.earWideW - mc.earNarrowW), 0, 1);
+    const es = lerp(mc.earScaleNarrow, 1, k) * u;
+    this.earScale = es;
+    at.radar.set(mc.earInset * u, Y(mc.earHeight), M.ears[0].z * u);
+    at.mid.set(w - mc.earInset * u, Y(mc.earHeight), M.ears[1].z * u);
+    b.add(M.ears[0], placed(at.radar.x, at.radar.y, at.radar.z, 0, es, es, es));
+    b.add(M.ears[1], placed(at.mid.x, at.mid.y, at.mid.z, 0, es, es, es));
+    // joysticks: legs under the move joystick zone, torso at its mirror (the aim half); collar tilt is in the file
+    const legsAt = L.moveLever;
+    for (let i = 0; i < 2; i++) {
+      const x = i === 0 ? legsAt.x : w - legsAt.x;
+      const lever = i === 0 ? this.moveLever : this.weaponLever;
+      lever.base.position.set(x, -legsAt.y, 0);
+      lever.base.rotation.x = 0;
+      b.add(M.levers[i].boot, placed(x, -legsAt.y, 0, 0, u, u, u));
+      M.sticks[i].stick.scale.setScalar(u);
+      M.sticks[i].ring.scale.setScalar(u);
+    }
+    b.end();
+    // triggers under the fire zones (only with the big fire buttons), centre button per config
+    const showTriggers = mc.triggersWithFireButtons && L.fireButtons;
+    const buttonAt = [L.fireLeft, L.fireRight, L.centerTorso];
+    for (let i = 0; i < M.press.length; i++) {
+      const p = M.press[i];
+      const z0 = buttonAt[i];
+      p.group.visible = i < 2 ? showTriggers : mc.showCenterButton;
+      const s = (z0.r * this.cfg.buttonFaceShare) / p.r;
+      p.z = p.back * u;
+      p.group.scale.set(s, s, u);
+      p.group.position.set(z0.x, -z0.y, p.z);
+      p.level = -1;
+    }
+    this.placeMaskScreens();
+  }
+
+  /** Mask screen quads on their meshes (+ CSS rects for the triangle hit area), panel quads collapsed */
+  placeMaskScreens() {
+    const s = this.screens;
+    if (!s) return;
+    const mc = s.maskCfg, M = this.mask, u = this.u;
+    for (let q = 0; q < this.maskQuad0; q++) this.setQuad(q, 0, 0, 0, 0, 0);
+    const total = this.screenPos.count / QUAD_VERTS;
+    for (let q = this.capsuleQuad0; q < total; q++) this.setQuad(q, 0, 0, 0, 0, 0);   // [C37] capsule profile hidden
+    for (const id in s.rects) s.rects[id].on = false;
+    mc.order.forEach((id, i) => {
+      const box = M.screenBox[id];
+      const at = this.maskAt[id];
+      const k = id === 'radar' || id === 'mid' ? this.earScale : u;
+      const x0 = at.x + box.min.x * k, x1 = at.x + box.max.x * k;
+      const y1 = at.y + box.max.y * k, y0 = at.y + box.min.y * k;   // three y: top / bottom
+      this.setQuad(this.maskQuad0 + i, x0, y1, x1, y0, at.z + box.max.z * k + mc.quadLift * u);
+      const r = s.rects[id];
+      r.on = true; r.x = x0; r.y = -y1; r.w = x1 - x0; r.h = y1 - y0;
+    });
+    this.screenPos.needsUpdate = true;
+    s.split = false;
+    s.layoutVersion++;
   }
 
   /** Static model parts merged per material, moving parts placed (end of resize, after placeScreens) */
@@ -318,7 +961,7 @@ export class CockpitConsole {
 
   /** Model trigger / button i (0 = left, 1 = right, 2 = centre): sunk by `level`, cap lit while `lit` */
   pressModel(i, level, lit) {
-    const p = this.model.press[i];
+    const p = (this.model ?? this.mask ?? this.capsule).press[i];
     if (p.level === level) return;
     p.level = level;
     p.group.position.z = p.z - this.cfg.triggerPressDepth * this.u * level;
@@ -374,6 +1017,18 @@ export class CockpitConsole {
     this.placeButton(this.triggers[1], L.fireRight, depth);
     this.placeButton(this.centerButton, L.centerTorso, depth);
     this.pressLevel[0] = this.pressLevel[1] = -1;   // re-apply the press scale on the next update
+    if (this.mask) {                                // [C32] mask console (its screens included)
+      this.hidePlaceholders();
+      this.layoutMask(w, h);
+      this.centerPressed = !this.centerPressed;
+      return;
+    }
+    if (this.capsule) {                             // [C37] capsule (its holo boards included)
+      this.hidePlaceholders();
+      this.layoutCapsule(w, h);
+      this.centerPressed = !this.centerPressed;
+      return;
+    }
     if (this.screens) this.placeScreens(w, h, depth);
     if (this.model) {
       this.hidePlaceholders();
@@ -419,6 +1074,7 @@ export class CockpitConsole {
    * @param {object} input { moveY, turnX, aimX (-1..1 right +), aimY (-1..1 up +), fireLeft, fireRight, center }
    */
   update(dt, input) {
+    if (!this.visible) return;   // [C32] HUD level without the console
     const c = this.cfg;
     if (this.screens && this.screens.version !== this.texVersion) {
       this.texVersion = this.screens.version;
@@ -440,13 +1096,29 @@ export class CockpitConsole {
       if (level !== this.pressLevel[i]) {
         this.pressLevel[i] = level;
         this.setPressed(this.triggers[i], level, level === 1 ? this.mat.fire : this.mat.trigger);
-        if (this.model) this.pressModel(i, level, level === 1);
+        if (this.model || this.mask || this.capsule) this.pressModel(i, level, level === 1);
       }
     }
     if (input.center !== this.centerPressed) {
       this.centerPressed = input.center;
       this.setPressed(this.centerButton, input.center ? 1 : 0, input.center ? this.mat.fire : this.mat.button);
-      if (this.model) this.pressModel(2, input.center ? 1 : 0, input.center);
+      if (this.model || this.mask || this.capsule) this.pressModel(2, input.center ? 1 : 0, input.center);
+    }
+    if (this.mask) this.updateLamps();
+    if (this.capsule) { this.updateLamps(); this.updateCore(dt); }   // [C37]
+  }
+
+  /** [C32] Joystick lamps: ring / display while deflected or firing, the red fire lamp while that arm fires */
+  updateLamps() {
+    const sticks = (this.mask ?? this.capsule).sticks;
+    for (let i = 0; i < 2; i++) {
+      const s = sticks[i];
+      const firing = this.fireTimers[i] > 0;
+      const dx = i === 0 ? this.moveX : this.aimX, dy = i === 0 ? this.moveY : this.aimY;
+      const tl = this.mcfg.tiltLitShare;
+      const lit = firing || Math.abs(dx) > tl || Math.abs(dy) > tl;
+      if (lit !== s.lit) { s.lit = lit; for (const l of s.tilt) this.lightLamp(l, lit); }
+      if (firing !== s.fireLit) { s.fireLit = firing; for (const l of s.fire) this.lightLamp(l, firing); }
     }
   }
 
@@ -467,11 +1139,17 @@ export class CockpitConsole {
   dispose() {
     this.disposed = true;
     if (this.model) this.model.batch.dispose();   // merged copies (own geometries)
+    if (this.mask) this.mask.batch.dispose();     // [C32]
+    if (this.capsule) this.capsule.batch.dispose();   // [C37]
     for (const m of this.ownedMats) m.dispose();
     this.ownedMats.length = 0;
+    this.lamps.length = 0;
     disposeCockpitScene(this.modelScene);         // the loaded geometries / materials the moving parts share
     this.modelScene = null;
     this.model = null;
+    this.mask = null;
+    this.capsule = null;
+    this.core = null;
     this.box.dispose();
     this.cyl.dispose();
     this.stickGeo.dispose();

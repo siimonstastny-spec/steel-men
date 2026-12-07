@@ -43,6 +43,7 @@ export class CockpitInstruments {
     this.schematicSlot = el('div', 'smc-mech-slot', root);   // HudCombat fills it; the mid screen shows the schematic
     this.schematicSlot.style.display = 'none';
     this.layoutVersion = -1;
+    this.glass = null;          // [C32] GlassHud of the light / clear levels: the triangle is drawn on the glass
 
     // triangle drag (pointer: finger or mouse; works without pointer lock)
     this.dragId = -1;
@@ -78,15 +79,27 @@ export class CockpitInstruments {
   dragTo(e) {
     const r = this.rect;
     if (!r || r.width <= 0 || r.height <= 0) return;
-    const b = this.painter.barycentric((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    const src = this.glass ?? this.painter;
+    const b = src.barycentric((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     this.onEnergy?.(b.s, b.w, b.m);
   }
 
-  /** Moves the triangle hit area over the triangle screen (after the console laid the screens out) */
+  /**
+   * [C32] The energy triangle moves to the glass (GlassHud) or back to the cockpit screens (null): the hit area and the
+   * drag follow it.
+   */
+  setGlass(glass) {
+    if (glass === this.glass) return;
+    this.glass = glass;
+    this.layoutVersion = -1;
+    this.dragId = -1;
+  }
+
+  /** Moves the triangle hit area over the triangle screen (after the console laid the screens out) or the glass one */
   placeHitArea() {
-    const s = this.screens;
-    this.layoutVersion = s.layoutVersion;
-    const r = s.rects.tri;
+    const src = this.glass ?? this.screens;
+    this.layoutVersion = src.layoutVersion;
+    const r = this.glass ? this.glass.triRect : this.screens.rects.tri;
     const st = this.triHit.style;
     st.display = r.on ? 'block' : 'none';
     st.left = `${Math.round(r.x)}px`;
@@ -100,7 +113,7 @@ export class CockpitInstruments {
    * @param {{ shield: number, weapons: number, move: number }} target  energy split target (PlayerController.energy)
    */
   update(torsoYaw, target) {
-    if (this.layoutVersion !== this.screens.layoutVersion) this.placeHitArea();
+    if (this.layoutVersion !== (this.glass ?? this.screens).layoutVersion) this.placeHitArea();
     this.painter.update(torsoYaw, target, performance.now());
   }
 

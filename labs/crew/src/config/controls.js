@@ -14,6 +14,7 @@ export const CONTROLS_DEFAULTS = {
   gyroSens: 1.0,     // 0.1-3
   walkBob: 0.2,      // 0-1 cockpit bob while walking
   aimAssist: 'low',  // 'off' | 'low' | 'medium' | 'high' - aim assist for touch and gamepad (AIM_ASSIST; the mouse has none)
+  hudLevel: 'full',  // [C32] 'full' | 'light' | 'clear' - cockpit / HUD level (see HUD_LEVELS)
 };
 
 /** Allowed ranges of the numeric controls (min, max, step of the sliders; Profile.js clamps saved values) */
@@ -44,6 +45,13 @@ export const GYRO_MODES = ['off', 'whileFiring', 'always'];
 
 /** Values of aimAssist in display order (i18n: settings.controls.aimAssist.<value>) */
 export const AIM_ASSIST_LEVELS = ['off', 'low', 'medium', 'high'];
+
+/**
+ * [C32] Values of hudLevel in display order (i18n: settings.controls.hudLevel.<value>): full = the faction's helmet
+ * with the mask console (screens, ears, joysticks), light = only the helmet's visor edge, instruments and control
+ * targets projected on the glass, clear = only the glass projection. Switchable in the pause Settings at once.
+ */
+export const HUD_LEVELS = ['full', 'light', 'clear'];
 
 /**
  * Aim assist (block C8, src/game/AimAssist.js): client side only - it moves the aim target (and with `turnLegs` the

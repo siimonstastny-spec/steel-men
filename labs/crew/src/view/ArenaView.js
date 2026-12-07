@@ -28,6 +28,7 @@ import { MapWorld, loadMapData } from './assets/MapWorld.js';
 import { ArmsView } from './cockpit/ArmsView.js';
 import { cockpitScreens } from './cockpit/screens.js';
 import { disposeCockpitModels, hasCockpitModels, loadCockpitModels } from './cockpit/cockpitModels.js';
+import { missileReadout } from './cockpit/hudValues.js';   // [C32] mask console's missile lights
 // [C10] own config area; to be re-exported through src/config.js by the coordinator (docs/notes/c10-cockpit.md)
 import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS } from '../config/cockpit.js';
 // [C25] Defense mode: monsters, portals, the building; the lock marker on a monster; the overview while waiting to respawn
@@ -69,8 +70,10 @@ export class ArenaView {
    * @param {{ library: object, arenaId: string, mechTypes: string[] }} [opts.models]  RTS models (block C2M): shared
    *   ModelLibrary (disposed by the caller after this view), arena id (seed of the map object pick), model type per
    *   mech index. Until the library has loaded, obstacles and mechs stay grey boxes.
+   * @param {{ style: object, hudLevel: string }} [opts.cockpit]  [C32] the faction's cockpit style
+   *   (cockpit/cockpitStyle.js resolveCockpitStyle) and the HUD level; null = Earth models from COCKPIT_MODELS, full
    */
-  constructor({ renderer, sim, controls, layout, effectScale, cfg, models = null }) {
+  constructor({ renderer, sim, controls, layout, effectScale, cfg, models = null, cockpit = null }) {
     this.renderer = renderer;
     this.disposed = false;
     this.mapBuilt = null;
@@ -118,18 +121,30 @@ export class ArenaView {
     const teamColors = cfg.mechView?.modelTeamColors;
     const teamColor = teamColors?.[sim.player.team] ?? teamColors?.[0] ?? null;
     // frame / console: placeholders at once, the GLB models (COCKPIT_MODELS) replace them once loaded
-    this.frame = new CockpitFrame(this.camera, cfg.frame, COCKPIT_TOP, { modelPath: COCKPIT_MODELS.frame, teamColor });
+    // [C32] per faction (data/cockpit.json): helmet + mask console of the style, frame.glb / console.glb as fallback;
+    // the HUD level decides what is shown (setHudLevel)
+    const files = cockpit?.style?.models ?? null;
+    const hudLevel = cockpit?.hudLevel ?? 'full';
+    this.hudLevel = hudLevel;
+    const cockpitLayout = cockpit?.style?.layout ?? null;   // [C37] layout of the drawn body's cockpit (earth / venus)
+    this.frame = new CockpitFrame(this.camera, cfg.frame, COCKPIT_TOP, { modelPath: COCKPIT_MODELS.frame,
+      helmetPath: files ? files.helmet : COCKPIT_MODELS.helmet, teamColor, level: hudLevel,
+      layout: cockpitLayout, screens: cockpitScreens(sim) });
     // instrument screens: the HUD's CockpitInstruments paints the same atlas (registry keyed by the simulation)
     this.console = new CockpitConsole(cfg.console, layout,
-      { screens: cockpitScreens(sim), modelPath: COCKPIT_MODELS.console, teamColor });
+      { screens: cockpitScreens(sim), modelPath: COCKPIT_MODELS.console,
+        maskPath: files ? files.maskConsole : COCKPIT_MODELS.maskConsole, teamColor, level: hudLevel,
+        cockpit: cockpitLayout });
+    this.missiles = { ready: 0, total: 0, missiles: false };   // [C32] mask console's missile lights
 
     // own arms (block C10): placeholders from the loadout, GLB models when COCKPIT_MODELS names any
     this.arms = new ArmsView({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale, rng: this.rng,
       teamColor });
     this.arms.setLoadout(mountTypes(sim.player, _types));
     this.armModels = null;
-    if (hasCockpitModels(COCKPIT_MODELS)) {
-      loadCockpitModels(COCKPIT_MODELS).then((m) => {
+    const armFiles = files ? { ...COCKPIT_MODELS, arms: files.arms } : COCKPIT_MODELS;   // [C32] faction's arms (null = none)
+    if (hasCockpitModels(armFiles)) {
+      loadCockpitModels(armFiles).then((m) => {
         if (this.disposed) { disposeCockpitModels(m); return; }
         this.armModels = m;
         this.arms.applyModels(m);
@@ -219,7 +234,15 @@ export class ArenaView {
       return;
     }
     const obstacles = this.sim.world.arena.obstacles;
-    this.mapWorld = new MapWorld({
+    try {
+      this.mapWorld = this.#createMapWorld(models, data, obstacles);
+    } catch (err) {
+      console.error('[crew] big map not built (grey boxes stay)', err);
+    }
+  }
+
+  #createMapWorld(models, data, obstacles) {
+    return new MapWorld({
       scene: this.scene, renderer: this.renderer, data, library: models.library,
       lights: { hemi: this.hemi, sun: this.sun },
       onGround: () => { this.ground.visible = false; this.grid.visible = false; },
@@ -305,6 +328,17 @@ export class ArenaView {
     this.console.resize(w, h);
     // [C17] real top edge of the side consoles (NDC) for the arm guard b); setConsoleTop lays the arms out again
     this.arms.setConsoleTop(-1 + (2 * this.cfg.console.sideHeight * this.console.layout.u) / Math.max(1, h));
+  }
+
+  /**
+   * [C32] HUD level ('full' | 'light' | 'clear') at once, without a new arena: the helmet shows its parts of the level,
+   * the mask console only in 'full'. Loaded models stay (hidden), so switching back downloads nothing.
+   */
+  setHudLevel(level) {
+    if (level === this.hudLevel) return;
+    this.hudLevel = level;
+    this.frame.setLevel(level);
+    this.console.setLevel(level);
   }
 
   /** One simulation event (called after each tick for every event of the tick) */
@@ -543,6 +577,9 @@ export class ArenaView {
     // [C20] nothing to lock as a spectator ([C25] nor from the building overview)
     if (this.spectate >= 0 || this.overview) for (const mk of this.markers) mk.on = false;
     else this.updateMarkers(dt, alpha);
+    if (this.console.visible) {   // [C32] mask console's missile lights (ready missiles, else weapon arms ready)
+      this.console.setMissiles(missileReadout(this.sim.player, this.missiles).ready);
+    }
     this.console.update(dt, levers);
     this.draw();
   }
@@ -670,6 +707,7 @@ export class ArenaView {
       r.clearDepth();
       r.render(this.arms.scene, this.arms.eyeCamera);
     }
+    if (!this.console.visible) return;   // [C32] HUD levels light / clear: no mask console
     r.clearDepth();
     r.render(this.console.scene, this.console.camera);
   }
@@ -678,6 +716,8 @@ export class ArenaView {
     this.disposed = true;   // a map-object load finishing later builds nothing
     this.mapBuilt?.dispose();
     this.mapBuilt = null;
+    this.mapWorld?.dispose();   // [C28] also gives the renderer its shadow settings back
+    this.mapWorld = null;
     this.targets.dispose();
     this.mechs.dispose();
     this.monsters?.dispose();      // [C25] before the effects they feed

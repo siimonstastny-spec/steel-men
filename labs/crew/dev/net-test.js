@@ -15,8 +15,9 @@ import { HostSession, ClientSession, createInterpState, Lobby, createTransport, 
   readStartPayload, startPayload, dataFingerprint, matchFromStart, CONTROL } from '../src/net/index.js';
 import { NetMirror } from '../src/net/NetMirror.js';
 import { ClientPredictor } from '../src/net/ClientPredictor.js';
-import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange, maxTeamSize } from '../src/net/matchSetup.js';
-import { RESULT, modeLimits } from '../src/sim/match.js';
+import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange, maxTeamSize,
+  arenaChoiceLimits, soloMaxEnemies } from '../src/net/matchSetup.js';   // [C29a] limits of a map choice
+import { RESULT, modeLimits, modeArenas, arenaChoiceIds, pickArena, RANDOM_ARENA } from '../src/sim/match.js';
 import { zoneCount } from '../src/sim/spawnZones.js';   // [C27]
 import { loadDistrict7 } from './district7-fixture.js'; // [C27] data/arenas/district7.json or the proposal's fixture
 import { parseGameEntry, gameContent, validDirectoryCode } from '../src/net/LobbyDirectory.js';
@@ -198,6 +199,7 @@ function compareSnapshot(sim, snap, label) {
     // protocol v6 (C15): stats of the pilot XP
     if (s.targetsDestroyed !== q.targetsDestroyed || s.partsLegs !== q.partsLegs || s.partsTorso !== q.partsTorso
       || s.partsArm !== q.partsArm) errs.push(`mech ${i} C15 stats`);
+    if (s.partsLost !== q.partsLost) errs.push(`mech ${i} C33 partsLost ${q.partsLost} vs ${s.partsLost}`);   // protocol v10
   }
   if (snap.winnerTeam !== sim.winnerTeam) errs.push(`winner team ${snap.winnerTeam} vs ${sim.winnerTeam}`);
   // protocol v4 / v5: the recipient's own weapon timers (and arm raise) bit-exact (its prediction fires on the host's ticks)
@@ -250,6 +252,13 @@ function testSnapshotCodec() {
   const v = host.encodeFor('c1');
   check(r.attach(v.slice().buffer) && decodeSnapshot(r, snap), 'snapshot decodes (end)');
   compareSnapshot(host.sim, snap, 'snapshot codec at the end of the fight');
+  // [C33] protocol v10: partsLost of every mech travels exactly (set by hand: a short fight may lose no part)
+  const lostBefore = host.sim.mechs.map((m) => m.stats.partsLost);
+  host.sim.mechs.forEach((m, i) => { m.stats.partsLost = 3 + i; });
+  const vl = host.encodeFor('c1');
+  const lostOk = r.attach(vl.slice().buffer) && decodeSnapshot(r, snap) && host.sim.mechs.every((m, i) => snap.mechs[i].stats.partsLost === 3 + i);
+  host.sim.mechs.forEach((m, i) => { m.stats.partsLost = lostBefore[i]; });
+  check(lostOk, 'C33 (protocol v10): per-mech partsLost in the snapshot', host.sim.mechs.map((m, i) => snap.mechs[i]?.stats.partsLost).join(','));
   log(`<span class="dim">     largest 1 v 1 snapshot ${maxBytes} B (all events unacknowledged)</span>`);
   // garbage: random bytes and truncated real packets must never throw and never decode
   const rng = new Rng(99);
@@ -413,11 +422,11 @@ function testBigMatch() {
  * The client runs the real phase B client stack (NetMirror: prediction + interpolation) with scripted input.
  */
 function teamMatch({ seconds, seed = 'team', drop = NET_DEBUG.testDropRate, latencyMs = NET_DEBUG.testLatencyMs,
-  jitterMs = NET_DEBUG.testJitterMs, arena = data.duel, onHost = null, onFrame = null }) {   // [C27] arena, hooks
+  jitterMs = NET_DEBUG.testJitterMs, arena = data.duel, onHost = null, onFrame = null, arenaId = null }) {   // [C27] arena, hooks; [C29a] arenaId
   const hub = new LoopbackHub({ drop, latencyMs, jitterMs, seed });
   const hostCh = hub.join('host'), cCh = hub.join('c1');
   const lobby = lobbyOf([2, 2], { 1: 'host', 5: 'c1' });   // order 1, 2, 5, 6 -> c1 = mech 2, bots 1 and 3
-  const plan = planMatch(data.balance, arena, lobby, 'host');
+  const plan = planMatch(data.balance, arena, lobby, 'host', arenaId ? { arena: arenaId } : {});
   if (!plan.ok) throw new Error(plan.error);
   const start = readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed, lobby, plan,
     dataHash: dataFingerprint(data.balance, arena), hostId: 'host' }))));
@@ -530,6 +539,116 @@ function testZoneMatch() {
     'C27: host restart - new zone points, the client\'s first snapshot = the host, the mirror follows',
     `zones ${Array.from(m.host.sim.spawnRoll.zone).join(',')}, first snapshot tick ${firstSnap.get(r2)?.tick}, largest mirror gap ${gap2.toFixed(2)} m`);
   m.client.dispose(); m.host.dispose();
+}
+
+// ------------------------------------------------------------------ [C29a] map choice
+
+const MAP_TEST = Object.freeze({ rounds: 16, seconds: 3, gapM: 6, rngSeed: 'c29a-maps' });
+
+/** [C29a] A start on a chosen map: payload and the client's match on that map; a map the mode does not have is refused */
+function testMapStart() {
+  const d7 = data.arenas.district7;
+  const lobby = lobbyOf([2, 2], { 1: 'host', 5: 'c1' });
+  const plan = planMatch(data.balance, d7, lobby, 'host', { arena: 'district7' });
+  const start = plan.ok ? readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: 'map', lobby, plan,
+    dataHash: dataFingerprint(plan.balance, d7), hostId: 'host' })))) : null;
+  const match = start ? matchFromStart(data.balance, start) : null;
+  const same = !!match && match.mechs.length === plan.match.mechs.length
+    && match.mechs.every((e, i) => e.team === plan.match.mechs[i].team && e.spawn === plan.match.mechs[i].spawn && e.mech === plan.match.mechs[i].mech);
+  check(plan.ok && plan.match.arena === 'district7' && start?.arena === 'district7' && match?.arena === 'district7' && same,
+    'C29a: start on district7 - the payload and the client\'s match run on the same map and roster',
+    plan.ok ? `plan ${plan.match.arena}, payload ${start?.arena}, client ${match?.arena}` : plan.error);
+  const foreign = planMatch(data.balance, data.duel, lobby, 'host', { arena: 'targets' });
+  const evil = start ? matchFromStart(data.balance, { ...start, arena: 'targets' }) : 'no start';
+  const fromLobby = planMatch(data.balance, d7, { ...lobby, arena: 'district7' }, 'host');   // a concrete choice in the lobby state
+  const random = planMatch(data.balance, data.duel, { ...lobby, arena: RANDOM_ARENA }, 'host');   // undecided: the default map
+  check(!foreign.ok && foreign.error === 'net.error.arena' && evil === null && fromLobby.ok && fromLobby.match.arena === 'district7'
+    && random.ok && random.match.arena === data.balance.modes.duel.arena,
+  'C29a: a map outside the mode\'s arenas is refused (host plan, client start); lobby choice used; undecided Random = default map',
+  `foreign ${foreign.ok ? 'accepted' : foreign.error}, client ${evil === null ? 'refused' : 'accepted'}`);
+}
+
+/** [C29a] 2 v 2 on District 7 chosen in the lobby: the client's mirror shows the host's mechs where the host has them */
+function testMapMatch() {
+  const m = teamMatch({ seconds: MAP_TEST.seconds, seed: 'c29a', arena: data.arenas.district7, arenaId: 'district7' });
+  let gap = 0;
+  for (let i = 0; i < m.host.sim.mechs.length; i++) {
+    const a = m.host.sim.mechs[i], b = m.mirror.sim.mechs[i];
+    gap = Math.max(gap, Math.hypot(a.x - b.x, a.z - b.z));
+  }
+  check(m.start.arena === 'district7' && m.match.arena === 'district7' && !!m.host.sim.spawnRoll && gap <= MAP_TEST.gapM,
+    'C29a: network 2 v 2 on district7 - the client has the same map and the host\'s positions',
+    `payload ${m.start.arena}, client match ${m.match.arena}, largest mirror gap ${gap.toFixed(2)} m`);
+  m.client.dispose(); m.host.dispose();
+}
+
+/** [C29a] Random: a valid map of the mode each round, deterministic with a fixed rng, every map comes up; two rounds start */
+function testMapRandom() {
+  const ids = modeArenas(data.balance, 'duel');
+  const seq = () => {
+    const rng = new Rng(MAP_TEST.rngSeed);
+    const out = [];
+    for (let r = 0; r < MAP_TEST.rounds; r++) out.push(pickArena(data.balance, 'duel', RANDOM_ARENA, () => rng.next()));
+    return out;
+  };
+  const a = seq(), b = seq();
+  let roundsOk = true;
+  for (let r = 1; r <= 2; r++) {   // two rematches from the lobby, each with its own map
+    const id = a[r - 1];
+    const arena = data.arenas[id];
+    const lobby = { ...lobbyOf([1, 1], { 1: 'host', 5: 'c1' }), arena: RANDOM_ARENA };
+    const plan = planMatch(data.balance, arena, lobby, 'host', { arena: id });
+    const start = plan.ok ? readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: `round-${r}`, round: r, lobby, plan,
+      dataHash: dataFingerprint(plan.balance, arena), hostId: 'host' })))) : null;
+    const match = start ? matchFromStart(data.balance, start) : null;
+    roundsOk = roundsOk && !!match && match.arena === id && start.round === r;
+  }
+  const fixed = pickArena(data.balance, 'duel', 'district7', () => 0) === 'district7';
+  const noChoice = pickArena(data.balance, 'targets', RANDOM_ARENA, () => 0.99) === data.balance.modes.targets.arena
+    && pickArena(data.balance, 'defense', RANDOM_ARENA, () => 0.99) === data.balance.modes.defense.arena;
+  check(ids.length >= 2 && a.every((id) => ids.includes(id)) && a.join() === b.join() && new Set(a).size === ids.length
+    && roundsOk && fixed && noChoice,
+  'C29a: Random picks a valid map each round (fixed rng = same picks, every map appears), rounds 1 and 2 start on their map; '
+    + 'a fixed choice stays, modes without a choice keep their default',
+  `${a.join(' ')}`);
+}
+
+/** [C29a] Lobby limits per map: one map = its own limits, Random = the smallest over the mode's maps */
+function testMapLimits() {
+  const rows = [];
+  let ok = true;
+  for (const mode of ['duel', 'ffa']) {
+    const ids = arenaChoiceIds(data.balance, mode, RANDOM_ARENA);
+    for (const id of ids) {
+      const a = data.arenas[id];
+      const l = arenaChoiceLimits(data.balance, mode, [a]);
+      const r = ffaPlayerRange(data.balance, mode, a);
+      ok = ok && !!l && l.maxTeamSize === maxTeamSize(data.balance, mode, a) && l.soloMaxEnemies === soloMaxEnemies(data.balance, mode, a)
+        && (r ? l.range?.max === r.max && l.range.min === r.min : l.range === null);
+      rows.push(`${mode}/${id}: team ${l?.maxTeamSize}, players ${l?.range ? `${l.range.min}-${l.range.max}` : '-'}, bots ${l?.soloMaxEnemies}`);
+    }
+    const all = ids.map((id) => data.arenas[id]);
+    const rnd = arenaChoiceLimits(data.balance, mode, all);
+    const minOf = (fn) => Math.min(...all.map(fn));
+    ok = ok && !!rnd && rnd.maxTeamSize === minOf((a) => maxTeamSize(data.balance, mode, a))
+      && rnd.soloMaxEnemies === minOf((a) => soloMaxEnemies(data.balance, mode, a))
+      && (modeLimits(data.balance, mode).ffa ? rnd.range?.max === minOf((a) => ffaPlayerRange(data.balance, mode, a).max) : rnd.range === null);
+    rows.push(`${mode}/random: team ${rnd?.maxTeamSize}, players ${rnd?.range ? `${rnd.range.min}-${rnd.range.max}` : '-'}`);
+  }
+  check(ok && arenaChoiceLimits(data.balance, 'duel', []) === null,
+    'C29a: lobby limits follow the chosen map, Random = the smallest of the mode\'s maps', rows.join('; '));
+}
+
+/** [C29a] A real lobby: the host's map choice reaches the clients in the lobby state, the start carries the decided map */
+async function testMapLobby() {
+  const x = await lobbyRoom({ label: 'map', humans: 2, host: { mode: 'duel', format: 'teams', sizes: [1, 1], bots: true, arena: 'district7' },
+    start: { arena: 'district7', arenaData: data.arenas.district7 } });
+  if (x.error || !x.payloads) { check(false, 'C29a: lobby map choice reaches the client', x.error ?? 'no start on the client'); return; }
+  const p = x.payloads[0];
+  const match = p ? matchFromStart(data.balance, p) : null;
+  check(x.clientStates.every((s) => s?.arena === 'district7') && p?.arena === 'district7' && match?.arena === 'district7',
+    'C29a: lobby map choice reaches the client (lobby state), the start payload carries the decided map',
+    `client state ${x.clientStates[0]?.arena}, start ${p?.arena}`);
 }
 
 function testTeamMatch() {
@@ -674,7 +793,7 @@ function testFfaSetup() {
 }
 
 /** A real lobby over a pumped loopback hub: host + (humans - 1) clients join, get ready, the host starts */
-async function lobbyRoom({ label, humans, host: hostOpts }) {
+async function lobbyRoom({ label, humans, host: hostOpts, start: startOpts = null }) {   // [C29a] start: extra host.start options
   const hub = new LoopbackHub({ latencyMs: FFA_TEST.lobbyLatencyMs, seed: label });
   const pump = setInterval(() => hub.advance(FFA_TEST.pumpMs), FFA_TEST.pumpMs);
   const lobbies = [];
@@ -688,7 +807,7 @@ async function lobbyRoom({ label, humans, host: hostOpts }) {
       && lobbies.every((l) => l.mySlot > 0), FFA_TEST.lobbyWaitMs);
     if (!seated) return { label, error: 'players not seated / ready / linked' };
     const got = lobbies.slice(1).map((c) => new Promise((resolve) => { const off = c.on('start', (pl) => { off(); resolve(pl); }); }));
-    const res = host.start({ balance: data.balance, arenaData: data.duel, seed: `seed-${label}` });
+    const res = host.start({ balance: data.balance, arenaData: data.duel, seed: `seed-${label}`, ...startOpts });
     if (res.error) return { label, error: res.error };
     const payloads = await Promise.race([Promise.all(got), sleep(FFA_TEST.lobbyWaitMs).then(() => null)]);
     return { label, res, payloads, ids: lobbies.map((l) => l.selfId), clientStates: lobbies.slice(1).map((l) => l.state) };
@@ -893,6 +1012,7 @@ function compareDefense(sim, snap, me) {
       || !near(q.monsterDamage, s.monsterDamage, 0.51) || !near(q.monsterXp, s.monsterXp, 0.01) || !near(q.monsterCredits, s.monsterCredits, 0.01)) {
       errs.push(`mech ${i} monster stats`);
     }
+    if (q.monsterKillsMelee !== s.monsterKillsMelee) errs.push(`mech ${i} C33 melee kills ${q.monsterKillsMelee} vs ${s.monsterKillsMelee}`);   // v10
   }
   const own = sim.mechs[me].stats;
   if (d.typeCount !== own.monsterKillsByType.length || own.monsterKillsByType.some((n, k) => d.killsByType[k] !== n)
@@ -963,6 +1083,14 @@ function testDefenseCodec() {
   host.sim.monsters.nextId = saved;
   for (const m of host.sim.monsters.list) if (m.active) m.id -= 70000;
   check(ok2, 'monster ids above 65535 travel exactly (id delta to nextId)');
+  // [C33] protocol v10: melee kills per mech in the Defense monster stats (set by hand: bots rarely use fists)
+  const meleeBefore = host.sim.mechs.map((m) => m.stats.monsterKillsMelee);
+  host.sim.mechs.forEach((m, i) => { m.stats.monsterKillsMelee = 500 + i * 7; });
+  const v3 = host.encodeFor('c1');
+  const meleeOk = r.attach(v3.slice().buffer) && decodeSnapshot(r, snap) && compareDefense(host.sim, snap, me).length === 0
+    && host.sim.mechs.every((m, i) => snap.defense.mech[i].monsterKillsMelee === 500 + i * 7);
+  host.sim.mechs.forEach((m, i) => { m.stats.monsterKillsMelee = meleeBefore[i]; });
+  check(meleeOk, 'C33 (protocol v10): monsterKillsMelee per mech in the Defense section');
   // bytes per monster from two measured points (the mask grows by a byte per 8 slots: the slope includes it)
   const perMonster = peak > firstActive ? (peakDefBytes - firstDefBytes) / (peak - firstActive) : 0;
   const at40 = Math.round(peakDefBytes + (40 - peak) * perMonster);
@@ -1097,7 +1225,8 @@ function testDefenseMatch() {
   mirrorOk = mirrorOk && activeInterp === activeMirror && ms.monsters.active === activeMirror;
   const own = s ? s.defense.mech[c1.me] : null;
   check(mirrorOk && ms.defense.wave === s.defense.wave && ms.core.hp === s.defense.coreHp && ms.core.alive === s.defense.coreAlive
-    && !!own && ms.player.stats.monsterKills === own.monsterKills && ms.player.stats.deaths === own.deaths && c1.events > 0,
+    && !!own && ms.player.stats.monsterKills === own.monsterKills && ms.player.stats.deaths === own.deaths && c1.events > 0
+    && ms.player.stats.monsterKillsMelee === own.monsterKillsMelee && ms.player.stats.partsLost === s.mechs[c1.me].stats.partsLost,   // [C33] v10
   'Defense mirror: monsters interpolated by id into the pool, wave / building / own monster stats from the snapshot',
   `${activeMirror} monsters in the mirror, wave ${ms.defense.wave}, building ${Math.round(ms.core.hp)} HP`);
   // [C24] gradual portals: the mirror's openMask = the snapshot's (= the host's, checked per snapshot above), and the
@@ -1394,6 +1523,10 @@ async function runOffline() {
   data.defense = await load('../data/defense.json');
   data.defArena = await load('../data/arenas/defense.json');
   data.d7 = (await loadDistrict7()).arena;   // [C27] spawn zones
+  // [C29a] every map of the network modes with a map choice (data/arenas/<id>.json)
+  const mapIds = [...new Set(['duel', 'ffa'].flatMap((mode) => modeArenas(data.balance, mode)))];
+  data.arenas = {};
+  for (const id of mapIds) data.arenas[id] = await load(`../data/arenas/${id}.json`);
   data.defBalance = { ...data.balance, defense: { ...data.defense,
     waves: { ...data.defense.waves, firstBreak: NET_DEBUG.testDefenseFastStart, portals: { ...NET_DEBUG.testDefensePortals } } } };
   try {
@@ -1404,6 +1537,7 @@ async function runOffline() {
     testDefenseSetup, testDefenseCodec,   // [C26]
     testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]
+    testMapStart, testMapMatch, testMapRandom, testMapLimits, testMapLobby,   // [C29a]
     testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }

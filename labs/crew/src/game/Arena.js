@@ -35,8 +35,10 @@
 import {
   ARENA_SIM, MECH_SHAPE, ARENA_RULES, ARENA_VIEW, ARENA_FX, MECH_VIEW, COCKPIT_FRAME, COCKPIT_CONSOLE,
   CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS, ARENA_KEY_DEFAULTS, NET_ARENA, AIM_ASSIST,
-  BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW, INGAME_SETTINGS,
+  BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW, INGAME_SETTINGS, HUD_LEVELS,
 } from '../config.js';
+import { loadCockpitData, ownCockpitKey, resolveCockpitStyle } from '../view/cockpit/cockpitStyle.js';   // [C32] cockpit per faction, [C37] per drawn body
+import { qualityTier } from '../view/cockpit/screens.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
 import { onSettingsChange, getControls, getProgress, getActivePilot } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
 import { resolveKeybindings } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs
@@ -46,7 +48,7 @@ import { BootSequence } from './BootSequence.js';
 import { BootView } from '../view/BootView.js';
 import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
-import { resolveMatch } from '../sim/match.js';
+import { resolveMatch, RESULT } from '../sim/match.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';   // [C26] waves cleared for the round result
 import { mergeBalancePatch } from '../loadout/convert.js';
 import { DEG_TO_RAD, angleDiff } from '../sim/math.js';
@@ -80,8 +82,20 @@ async function loadJson(url) {
   return res.json();
 }
 
-/** Arena layout data/arenas/<id>.json (id already validated by resolveMatch) */
+/** Arena layout data/arenas/<id>.json (id already validated by resolveMatch / withDebugArena) */
 const arenaUrl = (id) => new URL(`../../data/arenas/${id}.json`, import.meta.url);
+
+/**
+ * [C36] Local play only (debug): options.arena may also name one of balance.modes.<mode>.debugArenas - a map kept for
+ * tests but not offered (the old Defense arena 'defense': dev/arena.html?mode=defense&arena=defense). Only ids listed
+ * in the data pass, so a stored / foreign id still cannot load another file.
+ */
+function withDebugArena(balance, match, options) {
+  const id = options?.arena;
+  const list = balance.modes?.[match.mode]?.debugArenas;
+  if (typeof id !== 'string' || id === match.arena || !Array.isArray(list) || !list.includes(id)) return match;
+  return { ...match, arena: id };
+}
 
 /** Simulation rules (config constants handed to the simulation, which imports no config itself) */
 export { ARENA_RULES };   // moved to src/config/arena.js (block C4b), kept here for older imports
@@ -153,6 +167,7 @@ export async function mountArena({
 
   let balance, match, arenaData, netSetup = null, driver = null;
   let library = null, models = null;
+  let cockpitStyle = null;     // [C32] models + glass style of the own faction (data/cockpit.json)
   try {
     // reactor: RTS models (block C2M) start loading in the background, sounds (block C5) come up; one library for all rounds of
     // this arena, disposed after the view
@@ -173,7 +188,7 @@ export async function mountArena({
     } else {
       balance = mergeBalancePatch(await loadJson(BALANCE_URL), settings?.arenaOptions?.balancePatch);   // [C6] workshop loadouts
       boot.step('sensors', 0.4);
-      match = resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions);
+      match = withDebugArena(balance, resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions), settings?.arenaOptions);
       arenaData = await loadJson(arenaUrl(match.arena));
       if (match.coop) balance = { ...balance, defense: await loadJson(DEFENSE_URL) };   // [C24] Defense: monsters, waves
       boot.step('sensors', 0.8);
@@ -183,6 +198,15 @@ export async function mountArena({
       : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, (key) => (key ? endMatch(key) : onHostLost()));
     boot.done('sensors');
     models = { library, arenaId: match.arena, mechTypes: mechModelTypes(driver.sim, balance, arenaData) };
+    // [C32 / C37] own cockpit = the body the game draws (cockpitKeyFor): network = the own mech's loadout in the start
+    // payload, offline = the active workshop loadout when the match uses it; without a loadout the own mech's model
+    // type, then the pilot's faction. Unknown / missing = the data's default entry. Neither call ever rejects.
+    const netLoadout = net ? (net.start.mechs.find((m) => m.mech === netSetup.me)?.loadout ?? null) : null;
+    const cockpitKey = await ownCockpitKey(net ? netLoadout : playerLoadout(settings, getProgress()), {
+      model: balance.mechs?.[driver.sim.player.def.id]?.model ?? null,
+      faction: netLoadout?.faction ?? getActivePilot()?.faction ?? null,
+    });
+    cockpitStyle = resolveCockpitStyle(await loadCockpitData(), cockpitKey);
 
     // diagnostics / targets: the mech models and the map objects; the game does not wait for them (grey boxes until then), the
     // start sequence does. A model that cannot be loaded only marks its step "degraded" (ModelLibrary.failed).
@@ -203,6 +227,7 @@ export async function mountArena({
     throw err;
   }
   const controls = mergeControls(settings?.controls);
+  const hudLevelOf = (v) => (HUD_LEVELS.includes(v) ? v : CONTROLS_DEFAULTS.hudLevel);   // [C32]
   const binds = mergeKeybindings(keybindings || KEYBINDINGS);
   const sim = driver.sim;   // what the view reads (client: the mirror)
   const isNet = driver.net;
@@ -224,11 +249,18 @@ export async function mountArena({
   let sceneShown = false;     // [C19] the arena has drawn the 3D cockpit once: the boot overlay drops its DOM plates
   const onSceneChange = () => { needsDraw = true; };   // [C19] the boot sequence moved the 3D shutter / cabin power
   let roundOverShown = false;
-  let decidedResult = null;  // [C26] Defense: result of the game whose building fell (until the next round starts)
-  const earlierRounds = [];  // [C26] Defense: results of earlier games of this arena (restarts) - paid at exit with the last
-  // [C26] network client: the host restarted a game that was not decided - keep its result before the mirror resets
-  if (driver.mirror && sim.defense) {
-    driver.mirror.onBeforeReset = () => { if (!decidedResult) earlierRounds.push(roundResult()); };
+  // [C26] Defense: result of the game whose building fell; [C33] also any other decided round (until the next round starts)
+  let decidedResult = null;
+  // [C26] results of earlier games of this arena (restarts), passed at exit as result.earlierRounds: Defense games (paid with
+  // the last, src/progression/defense.js) and [C33] decided rounds of the other modes (achievements only: XP / credits /
+  // missions read the last result alone)
+  const earlierRounds = [];
+  /** [C26] / [C33] a round being replaced still counts: Defense always (left = paid), other modes once decided */
+  const roundCounts = () => !!sim.defense || sim.result !== RESULT.NONE;
+  // network client: the host started the next round - keep the old one before the mirror resets (unless the round-over
+  // card already kept it as decidedResult)
+  if (driver.mirror) {
+    driver.mirror.onBeforeReset = () => { if (!decidedResult && roundCounts()) earlierRounds.push(roundResult()); };
   }
   let ended = false;         // network: the match is over for good (host left / ended it): only Exit remains
   let spectateTap = false;   // [C20] a tap while watching: the next mech
@@ -289,6 +321,7 @@ export async function mountArena({
       cfg: { view: ARENA_VIEW, fx: ARENA_FX, frame: COCKPIT_FRAME, console: COCKPIT_CONSOLE, mech: MECH_SHAPE,
         mechView: MECH_VIEW, spectate: ARENA_SPECTATE },
       models,
+      cockpit: { style: cockpitStyle, hudLevel: hudLevelOf(controls.hudLevel) },   // [C32]
     });
     bootView.attachScene(view, { onChange: onSceneChange });   // [C19] the cockpit model's shutter and cabin lights are the armour now
     hud = new Hud(root, tr, sim, ARENA_HUD, {
@@ -296,6 +329,7 @@ export async function mountArena({
     });
     touchView = new TouchControlsView(root, input.touch.view, input.layout, tr);
     touchView.setVisible(input.touchActive);
+    applyHudLevel(hudLevelOf(controls.hudLevel));   // [C32] glass HUD + control targets of the light / clear levels
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
@@ -348,11 +382,24 @@ export async function mountArena({
       controls[k] = next[k];
       if (k === 'aimAssist') controller.setAimAssist(AIM_ASSIST, next[k]);
       else if (k === 'legsMode') controller.setLegsMode(next[k]);
+      else if (k === 'hudLevel') applyHudLevel(hudLevelOf(next[k]));   // [C32] at once, no new arena
       else if (INGAME_SETTINGS.layoutKeys.includes(k)) layoutChanged = true;
     }
     if (!layoutChanged) return;
     root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
     resize();   // touch layout (scale, left-handed, fire buttons) + the view
+  }
+
+  /**
+   * [C32] HUD level to the view (helmet parts, mask console), the HUD (glass instruments) and the touch overlay (control
+   * targets). Loaded models stay, so switching back and forth downloads nothing; glass layers are disposed on switch.
+   */
+  function applyHudLevel(level) {
+    const tier = qualityTier(effectScale());
+    view.setHudLevel(level);
+    hud.setHudLevel(level, cockpitStyle.glass);
+    touchView.setHudLevel(level, { sim, glass: cockpitStyle.glass, tier });
+    needsDraw = true;
   }
 
   /** Remapped keys (src/input is not part of block C11): the keyboard source's code map is rebuilt here; a KeyboardMouseSource
@@ -419,7 +466,7 @@ export async function mountArena({
 
   /** View, HUD, controller and sounds back to the round start (a new round of the own or the host's simulation) */
   function resetRound() {
-    if (decidedResult) { earlierRounds.push(decidedResult); decidedResult = null; }   // [C26] paid at exit
+    if (decidedResult) { earlierRounds.push(decidedResult); decidedResult = null; }   // [C26] paid at exit, [C33] achievements
     controller.reset(sim.player);
     view.reset();
     hud.reset();
@@ -479,7 +526,7 @@ export async function mountArena({
   function exitArena() {
     if (disposed || exiting) return;
     const result = roundResult();   // read before the shutdown (dispose comes after onExit)
-    if (result.defense && earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();   // [C26] restarted games
+    if (earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();   // [C26] restarted games ([C33] every mode)
     if (boot.phase !== BOOT_PHASE.OPEN) { onExit?.(result); return; }   // still starting / already powered down: leave at once
     exiting = true;
     settingsLayer.close();   // [C11]
@@ -494,7 +541,8 @@ export async function mountArena({
   /** Restart (pause menu / round over): single player = new round; host = next round for everyone */
   function restart() {
     if (disposed || ended || !canRestart) return;
-    if (sim.defense && !decidedResult) earlierRounds.push(roundResult());   // [C26] restarted mid-game = left: still paid
+    // [C26] Defense restarted mid-game = left: still paid; [C33] a decided round before its round-over card: achievements
+    if (!decidedResult && roundCounts()) earlierRounds.push(roundResult());
     driver.restart(newSeed());
     resetRound();
   }
@@ -502,15 +550,26 @@ export async function mountArena({
   /** Round stats for onExit (block C6; read before dispose). result: RESULT of the own side; net = back to the lobby */
   function roundResult() {
     const s = sim.stats;
+    const me = sim.player;
+    let teamSize = 0;   // [C33] the own team incl. the player (free for all: 1)
+    for (let i = 0; i < sim.mechs.length; i++) if (sim.mechs[i].team === me.team) teamSize++;
+    // [C33] own parts destroyed: the simulation counts them (single player, host); a network client's mirror copies the
+    // host's count from the snapshot (protocol v10)
+    const partsLost = Number.isFinite(s.partsLost) ? s.partsLost : 0;
     return {
       result: sim.result, mode: match.mode, seconds: sim.roundSeconds(), net: isNet,
+      // [C33] achievements: people in the match incl. the player (offline 1; network: the lobby's non-bot mechs), the match
+      // format (teams | ffa | coop), mechs in the round, the own team's size
+      humans: isNet && Array.isArray(netSetup?.bots) ? netSetup.bots.filter((bot) => !bot).length : 1,
+      format: match.format ?? null, mechCount: sim.mechs.length, teamSize,
       // [C15] XP multiplier: the match's AI level (null = network game -> progression defaultDifficulty);
       // [C26] Defense: the lobby's / menu's difficulty also over the network (it is the monsters' level)
       difficulty: isNet && !match.coop ? null : match.difficulty,
       // kills = mechs + targets (missions.js goal / reward, as before C15); the rest: pilot XP (src/progression)
       stats: { kills: s.kills + (s.targetsDestroyed ?? 0), partsDestroyed: s.partsDestroyed, damageDealt: s.damageDealt, damageTaken: s.damageTaken,
         shots: s.shots, hits: s.hits, mechKills: s.kills, targetsDestroyed: s.targetsDestroyed ?? 0,
-        partsLegs: s.partsLegs ?? 0, partsTorso: s.partsTorso ?? 0, partsArm: s.partsArm ?? 0 },
+        partsLegs: s.partsLegs ?? 0, partsTorso: s.partsTorso ?? 0, partsArm: s.partsArm ?? 0,
+        partsLost },   // [C33]
       ...(sim.defense ? { defense: defenseResult() } : null),   // [C26] Defense rewards / summary (src/progression/defense.js)
     };
   }
@@ -531,6 +590,7 @@ export async function mountArena({
       kills: s.monsterKills ?? 0, bossKills: s.bossKills ?? 0, killsByType,
       monsterXp: s.monsterXp ?? 0, monsterCredits: s.monsterCredits ?? 0,
       damage: Math.round(s.monsterDamage ?? 0), deaths: s.deaths ?? 0,
+      meleeKills: s.monsterKillsMelee ?? 0,   // [C33] kills with a melee weapon (a network client: from the snapshot, v10)
       rewards: balance.defense?.rewards ?? null,
     };
   }
@@ -564,7 +624,8 @@ export async function mountArena({
     setRegulationActive(false);
     // [C9] the systems power down first (destroyed: alarm), the result card comes when the shutter is closed
     const seq = boot;
-    if (sim.defense) decidedResult = roundResult();   // [C26] the building fell: these rewards are due even after a restart
+    // [C26] the building fell: these rewards are due even after a restart; [C33] any decided round counts for achievements
+    if (roundCounts()) decidedResult = roundResult();
     seq.shutdown(sim.player.alive ? 'roundEnd' : 'destroyed').then(() => {
       if (disposed || seq !== boot || !roundOverShown || exiting) return;   // a new round / exit came first
       if (sim.defense) {   // [C26] Defense (single player and network): defenders' scoreboard + the wave reached

@@ -7,19 +7,62 @@
 //   radar  - heading-up (torso direction = up): mechs, missiles in flight, locked target; lock status line
 // Each frame update() only compares rounded values with the cached ones; a screen whose values changed is marked dirty
 // and repainted at most COCKPIT_SCREENS.redrawHz times per second (graphics tier). No allocation per frame.
+// Block C32: the mask console's five screens (screens.mode 'mask', COCKPIT_MASK_SCREENS): weapons (missile dots + arm
+// readouts), heat (wide bar + lock), tri (triangle left, percentages right), radar / mid round (the ears: content in
+// the inscribed circle). Mode 'off' (HUD level light / clear: the glass HUD shows the instruments) paints nothing.
+// Block C37: the capsule's four holo boards (screens.mode 'capsule', COCKPIT_CAPSULE_SCREENS), painted translucent with
+// rounded corners: holoL = both arms (name, ammo / readiness pills), holoR = speedometer + heat / shield pills, holoRadar
+// = radar, holoCamo = the cloak outline, dim (the simulation has no cloak, no jump charges: nothing invented). The
+// energy split is shown by the capsule's 3D core; its drag area uses the core triangle (corners = the ring centres).
+// Every update (all modes, also 'off') writes screens.readout for the 3D cockpit lights.
 
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK, lockWeapon } from '../../sim/lock.js';
 // [C25] Defense on the radar: monsters (boss bigger), the building (square), open portals (rings), the locked monster
 import { MONSTER_LOCK } from '../../sim/monsterRef.js';
-import { DEFENSE_HUD } from '../../config.js';
+import { COCKPIT_CAMO_FIGURE, COCKPIT_CAPSULE, DEFENSE_HUD } from '../../config.js';
 import { openPortalMask, portalIsOpen } from '../portalState.js';
+import { camoFigurePath, litOf, missileReadout } from './hudValues.js';
 
 const LOCK_KEYS = ['arena.lock.none', 'arena.lock.search', 'arena.lock.locked'];
 const SQRT3_2 = Math.sqrt(3) / 2;
 const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
 const EVEN = 1 / 3;
-const SCREEN = { heat: 0, tri: 1, mid: 2, radar: 3 };
+const SCREEN = { heat: 0, tri: 1, mid: 2, radar: 3, weapons: 4, holoL: 5, holoR: 6, holoRadar: 7, holoCamo: 8 };
+const SCREEN_COUNT = 9;
+
+/** [C37] Any screen dirty (no allocation) */
+function anyDirty(d) {
+  for (let i = 0; i < d.length; i++) if (d[i]) return true;
+  return false;
+}
+
+/**
+ * [C37] Core triangle of the capsule's drag area (a square, units of its side, y down): corners at the ring centres
+ * `deg` (counterclockwise from the right) at `share` of the side from the centre: a = shield, b = weapons, c = move
+ */
+function coreGeometry(deg, share) {
+  const px = (d) => 0.5 + share * Math.cos(d * DEG), py = (d) => 0.5 - share * Math.sin(d * DEG);
+  const g = { aspect: 1, size: 1, ax: px(deg[0]), ay: py(deg[0]), bx: px(deg[1]), by: py(deg[1]), cx: px(deg[2]), cy: py(deg[2]), det: 0 };
+  g.det = (g.by - g.cy) * (g.ax - g.cx) + (g.cx - g.bx) * (g.ay - g.cy);
+  return g;
+}
+
+/**
+ * Energy triangle geometry in a screen rect of aspect w / h, in units of the screen height (x from the left, y from
+ * the top): square of `size` from `top`, left edge `left` (null = centred). Construction only.
+ */
+function triGeometry(aspect, size, top, left, hud) {
+  const l = left ?? (aspect - size) / 2;
+  const pad = (size * hud.trianglePad) / hud.triangleViewBox;
+  const side = size - 2 * pad;
+  const th = side * SQRT3_2;
+  const t = top + (size - th) / 2;
+  const g = { aspect, size, ax: l + size / 2, ay: t, bx: l + pad, by: t + th, cx: l + size - pad, cy: t + th, det: 0 };
+  g.det = (g.by - g.cy) * (g.ax - g.cx) + (g.cx - g.bx) * (g.ay - g.cy);
+  return g;
+}
 // radar signature mixing (change detection only; a collision just delays one repaint)
 const SIG_X = 73856093, SIG_Y = 19349663, SIG_F = 83492791, SIG_MOD = 2147483647;
 
@@ -39,6 +82,7 @@ export class InstrumentPainter {
     this.text = {
       heat: t('arena.hud.heat'), overheat: t('arena.hud.overheat'), shield: t('arena.energy.shield'),
       weapons: t('arena.energy.weapons'), move: t('arena.energy.move'), lock: LOCK_KEYS.map((k) => t(k)),
+      lost: t('arena.hud.weaponDestroyed'), reloading: t('arena.hud.reloading'),   // [C32] mask weapons screen
     };
     this.hasLock = lockWeapon(sim.player) !== null;
     const capCurve = sim.world.energy.shieldCapacity;
@@ -47,18 +91,63 @@ export class InstrumentPainter {
     // energy triangle in the tri screen, in units of the screen height (x from the left, y from the top)
     const c = this.cfg;
     const a = screens.atlas.tri;
-    const aspect = a.w / a.h;
-    const S = c.triSize;
-    const left = (aspect - S) / 2;
-    const pad = (S * hud.trianglePad) / hud.triangleViewBox;
-    const side = S - 2 * pad;
-    const th = side * SQRT3_2;
-    const top = c.triTop + (S - th) / 2;
-    this.triAspect = aspect;
-    this.ax = left + S / 2; this.ay = top;
-    this.bx = left + pad; this.by = top + th;
-    this.cx = left + S - pad; this.cy = top + th;
-    this.det = (this.by - this.cy) * (this.ax - this.cx) + (this.cx - this.bx) * (this.ay - this.cy);
+    this.triPanel = triGeometry(a.w / a.h, c.triSize, c.triTop, null, hud);
+    // [C32] mask profile: triangle left-aligned (percentages to its right), fonts per screen (heights differ)
+    const mc = screens.maskCfg;
+    this.mc = mc;
+    this.triMask = null;
+    this.maskFonts = {};
+    if (mc) {
+      const ma = screens.maskAtlas.tri;
+      this.triMask = triGeometry(ma.w / ma.h, mc.triSize, (1 - mc.triSize) / 2, mc.pad, hud);
+      for (const id of mc.order) {
+        const r = screens.maskAtlas[id];
+        const ref = mc.round.includes(id) ? r.h / 2 : r.h;   // round screens: sizes of the half disc
+        const px = (share) => Math.max(1, Math.round(share * ref));
+        this.maskFonts[id] = {
+          font: `${px(mc.labelSize)}px ${c.font}`, bold: `bold ${px(mc.labelSize)}px ${c.font}`,
+          value: `${px(mc.valueSize)}px ${c.font}`,
+        };
+      }
+    }
+    // [C37] capsule profile: holo board fonts (per board height), radar palette, the core's drag triangle, upper-case
+    // labels (the Venus look), speed reference
+    const cc = screens.capsuleCfg;
+    this.cc = cc;
+    this.capFonts = {};
+    this.triCore = coreGeometry(COCKPIT_CAPSULE.coreArcDeg, COCKPIT_CAPSULE.coreTri);
+    if (cc) {
+      for (const id of cc.order) {
+        const r = screens.capsuleAtlas[id];
+        const px = (share) => Math.max(1, Math.round(share * r.h));
+        this.capFonts[id] = {
+          font: `600 ${px(cc.labelSize)}px ${cc.fontFamily}`, value: `600 ${px(cc.valueSize)}px ${cc.fontFamily}`,
+          small: `600 ${px(cc.labelSize * 0.8)}px ${cc.fontFamily}`,
+        };
+      }
+      this.holoPal = { ...this.cfg, radarRing: cc.radar.ringColor, radarMe: cc.radar.me };
+      this.capCorner = cc.corner * screens.capsulePxPerU;
+      const sr = screens.capsuleAtlas.holoR.h * cc.speed.r;   // speedometer radius (px)
+      this.capSpeedFont = {
+        value: `600 ${Math.max(1, Math.round(sr * cc.speed.value))}px ${cc.fontFamily}`,
+        unit: `600 ${Math.max(1, Math.round(sr * cc.speed.unit))}px ${cc.fontFamily}`,
+      };
+      const k = screens.capsuleAtlas.holoCamo.h * cc.camo.scale;   // cloak figure: drawing units -> px
+      this.camoK = k;
+      this.camoDash = cc.camo.dash.map((x) => x * k);
+    }
+    const up = (s) => String(s).toLocaleUpperCase();
+    this.textUp = {
+      heat: up(this.text.heat), overheat: up(this.text.overheat), shield: up(this.text.shield),
+      lost: up(this.text.lost), reloading: up(this.text.reloading), kmh: t('arena.glass.kmh'),
+    };
+    this.applyTri(this.triPanel);
+    this.mode = '';
+    this.modeVersion = -1;
+    this.missiles = { ready: 0, total: 0, missiles: false };
+    this.armSig = new Int32Array(sim.player.arms.length);
+    this.armLabels = sim.player.arms.map((arm) => t(`arena.weapon.${hud.weaponLabelByType[arm.weapon.type] ?? hud.weaponLabelFallback}`));
+    this.armLabelsUp = this.armLabels.map(up);   // [C37] holo boards
     this.bary = { s: EVEN, w: EVEN, m: EVEN };
 
     // schematic: part boxes, front view (x right, y up) - bounds of the own mech
@@ -76,16 +165,24 @@ export class InstrumentPainter {
     this.fontBold = `bold ${px(c.labelSize)}px ${c.font}`;
     this.fontValue = `${px(c.valueSize)}px ${c.font}`;
 
-    this.dirty = new Uint8Array(4);
+    this.dirty = new Uint8Array(SCREEN_COUNT);
     this.lastDraw = -Infinity;
     this.reset();
+  }
+
+  /** [C32] Triangle geometry g (panel or mask) becomes the one drawn / hit-tested */
+  applyTri(g) {
+    this.triAspect = g.aspect;
+    this.triS = g.size;
+    this.ax = g.ax; this.ay = g.ay; this.bx = g.bx; this.by = g.by; this.cx = g.cx; this.cy = g.cy; this.det = g.det;
   }
 
   /** Forget cached values (new round): everything repaints */
   reset() {
     this.v = { heat: -1, hot: null, kx: -1, ky: -1, dx: -1, dy: -1, ps: -1, pw: -1, pm: -1, sh: -1, cap: -1,
-      radar: -1, lock: -1, lockFill: -1 };
+      radar: -1, lock: -1, lockFill: -1, mready: -1, mtotal: -1, kmh: -1 };
     this.partState.fill(-1);
+    this.armSig.fill(-1);
     this.dirty.fill(1);
     this.lastDraw = -Infinity;
   }
@@ -115,8 +212,22 @@ export class InstrumentPainter {
    * @param {number} now       ms (performance.now): the repaint rate limit
    */
   update(torsoYaw, target, now) {
+    const scr = this.screens;
+    if (scr.modeVersion !== this.modeVersion) {   // [C32] the console switched profile: everything repaints
+      this.modeVersion = scr.modeVersion;
+      this.mode = scr.mode;
+      this.applyTri(this.mode === 'mask' && this.triMask ? this.triMask : this.mode === 'capsule' ? this.triCore : this.triPanel);
+      this.dirty.fill(1);
+    }
     const sim = this.sim;
     const p = sim.player;
+    // [C37] values for the 3D cockpit lights (Venus ear gauges, energy core), in every mode
+    const rd = scr.readout;
+    if (rd) {
+      rd.shield = p.shield / this.shieldTop;
+      rd.energyShield = p.energy.shield; rd.energyWeapons = p.energy.weapons; rd.energyMove = p.energy.move;
+    }
+    if (this.mode === 'off') return;              // [C32] no console: the glass HUD shows the instruments
     const hud = this.hud;
     const v = this.v;
     const PERCENT = hud.percent;
@@ -154,17 +265,69 @@ export class InstrumentPainter {
       const st = p.lockState;
       const w = lockWeapon(p);
       const f = w && st !== LOCK.NONE ? Math.round((p.lockProgress / w.lockTime) * PERCENT) : 0;
-      if (st !== v.lock || f !== v.lockFill) { v.lock = st; v.lockFill = f; d[SCREEN.radar] = 1; }
+      if (st !== v.lock || f !== v.lockFill) { v.lock = st; v.lockFill = f; d[SCREEN.radar] = 1; d[SCREEN.heat] = 1; }
     }
 
-    if (!(d[0] | d[1] | d[2] | d[3]) || now - this.lastDraw < this.screens.redrawMs) return;
+    const mask = this.mode === 'mask';
+    const capsule = this.mode === 'capsule';   // [C37]
+    if (mask) {   // [C32] weapons screen: ready missiles + per arm state / ammo / readiness (quantised)
+      const m = missileReadout(p, this.missiles);
+      if (m.ready !== v.mready || m.total !== v.mtotal) { v.mready = m.ready; v.mtotal = m.total; d[SCREEN.weapons] = 1; }
+    }
+    if (mask || capsule) {
+      for (let i = 0; i < p.arms.length; i++) {
+        const sig = this.armSignature(p.arms[i], p.overheated);
+        if (sig !== this.armSig[i]) { this.armSig[i] = sig; d[SCREEN.weapons] = 1; }
+      }
+    }
+    if (capsule) {   // [C37] holo boards: arms (weapons), speed + heat + shield, radar; the tri / mid / lock rows are not shown
+      const kmh = Math.round(Math.abs(p.speed) * this.cc.kmhPerMs);
+      if (kmh !== v.kmh) { v.kmh = kmh; d[SCREEN.holoR] = 1; }
+      if (d[SCREEN.weapons]) d[SCREEN.holoL] = 1;
+      if (d[SCREEN.heat] || d[SCREEN.mid]) d[SCREEN.holoR] = 1;
+      if (d[SCREEN.radar]) d[SCREEN.holoRadar] = 1;
+      d[SCREEN.heat] = d[SCREEN.tri] = d[SCREEN.mid] = d[SCREEN.radar] = d[SCREEN.weapons] = 0;
+    }
+
+    if (!anyDirty(d) || now - this.lastDraw < scr.redrawMs) return;
     this.lastDraw = now;
-    if (d[SCREEN.heat]) this.drawHeat(this.screens.atlas.heat);
-    if (d[SCREEN.tri]) this.drawTri(this.screens.atlas.tri, target);
-    if (d[SCREEN.mid]) this.drawMid(this.screens.atlas.mid);
-    if (d[SCREEN.radar]) this.drawRadar(this.screens.atlas.radar, torsoYaw);
+    if (capsule) {
+      const a = scr.capsuleAtlas;
+      if (d[SCREEN.holoL]) this.drawHoloArms(a.holoL);
+      if (d[SCREEN.holoR]) this.drawHoloSpeed(a.holoR);
+      if (d[SCREEN.holoRadar]) this.drawHoloRadar(a.holoRadar, torsoYaw);
+      if (d[SCREEN.holoCamo]) this.drawHoloCamo(a.holoCamo);
+    } else if (mask) {
+      const a = scr.maskAtlas;
+      if (d[SCREEN.weapons]) this.drawMaskWeapons(a.weapons);
+      if (d[SCREEN.heat]) this.drawMaskHeat(a.heat);
+      if (d[SCREEN.tri]) this.drawTri(a.tri, target, true);
+      if (d[SCREEN.mid]) this.drawMaskMid(a.mid);
+      if (d[SCREEN.radar]) this.drawMaskRadar(a.radar, torsoYaw);
+    } else {
+      if (d[SCREEN.heat]) this.drawHeat(scr.atlas.heat);
+      if (d[SCREEN.tri]) this.drawTri(scr.atlas.tri, target, false);
+      if (d[SCREEN.mid]) this.drawMid(scr.atlas.mid);
+      if (d[SCREEN.radar]) this.drawRadar(scr.atlas.radar, torsoYaw);
+    }
     d.fill(0);
-    this.screens.markDrawn();
+    scr.markDrawn();
+  }
+
+  /**
+   * [C32] Integer signature of what the weapons screen shows for an arm: state (0 ready, 1 reloading, 2 overheated,
+   * 3 lost), ammo, readiness in hud.lockRingSteps steps
+   */
+  armSignature(arm, overheated) {
+    if (!arm.alive) return 3;
+    const w = arm.weapon;
+    const steps = this.hud.lockRingSteps;
+    let state = 0, fill = 1;
+    if (arm.reloadTimer > 0) { state = 1; fill = 1 - arm.reloadTimer / w.reloadTime; }
+    else if (overheated) { state = 2; fill = 0; }
+    else if (w.fireInterval > 0) fill = 1 - Math.max(0, arm.cooldown) / w.fireInterval;
+    const ammo = w.magazine > 0 ? arm.ammo + 1 : 0;
+    return state + 4 * (Math.round(fill * steps) + (steps + 1) * ammo);
   }
 
   partStateOf(p, i) {
@@ -177,7 +340,13 @@ export class InstrumentPainter {
     const sim = this.sim;
     const p = sim.player;
     const hud = this.hud;
-    const scale = 1 / (hud.radarRangeM * hud.radarStepPx) * (this.screens.atlas.radar.h * this.cfg.radarDiscShare / 2);
+    // disc radius of the profile shown ([C32] the mask's round radar is bigger than the panel's)
+    const scr = this.screens;
+    const mr = scr.mode === 'mask' ? scr.maskAtlas.radar : null;
+    const discR = mr ? (Math.min(mr.w, mr.h) / 2) * this.mc.roundDisc * this.mc.radarEar.r
+      : scr.mode === 'capsule' ? scr.capsuleAtlas.holoRadar.h * this.cc.radar.r   // [C37]
+        : scr.atlas.radar.h * this.cfg.radarDiscShare / 2;
+    const scale = 1 / (hud.radarRangeM * hud.radarStepPx) * discR;
     const cos = Math.cos(torsoYaw), sin = Math.sin(torsoYaw);
     const locked = p.lockState !== LOCK.NONE ? p.lockTarget : -1;
     let sig = 0;
@@ -222,8 +391,8 @@ export class InstrumentPainter {
 
   // ------------------------------------------------------------------------------------------------ drawing helpers
 
-  /** Clears screen rect r and draws its frame */
-  begin(r) {
+  /** Clears screen rect r and draws its frame ([C32] round = a circle inscribed in the rect, the ear hides the corners) */
+  begin(r, round = false) {
     const ctx = this.ctx;
     const c = this.cfg;
     ctx.save();
@@ -234,7 +403,13 @@ export class InstrumentPainter {
     ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.strokeStyle = c.frame;
     ctx.lineWidth = Math.max(1, c.lineWidth * r.h);
-    ctx.strokeRect(r.x + ctx.lineWidth / 2, r.y + ctx.lineWidth / 2, r.w - ctx.lineWidth, r.h - ctx.lineWidth);
+    if (round) {
+      ctx.beginPath();
+      ctx.arc(r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h) / 2 - ctx.lineWidth / 2, 0, TAU);
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(r.x + ctx.lineWidth / 2, r.y + ctx.lineWidth / 2, r.w - ctx.lineWidth, r.h - ctx.lineWidth);
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
   }
@@ -298,9 +473,9 @@ export class InstrumentPainter {
     this.end();
   }
 
-  drawTri(r, target) {
+  drawTri(r, target, mask) {
     const c = this.cfg, ctx = this.ctx, v = this.v;
-    this.begin(r);
+    this.begin(r, false);
     const H = r.h;
     const X = (x) => r.x + x * H, Y = (y) => r.y + y * H;
     ctx.fillStyle = c.triFace;
@@ -322,7 +497,7 @@ export class InstrumentPainter {
     ctx.stroke();
     // actual split (dot) and target (hollow knob)
     const en = this.sim.player.energy;
-    const knobR = (this.hud.triangleKnobR / this.hud.triangleViewBox) * c.triSize * H;
+    const knobR = (this.hud.triangleKnobR / this.hud.triangleViewBox) * this.triS * H;
     this.dot(this.splitX(X, en.shield, en.weapons, en.move), this.splitY(Y, en.shield, en.weapons, en.move), knobR / 2, c.triDot);
     ctx.strokeStyle = c.triKnob;
     ctx.lineWidth = Math.max(1, 2 * c.lineWidth * H);
@@ -330,6 +505,24 @@ export class InstrumentPainter {
     ctx.arc(this.splitX(X, target.shield, target.weapons, target.move),
       this.splitY(Y, target.shield, target.weapons, target.move), knobR, 0, TAU);
     ctx.stroke();
+    if (mask) {   // [C32] mask: three rows "name  NN %" to the right of the triangle
+      const f = this.maskFonts.tri;
+      const x0 = r.x + (this.cx + this.mc.pad) * H;
+      const colW = r.x + r.w - x0 - this.mc.pad * H;
+      const rowH = H / 3;
+      const y0 = r.y + rowH * 0.5, y1 = r.y + rowH * 1.5, y2 = r.y + rowH * 2.5;
+      ctx.textAlign = 'left';
+      const nw = colW * this.mc.triNameShare, vw = colW * this.mc.triValueShare;
+      this.label(this.text.shield, x0, y0, f.font, c.dim, nw);
+      this.label(this.text.weapons, x0, y1, f.font, c.dim, nw);
+      this.label(this.text.move, x0, y2, f.font, c.dim, nw);
+      ctx.textAlign = 'right';
+      this.label(`${v.ps} %`, x0 + colW, y0, f.value, c.text, vw);
+      this.label(`${v.pw} %`, x0 + colW, y1, f.value, c.text, vw);
+      this.label(`${v.pm} %`, x0 + colW, y2, f.value, c.text, vw);
+      this.end();
+      return;
+    }
     // percentages: shield (left), weapons (middle), move (right) of the actual split
     const rowY = r.y + (c.triTop + c.triSize) * H;
     const restH = r.y + H - rowY;
@@ -348,7 +541,7 @@ export class InstrumentPainter {
   splitY(Y, s, w, m) { return Y(s * this.ay + w * this.by + m * this.cy); }
 
   drawMid(r) {
-    const c = this.cfg, ctx = this.ctx, v = this.v, hud = this.hud;
+    const c = this.cfg, v = this.v, hud = this.hud;
     this.begin(r);
     const pad = c.pad * r.h;
     this.label(this.text.shield, r.x + r.w / 2, r.y + pad + c.labelSize * r.h / 2, this.font, c.dim, r.w - pad);
@@ -357,12 +550,17 @@ export class InstrumentPainter {
       c.shieldCap);
     // schematic below: fitted into the remaining area, front view
     const top = r.y + c.schematicTop * r.h;
-    const areaW = r.w - 2 * c.schematicPad * r.w;
-    const areaH = r.y + r.h - top - c.schematicPad * r.h;
+    this.drawSchematic(r.x + c.schematicPad * r.w, top, r.w - 2 * c.schematicPad * r.w, r.y + r.h - top - c.schematicPad * r.h);
+    this.end();
+  }
+
+  /** Own mech schematic (front view, part states) fitted into the area x, y, w, h (canvas px) */
+  drawSchematic(x, y, areaW, areaH) {
+    const c = this.cfg, ctx = this.ctx;
     const sm = this.schem;
     const k = Math.min(areaW / (sm.maxX - sm.minX), areaH / sm.maxY);
-    const x0 = r.x + (r.w - (sm.maxX - sm.minX) * k) / 2;
-    const y0 = top + (areaH - sm.maxY * k) / 2;
+    const x0 = x + (areaW - (sm.maxX - sm.minX) * k) / 2;
+    const y0 = y + (areaH - sm.maxY * k) / 2;
     const parts = this.sim.player.def.parts;
     for (let i = 0; i < parts.length; i++) {
       const b = parts[i].box;
@@ -370,59 +568,13 @@ export class InstrumentPainter {
       ctx.fillRect(x0 + (b[0] - sm.minX) * k, y0 + (sm.maxY - b[4]) * k,
         Math.max(1, (b[3] - b[0]) * k - 1), Math.max(1, (b[4] - b[1]) * k - 1));
     }
-    this.end();
   }
 
   drawRadar(r, torsoYaw) {
-    const c = this.cfg, ctx = this.ctx, hud = this.hud;
-    const sim = this.sim;
-    const p = sim.player;
+    const c = this.cfg, hud = this.hud;
     this.begin(r);
     const R = (r.h * c.radarDiscShare) / 2;
-    const cx = r.x + r.w / 2;
-    const cy = r.y + c.pad * r.h + R;
-    ctx.strokeStyle = c.radarRing;
-    ctx.lineWidth = Math.max(1, c.lineWidth * r.h);
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, TAU);
-    ctx.moveTo(cx + R / 2, cy);
-    ctx.arc(cx, cy, R / 2, 0, TAU);
-    ctx.stroke();
-    // me: triangle pointing up (torso direction)
-    const t = c.meTriangle * r.h;
-    ctx.fillStyle = c.radarMe;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - t);
-    ctx.lineTo(cx - t * 0.6, cy + t * 0.6);
-    ctx.lineTo(cx + t * 0.6, cy + t * 0.6);
-    ctx.closePath();
-    ctx.fill();
-
-    const scale = R / hud.radarRangeM;
-    const cos = Math.cos(torsoYaw), sin = Math.sin(torsoYaw);
-    const locked = p.lockState !== LOCK.NONE ? p.lockTarget : -1;
-    const dotR = c.dotPx * r.h;
-    if (sim.monsters) this.drawRadarDefense(cx, cy, R, scale, cos, sin, dotR, locked);   // [C25] under the mechs
-    for (let i = 0; i < sim.mechs.length; i++) {
-      if (i === sim.playerIndex) continue;
-      const o = sim.mechs[i];
-      if (!o.alive) continue;
-      this.radarPoint(o.x - p.x, o.z - p.z, cos, sin, scale, R);
-      const x = cx + this.rx, y = cy - this.ry;
-      if (i === locked) this.dot(x, y, dotR * 1.8, c.radarLock);
-      this.dot(x, y, dotR, o.team === p.team ? c.radarFriend : c.radarEnemy);
-    }
-    const pool = sim.projectiles;
-    const mr = c.missileDotPx * r.h;
-    let n = 0;
-    for (let i = 0; i < pool.count && n < hud.radarMissileDots; i++) {
-      const pr = pool.list[i];
-      if (pr.kind !== WEAPON_KIND.missile) continue;
-      n++;
-      this.radarPoint(pr.x - p.x, pr.z - p.z, cos, sin, scale, R);
-      this.dot(cx + this.rx, cy - this.ry, mr, pr.team === p.team ? c.radarOwnMissile : c.radarMissile);
-    }
-
+    this.drawRadarDisc(r.x + r.w / 2, r.y + c.pad * r.h + R, R, r.h, torsoYaw);
     if (this.hasLock) {
       const st = this.v.lock;
       const color = st === LOCK.LOCKED ? c.lockOn : st === LOCK.NONE ? c.dim : c.lockSearch;
@@ -434,6 +586,160 @@ export class InstrumentPainter {
         this.v.lockFill / hud.percent, color, -1, null);
     }
     this.end();
+  }
+
+  // ------------------------------------------------------------------------------------------------ [C32] mask screens
+
+  /** Weapons MFD: a row of missile dots (ready lit) over the arms' names with ammo / state and readiness bars */
+  drawMaskWeapons(r) {
+    const c = this.cfg, mc = this.mc, f = this.maskFonts.weapons;
+    const p = this.sim.player;
+    const H = r.h, pad = mc.pad * H;
+    this.begin(r, false);
+    const m = this.missiles;
+    const n = Math.min(m.total, mc.missileDots);
+    if (n > 0) {
+      const lit = m.total > n ? Math.round((m.ready / m.total) * n) : m.ready;
+      const dr = mc.dotShare * H;
+      const step = Math.min((r.w - 2 * pad) / n, dr * mc.dotStep);
+      const x0 = r.x + r.w / 2 - (step * (n - 1)) / 2;
+      const y = r.y + pad + dr;
+      for (let i = 0; i < n; i++) this.dot(x0 + i * step, y, dr, i < lit ? c.shieldFill : c.triFace);
+    }
+    // one column per mount (the left arm on the left; an empty mount leaves its column empty)
+    const arms = p.arms;
+    const steps = this.hud.lockRingSteps;
+    const colW = (r.w - 2 * pad) / Math.max(1, p.def.mounts.length);
+    const nameY = r.y + H * mc.armNameY, barY = r.y + H * mc.armBarY;
+    for (let i = 0; i < arms.length; i++) {
+      const arm = arms[i];
+      const sig = this.armSig[i];
+      const state = sig % 4;
+      const x = r.x + pad + colW * (arm.mount.index + 0.5);
+      const w = arm.weapon;
+      const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
+        : w.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
+      this.label(text, x, nameY, state === 0 ? f.font : f.bold, state === 0 ? c.text : c.warn, colW - pad);
+      const fill = state >= 2 ? 0 : (Math.floor(sig / 4) % (steps + 1)) / steps;
+      const bw = colW * mc.armBarShare;
+      this.bar(x - bw / 2, barY, bw, mc.barHeight * H / 2, fill, state === 1 ? c.heatFill : c.shieldFill, -1, null);
+    }
+    this.end();
+  }
+
+  /** Heat MFD (wide): heat bar with red zone and recovery mark on the left, lock state + progress on the right */
+  drawMaskHeat(r) {
+    const c = this.cfg, mc = this.mc, hud = this.hud, ctx = this.ctx, v = this.v, f = this.maskFonts.heat;
+    const sim = this.sim;
+    const H = r.h, pad = mc.pad * H;
+    this.begin(r, false);
+    const half = this.hasLock ? r.w * mc.heatSplit : r.w;
+    ctx.textAlign = 'left';
+    this.label(v.hot ? this.text.overheat : this.text.heat, r.x + pad, r.y + pad + mc.labelSize * H / 2,
+      v.hot ? f.bold : f.font, v.hot ? c.warn : c.dim, half - 2 * pad);
+    const bx = r.x + pad, bw = half - 2 * pad;
+    const bh = mc.barHeight * H * mc.heatBarScale;
+    const by = r.y + H - pad - bh;
+    ctx.fillStyle = c.triFace;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = c.heatRed;
+    ctx.fillRect(bx + bw * hud.heatRedZoneShare, by, bw * (1 - hud.heatRedZoneShare), bh);
+    const share = Math.min(1, v.heat / hud.percent);
+    ctx.fillStyle = v.hot ? c.heatHot : c.heatFill;
+    ctx.fillRect(bx, by, bw * share, bh);
+    ctx.fillStyle = c.heatMark;
+    const over = mc.heatMarkOverPx;
+    ctx.fillRect(bx + bw * (sim.world.heat.recoverBelow / sim.world.heat.max), by - over,
+      Math.max(1, c.lineWidth * H * mc.heatMarkWidth), bh + 2 * over);
+    if (this.hasLock) {
+      const st = v.lock;
+      const color = st === LOCK.LOCKED ? c.lockOn : st === LOCK.NONE ? c.dim : c.lockSearch;
+      const x0 = r.x + half + pad;
+      const w = r.x + r.w - pad - x0;
+      this.label(this.text.lock[st] ?? '', x0, r.y + pad + mc.labelSize * H / 2, st === LOCK.LOCKED ? f.bold : f.font, color, w);
+      this.bar(x0, by, w, bh, v.lockFill / hud.percent, color, -1, null);
+    }
+    this.end();
+  }
+
+  /** Right ear (round): shield bar across the upper disc, the own mech schematic under it */
+  drawMaskMid(r) {
+    const c = this.cfg, mc = this.mc, v = this.v, hud = this.hud, f = this.maskFonts.mid;
+    this.begin(r, true);
+    const R = (Math.min(r.w, r.h) / 2) * mc.roundDisc;
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    // the right ear's centre sits on the right screen edge: everything on its inner (left) half
+    const M = mc.mid;
+    const ix = cx - R * M.innerX;
+    this.label(this.text.shield, ix, cy - R * M.labelY, f.font, c.dim, R * M.labelW);
+    const bw = R * M.barW, bh = mc.barHeight * R * M.barH;
+    this.bar(ix - bw / 2, cy - R * M.barY, bw, bh, v.sh / hud.percent, c.shieldFill, v.cap / hud.percent, c.shieldCap);
+    const ss = R * M.schemSize;
+    this.drawSchematic(ix - ss / 2, cy + R * M.schemY - ss / 2, ss, ss);
+    this.end();
+  }
+
+  /** Left ear (round): the radar disc (no lock row: the lock is on the heat MFD) */
+  drawMaskRadar(r, torsoYaw) {
+    const mc = this.mc;
+    this.begin(r, true);
+    // the left ear's centre sits on the left screen edge: a smaller radar disc on its inner (right) half
+    const D = (Math.min(r.w, r.h) / 2) * mc.roundDisc;
+    const R = D * mc.radarEar.r;
+    // ref (line / mark sizes) in the panel radar's proportion to its disc
+    this.drawRadarDisc(r.x + r.w / 2 + D * mc.radarEar.innerX, r.y + r.h / 2, R, (2 * R) / this.cfg.radarDiscShare, torsoYaw);
+    this.end();
+  }
+
+  /**
+   * Radar disc at (cx, cy) radius R: rings, own triangle, Defense marks, mechs, missiles. `ref` = the length the dot
+   * sizes are shares of (the panel screen's height; half a round screen). `c` = palette ([C37] the holo board's)
+   */
+  drawRadarDisc(cx, cy, R, ref, torsoYaw, c = this.cfg) {
+    const ctx = this.ctx, hud = this.hud;
+    const sim = this.sim;
+    const p = sim.player;
+    ctx.strokeStyle = c.radarRing;
+    ctx.lineWidth = Math.max(1, c.lineWidth * ref);
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, TAU);
+    ctx.moveTo(cx + R / 2, cy);
+    ctx.arc(cx, cy, R / 2, 0, TAU);
+    ctx.stroke();
+    // me: triangle pointing up (torso direction)
+    const t = c.meTriangle * ref;
+    ctx.fillStyle = c.radarMe;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - t);
+    ctx.lineTo(cx - t * 0.6, cy + t * 0.6);
+    ctx.lineTo(cx + t * 0.6, cy + t * 0.6);
+    ctx.closePath();
+    ctx.fill();
+
+    const scale = R / hud.radarRangeM;
+    const cos = Math.cos(torsoYaw), sin = Math.sin(torsoYaw);
+    const locked = p.lockState !== LOCK.NONE ? p.lockTarget : -1;
+    const dotR = c.dotPx * ref;
+    if (sim.monsters) this.drawRadarDefense(cx, cy, R, scale, cos, sin, dotR, locked);   // [C25] under the mechs
+    for (let i = 0; i < sim.mechs.length; i++) {
+      if (i === sim.playerIndex) continue;
+      const o = sim.mechs[i];
+      if (!o.alive) continue;
+      this.radarPoint(o.x - p.x, o.z - p.z, cos, sin, scale, R);
+      const x = cx + this.rx, y = cy - this.ry;
+      if (i === locked) this.dot(x, y, dotR * 1.8, c.radarLock);
+      this.dot(x, y, dotR, o.team === p.team ? c.radarFriend : c.radarEnemy);
+    }
+    const pool = sim.projectiles;
+    const mr = c.missileDotPx * ref;
+    let n = 0;
+    for (let i = 0; i < pool.count && n < hud.radarMissileDots; i++) {
+      const pr = pool.list[i];
+      if (pr.kind !== WEAPON_KIND.missile) continue;
+      n++;
+      this.radarPoint(pr.x - p.x, pr.z - p.z, cos, sin, scale, R);
+      this.dot(cx + this.rx, cy - this.ry, mr, pr.team === p.team ? c.radarOwnMissile : c.radarMissile);
+    }
   }
 
   /** [C25] Portals (rings), the building (square), monsters (dots, boss bigger, the locked one ringed) */
@@ -472,6 +778,150 @@ export class InstrumentPainter {
       if (o.id + MONSTER_LOCK === locked) this.dot(x, y, rr * 1.8, this.cfg.radarLock);
       this.dot(x, y, rr, o.boss ? D.radarBoss : D.radarMonster);
     }
+  }
+
+  // ------------------------------------------------------------------------------------------------ [C37] holo boards
+
+  /** Rounded rect path (x, y, w, h, corner radius rr) */
+  roundRect(x, y, w, h, rr) {
+    const ctx = this.ctx;
+    const k = Math.min(rr, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + k, y);
+    ctx.arcTo(x + w, y, x + w, y + h, k);
+    ctx.arcTo(x + w, y + h, x, y + h, k);
+    ctx.arcTo(x, y + h, x, y, k);
+    ctx.arcTo(x, y, x + w, y, k);
+    ctx.closePath();
+  }
+
+  /**
+   * Starts a holo board in atlas rect r: transparent outside the rounded slab, translucent violet fill, outline and the
+   * highlight stroke at the top (drawing holo())
+   */
+  holoBegin(r) {
+    const ctx = this.ctx, cc = this.cc;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.clip();
+    ctx.clearRect(r.x, r.y, r.w, r.h);
+    const bw = Math.max(1, cc.border.width * r.h);
+    this.roundRect(r.x + bw / 2, r.y + bw / 2, r.w - bw, r.h - bw, this.capCorner);
+    ctx.fillStyle = cc.fill;
+    ctx.fill();
+    ctx.globalAlpha = cc.border.alpha;
+    ctx.strokeStyle = cc.glow;
+    ctx.lineWidth = bw;
+    ctx.stroke();
+    const sh = cc.shine;
+    ctx.globalAlpha = sh.alpha;
+    ctx.strokeStyle = cc.light;
+    ctx.lineWidth = Math.max(1, sh.width * r.h);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(r.x + Math.max(sh.x * r.w, this.capCorner), r.y + sh.y * r.h);
+    ctx.lineTo(r.x + sh.w * r.w, r.y + sh.y * r.h);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.textBaseline = 'middle';
+  }
+
+  /** A row of `n` rounded pills from (x, centre y), `lit` of them in colour `on` (board height H) */
+  pills(x, y, n, lit, on, H) {
+    const cc = this.cc, ctx = this.ctx;
+    const w = cc.pillW * H, h = cc.pillH * H, step = w + cc.pillGap * H;
+    for (let i = 0; i < n; i++) {
+      this.roundRect(x + i * step, y - h / 2, w, h, h / 2);
+      ctx.fillStyle = i < lit ? on : cc.off;
+      ctx.fill();
+    }
+  }
+
+  /** holoL: both arms - name (or state) with ammo, readiness / magazine pills under it */
+  drawHoloArms(r) {
+    const cc = this.cc, ctx = this.ctx, f = this.capFonts.holoL;
+    const p = this.sim.player;
+    const H = r.h, pad = cc.pad * H;
+    const steps = this.hud.lockRingSteps;
+    this.holoBegin(r);
+    ctx.textAlign = 'left';
+    const arms = p.arms;
+    for (let i = 0; i < arms.length; i++) {
+      const arm = arms[i];
+      const row = Math.min(arm.mount.index, cc.armRows.length - 1);
+      const y = r.y + cc.armRows[row] * H;
+      const sig = this.armSig[i];
+      const state = sig % 4;
+      const w = arm.weapon;
+      const tx = this.textUp;
+      const text = state === 3 ? tx.lost : state === 1 ? tx.reloading : state === 2 ? tx.overheat
+        : w.magazine > 0 ? `${this.armLabelsUp[i]} ${arm.ammo}` : this.armLabelsUp[i];
+      this.label(text, r.x + pad, y, f.font, state >= 2 ? cc.red : cc.glow, r.w - 2 * pad);
+      const fill = (Math.floor(sig / 4) % (steps + 1)) / steps;
+      const lit = state >= 2 ? 0 : state === 0 && w.magazine > 0 ? litOf(arm.ammo / w.magazine, cc.pills)
+        : Math.round(fill * cc.pills);
+      this.pills(r.x + pad, y + cc.pillBelow * H, cc.pills, lit, state === 1 ? cc.hot : cc.pink, H);
+    }
+    this.end();
+  }
+
+  /** holoR: speedometer (km/h, arc = share of the sprint speed) + heat and shield pill rows */
+  drawHoloSpeed(r) {
+    const cc = this.cc, ctx = this.ctx, v = this.v, f = this.capFonts.holoR, hud = this.hud;
+    const p = this.sim.player;
+    const H = r.h;
+    this.holoBegin(r);
+    const S = cc.speed;
+    const cx = r.x + S.x * r.w, cy = r.y + S.y * H, R = S.r * H;
+    const a0 = S.from * DEG, sweep = S.sweep * DEG;
+    const share = p.def.sprintSpeed > 0 ? Math.min(1, Math.abs(p.speed) / p.def.sprintSpeed) : 0;
+    ctx.lineWidth = Math.max(1, S.width * H);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = cc.off;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, a0, a0 + sweep);
+    ctx.stroke();
+    if (share > 0) {
+      ctx.strokeStyle = cc.glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, a0, a0 + sweep * share);
+      ctx.stroke();
+    }
+    ctx.textAlign = 'center';
+    this.label(String(v.kmh), cx, cy, this.capSpeedFont.value, cc.light, 2 * R);
+    this.label(this.textUp.kmh, cx, cy + R * S.unitDy, this.capSpeedFont.unit, cc.glow, 2 * R);
+    // heat (amber, red while overheated) and shield pills; labels above
+    const B = cc.bars;
+    const x = r.x + B.x * r.w;
+    const maxW = r.x + r.w - x - cc.pad * H;
+    ctx.textAlign = 'left';
+    this.label(v.hot ? this.textUp.overheat : this.textUp.heat, x, r.y + B.heatY * H, f.small, v.hot ? cc.red : cc.glow, maxW);
+    this.pills(x, r.y + (B.heatY + cc.pillBelow) * H, B.segs, litOf(v.heat / hud.percent, B.segs), v.hot ? cc.red : cc.hot, H);
+    this.label(this.textUp.shield, x, r.y + B.shieldY * H, f.small, cc.glow, maxW);
+    this.pills(x, r.y + (B.shieldY + cc.pillBelow) * H, B.segs, litOf(v.sh / hud.percent, B.segs), cc.glow, H);
+    this.end();
+  }
+
+  /** holoRadar: the radar disc in the board's palette */
+  drawHoloRadar(r, torsoYaw) {
+    this.holoBegin(r);
+    const R = this.cc.radar.r * r.h;
+    this.drawRadarDisc(r.x + r.w / 2, r.y + r.h / 2, R, (2 * R) / this.cfg.radarDiscShare, torsoYaw, this.holoPal);
+    this.end();
+  }
+
+  /** holoCamo: the cloak outline (drawing camo()), dim: the simulation has no cloak, so it stays inactive */
+  drawHoloCamo(r) {
+    const cc = this.cc, ctx = this.ctx, k = this.camoK;
+    this.holoBegin(r);
+    ctx.globalAlpha = cc.camo.alpha;
+    ctx.strokeStyle = cc.light;
+    ctx.lineWidth = Math.max(1, cc.camo.width * k);
+    ctx.setLineDash(this.camoDash);
+    camoFigurePath(ctx, r.x + r.w / 2, r.y + r.h / 2 - COCKPIT_CAMO_FIGURE.mid * k, k);   // centred on the board
+    ctx.stroke();
+    this.end();
   }
 
   /** Radar offset of a world offset (dx, dz) -> this.rx (right), this.ry (forward); beyond the range on the rim */

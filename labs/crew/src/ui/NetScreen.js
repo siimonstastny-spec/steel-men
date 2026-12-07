@@ -20,7 +20,13 @@
 // Block C20: the host picks the mode (network modes of balance.modes: teams / free for all), in a free for all the
 // player count (slider, range from the mode's minMechs / maxMechs and the arena's ffaSpawns) and whether free slots
 // are filled with bots. Free-for-all slots are one list without teams. The public list shows "mode n/max".
-// The map stays the mode's arena (no choice while there is one).
+// The map: block C29a below.
+//
+// Block C29a: the host picks the map in the lobby (Random / a map of balance.modes.<mode>.arenas, modes with a choice
+// only), clients see it read-only. Lobby limits (team size, free-for-all players) follow the chosen map, Random = the
+// smallest over the mode's maps. On every Start the host decides Random to a concrete map (Math.random, outside the
+// simulation) and sends it in start.arena; the arena data of a mode's maps is loaded with the mode (ArenaDataCache.js),
+// so the host has the chosen one at once inside its click.
 //
 // Block C26: Defense (co-op, format 'coop'): 1..maxMechs players on one slot list "Obránci (n/max)", bots yes / no,
 // the difficulty goes to the monsters. Its balance carries balance.defense (data/defense.json) like single player.
@@ -30,9 +36,11 @@ import { t } from '../i18n/i18n.js';
 import { createTransport } from '../net/transports/index.js';
 import { Lobby, LOBBY_ERROR, normalizeCode } from '../net/Lobby.js';
 import { LobbyAnnouncer, LobbyDirectory } from '../net/LobbyDirectory.js';
-import { dataFingerprint, ffaPlayerRange, fillsBots, isCoop, isSlotList, lobbySlotActive, maxTeamSize, slotTeam,
+import { arenaChoiceLimits, dataFingerprint, fillsBots, isCoop, isSlotList, lobbySlotActive, SETUP_ERROR, slotTeam,
   startBalance } from '../net/matchSetup.js';
-import { MATCH_FORMAT, modeLimits, resolveMatch } from '../sim/match.js';
+import { MATCH_FORMAT, modeLimits, resolveMatch, arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena,
+  RANDOM_ARENA } from '../sim/match.js';
+import { arenaDataNow, arenaName, loadArenaData, loadArenasData } from './ArenaDataCache.js';   // [C29a]
 import { PHASE } from '../sim/ArenaSim.js';            // [C26] player notices end with the round
 import { LINK_TEXT } from '../net/LinkWatch.js';
 import { getProgress } from '../core/Profile.js';
@@ -60,7 +68,6 @@ async function loadJson(url) {
 
 const balanceUrl = () => new URL(NET_UI.balanceUrl, import.meta.url);
 const defenseUrl = () => new URL(NET_UI.defenseUrl, import.meta.url);   // [C26]
-const arenaUrl = (id) => new URL(NET_UI.arenaUrl.replace('{id}', id), import.meta.url);
 
 function savedName() {
   try { return localStorage.getItem(NET_UI.nameStorageKey) ?? ''; } catch { return ''; }
@@ -82,14 +89,28 @@ function shortModeName(mode) {
 /** [C20] Network modes the loaded balance has (lobby mode choice) */
 const netModesOf = (balance) => NET_LOBBY.netModes.filter((id) => modeLimits(balance, id));
 
-/** [C20] Free-for-all player count to show for a mode: `current` when in range, else the mode's enemies + 1 (clamped) */
-function ffaPlayers(data, mode, current) {
-  const range = ffaPlayerRange(data.balance, mode, data.arenaData);
+/**
+ * [C20] Free-for-all player count to show for a mode: `current` when in range, else the mode's enemies + 1 (clamped).
+ * [C29a] `range` = the player range of the map choice (choiceLimits(...).range; null = a team mode).
+ */
+function ffaPlayers(balance, mode, range, current) {
   if (!range) return NET_LOBBY.defaultPlayers;
-  const m = data.balance.modes[mode];
+  const m = balance.modes[mode];
   const want = Number.isInteger(current) ? current : (m.enemies ?? m.allies ?? 0) + 1;   // [C26] co-op: allies + 1
   return Math.max(range.min, Math.min(range.max, want));
 }
+
+/**
+ * [C29a] Lobby limits of a map choice of a mode (loaded data `d`): the smallest over the maps the choice may end on
+ * ({ range, maxTeamSize, soloMaxEnemies }), null while the mode's data is not there.
+ */
+function choiceLimits(d, mode, choice) {
+  if (!d || d.mode !== mode) return null;
+  return arenaChoiceLimits(d.balance, mode, arenaChoiceIds(d.balance, mode, choice).map((id) => arenaDataNow(id)));
+}
+
+/** [C29a] Team sizes capped by the map choice's largest team (unchanged when it is unknown) */
+const capSizes = (sizes, max) => (max > 0 ? [Math.min(sizes[0], max), Math.min(sizes[1], max)] : sizes);
 
 export class NetScreen {
   /**
@@ -111,7 +132,8 @@ export class NetScreen {
     this.lobby = null;
     this.lobbyOffs = [];
     this.attempt = 0;           // +1 per connect / leave: a late connection result of an old attempt is dropped
-    this.data = null;           // { base, balance, arenaData, mode } of the lobby's mode (base = balance.json as loaded)
+    this.data = null;           // { base, balance, mode, arenas } of the lobby's mode (base = balance.json as loaded;
+                                // [C29a] arenas = the map ids it offers, their data cached in ArenaDataCache.js)
     this.defenseData = null;    // [C26] data/defense.json once a co-op mode was loaded
     this.dataLoading = null;    // [C26] client: mode whose data is loading after the host changed the mode
     this.dataError = '';
@@ -206,7 +228,8 @@ export class NetScreen {
       const lim = modeLimits(data.balance, data.mode);   // [C20] the mode's format; players / bots defaults
       const lobby = await Lobby.host(transport, { name: this.name, mode: data.mode, sizes: [NET_LOBBY.defaultTeamSize,
         NET_LOBBY.defaultTeamSize], loadout: this.#myLoadout(), format: lim?.format ?? MATCH_FORMAT.TEAMS,
-        players: ffaPlayers(data, data.mode, null), bots: NET_LOBBY.defaultBots });
+        players: ffaPlayers(data.balance, data.mode, choiceLimits(data, data.mode, RANDOM_ARENA)?.range ?? null, null),
+        bots: NET_LOBBY.defaultBots, arena: RANDOM_ARENA });   // [C29a] the map choice starts at Random
       if (attempt !== this.attempt) { lobby.dispose(); return; }   // cancelled meanwhile
       this.#enterLobby(lobby);
     } catch (err) {
@@ -260,14 +283,18 @@ export class NetScreen {
     return { ...base, defense: this.defenseData };
   }
 
-  /** Game data of a mode (balance + its arena), loaded once per lobby; [C20] a mode change reuses the balance / arena */
+  /**
+   * Game data of a mode (balance + its arenas), loaded once per lobby; [C20] a mode change reuses the balance.
+   * [C29a] every map the mode offers (choiceArenas) is loaded into ArenaDataCache.js: limits of the choice, the host's start.
+   */
   async #loadData(mode) {
     if (this.data?.mode === mode) return this.data;
     const base = this.data?.base ?? await loadJson(balanceUrl());
     const balance = await this.#modeBalance(base, mode);
-    const match = resolveMatch(balance, mode);
-    const arenaData = this.data?.arena === match.arena ? this.data.arenaData : await loadJson(arenaUrl(match.arena));
-    this.data = { base, balance, arenaData, mode: match.mode, arena: match.arena };
+    const id = resolveMatch(balance, mode).mode;   // unknown mode -> the default one
+    const arenas = choiceArenas(balance, id);
+    await loadArenasData(arenas);
+    this.data = { base, balance, mode: id, arenas };
     this.dataError = '';
     if (this.isOpen) { this.renderedKey = ''; this.#render(); }
     return this.data;
@@ -339,12 +366,15 @@ export class NetScreen {
     const lobby = this.lobby;
     try {
       let data = this.data;
-      if (!data || data.mode !== start.mode || data.arena !== start.arena) {
+      if (!data || data.mode !== start.mode) {
         if (lobby.isHost) throw new Error('net: start without the lobby data');
-        const base = data?.base ?? await loadJson(balanceUrl());
-        const balance = await this.#modeBalance(base, start.mode);   // [C26] Defense data for a co-op mode
-        data = { base, balance, arenaData: await loadJson(arenaUrl(start.arena)), mode: start.mode, arena: start.arena };
-        this.data = data;
+        data = await this.#loadData(start.mode);   // [C26] Defense data for a co-op mode
+      }
+      // [C29a] the round's map (start.arena): cached with the mode's maps; a client loads it when it is missing
+      let arenaData = arenaDataNow(start.arena);
+      if (!arenaData) {
+        if (lobby.isHost) throw new Error('net: start without the arena data');
+        arenaData = await loadArenaData(start.arena);
       }
       // [C7c] loadouts of the payload -> patched balance (the host has its catalog already: no await before onStart,
       // which must stay inside the host's click)
@@ -353,12 +383,12 @@ export class NetScreen {
         throw Object.assign(new Error('net.error.workshopData'), { i18nKey: 'net.error.workshopData' });
       }
       const balance = startBalance(data.balance, catalog, start);
-      if (dataFingerprint(balance, data.arenaData) !== start.dataHash) {
+      if (dataFingerprint(balance, arenaData) !== start.dataHash) {
         throw Object.assign(new Error('net.error.dataMismatch'), { i18nKey: 'net.error.dataMismatch' });
       }
       if (this.lobby !== lobby) return;   // left meanwhile
       this.inMatch = true;
-      const res = this.onStart?.({ lobby, start, balance, arenaData: data.arenaData,
+      const res = this.onStart?.({ lobby, start, balance, arenaData,
         onDriver: (driver) => this.#watchDriver(driver), onDriverGone: (driver) => this.#unwatchDriver(driver) });   // [C7d]
       res?.catch?.((err) => {   // the arena did not start (the call itself stays synchronous for the host's click)
         this.inMatch = false;
@@ -377,8 +407,24 @@ export class NetScreen {
     const lobby = this.lobby;
     if (!lobby?.isHost || !this.data || this.data.mode !== lobby.state.mode) return;   // [C20] mode data still loading
     const round = (lobby.startedRound % NET_LOBBY.maxRound) + 1;
-    const res = lobby.start({ balance: this.data.balance, arenaData: this.data.arenaData, catalog: this.catalog, round });
+    // [C29a] the round's map: Random is decided anew on every start (each rematch from the lobby), outside the simulation
+    const arena = pickArena(this.data.balance, lobby.state.mode, lobby.state.arena, Math.random);
+    const arenaData = arena ? arenaDataNow(arena) : null;
+    const res = arenaData ? lobby.start({ balance: this.data.balance, arenaData, arena, catalog: this.catalog, round })
+      : { error: SETUP_ERROR.arena };
     if (res.error) { this.error = t(res.error); this.renderedKey = ''; this.#render(); }
+  }
+
+  /** [C29a] Host: another map choice (Random / a map of the mode); team sizes and free-for-all players follow its limits */
+  #setArena(choice) {
+    const lobby = this.lobby;
+    const d = this.data;
+    const st = lobby?.state;
+    if (!lobby?.isHost || !d || d.mode !== st.mode || st.started) return;
+    const arena = keepArenaChoice(d.balance, st.mode, choice);
+    const lim = choiceLimits(d, st.mode, arena);
+    lobby.setOptions({ arena, players: ffaPlayers(d.balance, st.mode, lim?.range ?? null, st.players),
+      sizes: capSizes(st.sizes, lim?.maxTeamSize ?? 0) });
   }
 
   /** Host: a player (or itself) to the other team - a free active slot there, else swap with its first slot */
@@ -401,7 +447,11 @@ export class NetScreen {
       if (this.lobby !== lobby || d.mode !== mode) return;
       const lim = modeLimits(d.balance, mode);
       if (!lim) return;
-      lobby.setOptions({ mode, format: lim.format, players: ffaPlayers(d, mode, lobby.state.players) });
+      // [C29a] the map choice stays when the new mode offers it (else Random); limits of that choice
+      const arena = keepArenaChoice(d.balance, mode, lobby.state.arena);
+      const cl = choiceLimits(d, mode, arena);
+      lobby.setOptions({ mode, format: lim.format, players: ffaPlayers(d.balance, mode, cl?.range ?? null, lobby.state.players),
+        sizes: capSizes(lobby.state.sizes, cl?.maxTeamSize ?? 0), arena });
     }).catch((err) => {
       this.dataError = errorText(err);
       this.renderedKey = '';
@@ -554,6 +604,7 @@ export class NetScreen {
     else if (f === 'sizeB') lobby.setOptions({ sizes: [st.sizes[0], Number(v)] });
     else if (f === 'difficulty') lobby.setOptions({ difficulty: v });
     else if (f === 'mode') this.#setMode(v);                       // [C20]
+    else if (f === 'arena') this.#setArena(v);                     // [C29a]
     else if (f === 'players') lobby.setOptions({ players: Number(v) });
     else if (f === 'bots') lobby.setOptions({ bots: e.target.checked === true });
   }
@@ -679,7 +730,8 @@ export class NetScreen {
     const st = lobby.state;
     const host = lobby.isHost;
     const d = this.data;
-    const max = d ? maxTeamSize(d.balance, st.mode, d.arenaData) : NET_LOBBY.maxTeamSize;
+    const limits = choiceLimits(d, st.mode, st.arena);   // [C29a] limits of the map choice (Random: smallest of the mode)
+    const max = limits ? limits.maxTeamSize : NET_LOBBY.maxTeamSize;
     const ffa = isSlotList(st);   // [C20] one slot list without teams ([C26] also co-op)
     const bots = fillsBots(st);
     const row = (s) => {
@@ -700,7 +752,7 @@ export class NetScreen {
     const count = (list) => ` (${list.filter((s) => s.peerId).length}/${list.length})`;
     let teams;
     if (ffa) {
-      const range = d && d.mode === st.mode ? ffaPlayerRange(d.balance, st.mode, d.arenaData) : null;
+      const range = limits?.range ?? null;
       const players = host && range ? `<label class="setting-row"><span>${t('net.lobby.players')}</span>
         <input type="range" data-net-field="players" min="${range.min}" max="${range.max}" step="1" value="${st.players}">
         <output>${st.players}</output></label>` : '';
@@ -722,6 +774,17 @@ export class NetScreen {
       ? `<label class="setting-row"><span>${t('net.lobby.mode')}</span><select data-net-field="mode">${modes.map((id) =>
         `<option value="${esc(id)}"${id === st.mode ? ' selected' : ''}>${esc(modeName(id))}</option>`).join('')}</select></label>`
       : `<p class="menu-muted">${t('net.lobby.mode')}: ${esc(modeName(st.mode))}</p>`;
+    // [C29a] map: the host chooses (Random + the mode's maps), clients see it; modes without a choice show their fixed map
+    // as text (C36 QA: Defense - Předpolí)
+    const mapIds = d && d.mode === st.mode && hasArenaChoice(d.balance, st.mode) ? [RANDOM_ARENA, ...choiceArenas(d.balance, st.mode)] : [];
+    const shownArena = mapIds.length > 0 ? keepArenaChoice(d.balance, st.mode, st.arena) : st.arena;
+    const fixedArena = d && !hasArenaChoice(d.balance, st.mode) ? d.balance.modes?.[st.mode]?.arena : null;
+    const map = mapIds.length === 0
+      ? (typeof fixedArena === 'string' ? `<p class="menu-muted">${t('net.lobby.map')}: ${esc(arenaName(fixedArena))}</p>` : '')
+      : host && !st.started
+        ? `<label class="setting-row"><span>${t('net.lobby.map')}</span><select data-net-field="arena">${mapIds.map((id) =>
+          `<option value="${esc(id)}"${id === shownArena ? ' selected' : ''}>${esc(arenaName(id))}</option>`).join('')}</select></label>`
+        : `<p class="menu-muted">${t('net.lobby.map')}: ${esc(arenaName(shownArena))}</p>`;
     const botsRow = host && !st.started
       ? `<label class="setting-row check"><input type="checkbox" data-net-field="bots"${bots ? ' checked' : ''}><span>${t('net.lobby.bots')}</span></label>`
       : (bots ? '' : `<p class="menu-muted">${t('net.lobby.noBots')}</p>`);
@@ -758,6 +821,7 @@ export class NetScreen {
       <p class="row-label">${t('net.menu.code')}</p>
       <p class="net-room-code" data-net-code style="${ROOM_CODE_STYLE}">${esc(st.code)}</p>
       ${mode}
+      ${map}
       ${teams}
       ${botsRow}
       ${difficulty}

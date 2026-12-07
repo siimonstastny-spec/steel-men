@@ -11,9 +11,10 @@
 // Shadows: only the sun, only buildings and ground (GRAPHICS.map.shadows + advanced.shadows), drawn ONCE into the
 // shadow map after the build (renderer.shadowMap.autoUpdate = false while the map lives): nothing that casts moves.
 import * as THREE from 'three';
-import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
+import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_SKY, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
 import { getRenderSettings, mapGraphics, mapShadowsOn, onGraphicsChange } from '../../core/Graphics.js';
 import { MapGround } from '../MapGround.js';
+import { MapSky } from '../MapSky.js';
 import { MapAtlasMaterials } from './MapAtlasMaterials.js';
 import { MapPieceWorld, edgePlacements, piecesToLoad } from './MapPieceWorld.js';
 import { checkObstacles, validateMapCultures } from './mapLayout.js';
@@ -69,6 +70,13 @@ export class MapWorld {
     this.#applyLook(scene, lights, planet.look);
 
     const graphics = mapGraphics();
+    // [C28b] sky dome of the planet (instead of the flat background colour)
+    this.sky = null;
+    if (planet.sky) {
+      this.sky = new MapSky({ sky: planet.sky, horizon: planet.look.background, sunDir: planet.look.sunDir,
+        clouds: graphics.skyClouds, cfg: MAP_SKY });
+      scene.add(this.sky.mesh);
+    }
     if (arena.ground) {
       this.ground = new MapGround({ ground: arena.ground, half: this.half, planet, graphics, cfg: MAP_GROUND });
       scene.add(this.ground.group);
@@ -95,9 +103,12 @@ export class MapWorld {
       if (this.pieces.stats.missing.length) console.warn(`[map] models not loaded: ${this.pieces.stats.missing.join(', ')}`);
       this.updateShadows();
       onPieces?.({ edge: !!arena.edge, stats: this.pieces.stats });
-    });
+    }).catch((err) => console.error('[map] pieces not loaded', err));   // the grey boxes stay
     this.offGraphics = onGraphicsChange(() => {
-      this.materials.setWindows(mapGraphics().windows);
+      const g = mapGraphics();
+      this.materials.setWindows(g.windows);
+      this.sky?.setClouds(g.skyClouds);
+      this.ground?.setRelief(g.relief);
       this.updateShadows();
     });
   }
@@ -194,6 +205,8 @@ export class MapWorld {
     this.pieces = null;
     this.ground?.dispose();
     this.ground = null;
+    this.sky?.dispose();
+    this.sky = null;
     this.materials.dispose();
     this.sun.castShadow = false;
     this.sun.shadow.map?.dispose();

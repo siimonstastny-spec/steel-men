@@ -209,6 +209,30 @@
 .key-slot.listening { border-color: var(--menu-accent); background: var(--menu-selected-bg); box-shadow: var(--menu-neon-glow); }
 .key-slot i { color: var(--menu-faint); font-weight: 400; }
 .menu-actions.left { justify-content: flex-start; }
+/* [C34] Settings → Profile: transfer code (about 4 lines, scrolls inside; base64 has no spaces, so it breaks anywhere) */
+.settings-profile .profile-code {
+  display: block; width: 100%; box-sizing: border-box; height: 6.2em; min-height: 3.2em; max-height: 30vh; resize: vertical; overflow-y: auto;
+  padding: 6px 8px; border: 1px solid var(--menu-border); border-radius: 0; background: var(--menu-faction-bg); box-shadow: inset 1px 1px 3px rgba(0,0,0,0.6);
+  color: var(--menu-text); font: 12px/1.4 ui-monospace, Consolas, monospace; word-break: break-all; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.settings-profile .profile-code:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 1px; }
+.settings-profile .profile-code:disabled { color: var(--menu-faint); }
+.settings-profile .profile-message { margin: 6px 0 0; }
+.settings-profile .profile-message.is-ok { color: var(--menu-accent); }
+.settings-profile .profile-message.is-warn { color: var(--menu-warn); }
+.settings-profile .profile-message.is-info { color: var(--menu-text); }
+.settings-profile .profile-actions { flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.settings-profile .profile-backup { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--menu-border-soft); }
+.settings-profile .profile-backup .menu-btn { min-width: 0; font-size: var(--menu-font-small, 12px); }
+@media (max-height: 649px) { /* = UI_SCALE tiny: phone in landscape - 3 lines of code */
+  .settings-profile .profile-code { height: 4.8em; }
+}
+@media (pointer: coarse) { /* touch: iOS Safari zooms the page on focus of a field with a font under 16 px */
+  .settings-profile .profile-code { font-size: 16px; line-height: 1.3; height: 5.9em; }
+}
+@media (pointer: coarse) and (max-height: 649px) { /* touch phone in landscape: 3 lines of 16 px (3 × 1.3em + padding) */
+  .settings-profile .profile-code { height: 4.7em; }
+}
 
 
 /* ---- [A5] UI scaling below full HD ------------------------------------------------------------------------------
@@ -627,3 +651,56 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
   .cs-left .mech-preview { height: 120px; }
   .cs-grid { max-height: calc(100vh - var(--ws-chrome)); max-height: calc(100dvh - var(--ws-chrome)); }
 }
+
+/* [C33] Achievements screen (src/ui/AchievementsScreen.js): groups of rows (badge, name + description, date / progress); two
+   columns on a wide screen, one on a narrow one; locked rows grey. Phone in landscape: no big gaps, the Back bar sticks. */
+#menu[data-screen="achievements"] .menu-frame { --f2-w: 920px; }
+.ach h2 { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.ach-total { font-size: 13px; letter-spacing: 0.06em; color: var(--menu-muted); text-shadow: none; }
+.ach-list { display: flex; flex-direction: column; gap: 14px; }
+.ach-group h3 { margin: 0 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--menu-text-bright); }
+.ach-group h3 small { margin-left: 8px; font-size: 12px; letter-spacing: 0.04em; color: var(--menu-muted); }
+.ach-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ach-item {
+  position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 6px 10px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg);
+}
+.ach-item.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); }
+.ach-item.locked { opacity: 0.55; filter: grayscale(1); }
+.ach-badge { width: 22px; height: 22px; transform: rotate(45deg); border: 2px solid var(--menu-faint); box-sizing: border-box; justify-self: center; }
+.ach-item.on .ach-badge { border-color: var(--menu-accent); background: rgba(62, 166, 255, 0.35); box-shadow: var(--menu-neon-glow); }
+.ach-text { display: flex; flex-direction: column; min-width: 0; }
+.ach-text b { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--menu-text-bright); }
+.ach-text small { font-size: 12px; color: var(--menu-muted); }
+.ach-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; color: var(--menu-muted); white-space: nowrap; }
+.ach-item.on .ach-side { color: var(--menu-accent-text); }
+.ach-bar { display: block; width: 72px; height: 4px; background: var(--menu-border-soft); }
+.ach-bar i { display: block; height: 100%; background: var(--menu-accent); }
+.ach-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 860px) { .ach-items { grid-template-columns: 1fr; } }
+@media (max-height: 520px) {   /* phone in landscape: compact rows, the Back button stays reachable */
+  #menu[data-screen="achievements"] .menu-content { justify-content: flex-start; padding-top: 6px; padding-bottom: 0; }
+  .ach-list { gap: 8px; }
+  .ach-item { padding: 4px 8px; }
+  .ach-list ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); }
+}
+
+/* [C33] "Achievement unlocked" toasts (src/ui/AchievementToast.js): top centre over the menu and its dialogs */
+.ach-toasts {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 45; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; pointer-events: none; max-width: calc(100vw - 24px);
+}
+.ach-toasts[hidden] { display: none; }
+.ach-toast {
+  display: flex; align-items: center; gap: 12px; min-width: 260px; max-width: 100%; padding: 8px 18px 8px 12px; box-sizing: border-box;
+  border: 1px solid var(--menu-accent); background: linear-gradient(180deg, rgba(14, 32, 52, 0.96), rgba(8, 18, 30, 0.96));
+  box-shadow: var(--menu-neon-inset), var(--menu-drop); color: var(--menu-text-bright); font-family: var(--menu-font); text-align: left;
+  pointer-events: auto; cursor: pointer; clip-path: var(--menu-btn-cut);
+  opacity: 0; transform: translateY(-10px); transition: opacity var(--ach-fade, 0.3s), transform var(--ach-fade, 0.3s);
+}
+.ach-toast.in { opacity: 1; transform: none; }
+.ach-toast.out { opacity: 0; transform: translateY(-10px); }
+.ach-toast-badge { flex: none; width: 18px; height: 18px; transform: rotate(45deg); border: 2px solid var(--menu-accent); background: rgba(62, 166, 255, 0.35); box-shadow: var(--menu-neon-glow); }
+.ach-toast-text { display: flex; flex-direction: column; min-width: 0; }
+.ach-toast-text small { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--menu-accent-hover); }
+.ach-toast-text b { font-size: 15px; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

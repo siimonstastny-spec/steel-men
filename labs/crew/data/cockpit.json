@@ -1,0 +1,29 @@
+{
+  "_comment": "STEEL MEN: Crew faction cockpits (blocks C32, C37). The cockpit follows the TORSO used, not the pilot's faction (C37 cockpitKeyFor: an exclusive torso of another faction = that faction, a shared torso = the mech's faction; the model fallback does not matter, user 2026-12-07). factions.<id> (faction letters of the data: X Earth, Y Mars, Z Venus, W Mercury) -> layout (C37: earth | venus = src/config/cockpit.js COCKPIT_LAYOUTS: helmet formulas, console kind, glass HUD variant; missing = the default entry's), models (helmet = helmet from inside, frame layer, m; maskConsole = mask console of the full HUD level, u; arms = own arms; missing = the default entry's, null = none: frame.glb / console.glb / placeholder arms) and glass (glow = colour of the glass HUD and the control targets, ring = shape of the control targets: circle | square | hexagon). An entry may be partial: missing fields come from the default entry. A faction without an entry gets the default entry. Missing / broken model files fall back to models/cockpit/earth/frame.glb / console.glb (src/config/cockpit.js COCKPIT_MODELS). Node names: docs/notes/c30-helmet-models.md.",
+  "default": "X",
+  "factions": {
+    "X": {
+      "_comment": "Earth: modern military, azure visor glow, round control targets (C30 models, approved 2026-12-07)",
+      "models": {
+        "helmet": "models/cockpit/earth/helmet.glb",
+        "maskConsole": "models/cockpit/earth/mask_console.glb",
+        "arms": "models/cockpit/earth/arms.glb"
+      },
+      "layout": "earth",
+      "glass": { "glow": "#46c0ff", "ring": "circle" }
+    },
+    "Y": {
+      "_comment": "Mars: square control targets (user 2026-12-07); its own helmet comes with the V2 torso models, until then the Earth models",
+      "glass": { "ring": "square" }
+    },
+    "Z": {
+      "_comment": "Venus (C35 models approved 2026-12-07, wired in C37): pearl capsule (full), visor seam (light), projection only (clear); violet glass, hexagon control targets. Arms: the default entry's until Venus has its own",
+      "models": {
+        "helmet": "models/cockpit/venus/helmet.glb",
+        "maskConsole": "models/cockpit/venus/capsule_console.glb"
+      },
+      "layout": "venus",
+      "glass": { "glow": "#b75cff", "ring": "hexagon" }
+    }
+  }
+}

@@ -11,7 +11,11 @@ import { el } from './dom.js';
 import { HudCombat } from './HudCombat.js';
 import { CockpitInstruments } from './CockpitInstruments.js';
 import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, building, boss, respawn, blocked, monster lock)
-import { DEFENSE_HUD } from '../config.js';
+import { COCKPIT_LAYOUTS, DEFENSE_HUD } from '../config.js';
+import { GlassHud } from './cockpit/GlassHud.js';   // [C32] HUD levels light / clear: instruments on the visor glass
+import { GlassHudVenus } from './cockpit/GlassHudVenus.js';   // [C37] the Venus variant (layout venus)
+import { qualityTier } from './cockpit/screens.js';
+import { effectScale } from '../core/Graphics.js';
 
 const ARM_STATE = Object.freeze({ READY: 0, RELOADING: 1, OVERHEATED: 2, DESTROYED: 3 });
 
@@ -51,6 +55,9 @@ export class Hud {
 
     // top centre: torso / legs
     const tc = el('div', 'smc-panel smc-tc', root);
+    this.tcPanel = tc;
+    this.glass = null;          // [C32] GlassHud (levels light / clear)
+    this.glassStyle = null;     // [C37] the glass style it was built for
     el('div', 'smc-label', tc, t('arena.hud.legs'));
     this.twistBox = el('div', 'smc-twist', tc);
     this.twistBox.style.width = `${cfg.twistIndicatorPx}px`;
@@ -93,6 +100,31 @@ export class Hud {
     this.reset();
   }
 
+  /**
+   * [C32] HUD level routing: 'full' = instruments on the cockpit screens (mask console), today's twist panel and arm
+   * boxes; 'light' / 'clear' = the glass HUD shows heading / legs, heat, shield, triangle, sonar and both arms, so the
+   * DOM twist panel and arm boxes hide and the triangle's hit area moves onto the glass.
+   * @param {string} level             'full' | 'light' | 'clear'
+   * @param {{ glow: string }} glass   the faction's glass style
+   */
+  setHudLevel(level, glass) {
+    const onGlass = level !== 'full';
+    // [C37] the glass variant follows the cockpit layout (glass.layout -> COCKPIT_LAYOUTS[..].glass); another style
+    // (cockpit set switch) rebuilds it
+    if (this.glass && (!onGlass || glass !== this.glassStyle)) {
+      this.glass.dispose();
+      this.glass = null;
+    }
+    if (onGlass && !this.glass) {
+      const Variant = COCKPIT_LAYOUTS[glass?.layout]?.glass === 'venus' ? GlassHudVenus : GlassHud;
+      this.glass = new Variant(this.root, this.t, this.sim, this.cfg, glass, qualityTier(effectScale()));
+    }
+    this.glassStyle = onGlass ? glass : null;
+    this.instruments.setGlass(this.glass);
+    this.tcPanel.style.display = onGlass ? 'none' : '';
+    for (const a of this.arms) a.box.style.display = onGlass ? 'none' : '';
+  }
+
   statRow(parent, label) {
     const row = el('div', 'smc-row', parent);
     el('span', 'smc-label', row, label);
@@ -107,6 +139,7 @@ export class Hud {
     this.root.classList.remove('smc-spectating');
     this.lockRing.removeAttribute('data-state');
     this.instruments?.reset();
+    this.glass?.reset();   // [C32]
     for (const a of this.arms) {
       a.fillV = -1; a.stateV = -1; a.ammoV = -1; a.blockedV = null;
       a.box.classList.remove('smc-lost', 'smc-blocked');
@@ -202,6 +235,7 @@ export class Hud {
     if (hpFill !== v.hpFill) { v.hpFill = hpFill; this.hpFill.style.transform = `scaleX(${hpFill / PERCENT})`; }
 
     if (aim.energy) this.instruments.update(aim.torsoYaw, aim.energy);
+    this.glass?.update(aim, markers, performance.now());   // [C32]
 
     // lock ring: progress while locking, full + coloured when locked (data-state = LOCK value)
     if (this.hasLock) {
@@ -298,6 +332,8 @@ export class Hud {
 
   dispose() {
     this.defense?.dispose();   // [C25] (its elements live in this root / the crosshair)
+    this.glass?.dispose();     // [C32]
+    this.glass = null;
     this.instruments.dispose();
     this.root.remove();
   }

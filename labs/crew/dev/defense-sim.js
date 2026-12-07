@@ -3,6 +3,8 @@
  * All mechs are bots (autoPlayer); speed x1 / x4 / x16, pause, 1-4 mechs, seed, restart, flow field arrows.
  * World x -> canvas x, world z -> canvas y (north = -z up); yaw 0 faces -z, forward = (-sin yaw, -cos yaw).
  * Dev page: performance.now / requestAnimationFrame are fine here (never in src/sim).
+ * C36: the arena is the mode's default (balance.modes.defense.arena: forefield); ?arena=<id> loads another one of
+ * data/arenas (e.g. ?arena=defense = the old ring arena). Guard posts of the arena are drawn as squares.
  */
 import { ArenaSim, RESULT } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
@@ -21,8 +23,10 @@ const VIEW = Object.freeze({
   windup: '#ffeb3b', attack: '#ff3b30', boss: '#ff1744', dying: '#666',
   obstacle: '#4a4f55', coreBox: '#b0bec5', portal: '#7c4dff', portalClosed: '#3a3550', flow: 'rgba(255,255,255,0.18)',
   projectileMech: '#fff59d', projectileMonster: '#76ff03',
+  post: '#26c6da', postSize: 3,   // C36 guard posts (px half size)
   usAvgShare: 0.05,        // exponential average of the tick cost
 });
+const ARENA_ID_RE = /^[a-z0-9_-]+$/;   // ?arena= ids (files of data/arenas)
 
 const canvas = document.getElementById('map');
 const ctx = canvas.getContext('2d');
@@ -126,6 +130,10 @@ function draw() {
     ctx.fillRect(px(o.minX), py(o.minZ), (o.maxX - o.minX) * scale, (o.maxZ - o.minZ) * scale);
   }
   drawCore();
+  ctx.strokeStyle = VIEW.post;   // C36 guard posts
+  for (const g of w.defense.guardPosts ?? []) {
+    ctx.strokeRect(px(g.x) - VIEW.postSize, py(g.z) - VIEW.postSize, VIEW.postSize * 2, VIEW.postSize * 2);
+  }
 
   ctx.lineWidth = 2;
   w.defense.portals.forEach((p, i) => {   // closed portals dim (gradual opening, data waves.portals)
@@ -284,7 +292,9 @@ async function main() {
   const load = async (p) => (await fetch(p)).json();
   data.balance = await load('../data/balance.json');
   data.defense = await load('../data/defense.json');
-  data.arena = await load('../data/arenas/defense.json');
+  const q = new URLSearchParams(location.search).get('arena');
+  const id = q && ARENA_ID_RE.test(q) ? q : data.balance.modes.defense.arena;
+  data.arena = await load(`../data/arenas/${id}.json`);
   restart();
   window.steelMenCrew = { ...(window.steelMenCrew ?? {}), defenseSim: () => sim };
   requestAnimationFrame(frame);

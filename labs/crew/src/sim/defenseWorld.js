@@ -120,7 +120,33 @@ function prepareBoss(b, typeIndex) {
     escortShare: nonNeg(b?.escortShare, 1),
     hpPerBoss: nonNeg(b?.hpPerBoss),
     damagePerBoss: nonNeg(b?.damagePerBoss),
+    hpPerExtraMech: nonNeg(b?.hpPerExtraMech),   // C36: boss HP x (1 + this x (defenders - 1))
   };
+}
+
+/** C36: rotation of the arena's building piece in degrees (0 / 90 / 180 / 270; missing = 0) */
+function quarterTurn(deg, arenaId) {
+  if (deg === undefined || deg === null) return 0;
+  if (!Number.isFinite(deg) || deg % 90 !== 0) throw new Error(`arena "${arenaId}": core.rot ${deg} is no quarter turn`);
+  return ((deg % 360) + 360) % 360;
+}
+
+/**
+ * C36: guard posts of the arena [{ x, z, yawDeg, portals: [portal index] | portal: index }] -> [{ x, z, yaw, portals,
+ * flow }]. A post with portals guards the way of those portals' monsters (a gate); one without = the fallback (the
+ * square). flow = its path length to the building along the flow field (cells; DefenseBrain: a monster nearer got through).
+ */
+function prepareGuardPosts(list, portalCount, arenaId, flow) {
+  if (!Array.isArray(list)) return [];
+  return list.map((p, i) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) throw new Error(`arena "${arenaId}": guardPosts[${i}] needs x, z`);
+    const raw = Array.isArray(p.portals) ? p.portals : Number.isInteger(p.portal) ? [p.portal] : [];
+    for (const k of raw) {
+      if (!Number.isInteger(k) || k < 0 || k >= portalCount) throw new Error(`arena "${arenaId}": guardPosts[${i}] portal ${k}`);
+    }
+    return { x: p.x, z: p.z, yaw: (Number.isFinite(p.yawDeg) ? p.yawDeg : 0) * DEG_TO_RAD, portals: raw.slice(),
+      flow: flowDistance(flow, p.x, p.z) };
+  });
 }
 
 // ------------------------------------------------------------------------------------------------ flow field
@@ -298,6 +324,16 @@ export function flowDirection(flow, x, z, out) {
   return out;
 }
 
+/** Path length (in flow cells) from (x, z) to the building along the flow field (nearest cell; Infinity = no way) */
+export function flowDistance(flow, x, z) {
+  const last = flow.cols - 1;
+  let c = Math.floor((x - flow.origin) / flow.cell);
+  let r = Math.floor((z - flow.origin) / flow.cell);
+  c = c < 0 ? 0 : c > last ? last : c;
+  r = r < 0 ? 0 : r > last ? last : r;
+  return flow.dist[r * flow.cols + c];
+}
+
 /** Ground distance from (x, z) to an axis-aligned box (0 inside) */
 export function distToBox(x, z, b) {
   const dx = x < b.minX ? b.minX - x : x > b.maxX ? x - b.maxX : 0;
@@ -309,7 +345,10 @@ export function distToBox(x, z, b) {
 
 /**
  * @param {object} data       balance.defense (data/defense.json)
- * @param {object} a          arena layout (core { x, z }, portals [{ x, z, radius, yawDeg }])
+ * @param {object} a          arena layout (core { x, z, w?, d?, h?, piece?, rot? }, portals [{ x, z, radius, yawDeg }],
+ *                            portalOrder? 'data', guardPosts?, waves? - C36: an arena core with w / d / h replaces data core w / d / h,
+ *                            piece = its look (map piece id, the view), portalOrder 'data' = portals open in array order,
+ *                            waves = keys that replace data waves keys on this map)
  * @param {object[]} obstacles world obstacle boxes: the building's box is appended here (last)
  * @param {number} half       half the arena size
  * @param {object} rules      { defense: ARENA_DEFENSE, ... }
@@ -327,16 +366,24 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
   }
   if (types.length === 0) throw new Error('defense: no monsters');
   const tiers = prepareTiers(data.tiers?.list);
-  const waves = prepareWaves(data.waves, typeIndex);
+  // C36 QA: the arena's own `waves` keys win over data/defense.json waves (e.g. Předpolí grows faster: its gates and long
+  // walk make it easier to hold than the open arena)
+  const ownWaves = a.waves && typeof a.waves === 'object' ? a.waves : null;
+  const waves = prepareWaves(ownWaves ? { ...data.waves, ...ownWaves } : data.waves, typeIndex);
   const boss = prepareBoss(data.boss, typeIndex);
   const c = data.core ?? {};
   const cx = Number.isFinite(a.core?.x) ? a.core.x : 0;
   const cz = Number.isFinite(a.core?.z) ? a.core.z : 0;
-  const w = need(c.w, 'core.w'), d = need(c.d, 'core.d'), h = need(c.h, 'core.h');
+  // C36: the arena's own building footprint / height (a map piece) wins over data/defense.json core
+  const ac = a.core ?? {};
+  const own = Number.isFinite(ac.w) && Number.isFinite(ac.d) && Number.isFinite(ac.h);
+  const w = need(own ? ac.w : c.w, 'core.w'), d = need(own ? ac.d : c.d, 'core.d'), h = need(own ? ac.h : c.h, 'core.h');
   const box = { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2, minY: 0, maxY: h, core: true };
   obstacles.push(box);
   const core = {
     x: cx, z: cz, w, d, h,
+    piece: typeof ac.piece === 'string' ? ac.piece : null,   // look of the building (view: map piece), null = blocks
+    rot: quarterTurn(ac.rot, a.id),
     minX: box.minX, maxX: box.maxX, minZ: box.minZ, maxZ: box.maxZ,
     hp: need(c.hp, 'core.hp'),
     box,
@@ -350,6 +397,7 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
   const dd = difficultyId ? data.difficulty?.[difficultyId] : null;
   if (difficultyId && data.difficulty && !dd) throw new Error(`defense: no difficulty "${difficultyId}"`);
   const mul = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
+  const flow = buildFlow(obstacles, core, half, R.flowCell, R.flowClearance);
   return {
     types,
     typeIndex,                          // monster id -> index into types
@@ -359,7 +407,9 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
     boss,
     core,
     portals,
+    portalOrderData: a.portalOrder === 'data',   // C36: open the portals in array order (else defense.js portalOrder)
+    guardPosts: prepareGuardPosts(a.guardPosts, portals.length, a.id, flow),   // C36: [] = bots use guardDistance
     respawn: { base: nonNeg(r.base), perDeath: nonNeg(r.perDeath), max: nonNeg(r.max, Infinity), protect: nonNeg(r.protect) },
-    flow: buildFlow(obstacles, core, half, R.flowCell, R.flowClearance),
+    flow,
   };
 }

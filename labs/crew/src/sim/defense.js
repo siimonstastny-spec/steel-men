@@ -39,11 +39,15 @@ const EPS = 1e-6;
 /** sim.defense.phase */
 export const DEFENSE_PHASE = Object.freeze({ BREAK: 'break', ACTIVE: 'active' });
 
+/** Monsters of wave `wave` for one defender (rounded first, so perExtraMech 1 gives exact multiples - block C36) */
+const soloCount = (def, wave) => Math.max(1, Math.round(def.waves.first + def.waves.perWave * (wave - 1)));
+
+/** Defender multiplier of the monster counts: 1 + waves.perExtraMech x (mechs - 1), bots included (C36) */
+const mechMul = (def, mechs) => 1 + def.waves.perExtraMech * Math.max(0, mechs - 1);
+
 /** Normal monsters of wave `wave` with `mechs` mechs in the round (before the boss-wave escort share) */
 export function waveMonsterCount(def, wave, mechs) {
-  const w = def.waves;
-  const base = w.first + w.perWave * (wave - 1);
-  return Math.max(1, Math.round(base * (1 + w.perExtraMech * Math.max(0, mechs - 1))));
+  return Math.max(1, Math.round(soloCount(def, wave) * mechMul(def, mechs)));
 }
 
 /** Wave `wave` is a boss wave (every boss.every-th) */
@@ -52,10 +56,10 @@ export const isBossWave = (def, wave) => def.boss.every > 0 && wave > 0 && wave 
 /** Bosses of a wave */
 export const waveBossCount = (def, wave) => (isBossWave(def, wave) ? def.boss.count : 0);
 
-/** Non-boss monsters of a wave (a boss wave brings boss.escortShare of the normal count) */
+/** Non-boss monsters of a wave (a boss wave brings boss.escortShare of the normal count, x defenders like it) */
 export function waveEscortCount(def, wave, mechs) {
-  const n = waveMonsterCount(def, wave, mechs);
-  return isBossWave(def, wave) ? Math.round(n * def.boss.escortShare) : n;
+  if (!isBossWave(def, wave)) return waveMonsterCount(def, wave, mechs);
+  return Math.round(Math.round(soloCount(def, wave) * def.boss.escortShare) * mechMul(def, mechs));
 }
 
 /** HP / damage multiplier of a wave (growth after the first) */
@@ -114,9 +118,11 @@ export function resetDefense(sim) {
 /**
  * Opening order of the portals: first the one the first defender's guard post faces (direction building -> its
  * spawn), then by the angle from that direction (ties: lower index). Deterministic, once per simulation.
+ * C36: an arena with portalOrder 'data' opens them in array order.
  */
 function portalOrder(sim) {
   const def = sim.world.defense;
+  if (def.portalOrderData) return def.portals.map((p, i) => i);
   const core = def.core;
   const s = sim.mechs[0].spawn;
   let ux = s.x - core.x, uz = s.z - core.z;
@@ -227,7 +233,7 @@ function spawnNext(sim) {
   if (boss) {
     const k = Math.max(0, Math.floor(wave / def.boss.every) - 1);   // 0 = the first boss wave
     type = def.boss.types[k % def.boss.types.length];
-    hpMul *= 1 + def.boss.hpPerBoss * k;
+    hpMul *= (1 + def.boss.hpPerBoss * k) * (1 + def.boss.hpPerExtraMech * Math.max(0, sim.mechs.length - 1));
     damageMul *= 1 + def.boss.damagePerBoss * k;
   } else {
     type = pickType(def, wave, rng);
@@ -328,7 +334,7 @@ export function hashDefense(sim, add) {
     if (!m.active) continue;
     add(m.id); add(m.type); add(m.tier); add(m.x); add(m.z); add(m.yaw); add(m.hp); add(m.state); add(m.timer);
     add(m.target); add(m.strikeTarget); add(m.thinkTimer); add(m.direct ? 1 : 0); add(m.alive ? 1 : 0); add(m.lastHitBy);
-    add(m.sight ? 1 : 0); add(m.bestDist); add(m.stuck); add(m.calm);
+    add(m.sight ? 1 : 0); add(m.bestDist); add(m.stuck); add(m.calm); add(m.anchor ? 1 : 0); add(m.ringS);
   }
   hashMechFlow(pool.mechFlow, add);
 }

@@ -155,7 +155,8 @@ export class ModelLibrary {
       for (const mesh of meshes) {
         if (Array.isArray(mesh.material)) continue;   // the RTS map GLBs have one material per primitive
         parts.push({ geometry: mesh.geometry, material: mesh.material,
-          matrix: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld), glow: isGlowMaterial(mesh.material) });
+          matrix: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld),
+          glow: isGlowMaterial(mesh.material) && !mesh.material.userData?.detailAtlas });   // atlas facades are no glow parts
       }
       out.set(key, { file: e.file, root: e.root, parts });
     }

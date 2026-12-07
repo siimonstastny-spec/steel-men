@@ -42,6 +42,9 @@ export const MATCH_TEAMS = 2;
 /** Fewest mechs of a free-for-all round when the mode does not say (balance.modes.<id>.minMechs) */
 export const FFA_MIN_MECHS = 2;
 
+/** [C29a] Map choice "random" (battle setup / lobby state): picked from the mode's arenas each round outside the simulation */
+export const RANDOM_ARENA = 'random';
+
 const ID_RE = /^[a-z0-9_-]+$/i;
 const MAX_GOAL_KILLS = 1000;   // sanity cap of options.goal.kills (it may come from a profile / the network)
 
@@ -140,6 +143,64 @@ export function modeLimits(balance, mode) {
   return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, coop: false, minMechs, maxMechs, maxTeamSize };
 }
 
+// ---- [C29a] map choice: balance.modes.<id>.arenas = the maps a mode may run on (menu order); `arena` stays the default
+
+/** Arena ids a mode may run on: balance.modes.<id>.arenas (valid ids, no repeats), else [arena]; [] = unknown mode */
+export function modeArenas(balance, mode) {
+  const m = balance?.modes?.[mode];
+  if (!m || typeof m !== 'object') return [];
+  const out = [];
+  if (Array.isArray(m.arenas)) {
+    for (const id of m.arenas) if (typeof id === 'string' && ID_RE.test(id) && id !== RANDOM_ARENA && !out.includes(id)) out.push(id);
+  }
+  if (out.length === 0 && typeof m.arena === 'string') out.push(m.arena);
+  return out;
+}
+
+/**
+ * Formats whose modes offer the map choice in the menus (C29a: duel + free for all). Co-op (Defense) keeps its default map
+ * for now: its `arenas` (C36) only let debug pages reach the old arena. Add MATCH_FORMAT.COOP here to offer it too.
+ */
+const ARENA_CHOICE_FORMATS = Object.freeze([MATCH_FORMAT.TEAMS, MATCH_FORMAT.FFA]);
+
+/** Does the mode offer a map choice (an `arenas` list with more than one map, a format of ARENA_CHOICE_FORMATS)? */
+export function hasArenaChoice(balance, mode) {
+  if (!Array.isArray(balance?.modes?.[mode]?.arenas) || modeArenas(balance, mode).length < 2) return false;
+  const lim = modeLimits(balance, mode);
+  return !!lim && ARENA_CHOICE_FORMATS.includes(lim.format);
+}
+
+/** Maps the menus offer for a mode (order of `arenas`): modeArenas with a choice, else only the default arena */
+export function choiceArenas(balance, mode) {
+  const ids = modeArenas(balance, mode);
+  if (hasArenaChoice(balance, mode)) return ids;
+  const def = balance?.modes?.[mode]?.arena;
+  return ids.includes(def) ? [def] : ids.slice(0, 1);
+}
+
+/** Arena ids a choice may end on: [choice] when the menus offer it, else (RANDOM_ARENA / unknown) every offered map */
+export function arenaChoiceIds(balance, mode, choice) {
+  const ids = choiceArenas(balance, mode);
+  return ids.includes(choice) ? [choice] : ids;
+}
+
+/** The choice kept for `mode`: the same map when its menu offers it, else RANDOM_ARENA (a mode change in the menus) */
+export const keepArenaChoice = (balance, mode, choice) => (hasArenaChoice(balance, mode) && choiceArenas(balance, mode).includes(choice)
+  ? choice : RANDOM_ARENA);
+
+/**
+ * A concrete arena id for a choice: the choice when the mode has it, else one of the mode's arenas picked with
+ * `random01()` (a number in [0, 1); callers outside the simulation pass Math.random, tests an Rng). null = unknown mode.
+ */
+export function pickArena(balance, mode, choice, random01) {
+  const ids = arenaChoiceIds(balance, mode, choice);
+  if (ids.length === 0) return null;
+  if (ids.length === 1) return ids[0];
+  const r = Number(random01?.());
+  const i = Number.isFinite(r) ? Math.floor(r * ids.length) : 0;
+  return ids[Math.min(ids.length - 1, Math.max(0, i))];
+}
+
 /**
  * @param {object} balance   parsed data/balance.json (modes, ai.difficulty, mechs)
  * @param {string} [mode]    'targets' | 'duel' (settings.arenaMode); default balance.defaultMode
@@ -193,7 +254,8 @@ export function resolveMatch(balance, mode, options) {
   }
   return {
     mode: id,
-    arena: typeof o.arena === 'string' && ID_RE.test(o.arena) ? o.arena : m.arena,
+    // [C29a] only a map of the mode (modeArenas): an id from a profile / the network must not load a foreign file
+    arena: typeof o.arena === 'string' && ID_RE.test(o.arena) && modeArenas(balance, id).includes(o.arena) ? o.arena : m.arena,
     playerMech: teamMechs ? teamMechs[0].mech : playerMech,
     playerWeapons: teamMechs ? teamMechs[0].weapons : playerWeapons,   // null = the player mech's own loadout
     enemyMech,

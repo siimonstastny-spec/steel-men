@@ -16,13 +16,14 @@ export const UI_SCALE = {
 export const BOOT = { maxReloads: 3, reloadDelayMs: 500, sessionKey: 'steelMenCrew.bootAttempts' };
 
 /** Tabs of the Settings screen in display order (i18n: settings.tab.<id>) */
-export const SETTINGS_TABS = Object.freeze(['game', 'graphics', 'audio', 'controls', 'keys']);
+export const SETTINGS_TABS = Object.freeze(['game', 'graphics', 'audio', 'controls', 'keys', 'profile']);   // [C34] profile = transfer code
 /** Factor of a 0-1 value shown as a percentage (sliders) */
 export const PERCENT_SCALE = 100;
 
 /** In-game Settings (block C11): the Settings screen opened from the pause menu over the running arena (src/game/PauseSettings.js) */
 export const INGAME_SETTINGS = Object.freeze({
-  hiddenTabs: Object.freeze(['game']),                   // language: the arena texts are built at mount, a change would show half-and-half
+  hiddenTabs: Object.freeze(['game', 'profile']),        // language: the arena texts are built at mount, a change would show half-and-half;
+                                                         // [C34] profile: importing progress in the middle of a match makes no sense
   nextStartOptions: Object.freeze(['effectDensity']),    // graphics options that apply only in part at once (hint under them, i18n settings.graphics.adv.<key>.nextStart)
   layoutKeys: Object.freeze(['touchScale', 'leftHanded', 'touchFireButtons']),   // controls that change the touch layout / the HUD side
   zIndex: 32,                                            // above the pause card (BOOT_VIEW.overlayZIndex 31) and the cockpit start overlay

@@ -13,6 +13,11 @@
 // the mech can strafe), the torso aims at the monster's centre with the difficulty's aim error (x aimErrorShare), guns
 // fire inside the fire cone (x fireConeShare), melee arms swing at any monster in reach in front, missiles lock monsters.
 // Tuning: rules.ai (ARENA_AI, shared walking parameters) and rules.defense.ai (ARENA_DEFENSE.ai); difficulty from balance.
+// C36: an arena with guardPosts (world.defense.guardPosts) replaces the guardDistance post: the mechs are split over the
+// gate posts whose portals are open (D'Hondt on the number of open portals per gate, in mech index order - the player
+// takes the first share), the bot faces the post's yaw there and chases within postLeash of it; when a monster gets
+// closer to the building along the flow field than every guarded gate (breachMargin), the gate bots fall back to the
+// post without portals (the square) until no such monster has lived for breachHoldSeconds.
 
 import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
@@ -21,7 +26,7 @@ import { WEAPON_KIND } from '../sim/world.js';
 import { LOCK, lockWeapon } from '../sim/lock.js';
 import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
-import { distToBox } from '../sim/defenseWorld.js';
+import { distToBox, flowDistance } from '../sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../sim/collision.js';
 import { detourPoint, lineOfSight, steer } from './navigation.js';
 
@@ -45,6 +50,9 @@ export class DefenseBrain {
     this.rng = new Rng(0);
     this.hit = createHit();
     this.way = { x: 0, z: 0 };   // scratch: the point walked to this tick (goal or a detour corner)
+    const posts = sim.world.defense.guardPosts ?? [];
+    this.postWeight = new Float64Array(Math.max(1, posts.length));   // scratch: open portals per post (choosePost)
+    this.postCount = new Int32Array(Math.max(1, posts.length));      // scratch: mechs given to each post
     this.reset(sim);
   }
 
@@ -72,6 +80,13 @@ export class DefenseBrain {
     this.wanderTimer = 0;
     this.lockTimer = 0;
     this.postMask = -1;        // sim.defense.openMask the post was chosen for (-1 = choose now)
+    // C36 arena guard posts (-1 = none / not chosen)
+    this.gatePost = -1;        // index of the gate post given to this mech
+    this.fallbackPost = -1;    // index of the post without portals (the square)
+    this.postIndex = -1;       // post held now (gatePost, or fallbackPost while breached)
+    this.breach = false;       // a monster got past every guarded gate
+    this.breachHold = 0;       // s the breach still holds after the last such monster (C36 QA: no flicker between posts)
+    this.postYaw = NaN;       // facing at the post (NaN = none: the old guardDistance post)
     this.updatePost(sim);
     this.goalX = this.postX; this.goalZ = this.postZ;
   }
@@ -79,12 +94,19 @@ export class DefenseBrain {
   /**
    * Guard post: guardDistance from the building towards the open portal nearest to the bot's spawn side (by mech index
    * when it spawns at the centre); chosen again whenever another portal opens (sim.defense.openMask).
+   * C36: an arena with guardPosts uses those instead (choosePost / applyPost).
    */
   updatePost(sim) {
     const m = this.mech;
     const core = sim.core;
     const d = sim.defense;
     this.postMask = d.openMask;
+    const posts = sim.world.defense.guardPosts ?? [];
+    if (posts.length > 0) {
+      this.choosePost(sim, posts);
+      if (this.applyPost(posts)) return;
+    }
+    this.postYaw = NaN;
     let ux = m.spawn.x - core.x, uz = m.spawn.z - core.z;
     let ul = Math.sqrt(ux * ux + uz * uz);
     if (ul < EPS) {
@@ -106,6 +128,75 @@ export class DefenseBrain {
     this.postZ = core.z + bz * this.dcfg.guardDistance;
   }
 
+  /**
+   * C36: the gate post of this mech - the posts weighted by their open portals, the mechs 0..index handed out one by one
+   * to the post with the highest weight / (mechs given + 1) (ties: lower index); no gate with an open portal = the
+   * fallback post.
+   */
+  choosePost(sim, posts) {
+    const open = sim.defense.openMask;
+    const w = this.postWeight, n = this.postCount;
+    let any = false;
+    this.fallbackPost = -1;
+    for (let i = 0; i < posts.length; i++) {
+      const ps = posts[i].portals;
+      let k = 0;
+      for (let j = 0; j < ps.length; j++) if ((open & (1 << ps[j])) !== 0) k++;
+      w[i] = k;
+      n[i] = 0;
+      if (k > 0) any = true;
+      if (ps.length === 0 && this.fallbackPost < 0) this.fallbackPost = i;
+    }
+    if (!any) { this.gatePost = this.fallbackPost; return; }
+    let pick = -1;
+    for (let r = 0; r <= this.mech.index; r++) {
+      pick = -1;
+      let best = 0;
+      for (let i = 0; i < posts.length; i++) {
+        const q = w[i] / (n[i] + 1);
+        if (q > best + EPS) { best = q; pick = i; }
+      }
+      n[pick]++;
+    }
+    this.gatePost = pick;
+  }
+
+  /** C36: holds the gate post, or the fallback while breached; false = no usable post (the old guardDistance post) */
+  applyPost(posts) {
+    const i = this.breach && this.fallbackPost >= 0 ? this.fallbackPost : this.gatePost;
+    this.postIndex = i;
+    if (i < 0) return false;
+    const p = posts[i];
+    this.postX = p.x;
+    this.postZ = p.z;
+    this.postYaw = p.yaw;
+    return true;
+  }
+
+  /**
+   * C36: a living monster nearer to the building along the flow field than every gate post with an open portal
+   * (- breachMargin) got through: the gate bots fall back (each thinkSeconds; back to the gate once none has been left
+   * for breachHoldSeconds)
+   */
+  checkBreach(sim, posts) {
+    let breach = false;
+    if (this.gatePost >= 0 && this.gatePost !== this.fallbackPost && this.fallbackPost >= 0) {
+      let limit = Infinity;
+      for (let i = 0; i < posts.length; i++) if (this.postWeight[i] > 0 && posts[i].flow < limit) limit = posts[i].flow;
+      limit -= this.dcfg.breachMargin;
+      const flow = sim.world.defense.flow;
+      const list = sim.monsters.list;
+      for (let i = 0; i < list.length && !breach; i++) {
+        const o = list[i];
+        if (o.alive && flowDistance(flow, o.x, o.z) < limit) breach = true;
+      }
+      // C36 QA hysteresis: falls back at once, goes back to the gate only after breachHoldSeconds without such a monster
+      if (breach) this.breachHold = this.dcfg.breachHoldSeconds;
+      else if (this.breach) { this.breachHold -= this.cfg.thinkSeconds; breach = this.breachHold > 0; }
+    } else this.breachHold = 0;
+    if (breach !== this.breach) { this.breach = breach; this.applyPost(posts); }
+  }
+
   hash(add) {
     add(this.rng.state & 0xffff); add(this.rng.state >>> 16);
     add(this.target); add(this.targetId); add(this.visible ? 1 : 0); add(this.seeTime); add(this.targetDist);
@@ -114,6 +205,7 @@ export class DefenseBrain {
     add(this.errTargetYaw); add(this.errTargetPitch); add(this.wanderTimer); add(this.lockTimer);
     add(this.goalX); add(this.goalZ); add(this.hunt); add(this.huntId);
     add(this.postX); add(this.postZ); add(this.postMask);
+    add(this.gatePost); add(this.fallbackPost); add(this.postIndex); add(this.breach ? 1 : 0); add(this.breachHold);
   }
 
   /** Every arm still attached is a melee weapon (walks right at monsters) */
@@ -236,6 +328,8 @@ export class DefenseBrain {
     const m = this.mech;
     const dc = this.dcfg;
     const core = sim.core;
+    const posts = sim.world.defense.guardPosts ?? [];
+    if (posts.length > 0) this.checkBreach(sim, posts);   // C36
     let gx = this.postX, gz = this.postZ;
     const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
     const h = this.hunt >= 0 ? sim.monsters.list[this.hunt] : null;
@@ -255,10 +349,13 @@ export class DefenseBrain {
     } else if (h && h.alive && h.id === this.huntId) {   // out of sight: walk to it (round the building), fight on sight
       gx = h.x; gz = h.z;
     }
-    // leash: never further than `leash` from the building
-    const cx = gx - core.x, cz = gz - core.z;
+    // leash: never further than `leash` from the building (C36: postLeash from the arena guard post held)
+    const onPost = this.postIndex >= 0;
+    const ax = onPost ? this.postX : core.x, az = onPost ? this.postZ : core.z;
+    const leash = onPost ? dc.postLeash : dc.leash;
+    const cx = gx - ax, cz = gz - az;
     const cl = Math.sqrt(cx * cx + cz * cz);
-    if (cl > dc.leash) { gx = core.x + (cx / cl) * dc.leash; gz = core.z + (cz / cl) * dc.leash; }
+    if (cl > leash) { gx = ax + (cx / cl) * leash; gz = az + (cz / cl) * leash; }
     // a goal inside the building / a wall (backing off behind it): moved out to where the mech fits
     const p = this.way;
     p.x = gx; p.z = gz;
@@ -292,7 +389,9 @@ export class DefenseBrain {
       if (t && m.def.strafeSpeed > 0) { this.strafeTowards(cmd, threat, heading); return; }
     }
     const reverse = walk && !Number.isNaN(threat) && Math.abs(angleDiff(threat, heading)) > k.reverse;
-    const standYaw = Number.isNaN(threat) ? m.legYaw : threat;
+    // standing: face the threat; at an arena guard post (C36) its yaw, else keep the legs
+    const atPost = !Number.isNaN(this.postYaw) && this.goalX === this.postX && this.goalZ === this.postZ;
+    const standYaw = !Number.isNaN(threat) ? threat : atPost ? this.postYaw : m.legYaw;
     const legHeading = reverse ? wrapAngle(heading + Math.PI) : (walk ? heading : standYaw);
     const diff = angleDiff(m.legYaw, legHeading);
     cmd.turn = clamp(-diff * c.turnGain, -1, 1);

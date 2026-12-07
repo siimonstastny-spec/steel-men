@@ -116,10 +116,13 @@ export function createMech(spawn, index) {
     // it dealt to monsters, monsterXp / monsterCredits = the killed monsters' xp / credits x their tier's reward (block
     // C26 pays them), deaths = times it was destroyed. Per type / tier counts: stats.monsterKillsByType[type] /
     // monsterKillsByTier[tier] (arrays added by the Defense mode only, src/sim/defense.js).
+    // Block C33 (achievements): partsLost = own parts destroyed (any source, the core included), monsterKillsMelee = monsters
+    // this mech killed with the last hit of a melee weapon (weapon.type 'melee' of the data, src/sim/monsters.js).
     stats: {
       shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0,
       targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0,
       monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0,
+      partsLost: 0, monsterKillsMelee: 0,   // [C33]
     },
     protect: 0,           // block C24: s of damage protection left after a respawn (damage.js ignores hits meanwhile)
   };
@@ -131,6 +134,7 @@ export function resetMechStats(s) {
   s.shots = 0; s.hits = 0; s.kills = 0; s.damageTaken = 0; s.damageDealt = 0; s.partsDestroyed = 0;
   s.targetsDestroyed = 0; s.partsLegs = 0; s.partsTorso = 0; s.partsArm = 0;
   s.monsterKills = 0; s.bossKills = 0; s.monsterDamage = 0; s.monsterXp = 0; s.monsterCredits = 0; s.deaths = 0;
+  s.partsLost = 0; s.monsterKillsMelee = 0;   // [C33]
   if (s.monsterKillsByType) s.monsterKillsByType.fill(0);
   if (s.monsterKillsByTier) s.monsterKillsByTier.fill(0);
 }

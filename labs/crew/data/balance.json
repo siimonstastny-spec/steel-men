@@ -5,6 +5,7 @@
     "targets": { "arena": "targets", "playerMech": "standard", "targets": true, "roundEndDelay": 2 },
     "duel": {
       "arena": "duel",
+      "arenas": ["duel", "district7"],
       "playerMech": "standard",
       "enemyMech": "gunner",
       "enemyMechs": ["gunner", "brawler", "lancer"],
@@ -21,6 +22,7 @@
     "ffa": {
       "_comment": "Block C20: free for all - every mech on its own, the last one standing wins (no respawn). format 'ffa' (duel = 'teams'); maxMechs = most mechs in a round (slots, phone performance), minMechs = fewest; enemies = bots beside the player without options.mechs (tests, offline); spawns from the arena's ffaSpawns. roundTimeLimit (s, also duel; 0 = none) applies to network team / free-for-all rounds only (single player vs. AI unchanged): then the FFA mech standing with the most kills wins (tie: more damage dealt), a team match the team with more mechs standing (tie: more HP left).",
       "arena": "duel",
+      "arenas": ["duel", "district7"],
       "format": "ffa",
       "playerMech": "standard",
       "enemyMechs": ["gunner", "brawler", "lancer", "standard"],
@@ -32,8 +34,9 @@
       "roundTimeLimit": 360
     },
     "defense": {
-      "_comment": "Block C24: Defense - 1..4 mechs in co-op (format 'coop', all team 0) defend the building against endless monster waves (data/defense.json, loaded as balance.defense). Cannot be won: the round ends when the building falls (sim.result = lose, sim.defense.wave = the wave reached); destroyed mechs respawn. allies = bot allies beside the player without options.mechs (empty slots), allyMechs = their mechs in turn; spawns from the arena's coopSpawns. No time limit.",
-      "arena": "defense",
+      "_comment": "Block C24: Defense - 1..4 mechs in co-op (format 'coop', all team 0) defend the building against endless monster waves (data/defense.json, loaded as balance.defense). Cannot be won: the round ends when the building falls (sim.result = lose, sim.defense.wave = the wave reached); destroyed mechs respawn. allies = bot allies beside the player without options.mechs (empty slots), allyMechs = their mechs in turn; spawns from the arena's coopSpawns. No time limit. Block C36: the default map is forefield (Předpolí); no map choice yet (C29). debugArenas = maps local play may still load through options.arena (src/game/Arena.js, dev/arena.html?mode=defense&arena=defense): the old ring arena, kept for tests; never offered in menus or online.",
+      "arena": "forefield",
+      "debugArenas": ["defense"],
       "format": "coop",
       "playerMech": "standard",
       "allyMechs": ["brawler", "gunner", "lancer"],

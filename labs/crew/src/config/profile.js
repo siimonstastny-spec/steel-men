@@ -11,6 +11,27 @@ export const PROFILE = {
   version: 1,
 };
 
+/**
+ * [C34] Transfer code of the profile (src/core/ProfileTransfer.js, Settings -> Profile): the player's progress as text, to continue on
+ * another device. Code = prefix + formatVersion + encoding flag + '.' + base64url data + '.' + CRC32 (8 hex) of everything before it.
+ * Data = JSON { v: PROFILE.version, savedAt (ISO), data: { <keys> } }, deflate-raw compressed where the browser can.
+ * `keys` = the profile keys that travel (settings never do: every device keeps its own); a new key also needs its cleaner in the
+ * transfer section of Profile.js (TRANSFER_CLEANERS).
+ */
+export const PROFILE_TRANSFER = Object.freeze({
+  prefix: 'SMC',
+  formatVersion: 1,
+  separator: '.',
+  encodings: Object.freeze({ deflate: '', plain: 'p' }),   // flag right after the version: 'SMC1.' compressed, 'SMC1p.' plain JSON
+  compression: 'deflate-raw',                               // CompressionStream format
+  checksumHexLength: 8,                                     // CRC32 as 8 lowercase hex digits
+  keys: Object.freeze(['pilots', 'cosmetics', 'achievements']),   // [C33] achievements of the device travel too
+  backupKey: `${STORAGE_PREFIX}profileBackup`,              // the profile before the last import (restoreProfileBackup)
+  maxInputLength: 120_000,                                  // longer pasted text is refused without decoding (tooLong)
+  maxJsonLength: 262_144,                                   // decompressed data limit in bytes (a bigger result = corrupt)
+  quoteChars: '"\'`„“”‚‘’«»‹›',                             // stripped around a pasted code (messengers add them)
+});
+
 /** Defaults of the player settings saved in the profile (see the Settings screen) */
 export const SETTINGS_DEFAULTS = {
   language: null,                 // null = detect from the browser the first time
@@ -21,5 +42,6 @@ export const SETTINGS_DEFAULTS = {
   // from the device on the first run, afterwards only the player changes it
   graphics: { quality: 'full', version: GRAPHICS.settingsVersion, advanced: { ...GRAPHICS.presets.full } },
   ui: { fullscreenOffered: false },   // the one-time "turn on full screen" offer was dealt with
-  arena: { mode: ARENA_MENU.defaultMode, enemies: ARENA_MENU.enemies.default, difficulty: ARENA_MENU.defaultDifficulty },   // last battle setup (Play screen)
+  // last battle setup (Play screen); same keys and order as cleanArena of Profile.js ([C26] allies: Defense ally bots)
+  arena: { mode: ARENA_MENU.defaultMode, enemies: ARENA_MENU.enemies.default, allies: ARENA_MENU.allies.default, difficulty: ARENA_MENU.defaultDifficulty },
 };

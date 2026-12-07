@@ -140,7 +140,9 @@ export class MonstersView {
       const h = Math.max(1e-3, t.height);
       return clamp(t.radius / h / this.typeFam[i].footprint, cfg.widthMin, cfg.widthMax);
     });
-    this.fxScale = def.types.map((t) => Math.max(0.5, t.view?.scale ?? 1));
+    this.fxScale = def.types.map((t) => Math.max(0.5, t.view?.scale ?? 1));   // death particle count
+    // death particle size / throw from the real height (C31: view.scale is relative to the thrall, whose size changed)
+    this.fxSize = def.types.map((t) => Math.max(0.5, t.height / cfg.fxRefHeight));
 
     // blob shadows
     const bc = cfg.blob;
@@ -275,7 +277,7 @@ export class MonstersView {
         const y = t.height * 0.5;
         const k = this.fxScale[e.b];
         const boss = e.v === 1;
-        fx.splat(e.x, y, e.z, (boss ? cfg.bossDeathIchor : cfg.deathIchor) * k, this.ichorColor[e.b], k);
+        fx.splat(e.x, y, e.z, (boss ? cfg.bossDeathIchor : cfg.deathIchor) * k, this.ichorColor[e.b], this.fxSize[e.b]);
         fx.burst(e.x, y, e.z, (boss ? cfg.bossDeathSparks : cfg.deathSparks) * k);
         break;
       }

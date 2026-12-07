@@ -8,11 +8,24 @@
 // their cross-sections are constant). Static parts are merged per material on layout (PartBatch); the two shutter
 // plates move (same x / y scale, teeth interlock at the seam); the glow* lenses follow setLights. Load error =
 // placeholders.
+// Block C32: the faction's helmet from inside (helmet.glb, COCKPIT_HELMET) replaces frame.glb: domes, dome tab, cabin
+// lights (level full), plus the mask edges with the nose plate (level light), only the shutter (level clear). Parts
+// keep their file depth around the reference plane (built for the eye at the camera origin), x stretched to the
+// aspect ratio by the C30 formulas (docs/notes/c30-helmet-models.md, Zapojení 3); the helmet is rigid (no bob lag).
+// Every glow* (lights, visor lines) follows setLights; the shutter plates work as frame.glb's. A missing / incomplete
+// helmet loads frame.glb (then the placeholders); in level clear those show only their shutter too.
+// Block C37: the helmet formulas come from the cockpit layout (COCKPIT_LAYOUTS[layout].helmet): Venus adds ear
+// crescents beyond the side edges (their segments light one by one: the left ear = the shield, read from the screens'
+// readout, which the HUD painter fills), capsule walls at the side edges (level full) and a lower dome in level full.
+// A missing / incomplete helmet of another layout tries the Earth helmet first (COCKPIT_MODELS.helmet, Earth formulas),
+// then frame.glb.
 
 import * as THREE from 'three';
-import { clamp } from '../sim/math.js';
+import { DEG_TO_RAD, clamp } from '../sim/math.js';
 import { disposeCockpitScene, loadCockpitPart } from './cockpit/cockpitModels.js';
 import { GLOW_PREFIX, PartBatch, addPartMeshes, collectPart, findPart, paintScene } from './cockpit/modelParts.js';
+import { litOf } from './cockpit/hudValues.js';
+import { COCKPIT_DATA, COCKPIT_HELMET, COCKPIT_LAYOUTS, COCKPIT_MODELS } from '../config.js';
 
 const FRAME_RENDER_ORDER = 10;
 const SHUTTER_TOOTH_PER_OVERLAP = 2;   // model shutter teeth are 2 x COCKPIT_TOP.shutterOverlap deep (c12 note)
@@ -37,15 +50,25 @@ export class CockpitFrame {
    * @param {THREE.PerspectiveCamera} camera
    * @param {object} cfg COCKPIT_FRAME
    * @param {object} [top] COCKPIT_TOP (block C10); without it no canopy / shutter
-   * @param {{ modelPath?: string, teamColor?: number }} [opts] frame.glb (COCKPIT_MODELS.frame, null = placeholders;
-   *   used only with `top`), paint of its team* materials
+   * @param {{ modelPath?: string, helmetPath?: string, teamColor?: number, level?: string, layout?: string,
+   *   screens?: object }} [opts] frame.glb (COCKPIT_MODELS.frame, null = placeholders; used only with `top`), [C32] the
+   *   faction's helmet.glb (tried first, frame.glb on a load error), paint of their team* materials, HUD level
+   *   ('full' | 'light' | 'clear'), [C37] cockpit layout (COCKPIT_LAYOUTS key: helmet formulas), the cockpit screens
+   *   (cockpit/screens.js; their readout lights the ear gauges, null = dark)
    */
-  constructor(camera, cfg, top = null, { modelPath = null, teamColor = null } = {}) {
+  constructor(camera, cfg, top = null, { modelPath = null, helmetPath = null, teamColor = null, level = 'full',
+    layout = null, screens = null } = {}) {
     this.cfg = cfg;
     this.topCfg = top;
     this.camera = camera;
     this.disposed = false;
     this.model = null;           // C12: loaded parts (applyModel), null = placeholders
+    this.helmet = null;          // [C32] loaded helmet parts (applyHelmet)
+    this.H = COCKPIT_HELMET;     // [C37] helmet formulas of the loaded helmet (its layout)
+    this.screens = screens;      // [C37] readout of the ear gauges
+    this.earLit = null;          // [C37] lit segments per ear (cached)
+    this.earLamps = null;        // [C37] { on, off, base } materials of the ear segments
+    this.level = level;
     this.modelScene = null;
     this.ownedMats = [];
     this.glowMats = [];          // { mat, base } of the cabin light lenses
@@ -84,7 +107,183 @@ export class CockpitFrame {
     this.hh = 1;
     this.hw = 1;
     camera.add(this.group);
-    if (modelPath && top) loadCockpitPart(modelPath).then((scene) => this.applyModel(scene, teamColor));
+    this.syncPlaceholders();
+    if (!top) return;
+    const fallback = () => { if (modelPath && !this.disposed) loadCockpitPart(modelPath).then((scene) => this.applyModel(scene, teamColor)); };
+    // [C37] the layout's helmet, then (another layout) the Earth helmet with the Earth formulas, then frame.glb
+    const H = (COCKPIT_LAYOUTS[layout] ?? COCKPIT_LAYOUTS[COCKPIT_DATA.layout])?.helmet ?? COCKPIT_HELMET;
+    const tries = [];
+    if (helmetPath) tries.push({ path: helmetPath, H });
+    if (H !== COCKPIT_HELMET && COCKPIT_MODELS.helmet) tries.push({ path: COCKPIT_MODELS.helmet, H: COCKPIT_HELMET });
+    const next = (i) => {
+      if (this.disposed) return;
+      if (i >= tries.length) { fallback(); return; }
+      const last = i === tries.length - 1;
+      loadCockpitPart(tries[i].path).then((scene) => { if (!this.applyHelmet(scene, teamColor, tries[i].H, last)) next(i + 1); });
+    };
+    next(0);
+  }
+
+  // ------------------------------------------------------------------------------------------------ HUD level (C32)
+
+  /** HUD level: which helmet / frame parts show (the shutter always works); re-lays the parts out, loads nothing */
+  setLevel(level) {
+    if (level === this.level) return;
+    this.level = level;
+    this.syncPlaceholders();
+    this.layout();
+  }
+
+  /** Placeholder boxes (no model yet / at all): struts, top bar, roof, lights only outside level clear */
+  syncPlaceholders() {
+    const on = !this.model && !this.helmet && this.level !== 'clear';
+    for (const m of this.parts) if (!this.plates?.includes(m)) m.visible = on;
+  }
+
+  /**
+   * helmet.glb loaded: collects the parts (COCKPIT_HELMET names), paints team* materials, builds the shutter plates,
+   * hides the placeholders. Returns false (nothing kept) when it is missing / incomplete: the caller loads frame.glb.
+   */
+  applyHelmet(scene, teamColor, H = COCKPIT_HELMET, last = true) {
+    if (!scene) return false;
+    if (this.disposed) { disposeCockpitScene(scene); return true; }
+    const owned = [];
+    paintScene(scene, teamColor, owned);
+    const ears = H.ears ?? [], walls = H.walls ?? [];
+    const names = [...H.domes, ...H.edges, ...H.fixed, ...H.lights, ...ears, ...walls];
+    // [C37] ear segments light one by one: drawn apart from the ear's static part
+    const segNodes = ears.map((n) => {
+      const ear = findPart(scene, n);
+      const list = [];
+      for (let i = 0; i < (H.earSegments ?? 0); i++) { const s = findPart(ear, `${n}_seg_${i}`); if (s) list.push(s); }
+      return list;
+    });
+    const parts = {};
+    for (let e = 0; e < names.length; e++) {
+      const n = names[e];
+      const node = findPart(scene, n);
+      const ei = ears.indexOf(n);
+      const p = collectPart(node, ei >= 0 ? segNodes[ei] : null);
+      if (p) p.pos = new THREE.Vector3().setFromMatrixPosition(node.matrixWorld);   // file position (three axes)
+      parts[n] = p;
+    }
+    const plates = H.plates.map((n) => collectPart(findPart(scene, n)));
+    const segsOk = segNodes.every((l) => l.length === H.earSegments && l.every((s) => s.isMesh));
+    if (names.some((n) => !parts[n] || !parts[n].meshes.length) || plates.some((p) => !p || !p.meshes.length) || !segsOk) {
+      console.warn(last ? '[crew] helmet model incomplete, frame.glb used' : '[crew] helmet model incomplete, Earth helmet used');
+      for (const m of owned) m.dispose();
+      disposeCockpitScene(scene);
+      return false;
+    }
+    this.H = H;
+    this.ownedMats.push(...owned);
+    this.modelScene = scene;
+    // every glow* (cabin lights, visor lines, tab / nose lines) follows the cabin power
+    const seen = new Set();
+    for (const p of Object.values(parts)) for (const s of p.meshes) {
+      if (seen.has(s.material) || !GLOW_PREFIX.test(s.material.name ?? '')) continue;
+      seen.add(s.material);
+      this.glowMats.push({ mat: s.material, base: s.material.emissiveIntensity ?? 1 });
+    }
+    const M = { parts, plates };
+    M.plateGroups = plates.map((p) => {
+      const g = new THREE.Group();
+      g.name = p.node.name.replace(/_\d+$/, '');
+      g.visible = false;
+      addPartMeshes(p, g, null, FRAME_RENDER_ORDER);
+      this.group.add(g);
+      return g;
+    });
+    M.batch = new PartBatch(this.group, FRAME_RENDER_ORDER);
+    // [C37] ear segments: one group per ear (placed like its ear), each segment swaps between a lit and an unlit clone
+    M.ears = null;
+    if (ears.length) {
+      const src = segNodes[0][0].material;
+      const on = src.clone(), off = src.clone();
+      this.ownedMats.push(on, off);
+      this.earLamps = { on, off, base: src.emissiveIntensity ?? 1 };
+      M.ears = segNodes.map((list, e) => {
+        const g = new THREE.Group();
+        g.name = `${ears[e]}_segments`;
+        g.visible = false;
+        const earNode = parts[ears[e]].node;
+        const segs = list.map((s) => {
+          const m = new THREE.Mesh(s.geometry, off);
+          _mat.copy(earNode.matrixWorld).invert().multiply(s.matrixWorld);   // segment in its ear's node space
+          _mat.decompose(m.position, m.quaternion, m.scale);
+          m.renderOrder = FRAME_RENDER_ORDER;
+          m.frustumCulled = false;
+          g.add(m);
+          return m;
+        });
+        this.group.add(g);
+        return { name: ears[e], group: g, segs, gauge: H.earGauges?.[e] ?? null };
+      });
+      this.earLit = new Int8Array(ears.length).fill(-1);
+    }
+    this.helmet = M;
+    // the placeholder shutter plates may be shown closed already (the boot sequence runs before the load ends): from now
+    // on the helmet's own plates are the shutter (shutterModel)
+    for (const p of this.plates ?? []) p.visible = false;
+    this.syncPlaceholders();
+    this.group.position.y = 0;   // rigid (setBob)
+    this.setLights(this.lightLevel);
+    this.layout();
+    return true;
+  }
+
+  /** Helmet parts of the current level, stretched to the aspect ratio by the C30 formulas (end of layout) */
+  layoutHelmet() {
+    const H = this.H, M = this.helmet, cam = this.camera;
+    const s = Math.tan((cam.fov * DEG_TO_RAD) / 2) / Math.tan((H.refFovDeg * DEG_TO_RAD) / 2);   // other fov: x / y
+    const hw = H.refHalfHeight * cam.aspect;                                                  // reference units
+    const k = hw / H.refHalfWidth;
+    const kk = (hw - H.edgeInnerX) / (H.refHalfWidth - H.edgeInnerX);
+    const list = H.levels[this.level] ?? H.levels.full;
+    const drop = this.level === 'full' ? H.fullDrop : null;   // [C37] Venus: the dome group lower in level full
+    const b = M.batch;
+    b.begin();
+    for (const name of list) {
+      const p = M.parts[name];
+      const P = p.pos;
+      const z = P.z - H.refDepth;
+      const y = (P.y + (drop && drop.parts.includes(name) ? drop.y : 0)) * s;
+      const side = Math.sign(P.x);
+      if (H.domes.includes(name)) b.add(p, placed(P.x * k * s, y, z, 0, k * s, s, 1));
+      else if (H.edges.includes(name)) {
+        const xin = side * H.edgeInnerX;
+        b.add(p, placed((xin + (P.x - xin) * kk) * s, y, z, 0, kk * s, s, 1));
+      } else if (H.lights.includes(name)) b.add(p, placed(side * H.lightX * hw * s, y, z, 0, s, s, 1));
+      else if (H.ears?.includes(name)) b.add(p, placed(side * (hw + H.earOutside) * s, y, z, 0, s, s, 1));   // [C37]
+      else if (H.walls?.includes(name)) b.add(p, placed((P.x - side * (H.refHalfWidth - hw)) * s, y, z, 0, s, s, 1));
+      else b.add(p, placed(P.x * s, y, z, 0, s, s, 1));
+    }
+    b.end();
+    if (M.ears) {   // [C37] segment groups follow their ears
+      for (const e of M.ears) {
+        const P = M.parts[e.name].pos;
+        e.group.visible = list.includes(e.name);
+        e.group.position.set(Math.sign(P.x) * (hw + H.earOutside) * s, P.y * s, P.z - H.refDepth);
+        e.group.scale.set(s, s, 1);
+      }
+    }
+  }
+
+  /**
+   * [C37] Ear gauges from the screens' readout (shield share; a null gauge stays dark). Called every frame from setBob;
+   * swaps materials only when a lit count changed.
+   */
+  syncEars() {
+    const M = this.helmet;
+    const rd = this.screens?.readout;
+    for (let i = 0; i < M.ears.length; i++) {
+      const e = M.ears[i];
+      if (!e.group.visible) continue;
+      const lit = e.gauge === 'shield' && rd ? litOf(rd.shield, e.segs.length) : 0;
+      if (lit === this.earLit[i]) continue;
+      this.earLit[i] = lit;
+      for (let j = 0; j < e.segs.length; j++) e.segs[j].material = j < lit ? this.earLamps.on : this.earLamps.off;
+    }
   }
 
   /**
@@ -188,7 +387,11 @@ export class CockpitFrame {
       l.scale.set(t.lightSize.x, t.lightSize.y, t.lightSize.z);
       l.position.set((i === 0 ? -1 : 1) * t.lightX * hw, roofBottom + t.lightSize.y, -d + sw / 2);
     }
-    if (this.model) this.layoutModel(lean, sideH, roofBottom, roofH);
+    if (this.helmet) this.layoutHelmet();   // [C32]
+    else if (this.model) {
+      if (this.level !== 'clear') this.layoutModel(lean, sideH, roofBottom, roofH);
+      else { this.model.batch.begin(); this.model.batch.end(); }   // [C32] level clear: only the shutter
+    }
     this.setShutter(this.shutter);
   }
 
@@ -204,7 +407,7 @@ export class CockpitFrame {
     const d = this.cfg.depth - t.shutterDepthShift;
     const ph = hh + t.shutterOverlap;               // plate height: half the view + the overlap
     const travel = (1 - this.shutter) * ph * t.shutterOverscan;
-    if (this.model) { this.shutterModel(hh, hw, d); return; }
+    if (this.model || this.helmet) { this.shutterModel(hh, hw, d); return; }
     for (let i = 0; i < 2; i++) {
       const p = this.plates[i];
       const dir = i === 0 ? 1 : -1;                  // top plate comes down, bottom plate comes up
@@ -221,13 +424,14 @@ export class CockpitFrame {
    */
   shutterModel(hh, hw, d) {
     const t = this.topCfg;
-    const [top, bottom] = this.model.plates;
+    const M = this.helmet ?? this.model;   // [C32] the helmet's plates are frame.glb's
+    const [top, bottom] = M.plates;
     const tooth = SHUTTER_TOOTH_PER_OVERLAP * t.shutterOverlap;   // model units (m at scale 1)
     const plateH = sizeY(top);
     const sy = hh / (plateH - tooth / 2);
     const sx = (2 * hw * t.shutterOverscan) / sizeX(top);
     const travel = (1 - this.shutter) * plateH * sy * t.shutterOverscan;
-    const groups = this.model.plateGroups;
+    const groups = M.plateGroups;
     // top plate: its tooth tips (box min y) at -tooth / 2 of the seam; bottom plate mirrored (tips at box max y)
     groups[0].position.set(0, (-top.box.min.y - tooth / 2) * sy + travel, -d);
     groups[1].position.set(0, (-bottom.box.max.y + tooth / 2) * sy - travel, -d);
@@ -242,11 +446,17 @@ export class CockpitFrame {
     this.lightLevel = clamp(k, 0, 1);
     if (this.lightMat) this.lightMat.emissiveIntensity = this.lightLevel * this.topCfg.lightEmissive;
     for (const g of this.glowMats) g.mat.emissiveIntensity = g.base * this.lightLevel;   // C12 model lenses
+    const el = this.earLamps;   // [C37] ear segments: lit = full glow, unlit = lampOff of it (both x the cabin power)
+    if (el) {
+      el.on.emissiveIntensity = el.base * this.lightLevel;
+      el.off.emissiveIntensity = el.base * this.lightLevel * (this.H.lampOff ?? 0);
+    }
   }
 
-  /** Bob offset of the head (camera space, metres): the frame lags by `factor` of it */
+  /** Bob offset of the head (camera space, metres): the frame lags by `factor` of it. [C37] Once per frame: ear gauges */
   setBob(offsetY, factor) {
-    this.group.position.y = -offsetY * factor;
+    this.group.position.y = -offsetY * (this.helmet ? this.H.bobFactor : factor);   // [C32] helmet: rigid
+    if (this.helmet?.ears) this.syncEars();
   }
 
   dispose() {
@@ -256,10 +466,14 @@ export class CockpitFrame {
     this.material.dispose();
     for (const m of this.extraMats) m.dispose();
     if (this.model) this.model.batch.dispose();   // merged copies (own geometries)
+    if (this.helmet) this.helmet.batch.dispose(); // [C32]
     for (const m of this.ownedMats) m.dispose();
     this.ownedMats.length = 0;
     disposeCockpitScene(this.modelScene);         // loaded geometries / materials the shutter plates share
     this.modelScene = null;
     this.model = null;
+    this.helmet = null;
+    this.earLamps = null;          // [C37] its clones were in ownedMats
+    this.screens = null;
   }
 }

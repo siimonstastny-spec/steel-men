@@ -1,16 +1,18 @@
-// STEEL MEN: Crew - Settings screen (tabs: Game, Graphics, Audio, Controls, Keys). Edits go to a draft (SettingsDraft.js);
+// STEEL MEN: Crew - Settings screen (tabs: Game, Graphics, Audio, Controls, Keys, [C34] Profile = transfer code, an immediate action
+// outside the draft: SettingsProfile.js). Edits go to a draft (SettingsDraft.js);
 // the Save button writes them to the player profile (src/core/Profile.js) and applies them. Leaving with unsaved
 // changes asks: Save / Discard / Back (ChoiceDialog.js). Cut down from the RTS settings screen.
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js';
 import {
   AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, INGAME_SETTINGS, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS,
-  LEGS_MODES, MOUSE_BUTTONS, PERCENT_SCALE, SETTINGS_TABS,
+  LEGS_MODES, MOUSE_BUTTONS, PERCENT_SCALE, SETTINGS_TABS, HUD_LEVELS,
 } from '../config.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { REMAPPABLE, keyLabel, mouseCode } from './SettingsKeybindings.js';
 import { SettingsDraft, fullscreenAvailable, isFullscreen } from './SettingsDraft.js';
 import { choiceDialog } from './ChoiceDialog.js';
+import { SettingsProfile } from './SettingsProfile.js';   // [C34] Profile tab: transfer code
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -30,6 +32,7 @@ export class SettingsScreen {
     this.fullscreenRefused = false; // the browser / iframe refused requestFullscreen (hint shown in the Graphics tab)
     this.swallowClick = false;      // the click that ends a mouse press used to bind a mouse button must not press anything
     this.draft = new SettingsDraft();
+    this.profilePanel = new SettingsProfile();   // [C34] an immediate action, outside the draft
     this.onCaptureKey = (e) => this.#onKey(e);
     this.onCaptureMouse = (e) => this.#onMouse(e);
     this.onCaptureClick = (e) => { if (this.swallowClick) { e.preventDefault(); e.stopPropagation(); } };
@@ -65,7 +68,7 @@ export class SettingsScreen {
   }
 
   /** Called by the menu when the screen is opened */
-  open() { this.listening = null; this.message = ''; this.fullscreenRefused = false; this.draft.discard(); this.render(); }
+  open() { this.listening = null; this.message = ''; this.fullscreenRefused = false; this.draft.discard(); this.profilePanel.invalidate(); this.render(); }
 
   /** Save button: applies the draft */
   save() {
@@ -89,6 +92,7 @@ export class SettingsScreen {
     window.removeEventListener('click', this.onCaptureClick, true);
     window.removeEventListener('contextmenu', this.onContextMenu, true);
     if (typeof this.offLanguage === 'function') this.offLanguage();
+    this.profilePanel.dispose();
     this.#detach();
   }
 
@@ -133,10 +137,18 @@ export class SettingsScreen {
         <button class="menu-btn" data-action="back">${t('common.back')}</button>
         <button class="menu-btn primary" data-action="save" ${this.draft.dirty ? '' : 'disabled'}>${t('settings.save')}</button>
       </div>`;
+    // [C34] the Profile panel fills its own container (it keeps its state across redraws)
+    if (this.tab === 'profile') this.profilePanel.mount(this.el.querySelector('[data-role="profile-panel"]'));
+    else this.profilePanel.unmount();
   }
 
   #panel() {
-    return { game: this.#game, graphics: this.#graphics, audio: this.#audio, controls: this.#controls, keys: this.#keys }[this.tab].call(this);
+    return { game: this.#game, graphics: this.#graphics, audio: this.#audio, controls: this.#controls, keys: this.#keys, profile: this.#profile }[this.tab].call(this);
+  }
+
+  /** [C34] Profile: the transfer code (src/ui/SettingsProfile.js draws it into this container) */
+  #profile() {
+    return '<div class="settings-profile" data-role="profile-panel"></div>';
   }
 
   // ---------- panels ----------
@@ -235,6 +247,9 @@ export class SettingsScreen {
       <label class="setting-row"><span>${t('settings.controls.aimAssist')}</span>
         <select data-path="controls.aimAssist" data-type="string">${AIM_ASSIST_LEVELS.map((m) =>
           `<option value="${m}" ${m === c.aimAssist ? 'selected' : ''}>${esc(t(`settings.controls.aimAssist.${m}`))}</option>`).join('')}</select></label>
+      <label class="setting-row"><span>${t('settings.controls.hudLevel')}</span>
+        <select data-path="controls.hudLevel" data-type="string">${HUD_LEVELS.map((m) =>
+          `<option value="${m}" ${m === c.hudLevel ? 'selected' : ''}>${esc(t(`settings.controls.hudLevel.${m}`))}</option>`).join('')}</select></label>
       ${this.#check('controls.touchFireButtons', t('settings.controls.touchFireButtons'), c.touchFireButtons)}
       ${this.#slider('controls.touchSens', t('settings.controls.touchSens'), c.touchSens, R.touchSens)}
       ${this.#slider('controls.touchScale', t('settings.controls.touchScale'), c.touchScale, R.touchScale)}
@@ -275,7 +290,10 @@ export class SettingsScreen {
     const btn = e.target.closest('button');
     if (!btn) return;
     const d = btn.dataset;
-    if (d.tab) { this.tab = d.tab; this.listening = null; this.message = ''; this.render(); }
+    if (d.tab) {
+      if (d.tab === 'profile' && this.tab !== 'profile') this.profilePanel.invalidate();   // [C34] a fresh code each time the tab opens
+      this.tab = d.tab; this.listening = null; this.message = ''; this.render();
+    }
     else if (d.action === 'back') this.requestLeave();
     else if (d.action === 'save') this.save();
     else if (d.keyAction !== undefined) {

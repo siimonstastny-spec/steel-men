@@ -144,6 +144,7 @@ export class NetMirror {
       to.damageDealt = from.damageDealt; to.damageTaken = from.damageTaken;
       to.targetsDestroyed = from.targetsDestroyed; to.partsLegs = from.partsLegs;   // [C15] pilot XP of a client
       to.partsTorso = from.partsTorso; to.partsArm = from.partsArm;
+      to.partsLost = from.partsLost;   // [C33] achievements of a client (protocol v10)
     }
     sim.stats.ticks = snap.tick;
     if (sim.defense && snap.defense.present) this.#applyDefense(snap.defense);
@@ -165,6 +166,7 @@ export class NetMirror {
       const from = d.mech[i], m = sim.mechs[i], to = m.stats;
       to.monsterKills = from.monsterKills; to.bossKills = from.bossKills; to.monsterDamage = from.monsterDamage;
       to.monsterXp = from.monsterXp; to.monsterCredits = from.monsterCredits; to.deaths = from.deaths;
+      to.monsterKillsMelee = from.monsterKillsMelee;   // [C33] (protocol v10)
       m.protect = from.protect;
     }
     const own = sim.player.stats;

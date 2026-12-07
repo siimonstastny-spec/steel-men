@@ -9,6 +9,7 @@
 //   world.dispose();         // merged geometries (the library's source geometries / the materials are not touched)
 import * as THREE from 'three';
 import { flattenPiece, quarterTurns, placementBounds, turnXZ } from './mapLayout.js';
+import { MAP_EDGE } from '../../config.js';   // [C36] edge sides / corners
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
@@ -36,6 +37,9 @@ export function piecesToLoad(catalog, placements) {
 /**
  * Edge placements: `tiles` wall tiles per side (scaled along their own x to fill the side exactly; local +z faces the
  * arena, the face nearest the arena on the border + flush) and a corner block outside each corner.
+ * [C36] Per side (MAP_EDGE.sides): edge.sides.<north|south|east|west> = { wall?, tiles?, flush? } replaces the default
+ * edge.wall / edge.tiles on that side (wall null = nothing there; flush = extra metres outwards); edge.corners = the
+ * corners that get edge.corner (['nw', 'ne', 'se', 'sw'] ids, default all). Without them every side is the same.
  * Pure data [{ piece, x, z, rot, scale, sx }] (sx = extra scale along the piece's local x).
  */
 export function edgePlacements(catalog, arena, flush) {
@@ -43,30 +47,33 @@ export function edgePlacements(catalog, arena, flush) {
   if (!e) return [];
   const half = arena.size / 2;
   const out = [];
-  if (e.wall) {
-    const b = placementBounds(catalog, { piece: e.wall, x: 0, z: 0, rot: 0 });
+  for (const side of MAP_EDGE.sides) {
+    const own = e.sides?.[side.id];
+    const wall = own && 'wall' in own ? own.wall : e.wall;
+    if (!wall) continue;
+    const b = placementBounds(catalog, { piece: wall, x: 0, z: 0, rot: 0 });
     const len = b.maxX - b.minX;
-    const tiles = Math.max(1, e.tiles ?? Math.round(arena.size / len));
+    const tiles = Math.max(1, (own && 'wall' in own ? own.tiles : e.tiles) ?? Math.round(arena.size / len));
     const sx = arena.size / (tiles * len);
     const cx = (b.minX + b.maxX) / 2 * sx, cz = (b.minZ + b.maxZ) / 2;   // bounds centre (scaled) in the tile frame
     const depth = b.maxZ - b.minZ;
     const step = arena.size / tiles;
-    // side: quarter turns (local +z towards the arena centre), outward normal (nx, nz)
-    for (const [rot, nx, nz] of [[0, 0, -1], [180, 0, 1], [270, 1, 0], [90, -1, 0]]) {
-      turnXZ(cx, cz, rot / 90, _t);
-      const fixed = half + flush + depth / 2;   // bounds centre this far out from the arena centre
-      for (let i = 0; i < tiles; i++) {
-        const c = -half + (i + 0.5) * step;      // along the side
-        const wx = nx !== 0 ? nx * fixed : c, wz = nz !== 0 ? nz * fixed : c;
-        out.push({ piece: e.wall, x: wx - _t.x, z: wz - _t.z, rot, scale: 1, sx });
-      }
+    turnXZ(cx, cz, side.rot / 90, _t);
+    const fixed = half + flush + (own?.flush ?? 0) + depth / 2;   // bounds centre this far out from the arena centre
+    for (let i = 0; i < tiles; i++) {
+      const c = -half + (i + 0.5) * step;      // along the side
+      const wx = side.nx !== 0 ? side.nx * fixed : c, wz = side.nz !== 0 ? side.nz * fixed : c;
+      out.push({ piece: wall, x: wx - _t.x, z: wz - _t.z, rot: side.rot, scale: 1, sx });
     }
   }
   if (e.corner) {
     const b = placementBounds(catalog, { piece: e.corner, x: 0, z: 0, rot: 0 });
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     const ox = half + flush + (b.maxX - b.minX) / 2, oz = half + flush + (b.maxZ - b.minZ) / 2;
-    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) out.push({ piece: e.corner, x: sx * ox - cx, z: sz * oz - cz, rot: 0, scale: 1 });
+    for (const k of MAP_EDGE.corners) {
+      if (Array.isArray(e.corners) && !e.corners.includes(k.id)) continue;
+      out.push({ piece: e.corner, x: k.sx * ox - cx, z: k.sz * oz - cz, rot: 0, scale: 1 });
+    }
   }
   return out;
 }

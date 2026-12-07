@@ -109,9 +109,14 @@ export const ARENA_AI = {
  */
 export const ARENA_DEFENSE = {
   flowCell: 4,                 // flow field grid towards the building (m per cell)
-  flowClearance: 2.0,          // obstacles grow by this for the flow field (about a common monster's radius)
-  separationCell: 7,           // spatial hash of the monster spacing (m; >= 2 x the largest common monster radius)
+  flowClearance: 3.6,          // obstacles grow by this for the flow field (about a common monster's radius, C31: 3.2-3.8)
+  separationCell: 11,          // spatial hash of the monster spacing (m; >= 2 x the largest common monster radius, brute 5.2)
   separationShare: 0.5,        // a monster moves this share of an overlap with another monster per tick
+  // C31 QA: a monster that strikes (windup / attack / recover) or stands within its strike distance of its mech target is
+  // anchored - monsters behind it give way completely instead of pushing it into the mech, and slide round it sideways
+  spreadShare: 0.5,            // ... sideways slide per tick round an anchored monster, as a share of the overlap
+  mechGapMargin: 1.0,          // melee monsters keep (strike distance - this) from every mech, not just body contact
+                               // (seen from the cockpit they stay above the consoles; the fist reach 7 m still hits them)
   thinkSeconds: 0.25,          // monsters re-check their target this often (staggered by pool slot)
   strikeSeconds: 0.15,         // 'attack' state after the wind-up (the strike pose; damage lands at its start)
   dyingSeconds: 0.9,           // a killed monster stays this long (state 'dying', not hittable) for the death animation
@@ -129,9 +134,24 @@ export const ARENA_DEFENSE = {
   giveUpSeconds: 8,            // ... no progress this long (kiting / unreachable mech): back to the building ...
   calmSeconds: 6,              // ... ignoring mechs (aggro and hits) for this long
   nearCoreMargin: 3,           // a ranged monster chasing a mech strikes the building when its edge is this close to it
+  // C36 QA: melee monsters going for the building spread round it (a place each on a ring round its box, the nearest
+  // free one) instead of queueing behind the ones that already strike it
+  coreSlotBand: 8,             // ... once their edge is within strike reach + this of the building (m; nearer than any
+                               // obstacle beyond the ring: they walk to their place straight, not by the flow field) ...
+  coreSlotGap: 1,              // ... they head for their place this far beyond their radius from the wall (front row) ...
+  coreSlotSpacing: 1.05,       // ... places of two monsters at least (sum of their radii) x this apart along the ring ...
+  coreSlotStep: 2,             // ... the nearest free place is searched in steps of this many metres ...
+  coreSlotLead: 10,            // ... and they head at most this far ahead along the ring at a time (round the corners)
+  coreSlotRingRef: 5,          // the ring's corners count as quarter circles of this radius (m) in the place coordinate
   ai: {
-    guardDistance: 26,         // bots hold this far from the building centre (spread around it by mech index)
+    guardDistance: 32,         // bots hold this far from the building centre (towards the open portals; C31: out of the
+                               // strike distance of monsters hitting the building, which stand ~19 m from its centre)
     leash: 62,                 // bots never chase a monster further than this from the building
+    // C36: an arena with guardPosts (data/arenas/<id>.json): bots hold the gates the open portals' monsters go through
+    postLeash: 62,             // ... then they never chase further than this from their current post (not the building)
+    breachMargin: 3,           // a monster this many flow cells closer to the building than every guarded gate post got
+                               // through: the gate bots fall back to the arena's fallback post (the square) until it is gone
+    breachHoldSeconds: 4,      // ... and none has been past the gates for this long (C36 QA: no flicker between the posts)
     arriveDistance: 4,         // a goal point closer than this is reached
     detourMargin: 2.5,         // an obstacle in the way is rounded by its corner this far beyond the mech radius
     coreThreatRadius: 45,      // monsters this close to the building count as threatening it ...
@@ -139,11 +159,12 @@ export const ARENA_DEFENSE = {
     targetingMeShare: 0.5,     // a monster after this bot counts as this much nearer
     bossShare: 0.85,           // a boss counts as this much nearer
     bossAvoidMargin: 8,        // bots keep this far beyond a boss' reach (they back off, still firing)
-    preferredRange: 24,        // ranged bots walk up to monsters until this distance ...
-    minRange: 10,              // ... and back off when one is closer: guns reach pitchDownDeg (20) down only, so they pass
-                               // over / beside a common monster within ~9 m of the mech centre (runner the worst; the
-                               // muzzles sit 3 m to the sides and converge >= aimMinDistance away); melee arms swing there
-    aimErrorShare: 0.45,       // x the difficulty's aim error (monsters are small targets)
+    preferredRange: 26,        // ranged bots walk up to monsters until this distance ...
+    minRange: 15,              // ... and back off when one is closer: just beyond a common melee monster's strike distance
+                               // (mech radius + its radius + attack range: runner 13.0, thrall 13.6, brute 15.8 - C31);
+                               // the guns hit every common monster from here (its top stands above the 20-degree pitch
+                               // limit); melee arms swing at monsters closer than this
+    aimErrorShare: 0.6,        // x the difficulty's aim error (C24 0.45 for monsters half as big; C31 kept the hit rate)
     fireConeShare: 0.6,        // x the difficulty's fire cone
     meleeSlack: 1.5,           // melee: swing when the monster is within reach + this
   },
@@ -535,7 +556,9 @@ export const DEFENSE_VIEW = {
     pulseHz: 5, max: 6 },
   // blob shadow under every monster (graphics option DEFENSE_GRAPHICS.*.blobShadows)
   blob: { color: 0x000000, opacity: 0.32, share: 1.25, lift: 0.04, segments: 14 },
-  // particles (EffectsView.splat / burst) of hits and deaths; x the type's view.scale for the death burst
+  // particles (EffectsView.splat / burst) of hits and deaths; the death burst: count x the type's view.scale (size
+  // relative to the thrall), particle size / throw x the type's height / fxRefHeight
+  fxRefHeight: 4.5,          // C31: monster height the EffectsView ichor sizes were tuned on (the C24 thrall)
   hitIchor: 3,
   beamIchorShare: 0.25,      // laser beam hits (every tick) splash only this share of the time
   fireIchor: 4,              // glow splash at the mouth / hands of a spitter / caster when it fires

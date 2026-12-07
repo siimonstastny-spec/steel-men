@@ -30,7 +30,7 @@
 // `players` 1..maxMechs of the mode and the arena's coopSpawns), but every mech is team 0 and starts at
 // arena.coopSpawns[i] (mech order). Bots off: at least one human (the host).
 
-import { resolveMatch, modeLimits, MATCH_FORMAT, MATCH_TEAMS, FFA_MIN_MECHS, COOP_MIN_MECHS } from '../sim/match.js';
+import { resolveMatch, modeLimits, MATCH_FORMAT, MATCH_TEAMS, FFA_MIN_MECHS, COOP_MIN_MECHS, RANDOM_ARENA } from '../sim/match.js';
 import { NET_LOBBY, NET_QUANT, NET_LIMITS, NET, NET_LOADOUT } from '../config/net.js';
 import { ARENA_SPAWN } from '../config/arena.js';   // [C27] maxPerZone (lobby limits of arenas with spawn zones)
 import { zoneCount } from '../sim/spawnZones.js';
@@ -157,6 +157,7 @@ export const SETUP_ERROR = Object.freeze({
   players: 'net.error.players',             // [C20] free for all: player count outside the mode's / arena's range
   needPlayers: 'net.error.needPlayers',     // [C20] bots off: fewer humans than the mode's minimum (2)
   teamEmpty: 'net.error.teamEmpty',         // [C20] bots off: a team without a human
+  arena: 'net.error.arena',                 // [C29a] the chosen map is not one of the mode's (balance.modes.<id>.arenas)
 });
 
 /** [C20] Player range of a slot-list mode: { min, max } (mode minMechs / maxMechs, arena ffaSpawns - [C26] co-op:
@@ -179,6 +180,39 @@ export function maxTeamSize(balance, mode, arenaData) {
   const perTeam = zoneCount(arenaData) > 0 ? ARENA_SPAWN.maxPerZone
     : Array.isArray(spawns) && spawns.length >= 2 ? Math.min(spawns[0]?.length ?? 0, spawns[1]?.length ?? 0) : 0;
   return Math.min(m.maxTeamSize ?? 0, perTeam, NET_LOBBY.teamSlots);
+}
+
+/**
+ * [C29a] Most bots of a single-player round (player + bots against it) the mode and the arena allow: the mode's
+ * maxEnemies, the arena's enemySpawns ([C27] spawn zones: zones x ARENA_SPAWN.maxPerZone minus the player).
+ */
+export function soloMaxEnemies(balance, mode, arenaData) {
+  const m = balance?.modes?.[mode];
+  if (!m) return 0;
+  const zones = zoneCount(arenaData);
+  const spawns = zones > 0 ? zones * ARENA_SPAWN.maxPerZone - 1
+    : (Array.isArray(arenaData?.enemySpawns) ? arenaData.enemySpawns.length : 0);
+  return Math.max(0, Math.min(m.maxEnemies ?? 0, spawns));
+}
+
+/**
+ * [C29a] Limits of a map choice: the arena data of every map the choice may end on (one map, or all of the mode for
+ * RANDOM_ARENA) -> the smallest of each limit, so a setup valid here is valid on whichever map is picked.
+ * { range: ffaPlayerRange | null, maxTeamSize, soloMaxEnemies }; null = no arena data.
+ */
+export function arenaChoiceLimits(balance, mode, arenaDataList) {
+  const list = Array.isArray(arenaDataList) ? arenaDataList.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  let range = null;
+  let team = Infinity;
+  let solo = Infinity;
+  for (const a of list) {
+    const r = ffaPlayerRange(balance, mode, a);
+    if (r) range = range ? { min: r.min, max: Math.min(range.max, r.max) } : r;
+    team = Math.min(team, maxTeamSize(balance, mode, a));
+    solo = Math.min(solo, soloMaxEnemies(balance, mode, a));
+  }
+  return { range, maxTeamSize: team, soloMaxEnemies: solo };
 }
 
 /**
@@ -222,11 +256,13 @@ export function matchOptions(slots, difficulty, mechIds = null, ffa = false) {
  * @param {object} arenaData  parsed data/arenas/<id>.json of the mode's arena
  * @param {object} lobby      { mode, difficulty, sizes: [a, b], format?, players?, bots?, slots: [{ slot, peerId|null, name }] (8) }
  * @param {string} hostId     the host's peer id (its slot is mech 0)
- * @param {object} [loadouts] { catalog, loadoutOf: (peerId) => raw loadout | null } (block C7c; none = default mechs)
+ * @param {object} [loadouts] { catalog, loadoutOf: (peerId) => raw loadout | null } (block C7c; none = default mechs),
+ *                            [C29a] arena: the concrete arena id of this round (the host decides RANDOM_ARENA before);
+ *                            missing = lobby.arena when concrete, else the mode's default arena. arenaData must be its data.
  * @returns {{ ok: true, match, balance, mechs: [{ mech, slot, team, peerId|null, name, bot, host, loadout|null }] }
  *   | { ok: false, error }}  balance = the base balance + the accepted loadouts (the match runs on it)
  */
-export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, loadoutOf = null } = {}) {
+export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, loadoutOf = null, arena = null } = {}) {
   if (!NET_LOBBY.netModes.includes(lobby.mode) || !balance.modes?.[lobby.mode]) return { ok: false, error: SETUP_ERROR.mode };
   const ffa = isFfa(lobby);
   const coop = isCoop(lobby);   // [C26]
@@ -255,7 +291,13 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
   }
   const raw = order.map((slot) => (peerOf(slot) && loadoutOf ? acceptLoadout(catalog, loadoutOf(peerOf(slot))) : null));
   const lb = loadoutBalance(balance, catalog, raw);
-  const match = resolveMatch(lb.balance, lobby.mode, matchOptions(order, lobby.difficulty, lb.mechIds, lobby.format));
+  // [C29a] the round's map: must be one of the mode's (resolveMatch falls back to the default for any other)
+  const arenaId = typeof arena === 'string' && arena !== RANDOM_ARENA ? arena
+    : (typeof lobby.arena === 'string' && lobby.arena !== RANDOM_ARENA ? lobby.arena : null);
+  const options = matchOptions(order, lobby.difficulty, lb.mechIds, lobby.format);
+  if (arenaId) options.arena = arenaId;
+  const match = resolveMatch(lb.balance, lobby.mode, options);
+  if (arenaId && match.arena !== arenaId) return { ok: false, error: SETUP_ERROR.arena };
   if (!matchFits(match, lobby.format, order.length)) {
     return { ok: false, error: list ? SETUP_ERROR.players : SETUP_ERROR.teamSize };
   }

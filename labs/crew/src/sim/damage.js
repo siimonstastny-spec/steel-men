@@ -213,6 +213,7 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   const pe = sim.events.push(EV.PART_DESTROYED, mech.index, pi, 0, mech.x, 0, mech.z);
   if (pe) pe.d = shooter;
   if (enemy) countPart(enemy.stats, def.parts[pi].role);
+  mech.stats.partsLost++;   // [C33] own part lost, whoever destroyed it (achievements "untouched")
   if (pi === def.corePart) { destroyMech(sim, mech, shooter); return true; }
   return false;
 }

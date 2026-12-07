@@ -9,6 +9,12 @@ import { ARENA_MENU, CREW_VERSION, GAME_NAME, GAME_NAME_SEPARATOR, MENU } from '
 import { HANGAR_BACK, HANGAR_SCREENS } from '../config/loadout.js';   // [C6] until config.js re-exports it
 import { PILOT_BACK, PILOT_SCREENS } from '../config/pilots.js';      // [C14] until config.js re-exports it
 import { getActivePilot, getArenaSetup, getProgress, onPilotChange, saveArenaSetup, setPilotFactions, updatePilot, updateProgress } from '../core/Profile.js';
+import { getAchievements, getProfile, onProgressChange, updateAchievements } from '../core/Profile.js';   // [C33]
+import { ACHIEVEMENT_SCREENS } from '../config/achievements.js';                                       // [C33] until config.js re-exports it
+import { applyRound, syncFromProfile } from '../achievements/achievements.js';                          // [C33]
+import { achievementsNow, loadAchievements } from '../achievements/data.js';
+import { AchievementToast } from './AchievementToast.js';
+import { AchievementsScreen } from './AchievementsScreen.js';
 import { roundAward } from '../progression/award.js';            // [C15] pilot XP after a round
 import { applyXp } from '../progression/progression.js';
 import { awardWorthShowing, showXpSummary } from './PilotXpSummary.js';
@@ -31,9 +37,25 @@ import { pilotCardHtml } from './PilotFormat.js';             // [C14]
 import { COSMETICS_BACK, COSMETICS_SCREENS } from '../config/cosmetics.js';   // [C18] until config.js re-exports it
 import { CosmeticsScreen } from './CosmeticsScreen.js';                        // [C18]
 import { setMatchCosmetics } from '../cosmetics/matchCosmetics.js';
-import { netCosmetics } from '../net/matchSetup.js';
+import { netCosmetics, soloMaxEnemies } from '../net/matchSetup.js';
+import { arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena, RANDOM_ARENA } from '../sim/match.js';   // [C29a] map choice
+import { arenaDataNow, arenaName, loadArenasData } from './ArenaDataCache.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+/**
+ * [C29a] Most bots of a single-player round on a map choice of `mode`: the smallest soloMaxEnemies over the maps the choice
+ * may end on (RANDOM_ARENA: all of the mode), null while any of their arena data is not loaded (the menu range applies).
+ */
+function choiceSoloMax(balance, mode, choice) {
+  let max = Infinity;
+  for (const id of arenaChoiceIds(balance, mode, choice)) {
+    const a = arenaDataNow(id);
+    if (!a) return null;
+    max = Math.min(max, soloMaxEnemies(balance, mode, a));
+  }
+  return Number.isFinite(max) ? max : null;
+}
 
 /** [C26] balance.modes id of Defense (co-op against monster waves) */
 const DEFENSE_MODE = 'defense';
@@ -66,6 +88,12 @@ export class MainMenu {
     this.offLanguage = onLanguageChange(() => this.#render());
     this.offPilots = onPilotChange(() => this.#renderPilotCard());   // [C14]
     this.disposed = false;
+    // [C33] achievements: toasts over the menu (a click opens the Achievements screen); kind 'state' follows the progress
+    // (missions done, parts bought, wave record, pilot switch, import) and is checked once the data is loaded (retroactive)
+    this.toast = new AchievementToast({ host: document.body, onOpen: () => this.show('achievements') });
+    this.syncQueued = false;
+    this.offProgress = onProgressChange(() => this.#queueAchievementSync());
+    loadAchievements().then(() => { if (!this.disposed) this.#syncAchievements(); });
     this.#render();
     // [C14] the catalog tells the pilots which factions exist; without a pilot the New pilot screen opens by itself (#pilotGate)
     ensureHangarData().then((d) => {
@@ -100,6 +128,7 @@ export class MainMenu {
     screen = this.#pilotGate(screen);   // [C14]
     const prev = this.screen;
     this.el.hidden = !screen;
+    this.toast?.setPaused(!screen);   // [C33] no achievement toast during a match: the queue waits for the menu
     if (!screen) { this.#syncHangarScreens(null); return; }   // the arena is shown: previews and key listeners of the hangar stop
     this.screen = screen;
     this.el.dataset.screen = screen; // frame width per screen (menu.css)
@@ -107,7 +136,7 @@ export class MainMenu {
     if (screen === 'settings' && prev !== 'settings') this.settingsScreen?.open();
     if (screen === 'credits') this.el.querySelector('[data-screen="credits"] [data-action="home"]')?.focus();
     this.#syncHangarScreens(screen);
-    if (screen === 'battle') ensureHangarData().then(() => { if (this.screen === 'battle') this.#renderBattle(); }).catch(() => {});   // [C6] loadout line
+    if (screen === 'battle') ensureHangarData().then(() => { if (this.screen === 'battle') { this.#renderBattle(); this.#loadBattleArenas(); } }).catch(() => {});   // [C6] loadout line, [C29a] maps
   }
 
   /** [C6] Opens the hangar-group screen named `screen` and closes the others (idempotent); null closes all */
@@ -144,6 +173,7 @@ export class MainMenu {
     this.pending = null;
     const wasNet = this.netPending || !!result?.net;   // [C7] a network match: back to the net screen, nothing is paid
     this.netPending = false;
+    if (!failed) this.#evaluateAchievements(result, mission?.id ?? null);   // [C33] every path (runs after the rewards below)
     if (!failed && isDefenseResult(result)) {   // [C26] Defense (single player / network): kills + waves, the wave record
       this.show(wasNet ? 'net' : 'home');
       this.#awardDefense(result);
@@ -219,6 +249,44 @@ export class MainMenu {
       defense: { summary: got.summary, record, games: got.games } });
   }
 
+  /**
+   * [C33] Achievements of the arena visit (src/achievements/achievements.js): counters, round and count kinds, then the profile
+   * values (a mission just done, the new wave record). Asynchronous (the data may still load), so it always runs after the
+   * rewards afterArena saves synchronously. Nothing for a round that never started (afterArena's failed) or without a result.
+   * @param {object} result  Arena.js roundResult  @param {string | null} mission  id of the mission played
+   */
+  #evaluateAchievements(result, mission) {
+    if (!result || typeof result !== 'object') return;
+    loadAchievements().then((data) => {
+      if (this.disposed || (data.achievements.length === 0 && Object.keys(data.counters).length === 0)) return;
+      const now = new Date().toISOString();
+      const round = applyRound(getAchievements(), data, result, { mission, now });
+      const state = syncFromProfile(round.state, data, getProfile(), { now });
+      updateAchievements(() => state.state);
+      this.toast?.push([...round.unlocked, ...state.unlocked]);
+    });
+  }
+
+  /** [C33] Kind 'state' after a progress change: once per burst of changes (an import or a round saves several at once) */
+  #queueAchievementSync() {
+    if (this.syncQueued) return;
+    this.syncQueued = true;
+    queueMicrotask(() => {
+      this.syncQueued = false;
+      if (!this.disposed) this.#syncAchievements();
+    });
+  }
+
+  /** [C33] Unlocks the 'state' achievements the profile reaches (saved only when something new unlocked) + their toasts */
+  #syncAchievements() {
+    const data = achievementsNow();
+    if (!data) return;
+    const r = syncFromProfile(getAchievements(), data, getProfile(), { now: new Date().toISOString() });
+    if (r.unlocked.length === 0) return;
+    updateAchievements(() => r.state);
+    this.toast?.push(r.unlocked);
+  }
+
   /** [C15] The XP summary dialog over the menu (free battle / network game), when the round gave anything; [C22] + credits */
   #showAward(award, credits = null) {
     if (awardWorthShowing(award) || credits) showXpSummary({ award, credits, catalog: hangarDataNow()?.catalog ?? null });
@@ -234,7 +302,39 @@ export class MainMenu {
     if (session.arenaMode === DEFENSE_MODE) {   // [C26] Defense: bot allies 0..3 + the monsters' difficulty
       session.arenaOptions = { ...session.arenaOptions, allies: defenseAllies(setup), difficulty: setup.difficulty };
     }
+    // [C29a] a mode with a map choice: always a concrete map - "random" is decided here, on every start from the menu
+    // (outside the simulation; a restart from the pause keeps the arena's map); bots capped by that map's spawns
+    if (hasArenaChoice(d.balance, session.arenaMode)) {
+      const arena = pickArena(d.balance, session.arenaMode, setup.arena, Math.random);
+      const opts = { ...session.arenaOptions, arena };
+      const data = arenaDataNow(arena);
+      if (data && Number.isInteger(opts.enemies)) {
+        opts.enemies = Math.max(ARENA_MENU.enemies.min, Math.min(opts.enemies, soloMaxEnemies(d.balance, session.arenaMode, data)));
+      }
+      session.arenaOptions = opts;
+    }
     return session;
+  }
+
+  /** [C29a] Loads the arena data of the battle mode's maps (bot limits per map), then redraws the battle screen */
+  #loadBattleArenas() {
+    const d = hangarDataNow();
+    const mode = getArenaSetup().mode;
+    if (!d || !hasArenaChoice(d.balance, mode)) return;
+    const ids = choiceArenas(d.balance, mode);
+    if (ids.every((id) => arenaDataNow(id))) return;
+    loadArenasData(ids).then(() => { if (!this.disposed && this.screen === 'battle') this.#renderBattle(); })
+      .catch((err) => console.warn('[crew] battle: arena data not loaded (menu bot range applies)', err));
+  }
+
+  /** [C29a] The map row of the battle screen ('' = the mode has no map choice / the data is not loaded yet) */
+  #mapRowHtml(s, choice) {
+    const balance = hangarDataNow()?.balance;
+    if (!balance || !hasArenaChoice(balance, s.mode)) return '';
+    const current = keepArenaChoice(balance, s.mode, s.arena);
+    const ids = [RANDOM_ARENA, ...choiceArenas(balance, s.mode)];
+    return `<div class="row-label">${t('battle.map')}</div>
+      <div class="factions battle-choices">${ids.map((id) => choice('arena', esc(id), id === current, esc(arenaName(id)))).join('')}</div>`;
   }
 
   /**
@@ -280,15 +380,21 @@ export class MainMenu {
     const defense = s.mode === DEFENSE_MODE;   // [C26] bot allies + difficulty (of the monsters)
     const range = (r) => Array.from({ length: r.max - r.min + 1 }, (_, i) => r.min + i);
     const allies = defenseAllies(s);
+    // [C29a] bots: the menu range, capped by the chosen map(s) once their data is loaded (random: the smallest of the mode)
+    const balance = hangarDataNow()?.balance;
+    const soloMax = balance && hasArenaChoice(balance, s.mode) ? choiceSoloMax(balance, s.mode, keepArenaChoice(balance, s.mode, s.arena)) : null;
+    const enemyRange = { min: A.enemies.min, max: Math.max(A.enemies.min, Math.min(A.enemies.max, soloMax ?? A.enemies.max)) };
+    const enemies = Math.min(s.enemies, enemyRange.max);
     return `
       <h2>${t('menu.battle')}</h2>
       ${this.#loadoutLine()}
       <div class="row-label">${t('menu.mode')}</div>
       <div class="factions battle-choices">${A.modes.map((m) => choice('mode', m, m === s.mode, t(`menu.mode.${m}`))).join('')}</div>
+      ${this.#mapRowHtml(s, choice)}
       <div ${duel || defense ? '' : 'hidden'}>
         <div ${duel ? '' : 'hidden'}>
           <div class="row-label">${t('menu.enemies')}</div>
-          <div class="factions battle-choices">${range(A.enemies).map((n) => choice('enemies', n, n === s.enemies, n)).join('')}</div>
+          <div class="factions battle-choices">${range(enemyRange).map((n) => choice('enemies', n, n === enemies, n)).join('')}</div>
         </div>
         <div ${defense ? '' : 'hidden'}>
           <div class="row-label">${t('menu.allies')}</div>
@@ -312,7 +418,7 @@ export class MainMenu {
   #attachHangar() {
     const section = (name) => this.el.querySelector(`[data-screen="${name}"]`);
     if (this.hangarScreens) {
-      for (const name of [...HANGAR_SCREENS, ...PILOT_SCREENS, ...COSMETICS_SCREENS]) this.hangarScreens[name].attach(section(name));   // [C14] pilot screens too, [C18] the shop
+      for (const name of [...HANGAR_SCREENS, ...PILOT_SCREENS, ...COSMETICS_SCREENS, ...ACHIEVEMENT_SCREENS]) this.hangarScreens[name].attach(section(name));   // [C14] pilot screens too, [C18] the shop, [C33] achievements
       return;
     }
     const navigate = (screen) => this.show(screen);
@@ -326,6 +432,7 @@ export class MainMenu {
       pilots: new PilotsScreen(section('pilots'), { navigate, onCreate: (slot) => this.#openCreate(slot) }),
       pilotCreate: new PilotCreateScreen(section('pilotCreate'), { navigate }),
       cosmetics: new CosmeticsScreen(section('cosmetics'), { navigate }),   // [C18] the cosmetics shop
+      achievements: new AchievementsScreen(section('achievements'), { navigate }),   // [C33]
     };
   }
 
@@ -354,6 +461,7 @@ export class MainMenu {
           <button class="menu-btn p9 cmp" data-action="cosmetics">${t('menu.cosmetics')}</button>
           <button class="menu-btn p9 cmp" data-action="play">${t('menu.play')}</button>
           <button class="menu-btn p9 cmp" data-action="net">${t('net.menu.title')}</button>
+          <button class="menu-btn p9 cmp" data-action="achievements">${t('menu.achievements')}</button>
           <button class="menu-btn p9 cmp" data-action="settings">${t('menu.settings')}</button>
           <button class="menu-btn p9 cmp" data-action="credits">${t('menu.credits')}</button>
           <button class="menu-btn p9 cmp" data-action="rts">${t('menu.backToRts')}</button>
@@ -370,6 +478,7 @@ export class MainMenu {
         <section class="menu-card pilots" data-screen="pilots"></section>
         <section class="menu-card pilots" data-screen="pilotCreate"></section>
         <section class="menu-card hangar cosmetics" data-screen="cosmetics"></section>
+        <section class="menu-card ach" data-screen="achievements"></section>
 
         <section class="menu-card settings" data-screen="settings"></section>
 
@@ -396,7 +505,14 @@ export class MainMenu {
     const btn = e.target.closest('button');
     const d = btn?.dataset ?? {};
     const action = d.action;
-    if (d.mode !== undefined) { saveArenaSetup({ mode: d.mode }); this.#renderBattle(); }
+    if (d.mode !== undefined) {
+      // [C29a] the map choice stays when the new mode offers it, else random (data not loaded yet: checked at start)
+      const balance = hangarDataNow()?.balance;
+      saveArenaSetup(balance ? { mode: d.mode, arena: keepArenaChoice(balance, d.mode, getArenaSetup().arena) } : { mode: d.mode });
+      this.#renderBattle();
+      this.#loadBattleArenas();
+    }
+    else if (d.arena !== undefined) { saveArenaSetup({ arena: d.arena }); this.#renderBattle(); }   // [C29a]
     else if (d.enemies !== undefined) { saveArenaSetup({ enemies: Number(d.enemies) }); this.#renderBattle(); }
     else if (d.allies !== undefined) { saveArenaSetup({ allies: Number(d.allies) }); this.#renderBattle(); }   // [C26]
     else if (d.difficulty !== undefined) { saveArenaSetup({ difficulty: d.difficulty }); this.#renderBattle(); }
@@ -404,6 +520,7 @@ export class MainMenu {
     else if (action === 'pilots') this.show('pilots');   // [C14]
     else if (action === 'cosmetics') this.show('cosmetics');   // [C18]
     else if (action === 'net') this.show('net');   // [C7]
+    else if (action === 'achievements') this.show('achievements');   // [C33]
     else if (action === 'play') this.show('battle');
     else if (action === 'start') { this.pending = null; this.#play(this.#freeSession()); }   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
     else if (action === 'settings') this.show('settings');
@@ -426,6 +543,9 @@ export class MainMenu {
     window.removeEventListener('keydown', this.onKeyDown);
     if (typeof this.offLanguage === 'function') this.offLanguage();
     this.offPilots?.();   // [C14]
+    this.offProgress?.();   // [C33]
+    this.toast?.dispose();
+    this.toast = null;
     this.settingsScreen?.dispose();
     this.settingsScreen = null;
     if (this.hangarScreens) for (const s of Object.values(this.hangarScreens)) s.dispose();   // [C6]

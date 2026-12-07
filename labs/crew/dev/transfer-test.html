@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – profile transfer test (dev)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="../src/ui/confirmDialog.css">
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8e0; }
+    #ui-host { position: absolute; left: -9999px; top: 0; width: 900px; height: 700px; }
+  </style>
+</head>
+<body>
+  <p>Block C34: profile transfer code (encode / decode, checksum, version, compression on and off, import with a backup, settings
+    untouched, Settings → Profile panel). Open through the local server (port 8090).
+    The page saves and restores the real profile (localStorage steelMenCrew.profile and steelMenCrew.profileBackup).</p>
+  <pre id="out">running…</pre>
+  <div id="ui-host"><section id="ui-profile"></section><section id="ui-settings"></section></div>
+  <script type="module" src="./transfer-test.js"></script>
+</body>
+</html>

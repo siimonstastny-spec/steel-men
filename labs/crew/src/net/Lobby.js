@@ -21,12 +21,15 @@
 // Block C20: the state also carries format ('teams' | 'ffa' = the mode's format; the host's menu sets it with the
 // mode), players (free for all: slots 1..players active, no teams) and bots (false = only the humans play):
 //   Lobby.host(transport, { mode: 'ffa', format: 'ffa', players: 6, bots: false }); lobby.setOptions({ players: 4, bots: true })
+// Block C29a: the state carries `arena` = the host's map choice (RANDOM_ARENA or an arena id of the mode; clients show it).
+// At start the host decides it to a concrete id (start({ arena })), which goes out in the start payload's `arena`:
+//   lobby.setOptions({ arena: 'district7' }); lobby.start({ balance, arenaData: <data of that id>, arena: 'district7' })
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
 import { cleanFormat, cleanNetLoadout, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload, slotTeam,
   startPayload } from './matchSetup.js';
-import { MATCH_FORMAT, COOP_MIN_MECHS } from '../sim/match.js';
+import { MATCH_FORMAT, COOP_MIN_MECHS, RANDOM_ARENA } from '../sim/match.js';
 
 // [C26] co-op (Defense) may be played alone: 1..slots (a free for all below its 2 is refused by planMatch)
 const cleanPlayers = (v, fallback) => cleanInt(v, COOP_MIN_MECHS, NET_LOBBY.slots, fallback);
@@ -107,14 +110,16 @@ function readLobbyState(msg, code) {
       linked: !!peerId && s.linked === true, ping: peerId ? cleanInt(s.ping, -1, NET_LINK.maxPingMs, -1) : -1,
       via: s.via === 'relay' || s.via === 'direct' ? s.via : '' });
   }
-  return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots, slots,
+  const arena = cleanId(msg.arena);   // [C29a] the host's map choice (RANDOM_ARENA or an arena id)
+  if (!arena) return null;
+  return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots, arena, slots,
     started: msg.started === true };
 }
 
 export class Lobby {
   /** Host: creates a room with a fresh code (retries when the code is in use); [C20] format / players / bots see the header */
   static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null, loadout = null,
-    format = MATCH_FORMAT.TEAMS, players = NET_LOBBY.defaultPlayers, bots = NET_LOBBY.defaultBots } = {}) {
+    format = MATCH_FORMAT.TEAMS, players = NET_LOBBY.defaultPlayers, bots = NET_LOBBY.defaultBots, arena = RANDOM_ARENA } = {}) {
     for (let i = 0; i < NET_LOBBY.createTries; i++) {
       const code = randomCode();
       const channel = await transport.join(roomName(code));
@@ -124,7 +129,7 @@ export class Lobby {
       });
       if (!taken) {
         const lobby = new Lobby(transport, channel, code, true, name, loadout);
-        lobby.#initHost(mode, difficulty, sizes, { format, players, bots });
+        lobby.#initHost(mode, difficulty, sizes, { format, players, bots, arena });
         return lobby;
       }
       channel.leave();
@@ -213,7 +218,7 @@ export class Lobby {
 
   // ---------------------------------------------------------------- host
 
-  #initHost(mode, difficulty, sizes, { format, players, bots }) {
+  #initHost(mode, difficulty, sizes, { format, players, bots, arena }) {
     this.state = {
       v: NET_QUANT.version, app: NET.p2p.appId, code: this.code, hostId: this.selfId,
       mode: cleanId(mode) ?? NET_LOBBY.netModes[0], difficulty: difficulty === null ? null : cleanId(difficulty),
@@ -222,6 +227,7 @@ export class Lobby {
       format: cleanFormat(format) ?? MATCH_FORMAT.TEAMS,                  // [C20]
       players: cleanPlayers(players, NET_LOBBY.defaultPlayers),
       bots: typeof bots === 'boolean' ? bots : NET_LOBBY.defaultBots,
+      arena: cleanId(arena) ?? RANDOM_ARENA,                              // [C29a] map choice
       slots: emptySlots(),
       started: false,
     };
@@ -343,7 +349,7 @@ export class Lobby {
    * [C20] format must be the mode's format (the menu passes both from modeLimits; planMatch refuses a mismatch),
    * players = free-for-all slot count, bots = fill free active slots with bots.
    */
-  setOptions({ mode, difficulty, sizes, format, players, bots } = {}) {
+  setOptions({ mode, difficulty, sizes, format, players, bots, arena } = {}) {
     if (!this.isHost || this.state.started) return;
     const st = this.state;
     if (mode !== undefined && NET_LOBBY.netModes.includes(mode)) st.mode = mode;
@@ -354,6 +360,7 @@ export class Lobby {
     if (format !== undefined) st.format = cleanFormat(format) ?? st.format;
     if (players !== undefined) st.players = cleanPlayers(players, st.players);
     if (typeof bots === 'boolean') st.bots = bots;
+    if (arena !== undefined) st.arena = cleanId(arena) ?? st.arena;   // [C29a] RANDOM_ARENA or an arena id (planMatch checks the mode has it)
     this.#refreshHost();
   }
 
@@ -377,7 +384,7 @@ export class Lobby {
    * Returns { payload, plan } or { error: i18nKey }. 'start' is sent NET_LOBBY.startRepeat times; the host also gets
    * the 'start' event.
    */
-  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1 }) {
+  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1, arena = null }) {   // [C29a] arena: this round's map id
     if (!this.isHost) return { error: LOBBY_ERROR.notReady };
     this.#refreshHost();
     const st = this.state;
@@ -386,7 +393,7 @@ export class Lobby {
     if (st.slots.some((s) => s.peerId && s.peerId !== this.selfId && !s.linked)) return { error: LOBBY_ERROR.unlinked };
     let plan;
     try {
-      plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id) });
+      plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id), arena });
     } catch (err) {   // never let one player's data block the start
       console.error('[net] planMatch failed', err);
       return { error: LOBBY_ERROR.plan };

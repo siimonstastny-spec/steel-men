@@ -357,6 +357,7 @@ function writeMech(w, sim, m, control) {
   w.u16(s.shots); w.u16(s.hits); w.u8(s.kills); w.u8(s.partsDestroyed);
   w.u16(s.damageDealt * Q.damageScale); w.u16(s.damageTaken * Q.damageScale);
   w.u8(s.targetsDestroyed); w.u8(s.partsLegs); w.u8(s.partsTorso); w.u8(s.partsArm);   // [C15] pilot XP (protocol v6)
+  w.u8(s.partsLost ?? 0);   // [C33] own parts lost (achievements "untouched"; protocol v10; PacketWriter clamps to 0..255)
 }
 
 function readMech(r, m, tick) {
@@ -417,6 +418,7 @@ function readMech(r, m, tick) {
   s.shots = r.u16(); s.hits = r.u16(); s.kills = r.u8(); s.partsDestroyed = r.u8();
   s.damageDealt = r.u16() / Q.damageScale; s.damageTaken = r.u16() / Q.damageScale;
   s.targetsDestroyed = r.u8(); s.partsLegs = r.u8(); s.partsTorso = r.u8(); s.partsArm = r.u8();   // [C15]
+  s.partsLost = r.u8();   // [C33]
   return r.ok;
 }
 
@@ -450,7 +452,7 @@ export function createSnapshot() {
       armShieldCount: 0, armShieldHp: new Float64Array(S.maxMounts),
       deathTick: -1, killer: -1, lastHitTick: -1, extraCount: 0, extras: new Float64Array(S.maxExtras),
       stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0,
-        targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0 },   // [C15]
+        targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0, partsLost: 0 },   // [C15], [C33] partsLost
     });
   }
   const projectiles = [];
@@ -480,7 +482,8 @@ function createSnapshotDefense() {
   const S = NET_SESSION;
   const mech = [];
   for (let i = 0; i < S.maxMechs; i++) {
-    mech.push({ monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0, protect: 0 });
+    mech.push({ monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0, protect: 0,
+      monsterKillsMelee: 0 });   // [C33]
   }
   const monsters = [];
   for (let i = 0; i < S.maxMonsters; i++) {
@@ -574,7 +577,7 @@ function u8ToYaw(v) {
  *   f32 core hp | u8 core alive | u8 core hit ticks ago (255 = never / long ago) | i32 core destroyedTick |
  *   u8 mechs | mechs x u16 respawn ticks left (0xffff = none) |
  *   mechs x (u16 monsterKills, u8 bossKills, u32 monsterDamage, f32 monsterXp, f32 monsterCredits, u16 deaths,
- *            u8 protect x monsterTimeScale) |
+ *            u8 protect x monsterTimeScale, u16 monsterKillsMelee [C33, protocol v10]) |
  *   u8 types | types x u16 own kills | u8 tiers | tiers x u16 own kills   (0 / 0 for a spectator)
  *   u8 capacity | u32 nextId | ceil(capacity / 8) x u8 used-slot mask (bit k of byte j = slot 8j + k) |
  *   per used slot: u16 nextId - id | u8 tier << typeBits | type | u8 (target + 1) << stateBits | state |
@@ -601,6 +604,7 @@ function writeDefense(w, sim, own, nm) {
     w.u16(s.monsterKills ?? 0); w.u8(s.bossKills ?? 0); w.u32(Math.max(0, Math.round(s.monsterDamage ?? 0)));
     w.f32(s.monsterXp ?? 0); w.f32(s.monsterCredits ?? 0); w.u16(s.deaths ?? 0);
     w.u8((m.protect > 0 ? m.protect : 0) * Q.monsterTimeScale);
+    w.u16(s.monsterKillsMelee ?? 0);   // [C33] (PacketWriter clamps to 0..65535) kills with a melee weapon (achievements)
   }
   const byType = own?.stats.monsterKillsByType, byTier = own?.stats.monsterKillsByTier;
   const nt = byType ? Math.min(byType.length, NET_SESSION.maxMonsterTypes) : 0;
@@ -654,6 +658,7 @@ function readDefense(r, d, tick) {
     s.monsterKills = r.u16(); s.bossKills = r.u8(); s.monsterDamage = r.u32();
     s.monsterXp = r.f32(); s.monsterCredits = r.f32(); s.deaths = r.u16();
     s.protect = r.u8() / Q.monsterTimeScale;
+    s.monsterKillsMelee = r.u16();   // [C33]
     if (!Number.isFinite(s.monsterXp) || !Number.isFinite(s.monsterCredits) || s.monsterXp < 0 || s.monsterCredits < 0) return false;
   }
   const nt = r.u8();

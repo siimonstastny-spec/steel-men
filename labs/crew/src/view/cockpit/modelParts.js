@@ -97,6 +97,14 @@ export function paintScene(scene, color, owned) {
 }
 
 /**
+ * [C37] What mergeGeometries needs to be equal: indexed or not, the attribute names, the morph attribute names
+ * (layout time only: builds a string)
+ */
+function attributeSignature(g) {
+  return `${g.index ? 'i' : 'n'}|${Object.keys(g.attributes).sort().join(',')}|${Object.keys(g.morphAttributes).sort().join(',')}`;
+}
+
+/**
  * Static model parts merged per material under one parent: one mesh (draw call) per material. Rebuild with begin(),
  * add(part, matrix) for every placed part, end() - on resize / layout only (allocates, disposes the old merge).
  * A material whose geometries cannot be merged (different attributes) falls back to one mesh per geometry.
@@ -127,14 +135,34 @@ export class PartBatch {
     this.clearMeshes();
     for (const [material, list] of this.lists) {
       if (!list.length) continue;
-      const merged = list.length === 1 ? list[0] : mergeGeometries(list);
-      if (merged) {
-        if (list.length > 1) for (const g of list) g.dispose();   // baked copies, now inside the merge
-        this.addMesh(merged, material);
-      } else {
-        for (const g of list) this.addMesh(g, material);
+      // [C37] geometries of one material with different attribute sets (e.g. with / without uv) are merged in groups
+      // of equal sets: mergeGeometries would log an error and fail for the whole material (layout time only)
+      const sig0 = attributeSignature(list[0]);
+      let same = true;
+      for (let i = 1; i < list.length && same; i++) same = attributeSignature(list[i]) === sig0;
+      if (same) this.mergeAdd(list, material);
+      else {
+        const groups = new Map();
+        for (const g of list) {
+          const sig = attributeSignature(g);
+          let gl = groups.get(sig);
+          if (!gl) { gl = []; groups.set(sig, gl); }
+          gl.push(g);
+        }
+        for (const gl of groups.values()) this.mergeAdd(gl, material);
       }
       list.length = 0;
+    }
+  }
+
+  /** Merges geometries with the same attribute set into one mesh of `material` (one mesh per geometry if that fails) */
+  mergeAdd(list, material) {
+    const merged = list.length === 1 ? list[0] : mergeGeometries(list);
+    if (merged) {
+      if (list.length > 1) for (const g of list) g.dispose();   // baked copies, now inside the merge
+      this.addMesh(merged, material);
+    } else {
+      for (const g of list) this.addMesh(g, material);
     }
   }
 
