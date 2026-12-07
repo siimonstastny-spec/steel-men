@@ -56,6 +56,41 @@ export function lineOfSight(sim, x0, y0, z0, x1, y1, z1, hit) {
   return !castSegment(sim, x0, y0, z0, x1, y1, z1, TEAM.NONE, hit);
 }
 
+/** Ground segment (x, z) + (dx, dz) t against obstacle o grown by g: entry t in (0, 1], -1 = clear (or starting inside) */
+function segmentHitsBox(x, z, dx, dz, o, g) {
+  const t = segmentAabb(x, 0, z, dx, 0, dz, o.minX - g, -1, o.minZ - g, o.maxX + g, 1, o.maxZ + g);
+  return t > 0 ? t : -1;
+}
+
+/**
+ * Detour for a body of radius r walking straight from (x, z) to (gx, gz): when an obstacle (grown by r x radiusShare)
+ * is in the way, out = the corner of that obstacle grown by r + margin that is visible from (x, z) and makes the way
+ * shortest (box obstacles: walk to the corner, then on). Returns true when out is such a corner; else out = the goal.
+ * Pure, allocation-free (the block C24 bots: the building and the walls are too wide for the feelers alone).
+ */
+export function detourPoint(sim, x, z, gx, gz, r, margin, radiusShare, out) {
+  out.x = gx; out.z = gz;
+  const obs = sim.world.arena.obstacles;
+  const inner = r * radiusShare;
+  const dx = gx - x, dz = gz - z;
+  let hitBox = null, hitT = 2;
+  for (let i = 0; i < obs.length; i++) {
+    const t = segmentHitsBox(x, z, dx, dz, obs[i], inner);
+    if (t >= 0 && t < hitT) { hitT = t; hitBox = obs[i]; }
+  }
+  if (!hitBox) return false;
+  const g = r + margin;
+  let best = Infinity;
+  for (let k = 0; k < 4; k++) {
+    const cx = (k & 1) === 0 ? hitBox.minX - g : hitBox.maxX + g;
+    const cz = (k & 2) === 0 ? hitBox.minZ - g : hitBox.maxZ + g;
+    if (segmentHitsBox(x, z, cx - x, cz - z, hitBox, inner) >= 0) continue;   // hidden behind the box itself
+    const len = Math.hypot(cx - x, cz - z) + Math.hypot(gx - cx, gz - cz);
+    if (len < best) { best = len; out.x = cx; out.z = cz; }
+  }
+  return best < Infinity;
+}
+
 /** Circle (x, z, r) clear of every obstacle */
 function clearOfObstacles(sim, x, z, r) {
   const obs = sim.world.arena.obstacles;

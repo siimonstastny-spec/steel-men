@@ -6,7 +6,7 @@
 //
 //   const client = new ClientSession({ channel, hostId, hz, round, commandSource: (cmd, tick) => { ...fill... } });
 //   client.update(dt);                 // every frame: render clock, commands at hz
-//   client.sample(state);              // state = createInterpState(): interpolated mechs / projectiles
+//   client.sample(state);              // state = createInterpState(): interpolated mechs / projectiles / monsters (C26)
 //   client.drainEvents((e) => ...);    // events whose tick the render clock has passed (in order, once)
 //   client.latest                      // newest snapshot (discrete state: HP, heat, ammo, result...)
 //   client.stats()                     // rtt, B/s, lost events, stale / invalid snapshots
@@ -29,7 +29,15 @@ export function createInterpState() {
   for (let i = 0; i < NET_SESSION.maxSnapshotProjectiles; i++) {
     projectiles.push({ id: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kind: 0, owner: -1, team: 0 });
   }
-  return { valid: false, time: 0, tick: 0, extrapolated: false, mechCount: 0, mechs, projCount: 0, projectiles };
+  // [C26] Defense: monsters by host pool slot (active = in the pool), the newer snapshot's Defense section
+  const monsters = [];
+  for (let i = 0; i < NET_SESSION.maxMonsters; i++) {
+    monsters.push({ active: false, id: 0, x: 0, z: 0, yaw: 0, state: 0, timer: 0, snap: null });
+  }
+  return {
+    valid: false, time: 0, tick: 0, extrapolated: false, mechCount: 0, mechs, projCount: 0, projectiles,
+    monsterCount: 0, monsters, defense: null,
+  };
 }
 
 function createEventRecord() { return { tick: 0, type: 0, a: 0, b: 0, c: 0, d: -1, x: 0, y: 0, z: 0, u: 0, v: 0, f: 0 }; }
@@ -302,7 +310,11 @@ export class ClientSession {
       const ma = i < a.mechCount ? a.mechs[i] : mb;
       const o = out.mechs[i];
       o.snap = mb;
-      if (extrap) {
+      if (ma.alive !== mb.alive) {
+        // [C26] destroyed / respawned in between (Defense respawn at its spawn point): jump, do not slide across the map
+        o.x = mb.x; o.z = mb.z; o.legYaw = mb.legYaw; o.twist = mb.twist; o.pitch = mb.pitch;
+        o.speed = mb.speed; o.strafeSpeed = mb.strafeSpeed;
+      } else if (extrap) {
         const span = (b.tick - a.tick) * dtSim;
         const f = span > 0 ? extra / span : 0;
         o.x = mb.x + (mb.x - ma.x) * f;
@@ -337,8 +349,53 @@ export class ClientSession {
         o.x = pb.x + pb.vx * dtp; o.y = pb.y + pb.vy * dtp; o.z = pb.z + pb.vz * dtp;
       }
     }
+    this.#sampleMonsters(out, a, b, alpha, extrap, extra, rt - tb);
     out.valid = true;
     return true;
+  }
+
+  /**
+   * [C26] Monsters: matched by slot + id in both snapshots -> interpolated (extrapolated past the newest); only in the
+   * newer (just spawned / slot reused) -> its position. State and timer from the nearer snapshot (the timer counted on).
+   */
+  #sampleMonsters(out, a, b, alpha, extrap, extra, sinceB) {
+    const db = b.defense;
+    const list = out.monsters;
+    if (!db.present) {
+      out.defense = null;
+      if (out.monsterCount > 0) for (let i = 0; i < out.monsterCount; i++) list[i].active = false;
+      out.monsterCount = 0;
+      return;
+    }
+    out.defense = db;
+    const da = a.defense;
+    const cap = Math.min(db.capacity, list.length);
+    const span = (b.tick - a.tick) * this.dtSim;
+    const f = extrap && span > 0 ? extra / span : 0;
+    for (let i = cap; i < out.monsterCount; i++) list[i].active = false;
+    out.monsterCount = cap;
+    for (let i = 0; i < cap; i++) {
+      const mb = db.monsters[i];
+      const o = list[i];
+      o.active = mb.active;
+      o.snap = mb.active ? mb : null;
+      if (!mb.active) continue;
+      o.id = mb.id;
+      const ma = da.present && i < da.capacity && da.monsters[i].active && da.monsters[i].id === mb.id ? da.monsters[i] : null;
+      if (!ma || a === b) {
+        o.x = mb.x; o.z = mb.z; o.yaw = mb.yaw; o.state = mb.state;
+        o.timer = Math.max(0, mb.timer - Math.max(0, sinceB));
+      } else if (extrap) {
+        o.x = mb.x + (mb.x - ma.x) * f; o.z = mb.z + (mb.z - ma.z) * f;
+        o.yaw = mb.yaw + angleDiff(ma.yaw, mb.yaw) * f;
+        o.state = mb.state; o.timer = Math.max(0, mb.timer - extra);
+      } else {
+        o.x = lerp(ma.x, mb.x, alpha); o.z = lerp(ma.z, mb.z, alpha); o.yaw = lerpAngle(ma.yaw, mb.yaw, alpha);
+        const near = alpha < 0.5 ? ma : mb;
+        o.state = near.state;
+        o.timer = near === ma ? Math.max(0, ma.timer - alpha * span) : mb.timer + (1 - alpha) * span;
+      }
+    }
   }
 
   /**

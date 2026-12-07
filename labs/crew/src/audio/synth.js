@@ -8,7 +8,7 @@
 //   { kind: 'sweep', dur, from, to, amp?, harmonic? }                                one-shot frequency sweep
 //   { kind: 'whine', period, loop, freqs: [Hz...], amps: [..], noise? }              servo / hum: whole-cycle sines + a little noise
 // (`loop` is read by the player of the buffer, not here)
-import { ARENA_AUDIO } from '../config.js';
+import { ARENA_AUDIO, DEFENSE_AUDIO } from '../config.js';
 
 const TWO_PI = Math.PI * 2;
 
@@ -99,7 +99,98 @@ function whine(ctx, d) {
   return buffer;   // the noise part has no phase: its wrap step is far below the level of the whine
 }
 
-const KINDS = { beeps, tone, sweep, whine };
+// ---- block C25 (Defense): organic monster sounds and the wave horn, one-shots ----
+//   { kind: 'growl', dur, from, to, amp?, rough? }   throaty roar: a buzzing harmonic stack gliding from -> to Hz, beaten by
+//                                                    a fast irregular tremolo and breath noise (rough 0..1)
+//   { kind: 'noise', dur, from, to, amp? }           a hiss / splash: noise through a low-pass sweeping from -> to Hz
+//   { kind: 'horn', dur, freqs: [Hz...], amp? }      a slow brass-like call (each freq a harmonic stack, soft attack)
+
+/** Own tiny generator (the same buffer on every start): returns a function giving -1..1 */
+function noiseSource(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return (s / 0xffffffff) * 2 - 1;
+  };
+}
+
+/** Swell in over `attack` s, fade out over the last `releaseShare` of the sound */
+const swell = (t, dur, attack, releaseShare) => Math.min(1, t / attack) * Math.min(1, (dur - t) / (dur * releaseShare));
+
+function growl(ctx, d) {
+  const S = ARENA_AUDIO.synth;
+  const G = DEFENSE_AUDIO.synth.growl;
+  const { buffer, length } = makeBuffer(ctx, d.dur);
+  const data = buffer.getChannelData(0);
+  const rate = ctx.sampleRate;
+  const rough = d.rough ?? G.defaultRough;
+  const amp = (d.amp ?? 1) * S.peak;
+  const rnd = noiseSource(G.seed);
+  let phase = 0, amPhase = 0, low = 0, peak = 1e-9;
+  for (let i = 0; i < length; i++) {
+    const t = i / rate;
+    const k = t / d.dur;
+    const f = d.from * Math.pow(d.to / d.from, k);   // exponential glide
+    phase += TWO_PI * f / rate;
+    amPhase += TWO_PI * (G.amHz + G.amJitterHz * rnd()) / rate;
+    let v = 0;
+    for (let h = 1; h <= G.harmonics; h++) v += Math.sin(phase * h) / h;
+    const trem = 1 - rough * G.amDepth * (0.5 + 0.5 * Math.sin(amPhase));
+    low += (rnd() - low) * G.breathSmooth;           // breath: smoothed noise
+    data[i] = (v * trem + low * rough * G.breath) * swell(t, d.dur, G.attack, G.releaseShare);
+    peak = Math.max(peak, Math.abs(data[i]));
+  }
+  for (let i = 0; i < length; i++) data[i] *= amp / peak;
+  return buffer;
+}
+
+function noise(ctx, d) {
+  const S = ARENA_AUDIO.synth;
+  const N = DEFENSE_AUDIO.synth.noise;
+  const { buffer, length } = makeBuffer(ctx, d.dur);
+  const data = buffer.getChannelData(0);
+  const rate = ctx.sampleRate;
+  const amp = (d.amp ?? 1) * S.peak;
+  const rnd = noiseSource(N.seed);
+  let y1 = 0, y2 = 0, peak = 1e-9;
+  for (let i = 0; i < length; i++) {
+    const t = i / rate;
+    const cut = d.from * Math.pow(d.to / d.from, t / d.dur);
+    const a = 1 - Math.exp(-TWO_PI * cut / rate);     // one-pole coefficient, two poles in a row
+    y1 += (rnd() - y1) * a;
+    y2 += (y1 - y2) * a;
+    data[i] = y2 * swell(t, d.dur, N.attack, N.releaseShare);
+    peak = Math.max(peak, Math.abs(data[i]));
+  }
+  for (let i = 0; i < length; i++) data[i] *= amp / peak;
+  return buffer;
+}
+
+function horn(ctx, d) {
+  const S = ARENA_AUDIO.synth;
+  const H = DEFENSE_AUDIO.synth.horn;
+  const { buffer, length } = makeBuffer(ctx, d.dur);
+  const data = buffer.getChannelData(0);
+  const rate = ctx.sampleRate;
+  const amp = (d.amp ?? 1) * S.peak;
+  const phases = d.freqs.map(() => 0);
+  let peak = 1e-9;
+  for (let i = 0; i < length; i++) {
+    const t = i / rate;
+    const vib = 1 + H.vibratoDepth * Math.sin(TWO_PI * H.vibratoHz * t);
+    let v = 0;
+    for (let k = 0; k < d.freqs.length; k++) {
+      phases[k] += TWO_PI * d.freqs[k] * vib / rate;
+      for (let h = 1; h <= H.harmonics; h++) v += Math.sin(phases[k] * h) / (h * h * 0.5 + 0.5);
+    }
+    data[i] = v * swell(t, d.dur, H.attack, H.releaseShare);
+    peak = Math.max(peak, Math.abs(data[i]));
+  }
+  for (let i = 0; i < length; i++) data[i] *= amp / peak;
+  return buffer;
+}
+
+const KINDS = { beeps, tone, sweep, whine, growl, noise, horn };
 
 /** Builds the AudioBuffer of a synth description; null for an unknown kind */
 export function buildSynth(ctx, description) {

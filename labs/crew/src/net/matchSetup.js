@@ -25,9 +25,15 @@
 // stay empty: only the humans play, min. 2 in a free for all, min. 1 per team). In a free for all mech i is team i and
 // starts at arena.ffaSpawns[i] (mech order, so few players get the best-separated first pairs). Missing format / bots
 // = teams with bots (older callers).
+//
+// Co-op / Defense (block C26): format 'coop' is a slot list like the free for all (slots 1..players active, no teams,
+// `players` 1..maxMechs of the mode and the arena's coopSpawns), but every mech is team 0 and starts at
+// arena.coopSpawns[i] (mech order). Bots off: at least one human (the host).
 
-import { resolveMatch, modeLimits, MATCH_FORMAT, MATCH_TEAMS, FFA_MIN_MECHS } from '../sim/match.js';
+import { resolveMatch, modeLimits, MATCH_FORMAT, MATCH_TEAMS, FFA_MIN_MECHS, COOP_MIN_MECHS } from '../sim/match.js';
 import { NET_LOBBY, NET_QUANT, NET_LIMITS, NET, NET_LOADOUT } from '../config/net.js';
+import { ARENA_SPAWN } from '../config/arena.js';   // [C27] maxPerZone (lobby limits of arenas with spawn zones)
+import { zoneCount } from '../sim/spawnZones.js';
 import { LOADOUT_SLOTS } from '../config/loadout.js';
 import { validateLoadout } from '../loadout/loadout.js';
 import { buildBalancePatch, mergeBalancePatch } from '../loadout/convert.js';
@@ -125,14 +131,23 @@ export const isFfa = (st) => st?.format === MATCH_FORMAT.FFA;
 /** [C20] Do free active slots become bots? (missing = yes) */
 export const fillsBots = (st) => st?.bots !== false;
 
-/** [C20] Is the slot active in the lobby state / start payload (teams: sizes per team; free for all: 1..players) */
-export const lobbySlotActive = (st, slot) => (isFfa(st) ? slot >= 1 && slot <= st.players : slotActive(slot, st.sizes));
+/** [C26] Is the lobby state / start payload a co-op (Defense)? */
+export const isCoop = (st) => st?.format === MATCH_FORMAT.COOP;
 
-/** [C20] Number of active slots (teams: a + b; free for all: players) */
-export const lobbyActiveCount = (st) => (isFfa(st) ? st.players : st.sizes[0] + st.sizes[1]);
+/** [C26] One slot list without teams (free for all, co-op)? */
+export const isSlotList = (st) => isFfa(st) || isCoop(st);
 
-/** [C20] Valid match format id or null */
-export const cleanFormat = (v) => (v === MATCH_FORMAT.TEAMS || v === MATCH_FORMAT.FFA ? v : null);
+/** [C20] Is the slot active in the lobby state / start payload (teams: sizes per team; free for all / co-op: 1..players) */
+export const lobbySlotActive = (st, slot) => (isSlotList(st) ? slot >= 1 && slot <= st.players : slotActive(slot, st.sizes));
+
+/** [C20] Number of active slots (teams: a + b; free for all / co-op: players) */
+export const lobbyActiveCount = (st) => (isSlotList(st) ? st.players : st.sizes[0] + st.sizes[1]);
+
+/** [C20] Valid match format id or null ([C26] coop) */
+export const cleanFormat = (v) => (v === MATCH_FORMAT.TEAMS || v === MATCH_FORMAT.FFA || v === MATCH_FORMAT.COOP ? v : null);
+
+/** [C26] Fewest players of a slot-list format (free for all 2, co-op 1) */
+const minSlotPlayers = (format) => (format === MATCH_FORMAT.COOP ? COOP_MIN_MECHS : FFA_MIN_MECHS);
 
 /** Why a lobby setup cannot start (i18n keys) */
 export const SETUP_ERROR = Object.freeze({
@@ -144,22 +159,25 @@ export const SETUP_ERROR = Object.freeze({
   teamEmpty: 'net.error.teamEmpty',         // [C20] bots off: a team without a human
 });
 
-/** [C20] Player range of a free-for-all mode: { min, max } (mode minMechs / maxMechs, arena ffaSpawns, lobby slots),
- *  null = not a free-for-all mode */
+/** [C20] Player range of a slot-list mode: { min, max } (mode minMechs / maxMechs, arena ffaSpawns - [C26] co-op:
+ *  coopSpawns -, lobby slots), null = a team mode */
 export function ffaPlayerRange(balance, mode, arenaData) {
   const lim = modeLimits(balance, mode);
-  if (!lim?.ffa) return null;
-  const spawns = Array.isArray(arenaData?.ffaSpawns) ? arenaData.ffaSpawns.length : 0;
+  if (!lim?.ffa && !lim?.coop) return null;
+  const zones = lim.coop ? 0 : zoneCount(arenaData);   // [C27] an arena with spawn zones: zones x maxPerZone
+  const list = lim.coop ? arenaData?.coopSpawns : arenaData?.ffaSpawns;
+  const spawns = zones > 0 ? zones * ARENA_SPAWN.maxPerZone : (Array.isArray(list) ? list.length : 0);
   return { min: lim.minMechs, max: Math.min(lim.maxMechs, spawns, NET_LOBBY.slots) };
 }
 
-/** Largest team size the mode and arena allow (mode maxTeamSize, teamSpawns of both teams, lobby slots) */
+/** Largest team size the mode and arena allow (mode maxTeamSize, teamSpawns of both teams - [C27] spawn zones:
+ *  ARENA_SPAWN.maxPerZone -, lobby slots) */
 export function maxTeamSize(balance, mode, arenaData) {
   const m = balance.modes?.[mode];
   if (!m) return 0;
   const spawns = arenaData?.teamSpawns;
-  const perTeam = Array.isArray(spawns) && spawns.length >= 2
-    ? Math.min(spawns[0]?.length ?? 0, spawns[1]?.length ?? 0) : 0;
+  const perTeam = zoneCount(arenaData) > 0 ? ARENA_SPAWN.maxPerZone
+    : Array.isArray(spawns) && spawns.length >= 2 ? Math.min(spawns[0]?.length ?? 0, spawns[1]?.length ?? 0) : 0;
   return Math.min(m.maxTeamSize ?? 0, perTeam, NET_LOBBY.teamSlots);
 }
 
@@ -181,13 +199,17 @@ function slotOrder(lobby, hostSlot) {
 /**
  * resolveMatch options of a network match: the team roster from the slots in simulation order
  * (mechs: [{ team, spawn, ai: true, mech? }]; mechIds[i] = balance mech of mech i (loadoutBalance), missing / null =
- * the mode's default per team) + the AI difficulty. [C20] ffa: mech i = team i, spawn i.
+ * the mode's default per team) + the AI difficulty. [C20] ffa: mech i = team i, spawn i. [C26] format 'coop': team 0,
+ * spawn i (the `ffa` argument may be a format string; true = 'ffa').
  */
 export function matchOptions(slots, difficulty, mechIds = null, ffa = false) {
+  const format = ffa === true ? MATCH_FORMAT.FFA : ffa;
   return {
     difficulty,
     mechs: slots.map((slot, i) => {
-      const e = ffa ? { team: i, spawn: i, ai: true } : { team: slotTeam(slot), spawn: slotInTeam(slot), ai: true };
+      const e = format === MATCH_FORMAT.FFA ? { team: i, spawn: i, ai: true }
+        : format === MATCH_FORMAT.COOP ? { team: 0, spawn: i, ai: true }
+          : { team: slotTeam(slot), spawn: slotInTeam(slot), ai: true };
       if (typeof mechIds?.[i] === 'string') e.mech = mechIds[i];
       return e;
     }),
@@ -207,9 +229,11 @@ export function matchOptions(slots, difficulty, mechIds = null, ffa = false) {
 export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, loadoutOf = null } = {}) {
   if (!NET_LOBBY.netModes.includes(lobby.mode) || !balance.modes?.[lobby.mode]) return { ok: false, error: SETUP_ERROR.mode };
   const ffa = isFfa(lobby);
+  const coop = isCoop(lobby);   // [C26]
+  const list = ffa || coop;
   const lim = modeLimits(balance, lobby.mode);
-  if (!lim || lim.ffa !== ffa) return { ok: false, error: SETUP_ERROR.mode };   // [C20] format must be the mode's
-  if (ffa) {
+  if (!lim || lim.ffa !== ffa || lim.coop !== coop) return { ok: false, error: SETUP_ERROR.mode };   // [C20] format must be the mode's
+  if (list) {
     const range = ffaPlayerRange(balance, lobby.mode, arenaData);
     if (!Number.isInteger(lobby.players) || lobby.players < range.min || lobby.players > range.max) {
       return { ok: false, error: SETUP_ERROR.players };
@@ -224,24 +248,34 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
   const peerOf = (slot) => lobby.slots[slot - 1]?.peerId ?? null;
   if (!order.some(peerOf)) return { ok: false, error: SETUP_ERROR.noPlayers };
   if (!fillsBots(lobby)) {   // [C20] only the humans play
-    if (ffa && order.length < Math.max(FFA_MIN_MECHS, lim.minMechs)) return { ok: false, error: SETUP_ERROR.needPlayers };
-    if (!ffa && (!order.some((s) => slotTeam(s) === 0) || !order.some((s) => slotTeam(s) === 1))) {
+    if (list && order.length < Math.max(minSlotPlayers(lobby.format), lim.minMechs)) return { ok: false, error: SETUP_ERROR.needPlayers };
+    if (!list && (!order.some((s) => slotTeam(s) === 0) || !order.some((s) => slotTeam(s) === 1))) {
       return { ok: false, error: SETUP_ERROR.teamEmpty };
     }
   }
   const raw = order.map((slot) => (peerOf(slot) && loadoutOf ? acceptLoadout(catalog, loadoutOf(peerOf(slot))) : null));
   const lb = loadoutBalance(balance, catalog, raw);
-  const match = resolveMatch(lb.balance, lobby.mode, matchOptions(order, lobby.difficulty, lb.mechIds, ffa));
-  if (!match.teamMatch || match.ffa !== ffa || match.mechs.length !== order.length) {
-    return { ok: false, error: ffa ? SETUP_ERROR.players : SETUP_ERROR.teamSize };
+  const match = resolveMatch(lb.balance, lobby.mode, matchOptions(order, lobby.difficulty, lb.mechIds, lobby.format));
+  if (!matchFits(match, lobby.format, order.length)) {
+    return { ok: false, error: list ? SETUP_ERROR.players : SETUP_ERROR.teamSize };
   }
   const mechs = order.map((slot, mech) => {
     const s = lobby.slots[slot - 1];
     const peerId = s?.peerId ?? null;
-    return { mech, slot, team: ffa ? mech : slotTeam(slot), peerId, name: peerId ? s.name : '', bot: !peerId,
+    return { mech, slot, team: mechTeam(lobby.format, slot, mech), peerId, name: peerId ? s.name : '', bot: !peerId,
       host: peerId === hostId, loadout: lb.mechIds[mech] ? raw[mech] : null };
   });
   return { ok: true, match, balance: lb.balance, mechs };
+}
+
+/** [C26] Team of mech `mech` in lobby slot `slot` (teams: by slot; free for all: own team; co-op: all team 0) */
+const mechTeam = (format, slot, mech) => (format === MATCH_FORMAT.FFA ? mech : format === MATCH_FORMAT.COOP ? 0 : slotTeam(slot));
+
+/** [C26] Did resolveMatch build the match the lobby asked for (format, mech count)? */
+function matchFits(match, format, count) {
+  if (match.mechs.length !== count) return false;
+  if (format === MATCH_FORMAT.COOP) return match.coop === true && !match.teamMatch;
+  return match.teamMatch && !match.coop && match.ffa === (format === MATCH_FORMAT.FFA);
 }
 
 /**
@@ -258,11 +292,9 @@ export const startBalance = (balance, catalog, start) => loadoutBalance(balance,
 export function matchFromStart(balance, start) {
   if (!balance.modes?.[start.mode]) return null;
   const mechIds = start.mechs.map((m, i) => (m.loadout && balance.mechs?.[netMechId(i)] ? netMechId(i) : null));
-  const ffa = isFfa(start);
-  const match = resolveMatch(balance, start.mode, { ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds, ffa),
-    arena: start.arena });
-  return match.teamMatch && match.ffa === ffa && match.mechs.length === start.mechs.length && match.arena === start.arena
-    ? match : null;
+  const match = resolveMatch(balance, start.mode, {
+    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds, start.format), arena: start.arena });
+  return matchFits(match, start.format, start.mechs.length) && match.arena === start.arena ? match : null;
 }
 
 /** FNV-1a fingerprint of the game data the match depends on (hex) */
@@ -280,7 +312,7 @@ export function dataFingerprint(balance, arenaData) {
  * dataHash = dataFingerprint(plan.balance, arenaData) (the patched balance)
  */
 export function startPayload({ seed, round = 1, lobby, plan, dataHash, hostId }) {
-  const ffa = plan.match.ffa === true;
+  const ffa = plan.match.ffa === true || plan.match.coop === true;   // [C26] co-op: a slot list like the free for all
   return {
     v: NET_QUANT.version,
     app: NET.p2p.appId,
@@ -290,7 +322,7 @@ export function startPayload({ seed, round = 1, lobby, plan, dataHash, hostId })
     arena: plan.match.arena,
     difficulty: plan.match.difficulty,
     sizes: [lobby.sizes[0], lobby.sizes[1]],
-    format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS,
+    format: plan.match.coop === true ? MATCH_FORMAT.COOP : plan.match.ffa === true ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS,
     players: ffa ? lobby.players : lobby.sizes[0] + lobby.sizes[1],
     bots: fillsBots(lobby),
     mechs: plan.mechs.map((m) => ({ mech: m.mech, slot: m.slot, peerId: m.peerId, name: m.name, loadout: m.loadout ?? null })),
@@ -321,10 +353,12 @@ export function readStartPayload(p) {
   const format = cleanFormat(p.format);
   if (!format || typeof p.bots !== 'boolean') return null;
   const ffa = format === MATCH_FORMAT.FFA;
-  const players = ffa ? cleanInt(p.players, FFA_MIN_MECHS, NET_LOBBY.slots, 0) : sizes[0] + sizes[1];
+  const list = ffa || format === MATCH_FORMAT.COOP;   // [C26] co-op: slot list, all team 0
+  const players = list ? cleanInt(p.players, minSlotPlayers(format), NET_LOBBY.slots, 0) : sizes[0] + sizes[1];
   if (!players || p.players !== players) return null;
   const shape = { format, players, sizes };
-  const minMechs = ffa ? FFA_MIN_MECHS : MATCH_TEAMS;   // bots off: at least 2 / one per team (matchFromStart checks teams)
+  // bots off: at least 2 / one per team (matchFromStart checks teams) / [C26] co-op 1
+  const minMechs = list ? minSlotPlayers(format) : MATCH_TEAMS;
   if (!Array.isArray(p.mechs) || p.mechs.length > players || (p.bots ? p.mechs.length !== players : p.mechs.length < minMechs)) {
     return null;
   }
@@ -341,7 +375,7 @@ export function readStartPayload(p) {
     if (!p.bots && !peerId) return null;   // bots off: every mech starts as a human
     const loadout = m.loadout == null ? null : cleanNetLoadout(m.loadout);
     if ((m.loadout != null && !loadout) || (loadout && !peerId)) return null;   // garbage / a bot with a loadout
-    mechs.push({ mech: i, slot, team: ffa ? i : slotTeam(slot), peerId, name: cleanName(m.name), bot: !peerId, loadout });
+    mechs.push({ mech: i, slot, team: mechTeam(format, slot, i), peerId, name: cleanName(m.name), bot: !peerId, loadout });
   }
   return {
     v: p.v, round: cleanInt(p.round, 0, NET_LOBBY.maxRound, 1), seed: p.seed, mode, arena, difficulty, sizes,

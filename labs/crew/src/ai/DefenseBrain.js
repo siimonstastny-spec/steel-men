@@ -1,0 +1,429 @@
+// STEEL MEN: Crew - AI of an allied bot in the Defense mode (block C24): a source of commands inside the simulation
+// (same command shape as the player's), made by createBrain (MechBrain.js) when match.coop. Deterministic (own Rng
+// seeded from the round seed and the mech index), no DOM / three.js, allocation-free per tick.
+//
+// Every thinkSeconds: target = the visible monster with the best score (distance; x targetingMeShare when it is after
+// this bot, x coreThreatShare when it goes for / strikes the building near it, x bossShare for a boss). Nothing in sight:
+// the bot hunts - walks to the nearest monster hitting the building (round it), else to the nearest monster anywhere
+// (within the leash) until one comes into sight; boss threat = a boss whose
+// reach (+ bossAvoidMargin) covers the bot. Goal: back off from a threatening boss; ranged bots walk up to preferredRange
+// of the target and back off inside minRange, melee-only bots walk at it; no target = the guard post (guardDistance from
+// the building on the bot's spawn side). Goals stay within `leash` of the building and outside obstacles; an obstacle in
+// the way is rounded by its corner (navigation.js detourPoint), then the feelers steer. Legs face the target (side steps when
+// the mech can strafe), the torso aims at the monster's centre with the difficulty's aim error (x aimErrorShare), guns
+// fire inside the fire cone (x fireConeShare), melee arms swing at any monster in reach in front, missiles lock monsters.
+// Tuning: rules.ai (ARENA_AI, shared walking parameters) and rules.defense.ai (ARENA_DEFENSE.ai); difficulty from balance.
+
+import { Rng, seedFrom } from '../sim/Rng.js';
+import { angleDiff, approach, approachAngle, clamp, clampAngleAround, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
+import { createHit } from '../sim/raycast.js';
+import { WEAPON_KIND } from '../sim/world.js';
+import { LOCK, lockWeapon } from '../sim/lock.js';
+import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
+import { MONSTER_STATE } from '../sim/monsters.js';
+import { distToBox } from '../sim/defenseWorld.js';
+import { pushCircleOutOfRect } from '../sim/collision.js';
+import { detourPoint, lineOfSight, steer } from './navigation.js';
+
+const EVEN = 1 / 3;   // even reactor split (energy.js)
+const EPS = 1e-6;
+const HALF = 0.5;     // orbit side coin flip
+
+export class DefenseBrain {
+  constructor(sim, mech) {
+    this.mech = mech;
+    this.cfg = sim.rules.ai;
+    this.dcfg = sim.rules.defense.ai;
+    this.diff = sim.world.difficulty;
+    const c = this.cfg;
+    this.k = {
+      reverse: c.reverseBeyondDeg * DEG_TO_RAD,
+      turnInPlace: c.turnInPlaceDeg * DEG_TO_RAD,
+      feelerStep: c.feelerStepDeg * DEG_TO_RAD,
+      sprintAlign: c.sprintAlignDeg * DEG_TO_RAD,
+    };
+    this.rng = new Rng(0);
+    this.hit = createHit();
+    this.way = { x: 0, z: 0 };   // scratch: the point walked to this tick (goal or a detour corner)
+    this.reset(sim);
+  }
+
+  reset(sim) {
+    const m = this.mech;
+    const c = this.cfg;
+    this.rng.seed((seedFrom(sim.seed) ^ Math.imul(m.index + 1, c.seedMix)) >>> 0);
+    this.target = -1;          // monster pool slot
+    this.targetId = 0;         // ... and its id (a reused slot is another monster)
+    this.hunt = -1;            // nothing in sight: the monster it goes looking for (slot) ...
+    this.huntId = 0;           // ... and its id
+    this.visible = false;
+    this.seeTime = 0;
+    this.targetDist = 0;
+    this.evade = false;        // a boss reaches this bot
+    this.evadeX = 0; this.evadeZ = 0;
+    this.thinkTimer = (c.thinkSeconds * (m.index % 4)) / 4;   // staggered decisions
+    this.orbitDir = this.rng.chance(HALF) ? 1 : -1;
+    this.aimYaw = wrapAngle(m.legYaw + m.twist);
+    this.aimPitch = m.pitch;
+    this.wantYaw = this.aimYaw;
+    this.wantPitch = 0;
+    this.errYaw = 0; this.errPitch = 0;
+    this.errTargetYaw = 0; this.errTargetPitch = 0;
+    this.wanderTimer = 0;
+    this.lockTimer = 0;
+    this.postMask = -1;        // sim.defense.openMask the post was chosen for (-1 = choose now)
+    this.updatePost(sim);
+    this.goalX = this.postX; this.goalZ = this.postZ;
+  }
+
+  /**
+   * Guard post: guardDistance from the building towards the open portal nearest to the bot's spawn side (by mech index
+   * when it spawns at the centre); chosen again whenever another portal opens (sim.defense.openMask).
+   */
+  updatePost(sim) {
+    const m = this.mech;
+    const core = sim.core;
+    const d = sim.defense;
+    this.postMask = d.openMask;
+    let ux = m.spawn.x - core.x, uz = m.spawn.z - core.z;
+    let ul = Math.sqrt(ux * ux + uz * uz);
+    if (ul < EPS) {
+      const a = (2 * Math.PI * m.index) / sim.mechs.length;
+      ux = Math.cos(a); uz = Math.sin(a); ul = 1;
+    }
+    ux /= ul; uz /= ul;
+    const portals = sim.world.defense.portals;
+    let best = -Infinity, bx = ux, bz = uz;
+    for (let k = 0; k < d.openPortals; k++) {
+      const p = portals[d.portalOrder[k]];
+      const px = p.x - core.x, pz = p.z - core.z;
+      const pl = Math.sqrt(px * px + pz * pz);
+      if (pl < EPS) continue;
+      const dot = (px * ux + pz * uz) / pl;
+      if (dot > best + EPS) { best = dot; bx = px / pl; bz = pz / pl; }
+    }
+    this.postX = core.x + bx * this.dcfg.guardDistance;
+    this.postZ = core.z + bz * this.dcfg.guardDistance;
+  }
+
+  hash(add) {
+    add(this.rng.state & 0xffff); add(this.rng.state >>> 16);
+    add(this.target); add(this.targetId); add(this.visible ? 1 : 0); add(this.seeTime); add(this.targetDist);
+    add(this.evade ? 1 : 0); add(this.evadeX); add(this.evadeZ); add(this.thinkTimer); add(this.orbitDir);
+    add(this.aimYaw); add(this.aimPitch); add(this.wantYaw); add(this.wantPitch); add(this.errYaw); add(this.errPitch);
+    add(this.errTargetYaw); add(this.errTargetPitch); add(this.wanderTimer); add(this.lockTimer);
+    add(this.goalX); add(this.goalZ); add(this.hunt); add(this.huntId);
+    add(this.postX); add(this.postZ); add(this.postMask);
+  }
+
+  /** Every arm still attached is a melee weapon (walks right at monsters) */
+  meleeOnly() {
+    const arms = this.mech.arms;
+    let any = false;
+    for (let i = 0; i < arms.length; i++) {
+      if (!arms[i].alive) continue;
+      if (arms[i].weapon.kind !== WEAPON_KIND.melee) return false;
+      any = true;
+    }
+    return any;
+  }
+
+  /** Speed of the first working shooting weapon's shots (target leading) */
+  shotSpeed() {
+    const arms = this.mech.arms;
+    for (let i = 0; i < arms.length; i++) {
+      if (arms[i].alive && arms[i].weapon.projectileSpeed > 0) return arms[i].weapon.projectileSpeed;
+    }
+    return 0;
+  }
+
+  // ------------------------------------------------------------------ per tick
+  think(sim, cmd, dt) {
+    const m = this.mech;
+    cmd.centerTorso = false;
+    cmd.legsAlign = false;
+    for (let i = 0; i < m.arms.length; i++) cmd[m.arms[i].mount.trigger] = false;
+    cmd.lockTarget = false;
+    cmd.lockIndex = -1;
+    if (!m.alive || !sim.monsters) { cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false; return; }
+
+    if (sim.defense.openMask !== this.postMask) this.updatePost(sim);   // a portal opened
+    this.thinkTimer -= dt;
+    if (this.target >= 0) {
+      const o = sim.monsters.list[this.target];
+      if (!o.alive || o.id !== this.targetId) { this.target = -1; this.visible = false; this.thinkTimer = 0; }
+    }
+    if (this.thinkTimer <= 0) {
+      this.thinkTimer += this.cfg.thinkSeconds;
+      this.perceive(sim);
+      this.decide(sim);
+    }
+    const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
+    this.updateTimers(dt);
+    this.move(sim, cmd, t);
+    this.aim(sim, cmd, t, dt);
+    this.energy(sim, cmd);
+    this.lockOn(sim, cmd, t);
+    this.fire(sim, cmd, t);
+  }
+
+  updateTimers(dt) {
+    const c = this.cfg;
+    if (this.lockTimer > 0) this.lockTimer -= dt;
+    // aim error: drifts towards a random offset re-rolled every aimWanderSeconds (smaller than in duels: small targets)
+    this.wanderTimer -= dt;
+    if (this.wanderTimer <= 0) {
+      this.wanderTimer = c.aimWanderSeconds * this.rng.range(1 - c.wanderJitter, 1 + c.wanderJitter);
+      const e = this.diff.aimError * this.dcfg.aimErrorShare;
+      this.errTargetYaw = this.rng.range(-e, e);
+      this.errTargetPitch = this.rng.range(-e, e) * c.errPitchShare;
+    }
+    const k = Math.min(1, c.aimWanderRate * dt);
+    this.errYaw += (this.errTargetYaw - this.errYaw) * k;
+    this.errPitch += (this.errTargetPitch - this.errPitch) * k;
+  }
+
+  // ------------------------------------------------------------------ perception / decisions (every thinkSeconds)
+  perceive(sim) {
+    const m = this.mech;
+    const dc = this.dcfg;
+    const list = sim.monsters.list;
+    const core = sim.core;
+    const types = sim.world.defense.types;
+    const ex = m.x, ey = sim.rules.mech.eyeHeight, ez = m.z;
+    const range2 = this.diff.sightRange * this.diff.sightRange;
+    let best = -1, bestScore = Infinity, bestD = 0;
+    let threat = -1, threatD = Infinity, any = -1, anyD = Infinity;   // hunt candidates (out of sight is fine)
+    this.evade = false;
+    let evadeD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive) continue;
+      const dx = o.x - m.x, dz = o.z - m.z;
+      const d2 = dx * dx + dz * dz;
+      const d = Math.sqrt(d2);
+      if (o.boss) {   // keep out of a boss' reach
+        const reach = o.radius + sim.rules.mech.radius + types[o.type].attack.range + dc.bossAvoidMargin;
+        if (d < reach && d < evadeD) { evadeD = d; this.evade = true; this.evadeX = o.x; this.evadeZ = o.z; }
+      }
+      // threatens the building: goes for it, or strikes it right now (a monster chasing a mech hits it when next to it)
+      const onCore = (o.target < 0 || (o.state !== MONSTER_STATE.WALK && o.strikeTarget < 0))
+        && distToBox(o.x, o.z, core) <= dc.coreThreatRadius;
+      if (onCore && d < threatD) { threatD = d; threat = i; }
+      if (d < anyD) { anyD = d; any = i; }
+      if (d2 > range2) continue;
+      let score = d;
+      if (o.target === m.index) score *= dc.targetingMeShare;
+      else if (onCore) score *= dc.coreThreatShare;
+      if (o.boss) score *= dc.bossShare;
+      if (score >= bestScore) continue;
+      if (!lineOfSight(sim, ex, ey, ez, o.x, monsterAimY(sim, o), o.z, this.hit)) continue;
+      best = i; bestScore = score; bestD = d;
+    }
+    const same = best >= 0 && best === this.target && list[best].id === this.targetId;
+    if (!same) this.seeTime = 0;
+    this.target = best;
+    this.targetId = best >= 0 ? list[best].id : 0;
+    this.visible = best >= 0;
+    if (best >= 0) { this.seeTime += this.cfg.thinkSeconds; this.targetDist = bestD; }
+    // nothing in sight: hunt - first a monster hitting the building (round it), else the nearest monster anywhere
+    const hunt = best >= 0 ? -1 : (threat >= 0 ? threat : any);
+    this.hunt = hunt;
+    this.huntId = hunt >= 0 ? list[hunt].id : 0;
+  }
+
+  decide(sim) {
+    const m = this.mech;
+    const dc = this.dcfg;
+    const core = sim.core;
+    let gx = this.postX, gz = this.postZ;
+    const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
+    const h = this.hunt >= 0 ? sim.monsters.list[this.hunt] : null;
+    if (this.evade) {
+      let ax = m.x - this.evadeX, az = m.z - this.evadeZ;
+      const al = Math.sqrt(ax * ax + az * az);
+      if (al > EPS) { ax /= al; az /= al; } else { ax = 0; az = 1; }
+      gx = m.x + ax * dc.preferredRange;
+      gz = m.z + az * dc.preferredRange;
+    } else if (t) {
+      const dx = m.x - t.x, dz = m.z - t.z;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (this.meleeOnly()) { gx = t.x; gz = t.z; }
+      else if (d > EPS && (d < dc.minRange || d > dc.preferredRange)) {   // too close / too far: to preferredRange
+        gx = t.x + (dx / d) * dc.preferredRange; gz = t.z + (dz / d) * dc.preferredRange;
+      } else { gx = m.x; gz = m.z; }   // in the band: hold
+    } else if (h && h.alive && h.id === this.huntId) {   // out of sight: walk to it (round the building), fight on sight
+      gx = h.x; gz = h.z;
+    }
+    // leash: never further than `leash` from the building
+    const cx = gx - core.x, cz = gz - core.z;
+    const cl = Math.sqrt(cx * cx + cz * cz);
+    if (cl > dc.leash) { gx = core.x + (cx / cl) * dc.leash; gz = core.z + (cz / cl) * dc.leash; }
+    // a goal inside the building / a wall (backing off behind it): moved out to where the mech fits
+    const p = this.way;
+    p.x = gx; p.z = gz;
+    const fit = sim.rules.mech.radius + dc.detourMargin;
+    const obs = sim.world.arena.obstacles;
+    for (let i = 0; i < obs.length; i++) pushCircleOutOfRect(p, fit, obs[i].minX, obs[i].minZ, obs[i].maxX, obs[i].maxZ);
+    this.goalX = p.x; this.goalZ = p.z;
+  }
+
+  // ------------------------------------------------------------------ legs
+  move(sim, cmd, t) {
+    const m = this.mech;
+    const c = this.cfg;
+    const k = this.k;
+    const dx = this.goalX - m.x, dz = this.goalZ - m.z;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    const walk = dist > this.dcfg.arriveDistance;
+    let heading = m.legYaw;
+    if (walk) {   // round the building / a wall in the way by its corner (the feelers alone get stuck on wide boxes)
+      const w = this.way;
+      detourPoint(sim, m.x, m.z, this.goalX, this.goalZ, sim.rules.mech.radius, this.dcfg.detourMargin,
+        c.feelerRadiusShare, w);
+      heading = yawOf(w.x - m.x, w.z - m.z);
+    }
+    const threat = t ? yawOf(t.x - m.x, t.z - m.z) : NaN;
+    cmd.strafe = 0;
+    if (walk) {
+      const look = Math.max(c.feelerMin, Math.hypot(m.speed, m.strafeSpeed) * c.feelerSeconds);
+      heading = steer(sim, m.x, m.z, heading, look, sim.rules.mech.radius, k.feelerStep, c.feelerSteps,
+        this.orbitDir, c.feelerRadiusShare);
+      if (t && m.def.strafeSpeed > 0) { this.strafeTowards(cmd, threat, heading); return; }
+    }
+    const reverse = walk && !Number.isNaN(threat) && Math.abs(angleDiff(threat, heading)) > k.reverse;
+    const standYaw = Number.isNaN(threat) ? m.legYaw : threat;
+    const legHeading = reverse ? wrapAngle(heading + Math.PI) : (walk ? heading : standYaw);
+    const diff = angleDiff(m.legYaw, legHeading);
+    cmd.turn = clamp(-diff * c.turnGain, -1, 1);
+    let throttle = 0;
+    if (walk) {
+      const ad = Math.abs(diff);
+      throttle = ad > k.turnInPlace ? c.turnThrottle : Math.max(c.minThrottle, Math.cos(ad));
+      if (reverse) throttle = -throttle;
+    }
+    cmd.throttle = throttle;
+    cmd.sprint = walk && !t && dist > c.sprintBeyond && throttle > 0 && Math.abs(diff) < k.sprintAlign
+      && m.heat < sim.world.heat.max * c.sprintHeatShare;
+  }
+
+  /** Legs on the threat, the walk heading split into throttle and side step (as MechBrain.strafeTowards) */
+  strafeTowards(cmd, threat, heading) {
+    const m = this.mech;
+    const diff = angleDiff(m.legYaw, threat);
+    cmd.turn = clamp(-diff * this.cfg.turnGain, -1, 1);
+    const rel = angleDiff(m.legYaw, heading);
+    const fwd = Math.cos(rel), side = -Math.sin(rel);
+    const scale = 1 / Math.max(Math.abs(fwd), Math.abs(side));
+    cmd.throttle = fwd * scale;
+    cmd.strafe = side * scale;
+    cmd.sprint = false;
+  }
+
+  // ------------------------------------------------------------------ torso
+  aim(sim, cmd, t, dt) {
+    const m = this.mech;
+    const def = m.def;
+    if (t && this.visible) {
+      let px = t.x, pz = t.z;
+      const speed = this.shotSpeed();
+      if (speed > 0 && this.diff.leadTarget > 0) {
+        const lead = ((this.targetDist / speed) * this.diff.leadTarget) / dt;   // displacement per tick x ticks
+        px += (t.x - t.prevX) * lead;
+        pz += (t.z - t.prevZ) * lead;
+      }
+      const dx = px - m.x, dz = pz - m.z;
+      const horiz = Math.sqrt(dx * dx + dz * dz);
+      this.wantYaw = wrapAngle(yawOf(dx, dz) + this.errYaw);
+      this.wantPitch = Math.atan2(monsterAimY(sim, t) - sim.rules.mech.eyeHeight, Math.max(horiz, this.cfg.aimMinDistance))
+        + this.errPitch;
+    } else {
+      this.wantYaw = m.legYaw;
+      this.wantPitch = 0;
+    }
+    const rate = this.diff.aimRateShare * dt;
+    this.aimYaw = approachAngle(this.aimYaw, this.wantYaw, def.twistRate * rate);
+    this.aimYaw = clampAngleAround(this.aimYaw, m.legYaw, def.twistMax);
+    this.aimPitch = approach(this.aimPitch, clamp(this.wantPitch, -def.pitchDown, def.pitchUp), def.pitchRate * rate);
+    cmd.aimYaw = this.aimYaw;
+    cmd.aimPitch = this.aimPitch;
+  }
+
+  /** Reactor: speed while evading a boss, attack while cool, else even (x the difficulty's energyUse, as MechBrain) */
+  energy(sim, cmd) {
+    const presets = sim.world.energy.presets;
+    const m = this.mech;
+    let p = presets.balanced;
+    if (this.evade) p = presets.speed;
+    else if (this.visible && m.heat < sim.world.heat.max * this.cfg.energyAttackBelowHeat) p = presets.attack;
+    const u = this.diff.energyUse;
+    const e = cmd.energy;
+    if (u >= 1) { e.shield = p.shield; e.weapons = p.weapons; e.move = p.move; return; }
+    const sum = p.shield + p.weapons + p.move;
+    const n = sum > 0 ? 1 / sum : 0;
+    e.shield = EVEN + (p.shield * n - EVEN) * u;
+    e.weapons = EVEN + (p.weapons * n - EVEN) * u;
+    e.move = EVEN + (p.move * n - EVEN) * u;
+  }
+
+  /**
+   * The torso is on the target (fire cone x fireConeShare). Pitch against the reachable pitch: a monster below the
+   * mech's pitchDown counts as aimed at with the pitch at its limit (the shots still reach it from minRange on).
+   */
+  aimed() {
+    const m = this.mech;
+    const cone = this.diff.fireCone * this.dcfg.fireConeShare;
+    const want = clamp(this.wantPitch, -m.def.pitchDown, m.def.pitchUp);
+    return Math.abs(angleDiff(m.legYaw + m.twist, this.wantYaw)) <= cone && Math.abs(m.pitch - want) <= cone;
+  }
+
+  /** Lock-on weapons: a press with the crosshair on the target picks the monster nearest to it (lock.js) */
+  lockOn(sim, cmd, t) {
+    const m = this.mech;
+    const lw = lockWeapon(m);
+    if (!lw || !t || !this.visible || this.lockTimer > 0 || m.lockHeld || m.lockState !== LOCK.NONE) return;
+    if (this.seeTime < this.diff.reactionTime + this.diff.lockDelay || this.targetDist > lw.lockRange || !this.aimed()) return;
+    cmd.lockTarget = true;
+    cmd.lockIndex = -1;
+    this.lockTimer = this.diff.lockRetrySeconds;
+  }
+
+  /** A living monster within a melee weapon's reach (+ meleeSlack) in its cone in front of the torso */
+  meleeInReach(sim, w) {
+    const m = this.mech;
+    const yaw = m.legYaw + m.twist;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const reach = w.reach + sim.rules.mech.radius + this.dcfg.meleeSlack;
+    const list = sim.monsters.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive) continue;
+      const dx = o.x - m.x, dz = o.z - m.z;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d > reach + o.radius) continue;
+      if (d < EPS || (dx * fx + dz * fz) / d >= w.meleeCos) return true;
+    }
+    return false;
+  }
+
+  fire(sim, cmd, t) {
+    const m = this.mech;
+    const d = this.diff;
+    if (m.overheated) return;
+    const ready = t && this.visible && this.seeTime >= d.reactionTime && this.aimed();
+    const heatCap = sim.world.heat.max * d.heatStopShare;
+    for (let i = 0; i < m.arms.length; i++) {
+      const arm = m.arms[i];
+      const w = arm.weapon;
+      if (!arm.alive || arm.reloadTimer > 0) continue;
+      if (w.kind === WEAPON_KIND.melee) {
+        if (arm.swingHeld || arm.cooldown > 0 || !this.meleeInReach(sim, w)) continue;
+      } else {
+        if (!ready || this.targetDist > w.range) continue;
+        if (w.lockTime > 0 && !(m.lockState === LOCK.LOCKED && isMonsterRef(m.lockTarget))) continue;
+      }
+      if (m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;
+      cmd[arm.mount.trigger] = true;
+    }
+  }
+}

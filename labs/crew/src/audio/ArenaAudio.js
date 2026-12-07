@@ -15,10 +15,16 @@
 // Sounds are decoded once and shared (module cache); one-shots go through a pool of pre-made node chains
 // (gain -> low-pass -> panner -> bus), so a shot costs one BufferSource node and nothing else. Loops (servo, alarms, lock
 // beeps, laser hum) are procedural seamless buffers with volume ramps. Without Web Audio the object is inert.
-import { ARENA_AUDIO, AUDIO_DEFAULTS, AUDIO_ROOT_URL } from '../config.js';
-import { EV, SURFACE } from '../sim/events.js';
+// Block C25 (Defense): portal, monster steps / growls / strikes / deaths, the wind-up warning, a strike blocked by the
+// own shield (its own bright clang), spit / plasma shots, wave start / cleared, the boss, hits on the building and its
+// fall, the own respawn. Sound definitions: DEFENSE_AUDIO.sounds (src/config/arena.js; data/sounds.json wins for an id it
+// defines too); the voice pool, maxVoices per sound and DEFENSE_AUDIO.steps.maxPerTick cap how many play at once.
+import { ARENA_AUDIO, AUDIO_DEFAULTS, AUDIO_ROOT_URL, DEFENSE_AUDIO, DEFENSE_VIEW } from '../config.js';
+import { EV, EV_FLAG, SURFACE } from '../sim/events.js';
 import { RESULT } from '../sim/match.js';
+import { WEAPON_KIND } from '../sim/world.js';
 import { buildSynth } from './synth.js';
+import { openPortalMask, newlyOpened } from '../view/portalState.js';
 
 const bufferCache = new Map();   // url -> Promise<AudioBuffer | null> (decoded once, shared by every ArenaAudio)
 const NEVER = -1e9;
@@ -146,6 +152,14 @@ export class ArenaAudio {
   #lastOwnHitWarn = NEVER;
   #lock = 0;
   #volumes = { ...AUDIO_DEFAULTS };
+  #monsterStep = new Float32Array(0);   // [C25] s to the next step per monster pool slot
+  #monsterStepId = new Int32Array(0);   // monster id the slot's timer belongs to
+  #monsterLastX = new Float32Array(0);  // position at the last call: the walk is measured from it (a network client's
+  #monsterLastZ = new Float32Array(0);  // mirror keeps prevX = x, so prevX cannot be used)
+  #monsterTick = -1;                    // sim.tick of the last call
+  #portalMask = -1;                     // [C25] open portals last seen (-1 = not read yet: no sound for the first ones)
+  #slamSlot = -1;                       // [C25] last area strike (one slam sound per strike, not per body hit)
+  #slamTick = -1;
 
   /** @param {{ settings?: { audio?: object } }} [options] */
   constructor({ settings } = {}) {
@@ -220,6 +234,13 @@ export class ArenaAudio {
     for (let i = 0; i < ev.count; i++) this.#onEvent(ev.list[i], sim);
     this.#updatePlayer(sim);
     this.#updateSteps(sim);
+    if (sim.monsters) this.#updateMonsterSteps(sim);   // [C25]
+    const portals = sim.world?.defense?.portals;
+    if (portals) {   // [C25] a portal opened (change of the open portals): one call heard everywhere
+      const mask = openPortalMask(sim, portals.length);
+      if (this.#portalMask >= 0 && newlyOpened(this.#portalMask, mask) >= 0) this.#playId('portal.open', 0, 0, 0, 1, 0, true);
+      this.#portalMask = mask;
+    }
     const now = this.#ctx.currentTime;
     for (const name in this.#loops) this.#loops[name].idle(now);
   }
@@ -246,6 +267,10 @@ export class ArenaAudio {
     this.#lock = 0;
     this.#kickArmed = true;
     this.#stepTimer.fill(0);
+    this.#monsterStepId.fill(0);    // [C25]
+    this.#monsterTick = -1;
+    this.#portalMask = -1;
+    this.#slamSlot = -1;
     this.#lastOwnHitWarn = NEVER;   // the first hit warning of a new round is never muted by the previous one
   }
 
@@ -313,6 +338,8 @@ export class ArenaAudio {
       const root = new URL(def.root, AUDIO_ROOT_URL);
       const jobs = [];
       for (const [id, d] of Object.entries(def.sounds)) jobs.push(this.#makeSound(id, d, root));
+      // [C25] Defense sounds the file does not define (same format, same root)
+      for (const [id, d] of Object.entries(DEFENSE_AUDIO.sounds)) if (!(id in def.sounds)) jobs.push(this.#makeSound(id, d, root));
       await Promise.all(jobs);
       if (this.#disposed) return;
       this.#resolveTables(def);
@@ -542,6 +569,56 @@ export class ArenaAudio {
       case EV.ROUND_END:
         this.#playId(e.a === RESULT.WIN ? 'round.win' : 'round.lose', 0, 0, 0, 1, 0, true);
         break;
+      // ---- [C25] Defense ----
+      case EV.MONSTER_SPAWN:
+        this.#playId('monster.portal', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false);
+        break;
+      case EV.BOSS_SPAWN:
+        this.#playId('boss.roar', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false);
+        break;
+      case EV.MONSTER_WINDUP: {
+        const m = sim.monsters?.list[e.a];
+        if (!m) break;
+        if (m.boss) { this.#playId('boss.windup', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false); break; }
+        const dx = e.x - this.#lx, dz = e.z - this.#lz;
+        const near = DEFENSE_AUDIO.windupNearM;
+        if (dx * dx + dz * dz <= near * near) this.#playId('monster.windup', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, e.a % turretSlot, false);
+        break;
+      }
+      case EV.MONSTER_ATTACK: {
+        if (e.f & EV_FLAG.BLOCKED) break;   // MONSTER_BLOCKED plays the shield
+        const m = sim.monsters?.list[e.a];
+        const area = !!m && sim.world?.defense?.types[m.type]?.attack.area;
+        if (area) {
+          if (e.a === this.#slamSlot && sim.tick === this.#slamTick) break;
+          this.#slamSlot = e.a; this.#slamTick = sim.tick;
+          this.#playId('boss.slam', m.x, 1, m.z, 1, worldSlot, false);
+        } else if (e.b >= -1) this.#playId('monster.strike', e.x, e.y, e.z, 1, e.a % turretSlot, e.b === me);
+        break;
+      }
+      case EV.MONSTER_BLOCKED: {
+        const own = e.a === me;
+        this.#playId('monster.blocked', e.x, e.y, e.z, 1, own ? 0 : e.a % turretSlot, own);
+        break;
+      }
+      case EV.MONSTER_FIRE:
+        this.#playId(e.b === WEAPON_KIND.acid ? 'monster.spit' : 'monster.plasma', e.x, e.y, e.z, 1, e.a % turretSlot, false);
+        break;
+      case EV.HIT_MONSTER:
+        if (!(e.f & EV_FLAG.BEAM)) this.#playId('monster.hit', e.x, e.y, e.z, 1, worldSlot, false);
+        break;
+      case EV.MONSTER_KILLED:
+        this.#playId('monster.death', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, e.a % turretSlot, false);
+        if (e.v === 1) this.#playId('explosion.large', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false);
+        break;
+      case EV.WAVE_START: this.#playId('wave.start', 0, 0, 0, 1, 0, true); break;
+      case EV.WAVE_CLEARED: this.#playId('wave.cleared', 0, 0, 0, 1, 0, true); break;
+      case EV.CORE_HIT:
+        this.#playId('core.hit', e.x, e.y, e.z, 1, worldSlot, false);
+        this.#playId('core.alarm', 0, 0, 0, 1, 0, true);   // its minIntervalMs keeps it rare
+        break;
+      case EV.CORE_DESTROYED: this.#playId('core.destroyed', e.x, e.y, e.z, 1, worldSlot, false); break;
+      case EV.MECH_RESPAWN: if (e.a === me) this.#playId('mech.respawn', 0, 0, 0, 1, 0, true); break;
       default: {
         const n = this.#named[e.type];
         if (n) this.#onNamed(n, e, me, worldSlot);
@@ -624,6 +701,59 @@ export class ArenaAudio {
       if (a.alive && a.trigger && (this.#laserTypes.has(a.weapon.type) || this.#laserTypes.has(a.weapon.id))) { beam = true; break; }
     }
     loops.laser?.set(beam && !p.overheated ? 1 : 0, A.laserHum.rate);
+  }
+
+  /**
+   * [C25] Monster steps: one per stride (stride = height x DEFENSE_AUDIO.steps.strideShare), heavy ones / bosses thud;
+   * at most steps.maxPerTick start in one tick (the voice pool keeps the important / near ones anyway)
+   */
+  #updateMonsterSteps(sim) {
+    const list = sim.monsters.list;
+    if (this.#monsterStep.length < list.length) {   // once per match (the pool size does not change)
+      this.#monsterStep = new Float32Array(list.length);
+      this.#monsterStepId = new Int32Array(list.length);
+      this.#monsterLastX = new Float32Array(list.length);
+      this.#monsterLastZ = new Float32Array(list.length);
+    }
+    const st = DEFENSE_AUDIO.steps;
+    const light = this.#sounds.get('monster.step');
+    const heavy = this.#sounds.get('monster.stepHeavy');
+    if (!light && !heavy) return;
+    const timers = this.#monsterStep;
+    const ids = this.#monsterStepId;
+    const lastX = this.#monsterLastX;
+    const lastZ = this.#monsterLastZ;
+    // time since the last call: one tick locally, the snapshot gap on a network client (0 = nothing new)
+    const ticks = this.#monsterTick < 0 ? 0 : sim.tick - this.#monsterTick;
+    this.#monsterTick = sim.tick;
+    if (ticks <= 0) return;
+    const dt = ticks * sim.dt;
+    const slotMax = ARENA_AUDIO.slots - 2;
+    let started = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m.alive) continue;
+      if (ids[i] !== m.id) {   // new monster: staggered first step, no movement yet
+        ids[i] = m.id; timers[i] = (i % 4) * st.minInterval;
+        lastX[i] = m.x; lastZ[i] = m.z;
+        continue;
+      }
+      const moved = Math.hypot(m.x - lastX[i], m.z - lastZ[i]);
+      lastX[i] = m.x; lastZ[i] = m.z;
+      if (moved > DEFENSE_VIEW.jumpMeters) continue;   // a jump (network snap), not a step
+      const speed = moved / dt;
+      if (speed < ARENA_AUDIO.steps.minSpeed) continue;
+      timers[i] -= dt;
+      if (timers[i] > 0) continue;
+      const interval = Math.min(st.maxInterval, Math.max(st.minInterval, (m.height * st.strideShare) / speed));
+      timers[i] += interval;
+      if (timers[i] < 0) timers[i] = interval;
+      if (started >= st.maxPerTick) continue;
+      const sound = m.heavy || m.boss ? heavy ?? light : light;
+      if (!sound) continue;
+      started++;
+      this.#play(sound, m.x, 0.5, m.z, m.heavy || m.boss ? st.heavyGain : st.gain, 1, i % slotMax, false);
+    }
   }
 
   /** Heavy mech steps: one per stride, quicker and louder with speed (the player's own are quieter, inside the cockpit) */

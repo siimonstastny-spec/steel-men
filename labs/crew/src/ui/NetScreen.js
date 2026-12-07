@@ -21,15 +21,20 @@
 // player count (slider, range from the mode's minMechs / maxMechs and the arena's ffaSpawns) and whether free slots
 // are filled with bots. Free-for-all slots are one list without teams. The public list shows "mode n/max".
 // The map stays the mode's arena (no choice while there is one).
+//
+// Block C26: Defense (co-op, format 'coop'): 1..maxMechs players on one slot list "Obránci (n/max)", bots yes / no,
+// the difficulty goes to the monsters. Its balance carries balance.defense (data/defense.json) like single player.
 
 import { NET, NET_DIRECTORY, NET_LINK, NET_LOBBY, NET_UI } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { createTransport } from '../net/transports/index.js';
-import { Lobby, normalizeCode } from '../net/Lobby.js';
+import { Lobby, LOBBY_ERROR, normalizeCode } from '../net/Lobby.js';
 import { LobbyAnnouncer, LobbyDirectory } from '../net/LobbyDirectory.js';
-import { dataFingerprint, ffaPlayerRange, fillsBots, isFfa, lobbySlotActive, maxTeamSize, slotTeam,
+import { dataFingerprint, ffaPlayerRange, fillsBots, isCoop, isSlotList, lobbySlotActive, maxTeamSize, slotTeam,
   startBalance } from '../net/matchSetup.js';
 import { MATCH_FORMAT, modeLimits, resolveMatch } from '../sim/match.js';
+import { PHASE } from '../sim/ArenaSim.js';            // [C26] player notices end with the round
+import { LINK_TEXT } from '../net/LinkWatch.js';
 import { getProgress } from '../core/Profile.js';
 import { loadLoadoutData } from '../loadout/data.js';
 import { activeUsable } from '../loadout/progress.js';
@@ -54,6 +59,7 @@ async function loadJson(url) {
 }
 
 const balanceUrl = () => new URL(NET_UI.balanceUrl, import.meta.url);
+const defenseUrl = () => new URL(NET_UI.defenseUrl, import.meta.url);   // [C26]
 const arenaUrl = (id) => new URL(NET_UI.arenaUrl.replace('{id}', id), import.meta.url);
 
 function savedName() {
@@ -80,7 +86,8 @@ const netModesOf = (balance) => NET_LOBBY.netModes.filter((id) => modeLimits(bal
 function ffaPlayers(data, mode, current) {
   const range = ffaPlayerRange(data.balance, mode, data.arenaData);
   if (!range) return NET_LOBBY.defaultPlayers;
-  const want = Number.isInteger(current) ? current : (data.balance.modes[mode].enemies ?? 0) + 1;
+  const m = data.balance.modes[mode];
+  const want = Number.isInteger(current) ? current : (m.enemies ?? m.allies ?? 0) + 1;   // [C26] co-op: allies + 1
   return Math.max(range.min, Math.min(range.max, want));
 }
 
@@ -104,7 +111,9 @@ export class NetScreen {
     this.lobby = null;
     this.lobbyOffs = [];
     this.attempt = 0;           // +1 per connect / leave: a late connection result of an old attempt is dropped
-    this.data = null;           // { balance, arenaData, mode } of the lobby's mode
+    this.data = null;           // { base, balance, arenaData, mode } of the lobby's mode (base = balance.json as loaded)
+    this.defenseData = null;    // [C26] data/defense.json once a co-op mode was loaded
+    this.dataLoading = null;    // [C26] client: mode whose data is loading after the host changed the mode
     this.dataError = '';
     this.catalog = null;        // workshop catalog (loadouts); null = not loaded / failed (everyone gets default mechs)
     this.catalogJob = null;
@@ -124,6 +133,13 @@ export class NetScreen {
     this.el = null;
     this.onClick = (e) => this.#onClick(e);
     this.onInput = (e) => this.#onInput(e);
+    // [C21] a rebuild waits while a select / input is in use (an open select closed when the lobby re-rendered)
+    this.renderPending = false;
+    this.renderedView = '';
+    this.errorKey = '';         // i18n key of a lobby error (cleared when it no longer holds: 'full' once seated)
+    this.onFocusOut = () => {
+      if (this.renderPending) setTimeout(() => { if (this.renderPending) this.#render(); }, 0);   // focus has moved by then
+    };
     this.attach(el);
   }
 
@@ -132,11 +148,13 @@ export class NetScreen {
       this.el.removeEventListener('click', this.onClick);
       this.el.removeEventListener('input', this.onInput);
       this.el.removeEventListener('change', this.onInput);
+      this.el.removeEventListener('focusout', this.onFocusOut);
     }
     this.el = el;
     el.addEventListener('click', this.onClick);
     el.addEventListener('input', this.onInput);
     el.addEventListener('change', this.onInput);
+    el.addEventListener('focusout', this.onFocusOut);
     this.renderedKey = '';
     if (this.isOpen) this.#render();
   }
@@ -168,7 +186,9 @@ export class NetScreen {
       this.el.removeEventListener('click', this.onClick);
       this.el.removeEventListener('input', this.onInput);
       this.el.removeEventListener('change', this.onInput);
+      this.el.removeEventListener('focusout', this.onFocusOut);
     }
+    this.renderPending = false;
     this.el = null;
   }
 
@@ -230,13 +250,24 @@ export class NetScreen {
     return tr;
   }
 
+  /**
+   * [C26] Balance a mode runs on: the base balance.json, a co-op mode (Defense) + balance.defense (data/defense.json,
+   * loaded once), exactly as Arena.js builds it for single player - host and clients take the data fingerprint over it.
+   */
+  async #modeBalance(base, mode) {
+    if (!modeLimits(base, mode)?.coop) return base;
+    this.defenseData ??= await loadJson(defenseUrl());
+    return { ...base, defense: this.defenseData };
+  }
+
   /** Game data of a mode (balance + its arena), loaded once per lobby; [C20] a mode change reuses the balance / arena */
   async #loadData(mode) {
     if (this.data?.mode === mode) return this.data;
-    const balance = this.data?.balance ?? await loadJson(balanceUrl());
+    const base = this.data?.base ?? await loadJson(balanceUrl());
+    const balance = await this.#modeBalance(base, mode);
     const match = resolveMatch(balance, mode);
     const arenaData = this.data?.arena === match.arena ? this.data.arenaData : await loadJson(arenaUrl(match.arena));
-    this.data = { balance, arenaData, mode: match.mode, arena: match.arena };
+    this.data = { base, balance, arenaData, mode: match.mode, arena: match.arena };
     this.dataError = '';
     if (this.isOpen) { this.renderedKey = ''; this.#render(); }
     return this.data;
@@ -271,7 +302,19 @@ export class NetScreen {
     this.error = '';
     this.status = '';
     this.lobbyOffs.push(
-      lobby.on('state', () => { this.#syncAnnouncer(); if (this.isOpen) this.#render(); }),
+      lobby.on('state', () => {
+        // [C21] "room full" is stale once the host seated us (it enlarged the room / a slot freed up)
+        if (this.errorKey === LOBBY_ERROR.full && this.error === t(LOBBY_ERROR.full) && lobby.mySlot > 0) { this.error = ''; this.errorKey = ''; this.renderedKey = ''; }
+        // [C26] a client follows the host's mode change with its data (difficulty default, Defense data before the start)
+        const mode = lobby.state?.mode;
+        if (!lobby.isHost && mode && this.data && this.data.mode !== mode && this.dataLoading !== mode) {
+          this.dataLoading = mode;
+          this.#loadData(mode).catch((err) => { this.dataError = errorText(err); })
+            .finally(() => { if (this.dataLoading === mode) this.dataLoading = null; });
+        }
+        this.#syncAnnouncer();
+        if (this.isOpen) this.#render();
+      }),
       lobby.on('start', (start) => this.#started(start)),
       lobby.on('error', (key) => this.#lobbyError(key)),
     );
@@ -286,6 +329,7 @@ export class NetScreen {
       this.view = VIEW.MENU;
     }
     this.error = t(key);
+    this.errorKey = key;
     if (this.isOpen) { this.renderedKey = ''; this.#render(); }
   }
 
@@ -297,8 +341,9 @@ export class NetScreen {
       let data = this.data;
       if (!data || data.mode !== start.mode || data.arena !== start.arena) {
         if (lobby.isHost) throw new Error('net: start without the lobby data');
-        const balance = data?.balance ?? await loadJson(balanceUrl());
-        data = { balance, arenaData: await loadJson(arenaUrl(start.arena)), mode: start.mode, arena: start.arena };
+        const base = data?.base ?? await loadJson(balanceUrl());
+        const balance = await this.#modeBalance(base, start.mode);   // [C26] Defense data for a co-op mode
+        data = { base, balance, arenaData: await loadJson(arenaUrl(start.arena)), mode: start.mode, arena: start.arena };
         this.data = data;
       }
       // [C7c] loadouts of the payload -> patched balance (the host has its catalog already: no await before onStart,
@@ -339,7 +384,7 @@ export class NetScreen {
   /** Host: a player (or itself) to the other team - a free active slot there, else swap with its first slot */
   #moveToOtherTeam(peerId) {
     const st = this.lobby?.state;
-    if (!st || isFfa(st)) return;   // [C20] no teams in a free for all
+    if (!st || isSlotList(st)) return;   // [C20] no teams in a free for all / [C26] co-op
     const from = st.slots.find((s) => s.peerId === peerId);
     if (!from) return;
     const team = 1 - slotTeam(from.slot);
@@ -416,7 +461,7 @@ export class NetScreen {
     const st = this.lobby?.state;
     if (!this.lobby?.isHost || !st || st.started) return null;
     const n = st.slots.filter((s) => s.peerId && lobbySlotActive(st, s.slot)).length;
-    if (isFfa(st)) return { code: st.code, host: this.lobby.name, mode: st.mode, f: MATCH_FORMAT.FFA, a: st.players, b: 0, n };   // [C20]
+    if (isSlotList(st)) return { code: st.code, host: this.lobby.name, mode: st.mode, f: st.format, a: st.players, b: 0, n };   // [C20] [C26]
     return { code: st.code, host: this.lobby.name, mode: st.mode, f: MATCH_FORMAT.TEAMS, a: st.sizes[0], b: st.sizes[1], n };
   }
 
@@ -484,6 +529,13 @@ export class NetScreen {
   }
 
   #onInput(e) {
+    this.#applyInput(e);
+    // [C21] a choice made (select closed, slider released): let go of the focus so a rebuild held back while the
+    // control was in use (#controlInUse) runs now and shows the new options
+    if (e.type === 'change' && (e.target.tagName === 'SELECT' || e.target.type === 'range')) e.target.blur?.();
+  }
+
+  #applyInput(e) {
     const f = e.target.dataset?.netField;
     if (!f) return;
     const v = e.target.value;
@@ -515,11 +567,39 @@ export class NetScreen {
     else if (this.view === VIEW.BUSY) html = this.#busyHtml();
     else html = this.#menuHtml();
     if (html !== this.renderedKey) {   // unchanged (the lobby state is republished periodically): keep the DOM
-      this.renderedKey = html;
-      this.el.innerHTML = html;
+      // [C21] a select / slider / text field in use keeps its DOM (an open select would close): rebuilt on focusout;
+      // a view change (lobby -> menu ...) always rebuilds
+      if (this.view === this.renderedView && this.#controlInUse()) this.renderPending = true;
+      else {
+        this.renderedKey = html;
+        this.renderedView = this.view;
+        this.renderPending = false;
+        this.el.innerHTML = html;
+      }
     }
+    this.#patchLinks();
     this.#syncDirectory();
     this.#renderList();
+  }
+
+  /** [C21] Is a form control of this screen focused (open select, slider drag, typing)? Checkboxes act at once. */
+  #controlInUse() {
+    const a = this.el.ownerDocument?.activeElement;
+    if (!a || !this.el.contains(a)) return false;
+    return a.tagName === 'SELECT' || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'checkbox');
+  }
+
+  /** [C21] Link texts of the lobby rows (ping / via change every probe) written into their own spans, no rebuild */
+  #patchLinks() {
+    const st = this.view === VIEW.LOBBY ? this.lobby?.state : null;
+    if (!st) return;
+    for (const s of st.slots) {
+      if (!s.peerId || s.peerId === st.hostId) continue;
+      const span = this.el.querySelector(`[data-net-link="${s.slot}"]`);
+      if (!span) continue;
+      const text = ` · ${this.#linkText(s)}`;
+      if (span.textContent !== text) span.textContent = text;
+    }
   }
 
   /** The public list box only (a list change must not redraw the inputs the player is typing into) */
@@ -545,7 +625,8 @@ export class NetScreen {
       const host = e.host || t('net.list.unnamed');
       const note = !e.compatible ? t('net.list.incompatible') : (e.full ? t('net.list.full') : '');
       const can = e.compatible && !e.full;
-      const info = t(e.ffa ? 'net.list.infoFfa' : 'net.list.info', { mode, n: e.n, max: e.max, a: e.a, b: e.b });   // [C20]
+      // [C20] "FFA 3/6", [C26] "Obrana 2/4"
+      const info = t(e.ffa || e.coop ? 'net.list.infoFfa' : 'net.list.info', { mode, n: e.n, max: e.max, a: e.a, b: e.b });
       return `<div class="setting-row"><span>${esc(host)}</span>
         <span class="menu-muted">${esc(info)}${note ? ` ${esc(note)}` : ''}</span>
         <button class="menu-btn" data-net="joinListed" data-code="${esc(e.code)}"${can ? '' : ' disabled'}>${t('net.menu.join')}</button></div>`;
@@ -599,7 +680,7 @@ export class NetScreen {
     const host = lobby.isHost;
     const d = this.data;
     const max = d ? maxTeamSize(d.balance, st.mode, d.arenaData) : NET_LOBBY.maxTeamSize;
-    const ffa = isFfa(st);   // [C20] one slot list without teams
+    const ffa = isSlotList(st);   // [C20] one slot list without teams ([C26] also co-op)
     const bots = fillsBots(st);
     const row = (s) => {
       const me = s.peerId === lobby.selfId;
@@ -609,23 +690,30 @@ export class NetScreen {
       const name = s.peerId ? `${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}`
         : esc(t(bots ? 'net.lobby.bot' : 'net.lobby.empty'));   // [C20] bots off: a free slot stays empty
       const ready = s.peerId ? (s.ready ? t('net.lobby.ready') : t('net.lobby.notReady')) : '';
-      const link = s.peerId && s.peerId !== st.hostId ? this.#linkText(s) : '';   // [C7d] the host's probe of this player
+      // [C7d] the host's probe of this player; [C21] its text is patched into the span (#patchLinks), not part of the
+      // html compared for a rebuild - pings change every probe and a rebuild closed an open select
+      const link = s.peerId && s.peerId !== st.hostId ? `<span data-net-link="${s.slot}"></span>` : '';
       const move = host && s.peerId && !ffa ? `<button class="menu-btn" data-net="move" data-peer="${esc(s.peerId)}">${t('net.lobby.move')}</button>` : '';
-      return `<div class="setting-row"><span>${name}</span><span class="menu-muted">${esc(link ? `${ready} · ${link}` : ready)}</span>${move}</div>`;
+      return `<div class="setting-row"><span>${name}</span><span class="menu-muted">${esc(ready)}${link}</span>${move}</div>`;
     };
+    // [C21] humans / active slots per list ("Tým B (1/1)"): a full team shows why it has no free slot
+    const count = (list) => ` (${list.filter((s) => s.peerId).length}/${list.length})`;
     let teams;
     if (ffa) {
       const range = d && d.mode === st.mode ? ffaPlayerRange(d.balance, st.mode, d.arenaData) : null;
       const players = host && range ? `<label class="setting-row"><span>${t('net.lobby.players')}</span>
         <input type="range" data-net-field="players" min="${range.min}" max="${range.max}" step="1" value="${st.players}">
         <output>${st.players}</output></label>` : '';
-      teams = `<p class="row-label">${t('net.lobby.ffaSlots')}</p>${players}${st.slots.filter((s) => lobbySlotActive(st, s.slot)).map(row).join('')}`;
+      const list = st.slots.filter((s) => lobbySlotActive(st, s.slot));
+      // [C26] co-op: "Obránci (2/4)"
+      const heading = isCoop(st) ? 'net.lobby.coopSlots' : 'net.lobby.ffaSlots';
+      teams = `<p class="row-label">${t(heading)}${count(list)}</p>${players}${list.map(row).join('')}`;
     } else {
       teams = [0, 1].map((team) => {
-        const rows = st.slots.filter((s) => slotTeam(s.slot) === team && lobbySlotActive(st, s.slot)).map(row).join('');
+        const list = st.slots.filter((s) => slotTeam(s.slot) === team && lobbySlotActive(st, s.slot));
         const size = host ? `<label class="setting-row"><span>${t('net.lobby.teamSize')}</span>
           <select data-net-field="${team === 0 ? 'sizeA' : 'sizeB'}">${this.#options(max, st.sizes[team])}</select></label>` : '';
-        return `<p class="row-label">${t(team === 0 ? 'net.lobby.teamA' : 'net.lobby.teamB')}</p>${size}${rows}`;
+        return `<p class="row-label">${t(team === 0 ? 'net.lobby.teamA' : 'net.lobby.teamB')}${count(list)}</p>${size}${list.map(row).join('')}`;
       }).join('');
     }
     const modes = d ? netModesOf(d.balance) : [];
@@ -639,10 +727,13 @@ export class NetScreen {
       : (bots ? '' : `<p class="menu-muted">${t('net.lobby.noBots')}</p>`);
     const levels = d ? Object.keys(d.balance.ai?.difficulty ?? {}) : [];
     const diffName = (id) => t(`menu.difficulty.${id}`);
+    // [C26] clients see it read-only: the host's choice, else the mode's default (what the match will run with; in
+    // Defense it also sets the monsters and the XP multiplier)
+    const shownDiff = st.difficulty ?? (d && d.mode === st.mode ? d.balance.modes?.[st.mode]?.difficulty : null) ?? null;
     const difficulty = host && levels.length > 0
       ? `<label class="setting-row"><span>${t('net.lobby.difficulty')}</span><select data-net-field="difficulty">${levels.map((id) =>
         `<option value="${esc(id)}"${id === (st.difficulty ?? d.balance.modes?.[st.mode]?.difficulty) ? ' selected' : ''}>${esc(diffName(id))}</option>`).join('')}</select></label>`
-      : (st.difficulty ? `<p class="menu-muted">${t('net.lobby.difficulty')}: ${esc(diffName(st.difficulty))}</p>` : '');
+      : (shownDiff ? `<p class="menu-muted">${t('net.lobby.difficulty')}: ${esc(diffName(shownDiff))}</p>` : '');
     const allReady = st.slots.every((s) => !s.peerId || s.ready);
     const unlinked = st.slots.some((s) => s.peerId && s.peerId !== st.hostId && !s.linked);   // [C7d]
     const mine = st.slots.find((s) => s.peerId === lobby.selfId);
@@ -701,7 +792,7 @@ export class NetScreen {
     const onClick = (e) => { if (e.target.closest?.('[data-net-link-back]')) driver.giveUp?.(); };
     box.addEventListener('click', onClick);
     document.body.appendChild(box);
-    const w = { driver, box, onClick, timer: 0, html: '', runs: -1 };
+    const w = { driver, box, onClick, timer: 0, html: '', runs: -1, polls: 0, seen: new Map() };   // [C26] seen: notice -> first poll
     w.timer = setInterval(() => this.#pollDriver(w), NET_LINK.uiPollMs);
     this.linkWatch = w;
   }
@@ -711,6 +802,8 @@ export class NetScreen {
     try { n = w.driver.linkNotice?.() ?? null; } catch (err) { console.error('[crew] link notice failed', err); }
     const running = w.driver.runs !== w.runs;
     w.runs = w.driver.runs;
+    w.polls++;
+    if (n) n = { ...n, lines: this.#freshNotices(w, n.lines) };   // [C26]
     // a waiting message (countdown, Back) only while the arena still runs the driver: after the arena ended the match
     // its own card is there and a frozen countdown would mislead; final messages and the host's list stay
     const show = n && n.lines.length > 0 && (running || !n.back);
@@ -722,6 +815,24 @@ export class NetScreen {
     w.html = html;
     w.box.innerHTML = html;
     w.box.style.display = html ? '' : 'none';
+  }
+
+  /**
+   * [C26] The host's player notices without the stale ones: "X left" only for NET_LINK.leftNoticeMs after it first
+   * showed, and no player notice at all once the round is over (they covered the round-over title).
+   */
+  #freshNotices(w, lines) {
+    const over = w.driver.sim?.phase === PHASE.OVER;
+    const limit = NET_LINK.leftNoticeMs / NET_LINK.uiPollMs;
+    return lines.filter((l) => {
+      const player = l.key === LINK_TEXT.playerLeft || l.key === LINK_TEXT.playerLost;
+      if (!player) return true;
+      if (over) return false;
+      if (l.key !== LINK_TEXT.playerLeft) return true;   // a lost link is still a live problem: shown while it lasts
+      const id = `${l.key}|${l.params?.name ?? ''}`;
+      if (!w.seen.has(id)) w.seen.set(id, w.polls);
+      return w.polls - w.seen.get(id) < limit;
+    });
   }
 
   /** The driver is gone (NetArena dispose: net.onDriverGone) or the screen is disposed (driver null = any) */

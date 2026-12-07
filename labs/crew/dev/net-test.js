@@ -7,13 +7,18 @@
 //   headless modules for forbidden APIs; [C7d] link failures: a cut after the start (client message + countdown, host
 //   message, recovery, give-up), a match path that never comes up, a one-way link, the lobby's fast-path probe;
 //   live: two tabs over BroadcastChannel (or ?net=p2p) - lobby with a room code, then a scripted 1 v 1.
+//   [C26] Defense: lobby setup / start payload / game list entry, the Defense snapshot section (monsters, waves, building,
+//   respawn, monster stats; size for 40 monsters), a loopback game host + 2 clients + 1 bot with loss (snapshots = host
+//   at the same tick, NetMirror, a leaving client becomes a bot) and its determinism.
 // Open dev/net-test.html through the local server (two tabs side by side for the live test).
 import { HostSession, ClientSession, createInterpState, Lobby, createTransport, LoopbackHub, planMatch,
   readStartPayload, startPayload, dataFingerprint, matchFromStart, CONTROL } from '../src/net/index.js';
 import { NetMirror } from '../src/net/NetMirror.js';
 import { ClientPredictor } from '../src/net/ClientPredictor.js';
-import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange } from '../src/net/matchSetup.js';
-import { RESULT } from '../src/sim/match.js';
+import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange, maxTeamSize } from '../src/net/matchSetup.js';
+import { RESULT, modeLimits } from '../src/sim/match.js';
+import { zoneCount } from '../src/sim/spawnZones.js';   // [C27]
+import { loadDistrict7 } from './district7-fixture.js'; // [C27] data/arenas/district7.json or the proposal's fixture
 import { parseGameEntry, gameContent, validDirectoryCode } from '../src/net/LobbyDirectory.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
 import { PacketWriter, PacketReader, angleToI16, i16ToAngle } from '../src/net/packet.js';
@@ -26,8 +31,9 @@ import { createBrain } from '../src/ai/MechBrain.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, yawOf } from '../src/sim/math.js';
 import { EV } from '../src/sim/events.js';
+import { portalCount } from '../src/sim/defense.js';   // [C24] portals open at wave 1
 import { clearCommand } from '../src/sim/mech.js';
-import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_RULES } from '../src/config.js';
+import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_RULES, ARENA_SPAWN } from '../src/config.js';
 
 const rules = { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI };
 const HZ = ARENA_SIM.hz;
@@ -54,7 +60,8 @@ const check = (ok, label, detail = '') => {
 const near = (a, b, eps) => Math.abs(a - b) <= eps;
 const kb = (bps) => `${(bps / 1024).toFixed(2)} KB/s`;
 
-const data = { balance: null, duel: null, catalog: null, startLoadout: null };
+const data = { balance: null, duel: null, catalog: null, startLoadout: null, defense: null, defArena: null, defBalance: null,
+  d7: null };   // [C27] District 7 (spawn zones)
 
 // ------------------------------------------------------------------ scripted pilots
 
@@ -406,21 +413,22 @@ function testBigMatch() {
  * The client runs the real phase B client stack (NetMirror: prediction + interpolation) with scripted input.
  */
 function teamMatch({ seconds, seed = 'team', drop = NET_DEBUG.testDropRate, latencyMs = NET_DEBUG.testLatencyMs,
-  jitterMs = NET_DEBUG.testJitterMs }) {
+  jitterMs = NET_DEBUG.testJitterMs, arena = data.duel, onHost = null, onFrame = null }) {   // [C27] arena, hooks
   const hub = new LoopbackHub({ drop, latencyMs, jitterMs, seed });
   const hostCh = hub.join('host'), cCh = hub.join('c1');
   const lobby = lobbyOf([2, 2], { 1: 'host', 5: 'c1' });   // order 1, 2, 5, 6 -> c1 = mech 2, bots 1 and 3
-  const plan = planMatch(data.balance, data.duel, lobby, 'host');
+  const plan = planMatch(data.balance, arena, lobby, 'host');
   if (!plan.ok) throw new Error(plan.error);
   const start = readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed, lobby, plan,
-    dataHash: dataFingerprint(data.balance, data.duel), hostId: 'host' }))));
+    dataHash: dataFingerprint(data.balance, arena), hostId: 'host' }))));
   let host = null;
-  host = new HostSession({ balance: data.balance, arena: data.duel, match: plan.match, rules: ARENA_RULES, createBrain,
+  host = new HostSession({ balance: data.balance, arena, match: plan.match, rules: ARENA_RULES, createBrain,
     seed: start.seed, mechs: start.mechs, channel: hostCh, selfId: 'host',
     localCommand: (cmd, tick, i) => pilot(cmd, tick, host.sim.mechs[i], host.sim.mechs[2], 0.3) });
+  onHost?.(host);
   const me = start.mechs.find((m) => m.peerId === 'c1').mech;
   const match = matchFromStart(data.balance, start);
-  const mirror = new NetMirror({ balance: data.balance, arena: data.duel, match, rules: ARENA_RULES, me });
+  const mirror = new NetMirror({ balance: data.balance, arena, match, rules: ARENA_RULES, me });
   const client = new ClientSession({ channel: cCh, hostId: 'host', hz: HZ, round: start.round,
     commandSource: (cmd, tick) => {
       pilot(cmd, tick, mirror.sim.player, mirror.sim.mechs[0], 1.7);
@@ -437,8 +445,91 @@ function teamMatch({ seconds, seed = 'team', drop = NET_DEBUG.testDropRate, late
     mirror.update(client, dt);
     mirrorEvents += mirror.sim.events.count;
     if (f === warm) mirror.predictor.resetStats();
+    onFrame?.(host, client, mirror);
   }
   return { hub, host, client, mirror, me, plan, start, mirrorEvents, match };
+}
+
+// ------------------------------------------------------------------ [C27] spawn zones over the network
+
+const ZONE_NET = Object.freeze({ seconds: 4, roundFrames: 120, recordTicks: 150, posEps: 0.006, gapM: 6 });
+
+/** [C27] Lobby limits of an arena with spawn zones (zones x maxPerZone, mode limits, slots); arenas without zones unchanged */
+function testZoneLimits() {
+  const zones = zoneCount(data.d7);
+  const ffa = ffaPlayerRange(data.balance, 'ffa', data.d7);
+  const ffaMax = Math.min(modeLimits(data.balance, 'ffa').maxMechs, zones * ARENA_SPAWN.maxPerZone, NET_LOBBY.slots);
+  const team = maxTeamSize(data.balance, 'duel', data.d7);
+  const teamMax = Math.min(data.balance.modes.duel.maxTeamSize, ARENA_SPAWN.maxPerZone, NET_LOBBY.teamSlots);
+  const duelTeam = maxTeamSize(data.balance, 'duel', data.duel);
+  const duelSpawns = Math.min(data.duel.teamSpawns[0].length, data.duel.teamSpawns[1].length);
+  check(zones > 0 && ffa?.max === ffaMax && team === teamMax
+    && duelTeam === Math.min(data.balance.modes.duel.maxTeamSize, duelSpawns, NET_LOBBY.teamSlots),
+  'C27: lobby limits of a zone arena (FFA = zones x maxPerZone, team = maxPerZone, capped by mode / slots), duel arena unchanged',
+  `${zones} zones, FFA max ${ffa?.max}, team max ${team}, duel arena team max ${duelTeam}`);
+}
+
+/**
+ * [C27] 2 v 2 on District 7 over the loopback hub: the client's first snapshot of each round = the host's state at that
+ * tick, the client's mirror shows every mech where the host has it, and a new round starts at other zone points.
+ */
+function testZoneMatch() {
+  const hostAt = new Map();   // `${round}:${tick}` -> [x0, z0, x1, z1, ...] of the host's mechs (first ticks of a round)
+  const firstSnap = new Map();   // round -> { tick, pos }
+  const record = (host) => {
+    const sim = host.sim;
+    if (sim.tick <= ZONE_NET.recordTicks) hostAt.set(`${host.round}:${sim.tick}`, sim.mechs.flatMap((x) => [x.x, x.z]));
+  };
+  const onHost = (host) => {
+    const sim = host.sim;
+    const step = sim.step.bind(sim);
+    sim.step = (cmd) => { step(cmd); record(host); };   // test hook: the host's positions per tick
+    record(host);   // tick 0 = the zone starts
+  };
+  const onFrame = (host, client) => {
+    const s = client.latest;
+    if (s && !firstSnap.has(client.round)) {
+      const pos = [];
+      for (let i = 0; i < s.mechCount; i++) pos.push(s.mechs[i].x, s.mechs[i].z);
+      firstSnap.set(client.round, { tick: s.tick, pos });
+    }
+  };
+  const m = teamMatch({ seconds: ZONE_NET.seconds, seed: 'zones', arena: data.d7, onHost, onFrame });
+  const sameAsHost = (round) => {
+    const f = firstSnap.get(round);
+    const h = f ? hostAt.get(`${round}:${f.tick}`) : null;
+    return !!h && h.length === f.pos.length && h.every((v, i) => Math.abs(v - f.pos[i]) <= ZONE_NET.posEps);
+  };
+  const mirrorGap = () => {
+    let gap = 0;
+    for (let i = 0; i < m.host.sim.mechs.length; i++) {
+      const a = m.host.sim.mechs[i], b = m.mirror.sim.mechs[i];
+      gap = Math.max(gap, Math.hypot(a.x - b.x, a.z - b.z));
+    }
+    return gap;
+  };
+  const r1 = m.host.round;
+  const spawns1 = m.host.sim.mechs.map((x) => `${x.spawn.x.toFixed(3)},${x.spawn.z.toFixed(3)}`).join(' ');
+  const zones1 = Array.from(m.host.sim.spawnRoll.zone).join(',');
+  const gap1 = mirrorGap();
+  check(!!m.host.sim.spawnRoll && sameAsHost(r1) && gap1 <= ZONE_NET.gapM,
+    'C27: zone arena 2 v 2 - the client\'s first snapshot = the host at that tick, the mirror shows the host\'s positions',
+    `first snapshot tick ${firstSnap.get(r1)?.tick}, largest mirror gap ${gap1.toFixed(2)} m, zones ${zones1}`);
+  // new round: other zone points on the host, the client follows
+  m.host.restart('zones-2');
+  record(m.host);
+  const spawns2 = m.host.sim.mechs.map((x) => `${x.spawn.x.toFixed(3)},${x.spawn.z.toFixed(3)}`).join(' ');
+  const frame = NET_DEBUG.testFrameMs, dt = frame / 1000;
+  for (let f = 0; f < ZONE_NET.roundFrames; f++) {
+    m.hub.advance(frame); m.host.update(dt); m.client.update(dt); m.mirror.update(m.client, dt);
+    onFrame(m.host, m.client);
+  }
+  const r2 = m.host.round;
+  const gap2 = mirrorGap();
+  check(spawns2 !== spawns1 && m.client.round === r2 && sameAsHost(r2) && gap2 <= ZONE_NET.gapM,
+    'C27: host restart - new zone points, the client\'s first snapshot = the host, the mirror follows',
+    `zones ${Array.from(m.host.sim.spawnRoll.zone).join(',')}, first snapshot tick ${firstSnap.get(r2)?.tick}, largest mirror gap ${gap2.toFixed(2)} m`);
+  m.client.dispose(); m.host.dispose();
 }
 
 function testTeamMatch() {
@@ -638,6 +729,35 @@ async function testLobbyRooms() {
   }
 }
 
+/**
+ * [C21] A player who joined a full room (1 v 1) waits without a slot ("room full"); the host enlarges team A and the
+ * player is seated - the state it then gets has its slot (NetScreen clears the stale "full" message on that state).
+ */
+async function testLobbyFull() {
+  const hub = new LoopbackHub({ latencyMs: FFA_TEST.lobbyLatencyMs, seed: 'full' });
+  const pump = setInterval(() => hub.advance(FFA_TEST.pumpMs), FFA_TEST.pumpMs);
+  const lobbies = [];
+  try {
+    const host = await Lobby.host(hub.transport('host'), { name: 'Host', mode: 'duel', format: 'teams', sizes: [1, 1] });
+    lobbies.push(host);
+    lobbies.push(await Lobby.join(hub.transport('c1'), host.code, { name: 'C1' }));
+    const c2 = await Lobby.join(hub.transport('c2'), host.code, { name: 'C2' });
+    lobbies.push(c2);
+    const waiting = await waitFor(() => lobbies[1].mySlot > 0 && host.state.slots.filter((s) => s.peerId).length === 2
+      && c2.state && c2.mySlot === 0, FFA_TEST.lobbyWaitMs);
+    host.setOptions({ sizes: [2, 1] });
+    const seated = await waitFor(() => c2.mySlot > 0, FFA_TEST.lobbyWaitMs);
+    check(waiting && seated && c2.mySlot === 2 && lobbies[1].mySlot === 5,
+      'lobby: a player waiting in a full room is seated when the host enlarges the room',
+      `waited without a slot ${waiting}, c2 slot ${c2.mySlot}, c1 slot ${lobbies[1].mySlot}`);
+  } catch (err) {
+    check(false, 'lobby: a player waiting in a full room is seated when the host enlarges the room', String(err?.message ?? err));
+  } finally {
+    clearInterval(pump);
+    for (const l of lobbies) l.dispose();
+  }
+}
+
 /** FFA 6 over the loopback hub: host (slot 1) + c1 (slot 2) + c2 (slot 3) + 3 bots; clients run NetMirror */
 function ffaMatch({ seconds, leaveAt = -1, seed = 'ffa' }) {
   const hub = new LoopbackHub({ drop: NET_DEBUG.testDropRate, latencyMs: NET_DEBUG.testLatencyMs, jitterMs: NET_DEBUG.testJitterMs, seed });
@@ -706,6 +826,297 @@ function testFfaMatch() {
   const a = ffaMatch({ seconds: FFA_TEST.detSeconds }), b = ffaMatch({ seconds: FFA_TEST.detSeconds });
   check(a.host.sim.stateHash() === b.host.sim.stateHash(), 'FFA loopback match is deterministic');
   for (const x of [m, a, b]) { for (const c of x.clients) c.client.dispose(); x.host.dispose(); }
+}
+
+// ------------------------------------------------------------------ [C26] Defense (co-op) over the network
+
+const DEF_PLAYERS = 4;   // host + 2 clients + 1 bot
+const MIN_CODEC_ALIVE = 3;   // the codec check waits for at least this many living monsters
+const coopLobbyOf = (players, slotPeers, bots = true) => ({ ...lobbyOf([1, 1], slotPeers), mode: 'defense', format: 'coop', players, bots });
+
+/** Pure setup checks of a Defense lobby: player range, plan, start payload, game list entry */
+function testDefenseSetup() {
+  const B = data.defBalance, A = data.defArena;
+  const range = ffaPlayerRange(B, 'defense', A);
+  check(!!range && range.min === 1 && range.max === Math.min(B.modes.defense.maxMechs, A.coopSpawns.length, NET_LOBBY.slots),
+    'Defense player range from the mode (1..maxMechs) and the arena\'s coopSpawns', range ? `${range.min}-${range.max}` : 'none');
+  const lobby = coopLobbyOf(DEF_PLAYERS, { 1: 'host', 2: 'c1', 3: 'c2' });
+  const plan = planMatch(B, A, lobby, 'host');
+  check(plan.ok && plan.match.coop && !plan.match.teamMatch && plan.mechs.length === DEF_PLAYERS && plan.mechs.every((m) => m.team === 0)
+    && plan.match.mechs.every((e, i) => e.team === 0 && e.spawn === i) && plan.mechs.filter((m) => m.bot).length === 1,
+  'Defense plan: 4 defenders (3 humans + 1 bot), all team 0, spawn i', plan.ok ? `${plan.mechs.length} mechs` : plan.error);
+  const alone = planMatch(B, A, coopLobbyOf(DEF_PLAYERS, { 1: 'host' }, false), 'host');
+  check(alone.ok && alone.mechs.length === 1 && !alone.mechs[0].bot, 'Defense alone without bots (1 player) is allowed', alone.ok ? '' : alone.error);
+  const wrong = planMatch(B, A, { ...lobby, format: 'ffa' }, 'host');
+  check(!wrong.ok, 'Defense with another format is refused', wrong.error ?? '');
+  const raw = JSON.parse(JSON.stringify(startPayload({ seed: 'def', lobby, plan, dataHash: dataFingerprint(B, A), hostId: 'host' })));
+  const back = readStartPayload(raw);
+  const match = back ? matchFromStart(B, back) : null;
+  check(!!back && back.format === 'coop' && back.players === DEF_PLAYERS && back.mechs.every((m) => m.team === 0)
+    && !!match && match.coop && match.mechs.length === DEF_PLAYERS && match.mechs.every((e) => e.team === 0),
+  'Defense start payload: format coop survives JSON, the client resolves the same co-op match');
+  const solo = readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: 'def', lobby: coopLobbyOf(1, { 1: 'host' }, false),
+    plan: planMatch(B, A, coopLobbyOf(1, { 1: 'host' }, false), 'host'), dataHash: dataFingerprint(B, A), hostId: 'host' }))));
+  check(!!solo && solo.players === 1 && solo.mechs.length === 1, 'Defense start payload with 1 player is valid');
+  const entry = parseGameEntry({ t: 'game', code: 'ABCDE', host: 'P', mode: 'defense', f: 'coop', a: DEF_PLAYERS, b: 0, n: 2,
+    v: NET_QUANT.version, build: 'poc-0.3' });
+  const own = gameContent({ code: 'ABCDE', host: 'P', mode: 'defense', f: 'coop', a: DEF_PLAYERS, b: 0, n: 1 });
+  check(!!entry && entry.coop && !entry.ffa && entry.max === DEF_PLAYERS && entry.compatible && !!own && own.f === 'coop',
+    'Defense game list entry (players n/max, format coop)', entry ? `${entry.n}/${entry.max}` : 'refused');
+}
+
+/** Headless Defense host (slot 2 = a client that never sends: its mech drops to the AI), every mech a bot */
+function makeDefenseHost(seed = 'def-codec') {
+  const lobby = coopLobbyOf(DEF_PLAYERS, { 2: 'c1' });
+  const plan = planMatch(data.defBalance, data.defArena, lobby, 'h');
+  if (!plan.ok) throw new Error(plan.error);
+  return new HostSession({ balance: data.defBalance, arena: data.defArena, match: plan.match, rules: ARENA_RULES, createBrain, seed,
+    mechs: plan.mechs, selfId: 'h' });
+}
+
+/** Defense section of a decoded snapshot vs. the host's simulation at the same tick (errors as strings) */
+function compareDefense(sim, snap, me) {
+  const errs = [];
+  const d = snap.defense, sd = sim.defense, core = sim.core, pool = sim.monsters;
+  if (!d.present) return ['no defense section'];
+  if (d.wave !== sd.wave || d.active !== (sd.phase === 'active') || !near(d.timer, sd.timer, 0.0011) || d.toSpawn !== sd.toSpawn
+    || d.bossToSpawn !== sd.bossToSpawn || d.waveTotal !== sd.waveTotal || d.spawned !== sd.spawned || d.killed !== sd.killed
+    || d.killedTotal !== sd.killedTotal || d.alive !== sd.alive || d.bossAlive !== sd.bossAlive) errs.push('wave state');
+  if (d.openPortals !== sd.openPortals || d.openMask !== sd.openMask) errs.push(`portals ${d.openMask} vs ${sd.openMask}`);   // [C24]
+  if (!near(d.coreHp, core.hp, 0.01) || d.coreAlive !== core.alive || d.coreDestroyedTick !== core.destroyedTick
+    || (core.hitTick >= 0 && sim.tick - core.hitTick < 255 && d.coreHitTick !== core.hitTick)) errs.push('building');
+  for (let i = 0; i < sim.mechs.length; i++) {
+    const t = sd.respawnTick[i];
+    if (d.respawnTick[i] !== (t < 0 ? -1 : t)) errs.push(`respawn ${i}`);
+    const s = sim.mechs[i].stats, q = d.mech[i];
+    if (q.monsterKills !== s.monsterKills || q.bossKills !== s.bossKills || q.deaths !== s.deaths
+      || !near(q.monsterDamage, s.monsterDamage, 0.51) || !near(q.monsterXp, s.monsterXp, 0.01) || !near(q.monsterCredits, s.monsterCredits, 0.01)) {
+      errs.push(`mech ${i} monster stats`);
+    }
+  }
+  const own = sim.mechs[me].stats;
+  if (d.typeCount !== own.monsterKillsByType.length || own.monsterKillsByType.some((n, k) => d.killsByType[k] !== n)
+    || own.monsterKillsByTier.some((n, k) => d.killsByTier[k] !== n)) errs.push('own kills by type / tier');
+  if (d.nextId !== pool.nextId || d.capacity !== pool.capacity) errs.push('pool');
+  let worstPos = 0;
+  for (let i = 0; i < pool.capacity; i++) {
+    const m = pool.list[i], q = d.monsters[i];
+    if (m.active !== q.active) { errs.push(`monster slot ${i} active`); continue; }
+    if (!m.active) continue;
+    worstPos = Math.max(worstPos, Math.abs(m.x - q.x), Math.abs(m.z - q.z));
+    const target = m.state === 0 ? m.target : m.strikeTarget;
+    if (q.id !== m.id || q.type !== m.type || q.tier !== m.tier || q.state !== m.state || q.target !== target) errs.push(`monster ${i} identity / state`);
+    if (Math.abs(angleDiff(m.yaw, q.yaw)) > Math.PI / NET_QUANT.monsterYawSteps + 1e-9) errs.push(`monster ${i} yaw`);
+    if (Math.abs(q.maxHp - m.maxHp) > NET_QUANT.monsterMaxHpStep || Math.abs(q.hp - m.hp) > q.maxHp / NET_QUANT.monsterHpSteps + NET_QUANT.monsterMaxHpStep) errs.push(`monster ${i} hp`);
+    if (!near(q.timer, Math.max(0, m.timer), 1 / NET_QUANT.monsterTimeScale)) errs.push(`monster ${i} timer`);
+  }
+  if (worstPos > 0.5 / NET_QUANT.monsterPosScale + 1e-6) errs.push(`monster position ${worstPos.toFixed(4)} m`);
+  return errs;
+}
+
+/** Codec: monsters, waves, building, respawn and monster stats encode -> decode within quantisation; size of the section */
+function testDefenseCodec() {
+  const host = makeDefenseHost();
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
+  let peak = 0, peakBytes = 0, peakDefBytes = 0, firstActive = 0, firstDefBytes = 0, spawnIdOk = false, idEvents = 0;
+  for (let i = 0; i < maxTicks; i++) {
+    host.update(host.dt);
+    const active = host.sim.monsters.active;
+    if (active > peak) {
+      if (!host.encodeFor('c1')) continue;
+      const withDef = host.writer.pos;   // exact length (the finished view is padded)
+      const def = host.sim.defense;
+      host.sim.defense = null;   // the same snapshot without the Defense section: the section's own size
+      host.encodeFor('c1');
+      const without = host.writer.pos;
+      host.sim.defense = def;
+      peak = active; peakBytes = withDef; peakDefBytes = withDef - without;
+      if (firstActive === 0) { firstActive = active; firstDefBytes = peakDefBytes; }
+    }
+    if (peak >= host.sim.monsters.capacity / 2 && host.sim.defense.killedTotal > 0 && host.sim.defense.alive >= MIN_CODEC_ALIVE) break;
+  }
+  // compare at a moment with living monsters and a kill behind (a break between waves would show an empty pool)
+  for (let i = 0; i < maxTicks && !(host.sim.defense.alive >= MIN_CODEC_ALIVE && host.sim.defense.killedTotal > 0); i++) host.update(host.dt);
+  const v = host.encodeFor('c1');
+  check(r.attach(v.slice().buffer) && decodeSnapshot(r, snap), 'Defense snapshot decodes');
+  const me = host.clients.get('c1').mechIndex;
+  const errs = compareDefense(host.sim, snap, me);
+  check(errs.length === 0 && snap.defense.alive >= MIN_CODEC_ALIVE, 'Defense codec: monsters, wave, building, respawn, monster stats = host within quantisation',
+    errs.length ? errs.slice(0, 4).join(', ') : `wave ${snap.defense.wave}, ${host.sim.monsters.active} monsters in the pool, ${snap.defense.killedTotal} killed`);
+  for (let k = 0; k < snap.eventCount; k++) {
+    const e = snap.events[k];
+    if (e.type === EV.MONSTER_SPAWN || e.type === EV.MONSTER_KILLED || e.type === EV.HIT_MONSTER) {
+      idEvents++;
+      if (Number.isInteger(e.u) && e.u > 0 && e.u < host.sim.monsters.nextId) spawnIdOk = true;
+    }
+  }
+  check(idEvents > 0 && spawnIdOk, 'monster events carry the monster id exactly (u32, not dm)', `${idEvents} monster events in the snapshot`);
+  // the monster ids grow all round: an id beyond int16 x eventPosScale still survives
+  const big = host.sim.monsters.nextId + 70000;
+  const saved = host.sim.monsters.nextId;
+  host.sim.monsters.nextId = big;
+  for (const m of host.sim.monsters.list) if (m.active) m.id += 70000;
+  const v2 = host.encodeFor('c1');
+  const ok2 = r.attach(v2.slice().buffer) && decodeSnapshot(r, snap) && compareDefense(host.sim, snap, me).length === 0;
+  host.sim.monsters.nextId = saved;
+  for (const m of host.sim.monsters.list) if (m.active) m.id -= 70000;
+  check(ok2, 'monster ids above 65535 travel exactly (id delta to nextId)');
+  // bytes per monster from two measured points (the mask grows by a byte per 8 slots: the slope includes it)
+  const perMonster = peak > firstActive ? (peakDefBytes - firstDefBytes) / (peak - firstActive) : 0;
+  const at40 = Math.round(peakDefBytes + (40 - peak) * perMonster);
+  log(`<span class="dim">     Defense section ${peakDefBytes} B with ${peak} monsters (${perMonster.toFixed(0)} B / monster), snapshot ${peakBytes} B;`
+    + ` 40 monsters ≈ ${at40} B x ${NET_SESSION.snapshotHz} Hz = ${kb(at40 * NET_SESSION.snapshotHz)} per client</span>`);
+  check(at40 * NET_SESSION.snapshotHz <= 10 * 1024, 'Defense: 40 monsters fit in ~10 KB/s per client', kb(at40 * NET_SESSION.snapshotHz));
+  host.dispose();
+}
+
+/**
+ * Defense over the loopback hub with loss: host (scripted) + c1 + c2 (scripted, NetMirror) + 1 bot. Records the host's
+ * monsters / waves / building per tick and compares c1's snapshots against the host at the same tick.
+ */
+function defenseMatch({ seconds, leaveAt = -1, seed = 'def' }) {
+  const B = data.defBalance, A = data.defArena;
+  const hub = new LoopbackHub({ drop: NET_DEBUG.testDropRate, latencyMs: NET_DEBUG.testLatencyMs, jitterMs: NET_DEBUG.testJitterMs, seed });
+  const ids = ['host', 'c1', 'c2'];
+  const chans = ids.map((id) => hub.join(id));
+  const lobby = coopLobbyOf(DEF_PLAYERS, { 1: 'host', 2: 'c1', 3: 'c2' });
+  const plan = planMatch(B, A, lobby, 'host');
+  if (!plan.ok) throw new Error(plan.error);
+  const start = readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed, lobby, plan, dataHash: dataFingerprint(B, A), hostId: 'host' }))));
+  const near0 = (sim, i) => {   // aim of a scripted pilot: the nearest living monster (else the building)
+    let best = sim.core, bd = Infinity;
+    for (const mo of sim.monsters.list) {
+      if (!mo.alive) continue;
+      const dd = (mo.x - sim.mechs[i].x) ** 2 + (mo.z - sim.mechs[i].z) ** 2;
+      if (dd < bd) { bd = dd; best = mo; }
+    }
+    return best;
+  };
+  let host = null;
+  host = new HostSession({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, createBrain,
+    seed: start.seed, mechs: start.mechs, channel: chans[0], selfId: 'host',
+    localCommand: (cmd, tick, i) => pilot(cmd, tick, host.sim.mechs[i], near0(host.sim, i), 0.3) });
+  const match = matchFromStart(B, start);
+  const clients = [1, 2].map((k) => {
+    const me = start.mechs.find((m) => m.peerId === ids[k]).mech;
+    const mirror = new NetMirror({ balance: B, arena: A, match, rules: ARENA_RULES, me });
+    const client = new ClientSession({ channel: chans[k], hostId: 'host', hz: HZ, round: start.round,
+      commandSource: (cmd, tick) => { pilot(cmd, tick, mirror.sim.player, near0(mirror.sim, me), 1.1 * k); mirror.predict(cmd, tick); } });
+    return { id: ids[k], me, mirror, client, ch: chans[k], events: 0, left: false, portals: [] };
+  });
+  // host state per tick (monsters by slot, waves, building) for the comparison at the client's snapshot tick
+  const hist = new Map();
+  const keep = HZ * 4;
+  const cmp = { snapshots: 0, bad: 0, worstPos: 0, maxAlive: 0, firstErr: '', monsterSnaps: 0, waves: 0, seenTick: -1 };
+  const frame = NET_DEBUG.testFrameMs, dt = frame / 1000;
+  const frames = Math.round(seconds * 1000 / frame);
+  let remoteSeen = false;
+  for (let f = 0; f < frames; f++) {
+    const t = f * dt;
+    hub.advance(frame);
+    host.update(dt);
+    const sim = host.sim;
+    if (!hist.has(sim.tick)) {
+      hist.set(sim.tick, {
+        wave: sim.defense.wave, alive: sim.defense.alive, killedTotal: sim.defense.killedTotal, coreHp: sim.core.hp,
+        openPortals: sim.defense.openPortals, openMask: sim.defense.openMask,   // [C24]
+        monsters: sim.monsters.list.map((m) => ({ active: m.active, id: m.id, type: m.type, x: m.x, z: m.z })),
+      });
+      hist.delete(sim.tick - keep);
+      cmp.maxAlive = Math.max(cmp.maxAlive, sim.monsters.active);
+    }
+    for (const c of clients) {
+      if (c === clients[1] && leaveAt >= 0 && t >= leaveAt) {
+        if (!c.ch.closed) c.ch.leave();
+        c.left = true;
+        continue;
+      }
+      c.client.update(dt);
+      c.mirror.update(c.client, dt);
+      c.events += c.mirror.sim.events.count;
+      for (let k = 0; k < c.mirror.sim.events.count; k++) {   // [C24] portal openings that reached the client
+        const e = c.mirror.sim.events.list[k];
+        if (e.type === EV.PORTAL_OPEN) c.portals.push(e.a);
+      }
+    }
+    if (host.controls[clients[1].me] === CONTROL.REMOTE) remoteSeen = true;
+    const s = clients[0].client.latest;
+    if (s && s.tick !== cmp.seenTick && hist.has(s.tick)) {
+      cmp.seenTick = s.tick;
+      const h = hist.get(s.tick), d = s.defense;
+      cmp.snapshots++;
+      let err = '';
+      if (!d.present) err = 'no defense section';
+      else if (d.wave !== h.wave || d.alive !== h.alive || d.killedTotal !== h.killedTotal || !near(d.coreHp, h.coreHp, 0.01)) err = 'wave / building';
+      else if (d.openPortals !== h.openPortals || d.openMask !== h.openMask) err = `portals ${d.openMask} vs ${h.openMask}`;   // [C24]
+      else {
+        let any = false;
+        for (let i = 0; i < h.monsters.length; i++) {
+          const a = h.monsters[i], b = d.monsters[i];
+          if (a.active !== b.active || (a.active && (a.id !== b.id || a.type !== b.type))) { err = `monster slot ${i}`; break; }
+          if (!a.active) continue;
+          any = true;
+          cmp.worstPos = Math.max(cmp.worstPos, Math.abs(a.x - b.x), Math.abs(a.z - b.z));
+        }
+        if (any) cmp.monsterSnaps++;
+      }
+      if (err) { cmp.bad++; cmp.firstErr ||= `${err} at tick ${s.tick}`; }
+      cmp.waves = Math.max(cmp.waves, h.wave);
+    }
+  }
+  return { hub, host, clients, plan, start, match, remoteSeen, cmp };
+}
+
+function testDefenseMatch() {
+  const t0 = performance.now();
+  const m = defenseMatch({ seconds: NET_DEBUG.testDefenseSeconds, leaveAt: NET_DEBUG.testDefenseLeaveAt });
+  log(`<span class="dim">     loopback Defense (host + 2 clients + 1 bot, ${NET_DEBUG.testDropRate * 100} % loss): ${NET_DEBUG.testDefenseSeconds} s simulated in ${(performance.now() - t0).toFixed(0)} ms</span>`);
+  const [c1, c2] = m.clients;
+  const sim = m.host.sim;
+  check(sim.mechs.length === DEF_PLAYERS && m.match.coop && sim.mechs.every((x) => x.team === 0) && c1.me === 1 && c2.me === 2
+    && m.host.controls[3] === CONTROL.AI, 'Defense: 4 defenders on team 0, clients own mechs 1 and 2, mech 3 a bot', `controls ${m.host.controls.join(',')}`);
+  const x = m.cmp;
+  check(x.snapshots > 0 && x.monsterSnaps > 0 && x.bad === 0 && x.worstPos <= NET_DEBUG.testMonsterPosM,
+    'Defense: the client\'s snapshots = the host\'s monsters, waves and building at the same tick (with loss)',
+    `${x.snapshots} snapshots (${x.monsterSnaps} with monsters, up to ${x.maxAlive} alive), wave ${x.waves}, worst position ${x.worstPos.toFixed(3)} m${x.firstErr ? `, ${x.firstErr}` : ''}`);
+  check(x.waves >= 1 && sim.defense.killedTotal > 0, 'Defense: waves came and monsters were killed', `wave ${sim.defense.wave}, ${sim.defense.killedTotal} killed`);
+  // the mirror: monsters by id, waves, building, own monster stats
+  const s = c1.client.latest, ms = c1.mirror.sim, interp = c1.mirror.interp;
+  let mirrorOk = !!s && s.defense.present;
+  let activeInterp = 0, activeMirror = 0;
+  for (let i = 0; mirrorOk && i < ms.monsters.list.length; i++) {
+    const a = ms.monsters.list[i], o = interp.monsters[i];
+    if (i < interp.monsterCount && o.active) {
+      activeInterp++;
+      if (!a.active || a.id !== o.id || a.x !== o.x || a.z !== o.z || a.type !== o.snap.type) mirrorOk = false;
+    }
+    if (a.active) activeMirror++;
+  }
+  mirrorOk = mirrorOk && activeInterp === activeMirror && ms.monsters.active === activeMirror;
+  const own = s ? s.defense.mech[c1.me] : null;
+  check(mirrorOk && ms.defense.wave === s.defense.wave && ms.core.hp === s.defense.coreHp && ms.core.alive === s.defense.coreAlive
+    && !!own && ms.player.stats.monsterKills === own.monsterKills && ms.player.stats.deaths === own.deaths && c1.events > 0,
+  'Defense mirror: monsters interpolated by id into the pool, wave / building / own monster stats from the snapshot',
+  `${activeMirror} monsters in the mirror, wave ${ms.defense.wave}, building ${Math.round(ms.core.hp)} HP`);
+  // [C24] gradual portals: the mirror's openMask = the snapshot's (= the host's, checked per snapshot above), and the
+  // portal openings reach the client once each as PORTAL_OPEN (reliable events)
+  const opened = sim.defense.openPortals - portalCount(sim.world.defense, 1, sim.mechs.length);
+  const got = c1.portals;
+  const portalsOk = !!s && ms.defense.openMask === s.defense.openMask && ms.defense.openPortals === s.defense.openPortals
+    && new Set(got).size === got.length && got.length <= opened && got.every((p) => (ms.defense.openMask & (1 << p)) !== 0)
+    && (opened === 0 || got.length > 0);
+  check(portalsOk, 'Defense: open portals (openMask) on the client = host, PORTAL_OPEN arrives once per portal',
+    `host opened ${opened} more (mask ${sim.defense.openMask}), client mask ${ms.defense.openMask}, events for portals [${got.join(',')}]`);
+  check(m.remoteSeen && c2.left && m.host.controls[c2.me] === CONTROL.AI && !m.host.clients.get('c2').connected,
+    'Defense: a client that left is taken over by a bot ally');
+  const st = c1.client.stats();
+  log(`<span class="dim">     Defense client in: ${kb(st.bytesIn / NET_DEBUG.testDefenseSeconds)} average (4 mechs + monsters + events), last window ${kb(st.rate.bytesIn)}</span>`);
+  const a = defenseMatch({ seconds: NET_DEBUG.testDefenseDetSeconds }), b = defenseMatch({ seconds: NET_DEBUG.testDefenseDetSeconds });
+  check(a.host.sim.stateHash() === b.host.sim.stateHash() && a.host.sim.defense.killedTotal === b.host.sim.defense.killedTotal,
+    'Defense loopback match is deterministic', `hash ${a.host.sim.stateHash()}`);
+  for (const y of [m, a, b]) { for (const c of y.clients) c.client.dispose(); y.host.dispose(); }
 }
 
 // ------------------------------------------------------------------ [C7d] link failures
@@ -979,12 +1390,21 @@ async function runOffline() {
   const load = async (p) => (await fetch(p)).json();
   data.balance = await load('../data/balance.json');
   data.duel = await load('../data/arenas/duel.json');
+  // [C26] Defense: balance + data/defense.json (as NetScreen / Arena.js build it), a short first countdown for the tests
+  data.defense = await load('../data/defense.json');
+  data.defArena = await load('../data/arenas/defense.json');
+  data.d7 = (await loadDistrict7()).arena;   // [C27] spawn zones
+  data.defBalance = { ...data.balance, defense: { ...data.defense,
+    waves: { ...data.defense.waves, firstBreak: NET_DEBUG.testDefenseFastStart, portals: { ...NET_DEBUG.testDefensePortals } } } };
   try {
     data.catalog = (await loadLoadoutData()).catalog;
     data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
   } catch (e) { console.error('workshop data', e); }
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
-    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testLobbyRooms, testArmRaise, testLinkOutage, testLinkProbe, testForbidden];
+    testDefenseSetup, testDefenseCodec,   // [C26]
+    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testLinkOutage, testLinkProbe,
+    testZoneLimits, testZoneMatch,   // [C27]
+    testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }
   }

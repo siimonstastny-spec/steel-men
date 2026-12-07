@@ -30,6 +30,18 @@
       "difficulty": "medium",
       "roundEndDelay": 2.5,
       "roundTimeLimit": 360
+    },
+    "defense": {
+      "_comment": "Block C24: Defense - 1..4 mechs in co-op (format 'coop', all team 0) defend the building against endless monster waves (data/defense.json, loaded as balance.defense). Cannot be won: the round ends when the building falls (sim.result = lose, sim.defense.wave = the wave reached); destroyed mechs respawn. allies = bot allies beside the player without options.mechs (empty slots), allyMechs = their mechs in turn; spawns from the arena's coopSpawns. No time limit.",
+      "arena": "defense",
+      "format": "coop",
+      "playerMech": "standard",
+      "allyMechs": ["brawler", "gunner", "lancer"],
+      "allies": 3,
+      "minMechs": 1,
+      "maxMechs": 4,
+      "difficulty": "medium",
+      "roundEndDelay": 4
     }
   },
   "mechs": {

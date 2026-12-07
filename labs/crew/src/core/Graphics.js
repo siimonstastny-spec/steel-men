@@ -243,6 +243,18 @@ export function effectCount(n, min = 0) {
   return Math.max(min, Math.round(n * render.effectScale));
 }
 
+/** [C28] Big-map options of the effect density in effect (GRAPHICS.map[effectDensity]: ground texture, windows, backdrop...) */
+export function mapGraphics() {
+  ensureRender();
+  return GRAPHICS.map[render.effectDensity] ?? GRAPHICS.map.full;
+}
+
+/** [C28] Building shadows of a big map: the shadows option and the effect density's map.shadows */
+export function mapShadowsOn() {
+  ensureRender();
+  return render.shadows === true && mapGraphics().shadows === true;
+}
+
 /**
  * FPS cap for one requestAnimationFrame / setAnimationLoop loop. Each loop owns its gate (createFrameGate); the main
  * loop uses `frameGate`. shouldRender(now) - now = the rAF timestamp or performance.now() - says whether to draw

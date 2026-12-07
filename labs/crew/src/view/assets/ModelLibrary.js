@@ -130,6 +130,38 @@ export class ModelLibrary {
     });
   }
 
+  /**
+   * [C28] Loads the model pieces of the map piece catalog (data/mapPieces.json): entries = [{ file, root }] (files under
+   * `dir`). Resolves to a Map `${file}|${root}` -> { file, root, parts: [{ geometry, material, matrix (in the root's own
+   * frame), glow }] } of what loaded; a missing file / root is logged (console.warn) and left out. Never rejects.
+   */
+  async loadMapPieces(dir, entries) {
+    const files = [...new Set(entries.map((e) => e.file))];
+    const scenes = await Promise.all(files.map((file) => this.#job(`piece:${file}`, () => this.#loadScene(dir + file))));
+    const out = new Map();
+    if (this.#disposed) return out;
+    const byFile = new Map(files.map((f, i) => [f, scenes[i]]));
+    const inverse = new THREE.Matrix4();
+    for (const e of entries) {
+      const key = `${e.file}|${e.root}`;
+      if (out.has(key)) continue;
+      const scene = byFile.get(e.file);
+      if (!scene) continue;   // the job logged the failure
+      const root = scene.getObjectByName(e.root);
+      if (!root) { console.warn(`[models] ${e.file}: root "${e.root}" not found`); this.failed.add(`piece:${key}`); continue; }
+      const { meshes } = measureTree(root);
+      inverse.copy(root.matrixWorld).invert();
+      const parts = [];
+      for (const mesh of meshes) {
+        if (Array.isArray(mesh.material)) continue;   // the RTS map GLBs have one material per primitive
+        parts.push({ geometry: mesh.geometry, material: mesh.material,
+          matrix: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld), glow: isGlowMaterial(mesh.material) });
+      }
+      out.set(key, { file: e.file, root: e.root, parts });
+    }
+    return out;
+  }
+
   /** Starts loading everything (all mech types + map objects); resolves when all finished */
   loadAll() {
     return Promise.all([this.loadMechs(), this.loadMapObjects()]);

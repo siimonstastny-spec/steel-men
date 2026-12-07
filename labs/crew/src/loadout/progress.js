@@ -154,6 +154,29 @@ export const activeUsable = (progress, catalog) => !!progress.active && validate
 
 // ---------------------------------------------------------------------------------------------------------------- missions
 
+/**
+ * [C22] Adds the credits of a round outside a mission (src/progression/credits.js roundCredits().net). Never takes credits away,
+ * capped at PROGRESS_LIMITS.maxCredits. Returns { added, credits } (added = what really came in after the cap).
+ */
+export function addRoundCredits(progress, amount) {
+  const before = progress.credits;
+  if (Number.isFinite(amount) && amount > 0) addCredits(progress, amount);
+  return { added: progress.credits - before, credits: progress.credits };
+}
+
+/**
+ * [C26] The pilot's Defense record: keeps the highest wave reached (progress.defense.bestWave, cleaned by Profile.js).
+ * Returns { best, previous, isRecord } (isRecord = this wave beat the old record; wave 0 never does).
+ */
+export function recordDefenseWave(progress, wave) {
+  const previous = Number.isFinite(progress.defense?.bestWave) && progress.defense.bestWave > 0 ? Math.floor(progress.defense.bestWave) : 0;
+  const w = Number.isFinite(wave) && wave > 0 ? Math.min(Math.floor(wave), PROGRESS_LIMITS.maxCount) : 0;
+  const isRecord = w > previous;
+  if (!progress.defense || typeof progress.defense !== 'object') progress.defense = { bestWave: previous };
+  if (isRecord) progress.defense.bestWave = w;
+  return { best: isRecord ? w : previous, previous, isRecord };
+}
+
 /** Starts a mission: it must be open (requires completed) and affordable; pays the entry cost. { ok, code, cost } */
 export function beginMission(progress, mission) {
   const cost = mission.reward.entryCost;

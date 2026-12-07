@@ -104,6 +104,52 @@ export const ARENA_AI = {
 };
 
 /**
+ * Defense mode (block C24): simulation rules that are geometry / technique rather than balance (balance: data/defense.json)
+ * and the tuning of the allied bots (src/ai/DefenseBrain.js). Passed in through rules.defense.
+ */
+export const ARENA_DEFENSE = {
+  flowCell: 4,                 // flow field grid towards the building (m per cell)
+  flowClearance: 2.0,          // obstacles grow by this for the flow field (about a common monster's radius)
+  separationCell: 7,           // spatial hash of the monster spacing (m; >= 2 x the largest common monster radius)
+  separationShare: 0.5,        // a monster moves this share of an overlap with another monster per tick
+  thinkSeconds: 0.25,          // monsters re-check their target this often (staggered by pool slot)
+  strikeSeconds: 0.15,         // 'attack' state after the wind-up (the strike pose; damage lands at its start)
+  dyingSeconds: 0.9,           // a killed monster stays this long (state 'dying', not hittable) for the death animation
+  coreReachMargin: 0.4,        // melee monsters reach the building from this much further than their attack range
+  rangedStopShare: 0.85,       // a ranged monster with a line of sight stops walking at this share of its range
+  projectileLifeShare: 1.3,    // monster projectiles fly range / speed x this seconds
+  muzzleHeightShare: 0.7,      // monster projectiles leave at this share of the monster's height ...
+  muzzleForwardShare: 1,       // ... this many radii in front of it
+  aimHeightShare: 0.5,         // mechs aim / lock / melee at this share of a monster's height (its centre)
+  // chasing a mech (QA fix): straight only over clear ground, else along the mech's flow field (src/sim/mechFlow.js)
+  groundRayHeight: 0.5,        // clear-ground rays run this high (under the low walls' 3.5 m)
+  groundRaySideShare: 0.8,     // ... one in the middle and one on each side this share of the monster's radius out
+  mechFlowRefreshSeconds: 0.5, // a mech's flow field is rebuilt at most this often (and only when it changed cell)
+  progressStep: 1.5,           // a monster counts as getting closer to its mech once it is this much nearer than before
+  giveUpSeconds: 8,            // ... no progress this long (kiting / unreachable mech): back to the building ...
+  calmSeconds: 6,              // ... ignoring mechs (aggro and hits) for this long
+  nearCoreMargin: 3,           // a ranged monster chasing a mech strikes the building when its edge is this close to it
+  ai: {
+    guardDistance: 26,         // bots hold this far from the building centre (spread around it by mech index)
+    leash: 62,                 // bots never chase a monster further than this from the building
+    arriveDistance: 4,         // a goal point closer than this is reached
+    detourMargin: 2.5,         // an obstacle in the way is rounded by its corner this far beyond the mech radius
+    coreThreatRadius: 45,      // monsters this close to the building count as threatening it ...
+    coreThreatShare: 0.6,      // ... their distance x this when the bot picks a target
+    targetingMeShare: 0.5,     // a monster after this bot counts as this much nearer
+    bossShare: 0.85,           // a boss counts as this much nearer
+    bossAvoidMargin: 8,        // bots keep this far beyond a boss' reach (they back off, still firing)
+    preferredRange: 24,        // ranged bots walk up to monsters until this distance ...
+    minRange: 10,              // ... and back off when one is closer: guns reach pitchDownDeg (20) down only, so they pass
+                               // over / beside a common monster within ~9 m of the mech centre (runner the worst; the
+                               // muzzles sit 3 m to the sides and converge >= aimMinDistance away); melee arms swing there
+    aimErrorShare: 0.45,       // x the difficulty's aim error (monsters are small targets)
+    fireConeShare: 0.6,        // x the difficulty's fire cone
+    meleeSlack: 1.5,           // melee: swing when the monster is within reach + this
+  },
+};
+
+/**
  * Target bodies (sim hit zones + view boxes). Box = [minX, minY, minZ, maxX, maxY, maxZ] in the target's local frame
  * (-Z = its front). `critical`: the target is destroyed when this zone reaches 0 HP. `turns`: the zone rotates with the
  * turret head (target.aimYaw) instead of the body (target.yaw). Zone HP comes from balance.targets.<kind>.hp[zone id].
@@ -131,10 +177,28 @@ export const TARGET_SHAPES = {
 };
 
 /**
+ * Spawn zones (block C27, src/sim/spawnZones.js): on arenas with `spawnZones` the mechs of a duel, free for all or team
+ * match are drawn into zones at every round start (rules.spawn). Metres / degrees.
+ */
+export const ARENA_SPAWN = {
+  margin: 5,                 // a point stays this far inside its zone and from every obstacle (grown by the mech radius)
+  mateGap: 12,               // two mechs of one zone at least this far apart
+  ffaMinDistance: 80,        // free for all / solo duel: every pair at least this far apart (else the best roll)
+  jitterDeg: 15,             // start yaw = towards the arena centre (or the zone's faceDeg) +- this
+  tries: 40,                 // rolls until nobody sees an enemy (team match: only the points again)
+  pointTries: 200,           // random points tried per mech before the best one is taken
+  targetHeight: 6,           // sight test: from the eye height to this height on the other mech (torso)
+  salt: 0x5a3c9e17,          // the roll's own Rng = round seed ^ salt (the main sim.rng sequence stays untouched)
+  maxPerZone: 8,             // most mechs in one zone (lobby limits: team size, free-for-all players = zones x this)
+};
+
+/**
  * The simulation's rules (ArenaSim / buildWorld / createStepContext `rules`), block C4b: plain data, no three.js, so the
  * host, the client's prediction and the tests take the same object (src/game/Arena.js re-exports it).
  */
-export const ARENA_RULES = Object.freeze({ sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI });
+export const ARENA_RULES = Object.freeze({
+  sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI, defense: ARENA_DEFENSE, spawn: ARENA_SPAWN,
+});
 
 /** World view (src/view) */
 export const ARENA_VIEW = {
@@ -424,4 +488,204 @@ export const ARENA_HUD = {
   radarMissileDots: 12,       // at most this many missiles drawn on the radar
   radarStepPx: 1,             // dot positions quantised to this
   instrumentsNarrowScale: 0.8,   // the whole console is scaled by this below narrowWidthPx
+};
+
+// ------------------------------------------------------------------------------------------------ Defense (block C25)
+// Look, HUD and sounds of the Defense mode. Sizes of monsters / building / portals always come from the data
+// (data/defense.json, data/arenas/defense.json); these are only the drawing rules. Shapes of the monster families:
+// src/view/assets/monsterShapes.js (the one place a model replaces later). Graphics tiers: DEFENSE_GRAPHICS (graphics.js).
+
+/** Monsters (MonstersView): colours by role, tiers, animation timing, warnings, blob shadows */
+export const DEFENSE_VIEW = {
+  darkShare: 0.5,            // 'dark' parts = the type colour x this
+  flashColor: 0xffffff,      // hit flash (lit parts lerp to it)
+  flashSeconds: 0.09,
+  flashShare: 0.75,
+  warnColor: 0xfff07a,       // wind-up: claws / glow parts lerp to this (pulsing) - "a strike is coming"
+  warnPulseHz: 7,
+  warnPulseMin: 0.55,        // pulse floor of the wind-up glow (share of the full warn colour)
+  glowIdle: 0.8,             // glow parts at rest: the tier glow colour x this
+  clawIdle: 0.85,            // claws at rest: the bone colour x this (unlit parts look flat, keep them a bit darker)
+  growShare: 0.6,            // parts flagged 'g' (mouth / orb) grow by this share at the end of a wind-up
+  dieDarkColor: 0x1a1412,    // a dying monster darkens towards this ...
+  dieDarkShare: 0.75,        // ... up to this share
+  collapseDeg: 75,           // it falls forward by this angle ...
+  sinkShare: 0.3,            // ... sinks this share of its height into the ground ...
+  shrinkFrom: 0.65,          // ... and shrinks away over the last part of 'dying' (from this share of it)
+  spawnSeconds: 0.7,         // a new monster grows out of the portal in this time ...
+  spawnScaleFrom: 0.2,       // ... from this share of its size
+  widthMin: 0.8,             // horizontal stretch of a shape to the type's radius is clamped to this range (no shear)
+  widthMax: 1.25,
+  speedRefShare: 1,          // limbs swing fully at the type's own speed x this
+  jumpMeters: 5,             // the drawn position moving more than this between two frames = a jump (network snap,
+                             // reused slot), not walking: the walk speed ignores that frame
+  frustumMargin: 1.2,        // per monster frustum test: bounding sphere radius = height x this
+  // tiers (data/defense.json tiers.list[].view): size, tint over the type colour, glow / bone colours, growth level
+  // (shape parts with `t` <= growth are drawn: spikes, horns, pustules)
+  tiers: {
+    t1: { size: 1, tint: 0xffffff, tintShare: 0, glow: 0xff8a3a, bone: 0xd8ccb0, growth: 0 },
+    t2: { size: 1.04, tint: 0x8a3020, tintShare: 0.25, glow: 0xff4a22, bone: 0xc4b08c, growth: 1 },
+    t3: { size: 1.08, tint: 0x40285a, tintShare: 0.3, glow: 0xd04cff, bone: 0x8c7a68, growth: 2 },
+    t4: { size: 1.12, tint: 0x181818, tintShare: 0.45, glow: 0x3ee6ff, bone: 0x463a30, growth: 3 },
+    t5: { size: 1.18, tint: 0x5a0808, tintShare: 0.5, glow: 0xfff060, bone: 0x241414, growth: 4 },
+  },
+  tierFallback: 't1',
+  // ground warning of area strikes (boss): a sector of the reach that fills during the wind-up + its outline
+  warn: { color: 0xff3a20, fillOpacity: 0.32, edgeOpacity: 0.85, edgeWidth: 0.6, lift: 0.06, segments: 40,
+    pulseHz: 5, max: 6 },
+  // blob shadow under every monster (graphics option DEFENSE_GRAPHICS.*.blobShadows)
+  blob: { color: 0x000000, opacity: 0.32, share: 1.25, lift: 0.04, segments: 14 },
+  // particles (EffectsView.splat / burst) of hits and deaths; x the type's view.scale for the death burst
+  hitIchor: 3,
+  beamIchorShare: 0.25,      // laser beam hits (every tick) splash only this share of the time
+  fireIchor: 4,              // glow splash at the mouth / hands of a spitter / caster when it fires
+  deathIchor: 18,
+  deathSparks: 8,
+  bossDeathIchor: 90,
+  bossDeathSparks: 48,
+  ichorDarkShare: 0.6,       // ichor colour = the type colour x this
+  slamShakeReachShare: 2,    // an area strike (boss) shakes the cockpit within its reach x this
+  slamDust: 6,               // smoke puffs of an area strike hitting the ground ...
+  slamDustSize: 1.4,         // ... and their size multiplier
+  blockedShakeShare: 0.5,    // a strike blocked by the own shield jolts the cockpit less (x ARENA_VIEW.shakeSeconds)
+  geometry: { coneSegments: 6, cylSegments: 7 },   // ball detail: DEFENSE_GRAPHICS (graphics tier, read once)
+};
+
+/** Portals and the building (DefenseSceneView) */
+export const DEFENSE_SCENE = {
+  portal: {
+    heightShare: 1.05,       // ring centre = portal radius x this above the ground
+    tube: 0.12,              // ring thickness (share of the portal radius)
+    ringSegments: 40, tubeSegments: 8, discSegments: 40,
+    colorA: 0x7a2cff,        // swirl colours (emissive shader)
+    colorB: 0xff3a8a,
+    swirlSpeed: 0.9,         // turns per second of the swirl at rest ...
+    activeSpeed: 2.6,        // ... added at full activity (a monster just came out)
+    activityDecayPerSec: 1.6,
+    discOpacity: 0.75,
+    groundShare: 1.5,        // dark scorch disc under the portal (x radius)
+    groundColor: 0x241c2a,
+    spawnParticles: 10,      // coloured burst at the portal when a monster comes out
+    // portals open one by one (C24 state, src/view/portalState.js): closed = dark ring, no swirl
+    closedColor: 0x2a2530,   // ring of a closed portal
+    openSeconds: 1.4,        // the swirl grows out of the centre this long after the portal opened
+    openParticles: 46,       // coloured burst when a portal opens ...
+    openParticleSize: 1.8,   // ... (particle size x this)
+    openSparks: 30,
+  },
+  core: {
+    // building parts in shares of the data footprint (w, d) and height (h): [cx, cy, cz, sx, sy, sz] (centre, size)
+    parts: [
+      [0, 0.03, 0, 1, 0.06, 1],               // plinth
+      [0, 0.33, 0, 0.84, 0.55, 0.84],         // main block
+      [0, 0.68, 0, 0.6, 0.16, 0.6],           // upper block
+      [0, 0.83, 0, 0.18, 0.18, 0.18],         // tower
+      [-0.42, 0.35, -0.42, 0.14, 0.7, 0.14],  // corner pillars
+      [0.42, 0.35, -0.42, 0.14, 0.7, 0.14],
+      [-0.42, 0.35, 0.42, 0.14, 0.7, 0.14],
+      [0.42, 0.35, 0.42, 0.14, 0.7, 0.14],
+    ],
+    glow: [
+      [0, 0.42, -0.425, 0.6, 0.05, 0.02],     // window bands on the four faces
+      [0, 0.42, 0.425, 0.6, 0.05, 0.02],
+      [-0.425, 0.42, 0, 0.02, 0.05, 0.6],
+      [0.425, 0.42, 0, 0.02, 0.05, 0.6],
+      [0, 0.97, 0, 0.06, 0.06, 0.06],         // beacon
+    ],
+    color: 0x8e979e, darkColor: 0x5c6369,
+    partColors: [1, 0, 0, 1, 1, 1, 1, 1],     // per part: 0 = color, 1 = darkColor
+    glowColor: 0x6ee6ff, glowWarnColor: 0xffa040, glowDangerColor: 0xff3a2a,
+    warnBelow: 0.6, dangerBelow: 0.3,         // HP share thresholds of the glow colour, smoke, sparks
+    scorchColor: 0x2a2624, scorchShare: 0.6,  // the building darkens towards this with lost HP
+    flashColor: 0xffd0a0, flashSeconds: 0.08, flashShare: 0.35,
+    smokeFromShare: 0.7,     // smoke from this HP share down (rate DEFENSE_GRAPHICS.smokePerSec x damage)
+    sparkEverySeconds: 0.6,  // below dangerBelow: a spark burst this often
+    sparks: 6,
+    flickerHz: 9,            // glow flicker below dangerBelow
+    // destroyed: explosion, then the parts sink and tilt
+    explosionSparks: 120, explosionFire: 70, explosionSmoke: 24, fireColor: 0xff7a2a,
+    collapseSeconds: 2.4, collapseSinkShare: 0.55, collapseTiltDeg: 9,
+    ruinColor: 0x24221f,
+  },
+  // solo, waiting for the respawn: a slow orbit around the building instead of the own wreck
+  overview: { distance: 46, height: 30, lookShare: 0.4, orbitDegPerSec: 9, afterDeathSeconds: 1.6 },
+};
+
+/** Particles of the Defense mode (EffectsView: monster projectiles, ichor, smoke) */
+export const DEFENSE_FX = {
+  acidColor: 0x9cff3a, plasmaColor: 0x8a6cff,
+  acidLength: 1.6, acidWidth: 0.7,
+  plasmaLength: 2.4, plasmaWidth: 0.6,
+  ichorMax: 240,             // coloured particle pool at effect density 1
+  ichorMin: 24,
+  ichorSize: 0.5, ichorSpeed: 9, ichorUp: 7, ichorGravity: 20, ichorSeconds: 0.9,
+  smokeMax: 64, smokeMin: 8,
+  smokeColor: 0x4a4a4a,
+  smokeSize: 2.2, smokeGrow: 2.5, smokeRise: 3.5, smokeDrift: 1.2, smokeSeconds: 3.2,
+  // smoke puffs are soft camera-facing discs (one batch, alpha blended, no depth write)
+  smokeOpacity: 0.55,        // peak opacity of a puff
+  smokeFadeIn: 0.12,         // share of the puff's life it fades in over ...
+  smokeFadeOut: 0.45,        // ... and fades out over at the end
+  smokeSoftEdge: 0.15,       // radius share (0..1) where the soft edge starts (1 = hard disc)
+  smokeLumps: 0.25,          // 0..1: lumpy, uneven density inside a puff (each puff its own pattern)
+  smokeQuadScale: 1.8,       // quad side = puff size x this (the soft edge leaves the visible puff smaller than the quad)
+};
+
+/** Defense HUD (HudDefense) and radar */
+export const DEFENSE_HUD = {
+  bannerSeconds: 2.6,        // "Wave 5" / "BOSS" banner
+  portalHoldSeconds: 1.2,    // "a new portal has opened" joins a banner that comes this soon after it as its second line
+  coreWarnSeconds: 2.5,      // "the building is under attack" stays this long after the last hit ...
+  coreWarnRepeatSeconds: 6,  // ... and comes back at most this often
+  blockedSeconds: 0.7,       // "Blocked" under the crosshair (and the blue arc); the building bar flashes as long
+  coreLowPercent: 30,        // the building bar turns red below this share
+  lockMarkerShare: 1.1,      // lock bracket over a monster = its projected height x this
+  radarMonster: '#ffb04a', radarBoss: '#ff3a3a', radarCore: '#9fe8ff', radarPortal: '#b07aff',
+  radarMonsterDot: 0.6,      // monster dot = the mech dot radius x this (boss x radarBossDot)
+  radarBossDot: 1.6,
+  radarCoreSize: 1.6,        // building square half-size = the dot radius x this
+  radarPortalSize: 1.4,
+};
+
+/** Defense sounds (ArenaAudio): sound definitions in the format of data/sounds.json "sounds" (used when the file has no
+ *  sound of that id - the coordinator may move them there) and the event -> sound table */
+export const DEFENSE_AUDIO = {
+  sounds: {
+    'monster.portal':  { synth: { kind: 'noise', dur: 0.9, from: 300, to: 1800, amp: 0.8 }, gain: 0.5, minIntervalMs: 250, maxVoices: 2, priority: 4, range: 220 },
+    'monster.step':    { files: ['impactGround_0.ogg', 'impactGround_1.ogg', 'impactGround_2.ogg', 'impactGround_3.ogg'], gain: 0.35, rate: 0.7, pitchVar: 0.1, minIntervalMs: 60, maxVoices: 3, priority: 1, range: 90 },
+    'monster.stepHeavy': { files: ['mechStep.mp3'], gain: 0.7, rate: 0.6, pitchVar: 0.06, minIntervalMs: 120, maxVoices: 2, priority: 3, range: 200 },
+    'monster.windup':  { synth: { kind: 'growl', dur: 0.7, from: 150, to: 95, amp: 0.9, rough: 0.6 }, gain: 0.55, pitchVar: 0.12, minIntervalMs: 120, maxVoices: 3, priority: 7, range: 70 },
+    'monster.strike':  { files: ['meleeCrush_0.ogg', 'meleeCrush_1.ogg', 'meleeCrush_2.ogg'], gain: 0.8, rate: 0.8, pitchVar: 0.08, minIntervalMs: 80, maxVoices: 3, priority: 7, range: 150 },
+    'monster.blocked': { files: ['impactEnergy_0.ogg', 'impactEnergy_1.ogg'], gain: 0.95, rate: 1.25, pitchVar: 0.04, minIntervalMs: 60, maxVoices: 2, priority: 9, range: 120 },
+    'monster.hit':     { files: ['impactGround_0.ogg', 'impactGround_2.ogg'], gain: 0.5, rate: 1.3, pitchVar: 0.12, minIntervalMs: 50, maxVoices: 3, priority: 3, range: 160 },
+    'monster.death':   { synth: { kind: 'growl', dur: 0.8, from: 210, to: 60, amp: 0.9, rough: 0.8 }, gain: 0.6, pitchVar: 0.15, minIntervalMs: 60, maxVoices: 3, priority: 5, range: 180 },
+    'monster.spit':    { synth: { kind: 'noise', dur: 0.35, from: 2400, to: 500, amp: 0.9 }, gain: 0.6, pitchVar: 0.1, minIntervalMs: 120, maxVoices: 2, priority: 5, range: 200 },
+    'monster.plasma':  { files: ['shotLaser_1.ogg', 'shotLaser_3.ogg'], gain: 0.6, rate: 0.6, pitchVar: 0.05, minIntervalMs: 150, maxVoices: 2, priority: 5, range: 260 },
+    'boss.roar':       { synth: { kind: 'growl', dur: 2.2, from: 90, to: 48, amp: 1, rough: 0.9 }, gain: 0.95, minIntervalMs: 1500, maxVoices: 1, priority: 10, range: 600 },
+    'boss.windup':     { synth: { kind: 'growl', dur: 1.4, from: 70, to: 110, amp: 1, rough: 0.7 }, gain: 0.9, minIntervalMs: 400, maxVoices: 1, priority: 9, range: 260 },
+    'boss.slam':       { files: ['explosionLarge.mp3'], gain: 0.9, rate: 0.75, minIntervalMs: 300, maxVoices: 1, priority: 9, range: 400 },
+    'wave.start':      { synth: { kind: 'horn', dur: 1.4, freqs: [110, 165], amp: 0.9 }, gain: 0.6, minIntervalMs: 1000, maxVoices: 1, priority: 9, own: true },
+    'wave.cleared':    { files: ['earconSignal_0.ogg'], gain: 0.6, rate: 0.85, minIntervalMs: 1000, maxVoices: 1, priority: 8, own: true },
+    'core.hit':        { files: ['impactMetal_1.ogg', 'impactMetal_3.ogg'], gain: 0.75, rate: 0.6, pitchVar: 0.06, minIntervalMs: 200, maxVoices: 2, priority: 6, range: 300 },
+    'core.alarm':      { synth: { kind: 'beeps', period: 0.9, beeps: [{ freq: 620, dur: 0.18 }, { freq: 470, dur: 0.18, at: 0.3 }] }, gain: 0.45, minIntervalMs: 4000, maxVoices: 1, priority: 9, own: true },
+    'core.destroyed':  { files: ['explosionLarge.mp3'], gain: 1, rate: 0.7, minIntervalMs: 1000, maxVoices: 1, priority: 10, range: 900 },
+    'portal.open':     { synth: { kind: 'growl', dur: 2.2, from: 48, to: 150, amp: 1, rough: 0.5 }, gain: 0.8, minIntervalMs: 1500, maxVoices: 1, priority: 9, own: true },
+    'mech.respawn':    { synth: { kind: 'sweep', dur: 0.9, from: 180, to: 520, amp: 0.9, harmonic: 0.3 }, gain: 0.5, minIntervalMs: 500, maxVoices: 1, priority: 8, own: true },
+  },
+  steps: {
+    strideShare: 1.1,        // m per step = monster height x this (interval = stride / speed)
+    minInterval: 0.18, maxInterval: 1.2,
+    maxPerTick: 3,           // at most this many monster steps start in one tick (the nearest are not preferred:
+                             // the voice pool keeps the nearest anyway)
+    heavyGain: 1, gain: 1,
+  },
+  windupNearM: 60,           // wind-up growls only of monsters this close to the listener (warning, not noise)
+  sourceHeight: 2,           // m: height of monster / portal sounds whose event carries no height
+  // procedural kinds of src/audio/synth.js added for the monsters (seed = own noise generator, the same buffer always)
+  synth: {
+    growl: { harmonics: 6, amHz: 28, amJitterHz: 18, amDepth: 0.9, defaultRough: 0.6, breath: 0.6, breathSmooth: 0.08,
+      attack: 0.05, releaseShare: 0.45, seed: 0x5eed1 },
+    noise: { attack: 0.01, releaseShare: 0.7, seed: 0x5eed2 },
+    horn: { harmonics: 5, vibratoHz: 5, vibratoDepth: 0.006, attack: 0.25, releaseShare: 0.4 },
+  },
 };

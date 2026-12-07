@@ -10,6 +10,8 @@ import { LOCK, lockWeapon } from '../sim/lock.js';
 import { el } from './dom.js';
 import { HudCombat } from './HudCombat.js';
 import { CockpitInstruments } from './CockpitInstruments.js';
+import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, building, boss, respawn, blocked, monster lock)
+import { DEFENSE_HUD } from '../config.js';
 
 const ARM_STATE = Object.freeze({ READY: 0, RELOADING: 1, OVERHEATED: 2, DESTROYED: 3 });
 
@@ -30,10 +32,11 @@ export class Hud {
 
     // top left: HP + stats
     const tl = el('div', 'smc-panel smc-tl', root);
-    const hpRow = el('div', 'smc-row', tl);
+    // smc-own: the own mech's readouts, hidden while spectating (C21: a destroyed player saw its leftover armour)
+    const hpRow = el('div', 'smc-row smc-own', tl);
     el('span', 'smc-label', hpRow, t('arena.hud.hp'));
     this.hpText = el('span', '', hpRow, '');
-    const hpBar = el('div', 'smc-bar smc-hp', tl);
+    const hpBar = el('div', 'smc-bar smc-hp smc-own', tl);
     this.hpFill = el('div', 'smc-fill', hpBar);
     this.duel = sim.match.mode !== MODE.TARGETS;   // duel / free for all (C20): enemy mechs standing
     this.statTargets = this.statRow(tl, t(this.duel ? 'arena.hud.enemies' : 'arena.hud.targets'));
@@ -81,6 +84,9 @@ export class Hud {
     this.spectateName = el('div', '', this.spectateBox, '');
     el('div', 'smc-label', this.spectateBox, t('arena.spectate.hint'));
     this.combat = new HudCombat(this.instruments.schematicSlot, cross, root, t, sim, cfg);
+    // [C25] Defense: its own panel; no enemy mechs to count (the row is hidden), kills = monster kills
+    this.defense = sim.defense ? new HudDefense(root, cross, t, sim, cfg, DEFENSE_HUD) : null;
+    if (this.defense) this.statTargets.parentElement.style.display = 'none';
 
     this.hitTimer = 0;
     this.damageTimer = 0;
@@ -112,6 +118,7 @@ export class Hud {
     this.hitMark.classList.remove('smc-on', 'smc-kill');
     this.damage.classList.remove('smc-on');
     this.combat?.reset();
+    this.defense?.reset();   // [C25]
   }
 
   /** [C20] Spectator banner: name of the watched mech's pilot, null = not watching (call on change only is fine) */
@@ -138,7 +145,7 @@ export class Hud {
   onEvent(e) {
     const me = this.sim.playerIndex;
     // laser beam hits come every tick: let one through per beamRepeatSeconds, separately for beams on me / by me
-    if ((e.f & EV_FLAG.BEAM) && (e.type === EV.HIT_MECH || e.type === EV.HIT_TARGET)) {
+    if ((e.f & EV_FLAG.BEAM) && (e.type === EV.HIT_MECH || e.type === EV.HIT_TARGET || e.type === EV.HIT_MONSTER)) {
       const incoming = e.type === EV.HIT_MECH && e.a === me;
       if (incoming) {
         if (this.beamInGate > 0) return;
@@ -158,9 +165,12 @@ export class Hud {
         } else if (e.d === me) this.showHit(false);
         break;
       case EV.MECH_DESTROYED: if (e.d === me && e.a !== me) this.showHit(true); break;
+      case EV.HIT_MONSTER: if (e.d === me) this.showHit(false); break;      // [C25]
+      case EV.MONSTER_KILLED: if (e.d === me) this.showHit(true); break;
       default: break;
     }
     this.combat.onEvent(e);
+    this.defense?.onEvent(e);
   }
 
   /**
@@ -217,7 +227,8 @@ export class Hud {
       v.alive = alive;
       this.statTargets.textContent = `${alive} / ${this.duel ? sim.enemiesTotal() : sim.targets.length}`;
     }
-    const kills = sim.stats.kills + (sim.stats.targetsDestroyed ?? 0);   // [C15] targets counted apart from mech kills
+    // [C15] targets counted apart from mech kills; [C25] monsters too
+    const kills = sim.stats.kills + (sim.stats.targetsDestroyed ?? 0) + (sim.stats.monsterKills ?? 0);
     if (kills !== v.kills) {
       v.kills = kills;
       // mission goal (block C8): "3 / 6"
@@ -235,6 +246,11 @@ export class Hud {
 
     for (let i = 0; i < this.arms.length; i++) this.updateArm(this.arms[i], p.arms[i], p.overheated);
     this.combat.update(dt, aim.torsoYaw, markers);
+    this.defense?.update(dt, aim.torsoYaw, markers);   // [C25]
+    if (this.defense) {   // [C25] spawn protection after a respawn: the armour bar blinks
+      const prot = (p.protect ?? 0) > 0;
+      if (prot !== v.protect) { v.protect = prot; this.hpFill.parentElement.classList.toggle('smc-def-protect', prot); }
+    }
 
     const minPx = this.cfg.aimMarkerMinPx;
     const aimOn = Math.abs(aim.markerX) >= minPx || Math.abs(aim.markerY) >= minPx;
@@ -281,6 +297,7 @@ export class Hud {
   }
 
   dispose() {
+    this.defense?.dispose();   // [C25] (its elements live in this root / the crosshair)
     this.instruments.dispose();
     this.root.remove();
   }

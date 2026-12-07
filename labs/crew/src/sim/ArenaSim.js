@@ -16,11 +16,15 @@
 // (test arena). Teams (block C4b): mech.team 0 / 1; sim.winnerTeam = the team left standing (-1 = undecided),
 // sim.result = the round from mech 0's side (RESULT). Free for all (block C20, match.ffa): mech.team = mech index,
 // the last mech standing wins (sim.winnerTeam = sim.winnerMech = its index). Stats: mech.stats per mech; sim.stats = mech 0's (+ ticks).
+// Defense (block C24, match.coop): every mech team 0, sim.monsters / sim.core / sim.defense (defense.js, monsters.js,
+// core.js), the data comes as balance.defense (data/defense.json); the round ends only when the building falls
+// (sim.result = LOSE for all, sim.winnerTeam = TEAM.MONSTERS), destroyed mechs respawn.
 // Brains: createBrain(sim, mech) -> { reset(sim), think(sim, cmd, dt), hash(add) } for every AI mech (and for mech 0
 // too with autoPlayer: true - AI vs. AI tests). Brains think in mech order before any body moves (fixed order).
 
-import { Rng } from './Rng.js';
+import { Rng, seedFrom } from './Rng.js';
 import { buildWorld, WEAPON_KIND } from './world.js';
+import { createSpawnRoll, rollSpawns } from './spawnZones.js';   // block C27
 import { EventBuffer, EV, EV_FLAG, SURFACE } from './events.js';
 import { ProjectilePool } from './projectiles.js';
 import { createHit } from './raycast.js';
@@ -29,6 +33,9 @@ import { createTargets, resetTarget, stepTargets, damageTarget } from './targets
 import { damageMech } from './damage.js';
 import { resolveMatch, MODE, RESULT } from './match.js';
 import { resetEnergy } from './energy.js';
+import { TEAM } from './world.js';
+import { createDefense, resetDefense, stepWaves, stepRespawn, hashDefense } from './defense.js';
+import { stepMonsters, damageMonster, monsterProjectileHit } from './monsters.js';
 
 export const PHASE = Object.freeze({ PLAYING: 'playing', OVER: 'over' });
 export { MODE, RESULT };
@@ -59,6 +66,11 @@ export class ArenaSim {
     this.player = this.mechs[0];
     this.commands = this.mechs.map(() => createCommand());
     this.targets = createTargets(this.world);
+    // block C24, Defense (match.coop): monsters (sim.monsters), the building (sim.core), waves / respawn (sim.defense)
+    this.monsters = null;
+    this.core = null;
+    this.defense = null;
+    if (this.world.defense) createDefense(this);
     // mech 0's own stats object (HUD, round-over screen, single player) plus the round's tick count
     this.stats = this.player.stats;
     this.stats.ticks = 0;
@@ -71,6 +83,10 @@ export class ArenaSim {
     this.limitTicks = Math.round((this.match.roundTimeLimit ?? 0) * this.hz);
     this.timedOut = false;   // the round was decided by the time limit
     this.seed = seed;
+    // block C27: arena with spawn zones - the start points are drawn at every reset from an own generator (round seed ^
+    // rules.spawn.salt), so the main sim.rng sequence stays as without zones. sim.spawnRoll = the last roll (tests, debug).
+    this.spawnRng = this.world.arena.spawnZones ? new Rng(0) : null;
+    this.spawnRoll = this.spawnRng ? createSpawnRoll(this.mechs.length) : null;
     // brains need a difficulty level (world.difficulty null = balance without ai levels: AI mechs stand still)
     this.brains = this.mechs.map((m) => ((m.spawn.ai || (autoPlayer && m === this.player)) && createBrain
       && this.world.difficulty ? createBrain(this, m) : null));
@@ -89,14 +105,30 @@ export class ArenaSim {
     this.timedOut = false;
     this.events.clear();
     this.projectiles.clear();
+    if (this.spawnRng) this.rollSpawnZones(seed);   // block C27: new start points before the mechs go back to them
     for (let i = 0; i < this.mechs.length; i++) {
       resetMech(this.mechs[i]);
       resetEnergy(this, this.mechs[i]);
       clearCommand(this.commands[i]);
     }
     for (let i = 0; i < this.targets.length; i++) resetTarget(this.targets[i]);
+    if (this.defense) resetDefense(this);
     for (let i = 0; i < this.brains.length; i++) this.brains[i]?.reset(this);
     this.stats.ticks = 0;   // the mechs' stats were zeroed by resetMech
+  }
+
+  /**
+   * Block C27: draws every mech's start into the arena's spawn zones (spawnZones.js) and writes it into its spawn
+   * (mech.spawn = world.arena.mechSpawns[i], read by resetMech and the client's prediction)
+   */
+  rollSpawnZones(seed) {
+    this.spawnRng.seed((seedFrom(seed) ^ this.rules.spawn.salt) >>> 0);
+    const roll = this.spawnRoll;
+    rollSpawns(this, this.match, this.spawnRng, roll);
+    for (let i = 0; i < this.mechs.length; i++) {
+      const s = this.mechs[i].spawn;
+      s.x = roll.x[i]; s.z = roll.z[i]; s.yaw = roll.yaw[i];
+    }
   }
 
   /**
@@ -115,11 +147,13 @@ export class ArenaSim {
       const brain = this.brains[i];
       if (brain && !(i === this.playerIndex && playerCmd)) brain.think(this, this.commands[i], dt);
     }
-    // 2. bodies, 3. targets, 4. weapons, 5. projectiles
+    // 2. bodies, 3. targets (Defense: waves, monsters), 4. weapons, 5. projectiles (Defense: 6. respawn)
     for (let i = 0; i < mechs.length; i++) stepMechBody(this, mechs[i], this.commandFor(i, playerCmd), dt);
     stepTargets(this, dt);
+    if (this.defense) { stepWaves(this, dt); stepMonsters(this, dt); }
     for (let i = 0; i < mechs.length; i++) stepMechWeapons(this, mechs[i], this.commandFor(i, playerCmd), dt);
     this.projectiles.step(this, dt);
+    if (this.defense) stepRespawn(this, dt);
     // C20: time limit reached without a decision -> decided on points
     if (this.result === RESULT.NONE && this.limitTicks > 0 && this.tick >= this.limitTicks) this.decideByTime();
     // round end: the decided round runs on for the mode's delay (wrecks fall), then the phase turns over
@@ -144,6 +178,7 @@ export class ArenaSim {
    */
   checkRoundEnd() {
     if (this.result !== RESULT.NONE) return;
+    if (this.match.coop) return;   // block C24, Defense: only the building decides (core.js damageCore)
     const p = this.player;
     const other = p.team === 0 ? 1 : 0;
     let winner = NO_TEAM;
@@ -294,6 +329,7 @@ export class ArenaSim {
 
   /** Called by the projectile pool when a projectile hits something */
   onProjectileHit(p, hit) {
+    if (p.team === TEAM.MONSTERS) { monsterProjectileHit(this, p, hit); return; }   // block C24: acid / plasma
     if (p.kind === WEAPON_KIND.missile) {
       // a missile explodes: MISSILE_HIT instead of the plain impact (the hit body still gets HIT_MECH / HIT_TARGET)
       const e = this.events.push(EV.MISSILE_HIT, hit.surface, 0, p.damage, hit.x, hit.y, hit.z);
@@ -336,6 +372,11 @@ export class ArenaSim {
     if (hit.surface === SURFACE.MECH) {
       if (stats && countHit) stats.hits++;
       damageMech(this, this.mechs[hit.index], hit.zone, damage, owner, sx, sz, hit.x, hit.y, hit.z);
+      return;
+    }
+    if (hit.surface === SURFACE.MONSTER) {   // block C24 (HIT_MONSTER; hits count for accuracy like any body)
+      if (stats && countHit) stats.hits++;
+      damageMonster(this, hit.index, damage, owner, hit.x, hit.y, hit.z);
       return;
     }
     if (impact) ev.push(EV.IMPACT, hit.surface, 0, 0, hit.x, hit.y, hit.z);
@@ -390,7 +431,9 @@ export class ArenaSim {
       const s = p.stats;
       add(s.shots); add(s.hits); add(s.kills); add(s.damageTaken); add(s.damageDealt); add(s.partsDestroyed);
       add(s.targetsDestroyed); add(s.partsLegs); add(s.partsTorso); add(s.partsArm);   // block C15
+      add(s.monsterKills); add(s.bossKills); add(s.monsterDamage); add(s.monsterXp); add(s.deaths); add(p.protect);   // C24
     }
+    if (this.defense) hashDefense(this, add);   // block C24: waves, building, monsters, respawn
     return h >>> 0;
   }
 }

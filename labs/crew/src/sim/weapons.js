@@ -15,6 +15,7 @@ import { castSegment } from './raycast.js';
 import { addHeat } from './heat.js';
 import { LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
+import { monsterAimY } from './monsterRef.js';
 
 /** Projectile weapons (cannon, autocannon): a ballistic shot with the weapon's spread */
 function fireProjectile(sim, mech, arm, mx, my, mz, ax, ay, az) {
@@ -105,6 +106,19 @@ function stepMelee(sim, mech, arm, trigger, dt) {
     const d = Math.sqrt(dx * dx + dz * dz);
     if (d > reachR + t.kind.shape.radius || d >= best || (d > 1e-6 && (dx * fx + dz * fz) / d < w.meleeCos)) continue;
     best = d; tx = t.x; ty = muzzle.y; tz = t.z;
+  }
+  // block C24: monsters of the Defense mode (their centre)
+  const pool = sim.monsters;
+  if (pool && pool.team !== mech.team) {
+    const list = pool.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive) continue;
+      const dx = o.x - mech.x, dz = o.z - mech.z;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d > reachR + o.radius || d >= best || (d > 1e-6 && (dx * fx + dz * fz) / d < w.meleeCos)) continue;
+      best = d; tx = o.x; ty = monsterAimY(sim, o); tz = o.z;
+    }
   }
   let ex, ey, ez;
   const len = reachR + mech.def.bound;

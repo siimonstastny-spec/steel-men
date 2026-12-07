@@ -18,11 +18,20 @@
 // (team ignored), minMechs..maxMechs entries; without it the player + `enemies` bots (spawn i). match.ffa = true and
 // match.teamMatch = true (the round ends by elimination, a destroyed mech 0 watches the rest: sim/spectate.js).
 
+//
+// Co-op (block C24, format 'coop', mode 'defense'): every mech on team 0 against the monsters (sim/defense.js);
+// options.mechs = [{ mech?, weapons?, spawn?: index into arena.coopSpawns, ai? }] (team ignored), minMechs..maxMechs
+// entries; without it the player + `allies` bots (options.allies, else the mode's) with the mode's allyMechs in turn.
+// match.coop = true, teamMatch = false (no elimination: the round ends when the building falls), no time limit.
+
 /** Arena modes (balance.modes keys) */
-export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa' });
+export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense' });
 
 /** Mode formats (balance.modes.<id>.format; missing = TEAMS for modes with maxTeamSize) */
-export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa' });
+export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa', COOP: 'coop' });
+
+/** Fewest mechs of a co-op round when the mode does not say (balance.modes.<id>.minMechs) */
+export const COOP_MIN_MECHS = 1;
 
 /** Round result (sim.result, EV.ROUND_END.a) */
 export const RESULT = Object.freeze({ NONE: 0, WIN: 1, LOSE: 2 });
@@ -97,15 +106,38 @@ function ffaRoster(playerMech, playerWeapons, enemyMechs, count) {
   return out;
 }
 
-/** Limits of a mode for the lobby / menus (block C20): { format, ffa, minMechs, maxMechs, maxTeamSize } */
+/**
+ * Co-op options.mechs (block C24), cleaned: minMechs..maxMechs entries, all team 0; unknown mech ids fall back to the
+ * player mech (mech 0) / allyMechs in turn, bad or repeated spawn indexes (0..maxMechs-1) to the next free one.
+ * Returns null when unusable.
+ */
+function cleanCoopMechs(list, mechs, weapons, minMechs, maxMechs, playerMech, allyMechs) {
+  const out = cleanFfaMechs(list, mechs, weapons, minMechs, maxMechs, playerMech, allyMechs);
+  if (out) for (let i = 0; i < out.length; i++) out[i].team = 0;
+  return out;
+}
+
+/** Co-op roster without options.mechs: the player (spawn 0) + `count` bot allies (spawn i), all team 0 */
+function coopRoster(playerMech, playerWeapons, allyMechs, count) {
+  const out = [{ team: 0, mech: playerMech, weapons: playerWeapons, spawn: 0, ai: false }];
+  for (let i = 1; i <= count; i++) out.push({ team: 0, mech: allyMechs[(i - 1) % allyMechs.length], weapons: null, spawn: i, ai: true });
+  return out;
+}
+
+/** Limits of a mode for the lobby / menus (block C20): { format, ffa, coop, minMechs, maxMechs, maxTeamSize } */
 export function modeLimits(balance, mode) {
   const m = balance?.modes?.[mode];
   if (!m || typeof m !== 'object') return null;
+  if (m.format === MATCH_FORMAT.COOP) {   // block C24: 1..maxMechs mechs on one side
+    const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : COOP_MIN_MECHS;
+    const minMechs = Math.min(maxMechs, Math.max(COOP_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : COOP_MIN_MECHS));
+    return { format: MATCH_FORMAT.COOP, ffa: false, coop: true, minMechs, maxMechs, maxTeamSize: maxMechs };
+  }
   const ffa = m.format === MATCH_FORMAT.FFA;
   const maxTeamSize = ffa ? 1 : (m.maxTeamSize ?? 0);
   const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : MATCH_TEAMS * maxTeamSize;
   const minMechs = ffa ? Math.max(FFA_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : FFA_MIN_MECHS) : MATCH_TEAMS;
-  return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, minMechs, maxMechs, maxTeamSize };
+  return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, coop: false, minMechs, maxMechs, maxTeamSize };
 }
 
 /**
@@ -140,7 +172,13 @@ export function resolveMatch(balance, mode, options) {
   // options; else the player + the enemies
   const lim = modeLimits(balance, id);
   let teamMechs = null;
-  if (lim.ffa) {
+  if (lim.coop) {   // block C24: co-op from the options or the player + bot allies
+    const allyIds = Array.isArray(m.allyMechs) ? m.allyMechs.map(mechId).filter(Boolean) : [];
+    const allyMechs = allyIds.length > 0 ? allyIds : enemyMechs;
+    const alliesOpt = Number.isInteger(o.allies) ? o.allies : (Number.isInteger(m.allies) ? m.allies : 0);
+    teamMechs = cleanCoopMechs(o.mechs, mechs, weapons, lim.minMechs, lim.maxMechs, playerMech, allyMechs)
+      ?? coopRoster(playerMech, playerWeapons, allyMechs, Math.max(lim.minMechs - 1, Math.min(lim.maxMechs - 1, alliesOpt)));
+  } else if (lim.ffa) {
     teamMechs = cleanFfaMechs(o.mechs, mechs, weapons, lim.minMechs, lim.maxMechs, playerMech, enemyMechs)
       ?? ffaRoster(playerMech, playerWeapons, enemyMechs,
         Math.max(lim.minMechs - 1, Math.min(lim.maxMechs - 1, enemiesOpt)));
@@ -162,8 +200,11 @@ export function resolveMatch(balance, mode, options) {
     enemyMechs,
     enemies: teamMechs ? teamMechs.filter((e) => e.team !== teamMechs[0].team).length : enemies,
     mechs: roster,                        // simulation order (see the header)
-    teamMatch: teamMechs !== null,        // round ends by elimination (a team / FFA: one mech left), mech 0 may watch
+    // round ends by elimination (a team / FFA: one mech left), mech 0 may watch; co-op: never by elimination
+    teamMatch: teamMechs !== null && !lim.coop,
     ffa: lim.ffa,                         // C20: free for all, one team per mech, spawns from arena.ffaSpawns
+    coop: lim.coop,                       // C24: co-op (Defense), all team 0, spawns from arena.coopSpawns, respawn
+    allies: lim.coop ? roster.length - 1 : 0,   // C24: mechs beside mech 0
     format: lim.format,
     // modes without their own level (targets) still get one for AI brains (autoPlayer tests, AI spawns)
     difficulty: typeof o.difficulty === 'string' && difficulties[o.difficulty] ? o.difficulty
@@ -176,6 +217,6 @@ export function resolveMatch(balance, mode, options) {
     roundEndDelay: m.roundEndDelay ?? 0,  // s between the deciding moment and the round-over screen
     // C20: s until a team / free-for-all round is decided on points (ArenaSim.decideByTime); 0 = none. Single player
     // (missions vs. AI) never has one.
-    roundTimeLimit: teamMechs && Number.isFinite(m.roundTimeLimit) && m.roundTimeLimit > 0 ? m.roundTimeLimit : 0,
+    roundTimeLimit: teamMechs && !lim.coop && Number.isFinite(m.roundTimeLimit) && m.roundTimeLimit > 0 ? m.roundTimeLimit : 0,
   };
 }

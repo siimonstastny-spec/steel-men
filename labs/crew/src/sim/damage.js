@@ -7,6 +7,7 @@
 // Arm shield (block C8): a mount with def.mounts[i].shieldHp > 0 (a workshop shield arm) covers its side's front - a hit
 // on the core or on that arm from within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg
 // towards the arm first loses shieldAbsorb x damage into mech.armShieldHp[i] (after the energy shield). No recharge.
+// Block C24: a monster attack from inside that cone is blocked completely (damageMechByMonster).
 
 import { EV } from './events.js';
 import { angleDiff, lerp, yawOf } from './math.js';
@@ -77,31 +78,88 @@ function destroyMech(sim, mech, killer) {
 const NO_DIRECTION = 1e-3;
 
 /**
- * Arm shield in front of a hit on part pi from (sx, sz): takes its share into its own HP. Returns the damage absorbed.
+ * The mount whose arm shield covers a hit from (sx, sz) on part pi (pi < 0 = any part: block C24 monster attacks), or -1.
+ * Cover = the shield has HP, its arm is attached, the part is the core or the shield's own arm, and the source lies
+ * within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg towards that arm.
  */
-function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
+export function armShieldCover(sim, mech, pi, sx, sz) {
   const def = mech.def;
+  if (!def.hasArmShield) return -1;
   const dx = sx - mech.x, dz = sz - mech.z;
-  if (dx * dx + dz * dz < NO_DIRECTION * NO_DIRECTION) return 0;
+  if (dx * dx + dz * dz < NO_DIRECTION * NO_DIRECTION) return -1;
   const rel = angleDiff(mech.legYaw + mech.twist, yawOf(dx, dz));   // source relative to the torso front (+ = left)
   const d = sim.world.damage;
   for (let i = 0; i < def.mounts.length; i++) {
     const mt = def.mounts[i];
-    const hp = mech.armShieldHp[i];
-    if (!(hp > 0) || mech.partHp[mt.part] <= 0) continue;            // none / broken / the arm is gone
-    if (pi !== def.corePart && pi !== mt.part) continue;               // covers the core and its own arm
+    if (!(mech.armShieldHp[i] > 0) || mech.partHp[mt.part] <= 0) continue;     // none / broken / the arm is gone
+    if (pi >= 0 && pi !== def.corePart && pi !== mt.part) continue;           // covers the core and its own arm
     if (Math.abs(angleDiff(mt.shieldSide * d.armShieldSide, rel)) > d.armShieldHalfCone) continue;
-    const absorbed = Math.min(hp, dmg * mt.shieldAbsorb);
-    mech.armShieldHp[i] = hp - absorbed;
-    const e = sim.events.push(EV.ARM_SHIELD_HIT, i, mech.index, absorbed, hx, hy, hz);
-    if (e) e.d = shooter;
-    if (mech.armShieldHp[i] <= 0) {
-      mech.armShieldHp[i] = 0;
-      sim.events.push(EV.ARM_SHIELD_BROKEN, i, mech.index, 0, hx, hy, hz);
-    }
-    return absorbed;   // one shield per hit
+    return i;   // one shield per hit
   }
-  return 0;
+  return -1;
+}
+
+/** Arm shield i loses `amount` HP; ARM_SHIELD_BROKEN when that empties it */
+function drainArmShield(sim, mech, i, amount, hx, hy, hz) {
+  const hp = mech.armShieldHp[i];
+  const taken = Math.min(hp, amount);
+  mech.armShieldHp[i] = hp - taken;
+  if (taken > 0 && mech.armShieldHp[i] <= 0) {
+    mech.armShieldHp[i] = 0;
+    sim.events.push(EV.ARM_SHIELD_BROKEN, i, mech.index, 0, hx, hy, hz);
+  }
+  return taken;
+}
+
+/**
+ * Arm shield in front of a hit on part pi from (sx, sz): takes its share into its own HP. Returns the damage absorbed.
+ */
+function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
+  const i = armShieldCover(sim, mech, pi, sx, sz);
+  if (i < 0) return 0;
+  const absorbed = Math.min(mech.armShieldHp[i], dmg * mech.def.mounts[i].shieldAbsorb);
+  const e = sim.events.push(EV.ARM_SHIELD_HIT, i, mech.index, absorbed, hx, hy, hz);
+  if (e) e.d = shooter;
+  drainArmShield(sim, mech, i, absorbed, hx, hy, hz);
+  return absorbed;
+}
+
+/** damageMechByMonster results besides a blocking mount index (>= 0) */
+export const MONSTER_HIT = Object.freeze({ HIT: -1, NONE: -2 });
+
+/**
+ * Block C24: a monster's strike or projectile on a mech, from (sx, sz) (the monster / where the projectile was fired),
+ * hit point (hx, hy, hz). An arm shield covering that direction (armShieldCover, any part) blocks it completely: the
+ * mech takes nothing (its energy shield neither), the shield loses drain x amount (MONSTER_BLOCKED). Otherwise a part
+ * picked by balance.damage.hitWeights (the simulation's rng) takes it through damageMech (energy shield first).
+ * part >= 0 = that part (a projectile's hit box). Returns the blocking mount index, MONSTER_HIT.HIT (damage went
+ * through) or MONSTER_HIT.NONE (a wreck, spawn protection or a decided round: nothing happened).
+ */
+export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, hy, hz, part = -1) {
+  if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0 || mech.protect > 0) return MONSTER_HIT.NONE;
+  const blocker = armShieldCover(sim, mech, -1, sx, sz);
+  if (blocker >= 0) {
+    const drained = drain > 0 ? drainArmShield(sim, mech, blocker, amount * drain, hx, hy, hz) : 0;
+    const e = sim.events.push(EV.MONSTER_BLOCKED, mech.index, blocker, drained, hx, hy, hz);
+    if (e) { e.d = slot; e.u = sx; e.v = sz; }
+    return blocker;
+  }
+  let pi = part >= 0 && part < mech.def.parts.length ? part : -1;
+  if (pi < 0) {
+    const parts = mech.def.parts;
+    let total = 0;
+    for (let i = 0; i < parts.length; i++) if (partPresent(mech, i)) total += parts[i].hitWeight;
+    pi = mech.def.corePart;
+    let roll = sim.rng.next() * total;
+    for (let i = 0; i < parts.length && total > 0; i++) {
+      const w = partPresent(mech, i) ? parts[i].hitWeight : 0;
+      if (w <= 0) continue;
+      roll -= w;
+      if (roll < 0) { pi = i; break; }
+    }
+  }
+  damageMech(sim, mech, pi, amount, -1, sx, sz, hx, hy, hz);
+  return MONSTER_HIT.HIT;
 }
 
 /**
@@ -109,8 +167,9 @@ function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
  * (hx, hy, hz) = hit point. Returns true when the mech was destroyed by this hit.
  */
 export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy, hz) {
-  // a decided round is final (block C4b): shots still in the air during roundEndDelay hurt nobody
-  if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0) return false;
+  // a decided round is final (block C4b): shots still in the air during roundEndDelay hurt nobody; a mech just respawned
+  // in the Defense mode (block C24, mech.protect s) cannot be damaged
+  if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0 || mech.protect > 0) return false;
   const def = mech.def;
   let pi = partIndex;
   let dmg = amount;

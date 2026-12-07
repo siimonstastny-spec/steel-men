@@ -24,11 +24,12 @@
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
-import { cleanFormat, cleanNetLoadout, dataFingerprint, isFfa, lobbySlotActive, planMatch, readStartPayload, slotTeam,
+import { cleanFormat, cleanNetLoadout, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload, slotTeam,
   startPayload } from './matchSetup.js';
-import { MATCH_FORMAT, FFA_MIN_MECHS } from '../sim/match.js';
+import { MATCH_FORMAT, COOP_MIN_MECHS } from '../sim/match.js';
 
-const cleanPlayers = (v, fallback) => cleanInt(v, FFA_MIN_MECHS, NET_LOBBY.slots, fallback);
+// [C26] co-op (Defense) may be played alone: 1..slots (a free for all below its 2 is refused by planMatch)
+const cleanPlayers = (v, fallback) => cleanInt(v, COOP_MIN_MECHS, NET_LOBBY.slots, fallback);
 import { LinkProbe } from './LinkProbe.js';
 
 /** i18n keys of lobby errors */
@@ -325,7 +326,7 @@ export class Lobby {
   #placeInFreeSlot(peerId, team) {
     const st = this.state;
     // [C20] free for all: the first free active slot (no teams)
-    const free = (t) => st.slots.find((s) => !s.peerId && (isFfa(st) || slotTeam(s.slot) === t) && lobbySlotActive(st, s.slot));
+    const free = (t) => st.slots.find((s) => !s.peerId && (isSlotList(st) || slotTeam(s.slot) === t) && lobbySlotActive(st, s.slot));
     const s = free(team) ?? free(1 - team);
     if (s) s.peerId = peerId;   // no free slot: the player waits (sees no slot of its own -> 'full')
     return !!s;

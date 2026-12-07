@@ -10,6 +10,10 @@
 
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK, lockWeapon } from '../../sim/lock.js';
+// [C25] Defense on the radar: monsters (boss bigger), the building (square), open portals (rings), the locked monster
+import { MONSTER_LOCK } from '../../sim/monsterRef.js';
+import { DEFENSE_HUD } from '../../config.js';
+import { openPortalMask, portalIsOpen } from '../portalState.js';
 
 const LOCK_KEYS = ['arena.lock.none', 'arena.lock.search', 'arena.lock.locked'];
 const SQRT3_2 = Math.sqrt(3) / 2;
@@ -192,6 +196,26 @@ export class InstrumentPainter {
       const dx = pr.x - p.x, dz = pr.z - p.z;
       const rx = Math.round((dx * cos - dz * sin) * scale), fy = Math.round((-dx * sin - dz * cos) * scale);
       sig = (sig + ((rx * SIG_X) ^ (fy * SIG_Y)) + pr.team) % SIG_MOD;
+    }
+    // [C25] monsters, the building and the portals turn / move with the own mech too
+    const mons = sim.monsters;
+    if (mons) {
+      const list = mons.list;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (!o.alive) continue;
+        const dx = o.x - p.x, dz = o.z - p.z;
+        const rx = Math.round((dx * cos - dz * sin) * scale), fy = Math.round((-dx * sin - dz * cos) * scale);
+        sig = (sig + ((rx * SIG_X) ^ (fy * SIG_Y) ^ ((i + 1) * SIG_F)) + (o.id + MONSTER_LOCK === locked ? SIG_F : 0)) % SIG_MOD;
+      }
+      const c = sim.core;
+      if (c) {
+        const dx = c.x - p.x, dz = c.z - p.z;
+        const rx = Math.round((dx * cos - dz * sin) * scale), fy = Math.round((-dx * sin - dz * cos) * scale);
+        sig = (sig + ((rx * SIG_X) ^ (fy * SIG_Y)) + (c.alive ? 1 : 2)) % SIG_MOD;
+      }
+      const portals = sim.world.defense?.portals;   // only open portals are shown
+      if (portals) sig = (sig + (openPortalMask(sim, portals.length) + 1) * SIG_F) % SIG_MOD;
     }
     return sig;
   }
@@ -378,6 +402,7 @@ export class InstrumentPainter {
     const cos = Math.cos(torsoYaw), sin = Math.sin(torsoYaw);
     const locked = p.lockState !== LOCK.NONE ? p.lockTarget : -1;
     const dotR = c.dotPx * r.h;
+    if (sim.monsters) this.drawRadarDefense(cx, cy, R, scale, cos, sin, dotR, locked);   // [C25] under the mechs
     for (let i = 0; i < sim.mechs.length; i++) {
       if (i === sim.playerIndex) continue;
       const o = sim.mechs[i];
@@ -409,6 +434,44 @@ export class InstrumentPainter {
         this.v.lockFill / hud.percent, color, -1, null);
     }
     this.end();
+  }
+
+  /** [C25] Portals (rings), the building (square), monsters (dots, boss bigger, the locked one ringed) */
+  drawRadarDefense(cx, cy, R, scale, cos, sin, dotR, locked) {
+    const ctx = this.ctx;
+    const sim = this.sim;
+    const p = sim.player;
+    const D = DEFENSE_HUD;
+    const portals = sim.world.defense?.portals;
+    if (portals) {
+      ctx.strokeStyle = D.radarPortal;
+      const open = openPortalMask(sim, portals.length);   // closed portals are not on the radar
+      for (let i = 0; i < portals.length; i++) {
+        if (!portalIsOpen(open, i)) continue;
+        this.radarPoint(portals[i].x - p.x, portals[i].z - p.z, cos, sin, scale, R);
+        ctx.beginPath();
+        ctx.arc(cx + this.rx, cy - this.ry, dotR * D.radarPortalSize, 0, TAU);
+        ctx.stroke();
+      }
+    }
+    const core = sim.core;
+    if (core) {
+      this.radarPoint(core.x - p.x, core.z - p.z, cos, sin, scale, R);
+      const s = dotR * D.radarCoreSize;
+      ctx.fillStyle = D.radarCore;
+      if (core.alive) ctx.fillRect(cx + this.rx - s, cy - this.ry - s, s * 2, s * 2);
+      else { ctx.strokeStyle = D.radarCore; ctx.strokeRect(cx + this.rx - s, cy - this.ry - s, s * 2, s * 2); }
+    }
+    const list = sim.monsters.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive) continue;
+      this.radarPoint(o.x - p.x, o.z - p.z, cos, sin, scale, R);
+      const x = cx + this.rx, y = cy - this.ry;
+      const rr = dotR * (o.boss ? D.radarBossDot : D.radarMonsterDot);
+      if (o.id + MONSTER_LOCK === locked) this.dot(x, y, rr * 1.8, this.cfg.radarLock);
+      this.dot(x, y, rr, o.boss ? D.radarBoss : D.radarMonster);
+    }
   }
 
   /** Radar offset of a world offset (dx, dz) -> this.rx (right), this.ry (forward); beyond the range on the rim */

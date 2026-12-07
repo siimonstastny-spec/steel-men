@@ -1,5 +1,5 @@
 {
-  "_comment": "STEEL MEN: Crew pilot experience (block C15). xp = XP per source: partLegs / partArm / partTorso per enemy part destroyed by the player's last hit, mechKill per enemy mech destroyed (on top of its torso), target per test-arena target, win for a won round / reached mission goal, firstClear for the first completion of a mission. XP is never lost (a lost or left round keeps its part / kill / target XP; win and firstClear only on success). difficulty = multiplier per balance.ai.difficulty id on every source except firstClear; defaultDifficulty is used for network games and unknown ids. freeTargetsXp = whether free targets play (Battle -> Targets, outside a mission: training, endless respawning targets) gives XP at all; target missions always do. levels: XP from level L to L+1 = round(base x L^exponent), maxLevel = the cap; 1 level = 1 skill point (block C16). levelUnlocks = parts (catalog id Set.section) whose PURCHASE needs a pilot level instead of the player tier: a number (every faction) or a map per faction letter like the RTS requiresTier (a faction missing in the map: the highest value). A part not listed here keeps the tier rule. Proposal: arms with weapons = missions / tier; legs, torsos and shields = level (RTS tier 1 -> level 3-5, tier 2 -> 8-15, tier 3 -> 17-25).",
+  "_comment": "STEEL MEN: Crew pilot experience (block C15). xp = XP per source: partLegs / partArm / partTorso per enemy part destroyed by the player's last hit, mechKill per enemy mech destroyed (on top of its torso), target per test-arena target, win for a won round / reached mission goal, firstClear for the first completion of a mission. XP is never lost (a lost or left round keeps its part / kill / target XP; win and firstClear only on success). difficulty = multiplier per balance.ai.difficulty id on every source except firstClear; defaultDifficulty is used for network games and unknown ids. freeTargetsXp = whether free targets play (Battle -> Targets, outside a mission: training, endless respawning targets) gives XP at all; target missions always do. roundCredits (block C22) = credits of a finished round OUTSIDE a mission (free battle against bots, network game - FFA and teams, host and client): win, loss (a draw counts as a loss); a round left before it was decided, a round that never started and free targets play give none; missions keep their own rewards (data/missions.json). Later a repair cost by the mech's damage is subtracted (net = max(0, gross - repair), repair = 0 for now). levels: XP from level L to L+1 = round(base x L^exponent), maxLevel = the cap; 1 level = 1 skill point (block C16). levelUnlocks = parts (catalog id Set.section) whose PURCHASE needs a pilot level instead of the player tier: a number (every faction) or a map per faction letter like the RTS requiresTier (a faction missing in the map: the highest value). A part not listed here keeps the tier rule. Proposal: arms with weapons = missions / tier; legs, torsos and shields = level (RTS tier 1 -> level 3-5, tier 2 -> 8-15, tier 3 -> 17-25).",
   "xp": {
     "partLegs": 10,
     "partArm": 10,
@@ -16,6 +16,10 @@
   },
   "defaultDifficulty": "medium",
   "freeTargetsXp": false,
+  "roundCredits": {
+    "win": 50,
+    "loss": 10
+  },
   "levels": {
     "base": 100,
     "exponent": 1.4,

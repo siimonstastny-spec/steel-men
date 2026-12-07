@@ -1,0 +1,203 @@
+// STEEL MEN: Crew - the look of a big map (block C28): planet light / sky / fog, procedural ground, the static buildings
+// (arena pieces, edge, backdrop) and the static sun shadows. ArenaView creates it for an arena whose data has a `planet`
+// and pieces / ground (data/arenas/<id>.json); other arenas keep the grey-box look. Visual only: the simulation reads
+// the same arena file's `obstacles` and knows nothing of this.
+//
+//   const data = await loadMapData('district7');      // { arena, catalog } or null (no big-map data)
+//   const world = new MapWorld({ scene, renderer, data, library, lights: { hemi, sun },
+//     onGround: () => ..., onPieces: (info) => ... });  // the ground at once, the buildings when their GLBs loaded
+//   world.dispose();                                    // also gives the renderer its shadow settings back
+//
+// Shadows: only the sun, only buildings and ground (GRAPHICS.map.shadows + advanced.shadows), drawn ONCE into the
+// shadow map after the build (renderer.shadowMap.autoUpdate = false while the map lives): nothing that casts moves.
+import * as THREE from 'three';
+import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
+import { getRenderSettings, mapGraphics, mapShadowsOn, onGraphicsChange } from '../../core/Graphics.js';
+import { MapGround } from '../MapGround.js';
+import { MapAtlasMaterials } from './MapAtlasMaterials.js';
+import { MapPieceWorld, edgePlacements, piecesToLoad } from './MapPieceWorld.js';
+import { checkObstacles, validateMapCultures } from './mapLayout.js';
+
+const _corner = new THREE.Vector3();
+
+async function fetchJson(path, rootUrl) {
+  const res = await fetch(new URL(path, rootUrl));
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Arena data + piece catalog of a big map, or null when the arena has no big-map data (no planet, or neither pieces
+ * nor ground). Rejects when a file cannot be read.
+ */
+export async function loadMapData(arenaId, rootUrl = MODEL_ROOT_URL) {
+  const arena = await fetchJson(`${MAP_PATHS.arenaDir}${arenaId}.json`, rootUrl);
+  if (!arena.planet || (!arena.pieces && !arena.ground)) return null;
+  const catalog = await fetchJson(MAP_PATHS.pieces, rootUrl);
+  return { arena, catalog };
+}
+
+/** Planet / district rule and obstacles-vs-pieces check of a big map; errors (empty = ok) */
+export function checkMapData({ arena, catalog }) {
+  return [...validateMapCultures(arena, catalog, MAP_PLANETS), ...checkObstacles(arena, catalog, MAP_TEST.obstacleTolerance)];
+}
+
+export class MapWorld {
+  /**
+   * @param {object} opts
+   * @param {THREE.Scene} opts.scene
+   * @param {THREE.WebGLRenderer} opts.renderer
+   * @param {{ arena: object, catalog: object }} opts.data   loadMapData result
+   * @param {import('./ModelLibrary.js').ModelLibrary} opts.library  loads the GLB pieces (shared, disposed by its owner)
+   * @param {{ hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight }} opts.lights  the view's lights (retuned)
+   * @param {() => void} [opts.onGround]       the ground is in the scene (hide the old ground)
+   * @param {(info: { edge: boolean, stats: object }) => void} [opts.onPieces]  the buildings are in the scene
+   */
+  constructor({ scene, renderer, data, library, lights, onGround = null, onPieces = null }) {
+    this.disposed = false;
+    this.scene = scene;
+    this.renderer = renderer;
+    this.sun = lights.sun;
+    this.ground = null;
+    this.pieces = null;
+    this.shadowKey = '';
+    this.savedShadowMap = null;
+    const { arena, catalog } = data;
+    this.half = arena.size / 2;
+    for (const e of checkMapData(data)) console.error(`[map] ${e}`);
+    const planet = MAP_PLANETS[arena.planet] ?? MAP_PLANETS.earth;
+    this.#applyLook(scene, lights, planet.look);
+
+    const graphics = mapGraphics();
+    if (arena.ground) {
+      this.ground = new MapGround({ ground: arena.ground, half: this.half, planet, graphics, cfg: MAP_GROUND });
+      scene.add(this.ground.group);
+      onGround?.();
+    }
+    this.materials = new MapAtlasMaterials({ windows: graphics.windows, windowEmit: planet.look.windowEmit,
+      anisotropy: graphics.anisotropy });
+    const placements = [
+      ...(arena.pieces ?? []),
+      ...edgePlacements(catalog, arena, MAP_WORLD.edgeFlush),
+      ...(arena.backdrop ?? []).filter((b) => (b.detail ?? 1) <= graphics.backdropDetail),
+    ];
+    let needed = [];
+    try { needed = piecesToLoad(catalog, placements); } catch (err) { console.error(`[map] ${err.message}`); }
+    this.ready = library.loadMapPieces(catalog.dir, needed).then((models) => {
+      if (this.disposed) return;
+      try {
+        this.pieces = new MapPieceWorld({ catalog, placements, models, materials: this.materials, glow: graphics.glow });
+      } catch (err) {
+        console.error(`[map] ${err.message}`);
+        return;
+      }
+      scene.add(this.pieces.group);
+      if (this.pieces.stats.missing.length) console.warn(`[map] models not loaded: ${this.pieces.stats.missing.join(', ')}`);
+      this.updateShadows();
+      onPieces?.({ edge: !!arena.edge, stats: this.pieces.stats });
+    });
+    this.offGraphics = onGraphicsChange(() => {
+      this.materials.setWindows(mapGraphics().windows);
+      this.updateShadows();
+    });
+  }
+
+  #applyLook(scene, { hemi, sun }, look) {
+    if (scene.background?.isColor) scene.background.set(look.background);
+    if (scene.fog) {
+      scene.fog.color.set(look.background);
+      scene.fog.near = look.fogNear;
+      scene.fog.far = look.fogFar;
+    }
+    hemi.color.set(look.hemiSky);
+    hemi.groundColor.set(look.hemiGround);
+    hemi.intensity = look.hemiIntensity;
+    sun.color.set(look.sunColor);
+    sun.intensity = look.sunIntensity;
+    sun.position.set(look.sunDir.x, look.sunDir.y, look.sunDir.z).normalize().multiplyScalar(MAP_WORLD.sunDistance);
+  }
+
+  /** Shadow state from the graphics settings (call after a settings change; no-op when nothing changed) */
+  updateShadows() {
+    if (!this.pieces || this.disposed) return;
+    const s = getRenderSettings();
+    const on = mapShadowsOn();
+    const key = on ? `on|${s.shadowMapSize}|${s.shadowType}` : 'off';
+    if (key === this.shadowKey) return;
+    this.shadowKey = key;
+    const sun = this.sun;
+    const shadowMap = this.renderer.shadowMap;
+    if (on) {
+      if (!this.savedShadowMap) this.savedShadowMap = { enabled: shadowMap.enabled, autoUpdate: shadowMap.autoUpdate, type: shadowMap.type };
+      sun.castShadow = true;
+      if (sun.shadow.mapSize.x !== s.shadowMapSize) {
+        sun.shadow.mapSize.set(s.shadowMapSize, s.shadowMapSize);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
+      this.#fitShadowCamera();
+      shadowMap.enabled = true;
+      shadowMap.type = THREE[s.shadowType] ?? THREE.PCFSoftShadowMap;
+      shadowMap.autoUpdate = false;   // static world: drawn once below
+      shadowMap.needsUpdate = true;
+    } else {
+      sun.castShadow = false;
+      this.#restoreShadowMap();
+    }
+    this.pieces.setShadows(on);
+    this.ground?.setShadows(on);
+    // the shadow switch / type changes the shaders of everything the sun lights
+    this.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+  }
+
+  /** Orthographic sun camera around the arena (+ margin, up to maxHeight), seen from the sun (load time only) */
+  #fitShadowCamera() {
+    const S = MAP_WORLD.shadow;
+    const sun = this.sun;
+    const cam = sun.shadow.camera;
+    cam.position.copy(sun.position);
+    cam.lookAt(sun.target.position);
+    cam.updateMatrixWorld(true);
+    const inv = cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    const h = this.half + S.margin;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const x of [-h, h]) {
+      for (const y of [0, S.maxHeight]) {
+        for (const z of [-h, h]) {
+          _corner.set(x, y, z).applyMatrix4(inv);
+          x0 = Math.min(x0, _corner.x); x1 = Math.max(x1, _corner.x);
+          y0 = Math.min(y0, _corner.y); y1 = Math.max(y1, _corner.y);
+        }
+      }
+    }
+    cam.left = x0; cam.right = x1; cam.bottom = y0; cam.top = y1;
+    cam.near = S.near; cam.far = S.far;
+    cam.updateProjectionMatrix();
+    sun.shadow.bias = S.bias;
+    sun.shadow.normalBias = S.normalBias;
+  }
+
+  #restoreShadowMap() {
+    const saved = this.savedShadowMap;
+    if (!saved) return;
+    const shadowMap = this.renderer.shadowMap;
+    shadowMap.enabled = saved.enabled;
+    shadowMap.autoUpdate = saved.autoUpdate;
+    shadowMap.type = saved.type;
+    this.savedShadowMap = null;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.offGraphics();
+    this.pieces?.dispose();
+    this.pieces = null;
+    this.ground?.dispose();
+    this.ground = null;
+    this.materials.dispose();
+    this.sun.castShadow = false;
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+    this.#restoreShadowMap();
+  }
+}

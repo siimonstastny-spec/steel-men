@@ -5,12 +5,15 @@
 // conditions, losing them for longer than lockGrace drops the lock. A press while locking / locked cancels (a press with
 // lockIndex = another enemy switches to it).
 // Lock parameters come from the first working arm whose weapon can lock (balance weapon lockTime > 0).
+// Block C24: a press also picks monsters of the Defense mode (their centre); then lockTarget = MONSTER_LOCK + monster id
+// (monsterRef.js; never equal to a mech index), and a fired missile homes on that monster.
 // Events (b = mech, a = target mech index): LOCK_START, LOCK_ACQUIRED, LOCK_LOST, LOCK_FAILED (a = -1, nothing to lock).
 
 import { EV } from './events.js';
 import { castSegment } from './raycast.js';
 import { TEAM } from './world.js';
 import { aimDirection, eyePosition } from './aim.js';
+import { MONSTER_LOCK, isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
 
 export const LOCK = Object.freeze({ NONE: 0, SEARCH: 1, LOCKED: 2 });
 
@@ -31,7 +34,11 @@ export function lockWeapon(p) {
  * range or hidden behind the static world. Uses the eye / aim direction scratch filled by the caller.
  */
 function lockCos(sim, t, range, hit) {
-  const tx = t.x, ty = t.def.aimY, tz = t.z;
+  return lockCosAt(sim, t.x, t.def.aimY, t.z, range, hit);
+}
+
+/** lockCos for a point (block C24: a monster's centre) */
+function lockCosAt(sim, tx, ty, tz, range, hit) {
   const dx = tx - _eye.x, dy = ty - _eye.y, dz = tz - _eye.z;
   const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
   if (d > range || d < 1e-6) return -2;
@@ -87,6 +94,17 @@ export function stepLock(sim, p, cmd, dt) {
         const c = lockCos(sim, o, w.lockRange, hit);
         if (c >= best) { best = c; pick = i; }
       }
+      // block C24: monsters of the Defense mode lock like mechs (target = MONSTER_LOCK + id, monsterRef.js)
+      const pool = sim.monsters;
+      if (pool && pool.team !== p.team) {
+        const list = pool.list;
+        for (let i = 0; i < list.length; i++) {
+          const o = list[i];
+          if (!o.alive) continue;
+          const c = lockCosAt(sim, o.x, monsterAimY(sim, o), o.z, w.lockRange, hit);
+          if (c >= best) { best = c; pick = MONSTER_LOCK + o.id; }
+        }
+      }
     }
     if (pick < 0) { sim.events.push(EV.LOCK_FAILED, -1, p.index); return; }
     p.lockState = LOCK.SEARCH;
@@ -97,12 +115,22 @@ export function stepLock(sim, p, cmd, dt) {
   }
   if (p.lockState === LOCK.NONE) return;
 
-  const t = sim.mechs[p.lockTarget];
   prepareAim(sim, p);
-  const ok = t.alive && lockCos(sim, t, w.lockRange, hit) >= w.lockKeepCos;
+  let alive, c;
+  if (isMonsterRef(p.lockTarget)) {   // block C24: a monster (gone = slot -1)
+    const slot = monsterSlot(sim, monsterIdOf(p.lockTarget));
+    alive = slot >= 0;
+    const o = alive ? sim.monsters.list[slot] : null;
+    c = alive ? lockCosAt(sim, o.x, monsterAimY(sim, o), o.z, w.lockRange, hit) : -2;
+  } else {
+    const t = sim.mechs[p.lockTarget];
+    alive = t.alive;
+    c = alive ? lockCos(sim, t, w.lockRange, hit) : -2;
+  }
+  const ok = alive && c >= w.lockKeepCos;
   if (!ok) {
     p.lockLostTimer += dt;
-    if (!t.alive || p.lockLostTimer >= w.lockGrace) drop(sim, p);
+    if (!alive || p.lockLostTimer >= w.lockGrace) drop(sim, p);
     return;
   }
   p.lockLostTimer = 0;

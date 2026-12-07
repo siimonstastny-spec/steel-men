@@ -62,6 +62,7 @@ function cleanArena(data) {
   return {
     mode: A.modes.includes(data?.mode) ? data.mode : A.defaultMode,
     enemies,
+    allies: Number.isFinite(data?.allies) ? Math.round(clamp(data.allies, A.allies.min, A.allies.max)) : A.allies.default,   // [C26]
     difficulty: A.difficulties.includes(data?.difficulty) ? data.difficulty : A.defaultDifficulty,
   };
 }
@@ -167,6 +168,7 @@ function cleanProgress(data) {
     missions,
     slots,
     active: cleanLoadoutRecord(d.active),
+    defense: { bestWave: count(d.defense?.bestWave, P.maxCount) },   // [C26] the pilot's highest Defense wave
   };
 }
 

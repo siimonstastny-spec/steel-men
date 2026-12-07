@@ -57,6 +57,21 @@ export const MAP_MODEL = {
   fitShare: 1,                   // the model fills this share of the obstacle box (1 = exactly the box the simulation uses)
 };
 
+/**
+ * [C28] Culture atlases of the RTS map objects (MapAtlasMaterials, after MapObjectMaterials of the RTS): materials with
+ * glTF extras detailAtlas / detailTexture sample the detail half of `<culture>_detail.png` (red channel x detailGain) and
+ * the lit windows of `<culture>_emit.png`; regionSplit / regionOffset = V coding of the facade half when the extras leave
+ * it out. Files under MODEL_ROOT_URL + textureDir (copied by tools/sync-from-rts.ps1).
+ */
+export const MAP_ATLAS = {
+  textureDir: 'models/rts/map/textures/',
+  emitStrength: 1.5,             // x MAP_PLANETS look.windowEmit
+  detailGain: 1,
+  regionSplit: 50,
+  regionOffset: 100,
+  noDarkSplit: 1e9,              // dark split of atlases without darkOffset: never dark
+};
+
 /** Dev page (dev/models.html) */
 export const MODEL_DEV = {
   background: 0x8a9096,

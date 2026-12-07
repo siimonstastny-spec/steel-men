@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { TEAM } from '../sim/world.js';   // [C20] paint team in a free for all
+import { PHASE } from '../sim/ArenaSim.js';   // [C21] round over: no leg swing in place
 import { effectScale } from '../core/Graphics.js';
 import { COSMETICS_VIEW } from '../config/cosmetics.js';   // [C18] until config.js re-exports it
 import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';
@@ -296,6 +297,7 @@ export class MechsView {
     const mesh = this.mesh;
     const perMech = this.boxes.length;
     const swingMax = c.legSwingDeg * DEG_TO_RAD;
+    const frozen = sim.phase !== PHASE.PLAYING;   // [C21] ArenaView passes alpha 1 then (no tick to interpolate to)
     // [C18] lowest graphics: cosmetics of far mechs are hidden (distance from the own mech; no own mech = all shown)
     const own = sim.mechs[sim.playerIndex];
     const hideFar = !!own && this.cosmeticLibrary !== null && effectScale() < COSMETICS_VIEW.hideFarBelowEffectScale;
@@ -310,7 +312,9 @@ export class MechsView {
       let fall = 0;
       if (m.alive) {
         this.deathTime[s] = 0;
-        const speed = Math.hypot(m.speed, m.strafeSpeed);   // walking and side-stepping both swing the legs
+        // walking and side-stepping both swing the legs; [C21] round over (the sim stands still, speeds frozen): no
+        // walking in place
+        const speed = frozen ? 0 : Math.hypot(m.speed, m.strafeSpeed);
         this.phase[s] += (speed * dt * Math.PI) / c.stepLength;
         swing = Math.sin(this.phase[s]) * swingMax * clamp(speed / c.swingSpeedRef, 0, 1);
       } else {

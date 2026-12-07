@@ -12,6 +12,7 @@
 import { PacketReader, PacketWriter } from './packet.js';
 import { NET_QUANT, NET_SESSION, NET_LIMITS } from '../config/net.js';
 import { ENERGY_SHARES } from '../sim/energy.js';
+import { EV } from '../sim/events.js';
 
 export { PacketReader, PacketWriter };
 
@@ -29,6 +30,21 @@ const A_ALIVE = 1, A_TRIGGER = 2, A_RELOADING = 4, A_BEAM = 8, A_BEAM_HIT = 16, 
 
 /** Controller of a mech as the snapshot reports it (host side) */
 export const CONTROL = Object.freeze({ AI: 0, LOCAL: 1, REMOTE: 2, DROPPED: 3 });
+
+// [C26] events whose u is a monster id (grows all round: travels as uint32, not as a dm position)
+const ID_EVENT = new Uint8Array(256);
+for (const t of [EV.MONSTER_SPAWN, EV.MONSTER_WINDUP, EV.MONSTER_ATTACK, EV.MONSTER_FIRE, EV.HIT_MONSTER, EV.MONSTER_KILLED,
+  EV.BOSS_SPAWN]) ID_EVENT[t] = 1;
+
+// [C26] Defense: phase byte, "no respawn pending", packed monster bytes
+const PHASE_ACTIVE = 'active';     // sim.defense.phase (src/sim/defense.js DEFENSE_PHASE.ACTIVE)
+const NO_RESPAWN = 0xffff;
+const TYPE_MASK = (1 << Q.monsterTypeBits) - 1;
+const TIER_MAX = (1 << (8 - Q.monsterTypeBits)) - 1;
+const STATE_MASK = (1 << Q.monsterStateBits) - 1;
+const TARGET_MAX = (1 << (8 - Q.monsterStateBits)) - 2;   // target + 1 fits the high bits (-1 = the building)
+const WALK_STATE = 0;              // MONSTER_STATE.WALK: the target travels; in a wind-up / strike the strike target
+const TWO_PI = Math.PI * 2;
 
 // ---------------------------------------------------------------- commands
 
@@ -453,8 +469,33 @@ export function createSnapshot() {
       reloadTimer: new Float64Array(S.maxArms), raise: new Float64Array(S.maxArms), raiseIdle: new Float64Array(S.maxArms),
       swingTimer: new Float64Array(S.maxArms) },
     projTotal: 0, projCount: 0, projectiles,
+    defense: createSnapshotDefense(),   // [C26] present = false outside the Defense mode
     eventsFrom: 0, eventsThrough: 0, eventCount: 0, events,
     receivedAt: 0,   // client time (s) when it arrived (set by ClientSession)
+  };
+}
+
+/** [C26] Decoded Defense section of a snapshot (preallocated; fields as sim.defense / sim.core / sim.monsters) */
+function createSnapshotDefense() {
+  const S = NET_SESSION;
+  const mech = [];
+  for (let i = 0; i < S.maxMechs; i++) {
+    mech.push({ monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0, protect: 0 });
+  }
+  const monsters = [];
+  for (let i = 0; i < S.maxMonsters; i++) {
+    monsters.push({ active: false, id: 0, type: 0, tier: 0, state: 0, target: -1, x: 0, z: 0, yaw: 0, hp: 0, maxHp: 0, timer: 0 });
+  }
+  return {
+    present: false,
+    wave: 0, active: false, timer: 0, toSpawn: 0, bossToSpawn: 0, waveTotal: 0, waveBosses: 0, spawned: 0, killed: 0,
+    killedTotal: 0, alive: 0, bossAlive: 0, openPortals: 0, openMask: 0,
+    coreHp: 0, coreAlive: true, coreHitTick: -1, coreDestroyedTick: -1,
+    respawnCount: 0, respawnTick: new Int32Array(S.maxMechs),   // absolute host tick, -1 = none pending
+    mechCount: 0, mech,
+    typeCount: 0, killsByType: new Int32Array(S.maxMonsterTypes),   // the recipient's own mech
+    tierCount: 0, killsByTier: new Int32Array(S.maxMonsterTiers),
+    capacity: 0, nextId: 0, monsters,   // monsters[slot] (host pool slot), active = in the pool (alive or dying)
   };
 }
 
@@ -467,6 +508,7 @@ export function createSnapshot() {
  *   u8 yourMech | u32 ackCmdTick |
  *   u32 echoStamp | u16 holdMs | u8 mechCount | mechs... | own weapon timers (writeOwnTimers) |
  *   u16 projTotal | u16 projCount | projectiles... |
+ *   u8 defense (0 / 1) | (1) Defense section (writeDefense, protocol v8) |
  *   u32 eventsFrom (exclusive) | u32 eventsThrough (inclusive) | u16 eventCount | events...
  */
 export function encodeSnapshot(w, sim, client, controls, events, round, phaseOver) {
@@ -501,10 +543,154 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
     w.u8(p.kind); w.i8(p.owner); w.i8(p.team);
     w.u16(Math.max(0, p.life) * Q.timeScale);
   }
+  if (sim.defense && sim.monsters && sim.core) {
+    w.u8(1);
+    writeDefense(w, sim, client.mechIndex >= 0 && client.mechIndex < nm ? mechs[client.mechIndex] : null, nm);
+  } else w.u8(0);
   writeEvents(w, events, client.ackEventTick, tick);
   if (w.overflow) return null;
   w.patchU16(2, w.pos);
   return w.finish();
+}
+
+/** Facing (rad) -> uint8 of a full turn (wrapped) */
+function yawToU8(a) {
+  const steps = Q.monsterYawSteps;
+  const v = Math.round((a / TWO_PI) * steps) % steps;
+  return v < 0 ? v + steps : (v === v ? v : 0);   // NaN -> 0
+}
+
+/** uint8 of a full turn -> rad in [-π, π) */
+function u8ToYaw(v) {
+  const a = (v / Q.monsterYawSteps) * TWO_PI;
+  return a >= Math.PI ? a - TWO_PI : a;
+}
+
+/**
+ * [C26] Defense section (protocol v8): waves, building, respawn, per-mech monster stats, the recipient's kills per monster
+ * type / tier, then the monster pool as a bit mask of the used slots + one record per used slot (alive or dying).
+ *   u16 wave | u8 active | u16 timer ms | u16 toSpawn | u8 bossToSpawn | u16 waveTotal | u8 waveBosses | u16 spawned |
+ *   u16 killed | u32 killedTotal | u8 alive | u8 bossAlive | u8 openPortals | u32 openMask (bit p = portal p open, C24) |
+ *   f32 core hp | u8 core alive | u8 core hit ticks ago (255 = never / long ago) | i32 core destroyedTick |
+ *   u8 mechs | mechs x u16 respawn ticks left (0xffff = none) |
+ *   mechs x (u16 monsterKills, u8 bossKills, u32 monsterDamage, f32 monsterXp, f32 monsterCredits, u16 deaths,
+ *            u8 protect x monsterTimeScale) |
+ *   u8 types | types x u16 own kills | u8 tiers | tiers x u16 own kills   (0 / 0 for a spectator)
+ *   u8 capacity | u32 nextId | ceil(capacity / 8) x u8 used-slot mask (bit k of byte j = slot 8j + k) |
+ *   per used slot: u16 nextId - id | u8 tier << typeBits | type | u8 (target + 1) << stateBits | state |
+ *     i16 x, i16 z (monsterPosScale) | u8 yaw | u8 hp share (monsterHpSteps) | u16 maxHp / monsterMaxHpStep |
+ *     u8 timer x monsterTimeScale
+ * target = what a walking monster goes for, the strike target in a wind-up / strike / recovery (-1 = the building).
+ */
+function writeDefense(w, sim, own, nm) {
+  const d = sim.defense, c = sim.core, pool = sim.monsters;
+  const tick = sim.tick;
+  w.u16(d.wave); w.u8(d.phase === PHASE_ACTIVE ? 1 : 0); w.u16(Math.max(0, d.timer) * Q.timeScale);
+  w.u16(d.toSpawn); w.u8(d.bossToSpawn); w.u16(d.waveTotal); w.u8(d.waveBosses); w.u16(d.spawned); w.u16(d.killed);
+  w.u32(d.killedTotal); w.u8(d.alive); w.u8(d.bossAlive);
+  w.u8(d.openPortals ?? 0); w.u32((d.openMask ?? 0) >>> 0);   // [C24] portals opened so far (view: dark / open, banner)
+  w.f32(c.hp); w.u8(c.alive ? 1 : 0); w.u8(ago(tick, c.hitTick)); w.i32(c.destroyedTick);
+  const mechs = sim.mechs;
+  w.u8(nm);
+  for (let i = 0; i < nm; i++) {
+    const t = d.respawnTick[i] ?? -1;
+    w.u16(t < 0 ? NO_RESPAWN : Math.min(NO_RESPAWN - 1, Math.max(0, t - tick)));
+  }
+  for (let i = 0; i < nm; i++) {
+    const m = mechs[i], s = m.stats;
+    w.u16(s.monsterKills ?? 0); w.u8(s.bossKills ?? 0); w.u32(Math.max(0, Math.round(s.monsterDamage ?? 0)));
+    w.f32(s.monsterXp ?? 0); w.f32(s.monsterCredits ?? 0); w.u16(s.deaths ?? 0);
+    w.u8((m.protect > 0 ? m.protect : 0) * Q.monsterTimeScale);
+  }
+  const byType = own?.stats.monsterKillsByType, byTier = own?.stats.monsterKillsByTier;
+  const nt = byType ? Math.min(byType.length, NET_SESSION.maxMonsterTypes) : 0;
+  w.u8(nt);
+  for (let i = 0; i < nt; i++) w.u16(byType[i]);
+  const nr = byTier ? Math.min(byTier.length, NET_SESSION.maxMonsterTiers) : 0;
+  w.u8(nr);
+  for (let i = 0; i < nr; i++) w.u16(byTier[i]);
+  const list = pool.list;
+  const cap = Math.min(pool.capacity, list.length, NET_SESSION.maxMonsters);
+  w.u8(cap);
+  w.u32(pool.nextId);
+  for (let j = 0; j < cap; j += 8) {
+    let bits = 0;
+    for (let k = 0; k < 8 && j + k < cap; k++) if (list[j + k].active) bits |= 1 << k;
+    w.u8(bits);
+  }
+  for (let i = 0; i < cap; i++) {
+    const m = list[i];
+    if (!m.active) continue;
+    w.u16(Math.min(Q.monsterIdSpan, Math.max(0, pool.nextId - m.id)));
+    w.u8((Math.min(TIER_MAX, Math.max(0, m.tier)) << Q.monsterTypeBits) | (m.type & TYPE_MASK));
+    const target = (m.state === WALK_STATE ? m.target : m.strikeTarget) + 1;
+    w.u8((Math.min(TARGET_MAX + 1, Math.max(0, target)) << Q.monsterStateBits) | (m.state & STATE_MASK));
+    w.i16(m.x * Q.monsterPosScale); w.i16(m.z * Q.monsterPosScale);
+    w.u8(yawToU8(m.yaw));
+    w.u8(m.maxHp > 0 && m.hp > 0 ? Math.ceil((m.hp / m.maxHp) * Q.monsterHpSteps) : 0);
+    w.u16(Math.ceil(Math.max(0, m.maxHp) / Q.monsterMaxHpStep));
+    w.u8(Math.max(0, m.timer) * Q.monsterTimeScale);
+  }
+}
+
+/** [C26] Reads the Defense section into snap.defense; false = malformed */
+function readDefense(r, d, tick) {
+  d.present = true;
+  d.wave = r.u16(); d.active = r.u8() === 1; d.timer = r.u16() / Q.timeScale;
+  d.toSpawn = r.u16(); d.bossToSpawn = r.u8(); d.waveTotal = r.u16(); d.waveBosses = r.u8(); d.spawned = r.u16();
+  d.killed = r.u16(); d.killedTotal = r.u32(); d.alive = r.u8(); d.bossAlive = r.u8();
+  d.openPortals = r.u8(); d.openMask = r.u32();
+  d.coreHp = r.f32(); d.coreAlive = r.u8() === 1;
+  const ha = r.u8();
+  d.coreHitTick = ha === NONE_U8 ? -1 : tick - ha;
+  d.coreDestroyedTick = r.i32();
+  if (!r.ok || !Number.isFinite(d.coreHp)) return false;
+  const nm = r.u8();
+  if (!r.ok || nm > d.mech.length) return false;
+  d.respawnCount = nm; d.mechCount = nm;
+  for (let i = 0; i < nm; i++) { const t = r.u16(); d.respawnTick[i] = t === NO_RESPAWN ? -1 : tick + t; }
+  for (let i = 0; i < nm; i++) {
+    const s = d.mech[i];
+    s.monsterKills = r.u16(); s.bossKills = r.u8(); s.monsterDamage = r.u32();
+    s.monsterXp = r.f32(); s.monsterCredits = r.f32(); s.deaths = r.u16();
+    s.protect = r.u8() / Q.monsterTimeScale;
+    if (!Number.isFinite(s.monsterXp) || !Number.isFinite(s.monsterCredits) || s.monsterXp < 0 || s.monsterCredits < 0) return false;
+  }
+  const nt = r.u8();
+  if (!r.ok || nt > d.killsByType.length) return false;
+  d.typeCount = nt;
+  for (let i = 0; i < nt; i++) d.killsByType[i] = r.u16();
+  const nr = r.u8();
+  if (!r.ok || nr > d.killsByTier.length) return false;
+  d.tierCount = nr;
+  for (let i = 0; i < nr; i++) d.killsByTier[i] = r.u16();
+  const cap = r.u8();
+  if (!r.ok || cap > d.monsters.length) return false;
+  d.capacity = cap;
+  d.nextId = r.u32();
+  const list = d.monsters;
+  for (let i = 0; i < list.length; i++) list[i].active = false;
+  const maskAt = r.pos;
+  const maskBytes = Math.ceil(cap / 8);
+  if (!r.has(maskBytes)) return false;
+  r.pos += maskBytes;
+  for (let i = 0; i < cap; i++) {
+    if ((r.peekU8(maskAt + (i >> 3)) & (1 << (i & 7))) === 0) continue;
+    const m = list[i];
+    m.active = true;
+    m.id = d.nextId - r.u16();
+    const tt = r.u8();
+    m.type = tt & TYPE_MASK; m.tier = tt >> Q.monsterTypeBits;
+    const st = r.u8();
+    m.state = st & STATE_MASK; m.target = (st >> Q.monsterStateBits) - 1;
+    m.x = r.i16() / Q.monsterPosScale; m.z = r.i16() / Q.monsterPosScale;
+    m.yaw = u8ToYaw(r.u8());
+    const share = r.u8() / Q.monsterHpSteps;
+    m.maxHp = r.u16() * Q.monsterMaxHpStep;
+    m.hp = share * m.maxHp;
+    m.timer = r.u8() / Q.monsterTimeScale;
+  }
+  return r.ok;
 }
 
 /**
@@ -576,7 +762,10 @@ function writeEvents(w, history, ackEventTick, tick) {
     if (e.tick <= from || e.tick > through) continue;
     w.u16(through - e.tick);
     w.u8(e.type); w.u8(e.f); w.i16(e.a); w.i16(e.b); w.f32(e.c); w.i8(e.d);
-    w.i16(e.x * S); w.i16(e.y * S); w.i16(e.z * S); w.i16(e.u * S); w.i16(e.v * S);
+    w.i16(e.x * S); w.i16(e.y * S); w.i16(e.z * S);
+    if (ID_EVENT[e.type] === 1) w.u32(e.u);   // [C26] monster id: grows all round, too big for i16 x eventPosScale
+    else w.i16(e.u * S);
+    w.i16(e.v * S);
     written++;
   }
 }
@@ -614,6 +803,9 @@ export function decodeSnapshot(r, snap) {
     p.kind = r.u8(); p.owner = r.i8(); p.team = r.i8();
     p.life = r.u16() / Q.timeScale;
   }
+  const hasDefense = r.u8();
+  snap.defense.present = false;
+  if (hasDefense === 1 && !readDefense(r, snap.defense, tick)) return false;
   snap.eventsFrom = r.u32();
   snap.eventsThrough = r.u32();
   const ne = r.u16();
@@ -624,7 +816,9 @@ export function decodeSnapshot(r, snap) {
     const e = snap.events[k];
     e.tick = snap.eventsThrough - r.u16();
     e.type = r.u8(); e.f = r.u8(); e.a = r.i16(); e.b = r.i16(); e.c = r.f32(); e.d = r.i8();
-    e.x = r.i16() / S; e.y = r.i16() / S; e.z = r.i16() / S; e.u = r.i16() / S; e.v = r.i16() / S;
+    e.x = r.i16() / S; e.y = r.i16() / S; e.z = r.i16() / S;
+    e.u = ID_EVENT[e.type] === 1 ? r.u32() : r.i16() / S;
+    e.v = r.i16() / S;
     if (e.tick <= snap.eventsFrom) return false;
   }
   return r.ok;

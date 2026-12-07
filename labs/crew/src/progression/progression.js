@@ -14,6 +14,10 @@ import {
   XP_STAT_SOURCES, XP_OUTCOME_KEYS, XP_UNSCALED_KEYS, PROGRESSION_LIMITS, PROGRESSION_FALLBACK,
 } from '../config/progression.js';
 import { availableTo } from '../loadout/catalog.js';
+import { PROGRESS_LIMITS } from '../config/loadout.js';   // [C22] credits cap
+
+/** [C22] Keys of progression.json roundCredits (outcome of a round outside a mission) */
+export const ROUND_CREDIT_KEYS = Object.freeze(['win', 'loss']);
 
 const L = PROGRESSION_LIMITS;
 const isNum = (v) => Number.isFinite(v);
@@ -101,11 +105,28 @@ function cleanUnlocks(raw, maxLevel, catalog, problems) {
   return unlocks;
 }
 
+/** [C22] Credits of a round outside a mission: { win, loss } whole credits 0..maxCredits; broken = 0 (no credits) + a problem */
+function cleanRoundCredits(raw, problems) {
+  const r = isObj(raw) ? raw : {};
+  if (!isObj(raw)) problems.push('progression: roundCredits missing (no credits for rounds outside missions)');
+  const out = {};
+  for (const key of ROUND_CREDIT_KEYS) {
+    const v = r[key];
+    if (isNum(v) && v >= 0) out[key] = Math.min(Math.round(v), PROGRESS_LIMITS.maxCredits);
+    else {
+      out[key] = 0;
+      if (isObj(raw)) problems.push(`progression: roundCredits.${key} missing or invalid (0)`);
+    }
+  }
+  return out;
+}
+
 /**
  * data/progression.json normalised: broken values get a neutral fallback (PROGRESSION_FALLBACK) and a message in `problems`,
  * unknown part ids / factions in levelUnlocks are dropped (with a catalog; without one only the values are checked).
  * Never throws (no data at all = a playable neutral curve, no XP).
- * @returns {{ data: { xp, difficulty, defaultDifficulty, freeTargetsXp, levels: { base, exponent, maxLevel, thresholds }, levelUnlocks },
+ * @returns {{ data: { xp, difficulty, defaultDifficulty, freeTargetsXp, roundCredits: { win, loss },
+ *                     levels: { base, exponent, maxLevel, thresholds }, levelUnlocks },
  *             problems: string[] }}
  */
 export function cleanProgression(raw, catalog = null) {
@@ -119,7 +140,8 @@ export function cleanProgression(raw, catalog = null) {
   // free targets play (training) gives XP only when the data says so explicitly (missing / broken = false: no farming)
   if (typeof r.freeTargetsXp !== 'boolean') problems.push('progression: freeTargetsXp missing or not true / false (false)');
   const freeTargetsXp = r.freeTargetsXp === true;
-  return { data: { xp, difficulty, defaultDifficulty, freeTargetsXp, levels, levelUnlocks }, problems };
+  const roundCredits = cleanRoundCredits(r.roundCredits, problems);   // [C22]
+  return { data: { xp, difficulty, defaultDifficulty, freeTargetsXp, roundCredits, levels, levelUnlocks }, problems };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- XP

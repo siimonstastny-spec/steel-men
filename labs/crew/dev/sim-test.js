@@ -19,7 +19,14 @@ import { angleDiff, wrapAngle } from '../src/sim/math.js';
 import { createBrain, AI_STATE } from '../src/ai/MechBrain.js';
 import { createStepContext } from '../src/sim/predict.js';
 import { ARENA_SIM, ARENA_AI, ARENA_RULES, AIM_ASSIST } from '../src/config.js';
-import { AimAssist } from '../src/game/AimAssist.js';   // client-side aim assist (C8): pure, works on a simulation
+import { AimAssist, KIND as AIM_KIND } from '../src/game/AimAssist.js';   // client-side aim assist (C8): pure, works on a simulation
+// block C24: Defense mode
+import { spawnMonster, countAlive, damageMonster } from '../src/sim/monsters.js';
+import { startWave, waveMonsterCount, waveBossCount, waveEscortCount, portalCount, DEFENSE_PHASE } from '../src/sim/defense.js';
+import { flowDirection, distToBox } from '../src/sim/defenseWorld.js';
+import { pushCircleOutOfRect } from '../src/sim/collision.js';
+import { MONSTER_LOCK } from '../src/sim/monsterRef.js';
+import { loadDistrict7 } from './district7-fixture.js';   // block C27: spawn zones
 
 const TICKS = 1800;              // 60 s at 30 Hz
 const AIM_PHASE_TICKS = 300;     // first 10 s: stand still and fire at the first dummy
@@ -27,10 +34,12 @@ const HASH_EVERY = 30;
 const DUEL_TICKS = 3600;         // 2 min of AI vs. AI
 const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'match.js', 'math.js', 'mech.js',
   'projectiles.js', 'raycast.js', 'Rng.js', 'targets.js', 'weapons.js', 'world.js',
-  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js'];
+  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js',
+  'defenseWorld.js', 'monsters.js', 'monsterRef.js', 'defense.js', 'core.js', 'mechFlow.js',   // block C24
+  'spawnZones.js'];   // block C27
 const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
 const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
-const AI_FILES = ['MechBrain.js', 'navigation.js'];
+const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js'];
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
 
 const out = document.getElementById('out');
@@ -43,7 +52,7 @@ const check = (ok, label, detail = '') => {
 };
 
 const rules = ARENA_RULES;   // the same rules object as the game (src/config/arena.js, block C4b)
-const data = { balance: null, targets: null, duel: null };
+const data = { balance: null, targets: null, duel: null, defense: null, defenseArena: null };
 
 /**
  * A targets-mode simulation (block C1 tests). The player is the 'gunner' (autocannon + cannon): the scripted fire
@@ -1280,6 +1289,64 @@ function goalChecks() {
   `high: target ${hi.aa.target}, aim moved ${(angleDiff(hi.yaw0, hi.ctl.desiredYaw) * 180 / Math.PI).toFixed(1)}°`);
 }
 
+// ------------------------------------------------------------------ block C23: breaking away from the aim assist
+
+// medium level on the open duel lane: one enemy distance m ahead, the crosshair offDeg beside it, the controller
+// following the aim target at once
+const ASSIST_TEST = Object.freeze({ distance: 60, offDeg: 5, holdFrames: 15, towardFrames: 6, towardDegPerSec: 4,
+  awayFrames: 12, awayDegPerSec: 10, coolFrames: 18, returnFrames: 12, marginDeg: 0.5, eps: 1e-9 });
+
+function aimAssistBreakChecks() {
+  const T = ASSIST_TEST;
+  const { s: sim, p } = laneDuel(23, T.distance);
+  const dt = 1 / ARENA_SIM.hz, D = Math.PI / 180;
+  const y0 = p.legYaw;
+  const target = 1;   // the enemy mech
+  const probe = new AimAssist(AIM_ASSIST);
+  probe.aim(sim, p, AIM_KIND.MECH, target);   // C25 signature: aim(sim, p, kind, index)
+  probe.bearing(sim, p);
+  const ty = probe.yaw, tp = probe.pitchTo;
+  const awayErr = T.offDeg + T.awayDegPerSec * T.awayFrames * dt;   // where the drag away ends
+  const side = 1;     // + = the crosshair left of the enemy; dragging away = further left
+  /** Frames with a constant manual aim (deg/s, + = away from the target); continues aa / ctl when given */
+  const run = (degPerSec, frames, prev = null) => {
+    const aa = prev?.aa ?? new AimAssist(AIM_ASSIST);
+    if (!prev) aa.setLevel('medium');
+    const yaw = wrapAngle(ty + side * T.offDeg * D);
+    const ctl = prev?.ctl ?? { legYaw: y0, torsoYaw: yaw, pitch: tp, desiredYaw: yaw, desiredPitch: tp };
+    let pulled = false, held = 0;
+    for (let f = 0; f < frames; f++) {
+      const m = side * degPerSec * D * dt;
+      ctl.desiredYaw = wrapAngle(ctl.desiredYaw + m);
+      const before = ctl.desiredYaw;
+      aa.update(sim, ctl, dt, m, 0);
+      if (Math.abs(angleDiff(before, ctl.desiredYaw)) > T.eps) pulled = true;
+      ctl.torsoYaw = ctl.desiredYaw;
+      ctl.pitch = ctl.desiredPitch;
+      if (aa.target === target && aa.targetIsMech) held++;
+    }
+    return { aa, ctl, pulled, held, err: Math.abs(angleDiff(ctl.desiredYaw, ty)) / D };
+  };
+  const hold = run(0, T.holdFrames);
+  check(hold.pulled && hold.held === T.holdFrames && hold.err < T.offDeg / 2,
+    'aim assist C23: holding near a target - the pull works as before (medium)', `error ${T.offDeg}° -> ${hold.err.toFixed(2)}°`);
+  const toward = run(-T.towardDegPerSec, T.towardFrames);
+  const manualOnly = T.offDeg - T.towardDegPerSec * T.towardFrames * dt;
+  check(toward.pulled && toward.err < manualOnly - T.marginDeg,
+    'aim assist C23: aiming towards the target - the pull helps', `error ${toward.err.toFixed(2)}° (own aim alone ${manualOnly.toFixed(2)}°)`);
+  const away = run(T.awayDegPerSec, T.awayFrames);
+  check(!away.pulled && Math.abs(away.err - awayErr) < 1e-6 && away.aa.target === -1,
+    'aim assist C23: dragging away (10°/s, under the 150°/s override) - no pull, the target is let go',
+    `error ${away.err.toFixed(3)}° (own aim ${awayErr.toFixed(3)}°), held ${away.held} frames, target ${away.aa.target}`);
+  const cool = run(0, T.coolFrames, away);
+  check(!cool.pulled && cool.aa.target === -1 && Math.abs(cool.err - awayErr) < 1e-6,
+    'aim assist C23: a target let go does not snap back while the player holds still (release time)',
+    `after ${(T.coolFrames * dt).toFixed(2)} s: target ${cool.aa.target}, error ${cool.err.toFixed(3)}°`);
+  const back = run(0, T.returnFrames, cool);
+  check(back.aa.target === target && back.aa.targetIsMech && back.pulled && back.err < awayErr,
+    'aim assist C23: after the release time the target inside the cone is taken again', `error ${back.err.toFixed(2)}°`);
+}
+
 // ------------------------------------------------------------------ block C8: difficulty and parts
 
 /** A simulation on a balance with extra mech entries (workshop-like data); brains = AI enemies */
@@ -1407,12 +1474,587 @@ function difficultyPartsChecks() {
     'AI easy: same seed -> same run');
 }
 
+// ------------------------------------------------------------------------------------------------ block C24: Defense
+
+const DEF_HASH_EVERY = 30;
+const DEF_DET_MAX_TICKS = 40000;     // determinism run: at most this many ticks to get past wave 12
+const DEF_DET_WAVES = 12;
+const DEF_NATURAL_TICKS = 27000;     // 15 min of the real data with 4 bots (wave reached, tick time)
+const DEF_BOSS_TICKS = ARENA_SIM.hz * 240;   // 4 bots against the wave-10 boss: at most 4 min
+const DEF_SOLO_WAVE = 5;                     // 1 bot on medium must get at least this far ...
+const DEF_SOLO_TICKS = ARENA_SIM.hz * 2400;  // ... within 40 min
+const DEF_HUGE_HP = 1e9;             // isolated checks: the building never falls ...
+const DEF_NEVER = 1e6;               // ... and the first wave never starts by itself
+
+/** balance + data/defense.json (patch(copy) may change the copy and return it) */
+function defenseBalance(patch = null, balancePatch = null) {
+  const def = JSON.parse(JSON.stringify(data.defense));
+  const b = balancePatch ? balancePatch(JSON.parse(JSON.stringify(data.balance))) : data.balance;
+  return { ...b, defense: patch ? patch(def) : def };
+}
+
+/** A Defense simulation: allies bot allies, auto = mech 0 is a bot too, brains = false: every mech stands idle */
+function defenseSim(seed, { allies = 3, auto = true, brains = true, patch = null, balancePatch = null } = {}) {
+  const b = defenseBalance(patch, balancePatch);
+  return new ArenaSim({ balance: b, arena: data.defenseArena, match: resolveMatch(b, 'defense', { allies }), rules, seed,
+    createBrain: brains ? createBrain : null, autoPlayer: auto });
+}
+
+/** Patch for isolated checks: the building cannot fall, no wave starts by itself */
+const isolated = (d) => { d.core.hp = DEF_HUGE_HP; d.waves.firstBreak = DEF_NEVER; return d; };
+
+/** Follows the flow field from (x, z) in 0.5 m steps with a body of radius r; steps to the building, -1 = never */
+function traceFlow(sim, x, z, r) {
+  const def = sim.world.defense;
+  const obs = sim.world.arena.obstacles;
+  const dir = { x: 0, z: 0 };
+  const body = { x, z };
+  const STEP = 0.5, MAX = 2000, NEAR = 1.5;
+  for (let i = 0; i < MAX; i++) {
+    if (distToBox(body.x, body.z, def.core) <= r + NEAR) return i;
+    flowDirection(def.flow, body.x, body.z, dir);
+    body.x += dir.x * STEP; body.z += dir.z * STEP;
+    for (let k = 0; k < obs.length; k++) pushCircleOutOfRect(body, r, obs[k].minX, obs[k].minZ, obs[k].maxX, obs[k].maxZ);
+  }
+  return -1;
+}
+
+/** Steps until an event matches (or max ticks); returns { tick, ev copy } or null */
+function stepUntilEvent(sim, cmd, max, match) {
+  for (let i = 0; i < max; i++) {
+    sim.step(cmd);
+    for (let k = 0; k < sim.events.count; k++) {
+      const e = sim.events.list[k];
+      if (match(e)) return { tick: sim.tick, a: e.a, b: e.b, c: e.c, d: e.d, f: e.f, u: e.u, v: e.v };
+    }
+  }
+  return null;
+}
+
+/** A monster attack on mech 0 standing at (0, 80) facing -Z from (0, 80 + dz): what reached it */
+function monsterStrike(typeId, dz, shield) {
+  const s = defenseSim(41, {
+    brains: false, auto: false, patch: isolated,
+    balancePatch: shield ? (b) => { b.mechs.standard.armShields = [{ hp: 200, absorb: 0.5 }, null]; return b; } : null,
+  });
+  const p = s.player;
+  place(p, 0, 80, 0);
+  const def = s.world.defense;
+  const type = def.typeIndex[typeId];
+  spawnMonster(s, type, 0, 0, 80 + dz, dz < 0 ? Math.PI : 0, -1);
+  const hp0 = p.hp, sh0 = p.shield, arm0 = p.armShieldHp[0];
+  let windup = -1, strike = -1, early = 0, blocked = null, hit = false;
+  for (let i = 0; i < 150 && strike < 0; i++) {
+    s.step(null);
+    for (let k = 0; k < s.events.count; k++) {
+      const e = s.events.list[k];
+      if (e.type === EV.MONSTER_WINDUP && windup < 0) windup = s.tick;
+      if (e.type === EV.MONSTER_ATTACK && strike < 0) strike = s.tick;
+      if ((e.type === EV.SHIELD_HIT && e.b === 0) || (e.type === EV.HIT_MECH && e.a === 0)) hit = true;
+      if (e.type === EV.MONSTER_BLOCKED && e.a === 0) blocked = { mount: e.b, drained: e.c };
+    }
+    if (strike < 0 && (p.hp !== hp0 || p.shield !== sh0)) early++;
+  }
+  return { s, p, windup, strike, early, blocked, hit, partsWhole: p.hp === hp0, shieldSame: p.shield === sh0,
+    armDrained: arm0 - p.armShieldHp[0], windupTicks: Math.floor(def.types[type].attack.windup * s.hz) };
+}
+
+function defenseChecks() {
+  const b = defenseBalance();
+  // match / limits
+  const m4 = resolveMatch(b, 'defense');
+  const lim = modeLimits(b, 'defense');
+  check(m4.coop && !m4.teamMatch && !m4.ffa && m4.mechs.length === 4 && m4.mechs.every((e) => e.team === 0)
+    && m4.roundTimeLimit === 0 && m4.allies === 3 && lim.coop && lim.minMechs === 1 && lim.maxMechs === 4,
+  'defense: co-op match (4 mechs, all team 0, no time limit), limits 1..4');
+  const m1 = resolveMatch(b, 'defense', { allies: 0 });
+  const mo = resolveMatch(b, 'defense', { mechs: [{ mech: 'gunner', spawn: 1 }, { ai: true }] });
+  check(m1.mechs.length === 1 && mo.mechs.length === 2 && mo.mechs.every((e) => e.team === 0) && mo.mechs[0].mech === 'gunner',
+    'defense: allies 0 = solo; options.mechs (team ignored) works');
+
+  // wave counts follow the data
+  const s0 = defenseSim(1, { brains: false, auto: false, patch: isolated });
+  const def = s0.world.defense;
+  const w = def.waves;
+  let countsOk = true, grows = true, prev = 0;
+  for (let wave = 1; wave <= 25; wave++) {
+    const n = waveMonsterCount(def, wave, 4);
+    if (n !== Math.round((w.first + w.perWave * (wave - 1)) * (1 + w.perExtraMech * 3))) countsOk = false;
+    if (n < prev) grows = false;
+    prev = n;
+  }
+  check(countsOk && grows && waveMonsterCount(def, 1, 1) === w.first, 'defense: wave sizes follow data/defense.json and grow',
+    `wave 1 / 10 / 20 with 4 mechs: ${waveMonsterCount(def, 1, 4)} / ${waveMonsterCount(def, 10, 4)} / ${waveMonsterCount(def, 20, 4)}`);
+  check(waveBossCount(def, 10) === def.boss.count && waveBossCount(def, 20) === def.boss.count && waveBossCount(def, 9) === 0
+    && waveBossCount(def, 11) === 0, 'defense: bosses in waves 10 and 20 only');
+  startWave(s0, 3);
+  const ws = stepUntilEvent(s0, null, 1, () => false);
+  check(ws === null && s0.defense.waveTotal === waveEscortCount(def, 3, 4) && s0.defense.wave === 3
+    && s0.defense.phase === DEFENSE_PHASE.ACTIVE, 'defense: startWave queues the wave in the portals', `${s0.defense.waveTotal} monsters`);
+
+  // the flow field leads from every portal to the building (a common monster and the boss)
+  const bossType = def.types[def.boss.types[0]];
+  const thrall = def.types[def.typeIndex.thrall];
+  const steps = def.portals.map((pt) => [traceFlow(s0, pt.x, pt.z, thrall.radius), traceFlow(s0, pt.x, pt.z, bossType.radius)]);
+  check(steps.every(([a, c]) => a >= 0 && c >= 0), 'defense: flow field reaches the building from every portal',
+    steps.map(([a, c]) => `${a}/${c}`).join(', ') + ' half-metre steps (thrall / boss)');
+  // ... and real monsters walk it: one thrall per portal, the mechs parked in a corner, every one hits the building
+  const sw = defenseSim(2, { brains: false, auto: false, patch: isolated });
+  const park = [[120, 120], [112, 120], [120, 112], [112, 112]];
+  sw.mechs.forEach((mm, i) => place(mm, park[i][0], park[i][1], 0));
+  const dw = sw.world.defense;
+  dw.portals.forEach((pt, i) => spawnMonster(sw, dw.typeIndex.thrall, 0, pt.x, pt.z, pt.yaw, i));
+  const hitters = new Set();
+  stepEvents(sw, null, 60 * sw.hz, (e) => { if (e.type === EV.CORE_HIT && e.b >= 0) hitters.add(e.b); }, () => hitters.size === dw.portals.length);
+  check(hitters.size === dw.portals.length, 'defense: a monster from each portal reaches and hits the building',
+    `${hitters.size}/${dw.portals.length}, building ${sw.core.hp.toFixed(0)} HP`);
+
+  // maxAlive holds (a huge wave, idle mechs)
+  const sc = defenseSim(3, { brains: false, auto: false, patch: (d) => { isolated(d); d.waves.first = 200; return d; } });
+  startWave(sc, 1);
+  let maxActive = 0, maxAlive = 0, waited = false;
+  for (let i = 0; i < 40 * sc.hz; i++) {
+    sc.step(null);
+    maxActive = Math.max(maxActive, sc.monsters.active);
+    maxAlive = Math.max(maxAlive, sc.defense.alive);
+    if (sc.defense.alive >= sc.world.defense.waves.maxAlive && sc.defense.toSpawn > 0) waited = true;
+  }
+  const cap = sc.world.defense.waves.maxAlive;
+  check(maxActive <= cap && maxAlive === cap && waited && countAlive(sc.monsters) === sc.defense.alive,
+    'defense: maxAlive caps the living monsters, the rest waits in the portals', `max ${maxAlive} alive / ${maxActive} slots of ${cap}`);
+
+  // bosses in waves 10 and 20 (the later one stronger)
+  const sb = defenseSim(4, { brains: false, auto: false, patch: isolated });
+  startWave(sb, 10);
+  const b10 = stepUntilEvent(sb, null, 60, (e) => e.type === EV.BOSS_SPAWN);
+  const hp10 = b10 ? sb.monsters.list[b10.a].maxHp : 0;
+  startWave(sb, 20);
+  const b20 = stepUntilEvent(sb, null, 60, (e) => e.type === EV.BOSS_SPAWN);
+  const hp20 = b20 ? sb.monsters.list[b20.a].maxHp : 0;
+  startWave(sb, 9);
+  check(b10 && b20 && sb.monsters.list[b20.a].boss && hp20 > hp10 && b10.c === 10 && b20.c === 20 && sb.defense.waveBosses === 0,
+    'defense: a boss comes in waves 10 and 20 (stronger later), none in wave 9', `boss HP ${hp10.toFixed(0)} / ${hp20.toFixed(0)}`);
+
+  // damage only after the wind-up
+  const st = monsterStrike('thrall', -6, false);
+  check(st.windup > 0 && st.strike > 0 && st.strike - st.windup >= st.windupTicks && st.early === 0 && st.hit,
+    'defense: a monster strike lands only after its wind-up', `wind-up ${st.windup}, strike ${st.strike} (>= ${st.windupTicks} ticks later)`);
+  // arm shield: blocks 100 % from the front (no drain for common monsters), not from behind; a boss drains it
+  const sf = monsterStrike('thrall', -6, true);
+  check(sf.blocked && sf.blocked.mount === 0 && sf.partsWhole && sf.shieldSame && sf.armDrained === 0 && !sf.hit,
+    'defense: arm shield blocks a monster strike from the front completely (shield keeps its HP)');
+  const sbk = monsterStrike('thrall', 6, true);
+  check(!sbk.blocked && sbk.strike > 0 && (!sbk.partsWhole || !sbk.shieldSame), 'defense: a strike from behind is not blocked');
+  const sbo = monsterStrike('tyrant_warden', -10, true);
+  check(sbo.blocked && sbo.partsWhole && sbo.shieldSame && sbo.armDrained > 0, 'defense: a boss strike is blocked but drains the arm shield',
+    `drained ${sbo.armDrained.toFixed(1)}`);
+
+  // respawn after the delay (+ perDeath), protection, stats kept
+  const sr = defenseSim(5, { brains: false, auto: false, patch: isolated });
+  const r = sr.world.defense.respawn;
+  const pr = sr.player;
+  pr.stats.monsterKills = 3;
+  destroyPart(sr, pr, 'torso');
+  sr.step(null);
+  const due1 = sr.defense.respawnTick[0] - sr.tick;
+  const ev1 = stepUntilEvent(sr, null, 30 * sr.hz, (e) => e.type === EV.MECH_RESPAWN && e.a === 0);
+  const back = ev1 && pr.alive && pr.hp === pr.maxHp && pr.x === pr.spawn.x && pr.z === pr.spawn.z && pr.protect > 0
+    && pr.stats.monsterKills === 3 && pr.stats.deaths === 1;
+  const hpBefore = pr.hp;
+  damageMech(sr, pr, pr.def.corePart, 50, -1, pr.x, pr.z, pr.x, pr.def.aimY, pr.z);
+  const protectedOk = pr.hp === hpBefore;
+  destroyPart(sr, pr, 'torso');   // protection: no effect yet ...
+  const stillAlive = pr.alive;
+  for (let i = 0; i < Math.ceil(r.protect * sr.hz) + 1; i++) sr.step(null);
+  destroyPart(sr, pr, 'torso');   // ... now it goes down
+  sr.step(null);
+  const due2 = sr.defense.respawnTick[0] - sr.tick;
+  check(due1 === Math.round(r.base * sr.hz) && back && protectedOk && stillAlive && !pr.alive
+    && due2 === Math.round(Math.min(r.base + r.perDeath, r.max) * sr.hz),
+  'defense: a destroyed mech respawns at the building after the delay (+ per death), protected, stats kept',
+  `delays ${due1} / ${due2} ticks`);
+
+  // the building destroyed = the end, with the wave reached
+  const se = defenseSim(6, { brains: false, auto: false, patch: (d) => { d.core.hp = 40; d.waves.firstBreak = DEF_NEVER; return d; } });
+  se.mechs.forEach((mm, i) => place(mm, park[i][0], park[i][1], 0));
+  startWave(se, 2);
+  let coreDown = null;
+  stepEvents(se, null, 120 * se.hz, (e) => { if (e.type === EV.CORE_DESTROYED) coreDown = e.a; }, () => se.phase === PHASE.OVER);
+  check(se.phase === PHASE.OVER && se.result === RESULT.LOSE && se.winnerTeam === TEAM.MONSTERS && coreDown === 2
+    && se.defense.wave === 2 && !se.core.alive, 'defense: the building destroyed ends the round (lose, wave reached)',
+  `wave ${se.defense.wave}`);
+
+  // missiles lock a monster and home on it
+  const sl = defenseSim(7, { brains: false, auto: false, patch: (d) => { isolated(d); d.monsters.thrall.speed = 0; return d; } });
+  const pl = sl.player;
+  place(pl, 100, 110, 0);
+  const dl = sl.world.defense;
+  spawnMonster(sl, dl.typeIndex.thrall, 0, 100, 60, 0, -1);
+  const lc = createCommand();
+  lc.aimYaw = 0;
+  lc.aimPitch = Math.atan2(dl.types[dl.typeIndex.thrall].height * rules.defense.aimHeightShare - rules.mech.eyeHeight, 50);
+  lc.lockTarget = true;
+  sl.step(lc);
+  lc.lockTarget = false;
+  const acq = stepUntilEvent(sl, lc, 3 * sl.hz, (e) => e.type === EV.LOCK_ACQUIRED && e.b === 0);
+  lc.fireRight = true;
+  const mh = stepUntilEvent(sl, lc, 6 * sl.hz, (e) => e.type === EV.HIT_MONSTER && e.d === 0);
+  check(acq && acq.a >= MONSTER_LOCK && mh, 'defense: missiles lock a monster (MONSTER_LOCK + id) and hit it');
+
+  // the guns (pitchDownDeg down at most) hit every common monster from the bots' minRange (monster sizes, ARENA_DEFENSE)
+  const minR = rules.defense.ai.minRange;
+  const gunMiss = [];
+  for (const id of Object.keys(data.defense.monsters)) {
+    if (id.startsWith('_') || data.defense.monsters[id].boss) continue;
+    const sg = defenseSim(8, { brains: false, auto: false, patch: (d) => { isolated(d); d.monsters[id].speed = 0; return d; } });
+    const pg = sg.player;
+    place(pg, 100, 110, 0);
+    const dg = sg.world.defense;
+    const ty = dg.types[dg.typeIndex[id]];
+    spawnMonster(sg, ty.index, 0, 100, 110 - minR, 0, -1);
+    const gc = createCommand();
+    gc.aimYaw = 0;
+    gc.aimPitch = Math.atan2(ty.height * rules.defense.aimHeightShare - rules.mech.eyeHeight, minR);   // clamped by the sim
+    gc.fireLeft = true;   // standard mech: autocannon on the left arm
+    if (!stepUntilEvent(sg, gc, 3 * sg.hz, (e) => e.type === EV.HIT_MONSTER && e.d === 0)) gunMiss.push(id);
+  }
+  check(gunMiss.length === 0, `defense: guns hit every common monster from the bots' minRange (${minR} m) despite the pitch limit`,
+    gunMiss.length ? `missed: ${gunMiss.join(', ')}` : `pitch down ${data.balance.mechs.standard.pitchDownDeg}°`);
+
+  // QA fixes (verify-c24): a monster at the building chasing a mech behind it strikes the building (a wave stalled for ever)
+  const sk = defenseSim(9, { brains: false, auto: false, patch: isolated });
+  place(sk.player, -11.5, 1, 0);
+  const dk = sk.world.defense;
+  const ks = spawnMonster(sk, dk.typeIndex.thrall, 0, dk.core.maxX + dk.types[dk.typeIndex.thrall].radius + 0.5, 0, Math.PI / 2, -1);
+  sk.monsters.list[ks].target = 0;
+  const kHit = stepUntilEvent(sk, null, 4 * sk.hz, (e) => e.type === EV.CORE_HIT && e.b === ks);
+  check(kHit, 'defense: a monster next to the building with its mech out of reach strikes the building');
+  // ... a monster goes round a low wall to the mech behind it (clear-ground rays + the mech's flow field)
+  const sv = defenseSim(10, { brains: false, auto: false, patch: isolated });
+  place(sv.player, 0, 44, Math.PI);
+  const dv = sv.world.defense;
+  const vs = spawnMonster(sv, dv.typeIndex.thrall, 0, 0, 62, 0, -1);
+  const vHit = stepUntilEvent(sv, null, 20 * sv.hz, (e) => e.type === EV.MONSTER_WINDUP && e.a === vs && e.b === 0);
+  const vm = sv.monsters.list[vs];
+  check(vHit, 'defense: a monster walks round a low wall to the mech behind it',
+    vHit ? `wind-up after ${(vHit.tick / sv.hz).toFixed(1)} s` : `stuck at (${vm.x.toFixed(1)}, ${vm.z.toFixed(1)}), target ${vm.target}`);
+  // ... a monster that cannot get closer to its mech gives up and goes for the building
+  const sg2 = defenseSim(14, { brains: false, auto: false, patch: (d) => { isolated(d); d.monsters.thrall.speed = 0; return d; } });
+  place(sg2.player, 0, 44, Math.PI);
+  const gs = spawnMonster(sg2, sg2.world.defense.typeIndex.thrall, 0, 0, 62, 0, -1);
+  let gaveUp = false;
+  for (let i = 0; i < (rules.defense.giveUpSeconds + 2) * sg2.hz && !gaveUp; i++) {
+    sg2.step(null);
+    const gm = sg2.monsters.list[gs];
+    if (i > sg2.hz && gm.target === -1 && gm.calm > 0) gaveUp = true;
+  }
+  check(gaveUp, 'defense: a monster making no progress to its mech gives up and goes for the building (calm for a while)');
+
+  // bots: round the building to the guard post; shoot a near monster below the pitch limit
+  const sd = defenseSim(11, { allies: 0, patch: isolated });
+  const bd = sd.player;
+  place(bd, 1, -11.5, 0);
+  const post = sd.brains[0];
+  stepEvents(sd, null, 20 * sd.hz, () => {}, () => Math.hypot(bd.x - post.postX, bd.z - post.postZ) < rules.defense.ai.arriveDistance + 1);
+  const left = Math.hypot(bd.x - post.postX, bd.z - post.postZ);
+  check(left < rules.defense.ai.arriveDistance + 1, 'defense: a bot behind the building walks round it to its guard post',
+    `${left.toFixed(1)} m from the post at (${post.postX.toFixed(0)}, ${post.postZ.toFixed(0)}) after ${(sd.tick / sd.hz).toFixed(1)} s`);
+  const sa = defenseSim(12, { allies: 0, patch: (d) => { isolated(d); d.monsters.thrall.speed = 0; return d; } });
+  place(sa.player, 0, 30, Math.PI);
+  spawnMonster(sa, sa.world.defense.typeIndex.thrall, 0, 0, 42, 0, -1);
+  const near = stepUntilEvent(sa, null, 8 * sa.hz, (e) => e.type === EV.HIT_MONSTER && e.d === 0);
+  check(near, 'defense: a bot fires at a monster 12 m away (below its pitch limit: aimed = the reachable pitch)');
+
+  // monster strength by the match difficulty (data difficulty.<id>)
+  const strength = (diff) => {
+    const bb = defenseBalance(isolated);
+    const s = new ArenaSim({ balance: bb, arena: data.defenseArena, match: resolveMatch(bb, 'defense', { allies: 0, difficulty: diff }),
+      rules, seed: 13 });
+    const k = spawnMonster(s, s.world.defense.typeIndex.thrall, 0, 0, 60, 0, -1);
+    return s.monsters.list[k];
+  };
+  const me = strength('easy'), mm2 = strength('medium'), mh2 = strength('hard');
+  const dd = data.defense.difficulty;
+  const near1 = (a, b) => Math.abs(a - b) < 1e-6;
+  check(near1(me.maxHp, mm2.maxHp * dd.easy.hp) && near1(mh2.maxHp, mm2.maxHp * dd.hard.hp)
+    && near1(me.damage, mm2.damage * dd.easy.damage) && near1(mh2.damage, mm2.damage * dd.hard.damage),
+  'defense: monster HP / damage follow the match difficulty', `thrall HP ${me.maxHp} / ${mm2.maxHp} / ${mh2.maxHp}`);
+
+  // gradual portals (user decision): 1 mech = 1 portal up to wave 10, 2 from wave 11; 4 mechs = all at once
+  const pc = (mechs, wave) => portalCount(def, wave, mechs);
+  check(pc(1, 1) === 1 && pc(1, 10) === 1 && pc(1, 11) === 2 && pc(1, 21) === 3 && pc(2, 1) === 2
+    && pc(4, 1) === def.portals.length && pc(1, 99) === def.portals.length,
+  'defense: open portals = min(portals, base + mechs - 1 + floor((wave - 1) / 10))',
+  `1 mech: waves 1/10/11/21 -> ${pc(1, 1)}/${pc(1, 10)}/${pc(1, 11)}/${pc(1, 21)}; 4 mechs: ${pc(4, 1)}`);
+  const sp = defenseSim(15, { allies: 0, brains: false, auto: false, patch: isolated });
+  const dp = sp.defense;
+  const first = dp.portalOrder[0];
+  const facing = sp.world.defense.portals.reduce((bi, p, i, all) => {   // the portal the first defender's spawn side faces
+    const s = sp.player.spawn, q = all[bi];
+    const cos = (o) => (o.x * s.x + o.z * s.z) / (Math.hypot(o.x, o.z) * Math.hypot(s.x, s.z));
+    return cos(p) > cos(q) ? i : bi;
+  }, 0);
+  startWave(sp, 3);
+  const spawnedFrom = new Set();
+  stepEvents(sp, null, 20 * sp.hz, (e) => { if (e.type === EV.MONSTER_SPAWN) spawnedFrom.add(e.d); });
+  const oneOk = dp.openPortals === 1 && dp.openMask === (1 << first) && first === facing
+    && spawnedFrom.size === 1 && spawnedFrom.has(first);
+  startWave(sp, 11);
+  const spawned11 = new Set();
+  stepEvents(sp, null, 30 * sp.hz, (e) => { if (e.type === EV.MONSTER_SPAWN) spawned11.add(e.d); });
+  check(oneOk && dp.openPortals === 2 && dp.openMask === ((1 << first) | (1 << dp.portalOrder[1]))
+    && [...spawned11].every((p) => p === first || p === dp.portalOrder[1]),
+  'defense: 1 mech - only the first portal (facing its post) to wave 10, two from wave 11; monsters only from open ones',
+  `order ${dp.portalOrder.join(',')}, wave 3 from {${[...spawnedFrom].join(',')}}, wave 11 from {${[...spawned11].join(',')}}`);
+  const s4 = defenseSim(16, { brains: false, auto: false, patch: isolated });
+  check(s4.defense.openPortals === s4.world.defense.portals.length, 'defense: 4 mechs - every portal open from wave 1');
+  // a portal opens with an event when the wave before is cleared (portals per wave patched to 1 for a quick test)
+  const so = defenseSim(17, { allies: 0, brains: false, auto: false, patch: (d) => {
+    isolated(d); d.waves.portals.perWaves = 1; d.waves.first = 1; d.waves.perWave = 0; return d;
+  } });
+  startWave(so, 1);
+  let opened = null;
+  stepEvents(so, null, 10 * so.hz, (e) => {
+    if (e.type === EV.MONSTER_SPAWN) damageMonster(so, e.a, DEF_HUGE_HP, -1, e.x, 1, e.z);
+    if (e.type === EV.PORTAL_OPEN) opened = { a: e.a, b: e.b, c: e.c };
+  }, () => opened !== null);
+  check(opened && opened.a === so.defense.portalOrder[1] && opened.b === 2 && opened.c === 2,
+    'defense: PORTAL_OPEN (portal, open count, wave) when the wave before is cleared');
+  // the bot holds its post towards the open portal
+  const sbp = defenseSim(18, { allies: 0, patch: isolated });
+  const bp = sbp.brains[0];
+  const op = sbp.world.defense.portals[sbp.defense.portalOrder[0]];
+  const cosPost = (bp.postX * op.x + bp.postZ * op.z) / (Math.hypot(bp.postX, bp.postZ) * Math.hypot(op.x, op.z));
+  check(cosPost > 0.999, 'defense: a lone bot guards the side of the open portal', `post (${bp.postX.toFixed(0)}, ${bp.postZ.toFixed(0)})`);
+
+  // balance: 1 bot on medium (seed 'defense', verify-defense-a) holds the building to wave 5 at least (target 5-7)
+  const solo = defenseSim('defense', { allies: 0 });
+  while (solo.tick < DEF_SOLO_TICKS && solo.phase === PHASE.PLAYING && solo.defense.wave < DEF_SOLO_WAVE) solo.step(null);
+  check(solo.defense.wave >= DEF_SOLO_WAVE, `defense: 1 bot (medium, seed "defense") reaches wave ${DEF_SOLO_WAVE}`,
+    `wave ${solo.defense.wave} after ${(solo.tick / solo.hz).toFixed(0)} s, building ${solo.core.hp.toFixed(0)} HP, `
+    + `kills ${solo.player.stats.monsterKills}, deaths ${solo.player.stats.deaths}`);
+
+  // balance info: 4 bots against the wave-10 boss (building cannot fall); target 60-90 s
+  const sbk2 = defenseSim('defense-boss', { patch: isolated });
+  startWave(sbk2, 10);
+  let bossSpawn = -1, bossDead = -1;
+  stepEvents(sbk2, null, DEF_BOSS_TICKS, (e) => {
+    if (e.type === EV.BOSS_SPAWN && bossSpawn < 0) bossSpawn = sbk2.tick;
+    if (e.type === EV.MONSTER_KILLED && e.v === 1) bossDead = sbk2.tick;
+  }, () => bossDead >= 0);
+  const bossSec = bossDead >= 0 ? (bossDead - bossSpawn) / sbk2.hz : -1;
+  check(bossDead >= 0, 'defense: 4 bots kill the wave-10 boss', bossDead >= 0
+    ? `in ${bossSec.toFixed(0)} s (target 60-90 s)` : `not within ${(DEF_BOSS_TICKS / sbk2.hz).toFixed(0)} s`);
+
+  // determinism: 2 runs with 4 bots past wave 12 (strong building, short breaks, smaller waves = a faster test)
+  const detPatch = (d) => { d.core.hp *= 20; d.waves.firstBreak = 3; d.waves.break = 2; d.waves.first = 3; d.waves.perWave = 1; return d; };
+  const runDet = () => {
+    const s = defenseSim('defense-det', { patch: detPatch });
+    const hashes = [];
+    const t0 = performance.now();
+    while (s.tick < DEF_DET_MAX_TICKS && !(s.defense.wave >= DEF_DET_WAVES && s.defense.phase === DEFENSE_PHASE.BREAK)
+      && s.phase === PHASE.PLAYING) {
+      s.step(null);
+      if (s.tick % DEF_HASH_EVERY === 0) hashes.push(s.stateHash());
+    }
+    return { s, hashes, ms: performance.now() - t0 };
+  };
+  const da = runDet(), db = runDet();
+  const diff = da.hashes.findIndex((h, i) => h !== db.hashes[i]);
+  const kills = da.s.mechs.reduce((n, mm) => n + mm.stats.monsterKills, 0);
+  check(diff === -1 && da.hashes.length === db.hashes.length && da.s.defense.wave >= DEF_DET_WAVES,
+    'defense: 2 runs with 4 bots over 12+ waves give the same hashes',
+    `wave ${da.s.defense.wave}, ${da.s.tick} ticks, ${diff === -1 ? 'equal' : `first difference at sample ${diff}`}`);
+  check(kills > 0 && kills === da.s.defense.killedTotal, 'defense: bots kill monsters, every kill credited to a mech',
+    `${kills} kills, ${da.s.mechs.map((mm) => mm.stats.monsterKills).join(' / ')}; bosses ${da.s.mechs.reduce((n, mm) => n + mm.stats.bossKills, 0)}`);
+  log(`     defense speed: ${(da.ms / da.s.tick * 1000).toFixed(1)} µs / tick (4 bots, up to ${cap} monsters); `
+    + `events dropped ${da.s.events.dropped}, projectiles dropped ${da.s.projectiles.dropped}`);
+
+  // the real data with 4 bots: how far they get (tuning info)
+  const sn = defenseSim('defense-natural');
+  const tn = performance.now();
+  let peak = 0;
+  while (sn.tick < DEF_NATURAL_TICKS && sn.phase === PHASE.PLAYING) { sn.step(null); peak = Math.max(peak, sn.defense.alive); }
+  const nms = performance.now() - tn;
+  log(`     defense, real data, 4 bots: ${sn.phase === PHASE.OVER ? 'building fell' : 'still standing'} in wave ${sn.defense.wave} `
+    + `after ${(sn.tick / sn.hz).toFixed(0)} s (building ${sn.core.hp.toFixed(0)} HP), peak ${peak} alive, `
+    + `${(nms / sn.tick * 1000).toFixed(1)} µs / tick, deaths ${sn.mechs.map((mm) => mm.stats.deaths).join('/')}`);
+}
+
+// ---- block C27: spawn zones (District 7: data/arenas/district7.json from C28, else the proposal's fixture) ----
+const SPAWN_SEEDS = 200;            // rolls per configuration
+const SPAWN_PAIR_SEEDS = 20;        // team 1 v 1: seeds 1..this must give at least SPAWN_MIN_PAIRS different zone pairs
+const SPAWN_MIN_PAIRS = 3;
+const SPAWN_EPS = 1e-6;
+const SPAWN_CONFIGS = [
+  { label: 'teams 1 v 1', team: 1 }, { label: 'teams 2 v 2', team: 2 }, { label: 'teams 4 v 4', team: 4 },
+  { label: 'solo duel 1 + 3 bots', enemies: 3 },
+  { label: 'FFA 2', ffa: 2 }, { label: 'FFA 4', ffa: 4 }, { label: 'FFA 6', ffa: 6 }, { label: 'FFA 8', ffa: 8 },
+];
+
+function zoneMatch(cfg) {
+  if (cfg.team) return resolveMatch(data.balance, 'duel', { mechs: teamRoster(cfg.team) });
+  if (cfg.ffa) return resolveMatch(data.balance, 'ffa', { enemies: cfg.ffa - 1 });
+  return resolveMatch(data.balance, 'duel', { enemies: cfg.enemies });
+}
+
+const zoneSim = (seed, match) => new ArenaSim({ balance: data.balance, arena: data.d7, match, rules, seed });
+
+/** 2D distance from (x, z) to a prepared obstacle box (0 inside) */
+function boxGap(x, z, b) {
+  const dx = x < b.minX ? b.minX - x : x > b.maxX ? x - b.maxX : 0;
+  const dz = z < b.minZ ? b.minZ - z : z > b.maxZ ? z - b.maxZ : 0;
+  return Math.hypot(dx, dz);
+}
+
+/** One sees the other: eye height -> rules.spawn.targetHeight, static world, either way (the simulation's own test) */
+function spawnPairSeen(sim, a, b, hit) {
+  const eye = rules.mech.eyeHeight, th = rules.spawn.targetHeight;
+  return !castSegment(sim, a.x, eye, a.z, b.x, th, b.z, TEAM.NONE, hit)
+    || !castSegment(sim, b.x, eye, b.z, a.x, th, a.z, TEAM.NONE, hit);
+}
+
+/** Checks the current start of every mech against the C27 rules; tallies into acc */
+function checkSpawnRoll(sim, cfg, acc, hit) {
+  const arena = sim.world.arena;
+  const zones = arena.spawnZones.zones;
+  const roll = sim.spawnRoll;
+  const sp = rules.spawn;
+  const r = rules.mech.radius;
+  const lim = arena.half - r + SPAWN_EPS;
+  const mechs = sim.mechs;
+  const team = !!cfg.team;
+  for (let i = 0; i < mechs.length; i++) {
+    const m = mechs[i];
+    if (Math.abs(m.x) > lim || Math.abs(m.z) > lim) acc.outside++;
+    for (const ob of arena.obstacles) if (boxGap(m.x, m.z, ob) < r - SPAWN_EPS) { acc.inObstacle++; break; }
+    const z = zones[roll.zone[i]];
+    if (!z || Math.abs(m.x - z.x) > z.w / 2 + SPAWN_EPS || Math.abs(m.z - z.z) > z.d / 2 + SPAWN_EPS) acc.outZone++;
+    const face = z?.face ? z.faceYaw : Math.atan2(m.x, m.z);
+    if (Math.abs(angleDiff(m.legYaw, face)) > sp.jitterDeg * Math.PI / 180 + SPAWN_EPS) acc.badYaw++;
+  }
+  if (team) {
+    const zoneOf = [-1, -1];
+    for (let i = 0; i < mechs.length; i++) {
+      const t = mechs[i].team;
+      if (zoneOf[t] < 0) zoneOf[t] = roll.zone[i];
+      else if (zoneOf[t] !== roll.zone[i]) acc.teamSplit++;
+    }
+    if (zoneOf[0] === zoneOf[1]) acc.teamSplit++;
+    acc.pairs.add(roll.pair);
+  }
+  for (let a = 0; a < mechs.length; a++) {
+    for (let b = a + 1; b < mechs.length; b++) {
+      const ma = mechs[a], mb = mechs[b];
+      const d = Math.hypot(ma.x - mb.x, ma.z - mb.z);
+      if (team && ma.team === mb.team) {
+        acc.minMate = Math.min(acc.minMate, d);
+        if (d < sp.mateGap - SPAWN_EPS) acc.mateClose++;
+        continue;
+      }
+      acc.minFoe = Math.min(acc.minFoe, d);
+      if (!team && d < sp.ffaMinDistance - SPAWN_EPS) acc.foeClose++;
+      if (spawnPairSeen(sim, ma, mb, hit)) acc.seen++;
+    }
+  }
+  acc.sumTries += roll.tries;
+  acc.maxTries = Math.max(acc.maxTries, roll.tries);
+}
+
+const startsOf = (sim) => sim.mechs.map((m) => `${m.x.toFixed(4)},${m.z.toFixed(4)},${m.legYaw.toFixed(4)}`).join(' ');
+
+function spawnZoneChecks() {
+  const src = data.d7Source === 'data' ? 'data/arenas/district7.json' : 'proposal fixture (no data/arenas/district7.json yet)';
+  log(`     C27 spawn zones on District 7: ${src}`);
+  const hit = createHit();
+
+  // same seed -> same starts; reset(seed) draws again, the old seed brings the old starts back
+  const m4 = zoneMatch({ team: 2 });
+  const s1 = zoneSim('c27', m4), s2 = zoneSim('c27', m4);
+  const startA = startsOf(s1);
+  check(startA === startsOf(s2) && s1.stateHash() === s2.stateHash(), 'C27: same seed -> same zone starts (2 v 2)');
+  s1.reset('c27-b');
+  const startB = startsOf(s1);
+  s1.reset('c27');
+  check(startB !== startA && startsOf(s1) === startA, 'C27: reset(seed) draws a new start, the same seed the same one');
+
+  // the main sim.rng is untouched by the roll (own generator from seed ^ salt)
+  let rngOk = true;
+  for (const cfg of SPAWN_CONFIGS) {
+    const sim = zoneSim(4242, zoneMatch(cfg));
+    if (sim.rng.state !== new Rng(4242).state || !sim.spawnRoll) rngOk = false;
+    sim.reset('another');
+    if (sim.rng.state !== new Rng('another').state) rngOk = false;
+  }
+  check(rngOk, 'C27: the main sim.rng after reset is the same as without zones');
+
+  // different seeds -> different pairs and points
+  const pairs = new Set(), starts = new Set();
+  const s11 = zoneSim(1, zoneMatch({ team: 1 }));
+  for (let seed = 1; seed <= SPAWN_PAIR_SEEDS; seed++) {
+    s11.reset(seed);
+    pairs.add(s11.spawnRoll.pair);
+    starts.add(startsOf(s11));
+  }
+  check(pairs.size >= SPAWN_MIN_PAIRS && starts.size === SPAWN_PAIR_SEEDS, 'C27: different seeds -> different zone pairs / points',
+    `${pairs.size} pairs, ${starts.size} different starts in ${SPAWN_PAIR_SEEDS} seeds`);
+
+  // 200 seeds per configuration: inside the arena and the zone, clear of obstacles, teams together, nobody in sight
+  const t0 = performance.now();
+  for (const cfg of SPAWN_CONFIGS) {
+    const sim = zoneSim(1, zoneMatch(cfg));
+    const acc = { outside: 0, inObstacle: 0, outZone: 0, badYaw: 0, teamSplit: 0, mateClose: 0, foeClose: 0, seen: 0,
+      minMate: Infinity, minFoe: Infinity, sumTries: 0, maxTries: 0, pairs: new Set() };
+    for (let seed = 1; seed <= SPAWN_SEEDS; seed++) {
+      sim.reset(seed);
+      checkSpawnRoll(sim, cfg, acc, hit);
+    }
+    const team = !!cfg.team;
+    const n = sim.mechs.length;
+    const ok = n === (team ? cfg.team * 2 : cfg.ffa ?? cfg.enemies + 1) && acc.outside === 0 && acc.inObstacle === 0
+      && acc.outZone === 0 && acc.badYaw === 0 && acc.teamSplit === 0 && acc.mateClose === 0 && acc.foeClose === 0 && acc.seen === 0;
+    check(ok, `C27: ${cfg.label}, ${SPAWN_SEEDS} seeds - inside arena / zone, clear of obstacles, `
+      + (team ? 'team in one zone, mates >= mateGap, enemies hidden' : `all >= ${rules.spawn.ffaMinDistance} m apart, nobody in sight`),
+    `${n} mechs; outside ${acc.outside}, in obstacle ${acc.inObstacle}, out of zone ${acc.outZone}, yaw ${acc.badYaw}, `
+      + (team ? `split ${acc.teamSplit}, mates close ${acc.mateClose}, min mate ${acc.minMate.toFixed(1)} m, pairs ${acc.pairs.size}, `
+        : `too close ${acc.foeClose}, `)
+      + `seen ${acc.seen}, min enemy ${acc.minFoe.toFixed(1)} m, tries avg ${(acc.sumTries / SPAWN_SEEDS).toFixed(1)} max ${acc.maxTries}`);
+  }
+  log(`     C27: ${SPAWN_CONFIGS.length} x ${SPAWN_SEEDS} rolls in ${(performance.now() - t0).toFixed(0)} ms`);
+
+  // modes that keep their points on a zone arena: targets (and Defense - coopSpawns, not on this arena)
+  const tg = new ArenaSim({ balance: data.balance, arena: data.d7, match: resolveMatch(data.balance, 'targets'), rules, seed: 3 });
+  const ps = data.d7.playerStart;
+  check(tg.world.arena.spawnZones === null && tg.spawnRoll === null && (!ps || (tg.player.x === ps.x && tg.player.z === ps.z)),
+    'C27: the targets mode on a zone arena keeps the fixed start');
+
+  // old arenas without zones: starts exactly at the data points
+  const deg = Math.PI / 180;
+  const at = (m, p) => m.x === p.x && m.z === p.z && Math.abs(m.legYaw - (p.yawDeg ?? 0) * deg) < SPAWN_EPS;
+  const d = duelSim(5, { enemies: 3 }, false, false);
+  const duelOk = d.spawnRoll === null && d.world.arena.spawnZones === null && at(d.mechs[0], data.duel.playerStart)
+    && d.mechs.slice(1).every((m, i) => at(m, data.duel.enemySpawns[i]));
+  const tm = teamSim(5, 4, false);
+  const teamOk = tm.spawnRoll === null && tm.mechs.every((m, i) => at(m, data.duel.teamSpawns[m.team][i % 4]));
+  const ff = ffaSim(5, { enemies: 7 }, false, false);
+  const ffaOk = ff.spawnRoll === null && ff.mechs.every((m, i) => at(m, data.duel.ffaSpawns[i]));
+  d.reset(6); tm.reset(6); ff.reset(6);
+  const againOk = at(d.mechs[0], data.duel.playerStart) && at(tm.mechs[0], data.duel.teamSpawns[0][0]) && at(ff.mechs[7], data.duel.ffaSpawns[7]);
+  check(duelOk && teamOk && ffaOk && againOk, 'C27: arenas without zones start at their points as before (duel, 4 v 4, FFA 8, after reset)',
+    `duel ${duelOk}, teams ${teamOk}, ffa ${ffaOk}, after reset ${againOk}`);
+}
+
 async function main() {
   const load = async (p) => (await fetch(p)).json();
   const balance = await load('../data/balance.json');
   data.balance = balance;
   data.targets = await load('../data/arenas/targets.json');
   data.duel = await load('../data/arenas/duel.json');
+  data.defense = await load('../data/defense.json');               // block C24
+  data.defenseArena = await load('../data/arenas/defense.json');
+  const d7 = await loadDistrict7();                                 // block C27
+  data.d7 = d7.arena;
+  data.d7Source = d7.source;
 
   const a = run(balance, 12345);
   const b = run(balance, 12345);
@@ -1485,9 +2127,12 @@ async function main() {
   c4Checks();
   teamChecks();
   ffaChecks();   // block C20
+  spawnZoneChecks();   // block C27
   goalChecks();
+  aimAssistBreakChecks();   // block C23
   difficultyPartsChecks();
   armRaiseChecks();
+  defenseChecks();   // block C24
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

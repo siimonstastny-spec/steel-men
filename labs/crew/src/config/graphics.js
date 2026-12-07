@@ -38,6 +38,23 @@ export const GRAPHICS = {
   frameGate: { toleranceMs: 2, msPerSecond: 1000 },
   // Multiplier of effect counts (particles, debris, smoke...) per effectDensity choice
   effectDensityScale: { full: 1, reduced: 0.5, minimal: 0.2 },
+  // [C25] Defense mode per effectDensity choice: lodDistance = monster detail parts (spikes, claws, teeth) only closer
+  // than this (m); ballDetail = icosahedron detail of round parts (read when the view is built); blobShadows = dark disc
+  // under every monster; smokePerSec = smoke puffs of a badly damaged building (x its damage share)
+  defense: {
+    full: { lodDistance: 110, ballDetail: 1, blobShadows: true, smokePerSec: 6 },
+    reduced: { lodDistance: 70, ballDetail: 1, blobShadows: true, smokePerSec: 3 },
+    minimal: { lodDistance: 40, ballDetail: 0, blobShadows: false, smokePerSec: 1.5 },
+  },
+  // [C28] Big maps per effectDensity choice (read when the arena is built; windows also live): groundTexture = px side of the
+  // two procedural ground detail textures; maskTexelsPerM = surface mask resolution; windows = lit windows of the
+  // buildings (atlas emission); glow = small glowing parts (lamps); backdropDetail = backdrop pieces up to this `detail`
+  // (1 = always); shadows = the sun casts building shadows (also needs advanced.shadows); anisotropy of the atlases / ground
+  map: {
+    full: { groundTexture: 512, maskTexelsPerM: 1, windows: true, glow: true, backdropDetail: 3, shadows: true, anisotropy: 4 },
+    reduced: { groundTexture: 256, maskTexelsPerM: 0.5, windows: true, glow: true, backdropDetail: 2, shadows: false, anisotropy: 2 },
+    minimal: { groundTexture: 128, maskTexelsPerM: 0.5, windows: false, glow: false, backdropDetail: 1, shadows: false, anisotropy: 1 },
+  },
   // Device class from the WebGL renderer name (regex sources joined by '|', case insensitive; first class in `order` that matches wins)
   deviceClasses: {
     order: ['software', 'discrete', 'integrated'],

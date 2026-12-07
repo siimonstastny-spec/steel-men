@@ -14,7 +14,9 @@ import { applyXp } from '../progression/progression.js';
 import { awardWorthShowing, showXpSummary } from './PilotXpSummary.js';
 import { summarize } from '../loadout/loadout.js';
 import { buildSession } from '../loadout/missions.js';
-import { activeUsable, applyMissionResult, beginMission } from '../loadout/progress.js';
+import { activeUsable, addRoundCredits, applyMissionResult, beginMission, recordDefenseWave } from '../loadout/progress.js';
+import { roundCredits } from '../progression/credits.js';   // [C22] credits of a round outside a mission
+import { defenseGameAward, isDefenseResult } from '../progression/defense.js';   // [C26] Defense rewards
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { ensureHangarData, hangarDataNow } from './HangarContext.js';
 import { HangarMissions } from './HangarMissions.js';
@@ -32,6 +34,14 @@ import { setMatchCosmetics } from '../cosmetics/matchCosmetics.js';
 import { netCosmetics } from '../net/matchSetup.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+/** [C26] balance.modes id of Defense (co-op against monster waves) */
+const DEFENSE_MODE = 'defense';
+/** [C26] Bot allies of the saved battle setup (Profile cleanArena keeps them in ARENA_MENU.allies range), clamped */
+function defenseAllies(setup) {
+  const r = ARENA_MENU.allies;
+  return Number.isInteger(setup?.allies) ? Math.min(r.max, Math.max(r.min, setup.allies)) : r.default;
+}
 
 export class MainMenu {
   /**
@@ -134,10 +144,16 @@ export class MainMenu {
     this.pending = null;
     const wasNet = this.netPending || !!result?.net;   // [C7] a network match: back to the net screen, nothing is paid
     this.netPending = false;
+    if (!failed && isDefenseResult(result)) {   // [C26] Defense (single player / network): kills + waves, the wave record
+      this.show(wasNet ? 'net' : 'home');
+      this.#awardDefense(result);
+      return;
+    }
     if (wasNet) {
       const award = failed ? null : this.#awardXp(result);   // [C15] XP for the active pilot (network: default difficulty)
+      const credits = failed ? null : this.#awardCredits(result);   // [C22] win / loss credits (host and client)
       this.show('net');
-      this.#showAward(award);
+      this.#showAward(award, credits);
       return;
     }
     if (mission && failed) {
@@ -153,8 +169,21 @@ export class MainMenu {
       return;
     }
     const award = failed ? null : this.#awardXp(result);   // [C15] free battle (free targets play: none while freeTargetsXp is false)
+    const credits = failed ? null : this.#awardCredits(result);   // [C22] free battle against bots: win / loss credits
     this.show('home');
-    this.#showAward(award);
+    this.#showAward(award, credits);
+  }
+
+  /**
+   * [C22] Credits of a round outside a mission for the active pilot (src/progression/credits.js), added with updateProgress.
+   * null = none (no result, round not decided / left, free targets, no pilot, data not loaded). Missions never call this.
+   */
+  #awardCredits(result) {
+    const d = hangarDataNow();
+    if (!d?.progression || !getActivePilot()) return null;
+    const credits = roundCredits(d.progression, result);
+    if (credits && credits.net > 0) updateProgress((p) => addRoundCredits(p, credits.net));
+    return credits;
   }
 
   /**
@@ -171,9 +200,28 @@ export class MainMenu {
     return award;
   }
 
-  /** [C15] The XP summary dialog over the menu (free battle / network game), when the round gave anything */
-  #showAward(award) {
-    if (awardWorthShowing(award)) showXpSummary({ award, catalog: hangarDataNow()?.catalog ?? null });
+  /**
+   * [C26] Defense rewards of the arena visit (src/progression/defense.js defenseGameAward: every game, restarts included):
+   * XP to the pilot, credits (never the win / loss credits), the highest-wave record; then the summary dialog.
+   */
+  #awardDefense(result) {
+    const d = hangarDataNow();
+    const pilot = getActivePilot();
+    if (!d?.progression || !pilot) return;
+    const got = defenseGameAward(d.progression, result, { xp: pilot.xp, faction: pilot.faction, catalog: d.catalog });
+    if (!got) return;
+    if (got.award.xp.total > 0) updatePilot((p) => { p.xp = applyXp(d.progression, p.xp, got.award.xp.total).xp; });
+    const record = updateProgress((p) => {
+      if (got.credits.net > 0) addRoundCredits(p, got.credits.net);
+      return recordDefenseWave(p, got.summary.wave);
+    });
+    showXpSummary({ award: got.award, credits: got.credits, catalog: d.catalog ?? null,
+      defense: { summary: got.summary, record, games: got.games } });
+  }
+
+  /** [C15] The XP summary dialog over the menu (free battle / network game), when the round gave anything; [C22] + credits */
+  #showAward(award, credits = null) {
+    if (awardWorthShowing(award) || credits) showXpSummary({ award, credits, catalog: hangarDataNow()?.catalog ?? null });
   }
 
   /** [C6] Session for a free round: the battle setup with the active loadout (null when the data is not loaded yet: default mech) */
@@ -181,7 +229,12 @@ export class MainMenu {
     const d = hangarDataNow();
     if (!d) return null;
     const progress = getProgress();
-    return { ...buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup: getArenaSetup(), cosmetics: d.cosmetics }), missionId: null };
+    const setup = getArenaSetup();
+    const session = { ...buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup, cosmetics: d.cosmetics }), missionId: null };
+    if (session.arenaMode === DEFENSE_MODE) {   // [C26] Defense: bot allies 0..3 + the monsters' difficulty
+      session.arenaOptions = { ...session.arenaOptions, allies: defenseAllies(setup), difficulty: setup.difficulty };
+    }
+    return session;
   }
 
   /**
@@ -217,21 +270,30 @@ export class MainMenu {
       <button class="menu-btn" data-action="hangar">${t('menu.hangar')}</button></div>`;
   }
 
-  /** Battle setup screen: mode (duel / targets), enemies and difficulty (duel only); every choice is saved at once */
+  /** Battle setup screen: mode (duel / targets / [C26] defense), enemies (duel) or bot allies (defense) and difficulty;
+   *  every choice is saved at once */
   #battleHtml() {
     const s = getArenaSetup();
     const A = ARENA_MENU;
     const choice = (attr, value, on, label) => `<button class="faction ${on ? 'on' : ''}" data-${attr}="${value}"><b>${label}</b></button>`;
     const duel = s.mode === 'duel';
+    const defense = s.mode === DEFENSE_MODE;   // [C26] bot allies + difficulty (of the monsters)
+    const range = (r) => Array.from({ length: r.max - r.min + 1 }, (_, i) => r.min + i);
+    const allies = defenseAllies(s);
     return `
       <h2>${t('menu.battle')}</h2>
       ${this.#loadoutLine()}
       <div class="row-label">${t('menu.mode')}</div>
       <div class="factions battle-choices">${A.modes.map((m) => choice('mode', m, m === s.mode, t(`menu.mode.${m}`))).join('')}</div>
-      <div ${duel ? '' : 'hidden'}>
-        <div class="row-label">${t('menu.enemies')}</div>
-        <div class="factions battle-choices">${Array.from({ length: A.enemies.max - A.enemies.min + 1 }, (_, i) => A.enemies.min + i)
-          .map((n) => choice('enemies', n, n === s.enemies, n)).join('')}</div>
+      <div ${duel || defense ? '' : 'hidden'}>
+        <div ${duel ? '' : 'hidden'}>
+          <div class="row-label">${t('menu.enemies')}</div>
+          <div class="factions battle-choices">${range(A.enemies).map((n) => choice('enemies', n, n === s.enemies, n)).join('')}</div>
+        </div>
+        <div ${defense ? '' : 'hidden'}>
+          <div class="row-label">${t('menu.allies')}</div>
+          <div class="factions battle-choices">${range(A.allies).map((n) => choice('allies', n, n === allies, n)).join('')}</div>
+        </div>
         <div class="row-label">${t('menu.difficulty')}</div>
         <div class="factions battle-choices">${A.difficulties.map((d) => choice('difficulty', d, d === s.difficulty, t(`menu.difficulty.${d}`))).join('')}</div>
       </div>
@@ -336,6 +398,7 @@ export class MainMenu {
     const action = d.action;
     if (d.mode !== undefined) { saveArenaSetup({ mode: d.mode }); this.#renderBattle(); }
     else if (d.enemies !== undefined) { saveArenaSetup({ enemies: Number(d.enemies) }); this.#renderBattle(); }
+    else if (d.allies !== undefined) { saveArenaSetup({ allies: Number(d.allies) }); this.#renderBattle(); }   // [C26]
     else if (d.difficulty !== undefined) { saveArenaSetup({ difficulty: d.difficulty }); this.#renderBattle(); }
     else if (action === 'hangar') this.show('hangar');
     else if (action === 'pilots') this.show('pilots');   // [C14]

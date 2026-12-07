@@ -13,9 +13,12 @@
 //   commandSource: fill cmd; mirror.predict(cmd, tick);
 //   each frame, after client.update(dt):  const changed = mirror.update(client, dt);   // true = a new round began
 //   mirror.sim  -> ArenaView / Hud / ArenaAudio / PauseOverlay;  mirror.alpha -> view interpolation of the own mech
+//   mirror.onBeforeReset = (sim) => ...   // [C26] last look at a round before the host's next round resets the mirror
 
 import { ArenaSim, PHASE, RESULT } from '../sim/ArenaSim.js';
 import { EV } from '../sim/events.js';
+import { MONSTER_STATE } from '../sim/monsters.js';
+import { DEFENSE_PHASE } from '../sim/defense.js';
 import { createInterpState } from './ClientSession.js';
 import { ClientPredictor } from './ClientPredictor.js';
 import { applyMechExtras, quantizeCommand } from './protocol.js';
@@ -47,6 +50,9 @@ export class NetMirror {
     this.pendAge = new Float64Array(q);
     this.pendCount = 0;
     this.shotStats = { predicted: 0, confirmed: 0, unmatchedHost: 0, expired: 0 };
+    // [C26] called with the sim right before a new round of the host wipes it (the client still sees the old round's
+    // stats: Arena takes the Defense result of a game the host restarted mid-way, so its rewards are not lost)
+    this.onBeforeReset = null;
   }
 
   #bindPlayer() {
@@ -83,7 +89,11 @@ export class NetMirror {
     sim.events.clear();
     let newRound = false;
     if (client.round !== this.round) {
-      if (this.round >= 0) { this.reset(); newRound = true; }
+      if (this.round >= 0) {
+        this.onBeforeReset?.(sim);   // [C26] the old round's picture is still here (Arena keeps the Defense result)
+        this.reset();
+        newRound = true;
+      }
       this.round = client.round;
     }
     const snap = client.latest;
@@ -108,6 +118,7 @@ export class NetMirror {
         applyDiscrete(o.snap, m);
       }
       this.#applyProjectiles(interp);
+      if (sim.monsters) this.#applyMonsters(interp);
     }
     if (this.me < snap.mechCount) applyDiscrete(snap.mechs[this.me], sim.player);
     this.predictor.writeTo(sim.player);
@@ -135,6 +146,93 @@ export class NetMirror {
       to.partsTorso = from.partsTorso; to.partsArm = from.partsArm;
     }
     sim.stats.ticks = snap.tick;
+    if (sim.defense && snap.defense.present) this.#applyDefense(snap.defense);
+  }
+
+  /** [C26] Waves, building, respawn timers, monster stats (all mechs; kills per type / tier only the own one) */
+  #applyDefense(d) {
+    const sim = this.sim;
+    const def = sim.defense, core = sim.core;
+    def.wave = d.wave; def.phase = d.active ? DEFENSE_PHASE.ACTIVE : DEFENSE_PHASE.BREAK; def.timer = d.timer;
+    def.toSpawn = d.toSpawn; def.bossToSpawn = d.bossToSpawn; def.waveTotal = d.waveTotal; def.waveBosses = d.waveBosses;
+    def.spawned = d.spawned; def.killed = d.killed; def.killedTotal = d.killedTotal;
+    def.alive = d.alive; def.bossAlive = d.bossAlive;
+    def.openPortals = d.openPortals; def.openMask = d.openMask | 0;   // [C24] same int as the host's (bit p = portal p)
+    core.hp = d.coreHp; core.alive = d.coreAlive; core.hitTick = d.coreHitTick; core.destroyedTick = d.coreDestroyedTick;
+    const n = Math.min(sim.mechs.length, d.mechCount);
+    for (let i = 0; i < n && i < def.respawnTick.length; i++) def.respawnTick[i] = d.respawnTick[i];
+    for (let i = 0; i < n; i++) {
+      const from = d.mech[i], m = sim.mechs[i], to = m.stats;
+      to.monsterKills = from.monsterKills; to.bossKills = from.bossKills; to.monsterDamage = from.monsterDamage;
+      to.monsterXp = from.monsterXp; to.monsterCredits = from.monsterCredits; to.deaths = from.deaths;
+      m.protect = from.protect;
+    }
+    const own = sim.player.stats;
+    if (own.monsterKillsByType) {
+      const nt = Math.min(d.typeCount, own.monsterKillsByType.length);
+      for (let i = 0; i < nt; i++) own.monsterKillsByType[i] = d.killsByType[i];
+    }
+    if (own.monsterKillsByTier) {
+      const nr = Math.min(d.tierCount, own.monsterKillsByTier.length);
+      for (let i = 0; i < nr; i++) own.monsterKillsByTier[i] = d.killsByTier[i];
+    }
+  }
+
+  /**
+   * [C26] Interpolated monsters into the mirror's pool (same slots as the host's). Fields the view needs that do not
+   * travel (radius, height, boss, speed...) come from the type / tier data; a new id in a slot = a new monster (spawn
+   * tick / portal / last hit from its events).
+   */
+  #applyMonsters(interp) {
+    const pool = this.sim.monsters;
+    const list = pool.list;
+    const def = this.sim.world.defense;
+    const snapTick = this.sim.tick;
+    let active = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const o = i < interp.monsterCount ? interp.monsters[i] : null;
+      if (!o || !o.active) {
+        if (m.active) { m.active = false; m.alive = false; }
+        continue;
+      }
+      const s = o.snap;
+      if (m.id !== o.id || !m.active) {
+        m.id = o.id;
+        m.spawnTick = snapTick; m.hitTick = -1; m.lastHitBy = -1; m.portal = -1;
+        m.type = -1;   // forces the type fields below
+      }
+      if (m.type !== s.type || m.tier !== s.tier) {
+        const t = def.types[s.type], tier = def.tiers[s.tier];
+        m.type = s.type; m.tier = s.tier;
+        if (t) {
+          m.boss = t.boss; m.heavy = t.heavy; m.radius = t.radius; m.height = t.height;
+          m.speed = t.speed * (tier ? tier.speed : 1);
+          m.damage = t.attack.damage * (tier ? tier.damage : 1);
+        }
+      }
+      m.active = true;
+      m.state = o.state;
+      m.alive = o.state !== MONSTER_STATE.DYING;
+      m.timer = o.timer;
+      m.x = m.prevX = o.x; m.z = m.prevZ = o.z; m.yaw = m.prevYaw = o.yaw;
+      m.hp = s.hp; m.maxHp = s.maxHp;
+      if (o.state === MONSTER_STATE.WALK) m.target = s.target;
+      else m.strikeTarget = s.target;
+      active++;
+    }
+    pool.active = active;
+    pool.nextId = interp.defense ? interp.defense.nextId : pool.nextId;
+  }
+
+  /** [C26] Event facts of a monster that the snapshot does not carry (keyed by slot + id) */
+  #monsterEvent(src) {
+    const pool = this.sim.monsters;
+    if (!pool || src.a < 0 || src.a >= pool.list.length) return;
+    const m = pool.list[src.a];
+    if (m.id !== src.u) return;   // the slot holds another monster by now (or not yet this one)
+    if (src.type === EV.MONSTER_SPAWN) { m.spawnTick = src.tick; m.portal = src.d; }
+    else if (src.type === EV.HIT_MONSTER) { m.hitTick = src.tick; m.lastHitBy = src.d; }
   }
 
   #applyProjectiles(interp) {
@@ -201,6 +299,7 @@ export class NetMirror {
     const e = this.sim.events.push(src.type, src.a, src.b, src.c, src.x, src.y, src.z);
     if (!e) return false;   // buffer full: the rest stays queued for the next frame
     e.d = src.d; e.u = src.u; e.v = src.v; e.f = src.f;
+    if (src.type === EV.MONSTER_SPAWN || src.type === EV.HIT_MONSTER) this.#monsterEvent(src);
     // ROUND_END.a is the host's result (mech 0's side): sounds and HUD need the own team's
     if (src.type === EV.ROUND_END) e.a = src.b === this.myTeam ? RESULT.WIN : RESULT.LOSE;
     return true;

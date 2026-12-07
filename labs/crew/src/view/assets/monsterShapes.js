@@ -1,0 +1,349 @@
+// STEEL MEN: Crew - procedural shapes of the Defense monsters (block C25): THE one place that says what a monster
+// family looks like. data/defense.json monsters.<id>.view.family picks a family here; size always comes from the data
+// (height / radius of the type, the tier's size), so a shape is authored in a unit space:
+//   y 0..1 = the monster's height, x / z in the same unit, front = -Z (yaw 0 faces -Z, as the simulation).
+// When real models come (free / own GLB), a family gets a model instead of `parts` - MonstersView only needs bones
+// (pivots + animation) and a list of instanced pieces per bone, so the swap stays inside this file and the loader.
+//
+// Family = {
+//   footprint   authored radius in unit space: the shape is stretched sideways by (type radius / height) / footprint
+//               (clamped, DEFENSE_VIEW.widthMin / widthMax)
+//   gait        'biped' (legL / legR swing opposite) | 'quad' (legL + legBR against legR + legBL)
+//   bones       { name: { at: [x, y, z] pivot, parent } } - parent 'root' (ground frame) or another bone, listed after it
+//   anim        stepShare = step length in heights (walk cycle), legSwing / armSwing deg at full speed, bob = body bounce
+//               (height share), sway = roll deg, lean = forward lean deg at full speed, tailSway deg,
+//               windup / attack = pose per bone, deg about X (+ = arm forward / up, body / head top backwards, jaw closed
+//               -> open is negative) or [x, z] (z = roll, + = to the left). WINDUP eases into `windup`, ATTACK snaps to
+//               `attack`, RECOVER eases back to rest. Ranged families: windup = charging, attack = the shot.
+//   parts       { g: geometry 'box' | 'ball' | 'cone' | 'cyl' (unit size 1, cone tip +Y), m: role, b: bone,
+//                 p: centre [x, y, z] in the rest pose, s: size [x, y, z], r: rotation [x, y, z] deg (optional),
+//                 t: growth level 1..4 (drawn from that tier's DEFENSE_VIEW.tiers.*.growth; optional),
+//                 f: flags - 'd' detail (dropped beyond the graphics LOD distance), 'g' grows during the wind-up,
+//                 c: own colour (hex) of a glow part (acid sac, plasma orb) instead of the tier glow }
+//   roles: 'skin' (type colour x tier tint), 'dark' (skin x darkShare), 'bone' (tier bone colour) - lit;
+//          'glow' (tier glow, unlit, flares to the warn colour in the wind-up), 'claw' (tier bone, unlit, turns to the
+//          warn colour in the wind-up: the strike is readable)
+// Monsters are enslaved, twisted races (docs/lore.md): organic, asymmetric, nothing like the robots. The boss is a Tyrant.
+
+export const MONSTER_SHAPES = Object.freeze({
+  // thrall: a hunched knuckle-walker, one swollen claw arm, one withered arm, head sunk forward
+  crawler: {
+    footprint: 0.42,
+    gait: 'biped',
+    bones: {
+      body: { at: [0, 0.42, 0.06], parent: 'root' },
+      head: { at: [0.04, 0.70, -0.2], parent: 'body' },
+      jaw: { at: [0.05, 0.665, -0.27], parent: 'head' },
+      armL: { at: [-0.27, 0.70, -0.04], parent: 'body' },
+      armR: { at: [0.24, 0.65, -0.02], parent: 'body' },
+      legL: { at: [-0.13, 0.40, 0.08], parent: 'root' },
+      legR: { at: [0.13, 0.40, 0.08], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.45, legSwing: 28, armSwing: 22, bob: 0.03, sway: 5, lean: 10, tailSway: 0,
+      windup: { body: 14, head: 22, jaw: -30, armL: [150, -15], armR: [100, 10] },
+      attack: { body: -22, head: -10, jaw: -20, armL: [40, 0], armR: [30, 0] },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.58, -0.04], s: [0.52, 0.40, 0.46], r: [-25, 0, 8] },
+      { g: 'ball', m: 'dark', b: 'body', p: [0.02, 0.45, -0.06], s: [0.36, 0.26, 0.34] },
+      { g: 'ball', m: 'skin', b: 'body', p: [-0.1, 0.72, 0.1], s: [0.3, 0.24, 0.28], r: [0, 0, -15] },
+      { g: 'box', m: 'dark', b: 'body', p: [0, 0.4, 0.06], s: [0.3, 0.12, 0.22] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0.05, 0.71, -0.3], s: [0.2, 0.17, 0.22] },
+      { g: 'ball', m: 'glow', b: 'head', p: [-0.01, 0.73, -0.4], s: [0.045, 0.045, 0.04] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.1, 0.74, -0.39], s: [0.03, 0.03, 0.03] },
+      { g: 'box', m: 'dark', b: 'jaw', p: [0.05, 0.645, -0.33], s: [0.14, 0.05, 0.14] },
+      { g: 'cone', m: 'claw', b: 'jaw', p: [0.05, 0.672, -0.39], s: [0.1, 0.04, 0.03], r: [180, 0, 0], f: 'd' },
+      // swollen left arm with two claws
+      { g: 'cyl', m: 'skin', b: 'armL', p: [-0.3, 0.56, -0.08], s: [0.13, 0.3, 0.13], r: [15, 0, -8] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.32, 0.33, -0.14], s: [0.17, 0.24, 0.17] },
+      { g: 'cone', m: 'claw', b: 'armL', p: [-0.34, 0.17, -0.2], s: [0.05, 0.12, 0.05], r: [160, 0, 0] },
+      { g: 'cone', m: 'claw', b: 'armL', p: [-0.27, 0.17, -0.18], s: [0.04, 0.1, 0.04], r: [160, 0, 10], f: 'd' },
+      // withered right arm
+      { g: 'cyl', m: 'skin', b: 'armR', p: [0.26, 0.53, -0.06], s: [0.08, 0.24, 0.08], r: [10, 0, 10] },
+      { g: 'ball', m: 'dark', b: 'armR', p: [0.28, 0.38, -0.1], s: [0.1, 0.12, 0.1] },
+      { g: 'cone', m: 'claw', b: 'armR', p: [0.28, 0.3, -0.12], s: [0.03, 0.08, 0.03], r: [170, 0, 0], f: 'd' },
+      { g: 'ball', m: 'skin', b: 'legL', p: [-0.14, 0.28, 0.08], s: [0.15, 0.26, 0.16] },
+      { g: 'box', m: 'dark', b: 'legL', p: [-0.15, 0.06, 0.02], s: [0.14, 0.12, 0.22] },
+      { g: 'ball', m: 'skin', b: 'legR', p: [0.14, 0.28, 0.08], s: [0.13, 0.24, 0.14] },
+      { g: 'box', m: 'dark', b: 'legR', p: [0.15, 0.06, 0.03], s: [0.12, 0.12, 0.2] },
+      // growths by tier
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.12, 0.86, 0.12], s: [0.05, 0.12, 0.05], r: [-20, 0, 10], t: 1 },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.02, 0.84, 0.16], s: [0.05, 0.12, 0.05], r: [-30, 0, -10], t: 1 },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.02, 0.8, -0.28], s: [0.04, 0.12, 0.04], r: [-35, 0, 20], t: 2 },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.12, 0.8, -0.27], s: [0.04, 0.12, 0.04], r: [-35, 0, -25], t: 2 },
+      { g: 'cone', m: 'bone', b: 'armL', p: [-0.33, 0.76, -0.04], s: [0.06, 0.14, 0.06], r: [0, 0, 30], t: 3 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.1, 0.78, 0.06], s: [0.05, 0.14, 0.05], r: [-25, 0, -20], t: 3 },
+      { g: 'ball', m: 'glow', b: 'body', p: [-0.18, 0.62, 0.15], s: [0.06, 0.06, 0.05], t: 4 },
+      { g: 'ball', m: 'glow', b: 'body', p: [0.13, 0.55, 0.13], s: [0.05, 0.05, 0.04], t: 4 },
+    ],
+  },
+
+  // runner: a long, low hound with an uneven gait, open jaw and a whip tail
+  hound: {
+    footprint: 0.5,
+    gait: 'quad',
+    bones: {
+      body: { at: [0, 0.55, 0], parent: 'root' },
+      head: { at: [0, 0.62, -0.42], parent: 'body' },
+      jaw: { at: [0, 0.57, -0.5], parent: 'head' },
+      tail: { at: [0, 0.6, 0.42], parent: 'body' },
+      legL: { at: [-0.14, 0.5, -0.28], parent: 'root' },
+      legR: { at: [0.14, 0.5, -0.28], parent: 'root' },
+      legBL: { at: [-0.14, 0.5, 0.28], parent: 'root' },
+      legBR: { at: [0.14, 0.5, 0.3], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.35, legSwing: 34, armSwing: 0, bob: 0.04, sway: 3, lean: 6, tailSway: 18,
+      windup: { body: 12, head: 15, jaw: -40, legL: 60, legR: 55, tail: 20 },
+      attack: { body: -18, head: -15, jaw: -10, legL: -20, legR: -20, tail: -10 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.58, -0.18], s: [0.34, 0.32, 0.42], r: [-8, 0, 0] },
+      { g: 'ball', m: 'skin', b: 'body', p: [0.02, 0.55, 0.18], s: [0.28, 0.26, 0.4] },
+      { g: 'box', m: 'dark', b: 'body', p: [0, 0.48, 0], s: [0.22, 0.12, 0.5] },
+      { g: 'ball', m: 'dark', b: 'body', p: [0.1, 0.66, 0.12], s: [0.14, 0.12, 0.16] },
+      { g: 'cone', m: 'bone', b: 'body', p: [0, 0.74, -0.1], s: [0.05, 0.1, 0.05], r: [-20, 0, 0], f: 'd' },
+      { g: 'ball', m: 'skin', b: 'head', p: [0, 0.64, -0.56], s: [0.2, 0.17, 0.3] },
+      { g: 'ball', m: 'glow', b: 'head', p: [-0.06, 0.68, -0.66], s: [0.04, 0.04, 0.04] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.07, 0.67, -0.65], s: [0.03, 0.03, 0.03] },
+      { g: 'box', m: 'dark', b: 'jaw', p: [0, 0.56, -0.6], s: [0.14, 0.05, 0.24] },
+      { g: 'cone', m: 'claw', b: 'jaw', p: [0, 0.585, -0.7], s: [0.11, 0.05, 0.04], r: [180, 0, 0], f: 'd' },
+      { g: 'cone', m: 'skin', b: 'tail', p: [0, 0.66, 0.58], s: [0.06, 0.36, 0.06], r: [70, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.15, 0.32, -0.28], s: [0.09, 0.34, 0.09] },
+      { g: 'cone', m: 'claw', b: 'legL', p: [-0.15, 0.08, -0.31], s: [0.07, 0.15, 0.07], r: [180, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.15, 0.32, -0.28], s: [0.07, 0.34, 0.07] },
+      { g: 'cone', m: 'claw', b: 'legR', p: [0.15, 0.08, -0.31], s: [0.06, 0.15, 0.06], r: [180, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.15, 0.32, 0.28], s: [0.07, 0.34, 0.07] },
+      { g: 'cone', m: 'dark', b: 'legBL', p: [-0.15, 0.08, 0.26], s: [0.06, 0.15, 0.06], r: [180, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.15, 0.32, 0.3], s: [0.08, 0.34, 0.08] },
+      { g: 'cone', m: 'dark', b: 'legBR', p: [0.15, 0.08, 0.28], s: [0.06, 0.15, 0.06], r: [180, 0, 0] },
+      { g: 'cone', m: 'bone', b: 'body', p: [0, 0.75, 0.08], s: [0.05, 0.11, 0.05], r: [-15, 0, 0], t: 1 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.02, 0.72, 0.26], s: [0.04, 0.1, 0.04], r: [-10, 0, 0], t: 1 },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.07, 0.74, -0.52], s: [0.04, 0.12, 0.04], r: [-40, 0, 15], t: 2 },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.07, 0.73, -0.52], s: [0.03, 0.1, 0.03], r: [-40, 0, -15], t: 2 },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.14, 0.66, -0.12], s: [0.05, 0.13, 0.05], r: [0, 0, 35], t: 3 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.14, 0.64, 0.14], s: [0.05, 0.13, 0.05], r: [0, 0, -35], t: 3 },
+      { g: 'ball', m: 'glow', b: 'body', p: [-0.1, 0.62, 0.2], s: [0.05, 0.05, 0.05], t: 4 },
+      { g: 'ball', m: 'glow', b: 'body', p: [0.12, 0.6, -0.2], s: [0.04, 0.04, 0.04], t: 4 },
+    ],
+  },
+
+  // brute: a mountain of muscle with a tiny head, uneven shoulders and fists that drag
+  ogre: {
+    footprint: 0.5,
+    gait: 'biped',
+    bones: {
+      body: { at: [0, 0.4, 0.04], parent: 'root' },
+      head: { at: [0, 0.8, -0.12], parent: 'body' },
+      jaw: { at: [0, 0.765, -0.18], parent: 'head' },
+      armL: { at: [-0.36, 0.74, -0.02], parent: 'body' },
+      armR: { at: [0.33, 0.72, 0], parent: 'body' },
+      legL: { at: [-0.16, 0.36, 0.06], parent: 'root' },
+      legR: { at: [0.16, 0.36, 0.06], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.4, legSwing: 20, armSwing: 14, bob: 0.025, sway: 6, lean: 6, tailSway: 0,
+      windup: { body: 18, head: 10, jaw: -20, armL: [165, -20], armR: [165, 20] },
+      attack: { body: -25, head: -5, jaw: -10, armL: [55, 0], armR: [55, 0] },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.6, -0.02], s: [0.7, 0.42, 0.5], r: [-12, 0, 4] },
+      { g: 'ball', m: 'dark', b: 'body', p: [0, 0.44, -0.08], s: [0.46, 0.26, 0.36] },
+      { g: 'ball', m: 'skin', b: 'body', p: [-0.26, 0.78, 0.02], s: [0.3, 0.22, 0.3] },
+      { g: 'ball', m: 'skin', b: 'body', p: [0.24, 0.75, 0.04], s: [0.22, 0.18, 0.24] },
+      { g: 'box', m: 'bone', b: 'body', p: [-0.22, 0.86, 0.04], s: [0.22, 0.06, 0.2], r: [0, 0, -15] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0, 0.82, -0.2], s: [0.16, 0.14, 0.18] },
+      { g: 'ball', m: 'glow', b: 'head', p: [-0.035, 0.84, -0.29], s: [0.03, 0.03, 0.03] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.04, 0.835, -0.285], s: [0.025, 0.025, 0.025] },
+      { g: 'box', m: 'dark', b: 'jaw', p: [0, 0.77, -0.24], s: [0.14, 0.05, 0.12] },
+      { g: 'cone', m: 'claw', b: 'jaw', p: [-0.05, 0.8, -0.3], s: [0.03, 0.08, 0.03], r: [-20, 0, 0], f: 'd' },
+      { g: 'cone', m: 'claw', b: 'jaw', p: [0.05, 0.8, -0.3], s: [0.03, 0.08, 0.03], r: [-20, 0, 0], f: 'd' },
+      { g: 'cyl', m: 'skin', b: 'armL', p: [-0.4, 0.58, -0.04], s: [0.16, 0.3, 0.16], r: [10, 0, -6] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.42, 0.34, -0.08], s: [0.2, 0.26, 0.2] },
+      { g: 'ball', m: 'dark', b: 'armL', p: [-0.43, 0.16, -0.1], s: [0.22, 0.16, 0.22] },
+      { g: 'cone', m: 'claw', b: 'armL', p: [-0.43, 0.13, -0.22], s: [0.05, 0.1, 0.05], r: [100, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'armR', p: [0.36, 0.57, -0.02], s: [0.13, 0.28, 0.13], r: [10, 0, 6] },
+      { g: 'ball', m: 'skin', b: 'armR', p: [0.38, 0.35, -0.06], s: [0.17, 0.24, 0.17] },
+      { g: 'ball', m: 'dark', b: 'armR', p: [0.39, 0.18, -0.08], s: [0.19, 0.14, 0.19] },
+      { g: 'cone', m: 'claw', b: 'armR', p: [0.39, 0.15, -0.19], s: [0.04, 0.09, 0.04], r: [100, 0, 0], f: 'd' },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.17, 0.22, 0.06], s: [0.16, 0.3, 0.16] },
+      { g: 'box', m: 'dark', b: 'legL', p: [-0.17, 0.05, 0], s: [0.18, 0.1, 0.26] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.17, 0.22, 0.06], s: [0.15, 0.28, 0.15] },
+      { g: 'box', m: 'dark', b: 'legR', p: [0.17, 0.05, 0.01], s: [0.17, 0.1, 0.24] },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.06, 0.86, 0.18], s: [0.06, 0.16, 0.06], r: [30, 0, 10], t: 1 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.1, 0.83, 0.18], s: [0.06, 0.14, 0.06], r: [35, 0, -10], t: 1 },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.06, 0.9, -0.18], s: [0.04, 0.12, 0.04], r: [-20, 0, 30], t: 2 },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.06, 0.9, -0.18], s: [0.04, 0.12, 0.04], r: [-20, 0, -30], t: 2 },
+      { g: 'box', m: 'bone', b: 'armL', p: [-0.47, 0.36, -0.08], s: [0.06, 0.2, 0.16], t: 3 },
+      { g: 'box', m: 'bone', b: 'armR', p: [0.43, 0.36, -0.06], s: [0.05, 0.18, 0.14], t: 3 },
+      { g: 'box', m: 'glow', b: 'body', p: [-0.12, 0.62, -0.26], s: [0.04, 0.2, 0.02], r: [0, 0, 20], t: 4 },
+      { g: 'box', m: 'glow', b: 'body', p: [0.14, 0.56, -0.25], s: [0.03, 0.16, 0.02], r: [0, 0, -30], t: 4 },
+    ],
+  },
+
+  // spitter: an insect-like crawler under a bloated, glowing acid sac; the mouth swells before it spits
+  spitter: {
+    footprint: 0.45,
+    gait: 'quad',
+    bones: {
+      body: { at: [0, 0.45, 0.05], parent: 'root' },
+      head: { at: [0, 0.6, -0.22], parent: 'body' },
+      jaw: { at: [0, 0.61, -0.38], parent: 'head' },
+      legL: { at: [-0.18, 0.42, -0.15], parent: 'root' },
+      legR: { at: [0.18, 0.42, -0.15], parent: 'root' },
+      legBL: { at: [-0.2, 0.42, 0.22], parent: 'root' },
+      legBR: { at: [0.19, 0.42, 0.22], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.35, legSwing: 26, armSwing: 0, bob: 0.02, sway: 3, lean: 4, tailSway: 0,
+      windup: { body: 10, head: 30, jaw: -45 },
+      attack: { body: -8, head: -25, jaw: -50 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.5, -0.08], s: [0.36, 0.28, 0.36] },
+      { g: 'ball', m: 'glow', b: 'body', p: [0.03, 0.68, 0.18], s: [0.42, 0.36, 0.44], f: 'g', c: 0x9cff3a },
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.46, 0.24], s: [0.3, 0.24, 0.32] },
+      { g: 'box', m: 'dark', b: 'body', p: [-0.06, 0.6, 0.18], s: [0.03, 0.3, 0.4], r: [0, 0, 15], f: 'd' },
+      { g: 'cyl', m: 'skin', b: 'head', p: [0, 0.6, -0.26], s: [0.1, 0.18, 0.1], r: [-50, 0, 0] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0, 0.66, -0.36], s: [0.18, 0.16, 0.2] },
+      { g: 'ball', m: 'glow', b: 'head', p: [-0.05, 0.71, -0.43], s: [0.035, 0.035, 0.03] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.04, 0.72, -0.44], s: [0.03, 0.03, 0.03] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.0, 0.74, -0.41], s: [0.02, 0.02, 0.02], f: 'd' },
+      { g: 'ball', m: 'glow', b: 'jaw', p: [0, 0.62, -0.45], s: [0.08, 0.07, 0.06], f: 'g', c: 0x9cff3a },
+      { g: 'box', m: 'dark', b: 'jaw', p: [0, 0.595, -0.41], s: [0.12, 0.04, 0.12] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.25, 0.37, -0.17], s: [0.05, 0.2, 0.05], r: [0, 0, 35] },
+      { g: 'cone', m: 'claw', b: 'legL', p: [-0.3, 0.14, -0.19], s: [0.05, 0.28, 0.05], r: [180, 0, -10] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.25, 0.37, -0.17], s: [0.05, 0.2, 0.05], r: [0, 0, -35] },
+      { g: 'cone', m: 'claw', b: 'legR', p: [0.3, 0.14, -0.19], s: [0.05, 0.28, 0.05], r: [180, 0, 10] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.27, 0.37, 0.24], s: [0.05, 0.2, 0.05], r: [0, 0, 35] },
+      { g: 'cone', m: 'dark', b: 'legBL', p: [-0.32, 0.14, 0.26], s: [0.05, 0.28, 0.05], r: [180, 0, -10] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.26, 0.37, 0.24], s: [0.06, 0.2, 0.06], r: [0, 0, -35] },
+      { g: 'cone', m: 'dark', b: 'legBR', p: [0.31, 0.14, 0.26], s: [0.05, 0.28, 0.05], r: [180, 0, 10] },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.1, 0.62, -0.12], s: [0.04, 0.1, 0.04], r: [-20, 0, 25], t: 1 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.1, 0.62, -0.12], s: [0.04, 0.1, 0.04], r: [-20, 0, -25], t: 1 },
+      { g: 'cone', m: 'bone', b: 'head', p: [0, 0.76, -0.34], s: [0.04, 0.12, 0.04], r: [-30, 0, 0], t: 2 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.1, 0.86, 0.2], s: [0.05, 0.12, 0.05], r: [10, 0, -20], t: 3 },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.06, 0.86, 0.12], s: [0.05, 0.12, 0.05], r: [-10, 0, 20], t: 3 },
+      { g: 'ball', m: 'glow', b: 'body', p: [-0.15, 0.48, 0.28], s: [0.05, 0.05, 0.05], t: 4 },
+    ],
+  },
+
+  // plasma caster: tall and thin, an elongated skull with a glowing third eye, plasma gathered between its hands
+  caster: {
+    footprint: 0.38,
+    gait: 'biped',
+    bones: {
+      body: { at: [0, 0.5, 0.02], parent: 'root' },
+      head: { at: [0, 0.84, -0.04], parent: 'body' },
+      jaw: { at: [0, 0.81, -0.08], parent: 'head' },
+      armL: { at: [-0.17, 0.78, 0], parent: 'body' },
+      armR: { at: [0.19, 0.77, 0.01], parent: 'body' },
+      legL: { at: [-0.08, 0.48, 0.03], parent: 'root' },
+      legR: { at: [0.08, 0.48, 0.03], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.35, legSwing: 20, armSwing: 8, bob: 0.02, sway: 3, lean: 4, tailSway: 0,
+      windup: { body: 8, head: 15, jaw: -20, armL: [90, -25], armR: [90, 25] },
+      attack: { body: -10, head: -5, jaw: -30, armL: [100, -10], armR: [100, 10] },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.66, 0], s: [0.26, 0.3, 0.2], r: [0, 0, -4] },
+      { g: 'cone', m: 'dark', b: 'body', p: [0, 0.5, 0.02], s: [0.2, 0.2, 0.18], r: [180, 0, 0] },
+      { g: 'ball', m: 'glow', b: 'body', p: [0, 0.62, -0.22], s: [0.1, 0.1, 0.1], f: 'g', c: 0x8a6cff },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.08, 0.8, 0.1], s: [0.04, 0.2, 0.04], r: [30, 0, 15] },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.07, 0.82, 0.1], s: [0.04, 0.18, 0.04], r: [25, 0, -20] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0, 0.9, -0.04], s: [0.13, 0.18, 0.15], r: [-20, 0, 0] },
+      { g: 'cone', m: 'skin', b: 'head', p: [0, 0.95, 0.06], s: [0.08, 0.18, 0.08], r: [70, 0, 0] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0, 0.955, -0.11], s: [0.05, 0.05, 0.04], f: 'g' },
+      { g: 'ball', m: 'glow', b: 'head', p: [-0.04, 0.89, -0.11], s: [0.025, 0.02, 0.02], f: 'd' },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.035, 0.885, -0.11], s: [0.02, 0.02, 0.02], f: 'd' },
+      { g: 'box', m: 'dark', b: 'jaw', p: [0, 0.82, -0.09], s: [0.07, 0.04, 0.07] },
+      { g: 'cyl', m: 'skin', b: 'armL', p: [-0.2, 0.66, -0.04], s: [0.06, 0.24, 0.06], r: [20, 0, -10] },
+      { g: 'cone', m: 'claw', b: 'armL', p: [-0.18, 0.53, -0.12], s: [0.05, 0.1, 0.05], r: [160, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'armR', p: [0.21, 0.65, -0.03], s: [0.055, 0.26, 0.055], r: [25, 0, 12] },
+      { g: 'cone', m: 'claw', b: 'armR', p: [0.19, 0.51, -0.12], s: [0.05, 0.11, 0.05], r: [160, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.08, 0.26, 0.03], s: [0.06, 0.46, 0.06] },
+      { g: 'box', m: 'dark', b: 'legL', p: [-0.08, 0.03, -0.03], s: [0.08, 0.06, 0.16] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.08, 0.26, 0.03], s: [0.065, 0.46, 0.065] },
+      { g: 'box', m: 'dark', b: 'legR', p: [0.08, 0.03, -0.03], s: [0.08, 0.06, 0.16] },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.14, 0.8, 0], s: [0.04, 0.1, 0.04], r: [0, 0, 40], t: 1 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.15, 0.79, 0], s: [0.04, 0.1, 0.04], r: [0, 0, -40], t: 1 },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.05, 1.0, -0.02], s: [0.025, 0.09, 0.025], r: [-10, 0, 25], t: 2 },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.05, 1.0, -0.02], s: [0.025, 0.09, 0.025], r: [-10, 0, -25], t: 2 },
+      { g: 'cone', m: 'bone', b: 'body', p: [0, 0.78, 0.12], s: [0.05, 0.26, 0.05], r: [35, 0, 0], t: 3 },
+      { g: 'box', m: 'glow', b: 'body', p: [0, 0.7, -0.1], s: [0.02, 0.16, 0.02], t: 4 },
+      { g: 'box', m: 'glow', b: 'body', p: [-0.06, 0.64, -0.09], s: [0.02, 0.1, 0.02], r: [0, 0, 30], t: 4 },
+    ],
+  },
+
+  // Tyrant (boss): upright and regal - crowned helm, bone pauldrons, a burning heart in the armoured chest, a talon
+  // blade on one arm, a fist on the other, a cape of plates behind
+  tyrant: {
+    footprint: 0.35,
+    gait: 'biped',
+    bones: {
+      body: { at: [0, 0.48, 0.02], parent: 'root' },
+      head: { at: [0, 0.84, -0.04], parent: 'body' },
+      jaw: { at: [0, 0.82, -0.08], parent: 'head' },
+      tail: { at: [0, 0.6, 0.14], parent: 'body' },
+      armL: { at: [-0.22, 0.78, 0], parent: 'body' },
+      armR: { at: [0.22, 0.78, 0], parent: 'body' },
+      legL: { at: [-0.1, 0.46, 0.02], parent: 'root' },
+      legR: { at: [0.1, 0.46, 0.02], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.3, legSwing: 16, armSwing: 8, bob: 0.012, sway: 2, lean: 3, tailSway: 4,
+      windup: { body: 16, head: 18, jaw: -25, armL: [170, -25], armR: [170, 25], tail: -10 },
+      attack: { body: -24, head: -12, jaw: -15, armL: [60, 0], armR: [60, 0], tail: 15 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.68, 0], s: [0.42, 0.3, 0.28] },
+      { g: 'ball', m: 'dark', b: 'body', p: [0, 0.54, 0.01], s: [0.28, 0.18, 0.22] },
+      { g: 'box', m: 'dark', b: 'body', p: [0, 0.47, 0.02], s: [0.26, 0.08, 0.18] },
+      { g: 'box', m: 'bone', b: 'body', p: [0, 0.7, -0.12], s: [0.3, 0.18, 0.04], r: [-8, 0, 0] },
+      { g: 'ball', m: 'glow', b: 'body', p: [0, 0.69, -0.145], s: [0.07, 0.07, 0.03], f: 'g' },
+      { g: 'ball', m: 'bone', b: 'body', p: [-0.22, 0.8, 0], s: [0.18, 0.12, 0.18] },
+      { g: 'ball', m: 'bone', b: 'body', p: [0.22, 0.8, 0], s: [0.18, 0.12, 0.18] },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.27, 0.88, 0], s: [0.04, 0.12, 0.04], r: [0, 0, 25] },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.27, 0.88, 0], s: [0.04, 0.12, 0.04], r: [0, 0, -25] },
+      { g: 'cone', m: 'bone', b: 'body', p: [-0.08, 0.8, 0.15], s: [0.05, 0.22, 0.05], r: [25, 0, 10], f: 'd' },
+      { g: 'cone', m: 'bone', b: 'body', p: [0.08, 0.8, 0.15], s: [0.05, 0.22, 0.05], r: [25, 0, -10], f: 'd' },
+      { g: 'cone', m: 'bone', b: 'body', p: [0, 0.84, 0.16], s: [0.05, 0.26, 0.05], r: [20, 0, 0] },
+      { g: 'box', m: 'dark', b: 'tail', p: [0, 0.4, 0.17], s: [0.3, 0.4, 0.03], r: [12, 0, 0] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0, 0.88, -0.03], s: [0.14, 0.13, 0.15] },
+      { g: 'box', m: 'bone', b: 'head', p: [0, 0.87, -0.1], s: [0.1, 0.08, 0.03] },
+      { g: 'box', m: 'glow', b: 'head', p: [-0.03, 0.885, -0.117], s: [0.03, 0.012, 0.01] },
+      { g: 'box', m: 'glow', b: 'head', p: [0.03, 0.885, -0.117], s: [0.03, 0.012, 0.01] },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.06, 0.96, -0.02], s: [0.025, 0.1, 0.025], r: [-10, 0, 20] },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.06, 0.96, -0.02], s: [0.025, 0.1, 0.025], r: [-10, 0, -20] },
+      { g: 'cone', m: 'bone', b: 'head', p: [0, 0.985, -0.03], s: [0.025, 0.12, 0.025] },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.1, 0.93, 0], s: [0.02, 0.08, 0.02], r: [0, 0, 45], f: 'd' },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.1, 0.93, 0], s: [0.02, 0.08, 0.02], r: [0, 0, -45], f: 'd' },
+      { g: 'box', m: 'dark', b: 'jaw', p: [0, 0.82, -0.085], s: [0.08, 0.03, 0.06] },
+      { g: 'cyl', m: 'skin', b: 'armL', p: [-0.25, 0.66, 0], s: [0.09, 0.24, 0.09], r: [0, 0, -6] },
+      { g: 'cyl', m: 'bone', b: 'armL', p: [-0.26, 0.45, -0.02], s: [0.1, 0.2, 0.1] },
+      { g: 'cone', m: 'claw', b: 'armL', p: [-0.26, 0.26, -0.05], s: [0.05, 0.22, 0.05], r: [180, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'armR', p: [0.25, 0.66, 0], s: [0.09, 0.24, 0.09], r: [0, 0, 6] },
+      { g: 'cyl', m: 'bone', b: 'armR', p: [0.26, 0.46, -0.02], s: [0.1, 0.18, 0.1] },
+      { g: 'ball', m: 'dark', b: 'armR', p: [0.26, 0.34, -0.02], s: [0.11, 0.1, 0.11] },
+      { g: 'cone', m: 'claw', b: 'armR', p: [0.26, 0.3, -0.09], s: [0.03, 0.07, 0.03], r: [110, 0, 0] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.1, 0.33, 0.02], s: [0.11, 0.26, 0.11] },
+      { g: 'cyl', m: 'bone', b: 'legL', p: [-0.1, 0.14, 0], s: [0.1, 0.18, 0.1] },
+      { g: 'box', m: 'dark', b: 'legL', p: [-0.1, 0.03, -0.04], s: [0.11, 0.06, 0.18] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.1, 0.33, 0.02], s: [0.11, 0.26, 0.11] },
+      { g: 'cyl', m: 'bone', b: 'legR', p: [0.1, 0.14, 0], s: [0.1, 0.18, 0.1] },
+      { g: 'box', m: 'dark', b: 'legR', p: [0.1, 0.03, -0.04], s: [0.11, 0.06, 0.18] },
+      { g: 'cone', m: 'bone', b: 'head', p: [-0.04, 0.97, 0.04], s: [0.02, 0.1, 0.02], r: [30, 0, 15], t: 2 },
+      { g: 'cone', m: 'bone', b: 'head', p: [0.04, 0.97, 0.04], s: [0.02, 0.1, 0.02], r: [30, 0, -15], t: 2 },
+      { g: 'box', m: 'glow', b: 'body', p: [-0.1, 0.62, -0.13], s: [0.02, 0.12, 0.01], r: [0, 0, 20], t: 4 },
+      { g: 'box', m: 'glow', b: 'body', p: [0.1, 0.62, -0.13], s: [0.02, 0.12, 0.01], r: [0, 0, -20], t: 4 },
+    ],
+  },
+});
+
+/** Family drawn when a type names one this file does not know */
+export const MONSTER_SHAPE_FALLBACK = 'crawler';
+
+/** Bones the animation knows (MonstersView); a family uses any subset ('root' is the ground frame) */
+export const MONSTER_BONES = Object.freeze(['body', 'head', 'jaw', 'tail', 'armL', 'armR', 'legL', 'legR', 'legBL', 'legBR']);

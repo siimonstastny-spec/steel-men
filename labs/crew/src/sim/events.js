@@ -38,16 +38,37 @@ export const EV = Object.freeze({
   // block C8: arm shield (a shield arm from the workshop covers its side's front)
   ARM_SHIELD_HIT: 28,   // a = mount index, b = mech hit, c = damage absorbed, d  x, y, z = point
   ARM_SHIELD_BROKEN: 29, // a = mount index, b = mech (the arm shield's HP is gone)
+  // block C24: Defense mode. "slot" = index into sim.monsters.list (reused after a monster is gone; u = its unique id
+  // where given), "type" = index into sim.world.defense.types, "tier" = index into sim.world.defense.tiers
+  MONSTER_SPAWN: 30,    // a = slot, b = type, c = tier, d = portal, u = id, v = 1 boss  x, y, z = position
+  MONSTER_WINDUP: 31,   // a = slot, b = target (-1 building, else mech), c = wind-up s, u = id   x, y, z = position
+  MONSTER_ATTACK: 32,   // a = slot, b = mech hit (-1 building, -2 nothing in reach), c = damage dealt (0 = blocked),
+                        // d = blocking mount index (-1 = not blocked), u = id, f has BLOCKED   x, y, z = hit point
+                        // (an area strike sends one per body hit)
+  MONSTER_FIRE: 33,     // a = slot, b = projectile kind (WEAPON_KIND.acid / plasma), u = id     x, y, z = muzzle
+  HIT_MONSTER: 34,      // a = slot, b = type, c = damage, d = shooter mech, u = id (f: BEAM)    x, y, z = point
+  MONSTER_KILLED: 35,   // a = slot, b = type, c = tier, d = killer mech (-1 none), u = id, v = 1 boss  x, y, z = position
+  WAVE_START: 36,       // a = wave, b = monsters in it (bosses included), c = bosses
+  WAVE_CLEARED: 37,     // a = wave, c = s of the break before the next one
+  BOSS_SPAWN: 38,       // a = slot, b = type, c = wave, u = id (after its MONSTER_SPAWN)       x, y, z = position
+  CORE_HIT: 39,         // a = HP left (rounded down), b = monster slot (-1 = a projectile), c = damage   x, y, z = point
+  CORE_DESTROYED: 40,   // a = wave reached                                                  x, y, z = building centre
+  MECH_RESPAWN: 41,     // a = mech, c = s of damage protection                              x, y, z = spawn point
+  MONSTER_BLOCKED: 42,  // a = mech, b = mount index, c = shield HP drained, d = monster slot (-1 projectile),
+                        // u, v = source (x, z) - an arm shield stopped a monster's strike / projectile  x, y, z = point
+  PORTAL_OPEN: 43,      // a = portal index (world.defense.portals), b = portals open now, c = the wave it opens for
+                        // (sent when the wave before is cleared)                           x, y, z = portal centre
 });
 
 /**
  * Event flags (ev.f, bit mask). BEAM = the hit came from a laser beam tick (HIT_MECH, SHIELD_HIT, HIT_TARGET arrive
  * every tick while a beam touches the body: views / HUD / sounds should not repeat one-shot effects for them).
+ * BLOCKED (block C24) = a monster attack stopped by an arm shield (MONSTER_ATTACK).
  */
-export const EV_FLAG = Object.freeze({ BEAM: 1 });
+export const EV_FLAG = Object.freeze({ BEAM: 1, BLOCKED: 2 });
 
-/** What a projectile hit (IMPACT.a, raycast results) */
-export const SURFACE = Object.freeze({ NONE: 0, GROUND: 1, WALL: 2, OBSTACLE: 3, TARGET: 4, MECH: 5 });
+/** What a projectile hit (IMPACT.a, raycast results); MONSTER = block C24 (hit.index = pool slot) */
+export const SURFACE = Object.freeze({ NONE: 0, GROUND: 1, WALL: 2, OBSTACLE: 3, TARGET: 4, MECH: 5, MONSTER: 6 });
 
 export class EventBuffer {
   constructor(capacity) {

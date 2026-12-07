@@ -3,6 +3,7 @@
 // Each tick a projectile moves by v * dt and its path segment is cast against the world (hits inside one tick are exact).
 
 import { castSegment, createHit } from './raycast.js';
+import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
 
 const EPS = 1e-6;
 const SLERP_MIN_SIN = 1e-3;   // below this sin(angle) (target ~straight behind) the missile turns about a fixed normal axis
@@ -16,10 +17,18 @@ function steerMissile(sim, p, dt) {
   if (speed < EPS) return;
   let ux = p.vx / speed, uy = p.vy / speed, uz = p.vz / speed;
   if (p.target >= 0) {
-    const t = sim.mechs[p.target];
-    if (!t || !t.alive) p.target = -1;
+    // a mech index, or a monster (block C24: MONSTER_LOCK + id, monsterRef.js) - aimed at its centre
+    let t = null, ty = 0;
+    if (isMonsterRef(p.target)) {
+      const slot = monsterSlot(sim, monsterIdOf(p.target));
+      if (slot >= 0) { t = sim.monsters.list[slot]; ty = monsterAimY(sim, t); }
+    } else {
+      t = sim.mechs[p.target];
+      if (t && t.alive) ty = t.def.aimY; else t = null;
+    }
+    if (!t) p.target = -1;
     else {
-      let dx = t.x - p.x, dy = t.def.aimY - p.y, dz = t.z - p.z;
+      let dx = t.x - p.x, dy = ty - p.y, dz = t.z - p.z;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (d > EPS) {
         dx /= d; dy /= d; dz /= d;
@@ -65,6 +74,7 @@ export class ProjectilePool {
         sx: 0, sz: 0,   // where it was fired from (damage direction in the HUD)
         // missiles (block C4): homing target mech (-1 = straight), turn rate (rad/s), acceleration up to maxSpeed
         target: -1, turnRate: 0, accel: 0, maxSpeed: 0,
+        drain: 0,       // block C24: monster projectiles - share of the damage an arm shield loses when it blocks it
       };
     }
     this.count = 0;
@@ -87,6 +97,7 @@ export class ProjectilePool {
     p.life = life; p.team = team; p.owner = owner; p.damage = damage; p.kind = kind;
     p.sx = x; p.sz = z;
     p.target = -1; p.turnRate = 0; p.accel = 0; p.maxSpeed = 0;
+    p.drain = 0;
     p.id = this.nextId++;
     return p;
   }

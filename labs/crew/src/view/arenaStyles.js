@@ -60,6 +60,13 @@ export const ARENA_CSS = `
 /* [C20] spectator strip (top, not over the watched mech); crosshair and target info hidden while spectating */
 .smc-spectate { top: max(64px, calc(env(safe-area-inset-top) + 54px)); text-align: center; }
 .smc-spectating .smc-cross, .smc-spectating .smc-tc { visibility: hidden; }
+/* [C21] the own mech's armour and cockpit instruments (energy triangle) mean nothing while watching another mech */
+.smc-spectating .smc-own { display: none; }
+.smc-spectating .smc-instr { display: none !important; }   /* its root has an inline display: block */
+/* [C25] Defense, own mech down (wreck, then the building overview) until the respawn: the same as a spectator */
+.smc-def-down .smc-cross, .smc-def-down .smc-tc { visibility: hidden; }
+.smc-def-down .smc-own { display: none; }
+.smc-def-down .smc-instr { display: none !important; }
 
 /* --- combat (block C2): own parts schematic, zone label, part messages, damage direction, enemy markers --- */
 .smc-mech-slot { display: flex; justify-content: center; margin: 2px 0 6px; }
@@ -143,6 +150,45 @@ export const ARENA_CSS = `
 .smc-lockrow[data-state="2"] { color: #ff7a60; font-weight: bold; }
 .smc-lockbar { height: 3px; margin: 2px 0 0; }
 .smc-lockbar .smc-fill { background: currentColor; }
+
+/* --- block C25: Defense (wave panel, banner, building warning, respawn, blocked, monster lock) --- */
+.smc-def { top: max(66px, calc(env(safe-area-inset-top) + 56px)); left: 50%; transform: translateX(-50%); width: 220px;
+  text-align: center; }
+.smc-narrow .smc-def { width: 180px; top: max(58px, calc(env(safe-area-inset-top) + 48px)); }
+.smc-def-wave { font-size: 17px; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; color: #f6d68c; }
+.smc-def-status { font-size: 12px; opacity: 0.85; margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+.smc-def .smc-row { font-size: 12px; }
+.smc-def-core .smc-fill { background: #8fd8f0; }
+.smc-def-core.smc-def-low .smc-fill { background: #e0704f; }
+.smc-def-core.smc-def-hit { box-shadow: 0 0 0 1px rgba(255, 110, 80, 0.9); }
+.smc-def-boss { display: none; margin-top: 2px; }
+.smc-def-boss.smc-on { display: block; }
+.smc-def-boss .smc-label { color: #ff8a70; opacity: 1; }
+.smc-def-boss .smc-fill { background: #ff5a40; }
+/* banner / warning / respawn stacked under the wave panel (which grows by the boss bar): never over it, even at 720 px */
+.smc-def-banner { position: absolute; left: 50%; top: max(22%, calc(env(safe-area-inset-top) + 196px));
+  transform: translateX(-50%); text-align: center;
+  white-space: nowrap; font-size: 30px; font-weight: bold; letter-spacing: 0.14em; text-transform: uppercase;
+  color: #f6d68c; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); visibility: hidden; }
+.smc-def-banner.smc-on { visibility: visible; }
+.smc-def-banner-sub { font-size: 18px; color: #ff7a60; }
+.smc-narrow .smc-def-banner { font-size: 22px; }
+.smc-narrow .smc-def-banner { top: max(22%, calc(env(safe-area-inset-top) + 176px)); }
+.smc-def-warn { position: absolute; left: 50%; top: max(31%, calc(env(safe-area-inset-top) + 268px)); transform: translateX(-50%); padding: 4px 12px; white-space: nowrap;
+  background: rgba(60, 20, 16, 0.7); color: #ff9a80; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em;
+  visibility: hidden; }
+.smc-def-warn.smc-on { visibility: visible; animation: smc-def-blink 0.6s steps(2, start) infinite; }
+.smc-def-respawn { position: absolute; left: 50%; top: max(42%, calc(env(safe-area-inset-top) + 306px)); transform: translateX(-50%); padding: 6px 14px; white-space: nowrap;
+  background: rgba(28, 31, 34, 0.7); font-size: 18px; letter-spacing: 0.06em; visibility: hidden; }
+.smc-def-respawn.smc-on { visibility: visible; }
+.smc-def-blocked { position: absolute; left: 0; top: 60px; transform: translateX(-50%); white-space: nowrap; font-size: 13px;
+  font-weight: bold; text-transform: uppercase; letter-spacing: 0.08em; color: #8fe0ff; visibility: hidden; }
+.smc-def-blocked.smc-on { visibility: visible; }
+.smc-hitdir.smc-def-blockdir { border-top-color: rgba(120, 210, 255, 0.95); opacity: 0; }
+.smc-hitdir.smc-def-blockdir.smc-on { opacity: 1; }
+.smc-def-mmark { border-color: rgba(255, 190, 110, 0.8); }
+.smc-bar.smc-def-protect { animation: smc-def-blink 0.4s steps(2, start) infinite; }
+@keyframes smc-def-blink { to { opacity: 0.35; } }
 
 /* --- touch zone outlines (over the cockpit levers) --- */
 .smc-touch { visibility: hidden; }

@@ -57,17 +57,26 @@ export const AIM_ASSIST_LEVELS = ['off', 'low', 'medium', 'high'];
  *   strength      share of the aim error removed per second (exponential pull; higher = stickier)
  *   maxRateDeg    the pull never turns the aim faster than this (deg/s); the torso's own turn rate limits it too
  *   turnLegs      the legs turn towards the target once it is turnLegsBeyondDeg off the legs (the torso never hits ±90°)
+ * Breaking away (block C23): the player's own aim with a part AWAY from the target (faster than awayDeadDegPerSec)
+ * gets no pull that frame; once breakAwayDeg of such aim add up the target is let go and not taken again for
+ * releaseSeconds (the same after it left keepConeDeg). Aiming towards the target / holding still pulls as before.
+ * C23 levels (user: medium was too sticky): medium strength 6 -> 3.5, maxRateDeg 45 -> 25, keepConeDeg 16 -> 12.5
+ * (coneDeg 12 -> 10 to stay inside it); low and high scaled by the same shares (strength ~0.6, rate ~0.55, keep ~0.8).
  */
 export const AIM_ASSIST = {
   retargetSeconds: 0.1,    // target choice / line of sight checked this often (raycasts)
   switchShare: 0.6,        // another target takes over only when it is this share closer to the crosshair (no jumping)
   overrideDegPerSec: 150,  // the player's own aim faster than this (flick to another target) suspends the pull that frame
+  awayDeadDegPerSec: 3,    // [C23] own aim away from the target slower than this counts as holding (finger tremor)
+  breakAwayDeg: 3,         // [C23] this much own aim away from the target (summed) lets the target go
+  awayDecayPerSec: 4,      // [C23] the sum fades this fast (1/s) while the player holds / aims towards the target
+  releaseSeconds: 0.8,     // [C23] a target let go is not taken again for this long
   turnLegsBeyondDeg: 45,   // high: legs start turning when the target is this far off the legs ...
   turnLegsStopDeg: 10,     // ... and stop once it is this close again
   turnLegsGain: 2.5,       // leg turn command per radian of target bearing off the legs
   levels: {
-    low: { coneDeg: 5, keepConeDeg: 7, range: 220, strength: 2.5, maxRateDeg: 12, turnLegs: false },
-    medium: { coneDeg: 12, keepConeDeg: 16, range: 260, strength: 6, maxRateDeg: 45, turnLegs: false },
-    high: { coneDeg: 25, keepConeDeg: 70, range: 320, strength: 20, maxRateDeg: 360, turnLegs: true },
+    low: { coneDeg: 4.5, keepConeDeg: 5.5, range: 220, strength: 1.5, maxRateDeg: 7, turnLegs: false },
+    medium: { coneDeg: 10, keepConeDeg: 12.5, range: 260, strength: 3.5, maxRateDeg: 25, turnLegs: false },
+    high: { coneDeg: 25, keepConeDeg: 55, range: 320, strength: 12, maxRateDeg: 200, turnLegs: true },
   },
 };

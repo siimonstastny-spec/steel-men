@@ -83,9 +83,27 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
 }
 
 /**
+ * Block C24: living monsters of the Defense mode (not the caster's team) as upright boxes (radius x height, axis
+ * aligned - cheap and close enough for small bodies); hit.index = pool slot, hit.zone = 0
+ */
+function testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit) {
+  const pool = sim.monsters;
+  if (!pool || pool.team === team) return;
+  const list = pool.list;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (!m.alive) continue;
+    const r = m.radius;
+    if (segDist2(m.x, m.z, x0, z0, dx, dz) > r * r * 2) continue;   // outside the box's ground circle (corner = r * sqrt 2)
+    const t = segmentAabb(x0, y0, z0, dx, dy, dz, m.x - r, 0, m.z - r, m.x + r, m.height, m.z + r);
+    if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.MONSTER; hit.index = i; hit.zone = 0; }
+  }
+}
+
+/**
  * Casts the segment (x0,y0,z0) -> (x1,y1,z1) for a caster of `team` (TEAM.NONE = static world only). Fills `hit` with
  * the nearest hit: t in [0, 1] along the segment, surface (SURFACE.*; NONE = nothing hit, t = 1), index (box / target /
- * mech index), zone (target zone / mech part index), x / y / z (point). Returns true when something was hit.
+ * mech index / monster slot), zone (target zone / mech part index), x / y / z (point). Returns true when something was hit.
  */
 export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit) {
   const dx = x1 - x0;
@@ -103,6 +121,7 @@ export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit) {
   if (team >= 0) {
     testTargets(sim, x0, y0, z0, dx, dy, dz, team, hit);
     testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit);
+    testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit);
   }
   hit.x = x0 + dx * hit.t;
   hit.y = y0 + dy * hit.t;

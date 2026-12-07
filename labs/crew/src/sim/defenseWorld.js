@@ -1,0 +1,365 @@
+// STEEL MEN: Crew - static data of the Defense mode (block C24), prepared once per simulation by buildWorld (allocation
+// is fine here): monster types, tiers, waves, bosses, respawn rules from data/defense.json (balance.defense), the
+// building (core) and portals from the arena layout, and the flow field that leads monsters to the building.
+// Degrees become radians, type ids become indexes. Rules that are not balance come from rules.defense (ARENA_DEFENSE).
+//
+// Flow field: a grid of rules.defense.flowCell metres over the arena. Cells whose centre lies inside an obstacle grown by
+// flowClearance are blocked; a Dijkstra search (8 neighbours, no corner cutting) runs from the cells around the building,
+// every free cell then points to its cheapest neighbour, blocked cells point out to the nearest free cell (a monster
+// pushed into one finds its way out), unreachable cells straight at the building. flowDirection() samples it bilinearly.
+// Deterministic (no randomness), and cheap per monster per tick (four cells).
+
+import { DEG_TO_RAD, clamp } from './math.js';
+
+/** Monster attack kinds (data attack.kind); acid / plasma fire a projectile (WEAPON_KIND of the same name) */
+export const MONSTER_ATTACK = Object.freeze({ MELEE: 'melee', ACID: 'acid', PLASMA: 'plasma' });
+
+const EPS = 1e-6;
+const SQRT2 = Math.SQRT2;
+// 8 grid neighbours: 4 straight, then 4 diagonal (column / row step)
+const NB_C = [1, -1, 0, 0, 1, 1, -1, -1];
+const NB_R = [0, 0, 1, -1, 1, -1, 1, -1];
+const STRAIGHT = 4;
+
+function need(v, name) {
+  if (!(Number.isFinite(v) && v > 0)) throw new Error(`defense: ${name} must be a number > 0`);
+  return v;
+}
+const nonNeg = (v, fallback = 0) => (Number.isFinite(v) && v >= 0 ? v : fallback);
+
+function prepareMonster(id, index, t, R) {
+  if (!t || typeof t !== 'object') throw new Error(`defense: monster "${id}" is not an object`);
+  const at = t.attack ?? {};
+  const kind = at.kind === MONSTER_ATTACK.ACID || at.kind === MONSTER_ATTACK.PLASMA ? at.kind : MONSTER_ATTACK.MELEE;
+  const ranged = kind !== MONSTER_ATTACK.MELEE;
+  const range = need(at.range, `monsters.${id}.attack.range`);
+  const projectileSpeed = ranged ? need(at.projectileSpeed, `monsters.${id}.attack.projectileSpeed`) : 0;
+  const aggroRange = nonNeg(t.aggroRange);
+  const halfArc = (clamp(nonNeg(at.arcDeg, 360), 0, 360) * DEG_TO_RAD) / 2;
+  return {
+    id,
+    index,
+    hp: need(t.hp, `monsters.${id}.hp`),
+    speed: nonNeg(t.speed),
+    radius: need(t.radius, `monsters.${id}.radius`),
+    height: need(t.height, `monsters.${id}.height`),
+    turnRate: nonNeg(t.turnRateDeg) * DEG_TO_RAD,
+    aggroRange,
+    aggroLose: Math.max(aggroRange, nonNeg(t.aggroLose)),
+    heavy: t.heavy === true,            // pushes mechs aside (mech.js collideBody) instead of being pushed
+    boss: t.boss === true,
+    attack: {
+      kind,
+      ranged,
+      damage: nonNeg(at.damage),
+      range,
+      windup: nonNeg(at.windup),
+      recover: nonNeg(at.recover),
+      halfArc,
+      arcCos: Math.cos(halfArc),        // a body is inside the arc when cos(bearing off the monster's front) >= this
+      area: at.area === true,
+      projectileSpeed,
+      life: ranged ? (range / projectileSpeed) * R.projectileLifeShare : 0,
+      shieldDrain: nonNeg(at.shieldDrain),
+    },
+    view: t.view && typeof t.view === 'object' ? { ...t.view } : null,   // look key for the view (block C25)
+    xp: nonNeg(t.xp),
+    credits: nonNeg(t.credits),
+  };
+}
+
+function prepareTiers(list) {
+  if (!Array.isArray(list) || list.length === 0) throw new Error('defense: tiers.list is empty');
+  const mul = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
+  return list.map((t, i) => ({
+    index: i,
+    fromWave: Number.isInteger(t.fromWave) ? t.fromWave : 1,
+    hp: mul(t.hp), damage: mul(t.damage), speed: mul(t.speed), reward: mul(t.reward),
+    view: typeof t.view === 'string' ? t.view : `t${i + 1}`,
+  })).sort((a, b) => a.fromWave - b.fromWave || a.index - b.index).map((t, i) => ({ ...t, index: i }));
+}
+
+function prepareWaves(w, typeIndex) {
+  if (!w || typeof w !== 'object') throw new Error('defense: no waves section');
+  const weights = (Array.isArray(w.weights) ? w.weights : []).map((e) => {
+    const type = typeIndex[e.type];
+    if (type === undefined) throw new Error(`defense: waves.weights has unknown monster "${e.type}"`);
+    return { type, weight: nonNeg(e.weight), fromWave: Number.isInteger(e.fromWave) ? e.fromWave : 1, perWave: nonNeg(e.perWave) };
+  });
+  if (weights.length === 0) throw new Error('defense: waves.weights is empty');
+  return {
+    first: need(w.first, 'waves.first'),
+    perWave: nonNeg(w.perWave),
+    perExtraMech: nonNeg(w.perExtraMech),
+    firstBreak: nonNeg(w.firstBreak),
+    breakSeconds: nonNeg(w.break),
+    spawnInterval: nonNeg(w.spawnInterval),
+    maxAlive: Math.max(1, Math.floor(need(w.maxAlive, 'waves.maxAlive'))),
+    hpPerWave: nonNeg(w.hpPerWave),
+    damagePerWave: nonNeg(w.damagePerWave),
+    lowerTierChance: clamp(nonNeg(w.lowerTierChance), 0, 1),
+    // gradual portals (missing section = every portal open from the start)
+    portals: w.portals && typeof w.portals === 'object'
+      ? { base: Math.max(1, Math.floor(nonNeg(w.portals.base, 1))), perExtraMech: nonNeg(w.portals.perExtraMech),
+        perWaves: Math.floor(nonNeg(w.portals.perWaves)) }
+      : null,
+    weights,
+  };
+}
+
+function prepareBoss(b, typeIndex) {
+  const types = (Array.isArray(b?.types) ? b.types : []).map((id) => {
+    const t = typeIndex[id];
+    if (t === undefined) throw new Error(`defense: boss.types has unknown monster "${id}"`);
+    return t;
+  });
+  return {
+    every: Number.isInteger(b?.every) && b.every > 0 && types.length > 0 ? b.every : 0,   // 0 = no boss waves
+    types,
+    count: Number.isInteger(b?.count) && b.count > 0 ? b.count : 1,
+    escortShare: nonNeg(b?.escortShare, 1),
+    hpPerBoss: nonNeg(b?.hpPerBoss),
+    damagePerBoss: nonNeg(b?.damagePerBoss),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ flow field
+
+/** Binary min-heap of (key, value) pairs (build time only) */
+class MinHeap {
+  constructor() { this.keys = []; this.vals = []; }
+  get size() { return this.keys.length; }
+  push(key, val) {
+    const k = this.keys, v = this.vals;
+    let i = k.length;
+    k.push(key); v.push(val);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p]; v[i] = v[p];
+      i = p;
+    }
+    k[i] = key; v[i] = val;
+  }
+  /** Removes the smallest entry and returns its value */
+  pop() {
+    const k = this.keys, v = this.vals;
+    const top = v[0];
+    const lastK = k.pop(), lastV = v.pop();
+    const n = k.length;
+    if (n > 0) {
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1;
+        if (l >= n) break;
+        const r = l + 1;
+        const c = r < n && k[r] < k[l] ? r : l;
+        if (k[c] >= lastK) break;
+        k[i] = k[c]; v[i] = v[c];
+        i = c;
+      }
+      k[i] = lastK; v[i] = lastV;
+    }
+    return top;
+  }
+}
+
+/**
+ * Flow field over the arena square towards the core box (see the header). obstacles = world obstacles (the core box is
+ * skipped: it is the goal).
+ */
+export function buildFlow(obstacles, core, half, cell, clearance) {
+  const cols = Math.max(1, Math.ceil((2 * half) / cell));
+  const n = cols * cols;
+  const origin = -half;
+  const blocked = new Uint8Array(n);
+  const dist = new Float32Array(n).fill(Infinity);
+  const dirX = new Float32Array(n);
+  const dirZ = new Float32Array(n);
+  const centre = (i) => origin + (i + 0.5) * cell;
+  const g = clearance + cell;   // cells this close to the building are the goal
+  const heap = new MinHeap();
+  for (let r = 0; r < cols; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = centre(c), z = centre(r);
+      const i = r * cols + c;
+      for (let k = 0; k < obstacles.length; k++) {
+        const o = obstacles[k];
+        if (o === core.box) continue;
+        if (x > o.minX - clearance && x < o.maxX + clearance && z > o.minZ - clearance && z < o.maxZ + clearance) {
+          blocked[i] = 1;
+          break;
+        }
+      }
+      if (!blocked[i] && x > core.minX - g && x < core.maxX + g && z > core.minZ - g && z < core.maxZ + g) {
+        dist[i] = 0;
+        heap.push(0, i);
+      }
+    }
+  }
+  const free = (c, r) => c >= 0 && r >= 0 && c < cols && r < cols && !blocked[r * cols + c];
+  // may cell (c, r) step to its neighbour k (diagonals only between two free straight neighbours)?
+  const canStep = (c, r, k) => {
+    const nc = c + NB_C[k], nr = r + NB_R[k];
+    if (!free(nc, nr)) return false;
+    return k < STRAIGHT || (free(nc, r) && free(c, nr));
+  };
+  while (heap.size > 0) {
+    const i = heap.pop();
+    const c = i % cols, r = (i - c) / cols;
+    const d = dist[i];
+    for (let k = 0; k < 8; k++) {
+      if (!canStep(c, r, k)) continue;
+      const j = (r + NB_R[k]) * cols + (c + NB_C[k]);
+      const nd = d + (k < STRAIGHT ? 1 : SQRT2);
+      if (nd < dist[j] - EPS) { dist[j] = nd; heap.push(nd, j); }
+    }
+  }
+  // directions: free cells to their cheapest neighbour (the goal ring and unreachable cells straight at the building)
+  const coreX = (core.minX + core.maxX) / 2, coreZ = (core.minZ + core.maxZ) / 2;
+  const towardsCore = (i, x, z) => {
+    const dx = coreX - x, dz = coreZ - z;
+    const l = Math.sqrt(dx * dx + dz * dz);
+    dirX[i] = l > EPS ? dx / l : 0;
+    dirZ[i] = l > EPS ? dz / l : 0;
+  };
+  for (let r = 0; r < cols; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (blocked[i]) continue;
+      if (dist[i] === 0 || dist[i] === Infinity) { towardsCore(i, centre(c), centre(r)); continue; }
+      let best = -1, bestD = dist[i];
+      for (let k = 0; k < 8; k++) {
+        if (!canStep(c, r, k)) continue;
+        const dj = dist[(r + NB_R[k]) * cols + (c + NB_C[k])];
+        if (dj < bestD - EPS) { bestD = dj; best = k; }
+      }
+      if (best < 0) { towardsCore(i, centre(c), centre(r)); continue; }
+      const l = best < STRAIGHT ? 1 : SQRT2;
+      dirX[i] = NB_C[best] / l;
+      dirZ[i] = NB_R[best] / l;
+    }
+  }
+  // blocked cells: out to the nearest free cell (breadth first from the free ones, straight neighbours)
+  const queue = new Int32Array(n);
+  const seen = new Uint8Array(n);
+  let head = 0, tail = 0;
+  for (let i = 0; i < n; i++) if (!blocked[i]) seen[i] = 1;
+  for (let i = 0; i < n; i++) {
+    if (!blocked[i]) continue;
+    const c = i % cols, r = (i - c) / cols;
+    for (let k = 0; k < STRAIGHT; k++) {
+      if (!free(c + NB_C[k], r + NB_R[k])) continue;
+      dirX[i] = NB_C[k]; dirZ[i] = NB_R[k];
+      seen[i] = 1;
+      queue[tail++] = i;
+      break;
+    }
+  }
+  while (head < tail) {
+    const i = queue[head++];
+    const c = i % cols, r = (i - c) / cols;
+    for (let k = 0; k < STRAIGHT; k++) {
+      const nc = c + NB_C[k], nr = r + NB_R[k];
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= cols) continue;
+      const j = nr * cols + nc;
+      if (seen[j]) continue;
+      seen[j] = 1;
+      dirX[j] = -NB_C[k]; dirZ[j] = -NB_R[k];   // back towards i
+      queue[tail++] = j;
+    }
+  }
+  return { cell, cols, origin, blocked, dist, dirX, dirZ };
+}
+
+/**
+ * Direction of the flow field at (x, z) (bilinear over the four nearest cell centres, unit length) into out { x, z }.
+ * Pure and allocation-free.
+ */
+export function flowDirection(flow, x, z, out) {
+  const cols = flow.cols;
+  const last = cols - 1;
+  let fx = (x - flow.origin) / flow.cell - 0.5;
+  let fz = (z - flow.origin) / flow.cell - 0.5;
+  fx = fx < 0 ? 0 : fx > last ? last : fx;
+  fz = fz < 0 ? 0 : fz > last ? last : fz;
+  const c0 = Math.floor(fx), r0 = Math.floor(fz);
+  const c1 = c0 < last ? c0 + 1 : c0, r1 = r0 < last ? r0 + 1 : r0;
+  const tx = fx - c0, tz = fz - r0;
+  const i00 = r0 * cols + c0, i10 = r0 * cols + c1, i01 = r1 * cols + c0, i11 = r1 * cols + c1;
+  const w00 = (1 - tx) * (1 - tz), w10 = tx * (1 - tz), w01 = (1 - tx) * tz, w11 = tx * tz;
+  const dx = flow.dirX[i00] * w00 + flow.dirX[i10] * w10 + flow.dirX[i01] * w01 + flow.dirX[i11] * w11;
+  const dz = flow.dirZ[i00] * w00 + flow.dirZ[i10] * w10 + flow.dirZ[i01] * w01 + flow.dirZ[i11] * w11;
+  const l = Math.sqrt(dx * dx + dz * dz);
+  if (l > EPS) { out.x = dx / l; out.z = dz / l; return out; }
+  // opposite directions cancel (a ridge between two routes): the nearest cell decides
+  const i = Math.round(fz) * cols + Math.round(fx);
+  out.x = flow.dirX[i]; out.z = flow.dirZ[i];
+  return out;
+}
+
+/** Ground distance from (x, z) to an axis-aligned box (0 inside) */
+export function distToBox(x, z, b) {
+  const dx = x < b.minX ? b.minX - x : x > b.maxX ? x - b.maxX : 0;
+  const dz = z < b.minZ ? b.minZ - z : z > b.maxZ ? z - b.maxZ : 0;
+  return Math.sqrt(dx * dx + dz * dz);
+}
+
+// ------------------------------------------------------------------------------------------------ prepare
+
+/**
+ * @param {object} data       balance.defense (data/defense.json)
+ * @param {object} a          arena layout (core { x, z }, portals [{ x, z, radius, yawDeg }])
+ * @param {object[]} obstacles world obstacle boxes: the building's box is appended here (last)
+ * @param {number} half       half the arena size
+ * @param {object} rules      { defense: ARENA_DEFENSE, ... }
+ * @param {string} [difficultyId] match.difficulty (easy / medium / hard): monster strength from data difficulty.<id>
+ */
+export function prepareDefense(data, a, obstacles, half, rules, difficultyId = null) {
+  const R = rules.defense;
+  if (!R) throw new Error('rules: no defense section (ARENA_DEFENSE)');
+  const typeIndex = {};
+  const types = [];
+  for (const [id, t] of Object.entries(data.monsters ?? {})) {
+    if (id.startsWith('_')) continue;   // _comment
+    typeIndex[id] = types.length;
+    types.push(prepareMonster(id, types.length, t, R));
+  }
+  if (types.length === 0) throw new Error('defense: no monsters');
+  const tiers = prepareTiers(data.tiers?.list);
+  const waves = prepareWaves(data.waves, typeIndex);
+  const boss = prepareBoss(data.boss, typeIndex);
+  const c = data.core ?? {};
+  const cx = Number.isFinite(a.core?.x) ? a.core.x : 0;
+  const cz = Number.isFinite(a.core?.z) ? a.core.z : 0;
+  const w = need(c.w, 'core.w'), d = need(c.d, 'core.d'), h = need(c.h, 'core.h');
+  const box = { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2, minY: 0, maxY: h, core: true };
+  obstacles.push(box);
+  const core = {
+    x: cx, z: cz, w, d, h,
+    minX: box.minX, maxX: box.maxX, minZ: box.minZ, maxZ: box.maxZ,
+    hp: need(c.hp, 'core.hp'),
+    box,
+    obstacle: obstacles.length - 1,   // index in world.arena.obstacles (projectiles hit it as SURFACE.OBSTACLE)
+  };
+  const portals = (Array.isArray(a.portals) ? a.portals : []).map((p) => ({
+    x: p.x, z: p.z, radius: nonNeg(p.radius), yaw: (Number.isFinite(p.yawDeg) ? p.yawDeg : 0) * DEG_TO_RAD,
+  }));
+  if (portals.length === 0) throw new Error(`arena "${a.id}": no portals`);
+  const r = data.respawn ?? {};
+  const dd = difficultyId ? data.difficulty?.[difficultyId] : null;
+  if (difficultyId && data.difficulty && !dd) throw new Error(`defense: no difficulty "${difficultyId}"`);
+  const mul = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
+  return {
+    types,
+    typeIndex,                          // monster id -> index into types
+    difficulty: { id: difficultyId, hp: mul(dd?.hp), damage: mul(dd?.damage) },   // x every monster (missing = 1)
+    tiers,
+    waves,
+    boss,
+    core,
+    portals,
+    respawn: { base: nonNeg(r.base), perDeath: nonNeg(r.perDeath), max: nonNeg(r.max, Infinity), protect: nonNeg(r.protect) },
+    flow: buildFlow(obstacles, core, half, R.flowCell, R.flowClearance),
+  };
+}

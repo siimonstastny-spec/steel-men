@@ -4,9 +4,11 @@
 // Degrees from the data become radians; weapon / target / mech references are resolved to objects.
 
 import { DEG_TO_RAD, clamp } from './math.js';
+import { prepareDefense } from './defenseWorld.js';
+import { prepareSpawnZones } from './spawnZones.js';   // block C27
 
-/** Weapon type ids (projectile.kind, view tracer style) */
-export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5 });
+/** Weapon type ids (projectile.kind, view tracer style); acid / plasma = monster projectiles (block C24) */
+export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5, acid: 6, plasma: 7 });
 
 function prepareWeapon(id, w, raise = null) {
   if (!w) throw new Error(`balance: unknown weapon "${id}"`);
@@ -227,16 +229,19 @@ function prepareTargetKind(id, k, weapons, shapes) {
   };
 }
 
-/** Team ids (projectiles never hit their own team; TEAM.NONE casts hit the static world only) */
-export const TEAM = Object.freeze({ NONE: -1, PLAYER: 0, HOSTILE: 1 });
+/**
+ * Team ids (projectiles never hit their own team; TEAM.NONE casts hit the static world only). MONSTERS (block C24) =
+ * the monsters of the Defense mode and their projectiles - above any mech index (a free-for-all mech's team = its index).
+ */
+export const TEAM = Object.freeze({ NONE: -1, PLAYER: 0, HOSTILE: 1, MONSTERS: 64 });
 
 /**
  * @param {object} balance  parsed data/balance.json
  * @param {object} a        parsed data/arenas/<id>.json (layout)
  * @param {object} match    resolved match (match.js resolveMatch): mode, mechs, enemies, difficulty, targets...
- * @param {object} rules    { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI }
+ * @param {object} rules    { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI, spawn: ARENA_SPAWN (C27) }
  * @returns prepared world: { mechs (definitions), damage, heat, weapons, targetKinds, difficulty,
- *   arena: { half, wallHeight, obstacles, walls, start, spawns (targets), mechSpawns } }
+ *   arena: { half, wallHeight, obstacles, walls, start, spawns (targets), mechSpawns, spawnZones (C27, null = points) } }
  */
 export function buildWorld(balance, a, match, rules) {
   const weapons = {};
@@ -286,14 +291,25 @@ export function buildWorld(balance, a, match, rules) {
       path,                          // flat [x0, z0, x1, z1, ...] or null
     };
   });
-  const start = { x: a.playerStart.x, z: a.playerStart.z, yaw: (a.playerStart.yawDeg ?? 0) * DEG_TO_RAD };
+  // block C27: spawn zones take precedence over the points in a duel (solo vs. bots), free for all and team match; the
+  // targets mode and co-op (Defense: coopSpawns) keep their points. ArenaSim.reset draws the mechs into the zones
+  // (spawnZones.js) and writes mechSpawns[i].x / z / yaw; until then they stand at the first zone's centre.
+  const spawnZones = !match.coop && !match.targets ? prepareSpawnZones(a.spawnZones, half, rules) : null;
+  const firstZone = spawnZones ? spawnZones.zones[0] : null;
+  const startPoint = a.playerStart ?? { x: firstZone?.x ?? 0, z: firstZone?.z ?? 0 };
+  const start = { x: startPoint.x, z: startPoint.z, yaw: (startPoint.yawDeg ?? 0) * DEG_TO_RAD };
   // mechs in match.mechs order (mech 0 = the local player / host view). Team match: arena.teamSpawns[team][spawn];
   // single player: team 0 at playerStart, team 1 at enemySpawns[spawn] (mechs past the arena's enemy spawns are left out)
   const mechSpawns = [];
   const enemySpawns = a.enemySpawns ?? [];
   for (const e of match.mechs) {
     let s;
-    if (match.ffa) {   // block C20: free for all, mech i = team i at arena.ffaSpawns[spawn]
+    if (firstZone) {   // block C27: placeholder, the zone roll of ArenaSim.reset decides
+      s = firstZone;
+    } else if (match.coop) {   // block C24: co-op (Defense), every mech team 0 at arena.coopSpawns[spawn]
+      s = a.coopSpawns?.[e.spawn];
+      if (!s) throw new Error(`arena "${a.id}": no coopSpawns[${e.spawn}]`);
+    } else if (match.ffa) {   // block C20: free for all, mech i = team i at arena.ffaSpawns[spawn]
       s = a.ffaSpawns?.[e.spawn];
       if (!s) throw new Error(`arena "${a.id}": no ffaSpawns[${e.spawn}]`);
     } else if (match.teamMatch) {
@@ -309,7 +325,14 @@ export function buildWorld(balance, a, match, rules) {
     mechSpawns.push({ def: loadoutDef(e.mech, e.weapons), team: match.ffa ? e.team : (e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE),
       x: s.x, z: s.z, yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: e.ai === true });
   }
+  // block C24, Defense: monster types, waves, portals, the flow field; the building joins the obstacles (last one)
+  let defense = null;
+  if (match.coop) {
+    if (!balance.defense) throw new Error('balance: Defense mode without balance.defense (data/defense.json)');
+    defense = prepareDefense(balance.defense, a, obstacles, half, rules, match.difficulty);
+  }
   return {
+    defense,              // block C24: prepared data/defense.json + arena portals / flow field (null outside Defense)
     mechs,
     damage,
     heat: { ...balance.heat },
@@ -328,6 +351,7 @@ export function buildWorld(balance, a, match, rules) {
       start,
       spawns,
       mechSpawns,
+      spawnZones,         // block C27: prepared zones (spawnZones.js prepareSpawnZones), null = fixed spawn points
     },
   };
 }

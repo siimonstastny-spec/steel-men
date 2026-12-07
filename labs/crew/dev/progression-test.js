@@ -3,6 +3,8 @@
 // XP from model statistics (difficulty, success, first clear, a lost round keeps its XP); level gates and parts unlocked
 // between two levels; broken data never throws; the simulation keeps targets apart from mech kills and counts parts by role;
 // the targets mission still ends at its goal; determinism (2 runs = the same stateHash and the same XP).
+// [C26] Defense rewards: XP / credits for kills and waves, x difficulty, paid when left and when the building falls,
+// no C22 50 / 10, never negative, the highest-wave record, restarted games paid once each, the summary dialog.
 // Open dev/progression-test.html through the local server; results print on the page. Prints "ALL OK" at the end.
 import { ArenaSim, PHASE, RESULT } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
@@ -20,8 +22,13 @@ import {
 } from '../src/progression/progression.js';
 import { loadProgressionData, resetProgressionData } from '../src/progression/data.js';
 import { roundAward, roundXpStats } from '../src/progression/award.js';                 // [C15 B]
-import { ROUND_RESULT } from '../src/config/loadout.js';
-import { applyMissionResult, buyPart, canBuy } from '../src/loadout/progress.js';
+import { ROUND_RESULT, PROGRESS_LIMITS } from '../src/config/loadout.js';
+import { addRoundCredits, applyMissionResult, buyPart, canBuy, recordDefenseWave } from '../src/loadout/progress.js';
+import {
+  DEFENSE_LINE, cleanDefenseRewards, defenseCredits, defenseGameAward, defenseRounds, defenseSummary, defenseXp, isDefenseResult,
+  waveBonus,
+} from '../src/progression/defense.js';   // [C26]
+import { repairCost, roundCredits, settleCredits } from '../src/progression/credits.js';   // [C22]
 import { awardWorthShowing, multText, xpSummaryHtml } from '../src/ui/PilotXpSummary.js';
 import { pilotXpInfo } from '../src/ui/PilotFormat.js';
 import { compareHtml, partName, sectionName } from '../src/ui/HangarFormat.js';
@@ -403,6 +410,141 @@ function phaseBChecks(data, catalog, missions, rawData) {
     'applyMissionResult: firstClear only on the first success');
 }
 
+// ---------------------------------------------------------------------------------------------------------------- C22
+
+/** Block C22: credits of a round outside a mission (win 50 / loss 10), never negative, missions unchanged */
+function creditChecks(data, rawData, missions) {
+  section('C22: round credits');
+  check(data.roundCredits.win === 50 && data.roundCredits.loss === 10, 'data: roundCredits win 50 / loss 10');
+  const r = (result, extra = {}) => ({ result, mode: 'duel', seconds: 90, net: false, difficulty: 'medium', stats: { mechKills: 1 }, ...extra });
+  const win = roundCredits(data, r(ROUND_RESULT.WIN));
+  const loss = roundCredits(data, r(ROUND_RESULT.LOSE));
+  check(win && win.outcome === 'win' && win.gross === 50 && win.repair === 0 && win.net === 50, 'free battle won: +50 (repair 0)');
+  check(loss && loss.outcome === 'loss' && loss.net === 10, 'free battle lost: +10');
+  check(roundCredits(data, r(ROUND_RESULT.NONE)) === null, 'round left before it was decided: nothing');
+  check(roundCredits(data, undefined) === null && roundCredits(data, null) === null, 'no result (arena never started): nothing');
+  check(roundCredits(data, r(ROUND_RESULT.NONE, { draw: true }))?.net === 10, 'a draw (result.draw) counts as a loss');
+  const client = roundCredits(data, r(ROUND_RESULT.WIN, { net: true, difficulty: null, mode: 'ffa' }));
+  const host = roundCredits(data, r(ROUND_RESULT.LOSE, { net: true, difficulty: null }));
+  check(client?.net === 50 && host?.net === 10, 'network game (client FFA win / host team loss): 50 / 10');
+  check(roundCredits(data, r(ROUND_RESULT.WIN, { mode: 'targets' })) === null
+    && roundCredits(data, r(ROUND_RESULT.NONE, { mode: 'targets' })) === null, 'free targets play: nothing');
+  check(roundCredits(data, r(ROUND_RESULT.WIN), { mission: true }) === null, 'a mission round: nothing here (missions.js pays its own reward)');
+  // missions unchanged: the reward of the first mission is still computeReward's (no 50 / 10 added by applyMissionResult)
+  const first = missions[0];
+  const mp = { credits: 0, tier: 1, owned: [], missions: {} };
+  const rew = applyMissionResult(mp, first, { result: ROUND_RESULT.WIN, seconds: 50, stats: { kills: first.goal.kills ?? 1 } });
+  check(rew.success && mp.credits === rew.gross && typeof rew.outcome !== 'string',   // outcome = cleaned mission result (object), never the C22 'win' / 'loss'
+    'missions keep computeReward (credits = gross of the mission reward)', `${rew.gross} credits`);
+  // never negative: repairs above the gross end at 0
+  const s1 = settleCredits(50, 80), s2 = settleCredits(10, 3), s3 = settleCredits(-5, NaN);
+  check(s1.net === 0 && s1.repair === 80 && s2.net === 7 && s3.net === 0 && s3.gross === 0 && repairCost(data, r(ROUND_RESULT.WIN)) === 0,
+    'gross - repair = net, never below 0; repairCost 0 for now');
+  // adding to the pilot's progress: capped, never taking credits away
+  const p = { credits: 100 };
+  const add = addRoundCredits(p, 50);
+  const capped = { credits: PROGRESS_LIMITS.maxCredits - 5 };
+  const addCap = addRoundCredits(capped, 50);
+  check(add.added === 50 && p.credits === 150 && addCap.added === 5 && capped.credits === PROGRESS_LIMITS.maxCredits
+    && addRoundCredits(p, -40).added === 0 && addRoundCredits(p, NaN).added === 0 && p.credits === 150,
+  'addRoundCredits: adds, capped at maxCredits, negative / garbage = nothing');
+  // cleaning: broken / missing = 0 credits with a problem
+  const cr = (v) => cleanProgression({ ...rawData, roundCredits: v });
+  const bad = cr({ win: -3, loss: 'x' });
+  check(bad.data.roundCredits.win === 0 && bad.data.roundCredits.loss === 0 && bad.problems.some((q) => q.includes('roundCredits.win'))
+    && cr(undefined).data.roundCredits.win === 0 && cr(undefined).problems.some((q) => q.includes('roundCredits'))
+    && cr({ win: 50.4, loss: 1e12 }).data.roundCredits.win === 50 && cr({ win: 1, loss: 1e12 }).data.roundCredits.loss === PROGRESS_LIMITS.maxCredits,
+  'cleaning: invalid -> 0 + problem, rounded, capped');
+  // the summary shows the credits next to the XP; a round with credits but no XP still has something to show
+  const award = roundAward(data, r(ROUND_RESULT.LOSE, { stats: {} }));
+  const html = xpSummaryHtml(award, null, loss);
+  check(html.includes('xp-credits') && html.includes('+10') && html.includes(t('roundCredits.loss')) && !awardWorthShowing(award),
+    'summary: credits row (+10, loss) above the XP; shown even with 0 XP (MainMenu checks credits)');
+  check(xpSummaryHtml(null, null, win).includes('+50') && xpSummaryHtml(null, null, null) === '', 'summary with credits only / nothing');
+}
+
+// ---------------------------------------------------------------------------------------------------------------- C26
+
+/**
+ * Block C26: Defense rewards - XP / credits per kill (the result's monster XP / credits) and per cleared wave
+ * (data/defense.json rewards), x difficulty for XP, paid when left and when the building falls, never the C22 50 / 10,
+ * never negative; the highest-wave record; several games of one visit (restarts) paid once each.
+ */
+function defenseChecks(data, rawDefense) {
+  section('C26: Defense rewards');
+  const rw = cleanDefenseRewards(rawDefense.rewards);
+  check(rw.waveXp > 0 && rw.waveCredits > 0 && rw.waveXpPerWave >= 0 && rw.waveCreditsPerWave >= 0
+    && rw.waveXp === rawDefense.rewards.waveXp && rw.waveCredits === rawDefense.rewards.waveCredits,
+  'data/defense.json rewards clean (wave XP / credits > 0)', JSON.stringify(rw));
+  const types = rawDefense.monsters;
+  const thrall = types.thrall, brute = types.brute;
+  // the result as Arena.js builds it (own kills: 4 thralls + 1 brute of tier 1, reward 1)
+  const kills = { monsterXp: 4 * thrall.xp + brute.xp, monsterCredits: 4 * thrall.credits + brute.credits };
+  const res = (result, def = {}, extra = {}) => ({
+    result, mode: 'defense', seconds: 300, net: false, difficulty: 'medium', stats: { mechKills: 0, kills: 0 },
+    defense: { wave: 4, wavesCleared: 3, kills: 5, bossKills: 0, killsByType: { thrall: 4, brute: 1 }, ...kills,
+      damage: 900, deaths: 1, rewards: rawDefense.rewards, ...def }, ...extra,
+  });
+  const waveSum = (base, per, n) => base * n + (per * n * (n - 1)) / 2;
+  const bonusXp = waveSum(rw.waveXp, rw.waveXpPerWave, 3), bonusCr = waveSum(rw.waveCredits, rw.waveCreditsPerWave, 3);
+  check(waveBonus(rawDefense.rewards, 3).xp === bonusXp && waveBonus(rawDefense.rewards, 3).credits === bonusCr
+    && waveBonus(rawDefense.rewards, 0).xp === 0 && waveBonus(rawDefense.rewards, -2).credits === 0,
+  'wave bonus: sum of base + perWave x (w - 1) over the cleared waves', `3 waves: ${bonusXp} XP, ${bonusCr} credits`);
+  const fell = res(ROUND_RESULT.LOSE);
+  const x = defenseXp(data, fell);
+  const killLine = x.lines.find((l) => l.key === DEFENSE_LINE.kill), waveLine = x.lines.find((l) => l.key === DEFENSE_LINE.wave);
+  check(killLine?.xp === Math.round(kills.monsterXp) && killLine.count === 5 && waveLine?.xp === Math.round(bonusXp) && waveLine.count === 3
+    && x.total === killLine.xp + waveLine.xp && x.multiplier === 1,
+  'XP: own kills (monster XP) + cleared waves, medium x1', `${x.total} XP`);
+  const hard = defenseXp(data, res(ROUND_RESULT.LOSE, {}, { difficulty: 'hard', net: true }));
+  check(hard.multiplier === data.difficulty.hard && hard.total === Math.round(kills.monsterXp * data.difficulty.hard) + Math.round(bonusXp * data.difficulty.hard),
+    'XP x the difficulty multiplier (network Defense passes the lobby difficulty: hard x1.5)', `${hard.total} XP`);
+  const award = roundAward(data, fell);
+  check(award && award.xp.total === x.total && !award.xp.lines.some((l) => l.key === 'win' || l.key === 'mechKill'),
+    'roundAward of a Defense result = the Defense XP (no win / mech kill XP)');
+  // credits: kills + waves, outcome 'defense'; never the C22 win / loss credits
+  const cr = roundCredits(data, fell);
+  check(cr && cr.outcome === 'defense' && cr.gross === Math.round(kills.monsterCredits) + Math.round(bonusCr) && cr.repair === 0 && cr.net === cr.gross
+    && cr.lines.length === 2, 'credits: own kills + cleared waves (outcome defense, repair 0)', `${cr?.net} credits`);
+  const nothing = res(ROUND_RESULT.LOSE, { kills: 0, killsByType: {}, monsterXp: 0, monsterCredits: 0, wave: 1, wavesCleared: 0 });
+  const won = roundCredits(data, { ...nothing, result: ROUND_RESULT.WIN });
+  check(roundCredits(data, nothing)?.net === 0 && won?.net === 0 && won.outcome === 'defense'
+    && roundAward(data, nothing).xp.total === 0, 'no C22 50 / 10 in Defense: a game without kills / waves pays 0 (lost or "won")');
+  // paid when left (round not decided) and when the building falls - the same numbers
+  const left = res(ROUND_RESULT.NONE);
+  check(roundCredits(data, left)?.net === cr.net && roundAward(data, left)?.xp.total === x.total,
+    'paid when the pilot leaves (undecided) exactly as when the building falls', `${cr.net} credits, ${x.total} XP`);
+  check(roundCredits(data, left, { mission: true }) === null, 'a mission flag still pays nothing here');
+  // never negative / garbage
+  const junk = res(ROUND_RESULT.LOSE, { monsterXp: -50, monsterCredits: NaN, kills: -3, wavesCleared: -2, wave: 'x', killsByType: { '<b>': 3, ok: -1 }, rewards: { waveXp: -5, waveCredits: 'x' } });
+  const jx = defenseXp(data, junk), jc = defenseCredits(data, junk), js = defenseSummary(junk);
+  check(jx.total === 0 && jc.net === 0 && jc.gross === 0 && js.kills === 0 && js.wave === 0 && Object.keys(js.killsByType).length === 0,
+    'garbage numbers -> 0, never negative, bad type ids dropped');
+  check(defenseSummary(res(ROUND_RESULT.LOSE, { wave: 2, wavesCleared: 9 })).wavesCleared === 2 && !isDefenseResult({ result: 1 })
+    && isDefenseResult(fell), 'waves cleared never above the wave reached; results without a defense part are not Defense');
+  // the record
+  const p = { credits: 0 };
+  const r1 = recordDefenseWave(p, 5), r2 = recordDefenseWave(p, 3), r3 = recordDefenseWave(p, 7.8), r4 = recordDefenseWave(p, NaN);
+  check(r1.isRecord && r1.best === 5 && r1.previous === 0 && !r2.isRecord && r2.best === 5 && r3.isRecord && r3.best === 7 && r3.previous === 5
+    && !r4.isRecord && p.defense.bestWave === 7 && !recordDefenseWave({ credits: 0 }, 0).isRecord,
+  'record: the highest wave stays, "Nový rekord!" only when beaten (wave 0 / garbage never)', `best ${p.defense.bestWave}`);
+  // several games of one visit (a restart after the building fell): each paid once, the record from the best one
+  const second = res(ROUND_RESULT.LOSE, { wave: 6, wavesCleared: 5 });
+  const visit = { ...second, earlierRounds: [fell] };
+  const got = defenseGameAward(data, visit, { xp: 0, faction: null, catalog: null });
+  const expectXp = x.total + defenseXp(data, second).total;
+  const expectCr = cr.net + defenseCredits(data, second).net;
+  check(got && got.games === 2 && got.award.xp.total === expectXp && got.credits.net === expectCr && got.summary.wave === 6
+    && got.summary.kills === 10 && got.summary.killsByType.thrall === 8 && got.award.gain.xp === expectXp,
+  'restarted games: every game paid once (XP / credits added up), summary wave = the best', `${expectXp} XP, ${expectCr} credits`);
+  check(defenseGameAward(data, { result: 1, mode: 'duel' }) === null && defenseRounds({ result: 1 }).length === 0, 'not Defense: no Defense award');
+  // the summary dialog: Defense block (wave, record, kills by type) + credit lines
+  const html = xpSummaryHtml(got.award, null, got.credits, { summary: got.summary, record: { best: 6, previous: 5, isRecord: true }, games: 2 });
+  check(html.includes('xp-defense') && html.includes(t('defense.summary.newRecord')) && html.includes(t('roundCredits.defenseKill'))
+    && html.includes(t('xp.line.defenseWave')) && !html.includes(t('roundCredits.loss')),
+  'summary: Defense block with the new record, kill / wave lines, no win / loss credits');
+}
+
 // ---------------------------------------------------------------------------------------------------------------- main
 
 async function main() {
@@ -420,15 +562,19 @@ async function main() {
   cleanChecks(catalog);
   simChecks(balance, arenas, catalog, missions, data);
   phaseBChecks(data, catalog, missions, raw);
+  creditChecks(data, raw, missions);
+  defenseChecks(data, await fetchJson('data/defense.json'));   // [C26]
   const all = await loadLoadoutData();
   check(all.progression && JSON.stringify(all.progression) === JSON.stringify(data) && !all.problems.some((p) => p.startsWith('progression')),
     'loadLoadoutData carries the cleaned progression (hangarDataNow().progression)');
 
   section('source scan');
-  const src = await (await fetch('../src/progression/progression.js')).text();
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  const m = code.match(FORBIDDEN);
-  check(!m, 'src/progression/progression.js uses no forbidden API (pure)', m ? `found "${m[0]}"` : '');
+  for (const file of ['progression.js', 'defense.js']) {   // [C26] the Defense rewards are pure too
+    const src = await (await fetch(`../src/progression/${file}`)).text();
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const m = code.match(FORBIDDEN);
+    check(!m, `src/progression/${file} uses no forbidden API (pure)`, m ? `found "${m[0]}"` : '');
+  }
 
   log(failures ? `\n<span class="bad">${failures} check(s) failed</span>` : '\n<span class="ok">ALL OK</span>');
 }

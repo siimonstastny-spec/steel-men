@@ -553,6 +553,9 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .xp-levelup b { text-transform: uppercase; letter-spacing: 0.08em; }
 .xp-dialog { width: min(420px, calc(100vw - 32px)); box-sizing: border-box; max-height: calc(100vh - 32px); overflow-y: auto; }
 .xp-dialog .xp-summary { margin: 0 0 14px; }
+/* [C26] Defense summary: kills per monster type indented under the total, the record line */
+.xp-summary .xp-sub > span { padding-left: 14px; color: var(--menu-muted); }
+.xp-record b { text-transform: uppercase; letter-spacing: 0.08em; }
 
 /* ---- [C18] cosmetics: the workshop row (src/ui/WorkshopScreen.js) and the shop (src/ui/CosmeticsScreen.js) ---- */
 .ws-cos { display: flex; flex-direction: column; gap: 4px; }

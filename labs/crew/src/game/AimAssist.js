@@ -11,13 +11,22 @@
 // (switchShare). Aim point = a mech's torso centre (def.aimY); a target's 'torso' zone centre, else its body centre.
 // Pull: an exponential share of the error per second (strength), at most maxRateDeg per second. A fast manual aim
 // (a flick to another target) suspends the pull for that frame. No allocation per frame.
+// Breaking away (block C23): the manual aim's part away from the target (projection on the error direction) gets no
+// pull that frame; summed over frames (fading while holding) it lets the target go at breakAwayDeg, and a target let
+// go (also by leaving the keep cone) is skipped by the target choice for releaseSeconds - it cannot snap back.
+
+// Block C25: monsters of the Defense mode are targets like enemy mechs (aim point = their body centre, monsterAimY, the
+// same as the lock); the C23 rules are unchanged. A monster target is remembered by its id (pool slots are reused).
 
 import { angleDiff, clamp, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { TEAM } from '../sim/world.js';
+import { monsterSlot, monsterAimY } from '../sim/monsterRef.js';
 
 const MIN_AIM_DISTANCE = 1;   // m: the pitch is computed over at least this ground distance (no division by ~0)
 const AIM_ZONE = 'torso';     // target shape zone aimed at (else the centre of all zones)
+/** What AimAssist.target refers to */
+export const KIND = Object.freeze({ MECH: 0, TARGET: 1, MONSTER: 2 });
 
 /** Aim height of a target kind (prepared kind: shape.zones[].box), cached per kind object (computed once) */
 const kindAimY = new WeakMap();
@@ -44,9 +53,11 @@ export class AimAssist {
     this.override = cfg.overrideDegPerSec * DEG_TO_RAD;
     this.legsBeyond = cfg.turnLegsBeyondDeg * DEG_TO_RAD;
     this.legsStop = cfg.turnLegsStopDeg * DEG_TO_RAD;
+    this.awayDead = cfg.awayDeadDegPerSec * DEG_TO_RAD;   // [C23]
+    this.breakAway = cfg.breakAwayDeg * DEG_TO_RAD;
     this.level = 'off';
     this.on = false;
-    this.best = -1; this.bestIsMech = true; this.bestOff = Infinity;   // scratch of choose()
+    this.best = -1; this.bestKind = KIND.MECH; this.bestOff = Infinity;   // scratch of choose()
     this.dist = 0; this.yaw = 0; this.pitchTo = 0;                      // last bearing
     this.reset();
   }
@@ -70,29 +81,64 @@ export class AimAssist {
 
   /** New round / assist off: no target, no leg turn */
   reset() {
-    // what is assisted - also for the HUD / debugging: a mech index (targetIsMech) or a sim.targets index; -1 = none
+    // what is assisted - also for the HUD / debugging: a mech index (targetKind MECH, targetIsMech), a sim.targets index
+    // (TARGET) or a monster id ([C25] MONSTER: the id, not the pool slot - slots are reused); -1 = none
     this.target = -1;
+    this.targetKind = KIND.MECH;
     this.targetIsMech = true;
     this.timer = 0;          // s until the next target choice / line-of-sight check
     this.turn = 0;           // leg turn command of this frame (0 = none; + = right, as the command)
     this.legsTurning = false;
     this.ax = 0; this.ay = 0; this.az = 0;   // aim point of the last aim() call (world)
+    // [C23] breaking away: summed manual aim away from the target (rad), the target let go and how long it stays so
+    this.awaySum = 0;
+    this.released = -1;
+    this.releasedKind = KIND.MECH;
+    this.releaseTimer = 0;
+  }
+
+  /** Current target (index / monster id + kind); keeps targetIsMech in step */
+  setTarget(i, kind) {
+    this.target = i;
+    this.targetKind = kind;
+    this.targetIsMech = kind === KIND.MECH;
+  }
+
+  /** [C23] Lets the current target go: no pull, the target choice skips it for releaseSeconds */
+  release() {
+    this.released = this.target;
+    this.releasedKind = this.targetKind;
+    this.releaseTimer = this.cfg.releaseSeconds;
+    this.target = -1;
+    this.legsTurning = false;
+    this.awaySum = 0;
   }
 
   /**
-   * Aim point of candidate i (isMech: sim.mechs, else sim.targets) into this.ax / ay / az; false when it is not a
-   * valid foe (destroyed, own team, the player itself).
+   * Aim point of candidate i (kind MECH: sim.mechs index, TARGET: sim.targets index, MONSTER: monster id) into
+   * this.ax / ay / az; false when it is not a valid foe (destroyed / dying, own team, the player itself).
    */
-  aim(sim, p, isMech, i) {
-    if (isMech) {
+  aim(sim, p, kind, i) {
+    if (kind === KIND.MECH) {
       const o = sim.mechs[i];
       if (!o || o === p || !o.alive || o.team === p.team) return false;
       this.ax = o.x; this.ay = o.def.aimY; this.az = o.z;
       return true;
     }
+    if (kind === KIND.MONSTER) return this.aimMonster(sim, p, monsterSlot(sim, i));
     const t = sim.targets?.[i];
     if (!t || !t.alive || t.team === p.team) return false;
     this.ax = t.x; this.ay = targetAimY(t.kind); this.az = t.z;
+    return true;
+  }
+
+  /** [C25] Aim point of the monster in pool slot `slot` (its body centre, monsterAimY, like the lock); false = none */
+  aimMonster(sim, p, slot) {
+    const pool = sim.monsters;
+    if (!pool || slot < 0 || pool.team === p.team) return false;
+    const m = pool.list[slot];
+    if (!m || !m.alive) return false;
+    this.ax = m.x; this.ay = monsterAimY(sim, m); this.az = m.z;
     return true;
   }
 
@@ -115,18 +161,24 @@ export class AimAssist {
     return !castSegment(sim, p.x, ey, p.z, this.ax, this.ay, this.az, TEAM.NONE, this.hit);
   }
 
-  /** Scans one list (mechs or targets) for a candidate closer to the crosshair than this.bestOff (skips the current) */
-  scan(sim, p, ctl, isMech, count, curIsMech, cur) {
+  /**
+   * Scans one list for a candidate closer to the crosshair than this.bestOff (skips the current): MECH / TARGET by index
+   * (count = list length), MONSTER by pool slot (candidate identity = the monster id)
+   */
+  scan(sim, p, ctl, kind, count, curKind, cur) {
     const k = this.k;
+    const list = kind === KIND.MONSTER ? sim.monsters.list : null;
     for (let i = 0; i < count; i++) {
-      if (i === cur && isMech === curIsMech) continue;
-      if (!this.aim(sim, p, isMech, i)) continue;
+      const id = list ? list[i].id : i;
+      if (id === cur && kind === curKind) continue;
+      if (this.releaseTimer > 0 && id === this.released && kind === this.releasedKind) continue;   // [C23] let go
+      if (list ? !this.aimMonster(sim, p, i) : !this.aim(sim, p, kind, i)) continue;
       this.bearing(sim, p);
       if (this.dist > k.range) continue;
       const off = this.offCrosshair(ctl);
       if (off > k.cone || off >= this.bestOff) continue;
       if (!this.visible(sim, p)) continue;
-      this.best = i; this.bestIsMech = isMech; this.bestOff = off;
+      this.best = id; this.bestKind = kind; this.bestOff = off;
     }
   }
 
@@ -134,20 +186,18 @@ export class AimAssist {
   choose(sim, p, ctl) {
     const k = this.k;
     let cur = -1, curOff = Infinity;
-    const curIsMech = this.targetIsMech;
-    if (this.target >= 0 && this.aim(sim, p, curIsMech, this.target)) {
+    const curKind = this.targetKind;
+    if (this.target >= 0 && this.aim(sim, p, curKind, this.target)) {
       this.bearing(sim, p);
       const off = this.offCrosshair(ctl);
       if (off <= k.keepCone && this.dist <= k.range && this.visible(sim, p)) { cur = this.target; curOff = off; }
     }
-    this.best = -1; this.bestIsMech = true; this.bestOff = Infinity;
-    this.scan(sim, p, ctl, true, sim.mechs.length, curIsMech, cur);
-    if (sim.targets) this.scan(sim, p, ctl, false, sim.targets.length, curIsMech, cur);
-    if (cur >= 0 && !(this.best >= 0 && this.bestOff < curOff * this.cfg.switchShare)) {
-      this.target = cur; this.targetIsMech = curIsMech;
-    } else {
-      this.target = this.best; this.targetIsMech = this.bestIsMech;
-    }
+    this.best = -1; this.bestKind = KIND.MECH; this.bestOff = Infinity;
+    this.scan(sim, p, ctl, KIND.MECH, sim.mechs.length, curKind, cur);
+    if (sim.targets) this.scan(sim, p, ctl, KIND.TARGET, sim.targets.length, curKind, cur);
+    if (sim.monsters) this.scan(sim, p, ctl, KIND.MONSTER, sim.monsters.list.length, curKind, cur);   // [C25]
+    if (cur >= 0 && !(this.best >= 0 && this.bestOff < curOff * this.cfg.switchShare)) this.setTarget(cur, curKind);
+    else this.setTarget(this.best, this.bestKind);
   }
 
   /**
@@ -162,19 +212,34 @@ export class AimAssist {
     const p = sim.player;
     if (!this.on || !p.alive || !(dt > 0)) { this.target = -1; this.legsTurning = false; return; }
     const k = this.k;
+    if (this.releaseTimer > 0) this.releaseTimer -= dt;
     this.timer -= dt;
     if (this.timer <= 0) {
       this.timer = this.cfg.retargetSeconds;
       this.choose(sim, p, ctl);
     }
-    if (this.target < 0) { this.legsTurning = false; return; }
-    if (!this.aim(sim, p, this.targetIsMech, this.target)) { this.target = -1; this.legsTurning = false; return; }
+    if (this.target < 0) { this.legsTurning = false; this.awaySum = 0; return; }
+    if (!this.aim(sim, p, this.targetKind, this.target)) { this.target = -1; this.legsTurning = false; return; }
     this.bearing(sim, p);
-    if (this.offCrosshair(ctl) > k.keepCone || this.dist > k.range) { this.target = -1; this.legsTurning = false; return; }
+    if (this.dist > k.range) { this.target = -1; this.legsTurning = false; return; }
+    if (this.offCrosshair(ctl) > k.keepCone) { this.release(); return; }   // [C23] left the keep cone: no snap back
 
-    // pull the aim target towards the torso of the target (not while the player flicks the aim away)
+    // [C23] the manual aim's part away from the target (rad, + = away): the error (aim target -> target) grew along it
+    const errYaw = angleDiff(ctl.desiredYaw, this.yaw);
+    const errPitch = this.pitchTo - ctl.desiredPitch;
+    const errLen = Math.sqrt(errYaw * errYaw + errPitch * errPitch);
+    const away = errLen > 0 ? -(manualYaw * errYaw + manualPitch * errPitch) / errLen : 0;
+    const dragging = away > this.awayDead * dt;
+    if (dragging) {
+      this.awaySum += away;
+      if (this.awaySum >= this.breakAway) { this.release(); return; }
+    } else {
+      this.awaySum *= Math.exp(-this.cfg.awayDecayPerSec * dt);
+    }
+
+    // pull the aim target towards the torso of the target (not while the player drags away from it or flicks)
     const manualRate = Math.max(Math.abs(manualYaw), Math.abs(manualPitch)) / dt;
-    if (manualRate <= this.override) {
+    if (!dragging && manualRate <= this.override) {
       const share = 1 - Math.exp(-k.strength * dt);
       const maxStep = k.maxRate * dt;
       ctl.desiredYaw = wrapAngle(ctl.desiredYaw + clamp(angleDiff(ctl.desiredYaw, this.yaw) * share, -maxStep, maxStep));

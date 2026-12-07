@@ -20,14 +20,15 @@ import { createHit } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
 import { LOCK, lockWeapon } from '../sim/lock.js';
 import { lineOfSight, steer, findCover } from './navigation.js';
+import { DefenseBrain } from './DefenseBrain.js';
 
 export const AI_STATE = Object.freeze({ IDLE: 0, SEARCH: 1, ENGAGE: 2, COVER: 3, RETREAT: 4 });
 const EVEN = 1 / 3;   // even reactor split (energy.js)
 
 
-/** Factory passed to ArenaSim ({ createBrain }) */
+/** Factory passed to ArenaSim ({ createBrain }); block C24: the Defense mode (match.coop) gets allied bots (DefenseBrain) */
 export function createBrain(sim, mech) {
-  return new MechBrain(sim, mech);
+  return sim.match.coop ? new DefenseBrain(sim, mech) : new MechBrain(sim, mech);
 }
 
 export class MechBrain {

@@ -1,0 +1,42 @@
+{
+  "_comment": "STEEL MEN: Crew arena layout - Defense mode (block C24). The building (core, footprint and HP in data/defense.json) stands in the middle; monsters come out of the portals at the edges and walk to it along the simulation's flow field, so every portal keeps open lanes (>= 12 m, the boss fits) to the core. coopSpawns = where the mechs start and respawn (match.mechs[i].spawn), playerStart = the first of them (single player fallback). Obstacles as in duel.json: centre x/z, width w (x), depth d (z), height h; low walls (h 3.5) only hide legs and runners (most monsters show above them). Metres, degrees; yaw 0 = facing -Z, positive = left.",
+  "id": "defense",
+  "size": 260,
+  "wallHeight": 9,
+  "playerStart": { "x": 0, "z": 24, "yawDeg": 180 },
+  "core": { "x": 0, "z": 0 },
+  "coopSpawns": [
+    { "x": 0, "z": 24, "yawDeg": 180 },
+    { "x": 0, "z": -24, "yawDeg": 0 },
+    { "x": 24, "z": 0, "yawDeg": -90 },
+    { "x": -24, "z": 0, "yawDeg": 90 }
+  ],
+  "portals": [
+    { "x": 0, "z": -116, "radius": 6, "yawDeg": 180 },
+    { "x": 116, "z": 12, "radius": 6, "yawDeg": 90 },
+    { "x": -12, "z": 116, "radius": 6, "yawDeg": 0 },
+    { "x": -116, "z": -12, "radius": 6, "yawDeg": -90 }
+  ],
+  "obstacles": [
+    { "x": 32, "z": 32, "w": 8, "d": 8, "h": 10 },
+    { "x": -32, "z": 32, "w": 8, "d": 8, "h": 10 },
+    { "x": 32, "z": -32, "w": 8, "d": 8, "h": 10 },
+    { "x": -32, "z": -32, "w": 8, "d": 8, "h": 10 },
+    { "x": 0, "z": -52, "w": 20, "d": 3, "h": 3.5 },
+    { "x": 0, "z": 52, "w": 20, "d": 3, "h": 3.5 },
+    { "x": 52, "z": 0, "w": 3, "d": 20, "h": 3.5 },
+    { "x": -52, "z": 0, "w": 3, "d": 20, "h": 3.5 },
+    { "x": -62, "z": -78, "w": 10, "d": 10, "h": 12 },
+    { "x": 72, "z": -62, "w": 12, "d": 8, "h": 12 },
+    { "x": 62, "z": 76, "w": 10, "d": 10, "h": 12 },
+    { "x": -76, "z": 62, "w": 8, "d": 12, "h": 12 },
+    { "x": -30, "z": -96, "w": 6, "d": 6, "h": 16 },
+    { "x": 96, "z": -30, "w": 6, "d": 6, "h": 16 },
+    { "x": 30, "z": 96, "w": 6, "d": 6, "h": 16 },
+    { "x": -96, "z": 30, "w": 6, "d": 6, "h": 16 },
+    { "x": 28, "z": -82, "w": 14, "d": 3, "h": 3.5 },
+    { "x": 82, "z": 28, "w": 3, "d": 14, "h": 3.5 },
+    { "x": -28, "z": 82, "w": 14, "d": 3, "h": 3.5 },
+    { "x": -82, "z": -28, "w": 3, "d": 14, "h": 3.5 }
+  ]
+}

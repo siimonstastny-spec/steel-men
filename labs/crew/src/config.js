@@ -18,3 +18,4 @@ export * from './config/pilots.js';  // [C14] pilot slots, names, pilot screens
 export * from './config/progression.js'; // [C15] pilot XP, levels
 export * from './config/cosmetics.js'; // [C18] cosmetics (shop, loadout slots, drawing)
 export * from './config/ui.js';
+export * from './config/maps.js';    // [C28] big maps: planets, procedural ground, map world, layout checks

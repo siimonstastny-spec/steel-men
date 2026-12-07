@@ -81,9 +81,11 @@ export const NET_LOBBY = {
   createTries: 5,           // ... and try this many codes
   joinTimeoutMs: 8000,      // client: no lobby state from a host by then = error (P2P uses NET.p2p.joinTimeoutMs)
   // match options a host may choose (validated on both sides); modes come from balance.modes
-  netModes: ['duel', 'ffa'],   // targets mode has turrets / dummies that the snapshot does not carry (yet);
+  netModes: ['duel', 'ffa', 'defense'],   // targets mode has turrets / dummies that the snapshot does not carry (yet);
                                // [C20] each mode's format (teams / ffa) and mech cap come from balance.modes (modeLimits)
+                               // [C26] defense = co-op (format 'coop'): slots 1..players like a free for all, all team 0
   // [C20] free for all: slots 1..players are active (no teams); the menu starts at the mode's enemies + 1
+  // [C26] co-op (defense): the same slot list; the menu starts at the mode's allies + 1
   defaultPlayers: 4,        // ... a host created without a player count (tests / old callers)
   defaultBots: true,        // fill free active slots with bots (false = only the humans play, min. 2 / 1 per team)
   maxRound: 255,            // round numbers 1..maxRound (the snapshot carries a u8; clients ignore a repeated start)
@@ -119,6 +121,11 @@ export const NET_SESSION = {
   maxArms: 4,               // weapon arms per mech (MECH_SHAPE.mounts with a weapon)
   maxMounts: 4,             // arm mounts per mech in a snapshot (arm shield HP, MECH_SHAPE.mounts)
   maxExtras: 12,            // NET_QUANT.mechExtraFields
+  // [C26] Defense: monster pool slots in a snapshot (>= data/defense.json waves.maxAlive; a bigger pool is cut here),
+  // monster types / tiers whose kills travel per type (own mech), mechs whose respawn timer travels
+  maxMonsters: 64,
+  maxMonsterTypes: 16,
+  maxMonsterTiers: 8,
   maxTicksPerUpdate: 8,     // host / client: fixed steps per update() at most (a longer stall drops time)
   statsWindowMs: 1000,     // B/s and packets/s are measured over this window
 };
@@ -144,6 +151,7 @@ export const NET_UI = {
   nameStorageKey: 'steelMenCrew.netName',   // last pilot name typed on the network screen (localStorage)
   balanceUrl: '../../data/balance.json',    // game data, relative to src/ui/
   arenaUrl: '../../data/arenas/{id}.json',
+  defenseUrl: '../../data/defense.json',    // [C26] co-op modes: monsters / waves, joined to the balance as balance.defense
 };
 
 /**
@@ -206,6 +214,7 @@ export const NET_LINK = {
   fastVerifyMs: 2000,       // nothing received on it for this long = also send over the reliable path again
   // in-arena message (shown by src/ui/NetScreen.js over the arena)
   uiPollMs: 250,            // the message is re-read this often
+  leftNoticeMs: 5000,       // [C26] "X left - a bot drives the mech" disappears after this (and at the round end)
   noticeZIndex: 33,         // above the pause card (31), the cockpit start and the settings layer (32)
   noticeTop: '12%',         // distance from the top of the screen
   noticeMaxWidth: 'min(620px, 92vw)',
@@ -213,11 +222,13 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 7,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 8,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
-                            // 7 = cosmetics in loadouts (C18) + lobby / start format, players, bots, list entry f (C20))
+                            // 7 = cosmetics in loadouts (C18) + lobby / start format, players, bots, list entry f (C20);
+                            // 8 = Defense section (monsters, waves, building, respawn, monster stats), monster ids in
+                            //     events as u32, lobby / start / list format 'coop' with 1 player (C26))
   posScale: 100,            // mech position: int32 cm
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points
@@ -234,6 +245,15 @@ export const NET_QUANT = {
   commandFlags: ['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget'],
   noTarget: -1,             // lockIndex: no target
   energyScale: 255,         // reactor split shares (shield / weapons / move): uint8 each, normalised
+  // [C26] Defense monsters (13 B each, see protocol.js writeDefense)
+  monsterPosScale: 50,      // position: int16 of 2 cm (±655 m)
+  monsterYawSteps: 256,     // facing: uint8 (1.4°)
+  monsterHpSteps: 255,      // HP: uint8 share of maxHp (a living monster never reads 0)
+  monsterMaxHpStep: 10,     // maxHp: uint16 of 10 HP (up to 655 350)
+  monsterTimeScale: 50,     // state timer, mech respawn protection: uint8 of 20 ms (up to 5.1 s)
+  monsterTypeBits: 5,       // type and tier share a byte: type in the low 5 bits (32 types), tier in the high 3 (8 tiers)
+  monsterStateBits: 3,      // state (MONSTER_STATE) and target share a byte: state low 3 bits, target + 1 in the high 5
+  monsterIdSpan: 65535,     // id travels as uint16 nextId - id (an older living monster is clamped: never in practice)
   // extra numeric mech fields in every snapshot (int32 of value x scale; `sub` = field of an object field), at most
   // NET_SESSION.maxExtras, same order on host and client (snapshot mech.extras[i]). C4 state as of 2026-12-06
   // (energy.js, lock.js) - re-check in phase B; a missing field is sent as 0.
@@ -282,4 +302,13 @@ export const NET_DEBUG = {
   testPredictWarmupS: 2,    // the first seconds (clock sync, RTT estimate) are not measured
   testShotShare: 0.9,       // shot prediction test: at least this share of predicted shots confirmed by the host (and of
                             // the host's own-mech FIRE events matched to a predicted one)
+  // [C26] Defense loopback test: host + 2 clients + 1 bot ally
+  testDefenseSeconds: 50,   // simulated length (the first wave starts after waves.firstBreak)
+  testDefenseLeaveAt: 35,   // client 2 leaves then (its mech goes to a bot ally)
+  testDefenseDetSeconds: 25,   // length of the two determinism runs
+  testMonsterPosM: 0.6,     // a client's snapshot monster vs. the host's state at that tick (m; quantisation is 1 cm)
+  testDefenseFastStart: 3,  // s of the first break in the test (the data's firstBreak would idle most of the run)
+  // [C26] waves.portals in the test: one more portal per wave even with 4 mechs (the data opens all 4 at once), so
+  // openMask changes and PORTAL_OPEN travels during the run
+  testDefensePortals: Object.freeze({ base: 1, perExtraMech: 0, perWaves: 1 }),
 };

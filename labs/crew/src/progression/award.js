@@ -6,6 +6,7 @@
 //   if (award) updatePilot((p) => { p.xp = award.gain.xp; });
 import { ROUND_RESULT } from '../config/loadout.js';
 import { applyXp, computeXp, unlocksBetween } from './progression.js';
+import { defenseXp, isDefenseResult } from './defense.js';   // [C26]
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** balance.modes id of the targets play (result.mode); outside a mission it is training (data.freeTargetsXp) */
@@ -44,7 +45,9 @@ export function roundAward(data, result, {
 } = {}) {
   if (!data || !isObj(result) || !roundGivesXp(data, result, mission)) return null;
   const difficulty = typeof result.difficulty === 'string' ? result.difficulty : null;
-  const xpResult = computeXp(data, { stats: roundXpStats(result), success: success === true, firstClear: firstClear === true, difficulty });
+  // [C26] Defense: XP of the own monster kills + the wave bonus (no part / mech kill / win XP)
+  const xpResult = isDefenseResult(result) ? defenseXp(data, result)
+    : computeXp(data, { stats: roundXpStats(result), success: success === true, firstClear: firstClear === true, difficulty });
   const gain = applyXp(data, xp, xpResult.total);
   const unlocks = gain.levelsGained > 0 && faction ? unlocksBetween(data, faction, gain.before.level, gain.after.level, catalog) : [];
   return { xp: xpResult, gain, unlocks };

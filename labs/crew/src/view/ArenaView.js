@@ -16,17 +16,27 @@ import { EV, EV_FLAG } from '../sim/events.js';
 import { TEAM } from '../sim/world.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { Rng } from '../sim/Rng.js';
+import { PHASE } from '../sim/ArenaSim.js';   // [C21] round over: draw the frozen state still
 import { TargetsView } from './TargetsView.js';
 import { EffectsView } from './EffectsView.js';
 import { MechsView } from './MechsView.js';
 import { CockpitFrame } from './CockpitFrame.js';
 import { CockpitConsole } from './CockpitConsole.js';
 import { MapObjectModels, rectFromBox } from './assets/MapObjectModels.js';
+// [C28] big maps (data/arenas/<id>.json with `planet` + pieces / ground): planet look, ground, RTS buildings
+import { MapWorld, loadMapData } from './assets/MapWorld.js';
 import { ArmsView } from './cockpit/ArmsView.js';
 import { cockpitScreens } from './cockpit/screens.js';
 import { disposeCockpitModels, hasCockpitModels, loadCockpitModels } from './cockpit/cockpitModels.js';
 // [C10] own config area; to be re-exported through src/config.js by the coordinator (docs/notes/c10-cockpit.md)
 import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS } from '../config/cockpit.js';
+// [C25] Defense mode: monsters, portals, the building; the lock marker on a monster; the overview while waiting to respawn
+import { DEFENSE_VIEW, DEFENSE_SCENE } from '../config.js';
+import { MonstersView } from './MonstersView.js';
+import { DefenseSceneView } from './DefenseSceneView.js';
+import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from '../sim/monsterRef.js';
+import { LOCK } from '../sim/lock.js';
+import { MONSTER_STATE } from '../sim/monsters.js';
 
 
 // scratch
@@ -81,6 +91,9 @@ export class ArenaView {
     const sun = new THREE.DirectionalLight(v.sunColor, v.sunIntensity);
     sun.position.set(v.sunDir.x, v.sunDir.y, v.sunDir.z);
     this.scene.add(hemi, sun);
+    this.hemi = hemi;          // [C28] a big map retunes them (MapWorld)
+    this.sun = sun;
+    this.mapWorld = null;
 
     // the view's own PRNG (camera shake, sparks, debris): repeatable, and never the simulation's generator
     this.rng = new Rng(v.viewSeed);
@@ -89,11 +102,18 @@ export class ArenaView {
     this.effects = new EffectsView(this.scene, sim, cfg.fx, effectScale, this.rng);
     this.mechs = new MechsView(this.scene, sim, cfg.mechView, cfg.mech, this.rng,
       models ? { library: models.library, types: models.mechTypes } : null);
-    if (models) {
-      models.library.loadMapObjects()
-        .then(() => this.applyMapModels(models.library, models.arenaId))
-        .catch((err) => console.warn('[crew] map objects not loaded', err));
+    // [C25] Defense (sim.world.defense): monsters, portals and the building (its grey obstacle box is hidden)
+    this.monsters = null;
+    this.defenseScene = null;
+    if (sim.world.defense && sim.monsters) {
+      this.monsters = new MonstersView(this.scene, sim, { cfg: DEFENSE_VIEW, effects: this.effects, rng: this.rng });
+      this.defenseScene = new DefenseSceneView(this.scene, sim, { cfg: DEFENSE_SCENE, effects: this.effects, rng: this.rng });
     }
+    this.overview = false;     // [C25] solo, waiting for the respawn: orbit camera around the building
+    this.overviewYaw = 0;
+    this.slamSlot = -1;        // [C25] last area strike seen (one dust burst per strike)
+    this.slamTick = -1;
+    if (models) this.loadWorld(models);
     // C12: team* materials of the cockpit models (arms, console, frame) take the own team's paint, as in the RTS
     const teamColors = cfg.mechView?.modelTeamColors;
     const teamColor = teamColors?.[sim.player.team] ?? teamColors?.[0] ?? null;
@@ -122,6 +142,10 @@ export class ArenaView {
 
     // enemy markers for the HUD, one per mech (index = mech index): on screen + in line of sight, CSS px
     this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0 }));
+    // [C25] one more entry after the mechs (index sim.mechs.length): the locked monster (HudDefense draws its bracket;
+    // `height` = its height in m). HudCombat only reads the mech indices, so the extra entry is invisible to it.
+    this.monsterMarkerIndex = sim.mechs.length;
+    if (this.monsters) this.markers.push({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0, height: 0 });
     this.markerLos = new Uint8Array(sim.mechs.length);
     this.losTimer = 0;
     this.losHit = createHit();
@@ -147,6 +171,7 @@ export class ArenaView {
     this.groundMat = new THREE.MeshLambertMaterial({ color: v.groundColor });
     const ground = new THREE.Mesh(this.groundGeo, this.groundMat);
     ground.rotation.x = -Math.PI / 2;
+    this.ground = ground;      // [C28] hidden under a big map's own ground
     this.grid = new THREE.GridHelper(size, Math.round(size / v.gridStep), v.gridColor, v.gridColor);
     this.grid.position.y = v.gridLift;
 
@@ -164,10 +189,49 @@ export class ArenaView {
     };
     for (const b of arena.obstacles) put(b, v.obstacleColor);
     for (const b of arena.walls) put(b, v.wallColor);
+    // [C25] the Defense building is drawn by DefenseSceneView: its box (o.core) stays out of the batch
+    if (this.sim.world.defense) {
+      _m.makeScale(0, 0, 0);
+      for (let k = 0; k < arena.obstacles.length; k++) if (arena.obstacles[k].core) this.boxes.setMatrixAt(k, _m);
+    }
     this.boxes.instanceMatrix.needsUpdate = true;
     if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
     this.boxes.computeBoundingSphere();
     this.scene.add(ground, this.grid, this.boxes);
+  }
+
+  /**
+   * [C28] The look of the arena: a big map (arena data with `planet` + pieces / ground) gets MapWorld (planet light,
+   * ground, buildings of the data's pieces); any other arena (or a failed load) the C2M map objects in its boxes.
+   */
+  async loadWorld(models) {
+    let data = null;
+    try {
+      data = await loadMapData(models.arenaId);
+    } catch (err) {
+      console.warn('[crew] big-map data not loaded', err);
+    }
+    if (this.disposed) return;
+    if (!data) {
+      models.library.loadMapObjects()
+        .then(() => this.applyMapModels(models.library, models.arenaId))
+        .catch((err) => console.warn('[crew] map objects not loaded', err));
+      return;
+    }
+    const obstacles = this.sim.world.arena.obstacles;
+    this.mapWorld = new MapWorld({
+      scene: this.scene, renderer: this.renderer, data, library: models.library,
+      lights: { hemi: this.hemi, sun: this.sun },
+      onGround: () => { this.ground.visible = false; this.grid.visible = false; },
+      onPieces: ({ edge }) => {
+        if (this.disposed) return;
+        if (edge) { this.boxes.visible = false; return; }   // the edge pieces stand in for the outer walls too
+        _m.makeScale(0, 0, 0);
+        for (let i = 0; i < obstacles.length; i++) this.boxes.setMatrixAt(i, _m);   // obstacles come first
+        this.boxes.instanceMatrix.needsUpdate = true;
+        this.boxes.computeBoundingSphere();
+      },
+    });
   }
 
   /**
@@ -177,7 +241,10 @@ export class ArenaView {
   applyMapModels(library, arenaId) {
     if (this.disposed || this.mapBuilt) return;
     const obstacles = this.sim.world.arena.obstacles;
-    this.mapBuilt = new MapObjectModels(library, { seed: arenaId }).build(obstacles.map(rectFromBox), { parent: this.scene });
+    // [C25] the Defense building (o.core) is no map object: DefenseSceneView draws it
+    const rects = [];
+    for (const o of obstacles) if (!o.core) rects.push(rectFromBox(o));
+    this.mapBuilt = new MapObjectModels(library, { seed: arenaId }).build(rects, { parent: this.scene });
     if (!this.mapBuilt) return;
     _m.makeScale(0, 0, 0);
     for (let i = 0; i < obstacles.length; i++) this.boxes.setMatrixAt(i, _m);   // obstacles come first in buildStatic
@@ -201,6 +268,9 @@ export class ArenaView {
     this.console.reset();
     this.arms.reset();
     this.prevYaw = NaN;
+    this.monsters?.reset();      // [C25]
+    this.defenseScene?.reset();
+    this.overview = false;
     this.setSpectate(-1);
   }
 
@@ -213,7 +283,15 @@ export class ArenaView {
     if (next === this.spectate) return;
     this.spectate = next;
     this.specSnap = true;
-    this.frame.group.visible = next < 0;
+    this.frame.group.visible = next < 0 && !this.overview;
+  }
+
+  /** [C25] Solo overview of the building while waiting for the respawn (the cockpit layers hide meanwhile) */
+  setOverview(on) {
+    if (on === this.overview) return;
+    this.overview = on;
+    this.specSnap = true;
+    this.frame.group.visible = this.spectate < 0 && !on;
   }
 
   /** Screen size in CSS px (after renderer.setSize and the control layout update) */
@@ -277,6 +355,39 @@ export class ArenaView {
         break;
       default: break;
     }
+    if (this.monsters) this.onDefenseEvent(e, me);
+  }
+
+  /** [C25] Defense events: monsters / portals / building react; strikes on (or near) the own mech jolt the cockpit */
+  onDefenseEvent(e, me) {
+    this.monsters.onEvent(e);
+    this.defenseScene.onEvent(e);
+    const fx = this.cfg.fx;
+    switch (e.type) {
+      case EV.MONSTER_ATTACK: {
+        if (e.b >= -1) this.effects.burst(e.x, e.y, e.z, fx.sparksPerMelee);   // hit a mech (>= 0) / the building (-1)
+        const m = this.sim.monsters.list[e.a];
+        const t = m ? this.sim.world.defense.types[m.type] : null;
+        // an area strike (boss) shakes everyone near it; any strike on the own mech shakes the cockpit
+        let near = false;
+        // an area strike sends one event per body it hit: the dust / shake once per monster and tick
+        const first = e.a !== this.slamSlot || this.sim.tick !== this.slamTick;
+        this.slamSlot = e.a; this.slamTick = this.sim.tick;
+        if (t?.attack.area && first) {
+          const p = this.sim.player;
+          const reach = (m.radius + t.attack.range) * DEFENSE_VIEW.slamShakeReachShare;
+          near = (p.x - m.x) * (p.x - m.x) + (p.z - m.z) * (p.z - m.z) <= reach * reach;
+          this.effects.smoke(m.x, 0.5, m.z, DEFENSE_VIEW.slamDust, DEFENSE_VIEW.slamDustSize);
+        }
+        if (near || e.b === me) this.shakeTimer = this.cfg.view.shakeSeconds;
+        break;
+      }
+      case EV.MONSTER_BLOCKED:
+        this.effects.burst(e.x, e.y, e.z, fx.sparksPerShield);
+        if (e.a === me) { this.shakeTimer = this.cfg.view.shakeSeconds * DEFENSE_VIEW.blockedShakeShare; this.arms.onHit(); }
+        break;
+      default: break;
+    }
   }
 
   /**
@@ -313,6 +424,32 @@ export class ArenaView {
       mk.dist = dist;
       mk.pxPerM = dist > 0 ? this.focalPx / dist : 0;
     }
+    if (this.monsters) this.updateMonsterMarker(alpha);
+  }
+
+  /** [C25] The locked monster's bracket (markers[monsterMarkerIndex]): projected aim point while the lock holds */
+  updateMonsterMarker(alpha) {
+    const mk = this.markers[this.monsterMarkerIndex];
+    mk.on = false;
+    const p = this.sim.player;
+    if (!p.alive || p.lockState === LOCK.NONE || !isMonsterRef(p.lockTarget)) return;
+    const slot = monsterSlot(this.sim, monsterIdOf(p.lockTarget));
+    if (slot < 0) return;
+    const m = this.sim.monsters.list[slot];
+    if (m.state === MONSTER_STATE.DYING) return;
+    const x = lerp(m.prevX, m.x, alpha);
+    const z = lerp(m.prevZ, m.z, alpha);
+    const y = monsterAimY(this.sim, m);
+    _v.set(x, y, z).project(this.camera);
+    if (_v.z < -1 || _v.z > 1 || _v.x < -1 || _v.x > 1 || _v.y < -1 || _v.y > 1) return;
+    const cam = this.camera.position;
+    const dist = Math.hypot(x - cam.x, y - cam.y, z - cam.z);
+    mk.on = true;
+    mk.x = (_v.x + 1) * 0.5 * this.width;
+    mk.y = (1 - _v.y) * 0.5 * this.height;
+    mk.dist = dist;
+    mk.pxPerM = dist > 0 ? this.focalPx / dist : 0;
+    mk.height = m.height;
   }
 
   /** Offset of the aim target from the crosshair in CSS px (HUD marker); written into out { markerX, markerY } */
@@ -333,14 +470,19 @@ export class ArenaView {
   render(dt, alpha, aim, levers) {
     const v = this.cfg.view;
     const p = this.sim.player;
+    // [C21] round over: the simulation no longer steps (prev* stay one tick behind, speeds frozen) while the drivers'
+    // alpha still runs 0..1 every tick - the extrapolated own eye and the interpolated world jumped back and forth and
+    // the walk bob kept rocking ("the map wobbles" after the round end). The frozen state is drawn as it is.
+    const frozen = this.sim.phase !== PHASE.PLAYING;
+    if (frozen) alpha = 1;
     // own mech at the present like the predicted legs: last tick's displacement carried on (no jitter at walls)
-    const x = p.x + (p.x - p.prevX) * alpha;
-    const z = p.z + (p.z - p.prevZ) * alpha;
+    const x = frozen ? p.x : p.x + (p.x - p.prevX) * alpha;
+    const z = frozen ? p.z : p.z + (p.z - p.prevZ) * alpha;
     const torsoYaw = aim.torsoYaw;
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye);
 
     // walk bob (settings.controls.walkBob): a dip per step, slight roll
-    const speed = Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
+    const speed = frozen ? 0 : Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
     this.bobPhase += (speed * dt * Math.PI) / v.bobStepLength;
     // the gyroscope aims with the phone: a bobbing view would fight the tilt (block C4)
     const gyroDamp = this.controls.gyroMode && this.controls.gyroMode !== 'off' ? v.gyroBobDamp : 1;
@@ -358,7 +500,8 @@ export class ArenaView {
 
     // own mech destroyed: the cockpit sinks and rolls over
     let dropY = 0, deathRoll = 0, deathPitch = 0;
-    if (!p.alive) {
+    if (p.alive) this.deathTime = 0;   // [C25] respawned (Defense): the next death sinks from the start again
+    else {
       this.deathTime += dt;
       const t = clamp(this.deathTime / v.deathSeconds, 0, 1);
       const e = t * t * (3 - 2 * t);
@@ -367,8 +510,14 @@ export class ArenaView {
       deathPitch = v.deathPitchDeg * DEG_TO_RAD * e;
     }
 
+    // [C25] solo Defense: after the own wreck sank, the building from above until the respawn (nobody to watch)
+    const ov = DEFENSE_SCENE.overview;
+    this.setOverview(this.monsters !== null && !p.alive && this.spectate < 0 && !frozen && !!this.sim.core
+      && this.deathTime >= v.deathSeconds + ov.afterDeathSeconds);
     if (this.spectate >= 0) {
       this.spectatorCamera(dt, alpha);   // [C20] the own mech is a wreck: chase camera behind the watched mech
+    } else if (this.overview) {
+      this.overviewCamera(dt);
     } else {
       this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy - dropY, _eye.z + sz);
       this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
@@ -386,8 +535,13 @@ export class ArenaView {
 
     this.targets.update(dt, alpha);
     this.mechs.update(dt, alpha);
+    if (this.monsters) {   // [C25]
+      this.monsters.update(dt, alpha, this.camera, frozen);
+      this.defenseScene.update(dt, frozen);
+    }
     this.effects.update(dt, alpha);
-    if (this.spectate >= 0) for (const mk of this.markers) mk.on = false;   // [C20] nothing to lock as a spectator
+    // [C20] nothing to lock as a spectator ([C25] nor from the building overview)
+    if (this.spectate >= 0 || this.overview) for (const mk of this.markers) mk.on = false;
     else this.updateMarkers(dt, alpha);
     this.console.update(dt, levers);
     this.draw();
@@ -426,6 +580,24 @@ export class ArenaView {
     const dx = x - this.specX, dz = z - this.specZ;
     this.camera.position.set(this.specX, this.specY, this.specZ);
     this.camera.rotation.set(Math.atan2(ly - this.specY, Math.hypot(dx, dz)), yawOf(dx, dz), 0);
+    this.camera.updateMatrixWorld();
+  }
+
+  /** [C25] Slow orbit around the building, looking at it (solo Defense, waiting for the respawn) */
+  overviewCamera(dt) {
+    const ov = DEFENSE_SCENE.overview;
+    const core = this.sim.core;
+    if (this.specSnap) {   // start behind the own wreck, as seen from the building
+      const p = this.sim.player;
+      this.overviewYaw = Math.atan2(p.x - core.x, p.z - core.z);
+      this.specSnap = false;
+    }
+    this.overviewYaw += ov.orbitDegPerSec * DEG_TO_RAD * dt;
+    const cx = core.x + Math.sin(this.overviewYaw) * ov.distance;
+    const cz = core.z + Math.cos(this.overviewYaw) * ov.distance;
+    const ly = core.h * ov.lookShare;
+    this.camera.position.set(cx, ov.height, cz);
+    this.camera.rotation.set(Math.atan2(ly - ov.height, ov.distance), yawOf(core.x - cx, core.z - cz), 0);
     this.camera.updateMatrixWorld();
   }
 
@@ -491,7 +663,7 @@ export class ArenaView {
     r.autoClear = false;
     r.clear();
     r.render(this.scene, this.camera);
-    if (this.spectate >= 0) return;   // [C20] spectator: the world only (no own arms, no console)
+    if (this.spectate >= 0 || this.overview) return;   // [C20] spectator ([C25] overview): the world only
     // the arms over the world (never cut by walls); hidden behind a closing viewport shutter. [C17] Own camera: same
     // pose / fov, near plane close to the eye (the forearm comes ~0.14 m in front of it)
     if (this.frame.shutter <= 0) {
@@ -508,6 +680,10 @@ export class ArenaView {
     this.mapBuilt = null;
     this.targets.dispose();
     this.mechs.dispose();
+    this.monsters?.dispose();      // [C25] before the effects they feed
+    this.defenseScene?.dispose();
+    this.monsters = null;
+    this.defenseScene = null;
     this.effects.dispose();
     this.frame.dispose();
     this.console.dispose();

@@ -38,7 +38,7 @@ import {
   BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW, INGAME_SETTINGS,
 } from '../config.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
-import { onSettingsChange, getControls, getProgress } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
+import { onSettingsChange, getControls, getProgress, getActivePilot } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
 import { resolveKeybindings } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs
 import { hangarDataNow } from '../ui/HangarContext.js';
 import { partName } from '../ui/HangarFormat.js';
@@ -47,6 +47,7 @@ import { BootView } from '../view/BootView.js';
 import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch } from '../sim/match.js';
+import { DEFENSE_PHASE } from '../sim/defense.js';   // [C26] waves cleared for the round result
 import { mergeBalancePatch } from '../loadout/convert.js';
 import { DEG_TO_RAD, angleDiff } from '../sim/math.js';
 import { LocalDriver, HostDriver, ClientDriver, prepareNetMatch } from './NetArena.js';
@@ -64,6 +65,7 @@ import { PauseSettings } from './PauseSettings.js';
 const ARENA_SPECTATE = ARENA_VIEW.spectate;   // [C20] spectator camera / timing (src/config/arena.js)
 
 const BALANCE_URL = new URL('../../data/balance.json', import.meta.url);
+const DEFENSE_URL = new URL('../../data/defense.json', import.meta.url);   // [C24] read by the simulation as balance.defense
 const MS = 1000;   // ms per second ([C9] fail-exit timer)
 
 /** A fresh seed per round (outside the simulation, which never touches crypto / Math.random) */
@@ -173,6 +175,7 @@ export async function mountArena({
       boot.step('sensors', 0.4);
       match = resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions);
       arenaData = await loadJson(arenaUrl(match.arena));
+      if (match.coop) balance = { ...balance, defense: await loadJson(DEFENSE_URL) };   // [C24] Defense: monsters, waves
       boot.step('sensors', 0.8);
     }
 
@@ -221,10 +224,18 @@ export async function mountArena({
   let sceneShown = false;     // [C19] the arena has drawn the 3D cockpit once: the boot overlay drops its DOM plates
   const onSceneChange = () => { needsDraw = true; };   // [C19] the boot sequence moved the 3D shutter / cabin power
   let roundOverShown = false;
+  let decidedResult = null;  // [C26] Defense: result of the game whose building fell (until the next round starts)
+  const earlierRounds = [];  // [C26] Defense: results of earlier games of this arena (restarts) - paid at exit with the last
+  // [C26] network client: the host restarted a game that was not decided - keep its result before the mirror resets
+  if (driver.mirror && sim.defense) {
+    driver.mirror.onBeforeReset = () => { if (!decidedResult) earlierRounds.push(roundResult()); };
+  }
   let ended = false;         // network: the match is over for good (host left / ended it): only Exit remains
   let spectateTap = false;   // [C20] a tap while watching: the next mech
   // [C20] spectator banner names, once per mech (no string per frame): pilot names / bots numbered by mech index
   const mechNames = sim.mechs.map((m, i) => (isNet && netSetup?.names?.[i]) || tr('arena.spectate.bot', { n: i }));
+  // [C26] scoreboard row of the player offline: the active pilot's name (fallback "Pilot 1"); network: its lobby name
+  const pilotName = getActivePilot()?.name || tr('pilot.defaultName', { n: 1 });
 
   const controller = new PlayerController(sim.player.def, ARENA_INPUT.maxAimLeadDeg * DEG_TO_RAD, controls.legsMode);
   controller.reset(sim.player);
@@ -384,7 +395,7 @@ export async function mountArena({
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
-    overlay.showPause({ canRestart });
+    overlay.showPause({ canRestart, ...(sim.defense ? { scoreboard: scoreboard(), defense: defenseInfo() } : null) });   // [C26]
     if (!isNet) audio.pause();   // network: the match goes on, so do its sounds
     needsDraw = true;
   }
@@ -408,6 +419,7 @@ export async function mountArena({
 
   /** View, HUD, controller and sounds back to the round start (a new round of the own or the host's simulation) */
   function resetRound() {
+    if (decidedResult) { earlierRounds.push(decidedResult); decidedResult = null; }   // [C26] paid at exit
     controller.reset(sim.player);
     view.reset();
     hud.reset();
@@ -467,6 +479,7 @@ export async function mountArena({
   function exitArena() {
     if (disposed || exiting) return;
     const result = roundResult();   // read before the shutdown (dispose comes after onExit)
+    if (result.defense && earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();   // [C26] restarted games
     if (boot.phase !== BOOT_PHASE.OPEN) { onExit?.(result); return; }   // still starting / already powered down: leave at once
     exiting = true;
     settingsLayer.close();   // [C11]
@@ -481,6 +494,7 @@ export async function mountArena({
   /** Restart (pause menu / round over): single player = new round; host = next round for everyone */
   function restart() {
     if (disposed || ended || !canRestart) return;
+    if (sim.defense && !decidedResult) earlierRounds.push(roundResult());   // [C26] restarted mid-game = left: still paid
     driver.restart(newSeed());
     resetRound();
   }
@@ -490,28 +504,56 @@ export async function mountArena({
     const s = sim.stats;
     return {
       result: sim.result, mode: match.mode, seconds: sim.roundSeconds(), net: isNet,
-      // [C15] XP multiplier: the match's AI level (null = network game -> progression defaultDifficulty)
-      difficulty: isNet ? null : match.difficulty,
+      // [C15] XP multiplier: the match's AI level (null = network game -> progression defaultDifficulty);
+      // [C26] Defense: the lobby's / menu's difficulty also over the network (it is the monsters' level)
+      difficulty: isNet && !match.coop ? null : match.difficulty,
       // kills = mechs + targets (missions.js goal / reward, as before C15); the rest: pilot XP (src/progression)
       stats: { kills: s.kills + (s.targetsDestroyed ?? 0), partsDestroyed: s.partsDestroyed, damageDealt: s.damageDealt, damageTaken: s.damageTaken,
         shots: s.shots, hits: s.hits, mechKills: s.kills, targetsDestroyed: s.targetsDestroyed ?? 0,
         partsLegs: s.partsLegs ?? 0, partsTorso: s.partsTorso ?? 0, partsArm: s.partsArm ?? 0 },
+      ...(sim.defense ? { defense: defenseResult() } : null),   // [C26] Defense rewards / summary (src/progression/defense.js)
     };
   }
 
-  /** Network round over: one row per mech (name or bot, team, kills, damage dealt, alive) */
+  /**
+   * [C26] The Defense part of the round result: wave reached / cleared, the own mech's kills (by monster type id), bosses,
+   * monster XP / credits of its kills, damage to monsters, deaths, + data/defense.json rewards (wave bonus).
+   */
+  function defenseResult() {
+    const d = sim.defense, s = sim.stats;
+    const types = sim.world.defense.types;
+    const killsByType = {};
+    const byType = s.monsterKillsByType;
+    if (byType) for (let i = 0; i < byType.length && i < types.length; i++) if (byType[i] > 0) killsByType[types[i].id] = byType[i];
+    return {
+      wave: d.wave,
+      wavesCleared: Math.max(0, d.phase === DEFENSE_PHASE.BREAK ? d.wave : d.wave - 1),
+      kills: s.monsterKills ?? 0, bossKills: s.bossKills ?? 0, killsByType,
+      monsterXp: s.monsterXp ?? 0, monsterCredits: s.monsterCredits ?? 0,
+      damage: Math.round(s.monsterDamage ?? 0), deaths: s.deaths ?? 0,
+      rewards: balance.defense?.rewards ?? null,
+    };
+  }
+
+  /** Network round over: one row per mech (name or bot, team, kills, damage dealt, alive); [C26] Defense: monster numbers */
   function scoreboard() {
     const rows = [];
     for (let i = 0; i < sim.mechs.length; i++) {
       const m = sim.mechs[i];
-      const name = netSetup.names[i] || tr('net.lobby.bot');
+      // [C21] bots numbered as the spectator shows them ("Bot 3"); [C26] the player's row: "Pilot 1 (ty)"
+      const name = i === sim.playerIndex ? `${isNet ? mechNames[i] : pilotName} ${tr('net.lobby.you')}` : mechNames[i];
       rows.push({ name, team: m.team, kills: m.stats.kills, damage: m.stats.damageDealt, alive: m.alive,
         me: i === sim.playerIndex,
         killer: m.alive ? -1 : m.killer,   // [C20] row index of who destroyed this mech (-1 = standing / unknown)
-        winner: i === sim.winnerMech });   // [C20] free for all: the last mech standing
+        winner: i === sim.winnerMech,      // [C20] free for all: the last mech standing
+        monsterKills: m.stats.monsterKills ?? 0, monsterDamage: Math.round(m.stats.monsterDamage ?? 0),   // [C26]
+        deaths: m.stats.deaths ?? 0 });
     }
     return rows;
   }
+
+  /** [C26] Defense scoreboard info for the pause / round-over card: { wave } (null outside Defense) */
+  function defenseInfo() { return sim.defense ? { wave: sim.defense.wave } : null; }
 
   function showRoundOver() {
     roundOverShown = true;
@@ -522,9 +564,13 @@ export async function mountArena({
     setRegulationActive(false);
     // [C9] the systems power down first (destroyed: alarm), the result card comes when the shutter is closed
     const seq = boot;
+    if (sim.defense) decidedResult = roundResult();   // [C26] the building fell: these rewards are due even after a restart
     seq.shutdown(sim.player.alive ? 'roundEnd' : 'destroyed').then(() => {
       if (disposed || seq !== boot || !roundOverShown || exiting) return;   // a new round / exit came first
-      if (!isNet) overlay.showRoundOver(sim);
+      if (sim.defense) {   // [C26] Defense (single player and network): defenders' scoreboard + the wave reached
+        overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
+          defense: defenseInfo() });
+      } else if (!isNet) overlay.showRoundOver(sim);
       else overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
         loseKey: 'net.over.lose' });
       needsDraw = true;

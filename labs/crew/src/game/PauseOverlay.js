@@ -3,6 +3,8 @@
 //   round over: result (victory / mech destroyed), round stats, Restart · Exit
 //   network (block C7): pause / round over without Restart on a client, scoreboard per team, a message with Exit only
 //   block C20: free-for-all scoreboard (one list, the winner first) and who destroyed each wreck
+//   block C26: Defense - pause and round over list the defenders (monster kills · damage to monsters · deaths) and the
+//   wave reached; the round-over title says the building fell at wave n
 // Large touch targets; texts only through t(key).
 
 import { el } from '../view/dom.js';
@@ -46,12 +48,19 @@ export class PauseOverlay {
 
   get visible() { return this.mode !== null; }
 
-  /** @param {{ canRestart?: boolean }} [o] canRestart false = no Restart button (network client) */
-  showPause({ canRestart = true } = {}) {
+  /**
+   * @param {{ canRestart?: boolean, scoreboard?: Array|null, defense?: { wave: number }|null }} [o] canRestart false = no
+   *   Restart button (network client); [C26] Defense: scoreboard of the defenders + the wave reached
+   */
+  showPause({ canRestart = true, scoreboard = null, defense = null } = {}) {
     this.mode = 'pause';
     this.title.textContent = this.t('arena.pause.title');
     this.stats.textContent = '';
     this.stats.style.display = 'none';
+    if (defense && scoreboard) {
+      this.#defenseBoard(scoreboard, defense);
+      this.stats.style.display = '';
+    }
     this.resumeBtn.style.display = '';
     if (this.settingsBtn) this.settingsBtn.style.display = '';
     this.restartBtn.style.display = canRestart ? '' : 'none';
@@ -69,7 +78,7 @@ export class PauseOverlay {
    *   network match (block C7): canRestart false = only the host starts the next round (note says so),
    *   scoreboard = one row per mech (by team), loseKey = title of a lost round
    */
-  showRoundOver(sim, { canRestart = true, note = '', scoreboard = null, loseKey = 'arena.over.title' } = {}) {
+  showRoundOver(sim, { canRestart = true, note = '', scoreboard = null, loseKey = 'arena.over.title', defense = null } = {}) {
     this.mode = 'over';
     const t = this.t;
     const s = sim.stats;
@@ -78,6 +87,19 @@ export class PauseOverlay {
     const time = `${Math.floor(secs / secondsPerMinute)}:${String(secs % secondsPerMinute).padStart(2, '0')}`;
     this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : loseKey);
     this.stats.textContent = '';
+    if (defense) {   // [C26] Defense: the building fell - the wave reached, the defenders, the own monster numbers
+      this.title.textContent = t('defense.coreDestroyed', { n: defense.wave });   // key proposed by C24 (C25 adds it)
+      if (scoreboard) this.#defenseBoard(scoreboard, defense);
+      this.#lines([
+        [t('defense.stat.kills'), String(s.monsterKills ?? 0)],
+        [t('defense.stat.bosses'), String(s.bossKills ?? 0)],
+        [t('defense.stat.damage'), String(Math.round(s.monsterDamage ?? 0))],
+        [t('defense.stat.deaths'), String(s.deaths ?? 0)],
+        [t('arena.hud.time'), time],
+      ]);
+      this.#finishOver(note, canRestart);
+      return;
+    }
     if (scoreboard) this.#scoreboard(scoreboard, sim.match?.ffa === true);
     const lines = [
       [t('arena.hud.kills'), String(s.kills + (s.targetsDestroyed ?? 0))],
@@ -88,11 +110,21 @@ export class PauseOverlay {
       [t('arena.over.partsDestroyed'), String(s.partsDestroyed)],
       [t('arena.hud.time'), time],
     ];
+    this.#lines(lines);
+    this.#finishOver(note, canRestart);
+  }
+
+  /** Label / value rows into the stats box */
+  #lines(lines) {
     for (const [label, value] of lines) {
       const row = el('div', 'smc-row', this.stats);
       el('span', 'smc-label', row, label);
       el('span', '', row, value);
     }
+  }
+
+  /** Round-over card: the note, buttons (no Continue / Settings), shown with the focus on Restart or Exit */
+  #finishOver(note, canRestart) {
     if (note) el('div', 'smc-row', this.stats, note);
     this.stats.style.display = '';
     this.resumeBtn.style.display = 'none';
@@ -100,6 +132,24 @@ export class PauseOverlay {
     this.restartBtn.style.display = canRestart ? '' : 'none';
     this.root.classList.add('smc-on');
     (canRestart ? this.restartBtn : this.exitBtn).focus({ preventScroll: true });
+  }
+
+  /**
+   * [C26] Defense scoreboard: the wave reached, then the defenders (one list, by monster kills): pilot · kills ·
+   * damage to monsters · deaths. Rows from Arena.js scoreboard() (monsterKills, monsterDamage, deaths).
+   */
+  #defenseBoard(rows, defense) {
+    const t = this.t;
+    this.#lines([[t('defense.score.wave'), String(defense.wave)]]);
+    const head = el('div', 'smc-row', this.stats);
+    el('span', 'smc-label', head, t('defense.score.defenders'));
+    el('span', 'smc-label', head, t('defense.score.columns'));
+    const order = rows.slice().sort((a, b) => (b.monsterKills - a.monsterKills) || (b.monsterDamage - a.monsterDamage));
+    for (const r of order) {
+      const row = el('div', 'smc-row', this.stats);
+      el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}`);
+      el('span', '', row, `${r.monsterKills ?? 0} · ${Math.round(r.monsterDamage ?? 0)} · ${r.deaths ?? 0}`);
+    }
   }
 
   /** Network match: a message with only Exit (the host left, the host ended the match) */

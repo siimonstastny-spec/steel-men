@@ -112,10 +112,16 @@ export function createMech(spawn, index) {
     // round statistics of this mech (block C4b; sim.stats = mech 0's, plus ticks). Hits count every body / target hit,
     // kills / damageDealt / partsDestroyed only against the other team. Block C15: kills = enemy mechs only,
     // targetsDestroyed = test-arena targets; partsDestroyed = partsLegs + partsTorso + partsArm (flat numbers, by role).
+    // Block C24 (Defense): monsterKills / bossKills = monsters / bosses this mech killed (last hit), monsterDamage = damage
+    // it dealt to monsters, monsterXp / monsterCredits = the killed monsters' xp / credits x their tier's reward (block
+    // C26 pays them), deaths = times it was destroyed. Per type / tier counts: stats.monsterKillsByType[type] /
+    // monsterKillsByTier[tier] (arrays added by the Defense mode only, src/sim/defense.js).
     stats: {
       shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0,
       targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0,
+      monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0,
     },
+    protect: 0,           // block C24: s of damage protection left after a respawn (damage.js ignores hits meanwhile)
   };
   return m;
 }
@@ -124,6 +130,9 @@ export function createMech(spawn, index) {
 export function resetMechStats(s) {
   s.shots = 0; s.hits = 0; s.kills = 0; s.damageTaken = 0; s.damageDealt = 0; s.partsDestroyed = 0;
   s.targetsDestroyed = 0; s.partsLegs = 0; s.partsTorso = 0; s.partsArm = 0;
+  s.monsterKills = 0; s.bossKills = 0; s.monsterDamage = 0; s.monsterXp = 0; s.monsterCredits = 0; s.deaths = 0;
+  if (s.monsterKillsByType) s.monsterKillsByType.fill(0);
+  if (s.monsterKillsByTier) s.monsterKillsByTier.fill(0);
 }
 
 function updateFrames(m) {
@@ -132,7 +141,11 @@ function updateFrames(m) {
   m.torsoCos = Math.cos(t); m.torsoSin = Math.sin(t);
 }
 
-export function resetMech(m) {
+/**
+ * Puts a mech back to its spawn, whole (round start). keepStats = keep its round statistics (block C24: a respawn in the
+ * Defense mode); energy / shield: energy.js resetEnergy.
+ */
+export function resetMech(m, keepStats = false) {
   const s = m.spawn;
   const def = m.def;
   m.x = m.prevX = s.x;
@@ -152,6 +165,7 @@ export function resetMech(m) {
   m.killer = -1;
   m.lastHitTick = -1;
   m.lastHitBy = -1;
+  m.protect = 0;
   for (const a of m.arms) {
     a.alive = true;
     a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0;
@@ -160,7 +174,7 @@ export function resetMech(m) {
     a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
   }
   resetLock(m);
-  resetMechStats(m.stats);
+  if (!keepStats) resetMechStats(m.stats);
   updateFrames(m);   // energy / shield: energy.js resetEnergy (needs the world, called by ArenaSim.reset)
 }
 
@@ -289,6 +303,15 @@ function collideBody(sim, p) {
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
     if (o !== p) pushCircleOutOfCircle(p, r, o.x, o.z, r);
+  }
+  // block C24: heavy monsters (brutes, bosses) push mechs aside; the others give way themselves (monsters.js)
+  const pool = sim.monsters;
+  if (pool) {
+    const list = pool.list;
+    for (let i = 0; i < list.length; i++) {
+      const mo = list[i];
+      if (mo.alive && mo.heavy) pushCircleOutOfCircle(p, r, mo.x, mo.z, mo.radius);
+    }
   }
   const lim = arena.half - r;
   p.x = clamp(p.x, -lim, lim);
