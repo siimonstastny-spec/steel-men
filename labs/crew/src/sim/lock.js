@@ -1,0 +1,126 @@
+// STEEL MEN: Crew - target lock of a mech (block C4, lock-on missiles). The command's lockTarget flag is the lock
+// button held; a press (rising edge) starts locking the enemy mech nearest to the crosshair inside the weapon's lock
+// cone (or cmd.lockIndex, a tapped enemy, when it is inside the keep cone), in range and in line of sight. Locking takes
+// lockTime while the target stays in the keep cone, in range and visible; a locked target is kept under the same
+// conditions, losing them for longer than lockGrace drops the lock. A press while locking / locked cancels (a press with
+// lockIndex = another enemy switches to it).
+// Lock parameters come from the first working arm whose weapon can lock (balance weapon lockTime > 0).
+// Events (b = mech, a = target mech index): LOCK_START, LOCK_ACQUIRED, LOCK_LOST, LOCK_FAILED (a = -1, nothing to lock).
+
+import { EV } from './events.js';
+import { castSegment } from './raycast.js';
+import { TEAM } from './world.js';
+import { aimDirection, eyePosition } from './aim.js';
+
+export const LOCK = Object.freeze({ NONE: 0, SEARCH: 1, LOCKED: 2 });
+
+const _eye = { x: 0, y: 0, z: 0 };
+const _dir = { x: 0, y: 0, z: 0 };
+
+/** The first working arm's weapon that can lock, or null */
+export function lockWeapon(p) {
+  for (let i = 0; i < p.arms.length; i++) {
+    const a = p.arms[i];
+    if (a.alive && a.weapon.lockTime > 0) return a.weapon;
+  }
+  return null;
+}
+
+/**
+ * Cosine of the angle between the mech's aim and the direction to target t (its core height), or -2 when t is out of
+ * range or hidden behind the static world. Uses the eye / aim direction scratch filled by the caller.
+ */
+function lockCos(sim, t, range, hit) {
+  const tx = t.x, ty = t.def.aimY, tz = t.z;
+  const dx = tx - _eye.x, dy = ty - _eye.y, dz = tz - _eye.z;
+  const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (d > range || d < 1e-6) return -2;
+  if (castSegment(sim, _eye.x, _eye.y, _eye.z, tx, ty, tz, TEAM.NONE, hit)) return -2;   // walls / obstacles hide it
+  return (dx * _dir.x + dy * _dir.y + dz * _dir.z) / d;
+}
+
+function prepareAim(sim, p) {
+  const torsoYaw = p.legYaw + p.twist;
+  eyePosition(p.x, p.z, torsoYaw, sim.rules.mech, _eye);
+  aimDirection(torsoYaw, p.pitch, _dir);
+}
+
+function drop(sim, p) {
+  sim.events.push(EV.LOCK_LOST, p.lockTarget, p.index);
+  p.lockState = LOCK.NONE;
+  p.lockTarget = -1;
+  p.lockProgress = 0;
+  p.lockLostTimer = 0;
+}
+
+/** One tick of the lock (after the bodies moved, before the weapons fire) */
+export function stepLock(sim, p, cmd, dt) {
+  const held = cmd.lockTarget === true;
+  const press = held && !p.lockHeld;
+  p.lockHeld = held;
+  const w = lockWeapon(p);
+  if (!w) {
+    if (p.lockState !== LOCK.NONE) drop(sim, p);
+    else if (press) sim.events.push(EV.LOCK_FAILED, -1, p.index);
+    return;
+  }
+  const hit = sim.scratchHit;
+  if (press) {
+    const want = Number.isInteger(cmd.lockIndex) ? cmd.lockIndex : -1;
+    // a press cancels the lock; a tap on another enemy (lockIndex) switches to it instead
+    if (p.lockState !== LOCK.NONE) {
+      const sw = want >= 0 && want !== p.lockTarget;
+      drop(sim, p);
+      if (!sw) return;
+    }
+    prepareAim(sim, p);
+    let pick = -1;
+    const mechs = sim.mechs;
+    if (want >= 0 && want < mechs.length && mechs[want].alive && mechs[want].team !== p.team
+      && lockCos(sim, mechs[want], w.lockRange, hit) >= w.lockKeepCos) {
+      pick = want;
+    } else {
+      let best = w.lockCos;
+      for (let i = 0; i < mechs.length; i++) {
+        const o = mechs[i];
+        if (!o.alive || o.team === p.team) continue;
+        const c = lockCos(sim, o, w.lockRange, hit);
+        if (c >= best) { best = c; pick = i; }
+      }
+    }
+    if (pick < 0) { sim.events.push(EV.LOCK_FAILED, -1, p.index); return; }
+    p.lockState = LOCK.SEARCH;
+    p.lockTarget = pick;
+    p.lockProgress = 0;
+    p.lockLostTimer = 0;
+    sim.events.push(EV.LOCK_START, pick, p.index);
+  }
+  if (p.lockState === LOCK.NONE) return;
+
+  const t = sim.mechs[p.lockTarget];
+  prepareAim(sim, p);
+  const ok = t.alive && lockCos(sim, t, w.lockRange, hit) >= w.lockKeepCos;
+  if (!ok) {
+    p.lockLostTimer += dt;
+    if (!t.alive || p.lockLostTimer >= w.lockGrace) drop(sim, p);
+    return;
+  }
+  p.lockLostTimer = 0;
+  if (p.lockState === LOCK.SEARCH) {
+    p.lockProgress += dt;
+    if (p.lockProgress >= w.lockTime) {
+      p.lockProgress = w.lockTime;
+      p.lockState = LOCK.LOCKED;
+      sim.events.push(EV.LOCK_ACQUIRED, p.lockTarget, p.index);
+    }
+  }
+}
+
+/** Clears the lock (round start) */
+export function resetLock(p) {
+  p.lockState = LOCK.NONE;
+  p.lockTarget = -1;
+  p.lockProgress = 0;
+  p.lockLostTimer = 0;
+  p.lockHeld = false;
+}

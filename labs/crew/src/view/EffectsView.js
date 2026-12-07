@@ -2,6 +2,8 @@
 // tracer colour (player side / hostile) and one for all sparks. Tracers interpolate between simulation ticks; sparks
 // are purely visual and use the view's own PRNG (repeatable, nothing feeds back into the simulation). Spark count
 // follows the graphics effect density.
+// Block C4: missiles (thick bodies, one batch per side), laser beams (one box per arm with the beam on, from the sim's
+// beam start / end of the tick, one batch per side) and sparks where a beam touches something.
 
 import * as THREE from 'three';
 import { lerp } from '../sim/math.js';
@@ -38,6 +40,19 @@ export class EffectsView {
     this.lengthByKind = [];
     this.lengthByKind[WEAPON_KIND.projectile] = cfg.tracerLength.projectile;
     this.lengthByKind[WEAPON_KIND.rapid] = cfg.tracerLength.rapid;
+    // missiles (block C4)
+    this.missilePlayerMat = new THREE.MeshBasicMaterial({ color: cfg.missileColor.player });
+    this.missileEnemyMat = new THREE.MeshBasicMaterial({ color: cfg.missileColor.enemy });
+    this.playerMissiles = this.instanced(this.tracerGeo, this.missilePlayerMat, cap);
+    this.enemyMissiles = this.instanced(this.tracerGeo, this.missileEnemyMat, cap);
+    // laser beams: at most one per arm of every mech
+    let arms = 0;
+    for (const m of sim.mechs) arms += m.arms.length;
+    this.laserPlayerMat = new THREE.MeshBasicMaterial({ color: cfg.laserColor.player });
+    this.laserEnemyMat = new THREE.MeshBasicMaterial({ color: cfg.laserColor.enemy });
+    this.playerBeams = this.instanced(this.tracerGeo, this.laserPlayerMat, Math.max(1, arms));
+    this.enemyBeams = this.instanced(this.tracerGeo, this.laserEnemyMat, Math.max(1, arms));
+    this.beamSparkAcc = 0;   // fractional sparks carried between frames
 
     const sparks = Math.max(cfg.sparksMin, Math.round(cfg.sparksMax * effectScale));
     this.sparkCap = sparks;
@@ -81,38 +96,88 @@ export class EffectsView {
     this.sparks.count = 0;
     this.playerTracers.count = 0;
     this.enemyTracers.count = 0;
+    this.playerMissiles.count = 0;
+    this.enemyMissiles.count = 0;
+    this.playerBeams.count = 0;
+    this.enemyBeams.count = 0;
+    this.beamSparkAcc = 0;
   }
 
   update(dt, alpha) {
     this.updateTracers(alpha);
+    this.updateBeams(dt);
     this.updateSparks(dt);
+  }
+
+  /** Laser beams of every mech (sim arm.beam* of the last tick) + sparks at the beam ends */
+  updateBeams(dt) {
+    const c = this.cfg;
+    const mechs = this.sim.mechs;
+    const myTeam = this.sim.player.team;
+    let np = 0, ne = 0;
+    this.beamSparkAcc += c.laserSparksPerSec * dt;
+    const sparks = Math.floor(this.beamSparkAcc);
+    let sparked = false;
+    for (let i = 0; i < mechs.length; i++) {
+      const m = mechs[i];
+      for (let k = 0; k < m.arms.length; k++) {
+        const a = m.arms[k];
+        if (!a.beamOn) continue;
+        _d.set(a.beamX - a.beamSX, a.beamY - a.beamSY, a.beamZ - a.beamSZ);
+        const len = _d.length();
+        if (len <= 0) continue;
+        _d.multiplyScalar(1 / len);
+        _p.set((a.beamSX + a.beamX) * 0.5, (a.beamSY + a.beamY) * 0.5, (a.beamSZ + a.beamZ) * 0.5);
+        _q.setFromUnitVectors(Z_AXIS, _d);
+        _s.set(c.laserWidth, c.laserWidth, len);
+        _m.compose(_p, _q, _s);
+        if (m.team === myTeam) this.playerBeams.setMatrixAt(np++, _m);
+        else this.enemyBeams.setMatrixAt(ne++, _m);
+        if (sparks > 0 && a.beamHit >= 0) { this.burst(a.beamX, a.beamY, a.beamZ, sparks); sparked = true; }
+      }
+    }
+    if (sparks > 0) this.beamSparkAcc -= sparks;
+    if (!sparked && this.beamSparkAcc > 1) this.beamSparkAcc = 1;   // no beam on a body: do not save up a burst
+    this.playerBeams.count = np;
+    this.enemyBeams.count = ne;
+    if (np) this.playerBeams.instanceMatrix.needsUpdate = true;
+    if (ne) this.enemyBeams.instanceMatrix.needsUpdate = true;
   }
 
   updateTracers(alpha) {
     const pool = this.sim.projectiles;
-    const w = this.cfg.tracerWidth;
+    const c = this.cfg;
     const myTeam = this.sim.player.team;
-    let np = 0, ne = 0;
+    let np = 0, ne = 0, mp = 0, me = 0;
     for (let i = 0; i < pool.count; i++) {
       const p = pool.list[i];
       const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
       if (speed <= 0) continue;
       _d.set(p.vx / speed, p.vy / speed, p.vz / speed);
+      const missile = p.kind === WEAPON_KIND.missile;
       // mech weapons by kind; turret shots (owner -1) have their own length
-      const len = p.owner >= 0 ? this.lengthByKind[p.kind] ?? this.cfg.tracerLength.projectile
-        : this.cfg.tracerLength.enemy;
+      const len = missile ? c.missileLength
+        : p.owner >= 0 ? this.lengthByKind[p.kind] ?? c.tracerLength.projectile : c.tracerLength.enemy;
+      const w = missile ? c.missileWidth : c.tracerWidth;
       const x = lerp(p.px, p.x, alpha), y = lerp(p.py, p.y, alpha), z = lerp(p.pz, p.z, alpha);
       _p.set(x - _d.x * len * 0.5, y - _d.y * len * 0.5, z - _d.z * len * 0.5);
       _q.setFromUnitVectors(Z_AXIS, _d);
       _s.set(w, w, len);
       _m.compose(_p, _q, _s);
-      if (p.team === myTeam) this.playerTracers.setMatrixAt(np++, _m);
+      const mine = p.team === myTeam;
+      if (missile) {
+        if (mine) this.playerMissiles.setMatrixAt(mp++, _m); else this.enemyMissiles.setMatrixAt(me++, _m);
+      } else if (mine) this.playerTracers.setMatrixAt(np++, _m);
       else this.enemyTracers.setMatrixAt(ne++, _m);
     }
     this.playerTracers.count = np;
     this.enemyTracers.count = ne;
+    this.playerMissiles.count = mp;
+    this.enemyMissiles.count = me;
     if (np) this.playerTracers.instanceMatrix.needsUpdate = true;
     if (ne) this.enemyTracers.instanceMatrix.needsUpdate = true;
+    if (mp) this.playerMissiles.instanceMatrix.needsUpdate = true;
+    if (me) this.enemyMissiles.instanceMatrix.needsUpdate = true;
   }
 
   updateSparks(dt) {
@@ -146,10 +211,13 @@ export class EffectsView {
   }
 
   dispose() {
-    this.scene.remove(this.playerTracers, this.enemyTracers, this.sparks);
+    this.scene.remove(this.playerTracers, this.enemyTracers, this.sparks, this.playerMissiles, this.enemyMissiles,
+      this.playerBeams, this.enemyBeams);
     this.playerTracers.dispose();
     this.enemyTracers.dispose();
     this.sparks.dispose();
+    for (const m of [this.playerMissiles, this.enemyMissiles, this.playerBeams, this.enemyBeams]) m.dispose();
+    for (const m of [this.missilePlayerMat, this.missileEnemyMat, this.laserPlayerMat, this.laserEnemyMat]) m.dispose();
     this.tracerGeo.dispose();
     this.sparkGeo.dispose();
     this.playerMat.dispose();

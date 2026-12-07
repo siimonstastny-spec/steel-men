@@ -3,7 +3,8 @@
 //     its HP share (ok / damaged / critical / destroyed)
 //   - hit zone label under the crosshair when the player hits a mech part, "destroyed: <part>" messages
 //   - damage direction: arcs around the crosshair pointing to where hits came from (turn with the view)
-//   - enemy markers: a bracket + distance over every mech in sight (projected by ArenaView.updateMarkers)
+//   - enemy markers: a bracket + distance over every mech in sight (projected by ArenaView.updateMarkers); the lock
+//     target's marker shows the lock state, markerAt() finds a tapped marker (block C4 tap-to-lock)
 // DOM is written only when a shown value changes (rounded), never per frame for idle elements.
 
 import { angleDiff, yawOf } from '../sim/math.js';
@@ -13,6 +14,7 @@ import { el } from './dom.js';
 const RAD_TO_DEG = 180 / Math.PI;
 const PART_STATE = ['smc-p-ok', 'smc-p-dmg', 'smc-p-crit', 'smc-p-dead'];
 const MARKER_STEP_PX = 2;    // marker size is quantised to this (fewer layout changes)
+const LOCK_CLASS = ['smc-lock-search', 'smc-lock-on'];   // marker of the lock target by LOCK state (SEARCH, LOCKED)
 
 export class HudCombat {
   /**
@@ -59,7 +61,7 @@ export class HudCombat {
     this.markers = sim.mechs.map(() => {
       const box = el('div', 'smc-marker', root);
       const dist = el('div', 'smc-marker-dist', box, '');
-      return { box, dist, on: false, x: 1e9, y: 1e9, size: -1, d: -1 };
+      return { box, dist, on: false, x: 1e9, y: 1e9, size: -1, d: -1, lock: 0 };
     });
     this.reset();
   }
@@ -71,7 +73,26 @@ export class HudCombat {
     this.zoneLabel.classList.remove('smc-on');
     this.partMsg.classList.remove('smc-on', 'smc-own');
     for (const a of this.arcs) { a.timer = 0; a.op = -1; a.el.style.opacity = '0'; }
-    for (const m of this.markers) { m.on = false; m.box.classList.remove('smc-on'); }
+    for (const m of this.markers) { m.on = false; m.lock = 0; m.box.classList.remove('smc-on', ...LOCK_CLASS); }
+  }
+
+  /**
+   * Mech index of the shown enemy marker at screen point (x, y) (CSS px, HUD root), the box enlarged by margin px;
+   * the nearest centre wins. -1 = none (block C4: tap-to-lock).
+   */
+  markerAt(x, y, margin) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < this.markers.length; i++) {
+      const m = this.markers[i];
+      if (!m.on) continue;
+      const cx = m.x + m.size / 2, cy = m.y + m.size / 2;
+      const half = m.size / 2 + margin;
+      const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
+      if (dx > half || dy > half) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
   }
 
   partName(mech, partIndex) {
@@ -152,12 +173,18 @@ export class HudCombat {
       if (deg !== a.deg) { a.deg = deg; a.el.style.transform = `rotate(${deg}deg)`; }
     }
 
-    // enemy markers
+    // enemy markers (the lock target's marker shows the lock state)
     for (let i = 0; i < this.markers.length; i++) {
       const v = this.markers[i];
       const mk = markers ? markers[i] : null;
       const on = !!mk && mk.on && mk.dist <= cfg.markerMaxDistance;
       if (on !== v.on) { v.on = on; v.box.classList.toggle('smc-on', on); }
+      const lock = i === p.lockTarget ? p.lockState : 0;
+      if (lock !== v.lock) {
+        if (v.lock > 0) v.box.classList.remove(LOCK_CLASS[v.lock - 1]);
+        if (lock > 0) v.box.classList.add(LOCK_CLASS[lock - 1]);
+        v.lock = lock;
+      }
       if (!on) continue;
       let size = this.mechHeight * mk.pxPerM * cfg.markerHeightShare;
       size = Math.round(Math.min(cfg.markerMaxPx, Math.max(cfg.markerMinPx, size)) / MARKER_STEP_PX) * MARKER_STEP_PX;

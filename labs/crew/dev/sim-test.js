@@ -1,10 +1,13 @@
 // STEEL MEN: Crew - headless checks of the arena simulation (no three.js, no rendering): determinism (same seed +
 // same commands = same state hash), reset, garbage commands, basic gameplay (hits, overheat, reload), part damage
 // (block C2: slower legs, lost arms, destroyed core, round result), duels against the AI (determinism, AI vs. AI
-// faster than real time), speed, and a scan of src/sim + src/ai for forbidden APIs.
+// faster than real time), speed, and a scan of src/sim + src/ai for forbidden APIs. Block C4: lock-on missiles home in,
+// laser heats and burns, melee hits in reach only, energy split changes speed / shield, AI vs. AI with the new weapons.
 // Open dev/sim-test.html through the local server; results print on the page.
 import { ArenaSim, PHASE, RESULT } from '../src/sim/ArenaSim.js';
-import { createCommand } from '../src/sim/mech.js';
+import { createCommand, createMech, resetMech, stepMechBody } from '../src/sim/mech.js';
+import { LOCK } from '../src/sim/lock.js';
+import { energyFactor, resetEnergy } from '../src/sim/energy.js';
 import { resolveMatch } from '../src/sim/match.js';
 import { damageMech, damageMechSplit } from '../src/sim/damage.js';
 import { castSegment, createHit } from '../src/sim/raycast.js';
@@ -12,15 +15,19 @@ import { EV, SURFACE } from '../src/sim/events.js';
 import { TEAM } from '../src/sim/world.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, wrapAngle } from '../src/sim/math.js';
-import { createBrain } from '../src/ai/MechBrain.js';
-import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI } from '../src/config.js';
+import { createBrain, AI_STATE } from '../src/ai/MechBrain.js';
+import { createStepContext } from '../src/sim/predict.js';
+import { ARENA_SIM, ARENA_AI, ARENA_RULES } from '../src/config.js';
 
 const TICKS = 1800;              // 60 s at 30 Hz
 const AIM_PHASE_TICKS = 300;     // first 10 s: stand still and fire at the first dummy
 const HASH_EVERY = 30;
 const DUEL_TICKS = 3600;         // 2 min of AI vs. AI
 const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'match.js', 'math.js', 'mech.js',
-  'projectiles.js', 'raycast.js', 'Rng.js', 'targets.js', 'weapons.js', 'world.js'];
+  'projectiles.js', 'raycast.js', 'Rng.js', 'targets.js', 'weapons.js', 'world.js',
+  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js'];
+const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
+const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
 const AI_FILES = ['MechBrain.js', 'navigation.js'];
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
 
@@ -33,12 +40,16 @@ const check = (ok, label, detail = '') => {
   log(`<span class="${ok ? 'ok' : 'bad'}">${ok ? 'OK  ' : 'FAIL'}</span> ${label}${detail ? ` - ${detail}` : ''}`);
 };
 
-const rules = { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI };
+const rules = ARENA_RULES;   // the same rules object as the game (src/config/arena.js, block C4b)
 const data = { balance: null, targets: null, duel: null };
 
-/** A targets-mode simulation (block C1 tests) */
+/**
+ * A targets-mode simulation (block C1 tests). The player is the 'gunner' (autocannon + cannon): the scripted fire
+ * has no lock, and the overheat / recovery checks need two weapons that fire freely (the C4 'standard' has missiles).
+ */
 const targetsSim = (seed) => new ArenaSim({
-  balance: data.balance, arena: data.targets, match: resolveMatch(data.balance, 'targets'), rules, seed,
+  balance: data.balance, arena: data.targets, match: resolveMatch(data.balance, 'targets', { playerMech: 'gunner' }),
+  rules, seed,
 });
 
 /**
@@ -52,8 +63,9 @@ const duelSim = (seed, options, autoPlayer = false, brains = true) => new ArenaS
 
 const partOf = (mech, id) => mech.def.parts.findIndex((p) => p.id === id);
 
-/** Destroys a part outright (shooter -1 = unknown) */
+/** Destroys a part outright (shooter -1 = unknown); the energy shield is emptied first (block C4) */
 function destroyPart(sim, mech, id) {
+  mech.shield = 0;
   const pi = partOf(mech, id);
   return damageMech(sim, mech, pi, mech.partHp[pi] + 1, -1, mech.x, mech.z, mech.x, mech.def.parts[pi].cy, mech.z);
 }
@@ -118,20 +130,51 @@ function run(balance, seed, ticks = TICKS) {
 function runDuel(seed, options, ticks = DUEL_TICKS) {
   const sim = duelSim(seed, options, true);
   const hashes = [];
-  const tally = { fires: 0, mechHits: 0, parts: 0, kills: 0, rounds: 0, wins: 0, losses: 0, strafeTicks: 0 };
+  const tally = { fires: 0, mechHits: 0, parts: 0, kills: 0, rounds: 0, wins: 0, losses: 0, strafeTicks: 0,
+    // block C4: shots by weapon type, new weapon events, energy preset changes
+    byType: {}, missileHits: 0, meleeHits: 0, laserOn: 0, locks: 0, shieldHits: 0, energyChanges: 0,
+    // fist diagnostics: per round the closest a fist mech came to a living foe (m) and the round's length (s)
+    fistClosest: [], roundSeconds: [], fistInReach: 0 };
+  const fisters = sim.mechs.filter((m) => m.arms.some((a) => a.weapon.type === 'melee'));
+  const reachOf = (m) => m.arms.find((a) => a.weapon.type === 'melee').weapon.reach + sim.rules.mech.radius;
+  let closest = Infinity, roundStart = 0;
   for (let i = 0; i < ticks; i++) {
     sim.step(null);
-    for (let m = 0; m < sim.commands.length; m++) if (sim.commands[m].strafe !== 0) tally.strafeTicks++;
+    for (const f of fisters) {
+      if (!f.alive) continue;
+      for (const o of sim.mechs) {
+        if (!o.alive || o.team === f.team) continue;
+        const d = Math.hypot(o.x - f.x, o.z - f.z);
+        if (d < closest) closest = d;
+        if (d <= reachOf(f)) tally.fistInReach++;
+      }
+    }
+    for (let m = 0; m < sim.commands.length; m++) {
+      if (sim.commands[m].strafe !== 0) tally.strafeTicks++;
+      if (Math.abs(sim.mechs[m].energy.weapons - 1 / 3) > 0.01) tally.energyChanges++;   // reactor off the even split
+    }
     for (let e = 0; e < sim.events.count; e++) {
-      const t = sim.events.list[e].type;
-      if (t === EV.FIRE) tally.fires++;
-      else if (t === EV.HIT_MECH) tally.mechHits++;
+      const ev = sim.events.list[e];
+      const t = ev.type;
+      if (t === EV.FIRE) {
+        tally.fires++;
+        const type = sim.mechs[ev.b]?.arms[ev.a]?.weapon.type;
+        tally.byType[type] = (tally.byType[type] || 0) + 1;
+      } else if (t === EV.HIT_MECH) tally.mechHits++;
       else if (t === EV.PART_DESTROYED) tally.parts++;
       else if (t === EV.MECH_DESTROYED) tally.kills++;
+      else if (t === EV.MISSILE_HIT) tally.missileHits++;
+      else if (t === EV.MELEE_HIT) tally.meleeHits++;
+      else if (t === EV.LASER_ON) tally.laserOn++;
+      else if (t === EV.LOCK_ACQUIRED) tally.locks++;
+      else if (t === EV.SHIELD_HIT) tally.shieldHits++;
     }
     if (sim.phase !== PHASE.PLAYING) {
       tally.rounds++;
       if (sim.result === RESULT.WIN) tally.wins++; else tally.losses++;
+      tally.fistClosest.push(closest);
+      tally.roundSeconds.push((i + 1 - roundStart) / ARENA_SIM.hz);
+      closest = Infinity; roundStart = i + 1;
       sim.reset(seed + i);
     }
     if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
@@ -149,6 +192,7 @@ function partDamageChecks() {
   walk.throttle = 1;
   walk.aimYaw = p.legYaw;
   const ll = partOf(p, 'leftLeg');
+  p.shield = 0;
   damageMech(s, p, ll, p.partHp[ll] * 0.5, -1, p.x, p.z, p.x, 2, p.z);
   const half = p.mobility;
   stepCount(s, walk, 3 * ARENA_SIM.hz);
@@ -197,6 +241,7 @@ function partDamageChecks() {
 
   // split damage (splash): adds up to the amount while no part breaks
   const sp = duelSim(6, { enemies: 1 }, false, false);
+  sp.player.shield = 0;   // the shield would take its share first (block C4)
   const before = sp.player.hp;
   damageMechSplit(sp, sp.player, 50, -1, 0, 0);
   check(Math.abs(before - sp.player.hp - 50) < 1e-6, 'split damage spreads over the parts by hitWeights');
@@ -273,6 +318,26 @@ function duelChecks() {
     + `kills ${c.tally.kills}, rounds ${c.tally.rounds}; projectiles dropped ${c.sim.projectiles.dropped}, `
     + `events dropped ${c.sim.events.dropped}`);
 
+  // retreat is not forever: a badly damaged AI retreats, then returns to the fight (C2 review fix)
+  {
+    const s = duelSim(91, { enemies: 1, difficulty: 'medium' });
+    const e = s.mechs[1];
+    const core = e.def.corePart;
+    e.shield = 0;
+    damageMech(s, e, core, e.partHp[core] * 0.8, -1, e.x, e.z, e.x, e.def.parts[core].cy, e.z);
+    const idle = createCommand();
+    idle.aimYaw = s.player.legYaw;
+    let entered = -1, left = -1;
+    for (let i = 0; i < 60 * ARENA_SIM.hz && s.phase === PHASE.PLAYING && left < 0; i++) {
+      s.step(idle);
+      const st = s.brains[1].state;
+      if (entered < 0 && st === AI_STATE.RETREAT) entered = i;
+      else if (entered >= 0 && st !== AI_STATE.RETREAT) left = i;
+    }
+    check(entered >= 0 && left > entered, 'AI retreat ends (time limit), the mech returns to the fight',
+      `retreat ${entered < 0 ? '-' : (entered / ARENA_SIM.hz).toFixed(1)} s .. ${left < 0 ? '-' : (left / ARENA_SIM.hz).toFixed(1)} s`);
+  }
+
   // the AI hunts a passive player: an idle player takes damage within 60 s on every difficulty
   for (const difficulty of ['easy', 'medium', 'hard']) {
     const s = duelSim(77, { enemies: 2, difficulty });
@@ -282,6 +347,447 @@ function duelChecks() {
     check(s.stats.damageTaken > 0, `AI (${difficulty}) finds and damages an idle player`,
       `damage ${Math.round(s.stats.damageTaken)} in ${s.roundSeconds().toFixed(0)} s, player ${s.player.alive ? 'alive' : 'destroyed'}`);
   }
+}
+
+// ------------------------------------------------------------------ block C4
+const LANE_X = -50;        // duel arena: open lane x = -50 from z = 90 to z = -10 (no obstacles)
+const LANE_Z = 80;
+
+/** Puts a mech at (x, z) facing yaw (legs and torso), as if it had always stood there */
+function place(mech, x, z, yaw) {
+  mech.x = mech.prevX = x;
+  mech.z = mech.prevZ = z;
+  mech.legYaw = mech.prevLegYaw = yaw;
+  mech.twist = mech.prevTwist = 0;
+}
+
+/** Player at the lane start facing -Z, the first enemy `dist` m ahead (idle AI-less duel); returns { s, p, e } */
+function laneDuel(seed, dist, options = {}) {
+  const s = duelSim(seed, { enemies: 1, ...options }, false, false);
+  const p = s.player, e = s.mechs[1];
+  place(p, LANE_X, LANE_Z, 0);
+  place(e, LANE_X, LANE_Z - dist, Math.PI);
+  return { s, p, e };
+}
+
+/** World pitch from the player's eye to a mech's core */
+function pitchTo(s, p, e) {
+  return Math.atan2(e.def.aimY - s.rules.mech.eyeHeight, Math.hypot(e.x - p.x, e.z - p.z));
+}
+
+/** Steps n ticks of cmd; per tick calls each(ev) for every event; stops early when until() is true */
+function stepEvents(sim, cmd, n, each, until = null) {
+  for (let i = 0; i < n; i++) {
+    sim.step(cmd);
+    for (let k = 0; k < sim.events.count; k++) each(sim.events.list[k]);
+    if (until && until()) return i + 1;
+  }
+  return n;
+}
+
+/** Missile run on the lane: optional lock first, then the torso turns `offYaw` off the target and one missile fires */
+function missileRun(lock, offYaw) {
+  const { s, p, e } = laneDuel(21, 80);
+  const cmd = createCommand();
+  cmd.aimYaw = 0;
+  cmd.aimPitch = pitchTo(s, p, e);
+  const ev = { start: 0, acquired: 0, hits: 0, missileHits: 0, lockedAt: -1 };
+  const count = (x) => {
+    if (x.type === EV.LOCK_START && x.b === 0) ev.start++;
+    else if (x.type === EV.LOCK_ACQUIRED && x.b === 0) ev.acquired++;
+    else if (x.type === EV.HIT_MECH && x.a === 1 && x.d === 0) ev.hits++;
+    else if (x.type === EV.MISSILE_HIT && x.d === 0) ev.missileHits++;
+  };
+  stepEvents(s, cmd, ARENA_SIM.hz / 2, count);    // settle the aim
+  if (lock) {
+    cmd.lockTarget = true;
+    ev.lockedAt = stepEvents(s, cmd, 3 * ARENA_SIM.hz, count, () => p.lockState === LOCK.LOCKED);
+  }
+  cmd.aimYaw = offYaw;
+  stepEvents(s, cmd, ARENA_SIM.hz, count);        // torso turns off the target (still in the keep cone)
+  const lockedAfterTurn = p.lockState === LOCK.LOCKED && p.lockTarget === 1;
+  cmd.fireRight = true;                            // right arm = missiles (standard mech)
+  stepEvents(s, cmd, 1, count);
+  cmd.fireRight = false;
+  stepEvents(s, cmd, 4 * ARENA_SIM.hz, count);
+  return { ev, lockedAfterTurn, p };
+}
+
+/**
+ * Fist diagnostics: a hard brawler AI starts `start` m from the player on the open lane; the player stands or walks
+ * backwards (away from it, until the arena wall). Per tick: distance, target in fist reach (centre distance <= reach +
+ * radius, as stepMelee) and in the swing cone, the brain's fist trigger, swings / fist hits from the events.
+ */
+function fistRun(seed, backOff, seconds = 20, start = 40) {
+  const s = duelSim(seed, { enemies: 1, enemyMechs: ['brawler'], difficulty: 'hard' });
+  const p = s.player, e = s.mechs[1];
+  place(p, LANE_X, LANE_Z, 0);                 // faces -Z, towards the brawler
+  place(e, LANE_X, LANE_Z - start, Math.PI);   // faces +Z, towards the player
+  for (const b of s.brains) b?.reset(s);       // the brain starts from the new place
+  const fist = e.arms.find((a) => a.weapon.type === 'melee');
+  const reach = fist.weapon.reach + s.rules.mech.radius;
+  const cmd = createCommand();
+  cmd.throttle = backOff ? -1 : 0;
+  const r = { reach, minDist: Infinity, firstReach: -1, inReach: 0, inReachCone: 0, fireCmd: 0, swings: 0, hits: 0,
+    engage: 0, closing: 0 };
+  for (let i = 0; i < seconds * ARENA_SIM.hz && s.phase === PHASE.PLAYING; i++) {
+    s.step(cmd);
+    for (let k = 0; k < s.events.count; k++) {
+      const x = s.events.list[k];
+      if (x.type === EV.FIRE && x.b === 1 && x.a === fist.index) r.swings++;
+      else if (x.type === EV.MELEE_HIT && x.b === 1) r.hits++;
+    }
+    const dx = p.x - e.x, dz = p.z - e.z;
+    const d = Math.hypot(dx, dz);
+    const yaw = e.legYaw + e.twist;
+    const front = d > 0 ? (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / d : 1;
+    r.minDist = Math.min(r.minDist, d);
+    if (d <= reach) {
+      r.inReach++;
+      if (front >= fist.weapon.meleeCos) r.inReachCone++;
+      if (r.firstReach < 0) r.firstReach = i + 1;
+    }
+    if (s.commands[1][fist.mount.trigger] === true) r.fireCmd++;
+    const b = s.brains[1];
+    if (b.state === AI_STATE.ENGAGE) r.engage++;
+    if (b.closingIn) r.closing++;
+  }
+  return r;
+}
+
+function c4Checks() {
+  const off = 14 * Math.PI / 180;   // inside the 24° keep cone, far outside a straight shot's path at 80 m
+  // lock-on and homing
+  const locked = missileRun(true, off);
+  const L = locked.ev;
+  check(L.start === 1 && L.acquired === 1 && L.lockedAt > 0 && locked.lockedAfterTurn,
+    'lock: R press starts locking, LOCKED after lockTime, kept inside the keep cone',
+    `start ${L.start}, acquired ${L.acquired} after ${(L.lockedAt / ARENA_SIM.hz).toFixed(2)} s, kept ${locked.lockedAfterTurn}`);
+  check(L.missileHits > 0 && L.hits > 0, 'locked missile curves onto the target (torso 14° off)',
+    `missile hits ${L.missileHits}, mech hits ${L.hits}`);
+  const free = missileRun(false, off);
+  check(free.ev.hits === 0 && free.ev.start === 0, 'missile without a lock flies straight (misses the same way)',
+    `mech hits ${free.ev.hits}, missile hits ${free.ev.missileHits}`);
+  // a second press cancels the lock
+  {
+    const { s, p, e } = laneDuel(22, 80);
+    const cmd = createCommand();
+    cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e); cmd.lockTarget = true;
+    let lost = 0;
+    stepEvents(s, cmd, 2 * ARENA_SIM.hz, () => {});
+    cmd.lockTarget = false; stepEvents(s, cmd, 1, () => {});
+    cmd.lockTarget = true; stepEvents(s, cmd, 1, (x) => { if (x.type === EV.LOCK_LOST && x.b === 0) lost++; });
+    check(lost === 1 && p.lockState === LOCK.NONE, 'second lock press cancels the lock', `lost ${lost}`);
+  }
+
+  // laser: heats, burns the target, LASER_ON / OFF, overheats when held
+  {
+    const { s, p, e } = laneDuel(23, 80, { playerWeapons: ['laser', 'missiles'] });
+    const cmd = createCommand();
+    cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
+    stepEvents(s, cmd, ARENA_SIM.hz / 2, () => {});
+    const hp0 = e.hp + e.shield, heat0 = p.heat;
+    let on = 0, offEv = 0, over = 0;
+    const count = (x) => {
+      if (x.b === 0 && x.type === EV.LASER_ON) on++;
+      else if (x.b === 0 && x.type === EV.LASER_OFF) offEv++;
+      else if (x.type === EV.OVERHEAT && x.b === 0) over++;
+    };
+    cmd.fireLeft = true;
+    stepEvents(s, cmd, ARENA_SIM.hz, count);
+    const heat1 = p.heat, hp1 = e.hp + e.shield;
+    const expect = p.arms[0].weapon.dps;   // about one second of beam (shield + parts)
+    check(on === 1 && heat1 > heat0 + 5 && hp0 - hp1 > expect * 0.8 && hp0 - hp1 < expect * 1.3,
+      'laser: beam while held, burns about dps per second, heats',
+      `on ${on}, damage ${(hp0 - hp1).toFixed(1)} / dps ${expect}, heat ${heat0.toFixed(1)} -> ${heat1.toFixed(1)}`);
+    stepEvents(s, cmd, 12 * ARENA_SIM.hz, count, () => over > 0);
+    check(over > 0, 'laser held long enough overheats the mech', `heat ${p.heat.toFixed(1)}`);
+    cmd.fireLeft = false;
+    stepEvents(s, cmd, 1, count);
+    check(offEv >= 1 && !p.arms[0].beamOn, 'laser off: LASER_OFF, beam gone', `off events ${offEv}`);
+  }
+
+  // melee: hits a mech in reach, not one out of reach; one strike per press, then the long delay
+  {
+    const meleeRun = (dist) => {
+      const { s, p, e } = laneDuel(24, dist, { playerWeapons: ['fist', 'autocannon'] });
+      const cmd = createCommand();
+      cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
+      stepEvents(s, cmd, 2, () => {});
+      const r = { strikes: 0, meleeHits: 0, mechHits: 0, dmg: 0 };
+      const count = (x) => {
+        if (x.type === EV.FIRE && x.b === 0 && x.a === 0) r.strikes++;
+        else if (x.type === EV.MELEE_HIT && x.b === 0) r.meleeHits++;
+        else if (x.type === EV.HIT_MECH && x.a === 1 && x.d === 0) { r.mechHits++; r.dmg += x.c; }
+        else if (x.type === EV.SHIELD_HIT && x.b === 1 && x.d === 0) r.dmg += x.c;
+      };
+      cmd.fireLeft = true;
+      stepEvents(s, cmd, ARENA_SIM.hz / 2, count);   // held: still one strike
+      cmd.fireLeft = false; stepEvents(s, cmd, 1, count);
+      cmd.fireLeft = true; stepEvents(s, cmd, 1, count);   // second press inside the delay: nothing
+      return r;
+    };
+    const near = meleeRun(8);
+    const far = meleeRun(30);
+    check(near.strikes === 1 && near.meleeHits === 1 && near.mechHits === 1 && near.dmg > 90,
+      'melee: one strike per press hits a mech in reach (high damage), no second strike inside the delay',
+      `strikes ${near.strikes}, hits ${near.meleeHits}, damage ${near.dmg.toFixed(1)}`);
+    check(far.strikes === 1 && far.meleeHits === 0 && far.mechHits === 0, 'melee: a mech out of reach is not hit',
+      `strikes ${far.strikes}, hits ${far.meleeHits}`);
+  }
+
+  // energy: the split changes walking speed and shield size; the shield takes its share of a hit
+  {
+    const walkWith = (energy) => {
+      const { s, p } = laneDuel(25, 150);
+      const cmd = createCommand();
+      cmd.throttle = 1; cmd.aimYaw = 0;
+      Object.assign(cmd.energy, energy);
+      stepEvents(s, cmd, 4 * ARENA_SIM.hz, () => {});
+      return { speed: p.speed, shieldMax: p.shieldMax, energy: { ...p.energy }, s };
+    };
+    const even = walkWith({ shield: 1, weapons: 1, move: 1 });
+    const fast = walkWith({ shield: 0.2, weapons: 0.2, move: 0.6 });
+    const def = walkWith({ shield: 0.6, weapons: 0.2, move: 0.2 });
+    const w = even.s.world.energy;
+    const want = even.speed * energyFactor(0.6, w.moveSpeed);
+    check(Math.abs(fast.energy.move - 0.6) < 1e-6 && Math.abs(fast.speed - want) < 0.05 && def.speed < even.speed,
+      'energy: more to move = faster legs, less = slower',
+      `speed even ${even.speed.toFixed(2)}, move 60 % ${fast.speed.toFixed(2)} (want ${want.toFixed(2)}), shield 60 % ${def.speed.toFixed(2)}`);
+    check(def.shieldMax > even.shieldMax && fast.shieldMax < even.shieldMax, 'energy: the shield share sets the shield size',
+      `shield max ${fast.shieldMax.toFixed(0)} / ${even.shieldMax.toFixed(0)} / ${def.shieldMax.toFixed(0)}`);
+    // shield absorbs its share; empty shield = full damage to the part
+    const { s, p } = laneDuel(26, 80);
+    const core = p.def.corePart;
+    const hpA = p.partHp[core];
+    damageMech(s, p, core, 50, -1, p.x, p.z, p.x, 6, p.z);
+    const takenA = hpA - p.partHp[core];
+    p.shield = 0;
+    const hpB = p.partHp[core];
+    damageMech(s, p, core, 50, -1, p.x, p.z, p.x, 6, p.z);
+    const takenB = hpB - p.partHp[core];
+    const absorb = s.world.shield.absorb;
+    check(Math.abs(takenA - 50 * (1 - absorb)) < 1e-6 && Math.abs(takenB - 50) < 1e-6,
+      'shield absorbs its share of a hit, an empty shield none', `part damage ${takenA.toFixed(1)} vs. ${takenB.toFixed(1)}`);
+  }
+
+  // AI vs. AI with the new weapons: deterministic, every new weapon gets used
+  {
+    // the player bot fights up close too (a ranged player backs off, so the brawler would never reach fist range)
+    const opts = { enemies: 2, difficulty: 'hard', enemyMechs: ['brawler', 'lancer'], playerWeapons: ['fist', 'autocannon'] };
+    const a = runDuel(5151, opts);
+    const b = runDuel(5151, opts);
+    const firstDiff = a.hashes.findIndex((h, i) => h !== b.hashes[i]);
+    check(firstDiff === -1, 'C4 duel determinism: fist / laser / missile AI, same seed -> same hashes',
+      firstDiff === -1 ? `final ${a.hashes.at(-1).toString(16)}` : `first difference at sample ${firstDiff}`);
+    const t = a.tally;
+    const by = t.byType;
+    check((by.missile || 0) > 0 && (by.laser || 0) > 0 && (by.melee || 0) > 0 && t.locks > 0 && t.energyChanges > 0,
+      'AI uses missiles (with a lock), laser, fist and the energy split',
+      `missile ${by.missile || 0} (locks ${t.locks}, hits ${t.missileHits}), laser ${by.laser || 0}, `
+      + `fist ${by.melee || 0} (hits ${t.meleeHits}), energy ticks ${t.energyChanges}, shield hits ${t.shieldHits}, `
+      + `kills ${t.kills}, rounds ${t.rounds}`);
+    const f1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '-');
+    log(`     fist diagnostics (duel): closest fist mech to a foe per round [${t.fistClosest.map(f1).join(', ')}] m, `
+      + `round length [${t.roundSeconds.map(f1).join(', ')}] s, ticks in fist reach ${t.fistInReach}`);
+  }
+
+  // fist diagnostics on the open lane: hard brawler AI 40 m from a player that stands / backs off (C4b follow-up)
+  for (const backOff of [false, true]) {
+    const r = fistRun(27, backOff);
+    log(`     fist diagnostics (${backOff ? 'player backs off' : 'player stands'}): closest ${r.minDist.toFixed(1)} m `
+      + `(reach ${r.reach.toFixed(1)} m), first in reach after ${r.firstReach < 0 ? '-' : (r.firstReach / ARENA_SIM.hz).toFixed(1)} s, `
+      + `ticks in reach ${r.inReach}, in reach + cone ${r.inReachCone}, fist trigger sent ${r.fireCmd}, `
+      + `swings ${r.swings}, fist hits ${r.hits}, engage ticks ${r.engage}, closing-in ticks ${r.closing}`);
+    check(r.swings > 0 && r.hits > 0, `AI brawler reaches and punches a player that ${backOff ? 'backs off' : 'stands'}`,
+      `swings ${r.swings}, hits ${r.hits}`);
+  }
+
+  // AI fist up close: a brawler brain next to an idle player swings (its own reach / cone, not the narrow fire cone)
+  {
+    const s = duelSim(26, { enemies: 1, enemyMechs: ['brawler'], difficulty: 'hard' });
+    const p = s.player, e = s.mechs[1];
+    place(p, LANE_X, LANE_Z, 0);
+    place(e, LANE_X, LANE_Z - 8, Math.PI);
+    for (const b of s.brains) b?.reset(s);   // the brain starts from the new place
+    const idle = createCommand();
+    let swings = 0, hits = 0;
+    stepEvents(s, idle, 4 * ARENA_SIM.hz, (x) => {
+      if (x.type === EV.FIRE && x.b === 1 && e.arms[x.a].weapon.type === 'melee') swings++;
+      else if (x.type === EV.MELEE_HIT && x.b === 1) hits++;
+    });
+    check(swings > 0 && hits > 0, 'AI brawler swings its fist at a mech in reach and hits', `swings ${swings}, hits ${hits}`);
+  }
+}
+
+// ---- block C4b: teams (match.mechs, teamSpawns, winnerTeam, per-mech stats, light step context) ----
+const TEAM_MECH_TYPES = ['standard', 'gunner', 'brawler', 'lancer'];
+
+/** match.mechs of a team match, n per team: mech 0 (team 0) is driven by autoPlayer, the others are AI */
+function teamRoster(n) {
+  const list = [];
+  for (let i = 0; i < n * 2; i++) {
+    const team = i < n ? 0 : 1;
+    list.push({ team, mech: TEAM_MECH_TYPES[(i + team) % TEAM_MECH_TYPES.length], spawn: i % n, ai: i !== 0 });
+  }
+  return list;
+}
+
+/** A team match in the duel arena (brains = false: every mech stands idle) */
+const teamSim = (seed, n, brains = true) => duelSim(seed, { mechs: teamRoster(n) }, brains, brains);
+
+/**
+ * Bots only (step(null)); brains re-initialised mid-round like a host take-over. Tallies the events and checks every
+ * decided round: the winning team stands, the other is down, sim.result matches mech 0's team; the per-mech stats
+ * match the round's events (shots = FIRE events, damageTaken = applied HIT_MECH damage; skipped if events were dropped).
+ */
+function runTeam(seed, n, ticks = TEAM_TICKS) {
+  const sim = teamSim(seed, n);
+  const mechs = sim.mechs;
+  const hashes = [];
+  const t = { fires: 0, hits: 0, friendly: 0, badTarget: 0, rounds: 0, winners: [0, 0], winnerOk: true,
+    shotsOk: true, takenOk: true };
+  const taken = new Float64Array(mechs.length);
+  let fires = 0;
+  let dropped0 = sim.events.dropped;
+  let decided = false, aliveAtDecision = 0;
+  const roundStats = () => {
+    if (sim.events.dropped !== dropped0) return;   // an overflowed event buffer lost some events: nothing to compare
+    let shots = 0;
+    for (let m = 0; m < mechs.length; m++) {
+      shots += mechs[m].stats.shots;
+      if (Math.abs(mechs[m].stats.damageTaken - taken[m]) > 1e-6) t.takenOk = false;
+    }
+    if (shots !== fires) t.shotsOk = false;
+  };
+  for (let i = 0; i < ticks; i++) {
+    if (i === TEAM_BRAIN_RESET_TICK) for (const b of sim.brains) b?.reset(sim);
+    sim.step(null);
+    for (let e = 0; e < sim.events.count; e++) {
+      const ev = sim.events.list[e];
+      if (ev.type === EV.FIRE) { t.fires++; fires++; }
+      else if (ev.type === EV.HIT_MECH) {
+        t.hits++;
+        taken[ev.a] += ev.c;
+        if (ev.d >= 0 && mechs[ev.d].team === mechs[ev.a].team) t.friendly++;
+      }
+    }
+    for (let m = 0; m < mechs.length; m++) {
+      const b = sim.brains[m];
+      if (b && b.target >= 0 && mechs[b.target].team === mechs[m].team) t.badTarget++;
+    }
+    // the deciding tick: the winner stands, the other team is down, result from mech 0's side
+    if (sim.winnerTeam >= 0 && !decided) {
+      decided = true;
+      const w = sim.winnerTeam;
+      t.winners[w]++;
+      const want = w === sim.player.team ? RESULT.WIN : RESULT.LOSE;
+      if (sim.teamAlive(w) === 0 || sim.teamAlive(1 - w) !== 0 || sim.result !== want) t.winnerOk = false;
+      aliveAtDecision = sim.teamAlive(w);
+    }
+    if (sim.phase !== PHASE.PLAYING) {
+      roundStats();
+      t.rounds++;
+      // nothing changes during roundEndDelay: no damage after the decision (shots in flight hurt nobody)
+      if (!decided || sim.teamAlive(sim.winnerTeam) !== aliveAtDecision) t.winnerOk = false;
+      sim.reset(seed + i);
+      fires = 0; taken.fill(0); dropped0 = sim.events.dropped; decided = false;
+    }
+    if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
+  }
+  roundStats();
+  hashes.push(sim.stateHash());
+  return { sim, hashes, t };
+}
+
+function teamChecks() {
+  const balance = data.balance;
+  // match.mechs: a valid team list is taken, a bad one falls back to single player
+  const m4 = resolveMatch(balance, 'duel', { mechs: teamRoster(4) });
+  const solo = resolveMatch(balance, 'duel', { mechs: teamRoster(5) });   // 5 per team > maxTeamSize
+  const dup = resolveMatch(balance, 'duel', { mechs: [{ team: 0, spawn: 1 }, { team: 0, spawn: 1 }, { team: 1, mech: 'nope' }] });
+  check(m4.teamMatch && m4.mechs.length === 8 && m4.enemies === 4 && !solo.teamMatch
+    && solo.mechs.length === 1 + solo.enemies && dup.teamMatch && dup.mechs[0].spawn === 1 && dup.mechs[1].spawn === 0
+    && balance.mechs[dup.mechs[2].mech] !== undefined,
+  'team match: options.mechs taken (4 v 4), over maxTeamSize -> single player, repeated spawn / unknown mech fixed');
+
+  // spawns from arena.teamSpawns in match.mechs order
+  const s4 = teamSim(1, 4, false);
+  const ts = data.duel.teamSpawns;
+  const spawnsOk = s4.mechs.length === 8 && s4.mechs.every((m, i) => {
+    const e = s4.match.mechs[i];
+    const p = ts[e.team][e.spawn];
+    return m.team === e.team && m.x === p.x && m.z === p.z && m.def.id === e.mech;
+  });
+  check(spawnsOk, '4 v 4: mechs in match.mechs order at arena.teamSpawns[team][spawn]');
+
+  // per-mech stats: a kill by mech 1 counts for mech 1; sim.stats is mech 0's object
+  const k = teamSim(2, 2, false);
+  const victim = k.mechs[2];
+  victim.shield = 0;
+  const core = partOf(victim, 'torso');
+  damageMech(k, victim, core, victim.partHp[core] + 1, 1, k.mechs[1].x, k.mechs[1].z, victim.x, 5, victim.z);
+  const ks = k.mechs[1].stats;
+  check(!victim.alive && ks.kills === 1 && ks.damageDealt > 0 && ks.partsDestroyed === 1 && victim.stats.damageTaken > 0
+    && k.stats === k.player.stats && k.stats.kills === 0 && k.result === RESULT.NONE,
+  'per-mech stats: kill / damage / part go to the shooter, damage taken to the victim, sim.stats = mech 0');
+
+  // winnerTeam: mech 0 down with a teammate standing -> the round goes on; other team down -> team 0 wins
+  const f = teamSim(4, 2, false);
+  destroyPart(f, f.mechs[0], 'torso');
+  const goesOn = f.result === RESULT.NONE && f.winnerTeam === -1;
+  destroyPart(f, f.mechs[2], 'torso');
+  destroyPart(f, f.mechs[3], 'torso');
+  check(goesOn && f.winnerTeam === 0 && f.result === RESULT.WIN && f.teamAlive(1) === 0,
+    'team match: mech 0 down, teammate up -> goes on; other team down -> winnerTeam 0, result WIN');
+  const l = teamSim(5, 2, false);
+  destroyPart(l, l.mechs[1], 'torso');
+  destroyPart(l, l.mechs[0], 'torso');
+  check(l.winnerTeam === 1 && l.result === RESULT.LOSE, 'team match: own team down -> winnerTeam 1, result LOSE');
+  const d = duelSim(5, { enemies: 1 }, false, false);
+  destroyPart(d, d.mechs[1], 'torso');
+  check(d.winnerTeam === 0 && d.result === RESULT.WIN, 'single player: winnerTeam set with the result');
+  const hpBefore = d.player.hp + d.player.shield;
+  const hurt = damageMech(d, d.player, partOf(d.player, 'torso'), 500, 1, 0, 0, d.player.x, 7, d.player.z);
+  check(!hurt && d.player.alive && d.player.hp + d.player.shield === hpBefore && d.result === RESULT.WIN,
+    'decided round is final: no damage during roundEndDelay');
+
+  // 2 v 2 and 4 v 4 bots: deterministic, fight the other team only, stats and winners consistent
+  for (const n of [2, 4]) {
+    const a = runTeam(21, n);
+    const b = runTeam(21, n);
+    const diff = a.hashes.findIndex((h, i) => h !== b.hashes[i]);
+    check(diff === -1, `${n} v ${n} bots: same seed -> same hashes (brains reset mid-round)`,
+      diff === -1 ? `final ${a.hashes.at(-1).toString(16)}` : `first difference at sample ${diff}`);
+    const t = a.t;
+    check(t.fires > 0 && t.hits > 0 && t.friendly === 0 && t.badTarget === 0,
+      `${n} v ${n} bots fight the other team only`,
+      `fires ${t.fires}, hits ${t.hits}, friendly hits ${t.friendly}, teammate targets ${t.badTarget}`);
+    check(t.shotsOk && t.takenOk, `${n} v ${n}: per-mech stats match the events (shots, damage taken)`);
+    check(t.winnerOk, `${n} v ${n}: the deciding tick has a winnerTeam with every foe down, final until the round is over`,
+      `rounds ${t.rounds}, team A ${t.winners[0]}, team B ${t.winners[1]}`);
+  }
+
+  // light step context (client prediction, C7 point 9): stepMechBody on { world, rules, mechs, targets, events }
+  // gives the same body state as the full simulation
+  const A = duelSim(6, { enemies: 1 }, false, false);
+  const ctx = createStepContext({ world: A.world, rules, mechs: A.world.arena.mechSpawns.map((s, i) => createMech(s, i)) });
+  for (const m of ctx.mechs) { resetMech(m); resetEnergy(ctx, m); }
+  const walk = createCommand();
+  walk.throttle = 1; walk.turn = 0.4; walk.strafe = 0.3; walk.sprint = true; walk.aimYaw = 0.8; walk.aimPitch = 0.1;
+  walk.energy.move = 2;
+  const idle = createCommand();
+  for (let i = 0; i < 2 * ARENA_SIM.hz; i++) {
+    A.step(walk);
+    ctx.events.clear();
+    for (let m = 0; m < ctx.mechs.length; m++) stepMechBody(ctx, ctx.mechs[m], m === 0 ? walk : idle, A.dt);
+  }
+  const pa = A.player, pc = ctx.mechs[0];
+  check(pa.x === pc.x && pa.z === pc.z && pa.legYaw === pc.legYaw && pa.twist === pc.twist && pa.pitch === pc.pitch
+    && pa.speed === pc.speed && pa.strafeSpeed === pc.strafeSpeed && pa.heat === pc.heat
+    && pa.energy.move === pc.energy.move && Math.hypot(pa.x - pa.spawn.x, pa.z - pa.spawn.z) > 5,
+  'light context: stepMechBody({ world, rules, mechs, targets, events }) = the full simulation',
+  `moved ${Math.hypot(pc.x - pc.spawn.x, pc.z - pc.spawn.z).toFixed(1)} m`);
 }
 
 async function main() {
@@ -314,11 +820,14 @@ async function main() {
 
   // garbage commands must not break the state
   const g = targetsSim(1);
-  const bad = { throttle: NaN, turn: Infinity, sprint: 'yes', aimYaw: undefined, aimPitch: null, fireLeft: 1, fireRight: {}, centerTorso: 0 };
+  const bad = { throttle: NaN, turn: Infinity, sprint: 'yes', aimYaw: undefined, aimPitch: null, fireLeft: 1, fireRight: {}, centerTorso: 0,
+    lockTarget: 'yes', lockIndex: 1e9, energy: { shield: NaN, weapons: -5, move: 'x' } };
   for (let i = 0; i < 60; i++) g.step(bad);
   const p = g.player;
-  check(Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(p.legYaw) && Number.isFinite(p.twist),
-    'garbage command values are ignored (state stays finite)');
+  const en = p.energy;
+  check(Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(p.legYaw) && Number.isFinite(p.twist)
+    && Math.abs(en.shield + en.weapons + en.move - 1) < 1e-9 && Number.isFinite(p.shield) && p.lockState === LOCK.NONE,
+  'garbage command values are ignored (state stays finite, energy sums to 1, no lock)');
 
   // torso keeps its world direction while only the legs turn, and is dragged along at the twist limit
   const w = targetsSim(2);
@@ -356,6 +865,8 @@ async function main() {
   partDamageChecks();
   legMovementChecks();
   duelChecks();
+  c4Checks();
+  teamChecks();
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

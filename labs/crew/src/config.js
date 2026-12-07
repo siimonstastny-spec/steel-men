@@ -10,4 +10,6 @@ export * from './config/keys.js';
 export * from './config/profile.js';
 export * from './config/touch.js';   // [C3] touch fire gesture + hint
 export * from './config/models.js';  // [C2M] RTS model catalog paths, team paint, model quality
+export * from './config/net.js';     // [C7] P2P transport, lobby, protocol quantisation
+export * from './config/loadout.js'; // [C6] workshop, hangar, missions
 export * from './config/ui.js';

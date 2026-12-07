@@ -2,10 +2,14 @@
 // ({ action: [KeyboardEvent.code | 'Mouse0'..'Mouse2'] }); aim = mouse movement under pointer lock, scaled by
 // settings.controls.mouseSensX / mouseSensY / invertY. The first click only captures the pointer (no shot).
 
-import { ActionState } from './ActionState.js';
+// Block C4: lockTarget (held + pressed latch), energy presets (edges), freeCursor (edge: releases pointer lock without
+// pausing, so the cockpit instruments can be used with the mouse; a click on the view captures it again).
+
+import { ActionState, ENERGY_PRESET_ACTIONS } from './ActionState.js';
 
 const MOUSE_PREFIX = 'Mouse';
-const ACTIONS = ['moveForward', 'moveBack', 'turnLeft', 'turnRight', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'pause'];
+const ACTIONS = ['moveForward', 'moveBack', 'turnLeft', 'turnRight', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'pause',
+  'lockTarget', 'freeCursor', ...Object.keys(ENERGY_PRESET_ACTIONS)];
 
 export class KeyboardMouseSource {
   /**
@@ -26,7 +30,7 @@ export class KeyboardMouseSource {
     this.pressed = new Set();         // codes held
     for (const a of ACTIONS) this.held[a] = 0;
     for (const [action, codes] of Object.entries(keybindings || {})) {
-      if (!(action in this.held)) continue;   // reserved actions (lockTarget, abilities) are not used yet
+      if (!(action in this.held)) continue;   // reserved actions (abilities) are not used yet
       for (const code of codes || []) {
         if (!code) continue;
         if (!this.codeActions.has(code)) this.codeActions.set(code, []);
@@ -61,10 +65,12 @@ export class KeyboardMouseSource {
     this.onContextMenu = (e) => { e.preventDefault(); };
     this.onLockChange = () => {
       if (this.isLocked()) return;
-      this.releaseAll();
       if (this.lockWanted) {
+        this.releaseAll();
         this.lockWanted = false;
         this.onPointerLockLost?.();
+      } else {
+        this.releaseMouse();   // our own release (freeCursor): held keys keep walking, mouse buttons let go
       }
     };
     this.onBlur = () => { this.releaseAll(); };
@@ -114,8 +120,17 @@ export class KeyboardMouseSource {
       else if (a === 'centerTorso') s.centerTorso = true;
       else if (a === 'fireLeft') s.fireLeftPressed = true;
       else if (a === 'fireRight') s.fireRightPressed = true;
+      else if (a === 'lockTarget') s.lockPressed = true;
+      else if (a === 'freeCursor') { s.freeCursor = true; this.toggleCursor(); }
+      else if (a in ENERGY_PRESET_ACTIONS) s.energyPreset = ENERGY_PRESET_ACTIONS[a];
     }
     this.syncHeld();
+  }
+
+  /** freeCursor key: captured pointer -> free cursor (no pause, no loss report); free -> captured again (key = gesture) */
+  toggleCursor() {
+    if (this.isLocked()) this.exitLock();
+    else if (!this.isTouchActive?.()) this.requestLock();
   }
 
   release(code) {
@@ -123,6 +138,11 @@ export class KeyboardMouseSource {
     const actions = this.codeActions.get(code);
     for (let i = 0; i < actions.length; i++) this.held[actions[i]] = Math.max(0, this.held[actions[i]] - 1);
     this.syncHeld();
+  }
+
+  /** Releases the held mouse buttons only (no mouseup may come once the pointer is free) */
+  releaseMouse() {
+    for (const code of [...this.pressed]) if (code.startsWith(MOUSE_PREFIX)) this.release(code);
   }
 
   releaseAll() {
@@ -139,6 +159,7 @@ export class KeyboardMouseSource {
     s.sprint = h.sprint > 0;
     s.fireLeft = h.fireLeft > 0;
     s.fireRight = h.fireRight > 0;
+    s.lockTarget = h.lockTarget > 0;
   }
 
   setEnabled(on) {

@@ -23,6 +23,12 @@ export class ActionState {
     // fire presses since the last simulation tick (a click shorter than one tick still fires)
     this.fireLeftPressed = false;
     this.fireRightPressed = false;
+    // block C4: lock button held + pressed since the last tick (a tap shorter than a tick still locks)
+    this.lockTarget = false;
+    this.lockPressed = false;
+    // block C4 edges: energy preset (balance.energy.presets key or null), release the mouse cursor (PC, no pause)
+    this.energyPreset = null;
+    this.freeCursor = false;
   }
 
   /** Clears the per-frame parts (aim deltas, edges); held states stay */
@@ -33,5 +39,15 @@ export class ActionState {
     this.gyroPitch = 0;
     this.centerTorso = false;
     this.pause = false;
+    this.energyPreset = null;
+    this.freeCursor = false;
   }
 }
+
+/** Energy preset action -> balance.energy.presets key (block C4) */
+export const ENERGY_PRESET_ACTIONS = Object.freeze({
+  energyBalanced: 'balanced',
+  energyAttack: 'attack',
+  energyDefense: 'defense',
+  energySpeed: 'speed',
+});

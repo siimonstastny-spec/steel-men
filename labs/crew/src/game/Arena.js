@@ -10,17 +10,29 @@
 // Loop: requestAnimationFrame (graphics FPS cap via the main FrameGate) with a fixed-step accumulator. Per drawn frame:
 // input -> local aim prediction -> 0..n simulation ticks (one command each) -> events to view / HUD -> draw with
 // interpolation. Pause stops the simulation (Esc, the touch pause button, losing pointer lock, hidden tab).
+// Block C4: energy split target (triangle drag / preset keys) and target lock (button, touch tap on an enemy marker)
+// go into the command through PlayerController; the freeCursor key releases the pointer without pausing (instruments
+// usable with the mouse; a click on the view captures it again). Key defaults for actions missing in the bindings come
+// from ARENA_KEY_DEFAULTS.
+// Block C6: settings.arenaOptions.balancePatch (workshop loadouts) is merged into the balance before the match is
+// resolved; onExit(result) gets the round result (read before dispose).
+// Block C7 phase B: `net` = network match from the network screen ({ lobby, start, balance, arenaData }). The loop is
+// the same; a driver (NetArena.js) decides where the state comes from: LocalDriver (own sim), HostDriver (HostSession,
+// the host player's command per tick, snapshots to the clients), ClientDriver (commands to the host, own mech
+// predicted, the rest interpolated into a mirror sim the view reads). A network match never pauses: the pause menu
+// only covers the view (input off, the mech stands); a hidden tab keeps it running on a timer. Only the host starts
+// the next round; the host leaving ends the match for the clients (net.error.hostLeft).
 
 import {
-  ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_VIEW, ARENA_FX, MECH_VIEW, COCKPIT_FRAME, COCKPIT_CONSOLE,
-  CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS,
+  ARENA_SIM, MECH_SHAPE, ARENA_RULES, ARENA_VIEW, ARENA_FX, MECH_VIEW, COCKPIT_FRAME, COCKPIT_CONSOLE,
+  CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS, ARENA_KEY_DEFAULTS, NET_ARENA,
 } from '../config.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
-import { ArenaSim, PHASE } from '../sim/ArenaSim.js';
-import { createCommand } from '../sim/mech.js';
+import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch } from '../sim/match.js';
-import { createBrain } from '../ai/MechBrain.js';
+import { mergeBalancePatch } from '../loadout/convert.js';
 import { DEG_TO_RAD, angleDiff } from '../sim/math.js';
+import { LocalDriver, HostDriver, ClientDriver, prepareNetMatch } from './NetArena.js';
 import { InputManager } from '../input/InputManager.js';
 import { ArenaView } from '../view/ArenaView.js';
 import { Hud } from '../view/Hud.js';
@@ -49,7 +61,7 @@ async function loadJson(url) {
 const arenaUrl = (id) => new URL(`../../data/arenas/${id}.json`, import.meta.url);
 
 /** Simulation rules (config constants handed to the simulation, which imports no config itself) */
-export const ARENA_RULES = { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI };
+export { ARENA_RULES };   // moved to src/config/arena.js (block C4b), kept here for older imports
 
 function mergeControls(saved) {
   const c = { ...CONTROLS_DEFAULTS };
@@ -57,52 +69,85 @@ function mergeControls(saved) {
   return c;
 }
 
+/** Key bindings + the block C4 defaults for actions the bindings do not know yet (ARENA_KEY_DEFAULTS) */
+function mergeKeybindings(binds) {
+  const out = { ...binds };
+  for (const [action, codes] of Object.entries(ARENA_KEY_DEFAULTS)) if (out[action] === undefined) out[action] = codes;
+  return out;
+}
+
 /**
- * RTS model type (data/models.json mechTypes) per mech index: the arena's enemy spawn `model`, else the enemy mech's
- * balance `model`, else MECH_VIEW.modelTypes in turn. The local player (cockpit view, not drawn) gets null.
- * Mechs after the player follow arena.enemySpawns in order (sim/world.js).
+ * RTS model type (data/models.json mechTypes) per mech index: the mech definition's balance `model` (block C4 loadouts:
+ * each enemy mech type has its look), else the arena's enemy spawn `model`, else MECH_VIEW.modelTypes in turn. The local player (cockpit
+ * view, not drawn) gets null. Mechs after the player follow arena.enemySpawns in order (sim/world.js).
  */
-function mechModelTypes(sim, balance, match, arenaData) {
+function mechModelTypes(sim, balance, arenaData) {
   const spawns = Array.isArray(arenaData.enemySpawns) ? arenaData.enemySpawns : [];
   const cycle = MECH_VIEW.modelTypes;
-  const mechModel = balance.mechs?.[match.enemyMech]?.model;
   let enemy = 0;
   return sim.mechs.map((m, i) => {
     if (i === sim.playerIndex) return null;
-    const type = spawns[enemy]?.model ?? mechModel ?? cycle[enemy % cycle.length];
+    const type = balance.mechs?.[m.def.id]?.model ?? spawns[enemy]?.model ?? cycle[enemy % cycle.length];
     enemy++;
     return typeof type === 'string' ? type : null;
   });
 }
 
+/** Input of a paused network match: the mech stands, the torso keeps its aim, nothing fires */
+const IDLE_ACTIONS = Object.freeze({ moveY: 0, turnX: 0, sprint: false, lockTarget: false });
+
 /**
  * @param {{ container: HTMLElement, renderer: import('three').WebGLRenderer, settings: object,
- *           keybindings: object, t: (key: string, params?: object) => string, onExit: () => void,
- *           audio?: ArenaAudio }} opts
+ *           keybindings: object, t: (key: string, params?: object) => string, onExit: (result?: object) => void,
+ *           audio?: ArenaAudio, net?: object }} opts
  *   audio = the shared ArenaAudio of main.js (block C5; unlocked there in the Play click). Missing: the arena makes
  *   its own (silent until the browser allows audio) and disposes it.
+ *   net = network match (block C7): { lobby, start, balance, arenaData } from NetScreen's onStart; settings.arenaMode /
+ *   arenaOptions are then ignored. onExit(result) gets result.net = true (back to the network screen).
  */
-export async function mountArena({ container, renderer, settings, keybindings, t, onExit, audio: sharedAudio = null }) {
-  const balance = await loadJson(BALANCE_URL);
-  const match = resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions);
-  const arenaData = await loadJson(arenaUrl(match.arena));
+export async function mountArena({
+  container, renderer, settings, keybindings, t, onExit, audio: sharedAudio = null, net = null,
+}) {
+  let balance, match, arenaData, netSetup = null;
+  if (net) {
+    // network: the data the network screen loaded and checked; every machine resolves the same match
+    netSetup = prepareNetMatch(net);
+    balance = net.balance;
+    arenaData = net.arenaData;
+    match = netSetup.match;
+  } else {
+    balance = mergeBalancePatch(await loadJson(BALANCE_URL), settings?.arenaOptions?.balancePatch);   // [C6] workshop loadouts
+    match = resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions);
+    arenaData = await loadJson(arenaUrl(match.arena));
+  }
   const controls = mergeControls(settings?.controls);
-  const binds = keybindings || KEYBINDINGS;
+  const binds = mergeKeybindings(keybindings || KEYBINDINGS);
   const tr = typeof t === 'function' ? t : (k) => k;
 
-  const sim = new ArenaSim({ balance, arena: arenaData, match, rules: ARENA_RULES, seed: newSeed(), createBrain });
+  const driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
+    : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, () => onHostLost());
+  const sim = driver.sim;   // what the view reads (client: the mirror)
+  const isNet = driver.net;
+  const canRestart = !isNet || driver.isHost;
 
-  // RTS models (block C2M): loaded in the background, the game does not wait (grey boxes until then); one library
-  // for all rounds of this arena, disposed after the view
-  const library = new ModelLibrary();
-  library.loadAll().catch((err) => console.warn('[crew] models not loaded', err));
-  const models = { library, arenaId: match.arena, mechTypes: mechModelTypes(sim, balance, match, arenaData) };
+  let library = null, models = null, audio = null;
+  try {
+    // RTS models (block C2M): loaded in the background, the game does not wait (grey boxes until then); one library
+    // for all rounds of this arena, disposed after the view
+    library = new ModelLibrary();
+    library.loadAll().catch((err) => console.warn('[crew] models not loaded', err));
+    models = { library, arenaId: match.arena, mechTypes: mechModelTypes(sim, balance, arenaData) };
 
-  // sounds (block C5)
-  const audio = sharedAudio ?? new ArenaAudio({ settings });
-  audio.reset();
-  audio.resume();   // a shared instance may still be paused (the last arena was left from its pause menu)
-  audio.unlock();
+    // sounds (block C5)
+    audio = sharedAudio ?? new ArenaAudio({ settings });
+    audio.reset();
+    audio.resume();   // a shared instance may still be paused (the last arena was left from its pause menu)
+    audio.unlock();
+  } catch (err) {
+    driver.dispose();   // network sessions listen on the lobby's channel
+    library?.dispose();
+    throw err;
+  }
 
   // DOM: root > [style, input layer, hud, touch outlines, overlay]
   const root = document.createElement('div');
@@ -118,16 +163,31 @@ export async function mountArena({ container, renderer, settings, keybindings, t
   let paused = false;
   let disposed = false;
   let lockLostAt = -Infinity;
-  const cmd = createCommand();
-  const hudAim = { twist: 0, torsoYaw: 0, markerX: 0, markerY: 0, showHint: false };
+  const hudAim = { twist: 0, torsoYaw: 0, markerX: 0, markerY: 0, showHint: false, energy: null };
   const levers = { moveY: 0, turnX: 0, aimX: 0, aimY: 0, fireLeft: false, fireRight: false, center: false };
-  let acc = 0;
   let raf = 0;
+  let pump = 0;              // network: timer that keeps the match running while the tab is hidden
+  let lastStep = 0;          // performance.now() of the last frame / pump that ran the match
   let needsDraw = true;
   let roundOverShown = false;
+  let ended = false;         // network: the match is over for good (host left / ended it): only Exit remains
 
   const controller = new PlayerController(sim.player.def, ARENA_INPUT.maxAimLeadDeg * DEG_TO_RAD, controls.legsMode);
   controller.reset(sim.player);
+  hudAim.energy = controller.energy;   // the triangle shows the split target (same object, updated in place)
+
+  /** Energy preset key (balance.energy.presets) -> split target */
+  function applyEnergyPreset(name) {
+    const pr = sim.world.energy.presets?.[name];
+    if (pr) controller.setEnergy(pr.shield, pr.weapons, pr.move);
+  }
+
+  /** Touch tap (local px): an enemy marker under the finger is locked with the next command */
+  function onTap(x, y) {
+    if (paused || sim.phase !== PHASE.PLAYING || !hud) return;
+    const i = hud.combat.markerAt(x, y, ARENA_HUD.lockTapMarginPx);
+    if (i >= 0) controller.requestLock(i);
+  }
   let input = null;
   let view = null;
   let hud = null;
@@ -142,6 +202,7 @@ export async function mountArena({ container, renderer, settings, keybindings, t
         pause();
       },
       onTouchActive: () => { touchView?.setVisible(true); },
+      onTap,
     });
     view = new ArenaView({
       renderer, sim, controls, layout: input.layout, effectScale: effectScale(),
@@ -149,19 +210,21 @@ export async function mountArena({ container, renderer, settings, keybindings, t
         mechView: MECH_VIEW },
       models,
     });
-    hud = new Hud(root, tr, sim, ARENA_HUD);
+    hud = new Hud(root, tr, sim, ARENA_HUD, {
+      onEnergy: (s, w, m) => { if (!paused && sim.phase === PHASE.PLAYING) controller.setEnergy(s, w, m); },
+    });
     touchView = new TouchControlsView(root, input.touch.view, input.layout, tr);
     touchView.setVisible(input.touchActive);
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
-      onExit: () => { if (!disposed) onExit?.(); },
+      onExit: () => { if (!disposed) onExit?.(roundResult()); },   // [C6] round result, read before dispose
     });
     root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [overlay, touchView, hud, view, input, library]) {
+    for (const part of [overlay, touchView, hud, view, input, library, driver]) {
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
     if (sharedAudio) audio.reset(); else audio.dispose();
@@ -185,54 +248,115 @@ export async function mountArena({ container, renderer, settings, keybindings, t
 
   // ---------------------------------------------------------------- pause / round
   function pause() {
-    if (paused || disposed) return;
+    if (paused || disposed || ended) return;
     paused = true;
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
-    overlay.showPause();
-    audio.pause();
+    overlay.showPause({ canRestart });
+    if (!isNet) audio.pause();   // network: the match goes on, so do its sounds
     needsDraw = true;
   }
 
   function resume() {
-    if (!paused || disposed || sim.phase !== PHASE.PLAYING) return;
+    if (!paused || disposed || ended || sim.phase !== PHASE.PLAYING) return;
     paused = false;
     overlay.hide();
     audio.resume();               // in a click / key handler: the browser lets the suspended context start
     input.setEnabled(true);
     input.requestPointerLock();   // called from a click / key handler: allowed as a user gesture (may still be refused)
     frameGate.reset();
-    acc = 0;
+    driver.resync();
   }
 
-  function restart() {
-    if (disposed) return;
-    sim.reset(newSeed());
+  /** View, HUD, controller and sounds back to the round start (a new round of the own or the host's simulation) */
+  function resetRound() {
     controller.reset(sim.player);
     view.reset();
     hud.reset();
     audio.reset();
-    audio.resume();   // Restart from the pause menu
+    audio.resume();
     audio.unlock();
     overlay.hide();
     roundOverShown = false;
     paused = false;
     input.setEnabled(true);
-    input.requestPointerLock();
+    input.requestPointerLock();   // fails outside a user gesture (a client's new round): the hint asks for a click
     frameGate.reset();
-    acc = 0;
+  }
+
+  /** Restart (pause menu / round over): single player = new round; host = next round for everyone */
+  function restart() {
+    if (disposed || ended || !canRestart) return;
+    driver.restart(newSeed());
+    resetRound();
+  }
+
+  /** Round stats for onExit (block C6; read before dispose). result: RESULT of the own side; net = back to the lobby */
+  function roundResult() {
+    const s = sim.stats;
+    return {
+      result: sim.result, mode: match.mode, seconds: sim.roundSeconds(), net: isNet,
+      stats: { kills: s.kills, partsDestroyed: s.partsDestroyed, damageDealt: s.damageDealt, damageTaken: s.damageTaken,
+        shots: s.shots, hits: s.hits },
+    };
+  }
+
+  /** Network round over: one row per mech (name or bot, team, kills, damage dealt, alive) */
+  function scoreboard() {
+    const rows = [];
+    for (let i = 0; i < sim.mechs.length; i++) {
+      const m = sim.mechs[i];
+      const name = netSetup.names[i] || tr('net.lobby.bot');
+      rows.push({ name, team: m.team, kills: m.stats.kills, damage: m.stats.damageDealt, alive: m.alive,
+        me: i === sim.playerIndex });
+    }
+    return rows;
   }
 
   function showRoundOver() {
     roundOverShown = true;
+    paused = false;
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
-    overlay.showRoundOver(sim);
+    if (!isNet) { overlay.showRoundOver(sim); return; }
+    overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
+      loseKey: 'net.over.lose' });
   }
 
-  function onVisibility() { if (document.hidden && sim.phase === PHASE.PLAYING) pause(); }
+  /** Network client: the match is over for good (host gone or back in the lobby) */
+  function endMatch(key) {
+    if (ended || disposed) return;
+    ended = true;
+    paused = false;
+    input.setEnabled(false);
+    input.exitPointerLock();
+    setRegulationActive(false);
+    overlay.showMessage(tr(key));
+    needsDraw = true;
+  }
+
+  function onHostLost() { endMatch('net.error.hostLeft'); }
+
+  // network client: the host went back to the lobby (state.started false) or the lobby lost the host
+  const lobbyUnsubs = [];
+  if (isNet && !driver.isHost) {
+    lobbyUnsubs.push(net.lobby.on('state', (st) => { if (st && !st.started) endMatch('net.over.ended'); }));
+    lobbyUnsubs.push(net.lobby.on('error', (key) => { if (key === 'net.error.hostLeft') onHostLost(); }));
+  }
+
+  // single player pauses in a hidden tab; a network match keeps running on a timer (no animation frames there)
+  function onVisibility() {
+    if (!document.hidden) {
+      // visible again: the pump already ran the hidden time; the first frame must not simulate it a second time
+      if (pump) { clearInterval(pump); pump = 0; }
+      if (isNet) frameGate.reset();
+      return;
+    }
+    if (!isNet) { if (sim.phase === PHASE.PLAYING) pause(); return; }
+    if (!pump) pump = setInterval(pumpHidden, NET_ARENA.hiddenPumpMs);
+  }
   document.addEventListener('visibilitychange', onVisibility);
 
   // ---------------------------------------------------------------- loop
@@ -245,40 +369,57 @@ export async function mountArena({ container, renderer, settings, keybindings, t
     }
   }
 
+  // command of one tick (bound once: no closure per frame)
+  function fillFromInput(c) {
+    controller.fillCommand(c, input.actions, input.fireLeftForTick(), input.fireRightForTick(), input.lockPressedForTick());
+    input.consumeTick();
+  }
+  function fillIdle(c) { controller.fillCommand(c, IDLE_ACTIONS, false, false, false); }
+  function onTick() {
+    processEvents();
+    audio.onTick(sim);   // reads sim.events, which the next step clears
+  }
+
+  /** Hidden tab, network match: run the ticks without drawing (the host keeps serving its clients) */
+  function pumpHidden() {
+    if (disposed || !document.hidden) { clearInterval(pump); pump = 0; return; }
+    const now = performance.now();
+    const dt = Math.min((now - lastStep) / 1000, NET_ARENA.hiddenMaxTicks * sim.dt);
+    lastStep = now;
+    if (dt <= 0 || ended) return;
+    driver.begin(dt);
+    driver.run(fillIdle, onTick, NET_ARENA.hiddenMaxTicks);
+  }
+
   function frame(now) {
     raf = requestAnimationFrame(frame);
     if (!frameGate.shouldRender(now)) return;
     const dt = Math.min(frameGate.dt, ARENA_SIM.maxFrameSeconds);
+    lastStep = performance.now();
     input.update(dt);
     const a = input.actions;
 
-    if (a.pause && sim.phase === PHASE.PLAYING && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
+    if (a.pause && sim.phase === PHASE.PLAYING && !ended && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
       if (!paused) pause();
       // PC: Esc in the pause only focuses Continue - resuming needs a click (pointer lock wants a user activation)
       else if (input.pauseFromKeyboard) overlay.focusDefault();
       else resume();   // touch / gamepad pause button
     }
 
-    const running = !paused && sim.phase === PHASE.PLAYING;
+    // single player runs only while playing and not paused; a network match always runs (snapshots, round end)
+    const running = isNet ? !ended : !paused && sim.phase === PHASE.PLAYING;
     if (running) {
-      setRegulationActive(true);
+      const steering = !paused && sim.phase === PHASE.PLAYING;
+      setRegulationActive(steering);
+      if (steering && a.energyPreset !== null) applyEnergyPreset(a.energyPreset);
       const prevYaw = controller.torsoYaw;
       const prevPitch = controller.pitch;
-      acc += dt;
-      controller.predictLegs(sim.player, a, acc);
-      if (sim.player.alive) controller.update(dt, a);   // a wreck no longer turns its torso
-      let ticks = 0;
-      while (acc >= sim.dt && ticks < ARENA_SIM.maxTicksPerFrame) {
-        controller.fillCommand(cmd, a, input.fireLeftForTick(), input.fireRightForTick());
-        sim.step(cmd);
-        input.consumeTick();
-        processEvents();
-        audio.onTick(sim);   // reads sim.events, which the next step clears
-        acc -= sim.dt;
-        ticks++;
-      }
-      if (ticks >= ARENA_SIM.maxTicksPerFrame) acc = 0;
-      controller.predictLegs(sim.player, a, acc);   // legs at the present again, after the ticks
+      const ahead = driver.begin(dt);
+      controller.predictLegs(sim.player, a, ahead);
+      if (steering && sim.player.alive) controller.update(dt, a);   // a wreck no longer turns its torso
+      const after = driver.run(steering ? fillFromInput : fillIdle, onTick);
+      if (driver.takeNewRound?.()) resetRound();   // network client: the host started the next round
+      controller.predictLegs(sim.player, a, after);   // legs at the present again, after the ticks
       if (sim.phase !== PHASE.PLAYING && !roundOverShown) showRoundOver();
 
       // console levers follow the input (weapon stick = torso motion as a share of the max rate)
@@ -294,8 +435,8 @@ export async function mountArena({ container, renderer, settings, keybindings, t
       hudAim.twist = controller.twist;
       hudAim.torsoYaw = controller.torsoYaw;
       view.aimMarker(controller, hudAim);
-      hudAim.showHint = !input.touchActive && !input.gamepadActive() && !input.isPointerLocked();
-      view.render(dt, acc / sim.dt, controller, levers);
+      hudAim.showHint = steering && !input.touchActive && !input.gamepadActive() && !input.isPointerLocked();
+      view.render(dt, driver.alpha, controller, levers);
       const cam = view.camera;   // this frame's camera: rotation.y = torso yaw (0 = -Z, + = left)
       audio.setListener(cam.position.x, cam.position.y, cam.position.z, cam.rotation.y);
       hud.update(dt, hudAim, view.markers);
@@ -318,6 +459,10 @@ export async function mountArena({ container, renderer, settings, keybindings, t
     if (disposed) return;
     disposed = true;
     cancelAnimationFrame(raf);
+    if (pump) { clearInterval(pump); pump = 0; }
+    for (const off of lobbyUnsubs) off();
+    lobbyUnsubs.length = 0;
+    driver.dispose();   // network: stops listening on the lobby's channel (the lobby itself stays for the next match)
     window.removeEventListener('resize', resize);
     window.removeEventListener('orientationchange', resize);
     document.removeEventListener('visibilitychange', onVisibility);
@@ -337,9 +482,10 @@ export async function mountArena({ container, renderer, settings, keybindings, t
     /** Pauses the game and shows the pause overlay (main.js: phone turned to portrait); repeated calls do nothing */
     pause: () => { if (sim.phase === PHASE.PLAYING) pause(); },
     debug: {
-      sim, view, input, controller, controls, match, library, audio,
+      sim, view, input, controller, controls, match, library, audio, driver,
       pause, resume, restart,
       get paused() { return paused; },
+      net: () => (driver.stats ? driver.stats() : null),   // network traffic, RTT, prediction error (C7)
       fps: () => (frameGate.dt > 0 ? 1 / frameGate.dt : 0),
     },
   };

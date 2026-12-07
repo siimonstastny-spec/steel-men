@@ -4,6 +4,57 @@
 
 import { castSegment, createHit } from './raycast.js';
 
+const EPS = 1e-6;
+const SLERP_MIN_SIN = 1e-3;   // below this sin(angle) (target ~straight behind) the missile turns about a fixed normal axis
+
+/**
+ * Missile guidance for one tick: speed up towards maxSpeed; with a living target turn the velocity towards the target's
+ * core at most turnRate x dt (rotation in the plane of the two directions). A destroyed target = it flies on straight.
+ */
+function steerMissile(sim, p, dt) {
+  let speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+  if (speed < EPS) return;
+  let ux = p.vx / speed, uy = p.vy / speed, uz = p.vz / speed;
+  if (p.target >= 0) {
+    const t = sim.mechs[p.target];
+    if (!t || !t.alive) p.target = -1;
+    else {
+      let dx = t.x - p.x, dy = t.def.aimY - p.y, dz = t.z - p.z;
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d > EPS) {
+        dx /= d; dy /= d; dz /= d;
+        const cos = Math.max(-1, Math.min(1, ux * dx + uy * dy + uz * dz));
+        const angle = Math.acos(cos);
+        const maxTurn = p.turnRate * dt;
+        if (angle <= maxTurn) { ux = dx; uy = dy; uz = dz; }
+        else if (angle > EPS) {
+          const s = Math.sin(angle);
+          if (s < SLERP_MIN_SIN) {
+            // target (almost) straight behind: the plane of u and d is undefined - turn about any axis normal to u
+            // (the horizontal one, or world X when u is vertical): rotate u towards w = axis x u by maxTurn
+            let ax = -uz, az = ux;   // u x Y (horizontal, normal to u)
+            let al = Math.sqrt(ax * ax + az * az), ay = 0;
+            if (al < EPS) { ax = 1; ay = 0; az = 0; al = 1; }
+            ax /= al; ay /= al; az /= al;
+            const wx = ay * uz - az * uy, wy = az * ux - ax * uz, wz = ax * uy - ay * ux;
+            const c = Math.cos(maxTurn), sn = Math.sin(maxTurn);
+            ux = ux * c + wx * sn; uy = uy * c + wy * sn; uz = uz * c + wz * sn;
+          } else {
+            // slerp from u towards d by maxTurn
+            const a = Math.sin(angle - maxTurn) / s, b = Math.sin(maxTurn) / s;
+            ux = ux * a + dx * b; uy = uy * a + dy * b; uz = uz * a + dz * b;
+          }
+          // keep u a unit vector (rounding near the poles would let the speed run away)
+          const l = Math.sqrt(ux * ux + uy * uy + uz * uz);
+          if (l > EPS) { ux /= l; uy /= l; uz /= l; }
+        }
+      }
+    }
+  }
+  if (p.accel > 0 && speed < p.maxSpeed) speed = Math.min(p.maxSpeed, speed + p.accel * dt);
+  p.vx = ux * speed; p.vy = uy * speed; p.vz = uz * speed;
+}
+
 export class ProjectilePool {
   constructor(capacity) {
     this.list = new Array(capacity);
@@ -12,6 +63,8 @@ export class ProjectilePool {
         x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0,
         life: 0, team: 0, owner: -1, damage: 0, kind: 0, id: 0,
         sx: 0, sz: 0,   // where it was fired from (damage direction in the HUD)
+        // missiles (block C4): homing target mech (-1 = straight), turn rate (rad/s), acceleration up to maxSpeed
+        target: -1, turnRate: 0, accel: 0, maxSpeed: 0,
       };
     }
     this.count = 0;
@@ -33,6 +86,7 @@ export class ProjectilePool {
     p.vx = vx; p.vy = vy; p.vz = vz;
     p.life = life; p.team = team; p.owner = owner; p.damage = damage; p.kind = kind;
     p.sx = x; p.sz = z;
+    p.target = -1; p.turnRate = 0; p.accel = 0; p.maxSpeed = 0;
     p.id = this.nextId++;
     return p;
   }
@@ -53,6 +107,7 @@ export class ProjectilePool {
     while (i < this.count) {
       const p = this.list[i];
       p.px = p.x; p.py = p.y; p.pz = p.z;
+      if (p.accel > 0 || p.target >= 0) steerMissile(sim, p, dt);
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
       const nz = p.z + p.vz * dt;

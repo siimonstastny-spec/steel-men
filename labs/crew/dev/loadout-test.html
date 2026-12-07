@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – loadout test (dev)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; }
+    table { border-collapse: collapse; margin: 8px 0 24px; font-size: 12px; }
+    td, th { border: 1px solid #3a3f44; padding: 2px 8px; text-align: left; }
+    #ui-host { position: absolute; left: -9999px; top: 0; width: 900px; height: 700px; }
+  </style>
+</head>
+<body>
+  <p>Block C6: parts catalog, loadouts, conversion to the simulation, missions, progress. Open through the local server (port 8090).</p>
+  <pre id="out">running…</pre>
+  <div id="tables"></div>
+  <div id="ui-host"><section id="ui-hangar"></section><section id="ui-missions"></section><section id="ui-workshop"></section></div>
+  <script type="module" src="./loadout-test.js"></script>
+</body>
+</html>

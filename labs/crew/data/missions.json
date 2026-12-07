@@ -1,0 +1,91 @@
+{
+  "_comment": "STEEL MEN: Crew missions (block C6). Order = display order; a mission opens when `requires` (a mission id, null = open) is completed. mode = balance.modes id, arena = data/arenas/<id>.json, difficulty = balance.ai.difficulty id (duel). goal: { win: true } (the round is won) or { kills: n } (n targets / enemies destroyed; the 'targets' mode has no end by itself - the round ends when the player leaves). enemies = loadouts built from the part catalog (duel; their count is the enemy count, at most 3; strength grows with the order). reward = overrides of data/loadout.json rewardDefaults (win, perPart, perKill, timeBonusMax, timeBonusPar, loseShare, repeatShare, firstClear, entryCost). unlockTier = the player tier after the first completion. Texts: i18n mission.<id>.name / mission.<id>.desc.",
+  "version": 1,
+  "missions": [
+    {
+      "id": "first_steps",
+      "mode": "targets", "arena": "targets",
+      "goal": { "kills": 6 },
+      "requires": null, "unlockTier": null,
+      "reward": { "win": 150, "perKill": 10, "timeBonusMax": 60, "timeBonusPar": 240, "firstClear": 100, "entryCost": 0, "loseShare": 1 },
+      "enemies": []
+    },
+    {
+      "id": "scout",
+      "mode": "duel", "arena": "duel", "difficulty": "easy",
+      "goal": { "win": true },
+      "requires": "first_steps", "unlockTier": null,
+      "reward": { "win": 220, "perPart": 10, "entryCost": 40 },
+      "enemies": [
+        { "faction": "Y", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "Basic.arm", "armR": "GattlingGun.arm" }
+      ]
+    },
+    {
+      "id": "patrol",
+      "mode": "duel", "arena": "duel", "difficulty": "easy",
+      "goal": { "win": true },
+      "requires": "scout", "unlockTier": 2,
+      "reward": { "win": 300, "perPart": 12, "entryCost": 60 },
+      "enemies": [
+        { "faction": "Y", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+        { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" }
+      ]
+    },
+    {
+      "id": "armored_target",
+      "mode": "duel", "arena": "duel", "difficulty": "medium",
+      "goal": { "win": true },
+      "requires": "patrol", "unlockTier": null,
+      "reward": { "win": 360, "perPart": 14, "entryCost": 80 },
+      "enemies": [
+        { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HeavyRocketArm.arm" }
+      ]
+    },
+    {
+      "id": "crossfire",
+      "mode": "duel", "arena": "duel", "difficulty": "medium",
+      "goal": { "win": true },
+      "requires": "armored_target", "unlockTier": null,
+      "reward": { "win": 450, "perPart": 15, "entryCost": 100 },
+      "enemies": [
+        { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "SniperLaser.arm" },
+        { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "TankCannon.arm", "armR": "RocketArm.arm" }
+      ]
+    },
+    {
+      "id": "squad",
+      "mode": "duel", "arena": "duel", "difficulty": "medium",
+      "goal": { "win": true },
+      "requires": "crossfire", "unlockTier": 3,
+      "reward": { "win": 560, "perPart": 16, "entryCost": 130 },
+      "enemies": [
+        { "faction": "Z", "legs": "HighSpeed.legs", "torso": "LightenedTorso.torso", "armL": "ElectroGrip.arm", "armR": "ArcRifle.arm" },
+        { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Flamethrower.arm", "armR": "GattlingGun.arm" },
+        { "faction": "X", "legs": "HighStrength.legs", "torso": "Armor.torso", "armL": "TankCannon.arm", "armR": "RocketArm.arm" }
+      ]
+    },
+    {
+      "id": "champions",
+      "mode": "duel", "arena": "duel", "difficulty": "hard",
+      "goal": { "win": true },
+      "requires": "squad", "unlockTier": null,
+      "reward": { "win": 700, "perPart": 18, "entryCost": 160 },
+      "enemies": [
+        { "faction": "W", "legs": "PhotonJetLegs.legs", "torso": "LightArmorTorso.torso", "armL": "SniperLaser.arm", "armR": "LaserRepeater.arm" },
+        { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "BastionTorso.torso", "armL": "HeavyRocketArm.arm", "armR": "JetHammer.arm" }
+      ]
+    },
+    {
+      "id": "last_stand",
+      "mode": "duel", "arena": "duel", "difficulty": "hard",
+      "goal": { "win": true },
+      "requires": "champions", "unlockTier": null,
+      "reward": { "win": 900, "perPart": 20, "entryCost": 200, "firstClear": 300 },
+      "enemies": [
+        { "faction": "X", "legs": "SprintLegs.legs", "torso": "ObservingTorso.torso", "armL": "IonPulseGun.arm", "armR": "RocketArm.arm" },
+        { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "ErgonomicsTorso.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+        { "faction": "Z", "legs": "PlasmaLegs.legs", "torso": "LightenedTorso.torso", "armL": "PlasmaSniper.arm", "armR": "ArcRifle.arm" }
+      ]
+    }
+  ]
+}

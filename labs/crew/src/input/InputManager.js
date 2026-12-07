@@ -27,11 +27,12 @@ export class InputManager {
 
   /**
    * @param {{ element: HTMLElement, keybindings: object, controls: object, inputCfg: object, layoutCfg: object,
-   *           onPointerLockLost?: () => void, onTouchActive?: () => void }} opts
+   *           onPointerLockLost?: () => void, onTouchActive?: () => void, onTap?: (x: number, y: number) => void }} opts
    *   element: full-screen layer that receives pointer events (touch-action: none); inputCfg = ARENA_INPUT,
-   *   layoutCfg = CONTROL_LAYOUT; controls = merged settings.controls.
+   *   layoutCfg = CONTROL_LAYOUT; controls = merged settings.controls; onTap = touch tap (local px, block C4 lock).
    */
-  constructor({ element, keybindings, controls, inputCfg, layoutCfg, onPointerLockLost = null, onTouchActive = null }) {
+  constructor({ element, keybindings, controls, inputCfg, layoutCfg, onPointerLockLost = null, onTouchActive = null,
+    onTap = null }) {
     this.element = element;
     this.controls = controls;
     this.layoutCfg = layoutCfg;
@@ -48,6 +49,7 @@ export class InputManager {
     });
     this.touch = new TouchSource({
       element, layout: this.layout, controls, radPerPx: inputCfg.touchAimRadPerPx,
+      onTap: (x, y) => { if (this.enabled) onTap?.(x, y); },
       onFirstTouch: () => {
         if (this.touchActive) return;
         this.touchActive = true;
@@ -79,6 +81,7 @@ export class InputManager {
     const a = this.actions;
     let moveY = 0, turnX = 0, aimYaw = 0, aimPitch = 0, gyroYaw = 0, gyroPitch = 0;
     let sprint = false, fireL = false, fireR = false, center = false, pause = false, firedL = false, firedR = false;
+    let lock = false, lockPressed = false, preset = null, freeCursor = false;
     const src = this.sources;
     this.pauseFromKeyboard = this.keyboardMouse.state.pause;   // Esc (PC) vs. the touch / gamepad pause button
     for (let i = 0; i < src.length; i++) {
@@ -93,9 +96,14 @@ export class InputManager {
       firedR = firedR || s.fireRightPressed;
       center = center || s.centerTorso;
       pause = pause || s.pause;
+      lock = lock || s.lockTarget;
+      lockPressed = lockPressed || s.lockPressed;
+      if (s.energyPreset !== null) preset = s.energyPreset;
+      freeCursor = freeCursor || s.freeCursor;
       s.endFrame();
       s.fireLeftPressed = false;
       s.fireRightPressed = false;
+      s.lockPressed = false;
     }
     a.moveY = clamp1(moveY);
     a.turnX = clamp1(turnX);
@@ -108,15 +116,22 @@ export class InputManager {
     a.fireRightPressed = a.fireRightPressed || firedR;
     a.centerTorso = center;
     a.pause = pause;
+    a.lockTarget = this.enabled && lock;
+    a.lockPressed = this.enabled && (a.lockPressed || lockPressed);
+    a.energyPreset = this.enabled ? preset : null;
+    a.freeCursor = freeCursor;
   }
 
   /** Fire for the coming tick */
   fireLeftForTick() { return this.actions.fireLeft || this.actions.fireLeftPressed; }
   fireRightForTick() { return this.actions.fireRight || this.actions.fireRightPressed; }
+  /** Lock pressed since the last tick (block C4; PlayerController turns it into a one-tick press) */
+  lockPressedForTick() { return this.actions.lockPressed; }
 
   consumeTick() {
     this.actions.fireLeftPressed = false;
     this.actions.fireRightPressed = false;
+    this.actions.lockPressed = false;
   }
 
   endFrame() { this.actions.endFrame(); }
@@ -132,6 +147,7 @@ export class InputManager {
       const a = this.actions;
       a.moveY = 0; a.turnX = 0; a.sprint = false; a.fireLeft = false; a.fireRight = false;
       a.fireLeftPressed = false; a.fireRightPressed = false;
+      a.lockTarget = false; a.lockPressed = false;
     }
   }
 

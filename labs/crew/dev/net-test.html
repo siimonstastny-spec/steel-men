@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – net test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .dim { color: #8b9298; }
+    fieldset { border: 1px solid #3a3f44; margin: 12px 0; padding: 8px 12px; }
+    button, input { font: inherit; background: #2a2e32; color: inherit; border: 1px solid #4a5056; padding: 4px 10px; }
+    button:disabled { opacity: 0.4; }
+    pre { margin: 0; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <fieldset>
+    <legend>Live: two tabs (broadcast on localhost, ?net=p2p for WebRTC; loss ?netDrop=0.1&amp;netLatency=80&amp;netJitter=30)</legend>
+    <button id="host">Host</button>
+    <input id="code" size="7" placeholder="CODE"> <button id="join">Join</button>
+    <button id="start" disabled>Start 1 v 1</button>
+    <button id="leave" disabled>Leave</button>
+    <pre id="live" class="dim">idle</pre>
+  </fieldset>
+  <fieldset>
+    <legend>Offline tests (codec, loopback match)</legend>
+    <pre id="out">running…</pre>
+  </fieldset>
+  <script type="module" src="./net-test.js"></script>
+</body>
+</html>

@@ -1,13 +1,15 @@
-// STEEL MEN: Crew - DOM instruments over the world (PoC; later real cockpit instruments). Only the top and the centre
-// of the screen: HP + own parts schematic + round stats (top left), heat + torso / legs indicator (top centre),
-// crosshair with the aim-target marker, hit marker, zone label, damage direction arcs and the arm status beside it,
-// enemy markers over the world (HudCombat). Nothing important sits under the thumbs.
-// DOM is touched only when a shown value changes (no per-frame layout / string churn).
+// STEEL MEN: Crew - DOM instruments over the world (PoC; later real cockpit instruments). HP + round stats (top left),
+// torso / legs indicator (top centre), crosshair with the aim-target marker, lock ring, hit marker, zone label, damage
+// direction arcs and the arm status beside it, enemy markers over the world (HudCombat). Block C4: heat gauge, energy
+// triangle, shield, own parts schematic and radar sit in the cockpit console at the bottom centre (CockpitInstruments),
+// between the thumb zones. DOM is touched only when a shown value changes (no per-frame layout / string churn).
 
-import { EV } from '../sim/events.js';
+import { EV, EV_FLAG } from '../sim/events.js';
 import { MODE } from '../sim/match.js';
+import { LOCK, lockWeapon } from '../sim/lock.js';
 import { el } from './dom.js';
 import { HudCombat } from './HudCombat.js';
+import { CockpitInstruments } from './CockpitInstruments.js';
 
 const ARM_STATE = Object.freeze({ READY: 0, RELOADING: 1, OVERHEATED: 2, DESTROYED: 3 });
 
@@ -17,8 +19,9 @@ export class Hud {
    * @param {(key: string, params?: object) => string} t
    * @param {object} sim          ArenaSim
    * @param {object} cfg          ARENA_HUD
+   * @param {{ onEnergy?: (shield: number, weapons: number, move: number) => void }} [opts]  energy triangle drag
    */
-  constructor(parent, t, sim, cfg) {
+  constructor(parent, t, sim, cfg, { onEnergy = null } = {}) {
     this.sim = sim;
     this.cfg = cfg;
     this.t = t;
@@ -32,22 +35,17 @@ export class Hud {
     this.hpText = el('span', '', hpRow, '');
     const hpBar = el('div', 'smc-bar smc-hp', tl);
     this.hpFill = el('div', 'smc-fill', hpBar);
-    this.schematicSlot = el('div', 'smc-mech-slot', tl);
     this.duel = sim.match.mode === MODE.DUEL;
     this.statTargets = this.statRow(tl, t(this.duel ? 'arena.hud.enemies' : 'arena.hud.targets'));
     this.statKills = this.statRow(tl, t('arena.hud.kills'));
     this.statAcc = this.statRow(tl, t('arena.hud.accuracy'));
     this.statTime = this.statRow(tl, t('arena.hud.time'));
 
-    // top centre: heat + torso / legs
+    // cockpit console (block C4): heat, energy, shield, schematic, radar, lock
+    this.instruments = new CockpitInstruments(root, t, sim, cfg, { onEnergy });
+
+    // top centre: torso / legs
     const tc = el('div', 'smc-panel smc-tc', root);
-    this.heatBox = el('div', 'smc-heat', tc);
-    const heatRow = el('div', 'smc-row', this.heatBox);
-    el('span', 'smc-label', heatRow, t('arena.hud.heat'));
-    el('span', 'smc-heat-warn', heatRow, t('arena.hud.overheat'));
-    this.heatText = el('span', '', heatRow, '');
-    const heatBar = el('div', 'smc-bar', this.heatBox);
-    this.heatFill = el('div', 'smc-fill', heatBar);
     el('div', 'smc-label', tc, t('arena.hud.legs'));
     this.twistBox = el('div', 'smc-twist', tc);
     this.twistBox.style.width = `${cfg.twistIndicatorPx}px`;
@@ -58,11 +56,16 @@ export class Hud {
     const cross = el('div', 'smc-cross', root);
     el('div', 'smc-cross-ring', cross);
     el('div', 'smc-cross-dot', cross);
+    this.lockRing = el('div', 'smc-lockring', cross);   // block C4: lock progress around the crosshair
+    this.hasLock = lockWeapon(sim.player) !== null;
     this.aimMark = el('div', 'smc-aim', cross);
     this.hitMark = el('div', 'smc-hitmark', cross);
-    this.arms = sim.player.arms.map((arm, i) => {
-      const box = el('div', `smc-arm ${i === 0 ? 'smc-arm-l' : 'smc-arm-r'}`, cross);
-      const name = el('div', '', box, t(`arena.weapon.${arm.weapon.id}`));
+    // side by the mount (an empty mount leaves its side empty), not by the arm's place in the list
+    this.arms = sim.player.arms.map((arm) => {
+      const box = el('div', `smc-arm ${arm.mount.index === 0 ? 'smc-arm-l' : 'smc-arm-r'}`, cross);
+      // name by the weapon type, not the id (workshop weapons are w_<Set>, block C6)
+      const label = cfg.weaponLabelByType[arm.weapon.type] ?? cfg.weaponLabelFallback;
+      const name = el('div', '', box, t(`arena.weapon.${label}`));
       const bar = el('div', 'smc-bar', box);
       const fill = el('div', 'smc-fill', bar);
       const state = el('div', '', box, '');
@@ -71,7 +74,7 @@ export class Hud {
 
     this.damage = el('div', 'smc-damage', root);
     this.hint = el('div', 'smc-hint', root, t('arena.hud.clickToAim'));
-    this.combat = new HudCombat(this.schematicSlot, cross, root, t, sim, cfg);
+    this.combat = new HudCombat(this.instruments.schematicSlot, cross, root, t, sim, cfg);
 
     this.hitTimer = 0;
     this.damageTimer = 0;
@@ -86,14 +89,18 @@ export class Hud {
 
   /** Forget cached values (new round) */
   reset() {
-    this.v = { hp: -1, hpFill: -1, heat: -1, heatFill: -1, hot: null, legs: 1e9, alive: -1, kills: -1, acc: -1, time: -1,
-      aimX: 1e9, aimY: 1e9, aimOn: null, hint: null };
+    this.v = { hp: -1, hpFill: -1, legs: 1e9, alive: -1, kills: -1, acc: -1, time: -1,
+      aimX: 1e9, aimY: 1e9, aimOn: null, hint: null, lock: -1, lockStep: -1 };
+    this.lockRing.removeAttribute('data-state');
+    this.instruments?.reset();
     for (const a of this.arms) {
       a.fillV = -1; a.stateV = -1; a.ammoV = -1; a.blockedV = null;
       a.box.classList.remove('smc-lost', 'smc-blocked');
     }
     this.hitTimer = 0;
     this.damageTimer = 0;
+    this.beamInGate = 0;
+    this.beamOutGate = 0;
     this.hitMark.classList.remove('smc-on', 'smc-kill');
     this.damage.classList.remove('smc-on');
     this.combat?.reset();
@@ -111,6 +118,17 @@ export class Hud {
 
   onEvent(e) {
     const me = this.sim.playerIndex;
+    // laser beam hits come every tick: let one through per beamRepeatSeconds, separately for beams on me / by me
+    if ((e.f & EV_FLAG.BEAM) && (e.type === EV.HIT_MECH || e.type === EV.HIT_TARGET)) {
+      const incoming = e.type === EV.HIT_MECH && e.a === me;
+      if (incoming) {
+        if (this.beamInGate > 0) return;
+        this.beamInGate = this.cfg.beamRepeatSeconds;
+      } else if (e.d === me) {
+        if (this.beamOutGate > 0) return;
+        this.beamOutGate = this.cfg.beamRepeatSeconds;
+      } else return;   // beams between other mechs: nothing on the HUD
+    }
     switch (e.type) {
       case EV.HIT_TARGET: if (e.d === me) this.showHit(false); break;
       case EV.TARGET_DESTROYED: if (e.d === me) this.showHit(true); break;
@@ -128,7 +146,8 @@ export class Hud {
 
   /**
    * @param {number} dt         frame seconds
-   * @param {object} aim        { twist (predicted), torsoYaw (view yaw), markerX, markerY (px from the crosshair), showHint }
+   * @param {object} aim        { twist (predicted), torsoYaw (view yaw), markerX, markerY (px from the crosshair), showHint,
+   *                            energy (PlayerController.energy: the split target for the triangle) }
    * @param {Array} [markers]   ArenaView.markers (enemy markers, per mech index)
    */
   update(dt, aim, markers) {
@@ -136,6 +155,8 @@ export class Hud {
     const p = sim.player;
     const v = this.v;
 
+    if (this.beamInGate > 0) this.beamInGate -= dt;
+    if (this.beamOutGate > 0) this.beamOutGate -= dt;
     if (this.hitTimer > 0) {
       this.hitTimer -= dt;
       if (this.hitTimer <= 0) this.hitMark.classList.remove('smc-on', 'smc-kill');
@@ -151,14 +172,20 @@ export class Hud {
     const hpFill = Math.round((p.hp / p.maxHp) * PERCENT);
     if (hpFill !== v.hpFill) { v.hpFill = hpFill; this.hpFill.style.transform = `scaleX(${hpFill / PERCENT})`; }
 
-    const heatMax = sim.world.heat.max;
-    const heatPct = Math.round((p.heat / heatMax) * PERCENT);
-    if (heatPct !== v.heatFill) {
-      v.heatFill = heatPct;
-      this.heatFill.style.transform = `scaleX(${heatPct / PERCENT})`;
-      this.heatText.textContent = `${heatPct} %`;
+    if (aim.energy) this.instruments.update(aim.torsoYaw, aim.energy);
+
+    // lock ring: progress while locking, full + coloured when locked (data-state = LOCK value)
+    if (this.hasLock) {
+      const st = p.lockState;
+      if (st !== v.lock) { v.lock = st; this.lockRing.dataset.state = String(st); }
+      const w = lockWeapon(p);
+      const steps = this.cfg.lockRingSteps;
+      const step = w && st !== LOCK.NONE ? Math.round((p.lockProgress / w.lockTime) * steps) : 0;
+      if (step !== v.lockStep) {
+        v.lockStep = step;
+        this.lockRing.style.setProperty('--p', `${(step / steps) * PERCENT}%`);
+      }
     }
-    if (p.overheated !== v.hot) { v.hot = p.overheated; this.heatBox.classList.toggle('smc-hot', p.overheated); }
 
     // legs marker: where the legs point relative to the torso (= view direction)
     const half = this.cfg.twistIndicatorPx / 2;
@@ -202,7 +229,11 @@ export class Hud {
     if (!arm.alive) { fill = 0; state = ARM_STATE.DESTROYED; }
     else if (arm.reloadTimer > 0) { fill = 1 - arm.reloadTimer / w.reloadTime; state = ARM_STATE.RELOADING; }
     else if (overheated) { fill = 0; state = ARM_STATE.OVERHEATED; }
-    else { fill = 1 - Math.max(0, arm.cooldown) / w.fireInterval; state = ARM_STATE.READY; }
+    else {
+      // laser (no fire interval): full while ready
+      fill = w.fireInterval > 0 ? 1 - Math.max(0, arm.cooldown) / w.fireInterval : 1;
+      state = ARM_STATE.READY;
+    }
     const f = Math.round(fill * PERCENT);
     if (f !== view.fillV) { view.fillV = f; view.fill.style.transform = `scaleX(${f / PERCENT})`; }
     const ammo = w.magazine > 0 ? arm.ammo : -1;
@@ -222,6 +253,7 @@ export class Hud {
   }
 
   dispose() {
+    this.instruments.dispose();
     this.root.remove();
   }
 }

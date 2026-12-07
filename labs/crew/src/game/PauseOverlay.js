@@ -1,6 +1,7 @@
 // STEEL MEN: Crew - pause and round-over overlay of the arena (DOM over everything).
 //   pause:      Continue · Restart · Exit
 //   round over: result (victory / mech destroyed), round stats, Restart · Exit
+//   network (block C7): pause / round over without Restart on a client, scoreboard per team, a message with Exit only
 // Large touch targets; texts only through t(key).
 
 import { el } from '../view/dom.js';
@@ -40,26 +41,35 @@ export class PauseOverlay {
 
   get visible() { return this.mode !== null; }
 
-  showPause() {
+  /** @param {{ canRestart?: boolean }} [o] canRestart false = no Restart button (network client) */
+  showPause({ canRestart = true } = {}) {
     this.mode = 'pause';
     this.title.textContent = this.t('arena.pause.title');
     this.stats.textContent = '';
     this.stats.style.display = 'none';
     this.resumeBtn.style.display = '';
+    this.restartBtn.style.display = canRestart ? '' : 'none';
     this.root.classList.add('smc-on');
     this.resumeBtn.focus({ preventScroll: true });
   }
 
-  /** @param {object} sim ArenaSim (round stats) */
-  showRoundOver(sim) {
+  /**
+   * @param {object} sim ArenaSim (round stats)
+   * @param {{ canRestart?: boolean, note?: string, scoreboard?: Array<{ name: string, team: number, kills: number,
+   *           damage: number, alive: boolean, me: boolean }>|null, loseKey?: string }} [o]
+   *   network match (block C7): canRestart false = only the host starts the next round (note says so),
+   *   scoreboard = one row per mech (by team), loseKey = title of a lost round
+   */
+  showRoundOver(sim, { canRestart = true, note = '', scoreboard = null, loseKey = 'arena.over.title' } = {}) {
     this.mode = 'over';
     const t = this.t;
     const s = sim.stats;
     const { percent, secondsPerMinute } = this.cfg;
     const secs = Math.floor(sim.roundSeconds());
     const time = `${Math.floor(secs / secondsPerMinute)}:${String(secs % secondsPerMinute).padStart(2, '0')}`;
-    this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : 'arena.over.title');
+    this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : loseKey);
     this.stats.textContent = '';
+    if (scoreboard) this.#scoreboard(scoreboard);
     const lines = [
       [t('arena.hud.kills'), String(s.kills)],
       [t('arena.hud.accuracy'), `${Math.round(sim.accuracy() * percent)} %`],
@@ -74,15 +84,48 @@ export class PauseOverlay {
       el('span', 'smc-label', row, label);
       el('span', '', row, value);
     }
+    if (note) el('div', 'smc-row', this.stats, note);
     this.stats.style.display = '';
     this.resumeBtn.style.display = 'none';
+    this.restartBtn.style.display = canRestart ? '' : 'none';
     this.root.classList.add('smc-on');
-    this.restartBtn.focus({ preventScroll: true });
+    (canRestart ? this.restartBtn : this.exitBtn).focus({ preventScroll: true });
   }
 
-  /** Keyboard focus to the main button (Continue in the pause, Restart at round over) */
+  /** Network match: a message with only Exit (the host left, the host ended the match) */
+  showMessage(title, text = '') {
+    this.mode = 'message';
+    this.title.textContent = title;
+    this.stats.textContent = text;
+    this.stats.style.display = text ? '' : 'none';
+    this.resumeBtn.style.display = 'none';
+    this.restartBtn.style.display = 'none';
+    this.root.classList.add('smc-on');
+    this.exitBtn.focus({ preventScroll: true });
+  }
+
+  /** Scoreboard rows: per team a header, then pilot · kills · damage dealt (a destroyed mech is marked) */
+  #scoreboard(rows) {
+    const t = this.t;
+    const head = el('div', 'smc-row', this.stats);
+    el('span', 'smc-label', head, t('net.over.pilot'));
+    el('span', 'smc-label', head, `${t('arena.hud.kills')} · ${t('arena.over.damageDealt')}`);
+    for (let team = 0; team < 2; team++) {
+      el('div', 'smc-row smc-label', this.stats, t(team === 0 ? 'net.lobby.teamA' : 'net.lobby.teamB'));
+      for (const r of rows) {
+        if (r.team !== team) continue;
+        const row = el('div', 'smc-row', this.stats);
+        el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}`);
+        el('span', '', row, `${r.kills} · ${Math.round(r.damage)}`);
+      }
+    }
+  }
+
+  /** Keyboard focus to the main button (Continue in the pause, Restart at round over, Exit in a message) */
   focusDefault() {
-    (this.mode === 'pause' ? this.resumeBtn : this.restartBtn).focus({ preventScroll: true });
+    const restart = this.restartBtn.style.display !== 'none';
+    (this.mode === 'pause' ? this.resumeBtn : restart && this.mode === 'over' ? this.restartBtn : this.exitBtn)
+      .focus({ preventScroll: true });
   }
 
   hide() {

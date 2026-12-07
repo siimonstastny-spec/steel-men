@@ -8,23 +8,33 @@
 //     strafe: -1..1 (side step relative to the legs, positive = right, scaled to strafeSpeed),
 //     legsAlign: bool (the legs slowly turn towards the torso's world direction, legAlignRate),
 //     sprint: bool, aimYaw: torso yaw target in the WORLD (rad, 0 = -Z, positive = left),
-//     aimPitch: pitch target (rad, positive = up), fireLeft: bool, fireRight: bool, centerTorso: bool }
-//   Trigger flags are named by MECH_SHAPE.mounts[].trigger (new mounts may add flags, e.g. for C4 weapons).
+//     aimPitch: pitch target (rad, positive = up), fireLeft: bool, fireRight: bool, centerTorso: bool,
+//     lockTarget: bool (lock button held; a press starts / cancels a lock, lock.js), lockIndex: mech index to lock
+//     (a tapped enemy) or -1 = the one nearest to the crosshair,
+//     energy: { shield, weapons, move } reactor split (any non-negative numbers, normalised; energy.js) }
+//   Trigger flags are named by MECH_SHAPE.mounts[].trigger (new mounts may add flags).
 // Out-of-range or non-numeric values are clamped / zeroed (a command may come from the network).
 // State keeps the torso as `twist` relative to the legs (world torso yaw = legYaw + twist).
 
 import { angleDiff, approach, approachAngle, clamp, lerp, wrapAngle } from './math.js';
 import { pushCircleOutOfCircle, pushCircleOutOfRect } from './collision.js';
-import { castSegment } from './raycast.js';
 import { EV } from './events.js';
 import { weaponHandler } from './weapons.js';
+import { checkHeat } from './heat.js';
+import { stepEnergy, ENERGY_SHARES } from './energy.js';
+import { stepLock, resetLock, LOCK } from './lock.js';
+import { aimPoint, createAim, muzzlePoint } from './aim.js';
+
+export { torsoToWorld, eyePosition, aimDirection } from './aim.js';
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const EVEN = 1 / ENERGY_SHARES;
 
 /** A neutral command object (reuse one per source; fields are overwritten every tick) */
 export const createCommand = () => ({
   throttle: 0, turn: 0, strafe: 0, legsAlign: false, sprint: false, aimYaw: 0, aimPitch: 0,
-  fireLeft: false, fireRight: false, centerTorso: false,
+  fireLeft: false, fireRight: false, centerTorso: false, lockTarget: false, lockIndex: -1,
+  energy: { shield: EVEN, weapons: EVEN, move: EVEN },
 });
 
 /** Sets a command to neutral (no input) */
@@ -32,6 +42,9 @@ export function clearCommand(cmd) {
   cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.legsAlign = false; cmd.sprint = false;
   cmd.aimYaw = 0; cmd.aimPitch = 0;
   cmd.fireLeft = false; cmd.fireRight = false; cmd.centerTorso = false;
+  cmd.lockTarget = false; cmd.lockIndex = -1;
+  if (!cmd.energy) cmd.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
+  cmd.energy.shield = EVEN; cmd.energy.weapons = EVEN; cmd.energy.move = EVEN;
 }
 
 /**
@@ -55,6 +68,10 @@ export function createMech(spawn, index) {
       trigger: false,       // trigger held this tick
       dryLatched: false,    // DRY_FIRE already reported for this pull
       firedTick: -1,        // last tick this arm fired (HUD / view)
+      swingHeld: false,     // melee: trigger held last tick (one strike per press)
+      beamOn: false,        // laser: beam on this tick; beam from (beamS*) to (beam*) for the view
+      beamHit: -1,          // laser: body under the beam (accuracy counts once per body)
+      beamSX: 0, beamSY: 0, beamSZ: 0, beamX: 0, beamY: 0, beamZ: 0,
     });
   }
   const m = {
@@ -79,8 +96,22 @@ export function createMech(spawn, index) {
     killer: -1,
     lastHitTick: -1,
     arms,
+    // reactor energy (energy.js): current split and the factors it gives; shield
+    energy: { shield: EVEN, weapons: EVEN, move: EVEN },
+    moveSpeedFactor: 1, moveTurnFactor: 1, coolFactor: 1, fireRateFactor: 1, shieldRegenFactor: 1,
+    shield: 0, shieldMax: 0, shieldDelay: 0, overload: -1,
+    // target lock (lock.js)
+    lockState: LOCK.NONE, lockTarget: -1, lockProgress: 0, lockLostTimer: 0, lockHeld: false,
+    // round statistics of this mech (block C4b; sim.stats = mech 0's, plus ticks). Hits count every body / target hit,
+    // kills / damageDealt / partsDestroyed only against the other team.
+    stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0 },
   };
   return m;
+}
+
+/** Zeroes a mech's round statistics */
+export function resetMechStats(s) {
+  s.shots = 0; s.hits = 0; s.kills = 0; s.damageTaken = 0; s.damageDealt = 0; s.partsDestroyed = 0;
 }
 
 function updateFrames(m) {
@@ -111,40 +142,11 @@ export function resetMech(m) {
     a.alive = true;
     a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0;
     a.trigger = false; a.dryLatched = false; a.firedTick = -1;
+    a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
   }
-  updateFrames(m);
-}
-
-/**
- * Torso-frame offset (ox right, oy up, oz back) to a world offset for torso yaw / pitch; written into out {x, y, z}.
- * Same rotation order as the view camera ('YXZ': yaw, then pitch).
- */
-export function torsoToWorld(ox, oy, oz, yaw, pitch, out) {
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const y1 = oy * cp - oz * sp;
-  const z1 = oy * sp + oz * cp;
-  const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  out.x = ox * cy + z1 * sy;
-  out.y = y1;
-  out.z = -ox * sy + z1 * cy;
-  return out;
-}
-
-/** Cockpit eye in the world for a body position and torso yaw (shared by the simulation and the view camera) */
-export function eyePosition(x, z, torsoYaw, mechShape, out) {
-  out.x = x - Math.sin(torsoYaw) * mechShape.eyeForward;
-  out.y = mechShape.eyeHeight;
-  out.z = z - Math.cos(torsoYaw) * mechShape.eyeForward;
-  return out;
-}
-
-/** Unit aim direction for torso yaw / pitch into out */
-export function aimDirection(yaw, pitch, out) {
-  const cp = Math.cos(pitch);
-  out.x = -Math.sin(yaw) * cp;
-  out.y = Math.sin(pitch);
-  out.z = -Math.cos(yaw) * cp;
-  return out;
+  resetLock(m);
+  resetMechStats(m.stats);
+  updateFrames(m);   // energy / shield: energy.js resetEnergy (needs the world, called by ArenaSim.reset)
 }
 
 /**
@@ -181,7 +183,29 @@ export function nextLegYaw(legYaw, turn, legsAlign, torsoYaw, speed, m, turnShar
   return yaw;
 }
 
-/** Legs, torso and heat of one mech for one tick */
+/** Leg speed share of a mech: damaged legs x the move energy (pure, shared with the client prediction) */
+export const legSpeedShare = (p) => p.mobility * p.moveSpeedFactor;
+
+/** Leg turn share of a mech: damaged legs x the move energy (pure, shared with the client prediction) */
+export const legTurnShare = (p) => p.turnShare * p.moveTurnFactor;
+
+/** Turns a laser beam off (LASER_OFF at its last muzzle point); no-op when it is off */
+export function beamOff(sim, p, arm) {
+  if (!arm.beamOn) return;
+  arm.beamOn = false;
+  arm.beamHit = -1;
+  sim.events.push(EV.LASER_OFF, arm.index, p.index, 0, arm.beamSX, arm.beamSY, arm.beamSZ);
+}
+
+/** All beams of a mech off (wreck, round over) */
+export function stopBeams(sim, p) {
+  for (let i = 0; i < p.arms.length; i++) beamOff(sim, p, p.arms[i]);
+}
+
+/**
+ * Legs, torso, energy and heat of one mech for one tick. Reads only sim.world, sim.rules, sim.targets, sim.mechs and
+ * writes sim.events, so a light context works too (client prediction, block C4b: predict.js createStepContext).
+ */
 export function stepMechBody(sim, p, cmd, dt) {
   const m = p.def;
   p.prevX = p.x; p.prevZ = p.z; p.prevLegYaw = p.legYaw; p.prevTwist = p.twist; p.prevPitch = p.pitch;
@@ -190,6 +214,7 @@ export function stepMechBody(sim, p, cmd, dt) {
   if (!p.alive) {
     // wreck: no motion; heat still bleeds off (nothing reads it, but the state stays tidy)
     p.speed = 0; p.sprinting = false; p.throttle = 0; p.turn = 0; p.strafeSpeed = 0; p.strafe = 0;
+    stopBeams(sim, p);
     p.heat = Math.max(0, p.heat - h.dissipationPerSec * dt);
     return;
   }
@@ -201,12 +226,15 @@ export function stepMechBody(sim, p, cmd, dt) {
   p.turn = turn;
   p.strafe = strafe;
   p.sprinting = cmd.sprint === true && throttle > 0 && p.mobility > 0;
+  stepEnergy(sim, p, cmd, dt);   // reactor split -> move / weapons / shield factors
 
   // legs: speed towards the throttle target (accelerate / brake), turning slower at speed and with damaged legs;
-  // optional alignment towards the torso (held in the world, so aligning the legs does not move the view)
-  p.speed = nextLegSpeed(p.speed, throttle, p.sprinting, m, dt, p.mobility);
-  p.strafeSpeed = nextStrafeSpeed(p.strafeSpeed, strafe, m, dt, p.mobility);
-  p.legYaw = nextLegYaw(p.legYaw, turn, cmd.legsAlign === true, p.legYaw + p.twist, p.speed, m, p.turnShare, dt);
+  // optional alignment towards the torso (held in the world, so aligning the legs does not move the view).
+  // The move energy scales speed and turning (legTurnShare / legSpeedShare: the client prediction uses the same).
+  const mobility = legSpeedShare(p);
+  p.speed = nextLegSpeed(p.speed, throttle, p.sprinting, m, dt, mobility);
+  p.strafeSpeed = nextStrafeSpeed(p.strafeSpeed, strafe, m, dt, mobility);
+  p.legYaw = nextLegYaw(p.legYaw, turn, cmd.legsAlign === true, p.legYaw + p.twist, p.speed, m, legTurnShare(p), dt);
   const s = Math.sin(p.legYaw), c = Math.cos(p.legYaw);
   p.x += (-s * p.speed + c * p.strafeSpeed) * dt;   // forward = (-sin, -cos), right = (cos, -sin)
   p.z += (-c * p.speed - s * p.strafeSpeed) * dt;
@@ -221,22 +249,11 @@ export function stepMechBody(sim, p, cmd, dt) {
   p.pitch = approach(p.pitch, clamp(num(cmd.aimPitch), -m.pitchDown, m.pitchUp), m.pitchRate * dt);
   updateFrames(p);
 
-  // heat: dissipation, sprint load, overheat / recovery
-  p.heat -= h.dissipationPerSec * dt;
+  // heat: dissipation (x the weapons energy's cooling), sprint load, overheat / recovery
+  p.heat -= h.dissipationPerSec * p.coolFactor * dt;
   if (p.sprinting && p.speed > m.walkSpeed * p.mobility) p.heat += m.sprintHeatPerSec * dt;
   if (p.heat < 0) p.heat = 0;
   checkHeat(sim, p);
-}
-
-function checkHeat(sim, p) {
-  const h = sim.world.heat;
-  if (p.heat >= h.max) {
-    p.heat = h.max;
-    if (!p.overheated) { p.overheated = true; sim.events.push(EV.OVERHEAT, 0, p.index); }
-  } else if (p.overheated && p.heat < h.recoverBelow) {
-    p.overheated = false;
-    sim.events.push(EV.HEAT_RECOVERED, 0, p.index);
-  }
 }
 
 function collideBody(sim, p) {
@@ -264,29 +281,26 @@ function collideBody(sim, p) {
 }
 
 // scratch (module constants, reused)
-const eye = { x: 0, y: 0, z: 0 };
-const dir = { x: 0, y: 0, z: 0 };
+const aim = createAim();
 const muzzle = { x: 0, y: 0, z: 0 };
 
-/** Arms of one mech: triggers, cooldowns, magazines, firing (after all bodies moved this tick) */
+/** Lock, then the arms of one mech: triggers, cooldowns, magazines, firing (after all bodies moved this tick) */
 export function stepMechWeapons(sim, p, cmd, dt) {
   if (!p.alive) return;
   const rules = sim.rules;
   let aimReady = false;
-  let aimX = 0, aimY = 0, aimZ = 0;
-  const torsoYaw = p.legYaw + p.twist;
-  const isPlayer = p === sim.player;
+  stepLock(sim, p, cmd, dt);
 
   for (let ai = 0; ai < p.arms.length; ai++) {
     const arm = p.arms[ai];
     const w = arm.weapon;
     if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off
     arm.trigger = arm.alive && cmd[arm.mount.trigger] === true;
-    if (!arm.alive) { arm.reloadTimer = 0; continue; }
+    if (!arm.alive) { arm.reloadTimer = 0; beamOff(sim, p, arm); continue; }   // a shot-off laser arm stops its beam
     if (!arm.trigger) arm.dryLatched = false;
 
     if (arm.reloadTimer > 0) {
-      arm.reloadTimer -= dt;
+      arm.reloadTimer -= dt * p.fireRateFactor;
       if (arm.reloadTimer <= 0) {
         arm.reloadTimer = 0;
         arm.ammo = w.magazine;
@@ -309,24 +323,16 @@ export function stepMechWeapons(sim, p, cmd, dt) {
     let shots = 0;
     while (arm.cooldown <= 0 && shots < rules.sim.maxShotsPerTick && !p.overheated && arm.reloadTimer <= 0) {
       if (!aimReady) {
-        // convergence point: first thing along the aim ray (both arms hit the crosshair)
-        eyePosition(p.x, p.z, torsoYaw, rules.mech, eye);
-        aimDirection(torsoYaw, p.pitch, dir);
-        const range = rules.sim.aimRange;
-        castSegment(sim, eye.x, eye.y, eye.z, eye.x + dir.x * range, eye.y + dir.y * range, eye.z + dir.z * range,
-          p.team, sim.scratchHit);
-        const dist = Math.max(sim.scratchHit.t * range, rules.sim.aimMinDistance);
-        aimX = eye.x + dir.x * dist; aimY = eye.y + dir.y * dist; aimZ = eye.z + dir.z * dist;
+        aimPoint(sim, p, aim);   // convergence point: first thing along the aim ray (both arms hit the crosshair)
         aimReady = true;
       }
-      const off = arm.mount.muzzle;
-      torsoToWorld(off.x, off.y, off.z, torsoYaw, p.pitch, muzzle);
-      const mx = eye.x + muzzle.x, my = eye.y + muzzle.y, mz = eye.z + muzzle.z;
-      arm.handler.fire(sim, p, arm, mx, my, mz, aimX, aimY, aimZ);
-      if (isPlayer) sim.stats.shots++;
+      muzzlePoint(sim, p, arm, aim.eye, muzzle);
+      const mx = muzzle.x, my = muzzle.y, mz = muzzle.z;
+      arm.handler.fire(sim, p, arm, mx, my, mz, aim.x, aim.y, aim.z);
+      p.stats.shots++;
       sim.events.push(EV.FIRE, ai, p.index, 0, mx, my, mz);
       arm.firedTick = sim.tick;
-      arm.cooldown += w.fireInterval;
+      arm.cooldown += w.fireInterval / p.fireRateFactor;   // weapons energy: faster cycling
       shots++;
       p.heat += w.heatPerShot;
       checkHeat(sim, p);

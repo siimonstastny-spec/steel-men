@@ -7,9 +7,7 @@ import { castSegment } from '../sim/raycast.js';
 import { TEAM } from '../sim/world.js';
 import { wrapAngle } from '../sim/math.js';
 
-const FEELER_Y = 1;          // feelers run at this height through the obstacle boxes (any obstacle blocks walking)
-const FEELER_TOP = 1e4;      // obstacle boxes are treated as infinitely high for walking
-const EPS = 1e-6;
+const EPS = 1e-6;   // numeric tolerance (not tuning); feeler height / box top come from rules.ai (ARENA_AI)
 
 /**
  * Free distance (m) from (x, z) along the unit ground direction (dx, dz), up to len, for a body of radius r
@@ -17,12 +15,13 @@ const EPS = 1e-6;
  */
 export function freeDistance(sim, x, z, dx, dz, len, r, radiusShare) {
   const er = r * radiusShare;
+  const fy = sim.rules.ai.feelerHeight, top = sim.rules.ai.feelerTop;
   let t = 1;
   const obs = sim.world.arena.obstacles;
   const sx = dx * len, sz = dz * len;
   for (let i = 0; i < obs.length; i++) {
     const o = obs[i];
-    const h = segmentAabb(x, FEELER_Y, z, sx, 0, sz, o.minX - er, 0, o.minZ - er, o.maxX + er, FEELER_TOP, o.maxZ + er);
+    const h = segmentAabb(x, fy, z, sx, 0, sz, o.minX - er, 0, o.minZ - er, o.maxX + er, top, o.maxZ + er);
     if (h >= 0 && h < t) t = h;
   }
   // arena boundary (the body is clamped to half - r)

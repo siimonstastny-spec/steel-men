@@ -2,6 +2,7 @@
 // Holds language, settings (key bindings, controls, audio, graphics, ui). Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
 import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AUDIO_RANGE, ARENA_MENU } from '../config.js';
+import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -110,10 +111,99 @@ let graphicsFirstRun = false;
 export function isGraphicsFirstRun() { getProfile(); return graphicsFirstRun; }
 export function finishGraphicsFirstRun() { graphicsFirstRun = false; }
 
+// ---------- player progress (profile.progress, block C6) ----------
+
+const P = PROGRESS_LIMITS;
+const validId = (v) => typeof v === 'string' && P.idPattern.test(v);
+const count = (v, max) => (Number.isFinite(v) ? Math.round(clamp(v, 0, max)) : 0);
+
+/** A saved loadout { faction, legs, torso, armL, armR, name? } made valid in shape (the part ids are checked against the catalog
+ *  where it is used: src/loadout/loadout.js repairLoadout); null when its shape is wrong */
+function cleanLoadoutRecord(d) {
+  if (!isObject(d) || typeof d.faction !== 'string' || !P.factionPattern.test(d.faction)) return null;
+  if (!LOADOUT_SLOTS.every((s) => validId(d[s]))) return null;
+  const out = { faction: d.faction };
+  for (const s of LOADOUT_SLOTS) out[s] = d[s];
+  if (typeof d.name === 'string' && P.namePattern.test(d.name) && d.name.trim()) out.name = d.name.trim();
+  return out;
+}
+
+function cleanMissionRecord(d) {
+  if (!isObject(d)) return null;
+  return {
+    done: d.done === true,
+    plays: count(d.plays, P.maxCount),
+    wins: count(d.wins, P.maxCount),
+    bestSeconds: Number.isFinite(d.bestSeconds) && d.bestSeconds > 0 ? Math.round(Math.min(d.bestSeconds, P.maxCount) * 10) / 10 : 0,
+  };
+}
+
+/** progress made valid: credits / tier clamped, owned = unique valid ids, mission records and saved slots cleaned, missing = defaults */
+function cleanProgress(data) {
+  const d = isObject(data) ? data : {};
+  const owned = [...new Set(Array.isArray(d.owned) ? d.owned.filter(validId) : [])].slice(0, P.maxOwned);
+  const missions = {};
+  if (isObject(d.missions)) {
+    for (const [id, rec] of Object.entries(d.missions).slice(0, P.maxMissions)) {
+      const r = validId(id) ? cleanMissionRecord(rec) : null;
+      if (r) missions[id] = r;
+    }
+  }
+  const slots = Array.from({ length: P.saveSlots }, (_, i) => cleanLoadoutRecord(Array.isArray(d.slots) ? d.slots[i] : null));
+  return {
+    initialized: d.initialized === true,
+    credits: Number.isFinite(d.credits) ? Math.round(clamp(d.credits, 0, P.maxCredits)) : PROGRESS_DEFAULTS.credits,
+    tier: Number.isFinite(d.tier) ? Math.round(clamp(d.tier, 1, P.maxTier)) : PROGRESS_DEFAULTS.tier,
+    owned,
+    missions,
+    slots,
+    active: cleanLoadoutRecord(d.active),
+  };
+}
+
+const progressListeners = new Set();
+
+/** Player progress (live object - change it with updateProgress): { initialized, credits, tier, owned[], missions{}, slots[3], active } */
+export const getProgress = () => getProfile().progress;
+
+/**
+ * Changes the progress: `change(draft)` gets a copy to modify (or return a replacement), the result is cleaned, saved and the
+ * progress listeners are called. Returns whatever `change` returned (e.g. the result of buyPart from src/loadout/progress.js).
+ */
+export function updateProgress(change) {
+  const p = getProfile();
+  const draft = clone(p.progress);
+  const result = change(draft);
+  p.progress = cleanProgress(isObject(result) && 'credits' in result && 'owned' in result ? result : draft);
+  persist();
+  for (const fn of progressListeners) fn(p.progress);
+  return result;
+}
+
+/** Calls fn(progress) after every progress change; returns an unsubscribe function */
+export function onProgressChange(fn) {
+  progressListeners.add(fn);
+  return () => progressListeners.delete(fn);
+}
+
+/** Back to a new player (credits, parts, missions, saved loadouts); the start state is applied again by the hangar */
+export function resetProgress() {
+  const p = getProfile();
+  p.progress = cleanProgress(null);
+  persist();
+  for (const fn of progressListeners) fn(p.progress);
+}
+
+/** Forgets the in-memory profile and reads the storage again (a reload without reloading the page: tests) */
+export function reloadProfile() {
+  cache = null;
+  return getProfile();
+}
+
 // ---------- load / save ----------
 
 function defaults() {
-  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS) };
+  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), progress: cleanProgress(null) };
 }
 
 function readStorage(key) {
@@ -139,6 +229,7 @@ function load() {
     profile.settings.controls = cleanControls(s?.controls);
     profile.settings.audio = cleanAudio(s?.audio);
     profile.settings.arena = cleanArena(s?.arena);
+    profile.progress = cleanProgress(stored.progress);
   }
   return profile;
 }

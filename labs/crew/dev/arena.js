@@ -1,8 +1,9 @@
 // STEEL MEN: Crew - dev page: runs the arena without the menu (own WebGLRenderer, default settings and keys from the
-// config, t() returns the key). For checking block C1 before it is wired into main.js. Console: window.steelMenCrew.
+// config, texts through the game's i18n in the saved / browser language). Console: window.steelMenCrew.
 import * as THREE from 'three';
 import { CONTROLS_DEFAULTS, KEYBINDINGS } from '../src/config.js';
 import { mountArena } from '../src/game/Arena.js';
+import { t } from '../src/i18n/i18n.js';
 
 const DEV_MAX_PIXEL_RATIO = 2;
 const canvas = document.getElementById('view');
@@ -21,12 +22,17 @@ function devControls() {
 }
 
 // ?mode=duel&enemies=3&difficulty=hard&arena=duel -> settings.arenaMode / settings.arenaOptions (block C2)
+// block C4 loadouts: &weapons=laser,missiles (player arms left,right) &mech=brawler &enemyMechs=lancer,brawler
 function devMatch() {
   const q = new URLSearchParams(location.search);
   const options = {};
+  const list = (k) => q.get(k).split(',').map((s) => s.trim()).filter(Boolean);
   if (q.has('enemies')) options.enemies = Number.parseInt(q.get('enemies'), 10);
   if (q.has('difficulty')) options.difficulty = q.get('difficulty');
   if (q.has('arena')) options.arena = q.get('arena');
+  if (q.has('weapons')) options.playerWeapons = list('weapons');
+  if (q.has('mech')) options.playerMech = q.get('mech');
+  if (q.has('enemyMechs')) options.enemyMechs = list('enemyMechs');
   return { arenaMode: q.get('mode') || undefined, arenaOptions: options };
 }
 
@@ -53,7 +59,7 @@ async function start() {
       renderer,
       settings: { controls: devControls(), ...devMatch() },
       keybindings: KEYBINDINGS,
-      t: (key) => key,
+      t,
       onExit: () => {
         arena?.dispose();
         arena = null;

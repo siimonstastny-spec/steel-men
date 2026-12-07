@@ -11,8 +11,14 @@
 // formula) for the ±twistMax limit and the HUD legs indicator.
 // Angles: world yaw (0 = -Z, + = left), twist = torso relative to the legs (+ = left), pitch (+ = up), radians.
 
+// Block C4: the energy split target (triangle / preset keys -> setEnergy) goes into every command; the lock button and a
+// tap on an enemy marker (requestLock) become the command's lockTarget / lockIndex press.
+
 import { approach, approachAngle, angleDiff, clamp, clampAngleAround, wrapAngle } from '../sim/math.js';
-import { nextLegYaw } from '../sim/mech.js';
+import { nextLegYaw, legTurnShare } from '../sim/mech.js';
+import { normalizeEnergy } from '../sim/energy.js';
+
+const EVEN = 1 / 3;
 
 /**
  * What A / D, the joystick X axis and the left stick X (action turnX) do (settings.controls.legsMode):
@@ -35,8 +41,21 @@ export class PlayerController {
   constructor(mech, maxLead, legsMode = LEGS_MODE.TURN) {
     this.mech = mech;
     this.maxLead = maxLead;
+    this.energy = { shield: EVEN, weapons: EVEN, move: EVEN };   // energy split target (sum 1)
     this.setLegsMode(legsMode);
     this.reset();
+  }
+
+  /** Energy split target from the triangle or a preset (any non-negative weights; normalised to sum 1) */
+  setEnergy(shield, weapons, move) {
+    const e = this.energy;
+    e.shield = shield; e.weapons = weapons; e.move = move;
+    normalizeEnergy(e, e);
+  }
+
+  /** Tap on an enemy marker (touch): lock that mech with the next command */
+  requestLock(index) {
+    this.lockTap = index;
   }
 
   /** Settings changed (pause menu): takes effect from the next command */
@@ -62,6 +81,9 @@ export class PlayerController {
     this.pitch = player ? player.pitch : 0;
     this.desiredPitch = this.pitch;
     this.centering = false;  // centre torso requested: chase the legs until there or the player aims again
+    this.lockTap = -1;       // tapped enemy waiting for the next command
+    this.lastLock = false;   // lockTarget sent with the last command (a tap needs a released tick before it)
+    this.setEnergy(EVEN, EVEN, EVEN);   // the simulation starts each round at an even split
   }
 
   /** Predicted torso relative to the legs (+ = torso left of the legs) */
@@ -80,7 +102,7 @@ export class PlayerController {
       // the simulation's own leg formula (damaged legs turn slower; strafeAlign turns them towards the torso)
       const align = this.legsMode === LEGS_MODE.STRAFE_ALIGN;
       this.legYaw = nextLegYaw(player.legYaw, this.turnInput(actions), align, wrapAngle(player.legYaw + player.twist),
-        player.speed, this.mech, player.turnShare, ahead);
+        player.speed, this.mech, legTurnShare(player), ahead);
     } else {
       this.legYaw = player.legYaw;
     }
@@ -112,8 +134,25 @@ export class PlayerController {
     this.pitch = approach(this.pitch, this.desiredPitch, m.pitchRate * dt);
   }
 
-  /** Fills the simulation command for one tick (aimYaw = predicted world torso yaw) */
-  fillCommand(cmd, actions, fireLeft, fireRight) {
+  /**
+   * Fills the simulation command for one tick (aimYaw = predicted world torso yaw).
+   * lockPressed = the lock button was pressed since the last tick (InputManager.lockPressedForTick()).
+   */
+  fillCommand(cmd, actions, fireLeft, fireRight, lockPressed = false) {
+    const key = actions.lockTarget || lockPressed;
+    let lock = key, index = -1;
+    if (this.lockTap >= 0) {
+      if (key) this.lockTap = -1;                  // the button wins over a tap
+      else if (this.lastLock) lock = false;        // a released tick first, the tap goes with the next command
+      else { lock = true; index = this.lockTap; this.lockTap = -1; }
+    }
+    this.lastLock = lock;
+    cmd.lockTarget = lock;
+    cmd.lockIndex = index;
+    const e = this.energy;
+    cmd.energy.shield = e.shield;
+    cmd.energy.weapons = e.weapons;
+    cmd.energy.move = e.move;
     cmd.throttle = clamp(actions.moveY, -1, 1);
     cmd.turn = this.turnInput(actions);
     cmd.strafe = this.strafeInput(actions);

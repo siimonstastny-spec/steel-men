@@ -1,5 +1,5 @@
 {
-  "_comment": "STEEL MEN: Crew arena layout (block C2). Duel arena (mode 'duel'): more cover, high blocks hide a whole mech (h >= ARENA_AI.coverMinHeight), low walls only the legs. Metres, degrees; yaw 0 = facing -Z. Obstacles: centre x/z, width w (x), depth d (z), height h. enemySpawns: AI mechs start here in this order (the mode's enemy count, at most this many); model = RTS model type of that enemy (data/models.json mechTypes, look only).",
+  "_comment": "STEEL MEN: Crew arena layout (block C2). Duel arena (mode 'duel'): more cover, high blocks hide a whole mech (h >= ARENA_AI.coverMinHeight), low walls only the legs. Metres, degrees; yaw 0 = facing -Z. Obstacles: centre x/z, width w (x), depth d (z), height h. enemySpawns: AI mechs start here in this order (the mode's enemy count, at most this many); model = RTS model type of that enemy (data/models.json mechTypes, look only). teamSpawns: team matches (match.mechs, block C4b) - [team A points, team B points], a mech's spawn = index into its team's list (point-symmetric, so both teams start alike).",
   "id": "duel",
   "size": 220,
   "wallHeight": 9,
@@ -31,5 +31,19 @@
     { "x": 0, "z": -95, "yawDeg": 180, "model": "mars" },
     { "x": -45, "z": -90, "yawDeg": 180, "model": "mercury" },
     { "x": 45, "z": -90, "yawDeg": 180, "model": "earth" }
+  ],
+  "teamSpawns": [
+    [
+      { "x": 0, "z": 95, "yawDeg": 0 },
+      { "x": -45, "z": 90, "yawDeg": 0 },
+      { "x": 45, "z": 90, "yawDeg": 0 },
+      { "x": -70, "z": 95, "yawDeg": 0 }
+    ],
+    [
+      { "x": 0, "z": -95, "yawDeg": 180 },
+      { "x": 45, "z": -90, "yawDeg": 180 },
+      { "x": -45, "z": -90, "yawDeg": 180 },
+      { "x": 70, "z": -95, "yawDeg": 180 }
+    ]
   ]
 }

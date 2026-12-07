@@ -18,10 +18,6 @@ export const ARENA_CSS = `
 .smc-bar { position: relative; height: 7px; background: rgba(255, 255, 255, 0.12); margin: 3px 0 5px; overflow: hidden; }
 .smc-fill { position: absolute; inset: 0; transform-origin: 0 50%; background: #c9ced3; }
 .smc-hp .smc-fill { background: #b8d0b0; }
-.smc-heat .smc-fill { background: #d8b878; }
-.smc-heat.smc-hot .smc-fill { background: #e07a5f; }
-.smc-heat-warn { visibility: hidden; color: #f08a6f; font-weight: bold; font-size: 12px; }
-.smc-heat.smc-hot .smc-heat-warn { visibility: visible; }
 .smc-twist { position: relative; height: 12px; margin: 4px auto 0; border-bottom: 1px solid rgba(255,255,255,0.35); }
 .smc-twist-legs { position: absolute; left: 50%; bottom: -4px; width: 2px; height: 8px; margin-left: -1px; background: #8fa0b0; }
 .smc-twist-torso { position: absolute; left: 50%; bottom: 0; width: 10px; height: 10px; margin-left: -5px;
@@ -89,6 +85,61 @@ export const ARENA_CSS = `
   font-size: 11px; white-space: nowrap; color: rgba(255, 190, 170, 0.95); }
 .smc-arm.smc-lost { color: #8a8e92; text-decoration: line-through; }
 .smc-arm.smc-lost .smc-fill { background: transparent; }
+
+/* --- block C4: lock (crosshair ring, marker states) --- */
+.smc-lockring { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border-radius: 50%; --p: 0%;
+  background: conic-gradient(rgba(246, 195, 90, 0.95) var(--p), transparent 0);
+  -webkit-mask: radial-gradient(circle, transparent 20px, #000 21px); mask: radial-gradient(circle, transparent 20px, #000 21px);
+  visibility: hidden; }
+.smc-lockring[data-state="1"], .smc-lockring[data-state="2"] { visibility: visible; }
+.smc-lockring[data-state="2"] { background: rgba(255, 90, 70, 0.95); }
+.smc-marker.smc-lock-search { border-color: rgba(246, 195, 90, 0.95); border-style: dashed; }
+.smc-marker.smc-lock-on { border-color: rgba(255, 80, 60, 1); border-width: 3px; box-shadow: 0 0 6px rgba(255, 80, 60, 0.7); }
+
+/* --- block C4: cockpit console (bottom centre, between the thumb zones) --- */
+.smc-instr { position: absolute; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: flex-end; gap: 10px; padding: 6px 10px; background: rgba(28, 31, 34, 0.6);
+  border: 1px solid rgba(200, 205, 210, 0.25); font-size: 11px; line-height: 1.3; letter-spacing: 0.03em; }
+.smc-narrow .smc-instr { gap: 6px; padding: 4px 6px; transform: translateX(-50%) scale(var(--smc-instr-scale, 1));
+  transform-origin: 50% 100%; }
+.smc-ins { display: flex; flex-direction: column; align-items: center; }
+.smc-heatcol { position: relative; width: 12px; height: 88px; margin: 3px 0; background: rgba(255, 255, 255, 0.12);
+  overflow: hidden; }
+.smc-heatred { position: absolute; left: 0; right: 0; top: 0; background: rgba(224, 112, 79, 0.35); }
+.smc-heatfill { position: absolute; inset: 0; transform-origin: 50% 100%; transform: scaleY(0); background: #d8b878; }
+.smc-ins-heat.smc-hot .smc-heatfill { background: #e07a5f; }
+.smc-heatmark { position: absolute; left: -2px; right: -2px; height: 1px; background: rgba(160, 220, 255, 0.9); }
+.smc-heatwarn { visibility: hidden; color: #f08a6f; font-weight: bold; }
+.smc-ins-heat.smc-hot .smc-heatwarn { visibility: visible; }
+.smc-ins-tri { position: relative; }
+.smc-tri { display: block; touch-action: none; cursor: pointer; pointer-events: auto; }
+.smc-tri-face { fill: rgba(255, 255, 255, 0.08); stroke: rgba(230, 233, 236, 0.6); stroke-width: 1.5; }
+.smc-tri-axis { stroke: rgba(230, 233, 236, 0.18); stroke-width: 1; }
+.smc-tri-knob { fill: none; stroke: #f6d68c; stroke-width: 2; }
+.smc-tri-dot { fill: #a0dcff; }
+.smc-tri-labels { display: flex; justify-content: space-between; gap: 6px; width: 100%; }
+.smc-tri-label { display: flex; flex-direction: column; align-items: center; }
+.smc-tri-pct { font-variant-numeric: tabular-nums; }
+.smc-ins-mid { width: 92px; align-items: stretch; }
+.smc-shield .smc-fill { background: #a0dcff; }
+.smc-shieldcap { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #f2f4f6; }
+.smc-ins-mid .smc-mech-slot { margin: 4px 0 0; }
+.smc-radar { position: relative; border-radius: 50%; border: 1px solid rgba(230, 233, 236, 0.4);
+  background: radial-gradient(circle, rgba(120, 200, 140, 0.10) 0, rgba(120, 200, 140, 0.04) 70%, transparent 71%); }
+.smc-radar-me { position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -6px 0 0 -4px;
+  border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 9px solid #e6e9ec; }
+.smc-rdot { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; visibility: hidden; }
+.smc-rdot.smc-on { visibility: visible; }
+.smc-rdot-mech { background: #ff8a70; }
+.smc-rdot-mech.smc-locked { box-shadow: 0 0 0 2px rgba(255, 80, 60, 0.9); }
+.smc-rdot-mech.smc-friend { background: #7ad0ff; }
+.smc-rdot-missile { left: -2px; top: -2px; width: 4px; height: 4px; background: #ffd27a; }
+.smc-rdot-missile.smc-own { background: #e8f4ff; }
+.smc-lockrow { width: 100%; margin-top: 3px; text-transform: uppercase; text-align: center; }
+.smc-lockrow[data-state="1"] { color: #f6c35a; }
+.smc-lockrow[data-state="2"] { color: #ff7a60; font-weight: bold; }
+.smc-lockbar { height: 3px; margin: 2px 0 0; }
+.smc-lockbar .smc-fill { background: currentColor; }
 
 /* --- touch zone outlines (over the cockpit levers) --- */
 .smc-touch { visibility: hidden; }

@@ -7,6 +7,7 @@
 
 import { EV } from './events.js';
 import { lerp } from './math.js';
+import { resetLock } from './lock.js';
 
 /** Recomputes the leg-dependent mobility (speed share) and leg turn share of a mech */
 export function updateMobility(mech, damage) {
@@ -42,15 +43,22 @@ export function partPresent(mech, partIndex) {
   return mech.partHp[partIndex] > 0 || mech.def.parts[partIndex].role !== 'arm';
 }
 
+/** The shooting mech when it is on the other team than the hit mech (stats: kills / damageDealt / parts), else null */
+function enemyShooter(sim, mech, shooter) {
+  const s = shooter >= 0 ? sim.mechs[shooter] : null;
+  return s && s.team !== mech.team ? s : null;
+}
+
 function destroyMech(sim, mech, killer) {
   mech.alive = false;
   mech.speed = 0;
   mech.deathTick = sim.tick;
   mech.killer = killer;
+  resetLock(mech);   // a wreck locks nothing (HUD / radar / missiles read lockState)
   const e = sim.events.push(EV.MECH_DESTROYED, mech.index, 0, 0, mech.x, 0, mech.z);
   if (e) e.d = killer;
-  const player = sim.player;
-  if (killer === player.index && mech.team !== player.team) sim.stats.kills++;
+  const k = enemyShooter(sim, mech, killer);
+  if (k) k.stats.kills++;
   sim.checkRoundEnd();
 }
 
@@ -59,10 +67,23 @@ function destroyMech(sim, mech, killer) {
  * (hx, hy, hz) = hit point. Returns true when the mech was destroyed by this hit.
  */
 export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy, hz) {
-  if (!mech.alive || !(amount > 0)) return false;
+  // a decided round is final (block C4b): shots still in the air during roundEndDelay hurt nobody
+  if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0) return false;
   const def = mech.def;
   let pi = partIndex;
   let dmg = amount;
+  // energy shield (block C4): absorbs a share of the hit while it lasts; any hit delays its recharge
+  const sh = sim.world.shield;
+  mech.shieldDelay = sh.regenDelay;
+  if (mech.shield > 0) {
+    const absorbed = Math.min(mech.shield, dmg * sh.absorb);
+    mech.shield -= absorbed;
+    dmg -= absorbed;
+    const se = sim.events.push(EV.SHIELD_HIT, partIndex, mech.index, absorbed, hx, hy, hz);
+    if (se) se.d = shooter;
+    if (mech.shield <= 0) { mech.shield = 0; sim.events.push(EV.SHIELD_DOWN, 0, mech.index, 0, hx, hy, hz); }
+    if (!(dmg > 0)) return false;
+  }
   if (mech.partHp[pi] <= 0) {
     // a destroyed part passes damage on to the core (leg stumps only partly)
     if (def.parts[pi].role === 'leg') dmg *= sim.world.damage.destroyedLegTransfer;
@@ -74,10 +95,9 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   const e = sim.events.push(EV.HIT_MECH, mech.index, pi, applied, hx, hy, hz);
   if (e) { e.d = shooter; e.u = sx; e.v = sz; }
 
-  const player = sim.player;
-  const stats = sim.stats;
-  if (mech === player) stats.damageTaken += applied;
-  else if (shooter === player.index && mech.team !== player.team) stats.damageDealt += applied;
+  mech.stats.damageTaken += applied;
+  const enemy = enemyShooter(sim, mech, shooter);
+  if (enemy) enemy.stats.damageDealt += applied;
 
   const destroyed = mech.partHp[pi] <= 0;
   if (destroyed) mech.partHp[pi] = 0;
@@ -86,7 +106,7 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   if (!destroyed) return false;
   const pe = sim.events.push(EV.PART_DESTROYED, mech.index, pi, 0, mech.x, 0, mech.z);
   if (pe) pe.d = shooter;
-  if (shooter === player.index && mech !== player && mech.team !== player.team) stats.partsDestroyed++;
+  if (enemy) enemy.stats.partsDestroyed++;
   if (pi === def.corePart) { destroyMech(sim, mech, shooter); return true; }
   return false;
 }

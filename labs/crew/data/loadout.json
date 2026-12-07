@@ -1,0 +1,133 @@
+{
+  "_comment": "STEEL MEN: Crew workshop balance (block C6). Everything that converts RTS parts (data/rts/stats.json) into Crew mech data lives here, no numbers in the code. Part id = '<Set>.<section>' (section legs | torso | arm). Calibration: the RTS 'Basic' set (legs + torso + 2 arms) gives about the balance.json mech 'standard'. Units: credits, HP, m/s, deg/s, shares.",
+  "version": 1,
+
+  "baseMech": "standard",
+
+  "start": {
+    "_comment": "State of a new player: credits, owned parts, tier and the active loadout. Owned parts can be mounted whatever their tier; the tier only gates buying.",
+    "credits": 500,
+    "tier": 1,
+    "faction": "X",
+    "owned": ["Basic.legs", "Basic.torso", "Basic.arm", "KatanaSword.arm", "RocketArm.arm"],
+    "loadout": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" }
+  },
+
+  "factions": {
+    "_comment": "model = RTS model type of data/models.json mechTypes drawn for the faction. Venus (Z) has no GLB copied: fallback type (a part without its own model is drawn with the model of the faction anyway).",
+    "X": { "model": "earth" },
+    "Y": { "model": "mars" },
+    "Z": { "model": "earth", "fallback": true },
+    "W": { "model": "mercury" }
+  },
+  "fallbackModel": "earth",
+
+  "economy": {
+    "_comment": "price = round to priceRound of (ore x creditsPerOre + energy x creditsPerEnergy) x rules.mechModifiers.cost; a part without a price in the RTS data costs minPrice",
+    "creditsPerOre": 1,
+    "creditsPerEnergy": 1.5,
+    "priceRound": 5,
+    "minPrice": 5
+  },
+
+  "hp": {
+    "_comment": "crew HP = RTS hp x (1 + mean(armor physical, energy) / rules.armorScale x armorWeight x race armor) x slotScale x race hp. slotScale calibrates Basic to the 'standard' mech (legs 170, torso 320, arm 110).",
+    "armorWeight": 1,
+    "slotScale": { "legs": 1.0, "torso": 1.4, "arm": 1.3 }
+  },
+
+  "mobility": {
+    "_comment": "speed factor = (1 + (legs speedModifier x torso speedModifier - 1) x speedSpread) x race moveSpeed x overload; turn factor = (1 + (legs turnSpeed / baselineTurn - 1) x turnSpread) x overload. Spread < 1 compresses the RTS range (1.5x legs would be too fast in the arena).",
+    "speedSpread": 0.6,
+    "turnSpread": 0.6,
+    "baselineTurn": 240,
+    "minFactor": 0.3
+  },
+
+  "overload": {
+    "_comment": "Load = torso + arms mass, capacity = legs loadCapacity. Over capacity the mech is allowed but slowed: factor = max(rules.overload.minSpeedFactor, capacity / load) on speed and leg turn rate (as in the RTS). Decision: allowed, not forbidden - the workshop warns in red; it keeps heavy builds possible and the RTS rule intact.",
+    "allowed": true
+  },
+
+  "compat": {
+    "_comment": "An arm fits a torso when arm mass <= torso mass x armMassPerTorsoMass (a light torso cannot carry a heavy arm).",
+    "armMassPerTorsoMass": 0.9
+  },
+
+  "cooling": {
+    "_comment": "torso heat dissipation factor = 1 + (torso energy armor - baselineEnergyArmor) x perEnergyArmor, clamped. Written to the mech data as coolingFactor; the simulation does not use it yet (heat is global, see the note).",
+    "baselineEnergyArmor": 10,
+    "perEnergyArmor": 0.01,
+    "min": 0.8,
+    "max": 1.5
+  },
+
+  "weaponMapping": {
+    "_comment": "RTS weapon -> Crew weapon type: the first matching rule wins. Conditions (all given must hold): class, shapes (projectileShape in the list), minBurst, energyDominant (energy damage > physical), noShape. Fallback type when nothing matches.",
+    "rules": [
+      { "class": "melee", "type": "fist" },
+      { "shapes": ["missile"], "type": "missiles" },
+      { "minBurst": 8, "type": "autocannon" },
+      { "shapes": ["bolt"], "type": "autocannon" },
+      { "shapes": ["shell", "orb"], "type": "cannon" },
+      { "class": "artillery", "type": "cannon" },
+      { "energyDominant": true, "type": "laser" }
+    ],
+    "fallback": "cannon"
+  },
+
+  "weaponScale": {
+    "_comment": "A derived weapon is the balance.json weapon of its type scaled by the RTS strength of the part relative to the reference part of the type: damage (laser: dps) x ratio, heat x ratio^heatExponent, range x (rtsRange / referenceRange)^rangeExponent. dps = (physical + energy x energyWeight) x max(1, burst) / (cooldown + attackTime x attackWeight). Ratios are clamped.",
+    "energyWeight": 1,
+    "attackWeight": 0.5,
+    "damageRatioMin": 0.5,
+    "damageRatioMax": 2,
+    "heatExponent": 0.5,
+    "rangeExponent": 0.5,
+    "rangeRatioMin": 0.5,
+    "rangeRatioMax": 1.5,
+    "references": {
+      "autocannon": "GattlingGun.arm",
+      "cannon": "TankCannon.arm",
+      "missiles": "RocketArm.arm",
+      "fist": "HammerHand.arm",
+      "laser": "SniperLaser.arm"
+    },
+    "damageField": { "autocannon": "damage", "cannon": "damage", "missiles": "damage", "fist": "damage", "laser": "dps" },
+    "heatField": { "autocannon": "heatPerShot", "cannon": "heatPerShot", "missiles": "heatPerShot", "fist": "heatPerShot", "laser": "heatPerSec" },
+    "rangeFields": ["range", "optimalRange"]
+  },
+
+  "bash": {
+    "_comment": "An arm without a weapon (a shield) can still bash: the 'fist' weapon with damage x damageShare. false = an empty mount.",
+    "enabled": true,
+    "type": "fist",
+    "damageShare": 0.4
+  },
+
+  "power": {
+    "_comment": "Strength score of a loadout (for the UI and for ordering enemy loadouts): sqrt(total HP x (dps + dpsFloor)) x sqrt(speed factor) / divisor; the 'standard' mech is about 100.",
+    "dpsFloor": 20,
+    "divisor": 3.4
+  },
+
+  "tiers": {
+    "_comment": "Part requiresTier (a number, or a map per race letter) gates BUYING; the player tier is raised by missions (missions.json unlockTier).",
+    "start": 1,
+    "max": 3
+  },
+
+  "rewardDefaults": {
+    "_comment": "Defaults of a mission reward (a mission overrides any of these in missions.json). win = credits for a win; perPart = per enemy part destroyed (counted up to maxParts); perKill = per enemy / target destroyed; timeBonusMax = extra credits for a win at time 0, falling linearly to 0 at timeBonusPar seconds; loseShare = share of the earned credits kept after a lost round; repeatShare = share kept on a mission already completed; firstClear = one-time bonus; entryCost = paid at the start (repairs and ammo).",
+    "win": 200,
+    "perPart": 10,
+    "maxParts": 10,
+    "perKill": 0,
+    "timeBonusMax": 100,
+    "timeBonusPar": 120,
+    "loseShare": 0.3,
+    "repeatShare": 0.5,
+    "firstClear": 100,
+    "entryCost": 0
+  }
+}

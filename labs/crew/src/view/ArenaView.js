@@ -7,8 +7,8 @@
 import * as THREE from 'three';
 import { clamp, lerp, DEG_TO_RAD } from '../sim/math.js';
 import { eyePosition } from '../sim/mech.js';
-import { EV } from '../sim/events.js';
-import { WEAPON_KIND, TEAM } from '../sim/world.js';
+import { EV, EV_FLAG } from '../sim/events.js';
+import { TEAM } from '../sim/world.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { Rng } from '../sim/Rng.js';
 import { TargetsView } from './TargetsView.js';
@@ -164,21 +164,36 @@ export class ArenaView {
     switch (e.type) {
       case EV.FIRE: {
         if (e.b !== me) { this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break; }   // other mech's muzzle
-        this.console.onFire(e.a);
-        const kind = this.sim.player.arms[e.a]?.weapon.kind;
-        this.recoil += (kind === WEAPON_KIND.rapid ? this.cfg.view.recoilDeg.rapid : this.cfg.view.recoilDeg.projectile) * DEG_TO_RAD;
+        const arm = this.sim.player.arms[e.a];
+        if (arm) this.console.onFire(arm.mount.index);   // the trigger on that mount's side (empty mounts have no arm)
+        const type = arm?.weapon.type;
+        this.recoil += (this.cfg.view.recoilDeg[type] ?? 0) * DEG_TO_RAD;
         break;
       }
       case EV.ENEMY_FIRE: this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break;
       case EV.IMPACT: this.effects.burst(e.x, e.y, e.z, fx.sparksPerImpact); break;
+      case EV.MELEE_HIT:
+        this.effects.burst(e.x, e.y, e.z, fx.sparksPerMelee);
+        if (e.b === me) this.shakeTimer = this.cfg.view.shakeSeconds;   // own fist landed: the cockpit jolts
+        break;
+      case EV.MISSILE_HIT: this.effects.burst(e.x, e.y, e.z, fx.sparksPerMissile); break;
+      case EV.SHIELD_HIT:
+        if (e.b !== me && !(e.f & EV_FLAG.BEAM)) this.effects.burst(e.x, e.y, e.z, fx.sparksPerShield);
+        break;
+      // laser beam ticks (EV_FLAG.BEAM, every tick): no sparks (EffectsView draws the beam's own), no shake restart
       case EV.HIT_TARGET:
         this.targets.onHit(e.a, e.b);
-        this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
+        if (!(e.f & EV_FLAG.BEAM)) this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
         break;
-      case EV.HIT_MECH:
-        if (e.a === me) this.shakeTimer = this.cfg.view.shakeSeconds;
-        else { this.mechs.onHit(e.a, e.b); this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit); }
+      case EV.HIT_MECH: {
+        const beam = (e.f & EV_FLAG.BEAM) !== 0;
+        if (e.a === me) { if (!beam || this.shakeTimer <= 0) this.shakeTimer = this.cfg.view.shakeSeconds; }
+        else {
+          this.mechs.onHit(e.a, e.b);
+          if (!beam) this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
+        }
         break;
+      }
       case EV.PART_DESTROYED: this.mechs.onPartDestroyed(e.a, e.b); break;
       case EV.MECH_DESTROYED:
         if (e.a !== me) this.effects.burst(e.x, this.cfg.mech.eyeHeight, e.z, fx.sparksPerWreck);
@@ -188,8 +203,9 @@ export class ArenaView {
   }
 
   /**
-   * Projects the other living mechs to the screen for the HUD markers (this.markers[mech index]): on = in front of the
-   * camera, on screen and in line of sight (re-checked every markerLosSeconds through the static world).
+   * Projects the other living enemy mechs to the screen for the HUD markers (this.markers[mech index]): on = in front of
+   * the camera, on screen and in line of sight (re-checked every markerLosSeconds through the static world). Teammates
+   * (team match, block C4b) get no marker, so they cannot be tapped to lock either.
    */
   updateMarkers(dt, alpha) {
     const sim = this.sim;
@@ -203,7 +219,7 @@ export class ArenaView {
       const mk = this.markers[i];
       const m = sim.mechs[i];
       mk.on = false;
-      if (i === sim.playerIndex || !m.alive) continue;
+      if (i === sim.playerIndex || !m.alive || m.team === sim.player.team) continue;
       const x = lerp(m.prevX, m.x, alpha);
       const z = lerp(m.prevZ, m.z, alpha);
       const y = m.def.aimY;
@@ -249,7 +265,9 @@ export class ArenaView {
     // walk bob (settings.controls.walkBob): a dip per step, slight roll
     const speed = Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
     this.bobPhase += (speed * dt * Math.PI) / v.bobStepLength;
-    const amp = clamp(this.controls.walkBob, 0, 1) * clamp(speed / v.bobSpeedRef, 0, 1);
+    // the gyroscope aims with the phone: a bobbing view would fight the tilt (block C4)
+    const gyroDamp = this.controls.gyroMode && this.controls.gyroMode !== 'off' ? v.gyroBobDamp : 1;
+    const amp = clamp(this.controls.walkBob, 0, 1) * clamp(speed / v.bobSpeedRef, 0, 1) * gyroDamp;
     this.bobY = -Math.abs(Math.sin(this.bobPhase)) * v.bobHeight * amp;
     const roll = Math.sin(this.bobPhase) * v.bobRollDeg * DEG_TO_RAD * amp;
 

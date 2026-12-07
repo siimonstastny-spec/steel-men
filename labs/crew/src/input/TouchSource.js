@@ -13,8 +13,7 @@
 
 import { ActionState } from './ActionState.js';
 import { inCircle } from './controlLayout.js';
-// Not through config.js until the coordinator re-exports touch.js there (a missing export would break the whole game).
-import { TOUCH_FIRE } from '../config/touch.js';
+import { TOUCH_FIRE } from '../config.js';
 
 const ROLE = Object.freeze({ NONE: 0, MOVE: 1, AIM: 2, FIRE_LEFT: 3, FIRE_RIGHT: 4, CENTER: 5, PAUSE: 6 });
 const MAX_POINTERS = 10;
@@ -22,10 +21,13 @@ const ARM = Object.freeze({ NONE: 0, LEFT: 1, RIGHT: 2 });
 
 export class TouchSource {
   /**
-   * @param {{ element: HTMLElement, layout: object, controls: object, radPerPx: number, onFirstTouch?: () => void }} opts
+   * @param {{ element: HTMLElement, layout: object, controls: object, radPerPx: number, onFirstTouch?: () => void,
+   *           onTap?: (x: number, y: number) => void }} opts
+   *   onTap: a short, nearly still touch on either half that fired nothing (x, y = local CSS px; block C4 tap-to-lock)
    */
-  constructor({ element, layout, controls, radPerPx, onFirstTouch = null }) {
+  constructor({ element, layout, controls, radPerPx, onFirstTouch = null, onTap = null }) {
     this.element = element;
+    this.onTap = onTap;
     this.layout = layout;
     this.controls = controls;
     this.radPerPx = radPerPx;
@@ -227,6 +229,7 @@ export class TouchSource {
       tap.valid = slot.arm === ARM.NONE && time >= 0 && time - slot.t0 <= TOUCH_FIRE.tapMaxMs
         && slot.moved2 <= maxMove * maxMove;
       tap.t = time; tap.x = slot.ox; tap.y = slot.oy;
+      if (tap.valid) this.onTap?.(slot.ox, slot.oy);   // block C4: a tap on an enemy marker locks it (Arena hit-tests)
     }
     slot.id = -1;
     slot.role = ROLE.NONE;

@@ -336,3 +336,126 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 /* battle setup screen (MainMenu #battleHtml): compact choice buttons, touch sized through --ui-hit-target */
 .battle-choices { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
 .battle-choices .faction { align-items: center; text-align: center; justify-content: center; }
+
+/* ---- hangar, missions, workshop (block C6; src/ui/Hangar*.js, Workshop*.js) ---- */
+#menu[data-screen="hangar"] .menu-frame, #menu[data-screen="missions"] .menu-frame, #menu[data-screen="workshop"] .menu-frame { --f2-w: 980px; }
+.battle-loadout { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; color: var(--menu-muted); }
+.battle-loadout .menu-btn { min-width: 0; padding: 4px 18px; }
+.hg-top { display: flex; gap: 22px; flex-wrap: wrap; margin: -4px 0 10px; color: var(--menu-muted); text-transform: uppercase; letter-spacing: 0.08em; font-size: var(--menu-font-small); }
+.hg-top b { color: var(--menu-text-bright); font-size: 14px; }
+.hg-body, .ws-main { display: grid; grid-template-columns: minmax(200px, 5fr) minmax(280px, 6fr); gap: 16px; align-items: start; }
+.mech-preview { position: relative; width: 100%; height: 280px; border: 1px solid var(--menu-border-soft); background: radial-gradient(ellipse at 50% 80%, rgba(62, 166, 255, 0.12), rgba(8, 11, 14, 0.5) 70%); overflow: hidden; touch-action: none; }
+.mech-preview-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.hg-info { display: flex; flex-direction: column; gap: 10px; }
+.hg-faction { font-size: 15px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--menu-accent-text); }
+.hg-faction small { color: var(--menu-muted); margin-left: 10px; }
+.hg-parts { display: flex; flex-direction: column; gap: 4px; }
+.hg-part { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; align-items: baseline; padding: 4px 8px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); }
+.hg-part span { color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: uppercase; letter-spacing: 0.08em; }
+.hg-part small { color: var(--menu-muted); font-size: var(--menu-font-small); }
+.hg-stats { display: flex; flex-direction: column; gap: 2px; }
+.st-row { display: flex; justify-content: space-between; gap: 12px; padding: 2px 4px; border-bottom: 1px solid var(--menu-border-soft); font-size: 13px; }
+.st-row span { color: var(--menu-muted); }
+.st-row.total { border-bottom: 0; border-top: 1px solid var(--menu-border); font-size: 15px; }
+.st-note { margin-top: 4px; font-size: 12px; }
+.up { color: #5fd16b; }
+.down { color: #ff6b5b; }
+.menu-muted { color: var(--menu-muted); }
+.hg-banner { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--menu-border); background: var(--menu-card-bg); }
+.hg-banner.win { border-color: #3d9a49; box-shadow: inset 0 0 14px rgba(95, 209, 107, 0.18); }
+.hg-banner.lose { border-color: var(--menu-danger); }
+.hg-banner-title { margin-bottom: 6px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--menu-text-bright); }
+
+.hg-missions { display: grid; grid-template-columns: minmax(200px, 4fr) minmax(260px, 6fr); gap: 16px; align-items: start; }
+.hg-mission-list { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; }
+.hg-mission { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; text-align: left; cursor: pointer; min-height: var(--ui-hit-target); box-sizing: border-box;
+  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-faction-bg); color: var(--menu-text); font: 14px var(--menu-font); text-transform: uppercase; letter-spacing: 0.08em; }
+.hg-mission small { color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: none; letter-spacing: 0.02em; }
+.hg-mission:hover { border-color: var(--menu-border-hover); }
+.hg-mission.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
+.hg-mission.locked { color: var(--menu-faint); }
+.hg-mission.done small { color: #5fd16b; }
+.hg-mission-detail h3 { margin: 0 0 6px; font-size: 16px; color: var(--menu-accent-text); text-transform: uppercase; letter-spacing: 0.1em; }
+.hg-mission-detail p { margin: 0 0 8px; color: var(--menu-muted); font-size: 13px; }
+
+.ws-left { display: flex; flex-direction: column; gap: 10px; }
+.ws-right { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ws-slots { margin-bottom: 0; }
+.ws-slots .tab { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; }
+.ws-slots .tab small { color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: none; letter-spacing: 0.02em; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-factions { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.ws-factions .faction { align-items: center; justify-content: center; text-align: center; }
+.ws-parts { display: flex; flex-direction: column; gap: 4px; max-height: 34vh; overflow-y: auto; padding-right: 2px; }
+.ws-part { display: grid; grid-template-columns: minmax(90px, 2fr) 5fr auto; gap: 8px; align-items: center; padding: 6px 10px; text-align: left; cursor: pointer; min-height: var(--ui-hit-target); box-sizing: border-box;
+  border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); color: var(--menu-text); font: 13px var(--menu-font); }
+.ws-part:hover { border-color: var(--menu-border-hover); }
+.ws-part.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); }
+.ws-part-name { font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.ws-part-info { color: var(--menu-muted); font-size: var(--menu-font-small); }
+.ws-part-tag { font-size: 12px; color: var(--menu-accent-text); white-space: nowrap; }
+.ws-part.mounted .ws-part-tag { color: #5fd16b; }
+.ws-part.owned .ws-part-tag { color: var(--menu-muted); }
+.ws-part.locked, .ws-part.poor { color: var(--menu-faint); }
+.ws-part.locked .ws-part-tag, .ws-part.poor .ws-part-tag { color: #ff6b5b; }
+.ws-detail { min-height: 40px; font-size: 13px; }
+.ws-detail small { color: var(--menu-muted); }
+.ws-saves { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 12px; }
+.ws-save { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 4px 8px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); font-size: 12px; }
+.ws-save .menu-btn { min-width: 0; padding: 2px 12px; }
+.ws-msg { display: block; min-height: 18px; margin-top: 8px; font-size: 13px; }
+.ws-msg.up { color: #5fd16b; }
+
+@media (max-width: 700px) {
+  .hg-body, .ws-main, .hg-missions { grid-template-columns: 1fr; }
+  .mech-preview { height: 200px; }
+  .hg-mission-list, .ws-parts { max-height: 30vh; }
+}
+@media (max-height: 520px) {   /* phone in landscape: preview and lists shrink, the screen scrolls */
+  .mech-preview { height: 150px; }
+  .ws-parts, .hg-mission-list { max-height: 24vh; }
+}
+
+/* hangar / missions / workshop on a phone (block C6): tap targets of at least --ws-touch-target (= WORKSHOP_UI.touchTargetPx);
+   in landscape (short screen) the workshop is three columns: slots | factions + parts + detail | preview + parameters */
+:root { --ws-touch-target: 44px; }
+@media (pointer: coarse), (max-height: 520px) {
+  .hg-body .menu-btn, .ws-main .tab, .ws-main .faction, .ws-part, .hg-mission, .ws-save .menu-btn, .hg-missions ~ .menu-actions .menu-btn,
+  .ws-saves ~ .menu-actions .menu-btn, .hg-body ~ .menu-actions .menu-btn { min-height: var(--ws-touch-target); }
+}
+/* the workshop action bar (saves + Back + Buy / Mount) is always at the bottom of the screen: sticky inside the scrolling menu */
+.ws-bar { position: sticky; bottom: 0; z-index: 3; margin-top: 10px; padding: 4px 0 6px; background: var(--menu-bg-strong); }
+.ws-bar .ws-saves { margin-top: 0; }
+.ws-bar .ws-msg { margin-top: 0; }
+/* short screens (a phone in landscape, 844x390 / 740x360): three columns, only the parts list scrolls.
+   --ws-chrome = height of everything above and below the parts list (title row, bar, paddings); mirrors WORKSHOP_UI.landscapeChromePx */
+@media (max-height: 520px) and (min-width: 700px) {
+  :root { --ws-chrome: 190px; }
+  #menu[data-screen="workshop"] .menu-content, #menu[data-screen="missions"] .menu-content { justify-content: flex-start; padding-top: 6px; padding-bottom: 0; }
+  #menu[data-screen="workshop"] .menu-frame, #menu[data-screen="missions"] .menu-frame { gap: 6px; }
+  #menu[data-screen="workshop"] .menu-card h2, #menu[data-screen="missions"] .menu-card h2 { display: none; }
+  .hg-top { margin: 0 0 4px; }
+  .ws-main { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(250px, 3fr) minmax(180px, 1.4fr); grid-template-rows: auto 1fr auto;
+    grid-template-areas: "slots parts preview" "slots parts stats" "factions parts detail"; gap: 6px 12px; align-items: start; }
+  .ws-left, .ws-right { display: contents; }
+  .ws-slots { grid-area: slots; flex-direction: column; flex-wrap: nowrap; border-bottom: 0; gap: 4px; }
+  .ws-slots .tab { width: 100%; max-width: none; }
+  .ws-slots .tab small { max-width: none; }
+  .ws-factions { grid-area: factions; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .ws-parts { grid-area: parts; max-height: calc(100vh - var(--ws-chrome)); max-height: calc(100dvh - var(--ws-chrome)); }
+  .ws-detail { grid-area: detail; min-height: 0; }
+  .ws-detail small { display: none; }   /* the numbers are in the list row */
+  .ws-left .mech-preview { grid-area: preview; height: 84px; }
+  .ws-left .hg-stats { grid-area: stats; }
+  .ws-left .st-row { padding: 0 4px; font-size: 12px; }
+  .ws-bar .ws-saves { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .ws-bar .ws-save { padding: 0 6px; }
+  .ws-bar .menu-actions { margin-top: 6px; flex-wrap: nowrap; }
+  .ws-bar .ws-msg { position: absolute; left: 0; right: 0; bottom: 100%; min-height: 0; padding: 2px 8px; background: var(--menu-bg-strong); }
+  .hg-missions { grid-template-columns: minmax(200px, 3fr) minmax(260px, 4fr); }
+  .hg-mission-list { max-height: calc(100vh - var(--ws-chrome)); max-height: calc(100dvh - var(--ws-chrome)); }
+  /* missions / hangar: the button row stays at the bottom as well */
+  .hg-missions ~ .menu-actions, .hg-body ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); flex-wrap: nowrap; }
+}
+@media (max-height: 420px) and (min-width: 700px) {   /* 740x360: no room for the preview, the parameters keep the column */
+  .ws-left .mech-preview { display: none; }
+}

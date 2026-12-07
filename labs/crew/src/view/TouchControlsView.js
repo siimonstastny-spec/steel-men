@@ -2,9 +2,7 @@
 // the rest) and the floating joystick. Shown only once touch is in use. Reads TouchSource.view and the control layout.
 
 import { el } from './dom.js';
-import { STORAGE_PREFIX } from '../config.js';
-// Not through config.js until the coordinator re-exports touch.js there (a missing export would break the whole game).
-import { TOUCH_HINT } from '../config/touch.js';
+import { STORAGE_PREFIX, TOUCH_HINT } from '../config.js';
 
 const HINT_KEY = STORAGE_PREFIX + TOUCH_HINT.storageKey;
 

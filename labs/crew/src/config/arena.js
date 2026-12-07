@@ -65,6 +65,8 @@ export const ARENA_AI = {
                                // so the target stays within the torso's ±90°)
   arriveDistance: 6,           // a goal point closer than this is reached
   rangeBand: 15,               // distance error (m) for a full approach / back-off heading
+  closeInBeyond: 30,           // engaging a target this far (m) past the preferred distance: run straight at it (approach
+                               // heading, sprint, move energy) instead of circling - a brawler must reach fist range
   orbitAngleDeg: 65,           // heading off the threat bearing at the preferred distance (target stays in torso reach)
   approachAngleDeg: 20,        // heading off the bearing when far too far
   backOffAngleDeg: 160,        // heading off the bearing when far too close (walked backwards)
@@ -82,7 +84,21 @@ export const ARENA_AI = {
   sprintBeyond: 60,            // sprint towards a goal further than this ...
   sprintHeatShare: 0.45,       // ... while the heat is below this share
   coverExitHeatShare: 0.35,    // leaves cover when the heat dropped below this share
+  coverArriveDistance: 1.5,    // a cover point is reached this close (well under coverMargin + radius: still hidden)
   retreatWeight: 0.6,          // retreating: cover points score better by this x their distance from the threat
+  retreatMaxSeconds: 12,       // a retreat ends after this long (once the heat is below coverExitHeatShare) ...
+  retreatCooldownSeconds: 20,  // ... and starts again at the earliest this long after it ended
+  seedMix: 0x9e3779b1,         // golden-ratio mix of the mech index into the round seed (brain rng)
+  errPitchShare: 0.6,          // vertical aim error vs. horizontal
+  wanderJitter: 0.4,           // aim error re-roll interval varies by ± this share
+  minThrottle: 0.3,            // throttle never drops below this while walking (except turning in place)
+  turnThrottle: 0.15,          // throttle while turning in place
+  sprintAlignDeg: 20,          // sprints only when the legs are within this of the heading
+  aimMinDistance: 1,           // aim pitch is computed over at least this ground distance (m; no division by ~0)
+  feelerHeight: 1,             // feelers run at this height through the obstacle boxes (any obstacle blocks walking)
+  feelerTop: 1e4,              // obstacle boxes count as this high for walking (infinitely high)
+  laserHeatLookahead: 0.5,     // a beam is started only when this many seconds of its heat stay under the heat cap
+  energyAttackBelowHeat: 0.5,  // engaging: attack energy split below this heat share, balanced above
 };
 
 /**
@@ -111,6 +127,12 @@ export const TARGET_SHAPES = {
     ],
   },
 };
+
+/**
+ * The simulation's rules (ArenaSim / buildWorld / createStepContext `rules`), block C4b: plain data, no three.js, so the
+ * host, the client's prediction and the tests take the same object (src/game/Arena.js re-exports it).
+ */
+export const ARENA_RULES = Object.freeze({ sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI });
 
 /** World view (src/view) */
 export const ARENA_VIEW = {
@@ -148,11 +170,12 @@ export const ARENA_VIEW = {
   bobRollDeg: 1.2,           // roll at walkBob = 1
   bobSpeedRef: 12,           // speed at which the bob reaches full amplitude
   bobFrameFactor: 0.4,       // the upper cockpit frame lags the head by this share of the bob (moves "with the head")
+  gyroBobDamp: 0.35,         // block C4: bob x this while the gyroscope aims (controls.gyroMode !== 'off')
   // camera shake when the player is hit
   shakeMeters: 0.25,
   shakeSeconds: 0.25,
-  // recoil kick of the view per shot (pitch, decays)
-  recoilDeg: { projectile: 0.6, rapid: 0.12 },
+  // recoil kick of the view per shot (pitch, decays); by weapon type (balance weapon "type"), missing = none
+  recoilDeg: { projectile: 0.6, rapid: 0.12, missile: 0.3, melee: 0.8, laser: 0 },
   recoilReturnPerSec: 8,
   viewSeed: 'crew-view',     // seed of the view's own PRNG (shake, sparks): repeatable, never the simulation's
   // own mech destroyed: the camera sinks and rolls over this time
@@ -225,6 +248,16 @@ export const ARENA_FX = {
   sparkUpMinShare: 0.5,      // vertical velocity = sparkUp x (this + random)
   sparkLifeMinShare: 0.5,    // life = sparkSeconds x (this + random x (1 - this))
   sparkFadeShare: 0.5,       // sparks shrink during the last share of sparkSeconds
+  // block C4
+  missileLength: 1.8,        // missile body (drawn like a thick tracer, own colour)
+  missileWidth: 0.45,
+  missileColor: { player: 0xe8f4ff, enemy: 0xffc8a0 },
+  laserWidth: 0.16,          // beam thickness (m)
+  laserColor: { player: 0x8fe8ff, enemy: 0xff6a5a },
+  laserSparksPerSec: 28,     // sparks where a beam touches something (x the effect density)
+  sparksPerMelee: 18,        // burst of a melee strike that hit
+  sparksPerMissile: 16,      // burst of a missile hit
+  sparksPerShield: 3,        // small burst when another mech's shield takes a hit
 };
 
 /** Upper cockpit frame (window struts) - a child of the world camera, positions in camera space */
@@ -302,10 +335,23 @@ export const CONTROL_LAYOUT = {
   topDeadBand: 0.14,                        // strip at the top (HUD, pause) where a touch starts no joystick / aim
 };
 
+/**
+ * Default keys of the block C4 actions, used by the arena only while KEYBINDINGS (config/keys.js) has no entry for
+ * them (the coordinator moves them there, then these are ignored). Not WASD / R / C / Q E F; Tab cannot be bound
+ * (FORBIDDEN_KEYS), so the cursor is freed with X (below the move keys, "eXit cursor").
+ */
+export const ARENA_KEY_DEFAULTS = Object.freeze({
+  energyBalanced: Object.freeze(['Digit1']),
+  energyAttack: Object.freeze(['Digit2']),
+  energyDefense: Object.freeze(['Digit3']),
+  energySpeed: Object.freeze(['Digit4']),
+  freeCursor: Object.freeze(['KeyX']),
+});
+
 /** Input tuning (src/input) */
 export const ARENA_INPUT = {
   mouseRadPerPx: 0.0022,       // x settings.controls.mouseSensX / Y
-  touchAimRadPerPx: 0.0045,    // x settings.controls.mouseSensX / Y (no separate touch sensitivity yet)
+  touchAimRadPerPx: 0.0045,    // x settings.controls.touchSens
   gamepadAimRadPerSec: 2.2,    // full right-stick deflection
   gamepadDeadZone: 0.15,
   gamepadTriggerThreshold: 0.35,
@@ -313,6 +359,9 @@ export const ARENA_INPUT = {
   gamepad: {
     moveAxisX: 0, moveAxisY: 1, aimAxisX: 2, aimAxisY: 3,
     fireLeft: 6, fireRight: 7, sprint: 10, centerTorso: 3, pause: 9,
+    // block C4: RB = lock target; D-pad = energy presets (up balanced, left attack, down defense, right speed)
+    lockTarget: 5,
+    energyPresets: { 12: 'balanced', 14: 'attack', 13: 'defense', 15: 'speed' },
   },
   maxAimLeadDeg: 35,           // the aim target never runs further than this ahead of the torso (no wind-up)
   pauseDebounceMs: 350,        // an Esc key event right after the pointer-lock loss (same key press) does not unpause
@@ -340,4 +389,24 @@ export const ARENA_HUD = {
   markerMinPx: 22,            // marker box size limits (scaled by distance)
   markerMaxPx: 120,
   markerHeightShare: 1.15,    // marker box height vs. the projected mech height
+  // block C4: cockpit instruments (DOM console, bottom centre between the thumb zones)
+  // weapon name in the HUD by the weapon's simulation type (i18n arena.weapon.<key>): workshop weapons (C6, w_<Set>)
+  // keep only the type of the balance weapon they were derived from; unknown types use weaponLabelFallback
+  weaponLabelByType: Object.freeze({ rapid: 'autocannon', projectile: 'cannon', missile: 'missiles', melee: 'fist', laser: 'laser' }),
+  weaponLabelFallback: 'cannon',
+  beamRepeatSeconds: 0.4,     // laser beam hits (every tick): hit marker / damage flash / arc / zone label at most this often
+  lockTapMarginPx: 18,        // a tap this close around an enemy marker locks it (touch)
+  lockRingSteps: 20,          // lock progress ring quantised to this many steps (fewer style writes)
+  heatRedZoneShare: 0.8,      // heat gauge: red zone from this share of max heat
+  trianglePx: 104,            // energy triangle drawing size (CSS px)
+  triangleViewBox: 100,       // SVG units of the triangle drawing (side = viewBox - 2 x pad)
+  trianglePad: 9,             // room around the triangle for the knob
+  triangleKnobR: 6,           // target knob radius (SVG units); the actual split is a dot of half this
+  triangleSnap: 0.06,         // a drag this close (barycentric) to the even split snaps to it
+  triangleStep: 0.5,          // knob / dot positions quantised to this (SVG units)
+  radarPx: 96,                // radar diameter (CSS px)
+  radarRangeM: 220,           // radar range (metres to the edge); heading-up (torso direction = up)
+  radarMissileDots: 12,       // at most this many missiles drawn on the radar
+  radarStepPx: 1,             // dot positions quantised to this
+  instrumentsNarrowScale: 0.8,   // the whole console is scaled by this below narrowWidthPx
 };

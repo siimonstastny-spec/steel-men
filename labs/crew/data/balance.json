@@ -1,14 +1,16 @@
 {
-  "_comment": "STEEL MEN: Crew balance (blocks C1, C2). Units: metres, seconds, degrees (converted to radians by the simulation), HP, heat points, shares 0..1. Arena layouts live in data/arenas/<id>.json; modes pick the arena and the opponents.",
+  "_comment": "STEEL MEN: Crew balance (blocks C1, C2, C4). Units: metres, seconds, degrees (converted to radians by the simulation), HP, heat points, shares 0..1. Arena layouts live in data/arenas/<id>.json; modes pick the arena and the opponents (maxTeamSize = most mechs per team in a team match, sim/match.js options.mechs).",
   "defaultMode": "duel",
   "modes": {
     "targets": { "arena": "targets", "playerMech": "standard", "targets": true, "roundEndDelay": 2 },
     "duel": {
       "arena": "duel",
       "playerMech": "standard",
-      "enemyMech": "standard",
+      "enemyMech": "gunner",
+      "enemyMechs": ["gunner", "brawler", "lancer"],
       "enemies": 2,
       "maxEnemies": 3,
+      "maxTeamSize": 4,
       "difficulty": "medium",
       "winOnNoEnemies": true,
       "roundEndDelay": 2.5
@@ -32,8 +34,56 @@
       "pitchDownDeg": 20,
       "pitchRateDeg": 90,
       "sprintHeatPerSec": 14,
+      "weapons": ["autocannon", "missiles"]
+    },
+    "gunner": {
+      "parts": { "leftLeg": 170, "rightLeg": 170, "torso": 320, "leftArm": 110, "rightArm": 110 },
+      "walkSpeed": 11, "reverseSpeed": 5.5, "sprintSpeed": 18, "strafeSpeedShare": 0.5, "legAlignRateDeg": 45,
+      "accel": 5, "brake": 9, "legTurnRateDeg": 55, "legTurnRateAtSprintDeg": 30,
+      "torsoTwistMaxDeg": 90, "torsoTwistRateDeg": 110, "pitchUpDeg": 20, "pitchDownDeg": 20, "pitchRateDeg": 90,
+      "sprintHeatPerSec": 14,
+      "model": "mars",
       "weapons": ["autocannon", "cannon"]
+    },
+    "brawler": {
+      "parts": { "leftLeg": 190, "rightLeg": 190, "torso": 360, "leftArm": 130, "rightArm": 130 },
+      "walkSpeed": 12, "reverseSpeed": 6, "sprintSpeed": 20, "strafeSpeedShare": 0.55, "legAlignRateDeg": 50,
+      "accel": 6, "brake": 10, "legTurnRateDeg": 60, "legTurnRateAtSprintDeg": 34,
+      "torsoTwistMaxDeg": 90, "torsoTwistRateDeg": 120, "pitchUpDeg": 20, "pitchDownDeg": 20, "pitchRateDeg": 90,
+      "sprintHeatPerSec": 12,
+      "model": "mercury",
+      "weapons": ["fist", "autocannon"]
+    },
+    "lancer": {
+      "parts": { "leftLeg": 160, "rightLeg": 160, "torso": 300, "leftArm": 100, "rightArm": 100 },
+      "walkSpeed": 10.5, "reverseSpeed": 5.5, "sprintSpeed": 17, "strafeSpeedShare": 0.5, "legAlignRateDeg": 45,
+      "accel": 5, "brake": 9, "legTurnRateDeg": 55, "legTurnRateAtSprintDeg": 30,
+      "torsoTwistMaxDeg": 90, "torsoTwistRateDeg": 105, "pitchUpDeg": 20, "pitchDownDeg": 20, "pitchRateDeg": 90,
+      "sprintHeatPerSec": 14,
+      "model": "earth",
+      "weapons": ["laser", "missiles"]
     }
+  },
+  "energy": {
+    "_comment": "Reactor split shield / weapons / move (block C4), sum 1. Curves [factor at share 0, factor at share 1]; the factor is 1 at an even split (1/3). changePerSec = share per second the split follows the command; overloadShare = warning event when one share reaches it. presets = PC keys and the AI.",
+    "changePerSec": 1.2,
+    "overloadShare": 0.8,
+    "presets": {
+      "balanced": { "shield": 1, "weapons": 1, "move": 1 },
+      "attack": { "shield": 0.2, "weapons": 0.6, "move": 0.2 },
+      "defense": { "shield": 0.6, "weapons": 0.2, "move": 0.2 },
+      "speed": { "shield": 0.2, "weapons": 0.2, "move": 0.6 }
+    },
+    "move": { "speed": [0.7, 1.3], "turn": [0.75, 1.25] },
+    "weapons": { "cooling": [0.6, 1.6], "fireRate": [0.8, 1.25] },
+    "shield": { "capacity": [0.2, 1.8], "regen": [0, 2.4] }
+  },
+  "shield": {
+    "_comment": "Energy shield: max points at an even split (x the shield capacity curve), recharge per second (x the regen curve) after regenDelay s without a hit, absorb = share of each hit taken by the shield while it lasts.",
+    "max": 110,
+    "regenPerSec": 12,
+    "regenDelay": 1.8,
+    "absorb": 0.6
   },
   "damage": {
     "legDamagedMinSpeed": 0.7,
@@ -72,7 +122,51 @@
       "magazine": 0,
       "reloadTime": 0
     },
+    "missiles": {
+      "type": "missile",
+      "damage": 48,
+      "fireInterval": 0.45,
+      "launchSpeed": 38,
+      "projectileSpeed": 95,
+      "accel": 110,
+      "turnRateDeg": 85,
+      "launchPitchDeg": 18,
+      "life": 6,
+      "spreadDeg": 0,
+      "heatPerShot": 7,
+      "range": 380,
+      "optimalRange": 120,
+      "magazine": 6,
+      "reloadTime": 5,
+      "lockTime": 1.2,
+      "lockConeDeg": 12,
+      "lockKeepConeDeg": 24,
+      "lockRange": 320,
+      "lockGrace": 0.6
+    },
+    "fist": {
+      "type": "melee",
+      "damage": 95,
+      "fireInterval": 1.3,
+      "reach": 7,
+      "coneDeg": 40,
+      "heatPerShot": 5,
+      "range": 10,
+      "optimalRange": 8,
+      "magazine": 0,
+      "reloadTime": 0
+    },
+    "laser": {
+      "type": "laser",
+      "dps": 62,
+      "heatPerSec": 24,
+      "range": 240,
+      "optimalRange": 90,
+      "magazine": 0,
+      "reloadTime": 0
+    },
     "turretGun": {
+      "playerUsable": false,
       "type": "projectile",
       "damage": 35,
       "fireInterval": 2.6,
@@ -109,7 +203,7 @@
   },
   "ai": {
     "defaultDifficulty": "medium",
-    "_comment": "AI difficulty levels (defaultDifficulty = for modes without their own).reactionTime s of line of sight before the first shot; aimErrorDeg max drifting aim offset; leadTarget share of target motion led; fireConeDeg fires when the torso is this close to its aim; aimRateShare of the torso turn rate; heatStopShare never fires past this heat share; coverHeatShare seeks cover above this heat share (>= 1 never); retreatBelow retreats under this core HP share (0 never); sightRange m; preferredRangeShare x the weapons' optimalRange; burstSeconds / burstPause rapid fire in bursts (0 = hold).",
+    "_comment": "AI difficulty levels (defaultDifficulty = for modes without their own). reactionTime s of line of sight before the first shot; aimErrorDeg max drifting aim offset; leadTarget share of target motion led; fireConeDeg fires when the torso is this close to its aim; aimRateShare of the torso turn rate; heatStopShare never fires past this heat share; coverHeatShare seeks cover at or above this heat share (> 1 never); retreatBelow retreats under this core HP share (0 never); sightRange m; preferredRangeShare x the weapons' optimalRange; burstSeconds / burstPause rapid fire in bursts (0 = hold).",
     "difficulty": {
       "easy": {
         "reactionTime": 1.2,

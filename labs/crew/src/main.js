@@ -61,17 +61,19 @@ let arena = null;       // { dispose, debug } of the running arena
 let starting = false;    // the arena is being loaded / mounted
 let exitRequested = false;
 
-/** Shows the menu again (the arena is gone): hides the arena layer, releases pointer lock */
-function showMenu() {
+/** Shows the menu again (the arena is gone): hides the arena layer, releases pointer lock.
+ *  [C6] afterArena(result): a mission round pays its reward and opens the hangar, a free round shows home. */
+function showMenu(result) {
   setRegulationActive(false);
   arenaEl.hidden = true;
   document.exitPointerLock?.();
-  menu.show('home');
+  menu.afterArena(result);
   fullscreenOffer.check();
 }
 
-/** onExit of the arena (also safe to call twice): dispose it, then back to the menu */
-function leaveArena() {
+/** onExit(result) of the arena (also safe to call twice): dispose it, then back to the menu.
+ *  `result` = the round result read by Arena.js before dispose (undefined when the arena gives none) */
+function leaveArena(result) {
   if (starting) { exitRequested = true; return; }   // asked before mountArena finished: handled right after it
   if (!arena) return;
   const running = arena;
@@ -79,10 +81,12 @@ function leaveArena() {
   orientationGuard.deactivate();
   try { running.dispose(); } catch (err) { console.error('[crew] arena dispose failed', err); }
   delete window.steelMenCrew.arena;
-  showMenu();
+  showMenu(result);
 }
 
-async function play() {
+/** onPlay(session) of the menu: session = { arenaMode, arenaOptions, missionId } from the hangar / battle screen,
+ *  or null (the saved battle setup is used) */
+async function play(session) {
   if (arena || starting) return;
   starting = true;
   exitRequested = false;
@@ -105,13 +109,14 @@ async function play() {
       renderer,
       settings: {
         ...getSettings(), controls: getControls(),                // the whole settings object; controls complete and clamped
-        arenaMode: setup.mode,                                    // 'duel' | 'targets'
-        arenaOptions: { enemies: setup.enemies, difficulty: setup.difficulty },
+        arenaMode: session?.arenaMode ?? setup.mode,              // 'duel' | 'targets'
+        arenaOptions: session?.arenaOptions ?? { enemies: setup.enemies, difficulty: setup.difficulty },   // [C6] + loadout
       },
       keybindings: resolveKeybindings(),                          // { action: string[] }
       audio: sharedAudio,                                         // [C5] shared instance (null = the arena makes its own / plays silent)
+      net: session?.net ?? null,                                  // [C7] network match from the Network game screen (no mission)
       t,
-      onExit: leaveArena,
+      onExit: (result) => leaveArena(result),                     // [C6] round result for the mission reward
     });
     arena = result;
     window.steelMenCrew.arena = result.debug;
@@ -122,7 +127,7 @@ async function play() {
     for (const child of [...arenaEl.children]) if (child !== renderer?.domElement) child.remove();   // layers a half-mounted arena left behind
     arenaEl.hidden = true;
     setRegulationActive(false);
-    menu.show('home');
+    menu.afterArena(undefined, { failed: true });   // [C6] returns a mission's entry cost, shows home
     menu.showError(t('menu.error.arena', { error: err?.message ?? String(err) }));
   } finally {
     starting = false;

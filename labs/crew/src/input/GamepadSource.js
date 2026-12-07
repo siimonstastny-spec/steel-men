@@ -1,5 +1,6 @@
 // STEEL MEN: Crew - gamepad input source (standard mapping, polled each frame only while a pad is connected).
-// Left stick: throttle / leg turn; right stick: aim; LT / RT: left / right arm; L3: sprint; Y: centre torso; Start: pause.
+// Left stick: throttle / leg turn; right stick: aim; LT / RT: left / right arm; L3: sprint; Y: centre torso; Start: pause;
+// RB: lock target; D-pad: energy presets (block C4).
 // Button indices and tuning in ARENA_INPUT (config/arena.js).
 
 import { ActionState } from './ActionState.js';
@@ -17,6 +18,9 @@ export class GamepadSource {
     this.prevPause = false;
     this.prevFireLeft = false;
     this.prevFireRight = false;
+    this.prevLock = false;
+    this.prevPreset = -1;
+    this.presetButtons = Object.keys(cfg.gamepad.energyPresets || {}).map(Number);
     this.onConnect = () => { this.connected++; };
     this.onDisconnect = () => { this.connected = Math.max(0, this.connected - 1); if (!this.connected) this.releaseAll(); };
     window.addEventListener('gamepadconnected', this.onConnect);
@@ -67,12 +71,22 @@ export class GamepadSource {
     const center = this.pressed(pad, m.centerTorso);
     if (center && !this.prevCenter) s.centerTorso = true;
     this.prevCenter = center;
+    // block C4: lock (held + press latch), energy presets on the D-pad (edges)
+    s.lockTarget = this.pressed(pad, m.lockTarget);
+    if (s.lockTarget && !this.prevLock) s.lockPressed = true;
+    this.prevLock = s.lockTarget;
+    let preset = -1;
+    for (let i = 0; i < this.presetButtons.length; i++) {
+      if (this.pressed(pad, this.presetButtons[i])) { preset = this.presetButtons[i]; break; }
+    }
+    if (preset >= 0 && preset !== this.prevPreset) s.energyPreset = m.energyPresets[preset];
+    this.prevPreset = preset;
   }
 
   releaseAll() {
     const s = this.state;
-    s.moveY = 0; s.turnX = 0; s.sprint = false; s.fireLeft = false; s.fireRight = false;
-    this.prevFireLeft = false; this.prevFireRight = false;
+    s.moveY = 0; s.turnX = 0; s.sprint = false; s.fireLeft = false; s.fireRight = false; s.lockTarget = false;
+    this.prevFireLeft = false; this.prevFireRight = false; this.prevLock = false; this.prevPreset = -1;
   }
 
   setEnabled(on) {

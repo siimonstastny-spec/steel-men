@@ -6,24 +6,56 @@
 import { DEG_TO_RAD } from './math.js';
 
 /** Weapon type ids (projectile.kind, view tracer style) */
-export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2 });
+export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5 });
 
 function prepareWeapon(id, w) {
   if (!w) throw new Error(`balance: unknown weapon "${id}"`);
+  const speed = w.projectileSpeed ?? 0;
   return {
     id,
     type: w.type,
     kind: WEAPON_KIND[w.type] ?? WEAPON_KIND.projectile,
-    damage: w.damage,
-    fireInterval: w.fireInterval,
-    projectileSpeed: w.projectileSpeed,
+    damage: w.damage ?? 0,
+    fireInterval: w.fireInterval ?? 0,
+    projectileSpeed: speed,             // missiles: top speed
     spread: (w.spreadDeg ?? 0) * DEG_TO_RAD,
     heatPerShot: w.heatPerShot ?? 0,
     range: w.range,
-    life: w.range / w.projectileSpeed,
+    life: w.life ?? (speed > 0 ? w.range / speed : 0),
     magazine: w.magazine ?? 0,          // 0 = no magazine (fires until heat stops it)
     reloadTime: w.reloadTime ?? 0,
     optimalRange: w.optimalRange ?? w.range,   // the AI tries to fight at about this distance
+    // missile (block C4): launch speed -> top speed, homing turn rate, upward launch when locked, lock-on
+    launchSpeed: w.launchSpeed ?? speed,
+    accel: w.accel ?? 0,
+    turnRate: (w.turnRateDeg ?? 0) * DEG_TO_RAD,
+    launchPitch: (w.launchPitchDeg ?? 0) * DEG_TO_RAD,
+    lockTime: w.lockTime ?? 0,          // > 0 = this weapon can lock a target (lock.js)
+    lockCos: Math.cos((w.lockConeDeg ?? 0) * DEG_TO_RAD),          // acquire inside this cone ...
+    lockKeepCos: Math.cos((w.lockKeepConeDeg ?? w.lockConeDeg ?? 0) * DEG_TO_RAD),   // ... keep inside this one
+    lockRange: w.lockRange ?? w.range,
+    lockGrace: w.lockGrace ?? 0,        // s out of the keep cone / sight before the lock drops
+    // melee (C4): reach in front of the body (m, plus the mech radius) and the assist cone
+    reach: w.reach ?? 0,
+    meleeCos: Math.cos((w.coneDeg ?? 0) * DEG_TO_RAD),
+    // laser (C4): damage and heat per second of beam
+    dps: w.dps ?? 0,
+    heatPerSec: w.heatPerSec ?? 0,
+  };
+}
+
+/** Reactor energy (balance.energy, energy.js) */
+function prepareEnergy(e) {
+  return {
+    changePerSec: e.changePerSec,       // share per second the split moves towards the command
+    overloadShare: e.overloadShare,     // ENERGY_OVERLOAD when one share reaches this
+    presets: e.presets,                 // { balanced, attack, defense, speed: { shield, weapons, move } } (keys, AI)
+    moveSpeed: e.move.speed,            // curves [at share 0, at share 1] (1 at an even split)
+    moveTurn: e.move.turn,
+    cooling: e.weapons.cooling,
+    fireRate: e.weapons.fireRate,
+    shieldCapacity: e.shield.capacity,
+    shieldRegen: e.shield.regen,
   };
 }
 
@@ -181,6 +213,11 @@ export function buildWorld(balance, a, match, rules) {
     if (!mechs[id]) throw new Error(`balance: unknown mech "${id}"`);
     return mechs[id];
   };
+  // an own loadout (settings.arenaOptions.playerWeapons, block C4; match.mechs[i].weapons, C4b): a separate definition
+  const loadoutDef = (id, list) => {
+    const def = mechDef(id);
+    return list ? prepareMech(id, { ...balance.mechs[id], weapons: list }, weapons, rules.mech, damage) : def;
+  };
   const difficulty = match.difficulty
     ? prepareDifficulty(match.difficulty, balance.ai?.difficulty?.[match.difficulty]) : null;   // null = no AI brains (balance without ai levels)
 
@@ -213,19 +250,30 @@ export function buildWorld(balance, a, match, rules) {
     };
   });
   const start = { x: a.playerStart.x, z: a.playerStart.z, yaw: (a.playerStart.yawDeg ?? 0) * DEG_TO_RAD };
-  // mech 0 = the local player; enemies from the arena's enemy spawns (as many as the match asks, at most the spawns)
-  const mechSpawns = [{ def: mechDef(match.playerMech), team: TEAM.PLAYER, ...start, ai: false }];
+  // mechs in match.mechs order (mech 0 = the local player / host view). Team match: arena.teamSpawns[team][spawn];
+  // single player: team 0 at playerStart, team 1 at enemySpawns[spawn] (mechs past the arena's enemy spawns are left out)
+  const mechSpawns = [];
   const enemySpawns = a.enemySpawns ?? [];
-  const enemies = Math.min(match.enemies, enemySpawns.length);
-  for (let i = 0; i < enemies; i++) {
-    const s = enemySpawns[i];
-    mechSpawns.push({ def: mechDef(match.enemyMech), team: TEAM.HOSTILE, x: s.x, z: s.z,
-      yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: true });
+  for (const e of match.mechs) {
+    let s;
+    if (match.teamMatch) {
+      s = a.teamSpawns?.[e.team]?.[e.spawn];
+      if (!s) throw new Error(`arena "${a.id}": no teamSpawns[${e.team}][${e.spawn}]`);
+    } else if (e.team === TEAM.PLAYER) {
+      s = a.playerStart;
+    } else {
+      s = enemySpawns[e.spawn];
+      if (!s) continue;
+    }
+    mechSpawns.push({ def: loadoutDef(e.mech, e.weapons), team: e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE,
+      x: s.x, z: s.z, yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: e.ai === true });
   }
   return {
     mechs,
     damage,
     heat: { ...balance.heat },
+    energy: prepareEnergy(balance.energy),
+    shield: { ...balance.shield },      // { max, regenPerSec, regenDelay, absorb } (damage.js, energy.js)
     weapons,
     targetKinds,
     difficulty,

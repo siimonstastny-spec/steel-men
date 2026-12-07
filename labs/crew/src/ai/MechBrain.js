@@ -17,16 +17,11 @@ import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, lerp, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { createHit } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
+import { LOCK, lockWeapon } from '../sim/lock.js';
 import { lineOfSight, steer, findCover } from './navigation.js';
 
 export const AI_STATE = Object.freeze({ IDLE: 0, SEARCH: 1, ENGAGE: 2, COVER: 3, RETREAT: 4 });
 
-const SEED_MIX = 0x9e3779b1;     // golden-ratio mix of the mech index into the round seed
-const ERR_PITCH_SHARE = 0.6;     // vertical aim error vs. horizontal
-const WANDER_JITTER = 0.4;       // aim error re-roll interval varies by ± this share
-const MIN_THROTTLE = 0.3;        // throttle never drops below this while walking (except turning in place)
-const TURN_THROTTLE = 0.15;      // throttle while turning in place
-const SPRINT_ALIGN = 0.35;       // sprints only when the legs are within this (rad) of the heading
 
 /** Factory passed to ArenaSim ({ createBrain }) */
 export function createBrain(sim, mech) {
@@ -46,6 +41,7 @@ export class MechBrain {
       reverse: c.reverseBeyondDeg * DEG_TO_RAD,
       turnInPlace: c.turnInPlaceDeg * DEG_TO_RAD,
       feelerStep: c.feelerStepDeg * DEG_TO_RAD,
+      sprintAlign: c.sprintAlignDeg * DEG_TO_RAD,
     };
     this.rng = new Rng(0);
     this.hit = createHit();
@@ -64,7 +60,7 @@ export class MechBrain {
   reset(sim) {
     const m = this.mech;
     const c = this.cfg;
-    this.rng.seed((seedFrom(sim.seed) ^ Math.imul(m.index + 1, SEED_MIX)) >>> 0);
+    this.rng.seed((seedFrom(sim.seed) ^ Math.imul(m.index + 1, c.seedMix)) >>> 0);
     this.state = AI_STATE.SEARCH;
     this.target = -1;
     this.visible = false;
@@ -89,23 +85,28 @@ export class MechBrain {
     this.targetDist = 0;
     this.stuckTimer = 0;
     this.stuckX = m.x; this.stuckZ = m.z;
+    this.retreatTime = 0;       // s in the current retreat
+    this.retreatCooldown = 0;   // s until a new retreat may start
     this.burstTimer = this.diff.burstSeconds;
     this.bursting = true;
     this.preferred = this.preferredRange();
+    this.closingIn = false;     // ENGAGE far past the preferred distance this tick (move -> energy)
   }
 
-  /** Average optimal range of the weapons still attached, x the difficulty's share */
+  /** Shortest optimal range of the weapons still attached (a fist pulls it in), x the difficulty's share */
   preferredRange() {
     const arms = this.mech.arms;
-    let sum = 0, n = 0;
-    for (let i = 0; i < arms.length; i++) if (arms[i].alive) { sum += arms[i].weapon.optimalRange; n++; }
-    return n > 0 ? (sum / n) * this.diff.preferredRangeShare : this.cfg.arriveDistance;
+    let best = Infinity;
+    for (let i = 0; i < arms.length; i++) if (arms[i].alive) best = Math.min(best, arms[i].weapon.optimalRange);
+    return best < Infinity ? best * this.diff.preferredRangeShare : this.cfg.arriveDistance;
   }
 
-  /** Speed of the first working weapon's shots (target leading) */
+  /** Speed of the first working shooting weapon's shots (target leading; a fist or a laser has none) */
   shotSpeed() {
     const arms = this.mech.arms;
-    for (let i = 0; i < arms.length; i++) if (arms[i].alive) return arms[i].weapon.projectileSpeed;
+    for (let i = 0; i < arms.length; i++) {
+      if (arms[i].alive && arms[i].weapon.projectileSpeed > 0) return arms[i].weapon.projectileSpeed;
+    }
     return 0;
   }
 
@@ -113,6 +114,12 @@ export class MechBrain {
     add(this.rng.state & 0xffff); add(this.rng.state >>> 16);
     add(this.state); add(this.target); add(this.orbitDir); add(this.seeTime); add(this.lostTime);
     add(this.aimYaw); add(this.aimPitch); add(this.errYaw); add(this.errPitch); add(this.thinkTimer);
+    add(this.visible ? 1 : 0); add(this.hasLastSeen ? 1 : 0); add(this.lastSeenX); add(this.lastSeenZ);
+    add(this.orbitTimer); add(this.wanderTimer); add(this.coverTimer); add(this.stuckTimer); add(this.burstTimer);
+    add(this.bursting ? 1 : 0); add(this.retreatTime); add(this.retreatCooldown);
+    add(this.hasCover ? 1 : 0); add(this.cover.x); add(this.cover.z);
+    add(this.hasGoal ? 1 : 0); add(this.goalX); add(this.goalZ);
+    add(this.errTargetYaw); add(this.errTargetPitch); add(this.targetDist);
   }
 
   // ------------------------------------------------------------------ per tick
@@ -120,6 +127,8 @@ export class MechBrain {
     const m = this.mech;
     cmd.centerTorso = false;
     for (let i = 0; i < m.arms.length; i++) cmd[m.arms[i].mount.trigger] = false;
+    cmd.lockTarget = false;
+    cmd.lockIndex = -1;
     if (!m.alive) { cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false; return; }
 
     this.thinkTimer -= dt;
@@ -137,7 +146,39 @@ export class MechBrain {
     this.updateTimers(dt);
     this.move(sim, cmd, t, dt);
     this.aim(sim, cmd, t, dt);
+    this.energy(sim, cmd);
+    this.lockOn(sim, cmd, t);
     this.fire(sim, cmd, t, dt);
+  }
+
+  /** Reactor split by state (balance.energy.presets): engage = attack (balanced when hot), hide = shield, search = move */
+  energy(sim, cmd) {
+    const presets = sim.world.energy.presets;
+    const m = this.mech;
+    let p = presets.balanced;
+    if (this.state === AI_STATE.COVER || this.state === AI_STATE.RETREAT) p = presets.defense;
+    else if (this.state === AI_STATE.SEARCH) p = presets.speed;
+    else if (this.state === AI_STATE.ENGAGE) {
+      if (this.closingIn) p = presets.speed;   // running at a far target
+      else p = m.heat < sim.world.heat.max * this.cfg.energyAttackBelowHeat ? presets.attack : presets.balanced;
+    }
+    const e = cmd.energy;
+    e.shield = p.shield; e.weapons = p.weapons; e.move = p.move;
+  }
+
+  /** Lock-on weapons: press the lock button on the visible target (a press while locked on another one cancels it) */
+  lockOn(sim, cmd, t) {
+    const m = this.mech;
+    if (!t || !this.visible || this.seeTime < this.diff.reactionTime || !lockWeapon(m)) return;
+    // only when a press can succeed: in lock range, the torso already on the target (no LOCK_FAILED spam)
+    if (this.targetDist > lockWeapon(m).lockRange) return;
+    if (Math.abs(angleDiff(m.legYaw + m.twist, this.wantYaw)) > this.diff.fireCone) return;
+    if (Math.abs(m.pitch - this.wantPitch) > this.diff.fireCone) return;   // same aim test as fire()
+    const right = m.lockState !== LOCK.NONE && m.lockTarget === this.target;
+    if (!right && !m.lockHeld) {   // a press needs the button released in the tick before
+      cmd.lockTarget = true;
+      cmd.lockIndex = this.target;
+    }
   }
 
   updateTimers(dt) {
@@ -150,10 +191,10 @@ export class MechBrain {
     // aim error: drifts towards a random offset that is re-rolled every aimWanderSeconds
     this.wanderTimer -= dt;
     if (this.wanderTimer <= 0) {
-      this.wanderTimer = c.aimWanderSeconds * this.rng.range(1 - WANDER_JITTER, 1 + WANDER_JITTER);
+      this.wanderTimer = c.aimWanderSeconds * this.rng.range(1 - c.wanderJitter, 1 + c.wanderJitter);
       const e = this.diff.aimError;
       this.errTargetYaw = this.rng.range(-e, e);
-      this.errTargetPitch = this.rng.range(-e, e) * ERR_PITCH_SHARE;
+      this.errTargetPitch = this.rng.range(-e, e) * c.errPitchShare;
     }
     const k = Math.min(1, c.aimWanderRate * dt);
     this.errYaw += (this.errTargetYaw - this.errYaw) * k;
@@ -217,14 +258,26 @@ export class MechBrain {
     const heatShare = m.heat / sim.world.heat.max;
     const t = this.target >= 0 ? sim.mechs[this.target] : null;
 
+    // retreat: limited in time (then back to the fight once cooled down), not again before the cooldown
+    if (this.state === AI_STATE.RETREAT) this.retreatTime += c.thinkSeconds;
+    if (this.retreatCooldown > 0) this.retreatCooldown -= c.thinkSeconds;
+    const retreating = this.state === AI_STATE.RETREAT
+      && !(this.retreatTime >= c.retreatMaxSeconds && heatShare <= c.coverExitHeatShare);
+    const wantsRetreat = d.retreatBelow > 0 && coreShare < d.retreatBelow && this.retreatCooldown <= 0;
+
     let state;
     if (!t) state = AI_STATE.IDLE;
-    else if (this.state === AI_STATE.RETREAT || (d.retreatBelow > 0 && coreShare < d.retreatBelow)) state = AI_STATE.RETREAT;
+    else if (retreating || (this.state !== AI_STATE.RETREAT && wantsRetreat)) state = AI_STATE.RETREAT;
     else if (this.state === AI_STATE.COVER && heatShare > c.coverExitHeatShare) state = AI_STATE.COVER;
     else if (this.visible && heatShare >= d.coverHeatShare) state = AI_STATE.COVER;
     else state = this.visible ? AI_STATE.ENGAGE : AI_STATE.SEARCH;
 
-    if (state !== this.state) { this.hasCover = false; this.coverTimer = 0; }
+    if (state !== this.state) {
+      this.hasCover = false;
+      this.coverTimer = 0;
+      if (this.state === AI_STATE.RETREAT) this.retreatCooldown = c.retreatCooldownSeconds;
+      this.retreatTime = 0;
+    }
     this.state = state;
 
     if (state === AI_STATE.COVER || state === AI_STATE.RETREAT) {
@@ -258,10 +311,19 @@ export class MechBrain {
     let walk = false;
     let sprint = false;
     let threat = NaN;    // bearing to the threat (walk backwards when heading away from it)
+    this.closingIn = false;
 
     if (t) threat = yawOf(t.x - m.x, t.z - m.z);
     switch (this.state) {
       case AI_STATE.ENGAGE: {
+        if (this.targetDist - this.preferred > c.closeInBeyond) {
+          // far too far (a short-range mech, a target that backs off): run at it instead of circling at walking pace
+          this.closingIn = true;
+          heading = wrapAngle(threat + this.orbitDir * k.approach);
+          walk = true;
+          sprint = true;
+          break;
+        }
         const s = clamp((this.targetDist - this.preferred) / c.rangeBand, -1, 1);
         const off = s >= 0 ? lerp(k.orbit, k.approach, s) : lerp(k.orbit, k.backOff, -s);
         heading = wrapAngle(threat + this.orbitDir * off);
@@ -274,7 +336,8 @@ export class MechBrain {
         if (this.hasGoal) {
           const dx = this.goalX - m.x, dz = this.goalZ - m.z;
           const dist = Math.sqrt(dx * dx + dz * dz);
-          walk = dist > c.arriveDistance;
+          // a cover point must really be reached (it is only coverMargin + radius behind the obstacle)
+          walk = dist > (this.state === AI_STATE.SEARCH ? c.arriveDistance : c.coverArriveDistance);
           heading = yawOf(dx, dz);
           sprint = dist > c.sprintBeyond || this.state === AI_STATE.RETREAT;
           if (this.state === AI_STATE.SEARCH) threat = NaN;   // searching: legs lead, the torso looks around
@@ -295,7 +358,7 @@ export class MechBrain {
       const look = Math.max(c.feelerMin, Math.hypot(m.speed, m.strafeSpeed) * c.feelerSeconds);
       heading = steer(sim, m.x, m.z, heading, look, sim.rules.mech.radius, k.feelerStep, c.feelerSteps,
         this.orbitDir, c.feelerRadiusShare);
-      if (this.state === AI_STATE.ENGAGE && c.engageStrafe && m.def.strafeSpeed > 0 && !Number.isNaN(threat)) {
+      if (this.state === AI_STATE.ENGAGE && !this.closingIn && c.engageStrafe && m.def.strafeSpeed > 0 && !Number.isNaN(threat)) {
         this.strafeTowards(cmd, threat, heading);
         return this.checkStuck(dt);
       }
@@ -309,11 +372,11 @@ export class MechBrain {
     let throttle = 0;
     if (walk) {
       const ad = Math.abs(diff);
-      throttle = ad > k.turnInPlace ? TURN_THROTTLE : Math.max(MIN_THROTTLE, Math.cos(ad));
+      throttle = ad > k.turnInPlace ? c.turnThrottle : Math.max(c.minThrottle, Math.cos(ad));
       if (reverse) throttle = -throttle;
     }
     cmd.throttle = throttle;
-    cmd.sprint = sprint && throttle > 0 && Math.abs(diff) < SPRINT_ALIGN;
+    cmd.sprint = sprint && throttle > 0 && Math.abs(diff) < k.sprintAlign;
     this.checkStuck(dt, walk);
   }
 
@@ -368,7 +431,7 @@ export class MechBrain {
       const dx = px - m.x, dz = pz - m.z;
       const horiz = Math.sqrt(dx * dx + dz * dz);
       this.wantYaw = wrapAngle(yawOf(dx, dz) + this.errYaw);
-      this.wantPitch = Math.atan2(t.def.aimY - mechShape.eyeHeight, Math.max(horiz, 1)) + this.errPitch;
+      this.wantPitch = Math.atan2(t.def.aimY - mechShape.eyeHeight, Math.max(horiz, this.cfg.aimMinDistance)) + this.errPitch;
     } else {
       this.wantYaw = m.legYaw;   // nothing known: look where it walks
       this.wantPitch = 0;
@@ -387,15 +450,28 @@ export class MechBrain {
     const d = this.diff;
     if (!t || !this.visible || this.seeTime < d.reactionTime || m.overheated) return;
     const torsoYaw = m.legYaw + m.twist;
-    if (Math.abs(angleDiff(torsoYaw, this.wantYaw)) > d.fireCone) return;
-    if (Math.abs(m.pitch - this.wantPitch) > d.fireCone) return;
+    // shooting weapons: the torso on the (error-offset) aim point
+    const aimed = Math.abs(angleDiff(torsoYaw, this.wantYaw)) <= d.fireCone && Math.abs(m.pitch - this.wantPitch) <= d.fireCone;
+    // melee: the swing aims itself at a foe inside its reach and assist cone (weapons.js stepMelee), so it needs the
+    // target there now - not the narrow fire cone, which a circling target at arm's length keeps leaving (torso lag)
+    const dx = t.x - m.x, dz = t.z - m.z;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    const front = dist > 0 ? (-Math.sin(torsoYaw) * dx - Math.cos(torsoYaw) * dz) / dist : 1;   // cos of the bearing off the torso
     const heatCap = sim.world.heat.max * d.heatStopShare;
     for (let i = 0; i < m.arms.length; i++) {
       const arm = m.arms[i];
       const w = arm.weapon;
-      if (!arm.alive || arm.reloadTimer > 0 || this.targetDist > w.range) continue;
-      if (m.heat + w.heatPerShot > heatCap) continue;
+      if (!arm.alive || arm.reloadTimer > 0) continue;
+      if (w.kind === WEAPON_KIND.melee) {
+        // a fresh press per swing, the target in reach (+ body radius, as stepMelee) and in the cone
+        if (arm.swingHeld || arm.cooldown > 0 || dist > w.reach + sim.rules.mech.radius || front < w.meleeCos) continue;
+      } else if (!aimed || this.targetDist > w.range) continue;
+      // running at a far target: keeps its heat for the fight (no long shots that would send it to cover)
+      else if (this.closingIn && this.targetDist > w.optimalRange) continue;
+      if (m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;
       if (w.kind === WEAPON_KIND.rapid && d.burstSeconds > 0 && !this.bursting) continue;
+      // missiles only on a lock of this target
+      if (w.lockTime > 0 && !(m.lockState === LOCK.LOCKED && m.lockTarget === this.target)) continue;
       cmd[arm.mount.trigger] = true;
     }
   }
