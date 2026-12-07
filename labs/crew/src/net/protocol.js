@@ -289,6 +289,9 @@ function writeMech(w, sim, m, control) {
       w.i16(a.beamX * b); w.i16(a.beamY * b); w.i16(a.beamZ * b);
     }
   }
+  const sh = m.armShieldHp;   // arm shield HP per mount (block C8; protocol v3)
+  w.u8(sh.length);
+  for (let i = 0; i < sh.length; i++) w.u16(Math.max(0, sh[i]) * Q.hpScale);
   w.i32(m.deathTick);
   w.i8(m.killer);
   w.u8(ago(sim.tick, m.lastHitTick));
@@ -342,6 +345,10 @@ function readMech(r, m, tick) {
       a.beamX = r.i16() / b; a.beamY = r.i16() / b; a.beamZ = r.i16() / b;
     }
   }
+  const ns = r.u8();
+  if (ns > m.armShieldHp.length) return false;
+  m.armShieldCount = ns;
+  for (let i = 0; i < ns; i++) m.armShieldHp[i] = r.u16() / Q.hpScale;
   m.deathTick = r.i32();
   m.killer = r.i8();
   const ha = r.u8();
@@ -382,6 +389,7 @@ export function createSnapshot() {
       alive: false, overheated: false, sprinting: false, human: false, dropped: false,
       x: 0, z: 0, legYaw: 0, twist: 0, pitch: 0, speed: 0, strafeSpeed: 0, heat: 0, mobility: 1, turnShare: 1,
       partCount: 0, partHp: new Float64Array(S.maxParts), armCount: 0, arms,
+      armShieldCount: 0, armShieldHp: new Float64Array(S.maxMounts),
       deathTick: -1, killer: -1, lastHitTick: -1, extraCount: 0, extras: new Float64Array(S.maxExtras),
       stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0 },
     });
@@ -398,6 +406,8 @@ export function createSnapshot() {
     round: 0, tick: 0, phase: 0, result: 0, winnerTeam: -1, endTimer: 0, yourMech: -1, ackCmdTick: 0, echoStamp: 0,
     holdMs: 0,
     mechCount: 0, mechs,
+    ownTimers: { count: 0, heat: 0, energy: new Float64Array(ENERGY_SHARES), cooldown: new Float64Array(S.maxArms),
+      reloadTimer: new Float64Array(S.maxArms) },
     projTotal: 0, projCount: 0, projectiles,
     eventsFrom: 0, eventsThrough: 0, eventCount: 0, events,
     receivedAt: 0,   // client time (s) when it arrived (set by ClientSession)
@@ -411,7 +421,8 @@ export function createSnapshot() {
  *
  * Snapshot:  header | u8 round | u32 tick | u8 phase | u8 result | u8 winnerTeam (255 = none) | u16 endTimer ms |
  *   u8 yourMech | u32 ackCmdTick |
- *   u32 echoStamp | u16 holdMs | u8 mechCount | mechs... | u16 projTotal | u16 projCount | projectiles... |
+ *   u32 echoStamp | u16 holdMs | u8 mechCount | mechs... | own weapon timers (writeOwnTimers) |
+ *   u16 projTotal | u16 projCount | projectiles... |
  *   u32 eventsFrom (exclusive) | u32 eventsThrough (inclusive) | u16 eventCount | events...
  */
 export function encodeSnapshot(w, sim, client, controls, events, round, phaseOver) {
@@ -432,6 +443,7 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
   const nm = Math.min(mechs.length, NET_SESSION.maxMechs);
   w.u8(nm);
   for (let i = 0; i < nm; i++) writeMech(w, sim, mechs[i], controls[i]);
+  writeOwnTimers(w, client.mechIndex >= 0 && client.mechIndex < nm ? mechs[client.mechIndex] : null);
   // projectiles (the newest first if the cap cuts them: they are the furthest from their impact)
   const pr = sim.projectiles;
   const np = Math.min(pr.count, NET_SESSION.maxSnapshotProjectiles);
@@ -449,6 +461,40 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
   if (w.overflow) return null;
   w.patchU16(2, w.pos);
   return w.finish();
+}
+
+/**
+ * Weapon state of the recipient's own mech, bit-exact (protocol v4): its prediction (ClientPredictor) then decides
+ * shots on the same ticks as the host. A weapon whose interval is a whole number of ticks (autocannon 0.1 s = 3 ticks
+ * at 30 Hz) reaches cooldown 0 exactly on a tick, where only floating-point noise decides "fire now or next tick";
+ * the wire's ms rounding of the timers (and the 1/1000 of the energy split behind the fire rate factor) flipped that
+ * and moved predicted shots by a tick. 0 arms = spectator.
+ *   u8 arms | (arms > 0) f64 heat | f64 energy shield, weapons, move | arms x (f64 cooldown, f64 reloadTimer)
+ */
+function writeOwnTimers(w, m) {
+  const n = m ? m.arms.length : 0;
+  w.u8(n);
+  if (n === 0) return;
+  w.f64(m.heat);
+  w.f64(m.energy.shield); w.f64(m.energy.weapons); w.f64(m.energy.move);
+  for (let i = 0; i < n; i++) { w.f64(m.arms[i].cooldown); w.f64(m.arms[i].reloadTimer); }
+}
+
+function readOwnTimers(r, o) {
+  const n = r.u8();
+  if (!r.ok || n > o.cooldown.length) return false;
+  o.count = n;
+  if (n === 0) return true;
+  o.heat = r.f64();
+  if (!Number.isFinite(o.heat)) return false;
+  o.energy[0] = r.f64(); o.energy[1] = r.f64(); o.energy[2] = r.f64();
+  for (let i = 0; i < ENERGY_SHARES; i++) if (!(o.energy[i] >= 0 && o.energy[i] <= 1)) return false;   // NaN too
+  for (let i = 0; i < n; i++) {
+    const c = r.f64(), t = r.f64();
+    if (!Number.isFinite(c) || !Number.isFinite(t)) return false;
+    o.cooldown[i] = c; o.reloadTimer[i] = t;
+  }
+  return r.ok;
 }
 
 /** Events in (from, tick]: whole ticks only, oldest first, up to maxSnapshotEvents; reports how far they go */
@@ -507,6 +553,7 @@ export function decodeSnapshot(r, snap) {
   if (!r.ok || nm > snap.mechs.length) return false;
   snap.mechCount = nm;
   for (let i = 0; i < nm; i++) if (!readMech(r, snap.mechs[i], tick)) return false;
+  if (!readOwnTimers(r, snap.ownTimers)) return false;
   snap.projTotal = r.u16();
   const np = r.u16();
   if (!r.ok || np > snap.projectiles.length) return false;

@@ -17,7 +17,8 @@ import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, wrapAngle } from '../src/sim/math.js';
 import { createBrain, AI_STATE } from '../src/ai/MechBrain.js';
 import { createStepContext } from '../src/sim/predict.js';
-import { ARENA_SIM, ARENA_AI, ARENA_RULES } from '../src/config.js';
+import { ARENA_SIM, ARENA_AI, ARENA_RULES, AIM_ASSIST } from '../src/config.js';
+import { AimAssist } from '../src/game/AimAssist.js';   // client-side aim assist (C8): pure, works on a simulation
 
 const TICKS = 1800;              // 60 s at 30 Hz
 const AIM_PHASE_TICKS = 300;     // first 10 s: stand still and fire at the first dummy
@@ -790,6 +791,240 @@ function teamChecks() {
   `moved ${Math.hypot(pc.x - pc.spawn.x, pc.z - pc.spawn.z).toFixed(1)} m`);
 }
 
+/** A targets-mode simulation with a mission goal (block C8: settings.arenaOptions.goal -> match.goalKills) */
+const goalSim = (seed, goal) => new ArenaSim({
+  balance: data.balance, arena: data.targets,
+  match: resolveMatch(data.balance, 'targets', { playerMech: 'gunner', goal }), rules, seed,
+});
+
+/**
+ * Mech 0 destroys the first living target through the same path a projectile takes (resolveHit on its critical zone).
+ * Returns true when a target was hit.
+ */
+function killTarget(sim, hit) {
+  const t = sim.targets.find((x) => x.alive);
+  if (!t) return false;
+  const zone = t.kind.shape.zones.findIndex((z) => z.critical);
+  hit.surface = SURFACE.TARGET; hit.index = t.index; hit.zone = zone; hit.x = t.x; hit.y = 1; hit.z = t.z;
+  sim.resolveHit(0, t.zoneHp[zone] + 1, sim.player.x, sim.player.z, hit, true, false);
+  return true;
+}
+
+/** Scripted fire at the nearest living target (gunner, both arms) - a real projectile run for the determinism check */
+function goalRun(seed, kills, ticks) {
+  const sim = goalSim(seed, { kills });
+  const cmd = createCommand();
+  const hashes = [];
+  let decidedAt = -1;
+  for (let i = 0; i < ticks; i++) {
+    const p = sim.player;
+    let best = null, bestD = Infinity;
+    for (const t of sim.targets) {
+      const d = Math.hypot(t.x - p.x, t.z - p.z);
+      if (t.alive && d < bestD) { best = t; bestD = d; }
+    }
+    if (best) cmd.aimYaw = Math.atan2(-(best.x - p.x), -(best.z - p.z));
+    cmd.aimPitch = -0.05;
+    cmd.fireLeft = cmd.fireRight = !!best;
+    sim.step(cmd);
+    if (decidedAt < 0 && sim.result !== RESULT.NONE) decidedAt = i;
+    if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
+    if (sim.phase === PHASE.OVER) break;
+  }
+  hashes.push(sim.stateHash());
+  return { sim, hashes, decidedAt };
+}
+
+/** Block C8: a mission goal (kills) ends the round with a win; free targets play never ends */
+function goalChecks() {
+  const b = data.balance;
+  const g = (goal) => resolveMatch(b, 'targets', { goal }).goalKills;
+  check(g({ kills: 6 }) === 6 && g(undefined) === 0 && g({ kills: 0 }) === 0 && g({ kills: -2 }) === 0
+    && g({ kills: 2.5 }) === 0 && g({ kills: '5' }) === 0 && g({ kills: 1e6 }) === 1000,
+  'mission goal: options.goal.kills validated (positive integer, capped), none = 0');
+
+  const GOAL = 3;
+  const s = goalSim(4, { kills: GOAL });
+  const hit = createHit();
+  for (let i = 0; i < GOAL - 1; i++) killTarget(s, hit);
+  const before = s.result === RESULT.NONE && s.player.stats.kills === GOAL - 1;
+  s.step(createCommand());   // a tick between (events cleared)
+  killTarget(s, hit);
+  let roundEnd = null;
+  for (let e = 0; e < s.events.count; e++) if (s.events.list[e].type === EV.ROUND_END) roundEnd = s.events.list[e];
+  check(before && s.result === RESULT.WIN && s.winnerTeam === s.player.team && roundEnd
+    && roundEnd.a === RESULT.WIN && roundEnd.b === s.player.team && s.phase === PHASE.PLAYING,
+  `mission goal: kill ${GOAL} of ${GOAL} -> win decided (ROUND_END, winnerTeam), not before`,
+  `kills ${s.player.stats.kills}, result ${s.result}`);
+  killTarget(s, hit);   // shots still landing during roundEndDelay keep the score
+  const delayTicks = Math.ceil(s.match.roundEndDelay * ARENA_SIM.hz) + 1;
+  for (let i = 0; i < delayTicks; i++) s.step(createCommand());
+  check(s.player.stats.kills === GOAL && s.phase === PHASE.OVER && s.result === RESULT.WIN,
+    'mission goal: kills frozen after the decision, round over after roundEndDelay', `${delayTicks} ticks`);
+
+  const free = goalSim(4, undefined);
+  for (let i = 0; i < 12; i++) {
+    killTarget(free, hit);
+    free.step(createCommand());
+    for (const t of free.targets) t.respawnTimer = Math.min(t.respawnTimer, 0);   // respawn at once
+  }
+  check(free.match.goalKills === 0 && free.player.stats.kills >= 6 && free.result === RESULT.NONE
+    && free.phase === PHASE.PLAYING, 'free targets play (no goal) never ends', `kills ${free.player.stats.kills}`);
+
+  // real fire with a goal: same seed + commands -> same hashes, the goal ends the run
+  const GOAL_TICKS = 3600;
+  const ra = goalRun(21, 2, GOAL_TICKS);
+  const rb = goalRun(21, 2, GOAL_TICKS);
+  const diff = ra.hashes.length === rb.hashes.length ? ra.hashes.findIndex((h, i) => h !== rb.hashes[i]) : 0;
+  check(diff === -1 && ra.decidedAt === rb.decidedAt, 'mission goal determinism: same seed -> same hashes and decision tick',
+    diff === -1 ? `decided at tick ${ra.decidedAt}` : `first difference at sample ${diff}`);
+  check(ra.sim.result === RESULT.WIN && ra.sim.phase === PHASE.OVER,
+    'mission goal by real fire: gunner destroys 2 targets -> win, round over',
+    `result ${ra.sim.result}, kills ${ra.sim.player.stats.kills}, decided at tick ${ra.decidedAt}`);
+
+  // aim assist (client side, C8 addendum) also locks onto targets: the nearest dummies are ~14° / 17° off the crosshair
+  const assistOn = (level) => {
+    const as = goalSim(4, undefined);
+    const aa = new AimAssist(AIM_ASSIST);
+    aa.setLevel(level);
+    const ctl = { legYaw: as.player.legYaw, torsoYaw: as.player.legYaw, pitch: 0, desiredYaw: as.player.legYaw, desiredPitch: 0 };
+    for (let i = 0; i < 10; i++) aa.update(as, ctl, 1 / ARENA_SIM.hz, 0, 0);
+    return { aa, ctl, yaw0: as.player.legYaw };
+  };
+  const hi = assistOn('high'), lo = assistOn('low'), off = assistOn('off');
+  check(hi.aa.target >= 0 && !hi.aa.targetIsMech && Math.abs(angleDiff(hi.yaw0, hi.ctl.desiredYaw)) > 0.02 && hi.aa.turn === 0
+    && lo.aa.target === -1 && off.aa.target === -1 && off.ctl.desiredYaw === off.yaw0,
+  'aim assist: high pulls the aim onto a target in its cone (no leg turn under 45°), low / off do not reach it (~14°)',
+  `high: target ${hi.aa.target}, aim moved ${(angleDiff(hi.yaw0, hi.ctl.desiredYaw) * 180 / Math.PI).toFixed(1)}°`);
+}
+
+// ------------------------------------------------------------------ block C8: difficulty and parts
+
+/** A simulation on a balance with extra mech entries (workshop-like data); brains = AI enemies */
+function patchedSim(extraMechs, mode, options, seed, brains = false) {
+  const balance = { ...data.balance, mechs: { ...data.balance.mechs, ...extraMechs } };
+  return new ArenaSim({
+    balance, arena: mode === 'duel' ? data.duel : data.targets, match: resolveMatch(balance, mode, options), rules, seed,
+    createBrain: brains ? createBrain : null,
+  });
+}
+
+/** Heat lost by the player in 1 s standing still from 80 heat */
+function heatDrop(coolingFactor) {
+  const s = patchedSim({ c8cool: { ...data.balance.mechs.standard, coolingFactor } }, 'targets',
+    { playerMech: 'c8cool' }, 3);
+  const idle = createCommand();
+  idle.aimYaw = s.player.legYaw;
+  s.player.heat = 80;
+  for (let i = 0; i < ARENA_SIM.hz; i++) s.step(idle);
+  return 80 - s.player.heat;
+}
+
+/**
+ * Easy vs. hard AI on the open lane: the enemy mech `dist` m ahead of an idle player for `seconds`, over a few seeds.
+ * Returns shots and body hits of the AI (its own stats: shield-absorbed hits count too), missiles fired (lock weapons),
+ * ticks locked on the player, the first lock press (s, summed), the mean reactor shift of the AI and the damage per
+ * second it dealt. Rates are per second of play: a hard AI ends its runs sooner (the idle player goes down).
+ */
+function aiSkill(difficulty, enemyMech, seeds = [31, 32, 33], seconds = 25, dist = 70) {
+  const r = { shots: 0, hits: 0, missiles: 0, lockedTicks: 0, firstLock: 0, energyShift: 0, ticks: 0, damage: 0, seconds: 0 };
+  for (const seed of seeds) {
+    const s = duelSim(seed, { enemies: 1, enemyMechs: [enemyMech], difficulty });
+    const p = s.player, e = s.mechs[1];
+    place(p, LANE_X, LANE_Z, 0);
+    place(e, LANE_X, LANE_Z - dist, Math.PI);
+    for (const b of s.brains) b?.reset(s);
+    const idle = createCommand();
+    let first = -1, i = 0;
+    for (; i < seconds * ARENA_SIM.hz && s.phase === PHASE.PLAYING && s.result === RESULT.NONE; i++) {
+      s.step(idle);
+      for (let k = 0; k < s.events.count; k++) {
+        const x = s.events.list[k];
+        if (x.type === EV.FIRE && x.b === 1 && e.arms[x.a]?.weapon.lockTime > 0) r.missiles++;
+      }
+      if (first < 0 && s.commands[1].lockTarget === true) first = i;
+      if (e.lockState === LOCK.LOCKED && e.lockTarget === 0) r.lockedTicks++;
+      r.energyShift += Math.abs(e.energy.weapons - 1 / 3) + Math.abs(e.energy.shield - 1 / 3) + Math.abs(e.energy.move - 1 / 3);
+      r.ticks++;
+    }
+    r.firstLock += (first < 0 ? i : first) / ARENA_SIM.hz;   // never pressed = the whole run
+    r.shots += e.stats.shots;
+    r.hits += e.stats.hits;
+    r.damage += s.stats.damageTaken;
+    r.seconds += s.roundSeconds();
+  }
+  r.accuracy = r.shots > 0 ? r.hits / r.shots : 0;
+  r.dps = r.seconds > 0 ? r.damage / r.seconds : 0;
+  r.missilesPerMin = r.seconds > 0 ? (r.missiles / r.seconds) * 60 : 0;
+  r.lockedShare = r.ticks > 0 ? r.lockedTicks / r.ticks : 0;
+  r.energyShift /= Math.max(1, r.ticks);
+  return r;
+}
+
+function difficultyPartsChecks() {
+  // torso cooling (workshop coolingFactor) multiplies the heat dissipation
+  const base = heatDrop(1), cool = heatDrop(1.5), hot = heatDrop(0.8), bad = heatDrop(-2);
+  check(Math.abs(cool / base - 1.5) < 1e-6 && Math.abs(hot / base - 0.8) < 1e-6 && Math.abs(bad - base) < 1e-9,
+    'torso cooling: coolingFactor x heat dissipation (invalid = 1)',
+    `1 s from 80 heat: x1 ${base.toFixed(2)}, x1.5 ${cool.toFixed(2)}, x0.8 ${hot.toFixed(2)}`);
+
+  // arm shield: the left shield arm takes its share of frontal hits on the core, nothing from behind / the far side
+  const shielded = { ...data.balance.mechs.standard, armShields: [{ hp: 100, absorb: 0.5 }, null] };
+  const s = patchedSim({ c8shield: shielded }, 'duel', { enemies: 1, enemyMechs: ['c8shield'] }, 5);
+  const p = s.player, e = s.mechs[1];
+  place(p, LANE_X, LANE_Z, 0);
+  place(e, LANE_X, LANE_Z - 50, Math.PI);   // faces +Z: the player is straight ahead of it
+  s.events.clear();   // no step: the brainless enemy would start turning its torso to its default aim
+  const core = e.def.corePart, leg = e.def.legParts[0];
+  const hitFrom = (sx, sz, part, amount) => {
+    e.shield = 0;
+    const before = e.partHp[part], shieldBefore = e.armShieldHp[0];
+    damageMech(s, e, part, amount, 0, sx, sz, e.x, e.def.parts[part].cy, e.z);
+    let ev = 0;
+    for (let k = 0; k < s.events.count; k++) if (s.events.list[k].type === EV.ARM_SHIELD_HIT && s.events.list[k].b === 1) ev++;
+    return { part: before - e.partHp[part], shield: shieldBefore - e.armShieldHp[0], ev };
+  };
+  const front = hitFrom(p.x, p.z, core, 40);
+  const behind = hitFrom(e.x, e.z - 50, core, 40);   // source behind it (-Z side)
+  const farSide = hitFrom(e.x - 50, e.z, core, 40);   // its right side (it faces +Z, so -X is its right)
+  const legHit = hitFrom(p.x, p.z, leg, 20);
+  const hash0 = s.stateHash();
+  check(Math.abs(front.part - 20) < 1e-9 && Math.abs(front.shield - 20) < 1e-9 && front.ev === 1
+    && Math.abs(behind.part - 40) < 1e-9 && behind.shield === 0 && Math.abs(farSide.part - 40) < 1e-9 && farSide.shield === 0
+    && Math.abs(legHit.part - 20) < 1e-9 && legHit.shield === 0,
+  'arm shield: a frontal core hit loses absorb x damage into the shield, none from behind / the far side / on the legs',
+  `front ${front.part}/${front.shield}, behind ${behind.part}/${behind.shield}, side ${farSide.part}/${farSide.shield}`);
+  let broken = 0;
+  e.shield = 0;
+  damageMech(s, e, core, 170, 0, p.x, p.z, e.x, e.def.aimY, e.z);   // 80 HP left: takes 80 of 85 and breaks, core 90
+  for (let k = 0; k < s.events.count; k++) if (s.events.list[k].type === EV.ARM_SHIELD_BROKEN) broken++;
+  const after = hitFrom(p.x, p.z, core, 10);
+  check(e.armShieldHp[0] === 0 && broken === 1 && Math.abs(after.part - 10) < 1e-9 && s.stateHash() !== hash0,
+    'arm shield: breaks at 0 HP (event), later hits pass in full; its HP is part of stateHash');
+  s.reset(5);
+  check(e.armShieldHp[0] === 100 && e.armShieldHp[1] === 0, 'arm shield: a new round restores its HP');
+
+  // easy vs. hard AI: worse accuracy and damage, rarer lock presses, less reactor use
+  const easy = aiSkill('easy', 'gunner'), hard = aiSkill('hard', 'gunner');
+  log(`     AI gunner at 70 m, 3 x 25 s: easy ${easy.hits}/${easy.shots} hits (${(easy.accuracy * 100).toFixed(0)} %, `
+    + `${easy.dps.toFixed(1)} dmg/s), hard ${hard.hits}/${hard.shots} (${(hard.accuracy * 100).toFixed(0)} %, ${hard.dps.toFixed(1)} dmg/s)`);
+  check(easy.accuracy < hard.accuracy * 0.8 && easy.dps < hard.dps * 0.6,
+    'AI easy vs. hard: clearly worse accuracy and damage per second',
+    `accuracy ${(easy.accuracy * 100).toFixed(0)} % vs ${(hard.accuracy * 100).toFixed(0)} %, dps ${easy.dps.toFixed(1)} vs ${hard.dps.toFixed(1)}`);
+  const easyM = aiSkill('easy', 'standard'), hardM = aiSkill('hard', 'standard');
+  // (a held lock is no threat by itself and the hard runs are shorter: compare missiles fired per minute of play)
+  log(`     AI standard (missiles) at 70 m, 3 x 25 s: easy ${easyM.missiles} missiles in ${easyM.seconds.toFixed(0)} s, `
+    + `locked ${(easyM.lockedShare * 100).toFixed(0)} % of the time; hard ${hardM.missiles} in ${hardM.seconds.toFixed(0)} s, `
+    + `locked ${(hardM.lockedShare * 100).toFixed(0)} %`);
+  check(easyM.firstLock > hardM.firstLock && easyM.missilesPerMin < hardM.missilesPerMin * 0.5 && easy.energyShift < hard.energyShift,
+    'AI easy vs. hard: later first lock, under half the missiles per minute, smaller reactor shifts',
+    `first lock press ${easyM.firstLock.toFixed(1)} s vs ${hardM.firstLock.toFixed(1)} s (3 runs), missiles/min `
+    + `${easyM.missilesPerMin.toFixed(1)} vs ${hardM.missilesPerMin.toFixed(1)}, reactor shift ${easy.energyShift.toFixed(3)} vs ${hard.energyShift.toFixed(3)}`);
+  const hd1 = aiSkill('easy', 'gunner', [31], 10), hd2 = aiSkill('easy', 'gunner', [31], 10);
+  check(hd1.shots === hd2.shots && hd1.hits === hd2.hits && hd1.energyShift === hd2.energyShift,
+    'AI easy: same seed -> same run');
+}
+
 async function main() {
   const load = async (p) => (await fetch(p)).json();
   const balance = await load('../data/balance.json');
@@ -867,6 +1102,8 @@ async function main() {
   duelChecks();
   c4Checks();
   teamChecks();
+  goalChecks();
+  difficultyPartsChecks();
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

@@ -75,6 +75,8 @@ function createClient(peerId, mechIndex) {
     ring,
     newestTick: 0,          // highest command tick received (= ackCmdTick in snapshots)
     started: false,         // has sent at least one valid packet
+    firstTick: -1,          // lowest command tick of its first packet: ticks before it are not "missing" (the stream
+                            // had not begun - the client aims its first commands ahead of the host)
     last: createNetCommand(),   // command applied last (repeated when a tick is missing)
     ackSnapTick: 0,
     ackEventTick: 0,
@@ -193,7 +195,7 @@ export class HostSession {
     if (!c) { clearCommand(cmd); return; }
     const slot = c.ring[tick % c.ring.length];
     if (slot.tick === tick) copyCommand(slot, c.last);
-    else if (c.started) c.stats.missing++;      // repeat the last command
+    else if (c.firstTick >= 0 && tick > c.firstTick) c.stats.missing++;   // repeat the last command
     copyCommand(c.last, cmd);
   }
 
@@ -220,6 +222,8 @@ export class HostSession {
     c.echoStamp = p.stamp;
     c.stampAt = this.time;
     if (this.sim.phase !== PHASE.PLAYING) return;     // round over: host tick frozen, commands are pointless
+    if (c.firstTick < 0 && p.firstTick <= now + NET_LIMITS.maxTickAhead) c.firstTick = p.firstTick;   // its ticks are
+                                                        // consecutive from p.firstTick (decodeCommands)
     const size = c.ring.length;
     for (let i = 0; i < p.count; i++) {
       const cmd = p.cmds[i];
@@ -283,7 +287,7 @@ export class HostSession {
     for (let ci = 0; ci < this.clientList.length; ci++) {
       const c = this.clientList[ci];
       for (const s of c.ring) s.tick = -1;
-      c.newestTick = 0; c.ackSnapTick = 0; c.ackEventTick = 0; c.started = false;
+      c.newestTick = 0; c.ackSnapTick = 0; c.ackEventTick = 0; c.started = false; c.firstTick = -1;
       clearCommand(c.last);   // last round's final command (throttle, triggers) must not drive the new round
       c.heardAt = this.time;
       if (c.connected) this.controls[c.mechIndex] = CONTROL.REMOTE;

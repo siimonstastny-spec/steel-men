@@ -35,6 +35,9 @@ export const EV = Object.freeze({
   ENERGY_OVERLOAD: 25,  // a = share (0 shield, 1 weapons, 2 move), b = mech
   SHIELD_HIT: 26,       // a = part index, b = mech hit, c = damage absorbed, d  x, y, z = point
   SHIELD_DOWN: 27,      // b = mech (shield emptied)
+  // block C8: arm shield (a shield arm from the workshop covers its side's front)
+  ARM_SHIELD_HIT: 28,   // a = mount index, b = mech hit, c = damage absorbed, d  x, y, z = point
+  ARM_SHIELD_BROKEN: 29, // a = mount index, b = mech (the arm shield's HP is gone)
 });
 
 /**

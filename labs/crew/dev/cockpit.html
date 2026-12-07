@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>STEEL MEN: Crew – cockpit (dev)</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #111314; color: #e6e9ec;
+      font-family: system-ui, sans-serif; overscroll-behavior: none; }
+    #box { position: fixed; left: 0; top: 0; }
+    #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    #hud { position: absolute; inset: 0; pointer-events: none; }
+    #panel { position: fixed; left: 8px; top: 8px; z-index: 5; width: 250px; max-height: calc(100% - 16px);
+      overflow: auto; padding: 8px; background: rgba(20, 22, 24, 0.82); border: 1px solid #444; font-size: 12px; }
+    #panel.min > :not(#toggle) { display: none; }
+    #panel label { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 3px 0; }
+    #panel input[type=range] { width: 120px; }
+    #panel button { font: inherit; padding: 5px 8px; margin: 2px 2px 2px 0; min-height: 30px; }
+    #panel .row { display: flex; flex-wrap: wrap; }
+    #panel h4 { margin: 8px 0 2px; font-size: 12px; color: #aab; }
+    #stats { white-space: pre; font-family: ui-monospace, monospace; font-size: 11px; color: #cde; }
+    #msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="box">
+    <canvas id="view"></canvas>
+    <div id="hud"></div>
+  </div>
+  <div id="panel">
+    <button id="toggle">☰</button>
+    <h4>Weapons (L / R)</h4>
+    <label>Left <select id="wL"></select></label>
+    <label>Right <select id="wR"></select></label>
+    <h4>Arms</h4>
+    <div class="row">
+      <button id="fireL">Fire L</button><button id="fireR">Fire R</button>
+      <button id="hit">Hit</button>
+    </div>
+    <div class="row">
+      <button id="lostL">Shoot off L</button><button id="lostR">Shoot off R</button><button id="restore">Restore</button>
+    </div>
+    <label>Walk <input id="walk" type="range" min="0" max="18" step="0.5" value="0"></label>
+    <label>Torso turn <input id="turn" type="range" min="-2" max="2" step="0.05" value="0"></label>
+    <h4>Levers</h4>
+    <label>Legs fwd <input id="moveY" type="range" min="-1" max="1" step="0.05" value="0"></label>
+    <label>Legs turn <input id="turnX" type="range" min="-1" max="1" step="0.05" value="0"></label>
+    <label>Torso X <input id="aimX" type="range" min="-1" max="1" step="0.05" value="0"></label>
+    <label>Torso Y <input id="aimY" type="range" min="-1" max="1" step="0.05" value="0"></label>
+    <h4>Screen</h4>
+    <label>Aspect <select id="aspect"></select></label>
+    <label>Touch scale <input id="touchScale" type="range" min="0.8" max="1.3" step="0.05" value="1"></label>
+    <label>Left-handed <input id="leftHanded" type="checkbox"></label>
+    <label>Quality <select id="quality"></select></label>
+    <label>Shutter <input id="shutter" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label>Lights / power <input id="power" type="range" min="0" max="1" step="0.01" value="1"></label>
+    <label>Heat <input id="heat" type="range" min="0" max="1" step="0.01" value="0.2"></label>
+    <div id="stats"></div>
+  </div>
+  <div id="msg"></div>
+  <script type="module" src="./cockpit.js"></script>
+</body>
+</html>

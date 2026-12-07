@@ -10,6 +10,9 @@
 import { HostSession, ClientSession, createInterpState, Lobby, createTransport, LoopbackHub, planMatch,
   readStartPayload, startPayload, dataFingerprint, matchFromStart, CONTROL } from '../src/net/index.js';
 import { NetMirror } from '../src/net/NetMirror.js';
+import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId } from '../src/net/matchSetup.js';
+import { parseGameEntry, gameContent, validDirectoryCode } from '../src/net/LobbyDirectory.js';
+import { loadLoadoutData } from '../src/loadout/data.js';
 import { PacketWriter, PacketReader, angleToI16, i16ToAngle } from '../src/net/packet.js';
 import { CommandHistory, EventHistory, createCommandPacket, createSnapshot, decodeCommands, decodeSnapshot,
   encodeCommands, createPacketWriter } from '../src/net/protocol.js';
@@ -24,6 +27,7 @@ const rules = { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: AR
 const HZ = ARENA_SIM.hz;
 const HEADLESS_FILES = ['HostSession.js', 'ClientSession.js', 'protocol.js', 'packet.js', 'matchSetup.js', 'security.js',
   'ClientPredictor.js', 'NetMirror.js'];
+const LOADOUT_TEST_SECONDS = 2;  // the host simulates a match with a workshop mech this long (no crash, mech used)
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage/;
 const ANGLE_EPS = Math.PI / 32768 + 1e-9;
 const FUZZ_PACKETS = 3000;
@@ -41,7 +45,7 @@ const check = (ok, label, detail = '') => {
 const near = (a, b, eps) => Math.abs(a - b) <= eps;
 const kb = (bps) => `${(bps / 1024).toFixed(2)} KB/s`;
 
-const data = { balance: null, duel: null };
+const data = { balance: null, duel: null, catalog: null, startLoadout: null };
 
 // ------------------------------------------------------------------ scripted pilots
 
@@ -160,6 +164,8 @@ function compareSnapshot(sim, snap, label) {
       || Math.abs(angleDiff(m.pitch, d.pitch)) > ANGLE_EPS) errs.push(`mech ${i} angles`);
     if (!near(m.speed, d.speed, 0.006) || !near(m.heat, d.heat, 0.006) || m.alive !== d.alive) errs.push(`mech ${i} speed/heat/alive`);
     for (let k = 0; k < m.partHp.length; k++) if (!near(Math.max(0, m.partHp[k]), d.partHp[k], 0.051)) errs.push(`mech ${i} part ${k}`);
+    if (d.armShieldCount !== m.armShieldHp.length) errs.push(`mech ${i} arm shield count`);
+    for (let k = 0; k < m.armShieldHp.length; k++) if (!near(Math.max(0, m.armShieldHp[k]), d.armShieldHp[k], 0.051)) errs.push(`mech ${i} arm shield ${k}`);
     for (let k = 0; k < m.arms.length; k++) {
       const a = m.arms[k], b = d.arms[k];
       if (a.ammo !== b.ammo || a.alive !== b.alive || !near(a.reloadTimer, b.reloadTimer, 0.0006)) errs.push(`mech ${i} arm ${k}`);
@@ -173,6 +179,12 @@ function compareSnapshot(sim, snap, label) {
       || !near(s.damageDealt, q.damageDealt, 0.51) || !near(s.damageTaken, q.damageTaken, 0.51)) errs.push(`mech ${i} stats`);
   }
   if (snap.winnerTeam !== sim.winnerTeam) errs.push(`winner team ${snap.winnerTeam} vs ${sim.winnerTeam}`);
+  // protocol v4: the recipient's own weapon timers bit-exact (its prediction fires on the host's ticks)
+  const own = snap.yourMech >= 0 ? sim.mechs[snap.yourMech] : null, ot = snap.ownTimers;
+  if (!own) { if (ot.count !== 0) errs.push('own timers for a spectator'); }
+  else if (ot.count !== own.arms.length || ot.heat !== own.heat || ot.energy[0] !== own.energy.shield
+    || ot.energy[1] !== own.energy.weapons || ot.energy[2] !== own.energy.move
+    || own.arms.some((a, k) => a.cooldown !== ot.cooldown[k] || a.reloadTimer !== ot.reloadTimer[k])) errs.push('own weapon timers not exact');
   const pr = sim.projectiles;
   const np = Math.min(pr.count, NET_SESSION.maxSnapshotProjectiles);
   if (snap.projCount !== np) errs.push(`projectile count ${snap.projCount} vs ${np}`);
@@ -427,7 +439,8 @@ function testTeamMatch() {
   check(m.host.controls[1] === CONTROL.AI && m.host.controls[3] === CONTROL.AI && m.host.controls[2] === CONTROL.REMOTE,
     'bots are AI-driven, the client drives its own mech');
   check(hs.missing / m.host.sim.tick < 0.01 && cs.invalid === 0, 'commands arrive (loss hidden by redundancy)',
-    `missing ${hs.missing}, late ${hs.late}, invalid ${cs.invalid}`);
+    `missing ${hs.missing} / ${m.host.sim.tick} ticks, late ${hs.late}, invalid ${cs.invalid}, rtt ${cs.rttMs} ms, jitter ${cs.jitterMs} ms, `
+    + `lead ${cs.leadTicks} ticks, resyncs ${cs.resyncs}`);
   // the mirror shows the host's world: other mechs near the host's (interpolated ~interpDelay behind), stats, result
   const sim = m.mirror.sim;
   check(sim.player === sim.mechs[m.me] && sim.playerIndex === m.me && sim.player.team === 1, 'mirror: the own mech is the player (team B)');
@@ -453,6 +466,15 @@ function testTeamMatch() {
   const maxGap = NET_PREDICT.badErrorM + (Math.abs(host.speed) + Math.abs(host.strafeSpeed) + SHOWN_SPEED_SLACK) * lead;
   check(!host.alive || gap <= maxGap, 'prediction: the shown own mech is where the host will have it (within the lead)',
     `${gap.toFixed(2)} m apart, lead ${(lead * 1000).toFixed(0)} ms`);
+  // [C7c] own shots: predicted FIRE at once, the host's FIRE of the same arm matched (no double flash / sound)
+  const sh = p.shots;
+  const hostShots = m.host.sim.mechs[m.me].stats.shots;
+  const matchedShare = sh.predicted > 0 ? sh.confirmed / sh.predicted : 0;
+  const unmatchedShare = sh.confirmed + sh.unmatchedHost > 0 ? sh.unmatchedHost / (sh.confirmed + sh.unmatchedHost) : 1;
+  check(sh.predicted > 0 && matchedShare >= NET_DEBUG.testShotShare && unmatchedShare <= 1 - NET_DEBUG.testShotShare,
+    'shot prediction: own shots shown at once and confirmed by the host',
+    `predicted ${sh.predicted} (late from a replay ${sh.recovered}), confirmed ${sh.confirmed}, host-only ${sh.unmatchedHost}, `
+    + `expired ${sh.expired}, host fired ${hostShots}`);
   // new round: the host restarts, the client follows (round number), the mirror resets
   m.host.restart('team-2');
   let reset = false;
@@ -488,6 +510,84 @@ function testStartPayload() {
     'client resolves the same match (roster, spawns, difficulty) from the payload');
 }
 
+/** [C7c] public game list: entry parsing (untrusted relay content) and the host's own announcement */
+function testDirectory() {
+  const good = { t: 'game', code: 'ABCDE', host: 'Pilot', mode: 'duel', a: 2, b: 2, n: 1, v: NET_QUANT.version, build: 'poc-0.3' };
+  const e = parseGameEntry(good);
+  check(!!e && e.max === 4 && !e.full && e.compatible && e.host === 'Pilot', 'game list entry parsed', e ? `${e.n}/${e.max} ${e.mode}` : 'rejected');
+  const old = parseGameEntry({ ...good, v: NET_QUANT.version + 1 });
+  const full = parseGameEntry({ ...good, n: 4 });
+  check(!!old && !old.compatible && !!full && full.full, 'other protocol version = incompatible, all slots taken = full');
+  const evil = [
+    { ...good, t: 'x' }, { ...good, code: 'abcde' }, { ...good, code: 'ABCD0' }, { ...good, code: 'ABCDEF' }, { ...good, mode: '../x' },
+    { ...good, a: 0 }, { ...good, b: 5 }, { ...good, n: 0 }, { ...good, n: 5 }, { ...good, v: -1 }, { ...good, v: 'x' },
+    { ...good, build: 'x'.repeat(40) }, { ...good, build: '<b>' }, { ...good, host: 'x'.repeat(200) }, { ...good, host: 7 },
+    null, 'game', [good],
+  ];
+  check(evil.every((x) => parseGameEntry(x) === null), 'malformed game list entries are refused', `${evil.length} cases`);
+  const dirty = parseGameEntry({ ...good, host: 'A\u202eB\u200b' });
+  check(!!dirty && dirty.host === 'AB', 'host names lose bidi / invisible characters', dirty ? JSON.stringify(dirty.host) : 'rejected');
+  const own = gameContent({ code: 'ABCDE', host: 'Me', mode: 'duel', a: 1, b: 1, n: 1 });
+  check(!!own && !!parseGameEntry(own) && own.v === NET_QUANT.version && gameContent(null) === null
+    && gameContent({ code: 'nope', host: 'Me', mode: 'duel', a: 1, b: 1, n: 1 }) === null && validDirectoryCode('ABCDE'),
+    'host announcement content is valid (and nothing for a bad room)');
+}
+
+/** [C7c] workshop loadouts in a network match: validation by the host, start payload, same patched balance everywhere */
+function testLoadouts() {
+  if (!data.catalog || !data.startLoadout) { check(false, 'workshop data for the loadout tests', 'not loaded'); return; }
+  const cat = data.catalog;
+  const good = data.startLoadout;
+  check(!!cleanNetLoadout(good) && !!acceptLoadout(cat, good), 'start loadout accepted');
+  const bad = [
+    null, 'x', [good], { ...good, legs: 7 }, { ...good, torso: '' }, { ...good, armL: 'a b' }, { ...good, faction: 'x'.repeat(100) },
+    { faction: good.faction },
+  ];
+  check(bad.every((l) => cleanNetLoadout(l) === null), 'malformed loadouts are refused', `${bad.length} cases`);
+  const invalid = [{ ...good, armL: 'Nope.arm' }, { ...good, legs: good.armL }, { ...good, faction: 'NoSuchFaction' },
+    { ...good, faction: 'constructor' }, { ...good, faction: '__proto__' }, { ...good, armR: 'toString' }];
+  check(invalid.every((l) => acceptLoadout(cat, l) === null) && acceptLoadout(null, good) === null,
+    'invalid loadouts (unknown part, wrong slot, faction) fall back to the default mech');
+  // host slot 1 with the start loadout, c1 (slot 2) with an invalid one, bot in slot 5
+  const lobby = lobbyOf([2, 1], { 1: 'host', 2: 'c1' });
+  const raw = { host: good, c1: { ...good, armL: 'Nope.arm' } };
+  const plain = planMatch(data.balance, data.duel, lobby, 'host');
+  const plan = planMatch(data.balance, data.duel, lobby, 'host', { catalog: cat, loadoutOf: (id) => raw[id] ?? null });
+  check(plan.ok && plan.match.mechs[0].mech === netMechId(0) && !!plan.balance.mechs[netMechId(0)]
+    && plan.match.mechs[1].mech === plain.match.mechs[1].mech && plan.match.mechs[2].mech === plain.match.mechs[2].mech
+    && plan.mechs[0].loadout && plan.mechs[1].loadout === null && plan.mechs[2].loadout === null,
+    'host plays its workshop mech; invalid loadout and bot get the mode defaults', plan.ok ? plan.match.mechs.map((m) => m.mech).join(', ') : plan.error);
+  const hash = dataFingerprint(plan.balance, data.duel);
+  check(hash !== dataFingerprint(data.balance, data.duel) && dataFingerprint(plain.balance, data.duel) === dataFingerprint(data.balance, data.duel),
+    'fingerprint covers the loadout mechs (no loadouts = the base data)');
+  const p = startPayload({ seed: 'lo', lobby, plan, dataHash: hash, hostId: 'host' });
+  const back = readStartPayload(JSON.parse(JSON.stringify(p)));
+  const balance2 = back ? startBalance(data.balance, cat, back) : null;
+  const match2 = balance2 ? matchFromStart(balance2, back) : null;
+  check(!!match2 && dataFingerprint(balance2, data.duel) === hash && match2.mechs.every((e, i) => e.mech === plan.match.mechs[i].mech),
+    'client rebuilds the same patched balance and roster from the start payload', `${JSON.stringify(p).length} chars`);
+  check(!!back && startBalance(data.balance, null, back) !== balance2
+    && dataFingerprint(startBalance(data.balance, null, back), data.duel) !== hash,
+    'a client without the workshop data fails the fingerprint check (no silent other mech)');
+  const tampered = [
+    { ...p, mechs: p.mechs.map((m, i) => (i === 2 ? { ...m, loadout: good } : m)) },        // a bot with a loadout
+    { ...p, mechs: p.mechs.map((m, i) => (i === 0 ? { ...m, loadout: { legs: 1 } } : m)) },  // garbage loadout
+  ];
+  check(tampered.every((x) => readStartPayload(x) === null), 'start payloads with a bad loadout entry are refused');
+  const lb = loadoutBalance(data.balance, cat, [good, good]);
+  check(lb.mechIds[0] === netMechId(0) && lb.mechIds[1] === netMechId(1) && loadoutBalance(data.balance, cat, [null]).balance === data.balance,
+    'loadoutBalance: one mech id per accepted loadout, none = the base balance object');
+  // the host simulates with the workshop mech (headless)
+  const host = new HostSession({ balance: plan.balance, arena: data.duel, match: plan.match, rules, createBrain, seed: 'lo',
+    mechs: plan.mechs, channel: null, selfId: 'host', localCommand: (cmd, tick, i) => pilot(cmd, tick, host.sim.mechs[i], host.sim.mechs[2], 0) });
+  for (let f = 0; f < LOADOUT_TEST_SECONDS * HZ; f++) host.update(1 / HZ);
+  const m0 = host.sim.mechs[0];
+  const def = plan.balance.mechs[netMechId(0)];
+  check(host.sim.tick > 0 && m0.alive !== undefined && (!def.parts || Object.keys(def.parts).length > 0),
+    'host simulates a match with a workshop mech', `tick ${host.sim.tick}, model ${def.model}`);
+  host.dispose();
+}
+
 async function testForbidden() {
   const bad = [];
   for (const f of HEADLESS_FILES) {
@@ -502,8 +602,12 @@ async function runOffline() {
   const load = async (p) => (await fetch(p)).json();
   data.balance = await load('../data/balance.json');
   data.duel = await load('../data/arenas/duel.json');
-  const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testLoopback, testBigMatch,
-    testTeamMatch, testForbidden];
+  try {
+    data.catalog = (await loadLoadoutData()).catalog;
+    data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
+  } catch (e) { console.error('workshop data', e); }
+  const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testLoadouts,
+    testLoopback, testBigMatch, testTeamMatch, testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }
   }

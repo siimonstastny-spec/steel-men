@@ -13,6 +13,7 @@ export const CONTROLS_DEFAULTS = {
   gyroMode: 'off',   // 'off' | 'whileFiring' | 'always' (phone tilt adds fine aim, see src/input/GyroSource.js)
   gyroSens: 1.0,     // 0.1-3
   walkBob: 0.2,      // 0-1 cockpit bob while walking
+  aimAssist: 'low',  // 'off' | 'low' | 'medium' | 'high' - aim assist for touch and gamepad (AIM_ASSIST; the mouse has none)
 };
 
 /** Allowed ranges of the numeric controls (min, max, step of the sliders; Profile.js clamps saved values) */
@@ -40,3 +41,33 @@ export const GYRO_TUNING = {
 
 /** Values of gyroMode in display order (i18n: settings.controls.gyroMode.<value>) */
 export const GYRO_MODES = ['off', 'whileFiring', 'always'];
+
+/** Values of aimAssist in display order (i18n: settings.controls.aimAssist.<value>) */
+export const AIM_ASSIST_LEVELS = ['off', 'low', 'medium', 'high'];
+
+/**
+ * Aim assist (block C8, src/game/AimAssist.js): client side only - it moves the aim target (and with `turnLegs` the
+ * leg turn) of the player's command, the simulation is unchanged. Active for touch (without pointer lock) and gamepad;
+ * the mouse aims precisely by itself and gets none (also fair in network play).
+ * Target = the visible living enemy mech closest to the crosshair inside the cone and range; aim point = its torso.
+ * Per level:
+ *   coneDeg       a new target must be this close to the crosshair (yaw and pitch, degrees)
+ *   keepConeDeg   the current target is kept while within this (hysteresis: larger than coneDeg)
+ *   range         m
+ *   strength      share of the aim error removed per second (exponential pull; higher = stickier)
+ *   maxRateDeg    the pull never turns the aim faster than this (deg/s); the torso's own turn rate limits it too
+ *   turnLegs      the legs turn towards the target once it is turnLegsBeyondDeg off the legs (the torso never hits ±90°)
+ */
+export const AIM_ASSIST = {
+  retargetSeconds: 0.1,    // target choice / line of sight checked this often (raycasts)
+  switchShare: 0.6,        // another target takes over only when it is this share closer to the crosshair (no jumping)
+  overrideDegPerSec: 150,  // the player's own aim faster than this (flick to another target) suspends the pull that frame
+  turnLegsBeyondDeg: 45,   // high: legs start turning when the target is this far off the legs ...
+  turnLegsStopDeg: 10,     // ... and stop once it is this close again
+  turnLegsGain: 2.5,       // leg turn command per radian of target bearing off the legs
+  levels: {
+    low: { coneDeg: 5, keepConeDeg: 7, range: 220, strength: 2.5, maxRateDeg: 12, turnLegs: false },
+    medium: { coneDeg: 12, keepConeDeg: 16, range: 260, strength: 6, maxRateDeg: 45, turnLegs: false },
+    high: { coneDeg: 25, keepConeDeg: 70, range: 320, strength: 20, maxRateDeg: 360, turnLegs: true },
+  },
+};

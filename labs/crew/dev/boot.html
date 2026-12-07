@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>STEEL MEN: Crew – cockpit start-up (dev, block C9)</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d0f; color: #e6e9ec;
+      font-family: system-ui, sans-serif; overscroll-behavior: none; }
+    /* the "arena" under the overlay: a fake cockpit whose layers come on with --smb-lights (like the real HUD should) */
+    #stage { position: fixed; inset: 0; background: linear-gradient(180deg, #5c7fa3 0%, #8fb0cc 45%, #4f5a3c 46%, #2f3a24 100%); }
+    #cockpit { position: absolute; left: 0; right: 0; bottom: 0; height: 34%; opacity: var(--smb-lights, 0);
+      background: linear-gradient(180deg, #222a31, #11161a); border-top: 4px solid #3a434d; }
+    #cockpit span { position: absolute; top: 12px; font: 13px ui-monospace, Consolas, monospace; color: #3ea6ff; }
+    #crosshair { position: absolute; left: 50%; top: 40%; width: 28px; height: 28px; margin: -14px; border: 2px solid #ff5b4b;
+      border-radius: 50%; opacity: var(--smb-lights, 0); }
+    #bar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px;
+      background: rgba(11, 13, 15, 0.78); }
+    #bar button { font: inherit; padding: 8px 12px; min-height: 40px; border: 1px solid #55595e; border-radius: 4px;
+      background: #2b2e31; color: inherit; cursor: pointer; }
+    #bar button:hover { background: #3a3f44; }
+    #bar .sep { width: 12px; }
+    #status { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; margin: 0; padding: 6px 10px; max-height: 38%; overflow: auto;
+      font: 12px/1.35 ui-monospace, Consolas, monospace; white-space: pre-wrap; background: rgba(11, 13, 15, 0.82); }
+    #status .ok { color: #5fd16b; } #status .bad { color: #ff5b4b; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <div id="crosshair"></div>
+    <div id="cockpit"><span>&nbsp;HUD · RADAR · AMMO</span></div>
+  </div>
+  <div id="bar"></div>
+  <pre id="status"></pre>
+  <script type="module" src="./boot.js"></script>
+</body>
+</html>

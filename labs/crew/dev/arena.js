@@ -23,6 +23,7 @@ function devControls() {
 
 // ?mode=duel&enemies=3&difficulty=hard&arena=duel -> settings.arenaMode / settings.arenaOptions (block C2)
 // block C4 loadouts: &weapons=laser,missiles (player arms left,right) &mech=brawler &enemyMechs=lancer,brawler
+// block C8: &goal=3 (targets mode: the round ends with a win after 3 kills); aim assist: &controls={"aimAssist":"high"}
 function devMatch() {
   const q = new URLSearchParams(location.search);
   const options = {};
@@ -33,6 +34,7 @@ function devMatch() {
   if (q.has('weapons')) options.playerWeapons = list('weapons');
   if (q.has('mech')) options.playerMech = q.get('mech');
   if (q.has('enemyMechs')) options.enemyMechs = list('enemyMechs');
+  if (q.has('goal')) options.goal = { kills: Number.parseInt(q.get('goal'), 10) };   // block C8: mission goal (kills)
   return { arenaMode: q.get('mode') || undefined, arenaOptions: options };
 }
 

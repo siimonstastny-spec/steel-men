@@ -146,6 +146,8 @@ export function buildSession(catalog, { mission = null, loadout = null, setup = 
     if (mission.difficulty) options.difficulty = mission.difficulty;
     options.arena = mission.arena;
     options.missionId = mission.id;
+    // [C8] a kill goal ends the round with a win in the simulation (sim/match.js goalKills); targets play has no other end
+    if (mission.goal?.kills > 0) options.goal = { kills: mission.goal.kills };
   } else {
     mode = setup?.mode ?? 'duel';
     if (mode === 'duel') { options.enemies = setup?.enemies; options.difficulty = setup?.difficulty; }

@@ -121,8 +121,22 @@ export function summarize(catalog, loadout) {
     return bash ? { id: LOADOUT_IDS.bashWeapon, type: C.bash.type, dps: r2(weaponDps(bash)), range: bash.range ?? 0, optimalRange: bash.optimalRange ?? 0, bash: true } : null;
   };
   const weapons = [weaponOf(armL), weaponOf(armR)];
-  const hpParts = { leftLeg: hp(legs), rightLeg: hp(legs), torso: hp(torso), leftArm: hp(armL), rightArm: hp(armR) };
-  const hpTotal = Object.values(hpParts).reduce((a, b) => a + b, 0);
+  // shield arm (block C8, data/loadout.json armShield): an arm without any weapon splits its HP into the arm part and an
+  // arm shield pool { hp, absorb } - the total stays the same (not counted twice), the simulation gets both
+  const SH = C.armShield;
+  const shieldOf = (arm, armHp) => {
+    if (!SH?.enabled || arm.weapon || (arm.unusedWeapons?.length ?? 0) > 0) return null;
+    const armor = ((arm.armor?.physical ?? 0) + (arm.armor?.energy ?? 0)) / 2;
+    const shieldHp = Math.min(armHp - 1, Math.round(armHp * SH.hpShare));
+    if (!(shieldHp > 0)) return null;
+    return { hp: shieldHp, absorb: r2(clamp(SH.absorbBase + (armor - SH.baselineArmor) * SH.perArmor, SH.absorbMin, SH.absorbMax)) };
+  };
+  const armLHp = hp(armL), armRHp = hp(armR);
+  const armShields = [shieldOf(armL, armLHp), shieldOf(armR, armRHp)];
+  const hpParts = { leftLeg: hp(legs), rightLeg: hp(legs), torso: hp(torso),
+    leftArm: armLHp - (armShields[0]?.hp ?? 0), rightArm: armRHp - (armShields[1]?.hp ?? 0) };
+  const shieldHp = (armShields[0]?.hp ?? 0) + (armShields[1]?.hp ?? 0);
+  const hpTotal = Object.values(hpParts).reduce((a, b) => a + b, 0) + shieldHp;   // power counts the shields too
   const dps = r2(weapons.reduce((a, w) => a + (w ? w.dps : 0), 0));
   const power = Math.round(Math.sqrt(hpTotal * (dps + C.power.dpsFloor)) * Math.sqrt(speedFactor) / C.power.divisor);
   const accelFactor = mod.acceleration;
@@ -132,6 +146,8 @@ export function summarize(catalog, loadout) {
     modelIsFallback: faction.modelIsFallback,
     hp: hpParts,
     hpTotal,
+    armShields,          // [left, right] = { hp, absorb } | null (block C8)
+    shieldHp,            // sum of the arm shield HP (part of hpTotal)
     load: over.load, capacity: over.capacity, overloaded: over.over, overloadFactor: r2(over.factor),
     speedFactor: r2(speedFactor),
     walk: r2((base.walkSpeed ?? 0) * speedFactor),

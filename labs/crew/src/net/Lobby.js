@@ -4,20 +4,21 @@
 // slots, data fingerprint). The lobby keeps the channel for the match: HostSession / ClientSession use lobby.channel.
 // Not simulation code: real timers and the browser clock are fine here. Text for the UI only as i18n keys.
 //
-//   const lobby = await Lobby.host(transport, { name, mode, difficulty, sizes: [1, 1] });   // lobby.code
-//   const lobby = await Lobby.join(transport, code, { name });
+//   const lobby = await Lobby.host(transport, { name, mode, difficulty, sizes: [1, 1], loadout });   // lobby.code
+//   const lobby = await Lobby.join(transport, code, { name, loadout });   // loadout = active workshop loadout or null
 //   lobby.on('state', (state) => ...)    // { code, hostId, mode, difficulty, sizes, slots: [{ slot, peerId, name, ready }] }
 //   lobby.on('start', (payload) => ...)  // matchSetup.readStartPayload shape (clients and host)
 //   lobby.on('error', (i18nKey) => ...); lobby.on('left', (peerId) => ...)
-//   lobby.setReady(true); lobby.setName('Pilot'); lobby.setTeam(1);
-//   host: lobby.setOptions({ mode, difficulty, sizes }); lobby.assignSlot(peerId, slot); lobby.start({ balance, arenaData })
+//   lobby.setReady(true); lobby.setName('Pilot'); lobby.setTeam(1); lobby.setLoadout(loadout);
+//   host: lobby.setOptions({ mode, difficulty, sizes }); lobby.assignSlot(peerId, slot);
+//         lobby.start({ balance, arenaData, catalog })   // catalog: workshop loadouts (block C7c), null = default mechs
 //   lobby.dispose();
 // Security: the host accepts only 'hello' (and presence) from clients, size / rate limited and validated; clients
 // accept 'lobby' / 'start' only from the pinned host.
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS } from '../config/net.js';
-import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, plainObject } from './security.js';
-import { dataFingerprint, planMatch, readStartPayload, slotActive, slotTeam, startPayload } from './matchSetup.js';
+import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
+import { cleanNetLoadout, dataFingerprint, planMatch, readStartPayload, slotActive, slotTeam, startPayload } from './matchSetup.js';
 
 /** i18n keys of lobby errors */
 export const LOBBY_ERROR = Object.freeze({
@@ -28,6 +29,8 @@ export const LOBBY_ERROR = Object.freeze({
   notReady: 'net.error.notReady',
   hostLeft: 'net.error.hostLeft',
   full: 'net.error.full',
+  startTooBig: 'net.error.startTooBig',
+  plan: 'net.error.mode',
 });
 
 const ROLE = Object.freeze({ HOST: 'host', CLIENT: 'client' });
@@ -88,7 +91,7 @@ function readLobbyState(msg, code) {
 
 export class Lobby {
   /** Host: creates a room with a fresh code (retries when the code is in use) */
-  static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null } = {}) {
+  static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null, loadout = null } = {}) {
     for (let i = 0; i < NET_LOBBY.createTries; i++) {
       const code = randomCode();
       const channel = await transport.join(roomName(code));
@@ -97,7 +100,7 @@ export class Lobby {
         const timer = setTimeout(() => { off(); resolve(false); }, NET_LOBBY.createProbeMs);
       });
       if (!taken) {
-        const lobby = new Lobby(transport, channel, code, true, name);
+        const lobby = new Lobby(transport, channel, code, true, name, loadout);
         lobby.#initHost(mode, difficulty, sizes);
         return lobby;
       }
@@ -107,17 +110,17 @@ export class Lobby {
   }
 
   /** Client: joins the room of a code; resolves once the host's lobby state arrived */
-  static async join(transport, codeText, { name = '' } = {}) {
+  static async join(transport, codeText, { name = '', loadout = null } = {}) {
     const code = normalizeCode(codeText);
     if (!code) throw Object.assign(new Error(LOBBY_ERROR.badCode), { i18nKey: LOBBY_ERROR.badCode });
     const channel = await transport.join(roomName(code));
-    const lobby = new Lobby(transport, channel, code, false, name);
+    const lobby = new Lobby(transport, channel, code, false, name, loadout);
     const timeout = transport.joinTimeoutMs ?? NET_LOBBY.joinTimeoutMs;
     await lobby.#waitForHost(timeout);
     return lobby;
   }
 
-  constructor(transport, channel, code, isHost, name) {
+  constructor(transport, channel, code, isHost, name, loadout = null) {
     this.transport = transport;
     this.channel = channel;
     this.code = code;
@@ -127,6 +130,7 @@ export class Lobby {
     this.name = cleanName(name);
     this.ready = isHost;
     this.team = 0;
+    this.loadout = cleanNetLoadout(loadout);   // active workshop loadout (presence); the host validates it at start
     this.state = null;
     this.startedRound = 0;
     this.listeners = new Map();   // event -> [fn]
@@ -134,8 +138,9 @@ export class Lobby {
     this.unsubs = [];
     this.limiter = new RateLimiter(NET_LIMITS.jsonPerSec, NET_LIMITS.jsonBurst);
     this.disposed = false;
+    this.hostGone = false;     // client: hostLeft already reported (bye and peer-left both say it)
     channel.setPresence({ v: NET_QUANT.version, role: isHost ? ROLE.HOST : ROLE.CLIENT, name: this.name,
-      ready: this.ready, team: this.team });
+      ready: this.ready, team: this.team, loadout: this.loadout });
   }
 
   on(event, fn) {
@@ -173,6 +178,12 @@ export class Lobby {
     this.team = team === 1 ? 1 : 0;
     this.channel.setPresence({ team: this.team });
     if (this.isHost) this.#refreshHost();
+  }
+
+  /** Workshop loadout to bring to the match (null = the mode's default mech); checked by the host at start */
+  setLoadout(loadout) {
+    this.loadout = cleanNetLoadout(loadout);
+    this.channel.setPresence({ loadout: this.loadout });
   }
 
   // ---------------------------------------------------------------- host
@@ -298,20 +309,28 @@ export class Lobby {
   }
 
   /**
-   * Host: starts the match. Needs the game data (the plan and the fingerprint). All players in slots must be ready.
+   * Host: starts the match. Needs the game data (the plan and the fingerprint) and the workshop catalog (players'
+   * loadouts from presence, validated; null = everyone gets the default mech). All players in slots must be ready.
    * Returns { payload, plan } or { error: i18nKey }. 'start' is sent NET_LOBBY.startRepeat times; the host also gets
    * the 'start' event.
    */
-  start({ balance, arenaData, seed = randomSeed(), round = 1 }) {
+  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1 }) {
     if (!this.isHost) return { error: LOBBY_ERROR.notReady };
     this.#refreshHost();
     const st = this.state;
     if (st.slots.some((s) => s.peerId && !s.ready)) return { error: LOBBY_ERROR.notReady };
     if (!this.mySlot) return { error: LOBBY_ERROR.full };   // the host plays mech 0: it needs an active slot
-    const plan = planMatch(balance, arenaData, st, this.selfId);
+    let plan;
+    try {
+      plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id) });
+    } catch (err) {   // never let one player's data block the start
+      console.error('[net] planMatch failed', err);
+      return { error: LOBBY_ERROR.plan };
+    }
     if (!plan.ok) return { error: plan.error };
-    const payload = startPayload({ seed, round, lobby: st, plan, dataHash: dataFingerprint(balance, arenaData),
+    const payload = startPayload({ seed, round, lobby: st, plan, dataHash: dataFingerprint(plan.balance, arenaData),
       hostId: this.selfId });
+    if (jsonLength(payload) > NET_LIMITS.maxJsonChars) return { error: LOBBY_ERROR.startTooBig };   // transport would drop it
     st.started = true;
     this.#publish();
     let n = 0;
@@ -321,6 +340,12 @@ export class Lobby {
     this.startedRound = round;
     this.#emit('start', readStartPayload(payload));
     return { payload, plan };
+  }
+
+  /** Raw loadout of a player: own, else from its presence (validated by planMatch) */
+  #loadoutOf(peerId) {
+    if (peerId === this.selfId) return this.loadout;
+    return this.channel.peers().find((p) => p.id === peerId)?.presence?.loadout ?? null;
   }
 
   /** Host: back to the lobby after a match (slots kept) */
@@ -372,8 +397,15 @@ export class Lobby {
       this.startedRound = p.round;
       this.#emit('start', p);
     }));
+    // the host's dispose() says 'bye' at once; the transport's peer-left comes seconds later (fallback): once only
+    const hostGone = () => {
+      if (this.hostGone) return;
+      this.hostGone = true;
+      this.#emit('error', LOBBY_ERROR.hostLeft);
+    };
+    this.unsubs.push(this.channel.on('bye', (from) => { if (from === this.hostId) hostGone(); }));
     this.unsubs.push(this.channel.onPeers((ch) => {
-      if (ch.left.some((p) => p.id === this.hostId)) this.#emit('error', LOBBY_ERROR.hostLeft);
+      if (ch.left.some((p) => p.id === this.hostId)) hostGone();
     }));
   }
 

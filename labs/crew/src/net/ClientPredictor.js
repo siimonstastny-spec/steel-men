@@ -3,7 +3,13 @@
 // (src/sim/predict.js + stepMechBody: legs, torso, energy, heat, collisions). When a snapshot arrives, the copy is
 // rewound to the host's state at the snapshot tick and the commands the host has not applied yet are replayed. The
 // visible jump of that correction is kept as an offset that decays (NET_PREDICT.correctionSeconds), large errors snap.
-// Only the body is predicted (motion); shots, damage, HP, ammo come from the host.
+// Block C7c: the own arms are predicted too (trigger, cooldown, magazine, reload, heat per shot - as stepMechWeapons):
+// a shot the host will fire is queued at once as a predicted FIRE (muzzle flash, recoil, sound without the round
+// trip; NetMirror matches the host's FIRE later and drops it). The rewind restores the arms from the snapshot and the
+// replay never queues a tick twice (firedUntil). The weapon timers come bit-exact (protocol v4, writeOwnTimers), so
+// the replay fires on the host's ticks; a replay shot on an already shown tick that no shown shot covers (within
+// NET_PREDICT.shotMatchTicks) is queued late rather than lost (a correction moved it earlier, e.g. a command the host
+// got late). Projectiles, hits, damage and HP still come from the host only.
 // Pure (no three.js, DOM, clock or randomness): runs in the browser and in the offline tests (dev/net-test).
 //
 //   const pred = new ClientPredictor({ world: mirror.world, rules, mechs: mirror.mechs, me });
@@ -12,6 +18,9 @@
 //   every frame: pred.update(dt); pred.writeTo(mirror.mechs[me]);
 
 import { createMech, resetMech, stepMechBody } from '../sim/mech.js';
+import { addHeat } from '../sim/heat.js';
+import { WEAPON_TYPES } from '../sim/weapons.js';
+import { eyePosition, muzzlePoint } from '../sim/aim.js';
 import { resetEnergy } from '../sim/energy.js';
 import { createStepContext } from '../sim/predict.js';
 import { angleDiff, wrapAngle } from '../sim/math.js';
@@ -19,6 +28,10 @@ import { NET_PREDICT } from '../config/net.js';
 import { applyMechExtras, copyCommand, createNetCommand } from './protocol.js';
 
 const NEUTRAL = createNetCommand();
+const eye = { x: 0, y: 0, z: 0 };      // scratch: muzzle of a predicted shot
+const muzzle = { x: 0, y: 0, z: 0 };
+const RELOAD_EPS = 1e-6;   // s: smallest reload left (snapshot sends whole ms)
+const NO_END = 0x7fffffff; // endTick while the round is not decided
 
 export class ClientPredictor {
   /**
@@ -29,6 +42,7 @@ export class ClientPredictor {
   constructor({ world, rules, mechs, me }) {
     this.me = me;
     this.dt = 1 / rules.sim.hz;
+    this.maxShots = rules.sim.maxShotsPerTick;
     this.mech = createMech(world.arena.mechSpawns[me], me);
     const list = mechs.slice();
     list[me] = this.mech;
@@ -38,6 +52,23 @@ export class ClientPredictor {
     this.ringTick = new Int32Array(n);
     this.ringX = new Float64Array(n);
     this.ringZ = new Float64Array(n);
+    // predicted shots waiting for NetMirror (ring): arm index, command tick, muzzle
+    const q = NET_PREDICT.shotQueue;
+    this.shotArm = new Int8Array(q);
+    this.shotTick = new Int32Array(q);
+    this.shotX = new Float64Array(q); this.shotY = new Float64Array(q); this.shotZ = new Float64Array(q);
+    this.shotStart = 0;
+    this.shotCount = 0;
+    this.shotsPredicted = 0;   // statistics
+    this.shotsRecovered = 0;   // ... of them queued late by a replay (statistics)
+    // shown shots (ring): arm, tick, claimed by a shot of the replay running now (one-to-one)
+    const rc = NET_PREDICT.shotRecords;
+    this.recArm = new Int8Array(rc);
+    this.recTick = new Int32Array(rc);
+    this.recClaim = new Uint8Array(rc);
+    this.recCount = 0;
+    this.recNext = 0;
+    this.replayFrom = -1;      // during a reconcile's replay: its snapshot tick (else -1)
     this.stats = { samples: 0, sumError: 0, maxError: 0, lastError: 0, bad: 0, snaps: 0, replayed: 0, reconciles: 0 };
     this.reset();
   }
@@ -48,6 +79,13 @@ export class ClientPredictor {
     resetEnergy(this.ctx, this.mech);
     this.tick = 0;
     this.ringTick.fill(-1);
+    this.firedUntil = 0;      // newest tick whose shots were queued (a replay never queues them again)
+    this.endTick = NO_END;    // last host tick of the round (decided: S + the rest of roundEndDelay); no shots after it
+    this.shotStart = 0;
+    this.shotCount = 0;
+    this.recCount = 0;
+    this.recNext = 0;
+    this.replayFrom = -1;
     this.offX = 0; this.offZ = 0; this.offYaw = 0;
     copyCommand(NEUTRAL, this.last);
   }
@@ -74,11 +112,120 @@ export class ClientPredictor {
   #stepOne(cmd, tick) {
     this.ctx.events.clear();
     stepMechBody(this.ctx, this.mech, cmd, this.dt);
+    this.#stepArms(cmd, tick, tick <= this.endTick);
+    if (tick > this.firedUntil) this.firedUntil = tick;
     this.tick = tick;
     const k = tick % this.ringTick.length;
     this.ringTick[k] = tick;
     this.ringX[k] = this.mech.x;
     this.ringZ[k] = this.mech.z;
+  }
+
+  /** Own arms for one tick (stepMechWeapons without the shots themselves); live = the host still steps this tick (shots
+   * are queued: new ticks at once, shown ticks only from a replay and only when no shown shot covers them) */
+  #stepArms(cmd, tick, live) {
+    const m = this.mech;
+    if (!m.alive) return;
+    const dt = this.dt;
+    const ctx = this.ctx;
+    for (let i = 0; i < m.arms.length; i++) {
+      const arm = m.arms[i];
+      const w = arm.weapon;
+      if (arm.alive && m.partHp[arm.mount.part] <= 0) arm.alive = false;   // part shot off (as stepMechWeapons)
+      const trigger = arm.alive && cmd[arm.mount.trigger] === true;
+      arm.trigger = trigger;
+      if (!arm.alive) { arm.reloadTimer = 0; arm.beamOn = false; continue; }
+      if (arm.reloadTimer > 0) {
+        arm.reloadTimer -= dt * m.fireRateFactor;
+        if (arm.reloadTimer <= 0) { arm.reloadTimer = 0; arm.ammo = w.magazine; }
+      }
+      if (arm.handler === WEAPON_TYPES.melee) {   // one strike per press (weapons.js stepMelee)
+        if (arm.cooldown > 0) arm.cooldown -= dt;
+        const press = trigger && !arm.swingHeld;
+        arm.swingHeld = trigger;
+        if (m.overheated || !press || arm.cooldown > 0) continue;
+        if (live) this.#shot(i, tick);
+        arm.cooldown = w.fireInterval / m.fireRateFactor;
+        addHeat(ctx, m, w.heatPerShot);
+        continue;
+      }
+      if (arm.handler === WEAPON_TYPES.laser) {   // FIRE when the beam switches on (weapons.js stepLaser)
+        const on = trigger && !m.overheated;
+        if (on && !arm.beamOn && live) this.#shot(i, tick);
+        arm.beamOn = on;
+        if (on) addHeat(ctx, m, w.heatPerSec * dt);
+        continue;
+      }
+      arm.cooldown -= dt;
+      if (!trigger || m.overheated || arm.reloadTimer > 0) { if (arm.cooldown < 0) arm.cooldown = 0; continue; }
+      let shots = 0;
+      while (arm.cooldown <= 0 && shots < this.maxShots && !m.overheated && arm.reloadTimer <= 0) {
+        if (live) this.#shot(i, tick);
+        arm.cooldown += w.fireInterval / m.fireRateFactor;
+        shots++;
+        addHeat(ctx, m, w.heatPerShot);
+        if (w.magazine > 0 && --arm.ammo <= 0) {
+          if (w.reloadTime > 0) { arm.ammo = 0; arm.reloadTimer = w.reloadTime; } else arm.ammo = w.magazine;
+        }
+      }
+      if (arm.cooldown < -w.fireInterval) arm.cooldown = 0;
+    }
+  }
+
+  /** A shot of arm i at tick: a new tick is queued at once; a shown tick (replay) only when no shown shot covers it */
+  #shot(armIndex, tick) {
+    if (tick > this.firedUntil) { this.#queueShot(armIndex, tick); this.#record(armIndex, tick); return; }
+    if (this.replayFrom < 0) return;   // a command-clock step back re-steps shown ticks: they were queued already
+    // the nearest unclaimed shown shot of the arm after the snapshot tick (the host state at S already holds the
+    // shots before it) within the match window stands for this one
+    const win = NET_PREDICT.shotMatchTicks;
+    const n = this.recArm.length;
+    let best = -1, bestD = win + 1;
+    for (let j = 0; j < this.recCount; j++) {
+      const k = (this.recNext - 1 - j + n) % n;
+      if (this.recArm[k] !== armIndex || this.recClaim[k] || this.recTick[k] <= this.replayFrom) continue;
+      const d = Math.abs(this.recTick[k] - tick);
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    if (best >= 0) { this.recClaim[best] = 1; return; }
+    this.#queueShot(armIndex, tick);   // missed by the earlier prediction: shown late (still before the host's FIRE)
+    this.#record(armIndex, tick);
+    this.shotsRecovered++;
+  }
+
+  #record(armIndex, tick) {
+    const n = this.recArm.length;
+    const k = this.recNext;
+    this.recArm[k] = armIndex; this.recTick[k] = tick; this.recClaim[k] = 1;   // claimed: not another replay shot's
+    this.recNext = (k + 1) % n;
+    if (this.recCount < n) this.recCount++;
+  }
+
+  #queueShot(armIndex, tick) {
+    const m = this.mech;
+    const q = this.shotArm.length;
+    if (this.shotCount >= q) { this.shotStart = (this.shotStart + 1) % q; this.shotCount--; }   // full: oldest goes
+    const k = (this.shotStart + this.shotCount) % q;
+    eyePosition(m.x, m.z, m.legYaw + m.twist, this.ctx.rules.mech, eye);
+    muzzlePoint(this.ctx, m, m.arms[armIndex], eye, muzzle);
+    this.shotArm[k] = armIndex; this.shotTick[k] = tick;
+    this.shotX[k] = muzzle.x; this.shotY[k] = muzzle.y; this.shotZ[k] = muzzle.z;
+    this.shotCount++;
+    this.shotsPredicted++;
+  }
+
+  /**
+   * Hands the queued predicted shots to fn(armIndex, tick, x, y, z) in order and empties the queue; fn returning false
+   * stops (the rest stays queued)
+   */
+  drainShots(fn) {
+    const q = this.shotArm.length;
+    while (this.shotCount > 0) {
+      const k = this.shotStart;
+      if (fn(this.shotArm[k], this.shotTick[k], this.shotX[k], this.shotY[k], this.shotZ[k]) === false) break;
+      this.shotStart = (k + 1) % q;
+      this.shotCount--;
+    }
   }
 
   /**
@@ -93,6 +240,8 @@ export class ClientPredictor {
     if (me >= snap.mechCount) return;
     const s = snap.mechs[me];
     const S = snap.tick;
+    // decided round: the host stops stepping when roundEndDelay runs out - no predicted shots after that tick
+    this.endTick = snap.winnerTeam >= 0 ? S + Math.ceil(snap.endTimer / this.dt) : NO_END;
     const m = this.mech;
     const st = this.stats;
     st.reconciles++;
@@ -112,6 +261,24 @@ export class ClientPredictor {
     const np = Math.min(s.partCount, m.partHp.length);
     for (let i = 0; i < np; i++) m.partHp[i] = s.partHp[i];
     applyMechExtras(s, m);   // energy split, shield, lock (energy factors follow in the next body step)
+    // arms at S (cooldown is sent clamped at 0; swingHeld = the trigger at S, as after the host's tick S)
+    const na = Math.min(s.armCount, m.arms.length);
+    for (let i = 0; i < na; i++) {
+      const a = m.arms[i], b = s.arms[i];
+      a.alive = b.alive; a.trigger = b.trigger; a.swingHeld = b.trigger; a.ammo = b.ammo;
+      // a reload under the wire's resolution still counts (flag), else ammo 0 would "fire" and start a new reload
+      a.reloadTimer = b.reloading ? Math.max(b.reloadTimer, RELOAD_EPS) : 0;
+      a.cooldown = b.cooldown; a.beamOn = b.beamOn;
+    }
+    // exact weapon timers, heat and energy split (fire rate / cooling factors) of the own mech (protocol v4): the
+    // replay then fires on the host's ticks, also where a cooldown runs out exactly on a tick
+    const ot = snap.ownTimers;
+    if (ot && ot.count > 0 && snap.yourMech === me) {
+      m.heat = ot.heat;
+      m.energy.shield = ot.energy[0]; m.energy.weapons = ot.energy[1]; m.energy.move = ot.energy[2];
+      const nt = Math.min(ot.count, na);
+      for (let i = 0; i < nt; i++) { m.arms[i].cooldown = ot.cooldown[i]; m.arms[i].reloadTimer = ot.reloadTimer[i]; }
+    }
     // replay the commands the host has not applied yet: up to the client's command clock (it may be ahead of this
     // copy right after a new round reset it); none once the round is over (host tick frozen)
     const end = snap.phase ? S : Math.max(this.tick, history.cmdTick ?? this.tick);
@@ -122,12 +289,15 @@ export class ClientPredictor {
       // a skipped tick repeats the newest command at or before it, as on the host
       let prev = null;
       for (let t = S; t > S - this.ringTick.length && !prev; t--) prev = history.commandAt(t);
+      this.recClaim.fill(0);
+      this.replayFrom = S;
       for (let t = S + 1; t <= end; t++) {
         const c = history.commandAt(t) ?? prev ?? this.last;
         this.#stepOne(c, t);
         prev = c;
         st.replayed++;
       }
+      this.replayFrom = -1;
     }
     // the jump becomes an offset that decays; a large one is shown at once
     this.offX = shownX - m.x;
@@ -159,6 +329,13 @@ export class ClientPredictor {
     // energy factors (the arena's leg prediction reads legTurnShare / legSpeedShare of this mech)
     dst.moveSpeedFactor = m.moveSpeedFactor; dst.moveTurnFactor = m.moveTurnFactor; dst.coolFactor = m.coolFactor;
     dst.fireRateFactor = m.fireRateFactor; dst.shieldRegenFactor = m.shieldRegenFactor;
+    // predicted arm state (HUD: ammo, cooldown, reload at once); beams and firedTick stay the host's
+    const na = Math.min(dst.arms.length, m.arms.length);
+    for (let i = 0; i < na; i++) {
+      const a = dst.arms[i], b = m.arms[i];
+      if (!a.alive) continue;
+      a.trigger = b.trigger; a.ammo = b.ammo; a.reloadTimer = b.reloadTimer; a.cooldown = b.cooldown;
+    }
     dst.legCos = Math.cos(dst.legYaw); dst.legSin = Math.sin(dst.legYaw);
     const t = dst.legYaw + dst.twist;
     dst.torsoCos = Math.cos(t); dst.torsoSin = Math.sin(t);

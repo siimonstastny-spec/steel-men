@@ -22,12 +22,24 @@
 // predicted, the rest interpolated into a mirror sim the view reads). A network match never pauses: the pause menu
 // only covers the view (input off, the mech stands); a hidden tab keeps it running on a timer. Only the host starts
 // the next round; the host leaving ends the match for the clients (net.error.hostLeft).
+// Block C9: loading is the start of the cockpit systems (BootSequence + BootView overlay, up before the first byte loads):
+// reactor (audio) -> diagnostics (mech models, parts of the loadout) -> sensors (balance, arena) -> targets (map models) ->
+// link (network: first snapshot of the host). Until the shutter has opened the match does not run (single player) / the mech
+// stands (network) and the input is off. Round end, destruction and Exit power the systems down (shutter closes) first; a new
+// round wakes them up again (short start).
 
 import {
   ARENA_SIM, MECH_SHAPE, ARENA_RULES, ARENA_VIEW, ARENA_FX, MECH_VIEW, COCKPIT_FRAME, COCKPIT_CONSOLE,
-  CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS, ARENA_KEY_DEFAULTS, NET_ARENA,
+  CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS, ARENA_KEY_DEFAULTS, NET_ARENA, AIM_ASSIST,
+  BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW,
 } from '../config.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
+import { onSettingsChange, getProgress } from '../core/Profile.js';   // [C8] live aim assist / legs mode; [C9] active loadout names
+import { hangarDataNow } from '../ui/HangarContext.js';
+import { partName } from '../ui/HangarFormat.js';
+import { BootSequence } from './BootSequence.js';
+import { BootView } from '../view/BootView.js';
+import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch } from '../sim/match.js';
 import { mergeBalancePatch } from '../loadout/convert.js';
@@ -44,6 +56,7 @@ import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
 
 const BALANCE_URL = new URL('../../data/balance.json', import.meta.url);
+const MS = 1000;   // ms per second ([C9] fail-exit timer)
 
 /** A fresh seed per round (outside the simulation, which never touches crypto / Math.random) */
 function newSeed() {
@@ -108,48 +121,10 @@ const IDLE_ACTIONS = Object.freeze({ moveY: 0, turnX: 0, sprint: false, lockTarg
 export async function mountArena({
   container, renderer, settings, keybindings, t, onExit, audio: sharedAudio = null, net = null,
 }) {
-  let balance, match, arenaData, netSetup = null;
-  if (net) {
-    // network: the data the network screen loaded and checked; every machine resolves the same match
-    netSetup = prepareNetMatch(net);
-    balance = net.balance;
-    arenaData = net.arenaData;
-    match = netSetup.match;
-  } else {
-    balance = mergeBalancePatch(await loadJson(BALANCE_URL), settings?.arenaOptions?.balancePatch);   // [C6] workshop loadouts
-    match = resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions);
-    arenaData = await loadJson(arenaUrl(match.arena));
-  }
-  const controls = mergeControls(settings?.controls);
-  const binds = mergeKeybindings(keybindings || KEYBINDINGS);
   const tr = typeof t === 'function' ? t : (k) => k;
 
-  const driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
-    : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, () => onHostLost());
-  const sim = driver.sim;   // what the view reads (client: the mirror)
-  const isNet = driver.net;
-  const canRestart = !isNet || driver.isHost;
-
-  let library = null, models = null, audio = null;
-  try {
-    // RTS models (block C2M): loaded in the background, the game does not wait (grey boxes until then); one library
-    // for all rounds of this arena, disposed after the view
-    library = new ModelLibrary();
-    library.loadAll().catch((err) => console.warn('[crew] models not loaded', err));
-    models = { library, arenaId: match.arena, mechTypes: mechModelTypes(sim, balance, arenaData) };
-
-    // sounds (block C5)
-    audio = sharedAudio ?? new ArenaAudio({ settings });
-    audio.reset();
-    audio.resume();   // a shared instance may still be paused (the last arena was left from its pause menu)
-    audio.unlock();
-  } catch (err) {
-    driver.dispose();   // network sessions listen on the lobby's channel
-    library?.dispose();
-    throw err;
-  }
-
-  // DOM: root > [style, input layer, hud, touch outlines, overlay]
+  // DOM: root > [style, input layer, boot overlay, hud, touch outlines, overlay]. [C9] Built first: the cockpit start overlay is on
+  // screen while the data loads (the loading steps below report to it).
   const root = document.createElement('div');
   root.className = 'smc-arena';
   const style = document.createElement('style');
@@ -160,8 +135,72 @@ export async function mountArena({
   root.appendChild(inputLayer);
   container.appendChild(root);
 
+  let boot = new BootSequence({ net: !!net });
+  let bootView = new BootView(root, boot, { t: tr });
+  let booted = false;          // the shutter has opened: the player may act (until then: no match / input)
+
+  let balance, match, arenaData, netSetup = null, driver = null;
+  let library = null, models = null, audio = null;
+  try {
+    // reactor: RTS models (block C2M) start loading in the background, sounds (block C5) come up; one library for all rounds of
+    // this arena, disposed after the view
+    library = new ModelLibrary();
+    audio = sharedAudio ?? new ArenaAudio({ settings });
+    audio.reset();
+    audio.resume();   // a shared instance may still be paused (the last arena was left from its pause menu)
+    audio.unlock();
+    boot.done('reactor');
+
+    // sensors: balance + arena layout
+    if (net) {
+      // network: the data the network screen loaded and checked; every machine resolves the same match
+      netSetup = prepareNetMatch(net);
+      balance = net.balance;
+      arenaData = net.arenaData;
+      match = netSetup.match;
+    } else {
+      balance = mergeBalancePatch(await loadJson(BALANCE_URL), settings?.arenaOptions?.balancePatch);   // [C6] workshop loadouts
+      boot.step('sensors', 0.4);
+      match = resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions);
+      arenaData = await loadJson(arenaUrl(match.arena));
+      boot.step('sensors', 0.8);
+    }
+
+    driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
+      : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, () => onHostLost());
+    boot.done('sensors');
+    models = { library, arenaId: match.arena, mechTypes: mechModelTypes(driver.sim, balance, arenaData) };
+
+    // diagnostics / targets: the mech models and the map objects; the game does not wait for them (grey boxes until then), the
+    // start sequence does. A model that cannot be loaded only marks its step "degraded" (ModelLibrary.failed).
+    const modelsFailed = (...keys) => [...library.failed].some((k) => keys.some((p) => k === p || k.startsWith(`${p}:`)));
+    const b = boot;   // the first sequence (a restart makes a new one, which has these steps done already)
+    const watch = (job, id, ...keys) => job.then(() => {
+      if (modelsFailed(...keys)) b.fail(id, new Error(`models: ${[...library.failed].join(', ')}`)); else b.done(id);
+    }).catch((err) => { console.warn('[crew] models not loaded', err); b.fail(id, err); });
+    watch(library.loadMechs(), 'diagnostics', 'catalog', 'mech');
+    watch(library.loadMapObjects(), 'targets', 'catalog', 'map');
+  } catch (err) {
+    bootView.dispose();
+    boot.dispose();
+    driver?.dispose();   // network sessions listen on the lobby's channel
+    library?.dispose();
+    if (audio && !sharedAudio) audio.dispose();
+    root.remove();
+    throw err;
+  }
+  const controls = mergeControls(settings?.controls);
+  const binds = mergeKeybindings(keybindings || KEYBINDINGS);
+  const sim = driver.sim;   // what the view reads (client: the mirror)
+  const isNet = driver.net;
+  const canRestart = !isNet || driver.isHost;
+
   let paused = false;
   let disposed = false;
+  let exiting = false;       // [C9] Exit asked: the systems power down first
+  let failTimer = 0;         // [C9] critical start failure after mounting: the fault stays on screen, then the arena exits
+  let linkDone = false;      // [C9] the "link" step was reported
+  let bootMechTotal = 0;     // [C9] mech model types of the catalog (progress of the diagnostics step)
   let lockLostAt = -Infinity;
   const hudAim = { twist: 0, torsoYaw: 0, markerX: 0, markerY: 0, showHint: false, energy: null };
   const levers = { moveY: 0, turnX: 0, aimX: 0, aimY: 0, fireLeft: false, fireRight: false, center: false };
@@ -174,7 +213,20 @@ export async function mountArena({
 
   const controller = new PlayerController(sim.player.def, ARENA_INPUT.maxAimLeadDeg * DEG_TO_RAD, controls.legsMode);
   controller.reset(sim.player);
+  controller.setAimAssist(AIM_ASSIST, controls.aimAssist);   // [C8] touch / gamepad only (assistActive per frame)
   hudAim.energy = controller.energy;   // the triangle shows the split target (same object, updated in place)
+
+  /** [C9] What the diagnostics show: the real parts of the own mech (health from the sim, names from the active workshop loadout) */
+  function bootDiagnostics() {
+    const data = hangarDataNow();
+    return buildDiagnostics(sim, {
+      energy: controller.energy,
+      loadout: !isNet && data ? playerLoadout(settings, getProgress()) : null,
+      catalog: data?.catalog ?? null,
+      partName,
+    });
+  }
+  boot.setDiagnostics(bootDiagnostics());
 
   /** Energy preset key (balance.energy.presets) -> split target */
   function applyEnergyPreset(name) {
@@ -197,7 +249,7 @@ export async function mountArena({
     input = new InputManager({
       element: inputLayer, keybindings: binds, controls, inputCfg: ARENA_INPUT, layoutCfg: CONTROL_LAYOUT,
       onPointerLockLost: () => {
-        if (paused || sim.phase !== PHASE.PLAYING) return;
+        if (paused || !booted || exiting || sim.phase !== PHASE.PLAYING) return;
         lockLostAt = performance.now();
         pause();
       },
@@ -218,13 +270,15 @@ export async function mountArena({
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
-      onExit: () => { if (!disposed) onExit?.(roundResult()); },   // [C6] round result, read before dispose
+      onExit: () => exitArena(),
     });
+    overlay.root.style.zIndex = String(BOOT_VIEW.overlayZIndex);   // [C9] the cards stay usable above the shutter (round over after a shutdown)
+    input.setEnabled(false);   // [C9] until the shutter has opened (onBooted)
     root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [overlay, touchView, hud, view, input, library, driver]) {
+    for (const part of [overlay, touchView, hud, view, input, bootView, boot, library, driver]) {
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
     if (sharedAudio) audio.reset(); else audio.dispose();
@@ -246,9 +300,17 @@ export async function mountArena({
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', resize);
 
+  // [C8] settings saved while the arena runs (menu over the paused game): aim assist level and legs mode apply at once
+  const offSettings = onSettingsChange((s) => {
+    if (disposed || !s?.controls) return;
+    const c = mergeControls(s.controls);
+    if (c.aimAssist !== controls.aimAssist) { controls.aimAssist = c.aimAssist; controller.setAimAssist(AIM_ASSIST, c.aimAssist); }
+    if (c.legsMode !== controls.legsMode) { controls.legsMode = c.legsMode; controller.setLegsMode(c.legsMode); }
+  });
+
   // ---------------------------------------------------------------- pause / round
   function pause() {
-    if (paused || disposed || ended) return;
+    if (paused || disposed || ended || !booted || exiting) return;
     paused = true;
     input.setEnabled(false);
     input.exitPointerLock();
@@ -280,9 +342,61 @@ export async function mountArena({
     overlay.hide();
     roundOverShown = false;
     paused = false;
-    input.setEnabled(true);
+    startBoot();                  // [C9] the systems wake up again (short); the input comes on when the shutter has opened
     input.requestPointerLock();   // fails outside a user gesture (a client's new round): the hint asks for a click
     frameGate.reset();
+  }
+
+  // ---------------------------------------------------------------- [C9] cockpit start / power-down
+  /** The shutter has opened: the player may act */
+  function onBooted() {
+    booted = true;
+    input.setEnabled(true);
+    input.requestPointerLock();
+    frameGate.reset();
+    driver.resync();
+    needsDraw = true;
+  }
+
+  /** A critical step failed after mounting (the network link): the fault stays on the overlay, then the arena exits */
+  function onBootFailed(err) {
+    console.error('[crew] cockpit start failed', err);
+    input.setEnabled(false);
+    input.exitPointerLock();
+    failTimer = setTimeout(() => { failTimer = 0; if (!disposed) onExit?.(); }, BOOT_TIMING.failExitSeconds * MS);
+  }
+
+  /** Follows one start sequence: onBooted when its shutter has opened, onBootFailed after a critical failure */
+  function watchBoot(seq) {
+    seq.finish().then((ok) => { if (ok && seq === boot && !disposed) onBooted(); },
+      (err) => { if (seq === boot && !disposed) onBootFailed(err); });
+  }
+
+  /** A new round after a power-down: a fresh, short start (everything is loaded already) */
+  function startBoot() {
+    booted = false;
+    input.setEnabled(false);
+    bootView.dispose();
+    boot.dispose();
+    boot = new BootSequence({ net: isNet, timing: { ...BOOT_TIMING, minSeconds: BOOT_TIMING.restartMinSeconds } });
+    for (const s of BOOT_STEPS) boot.done(s.id);
+    boot.setDiagnostics(bootDiagnostics());
+    bootView = new BootView(root, boot, { t: tr });
+    watchBoot(boot);
+    needsDraw = true;
+  }
+
+  /** Exit: single player / host power the systems down first (the shutter closes), then onExit(result of the round) */
+  function exitArena() {
+    if (disposed || exiting) return;
+    const result = roundResult();   // read before the shutdown (dispose comes after onExit)
+    if (boot.phase !== BOOT_PHASE.OPEN) { onExit?.(result); return; }   // still starting / already powered down: leave at once
+    exiting = true;
+    overlay.hide();
+    input.setEnabled(false);
+    input.exitPointerLock();
+    setRegulationActive(false);
+    boot.shutdown('exit').then(() => { if (!disposed) onExit?.(result); });
   }
 
   /** Restart (pause menu / round over): single player = new round; host = next round for everyone */
@@ -320,9 +434,15 @@ export async function mountArena({
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
-    if (!isNet) { overlay.showRoundOver(sim); return; }
-    overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
-      loseKey: 'net.over.lose' });
+    // [C9] the systems power down first (destroyed: alarm), the result card comes when the shutter is closed
+    const seq = boot;
+    seq.shutdown(sim.player.alive ? 'roundEnd' : 'destroyed').then(() => {
+      if (disposed || seq !== boot || !roundOverShown || exiting) return;   // a new round / exit came first
+      if (!isNet) overlay.showRoundOver(sim);
+      else overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
+        loseKey: 'net.over.lose' });
+      needsDraw = true;
+    });
   }
 
   /** Network client: the match is over for good (host gone or back in the lobby) */
@@ -333,6 +453,7 @@ export async function mountArena({
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
+    if (!booted) boot.fail('link', new Error(tr(key)));   // [C9] lost while the systems were still starting: the fault shows on the overlay
     overlay.showMessage(tr(key));
     needsDraw = true;
   }
@@ -399,7 +520,15 @@ export async function mountArena({
     input.update(dt);
     const a = input.actions;
 
-    if (a.pause && sim.phase === PHASE.PLAYING && !ended && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
+    if (!booted) {
+      // [C9] the systems are starting: report the real progress of what is still loading
+      if (!linkDone && driver.linked) { linkDone = true; boot.done('link'); }
+      if (bootMechTotal === 0) bootMechTotal = library.mechTypeIds().length;   // once: the catalog is known (no array per frame)
+      if (bootMechTotal > 0) boot.step('diagnostics', library.mechTypes.size / bootMechTotal);
+      if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) needsDraw = true;   // the cockpit lives behind the opening shutter
+    }
+
+    if (booted && a.pause && sim.phase === PHASE.PLAYING && !ended && !exiting && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
       if (!paused) pause();
       // PC: Esc in the pause only focuses Continue - resuming needs a click (pointer lock wants a user activation)
       else if (input.pauseFromKeyboard) overlay.focusDefault();
@@ -407,16 +536,21 @@ export async function mountArena({
     }
 
     // single player runs only while playing and not paused; a network match always runs (snapshots, round end)
-    const running = isNet ? !ended : !paused && sim.phase === PHASE.PLAYING;
+    // [C9] until the shutter has opened (and while powering down for Exit) a single player match stands still and the mech
+    // of a network match idles (the match goes on)
+    const running = isNet ? !ended : !paused && booted && !exiting && sim.phase === PHASE.PLAYING;
     if (running) {
-      const steering = !paused && sim.phase === PHASE.PLAYING;
+      const steering = !paused && booted && !exiting && sim.phase === PHASE.PLAYING;
       setRegulationActive(steering);
       if (steering && a.energyPreset !== null) applyEnergyPreset(a.energyPreset);
       const prevYaw = controller.torsoYaw;
       const prevPitch = controller.pitch;
       const ahead = driver.begin(dt);
       controller.predictLegs(sim.player, a, ahead);
-      if (steering && sim.player.alive) controller.update(dt, a);   // a wreck no longer turns its torso
+      // [C8] aim assist for touch and gamepad, never while the mouse is captured (pointer lock): the mouse aims by itself
+      controller.assistActive = !input.isPointerLocked() && (input.touchActive || input.gamepadActive());
+      if (steering && sim.player.alive) controller.update(dt, a, sim);   // a wreck no longer turns its torso
+      else controller.clearAssist();
       const after = driver.run(steering ? fillFromInput : fillIdle, onTick);
       if (driver.takeNewRound?.()) resetRound();   // network client: the host started the next round
       controller.predictLegs(sim.player, a, after);   // legs at the present again, after the ticks
@@ -453,18 +587,23 @@ export async function mountArena({
 
   input.requestPointerLock();   // works only if mounting followed a click (Play button); otherwise the hint asks for one
   frameGate.reset();
+  watchBoot(boot);   // [C9] the input comes on when the shutter has opened
   raf = requestAnimationFrame(frame);
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     cancelAnimationFrame(raf);
+    clearTimeout(failTimer);
+    bootView.dispose();   // [C9]
+    boot.dispose();
     if (pump) { clearInterval(pump); pump = 0; }
     for (const off of lobbyUnsubs) off();
     lobbyUnsubs.length = 0;
     driver.dispose();   // network: stops listening on the lobby's channel (the lobby itself stays for the next match)
     window.removeEventListener('resize', resize);
     window.removeEventListener('orientationchange', resize);
+    offSettings();   // [C8]
     document.removeEventListener('visibilitychange', onVisibility);
     setRegulationActive(false);
     input.dispose();

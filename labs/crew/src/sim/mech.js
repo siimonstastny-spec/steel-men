@@ -87,6 +87,7 @@ export function createMech(spawn, index) {
     speed: 0, sprinting: false, throttle: 0, turn: 0,
     strafeSpeed: 0, strafe: 0,   // side-step velocity (m/s, + = right of the legs) and its command
     partHp: def.parts.map((p) => p.hp),
+    armShieldHp: def.mounts.map((mt) => mt.shieldHp),   // arm shield HP per mount (block C8; 0 = none / broken)
     hp: def.maxHp, maxHp: def.maxHp,
     mobility: 1,          // leg speed share (damaged legs)
     turnShare: 1,         // leg turn rate share (damaged legs)
@@ -131,6 +132,7 @@ export function resetMech(m) {
   m.speed = 0; m.sprinting = false; m.throttle = 0; m.turn = 0;
   m.strafeSpeed = 0; m.strafe = 0;
   for (let i = 0; i < def.parts.length; i++) m.partHp[i] = def.parts[i].hp;
+  for (let i = 0; i < def.mounts.length; i++) m.armShieldHp[i] = def.mounts[i].shieldHp;
   m.hp = m.maxHp = def.maxHp;
   m.mobility = 1; m.turnShare = 1;
   m.heat = 0; m.overheated = false;
@@ -215,7 +217,7 @@ export function stepMechBody(sim, p, cmd, dt) {
     // wreck: no motion; heat still bleeds off (nothing reads it, but the state stays tidy)
     p.speed = 0; p.sprinting = false; p.throttle = 0; p.turn = 0; p.strafeSpeed = 0; p.strafe = 0;
     stopBeams(sim, p);
-    p.heat = Math.max(0, p.heat - h.dissipationPerSec * dt);
+    p.heat = Math.max(0, p.heat - h.dissipationPerSec * m.cooling * dt);
     return;
   }
 
@@ -249,8 +251,8 @@ export function stepMechBody(sim, p, cmd, dt) {
   p.pitch = approach(p.pitch, clamp(num(cmd.aimPitch), -m.pitchDown, m.pitchUp), m.pitchRate * dt);
   updateFrames(p);
 
-  // heat: dissipation (x the weapons energy's cooling), sprint load, overheat / recovery
-  p.heat -= h.dissipationPerSec * p.coolFactor * dt;
+  // heat: dissipation (x the weapons energy's cooling x the torso's coolingFactor, C8), sprint load, overheat / recovery
+  p.heat -= h.dissipationPerSec * p.coolFactor * m.cooling * dt;
   if (p.sprinting && p.speed > m.walkSpeed * p.mobility) p.heat += m.sprintHeatPerSec * dt;
   if (p.heat < 0) p.heat = 0;
   checkHeat(sim, p);

@@ -4,16 +4,27 @@
 // stretches between them. The movement lever tilts with the throttle / turn input, the weapon stick with the aim
 // motion; the two big trigger buttons (left / right arm) sink on a shot. Positions come from the control layout, so
 // every lever / trigger sits exactly under its touch zone.
+// Block C10: the instrument screens (heat, energy triangle, shield + schematic, radar) sit on a panel in the centre gap
+// (or split above the side consoles on narrow aspect ratios, cockpit/screens.js layoutScreens): one atlas
+// CanvasTexture painted by the HUD's CockpitInstruments, all screens in one merged quad mesh = one draw call; the
+// texture is re-uploaded only when the painter bumped screens.version. Parts carry fixed node names (console_legs,
+// console_torso, console_center, lever_legs, lever_torso, trigger_L, trigger_R, button_center, bezel_0/1, screens) -
+// see docs/notes/c10-blender-spec.md.
 
 import * as THREE from 'three';
-import { DEG_TO_RAD, approach, clamp } from '../sim/math.js';
+import { DEG_TO_RAD, approach, clamp, lerp } from '../sim/math.js';
+import { layoutScreens } from './cockpit/screens.js';
+
+const QUAD_VERTS = 4;
+const QUAD_INDEX = [0, 2, 1, 2, 3, 1];
 
 export class CockpitConsole {
   /**
    * @param {object} cfg     COCKPIT_CONSOLE
    * @param {object} layout  control layout (controlLayout.js), updated in place on resize
+   * @param {{ screens?: object }} [opts]  screens = CockpitScreens (cockpit/screens.js); without it no screen panel
    */
-  constructor(cfg, layout) {
+  constructor(cfg, layout, { screens = null } = {}) {
     this.cfg = cfg;
     this.layout = layout;
     this.scene = new THREE.Scene();
@@ -51,6 +62,23 @@ export class CockpitConsole {
     for (const t of this.triggers) t.rotation.x = Math.PI / 2;
     this.centerButton = mesh(this.cyl, this.mat.button);
     this.centerButton.rotation.x = Math.PI / 2;
+    this.panelMove.name = 'console_legs';
+    this.panelWeapon.name = 'console_torso';
+    this.panelCenter.name = 'console_center';
+    this.moveLever.base.name = 'lever_legs';
+    this.moveLever.pivot.name = 'lever_legs_pivot';
+    this.weaponLever.base.name = 'lever_torso';
+    this.weaponLever.pivot.name = 'lever_torso_pivot';
+    this.triggers[0].name = 'trigger_L';
+    this.triggers[1].name = 'trigger_R';
+    this.centerButton.name = 'button_center';
+
+    // instrument screens (block C10)
+    this.screens = screens;
+    this.bezels = [];
+    this.screenMesh = null;
+    this.texVersion = -1;
+    if (screens) this.buildScreens(mesh);
 
     // animated state
     this.moveX = 0; this.moveY = 0; this.aimX = 0; this.aimY = 0;
@@ -58,6 +86,78 @@ export class CockpitConsole {
     this.pressLevel = [-1, -1];
     this.centerPressed = false;
     this.u = 1;
+  }
+
+  /** Bezel panels + one merged quad mesh for every screen; uv = the screen's atlas rect (fixed) */
+  buildScreens(mesh) {
+    const s = this.screens;
+    const ids = s.cfg.order;
+    for (let i = 0; i < s.groups.length; i++) {
+      const b = mesh(this.box, this.mat.top);
+      b.name = `bezel_${i}`;
+      b.visible = false;
+      this.bezels.push(b);
+    }
+    this.screenTex = new THREE.CanvasTexture(s.canvas);
+    this.screenTex.colorSpace = THREE.SRGBColorSpace;
+    this.screenTex.generateMipmaps = false;
+    this.screenTex.minFilter = THREE.LinearFilter;
+    this.screenMat = new THREE.MeshBasicMaterial({ map: this.screenTex, toneMapped: false });
+    const geo = new THREE.BufferGeometry();
+    const n = ids.length * QUAD_VERTS;
+    this.screenPos = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+    this.screenPos.setUsage(THREE.DynamicDrawUsage);
+    const uv = new Float32Array(n * 2);
+    const index = [];
+    const cw = s.canvas.width, ch = s.canvas.height;
+    ids.forEach((id, q) => {
+      const a = s.atlas[id];
+      const u0 = a.x / cw, u1 = (a.x + a.w) / cw;
+      const v1 = 1 - a.y / ch, v0 = 1 - (a.y + a.h) / ch;   // canvas y down, texture v up (flipY)
+      // vertex order: top-left, top-right, bottom-left, bottom-right
+      uv.set([u0, v1, u1, v1, u0, v0, u1, v0], q * QUAD_VERTS * 2);
+      for (const k of QUAD_INDEX) index.push(q * QUAD_VERTS + k);
+    });
+    geo.setAttribute('position', this.screenPos);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    this.screenGeo = geo;
+    this.screenMesh = new THREE.Mesh(geo, this.screenMat);
+    this.screenMesh.name = 'screens';
+    this.screenMesh.frustumCulled = false;
+    this.scene.add(this.screenMesh);
+  }
+
+  /** Lays the screens out (cockpit/screens.js) and moves the bezels / quads there */
+  placeScreens(w, h, depth) {
+    const s = this.screens;
+    layoutScreens(s, w, h, this.layout, this.cfg);
+    const bezelDepth = s.cfg.bezelDepth * this.u;
+    const z0 = depth / 2;   // bezels stand on the console front
+    s.groups.forEach((g, i) => {
+      const b = this.bezels[i];
+      b.visible = g.on;
+      if (g.on) this.placeBox(b, g.x, g.y, g.w, g.h, bezelDepth, 0);
+      b.position.z = z0 + bezelDepth / 2;
+    });
+    const zq = z0 + bezelDepth + 1;
+    const pos = this.screenPos.array;
+    s.cfg.order.forEach((id, q) => {
+      const r = s.rects[id];
+      const o = q * QUAD_VERTS * 3;
+      const x0 = r.on ? r.x : 0, x1 = r.on ? r.x + r.w : 0;
+      const y0 = r.on ? -r.y : 0, y1 = r.on ? -(r.y + r.h) : 0;
+      pos[o] = x0; pos[o + 1] = y0; pos[o + 2] = zq;
+      pos[o + 3] = x1; pos[o + 4] = y0; pos[o + 5] = zq;
+      pos[o + 6] = x0; pos[o + 7] = y1; pos[o + 8] = zq;
+      pos[o + 9] = x1; pos[o + 10] = y1; pos[o + 11] = zq;
+    });
+    this.screenPos.needsUpdate = true;
+  }
+
+  /** Screen brightness 0..1 (block C9 start sequence: the screens come up with the reactor) */
+  setScreenPower(k) {
+    if (this.screenMat) this.screenMat.color.setScalar(lerp(this.screens.cfg.powerOff, 1, clamp(k, 0, 1)));
   }
 
   makeLever(knobMat, grip) {
@@ -108,6 +208,7 @@ export class CockpitConsole {
     this.placeButton(this.triggers[1], L.fireRight, depth);
     this.placeButton(this.centerButton, L.centerTorso, depth);
     this.pressLevel[0] = this.pressLevel[1] = -1;   // re-apply the press scale on the next update
+    if (this.screens) this.placeScreens(w, h, depth);
   }
 
   /** Box from screen rect (x, y = top-left in CSS px), front face at z = depth / 2 (+ layer for strips) */
@@ -148,6 +249,10 @@ export class CockpitConsole {
    */
   update(dt, input) {
     const c = this.cfg;
+    if (this.screens && this.screens.version !== this.texVersion) {
+      this.texVersion = this.screens.version;
+      this.screenTex.needsUpdate = true;
+    }
     const k = c.leverFollowPerSec * dt;
     this.moveX = approach(this.moveX, input.turnX, k);
     this.moveY = approach(this.moveY, input.moveY, k);
@@ -191,6 +296,11 @@ export class CockpitConsole {
     this.cyl.dispose();
     this.stickGeo.dispose();
     for (const m of Object.values(this.mat)) m.dispose();
+    if (this.screenMesh) {
+      this.screenGeo.dispose();
+      this.screenMat.dispose();
+      this.screenTex.dispose();
+    }
     this.scene.clear();
   }
 }

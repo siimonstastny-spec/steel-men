@@ -11,16 +11,29 @@
 // The screen owns the transport and the lobby: they live on through the match (the arena's sessions use the lobby's
 // channel) and the screen shows the lobby again when it is opened after the match. Leaving the screen outside a
 // match (Back, Esc) leaves the room. Errors: t(err.i18nKey).
+//
+// Block C7c: the menu view lists public rooms (src/net/LobbyDirectory.js; Join without typing the code, Refresh);
+// the code stays as the second way in. The host picks public (announced while the lobby is open, default) or
+// private (code only). Every player brings its active workshop loadout (lobby presence); the host validates it at
+// start, onStart gets the balance patched with the accepted loadouts (matchSetup.startBalance).
 
-import { NET, NET_LOBBY, NET_UI } from '../config.js';
+import { NET, NET_DIRECTORY, NET_LOBBY, NET_UI } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { createTransport } from '../net/transports/index.js';
 import { Lobby, normalizeCode } from '../net/Lobby.js';
-import { dataFingerprint, maxTeamSize, slotActive, slotTeam } from '../net/matchSetup.js';
+import { LobbyAnnouncer, LobbyDirectory } from '../net/LobbyDirectory.js';
+import { dataFingerprint, maxTeamSize, slotActive, slotTeam, startBalance } from '../net/matchSetup.js';
 import { resolveMatch } from '../sim/match.js';
+import { getProgress } from '../core/Profile.js';
+import { loadLoadoutData } from '../loadout/data.js';
+import { activeUsable } from '../loadout/progress.js';
 import { esc } from './HangarFormat.js';
 
 const VIEW = Object.freeze({ MENU: 'menu', BUSY: 'busy', LOBBY: 'lobby' });
+// room code in the lobby: big, monospace, selectable (read out to friends). Own style: .menu-title is hidden outside
+// the home screen (menu.css)
+const ROOM_CODE_STYLE = 'margin:4px 0 14px;font-family:ui-monospace,Consolas,monospace;font-size:clamp(34px,7vw,56px);'
+  + 'font-weight:700;letter-spacing:0.25em;line-height:1.1;color:var(--menu-accent);user-select:all;';
 
 async function loadJson(url) {
   const res = await fetch(url);
@@ -62,7 +75,21 @@ export class NetScreen {
     this.attempt = 0;           // +1 per connect / leave: a late connection result of an old attempt is dropped
     this.data = null;           // { balance, arenaData, mode } of the lobby's mode
     this.dataError = '';
+    this.catalog = null;        // workshop catalog (loadouts); null = not loaded / failed (everyone gets default mechs)
+    this.catalogJob = null;
+    this.isPublic = NET_DIRECTORY.defaultPublic;   // host: room listed in the public game list
+    this.directory = null;      // LobbyDirectory while the menu view is shown
+    this.dirOff = null;
+    this.dirJob = 0;            // +1 per directory create / drop: a late create result is dropped
+    this.dirWanted = false;
+    this.dirFailed = false;     // the list cannot run here (no WebSocket / crypto / library)
+    this.announcer = null;      // LobbyAnnouncer while a public room's lobby is open (host)
+    this.annJob = 0;
+    this.annWanted = false;
+    this.annSig = '';
     this.renderedKey = '';
+    this.listBox = null;        // the public list's box element and its last html (#renderList)
+    this.listKey = '';
     this.el = null;
     this.onClick = (e) => this.#onClick(e);
     this.onInput = (e) => this.#onInput(e);
@@ -98,11 +125,13 @@ export class NetScreen {
   close() {
     this.isOpen = false;
     if (!this.inMatch) this.#leave();
+    this.#syncDirectory();
   }
 
   dispose() {
     this.isOpen = false;
     this.#leave();
+    this.#syncDirectory();
     if (this.el) {
       this.el.removeEventListener('click', this.onClick);
       this.el.removeEventListener('input', this.onInput);
@@ -120,8 +149,10 @@ export class NetScreen {
       const data = await this.#loadData(NET_LOBBY.netModes[0]);
       const transport = await this.#transport();
       if (attempt !== this.attempt) return;
+      await this.#loadCatalog();
+      if (attempt !== this.attempt) return;
       const lobby = await Lobby.host(transport, { name: this.name, mode: data.mode, sizes: [NET_LOBBY.defaultTeamSize,
-        NET_LOBBY.defaultTeamSize] });
+        NET_LOBBY.defaultTeamSize], loadout: this.#myLoadout() });
       if (attempt !== this.attempt) { lobby.dispose(); return; }   // cancelled meanwhile
       this.#enterLobby(lobby);
     } catch (err) {
@@ -135,11 +166,18 @@ export class NetScreen {
     if (!code) { this.error = t('net.error.badCode'); this.renderedKey = ''; this.#render(); return; }
     const attempt = this.#busy('net.status.waiting');
     try {
+      this.#loadCatalog();   // started before the lobby view: Ready stays disabled until the loadout can go to presence
       const transport = await this.#transport();
       if (attempt !== this.attempt) return;
-      const lobby = await Lobby.join(transport, code, { name: this.name });
+      const lobby = await Lobby.join(transport, code, { name: this.name, loadout: this.#myLoadout() });
       if (attempt !== this.attempt) { lobby.dispose(); return; }   // cancelled meanwhile
       this.#enterLobby(lobby);
+      // the loadout goes to presence once the catalog is there (Ready waits for the data, so the host has it at start)
+      this.#loadCatalog().then(() => {
+        if (this.lobby !== lobby) return;
+        lobby.setLoadout(this.#myLoadout());
+        this.#render();
+      });
       this.#loadData(lobby.state?.mode ?? NET_LOBBY.netModes[0]).catch((err) => {
         this.dataError = errorText(err);
         this.renderedKey = '';
@@ -170,18 +208,42 @@ export class NetScreen {
     return this.data;
   }
 
+  /**
+   * Workshop catalog (shared loader of the hangar, src/loadout/data.js); resolves null when it cannot be loaded
+   * (network play goes on with the default mechs). Never rejects.
+   */
+  #loadCatalog() {
+    if (this.catalog) return Promise.resolve(this.catalog);
+    this.catalogJob ??= loadLoadoutData().then((d) => {
+      this.catalog = d.catalog;
+      return this.catalog;
+    }).catch((err) => {
+      console.warn('[crew] net: workshop data not loaded, default mechs', err);
+      this.catalogJob = null;   // next lobby tries again
+      return null;
+    });
+    return this.catalogJob;
+  }
+
+  /** The active workshop loadout when it is usable (valid, owned), else null (= the mode's default mech) */
+  #myLoadout() {
+    const progress = getProgress();
+    return this.catalog && progress?.active && activeUsable(progress, this.catalog) ? progress.active : null;
+  }
+
   #enterLobby(lobby) {
     this.lobby = lobby;
     this.view = VIEW.LOBBY;
     this.error = '';
     this.status = '';
     this.lobbyOffs.push(
-      lobby.on('state', () => { if (this.isOpen) this.#render(); }),
+      lobby.on('state', () => { this.#syncAnnouncer(); if (this.isOpen) this.#render(); }),
       lobby.on('start', (start) => this.#started(start)),
       lobby.on('error', (key) => this.#lobbyError(key)),
     );
     this.renderedKey = '';
     this.#render();
+    this.#syncAnnouncer();
   }
 
   #lobbyError(key) {
@@ -205,12 +267,19 @@ export class NetScreen {
         data = { balance, arenaData: await loadJson(arenaUrl(start.arena)), mode: start.mode, arena: start.arena };
         this.data = data;
       }
-      if (dataFingerprint(data.balance, data.arenaData) !== start.dataHash) {
+      // [C7c] loadouts of the payload -> patched balance (the host has its catalog already: no await before onStart,
+      // which must stay inside the host's click)
+      const catalog = this.catalog ?? (start.mechs.some((m) => m.loadout) && !lobby.isHost ? await this.#loadCatalog() : null);
+      if (!catalog && start.mechs.some((m) => m.loadout)) {   // the host sent loadouts, our workshop data did not load
+        throw Object.assign(new Error('net.error.workshopData'), { i18nKey: 'net.error.workshopData' });
+      }
+      const balance = startBalance(data.balance, catalog, start);
+      if (dataFingerprint(balance, data.arenaData) !== start.dataHash) {
         throw Object.assign(new Error('net.error.dataMismatch'), { i18nKey: 'net.error.dataMismatch' });
       }
       if (this.lobby !== lobby) return;   // left meanwhile
       this.inMatch = true;
-      const res = this.onStart?.({ lobby, start, balance: data.balance, arenaData: data.arenaData });
+      const res = this.onStart?.({ lobby, start, balance, arenaData: data.arenaData });
       res?.catch?.((err) => {   // the arena did not start (the call itself stays synchronous for the host's click)
         this.inMatch = false;
         this.error = errorText(err);
@@ -228,7 +297,7 @@ export class NetScreen {
     const lobby = this.lobby;
     if (!lobby?.isHost || !this.data) return;
     const round = (lobby.startedRound % NET_LOBBY.maxRound) + 1;
-    const res = lobby.start({ balance: this.data.balance, arenaData: this.data.arenaData, round });
+    const res = lobby.start({ balance: this.data.balance, arenaData: this.data.arenaData, catalog: this.catalog, round });
     if (res.error) { this.error = t(res.error); this.renderedKey = ''; this.#render(); }
   }
 
@@ -262,8 +331,73 @@ export class NetScreen {
     if (this.isOpen) this.#render();
   }
 
+  // ---------------------------------------------------------------- public game list (block C7c)
+
+  /** Viewer of the public list: runs while the menu view is shown (called after every render and on close) */
+  #syncDirectory() {
+    const want = this.isOpen && this.view === VIEW.MENU;
+    if (want === this.dirWanted) return;
+    this.dirWanted = want;
+    const job = ++this.dirJob;
+    if (!want) { this.#dropDirectory(); return; }
+    this.dirFailed = false;
+    LobbyDirectory.create().then((dir) => {
+      if (!dir) {   // no WebSocket / crypto / library: the list says it is unavailable
+        if (job === this.dirJob) { this.dirFailed = true; this.#renderList(); }
+        return;
+      }
+      if (job !== this.dirJob) { dir.dispose(); return; }
+      this.directory = dir;
+      this.dirOff = dir.onChange(() => { if (this.isOpen) this.#renderList(); });
+      this.#renderList();
+    }).catch((err) => console.warn('[crew] net: game list failed', err));
+  }
+
+  #dropDirectory() {
+    this.dirOff?.();
+    this.dirOff = null;
+    this.directory?.dispose();
+    this.directory = null;
+  }
+
+  /** Info of the own room for the announcer (null = nothing to announce) */
+  #announceInfo() {
+    const st = this.lobby?.state;
+    if (!this.lobby?.isHost || !st || st.started) return null;
+    const n = st.slots.filter((s) => s.peerId && slotActive(s.slot, st.sizes)).length;
+    return { code: st.code, host: this.lobby.name, mode: st.mode, a: st.sizes[0], b: st.sizes[1], n };
+  }
+
+  /** Host: announce a public room while its lobby is open (not during a match, not when private) */
+  #syncAnnouncer() {
+    const lobby = this.lobby;
+    const want = !!lobby?.isHost && this.isPublic && this.view === VIEW.LOBBY && !lobby.state?.started;
+    if (want !== this.annWanted) {
+      this.annWanted = want;
+      const job = ++this.annJob;
+      this.annSig = '';
+      if (!want) {
+        this.announcer?.close().catch(() => {});   // tells the lists the room is gone
+        this.announcer = null;
+        return;
+      }
+      LobbyAnnouncer.create(() => this.#announceInfo()).then((ann) => {
+        if (!ann) return;
+        if (job !== this.annJob) { ann.dispose(); return; }
+        this.announcer = ann;
+      }).catch((err) => console.warn('[crew] net: announcer failed', err));
+      return;
+    }
+    if (!want || !this.announcer) return;
+    const i = this.#announceInfo();
+    const sig = i ? `${i.host}|${i.mode}|${i.a}|${i.b}|${i.n}` : '';
+    if (sig !== this.annSig) { this.annSig = sig; this.announcer.update(); }
+  }
+
   /** Leaves the room and closes the transport */
   #leave() {
+    this.view = VIEW.MENU;    // the announcer below sees the lobby is gone
+    this.#syncAnnouncer();
     for (const off of this.lobbyOffs) off();
     this.lobbyOffs.length = 0;
     try { this.lobby?.dispose(); } catch (err) { console.error('[crew] lobby dispose failed', err); }
@@ -285,6 +419,8 @@ export class NetScreen {
     if (action === 'back') { this.#leave(); this.navigate('home'); return; }
     if (action === 'host') { this.#host(); return; }
     if (action === 'join') { this.#join(); return; }
+    if (action === 'joinListed') { this.code = btn.dataset.code ?? ''; this.#join(); return; }
+    if (action === 'refresh') { this.directory?.refresh(); return; }
     if (action === 'leave') { this.#leave(); this.view = VIEW.MENU; this.error = ''; this.renderedKey = ''; this.#render(); return; }
     if (action === 'cancel') { this.#leave(); this.view = VIEW.MENU; this.renderedKey = ''; this.#render(); return; }
     if (!lobby) return;
@@ -301,6 +437,7 @@ export class NetScreen {
     const v = e.target.value;
     if (f === 'name') { this.name = v; saveName(v); return; }   // no re-render while typing
     if (f === 'code') { this.code = v; return; }
+    if (f === 'visibility') { this.isPublic = v === 'public'; this.#syncAnnouncer(); return; }
     const lobby = this.lobby;
     if (!lobby?.isHost || e.type !== 'change') return;
     const st = lobby.state;
@@ -317,9 +454,42 @@ export class NetScreen {
     if (this.view === VIEW.LOBBY && this.lobby?.state) html = this.#lobbyHtml();
     else if (this.view === VIEW.BUSY) html = this.#busyHtml();
     else html = this.#menuHtml();
-    if (html === this.renderedKey) return;   // unchanged (the lobby state is republished periodically)
-    this.renderedKey = html;
-    this.el.innerHTML = html;
+    if (html !== this.renderedKey) {   // unchanged (the lobby state is republished periodically): keep the DOM
+      this.renderedKey = html;
+      this.el.innerHTML = html;
+    }
+    this.#syncDirectory();
+    this.#renderList();
+  }
+
+  /** The public list box only (a list change must not redraw the inputs the player is typing into) */
+  #renderList() {
+    const box = this.view === VIEW.MENU ? this.el?.querySelector('[data-net-list]') : null;
+    if (!box) { this.listBox = null; return; }
+    const html = this.#listHtml();
+    if (box === this.listBox && html === this.listKey) return;
+    this.listBox = box;
+    this.listKey = html;
+    box.innerHTML = html;
+  }
+
+  #listHtml() {
+    const dir = this.directory;
+    const state = dir ? dir.state() : (this.dirWanted && !this.dirFailed ? 'connecting' : 'offline');
+    const entries = dir ? dir.entries() : [];
+    let status = '';
+    if (state === 'offline') status = t('net.list.offline');
+    else if (entries.length === 0) status = t(state === 'connecting' ? 'net.list.connecting' : 'net.list.empty');
+    const rows = entries.map((e) => {
+      const mode = t(`menu.mode.${e.mode}`);
+      const host = e.host || t('net.list.unnamed');
+      const note = !e.compatible ? t('net.list.incompatible') : (e.full ? t('net.list.full') : '');
+      const can = e.compatible && !e.full;
+      return `<div class="setting-row"><span>${esc(host)}</span>
+        <span class="menu-muted">${esc(t('net.list.info', { mode, n: e.n, max: e.max, a: e.a, b: e.b }))}${note ? ` ${esc(note)}` : ''}</span>
+        <button class="menu-btn" data-net="joinListed" data-code="${esc(e.code)}"${can ? '' : ' disabled'}>${t('net.menu.join')}</button></div>`;
+    }).join('');
+    return `${rows}${status ? `<p class="menu-muted">${esc(status)}</p>` : ''}`;
   }
 
   #errorHtml() {
@@ -331,9 +501,13 @@ export class NetScreen {
       <h2>${t('net.menu.title')}</h2>
       <label class="setting-row"><span>${t('net.menu.name')}</span>
         <input type="text" data-net-field="name" maxlength="${NET_LOBBY.nameMaxLength}" value="${esc(this.name)}" autocomplete="off"></label>
+      ${this.#visibilityHtml()}
       <div class="menu-actions">
         <button class="menu-btn primary" data-net="host">${t('net.menu.host')}</button>
       </div>
+      <p class="row-label">${t('net.list.title')}</p>
+      <div data-net-list></div>
+      <div class="menu-actions"><button class="menu-btn" data-net="refresh">${t('net.list.refresh')}</button></div>
       <label class="setting-row"><span>${t('net.menu.code')}</span>
         <input type="text" data-net-field="code" maxlength="${NET.codeLength + 2}" value="${esc(this.code)}"
           autocomplete="off" autocapitalize="characters"></label>
@@ -342,6 +516,13 @@ export class NetScreen {
         <button class="menu-btn primary" data-net="join">${t('net.menu.join')}</button>
       </div>
       ${this.#errorHtml()}`;
+  }
+
+  /** Host choice: public (in the game list) or private (code only) */
+  #visibilityHtml() {
+    const opt = (v, key) => `<option value="${v}"${(v === 'public') === this.isPublic ? ' selected' : ''}>${t(key)}</option>`;
+    return `<label class="setting-row"><span>${t('net.menu.visibility')}</span><select data-net-field="visibility">
+      ${opt('public', 'net.menu.public')}${opt('private', 'net.menu.private')}</select></label>`;
   }
 
   #busyHtml() {
@@ -384,16 +565,22 @@ export class NetScreen {
     else if (host) {
       action = `<button class="menu-btn primary" data-net="start"${d && allReady ? '' : ' disabled'}>${t('net.lobby.start')}</button>`;
     } else {
-      action = `<button class="menu-btn primary" data-net="ready">${t(lobby.ready ? 'net.lobby.notReadyAction' : 'net.lobby.readyAction')}</button>`;
+      // ready only once the data (and the workshop catalog: own loadout in presence) are there
+      const canReady = lobby.ready || (d && (this.catalog || !this.catalogJob));
+      action = `<button class="menu-btn primary" data-net="ready"${canReady ? '' : ' disabled'}>${t(lobby.ready ? 'net.lobby.notReadyAction' : 'net.lobby.readyAction')}</button>`;
     }
     const status = !d && !this.dataError ? `<p class="menu-muted">${t('net.lobby.loading')}</p>` : '';
     const dataError = this.dataError ? `<p class="menu-warn">${esc(this.dataError)}</p>` : '';
+    const mech = `<p class="menu-muted">${t(this.#myLoadout() ? 'net.lobby.mechWorkshop' : 'net.lobby.mechDefault')}</p>`;
+    const visibility = host && !st.started ? this.#visibilityHtml() : '';
     return `
       <h2>${t('net.menu.title')}</h2>
       <p class="row-label">${t('net.menu.code')}</p>
-      <p class="menu-title"><strong>${esc(st.code)}</strong></p>
+      <p class="net-room-code" data-net-code style="${ROOM_CODE_STYLE}">${esc(st.code)}</p>
       ${teams}
       ${difficulty}
+      ${visibility}
+      ${mech}
       ${status}${dataError}
       <div class="menu-actions">
         <button class="menu-btn" data-net="leave">${t('net.lobby.leave')}</button>

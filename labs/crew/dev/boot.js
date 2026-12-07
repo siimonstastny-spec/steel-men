@@ -1,0 +1,263 @@
+// STEEL MEN: Crew - test page of block C9 (cockpit start-up): simulated loading (fast / slow / stuck step / failed step / network game),
+// the shutdown (destroyed / round end / exit) and a deterministic self-test of BootSequence (no DOM, fake time). Open dev/boot.html
+// through the local server (port 8090). Texts below are the proposed i18n texts (docs/notes/c9-boot.md); the real keys are added by the coordinator.
+import { BOOT_DIAGNOSTICS, BOOT_PHASE, BOOT_SOUNDS, BOOT_STEPS, BOOT_TIMING } from '../src/config.js';
+import { BOOT_PART, BOOT_STATE, BootSequence } from '../src/game/BootSequence.js';
+import { BootView } from '../src/view/BootView.js';
+
+const TEXTS = {
+  'boot.title': 'Start systémů kokpitu',
+  'boot.step.reactor': 'Reaktor',
+  'boot.step.diagnostics': 'Diagnostika dílů',
+  'boot.step.sensors': 'Senzory a mapa',
+  'boot.step.targets': 'Identifikace cílů',
+  'boot.step.link': 'Spojení',
+  'boot.energy.shield': 'Štít',
+  'boot.energy.weapons': 'Zbraně',
+  'boot.energy.move': 'Pohyb',
+  'boot.ready': 'Systémy v provozu',
+  'boot.degraded': 'Start s omezením: část systémů neodpovídá',
+  'boot.stalled': 'Stabilizace systémů…',
+  'boot.stalled2': 'Čekám na odezvu systému…',
+  'boot.failed': 'Porucha: {step} {error}',
+  'boot.skip': 'Ťuknutím přeskočíš',
+  'boot.shutdown.destroyed': 'Mech zničen – systémy vypnuty',
+  'boot.shutdown.roundEnd': 'Konec kola – vypínání systémů',
+  'boot.shutdown.exit': 'Odchod – vypínání systémů',
+  'loadout.slot.legs': 'Nohy',
+  'loadout.slot.torso': 'Trup',
+  'loadout.slot.armL': 'Levá ruka',
+  'loadout.slot.armR': 'Pravá ruka',
+};
+const t = (key, params) => {
+  let s = TEXTS[key] ?? key;
+  if (params) for (const [k, v] of Object.entries(params)) s = s.replace(`{${k}}`, String(v));
+  return s;
+};
+
+const DIAGNOSTICS = {
+  parts: [
+    { slot: 'legs', name: 'Basic legs', hp: 1 },
+    { slot: 'torso', name: 'Assault torso', hp: 0.8 },
+    { slot: 'armL', name: 'Cannon', hp: 0.45 },
+    { slot: 'armR', name: 'Rocket pod', hp: 0 },
+  ],
+  energy: { shield: 0.3, weapons: 0.45, move: 0.25 },
+};
+
+const stage = document.getElementById('stage');
+const bar = document.getElementById('bar');
+const status = document.getElementById('status');
+const logLines = [];
+const log = (text, cls = '') => {
+  logLines.push(cls ? `<span class="${cls}">${text}</span>` : text);
+  if (logLines.length > 60) logLines.shift();
+  status.innerHTML = logLines.join('\n');
+  status.scrollTop = status.scrollHeight;
+};
+
+// -------------------------------------------------------------------------------------------------- scenarios (simulated loading)
+
+let boot = null;
+let view = null;
+let timers = [];
+const later = (ms, fn) => { const id = setTimeout(fn, ms); timers.push(id); };
+
+function stop() {
+  timers.forEach(clearTimeout);
+  timers = [];
+  view?.dispose();
+  boot?.dispose();
+  view = null;
+  boot = null;
+}
+
+/** plan: [{ id, ms (duration of the step), from (delay start), stuckAt, stuckMs, fail, failAt }] - a fake loader that reports progress in 10 steps */
+function start(name, { net = false, plan }) {
+  stop();
+  log(`> ${name}`);
+  boot = new BootSequence({ net, onSound: (id) => log(`  sound: ${id}`) });
+  boot.setDiagnostics(DIAGNOSTICS);
+  view = new BootView(stage, boot, { t });
+  const mine = boot;
+  boot.finish().then((ok) => log(`  finish() -> ${ok}`, ok ? 'ok' : ''), (e) => log(`  finish() rejected: ${e.message}`, 'bad'));
+  for (const p of plan) {
+    const slices = 10;
+    let at = p.from ?? 0;
+    for (let i = 1; i <= slices; i++) {
+      const frac = i / slices;
+      const stuck = p.stuckAt != null && frac > p.stuckAt ? (p.stuckMs ?? 0) : 0;
+      const when = at + (p.ms * i) / slices + stuck;
+      later(when, () => {
+        if (mine !== boot) return;
+        if (p.fail && frac >= (p.failAt ?? 0.5)) { mine.fail(p.id, new Error(p.fail)); return; }
+        if (i === slices) mine.done(p.id); else mine.step(p.id, frac);
+      });
+      if (p.fail && frac >= (p.failAt ?? 0.5)) break;
+    }
+  }
+}
+
+const STEP_IDS = BOOT_STEPS.map((s) => s.id);
+const fast = (extra = {}) => STEP_IDS.map((id) => ({ id, ms: 60, ...extra[id] }));
+const slow = (extra = {}) => STEP_IDS.map((id, i) => ({ id, ms: 1500, from: i * 400, ...extra[id] }));
+
+const SCENARIOS = [
+  ['Rychlé načítání (min. 2 s)', () => start('fast', { plan: fast() })],
+  ['Pomalé (~8 s)', () => start('slow', { plan: slow() })],
+  ['Zasekne se 5 s (stabilizace)', () => start('stuck', { plan: slow({ sensors: { stuckAt: 0.4, stuckMs: 5000 } }) })],
+  ['Chyba kroku (kritický)', () => start('critical failure', { plan: slow({ sensors: { fail: 'arena.json 404', failAt: 0.4 } }) })],
+  ['Chyba kroku (nekritický)', () => start('soft failure', { plan: slow({ targets: { fail: 'model missing', failAt: 0.6 } }) })],
+  ['Síťová hra (spojení 6 s)', () => start('network', { net: true, plan: slow({ link: { ms: 6000, from: 800 } }) })],
+];
+
+const SHUTDOWNS = [['Vypnout: zničen', 'destroyed'], ['Vypnout: konec kola', 'roundEnd'], ['Vypnout: odchod', 'exit']];
+
+function shutdown(reason) {
+  if (!boot || !view) { log('shutdown: spusť nejdřív načítání', 'bad'); return; }
+  if (boot.phase !== BOOT_PHASE.OPEN) { log(`shutdown: načítání ještě běží (${boot.phase})`, 'bad'); return; }
+  log(`> shutdown(${reason})`);
+  boot.shutdown(reason).then(() => log('  shutdown resolved (clona zavřena)', 'ok'));
+}
+
+for (const [label, fn] of SCENARIOS) addButton(label, fn);
+bar.appendChild(Object.assign(document.createElement('span'), { className: 'sep' }));
+for (const [label, reason] of SHUTDOWNS) addButton(label, () => shutdown(reason));
+bar.appendChild(Object.assign(document.createElement('span'), { className: 'sep' }));
+addButton('Samotest logiky', () => runSelfTest());
+addButton('Uklidit (dispose)', () => { stop(); log('> dispose: overlay a posluchači pryč'); });
+
+function addButton(label, fn) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.addEventListener('click', fn);
+  bar.appendChild(b);
+}
+
+// -------------------------------------------------------------------------------------------------- self-test (fake time, no DOM)
+
+const FRAME = 1 / 60;
+function run(seq, seconds, until = null) {
+  const n = Math.round(seconds / FRAME);
+  let used = 0;
+  for (let i = 0; i < n; i++) { seq.update(FRAME); used += FRAME; if (until && until()) break; }
+  return used;
+}
+
+async function runSelfTest() {
+  let pass = 0;
+  let fail = 0;
+  const check = (name, cond, detail = '') => {
+    if (cond) { pass++; } else { fail++; log(`  FAIL ${name} ${detail}`, 'bad'); }
+  };
+  const T = BOOT_TIMING;
+  log('> samotest BootSequence');
+
+  // 1. fast loading: lasts at least minSeconds, adds only the hold + shutter on top (nothing else)
+  {
+    const s = new BootSequence();
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));
+    const p = s.finish();
+    const used = run(s, 10, () => s.phase === BOOT_PHASE.OPEN);
+    check('fast: opens', s.phase === BOOT_PHASE.OPEN);
+    check('fast: not shorter than minSeconds', used >= T.minSeconds, `used=${used.toFixed(2)}`);
+    check('fast: nothing prolonged', used <= T.minSeconds + T.readyHoldSeconds + T.shutterSeconds + 0.2, `used=${used.toFixed(2)}`);
+    check('fast: finish() = true', (await p) === true);
+  }
+  // 2. the bar never runs ahead of the real loading
+  {
+    const s = new BootSequence();
+    s.step('reactor', 0.5);
+    run(s, 5);
+    const weight = BOOT_STEPS.filter((x) => !x.netOnly).reduce((a, x) => a + x.weight, 0);
+    check('bar <= real progress', s.model.progress <= (BOOT_STEPS[0].weight * 0.5) / weight + 1e-6, `bar=${s.model.progress.toFixed(3)}`);
+    check('stalled after waiting', s.model.stalled && s.model.stallCycles >= 1);
+    check('not skippable while loading', !s.skip());
+    check('step list marks the first as active', s.model.steps[0].state === BOOT_STATE.ACTIVE);
+  }
+  // 3. skip: only when everything is loaded; the shutter then opens fast
+  {
+    const s = new BootSequence();
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));
+    s.update(FRAME);
+    check('skippable when loaded', s.skippable);
+    s.skip();
+    const used = run(s, 3, () => s.phase === BOOT_PHASE.OPEN);
+    check('skip: opens within the short shutter time', s.phase === BOOT_PHASE.OPEN && used <= T.skipShutterSeconds + 0.1, `used=${used.toFixed(2)}`);
+  }
+  // 4. critical failure: finish() rejects, the sequence stays on the failed step
+  {
+    const s = new BootSequence();
+    const p = s.finish();
+    s.fail('sensors', new Error('boom'));
+    s.update(FRAME);
+    let msg = null;
+    try { await p; } catch (e) { msg = e.message; }
+    check('critical: rejects', msg === 'boom');
+    check('critical: phase failed, step marked', s.phase === BOOT_PHASE.FAILED && s.model.errorStep === 'sensors');
+  }
+  // 5. non-critical failure: orange step, the start goes on
+  {
+    const s = new BootSequence();
+    const p = s.finish();
+    STEP_IDS.filter((id) => id !== 'link' && id !== 'targets').forEach((id) => s.done(id));
+    s.fail('targets', new Error('missing model'));
+    run(s, 10, () => s.phase === BOOT_PHASE.OPEN);
+    check('soft: opens', s.phase === BOOT_PHASE.OPEN && (await p) === true);
+    check('soft: step is warn', s.model.steps.find((x) => x.id === 'targets').state === BOOT_STATE.WARN);
+  }
+  // 6. network: the link step exists only in a network game
+  {
+    const a = new BootSequence({ net: false });
+    const b = new BootSequence({ net: true });
+    check('steps: no link offline', !a.model.steps.some((x) => x.id === 'link'));
+    check('steps: link online', b.model.steps.some((x) => x.id === 'link'));
+  }
+  // 7. diagnostics states from hp
+  {
+    const s = new BootSequence();
+    s.setDiagnostics(DIAGNOSTICS);
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));
+    run(s, 10, () => s.phase === BOOT_PHASE.OPEN);
+    const st = s.model.parts.map((p) => p.state).join(',');
+    check('diagnostics: ok,ok,warn,bad', st === [BOOT_PART.OK, BOOT_PART.OK, BOOT_PART.WARN, BOOT_PART.BAD].join(','), st);
+    check('diagnostics: thresholds from config', DIAGNOSTICS.parts[1].hp >= BOOT_DIAGNOSTICS.okShare);
+  }
+  // 8. shutdown: lights go out, alarm only when destroyed, sounds, the promise resolves after the shutter closes
+  for (const reason of ['destroyed', 'roundEnd']) {
+    const sounds = [];
+    const s = new BootSequence({ onSound: (id) => sounds.push(id) });
+    s.setDiagnostics(DIAGNOSTICS);
+    STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));
+    run(s, 10, () => s.phase === BOOT_PHASE.OPEN);
+    let closed = false;
+    const p = s.shutdown(reason).then(() => { closed = true; });
+    s.update(FRAME);
+    check(`shutdown ${reason}: alarm flag`, s.model.alarm === (reason === 'destroyed'));
+    run(s, T.shutdownSeconds + T.shutterCloseSeconds + 1, () => s.phase === BOOT_PHASE.OFF);
+    await p;
+    check(`shutdown ${reason}: off, dark, closed`, closed && s.phase === BOOT_PHASE.OFF && s.model.lights === 0 && s.model.shutter === 0);
+    check(`shutdown ${reason}: sounds`, sounds.includes(BOOT_SOUNDS.shutdown) && sounds.includes(BOOT_SOUNDS.shutterClose)
+      && sounds.includes(BOOT_SOUNDS.alarm) === (reason === 'destroyed') && sounds.filter((x) => x === BOOT_SOUNDS.shutterClose).length === 1);
+  }
+  // 9. dispose before the end: finish() resolves false
+  {
+    const s = new BootSequence();
+    const p = s.finish();
+    s.dispose();
+    check('dispose: finish() = false', (await p) === false);
+  }
+  // 10. long frame (hidden tab) does not jump
+  {
+    const s = new BootSequence();
+    s.update(5);
+    check('maxDt: a huge frame counts as maxDt', s.model.time <= T.maxDt + 1e-9);
+  }
+  log(`  samotest: ${pass} OK, ${fail} FAIL`, fail ? 'bad' : 'ok');
+}
+
+log('Dev stránka C9. Vyber scénář nahoře; po otevření clony zkus „Vypnout…“. Ťuknutí / klávesa přeskočí animaci, když je vše načteno.');
+log(`Kroky: ${STEP_IDS.join(' → ')}; minimum ${BOOT_TIMING.minSeconds} s. Hustotu efektů přepneš v nastavení grafiky (efekty 100 % / 50 % / nízké).`);
+window.steelMenCrewBoot = { start, stop, runSelfTest, get boot() { return boot; } };
+runSelfTest();

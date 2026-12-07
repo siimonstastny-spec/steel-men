@@ -55,7 +55,7 @@
   },
 
   "cooling": {
-    "_comment": "torso heat dissipation factor = 1 + (torso energy armor - baselineEnergyArmor) x perEnergyArmor, clamped. Written to the mech data as coolingFactor; the simulation does not use it yet (heat is global, see the note).",
+    "_comment": "torso heat dissipation factor = 1 + (torso energy armor - baselineEnergyArmor) x perEnergyArmor, clamped. Written to the mech data as coolingFactor; the simulation multiplies its heat dissipation by it (block C8).",
     "baselineEnergyArmor": 10,
     "perEnergyArmor": 0.01,
     "min": 0.8,
@@ -103,6 +103,17 @@
     "enabled": true,
     "type": "fist",
     "damageShare": 0.4
+  },
+
+  "armShield": {
+    "_comment": "Block C8: an arm without a weapon (RTS shield arm) carries an arm shield in the simulation (balance.mechs.<id>.armShields [left, right] = { hp, absorb }): hp = the arm's HP x hpShare, taken from the arm (the arm part keeps the rest: the total HP and the power stay the same, nothing counted twice), absorb = share of a covered hit it takes = absorbBase + (mean armour physical / energy - baselineArmor) x perArmor, clamped. Cover cone: balance.json damage.armShield*. false = no arm shields (only the higher arm HP as before).",
+    "enabled": true,
+    "hpShare": 0.6,
+    "absorbBase": 0.55,
+    "baselineArmor": 30,
+    "perArmor": 0.005,
+    "absorbMin": 0.4,
+    "absorbMax": 0.8
   },
 
   "power": {

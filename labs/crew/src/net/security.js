@@ -43,7 +43,7 @@ export const plainObject = (v, maxChars = NET_LIMITS.maxJsonChars) => !!v && typ
   && jsonLength(v) <= maxChars;
 
 // eslint-disable-next-line no-control-regex
-const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g;
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const ID_RE = /^[a-z0-9_-]+$/i;
 
 /** Player name from the network: string, control / bidi characters removed, trimmed, cut to NET_LOBBY.nameMaxLength */

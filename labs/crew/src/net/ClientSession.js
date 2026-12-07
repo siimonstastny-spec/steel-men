@@ -69,6 +69,7 @@ export class ClientSession {
     this.renderTime = 0;         // host time (s) being shown
     this.rtt = 0;                // s (smoothed)
     this.rttSamples = 0;
+    this.rttDev = 0;             // s: smoothed |sample - rtt| (network jitter; widens the command lead)
     this.lastEventTick = 0;      // events delivered into the queue through this tick
     this.queue = [];
     for (let i = 0; i < NET_SESSION.clientEventQueue; i++) this.queue.push(createEventRecord());
@@ -161,7 +162,11 @@ export class ClientSession {
     const sample = ((now - s.echoStamp) >>> 0) - s.holdMs;
     if (sample < 0 || sample > NET_SESSION.maxRttMs) return;
     const v = sample / 1000;
-    this.rtt = this.rttSamples === 0 ? v : lerp(this.rtt, v, NET_SESSION.rttSmoothing);
+    if (this.rttSamples === 0) this.rtt = v;
+    else {
+      this.rttDev = lerp(this.rttDev, Math.abs(v - this.rtt), NET_SESSION.rttSmoothing);
+      this.rtt = lerp(this.rtt, v, NET_SESSION.rttSmoothing);
+    }
     this.rttSamples++;
   }
 
@@ -206,13 +211,17 @@ export class ClientSession {
 
   /**
    * Host tick our next command should be for. The newest snapshot was already one network leg old when it arrived,
-   * and the command needs another leg: snapshot tick + time since it arrived + full RTT + lead.
+   * and the command needs another leg: snapshot tick + time since it arrived + full RTT + lead. The lead covers one
+   * lost packet (the next one carries the command again, NET_SESSION.cmdRedundancy) plus the measured jitter; before
+   * the first RTT sample a conservative guess (early commands just wait in the host's buffer, late ones are lost).
    * Round over (host tick frozen): just past the last tick.
    */
   #targetTick() {
     const s = this.latest;
     if (s.phase) return s.tick + 1;
-    const ahead = (this.time - s.receivedAt) + this.rtt + NET_SESSION.commandLeadMs / 1000;
+    const rtt = this.rttSamples > 0 ? this.rtt : NET_SESSION.initialRttMs / 1000;
+    const jitter = Math.min(NET_SESSION.jitterLeadFactor * this.rttDev, NET_SESSION.maxJitterLeadMs / 1000);
+    const ahead = (this.time - s.receivedAt) + rtt + NET_SESSION.commandLeadMs / 1000 + jitter;
     return s.tick + Math.ceil(ahead / this.dtSim);
   }
 
@@ -350,7 +359,7 @@ export class ClientSession {
     const s = this.latest;
     return {
       started: this.started, hostLost: this.hostLost, round: this.round,
-      rttMs: Math.round(this.rtt * 1000), cmdTick: this.cmdTick, newestTick: s ? s.tick : 0,
+      rttMs: Math.round(this.rtt * 1000), jitterMs: Math.round(this.rttDev * 1000), cmdTick: this.cmdTick, newestTick: s ? s.tick : 0,
       ackCmdTick: s ? s.ackCmdTick : 0, leadTicks: this.leadTicks, lastEventTick: this.lastEventTick,
       queuedEvents: this.qCount, ...this.st, rate: { ...this.rate },
     };

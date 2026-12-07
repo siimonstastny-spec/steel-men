@@ -90,7 +90,10 @@
     "oneLegSpeed": 0.45,
     "leglessTurnShare": 0.35,
     "destroyedLegTransfer": 0.5,
-    "hitWeights": { "torso": 0.4, "leftLeg": 0.15, "rightLeg": 0.15, "leftArm": 0.15, "rightArm": 0.15 }
+    "hitWeights": { "torso": 0.4, "leftLeg": 0.15, "rightLeg": 0.15, "leftArm": 0.15, "rightArm": 0.15 },
+    "_armShield": "Arm shield (block C8): a mech entry may carry armShields [left, right] = { hp, absorb } | null (workshop shield arms, src/loadout/convert.js). A hit on the core or on the shield's own arm whose source lies within armShieldHalfConeDeg of the torso front turned armShieldSideDeg towards that arm's side first loses absorb x damage into the shield's own HP (no recharge; gone with the arm).",
+    "armShieldHalfConeDeg": 55,
+    "armShieldSideDeg": 25
   },
   "heat": {
     "max": 100,
@@ -203,35 +206,43 @@
   },
   "ai": {
     "defaultDifficulty": "medium",
-    "_comment": "AI difficulty levels (defaultDifficulty = for modes without their own). reactionTime s of line of sight before the first shot; aimErrorDeg max drifting aim offset; leadTarget share of target motion led; fireConeDeg fires when the torso is this close to its aim; aimRateShare of the torso turn rate; heatStopShare never fires past this heat share; coverHeatShare seeks cover at or above this heat share (> 1 never); retreatBelow retreats under this core HP share (0 never); sightRange m; preferredRangeShare x the weapons' optimalRange; burstSeconds / burstPause rapid fire in bursts (0 = hold).",
+    "_comment": "AI difficulty levels (defaultDifficulty = for modes without their own). reactionTime s of line of sight before the first shot; aimErrorDeg max drifting aim offset; leadTarget share of target motion led; fireConeDeg fires when the torso is this close to its aim; aimRateShare of the torso turn rate; heatStopShare never fires past this heat share; coverHeatShare seeks cover at or above this heat share (> 1 never); retreatBelow retreats under this core HP share (0 never); sightRange m; preferredRangeShare x the weapons' optimalRange; burstSeconds / burstPause rapid fire in bursts (0 = hold). Block C8 (phone feedback: easy / medium softer, hard unchanged): lockDelay s of sight after the reaction before the first lock press, lockRetrySeconds s between lock presses; energyUse share of the reactor preset the AI applies (0 = always the even split, 1 = the full preset); missilePause s without missile fire after each missile the AI fires (a held lock does not mean a missile stream); missing = 0 / 0 / 1 / 0.",
     "difficulty": {
       "easy": {
-        "reactionTime": 1.2,
-        "aimErrorDeg": 4.5,
+        "reactionTime": 1.8,
+        "aimErrorDeg": 7,
         "leadTarget": 0,
-        "fireConeDeg": 7,
-        "aimRateShare": 0.6,
+        "fireConeDeg": 8,
+        "aimRateShare": 0.4,
         "heatStopShare": 0.97,
         "coverHeatShare": 1.1,
         "retreatBelow": 0,
-        "sightRange": 150,
+        "sightRange": 130,
         "preferredRangeShare": 1.0,
-        "burstSeconds": 0.8,
-        "burstPause": 1.2
+        "burstSeconds": 0.6,
+        "burstPause": 1.6,
+        "lockDelay": 2.5,
+        "lockRetrySeconds": 6,
+        "energyUse": 0.25,
+        "missilePause": 3.5
       },
       "medium": {
-        "reactionTime": 0.7,
-        "aimErrorDeg": 2.4,
-        "leadTarget": 0.5,
-        "fireConeDeg": 5,
-        "aimRateShare": 0.8,
+        "reactionTime": 1.0,
+        "aimErrorDeg": 3.6,
+        "leadTarget": 0.35,
+        "fireConeDeg": 5.5,
+        "aimRateShare": 0.65,
         "heatStopShare": 0.88,
         "coverHeatShare": 0.8,
         "retreatBelow": 0.3,
-        "sightRange": 190,
+        "sightRange": 170,
         "preferredRangeShare": 1.0,
-        "burstSeconds": 1.4,
-        "burstPause": 0.6
+        "burstSeconds": 1.1,
+        "burstPause": 0.9,
+        "lockDelay": 1.2,
+        "lockRetrySeconds": 3,
+        "energyUse": 0.6,
+        "missilePause": 1.2
       },
       "hard": {
         "reactionTime": 0.35,

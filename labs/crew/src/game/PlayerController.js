@@ -14,9 +14,14 @@
 // Block C4: the energy split target (triangle / preset keys -> setEnergy) goes into every command; the lock button and a
 // tap on an enemy marker (requestLock) become the command's lockTarget / lockIndex press.
 
+// Block C8: optional aim assist (AimAssist.js) pulls the aim target onto an enemy's torso and, at 'high', turns the legs
+// (a turn command when the player does not turn them); setAimAssist() enables it, the arena sets assistActive per frame
+// (touch / gamepad) and passes the simulation to update().
+
 import { approach, approachAngle, angleDiff, clamp, clampAngleAround, wrapAngle } from '../sim/math.js';
 import { nextLegYaw, legTurnShare } from '../sim/mech.js';
 import { normalizeEnergy } from '../sim/energy.js';
+import { AimAssist } from './AimAssist.js';
 
 const EVEN = 1 / 3;
 
@@ -42,9 +47,28 @@ export class PlayerController {
     this.mech = mech;
     this.maxLead = maxLead;
     this.energy = { shield: EVEN, weapons: EVEN, move: EVEN };   // energy split target (sum 1)
+    this.assist = null;          // AimAssist (block C8) once setAimAssist() was called
+    this.assistActive = false;   // set by the arena every frame: the current input source gets the assist
     this.setLegsMode(legsMode);
     this.reset();
   }
+
+  /**
+   * Aim assist (block C8): cfg = AIM_ASSIST, level = settings.controls.aimAssist ('off' | 'low' | 'medium' | 'high').
+   * Can be called again when the setting changes.
+   */
+  setAimAssist(cfg, level) {
+    if (!this.assist) this.assist = new AimAssist(cfg);
+    this.assist.setLevel(level);
+  }
+
+  /** No assist this frame (paused, a wreck, mouse): drops the target and the leg turn */
+  clearAssist() {
+    if (this.assist) { this.assist.target = -1; this.assist.turn = 0; this.assist.legsTurning = false; }
+  }
+
+  /** Leg turn of the aim assist this frame (0 = none) */
+  get assistTurn() { return this.assist ? this.assist.turn : 0; }
 
   /** Energy split target from the triangle or a preset (any non-negative weights; normalised to sum 1) */
   setEnergy(shield, weapons, move) {
@@ -63,9 +87,10 @@ export class PlayerController {
     this.legsMode = normalizeLegsMode(mode);
   }
 
-  /** turnX -> command turn (only in TURN mode) */
+  /** turnX -> command turn (only in TURN mode); without a manual turn the aim assist may turn the legs (C8 'high') */
   turnInput(actions) {
-    return this.legsMode === LEGS_MODE.TURN ? clamp(actions.turnX, -1, 1) : 0;
+    const manual = this.legsMode === LEGS_MODE.TURN ? clamp(actions.turnX, -1, 1) : 0;
+    return manual !== 0 ? manual : this.assistTurn;
   }
 
   /** turnX -> command strafe (the strafe modes) */
@@ -84,6 +109,7 @@ export class PlayerController {
     this.lockTap = -1;       // tapped enemy waiting for the next command
     this.lastLock = false;   // lockTarget sent with the last command (a tap needs a released tick before it)
     this.setEnergy(EVEN, EVEN, EVEN);   // the simulation starts each round at an even split
+    this.assist?.reset();
   }
 
   /** Predicted torso relative to the legs (+ = torso left of the legs) */
@@ -116,20 +142,27 @@ export class PlayerController {
     this.desiredYaw = clampAngleAround(this.desiredYaw, this.legYaw, max);
   }
 
-  /** Per drawn frame (dt = frame seconds), after predictLegs, before the ticks of that frame */
-  update(dt, actions) {
+  /**
+   * Per drawn frame (dt = frame seconds), after predictLegs, before the ticks of that frame. sim = the simulation the
+   * view reads (needed by the aim assist; without it, or with assistActive false, there is no assist).
+   */
+  update(dt, actions, sim = null) {
     const m = this.mech;
     if (actions.centerTorso) this.centering = true;
     if (actions.aimYaw !== 0) this.centering = false;
     if (this.centering) this.desiredYaw = this.legYaw;
     else this.desiredYaw = wrapAngle(this.desiredYaw + actions.aimYaw);
+    this.desiredPitch += actions.aimPitch;
+    if (this.assist && sim && this.assistActive && !this.centering) {
+      this.assist.update(sim, this, dt, actions.aimYaw, actions.aimPitch);
+    } else this.clearAssist();
     this.desiredYaw = clampAngleAround(this.desiredYaw, this.legYaw, m.twistMax);
     this.desiredYaw = clampAngleAround(this.desiredYaw, this.torsoYaw, this.maxLead);
     this.torsoYaw = approachAngle(this.torsoYaw, this.desiredYaw, m.twistRate * dt);
     this.clampToLegs();
     if (this.centering && this.torsoYaw === this.desiredYaw) this.centering = false;
 
-    this.desiredPitch = clamp(this.desiredPitch + actions.aimPitch, -m.pitchDown, m.pitchUp);
+    this.desiredPitch = clamp(this.desiredPitch, -m.pitchDown, m.pitchUp);   // manual aim (+ assist) added above
     this.desiredPitch = clamp(this.desiredPitch, this.pitch - this.maxLead, this.pitch + this.maxLead);
     this.pitch = approach(this.pitch, this.desiredPitch, m.pitchRate * dt);
   }

@@ -4,9 +4,12 @@
 //          a destroyed leg stays as a stump, hits on it go to the core at destroyedLegTransfer
 //   arm  - destroyed = falls off with its weapons (gone from hit tests, weapons stop)
 //   core - destroyed = mech destroyed (wreck)
+// Arm shield (block C8): a mount with def.mounts[i].shieldHp > 0 (a workshop shield arm) covers its side's front - a hit
+// on the core or on that arm from within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg
+// towards the arm first loses shieldAbsorb x damage into mech.armShieldHp[i] (after the energy shield). No recharge.
 
 import { EV } from './events.js';
-import { lerp } from './math.js';
+import { angleDiff, lerp, yawOf } from './math.js';
 import { resetLock } from './lock.js';
 
 /** Recomputes the leg-dependent mobility (speed share) and leg turn share of a mech */
@@ -62,6 +65,37 @@ function destroyMech(sim, mech, killer) {
   sim.checkRoundEnd();
 }
 
+/** Below this ground distance (m) between the source and the mech the hit has no direction (no arm shield) */
+const NO_DIRECTION = 1e-3;
+
+/**
+ * Arm shield in front of a hit on part pi from (sx, sz): takes its share into its own HP. Returns the damage absorbed.
+ */
+function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
+  const def = mech.def;
+  const dx = sx - mech.x, dz = sz - mech.z;
+  if (dx * dx + dz * dz < NO_DIRECTION * NO_DIRECTION) return 0;
+  const rel = angleDiff(mech.legYaw + mech.twist, yawOf(dx, dz));   // source relative to the torso front (+ = left)
+  const d = sim.world.damage;
+  for (let i = 0; i < def.mounts.length; i++) {
+    const mt = def.mounts[i];
+    const hp = mech.armShieldHp[i];
+    if (!(hp > 0) || mech.partHp[mt.part] <= 0) continue;            // none / broken / the arm is gone
+    if (pi !== def.corePart && pi !== mt.part) continue;               // covers the core and its own arm
+    if (Math.abs(angleDiff(mt.shieldSide * d.armShieldSide, rel)) > d.armShieldHalfCone) continue;
+    const absorbed = Math.min(hp, dmg * mt.shieldAbsorb);
+    mech.armShieldHp[i] = hp - absorbed;
+    const e = sim.events.push(EV.ARM_SHIELD_HIT, i, mech.index, absorbed, hx, hy, hz);
+    if (e) e.d = shooter;
+    if (mech.armShieldHp[i] <= 0) {
+      mech.armShieldHp[i] = 0;
+      sim.events.push(EV.ARM_SHIELD_BROKEN, i, mech.index, 0, hx, hy, hz);
+    }
+    return absorbed;   // one shield per hit
+  }
+  return 0;
+}
+
 /**
  * Damage to one part of a mech. shooter = mech index (-1 = turret / unknown), (sx, sz) = where the shot came from,
  * (hx, hy, hz) = hit point. Returns true when the mech was destroyed by this hit.
@@ -82,6 +116,10 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
     const se = sim.events.push(EV.SHIELD_HIT, partIndex, mech.index, absorbed, hx, hy, hz);
     if (se) se.d = shooter;
     if (mech.shield <= 0) { mech.shield = 0; sim.events.push(EV.SHIELD_DOWN, 0, mech.index, 0, hx, hy, hz); }
+    if (!(dmg > 0)) return false;
+  }
+  if (def.hasArmShield) {   // block C8: a shield arm covering this side takes its share first
+    dmg -= armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz);
     if (!(dmg > 0)) return false;
   }
   if (mech.partHp[pi] <= 0) {

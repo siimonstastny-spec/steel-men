@@ -3,10 +3,15 @@
 // turns at once. Draws two layers: the world (+ the upper cockpit frame on the camera), then - over a cleared depth
 // buffer - the lower console fixed to the screen. Walk bob, hit shake and recoil move only the world camera.
 // Grey boxes for the PoC; the look is tuned at the end of the project.
+// Block C10: three passes - world (+ frame with canopy / shutter on the camera), the own arms (viewmodel, following the
+// camera, over a cleared depth buffer so walls never cut them), then the console with the instrument screens. Own
+// tracers, missiles and laser beams start at the arm's barrel (EffectsView.setOwnMuzzles) and meet the simulation's
+// true path within COCKPIT_ARMS.tracerConvergeM.
 
 import * as THREE from 'three';
-import { clamp, lerp, DEG_TO_RAD } from '../sim/math.js';
+import { clamp, lerp, angleDiff, DEG_TO_RAD } from '../sim/math.js';
 import { eyePosition } from '../sim/mech.js';
+import { torsoToWorld } from '../sim/aim.js';
 import { EV, EV_FLAG } from '../sim/events.js';
 import { TEAM } from '../sim/world.js';
 import { castSegment, createHit } from '../sim/raycast.js';
@@ -17,6 +22,11 @@ import { MechsView } from './MechsView.js';
 import { CockpitFrame } from './CockpitFrame.js';
 import { CockpitConsole } from './CockpitConsole.js';
 import { MapObjectModels, rectFromBox } from './assets/MapObjectModels.js';
+import { ArmsView } from './cockpit/ArmsView.js';
+import { cockpitScreens } from './cockpit/screens.js';
+import { disposeCockpitModels, hasCockpitModels, loadCockpitModels } from './cockpit/cockpitModels.js';
+// [C10] own config area; to be re-exported through src/config.js by the coordinator (docs/notes/c10-cockpit.md)
+import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS } from '../config/cockpit.js';
 
 
 // scratch
@@ -24,6 +34,21 @@ const _eye = { x: 0, y: 0, z: 0 };
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
+const _sm = { x: 0, y: 0, z: 0 };
+const _types = ['none', 'none'];
+
+/**
+ * Placeholder key per mount of a mech: 'shield' (shield arm, block C8 - wins over its weapon: a workshop shield arm may
+ * still carry a bash weapon), else its weapon type, else 'none'
+ */
+function mountTypes(mech, out) {
+  const mounts = mech.def.mounts;
+  for (let i = 0; i < out.length; i++) {
+    const mt = mounts[i];
+    out[i] = !mt ? 'none' : mt.shieldHp > 0 ? 'shield' : mt.weapon ? mt.weapon.type : 'none';
+  }
+  return out;
+}
 
 export class ArenaView {
   /**
@@ -69,8 +94,25 @@ export class ArenaView {
         .then(() => this.applyMapModels(models.library, models.arenaId))
         .catch((err) => console.warn('[crew] map objects not loaded', err));
     }
-    this.frame = new CockpitFrame(this.camera, cfg.frame);
-    this.console = new CockpitConsole(cfg.console, layout);
+    this.frame = new CockpitFrame(this.camera, cfg.frame, COCKPIT_TOP);
+    // instrument screens: the HUD's CockpitInstruments paints the same atlas (registry keyed by the simulation)
+    this.console = new CockpitConsole(cfg.console, layout, { screens: cockpitScreens(sim) });
+
+    // own arms (block C10): placeholders from the loadout, GLB models when COCKPIT_MODELS names any
+    this.arms = new ArmsView({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale, rng: this.rng });
+    this.arms.setLoadout(mountTypes(sim.player, _types));
+    this.armModels = null;
+    if (hasCockpitModels(COCKPIT_MODELS)) {
+      loadCockpitModels(COCKPIT_MODELS).then((m) => {
+        if (this.disposed) { disposeCockpitModels(m); return; }
+        this.armModels = m;
+        this.arms.applyModels(m);
+      });
+    }
+    this.armMotion = { bobPhase: 0, bobAmp: 0, yawRate: 0 };
+    this.armBeam = new Uint8Array(this.arms.arms.length);
+    this.muzzleOffsets = new Float32Array(this.arms.arms.length * 3);   // viewmodel muzzle - sim muzzle, per mount
+    this.prevYaw = NaN;
 
     // enemy markers for the HUD, one per mech (index = mech index): on screen + in line of sight, CSS px
     this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0 }));
@@ -144,6 +186,8 @@ export class ArenaView {
     this.effects.clear();
     this.mechs.reset();
     this.console.reset();
+    this.arms.reset();
+    this.prevYaw = NaN;
   }
 
   /** Screen size in CSS px (after renderer.setSize and the control layout update) */
@@ -154,6 +198,7 @@ export class ArenaView {
     this.camera.updateProjectionMatrix();
     this.focalPx = (h / 2) / Math.tan((this.camera.fov * DEG_TO_RAD) / 2);
     this.frame.layout();
+    this.arms.layout();
     this.console.resize(w, h);
   }
 
@@ -165,7 +210,10 @@ export class ArenaView {
       case EV.FIRE: {
         if (e.b !== me) { this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break; }   // other mech's muzzle
         const arm = this.sim.player.arms[e.a];
-        if (arm) this.console.onFire(arm.mount.index);   // the trigger on that mount's side (empty mounts have no arm)
+        if (arm) {
+          this.console.onFire(arm.mount.index);   // the trigger on that mount's side (empty mounts have no arm)
+          this.arms.onFire(arm.mount.index);      // recoil / punch / flash of that arm
+        }
         const type = arm?.weapon.type;
         this.recoil += (this.cfg.view.recoilDeg[type] ?? 0) * DEG_TO_RAD;
         break;
@@ -187,7 +235,9 @@ export class ArenaView {
         break;
       case EV.HIT_MECH: {
         const beam = (e.f & EV_FLAG.BEAM) !== 0;
-        if (e.a === me) { if (!beam || this.shakeTimer <= 0) this.shakeTimer = this.cfg.view.shakeSeconds; }
+        if (e.a === me) {
+          if (!beam || this.shakeTimer <= 0) { this.shakeTimer = this.cfg.view.shakeSeconds; this.arms.onHit(); }
+        }
         else {
           this.mechs.onHit(e.a, e.b);
           if (!beam) this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
@@ -293,14 +343,65 @@ export class ArenaView {
     this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy - dropY, _eye.z + sz);
     this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
     this.frame.setBob(this.bobY, v.bobFrameFactor);
+    this.camera.updateMatrixWorld();
+
+    // own arms: follow the camera, sway with the walk / torso turn, react to beams and lost arm parts
+    const mo = this.armMotion;
+    mo.bobPhase = this.bobPhase;
+    mo.bobAmp = amp;
+    mo.yawRate = Number.isNaN(this.prevYaw) || dt <= 0 ? 0 : angleDiff(this.prevYaw, torsoYaw) / dt;
+    this.prevYaw = torsoYaw;
+    this.updateArms(dt, p, x, z, torsoYaw, aim.pitch);
 
     this.targets.update(dt, alpha);
     this.mechs.update(dt, alpha);
     this.effects.update(dt, alpha);
-    this.camera.updateMatrixWorld();
     this.updateMarkers(dt, alpha);
     this.console.update(dt, levers);
     this.draw();
+  }
+
+  /**
+   * Arms of the own mech for this frame (camera matrix already final): beams, shot-off arms (sparks at the elbow), the
+   * procedural motion, then the barrel offsets for EffectsView (viewmodel muzzle - simulation muzzle, per mount).
+   */
+  updateArms(dt, p, x, z, torsoYaw, pitch) {
+    const arms = this.arms;
+    const mounts = p.def.mounts;
+    arms.syncToCamera();
+    this.armBeam.fill(0);
+    for (let i = 0; i < p.arms.length; i++) if (p.arms[i].beamOn) this.armBeam[p.arms[i].mount.index] = 1;
+    for (let i = 0; i < arms.arms.length; i++) {
+      arms.setBeam(i, this.armBeam[i] === 1);
+      const mt = mounts[i];
+      const lost = !!mt && p.partHp[mt.part] <= 0;
+      if (arms.setLost(i, lost)) {
+        const at = arms.lostAt;
+        this.effects.burst(at.x, at.y, at.z, COCKPIT_ARMS.lostSparks);
+      }
+    }
+    arms.update(dt, this.armMotion);
+
+    eyePosition(x, z, torsoYaw, this.cfg.mech, _eye);
+    const off = this.muzzleOffsets;
+    for (let i = 0; i < arms.arms.length; i++) {
+      const mt = mounts[i];
+      if (!mt || !arms.muzzleWorld(i, _v)) { off[i * 3] = off[i * 3 + 1] = off[i * 3 + 2] = 0; continue; }
+      torsoToWorld(mt.muzzle.x, mt.muzzle.y, mt.muzzle.z, torsoYaw, pitch, _sm);
+      off[i * 3] = _v.x - (_eye.x + _sm.x);
+      off[i * 3 + 1] = _v.y - (_eye.y + _sm.y);
+      off[i * 3 + 2] = _v.z - (_eye.z + _sm.z);
+    }
+    this.effects.setOwnMuzzles(off, torsoYaw, x, z, COCKPIT_ARMS.tracerConvergeM);
+  }
+
+  /** [C10] viewport shutter of the cockpit frame: 0 = open .. 1 = closed (hook for the C9 start sequence) */
+  setShutter(k) { this.frame.setShutter(k); }
+
+  /** [C10] cockpit power 0..1: cabin lights + instrument screen brightness (hook for the C9 start sequence) */
+  setCockpitPower(k) {
+    this.frame.setLights(k);
+    this.console.setScreenPower(k);
   }
 
   /** Draws the current state again without advancing anything (paused, resized) */
@@ -309,6 +410,11 @@ export class ArenaView {
     r.autoClear = false;
     r.clear();
     r.render(this.scene, this.camera);
+    // the arms over the world (never cut by walls); hidden behind a closing viewport shutter
+    if (this.frame.shutter <= 0) {
+      r.clearDepth();
+      r.render(this.arms.scene, this.camera);
+    }
     r.clearDepth();
     r.render(this.console.scene, this.console.camera);
   }
@@ -322,6 +428,9 @@ export class ArenaView {
     this.effects.dispose();
     this.frame.dispose();
     this.console.dispose();
+    this.arms.dispose();
+    disposeCockpitModels(this.armModels);
+    this.armModels = null;
     this.groundGeo.dispose();
     this.groundMat.dispose();
     this.grid.geometry.dispose();

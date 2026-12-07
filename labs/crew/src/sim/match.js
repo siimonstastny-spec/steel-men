@@ -23,6 +23,7 @@ export const RESULT = Object.freeze({ NONE: 0, WIN: 1, LOSE: 2 });
 export const MATCH_TEAMS = 2;
 
 const ID_RE = /^[a-z0-9_-]+$/i;
+const MAX_GOAL_KILLS = 1000;   // sanity cap of options.goal.kills (it may come from a profile / the network)
 
 /** A valid weapon list (left, right; null = empty mount) the player may use, else null */
 function cleanWeapons(list, weapons) {
@@ -60,7 +61,8 @@ function cleanTeamMechs(list, mechs, weapons, maxTeamSize, playerMech, enemyMech
  * @param {object} balance   parsed data/balance.json (modes, ai.difficulty, mechs)
  * @param {string} [mode]    'targets' | 'duel' (settings.arenaMode); default balance.defaultMode
  * @param {object} [options] { arena?, enemies?, difficulty?, playerMech?, playerWeapons?: [left, right] weapon ids,
- *                            enemyMech?, enemyMechs?: mech ids per enemy, mechs?: team match (see the header) }
+ *                            enemyMech?, enemyMechs?: mech ids per enemy, mechs?: team match (see the header),
+ *                            goal?: { kills: n } mission goal (single player: won at n kills of mech 0) }
  *                            (settings.arenaOptions; mechs from the network lobby)
  */
 export function resolveMatch(balance, mode, options) {
@@ -106,6 +108,9 @@ export function resolveMatch(balance, mode, options) {
       : (m.difficulty ?? balance.ai?.defaultDifficulty ?? null),
     targets: m.targets === true,          // spawn the arena's targets (test arena)
     winOnNoEnemies: m.winOnNoEnemies === true,
+    // mission goal (block C8, options.goal = { kills: n } from missions.js buildSession): the round is won once mech 0
+    // destroyed n targets / enemy mechs; 0 = no goal (free targets play never ends by itself)
+    goalKills: Number.isInteger(o.goal?.kills) && o.goal.kills > 0 ? Math.min(o.goal.kills, MAX_GOAL_KILLS) : 0,
     roundEndDelay: m.roundEndDelay ?? 0,  // s between the deciding moment and the round-over screen
   };
 }

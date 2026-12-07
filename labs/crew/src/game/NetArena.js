@@ -7,7 +7,8 @@
 //                 never-stepped ArenaSim (own mech predicted, the rest interpolated) that view, HUD and sounds read
 // Every driver: driver.sim (what the view reads), begin(dt) -> ahead (s since the last tick, for the legs
 // prediction), run(fill, onTick) (fill(cmd) fills one tick's command, onTick() after each tick / event batch),
-// alpha (view interpolation), restart(), dispose(). No DOM / three.js here.
+// alpha (view interpolation), linked (C9: the "link" step of the cockpit start; client = first snapshot accepted), restart(),
+// dispose(). No DOM / three.js here.
 //
 // Network setup (prepareNetMatch): the start payload (src/net matchSetup.readStartPayload) + the game data the
 // network screen loaded (balance, arena) -> the same match on every machine (matchFromStart), checked against the
@@ -61,6 +62,9 @@ export class LocalDriver {
 
   get alpha() { return this.acc / this.sim.dt; }
 
+  /** [C9] the "link" step of the cockpit start: nothing to connect to in single player */
+  get linked() { return true; }
+
   begin(dt) { this.acc += dt; return this.acc; }
 
   run(fill, onTick, maxTicks = ARENA_SIM.maxTicksPerFrame) {
@@ -104,6 +108,9 @@ export class HostDriver {
   }
 
   get alpha() { return this.acc / this.sim.dt; }
+
+  /** [C9] the host is the link: its session exists as soon as the driver does (the players joined in the lobby) */
+  get linked() { return true; }
 
   begin(dt) {
     this.host.advance(dt);
@@ -164,6 +171,9 @@ export class ClientDriver {
   get lost() { return this.client.hostLost; }
 
   get alpha() { return this.mirror.alpha; }
+
+  /** [C9] the "link" step of the cockpit start: the first snapshot of the host has been accepted */
+  get linked() { return this.client.started; }
 
   begin(dt) {
     this.dt = dt;

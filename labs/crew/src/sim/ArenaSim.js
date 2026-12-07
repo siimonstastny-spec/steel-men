@@ -130,9 +130,10 @@ export class ArenaSim {
   }
 
   /**
-   * Decides the round once (called by damage.js when a mech is destroyed). Team match: a team with no mech standing
+   * Decides the round once (called when a mech or a target is destroyed). Team match: a team with no mech standing
    * loses (the round goes on while mech 0 is a wreck). Single player: mech 0 destroyed = lose; duel with no enemy
-   * standing = win. sim.result is always from mech 0's side, sim.winnerTeam the team that won.
+   * standing = win; mission goal match.goalKills reached by mech 0 = win (block C8; free targets play has none).
+   * sim.result is always from mech 0's side, sim.winnerTeam the team that won.
    */
   checkRoundEnd() {
     if (this.result !== RESULT.NONE) return;
@@ -144,6 +145,7 @@ export class ArenaSim {
       else if (this.teamAlive(other) === 0) winner = p.team;
     } else if (!p.alive) winner = other;
     else if (this.match.winOnNoEnemies && this.enemiesAlive() === 0) winner = p.team;
+    else if (this.match.goalKills > 0 && p.stats.kills >= this.match.goalKills) winner = p.team;   // mission goal (C8)
     if (winner === NO_TEAM) return;
     const result = winner === p.team ? RESULT.WIN : RESULT.LOSE;
     this.winnerTeam = winner;
@@ -238,7 +240,10 @@ export class ArenaSim {
       const killed = damageTarget(this, t, hit.zone, damage, owner);
       if (stats) {
         if (countHit) stats.hits++;
-        if (killed) stats.kills++;
+        if (killed && this.winnerTeam < 0) {   // a decided round keeps its score
+          stats.kills++;
+          this.checkRoundEnd();                // mission goal reached? (match.goalKills, block C8)
+        }
       }
       const e = ev.push(EV.HIT_TARGET, hit.index, hit.zone, damage, hit.x, hit.y, hit.z);
       if (e) e.d = owner;
@@ -277,6 +282,7 @@ export class ArenaSim {
       add(p.energy.shield); add(p.energy.weapons); add(p.energy.move); add(p.shield); add(p.shieldDelay); add(p.overload);
       add(p.lockState); add(p.lockTarget); add(p.lockProgress); add(p.lockLostTimer); add(p.lockHeld ? 1 : 0);
       for (let i = 0; i < p.partHp.length; i++) add(p.partHp[i]);
+      for (let i = 0; i < p.armShieldHp.length; i++) add(p.armShieldHp[i]);   // arm shields (block C8)
       for (const a of p.arms) {
         add(a.cooldown); add(a.ammo); add(a.reloadTimer); add(a.alive ? 1 : 0); add(a.trigger ? 1 : 0); add(a.dryLatched ? 1 : 0);
         add(a.swingHeld ? 1 : 0); add(a.beamOn ? 1 : 0); add(a.beamHit);

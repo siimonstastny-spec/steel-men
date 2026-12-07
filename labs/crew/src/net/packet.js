@@ -52,6 +52,7 @@ export class PacketWriter {
   u32(v) { if (this.room(4)) { this.view.setUint32(this.pos, v >>> 0, true); this.pos += 4; } }
   i32(v) { if (this.room(4)) { this.view.setInt32(this.pos, clampInt(v, -2147483648, 2147483647), true); this.pos += 4; } }
   f32(v) { if (this.room(4)) { this.view.setFloat32(this.pos, Number.isFinite(v) ? v : 0, true); this.pos += 4; } }
+  f64(v) { if (this.room(8)) { this.view.setFloat64(this.pos, Number.isFinite(v) ? v : 0, true); this.pos += 8; } }   // bit-exact
   angle(a) { this.i16(angleToI16(a)); }
 
   /** Overwrites a uint16 written earlier (lengths, counts) */
@@ -125,5 +126,6 @@ export class PacketReader {
   u32() { if (!this.has(4)) return 0; const v = this.view.getUint32(this.pos, true); this.pos += 4; return v; }
   i32() { if (!this.has(4)) return 0; const v = this.view.getInt32(this.pos, true); this.pos += 4; return v; }
   f32() { if (!this.has(4)) return 0; const v = this.view.getFloat32(this.pos, true); this.pos += 4; return v; }
+  f64() { if (!this.has(8)) return 0; const v = this.view.getFloat64(this.pos, true); this.pos += 8; return v; }
   angle() { return i16ToAngle(this.i16()); }
 }

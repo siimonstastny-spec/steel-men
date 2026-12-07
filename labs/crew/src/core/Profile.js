@@ -1,7 +1,7 @@
 // STEEL MEN: Crew - local player profile in localStorage (one key, PROFILE.storageKey = 'steelMenCrew.profile').
 // Holds language, settings (key bindings, controls, audio, graphics, ui). Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
-import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AUDIO_RANGE, ARENA_MENU } from '../config.js';
+import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AIM_ASSIST_LEVELS, AUDIO_RANGE, ARENA_MENU } from '../config.js';
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -36,6 +36,7 @@ function cleanControls(data) {
   for (const [k, r] of Object.entries(CONTROLS_RANGES)) out[k] = Number.isFinite(out[k]) ? clamp(out[k], r.min, r.max) : CONTROLS_DEFAULTS[k];
   if (!GYRO_MODES.includes(out.gyroMode)) out.gyroMode = CONTROLS_DEFAULTS.gyroMode;
   if (!LEGS_MODES.includes(out.legsMode)) out.legsMode = CONTROLS_DEFAULTS.legsMode; // [C3] leg control mode
+  if (!AIM_ASSIST_LEVELS.includes(out.aimAssist)) out.aimAssist = CONTROLS_DEFAULTS.aimAssist; // [C8] aim assist level
   return out;
 }
 

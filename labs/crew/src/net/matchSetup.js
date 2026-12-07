@@ -12,9 +12,73 @@
 // team, so a player keeps the same start point from round to round. Every mech is marked ai: the host gives each a
 // SlotBrain that decides who drives it (player, remote client or the AI).
 
+//
+// Workshop loadouts (block C7c): every player brings its active loadout (lobby presence). At start the host checks
+// each one (shape + validateLoadout with its own catalog; ownership cannot be checked over the network) and puts
+// the accepted ones into the start payload (mechs[i].loadout, null = the mode's default mech; bots always null).
+// Every peer then builds the same balance patch from the payload with its own catalog (loadoutBalance: mech id of
+// mech i = NET_LOADOUT.mechIdPrefix + i) and the data fingerprint is taken over the PATCHED balance, so a peer whose
+// catalog builds a different mech fails the fingerprint check instead of simulating something else.
+
 import { resolveMatch } from '../sim/match.js';
-import { NET_LOBBY, NET_QUANT, NET_LIMITS, NET } from '../config/net.js';
+import { NET_LOBBY, NET_QUANT, NET_LIMITS, NET, NET_LOADOUT } from '../config/net.js';
+import { LOADOUT_SLOTS } from '../config/loadout.js';
+import { validateLoadout } from '../loadout/loadout.js';
+import { buildBalancePatch, mergeBalancePatch } from '../loadout/convert.js';
 import { cleanId, cleanInt, cleanName, cleanPeerId, plainObject } from './security.js';
+
+const LOADOUT_ID_RE = /^[A-Za-z0-9_.-]+$/;
+const loadoutId = (v) => (typeof v === 'string' && v.length > 0 && v.length <= NET_LOADOUT.maxIdLength
+  && LOADOUT_ID_RE.test(v) ? v : null);
+
+/** Loadout from the network (presence / start payload): { faction, legs, torso, armL, armR } of clean ids, or null */
+export function cleanNetLoadout(v) {
+  if (!plainObject(v)) return null;
+  const out = { faction: loadoutId(v.faction) };
+  if (!out.faction) return null;
+  for (const slot of LOADOUT_SLOTS) {
+    const id = loadoutId(v[slot]);
+    if (!id) return null;
+    out[slot] = id;
+  }
+  return out;
+}
+
+/** Balance mech id of the loadout of mech i */
+export const netMechId = (i) => `${NET_LOADOUT.mechIdPrefix}${i}`;
+
+/**
+ * A loadout as the match uses it: clean shape + valid in the catalog, else null (= the mode's default mech). Own keys
+ * only: an id like 'constructor' / '__proto__' must not reach the catalog's plain objects (it would pass validation
+ * and crash the conversion).
+ */
+export function acceptLoadout(catalog, raw) {
+  const l = cleanNetLoadout(raw);
+  if (!l || !catalog || !Object.hasOwn(catalog.factions, l.faction)) return null;
+  for (const slot of LOADOUT_SLOTS) if (!Object.hasOwn(catalog.parts, l[slot])) return null;
+  return validateLoadout(catalog, l).ok ? l : null;
+}
+
+/**
+ * Balance of a network match: the base balance + the mechs of the loadouts (loadouts[i] = loadout of mech i or null).
+ * Same base balance + catalog + loadouts = the same result on every peer.
+ * @returns {{ balance: object, mechIds: (string|null)[] }}  mechIds[i] = balance mech id of mech i, null = default
+ */
+export function loadoutBalance(balance, catalog, loadouts) {
+  const entries = [];
+  if (catalog) {
+    for (let i = 0; i < loadouts.length; i++) {
+      const l = acceptLoadout(catalog, loadouts[i]);
+      if (l) entries.push({ id: netMechId(i), loadout: l });
+    }
+  }
+  if (entries.length === 0) return { balance, mechIds: loadouts.map(() => null) };
+  const { patch } = buildBalancePatch(catalog, entries);
+  return {
+    balance: mergeBalancePatch(balance, patch),
+    mechIds: loadouts.map((_, i) => (patch.mechs[netMechId(i)] ? netMechId(i) : null)),
+  };
+}
 
 /** Team of a slot (0 = A, 1 = B) */
 export const slotTeam = (slot) => (slot <= NET_LOBBY.teamSlots ? 0 : 1);
@@ -57,12 +121,17 @@ function slotOrder(sizes, hostSlot) {
 
 /**
  * resolveMatch options of a network match: the team roster from the slots in simulation order
- * (mechs: [{ team, spawn, ai: true }]; mech types = the mode's defaults per team) + the AI difficulty.
+ * (mechs: [{ team, spawn, ai: true, mech? }]; mechIds[i] = balance mech of mech i (loadoutBalance), missing / null =
+ * the mode's default per team) + the AI difficulty.
  */
-export function matchOptions(slots, difficulty) {
+export function matchOptions(slots, difficulty, mechIds = null) {
   return {
     difficulty,
-    mechs: slots.map((slot) => ({ team: slotTeam(slot), spawn: slotInTeam(slot), ai: true })),
+    mechs: slots.map((slot, i) => {
+      const e = { team: slotTeam(slot), spawn: slotInTeam(slot), ai: true };
+      if (typeof mechIds?.[i] === 'string') e.mech = mechIds[i];
+      return e;
+    }),
   };
 }
 
@@ -72,33 +141,47 @@ export function matchOptions(slots, difficulty) {
  * @param {object} arenaData  parsed data/arenas/<id>.json of the mode's arena
  * @param {object} lobby      { mode, difficulty, sizes: [a, b], slots: [{ slot, peerId|null, name }] (8) }
  * @param {string} hostId     the host's peer id (its slot is mech 0)
- * @returns {{ ok: true, match, mechs: [{ mech, slot, team, peerId|null, name, bot, host }] } | { ok: false, error }}
+ * @param {object} [loadouts] { catalog, loadoutOf: (peerId) => raw loadout | null } (block C7c; none = default mechs)
+ * @returns {{ ok: true, match, balance, mechs: [{ mech, slot, team, peerId|null, name, bot, host, loadout|null }] }
+ *   | { ok: false, error }}  balance = the base balance + the accepted loadouts (the match runs on it)
  */
-export function planMatch(balance, arenaData, lobby, hostId) {
+export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, loadoutOf = null } = {}) {
   if (!NET_LOBBY.netModes.includes(lobby.mode) || !balance.modes?.[lobby.mode]) return { ok: false, error: SETUP_ERROR.mode };
   const [a, b] = lobby.sizes;
   const max = maxTeamSize(balance, lobby.mode, arenaData);
   if (a < 1 || b < 1 || a > max || b > max) return { ok: false, error: SETUP_ERROR.teamSize };
   const hostSlot = lobby.slots.find((s) => s.peerId && s.peerId === hostId)?.slot ?? 0;
   const order = slotOrder(lobby.sizes, hostSlot);
-  const match = resolveMatch(balance, lobby.mode, matchOptions(order, lobby.difficulty));
+  const peerOf = (slot) => lobby.slots[slot - 1]?.peerId ?? null;
+  const raw = order.map((slot) => (peerOf(slot) && loadoutOf ? acceptLoadout(catalog, loadoutOf(peerOf(slot))) : null));
+  const lb = loadoutBalance(balance, catalog, raw);
+  const match = resolveMatch(lb.balance, lobby.mode, matchOptions(order, lobby.difficulty, lb.mechIds));
   if (!match.teamMatch || match.mechs.length !== order.length) return { ok: false, error: SETUP_ERROR.teamSize };
   const mechs = order.map((slot, mech) => {
     const s = lobby.slots[slot - 1];
     const peerId = s?.peerId ?? null;
-    return { mech, slot, team: slotTeam(slot), peerId, name: peerId ? s.name : '', bot: !peerId, host: peerId === hostId };
+    return { mech, slot, team: slotTeam(slot), peerId, name: peerId ? s.name : '', bot: !peerId, host: peerId === hostId,
+      loadout: lb.mechIds[mech] ? raw[mech] : null };
   });
   if (!mechs.some((m) => m.peerId)) return { ok: false, error: SETUP_ERROR.noPlayers };
-  return { ok: true, match, mechs };
+  return { ok: true, match, balance: lb.balance, mechs };
 }
 
 /**
- * Client: the match of a validated start payload (readStartPayload), resolved exactly as the host did
- * (same roster order, spawns and difficulty). Returns the match or null when it does not fit the payload.
+ * Every peer: the balance of a validated start payload = the base balance + the payload's loadouts built with the
+ * peer's own catalog (compare dataFingerprint(result, arenaData) with start.dataHash, then matchFromStart on it).
+ */
+export const startBalance = (balance, catalog, start) => loadoutBalance(balance, catalog, start.mechs.map((m) => m.loadout)).balance;
+
+/**
+ * Client: the match of a validated start payload (readStartPayload), resolved exactly as the host did (same roster
+ * order, spawns, difficulty and loadout mechs). `balance` = startBalance(...). Returns the match or null when it
+ * does not fit the payload.
  */
 export function matchFromStart(balance, start) {
   if (!balance.modes?.[start.mode]) return null;
-  const match = resolveMatch(balance, start.mode, { ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty),
+  const mechIds = start.mechs.map((m, i) => (m.loadout && balance.mechs?.[netMechId(i)] ? netMechId(i) : null));
+  const match = resolveMatch(balance, start.mode, { ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds),
     arena: start.arena });
   return match.teamMatch && match.mechs.length === start.mechs.length && match.arena === start.arena ? match : null;
 }
@@ -113,7 +196,8 @@ export function dataFingerprint(balance, arenaData) {
 
 /**
  * The 'start' message of the host. seed: string or uint32; plan from planMatch.
- * { v, app, round, seed, mode, arena, difficulty, sizes, mechs: [{ mech, slot, peerId, name }], dataHash, hostId }
+ * { v, app, round, seed, mode, arena, difficulty, sizes, mechs: [{ mech, slot, peerId, name, loadout }], dataHash, hostId }
+ * dataHash = dataFingerprint(plan.balance, arenaData) (the patched balance)
  */
 export function startPayload({ seed, round = 1, lobby, plan, dataHash, hostId }) {
   return {
@@ -125,7 +209,7 @@ export function startPayload({ seed, round = 1, lobby, plan, dataHash, hostId })
     arena: plan.match.arena,
     difficulty: plan.match.difficulty,
     sizes: [lobby.sizes[0], lobby.sizes[1]],
-    mechs: plan.mechs.map((m) => ({ mech: m.mech, slot: m.slot, peerId: m.peerId, name: m.name })),
+    mechs: plan.mechs.map((m) => ({ mech: m.mech, slot: m.slot, peerId: m.peerId, name: m.name, loadout: m.loadout ?? null })),
     dataHash,
     hostId,
   };
@@ -160,10 +244,12 @@ export function readStartPayload(p) {
     seen.add(slot);
     const peerId = m.peerId === null ? null : cleanPeerId(m.peerId);
     if (m.peerId !== null && !peerId) return null;
-    mechs.push({ mech: i, slot, team: slotTeam(slot), peerId, name: cleanName(m.name), bot: !peerId });
+    const loadout = m.loadout == null ? null : cleanNetLoadout(m.loadout);
+    if ((m.loadout != null && !loadout) || (loadout && !peerId)) return null;   // garbage / a bot with a loadout
+    mechs.push({ mech: i, slot, team: slotTeam(slot), peerId, name: cleanName(m.name), bot: !peerId, loadout });
   }
   return {
-    v: p.v, round: cleanInt(p.round, 0, 255, 1), seed: p.seed, mode, arena, difficulty, sizes, mechs,
+    v: p.v, round: cleanInt(p.round, 0, NET_LOBBY.maxRound, 1), seed: p.seed, mode, arena, difficulty, sizes, mechs,
     dataHash: p.dataHash, hostId,
   };
 }

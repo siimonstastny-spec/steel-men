@@ -4,7 +4,7 @@
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js';
 import {
-  AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS, LEGS_MODES, MOUSE_BUTTONS,
+  AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS, LEGS_MODES, MOUSE_BUTTONS,
   PERCENT_SCALE, SETTINGS_TABS,
 } from '../config.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
@@ -227,6 +227,9 @@ export class SettingsScreen {
       <label class="setting-row"><span>${t('settings.controls.legsMode')}</span>
         <select data-path="controls.legsMode" data-type="string">${LEGS_MODES.map((m) =>
           `<option value="${m}" ${m === c.legsMode ? 'selected' : ''}>${esc(t(`settings.controls.legsMode.${m}`))}</option>`).join('')}</select></label>
+      <label class="setting-row"><span>${t('settings.controls.aimAssist')}</span>
+        <select data-path="controls.aimAssist" data-type="string">${AIM_ASSIST_LEVELS.map((m) =>
+          `<option value="${m}" ${m === c.aimAssist ? 'selected' : ''}>${esc(t(`settings.controls.aimAssist.${m}`))}</option>`).join('')}</select></label>
       ${this.#check('controls.touchFireButtons', t('settings.controls.touchFireButtons'), c.touchFireButtons)}
       ${this.#slider('controls.touchSens', t('settings.controls.touchSens'), c.touchSens, R.touchSens)}
       ${this.#slider('controls.touchScale', t('settings.controls.touchScale'), c.touchScale, R.touchScale)}

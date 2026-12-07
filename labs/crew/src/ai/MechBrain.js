@@ -8,7 +8,8 @@
 //          COVER   - too hot: walks behind an obstacle that hides it from the target until the heat drops
 //          RETREAT - core badly damaged: falls back to cover far from the target, still fires when it can
 // Difficulty (balance.ai.difficulty.<id>, prepared in world.js): reaction time, aim error, target leading, fire cone,
-// heat discipline, cover / retreat thresholds, sight range, torso turn share, bursts.
+// heat discipline, cover / retreat thresholds, sight range, torso turn share, bursts; block C8: lock delay / retry and
+// the share of the reactor presets used (energyUse) - easy / medium are softer, hard unchanged.
 // Tuning that is not balance: rules.ai (ARENA_AI).
 //
 // Factory for ArenaSim: createBrain(sim, mech) -> { reset(sim), think(sim, cmd, dt), hash(add) }
@@ -21,6 +22,7 @@ import { LOCK, lockWeapon } from '../sim/lock.js';
 import { lineOfSight, steer, findCover } from './navigation.js';
 
 export const AI_STATE = Object.freeze({ IDLE: 0, SEARCH: 1, ENGAGE: 2, COVER: 3, RETREAT: 4 });
+const EVEN = 1 / 3;   // even reactor split (energy.js)
 
 
 /** Factory passed to ArenaSim ({ createBrain }) */
@@ -91,6 +93,9 @@ export class MechBrain {
     this.bursting = true;
     this.preferred = this.preferredRange();
     this.closingIn = false;     // ENGAGE far past the preferred distance this tick (move -> energy)
+    this.lockTimer = 0;         // s until the next lock press may come (difficulty lockRetrySeconds, C8)
+    this.missileTimer = 0;      // s until missiles may fire again (difficulty missilePause, C8)
+    this.missileFiredTick = -1; // firedTick of the missile arm last seen (a change = a missile left)
   }
 
   /** Shortest optimal range of the weapons still attached (a fist pulls it in), x the difficulty's share */
@@ -119,7 +124,8 @@ export class MechBrain {
     add(this.bursting ? 1 : 0); add(this.retreatTime); add(this.retreatCooldown);
     add(this.hasCover ? 1 : 0); add(this.cover.x); add(this.cover.z);
     add(this.hasGoal ? 1 : 0); add(this.goalX); add(this.goalZ);
-    add(this.errTargetYaw); add(this.errTargetPitch); add(this.targetDist);
+    add(this.errTargetYaw); add(this.errTargetPitch); add(this.targetDist); add(this.lockTimer);
+    add(this.missileTimer); add(this.missileFiredTick);
   }
 
   // ------------------------------------------------------------------ per tick
@@ -162,14 +168,24 @@ export class MechBrain {
       if (this.closingIn) p = presets.speed;   // running at a far target
       else p = m.heat < sim.world.heat.max * this.cfg.energyAttackBelowHeat ? presets.attack : presets.balanced;
     }
+    // difficulty energyUse (C8): only that share of the preset's shift away from the even split (easy barely uses it)
+    // (presets are weights: normalised to shares first)
+    const u = this.diff.energyUse;
     const e = cmd.energy;
-    e.shield = p.shield; e.weapons = p.weapons; e.move = p.move;
+    if (u >= 1) { e.shield = p.shield; e.weapons = p.weapons; e.move = p.move; return; }
+    const sum = p.shield + p.weapons + p.move;
+    const n = sum > 0 ? 1 / sum : 0;
+    e.shield = EVEN + (p.shield * n - EVEN) * u;
+    e.weapons = EVEN + (p.weapons * n - EVEN) * u;
+    e.move = EVEN + (p.move * n - EVEN) * u;
   }
 
   /** Lock-on weapons: press the lock button on the visible target (a press while locked on another one cancels it) */
   lockOn(sim, cmd, t) {
     const m = this.mech;
-    if (!t || !this.visible || this.seeTime < this.diff.reactionTime || !lockWeapon(m)) return;
+    if (!t || !this.visible || !lockWeapon(m)) return;
+    // difficulty (C8): a longer look before the first press, a pause between presses (easy locks rarely)
+    if (this.seeTime < this.diff.reactionTime + this.diff.lockDelay || this.lockTimer > 0) return;
     // only when a press can succeed: in lock range, the torso already on the target (no LOCK_FAILED spam)
     if (this.targetDist > lockWeapon(m).lockRange) return;
     if (Math.abs(angleDiff(m.legYaw + m.twist, this.wantYaw)) > this.diff.fireCone) return;
@@ -178,11 +194,14 @@ export class MechBrain {
     if (!right && !m.lockHeld) {   // a press needs the button released in the tick before
       cmd.lockTarget = true;
       cmd.lockIndex = this.target;
+      this.lockTimer = this.diff.lockRetrySeconds;
     }
   }
 
   updateTimers(dt) {
     const c = this.cfg;
+    if (this.lockTimer > 0) this.lockTimer -= dt;
+    if (this.missileTimer > 0) this.missileTimer -= dt;
     this.orbitTimer -= dt;
     if (this.orbitTimer <= 0) {
       this.orbitDir = -this.orbitDir;
@@ -445,9 +464,21 @@ export class MechBrain {
   }
 
   // ------------------------------------------------------------------ weapons
+  /** A missile left since the last tick (lock weapon's firedTick changed): the difficulty's missilePause starts (C8) */
+  watchMissiles(sim) {
+    const arms = this.mech.arms;
+    for (let i = 0; i < arms.length; i++) {
+      const arm = arms[i];
+      if (arm.weapon.lockTime <= 0 || arm.firedTick === this.missileFiredTick) continue;
+      this.missileFiredTick = arm.firedTick;
+      if (arm.firedTick >= 0) this.missileTimer = this.diff.missilePause - (sim.tick - arm.firedTick) * sim.dt;
+    }
+  }
+
   fire(sim, cmd, t, dt) {
     const m = this.mech;
     const d = this.diff;
+    this.watchMissiles(sim);
     if (!t || !this.visible || this.seeTime < d.reactionTime || m.overheated) return;
     const torsoYaw = m.legYaw + m.twist;
     // shooting weapons: the torso on the (error-offset) aim point
@@ -470,8 +501,8 @@ export class MechBrain {
       else if (this.closingIn && this.targetDist > w.optimalRange) continue;
       if (m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;
       if (w.kind === WEAPON_KIND.rapid && d.burstSeconds > 0 && !this.bursting) continue;
-      // missiles only on a lock of this target
-      if (w.lockTime > 0 && !(m.lockState === LOCK.LOCKED && m.lockTarget === this.target)) continue;
+      // missiles only on a lock of this target, and not during the difficulty's pause after a missile (C8)
+      if (w.lockTime > 0 && (this.missileTimer > 0 || !(m.lockState === LOCK.LOCKED && m.lockTarget === this.target))) continue;
       cmd[arm.mount.trigger] = true;
     }
   }

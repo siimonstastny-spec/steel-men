@@ -40,10 +40,13 @@ export function loadoutToMech(catalog, loadout) {
     legTurnRateDeg: s.turn,
     legTurnRateAtSprintDeg: r2((base.legTurnRateAtSprintDeg ?? s.turn) * s.turnFactor),
     legAlignRateDeg: r2((base.legAlignRateDeg ?? s.turn) * s.turnFactor),
-    coolingFactor: s.cooling,        // not used by the simulation yet (heat is global): see docs/notes/c6-workshop.md
+    coolingFactor: s.cooling,        // x the heat dissipation in the simulation (block C8)
     model: s.model,
     weapons: ids,
   };
+  // shield arms (block C8, from summarize: the arm's HP split into the part and the shield): [left, right] =
+  // { hp, absorb } | null; omitted when the loadout has none
+  if (s.armShields?.[0] || s.armShields?.[1]) mech.armShields = s.armShields.map((x) => (x ? { ...x } : null));
   return { mech, weapons };
 }
 

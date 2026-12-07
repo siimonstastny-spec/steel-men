@@ -3,7 +3,7 @@
 // in by the caller). Runs once per ArenaSim (allocation is fine here).
 // Degrees from the data become radians; weapon / target / mech references are resolved to objects.
 
-import { DEG_TO_RAD } from './math.js';
+import { DEG_TO_RAD, clamp } from './math.js';
 
 /** Weapon type ids (projectile.kind, view tracer style) */
 export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5 });
@@ -93,14 +93,24 @@ function prepareMech(id, m, weapons, shape, damage) {
   });
   if (corePart < 0) throw new Error('mech shape: no part with role "core"');
   const loadout = m.weapons ?? [];
+  let hasArmShield = false;
   const mounts = shape.mounts.map((mt, i) => {
     const wid = loadout[i];
+    const part = partIndex(mt.part);
+    // arm shield (block C8): balance.mechs.<id>.armShields[i] = { hp, absorb } | null (workshop shield arms)
+    const sh = Array.isArray(m.armShields) ? m.armShields[i] : null;
+    const shieldHp = sh && sh.hp > 0 && Number.isFinite(sh.hp) ? sh.hp : 0;
+    const shieldAbsorb = shieldHp > 0 && sh.absorb > 0 ? Math.min(sh.absorb, 1) : 0;
+    if (shieldHp > 0 && shieldAbsorb > 0) hasArmShield = true;
     return {
       index: i,
-      part: partIndex(mt.part),
+      part,
       trigger: mt.trigger,
       muzzle: mt.muzzle,
       weapon: wid ? (weapons[wid] ?? prepareWeapon(wid, null)) : null,   // null = empty mount
+      shieldHp: shieldAbsorb > 0 ? shieldHp : 0,   // 0 = no shield on this arm
+      shieldAbsorb,                                 // share of a covered hit the shield takes
+      shieldSide: parts[part].cx < 0 ? 1 : -1,      // +1 = left of the torso (yaw + = left), -1 = right
     };
   });
   return {
@@ -109,7 +119,8 @@ function prepareMech(id, m, weapons, shape, damage) {
     legParts,
     corePart,
     mounts,
-    bound,                // ground radius around the pivot that contains every part (broad phase of hit tests)
+    hasArmShield,         // any mount with an arm shield (block C8, damage.js)
+    bound,               // ground radius around the pivot that contains every part (broad phase of hit tests)
     maxHp,                // sum of part HP (HUD integrity)
     aimY: parts[corePart].cy,   // height of the core's centre (AI aim, turret aim)
     walkSpeed: m.walkSpeed,
@@ -127,6 +138,8 @@ function prepareMech(id, m, weapons, shape, damage) {
     pitchDown: m.pitchDownDeg * DEG_TO_RAD,
     pitchRate: m.pitchRateDeg * DEG_TO_RAD,
     sprintHeatPerSec: m.sprintHeatPerSec ?? 0,
+    // torso cooling (workshop coolingFactor, block C8): x the heat dissipation; missing / invalid = 1
+    cooling: m.coolingFactor > 0 && Number.isFinite(m.coolingFactor) ? m.coolingFactor : 1,
   };
 }
 
@@ -147,6 +160,11 @@ function prepareDifficulty(id, d) {
     preferredRangeShare: d.preferredRangeShare,   // x the weapons' optimal range
     burstSeconds: d.burstSeconds ?? 0,     // rapid fire in bursts of this length (0 = hold) ...
     burstPause: d.burstPause ?? 0,         // ... with this pause
+    // block C8 (softer easy / medium): lock presses and reactor use
+    lockDelay: d.lockDelay ?? 0,           // s of sight after reactionTime before the first lock press
+    lockRetrySeconds: d.lockRetrySeconds ?? 0,   // s between two lock presses
+    energyUse: clamp(d.energyUse ?? 1, 0, 1),    // share of the reactor preset applied (0 = even split)
+    missilePause: Math.max(0, d.missilePause ?? 0),   // s without missile fire after each missile (0 = none)
   };
 }
 
@@ -158,6 +176,9 @@ function prepareDamage(d) {
     leglessTurnShare: d.leglessTurnShare,       // leg turn rate share with both legs destroyed (it can still pivot)
     destroyedLegTransfer: d.destroyedLegTransfer,   // damage to a destroyed leg goes to the core at this share
     hitWeights: d.hitWeights,                   // damage split over parts (splash / unknown zone)
+    // arm shield cover (block C8): hits from within halfCone of the torso front turned side towards the shield's arm
+    armShieldHalfCone: (d.armShieldHalfConeDeg ?? 0) * DEG_TO_RAD,
+    armShieldSide: (d.armShieldSideDeg ?? 0) * DEG_TO_RAD,
   };
 }
 

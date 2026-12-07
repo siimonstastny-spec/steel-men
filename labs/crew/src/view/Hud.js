@@ -199,7 +199,12 @@ export class Hud {
       this.statTargets.textContent = `${alive} / ${this.duel ? sim.enemiesTotal() : sim.targets.length}`;
     }
     const kills = sim.stats.kills;
-    if (kills !== v.kills) { v.kills = kills; this.statKills.textContent = kills; }
+    if (kills !== v.kills) {
+      v.kills = kills;
+      // mission goal (block C8): "3 / 6"
+      const goal = sim.match.goalKills;
+      this.statKills.textContent = goal > 0 ? `${Math.min(kills, goal)} / ${goal}` : kills;
+    }
     const acc = Math.round(sim.accuracy() * PERCENT);
     if (acc !== v.acc) { v.acc = acc; this.statAcc.textContent = `${acc} %`; }
     const secs = Math.floor(sim.roundSeconds());

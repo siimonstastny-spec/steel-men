@@ -4,6 +4,9 @@
 // (ClientSession.sample), discrete state (HP, heat, ammo, shield, lock, stats, round result) from the snapshots and the
 // events from the event queue. So the arena's view, HUD, sounds and overlays read it exactly like a local simulation
 // (sim.player = the own mech, sim.playerIndex = its index, sim.events = this frame's events).
+// Block C7c: own shots predicted by ClientPredictor become FIRE events at once (muzzle flash, recoil, sound); the
+// host's FIRE of the same arm close to that tick (NET_PREDICT.shotMatchTicks) is dropped, an unmatched one plays
+// late as before (a shot the prediction missed).
 // Pure (no three.js, DOM or clock).
 //
 //   const mirror = new NetMirror({ balance, arena, match, rules, me });
@@ -16,6 +19,7 @@ import { EV } from '../sim/events.js';
 import { createInterpState } from './ClientSession.js';
 import { ClientPredictor } from './ClientPredictor.js';
 import { applyMechExtras, quantizeCommand } from './protocol.js';
+import { NET_PREDICT } from '../config/net.js';
 
 export class NetMirror {
   /**
@@ -35,6 +39,14 @@ export class NetMirror {
     this.seq = -1;
     this.alpha = 0;
     this.onEvent = (e) => this.#pushEvent(e);   // bound once: drainEvents runs every frame
+    this.onShot = (arm, tick, x, y, z) => this.#pushShot(arm, tick, x, y, z);
+    // predicted shots waiting for the host's FIRE (arm, command tick, age in s)
+    const q = NET_PREDICT.shotQueue;
+    this.pendArm = new Int8Array(q);
+    this.pendTick = new Int32Array(q);
+    this.pendAge = new Float64Array(q);
+    this.pendCount = 0;
+    this.shotStats = { predicted: 0, confirmed: 0, unmatchedHost: 0, expired: 0 };
   }
 
   #bindPlayer() {
@@ -51,6 +63,7 @@ export class NetMirror {
     this.#bindPlayer();
     this.predictor.reset();
     this.seq = -1;
+    this.pendCount = 0;
     this.alpha = 0;
   }
 
@@ -98,7 +111,10 @@ export class NetMirror {
     }
     if (this.me < snap.mechCount) applyDiscrete(snap.mechs[this.me], sim.player);
     this.predictor.writeTo(sim.player);
+    this.predictor.drainShots(this.onShot);   // own shots first: they are the newest input
     client.drainEvents(this.onEvent);
+    this.#agePending(dt, client.renderTime / client.dtSim);   // after the drain: a long frame must not expire a shot
+                                                              // whose host FIRE drains in this same call
     return newRound;
   }
 
@@ -133,7 +149,53 @@ export class NetMirror {
     pool.count = n;
   }
 
+  /** A predicted own shot -> FIRE event now + a pending record for the host's confirmation */
+  #pushShot(arm, tick, x, y, z) {
+    const e = this.sim.events.push(EV.FIRE, arm, this.me, 0, x, y, z);
+    if (!e) return false;   // buffer full: next frame
+    this.shotStats.predicted++;
+    const q = this.pendArm.length;
+    if (this.pendCount >= q) this.#removePending(0);   // full: the oldest is forgotten
+    const k = this.pendCount++;
+    this.pendArm[k] = arm; this.pendTick[k] = tick; this.pendAge[k] = 0;
+    return true;
+  }
+
+  /** Forgets predicted shots the host did not fire: the render clock passed their tick + the match window (its FIRE
+   * would have drained by now), or they are older than shotConfirmSeconds (cap) */
+  #agePending(dt, renderTick) {
+    const limit = NET_PREDICT.shotConfirmSeconds;
+    const win = NET_PREDICT.shotMatchTicks;
+    for (let k = this.pendCount - 1; k >= 0; k--) {
+      this.pendAge[k] += dt > 0 ? dt : 0;
+      if (this.pendAge[k] > limit || this.pendTick[k] + win < renderTick) { this.#removePending(k); this.shotStats.expired++; }
+    }
+  }
+
+  /** Removes pending record k keeping the order (oldest first) */
+  #removePending(k) {
+    for (let i = k + 1; i < this.pendCount; i++) {
+      this.pendArm[i - 1] = this.pendArm[i]; this.pendTick[i - 1] = this.pendTick[i]; this.pendAge[i - 1] = this.pendAge[i];
+    }
+    this.pendCount--;
+  }
+
+  /** The host fired the own arm at `tick`: true when a predicted shot of that arm matches (the event is dropped) */
+  #confirmShot(arm, tick) {
+    const win = NET_PREDICT.shotMatchTicks;
+    for (let k = 0; k < this.pendCount; k++) {
+      if (this.pendArm[k] === arm && Math.abs(this.pendTick[k] - tick) <= win) {
+        this.#removePending(k);
+        this.shotStats.confirmed++;
+        return true;
+      }
+    }
+    this.shotStats.unmatchedHost++;
+    return false;
+  }
+
   #pushEvent(src) {
+    if (src.type === EV.FIRE && src.b === this.me && this.#confirmShot(src.a, src.tick)) return true;   // shown already
     const e = this.sim.events.push(src.type, src.a, src.b, src.c, src.x, src.y, src.z);
     if (!e) return false;   // buffer full: the rest stays queued for the next frame
     e.d = src.d; e.u = src.u; e.v = src.v; e.f = src.f;
@@ -144,7 +206,8 @@ export class NetMirror {
 
   /** Mean / max own-mech prediction error and correction counts (debug, tests) */
   predictionStats() {
-    return { ...this.predictor.stats, meanError: this.predictor.meanError };
+    return { ...this.predictor.stats, meanError: this.predictor.meanError,
+      shots: { ...this.shotStats, recovered: this.predictor.shotsRecovered } };
   }
 }
 
@@ -165,6 +228,8 @@ function applyDiscrete(s, m) {
     if (v > 0) hp += v;
   }
   m.hp = hp;
+  const ns = Math.min(s.armShieldCount, m.armShieldHp.length);   // arm shields (block C8): HUD only
+  for (let i = 0; i < ns; i++) m.armShieldHp[i] = s.armShieldHp[i];
   const na = Math.min(s.armCount, m.arms.length);
   for (let i = 0; i < na; i++) {
     const a = m.arms[i], b = s.arms[i];

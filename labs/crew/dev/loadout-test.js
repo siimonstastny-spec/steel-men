@@ -125,6 +125,19 @@ async function main() {
   const sa = loadoutToMech(catalog, { ...arms });
   check(sa && sa.mech.weapons.every((w) => w === LOADOUT_IDS.bashWeapon) && catalog.weapons[LOADOUT_IDS.bashWeapon]?.damage > 0
     && catalog.weapons[LOADOUT_IDS.bashWeapon].damage < balance.weapons.fist.damage, 'a shield arm bashes with a weaker fist');
+  // block C8: shield arms carry arm shields { hp, absorb } (data/loadout.json armShield) split off the arm's HP, which
+  // the summary / power count once; weapon arms none
+  const rs = catalog.config.armShield;
+  const armSh = sa?.mech.armShields;
+  const ss = summarize(catalog, arms);
+  const partSum = Object.values(ss.hp).reduce((a, b) => a + b, 0);
+  const plain = Object.values(summarize(catalog, start).hp).reduce((a, b) => a + b, 0);
+  check(Array.isArray(armSh) && armSh.length === 2
+    && armSh.every((x) => x && x.hp > 0 && x.absorb >= rs.absorbMin && x.absorb <= rs.absorbMax)
+    && ss.shieldHp === armSh[0].hp + armSh[1].hp && ss.hpTotal === partSum + ss.shieldHp && sa.mech.parts.leftArm === ss.hp.leftArm
+    && built.mech.armShields === undefined && summarize(catalog, start).hpTotal === plain && built.mech.coolingFactor > 0,
+  'shield arms -> armShields [{ hp, absorb }] split off the arm HP, counted once in hpTotal (weapon arms: none)',
+  armSh ? armSh.map((x) => `${x?.hp} HP / ${x?.absorb}`).join(', ') + `, arm part ${ss.hp.leftArm} HP` : 'none');
   const { patch } = buildBalancePatch(catalog, [{ id: LOADOUT_IDS.playerMech, loadout: start }]);
   const before = JSON.stringify(balance);
   const merged = mergeBalancePatch(balance, patch);

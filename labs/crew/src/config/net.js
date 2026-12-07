@@ -90,7 +90,11 @@ export const NET_SESSION = {
   snapshotHz: 15,           // snapshots per second (sim ticks at ARENA_SIM.hz; every hz / snapshotHz ticks)
   cmdRedundancy: 4,         // each command packet carries the last N commands (losses)
   cmdBufferTicks: 64,       // host: commands buffered per client (ring by tick); further ahead = ignored
-  commandLeadMs: 50,        // client: commands target newest snapshot tick + time since + RTT + this (jitter margin)
+  commandLeadMs: 50,        // client: commands target newest snapshot tick + time since + RTT + this (one lost packet)
+  jitterLeadFactor: 3,      // ... + this x the measured RTT deviation (network jitter: TCP-style srtt + k x rttvar)
+  maxJitterLeadMs: 150,     // ... the jitter part at most this (a very bad link must not push the lead away)
+  initialRttMs: 250,        // client: RTT assumed before the first measurement (0 would aim the first commands at
+                            // ticks the host has already simulated: a gap of ~1 RTT at every match start)
   tickDriftTolerance: 3,    // client: re-sync its command tick when the estimate is off by more than this
   interpDelayMs: 100,       // client: render this far behind the newest snapshot (interpolation)
   snapshotBuffer: 32,       // client: decoded snapshots kept (ring)
@@ -109,6 +113,7 @@ export const NET_SESSION = {
   maxMechs: 8,
   maxParts: 8,              // parts per mech in a snapshot (MECH_SHAPE.parts)
   maxArms: 4,               // weapon arms per mech (MECH_SHAPE.mounts with a weapon)
+  maxMounts: 4,             // arm mounts per mech in a snapshot (arm shield HP, MECH_SHAPE.mounts)
   maxExtras: 12,            // NET_QUANT.mechExtraFields
   maxTicksPerUpdate: 8,     // host / client: fixed steps per update() at most (a longer stall drops time)
   statsWindowMs: 1000,     // B/s and packets/s are measured over this window
@@ -122,6 +127,12 @@ export const NET_PREDICT = {
   snapDistanceM: 3,         // a larger position error is not smoothed: the mech jumps to the corrected place
   snapAngleRad: 0.6,        // ... the same for the leg yaw error
   badErrorM: 0.5,           // error statistics: a prediction off by more than this at the snapshot tick counts as bad
+  // own shots (block C7c): predicted FIRE at once, the host's FIRE of the same arm is matched and dropped
+  shotQueue: 32,            // predicted shots waiting for the mirror / for the host's confirmation (ring, per client)
+  shotMatchTicks: 6,        // a host FIRE of the own arm within this many ticks of a predicted one confirms it (dropped)
+  shotConfirmSeconds: 1.5,  // a predicted shot the host never fired is forgotten after this (render time)
+  shotRecords: 64,          // shown own shots remembered (ring): a replay that fires a shot none of them covers within
+                            // shotMatchTicks shows it late instead of losing it
 };
 
 /** Network screen (src/ui/NetScreen.js) */
@@ -131,6 +142,42 @@ export const NET_UI = {
   arenaUrl: '../../data/arenas/{id}.json',
 };
 
+/**
+ * Public game list (block C7c, src/net/LobbyDirectory.js): open rooms announced as ephemeral Nostr events on the same
+ * relays as the P2P transport (own WebSockets, no room joined). Pattern and timings from STEEL MEN (RTS) NET.directory.
+ */
+export const NET_DIRECTORY = {
+  topicSuffix: 'crew-dir-v1',   // Nostr `x` tag = NET.p2p.appId + ':' + this (the RTS lists never see Crew rooms)
+  relayCount: 6,                // first N relays of NET.p2p.relayUrls (host and viewer use the same list)
+  announceMs: 8000,             // host of a public room re-announces this often
+  entryTtlMs: 25000,            // viewer drops an entry not refreshed for this long
+  sweepMs: 2000,                // viewer checks expiry (and its connection state) this often
+  replyJitterMs: 800,           // host answers a viewer's query after a random 0..this ms
+  replyMinIntervalMs: 2000,     // ... and sends at most once per this interval
+  offlineAfterMs: 8000,         // viewer: no relay open by then = "cannot reach the game list"
+  reconnectMinMs: 2000,         // relay socket reconnect backoff: first wait ...
+  reconnectMaxMs: 30000,        // ... doubling up to this
+  reconnectJitter: 0.5,         // + random 0..this share of the wait
+  maxEntries: 100,              // viewer keeps at most this many rooms (one per sender key)
+  tombstoneMs: 30000,           // viewer: after 'closed', a delayed older announcement of that room is ignored this long
+  maxContentChars: 1024,        // event content longer than this is ignored
+  maxFrameChars: 4096,          // relay frame longer than this is ignored before parsing
+  maxClockSkewS: 120,           // event created_at further than this from our clock is ignored (replays)
+  seenMax: 512,                 // event ids remembered for dedup across relays
+  subIdLength: 16,              // characters of our Nostr subscription id
+  keyChars: 16,                 // entry.key = this many leading characters of the sender's pubkey (UI list key)
+  buildMaxLength: 16,           // CREW_VERSION string of the announcing build (shown; compatibility = protocol version)
+  hostMaxChars: 64,             // raw host name in an entry longer than this is refused (shown cut to NET_LOBBY.nameMaxLength)
+  maxVersion: 65535,            // sanity cap of the protocol version read from an entry
+  defaultPublic: true,          // a new room is listed unless the host picks "private (code only)"
+};
+
+/** Workshop loadouts in a network match (block C7c, src/net/matchSetup.js) */
+export const NET_LOADOUT = {
+  mechIdPrefix: 'crew_net_',    // balance mech id of the loadout of mech i: prefix + i (built the same on every peer)
+  maxIdLength: 64,              // faction / part id of a loadout from the network (e.g. 'RocketArm.arm')
+};
+
 export const NET_ARENA = {
   hiddenPumpMs: 100,        // hidden tab (no requestAnimationFrame): the match keeps running on a timer this often
   hiddenMaxTicks: 45,       // ... at most this many ticks per timer call (timers in hidden tabs are throttled)
@@ -138,7 +185,8 @@ export const NET_ARENA = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 2,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B)
+  version: 4,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+                            // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c)
   posScale: 100,            // mech position: int32 cm
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points
@@ -201,4 +249,6 @@ export const NET_DEBUG = {
   testPredictMeanM: 0.1,    // prediction test: mean own-mech position error at the snapshot tick at most this ...
   testPredictBadShare: 0.05,   // ... and errors above NET_PREDICT.badErrorM in at most this share of the samples
   testPredictWarmupS: 2,    // the first seconds (clock sync, RTT estimate) are not measured
+  testShotShare: 0.9,       // shot prediction test: at least this share of predicted shots confirmed by the host (and of
+                            // the host's own-mech FIRE events matched to a predicted one)
 };

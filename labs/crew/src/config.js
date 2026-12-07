@@ -12,4 +12,6 @@ export * from './config/touch.js';   // [C3] touch fire gesture + hint
 export * from './config/models.js';  // [C2M] RTS model catalog paths, team paint, model quality
 export * from './config/net.js';     // [C7] P2P transport, lobby, protocol quantisation
 export * from './config/loadout.js'; // [C6] workshop, hangar, missions
+export * from './config/boot.js';    // [C9] cockpit systems start (loading) and shutdown
+export * from './config/cockpit.js'; // [C10] cockpit parts, screens, own arms
 export * from './config/ui.js';
