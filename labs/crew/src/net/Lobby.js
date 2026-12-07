@@ -18,10 +18,17 @@
 // Block C7d: the lobby's messages prove only the reliable channel - the match runs over the fast path. The host
 // probes every player there (LinkProbe); slots carry linked / ping / via (direct | relay) and Start refuses a player
 // whose probe answers do not come (LOBBY_ERROR.unlinked).
+// Block C20: the state also carries format ('teams' | 'ffa' = the mode's format; the host's menu sets it with the
+// mode), players (free for all: slots 1..players active, no teams) and bots (false = only the humans play):
+//   Lobby.host(transport, { mode: 'ffa', format: 'ffa', players: 6, bots: false }); lobby.setOptions({ players: 4, bots: true })
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
-import { cleanNetLoadout, dataFingerprint, planMatch, readStartPayload, slotActive, slotTeam, startPayload } from './matchSetup.js';
+import { cleanFormat, cleanNetLoadout, dataFingerprint, isFfa, lobbySlotActive, planMatch, readStartPayload, slotTeam,
+  startPayload } from './matchSetup.js';
+import { MATCH_FORMAT, FFA_MIN_MECHS } from '../sim/match.js';
+
+const cleanPlayers = (v, fallback) => cleanInt(v, FFA_MIN_MECHS, NET_LOBBY.slots, fallback);
 import { LinkProbe } from './LinkProbe.js';
 
 /** i18n keys of lobby errors */
@@ -86,6 +93,9 @@ function readLobbyState(msg, code) {
   if (!Array.isArray(msg.sizes) || msg.sizes.length !== 2 || !Array.isArray(msg.slots) || msg.slots.length !== NET_LOBBY.slots) return null;
   const sizes = [cleanInt(msg.sizes[0], 1, NET_LOBBY.maxTeamSize, 0), cleanInt(msg.sizes[1], 1, NET_LOBBY.maxTeamSize, 0)];
   if (!sizes[0] || !sizes[1]) return null;
+  const format = cleanFormat(msg.format);   // [C20]
+  const players = cleanPlayers(msg.players, 0);
+  if (!format || !players || typeof msg.bots !== 'boolean') return null;
   const slots = [];
   for (let i = 0; i < NET_LOBBY.slots; i++) {
     const s = msg.slots[i];
@@ -96,12 +106,14 @@ function readLobbyState(msg, code) {
       linked: !!peerId && s.linked === true, ping: peerId ? cleanInt(s.ping, -1, NET_LINK.maxPingMs, -1) : -1,
       via: s.via === 'relay' || s.via === 'direct' ? s.via : '' });
   }
-  return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, slots, started: msg.started === true };
+  return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots, slots,
+    started: msg.started === true };
 }
 
 export class Lobby {
-  /** Host: creates a room with a fresh code (retries when the code is in use) */
-  static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null, loadout = null } = {}) {
+  /** Host: creates a room with a fresh code (retries when the code is in use); [C20] format / players / bots see the header */
+  static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null, loadout = null,
+    format = MATCH_FORMAT.TEAMS, players = NET_LOBBY.defaultPlayers, bots = NET_LOBBY.defaultBots } = {}) {
     for (let i = 0; i < NET_LOBBY.createTries; i++) {
       const code = randomCode();
       const channel = await transport.join(roomName(code));
@@ -111,7 +123,7 @@ export class Lobby {
       });
       if (!taken) {
         const lobby = new Lobby(transport, channel, code, true, name, loadout);
-        lobby.#initHost(mode, difficulty, sizes);
+        lobby.#initHost(mode, difficulty, sizes, { format, players, bots });
         return lobby;
       }
       channel.leave();
@@ -200,12 +212,15 @@ export class Lobby {
 
   // ---------------------------------------------------------------- host
 
-  #initHost(mode, difficulty, sizes) {
+  #initHost(mode, difficulty, sizes, { format, players, bots }) {
     this.state = {
       v: NET_QUANT.version, app: NET.p2p.appId, code: this.code, hostId: this.selfId,
       mode: cleanId(mode) ?? NET_LOBBY.netModes[0], difficulty: difficulty === null ? null : cleanId(difficulty),
       sizes: sizes ? [cleanInt(sizes[0], 1, NET_LOBBY.maxTeamSize, 1), cleanInt(sizes[1], 1, NET_LOBBY.maxTeamSize, 1)]
         : [NET_LOBBY.defaultTeamSize, NET_LOBBY.defaultTeamSize],
+      format: cleanFormat(format) ?? MATCH_FORMAT.TEAMS,                  // [C20]
+      players: cleanPlayers(players, NET_LOBBY.defaultPlayers),
+      bots: typeof bots === 'boolean' ? bots : NET_LOBBY.defaultBots,
       slots: emptySlots(),
       started: false,
     };
@@ -256,11 +271,11 @@ export class Lobby {
     // keep slots of present players, drop the rest; inactive slots (team sizes shrank) are emptied
     for (const s of st.slots) {
       if (!s.peerId || s.peerId === this.selfId) continue;
-      if (!byId.has(s.peerId) || (!slotActive(s.slot, st.sizes) && !st.started)) { s.peerId = null; s.name = ''; s.ready = false; }
+      if (!byId.has(s.peerId) || (!lobbySlotActive(st, s.slot) && !st.started)) { s.peerId = null; s.name = ''; s.ready = false; }
     }
     // the host keeps its slot if active, else takes the first free active one
     const hostSlot = st.slots.find((s) => s.peerId === this.selfId);
-    if (!hostSlot || !slotActive(hostSlot.slot, st.sizes)) {
+    if (!hostSlot || !lobbySlotActive(st, hostSlot.slot)) {
       if (hostSlot) hostSlot.peerId = null;
       this.#placeInFreeSlot(this.selfId, this.team);
     }
@@ -309,7 +324,8 @@ export class Lobby {
 
   #placeInFreeSlot(peerId, team) {
     const st = this.state;
-    const free = (t) => st.slots.find((s) => !s.peerId && slotTeam(s.slot) === t && slotActive(s.slot, st.sizes));
+    // [C20] free for all: the first free active slot (no teams)
+    const free = (t) => st.slots.find((s) => !s.peerId && (isFfa(st) || slotTeam(s.slot) === t) && lobbySlotActive(st, s.slot));
     const s = free(team) ?? free(1 - team);
     if (s) s.peerId = peerId;   // no free slot: the player waits (sees no slot of its own -> 'full')
     return !!s;
@@ -321,8 +337,12 @@ export class Lobby {
     this.#emit('state', this.state);
   }
 
-  /** Host: match options (validated); players in slots that become inactive are moved or wait */
-  setOptions({ mode, difficulty, sizes } = {}) {
+  /**
+   * Host: match options (validated); players in slots that become inactive are moved or wait.
+   * [C20] format must be the mode's format (the menu passes both from modeLimits; planMatch refuses a mismatch),
+   * players = free-for-all slot count, bots = fill free active slots with bots.
+   */
+  setOptions({ mode, difficulty, sizes, format, players, bots } = {}) {
     if (!this.isHost || this.state.started) return;
     const st = this.state;
     if (mode !== undefined && NET_LOBBY.netModes.includes(mode)) st.mode = mode;
@@ -330,6 +350,9 @@ export class Lobby {
     if (Array.isArray(sizes)) {
       st.sizes = [cleanInt(sizes[0], 1, NET_LOBBY.maxTeamSize, st.sizes[0]), cleanInt(sizes[1], 1, NET_LOBBY.maxTeamSize, st.sizes[1])];
     }
+    if (format !== undefined) st.format = cleanFormat(format) ?? st.format;
+    if (players !== undefined) st.players = cleanPlayers(players, st.players);
+    if (typeof bots === 'boolean') st.bots = bots;
     this.#refreshHost();
   }
 
@@ -339,7 +362,7 @@ export class Lobby {
     const st = this.state;
     const to = st.slots[slot - 1];
     const from = st.slots.find((s) => s.peerId === peerId);
-    if (!to || !from || !slotActive(slot, st.sizes)) return false;
+    if (!to || !from || !lobbySlotActive(st, slot)) return false;
     const other = to.peerId;
     to.peerId = peerId;
     from.peerId = other;

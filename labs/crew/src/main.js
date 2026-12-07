@@ -5,7 +5,7 @@
 // Console: window.steelMenCrew.
 import * as THREE from 'three';
 import { GAME_NAME, rtsUrl } from './config.js';
-import { getArenaSetup, getControls, getSettings, onSettingsChange } from './core/Profile.js';
+import { getArenaSetup, getControls, getSettings, onSettingsChange, getPilots, getActivePilot, setActivePilot, resetPilot } from './core/Profile.js';
 import { ArenaAudio } from './audio/ArenaAudio.js'; // [C5]
 import { followGraphics, getRenderSettings, rendererOptions, setRegulationActive } from './core/Graphics.js';
 import { t } from './i18n/i18n.js';
@@ -170,6 +170,7 @@ window.steelMenCrew = {
   get settings() { return getSettings(); },
   get graphics() { return getRenderSettings(); },
   keybindings: resolveKeybindings,
+  pilots: { getPilots, getActivePilot, setActivePilot, resetPilot },   // [C14]
   rtsUrl,
   stop() { stopFollowing?.(); },
 };

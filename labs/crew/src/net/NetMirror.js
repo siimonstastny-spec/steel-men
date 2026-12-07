@@ -131,6 +131,8 @@ export class NetMirror {
       const from = snap.mechs[i].stats, to = sim.mechs[i].stats;
       to.shots = from.shots; to.hits = from.hits; to.kills = from.kills; to.partsDestroyed = from.partsDestroyed;
       to.damageDealt = from.damageDealt; to.damageTaken = from.damageTaken;
+      to.targetsDestroyed = from.targetsDestroyed; to.partsLegs = from.partsLegs;   // [C15] pilot XP of a client
+      to.partsTorso = from.partsTorso; to.partsArm = from.partsArm;
     }
     sim.stats.ticks = snap.tick;
   }

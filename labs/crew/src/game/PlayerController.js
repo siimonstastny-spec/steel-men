@@ -21,7 +21,12 @@
 import { approach, approachAngle, angleDiff, clamp, clampAngleAround, wrapAngle } from '../sim/math.js';
 import { nextLegYaw, legTurnShare } from '../sim/mech.js';
 import { normalizeEnergy } from '../sim/energy.js';
+import { canSpectate, firstSpectate, stepSpectate } from '../sim/spectate.js';
 import { AimAssist } from './AimAssist.js';
+
+// Block C20: spectator. Once the own mech is destroyed and the round goes on (team match / free for all), the player
+// watches a living mech (teammates; anyone in a free-for-all) - updateSpectate() picks it from the frame's switch
+// actions (the fire / lock buttons, a tap) after a short look at the own wreck. Only reads the simulation.
 
 const EVEN = 1 / 3;
 
@@ -110,6 +115,41 @@ export class PlayerController {
     this.lastLock = false;   // lockTarget sent with the last command (a tap needs a released tick before it)
     this.setEnergy(EVEN, EVEN, EVEN);   // the simulation starts each round at an even split
     this.assist?.reset();
+    this.spectate = -1;      // [C20] mech index being watched (-1 = the own cockpit)
+    this.spectateWait = 0;   // [C20] s left before the view moves (own wreck / the watched mech's wreck)
+    this.spectateDown = false;   // [C20] the own mech was seen destroyed (the first wait started)
+    this.spectateLost = false;   // [C20] the watched mech went down (its wreck is shown before the switch)
+  }
+
+  /**
+   * [C20] Spectator step (call every frame). dir = -1 / +1 from a switch action this frame, else 0; cfg =
+   * ARENA_SPECTATE { delaySeconds (own wreck first), switchSeconds (a watched mech destroyed: its wreck first) }.
+   * Returns the mech index to watch, -1 = stay in the own cockpit (alive, still waiting, nobody to watch).
+   */
+  updateSpectate(sim, dt, dir, cfg) {
+    const viewer = sim.playerIndex;
+    if (sim.mechs[viewer].alive) {
+      this.spectate = -1; this.spectateWait = 0; this.spectateDown = false; this.spectateLost = false;
+      return -1;
+    }
+    if (!this.spectateDown) { this.spectateDown = true; this.spectateWait = cfg.delaySeconds; }
+    const cur = this.spectate;
+    // the watched mech went down: its wreck for a moment, then its killer (free for all) or the next one
+    if (cur >= 0 && !this.spectateLost && !canSpectate(sim, viewer, cur)) {
+      this.spectateLost = true;
+      this.spectateWait = cfg.switchSeconds;
+    }
+    if (this.spectateWait > 0) {
+      this.spectateWait -= dt;
+      return cur;
+    }
+    if (cur < 0) this.spectate = firstSpectate(sim, viewer);
+    else if (this.spectateLost) {
+      const k = sim.mechs[cur].killer;
+      this.spectate = canSpectate(sim, viewer, k) ? k : stepSpectate(sim, viewer, cur, 1);
+    } else if (dir !== 0) this.spectate = stepSpectate(sim, viewer, cur, dir);
+    this.spectateLost = false;
+    return this.spectate;
   }
 
   /** Predicted torso relative to the legs (+ = torso left of the legs) */

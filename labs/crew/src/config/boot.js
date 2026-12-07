@@ -69,6 +69,14 @@ export const BOOT_VIEW = Object.freeze({
   warn: '#ffb454',
   bad: '#ff5b4b',
   fontPx: 14,
+  // [C19] 3D cockpit shutter / cabin power (BootView.attachScene)
+  darkColor: '#050607',        // the plates before the 3D cockpit is drawn (BootView expectScene): a dark cabin, not armour
+  scenePanelMaxPx: 420,        // width of the see-through corner panel over the 3D shutter
+  scenePrecision: 1000,        // shutter / power pushed to the view in steps of 1 / this (no redraw for tiny changes)
+  lowFxShutterSteps: 4,        // low effect density: the 3D shutter moves in this many steps (fewer redraws); it always opens fully
+  // [C19] while the overlay is shown the container (arena root) carries this class; the HUD parts under the corner panel hide
+  containerClass: 'smc-booting',
+  hideWhileBooting: '.smc-tl',   // HUD top-left stats (src/view/Hud.js) - the boot panel sits there; back when the shutter opens
 });
 
 /** Proposed sound events (ids of data/sounds.json "events" to add; docs/notes/c9-boot.md) - BootSequence calls onSound(id) */

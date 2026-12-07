@@ -9,13 +9,13 @@ import { resolveMatch } from '../src/sim/match.js';
 import { createBrain } from '../src/ai/MechBrain.js';
 import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, PROFILE } from '../src/config.js';
 import { LOADOUT_DATA, LOADOUT_ROOT_URL, LOADOUT_SLOTS, LOADOUT_IDS, PROGRESS_LIMITS, ROUND_RESULT, WEAPON_TYPES } from '../src/config/loadout.js';
-import { buildCatalog, availableTo, getPart, modelTypeOf, partsFor, tierFor } from '../src/loadout/catalog.js';
+import { buildCatalog, availableTo, getPart, modelTypeOf, partsFor, startKit, tierFor } from '../src/loadout/catalog.js';
 import { LOADOUT_ERROR, LOADOUT_WARNING, canMount, compareSummaries, repairLoadout, summarize, validateLoadout } from '../src/loadout/loadout.js';
 import { buildBalancePatch, cleanBalancePatch, enemyMechId, loadoutToMech, mergeBalancePatch } from '../src/loadout/convert.js';
 import { buildSession, cleanMissions, computeReward, missionStates, normalizeOutcome } from '../src/loadout/missions.js';
 import { applyMissionResult, beginMission, buyPart, canBuy, ensureStarted, loadSlot, mountPart, saveSlot, setFaction } from '../src/loadout/progress.js';
 import { loadLoadoutData, resetLoadoutData } from '../src/loadout/data.js';
-import { getProgress, reloadProfile, resetProgress, updateProgress } from '../src/core/Profile.js';
+import { createPilot, getActivePilot, getProgress, reloadProfile, updateProgress } from '../src/core/Profile.js';
 import { HangarScreen } from '../src/ui/HangarScreen.js';
 import { HangarMissions } from '../src/ui/HangarMissions.js';
 import { WorkshopScreen } from '../src/ui/WorkshopScreen.js';
@@ -85,8 +85,11 @@ async function main() {
 
   // ---- loadouts ----
   section('Loadouts');
-  const start = loadoutData.start.loadout;
-  check(validateLoadout(catalog, start, { owned: loadoutData.start.owned }).ok, 'start loadout is valid and owned');
+  // [C14] the start kit depends on the pilot's faction; these checks use the kit of the default faction (Earth)
+  const kit = startKit(catalog, loadoutData.start.faction);
+  const start = kit.loadout;
+  check(JSON.stringify(start) === JSON.stringify(loadoutData.start.loadout), 'start kit of the default faction = start.loadout of the data');
+  check(validateLoadout(catalog, start, { owned: kit.owned }).ok, 'start loadout is valid and owned');
   const s0 = summarize(catalog, start);
   const std = balance.mechs[loadoutData.baseMech];
   const stdHp = Object.values(std.parts).reduce((a, b) => a + b, 0);
@@ -100,7 +103,7 @@ async function main() {
   check(bad({ ...start, legs: 'RocketArm.arm' }, LOADOUT_ERROR.WRONG_SLOT), 'an arm in the legs slot is refused');
   check(bad({ ...start, armL: 'GattlingGun.arm' }, LOADOUT_ERROR.WRONG_FACTION), 'a part of another faction is refused');
   check(bad({ ...start, armR: 'Nope.arm' }, LOADOUT_ERROR.UNKNOWN_PART) && bad({ ...start, faction: 'Q' }, LOADOUT_ERROR.UNKNOWN_FACTION), 'unknown part / faction is refused');
-  check(bad({ ...start, armL: 'TankCannon.arm' }, LOADOUT_ERROR.NOT_OWNED, { owned: loadoutData.start.owned }), 'a part that is not owned is refused');
+  check(bad({ ...start, armL: 'TankCannon.arm' }, LOADOUT_ERROR.NOT_OWNED, { owned: kit.owned }), 'a part that is not owned is refused');
   check(bad({ faction: 'Z', legs: 'HighSpeed.legs', torso: 'LightenedTorso.torso', armL: 'PlasmaCannon.arm', armR: 'ElectroGrip.arm' }, LOADOUT_ERROR.ARM_TOO_HEAVY),
     'an arm too heavy for a light torso is refused');
   const heavy = { faction: 'X', legs: 'Basic.legs', torso: 'Armor.torso', armL: 'TankCannon.arm', armR: 'RocketArm.arm' };
@@ -111,9 +114,9 @@ async function main() {
   const cmp = compareSummaries(sb, sh);
   check(cmp.find((r) => r.key === 'hp').better === 1 && cmp.find((r) => r.key === 'walk').better === -1, 'comparison: more HP green, slower red');
   check(canMount(catalog, start, 'armL', 'TankCannon.arm').ok && !canMount(catalog, start, 'armL', 'GattlingGun.arm').ok, 'canMount per slot');
-  const fixed = repairLoadout(catalog, { faction: 'Y', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'zzz' }, loadoutData.start.owned);
-  check(fixed && validateLoadout(catalog, fixed, { owned: loadoutData.start.owned }).ok && fixed.faction === 'Y', 'repair gives a valid loadout for the faction', JSON.stringify(fixed));
-  check(repairLoadout(catalog, null, loadoutData.start.owned) !== null, 'repair survives garbage');
+  const fixed = repairLoadout(catalog, { faction: 'Y', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'zzz' }, kit.owned);
+  check(fixed && validateLoadout(catalog, fixed, { owned: kit.owned }).ok && fixed.faction === 'Y', 'repair gives a valid loadout for the faction', JSON.stringify(fixed));
+  check(repairLoadout(catalog, null, kit.owned) !== null, 'repair survives garbage');
 
   // ---- conversion ----
   section('Conversion to the simulation');
@@ -217,7 +220,7 @@ async function main() {
   section('Progress rules');
   const fresh = { initialized: false, credits: 0, tier: 1, owned: [], missions: {}, slots: [null, null, null], active: null };
   ensureStarted(fresh, catalog);
-  check(fresh.initialized && fresh.credits === loadoutData.start.credits && fresh.owned.length === loadoutData.start.owned.length
+  check(fresh.initialized && fresh.credits === loadoutData.start.credits && fresh.owned.length === kit.owned.length && fresh.faction === loadoutData.start.faction
     && validateLoadout(catalog, fresh.active, { owned: fresh.owned }).ok, 'a new player gets credits, parts and a valid active loadout');
   const p = JSON.parse(JSON.stringify(fresh));
   check(canBuy(p, catalog, 'TankCannon.arm', 'X').code === 'tier', 'a tier 2 part cannot be bought at tier 1');
@@ -233,7 +236,9 @@ async function main() {
   check(setFaction(p, catalog, 'Y').ok && validateLoadout(catalog, p.active, { owned: p.owned }).ok && p.active.faction === 'Y', 'changing the faction repairs the loadout with owned parts');
   check(saveSlot(p, 1, 'Test').ok && p.slots[1].name === 'Test' && !saveSlot(p, 9).ok, 'save into a slot');
   setFaction(p, catalog, 'X');
-  check(loadSlot(p, catalog, 1).ok && p.active.faction === 'Y' && !loadSlot(p, catalog, 0).ok, 'load from a slot (an empty slot is refused)');
+  // [C14] the faction of a pilot is fixed: a saved loadout of another faction loads repaired to the pilot's faction
+  check(loadSlot(p, catalog, 1).ok && p.active.faction === 'X' && validateLoadout(catalog, p.active, { owned: p.owned }).ok && !loadSlot(p, catalog, 0).ok,
+    'load from a slot (another faction is repaired to the progress faction, an empty slot is refused)');
 
   const q = JSON.parse(JSON.stringify(fresh));
   const states0 = missionStates(missions, q);
@@ -257,8 +262,11 @@ async function main() {
   const KEY = PROFILE.storageKey;
   const backup = localStorage.getItem(KEY);
   try {
-    resetProgress();
-    updateProgress((d) => { ensureStarted(d, catalog); });
+    // [C14] the progress belongs to the active pilot: start from an empty profile with one Earth pilot
+    localStorage.removeItem(KEY);
+    reloadProfile();
+    createPilot(0, { name: 'Test', faction: 'X' });
+    updateProgress((d) => { ensureStarted(d, catalog, 'X'); });
     updateProgress((d) => buyPart(d, catalog, 'DrunkMissile.legs', 'X'));
     updateProgress((d) => beginMission(d, missions[0]));
     const got = updateProgress((d) => applyMissionResult(d, missions[0], { result: ROUND_RESULT.NONE, seconds: 80, stats: { kills: missions[0].goal.kills } }));
@@ -268,15 +276,16 @@ async function main() {
     const after = getProgress();
     check(after.credits === credits && after.owned.includes('DrunkMissile.legs') && after.missions.first_steps?.done === true && got.gross > 0
       && after.slots[0]?.name === 'Saved' && after.active?.faction === 'X', 'credits, parts, mission record and saved slot survive a reload', `credits ${after.credits}`);
-    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { credits: 'x', tier: 99, owned: [1, {}, 'Basic.legs', 'Basic.legs', '<b>'], missions: { a: 5, 'ok_1': { done: true, plays: -3 } }, slots: 'no', active: { faction: 'X' } } }));
+    // an old profile (progress without pilots) with broken values: migrated to pilot 1 and cleaned
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { initialized: true, credits: 'x', tier: 99, owned: [1, {}, 'Basic.legs', 'Basic.legs', '<b>'], missions: { a: 5, 'ok_1': { done: true, plays: -3 } }, slots: 'no', active: { faction: 'X' } } }));
     reloadProfile();
     const garbage = getProgress();
-    check(garbage.credits === 0 && garbage.tier <= PROGRESS_LIMITS.maxTier && garbage.owned.join() === 'Basic.legs' && garbage.slots.length === PROGRESS_LIMITS.saveSlots
+    check(getActivePilot()?.faction === 'X' && garbage.credits === 0 && garbage.tier <= PROGRESS_LIMITS.maxTier && garbage.owned.join() === 'Basic.legs' && garbage.slots.length === PROGRESS_LIMITS.saveSlots
       && garbage.slots.every((s) => s === null) && garbage.active === null && garbage.missions.ok_1?.plays === 0 && !('a' in garbage.missions),
     'bad progress data is cleaned (clamped, deduplicated, invalid dropped)');
     localStorage.setItem(KEY, '{not json');
     reloadProfile();
-    check(getProgress().initialized === false && getProgress().credits === 0, 'broken storage = a new player');
+    check(getActivePilot() === null && getProgress().initialized === false && getProgress().credits === 0, 'broken storage = no pilot, a new player');
   } finally {
     if (backup === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, backup);
     reloadProfile();
@@ -288,9 +297,11 @@ async function main() {
   const backup2 = localStorage.getItem(KEY2);
   const screens = [];
   try {
-    resetProgress();
+    localStorage.removeItem(KEY2);   // [C14] one new Earth pilot
+    reloadProfile();
+    createPilot(0, { name: 'Smoke', faction: 'X' });
     const data = await loadLoadoutData({ fresh: true });
-    updateProgress((d) => { ensureStarted(d, data.catalog); });
+    updateProgress((d) => { ensureStarted(d, data.catalog, 'X'); });
     const nav = [];
     const hangar = new HangarScreen(document.getElementById('ui-hangar'), { navigate: (s) => nav.push(s) });
     const missionsScreen = new HangarMissions(document.getElementById('ui-missions'), { navigate: (s) => nav.push(s), onStartMission: (mission) => nav.push(`start:${mission.id}`) });
@@ -308,8 +319,8 @@ async function main() {
     check(mEl.querySelectorAll('.hg-mission').length === data.missions.length && mEl.querySelectorAll('.hg-mission.locked').length === data.missions.length - 1, 'missions screen lists all missions, one open');
     mEl.querySelector('[data-hg="start"]').click();
     check(nav.includes('start:first_steps'), 'Start launches the selected mission (the first one)');
-    check(wEl.querySelectorAll('.ws-part').length === partsFor(data.catalog, 'X', 'legs').length && wEl.querySelectorAll('[data-slot]').length === 4 && wEl.querySelectorAll('[data-faction]').length === data.catalog.factionIds.length,
-      'workshop lists the legs of the faction, 4 slots, all factions');
+    check(wEl.querySelectorAll('.ws-part').length === partsFor(data.catalog, 'X', 'legs').length && wEl.querySelectorAll('[data-slot]').length === 4 && wEl.querySelectorAll('[data-faction]').length === 0,
+      'workshop lists the legs of the pilot\'s faction, 4 slots, no faction switch (block C14)');
     wEl.querySelector('[data-slot="armL"]').click();
     const rows = [...wEl.querySelectorAll('.ws-part')];
     check(rows.length === partsFor(data.catalog, 'X', 'arm').length, 'switching the slot lists the arms');

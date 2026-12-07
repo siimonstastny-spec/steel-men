@@ -1,0 +1,436 @@
+// STEEL MEN: Crew - checks of block C15 (pilot XP, levels, parts unlocked by level), no rendering: data/progression.json
+// cleans without problems against the part catalog; the level curve (level 2 at 100 XP, level 10 ~ 9 200 XP, cap 30);
+// XP from model statistics (difficulty, success, first clear, a lost round keeps its XP); level gates and parts unlocked
+// between two levels; broken data never throws; the simulation keeps targets apart from mech kills and counts parts by role;
+// the targets mission still ends at its goal; determinism (2 runs = the same stateHash and the same XP).
+// Open dev/progression-test.html through the local server; results print on the page. Prints "ALL OK" at the end.
+import { ArenaSim, PHASE, RESULT } from '../src/sim/ArenaSim.js';
+import { resolveMatch } from '../src/sim/match.js';
+import { createCommand } from '../src/sim/mech.js';
+import { createHit } from '../src/sim/raycast.js';
+import { SURFACE } from '../src/sim/events.js';
+import { createBrain } from '../src/ai/MechBrain.js';
+import { ARENA_RULES } from '../src/config.js';
+import { loadLoadoutData } from '../src/loadout/data.js';
+import { buildSession } from '../src/loadout/missions.js';
+import { PROGRESSION_DATA, PROGRESSION_ROOT_URL, PROGRESSION_LIMITS } from '../src/config/progression.js';
+import {
+  applyXp, cleanProgression, computeXp, difficultyMultiplier, levelFromXp, levelGate, levelGateMet, pointsForLevel,
+  unlocksBetween, xpForLevel,
+} from '../src/progression/progression.js';
+import { loadProgressionData, resetProgressionData } from '../src/progression/data.js';
+import { roundAward, roundXpStats } from '../src/progression/award.js';                 // [C15 B]
+import { ROUND_RESULT } from '../src/config/loadout.js';
+import { applyMissionResult, buyPart, canBuy } from '../src/loadout/progress.js';
+import { awardWorthShowing, multText, xpSummaryHtml } from '../src/ui/PilotXpSummary.js';
+import { pilotXpInfo } from '../src/ui/PilotFormat.js';
+import { compareHtml, partName, sectionName } from '../src/ui/HangarFormat.js';
+import { compareSummaries } from '../src/loadout/loadout.js';
+import { getLanguage, t } from '../src/i18n/i18n.js';
+
+const DUEL_TICKS = 3600;         // 2 min of AI vs. AI at 30 Hz
+const GOAL_TICKS = 3600;
+const REAL_FIRE_GOAL = 2;        // targets destroyed by real fire in the determinism run
+const HASH_EVERY = 30;
+const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
+
+const out = document.getElementById('out');
+const lines = [];
+let failures = 0;
+const log = (s) => { lines.push(s); out.innerHTML = lines.join('\n'); };
+const check = (ok, label, detail = '') => {
+  if (!ok) failures++;
+  log(`<span class="${ok ? 'ok' : 'bad'}">${ok ? 'OK  ' : 'FAIL'}</span> ${label}${detail ? ` - ${detail}` : ''}`);
+};
+const section = (title) => log(`\n<b>${title}</b>`);
+const fetchJson = async (path) => (await fetch(new URL(path, PROGRESSION_ROOT_URL))).json();
+const rules = ARENA_RULES;
+
+// ---------------------------------------------------------------------------------------------------------------- pure
+
+function dataChecks(raw, catalog) {
+  section('data/progression.json');
+  const { data, problems } = cleanProgression(raw, catalog);
+  check(problems.length === 0, 'cleans without problems against the catalog', problems.join('; '));
+  const ids = Object.keys(raw.levelUnlocks).filter((k) => !k.startsWith('_'));
+  check(Object.keys(data.levelUnlocks).length === ids.length, 'every levelUnlocks entry kept', `${ids.length} parts`);
+  const weaponArms = Object.keys(data.levelUnlocks).filter((id) => catalog.parts[id]?.section === 'arm' && catalog.parts[id].weapon);
+  check(weaponArms.length === 0, 'proposal rule: no arm with a weapon is gated by level (weapons = missions / tier)',
+    weaponArms.join(', '));
+  return data;
+}
+
+function curveChecks(data) {
+  section('level curve');
+  const t = data.levels.thresholds;
+  check(levelFromXp(data, 0).level === 1 && levelFromXp(data, 99).level === 1 && levelFromXp(data, 100).level === 2,
+    'level 1 at 0 XP, level 2 at 100 XP (not at 99)');
+  const l10 = xpForLevel(data, 10);
+  check(l10 >= 9000 && l10 <= 9400, 'level 10 ~ 9 200 XP', `${l10} XP`);
+  check(levelFromXp(data, l10).level === 10 && levelFromXp(data, l10 - 1).level === 9, 'levelFromXp matches the thresholds');
+  const top = levelFromXp(data, 1e12);
+  check(data.levels.maxLevel === 30 && top.level === 30 && top.maxed && top.xpForNext === 0,
+    'cap: level 30, maxed, nothing for the next', `level 30 at ${xpForLevel(data, 30)} XP`);
+  const mid = levelFromXp(data, 150);
+  check(mid.level === 2 && mid.xpInLevel === 50 && mid.xpForNext === t[3] - t[2] && !mid.maxed,
+    'xpInLevel / xpForNext inside a level', `150 XP: ${mid.xpInLevel} / ${mid.xpForNext}`);
+  let mono = true;
+  for (let lv = 2; lv < t.length; lv++) if (!(t[lv] > t[lv - 1])) mono = false;
+  check(mono && t.length === data.levels.maxLevel + 1, 'thresholds strictly rising, one per level');
+  check(levelFromXp(data, -5).level === 1 && levelFromXp(data, NaN).level === 1 && levelFromXp(data, 'x').level === 1,
+    'garbage XP = level 1');
+  check(pointsForLevel(1) === 0 && pointsForLevel(2) === 1 && pointsForLevel(30) === 29 && pointsForLevel(0) === 0
+    && pointsForLevel(2.5) === 0, '1 level = 1 point (level - 1)');
+  const steps = [2, 5, 10, 15, 20, 25, 30].map((lv) => `${lv}: ${xpForLevel(data, lv)}`).join(', ');
+  log(`     total XP per level - ${steps}`);
+}
+
+function xpChecks(data) {
+  section('XP of a round');
+  const stats = { partsLegs: 2, partsArm: 1, partsTorso: 1, kills: 1, targetsDestroyed: 0, partsDestroyed: 4 };
+  const won = computeXp(data, { stats, success: true, firstClear: true, difficulty: 'hard' });
+  // each line x 1.5 rounded on its own: legs 2 x 10, arm 10, torso 15, kill 40, win 25; + firstClear 50 (not scaled) = 216
+  const wonExpected = [20, 10, 15, 40, 25].reduce((a, v) => a + Math.round(v * 1.5), 0) + 50;
+  const byKey = Object.fromEntries(won.lines.map((l) => [l.key, l]));
+  check(won.total === wonExpected && wonExpected === 216 && byKey.partLegs.count === 2 && byKey.partLegs.xp === 30 && byKey.firstClear.xp === 50
+    && byKey.win.xp === Math.round(25 * 1.5) && !byKey.target,
+  'hard win + first clear: every source x 1.5 except firstClear, no line for 0 targets', `${won.total} XP`);
+  check(won.lines.map((l) => l.key).join() === 'partLegs,partArm,partTorso,mechKill,win,firstClear', 'lines in summary order');
+  const lost = computeXp(data, { stats, success: false, firstClear: true, difficulty: 'medium' });
+  check(lost.total === 85 && !lost.lines.some((l) => l.key === 'win' || l.key === 'firstClear'),
+    'lost round keeps part / kill XP, no win / first clear', `${lost.total} XP`);
+  const easy = computeXp(data, { stats: { targetsDestroyed: 6 }, success: true, difficulty: 'easy' });
+  check(easy.total === Math.round(18 * 0.75) + Math.round(25 * 0.75) && easy.multiplier === 0.75, 'easy x 0.75, targets 3 XP each',
+    `${easy.total} XP`);
+  check(difficultyMultiplier(data, null) === 1 && difficultyMultiplier(data, 'nope') === 1
+    && computeXp(data, { stats, difficulty: null }).total === lost.total,
+  'network / unknown difficulty = defaultDifficulty (x 1)');
+  const junk = computeXp(data, { stats: { partsLegs: -3, kills: 'many', partsArm: NaN, partsTorso: 2.7 } });
+  check(junk.total === 30 && computeXp(data).total === 0 && computeXp(data, { stats: null, success: 'yes' }).total === 0,
+    'garbage stats = 0 (fractions floored), no throw, success only when === true', `${junk.total} XP`);
+  const kill = computeXp(data, { stats: { partsTorso: 1, kills: 1 } });
+  log(`     model rounds: one mech kill (torso + kill) ${kill.total} XP, hard win above ${won.total} XP, `
+    + `level 2 after ${Math.ceil(100 / kill.total)} kills, level 10 after ~${Math.ceil(xpForLevel(data, 10) / (kill.total + 25))} won duels`);
+
+  const gain = applyXp(data, 90, 30);
+  check(gain.xp === 120 && gain.before.level === 1 && gain.after.level === 2 && gain.levelsGained === 1 && gain.pointsGained === 1,
+    'applyXp: 90 + 30 -> level 2, +1 point');
+  const big = applyXp(data, 0, xpForLevel(data, 5));
+  check(big.after.level === 5 && big.levelsGained === 4 && big.pointsGained === 4, 'applyXp: several levels at once');
+  const capped = applyXp(data, PROGRESSION_LIMITS.maxXp, 1000);
+  check(capped.xp === PROGRESSION_LIMITS.maxXp && capped.levelsGained === 0 && applyXp(data, 'x', -50).xp === 0,
+    'applyXp: capped, garbage = 0, never negative');
+}
+
+function gateChecks(data, catalog) {
+  section('level gates (buying)');
+  check(levelGate(data, 'Armor.legs', 'Y') === 3 && levelGate(data, 'Armor.legs', 'X') === 9 && levelGate(data, 'Armor.legs', 'Z') === 15,
+    'per-faction map: Armor.legs Y 3 / X 9 / Z 15');
+  check(levelGate(data, 'Armor.legs', 'W') === 15, 'map without the faction = its highest value (like tierFor)');
+  check(levelGate(data, 'Recon.legs', 'W') === 8 && levelGate(data, 'Shield.arm', 'X') === 4, 'plain number for every faction');
+  check(levelGate(data, 'Basic.legs', 'X') === null && levelGate(data, 'Nope.legs', 'X') === null && levelGate(data, null, 'X') === null,
+    'part not listed = null (tier rule)');
+  check(levelGateMet(data, 'Armor.legs', 'Y', 3) && !levelGateMet(data, 'Armor.legs', 'Y', 2) && levelGateMet(data, 'Basic.legs', 'Y', 1),
+    'levelGateMet: level >= gate, no gate = true');
+  const x = unlocksBetween(data, 'X', 1, 5, catalog).map((u) => u.id);
+  check(x.join() === 'DrunkMissile.legs,Shield.arm,SelfRepair.torso', 'X, level 1 -> 5: own parts only, sorted by level',
+    x.join(', '));
+  const y = unlocksBetween(data, 'Y', 2, 3, catalog).map((u) => u.id);
+  check(y.join() === 'Armor.legs', 'Y, level 2 -> 3: Armor.legs', y.join(', '));
+  const none = unlocksBetween(data, 'Z', 5, 5, catalog);
+  check(none.length === 0, 'no new level = nothing unlocked');
+  const noCat = unlocksBetween(data, 'X', 1, 9).map((u) => u.id);
+  check(noCat.includes('Armor.legs') && noCat.includes('HighSpeed.legs') && !noCat.includes('Armor.torso'),
+    'without a catalog: numbers for all, maps only with the faction', `${noCat.length} parts`);
+  for (const f of catalog.factionIds) {
+    const all = unlocksBetween(data, f, 1, data.levels.maxLevel, catalog);
+    log(`     ${f}: ${all.length} parts unlocked by level (${all.map((u) => `${u.id} ${u.level}`).join(', ')})`);
+  }
+}
+
+function cleanChecks(catalog) {
+  section('broken data');
+  let threw = false;
+  let r;
+  try {
+    r = [cleanProgression(null), cleanProgression('x'), cleanProgression({ xp: [], levels: 5, levelUnlocks: 7 })];
+  } catch (err) { threw = err; }
+  check(!threw && r.every((x) => x.problems.length > 0 && x.data.levels.maxLevel >= 1 && computeXp(x.data, { stats: { kills: 3 } }).total === 0),
+    'no data / garbage: no throw, problems, neutral curve, no XP', threw ? String(threw) : '');
+  const bad = cleanProgression({
+    xp: { partLegs: -1, partArm: 10, partTorso: 'a', mechKill: 40, target: 3, win: 25, firstClear: 50, bogus: 5 },
+    difficulty: { easy: 0, medium: 1, hard: 2 },
+    defaultDifficulty: 'normal',
+    levels: { base: 100, exponent: 1.4, maxLevel: 500 },
+    levelUnlocks: { 'Nope.legs': 5, 'Recon.legs': 999, 'Armor.legs': { Y: 2.4, Q: 3 }, 'Flak.torso': 'x', 'Armor.torso': {} },
+  }, catalog);
+  const d = bad.data;
+  const has = (s) => bad.problems.some((p) => p.includes(s));
+  check(d.xp.partLegs === 0 && d.xp.partTorso === 0 && d.xp.partArm === 10 && has('xp.partLegs') && has('unknown xp.bogus'),
+    'bad xp values -> 0 with a problem, unknown key reported');
+  check(!('easy' in d.difficulty) && d.defaultDifficulty === null && difficultyMultiplier(d, 'easy') === 1
+    && difficultyMultiplier(d, 'hard') === 2 && has('defaultDifficulty'), 'bad multiplier dropped, unknown default -> x 1');
+  check(d.levels.maxLevel === PROGRESSION_LIMITS.maxLevelCap && has('maxLevel'), 'maxLevel clamped to the cap');
+  check(!('Nope.legs' in d.levelUnlocks) && has('Nope.legs') && d.levelUnlocks['Recon.legs'] === PROGRESSION_LIMITS.maxLevelCap
+    && d.levelUnlocks['Armor.legs'].Y === 2 && !('Q' in d.levelUnlocks['Armor.legs']) && has('unknown faction "Q"')
+    && !('Flak.torso' in d.levelUnlocks) && !('Armor.torso' in d.levelUnlocks),
+  'levelUnlocks: unknown id / faction dropped, values rounded / clamped, empty map and junk dropped', bad.problems.length + ' problems');
+}
+
+// ---------------------------------------------------------------------------------------------------------------- simulation
+
+/** Mech 0 destroys the first living target through the projectile path (resolveHit on its critical zone) */
+function killTarget(sim, hit) {
+  const t = sim.targets.find((x) => x.alive);
+  if (!t) return false;
+  const zone = t.kind.shape.zones.findIndex((z) => z.critical);
+  hit.surface = SURFACE.TARGET; hit.index = t.index; hit.zone = zone; hit.x = t.x; hit.y = 1; hit.z = t.z;
+  sim.resolveHit(0, t.zoneHp[zone] + 1, sim.player.x, sim.player.z, hit, true, false);
+  return true;
+}
+
+/** The targets mission as the game builds it (buildSession -> resolveMatch); extra = option overrides (tests) */
+function missionSim(balance, arena, catalog, mission, seed, extra = null) {
+  const session = buildSession(catalog, { mission });
+  const match = resolveMatch(balance, session.arenaMode, { ...session.arenaOptions, ...extra });
+  return new ArenaSim({ balance, arena, match, rules, seed });
+}
+
+/**
+ * Scripted fire at the nearest living target (real projectiles) until the round is over; hashes every HASH_EVERY ticks.
+ * The 'gunner' (autocannon + cannon fire without a lock) and a short goal, like dev/sim-test.js goalRun.
+ */
+function targetRun(balance, arena, catalog, mission, seed) {
+  const sim = missionSim(balance, arena, catalog, mission, seed, { playerMech: 'gunner', goal: { kills: REAL_FIRE_GOAL } });
+  const cmd = createCommand();
+  const hashes = [];
+  for (let i = 0; i < GOAL_TICKS && sim.phase !== PHASE.OVER; i++) {
+    const p = sim.player;
+    let best = null, bestD = Infinity;
+    for (const t of sim.targets) {
+      const dd = Math.hypot(t.x - p.x, t.z - p.z);
+      if (t.alive && dd < bestD) { best = t; bestD = dd; }
+    }
+    if (best) cmd.aimYaw = Math.atan2(-(best.x - p.x), -(best.z - p.z));
+    cmd.aimPitch = -0.05;
+    cmd.fireLeft = cmd.fireRight = !!best;
+    sim.step(cmd);
+    if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
+  }
+  hashes.push(sim.stateHash());
+  return { sim, hashes };
+}
+
+/** AI vs. AI duel (mech 0 driven by a brain too) for DUEL_TICKS or until the round is over */
+function duelRun(balance, arena, seed) {
+  const sim = new ArenaSim({
+    balance, arena, match: resolveMatch(balance, 'duel', { enemies: 2, difficulty: 'hard' }), rules, seed, createBrain, autoPlayer: true,
+  });
+  const hashes = [];
+  for (let i = 0; i < DUEL_TICKS && sim.phase !== PHASE.OVER; i++) {
+    sim.step(null);
+    if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
+  }
+  hashes.push(sim.stateHash());
+  return { sim, hashes };
+}
+
+function simChecks(balance, arenas, catalog, missions, data) {
+  section('simulation statistics');
+  const mission = missions.find((m) => m.mode === 'targets' && m.goal.kills > 0);
+  check(!!mission, 'data/missions.json has a targets mission with a kill goal', mission?.id ?? '');
+  if (!mission) return;
+  const goal = mission.goal.kills;
+  const s = missionSim(balance, arenas.targets, catalog, mission, 3);
+  const hit = createHit();
+  let decidedAt = -1;
+  for (let i = 0; i < goal + 2; i++) {
+    killTarget(s, hit);
+    if (decidedAt < 0 && s.result !== RESULT.NONE) decidedAt = i + 1;
+    s.step(createCommand());
+    for (const t of s.targets) t.respawnTimer = Math.min(t.respawnTimer, 0);   // respawn at once
+  }
+  const st = s.player.stats;
+  check(s.match.goalKills === goal && decidedAt === goal && s.result === RESULT.WIN,
+    `targets mission "${mission.id}": won exactly at target ${goal} (as before C15)`, `decided at target ${decidedAt}`);
+  check(st.targetsDestroyed === goal && st.kills === 0 && st.partsDestroyed === 0,
+    'targets go to targetsDestroyed, not to kills / partsDestroyed; a decided round keeps its score',
+    `targets ${st.targetsDestroyed}, kills ${st.kills}`);
+  const xp = computeXp(data, { stats: st, success: true, firstClear: true, difficulty: mission.difficulty });
+  log(`     XP of "${mission.id}" (first clear): ${xp.total} (${xp.lines.map((l) => `${l.key} ${l.count} = ${l.xp}`).join(', ')})`);
+
+  section('determinism');
+  const ta = targetRun(balance, arenas.targets, catalog, mission, 21);
+  const tb = targetRun(balance, arenas.targets, catalog, mission, 21);
+  const tdiff = ta.hashes.length === tb.hashes.length ? ta.hashes.findIndex((h, i) => h !== tb.hashes[i]) : 0;
+  const ts = ta.sim.player.stats;
+  check(tdiff === -1 && ta.sim.result === RESULT.WIN && ts.targetsDestroyed === REAL_FIRE_GOAL && ts.kills === 0,
+    `targets by real fire (goal ${REAL_FIRE_GOAL}): 2 runs = same hashes, won at the goal, no mech kills`,
+    tdiff === -1 ? `final ${ta.hashes.at(-1).toString(16)}, ${ta.sim.tick} ticks` : `first difference at sample ${tdiff}`);
+
+  const da = duelRun(balance, arenas.duel, 7);
+  const db = duelRun(balance, arenas.duel, 7);
+  const ddiff = da.hashes.length === db.hashes.length ? da.hashes.findIndex((h, i) => h !== db.hashes[i]) : 0;
+  check(ddiff === -1, 'AI vs. AI duel (1 v 2): 2 runs = same stateHash',
+    ddiff === -1 ? `final ${da.hashes.at(-1).toString(16)}` : `first difference at sample ${ddiff}`);
+  let sumOk = true, parts = 0, kills = 0, targets = 0;
+  for (const m of da.sim.mechs) {
+    const q = m.stats;
+    if (q.partsDestroyed !== q.partsLegs + q.partsTorso + q.partsArm) sumOk = false;
+    parts += q.partsDestroyed; kills += q.kills; targets += q.targetsDestroyed;
+  }
+  let destroyed = 0;
+  for (const m of da.sim.mechs) if (!m.alive) destroyed++;
+  check(sumOk && parts > 0 && targets === 0 && kills <= destroyed,
+    'duel: partsDestroyed = legs + torso + arm for every mech, kills <= wrecks, no targets',
+    `parts ${parts}, kills ${kills}, wrecks ${destroyed}, result ${da.sim.result}`);
+  const xa = computeXp(data, { stats: da.sim.player.stats, success: da.sim.result === RESULT.WIN, difficulty: 'hard' });
+  const xb = computeXp(data, { stats: db.sim.player.stats, success: db.sim.result === RESULT.WIN, difficulty: 'hard' });
+  check(xa.total === xb.total && JSON.stringify(xa.lines) === JSON.stringify(xb.lines), 'same round = same XP',
+    `${xa.total} XP (${xa.lines.map((l) => `${l.key} ${l.count}`).join(', ') || 'none'})`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- phase B
+
+/** Block C15 phase B: XP of an arena result (Arena.js roundResult), the level gate of buying, first clear, summary HTML */
+function phaseBChecks(data, catalog, missions, rawData) {
+  section('phase B: round award');
+  // an arena result as Arena.js roundResult builds it: kills = mechs + targets (missions.js), mechKills = mechs only
+  const result = {
+    result: ROUND_RESULT.WIN, mode: 'duel', seconds: 60, net: false, difficulty: 'hard',
+    stats: { kills: 2, mechKills: 2, targetsDestroyed: 0, partsLegs: 1, partsTorso: 2, partsArm: 0, partsDestroyed: 3 },
+  };
+  const s = roundXpStats(result);
+  check(s.kills === 2 && s.partsTorso === 2 && roundXpStats({ stats: { kills: 7, targetsDestroyed: 6 } }).kills === 7
+    && roundXpStats({ stats: { kills: 7, mechKills: 1 } }).kills === 1, 'roundXpStats: mechKills preferred, old result -> kills');
+  const a = roundAward(data, result, { xp: 0, faction: 'Y', catalog });
+  const exp = Math.round(10 * 1.5) + Math.round(30 * 1.5) + Math.round(80 * 1.5) + Math.round(25 * 1.5);
+  check(a && a.xp.total === exp && a.xp.multiplier === 1.5 && a.gain.xp === exp && a.gain.after.level === levelFromXp(data, exp).level,
+    'won hard duel: parts + kills + win x 1.5, default success = won', `${a?.xp.total} XP, level ${a?.gain.after.level}`);
+  const tg = roundAward(data, { result: ROUND_RESULT.WIN, mode: 'targets', difficulty: 'medium', stats: { kills: 6, mechKills: 0, targetsDestroyed: 6 } },
+    { mission: true, success: true, firstClear: true });
+  check(tg.xp.total === 6 * 3 + 25 + 50 && !tg.xp.lines.some((l) => l.key === 'mechKill'),
+    'targets mission (first clear): targets are not mech kills', `${tg.xp.total} XP`);
+  const net = roundAward(data, { result: ROUND_RESULT.LOSE, net: true, difficulty: null, stats: { mechKills: 1, partsTorso: 1 } });
+  check(net.xp.total === 55 && net.xp.multiplier === 1 && !net.xp.lines.some((l) => l.key === 'win'),
+    'network game lost: default difficulty x 1, kill XP kept, no win');
+  check(roundAward(data, undefined) === null && roundAward(data, null) === null && roundAward(null, result) === null,
+    'no result (arena never started) / no data = no award');
+  // free targets play (Battle -> Targets, no mission) is training: no XP while freeTargetsXp is false; target missions give XP
+  const freeTargets = { result: ROUND_RESULT.NONE, mode: 'targets', difficulty: 'medium', stats: { kills: 40, mechKills: 0, targetsDestroyed: 40 } };
+  const targetsMission = { ...freeTargets, result: ROUND_RESULT.WIN, stats: { kills: 6, mechKills: 0, targetsDestroyed: 6 } };
+  check(data.freeTargetsXp === false && roundAward(data, freeTargets, { xp: 0 }) === null && !awardWorthShowing(roundAward(data, freeTargets)),
+    'free targets play: no award, no summary (freeTargetsXp false)');
+  const tm = roundAward(data, targetsMission, { mission: true, success: true });
+  check(tm && tm.xp.total === 6 * 3 + 25, 'targets mission (mission: true): XP as before', `${tm?.xp.total} XP`);
+  const allowed = roundAward({ ...data, freeTargetsXp: true }, freeTargets);
+  check(allowed && allowed.xp.total === 40 * 3, 'freeTargetsXp true: free targets play gives target XP');
+  const ft = (v) => cleanProgression({ ...rawData, freeTargetsXp: v }, catalog);
+  check(ft(true).data.freeTargetsXp === true && ft(false).problems.length === 0 && ft(undefined).data.freeTargetsXp === false
+    && ft(undefined).problems.some((p) => p.includes('freeTargetsXp')) && ft('yes').data.freeTargetsXp === false,
+  'cleaning: freeTargetsXp only true when true; missing / garbage = false with a problem');
+  const nearL3 = xpForLevel(data, 3) - 10;
+  const up = roundAward(data, { result: ROUND_RESULT.LOSE, stats: { mechKills: 1, partsTorso: 1 } }, { xp: nearL3, faction: 'Y', catalog });
+  check(up.gain.levelsGained === 1 && up.gain.pointsGained === 1 && up.gain.after.level === 3
+    && up.unlocks.map((u) => u.id).join() === 'Armor.legs', 'level up 2 -> 3 (Y): +1 point, Armor.legs unlocked',
+  up.unlocks.map((u) => u.id).join(', '));
+  check(awardWorthShowing(up) && !awardWorthShowing(roundAward(data, { result: ROUND_RESULT.LOSE, stats: {} })) && !awardWorthShowing(null),
+    'summary only when XP was gained or a level reached');
+  const html = xpSummaryHtml(up, catalog);
+  const armorName = partName(catalog.parts['Armor.legs']);
+  check(html.includes('xp-levelup') && html.includes('pilot-xp') && html.includes(armorName)
+    && html.includes(`<span>${armorName}</span><b>${sectionName('legs')}</b>`),
+    'summary HTML: level-up note, XP bar, unlocked part name (texts through i18n)');
+  // [C15 polish] multiplier in the number format of the language; several unlocked parts = one row each with the section
+  const lang = getLanguage();
+  const sep = new Intl.NumberFormat(lang).format(1.5).charAt(1);
+  check(multText(1.5) === `×1${sep}5` && multText(0.75) === `×0${sep}75` && multText(1) === '×1'
+    && (lang !== 'cs' || multText(1.5) === '×1,5') && (lang !== 'en' || multText(1.5) === '×1.5'),
+  `difficulty multiplier formatted for the language (${lang})`, `${multText(1.5)}, ${multText(0.75)}`);
+  check(sectionName('arm') !== 'loadout.section.arm' && sectionName('legs') === t('loadout.slot.legs'),
+    'section names: legs / torso = slot names, arm = loadout.section.arm (humanized until the key exists)', sectionName('arm'));
+  const many = roundAward(data, { result: ROUND_RESULT.LOSE, stats: {} }, { xp: 0, faction: 'X', catalog });
+  many.gain = applyXp(data, 0, xpForLevel(data, 5));
+  many.unlocks = unlocksBetween(data, 'X', 1, 5, catalog);
+  const manyHtml = xpSummaryHtml({ ...many, xp: { ...many.xp, total: many.gain.gained } }, catalog);
+  const rowsOk = many.unlocks.every((u) => manyHtml.includes(`<span>${partName(catalog.parts[u.id])}</span><b>${sectionName(catalog.parts[u.id].section)}</b>`));
+  check(many.unlocks.length === 3 && rowsOk, 'several unlocked parts: one row each (name + section)',
+    many.unlocks.map((u) => `${partName(catalog.parts[u.id])} – ${sectionName(catalog.parts[u.id].section)}`).join(', '));
+  const info = pilotXpInfo({ xp: 150 }, data);
+  const loading = pilotXpInfo({ xp: 150 }, null);
+  check(info.level === 2 && info.share > 0 && info.share < 1 && loading.level === 1 && loading.share === 0,
+    'pilot card: level and bar share from XP; 1 / empty while the data loads');
+
+  section('phase B: buying by pilot level');
+  const prog = { credits: 99999, tier: 1, owned: [], missions: {} };
+  const gate = (level) => ({ progression: data, level });
+  const c2 = canBuy(prog, catalog, 'Armor.legs', 'Y', gate(2));
+  check(!c2.ok && c2.code === 'level' && c2.need.kind === 'level' && c2.need.value === 3, 'Armor.legs (Y) at level 2: code level, needs 3');
+  check(canBuy(prog, catalog, 'Armor.legs', 'Y', gate(3)).ok, 'Armor.legs (Y) at level 3: can buy (tier ignored for level parts)');
+  const tierPart = canBuy(prog, catalog, 'TankCannon.arm', 'X', gate(30));
+  check(!tierPart.ok && tierPart.code === 'tier' && tierPart.need.kind === 'tier', 'a weapon arm keeps the tier rule even at level 30');
+  check(canBuy(prog, catalog, 'Armor.legs', 'Y').ok && canBuy(prog, catalog, 'Armor.legs', 'Y').need.kind === 'tier',
+    'without a gate (old callers): the tier rule for every part');
+  check(canBuy({ ...prog, credits: 0 }, catalog, 'Armor.legs', 'Y', gate(5)).code === 'credits'
+    && canBuy(prog, catalog, 'Armor.legs', 'X', gate(5)).code === 'level', 'credits checked after the level; per-faction level (X 9)');
+  const bp = { credits: 99999, tier: 1, owned: [], missions: {} };
+  const refused = buyPart(bp, catalog, 'DrunkMissile.legs', 'X', gate(2));
+  const bought = buyPart(bp, catalog, 'DrunkMissile.legs', 'X', gate(3));
+  check(!refused.ok && refused.code === 'level' && bought.ok && bp.owned.includes('DrunkMissile.legs'), 'buyPart follows the gate');
+
+  section('workshop comparison (C6 fix)');
+  const sum = (load, capacity = 90) => ({ hpTotal: 500, walk: 10, turn: 50, dps: 20, range: 100, capacity, load, power: 100 });
+  const rowOf = (a, b) => compareSummaries(a, b).find((r) => r.key === 'margin');
+  const neg = rowOf(sum(92), sum(52));     // margin -2 -> 38 (the C6 bug showed +2000 %)
+  const zero = rowOf(sum(90), sum(80));    // margin 0 -> 10
+  const pos = rowOf(sum(80), sum(70));     // margin 10 -> 20
+  const same = rowOf(sum(92), sum(92));
+  check(neg.pct === null && neg.delta === 40 && neg.better === 1 && zero.pct === null && zero.better === 1
+    && pos.pct === 100 && pos.better === 1 && same.better === 0,
+  'margin from a base <= 0: no percentage (pct null), the change still green / red; positive base keeps %');
+  const negHtml = compareHtml([neg]);
+  check(negHtml.includes('(+40)') && !negHtml.includes('%') && compareHtml([pos]).includes('(+100%)') && !compareHtml([same]).includes('<small>'),
+    'compareHtml: "-2 → 38 (+40)" without %, "(+100%)" from a positive base, nothing for no change', negHtml.replace(/<[^>]+>/g, ' ').trim());
+
+  section('phase B: first clear');
+  const first = missions[0];
+  const mp = { credits: 0, tier: 1, owned: [], missions: {} };
+  const win = { result: ROUND_RESULT.WIN, seconds: 50, stats: { kills: first.goal.kills ?? 1, partsDestroyed: 0 } };
+  const r1 = applyMissionResult(mp, first, win);
+  const r2 = applyMissionResult(mp, first, win);
+  const r3 = applyMissionResult({ credits: 0, tier: 1, owned: [], missions: {} }, first, { ...win, result: ROUND_RESULT.LOSE });
+  check(r1.success && r1.firstClear === true && r2.success && r2.firstClear === false && r3.firstClear === false,
+    'applyMissionResult: firstClear only on the first success');
+}
+
+// ---------------------------------------------------------------------------------------------------------------- main
+
+async function main() {
+  const raw = await fetchJson(PROGRESSION_DATA.file);
+  const { catalog, missions, balance } = await loadLoadoutData();
+  const arenas = { targets: await fetchJson('data/arenas/targets.json'), duel: await fetchJson('data/arenas/duel.json') };
+
+  const data = dataChecks(raw, catalog);
+  resetProgressionData();
+  const loaded = await loadProgressionData({ catalog });
+  check(loaded.problems.length === 0 && JSON.stringify(loaded.data) === JSON.stringify(data), 'loadProgressionData = cleanProgression of the file');
+  curveChecks(data);
+  xpChecks(data);
+  gateChecks(data, catalog);
+  cleanChecks(catalog);
+  simChecks(balance, arenas, catalog, missions, data);
+  phaseBChecks(data, catalog, missions, raw);
+  const all = await loadLoadoutData();
+  check(all.progression && JSON.stringify(all.progression) === JSON.stringify(data) && !all.problems.some((p) => p.startsWith('progression')),
+    'loadLoadoutData carries the cleaned progression (hangarDataNow().progression)');
+
+  section('source scan');
+  const src = await (await fetch('../src/progression/progression.js')).text();
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const m = code.match(FORBIDDEN);
+  check(!m, 'src/progression/progression.js uses no forbidden API (pure)', m ? `found "${m[0]}"` : '');
+
+  log(failures ? `\n<span class="bad">${failures} check(s) failed</span>` : '\n<span class="ok">ALL OK</span>');
+}
+
+main().catch((err) => { console.error(err); log(`<span class="bad">ERROR</span> ${err?.stack || err}`); });

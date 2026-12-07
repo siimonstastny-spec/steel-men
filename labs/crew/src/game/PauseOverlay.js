@@ -2,6 +2,7 @@
 //   pause:      Continue · Settings (block C11, opens PauseSettings over the game) · Restart · Exit
 //   round over: result (victory / mech destroyed), round stats, Restart · Exit
 //   network (block C7): pause / round over without Restart on a client, scoreboard per team, a message with Exit only
+//   block C20: free-for-all scoreboard (one list, the winner first) and who destroyed each wreck
 // Large touch targets; texts only through t(key).
 
 import { el } from '../view/dom.js';
@@ -64,7 +65,7 @@ export class PauseOverlay {
   /**
    * @param {object} sim ArenaSim (round stats)
    * @param {{ canRestart?: boolean, note?: string, scoreboard?: Array<{ name: string, team: number, kills: number,
-   *           damage: number, alive: boolean, me: boolean }>|null, loseKey?: string }} [o]
+   *           damage: number, alive: boolean, me: boolean, killer?: number, winner?: boolean }>|null, loseKey?: string }} [o]
    *   network match (block C7): canRestart false = only the host starts the next round (note says so),
    *   scoreboard = one row per mech (by team), loseKey = title of a lost round
    */
@@ -77,9 +78,9 @@ export class PauseOverlay {
     const time = `${Math.floor(secs / secondsPerMinute)}:${String(secs % secondsPerMinute).padStart(2, '0')}`;
     this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : loseKey);
     this.stats.textContent = '';
-    if (scoreboard) this.#scoreboard(scoreboard);
+    if (scoreboard) this.#scoreboard(scoreboard, sim.match?.ffa === true);
     const lines = [
-      [t('arena.hud.kills'), String(s.kills)],
+      [t('arena.hud.kills'), String(s.kills + (s.targetsDestroyed ?? 0))],
       [t('arena.hud.accuracy'), `${Math.round(sim.accuracy() * percent)} %`],
       [t('arena.over.shots'), `${s.hits} / ${s.shots}`],
       [t('arena.over.damageDealt'), String(Math.round(s.damageDealt))],
@@ -114,21 +115,37 @@ export class PauseOverlay {
     this.exitBtn.focus({ preventScroll: true });
   }
 
-  /** Scoreboard rows: per team a header, then pilot · kills · damage dealt (a destroyed mech is marked) */
-  #scoreboard(rows) {
+  /**
+   * Scoreboard rows: per team a header, then pilot · kills · damage dealt (a destroyed mech is marked with who destroyed
+   * it, row.killer = row index). [C20] Free for all (ffa): the winner (row.winner) first, then one list by kills and
+   * damage - no teams.
+   */
+  #scoreboard(rows, ffa = false) {
     const t = this.t;
     const head = el('div', 'smc-row', this.stats);
     el('span', 'smc-label', head, t('net.over.pilot'));
     el('span', 'smc-label', head, `${t('arena.hud.kills')} · ${t('arena.over.damageDealt')}`);
+    if (ffa) {
+      const winner = rows.find((r) => r.winner);
+      el('div', 'smc-row smc-label', this.stats,
+        winner ? t('net.over.winner', { name: winner.name }) : t('net.over.ffa'));
+      const order = rows.slice().sort((a, b) => (b.winner - a.winner) || (b.kills - a.kills) || (b.damage - a.damage));
+      for (const r of order) this.#scoreRow(r, rows);
+      return;
+    }
     for (let team = 0; team < 2; team++) {
       el('div', 'smc-row smc-label', this.stats, t(team === 0 ? 'net.lobby.teamA' : 'net.lobby.teamB'));
-      for (const r of rows) {
-        if (r.team !== team) continue;
-        const row = el('div', 'smc-row', this.stats);
-        el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}`);
-        el('span', '', row, `${r.kills} · ${Math.round(r.damage)}`);
-      }
+      for (const r of rows) if (r.team === team) this.#scoreRow(r, rows);
     }
+  }
+
+  /** One scoreboard row; a wreck says who destroyed it ([C20] row.killer -> rows[killer].name) */
+  #scoreRow(r, rows) {
+    const killer = !r.alive && Number.isInteger(r.killer) && r.killer >= 0 ? rows[r.killer] : null;
+    const by = killer && killer !== r ? ` (${this.t('net.over.killedBy', { name: killer.name })})` : '';
+    const row = el('div', 'smc-row', this.stats);
+    el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}${by}`);
+    el('span', '', row, `${r.kills} · ${Math.round(r.damage)}`);
   }
 
   /** Keyboard focus to the main button (Continue in the pause, Restart at round over, Exit in a message) */

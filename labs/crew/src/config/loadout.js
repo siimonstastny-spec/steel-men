@@ -50,6 +50,7 @@ export const PROGRESS_LIMITS = Object.freeze({
 
 export const PROGRESS_DEFAULTS = Object.freeze({
   initialized: false,              // false until the start state (data/loadout.json `start`) is applied
+  faction: null,                   // [C14] the pilot's faction (Profile.js keeps it = pilot.faction; ensureStarted uses it)
   credits: 0,
   tier: 1,
   owned: Object.freeze([]),

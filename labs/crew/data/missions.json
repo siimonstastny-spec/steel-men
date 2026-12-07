@@ -1,5 +1,5 @@
 {
-  "_comment": "STEEL MEN: Crew missions (block C6). Order = display order; a mission opens when `requires` (a mission id, null = open) is completed. mode = balance.modes id, arena = data/arenas/<id>.json, difficulty = balance.ai.difficulty id (duel). goal: { win: true } (the round is won) or { kills: n } (n targets / enemies destroyed; the 'targets' mode has no end by itself - the round ends when the player leaves). enemies = loadouts built from the part catalog (duel; their count is the enemy count, at most 3; strength grows with the order). reward = overrides of data/loadout.json rewardDefaults (win, perPart, perKill, timeBonusMax, timeBonusPar, loseShare, repeatShare, firstClear, entryCost). unlockTier = the player tier after the first completion. Texts: i18n mission.<id>.name / mission.<id>.desc.",
+  "_comment": "STEEL MEN: Crew missions (block C6). Order = display order; a mission opens when `requires` (a mission id, null = open) is completed. mode = balance.modes id, arena = data/arenas/<id>.json, difficulty = balance.ai.difficulty id (duel). goal: { win: true } (the round is won) or { kills: n } (n targets / enemies destroyed; the 'targets' mode has no end by itself - the round ends when the player leaves). enemies = loadouts built from the part catalog (duel; their count is the enemy count, at most 3; strength grows with the order); an enemy may wear cosmetics { slot: item id } of data/cosmetics.json (block C18, looks only). reward = overrides of data/loadout.json rewardDefaults (win, perPart, perKill, timeBonusMax, timeBonusPar, loseShare, repeatShare, firstClear, entryCost). unlockTier = the player tier after the first completion. Texts: i18n mission.<id>.name / mission.<id>.desc.",
   "version": 1,
   "missions": [
     {
@@ -17,7 +17,7 @@
       "requires": "first_steps", "unlockTier": null,
       "reward": { "win": 220, "perPart": 10, "entryCost": 40 },
       "enemies": [
-        { "faction": "Y", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "Basic.arm", "armR": "GattlingGun.arm" }
+        { "faction": "Y", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "Basic.arm", "armR": "GattlingGun.arm", "cosmetics": { "head": "bunny_ears" } }
       ]
     },
     {

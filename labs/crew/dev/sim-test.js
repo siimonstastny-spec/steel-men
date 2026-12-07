@@ -8,7 +8,8 @@ import { ArenaSim, PHASE, RESULT } from '../src/sim/ArenaSim.js';
 import { createCommand, createMech, resetMech, stepMechBody } from '../src/sim/mech.js';
 import { LOCK } from '../src/sim/lock.js';
 import { energyFactor, resetEnergy } from '../src/sim/energy.js';
-import { resolveMatch } from '../src/sim/match.js';
+import { resolveMatch, modeLimits } from '../src/sim/match.js';
+import { canSpectate, firstSpectate, stepSpectate } from '../src/sim/spectate.js';
 import { damageMech, damageMechSplit } from '../src/sim/damage.js';
 import { castSegment, createHit } from '../src/sim/raycast.js';
 import { EV, SURFACE } from '../src/sim/events.js';
@@ -26,7 +27,7 @@ const HASH_EVERY = 30;
 const DUEL_TICKS = 3600;         // 2 min of AI vs. AI
 const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'match.js', 'math.js', 'mech.js',
   'projectiles.js', 'raycast.js', 'Rng.js', 'targets.js', 'weapons.js', 'world.js',
-  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js'];
+  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js'];
 const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
 const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
 const AI_FILES = ['MechBrain.js', 'navigation.js'];
@@ -846,6 +847,31 @@ function teamChecks() {
   check(!victim.alive && ks.kills === 1 && ks.damageDealt > 0 && ks.partsDestroyed === 1 && victim.stats.damageTaken > 0
     && k.stats === k.player.stats && k.stats.kills === 0 && k.result === RESULT.NONE,
   'per-mech stats: kill / damage / part go to the shooter, damage taken to the victim, sim.stats = mech 0');
+  check(ks.partsTorso === 1 && ks.partsLegs === 0 && ks.partsArm === 0 && ks.targetsDestroyed === 0,
+    'C15: the destroyed core counts as partsTorso');
+
+  // block C15: parts by role (legs / arm / torso) for the last hit's shooter, partsDestroyed = their sum; own team = none
+  const pr = teamSim(3, 2, false);
+  const foe = pr.mechs[2];
+  const hitPart = (shooter, id) => {
+    foe.shield = 0;
+    const pi = partOf(foe, id);
+    damageMech(pr, foe, pi, foe.partHp[pi] + 1, shooter, pr.mechs[shooter].x, pr.mechs[shooter].z, foe.x, 3, foe.z);
+  };
+  hitPart(0, 'leftLeg');
+  hitPart(1, 'rightLeg');
+  hitPart(0, 'leftArm');
+  hitPart(3, 'rightArm');   // mech 3 is on the victim's team: no stats
+  const s0 = pr.mechs[0].stats, s1 = pr.mechs[1].stats, s3 = pr.mechs[3].stats;
+  hitPart(0, 'torso');
+  check(s0.partsLegs === 1 && s0.partsArm === 1 && s0.partsTorso === 1 && s0.partsDestroyed === 3 && s0.kills === 1
+    && s1.partsLegs === 1 && s1.partsDestroyed === 1 && s1.kills === 0
+    && s3.partsDestroyed === 0 && s3.partsArm === 0 && !foe.alive,
+  'C15: parts by role to the last hit\'s shooter (legs / arm / torso), partsDestroyed = sum, teammates get none',
+  `mech 0: legs ${s0.partsLegs}, arm ${s0.partsArm}, torso ${s0.partsTorso}, kills ${s0.kills}`);
+  pr.reset(3);
+  check(s0.partsLegs === 0 && s0.partsArm === 0 && s0.partsTorso === 0 && s0.targetsDestroyed === 0 && s0.kills === 0,
+    'C15: reset zeroes the new stats');
 
   // winnerTeam: mech 0 down with a teammate standing -> the round goes on; other team down -> team 0 wins
   const f = teamSim(4, 2, false);
@@ -905,6 +931,244 @@ function teamChecks() {
   `moved ${Math.hypot(pc.x - pc.spawn.x, pc.z - pc.spawn.z).toFixed(1)} m`);
 }
 
+// ---- block C20: free for all (mode 'ffa': one team per mech, last mech standing, ffaSpawns, spectator) ----
+const FFA_TICKS = 12000;            // cap of one bots-only free-for-all round (past the 6 min time limit of the data)
+const LIMIT_TEST_SECONDS = 2;       // C20: short time limit of the limit checks (patched balance)
+const FFA_SPAWN_HALF_FOV_DEG = 44;  // no spawn has another mech in sight within this angle of its view axis ...
+const FFA_SPAWN_HALF_FOV_FIRST6_DEG = 50;   // ... the first six spawns (rounds of up to 6) within this one
+const FFA_LOS_LATERAL = [-3, 0, 3]; // sight lines to the other mech: across its width (m) ...
+const FFA_LOS_HEIGHTS = [1, 5, 9.4];   // ... and up its height (m)
+
+const ffaSim = (seed, options, autoPlayer = true, brains = true) => new ArenaSim({
+  balance: data.balance, arena: data.duel, match: resolveMatch(data.balance, 'ffa', options), rules, seed,
+  createBrain: brains ? createBrain : null, autoPlayer,
+});
+
+/** Kills mech `victim` by mech `shooter` (core destroyed outright, shield emptied first) */
+function killBy(sim, victim, shooter) {
+  const v = sim.mechs[victim];
+  const s = sim.mechs[shooter];
+  v.shield = 0;
+  const core = partOf(v, 'torso');
+  return damageMech(sim, v, core, v.partHp[core] + 1, shooter, s.x, s.z, v.x, 6, v.z);
+}
+
+/** Another mech is visible from spawn a (eye height) within halfFov of its yaw: true = a bad spawn pair */
+function spawnSees(sim, a, b, halfFovDeg, hit) {
+  const eye = rules.mech.eyeHeight;
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const dist = Math.hypot(dx, dz);
+  const yaw = (a.yawDeg ?? 0) * Math.PI / 180;
+  if (Math.abs(angleDiff(yaw, Math.atan2(-dx, -dz))) >= halfFovDeg * Math.PI / 180) return false;
+  const px = -dz / dist, pz = dx / dist;
+  for (const lat of FFA_LOS_LATERAL) {
+    for (const h of FFA_LOS_HEIGHTS) {
+      if (!castSegment(sim, a.x, eye, a.z, b.x + px * lat, h, b.z + pz * lat, TEAM.NONE, hit)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Bots only (autoPlayer): one round until it is over (or the cap). Checks the deciding tick (one mech standing = the
+ * winner, every other one down, sim.result from mech 0's side), no friendly fire / self target, the kills add up.
+ * spectate = the local spectator view's calls every tick once mech 0 is down (pure reads: must not change anything).
+ */
+function runFfa(seed, n, spectate = false) {
+  const sim = ffaSim(seed, { enemies: n - 1 });
+  const mechs = sim.mechs;
+  const hashes = [];
+  const t = { fires: 0, hits: 0, selfHits: 0, selfTarget: 0, decidedTick: -1, winner: -1, winnerOk: false,
+    killsOk: false, over: false, watched: 0, watchOk: true };
+  let watch = -1;
+  for (let i = 0; i < FFA_TICKS && sim.phase === PHASE.PLAYING; i++) {
+    sim.step(null);
+    for (let e = 0; e < sim.events.count; e++) {
+      const ev = sim.events.list[e];
+      if (ev.type === EV.FIRE) t.fires++;
+      else if (ev.type === EV.HIT_MECH) { t.hits++; if (ev.d === ev.a) t.selfHits++; }
+    }
+    for (let m = 0; m < mechs.length; m++) if (sim.brains[m]?.target === m) t.selfTarget++;
+    if (spectate && !sim.player.alive) {
+      if (watch < 0 || !canSpectate(sim, 0, watch)) watch = firstSpectate(sim, 0);
+      if (i % ARENA_SIM.hz === 0) watch = stepSpectate(sim, 0, watch, 1);   // the player flips through the mechs
+      if (watch >= 0) { t.watched++; if (!mechs[watch].alive || watch === 0) t.watchOk = false; }
+    }
+    if (sim.winnerTeam >= 0 && t.decidedTick < 0) {
+      t.decidedTick = i;
+      const w = sim.winnerMech;
+      t.winner = w;
+      let standing = 0;
+      for (const m of mechs) if (m.alive) standing++;
+      // last one standing, or (time limit, C20) a standing mech decided on points
+      t.timedOut = sim.timedOut;
+      t.winnerOk = w >= 0 && w === sim.winnerTeam && mechs[w].alive && (standing === 1 || sim.timedOut)
+        && sim.result === (w === 0 ? RESULT.WIN : RESULT.LOSE);
+      let kills = 0;
+      for (const m of mechs) kills += m.stats.kills;
+      t.killsOk = kills === n - standing;   // every wreck was shot by a mech of another "team"
+    }
+    if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
+  }
+  t.over = sim.phase === PHASE.OVER;
+  hashes.push(sim.stateHash());
+  return { sim, hashes, t };
+}
+
+function ffaChecks() {
+  const balance = data.balance;
+  const def = resolveMatch(balance, 'ffa');
+  const lim = modeLimits(balance, 'ffa');
+  const big = resolveMatch(balance, 'ffa', { enemies: 20 });
+  const small = resolveMatch(balance, 'ffa', { enemies: 0 });
+  check(def.ffa && def.teamMatch && def.format === 'ffa' && def.mechs.length === 1 + balance.modes.ffa.enemies
+    && def.mechs.every((e, i) => e.team === i && e.spawn === i && e.ai === (i !== 0))
+    && big.mechs.length === lim.maxMechs && lim.maxMechs === 8 && small.mechs.length === lim.minMechs
+    && !resolveMatch(balance, 'duel').ffa && modeLimits(balance, 'duel').format === 'teams',
+  'FFA match: one team per mech, player + bots, clamped to minMechs..maxMechs (data modes.ffa); duel stays teams',
+  `default ${def.mechs.length}, max ${big.mechs.length}, min ${small.mechs.length}`);
+  const net3 = resolveMatch(balance, 'ffa', { mechs: [{ mech: 'gunner', spawn: 2 }, { spawn: 2, team: 1 }, { mech: 'nope', ai: true }] });
+  const tooMany = resolveMatch(balance, 'ffa', { mechs: Array.from({ length: 9 }, () => ({})) });
+  check(net3.mechs.length === 3 && net3.mechs[0].mech === 'gunner' && net3.mechs[0].spawn === 2 && net3.mechs[1].spawn === 0
+    && net3.mechs[1].team === 1 && net3.mechs[2].team === 2 && net3.mechs[2].ai && balance.mechs[net3.mechs[2].mech]
+    && tooMany.mechs.length === def.mechs.length,
+  'FFA options.mechs (network): taken (3 mechs), team = index, repeated spawn / unknown mech fixed, over maxMechs -> default roster');
+
+  // spawns: arena.ffaSpawns in match.mechs order, point-symmetric pairs, nobody in sight of another at the start
+  const s8 = ffaSim(1, { enemies: 7 }, false, false);
+  const fs = data.duel.ffaSpawns;
+  const at = s8.mechs.every((m, i) => m.team === i && m.x === fs[i].x && m.z === fs[i].z);
+  const sym = fs.length >= 8 && fs.every((p, i) => {
+    const q = fs[i ^ 1];
+    return q.x === -p.x && q.z === -p.z && Math.abs(angleDiff((p.yawDeg + 180) * Math.PI / 180, q.yawDeg * Math.PI / 180)) < 1e-9;
+  });
+  const hit = createHit();
+  const bad = [];
+  for (let i = 0; i < 8; i++) {
+    for (let j = 0; j < 8; j++) {
+      if (i === j) continue;
+      const fov = i < 6 && j < 6 ? FFA_SPAWN_HALF_FOV_FIRST6_DEG : FFA_SPAWN_HALF_FOV_DEG;
+      if (spawnSees(s8, fs[i], fs[j], fov, hit)) bad.push(`${i}->${j}`);
+    }
+  }
+  check(at && sym, '8 FFA mechs at arena.ffaSpawns[spawn], own team each; spawns point-symmetric in pairs');
+  check(bad.length === 0, `FFA spawns: no mech in sight of another within ±${FFA_SPAWN_HALF_FOV_DEG}° of its view `
+    + `(first six: ±${FFA_SPAWN_HALF_FOV_FIRST6_DEG}°)`, bad.join(', '));
+
+  // last mech standing: mech 0 down -> the round goes on (it watches); the last survivor wins
+  const r = ffaSim(2, { enemies: 3 }, false, false);
+  killBy(r, 0, 1);
+  const goesOn = r.result === RESULT.NONE && r.winnerTeam === -1 && r.mechs[1].stats.kills === 1;
+  const first = firstSpectate(r, 0);
+  const next = stepSpectate(r, 0, first, 1);
+  const prev = stepSpectate(r, 0, next, -1);
+  killBy(r, 2, 3);
+  const goesOn2 = r.result === RESULT.NONE;
+  killBy(r, 1, 3);
+  check(goesOn && goesOn2 && r.winnerTeam === 3 && r.winnerMech === 3 && r.result === RESULT.LOSE
+    && r.mechs[3].stats.kills === 2 && r.mechs[0].killer === 1,
+  'FFA: mech 0 down -> goes on; one mech left -> it wins (winnerTeam = winnerMech = its index), result LOSE for mech 0');
+  check(first === 1 && next === 2 && prev === 1 && !canSpectate(r, 0, 0) && !canSpectate(r, 0, 1),
+    'spectator: first the killer, then the next living mech (wraps, skips wrecks), never itself or a wreck',
+    `first ${first}, next ${next}, back ${prev}`);
+  const w = ffaSim(3, { enemies: 2 }, false, false);
+  killBy(w, 1, 0);
+  killBy(w, 2, 0);
+  check(w.winnerMech === 0 && w.result === RESULT.WIN && w.player.stats.kills === 2, 'FFA: mech 0 last standing -> WIN');
+  // team match: the spectator sees teammates only
+  const tm = teamSim(4, 2, false);
+  killBy(tm, 0, 2);
+  check(firstSpectate(tm, 0) === 1 && stepSpectate(tm, 0, 1, 1) === 1 && !canSpectate(tm, 0, 2),
+    'spectator in a team match: only living teammates (not the killer)');
+
+  // threat (C20): a bot of a free-for-all turns on the mech that hit it before a nearer one (rules.ai.threat*)
+  if (ARENA_AI.threatMemorySeconds > 0) {
+    // the open line x = -50 of the duel arena: mech 2 is 20 m ahead, mech 0 (the shooter) further behind
+    const th = ffaSim(5, { enemies: 2 }, false, true);
+    const me = th.mechs[1];
+    const near = 20;
+    const far = (near / ARENA_AI.threatDistanceShare) * 0.75;   // nearer than `near` once weighted
+    place(me, LANE_X, 20, 0);
+    place(th.mechs[2], LANE_X, 20 - near, 0);
+    place(th.mechs[0], LANE_X, 20 + far, 0);
+    me.lastHitBy = 0; me.lastHitTick = th.tick;
+    th.brains[1].perceive(th);
+    const pickedThreat = th.brains[1].target;
+    me.lastHitBy = -1;
+    th.brains[1].perceive(th);
+    check(far > near && pickedThreat === 0 && th.brains[1].target === 2,
+      'FFA bot targets the mech that hit it before a nearer one (else the nearest)',
+      `with the hit: ${pickedThreat}, without: ${th.brains[1].target}`);
+  } else {
+    log('     FFA threat check skipped: ARENA_AI.threatMemorySeconds missing (config, docs/notes/c20-multiplayer.md)');
+  }
+
+  // round time limit (C20): from the data for team / FFA rounds, none in single player; decided on points
+  check(resolveMatch(balance, 'ffa').roundTimeLimit === balance.modes.ffa.roundTimeLimit
+    && resolveMatch(balance, 'duel', { mechs: teamRoster(2) }).roundTimeLimit === balance.modes.duel.roundTimeLimit
+    && resolveMatch(balance, 'duel').roundTimeLimit === 0 && duelSim(1, { enemies: 1 }, false, false).timeLeft() === -1,
+  'time limit: modes.*.roundTimeLimit for FFA / team rounds, none in single player (missions vs. AI)');
+  const lb = JSON.parse(JSON.stringify(balance));
+  lb.modes.ffa.roundTimeLimit = LIMIT_TEST_SECONDS;
+  lb.modes.duel.roundTimeLimit = LIMIT_TEST_SECONDS;
+  const limitTicks = LIMIT_TEST_SECONDS * ARENA_SIM.hz;
+  const limitSim = (mode, options) => new ArenaSim({ balance: lb, arena: data.duel, match: resolveMatch(lb, mode, options),
+    rules, seed: 9 });
+  const idle = createCommand();
+  const runOut = (s) => {   // steps to the limit; returns the ROUND_END event's c (1 = on time) or -1
+    let c = -1;
+    for (let i = 0; i < limitTicks && s.result === RESULT.NONE; i++) {
+      s.step(idle);
+      for (let e = 0; e < s.events.count; e++) if (s.events.list[e].type === EV.ROUND_END) c = s.events.list[e].c;
+    }
+    return c;
+  };
+  const partHit = (s, victim, shooter, amount) => {
+    const v = s.mechs[victim];
+    v.shield = 0;
+    damageMech(s, v, partOf(v, 'leftArm'), amount, shooter, s.mechs[shooter].x, s.mechs[shooter].z, v.x, 6, v.z);
+  };
+  // FFA: most kills among the standing mechs, then damage dealt
+  const fk = limitSim('ffa', { enemies: 3 });
+  const leftStart = fk.timeLeft();
+  killBy(fk, 3, 2);
+  partHit(fk, 0, 1, 20);
+  partHit(fk, 0, 1, 20);
+  const fkC = runOut(fk);
+  const fd = limitSim('ffa', { enemies: 3 });
+  partHit(fd, 2, 1, 15);
+  partHit(fd, 0, 3, 10);
+  const fdC = runOut(fd);
+  check(Math.abs(leftStart - LIMIT_TEST_SECONDS) < 1e-9 && fk.winnerMech === 2 && fk.timedOut && fkC === 1 && fk.timeLeft() === 0
+    && fd.winnerMech === 1 && fd.result === RESULT.LOSE,
+  'time limit FFA: the standing mech with most kills wins (tie: more damage dealt), ROUND_END c = 1',
+  `kills winner ${fk.winnerMech}, damage winner ${fd.winnerMech}`);
+  // teams: more mechs standing, then more HP left
+  const ta = limitSim('duel', { mechs: teamRoster(2) });
+  killBy(ta, 0, 2);
+  runOut(ta);
+  const th = limitSim('duel', { mechs: teamRoster(2) });
+  partHit(th, 2, 0, 30);
+  runOut(th);
+  check(ta.winnerTeam === 1 && ta.timedOut && ta.result === RESULT.LOSE && th.winnerTeam === 0 && th.result === RESULT.WIN,
+    'time limit teams: more mechs standing wins, tie: more HP left', `alive winner ${ta.winnerTeam}, HP winner ${th.winnerTeam}`);
+
+  // bots only, 4 and 8 mechs: the round ends with one winner, deterministically; watching does not change the state
+  for (const n of [4, 8]) {
+    const a = runFfa(31, n);
+    const b = runFfa(31, n, true);
+    const diff = a.hashes.findIndex((h, i) => h !== b.hashes[i]);
+    const t = a.t;
+    check(t.over && t.winnerOk && t.killsOk, `FFA ${n} bots: the round ends with one winner, every other mech down, kills add up`,
+      `winner mech ${t.winner} after ${(t.decidedTick / ARENA_SIM.hz).toFixed(0)} s${t.timedOut ? ' (time limit)' : ''}`);
+    check(diff === -1 && a.hashes.length === b.hashes.length, `FFA ${n} bots: same seed -> same hashes, the spectator view changes nothing`,
+      diff === -1 ? `final ${a.hashes.at(-1).toString(16)}, watched ${b.t.watched} ticks` : `first difference at sample ${diff}`);
+    check(t.fires > 0 && t.hits > 0 && t.selfHits === 0 && t.selfTarget === 0 && b.t.watchOk,
+      `FFA ${n} bots fight each other (no self hits / self targets), the spectator watches living mechs only`,
+      `fires ${t.fires}, hits ${t.hits}`);
+  }
+}
+
 /** A targets-mode simulation with a mission goal (block C8: settings.arenaOptions.goal -> match.goalKills) */
 const goalSim = (seed, goal) => new ArenaSim({
   balance: data.balance, arena: data.targets,
@@ -961,7 +1225,7 @@ function goalChecks() {
   const s = goalSim(4, { kills: GOAL });
   const hit = createHit();
   for (let i = 0; i < GOAL - 1; i++) killTarget(s, hit);
-  const before = s.result === RESULT.NONE && s.player.stats.kills === GOAL - 1;
+  const before = s.result === RESULT.NONE && s.player.stats.targetsDestroyed === GOAL - 1;
   s.step(createCommand());   // a tick between (events cleared)
   killTarget(s, hit);
   let roundEnd = null;
@@ -969,12 +1233,16 @@ function goalChecks() {
   check(before && s.result === RESULT.WIN && s.winnerTeam === s.player.team && roundEnd
     && roundEnd.a === RESULT.WIN && roundEnd.b === s.player.team && s.phase === PHASE.PLAYING,
   `mission goal: kill ${GOAL} of ${GOAL} -> win decided (ROUND_END, winnerTeam), not before`,
-  `kills ${s.player.stats.kills}, result ${s.result}`);
+  `targets ${s.player.stats.targetsDestroyed}, result ${s.result}`);
   killTarget(s, hit);   // shots still landing during roundEndDelay keep the score
   const delayTicks = Math.ceil(s.match.roundEndDelay * ARENA_SIM.hz) + 1;
   for (let i = 0; i < delayTicks; i++) s.step(createCommand());
-  check(s.player.stats.kills === GOAL && s.phase === PHASE.OVER && s.result === RESULT.WIN,
+  check(s.player.stats.targetsDestroyed === GOAL && s.phase === PHASE.OVER && s.result === RESULT.WIN,
     'mission goal: kills frozen after the decision, round over after roundEndDelay', `${delayTicks} ticks`);
+  // block C15: destroyed targets are not mech kills (stats.kills = enemy mechs only)
+  check(s.player.stats.kills === 0 && s.player.stats.partsDestroyed === 0,
+    'C15: targets count in targetsDestroyed, not in kills / partsDestroyed',
+    `kills ${s.player.stats.kills}, targets ${s.player.stats.targetsDestroyed}`);
 
   const free = goalSim(4, undefined);
   for (let i = 0; i < 12; i++) {
@@ -982,8 +1250,8 @@ function goalChecks() {
     free.step(createCommand());
     for (const t of free.targets) t.respawnTimer = Math.min(t.respawnTimer, 0);   // respawn at once
   }
-  check(free.match.goalKills === 0 && free.player.stats.kills >= 6 && free.result === RESULT.NONE
-    && free.phase === PHASE.PLAYING, 'free targets play (no goal) never ends', `kills ${free.player.stats.kills}`);
+  check(free.match.goalKills === 0 && free.player.stats.targetsDestroyed >= 6 && free.result === RESULT.NONE
+    && free.phase === PHASE.PLAYING, 'free targets play (no goal) never ends', `targets ${free.player.stats.targetsDestroyed}`);
 
   // real fire with a goal: same seed + commands -> same hashes, the goal ends the run
   const GOAL_TICKS = 3600;
@@ -994,7 +1262,7 @@ function goalChecks() {
     diff === -1 ? `decided at tick ${ra.decidedAt}` : `first difference at sample ${diff}`);
   check(ra.sim.result === RESULT.WIN && ra.sim.phase === PHASE.OVER,
     'mission goal by real fire: gunner destroys 2 targets -> win, round over',
-    `result ${ra.sim.result}, kills ${ra.sim.player.stats.kills}, decided at tick ${ra.decidedAt}`);
+    `result ${ra.sim.result}, targets ${ra.sim.player.stats.targetsDestroyed}, decided at tick ${ra.decidedAt}`);
 
   // aim assist (client side, C8 addendum) also locks onto targets: the nearest dummies are ~14° / 17° off the crosshair
   const assistOn = (level) => {
@@ -1202,7 +1470,7 @@ async function main() {
   check((a.counts[EV.HEAT_RECOVERED] || 0) > 0, 'heat recovers', `${a.counts[EV.HEAT_RECOVERED] || 0}x`);
   check((a.counts[EV.RELOAD_START] || 0) > 0, 'magazine weapon reloads', `${a.counts[EV.RELOAD_START] || 0}x`);
   log(`     turret shots: ${a.counts[EV.ENEMY_FIRE] || 0}, player hit: ${a.counts[EV.HIT_MECH] || 0}, `
-    + `round stats now: shots ${s.shots}, hits ${s.hits}, kills ${s.kills}; events dropped: ${a.sim.events.dropped}, `
+    + `round stats now: shots ${s.shots}, hits ${s.hits}, targets ${s.targetsDestroyed}; events dropped: ${a.sim.events.dropped}, `
     + `projectiles dropped: ${a.sim.projectiles.dropped}`);
 
   // speed (the dev page may time itself; the simulation never reads the clock)
@@ -1216,6 +1484,7 @@ async function main() {
   duelChecks();
   c4Checks();
   teamChecks();
+  ffaChecks();   // block C20
   goalChecks();
   difficultyPartsChecks();
   armRaiseChecks();

@@ -1,19 +1,26 @@
-// STEEL MEN: Crew - workshop screen (block C6): pick a slot (legs, torso, left arm, right arm) and a faction, browse the parts with
-// price and a green / red comparison against the mounted part, buy, mount, save the loadout into one of 3 slots and load it back.
+// STEEL MEN: Crew - workshop screen (block C6): pick a slot (legs, torso, left arm, right arm), browse the parts of the pilot's
+// faction (shared + exclusive; [C14] the faction is the pilot's and fixed, no switch here) with price and a green / red comparison
+// against the mounted part, buy, mount, save the loadout into one of 3 slots and load it back.
 // Mouse / touch: tap a part to select it (comparison), tap the action button (Buy / Mount). Keyboard: Up / Down part, Left / Right
 // slot, Enter = action, Esc = back (the menu's). The preview shows the loadout with the models of block C2M.
+// [C18] Row "Cosmetics": wear / take off the owned cosmetic items per slot (looks only); saved loadouts carry them.
 // Rendered into [data-screen="workshop"]; own click handler by delegation (data-ws attributes).
 //
 //   const ws = new WorkshopScreen(sectionEl, { navigate });  ws.open(); ws.close(); ws.attach(el); ws.dispose();
 import { LOADOUT_SLOTS, MECH_PREVIEW, PROGRESS_LIMITS, SLOT_SECTION, WORKSHOP_UI } from '../config/loadout.js';
-import { getProgress, updateProgress } from '../core/Profile.js';
-import { getPart, partsFor, tierFor } from '../loadout/catalog.js';
+import { getActivePilot, getCosmetics, getProgress, updateProgress } from '../core/Profile.js';   // [C18] getCosmetics: owned by the device
+import { getPart, partsFor } from '../loadout/catalog.js';
 import { compareSummaries, loadoutParts, sameLoadout, summarize } from '../loadout/loadout.js';
-import { buyPart, canBuy, loadSlot, mountPart, saveSlot, setFaction } from '../loadout/progress.js';
+import { buyPart, buyRequirement, canBuy, loadSlot, mountPart, saveSlot } from '../loadout/progress.js';
+import { levelFromXp } from '../progression/progression.js';   // [C15] pilot level for the level gate
 import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { compareHtml, esc, factionName, money, partName, slotName, summaryHtml, tr, weaponTypeName } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
+import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
+import { cosmeticFitsFaction, getCosmetic, usedCosmeticSlots } from '../cosmetics/catalog.js';
+import { mountCosmetic, wornCosmetic } from '../cosmetics/loadout.js';
+import { cosmeticName, cosmeticSlotName } from './CosmeticsFormat.js';
 
 const MS = 1000;
 
@@ -25,6 +32,7 @@ export class WorkshopScreen {
     this.isOpen = false;
     this.slot = LOADOUT_SLOTS[0];
     this.sel = null;              // part id selected in the list (the candidate)
+    this.cosFocus = null;         // [C18] cosmetic slot the preview camera looks at (null = the whole mech)
     this.message = '';
     this.messageKind = '';
     this.messageTimer = 0;
@@ -49,6 +57,7 @@ export class WorkshopScreen {
     this.error = '';
     this.message = '';
     this.sel = null;
+    this.cosFocus = null;
     window.addEventListener('keydown', this.onKey);
     this.#build();
     ensureHangarData().then((d) => {
@@ -74,16 +83,16 @@ export class WorkshopScreen {
     this.preview?.dispose();
     this.preview = null;
     this.el.innerHTML = `
-      <h2>${t('workshop.title')}</h2>
+      <h2>${t('workshop.title')} <span data-role="pilot"></span></h2>
       <div class="hg-top" data-role="top"></div>
       <div class="ws-main">
         <div class="ws-left">
           <div class="mech-preview" data-role="preview"></div>
           <div class="hg-stats" data-role="stats"></div>
+          <div class="ws-cos" data-role="cosmetics"></div>
         </div>
         <div class="ws-right">
           <div class="tabs ws-slots" data-role="slots" role="tablist"></div>
-          <div class="factions ws-factions" data-role="factions"></div>
           <div class="ws-parts" data-role="parts" role="listbox"></div>
           <div class="ws-detail" data-role="detail"></div>
         </div>
@@ -104,13 +113,15 @@ export class WorkshopScreen {
   /** Re-draws everything that depends on the progress / selection (the preview host stays) */
   #fill() {
     const progress = getProgress();
-    this.#q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`;
     const d = this.data;
+    this.#q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), d?.catalog);   // [C14]
+    this.#q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`
+      + (d?.progression ? `<span>${t('workshop.pilotLevel')}: <b>${this.#gate().level}</b></span>` : '');   // [C15]
     const msg = this.#q('msg');
     msg.textContent = this.error ? t('hangar.error', { error: this.error }) : this.message;
     msg.className = `ws-msg ${this.error ? 'down' : this.messageKind}`;
     if (!d || !progress.active) {
-      for (const role of ['stats', 'slots', 'factions', 'parts', 'detail', 'saves']) this.#q(role).innerHTML = '';
+      for (const role of ['stats', 'slots', 'parts', 'detail', 'saves', 'cosmetics']) this.#q(role).innerHTML = '';
       if (!this.error) this.#q('parts').innerHTML = `<p class="menu-muted">${t('hangar.loading')}</p>`;
       return;
     }
@@ -121,10 +132,7 @@ export class WorkshopScreen {
     // slots (tabs)
     this.#q('slots').innerHTML = LOADOUT_SLOTS.map((s) => `<button class="tab ${s === this.slot ? 'on' : ''}" role="tab" aria-selected="${s === this.slot}" data-slot="${s}">
       <span>${slotName(s)}</span><small>${mounted[s] ? esc(partName(mounted[s])) : '-'}</small></button>`).join('');
-    // factions
-    this.#q('factions').innerHTML = d.catalog.factionIds.map((id) => `<button class="faction ${id === active.faction ? 'on' : ''}" data-faction="${id}">
-      <b>${esc(factionName(d.catalog, id))}</b></button>`).join('');
-    // parts of the slot for the faction
+    // parts of the slot for the pilot's faction (shared + exclusive)
     const section = SLOT_SECTION[this.slot];
     const list = partsFor(d.catalog, active.faction, section);
     this.#q('parts').innerHTML = list.map((p) => this.#partRow(p, active, progress)).join('');
@@ -141,17 +149,60 @@ export class WorkshopScreen {
     }
     this.#fillDetail(part, active, progress);
     this.#fillSaves(progress, d);
-    if (current) this.#ensurePreview(current.model);
+    this.#fillCosmetics(active, d);   // [C18]
+    if (current) this.#ensurePreview(current.model, active.cosmetics ?? null);
+  }
+
+  /**
+   * [C18] Row "Cosmetics": per slot that has items, the owned items the faction can wear + "None"; the worn one is marked.
+   * Tap = wear it (None = take it off). The saved loadouts carry what is worn.
+   */
+  #fillCosmetics(active, d) {
+    const host = this.#q('cosmetics');
+    const cat = d.cosmetics;
+    const slots = usedCosmeticSlots(cat);
+    if (!cat || slots.length === 0) { host.innerHTML = ''; return; }
+    const owned = getCosmetics().owned;
+    const rows = slots.map((slot) => {
+      const worn = wornCosmetic(active, slot);
+      const items = owned.map((id) => getCosmetic(cat, id)).filter((it) => it && it.slot === slot && cosmeticFitsFaction(it, active.faction));
+      const chip = (id, label) => `<button class="ws-cos-item ${worn === id ? 'on' : ''}" aria-pressed="${worn === id}" data-cos-slot="${esc(slot)}" data-cos-item="${esc(id ?? '')}">${esc(label)}</button>`;
+      return `<div class="ws-cos-row"><span class="ws-cos-slot">${esc(cosmeticSlotName(slot))}</span>
+        <div class="ws-cos-items">${chip(null, t('workshop.cosmetic.none'))}${items.map((it) => chip(it.id, cosmeticName(it))).join('')}</div></div>`;
+    });
+    const none = owned.every((id) => !getCosmetic(cat, id)) ? `<small class="menu-muted">${t('workshop.cosmetic.noneOwned')}</small>` : '';
+    host.innerHTML = `<div class="ws-cos-head"><span>${t('workshop.cosmetics')}</span><button class="menu-btn" data-ws="shop">${t('workshop.cosmetic.shop')}</button></div>${rows.join('')}${none}`;
+  }
+
+  /** [C18] Wears an item in a slot of the active loadout (id '' = take it off) */
+  #wearCosmetic(slot, id) {
+    const d = this.data;
+    if (!d?.cosmetics) return;
+    const item = id ? getCosmetic(d.cosmetics, id) : null;
+    const owned = getCosmetics().owned;
+    this.cosFocus = slot;   // the preview zooms to the slot (back to the whole mech on a part slot / part choice)
+    const r = updateProgress((p) => mountCosmetic(p, d.cosmetics, slot, item ? item.id : null, owned));
+    if (!r.ok) this.#say(t(`cosmetics.error.${r.code}`), 'down');
+    else this.#say(item ? t('workshop.cosmetic.mounted', { item: cosmeticName(item) }) : t('workshop.cosmetic.removed'), 'up');
+    this.#fill();
+  }
+
+  /** [C15] Level gate of the active pilot for canBuy: { progression, level } (no progression data: null = tier rule only) */
+  #gate() {
+    const prog = this.data?.progression;
+    return prog ? { progression: prog, level: levelFromXp(prog, getActivePilot()?.xp ?? 0).level } : null;
   }
 
   #partRow(p, active, progress) {
     const mountedId = active[this.slot];
     const owned = progress.owned.includes(p.id);
-    const tier = tierFor(p, active.faction);
-    const locked = !owned && tier > progress.tier;
+    const gate = this.#gate();
+    const need = buyRequirement(this.data.catalog, p, active.faction, gate);   // [C15] pilot level or tier
+    const locked = !owned && (need.kind === 'level' ? gate.level < need.value : need.value > progress.tier);
     const poor = !owned && !locked && progress.credits < p.price;
     const state = p.id === mountedId ? 'mounted' : (owned ? 'owned' : (locked ? 'locked' : (poor ? 'poor' : 'buy')));
-    const tag = p.id === mountedId ? t('workshop.mounted') : (owned ? t('workshop.owned') : (locked ? t('workshop.tier', { tier }) : money(p.price)));
+    const lockTag = need.kind === 'level' ? t('workshop.level', { n: need.value }) : t('workshop.tier', { tier: need.value });
+    const tag = p.id === mountedId ? t('workshop.mounted') : (owned ? t('workshop.owned') : (locked ? lockTag : money(p.price)));
     return `<button class="ws-part ${state} ${p.id === this.sel ? 'on' : ''}" role="option" aria-selected="${p.id === this.sel}" data-part="${esc(p.id)}">
       <span class="ws-part-name">${esc(partName(p))}</span><span class="ws-part-info">${esc(this.#partInfo(p))}</span><span class="ws-part-tag">${esc(tag)}</span></button>`;
   }
@@ -181,12 +232,14 @@ export class WorkshopScreen {
       const check = mountPart(structuredClone(progress), d.catalog, this.slot, part.id);   // a dry run on a copy
       if (!check.ok) { disabled = true; reason = t(`loadout.error.${check.code}`); kind = 'down'; }
     } else {
-      const c = canBuy(progress, d.catalog, part.id, active.faction);
+      const c = canBuy(progress, d.catalog, part.id, active.faction, this.#gate());   // [C15] level gate
       label = t('workshop.buy', { price: money(part.price) });
       if (!c.ok) {
         disabled = true;
         kind = 'down';
-        reason = c.code === 'tier' ? t('workshop.needTier', { tier: tierFor(part, active.faction) }) : t(`workshop.error.${c.code}`);
+        if (c.code === 'tier') reason = t('workshop.needTier', { tier: c.need.value });
+        else if (c.code === 'level') reason = t('workshop.needLevel', { n: c.need.value });
+        else reason = t(`workshop.error.${c.code}`);
       }
     }
     action.textContent = label;
@@ -207,10 +260,12 @@ export class WorkshopScreen {
     this.#q('saves').innerHTML = cells.join('');
   }
 
-  #ensurePreview(model) {
+  #ensurePreview(model, cosmetics = null) {
     const host = this.#q('preview');
     if (!host) return;
     this.preview ??= new WorkshopPreview(host);
+    this.preview.setCosmetics(cosmetics);   // [C18] before setModel: a new model wears them at once
+    this.preview.setFocus(this.cosFocus);   // [C18] a piece just worn / taken off: the camera looks at its slot
     this.preview.setModel(model, MECH_PREVIEW.teamColor);
     this.preview.start();
   }
@@ -234,7 +289,8 @@ export class WorkshopScreen {
     if (progress.active[this.slot] === part.id) return;
     const name = partName(part);
     if (!progress.owned.includes(part.id)) {
-      const bought = updateProgress((p) => buyPart(p, d.catalog, part.id, p.active.faction));
+      const gate = this.#gate();   // [C15] read before updateProgress (the pilot is not changed by buying)
+      const bought = updateProgress((p) => buyPart(p, d.catalog, part.id, p.active.faction, gate));
       if (!bought.ok) { this.#say(t(`workshop.error.${bought.code}`), 'down'); this.#fill(); return; }
       const mounted = updateProgress((p) => mountPart(p, d.catalog, this.slot, part.id));
       this.#say(mounted.ok ? t('workshop.boughtMounted', { part: name }) : t('workshop.bought', { part: name }), 'up');
@@ -250,16 +306,8 @@ export class WorkshopScreen {
     const btn = e.target.closest('button');
     if (!btn || btn.disabled) return;
     const d = this.data;
-    if (btn.dataset.slot) { this.slot = btn.dataset.slot; this.sel = null; this.#fill(); return; }
-    if (btn.dataset.faction && d) {
-      const r = updateProgress((p) => setFaction(p, d.catalog, btn.dataset.faction));
-      this.sel = null;
-      if (!r.ok) this.#say(t('workshop.error.faction'), 'down');
-      else this.#say(t('workshop.factionChanged', { faction: factionName(d.catalog, btn.dataset.faction) }));
-      this.#fill();
-      return;
-    }
-    if (btn.dataset.part) { this.sel = btn.dataset.part; this.#fill(); return; }
+    if (btn.dataset.slot) { this.slot = btn.dataset.slot; this.sel = null; this.cosFocus = null; this.#fill(); return; }
+    if (btn.dataset.part) { this.sel = btn.dataset.part; this.cosFocus = null; this.#fill(); return; }
     if (btn.dataset.save !== undefined && d) {
       const i = Number(btn.dataset.save);
       updateProgress((p) => saveSlot(p, i));
@@ -267,9 +315,11 @@ export class WorkshopScreen {
       this.#fill();
       return;
     }
+    if (btn.dataset.cosSlot !== undefined && d) { this.#wearCosmetic(btn.dataset.cosSlot, btn.dataset.cosItem); return; }   // [C18]
     if (btn.dataset.load !== undefined && d) {
       const i = Number(btn.dataset.load);
-      const r = updateProgress((p) => loadSlot(p, d.catalog, i));
+      const cosmetics = d.cosmetics ? { catalog: d.cosmetics, owned: getCosmetics().owned } : null;   // [C18] worn items repaired too
+      const r = updateProgress((p) => loadSlot(p, d.catalog, i, cosmetics));
       this.sel = null;
       this.#say(r.ok ? t(r.repaired ? 'workshop.loadedRepaired' : 'workshop.loaded', { n: i + 1 }) : t('workshop.error.invalid'), r.ok ? 'up' : 'down');
       this.#fill();
@@ -277,6 +327,7 @@ export class WorkshopScreen {
     }
     const ws = btn.dataset.ws;
     if (ws === 'back') this.navigate('hangar');
+    else if (ws === 'shop') this.navigate('cosmetics');   // [C18] the cosmetics shop
     else if (ws === 'action') this.#act();
   }
 
@@ -290,11 +341,12 @@ export class WorkshopScreen {
       const list = partsFor(this.data.catalog, progress.active.faction, section);
       const i = list.findIndex((p) => p.id === this.sel);
       const next = list[Math.min(list.length - 1, Math.max(0, (i < 0 ? 0 : i) + (e.code === 'ArrowDown' ? 1 : -1)))];
-      if (next) { e.preventDefault(); this.sel = next.id; this.#fill(); }
+      if (next) { e.preventDefault(); this.sel = next.id; this.cosFocus = null; this.#fill(); }
     } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       const i = LOADOUT_SLOTS.indexOf(this.slot);
       this.slot = LOADOUT_SLOTS[(i + (e.code === 'ArrowRight' ? 1 : LOADOUT_SLOTS.length - 1)) % LOADOUT_SLOTS.length];
       this.sel = null;
+      this.cosFocus = null;
       e.preventDefault();
       this.#fill();
     } else if (e.code === 'Enter' && !e.target.closest?.('button')) {

@@ -81,7 +81,11 @@ export const NET_LOBBY = {
   createTries: 5,           // ... and try this many codes
   joinTimeoutMs: 8000,      // client: no lobby state from a host by then = error (P2P uses NET.p2p.joinTimeoutMs)
   // match options a host may choose (validated on both sides); modes come from balance.modes
-  netModes: ['duel'],       // targets mode has turrets / dummies that the snapshot does not carry (yet)
+  netModes: ['duel', 'ffa'],   // targets mode has turrets / dummies that the snapshot does not carry (yet);
+                               // [C20] each mode's format (teams / ffa) and mech cap come from balance.modes (modeLimits)
+  // [C20] free for all: slots 1..players are active (no teams); the menu starts at the mode's enemies + 1
+  defaultPlayers: 4,        // ... a host created without a player count (tests / old callers)
+  defaultBots: true,        // fill free active slots with bots (false = only the humans play, min. 2 / 1 per team)
   maxRound: 255,            // round numbers 1..maxRound (the snapshot carries a u8; clients ignore a repeated start)
 };
 
@@ -209,9 +213,11 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 5,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 7,               // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
-                            // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13)
+                            // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
+                            // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
+                            // 7 = cosmetics in loadouts (C18) + lobby / start format, players, bots, list entry f (C20))
   posScale: 100,            // mech position: int32 cm
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points

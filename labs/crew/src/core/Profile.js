@@ -1,8 +1,12 @@
 // STEEL MEN: Crew - local player profile in localStorage (one key, PROFILE.storageKey = 'steelMenCrew.profile').
-// Holds language, settings (key bindings, controls, audio, graphics, ui). Cut down from the RTS Profile.js.
+// Holds language, settings (key bindings, controls, audio, graphics, ui) shared by the device, and [C14] two pilot slots, each
+// with its own progress (credits, parts, tier, missions, saved loadouts); [C18] cosmetics owned by the device (shared by the
+// pilots). Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
 import { PROFILE, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, LEGS_MODES, AIM_ASSIST_LEVELS, AUDIO_RANGE, ARENA_MENU } from '../config.js';
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
+import { PILOT_DEFAULTS, PILOT_ERROR, PILOT_LIMITS } from '../config/pilots.js';               // [C14] pilots (until config.js re-exports it)
+import { cleanCosmeticsShape, cleanCosmeticsState } from '../cosmetics/shape.js';             // [C18] cosmetics (shape only)
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -112,20 +116,23 @@ let graphicsFirstRun = false;
 export function isGraphicsFirstRun() { getProfile(); return graphicsFirstRun; }
 export function finishGraphicsFirstRun() { graphicsFirstRun = false; }
 
-// ---------- player progress (profile.progress, block C6) ----------
+// ---------- player progress (pilot.progress: block C6, per pilot since block C14) ----------
 
 const P = PROGRESS_LIMITS;
 const validId = (v) => typeof v === 'string' && P.idPattern.test(v);
 const count = (v, max) => (Number.isFinite(v) ? Math.round(clamp(v, 0, max)) : 0);
 
-/** A saved loadout { faction, legs, torso, armL, armR, name? } made valid in shape (the part ids are checked against the catalog
- *  where it is used: src/loadout/loadout.js repairLoadout); null when its shape is wrong */
+/** A saved loadout { faction, legs, torso, armL, armR, name?, cosmetics? } made valid in shape (the part ids are checked against
+ *  the catalog where it is used: src/loadout/loadout.js repairLoadout; [C18] cosmetics { slot: id } against the cosmetics catalog:
+ *  src/cosmetics/loadout.js repairCosmetics); null when its shape is wrong */
 function cleanLoadoutRecord(d) {
   if (!isObject(d) || typeof d.faction !== 'string' || !P.factionPattern.test(d.faction)) return null;
   if (!LOADOUT_SLOTS.every((s) => validId(d[s]))) return null;
   const out = { faction: d.faction };
   for (const s of LOADOUT_SLOTS) out[s] = d[s];
   if (typeof d.name === 'string' && P.namePattern.test(d.name) && d.name.trim()) out.name = d.name.trim();
+  const cosmetics = cleanCosmeticsShape(d.cosmetics);   // [C18] nothing worn = no key
+  if (cosmetics) out.cosmetics = cosmetics;
   return out;
 }
 
@@ -153,6 +160,7 @@ function cleanProgress(data) {
   const slots = Array.from({ length: P.saveSlots }, (_, i) => cleanLoadoutRecord(Array.isArray(d.slots) ? d.slots[i] : null));
   return {
     initialized: d.initialized === true,
+    faction: typeof d.faction === 'string' && P.factionPattern.test(d.faction) ? d.faction : PROGRESS_DEFAULTS.faction,   // [C14] = the pilot's faction
     credits: Number.isFinite(d.credits) ? Math.round(clamp(d.credits, 0, P.maxCredits)) : PROGRESS_DEFAULTS.credits,
     tier: Number.isFinite(d.tier) ? Math.round(clamp(d.tier, 1, P.maxTier)) : PROGRESS_DEFAULTS.tier,
     owned,
@@ -162,49 +170,265 @@ function cleanProgress(data) {
   };
 }
 
-const progressListeners = new Set();
+/** The loadout records of a pilot's progress always carry the pilot's faction (a fixed faction, block C14); parts that do not fit
+ *  it any more are repaired where the catalog is known (ensureStarted, loadSlot of src/loadout/progress.js) */
+function forceFaction(progress, faction) {
+  progress.faction = faction;
+  if (progress.active) progress.active.faction = faction;
+  for (const s of progress.slots) if (s) s.faction = faction;
+  return progress;
+}
 
-/** Player progress (live object - change it with updateProgress): { initialized, credits, tier, owned[], missions{}, slots[3], active } */
-export const getProgress = () => getProfile().progress;
+// ---------- pilots (profile.pilots, block C14) ----------
+//
+// profile.pilots = { active: 0 | 1, slots: [pilot | null, pilot | null] }
+// pilot = { name, faction, xp, skills: { id: level }, progress }      (xp / skills: blocks C15 / C16)
+// faction null = not known yet (only a pilot migrated from an old profile without any faction): setPilotFactions gives it the
+// default faction of the data.
+
+const PL = PILOT_LIMITS;
+let factionRules = null;   // { ids: Set, fallback } from the catalog (setPilotFactions); null = only the shape of the id is checked
+
+const knownFaction = (f) => typeof f === 'string' && P.factionPattern.test(f) && (!factionRules || factionRules.ids.has(f));
+
+/** The trimmed name when it is a valid pilot name (2-16 letters incl. diacritics, digits, space, '-', '_'), else null */
+export function cleanPilotName(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().replace(/\s+/g, ' ');
+  return PL.namePattern.test(s) ? s : null;
+}
+
+function cleanSkills(d) {
+  const out = {};
+  if (!isObject(d)) return out;
+  for (const [id, v] of Object.entries(d)) {
+    if (Object.keys(out).length >= PL.maxSkills) break;
+    if (PL.skillIdPattern.test(id) && Number.isFinite(v)) out[id] = count(v, PL.maxSkillLevel);
+  }
+  return out;
+}
+
+/** A pilot made valid, or null (no valid name, an unknown faction, not an object) */
+function cleanPilot(d) {
+  if (!isObject(d)) return null;
+  const name = cleanPilotName(d.name);
+  if (!name) return null;
+  const faction = d.faction === null ? null : (knownFaction(d.faction) ? d.faction : undefined);
+  if (faction === undefined) return null;
+  const progress = cleanProgress(d.progress);
+  if (faction) forceFaction(progress, faction);
+  return { name, faction, xp: count(d.xp, PL.maxXp), skills: cleanSkills(d.skills), progress };
+}
+
+/** { active, slots } made valid; `active` pointing at an empty slot moves to the other slot, or 0 */
+function cleanPilots(d) {
+  const src = isObject(d) && Array.isArray(d.slots) ? d.slots : [];
+  const slots = Array.from({ length: PL.slots }, (_, i) => cleanPilot(src[i]));
+  let active = Number.isInteger(d?.active) && d.active >= 0 && d.active < PL.slots ? d.active : 0;
+  if (!slots[active]) {
+    const other = slots.findIndex(Boolean);
+    active = other >= 0 ? other : 0;
+  }
+  return { active, slots };
+}
+
+/** An old profile (block C6: profile.progress, no pilots) -> pilot 'Pilot 1' in slot 0 with that progress; nothing when the
+ *  progress was never started (a new player chooses a pilot) */
+function migrateProgress(raw) {
+  if (!isObject(raw) || raw.initialized !== true) return cleanPilots(null);
+  const records = [raw.active, ...(Array.isArray(raw.slots) ? raw.slots : [])];
+  const faction = records.map((r) => r?.faction).find(knownFaction) ?? factionRules?.fallback ?? null;
+  return cleanPilots({ active: 0, slots: [{ name: PL.migratedName, faction, ...clone(PILOT_DEFAULTS), progress: raw }] });
+}
+
+const pilotListeners = new Set();
+const progressListeners = new Set();
+let detached = null;       // progress used while there is no pilot (first run before a pilot is made): never saved
+
+const activePilotOf = (p = getProfile()) => p.pilots.slots[p.pilots.active] ?? null;
+
+function notifyPilots() { const pilots = getProfile().pilots; for (const fn of pilotListeners) fn(pilots); }
+function notifyProgress() { const progress = getProgress(); for (const fn of progressListeners) fn(progress); }
+
+/** Pilots (live object, read only): { active, slots: [pilot | null, pilot | null] } */
+export const getPilots = () => getProfile().pilots;
+
+/** The active pilot (live object, read only) or null when there is none */
+export const getActivePilot = () => activePilotOf();
+
+/** Makes slot i the active pilot (only an occupied slot); true when it is active now */
+export function setActivePilot(i) {
+  const p = getProfile();
+  if (!Number.isInteger(i) || !p.pilots.slots[i]) return false;
+  if (p.pilots.active !== i) {
+    p.pilots.active = i;
+    persist();
+    notifyPilots();
+    notifyProgress();
+  }
+  return true;
+}
 
 /**
- * Changes the progress: `change(draft)` gets a copy to modify (or return a replacement), the result is cleaned, saved and the
- * progress listeners are called. Returns whatever `change` returned (e.g. the result of buyPart from src/loadout/progress.js).
+ * New pilot in an empty slot i: { name, faction } (faction = a known faction id). It becomes the active pilot; its progress is
+ * new (apply the start kit with ensureStarted(progress, catalog, faction) of src/loadout/progress.js). -> { ok, code }
+ * (code: PILOT_ERROR slot | name | faction)
  */
-export function updateProgress(change) {
+export function createPilot(i, { name, faction } = {}) {
   const p = getProfile();
-  const draft = clone(p.progress);
-  const result = change(draft);
-  p.progress = cleanProgress(isObject(result) && 'credits' in result && 'owned' in result ? result : draft);
+  if (!Number.isInteger(i) || i < 0 || i >= PL.slots || p.pilots.slots[i]) return { ok: false, code: PILOT_ERROR.SLOT };
+  const clean = cleanPilotName(name);
+  if (!clean) return { ok: false, code: PILOT_ERROR.NAME };
+  if (!knownFaction(faction)) return { ok: false, code: PILOT_ERROR.FACTION };
+  p.pilots.slots[i] = { name: clean, faction, ...clone(PILOT_DEFAULTS), progress: forceFaction(cleanProgress(null), faction) };
+  p.pilots.active = i;
   persist();
-  for (const fn of progressListeners) fn(p.progress);
+  notifyPilots();
+  notifyProgress();
+  return { ok: true, code: null };
+}
+
+/** Clears slot i completely (credits, parts, XP, skills, missions); the active pilot moves to the other slot when it was this one */
+export function resetPilot(i) {
+  const p = getProfile();
+  if (!Number.isInteger(i) || i < 0 || i >= PL.slots) return false;
+  p.pilots = cleanPilots({ active: p.pilots.active, slots: p.pilots.slots.map((s, k) => (k === i ? null : s)) });
+  detached = null;
+  persist();
+  notifyPilots();
+  notifyProgress();
+  return true;
+}
+
+/**
+ * Changes the active pilot (name, xp, skills, progress): `change(draft)` gets a copy to modify (or return a replacement pilot);
+ * the faction stays, an invalid name keeps the old one, the rest is cleaned. Returns whatever `change` returned
+ * (undefined without an active pilot: nothing changes).
+ */
+export function updatePilot(change) {
+  const p = getProfile();
+  const pilot = activePilotOf(p);
+  if (!pilot) return undefined;
+  const draft = clone(pilot);
+  const result = change(draft);
+  const next = isObject(result) && 'name' in result && 'progress' in result ? result : draft;
+  const faction = pilot.faction ?? (knownFaction(next.faction) ? next.faction : null);
+  p.pilots.slots[p.pilots.active] = cleanPilot({ ...next, name: cleanPilotName(next.name) ? next.name : pilot.name, faction });
+  persist();
+  notifyPilots();
+  notifyProgress();
   return result;
 }
 
-/** Calls fn(progress) after every progress change; returns an unsubscribe function */
+/** Calls fn(pilots) after every pilot change (create, reset, switch, updatePilot); returns an unsubscribe function */
+export function onPilotChange(fn) {
+  pilotListeners.add(fn);
+  return () => pilotListeners.delete(fn);
+}
+
+/**
+ * The faction ids of the data (catalog.factionIds) and the default faction (data/loadout.json start.faction): from now on a pilot
+ * of an unknown faction is dropped, a migrated pilot without a faction gets the default. Call once the catalog is loaded.
+ */
+export function setPilotFactions(ids, fallback) {
+  const list = Array.isArray(ids) ? ids.filter((f) => typeof f === 'string' && P.factionPattern.test(f)) : [];
+  if (list.length === 0) return;
+  factionRules = { ids: new Set(list), fallback: list.includes(fallback) ? fallback : list[0] };
+  const p = getProfile();
+  const before = JSON.stringify(p.pilots);
+  const assign = (s) => ({ ...s, faction: knownFaction(s.progress?.faction) ? s.progress.faction : factionRules.fallback });
+  p.pilots = cleanPilots({ ...p.pilots, slots: p.pilots.slots.map((s) => (s && s.faction === null ? assign(s) : s)) });
+  if (JSON.stringify(p.pilots) === before) return;
+  persist();
+  notifyPilots();
+  notifyProgress();
+}
+
+/** Progress of the active pilot (live object - change it with updateProgress):
+ *  { initialized, faction, credits, tier, owned[], missions{}, slots[3], active }. Without a pilot: an unsaved new progress. */
+export const getProgress = () => activePilotOf()?.progress ?? (detached ??= cleanProgress(null));
+
+/**
+ * Changes the progress of the active pilot: `change(draft)` gets a copy to modify (or return a replacement), the result is cleaned
+ * (its loadouts keep the pilot's faction), saved and the progress listeners are called. Returns whatever `change` returned (e.g. the
+ * result of buyPart from src/loadout/progress.js). Without a pilot the change goes to the unsaved progress.
+ */
+export function updateProgress(change) {
+  const pilot = activePilotOf();
+  const draft = clone(getProgress());
+  const result = change(draft);
+  const next = cleanProgress(isObject(result) && 'credits' in result && 'owned' in result ? result : draft);
+  if (pilot) {
+    pilot.progress = pilot.faction ? forceFaction(next, pilot.faction) : next;
+    persist();
+  } else {
+    detached = next;
+  }
+  notifyProgress();
+  return result;
+}
+
+/** Calls fn(progress) after every change of the active progress (also when the active pilot changes); returns an unsubscribe function */
 export function onProgressChange(fn) {
   progressListeners.add(fn);
   return () => progressListeners.delete(fn);
 }
 
-/** Back to a new player (credits, parts, missions, saved loadouts); the start state is applied again by the hangar */
+/** The active pilot back to a new player (credits, parts, missions, saved loadouts; name, faction, XP stay); the start kit is
+ *  applied again by the hangar (ensureStarted) */
 export function resetProgress() {
+  const pilot = activePilotOf();
+  const fresh = cleanProgress(null);
+  if (pilot) {
+    pilot.progress = pilot.faction ? forceFaction(fresh, pilot.faction) : fresh;
+    persist();
+  } else {
+    detached = fresh;
+  }
+  notifyProgress();
+}
+
+// ---------- cosmetics (profile.cosmetics, block C18) ----------
+//
+// profile.cosmetics = { owned: [id] } - owned by the device, shared by both pilots; resetting a pilot does not touch it.
+// What a loadout wears is loadout.cosmetics (pilot progress). Ids are checked against data/cosmetics.json where it is used.
+
+const cosmeticsListeners = new Set();
+
+/** Cosmetics of the device (live object, read only - change it with updateCosmetics): { owned: [id] } */
+export const getCosmetics = () => getProfile().cosmetics;
+
+/**
+ * Changes profile.cosmetics: `change(draft)` gets a copy to modify (e.g. acquireCosmetic of src/cosmetics/shop.js), the result
+ * is cleaned, saved and the listeners are called. Returns whatever `change` returned.
+ */
+export function updateCosmetics(change) {
   const p = getProfile();
-  p.progress = cleanProgress(null);
+  const draft = clone(p.cosmetics);
+  const result = change(draft);
+  p.cosmetics = cleanCosmeticsState(draft);
   persist();
-  for (const fn of progressListeners) fn(p.progress);
+  for (const fn of cosmeticsListeners) fn(p.cosmetics);
+  return result;
+}
+
+/** Calls fn(cosmetics) after every change of profile.cosmetics; returns an unsubscribe function */
+export function onCosmeticsChange(fn) {
+  cosmeticsListeners.add(fn);
+  return () => cosmeticsListeners.delete(fn);
 }
 
 /** Forgets the in-memory profile and reads the storage again (a reload without reloading the page: tests) */
 export function reloadProfile() {
   cache = null;
+  detached = null;
   return getProfile();
 }
 
 // ---------- load / save ----------
 
 function defaults() {
-  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), progress: cleanProgress(null) };
+  return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), pilots: cleanPilots(null), cosmetics: cleanCosmeticsState(null) };
 }
 
 function readStorage(key) {
@@ -230,7 +454,9 @@ function load() {
     profile.settings.controls = cleanControls(s?.controls);
     profile.settings.audio = cleanAudio(s?.audio);
     profile.settings.arena = cleanArena(s?.arena);
-    profile.progress = cleanProgress(stored.progress);
+    // [C14] pilots; an old profile (block C6) has only `progress`: it becomes pilot 1 (the old key is gone with the next save)
+    profile.pilots = isObject(stored.pilots) ? cleanPilots(stored.pilots) : migrateProgress(stored.progress);
+    profile.cosmetics = cleanCosmeticsState(stored.cosmetics);   // [C18] owned by the device, outside the pilots
   }
   return profile;
 }

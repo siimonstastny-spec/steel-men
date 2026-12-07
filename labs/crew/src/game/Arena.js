@@ -27,6 +27,8 @@
 // link (network: first snapshot of the host). Until the shutter has opened the match does not run (single player) / the mech
 // stands (network) and the input is off. Round end, destruction and Exit power the systems down (shutter closes) first; a new
 // round wakes them up again (short start). The start / power-down sounds come from the sequence (onSound -> audio.playBoot).
+// Block C19: the armour is the cockpit model's own shutter (view.setShutter) and the cabin lights / screens come on with the steps
+// (view.setCockpitPower), both driven by BootView.attachScene; the DOM plates only cover the screen until the first 3D picture.
 // Block C11: the pause card has a Settings button (PauseSettings = the menu's SettingsScreen over the game). Saved settings apply
 // at once: controls (shared object), aim assist, legs mode, touch layout, left-handed, keys, volumes, spark density.
 
@@ -58,6 +60,8 @@ import { ArenaAudio } from '../audio/ArenaAudio.js';
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
 import { PauseSettings } from './PauseSettings.js';
+
+const ARENA_SPECTATE = ARENA_VIEW.spectate;   // [C20] spectator camera / timing (src/config/arena.js)
 
 const BALANCE_URL = new URL('../../data/balance.json', import.meta.url);
 const MS = 1000;   // ms per second ([C9] fail-exit timer)
@@ -142,7 +146,7 @@ export async function mountArena({
   let audio = null;   // the arena's sounds (the shared ArenaAudio or its own), set below
   const onBootSound = (id) => audio?.playBoot?.(id);   // [C11] sounds of the cockpit start / power-down (BOOT_SOUNDS -> data/sounds.json "boot"); volumes follow the settings
   let boot = new BootSequence({ net: !!net, onSound: onBootSound });
-  let bootView = new BootView(root, boot, { t: tr });
+  let bootView = new BootView(root, boot, { t: tr, expectScene: true });   // [C19] dark until the 3D cockpit (its shutter) is drawn
   let booted = false;          // the shutter has opened: the player may act (until then: no match / input)
 
   let balance, match, arenaData, netSetup = null, driver = null;
@@ -214,8 +218,13 @@ export async function mountArena({
   let pump = 0;              // network: timer that keeps the match running while the tab is hidden
   let lastStep = 0;          // performance.now() of the last frame / pump that ran the match
   let needsDraw = true;
+  let sceneShown = false;     // [C19] the arena has drawn the 3D cockpit once: the boot overlay drops its DOM plates
+  const onSceneChange = () => { needsDraw = true; };   // [C19] the boot sequence moved the 3D shutter / cabin power
   let roundOverShown = false;
   let ended = false;         // network: the match is over for good (host left / ended it): only Exit remains
+  let spectateTap = false;   // [C20] a tap while watching: the next mech
+  // [C20] spectator banner names, once per mech (no string per frame): pilot names / bots numbered by mech index
+  const mechNames = sim.mechs.map((m, i) => (isNet && netSetup?.names?.[i]) || tr('arena.spectate.bot', { n: i }));
 
   const controller = new PlayerController(sim.player.def, ARENA_INPUT.maxAimLeadDeg * DEG_TO_RAD, controls.legsMode);
   controller.reset(sim.player);
@@ -243,6 +252,7 @@ export async function mountArena({
   /** Touch tap (local px): an enemy marker under the finger is locked with the next command */
   function onTap(x, y) {
     if (paused || sim.phase !== PHASE.PLAYING || !hud) return;
+    if (!sim.player.alive) { spectateTap = true; return; }   // [C20] spectator: a tap watches the next mech
     const i = hud.combat.markerAt(x, y, ARENA_HUD.lockTapMarginPx);
     if (i >= 0) controller.requestLock(i);
   }
@@ -266,9 +276,10 @@ export async function mountArena({
     view = new ArenaView({
       renderer, sim, controls, layout: input.layout, effectScale: effectScale(),
       cfg: { view: ARENA_VIEW, fx: ARENA_FX, frame: COCKPIT_FRAME, console: COCKPIT_CONSOLE, mech: MECH_SHAPE,
-        mechView: MECH_VIEW },
+        mechView: MECH_VIEW, spectate: ARENA_SPECTATE },
       models,
     });
+    bootView.attachScene(view, { onChange: onSceneChange });   // [C19] the cockpit model's shutter and cabin lights are the armour now
     hud = new Hud(root, tr, sim, ARENA_HUD, {
       onEnergy: (s, w, m) => { if (!paused && sim.phase === PHASE.PLAYING) controller.setEnergy(s, w, m); },
     });
@@ -446,7 +457,8 @@ export async function mountArena({
     boot = new BootSequence({ net: isNet, timing: { ...BOOT_TIMING, minSeconds: BOOT_TIMING.restartMinSeconds }, onSound: onBootSound });
     for (const s of BOOT_STEPS) boot.done(s.id);
     boot.setDiagnostics(bootDiagnostics());
-    bootView = new BootView(root, boot, { t: tr });
+    bootView = new BootView(root, boot, { t: tr, expectScene: true });
+    bootView.attachScene(view, { onChange: onSceneChange, drawn: sceneShown });   // [C19]
     watchBoot(boot);
     needsDraw = true;
   }
@@ -478,8 +490,12 @@ export async function mountArena({
     const s = sim.stats;
     return {
       result: sim.result, mode: match.mode, seconds: sim.roundSeconds(), net: isNet,
-      stats: { kills: s.kills, partsDestroyed: s.partsDestroyed, damageDealt: s.damageDealt, damageTaken: s.damageTaken,
-        shots: s.shots, hits: s.hits },
+      // [C15] XP multiplier: the match's AI level (null = network game -> progression defaultDifficulty)
+      difficulty: isNet ? null : match.difficulty,
+      // kills = mechs + targets (missions.js goal / reward, as before C15); the rest: pilot XP (src/progression)
+      stats: { kills: s.kills + (s.targetsDestroyed ?? 0), partsDestroyed: s.partsDestroyed, damageDealt: s.damageDealt, damageTaken: s.damageTaken,
+        shots: s.shots, hits: s.hits, mechKills: s.kills, targetsDestroyed: s.targetsDestroyed ?? 0,
+        partsLegs: s.partsLegs ?? 0, partsTorso: s.partsTorso ?? 0, partsArm: s.partsArm ?? 0 },
     };
   }
 
@@ -490,7 +506,9 @@ export async function mountArena({
       const m = sim.mechs[i];
       const name = netSetup.names[i] || tr('net.lobby.bot');
       rows.push({ name, team: m.team, kills: m.stats.kills, damage: m.stats.damageDealt, alive: m.alive,
-        me: i === sim.playerIndex });
+        me: i === sim.playerIndex,
+        killer: m.alive ? -1 : m.killer,   // [C20] row index of who destroyed this mech (-1 = standing / unknown)
+        winner: i === sim.winnerMech });   // [C20] free for all: the last mech standing
     }
     return rows;
   }
@@ -622,10 +640,22 @@ export async function mountArena({
       controller.assistActive = !input.isPointerLocked() && (input.touchActive || input.gamepadActive());
       if (steering && sim.player.alive) controller.update(dt, a, sim);   // a wreck no longer turns its torso
       else controller.clearAssist();
+      // [C20] spectator: the fire / lock buttons (keys via KEYBINDINGS, touch buttons, gamepad) or a tap switch the
+      // watched mech; a wreck's command does nothing, so the presses are taken here (not counted twice next frame)
+      let spectateDir = 0;
+      if (steering && !sim.player.alive) {
+        spectateDir = a.fireRightPressed || a.lockPressed || spectateTap ? 1 : a.fireLeftPressed ? -1 : 0;
+        if (spectateDir !== 0) input.consumeTick();
+      }
+      spectateTap = false;
       const after = driver.run(steering ? fillFromInput : fillIdle, onTick);
       if (driver.takeNewRound?.()) resetRound();   // network client: the host started the next round
       controller.predictLegs(sim.player, a, after);   // legs at the present again, after the ticks
       if (sim.phase !== PHASE.PLAYING && !roundOverShown) showRoundOver();
+      // [C20] watched mech (-1 = own cockpit: alive, still on the own wreck, round over - the shutter closes there)
+      const watch = sim.phase === PHASE.PLAYING ? controller.updateSpectate(sim, dt, spectateDir, ARENA_SPECTATE) : -1;
+      view.setSpectate(watch);
+      hud.setSpectate(watch >= 0 ? mechNames[watch] : null);
 
       // console levers follow the input (weapon stick = torso motion as a share of the max rate)
       const m = sim.player.def;
@@ -646,11 +676,13 @@ export async function mountArena({
       audio.setListener(cam.position.x, cam.position.y, cam.position.z, cam.rotation.y);
       hud.update(dt, hudAim, view.markers);
       needsDraw = false;
+      if (!sceneShown) { sceneShown = true; bootView.sceneDrawn(); }   // [C19] the 3D cockpit is on screen: the DOM plates may go
     } else if (needsDraw) {
       hudAim.showHint = false;
       hud.update(0, hudAim, view.markers);
       view.draw();
       needsDraw = false;
+      if (!sceneShown) { sceneShown = true; bootView.sceneDrawn(); }   // [C19]
     }
     touchView.update();
     input.endFrame();

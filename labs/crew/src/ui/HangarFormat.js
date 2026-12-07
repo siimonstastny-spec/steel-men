@@ -23,7 +23,8 @@ export const missionName = (m) => tr(`mission.${m.id}.name`, humanize(m.id));
 export const missionDesc = (m) => tr(`mission.${m.id}.desc`, '');
 export const factionName = (catalog, id) => tr(`loadout.faction.${id}`, catalog.factions[id]?.name ?? id);
 export const slotName = (slot) => t(`loadout.slot.${slot}`);
-export const weaponTypeName = (type) => tr(`loadout.weapon.${type}`, humanize(type));
+/** [C15] Name of a part section (legs / torso / arm): the slot name, an arm = loadout.section.arm (fallback: humanized id) */
+export const sectionName = (section) => (section === 'arm' ? tr('loadout.section.arm', humanize(section)) : slotName(section));export const weaponTypeName = (type) => tr(`loadout.weapon.${type}`, humanize(type));
 
 /** 12345 -> '12 345' (credits) */
 export function money(n) {
@@ -64,12 +65,13 @@ export function summaryHtml(s) {
   ].join('') + (s.overloaded ? `<div class="st-note down">${t('loadout.warning.overload', { pct: Math.round((1 - s.overloadFactor) * WORKSHOP_UI.percentScale) })}</div>` : '');
 }
 
-/** Comparison rows (compareSummaries) as HTML: old -> new with green / red change */
+/** Comparison rows (compareSummaries) as HTML: old -> new with green / red change ([C15 fix] no % from a base <= 0: the difference) */
 export function compareHtml(rows) {
   return rows.map((r) => {
     const cls = r.better > 0 ? 'up' : (r.better < 0 ? 'down' : '');
     const sign = r.delta > 0 ? '+' : '';
-    const pct = r.better === 0 ? '' : ` <small>(${sign}${Math.round(r.pct)}%)</small>`;
+    const change = r.pct === null ? `${sign}${num(r.delta)}` : `${sign}${Math.round(r.pct)}%`;
+    const pct = r.better === 0 ? '' : ` <small>(${change})</small>`;
     return `<div class="st-row"><span>${t(`loadout.stat.${r.key}`)}</span>`
       + `<b class="${cls}">${statText(r.a, r.unit)} → ${statText(r.b, r.unit)}${pct}</b></div>`;
   }).join('');

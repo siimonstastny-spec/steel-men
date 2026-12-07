@@ -233,15 +233,22 @@ export class MechBrain {
     const step = this.cfg.thinkSeconds;
     const ex = m.x, ey = sim.rules.mech.eyeHeight, ez = m.z;
     const range2 = this.diff.sightRange * this.diff.sightRange;
-    let seen = -1, seenD = Infinity, any = -1, anyD = Infinity;
+    // block C20, free for all: the mech that hit it lately (threatMemorySeconds) counts as nearer by threatDistanceShare
+    // (squared on the squared distances) - the most dangerous foe before a merely closer one. Teams: nearest only.
+    const c = this.cfg;
+    const threat = sim.match.ffa && c.threatMemorySeconds > 0 && m.lastHitBy >= 0
+      && (sim.tick - m.lastHitTick) * sim.dt <= c.threatMemorySeconds ? m.lastHitBy : -1;
+    const threatShare2 = threat >= 0 ? c.threatDistanceShare * c.threatDistanceShare : 1;
+    let seen = -1, seenD = Infinity, seenScore = Infinity, any = -1, anyD = Infinity;
     for (let i = 0; i < sim.mechs.length; i++) {
       const o = sim.mechs[i];
       if (!o.alive || o.team === m.team) continue;
       const dx = o.x - ex, dz = o.z - ez;
       const d = dx * dx + dz * dz;
       if (d < anyD) { anyD = d; any = i; }
-      if (d > range2 || d >= seenD) continue;
-      if (lineOfSight(sim, ex, ey, ez, o.x, o.def.aimY, o.z, this.hit)) { seen = i; seenD = d; }
+      const score = i === threat ? d * threatShare2 : d;
+      if (d > range2 || score >= seenScore) continue;
+      if (lineOfSight(sim, ex, ey, ez, o.x, o.def.aimY, o.z, this.hit)) { seen = i; seenD = d; seenScore = score; }
     }
     if (seen >= 0) {
       if (seen !== this.target) this.seeTime = 0;

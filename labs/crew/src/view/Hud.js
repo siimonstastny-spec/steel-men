@@ -35,11 +35,13 @@ export class Hud {
     this.hpText = el('span', '', hpRow, '');
     const hpBar = el('div', 'smc-bar smc-hp', tl);
     this.hpFill = el('div', 'smc-fill', hpBar);
-    this.duel = sim.match.mode === MODE.DUEL;
+    this.duel = sim.match.mode !== MODE.TARGETS;   // duel / free for all (C20): enemy mechs standing
     this.statTargets = this.statRow(tl, t(this.duel ? 'arena.hud.enemies' : 'arena.hud.targets'));
     this.statKills = this.statRow(tl, t('arena.hud.kills'));
     this.statAcc = this.statRow(tl, t('arena.hud.accuracy'));
     this.statTime = this.statRow(tl, t('arena.hud.time'));
+    // [C20] time left of a round with a time limit (network team / free-for-all rounds); no row without one
+    this.statLeft = sim.timeLeft() >= 0 ? this.statRow(tl, t('arena.hud.timeLeft')) : null;
 
     // cockpit console (block C4): heat, energy, shield, schematic, radar, lock
     this.instruments = new CockpitInstruments(root, t, sim, cfg, { onEnergy });
@@ -74,6 +76,10 @@ export class Hud {
 
     this.damage = el('div', 'smc-damage', root);
     this.hint = el('div', 'smc-hint', root, t('arena.hud.clickToAim'));
+    // [C20] spectator: whom the destroyed player watches and how to switch (root class smc-spectating meanwhile)
+    this.spectateBox = el('div', 'smc-hint smc-spectate', root);
+    this.spectateName = el('div', '', this.spectateBox, '');
+    el('div', 'smc-label', this.spectateBox, t('arena.spectate.hint'));
     this.combat = new HudCombat(this.instruments.schematicSlot, cross, root, t, sim, cfg);
 
     this.hitTimer = 0;
@@ -90,7 +96,9 @@ export class Hud {
   /** Forget cached values (new round) */
   reset() {
     this.v = { hp: -1, hpFill: -1, legs: 1e9, alive: -1, kills: -1, acc: -1, time: -1,
-      aimX: 1e9, aimY: 1e9, aimOn: null, hint: null, lock: -1, lockStep: -1 };
+      aimX: 1e9, aimY: 1e9, aimOn: null, hint: null, lock: -1, lockStep: -1, spectate: null, left: -1 };
+    this.spectateBox.classList.remove('smc-on');
+    this.root.classList.remove('smc-spectating');
     this.lockRing.removeAttribute('data-state');
     this.instruments?.reset();
     for (const a of this.arms) {
@@ -104,6 +112,17 @@ export class Hud {
     this.hitMark.classList.remove('smc-on', 'smc-kill');
     this.damage.classList.remove('smc-on');
     this.combat?.reset();
+  }
+
+  /** [C20] Spectator banner: name of the watched mech's pilot, null = not watching (call on change only is fine) */
+  setSpectate(name) {
+    const v = this.v;
+    if (name === v.spectate) return;
+    v.spectate = name;
+    const on = typeof name === 'string';
+    if (on) this.spectateName.textContent = this.t('arena.spectate.watching', { name });
+    this.spectateBox.classList.toggle('smc-on', on);
+    this.root.classList.toggle('smc-spectating', on);
   }
 
   showHit(kill) {
@@ -198,7 +217,7 @@ export class Hud {
       v.alive = alive;
       this.statTargets.textContent = `${alive} / ${this.duel ? sim.enemiesTotal() : sim.targets.length}`;
     }
-    const kills = sim.stats.kills;
+    const kills = sim.stats.kills + (sim.stats.targetsDestroyed ?? 0);   // [C15] targets counted apart from mech kills
     if (kills !== v.kills) {
       v.kills = kills;
       // mission goal (block C8): "3 / 6"
@@ -209,6 +228,10 @@ export class Hud {
     if (acc !== v.acc) { v.acc = acc; this.statAcc.textContent = `${acc} %`; }
     const secs = Math.floor(sim.roundSeconds());
     if (secs !== v.time) { v.time = secs; this.statTime.textContent = formatTime(secs, this.cfg.secondsPerMinute); }
+    if (this.statLeft) {
+      const left = Math.ceil(sim.timeLeft());
+      if (left !== v.left) { v.left = left; this.statLeft.textContent = formatTime(left, this.cfg.secondsPerMinute); }
+    }
 
     for (let i = 0; i < this.arms.length; i++) this.updateArm(this.arms[i], p.arms[i], p.overheated);
     this.combat.update(dt, aim.torsoYaw, markers);

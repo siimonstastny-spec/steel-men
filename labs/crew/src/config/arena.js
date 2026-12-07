@@ -99,6 +99,8 @@ export const ARENA_AI = {
   feelerTop: 1e4,              // obstacle boxes count as this high for walking (infinitely high)
   laserHeatLookahead: 0.5,     // a beam is started only when this many seconds of its heat stay under the heat cap
   energyAttackBelowHeat: 0.5,  // engaging: attack energy split below this heat share, balanced above
+  threatMemorySeconds: 3,      // [C20] free for all: a mech that hit the bot this recently ...
+  threatDistanceShare: 0.5,    // ... counts as this much nearer when the bot picks its target (most dangerous first)
 };
 
 /**
@@ -184,6 +186,19 @@ export const ARENA_VIEW = {
   deathRollDeg: 28,
   deathPitchDeg: -12,
   markerLosSeconds: 0.15,    // enemy markers re-check the line of sight this often
+  // [C20] spectator: a destroyed player watches a living mech until the round is over (team match: teammates, free for
+  // all: anyone) through a chase camera (ArenaView.setSpectate, PlayerController.updateSpectate). Rates are 1/s.
+  spectate: Object.freeze({
+    delaySeconds: 2.5,       // the own wreck (cockpit sinking, deathSeconds) before the view moves on
+    switchSeconds: 2,        // a watched mech destroyed: its wreck this long, then its killer / the next mech
+    chaseDistance: 18,       // camera behind the watched mech's torso ...
+    chaseHeight: 12,         // ... this high above the ground ...
+    lookHeight: 7,           // ... looking at this height over the mech (its torso)
+    minDistance: 4,          // a wall / obstacle behind the mech pulls the camera in, never closer than this
+    wallMargin: 1.2,         // the camera stays this far in front of the wall / obstacle it was pulled in by
+    followRate: 6,           // position follow (a switch snaps)
+    yawFollowRate: 5,        // turn follow of the camera behind the torso
+  }),
 };
 
 /**

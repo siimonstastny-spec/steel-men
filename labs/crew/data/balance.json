@@ -11,9 +11,25 @@
       "enemies": 2,
       "maxEnemies": 3,
       "maxTeamSize": 4,
+      "format": "teams",
+      "maxMechs": 8,
       "difficulty": "medium",
       "winOnNoEnemies": true,
-      "roundEndDelay": 2.5
+      "roundEndDelay": 2.5,
+      "roundTimeLimit": 360
+    },
+    "ffa": {
+      "_comment": "Block C20: free for all - every mech on its own, the last one standing wins (no respawn). format 'ffa' (duel = 'teams'); maxMechs = most mechs in a round (slots, phone performance), minMechs = fewest; enemies = bots beside the player without options.mechs (tests, offline); spawns from the arena's ffaSpawns. roundTimeLimit (s, also duel; 0 = none) applies to network team / free-for-all rounds only (single player vs. AI unchanged): then the FFA mech standing with the most kills wins (tie: more damage dealt), a team match the team with more mechs standing (tie: more HP left).",
+      "arena": "duel",
+      "format": "ffa",
+      "playerMech": "standard",
+      "enemyMechs": ["gunner", "brawler", "lancer", "standard"],
+      "enemies": 3,
+      "maxMechs": 8,
+      "minMechs": 2,
+      "difficulty": "medium",
+      "roundEndDelay": 2.5,
+      "roundTimeLimit": 360
     }
   },
   "mechs": {

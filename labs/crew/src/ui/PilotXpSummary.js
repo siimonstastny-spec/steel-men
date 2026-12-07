@@ -1,0 +1,93 @@
+// STEEL MEN: Crew - the pilot's XP summary after a round (block C15): XP lines (parts, mechs, targets, win, first clear),
+// the difficulty multiplier, the XP bar of the reached level, "Level up!" + skill points (spent in block C16) and the parts the
+// new level opened in the workshop. One component for every round:
+//   xpSummaryHtml(award, catalog)          -> HTML (the hangar's mission banner)
+//   showXpSummary({ award, catalog })      -> Promise (free battle / network game: a small dialog over the menu, confirmDialog.css)
+// award = roundAward(...) of src/progression/award.js.
+import { getLanguage, t } from '../i18n/i18n.js';
+import { esc, partName, sectionName } from './HangarFormat.js';
+import { xpBarHtml, xpProgressText } from './PilotFormat.js';
+
+/** Decimals of the difficulty multiplier ("×0.75") */
+const MULT_DECIMALS = 2;
+let multFormat = null;   // { lang, format } - rebuilt when the language changes
+
+/** Multiplier in the number format of the current language: "×1,5" (cs) / "×1.5" (en), 2 decimals at most */
+export function multText(m) {
+  const lang = getLanguage();
+  if (multFormat?.lang !== lang) {
+    let format;
+    try { format = new Intl.NumberFormat(lang, { maximumFractionDigits: MULT_DECIMALS }); } catch { format = null; }
+    multFormat = { lang, format };
+  }
+  return `×${multFormat.format ? multFormat.format.format(m) : String(m)}`;
+}
+
+/** Parts unlocked by the new level: one row each - part name (as in the workshop) and its section */
+function unlocksHtml(unlocks, catalog) {
+  if (unlocks.length === 0) return '';
+  const rows = unlocks.map((u) => {
+    const part = catalog?.parts?.[u.id];
+    return part ? `<div class="st-row"><span>${esc(partName(part))}</span><b>${esc(sectionName(part.section))}</b></div>`
+      : `<div class="st-row"><span>${esc(u.id)}</span><b></b></div>`;
+  });
+  return `<div class="st-note up">${esc(t('xp.unlocked'))}:</div>${rows.join('')}`;
+}
+
+/** Does the award have anything to show (XP gained or a level reached)? */
+export const awardWorthShowing = (award) => !!award && (award.xp.total > 0 || award.gain.levelsGained > 0);
+
+/** The summary as HTML (empty string without an award) */
+export function xpSummaryHtml(award, catalog = null) {
+  if (!award) return '';
+  const { xp, gain, unlocks } = award;
+  const rows = xp.lines.map((l) => `<div class="st-row"><span>${esc(t(`xp.line.${l.key}`))}${l.count > 1 ? ` ×${l.count}` : ''}</span><b class="up">+${l.xp}</b></div>`);
+  if (xp.multiplier !== 1 && xp.total > 0) rows.push(`<div class="st-row"><span>${esc(t('xp.difficulty'))}</span><b>${multText(xp.multiplier)}</b></div>`);
+  const after = gain.after;
+  const share = after.maxed ? 1 : (after.xpForNext > 0 ? after.xpInLevel / after.xpForNext : 0);
+  return `<div class="xp-summary">
+    <div class="st-row total xp-head"><span>${esc(t('xp.title'))}</span><b class="up">+${xp.total} ${esc(t('xp.unit'))}</b></div>
+    ${rows.join('')}
+    <div class="xp-level"><span>${esc(t('pilot.level', { n: after.level }))}</span>${xpBarHtml(share)}<small>${esc(xpProgressText(after))}</small></div>
+    ${gain.levelsGained > 0 ? `<div class="st-note up xp-levelup"><b>${esc(t('xp.levelUp'))}</b> ${esc(t('xp.points', { n: gain.pointsGained }))}</div>` : ''}
+    ${unlocksHtml(unlocks, catalog)}
+  </div>`;
+}
+
+let open = null;
+
+/**
+ * Small dialog with the summary (Continue / Enter / Esc / backdrop closes it). Resolves when closed; a second call while one is
+ * open resolves at once (nothing is stacked).
+ */
+export function showXpSummary({ award, catalog = null }) {
+  if (open || !award) return Promise.resolve();
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'confirm-backdrop';
+    backdrop.innerHTML = `<div class="confirm-dialog p9 sym xp-dialog" role="dialog" aria-modal="true">${xpSummaryHtml(award, catalog)}
+      <div class="confirm-buttons"><button type="button">${esc(t('xp.continue'))}</button></div></div>`;
+    const btn = backdrop.querySelector('button');
+    const close = () => {
+      window.removeEventListener('keydown', onKey, true);
+      btn.removeEventListener('click', close);
+      backdrop.removeEventListener('pointerdown', onDown);
+      backdrop.remove();
+      open = null;
+      resolve();
+    };
+    const onKey = (e) => {
+      if (e.code !== 'Escape' && e.code !== 'Enter' && e.code !== 'NumpadEnter') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    const onDown = (e) => { if (e.target === backdrop) close(); };
+    btn.addEventListener('click', close);
+    backdrop.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    document.body.appendChild(backdrop);
+    open = backdrop;
+    btn.focus();
+  });
+}

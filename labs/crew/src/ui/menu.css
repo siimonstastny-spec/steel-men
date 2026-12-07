@@ -475,3 +475,152 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 }
 .smc-settings-card .tabs { position: sticky; top: 0; z-index: 3; padding-top: 2px; background: var(--menu-bg-strong); }
 @media (max-height: 500px) { .smc-settings-card h2 { display: none; } }   /* landscape phone: the tab bar says where we are */
+
+/* ---- [C14] pilots: home card, Pilots screen, New pilot screen (src/ui/Pilot*.js) ---- */
+#menu[data-screen="pilots"] .menu-frame { --f2-w: 760px; }
+#menu[data-screen="pilotCreate"] .menu-frame { --f2-w: 980px; }
+#menu .pilots [hidden] { display: none; }
+/* emblem: a diamond in the faction colour (catalog neon, --pilot-color) with the initial of the faction upright inside */
+.pilot-emblem {
+  --pilot-color: var(--menu-accent);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 34px; height: 34px;
+  color: var(--pilot-color); font: 700 15px/1 var(--menu-font); text-shadow: 0 0 6px var(--pilot-color);
+}
+.pilot-emblem::before {
+  content: ""; position: absolute; inset: 4px; border: 2px solid var(--pilot-color); background: rgba(8, 11, 14, 0.6); transform: rotate(45deg); z-index: -1;
+  box-shadow: 0 0 8px var(--pilot-color);
+}
+.pilot-emblem { isolation: isolate; }
+.pilot-emblem.small { width: 22px; height: 22px; font-size: 11px; }
+.pilot-emblem.small::before { inset: 3px; border-width: 1px; box-shadow: none; }
+.pilot-card-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.pilot-card-body b { color: var(--menu-text-bright); font-size: 15px; letter-spacing: 0.06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pilot-card-body small { color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: uppercase; letter-spacing: 0.08em; }
+.pilot-xp { display: block; width: 100%; max-width: 220px; height: 4px; margin-top: 3px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--menu-border-soft); }
+.pilot-xp > i { display: block; height: 100%; background: var(--menu-accent); }
+/* home: the active pilot above the buttons (tap = Pilots screen) */
+.pilot-card {
+  display: flex; align-items: center; gap: 16px; width: 100%; min-height: var(--ui-hit-target, 44px); padding: 8px 14px 8px 18px; box-sizing: border-box; cursor: pointer;
+  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-faction-bg); color: var(--menu-text); font: 14px var(--menu-font); box-shadow: var(--menu-edge);
+}
+.pilot-card:hover { border-color: var(--menu-border-hover); }
+.pilot-card:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; }
+.pilot-head { display: inline-flex; align-items: center; gap: 10px; margin-left: 12px; vertical-align: middle; color: var(--menu-muted); font-size: 13px; letter-spacing: 0.08em; text-shadow: none; }
+.pilot-intro { margin: -4px 0 10px; font-size: 13px; }
+/* Pilots screen */
+.pilot-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.pilot-slot { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); }
+.pilot-slot.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
+.pilot-slot.empty { justify-content: space-between; border-style: dashed; }
+.pilot-slot-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; padding-left: 4px; }
+.pilot-slot-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.pilot-slot-actions .menu-btn { flex: 1 1 120px; min-width: 0; min-height: var(--ui-hit-target, 44px); }
+.menu-btn.danger { border-color: var(--menu-danger); color: #ffb4a8; }
+.menu-btn.danger:hover { background: var(--menu-danger-bg); }
+/* New pilot screen */
+.pilot-name { display: flex; flex-direction: column; }
+.pilot-name .row-label { margin-top: 0; }
+.pilot-name input {
+  max-width: 360px; min-height: var(--ui-hit-target, 40px); padding: 6px 10px; box-sizing: border-box; border: 1px solid var(--menu-border); background: rgba(8, 11, 14, 0.7);
+  color: var(--menu-text-bright); font: 16px var(--menu-font); letter-spacing: 0.04em;   /* 16px: no zoom on focus in mobile browsers */
+}
+.pilot-name input:focus { outline: 1px solid var(--menu-accent); border-color: var(--menu-accent); }
+.pilot-factions { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.pilot-faction { gap: 6px; }
+.pilot-faction-head { display: flex; align-items: center; gap: 14px; padding-left: 4px; }
+.pilot-kit-label { margin-top: 2px; color: var(--menu-muted); font-size: 11px; letter-spacing: 0.12em; }
+.pilot-kit { display: flex; flex-direction: column; gap: 1px; text-transform: none; letter-spacing: 0.02em; }
+.pilot-kit-row { display: grid; grid-template-columns: 86px 1fr; gap: 6px; font-size: var(--menu-font-small); }
+.pilot-kit-row > span { color: var(--menu-muted); }
+.pilot-kit-row small { color: var(--menu-muted); }
+@media (max-height: 520px) {   /* phone in landscape: compact cards, the actions stay reachable */
+  .pilot-intro, .pilot-faction small { display: none; }
+  .pilot-factions { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px; }
+  .pilot-faction { padding: 6px 8px; gap: 3px; }
+  .pilot-slots ~ .menu-actions, .pilot-factions ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); flex-wrap: nowrap; }
+}
+@media (max-height: 520px) and (min-width: 700px) {   /* [C14] the workshop has no faction row: the slots column takes the whole height */
+  .ws-main { grid-template-areas: "slots parts preview" "slots parts stats" "slots parts detail"; }
+}
+/* [C15] pilot XP summary after a round (hangar mission banner, dialog after a battle / network game) */
+.xp-summary { margin-top: 10px; }
+.hg-banner .xp-summary { padding-top: 6px; border-top: 1px solid var(--menu-border-soft); }
+.xp-summary .xp-head { border-top: 0; }
+.xp-level { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; }
+.xp-level > span { color: var(--menu-text-bright); white-space: nowrap; }
+.xp-level .pilot-xp { flex: 1; max-width: none; margin-top: 0; height: 6px; }
+.xp-level small { color: var(--menu-muted); white-space: nowrap; font-size: var(--menu-font-small); }
+.xp-levelup b { text-transform: uppercase; letter-spacing: 0.08em; }
+.xp-dialog { width: min(420px, calc(100vw - 32px)); box-sizing: border-box; max-height: calc(100vh - 32px); overflow-y: auto; }
+.xp-dialog .xp-summary { margin: 0 0 14px; }
+
+/* ---- [C18] cosmetics: the workshop row (src/ui/WorkshopScreen.js) and the shop (src/ui/CosmeticsScreen.js) ---- */
+.ws-cos { display: flex; flex-direction: column; gap: 4px; }
+.ws-cos:empty { display: none; }
+.ws-cos-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: uppercase; letter-spacing: 0.08em; }
+.ws-cos-head .menu-btn { min-width: 0; padding: 2px 12px; }
+.ws-cos-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; padding: 4px 8px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); }
+.ws-cos-slot { color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: uppercase; letter-spacing: 0.08em; }
+.ws-cos-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.ws-cos-item, .cs-toggle { min-height: var(--ui-hit-target); box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--menu-border-soft); background: none; color: var(--menu-text);
+  font: 700 12px var(--menu-font); text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
+.ws-cos-item:hover, .cs-toggle:hover { border-color: var(--menu-border-hover); }
+.ws-cos-item.on, .cs-toggle.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); color: var(--menu-accent); }
+/* Short desktop screens (1280x720, 1366x768: compact height, two columns): the left column (preview + parameters + cosmetics)
+   must end above the sticky bar. The preview shrinks with the screen height and the column scrolls on its own as a last resort.
+   --ws-left-chrome = height of everything above and below the left column (paddings, frame, title row, top row, the bar).
+   --ws-preview-cut = what the preview gives up: preview height = screen height - this (between the floor and the full 280 px).
+   1920x1080 and taller screens are not touched; phones in landscape (height <= 520 px) have their own three-column layout. */
+:root { --ws-left-chrome: 250px; --ws-preview-cut: 580px; --ws-preview-floor: 120px; --ws-cos-landscape: 50px; }
+@media (min-height: 521px) and (max-height: 799px) and (min-width: 701px) {
+  .ws-left .mech-preview {
+    height: clamp(var(--ws-preview-floor), calc(100vh - var(--ws-preview-cut)), 280px);
+    height: clamp(var(--ws-preview-floor), calc(100dvh - var(--ws-preview-cut)), 280px);
+  }
+  .ws-left { max-height: calc(100vh - var(--ws-left-chrome)); max-height: calc(100dvh - var(--ws-left-chrome)); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+}
+/* Landscape phone workshop (844x390, 740x360): the slots column is already full, so the cosmetics row sits under the parts list
+   (middle column, one compact line) and the parts list gives up --ws-cos-landscape of its height: nothing goes under the bar. */
+@media (max-height: 520px) and (min-width: 700px) {
+  .ws-main { grid-template-areas: "slots parts preview" "slots parts stats" "slots cos detail"; }
+  .ws-left .ws-cos { grid-area: cos; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0;
+    max-height: calc(var(--ws-cos-landscape) - 6px); overflow-y: auto; }   /* 6px = the row gap of .ws-main here */
+  .ws-cos-head { justify-content: flex-start; }
+  .ws-cos-head > span { display: none; }   /* the Shop button and the slot names say enough */
+  .ws-cos-row { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 0; border: 0; background: none; }
+  .ws-main:has(.ws-cos:not(:empty)) .ws-parts {
+    max-height: calc(100vh - var(--ws-chrome) - var(--ws-cos-landscape));
+    max-height: calc(100dvh - var(--ws-chrome) - var(--ws-cos-landscape));
+  }
+}
+#menu[data-screen="cosmetics"] .menu-frame { --f2-w: 980px; }
+.cs-hint { margin: -4px 0 10px; font-size: 13px; }
+.cs-main { display: grid; grid-template-columns: minmax(200px, 5fr) minmax(280px, 6fr); gap: 16px; align-items: start; }
+.cs-left, .cs-right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cs-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; justify-content: space-between; }
+.cs-slots { flex: 1; margin-bottom: 0; }
+.cs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; max-height: 46vh; overflow-y: auto; padding-right: 2px; }
+.cs-card { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); cursor: pointer; }
+.cs-card:hover { border-color: var(--menu-border-hover); }
+.cs-card:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: -2px; }
+.cs-card.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); }
+.cs-card.other { opacity: 0.6; }
+.cs-card-name { font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--menu-text-bright); }
+.cs-card small { color: var(--menu-muted); font-size: var(--menu-font-small); }
+.cs-card-price { font-size: 12px; color: var(--menu-accent-text); }
+.cs-card .menu-btn { min-width: 0; margin-top: auto; padding: 2px 12px; }
+.cs-tag { margin-top: auto; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+.cs-tag.owned { color: #5fd16b; }
+.cs-detail { min-height: 40px; font-size: 13px; }
+.cs-detail small { color: var(--menu-muted); }
+.cs-detail p { margin: 6px 0 0; color: var(--menu-muted); }
+@media (max-width: 700px) {
+  .cs-main { grid-template-columns: 1fr; }
+  .cs-grid { max-height: none; }
+}
+@media (max-height: 520px) and (min-width: 700px) {   /* phone in landscape: no title / hint, small preview, the grid scrolls */
+  #menu[data-screen="cosmetics"] .menu-content { justify-content: flex-start; padding-top: 6px; padding-bottom: 0; }
+  #menu[data-screen="cosmetics"] .menu-card h2, .cs-hint { display: none; }
+  .cs-left .mech-preview { height: 120px; }
+  .cs-grid { max-height: calc(100vh - var(--ws-chrome)); max-height: calc(100dvh - var(--ws-chrome)); }
+}

@@ -5,11 +5,16 @@
 //
 //   const preview = new WorkshopPreview(hostElement);
 //   preview.setModel('mars', 0x3ea6ff);      // RTS model type (data/models.json mechTypes) + team colour; loads on demand
+//   preview.setCosmetics({ head: 'bunny_ears' });   // [C18] worn cosmetic pieces (null = none); kept across setModel
+//   preview.setFocus('head');                       // [C18] camera moves to a cosmetic slot (null = the whole mech again)
 //   preview.start();  ...  preview.stop();  preview.dispose();
 import * as THREE from 'three';
 import { MECH_PREVIEW } from '../config/loadout.js';
+import { COSMETICS_VIEW } from '../config/cosmetics.js';   // [C18] camera focus on a cosmetic slot
 import { createFrameGate, followGraphics, rendererOptions } from '../core/Graphics.js';
 import { ModelLibrary } from '../view/assets/ModelLibrary.js';
+import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';   // [C18]
+import { sameCosmetics } from '../cosmetics/shape.js';
 
 const DEG = Math.PI / 180;
 const FULL_TURN = Math.PI * 2;
@@ -70,7 +75,40 @@ export class WorkshopPreview {
     this.canvas.addEventListener('pointercancel', this.onUp);
     this.tick = (now) => this.#frame(now);
     this.library = new ModelLibrary();
+    this.cosmetics = null;          // [C18] worn pieces { slot: id } | null
+    this.cosmeticLibrary = null;    // created on the first worn piece
+    this.focus = 0;                 // [C18] 0 = whole mech, 1 = the focused slot (eased in between)
+    this.focusTo = 0;
+    this.focusView = null;          // COSMETICS_VIEW.previewFocus entry of the slot (kept while moving back)
     this.ok = true;
+  }
+
+  /**
+   * [C18] Camera on a cosmetic slot ('head' ...) or on the whole mech (null). Slots without a framing in
+   * COSMETICS_VIEW.previewFocus keep the whole mech. The camera moves there over ~1 / previewFocusSpeed seconds.
+   */
+  setFocus(slot) {
+    if (!this.ok || this.disposed) return;
+    const views = COSMETICS_VIEW.previewFocus;
+    const view = slot && Object.hasOwn(views, slot) ? views[slot] : null;
+    if (view) this.focusView = view;
+    this.focusTo = view ? 1 : 0;
+    if (!this.running) { this.focus = this.focusTo; this.#placeCamera(); }
+  }
+
+  /** [C18] Worn cosmetic pieces of the shown mech ({ slot: id } | null); applied now and to every later model */
+  setCosmetics(map) {
+    if (!this.ok || this.disposed) return;
+    const next = map && typeof map === 'object' && Object.keys(map).length > 0 ? { ...map } : null;
+    if (sameCosmetics(next, this.cosmetics) && (this.mech?.hasCosmetics || !next)) { this.cosmetics = next; return; }
+    this.cosmetics = next;
+    this.#applyCosmetics();
+  }
+
+  #applyCosmetics() {
+    if (!this.mech) return;
+    if (this.cosmetics) this.cosmeticLibrary ??= new CosmeticLibrary();
+    this.mech.setCosmetics(this.cosmetics, this.cosmeticLibrary);
   }
 
   /** Shows the mech of an RTS model type in a team colour (same type: only the colour changes). Loads the model when needed. */
@@ -85,15 +123,27 @@ export class WorkshopPreview {
       this.mech = type.create(this.color);
       this.type = typeId;
       this.scene.add(this.mech.root);
-      this.lookAt.set(0, type.info.height * MECH_PREVIEW.cameraHeightShare, 0);
+      this.#applyCosmetics();   // [C18]
       this.#placeCamera();
     });
   }
 
+  /** Camera and target from the mech height; [C18] blended towards the focused slot by `focus` (smoothstep) */
   #placeCamera() {
     const h = this.type ? (this.library.getMechType(this.type)?.info.height ?? 10) : 10;
-    const dist = h * MECH_PREVIEW.distanceFactor;
-    this.camera.position.set(0, h * MECH_PREVIEW.cameraHeightShare, dist);
+    const P = MECH_PREVIEW;
+    let camY = h * P.cameraHeightShare;
+    let lookY = camY;
+    let dist = h * P.distanceFactor;
+    const v = this.focusView;
+    if (v && this.focus > 0) {
+      const k = this.focus * this.focus * (3 - 2 * this.focus);
+      camY += (h * v.cameraHeightShare - camY) * k;
+      lookY += (h * v.lookHeightShare - lookY) * k;
+      dist += (h * v.distanceFactor - dist) * k;
+    }
+    this.camera.position.set(0, camY, dist);
+    this.lookAt.set(0, lookY, 0);
     this.camera.lookAt(this.lookAt);
   }
 
@@ -116,6 +166,11 @@ export class WorkshopPreview {
     if (now - this.last < interval || !this.gate.shouldRender(now)) return;   // a menu preview: ~30 fps at most, and the graphics FPS cap
     const dt = Math.min(this.gate.dt, interval / 1000 * 4);
     this.last = now;
+    if (this.focus !== this.focusTo) {   // [C18] camera on its way to / from a cosmetic slot
+      const step = COSMETICS_VIEW.previewFocusSpeed * dt;
+      this.focus = this.focusTo > this.focus ? Math.min(this.focusTo, this.focus + step) : Math.max(this.focusTo, this.focus - step);
+      this.#placeCamera();
+    }
     if (!this.mech) { this.renderer.render(this.scene, this.camera); return; }
     if (!this.dragging) this.yaw = (this.yaw + MECH_PREVIEW.yawSpeedDegPerSec * DEG * dt) % FULL_TURN;
     this.phase = (this.phase + dt * MECH_PREVIEW.swingHz) % 1;
@@ -136,6 +191,8 @@ export class WorkshopPreview {
     this.stopFollowing?.();
     this.mech?.dispose();
     this.mech = null;
+    this.cosmeticLibrary?.dispose();   // [C18] after the mech that wore its pieces
+    this.cosmeticLibrary = null;
     this.library.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();

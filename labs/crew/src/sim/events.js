@@ -22,7 +22,7 @@ export const EV = Object.freeze({
   RELOAD_DONE: 13,      // a = arm index, b = mech
   DRY_FIRE: 14,         // a = arm index, b = mech (trigger pulled, weapon blocked by heat) - once per pull
   PART_DESTROYED: 15,   // a = mech, b = part index, d                         x, y, z = mech position
-  ROUND_END: 16,        // a = result (RESULT.*, mech 0's side), b = winning team; the phase turns 'over' after roundEndDelay
+  ROUND_END: 16,        // a = result (RESULT.*, mech 0's side), b = winning team (FFA: mech), c = 1 decided by the time limit (C20); the phase turns 'over' after roundEndDelay
   // block C4 (names match data/sounds.json namedEvents)
   MISSILE_HIT: 17,      // a = surface (SURFACE.*), d = shooter                 x, y, z = point (instead of IMPACT)
   MELEE_HIT: 18,        // a = surface, b = striking mech, c = damage, d       x, y, z = point

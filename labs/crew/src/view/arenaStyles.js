@@ -57,6 +57,9 @@ export const ARENA_CSS = `
 .smc-hint { position: absolute; left: 50%; top: 36%; transform: translateX(-50%); padding: 6px 12px; white-space: nowrap;
   background: rgba(28, 31, 34, 0.6); font-size: 13px; visibility: hidden; }
 .smc-hint.smc-on { visibility: visible; }
+/* [C20] spectator strip (top, not over the watched mech); crosshair and target info hidden while spectating */
+.smc-spectate { top: max(64px, calc(env(safe-area-inset-top) + 54px)); text-align: center; }
+.smc-spectating .smc-cross, .smc-spectating .smc-tc { visibility: hidden; }
 
 /* --- combat (block C2): own parts schematic, zone label, part messages, damage direction, enemy markers --- */
 .smc-mech-slot { display: flex; justify-content: center; margin: 2px 0 6px; }

@@ -1,0 +1,70 @@
+{
+  "_comment": "STEEL MEN: Crew pilot experience (block C15). xp = XP per source: partLegs / partArm / partTorso per enemy part destroyed by the player's last hit, mechKill per enemy mech destroyed (on top of its torso), target per test-arena target, win for a won round / reached mission goal, firstClear for the first completion of a mission. XP is never lost (a lost or left round keeps its part / kill / target XP; win and firstClear only on success). difficulty = multiplier per balance.ai.difficulty id on every source except firstClear; defaultDifficulty is used for network games and unknown ids. freeTargetsXp = whether free targets play (Battle -> Targets, outside a mission: training, endless respawning targets) gives XP at all; target missions always do. levels: XP from level L to L+1 = round(base x L^exponent), maxLevel = the cap; 1 level = 1 skill point (block C16). levelUnlocks = parts (catalog id Set.section) whose PURCHASE needs a pilot level instead of the player tier: a number (every faction) or a map per faction letter like the RTS requiresTier (a faction missing in the map: the highest value). A part not listed here keeps the tier rule. Proposal: arms with weapons = missions / tier; legs, torsos and shields = level (RTS tier 1 -> level 3-5, tier 2 -> 8-15, tier 3 -> 17-25).",
+  "xp": {
+    "partLegs": 10,
+    "partArm": 10,
+    "partTorso": 15,
+    "mechKill": 40,
+    "target": 3,
+    "win": 25,
+    "firstClear": 50
+  },
+  "difficulty": {
+    "easy": 0.75,
+    "medium": 1,
+    "hard": 1.5
+  },
+  "defaultDifficulty": "medium",
+  "freeTargetsXp": false,
+  "levels": {
+    "base": 100,
+    "exponent": 1.4,
+    "maxLevel": 30
+  },
+  "levelUnlocks": {
+    "Recon.legs": 8,
+    "Flak.torso": 10,
+    "HighStrength.legs": 12,
+    "Armor.legs": { "Y": 3, "X": 9, "Z": 15 },
+    "Armor.torso": { "Y": 5, "X": 11, "Z": 11 },
+    "Shield.arm": 4,
+
+    "DrunkMissile.legs": 3,
+    "SelfRepair.torso": 5,
+    "DrunkMissile.torso": 13,
+    "ObservingTorso.torso": 15,
+    "PowerShield.legs": 17,
+    "ForceField.torso": 19,
+    "SprintLegs.legs": 22,
+    "JetPack.torso": 25,
+
+    "HTHupgrade.legs": 9,
+    "ErgonomicsTorso.torso": 11,
+    "ShoulderMissileTorso.torso": 13,
+    "ChargeLegs.legs": 17,
+    "BastionTorso.torso": 19,
+    "HeavyShieldLegs.legs": 22,
+    "Howitzer.torso": 25,
+
+    "HighSpeed.legs": 3,
+    "EnergyShield.arm": 4,
+    "LightenedTorso.torso": 5,
+    "StealthLegs.legs": 9,
+    "EMP.torso": 13,
+    "PlasmaLegs.legs": 17,
+    "Camo.torso": 19,
+    "PlasmaGunsTorso.torso": 22,
+
+    "ArmorSpeedLegs.legs": 3,
+    "LaserShield.arm": 4,
+    "LightArmorTorso.torso": 5,
+    "Laser.legs": 9,
+    "Recon.torso": 11,
+    "LightbendingTorso.torso": 13,
+    "PhotonDeflector.arm": 15,
+    "LaserShieldLegs.legs": 17,
+    "PhotonDeflectorTorso.torso": 19,
+    "PhotonJetLegs.legs": 22,
+    "LaserGunsTorso.torso": 25
+  }
+}

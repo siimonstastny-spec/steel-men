@@ -8,8 +8,18 @@
 // No allocation per frame (scratch matrices / colours, typed arrays for the debris); a model is created once, an arm
 // piece once per shot-off arm (event, not per frame).
 
+// [C18] Cosmetics (looks only): a model mech wears the pieces of its cosmetics map - models.cosmetics[mechIndex] when the arena
+// passes it, else the table of the round (src/cosmetics/matchCosmetics.js) by the mech's balance id - from a CosmeticLibrary owned
+// here (created on the first mech that wears anything). The own mech is not drawn (cockpit), so its cosmetics never are.
+// Lowest graphics (effect scale below COSMETICS_VIEW.hideFarBelowEffectScale): mechs farther than hideDistance show none.
+
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
+import { TEAM } from '../sim/world.js';   // [C20] paint team in a free for all
+import { effectScale } from '../core/Graphics.js';
+import { COSMETICS_VIEW } from '../config/cosmetics.js';   // [C18] until config.js re-exports it
+import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';
+import { matchCosmeticsFor } from '../cosmetics/matchCosmetics.js';
 
 const FRAME = Object.freeze({ ROOT: 0, LEG_L: 1, LEG_R: 2, TORSO: 3, ARMS: 4 });
 const FRAME_BY_NAME = { legL: FRAME.LEG_L, legR: FRAME.LEG_R, torso: FRAME.TORSO, arms: FRAME.ARMS };
@@ -21,6 +31,14 @@ const _frames = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), 
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _c = new THREE.Color();
 const _p = new THREE.Vector3();
+
+/** [C20] Paint team of mech i: a team match paints the teams as they are; a free for all paints the viewer's relation
+ *  (TEAM.PLAYER = the viewer's own team, TEAM.HOSTILE = everyone else - each mech is its own team there) */
+function paintTeam(sim, i) {
+  const team = sim.mechs[i].team;
+  if (sim.match?.ffa !== true) return team;
+  return team === sim.mechs[sim.playerIndex]?.team ? TEAM.PLAYER : TEAM.HOSTILE;
+}
 const _s = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _dq = new THREE.Quaternion();
@@ -40,8 +58,9 @@ export class MechsView {
    * @param {object} cfg    MECH_VIEW
    * @param {object} shape  MECH_SHAPE
    * @param {object} rng    view PRNG (sim/Rng.js instance owned by the view; never the simulation's)
-   * @param {{ library: object, types: string[] }} [models]  ModelLibrary (shared, not disposed here) and the model type
-   *   id per mech index; null = boxes only
+   * @param {{ library: object, types: string[], cosmetics?: (object|null)[] }} [models]  ModelLibrary (shared, not disposed
+   *   here) and the model type id per mech index; null = boxes only. [C18] cosmetics = { slot: id } | null per mech index
+   *   (missing: the round's table of src/cosmetics/matchCosmetics.js by balance mech id)
    */
   constructor(scene, sim, cfg, shape, rng, models = null) {
     this.scene = scene;
@@ -50,8 +69,12 @@ export class MechsView {
     this.rng = rng;
     this.library = models?.library ?? null;
     this.modelTypes = models?.types ?? [];
+    this.cosmeticsByIndex = Array.isArray(models?.cosmetics) ? models.cosmetics : null;   // [C18]
+    this.cosmeticLibrary = null;     // [C18] created on the first mech that wears anything, disposed here
+    this.hideFar2 = COSMETICS_VIEW.hideDistance * COSMETICS_VIEW.hideDistance;
     this.slots = [];   // mech indices drawn here
     for (let i = 0; i < sim.mechs.length; i++) if (i !== sim.playerIndex) this.slots.push(i);
+    this.paint = this.slots.map((i) => paintTeam(sim, i));   // [C20] paint team per slot (free for all: viewer relation)
 
     // box list per mech: hit zones + details (shared by every mech of this shape)
     const partIndex = (id) => shape.parts.findIndex((p) => p.id === id);
@@ -143,16 +166,29 @@ export class MechsView {
     const mi = this.slots[s];
     const type = this.modelTypes[mi];
     if (!type || !this.library.hasMech(type)) return null;
-    const team = this.sim.mechs[mi].team;
+    const team = this.paint[s];
     const created = this.library.createMech(type, this.modelColors[team] ?? this.modelColors[this.modelColors.length - 1]);
     if (!created) return null;
     created.root.rotation.order = 'YXZ';   // yaw of the legs, then the wreck's tilt
     this.scene.add(created.root);
     this.models[s] = created;
+    // [C18] what this mech wears (the enemy's / other player's cosmetics are visible to everyone)
+    const worn = this.cosmeticsOf(mi);
+    if (worn) {
+      this.cosmeticLibrary ??= new CosmeticLibrary();
+      created.setCosmetics(worn, this.cosmeticLibrary);
+    }
     // its boxes are no longer drawn
     const base = s * this.boxes.length;
     for (let b = 0; b < this.boxes.length; b++) this.mesh.setMatrixAt(base + b, _zero);
     return created;
+  }
+
+  /** [C18] Cosmetics { slot: id } of mech index mi or null (the arena's list, else the round's table by balance mech id) */
+  cosmeticsOf(mi) {
+    const own = this.cosmeticsByIndex?.[mi];
+    if (own !== undefined && this.cosmeticsByIndex) return own && typeof own === 'object' ? own : null;
+    return matchCosmeticsFor(this.sim.mechs[mi]?.def?.id);
   }
 
   /** A mech part was hit (EV.HIT_MECH) */
@@ -192,7 +228,7 @@ export class MechsView {
       this.dAng[k * 3 + 1] = this.rng.range(-spin, spin);
       this.dAng[k * 3 + 2] = this.rng.range(-spin, spin);
       this.dState[k] = 1;
-      this.dTeam[k] = m.team;
+      this.dTeam[k] = this.paint[s];
     }
   }
 
@@ -260,6 +296,9 @@ export class MechsView {
     const mesh = this.mesh;
     const perMech = this.boxes.length;
     const swingMax = c.legSwingDeg * DEG_TO_RAD;
+    // [C18] lowest graphics: cosmetics of far mechs are hidden (distance from the own mech; no own mech = all shown)
+    const own = sim.mechs[sim.playerIndex];
+    const hideFar = !!own && this.cosmeticLibrary !== null && effectScale() < COSMETICS_VIEW.hideFarBelowEffectScale;
     for (let s = 0; s < this.slots.length; s++) {
       const m = sim.mechs[this.slots[s]];
       const x = lerp(m.prevX, m.x, alpha);
@@ -283,7 +322,14 @@ export class MechsView {
       const fBase = s * this.partCount;
       for (let pi = 0; pi < this.partCount; pi++) if (this.flash[fBase + pi] > 0) this.flash[fBase + pi] -= dt;
       const model = this.modelFor(s);
-      if (model) { this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall); continue; }
+      if (model) {
+        if (model.hasCosmetics) {
+          if (!hideFar) model.setCosmeticsVisible(true);
+          else model.setCosmeticsVisible((x - own.x) * (x - own.x) + (z - own.z) * (z - own.z) <= this.hideFar2);
+        }
+        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall);
+        continue;
+      }
 
       const root = _frames[FRAME.ROOT];
       root.makeRotationY(legYaw);
@@ -294,7 +340,7 @@ export class MechsView {
       _frames[FRAME.TORSO].multiplyMatrices(root, _tmp.makeRotationY(twist));
       _frames[FRAME.ARMS].multiplyMatrices(_frames[FRAME.TORSO], pivotX(_tmp, pitch, c.shoulderHeight));
 
-      const team = this.teamColors[m.team] ?? this.teamColors[this.teamColors.length - 1];
+      const team = this.teamColors[this.paint[s]] ?? this.teamColors[this.teamColors.length - 1];
       const base = s * perMech;
       for (let b = 0; b < perMech; b++) {
         const box = this.boxes[b];
@@ -350,6 +396,8 @@ export class MechsView {
   dispose() {
     this.clearModelDebris();
     for (let s = 0; s < this.models.length; s++) { this.models[s]?.dispose(); this.models[s] = null; }
+    this.cosmeticLibrary?.dispose();   // [C18] after the models that wore its pieces
+    this.cosmeticLibrary = null;
     this.scene.remove(this.mesh);
     this.mesh.dispose();
     this.geometry.dispose();

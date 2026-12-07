@@ -293,7 +293,10 @@ export function buildWorld(balance, a, match, rules) {
   const enemySpawns = a.enemySpawns ?? [];
   for (const e of match.mechs) {
     let s;
-    if (match.teamMatch) {
+    if (match.ffa) {   // block C20: free for all, mech i = team i at arena.ffaSpawns[spawn]
+      s = a.ffaSpawns?.[e.spawn];
+      if (!s) throw new Error(`arena "${a.id}": no ffaSpawns[${e.spawn}]`);
+    } else if (match.teamMatch) {
       s = a.teamSpawns?.[e.team]?.[e.spawn];
       if (!s) throw new Error(`arena "${a.id}": no teamSpawns[${e.team}][${e.spawn}]`);
     } else if (e.team === TEAM.PLAYER) {
@@ -302,7 +305,8 @@ export function buildWorld(balance, a, match, rules) {
       s = enemySpawns[e.spawn];
       if (!s) continue;
     }
-    mechSpawns.push({ def: loadoutDef(e.mech, e.weapons), team: e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE,
+    // team 0 / 1 = TEAM.PLAYER / TEAM.HOSTILE; a free-for-all mech keeps its own team (its index)
+    mechSpawns.push({ def: loadoutDef(e.mech, e.weapons), team: match.ffa ? e.team : (e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE),
       x: s.x, z: s.z, yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: e.ai === true });
   }
   return {

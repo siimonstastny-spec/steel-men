@@ -52,6 +52,14 @@ function enemyShooter(sim, mech, shooter) {
   return s && s.team !== mech.team ? s : null;
 }
 
+/** Block C15: a destroyed enemy part by role (leg / core = torso / arm) plus the total partsDestroyed */
+function countPart(stats, role) {
+  stats.partsDestroyed++;
+  if (role === 'leg') stats.partsLegs++;
+  else if (role === 'arm') stats.partsArm++;
+  else stats.partsTorso++;
+}
+
 function destroyMech(sim, mech, killer) {
   mech.alive = false;
   mech.speed = 0;
@@ -130,6 +138,7 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   const applied = dmg < mech.partHp[pi] ? dmg : mech.partHp[pi];
   mech.partHp[pi] -= dmg;
   mech.lastHitTick = sim.tick;
+  mech.lastHitBy = shooter;   // block C20: the AI of a free-for-all turns on who hits it (MechBrain.perceive)
   const e = sim.events.push(EV.HIT_MECH, mech.index, pi, applied, hx, hy, hz);
   if (e) { e.d = shooter; e.u = sx; e.v = sz; }
 
@@ -144,7 +153,7 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   if (!destroyed) return false;
   const pe = sim.events.push(EV.PART_DESTROYED, mech.index, pi, 0, mech.x, 0, mech.z);
   if (pe) pe.d = shooter;
-  if (enemy) enemy.stats.partsDestroyed++;
+  if (enemy) countPart(enemy.stats, def.parts[pi].role);
   if (pi === def.corePart) { destroyMech(sim, mech, shooter); return true; }
   return false;
 }

@@ -108,51 +108,66 @@ export const COCKPIT_TOP = {
  * Own arms (viewmodel): children of the world view, drawn in their own pass over a cleared depth buffer (never cut by
  * walls). Node names are fixed (GLB models replace the placeholders by these names, docs/notes/c10-blender-spec.md):
  *   arm_L | arm_R -> shoulder -> elbow -> wrist -> weapon -> muzzle
- * The arm root is placed from the view (fov / aspect) so that the muzzle of the rest pose lands at muzzleAt (shares of
- * the half view, like NDC: x = side x muzzleAt.x) at its own depth: the barrels show just above the side consoles on
- * every aspect ratio, the rest of the arm hides behind them.
+ * [C17 A2] The robot is assembled from the eye (docs/cockpit-arms-guide.md ch. 2): camera = the pilot's eye in the
+ * head, arm root = the real shoulder joint of the torso. The arms file carries both (nodes `eye`, `arm_L` / `arm_R`);
+ * placeholders and a file without `eye` use `shoulder` below. Two guards correct the physics only where it fails on
+ * the current aspect ratio (computed on resize / fov / loadout / model load, never per frame; caps below):
+ *   a) the pauldron sphere stays fully outside the view (head straight, rest and aiming pose): shoulder out / back;
+ *   b) the raised attack shows above the console: the elbow raises the forearm, the shoulder moves forward / inward,
+ *      never so far that a) breaks (a wins; the dev page reports it).
  */
 export const COCKPIT_ARMS = {
-  muzzleAt: { y: -0.12 },    // muzzle height (share of the half view); x comes from aspectBands below
-  // short, bulky weapons sit higher (their body would hide behind the side console) and are drawn larger
-  muzzleAtType: { missile: { y: 0.02 }, melee: { y: 0.04 } },
-  weaponScale: { missile: 1.25, melee: 1.3 },
-  // placement by aspect ratio (w / h), linear between the rows, clamped at the ends: x replaces muzzleAt(Type).x, y is
-  // added to its y. The side consoles reach further in on narrower screens (inner edge ndc ~0.43 at 19.5:9, ~0.30 at
-  // 16:9; the left-arm trigger reaches up to ndc y ~-0.29), and at 4:3 the instrument screens split into groups beyond
-  // ndc x ~0.35: the arms move inwards (never closer than ~0.24 to the crosshair) and a little up in between.
-  aspectBands: [
-    { aspect: 4 / 3, x: 0.26, y: 0 },
-    { aspect: 16 / 9, x: 0.3, y: 0.06 },
-    { aspect: 2.1, x: 0.42, y: 0 },
-  ],
-  rootZ: -0.55,              // shoulder pivot depth (m; the camera's near plane is 0.3)
-  inward: 0.05,              // the arm turns inwards by this (rad), barrels converge a little
-  restPitch: 0.16,           // the arm points slightly up (rad) so the weapon rises out of the lower console
+  // eye -> right shoulder joint (m, three.js camera space: x right, y up, -z forward; the left one is mirrored).
+  // Earth V2 Basic (C17 A1): 20 cm to the side, 20 cm below the eye, 9.4 cm behind it.
+  shoulder: [0.1988, -0.2001, 0.0935],
+  // own camera of the arms pass (same pose / fov as the world camera): the closest visible arm point is ~0.14 m
+  // in front of the eye (C17 A1), the world camera's near plane (0.3) would cut the forearm
+  camera: { near: 0.05, far: 20 },
+  // aiming pose (raise 1): shoulder pitch up, elbow bend (positive = forearm up; C17 A1 checked 0.16 / 0.12 in
+  // Blender), the yaw turns the arm from its real shoulder onto the convergence point (tracerConvergeM ahead of the eye),
+  // the wrist takes this share of the forearm's pitch out (the fist / gun points ahead, not up)
+  aim: { pitch: 0.16, bend: 0.12, wristLevel: 1 },
+  // placeholder arm (no model): pauldron sphere (shoulder space, m, x of the right arm) for guard a; a model arm uses its `pauldron_bound`
+  // (Empty, scale = radius) or the bounds of the meshes under `shoulder`
+  placeholderBound: { at: [0, 0, 0], radius: 0.1 },
+  guard: {
+    steps: 24,               // the minimal correction is searched in this many steps of each cap
+    // a) pauldron outside: shoulder moved out / back by at most (m)
+    outMax: 0.1,
+    backMax: 0.1,
+    // b) attack visible: the anchor (a model fist's grip, else the muzzle) of the raised pose must be inside the view,
+    // `edge` from its sides / top and `aboveConsole` above the console's top edge (NDC). consoleTop = top of the side
+    // consoles at touchScale 1 in landscape (-1 + 2 x COCKPIT_CONSOLE.sideHeight); the caller may pass the real one
+    // (ArmsView.setConsoleTop). Correction at once: elbow up by at most bendMax (rad; aim.bend + bendMax = 0.96 rad
+    // ~ 55 deg, the C12 model allows ~60) and the shoulder forward / inward by at most forwardMax / inwardMax (m).
+    // Not enough (very large touchScale): b stops at the caps, the fist stays at the console edge (accepted).
+    consoleTop: -0.2,
+    aboveConsole: 0.05,
+    edge: 0.05,
+    bendMax: 0.84,
+    forwardMax: 0.08,
+    inwardMax: 0.03,
+    // dev report: joints (elbow, wrist, anchor) of the rest pose count as spheres of this radius (m) for "rest hidden"
+    restRadius: 0.07,
+  },
+  weaponScale: { missile: 1.25, melee: 1.3 },   // placeholder weapons on a placeholder arm
   upperLength: 0.30,         // shoulder -> elbow (m)
   foreLength: 0.28,          // elbow -> wrist
   upperSize: 0.13,           // cross-section
   foreSize: 0.11,
-  elbowBend: 0.12,           // rest bend (rad, elbow flexes up)
   // [C13] lowered pose (sim arm.raise = 0, like the RTS: arms hang along the body until the mech fires or strikes).
-  // The aiming pose above is raise = 1 (layout places the arms from it); in between both blend (smoothstep).
+  // The aiming pose (aim) is raise = 1; in between both blend (smoothstep).
   // Lowered: shoulder pitch (rad, negative = down), inward turn (negative = outwards), roll (rad, side-mirrored,
-  // the elbow out), elbow bend, the shoulder root moved outwards / back (m), and `clearance`: the shoulder pivot goes
-  // this far (m) below the view's bottom edge at its depth (layout computes the drop), so the hanging arm - all of it
-  // below the pivot - is out of the frame and never over the instrument screens. C12 model (Earth V2): along the body
-  // = shoulder ~ -85 deg, elbow ~ +15 deg (checked in Blender); the elbow stays within -20 .. +60 deg.
-  lowered: { pitch: -1.48, inward: -0.05, roll: 0.1, bend: 0.26, clearance: 0.14, out: 0.04, back: 0 },
+  // the elbow out), elbow bend. C12 model (Earth V2): along the body = shoulder ~ -85 deg, elbow ~ +15 deg; with the
+  // real shoulder below / behind the eye (C17 A1) nothing of the hanging arm is in view (no drop needed any more).
+  lowered: { pitch: -1.48, inward: -0.05, roll: 0.1, bend: 0.26 },
   raiseFollowPerSec: 10,     // the drawn raise follows the simulation's (linear, per second; faster than any raise)
   // [C12] model arm (COCKPIT_MODELS.arms): its fist is closed round a grip. Three.js axes (x right, y up, -z forward),
   // in the 'wrist' node; Blender (x, y fwd, z up) -> three (x, z, -y). grip = the handle centre in the fist, x for the
   // left arm (mirrored for the right): Blender (0.039, 0.062, -0.040). A placeholder weapon is held there by its
   // handle point weaponGrip (weapon space, scaled with weaponScale; just below the body, a pistol grip); melee / none
-  // = the fist itself (muzzle at fistMuzzle), shield stays on its mount.
-  // A fist holding a gun (C12 QA: anchored by the muzzle, the long model arm stayed behind the console, only the
-  // barrel showed) is placed by its grip instead: gripBands = fist x / y (shares of the half view, per aspect ratio,
-  // like aspectBands) above the side consoles, the barrel ends >= ~0.22 from the crosshair. aim = its raised pose
-  // (shoulder pitch / inward, elbow bend; forearm level so the gun points ahead), weaponScale = gun size in the fist
-  // (instead of COCKPIT_ARMS.weaponScale; the missile pod no longer a big block).
+  // = the fist itself (muzzle at fistMuzzle), shield stays on its mount. weaponScale = gun size in the fist (instead
+  // of COCKPIT_ARMS.weaponScale; the missile pod no longer a big block). [C17] The fist (its grip) is guard b's anchor.
   model: {
     grip: [0.039, -0.04, -0.062],
     fistMuzzle: [0, 0, -0.06],
@@ -162,15 +177,10 @@ export const COCKPIT_ARMS = {
       missile: [0, -0.14, -0.2],
       laser: [0, -0.1, -0.2],
     },
-    // 4:3 (C12 QA 2): the screens split into groups at ndc x >= ~0.35, y -0.06 .. 0.41 (1024 x 768), the side consoles
-    // reach up to y ~-0.2: the fist sits in the free strip between the crosshair and the group, above the console
-    gripBands: [
-      { aspect: 4 / 3, x: 0.26, y: -0.09 },
-      { aspect: 16 / 9, x: 0.4, y: -0.1 },
-      { aspect: 2.1, x: 0.46, y: -0.12 },
-    ],
-    aim: { pitch: 0.12, inward: 0, bend: -0.12 },
-    weaponScale: { rapid: 0.85, projectile: 0.8, missile: 0.7, laser: 0.85 },
+    // [C17] placeholder guns in the fist kept small (real RTS weapons come later): <= ~0.11 m above the grip and
+    // <= ~0.3 m ahead of it, so a gun spans < 1/3 of the view height and its barrel ends ~0.14..0.22 NDC beside the
+    // crosshair (a barrel pointing at the convergence point from the real shoulder runs towards the centre)
+    weaponScale: { rapid: 0.55, projectile: 0.42, missile: 0.4, laser: 0.55 },
   },
   segments: { full: 12, reduced: 8, minimal: 6 },   // cylinder segments of barrels / lenses (arm LOD)
   colors: { body: 0x5a5f64, dark: 0x2a2d30, glow: 0xff4a3a, flash: 0xffd27a },

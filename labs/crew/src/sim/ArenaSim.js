@@ -14,7 +14,8 @@
 //
 // Mechs: sim.mechs[] in match.mechs order (0 = the local player / host view, also sim.player); targets: sim.targets[]
 // (test arena). Teams (block C4b): mech.team 0 / 1; sim.winnerTeam = the team left standing (-1 = undecided),
-// sim.result = the round from mech 0's side (RESULT). Stats: mech.stats per mech; sim.stats = mech 0's (+ ticks).
+// sim.result = the round from mech 0's side (RESULT). Free for all (block C20, match.ffa): mech.team = mech index,
+// the last mech standing wins (sim.winnerTeam = sim.winnerMech = its index). Stats: mech.stats per mech; sim.stats = mech 0's (+ ticks).
 // Brains: createBrain(sim, mech) -> { reset(sim), think(sim, cmd, dt), hash(add) } for every AI mech (and for mech 0
 // too with autoPlayer: true - AI vs. AI tests). Brains think in mech order before any body moves (fixed order).
 
@@ -66,6 +67,9 @@ export class ArenaSim {
     this.result = RESULT.NONE;
     this.winnerTeam = NO_TEAM;
     this.endTimer = 0;
+    // C20: round time limit (team / free-for-all rounds, match.roundTimeLimit s): decided on points at this tick
+    this.limitTicks = Math.round((this.match.roundTimeLimit ?? 0) * this.hz);
+    this.timedOut = false;   // the round was decided by the time limit
     this.seed = seed;
     // brains need a difficulty level (world.difficulty null = balance without ai levels: AI mechs stand still)
     this.brains = this.mechs.map((m) => ((m.spawn.ai || (autoPlayer && m === this.player)) && createBrain
@@ -82,6 +86,7 @@ export class ArenaSim {
     this.result = RESULT.NONE;
     this.winnerTeam = NO_TEAM;
     this.endTimer = 0;
+    this.timedOut = false;
     this.events.clear();
     this.projectiles.clear();
     for (let i = 0; i < this.mechs.length; i++) {
@@ -115,6 +120,8 @@ export class ArenaSim {
     stepTargets(this, dt);
     for (let i = 0; i < mechs.length; i++) stepMechWeapons(this, mechs[i], this.commandFor(i, playerCmd), dt);
     this.projectiles.step(this, dt);
+    // C20: time limit reached without a decision -> decided on points
+    if (this.result === RESULT.NONE && this.limitTicks > 0 && this.tick >= this.limitTicks) this.decideByTime();
     // round end: the decided round runs on for the mode's delay (wrecks fall), then the phase turns over
     if (this.result !== RESULT.NONE) {
       this.endTimer -= dt;
@@ -140,19 +147,96 @@ export class ArenaSim {
     const p = this.player;
     const other = p.team === 0 ? 1 : 0;
     let winner = NO_TEAM;
-    if (this.match.teamMatch) {
-      if (this.teamAlive(p.team) === 0) winner = other;
-      else if (this.teamAlive(other) === 0) winner = p.team;
-    } else if (!p.alive) winner = other;
+    if (this.match.teamMatch) winner = this.lastTeamStanding();   // two teams or a free-for-all (C20): one team left
+    else if (!p.alive) winner = other;
     else if (this.match.winOnNoEnemies && this.enemiesAlive() === 0) winner = p.team;
-    else if (this.match.goalKills > 0 && p.stats.kills >= this.match.goalKills) winner = p.team;   // mission goal (C8)
+    else if (this.match.goalKills > 0 && this.goalCount(p.stats) >= this.match.goalKills) winner = p.team;   // mission goal (C8)
     if (winner === NO_TEAM) return;
-    const result = winner === p.team ? RESULT.WIN : RESULT.LOSE;
+    this.decide(winner);
+  }
+
+  /** The round is decided for `winner` (team; FFA = mech index): result from mech 0's side, ROUND_END (c = 1: on time) */
+  decide(winner) {
+    const result = winner === this.player.team ? RESULT.WIN : RESULT.LOSE;
     this.winnerTeam = winner;
     this.result = result;
     this.endTimer = this.match.roundEndDelay;
     const e = this.events.push(EV.ROUND_END, result);
-    if (e) e.b = winner;
+    if (e) { e.b = winner; e.c = this.timedOut ? 1 : 0; }
+  }
+
+  /**
+   * C20: the time limit ran out (match.roundTimeLimit). Free for all: the standing mech with the most kills, then more
+   * damage dealt, then the lower index. Team match: the team with more mechs standing, then more HP left (core and parts
+   * of its standing mechs), then more damage dealt, then team 0.
+   */
+  decideByTime() {
+    const mechs = this.mechs;
+    let winner = NO_TEAM;
+    if (this.match.ffa) {
+      let best = -1;
+      for (let i = 0; i < mechs.length; i++) {
+        const m = mechs[i];
+        if (!m.alive) continue;
+        if (best < 0) { best = i; continue; }
+        const b = mechs[best].stats, s = m.stats;
+        if (s.kills > b.kills || (s.kills === b.kills && s.damageDealt > b.damageDealt)) best = i;
+      }
+      winner = best >= 0 ? mechs[best].team : this.lastTeamStanding();
+    } else {
+      let alive0 = 0, alive1 = 0, hp0 = 0, hp1 = 0, dmg0 = 0, dmg1 = 0;
+      for (let i = 0; i < mechs.length; i++) {
+        const m = mechs[i];
+        const first = m.team === 0;
+        if (first) dmg0 += m.stats.damageDealt; else dmg1 += m.stats.damageDealt;
+        if (!m.alive) continue;
+        if (first) { alive0++; hp0 += m.hp; } else { alive1++; hp1 += m.hp; }
+      }
+      if (alive0 !== alive1) winner = alive0 > alive1 ? 0 : 1;
+      else if (hp0 !== hp1) winner = hp0 > hp1 ? 0 : 1;
+      else winner = dmg1 > dmg0 ? 1 : 0;
+    }
+    this.timedOut = true;
+    this.decide(winner);
+  }
+
+  /** C20: seconds left of the round's time limit, -1 = no limit (HUD) */
+  timeLeft() {
+    if (this.limitTicks <= 0) return -1;
+    return this.limitTicks > this.tick ? (this.limitTicks - this.tick) * this.dt : 0;
+  }
+
+  /**
+   * What the mission goal (match.goalKills) counts for a mech's stats: destroyed targets in a targets mode, enemy mechs
+   * otherwise (block C15 split them; before, stats.kills counted both - the goal behaves as it did)
+   */
+  goalCount(stats) {
+    return this.match.targets ? stats.targetsDestroyed : stats.kills;
+  }
+
+  /**
+   * The only team with living mechs, NO_TEAM while two or more teams stand. Nobody standing (cannot happen through
+   * damage - the round is decided at the first deciding wreck - but kept total): the team of the mech destroyed last
+   * (lowest index on the same tick).
+   */
+  lastTeamStanding() {
+    let team = NO_TEAM;
+    let last = -1;
+    for (let i = 0; i < this.mechs.length; i++) {
+      const m = this.mechs[i];
+      if (!m.alive) {
+        if (last < 0 || m.deathTick > this.mechs[last].deathTick) last = i;
+        continue;
+      }
+      if (team === NO_TEAM) team = m.team;
+      else if (m.team !== team) return NO_TEAM;
+    }
+    return team !== NO_TEAM ? team : (last >= 0 ? this.mechs[last].team : NO_TEAM);
+  }
+
+  /** Block C20: the mech that won a free-for-all round (its team = its index), -1 = undecided or a team match */
+  get winnerMech() {
+    return this.match.ffa && this.winnerTeam >= 0 ? this.winnerTeam : -1;
   }
 
   /** Living mechs of a team */
@@ -241,7 +325,7 @@ export class ArenaSim {
       if (stats) {
         if (countHit) stats.hits++;
         if (killed && this.winnerTeam < 0) {   // a decided round keeps its score
-          stats.kills++;
+          stats.targetsDestroyed++;            // block C15: targets apart from mech kills
           this.checkRoundEnd();                // mission goal reached? (match.goalKills, block C8)
         }
       }
@@ -281,6 +365,7 @@ export class ArenaSim {
       add(p.alive ? 1 : 0); add(p.overheated ? 1 : 0); add(p.mobility); add(p.turnShare);
       add(p.energy.shield); add(p.energy.weapons); add(p.energy.move); add(p.shield); add(p.shieldDelay); add(p.overload);
       add(p.lockState); add(p.lockTarget); add(p.lockProgress); add(p.lockLostTimer); add(p.lockHeld ? 1 : 0);
+      add(p.lastHitBy);   // block C20: read by the AI (threat in a free-for-all)
       for (let i = 0; i < p.partHp.length; i++) add(p.partHp[i]);
       for (let i = 0; i < p.armShieldHp.length; i++) add(p.armShieldHp[i]);   // arm shields (block C8)
       for (const a of p.arms) {
@@ -290,7 +375,7 @@ export class ArenaSim {
       }
     }
     for (const b of this.brains) if (b) b.hash(add);
-    add(this.result); add(this.winnerTeam); add(this.endTimer);
+    add(this.result); add(this.winnerTeam); add(this.endTimer); add(this.timedOut ? 1 : 0);
     for (const t of this.targets) {
       add(t.x); add(t.z); add(t.yaw); add(t.aimYaw); add(t.alive ? 1 : 0); add(t.respawnTimer); add(t.fireCooldown);
       for (let i = 0; i < t.zoneHp.length; i++) add(t.zoneHp[i]);
@@ -304,6 +389,7 @@ export class ArenaSim {
     for (const p of this.mechs) {
       const s = p.stats;
       add(s.shots); add(s.hits); add(s.kills); add(s.damageTaken); add(s.damageDealt); add(s.partsDestroyed);
+      add(s.targetsDestroyed); add(s.partsLegs); add(s.partsTorso); add(s.partsArm);   // block C15
     }
     return h >>> 0;
   }

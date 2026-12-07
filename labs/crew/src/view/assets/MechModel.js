@@ -10,10 +10,13 @@
 //                            world yaw, i.e. legYaw + twist, when root itself is not turned)
 //   torso.armL / torso.armR  arm groups at the shoulders, rotation.x raises the arm (0 = hanging down, + = forward / up)
 //
+// [C18] setCosmetics({ head: 'bunny_ears' }, cosmeticLibrary) attaches cosmetic pieces to the torso group (looks only; mount points
+// measured once per type: MechType.cosmeticAnchors / cosmeticUnit), setCosmeticsVisible(false) hides them (graphics level).
 // Geometry and base materials are shared through the ModelLibrary (never disposed here). Team colour is a shared material
 // per (source material, colour). A part that is damaged or flashing gets its own material copies on first use (rare).
 import * as THREE from 'three';
 import { MECH_SHAPE, MECH_MODEL, MODEL_FACING_YAW, MODEL_SOCKETS } from '../../config.js';
+import { COSMETICS_VIEW } from '../../config/cosmetics.js';   // [C18] until config.js re-exports it
 import { measureTree, nodePosition, requireNode } from './measure.js';
 
 /** Part names of setDamage / setFlash / setPartVisible. legs = the hull (pelvis) only, legL / legR = the legs, torso = the torso body */
@@ -23,6 +26,35 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const DAMAGED = new THREE.Color(MECH_MODEL.damagedColor);
 const FLASH = new THREE.Color(MECH_MODEL.flashColor);
 const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
+const DEG = Math.PI / 180;
+const _cosOffset = new THREE.Vector3();
+
+/**
+ * [C18] Mount points of the cosmetic slots in the model space of the torso (RTS units, before the facing turn / scale), measured
+ * once per type: head = top centre of the bounds of the head node (*_Head), else the top centre of the torso; back = the back face
+ * of the torso; shoulderL / shoulderR = above the arm sockets. unit = the head height (placeholder pieces are sized by it).
+ */
+function cosmeticAnchors(roots, torsoBox, shoulderL, shoulderR, armL, armR) {
+  const V = COSMETICS_VIEW;
+  let head = null;
+  roots.torso.traverse((o) => { if (!head && o !== roots.torso && o.name.endsWith(V.headNodeSuffix)) head = o; });
+  const headBox = head ? measureTree(head).box : null;
+  const useHead = headBox && !headBox.isEmpty();
+  const torsoHeight = torsoBox.max.y - torsoBox.min.y;
+  const unit = useHead ? headBox.max.y - headBox.min.y : torsoHeight * V.fallbackHeadShare;
+  const box = useHead ? headBox : torsoBox;
+  const centre = (b) => [(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2];
+  const [hx, hz] = centre(box);
+  const [tx] = centre(torsoBox);
+  const anchors = {
+    head: new THREE.Vector3(hx, box.max.y, hz),
+    back: new THREE.Vector3(tx, torsoBox.min.y + torsoHeight * V.backDepthShare, torsoBox.min.z),   // the RTS models face +Z
+    // the arm sockets: above the top of the arm (the pilot's left arm sits at model +x)
+    shoulderL: new THREE.Vector3(shoulderL.x, shoulderL.y + Math.max(0, armL.box.max.y), shoulderL.z),
+    shoulderR: new THREE.Vector3(shoulderR.x, shoulderR.y + Math.max(0, armR.box.max.y), shoulderR.z),
+  };
+  return { anchors, unit: unit > 0 ? unit : torsoHeight * V.fallbackHeadShare };
+}
 
 /** One mech type: measured parts, scale to metres and the numbers the view / sim may want (info) */
 export class MechType {
@@ -65,6 +97,11 @@ export class MechType {
     this.legsOffset.y = -minY * s;
     this.torsoPivotY = (this.mount.y - minY) * s;
 
+    // [C18] cosmetic mount points (model space of the torso) and the head unit
+    const cos = cosmeticAnchors(roots, torso.box, this.shoulderL, this.shoulderR, armL, armR);
+    this.cosmeticAnchors = cos.anchors;
+    this.cosmeticUnit = cos.unit;
+
     const span = (this.shoulderL.x + armL.box.max.x) - (this.shoulderR.x + armR.box.min.x);
     const legsWidth = legs.box.max.x - legs.box.min.x;
     const torsoWidth = torso.box.max.x - torso.box.min.x;
@@ -97,6 +134,13 @@ export class MechModel {
   #flash = { legs: 0, legL: 0, legR: 0, torso: 0, armL: 0, armR: 0 };
   #owned = [];            // per-mech material copies (damage / flash), disposed with the mech
   #teamColor = new THREE.Color();
+  // [C18] cosmetics: wanted map, the library of the pieces, attached groups and their meshes (shared geometry / materials)
+  #cosWanted = null;
+  #cosLibrary = null;
+  #cosGroups = [];
+  #cosMeshes = [];        // { mesh, src } (src = the piece material, re-painted on a team colour change)
+  #cosVisible = true;
+  #disposed = false;
 
   constructor(type, teamColor) {
     this.#type = type;
@@ -170,6 +214,74 @@ export class MechModel {
         this.#refresh(slot, part);
       }
     }
+    if (this.#cosLibrary) for (const c of this.#cosMeshes) c.mesh.material = this.#cosLibrary.teamMaterial(c.src, this.#teamColor);
+  }
+
+  /**
+   * [C18] Wears cosmetic pieces: map = { slot: item id } (null / {} = none), library = a CosmeticLibrary (shared, not disposed
+   * here). Pieces not loaded yet are requested and attached when they arrive; an unknown item or one of another slot is skipped.
+   * The pieces ride on the torso (head, back, shoulders), share the library's geometry and materials (team* materials painted per
+   * colour by the library) and are removed by dispose() / the next setCosmetics. Event-time only (allocates), never per frame.
+   */
+  setCosmetics(map, library) {
+    this.#cosWanted = map && typeof map === 'object' && Object.keys(map).length > 0 ? { ...map } : null;
+    this.#cosLibrary = library ?? null;
+    this.#buildCosmetics();
+  }
+
+  /** [C18] Shows / hides the worn cosmetics (graphics: far mechs on the lowest quality); no-op when unchanged */
+  setCosmeticsVisible(visible) {
+    if (this.#cosVisible === visible) return;
+    this.#cosVisible = visible;
+    for (let i = 0; i < this.#cosGroups.length; i++) this.#cosGroups[i].visible = visible;
+  }
+
+  /** [C18] Does the mech wear any attached piece now? */
+  get hasCosmetics() { return this.#cosGroups.length > 0; }
+
+  #clearCosmetics() {
+    for (const g of this.#cosGroups) g.removeFromParent();
+    this.#cosGroups.length = 0;
+    this.#cosMeshes.length = 0;
+  }
+
+  #buildCosmetics() {
+    this.#clearCosmetics();
+    const wanted = this.#cosWanted;
+    const lib = this.#cosLibrary;
+    if (!wanted || !lib || this.#disposed) return;
+    const type = this.#type;
+    const s = type.scale;
+    for (const slot of Object.keys(wanted)) {
+      const id = wanted[slot];
+      const anchor = Object.hasOwn(type.cosmeticAnchors, slot) ? type.cosmeticAnchors[slot] : null;
+      if (!anchor || typeof id !== 'string') continue;
+      const piece = lib.piece(id);
+      if (!piece) {
+        if (!lib.isFailed(id)) {
+          lib.request(id).then((p) => { if (p && !this.#disposed && this.#cosWanted === wanted && this.#cosLibrary === lib) this.#buildCosmetics(); });
+        }
+        continue;
+      }
+      if (piece.slot !== slot) continue;
+      const fit = lib.fit(type.id, slot);
+      const group = new THREE.Group();
+      group.name = `cosmetic:${slot}`;
+      // model space of the torso (anchor + data offset) -> the torso group: scale to metres, turn to face -Z (as wrap())
+      _cosOffset.set(fit.offset[0], fit.offset[1], fit.offset[2]).add(anchor);
+      group.position.copy(_cosOffset).multiplyScalar(s).applyAxisAngle(Y_AXIS, MODEL_FACING_YAW);
+      group.rotation.set(fit.rotation[0] * DEG, MODEL_FACING_YAW + fit.rotation[1] * DEG, fit.rotation[2] * DEG);
+      group.scale.setScalar(s * fit.scale * (piece.relative ? type.cosmeticUnit : 1));
+      group.visible = this.#cosVisible;
+      for (const part of piece.parts) {
+        const mesh = new THREE.Mesh(part.geometry, lib.teamMaterial(part.material, this.#teamColor));
+        part.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+        group.add(mesh);
+        this.#cosMeshes.push({ mesh, src: part.material });
+      }
+      this.torso.add(group);
+      this.#cosGroups.push(group);
+    }
   }
 
   /**
@@ -233,6 +345,10 @@ export class MechModel {
 
   /** Removes the mech from the scene and frees its own material copies (shared geometry / materials stay in the library) */
   dispose() {
+    this.#disposed = true;
+    this.#clearCosmetics();   // [C18] the pieces' geometry / materials belong to the CosmeticLibrary
+    this.#cosWanted = null;
+    this.#cosLibrary = null;
     for (const m of this.#owned) m.dispose();
     this.#owned.length = 0;
     for (const part of MECH_PARTS) this.#slots[part].length = 0;

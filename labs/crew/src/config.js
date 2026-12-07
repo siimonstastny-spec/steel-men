@@ -14,4 +14,7 @@ export * from './config/net.js';     // [C7] P2P transport, lobby, protocol quan
 export * from './config/loadout.js'; // [C6] workshop, hangar, missions
 export * from './config/boot.js';    // [C9] cockpit systems start (loading) and shutdown
 export * from './config/cockpit.js'; // [C10] cockpit parts, screens, own arms
+export * from './config/pilots.js';  // [C14] pilot slots, names, pilot screens
+export * from './config/progression.js'; // [C15] pilot XP, levels
+export * from './config/cosmetics.js'; // [C18] cosmetics (shop, loadout slots, drawing)
 export * from './config/ui.js';

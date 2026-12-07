@@ -9,7 +9,7 @@
 // true path within COCKPIT_ARMS.tracerConvergeM.
 
 import * as THREE from 'three';
-import { clamp, lerp, angleDiff, DEG_TO_RAD } from '../sim/math.js';
+import { clamp, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { eyePosition } from '../sim/mech.js';
 import { torsoToWorld } from '../sim/aim.js';
 import { EV, EV_FLAG } from '../sim/events.js';
@@ -126,6 +126,13 @@ export class ArenaView {
     this.losTimer = 0;
     this.losHit = createHit();
 
+    // [C20] spectator: a chase camera behind a living mech instead of the own (destroyed) cockpit; cfg.spectate =
+    // ARENA_SPECTATE. The cockpit layers (frame, arms, console) are not drawn meanwhile.
+    this.spectate = -1;
+    this.specSnap = true;
+    this.specX = 0; this.specY = 0; this.specZ = 0; this.specYaw = 0;
+    this.specHit = createHit();
+
     this.width = 1;
     this.height = 1;
     this.focalPx = 1;
@@ -194,6 +201,19 @@ export class ArenaView {
     this.console.reset();
     this.arms.reset();
     this.prevYaw = NaN;
+    this.setSpectate(-1);
+  }
+
+  /**
+   * [C20] Watch mech i through the chase camera (-1 = back in the own cockpit). A new mech snaps the camera behind it;
+   * the cockpit frame (with its shutter) hides meanwhile, arms and console are skipped in draw().
+   */
+  setSpectate(i) {
+    const next = this.cfg.spectate && i >= 0 && i < this.sim.mechs.length ? i : -1;
+    if (next === this.spectate) return;
+    this.spectate = next;
+    this.specSnap = true;
+    this.frame.group.visible = next < 0;
   }
 
   /** Screen size in CSS px (after renderer.setSize and the control layout update) */
@@ -204,8 +224,9 @@ export class ArenaView {
     this.camera.updateProjectionMatrix();
     this.focalPx = (h / 2) / Math.tan((this.camera.fov * DEG_TO_RAD) / 2);
     this.frame.layout();
-    this.arms.layout();
     this.console.resize(w, h);
+    // [C17] real top edge of the side consoles (NDC) for the arm guard b); setConsoleTop lays the arms out again
+    this.arms.setConsoleTop(-1 + (2 * this.cfg.console.sideHeight * this.console.layout.u) / Math.max(1, h));
   }
 
   /** One simulation event (called after each tick for every event of the tick) */
@@ -346,25 +367,66 @@ export class ArenaView {
       deathPitch = v.deathPitchDeg * DEG_TO_RAD * e;
     }
 
-    this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy - dropY, _eye.z + sz);
-    this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
-    this.frame.setBob(this.bobY, v.bobFrameFactor);
-    this.camera.updateMatrixWorld();
+    if (this.spectate >= 0) {
+      this.spectatorCamera(dt, alpha);   // [C20] the own mech is a wreck: chase camera behind the watched mech
+    } else {
+      this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy - dropY, _eye.z + sz);
+      this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
+      this.frame.setBob(this.bobY, v.bobFrameFactor);
+      this.camera.updateMatrixWorld();
 
-    // own arms: follow the camera, sway with the walk / torso turn, react to beams and lost arm parts
-    const mo = this.armMotion;
-    mo.bobPhase = this.bobPhase;
-    mo.bobAmp = amp;
-    mo.yawRate = Number.isNaN(this.prevYaw) || dt <= 0 ? 0 : angleDiff(this.prevYaw, torsoYaw) / dt;
-    this.prevYaw = torsoYaw;
-    this.updateArms(dt, p, x, z, torsoYaw, aim.pitch);
+      // own arms: follow the camera, sway with the walk / torso turn, react to beams and lost arm parts
+      const mo = this.armMotion;
+      mo.bobPhase = this.bobPhase;
+      mo.bobAmp = amp;
+      mo.yawRate = Number.isNaN(this.prevYaw) || dt <= 0 ? 0 : angleDiff(this.prevYaw, torsoYaw) / dt;
+      this.prevYaw = torsoYaw;
+      this.updateArms(dt, p, x, z, torsoYaw, aim.pitch);
+    }
 
     this.targets.update(dt, alpha);
     this.mechs.update(dt, alpha);
     this.effects.update(dt, alpha);
-    this.updateMarkers(dt, alpha);
+    if (this.spectate >= 0) for (const mk of this.markers) mk.on = false;   // [C20] nothing to lock as a spectator
+    else this.updateMarkers(dt, alpha);
     this.console.update(dt, levers);
     this.draw();
+  }
+
+  /**
+   * [C20] Chase camera behind the watched mech's torso (interpolated like MechsView draws it), pulled in front of a wall
+   * / obstacle between the mech and the camera, following smoothly (a new mech snaps), looking at the torso.
+   */
+  spectatorCamera(dt, alpha) {
+    const c = this.cfg.spectate;
+    const m = this.sim.mechs[this.spectate];
+    const x = lerp(m.prevX, m.x, alpha);
+    const z = lerp(m.prevZ, m.z, alpha);
+    const yaw = lerpAngle(m.prevLegYaw + m.prevTwist, m.legYaw + m.twist, alpha);
+    const snap = this.specSnap || dt <= 0;
+    this.specYaw = snap ? yaw : lerpAngle(this.specYaw, yaw, 1 - Math.exp(-c.yawFollowRate * dt));
+    const ly = c.lookHeight;
+    let cx = x + Math.sin(this.specYaw) * c.chaseDistance;   // behind = against the facing (-sin, -cos)
+    let cy = c.chaseHeight;
+    let cz = z + Math.cos(this.specYaw) * c.chaseDistance;
+    const hit = this.specHit;
+    if (castSegment(this.sim, x, ly, z, cx, cy, cz, TEAM.NONE, hit)) {
+      const k = Math.max(c.minDistance, hit.t * c.chaseDistance - c.wallMargin) / c.chaseDistance;
+      cx = x + (cx - x) * k; cy = ly + (cy - ly) * k; cz = z + (cz - z) * k;
+    }
+    if (snap) {
+      this.specX = cx; this.specY = cy; this.specZ = cz;
+      this.specSnap = false;
+    } else {
+      const f = 1 - Math.exp(-c.followRate * dt);
+      this.specX += (cx - this.specX) * f;
+      this.specY += (cy - this.specY) * f;
+      this.specZ += (cz - this.specZ) * f;
+    }
+    const dx = x - this.specX, dz = z - this.specZ;
+    this.camera.position.set(this.specX, this.specY, this.specZ);
+    this.camera.rotation.set(Math.atan2(ly - this.specY, Math.hypot(dx, dz)), yawOf(dx, dz), 0);
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -429,10 +491,12 @@ export class ArenaView {
     r.autoClear = false;
     r.clear();
     r.render(this.scene, this.camera);
-    // the arms over the world (never cut by walls); hidden behind a closing viewport shutter
+    if (this.spectate >= 0) return;   // [C20] spectator: the world only (no own arms, no console)
+    // the arms over the world (never cut by walls); hidden behind a closing viewport shutter. [C17] Own camera: same
+    // pose / fov, near plane close to the eye (the forearm comes ~0.14 m in front of it)
     if (this.frame.shutter <= 0) {
       r.clearDepth();
-      r.render(this.arms.scene, this.camera);
+      r.render(this.arms.scene, this.arms.eyeCamera);
     }
     r.clearDepth();
     r.render(this.console.scene, this.console.camera);

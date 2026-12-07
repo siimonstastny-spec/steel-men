@@ -9,9 +9,11 @@
 //   updateProgress((p) => beginMission(p, mission));                       // pays the entry cost
 //   updateProgress((p) => applyMissionResult(p, mission, outcome));        // credits, record, tier -> the reward (computeReward)
 import { LOADOUT_SLOTS, PROGRESS_LIMITS, SLOT_SECTION } from '../config/loadout.js';
-import { getPart, tierFor, availableTo } from './catalog.js';
+import { getPart, tierFor, availableTo, startKit } from './catalog.js';
 import { canMount, copyLoadout, repairLoadout, validateLoadout } from './loadout.js';
 import { computeReward, normalizeOutcome } from './missions.js';
+import { levelGate } from '../progression/progression.js';   // [C15] parts bought by pilot level
+import { repairLoadoutCosmetics } from '../cosmetics/loadout.js';   // [C18] worn cosmetics of a loaded slot
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const addCredits = (p, delta) => { p.credits = clamp(Math.round(p.credits + delta), 0, PROGRESS_LIMITS.maxCredits); };
@@ -19,30 +21,41 @@ const addCredits = (p, delta) => { p.credits = clamp(Math.round(p.credits + delt
 /** Error codes of buyPart / mountPart / beginMission (i18n: workshop.error.<code>) */
 export const PROGRESS_ERROR = Object.freeze({
   UNKNOWN_PART: 'unknownPart', OWNED: 'owned', NOT_OWNED: 'notOwned', TIER: 'tier', CREDITS: 'credits', FACTION: 'faction',
-  LOCKED: 'locked', INVALID: 'invalid', SLOT: 'slot',
+  LOCKED: 'locked', INVALID: 'invalid', SLOT: 'slot', LEVEL: 'level',   // [C15] level = the pilot level is too low
 });
 
+/** [C14] Faction of a pilot's progress: the given one, else progress.faction (= the pilot's, kept by Profile.js), else the faction
+ *  of the active loadout, else the default faction of data/loadout.json `start` (always a faction of the catalog) */
+export function progressFaction(progress, catalog, faction) {
+  for (const f of [faction, progress.faction, progress.active?.faction]) if (catalog.factions[f]) return f;
+  return catalog.config.start.faction;
+}
+
 /**
- * First run (and repair of a damaged profile): applies data/loadout.json `start` when the progress was never initialised, then
- * makes sure the active loadout is valid (owned parts only; a broken one is repaired or replaced by the start loadout).
- * Returns true when anything changed.
+ * First run (and repair of a damaged profile): applies the start kit of the pilot's faction (data/loadout.json `start`, startKit of
+ * catalog.js) when the progress was never initialised, then makes sure the active loadout is valid and of that faction (owned parts
+ * only; a broken one is repaired or replaced by the start loadout). `faction` = the pilot's faction (block C14; default: see
+ * progressFaction). Returns true when anything changed.
  */
-export function ensureStarted(progress, catalog) {
+export function ensureStarted(progress, catalog, faction) {
   const start = catalog.config.start;
-  let changed = false;
+  const f = progressFaction(progress, catalog, faction);
+  const kit = startKit(catalog, f);
+  let changed = progress.faction !== f;
+  progress.faction = f;
   if (!progress.initialized) {
     progress.initialized = true;
     progress.credits = clamp(start.credits, 0, PROGRESS_LIMITS.maxCredits);
     progress.tier = clamp(start.tier, 1, PROGRESS_LIMITS.maxTier);
-    progress.owned = start.owned.filter((id) => getPart(catalog, id)).slice(0, PROGRESS_LIMITS.maxOwned);
+    progress.owned = kit.owned.slice(0, PROGRESS_LIMITS.maxOwned);
     progress.active = null;
     changed = true;
   }
   // the basic parts every faction can mount stay owned even when the saved list lost them (a loadout must always be possible)
   for (const id of start.owned) if (getPart(catalog, id) && !progress.owned.includes(id)) { progress.owned.push(id); changed = true; }
   const owned = new Set(progress.owned);
-  const fixed = progress.active ? repairLoadout(catalog, progress.active, owned) : null;
-  const next = fixed ?? repairLoadout(catalog, start.loadout, owned) ?? copyLoadout(start.loadout);
+  const fixed = progress.active ? repairLoadout(catalog, { ...progress.active, faction: f }, owned, f) : null;
+  const next = fixed ?? repairLoadout(catalog, kit.loadout, owned, f) ?? copyLoadout(kit.loadout);
   if (!progress.active || LOADOUT_SLOTS.some((s) => progress.active[s] !== next[s]) || progress.active.faction !== next.faction) {
     progress.active = next;
     changed = true;
@@ -50,21 +63,37 @@ export function ensureStarted(progress, catalog) {
   return changed;
 }
 
-/** Can the player buy the part for this faction now? { ok, code, price } (price of the part also when it is refused) */
-export function canBuy(progress, catalog, id, faction) {
+/**
+ * [C15] What a part needs before it can be bought: { kind: 'level', value } when data/progression.json levelUnlocks lists it
+ * (and `gate.progression` is given), else { kind: 'tier', value }. gate = { progression, level } of the active pilot.
+ */
+export function buyRequirement(catalog, part, faction, gate = null) {
+  const level = gate?.progression ? levelGate(gate.progression, part.id, faction) : null;
+  return level !== null ? { kind: 'level', value: level } : { kind: 'tier', value: tierFor(part, faction) };
+}
+
+/**
+ * Can the player buy the part for this faction now? { ok, code, price, need } (price of the part also when it is refused).
+ * [C15] gate = { progression, level }: a part of levelUnlocks needs the pilot level (code 'level') instead of the tier;
+ * without gate every part keeps the tier rule. need = buyRequirement (what the text "from level / tier N" shows).
+ */
+export function canBuy(progress, catalog, id, faction, gate = null) {
   const part = getPart(catalog, id);
-  if (!part) return { ok: false, code: PROGRESS_ERROR.UNKNOWN_PART, price: 0 };
-  const result = (code) => ({ ok: code === null, code, price: part.price });
+  if (!part) return { ok: false, code: PROGRESS_ERROR.UNKNOWN_PART, price: 0, need: null };
+  const need = buyRequirement(catalog, part, faction, gate);
+  const result = (code) => ({ ok: code === null, code, price: part.price, need });
   if (progress.owned.includes(id)) return result(PROGRESS_ERROR.OWNED);
   if (faction && !availableTo(part, faction)) return result(PROGRESS_ERROR.FACTION);
-  if (tierFor(part, faction) > progress.tier) return result(PROGRESS_ERROR.TIER);
+  if (need.kind === 'level') {
+    if (!(Number.isInteger(gate.level) && gate.level >= need.value)) return result(PROGRESS_ERROR.LEVEL);
+  } else if (need.value > progress.tier) return result(PROGRESS_ERROR.TIER);
   if (progress.credits < part.price) return result(PROGRESS_ERROR.CREDITS);
   return result(null);
 }
 
-/** Buys a part: pays the price, adds it to `owned` */
-export function buyPart(progress, catalog, id, faction) {
-  const r = canBuy(progress, catalog, id, faction);
+/** Buys a part: pays the price, adds it to `owned` ([C15] gate as in canBuy) */
+export function buyPart(progress, catalog, id, faction, gate = null) {
+  const r = canBuy(progress, catalog, id, faction, gate);
   if (!r.ok) return r;
   if (progress.owned.length >= PROGRESS_LIMITS.maxOwned) return { ok: false, code: PROGRESS_ERROR.INVALID, price: r.price };
   addCredits(progress, -r.price);
@@ -85,14 +114,16 @@ export function mountPart(progress, catalog, slot, id) {
 }
 
 /**
- * Changes the faction of the active loadout: slots the new faction cannot mount are replaced by the cheapest owned part that fits.
- * { ok: false } when the faction is unknown or has no usable part.
+ * Changes the faction of the progress and its active loadout: slots the new faction cannot mount are replaced by the cheapest owned
+ * part that fits. { ok: false } when the faction is unknown or has no usable part. [C14] A pilot's faction is fixed: this is only a
+ * repair of data (the workshop has no faction switch any more; Profile.js keeps the pilot's faction on every save).
  */
 export function setFaction(progress, catalog, faction) {
   if (!catalog.factions[faction]) return { ok: false, code: PROGRESS_ERROR.FACTION };
   const fixed = repairLoadout(catalog, { ...progress.active, faction }, new Set(progress.owned), faction);
   if (!fixed) return { ok: false, code: PROGRESS_ERROR.INVALID };
   progress.active = fixed;
+  progress.faction = faction;
   return { ok: true, code: null };
 }
 
@@ -104,14 +135,18 @@ export function saveSlot(progress, index, name = '') {
   return { ok: true, code: null };
 }
 
-/** Loads a saved slot as the active loadout (parts no longer owned / valid are repaired) */
-export function loadSlot(progress, catalog, index) {
+/** Loads a saved slot as the active loadout (parts no longer owned / valid are repaired; [C14] a loadout of another faction is
+ *  repaired to the pilot's faction). [C18] The saved cosmetics come along; with cosmetics = { catalog, owned } (the cosmetics
+ *  catalog and profile.cosmetics.owned) an item that is unknown, of another faction or not owned is dropped (counts as repaired). */
+export function loadSlot(progress, catalog, index, cosmetics = null) {
   const saved = Number.isInteger(index) ? progress.slots[index] : null;
   if (!saved) return { ok: false, code: PROGRESS_ERROR.SLOT };
-  const fixed = repairLoadout(catalog, saved, new Set(progress.owned));
+  const f = progressFaction(progress, catalog);
+  const fixed = repairLoadout(catalog, { ...saved, faction: f }, new Set(progress.owned), f);
   if (!fixed) return { ok: false, code: PROGRESS_ERROR.INVALID };
+  const cosmeticsRepaired = cosmetics?.catalog ? repairLoadoutCosmetics(fixed, cosmetics.catalog, cosmetics.owned ?? []) : false;
   progress.active = fixed;
-  return { ok: true, code: null, repaired: LOADOUT_SLOTS.some((s) => fixed[s] !== saved[s]) || fixed.faction !== saved.faction };
+  return { ok: true, code: null, repaired: cosmeticsRepaired || LOADOUT_SLOTS.some((s) => fixed[s] !== saved[s]) || fixed.faction !== saved.faction };
 }
 
 /** Is the active loadout usable in the arena (valid and owned)? */
@@ -131,13 +166,15 @@ export function beginMission(progress, mission) {
 
 /**
  * Applies the result of a mission round: pays the reward, updates the mission record (plays, wins, best time, done), raises the
- * tier on the first completion. Returns the reward (computeReward) plus { newTier } (the tier reached now, or null).
+ * tier on the first completion. Returns the reward (computeReward) plus { newTier } (the tier reached now, or null) and
+ * [C15] { firstClear } (the mission was completed now for the first time - pilot XP).
  * The entry cost was paid by beginMission, so only the gross reward is added here.
  */
 export function applyMissionResult(progress, mission, rawOutcome) {
   const outcome = normalizeOutcome(rawOutcome);
   const record = progress.missions[mission.id] ?? { done: false, plays: 0, wins: 0, bestSeconds: 0 };
   const reward = computeReward(mission, outcome, { repeat: record.done });
+  const firstClear = reward.success && !record.done;   // [C15] pilot XP bonus of the first completion
   addCredits(progress, reward.gross);
   record.plays = Math.min(record.plays + 1, PROGRESS_LIMITS.maxCount);
   let newTier = null;
@@ -151,5 +188,5 @@ export function applyMissionResult(progress, mission, rawOutcome) {
     if (outcome.seconds > 0 && (record.bestSeconds === 0 || outcome.seconds < record.bestSeconds)) record.bestSeconds = Math.round(outcome.seconds * 10) / 10;
   }
   progress.missions[mission.id] = record;
-  return { ...reward, outcome, newTier };
+  return { ...reward, outcome, newTier, firstClear };
 }

@@ -101,6 +101,7 @@ export function createMech(spawn, index) {
     deathTick: -1,
     killer: -1,
     lastHitTick: -1,
+    lastHitBy: -1,        // block C20: mech index of the last hit's shooter (-1 = none / a turret; AI threat in FFA)
     arms,
     // reactor energy (energy.js): current split and the factors it gives; shield
     energy: { shield: EVEN, weapons: EVEN, move: EVEN },
@@ -109,8 +110,12 @@ export function createMech(spawn, index) {
     // target lock (lock.js)
     lockState: LOCK.NONE, lockTarget: -1, lockProgress: 0, lockLostTimer: 0, lockHeld: false,
     // round statistics of this mech (block C4b; sim.stats = mech 0's, plus ticks). Hits count every body / target hit,
-    // kills / damageDealt / partsDestroyed only against the other team.
-    stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0 },
+    // kills / damageDealt / partsDestroyed only against the other team. Block C15: kills = enemy mechs only,
+    // targetsDestroyed = test-arena targets; partsDestroyed = partsLegs + partsTorso + partsArm (flat numbers, by role).
+    stats: {
+      shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0,
+      targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0,
+    },
   };
   return m;
 }
@@ -118,6 +123,7 @@ export function createMech(spawn, index) {
 /** Zeroes a mech's round statistics */
 export function resetMechStats(s) {
   s.shots = 0; s.hits = 0; s.kills = 0; s.damageTaken = 0; s.damageDealt = 0; s.partsDestroyed = 0;
+  s.targetsDestroyed = 0; s.partsLegs = 0; s.partsTorso = 0; s.partsArm = 0;
 }
 
 function updateFrames(m) {
@@ -145,6 +151,7 @@ export function resetMech(m) {
   m.deathTick = -1;
   m.killer = -1;
   m.lastHitTick = -1;
+  m.lastHitBy = -1;
   for (const a of m.arms) {
     a.alive = true;
     a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0;

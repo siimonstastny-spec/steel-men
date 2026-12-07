@@ -340,6 +340,7 @@ function writeMech(w, sim, m, control) {
   const s = m.stats;   // round stats of this mech (scoreboard)
   w.u16(s.shots); w.u16(s.hits); w.u8(s.kills); w.u8(s.partsDestroyed);
   w.u16(s.damageDealt * Q.damageScale); w.u16(s.damageTaken * Q.damageScale);
+  w.u8(s.targetsDestroyed); w.u8(s.partsLegs); w.u8(s.partsTorso); w.u8(s.partsArm);   // [C15] pilot XP (protocol v6)
 }
 
 function readMech(r, m, tick) {
@@ -399,6 +400,7 @@ function readMech(r, m, tick) {
   const s = m.stats;
   s.shots = r.u16(); s.hits = r.u16(); s.kills = r.u8(); s.partsDestroyed = r.u8();
   s.damageDealt = r.u16() / Q.damageScale; s.damageTaken = r.u16() / Q.damageScale;
+  s.targetsDestroyed = r.u8(); s.partsLegs = r.u8(); s.partsTorso = r.u8(); s.partsArm = r.u8();   // [C15]
   return r.ok;
 }
 
@@ -431,7 +433,8 @@ export function createSnapshot() {
       partCount: 0, partHp: new Float64Array(S.maxParts), armCount: 0, arms,
       armShieldCount: 0, armShieldHp: new Float64Array(S.maxMounts),
       deathTick: -1, killer: -1, lastHitTick: -1, extraCount: 0, extras: new Float64Array(S.maxExtras),
-      stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0 },
+      stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0,
+        targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0 },   // [C15]
     });
   }
   const projectiles = [];

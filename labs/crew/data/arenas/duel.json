@@ -45,5 +45,16 @@
       { "x": -45, "z": -90, "yawDeg": 180 },
       { "x": 70, "z": -95, "yawDeg": 180 }
     ]
+  ],
+  "_ffaSpawns": "Free-for-all (mode 'ffa', block C20): mech i of match.mechs starts at ffaSpawns[spawn]. Point-symmetric pairs (0/1, 2/3, 4/5, 6/7), so the first 2, 4, 6 spawns are fair. Each faces roughly the arena centre; no spawn has another mech in line of sight within 44 deg of its view axis (the first six: 50 deg) - checked in dev/sim-test.js against the obstacles.",
+  "ffaSpawns": [
+    { "x": 20, "z": 100, "yawDeg": 3 },
+    { "x": -20, "z": -100, "yawDeg": -177 },
+    { "x": 90, "z": 40, "yawDeg": 80 },
+    { "x": -90, "z": -40, "yawDeg": -100 },
+    { "x": 100, "z": -20, "yawDeg": 110 },
+    { "x": -100, "z": 20, "yawDeg": -70 },
+    { "x": 40, "z": -90, "yawDeg": 156 },
+    { "x": -40, "z": 90, "yawDeg": -24 }
   ]
 }

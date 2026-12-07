@@ -5,22 +5,33 @@
 //
 //   const match = resolveMatch(balance, settings.arenaMode, settings.arenaOptions);
 //   // -> { mode, arena, playerMech, playerWeapons, enemyMech, enemyMechs, enemies, difficulty, targets, roundEndDelay,
-//   //      mechs: [{ team, mech, weapons, spawn, ai }], teamMatch }
+//   //      mechs: [{ team, mech, weapons, spawn, ai }], teamMatch, ffa, format }
 //
 // match.mechs (block C4b) = every mech of the round in simulation order (mech i = match.mechs[i]; mech 0 = the local
 // player / the host's view). Single player builds it from playerMech + enemies (team 0 = the player at the arena's
 // playerStart, team 1 = enemies at enemySpawns[spawn]). A team match passes options.mechs (network, C7):
 // [{ team: 0 | 1, mech?: mech id, weapons?: [left, right], spawn?: index into arena.teamSpawns[team], ai?: bool }];
 // teamMatch = true then: spawns from arena.teamSpawns, the round ends only when a team has no mech standing.
+//
+// Free for all (block C20, balance.modes.<id>.format 'ffa'): every mech is its own team (match.mechs[i].team = i), the
+// last mech standing wins (no respawn). options.mechs = [{ mech?, weapons?, spawn?: index into arena.ffaSpawns, ai? }]
+// (team ignored), minMechs..maxMechs entries; without it the player + `enemies` bots (spawn i). match.ffa = true and
+// match.teamMatch = true (the round ends by elimination, a destroyed mech 0 watches the rest: sim/spectate.js).
 
 /** Arena modes (balance.modes keys) */
-export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel' });
+export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa' });
+
+/** Mode formats (balance.modes.<id>.format; missing = TEAMS for modes with maxTeamSize) */
+export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa' });
 
 /** Round result (sim.result, EV.ROUND_END.a) */
 export const RESULT = Object.freeze({ NONE: 0, WIN: 1, LOSE: 2 });
 
-/** Teams of match.mechs (= simulation TEAM.PLAYER / TEAM.HOSTILE) */
+/** Teams of a team match (= simulation TEAM.PLAYER / TEAM.HOSTILE); a free-for-all has one team per mech */
 export const MATCH_TEAMS = 2;
+
+/** Fewest mechs of a free-for-all round when the mode does not say (balance.modes.<id>.minMechs) */
+export const FFA_MIN_MECHS = 2;
 
 const ID_RE = /^[a-z0-9_-]+$/i;
 const MAX_GOAL_KILLS = 1000;   // sanity cap of options.goal.kills (it may come from a profile / the network)
@@ -58,6 +69,46 @@ function cleanTeamMechs(list, mechs, weapons, maxTeamSize, playerMech, enemyMech
 }
 
 /**
+ * options.mechs of a free-for-all (block C20), cleaned: minMechs..maxMechs entries, mech i = team i; unknown mech ids
+ * fall back to the player mech (mech 0) / enemyMechs in turn, bad or repeated spawn indexes (0..maxMechs-1) to the next
+ * free one. Returns null when unusable.
+ */
+function cleanFfaMechs(list, mechs, weapons, minMechs, maxMechs, playerMech, enemyMechs) {
+  if (!Array.isArray(list) || list.length < minMechs || list.length > maxMechs) return null;
+  const used = new Set();
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!e || typeof e !== 'object') return null;
+    const fallback = i === 0 ? playerMech : enemyMechs[(i - 1) % enemyMechs.length];
+    const mech = typeof e.mech === 'string' && mechs[e.mech] ? e.mech : fallback;
+    let spawn = Number.isInteger(e.spawn) && e.spawn >= 0 && e.spawn < maxMechs && !used.has(e.spawn) ? e.spawn : -1;
+    if (spawn < 0) { spawn = 0; while (used.has(spawn)) spawn++; }
+    used.add(spawn);
+    out.push({ team: i, mech, weapons: cleanWeapons(e.weapons, weapons), spawn, ai: e.ai === true });
+  }
+  return out;
+}
+
+/** Free-for-all roster without options.mechs: the player (spawn 0) + `count` bots (spawn i), each its own team */
+function ffaRoster(playerMech, playerWeapons, enemyMechs, count) {
+  const out = [{ team: 0, mech: playerMech, weapons: playerWeapons, spawn: 0, ai: false }];
+  for (let i = 1; i <= count; i++) out.push({ team: i, mech: enemyMechs[(i - 1) % enemyMechs.length], weapons: null, spawn: i, ai: true });
+  return out;
+}
+
+/** Limits of a mode for the lobby / menus (block C20): { format, ffa, minMechs, maxMechs, maxTeamSize } */
+export function modeLimits(balance, mode) {
+  const m = balance?.modes?.[mode];
+  if (!m || typeof m !== 'object') return null;
+  const ffa = m.format === MATCH_FORMAT.FFA;
+  const maxTeamSize = ffa ? 1 : (m.maxTeamSize ?? 0);
+  const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : MATCH_TEAMS * maxTeamSize;
+  const minMechs = ffa ? Math.max(FFA_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : FFA_MIN_MECHS) : MATCH_TEAMS;
+  return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, minMechs, maxMechs, maxTeamSize };
+}
+
+/**
  * @param {object} balance   parsed data/balance.json (modes, ai.difficulty, mechs)
  * @param {string} [mode]    'targets' | 'duel' (settings.arenaMode); default balance.defaultMode
  * @param {object} [options] { arena?, enemies?, difficulty?, playerMech?, playerWeapons?: [left, right] weapon ids,
@@ -85,8 +136,17 @@ export function resolveMatch(balance, mode, options) {
   const enemyMechs = enemyIds.length > 0 ? enemyIds : [enemyMech];   // enemy i uses enemyMechs[i % length]
   const playerWeapons = cleanWeapons(o.playerWeapons, weapons);
   const enemies = maxEnemies > 0 ? Math.max(1, Math.min(maxEnemies, enemiesOpt)) : 0;
-  // every mech of the round: a team match from the options, else the player + the enemies
-  const teamMechs = cleanTeamMechs(o.mechs, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs);
+  // every mech of the round: a free-for-all (C20) from the options or the player + bots; a team match from the
+  // options; else the player + the enemies
+  const lim = modeLimits(balance, id);
+  let teamMechs = null;
+  if (lim.ffa) {
+    teamMechs = cleanFfaMechs(o.mechs, mechs, weapons, lim.minMechs, lim.maxMechs, playerMech, enemyMechs)
+      ?? ffaRoster(playerMech, playerWeapons, enemyMechs,
+        Math.max(lim.minMechs - 1, Math.min(lim.maxMechs - 1, enemiesOpt)));
+  } else {
+    teamMechs = cleanTeamMechs(o.mechs, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs);
+  }
   const roster = teamMechs ?? [{ team: 0, mech: playerMech, weapons: playerWeapons, spawn: 0, ai: false }];
   if (!teamMechs) {
     for (let i = 0; i < enemies; i++) {
@@ -102,7 +162,9 @@ export function resolveMatch(balance, mode, options) {
     enemyMechs,
     enemies: teamMechs ? teamMechs.filter((e) => e.team !== teamMechs[0].team).length : enemies,
     mechs: roster,                        // simulation order (see the header)
-    teamMatch: teamMechs !== null,        // spawns from arena.teamSpawns, round ends by team elimination
+    teamMatch: teamMechs !== null,        // round ends by elimination (a team / FFA: one mech left), mech 0 may watch
+    ffa: lim.ffa,                         // C20: free for all, one team per mech, spawns from arena.ffaSpawns
+    format: lim.format,
     // modes without their own level (targets) still get one for AI brains (autoPlayer tests, AI spawns)
     difficulty: typeof o.difficulty === 'string' && difficulties[o.difficulty] ? o.difficulty
       : (m.difficulty ?? balance.ai?.defaultDifficulty ?? null),
@@ -112,5 +174,8 @@ export function resolveMatch(balance, mode, options) {
     // destroyed n targets / enemy mechs; 0 = no goal (free targets play never ends by itself)
     goalKills: Number.isInteger(o.goal?.kills) && o.goal.kills > 0 ? Math.min(o.goal.kills, MAX_GOAL_KILLS) : 0,
     roundEndDelay: m.roundEndDelay ?? 0,  // s between the deciding moment and the round-over screen
+    // C20: s until a team / free-for-all round is decided on points (ArenaSim.decideByTime); 0 = none. Single player
+    // (missions vs. AI) never has one.
+    roundTimeLimit: teamMechs && Number.isFinite(m.roundTimeLimit) && m.roundTimeLimit > 0 ? m.roundTimeLimit : 0,
   };
 }

@@ -8,6 +8,7 @@ export { ClientSession, createInterpState } from './ClientSession.js';
 export {
   planMatch, readStartPayload, startPayload, dataFingerprint, maxTeamSize, matchOptions, matchFromStart, slotTeam, slotInTeam,
   slotActive, SETUP_ERROR, cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId,
+  isFfa, fillsBots, lobbySlotActive, lobbyActiveCount, cleanFormat, ffaPlayerRange,   // [C20]
 } from './matchSetup.js';
 export { LobbyDirectory, LobbyAnnouncer, parseGameEntry, gameContent, directoryTopic, directoryAvailable } from './LobbyDirectory.js';
 export { CONTROL, PACKET, createNetCommand, copyCommand } from './protocol.js';

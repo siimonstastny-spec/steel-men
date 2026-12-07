@@ -7,7 +7,11 @@
 // after the round main.js calls afterArena(result) instead of show('home'): a mission round pays its reward and opens the hangar.
 import { ARENA_MENU, CREW_VERSION, GAME_NAME, GAME_NAME_SEPARATOR, MENU } from '../config.js';
 import { HANGAR_BACK, HANGAR_SCREENS } from '../config/loadout.js';   // [C6] until config.js re-exports it
-import { getArenaSetup, getProgress, saveArenaSetup, updateProgress } from '../core/Profile.js';
+import { PILOT_BACK, PILOT_SCREENS } from '../config/pilots.js';      // [C14] until config.js re-exports it
+import { getActivePilot, getArenaSetup, getProgress, onPilotChange, saveArenaSetup, setPilotFactions, updatePilot, updateProgress } from '../core/Profile.js';
+import { roundAward } from '../progression/award.js';            // [C15] pilot XP after a round
+import { applyXp } from '../progression/progression.js';
+import { awardWorthShowing, showXpSummary } from './PilotXpSummary.js';
 import { summarize } from '../loadout/loadout.js';
 import { buildSession } from '../loadout/missions.js';
 import { activeUsable, applyMissionResult, beginMission } from '../loadout/progress.js';
@@ -19,6 +23,13 @@ import { SettingsScreen } from './SettingsScreen.js';
 import { WorkshopScreen } from './WorkshopScreen.js';
 import { NetScreen } from './NetScreen.js';   // [C7]
 import { factionName } from './HangarFormat.js';
+import { PilotCreateScreen } from './PilotCreateScreen.js';   // [C14]
+import { PilotsScreen } from './PilotsScreen.js';             // [C14]
+import { pilotCardHtml } from './PilotFormat.js';             // [C14]
+import { COSMETICS_BACK, COSMETICS_SCREENS } from '../config/cosmetics.js';   // [C18] until config.js re-exports it
+import { CosmeticsScreen } from './CosmeticsScreen.js';                        // [C18]
+import { setMatchCosmetics } from '../cosmetics/matchCosmetics.js';
+import { netCosmetics } from '../net/matchSetup.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -43,11 +54,40 @@ export class MainMenu {
     el.addEventListener('click', this.onElClick);
     window.addEventListener('keydown', this.onKeyDown);
     this.offLanguage = onLanguageChange(() => this.#render());
+    this.offPilots = onPilotChange(() => this.#renderPilotCard());   // [C14]
+    this.disposed = false;
     this.#render();
+    // [C14] the catalog tells the pilots which factions exist; without a pilot the New pilot screen opens by itself (#pilotGate)
+    ensureHangarData().then((d) => {
+      if (this.disposed) return;
+      setPilotFactions(d.catalog.factionIds, d.catalog.config.start.faction);
+      this.#renderPilotCard();
+      if (!this.el.hidden) this.show(this.screen);
+    }).catch(() => {});
+  }
+
+  /** [C14] No pilot yet (and the data is loaded): every screen becomes New pilot, there is no way back until a pilot exists */
+  #pilotGate(screen) {
+    if (!screen || screen === 'pilotCreate' || !hangarDataNow() || getActivePilot()) return screen;
+    this.hangarScreens?.pilotCreate.setSlot(0);
+    return 'pilotCreate';
+  }
+
+  /** [C14] Opens New pilot for a slot (Pilots screen: an empty or just reset slot) */
+  #openCreate(slot) {
+    this.hangarScreens?.pilotCreate.setSlot(slot);
+    this.show('pilotCreate');
+  }
+
+  /** [C14] The pilot card of the home screen */
+  #renderPilotCard() {
+    const el = this.el.querySelector('[data-role="pilot-card"]');
+    if (el) el.innerHTML = pilotCardHtml(getActivePilot(), hangarDataNow()?.catalog ?? null, hangarDataNow()?.progression ?? null);
   }
 
   /** Switches the visible screen ('home' | 'settings' | 'credits'); false hides the whole menu */
   show(screen = this.screen) {
+    screen = this.#pilotGate(screen);   // [C14]
     const prev = this.screen;
     this.el.hidden = !screen;
     if (!screen) { this.#syncHangarScreens(null); return; }   // the arena is shown: previews and key listeners of the hangar stop
@@ -94,7 +134,12 @@ export class MainMenu {
     this.pending = null;
     const wasNet = this.netPending || !!result?.net;   // [C7] a network match: back to the net screen, nothing is paid
     this.netPending = false;
-    if (wasNet) { this.show('net'); return; }
+    if (wasNet) {
+      const award = failed ? null : this.#awardXp(result);   // [C15] XP for the active pilot (network: default difficulty)
+      this.show('net');
+      this.#showAward(award);
+      return;
+    }
     if (mission && failed) {
       updateProgress((p) => { p.credits += mission.reward.entryCost; });
       this.show('home');
@@ -102,11 +147,33 @@ export class MainMenu {
     }
     if (mission) {
       const reward = updateProgress((p) => applyMissionResult(p, mission, result));
-      this.hangarScreens?.hangar.showResult({ mission, reward });
+      const award = this.#awardXp(result, { mission: true, success: reward.success, firstClear: reward.firstClear });   // [C15]
+      this.hangarScreens?.hangar.showResult({ mission, reward, award });
       this.show('hangar');
       return;
     }
+    const award = failed ? null : this.#awardXp(result);   // [C15] free battle (free targets play: none while freeTargetsXp is false)
     this.show('home');
+    this.#showAward(award);
+  }
+
+  /**
+   * [C15] XP of the round for the active pilot: computed (src/progression/award.js) and added with updatePilot.
+   * null = nothing to award (no result: the arena never started, no pilot, data not loaded). opts = { success, firstClear }
+   * of a mission (default: success = the round was won).
+   */
+  #awardXp(result, opts = {}) {
+    const d = hangarDataNow();
+    const pilot = getActivePilot();
+    if (!d?.progression || !pilot || !result || typeof result !== 'object') return null;
+    const award = roundAward(d.progression, result, { xp: pilot.xp, faction: pilot.faction, catalog: d.catalog, ...opts });
+    if (award && award.xp.total > 0) updatePilot((p) => { p.xp = applyXp(d.progression, p.xp, award.xp.total).xp; });
+    return award;
+  }
+
+  /** [C15] The XP summary dialog over the menu (free battle / network game), when the round gave anything */
+  #showAward(award) {
+    if (awardWorthShowing(award)) showXpSummary({ award, catalog: hangarDataNow()?.catalog ?? null });
   }
 
   /** [C6] Session for a free round: the battle setup with the active loadout (null when the data is not loaded yet: default mech) */
@@ -114,7 +181,17 @@ export class MainMenu {
     const d = hangarDataNow();
     if (!d) return null;
     const progress = getProgress();
-    return { ...buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup: getArenaSetup() }), missionId: null };
+    return { ...buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup: getArenaSetup(), cosmetics: d.cosmetics }), missionId: null };
+  }
+
+  /**
+   * [C18] Starts a round (synchronously: main.js needs the user gesture): first tells the view who wears what - a local session
+   * carries arenaOptions.cosmetics (buildSession), a network one the loadouts of its start payload (netCosmetics) - then onPlay.
+   */
+  #play(session) {
+    if (session?.net) setMatchCosmetics(netCosmetics(session.net.start, hangarDataNow()?.cosmetics ?? null));
+    else setMatchCosmetics(session?.arenaOptions?.cosmetics ?? null);
+    this.onPlay?.(session);
   }
 
   /** [C6] The Start button of a mission: pays the entry cost, builds the session and starts the arena (synchronously inside the click) */
@@ -126,8 +203,8 @@ export class MainMenu {
     const paid = updateProgress((p) => beginMission(p, mission));
     if (!paid.ok) { this.hangarScreens?.missions.open(); return; }
     this.pending = mission;
-    const session = { ...buildSession(d.catalog, { mission, loadout: getProgress().active }), missionId: mission.id };
-    this.onPlay?.(session);
+    const session = { ...buildSession(d.catalog, { mission, loadout: getProgress().active, cosmetics: d.cosmetics }), missionId: mission.id };
+    this.#play(session);   // [C18] cosmetics of the enemies to the view
   }
 
   /** [C6] One line on the battle screen: the active loadout and a button to the hangar */
@@ -173,7 +250,7 @@ export class MainMenu {
   #attachHangar() {
     const section = (name) => this.el.querySelector(`[data-screen="${name}"]`);
     if (this.hangarScreens) {
-      for (const name of HANGAR_SCREENS) this.hangarScreens[name].attach(section(name));
+      for (const name of [...HANGAR_SCREENS, ...PILOT_SCREENS, ...COSMETICS_SCREENS]) this.hangarScreens[name].attach(section(name));   // [C14] pilot screens too, [C18] the shop
       return;
     }
     const navigate = (screen) => this.show(screen);
@@ -182,7 +259,11 @@ export class MainMenu {
       missions: new HangarMissions(section('missions'), { navigate, onStartMission: (mission) => this.#startMission(mission) }),
       workshop: new WorkshopScreen(section('workshop'), { navigate }),
       // [C7] network game: its close() outside a match leaves the room, so it lives in the same open / close group
-      net: new NetScreen(section('net'), { navigate, onStart: (net) => { this.pending = null; this.netPending = true; this.onPlay?.({ net }); } }),
+      net: new NetScreen(section('net'), { navigate, onStart: (net) => { this.pending = null; this.netPending = true; this.#play({ net }); } }),   // [C18] #play: cosmetics of the payload to the view
+      // [C14] pilots: the same open / close group (one screen open at a time)
+      pilots: new PilotsScreen(section('pilots'), { navigate, onCreate: (slot) => this.#openCreate(slot) }),
+      pilotCreate: new PilotCreateScreen(section('pilotCreate'), { navigate }),
+      cosmetics: new CosmeticsScreen(section('cosmetics'), { navigate }),   // [C18] the cosmetics shop
     };
   }
 
@@ -206,7 +287,9 @@ export class MainMenu {
         </header>
 
         <nav class="menu-home" data-screen="home">
+          <button class="pilot-card" data-action="pilots" data-role="pilot-card" aria-label="${esc(t('pilot.title'))}">${pilotCardHtml(getActivePilot(), hangarDataNow()?.catalog ?? null, hangarDataNow()?.progression ?? null)}</button>
           <button class="menu-btn p9 cmp primary" data-action="hangar">${t('menu.hangar')}</button>
+          <button class="menu-btn p9 cmp" data-action="cosmetics">${t('menu.cosmetics')}</button>
           <button class="menu-btn p9 cmp" data-action="play">${t('menu.play')}</button>
           <button class="menu-btn p9 cmp" data-action="net">${t('net.menu.title')}</button>
           <button class="menu-btn p9 cmp" data-action="settings">${t('menu.settings')}</button>
@@ -222,6 +305,9 @@ export class MainMenu {
         <section class="menu-card hangar" data-screen="missions"></section>
         <section class="menu-card hangar" data-screen="workshop"></section>
         <section class="menu-card net" data-screen="net"></section>
+        <section class="menu-card pilots" data-screen="pilots"></section>
+        <section class="menu-card pilots" data-screen="pilotCreate"></section>
+        <section class="menu-card hangar cosmetics" data-screen="cosmetics"></section>
 
         <section class="menu-card settings" data-screen="settings"></section>
 
@@ -252,9 +338,11 @@ export class MainMenu {
     else if (d.enemies !== undefined) { saveArenaSetup({ enemies: Number(d.enemies) }); this.#renderBattle(); }
     else if (d.difficulty !== undefined) { saveArenaSetup({ difficulty: d.difficulty }); this.#renderBattle(); }
     else if (action === 'hangar') this.show('hangar');
+    else if (action === 'pilots') this.show('pilots');   // [C14]
+    else if (action === 'cosmetics') this.show('cosmetics');   // [C18]
     else if (action === 'net') this.show('net');   // [C7]
     else if (action === 'play') this.show('battle');
-    else if (action === 'start') { this.pending = null; this.onPlay?.(this.#freeSession()); }   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
+    else if (action === 'start') { this.pending = null; this.#play(this.#freeSession()); }   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
     else if (action === 'settings') this.show('settings');
     else if (action === 'credits') this.show('credits');
     else if (action === 'rts') this.onExitToRts?.();
@@ -265,13 +353,16 @@ export class MainMenu {
   #onKey(e) {
     if (this.el.hidden || e.code !== 'Escape' || e.repeat || e.defaultPrevented) return;
     if (this.screen === 'settings') { e.preventDefault(); this.settingsScreen?.requestLeave(); }
-    else if (this.screen !== MENU.backScreen) { e.preventDefault(); this.show(HANGAR_BACK[this.screen] ?? MENU.backScreen); }   // [C6] workshop / missions -> hangar
+    else if (this.screen === 'pilotCreate' && !getActivePilot()) e.preventDefault();   // [C14] no pilot yet: no way back
+    else if (this.screen !== MENU.backScreen) { e.preventDefault(); this.show(HANGAR_BACK[this.screen] ?? PILOT_BACK[this.screen] ?? COSMETICS_BACK[this.screen] ?? MENU.backScreen); }   // [C6] workshop / missions -> hangar, [C14] pilot screens
   }
 
   dispose() {
+    this.disposed = true;
     this.el.removeEventListener('click', this.onElClick);
     window.removeEventListener('keydown', this.onKeyDown);
     if (typeof this.offLanguage === 'function') this.offLanguage();
+    this.offPilots?.();   // [C14]
     this.settingsScreen?.dispose();
     this.settingsScreen = null;
     if (this.hangarScreens) for (const s of Object.values(this.hangarScreens)) s.dispose();   // [C6]

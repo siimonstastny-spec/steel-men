@@ -7,6 +7,11 @@
 //   raise (C13: hanging along the body at rest, up to aim from the simulation's arm.raise, fist wind-up from its
 //   swing timer - setRaise / setWindup), recoil (per weapon type), fist punch (wind-up, strike, hold, return), autocannon barrel spin, laser emitter glow,
 //   muzzle flash, walk sway + torso-turn lag, hit jolt; a shot-off arm disappears (the caller adds sparks).
+// [C17 A2] The arms sit on the robot's real shoulders, the camera is the pilot's eye in the head: the arm roots come from
+// the arms file (`eye` -> `arm_L` / `arm_R`; placeholders: COCKPIT_ARMS.shoulder), the aiming pose turns from the real
+// shoulder onto the convergence point. Guards a) pauldron outside the view and b) attack visible above the console
+// correct this only where the physics fails (layout(): resize / fov / loadout / model load). Drawn with an own camera
+// (eyeCamera: same pose / fov as the world camera, near plane close to the eye).
 // Graphics: cylinder segments and sway amount follow the effect density tier; no allocation per frame.
 
 import * as THREE from 'three';
@@ -27,7 +32,11 @@ const TEAM_PREFIX = /^team/i;                     // model material slots by nam
 const _m = new THREE.Matrix4();
 const _e = new THREE.Euler();
 const _v = new THREE.Vector3();
+const _p = new THREE.Vector3();
 const _c = new THREE.Color();
+const _box = new THREE.Box3();
+const _box2 = new THREE.Box3();
+const _sphere = new THREE.Sphere();
 
 const smooth = (t) => t * t * (3 - 2 * t);
 
@@ -83,8 +92,14 @@ export class ArmsView {
     this.weaponGeo = new Map();   // shape key -> { body, dark, glow, spin } merged geometries (null = none)
     this.models = null;           // loaded GLB parts (applyModels)
 
-    this.band = { x: 0, y: 0 };       // muzzle anchor of this aspect ratio (cfg.aspectBands)
-    this.gripBand = { x: 0, y: 0 };   // fist anchor of a model arm holding a gun (cfg.model.gripBands)
+    // [C17] own camera of the arms pass: pose copied from the world camera (syncToCamera), fov / aspect in layout()
+    this.eyeCamera = new THREE.PerspectiveCamera(camera.fov, camera.aspect, cfg.camera.near, cfg.camera.far);
+    this.eyeCamera.matrixAutoUpdate = false;
+    this.eyeCamera.matrixWorldAutoUpdate = false;
+    this.guardsOn = true;                    // dev page: off = pure physics (the report still says what fails)
+    this.consoleTop = cfg.guard.consoleTop;  // console's top edge (NDC y) for guard b (setConsoleTop)
+    this.tanV = 1;                           // tan of the half view, vertical / horizontal (layout)
+    this.tanW = 1;
     this.ownGeos = [];                // merged model geometries (applyModels), disposed here
     this.arms = [this.makeArm(0), this.makeArm(1)];
     this.lostAt = new THREE.Vector3();
@@ -119,14 +134,24 @@ export class ArmsView {
     flash.visible = false;
     muzzle.add(flash);
     const glowMat = new THREE.MeshLambertMaterial({ color: c.colors.dark, emissive: c.colors.glow, emissiveIntensity: 0 });
+    const side = SIDE_SIGN[i];
+    const pb = c.placeholderBound;
     return {
-      index: i, side: SIDE_SIGN[i], arm, shoulder, elbow, wrist, weapon, muzzle, flash, glowMat,
+      index: i, side, arm, shoulder, elbow, wrist, weapon, muzzle, flash, glowMat,
       placeholders: [upper, fore], parts: [], spin: null, modelBarrels: null, type: null,
       model: false, modelParts: [],   // C12: model arm loaded (its fist holds the weapon), its mesh copies
       weaponHome: new THREE.Vector3(), weaponBase: new THREE.Vector3(),   // weapon node: file position / with grip
-      gripLocal: new THREE.Vector3(), held: false,   // fist grip in the wrist; a model fist holding a gun (layout anchor)
-      aimPitch: c.restPitch, aimInward: c.inward, aimBend: c.elbowBend,   // aiming pose (raise 1) of this arm
-      baseX: 0, baseY: 0, baseZ: c.rootZ, dropY: 0,
+      gripLocal: new THREE.Vector3(), held: false,   // fist grip in the wrist; a model fist holding a gun
+      // [C17] aiming pose (raise 1): shoulder pitch, yaw onto the convergence point, elbow bend (+ guard b), wrist level
+      aimPitch: c.aim.pitch, aimInward: 0, aimBend: c.aim.bend, aimWrist: 0,
+      // [C17] eye -> shoulder joint (file or config), pauldron sphere in shoulder space, guard shifts (m):
+      // root = shoulderAt + shiftA (always) + shiftB x raise (raised pose only, the rest pose stays physical)
+      shoulderAt: new THREE.Vector3(c.shoulder[0] * side, c.shoulder[1], c.shoulder[2]),
+      bound: new THREE.Sphere(new THREE.Vector3(pb.at[0] * side, pb.at[1], pb.at[2]), pb.radius),
+      base: new THREE.Vector3(), shiftA: new THREE.Vector3(), shiftB: new THREE.Vector3(), bendB: 0,
+      // [C17] guard report (dev page): correction amounts (share of the caps 0..1 and m / rad), what holds, anchor NDC
+      guard: { a: 0, aOk: true, b: 0, bOk: true, bCap: false, conflict: false, restHidden: true, x: 0, y: 0,
+        mx: 0, my: 0, fromFile: false, shiftA: 0, shiftB: 0, bend: 0 },
       kick: 0, kickPitch: 0, punchT: -1, flashT: 0, glow: 0, beam: false, spinRate: 0, spinHold: 0,
       lagX: 0, lost: false,
       raise: 0, raiseTarget: 0,   // [C13] drawn raise (0 = hanging .. 1 = aiming) following the sim's arm.raise
@@ -205,17 +230,13 @@ export class ArmsView {
       }
       a.muzzle.position.set(shape.muzzle[0], shape.muzzle[1], shape.muzzle[2]);
     }
-    // held = a model arm with a gun in its fist (C12 QA): own size, aiming pose and placement by the fist (layout)
+    // held = a model arm with a gun in its fist (C12 QA): own gun size (cfg.model.weaponScale)
     const M = this.cfg.model;
     a.held = a.model && !hand && key !== 'shield';
     const sizes = a.held ? M.weaponScale : this.cfg.weaponScale;
     const scale = hand || model ? 1 : (sizes[key] ?? 1);
     a.weapon.scale.setScalar(scale);
     this.gripWeapon(a, key, scale, !model && !hand);
-    const aim = a.held ? M.aim : null;
-    a.aimPitch = aim?.pitch ?? this.cfg.restPitch;
-    a.aimInward = aim?.inward ?? this.cfg.inward;
-    a.aimBend = aim?.bend ?? this.cfg.elbowBend;
     const size = this.cfg.flash.size[key] ?? 0;
     a.flash.scale.set(size, size, size * 1.6);
     a.flash.position.z = -size * 0.6;
@@ -262,6 +283,10 @@ export class ArmsView {
   applyModels(models) {
     this.models = models;
     if (models?.arms) {
+      // [C17] the file's eye: arm roots relative to it (no eye = the config shoulder, like the placeholders)
+      models.arms.updateMatrixWorld(true);
+      const eye = findNode(models.arms, 'eye');
+      if (!eye) console.warn('[crew] arms model has no `eye` node, using COCKPIT_ARMS.shoulder');
       for (const a of this.arms) {
         const src = findNode(models.arms, a.arm.name);
         // the joint chain inside this arm only (names may carry the loader's _<n> suffix, see findNode)
@@ -278,6 +303,11 @@ export class ArmsView {
         }
         a.model = true;
         for (const p of a.placeholders) p.visible = false;
+        if (eye) {
+          src.getWorldPosition(a.shoulderAt).sub(eye.getWorldPosition(_v));
+          a.guard.fromFile = true;
+        }
+        this.modelBound(a, from.shoulder);
       }
     }
     const types = this.arms.map((a) => a.type);
@@ -323,6 +353,31 @@ export class ArmsView {
     }
   }
 
+  /**
+   * [C17] Pauldron sphere of a model arm (shoulder space) for guard a: its `pauldron_bound` Empty (scale = radius; the
+   * second arm's copy loads as pauldron_bound_1), else the bounds of the meshes directly under the file's `shoulder`
+   * (sleeve included, larger = on the safe side). Load time only.
+   */
+  modelBound(a, shoulder) {
+    const b = findNode(shoulder, 'pauldron_bound');
+    if (b && b.parent === shoulder) {
+      a.bound.center.copy(b.position);
+      a.bound.radius = Math.abs(b.scale.x);
+      return;
+    }
+    _box.makeEmpty();
+    for (const child of shoulder.children) {
+      if (!child.isMesh) continue;
+      const g = child.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      child.updateMatrix();
+      _box.union(_box2.copy(g.boundingBox).applyMatrix4(child.matrix));
+    }
+    if (_box.isEmpty()) return;   // keep the placeholder sphere
+    _box.getBoundingSphere(_sphere);
+    a.bound.copy(_sphere);
+  }
+
   /** Team-painted clone of a model material team* (its colour x the team paint; one per source, owned here) */
   teamMaterial(source) {
     if (!this.teamColor || !source.color) return source;
@@ -338,58 +393,188 @@ export class ArmsView {
   // ------------------------------------------------------------------------------------------------ layout
 
   /**
-   * Places both arm roots so the aiming-pose muzzle lands at (aspectBands x, muzzleAt(Type) y + band y) of the view
-   * (call on resize / fov change). A model fist holding a gun (C12 QA) is placed by its grip instead
-   * (cfg.model.gripBands: x / y of the fist), so forearm, fist and gun show above the console. The lowered pose (C13)
-   * is relative to this.
+   * [C17] Assembles both arms from the eye (call on resize / fov change; loadout and model changes call it too): own
+   * camera fov / aspect, arm roots on the real shoulders, the aiming pose onto the convergence point, then the guards
+   * a) pauldron outside the view and b) attack visible above the console, each with its minimal correction (a wins).
+   * The result per arm is in arm.guard (dev page). Never per frame.
    */
   layout() {
-    const c = this.cfg;
     const cam = this.camera;
-    const tanH = Math.tan((cam.fov * Math.PI) / 360);
-    this.aspectBand(c.aspectBands, cam.aspect, this.band);
-    this.aspectBand(c.model.gripBands, cam.aspect, this.gripBand);
+    const ec = this.eyeCamera;
+    ec.fov = cam.fov;
+    ec.aspect = cam.aspect;
+    ec.updateProjectionMatrix();
+    this.tanV = Math.tan((cam.fov * Math.PI) / 360);
+    this.tanW = this.tanV * cam.aspect;
     for (const a of this.arms) {
-      // aiming pose (raise 1), root at the origin: where does the anchor (muzzle / fist grip) end up?
-      a.arm.position.set(0, 0, 0);
-      this.pose(a, 0, 0, 0, 1);
-      a.arm.updateMatrixWorld(true);
-      if (a.held) _v.copy(a.gripLocal).applyMatrix4(a.wrist.matrixWorld);
-      else _v.setFromMatrixPosition(a.muzzle.matrixWorld);
-      this.root.worldToLocal(_v);
-      const z = c.rootZ + _v.z;
-      const hh = -z * tanH;
-      const band = a.held ? this.gripBand : this.band;
-      const atY = a.held ? 0 : (c.muzzleAtType[a.type] ?? c.muzzleAt).y;
-      a.baseX = a.side * band.x * hh * cam.aspect - _v.x;
-      a.baseY = (atY + band.y) * hh - _v.y;
-      a.baseZ = c.rootZ;
-      // lowered: the shoulder pivot goes `clearance` below the view's bottom edge at its depth, so the hanging arm (all
-      // of it below the pivot) stays out of the frame on every aspect ratio / fov / arm model
-      const L = c.lowered;
-      const bottom = (a.baseZ + L.back) * tanH;   // view's bottom edge (y) at the shoulder depth (z < 0)
-      a.dropY = Math.max(0, a.baseY - (bottom - L.clearance));
+      this.layoutArm(a);
       this.place(a, 0, 0, 0, a.raise);
       this.pose(a, 0, a.kick, a.kickPitch, a.raise);
     }
   }
 
-  /** Anchor x and y (shares of the half view) for this aspect ratio from a band table (linear, clamped) -> out.x / out.y */
-  aspectBand(bands, aspect, out) {
-    let lo = bands[0], hi = bands[0];
-    for (const b of bands) {
-      if (b.aspect <= aspect) lo = b;
-      if (b.aspect >= aspect) { hi = b; break; }
-      hi = b;
+  /** [C17] Guard b's console top edge (NDC y, e.g. -1 + 2 x sideHeight x u / h; null = config); re-lays the arms */
+  setConsoleTop(ndcY) {
+    this.consoleTop = ndcY ?? this.cfg.guard.consoleTop;
+    this.layout();
+  }
+
+  /** [C17] Guards on / off (dev page: off = the pure physics, arm.guard still reports what fails) */
+  setGuards(on) {
+    this.guardsOn = !!on;
+    this.layout();
+  }
+
+  /**
+   * [C17] Guards of one arm: the smallest share of a)'s caps that hides the pauldron (rest and aiming pose), then the
+   * smallest share of b)'s caps that shows the raised anchor, stopping where b) would break a)
+   */
+  layoutArm(a) {
+    const G = this.cfg.guard;
+    const g = a.guard;
+    const n = Math.max(1, G.steps);
+    const on = this.guardsOn;
+    this.setGuardB(a, 0);
+    let ta = 0;
+    g.aOk = false;
+    for (let k = 0; k <= n; k++) {
+      ta = k / n;
+      this.setGuardA(a, ta);
+      if (this.boundHidden(a, 0) && this.boundHidden(a, 1)) { g.aOk = true; break; }
+      if (!on) break;
     }
-    const t = hi.aspect > lo.aspect ? clamp((aspect - lo.aspect) / (hi.aspect - lo.aspect), 0, 1) : 0;
-    out.x = lerp(lo.x, hi.x, t);
-    out.y = lerp(lo.y, hi.y, t);
+    if (!g.aOk) ta = on ? 1 : 0;
+    this.setGuardA(a, ta);
+    let tb = 0;
+    g.bOk = false;
+    g.conflict = false;
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      this.setGuardB(a, t);
+      if (k > 0 && !(g.aOk && this.boundHidden(a, 1))) { g.conflict = true; break; }
+      tb = t;
+      if (this.attackVisible(a)) { g.bOk = true; break; }
+      if (!on) break;
+    }
+    this.setGuardB(a, tb);
+    this.attackVisible(a);   // anchor NDC of the chosen pose for the report
+    // muzzle NDC of the raised pose (report; joint matrices are current from attackVisible)
+    _p.copy(a.muzzle.position).applyMatrix4(a.weapon.matrix).applyMatrix4(a.wrist.matrix).applyMatrix4(a.elbow.matrix)
+      .applyMatrix4(a.shoulder.matrix).add(a.arm.position);
+    const md = -_p.z;
+    g.mx = md > this.eyeCamera.near ? _p.x / (md * this.tanW) : NaN;
+    g.my = md > this.eyeCamera.near ? _p.y / (md * this.tanV) : NaN;
+    g.bCap = !g.bOk && !g.conflict && tb >= 1;   // b stopped at its caps (accepted: fist at the console edge)
+    g.restHidden = this.restHidden(a);
+    g.a = ta;
+    g.b = tb;
+    g.shiftA = a.shiftA.length();
+    g.shiftB = a.shiftB.length();
+    g.bend = a.bendB;
+  }
+
+  /** [C17] Guard a) at share t of its caps: the shoulder out / back (rest and raised pose) */
+  setGuardA(a, t) {
+    const G = this.cfg.guard;
+    a.shiftA.set(a.side * G.outMax * t, 0, G.backMax * t);
+    a.base.copy(a.shoulderAt).add(a.shiftA);
+    this.aimPose(a);
+  }
+
+  /** [C17] Guard b) at share t of its caps: elbow up, the shoulder forward / inward (raised pose only) */
+  setGuardB(a, t) {
+    const G = this.cfg.guard;
+    a.shiftB.set(-a.side * G.inwardMax * t, 0, -G.forwardMax * t);
+    a.bendB = G.bendMax * t;
+    this.aimPose(a);
+  }
+
+  /**
+   * [C17] Aiming pose of arm a from its raised root: pitch / bend from the config (+ guard b's bend), yaw from the
+   * shoulder onto the convergence point (tracerConvergeM ahead of the eye), the wrist levels the fist / gun
+   */
+  aimPose(a) {
+    const c = this.cfg;
+    a.aimPitch = c.aim.pitch;
+    a.aimBend = c.aim.bend + a.bendB;
+    const x = a.base.x + a.shiftB.x;
+    const z = a.base.z + a.shiftB.z;   // > 0 = behind the eye
+    a.aimInward = Math.atan2(Math.abs(x), c.tracerConvergeM + z);
+    a.aimWrist = -(a.aimPitch + a.aimBend) * c.aim.wristLevel;
+  }
+
+  /** [C17] Pose arm a at `raise` without motion offsets (layout tests) */
+  testPose(a, raise) {
+    this.place(a, 0, 0, 0, raise);
+    this.pose(a, 0, 0, 0, raise);
+  }
+
+  /** [C17] Is arm a's pauldron sphere wholly outside the view at `raise`? */
+  boundHidden(a, raise) {
+    this.testPose(a, raise);
+    a.shoulder.updateMatrix();
+    _p.copy(a.bound.center).applyMatrix4(a.shoulder.matrix).add(a.arm.position);
+    return this.sphereOutside(_p, a.bound.radius);
+  }
+
+  /**
+   * [C17] Guard b) test: the raised anchor inside the view (edge margin) and aboveConsole over the console top; writes
+   * its NDC into arm.guard.x / y (NaN = behind the near plane)
+   */
+  attackVisible(a) {
+    const G = this.cfg.guard;
+    const g = a.guard;
+    this.testPose(a, 1);
+    this.anchorPoint(a, _p);
+    const d = -_p.z;
+    if (d <= this.eyeCamera.near) { g.x = g.y = NaN; return false; }
+    g.x = _p.x / (d * this.tanW);
+    g.y = _p.y / (d * this.tanV);
+    return Math.abs(g.x) <= 1 - G.edge && g.y <= 1 - G.edge && g.y >= this.consoleTop + G.aboveConsole;
+  }
+
+  /** [C17] Rest pose: elbow, wrist and anchor (spheres of guard.restRadius) all outside the view? (report only) */
+  restHidden(a) {
+    const r = this.cfg.guard.restRadius;
+    this.testPose(a, 0);
+    if (!this.sphereOutside(this.anchorPoint(a, _p), r)) return false;   // also updates the joint matrices
+    _p.setFromMatrixPosition(a.elbow.matrix).applyMatrix4(a.shoulder.matrix).add(a.arm.position);
+    if (!this.sphereOutside(_p, r)) return false;
+    _p.setFromMatrixPosition(a.wrist.matrix).applyMatrix4(a.elbow.matrix).applyMatrix4(a.shoulder.matrix).add(a.arm.position);
+    return this.sphereOutside(_p, r);
+  }
+
+  /**
+   * [C17] Guard b's anchor of arm a in camera space (root local) into out: a model fist's grip (it holds the gun or is
+   * the weapon), else the muzzle. Updates the joint matrices of the current pose.
+   */
+  anchorPoint(a, out) {
+    a.shoulder.updateMatrix();
+    a.elbow.updateMatrix();
+    a.wrist.updateMatrix();
+    a.weapon.updateMatrix();
+    if (a.model && a.type !== 'shield') out.copy(a.gripLocal);
+    else out.copy(a.muzzle.position).applyMatrix4(a.weapon.matrix);
+    return out.applyMatrix4(a.wrist.matrix).applyMatrix4(a.elbow.matrix).applyMatrix4(a.shoulder.matrix).add(a.arm.position);
+  }
+
+  /**
+   * [C17] Sphere (camera space, radius r) wholly outside the view pyramid: beyond one of its side planes or behind the
+   * eye. Conservative (a sphere near a pyramid edge may count as visible).
+   */
+  sphereOutside(p, r) {
+    const cv = 1 / Math.sqrt(1 + this.tanV * this.tanV), sv = this.tanV * cv;
+    const ch = 1 / Math.sqrt(1 + this.tanW * this.tanW), sh = this.tanW * ch;
+    return p.z > r                          // behind the eye
+      || cv * p.y - sv * p.z < -r           // below the bottom edge
+      || -cv * p.y - sv * p.z < -r          // above the top edge
+      || ch * p.x - sh * p.z < -r           // left of the left edge
+      || -ch * p.x - sh * p.z < -r;         // right of the right edge
   }
 
   /**
    * Joint angles of arm a: extra elbow bend, weapon kick (m back) and kick pitch; raise 0 = lowered pose (cfg.lowered),
-   * 1 = aiming pose (restPitch / inward / elbowBend), smoothstep in between (C13)
+   * 1 = aiming pose (aimPitch / aimInward / aimBend / aimWrist from aimPose), smoothstep in between (C13)
    */
   pose(a, bend, kick, kickPitch, raise) {
     const c = this.cfg;
@@ -397,19 +582,20 @@ export class ArmsView {
     const e = smooth(raise);
     a.shoulder.rotation.set(lerp(L.pitch, a.aimPitch, e), a.side * lerp(L.inward, a.aimInward, e), a.side * L.roll * (1 - e));
     a.elbow.rotation.x = lerp(L.bend, a.aimBend, e) + bend;
+    a.wrist.rotation.x = a.aimWrist * e;
     const b = a.weaponBase;
     a.weapon.position.set(b.x, b.y, b.z + kick);
     a.weapon.rotation.x = kickPitch;
   }
 
   /**
-   * Arm root of a: its layout base + offset (x, y, z), moved down (dropY, from layout) / out / back towards the lowered
-   * pose by raise
+   * Arm root of a: the shoulder (base = file / config + guard a) + offset (x, y, z), plus guard b's shift by raise
+   * (the hanging arm stays on the physical shoulder)
    */
   place(a, x, y, z, raise) {
-    const L = this.cfg.lowered;
-    const d = 1 - smooth(raise);
-    a.arm.position.set(a.baseX + x + a.side * L.out * d, a.baseY + y - a.dropY * d, a.baseZ + z + L.back * d);
+    const e = smooth(raise);
+    const s = a.shiftB;
+    a.arm.position.set(a.base.x + s.x * e + x, a.base.y + s.y * e + y, a.base.z + s.z * e + z);
   }
 
   /**
@@ -489,10 +675,15 @@ export class ArmsView {
 
   // ------------------------------------------------------------------------------------------------ frame
 
-  /** The arms follow the world camera (call after the camera's matrixWorld is final for the frame) */
+  /**
+   * The arms follow the world camera (call after the camera's matrixWorld is final for the frame); the own camera of
+   * the arms pass (eyeCamera, [C17]) takes the same pose
+   */
   syncToCamera() {
     this.root.matrix.copy(this.camera.matrixWorld);
     this.root.matrixWorldNeedsUpdate = true;
+    this.eyeCamera.matrixWorld.copy(this.camera.matrixWorld);
+    this.eyeCamera.matrixWorldInverse.copy(this.camera.matrixWorldInverse);
   }
 
   /**

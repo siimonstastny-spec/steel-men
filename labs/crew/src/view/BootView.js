@@ -12,6 +12,14 @@
 //
 // It also publishes the dashboard light level as the CSS variable --smb-lights (0..1) on the container: the HUD / cockpit layers may use
 // it (opacity: var(--smb-lights)) to come on gradually. Removed again in dispose().
+//
+// Block C19: with a 3D cockpit attached (attachScene(view)) the armour is the cockpit model's shutter (view.setShutter 0 open .. 1
+// closed) and the cabin lights / instrument screens come on step by step (view.setCockpitPower); the DOM plates go away (once the
+// arena has drawn its first picture: sceneDrawn()) and the panel becomes see-through text in a corner, so the plates stay visible.
+// Without a scene (dev page, before the arena view exists) the DOM plates are the armour, as before.
+//
+//   bootView.attachScene(arenaView, { onChange: () => { needsDraw = true; }, drawn: false });   // values pushed at once
+//   bootView.sceneDrawn();                                                                    // after the arena's first draw
 import { BOOT_PHASE, BOOT_VIEW } from '../config.js';
 import { effectScale, onGraphicsChange } from '../core/Graphics.js';
 import { BOOT_PART, BOOT_STATE } from '../game/BootSequence.js';
@@ -24,6 +32,7 @@ const CSS = `
 .smb-root { position: absolute; inset: 0; z-index: ${BOOT_VIEW.zIndex}; overflow: hidden; font-family: inherit; color: #e6e9ec;
   font-size: ${BOOT_VIEW.fontPx}px; user-select: none; -webkit-user-select: none; touch-action: none; cursor: pointer; }
 .smb-root[hidden] { display: none; }
+.${BOOT_VIEW.containerClass} ${BOOT_VIEW.hideWhileBooting} { visibility: hidden; }
 .smb-plate { position: absolute; left: 0; right: 0; height: 50.5%; background: ${BOOT_VIEW.shutterColor};
   background-image: repeating-linear-gradient(90deg, rgba(255,255,255,0.03) 0 2px, rgba(0,0,0,0.06) 2px 6px), linear-gradient(180deg, #232930, ${BOOT_VIEW.shutterColor}); will-change: transform; }
 .smb-plate.top { top: 0; border-bottom: 3px solid ${BOOT_VIEW.shutterEdge}; }
@@ -78,6 +87,13 @@ const CSS = `
 .smb-fx-full .smb-root.smb-alarm .smb-alarm-tint, .smb-fx-full.smb-alarm .smb-alarm-tint, .smb-fx-mid.smb-alarm .smb-alarm-tint { animation: smb-alarm 0.7s ease-in-out infinite alternate; }
 @keyframes smb-blink { 0% { opacity: 1; } 100% { opacity: 0.25; } }
 @keyframes smb-alarm { 0% { opacity: 0.2; } 100% { opacity: 1; } }
+.smb-dark .smb-plate { background: ${BOOT_VIEW.darkColor}; background-image: none; border: 0; }
+.smb-3d .smb-plate, .smb-3d .smb-scan { display: none; }
+.smb-3d .smb-panel { left: max(10px, env(safe-area-inset-left)); top: max(8px, env(safe-area-inset-top)); transform: none;
+  width: min(44vw, ${BOOT_VIEW.scenePanelMaxPx}px); gap: 6px; padding: 4px 6px; font-size: 0.85em; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, 0.85); }
+.smb-3d .smb-cols { grid-template-columns: 1fr; gap: 8px; }
+.smb-3d .smb-step { border-left-color: rgba(61, 70, 80, 0.6); }
+.smb-3d .smb-part { background: rgba(10, 12, 15, 0.3); min-height: 0; }
 @media (max-width: 700px) { .smb-cols { grid-template-columns: 1fr; } }
 @media (max-height: 520px) { .smb-panel { gap: 6px; padding: 6px 12px; } .smb-cols { gap: 10px; } .smb-step { padding: 1px 6px; } .smb-part { min-height: 32px; padding: 2px 6px; } .smb-title { font-size: 0.8em; } }
 `;
@@ -94,9 +110,10 @@ export class BootView {
   /**
    * @param {HTMLElement} container  the arena root (the overlay fills it)
    * @param {import('../game/BootSequence.js').BootSequence} boot
-   * @param {{ t?: (key: string, params?: object) => string }} [options]
+   * @param {{ t?: (key: string, params?: object) => string, expectScene?: boolean }} [options]  expectScene (C19): a 3D cockpit will be
+   *   attached (the arena): until then the plates are plain darkness (the cabin is off), not armour - the armour is the 3D shutter
    */
-  constructor(container, boot, { t = (k) => k } = {}) {
+  constructor(container, boot, { t = (k) => k, expectScene = false } = {}) {
     this.container = container;
     this.boot = boot;
     this.t = t;
@@ -109,8 +126,13 @@ export class BootView {
     this.partNodes = [];
     this.partKey = '';
     this.energyDone = false;
+    this.fx = 'full';
+    this.scene = null;                // [C19] 3D cockpit (setShutter / setCockpitPower), null = the DOM plates are the armour
+    this.onSceneChange = null;
+    this.sceneShutter = -1;           // last values pushed to the scene (pushes only on change)
+    this.scenePower = -1;
 
-    const root = el('div', 'smb-root');
+    const root = el('div', expectScene ? 'smb-root smb-dark' : 'smb-root');
     this.root = root;
     root.appendChild(el('style', null, null, CSS));
     this.plateTop = el('div', 'smb-plate top', root);
@@ -143,6 +165,7 @@ export class BootView {
     el('div', 'smb-scan', root);
     el('div', 'smb-alarm-tint', root);
     container.appendChild(root);
+    container.classList.add(BOOT_VIEW.containerClass);   // [C19] the HUD stats under the corner panel hide while the overlay is shown
 
     // tap / any key skips the animation once everything is loaded
     this.onSkip = () => { if (!this.disposed) this.boot.skip(); };
@@ -160,8 +183,53 @@ export class BootView {
   #applyFx() {
     const s = effectScale();
     const fx = s >= BOOT_VIEW.fxFull ? 'full' : (s >= BOOT_VIEW.fxMid ? 'mid' : 'low');
+    this.fx = fx;
     this.root.className = this.root.className.replace(/\bsmb-fx-\w+/g, '').trim();
     this.root.classList.add(`smb-fx-${fx}`);
+  }
+
+  /**
+   * [C19] The 3D cockpit takes over the armour: target.setShutter(0 open .. 1 closed) and target.setCockpitPower(0..1) follow the
+   * sequence from now on (the current values are pushed at once); onChange() is called after every push (the arena redraws).
+   * drawn = the arena has already drawn the cockpit (a new round): the DOM plates go at once, else after sceneDrawn().
+   * @param {{ setShutter: (k: number) => void, setCockpitPower: (k: number) => void }} target  the ArenaView
+   * @param {{ onChange?: () => void, drawn?: boolean }} [o]
+   */
+  attachScene(target, { onChange = null, drawn = false } = {}) {
+    if (this.disposed) return;
+    this.scene = target;
+    this.onSceneChange = onChange;
+    this.sceneShutter = -1;
+    this.scenePower = -1;
+    this.#pushScene(this.boot.model);
+    if (drawn) this.sceneDrawn();
+  }
+
+  /** [C19] The arena has drawn the (closed) 3D cockpit: the DOM plates are no longer needed, the panel turns into corner text */
+  sceneDrawn() {
+    if (this.scene && !this.disposed) this.root.classList.add('smb-3d');
+  }
+
+  /** [C19] Shutter and cabin power of the 3D cockpit from the model (no allocation; pushes only changed values) */
+  #pushScene(m) {
+    const target = this.scene;
+    if (!target) return;
+    let closed = 1 - m.shutter;
+    if (this.fx === 'low' && closed > 0 && closed < 1) {   // fewer redraws: the shutter moves in a few steps, it still opens fully
+      closed = Math.ceil(closed * BOOT_VIEW.lowFxShutterSteps) / BOOT_VIEW.lowFxShutterSteps;
+    }
+    let power = m.lights;
+    if (m.phase === BOOT_PHASE.LOADING) {   // the cabin comes on step by step: share of the steps that are through
+      let through = 0;
+      for (let i = 0; i < m.steps.length; i++) if (m.steps[i].state === BOOT_STATE.DONE || m.steps[i].state === BOOT_STATE.WARN) through++;
+      power = m.steps.length > 0 ? through / m.steps.length : m.lights;
+    }
+    closed = Math.round(closed * BOOT_VIEW.scenePrecision) / BOOT_VIEW.scenePrecision;
+    power = Math.round(power * BOOT_VIEW.scenePrecision) / BOOT_VIEW.scenePrecision;
+    let changed = false;
+    if (closed !== this.sceneShutter) { this.sceneShutter = closed; target.setShutter(closed); changed = true; }
+    if (power !== this.scenePower) { this.scenePower = power; target.setCockpitPower(power); changed = true; }
+    if (changed) this.onSceneChange?.();
   }
 
   #text(node, value) {
@@ -198,8 +266,10 @@ export class BootView {
     const t = this.t;
     const hidden = m.phase === BOOT_PHASE.OPEN;
     this.shownPhase = m.phase;
+    this.#pushScene(m);   // [C19] before hiding: the open state (shutter 0, power 1) reaches the 3D cockpit too
     if (this.root.hidden !== hidden) {
       this.root.hidden = hidden;
+      this.container.classList.toggle(BOOT_VIEW.containerClass, !hidden);   // [C19] HUD stats come back with the open shutter
       if (hidden) { this.container.style.setProperty('--smb-lights', '1'); this.lastLights = 1; }
     }
     if (hidden) return;
@@ -288,8 +358,11 @@ export class BootView {
     window.removeEventListener('keydown', this.onSkip);
     this.offGraphics?.();
     this.container.style.removeProperty('--smb-lights');
+    this.container.classList.remove(BOOT_VIEW.containerClass);   // [C19]
     this.root.remove();
     this.cache.clear();
     this.partNodes = [];
+    this.scene = null;   // [C19] the arena view keeps its last shutter / power (the next sequence or the open cockpit takes over)
+    this.onSceneChange = null;
   }
 }

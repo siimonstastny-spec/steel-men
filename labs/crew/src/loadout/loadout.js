@@ -1,13 +1,15 @@
 // STEEL MEN: Crew - loadouts (block C6): legs + torso + left arm + right arm + faction. Validation, summary of the stats the
 // simulation will get, comparison of two loadouts (workshop), repair of bad data. Pure and deterministic (see catalog.js).
 //
-//   loadout = { faction: 'X', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'KatanaSword.arm' }
+//   loadout = { faction: 'X', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'KatanaSword.arm',
+//               cosmetics?: { head: 'bunny_ears' } }      ([C18] looks only: validation / summary / simulation ignore it)
 //   validateLoadout(catalog, loadout, { owned?: Set | string[] }) -> { ok, errors: [{ code, slot, part? }], warnings: [{ code, factor }] }
 //   summarize(catalog, loadout) -> stats (walk speed, HP per part, weapons, overload, power ...) or null when a part is unknown
-//   compareSummaries(a, b) -> rows for the workshop: { key, a, b, delta, pct, better: 1 | 0 | -1 }
+//   compareSummaries(a, b) -> rows for the workshop: { key, a, b, delta, pct (null = base <= 0 / ~0), better: 1 | 0 | -1 }
 //   repairLoadout(catalog, data, owned) -> a valid loadout built from `data` where possible, else null
 import { LOADOUT_IDS, LOADOUT_SLOTS, SLOT_SECTION, WORKSHOP_UI } from '../config/loadout.js';
 import { availableTo, getPart, partsFor, weaponDps } from './catalog.js';
+import { cleanCosmeticsShape } from '../cosmetics/shape.js';   // [C18] worn cosmetics travel with the loadout (looks only)
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -27,10 +29,14 @@ export const LOADOUT_WARNING = Object.freeze({ OVERLOAD: 'overload' });
 /** A fresh loadout object */
 export const makeLoadout = (faction, legs, torso, armL, armR) => ({ faction, legs, torso, armL, armR });
 
-/** Copy of a loadout holding only its known string fields (garbage becomes null; use validate / repair on it) */
+/** Copy of a loadout holding only its known string fields (garbage becomes null; use validate / repair on it); [C18] worn cosmetics
+ *  { slot: id } go along when there are any (checked in form only - see src/cosmetics/loadout.js; the simulation never reads them) */
 export function copyLoadout(data) {
   const s = (v) => (typeof v === 'string' ? v : null);
-  return { faction: s(data?.faction), legs: s(data?.legs), torso: s(data?.torso), armL: s(data?.armL), armR: s(data?.armR) };
+  const out = { faction: s(data?.faction), legs: s(data?.legs), torso: s(data?.torso), armL: s(data?.armL), armR: s(data?.armR) };
+  const cosmetics = cleanCosmeticsShape(data?.cosmetics);
+  if (cosmetics) out.cosmetics = cosmetics;
+  return out;
 }
 
 export const sameLoadout = (a, b) => !!a && !!b && a.faction === b.faction && LOADOUT_SLOTS.every((s) => a[s] === b[s]);
@@ -179,14 +185,26 @@ export const COMPARE_ROWS = Object.freeze([
   { key: 'power', get: (s) => s.power, good: 1, unit: '' },
 ]);
 
-/** Rows of the change from summary `a` (now) to `b` (with the candidate part): better = +1 green, -1 red, 0 unchanged */
+/**
+ * [C15 fix] A percentage of the change means something only from a positive base: below this base (<= 0, e.g. a negative load
+ * margin, or nearly 0) pct is null and the workshop shows the plain difference. Move to WORKSHOP_UI (config/loadout.js) when touched.
+ */
+const PERCENT_MIN_BASE = 1;
+/** A change smaller than half the last shown decimal is "no change" (rows without a percentage) */
+const NO_CHANGE = 0.5 * 10 ** -WORKSHOP_UI.statPrecision;
+
+/**
+ * Rows of the change from summary `a` (now) to `b` (with the candidate part): better = +1 green, -1 red, 0 unchanged.
+ * pct = % change, or null when the base is not positive enough (PERCENT_MIN_BASE) - then only delta is meaningful.
+ */
 export function compareSummaries(a, b) {
   return COMPARE_ROWS.map((r) => {
     const va = r.get(a);
     const vb = r.get(b);
     const delta = vb - va;
-    const pct = va !== 0 ? (delta / Math.abs(va)) * WORKSHOP_UI.percentScale : (delta === 0 ? 0 : WORKSHOP_UI.percentScale);
-    const better = Math.abs(pct) < WORKSHOP_UI.compareEpsilon ? 0 : Math.sign(delta) * r.good;
+    const pct = va >= PERCENT_MIN_BASE ? (delta / va) * WORKSHOP_UI.percentScale : null;
+    const unchanged = pct !== null ? Math.abs(pct) < WORKSHOP_UI.compareEpsilon : Math.abs(delta) < NO_CHANGE;
+    const better = unchanged ? 0 : Math.sign(delta) * r.good;
     return { key: r.key, a: va, b: vb, delta, pct, better, unit: r.unit };
   });
 }
@@ -227,5 +245,7 @@ export function repairLoadout(catalog, data, owned = null, fallbackFaction = cat
     if (!p) return null;
     out[slot] = p.id;
   }
+  const cosmetics = cleanCosmeticsShape(data?.cosmetics);   // [C18] kept in form; the cosmetics catalog repairs them (src/cosmetics/loadout.js)
+  if (cosmetics) out.cosmetics = cosmetics;
   return out;
 }

@@ -7,13 +7,18 @@
 //
 // Own click handler by delegation (data-hg attributes), so it never clashes with the menu's data-action buttons.
 import { LOADOUT_SLOTS, MECH_PREVIEW } from '../config/loadout.js';
-import { getProgress } from '../core/Profile.js';
+import { getActivePilot, getProgress } from '../core/Profile.js';
 import { getPart } from '../loadout/catalog.js';
 import { summarize } from '../loadout/loadout.js';
 import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { esc, factionName, missionName, money, partName, slotName, summaryHtml, weaponText } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
+import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
+import { awardWorthShowing, xpSummaryHtml } from './PilotXpSummary.js';   // [C15] pilot XP of the mission round
+import { cleanCosmeticsShape } from '../cosmetics/shape.js';                 // [C18] worn cosmetics (row + preview)
+import { getCosmetic } from '../cosmetics/catalog.js';
+import { cosmeticName } from './CosmeticsFormat.js';
 
 export class HangarScreen {
   /**
@@ -59,7 +64,8 @@ export class HangarScreen {
     this.#teardownPreview();
   }
 
-  /** Shows the outcome of a mission round (call before open() / show('hangar')): { mission, reward } from applyMissionResult */
+  /** Shows the outcome of a mission round (call before open() / show('hangar')): { mission, reward } from applyMissionResult,
+   *  [C15] award = the pilot's XP (roundAward, may be null) */
   showResult(info) {
     this.result = info;
     if (this.isOpen) this.#fill();
@@ -78,7 +84,7 @@ export class HangarScreen {
   #build() {
     this.#teardownPreview();
     this.el.innerHTML = `
-      <h2>${t('hangar.title')}</h2>
+      <h2>${t('hangar.title')} <span data-role="pilot"></span></h2>
       <div class="hg-top" data-role="top"></div>
       <div class="hg-body">
         <div class="mech-preview" data-role="preview"></div>
@@ -101,6 +107,7 @@ export class HangarScreen {
   #fill() {
     const q = (role) => this.el.querySelector(`[data-role="${role}"]`);
     const progress = getProgress();
+    q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), this.data?.catalog);   // [C14]
     q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`;
     const err = q('error');
     err.textContent = this.error ? t('hangar.error', { error: this.error }) : '';
@@ -120,15 +127,19 @@ export class HangarScreen {
       const w = slot === 'armL' ? s.weapons[0] : (slot === 'armR' ? s.weapons[1] : null);
       return `<div class="hg-part"><span>${slotName(slot)}</span><b>${part ? esc(partName(part)) : '-'}</b>${i >= 2 ? `<small>${esc(weaponText(w))}</small>` : '<small></small>'}</div>`;
     });
+    // [C18] what the loadout wears (one row, only when anything is worn)
+    const worn = Object.values(cleanCosmeticsShape(progress.active.cosmetics) ?? {}).map((id) => getCosmetic(d.cosmetics, id)).filter(Boolean);
+    if (worn.length > 0) rows.push(`<div class="hg-part"><span>${t('hangar.cosmetics')}</span><b>${worn.map((it) => esc(cosmeticName(it))).join(', ')}</b><small></small></div>`);
     q('parts').innerHTML = rows.join('');
     q('stats').innerHTML = summaryHtml(s);
-    this.#ensurePreview(s.model);
+    this.#ensurePreview(s.model, progress.active.cosmetics ?? null);
   }
 
-  #ensurePreview(model) {
+  #ensurePreview(model, cosmetics = null) {
     const host = this.el.querySelector('[data-role="preview"]');
     if (!host) return;
     this.preview ??= new WorkshopPreview(host);
+    this.preview.setCosmetics(cosmetics);   // [C18]
     this.preview.setModel(model, MECH_PREVIEW.teamColor);
     this.preview.start();
   }
@@ -146,7 +157,8 @@ export class HangarScreen {
       ${lines.join('')}
       ${reward.entryCost > 0 ? `<div class="st-row"><span>${t('hangar.reward.entry')}</span><b class="down">-${money(reward.entryCost)}</b></div>` : ''}
       <div class="st-row total"><span>${t('hangar.reward.total')}</span><b class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${money(net)}</b></div>
-      ${reward.newTier ? `<div class="st-note up">${t('hangar.reward.tier', { tier: reward.newTier })}</div>` : ''}`;
+      ${reward.newTier ? `<div class="st-note up">${t('hangar.reward.tier', { tier: reward.newTier })}</div>` : ''}
+      ${awardWorthShowing(r.award) ? xpSummaryHtml(r.award, this.data?.catalog) : ''}`;
   }
 
   #onClick(e) {

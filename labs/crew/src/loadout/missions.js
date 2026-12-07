@@ -9,6 +9,8 @@
 import { LOADOUT_IDS, ROUND_RESULT } from '../config/loadout.js';
 import { buildBalancePatch, enemyMechId } from './convert.js';
 import { validateLoadout } from './loadout.js';
+import { cleanCosmeticsShape } from '../cosmetics/shape.js';     // [C18] cosmetics of the enemies / the player (looks only)
+import { repairCosmetics } from '../cosmetics/loadout.js';
 
 const ID_RE = /^[a-z0-9_]+$/i;
 const MAX_ENEMIES = 3;
@@ -48,7 +50,11 @@ export function cleanMissions(raw, catalog, rewardDefaults = {}) {
       requires: typeof m.requires === 'string' ? m.requires : null,
       unlockTier: isNum(m.unlockTier) ? Math.round(m.unlockTier) : null,
       reward,
-      enemies: enemies.map((e) => ({ faction: e.faction, legs: e.legs, torso: e.torso, armL: e.armL, armR: e.armR })),
+      // [C18] an enemy may wear cosmetics (looks only; checked in form here, against the cosmetics catalog in buildSession)
+      enemies: enemies.map((e) => {
+        const cosmetics = cleanCosmeticsShape(e.cosmetics);
+        return { faction: e.faction, legs: e.legs, torso: e.torso, armL: e.armL, armR: e.armR, ...(cosmetics ? { cosmetics } : {}) };
+      }),
     });
   }
   // a `requires` that points nowhere makes the mission open (a typo must not lock the game)
@@ -128,8 +134,12 @@ export function computeReward(mission, rawOutcome, { repeat = false } = {}) {
  * `loadout` = the active loadout (null / invalid: the arena keeps the mode's default mech, no balance patch).
  * The balance patch (arenaOptions.balancePatch) holds the player mech + enemy mechs + their weapons: the arena merges it into the
  * loaded balance BEFORE resolveMatch (mergeBalancePatch in convert.js).
+ * [C18] arenaOptions.cosmetics = { <balance mech id>: { slot: id } } of the player and the enemies that wear any (looks only:
+ * resolveMatch and the simulation ignore it; the menu hands it to the view, src/cosmetics/matchCosmetics.js). With
+ * `cosmetics` (the cosmetics catalog) items that are unknown / of another slot / of another faction are dropped; ownership of
+ * the player's items is checked by the workshop when they are put on.
  */
-export function buildSession(catalog, { mission = null, loadout = null, setup = null } = {}) {
+export function buildSession(catalog, { mission = null, loadout = null, setup = null, cosmetics = null } = {}) {
   const entries = [];
   const playerOk = loadout && validateLoadout(catalog, loadout).ok;
   if (playerOk) entries.push({ id: LOADOUT_IDS.playerMech, loadout });
@@ -155,5 +165,13 @@ export function buildSession(catalog, { mission = null, loadout = null, setup = 
   if (playerOk) options.playerMech = LOADOUT_IDS.playerMech;
   const { patch } = buildBalancePatch(catalog, entries);
   if (Object.keys(patch.mechs).length > 0) options.balancePatch = patch;
+  // [C18] who wears what (only mechs that are in the patch: their balance id is what the view looks up)
+  const worn = {};
+  for (const e of entries) {
+    if (!patch.mechs[e.id] || !e.loadout?.cosmetics) continue;
+    const c = cosmetics ? repairCosmetics(cosmetics, e.loadout.cosmetics, { faction: e.loadout.faction }).cosmetics : cleanCosmeticsShape(e.loadout.cosmetics);
+    if (c) worn[e.id] = c;
+  }
+  if (Object.keys(worn).length > 0) options.cosmetics = worn;
   return { arenaMode: mode, arenaOptions: options };
 }

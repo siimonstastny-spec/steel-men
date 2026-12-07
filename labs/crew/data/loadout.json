@@ -5,12 +5,19 @@
   "baseMech": "standard",
 
   "start": {
-    "_comment": "State of a new player: credits, owned parts, tier and the active loadout. Owned parts can be mounted whatever their tier; the tier only gates buying.",
+    "_comment": "State of a new pilot (block C14: the start kit depends on the pilot's faction). credits / tier: every pilot. owned: the parts every faction gets (they stay owned even when saved data lost them). byFaction.<race>: the two T1 weapon arms of the faction (melee + ranged), owned and mounted into the arm slots of armSlots. loadout: legs and torso of every start loadout; as a whole = the start loadout of the default faction (also read by dev/net-test.js). faction: the default faction (repair of broken data, migration of an old profile). Owned parts can be mounted whatever their tier; the tier only gates buying.",
     "credits": 500,
     "tier": 1,
     "faction": "X",
-    "owned": ["Basic.legs", "Basic.torso", "Basic.arm", "KatanaSword.arm", "RocketArm.arm"],
-    "loadout": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" }
+    "owned": ["Basic.legs", "Basic.torso", "Basic.arm"],
+    "loadout": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+    "armSlots": { "ranged": "armL", "melee": "armR" },
+    "byFaction": {
+      "X": { "melee": "KatanaSword.arm", "ranged": "RocketArm.arm" },
+      "Y": { "melee": "HammerHand.arm", "ranged": "GattlingGun.arm" },
+      "Z": { "melee": "ElectroGrip.arm", "ranged": "PlasmaCannon.arm" },
+      "W": { "melee": "LaserRipper.arm", "ranged": "LaserRepeater.arm" }
+    }
   },
 
   "factions": {

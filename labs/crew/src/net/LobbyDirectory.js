@@ -9,7 +9,8 @@
 //   dir.onChange(fn(entries)) -> unsubscribe;  dir.entries() -> [{ key, code, host, mode, a, b, n, max, v, build,
 //                                                                   compatible, full, seenAt }] (sorted, frozen)
 //   dir.state()  'connecting' | 'open' | 'offline';  dir.refresh() (asks the hosts again);  dir.dispose()
-//   const ann = await LobbyAnnouncer.create(getInfo)   // host of a public room; getInfo() -> { code, host, mode, a, b, n }
+//   const ann = await LobbyAnnouncer.create(getInfo)   // host of a public room; getInfo() -> { code, host, mode, f, a, b, n }
+//                                                      // [C20] f 'teams' (a v b) | 'ffa' (a = players, b = 0)
 //                                                      //   or null (nothing to announce now)
 //   ann.update()  (info changed: re-announce, rate limited);  await ann.close()  ('closed' + stop);  ann.dispose()
 //
@@ -22,6 +23,7 @@
 import { NET, NET_DIRECTORY, NET_LOBBY, NET_QUANT } from '../config/net.js';
 import { CREW_VERSION } from '../config/app.js';
 import { cleanId, cleanName } from './security.js';
+import { MATCH_FORMAT, FFA_MIN_MECHS } from '../sim/match.js';
 
 const LIB_URL = new URL(`../../vendor/trystero/${NET.p2p.strategy}.mjs`, import.meta.url).href;
 const SIG_URL = new URL('../../vendor/trystero/noble-secp256k1/index.js', import.meta.url).href;   // Schnorr (Nostr signatures)
@@ -90,20 +92,27 @@ export function validDirectoryCode(code) {
 }
 
 const isSize = (v) => Number.isInteger(v) && v >= 1 && v <= NET_LOBBY.maxTeamSize;
+const isFfaPlayers = (v) => Number.isInteger(v) && v >= FFA_MIN_MECHS && v <= NET_LOBBY.slots;
 
-/** Validated directory entry from untrusted content, or null (pure: also used by the offline tests) */
+/**
+ * Validated directory entry from untrusted content, or null (pure: also used by the offline tests).
+ * [C20] f = match format: 'teams' (a v b; missing = teams, older builds) or 'ffa' (a = players, b = 0); n = humans.
+ */
 export function parseGameEntry(c) {
   if (!c || typeof c !== 'object' || Array.isArray(c) || c.t !== KIND_GAME) return null;
   if (!validDirectoryCode(c.code)) return null;
   if (typeof c.host !== 'string' || c.host.length > NET_DIRECTORY.hostMaxChars) return null;
   const mode = cleanId(c.mode);
-  if (!mode || !isSize(c.a) || !isSize(c.b)) return null;
+  const f = c.f === undefined ? MATCH_FORMAT.TEAMS : c.f;
+  if (!mode || (f !== MATCH_FORMAT.TEAMS && f !== MATCH_FORMAT.FFA)) return null;
+  const ffa = f === MATCH_FORMAT.FFA;
+  if (ffa ? !isFfaPlayers(c.a) || c.b !== 0 : !isSize(c.a) || !isSize(c.b)) return null;
   const max = c.a + c.b;
   if (!Number.isInteger(c.n) || c.n < 1 || c.n > max) return null;
   if (!Number.isInteger(c.v) || c.v < 0 || c.v > NET_DIRECTORY.maxVersion) return null;
   if (typeof c.build !== 'string' || c.build.length > NET_DIRECTORY.buildMaxLength || !BUILD_RE.test(c.build)) return null;
   return {
-    code: c.code, host: cleanName(c.host), mode, a: c.a, b: c.b, n: c.n, max, v: c.v, build: c.build,
+    code: c.code, host: cleanName(c.host), mode, f, ffa, a: c.a, b: c.b, n: c.n, max, v: c.v, build: c.build,
     compatible: c.v === NET_QUANT.version && NET_LOBBY.netModes.includes(mode), full: c.n >= max,
   };
 }
@@ -116,6 +125,7 @@ export function gameContent(info) {
     code: String(info.code ?? ''),
     host: cleanName(info.host),
     mode: String(info.mode ?? ''),
+    f: info.f === MATCH_FORMAT.FFA ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS,   // [C20]
     a: info.a, b: info.b, n: info.n,
     v: NET_QUANT.version,
     build: CREW_VERSION,
@@ -342,7 +352,7 @@ export class LobbyDirectory {
     const rank = (e) => (e.compatible && !e.full ? 0 : 1);
     const list = [...this.map.values()].sort((a, b) => rank(a) - rank(b) || a.host.localeCompare(b.host) || a.code.localeCompare(b.code));
     // only what the list shows: a mere refresh (seenAt / createdAt) must not redraw the list (a click would be lost)
-    const sig = JSON.stringify(list.map((e) => [e.key, e.code, e.host, e.mode, e.a, e.b, e.n, e.v, e.build]));
+    const sig = JSON.stringify(list.map((e) => [e.key, e.code, e.host, e.mode, e.f, e.a, e.b, e.n, e.v, e.build]));
     if (sig === this.sig) return;
     this.sig = sig;
     this.list = Object.freeze(list.map((e) => Object.freeze({ ...e })));

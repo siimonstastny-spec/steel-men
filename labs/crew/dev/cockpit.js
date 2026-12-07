@@ -108,6 +108,7 @@ function rebuild() {
   state.effects = new EffectsView(scene, sim, ARENA_FX, scale, rng);
   state.arms = new ArmsView({ camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale: scale, rng,
     teamColor: MECH_VIEW.modelTeamColors[0] });
+  state.arms.guardsOn = $('guards').checked;   // [C17] laid out by setLoadout / applyModels / resize below
   state.arms.setLoadout(state.weapons);
   if (state.models && $('useModel').checked) state.arms.applyModels(state.models);   // [C12] GLB arms (shared, loaded once)
   for (let i = 0; i < 2; i++) {   // [C13] new loadout: arms hanging, nothing pending
@@ -144,7 +145,8 @@ function resize() {
   camera.updateProjectionMatrix();
   computeControlLayout(w, h, controls(), CONTROL_LAYOUT, layout);
   frame?.layout();
-  state.arms?.layout();
+  // [C17] guard b against the real side-console top of this layout (NDC y; re-lays the arms)
+  state.arms?.setConsoleTop(-1 + (2 * COCKPIT_CONSOLE.sideHeight * layout.u) / Math.max(1, h));
   state.console?.resize(w, h);
 }
 
@@ -287,7 +289,7 @@ function frameLoop(now) {
   const worldCalls = ri.calls;
   if (frame.shutter <= 0) {
     renderer.clearDepth();
-    renderer.render(state.arms.scene, camera);
+    renderer.render(state.arms.scene, state.arms.eyeCamera);   // [C17] own camera, near plane close to the eye
   }
   const armsCalls = ri.calls - worldCalls;
   renderer.clearDepth();
@@ -305,8 +307,32 @@ function frameLoop(now) {
       + `passes: world ${worldCalls} (frame ${frameCalls})  arms ${armsCalls}  console ${consoleCalls}\n`
       + `arms: ${STATS.meshes} meshes, ${STATS.triangles} tris\n`
       + `screens ${s.split ? 'split' : 'centre'}  atlas ${s.canvas.width}x${s.canvas.height} (${s.tier})\n`
-      + `view ${state.w}x${state.h}  u ${Math.round(layout.u)}`;
+      + `view ${state.w}x${state.h}  u ${Math.round(layout.u)}\n`
+      + guardReport(state.arms);
   }
+}
+
+const f2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '--');
+const f3 = (x) => (Number.isFinite(x) ? x.toFixed(3) : '--');
+
+/**
+ * [C17] Guard result per arm (ArmsView arm.guard): shoulder source, a) pauldron outside (share of the caps, shift m),
+ * b) attack visible (share, elbow raise rad, shift m), anchor NDC of the raised pose vs. the console top, rest hidden
+ */
+function guardReport(arms) {
+  const G = COCKPIT_ARMS.guard;
+  let out = `guards ${arms.guardsOn ? 'on' : 'OFF'}  console top ${f2(arms.consoleTop)} (+${G.aboveConsole})`;
+  for (const a of arms.arms) {
+    const g = a.guard;
+    const s = a.shoulderAt;
+    out += `\n${a.arm.name}: shoulder ${g.fromFile ? 'file' : 'config'} (${f3(s.x)}, ${f3(s.y)}, ${f3(s.z)})`
+      + `\n  a) ${g.aOk ? 'ok' : 'FAIL'}  ${g.a > 0 ? `fix ${f2(g.a)} = ${f3(g.shiftA)} m` : 'no fix'}`
+      + `\n  b) ${g.bOk ? 'ok' : g.bCap ? 'at cap' : 'FAIL'}  ${g.b > 0 ? `fix ${f2(g.b)} = bend +${f2(g.bend)} rad, ${f3(g.shiftB)} m` : 'no fix'}`
+      + `${g.conflict ? '  CONFLICT (a wins)' : ''}`
+      + `\n  anchor x ${f2(g.x)} y ${f2(g.y)}  muzzle x ${f2(g.mx)} y ${f2(g.my)}`
+      + `  rest ${g.restHidden ? 'hidden' : 'VISIBLE'}`;
+  }
+  return out;
 }
 
 function bindHold(id, i) {
@@ -362,6 +388,7 @@ async function start() {
   // [C12] arm model (COCKPIT_MODELS); a load error leaves models empty = placeholders
   if (hasCockpitModels(COCKPIT_MODELS)) state.models = await loadCockpitModels(COCKPIT_MODELS);
   $('useModel').addEventListener('change', rebuild);
+  $('guards').addEventListener('change', (e) => state.arms?.setGuards(e.target.checked));   // [C17]
   $('usePartsModel').addEventListener('change', rebuild);
   rebuild();
   state.sim.player.heat = Number($('heat').value) * state.sim.world.heat.max;

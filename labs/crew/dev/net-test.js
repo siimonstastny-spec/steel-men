@@ -12,7 +12,8 @@ import { HostSession, ClientSession, createInterpState, Lobby, createTransport, 
   readStartPayload, startPayload, dataFingerprint, matchFromStart, CONTROL } from '../src/net/index.js';
 import { NetMirror } from '../src/net/NetMirror.js';
 import { ClientPredictor } from '../src/net/ClientPredictor.js';
-import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId } from '../src/net/matchSetup.js';
+import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange } from '../src/net/matchSetup.js';
+import { RESULT } from '../src/sim/match.js';
 import { parseGameEntry, gameContent, validDirectoryCode } from '../src/net/LobbyDirectory.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
 import { PacketWriter, PacketReader, angleToI16, i16ToAngle } from '../src/net/packet.js';
@@ -187,6 +188,9 @@ function compareSnapshot(sim, snap, label) {
     const s = m.stats, q = d.stats;
     if (s.shots !== q.shots || s.hits !== q.hits || s.kills !== q.kills || s.partsDestroyed !== q.partsDestroyed
       || !near(s.damageDealt, q.damageDealt, 0.51) || !near(s.damageTaken, q.damageTaken, 0.51)) errs.push(`mech ${i} stats`);
+    // protocol v6 (C15): stats of the pilot XP
+    if (s.targetsDestroyed !== q.targetsDestroyed || s.partsLegs !== q.partsLegs || s.partsTorso !== q.partsTorso
+      || s.partsArm !== q.partsArm) errs.push(`mech ${i} C15 stats`);
   }
   if (snap.winnerTeam !== sim.winnerTeam) errs.push(`winner team ${snap.winnerTeam} vs ${sim.winnerTeam}`);
   // protocol v4 / v5: the recipient's own weapon timers (and arm raise) bit-exact (its prediction fires on the host's ticks)
@@ -501,6 +505,209 @@ function testTeamMatch() {
   for (const x of [m, a, b]) { x.client.dispose(); x.host.dispose(); }
 }
 
+// ------------------------------------------------------------------ [C20] free for all, player count, bots
+
+// FFA match over the loopback hub (host + 2 clients + bots), the lobby rooms (real Lobby over a loopback hub pumped by
+// a real timer: Lobby's create probe / hello / link probe run on browser timers)
+const FFA_TEST = Object.freeze({ seconds: 30, leaveAt: 12, detSeconds: 10, players: 6, pumpMs: 16, pollMs: 50,
+  lobbyWaitMs: 15000, lobbyLatencyMs: 20 });
+
+const ffaLobbyOf = (players, slotPeers, bots = true) => ({ ...lobbyOf([1, 1], slotPeers), mode: 'ffa', format: 'ffa', players, bots });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(cond, ms) {
+  const end = performance.now() + ms;
+  while (!cond()) {
+    if (performance.now() > end) return false;
+    await sleep(FFA_TEST.pollMs);
+  }
+  return true;
+}
+
+/** Pure setup checks: plan, errors, start payload, game list entry of a free for all / bots off */
+function testFfaSetup() {
+  const range = ffaPlayerRange(data.balance, 'ffa', data.duel);
+  check(!!range && range.min === 2 && range.max === Math.min(NET_LOBBY.slots, data.duel.ffaSpawns.length)
+    && ffaPlayerRange(data.balance, 'duel', data.duel) === null, 'FFA player range from the mode and the arena', range ? `${range.min}-${range.max}` : 'none');
+  const six = planMatch(data.balance, data.duel, ffaLobbyOf(6, { 1: 'c1', 2: 'host', 4: 'c2' }), 'host');
+  const teams = six.ok ? six.match.mechs.map((e) => e.team).join(',') : '';
+  const spawns = six.ok ? six.match.mechs.map((e) => e.spawn).join(',') : '';
+  check(six.ok && six.match.ffa && six.mechs.length === 6 && six.mechs[0].slot === 2 && six.mechs.filter((m) => m.bot).length === 3
+    && teams === '0,1,2,3,4,5' && spawns === '0,1,2,3,4,5' && six.mechs.every((m, i) => m.team === i),
+    'FFA 6 with bots: host = mech 0, own team and spawn per mech, 3 bots', six.ok ? `slots ${six.mechs.map((m) => m.slot).join(',')}` : six.error);
+  const solo = planMatch(data.balance, data.duel, ffaLobbyOf(6, { 1: 'host', 3: 'c1', 5: 'c2' }, false), 'host');
+  check(solo.ok && solo.mechs.length === 3 && solo.mechs.every((m) => !m.bot) && solo.mechs.map((m) => m.slot).join(',') === '1,3,5',
+    'FFA bots off: only the humans play (3 of 6 slots)', solo.ok ? '' : solo.error);
+  const errs = [
+    [ffaLobbyOf(1, { 1: 'host' }), 'net.error.players'],
+    [ffaLobbyOf((range?.max ?? 0) + 1, { 1: 'host' }), 'net.error.players'],
+    [ffaLobbyOf(4, { 1: 'host' }, false), 'net.error.needPlayers'],
+    [{ ...lobbyOf([2, 2], { 1: 'host', 2: 'c1' }), bots: false }, 'net.error.teamEmpty'],
+    [{ ...lobbyOf([1, 1], { 1: 'host' }), format: 'ffa', players: 4 }, 'net.error.mode'],   // duel is a team mode
+    [{ ...ffaLobbyOf(4, { 1: 'host' }), format: 'teams' }, 'net.error.mode'],
+  ];
+  const wrong = errs.filter(([l, key]) => { const p = planMatch(data.balance, data.duel, l, 'host'); return p.ok || p.error !== key; });
+  check(wrong.length === 0, 'bad FFA / bots setups refused with their error', wrong.map(([, k]) => k).join(', '));
+  const twoOne = planMatch(data.balance, data.duel, { ...lobbyOf([2, 2], { 1: 'host', 2: 'c1', 5: 'c2' }), bots: false }, 'host');
+  check(twoOne.ok && twoOne.mechs.length === 3 && twoOne.match.mechs.map((e) => e.team).join(',') === '0,0,1',
+    'teams bots off: 2 v 1 of humans only', twoOne.ok ? '' : twoOne.error);
+  if (!solo.ok) return;
+  // start payload of a free for all without bots
+  const lobby = ffaLobbyOf(6, { 1: 'host', 3: 'c1', 5: 'c2' }, false);
+  const p = startPayload({ seed: 'ffa', lobby, plan: solo, dataHash: dataFingerprint(data.balance, data.duel), hostId: 'host' });
+  const back = readStartPayload(JSON.parse(JSON.stringify(p)));
+  const match = back ? matchFromStart(data.balance, back) : null;
+  check(!!back && back.format === 'ffa' && back.players === 6 && back.bots === false && back.mechs.length === 3
+    && back.mechs.every((m, i) => m.team === i) && !!match && match.ffa
+    && match.mechs.every((e, i) => e.team === solo.match.mechs[i].team && e.spawn === solo.match.mechs[i].spawn),
+    'FFA start payload round trip, the client resolves the same free for all', back ? `${back.mode} ${back.players}, bots ${back.bots}` : 'rejected');
+  check(!!back && matchFromStart(data.balance, { ...back, format: 'teams' }) === null, 'a payload whose format is not the mode\'s does not resolve');
+  const evil = [
+    { ...p, format: 'x' }, { ...p, format: undefined }, { ...p, bots: 'no' }, { ...p, players: 99 }, { ...p, players: 5.5 },
+    { ...p, mechs: [p.mechs[0], { ...p.mechs[1], slot: 7 }, p.mechs[2]] },        // slot 7 > players 6
+    { ...p, mechs: [p.mechs[0], { ...p.mechs[1], peerId: null }, p.mechs[2]] },   // bots off: a bot
+    { ...p, mechs: [p.mechs[0]] },                                                // a single mech
+    { ...p, bots: true },                                                         // bots on: every active slot is a mech
+  ];
+  check(evil.every((e) => readStartPayload(e) === null), 'malformed FFA start payloads are refused', `${evil.length} cases`);
+  // public game list: "FFA 3/6"
+  const base = { t: 'game', code: 'ABCDE', host: 'P', mode: 'ffa', f: 'ffa', a: 6, b: 0, n: 3, v: NET_QUANT.version, build: 'poc-0.3' };
+  const e = parseGameEntry(base);
+  const own = gameContent({ code: 'ABCDE', host: 'Me', mode: 'ffa', f: 'ffa', a: 6, b: 0, n: 3 });
+  const oldTeams = parseGameEntry({ ...base, mode: 'duel', f: undefined, a: 2, b: 2 });
+  check(!!e && e.ffa && e.max === 6 && e.n === 3 && e.compatible && !e.full && !!own && own.f === 'ffa' && !!parseGameEntry(own)
+    && !!oldTeams && !oldTeams.ffa && oldTeams.max === 4, 'FFA game list entry (players n/max), an entry without format = teams',
+    e ? `${e.mode} ${e.n}/${e.max}` : 'rejected');
+  const bad = [{ ...base, b: 1 }, { ...base, a: 1 }, { ...base, a: NET_LOBBY.slots + 1 }, { ...base, f: 'x' }, { ...base, n: 7 }];
+  check(bad.every((x) => parseGameEntry(x) === null), 'malformed FFA game list entries are refused', `${bad.length} cases`);
+}
+
+/** A real lobby over a pumped loopback hub: host + (humans - 1) clients join, get ready, the host starts */
+async function lobbyRoom({ label, humans, host: hostOpts }) {
+  const hub = new LoopbackHub({ latencyMs: FFA_TEST.lobbyLatencyMs, seed: label });
+  const pump = setInterval(() => hub.advance(FFA_TEST.pumpMs), FFA_TEST.pumpMs);
+  const lobbies = [];
+  try {
+    const host = await Lobby.host(hub.transport('host'), { name: 'Host', ...hostOpts });
+    lobbies.push(host);
+    for (let i = 1; i < humans; i++) lobbies.push(await Lobby.join(hub.transport(`c${i}`), host.code, { name: `C${i}` }));
+    for (const c of lobbies.slice(1)) c.setReady(true);
+    const seated = await waitFor(() => host.state.slots.filter((s) => s.peerId).length === humans
+      && host.state.slots.every((s) => !s.peerId || (s.ready && s.linked))
+      && lobbies.every((l) => l.mySlot > 0), FFA_TEST.lobbyWaitMs);
+    if (!seated) return { label, error: 'players not seated / ready / linked' };
+    const got = lobbies.slice(1).map((c) => new Promise((resolve) => { const off = c.on('start', (pl) => { off(); resolve(pl); }); }));
+    const res = host.start({ balance: data.balance, arenaData: data.duel, seed: `seed-${label}` });
+    if (res.error) return { label, error: res.error };
+    const payloads = await Promise.race([Promise.all(got), sleep(FFA_TEST.lobbyWaitMs).then(() => null)]);
+    return { label, res, payloads, ids: lobbies.map((l) => l.selfId), clientStates: lobbies.slice(1).map((l) => l.state) };
+  } catch (err) {
+    return { label, error: String(err?.message ?? err) };
+  } finally {
+    clearInterval(pump);
+    for (const l of lobbies) l.dispose();
+  }
+}
+
+async function testLobbyRooms() {
+  const rooms = [
+    { label: 'FFA 4 humans + 2 bots', humans: 4, host: { mode: 'ffa', format: 'ffa', players: 6, bots: true }, mechs: 6, bots: 2, ffa: true },
+    { label: 'FFA 3 humans, bots off', humans: 3, host: { mode: 'ffa', format: 'ffa', players: 6, bots: false }, mechs: 3, bots: 0, ffa: true },
+    { label: 'teams 3 humans, bots off (2 v 1)', humans: 3, host: { mode: 'duel', format: 'teams', sizes: [2, 2], bots: false },
+      mechs: 3, bots: 0, ffa: false },
+    { label: 'teams 4 humans + 2 bots (3 v 3)', humans: 4, host: { mode: 'duel', format: 'teams', sizes: [3, 3], bots: true },
+      mechs: 6, bots: 2, ffa: false },
+  ];
+  const t0 = performance.now();
+  const results = await Promise.all(rooms.map((r) => lobbyRoom(r)));
+  log(`<span class="dim">     lobby rooms over loopback: ${rooms.length} rooms in ${(performance.now() - t0).toFixed(0)} ms (real timers)</span>`);
+  for (let i = 0; i < rooms.length; i++) {
+    const r = rooms[i], x = results[i];
+    if (x.error || !x.payloads) { check(false, `lobby ${r.label}: start reaches every client`, x.error ?? 'no start on a client'); continue; }
+    const p = readStartPayload(JSON.parse(JSON.stringify(x.res.payload)));
+    const same = x.payloads.every((q) => q && q.seed === p.seed && q.mechs.length === p.mechs.length && q.format === p.format
+      && q.mechs.every((m, k) => m.slot === p.mechs[k].slot && m.peerId === p.mechs[k].peerId));
+    const owners = x.ids.every((id) => p.mechs.some((m) => m.peerId === id));
+    const match = matchFromStart(data.balance, p);
+    const ffaTeams = !r.ffa || (match && match.mechs.every((e, k) => e.team === k));
+    const listed = x.clientStates.every((s) => s && s.format === (r.ffa ? 'ffa' : 'teams') && s.bots === r.host.bots);
+    check(same && owners && !!match && match.ffa === r.ffa && ffaTeams && listed && p.mechs.length === r.mechs
+      && p.mechs.filter((m) => m.bot).length === r.bots && p.bots === r.host.bots,
+      `lobby ${r.label}: every client gets the same start, own mech, ${r.mechs} mechs`,
+      `slots ${p.mechs.map((m) => (m.bot ? `${m.slot}b` : m.slot)).join(',')}, teams ${match ? match.mechs.map((e) => e.team).join(',') : '-'}`);
+  }
+}
+
+/** FFA 6 over the loopback hub: host (slot 1) + c1 (slot 2) + c2 (slot 3) + 3 bots; clients run NetMirror */
+function ffaMatch({ seconds, leaveAt = -1, seed = 'ffa' }) {
+  const hub = new LoopbackHub({ drop: NET_DEBUG.testDropRate, latencyMs: NET_DEBUG.testLatencyMs, jitterMs: NET_DEBUG.testJitterMs, seed });
+  const ids = ['host', 'c1', 'c2'];
+  const chans = ids.map((id) => hub.join(id));
+  const lobby = ffaLobbyOf(FFA_TEST.players, { 1: 'host', 2: 'c1', 3: 'c2' });
+  const plan = planMatch(data.balance, data.duel, lobby, 'host');
+  if (!plan.ok) throw new Error(plan.error);
+  const start = readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed, lobby, plan,
+    dataHash: dataFingerprint(data.balance, data.duel), hostId: 'host' }))));
+  let host = null;
+  host = new HostSession({ balance: data.balance, arena: data.duel, match: plan.match, rules: ARENA_RULES, createBrain,
+    seed: start.seed, mechs: start.mechs, channel: chans[0], selfId: 'host',
+    localCommand: (cmd, tick, i) => pilot(cmd, tick, host.sim.mechs[i], host.sim.mechs[(i + 1) % host.sim.mechs.length], 0.3) });
+  const match = matchFromStart(data.balance, start);
+  const clients = [1, 2].map((k) => {
+    const me = start.mechs.find((m) => m.peerId === ids[k]).mech;
+    const mirror = new NetMirror({ balance: data.balance, arena: data.duel, match, rules: ARENA_RULES, me });
+    const client = new ClientSession({ channel: chans[k], hostId: 'host', hz: HZ, round: start.round,
+      commandSource: (cmd, tick) => { pilot(cmd, tick, mirror.sim.player, mirror.sim.mechs[0], 1.1 * k); mirror.predict(cmd, tick); } });
+    return { id: ids[k], me, mirror, client, ch: chans[k], events: 0, left: false };
+  });
+  const frame = NET_DEBUG.testFrameMs, dt = frame / 1000;
+  const frames = Math.round(seconds * 1000 / frame);
+  let remoteSeen = false;
+  for (let f = 0; f < frames; f++) {
+    const t = f * dt;
+    hub.advance(frame);
+    host.update(dt);
+    for (const c of clients) {
+      if (c === clients[1] && leaveAt >= 0 && t >= leaveAt) {
+        if (!c.ch.closed) c.ch.leave();
+        c.left = true;
+        continue;
+      }
+      c.client.update(dt);
+      c.mirror.update(c.client, dt);
+      c.events += c.mirror.sim.events.count;
+    }
+    if (host.controls[clients[1].me] === CONTROL.REMOTE) remoteSeen = true;
+  }
+  return { hub, host, clients, plan, start, match, remoteSeen };
+}
+
+function testFfaMatch() {
+  const t0 = performance.now();
+  const m = ffaMatch({ seconds: FFA_TEST.seconds, leaveAt: FFA_TEST.leaveAt });
+  log(`<span class="dim">     loopback FFA 6 (3 humans + 3 bots): ${FFA_TEST.seconds} s simulated in ${(performance.now() - t0).toFixed(0)} ms</span>`);
+  const [c1, c2] = m.clients;
+  const teams = m.host.sim.mechs.map((x) => x.team).join(',');
+  check(m.host.sim.mechs.length === FFA_TEST.players && m.match.ffa && teams === '0,1,2,3,4,5' && c1.me === 1 && c2.me === 2,
+    'FFA 6: one team per mech, clients own mechs 1 and 2', `teams ${teams}, controls ${m.host.controls.join(',')}`);
+  check(m.host.controls[c1.me] === CONTROL.REMOTE && [3, 4, 5].every((i) => m.host.controls[i] === CONTROL.AI),
+    'FFA: the bots are AI-driven, the remaining client drives its own mech');
+  check(m.remoteSeen && c2.left && m.host.controls[c2.me] === CONTROL.AI && !m.host.clients.get('c2').connected,
+    'FFA: a client that left is taken over by a bot');
+  const s = c1.client.latest;
+  const sim = c1.mirror.sim;
+  let statsOk = !!s && s.mechCount === FFA_TEST.players;
+  for (let i = 0; statsOk && i < sim.mechs.length; i++) if (sim.mechs[i].stats.shots !== s.mechs[i].stats.shots) statsOk = false;
+  check(statsOk && sim.player === sim.mechs[c1.me] && sim.player.team === c1.me && sim.stats === sim.player.stats && c1.events > 0,
+    'FFA mirror: snapshots of all 6 mechs, own mech = own team, per-mech stats (XP from the own mech)', s ? `${c1.events} events` : 'no snapshot');
+  const expected = !s || s.winnerTeam < 0 ? RESULT.NONE : (s.winnerTeam === c1.me ? RESULT.WIN : RESULT.LOSE);
+  check(!!s && sim.result === expected && sim.winnerTeam === s.winnerTeam,
+    'FFA mirror: round result from the own mech\'s side (winner = WIN, the others LOSE)', s ? `winner ${s.winnerTeam}, client result ${sim.result}` : '');
+  const a = ffaMatch({ seconds: FFA_TEST.detSeconds }), b = ffaMatch({ seconds: FFA_TEST.detSeconds });
+  check(a.host.sim.stateHash() === b.host.sim.stateHash(), 'FFA loopback match is deterministic');
+  for (const x of [m, a, b]) { for (const c of x.clients) c.client.dispose(); x.host.dispose(); }
+}
+
 // ------------------------------------------------------------------ [C7d] link failures
 
 /**
@@ -776,8 +983,8 @@ async function runOffline() {
     data.catalog = (await loadLoadoutData()).catalog;
     data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
   } catch (e) { console.error('workshop data', e); }
-  const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testLoadouts,
-    testLoopback, testBigMatch, testTeamMatch, testArmRaise, testLinkOutage, testLinkProbe, testForbidden];
+  const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
+    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testLobbyRooms, testArmRaise, testLinkOutage, testLinkProbe, testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }
   }

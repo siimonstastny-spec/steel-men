@@ -267,5 +267,20 @@ export const partsFor = (catalog, faction, section) => catalog.bySection[section
 /** Part by id or null */
 export const getPart = (catalog, id) => (typeof id === 'string' ? (catalog.parts[id] ?? null) : null);
 
+/**
+ * [C14] Start kit of a new pilot of the faction (data/loadout.json `start`): { faction, owned: [part ids], loadout, arms: { melee,
+ * ranged } }. owned = the parts of every faction + the two weapon arms of the faction; loadout = start legs / torso with the
+ * faction's arms in start.armSlots. Unknown faction = the default faction; unknown part ids are left out of `owned`.
+ */
+export function startKit(catalog, faction) {
+  const s = catalog.config.start;
+  const f = catalog.factions[faction] ? faction : s.faction;
+  const arms = s.byFaction?.[f] ?? {};
+  const loadout = { faction: f, legs: s.loadout.legs, torso: s.loadout.torso, armL: s.loadout.armL, armR: s.loadout.armR };
+  for (const [role, slot] of Object.entries(s.armSlots ?? {})) if (typeof arms[role] === 'string') loadout[slot] = arms[role];
+  const owned = [...new Set([...s.owned, ...Object.values(arms)])].filter((id) => getPart(catalog, id));
+  return { faction: f, owned, loadout, arms };
+}
+
 /** RTS model type drawn for a faction (data/models.json mechTypes id) */
 export const modelTypeOf = (catalog, faction) => catalog.factions[faction]?.model ?? catalog.config.fallbackModel;

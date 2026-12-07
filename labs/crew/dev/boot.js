@@ -56,6 +56,17 @@ const log = (text, cls = '') => {
   status.scrollTop = status.scrollHeight;
 };
 
+// [C19] stand-in for the arena view: setShutter(0 open .. 1 closed) / setCockpitPower(0..1), as BootView.attachScene drives them
+let mock3d = false;
+const mockPlates = stage.querySelectorAll('.mock3d');
+const MOCK_SCENE = {
+  setShutter(k) {
+    mockPlates[0].style.transform = `translateY(${-(1 - k) * 100}%)`;
+    mockPlates[1].style.transform = `translateY(${(1 - k) * 100}%)`;
+  },
+  setCockpitPower(k) { stage.style.setProperty('--mock-power', String(k)); },
+};
+
 // -------------------------------------------------------------------------------------------------- scenarios (simulated loading)
 
 let boot = null;
@@ -79,6 +90,7 @@ function start(name, { net = false, plan }) {
   boot = new BootSequence({ net, onSound: (id) => log(`  sound: ${id}`) });
   boot.setDiagnostics(DIAGNOSTICS);
   view = new BootView(stage, boot, { t });
+  if (mock3d) view.attachScene(MOCK_SCENE, { drawn: true });   // [C19] the stand-in 3D shutter is the armour, the panel turns into corner text
   const mine = boot;
   boot.finish().then((ok) => log(`  finish() -> ${ok}`, ok ? 'ok' : ''), (e) => log(`  finish() rejected: ${e.message}`, 'bad'));
   for (const p of plan) {
@@ -124,6 +136,12 @@ for (const [label, fn] of SCENARIOS) addButton(label, fn);
 bar.appendChild(Object.assign(document.createElement('span'), { className: 'sep' }));
 for (const [label, reason] of SHUTDOWNS) addButton(label, () => shutdown(reason));
 bar.appendChild(Object.assign(document.createElement('span'), { className: 'sep' }));
+addButton('3D clona: vyp', (e) => {   // [C19] the next start uses the stand-in 3D shutter
+  mock3d = !mock3d;
+  stage.classList.toggle('mock3d-on', mock3d);
+  e.currentTarget.textContent = mock3d ? '3D clona: zap' : '3D clona: vyp';
+  log(`> 3D clona ${mock3d ? 'zapnuta' : 'vypnuta'} (platí od dalšího spuštění)`);
+});
 addButton('Samotest logiky', () => runSelfTest());
 addButton('Uklidit (dispose)', () => { stop(); log('> dispose: overlay a posluchači pryč'); });
 
