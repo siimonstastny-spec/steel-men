@@ -351,8 +351,12 @@ async function runSelfTest() {
     for (const [key, l] of Object.entries(COCKPIT_LAYOUTS)) {
       check(`layout ${key}: has a shutter kind`, typeof l.shutter?.kind === 'string');
       s.setShutterTiming(l.shutter);
-      check(`layout ${key}: today's times kept`, s.timing.shutterSeconds === T.shutterSeconds
-        && s.timing.skipShutterSeconds === T.skipShutterSeconds && s.timing.shutterCloseSeconds === T.shutterCloseSeconds);
+      // [C44 QA] a layout may set its own times (Mars openSeconds 1.2); the others keep today's
+      const sh = l.shutter ?? {};
+      check(`layout ${key}: its times (else today's)`, s.timing.shutterSeconds === (sh.openSeconds ?? T.shutterSeconds)
+        && s.timing.skipShutterSeconds === (sh.skipSeconds ?? T.skipShutterSeconds)
+        && s.timing.shutterCloseSeconds === (sh.closeSeconds ?? T.shutterCloseSeconds),
+      `open ${s.timing.shutterSeconds}, skip ${s.timing.skipShutterSeconds}, close ${s.timing.shutterCloseSeconds}`);
     }
     s.setShutterTiming({ kind: 'test', openSeconds: 0.5 });
     STEP_IDS.filter((id) => id !== 'link').forEach((id) => s.done(id));

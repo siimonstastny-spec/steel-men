@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – zkušební profil (dev)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; max-width: 980px; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    a { color: #8fb8e0; }
+    .warn { border: 1px solid #f0b46f; background: #3a2c1b; color: #ffd9a8; padding: 10px 12px; margin: 0 0 16px; }
+    fieldset { border: 1px solid #3a3f44; margin: 0 0 12px; padding: 8px 12px; }
+    legend { color: #9aa4ad; padding: 0 4px; }
+    label { margin-right: 14px; white-space: nowrap; }
+    input[type=text], input[type=number], select { background: #101214; color: #e6e9ec; border: 1px solid #4a5056; padding: 3px 6px; font: inherit; }
+    input[type=number] { width: 9em; }
+    .pilot-row { margin: 4px 0; }
+    button { background: #2c3237; color: #e6e9ec; border: 1px solid #5a6168; padding: 5px 12px; font: inherit; cursor: pointer; margin-right: 8px; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    textarea { width: 100%; box-sizing: border-box; height: 7.5em; background: #101214; color: #cfe3cf; border: 1px solid #4a5056;
+      font: 12px/1.4 ui-monospace, Consolas, monospace; word-break: break-all; resize: vertical; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8e0; } .muted { color: #9aa4ad; }
+    #summary { margin: 8px 0; }
+    #summary li { margin: 2px 0; }
+    #selftest { white-space: pre-wrap; border-top: 1px solid #3a3f44; padding-top: 8px; margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <h1>STEEL MEN: Crew – zkušební profil (vývojový nástroj, blok C42)</h1>
+  <div class="warn" id="warning">
+    <b>Pozor:</b> „Použít v tomto prohlížeči“ nahradí piloty a kosmetiku v tomto prohlížeči (předchozí stav vrátí Nastavení → Profil →
+    Vrátit předchozí postup). Úspěchy se v kódu nepřenášejí, ale hra po importu odemkne úspěchy ze stavu profilu (všechny mise,
+    Sběratel, při rekordu vlny Obrany i úspěchy Obrany), protože je počítá zpětně, a ty se už nezamknou ani po „Vrátit předchozí postup“.
+    Zkušební kód proto načítej v jiném prohlížeči nebo v anonymním okně.
+  </div>
+  <p class="muted">Stránka jen sestaví přenosový kód (jako Nastavení → Profil → Kopírovat), nic neukládá, dokud nestiskneš
+    „Použít v tomto prohlížeči“. Kód se do hry vkládá v Nastavení → Profil → Načíst. <a href="../index.html">Zpět do hry</a></p>
+
+  <form id="form" autocomplete="off" onsubmit="return false">
+    <fieldset>
+      <legend>Piloti</legend>
+      <label>Počet <select id="pilot-count"><option value="1">1</option><option value="2">2</option></select></label>
+      <div class="pilot-row" data-pilot="0">
+        Pilot 1: <label>jméno <input type="text" id="name-0" maxlength="16"></label>
+        <label>frakce <select id="faction-0"></select></label>
+      </div>
+      <div class="pilot-row" data-pilot="1">
+        Pilot 2: <label>jméno <input type="text" id="name-1" maxlength="16"></label>
+        <label>frakce <select id="faction-1"></select></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Úroveň</legend>
+      <label><input type="radio" name="level" value="max" checked> maximální (<span id="max-level">?</span>)</label>
+      <label><input type="radio" name="level" value="custom"> úroveň <input type="number" id="level" min="1" step="1"></label>
+    </fieldset>
+    <fieldset>
+      <legend>Díly</legend>
+      <label><input type="radio" name="parts" value="all" checked> všechny díly frakce z katalogu</label>
+      <label><input type="radio" name="parts" value="start"> jen startovní sada</label>
+    </fieldset>
+    <fieldset>
+      <legend>Mise</legend>
+      <label><input type="radio" name="missions" value="all" checked> všechny splněné + nejvyšší stupeň dílů z misí</label>
+      <label><input type="radio" name="missions" value="none"> nic splněno</label>
+    </fieldset>
+    <fieldset>
+      <legend>Ostatní</legend>
+      <label>Kredity <input type="number" id="credits" min="0" step="1"></label>
+      <label>Rekord vlny Obrany <input type="number" id="defense-wave" min="0" step="1"></label>
+      <br>
+      Kosmetika:
+      <label><input type="radio" name="cosmetics" value="all" checked> vše z data/cosmetics.json</label>
+      <label><input type="radio" name="cosmetics" value="none"> nic</label>
+      <div class="muted">Dovednosti: zatím žádné (skills: {}, blok C16 ještě není). Úspěchy: v kódu nejsou.</div>
+    </fieldset>
+  </form>
+
+  <div id="status" class="muted">Načítám data…</div>
+  <textarea id="code" readonly placeholder="Tady bude přenosový kód"></textarea>
+  <div>
+    <button type="button" id="copy" disabled>Kopírovat</button>
+    <button type="button" id="apply" disabled>Použít v tomto prohlížeči</button>
+    <span id="length" class="muted"></span>
+  </div>
+  <div id="copy-msg" class="muted"></div>
+  <ul id="summary"></ul>
+  <div id="apply-msg"></div>
+
+  <div id="selftest" class="muted">Selftest běží…</div>
+  <script type="module" src="./test-profile.js"></script>
+</body>
+</html>

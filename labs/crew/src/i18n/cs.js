@@ -232,6 +232,10 @@ export default {
   'arena.glass.energy': 'Energie',
   'arena.glass.kmh': 'km/h',
   'arena.glass.cloak': 'Maskování',
+  // [C41] Mercury glass HUD / shield console screens
+  'arena.glass.armor': 'Pancíř',
+  'arena.glass.legsTorso': 'Nohy · trup',
+  'arena.glass.range': '{target} · {m} m',
   'arena.hud.targets': 'Terče',
   'arena.hud.kills': 'Zničeno',
   'arena.hud.timeLeft': 'Zbývá',   // [C20]

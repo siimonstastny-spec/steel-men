@@ -15,22 +15,47 @@
 // = radar, holoCamo = the cloak outline, dim (the simulation has no cloak, no jump charges: nothing invented). The
 // energy split is shown by the capsule's 3D core; its drag area uses the core triangle (corners = the ring centres).
 // Every update (all modes, also 'off') writes screens.readout for the 3D cockpit lights.
+// Block C41: the Mercury shield console's four opaque screens (screens.mode 'shield', COCKPIT_SHIELD_SCREENS) with
+// chamfered inner outlines: shL = both arms (label + charge beam with a bright head), shR = chevron speed ladder (km/h)
+// + the legs / torso twist tape, shRadar = rhombus radar, shMech = the own mech parts by state. The energy split is
+// shown by the console's 3D prism (drag area = its triangle). readout also gets the heat share and the arms' charge.
+// Block C44: the Mars heavy console's CRTs + roller counter (screens.mode 'heavy', COCKPIT_HEAVY_SCREENS; drawn in
+// cockpit/heavyScreens.js): square radar, mech parts + armour share, hammer readiness blocks, heat blocks, the counter
+// digits (ammo of the arm with a magazine). The energy split is shown by the console's 3D triangle. readout gets the
+// speed share (the Mars speed dial).
 
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK, lockWeapon } from '../../sim/lock.js';
 // [C25] Defense on the radar: monsters (boss bigger), the building (square), open portals (rings), the locked monster
 import { MONSTER_LOCK } from '../../sim/monsterRef.js';
-import { COCKPIT_CAMO_FIGURE, COCKPIT_CAPSULE, DEFENSE_HUD } from '../../config.js';
+import { COCKPIT_CAMO_FIGURE, COCKPIT_CAPSULE, COCKPIT_HEAVY, COCKPIT_SHIELD, DEFENSE_HUD } from '../../config.js';
 import { openPortalMask, portalIsOpen } from '../portalState.js';
-import { camoFigurePath, litOf, missileReadout } from './hudValues.js';
+import { armorShare, camoFigurePath, litOf, missileReadout } from './hudValues.js';
+import {
+  drawHeavyDigit, drawHeavyHammer, drawHeavyHeat, drawHeavyMech, drawHeavyRadar, heavyArms,
+} from './heavyScreens.js';   // [C44]
 
 const LOCK_KEYS = ['arena.lock.none', 'arena.lock.search', 'arena.lock.locked'];
 const SQRT3_2 = Math.sqrt(3) / 2;
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 const EVEN = 1 / 3;
-const SCREEN = { heat: 0, tri: 1, mid: 2, radar: 3, weapons: 4, holoL: 5, holoR: 6, holoRadar: 7, holoCamo: 8 };
-const SCREEN_COUNT = 9;
+const SCREEN = { heat: 0, tri: 1, mid: 2, radar: 3, weapons: 4, holoL: 5, holoR: 6, holoRadar: 7, holoCamo: 8,
+  shL: 9, shR: 10, shRadar: 11, shMech: 12,   // [C41] shield screens
+  hvRadar: 13, hvMech: 14, hvHammer: 15, hvHeat: 16, hvDigits: 17 };   // [C44] heavy screens (the digits together)
+const SCREEN_COUNT = 18;
+
+/**
+ * [C41] Charge 0..1 of an arm (readiness: reload progress, 0 while overheated, the cooldown otherwise; 0 when lost) -
+ * the same rule as armSignature's fill
+ */
+function armCharge(arm, overheated) {
+  if (!arm.alive) return 0;
+  const w = arm.weapon;
+  if (arm.reloadTimer > 0) return 1 - arm.reloadTimer / w.reloadTime;
+  if (overheated) return 0;
+  return w.fireInterval > 0 ? 1 - Math.max(0, arm.cooldown) / w.fireInterval : 1;
+}
 
 /** [C37] Any screen dirty (no allocation) */
 function anyDirty(d) {
@@ -136,10 +161,46 @@ export class InstrumentPainter {
       this.camoK = k;
       this.camoDash = cc.camo.dash.map((x) => x * k);
     }
+    // [C41] shield profile: fonts per screen height, the prism's drag triangle, the radar palette
+    const sc = screens.shieldCfg;
+    this.sc = sc;
+    this.shFonts = {};
+    this.triPrism = coreGeometry(COCKPIT_SHIELD.coreArcDeg, COCKPIT_SHIELD.coreTri);
+    if (sc) {
+      for (const id of sc.order) {
+        const r = screens.shieldAtlas[id];
+        const px = (share) => Math.max(1, Math.round(share * r.h));
+        this.shFonts[id] = { font: `600 ${px(sc.labelSize)}px ${sc.fontFamily}`, value: `600 ${px(sc.valueSize)}px ${sc.fontFamily}` };
+      }
+      this.shPal = { ...this.cfg, radarRing: sc.radar.ring, radarMe: sc.radar.me, radarEnemy: sc.red, radarFriend: sc.light };
+    }
+    // [C44] heavy profile: fonts per screen height (one for the counter digits), the triangle's drag corners, the radar
+    // palette, the scan line step of the tier, which arms the counter / hammer screen show
+    const hc = screens.heavyCfg;
+    this.hc = hc;
+    this.hvFonts = {};
+    this.hvDigitFont = '';
+    this.hvScan = 0;
+    this.hvArms = { counter: -1, hammer: -1 };
+    this.squareClamp = false;    // [C44] radarPoint clamps to the square (heavy radar)
+    this.triHeavy = coreGeometry(COCKPIT_HEAVY.coreArcDeg, COCKPIT_HEAVY.coreTri);
+    if (hc) {
+      for (const id of hc.order) {
+        const r = screens.heavyAtlas[id];
+        const px = (share) => Math.max(1, Math.round(share * r.h));
+        this.hvFonts[id] = { font: `600 ${px(hc.labelSize)}px ${hc.fontFamily}`, value: `600 ${px(hc.valueSize)}px ${hc.fontFamily}` };
+      }
+      const dr = screens.heavyAtlas[hc.digits[0]];
+      this.hvDigitFont = `600 ${Math.max(1, Math.round(hc.digit.size * dr.h))}px ${hc.fontFamily}`;
+      this.hvScan = hc.scanlines[screens.tier] ?? 0;
+      this.hvPal = { ...this.cfg, radarRing: hc.radar.ring, radarMe: hc.radar.me, radarEnemy: hc.radar.enemy, radarFriend: hc.light };
+    }
     const up = (s) => String(s).toLocaleUpperCase();
     this.textUp = {
       heat: up(this.text.heat), overheat: up(this.text.overheat), shield: up(this.text.shield),
       lost: up(this.text.lost), reloading: up(this.text.reloading), kmh: t('arena.glass.kmh'),
+      legsTorso: up(t('arena.glass.legsTorso')),   // [C41]
+      armor: up(t('arena.glass.armor')),           // [C44]
     };
     this.applyTri(this.triPanel);
     this.mode = '';
@@ -165,6 +226,8 @@ export class InstrumentPainter {
     this.fontBold = `bold ${px(c.labelSize)}px ${c.font}`;
     this.fontValue = `${px(c.valueSize)}px ${c.font}`;
 
+    this.rhombus = false;        // [C41] radarPoint clamps to the rhombus (shield radar)
+    this.padX = 0; this.padY = 0;   // [C41] content margins of the shield screen being drawn
     this.dirty = new Uint8Array(SCREEN_COUNT);
     this.lastDraw = -Infinity;
     this.reset();
@@ -180,7 +243,7 @@ export class InstrumentPainter {
   /** Forget cached values (new round): everything repaints */
   reset() {
     this.v = { heat: -1, hot: null, kx: -1, ky: -1, dx: -1, dy: -1, ps: -1, pw: -1, pm: -1, sh: -1, cap: -1,
-      radar: -1, lock: -1, lockFill: -1, mready: -1, mtotal: -1, kmh: -1 };
+      radar: -1, lock: -1, lockFill: -1, mready: -1, mtotal: -1, kmh: -1, twist: 1e9, hvAmmo: -2, armor: -1 };   // [C44] hvAmmo, armor
     this.partState.fill(-1);
     this.armSig.fill(-1);
     this.dirty.fill(1);
@@ -216,16 +279,28 @@ export class InstrumentPainter {
     if (scr.modeVersion !== this.modeVersion) {   // [C32] the console switched profile: everything repaints
       this.modeVersion = scr.modeVersion;
       this.mode = scr.mode;
-      this.applyTri(this.mode === 'mask' && this.triMask ? this.triMask : this.mode === 'capsule' ? this.triCore : this.triPanel);
+      this.applyTri(this.mode === 'mask' && this.triMask ? this.triMask : this.mode === 'capsule' ? this.triCore
+        : this.mode === 'shield' ? this.triPrism : this.mode === 'heavy' ? this.triHeavy : this.triPanel);   // [C41] prism, [C44] triangle
       this.dirty.fill(1);
     }
     const sim = this.sim;
     const p = sim.player;
-    // [C37] values for the 3D cockpit lights (Venus ear gauges, energy core), in every mode
+    // [C37] values for the 3D cockpit lights (Venus ear gauges, energy core; [C41] Mercury slats, prism, mask dots), in
+    // every mode
     const rd = scr.readout;
     if (rd) {
       rd.shield = p.shield / this.shieldTop;
       rd.energyShield = p.energy.shield; rd.energyWeapons = p.energy.weapons; rd.energyMove = p.energy.move;
+      rd.heat = p.heat / sim.world.heat.max;
+      rd.speed = p.def.sprintSpeed > 0 ? Math.min(1, Math.abs(p.speed) / p.def.sprintSpeed) : 0;   // [C44]
+      const ch = rd.armCharge;
+      if (ch) {
+        ch[0] = 0; ch[1] = 0;
+        for (let i = 0; i < p.arms.length; i++) {
+          const mi = p.arms[i].mount.index;
+          if (mi >= 0 && mi < ch.length) ch[mi] = armCharge(p.arms[i], p.overheated);
+        }
+      }
     }
     if (this.mode === 'off') return;              // [C32] no console: the glass HUD shows the instruments
     const hud = this.hud;
@@ -270,11 +345,13 @@ export class InstrumentPainter {
 
     const mask = this.mode === 'mask';
     const capsule = this.mode === 'capsule';   // [C37]
+    const shield = this.mode === 'shield';     // [C41]
+    const heavy = this.mode === 'heavy';       // [C44]
     if (mask) {   // [C32] weapons screen: ready missiles + per arm state / ammo / readiness (quantised)
       const m = missileReadout(p, this.missiles);
       if (m.ready !== v.mready || m.total !== v.mtotal) { v.mready = m.ready; v.mtotal = m.total; d[SCREEN.weapons] = 1; }
     }
-    if (mask || capsule) {
+    if (mask || capsule || shield || heavy) {
       for (let i = 0; i < p.arms.length; i++) {
         const sig = this.armSignature(p.arms[i], p.overheated);
         if (sig !== this.armSig[i]) { this.armSig[i] = sig; d[SCREEN.weapons] = 1; }
@@ -288,10 +365,45 @@ export class InstrumentPainter {
       if (d[SCREEN.radar]) d[SCREEN.holoRadar] = 1;
       d[SCREEN.heat] = d[SCREEN.tri] = d[SCREEN.mid] = d[SCREEN.radar] = d[SCREEN.weapons] = 0;
     }
+    if (shield) {   // [C41] arms, speed + twist, radar, mech parts; heat / tri / lock rows are shown by the 3D cockpit / glass
+      const kmh = Math.round(Math.abs(p.speed) * this.sc.kmhPerMs);
+      const tw = p.def.twistMax > 0 ? Math.round((p.twist / p.def.twistMax) * this.sc.twist.steps) : 0;
+      if (kmh !== v.kmh || tw !== v.twist) { v.kmh = kmh; v.twist = tw; d[SCREEN.shR] = 1; }
+      if (d[SCREEN.weapons]) d[SCREEN.shL] = 1;
+      if (d[SCREEN.radar]) d[SCREEN.shRadar] = 1;
+      if (d[SCREEN.mid]) d[SCREEN.shMech] = 1;
+      d[SCREEN.heat] = d[SCREEN.tri] = d[SCREEN.mid] = d[SCREEN.radar] = d[SCREEN.weapons] = 0;
+    }
+    if (heavy) {   // [C44] radar, mech + armour, hammer blocks, heat blocks, counter; tri / lock rows are the 3D cockpit's / glass'
+      const ha = heavyArms(p, this.hvArms);
+      const ca = ha.counter >= 0 ? p.arms[ha.counter] : null;
+      const ammo = ca && ca.alive ? ca.ammo : -1;
+      if (ammo !== v.hvAmmo) { v.hvAmmo = ammo; d[SCREEN.hvDigits] = 1; }
+      const ar = Math.round(armorShare(p) * PERCENT);
+      if (ar !== v.armor) { v.armor = ar; d[SCREEN.hvMech] = 1; }
+      if (d[SCREEN.weapons]) d[SCREEN.hvHammer] = 1;
+      if (d[SCREEN.heat]) d[SCREEN.hvHeat] = 1;
+      if (d[SCREEN.radar]) d[SCREEN.hvRadar] = 1;
+      if (d[SCREEN.mid]) d[SCREEN.hvMech] = 1;
+      d[SCREEN.heat] = d[SCREEN.tri] = d[SCREEN.mid] = d[SCREEN.radar] = d[SCREEN.weapons] = 0;
+    }
 
     if (!anyDirty(d) || now - this.lastDraw < scr.redrawMs) return;
     this.lastDraw = now;
-    if (capsule) {
+    if (heavy) {   // [C44]
+      const a = scr.heavyAtlas, hc = this.hc;
+      if (d[SCREEN.hvRadar]) drawHeavyRadar(this, a.hvRadar, torsoYaw);
+      if (d[SCREEN.hvMech]) drawHeavyMech(this, a.hvMech);
+      if (d[SCREEN.hvHammer]) drawHeavyHammer(this, a.hvHammer);
+      if (d[SCREEN.hvHeat]) drawHeavyHeat(this, a.hvHeat);
+      if (d[SCREEN.hvDigits]) for (let i = 0; i < hc.digits.length; i++) drawHeavyDigit(this, a[hc.digits[i]], i);
+    } else if (shield) {   // [C41]
+      const a = scr.shieldAtlas;
+      if (d[SCREEN.shL]) this.drawShieldArms(a.shL);
+      if (d[SCREEN.shR]) this.drawShieldSpeed(a.shR);
+      if (d[SCREEN.shRadar]) this.drawShieldRadar(a.shRadar, torsoYaw);
+      if (d[SCREEN.shMech]) this.drawShieldMech(a.shMech);
+    } else if (capsule) {
       const a = scr.capsuleAtlas;
       if (d[SCREEN.holoL]) this.drawHoloArms(a.holoL);
       if (d[SCREEN.holoR]) this.drawHoloSpeed(a.holoR);
@@ -345,7 +457,9 @@ export class InstrumentPainter {
     const mr = scr.mode === 'mask' ? scr.maskAtlas.radar : null;
     const discR = mr ? (Math.min(mr.w, mr.h) / 2) * this.mc.roundDisc * this.mc.radarEar.r
       : scr.mode === 'capsule' ? scr.capsuleAtlas.holoRadar.h * this.cc.radar.r   // [C37]
-        : scr.atlas.radar.h * this.cfg.radarDiscShare / 2;
+        : scr.mode === 'shield' ? scr.shieldAtlas.shRadar.h * this.sc.radar.r       // [C41]
+          : scr.mode === 'heavy' ? scr.heavyAtlas.hvRadar.h * this.hc.radar.r       // [C44]
+            : scr.atlas.radar.h * this.cfg.radarDiscShare / 2;
     const scale = 1 / (hud.radarRangeM * hud.radarStepPx) * discR;
     const cos = Math.cos(torsoYaw), sin = Math.sin(torsoYaw);
     const locked = p.lockState !== LOCK.NONE ? p.lockTarget : -1;
@@ -693,19 +807,22 @@ export class InstrumentPainter {
 
   /**
    * Radar disc at (cx, cy) radius R: rings, own triangle, Defense marks, mechs, missiles. `ref` = the length the dot
-   * sizes are shares of (the panel screen's height; half a round screen). `c` = palette ([C37] the holo board's)
+   * sizes are shares of (the panel screen's height; half a round screen). `c` = palette ([C37] the holo board's);
+   * rings = false: no rings ([C41] the rhombus radar draws its own)
    */
-  drawRadarDisc(cx, cy, R, ref, torsoYaw, c = this.cfg) {
+  drawRadarDisc(cx, cy, R, ref, torsoYaw, c = this.cfg, rings = true) {
     const ctx = this.ctx, hud = this.hud;
     const sim = this.sim;
     const p = sim.player;
     ctx.strokeStyle = c.radarRing;
     ctx.lineWidth = Math.max(1, c.lineWidth * ref);
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, TAU);
-    ctx.moveTo(cx + R / 2, cy);
-    ctx.arc(cx, cy, R / 2, 0, TAU);
-    ctx.stroke();
+    if (rings) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, TAU);
+      ctx.moveTo(cx + R / 2, cy);
+      ctx.arc(cx, cy, R / 2, 0, TAU);
+      ctx.stroke();
+    }
     // me: triangle pointing up (torso direction)
     const t = c.meTriangle * ref;
     ctx.fillStyle = c.radarMe;
@@ -924,11 +1041,197 @@ export class InstrumentPainter {
     this.end();
   }
 
-  /** Radar offset of a world offset (dx, dz) -> this.rx (right), this.ry (forward); beyond the range on the rim */
+  // ------------------------------------------------------------------------------------------------ [C41] shield screens
+
+  /** Chamfered rect path (x, y, w, h, corner cuts cx / cy) */
+  chamferPath(x, y, w, h, cx, cy) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(x + cx, y);
+    ctx.lineTo(x + w - cx, y); ctx.lineTo(x + w, y + cy);
+    ctx.lineTo(x + w, y + h - cy); ctx.lineTo(x + w - cx, y + h);
+    ctx.lineTo(x + cx, y + h); ctx.lineTo(x, y + h - cy);
+    ctx.lineTo(x, y + cy);
+    ctx.closePath();
+  }
+
+  /**
+   * Starts a shield screen in atlas rect r (opaque: the model's frame covers the cut corners): background, chamfered inner
+   * outline. Sets this.padX / this.padY = the content margins (padSafe corner cuts)
+   */
+  shieldBegin(r, small) {
+    const ctx = this.ctx, sc = this.sc;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.clip();
+    ctx.fillStyle = sc.background;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    const sf = small ? sc.safe.small : sc.safe.large;
+    const cx = sf[0] * r.w * sc.padSafe, cy = sf[1] * r.h * sc.padSafe;
+    this.padX = cx;
+    this.padY = cy;
+    const lw = Math.max(1, sc.inner.width * r.h);
+    this.chamferPath(r.x + lw, r.y + lw, r.w - 2 * lw, r.h - 2 * lw, cx, cy);
+    ctx.globalAlpha = sc.inner.alpha;
+    ctx.strokeStyle = sc.glow;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.textBaseline = 'middle';
+  }
+
+  /** shL: per arm (row by mount) its label (or state) with ammo, a charge beam with a bright head under it */
+  drawShieldArms(r) {
+    const sc = this.sc, ctx = this.ctx, f = this.shFonts.shL, A = sc.arms;
+    const p = this.sim.player;
+    const H = r.h;
+    const steps = this.hud.lockRingSteps;
+    this.shieldBegin(r, false);
+    const x0 = r.x + this.padX, bw = r.w - 2 * this.padX;
+    ctx.textAlign = 'left';
+    for (let i = 0; i < p.arms.length; i++) {
+      const arm = p.arms[i];
+      const row = Math.min(arm.mount.index, A.rows.length - 1);
+      const y = r.y + A.rows[row] * H;
+      const sig = this.armSig[i];
+      const state = sig % 4;
+      const w = arm.weapon;
+      const tx = this.textUp;
+      const text = state === 3 ? tx.lost : state === 1 ? tx.reloading : state === 2 ? tx.overheat
+        : w.magazine > 0 ? `${this.armLabelsUp[i]} ${arm.ammo}` : this.armLabelsUp[i];
+      this.label(text, x0, y, f.font, state >= 2 ? sc.red : state === 1 ? sc.hot : sc.glow, bw);
+      const fill = state >= 2 ? 0 : (Math.floor(sig / 4) % (steps + 1)) / steps;
+      const by = y + A.beamDy * H, bh = A.beamH * H;
+      ctx.fillStyle = sc.off;
+      ctx.fillRect(x0, by, bw, bh);
+      if (fill > 0) {
+        ctx.fillStyle = state === 1 ? sc.hot : sc.glow;
+        ctx.fillRect(x0, by, bw * fill, bh);
+        const hw = A.headW * H, hh = A.headH * H;
+        ctx.fillStyle = sc.light;
+        ctx.fillRect(x0 + bw * fill - hw, by + bh / 2 - hh / 2, hw, hh);
+      }
+    }
+    this.end();
+  }
+
+  /** shR: chevron speed ladder (lit = share of the sprint speed) with km/h above, the legs / torso twist tape below */
+  drawShieldSpeed(r) {
+    const sc = this.sc, ctx = this.ctx, v = this.v, f = this.shFonts.shR, S = sc.speed, T = sc.twist;
+    const p = this.sim.player;
+    const H = r.h;
+    this.shieldBegin(r, false);
+    const x0 = r.x + this.padX, w = r.w - 2 * this.padX, cx = r.x + r.w / 2;
+    ctx.textAlign = 'center';
+    this.label(`${v.kmh} ${this.textUp.kmh}`, cx, r.y + S.valueY * H, f.value, sc.light, w);
+    const share = p.def.sprintSpeed > 0 ? Math.min(1, Math.abs(p.speed) / p.def.sprintSpeed) : 0;
+    const st = w / S.n, y = r.y + S.y * H, h = S.h * H;
+    ctx.lineWidth = Math.max(1, S.width * H);
+    ctx.lineJoin = 'miter';
+    for (let i = 0; i < S.n; i++) {
+      const x = x0 + i * st;
+      ctx.beginPath();
+      ctx.moveTo(x, y - h / 2); ctx.lineTo(x + st * 0.5, y); ctx.lineTo(x, y + h / 2);
+      ctx.strokeStyle = i < share * S.n ? sc.glow : sc.off;
+      ctx.stroke();
+    }
+    // legs / torso: the torso twist against the legs (marker), centre = straight
+    this.label(this.textUp.legsTorso, cx, r.y + T.labelY * H, f.font, sc.glow, w);
+    const ty = r.y + T.y * H, th = T.h * H;
+    ctx.lineWidth = Math.max(1, S.width * H * 0.5);
+    ctx.strokeStyle = sc.off;
+    ctx.beginPath();
+    ctx.moveTo(x0, ty); ctx.lineTo(x0 + w, ty);
+    ctx.moveTo(cx, ty - th / 2); ctx.lineTo(cx, ty + th / 2);
+    ctx.stroke();
+    const mx = cx + (v.twist / T.steps) * (w / 2), m = T.marker * H;
+    ctx.beginPath();
+    ctx.moveTo(mx, ty - m); ctx.lineTo(mx + m, ty); ctx.lineTo(mx, ty + m); ctx.lineTo(mx - m, ty);
+    ctx.closePath();
+    ctx.fillStyle = sc.light;
+    ctx.fill();
+    this.end();
+  }
+
+  /** [C41] Rhombus path (corners R up / down / sideways) around (cx, cy) */
+  rhombPath(cx, cy, R) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - R); ctx.lineTo(cx + R, cy); ctx.lineTo(cx, cy + R); ctx.lineTo(cx - R, cy);
+    ctx.closePath();
+  }
+
+  /** shRadar: the rhombus radar (outer / inner rhombus, cross, static view wedge), contacts clamped to the rhombus */
+  drawShieldRadar(r, torsoYaw) {
+    const sc = this.sc, ctx = this.ctx, Rd = sc.radar;
+    this.shieldBegin(r, true);
+    const R = Rd.r * r.h, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    ctx.globalAlpha = Rd.wedgeAlpha;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - R); ctx.lineTo(cx + R / 2, cy - R / 2);
+    ctx.closePath();
+    ctx.fillStyle = sc.glow;
+    ctx.fill();
+    const ref = (2 * R) / this.cfg.radarDiscShare;
+    ctx.lineWidth = Math.max(1, this.cfg.lineWidth * ref);
+    ctx.strokeStyle = sc.glow;
+    ctx.globalAlpha = Rd.crossAlpha;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
+    ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+    ctx.stroke();
+    ctx.globalAlpha = Rd.innerAlpha;
+    this.rhombPath(cx, cy, R * Rd.inner);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    this.rhombPath(cx, cy, R);
+    ctx.stroke();
+    // contacts: the disc routine without its rings, clamped to the rhombus (radarPoint)
+    this.rhombus = true;
+    this.drawRadarDisc(cx, cy, R, ref, torsoYaw, this.shPal, false);
+    this.rhombus = false;
+    this.end();
+  }
+
+  /** shMech: the own mech parts (front view) as translucent outlined boxes by state */
+  drawShieldMech(r) {
+    const sc = this.sc, ctx = this.ctx, M = sc.mech;
+    this.shieldBegin(r, true);
+    const sm = this.schem;
+    const pad = M.pad * r.h;
+    const aw = r.w - 2 * this.padX, ah = r.h - 2 * pad;
+    const k = Math.min(aw / (sm.maxX - sm.minX), ah / sm.maxY);
+    const x0 = r.x + (r.w - (sm.maxX - sm.minX) * k) / 2;
+    const y0 = r.y + (r.h - sm.maxY * k) / 2;
+    const parts = this.sim.player.def.parts;
+    ctx.lineWidth = Math.max(1, M.lineWidth * r.h);
+    for (let i = 0; i < parts.length; i++) {
+      const b = parts[i].box;
+      const st = this.partState[i];
+      const color = st <= 0 ? sc.glow : st === 1 ? sc.hot : st === 2 ? sc.red : sc.off;
+      const x = x0 + (b[0] - sm.minX) * k, y = y0 + (sm.maxY - b[4]) * k;
+      const w = Math.max(1, (b[3] - b[0]) * k - 1), h = Math.max(1, (b[4] - b[1]) * k - 1);
+      ctx.globalAlpha = M.fillAlpha;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = color;
+      ctx.strokeRect(x, y, w, h);
+    }
+    this.end();
+  }
+
+  /**
+   * Radar offset of a world offset (dx, dz) -> this.rx (right), this.ry (forward); beyond the range on the rim ([C41]
+   * on the rhombus |x| + |y| = R while this.rhombus)
+   */
   radarPoint(dx, dz, cos, sin, scale, R) {
     let rx = (dx * cos - dz * sin) * scale;
     let fy = (-dx * sin - dz * cos) * scale;
-    const len = Math.sqrt(rx * rx + fy * fy);
+    const len = this.rhombus ? Math.abs(rx) + Math.abs(fy)
+      : this.squareClamp ? Math.max(Math.abs(rx), Math.abs(fy))   // [C44] square radar
+        : Math.sqrt(rx * rx + fy * fy);
     if (len > R) { rx *= R / len; fy *= R / len; }
     this.rx = rx;
     this.ry = fy;

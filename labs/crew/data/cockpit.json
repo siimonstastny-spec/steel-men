@@ -1,5 +1,5 @@
 {
-  "_comment": "STEEL MEN: Crew faction cockpits (blocks C32, C37). The cockpit follows the TORSO used, not the pilot's faction (C37 cockpitKeyFor: an exclusive torso of another faction = that faction, a shared torso = the mech's faction; the model fallback does not matter, user 2026-12-07). factions.<id> (faction letters of the data: X Earth, Y Mars, Z Venus, W Mercury) -> layout (C37: earth | venus = src/config/cockpit.js COCKPIT_LAYOUTS: helmet formulas, console kind, glass HUD variant; missing = the default entry's), models (helmet = helmet from inside, frame layer, m; maskConsole = mask console of the full HUD level, u; arms = own arms; missing = the default entry's, null = none: frame.glb / console.glb / placeholder arms) and glass (glow = colour of the glass HUD and the control targets, ring = shape of the control targets: circle | square | hexagon). An entry may be partial: missing fields come from the default entry. A faction without an entry gets the default entry. Missing / broken model files fall back to models/cockpit/earth/frame.glb / console.glb (src/config/cockpit.js COCKPIT_MODELS). Node names: docs/notes/c30-helmet-models.md.",
+  "_comment": "STEEL MEN: Crew faction cockpits (blocks C32, C37). The cockpit follows the TORSO used, not the pilot's faction (C37 cockpitKeyFor: an exclusive torso of another faction = that faction, a shared torso = the mech's faction; the model fallback does not matter, user 2026-12-07). factions.<id> (faction letters of the data: X Earth, Y Mars, Z Venus, W Mercury) -> layout (C37: earth | venus, C41: mercury, C44: mars = src/config/cockpit.js COCKPIT_LAYOUTS: helmet formulas, console kind, glass HUD variant; missing = the default entry's), models (helmet = helmet from inside, frame layer, m; maskConsole = mask console of the full HUD level, u; arms = own arms; missing = the default entry's, null = none: frame.glb / console.glb / placeholder arms) and glass (glow = colour of the glass HUD and the control targets, ring = shape of the control targets: circle | square | hexagon | diamond). An entry may be partial: missing fields come from the default entry. A faction without an entry gets the default entry. Missing / broken model files fall back to models/cockpit/earth/frame.glb / console.glb (src/config/cockpit.js COCKPIT_MODELS). Node names: docs/notes/c30-helmet-models.md.",
   "default": "X",
   "factions": {
     "X": {
@@ -13,8 +13,13 @@
       "glass": { "glow": "#46c0ff", "ring": "circle" }
     },
     "Y": {
-      "_comment": "Mars: square control targets (user 2026-12-07); its own helmet comes with the V2 torso models, until then the Earth models",
-      "glass": { "ring": "square" }
+      "_comment": "Mars (C43 models, design approved 2026-12-08, wired in C44): armoured helmet with the heavy console (full), U visor (light), projection only (clear); red-orange glass, square control targets (user 2026-12-07). Arms: the default entry's until Mars has its own",
+      "models": {
+        "helmet": "models/cockpit/mars/helmet.glb",
+        "maskConsole": "models/cockpit/mars/heavy_console.glb"
+      },
+      "layout": "mars",
+      "glass": { "glow": "#ff5a3c", "ring": "square" }
     },
     "Z": {
       "_comment": "Venus (C35 models approved 2026-12-07, wired in C37): pearl capsule (full), visor seam (light), projection only (clear); violet glass, hexagon control targets. Arms: the default entry's until Venus has its own",
@@ -24,6 +29,15 @@
       },
       "layout": "venus",
       "glass": { "glow": "#b75cff", "ring": "hexagon" }
+    },
+    "W": {
+      "_comment": "Mercury (C40 models approved 2026-12-08, wired in C41): shield cabin (full), broken edge (light), projection only (clear); amber glass, diamond control targets. Arms: the default entry's until Mercury has its own",
+      "models": {
+        "helmet": "models/cockpit/mercury/helmet.glb",
+        "maskConsole": "models/cockpit/mercury/shield_console.glb"
+      },
+      "layout": "mercury",
+      "glass": { "glow": "#ffb21e", "ring": "diamond" }
     }
   }
 }

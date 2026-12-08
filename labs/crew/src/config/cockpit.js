@@ -320,7 +320,7 @@ export const COCKPIT_MODELS = {
 export const COCKPIT_DATA = {
   url: 'data/cockpit.json',
   glass: { glow: '#46c0ff', ring: 'circle' },
-  ringShapes: ['circle', 'square', 'hexagon'],   // shapes the control targets know (data/cockpit.json glass.ring)
+  ringShapes: ['circle', 'square', 'hexagon', 'diamond'],   // shapes the control targets know (data/cockpit.json glass.ring; [C41] diamond)
   layout: 'earth',               // [C37] layout of an entry without one (and without the file): COCKPIT_LAYOUTS key
 };
 
@@ -487,9 +487,16 @@ export const COCKPIT_RINGS = {
   dotArc: [1.15, 1.85],
   // dot circle vs. the zone radius per shape (the drawing's 172 / 150 for the circle; square reaches further; [C37] the
   // hexagon of the Venus drawing T: 178 / 150)
-  dotRadiusShare: { circle: 1.147, square: 1.5, hexagon: 1.187 },
+  dotRadiusShare: { circle: 1.147, square: 1.5, hexagon: 1.187, diamond: 1.26 },
   // [C37] hexagon of drawing T (ctlHex): pointy top (a corner straight up), corner radius 155 / 150 of the zone radius
   hexRadiusShare: 155 / 150,
+  // [C41] Mercury rhombus of drawing T (ctlDia, zone r 150): corner radius 165 / 150 (up / down), half width 0.92 of it;
+  // the dots (rotated squares, half side dotHalf) sit along the two upper edges, dotLift above them, spread over
+  // +-dotSpan (t = (i + 0.5) / n); shares of the zone radius
+  diamond: { radiusShare: 165 / 150, halfWidth: 0.92, dotSpan: 152 / 150, dotLift: 24 / 150, dotHalf: 7 / 150 },
+  // [C44] Mars square of drawing T (ctlSq, zone r 150): half side 140 / 150; square dots (half side dotHalf) in a row
+  // dotLift above the top edge, spread over +-dotSpan (t = (i + 0.5) / n); shares of the zone radius
+  square: { halfShare: 140 / 150, dotSpan: 130 / 150, dotLift: 17 / 150, dotHalf: 7 / 150 },
   dotSizeShare: 0.06,
   labelBelowShare: 1.27,         // label baseline-centre below the zone centre (190 / 150)
   labelShare: 0.133,
@@ -554,6 +561,10 @@ export const COCKPIT_CAPSULE = {
   holoScaleNarrow: 0.8,
   holoNarrowW: 4 / 3,
   holoLeverGap: 0.012,           // [C37 QA] min. gap (u) between a sphere's top and a side board above it
+  // [C41 QA] a board goes above its sphere only while it keeps holoMinShare of its size, else beside the sphere (inside
+  // up to holoInnerMaxW x the view width from the side edge; src/view/cockpit/sideScreens.js)
+  holoMinShare: 0.6,
+  holoInnerMaxW: 0.25,
   holoWideW: 16 / 9,
   lever: { insetW: 0.12, height: 0.128 },
   leverLamps: { tilt: ['core'], fire: [] },   // *_ring always tilts; lamps under the pivot by node suffix
@@ -652,22 +663,384 @@ export const COCKPIT_GLASS_VENUS = {
   lock: { size: 44, labelGap: 12, width: 3, armingAlpha: 0.6, corner: 0 },
 };
 
+// ======================================================================================== [C41] Mercury cockpit
+
+/**
+ * [C41] Mercury helmet (models/cockpit/mercury/helmet.glb, CockpitFrame; docs/notes/c40-mercury-cockpit-models.md,
+ * Zapojení 2): the brow plates (light: brow_L / R, full: brow_L_full / R_full) and the mask edges stretch from x = 0 like
+ * the Venus domes (edgeInnerX 0); the light slot and the sensor box (mask_flat) are fixed; the walls keep their file
+ * distance from the side edges (no stretch). Level full moves the slot and the cabin lights down by fullDrop.y (m).
+ * Slats wall_<side>_slat_0 .. count - 1 (0 = bottom) light one by one from the bottom: gauges per wall (left, right) =
+ * 'heat' / 'shield' (screens.readout).
+ */
+export const COCKPIT_HELMET_MERCURY = {
+  ...COCKPIT_HELMET,
+  edgeInnerX: 0,
+  domes: ['brow_L', 'brow_R', 'brow_L_full', 'brow_R_full'],
+  fixed: ['brow_slot', 'mask_flat'],
+  walls: ['wall_L', 'wall_R'],
+  slats: { parts: ['wall_L', 'wall_R'], seg: 'slat', count: 9, gauges: ['heat', 'shield'] },
+  lampOff: 0.12,                 // an unlit slat keeps this share of its glow
+  fullDrop: { y: -0.084, parts: ['brow_slot', 'cabin_light_L', 'cabin_light_R'] },
+  levels: {
+    full: ['brow_L_full', 'brow_R_full', 'brow_slot', 'wall_L', 'wall_R', 'cabin_light_L', 'cabin_light_R'],
+    light: ['brow_L', 'brow_R', 'brow_slot', 'mask_edge_L', 'mask_edge_R', 'mask_flat', 'cabin_light_L', 'cabin_light_R'],
+    clear: [],
+  },
+};
+
+/**
+ * [C41] Mercury shutter (SHUTTER_ANIMS.vsplit in CockpitFrame; C40 "Clona Merkuru"): the two plates of helmet.glb
+ * (shutter_top with its child shutter_seam, shutter_bottom) meet along a V seam. Closed = their file position + raise
+ * (m, up); opening moves shutter_top up and shutter_bottom down by (1 - shutter) x travel each (pure translation, x / y
+ * scaled with another fov like the helmet). The seam glows full while shutter >= seamFullFrom and fades out to
+ * seamOffBelow (x the cabin power). seam / plateReach / depth describe the model for dev/hud-levels.html: seam corners
+ * (|x|, y) of the closed V relative to the view centre (m), the top plate reaches up to y +plateReach, the bottom one
+ * down to -plateReach (closed), each +-halfWidth wide, plates depth m ahead of the eye.
+ */
+export const COCKPIT_SHUTTER_VSPLIT = {
+  raise: 2.2,
+  travel: 1.10,
+  seamFullFrom: 0.9,
+  seamOffBelow: 0.5,
+  seam: [[0, -0.18], [0.40, -0.18], [1.30, 0.18], [2.10, 0.18]],
+  plateReach: 0.90,
+  halfWidth: 2.1,
+  depth: 1.16,
+};
+
+/**
+ * [C41] Mercury shield console (models/cockpit/mercury/shield_console.glb, CockpitConsole kind 'shield', level full;
+ * C40 Zapojení 3): units u like COCKPIT_MASK, heights from the screen's bottom edge. The sides (file width sideLen,
+ * origin sideOrigin from the corner) are scaled in x by W / sideRefW from their corner (their dots with them); the centre
+ * part (with the energy prism) at its file height; fill strips only where sides and centre leave a gap. Screens L / R:
+ * outer frame edge fromEdge from the side edge, frame bottom at `bottom` (u); scaled by screenScaleNarrow on narrow
+ * screens (4:3, linear up to 16:9; decided C40 Q3) and laid out in a smaller unit when their top would pass
+ * COCKPIT_CONSOLE.sideHeight; above a prism lever that reaches under them (screenLeverGap). Radar / mech screens at
+ * -+ centerW x W, file height. Prism levers: foot at -+(W/2 - insetW x W), lever.height above the bottom, the pivot on
+ * the file's *_pivot node (0.028 u above the foot), tilt like the Earth joysticks; *_strip lights on tilt / shot,
+ * *_base_glow follows the power. Energy prism: beams 0 / 1 / 2 = shield / weapons / move (0 up, 1 right down, 2 left
+ * down), each glows by its share (full from coreFullShare); sensor_dot pulses. Dragging over the prism (coreHit, u)
+ * sets the split; the drag corners point along the beams (coreArcDeg, coreTri as COCKPIT_CAPSULE). Mask dots
+ * mask_side_<s>_dot_0 .. sideDots - 1 (0 = at the edge): left = the left arm's charge, right = the right arm's.
+ */
+export const COCKPIT_SHIELD = {
+  sideRefW: 16 / 9,
+  sideOrigin: 0.375,
+  sideLen: 0.75,
+  centerHalf: 0.196,
+  fillOverlap: 0.01,
+  maxTop: 0.21,
+  screenSide: { fromEdge: 0.06, bottom: 0.32 },
+  screenLow: { centerW: 0.2 },
+  screenScaleNarrow: 0.8,
+  screenNarrowW: 4 / 3,
+  screenWideW: 16 / 9,
+  screenLeverGap: 0.012,
+  // [C41 QA] a side screen goes above its lever only while it keeps screenMinShare of its size, else beside the lever
+  // (inside up to screenInnerMaxW x the view width from the side edge; src/view/cockpit/sideScreens.js)
+  screenMinShare: 0.6,
+  screenInnerMaxW: 0.25,
+  // [C44 QA] on narrow views (aspect <= innerAspect[0]) the inner edge may reach screenInnerMaxNarrowW (lerped to
+  // screenInnerMaxW at innerAspect[1]): at 4:3 and touch 1.3-1.4 the screen beside the lever kept only 35-39 % of its size
+  screenInnerMaxNarrowW: 0.265,
+  screenInnerAspect: [4 / 3, 16 / 9],
+  lever: { insetW: 0.12, height: 0.108 },
+  leverLamps: { tilt: ['strip'], fire: [] },
+  sideDots: 5,
+  coreHit: 0.085,
+  coreTri: 0.42,
+  coreArcDeg: [90, -30, 210],    // drag corners (deg, counterclockwise from the right): shield, weapons, move
+  coreFullShare: 0.6,
+  coreBeamMin: 0.15,             // a beam at share 0 keeps this share of its glow
+  sensorPulseHz: 0.8,
+  sensorPulseMin: 0.55,
+  lampOff: 0.12,
+  tiltLitShare: 0.15,
+  triggersWithFireButtons: true,
+  showCenterButton: false,
+};
+
+/**
+ * [C41] Screens of the shield console (atlas profile 'shield', cockpit/screens.js): sizes (u) = the screen meshes of
+ * shield_console.glb. Drawn opaque; the model's frames cover the cut corners, so content keeps out of `safe` (shares of
+ * the width / height, large / small screens). Content after drawing B: shL = both arms (label + charge beam with a
+ * bright head), shR = speed chevron ladder (km/h) + legs / torso twist, shRadar = rhombus radar, shMech = the own mech
+ * parts (front view) by state. Layout shares of the screen height unless noted.
+ */
+export const COCKPIT_SHIELD_SCREENS = {
+  order: ['shL', 'shR', 'shRadar', 'shMech'],
+  mesh: { shL: 'screen_L', shR: 'screen_R', shRadar: 'screen_radar', shMech: 'screen_mech' },
+  size: { shL: [0.254, 0.114], shR: [0.254, 0.114], shRadar: [0.164, 0.084], shMech: [0.164, 0.084] },
+  atlasPxPerU: { full: 1000, reduced: 720, minimal: 512 },
+  quadLift: 0.001,
+  safe: { large: [0.039, 0.088], small: [0.061, 0.119] },
+  background: '#0c0a06',
+  glow: '#ffb21e',
+  light: '#ffe39a',
+  off: '#3b3328',
+  hot: '#ff6a2a',
+  red: '#ff4545',
+  padSafe: 1.6,                  // content keeps this many corner cuts (`safe`) from the screen edges; the inner outline too
+  inner: { alpha: 0.45, width: 0.014 },   // chamfered inner outline (width = share of the height)
+  fontFamily: '"Barlow Semi Condensed", system-ui, sans-serif',
+  labelSize: 0.17,
+  valueSize: 0.2,
+  arms: { rows: [0.3, 0.66], beamDy: 0.11, beamH: 0.07, headW: 0.06, headH: 0.13 },   // shL: label rows, beam under each
+  speed: { y: 0.42, h: 0.16, n: 10, width: 0.035, valueY: 0.2 },                   // shR: chevron ladder, value above
+  twist: { y: 0.82, h: 0.1, marker: 0.07, labelY: 0.64, steps: 40 },                 // shR: legs / torso tape
+  radar: { r: 0.4, inner: 0.5, innerAlpha: 0.45, crossAlpha: 0.3, wedgeAlpha: 0.22, ring: 'rgba(255, 178, 30, 0.75)', me: '#ffe39a' },
+  mech: { fillAlpha: 0.35, lineWidth: 0.02, pad: 0.06 },
+  kmhPerMs: 3.6,
+};
+
+/**
+ * [C41] HUD on the glass, Mercury variant (drawings A / T of docs/cockpit-concepts/mercury/index.html, glassHud):
+ * drawing units as COCKPIT_GLASS. Straight heading tape with chamfered ends, a pointer + heading above the centre and a
+ * diamond legs marker under it; slanted slats (heat left, shield right, from the bottom up); the energy prism (beams =
+ * the actual split, hollow diamond = the target; drag like the Earth triangle); chevron speed ladder; own mech parts by
+ * state ("armour"); rhombus radar with its view wedge; under the crosshair both arms' charge beams (+ magazine dots);
+ * the target <( ◇ )> over the locked target. tape.avoidGap includes the heading text above the tape line.
+ */
+export const COCKPIT_GLASS_MERCURY = {
+  ...COCKPIT_GLASS,
+  hot: '#ff6a2a',
+  red: '#ff4545',
+  off: '#3b3328',
+  light: '#ffe39a',
+  opacity: 0.92,
+  tape: { y: 150, halfC: 306, ticks: 19, tickDeg: 10, major: 3, tickShort: 9, tickLong: 18, chamfer: 12,
+    pointerW: 10, pointerH: 12, pointerDy: 18, headingDy: 26, headingSize: 18, markerDy: 30, markerS: 7,
+    avoidGap: 66, avoidRemeasure: 3 },
+  heat: { xW: 0.07, w: 64, h: 12, slant: 8, top: 300, step: 27, segs: 9, labelDx: 28, labelY: 560 },
+  shieldSegs: 9,
+  prism: { xW: 0.2, dxC: -80, y: 592, s: 46, fillAlpha: 0.12, line: 3, beam: 3, centre: 9, knob: 8, fullShare: 0.6,
+    labelY: 665, labelSize: 17, hitPad: 0.35 },
+  speed: { xW: 0.2, dxC: -10, y: 610, w: 150, n: 10, h: 10, width: 4, textDy: 20, textSize: 22 },
+  kmhPerMs: 3.6,
+  armor: { xW: 0.8, dxC: -90, y: 572, size: 100, fillAlpha: 0.35, labelDy: 72, labelSize: 17 },
+  sonar: { xW: 0.8, dxC: 64, y: 572, r: 58, inner: 0.5, innerAlpha: 0.45, crossAlpha: 0.3, wedgeAlpha: 0.22, dimAlpha: 0.45,
+    dot: 0.1, missileDot: 0.06, dash: [], ring1: 1, ring2: 1 },
+  weapons: { y: 785, dxW: 0.14, barW: 160, barH: 8, barDy: 13, headW: 14, headH: 16, headInset: 4, dots: 6, dotW: 12, dotH: 8.4,
+    dotSpan: 120, dotDy: 45 },
+  lock: { size: 40, labelGap: 14, width: 4, innerWidth: 3, innerAlpha: 0.7, armingAlpha: 0.6, corner: 0, chevronH: 0.8,
+    chevronOut: 1.45, innerGap: 16, innerH: 0.45, innerOut: 12, diamond: 15 },
+};
+
+// ======================================================================================== [C44] Mars cockpit
+
+/**
+ * [C44] Mars helmet (models/cockpit/mars/helmet.glb, CockpitFrame; docs/notes/c43-mars-cockpit-models.md, Zapojení 2):
+ * the domes (light: dome_L / R, full: dome_L_full / R_full) and the mask edges stretch from x = 0 (edgeInnerX 0); the
+ * tongues (dome_tab / dome_tab_full) and the hazard stripe (mask_sunk) are fixed; the cheek plates and slivers keep their
+ * file distance from the side edges (walls, no stretch). Ear dials (`dials`, origin = disc centre = needle pivot):
+ * level light like the walls; level full scaled by fullScale and at x = -+(hw - fullInset), three y fullY (m). Their
+ * needles <ear>_<needle> turn by rotation.z = -v x sweepDeg (v 0..1, file = zero): left = speed (share of the sprint
+ * speed), right = heat (screens.readout); the shown value follows the real one by followPerFrame per frame (smooth).
+ * Level full moves the cabin lights down by fullDrop.y. Shutter: one plate (kind 'drop', COCKPIT_SHUTTER_DROP) with two
+ * turning latches (shutterLocks, children of the plate, pivot = origin) and two steam spots (shutterSteam, Empties).
+ */
+export const COCKPIT_HELMET_MARS = {
+  ...COCKPIT_HELMET,
+  edgeInnerX: 0,
+  domes: ['dome_L', 'dome_R', 'dome_L_full', 'dome_R_full'],
+  fixed: ['dome_tab', 'dome_tab_full', 'mask_sunk'],
+  walls: ['cheek_L', 'cheek_R', 'cheek_sliver_L', 'cheek_sliver_R'],
+  dials: { parts: ['ear_L', 'ear_R'], needle: 'needle', gauges: ['speed', 'heat'], sweepDeg: 270, fullScale: 100 / 110,
+    fullInset: 0.0597, fullY: 0.1176, followPerFrame: 0.2 },
+  plates: ['shutter_plate'],
+  shutterLocks: ['shutter_lock_L', 'shutter_lock_R'],
+  shutterSteam: ['shutter_steam_L', 'shutter_steam_R'],
+  fullDrop: { y: -0.0444, parts: ['cabin_light_L', 'cabin_light_R'] },
+  levels: {
+    full: ['dome_L_full', 'dome_R_full', 'dome_tab_full', 'cheek_L', 'cheek_R', 'ear_L', 'ear_R', 'cabin_light_L', 'cabin_light_R'],
+    light: ['dome_L', 'dome_R', 'dome_tab', 'cheek_sliver_L', 'cheek_sliver_R', 'ear_L', 'ear_R', 'mask_edge_L', 'mask_edge_R',
+      'mask_sunk', 'cabin_light_L', 'cabin_light_R'],
+    clear: [],
+  },
+};
+
+/**
+ * [C44] Mars shutter (SHUTTER_ANIMS.drop in CockpitFrame; C43 "Clona Marsu"): one heavy plate. Closed = its file
+ * position + raise (m, up). The opening runs on the opening time t (0..1, the boot sequence's eased shutter turned back
+ * into time): until jerkEnd the plate jerks up by `jerk` (ease-out), until lockEnd the latches turn out by lockDeg
+ * (left +, right -; ease-in-out) while the plate settles back and a puff of steam leaves each steam spot, then it drops by
+ * `slide` (ease-in) behind the chin. Closing runs backwards without the jerk and without steam. x / y follow another fov
+ * like the helmet (x also widens on views wider than the reference). Steam (graphics tier: puffs per side, none on
+ * minimal): soft round sprites (one shared geometry / material / texture, InstancedMesh) drifting out / up from the steam
+ * spots between steam.from and steam.to of t, growing and fading; size / spread in m. plateHalf / depth describe the
+ * model for dev/hud-levels.html (plate +-x, +-y around its origin; depth range ahead of the eye).
+ */
+export const COCKPIT_SHUTTER_DROP = {
+  raise: 2.2,
+  jerk: 0.03,
+  slide: 1.9,
+  lockDeg: 100,
+  jerkEnd: 0.08 / 1.2,
+  lockEnd: 0.35 / 1.2,
+  plateHalf: [2.1, 0.95],
+  depth: [1.23, 1.29],
+  steam: {
+    // [C44 QA] stronger: more, bigger, denser puffs that stay longer (QA: "weak and small")
+    puffs: { full: 10, reduced: 5, minimal: 0 },
+    from: 0.08 / 1.2,
+    to: 0.95,
+    size: 0.1,                   // puff diameter at its start (m) ...
+    grow: 0.34,                  // ... + this at its end
+    spread: 0.22,                // drift out of the plate's side (m at the end)
+    rise: 0.18,                  // drift up (m at the end)
+    fanDeg: 75,                  // puffs fan out over this angle (outwards / up)
+    inner: 0.45,                 // every other puff drifts this share less (a dense core at the pin)
+    fadeIn: 0.1,                 // share of the puff's life to full opacity
+    fadeOut: 0.4,                // share of the puff's life it fades out at the end
+    opacity: 0.8,
+    color: 0xd8d6d0,
+    texturePx: 64,               // soft round sprite (canvas radial gradient)
+    lift: 0.004,                 // puffs this far in front of the steam spots (m)
+  },
+};
+
+/**
+ * [C44] Mars heavy console (models/cockpit/mars/heavy_console.glb, CockpitConsole kind 'heavy', level full; C43
+ * Zapojení 3): units u like COCKPIT_MASK. Sides scaled in x by W / sideRefW from their corner (file width sideLen,
+ * origin sideOrigin from the corner); the centre part (energy triangle, roller counter) at its file height; fill strips
+ * only where sides and centre leave a gap. Screens (opaque CRTs, atlas profile 'heavy'): L / R plate centre
+ * screenSide.centerIn from the side edge at full size, on narrow screens (4:3, linear up to 16:9) screenScaleNarrow and
+ * centerInNarrow (decided C44 Q4); frame bottom from the file; a smaller unit when their top would pass
+ * COCKPIT_CONSOLE.sideHeight, beside / above a lever reaching under them (sideScreens.js). Hammer / heat screens at
+ * -+ screenLow.centerW x W, file height. Heavy levers: foot at -+(W/2 - insetW x W), lever.height above the bottom, the
+ * pivot on the file's *_pivot node, tilt like the Earth joysticks; only *_button lights (on a shot). Hoses follow the
+ * lever foot of their side (file offset). Energy triangle: segments 0 / 1 / 2 = shield / weapons / move (0 up, 1 right
+ * down, 2 left down), each glows by its share (full from coreFullShare); dragging over it (coreHit, u) sets the split.
+ */
+export const COCKPIT_HEAVY = {
+  sideRefW: 16 / 9,
+  sideOrigin: 0.35,
+  sideLen: 0.70,
+  centerHalf: 0.267,
+  fillOverlap: 0.01,
+  maxTop: 0.22,
+  screenSide: { centerIn: 0.222, centerInNarrow: 0.19 },
+  screenLow: { centerW: 0.22 },
+  screenScaleNarrow: 0.8,
+  screenNarrowW: 4 / 3,
+  screenWideW: 16 / 9,
+  screenLeverGap: 0.012,
+  screenMinShare: 0.6,
+  screenInnerMaxW: 0.25,
+  screenInnerMaxNarrowW: 0.265,  // [C44 QA] as COCKPIT_SHIELD
+  screenInnerAspect: [4 / 3, 16 / 9],
+  lever: { insetW: 0.12, height: 0.091 },
+  leverLamps: { tilt: [], fire: ['button'] },
+  hoses: ['hose_L', 'hose_R'],
+  coreHit: 0.07,
+  coreTri: 0.42,
+  coreArcDeg: [90, -30, 210],    // drag corners (deg, counterclockwise from the right): shield, weapons, move
+  coreFullShare: 0.6,
+  coreSegMin: 0.15,              // a segment at share 0 keeps this share of its glow
+  triggersWithFireButtons: true,
+  showCenterButton: false,
+};
+
+/**
+ * [C44] Screens of the heavy console (atlas profile 'heavy', cockpit/screens.js): sizes (u) = the screen meshes of
+ * heavy_console.glb. Drawn opaque as CRTs (dark background, red-orange content, faint scan lines on the better tiers);
+ * the model's frames cover the rounded corners, so content keeps out of `safe` (shares of the width / height, large /
+ * small screens). hvRadar = square radar with a grid, hvMech = own mech parts by state + armour %, hvHammer = the
+ * readiness blocks of the arm without the counter (label = its weapon), hvHeat = heat blocks, hvDigit0..2 = the roller
+ * counter (ammo of the first arm with a magazine: hundreds, tens, units; dashes without one). Layout shares of the height.
+ */
+export const COCKPIT_HEAVY_SCREENS = {
+  order: ['hvRadar', 'hvMech', 'hvHammer', 'hvHeat', 'hvDigit0', 'hvDigit1', 'hvDigit2'],
+  mesh: { hvRadar: 'screen_L', hvMech: 'screen_R', hvHammer: 'screen_hammer', hvHeat: 'screen_heat',
+    hvDigit0: 'counter_digit_0', hvDigit1: 'counter_digit_1', hvDigit2: 'counter_digit_2' },
+  size: { hvRadar: [0.207, 0.094], hvMech: [0.207, 0.094], hvHammer: [0.154, 0.068], hvHeat: [0.154, 0.068],
+    hvDigit0: [0.022, 0.032], hvDigit1: [0.022, 0.032], hvDigit2: [0.022, 0.032] },
+  screens: ['hvRadar', 'hvMech', 'hvHammer', 'hvHeat'],   // the CRTs (frames in the model)
+  digits: ['hvDigit0', 'hvDigit1', 'hvDigit2'],           // the roller counter (children of mask_center)
+  atlasPxPerU: { full: 1000, reduced: 720, minimal: 512 },
+  quadLift: 0.001,
+  safe: { large: [0.04, 0.085], small: [0.05, 0.12] },
+  padSafe: 1.4,                  // content keeps this many corner margins (`safe`) from the edges
+  corner: 0.12,                  // inner outline corner radius (share of the height)
+  inner: { alpha: 0.35, width: 0.016 },
+  scanlines: { full: 0.05, reduced: 0.08, minimal: 0 },   // scan line step (share of the height; 0 = none) per tier
+  scanAlpha: 0.16,
+  background: '#0d0807',
+  glow: '#ff5a3c',
+  light: '#ffb4a2',
+  off: '#3a2c26',
+  hot: '#ffae2a',
+  warn: '#ffd23a',
+  fontFamily: '"Barlow Semi Condensed", system-ui, sans-serif',
+  labelSize: 0.2,
+  valueSize: 0.24,
+  radar: { r: 0.36, gridAlpha: 0.3, ring: 'rgba(255, 90, 60, 0.75)', me: '#ffb4a2', enemy: '#ffd23a' },
+  mech: { fillAlpha: 0.35, lineWidth: 0.02, pad: 0.1, area: 0.55, textX: 0.78 },   // mech in the left `area` of the width
+  blocks: { n: 5, gap: 0.08, h: 0.3, y: 0.66, labelY: 0.3 },   // hammer: n blocks (gap = share of a block's width)
+  heat: { n: 8 },
+  digit: { size: 0.8, dash: '-' },
+  kmhPerMs: 3.6,
+};
+
+/**
+ * [C44] HUD on the glass, Mars variant (drawings A / T of docs/cockpit-concepts/mars/index.html, glassHud): drawing
+ * units as COCKPIT_GLASS. Straight heading tape with square ticks and a square legs marker above it; block columns (heat
+ * left, armour = the parts' remaining hit points right, from the bottom up); the riveted energy triangle (drag like the
+ * Earth triangle: dot = actual split, hollow ring = target) and the analog speed dial; own mech parts by state and the
+ * square radar with its grid; under the crosshair per arm a roller counter (arms with a magazine; the spin-up ring stays
+ * inactive: the simulation has no spin-up) or readiness blocks; a yellow artillery sight (ring, cross ticks, dashed
+ * arc, distance) over the locked target. tape.avoidGap includes the marker above the tape line.
+ */
+export const COCKPIT_GLASS_MARS = {
+  ...COCKPIT_GLASS,
+  hot: '#ffae2a',
+  red: '#ffd23a',                // warnings (overheat, lost) in hazard yellow: the glow is already red
+  off: '#3a2c26',
+  light: '#ffb4a2',
+  target: '#ffd23a',
+  opacity: 0.92,
+  tape: { y: 210, halfC: 288, ticks: 17, tickDeg: 7.5, major: 4, tickW: 4, tickH: 9, majorW: 8, majorH: 16, markerW: 18,
+    markerH: 14, markerDy: 22, avoidGap: 42, avoidRemeasure: 3 },
+  heat: { xW: 0.07, w: 40, h: 20, step: 26, top: 330, segs: 9, labelDx: 20, labelY: 590 },
+  shieldSegs: 9,
+  tri: { xW: 0.2, dxC: -84, y: 592, s: 44, fillAlpha: 0.12, line: 4, rivet: 10, knob: 9, dot: 6, labelY: 665, labelSize: 17,
+    hitPad: 0.35 },
+  speed: { xW: 0.2, dxC: 46, y: 590, r: 50, ticks: 9, from: 135, sweep: 270, tickIn: 0.78, tickOut: 0.92, redFrom: 7,
+    needle: 0.75, hub: 5, tickWidth: 3, needleWidth: 4, ringWidth: 5, valueDy: 0.55, valueSize: 13 },
+  kmhPerMs: 3.6,
+  armor: { xW: 0.8, dxC: -90, y: 572, size: 90, fillAlpha: 0.35, labelDy: 72, labelSize: 17 },
+  sonar: { xW: 0.8, dxC: 66, y: 572, r: 52, gridAlpha: 0.3, dot: 0.115, missileDot: 0.07, dimAlpha: 0.45, dash: [],
+    ring1: 1, ring2: 1 },
+  weapons: { y: 788, dxW: 0.14, digitDx: -48, digitW: 22, digitH: 32, digitStep: 24, digitSize: 24, digitDy: 25,
+    labelDy: -8, labelSize: 17, ringDx: 70, ringDy: 16, ringR: 18, ringWidth: 5, blocks: 5, blockS: 20, blockStep: 26,
+    blockDx: -62, blockDy: 12, blockLabelDy: -3, digitFill: '#0d0807', digitStroke: '#6d7072', digitStrokeWidth: 2 },
+  lock: { size: 44, tick: 14, width: 3.5, tickWidth: 4, arcInset: 9, arcDeg: 60, arcWidth: 2, dash: [5, 5], labelGap: 20,
+    armingAlpha: 0.6, corner: 0, rangeStepM: 5 },
+};
+
 /**
  * [C37] Cockpit layouts (data/cockpit.json `layout` of an entry): helmet formulas (CockpitFrame), console kind
- * (CockpitConsole: 'mask' = COCKPIT_MASK / mask_console.glb, 'capsule' = COCKPIT_CAPSULE / capsule_console.glb) and the
- * glass HUD variant (Hud: 'earth' = GlassHud, 'venus' = GlassHudVenus). An unknown layout = COCKPIT_DATA.layout.
+ * (CockpitConsole: 'mask' = COCKPIT_MASK / mask_console.glb, 'capsule' = COCKPIT_CAPSULE / capsule_console.glb,
+ * [C41] 'shield' = COCKPIT_SHIELD / shield_console.glb, [C44] 'heavy' = COCKPIT_HEAVY / heavy_console.glb) and the glass
+ * HUD variant (Hud: 'earth' = GlassHud, 'venus' = GlassHudVenus, [C41] 'mercury' = GlassHudMercury, [C44] 'mars' =
+ * GlassHudMars). An unknown layout = COCKPIT_DATA.layout.
  * A missing / incomplete model of another layout falls back to the Earth models (COCKPIT_MODELS.helmet / maskConsole
  * with this table's earth entry), then to frame.glb / console.glb.
  */
 export const COCKPIT_LAYOUTS = {
   earth: { helmet: COCKPIT_HELMET, console: 'mask', glass: 'earth', shutter: { kind: 'slide' } },
   venus: { helmet: COCKPIT_HELMET_VENUS, console: 'capsule', glass: 'venus', shutter: { kind: 'slide' } },
+  mercury: { helmet: COCKPIT_HELMET_MERCURY, console: 'shield', glass: 'mercury', shutter: { kind: 'vsplit' } },   // [C41]
+  mars: { helmet: COCKPIT_HELMET_MARS, console: 'heavy', glass: 'mars', shutter: { kind: 'drop', openSeconds: 1.2 } },   // [C44]
 };
 
 /**
  * [C39] Viewport shutter of the cockpit (start / power-down). A layout's `shutter` = { kind, openSeconds?, skipSeconds?,
  * closeSeconds? }: `kind` = the animation in CockpitFrame (SHUTTER_ANIMS; 'slide' = two plates from the top and the
- * bottom, the Earth / Venus helmets and frame.glb), the times override BOOT_TIMING.shutterSeconds / skipShutterSeconds /
+ * bottom, the Earth / Venus helmets and frame.glb; [C41] 'vsplit' = the Mercury plates parting up / down along their V
+ * seam, COCKPIT_SHUTTER_VSPLIT; [C44] 'drop' = the Mars plate jerking, unlatching with steam and dropping behind the chin,
+ * COCKPIT_SHUTTER_DROP), the times override BOOT_TIMING.shutterSeconds / skipShutterSeconds /
  * shutterCloseSeconds (missing = BOOT_TIMING). A new faction adds its layout entry + its animation in CockpitFrame;
  * Arena.js / BootView.js read it through ArenaView.shutterSpec. veilColor = what the world pass draws instead of the map
  * while the shutter is fully closed (no map before / behind a closed shutter, ArenaView.draw); same as BOOT_VIEW.darkColor.

@@ -1,5 +1,7 @@
 // STEEL MEN: Crew - block C32: control targets on the glass (HUD levels light / clear, touch only; drawing T, ctlRing).
-// A translucent shape of the faction's style (data/cockpit.json glass.ring: circle / square / hexagon) exactly on the
+// A translucent shape of the faction's style (data/cockpit.json glass.ring: circle / square / hexagon / [C41] diamond,
+// its dots along the upper edges; [C44] the Mars square of drawing ctlSq, its square dots in a row above the top edge)
+// exactly on the
 // touch zones: legs = the move joystick zone (layout.moveLever, joystickRadius), weapons = its mirror on the aim half.
 // Inner shape = the joystick knob's size. Dots over the top: legs = legs health, weapons = ready missiles (no missile
 // weapon: one dot per weapon arm, lit when ready). Label under each target.
@@ -15,12 +17,20 @@ const TAU = Math.PI * 2;
 const HEX_TOP = -Math.PI / 2;   // [C37] pointy-top hexagon: the first corner straight up (drawing T, hexPts)
 
 /**
- * Path of a shape of "radius" r at (x, y): circle, square (half side r), [C37] pointy-top hexagon (corner radius
- * r x hexShare, COCKPIT_RINGS.hexRadiusShare)
+ * Path of a shape of "radius" r at (x, y): circle, square (half side r x squareShare; [C44] COCKPIT_RINGS.square.halfShare
+ * for the zone, 1 for the knob), [C37] pointy-top hexagon (corner radius r x hexShare, COCKPIT_RINGS.hexRadiusShare),
+ * [C41] rhombus (COCKPIT_RINGS.diamond: corners r x radiusShare up / down, x halfWidth of that sideways)
  */
-function shapePath(ctx, shape, x, y, r, hexShare = 1) {
+function shapePath(ctx, shape, x, y, r, hexShare = 1, squareShare = 1) {
   ctx.beginPath();
-  if (shape === 'square') { ctx.rect(x - r, y - r, 2 * r, 2 * r); return; }
+  if (shape === 'square') { const h = r * squareShare; ctx.rect(x - h, y - h, 2 * h, 2 * h); return; }
+  if (shape === 'diamond') {
+    const D = COCKPIT_RINGS.diamond;
+    const R = r * D.radiusShare, hw = R * D.halfWidth;
+    ctx.moveTo(x, y - R); ctx.lineTo(x + hw, y); ctx.lineTo(x, y + R); ctx.lineTo(x - hw, y);
+    ctx.closePath();
+    return;
+  }
   if (shape === 'hexagon') {
     const R = r * hexShare;
     for (let i = 0; i < 6; i++) {
@@ -86,8 +96,12 @@ export class ControlRings {
       const labelW = g.ctx.measureText(g.label).width;
       const line = Math.max(c.lineMinPx, r * c.widthShare);
       const dotR = r * (c.dotRadiusShare[this.shape] ?? c.dotRadiusShare.circle);
-      const body = this.shape === 'square' ? r * Math.SQRT2 : this.shape === 'hexagon' ? r * c.hexRadiusShare : r;   // [C37]
-      const outer = Math.max(dotR + r * c.dotSizeShare, body) + line;
+      const body = this.shape === 'square' ? r * c.square.halfShare * Math.SQRT2 : this.shape === 'hexagon' ? r * c.hexRadiusShare
+        : this.shape === 'diamond' ? r * c.diamond.radiusShare : r;   // [C37] / [C41] / [C44]
+      const dots = this.shape === 'diamond' ? r * (c.diamond.radiusShare + c.diamond.dotLift + c.diamond.dotHalf * Math.SQRT2)
+        : this.shape === 'square' ? r * (c.square.halfShare + c.square.dotLift + c.square.dotHalf)   // [C44] row above the top
+          : dotR + r * c.dotSizeShare;   // [C41] rhombus: dots above its upper edges
+      const outer = Math.max(dots, body) + line;
       g.hw = Math.ceil(Math.max(outer, labelW / 2 + c.labelPad));
       g.top = Math.ceil(outer);
       g.h = g.top + Math.ceil(r * c.labelBelowShare + g.labelPx / 2 + c.labelPad);
@@ -131,7 +145,7 @@ export class ControlRings {
     ctx.fillStyle = glow;
     ctx.strokeStyle = glow;
     // zone and knob shapes
-    shapePath(ctx, this.shape, x, y, r, c.hexRadiusShare);
+    shapePath(ctx, this.shape, x, y, r, c.hexRadiusShare, c.square.halfShare);
     ctx.globalAlpha = c.fillAlpha; ctx.fill();
     ctx.globalAlpha = c.strokeAlpha; ctx.lineWidth = Math.max(c.lineMinPx, r * c.widthShare); ctx.stroke();
     shapePath(ctx, this.shape, x, y, g.knob, c.hexRadiusShare);
@@ -141,7 +155,9 @@ export class ControlRings {
     const dotR = r * (c.dotRadiusShare[this.shape] ?? c.dotRadiusShare.circle);
     const a0 = c.dotArc[0], a1 = c.dotArc[1];
     ctx.globalAlpha = c.dotAlpha;
-    for (let i = 0; i < g.n; i++) {
+    if (this.shape === 'diamond') this.drawDiamondDots(g);
+    else if (this.shape === 'square') this.drawSquareDots(g);   // [C44]
+    else for (let i = 0; i < g.n; i++) {
       const a = Math.PI * (g.n > 1 ? a0 + (i * (a1 - a0)) / (g.n - 1) : (a0 + a1) / 2);
       ctx.beginPath();
       ctx.arc(x + Math.cos(a) * dotR, y + Math.sin(a) * dotR, r * c.dotSizeShare, 0, TAU);
@@ -159,6 +175,41 @@ export class ControlRings {
     ctx.strokeText(g.label, x, y + r * c.labelBelowShare);
     ctx.fillStyle = glow;
     ctx.fillText(g.label, x, y + r * c.labelBelowShare);
+  }
+
+  /**
+   * [C41] Rhombus dots (drawing ctlDia): rotated squares spread over the width (t = (i + 0.5) / n), each dotLift above
+   * the upper edge at its x
+   */
+  drawDiamondDots(g) {
+    const c = this.cfg, D = c.diamond, ctx = g.ctx;
+    const r = g.r, x = g.hw, y = g.top;
+    const R = r * D.radiusShare, hw = R * D.halfWidth, span = r * D.dotSpan, m = r * D.dotHalf * Math.SQRT2;
+    for (let i = 0; i < g.n; i++) {
+      const px = x - span + ((i + 0.5) / g.n) * 2 * span;
+      const py = y - R * Math.max(0, 1 - Math.abs(px - x) / hw) - r * D.dotLift;
+      ctx.beginPath();
+      ctx.moveTo(px, py - m); ctx.lineTo(px + m, py); ctx.lineTo(px, py + m); ctx.lineTo(px - m, py);
+      ctx.closePath();
+      ctx.fillStyle = i < g.lit ? this.glow : c.off;
+      ctx.fill();
+    }
+  }
+
+  /**
+   * [C44] Square dots (drawing ctlSq): small squares in a row spread over the width (t = (i + 0.5) / n), dotLift above
+   * the top edge
+   */
+  drawSquareDots(g) {
+    const c = this.cfg, Q = c.square, ctx = g.ctx;
+    const r = g.r, x = g.hw, y = g.top;
+    const span = r * Q.dotSpan, m = r * Q.dotHalf;
+    const py = y - r * Q.halfShare - r * Q.dotLift;
+    for (let i = 0; i < g.n; i++) {
+      const px = x - span + ((i + 0.5) / g.n) * 2 * span;
+      ctx.fillStyle = i < g.lit ? this.glow : c.off;
+      ctx.fillRect(px - m, py - m, 2 * m, 2 * m);
+    }
   }
 
   dispose() {

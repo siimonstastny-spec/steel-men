@@ -15,6 +15,8 @@ import { COCKPIT_LAYOUTS, DEFENSE_HUD, COCKPIT_DATA, CONTROLS_DEFAULTS, CONTROLS
 import { crosshairSvg } from './arenaStyles.js';   // [C38] crosshair shapes
 import { GlassHud } from './cockpit/GlassHud.js';   // [C32] HUD levels light / clear: instruments on the visor glass
 import { GlassHudVenus } from './cockpit/GlassHudVenus.js';   // [C37] the Venus variant (layout venus)
+import { GlassHudMercury } from './cockpit/GlassHudMercury.js';   // [C41] the Mercury variant (layout mercury)
+import { GlassHudMars } from './cockpit/GlassHudMars.js';   // [C44] the Mars variant (layout mars)
 import { qualityTier } from './cockpit/screens.js';
 import { effectScale } from '../core/Graphics.js';
 
@@ -126,7 +128,9 @@ export class Hud {
       this.glass = null;
     }
     if (onGlass && !this.glass) {
-      const Variant = COCKPIT_LAYOUTS[glass?.layout]?.glass === 'venus' ? GlassHudVenus : GlassHud;
+      const kind = COCKPIT_LAYOUTS[glass?.layout]?.glass;
+      const Variant = kind === 'venus' ? GlassHudVenus : kind === 'mercury' ? GlassHudMercury
+        : kind === 'mars' ? GlassHudMars : GlassHud;   // [C41] mercury, [C44] mars
       this.glass = new Variant(this.root, this.t, this.sim, this.cfg, glass, qualityTier(effectScale()));
       this.glass.setScale(this.scale, this.textScale);   // [C38]
     }

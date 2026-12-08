@@ -60,6 +60,17 @@ export function legsShare(p) {
   return max > 0 ? hp / max : 1;
 }
 
+/** [C44] Armour share 0..1 of the own mech: remaining hit points of all parts / their full hit points */
+export function armorShare(p) {
+  const parts = p.def.parts;
+  let hp = 0, max = 0;
+  for (let i = 0; i < parts.length; i++) {
+    hp += Math.max(0, p.partHp[i]);
+    max += parts[i].hp;
+  }
+  return max > 0 ? hp / max : 1;
+}
+
 /** `count` lit of `slots` for a share 0..1 (any value above zero lights at least one) */
 export function litOf(share, slots) {
   if (!(share > 0)) return 0;

@@ -19,8 +19,17 @@
 // Block C37: a third profile 'capsule' (the four holo boards of the Venus capsule, COCKPIT_CAPSULE_SCREENS: capsuleAtlas,
 // row 3), drawn translucent. `readout` = values of the own mech the painter writes every update in every mode (also
 // 'off'): the 3D cockpit lights read them (Venus ear gauges, energy core) without knowing the simulation.
+//
+// Block C41: a fourth profile 'shield' (the four opaque screens of the Mercury shield console, COCKPIT_SHIELD_SCREENS:
+// shieldAtlas, row 4). readout also carries the heat share (Mercury wall slats) and the charge of the arm on each mount
+// (armCharge[0] left, [1] right: Mercury mask dots).
+//
+// Block C44: a fifth profile 'heavy' (the Mars heavy console's four opaque CRTs + the three roller counter digits,
+// COCKPIT_HEAVY_SCREENS: heavyAtlas, row 5). readout also carries the speed share (Mars ear dial).
 
-import { COCKPIT_CAPSULE_SCREENS, COCKPIT_MASK_SCREENS, COCKPIT_QUALITY, COCKPIT_SCREENS } from '../../config.js';
+import {
+  COCKPIT_CAPSULE_SCREENS, COCKPIT_HEAVY_SCREENS, COCKPIT_MASK_SCREENS, COCKPIT_QUALITY, COCKPIT_SCREENS, COCKPIT_SHIELD_SCREENS,
+} from '../../config.js';
 import { effectScale } from '../../core/Graphics.js';
 
 /** Effect density multiplier -> 'full' | 'reduced' | 'minimal' (COCKPIT_QUALITY) */
@@ -37,7 +46,8 @@ const registry = new WeakMap();
 export function cockpitScreens(owner, tier = null) {
   let s = registry.get(owner);
   if (!s) {
-    s = new CockpitScreens(COCKPIT_SCREENS, tier ?? qualityTier(effectScale()), COCKPIT_MASK_SCREENS, COCKPIT_CAPSULE_SCREENS);
+    s = new CockpitScreens(COCKPIT_SCREENS, tier ?? qualityTier(effectScale()), COCKPIT_MASK_SCREENS, COCKPIT_CAPSULE_SCREENS,
+      COCKPIT_SHIELD_SCREENS, COCKPIT_HEAVY_SCREENS);
     registry.set(owner, s);
   }
   return s;
@@ -54,11 +64,15 @@ export class CockpitScreens {
    * @param {string} tier      'full' | 'reduced' | 'minimal'
    * @param {object} [maskCfg] COCKPIT_MASK_SCREENS ([C32] mask profile; without it only the panel exists)
    * @param {object} [capsuleCfg] COCKPIT_CAPSULE_SCREENS ([C37] capsule profile; without it no capsule screens)
+   * @param {object} [shieldCfg] COCKPIT_SHIELD_SCREENS ([C41] shield profile; without it no shield screens)
+   * @param {object} [heavyCfg] COCKPIT_HEAVY_SCREENS ([C44] heavy profile; without it no heavy screens)
    */
-  constructor(cfg, tier, maskCfg = null, capsuleCfg = null) {
+  constructor(cfg, tier, maskCfg = null, capsuleCfg = null, shieldCfg = null, heavyCfg = null) {
     this.cfg = cfg;
     this.maskCfg = maskCfg;
     this.capsuleCfg = capsuleCfg;
+    this.shieldCfg = shieldCfg;
+    this.heavyCfg = heavyCfg;
     this.tier = tier;
     const pxPerU = cfg.atlasPxPerU[tier] ?? cfg.atlasPxPerU.full;
     const g = cfg.atlasGutter;
@@ -107,9 +121,43 @@ export class CockpitScreens {
       width = Math.max(width, cx);
       height += rowH + g;
     }
+    // [C41] shield profile: a fourth row
+    this.shieldAtlas = {};
+    if (shieldCfg) {
+      const spx = shieldCfg.atlasPxPerU[tier] ?? shieldCfg.atlasPxPerU.full;
+      let sx = g, rowH = 0;
+      for (const id of shieldCfg.order) {
+        const [sw, sh] = shieldCfg.size[id];
+        const r = { x: sx, y: height, w: Math.round(sw * spx), h: Math.round(sh * spx) };
+        this.shieldAtlas[id] = r;
+        this.rects[id] ??= { x: 0, y: 0, w: 0, h: 0, on: false };
+        sx += r.w + g;
+        rowH = Math.max(rowH, r.h);
+      }
+      width = Math.max(width, sx);
+      height += rowH + g;
+    }
+    // [C44] heavy profile: a fifth row
+    this.heavyAtlas = {};
+    if (heavyCfg) {
+      const hpx = heavyCfg.atlasPxPerU[tier] ?? heavyCfg.atlasPxPerU.full;
+      let hx = g, rowH = 0;
+      for (const id of heavyCfg.order) {
+        const [sw, sh] = heavyCfg.size[id];
+        const r = { x: hx, y: height, w: Math.round(sw * hpx), h: Math.round(sh * hpx) };
+        this.heavyAtlas[id] = r;
+        this.rects[id] ??= { x: 0, y: 0, w: 0, h: 0, on: false };
+        hx += r.w + g;
+        rowH = Math.max(rowH, r.h);
+      }
+      width = Math.max(width, hx);
+      height += rowH + g;
+    }
     // [C37] own mech values for the 3D lights (painter writes, cockpit reads): shield share of the shield top, actual
-    // energy split
-    this.readout = { shield: 0, energyShield: 1 / 3, energyWeapons: 1 / 3, energyMove: 1 / 3 };
+    // energy split; [C41] heat share, charge of the arm on mount 0 / 1 (0 = none / not ready); [C44] speed share of the
+    // sprint speed
+    this.readout = { shield: 0, energyShield: 1 / 3, energyWeapons: 1 / 3, energyMove: 1 / 3, heat: 0, armCharge: [0, 0],
+      speed: 0 };
     this.canvas = document.createElement('canvas');
     this.canvas.width = width;
     this.canvas.height = height;
@@ -125,14 +173,18 @@ export class CockpitScreens {
   }
 
   /** [C32] Atlas rects of the shown profile (the mask's while 'mask', [C37] the capsule's while 'capsule', else the panel's) */
-  get activeAtlas() { return this.mode === 'mask' ? this.maskAtlas : this.mode === 'capsule' ? this.capsuleAtlas : this.atlas; }
+  get activeAtlas() {
+    return this.mode === 'mask' ? this.maskAtlas : this.mode === 'capsule' ? this.capsuleAtlas
+      : this.mode === 'shield' ? this.shieldAtlas : this.mode === 'heavy' ? this.heavyAtlas : this.atlas;   // [C41] / [C44]
+  }
 
   /**
-   * [C32] Which profile the console shows ('panel' | 'mask' | [C37] 'capsule' | 'off'); the painter repaints everything
-   * on a change
+   * [C32] Which profile the console shows ('panel' | 'mask' | [C37] 'capsule' | [C41] 'shield' | 'off'); the painter
+   * repaints everything on a change
    */
   setMode(mode) {
-    const m = (mode === 'mask' && !this.maskCfg) || (mode === 'capsule' && !this.capsuleCfg) ? 'panel' : mode;
+    const m = (mode === 'mask' && !this.maskCfg) || (mode === 'capsule' && !this.capsuleCfg)
+      || (mode === 'shield' && !this.shieldCfg) || (mode === 'heavy' && !this.heavyCfg) ? 'panel' : mode;
     if (m === this.mode) return;
     this.mode = m;
     this.modeVersion++;

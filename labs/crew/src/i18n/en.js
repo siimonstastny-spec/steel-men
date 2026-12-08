@@ -232,6 +232,10 @@ export default {
   'arena.glass.energy': 'Energy',
   'arena.glass.kmh': 'km/h',
   'arena.glass.cloak': 'Cloak',
+  // [C41] Mercury glass HUD / shield console screens
+  'arena.glass.armor': 'Armour',
+  'arena.glass.legsTorso': 'Legs · torso',
+  'arena.glass.range': '{target} · {m} m',
   'arena.hud.targets': 'Targets',
   'arena.hud.kills': 'Destroyed',
   'arena.hud.timeLeft': 'Time left',   // [C20]
