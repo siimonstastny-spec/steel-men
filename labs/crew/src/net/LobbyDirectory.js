@@ -6,10 +6,10 @@
 // browser clock and Math.random are fine here; never used by src/sim or the sessions).
 //
 //   const dir = await LobbyDirectory.create()          // viewer; null = no WebSocket / crypto / library
-//   dir.onChange(fn(entries)) -> unsubscribe;  dir.entries() -> [{ key, code, host, mode, a, b, n, max, v, build,
+//   dir.onChange(fn(entries)) -> unsubscribe;  dir.entries() -> [{ key, code, host, mode, a, b, n, max, v, build, lv,
 //                                                                   compatible, full, seenAt }] (sorted, frozen)
 //   dir.state()  'connecting' | 'open' | 'offline';  dir.refresh() (asks the hosts again);  dir.dispose()
-//   const ann = await LobbyAnnouncer.create(getInfo)   // host of a public room; getInfo() -> { code, host, mode, f, a, b, n }
+//   const ann = await LobbyAnnouncer.create(getInfo)   // host of a public room; getInfo() -> { code, host, mode, f, a, b, n, lv? }
 //                                                      // [C20] f 'teams' (a v b) | 'ffa' (a = players, b = 0)
 //                                                      // [C26] | 'coop' (Defense: a = players, b = 0)
 //                                                      //   or null (nothing to announce now)
@@ -18,6 +18,8 @@
 // Wire (event content, JSON):
 //   {t:'game', code, host, mode, a, b, n, v, build}   a / b = team sizes (active slots), n = players in slots,
 //                                                    v = NET_QUANT.version (compatible = same), build = CREW_VERSION
+//                                                    [C16] lv = the host pilot's level (optional; missing / bad = 0 = none,
+//                                                    host = the pilot's name then)
 //   {t:'closed', code}  |  {t:'query'}
 // A viewer sends 'query' when a relay opens (and on refresh); hosts answer with jitter, at most every
 // replyMinIntervalMs. A private room (code only) is never announced.
@@ -25,6 +27,10 @@ import { NET, NET_DIRECTORY, NET_LOBBY, NET_QUANT } from '../config/net.js';
 import { CREW_VERSION } from '../config/app.js';
 import { cleanId, cleanName } from './security.js';
 import { MATCH_FORMAT, FFA_MIN_MECHS, COOP_MIN_MECHS } from '../sim/match.js';
+import { PROGRESSION_LIMITS } from '../config/progression.js';   // [C16] host pilot level in the list
+
+/** [C16] Pilot level of an entry: integer 1..maxLevelCap, anything else (older builds, garbage) = 0 = not shown */
+const cleanLevel = (v) => (Number.isInteger(v) && v >= 1 && v <= PROGRESSION_LIMITS.maxLevelCap ? v : 0);
 
 const LIB_URL = new URL(`../../vendor/trystero/${NET.p2p.strategy}.mjs`, import.meta.url).href;
 const SIG_URL = new URL('../../vendor/trystero/noble-secp256k1/index.js', import.meta.url).href;   // Schnorr (Nostr signatures)
@@ -117,6 +123,7 @@ export function parseGameEntry(c) {
   if (typeof c.build !== 'string' || c.build.length > NET_DIRECTORY.buildMaxLength || !BUILD_RE.test(c.build)) return null;
   return {
     code: c.code, host: cleanName(c.host), mode, f, ffa, coop, a: c.a, b: c.b, n: c.n, max, v: c.v, build: c.build,
+    lv: cleanLevel(c.lv),   // [C16] a bad level never refuses the room, it is just not shown
     compatible: c.v === NET_QUANT.version && NET_LOBBY.netModes.includes(mode), full: c.n >= max,
   };
 }
@@ -134,6 +141,7 @@ export function gameContent(info) {
     v: NET_QUANT.version,
     build: CREW_VERSION,
   };
+  if (cleanLevel(info.lv) > 0) content.lv = info.lv;   // [C16] host pilot level (optional)
   return parseGameEntry(content) ? content : null;
 }
 
@@ -356,7 +364,7 @@ export class LobbyDirectory {
     const rank = (e) => (e.compatible && !e.full ? 0 : 1);
     const list = [...this.map.values()].sort((a, b) => rank(a) - rank(b) || a.host.localeCompare(b.host) || a.code.localeCompare(b.code));
     // only what the list shows: a mere refresh (seenAt / createdAt) must not redraw the list (a click would be lost)
-    const sig = JSON.stringify(list.map((e) => [e.key, e.code, e.host, e.mode, e.f, e.a, e.b, e.n, e.v, e.build]));
+    const sig = JSON.stringify(list.map((e) => [e.key, e.code, e.host, e.mode, e.f, e.a, e.b, e.n, e.v, e.build, e.lv]));
     if (sig === this.sig) return;
     this.sig = sig;
     this.list = Object.freeze(list.map((e) => Object.freeze({ ...e })));

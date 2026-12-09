@@ -17,7 +17,7 @@ import { AchievementToast } from './AchievementToast.js';
 import { AchievementsScreen } from './AchievementsScreen.js';
 import { roundAward } from '../progression/award.js';            // [C15] pilot XP after a round
 import { applyXp } from '../progression/progression.js';
-import { awardWorthShowing, showXpSummary } from './PilotXpSummary.js';
+import { awardWorthShowing, closeXpSummary, showXpSummary } from './PilotXpSummary.js';
 import { summarize } from '../loadout/loadout.js';
 import { buildSession } from '../loadout/missions.js';
 import { activeUsable, addRoundCredits, applyMissionResult, beginMission, recordDefenseWave } from '../loadout/progress.js';
@@ -32,6 +32,7 @@ import { WorkshopScreen } from './WorkshopScreen.js';
 import { NetScreen } from './NetScreen.js';   // [C7]
 import { factionName } from './HangarFormat.js';
 import { PilotCreateScreen } from './PilotCreateScreen.js';   // [C14]
+import { PilotSkillsScreen } from './PilotSkillsScreen.js';   // [C16]
 import { PilotsScreen } from './PilotsScreen.js';             // [C14]
 import { pilotCardHtml } from './PilotFormat.js';             // [C14]
 import { COSMETICS_BACK, COSMETICS_SCREENS } from '../config/cosmetics.js';   // [C18] until config.js re-exports it
@@ -427,10 +428,12 @@ export class MainMenu {
       missions: new HangarMissions(section('missions'), { navigate, onStartMission: (mission) => this.#startMission(mission) }),
       workshop: new WorkshopScreen(section('workshop'), { navigate }),
       // [C7] network game: its close() outside a match leaves the room, so it lives in the same open / close group
-      net: new NetScreen(section('net'), { navigate, onStart: (net) => { this.pending = null; this.netPending = true; this.#play({ net }); } }),   // [C18] #play: cosmetics of the payload to the view
+      // [C45] closeXpSummary: the last round's summary left open in the lobby must not stay over the next match
+      net: new NetScreen(section('net'), { navigate, onStart: (net) => { closeXpSummary(); this.pending = null; this.netPending = true; this.#play({ net }); } }),   // [C18] #play: cosmetics of the payload to the view
       // [C14] pilots: the same open / close group (one screen open at a time)
       pilots: new PilotsScreen(section('pilots'), { navigate, onCreate: (slot) => this.#openCreate(slot) }),
       pilotCreate: new PilotCreateScreen(section('pilotCreate'), { navigate }),
+      pilotSkills: new PilotSkillsScreen(section('pilotSkills'), { navigate }),   // [C16] pilot skills
       cosmetics: new CosmeticsScreen(section('cosmetics'), { navigate }),   // [C18] the cosmetics shop
       achievements: new AchievementsScreen(section('achievements'), { navigate }),   // [C33]
     };
@@ -477,6 +480,7 @@ export class MainMenu {
         <section class="menu-card net" data-screen="net"></section>
         <section class="menu-card pilots" data-screen="pilots"></section>
         <section class="menu-card pilots" data-screen="pilotCreate"></section>
+        <section class="menu-card hangar pilots" data-screen="pilotSkills"></section>
         <section class="menu-card hangar cosmetics" data-screen="cosmetics"></section>
         <section class="menu-card ach" data-screen="achievements"></section>
 

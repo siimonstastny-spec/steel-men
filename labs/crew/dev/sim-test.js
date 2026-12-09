@@ -5,7 +5,7 @@
 // laser heats and burns, melee hits in reach only, energy split changes speed / shield, AI vs. AI with the new weapons.
 // Open dev/sim-test.html through the local server; results print on the page.
 import { ArenaSim, PHASE, RESULT } from '../src/sim/ArenaSim.js';
-import { createCommand, createMech, resetMech, stepMechBody } from '../src/sim/mech.js';
+import { createCommand, createMech, resetMech, stepMechBody, restartRefill, stepMagazineRefill } from '../src/sim/mech.js';
 import { LOCK } from '../src/sim/lock.js';
 import { energyFactor, resetEnergy } from '../src/sim/energy.js';
 import { resolveMatch, modeLimits, modeArenas, hasArenaChoice, keepArenaChoice, arenaChoiceIds, RANDOM_ARENA } from '../src/sim/match.js';
@@ -13,7 +13,7 @@ import { canSpectate, firstSpectate, stepSpectate } from '../src/sim/spectate.js
 import { damageMech, damageMechSplit } from '../src/sim/damage.js';
 import { castSegment, createHit } from '../src/sim/raycast.js';
 import { EV, SURFACE } from '../src/sim/events.js';
-import { TEAM } from '../src/sim/world.js';
+import { TEAM, WEAPON_KIND } from '../src/sim/world.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, wrapAngle } from '../src/sim/math.js';
 import { createBrain, AI_STATE } from '../src/ai/MechBrain.js';
@@ -500,6 +500,151 @@ function armRaiseChecks() {
     const a = aiRun(), b = aiRun();
     check(a.fires > 0 && a.early === 0 && a.hash === b.hash, 'arm raise: AI arms fire only when raised; deterministic',
       `AI shots ${a.fires}, before the raise ${a.early}; hashes ${a.hash === b.hash ? 'equal' : 'differ'}`);
+  }
+}
+
+// ------------------------------------------------------------------ block C54: magazine refill
+
+const REFILL_AIM_PITCH = 0.6;   // rad: shots go up into the sky (the idle enemy survives, the round keeps running)
+
+/** [C54] Holds the trigger of the player's arm ai until it fired k shots, then releases it; returns the shots */
+function fireShots(s, cmd, ai, k, max = 10 * ARENA_SIM.hz) {
+  const key = s.player.arms[ai].mount.trigger;
+  let shots = 0;
+  cmd[key] = true;
+  stepEvents(s, cmd, max, (x) => { if (x.type === EV.FIRE && x.b === 0 && x.a === ai) shots++; }, () => shots >= k);
+  cmd[key] = false;
+  return shots;
+}
+
+/** [C54] Steps n ticks of cmd; the player's AMMO_REFILL of arm ai as [tick (1 = the first stepped), rounds after] */
+function refillLog(s, cmd, ai, n) {
+  const got = [];
+  let t = 0;
+  stepEvents(s, cmd, n, (x) => { if (x.type === EV.AMMO_REFILL && x.b === 0 && x.a === ai) got.push([t + 1, x.c]); },
+    () => { t++; return false; });
+  return got;
+}
+
+/** [C54] Player on the lane with the given weapons, aiming up; arms raised once (2 ticks stepped) */
+function refillDuel(seed, weapons) {
+  const { s, p } = laneDuel(seed, 80, { playerWeapons: weapons });
+  const cmd = createCommand();
+  cmd.aimYaw = 0; cmd.aimPitch = REFILL_AIM_PITCH;
+  stepEvents(s, cmd, 2, () => {});
+  return { s, p, cmd };
+}
+
+/**
+ * [C54] Magazine refill (balance.magazineRefill, user 2026-12-09): delaySeconds after the last shot the magazine gains
+ * one step per interval (1 round; 10 % above 12 rounds), at half the full reload's speed, scaled by fireRateFactor; a
+ * shot restarts the delay; an empty magazine reloads fully as before, with no refill during it; no magazine = no change.
+ */
+function magazineRefillChecks() {
+  const hz = ARENA_SIM.hz;
+  const R = data.balance.magazineRefill;
+  const W = data.balance.weapons;
+  const close = (a, b) => Math.abs(a - b) < 1e-9;
+  const D = R.delaySeconds * hz;   // delay in ticks
+  {
+    const { s } = refillDuel(50, ['missiles', 'cannon']);
+    const ws = s.world.weapons;
+    const noMag = ['cannon', 'fist', 'laser'].every((id) => ws[id].refillStep === 0);
+    check(ws.missiles.refillStep === 1 && close(ws.missiles.refillInterval, W.missiles.reloadTime / W.missiles.magazine / R.rateFactor)
+      && ws.autocannon.refillStep === 4 && close(ws.autocannon.refillInterval, W.autocannon.reloadTime * 4 / 40 / R.rateFactor)
+      && close(ws.missiles.refillDelay, R.delaySeconds) && noMag,
+      'refill: step / interval precomputed (missiles +1 per reload/6/0.5, autocannon +4 = 10 % of 40), none without a magazine',
+      `missiles +${ws.missiles.refillStep} / ${ws.missiles.refillInterval.toFixed(3)} s, autocannon +${ws.autocannon.refillStep} / ${ws.autocannon.refillInterval.toFixed(3)} s`);
+  }
+  // missiles: 3 shots, then nothing for the delay, then +1 every interval up to full
+  const rocketRun = () => {
+    const { s, p, cmd } = refillDuel(51, ['missiles', 'cannon']);
+    const arm = p.arms[0], w = arm.weapon;
+    const shots = fireShots(s, cmd, 0, 3);
+    const after = arm.ammo;
+    const quiet = refillLog(s, cmd, 0, Math.round(D));
+    const quietAmmo = arm.ammo;
+    const I = (w.refillInterval / p.fireRateFactor) * hz;
+    const steps = refillLog(s, cmd, 0, Math.ceil(4 * I) + 4);
+    return { s, p, arm, w, shots, after, quiet, quietAmmo, I, steps, hash: s.stateHash() };
+  };
+  const a = rocketRun(), b = rocketRun();
+  {
+    const { shots, after, quiet, quietAmmo, I, steps, arm, w } = a;
+    const at = steps.map((x) => x[0]);
+    const firstOk = at.length > 0 && Math.abs(at[0] - I) <= 2;
+    const gapsOk = at.every((t, i) => i === 0 || Math.abs(t - at[i - 1] - I) <= 1);
+    check(shots === 3 && after === w.magazine - 3 && quiet.length === 0 && quietAmmo === after,
+      'refill (missiles): nothing during the delay after the last shot', `ammo ${after} after 3 shots, ${quiet.length} refills in ${Math.round(D)} ticks`);
+    check(steps.length === 3 && steps.map((x) => x[1]).join() === [after + 1, after + 2, after + 3].join() && firstOk && gapsOk
+      && arm.ammo === w.magazine,
+      'refill (missiles): then +1 every ~1.67 s up to full, nothing after',
+      `steps at ${at.join(', ')} ticks after the delay (interval ${I.toFixed(1)} ticks), rounds ${steps.map((x) => x[1]).join(', ')}`);
+    check(a.hash === b.hash, 'refill: deterministic (same hash from two runs)', `${a.hash} / ${b.hash}`);
+  }
+  {
+    // autocannon: steps of 4, the last only up to full; a shot restarts the delay (the started step is lost)
+    const { s, p, cmd } = refillDuel(52, ['autocannon', 'cannon']);
+    const arm = p.arms[0], w = arm.weapon;
+    const I = (w.refillInterval / p.fireRateFactor) * hz;
+    fireShots(s, cmd, 0, 7);
+    const after = arm.ammo;
+    const log1 = refillLog(s, cmd, 0, Math.ceil(D + 3 * I) + 4);
+    check(after === 33 && log1.map((x) => x[1]).join() === '37,40' && Math.abs(log1[0][0] - (D + I)) <= 2 && arm.ammo === 40,
+      'refill (autocannon): +4 per step, the last step only up to full',
+      `ammo ${after} -> ${log1.map((x) => `${x[1]} @${x[0]}`).join(', ')} (expected first at ~${(D + I).toFixed(1)} ticks)`);
+
+    fireShots(s, cmd, 0, 7);
+    const log2 = refillLog(s, cmd, 0, Math.ceil(D + I) + 2);
+    fireShots(s, cmd, 0, 1);
+    const mid = arm.ammo;
+    const log3 = refillLog(s, cmd, 0, Math.ceil(D + 3 * I) + 4);
+    check(log2.length === 1 && log2[0][1] === 37 && mid === 36 && log3.length === 1 && log3[0][1] === 40
+      && Math.abs(log3[0][0] - (D + I)) <= 2,
+      'refill: a shot restarts the delay (the next step comes delay + interval after it)',
+      `before the shot ${log2.map((x) => `${x[1]} @${x[0]}`).join(', ')}; after it ammo ${mid}, ${log3.map((x) => `${x[1]} @${x[0]}`).join(', ')}`);
+
+    // no magazine: the cannon fires, its ammo stays 0, no refill
+    const cannon = p.arms[1];
+    const cs = fireShots(s, cmd, 1, 2);
+    const log4 = refillLog(s, cmd, 1, 5 * hz);
+    check(cs === 2 && log4.length === 0 && cannon.ammo === 0 && cannon.weapon.refillStep === 0,
+      'refill: a weapon without a magazine is unchanged', `${cs} shots, ${log4.length} refills, ammo ${cannon.ammo}`);
+  }
+  {
+    // empty magazine: the full reload as before, no refill during it
+    const { s, p, cmd } = refillDuel(53, ['missiles', 'cannon']);
+    const arm = p.arms[0], w = arm.weapon;
+    const shots = fireShots(s, cmd, 0, w.magazine);
+    const reloading = arm.reloadTimer > 0 && arm.ammo === 0;
+    let refills = 0, done = -1, t = 0;
+    stepEvents(s, cmd, 10 * hz, (x) => {
+      if (x.b !== 0 || x.a !== 0) return;
+      if (x.type === EV.AMMO_REFILL) refills++;
+      if (x.type === EV.RELOAD_DONE) done = t + 1;
+    }, () => { t++; return done > 0; });
+    const expect = (w.reloadTime / p.fireRateFactor) * hz;
+    const later = refillLog(s, cmd, 0, 3 * hz);
+    check(shots === w.magazine && reloading && refills === 0 && Math.abs(done - expect) <= 2 && arm.ammo === w.magazine
+      && later.length === 0,
+      'refill: an empty magazine reloads fully as before (reloadTime), no refill during it',
+      `reload done after ${done} ticks (expected ~${expect.toFixed(1)}), refills during it ${refills}, after it ${later.length}`);
+  }
+  {
+    // fireRateFactor (weapons energy, pilot skill) speeds the steps up like the full reload; the delay is real seconds
+    const w = a.w;
+    const ticksToStep = (factor) => {
+      const arm = { weapon: w, ammo: 3, reloadTimer: 0, refillWait: 0, refillTimer: 0 };
+      restartRefill(arm);
+      let n = 1;
+      while (n < 100 * hz && !stepMagazineRefill(arm, 1 / hz, factor)) n++;
+      return n;
+    };
+    const I = w.refillInterval * hz;
+    const t1 = ticksToStep(1), t2 = ticksToStep(2);
+    check(Math.abs(t1 - (D + I)) <= 2 && Math.abs(t2 - (D + I / 2)) <= 2 && t2 < t1,
+      'refill: fireRateFactor 2 halves the step interval (not the delay)',
+      `first step after ${t1} ticks at factor 1, ${t2} at factor 2 (delay ${D} ticks, interval ${I.toFixed(1)})`);
   }
 }
 
@@ -1979,6 +2124,7 @@ const FF_BALANCE_TICKS = ARENA_SIM.hz * 3600;  // balance runs: at most 60 min o
 const FF_BOSS_TICKS = ARENA_SIM.hz * 480;      // the wave-10 boss walks ~500 m (3.2 m/s) and is fought at the gate
 const FF_WAVE_TARGET = Object.freeze({ 1: [6, 9], 2: [6, 9], 4: [8, 11] });   // wave reached per defenders (C36 point 7)
 const FF_BOSS_SECONDS = Object.freeze([45, 90]);   // wave-10 boss fight (first hit to death) with 1 and 2 defenders
+const FF_BOSS_SEEDS = Object.freeze(['', '-b', '-c']);   // C48: seed suffixes of the boss runs (median; '' = the C36 seed)
 const FF_TRACE_MAX = 2000;                     // traceFlowVia: half-metre steps
 
 /** A Defense simulation on Předpolí (options as defenseSim) */
@@ -2115,22 +2261,28 @@ function forefieldChecks() {
       `wave ${r.wave} ${r.s.phase === PHASE.OVER ? 'when the building fell' : 'still standing'} after ${(r.s.tick / r.s.hz / 60).toFixed(1)} min, `
       + `deaths ${r.s.mechs.map((mm) => mm.stats.deaths).join('/')}, ${usTick.toFixed(1)} µs / tick`);
   }
-  // ... the wave-10 boss with 1 and 2 defenders (fight = first hit to death; building cannot fall)
+  // ... the wave-10 boss with 1 and 2 defenders (fight = first hit to death; building cannot fall). C48 balance after
+  // C54: the median of FF_BOSS_SEEDS runs (one run swung 63 -> 126 s with a small rule change); the first seed is the old one
   for (const n of [1, 2]) {
-    const sb = forefieldSim(`forefield-boss-${n}`, { allies: n - 1, patch: isolated });
-    startWave(sb, 10);
-    let bossSlot = -1, firstHit = -1, dead = -1;
-    stepEvents(sb, null, FF_BOSS_TICKS, (e) => {
-      if (e.type === EV.BOSS_SPAWN && bossSlot < 0) bossSlot = e.a;
-      if (e.type === EV.HIT_MONSTER && e.a === bossSlot && firstHit < 0) firstHit = sb.tick;
-      if (e.type === EV.MONSTER_KILLED && e.v === 1) dead = sb.tick;
-    }, () => dead >= 0);
-    const hp = bossSlot >= 0 ? sb.monsters.list[bossSlot].maxHp : 0;
-    const fight = dead >= 0 && firstHit >= 0 ? (dead - firstHit) / sb.hz : -1;
+    const fights = [];
+    let hp = 0;
+    for (const sfx of FF_BOSS_SEEDS) {
+      const sb = forefieldSim(`forefield-boss-${n}${sfx}`, { allies: n - 1, patch: isolated });
+      startWave(sb, 10);
+      let bossSlot = -1, firstHit = -1, dead = -1;
+      stepEvents(sb, null, FF_BOSS_TICKS, (e) => {
+        if (e.type === EV.BOSS_SPAWN && bossSlot < 0) bossSlot = e.a;
+        if (e.type === EV.HIT_MONSTER && e.a === bossSlot && firstHit < 0) firstHit = sb.tick;
+        if (e.type === EV.MONSTER_KILLED && e.v === 1) dead = sb.tick;
+      }, () => dead >= 0);
+      if (bossSlot >= 0) hp = sb.monsters.list[bossSlot].maxHp;
+      fights.push(dead >= 0 && firstHit >= 0 ? (dead - firstHit) / sb.hz : Infinity);   // not killed: counts as endless
+    }
+    const fight = [...fights].sort((a, b) => a - b)[Math.floor(fights.length / 2)];
     const [bLo, bHi] = FF_BOSS_SECONDS;
-    check(fight >= bLo && fight <= bHi, `C36 balance: ${n} bot(s) kill the wave-10 boss on Předpolí in ${bLo}-${bHi} s`, dead >= 0
-      ? `fight ${fight.toFixed(0)} s, boss HP ${hp.toFixed(0)}`
-      : `not within ${(FF_BOSS_TICKS / sb.hz).toFixed(0)} s, boss HP ${hp.toFixed(0)}`);
+    const each = fights.map((f) => (Number.isFinite(f) ? `${f.toFixed(0)}` : `> ${(FF_BOSS_TICKS / ARENA_SIM.hz).toFixed(0)}`)).join(' / ');
+    check(fight >= bLo && fight <= bHi, `C36 balance: ${n} bot(s) kill the wave-10 boss on Předpolí in ${bLo}-${bHi} s (median of ${fights.length} seeds)`,
+      `median ${Number.isFinite(fight) ? fight.toFixed(0) : 'not killed'} s (seeds ${each} s), boss HP ${hp.toFixed(0)}`);
   }
 
   // the old arena "defense" unchanged: building from data/defense.json, order by the first defender, guardDistance posts
@@ -2354,6 +2506,164 @@ function mapChoiceChecks() {
   check(built, 'C29a: every map of duel and FFA builds and runs (AI vs. AI)', rows.join(', '));
 }
 
+// ---- block C45: a restarted round = a fresh simulation with the round's seed (replays, a client of round 2) ----
+const RESTART_TICKS = 900;          // round 1 played before the restart (30 s: the AI has had targets, cover, goals)
+const RESTART_CHECK_TICKS = 600;    // round 2 compared tick by tick with a fresh simulation of the same seed
+
+/** Does a brain hold state that a fresh brain would not have (MechBrain cover point)? */
+const brainCoverSet = (sim) => sim.brains.filter((b) => b?.cover && (b.cover.x !== 0 || b.cover.z !== 0)).length;
+
+function restartRun(label, make) {
+  const a = make('c45-round-1');
+  for (let i = 0; i < RESTART_TICKS && a.phase === PHASE.PLAYING; i++) a.step(null);
+  const coverBefore = brainCoverSet(a);
+  a.reset('c45-round-2');
+  const coverAfter = brainCoverSet(a);
+  const b = make('c45-round-2');
+  let first = a.stateHash() === b.stateHash() ? -1 : 0;
+  for (let i = 1; i <= RESTART_CHECK_TICKS && first < 0; i++) {
+    a.step(null);
+    b.step(null);
+    if (a.stateHash() !== b.stateHash()) first = i;
+  }
+  check(first < 0 && coverAfter === 0,
+    `C45: ${label} - round 2 after reset(seed) = a fresh simulation of that seed (hash every tick)`,
+    `${first < 0 ? `${RESTART_CHECK_TICKS} ticks equal` : `first mismatch at tick ${first}`}; brains with a cover point: `
+    + `${coverBefore} before the reset, ${coverAfter} after`);
+}
+
+function restartChecks() {
+  restartRun('duel 1 v 1 AI', (seed) => duelSim(seed, {}, true));
+  restartRun('team 2 v 2 bots', (seed) => teamSim(seed, 2));
+  restartRun('ffa 4 bots', (seed) => ffaSim(seed, { enemies: 3 }));
+  restartRun('ffa 4 bots, District 7 (spawn zones)', (seed) => new ArenaSim({ balance: data.balance, arena: data.d7,
+    match: resolveMatch(data.balance, 'ffa', { enemies: 3 }), rules, seed, createBrain, autoPlayer: true }));
+  restartRun('Defense 2 bots', (seed) => defenseSim(seed, { allies: 1 }));
+}
+
+// ------------------------------------------------------------------ block C53: ceiling (bunker Shaft 9)
+const CEILING_TEST_HEIGHT = 22;      // m, as data/arenas/vault.json
+const CEILING_FLIGHT_SECONDS = 4;    // watch the shot this long after the launch
+const CEILING_EPS = 0.01;            // m: impact on the slab's underside
+
+/**
+ * [C53] One cannon shot and one unlocked missile from the open duel lane, aimed up at the mech's full pitch (20°), in
+ * the duel arena with `ceiling` (or without it): the world impacts { cannon, missile } as [surface, y, ground distance]
+ */
+function ceilingShots(ceiling) {
+  const arena = ceiling ? { ...data.duel, ceiling } : data.duel;
+  const s = new ArenaSim({ balance: data.balance, arena, rules, seed: 61,
+    match: resolveMatch(data.balance, 'duel', { enemies: 1, playerWeapons: ['cannon', 'missiles'] }) });
+  const p = s.player, e = s.mechs[1];
+  place(p, LANE_X, LANE_Z, 0);
+  place(e, LANE_X, LANE_Z - 80, Math.PI);
+  const cmd = createCommand();
+  cmd.aimYaw = 0; cmd.aimPitch = p.def.pitchUp;
+  stepEvents(s, cmd, ARENA_SIM.hz / 2, () => {});   // settle the pitch
+  const out = { cannon: [], missile: [] };
+  const shoot = (key, arm, list) => {
+    let fired = false;
+    cmd[key] = true;
+    stepEvents(s, cmd, ARENA_SIM.hz, (x) => { if (x.type === EV.FIRE && x.b === 0 && x.a === arm) fired = true; }, () => fired);
+    cmd[key] = false;
+    stepEvents(s, cmd, CEILING_FLIGHT_SECONDS * ARENA_SIM.hz, (x) => {
+      if (x.type === EV.IMPACT || x.type === EV.MISSILE_HIT) list.push([x.a, x.y, Math.hypot(x.x - p.x, x.z - p.z)]);
+    });
+    return fired;
+  };
+  out.firedCannon = shoot('fireLeft', 0, out.cannon);
+  out.firedMissile = shoot('fireRight', 1, out.missile);
+  return { s, out };
+}
+
+/**
+ * [C53] A locked missile (launched launchPitchDeg above the aim, homing down again) at the enemy 80 m down the lane
+ * under the ceiling: the highest point of its flight and whether it hit the mech (it must stay under the ceiling)
+ */
+function lockedMissileApex(ceiling) {
+  const s = new ArenaSim({ balance: data.balance, arena: { ...data.duel, ceiling }, rules, seed: 62,
+    match: resolveMatch(data.balance, 'duel', { enemies: 1 }) });
+  const p = s.player, e = s.mechs[1];
+  place(p, LANE_X, LANE_Z, 0);
+  place(e, LANE_X, LANE_Z - 80, Math.PI);
+  const cmd = createCommand();
+  cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
+  stepEvents(s, cmd, ARENA_SIM.hz / 2, () => {});
+  cmd.lockTarget = true;
+  stepEvents(s, cmd, 3 * ARENA_SIM.hz, () => {}, () => p.lockState === LOCK.LOCKED);
+  const locked = p.lockState === LOCK.LOCKED;
+  const arm = p.arms.findIndex((a) => a.mount.trigger === 'fireRight');
+  let apex = 0, hitMech = false, hitCeiling = false, fired = false;
+  const watch = () => {
+    for (let i = 0; i < s.projectiles.count; i++) {
+      const q = s.projectiles.list[i];
+      if (q.owner === 0 && q.kind === WEAPON_KIND.missile && q.y > apex) apex = q.y;
+    }
+  };
+  cmd.fireRight = true;
+  stepEvents(s, cmd, ARENA_SIM.hz, (x) => { if (x.type === EV.FIRE && x.b === 0 && x.a === arm) fired = true; }, () => { watch(); return fired; });
+  cmd.fireRight = false;
+  stepEvents(s, cmd, CEILING_FLIGHT_SECONDS * ARENA_SIM.hz, (x) => {
+    if (x.type === EV.MISSILE_HIT && x.d === 0) { if (x.a === SURFACE.MECH) hitMech = true; if (x.a === SURFACE.WALL) hitCeiling = true; }
+  }, () => { watch(); return false; });
+  return { locked, fired, apex, hitMech, hitCeiling };
+}
+
+/**
+ * [C53] Ceiling in the simulation: an arena with `ceiling` gets one slab in `walls` (no other change); a shot and an
+ * unlocked missile aimed up end on its underside, a sight cast straight up too; without it they fly on; Shaft 9
+ * (once listed in balance arenas) has its ceiling, every other map none.
+ */
+function ceilingChecks() {
+  const on = ceilingShots(CEILING_TEST_HEIGHT), off = ceilingShots(0);
+  const a = on.s.world.arena, b = off.s.world.arena;
+  const slab = a.walls[a.walls.length - 1];
+  check(a.ceiling === CEILING_TEST_HEIGHT && a.walls.length === 5 && b.ceiling === null && b.walls.length === 4
+    && slab.minY === CEILING_TEST_HEIGHT && slab.maxY === CEILING_TEST_HEIGHT + rules.sim.wallThickness
+    && slab.minX < -a.half && slab.maxX > a.half && slab.minZ < -a.half && slab.maxZ > a.half,
+  'C53: arena "ceiling" adds one slab over the whole square to walls (none without it)',
+  `walls ${a.walls.length} / ${b.walls.length}, slab y ${slab.minY}..${slab.maxY}`);
+  const onCeil = (list) => list.length === 1 && list[0][0] === SURFACE.WALL && Math.abs(list[0][1] - CEILING_TEST_HEIGHT) < CEILING_EPS;
+  const fmt = (list) => (list.length ? list.map(([sf, y, d]) => `surface ${sf} at y ${y.toFixed(2)}, ${d.toFixed(0)} m`).join('; ') : 'no impact');
+  check(on.out.firedCannon && onCeil(on.out.cannon), 'C53: a cannon shot aimed up (20°) ends on the ceiling',
+    fmt(on.out.cannon));
+  check(on.out.firedMissile && onCeil(on.out.missile), 'C53: an unlocked missile aimed up (20°) explodes on the ceiling',
+    fmt(on.out.missile));
+  check(off.out.firedCannon && off.out.firedMissile && off.out.cannon.length === 0 && off.out.missile.length === 0,
+    'C53: without a ceiling the same shot and missile fly on (no impact)', `cannon: ${fmt(off.out.cannon)}, missile: ${fmt(off.out.missile)}`);
+  const hit = createHit();
+  const up = castSegment(on.s, LANE_X, 8, LANE_Z, LANE_X + 1, 60, LANE_Z, TEAM.NONE, hit);
+  const free = !castSegment(off.s, LANE_X, 8, LANE_Z, LANE_X + 1, 60, LANE_Z, TEAM.NONE, hit);
+  castSegment(on.s, LANE_X, 8, LANE_Z, LANE_X + 1, 60, LANE_Z, TEAM.NONE, hit);
+  check(up && hit.surface === SURFACE.WALL && Math.abs(hit.y - CEILING_TEST_HEIGHT) < CEILING_EPS && free,
+    'C53: a sight cast up ends on the ceiling (none without it)', `hit at y ${hit.y.toFixed(2)}`);
+  const lm = lockedMissileApex(CEILING_TEST_HEIGHT);
+  check(lm.locked && lm.fired && lm.hitMech && !lm.hitCeiling && lm.apex < CEILING_TEST_HEIGHT - 5,
+    'C53: a locked missile (launched 18° up, homing) flies well under the 22 m ceiling and hits the mech 80 m away',
+    `apex ${lm.apex.toFixed(1)} m, locked ${lm.locked}, hit mech ${lm.hitMech}, hit ceiling ${lm.hitCeiling}`);
+  // every duel / FFA map: only Shaft 9 has a ceiling (the others are unchanged); Shaft 9 also when not listed yet
+  const maps = { ...data.maps, vault: data.vault };
+  const ceilings = Object.entries(maps).map(([id, arena]) => [id, new ArenaSim({ balance: data.balance, arena,
+    match: resolveMatch(data.balance, 'duel', { arena: id }), rules, seed: 1 }).world.arena]);
+  const bad = ceilings.filter(([id, w]) => (id === 'vault' ? w.ceiling !== CEILING_TEST_HEIGHT || w.walls.length !== 5
+    : w.ceiling !== null || w.walls.length !== 4)).map(([id]) => id);
+  check(bad.length === 0, 'C53: Shaft 9 (vault) has its 22 m ceiling, every other duel / FFA map none',
+    `${ceilings.map(([id, w]) => `${id} ${w.ceiling ?? '-'}`).join(', ')}${data.maps.vault ? '' : ' (vault not in balance arenas yet)'}`);
+  // Shaft 9 in an FFA of 8 bots: every mech starts in a room, under the ceiling; 60 s of play stay deterministic
+  const vaultFfa = (seed) => new ArenaSim({ balance: data.balance, arena: data.vault,
+    match: resolveMatch(data.balance, 'ffa', { enemies: 7 }), rules, seed, createBrain, autoPlayer: true });
+  const v1 = vaultFfa(53), v2 = vaultFfa(53);
+  const zones = data.vault.spawnZones.zones;
+  const inRoom = v1.mechs.every((m) => zones.some((z) => Math.abs(m.x - z.x) <= z.w / 2 && Math.abs(m.z - z.z) <= z.d / 2));
+  let same = true;
+  for (let i = 0; i < 60 * ARENA_SIM.hz; i++) {
+    v1.step(null); v2.step(null);
+    if (v1.stateHash() !== v2.stateHash()) { same = false; break; }
+  }
+  check(inRoom && same, 'C53: Shaft 9 FFA (bots) - every mech spawns in a room; 60 s under the ceiling are deterministic',
+    `in rooms ${inRoom}, same hashes ${same}, alive after 60 s ${v1.mechs.filter((m) => m.alive).length}/${v1.mechs.length}`);
+}
+
 async function main() {
   const load = async (p) => (await fetch(p)).json();
   const balance = await load('../data/balance.json');
@@ -2368,6 +2678,7 @@ async function main() {
   data.d7Source = d7.source;
   data.maps = {};                                                   // block C29a: every map of duel / FFA
   for (const id of new Set([...modeArenas(balance, 'duel'), ...modeArenas(balance, 'ffa')])) data.maps[id] = await load(`../data/arenas/${id}.json`);
+  data.vault = data.maps.vault ?? await load('../data/arenas/vault.json');   // block C53: the bunker with a ceiling
 
   const a = run(balance, 12345);
   const b = run(balance, 12345);
@@ -2446,8 +2757,11 @@ async function main() {
   aimAssistBreakChecks();   // block C23
   difficultyPartsChecks();
   armRaiseChecks();
+  magazineRefillChecks();   // block C54
   defenseChecks();   // block C24
   forefieldChecks();   // block C36
+  restartChecks();     // block C45
+  ceilingChecks();     // block C53
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

@@ -1,9 +1,36 @@
 // STEEL MEN: Crew - HTML helpers of the pilot screens (block C14): faction emblem, pilot card, the "pilot · faction" heading of the
 // hangar / workshop. [C15] level and XP bar from the pilot's XP (src/progression). Texts only through i18n t(key); faction names fall back to the RTS race name / the id (HangarFormat.tr).
 import { PILOT_UI } from '../config/pilots.js';
+import { SKILL_FORMAT } from '../config.js';   // [C16] decimals of "+2,5 %" (= skills.js skillPercent)
 import { t } from '../i18n/i18n.js';
 import { esc, tr } from './HangarFormat.js';
 import { levelFromXp } from '../progression/progression.js';   // [C15]
+import { getLanguage } from '../i18n/i18n.js';
+import { freePoints, pilotSkillState } from '../progression/skills.js';   // [C16] free skill points
+
+let percentFormat = null;           // { lang, format } rebuilt when the language changes
+
+/** [C16] A skill bonus in percent as the language writes it: 2.5 -> cs "+2,5 %", en "+2.5 %" (t('skill.percent')) */
+export function skillPercentText(pct) {
+  const lang = getLanguage();
+  if (percentFormat?.lang !== lang) {
+    let format;
+    try { format = new Intl.NumberFormat(lang, { maximumFractionDigits: SKILL_FORMAT.percentDecimals }); } catch { format = null; }   // = skillPercent's rounding
+    percentFormat = { lang, format };
+  }
+  return t('skill.percent', { n: percentFormat.format ? percentFormat.format.format(pct) : String(pct) });
+}
+
+/** [C16] Free skill points of a pilot (0 without the progression data / pilot) */
+export function pilotFreePoints(pilot, progression = null) {
+  if (!pilot || !progression) return 0;
+  return freePoints(progression, pilotSkillState(progression, pilot).level, pilot.skills);
+}
+
+/** [C16] Badge "+3 body" of free skill points ('' when none) */
+export function freePointsBadge(n) {
+  return n > 0 ? `<span class="skill-badge">${esc(t('skill.freeBadge', { n }))}</span>` : '';
+}
 
 /** Faction name without a loaded catalog too (loadout.faction.<id>, else the RTS race name, else the id) */
 export const pilotFactionName = (id, catalog = null) => (id ? tr(`loadout.faction.${id}`, catalog?.factions[id]?.name ?? id) : '');
@@ -43,7 +70,7 @@ export const xpProgressText = (info) => (info.maxed ? t('xp.maxed') : t('xp.prog
 /** Level line + XP bar of a pilot (card, pilots screen) */
 export function pilotLevelHtml(pilot, catalog = null, progression = null) {
   const info = pilotXpInfo(pilot, progression);
-  return `<small>${esc(pilotFactionName(pilot.faction, catalog))} · ${t('pilot.level', { n: info.level })}</small>
+  return `<small>${esc(pilotFactionName(pilot.faction, catalog))} · ${t('pilot.level', { n: info.level })}${freePointsBadge(pilotFreePoints(pilot, progression))}</small>
       ${xpBarHtml(info.share, progression ? xpProgressText(info) : '')}`;
 }
 

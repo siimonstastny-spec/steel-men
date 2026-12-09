@@ -19,6 +19,7 @@
 
 import { ArenaSim, PHASE } from '../sim/ArenaSim.js';
 import { clearCommand } from '../sim/mech.js';
+import { seedFrom } from '../sim/Rng.js';
 import { NET_SESSION, NET_LIMITS, NET_LOBBY } from '../config/net.js';
 import {
   CONTROL, EventHistory, PacketReader, copyCommand, createCommandPacket, createNetCommand, createPacketWriter,
@@ -131,6 +132,7 @@ export class HostSession {
     }
     const wrap = (sim, mech) => new SlotBrain(this, mech, createBrain ? createBrain(sim, mech) : null);
     this.sim = new ArenaSim({ balance, arena, match, rules, seed, createBrain: wrap, autoPlayer: true });
+    this.roundSeed = seedFrom(seed);   // [C45] the round's seed as uint32 in every snapshot (the client's mirror resets with it)
     if (this.sim.mechs.length !== mechs.length || this.sim.brains.some((b) => !b)) {
       throw new Error('net host: the match does not fit the slots (mech count / AI difficulty missing)');
     }
@@ -263,7 +265,7 @@ export class HostSession {
       h.ackEventTick = c.ackEventTick;
       h.echoStamp = c.echoStamp;
       h.holdMs = c.echoStamp ? Math.min(65535, Math.round((this.time - c.stampAt) * 1000)) : 0;
-      const bytes = encodeSnapshot(this.writer, this.sim, h, this.controls, this.events, this.round, over);
+      const bytes = encodeSnapshot(this.writer, this.sim, h, this.controls, this.events, this.round, over, this.roundSeed);
       if (!bytes) { c.stats.oversize++; continue; }
       this.channel.sendFast(bytes, c.peerId);
       c.stats.snapshotsOut++;
@@ -277,13 +279,15 @@ export class HostSession {
     if (!c) return null;
     const h = c.header;
     h.ackCmdTick = c.newestTick; h.ackEventTick = c.ackEventTick; h.echoStamp = c.echoStamp; h.holdMs = 0;
-    return encodeSnapshot(this.writer, this.sim, h, this.controls, this.events, this.round, this.sim.phase === PHASE.OVER);
+    return encodeSnapshot(this.writer, this.sim, h, this.controls, this.events, this.round, this.sim.phase === PHASE.OVER,
+      this.roundSeed);
   }
 
-  /** New round with the same slots (clients reset when they see the new round number) */
+  /** New round with the same slots (clients reset when they see the new round number, with its seed - C45) */
   restart(seed) {
     this.round = (this.round + 1) & 255;
     this.sim.reset(seed);
+    this.roundSeed = seedFrom(seed);
     this.events.clear();
     this.loopTicks = 0;
     for (let ci = 0; ci < this.clientList.length; ci++) {

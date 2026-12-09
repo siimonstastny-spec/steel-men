@@ -77,40 +77,54 @@ export const MAP_PLANETS = {
   },
   mars: {
     cultures: ['mars', 'mars_native'],
+    // [C49] Red Mine (approved plan docs/maps/red-mine-proposal.html): low sun from the north-east (elevation ~28 deg:
+    // long shadows across the mine), warm dusty sky light, fog from 180 m (fog by graphics level = open question C49)
     look: {
       background: 0xc79a78, fogNear: 180, fogFar: 700,
       hemiSky: 0xe0c2a8, hemiGround: 0x6a4030, hemiIntensity: 1.1,
-      sunColor: 0xffe1c0, sunIntensity: 2.1, sunDir: { x: 0.5, y: 0.62, z: -0.6 },
+      sunColor: 0xffdcb8, sunIntensity: 2.2, sunDir: { x: 0.55, y: 0.45, z: -0.62 },
       windowEmit: 0.9,
     },
-    // butterscotch dusty sky, bluish halo around the sun (as on Mars), thin high dust veils (C29 tunes)
-    sky: sky(0xcfa585, 0x8f6f5e, 0.3, 0xb8cce4, 6, 0.3, 2000, 1.8,
+    // butterscotch dusty sky, bluish halo around the sun (as on Mars), thin high dust veils; [C49] lighter zenith (the
+    // dust lights the whole sky), the horizon stays look.background (= fog colour)
+    sky: sky(0xd2a888, 0xa47e66, 0.3, 0xb8cce4, 6, 0.32, 2000, 1.8,
       clouds(1.6, 0.66, 0.3, 0.35, 0.12, 0.15, 0xf0d8c0, 0xb08a70)),
     ground: {
       surfaces: {
         dust: surface(0xa45d3e, 0x8a4a31, 0.7, 0.45, 0.4, 0.05, 0, 0, 0.1, 0.15,
           soil(1, 0.55, 0.4, 0.8, 0.2, 0.5, 0.5, 0.12, 0xb87256, 0x7a3f2a, 0xc58060)),
-        rock: surface(0x6e3d2c, 0x55301f, 0.6, 0.5, 0.7, 0.1, 0, 0, 0.5, 0.1),
+        // darker rock plates and the driven tracks between the districts: no slab joints, wandering cracks
+        rock: surface(0x6e3d2c, 0x55301f, 0.6, 0.5, 0.7, 0.1, 0, 0, 0.6, 0.1),
         concrete: surface(0x9a8478, 0x84705f, 0.6, 0.25, 0.05, 0.1, 0.85, 0.2, 0.6, 0.3),
+        // [C49] fields of the clan greenhouse farms: darker tilled red-brown soil, many clods, few stones, damp patches
+        field: surface(0x7a3e2a, 0x5e2e1f, 0.6, 0.5, 0.1, 0.05, 0, 0, 0, 0.1,
+          soil(1, 0.15, 0.5, 1, 0.45, 0.2, 0.85, 0.06, 0x9a5a40, 0x4a2418, 0xa86a4c)),
       },
       markings: { line: 0xe0cdb8, yellow: 0xd4a23a },
     },
   },
   mercury: {
     cultures: ['mercury', 'mercury_worker'],
+    // [C51] The Node (block C51, approved plan docs/maps/node-proposal.html): no atmosphere - a hard white sun low in the
+    // south-east (elevation ~19 deg: long sharp shadows of the Node walls), weak sky light (dark shadow sides), only a
+    // thin grey dust haze as fog so the giant ring of the backdrop (220-290 m out) stays visible; lit windows brighter
     look: {
-      background: 0x3a3c44, fogNear: 140, fogFar: 560,
-      hemiSky: 0xb0b8d0, hemiGround: 0x2a2624, hemiIntensity: 1.0,
-      sunColor: 0xfff4e6, sunIntensity: 2.8, sunDir: { x: 0.3, y: 0.42, z: 0.7 },
-      windowEmit: 1.2,
+      background: 0x4c4c52, fogNear: 170, fogFar: 680,
+      hemiSky: 0x9aa2b8, hemiGround: 0x3a3531, hemiIntensity: 0.8,
+      sunColor: 0xfff7ec, sunIntensity: 3.2, sunDir: { x: 0.62, y: 0.3, z: 0.62 },
+      windowEmit: 1.4,
     },
-    // no atmosphere: dark sky over a grey dust haze, small hard sun, no clouds (C29 tunes)
-    sky: sky(0x1e2028, 0x07080c, 0.18, 0xfff4e6, 40, 0.12, 3000, 3, null),
+    // [C51] no atmosphere: near-black sky over a low grey dust haze at the horizon (= look.background), a small sharp sun
+    // disc (discPower 6000: ~0.9 deg radius) with only a tight halo, no clouds
+    sky: sky(0x181a20, 0x030406, 0.1, 0xfff7ec, 60, 0.1, 6000, 4, null),
     ground: {
       surfaces: {
-        basalt: surface(0x3b3936, 0x2c2a28, 0.6, 0.5, 0.5, 0.1, 0, 0, 0.7, 0.1),
+        // [C51] dark basalt plain with sharp rubble (soil look, no wet patches: there is no water on Mercury)
+        basalt: surface(0x3a3835, 0x2b2927, 0.6, 0.5, 0.5, 0.1, 0, 0, 0.6, 0.1,
+          soil(0.85, 0.65, 0.45, 1, 0, 0.25, 0.55, 0.18, 0x5a5652, 0x26231f, 0x4d4945)),
+        // [C51] fine grey ash of the worker quarter: fewer stones, more dusty patches
         ash: surface(0x5a5652, 0x47433f, 0.7, 0.4, 0.3, 0, 0, 0, 0.2, 0.1,
-          soil(1, 0.6, 0.4, 0.9, 0, 0.4, 0.45, 0.16, 0x6c6863, 0x3e3a37, 0x77736d)),
+          soil(1, 0.4, 0.45, 0.8, 0, 0.6, 0.4, 0.12, 0x6c6863, 0x3e3a37, 0x7a766f)),
         concrete: surface(0x6f6d68, 0x5c5a55, 0.6, 0.25, 0.05, 0.1, 0.85, 0.2, 0.6, 0.3),
       },
       markings: { line: 0xc8c4b8, yellow: 0xe08a2a },
@@ -118,15 +132,19 @@ export const MAP_PLANETS = {
   },
   venus: {
     cultures: ['venus'],
+    // [C50] Under the Veil (user's decision 2026-12-08: denser fog): the fog starts close and the far side of the map and
+    // the backdrop fade out, but a mech 150-200 m away stays readable (linear fog: ~25 % at 150 m, ~40 % at 200 m);
+    // diffuse light (weak sun nearly overhead, strong sky light), soft shadows, lit windows and the plasma core brighter
     look: {
-      background: 0xb8a46a, fogNear: 120, fogFar: 480,
-      hemiSky: 0xe6d49a, hemiGround: 0x5a4a28, hemiIntensity: 1.2,
-      sunColor: 0xffe2a0, sunIntensity: 1.6, sunDir: { x: 0.1, y: 0.8, z: 0.4 },
-      windowEmit: 1.0,
+      background: 0xb4a066, fogNear: 70, fogFar: 400,
+      hemiSky: 0xeadaa2, hemiGround: 0x5e4e2c, hemiIntensity: 1.5,
+      sunColor: 0xffe6b0, sunIntensity: 1.15, sunDir: { x: -0.2, y: 0.9, z: 0.3 },
+      windowEmit: 1.5,
     },
-    // thick yellow overcast: flat bright sky, wide diffuse sun glow, dense soft cloud layer (C29 tunes)
-    sky: sky(0xc8b273, 0xa08c56, 0.35, 0xfff0b8, 3, 0.25, 600, 0.6,
-      clouds(1.4, 0.38, 0.4, 0.55, 0.15, 0.2, 0xf2e2a8, 0xa89460)),
+    // thick yellow overcast (C50): sky nearly flat, the sun only a wide soft bright patch (no disc), a dense cloud layer
+    // over almost the whole sky with darker thick parts, down close to the horizon
+    sky: sky(0xc0aa6a, 0xa89258, 0.4, 0xfff0c0, 2.5, 0.3, 200, 0.2,
+      clouds(1.2, 0.22, 0.45, 0.85, 0.08, 0.2, 0xf0dfa4, 0x9a8650)),
     ground: {
       surfaces: {
         sulfur: surface(0x9a8a5a, 0x7d6f45, 0.7, 0.45, 0.3, 0.05, 0, 0, 0.3, 0.2,
@@ -137,6 +155,145 @@ export const MAP_PLANETS = {
       markings: { line: 0xe2d8b8, yellow: 0xd8a83a },
     },
   },
+};
+
+/**
+ * [C52] Space sky (sky.kind 'space', src/view/MapSky.js): no atmosphere - the gradient is only a faint dark band at the
+ * horizon, a small sharp sun without a wide halo, no clouds, plus
+ *   stars: layers of seeded stars on a cube-face grid (cells per cube face, chance of a star per cell, radius in cells,
+ *     brightness [min, max]); GRAPHICS.map.skyStars = how many layers are drawn (layer 0 = the few bright stars);
+ *     tint = colour range of the stars [warm, cool]; horizonFade = sine of the elevation where they fade in;
+ *   planet: a disc in the sky - dir = direction of its centre (y up), radius = angular radius (rad), tilt = turn of its
+ *     north around dir (rad); plains / maria / cap = colours of the bright plains, dark maria and the polar cap;
+ *     mariaScale / mariaAmount = size and share of the maria; capStart = disc height (-1..1 along its north) where the
+ *     cap starts; limb = darkening exponent towards the edge; terminator = softness of the day / night border; night =
+ *     brightness of its night side (it still hides the stars); light = brightness of its lit side; rim / rimStrength /
+ *     rimColor = thin lit haze just outside the disc (width in disc radii).
+ */
+const spaceSky = (mid, zenith, midHeight, sunGlow, glowPower, glowStrength, discPower, discStrength, stars, planet) =>
+  Object.freeze({ ...sky(mid, zenith, midHeight, sunGlow, glowPower, glowStrength, discPower, discStrength, null),
+    kind: 'space', stars, planet });
+const starLayer = (cells, chance, radius, brightness) => Object.freeze({ cells, chance, radius, brightness });
+
+/**
+ * [C52] Map settings independent of the planet (arena `setting`, e.g. "asteroid"; used by C52 Anchorage, open for C53):
+ * the arena keeps its `planet` (allowed cultures, district check unchanged), its LOOK comes from MAP_SETTINGS[setting]
+ * where given, else from the planet (resolveMapEnvironment in src/view/assets/mapLayout.js; an arena without `setting`
+ * looks as before):
+ *   look = merged key by key over the planet's look; sky = replaces the planet's sky (a `kind: 'space'` sky above);
+ *   ground.surfaces / ground.markings = merged over the planet's (the arena's ground may name both);
+ *   ground.curve = curved horizon of the ground (src/view/MapGround.js): flat up to `start` m from the centre on x and z,
+ *     beyond it the ground drops by d^2 / (2 radius) (d = distance past `start`; groundDrop() in mapLayout.js);
+ *   rocks = colours of the procedural rocks (src/view/assets/MapRocks.js, arena `rocks`): base, dark, light (vertex tones).
+ */
+export const MAP_SETTINGS = {
+  asteroid: {
+    // [C52] Anchorage (approved plan docs/maps/anchorage-proposal.html): a small mining asteroid of Mars, no atmosphere -
+    // hard warm-white sun from the south-west (elevation ~25 deg: long sharp shadows), weak cold sky light (dark shadow
+    // sides), almost no fog (its colour = the sky's horizon, so the backdrop and the rock horizon stay sharp instead of
+    // fading into grey); lit windows brighter
+    look: {
+      background: 0x0b0c12, fogNear: 420, fogFar: 2600,
+      hemiSky: 0x8a8f9e, hemiGround: 0x3a302a, hemiIntensity: 0.55,
+      sunColor: 0xfff4e6, sunIntensity: 3.0, sunDir: { x: -0.55, y: 0.42, z: 0.72 },
+      windowEmit: 1.3,
+    },
+    // black sky with a faint dark band at the horizon, sharp small sun (discPower 9000: ~0.7 deg radius), stars, Mars
+    // high in the north-east (opposite the sun: a gibbous, mostly lit disc, ~16 deg wide as from Deimos)
+    sky: spaceSky(0x05060a, 0x010103, 0.08, 0xfff6e8, 80, 0.08, 9000, 6,
+      Object.freeze({
+        layers: Object.freeze([starLayer(24, 0.45, 0.06, [1.2, 3]), starLayer(80, 0.55, 0.08, [0.18, 0.7])]),
+        tint: Object.freeze([0xffe2c4, 0xc8d8ff]),
+        horizonFade: 0.06,
+      }),
+      Object.freeze({
+        dir: Object.freeze({ x: 0.45, y: 0.33, z: -0.83 }), radius: 0.14, tilt: 0.35,
+        plains: 0xc0683c, maria: 0x6e3422, cap: 0xf2ece4,
+        mariaScale: 3.2, mariaAmount: 0.65, capStart: 0.74,
+        limb: 0.45, terminator: 0.12, night: 0.015, light: 1.6,
+        rim: 0.04, rimStrength: 0.35, rimColor: 0xe8b090,
+      })),
+    ground: {
+      surfaces: {
+        // grey-brown regolith with a red tinge of Mars, sharp stones, dusty patches, no wet patches (no water)
+        regolith: surface(0x6f625a, 0x574b44, 0.7, 0.5, 0.5, 0.05, 0, 0, 0.3, 0.05,
+          soil(1, 0.7, 0.45, 1, 0, 0.35, 0.55, 0.16, 0x8a7d72, 0x3f3530, 0x857467)),
+        // concrete landing pad / shipyard slabs
+        pad: surface(0x8c8a86, 0x787571, 0.5, 0.25, 0.05, 0.15, 0.85, 0.2, 0.5, 0.25),
+        // pale dirty ice around the ice drills
+        ice: surface(0xb9c3c8, 0x98a6ae, 0.6, 0.35, 0.2, 0.25, 0, 0, 0.35, 0,
+          soil(0.7, 0.35, 0.35, 0.6, 0, 0.5, 0.3, 0.1, 0xdfe6ea, 0x8896a0, 0xd0d8dc)),
+        // the rifts: near-black depth (the collision is the arena's `rifts` boxes)
+        rift: surface(0x141210, 0x0a0908, 0.4, 0.3, 0.1, 0, 0, 0, 0.2, 0,
+          soil(0.6, 0.3, 0.3, 0.4, 0, 0, 0.3, 0.05, 0x2c2622, 0x080706, 0x1a1715)),
+      },
+      markings: { line: 0xd8d4c8, yellow: 0xd9a032 },
+      curve: Object.freeze({ start: 250, radius: 1100 }),
+    },
+    rocks: Object.freeze({ base: 0x6a5d55, dark: 0x40362f, light: 0x8c7d71 }),
+  },
+  bunker: {
+    // [C53] Šachta 9 (approved plan docs/maps/vault-proposal.html): underground under a rock ceiling (arena `ceiling`,
+    // `grid`; walls and ceiling = BunkerShell, MAP_BUNKER) - no sky, no sun, no sun shadows (MapWorld skips them for an
+    // arena with a ceiling); the light is the emissive strips of the shell + the hemisphere light: warm from above (the
+    // floor), dimmer warm from below (hemiGround lights the downward-facing ceiling); black background, the fog fades
+    // the far end of the long corridors into black
+    look: {
+      background: 0x000000, fogNear: 35, fogFar: 200,
+      hemiSky: 0xc8bba6, hemiGround: 0x6e665c, hemiIntensity: 1.6,
+      sunColor: 0x000000, sunIntensity: 0, sunDir: { x: 0, y: 1, z: 0 },
+      windowEmit: 1.6,
+    },
+    sky: null,   // no dome: the black background (= fog colour) behind the ceiling
+    ground: {
+      surfaces: {
+        // dark steel floor plates of the central hall: plate joints (slabs), per-plate tone, scratches, oil stains
+        // (concrete and ash of the rooms / corridors come from MAP_PLANETS.mercury)
+        plates: surface(0x5a5c5c, 0x474948, 0.35, 0.2, 0, 0.45, 0.9, 0.35, 0.15, 0.4),
+      },
+    },
+  },
+};
+
+/**
+ * [C52] Procedural rocks of an asteroid (src/view/assets/MapRocks.js; arena `rocks: { seed, horizon, rifts }`, colours
+ * MAP_SETTINGS.<setting>.rocks): a few shared low-poly boulder shapes (deformed icosahedra) placed many times and merged
+ * into ONE mesh (vertex colours, flat shading, 1 draw call). Horizon = ridges (chains of boulders) and single boulders in
+ * a ring beyond the arena edge, on the curved ground (groundDrop), never inside a backdrop piece; rims = small boulders
+ * along the long edges inside the rift boxes. share = part of the rocks built per GRAPHICS.map.backdropDetail 1..3.
+ */
+export const MAP_ROCKS = {
+  seed: 5113,                  // when the arena's rocks give none
+  variants: 6,                 // shared boulder shapes
+  subdivisions: 1,             // icosahedron detail (1 = 80 faces)
+  jitter: 0.3,                 // radial noise of the vertices (share of the radius)
+  flatten: [0.45, 0.85],       // y scale of a boulder
+  stretch: [0.8, 1.35],        // x / z scale of a boulder
+  tone: [0.82, 1.12],          // brightness range of a boulder (x the colour of its vertices)
+  share: [0.35, 0.65, 1],      // part of the horizon rocks per backdropDetail 1, 2, 3 (rims always)
+  sink: 0.3,                   // share of the boulder's height under the ground
+  topLight: 0.6,               // vertex colour towards `light` on the tops (x normal y); undersides towards `dark`
+  // horizontal reach of a boulder = radius x stretch[1] x (1 + jitter): placement keeps THIS clear of the arena / backdrop
+  horizon: {
+    inner: 8,                  // m outside the arena edge where the ring starts (the edge wall stays free)
+    outer: 270,                // m outside the edge where it ends (inside the ground's margin)
+    edgeBias: 1.4,             // distance from the edge = inner + (outer - inner) x rnd^edgeBias (more near the edge)
+    ridges: 18,                // rock ridges (chains of boulders)
+    ridgeLength: [40, 120],    // m
+    ridgeRadius: [5, 15],      // boulder radius along a ridge (largest in its middle) ...
+    ridgeProfile: [0.4, 0.6],  // ... x (profile[0] + profile[1] x sin(pi x share of the ridge)) ...
+    radiusJitter: [0.85, 1.15],   // ... x this random factor
+    ridgeStep: 0.7,            // distance between ridge boulders (share of the radius)
+    ridgeWander: 0.35,         // sideways wander of a ridge (rad per boulder)
+    boulders: 170,             // single boulders
+    boulderRadius: [1.5, 7],
+    boulderBias: 2,            // radius = min + (max - min) x rnd^boulderBias (more small ones)
+    keepOut: 4,                // m around the backdrop pieces' bounds
+    tries: 8,                  // placement tries per boulder (outside a backdrop piece)
+  },
+  // m: along each long rift edge, centre `inset` inside the box (never closer to its edge than the boulder's reach),
+  // spacing x spacingJitter, up to inward x radius further in
+  rim: { spacing: 3.2, spacingJitter: [0.7, 1.3], radius: [0.5, 1.3], inset: 0.9, inward: 0.5 },
 };
 
 /**
@@ -204,6 +361,9 @@ export const MAP_GROUND = {
   defaultMargin: 300,          // ground beyond the walls when the arena's ground has no margin (m)
   maxOverlaySurfaces: 3,       // surfaces besides the base the shader mixes (mask channels R, G, B)
   defaultMarkingSurface: 'asphalt',
+  // [C52] curved ground (MAP_SETTINGS ground.curve): the plane is split into this many segments per side and bent on the
+  // CPU once (flat ground stays one quad)
+  curveSegments: 96,
 };
 
 /**
@@ -255,7 +415,59 @@ export const MAP_SKY = {
   cloudOctaves: 5,
   seed: 4127,                  // cloud pattern
   seedSpread: 97,              // offset range of the cloud pattern derived from the seed
+  // [C52] space sky (sky.kind 'space'): star layers the shader holds (GRAPHICS.map.skyStars is clamped to it), seed of
+  // the star pattern, smallest drawn star (pixels: smaller stars are spread over this and dimmed instead of flickering)
+  space: { maxStarLayers: 2, starSeed: 7331, minStarPixels: 1.2 },
 };
+
+/**
+ * [C53] Shell of a bunker map (src/view/assets/BunkerShell.js; arena `grid` + `ceiling`): the rock walls of the grid
+ * (only the faces towards free cells and the arena border, merged per line: ONE mesh) and the ceiling (one plane: ONE
+ * mesh), both with seeded procedural textures (size = GRAPHICS.map.groundTexture) and emissive light strips baked into
+ * the textures instead of point lights (phone). Texture tiles: u along a wall / the ceiling, v up the wall.
+ */
+export const MAP_BUNKER = Object.freeze({
+  seed: 9091,
+  wallTile: 14,                // m of the rock texture along a wall (one grid cell)
+  seamLift: 0.2,               // rock faces reach this far above the ceiling (no gap at the joint)
+  ceilingTile: 28,             // m of the ceiling texture: one panel between ribs, with its light strips
+  ceilingOverhang: 4,          // m the ceiling plane reaches past the arena edge (over the outer rock)
+  stripColor: 0xffe4bc,        // emissive colour of the light strips (wall and ceiling)
+  stripIntensity: 1.7,
+  // [C53 review] the shell is drawn a little towards the camera: until the GLB pieces load (or when they fail) the grey
+  // boxes of the rock and the ceiling slab lie exactly in its planes (no z-fighting; like MAP_GROUND.markings)
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -4,
+  // texture noise: weights of the octaves (each next octave twice the frequency, its own seed), tone = noise * contrast
+  // - shift (then clamped 0..1: more pure light / dark areas)
+  octaves: Object.freeze([0.57, 0.29, 0.14]),
+  contrast: 1.4, contrastShift: 0.2,
+  ceilingSeedOffset: 31,       // seed of the ceiling texture = seed + this (other pattern than the rock)
+  rock: Object.freeze({
+    light: 0x6e6961, dark: 0x46423d,   // concrete-faced rock, two tones mixed by noise
+    grime: 0x2a2826, grimeHeight: 0.14,   // dark band at the foot (share of the height)
+    grimeBase: 0.5,            // grime strength at the foot without noise (the rest of 1 comes from the noise)
+    joint: 0x34312d, joints: 6, jointWidth: 0.012,   // horizontal formwork joints per wall height, width (share)
+    rib: 0x3b3834, ribWidth: 0.06, rust: 0x6b4630,   // pilaster with rebar at each cell edge (u = 0), rust streaks
+    ribNoise: 0.6,             // tone variation of the pilaster (share of the noise, rib -> dark)
+    rebarWidth: 0.015, rebarHeight: 0.006,   // rust-coloured rebar ends on the pilaster: half width (u), half height (v)
+    // rust streaks beside the pilaster: noise stretched rustStretch x along u, rustCells per tile, own seed offset;
+    // where it exceeds rustThreshold the colour goes rustTint towards rust
+    rustStretch: 3, rustCells: 8, rustSeedOffset: 7, rustThreshold: 0.72, rustTint: 0.35,
+    noiseScale: 6,             // noise cells per texture tile
+    // light strip: v band, u span; housing = frame around the lit strip, housingPadV / housingPadU wider (share)
+    strip: Object.freeze({ from: 0.72, to: 0.745, start: 0.12, end: 0.88, housing: 0x5c5851, housingPadV: 0.008, housingPadU: 0.01 }),
+  }),
+  ceiling: Object.freeze({
+    panel: 0x5d5a55, dark: 0x45423e,   // slab panels, two tones mixed by noise
+    rib: 0x2a2826, ribWidth: 0.05,     // beams along both tile edges (share of the tile)
+    ribNoise: 0.4,                     // tone variation of the beams (share of the noise, rib -> dark)
+    seam: 0x37342f, seamWidth: 0.008, seams: 4,   // panel joints per tile and direction
+    noiseScale: 4,
+    strips: Object.freeze([0.3, 0.7]), stripWidth: 0.02, stripStart: 0.1, stripEnd: 0.9,   // light strips along u (v positions)
+    housing: 0x7a766f, housingPadV: 0.008, housingPadU: 0.01,   // frame around each strip (share of the tile)
+  }),
+});
 
 /** Layout checks (dev/map-test.html; the proposal's rules) */
 export const MAP_TEST = {

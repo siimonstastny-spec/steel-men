@@ -13,7 +13,7 @@ import { getStats } from '../data/Stats.js';
 import { MOVEMENT, ORDERS, ARRIVE_DISTANCE, BEHAVIOUR, FOG_REACTION, SIM } from '../config.js';
 import {
   isTargetable, areEnemies, edgeDistance, angleTo, engagementRange, pickTarget, betterAutoTarget, ignoredAutoTarget,
-  clearShot, firesIndirect,
+  clearShot, firesIndirect, scanDue,
 } from '../game/Combat.js';
 import { blockingWall } from '../game/ShotLine.js'; // [C7-shot] breach a hostile wall when no way around it
 import { blockedOnTheWay, followPath } from '../game/Movement.js';
@@ -87,7 +87,7 @@ function idleReaction(unit, cur) {
   const attacker = isTargetable(unit.lastAttacker) && areEnemies(unit, unit.lastAttacker) && canSee(unit, unit.lastAttacker)
     ? unit.lastAttacker : null;
   if (unit.behaviour === 'aggressive') {
-    if (!cur && getStats().rules.combat.autoAcquire) {
+    if (!cur && getStats().rules.combat.autoAcquire && (attacker || scanDue(unit))) { // [PERF1] look around every few ticks
       const enemy = pickTarget(unit, acquireRange(unit)); // [K5]
       if (enemy) unit.order = { type: 'attack', target: enemy, auto: true };
       else if (attacker) unit.order = { type: 'attack', target: attacker }; // fight back, even from beyond sight
@@ -239,6 +239,8 @@ function targetLost(unit, o) {
 
 // Enemy to engage during attack-move / patrol (in sight) or guard (near the guarded unit / point)
 function scan(unit, o) {
+  // [PERF1] look around every few ticks (TARGET_SCAN); a hit on us / the guarded unit is answered at once
+  if (!scanDue(unit) && !unit.lastAttacker && !o.unit?.lastAttacker) return null;
   if (o.type === 'guard') {
     const anchor = guardAnchor(o);
     const near = pickTarget({ position: anchor, team: unit.team }, ORDERS.guardRadius, undefined, unit.world);

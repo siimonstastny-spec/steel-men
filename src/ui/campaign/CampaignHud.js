@@ -18,6 +18,8 @@ import { ObjectiveMarkers } from './ObjectiveMarkers.js'; // [C1-4]
 import { ensureCoopCss } from './coopShared.js'; // [K7]
 import { scnSkipCommand } from '../../game/commands/scenarioCommands.js';
 import { CampaignVoice } from '../../audio/CampaignVoice.js'; // [D3] dubbing (local only, outside the simulation)
+import { tester } from '../../tester/Tester.js'; // [TM1] tester mode panel on the mission end card
+import { TesterEndPanel } from '../../tester/TesterUi.js';
 
 const EVENTS = ['dialogLine', 'dialogEnd', 'objective', 'timer', 'hint', 'cameraLook', 'hero', 'skipVotes', 'missionEnd'];
 const HINT_FALLBACK_S = SCENARIO?.hintDefaultSeconds ?? 6; // hint without `seconds` (same default as the engine)
@@ -211,10 +213,22 @@ export class CampaignHud {
     this.coachFn = null; // [UPR2b] the guide is over with the mission
     this.#paintCoach();
     this.#hideHint();
-    return this.end.show({
+    const recorded = this.end.show({
       outcome, reason, campaignId: this.campaign.campaignId, missionId: this.campaign.missionId, difficulty: this.campaign.difficulty,
       bonus: result.bonus ?? this.objectives.doneBonus(), objectives: this.objectives.list(), nextMissionId: this.campaign.nextMissionId ?? null,
     });
+    this.#mountTesterPanel();
+    return recorded;
+  }
+
+  /** [TM1] Tester mode: rating, note and download inside the mission end card, above its buttons (nothing without a recorded game) */
+  #mountTesterPanel() {
+    this.testerPanel?.dispose();
+    this.testerPanel = null;
+    const actions = this.end.el?.querySelector('.chud-end-actions');
+    if (!tester.session || !actions) return;
+    this.testerPanel = new TesterEndPanel(tester);
+    this.testerPanel.mount(actions.parentNode, actions);
   }
 
   dispose() {
@@ -233,6 +247,8 @@ export class CampaignHud {
     this.coopPanel?.dispose(); // [K7]
     this.pods?.dispose();      // [K7]
     this.markers?.dispose();   // [C1-4]
+    this.testerPanel?.dispose(); // [TM1]
+    this.testerPanel = null;
     this.end.dispose();
     this.root.remove();
     this.sideRoot.remove();

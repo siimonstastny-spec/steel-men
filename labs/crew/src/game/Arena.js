@@ -44,7 +44,7 @@ import { qualityTier } from '../view/cockpit/screens.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
 import { onSettingsChange, getControls, getProgress, getActivePilot } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
 import { resolveKeybindings } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs
-import { hangarDataNow } from '../ui/HangarContext.js';
+import { hangarDataNow, ensureHangarData } from '../ui/HangarContext.js';   // [C16] ensureHangarData: progression for the pilot bonus
 import { partName } from '../ui/HangarFormat.js';
 import { BootSequence } from './BootSequence.js';
 import { BootView } from '../view/BootView.js';
@@ -52,7 +52,9 @@ import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch, RESULT } from '../sim/match.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';   // [C26] waves cleared for the round result
-import { mergeBalancePatch } from '../loadout/convert.js';
+import { mergeBalancePatch, withDefaultMechPilot, withPilotMods } from '../loadout/convert.js';
+import { pilotSkillState } from '../progression/skills.js';   // [C16] pilot skills -> player mech multipliers
+import { LOADOUT_IDS } from '../config/loadout.js';
 import { DEG_TO_RAD, angleDiff } from '../sim/math.js';
 import { LocalDriver, HostDriver, ClientDriver, prepareNetMatch } from './NetArena.js';
 import { InputManager } from '../input/InputManager.js';
@@ -65,6 +67,12 @@ import { ArenaAudio } from '../audio/ArenaAudio.js';
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
 import { PauseSettings } from './PauseSettings.js';
+import { isEnabled as testerEnabled, startRecording } from '../tester/TestMode.js';   // [TM2] tester mode: null while the switch is off
+import { RECORDER_KIND } from '../tester/Recorder.js';
+import { ResultPanel } from '../tester/ResultPanel.js';
+import { TESTER_END } from '../config.js';
+import { getLanguage } from '../i18n/i18n.js';
+import { getRenderSettings } from '../core/Graphics.js';
 
 const ARENA_SPECTATE = ARENA_VIEW.spectate;   // [C20] spectator camera / timing (src/config/arena.js)
 
@@ -101,6 +109,25 @@ function withDebugArena(balance, match, options) {
 
 /** Simulation rules (config constants handed to the simulation, which imports no config itself) */
 export { ARENA_RULES };   // moved to src/config/arena.js (block C4b), kept here for older imports
+
+/** [C16] Skill multipliers of the active pilot ({} without a pilot, without progression data or no spent point) */
+const activePilotMods = (progression) => pilotSkillState(progression ?? null, getActivePilot()).mods;
+
+/** [C16] The progression data for the pilot bonus: waits for the hangar data (still loading = no silent loss), null on failure */
+const progressionData = async () => (await ensureHangarData().catch(() => null))?.progression ?? null;
+
+/**
+ * [C16] Single player: the balance with the workshop patch (missions.js buildSession, built without the pilot) and the active
+ * pilot's multipliers on the player mech (LOADOUT_IDS.playerMech), and the match resolved on it. Without a workshop loadout the
+ * player plays the data's default mech: a copy of it under LOADOUT_IDS.playerMech carries the bonus (withDefaultMechPilot), so
+ * bots with the same default mech get none. Enemies, mission bots and Defense allies never get a bonus.
+ */
+function withActivePilot(base, settings, progression) {
+  const mods = activePilotMods(progression);
+  const balance = mergeBalancePatch(base, withPilotMods(settings?.arenaOptions?.balancePatch, LOADOUT_IDS.playerMech, mods));
+  const match = withDebugArena(balance, resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions), settings?.arenaOptions);
+  return withDefaultMechPilot(balance, match, LOADOUT_IDS.playerMech, mods);
+}
 
 function mergeControls(saved) {
   const c = { ...CONTROLS_DEFAULTS };
@@ -188,9 +215,10 @@ export async function mountArena({
       arenaData = net.arenaData;
       match = netSetup.match;
     } else {
-      balance = mergeBalancePatch(await loadJson(BALANCE_URL), settings?.arenaOptions?.balancePatch);   // [C6] workshop loadouts
+      // [C6] workshop loadouts; [C16] + the active pilot's skill multipliers on the player mech (enemies / bots: none)
+      const [base, progression] = await Promise.all([loadJson(BALANCE_URL), progressionData()]);   // [C16] wait for the data
+      ({ balance, match } = withActivePilot(base, settings, progression));   // + the default mech's copy (C16)
       boot.step('sensors', 0.4);
-      match = withDebugArena(balance, resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions), settings?.arenaOptions);
       arenaData = await loadJson(arenaUrl(match.arena));
       if (match.coop) balance = { ...balance, defense: await loadJson(DEFENSE_URL) };   // [C24] Defense: monsters, waves
       boot.step('sensors', 0.8);
@@ -252,6 +280,9 @@ export async function mountArena({
   const onSceneChange = () => { needsDraw = true; };   // [C19] the boot sequence moved the 3D shutter / cabin power
   let hudShown = true;        // [C39] HUD / touch layers visible (hidden until the shutter opens: syncHudShown)
   let roundOverShown = false;
+  let rec = null;            // [TM2] the tester recorder of the round (null = tester mode off); it only reads the simulation
+  let recPanel = null;       // [TM2] the feedback / download panel on the round-over card
+  let recToken = 0;          // [TM2] a panel whose game closed after the card was left is dropped
   // [C26] Defense: result of the game whose building fell; [C33] also any other decided round (until the next round starts)
   let decidedResult = null;
   // [C26] results of earlier games of this arena (restarts), passed at exit as result.earlierRounds: Defense games (paid with
@@ -263,7 +294,7 @@ export async function mountArena({
   // network client: the host started the next round - keep the old one before the mirror resets (unless the round-over
   // card already kept it as decidedResult)
   if (driver.mirror) {
-    driver.mirror.onBeforeReset = () => { if (!decidedResult && roundCounts()) earlierRounds.push(roundResult()); };
+    driver.mirror.onBeforeReset = () => { closeRecording(TESTER_END.QUIT); if (!decidedResult && roundCounts()) earlierRounds.push(roundResult()); };   // [TM2] the old round's log closes first
   }
   let ended = false;         // network: the match is over for good (host left / ended it): only Exit remains
   let spectateTap = false;   // [C20] a tap while watching: the next mech
@@ -330,6 +361,8 @@ export async function mountArena({
     hud = new Hud(root, tr, sim, ARENA_HUD, {
       onEnergy: (s, w, m) => { if (!paused && sim.phase === PHASE.PLAYING) controller.setEnergy(s, w, m); },
     });
+    // [C16] network: "pilot · lv. N" beside the lock ring while locking / locked onto a human's mech (bots: none)
+    if (isNet) hud.setLockLabels((netSetup?.pilots ?? []).map((p) => (p ? tr('net.lobby.pilot', { name: p.name, level: p.level }) : '')));
     touchView = new TouchControlsView(root, input.touch.view, input.layout, tr);
     touchView.setVisible(input.touchActive);
     syncHudShown();   // [C39] hidden from the start: no HUD before the shutter opens
@@ -367,8 +400,8 @@ export async function mountArena({
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
     renderer.setSize(w, h, false);
-    root.classList.toggle('smc-narrow', w < ARENA_HUD.narrowWidthPx);
     input.resize(w, h);
+    hud.resize(w, h, input);   // [C46] DOM HUD scaled by the view, panels / glass sides clear of each other (no smc-narrow)
     view.resize(w, h);
     touchView.resize();
     needsDraw = true;
@@ -445,6 +478,7 @@ export async function mountArena({
   function pause() {
     if (paused || disposed || ended || !booted || exiting) return;
     paused = true;
+    rec?.pause();   // [TM2]
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
@@ -462,6 +496,7 @@ export async function mountArena({
   function resume() {
     if (!paused || disposed || ended || sim.phase !== PHASE.PLAYING || settingsLayer.visible) return;
     paused = false;
+    rec?.resume();   // [TM2]
     overlay.hide();
     audio.resume();               // in a click / key handler: the browser lets the suspended context start
     input.setEnabled(true);
@@ -486,6 +521,41 @@ export async function mountArena({
     startBoot();                  // [C9] the systems wake up again (short); the input comes on when the shutter has opened
     input.requestPointerLock();   // fails outside a user gesture (a client's new round): the hint asks for a click
     frameGate.reset();
+    beginRecording();             // [TM2] the new round is a new game log (the old one was closed before the reset)
+  }
+
+  // ---------------------------------------------------------------- [TM2] tester mode (src/tester/)
+  /** Starts the recorder of the round that begins now (null with tester mode off) */
+  function beginRecording() {
+    recPanel?.dispose();
+    recPanel = null;
+    recToken++;
+    closeRecording(TESTER_END.QUIT);   // a log still open (should not be)
+    if (!testerEnabled()) { rec = null; return; }   // switch off: nothing else is done (no clone, no context)
+    const me = sim.playerIndex;
+    const name = isNet ? (mechNames[me] || pilotName) : pilotName;
+    let loadouts = null;
+    try {
+      loadouts = isNet ? net.start.mechs.map((m) => m.loadout ?? null) : (playerLoadout(settings, getProgress()) ?? null);
+      loadouts = loadouts ? JSON.parse(JSON.stringify(loadouts)) : null;
+    } catch { loadouts = null; }
+    rec = startRecording({
+      kind: !isNet ? RECORDER_KIND.SOLO : driver.isHost ? RECORDER_KIND.HOST : RECORDER_KIND.CLIENT,
+      sim, driver, balance, arenaData, names: isNet ? netSetup.names : [pilotName], bots: isNet ? netSetup.bots : null,
+      player: { name, locale: getLanguage(), faction: getActivePilot()?.faction ?? null },
+      controls, loadouts,
+      deviceOf: () => (input.touchActive ? 1 : input.gamepadActive() ? 2 : 0),
+      env: { ua: navigator.userAgent, screen: [window.screen.width, window.screen.height], dpr: window.devicePixelRatio },
+      graphics: { quality: settings?.graphics?.quality ?? null, ...getRenderSettings() },
+    });
+  }
+
+  /** Closes the recorder's game; resolves to its handle (or null). Reads the simulation at once (before any dispose). */
+  function closeRecording(reason) {
+    if (!rec) return null;
+    const r = rec;
+    rec = null;
+    return r.end(reason, sim).then((h) => { r.dispose(); return h; });
   }
 
   // ---------------------------------------------------------------- [C9] cockpit start / power-down
@@ -545,6 +615,7 @@ export async function mountArena({
   /** Exit: single player / host power the systems down first (the shutter closes), then onExit(result of the round) */
   function exitArena() {
     if (disposed || exiting) return;
+    closeRecording(TESTER_END.QUIT);   // [TM2] a round left before its end (a finished one is closed already)
     const result = roundResult();   // read before the shutdown (dispose comes after onExit)
     if (earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();   // [C26] restarted games ([C33] every mode)
     if (boot.phase !== BOOT_PHASE.OPEN) { onExit?.(result); return; }   // still starting / already powered down: leave at once
@@ -563,6 +634,7 @@ export async function mountArena({
     if (disposed || ended || !canRestart) return;
     // [C26] Defense restarted mid-game = left: still paid; [C33] a decided round before its round-over card: achievements
     if (!decidedResult && roundCounts()) earlierRounds.push(roundResult());
+    closeRecording(TESTER_END.QUIT);   // [TM2] before the reset: the log ends with the round being left
     driver.restart(newSeed());
     resetRound();
   }
@@ -644,6 +716,8 @@ export async function mountArena({
     setRegulationActive(false);
     // [C9] the systems power down first (destroyed: alarm), the result card comes when the shutter is closed
     const seq = boot;
+    const recDone = closeRecording(TESTER_END.FINISHED);   // [TM2] the round is decided: its log closes now, the panel follows
+    const token = ++recToken;
     // [C26] the building fell: these rewards are due even after a restart; [C33] any decided round counts for achievements
     if (roundCounts()) decidedResult = roundResult();
     seq.shutdown(sim.player.alive ? 'roundEnd' : 'destroyed').then(() => {
@@ -654,6 +728,13 @@ export async function mountArena({
       } else if (!isNet) overlay.showRoundOver(sim);
       else overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
         loseKey: 'net.over.lose' });
+      // [TM2] feedback / download panel (only with tester mode on: recDone exists)
+      recDone?.then((h) => {
+        if (!h || disposed || token !== recToken || !roundOverShown || !overlay.visible) return;
+        recPanel?.dispose();
+        recPanel = new ResultPanel(overlay.stats, h, tr);
+        needsDraw = true;
+      });
       needsDraw = true;
     });
   }
@@ -662,6 +743,7 @@ export async function mountArena({
   function endMatch(key) {
     if (ended || disposed) return;
     ended = true;
+    closeRecording(TESTER_END.QUIT);   // [TM2]
     paused = false;
     settingsLayer.close();   // [C11]
     input.setEnabled(false);
@@ -708,9 +790,11 @@ export async function mountArena({
   function fillFromInput(c) {
     controller.fillCommand(c, input.actions, input.fireLeftForTick(), input.fireRightForTick(), input.lockPressedForTick());
     input.consumeTick();
+    rec?.command(c);   // [TM2] the command exactly as the simulation gets it (single player / client)
   }
-  function fillIdle(c) { controller.fillCommand(c, IDLE_ACTIONS, false, false, false); }
+  function fillIdle(c) { controller.fillCommand(c, IDLE_ACTIONS, false, false, false); rec?.command(c); }
   function onTick() {
+    rec?.tick(sim);   // [TM2] read-only: events, samples, track, checkpoints
     processEvents();
     audio.onTick(sim);   // reads sim.events, which the next step clears
   }
@@ -776,7 +860,9 @@ export async function mountArena({
         if (spectateDir !== 0) input.consumeTick();
       }
       spectateTap = false;
+      const runT0 = rec ? performance.now() : 0;   // [TM2]
       const after = driver.run(steering ? fillFromInput : fillIdle, onTick);
+      if (rec) rec.frame(frameGate.dt, performance.now() - runT0);   // [TM2] real frame time (dt above is capped for the simulation) + cost of the simulation part
       if (driver.takeNewRound?.()) resetRound();   // network client: the host started the next round
       controller.predictLegs(sim.player, a, after);   // legs at the present again, after the ticks
       if (sim.phase !== PHASE.PLAYING && !roundOverShown) showRoundOver();
@@ -818,6 +904,7 @@ export async function mountArena({
     input.endFrame();
   }
 
+  beginRecording();   // [TM2] tester mode: the first round's log (null with the switch off)
   input.requestPointerLock();   // works only if mounting followed a click (Play button); otherwise the hint asks for one
   frameGate.reset();
   watchBoot(boot);   // [C9] the input comes on when the shutter has opened
@@ -826,6 +913,9 @@ export async function mountArena({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    closeRecording(TESTER_END.QUIT);   // [TM2] reads the simulation at once; the file is finished in the background
+    recPanel?.dispose();
+    recPanel = null;
     cancelAnimationFrame(raf);
     clearTimeout(failTimer);
     bootView.dispose();   // [C9]

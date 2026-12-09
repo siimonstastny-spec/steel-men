@@ -52,12 +52,14 @@ export const GRAPHICS = {
   // (1 = always); shadows = the sun casts building shadows (also needs advanced.shadows); anisotropy of the atlases / ground
   map: {
     // [C28b] relief = fake relief of the soil surfaces (normal from the soil height texture), skyClouds = clouds of the sky dome
+    // [C52] skyStars = star layers of a space sky (MAP_SETTINGS sky.kind 'space'; 0..MAP_SKY.space.maxStarLayers, layer 0 =
+    // the few bright stars); the procedural rocks of an asteroid follow backdropDetail (MAP_ROCKS.share)
     full: { groundTexture: 512, maskTexelsPerM: 1, windows: true, glow: true, backdropDetail: 3, shadows: true, anisotropy: 4,
-      relief: true, skyClouds: true },
+      relief: true, skyClouds: true, skyStars: 2 },
     reduced: { groundTexture: 256, maskTexelsPerM: 0.5, windows: true, glow: true, backdropDetail: 2, shadows: false, anisotropy: 2,
-      relief: true, skyClouds: true },
+      relief: true, skyClouds: true, skyStars: 2 },
     minimal: { groundTexture: 128, maskTexelsPerM: 0.5, windows: false, glow: false, backdropDetail: 1, shadows: false, anisotropy: 1,
-      relief: false, skyClouds: false },
+      relief: false, skyClouds: false, skyStars: 1 },
   },
   // Device class from the WebGL renderer name (regex sources joined by '|', case insensitive; first class in `order` that matches wins)
   deviceClasses: {

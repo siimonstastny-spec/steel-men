@@ -2,7 +2,19 @@
 import { setFromPath, ACCURACY, RESEARCH_A9, ARMS } from '../config.js';
 
 const STATS_URL = './data/stats.json';
-const DAMAGE_TYPES = ['physical', 'energy'];
+/** Damage types (stats.json damageTypes); exported read-only for code that walks armour per type (AI) */
+export const DAMAGE_TYPES = Object.freeze(['physical', 'energy']);
+
+/**
+ * [FP1] Production categories of the race modifiers cost / buildTime: a modifier is a number (every category) or
+ * { default, part, assembly, crew, vehicle, building } – a missing category takes `default`, a missing default is 1.
+ * Aircraft are 'vehicle'; research has its own researchTime.
+ */
+export const PRODUCTION_CATEGORY = Object.freeze({
+  part: 'part', assembly: 'assembly', crew: 'crew', vehicle: 'vehicle', building: 'building',
+});
+/** Key of the fallback entry of a per-category modifier object */
+const CATEGORY_DEFAULT = 'default';
 
 /** Mech slot -> part kind used in stats.json (left and right arm share one "arm" entry) */
 export const SLOT_KIND = { legs: 'legs', torso: 'torso', leftArm: 'arm', rightArm: 'arm' };
@@ -324,6 +336,25 @@ export function researchTimeFactor(race) {
   return getStats().races?.[race]?.modifiers?.researchTime ?? 1;
 }
 
+/**
+ * [FP1] Value of a per-category modifier (cost / buildTime): a number applies to every category, an object
+ * { default, <category> } gives the category's entry, else its default, else 1. Missing modifier = 1.
+ */
+export function categoryFactor(mod, category = null) {
+  if (typeof mod === 'number') return mod;
+  if (!mod || typeof mod !== 'object') return 1;
+  const v = category ? mod[category] : undefined;
+  return typeof v === 'number' ? v : (typeof mod[CATEGORY_DEFAULT] === 'number' ? mod[CATEGORY_DEFAULT] : 1);
+}
+
+/**
+ * [FP1] Race multiplier of cost or build time ('cost' | 'buildTime') for a production category (PRODUCTION_CATEGORY),
+ * from races[*].modifiers – 1 when missing. Used by the AI (how many production lines a race needs, cost limits).
+ */
+export function raceFactor(race, key, category = null) {
+  return categoryFactor(getStats().races?.[race]?.modifiers?.[key], category);
+}
+
 /** 'RobotPartsBasic/BasicLegsY_Skel.glb' -> 'Y'; models without a race suffix -> null */
 export function raceFromPath(path) {
   const base = path.split('/').pop().replace(/\.glb$/i, '').replace(/_?(Skel|Anim)$/, '');
@@ -394,7 +425,7 @@ export function partStats(path, slot, ownerRace = null, team = null) {
   part.weapons = part.weapons.map((w) => deepMerge(s.defaults.weapon, w));
 
   // [R2] mobility race modifiers belong to the mech's owner (composeMech), not to the faction that made the part
-  applyRaceModifiers(part, s.races?.[race]?.modifiers, { mobility: false });
+  applyRaceModifiers(part, s.races?.[race]?.modifiers, { mobility: false, category: PRODUCTION_CATEGORY.part });
   const resolved = applyOverride(part, s.overrides?.[path]);
   // Global mech balance vs vehicles / structures (rules.mechModifiers: cost, buildTime, hp, armor) – after faction and overrides
   applyRaceModifiers(resolved, s.rules.mechModifiers, { mobility: false });
@@ -467,7 +498,7 @@ export function composeMech(parts, bonuses = {}, ownerRace = null) {
 export function mechAssemblyStats(race) {
   const s = getStats();
   const assembly = { cost: structuredClone(s.rules.mechAssembly.cost), buildTime: s.rules.mechAssembly.buildTime };
-  applyRaceModifiers(assembly, s.races?.[race]?.modifiers);
+  applyRaceModifiers(assembly, s.races?.[race]?.modifiers, { category: PRODUCTION_CATEGORY.assembly });
   const m = s.rules.mechModifiers;
   if (m) applyRaceModifiers(assembly, { cost: m.cost, buildTime: m.buildTime });
   return assembly;
@@ -496,11 +527,13 @@ export function unitStats(group, id, race, team = null) {
   const s = getStats();
   const raw = s[group]?.[id];
   if (!raw) throw new Error(`[Stats] Unknown ${group}.${id}`);
-  return applyResearch(resolveUnit(raw, id, race), UNIT_CATEGORY[group] ?? group, team);
+  return applyResearch(resolveUnit(raw, id, race, PRODUCTION_OF_GROUP[group] ?? null), UNIT_CATEGORY[group] ?? group, team);
 }
 
 /** Research target category of a stats.json unit group */
 const UNIT_CATEGORY = { vehicles: 'vehicle', structures: 'structure' };
+/** [FP1] Production category (race cost / buildTime) of a stats.json unit group – aircraft are vehicles */
+const PRODUCTION_OF_GROUP = { vehicles: PRODUCTION_CATEGORY.vehicle, structures: PRODUCTION_CATEGORY.building };
 
 /**
  * Final stats of a crew squad for a race (races without their own crew model use the first available one).
@@ -511,7 +544,7 @@ export function crewStats(race, team = null) {
   const raw = structuredClone(getStats().crew);
   raw.hp = raw.hpPerMember;       // race modifiers work on hp / cost
   raw.cost = raw.costPerMember;
-  const crew = resolveUnit(raw, 'crew', race);
+  const crew = resolveUnit(raw, 'crew', race, PRODUCTION_CATEGORY.crew);
   const n = crew.squadSize;
   crew.memberHp = crew.hp;
   crew.memberCost = crew.cost;
@@ -556,7 +589,7 @@ export function applyExperience({ mobility, weapons = [], abilities = [] }, b = 
 
 // ---------- internal ----------
 
-function resolveUnit(raw, id, race) {
+function resolveUnit(raw, id, race, category = null) {
   const s = getStats();
   const unit = structuredClone(raw);
   const variant = raw.byRace?.[race] ?? raw.byRace?.[s.races?.[race]?.modelRace]; // [A9-F2] per-race field overrides (aaTurret weapons)
@@ -575,7 +608,7 @@ function resolveUnit(raw, id, race) {
   if (unit.mobility) unit.mobility = deepMerge(s.defaults.mobility, unit.mobility);
   unit.weapons = (unit.weapons ?? []).map((w) => deepMerge(s.defaults.weapon, w));
   unit.abilities ??= [];
-  applyRaceModifiers(unit, s.races?.[race]?.modifiers);
+  applyRaceModifiers(unit, s.races?.[race]?.modifiers, { category });
   return applyOverride(unit, s.overrides?.[unit.model]);
 }
 
@@ -583,16 +616,19 @@ function resolveUnit(raw, id, race) {
 
 /**
  * Damage left after armor, per damage type and in total.
- * Each type is reduced separately: taken = damage * scale / (scale + armor)
+ * Each type is reduced separately: taken = damage * scale / (scale + armor) * damageTaken[type]
+ * [FP1] armor.damageTaken { <type>: factor } (race modifier damageTaken, written by applyRaceModifiers) multiplies the
+ * damage left after armour; a missing type = 1. Callers pass stats.armor as before.
  * @param {number|object} damage  number = pure physical, or { physical, energy }
  */
 export function applyArmor(damage, armor = {}) {
   const scale = stats?.rules.armorScale ?? 100;
   const dmg = typeof damage === 'number' ? { physical: damage } : damage;
+  const taken = armor.damageTaken;
   const out = { total: 0 };
   for (const type of DAMAGE_TYPES) {
     const raw = dmg[type] ?? 0;
-    const value = raw > 0 ? (raw * scale) / (scale + Math.max(0, armor[type] ?? 0)) : 0;
+    const value = raw > 0 ? (raw * scale) / (scale + Math.max(0, armor[type] ?? 0)) * (taken?.[type] ?? 1) : 0;
     out[type] = value;
     out.total += value;
   }
@@ -631,16 +667,35 @@ export function weaponDps(w) {
 
 // ---------- helpers ----------
 
-// Race modifiers are multipliers: hp, armor, moveSpeed, turnSpeed, acceleration, damage, cost, buildTime
+// Race modifiers are multipliers: hp, armor, moveSpeed, turnSpeed, acceleration, damage, cost, buildTime,
+// [FP1] damageTaken { <damage type>: factor } (after armour, stored as armor.damageTaken – see applyArmor).
+// cost / buildTime may be per production category (categoryFactor); `category` = what the target is (part, assembly,
+// crew, vehicle, building), null = the modifier's default.
 // { mobility: false } = skip moveSpeed / turnSpeed / acceleration ([R2] mech legs: the owner's race applies them)
-function applyRaceModifiers(target, mod, { mobility = true } = {}) {
+function applyRaceModifiers(target, mod, { mobility = true, category = null } = {}) {
   if (!mod) return;
   if (mod.hp) target.hp = Math.round(target.hp * mod.hp);
   if (mod.armor && target.armor) for (const t of DAMAGE_TYPES) target.armor[t] = Math.round(target.armor[t] * mod.armor);
-  if (mod.cost && target.cost) for (const r of Object.keys(target.cost)) target.cost[r] = Math.round(target.cost[r] * mod.cost);
-  if (mod.buildTime) target.buildTime *= mod.buildTime;
+  if (mod.damageTaken && target.armor) applyDamageTaken(target.armor, mod.damageTaken);
+  const cost = categoryFactor(mod.cost, category);
+  if (cost !== 1 && target.cost) for (const r of Object.keys(target.cost)) target.cost[r] = Math.round(target.cost[r] * cost);
+  const time = categoryFactor(mod.buildTime, category);
+  if (time !== 1 && typeof target.buildTime === 'number') target.buildTime *= time;
   if (mobility) applyRaceMobility(target.mobility, mod);
   if (mod.damage) for (const w of target.weapons ?? []) for (const t of DAMAGE_TYPES) w.damage[t] *= mod.damage;
+}
+
+/**
+ * [FP1] Multiplies armor.damageTaken (per damage type, 1 when missing) by a race's damageTaken { type: factor }.
+ * Only types listed in the modifier are written; the object is created on the (already cloned) armour when needed.
+ */
+function applyDamageTaken(armor, taken) {
+  for (const t of DAMAGE_TYPES) {
+    const f = taken[t];
+    if (typeof f !== 'number' || f === 1) continue;
+    armor.damageTaken ??= {};
+    armor.damageTaken[t] = (armor.damageTaken[t] ?? 1) * f;
+  }
 }
 
 function applyRaceMobility(m, mod) {

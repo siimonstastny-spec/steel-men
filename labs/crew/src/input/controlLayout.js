@@ -4,6 +4,13 @@
 //
 // leftHanded mirrors the layout (joystick on the right, weapon buttons on the left); the arm buttons keep their sides
 // (the left-arm button stays the left one of the pair).
+//
+// [C46] The mask console's joysticks stand on the move zone centre (and its mirror) and grow with u: on a landscape view
+// at a large touch scale their top passed COCKPIT_CONSOLE.sideHeight (45 % at touch 1.4). The zone centre therefore
+// sits no higher than sideHeight x h - COCKPIT_MASK.leverReach x u above the bottom edge (the same for every cockpit: one
+// touch layout); at touch scale <= ~1.2 nothing changes.
+
+import { COCKPIT_CONSOLE, COCKPIT_MASK } from '../config.js';
 
 const circle = () => ({ x: 0, y: 0, r: 0 });
 
@@ -50,7 +57,8 @@ export function computeControlLayout(w, h, controls, cfg, out) {
   out.buttonHitScale = cfg.buttonHitScale;
 
   out.moveLever.x = mx(cfg.moveLever.x * u);
-  out.moveLever.y = h - cfg.moveLever.y * u;
+  // [C46] the joystick on it stays within the console limit (see the file comment)
+  out.moveLever.y = h - Math.min(cfg.moveLever.y * u, COCKPIT_CONSOLE.sideHeight * h - COCKPIT_MASK.leverReach * u);
   out.weaponLever.x = mx(w - cfg.weaponLever.x * u);
   out.weaponLever.y = h - cfg.weaponLever.y * u;
   // mirrored: swap the two specs so the left-arm button stays on the left

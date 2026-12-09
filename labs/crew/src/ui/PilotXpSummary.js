@@ -3,6 +3,7 @@
 // new level opened in the workshop. One component for every round:
 //   xpSummaryHtml(award, catalog, credits?)        -> HTML (the hangar's mission banner)
 //   showXpSummary({ award, catalog, credits? })    -> Promise (free battle / network game: a small dialog over the menu, confirmDialog.css)
+//   closeXpSummary()                               -> [C45] closes it (a network match starts while it is still open)
 // [C22] credits = roundCredits(...) of src/progression/credits.js (free battle / network game only) shown above the XP.
 // award = roundAward(...) of src/progression/award.js.
 // [C26] defense = { summary, record, games } of a Defense game (MainMenu): wave reached, "Nový rekord!", kills by monster
@@ -109,6 +110,15 @@ export function xpSummaryHtml(award, catalog = null, credits = null, defense = n
 }
 
 let open = null;
+let closeOpen = null;   // [C45] close() of the open dialog (closeXpSummary)
+
+/**
+ * [C45] Closes the open summary as if Continue was pressed (its promise resolves); nothing when none is open. MainMenu calls
+ * it when a network match starts: a summary left in the lobby must not stay over the arena.
+ */
+export function closeXpSummary() {
+  closeOpen?.();
+}
 
 /**
  * Small dialog with the summary (Continue / Enter / Esc / backdrop closes it). Resolves when closed; a second call while one is
@@ -128,6 +138,7 @@ export function showXpSummary({ award, catalog = null, credits = null, defense =
       backdrop.removeEventListener('pointerdown', onDown);
       backdrop.remove();
       open = null;
+      closeOpen = null;
       resolve();
     };
     const onKey = (e) => {
@@ -142,6 +153,7 @@ export function showXpSummary({ award, catalog = null, credits = null, defense =
     window.addEventListener('keydown', onKey, true);
     document.body.appendChild(backdrop);
     open = backdrop;
+    closeOpen = close;
     btn.focus();
   });
 }

@@ -18,7 +18,7 @@
 //   on a new snapshot: pred.reconcile(snap, client)       // client.commandAt(tick) = own command history
 //   every frame: pred.update(dt); pred.writeTo(mirror.mechs[me]);
 
-import { createMech, resetMech, stepArmRaise, stepMechBody } from '../sim/mech.js';
+import { createMech, resetMech, restartRefill, stepArmRaise, stepMagazineRefill, stepMechBody } from '../sim/mech.js';
 import { addHeat } from '../sim/heat.js';
 import { WEAPON_TYPES } from '../sim/weapons.js';
 import { eyePosition, muzzlePoint } from '../sim/aim.js';
@@ -135,7 +135,7 @@ export class ClientPredictor {
       if (arm.alive && m.partHp[arm.mount.part] <= 0) arm.alive = false;   // part shot off (as stepMechWeapons)
       const trigger = arm.alive && cmd[arm.mount.trigger] === true;
       arm.trigger = trigger;
-      if (!arm.alive) { arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; arm.beamOn = false; continue; }
+      if (!arm.alive) { arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; arm.beamOn = false; restartRefill(arm); continue; }
       // [C13] arm raise as stepMechWeapons: a press on a lowered arm commits one shot; fire only with the arm up
       if (m.overheated || arm.reloadTimer > 0 || arm.handler.step) arm.raiseShot = false;
       else if (trigger && arm.raise < 1) arm.raiseShot = true;
@@ -144,6 +144,7 @@ export class ClientPredictor {
         arm.reloadTimer -= dt * m.fireRateFactor;
         if (arm.reloadTimer <= 0) { arm.reloadTimer = 0; arm.ammo = w.magazine; }
       }
+      stepMagazineRefill(arm, dt, m.fireRateFactor);   // [C54] the same function as stepMechWeapons
       if (arm.handler === WEAPON_TYPES.melee) {   // a press winds up one blow, it lands up and wound (weapons.js stepMelee)
         if (arm.cooldown > 0) arm.cooldown -= dt;
         const press = trigger && !arm.swingHeld;
@@ -172,6 +173,7 @@ export class ClientPredictor {
       let shots = 0;
       while (arm.cooldown <= 0 && shots < this.maxShots && !m.overheated && arm.reloadTimer <= 0) {
         if (live) this.#shot(i, tick);
+        restartRefill(arm);   // [C54] as stepMechWeapons
         arm.cooldown += w.fireInterval / m.fireRateFactor;
         shots++;
         arm.raiseShot = false;
@@ -294,6 +296,7 @@ export class ClientPredictor {
       for (let i = 0; i < nt; i++) {
         const a = m.arms[i];
         a.cooldown = ot.cooldown[i]; a.reloadTimer = ot.reloadTimer[i];
+        a.refillWait = ot.refillWait[i]; a.refillTimer = ot.refillTimer[i];   // [C54] protocol v13
         a.raise = ot.raise[i]; a.raiseIdle = ot.raiseIdle[i]; a.swingTimer = ot.swingTimer[i];   // [C13] the first shot's tick
       }
     }

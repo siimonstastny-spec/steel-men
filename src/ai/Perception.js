@@ -7,6 +7,7 @@ import { terrainFactorByIndex } from '../game/TerrainTypes.js';
 import { resolve } from '../game/commands/CommandBus.js';
 import { areAllies, areHostile, relation } from '../game/Alliances.js';
 import { dist, posOf, centroid, dirTo, strengthOf, hpOf, alive, nearest, weaponDefsOf, roleOfClasses, armorOf } from './util.js';
+import { DAMAGE_TYPES } from '../data/Stats.js';
 
 export class Perception {
   /**
@@ -323,7 +324,7 @@ export class Perception {
 
   /**
    * Seen enemy army make-up: { count, shares: { role: share of strength }, armor: strength-weighted mean per damage
-   * type } or null when nothing was seen
+   * type, [FP1] with damageTaken { type: mean factor } – the shape Stats.applyArmor reads } or null when nothing was seen
    */
   enemyComposition() {
     const list = [...this.composition.values()];
@@ -331,10 +332,21 @@ export class Perception {
     const total = list.reduce((s, c) => s + c.strength, 0) || 1;
     const shares = {};
     const armor = {};
+    const taken = {};
+    let weight = 0;
     for (const c of list) {
       const w = c.strength / total;
+      weight += w;
       shares[c.role] = (shares[c.role] ?? 0) + w;
-      for (const [t, v] of Object.entries(c.armor ?? {})) armor[t] = (armor[t] ?? 0) + v * w;
+      const a = c.armor ?? {};
+      for (const t of DAMAGE_TYPES) {
+        armor[t] = (armor[t] ?? 0) + (a[t] ?? 0) * w;
+        taken[t] = (taken[t] ?? 0) + (a.damageTaken?.[t] ?? 1) * w;
+      }
+    }
+    if (weight > 0) {
+      for (const t of DAMAGE_TYPES) taken[t] /= weight;
+      armor.damageTaken = taken;
     }
     return { count: list.length, shares, armor };
   }

@@ -14,6 +14,8 @@
     button.on { background: #4a6a8a; }
     input[type=text] { width: 9em; }
     #info, #log { white-space: pre; background: #232628; padding: 8px; margin: 0; }
+    #check { white-space: pre-wrap; margin: 0; color: #c5e1a5; }
+    #check:empty { display: none; }
     #log { max-height: 30vh; overflow: auto; color: #b8bec4; }
   </style>
 </head>
@@ -34,7 +36,9 @@
     <div class="row">
       <label><input id="flow" type="checkbox"> flow field</label>
       <button id="skip">next wave now</button>
+      <button id="runCheck">check C48</button>
     </div>
+    <pre id="check"></pre>
     <pre id="info">loading…</pre>
     <pre id="log"></pre>
   </div>

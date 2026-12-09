@@ -6,8 +6,10 @@
 // Placement order (same eid on every client): sides ascending, place[] in order, inside an entry by n; heroes last
 // (slots ascending). Units placed here get unit.scnTags (array) / unit.scnHero (slot) – Scenario indexes them.
 // Start numbers in mission data are 1-based (`"start": 1` = map.startPositions[0]).
-import { SCENARIO } from '../../config.js';
+import { SCENARIO, START_GROUPS } from '../../config.js';
+import { getStats } from '../../data/Stats.js';
 import { cachedFootprint } from '../../units/Structure.js';
+import { startRole, groupAxes } from '../StartGroups.js';
 import { unitJobs } from './Forces.js';
 import * as forcesApi from './Forces.js'; // resetSlots (K1c) – namespace: optional until K1c exports it
 import { layoutBase } from './BasePlacer.js';
@@ -133,29 +135,54 @@ export function resolvePoints(map, def, ref, side = null) {
   return [];
 }
 
-/** Square base area around a start (place { base: 'start' }); clearHalf = free middle for `units` spawn slots */
-function startBox(p, clearHalf = 0) {
+/** Square base area around a start (place { base: 'start' }); groups (startGroups) = free middle + group pockets */
+function startBox(p, groups = null) {
   const h = SCENARIO.startBaseHalf;
-  return { x0: p.x - h, z0: p.z - h, x1: p.x + h, z1: p.z + h, yaw: p.yaw, clearHalf };
+  const pockets = groups ? [groups.builder, groups.miner].filter(Boolean).map((g) => ({ x: g.x, z: g.z, half: g.half })) : [];
+  return { x0: p.x - h, z0: p.z - h, x1: p.x + h, z1: p.z + h, yaw: p.yaw, clearHalf: groups?.army?.half ?? 0, pockets };
+}
+
+/** Role of a place entry's unit ('vehicle:<id>' builder / miner by abilities, everything else army) */
+function entryRole(unit) {
+  const i = typeof unit === 'string' ? unit.indexOf(':') : -1;
+  return i < 0 ? 'army' : startRole(getStats(), unit.slice(0, i), unit.slice(i + 1));
+}
+
+/** Half side of the free square the spawn spiral (Forces.slotOffset) of `slots` units needs + the unit margin */
+function spiralHalf(slots, spacing) {
+  if (!slots) return 0;
+  return Math.ceil((Math.sqrt(slots) - 1) / 2) * spacing + SCENARIO.baseClearUnitMargin;
 }
 
 /**
- * Half side of the free middle a side's start base needs: the outermost spawn-spiral ring (Forces.slotOffset) of
- * everything placed at the start (units + hero at 'start') plus SCENARIO.baseClearUnitMargin. Upper bound: crew n
- * counts members, not squads.
+ * Start groups of a side: the army (and hero) stands on the start, builders and miners in their own pockets on the
+ * start-base roads (StartGroups.groupAxes: miners towards the nearest ore). Each group { x, z, yaw, half } (half = free
+ * square its spawn spiral needs, BasePlacer keeps it clear); builder / miner null when the side places none at the
+ * start. null without a start point. Upper bound: crew n counts members, not squads.
  */
-function startClearHalf(def, side) {
-  let slots = 0;
-  let spacing = SCENARIO.spawnSpacing;
+function startGroups(map, def, side) {
+  const start = sideStart(map, def, side);
+  if (!start) return null;
+  const slots = { army: 0, builder: 0, miner: 0 };
+  let armySpacing = SCENARIO.spawnSpacing;
   for (const e of side.place) {
     if (e.unit === undefined || (e.at ?? 'start') !== 'start') continue;
-    slots += Math.max(1, Math.round(e.n ?? 1));
-    if (/^(structure|entity):/.test(e.unit)) spacing = SCENARIO.spawnSpacing * SCENARIO.structureSpacingMul;
+    slots[entryRole(e.unit)] += Math.max(1, Math.round(e.n ?? 1));
+    if (/^(structure|entity):/.test(e.unit)) armySpacing = SCENARIO.spawnSpacing * SCENARIO.structureSpacingMul;
   }
-  for (const h of Object.values(def.heroes ?? {})) if (h?.side === side.id && (h.at ?? 'start') === 'start') slots += 1;
-  if (!slots) return 0;
-  const ring = Math.ceil((Math.sqrt(slots) - 1) / 2);
-  return ring * spacing + SCENARIO.baseClearUnitMargin;
+  for (const h of Object.values(def.heroes ?? {})) if (h?.side === side.id && (h.at ?? 'start') === 'start') slots.army += 1;
+  const armyHalf = spiralHalf(slots.army, armySpacing);
+  const axes = groupAxes(start, map.oreDeposits);
+  const reach = Math.max(armyHalf, SCENARIO.baseClearHalf) + START_GROUPS.groupGap;
+  const pocket = (role) => {
+    if (!slots[role]) return null;
+    const half = spiralHalf(slots[role], SCENARIO.spawnSpacing);
+    const lim = Math.max(0, (map.half ?? Infinity) - half); // keep the pocket on the map
+    const x = Math.max(-lim, Math.min(lim, start.x + axes[role].x * (reach + half)));
+    const z = Math.max(-lim, Math.min(lim, start.z + axes[role].z * (reach + half)));
+    return { x, z, yaw: start.yaw, half };
+  };
+  return { army: { x: start.x, z: start.z, yaw: start.yaw, half: armyHalf }, builder: pocket('builder'), miner: pocket('miner') };
 }
 
 const markTag = (unit, tag) => {
@@ -193,6 +220,7 @@ export function scenarioPlacementJobs(world, def, ctx = {}) {
     const partner = side.coopPartner ? def.sides.find((s) => s.id === side.coopPartner) : null;
     const startA = partner ? sideStart(map, def, side) : null;
     const startB = partner ? sideStart(map, def, partner) : null;
+    const groups = startGroups(map, def, side); // entries at 'start' always stay with `side` (no coop split)
     side.place.forEach((entry, i) => {
       let owner = side;
       // coop byDistance: a marker-anchored entry of the player goes to the nearer start (equal → A)
@@ -201,7 +229,7 @@ export function scenarioPlacementJobs(world, def, ctx = {}) {
         if (p && dist2(p, startB) < dist2(p, startA)) owner = partner;
       }
       try {
-        jobs.push(...placeEntryJobs(world, def, owner, entry, { map, data, footprintOf, catalog: ctx.catalog }));
+        jobs.push(...placeEntryJobs(world, def, owner, entry, { map, data, footprintOf, catalog: ctx.catalog, groups: owner === side ? groups : null }));
       } catch (err) {
         console.error(`[scenario] ${side.id}.place[${i}] not placed`, err);
       }
@@ -227,7 +255,7 @@ export function scenarioPlacementJobs(world, def, ctx = {}) {
 }
 
 /** Jobs of one place entry (base / unit / entity) for a side */
-function placeEntryJobs(world, def, side, entry, { map, data, footprintOf, catalog }) {
+function placeEntryJobs(world, def, side, entry, { map, data, footprintOf, catalog, groups }) {
   const team = side.team;
   const race = side.race;
   if (entry.base !== undefined) {
@@ -235,7 +263,7 @@ function placeEntryJobs(world, def, side, entry, { map, data, footprintOf, catal
     if (!rect) {
       const p = resolvePoints(map, def, entry.base === 'start' ? 'start' : entry.base, side)[0];
       if (!p) throw new Error(`base area "${entry.base}" not found`);
-      rect = startBox(p, entry.base === 'start' ? startClearHalf(def, side) : 0);
+      rect = startBox(p, entry.base === 'start' ? groups : null);
     }
     const layout = layoutBase(rect, entry.structures ?? [], race, footprintOf);
     const out = [];
@@ -252,7 +280,9 @@ function placeEntryJobs(world, def, side, entry, { map, data, footprintOf, catal
     return tagged(Array.isArray(job) ? job : [job], entry.tag);
   }
   if (entry.unit !== undefined) {
-    const points = resolvePoints(map, def, entry.at ?? 'start', side);
+    const atStart = (entry.at ?? 'start') === 'start';
+    const group = atStart && groups ? groups[entryRole(entry.unit)] : null; // builders / miners: their own pocket
+    const points = group ? [group] : resolvePoints(map, def, entry.at ?? 'start', side);
     if (!points.length) throw new Error(`unit ${entry.unit}: point "${entry.at ?? 'start'}" not found`);
     const n = Math.max(1, Math.round(entry.n ?? 1));
     const out = [];

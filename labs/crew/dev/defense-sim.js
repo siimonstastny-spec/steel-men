@@ -11,8 +11,9 @@ import { resolveMatch } from '../src/sim/match.js';
 import { createBrain } from '../src/ai/MechBrain.js';
 import { ARENA_RULES } from '../src/config.js';
 import { EV } from '../src/sim/events.js';
-import { MONSTER_STATE } from '../src/sim/monsters.js';
+import { MONSTER_STATE, TARGET_CORE, coreReach } from '../src/sim/monsters.js';
 import { respawnLeft, portalOpen, DEFENSE_PHASE } from '../src/sim/defense.js';
+import { distToBox } from '../src/sim/defenseWorld.js';
 
 const VIEW = Object.freeze({
   margin: 12,              // px around the arena
@@ -28,6 +29,19 @@ const VIEW = Object.freeze({
 });
 const ARENA_ID_RE = /^[a-z0-9_-]+$/;   // ?arena= ids (files of data/arenas)
 
+// C48 check (verify-c36 point 4, docs/blocks/C48.md): 1 mech, seed 'defense' - no melee monster going for the building
+// stands next to it out of its reach (edge within strike reach + coreSlotBand, as the simulation's ring band) longer than
+// maxStandSeconds in t from..to (before C48: a thrall 71.5 s at (-116; 121), t 925-1006 s). "Stands" = walking state and
+// never farther than standMove from where it began to stand. Seeds of infoSeeds: the whole run up to `to`, info only.
+const CHECK = Object.freeze({
+  seed: 'defense', mechs: 1,
+  from: 900, to: 1000,       // s of simulated time (the building fell at 1006 s before C48)
+  maxStandSeconds: 15,
+  standMove: 2,              // m
+  infoSeeds: [7, 12345],
+  ticksPerChunk: 1200,       // simulated ticks between two yields to the page
+});
+
 const canvas = document.getElementById('map');
 const ctx = canvas.getContext('2d');
 const infoEl = document.getElementById('info');
@@ -35,6 +49,8 @@ const logEl = document.getElementById('log');
 const mechsEl = document.getElementById('mechs');
 const seedEl = document.getElementById('seed');
 const flowEl = document.getElementById('flow');
+const checkEl = document.getElementById('check');
+const checkBtn = document.getElementById('runCheck');
 
 const data = { balance: null, defense: null, arena: null };
 let sim = null;
@@ -50,11 +66,16 @@ const seedValue = () => {
   return /^\d+$/.test(s) ? Number(s) : (s || 'defense');
 };
 
+/** A Defense simulation with n bot mechs (as the page shows it) */
+function makeSim(seed, n) {
+  const balance = { ...data.balance, defense: data.defense };
+  return new ArenaSim({ balance, arena: data.arena, match: resolveMatch(balance, 'defense', { allies: n - 1 }),
+    rules: ARENA_RULES, seed, createBrain, autoPlayer: true });
+}
+
 function restart() {
   const n = Number(mechsEl.value) || 4;
-  const balance = { ...data.balance, defense: data.defense };
-  sim = new ArenaSim({ balance, arena: data.arena, match: resolveMatch(balance, 'defense', { allies: n - 1 }),
-    rules: ARENA_RULES, seed: seedValue(), createBrain, autoPlayer: true });
+  sim = makeSim(seedValue(), n);
   acc = 0; usAvg = 0; usMax = 0;
   log.length = 0;
   addLog(`restart: ${n} mech(s), seed ${seedEl.value}`);
@@ -274,6 +295,98 @@ function info() {
   logEl.textContent = log.join('\n');
 }
 
+// ---------------------------------------------------------------------------------------------------- C48 check
+
+const yieldToPage = () => new Promise((r) => setTimeout(r, 0));
+
+/**
+ * Runs its own simulation (seed, n mechs) up to `to` s (or until the building falls) and measures, per melee monster going
+ * for the building, how long it stands next to the building out of reach (CHECK). Counts stands still going on at from..to.
+ * Returns { worst: { sec, id, type, x, z, t, ringS, ringOut, ringBlocked } | null, near: longest in the band without a
+ * strike (s, info), fell: s when the building fell (-1 = standing), wave, seconds simulated }.
+ */
+async function measureStanding(seed, n, from, to) {
+  const s = makeSim(seed, n);
+  const R = s.rules.defense;
+  const types = s.world.defense.types;
+  const list = s.monsters.list;
+  const cap = list.length;
+  const ids = new Int32Array(cap), since = new Int32Array(cap).fill(-1), nearSince = new Int32Array(cap).fill(-1);
+  const sx = new Float64Array(cap), sz = new Float64Array(cap);
+  const endTick = Math.round(to * s.hz), fromTick = Math.round(from * s.hz);
+  let worst = null;
+  let near = 0;
+  let fell = -1;
+  while (s.tick < endTick && s.result === RESULT.NONE) {
+    for (let k = 0; k < CHECK.ticksPerChunk && s.tick < endTick && s.result === RESULT.NONE; k++) {
+      s.step(null);
+      const core = s.core;
+      if (!core.alive) { fell = s.tick * s.dt; break; }
+      for (let i = 0; i < cap; i++) {
+        const m = list[i];
+        const t = m.alive ? types[m.type] : null;
+        if (!t || t.attack.ranged || m.target !== TARGET_CORE || ids[i] !== m.id) {
+          since[i] = -1; nearSince[i] = -1; ids[i] = m.id;
+          if (!t || t.attack.ranged || m.target !== TARGET_CORE) continue;
+        }
+        const reach = coreReach(m, t, R);   // melee only here (ranged skipped above)
+        const db = distToBox(m.x, m.z, core);
+        const inBand = db > reach && db <= reach + R.coreSlotBand;
+        // near: in the band without striking (info; ends with a strike or out of the band)
+        if (m.state !== MONSTER_STATE.WALK || !inBand) nearSince[i] = -1;
+        else if (nearSince[i] < 0) nearSince[i] = s.tick;
+        else if (s.tick >= fromTick) near = Math.max(near, (s.tick - nearSince[i]) * s.dt);
+        // stands: walking in the band, never farther than standMove from where it began
+        if (m.state !== MONSTER_STATE.WALK || !inBand) { since[i] = -1; continue; }
+        const dx = m.x - sx[i], dz = m.z - sz[i];
+        if (since[i] < 0 || dx * dx + dz * dz > CHECK.standMove * CHECK.standMove) {
+          since[i] = s.tick; sx[i] = m.x; sz[i] = m.z;
+          continue;
+        }
+        const sec = (s.tick - since[i]) * s.dt;
+        if (s.tick >= fromTick && (!worst || sec > worst.sec)) {
+          worst = { sec, id: m.id, type: t.id ?? String(m.type), x: m.x, z: m.z, t: s.tick * s.dt,
+            ringS: m.ringS, ringOut: m.ringOut, ringBlocked: m.ringBlocked };
+        }
+      }
+      if (fell >= 0) break;
+    }
+    if (fell >= 0) break;
+    await yieldToPage();
+  }
+  return { worst, near, fell, wave: s.defense.wave, seconds: s.tick * s.dt };
+}
+
+const fmtStand = (r) => (r.worst
+  ? `longest stand ${r.worst.sec.toFixed(1)} s (${r.worst.type} id ${r.worst.id} at (${r.worst.x.toFixed(1)}; `
+    + `${r.worst.z.toFixed(1)}), t ${r.worst.t.toFixed(0)} s, ringS ${r.worst.ringS.toFixed(1)}, ringOut `
+    + `${r.worst.ringOut.toFixed(1)}, blocked ${r.worst.ringBlocked})`
+  : 'nobody stood')
+  + `; longest in the band without a strike ${r.near.toFixed(1)} s; building ${r.fell >= 0 ? `fell at ${r.fell.toFixed(0)} s` : 'standing'}`
+  + `, wave ${r.wave}, ${r.seconds.toFixed(0)} s simulated`;
+
+/** All C48 checks; lines into #check, returns { ok, lines } (console: steelMenCrew.defenseCheck()) */
+async function runChecks() {
+  const lines = [];
+  const show = (text) => { lines.push(text); checkEl.textContent = lines.join('\n'); };
+  show(`C48 check: seed '${CHECK.seed}', ${CHECK.mechs} mech, t ${CHECK.from}-${CHECK.to} s ...`);
+  const r = await measureStanding(CHECK.seed, CHECK.mechs, CHECK.from, CHECK.to);
+  const ok = !r.worst || r.worst.sec <= CHECK.maxStandSeconds;
+  lines.pop();
+  show(`${ok ? 'OK  ' : 'FAIL'} C48: no melee monster stands at the building out of reach > ${CHECK.maxStandSeconds} s `
+    + `(seed '${CHECK.seed}', ${CHECK.mechs} mech, t ${CHECK.from}-${CHECK.to} s): ${fmtStand(r)}`);
+  for (const seed of CHECK.infoSeeds) {
+    show(`info seed ${seed} ...`);
+    const ri = await measureStanding(seed, CHECK.mechs, 0, CHECK.to);
+    lines.pop();
+    show(`info seed ${seed}, ${CHECK.mechs} mech, t 0-${CHECK.to} s: ${fmtStand(ri)}`);
+  }
+  const rw = await measureStanding(CHECK.seed, CHECK.mechs, 0, CHECK.to);
+  show(`info seed '${CHECK.seed}', ${CHECK.mechs} mech, t 0-${CHECK.to} s: ${fmtStand(rw)}`);
+  show(ok ? 'C48 CHECK PASSED' : 'C48 CHECK FAILED');
+  return { ok, lines };
+}
+
 // ---------------------------------------------------------------------------------------------------- controls
 
 for (const b of document.querySelectorAll('button[data-speed]')) {
@@ -296,8 +409,25 @@ async function main() {
   const id = q && ARENA_ID_RE.test(q) ? q : data.balance.modes.defense.arena;
   data.arena = await load(`../data/arenas/${id}.json`);
   restart();
-  window.steelMenCrew = { ...(window.steelMenCrew ?? {}), defenseSim: () => sim };
+  window.steelMenCrew = { ...(window.steelMenCrew ?? {}), defenseSim: () => sim, defenseCheck: startCheck };
   requestAnimationFrame(frame);
+  if (new URLSearchParams(location.search).get('check') === 'c48') startCheck();   // ?check=c48 runs it at once
 }
+
+/** The C48 check (button, ?check=c48, console); one at a time */
+async function startCheck() {
+  if (checkBtn.disabled) return null;
+  checkBtn.disabled = true;
+  try {
+    return await runChecks();
+  } catch (err) {
+    checkEl.textContent += `\nERROR: ${err.stack ?? err}`;
+    console.error(err);
+    return { ok: false, lines: [String(err)] };
+  } finally {
+    checkBtn.disabled = false;
+  }
+}
+checkBtn.addEventListener('click', () => { startCheck(); });
 
 main().catch((err) => { infoEl.textContent = `ERROR: ${err.stack ?? err}`; console.error(err); });

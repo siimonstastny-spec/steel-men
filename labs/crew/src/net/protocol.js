@@ -5,7 +5,7 @@
 //
 //   encodeCommands(w, header, history, newestTick, count) -> Uint8Array | null
 //   decodeCommands(r, out) -> true when the packet is a valid command packet (out filled)
-//   encodeSnapshot(w, sim, client, controls, events, round, phaseOver) -> Uint8Array | null
+//   encodeSnapshot(w, sim, client, controls, events, round, phaseOver, roundSeed) -> Uint8Array | null
 //   decodeSnapshot(r, snap) -> true when valid (snap filled)
 //   new EventHistory(capacity, ticks): record(sim) after every step; the host resends unacknowledged events
 
@@ -13,6 +13,7 @@ import { PacketReader, PacketWriter } from './packet.js';
 import { NET_QUANT, NET_SESSION, NET_LIMITS } from '../config/net.js';
 import { ENERGY_SHARES } from '../sim/energy.js';
 import { EV } from '../sim/events.js';
+import { seedFrom } from '../sim/Rng.js';
 
 export { PacketReader, PacketWriter };
 
@@ -464,12 +465,13 @@ export function createSnapshot() {
     events.push({ tick: 0, type: 0, a: 0, b: 0, c: 0, d: -1, x: 0, y: 0, z: 0, u: 0, v: 0, f: 0 });
   }
   return {
-    round: 0, tick: 0, phase: 0, result: 0, winnerTeam: -1, endTimer: 0, yourMech: -1, ackCmdTick: 0, echoStamp: 0,
+    round: 0, roundSeed: 0, tick: 0, phase: 0, result: 0, winnerTeam: -1, endTimer: 0, yourMech: -1, ackCmdTick: 0, echoStamp: 0,
     holdMs: 0,
     mechCount: 0, mechs,
     ownTimers: { count: 0, heat: 0, energy: new Float64Array(ENERGY_SHARES), cooldown: new Float64Array(S.maxArms),
       reloadTimer: new Float64Array(S.maxArms), raise: new Float64Array(S.maxArms), raiseIdle: new Float64Array(S.maxArms),
-      swingTimer: new Float64Array(S.maxArms) },
+      swingTimer: new Float64Array(S.maxArms),
+      refillWait: new Float64Array(S.maxArms), refillTimer: new Float64Array(S.maxArms) },   // [C54] v13
     projTotal: 0, projCount: 0, projectiles,
     defense: createSnapshotDefense(),   // [C26] present = false outside the Defense mode
     eventsFrom: 0, eventsThrough: 0, eventCount: 0, events,
@@ -507,17 +509,20 @@ function createSnapshotDefense() {
  *   { mechIndex (-1 = spectator), ackCmdTick, ackEventTick, echoStamp, holdMs }
  * controls[i] = CONTROL.* of mech i.
  *
- * Snapshot:  header | u8 round | u32 tick | u8 phase | u8 result | u8 winnerTeam (255 = none) | u16 endTimer ms |
- *   u8 yourMech | u32 ackCmdTick |
+ * Snapshot:  header | u8 round | u32 roundSeed (v12) | u32 tick | u8 phase | u8 result | u8 winnerTeam (255 = none) |
+ *   u16 endTimer ms | u8 yourMech | u32 ackCmdTick |
  *   u32 echoStamp | u16 holdMs | u8 mechCount | mechs... | own weapon timers (writeOwnTimers) |
  *   u16 projTotal | u16 projCount | projectiles... |
  *   u8 defense (0 / 1) | (1) Defense section (writeDefense, protocol v8) |
  *   u32 eventsFrom (exclusive) | u32 eventsThrough (inclusive) | u16 eventCount | events...
+ * [C45] roundSeed = seedFrom(seed of the round) (uint32): the client resets its mirror with it (spawn zones rolled like
+ * the host's). The host passes it precomputed (HostSession.roundSeed); the default hashes sim.seed.
  */
-export function encodeSnapshot(w, sim, client, controls, events, round, phaseOver) {
+export function encodeSnapshot(w, sim, client, controls, events, round, phaseOver, roundSeed = seedFrom(sim.seed)) {
   w.reset();
   w.u8(Q.version); w.u8(PACKET.SNAPSHOT); w.u16(0);
   w.u8(round);
+  w.u32(roundSeed >>> 0);
   const tick = sim.tick;
   w.u32(tick);
   w.u8(phaseOver ? 1 : 0);
@@ -705,7 +710,8 @@ function readDefense(r, d, tick) {
  * the wire's ms rounding of the timers (and the 1/1000 of the energy split behind the fire rate factor) flipped that
  * and moved predicted shots by a tick. 0 arms = spectator.
  *   u8 arms | (arms > 0) f64 heat | f64 energy shield, weapons, move |
- *   arms x (f64 cooldown, f64 reloadTimer, f64 raise, f64 raiseIdle, f64 swingTimer)   (v5: arm raise, C13)
+ *   arms x (f64 cooldown, f64 reloadTimer, f64 raise, f64 raiseIdle, f64 swingTimer,   (v5: arm raise, C13)
+ *           f64 refillWait, f64 refillTimer)                                            (v13: magazine refill, C54)
  */
 function writeOwnTimers(w, m) {
   const n = m ? m.arms.length : 0;
@@ -716,6 +722,7 @@ function writeOwnTimers(w, m) {
   for (let i = 0; i < n; i++) {
     const a = m.arms[i];
     w.f64(a.cooldown); w.f64(a.reloadTimer); w.f64(a.raise); w.f64(a.raiseIdle); w.f64(a.swingTimer);
+    w.f64(a.refillWait); w.f64(a.refillTimer);   // [C54]
   }
 }
 
@@ -730,8 +737,11 @@ function readOwnTimers(r, o) {
   for (let i = 0; i < ENERGY_SHARES; i++) if (!(o.energy[i] >= 0 && o.energy[i] <= 1)) return false;   // NaN too
   for (let i = 0; i < n; i++) {
     const c = r.f64(), t = r.f64(), ra = r.f64(), ri = r.f64(), sw = r.f64();
+    const fw = r.f64(), ft = r.f64();   // [C54] refill delay / step left
     if (!Number.isFinite(c) || !Number.isFinite(t) || !(ra >= 0 && ra <= 1) || !Number.isFinite(ri) || !Number.isFinite(sw)) return false;
+    if (!Number.isFinite(fw) || !Number.isFinite(ft)) return false;
     o.cooldown[i] = c; o.reloadTimer[i] = t; o.raise[i] = ra; o.raiseIdle[i] = ri; o.swingTimer[i] = sw;
+    o.refillWait[i] = fw; o.refillTimer[i] = ft;
   }
   return r.ok;
 }
@@ -779,6 +789,7 @@ function writeEvents(w, history, ackEventTick, tick) {
 export function decodeSnapshot(r, snap) {
   if (!readHeader(r, PACKET.SNAPSHOT)) return false;
   snap.round = r.u8();
+  snap.roundSeed = r.u32();   // [C45]
   const tick = r.u32();
   snap.tick = tick;
   snap.phase = r.u8();

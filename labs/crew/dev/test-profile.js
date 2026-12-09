@@ -12,6 +12,7 @@ import { loadLoadoutData } from '../src/loadout/data.js';
 import { partsFor } from '../src/loadout/catalog.js';
 import { ensureStarted } from '../src/loadout/progress.js';
 import { levelFromXp, xpForLevel } from '../src/progression/progression.js';
+import { addPoint, freePoints, spentPoints } from '../src/progression/skills.js';   // [C16] skill points of the test pilot
 import { loadCosmeticCatalog } from '../src/cosmetics/data.js';
 
 // ---------------------------------------------------------------------------------------------------------------- defaults
@@ -25,6 +26,12 @@ const DEFAULT_LEVEL_MODE = 'max';        // 'max' | 'custom'
 const DEFAULT_ALL_PARTS = true;
 const DEFAULT_ALL_MISSIONS = true;
 const DEFAULT_ALL_COSMETICS = true;
+/**
+ * [C16] Skill points: 'none' = nothing spent (every point free, for testing the Skills screen), 'spread' = one point at a time
+ * into each skill in data order until the points run out, 'fill' = skill after skill to its maxRank in data order
+ */
+const DEFAULT_SKILLS_MODE = 'none';
+const SKILLS_MODES = Object.freeze(['none', 'spread', 'fill']);
 /** A mission record of a "completed" mission */
 const DONE_MISSION_RECORD = Object.freeze({ done: true, plays: 1, wins: 1, bestSeconds: 0 });
 /** Data keys that must never be in the test code */
@@ -56,6 +63,29 @@ function maxMissionTier(ctx) {
   return clamp(Math.max(ctx.catalog.config.start.tier, ...tiers), 1, PROGRESS_LIMITS.maxTier);
 }
 
+/**
+ * [C16] Skill points of a pilot of `level` as the game's rules give them (addPoint: free points, maxRank, requires), so the game
+ * keeps them unchanged. mode: SKILLS_MODES. -> { skillId: rank }
+ */
+function skillsFor(progression, level, mode) {
+  let skills = {};
+  const list = progression.skills ?? [];
+  if (mode === 'spread') {
+    for (let added = true; added;) {
+      added = false;
+      for (const def of list) {
+        const r = addPoint(progression, level, skills, def.id);
+        if (r.ok) { skills = r.skills; added = true; }
+      }
+    }
+  } else if (mode === 'fill') {
+    for (const def of list) {
+      for (let r = addPoint(progression, level, skills, def.id); r.ok; r = addPoint(progression, level, skills, def.id)) skills = r.skills;
+    }
+  }
+  return skills;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- build
 
 /**
@@ -85,7 +115,8 @@ function buildPilot(spec, opts, ctx) {
   progress.defense.bestWave = opts.defenseWave;
   ensureStarted(progress, catalog, f);   // keeps the start loadout valid (no change expected)
   const level = opts.level === 'max' ? progression.levels.maxLevel : opts.level;
-  return { pilot: { name: spec.name, faction: f, xp: xpForLevel(progression, level), skills: {}, progress }, warnings };
+  const skills = skillsFor(progression, level, opts.skills ?? DEFAULT_SKILLS_MODE);   // [C16]
+  return { pilot: { name: spec.name, faction: f, xp: xpForLevel(progression, level), skills, progress }, warnings };
 }
 
 /**
@@ -164,6 +195,7 @@ function defaultOptions(c, { pilotCount = DEFAULT_PILOT_COUNT, factions = null }
     credits: Math.min(DEFAULT_CREDITS, PROGRESS_LIMITS.maxCredits),
     allCosmetics: DEFAULT_ALL_COSMETICS,
     defenseWave: DEFAULT_DEFENSE_BEST_WAVE,
+    skills: DEFAULT_SKILLS_MODE,   // [C16]
   };
 }
 
@@ -186,6 +218,7 @@ function fillForm(c) {
   setRadio('parts', DEFAULT_ALL_PARTS ? 'all' : 'start');
   setRadio('missions', DEFAULT_ALL_MISSIONS ? 'all' : 'none');
   setRadio('cosmetics', DEFAULT_ALL_COSMETICS ? 'all' : 'none');
+  setRadio('skills', DEFAULT_SKILLS_MODE);   // [C16]
   for (let i = 0; i < MAX_PILOTS; i++) {
     $(`name-${i}`).value = DEFAULT_PILOT_NAMES[i] ?? '';
     const sel = $(`faction-${i}`);
@@ -241,6 +274,7 @@ function readForm(c) {
       allParts: radio('parts') === 'all',
       allMissions: radio('missions') === 'all',
       allCosmetics: radio('cosmetics') === 'all',
+      skills: SKILLS_MODES.includes(radio('skills')) ? radio('skills') : DEFAULT_SKILLS_MODE,   // [C16]
     },
   };
 }
@@ -283,9 +317,10 @@ function showResult(r) {
     const done = Object.values(pilot.progress.missions).filter((m) => m.done).length;
     addLine(list, `${s.name} – frakce ${ctx.catalog.factions[s.faction]?.name ?? s.faction} (${s.faction}), úroveň ${lv.level}${lv.maxed ? ' (max)' : ''}, `
       + `${fmt(s.xp)} XP, díly ${pilot.progress.owned.length} (frakce má ${all}), kredity ${fmt(s.credits)}, mise ${done}/${ctx.missions.length}, `
-      + `stupeň dílů ${pilot.progress.tier}, rekord vlny ${pilot.progress.defense.bestWave}${s.active ? ', aktivní' : ''}`);
+      + `stupeň dílů ${pilot.progress.tier}, rekord vlny ${pilot.progress.defense.bestWave}, `
+      + `dovednosti ${spentPoints(ctx.progression, pilot.skills)} b. (volné ${freePoints(ctx.progression, lv.level, pilot.skills)})${s.active ? ', aktivní' : ''}`);
   }
-  addLine(list, `Kosmetika: ${r.summary.cosmetics} ks (katalog má ${ctx.cosmetics.list.length}). Úspěchy: v kódu nejsou. Dovednosti: žádné.`);
+  addLine(list, `Kosmetika: ${r.summary.cosmetics} ks (katalog má ${ctx.cosmetics.list.length}). Úspěchy: v kódu nejsou.`);
   for (const w of r.warnings) addLine(list, `Upozornění: ${w}`, 'bad');
   $('code').value = r.code;
   $('length').textContent = `Délka kódu: ${fmt(r.code.length)} znaků (${r.decoded.encoding === 'deflate' ? 'komprimovaný' : 'nekomprimovaný'})`;
@@ -390,7 +425,7 @@ async function selftest(c) {
       check(pilot.progress.tier === maxMissionTier(c), `stupeň dílů ${pilot.progress.tier} = nejvyšší z misí`);
       check(pilot.progress.credits === opts.credits, `kredity ${opts.credits}`);
       check(pilot.progress.defense.bestWave === DEFAULT_DEFENSE_BEST_WAVE, 'rekord vlny Obrany');
-      check(sameJson(pilot.skills, {}), 'skills: {}');
+      check(sameJson(pilot.skills, {}), 'skills: {} (výchozí: všechny body volné)');
       check(!Object.hasOwn(d, 'achievements') && sameJson(Object.keys(d).sort(), ['cosmetics', 'pilots']), 'data jen { pilots, cosmetics }, bez achievements');
       const cos = Math.min(c.cosmetics.list.length, COSMETIC_LIMITS.maxOwned);
       check(d.cosmetics.owned.length === cos, `všechna kosmetika (${cos})`);
@@ -406,6 +441,22 @@ async function selftest(c) {
     check(plain.ok && plain.decoded.encoding === 'plain', `nekomprimovaný kód (SMC1p) projde${plain.ok ? `, ${plain.code.length} znaků` : ` (${plain.error})`}`);
     const none = await makeCode({ ...opts, allParts: false, allMissions: false, allCosmetics: false, level: 1 }, c);
     check(none.ok, `startovní sada, nic splněno, úroveň 1: kód projde${none.ok ? '' : ` (${none.error})`}`);
+    // [C16] skill points: spent within the game's rules, the game keeps them (previewTransferData in makeCode)
+    const maxLv = c.progression.levels.maxLevel;
+    const capacity = (c.progression.skills ?? []).reduce((n, s) => n + s.maxRank, 0);
+    const budget = Math.min(maxLv - 1, capacity);
+    for (const mode of ['spread', 'fill']) {
+      const rs = await makeCode({ ...opts, skills: mode }, c);
+      const sk = rs.ok ? rs.decoded.data.pilots.slots[0].skills : {};
+      check(rs.ok && spentPoints(c.progression, sk) === budget && freePoints(c.progression, maxLv, sk) === maxLv - 1 - budget,
+        `dovednosti „${mode}“: utraceno ${spentPoints(c.progression, sk)} = ${budget} bodů, kód projde${rs.ok ? '' : ` (${rs.error})`}`);
+    }
+    const spread = skillsFor(c.progression, maxLv, 'spread');
+    const ranks = Object.values(spread);
+    check(ranks.length === Math.min((c.progression.skills ?? []).length, budget) && Math.max(...ranks) - Math.min(...ranks) <= 1,
+      `„spread“ rozdělí body rovnoměrně (${JSON.stringify(spread)})`);
+    const low = await makeCode({ ...opts, level: 1, skills: 'fill' }, c);
+    check(low.ok && sameJson(low.decoded.data.pilots.slots[0].skills, {}), 'úroveň 1 + „fill“: žádný bod (level − 1 = 0)');
   } catch (err) {
     check(false, `výjimka: ${err?.stack ?? err}`);
   }

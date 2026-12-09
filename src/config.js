@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v43.10';
+export const GAME_VERSION = 'v44';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -90,6 +90,10 @@ export const CAMERA_START = {
 // Unit collisions and blocked move orders
 export const MOVEMENT = {
   collisionStiffness: 0.5,   // share of an overlap removed per frame (1 = instantly, lower = softer push)
+  // [PERF1] collision spatial hash: cell = largest unit radius × this (≥ 2 = every touching pair in neighbouring cells,
+  // the rest is margin for pushes within the same tick), but at least collisionMinCell units
+  collisionCellFactor: 3,
+  collisionMinCell: 4,
   crewMass: 10,              // crews are pushed around by mechs (mechs use their stats mass)
   defaultMechMass: 100,      // collision mass of a mech whose stats are not loaded yet
   standingMassFactor: 25,    // a unit standing still counts this many times heavier in collisions,
@@ -129,6 +133,10 @@ export const PATHFINDING = {
   exactEdges: true,
   anchorSubdiv: 5,           // odd: the cell centre is a lattice point
   reachMargin: 0.5,          // units – opts.reach stand spots must lie this much inside the reach (no edge flicker)
+  // [PERF1] an obstacle change (NavGrid.version) re-plans at most this many walking units per tick (the rest keep their
+  // old path meanwhile); a unit waiting this many ticks re-plans regardless. New orders / a moved goal are not limited.
+  replansPerTick: 12,
+  replanMaxDelayTicks: 15,
 };
 
 /**
@@ -863,6 +871,12 @@ export const TARGET_PRIORITY = {
   dpsWeight: 1.5,            // units of distance one point of DPS is worth (a dangerous unit a bit further away wins)
   dpsBonusMax: 40,           // units – cap of the threat bonus
   retargetClassGap: 1,       // an automatic attack switches when a target this many classes better appears (armed < unarmed < structure)
+};
+// [PERF1] How often a unit looks for an automatic target (Combat.scanDue: every N ticks, spread by eid). Every unit used to
+// scan every unit every tick (and once more per ready weapon). A unit hit this tick reacts at once regardless.
+export const TARGET_SCAN = {
+  everyTicks: 6,             // idle / attack-move / patrol / guard look-around and the switch to a better target (0.2 s)
+  opportunityEveryTicks: 3,  // a ready weapon without a target looks for one of opportunity (0.1 s)
 };
 // Melee against buildings (Combat.edgeDistance measures to the footprint box, not a circle)
 export const MELEE_STRUCTURE = {
@@ -2018,6 +2032,8 @@ export const HUD = {
     progressColor: '#6ea8fe',
     enemyBorder: '#c8302c',
     ownBorder: 'rgba(0, 0, 0, 0.8)',
+    barSteps: 200,            // [PERF1] bar widths are written in steps of 1/200 (finer changes are invisible)
+    pixelSteps: 2,            // [PERF1] bar positions are written in steps of 1/2 px
   },
   // Idle crew button (Age of Empires style): crew outside a mech with no order
   idleCrew: {
@@ -2218,8 +2234,8 @@ export const HOLOGRAM = {
 /** Where the starting units stand, relative to the start position: forward = towards the map centre, side = to the right */
 export const START_LAYOUT = {
   matterConverter: { forward: -75, side: 0 }, // main building (stats.json hq: true)
-  hoverTruck: { forward: -30, side: -45 },
-  drillTruck: { forward: -30, side: 45 },
+  hoverTruck: { forward: -30, side: -60 },     // builder group (StartGroups: mirrored with the miner when the ore lies left)
+  drillTruck: { forward: -30, side: 60 },      // miner group
   fallback: { forward: -30, side: 0, step: 20 }, // unit ids without their own spot: in a row, step apart
   // Start sets 3–4 (START_SETS, stats.json → rules.economy.startSets) and the test scene
   robotPartFactory: { forward: -75, side: -70 },
@@ -2227,6 +2243,18 @@ export const START_LAYOUT = {
   vehicleFactory: { forward: -120, side: 0 },  // behind the main building
   startMech: { forward: -30, side: 0 },        // between the two trucks (set 4)
   startCrew: { forward: -12, side: 0 },        // in front of the mech; boards it at once
+  oreSideMin: 5,                               // world units – nearest ore this far to a side flips the truck spots so the miners stand on the ore side (StartGroups.oreSide)
+};
+
+/**
+ * Start groups (src/game/StartGroups.js): starting builders and miners stand apart from each other and from the army
+ * (skirmish START_LAYOUT spots, campaign pockets on the start-base roads, MissionSetup). Roles come from the vehicle
+ * abilities in stats.json.
+ */
+export const START_GROUPS = {
+  builderAbility: 'construct', // a vehicle with this ability starts in the builder group
+  minerAbility: 'harvest',     // … with this one in the miner group (checked after builder)
+  groupGap: 12,                // world units – campaign: free space between the army's middle and a group pocket
 };
 
 /** Start sets (src/game/StartSets.js; data in stats.json → rules.economy.startSets / startSetOrder / defaultStartSet) */
@@ -3907,7 +3935,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 26; // 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 28; // 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4935,3 +4963,46 @@ export const TUTORIAL = {
   cmdLogSize: 256,             // [UPR2e] ring of own executed commands the step conditions count (TutorialCoach, `command` atLeast / sinceStep)
 };
 // --- [UPR2b] tutorial end ---
+
+// --- [TM1] tester mode (docs/blocks/TM1.md, docs/roadmap/tester-format.md, docs/notes/tm1-tester.md) ---
+// Settings → Game → Tester mode: every match records itself (summary A, UI trace B, replay C) into IndexedDB in pieces and can
+// be rated / downloaded at its end. Reads the simulation, never writes it. Real time (performance.now, Date) only in src/tester/.
+export const TESTER = {
+  defaultOn: false,            // SETTINGS_DEFAULTS.ui.testerMode
+  format: 'steelmen-testlog',  // marker of a .smtest file (tester-format.md)
+  formatVersion: 1,
+  game: 'rts',                 // `game` field of the file
+  sampleTicks: 300,            // summary snapshot every this many ticks (10 s at 30 Hz)
+  cameraEveryMs: 500,          // camera trace: 2 samples per second (real time, UI layer)
+  flushSeconds: 60,            // a new piece goes to the store every this many seconds (real time)
+  maxGames: 30,                // stored games; older ones are deleted
+  maxBytes: 20 * 1024 * 1024,  // stored bytes (compressed games); older ones are deleted
+  maxErrors: 50,               // JS errors kept per game
+  errorMaxChars: 300,          // message / source cut to this length
+  maxRejected: 500,            // rejected commands kept per game (counters go on counting)
+  sourceWindowMs: 600,         // a command within this time after a key / pointer event counts as made by that device
+  bufferBlock: 64,             // growth step (entries) of the typed-array buffers
+  perf: { binMs: 1, bins: 100, maxFrameMs: 1000 }, // frame-time histogram (1 ms bins, last bin = slower); frames above maxFrameMs (hidden tab) are skipped
+  ratingMax: 5,                // stars at the end of a game
+  noteMaxChars: 1000,
+  feedbackSaveDelayMs: 600,    // a rating / note is written to the store this long after the last change
+  idChars: 6,                  // id characters in the file name
+  fileExtension: '.smtest',
+  bundleExtension: '.smtests',
+  bundleMagic: 'SMTB1\n',      // 6 ASCII bytes; then repeated: u32 LE length + the bytes of one .smtest
+  fileMime: 'application/x-steelmen-testlog',
+  revokeUrlMs: 10000,          // download URL released this long after the click
+  dbName: 'steelMen.testlog',
+  dbVersion: 1,
+  storeGames: 'games',         // { id, meta, open, size } (meta = file header without layers)
+  storeChunks: 'chunks',       // key [id, seq]: pieces of an open game
+  storeFiles: 'files',         // { id, data } gzip .smtest of a closed game
+  usedKey: 'steelMen.testlog.used', // localStorage: the store exists (Settings reads it only then)
+  openKey: 'steelMen.testlog.open', // localStorage: a game is open (the next page start closes it as 'abandoned'; nothing opens the database otherwise)
+  abandonedAfterSeconds: 180,  // an open game whose last piece is older than this is closed as 'abandoned' at the next page start (another tab may still play a younger one)
+  settingsKeys: ['avatars', 'avatarImgs', 'aiNames'], // start settings left out of match.settings (replay.settings keeps the rest)
+  statsCacheMs: 1000,          // Settings: stored-games count / size is read from the store at most this often
+  css: { star: '#f2c14e', starOff: '#6b7280' },
+};
+SETTINGS_DEFAULTS.ui.testerMode = TESTER.defaultOn;  // Profile.js only keeps keys that exist in the defaults
+// --- [TM1] end ---

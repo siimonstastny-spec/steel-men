@@ -4,12 +4,12 @@
 // Everything is queued through the production commands after world.production.check() says they can run; the
 // resources Construction keeps for its next building (bb.reserved) are not spent on normal-priority items.
 import { AI, AID1, ARMS, AI_TECH } from '../../config.js';
-import { partStats, weaponDps, unitStats, applyArmor, crewStats } from '../../data/Stats.js';
+import { partStats, weaponDps, unitStats, applyArmor, crewStats, raceFactor, PRODUCTION_CATEGORY } from '../../data/Stats.js';
 import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, stockKey, armModel, catalogSlot } from '../../game/PartStock.js';
 import { PRODUCES, REASON } from '../../game/Production.js';
 import { terrainClassOf } from '../../game/TerrainTypes.js';
 import { PRIORITY, weightedPick, affordsAbove, weaponDefsOf } from '../util.js';
-import { vehicleMatches, resolveVehicles, hitsAir, merge } from '../AiData.js';
+import { vehicleMatches, resolveVehicles, hitsAir, merge, productionLines } from '../AiData.js';
 import { a10Active } from './Tech.js';
 
 /** Items a producer may hold before the AI queues more there (keeps queues short and flexible) */
@@ -781,8 +781,10 @@ export class ProductionManager {
       const have = (stock?.count(this.team, path) ?? 0) + queued.filter((i) => i.path === path).length + this.#inflightCount(path);
       if (have >= count) continue;
       // [A10-tech] surplus: every part factory (difficulty.partFactoriesUsed limits it otherwise)
+      // [FP1] the limit × the race's part build time factor (AiData.productionLines: more lines for slower production)
       const all = this.surplus && ai.armies.surplus?.allPartFactories;
-      const factory = this.#producers(PRODUCES.part, all ? Infinity : (ai.diff.partFactoriesUsed ?? Infinity))[0];
+      this.partLines ??= productionLines(ai.diff.partFactoriesUsed ?? Infinity, '@parts', ai.race);
+      const factory = this.#producers(PRODUCES.part, all ? Infinity : this.partLines)[0];
       if (!factory) { this.partsWhy = 'factories full'; return; }
       if (!this.#try({ type: 'queuePart', producer: factory.eid, slot, path }, PRIORITY.normal, path)) {
         this.partsWhy = this.lastFail;
@@ -956,8 +958,11 @@ export class ProductionManager {
     const costK = this.surplus ? (armies.surplus?.mechCostFactor ?? 1) : 1;
     // [AID1] armies.costFactor (Defender: fewer, better robots) – dearer loadouts allowed in every phase
     const docK = armies.costFactor ?? 1;
-    const maxOre = phase.maxMechOre * costK * docK;
-    const maxEnergy = phase.maxMechEnergy * costK * docK;
+    // [FP1] the phase limits are for unmodified prices: × the race's part cost factor, so every faction may pick
+    // the same loadouts in a phase (a dearer faction is not pushed down to cheaper parts)
+    const raceK = raceFactor(ai.race, 'cost', PRODUCTION_CATEGORY.part);
+    const maxOre = phase.maxMechOre * costK * docK * raceK;
+    const maxEnergy = phase.maxMechEnergy * costK * docK * raceK;
     const costExp = this.#costExponent(w);
     const counter = this.#counter();
     let role = weightedPick(counter.roles(phase.roles), ai.rng) ?? armies.fallbackRole;

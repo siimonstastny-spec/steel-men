@@ -4,7 +4,8 @@
 // editor / the simulation's data tooling) share them.
 //
 //   const boxes = placementBoxes(catalog, { piece: 'earth_hall', x: 0, z: -70, rot: 0 });   // world boxes { minX.. h }
-//   const obstacles = obstaclesFromPieces(catalog, arena.pieces);  // what arena.obstacles must hold (the sim reads only those)
+//   const obstacles = obstaclesFromPieces(catalog, arena.pieces);  // what arena.obstacles must hold (the sim reads only those;
+//                                                                  // whole map: obstaclesFromArena = pieces + rifts + [C53] grid rock)
 //   const errors = validateMapCultures(arena, catalog, MAP_PLANETS); // [] = ok; ArenaView logs them with console.error
 //
 // Rotations are quarter turns in degrees about Y in the three.js sense (rot 90: local +x -> world -z, local +z -> +x).
@@ -110,17 +111,81 @@ export function obstaclesFromPieces(catalog, placements, digits = 2) {
   return out;
 }
 
+/** [C53] Characters of a bunker grid row */
+export const GRID_ROCK = '#';
+const GRID_FREE = '.';
+
 /**
- * The arena's `obstacles` against its pieces' boxes (same order, each value within tol metres); errors (empty = ok).
- * An arena edited by hand must regenerate its obstacles (dev/map-test.html prints them).
+ * [C53] Rock of a bunker arena: arena.grid = { cell (m), height (m), rows: ['....###...', ...] } covering the whole square,
+ * the north row first (z = -size / 2), the west column first; '#' = rock from the ground up to `height` (the ceiling).
+ * A run of '#' in one row is one box (as the proposal's script does). Obstacles { x, z, w, d, h } (the simulation's
+ * format) in row order, rounded to `digits`; [] for an arena without a grid.
+ */
+export function gridRockBoxes(arena, digits = 2) {
+  const g = arena.grid;
+  if (!g) return [];
+  const o = -arena.size / 2, cs = g.cell;
+  const out = [];
+  g.rows.forEach((row, ri) => {
+    let c0 = -1;
+    for (let c = 0; c <= row.length; c++) {
+      const solid = c < row.length && row[c] === GRID_ROCK;
+      if (solid && c0 < 0) c0 = c;
+      if (!solid && c0 >= 0) {
+        out.push({ x: round(o + (c0 + c) * cs / 2, digits), z: round(o + ri * cs + cs / 2, digits),
+          w: round((c - c0) * cs, digits), d: round(cs, digits), h: round(g.height, digits) });
+        c0 = -1;
+      }
+    }
+  });
+  return out;
+}
+
+/**
+ * [C53] Shape of arena.grid: rows x cell cover the square exactly, only '.' / '#', point-mirror symmetric (the map is
+ * fair like the piece slots: row r reversed = row n-1-r). Errors (empty = ok; no grid = ok).
+ */
+export function validateGrid(arena) {
+  const g = arena.grid;
+  if (!g) return [];
+  const errors = [];
+  const n = g.rows?.length ?? 0;
+  if (!(g.cell > 0) || !(g.height > 0)) errors.push(`arena "${arena.id}": grid needs cell > 0 and height > 0`);
+  if (Math.abs(n * g.cell - arena.size) > 1e-6) errors.push(`arena "${arena.id}": grid ${n} rows x ${g.cell} m != size ${arena.size}`);
+  (g.rows ?? []).forEach((row, r) => {
+    if (Math.abs(row.length * g.cell - arena.size) > 1e-6) errors.push(`grid row ${r}: ${row.length} cells x ${g.cell} m != size ${arena.size}`);
+    if (/[^.#]/.test(row)) errors.push(`grid row ${r}: only "${GRID_FREE}" and "${GRID_ROCK}"`);
+    const mirror = g.rows[n - 1 - r];
+    if (mirror && row !== [...mirror].reverse().join('')) errors.push(`grid row ${r} is not the point mirror of row ${n - 1 - r}`);
+  });
+  return errors;
+}
+
+/**
+ * [C52] Arena obstacles of the whole map: the pieces' boxes, then the rifts (arena `rifts` = low collision boxes
+ * { x, z, w, d, h } a mech cannot walk through but shots and the 8 m sight pass over; the ground paints them dark),
+ * then [C53] the bunker grid rock (gridRockBoxes)
+ */
+export function obstaclesFromArena(catalog, arena, digits = 2) {
+  const out = obstaclesFromPieces(catalog, arena.pieces ?? [], digits);
+  for (const r of arena.rifts ?? []) {
+    out.push({ x: round(r.x, digits), z: round(r.z, digits), w: round(r.w, digits), d: round(r.d, digits), h: round(r.h, digits) });
+  }
+  for (const r of gridRockBoxes(arena, digits)) out.push(r);   // [C53]
+  return out;
+}
+
+/**
+ * The arena's `obstacles` against its pieces' boxes, rifts and [C53] grid rock (same order, each value within tol
+ * metres); errors (empty = ok). An arena edited by hand must regenerate its obstacles (dev/map-test.html prints them).
  */
 export function checkObstacles(arena, catalog, tol) {
   const errors = [];
   let expect;
-  try { expect = obstaclesFromPieces(catalog, arena.pieces ?? []); } catch (err) { return [err.message]; }
+  try { expect = obstaclesFromArena(catalog, arena); } catch (err) { return [err.message]; }
   const got = arena.obstacles ?? [];
   if (expect.length !== got.length) {
-    errors.push(`arena "${arena.id}": ${got.length} obstacles, the pieces have ${expect.length} boxes`);
+    errors.push(`arena "${arena.id}": ${got.length} obstacles, the pieces, rifts and grid rock have ${expect.length} boxes`);
     return errors;
   }
   for (let i = 0; i < expect.length; i++) {
@@ -180,6 +245,47 @@ export function validateMapCultures(arena, catalog, planets) {
     if (e.corner) check({ piece: e.corner, x: -half, z: -half }, 'edge.corner');
   }
   return errors;
+}
+
+// ---- [C52] map environment (planet + setting) and the curved ground ------------------------------------------------
+
+/**
+ * Look of a map: the planet (MAP_PLANETS[arena.planet], decides the cultures) overridden by the arena's optional
+ * `setting` (MAP_SETTINGS[arena.setting], e.g. 'asteroid' = a body without atmosphere that belongs to the planet).
+ * The setting's `look` and `ground.surfaces` / `ground.markings` are merged over the planet's (keys it lacks are
+ * inherited); its `sky` replaces the planet's whole sky when present (sky: null = no sky dome); its `ground.curve` and
+ * `rocks` are its own. Returns { cultures, look, sky, ground: { surfaces, markings, curve }, rocks, setting, errors }.
+ * An arena without `setting` gets exactly the planet's look (Okrsek 7, Predpoli, Rudy dul).
+ */
+export function resolveMapEnvironment(planets, settings, arena) {
+  const errors = [];
+  const planet = planets[arena.planet] ?? planets.earth;
+  let set = null;
+  if (arena.setting) {
+    set = settings?.[arena.setting] ?? null;
+    if (!set) errors.push(`arena "${arena.id}": unknown setting "${arena.setting}"`);
+  }
+  const look = set?.look ? { ...planet.look, ...set.look } : planet.look;
+  const sky = set && 'sky' in set ? set.sky : planet.sky;
+  const pg = planet.ground, sg = set?.ground;
+  const ground = {
+    surfaces: sg?.surfaces ? { ...pg.surfaces, ...sg.surfaces } : pg.surfaces,
+    markings: sg?.markings ? { ...pg.markings, ...sg.markings } : pg.markings,
+    curve: sg?.curve ?? pg.curve ?? null,
+  };
+  return { cultures: planet.cultures, look, sky, ground, rocks: set?.rocks ?? planet.rocks ?? null,
+    setting: set ? arena.setting : null, errors };
+}
+
+/**
+ * Drop of the curved ground (m, >= 0) at (x, z): flat inside the square |x|, |z| <= curve.start, beyond it the ground
+ * falls like a sphere of curve.radius, by the distance from that square (rounded corners): d^2 / (2 radius).
+ * MapGround bends its plane with it and MapRocks sets its rocks on it (one formula, no shader copy).
+ */
+export function groundDrop(x, z, curve) {
+  if (!curve) return 0;
+  const dx = Math.max(0, Math.abs(x) - curve.start), dz = Math.max(0, Math.abs(z) - curve.start);
+  return (dx * dx + dz * dz) / (2 * curve.radius);
 }
 
 // ---- layout checks (dev/map-test.html) -----------------------------------------------------------------------------

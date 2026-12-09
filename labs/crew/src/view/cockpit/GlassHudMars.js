@@ -127,7 +127,7 @@ export class GlassHudMars extends GlassHud {
   }
 
   /** Triangle centre x in drawing units */
-  triX() { return this.W * this.cfg.tri.xW + this.cfg.tri.dxC; }
+  triX() { return this.W * this.cfg.tri.xW + this.cfg.tri.dxC + this.energyShift(); }   // [C46 QA]
 
   /** Hit area: a square around the triangle (CSS px, before the HUD size: the base applies it, C38) */
   layoutTri() {
@@ -181,17 +181,16 @@ export class GlassHudMars extends GlassHud {
     this.drawTape(cx, glow);
 
     // [C38] left side (heat blocks + triangle + speed dial) and right side (armour blocks + mech + radar), each scaled
-    // around its block column at scale.anchorY
-    const ay = g.scale.anchorY;
+    // around its block column at scale.anchorY ([C46] moved / scaled by the fit: sideGroup)
     const Hc = g.heat;
-    this.group(this.sideX(-1), ay);
+    this.sideGroup(-1);
     const hx = W * Hc.xW;
     this.column(hx, v.heat, v.hot ? g.red : g.hot);
     this.label(v.hot ? this.text.overheat : this.text.heat, hx + Hc.labelDx, Hc.labelY, g.fontSize, v.hot ? g.red : glow);
     if (aim.energy) this.drawTri(aim.energy, glow);
     this.drawDial(glow);
 
-    this.group(this.sideX(1), ay);
+    this.sideGroup(1);
     const rx = W * (1 - Hc.xW);
     this.column(rx - Hc.w, this.armorLit, glow);
     this.label(this.text.armor, rx - Hc.labelDx, Hc.labelY, g.fontSize, glow);
@@ -203,7 +202,7 @@ export class GlassHudMars extends GlassHud {
     for (let i = 0; i < p.arms.length; i++) {
       const arm = p.arms[i];
       const x = cx + (arm.mount.index === 0 ? -1 : 1) * W * Wp.dxW;
-      this.group(x, Wp.y);   // [C38] around its own centre
+      this.group(x, Wp.y, this.sc, x, Wp.y + this.armDy);   // [C38] around its own centre ([C46 QA] raised over the targets)
       if (arm.weapon.magazine > 0) this.drawCounter(i, x, glow);
       else this.drawBlocks(i, x, glow);
     }
@@ -326,7 +325,7 @@ export class GlassHudMars extends GlassHud {
   drawDial(glow) {
     const ctx = this.ctx, g = this.cfg, S = g.speed;
     const p = this.sim.player;
-    const x = this.W * S.xW + S.dxC, y = S.y, r = S.r;
+    const x = this.W * S.xW + S.dxC + this.energyShift(), y = S.y, r = S.r;   // [C46 QA] moves with the triangle
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     this.stroke(glow, S.ringWidth);
@@ -358,7 +357,7 @@ export class GlassHudMars extends GlassHud {
   drawArmor(glow) {
     const ctx = this.ctx, g = this.cfg, A = g.armor, sm = this.schem;
     const k = Math.min(A.size / (sm.maxX - sm.minX), A.size / sm.maxY);
-    const cx = this.W * A.xW + A.dxC;
+    const cx = this.W * A.xW + A.dxC - this.shieldShift();   // [C46 QA] moves with the radar
     const x0 = cx - ((sm.maxX - sm.minX) * k) / 2;
     const y0 = A.y - (sm.maxY * k) / 2;
     const parts = this.sim.player.def.parts;
@@ -383,7 +382,7 @@ export class GlassHudMars extends GlassHud {
   drawRadar(torsoYaw, glow) {
     const ctx = this.ctx, g = this.cfg, S = g.sonar;
     const sim = this.sim, p = sim.player;
-    const x = this.W * S.xW + S.dxC, y = S.y, r = S.r;
+    const x = this.W * S.xW + S.dxC - this.shieldShift(), y = S.y, r = S.r;   // [C46 QA] off the shield label
     ctx.lineWidth = g.line;
     ctx.strokeStyle = glow;
     ctx.globalAlpha = g.opacity * S.gridAlpha;

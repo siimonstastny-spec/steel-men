@@ -9,7 +9,7 @@
 // late as before (a shot the prediction missed).
 // Pure (no three.js, DOM or clock).
 //
-//   const mirror = new NetMirror({ balance, arena, match, rules, me });
+//   const mirror = new NetMirror({ balance, arena, match, rules, me, seed });   // seed = start payload's (C45)
 //   commandSource: fill cmd; mirror.predict(cmd, tick);
 //   each frame, after client.update(dt):  const changed = mirror.update(client, dt);   // true = a new round began
 //   mirror.sim  -> ArenaView / Hud / ArenaAudio / PauseOverlay;  mirror.alpha -> view interpolation of the own mech
@@ -17,6 +17,7 @@
 
 import { ArenaSim, PHASE, RESULT } from '../sim/ArenaSim.js';
 import { EV } from '../sim/events.js';
+import { seedFrom } from '../sim/Rng.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';
 import { createInterpState } from './ClientSession.js';
@@ -26,11 +27,14 @@ import { NET_PREDICT } from '../config/net.js';
 
 export class NetMirror {
   /**
-   * @param {{ balance: object, arena: object, match: object, rules: object, me: number }} o
-   *   match = matchFromStart(...) (the host's roster), me = own mech index (start payload)
+   * @param {{ balance: object, arena: object, match: object, rules: object, me: number, seed?: number|string }} o
+   *   match = matchFromStart(...) (the host's roster), me = own mech index (start payload), seed = the start payload's
+   *   seed [C45]: the spawn zones are rolled like the host's (the first snapshot does not move the own mech). Later
+   *   rounds reset with the seed their snapshots carry (client.roundSeed).
    */
-  constructor({ balance, arena, match, rules, me }) {
-    const sim = new ArenaSim({ balance, arena, match, rules, seed: 0 });   // no brains: never stepped
+  constructor({ balance, arena, match, rules, me, seed = 0 }) {
+    this.seed = seedFrom(seed);   // [C45] uint32 seed of the round the mirror shows
+    const sim = new ArenaSim({ balance, arena, match, rules, seed: this.seed });   // no brains: never stepped
     if (me < 0 || me >= sim.mechs.length) throw new Error('net client: own mech not in the match');
     this.sim = sim;
     this.me = me;
@@ -63,9 +67,10 @@ export class NetMirror {
     sim.stats.ticks = 0;
   }
 
-  /** New round: everything back at the spawns */
-  reset() {
-    this.sim.reset(0);
+  /** New round: everything back at the spawns ([C45] rolled with the round's uint32 seed, as on the host) */
+  reset(seed = this.seed) {
+    this.seed = seed >>> 0;
+    this.sim.reset(this.seed);
     this.#bindPlayer();
     this.predictor.reset();
     this.seq = -1;
@@ -88,14 +93,18 @@ export class NetMirror {
     const sim = this.sim;
     sim.events.clear();
     let newRound = false;
+    const roundSeed = client.roundSeed;   // [C45] -1 = no snapshot of this round yet
     if (client.round !== this.round) {
       if (this.round >= 0) {
         this.onBeforeReset?.(sim);   // [C26] the old round's picture is still here (Arena keeps the Defense result)
-        this.reset();
+        this.reset(roundSeed >= 0 ? roundSeed : this.seed);
         newRound = true;
       }
       this.round = client.round;
     }
+    // [C45] safety: the round's seed differs from the one the mirror was built with (start payload) - same spawns as the host
+    // (the caller resets its view / HUD / controller like for a new round: the spawns moved)
+    if (!newRound && roundSeed >= 0 && roundSeed !== this.seed) { this.reset(roundSeed); newRound = true; }
     const snap = client.latest;
     if (!snap) return newRound;
     if (client.snapshotSeq !== this.seq) {

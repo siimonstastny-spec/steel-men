@@ -22,6 +22,18 @@ const _normal = new THREE.Matrix3();
 const _v = new THREE.Vector3();
 const _t = { x: 0, z: 0 };
 
+/**
+ * [C53] Metres a model part is raised in its root frame: catalog `lift` = { "<GLB node name>": metres } (the open
+ * blast door's leaf 'anim_open' goes up into the lintel). The part's node names come from ModelLibrary.loadMapPieces
+ * (`path` = names from the mesh up to the root); without them (older library) nothing is raised.
+ */
+function nodeLift(lift, part) {
+  const path = part.path;
+  if (!path) return 0;
+  for (const name of path) if (Object.hasOwn(lift, name)) return lift[name];   // own keys only (a node 'constructor')
+  return 0;
+}
+
 /** Model pieces (catalog entries with a file) that a list of placements needs: [{ file, root }] */
 export function piecesToLoad(catalog, placements) {
   const seen = new Map();
@@ -110,7 +122,10 @@ export class MapPieceWorld {
           const material = materials.get(mp.material);
           let list = batches.get(material);
           if (!list) batches.set(material, list = []);
-          list.push({ geometry: mp.geometry, matrix: new THREE.Matrix4().multiplyMatrices(_place, _member).multiply(mp.matrix) });
+          const matrix = new THREE.Matrix4().multiplyMatrices(_place, _member);
+          const lift = part.def.lift ? nodeLift(part.def.lift, mp) : 0;   // [C53] e.g. an open door leaf raised
+          if (lift) matrix.multiply(_matrix.makeTranslation(0, lift, 0));
+          list.push({ geometry: mp.geometry, matrix: matrix.multiply(mp.matrix) });
         }
       }
     }

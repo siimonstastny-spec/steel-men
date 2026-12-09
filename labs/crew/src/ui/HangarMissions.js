@@ -13,6 +13,7 @@ import { activeUsable } from '../loadout/progress.js';
 import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { esc, factionName, missionDesc, missionName, money, weaponTypeName } from './HangarFormat.js';
+import { multText } from './PilotXpSummary.js';   // "×0,5" in the language's number format (repeat reward share)
 
 export class HangarMissions {
   constructor(el, { navigate, onStartMission }) {
@@ -123,7 +124,7 @@ export class HangarMissions {
       ${mine ? `<div class="st-row"><span>${t('missions.yourPower')}</span><b>${mine.power}</b></div>` : ''}
       ${enemies ? `<div class="row-label">${t('missions.enemies')}</div><div class="hg-parts">${enemies}</div>` : ''}
       <div class="row-label">${t('missions.reward')}</div>
-      <div class="st-row"><span>${t('hangar.reward.win')}</span><b class="up">+${money(R.win)}${done ? ` (×${R.repeatShare})` : ` +${money(R.firstClear)}`}</b></div>
+      <div class="st-row"><span>${t('hangar.reward.win')}</span><b class="up">+${money(R.win)}${done ? ` (${multText(R.repeatShare)})` : ` +${money(R.firstClear)}`}</b></div>
       <div class="st-row"><span>${t('missions.entry')}</span><b class="${R.entryCost > 0 ? 'down' : ''}">${R.entryCost > 0 ? `-${money(R.entryCost)}` : t('missions.free')}</b></div>
       ${requires}`;
   }

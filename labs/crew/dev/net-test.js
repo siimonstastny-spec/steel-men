@@ -16,7 +16,9 @@ import { HostSession, ClientSession, createInterpState, Lobby, createTransport, 
 import { NetMirror } from '../src/net/NetMirror.js';
 import { ClientPredictor } from '../src/net/ClientPredictor.js';
 import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange, maxTeamSize,
-  arenaChoiceLimits, soloMaxEnemies } from '../src/net/matchSetup.js';   // [C29a] limits of a map choice
+  arenaChoiceLimits, soloMaxEnemies, cleanNetPilot, acceptPilot, showsDifficulty } from '../src/net/matchSetup.js';   // [C29a] limits of a map choice, [C16] pilots, [C45]
+import { jsonLength } from '../src/net/security.js';      // [C16] payload size
+import { PILOT_LIMITS } from '../src/config/pilots.js';
 import { RESULT, modeLimits, modeArenas, arenaChoiceIds, pickArena, RANDOM_ARENA } from '../src/sim/match.js';
 import { zoneCount } from '../src/sim/spawnZones.js';   // [C27]
 import { loadDistrict7 } from './district7-fixture.js'; // [C27] data/arenas/district7.json or the proposal's fixture
@@ -27,7 +29,7 @@ import { CommandHistory, EventHistory, createCommandPacket, createSnapshot, deco
   encodeCommands, createPacketWriter, encodeProbe, isProbePacket, PACKET, createNetCommand } from '../src/net/protocol.js';
 import { LinkProbe } from '../src/net/LinkProbe.js';
 import { ClientLinkWatch, LINK, LINK_TEXT, hostLinkNotices } from '../src/net/LinkWatch.js';
-import { NET_SESSION, NET_DEBUG, NET_QUANT, NET_LOBBY, NET_PREDICT, NET_LINK } from '../src/config/net.js';
+import { NET_SESSION, NET_DEBUG, NET_QUANT, NET_LOBBY, NET_PREDICT, NET_LINK, NET_LIMITS } from '../src/config/net.js';
 import { createBrain } from '../src/ai/MechBrain.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, yawOf } from '../src/sim/math.js';
@@ -49,6 +51,8 @@ const SHOWN_SPEED_SLACK = 2;     // m/s: speed changes within the client's lead 
 // [C13] arm raise test: the host's mech stands still, left trigger held, right trigger tapped once per tap tick
 const ARM_TEST = Object.freeze({ ticks: 150, holdFrom: 10, holdTo: 30, taps: [20, 110] });
 const RAISE_TICK_EPS = 1e-6;     // as mech.js RAISE_SNAP: a raise of exactly n ticks reaches 1 on tick n
+// [C54] magazine refill: both triggers held over [holdFrom, holdTo), then idle (the refill runs) until ticks
+const REFILL_TEST = Object.freeze({ ticks: 240, holdFrom: 10, holdTo: 25 });
 
 const out = document.getElementById('out');
 const lines = [];
@@ -62,7 +66,7 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
 const kb = (bps) => `${(bps / 1024).toFixed(2)} KB/s`;
 
 const data = { balance: null, duel: null, catalog: null, startLoadout: null, defense: null, defArena: null, defBalance: null,
-  d7: null };   // [C27] District 7 (spawn zones)
+  d7: null, progression: null };   // [C27] District 7 (spawn zones), [C16] cleaned data/progression.json
 
 // ------------------------------------------------------------------ scripted pilots
 
@@ -208,7 +212,8 @@ function compareSnapshot(sim, snap, label) {
   else if (ot.count !== own.arms.length || ot.heat !== own.heat || ot.energy[0] !== own.energy.shield
     || ot.energy[1] !== own.energy.weapons || ot.energy[2] !== own.energy.move
     || own.arms.some((a, k) => a.cooldown !== ot.cooldown[k] || a.reloadTimer !== ot.reloadTimer[k]
-      || a.raise !== ot.raise[k] || a.raiseIdle !== ot.raiseIdle[k] || a.swingTimer !== ot.swingTimer[k])) errs.push('own weapon timers not exact');
+      || a.raise !== ot.raise[k] || a.raiseIdle !== ot.raiseIdle[k] || a.swingTimer !== ot.swingTimer[k]
+      || a.refillWait !== ot.refillWait[k] || a.refillTimer !== ot.refillTimer[k])) errs.push('own weapon timers not exact');   // v13: C54
   const pr = sim.projectiles;
   const np = Math.min(pr.count, NET_SESSION.maxSnapshotProjectiles);
   if (snap.projCount !== np) errs.push(`projectile count ${snap.projCount} vs ${np}`);
@@ -437,7 +442,7 @@ function teamMatch({ seconds, seed = 'team', drop = NET_DEBUG.testDropRate, late
   onHost?.(host);
   const me = start.mechs.find((m) => m.peerId === 'c1').mech;
   const match = matchFromStart(data.balance, start);
-  const mirror = new NetMirror({ balance: data.balance, arena, match, rules: ARENA_RULES, me });
+  const mirror = new NetMirror({ balance: data.balance, arena, match, rules: ARENA_RULES, me, seed: start.seed });   // [C45]
   const client = new ClientSession({ channel: cCh, hostId: 'host', hz: HZ, round: start.round,
     commandSource: (cmd, tick) => {
       pilot(cmd, tick, mirror.sim.player, mirror.sim.mechs[0], 1.7);
@@ -541,9 +546,122 @@ function testZoneMatch() {
   m.client.dispose(); m.host.dispose();
 }
 
+// ------------------------------------------------------------------ [C45] round seed to the clients (protocol v12)
+
+/** Spawn points of every mech of a simulation (text, for comparing host and mirror) */
+const spawnsOf = (sim) => sim.mechs.map((x) => `${x.spawn.x.toFixed(3)},${x.spawn.z.toFixed(3)},${x.spawn.yaw.toFixed(3)}`).join(' ');
+
+/**
+ * [C45] The client's mirror rolls the spawn zones with the host's seed of the round - at start (the start payload's seed)
+ * and after a host restart (the seed in the snapshot header): its spawns = the host's, and the round's first snapshot
+ * does not move the own mech (no snap of the prediction). Before C45 the mirror rolled with seed 0.
+ */
+function testRoundSeed() {
+  const seen = { round: -1, snaps: 0, rec: 0 };
+  const jumped = new Map();   // round -> the round's first snapshot snapped the own mech (true = moved it)
+  const onFrame = (host, client, mirror) => {
+    const st = mirror.predictor.stats;
+    const firstEver = seen.rec === 0 && st.reconciles > 0;            // round 1: the first snapshot at all
+    const newRound = seen.round >= 0 && mirror.round !== seen.round;  // later round: reset + its first snapshot in one update
+    if ((firstEver || newRound) && !jumped.has(mirror.round)) jumped.set(mirror.round, st.snaps > seen.snaps);
+    seen.round = mirror.round; seen.snaps = st.snaps; seen.rec = st.reconciles;
+  };
+  const m = teamMatch({ seconds: ZONE_NET.seconds, seed: 'c45-seed', arena: data.d7, onFrame });
+  const r = new PacketReader(), snap = createSnapshot();
+  const wireSeed = () => (r.attach(m.host.encodeFor('c1').slice().buffer) && decodeSnapshot(r, snap) ? snap.roundSeed : -1);
+  const r1 = m.host.round;
+  const spawns1 = spawnsOf(m.host.sim);
+  const seed1 = wireSeed();
+  check(seed1 === m.host.roundSeed && m.client.roundSeed === m.host.roundSeed && m.mirror.seed === m.host.roundSeed
+    && spawnsOf(m.mirror.sim) === spawns1 && jumped.get(r1) === false,
+  'C45: start - the snapshot carries the round seed, the mirror rolls the host\'s spawn zones, the first snapshot does not move the own mech',
+  `seed ${seed1} (host ${m.host.roundSeed}, mirror ${m.mirror.seed}), first snapshot snapped ${jumped.get(r1)}`);
+  // [C45 review] a mirror built with another seed than the round's: the safety reset rolls the host's spawns and reports
+  // it like a new round (update() true once: the arena resets its view / HUD / controller)
+  const dt0 = NET_DEBUG.testFrameMs / 1000;
+  const wrong = new NetMirror({ balance: data.balance, arena: data.d7, match: m.match, rules: ARENA_RULES, me: m.me,
+    seed: 'c45-not-the-round-seed' });
+  const wrongSpawns = spawnsOf(wrong.sim);
+  const firstUpdate = wrong.update(m.client, dt0);
+  const secondUpdate = wrong.update(m.client, dt0);
+  check(wrongSpawns !== spawns1 && firstUpdate === true && secondUpdate === false && wrong.seed === m.host.roundSeed
+    && spawnsOf(wrong.sim) === spawns1,
+  'C45: a mirror with a wrong start seed resets to the round seed (host spawns) and reports it as a new round once',
+  `update ${firstUpdate} then ${secondUpdate}, seed ${wrong.seed}`);
+  // new round: the host's next seed reaches the client in the snapshots
+  m.host.restart('c45-seed-2');
+  const frame = NET_DEBUG.testFrameMs, dt = frame / 1000;
+  for (let f = 0; f < ZONE_NET.roundFrames; f++) {
+    m.hub.advance(frame); m.host.update(dt); m.client.update(dt); m.mirror.update(m.client, dt);
+    onFrame(m.host, m.client, m.mirror);
+  }
+  const r2 = m.host.round;
+  const spawns2 = spawnsOf(m.host.sim);
+  const seed2 = wireSeed();
+  check(m.client.round === r2 && seed2 === m.host.roundSeed && seed2 !== seed1 && m.mirror.seed === seed2
+    && spawns2 !== spawns1 && spawnsOf(m.mirror.sim) === spawns2 && jumped.get(r2) === false,
+  'C45: host restart - the new round seed reaches the client, the mirror resets with it (same spawns), no snap at the first snapshot',
+  `seed ${seed2} (mirror ${m.mirror.seed}), first snapshot snapped ${jumped.get(r2)}`);
+  m.client.dispose(); m.host.dispose();
+}
+
+/** [C45] Clients see the difficulty in the lobby only with bots or in co-op (Defense: it sets the monsters) */
+function testDifficultyRow() {
+  const cases = [
+    [{ format: 'ffa', bots: false }, false], [{ format: 'ffa', bots: true }, true],
+    [{ format: 'teams', bots: false }, false], [{ format: 'teams', bots: true }, true],
+    [{ format: 'coop', bots: false }, true], [{ format: 'coop', bots: true }, true],
+  ];
+  const bad = cases.filter(([st, want]) => showsDifficulty(st) !== want).map(([st]) => `${st.format}/${st.bots}`);
+  check(bad.length === 0, 'C45: lobby difficulty row for clients - hidden without bots (FFA / teams), always in Defense', bad.join(', '));
+}
+
+/**
+ * [C45] A client back from a match before the host: waitingForHost while the host's state still says "started" (also
+ * over its periodic republish), cleared by the host's reopen; back after the host reopened = no wait.
+ */
+async function testLobbyAfterMatch() {
+  const hub = new LoopbackHub({ latencyMs: FFA_TEST.lobbyLatencyMs, seed: 'after-match' });
+  const pump = setInterval(() => hub.advance(FFA_TEST.pumpMs), FFA_TEST.pumpMs);
+  const lobbies = [];
+  const label = 'C45: a client back from a match waits for the host (no stale "match running" lobby) until the host reopens it';
+  try {
+    const host = await Lobby.host(hub.transport('host'), { name: 'Host', mode: 'duel', format: 'teams', sizes: [1, 1], bots: true });
+    lobbies.push(host);
+    const c1 = await Lobby.join(hub.transport('c1'), host.code, { name: 'C1' });
+    lobbies.push(c1);
+    c1.setReady(true);
+    const seated = await waitFor(() => c1.mySlot > 0 && host.state.slots.filter((s) => s.peerId).length === 2
+      && host.state.slots.every((s) => !s.peerId || (s.ready && s.linked)), FFA_TEST.lobbyWaitMs);
+    const got = new Promise((resolve) => { const off = c1.on('start', (pl) => { off(); resolve(pl); }); });
+    const res = seated ? host.start({ balance: data.balance, arenaData: data.duel, seed: 'c45-lobby' }) : { error: 'not seated' };
+    const payload = res.error ? null : await Promise.race([got, sleep(FFA_TEST.lobbyWaitMs).then(() => null)]);
+    const started = !!payload && await waitFor(() => c1.state?.started === true, FFA_TEST.lobbyWaitMs);
+    // the client leaves the match first: the host is still in it
+    c1.backFromMatch();
+    const waits = c1.waitingForHost === true;
+    await sleep(NET_LOBBY.publishMs + FFA_TEST.pollMs * 4);   // the host republishes "started": still waiting
+    const stillWaits = c1.waitingForHost === true && c1.state?.started === true;
+    host.reopen();   // the host's match is over (NetScreen: its driver is gone)
+    const reopened = await waitFor(() => c1.waitingForHost === false && c1.state?.started === false, FFA_TEST.lobbyWaitMs);
+    c1.backFromMatch();   // back again after the host reopened: nothing to wait for
+    const noWait = c1.waitingForHost === false;
+    host.backFromMatch();   // the host never waits
+    check(started && waits && stillWaits && reopened && noWait && host.waitingForHost === false, label,
+      res.error ?? `started ${started}, waits ${waits}, over republish ${stillWaits}, reopened ${reopened}, no wait after ${noWait}`);
+  } catch (err) {
+    check(false, label, String(err?.message ?? err));
+  } finally {
+    clearInterval(pump);
+    for (const l of lobbies) l.dispose();
+  }
+}
+
 // ------------------------------------------------------------------ [C29a] map choice
 
-const MAP_TEST = Object.freeze({ rounds: 16, seconds: 3, gapM: 6, rngSeed: 'c29a-maps' });
+// [C52] roundsPerMap: Random draws until every map of the mode came up, at most (number of maps x roundsPerMap) rounds -
+// the check no longer depends on how many maps the mode has (a fixed 16 rounds missed a map once there were 6)
+const MAP_TEST = Object.freeze({ roundsPerMap: 12, seconds: 3, gapM: 6, rngSeed: 'c29a-maps' });
 
 /** [C29a] A start on a chosen map: payload and the client's match on that map; a map the mode does not have is refused */
 function testMapStart() {
@@ -585,10 +703,17 @@ function testMapMatch() {
 /** [C29a] Random: a valid map of the mode each round, deterministic with a fixed rng, every map comes up; two rounds start */
 function testMapRandom() {
   const ids = modeArenas(data.balance, 'duel');
+  // draws until every map came up (or the cap): the same seed gives the same sequence (deterministic)
+  const maxRounds = Math.max(2, ids.length * MAP_TEST.roundsPerMap);
   const seq = () => {
     const rng = new Rng(MAP_TEST.rngSeed);
     const out = [];
-    for (let r = 0; r < MAP_TEST.rounds; r++) out.push(pickArena(data.balance, 'duel', RANDOM_ARENA, () => rng.next()));
+    const seen = new Set();
+    while (out.length < maxRounds && (out.length < 2 || seen.size < ids.length)) {
+      const id = pickArena(data.balance, 'duel', RANDOM_ARENA, () => rng.next());
+      out.push(id);
+      seen.add(id);
+    }
     return out;
   };
   const a = seq(), b = seq();
@@ -610,7 +735,7 @@ function testMapRandom() {
     && roundsOk && fixed && noChoice,
   'C29a: Random picks a valid map each round (fixed rng = same picks, every map appears), rounds 1 and 2 start on their map; '
     + 'a fixed choice stays, modes without a choice keep their default',
-  `${a.join(' ')}`);
+  `${ids.length} maps, ${a.length} draws: ${a.join(' ')}`);
 }
 
 /** [C29a] Lobby limits per map: one map = its own limits, Random = the smallest over the mode's maps */
@@ -894,7 +1019,7 @@ function ffaMatch({ seconds, leaveAt = -1, seed = 'ffa' }) {
   const match = matchFromStart(data.balance, start);
   const clients = [1, 2].map((k) => {
     const me = start.mechs.find((m) => m.peerId === ids[k]).mech;
-    const mirror = new NetMirror({ balance: data.balance, arena: data.duel, match, rules: ARENA_RULES, me });
+    const mirror = new NetMirror({ balance: data.balance, arena: data.duel, match, rules: ARENA_RULES, me, seed: start.seed });
     const client = new ClientSession({ channel: chans[k], hostId: 'host', hz: HZ, round: start.round,
       commandSource: (cmd, tick) => { pilot(cmd, tick, mirror.sim.player, mirror.sim.mechs[0], 1.1 * k); mirror.predict(cmd, tick); } });
     return { id: ids[k], me, mirror, client, ch: chans[k], events: 0, left: false };
@@ -1129,7 +1254,7 @@ function defenseMatch({ seconds, leaveAt = -1, seed = 'def' }) {
   const match = matchFromStart(B, start);
   const clients = [1, 2].map((k) => {
     const me = start.mechs.find((m) => m.peerId === ids[k]).mech;
-    const mirror = new NetMirror({ balance: B, arena: A, match, rules: ARENA_RULES, me });
+    const mirror = new NetMirror({ balance: B, arena: A, match, rules: ARENA_RULES, me, seed: start.seed });
     const client = new ClientSession({ channel: chans[k], hostId: 'host', hz: HZ, round: start.round,
       commandSource: (cmd, tick) => { pilot(cmd, tick, mirror.sim.player, near0(mirror.sim, me), 1.1 * k); mirror.predict(cmd, tick); } });
     return { id: ids[k], me, mirror, client, ch: chans[k], events: 0, left: false, portals: [] };
@@ -1338,6 +1463,47 @@ function testArmRaise() {
   host.dispose();
 }
 
+/**
+ * [C54] Magazine refill: the host's mech fires a short burst with both arms, then idles; a free-running ClientPredictor
+ * of it (same commands) holds the same rounds in every magazine on every tick, through the delay and every refill step.
+ */
+function testMagazineRefill() {
+  const T = REFILL_TEST;
+  const fill = (cmd, tick) => {
+    clearCommand(cmd);
+    const held = tick >= T.holdFrom && tick < T.holdTo;
+    cmd.fireLeft = held; cmd.fireRight = held;
+  };
+  let cmdTick = -1;
+  const host = makeHost({ lobby: lobbyOf([1, 1], { 1: 'h' }), hostId: 'h', seed: 'refill',
+    localCommand: (cmd, tick, i) => { if (i === 0) { fill(cmd, tick); cmdTick = tick; } } });
+  const pred = new ClientPredictor({ world: host.sim.world, rules, mechs: host.sim.mechs, me: 0 });
+  const pcmd = createNetCommand();
+  const hm = host.sim.mechs[0], pm = pred.mech;
+  let refills = 0, compared = 0, lastTick = -1, firstBad = '';
+  for (let i = 0; i < T.ticks; i++) {
+    cmdTick = -1;
+    host.step();
+    if (cmdTick < 0) continue;   // no command for the host's mech this tick (not playing)
+    const ev = host.sim.events;
+    for (let k = 0; k < ev.count; k++) if (ev.list[k].type === EV.AMMO_REFILL && ev.list[k].b === 0) refills++;
+    fill(pcmd, cmdTick);
+    pred.step(pcmd, cmdTick);
+    pred.drainShots(() => {});
+    // a bot's hit that took an arm / the mech: the predictor only learns that from a snapshot - stop comparing
+    if (!hm.alive || hm.arms.some((a) => !a.alive)) break;
+    compared++; lastTick = cmdTick;
+    for (let k = 0; k < hm.arms.length && !firstBad; k++) {
+      if (hm.arms[k].ammo !== pm.arms[k].ammo) firstBad = `arm ${k} @${cmdTick}: host ${hm.arms[k].ammo}, predicted ${pm.arms[k].ammo}`;
+    }
+  }
+  const hasRefill = hm.arms.some((a) => a.weapon.refillStep > 0);
+  check(hasRefill && refills > 0 && lastTick >= T.holdTo && !firstBad,
+    'magazine refill: the predictor holds the host\'s rounds on every tick (delay and refill steps)',
+    `${refills} refill steps on the host, ${compared} ticks compared${firstBad ? `, first difference ${firstBad}` : ''}`);
+  host.dispose();
+}
+
 function testLinkOutage() {
   const W = NET_LINK.clientWarnMs / 1000, G = NET_LINK.giveUpMs / 1000, D = NET_SESSION.dropAfterMs / 1000;
   // a: link fine, cut after the start (both ways), back, cut for good
@@ -1448,6 +1614,13 @@ function testDirectory() {
   check(!!own && !!parseGameEntry(own) && own.v === NET_QUANT.version && gameContent(null) === null
     && gameContent({ code: 'nope', host: 'Me', mode: 'duel', a: 1, b: 1, n: 1 }) === null && validDirectoryCode('ABCDE'),
     'host announcement content is valid (and nothing for a bad room)');
+  // [C16] the host pilot's level (lv): optional, a bad one is dropped (0 = not shown), never refuses the room
+  const withLv = gameContent({ code: 'ABCDE', host: 'Kapitán', mode: 'duel', a: 1, b: 1, n: 1, lv: 12 });
+  const noLv = gameContent({ code: 'ABCDE', host: 'Me', mode: 'duel', a: 1, b: 1, n: 1, lv: 0 });
+  const badLv = [999, -1, 2.5, '7', null].map((lv) => parseGameEntry({ ...good, lv }));
+  check(withLv?.lv === 12 && parseGameEntry(withLv)?.lv === 12 && !!noLv && !('lv' in noLv) && parseGameEntry(noLv)?.lv === 0
+    && e.lv === 0 && badLv.every((x) => !!x && x.lv === 0),
+  'C16: the host pilot level travels in the game list (lv 1..maxLevelCap), missing / bad = 0, the room stays listed');
 }
 
 /** [C7c] workshop loadouts in a network match: validation by the host, start payload, same patched balance everywhere */
@@ -1505,6 +1678,175 @@ function testLoadouts() {
   host.dispose();
 }
 
+/** [C16] pilots in the lobby: shape cleaning, the host's check, pilotMods in the patched balance, "no pilot bonuses", payload size */
+function testPilots() {
+  const prog = data.progression;
+  const cat = data.catalog;
+  const good = data.startLoadout;
+  if (!prog || !cat || !good) { check(false, 'C16: progression / workshop data for the pilot tests', 'not loaded'); return; }
+  const maxLv = prog.levels.maxLevel;
+  // shape (cleanNetPilot): garbage points dropped, never the player
+  const p0 = cleanNetPilot({ name: 'Kapitán‮', level: 11, skills: { damage: 10, 'bad id': 3, fireRate: 1.5, shield: -2, cooling: 0 } });
+  const many = {};
+  for (let i = 0; i < 80; i++) many[`s${i}`] = 1;
+  const big = cleanNetPilot({ name: 'x'.repeat(50), level: 'x', skills: many });
+  check(!!p0 && p0.name === 'Kapitán' && p0.level === 11 && JSON.stringify(p0.skills) === '{"damage":10}'
+    && cleanNetPilot(null) === null && cleanNetPilot('x') === null && cleanNetPilot([1]) === null
+    && !!big && big.level === 1 && Object.keys(big.skills).length === PILOT_LIMITS.maxSkills && Array.from(big.name).length === NET_LOBBY.nameMaxLength
+    && JSON.stringify(cleanNetPilot({ skills: 'x' })) === '{"name":"","level":1,"skills":{}}',
+  'C16: network pilot shape - bidi / long names cleaned, bad points / ids dropped, at most maxSkills, garbage level = 1');
+  // the host's check (acceptPilot): level capped at the data's maxLevel, points over the level / maxRank / unknown dropped
+  const cheat = acceptPilot(prog, { name: 'C', level: 999, skills: { damage: 50, bogus: 4 } });   // outside the protocol cap
+  const low = acceptPilot(prog, { name: 'L', level: 1, skills: { damage: 5 } });
+  const capped = acceptPilot(prog, { name: 'M', level: maxLv + 5, skills: { damage: 50, bogus: 4 } });
+  check(cheat.level === 1 && Object.keys(cheat.skills).length === 0 && low.level === 1 && Object.keys(low.skills).length === 0
+    && capped.level === maxLv && JSON.stringify(capped.skills) === '{"damage":10}' && acceptPilot(prog, null) === null,
+  'C16: host check - level capped at the data\'s maxLevel (outside the protocol cap = 1), points over the level / maxRank / unknown ids dropped',
+    `level ${maxLv + 5} -> ${capped.level}, damage 50 -> ${capped.skills.damage}`);
+  // a 2 v 1 room: host level 11 (damage 10 = +5 %), c1 cheats (level 1 with points), bot in slot 5
+  const lobby = lobbyOf([2, 1], { 1: 'host', 2: 'c1' });
+  const loadouts = { host: good, c1: good };
+  const pilots = { host: { name: 'Kapitán', level: 11, skills: { damage: 10 } }, c1: { name: 'Mrkev', level: 1, skills: { damage: 5 } } };
+  const opts = { catalog: cat, loadoutOf: (id) => loadouts[id] ?? null, pilotOf: (id) => pilots[id] ?? null, progression: prog };
+  const plan = planMatch(data.balance, data.duel, lobby, 'host', opts);
+  const noPilots = planMatch(data.balance, data.duel, lobby, 'host', { catalog: cat, loadoutOf: opts.loadoutOf });
+  const m0 = plan.ok ? plan.balance.mechs[netMechId(0)] : null;
+  const m1 = plan.ok ? plan.balance.mechs[netMechId(1)] : null;
+  const wids = (m0?.weapons ?? []).filter(Boolean);
+  const weaponsSame = wids.length > 0 && wids.every((w) => JSON.stringify(plan.balance.weapons[w]) === JSON.stringify(noPilots.balance.weapons[w]));
+  check(plan.ok && m0?.pilotMods?.damage === 1.05 && Object.keys(m0.pilotMods).length === 1 && !!m1 && !('pilotMods' in m1)
+    && plan.mechs[0].pilot?.level === 11 && plan.mechs[1].pilot?.name === 'Mrkev' && Object.keys(plan.mechs[1].pilot.skills).length === 0
+    && plan.mechs[2].pilot === null && weaponsSame,
+  'C16: plan - the host mech carries pilotMods { damage: 1.05 }, the cheat\'s points are dropped, the bot has no pilot, weapons unchanged',
+    plan.ok ? JSON.stringify(m0?.pilotMods) : plan.error);
+  const hash = plan.ok ? dataFingerprint(plan.balance, data.duel) : '';
+  check(plan.ok && hash !== dataFingerprint(noPilots.balance, data.duel), 'C16: the data fingerprint covers the pilot multipliers');
+  const p = plan.ok ? startPayload({ seed: 'pilot', lobby, plan, dataHash: hash, hostId: 'host' }) : null;
+  const back = p ? readStartPayload(JSON.parse(JSON.stringify(p))) : null;
+  const b2 = back ? startBalance(data.balance, cat, back, prog) : null;
+  check(!!back && back.pilotBonus === true && back.mechs[0].pilot?.name === 'Kapitán' && back.mechs[2].pilot === null
+    && !!b2 && dataFingerprint(b2, data.duel) === hash && !!matchFromStart(b2, back),
+  'C16: start payload round trip - pilots travel, the client rebuilds the same patched balance (fingerprint)', `${JSON.stringify(p).length} chars`);
+  check(!!back && dataFingerprint(startBalance(data.balance, cat, back), data.duel) !== hash,
+    'C16: a client without the progression data fails the fingerprint check (no silent other mech)');
+  const tampered = p ? [
+    { ...p, pilotBonus: undefined }, { ...p, pilotBonus: 'yes' },   // v11: the option must be there
+  ] : [];
+  const soft = p ? readStartPayload({ ...p, mechs: p.mechs.map((m, i) => (i === 2 ? { ...m, pilot: { name: 'bot', level: 5 } }
+    : i === 1 ? { ...m, pilot: 'garbage' } : m)) }) : null;
+  check(tampered.every((x) => readStartPayload(x) === null) && !!soft && soft.mechs[2].pilot === null && soft.mechs[1].pilot === null,
+    'C16: a payload without pilotBonus is refused; a garbage pilot / a bot\'s pilot is dropped, not the payload');
+  // "no pilot bonuses": nobody gets pilotMods, the pilots still travel (names / levels)
+  const off = planMatch(data.balance, data.duel, { ...lobby, pilotBonus: false }, 'host', opts);
+  const offP = off.ok ? readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: 'off', lobby: { ...lobby, pilotBonus: false }, plan: off,
+    dataHash: dataFingerprint(off.balance, data.duel), hostId: 'host' })))) : null;
+  check(off.ok && Object.values(off.balance.mechs).every((m) => !m.pilotMods) && dataFingerprint(off.balance, data.duel) === dataFingerprint(noPilots.balance, data.duel)
+    && !!offP && offP.pilotBonus === false && offP.mechs[0].pilot?.level === 11
+    && dataFingerprint(startBalance(data.balance, cat, offP, prog), data.duel) === dataFingerprint(off.balance, data.duel),
+  'C16: "no pilot bonuses" - no pilotMods anywhere (= the data without pilots), pilots still in the payload');
+  // without progression data on the host: pilots shown, no bonuses
+  const noData = planMatch(data.balance, data.duel, lobby, 'host', { ...opts, progression: null });
+  // [C16 review] a host without progression data cannot check pilots: none in the plan / payload and pilotBonus false, so a
+  // client with data builds the same balance (no fingerprint mismatch) and unchecked skills never reach the payload
+  const pND = noData.ok ? readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: 'nodata', lobby, plan: noData,
+    dataHash: dataFingerprint(noData.balance, data.duel), hostId: 'host' })))) : null;
+  const bND = pND ? startBalance(data.balance, cat, pND, prog) : null;
+  check(noData.ok && Object.values(noData.balance.mechs).every((m) => !m.pilotMods) && noData.mechs.every((m) => m.pilot === null)
+    && noData.pilotBonus === false && pND?.pilotBonus === false && pND.mechs.every((m) => m.pilot === null)
+    && !!bND && dataFingerprint(bND, data.duel) === pND.dataHash,
+    'C16: host without progression data - no pilots, pilotBonus false, a client with data gets the same fingerprint');
+  const withData = planMatch(data.balance, data.duel, lobby, 'host', opts);
+  check(withData.ok && withData.pilotBonus === true && planMatch(data.balance, data.duel, { ...lobby, pilotBonus: false }, 'host', opts).pilotBonus === false,
+    'C16: plan.pilotBonus = the lobby option when the host has the data');
+  // [C16 coordinator] a human without a loadout (the default mech) gets the bonus too: a copy of the default mech as netMechId(i)
+  const noLo = { host: good };   // c1 has no loadout
+  const pilotsD = { host: pilots.host, c1: { name: 'Bez', level: 6, skills: { walkSpeed: 4 } } };
+  const optsD = { catalog: cat, loadoutOf: (id) => noLo[id] ?? null, pilotOf: (id) => pilotsD[id] ?? null, progression: prog };
+  const planD = planMatch(data.balance, data.duel, lobby, 'host', optsD);
+  const planD0 = planMatch(data.balance, data.duel, lobby, 'host', { catalog: cat, loadoutOf: optsD.loadoutOf });
+  const defId = planD0.ok ? planD0.match.mechs[1].mech : null;
+  const copy = planD.ok ? planD.balance.mechs[netMechId(1)] : null;
+  const { pilotMods: copyMods, ...copyRest } = copy ?? {};
+  check(planD.ok && !!defId && defId !== netMechId(1) && copyMods?.walkSpeed === 1.02
+    && JSON.stringify(copyRest) === JSON.stringify(data.balance.mechs[defId]) && planD.match.mechs[1].mech === netMechId(1)
+    && planD.match.mechs[2].mech === planD0.match.mechs[2].mech && !planD.balance.mechs[netMechId(2)]
+    && planD.mechs[1].loadout === null && !data.balance.mechs[defId].pilotMods,
+  'C16: a human without a loadout plays a copy of the default mech with the pilot bonus (the bot keeps the default, base data untouched)',
+    planD.ok ? `${defId} -> ${netMechId(1)} ${JSON.stringify(copyMods)}` : planD.error);
+  const pD = planD.ok ? readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: 'def', lobby, plan: planD,
+    dataHash: dataFingerprint(planD.balance, data.duel), hostId: 'host' })))) : null;
+  const bD = pD ? startBalance(data.balance, cat, pD, prog) : null;
+  const mD = bD ? matchFromStart(bD, pD) : null;
+  check(!!bD && dataFingerprint(bD, data.duel) === dataFingerprint(planD.balance, data.duel) && mD?.mechs[1].mech === netMechId(1)
+    && mD.mechs.every((e, i) => e.mech === planD.match.mechs[i].mech),
+  'C16: the client rebuilds the default-mech copy from the payload (same fingerprint, same roster)');
+  const offD = planMatch(data.balance, data.duel, { ...lobby, pilotBonus: false }, 'host', optsD);
+  check(offD.ok && !offD.balance.mechs[netMechId(1)] && offD.match.mechs[1].mech === defId,
+    'C16: "no pilot bonuses" - the default mech plays as itself (no copy)');
+  // the biggest start payload (4 v 4 humans, loadouts with cosmetics, pilots with every skill id) fits the JSON limit
+  const peers = { 1: 'host', 2: 'c1', 3: 'c2', 4: 'c3', 5: 'c4', 6: 'c5', 7: 'c6', 8: 'c7' };
+  const fullSkills = {};
+  for (const s of prog.skills) fullSkills[s.id] = Math.min(s.maxRank, 4);
+  const longName = 'W'.repeat(NET_LOBBY.nameMaxLength);
+  const lobby8 = lobbyOf([4, 4], peers);
+  for (const s of lobby8.slots) s.name = longName;
+  const plan8 = planMatch(data.balance, data.duel, lobby8, 'host', { catalog: cat, loadoutOf: () => ({ ...good, cosmetics: { head: 'bunny_ears' } }),
+    pilotOf: () => ({ name: 'P'.repeat(PILOT_LIMITS.nameMax), level: maxLv, skills: fullSkills }), progression: prog });
+  const p8 = plan8.ok ? startPayload({ seed: 'f'.repeat(16), lobby: lobby8, plan: plan8, dataHash: dataFingerprint(plan8.balance, data.duel),
+    hostId: 'h'.repeat(20) }) : null;
+  const len8 = p8 ? jsonLength(p8) : Infinity;
+  check(plan8.ok && len8 <= NET_LIMITS.maxJsonChars, 'C16: the largest start payload (8 humans, pilots, cosmetics) fits maxJsonChars',
+    `${len8} / ${NET_LIMITS.maxJsonChars} chars`);
+  // the host simulates with the pilot's multipliers (definition), a bot without
+  if (!plan.ok) return;
+  const host = new HostSession({ balance: plan.balance, arena: data.duel, match: plan.match, rules, createBrain, seed: 'pilot',
+    mechs: plan.mechs, channel: null, selfId: 'host', localCommand: (cmd, tick, i) => pilot(cmd, tick, host.sim.mechs[i], host.sim.mechs[2], 0) });
+  for (let f = 0; f < HZ; f++) host.update(1 / HZ);
+  const d0 = host.sim.mechs[0].def.pilot, d2 = host.sim.mechs[2].def.pilot;
+  check(d0.damage === 1.05 && d0.walkSpeed === 1 && d2.damage === 1 && host.sim.tick > 0,
+    'C16: the host simulation reads the pilot multiplier (mech 0 damage x1.05, the bot x1)', `tick ${host.sim.tick}`);
+  host.dispose();
+}
+
+/** [C16] A real lobby over the loopback hub: pilots in the slots of every state, the host's "no pilot bonuses" reaches the client */
+async function testPilotLobby() {
+  const prog = data.progression;
+  if (!prog || !data.catalog || !data.startLoadout) { check(false, 'C16: lobby pilot test data', 'not loaded'); return; }
+  const hub = new LoopbackHub({ latencyMs: FFA_TEST.lobbyLatencyMs, seed: 'pilots' });
+  const pump = setInterval(() => hub.advance(FFA_TEST.pumpMs), FFA_TEST.pumpMs);
+  const lobbies = [];
+  const label = 'C16: lobby shows every pilot (name, level) and the "no pilot bonuses" option; the start carries both';
+  try {
+    const host = await Lobby.host(hub.transport('host'), { name: 'Host', mode: 'duel', format: 'teams', sizes: [1, 1], bots: true,
+      loadout: data.startLoadout, pilot: { name: 'Kapitán', level: 7, skills: { damage: 4, walkSpeed: 2 } } });
+    lobbies.push(host);
+    const c1 = await Lobby.join(hub.transport('c1'), host.code, { name: 'C1', loadout: data.startLoadout });
+    lobbies.push(c1);
+    c1.setPilot({ name: 'Mrkev', level: 3, skills: { shield: 2 } });   // later, as NetScreen does once its data loaded
+    c1.setReady(true);
+    const slotsOk = (st) => st && st.slots.some((s) => s.peerId === host.selfId && s.pilotName === 'Kapitán' && s.level === 7)
+      && st.slots.some((s) => s.peerId === c1.selfId && s.pilotName === 'Mrkev' && s.level === 3);
+    const seen = await waitFor(() => slotsOk(host.state) && slotsOk(c1.state) && c1.state.pilotBonus === true
+      && host.state.slots.every((s) => !s.peerId || (s.ready && s.linked)), FFA_TEST.lobbyWaitMs);
+    host.setOptions({ pilotBonus: false });
+    const offSeen = seen && await waitFor(() => c1.state?.pilotBonus === false, FFA_TEST.lobbyWaitMs);
+    const got = new Promise((resolve) => { const off = c1.on('start', (pl) => { off(); resolve(pl); }); });
+    const res = offSeen ? host.start({ balance: data.balance, arenaData: data.duel, catalog: data.catalog, progression: prog, seed: 'pl' }) : { error: 'not seen' };
+    const payload = res.error ? null : await Promise.race([got, sleep(FFA_TEST.lobbyWaitMs).then(() => null)]);
+    const on = payload ? startBalance(data.balance, data.catalog, { ...payload, pilotBonus: true }, prog) : null;
+    check(seen && offSeen && !!payload && payload.pilotBonus === false && Object.values(res.plan.balance.mechs).every((m) => !m.pilotMods)
+      && payload.mechs[0].pilot?.name === 'Kapitán' && payload.mechs[1].pilot?.level === 3
+      && on?.mechs[netMechId(0)]?.pilotMods?.damage === 1.02 && on?.mechs[netMechId(0)]?.pilotMods?.walkSpeed === 1.01
+      && on?.mechs[netMechId(1)]?.pilotMods?.shield === 1.01,
+    label, res.error ?? `bonus off ${payload?.pilotBonus === false}, pilots ${payload?.mechs.map((m) => m.pilot?.name ?? '-').join(', ')}`);
+  } catch (err) {
+    check(false, label, String(err?.message ?? err));
+  } finally {
+    clearInterval(pump);
+    for (const l of lobbies) l.dispose();
+  }
+}
+
 async function testForbidden() {
   const bad = [];
   for (const f of HEADLESS_FILES) {
@@ -1530,14 +1872,18 @@ async function runOffline() {
   data.defBalance = { ...data.balance, defense: { ...data.defense,
     waves: { ...data.defense.waves, firstBreak: NET_DEBUG.testDefenseFastStart, portals: { ...NET_DEBUG.testDefensePortals } } } };
   try {
-    data.catalog = (await loadLoadoutData()).catalog;
+    const all = await loadLoadoutData();
+    data.catalog = all.catalog;
+    data.progression = all.progression ?? null;   // [C16] pilot skills
     data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
   } catch (e) { console.error('workshop data', e); }
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
     testDefenseSetup, testDefenseCodec,   // [C26]
-    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testLinkOutage, testLinkProbe,
+    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]
     testMapStart, testMapMatch, testMapRandom, testMapLimits, testMapLobby,   // [C29a]
+    testPilots, testPilotLobby,   // [C16]
+    testRoundSeed, testDifficultyRow, testLobbyAfterMatch,   // [C45]
     testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }

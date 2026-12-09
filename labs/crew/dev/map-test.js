@@ -5,11 +5,13 @@
 // Open dev/map-test.html through the local server (?arena=<id>, default district7); it prints "ALL OK" or the errors.
 // When the obstacles do not match the pieces, the page prints the regenerated `obstacles` array to paste into the arena.
 import * as THREE from 'three';
-import { MAP_PATHS, MAP_PLANETS, MAP_TEST, MECH_SHAPE, MODEL_ROOT_URL } from '../src/config.js';
+import { MAP_PATHS, MAP_PLANETS, MAP_SETTINGS, MAP_TEST, MECH_SHAPE, MODEL_ROOT_URL } from '../src/config.js';
 import { ModelLibrary } from '../src/view/assets/ModelLibrary.js';
 import { piecesToLoad, edgePlacements } from '../src/view/assets/MapPieceWorld.js';
 import {
-  boxGap, boxOverlap, checkObstacles, flattenPiece, obstacleBox, obstaclesFromPieces, placementBoxes,
+  boxGap, boxOverlap, checkObstacles, flattenPiece, obstacleBox, obstaclesFromArena, placementBoxes,
+  placementBounds, resolveMapEnvironment,   // [C52] bridges over the rifts, map setting
+  gridRockBoxes, validateGrid,   // [C53] bunker rock
   validateMapCultures, zoneSightShare,
 } from '../src/view/assets/mapLayout.js';
 
@@ -89,6 +91,82 @@ function checkLayout(arena, catalog) {
   check(!tight.length, `passages between buildings >= ${MAP_TEST.passageMin} m`, tight.length ? list(tight)
     : `narrowest ${minGap.toFixed(2)} m`);
 
+  // [C53] bunker rock (arena grid): no piece stands in the rock (open door frames touch it), and the gaps between rock
+  // blocks and from a building / cover piece to the rock are passages (>= passageMin) or sealed (< the mech's diameter)
+  const rock = gridRockBoxes(arena).map(obstacleBox);
+  if (rock.length) {
+    const inRock = [], rockTight = [];
+    placements.forEach((p, i) => {
+      if (boxesOf[i].some((a) => rock.some((r) => boxOverlap(a, r) > OVERLAP_EPS))) inRock.push(p.piece);
+      const low = flattenPiece(catalog, p.piece).every((part) => part.def.kind === 'low');
+      if (low) return;
+      // [C53 V1] like building pairs: the smallest gap of the WHOLE piece to each rock block (a pair sealed against the
+      // rock by its nearer box is no narrow passage, though its farther box stands 7 m off the same block)
+      for (const r of rock) {
+        let g = Infinity;
+        for (const a of boxesOf[i]) g = Math.min(g, boxGap(a, r));
+        if (narrow(g)) rockTight.push(`${p.piece} (${p.x}, ${p.z}) - rock ${g.toFixed(2)} m`);
+      }
+    });
+    for (let i = 0; i < rock.length; i++) {
+      for (let j = i + 1; j < rock.length; j++) { const g = boxGap(rock[i], rock[j]); if (narrow(g)) rockTight.push(`rock ${i} / ${j} ${g.toFixed(2)} m`); }
+    }
+    check(!inRock.length, `no piece stands in the grid rock (${rock.length} blocks)`, list(inRock));
+    check(!rockTight.length, `passages along the rock >= ${MAP_TEST.passageMin} m (buildings and cover)`, list([...new Set(rockTight)]));
+  }
+
+  // [C52] rifts (arena `rifts`: low collision boxes a mech cannot cross, in `obstacles` after the pieces): no piece stands
+  // in a rift (bridges excepted: kind 'bridge' spans it without collision), the gaps from a building / cover piece and from
+  // the boundary wall to a rift are passages or sealed, and every gap between two rift boxes of one line (a crossing) is
+  // >= passageMin and has a bridge over it. The spawn zones are checked below (rifts are obstacles).
+  const rifts = (arena.rifts ?? []).map(obstacleBox);
+  if (rifts.length) {
+    const kinds = placements.map((p) => flattenPiece(catalog, p.piece).map((part) => part.def.kind));
+    const bridges = placements.filter((p, i) => kinds[i].every((k) => k === 'bridge')).map((p) => placementBounds(catalog, p));
+    const inRift = [], riftTight = [];
+    placements.forEach((p, i) => {
+      if (kinds[i].every((k) => k === 'bridge')) return;
+      if (boxesOf[i].some((a) => rifts.some((r) => boxOverlap(a, r) > OVERLAP_EPS))) inRift.push(p.piece);
+      if (kinds[i].every((k) => k === 'low')) return;
+      for (const a of boxesOf[i]) {
+        for (const r of rifts) { const g = boxGap(a, r); if (narrow(g)) riftTight.push(`${p.piece} (${p.x}, ${p.z}) - rift ${g.toFixed(2)} m`); }
+      }
+    });
+    rifts.forEach((r, i) => {
+      for (const g of [half + r.minX, half - r.maxX, half + r.minZ, half - r.maxZ]) if (narrow(g)) riftTight.push(`rift ${i} - wall ${g.toFixed(2)} m`);
+    });
+    const crossings = [], unbridged = [];
+    for (let i = 0; i < rifts.length; i++) {
+      for (let j = i + 1; j < rifts.length; j++) {
+        const a = rifts[i], b = rifts[j];
+        // one line along x (same z band) or along z (same x band); the gap between them is a crossing
+        const alongX = Math.abs(a.minZ - b.minZ) < OVERLAP_EPS && Math.abs(a.maxZ - b.maxZ) < OVERLAP_EPS;
+        const alongZ = Math.abs(a.minX - b.minX) < OVERLAP_EPS && Math.abs(a.maxX - b.maxX) < OVERLAP_EPS;
+        if (!alongX && !alongZ) continue;
+        const g = boxGap(a, b);
+        if (!(g > 0)) continue;
+        if (rifts.some((c, k) => k !== i && k !== j && (alongX
+          ? Math.abs(c.minZ - a.minZ) < OVERLAP_EPS && c.minX >= Math.min(a.maxX, b.maxX) - OVERLAP_EPS && c.maxX <= Math.max(a.minX, b.minX) + OVERLAP_EPS
+          : Math.abs(c.minX - a.minX) < OVERLAP_EPS && c.minZ >= Math.min(a.maxZ, b.maxZ) - OVERLAP_EPS && c.maxZ <= Math.max(a.minZ, b.minZ) + OVERLAP_EPS))) continue;   // not neighbours
+        const gap = alongX
+          ? { minX: Math.min(a.maxX, b.maxX), maxX: Math.max(a.minX, b.minX), minZ: a.minZ, maxZ: a.maxZ }
+          : { minX: a.minX, maxX: a.maxX, minZ: Math.min(a.maxZ, b.maxZ), maxZ: Math.max(a.minZ, b.minZ) };
+        crossings.push(`rifts ${i} / ${j} ${g.toFixed(2)} m`);
+        if (g < MAP_TEST.passageMin) riftTight.push(`crossing rifts ${i} / ${j} ${g.toFixed(2)} m`);
+        // a bridge spans the rift's width over the gap (its deck lies across the gap's middle)
+        const cx = (gap.minX + gap.maxX) / 2, cz = (gap.minZ + gap.maxZ) / 2;
+        const spans = bridges.some((br) => (alongX
+          ? br.minZ <= gap.minZ + MAP_TEST.obstacleTolerance && br.maxZ >= gap.maxZ - MAP_TEST.obstacleTolerance && cx > br.minX && cx < br.maxX
+          : br.minX <= gap.minX + MAP_TEST.obstacleTolerance && br.maxX >= gap.maxX - MAP_TEST.obstacleTolerance && cz > br.minZ && cz < br.maxZ));
+        if (!spans) unbridged.push(`rifts ${i} / ${j} (${cx.toFixed(1)}, ${cz.toFixed(1)})`);
+      }
+    }
+    check(!inRift.length, `no piece stands in a rift (${rifts.length} rift boxes; bridges excepted)`, list(inRift));
+    check(!riftTight.length, `passages along the rifts >= ${MAP_TEST.passageMin} m (buildings, cover, wall, crossings)`, list([...new Set(riftTight)]));
+    check(crossings.length > 0 && !unbridged.length, 'every crossing of a rift has a bridge over it',
+      unbridged.length ? list(unbridged) : crossings.join(', ') || 'no crossing');
+  }
+
   // spawn zones (block C27)
   const zones = arena.spawnZones?.zones ?? [];
   if (!zones.length) { info('no spawnZones: zone checks skipped'); return; }
@@ -164,16 +242,29 @@ async function run() {
   log(`map test: arena "${id}"`);
   const [arena, catalog] = await Promise.all([fetchJson(`${MAP_PATHS.arenaDir}${id}.json`), fetchJson(MAP_PATHS.pieces)]);
   check(!!MAP_PLANETS[arena.planet], `planet "${arena.planet}" is known`);
+  if (arena.setting) {   // [C52] look independent of the planet (MAP_SETTINGS)
+    const envErrors = resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena).errors;
+    check(!envErrors.length, `setting "${arena.setting}" is known (MAP_SETTINGS)`, list(envErrors));
+  }
 
   const cultures = validateMapCultures(arena, catalog, MAP_PLANETS);
   check(!cultures.length, 'one planet, cultures only by districts', list(cultures));
 
+  // [C53] bunker: the grid covers the square and is point-symmetric; rock, edge walls and ceiling share one height
+  if (arena.grid || arena.ceiling) {
+    const gridErrors = validateGrid(arena);
+    const h = arena.grid?.height;
+    check(!gridErrors.length && h > 0 && arena.ceiling === h && arena.wallHeight === h,
+      'bunker: grid rock = ceiling = wall height, grid covers the square, point-symmetric',
+      gridErrors.length ? list(gridErrors) : `grid ${arena.grid?.rows?.length ?? 0} x ${arena.grid?.cell} m, rock ${h} m, ceiling ${arena.ceiling} m, walls ${arena.wallHeight} m`);
+  }
+
   const obstacleErrors = checkObstacles(arena, catalog, MAP_TEST.obstacleTolerance);
-  check(!obstacleErrors.length, `obstacles = the pieces' collision boxes (±${MAP_TEST.obstacleTolerance} m, ${arena.obstacles?.length ?? 0})`,
+  check(!obstacleErrors.length, `obstacles = the pieces' collision boxes (+ rifts, grid rock) (±${MAP_TEST.obstacleTolerance} m, ${arena.obstacles?.length ?? 0})`,
     list(obstacleErrors, 6));
   if (obstacleErrors.length) {
     let regenerated = '';
-    try { regenerated = obstaclesFromPieces(catalog, arena.pieces ?? []).map((o) => `    ${JSON.stringify(o)}`).join(',\n'); } catch (err) { regenerated = err.message; }
+    try { regenerated = obstaclesFromArena(catalog, arena).map((o) => `    ${JSON.stringify(o)}`).join(',\n'); } catch (err) { regenerated = err.message; }
     log(`regenerated "obstacles":\n<textarea readonly>[\n${regenerated}\n]</textarea>`);
   }
 

@@ -1,6 +1,6 @@
 // Steel Men AI – small helpers shared by the managers (geometry, unit state, strength). Read-only: nothing here
 // changes the simulation.
-import { weaponDps } from '../data/Stats.js';
+import { weaponDps, DAMAGE_TYPES } from '../data/Stats.js';
 import { playerOrder } from '../units/OrderQueue.js';
 import { AI } from '../config.js';
 
@@ -104,19 +104,33 @@ export function rangeOf(u) {
     .reduce((m, w) => Math.max(m, w.range ?? 0), 0);
 }
 
-/** Armour of a unit per damage type (mechs: HP-weighted mean of their mounted parts) */
+/**
+ * Armour of a unit per damage type (mechs: HP-weighted mean of their mounted parts), in the shape Stats.applyArmor
+ * reads: { <type>: armour, damageTaken: { <type>: factor } } – [FP1] damageTaken (race modifier, after armour) is
+ * averaged the same way (a part without it counts 1); only DAMAGE_TYPES keys are read.
+ */
 export function armorOf(u) {
   if (u.isMech) {
     const parts = Object.values(u.parts ?? {}).filter((p) => p && p.alive !== false && p.stats);
     const total = parts.reduce((s, p) => s + (p.maxHp ?? p.stats.hp ?? 0), 0);
     const out = {};
+    const taken = {};
     for (const p of parts) {
       const w = (p.maxHp ?? p.stats.hp ?? 0) / Math.max(1, total);
-      for (const [t, v] of Object.entries(p.stats.armor ?? {})) out[t] = (out[t] ?? 0) + v * w;
+      const a = p.stats.armor ?? {};
+      for (const t of DAMAGE_TYPES) {
+        out[t] = (out[t] ?? 0) + (a[t] ?? 0) * w;
+        taken[t] = (taken[t] ?? 0) + (a.damageTaken?.[t] ?? 1) * w;
+      }
     }
+    if (total > 0) out.damageTaken = taken;
     return out;
   }
-  return { ...(u.stats?.armor ?? {}) };
+  const a = u.stats?.armor ?? {};
+  const out = {};
+  for (const t of DAMAGE_TYPES) out[t] = a[t] ?? 0;
+  if (a.damageTaken) out.damageTaken = { ...a.damageTaken };
+  return out;
 }
 
 /** Is a mech missing an arm (empty or destroyed arm slot)? */

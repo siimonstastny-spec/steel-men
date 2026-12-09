@@ -25,6 +25,19 @@
     "exponent": 1.4,
     "maxLevel": 30
   },
+  "_skillsComment": "Block C16: skill points (1 per level above 1) go into skills. Flat list in 3 branches (power, defense, speed); requires = skill ids that need at least 1 point first (empty now, a tree later). effect.mod = the simulation multiplier the skill raises (src/sim/pilot.js PILOT_MOD_KEYS), perRank = + per point (0.005 = +0.5 %); several skills on one mod add up. Small on purpose: a level 1 pilot must still have a chance against level 10. respecCost = credits to reset all spent points.",
+  "respecCost": 1000,
+  "skills": [
+    { "id": "damage", "branch": "power", "maxRank": 10, "requires": [], "effect": { "mod": "damage", "perRank": 0.005 } },
+    { "id": "fireRate", "branch": "power", "maxRank": 10, "requires": [], "effect": { "mod": "fireRate", "perRank": 0.005 } },
+    { "id": "lockTime", "branch": "power", "maxRank": 10, "requires": [], "effect": { "mod": "lockTime", "perRank": 0.01 } },
+    { "id": "partHp", "branch": "defense", "maxRank": 10, "requires": [], "effect": { "mod": "partHp", "perRank": 0.005 } },
+    { "id": "shield", "branch": "defense", "maxRank": 10, "requires": [], "effect": { "mod": "shield", "perRank": 0.005 } },
+    { "id": "cooling", "branch": "defense", "maxRank": 10, "requires": [], "effect": { "mod": "cooling", "perRank": 0.005 } },
+    { "id": "walkSpeed", "branch": "speed", "maxRank": 10, "requires": [], "effect": { "mod": "walkSpeed", "perRank": 0.005 } },
+    { "id": "torsoTurn", "branch": "speed", "maxRank": 10, "requires": [], "effect": { "mod": "torsoTurn", "perRank": 0.005 } },
+    { "id": "legsTurn", "branch": "speed", "maxRank": 10, "requires": [], "effect": { "mod": "legsTurn", "perRank": 0.005 } }
+  ],
   "levelUnlocks": {
     "Recon.legs": 8,
     "Flak.torso": 10,

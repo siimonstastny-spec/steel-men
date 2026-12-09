@@ -26,13 +26,16 @@ export const slotName = (slot) => t(`loadout.slot.${slot}`);
 /** [C15] Name of a part section (legs / torso / arm): the slot name, an arm = loadout.section.arm (fallback: humanized id) */
 export const sectionName = (section) => (section === 'arm' ? tr('loadout.section.arm', humanize(section)) : slotName(section));export const weaponTypeName = (type) => tr(`loadout.weapon.${type}`, humanize(type));
 
-/** 12345 -> '12 345' (credits) */
+/** No-break space between digit groups: "1 000" never wraps inside a button or a row (QA C16, 375 px) */
+const MONEY_GROUP_SEPARATOR = ' ';
+
+/** 12345 -> '12 345' (credits; the space is a no-break space) */
 export function money(n) {
   const v = Math.round(n);
   const s = String(Math.abs(v));
   const g = WORKSHOP_UI.moneyGroupSize;
   let out = '';
-  for (let i = 0; i < s.length; i++) out += (i > 0 && (s.length - i) % g === 0 ? ' ' : '') + s[i];
+  for (let i = 0; i < s.length; i++) out += (i > 0 && (s.length - i) % g === 0 ? MONEY_GROUP_SEPARATOR : '') + s[i];
   return v < 0 ? `-${out}` : out;
 }
 

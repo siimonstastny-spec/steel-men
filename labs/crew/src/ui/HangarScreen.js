@@ -14,7 +14,7 @@ import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { esc, factionName, missionName, money, partName, slotName, summaryHtml, weaponText } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
-import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
+import { freePointsBadge, pilotFreePoints, pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading, [C16] free points
 import { awardWorthShowing, xpSummaryHtml } from './PilotXpSummary.js';   // [C15] pilot XP of the mission round
 import { cleanCosmeticsShape } from '../cosmetics/shape.js';                 // [C18] worn cosmetics (row + preview)
 import { getCosmetic } from '../cosmetics/catalog.js';
@@ -98,6 +98,7 @@ export class HangarScreen {
       <small class="menu-warn menu-error" data-role="error" role="alert" hidden></small>
       <div class="menu-actions">
         <button class="menu-btn" data-hg="back">${t('common.back')}</button>
+        <button class="menu-btn" data-hg="skills" data-role="skills">${t('skill.title')}</button>
         <button class="menu-btn" data-hg="workshop">${t('hangar.workshop')}</button>
         <button class="menu-btn primary" data-hg="missions">${t('hangar.missions')}</button>
       </div>`;
@@ -109,6 +110,8 @@ export class HangarScreen {
     const progress = getProgress();
     q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), this.data?.catalog);   // [C14]
     q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`;
+    // [C16] Skills button + badge of free skill points
+    q('skills').innerHTML = `${t('skill.title')}${freePointsBadge(pilotFreePoints(getActivePilot(), this.data?.progression ?? null))}`;
     const err = q('error');
     err.textContent = this.error ? t('hangar.error', { error: this.error }) : '';
     err.hidden = !this.error;
@@ -165,6 +168,7 @@ export class HangarScreen {
     const hg = e.target.closest('button')?.dataset.hg;
     if (hg === 'back') this.navigate('home');
     else if (hg === 'workshop') this.navigate('workshop');
+    else if (hg === 'skills') this.navigate('pilotSkills');   // [C16] PilotSkillsScreen
     else if (hg === 'missions') this.navigate('missions');
   }
 

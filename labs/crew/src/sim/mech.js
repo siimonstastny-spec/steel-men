@@ -65,6 +65,9 @@ export function createMech(spawn, index) {
       cooldown: 0,          // seconds until the next shot may fire (may go negative within a tick of rapid fire)
       ammo: mount.weapon.magazine,
       reloadTimer: 0,       // > 0 while reloading
+      // [C54] magazine refill (stepMagazineRefill): s left of the delay after the last shot, then s left of the step
+      refillWait: mount.weapon.refillDelay,
+      refillTimer: mount.weapon.refillInterval,
       trigger: false,       // trigger held this tick
       dryLatched: false,    // DRY_FIRE already reported for this pull
       firedTick: -1,        // last tick this arm fired (HUD / view)
@@ -172,7 +175,7 @@ export function resetMech(m, keepStats = false) {
   m.protect = 0;
   for (const a of m.arms) {
     a.alive = true;
-    a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0;
+    a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0; restartRefill(a);   // [C54]
     a.trigger = false; a.dryLatched = false; a.firedTick = -1;
     a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
     a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
@@ -323,6 +326,36 @@ function collideBody(sim, p) {
 }
 
 const RAISE_SNAP = 1e-6;   // [C13] arm raise within this of 1 / 0 counts as fully up / down (float sums of dt)
+const REFILL_SNAP = 1e-6;  // [C54] refill delay / step timer within this of 0 counts as run out (float sums of dt)
+
+/** [C54] A shot (or a reset) restarts the refill: the full delay again, a started step is lost */
+export function restartRefill(arm) {
+  arm.refillWait = arm.weapon.refillDelay;
+  arm.refillTimer = arm.weapon.refillInterval;
+}
+
+/**
+ * [C54] Magazine refill of one living arm for one tick, after its full reload step and before its shots (shared by
+ * stepMechWeapons and the client's ClientPredictor, so both count the same). While the magazine is neither full nor
+ * fully reloading: first refillWait (real s since the last shot) runs out, then refillTimer runs down at fireRateFactor
+ * and every time it runs out the magazine gains weapon.refillStep rounds (only up to full). Returns true on a step.
+ */
+export function stepMagazineRefill(arm, dt, fireRateFactor) {
+  const w = arm.weapon;
+  if (w.refillStep <= 0 || arm.reloadTimer > 0 || arm.ammo >= w.magazine) return false;
+  if (arm.refillWait > REFILL_SNAP) {
+    arm.refillWait -= dt;
+    if (arm.refillWait > REFILL_SNAP) return false;
+    arm.refillWait = 0;
+    return false;   // the delay ends with this tick; the first step runs from the next one
+  }
+  arm.refillTimer -= dt * fireRateFactor;
+  if (arm.refillTimer > REFILL_SNAP) return false;
+  arm.refillTimer += w.refillInterval;   // the rest carries into the next step
+  if (arm.refillTimer <= REFILL_SNAP) arm.refillTimer = w.refillInterval;   // never two steps from one tick
+  arm.ammo = Math.min(w.magazine, arm.ammo + w.refillStep);
+  return true;
+}
 
 // scratch (module constants, reused)
 const aim = createAim();
@@ -362,7 +395,7 @@ export function stepMechWeapons(sim, p, cmd, dt) {
     if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off
     arm.trigger = arm.alive && cmd[arm.mount.trigger] === true;
     if (!arm.alive) {   // a shot-off laser arm stops its beam, a pending blow is lost
-      arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false;
+      arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; restartRefill(arm);   // [C54]
       beamOff(sim, p, arm);
       continue;
     }
@@ -381,6 +414,7 @@ export function stepMechWeapons(sim, p, cmd, dt) {
         sim.events.push(EV.RELOAD_DONE, ai, p.index);
       }
     }
+    if (stepMagazineRefill(arm, dt, p.fireRateFactor)) sim.events.push(EV.AMMO_REFILL, ai, p.index, arm.ammo);   // [C54]
     if (arm.handler.step && arm.handler.step(sim, p, arm, arm.trigger, dt)) continue;
     arm.cooldown -= dt;
 
@@ -406,6 +440,7 @@ export function stepMechWeapons(sim, p, cmd, dt) {
       p.stats.shots++;
       sim.events.push(EV.FIRE, ai, p.index, 0, mx, my, mz);
       arm.firedTick = sim.tick;
+      restartRefill(arm);   // [C54] a shot restarts the refill delay
       arm.cooldown += w.fireInterval / p.fireRateFactor;   // weapons energy: faster cycling
       shots++;
       arm.raiseShot = false;

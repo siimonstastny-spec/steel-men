@@ -151,6 +151,11 @@ class Bus {
     this.checkpointHash = null;
     /** Restore in progress: { entries, index } – recorded commands injected at their tick. Survives reset(). */
     this.replay = null;
+    // --- [TM1] tester mode (src/tester/): read-only observers, null = off (no cost). Never change the command or the simulation. ---
+    /** @type {((cmd: object) => void)|null} every command a UI / AI submits on this client (after the checks, before schedule) */
+    this.onSubmit = null;
+    /** @type {((tick: number, cmd: object) => void)|null} a command of THIS client dropped by its validate() */
+    this.onRejected = null;
   }
 
   /** [J1] Restore: inject these recorded [tick, team, cmd] entries at their ticks; submit() only lets live teams through */
@@ -174,6 +179,7 @@ class Bus {
     }
     // [J1] while a saved game is replayed only live (AI) teams submit; the rest comes from the record
     if (this.replay && !this.liveTeams.includes(cmd.team)) return;
+    this.onSubmit?.(cmd); // [TM1]
     this.schedule({ ...cmd, origin: this.clientId });
   }
 
@@ -229,7 +235,10 @@ class Bus {
       if (!def) continue; // [MP-SEC] unknown type (remote garbage): silently skipped
       if (internalOnly.has(cmd.type) && cmd.origin !== null) continue; // [MP-SEC] only the lockstep may inject it
       try {
-        if (def.validate && !def.validate(world, cmd)) continue;
+        if (def.validate && !def.validate(world, cmd)) {
+          if (this.onRejected && cmd.origin === this.clientId) this.onRejected(tick, cmd); // [TM1] own command dropped (stale target…)
+          continue;
+        }
         const result = def.execute(world, cmd); // optional local result (e.g. ejected crews) – never sent anywhere
         this.log.push({ tick, cmd });
         if (this.log.length > this.logLimit) this.log.splice(0, this.log.length - this.logLimit);

@@ -20,3 +20,4 @@ export * from './config/cosmetics.js'; // [C18] cosmetics (shop, loadout slots, 
 export * from './config/achievements.js'; // [C33] achievements (data, facts, toast, screen)
 export * from './config/ui.js';
 export * from './config/maps.js';    // [C28] big maps: planets, procedural ground, map world, layout checks
+export * from './config/tester.js';  // [TM2] tester mode: recording, storage, format constants

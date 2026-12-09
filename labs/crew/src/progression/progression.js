@@ -15,6 +15,7 @@ import {
 } from '../config/progression.js';
 import { availableTo } from '../loadout/catalog.js';
 import { PROGRESS_LIMITS } from '../config/loadout.js';   // [C22] credits cap
+import { cleanSkillData } from './skillData.js';           // [C16] skills + respecCost
 
 /** [C22] Keys of progression.json roundCredits (outcome of a round outside a mission) */
 export const ROUND_CREDIT_KEYS = Object.freeze(['win', 'loss']);
@@ -126,7 +127,8 @@ function cleanRoundCredits(raw, problems) {
  * unknown part ids / factions in levelUnlocks are dropped (with a catalog; without one only the values are checked).
  * Never throws (no data at all = a playable neutral curve, no XP).
  * @returns {{ data: { xp, difficulty, defaultDifficulty, freeTargetsXp, roundCredits: { win, loss },
- *                     levels: { base, exponent, maxLevel, thresholds }, levelUnlocks },
+ *                     levels: { base, exponent, maxLevel, thresholds }, levelUnlocks,
+ *                     skills: [{ id, branch, maxRank, requires, effect: { mod, perRank } }], respecCost },   ([C16] skillData.js)
  *             problems: string[] }}
  */
 export function cleanProgression(raw, catalog = null) {
@@ -141,7 +143,8 @@ export function cleanProgression(raw, catalog = null) {
   if (typeof r.freeTargetsXp !== 'boolean') problems.push('progression: freeTargetsXp missing or not true / false (false)');
   const freeTargetsXp = r.freeTargetsXp === true;
   const roundCredits = cleanRoundCredits(r.roundCredits, problems);   // [C22]
-  return { data: { xp, difficulty, defaultDifficulty, freeTargetsXp, roundCredits, levels, levelUnlocks }, problems };
+  const { skills, respecCost } = cleanSkillData(r.skills, r.respecCost, problems);   // [C16] skillData.js
+  return { data: { xp, difficulty, defaultDifficulty, freeTargetsXp, roundCredits, levels, levelUnlocks, skills, respecCost }, problems };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- XP

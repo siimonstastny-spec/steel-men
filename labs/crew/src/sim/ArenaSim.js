@@ -413,6 +413,7 @@ export class ArenaSim {
         add(a.cooldown); add(a.ammo); add(a.reloadTimer); add(a.alive ? 1 : 0); add(a.trigger ? 1 : 0); add(a.dryLatched ? 1 : 0);
         add(a.swingHeld ? 1 : 0); add(a.beamOn ? 1 : 0); add(a.beamHit);
         add(a.raise); add(a.raiseIdle); add(a.swingTimer); add(a.raiseShot ? 1 : 0);   // [C13] arm raise / wind-up
+        add(a.refillWait); add(a.refillTimer);   // [C54] magazine refill
       }
     }
     for (const b of this.brains) if (b) b.hash(add);

@@ -4,7 +4,7 @@
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js'; // [GFX1] antialias applies to the main renderer after a reload; [GFX2] detected graphics card
 import { confirmBenchmarkStart } from './BenchmarkUi.js'; // [GFX3] "Detect automatically" = the graphics test
-import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, SETTINGS_DEFAULTS, UI_SCALE, UI_SMALL } from '../config.js';
+import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, SETTINGS_DEFAULTS, TESTER, UI_SCALE, UI_SMALL } from '../config.js';
 import { cleanAvatarImage } from '../core/PlayerLabels.js';
 import { pickAvatarData, humanAvatarHtml } from './Avatar.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
@@ -13,6 +13,8 @@ import { KEY_SLOTS, keyLabel } from './SettingsKeybindings.js';
 import { colorPickerHtml, syncColorPicker } from './ColorPicker.js'; // [C1-3]
 import { SettingsDraft,fullscreenAvailable, isFullscreen } from './SettingsDraft.js';
 import { choiceDialog } from './ChoiceDialog.js';
+import { tester } from '../tester/Tester.js'; // [TM1] tester mode: stored games count, export, delete
+import { TesterSettingsSection } from '../tester/TesterUi.js';
 
 const TABS = ['controls', 'audio', 'graphics', 'game'];
 const MOUSE_TAB = 'mouse'; // last vertical tab of Controls (i18n settings.controls.mouse)
@@ -101,6 +103,8 @@ export class SettingsScreen {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onCaptureKey, true);
     if (typeof this.offLanguage === 'function') this.offLanguage();
+    this.testerSection?.dispose(); // [TM1]
+    this.testerSection = null;
     this.#detach();
   }
 
@@ -135,6 +139,8 @@ export class SettingsScreen {
   }
 
   render() {
+    this.testerSection?.dispose(); // [TM1] its host is replaced below
+    this.testerSection = null;
     this.el.innerHTML = `
       <h2>${t('settings.title')}</h2>
       <div class="tabs">${TABS.map((id) =>
@@ -145,6 +151,8 @@ export class SettingsScreen {
         <button class="menu-btn" data-action="back">${t('common.back')}</button>
         <button class="menu-btn primary" data-action="save" ${this.draft.dirty ? '' : 'disabled'}>${t('settings.save')}</button>
       </div>`;
+    const testerHost = this.el.querySelector('[data-role="tester-section"]'); // [TM1] only on the Game tab
+    if (testerHost) this.testerSection = new TesterSettingsSection(testerHost, tester);
   }
 
   #panel() {
@@ -325,6 +333,8 @@ export class SettingsScreen {
       ${this.#check('ui.showClock', t('settings.game.showClock'), s.ui.showClock ?? GAME_CLOCK.defaultVisible)}
       ${this.#hudScaleRows()}
       ${this.#check('ui.preferCombatOnDrag', t('settings.game.preferCombatOnDrag'), s.ui.preferCombatOnDrag ?? SELECTION.preferCombatDefault)}
+      ${this.#check('ui.testerMode', t('settings.game.testerMode'), s.ui.testerMode ?? TESTER.defaultOn)}
+      <div data-role="tester-section"></div>
       <p class="menu-muted small">${t('settings.game.profileNote')}</p>`;
   }
 

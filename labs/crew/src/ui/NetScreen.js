@@ -30,20 +30,26 @@
 //
 // Block C26: Defense (co-op, format 'coop'): 1..maxMechs players on one slot list "Obránci (n/max)", bots yes / no,
 // the difficulty goes to the monsters. Its balance carries balance.defense (data/defense.json) like single player.
+//
+// Block C45: after a match the host reopens the lobby as soon as its match ends (the driver is gone), a client shows
+// "waiting for the host" until the host's reopened state arrives (lobby.waitingForHost) instead of the match's last
+// picture; clients see the difficulty only with bots / in co-op (showsDifficulty); a rebuild of the lobby gives the focus
+// back to the control with the same data-net-field (keyboard / gamepad go on; an open select is still never rebuilt).
 
 import { NET, NET_DIRECTORY, NET_LINK, NET_LOBBY, NET_UI } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { createTransport } from '../net/transports/index.js';
 import { Lobby, LOBBY_ERROR, normalizeCode } from '../net/Lobby.js';
 import { LobbyAnnouncer, LobbyDirectory } from '../net/LobbyDirectory.js';
-import { arenaChoiceLimits, dataFingerprint, fillsBots, isCoop, isSlotList, lobbySlotActive, SETUP_ERROR, slotTeam,
-  startBalance } from '../net/matchSetup.js';
+import { arenaChoiceLimits, dataFingerprint, fillsBots, isCoop, isSlotList, lobbySlotActive, SETUP_ERROR, showsDifficulty,
+  slotTeam, startBalance } from '../net/matchSetup.js';
 import { MATCH_FORMAT, modeLimits, resolveMatch, arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena,
   RANDOM_ARENA } from '../sim/match.js';
 import { arenaDataNow, arenaName, loadArenaData, loadArenasData } from './ArenaDataCache.js';   // [C29a]
 import { PHASE } from '../sim/ArenaSim.js';            // [C26] player notices end with the round
 import { LINK_TEXT } from '../net/LinkWatch.js';
-import { getProgress } from '../core/Profile.js';
+import { getActivePilot, getProgress } from '../core/Profile.js';
+import { pilotSkillState } from '../progression/skills.js';   // [C16] own pilot { name, level, skills } to the lobby
 import { loadLoadoutData } from '../loadout/data.js';
 import { activeUsable } from '../loadout/progress.js';
 import { esc } from './HangarFormat.js';
@@ -138,6 +144,7 @@ export class NetScreen {
     this.dataLoading = null;    // [C26] client: mode whose data is loading after the host changed the mode
     this.dataError = '';
     this.catalog = null;        // workshop catalog (loadouts); null = not loaded / failed (everyone gets default mechs)
+    this.progression = null;    // [C16] cleaned data/progression.json (same loader as the catalog); null = no pilot bonuses
     this.catalogJob = null;
     this.isPublic = NET_DIRECTORY.defaultPublic;   // host: room listed in the public game list
     this.directory = null;      // LobbyDirectory while the menu view is shown
@@ -162,31 +169,50 @@ export class NetScreen {
     this.onFocusOut = () => {
       if (this.renderPending) setTimeout(() => { if (this.renderPending) this.#render(); }, 0);   // focus has moved by then
     };
+    // [C45] focus kept over a rebuild: the field let go after its own change (#onInput) or focused during the rebuild
+    // gets the focus back; that element counts as not in use (#controlInUse) until the player touches it (pointer / key),
+    // so a rebuild never waits on a control nobody operates (and an opened select is still never rebuilt - C21)
+    this.refocusField = '';
+    this.quietFocus = null;
+    this.onTouch = (e) => {
+      if (e.target === this.quietFocus) this.quietFocus = null;
+      this.refocusField = '';   // the player acts again: an old "give it back" must not steal the focus later
+    };
     this.attach(el);
   }
 
   attach(el) {
-    if (this.el) {
-      this.el.removeEventListener('click', this.onClick);
-      this.el.removeEventListener('input', this.onInput);
-      this.el.removeEventListener('change', this.onInput);
-      this.el.removeEventListener('focusout', this.onFocusOut);
-    }
+    if (this.el) this.#detach();
     this.el = el;
     el.addEventListener('click', this.onClick);
     el.addEventListener('input', this.onInput);
     el.addEventListener('change', this.onInput);
     el.addEventListener('focusout', this.onFocusOut);
+    el.addEventListener('pointerdown', this.onTouch, true);   // [C45]
+    el.addEventListener('keydown', this.onTouch, true);
     this.renderedKey = '';
     if (this.isOpen) this.#render();
   }
 
-  /** Shown (also after a match: the lobby is still there, the host reopens it) */
+  #detach() {
+    this.el.removeEventListener('click', this.onClick);
+    this.el.removeEventListener('input', this.onInput);
+    this.el.removeEventListener('change', this.onInput);
+    this.el.removeEventListener('focusout', this.onFocusOut);
+    this.el.removeEventListener('pointerdown', this.onTouch, true);
+    this.el.removeEventListener('keydown', this.onTouch, true);
+  }
+
+  /**
+   * Shown (also after a match: the lobby is still there). [C45] The host reopened it when its match ended (#driverGone;
+   * again here, harmless); a client waits for the host's reopened state (lobby.backFromMatch) and shows that meanwhile.
+   */
   open() {
     this.isOpen = true;
     if (this.inMatch) {
       this.inMatch = false;
       if (this.lobby?.isHost) this.lobby.reopen();
+      else this.lobby?.backFromMatch();
     }
     this.renderedKey = '';
     this.#render();
@@ -204,13 +230,9 @@ export class NetScreen {
     this.#unwatchDriver(null);
     this.#leave();
     this.#syncDirectory();
-    if (this.el) {
-      this.el.removeEventListener('click', this.onClick);
-      this.el.removeEventListener('input', this.onInput);
-      this.el.removeEventListener('change', this.onInput);
-      this.el.removeEventListener('focusout', this.onFocusOut);
-    }
+    if (this.el) this.#detach();
     this.renderPending = false;
+    this.quietFocus = null;
     this.el = null;
   }
 
@@ -229,7 +251,8 @@ export class NetScreen {
       const lobby = await Lobby.host(transport, { name: this.name, mode: data.mode, sizes: [NET_LOBBY.defaultTeamSize,
         NET_LOBBY.defaultTeamSize], loadout: this.#myLoadout(), format: lim?.format ?? MATCH_FORMAT.TEAMS,
         players: ffaPlayers(data.balance, data.mode, choiceLimits(data, data.mode, RANDOM_ARENA)?.range ?? null, null),
-        bots: NET_LOBBY.defaultBots, arena: RANDOM_ARENA });   // [C29a] the map choice starts at Random
+        bots: NET_LOBBY.defaultBots, arena: RANDOM_ARENA,   // [C29a] the map choice starts at Random
+        pilot: this.#myPilot(), pilotBonus: true });         // [C16] pilot bonuses on by default
       if (attempt !== this.attempt) { lobby.dispose(); return; }   // cancelled meanwhile
       this.#enterLobby(lobby);
     } catch (err) {
@@ -246,13 +269,14 @@ export class NetScreen {
       this.#loadCatalog();   // started before the lobby view: Ready stays disabled until the loadout can go to presence
       const transport = await this.#transport();
       if (attempt !== this.attempt) return;
-      const lobby = await Lobby.join(transport, code, { name: this.name, loadout: this.#myLoadout() });
+      const lobby = await Lobby.join(transport, code, { name: this.name, loadout: this.#myLoadout(), pilot: this.#myPilot() });
       if (attempt !== this.attempt) { lobby.dispose(); return; }   // cancelled meanwhile
       this.#enterLobby(lobby);
       // the loadout goes to presence once the catalog is there (Ready waits for the data, so the host has it at start)
       this.#loadCatalog().then(() => {
         if (this.lobby !== lobby) return;
         lobby.setLoadout(this.#myLoadout());
+        lobby.setPilot(this.#myPilot());   // [C16] the level / validated skills need the progression data
         this.#render();
       });
       this.#loadData(lobby.state?.mode ?? NET_LOBBY.netModes[0]).catch((err) => {
@@ -308,6 +332,7 @@ export class NetScreen {
     if (this.catalog) return Promise.resolve(this.catalog);
     this.catalogJob ??= loadLoadoutData().then((d) => {
       this.catalog = d.catalog;
+      this.progression = d.progression ?? null;   // [C16]
       return this.catalog;
     }).catch((err) => {
       console.warn('[crew] net: workshop data not loaded, default mechs', err);
@@ -321,6 +346,22 @@ export class NetScreen {
   #myLoadout() {
     const progress = getProgress();
     return this.catalog && progress?.active && activeUsable(progress, this.catalog) ? progress.active : null;
+  }
+
+  /**
+   * [C16] The active pilot for the lobby: { name, level, skills } (level from XP, skills validated with the progression data),
+   * null without a pilot or before the progression data is loaded (the join sends it again once the data is there)
+   */
+  #myPilot() {
+    const pilot = getActivePilot();
+    if (!pilot || !this.progression) return null;
+    const { level, skills } = pilotSkillState(this.progression, pilot);
+    return { name: pilot.name, level, skills };
+  }
+
+  /** [C16] A pilot level from another peer as shown: capped at the data's maxLevel (a cheat's "lv. 999" shows as the cap) */
+  #shownLevel(level) {
+    return Math.min(level, this.progression?.levels?.maxLevel ?? level);
   }
 
   #enterLobby(lobby) {
@@ -382,22 +423,20 @@ export class NetScreen {
       if (!catalog && start.mechs.some((m) => m.loadout)) {   // the host sent loadouts, our workshop data did not load
         throw Object.assign(new Error('net.error.workshopData'), { i18nKey: 'net.error.workshopData' });
       }
-      const balance = startBalance(data.balance, catalog, start);
+      const balance = startBalance(data.balance, catalog, start, this.progression);   // [C16] + pilot bonuses (start.pilotBonus)
       if (dataFingerprint(balance, arenaData) !== start.dataHash) {
         throw Object.assign(new Error('net.error.dataMismatch'), { i18nKey: 'net.error.dataMismatch' });
       }
       if (this.lobby !== lobby) return;   // left meanwhile
       this.inMatch = true;
-      const res = this.onStart?.({ lobby, start, balance, arenaData,
-        onDriver: (driver) => this.#watchDriver(driver), onDriverGone: (driver) => this.#unwatchDriver(driver) });   // [C7d]
-      res?.catch?.((err) => {   // the arena did not start (the call itself stays synchronous for the host's click)
-        this.inMatch = false;
-        this.error = errorText(err);
-        this.renderedKey = '';
-        this.#render();
-      });
+      // synchronous for the host's click; an arena that fails later comes back through MainMenu.afterArena -> open()
+      this.onStart?.({ lobby, start, balance, arenaData,
+        onDriver: (driver) => this.#watchDriver(driver), onDriverGone: (driver) => this.#driverGone(driver) });   // [C7d], [C45]
     } catch (err) {
       this.inMatch = false;
+      // [C45] the host failed after lobby.start() (state already "started"): reopen, the clients must not wait for a
+      // match that never ran
+      if (lobby?.isHost && this.lobby === lobby) lobby.reopen();
       this.error = errorText(err);
       if (this.isOpen) { this.renderedKey = ''; this.#render(); }
     }
@@ -410,7 +449,8 @@ export class NetScreen {
     // [C29a] the round's map: Random is decided anew on every start (each rematch from the lobby), outside the simulation
     const arena = pickArena(this.data.balance, lobby.state.mode, lobby.state.arena, Math.random);
     const arenaData = arena ? arenaDataNow(arena) : null;
-    const res = arenaData ? lobby.start({ balance: this.data.balance, arenaData, arena, catalog: this.catalog, round })
+    const res = arenaData ? lobby.start({ balance: this.data.balance, arenaData, arena, catalog: this.catalog, round,
+      progression: this.progression })   // [C16] pilots checked and their bonuses built by the host
       : { error: SETUP_ERROR.arena };
     if (res.error) { this.error = t(res.error); this.renderedKey = ''; this.#render(); }
   }
@@ -511,8 +551,12 @@ export class NetScreen {
     const st = this.lobby?.state;
     if (!this.lobby?.isHost || !st || st.started) return null;
     const n = st.slots.filter((s) => s.peerId && lobbySlotActive(st, s.slot)).length;
-    if (isSlotList(st)) return { code: st.code, host: this.lobby.name, mode: st.mode, f: st.format, a: st.players, b: 0, n };   // [C20] [C26]
-    return { code: st.code, host: this.lobby.name, mode: st.mode, f: MATCH_FORMAT.TEAMS, a: st.sizes[0], b: st.sizes[1], n };
+    // [C16] the list shows the host's pilot name and level (lv), else the lobby name without a level
+    const pilot = this.lobby.pilot?.name ? this.lobby.pilot : null;
+    const host = pilot?.name || this.lobby.name;
+    const lv = pilot?.level ?? 0;
+    if (isSlotList(st)) return { code: st.code, host, mode: st.mode, f: st.format, a: st.players, b: 0, n, lv };   // [C20] [C26]
+    return { code: st.code, host, mode: st.mode, f: MATCH_FORMAT.TEAMS, a: st.sizes[0], b: st.sizes[1], n, lv };
   }
 
   /** Host: announce a public room while its lobby is open (not during a match, not when private) */
@@ -537,7 +581,7 @@ export class NetScreen {
     }
     if (!want || !this.announcer) return;
     const i = this.#announceInfo();
-    const sig = i ? `${i.host}|${i.mode}|${i.f}|${i.a}|${i.b}|${i.n}` : '';
+    const sig = i ? `${i.host}|${i.mode}|${i.f}|${i.a}|${i.b}|${i.n}|${i.lv}` : '';
     if (sig !== this.annSig) { this.annSig = sig; this.announcer.update(); }
   }
 
@@ -581,8 +625,13 @@ export class NetScreen {
   #onInput(e) {
     this.#applyInput(e);
     // [C21] a choice made (select closed, slider released): let go of the focus so a rebuild held back while the
-    // control was in use (#controlInUse) runs now and shows the new options
-    if (e.type === 'change' && (e.target.tagName === 'SELECT' || e.target.type === 'range')) e.target.blur?.();
+    // control was in use (#controlInUse) runs now and shows the new options; [C45] the rebuild gives it back (#restoreFocus)
+    if (e.type === 'change' && (e.target.tagName === 'SELECT' || e.target.type === 'range')) {
+      const field = e.target.dataset?.netField ?? '';
+      e.target.blur?.();
+      if (this.renderPending) this.refocusField = field;   // rebuilt on the focusout: #render gives the focus back
+      else this.#restoreFocus(field);   // nothing held back: back at once (a later rebuild keeps it, it is not "in use")
+    }
   }
 
   #applyInput(e) {
@@ -607,6 +656,7 @@ export class NetScreen {
     else if (f === 'arena') this.#setArena(v);                     // [C29a]
     else if (f === 'players') lobby.setOptions({ players: Number(v) });
     else if (f === 'bots') lobby.setOptions({ bots: e.target.checked === true });
+    else if (f === 'noPilotBonus') lobby.setOptions({ pilotBonus: e.target.checked !== true });   // [C16] "no pilot bonuses"
   }
 
   // ---------------------------------------------------------------- render
@@ -614,7 +664,7 @@ export class NetScreen {
   #render() {
     if (!this.el || !this.isOpen) return;
     let html;
-    if (this.view === VIEW.LOBBY && this.lobby?.state) html = this.#lobbyHtml();
+    if (this.view === VIEW.LOBBY && this.lobby?.state) html = this.lobby.waitingForHost ? this.#waitHostHtml() : this.#lobbyHtml();   // [C45]
     else if (this.view === VIEW.BUSY) html = this.#busyHtml();
     else html = this.#menuHtml();
     if (html !== this.renderedKey) {   // unchanged (the lobby state is republished periodically): keep the DOM
@@ -622,10 +672,13 @@ export class NetScreen {
       // a view change (lobby -> menu ...) always rebuilds
       if (this.view === this.renderedView && this.#controlInUse()) this.renderPending = true;
       else {
+        const field = this.#focusedField() || this.refocusField;   // [C45] read before the old DOM goes
+        this.refocusField = '';
         this.renderedKey = html;
         this.renderedView = this.view;
         this.renderPending = false;
         this.el.innerHTML = html;
+        this.#restoreFocus(field);
       }
     }
     this.#patchLinks();
@@ -633,11 +686,33 @@ export class NetScreen {
     this.#renderList();
   }
 
-  /** [C21] Is a form control of this screen focused (open select, slider drag, typing)? Checkboxes act at once. */
+  /**
+   * [C21] Is a form control of this screen focused (open select, slider drag, typing)? Checkboxes act at once.
+   * [C45] The control the focus was given back to (#restoreFocus) is not in use until the player touches it.
+   */
   #controlInUse() {
     const a = this.el.ownerDocument?.activeElement;
-    if (!a || !this.el.contains(a)) return false;
+    if (!a || !this.el.contains(a) || a === this.quietFocus) return false;
     return a.tagName === 'SELECT' || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'checkbox');
+  }
+
+  /** [C45] data-net-field of the focused control of this screen ('' = none) */
+  #focusedField() {
+    const a = this.el.ownerDocument?.activeElement;
+    return a && a !== this.el && this.el.contains(a) ? (a.dataset?.netField ?? '') : '';
+  }
+
+  /**
+   * [C45] After a rebuild: the focus back on the control with the same data-net-field (not opened, no scroll) - the host
+   * goes on with the keyboard / gamepad after its own change. Nothing when the new view has no such control.
+   */
+  #restoreFocus(field) {
+    this.quietFocus = null;
+    if (!field) return;
+    const el = this.el.querySelector(`[data-net-field="${field}"]`);
+    if (!el || el.disabled) return;
+    el.focus({ preventScroll: true });
+    if (this.el.ownerDocument?.activeElement === el) this.quietFocus = el;
   }
 
   /** [C21] Link texts of the lobby rows (ping / via change every probe) written into their own spans, no rebuild */
@@ -673,7 +748,8 @@ export class NetScreen {
     else if (entries.length === 0) status = t(state === 'connecting' ? 'net.list.connecting' : 'net.list.empty');
     const rows = entries.map((e) => {
       const mode = shortModeName(e.mode);   // [C20] "FFA 3/6"
-      const host = e.host || t('net.list.unnamed');
+      // [C16] "name · lv. N" when the host announced its pilot's level
+      const host = e.host ? (e.lv > 0 ? t('net.lobby.pilot', { name: e.host, level: this.#shownLevel(e.lv) }) : e.host) : t('net.list.unnamed');
       const note = !e.compatible ? t('net.list.incompatible') : (e.full ? t('net.list.full') : '');
       const can = e.compatible && !e.full;
       // [C20] "FFA 3/6", [C26] "Obrana 2/4"
@@ -739,14 +815,18 @@ export class NetScreen {
       const tags = [];
       if (s.peerId === st.hostId) tags.push(t('net.lobby.host'));
       if (me) tags.push(t('net.lobby.you'));
-      const name = s.peerId ? `${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}`
+      // [C16] the player's pilot: "Kapitán · úr. 7" under the name (level 0 = no pilot / older data)
+      const pilot = s.peerId && s.level > 0
+        ? `<small class="net-pilot">${esc(t('net.lobby.pilot', { name: s.pilotName || '-', level: this.#shownLevel(s.level) }))}</small>` : '';
+      const name = s.peerId ? `${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}${pilot}`
         : esc(t(bots ? 'net.lobby.bot' : 'net.lobby.empty'));   // [C20] bots off: a free slot stays empty
       const ready = s.peerId ? (s.ready ? t('net.lobby.ready') : t('net.lobby.notReady')) : '';
       // [C7d] the host's probe of this player; [C21] its text is patched into the span (#patchLinks), not part of the
       // html compared for a rebuild - pings change every probe and a rebuild closed an open select
       const link = s.peerId && s.peerId !== st.hostId ? `<span data-net-link="${s.slot}"></span>` : '';
       const move = host && s.peerId && !ffa ? `<button class="menu-btn" data-net="move" data-peer="${esc(s.peerId)}">${t('net.lobby.move')}</button>` : '';
-      return `<div class="setting-row"><span>${name}</span><span class="menu-muted">${esc(ready)}${link}</span>${move}</div>`;
+      // [C45] net-slot: own row layout (menu.css), the "Other team" button stays inside the card
+      return `<div class="setting-row net-slot"><span>${name}</span><span class="menu-muted">${esc(ready)}${link}</span>${move}</div>`;
     };
     // [C21] humans / active slots per list ("Tým B (1/1)"): a full team shows why it has no free slot
     const count = (list) => ` (${list.filter((s) => s.peerId).length}/${list.length})`;
@@ -788,11 +868,18 @@ export class NetScreen {
     const botsRow = host && !st.started
       ? `<label class="setting-row check"><input type="checkbox" data-net-field="bots"${bots ? ' checked' : ''}><span>${t('net.lobby.bots')}</span></label>`
       : (bots ? '' : `<p class="menu-muted">${t('net.lobby.noBots')}</p>`);
+    // [C16] host option "no pilot bonuses" (default off = the pilots' skills apply); clients see a note when it is on
+    const bonusOn = st.pilotBonus !== false;
+    const pilotRow = host && !st.started
+      ? `<label class="setting-row check"><input type="checkbox" data-net-field="noPilotBonus"${bonusOn ? '' : ' checked'}><span>${t('net.lobby.noPilotBonus')}</span></label>`
+      : (bonusOn ? '' : `<p class="menu-muted">${t('net.lobby.noPilotBonusOn')}</p>`);
     const levels = d ? Object.keys(d.balance.ai?.difficulty ?? {}) : [];
     const diffName = (id) => t(`menu.difficulty.${id}`);
     // [C26] clients see it read-only: the host's choice, else the mode's default (what the match will run with; in
-    // Defense it also sets the monsters and the XP multiplier)
-    const shownDiff = st.difficulty ?? (d && d.mode === st.mode ? d.balance.modes?.[st.mode]?.difficulty : null) ?? null;
+    // Defense it also sets the monsters and the XP multiplier); [C45] only with bots or in co-op (showsDifficulty) - the
+    // host keeps its select (it also drives the AI that takes over a player who left)
+    const shownDiff = showsDifficulty(st)
+      ? st.difficulty ?? (d && d.mode === st.mode ? d.balance.modes?.[st.mode]?.difficulty : null) ?? null : null;
     const difficulty = host && levels.length > 0
       ? `<label class="setting-row"><span>${t('net.lobby.difficulty')}</span><select data-net-field="difficulty">${levels.map((id) =>
         `<option value="${esc(id)}"${id === (st.difficulty ?? d.balance.modes?.[st.mode]?.difficulty) ? ' selected' : ''}>${esc(diffName(id))}</option>`).join('')}</select></label>`
@@ -824,6 +911,7 @@ export class NetScreen {
       ${map}
       ${teams}
       ${botsRow}
+      ${pilotRow}
       ${difficulty}
       ${visibility}
       ${mech}
@@ -833,6 +921,20 @@ export class NetScreen {
         <button class="menu-btn" data-net="leave">${t('net.lobby.leave')}</button>
         ${action}
       </div>
+      ${this.#errorHtml()}`;
+  }
+
+  /**
+   * [C45] Client back from a match before the host reopened the lobby (lobby.waitingForHost): the room code, the wait and
+   * Leave - not the match's last picture (started, old slots). The host's reopened state brings the lobby back.
+   */
+  #waitHostHtml() {
+    return `
+      <h2>${t('net.menu.title')}</h2>
+      <p class="row-label">${t('net.menu.code')}</p>
+      <p class="net-room-code" data-net-code style="${ROOM_CODE_STYLE}">${esc(this.lobby.state.code)}</p>
+      <p class="menu-muted" role="status">${t('net.status.waiting')}</p>
+      <div class="menu-actions"><button class="menu-btn" data-net="leave">${t('net.lobby.leave')}</button></div>
       ${this.#errorHtml()}`;
   }
 
@@ -899,7 +1001,16 @@ export class NetScreen {
     });
   }
 
-  /** The driver is gone (NetArena dispose: net.onDriverGone) or the screen is disposed (driver null = any) */
+  /**
+   * [C45] The arena's network driver is gone (NetArena dispose: net.onDriverGone) = the match is over. The host reopens
+   * the lobby at once (the clients get the new state whenever the host's menu shows this screen), then the link message goes.
+   */
+  #driverGone(driver) {
+    if (driver?.isHost && this.inMatch && this.lobby?.isHost && !this.lobby.disposed) this.lobby.reopen();
+    this.#unwatchDriver(driver);
+  }
+
+  /** The driver is gone (#driverGone) or the screen is disposed (driver null = any) */
   #unwatchDriver(driver) {
     const w = this.linkWatch;
     if (!w || (driver && w.driver !== driver)) return;

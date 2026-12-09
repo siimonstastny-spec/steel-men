@@ -133,7 +133,7 @@ export class ModelLibrary {
   /**
    * [C28] Loads the model pieces of the map piece catalog (data/mapPieces.json): entries = [{ file, root }] (files under
    * `dir`). Resolves to a Map `${file}|${root}` -> { file, root, parts: [{ geometry, material, matrix (in the root's own
-   * frame), glow }] } of what loaded; a missing file / root is logged (console.warn) and left out. Never rejects.
+   * frame), glow, path (node names from the mesh up to the root, [C53] catalog `lift`) }] } of what loaded; a missing file / root is logged (console.warn) and left out. Never rejects.
    */
   async loadMapPieces(dir, entries) {
     const files = [...new Set(entries.map((e) => e.file))];
@@ -154,7 +154,10 @@ export class ModelLibrary {
       const parts = [];
       for (const mesh of meshes) {
         if (Array.isArray(mesh.material)) continue;   // the RTS map GLBs have one material per primitive
-        parts.push({ geometry: mesh.geometry, material: mesh.material,
+        // [C53] node names from the mesh up to (not incl.) the root: catalog `lift` raises a named node (MapPieceWorld)
+        const path = [];
+        for (let o = mesh; o && o !== root; o = o.parent) path.push(o.name);
+        parts.push({ geometry: mesh.geometry, material: mesh.material, path,
           matrix: new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld),
           glow: isGlowMaterial(mesh.material) && !mesh.material.userData?.detailAtlas });   // atlas facades are no glow parts
       }

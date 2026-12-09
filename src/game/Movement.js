@@ -8,6 +8,67 @@ import { terrainClassOf, unitTerrainFactor } from './TerrainTypes.js';
 
 const DEG = Math.PI / 180;
 const MOVED = new Set();     // scratch of resolveCollisions (cleared at the start and the end of each call)
+
+// [PERF1] Spatial hash of resolveCollisions (recycled; typed arrays grow by doubling, never shrink).
+// Cell = MOVEMENT.collisionCellFactor × the largest unit radius of the call, so every touching pair lies in neighbouring
+// cells even after the pushes earlier in the same call. Buckets: head per hash slot, next per unit (linked lists).
+const COLL_HASH_SIZE = 4096;             // hash slots (power of two, masked)
+const COLL_HASH_X = 73856093;            // spatial hash primes (Teschner et al.) – not tuning values
+const COLL_HASH_Z = 19349663;
+const COLL = {
+  head: new Int32Array(COLL_HASH_SIZE),
+  next: new Int32Array(64),
+  cx: new Int32Array(64),
+  cz: new Int32Array(64),
+  cand: new Int32Array(64),
+  cell: 1,
+};
+
+function collHash(cx, cz) { return (Math.imul(cx, COLL_HASH_X) ^ Math.imul(cz, COLL_HASH_Z)) & (COLL_HASH_SIZE - 1); }
+
+function buildCollisionGrid(units) {
+  const n = units.length;
+  if (COLL.next.length < n) {
+    let cap = COLL.next.length;
+    while (cap < n) cap *= 2;
+    COLL.next = new Int32Array(cap); COLL.cx = new Int32Array(cap); COLL.cz = new Int32Array(cap); COLL.cand = new Int32Array(cap);
+  }
+  let maxR = 0;
+  for (let i = 0; i < n; i++) maxR = Math.max(maxR, units[i].radius ?? 0);
+  const cell = Math.max(MOVEMENT.collisionMinCell, maxR * MOVEMENT.collisionCellFactor);
+  COLL.cell = cell;
+  COLL.head.fill(-1);
+  // Inserted from the last unit to the first: every bucket list is then in ascending index order
+  for (let i = n - 1; i >= 0; i--) {
+    const p = units[i].position;
+    const cx = Math.floor(p.x / cell), cz = Math.floor(p.z / cell);
+    COLL.cx[i] = cx; COLL.cz[i] = cz;
+    const h = collHash(cx, cz);
+    COLL.next[i] = COLL.head[h];
+    COLL.head[h] = i;
+  }
+  return COLL;
+}
+
+// Indices j > i of the units in the 3×3 cells around unit i into COLL.cand, ascending; returns their count
+function collisionPartners(i, g) {
+  const cand = g.cand;
+  let count = 0;
+  const ci = g.cx[i], cj = g.cz[i];
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = ci + dx, z = cj + dz;
+      for (let j = g.head[collHash(x, z)]; j >= 0; j = g.next[j]) {
+        if (j <= i || g.cx[j] !== x || g.cz[j] !== z) continue; // (another cell in the same slot)
+        // insertion into the sorted list (short lists)
+        let k = count++;
+        while (k > 0 && cand[k - 1] > j) { cand[k] = cand[k - 1]; k--; }
+        cand[k] = j;
+      }
+    }
+  }
+  return count;
+}
 const IGNORE = [];           // scratch of followPath: [unit, ...ignore], read by findPath / shapesFor at once
 const FIND_OPTS = {          // scratch options of followPath's findPath call (findPath only destructures them)
   radius: 0, ignore: IGNORE, crossRift: false, flyRange: 0, flyPenalty: 0, hopRange: 0, hopPenalty: 0, body: null,
@@ -23,18 +84,23 @@ const FIND_OPTS = {          // scratch options of followPath's findPath call (f
 export function resolveCollisions(units, world) {
   const moved = MOVED;
   moved.clear();
+  const grid = buildCollisionGrid(units); // [PERF1] only pairs in neighbouring cells (was every pair: O(n²))
+  const cand = COLL.cand;
   for (let i = 0; i < units.length; i++) {
     const a = units[i];
     if (a.inFlight) continue; // [R2] jet flight – nobody collides with it until it lands
-    for (let j = i + 1; j < units.length; j++) {
-      const b = units[j];
+    // [PERF1] partners j > i from the 3×3 cells around a, ascending = the same pair order as the old full loop
+    const count = collisionPartners(i, grid);
+    for (let k = 0; k < count; k++) {
+      const b = units[cand[k]];
       if (b.inFlight) continue;
       if (Boolean(a.airborne) !== Boolean(b.airborne)) continue; // [N7] aircraft collide only with aircraft
       let dx = b.position.x - a.position.x;
       let dz = b.position.z - a.position.z;
-      let dist = Math.hypot(dx, dz);
       const minDist = contactDistance(a, b); // [W7] mech shoulders vs mechs / tall units, legs vs the rest
-      if (dist >= minDist) continue;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minDist * minDist) continue; // [PERF1] squared test first (no square root for distant pairs)
+      let dist = Math.sqrt(d2);
       if (dist < MOVEMENT.overlapEpsilon) { // exactly on top of each other – pick a random direction
         const angle = world.rng.angle(); // seeded (lockstep determinism)
         dx = Math.cos(angle); dz = Math.sin(angle); dist = 1;
@@ -227,8 +293,12 @@ function groundPath(unit, order, goal, ignore, dt) {
   let plan = order.nav;
   const goalMoved = plan ? Math.hypot(goal.x - plan.planned.x, goal.z - plan.planned.z) : Infinity;
   if (plan) plan.timer -= dt;
-  const replan = !plan || plan.version !== nav.version
-    || (plan.timer <= 0 && goalMoved >= PATHFINDING.repathMoveThreshold);
+  let replan = !plan || (plan.timer <= 0 && goalMoved >= PATHFINDING.repathMoveThreshold);
+  // [PERF1] only outdated by an obstacle change: within the tick's re-plan budget (NavGrid.takeReplan), else the old path
+  if (!replan && plan.version !== nav.version) {
+    replan = nav.takeReplan(plan.staleTicks ?? 0);
+    if (!replan) plan.staleTicks = (plan.staleTicks ?? 0) + 1;
+  }
   if (replan) {
     const opts = FIND_OPTS;
     opts.radius = unit.radius; opts.ignore = ignoreList(unit, ignore); opts.crossRift = canCrossRift(unit);
@@ -250,6 +320,7 @@ function groundPath(unit, order, goal, ignore, dt) {
       goal: Math.hypot(res.goal.x - goal.x, res.goal.z - goal.z) < PATHFINDING.goalTolerance ? null : res.goal,
       planned: { x: goal.x, z: goal.z },
       version: nav.version,
+      staleTicks: 0, // [PERF1] ticks this plan waited for the re-plan budget after a version bump
       timer: PATHFINDING.repathInterval,
     };
     order.best = undefined; // path length may jump after re-planning – restart the progress check

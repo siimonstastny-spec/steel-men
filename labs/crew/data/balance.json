@@ -5,7 +5,7 @@
     "targets": { "arena": "targets", "playerMech": "standard", "targets": true, "roundEndDelay": 2 },
     "duel": {
       "arena": "duel",
-      "arenas": ["duel", "district7"],
+      "arenas": ["duel", "district7", "veil", "node", "red_mine", "anchorage", "vault"],
       "playerMech": "standard",
       "enemyMech": "gunner",
       "enemyMechs": ["gunner", "brawler", "lancer"],
@@ -22,7 +22,7 @@
     "ffa": {
       "_comment": "Block C20: free for all - every mech on its own, the last one standing wins (no respawn). format 'ffa' (duel = 'teams'); maxMechs = most mechs in a round (slots, phone performance), minMechs = fewest; enemies = bots beside the player without options.mechs (tests, offline); spawns from the arena's ffaSpawns. roundTimeLimit (s, also duel; 0 = none) applies to network team / free-for-all rounds only (single player vs. AI unchanged): then the FFA mech standing with the most kills wins (tie: more damage dealt), a team match the team with more mechs standing (tie: more HP left).",
       "arena": "duel",
-      "arenas": ["duel", "district7"],
+      "arenas": ["duel", "district7", "veil", "node", "red_mine", "anchorage", "vault"],
       "format": "ffa",
       "playerMech": "standard",
       "enemyMechs": ["gunner", "brawler", "lancer", "standard"],
@@ -137,6 +137,13 @@
     "lowerSeconds": 0.4,
     "raiseSeconds": { "rapid": 0.18, "projectile": 0.22, "missile": 0.25, "melee": 0.2, "laser": 0.15 },
     "windupSeconds": { "melee": 0.22 }
+  },
+  "magazineRefill": {
+    "_comment": "[C54] User 2026-12-09: a weapon with a magazine refills itself step by step while it does not fire. delaySeconds after the arm's last shot (real time) the magazine gains one step per interval: 1 round, or for a magazine above largeMagazineAbove round(magazine x largeStepFraction) rounds (min 1; the last step only up to full). Interval = reloadTime x (step / magazine) / rateFactor, scaled by fireRateFactor like the full reload. A shot restarts the delay (a started step is lost). An empty magazine still reloads fully (reloadTime) and does not refill during that. A weapon may set \"refill\": false. Missing section = no refill.",
+    "delaySeconds": 2,
+    "rateFactor": 0.5,
+    "largeMagazineAbove": 12,
+    "largeStepFraction": 0.1
   },
   "weapons": {
     "autocannon": {

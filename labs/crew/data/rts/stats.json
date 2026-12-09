@@ -170,10 +170,10 @@
   "races": {
     "X": {
       "name": "Earth",
-      "description": "Všestranná frakce: rakety, štíty, opravy a detekce. Vyrábí rychleji.",
+      "description": "Všestranná frakce: rakety, štíty, opravy a detekce. Vyrovnaná cena i výroba, rychlejší výzkum.",
       "descriptionKey": "race.X.description",
       "uiColor": { "primary": "#3a7bd5", "accent": "#8cc4ff", "neon": "#3ea6ff" },
-      "modifiers": { "buildTime": 0.9, "researchTime": 0.9, "hp": 1.06 },
+      "modifiers": { "researchTime": 0.9, "hp": 1.06 },
       "exclusive": {
         "partSets": ["DrunkMissile", "PowerShield", "ForceField", "SelfRepair", "JetPack",
                      "KatanaSword", "Shield", "Armor",
@@ -190,10 +190,10 @@
     },
     "Y": {
       "name": "Mars",
-      "description": "Těžký pancíř, boj zblízka a těžké dělostřelectvo. Odolná, ale pomalejší.",
+      "description": "Stroje ze svařovaného šrotu: těžký pancíř, boj zblízka a těžké dělostřelectvo. Levná a odolná, hlavně proti fyzickým zbraním, ale vyrábí pomalu.",
       "descriptionKey": "race.Y.description",
       "uiColor": { "primary": "#c0392b", "accent": "#ff9a6b", "neon": "#ff3b30", "frameFilter": "hue-rotate(150deg) saturate(1.4)" },
-      "modifiers": { "hp": 1.07, "armor": 1.05, "moveSpeed": 0.95 },
+      "modifiers": { "hp": 1.12, "damageTaken": { "physical": 0.9 }, "moveSpeed": 0.95, "cost": 0.85, "buildTime": 1.4 },
       "exclusive": {
         "partSets": ["Armor", "HTHupgrade", "Howitzer",
                      "HammerHand", "Shield", "GattlingGun", "CarpetBomb",
@@ -210,10 +210,10 @@
     },
     "Z": {
       "name": "Venus",
-      "description": "Rychlost, energetické zbraně, maskování a omráčení. Rychlá, ale křehčí.",
+      "description": "Vyspělá elegantní technika: rychlost, energetické zbraně, maskování a omráčení. Dražší a pomalejší výroba, odolná proti energetickým zbraním.",
       "descriptionKey": "race.Z.description",
       "uiColor": { "primary": "#8a4fd0", "accent": "#5fd39a", "neon": "#b84dff", "frameFilter": "hue-rotate(65deg) saturate(1.5)", "panelTop": "rgba(38, 84, 56, 0.93)", "panelBottom": "rgba(20, 52, 34, 0.93)" },
-      "modifiers": { "hp": 0.92, "moveSpeed": 1.1, "acceleration": 1.1 },
+      "modifiers": { "hp": 1.08, "damageTaken": { "energy": 0.9 }, "moveSpeed": 1.1, "acceleration": 1.1, "cost": 1.08, "buildTime": 1.2 },
       "exclusive": {
         "partSets": ["HighSpeed", "Camo", "EMP", "Armor",
                      "ElectroGrip", "PlasmaCannon", "EnergyShield",
@@ -230,10 +230,10 @@
     },
     "W": {
       "name": "Mercury",
-      "description": "Mezi Marsem a Venuší: vyvážená frakce, laserová technologie (vlastní modely zatím nahrazeny).",
+      "description": "Chudá frakce s laserovou technologií: levná a rychlá výroba, ale nekvalitní práce – méně HP a slabší pancíř.",
       "descriptionKey": "race.W.description",
       "uiColor": { "primary": "#e8a21a", "accent": "#ffd75e", "neon": "#ffb62e", "frameFilter": "hue-rotate(185deg) saturate(1.5)", "panelTop": "rgba(92, 62, 14, 0.93)", "panelBottom": "rgba(58, 38, 8, 0.93)" },
-      "modifiers": { "hp": 1.01, "armor": 1.025, "moveSpeed": 1.025, "acceleration": 1.05 },
+      "modifiers": { "hp": 0.85, "armor": 0.8, "moveSpeed": 1.025, "acceleration": 1.05, "cost": 0.92, "buildTime": 0.85 },
       "modelRace": "X",
       "exclusive": {
         "partSets": ["Laser", "SniperLaser", "Recon:torso",

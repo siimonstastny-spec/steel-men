@@ -80,7 +80,14 @@
       Kosmetika:
       <label><input type="radio" name="cosmetics" value="all" checked> vše z data/cosmetics.json</label>
       <label><input type="radio" name="cosmetics" value="none"> nic</label>
-      <div class="muted">Dovednosti: zatím žádné (skills: {}, blok C16 ještě není). Úspěchy: v kódu nejsou.</div>
+      <div class="muted">Úspěchy: v kódu nejsou.</div>
+    </fieldset>
+    <fieldset>
+      <legend>Dovednosti (blok C16)</legend>
+      <label><input type="radio" name="skills" value="none" checked> nic utraceno (všechny body volné)</label>
+      <label><input type="radio" name="skills" value="spread"> rozdělit rovnoměrně (po bodu do každé dovednosti)</label>
+      <label><input type="radio" name="skills" value="fill"> naplno po řadě (dovednost po dovednosti do maxima)</label>
+      <div class="muted">Bodů je úroveň − 1; rozdělení jde přes pravidla hry (maxRank, requires), hra je nezmění.</div>
     </fieldset>
   </form>
 

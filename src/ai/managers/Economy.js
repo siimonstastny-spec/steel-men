@@ -4,7 +4,7 @@
 import { AI, AI_BASE } from '../../config.js';
 import { getStats, unitStats } from '../../data/Stats.js';
 import { PRIORITY, dist, isIdle, posOf, nearest, affordsAbove, add } from '../util.js';
-import { fullPopulation, resolveStructure, resolveVehicle, vehicleMatches, structureMatches, buildableStructures, producibleVehicles, merge, STRUCTURE_ROLES } from '../AiData.js';
+import { fullPopulation, resolveStructure, resolveVehicle, vehicleMatches, structureMatches, buildableStructures, producibleVehicles, merge, STRUCTURE_ROLES, productionLines } from '../AiData.js';
 import { checkRules } from '../../game/commands/buildCommands.js';
 import { plannedPower, powerGap } from '../power.js';
 import { techOf } from './Tech.js';
@@ -358,7 +358,8 @@ export class EconomyManager {
     for (const b of cfg.builds) {
       if (active >= parallel) return;
       if (own.building.some((s) => structureMatches(b.build, s.unitId))) continue;
-      const max = Math.min(b.max ?? 0, b.maxKey ? (ai.diff[b.maxKey] ?? Infinity) : Infinity);
+      // [FP1] production lines × the race's build time factor (slower production → more lines from the unused ore)
+      const max = productionLines(Math.min(b.max ?? 0, b.maxKey ? (ai.diff[b.maxKey] ?? Infinity) : Infinity), b.build, ai.race);
       const owned = ai.construction?.ownedCount(b.build) ?? 0;
       if (owned >= max || wants.some((w) => w.value === b.build && w.count > owned)) continue;
       const id = resolveStructure(b.build, ai.race, ai.teamUnlocks);

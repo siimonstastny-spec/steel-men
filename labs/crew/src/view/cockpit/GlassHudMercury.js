@@ -81,7 +81,7 @@ export class GlassHudMercury extends GlassHud {
   }
 
   /** Prism centre x in drawing units */
-  prismX() { return this.W * this.cfg.prism.xW + this.cfg.prism.dxC; }
+  prismX() { return this.W * this.cfg.prism.xW + this.cfg.prism.dxC + this.energyShift(); }   // [C46 QA]
 
   /** Hit area: a square around the prism (CSS px, before the HUD size: the base applies it, C38) */
   layoutTri() {
@@ -151,17 +151,16 @@ export class GlassHudMercury extends GlassHud {
     this.drawTape(cx, glow);
 
     // [C38] left side (heat slats + prism + speed ladder) and right side (shield slats + armour + radar), each scaled
-    // around its slat column at scale.anchorY
-    const ay = g.scale.anchorY;
+    // around its slat column at scale.anchorY ([C46] moved / scaled by the fit: sideGroup)
     const Hc = g.heat;
-    this.group(this.sideX(-1), ay);
+    this.sideGroup(-1);
     const hx = W * Hc.xW;
     this.slats(hx, 1, v.heat, v.hot ? g.red : g.hot);
     this.label(v.hot ? this.text.overheat : this.text.heat, hx + Hc.labelDx, Hc.labelY, g.fontSize, v.hot ? g.red : glow);
     if (aim.energy) this.drawPrism(aim.energy, glow);
     this.drawSpeed(glow);
 
-    this.group(this.sideX(1), ay);
+    this.sideGroup(1);
     const rx = W * (1 - Hc.xW);
     this.slats(rx - Hc.w, -1, v.sh, glow);
     this.label(this.text.shield, rx - Hc.labelDx, Hc.labelY, g.fontSize, glow);
@@ -176,7 +175,7 @@ export class GlassHudMercury extends GlassHud {
       const state = sig % 4;
       const w = arm.weapon;
       const x = cx + (arm.mount.index === 0 ? -1 : 1) * W * Wp.dxW;
-      this.group(x, Wp.y);   // [C38] around its own centre
+      this.group(x, Wp.y, this.sc, x, Wp.y + this.armDy);   // [C38] around its own centre ([C46 QA] raised over the targets)
       const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
         : w.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
       this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red);
@@ -293,7 +292,7 @@ export class GlassHudMercury extends GlassHud {
   drawSpeed(glow) {
     const ctx = this.ctx, g = this.cfg, S = g.speed;
     const p = this.sim.player;
-    const x0 = this.W * S.xW + S.dxC, y = S.y, st = S.w / S.n;
+    const x0 = this.W * S.xW + S.dxC + this.energyShift(), y = S.y, st = S.w / S.n;   // [C46 QA] moves with the prism
     const share = p.def.sprintSpeed > 0 ? Math.min(1, Math.abs(p.speed) / p.def.sprintSpeed) : 0;
     for (let i = 0; i < S.n; i++) {
       const x = x0 + i * st;
@@ -308,7 +307,7 @@ export class GlassHudMercury extends GlassHud {
   drawArmor(glow) {
     const ctx = this.ctx, g = this.cfg, A = g.armor, sm = this.schem;
     const k = Math.min(A.size / (sm.maxX - sm.minX), A.size / sm.maxY);
-    const cx = this.W * A.xW + A.dxC;
+    const cx = this.W * A.xW + A.dxC - this.shieldShift();   // [C46 QA] moves with the radar
     const x0 = cx - ((sm.maxX - sm.minX) * k) / 2;
     const y0 = A.y - (sm.maxY * k) / 2;
     const parts = this.sim.player.def.parts;
@@ -333,7 +332,7 @@ export class GlassHudMercury extends GlassHud {
   drawRadar(torsoYaw, glow) {
     const ctx = this.ctx, g = this.cfg, S = g.sonar;
     const sim = this.sim, p = sim.player;
-    const x = this.W * S.xW + S.dxC, y = S.y, r = S.r;
+    const x = this.W * S.xW + S.dxC - this.shieldShift(), y = S.y, r = S.r;   // [C46 QA] off the shield label
     ctx.globalAlpha = g.opacity * S.wedgeAlpha;
     ctx.beginPath();
     ctx.moveTo(x, y); ctx.lineTo(x, y - r); ctx.lineTo(x + r / 2, y - r / 2);

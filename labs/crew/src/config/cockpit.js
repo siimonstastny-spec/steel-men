@@ -374,6 +374,12 @@ export const COCKPIT_MASK = {
   earScaleNarrow: 0.8,           // ears at W <= earNarrowW (4:3 at touchScale 1), full size from earWideW (16:9) ...
   earNarrowW: 4 / 3,
   earWideW: 16 / 9,              // ... linear in between (no jump while the window resizes)
+  // [C46] measured in mask_console.glb (dev/hud-levels.html checks both): ear_L / R disc radius around its centre (u, at
+  // ear scale 1; the stats panel keeps clear of the left ear) and the joystick's reach above its foot (lever_legs /
+  // lever_torso subtree top - node origin, u; computeControlLayout keeps the foot low enough that the top stays within
+  // COCKPIT_CONSOLE.sideHeight)
+  earRadius: 0.184,
+  leverReach: 0.112,
   maxTop: 0.23,                  // mask_side top edge at the screen corner (u)
   missileLights: 6,              // missile_light_0 .. 5 on the left MFD: one per ready missile
   lampOff: 0.12,                 // lever ring / display / fire lamps and missile lights when off (share of their glow)
@@ -411,7 +417,8 @@ export const COCKPIT_MASK_SCREENS = {
   triSize: 0.86,                 // triangle square on the tri screen: left-aligned, this share of the height
   triNameShare: 0.6,             // tri screen rows: name / value widths (shares of the column right of the triangle)
   triValueShare: 0.4,
-  heatSplit: 0.55,               // heat screen: heat part width with a lock weapon (the lock row takes the rest)
+  triGapShare: 0.06,             // [C46] room between the name and the percent (share of that column; "Zbraně 33 %")
+  heatSplit: 0.55,             // heat screen: heat part width with a lock weapon (the lock row takes the rest)
   heatBarScale: 1.6,             // heat / lock bar height vs. barHeight
   heatMarkOverPx: 2,             // recovery mark reaches this far over / under the bar (atlas px)
   heatMarkWidth: 2,              // recovery mark width in line widths
@@ -464,6 +471,18 @@ export const COCKPIT_GLASS = {
   // radar, schematic, cloak) scales around (its rail's x, anchorY), so it grows inwards and keeps its own proportions;
   // the tape around its top line, each arm readout around its own centre, the lock box around the target
   scale: { anchorY: 585 },
+  // [C46] side clusters kept clear of the DOM panels (stats, Defense panel, crosshair group), the tape, the arm readouts
+  // and the touch controls (pause, centre button, control targets): src/view/cockpit/hudFit.js moves a side inwards
+  // (shiftStep up to maxShift units) and up / down, and only then makes it smaller (scaleStep, never below minScale).
+  // gap / edge in drawing units; labelHalf = half width of the longest side label (~6 glyphs of fontSize, "TEPLOTA",
+  // "PŘEHŘÁTÍ": dev/hud-levels.html measures them); descent = glyph share under the baseline. Variants inherit it.
+  // [C46 QA] minTextPx = real CSS px floor of the main glass font (fontSize; the other sizes keep their proportion), so
+  // the glass stays readable on a phone (22 units at 360 px height = 7.9 px). maxShift 360 / minScale 0.4: a phone at HUD
+  // 140 % with touch 1.4 needs the side past the stats panel (~290 units), 4:3 + Defense needs the side small.
+  // The left side's energy element (triangle / core / prism, with the speedometer) moves right when the heat label would
+  // reach it (narrow views, grown text; hudFit.energyShift: label halves + gap, no own constant).
+  fit: { gap: 8, edge: 6, minScale: 0.4, scaleStep: 0.05, shiftStep: 10, maxShift: 360, labelHalf: 66, descent: 0.3,
+    minTextPx: 9 },
 };
 
 /**
@@ -563,7 +582,13 @@ export const COCKPIT_CAPSULE = {
   holoLeverGap: 0.012,           // [C37 QA] min. gap (u) between a sphere's top and a side board above it
   // [C41 QA] a board goes above its sphere only while it keeps holoMinShare of its size, else beside the sphere (inside
   // up to holoInnerMaxW x the view width from the side edge; src/view/cockpit/sideScreens.js)
-  holoMinShare: 0.6,
+  // [C46 QA] 0.6 -> 0.8: above the sphere only while the board keeps 80 %, else the bigger of beside / above (never
+  // smaller than before); beside it there is room for at least holoMinFramePx x hudViewScale of frame width (not into
+  // the centre part; 4:3 + touch 1.4 left ~89 x 42 px). [C46 QA 2] it is also the boards' size floor: with no room beside
+  // the sphere either (4:3, touch 1.4: sphere and centre part in u) the board goes above the sphere at holoMinFramePx x
+  // hudViewScale wide, its top past COCKPIT_CONSOLE.sideHeight (sideScreens.js mode 'aboveMin')
+  holoMinShare: 0.8,
+  holoMinFramePx: 100,
   holoInnerMaxW: 0.25,
   holoWideW: 16 / 9,
   lever: { insetW: 0.12, height: 0.128 },
@@ -739,7 +764,10 @@ export const COCKPIT_SHIELD = {
   screenLeverGap: 0.012,
   // [C41 QA] a side screen goes above its lever only while it keeps screenMinShare of its size, else beside the lever
   // (inside up to screenInnerMaxW x the view width from the side edge; src/view/cockpit/sideScreens.js)
-  screenMinShare: 0.6,
+  // [C46 QA] 0.6 -> 0.8 and screenMinFramePx as COCKPIT_CAPSULE.holoMinShare / holoMinFramePx (4:3 + touch 1.4 left
+  // the screens ~52 x 24 px)
+  screenMinShare: 0.8,
+  screenMinFramePx: 100,
   screenInnerMaxW: 0.25,
   // [C44 QA] on narrow views (aspect <= innerAspect[0]) the inner edge may reach screenInnerMaxNarrowW (lerped to
   // screenInnerMaxW at innerAspect[1]): at 4:3 and touch 1.3-1.4 the screen beside the lever kept only 35-39 % of its size

@@ -2,7 +2,7 @@
 // All numbers come from data/stats.json (weapon stats and rules.combat).
 import * as THREE from 'three';
 import { getStats, applyArmor, teamRule } from '../data/Stats.js';
-import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16 } from '../config.js';
+import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, TARGET_SCAN, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16 } from '../config.js';
 import { play, weaponSoundEvent, meleeSoundEvent, impactSoundEvent } from '../audio/Sound.js';
 import { applyWeaponEffects } from './StatusEffects.js';
 import { areHostile } from './Alliances.js';
@@ -290,6 +290,17 @@ export function targetCost(unit, other, dist = edgeDistance(unit, other)) {
 }
 
 /**
+ * [PERF1] Is it this unit's tick to look for an automatic target? Every `every` ticks (TARGET_SCAN), spread over the
+ * units by eid so they do not all scan in the same tick. Deterministic (world.tick, eid). A unit without world / eid
+ * scans every tick.
+ */
+export function scanDue(unit, every = TARGET_SCAN.everyTicks) {
+  const tick = unit.world?.tick;
+  if (tick === undefined || unit.eid == null || every <= 1) return true;
+  return (tick + unit.eid) % every === 0;
+}
+
+/**
  * Best enemy for an AUTOMATIC attack (never for a player's attack order): same candidates as World.nearestEnemy
  * (enemy, visible to the unit's team, edge distance <= range, filter) but ranked by targetCost – armed units before
  * unarmed ones, walls and plain buildings last, a dangerous unit preferred over a slightly nearer harmless one.
@@ -302,13 +313,18 @@ export function pickTarget(unit, range, filter = () => true, world = unit.world)
   const skipEmpty = playerOption(world, unit.team, 'noAttackEmptyMechs'); // [P2711-W1] the player's option (AI: off)
   const ws = unit.weapons ?? null; // [R1] read once (getter allocates); null = not restricted, as in canEngage
   const indirect = firesIndirect(ws); // [C7-shot] artillery picks targets behind walls (its other weapons check per weapon)
-  for (const other of world.units) {
-    if (!areEnemies(unit, other) || !canEngage(unit, other, ws) || !filter(other) || !world.canSee(unit, other)) continue;
+  // [PERF1] the cached allUnits + isTargetable instead of world.units (two new arrays per call); the cheap tests first
+  // (team, distance) – the same candidates and the same order, so the same pick
+  const all = world.allUnits;
+  for (let i = 0; i < all.length; i++) {
+    const other = all[i];
+    if (!isTargetable(other) || !areEnemies(unit, other)) continue;
     if (skipEmpty && other.isMech && !other.crew) continue; // [P2711-W1] crewless mech: never an automatic target
-    // [N7] canEngage: aircraft only for units with an anti-air weapon
-    // (world.canSee reads only viewer.team – a plain { position, team } works as the viewer)
     const d = edgeDistance(unit, other);
     if (d > range) continue;
+    // [N7] canEngage: aircraft only for units with an anti-air weapon
+    // (world.canSee reads only viewer.team – a plain { position, team } works as the viewer)
+    if (!canEngage(unit, other, ws) || !filter(other) || !world.canSee(unit, other)) continue;
     if (!clearShot(world, unit, other, indirect)) continue; // [N7-los][C7-shot] not behind a tall map obstacle / wall
     const cost = targetCost(unit, other, d);
     if (cost < bestCost) { best = other; bestCost = cost; }
@@ -333,7 +349,7 @@ export function betterAutoTarget(unit, order, range) {
   // [P2711-W1] the target lost its crew and the team ignores crewless mechs: any other target is better
   if (ignoredAutoTarget(unit.world, unit.team, order.target)) return pickTarget(unit, range);
   const cls = targetClass(order.target);
-  if (cls === 0) return null;
+  if (cls === 0 || !scanDue(unit)) return null; // [PERF1] the switch to a better class is checked every few ticks
   const best = pickTarget(unit, range);
   return best && best !== order.target && targetClass(best) <= cls - TARGET_PRIORITY.retargetClassGap ? best : null;
 }

@@ -11,7 +11,8 @@
 //              them is clear (rays at groundRayHeight: low walls block), else along that mech's flow field (mechFlow.js),
 //              so it goes around the building / walls. Next to the building with its mech out of reach it strikes the
 //              building instead. C36 QA: near the building a melee monster walks to its own free place on a ring round
-//              it (thinkRing / ringDirection), so a crowd spreads round the walls instead of queueing at one corner
+//              it (thinkRing / ringDirection), so a crowd spreads round the walls instead of queueing at one corner;
+//              C48: blocked on the way there (no progress for coreSlotStuckSeconds) it goes round the crowd on the outside
 //   attack   - in reach: 'windup' (visible, attack.windup s; it turns to its target) -> the strike at the start of
 //              'attack' (rules.defense.strikeSeconds) -> 'recover' (attack.recover s, helpless) -> walk. Melee hits the
 //              target (area attacks: every mech and the building) inside reach and attack.arcDeg in front; acid / plasma
@@ -82,6 +83,10 @@ function createMonster(slot) {
     calm: 0,                // s left of ignoring mechs after giving up on one
     anchor: false,          // striking or within strike distance of its mech: does not give way to monsters behind (C31)
     ringS: NO_RING,         // C36 QA: its place round the building (ring coordinate, ringCoord), -1 = none
+    ringBest: 0,            // C48: nearest it got to its place (front-row point) since the last progress / new place
+    ringStuck: 0,           // C48: s walking without getting coreSlotProgress closer to its place
+    ringBlocked: 0,         // C48: times it was blocked since it took a place (1 = round the outside, more = other way round)
+    ringOut: 0,             // C48: > 0 = going round the crowd on the outside, this far (centre) from the wall; 0 = front row
     thinkTimer: 0,
     hitTick: -1,            // last tick it took damage (view flash)
     lastHitBy: -1,          // mech index of the last hit
@@ -121,7 +126,7 @@ export function resetMonsterPool(pool) {
     const m = pool.list[i];
     m.active = false; m.alive = false; m.id = 0; m.state = MONSTER_STATE.WALK; m.timer = 0;
     m.target = TARGET_CORE; m.strikeTarget = TARGET_CORE; m.direct = false; m.hitTick = -1; m.lastHitBy = -1;
-    m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; m.ringS = NO_RING;
+    m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; clearRing(m);
   }
   pool.nextId = 1;
   pool.active = 0;
@@ -155,7 +160,7 @@ export function spawnMonster(sim, typeIndex, tierIndex, x, z, yaw, portal, hpMul
   m.speed = t.speed * tier.speed;
   m.state = MONSTER_STATE.WALK; m.timer = 0;
   m.target = TARGET_CORE; m.strikeTarget = TARGET_CORE; m.direct = false;
-  m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; m.ringS = NO_RING;
+  m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; clearRing(m);
   m.thinkTimer =(R.thinkSeconds * (slot % 4)) / 4;   // staggered re-checks
   m.hitTick = -1; m.lastHitBy = -1; m.spawnTick = sim.tick;
   pool.active++;
@@ -286,7 +291,7 @@ function think(sim, m, t) {
   m.direct = false;
   m.sight = false;
   if (m.target < 0) { thinkRing(sim, m, t); return; }
-  m.ringS = NO_RING;
+  clearRing(m);
   const o = mechs[m.target];
   const dx = o.x - m.x, dz = o.z - m.z;
   const d = Math.sqrt(dx * dx + dz * dz);
@@ -327,8 +332,11 @@ function groundClear(sim, m, o, d) {
   return true;
 }
 
-/** Ground distance from the monster at which it strikes the building (melee reach, ranged: next to it) */
-function coreReach(m, t, R) {
+/**
+ * Ground distance from the monster at which it strikes the building (melee reach, ranged: next to it); t = its type,
+ * R = rules.defense. Exported for dev/defense-sim.js (C48 check)
+ */
+export function coreReach(m, t, R) {
   return t.attack.ranged ? m.radius + R.nearCoreMargin : m.radius + t.attack.range + R.coreReachMargin;
 }
 
@@ -409,43 +417,129 @@ function ringFree(sim, m, s, len) {
   return true;
 }
 
+/** C48: forgets its place round the building and the progress / detour state that goes with it */
+function clearRing(m) {
+  m.ringS = NO_RING; m.ringBest = 0; m.ringStuck = 0; m.ringBlocked = 0; m.ringOut = 0;
+}
+
+/**
+ * The nearest free place from ring coordinate sm (in coreSlotStep steps, at most half the ring) into m.ringS: side 0 = both
+ * ways (sm itself first), +1 / -1 = only that way round (C48: the other way round a crowd). False = none (ringS unchanged).
+ */
+function pickPlace(sim, m, sm, len, side) {
+  const step = sim.rules.defense.coreSlotStep;
+  const n = Math.ceil(len / (2 * step));
+  for (let k = side === 0 ? 0 : 1; k <= n; k++) {
+    let s;
+    if (side >= 0) {
+      s = sm + k * step;
+      s -= Math.floor(s / len) * len;
+      if (ringFree(sim, m, s, len)) { m.ringS = s; return true; }
+    }
+    if (side <= 0 && k > 0) {
+      s = sm - k * step;
+      s -= Math.floor(s / len) * len;
+      if (ringFree(sim, m, s, len)) { m.ringS = s; return true; }
+    }
+  }
+  return false;
+}
+
+/**
+ * C48: how far out (centre from the wall) m goes round the crowd: its radius + coreSlotDetourGap beyond the outer edge of
+ * every monster holding a place between it and its own (ring window widened by the two radii; monsters going round
+ * themselves do not count), at least the front row, at most coreSlotDetourMax
+ */
+function detourOffset(sim, m, sm, len) {
+  const R = sim.rules.defense;
+  const c = sim.core;
+  const list = sim.monsters.list;
+  const ds = ringDelta(sm, m.ringS, len);
+  const lo = ds < 0 ? ds : 0, hi = ds > 0 ? ds : 0;
+  let out = m.radius + R.coreSlotGap;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (o === m || !o.alive || o.ringS < 0 || o.ringOut > 0) continue;
+    const w = m.radius + o.radius;
+    const dd = ringDelta(sm, o.ringS, len);
+    if (dd < lo - w || dd > hi + w) continue;
+    const e = distToBox(o.x, o.z, c) + o.radius + m.radius + R.coreSlotDetourGap;
+    if (e > out) out = e;
+  }
+  return out < R.coreSlotDetourMax ? out : R.coreSlotDetourMax;
+}
+
 /**
  * At its think (target = the building): a walking melee monster near the building keeps its place while it is free, else
  * takes the nearest free one from where it stands (searched both ways in coreSlotStep steps; a full ring = straight in).
  * Farther away it holds none; a striking one keeps the place it strikes from.
+ * C48 (verify-c36 point 4): one that gets no coreSlotProgress closer to its place for coreSlotStuckSeconds is blocked (e.g.
+ * brutes striking from 12-13 m stand between it and the wall): it goes to its place round the outside of the crowd
+ * (ringOut, detourOffset); blocked again: a free place the other way round the building (alternating), still outside.
  */
 function thinkRing(sim, m, t) {
-  if (t.attack.ranged || m.state !== MONSTER_STATE.WALK) return;
+  if (t.attack.ranged) return;
+  if (m.state !== MONSTER_STATE.WALK) { m.ringStuck = 0; m.ringOut = 0; return; }
   const R = sim.rules.defense;
   const c = sim.core;
-  if (!c.alive || distToBox(m.x, m.z, c) > coreReach(m, t, R) + R.coreSlotBand) { m.ringS = NO_RING; return; }
+  const reach = coreReach(m, t, R);
+  // C48: once blocked it walks round the crowd farther out (up to coreSlotDetourMax) and keeps its place on the way back in
+  const band = (m.ringBlocked > 0 && R.coreSlotDetourMax > reach ? R.coreSlotDetourMax : reach) + R.coreSlotBand;
+  const dBox = c.alive ? distToBox(m.x, m.z, c) : 0;
+  if (!c.alive || dBox > band) { clearRing(m); return; }
   const ref = R.coreSlotRingRef;
   const len = ringLength(c, ref);
-  if (m.ringS >= 0 && ringFree(sim, m, m.ringS, len)) return;
   const sm = ringCoord(c, ref, m.x, m.z);
-  const step = R.coreSlotStep;
-  const n = Math.ceil(len / (2 * step));
-  for (let k = 0; k <= n; k++) {
-    let s = sm + k * step;
-    s -= Math.floor(s / len) * len;
-    if (ringFree(sim, m, s, len)) { m.ringS = s; return; }
-    if (k === 0) continue;
-    s = sm - k * step;
-    s -= Math.floor(s / len) * len;
-    if (ringFree(sim, m, s, len)) { m.ringS = s; return; }
+  let fresh = false;   // a new place: progress is measured to it from here on (the time without progress goes on)
+  if (m.ringS < 0) {
+    clearRing(m);
+    if (!pickPlace(sim, m, sm, len, 0)) m.ringS = sm;
+    fresh = true;
+  } else if (!ringFree(sim, m, m.ringS, len)) {
+    if (!pickPlace(sim, m, sm, len, 0)) m.ringS = sm;
+    fresh = true;
   }
-  m.ringS = sm;
+  // C48: progress to the place (its front-row point)
+  ringPoint(c, ref, m.ringS, m.radius + R.coreSlotGap, goal);
+  let gx = goal.x - m.x, gz = goal.z - m.z;
+  const d = Math.sqrt(gx * gx + gz * gz);
+  if (dBox <= reach || d < m.ringBest - R.coreSlotProgress) { m.ringBest = d; m.ringStuck = 0; }
+  else {
+    if (fresh) m.ringBest = d;
+    m.ringStuck += R.thinkSeconds;
+    if (m.ringStuck >= R.coreSlotStuckSeconds) {   // blocked
+      m.ringStuck = 0;
+      m.ringBlocked++;
+      if (m.ringBlocked > 1) {   // round the outside did not help either: a free place the other way round
+        const ds = ringDelta(sm, m.ringS, len);
+        const arrive = R.coreSlotDetourArrive;
+        const side = ds > arrive ? -1 : ds < -arrive ? 1 : ((m.ringBlocked & 1) === 0 ? 1 : -1);
+        pickPlace(sim, m, sm, len, side);
+        ringPoint(c, ref, m.ringS, m.radius + R.coreSlotGap, goal);
+        gx = goal.x - m.x; gz = goal.z - m.z;
+        m.ringBest = Math.sqrt(gx * gx + gz * gz);
+      } else m.ringBest = d;
+      m.ringOut = R.coreSlotDetourMax;   // > 0 = round the outside (detourOffset below sets the distance)
+    }
+  }
+  if (m.ringOut > 0) m.ringOut = detourOffset(sim, m, sm, len);
 }
 
-/** Heading to its place: a point at most coreSlotLead ahead along the ring, in the front row (radius + coreSlotGap out) */
+/**
+ * Heading to its place: a point at most coreSlotLead ahead along the ring, in the front row (radius + coreSlotGap out).
+ * C48: going round the crowd (ringOut > 0) the point lies ringOut out until it is within coreSlotDetourArrive of its place
+ * along the ring, then it turns in (front row again).
+ */
 function ringDirection(sim, m, out) {
   const R = sim.rules.defense;
   const c = sim.core;
   const ref = R.coreSlotRingRef;
   const sm = ringCoord(c, ref, m.x, m.z);
   const ds = ringDelta(sm, m.ringS, ringLength(c, ref));
+  if (m.ringOut > 0 && ds <= R.coreSlotDetourArrive && ds >= -R.coreSlotDetourArrive) m.ringOut = 0;
   const lead = R.coreSlotLead;
-  ringPoint(c, ref, sm + (ds > lead ? lead : ds < -lead ? -lead : ds), m.radius + R.coreSlotGap, goal);
+  ringPoint(c, ref, sm + (ds > lead ? lead : ds < -lead ? -lead : ds), m.ringOut > 0 ? m.ringOut : m.radius + R.coreSlotGap,
+    goal);
   const dx = goal.x - m.x, dz = goal.z - m.z;
   const l = Math.sqrt(dx * dx + dz * dz);
   if (l > EPS) { out.x = dx / l; out.z = dz / l; } else flowDirection(sim.world.defense.flow, m.x, m.z, out);
@@ -471,7 +565,10 @@ function walk(sim, m, t, dt) {
   } else {
     const reach = at.ranged ? at.range * R.rangedStopShare : coreReach(m, t, R);
     if (core.alive && distToBox(m.x, m.z, core) <= reach) {
-      if (!at.ranged) m.ringS = ringCoord(core, R.coreSlotRingRef, m.x, m.z);   // it strikes from here: its place now
+      if (!at.ranged) {   // it strikes from here: its place now (C48: arrived, no detour / block count any more)
+        m.ringS = ringCoord(core, R.coreSlotRingRef, m.x, m.z);
+        m.ringOut = 0; m.ringStuck = 0; m.ringBlocked = 0;
+      }
       startWindup(sim, m, t, TARGET_CORE);
       return;
     }
@@ -678,8 +775,8 @@ function slideRound(sim, m, o, nx, nz, amount) {
   if (!(amount > 0)) return;
   let px, pz;
   if (m.target >= 0) { const g = sim.mechs[m.target]; px = g.x; pz = g.z; } else if (m.ringS >= 0) {   // C36 QA: its place
-    const R = sim.rules.defense;
-    ringPoint(sim.core, R.coreSlotRingRef, m.ringS, m.radius + R.coreSlotGap, goal);
+    const R = sim.rules.defense;   // C48: going round the crowd: its place on the outer ring (passes the crowd outside)
+    ringPoint(sim.core, R.coreSlotRingRef, m.ringS, m.ringOut > 0 ? m.ringOut : m.radius + R.coreSlotGap, goal);
     px = goal.x; pz = goal.z;
   } else { px = sim.core.x; pz = sim.core.z; }
   const gx = px - o.x, gz = pz - o.z;
@@ -712,7 +809,7 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz) {
       const t = sim.world.defense.types[m.type];
       const dx = shooter.x - m.x, dz = shooter.z - m.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= t.aggroLose * t.aggroLose) { takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; m.ringS = NO_RING; m.thinkTimer = 0; }
+      if (d2 <= t.aggroLose * t.aggroLose) { takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; clearRing(m); m.thinkTimer = 0; }
     }
     return false;
   }
@@ -745,7 +842,7 @@ function killMonster(sim, m, killer) {
   const tier = def.tiers[m.tier];
   m.alive = false;
   m.hp = 0;
-  m.ringS = NO_RING;
+  clearRing(m);
   m.state = MONSTER_STATE.DYING;
   m.timer = sim.rules.defense.dyingSeconds;
   const d = sim.defense;

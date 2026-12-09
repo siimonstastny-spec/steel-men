@@ -47,7 +47,8 @@ import { layoutScreens } from './cockpit/screens.js';
 import { disposeCockpitScene, loadCockpitPart } from './cockpit/cockpitModels.js';
 import { GLOW_PREFIX, PartBatch, SCREEN_PREFIX, addPartMeshes, collectPart, findPart, paintScene } from './cockpit/modelParts.js';
 import { litOf } from './cockpit/hudValues.js';
-import { innerMaxPx, placeSideScreen } from './cockpit/sideScreens.js';   // [C41 QA], [C44 QA] innerMaxPx
+import { innerMaxPx, innerMaxWithFloor, placeSideScreen } from './cockpit/sideScreens.js';   // [C41 QA], [C44 QA] innerMaxPx
+import { hudViewScale } from './cockpit/hudFit.js';   // [C46 QA] side screen minimum grows with the view
 import {
   COCKPIT_CAPSULE, COCKPIT_CAPSULE_SCREENS, COCKPIT_DATA, COCKPIT_LAYOUTS, COCKPIT_MASK, COCKPIT_MASK_SCREENS, COCKPIT_MODELS,
   COCKPIT_SHIELD, COCKPIT_SHIELD_SCREENS, COCKPIT_HEAVY, COCKPIT_HEAVY_SCREENS,
@@ -57,7 +58,8 @@ const QUAD_VERTS = 4;
 const QUAD_INDEX = [0, 2, 1, 2, 3, 1];
 const MODEL_LEVERS = ['lever_legs', 'lever_torso'];               // index = moveLever / weaponLever
 // [C41 QA] side screen placement input / result (placeSideScreen; resize only, reused)
-const SIDE_IN = { limit: 0, outer: 0, bottom: 0, k: 0, fw: 1, fh: 1, leverOut: 0, leverIn: 0, leverTop: 0, gap: 0, innerMax: 0, minShare: 0 };
+const SIDE_IN = { limit: 0, outer: 0, bottom: 0, k: 0, fw: 1, fh: 1, leverOut: 0, leverIn: 0, leverTop: 0, gap: 0, innerMax: 0, minShare: 0,
+  minK: 0 };   // [C46 QA] minK: size floor, set by layoutCapsule only (reset after use)
 const SIDE_OUT = { k: 0, outer: 0, bottom: 0, mode: 'free' };
 const MODEL_BUTTONS = ['trigger_L', 'trigger_R', 'button_center']; // index = fireLeft / fireRight / centerTorso
 const BODY_PREFIX = /^body/i;
@@ -666,9 +668,14 @@ export class CockpitConsole {
     so.leverOut = lc - M.leverHalf * u; so.leverIn = lc + M.leverHalf * u;
     so.leverTop = (C.lever.height + M.leverTop + C.holoLeverGap) * u;
     so.gap = C.holoLeverGap * u;
-    so.innerMax = C.holoInnerMaxW * w;
+    // [C46 QA] room beside the sphere for at least holoMinFramePx x view (not into the centre part)
+    const holoMinPx = C.holoMinFramePx * hudViewScale(w, h);
+    so.innerMax = innerMaxWithFloor(C.holoInnerMaxW * w, so.leverIn, so.gap, holoMinPx, w / 2 - C.centerHalf * u - so.gap);
     so.minShare = C.holoMinShare;
+    // [C46 QA] size floor: no room beside the sphere (big touch scale) = above it at holoMinPx wide, past the console limit
+    so.minK = holoMinPx / so.fw;
     const sp = placeSideScreen(so, SIDE_OUT);
+    so.minK = 0;
     const kh = sp.k;
     const hb = bottom + sp.bottom;
     for (let i = 0; i < cs.order.length; i++) {
@@ -937,7 +944,9 @@ export class CockpitConsole {
     so.leverOut = lc - M.leverHalf * lu; so.leverIn = lc + M.leverHalf * lu;
     so.leverTop = (C.lever.height + M.leverTop) * lu + C.screenLeverGap * u;
     so.gap = C.screenLeverGap * u;
-    so.innerMax = innerMaxPx(w, h, C.screenInnerMaxW, C.screenInnerMaxNarrowW, C.screenInnerAspect);   // [C44 QA]
+    // [C44 QA] narrow views reach farther in; [C46 QA] room beside the lever for at least screenMinFramePx x view
+    so.innerMax = innerMaxWithFloor(innerMaxPx(w, h, C.screenInnerMaxW, C.screenInnerMaxNarrowW, C.screenInnerAspect),
+      so.leverIn, so.gap, C.screenMinFramePx * hudViewScale(w, h), w / 2 - C.centerHalf * u - so.gap);
     so.minShare = C.screenMinShare;
     const sp = placeSideScreen(so, SIDE_OUT);
     const kh = sp.k;

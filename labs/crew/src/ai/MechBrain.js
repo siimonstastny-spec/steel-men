@@ -76,6 +76,7 @@ export class MechBrain {
     this.orbitTimer = this.rng.range(c.orbitFlipSeconds[0], c.orbitFlipSeconds[1]);
     this.hasCover = false;
     this.coverTimer = 0;
+    this.cover.x = 0; this.cover.z = 0;   // [C45] hash() reads it: a new round = a fresh brain (as the constructor)
     this.goalX = m.x; this.goalZ = m.z;
     this.hasGoal = false;
     this.errYaw = 0; this.errPitch = 0;

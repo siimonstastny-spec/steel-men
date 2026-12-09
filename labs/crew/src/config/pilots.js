@@ -26,8 +26,8 @@ export const PILOT_DEFAULTS = Object.freeze({
 export const PILOT_ERROR = Object.freeze({ SLOT: 'slot', NAME: 'name', FACTION: 'faction' });
 
 /** Pilot screens of the main menu (data-screen) and where Esc leads from each (pilotCreate: back only when a pilot exists) */
-export const PILOT_SCREENS = Object.freeze(['pilots', 'pilotCreate']);
-export const PILOT_BACK = Object.freeze({ pilots: 'home', pilotCreate: 'pilots' });
+export const PILOT_SCREENS = Object.freeze(['pilots', 'pilotCreate', 'pilotSkills']);   // [C16] pilotSkills
+export const PILOT_BACK = Object.freeze({ pilots: 'home', pilotCreate: 'pilots', pilotSkills: 'hangar' });
 
 /** Pilot UI */
 export const PILOT_UI = Object.freeze({

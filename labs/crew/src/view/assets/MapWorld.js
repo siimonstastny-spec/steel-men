@@ -11,13 +11,15 @@
 // Shadows: only the sun, only buildings and ground (GRAPHICS.map.shadows + advanced.shadows), drawn ONCE into the
 // shadow map after the build (renderer.shadowMap.autoUpdate = false while the map lives): nothing that casts moves.
 import * as THREE from 'three';
-import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_SKY, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
+import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_ROCKS, MAP_SETTINGS, MAP_SKY, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
 import { getRenderSettings, mapGraphics, mapShadowsOn, onGraphicsChange } from '../../core/Graphics.js';
 import { MapGround } from '../MapGround.js';
 import { MapSky } from '../MapSky.js';
+import { BunkerShell } from './BunkerShell.js';
 import { MapAtlasMaterials } from './MapAtlasMaterials.js';
 import { MapPieceWorld, edgePlacements, piecesToLoad } from './MapPieceWorld.js';
-import { checkObstacles, validateMapCultures } from './mapLayout.js';
+import { MapRocks } from './MapRocks.js';
+import { checkObstacles, resolveMapEnvironment, validateMapCultures } from './mapLayout.js';
 
 const _corner = new THREE.Vector3();
 
@@ -40,7 +42,8 @@ export async function loadMapData(arenaId, rootUrl = MODEL_ROOT_URL) {
 
 /** Planet / district rule and obstacles-vs-pieces check of a big map; errors (empty = ok) */
 export function checkMapData({ arena, catalog }) {
-  return [...validateMapCultures(arena, catalog, MAP_PLANETS), ...checkObstacles(arena, catalog, MAP_TEST.obstacleTolerance)];
+  return [...validateMapCultures(arena, catalog, MAP_PLANETS), ...checkObstacles(arena, catalog, MAP_TEST.obstacleTolerance),
+    ...resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena).errors];   // [C52] unknown setting
 }
 
 export class MapWorld {
@@ -65,22 +68,47 @@ export class MapWorld {
     this.savedShadowMap = null;
     const { arena, catalog } = data;
     this.half = arena.size / 2;
+    // [C53] underground (arena `ceiling`): no sun, so no sun shadows whatever the graphics settings say
+    this.underground = Number.isFinite(arena.ceiling) && arena.ceiling > 0;
+    // [C53 review] and the sun out of the shaders altogether (intensity 0 would still be computed per fragment);
+    // dispose() turns it back on for the next map
+    if (this.underground) this.sun.visible = false;
+    // [C53] a bunker's rock walls + ceiling (BunkerShell) replace all grey boxes once the pieces are in
+    const shelled = this.underground || !!arena.grid;
     for (const e of checkMapData(data)) console.error(`[map] ${e}`);
-    const planet = MAP_PLANETS[arena.planet] ?? MAP_PLANETS.earth;
+    // [C52] look of the planet, overridden by the arena's optional setting (MAP_SETTINGS, e.g. the asteroid)
+    const planet = resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena);
     this.#applyLook(scene, lights, planet.look);
 
     const graphics = mapGraphics();
-    // [C28b] sky dome of the planet (instead of the flat background colour)
+    // [C28b] sky dome of the planet (instead of the flat background colour); [C52] space sky: stars + planet disc
     this.sky = null;
     if (planet.sky) {
       this.sky = new MapSky({ sky: planet.sky, horizon: planet.look.background, sunDir: planet.look.sunDir,
-        clouds: graphics.skyClouds, cfg: MAP_SKY });
+        clouds: graphics.skyClouds, stars: graphics.skyStars, cfg: MAP_SKY });
       scene.add(this.sky.mesh);
     }
     if (arena.ground) {
       this.ground = new MapGround({ ground: arena.ground, half: this.half, planet, graphics, cfg: MAP_GROUND });
       scene.add(this.ground.group);
       onGround?.();
+    }
+    // [C52] procedural rocks of an asteroid (horizon ring, rift rims): one merged mesh, density by backdropDetail
+    this.rocks = null;
+    if (arena.rocks && planet.rocks) {
+      try {
+        this.rocks = new MapRocks({ arena, catalog, colors: planet.rocks, curve: planet.ground.curve,
+          detail: graphics.backdropDetail, cfg: MAP_ROCKS });
+        scene.add(this.rocks.mesh);
+      } catch (err) { console.error(`[map] rocks: ${err.message}`); }
+    }
+    // [C53] bunker shell: rock walls of the arena's grid + the ceiling (2 meshes, emissive light strips, no shadows)
+    this.shell = null;
+    if (shelled) {
+      try {
+        this.shell = new BunkerShell({ arena, textureSize: graphics.groundTexture, anisotropy: graphics.anisotropy });
+        scene.add(this.shell.group);
+      } catch (err) { console.error(`[map] bunker shell: ${err.message}`); }
     }
     this.materials = new MapAtlasMaterials({ windows: graphics.windows, windowEmit: planet.look.windowEmit,
       anisotropy: graphics.anisotropy });
@@ -102,12 +130,14 @@ export class MapWorld {
       scene.add(this.pieces.group);
       if (this.pieces.stats.missing.length) console.warn(`[map] models not loaded: ${this.pieces.stats.missing.join(', ')}`);
       this.updateShadows();
-      onPieces?.({ edge: !!arena.edge, stats: this.pieces.stats });
+      // edge: true = ArenaView hides every grey box (walls too); [C53] the shell stands in for the walls and the ceiling
+      onPieces?.({ edge: !!arena.edge || !!this.shell, stats: this.pieces.stats });
     }).catch((err) => console.error('[map] pieces not loaded', err));   // the grey boxes stay
     this.offGraphics = onGraphicsChange(() => {
       const g = mapGraphics();
       this.materials.setWindows(g.windows);
       this.sky?.setClouds(g.skyClouds);
+      this.sky?.setStars(g.skyStars);
       this.ground?.setRelief(g.relief);
       this.updateShadows();
     });
@@ -132,7 +162,7 @@ export class MapWorld {
   updateShadows() {
     if (!this.pieces || this.disposed) return;
     const s = getRenderSettings();
-    const on = mapShadowsOn();
+    const on = !this.underground && mapShadowsOn();   // [C53] no sun under a ceiling
     const key = on ? `on|${s.shadowMapSize}|${s.shadowType}` : 'off';
     if (key === this.shadowKey) return;
     this.shadowKey = key;
@@ -157,6 +187,7 @@ export class MapWorld {
     }
     this.pieces.setShadows(on);
     this.ground?.setShadows(on);
+    this.rocks?.setShadows(on);
     // the shadow switch / type changes the shaders of everything the sun lights
     this.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
   }
@@ -205,9 +236,14 @@ export class MapWorld {
     this.pieces = null;
     this.ground?.dispose();
     this.ground = null;
+    this.rocks?.dispose();
+    this.rocks = null;
+    this.shell?.dispose();
+    this.shell = null;
     this.sky?.dispose();
     this.sky = null;
     this.materials.dispose();
+    this.sun.visible = true;   // [C53] hidden under a ceiling
     this.sun.castShadow = false;
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;

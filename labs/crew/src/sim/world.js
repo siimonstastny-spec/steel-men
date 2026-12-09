@@ -6,15 +6,32 @@
 import { DEG_TO_RAD, clamp } from './math.js';
 import { prepareDefense } from './defenseWorld.js';
 import { prepareSpawnZones } from './spawnZones.js';   // block C27
+import { preparePilotMods } from './pilot.js';           // block C16
 
 /** Weapon type ids (projectile.kind, view tracer style); acid / plasma = monster projectiles (block C24) */
 export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5, acid: 6, plasma: 7 });
 
-function prepareWeapon(id, w, raise = null) {
+/**
+ * [C54] Magazine refill (balance.magazineRefill) of one weapon, precomputed: step = rounds per step (0 = no refill),
+ * interval = s of one step at fireRateFactor 1, delay = s after the arm's last shot before the first step.
+ * No refill without the section (or with an invalid key), without a magazine or reload time, or with "refill": false.
+ */
+function prepareRefill(w, r) {
+  const magazine = w.magazine ?? 0, reloadTime = w.reloadTime ?? 0;
+  const ok = r && w.refill !== false && magazine > 0 && reloadTime > 0
+    && Number.isFinite(r.delaySeconds) && r.delaySeconds >= 0 && Number.isFinite(r.rateFactor) && r.rateFactor > 0
+    && Number.isFinite(r.largeMagazineAbove) && Number.isFinite(r.largeStepFraction) && r.largeStepFraction > 0;
+  if (!ok) return { refillStep: 0, refillInterval: 0, refillDelay: 0 };
+  const step = magazine > r.largeMagazineAbove ? Math.max(1, Math.round(magazine * r.largeStepFraction)) : 1;
+  return { refillStep: step, refillInterval: reloadTime * (step / magazine) / r.rateFactor, refillDelay: r.delaySeconds };
+}
+
+function prepareWeapon(id, w, raise = null, refill = null) {
   if (!w) throw new Error(`balance: unknown weapon "${id}"`);
   const speed = w.projectileSpeed ?? 0;
   const seconds = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
   return {
+    ...prepareRefill(w, refill),        // [C54] refillStep, refillInterval, refillDelay (mech.js stepMagazineRefill)
     // [C13] arm raise (balance.armRaise): seconds from a lowered arm to the first shot; melee wind-up per blow
     raiseSeconds: seconds(w.raiseSeconds ?? raise?.raiseSeconds?.[w.type]),
     windupSeconds: seconds(w.windupSeconds ?? raise?.windupSeconds?.[w.type]),
@@ -82,9 +99,12 @@ function prepareEnergy(e) {
  * Player and AI mechs use the same definitions.
  */
 function prepareMech(id, m, weapons, shape, damage) {
+  // block C16: pilot skill multipliers of this mech entry (pilot.js); static ones are applied here, the rest per tick
+  const pilot = preparePilotMods(m.pilotMods);
   const parts = shape.parts.map((p) => {
-    const hp = m.parts?.[p.id];
-    if (!(hp > 0)) throw new Error(`balance: mech "${id}" has no HP for part "${p.id}"`);
+    const raw = m.parts?.[p.id];
+    if (!(raw > 0)) throw new Error(`balance: mech "${id}" has no HP for part "${p.id}"`);
+    const hp = raw * pilot.partHp;
     const [x0, y0, z0, x1, y1, z1] = p.box;
     return {
       id: p.id, role: p.role, frame: p.frame, box: p.box, hp,
@@ -141,23 +161,24 @@ function prepareMech(id, m, weapons, shape, damage) {
     bound,               // ground radius around the pivot that contains every part (broad phase of hit tests)
     maxHp,                // sum of part HP (HUD integrity)
     aimY: parts[corePart].cy,   // height of the core's centre (AI aim, turret aim)
-    walkSpeed: m.walkSpeed,
-    reverseSpeed: m.reverseSpeed,
-    sprintSpeed: m.sprintSpeed,
-    strafeSpeed: m.walkSpeed * (m.strafeSpeedShare ?? 0),   // side step (0 = this mech cannot strafe)
-    legAlignRate: (m.legAlignRateDeg ?? 0) * DEG_TO_RAD,     // legs turning towards the torso (legsAlign)
+    pilot,                // block C16: pilot multipliers (pilot.js; NEUTRAL_PILOT = all 1)
+    walkSpeed: m.walkSpeed * pilot.walkSpeed,
+    reverseSpeed: m.reverseSpeed * pilot.walkSpeed,
+    sprintSpeed: m.sprintSpeed * pilot.walkSpeed,
+    strafeSpeed: m.walkSpeed * pilot.walkSpeed * (m.strafeSpeedShare ?? 0),   // side step (0 = this mech cannot strafe)
+    legAlignRate: (m.legAlignRateDeg ?? 0) * DEG_TO_RAD * pilot.legsTurn,     // legs turning towards the torso (legsAlign)
     accel: m.accel,
     brake: m.brake,
-    legTurnRate: m.legTurnRateDeg * DEG_TO_RAD,
-    legTurnRateAtSprint: m.legTurnRateAtSprintDeg * DEG_TO_RAD,
+    legTurnRate: m.legTurnRateDeg * DEG_TO_RAD * pilot.legsTurn,
+    legTurnRateAtSprint: m.legTurnRateAtSprintDeg * DEG_TO_RAD * pilot.legsTurn,
     twistMax: m.torsoTwistMaxDeg * DEG_TO_RAD,
-    twistRate: m.torsoTwistRateDeg * DEG_TO_RAD,
+    twistRate: m.torsoTwistRateDeg * DEG_TO_RAD * pilot.torsoTurn,
     pitchUp: m.pitchUpDeg * DEG_TO_RAD,
     pitchDown: m.pitchDownDeg * DEG_TO_RAD,
     pitchRate: m.pitchRateDeg * DEG_TO_RAD,
     sprintHeatPerSec: m.sprintHeatPerSec ?? 0,
     // torso cooling (workshop coolingFactor, block C8): x the heat dissipation; missing / invalid = 1
-    cooling: m.coolingFactor > 0 && Number.isFinite(m.coolingFactor) ? m.coolingFactor : 1,
+    cooling: (m.coolingFactor > 0 && Number.isFinite(m.coolingFactor) ? m.coolingFactor : 1) * pilot.cooling,   // C16 x pilot
   };
 }
 
@@ -241,11 +262,12 @@ export const TEAM = Object.freeze({ NONE: -1, PLAYER: 0, HOSTILE: 1, MONSTERS: 6
  * @param {object} match    resolved match (match.js resolveMatch): mode, mechs, enemies, difficulty, targets...
  * @param {object} rules    { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI, spawn: ARENA_SPAWN (C27) }
  * @returns prepared world: { mechs (definitions), damage, heat, weapons, targetKinds, difficulty,
- *   arena: { half, wallHeight, obstacles, walls, start, spawns (targets), mechSpawns, spawnZones (C27, null = points) } }
+ *   arena: { half, wallHeight, ceiling (C53, null = none), obstacles, walls, start, spawns (targets), mechSpawns,
+ *   spawnZones (C27, null = points) } }
  */
 export function buildWorld(balance, a, match, rules) {
   const weapons = {};
-  for (const [id, w] of Object.entries(balance.weapons)) weapons[id] = prepareWeapon(id, w, balance.armRaise);
+  for (const [id, w] of Object.entries(balance.weapons)) weapons[id] = prepareWeapon(id, w, balance.armRaise, balance.magazineRefill);
   const targetKinds = {};
   for (const [id, k] of Object.entries(balance.targets)) targetKinds[id] = prepareTargetKind(id, k, weapons, rules.targets);
   const damage = prepareDamage(balance.damage);
@@ -278,6 +300,13 @@ export function buildWorld(balance, a, match, rules) {
     { minX: -half - t, maxX: -half, minZ: -half, maxZ: half, minY: 0, maxY: h },
     { minX: half, maxX: half + t, minZ: -half, maxZ: half, minY: 0, maxY: h },
   ];
+  // [C53] an arena with a ceiling (bunker, height in m): one slab over the whole square and the walls' thickness
+  // (projectiles, missiles, aim rays and sight casts end on it; castSegment needs no change). Mechs neither jump nor
+  // reach it. No `ceiling` (every open map) = no slab, the world is unchanged.
+  const ceiling = Number.isFinite(a.ceiling) && a.ceiling > 0 ? a.ceiling : null;
+  if (ceiling !== null) {
+    walls.push({ minX: -half - t, maxX: half + t, minZ: -half - t, maxZ: half + t, minY: ceiling, maxY: ceiling + t });
+  }
   const spawns = (match.targets && a.targets ? a.targets : []).map((s) => {
     const kind = targetKinds[s.kind];
     if (!kind) throw new Error(`balance: arena target of unknown kind "${s.kind}"`);
@@ -346,6 +375,7 @@ export function buildWorld(balance, a, match, rules) {
       id: a.id,
       half,
       wallHeight: h,
+      ceiling,            // [C53] ceiling height (m) or null = open sky; its slab is the last box of `walls`
       obstacles,
       walls,
       start,

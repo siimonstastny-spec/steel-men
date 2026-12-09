@@ -1,6 +1,6 @@
 // Steel Men AI – data of the computer player (data/ai/*.json) and "roles": generic names (@power, @crew…) that are
 // resolved from stats.json for a race, so neither the code nor the data name factions or race-specific buildings.
-import { getStats, loadStats, canProduce } from '../data/Stats.js';
+import { getStats, loadStats, canProduce, raceFactor, PRODUCTION_CATEGORY } from '../data/Stats.js';
 import { AI, AIR } from '../config.js';
 
 const FILES = ['difficulty', 'buildOrders', 'armies', 'defense', 'research', 'doctrines'];
@@ -309,6 +309,32 @@ export function resolveVehicle(value, race, unlocks) {
   const fits = resolveVehicles(value, race, unlocks);
   fits.sort((a, b) => costOf(all[a]) - costOf(all[b]));
   return fits[0] ?? null;
+}
+
+/** [FP1] Production category (Stats PRODUCTION_CATEGORY: race cost / buildTime) of the production structure roles */
+const ROLE_PRODUCTION = {
+  parts: PRODUCTION_CATEGORY.part, assembly: PRODUCTION_CATEGORY.assembly, crew: PRODUCTION_CATEGORY.crew,
+  vehicles: PRODUCTION_CATEGORY.vehicle, aircraft: PRODUCTION_CATEGORY.vehicle,
+};
+
+/** [FP1] Production category of a structure role / id (null = not a production building) */
+function productionCategoryOf(value) {
+  if (isRole(value)) return ROLE_PRODUCTION[roleName(value)] ?? null;
+  for (const role in ROLE_PRODUCTION) if (structureMatches(`@${role}`, value)) return ROLE_PRODUCTION[role];
+  return null;
+}
+
+/**
+ * [FP1] Production lines of a role / id wanted by a race: `base` × the race's build time factor of what the building
+ * makes (stats races[*].modifiers.buildTime, per category – Stats.raceFactor), rounded, never fewer than `base`.
+ * A race whose production takes longer needs more lines for the same output from the same ore; the callers wish them
+ * only with unused ore (surplus) or use them as a cap. Other roles (power, supply, towers…) keep `base`.
+ */
+export function productionLines(base, value, race) {
+  if (typeof base !== 'number' || !Number.isFinite(base) || base <= 0) return base;
+  const category = productionCategoryOf(value);
+  if (!category) return base;
+  return Math.max(base, Math.round(base * raceFactor(race, 'buildTime', category)));
 }
 
 /** Does the race get its whole population at the start (no supply buildings needed)? */

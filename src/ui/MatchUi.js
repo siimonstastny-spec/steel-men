@@ -25,6 +25,8 @@ import { playerAvatarHtml } from './Avatar.js'; // [N6] computer players' avatar
 import { supplyCommand } from '../game/commands/supplyCommands.js'; // [P2711-W3] also registers the requestSupply command
 import { supplyNeeded, canRequestSupply, supplyCost, supplyCooldownLeft } from '../game/Supply.js';
 import { codeAttr } from './markings.js';
+import { tester } from '../tester/Tester.js'; // [TM1] end screen panel of the tester mode
+import { TesterEndPanel } from '../tester/TesterUi.js';
 
 // [P2711-W3] supply button (top centre, under the menu button) and the defeat notice fallback
 const SUPPLY_REFRESH_MS = 250;     // real ms between checks of the button state
@@ -106,6 +108,8 @@ export class MatchUi {
     this.pumpTimer = null;
     clearTimeout(this.noticeTimer);
     window.removeEventListener('keydown', this.keyHandler, true);
+    this.testerPanel?.dispose(); // [TM1]
+    this.testerPanel = null;
     for (const el of [this.pauseEl, this.button, this.menuEl, this.endEl, this.observerEl, this.supplyEl, this.noticeEl, this.styleEl]) el?.remove();
   }
 
@@ -185,6 +189,8 @@ export class MatchUi {
     this.match = match;
     this.button.hidden = false;
     this.menuEl.hidden = true;
+    this.testerPanel?.dispose(); // [TM1] the panel of the previous match's end screen
+    this.testerPanel = null;
     this.endEl.hidden = true;
     this.inSettings = false;
     this.pauseKey = null;
@@ -440,6 +446,8 @@ export class MatchUi {
 
   showEnd(result) {
     this.closeMenu();
+    this.testerPanel?.dispose(); // [TM1] rebuilt below with the new screen
+    this.testerPanel = null;
     const won = this.#localWon(result); // draw (winner null) counts as a defeat
     const selfSurrendered = localTeam() != null && !!this.match?.surrendered?.has(localTeam()); // [MP-POLISH]
     const allies = this.#localAllies();
@@ -459,6 +467,13 @@ export class MatchUi {
       </div>
     </div>
     </div>`;
+    if (tester.session) { // [TM1] tester mode: rating, note, download (the game is stored without any click)
+      const actions = this.endEl.querySelector('.match-actions');
+      if (actions) {
+        this.testerPanel = new TesterEndPanel(tester);
+        this.testerPanel.mount(actions.parentNode, actions);
+      }
+    }
     this.endEl.hidden = false;
   }
 

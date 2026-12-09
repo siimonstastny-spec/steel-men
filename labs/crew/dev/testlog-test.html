@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – tester log test (dev, block TM2)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .dim { color: #8d949b; }
+    h2 { font-size: 15px; margin: 18px 0 4px; }
+    pre { white-space: pre-wrap; margin: 0; }
+    input[type=file] { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <h2>Self-test (no game, no rendering)</h2>
+  <p class="dim">Codec + container round trip, then a headless round per mode is RECORDED with the real Recorder (scripted inputs),
+    packed to a .smtest, decoded and REPLAYED with replayLog(): the state hash checkpoints and the final hash must match.
+    Modes: duel (teams), ffa (arena), Defense, host (HostSession, LOCAL control, as in a network match).</p>
+  <pre id="out">running…</pre>
+  <h2>Check a recorded file</h2>
+  <p class="dim">Pick a .smtest (or .smtests) from the game: the replay runs without drawing and compares the hashes.</p>
+  <input id="file" type="file" accept=".smtest,.smtests">
+  <pre id="fileOut"></pre>
+  <script type="module">
+    import { ARENA_RULES, TESTER } from '../src/config.js';
+    import { ArenaSim } from '../src/sim/ArenaSim.js';
+    import { createCommand } from '../src/sim/mech.js';
+    import { resolveMatch } from '../src/sim/match.js';
+    import { createBrain } from '../src/ai/MechBrain.js';
+    import { HostSession } from '../src/net/HostSession.js';
+    import { Rng } from '../src/sim/Rng.js';
+    import { GrowBytes } from '../src/tester/GrowBuffer.js';
+    import { InputEncoder, InputDecoder, INPUT_FIELDS, INPUT_FLAGS } from '../src/tester/InputCodec.js';
+    import { Recorder } from '../src/tester/Recorder.js';
+    import { replayLog } from '../src/tester/Replay.js';
+    import { assembleLog, decodeLog, encodeLog, packBundle, unpackBundle } from '../src/tester/format.js';
+
+    const out = document.getElementById('out');
+    const lines = [];
+    let failures = 0;
+    const print = (s, cls = '') => { lines.push(cls ? `<span class="${cls}">${s}</span>` : s); out.innerHTML = lines.join('\n'); };
+    const check = (ok, label, detail = '') => { if (!ok) failures++; print(`${ok ? 'OK  ' : 'FAIL'} ${label}${detail ? ' - ' + detail : ''}`, ok ? 'ok' : 'bad'); };
+    const loadJson = (path) => fetch(`../data/${path}`).then((r) => { if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); });
+
+    // ---- codec round trip: float64 exact, flags, energy, idle stretches
+    function codecTest() {
+      const rng = new Rng(7);
+      const enc = new InputEncoder(new GrowBytes());
+      const cmd = createCommand();
+      const seen = [];
+      for (let t = 1; t <= 3000; t++) {
+        if (t % 7 === 0) cmd.aimYaw += (rng.next() - 0.5) * 0.01;
+        if (t % 11 === 0) cmd.aimPitch = (rng.next() - 0.5) * 0.3;
+        if (t % 50 === 0) cmd.throttle = rng.next() < 0.3 ? 0 : rng.next() * 2 - 1;
+        if (t % 90 === 0) cmd.energy.shield = rng.next();
+        if (t % 13 === 0) INPUT_FLAGS.forEach((f) => { cmd[f] = rng.next() < 0.5; });
+        if (t % 400 === 0) cmd.lockIndex = Math.floor(rng.next() * 4) - 1;
+        enc.push(t, cmd);
+        seen.push(JSON.stringify([INPUT_FIELDS.map((k) => cmd[k]), cmd.energy, INPUT_FLAGS.map((f) => cmd[f])]));
+      }
+      const dec = new InputDecoder(enc.bytes.drain(true));
+      const got = createCommand();
+      let bad = 0;
+      for (let t = 1; t <= 3000; t++) {
+        dec.advanceTo(t, got);
+        if (JSON.stringify([INPUT_FIELDS.map((k) => got[k]), got.energy, INPUT_FLAGS.map((f) => got[f])]) !== seen[t - 1]) bad++;
+      }
+      check(bad === 0, 'input codec: 3000 ticks decode bit-exact', `${enc.records} records, ${enc.bytes.length} bytes`);
+    }
+
+    async function containerTest() {
+      const log = { a: 1, text: 'čeština ěščř', list: [1, 2, 3] };
+      const bytes = await encodeLog(log);
+      const back = await decodeLog(bytes);
+      check(JSON.stringify(back) === JSON.stringify(log), 'encodeLog / decodeLog (gzip + UTF-8)', `${bytes.length} bytes, gzip ${bytes[0] === 0x1f}`);
+      const blob = packBundle([bytes, bytes]);
+      const files = unpackBundle(new Uint8Array(await blob.arrayBuffer()));
+      check(files.length === 2 && files[1].length === bytes.length, 'bundle .smtests: 2 games unpacked');
+    }
+
+    // ---- scripted input of the human mech (deterministic, with float noise like a mouse)
+    function script(cmd, t, rng) {
+      cmd.throttle = Math.sin(t / 90) > 0.2 ? 1 : (Math.sin(t / 90) < -0.6 ? -0.5 : 0);
+      cmd.turn = Math.sin(t / 130) * 0.4;
+      cmd.strafe = t % 240 < 40 ? 0.6 : 0;
+      cmd.sprint = t % 400 < 100;
+      cmd.aimYaw += (rng.next() - 0.5) * 0.05;
+      cmd.aimPitch = Math.max(-0.4, Math.min(0.4, cmd.aimPitch + (rng.next() - 0.5) * 0.02));
+      cmd.fireLeft = t % 45 < 20;
+      cmd.fireRight = t % 90 < 8;
+      cmd.lockTarget = t % 200 < 3;
+      cmd.legsAlign = t % 600 < 300;
+      if (t % 300 === 0) { cmd.energy.shield = rng.next() + 0.1; cmd.energy.weapons = rng.next() + 0.1; cmd.energy.move = rng.next() + 0.1; }
+    }
+
+    // ---- diagnostics: readable state dump of a simulation + the first differing field of two dumps
+    const BRAIN_SLOTS = ['rng.lo', 'rng.hi', 'state', 'target', 'orbitDir', 'seeTime', 'lostTime', 'aimYaw', 'aimPitch', 'errYaw', 'errPitch',
+      'thinkTimer', 'visible', 'hasLastSeen', 'lastSeenX', 'lastSeenZ', 'orbitTimer', 'wanderTimer', 'coverTimer', 'stuckTimer', 'burstTimer',
+      'bursting', 'retreatTime', 'retreatCooldown', 'hasCover', 'cover.x', 'cover.z', 'hasGoal', 'goalX', 'goalZ', 'errTargetYaw',
+      'errTargetPitch', 'targetDist', 'lockTimer', 'missileTimer', 'missileFiredTick'];   // = MechBrain.hash order (src/ai/MechBrain.js)
+    function dumpState(sim) {
+      const d = { tick: sim.tick, rng: sim.rng.state, phase: sim.phase, result: sim.result, mechs: [], brains: {}, projectiles: sim.projectiles.count };
+      sim.mechs.forEach((m, i) => {
+        d.mechs.push({ x: m.x, z: m.z, legYaw: m.legYaw, twist: m.twist, pitch: m.pitch, speed: m.speed, heat: m.heat, hp: m.hp, alive: m.alive,
+          shield: m.shield, shieldDelay: m.shieldDelay, overload: m.overload, partHp: m.partHp.slice(), lastHitBy: m.lastHitBy,
+          energy: [m.energy.shield, m.energy.weapons, m.energy.move], lock: [m.lockState, m.lockTarget, m.lockProgress],
+          arms: m.arms.map((a) => [a.cooldown, a.ammo, a.reloadTimer, a.alive, a.raise]), stats: { ...m.stats } });
+      });
+      sim.brains.forEach((b, i) => {
+        if (!b) return;
+        const arr = [];
+        b.hash((v) => arr.push(v));
+        const named = {};
+        const off = arr.length - BRAIN_SLOTS.length;   // a host slot brain adds its control value first
+        arr.forEach((v, k) => { named[k - off >= 0 ? BRAIN_SLOTS[k - off] : `slot${k}`] = v; });
+        d.brains[i] = named;
+      });
+      return d;
+    }
+    function firstDiff(a, b, path = '') {
+      if (a !== null && typeof a === 'object' && b !== null && typeof b === 'object') {
+        for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+          const r = firstDiff(a[k], b[k], path ? `${path}.${k}` : k);
+          if (r) return r;
+        }
+        return null;
+      }
+      return Object.is(a, b) ? null : `${path}: live ${a} vs replay ${b}`;
+    }
+    const DIAG_EVERY = 25;
+
+    async function scenario(name, { mode, options, ticks, host = false, flushAt = 0, twoRounds = false }) {
+      let balance = await loadJson('balance.json');
+      const match = resolveMatch(balance, mode, options);
+      const arena = await loadJson(`arenas/${match.arena}.json`);
+      if (match.coop) balance = { ...balance, defense: await loadJson('defense.json') };
+      const parts = [];
+      const store = { begin: async (meta, session, head) => { parts.push(head); }, addPart: async (id, seq, d) => { parts.push(d); }, close: async () => {} };
+      let rec = null;
+      const cmd = createCommand();
+      const rng = new Rng(99);
+      let sim, driver = null, hostSession = null;
+      const seed = 12345;
+      let t = 0;
+      if (host) {
+        const mechs = match.mechs.map((m, i) => ({ mech: i, peerId: i === 0 ? 'me' : null }));
+        hostSession = new HostSession({ balance, arena, match, rules: ARENA_RULES, createBrain, seed, mechs, selfId: 'me',
+          localCommand: (c) => { script(cmd, t, rng); copyInto(c, cmd); } });
+        sim = hostSession.sim;
+        driver = { host: hostSession };
+      } else {
+        sim = new ArenaSim({ balance, arena, match, rules: ARENA_RULES, seed, createBrain });
+      }
+      const rounds = twoRounds ? 2 : 1;
+      for (let round = 1; round <= rounds; round++) {
+      const label = rounds > 1 ? `${name} round ${round}` : name;
+      parts.length = 0;
+      const liveDumps = new Map();
+      // round 2 = the game's restart: the SAME simulation object is reset with a new seed, the replay builds a fresh one
+      if (round === 2) { if (host) hostSession.restart(777); else sim.reset(777); }
+      rec = new Recorder(store);
+      rec.start({ kind: host ? 'host' : 'solo', sim, driver, balance, arenaData: arena, names: ['tester'], bots: host ? match.mechs.map((m, i) => i !== 0) : null,
+        player: { name: 'tester', locale: 'cs' }, controls: {}, env: { ua: 'test', screen: [0, 0], dpr: 1 }, graphics: {} });
+      for (let i = 1; i <= ticks; i++) {
+        t = i;
+        if (host) hostSession.step();
+        else { script(cmd, t, rng); rec.command(cmd); sim.step(cmd); }
+        rec.tick(sim);
+        if (i % DIAG_EVERY === 0) liveDumps.set(i, JSON.stringify(dumpState(sim)));
+        if (flushAt && round === 1 && i === flushAt) await rec.flush();
+      }
+      const handle = await rec.end('quit', sim);
+      check(!!handle, `${label}: recorded ${sim.tick} ticks`, handle ? `${handle.bytes.length} bytes .smtest` : 'end() failed');
+      if (!handle) return;
+      const decoded = await decodeLog(handle.bytes);
+      const report = await replayLog(decoded, { loadJson });
+      check(report.ok && report.finalOk, `${label}: replay hashes match`,
+        `${report.checked} checkpoints, final ${report.finalOk}, fingerprint ${report.fingerprintOk}${report.mismatches[0] ? ', first mismatch at tick ' + report.mismatches[0].tick : ''}`);
+      if (!(report.ok && report.finalOk)) {
+        // diagnostics: replay again and compare the readable state every DIAG_EVERY ticks with what the live run had
+        let found = null;
+        await replayLog(decoded, { loadJson, onTick: (s, tk) => {
+          if (found || tk % DIAG_EVERY !== 0 || !liveDumps.has(tk)) return;
+          const diff = firstDiff(JSON.parse(liveDumps.get(tk)), JSON.parse(JSON.stringify(dumpState(s))));
+          if (diff) found = `tick ${tk}: ${diff}`;
+        } });
+        print(`     first differing field: ${found ?? 'none found in the dumps (hash-only difference?)'}`, 'bad');
+      }
+      const per = decoded.replay ? Object.values(decoded.replay.inputs).reduce((n, s) => n + s.length, 0) : 0;
+      print(`     input stream ${per} base64 chars = ${(per / (sim.tick / TESTER_HZ / 60)).toFixed(0)} chars/min (before gzip)`, 'dim');
+      // abandoned path: the stored parts (no tail) assemble into a game that still replays up to the last checkpoint
+      if (flushAt && round === 1) {
+        const aband = assembleLog(parts, { end: 'abandoned', endedAt: new Date().toISOString() });
+        const r2 = await replayLog(aband, { loadJson });
+        check(r2.ok && r2.checked > 0, `${name}: abandoned game (parts only) replays to its last checkpoint`, `${r2.checked} checkpoints`);
+      }
+      }   // rounds
+    }
+    const TESTER_HZ = ARENA_RULES.sim.hz;
+    function copyInto(dst, src) {
+      for (const k of INPUT_FIELDS) dst[k] = src[k];
+      for (const f of INPUT_FLAGS) dst[f] = src[f];
+      dst.energy.shield = src.energy.shield; dst.energy.weapons = src.energy.weapons; dst.energy.move = src.energy.move;
+    }
+
+    (async () => {
+      try {
+        codecTest();
+        await containerTest();
+        await scenario('duel (teams)', { mode: 'duel', options: { enemies: 2, difficulty: 'medium' }, ticks: 2400, flushAt: 1000 });
+        await scenario('ffa (arena)', { mode: 'ffa', options: { enemies: 3, difficulty: 'medium' }, ticks: 2400 });
+        await scenario('defense', { mode: 'defense', options: {}, ticks: 3000 });
+        await scenario('host ffa (LOCAL control)', { mode: 'ffa', options: { enemies: 2, difficulty: 'medium' }, ticks: 2400, host: true });
+        await scenario('2 rounds duel (sim.reset between)', { mode: 'duel', options: { enemies: 2, difficulty: 'medium' }, ticks: 1500, twoRounds: true });
+        await scenario('2 rounds host ffa (host.restart between)', { mode: 'ffa', options: { enemies: 2, difficulty: 'medium' }, ticks: 1500, host: true, twoRounds: true });
+        await scenario('2 rounds ffa solo (sim.reset between)', { mode: 'ffa', options: { enemies: 3, difficulty: 'medium' }, ticks: 1500, twoRounds: true });
+        await scenario('2 rounds host duel (host.restart between)', { mode: 'duel', options: { enemies: 2, difficulty: 'medium' }, ticks: 1500, host: true, twoRounds: true });
+        print(failures === 0 ? 'ALL OK' : `${failures} FAILED`, failures === 0 ? 'ok' : 'bad');
+      } catch (err) {
+        failures++;
+        print(`ERROR ${err.stack || err}`, 'bad');
+      }
+    })();
+
+    // ---- a file from the game
+    document.getElementById('file').addEventListener('change', async (e) => {
+      const fo = document.getElementById('fileOut');
+      fo.textContent = 'reading…';
+      try {
+        const bytes = new Uint8Array(await e.target.files[0].arrayBuffer());
+        const files = bytes[0] === 0x53 && bytes[1] === 0x4d ? unpackBundle(bytes) : [bytes];   // 'SM' = SMTB1
+        const rows = [];
+        for (const f of files) {
+          const log = await decodeLog(f);
+          const head = `${log.game} ${log.match.mode} ${log.match.map} seed ${log.match.seed} end ${log.end} ${log.match.durationTicks} ticks, rating ${log.feedback?.rating ?? '-'}`;
+          if (!log.replay || log.replay.kind === 'client') { rows.push(`${head}\n  no replay (${log.replay?.kind ?? 'none'})`); continue; }
+          const r = await replayLog(log, { loadJson, onProgress: (t, n) => { fo.textContent = `replay ${t} / ${n}`; } });
+          rows.push(`${head}\n  replay ${r.ok ? 'MATCHES' : 'DIFFERS'}: ${r.checked} checkpoints, final ${r.finalOk}, data fingerprint ${r.fingerprintOk ? 'same' : 'DIFFERENT (data changed since the recording)'}${r.reason ? ', ' + r.reason : ''}${r.mismatches[0] ? ', first mismatch at tick ' + r.mismatches[0].tick : ''}`);
+        }
+        fo.textContent = rows.join('\n');
+      } catch (err) {
+        fo.textContent = `ERROR ${err.stack || err}`;
+      }
+    });
+  </script>
+</body>
+</html>

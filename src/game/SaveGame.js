@@ -121,6 +121,28 @@ export function matchMapName() {
   const h = window.steelMen;
   return h?.world?.map?.name ?? (match ? validMapId(match.settings.map, MAP_MODE_ANY) : '');
 }
+/**
+ * [TM1] What tester mode records of the running match, read only (copies): start settings (as noteMatchStart kept them),
+ * AI seats re-run live on restore, who sits where (like save.meta.players), map. null before any match.
+ */
+export function testerMatchInfo() {
+  if (!match) return null;
+  const settings = JSON.parse(JSON.stringify(match.settings));
+  const count = window.steelMen?.game?.playerCount || settings.races?.length || SEATS.defaults.length;
+  return {
+    settings, liveTeams: [...match.liveTeams], multiplayer: match.multiplayer, testScene: match.testScene, isHost: match.isHost,
+    mapId: validMapId(settings.map, MAP_MODE_ANY), mapName: matchMapName(), count, players: playersMeta(settings, count),
+  };
+}
+
+/** [TM1] Hashes of the world as it is now, same shape as save.end ({ tick, stateHash, partsHash, commandHash, parts }); null without a world */
+export function testerEndState() {
+  const world = window.steelMen?.world;
+  if (!world) return null;
+  const { parts } = hashParts(world, false);
+  return { tick: world.tick, stateHash: world.stateHash(), partsHash: matchPartsHash(world), commandHash: commandBus.commandHash >>> 0, parts };
+}
+
 /** Can restore() run on this page? (false once any match was set up – then scheduleRestore + reload) */
 export const canRestoreHere = () => matchesStarted === 0 && (window.steelMen?.world?.tick ?? 0) === 0;
 /**

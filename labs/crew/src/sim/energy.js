@@ -4,11 +4,13 @@
 //   move    -> leg speed (walk / sprint / reverse / strafe) and leg turn rate
 //   weapons -> heat dissipation (cooling) and fire rate (cooldowns, reloads, melee swing, laser damage)
 //   shield  -> shield capacity and recharge (the shield absorbs a share of every hit, damage.js)
+// Block C16: the pilot's fireRate / shield skills multiply fireRateFactor / shieldMax + shieldRegenFactor on top (pilot.js).
 // Events: ENERGY_OVERLOAD (a = share 0 shield / 1 weapons / 2 move, b = mech) when one share reaches
 // balance.energy.overloadShare (once until it drops again).
 
 import { EV } from './events.js';
 import { lerp } from './math.js';
+import { pilotOf } from './pilot.js';   // block C16: pilot fireRate / shield multipliers
 
 export const ENERGY_SHARES = 3;                 // shield, weapons, move
 const EVEN = 1 / ENERGY_SHARES;
@@ -47,12 +49,13 @@ export function resetEnergy(sim, p) {
 function applyFactors(sim, p) {
   const e = sim.world.energy;
   const en = p.energy;
+  const pilot = pilotOf(p);   // block C16: pilot skills (x 1 without a bonus)
   p.moveSpeedFactor = energyFactor(en.move, e.moveSpeed);
   p.moveTurnFactor = energyFactor(en.move, e.moveTurn);
   p.coolFactor = energyFactor(en.weapons, e.cooling);
-  p.fireRateFactor = energyFactor(en.weapons, e.fireRate);
-  p.shieldMax = sim.world.shield.max * energyFactor(en.shield, e.shieldCapacity);
-  p.shieldRegenFactor = energyFactor(en.shield, e.shieldRegen);
+  p.fireRateFactor = energyFactor(en.weapons, e.fireRate) * pilot.fireRate;
+  p.shieldMax = sim.world.shield.max * energyFactor(en.shield, e.shieldCapacity) * pilot.shield;
+  p.shieldRegenFactor = energyFactor(en.shield, e.shieldRegen) * pilot.shield;
 }
 
 /** One tick: shares towards the command's split, factors, shield recharge, overload event */

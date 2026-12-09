@@ -8,6 +8,9 @@
 //   melee              - fist / blade (C4): one strike per press within reach in front of the torso
 //   laser              - beam (C4): instant ray every tick while held, damage per second, heat per second
 // Energy (energy.js): fireRateFactor scales cooldowns, reloads and laser damage.
+// Block C16: the pilot's damage skill (pilot.js pilotOf(mech).damage) multiplies the damage of every shot / blow / beam tick of
+// that mech; the shared weapon record is never changed. The pilot's fireRate skill (inside fireRateFactor) speeds up cooldowns
+// and reloads only: melee / laser damage take the energy part of fireRateFactor (energyDamageFactor).
 // Everything here must stay deterministic (sim.rng only) and allocation-free per tick.
 
 import { EV } from './events.js';
@@ -16,10 +19,18 @@ import { addHeat } from './heat.js';
 import { LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
 import { monsterAimY } from './monsterRef.js';
+import { pilotOf } from './pilot.js';   // block C16: pilot damage multiplier (never written into the shared weapon)
+
+/**
+ * Damage factor of melee / laser from the weapons energy only. fireRateFactor = energy x the pilot's fireRate (energy.js), and
+ * the pilot's fireRate skill speeds up cadence / reloads only (coordinator, C16), so it is divided out here (x 1 = exact).
+ */
+export const energyDamageFactor = (mech, pilot) => (pilot.fireRate === 1 ? mech.fireRateFactor : mech.fireRateFactor / pilot.fireRate);
 
 /** Projectile weapons (cannon, autocannon): a ballistic shot with the weapon's spread */
 function fireProjectile(sim, mech, arm, mx, my, mz, ax, ay, az) {
-  sim.fireProjectile(mx, my, mz, ax - mx, ay - my, az - mz, arm.weapon, mech.team, mech.index);
+  const p = sim.fireProjectile(mx, my, mz, ax - mx, ay - my, az - mz, arm.weapon, mech.team, mech.index);
+  if (p) p.damage *= pilotOf(mech).damage;   // C16: the projectile's own damage, the weapon record stays shared
 }
 
 /** Lock-on missile: towards the aim point, launched upwards and homing when the mech holds a lock */
@@ -39,7 +50,7 @@ function fireMissile(sim, mech, arm, mx, my, mz, ax, ay, az) {
     dx *= k; dz *= k; dy = Math.sin(pitch);
   }
   const v = w.launchSpeed;
-  const p = sim.projectiles.spawn(mx, my, mz, dx * v, dy * v, dz * v, w.life, mech.team, mech.index, w.damage, w.kind);
+  const p = sim.projectiles.spawn(mx, my, mz, dx * v, dy * v, dz * v, w.life, mech.team, mech.index, w.damage * pilotOf(mech).damage, w.kind);   // C16 pilot
   if (p) {
     p.target = target;
     p.turnRate = w.turnRate;
@@ -136,7 +147,8 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   arm.cooldown = w.fireInterval / mech.fireRateFactor;
   const hit = sim.scratchHit;
   if (castSegment(sim, muzzle.x, muzzle.y, muzzle.z, ex, ey, ez, mech.team, hit)) {
-    const damage = w.damage * mech.fireRateFactor;
+    const pilot = pilotOf(mech);   // C16: damage skill yes, fireRate skill no
+    const damage = w.damage * energyDamageFactor(mech, pilot) * pilot.damage;
     strike.owner = mech.index; strike.damage = damage; strike.sx = mech.x; strike.sz = mech.z;
     sim.applyHit(strike.owner, strike.damage, strike.sx, strike.sz, hit, true, true);
     const e = sim.events.push(EV.MELEE_HIT, hit.surface, mech.index, damage, hit.x, hit.y, hit.z);
@@ -177,7 +189,8 @@ function stepLaser(sim, mech, arm, trigger, dt) {
     const body = hit.surface * BODY_ID_STRIDE + hit.index;
     const fresh = body !== arm.beamHit;
     arm.beamHit = body;
-    sim.applyHit(mech.index, w.dps * dt * mech.fireRateFactor, mech.x, mech.z, hit, fresh, fresh, true);
+    const pilot = pilotOf(mech);   // C16: damage skill yes, fireRate skill no
+    sim.applyHit(mech.index, w.dps * dt * energyDamageFactor(mech, pilot) * pilot.damage, mech.x, mech.z, hit, fresh, fresh, true);
   } else {
     arm.beamHit = -1;
   }

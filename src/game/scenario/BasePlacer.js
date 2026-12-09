@@ -5,7 +5,8 @@
 // biggest buildings first; every building keeps SCENARIO.baseGap free around it (passages). A rect with `yaw` (the
 // square around a start, MissionSetup.startBox) keeps a clear square in its middle for the units placed at the start
 // (rect.clearHalf, at least SCENARIO.baseClearHalf) and 4 axis roads of SCENARIO.baseRoadHalf leading out of it, wide
-// enough for the biggest unit. A building that does not fit is put outside the rect (`overflow: true`).
+// enough for the biggest unit, plus free squares rect.pockets [{ x, z, half }] (builder / miner groups on the roads).
+// A building that does not fit is put outside the rect (`overflow: true`).
 import { SCENARIO } from '../../config.js';
 
 const QUARTER = Math.PI / 2;
@@ -86,6 +87,10 @@ export function layoutBase(rect, structureIds, race, footprintOf) {
     const road = Math.max(0, SCENARIO.baseRoadHalf - gap);
     placed.push({ x: cx, z: cz, hx: (grown.x1 - grown.x0) / 2, hz: road });
     placed.push({ x: cx, z: cz, hx: road, hz: (grown.z1 - grown.z0) / 2 });
+    // group pockets on the roads (builders / miners, MissionSetup.startGroups)
+    for (const p of Array.isArray(rect.pockets) ? rect.pockets : []) {
+      if (Number.isFinite(p?.x) && Number.isFinite(p?.z) && p.half > 0) placed.push({ x: p.x, z: p.z, hx: p.half, hz: p.half });
+    }
   }
   for (const it of order) {
     let spot = null;

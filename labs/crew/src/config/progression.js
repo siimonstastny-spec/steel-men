@@ -1,6 +1,8 @@
 // Pilot experience, levels and parts unlocked by level (block C15): constants of src/progression/**. Balance numbers (XP per
 // source, difficulty multipliers, the level curve, levelUnlocks) are data: data/progression.json. Here are only code constants.
 // Re-export from src/config.js is the coordinator's job (docs/notes/c15-xp.md); until then modules import this file directly.
+// [C16] pilot skills: SKILL_* below (the skills themselves are data: progression.json skills[], respecCost).
+import { PILOT_LIMITS } from './pilots.js';
 
 /** Project root as a URL (this file sits in src/config/): data paths are relative to it, so the lab works too */
 export const PROGRESSION_ROOT_URL = new URL('../../', import.meta.url).href;
@@ -41,4 +43,38 @@ export const PROGRESSION_FALLBACK = Object.freeze({
   xp: 0,
   difficultyMult: 1,
   levels: Object.freeze({ base: 100, exponent: 1, maxLevel: 30 }),
+});
+
+// ---------------------------------------------------------------------------------------------------------- [C16] skills
+
+/** Skill branches in UI column order (i18n: skill.branch.<id>) */
+export const SKILL_BRANCHES = Object.freeze(['power', 'defense', 'speed']);
+
+/** Sanity limits of the cleaned skill data (the file may be edited by hand) */
+export const SKILL_LIMITS = Object.freeze({
+  maxSkills: PILOT_LIMITS.maxSkills,          // entries of skills[] (= what a profile can store, src/core/Profile.js)
+  maxRank: PILOT_LIMITS.maxSkillLevel,        // maxRank above this is clamped (= the profile's limit of one skill)
+  maxPerRank: 0.05,                           // effect.perRank above this is clamped (5 % per point)
+  maxRequires: 8,                             // requires[] entries
+  idPattern: PILOT_LIMITS.skillIdPattern,     // skill id (= the key the profile stores)
+});
+
+/** Used only when progression.json has no / a broken respecCost (reported in `problems`) */
+export const SKILL_FALLBACK = Object.freeze({ respecCost: 1000 });
+
+/** Codes of a refused addPoint / respec (i18n: skill.error.<code>) */
+export const SKILL_ERROR = Object.freeze({
+  UNKNOWN: 'unknown',      // no such skill
+  MAX_RANK: 'maxRank',     // the skill is full
+  POINTS: 'points',        // no free point
+  REQUIRES: 'requires',    // a required skill has no point yet
+  EMPTY: 'empty',          // respec: nothing to reset
+  CREDITS: 'credits',      // respec: not enough credits
+});
+
+/** Rounding of skill multipliers and of the bonus shown in the UI (skills.js pilotMods / skillPercent, PilotFormat.js) */
+export const SKILL_FORMAT = Object.freeze({
+  modScale: 1e6,           // multipliers rounded to 6 decimals (1.025, not 1.0250000000000001): the same JSON on every peer
+  percent: 100,            // a share shown as percent
+  percentDecimals: 1,      // "+2,5 %": skillPercent rounds to this and the UI formats with at most this many decimals
 });

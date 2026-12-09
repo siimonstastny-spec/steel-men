@@ -336,9 +336,12 @@ function hitStructure(attacker, s, def) {
   }
   if (def.structureHpFraction > 0 && !s.dead) {
     // Loses this share of its max HP whatever its armour: raw damage = wanted HP × (scale + armour) / scale
+    // [FP1] ÷ the race's damageTaken (Stats.applyArmor multiplies by it after armour), so resistance does not change it
     const scale = getStats().rules.armorScale ?? 1;
     const armor = Math.max(0, s.stats?.armor?.physical ?? 0);
-    dealDamage(attacker, s, { physical: (s.maxHp * def.structureHpFraction * (scale + armor)) / scale }, null);
+    const taken = s.stats?.armor?.damageTaken?.physical ?? 1;
+    const raw = (s.maxHp * def.structureHpFraction * (scale + armor)) / scale;
+    dealDamage(attacker, s, { physical: taken > 0 ? raw / taken : raw }, null);
   }
   if (def.unpowerStructures > 0 && !s.dead && world) {
     statusOf(s, world).powerOff(def.unpowerStructures);

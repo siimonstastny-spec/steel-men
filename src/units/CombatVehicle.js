@@ -14,9 +14,9 @@
 import * as THREE from 'three';
 import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, rankFor, applyExperience } from '../data/Stats.js';
-import { VEHICLE } from '../config.js';
+import { VEHICLE, TARGET_SCAN } from '../config.js';
 import { Vehicle } from './Vehicle.js';
-import { isTargetable, areEnemies, angleTo, inWeaponRange, inFireArc, releaseAttack, pickTarget, clearShot } from '../game/Combat.js';
+import { isTargetable, areEnemies, angleTo, inWeaponRange, inFireArc, releaseAttack, pickTarget, clearShot, scanDue } from '../game/Combat.js';
 import * as UnitCombat from './UnitCombat.js';
 import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { PROC_VEHICLE } from './ProcVehicle.js';
@@ -288,7 +288,8 @@ export class CombatVehicle extends Vehicle {
     this.#aimTimer -= dt;
     const list = this.#fillTurretList();
     const valid = isTargetable(this.#aimTarget) && this.#anyCanFireAt(list, this.#aimTarget, false);
-    if (!valid || this.#aimTimer <= 0) {
+    if (!valid && this.#aimTimer > 0 && !scanDue(this)) this.#aimTarget = null; // [PERF1] look again on a scan tick
+    else if (!valid || this.#aimTimer <= 0) {
       this.#aimTimer = VEHICLE.combat.turretRetargetInterval;
       this.#aimTarget = UnitCombat.firesAtWill(this) ? this.#nearestFor(list, false) : null;
     }
@@ -357,7 +358,8 @@ export class CombatVehicle extends Vehicle {
       const s = w.stats;
       if (moveOrder && s.stopsToFire) continue;
       let target = primary && this.#canFireAt(w, primary) ? primary : null;
-      if (!target && !s.stopsToFire && UnitCombat.firesAtWill(this)) {
+      // [PERF1] the opportunity scan every TARGET_SCAN.opportunityEveryTicks (a ready weapon used to scan every tick)
+      if (!target && !s.stopsToFire && UnitCombat.firesAtWill(this) && scanDue(this, TARGET_SCAN.opportunityEveryTicks)) {
         this.#pickWeapon = w;
         target = pickTarget(this, s.range, this.#pickOne);
       }

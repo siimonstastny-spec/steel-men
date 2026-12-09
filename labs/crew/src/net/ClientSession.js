@@ -9,6 +9,7 @@
 //   client.sample(state);              // state = createInterpState(): interpolated mechs / projectiles / monsters (C26)
 //   client.drainEvents((e) => ...);    // events whose tick the render clock has passed (in order, once)
 //   client.latest                      // newest snapshot (discrete state: HP, heat, ammo, result...)
+//   client.roundSeed                   // [C45] uint32 seed of the current round (-1 before its first snapshot)
 //   client.stats()                     // rtt, B/s, lost events, stale / invalid snapshots
 //   client.dispose();
 // Snapshots and commands are recycled objects; the only per-packet allocation is the DataView of a received message.
@@ -57,6 +58,7 @@ export class ClientSession {
     this.hostId = hostId;
     this.dtSim = 1 / hz;
     this.round = round & 255;
+    this.roundSeed = -1;         // [C45] uint32 seed of the current round from its snapshots (-1 = none yet)
     this.commandSource = commandSource;
     this.onHostLost = onHostLost;
     this.time = 0;
@@ -130,6 +132,7 @@ export class ClientSession {
       if (ahead === 0 || ahead >= 128) return;   // a straggler of an older round
       this.#newRound(s.round);
     }
+    this.roundSeed = s.roundSeed;   // [C45] NetMirror resets a new round with it
     this.st.snapshotsIn++;
     this.st.bytesIn += bytes;
     this.#measureRtt(s);
@@ -417,7 +420,7 @@ export class ClientSession {
   stats() {
     const s = this.latest;
     return {
-      started: this.started, hostLost: this.hostLost, round: this.round,
+      started: this.started, hostLost: this.hostLost, round: this.round, roundSeed: this.roundSeed,
       rttMs: Math.round(this.rtt * 1000), jitterMs: Math.round(this.rttDev * 1000), cmdTick: this.cmdTick, newestTick: s ? s.tick : 0,
       ackCmdTick: s ? s.ackCmdTick : 0, leadTicks: this.leadTicks, lastEventTick: this.lastEventTick,
       queuedEvents: this.qCount, ...this.st, rate: { ...this.rate },

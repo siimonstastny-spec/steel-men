@@ -91,6 +91,10 @@ export class NavGrid {
   #centre = new THREE.Vector3();
   #sigValues = [];       // refresh(): rounded obstacle values of the last layout (SIG_VALUES per shape)
   #sigCount = 0;
+  // [PERF1] raw obstacle list of the running tick: collected once by refresh(), reused by every query until endTick()
+  // (the sources allocate on every call – before, each moving unit called them all every tick). null = outside a tick.
+  #tickList = [];
+  #tickShapes = null;
   // [A14-terrain] per weighted class name: { cost: Float32Array (Infinity = impassable), minCost, impassable: Int32Array }
   // or absent (all cells cost 1). Built by setTerrain, read only by queries.
   #terrain = {};
@@ -277,19 +281,54 @@ export class NavGrid {
     try { return fn(); } finally { this._snapshot = outer; }
   }
 
-  /** Call once per frame: bumps `version` when obstacles appeared, vanished or moved */
+  /**
+   * Call once per tick (World.update): bumps `version` when obstacles appeared, vanished or moved.
+   * [PERF1] Also collects the obstacle list of the tick: until endTick() every query (shapesFor, findPath,
+   * reachableSpots) reuses it instead of calling every source again – a change later in the same tick is seen by the
+   * queries from the next tick on (the version bump waited for this refresh already). obstacles() stays live.
+   * [PERF1] Resets the re-plan budget of the tick (takeReplan).
+   */
   refresh() {
     // [N10] same test as comparing a string of the rounded values, without building it every tick
     const prev = this.#sigValues;
     let n = 0;
     this.#sigChanged = false;
     const snap = this._snapshot?.shapes;
-    if (snap) n = this.#signShapes(snap, n, prev);
-    else for (let i = 0; i < this.sources.length; i++) n = this.#signShapes(this.sources[i](), n, prev);
+    const list = this.#tickList;
+    list.length = 0;
+    if (snap) for (let i = 0; i < snap.length; i++) list.push(snap[i]);
+    else for (let i = 0; i < this.sources.length; i++) {
+      const shapes = this.sources[i]();
+      for (let k = 0; k < shapes.length; k++) list.push(shapes[k]);
+    }
+    n = this.#signShapes(list, n, prev);
+    this.#tickShapes = list;
     const changed = this.#sigChanged || n !== this.#sigCount;
     this.#sigCount = n;
     if (changed) this.version++;
+    this.replansLeft = PATHFINDING.replansPerTick;
   }
+
+  /** [PERF1] End of the tick (World.update): queries call the sources again (UI, AI, commands between ticks) */
+  endTick() {
+    this.#tickShapes = null;
+    this.#tickList.length = 0;
+  }
+
+  /**
+   * [PERF1] Re-plan budget: a unit whose path is only outdated by a `version` bump asks here first. Every bump used to
+   * re-plan every walking unit of the map in the same tick (hundreds of A* runs – a visible hitch); now at most
+   * PATHFINDING.replansPerTick of them per tick, in update order (deterministic). A unit refused keeps its old path;
+   * after PATHFINDING.replanMaxDelayTicks it re-plans regardless (`staleTicks` = ticks it has waited).
+   */
+  takeReplan(staleTicks) {
+    if (staleTicks >= PATHFINDING.replanMaxDelayTicks) return true;
+    if (this.replansLeft <= 0) return false;
+    this.replansLeft--;
+    return true;
+  }
+
+  replansLeft = 0;
 
   #sigChanged = false;
 
@@ -533,7 +572,7 @@ export class NavGrid {
     // [N10] shapes are written into recycled objects; the returned list is valid until the next call (all callers use it at once)
     const out = this.#shapes;
     let n = 0;
-    const snap = this._snapshot?.shapes;
+    const snap = this._snapshot?.shapes ?? this.#tickShapes; // [PERF1] the tick's list (refresh) when inside a tick
     if (snap) n = this.#inflateList(snap, n, radius, ignore, crossRift, body, team);
     else for (let i = 0; i < this.sources.length; i++) n = this.#inflateList(this.sources[i](), n, radius, ignore, crossRift, body, team);
     out.length = n;

@@ -18,6 +18,7 @@ import { ensureHangarData } from './HangarContext.js';
 import { compareHtml, esc, factionName, money, partName, slotName, summaryHtml, tr, weaponTypeName } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
 import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
+import { multText } from './PilotXpSummary.js';   // [C16 QA] "×0,9" in the language's number format (legs speed)
 import { cosmeticFitsFaction, getCosmetic, usedCosmeticSlots } from '../cosmetics/catalog.js';
 import { mountCosmetic, wornCosmetic } from '../cosmetics/loadout.js';
 import { cosmeticName, cosmeticSlotName } from './CosmeticsFormat.js';
@@ -210,7 +211,7 @@ export class WorkshopScreen {
   /** One line about a part: the numbers that matter for its slot */
   #partInfo(p) {
     const hp = `${t('loadout.stat.hp')} ${Math.round(p.hp)}`;
-    if (p.section === 'legs') return `${hp} · ${t('loadout.stat.capacity')} ${p.capacity} · ${t('loadout.stat.speed')} ×${p.speedModifier}`;
+    if (p.section === 'legs') return `${hp} · ${t('loadout.stat.capacity')} ${p.capacity} · ${t('loadout.stat.speed')} ${multText(p.speedModifier)}`;
     if (p.section === 'torso') return `${hp} · ${t('loadout.stat.mass')} ${p.mass}`;
     const w = p.weapon ? `${weaponTypeName(p.weapon.type)} ${p.weapon.dps}` : t('loadout.noWeapon');
     return `${w} · ${hp} · ${t('loadout.stat.mass')} ${p.mass}`;

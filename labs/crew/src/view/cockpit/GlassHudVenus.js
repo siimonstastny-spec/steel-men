@@ -72,7 +72,7 @@ export class GlassHudVenus extends GlassHud {
   }
 
   /** Core centre in drawing units */
-  coreX() { return this.W * this.cfg.core.xW + this.cfg.core.dxC; }
+  coreX() { return this.W * this.cfg.core.xW + this.cfg.core.dxC + this.energyShift(); }   // [C46 QA]
 
   /** Hit area: a square around the energy core (CSS px, before the HUD size: the base applies it, C38) */
   layoutTri() {
@@ -152,9 +152,8 @@ export class GlassHudVenus extends GlassHud {
     this.drawTape(cx, glow);
 
     // [C38] left side (heat + core + speedometer) and right side (shield + cloak + radar), each scaled around its rail
-    // at scale.anchorY
-    const ay = g.scale.anchorY;
-    this.group(this.sideX(-1), ay);
+    // at scale.anchorY ([C46] moved / scaled by the fit: sideGroup)
+    this.sideGroup(-1);
     // heat pills on a bulge (left, from the bottom up), shield arcs (right, from the bottom up)
     const Hc = g.heat;
     const hx = W * Hc.xW;
@@ -168,7 +167,7 @@ export class GlassHudVenus extends GlassHud {
     if (aim.energy) this.drawCore(aim.energy, glow);
     this.drawSpeed(glow);
 
-    this.group(this.sideX(1), ay);
+    this.sideGroup(1);
     const S = g.shield;
     const sx = W * S.xW;
     for (let i = 0; i < S.arcs.length; i++) {
@@ -188,7 +187,7 @@ export class GlassHudVenus extends GlassHud {
       const state = sig % 4;
       const w = arm.weapon;
       const x = cx + (arm.mount.index === 0 ? -1 : 1) * W * Wp.dxW;
-      this.group(x, Wp.y);   // [C38] around its own centre
+      this.group(x, Wp.y, this.sc, x, Wp.y + this.armDy);   // [C38] around its own centre ([C46 QA] raised over the targets)
       const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
         : w.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
       this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red);
@@ -295,7 +294,7 @@ export class GlassHudVenus extends GlassHud {
   drawSpeed(glow) {
     const g = this.cfg, S = g.speed;
     const p = this.sim.player;
-    const x = this.W * S.xW + S.dxC, y = S.y, r = S.r;
+    const x = this.W * S.xW + S.dxC + this.energyShift(), y = S.y, r = S.r;   // [C46 QA] moves with the core
     this.arcStroke(x, y, r, S.from, S.from + S.sweep, g.off, S.width);
     const share = p.def.sprintSpeed > 0 ? Math.min(1, Math.abs(p.speed) / p.def.sprintSpeed) : 0;
     if (share > 0) this.arcStroke(x, y, r, S.from, S.from + S.sweep * share, glow, S.width);
@@ -307,7 +306,7 @@ export class GlassHudVenus extends GlassHud {
   /** Cloak outline, dim and without a value: the simulation has no cloak */
   drawCloak(glow) {
     const ctx = this.ctx, g = this.cfg, Cm = g.camo;
-    const x = this.W * Cm.xW + Cm.dxC, y = Cm.y;
+    const x = this.W * Cm.xW + Cm.dxC - this.shieldShift(), y = Cm.y;   // [C46 QA] moves with the radar
     ctx.globalAlpha = g.opacity * g.sonar.dimAlpha;
     ctx.setLineDash(Cm.dash);
     camoFigurePath(ctx, x, y, 1);
@@ -323,7 +322,7 @@ export class GlassHudVenus extends GlassHud {
   drawRadar(torsoYaw, glow) {
     const ctx = this.ctx, g = this.cfg, S = g.sonar;
     const sim = this.sim, p = sim.player;
-    const x = this.W * S.xW + S.dxC, y = S.y, r = S.r;
+    const x = this.W * S.xW + S.dxC - this.shieldShift(), y = S.y, r = S.r;   // [C46 QA] off the shield label
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     this.stroke(glow, g.line);

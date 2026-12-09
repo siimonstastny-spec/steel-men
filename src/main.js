@@ -57,6 +57,7 @@ import { Chat } from './net/Chat.js'; // [N11]
 import { ChatBox } from './ui/ChatBox.js'; // [N11]
 import { startLoadouts } from './game/StartLoadouts.js';
 import { startSetPlan, validStartSet } from './game/StartSets.js'; // [N15] start sets (units a team starts with)
+import { startRole, oreSide } from './game/StartGroups.js'; // miners start on the ore side, apart from builders
 import { HqBeams } from './game/HqBeams.js';
 import { DamageSmokeWiring } from './game/DamageSmokeWiring.js'; // damage smoke on hurt units / buildings (visual)
 import { BloodStains } from './game/BloodStains.js'; // [A7] blood stains where crew members die (visual)
@@ -79,6 +80,7 @@ import { installAiConsole } from './ai/aiVsAi.js';
 import { installDeterminismConsole } from './debug/DeterminismHarness.js';
 import { installTournamentConsole } from './debug/Tournament.js'; // [A10-tour]
 import { saveGame, noteMatchStart, startAutosave, stopAutosave, autosaveNow, isRestoring, canRestoreHere } from './game/SaveGame.js'; // [J1]
+import { tester } from './tester/Tester.js'; // [TM1] tester mode: record of every match for analysis (off = no overhead)
 import { saveStore, scheduleRestore, takeScheduledRestore } from './core/SaveStore.js'; // [J1]
 import { SaveLoadView } from './ui/SaveLoadView.js'; // [J2]
 import { continueMultiplayer } from './net/MpContinue.js'; // [A2-net] continued saved multiplayer match
@@ -203,12 +205,12 @@ const matchUi = new MatchUi({
   teamName: (i) => (playerLabel(i) || (isLocal(i) ? (getSettings().nickname || t('common.player'))
     : t(areAllies(i, localTeam()) ? 'common.ally' : 'common.enemy'))) + ` (${raceName(raceOf(i))})` + withDoctrine(i), // [AID1] doctrine revealed after the match
   openSettings: (returnTo) => game.menu?.openSettingsFrom(returnTo),
-  quit: async () => { try { await autosaveNow(); } catch (err) { console.error(err); } disposeIconRenderer(); disposeAudio(); window.location.reload(); }, // [J1] autosave on leaving, [B2] icon renderer freed
+  quit: async () => { try { await autosaveNow(); } catch (err) { console.error(err); } try { await tester.end(); } catch (err) { console.error(err); } disposeIconRenderer(); disposeAudio(); window.location.reload(); }, // [J1] autosave on leaving, [B2] icon renderer freed, [TM1] tester record closed
   // [W5c] solo restart = reload + the last settings with a new seed (startGame does not tear down the previous match)
   restart: () => {
     if (!lastSoloSettings || net) return;
     try { sessionStorage.setItem(RESTART_KEY, JSON.stringify({ ...lastSoloSettings, seed: randomSeed() })); } catch { return; }
-    window.location.reload();
+    Promise.resolve().then(() => tester.end()).catch((err) => console.error(err)).finally(() => window.location.reload()); // [TM1] close the tester record first
   },
   canRestart: () => !!lastSoloSettings,                        // [W5c] only a match started from the menu can restart
   net: () => net,                                              // multiplayer pause goes through the lockstep
@@ -230,7 +232,7 @@ let econAlerts = null; // [D2] no main building / low energy; created at the fir
 // Debug handle for the browser console, e.g. steelMen.input.selection, steelMen.game.playerRace
 // commandBus: steelMen.commandBus.submit({...}); world.stateHash() / world.rng / world.tick for determinism checks
 // startGame(settings): console tests of N players, e.g. steelMen.startGame({ playerCount: 4, alliances: [0, 0, 1, 1], … })
-window.steelMen = { renderer, world, input, scene, camera, controls, game, minimap, hud, edgeScroll, commandBus, gameSpeed, startGame, statsBar, diplomacy, loading, stockWindow, saveGame, saveStore, perfPanel, aiTickStats, rankPromotion };installAiConsole(); // steelMen.ai.start / fastForward / report / log / stop (AI vs AI test)
+window.steelMen = { renderer, world, input, scene, camera, controls, game, minimap, hud, edgeScroll, commandBus, gameSpeed, startGame, statsBar, diplomacy, loading, stockWindow, saveGame, saveStore, perfPanel, aiTickStats, rankPromotion, tester };installAiConsole(); // steelMen.ai.start / fastForward / report / log / stop (AI vs AI test)
 installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/notes/i1-determinism.md)
 installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
@@ -395,6 +397,13 @@ function startOffset(base, { forward, side }) {
  */
 function startingBaseJobs(team, race, base, catalog) {
   const plan = startSetPlan(game.startSet, race, getStats(), catalog);
+  // builder / miner spots lie on opposite sides: mirror both when the nearest ore is on the builders' side
+  const roles = plan.vehicles.map(({ id }) => startRole(getStats(), 'vehicle', id));
+  const minerSpot = plan.vehicles[roles.indexOf('miner')]?.spot;
+  const ore = oreSide(base, world.map?.oreDeposits);
+  if (minerSpot && ore !== 0 && Math.sign(minerSpot.side) === -ore) {
+    plan.vehicles.forEach((v, i) => { if (roles[i] !== 'army') v.spot = { ...v.spot, side: -v.spot.side }; });
+  }
   const jobs = [
     ...plan.structures.map(({ id, spot }) => ({
       load: () => new Structure(id, race, { team, complete: true, yaw: base.yaw, name: unitName('structures', id) }).load(),
@@ -611,6 +620,7 @@ async function startGame(settings) {
   // runs until Continue; multiplayer / co-op: Continue of every human in startMultiplayer ([LOADING-MP])
   startHeld = !settings.multiplayer && !settings.campaign?.autopilot && !fixedPlayerOptions && loading.visible; // autopilot / fixedPlayerOptions = test harnesses
   startSimulation(seed);
+  tester.begin({ world, game }); // [TM1] tester mode: record of this match (no-op when off / restoring a save)
   // Idle HoverTrucks repair / finish nearby work if this player wants it (profile; a command, so every client agrees).
   // Multiplayer submits it in startMultiplayer AFTER net.start(): before that the bus is still local and the command
   // would run on this client only (desync 2026-11-22, docs/desync/).
@@ -962,6 +972,7 @@ async function initUi() {
 
 async function showMenu() {
   loading.show(); // [W6] covers the page start (stats / map previews load) – hidden below once the menu stands
+  tester.recoverAbandoned(); // [TM1] games left open by a crash / closed tab are closed as "abandoned" (no-op when none)
   try {
     await loadStats();
     const races = raceList();
@@ -1395,6 +1406,7 @@ function simTick() {
   perfTickMs = (perfTickMs < 0 ? 0 : perfTickMs) + (perfT2 - perfT0); // whole tick incl. AI, summed over the frame
   perfAiMs = (perfAiMs < 0 ? 0 : perfAiMs) + (perfT2 - perfT1);
   perfTicks++;
+  tester.onTick(world.tick); // [TM1] read-only sampling (outside perfTickMs)
 }
 
 // --- render interpolation: only the drawn matrices are blended; position / rotation (simulation state) are never
@@ -1573,6 +1585,8 @@ renderer.setAnimationLoop((time) => { // time = rAF timestamp (same clock as per
         players: game.match?.teams.length ?? 0, aiTeams: aiTickStats.ais });
     }
   }
+  if (!startHeld) tester.onFrame(controls.target.x, controls.target.z, camera.position.distanceTo(controls.target), // [TM1] not while the loading screen holds the start (no player pause)
+    world.paused || matchUi.pausesSimulation || Boolean(net?.status?.paused), perfTickMs < 0 ? 0 : perfTickMs, perfTicks);
   perfLastFrameMs = lastFrameTime; perfTickMs = -1; perfAiMs = -1; perfTicks = 0;
 });
 

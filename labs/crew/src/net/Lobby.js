@@ -24,11 +24,18 @@
 // Block C29a: the state carries `arena` = the host's map choice (RANDOM_ARENA or an arena id of the mode; clients show it).
 // At start the host decides it to a concrete id (start({ arena })), which goes out in the start payload's `arena`:
 //   lobby.setOptions({ arena: 'district7' }); lobby.start({ balance, arenaData: <data of that id>, arena: 'district7' })
+// Block C16 (protocol v11): presence carries the pilot { name, level, skills } (Lobby.host / join option `pilot`,
+// lobby.setPilot(pilot)); the state's slots show pilotName + level (0 = none) and the state carries pilotBonus (host option
+// "no pilot bonuses" = false; default true). Start: lobby.start({ ..., progression }) - the host checks every pilot (planMatch).
+//   Lobby.host(transport, { pilot, pilotBonus: true }); lobby.setOptions({ pilotBonus: false })
+// Block C45: after a match the host calls lobby.reopen() as soon as its match ends; a client calls lobby.backFromMatch()
+// and shows "waiting for the host" while lobby.waitingForHost (cleared by the first state with started === false).
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
-import { cleanFormat, cleanNetLoadout, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload, slotTeam,
-  startPayload } from './matchSetup.js';
+import { cleanFormat, cleanNetLoadout, cleanNetPilot, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload,
+  slotTeam, startPayload } from './matchSetup.js';
+import { PROGRESSION_LIMITS } from '../config/progression.js';   // [C16] pilot level shown in a slot
 import { MATCH_FORMAT, COOP_MIN_MECHS, RANDOM_ARENA } from '../sim/match.js';
 
 // [C26] co-op (Defense) may be played alone: 1..slots (a free for all below its 2 is refused by planMatch)
@@ -83,8 +90,17 @@ const noLink = () => ({ linked: false, ping: -1, via: '' });
 
 function emptySlots() {
   const slots = [];
-  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: null, name: '', ready: false, ...noLink() });
+  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: null, name: '', ready: false, ...noLink(), ...noPilot() });
   return slots;
+}
+
+/** [C16] Pilot fields of a slot: pilotName ('' = none), level (0 = no pilot) */
+const noPilot = () => ({ pilotName: '', level: 0 });
+
+/** [C16] Copies a (cleaned) pilot's name / level into a slot (null = none) */
+function setSlotPilot(s, pilot) {
+  s.pilotName = pilot ? pilot.name : '';
+  s.level = pilot ? pilot.level : 0;
 }
 
 /** Client: validates the host's lobby state; null = garbage / other version */
@@ -100,6 +116,7 @@ function readLobbyState(msg, code) {
   const format = cleanFormat(msg.format);   // [C20]
   const players = cleanPlayers(msg.players, 0);
   if (!format || !players || typeof msg.bots !== 'boolean') return null;
+  if (typeof msg.pilotBonus !== 'boolean') return null;   // [C16]
   const slots = [];
   for (let i = 0; i < NET_LOBBY.slots; i++) {
     const s = msg.slots[i];
@@ -108,18 +125,21 @@ function readLobbyState(msg, code) {
     if (s.peerId !== null && !peerId) return null;
     slots.push({ slot: i + 1, peerId, name: peerId ? cleanName(s.name) : '', ready: s.ready === true,
       linked: !!peerId && s.linked === true, ping: peerId ? cleanInt(s.ping, -1, NET_LINK.maxPingMs, -1) : -1,
-      via: s.via === 'relay' || s.via === 'direct' ? s.via : '' });
+      via: s.via === 'relay' || s.via === 'direct' ? s.via : '',
+      // [C16] the pilot shown in the slot
+      pilotName: peerId ? cleanName(s.pilotName) : '', level: peerId ? cleanInt(s.level, 0, PROGRESSION_LIMITS.maxLevelCap, 0) : 0 });
   }
   const arena = cleanId(msg.arena);   // [C29a] the host's map choice (RANDOM_ARENA or an arena id)
   if (!arena) return null;
-  return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots, arena, slots,
-    started: msg.started === true };
+  return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots,
+    pilotBonus: msg.pilotBonus, arena, slots, started: msg.started === true };
 }
 
 export class Lobby {
   /** Host: creates a room with a fresh code (retries when the code is in use); [C20] format / players / bots see the header */
   static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null, loadout = null,
-    format = MATCH_FORMAT.TEAMS, players = NET_LOBBY.defaultPlayers, bots = NET_LOBBY.defaultBots, arena = RANDOM_ARENA } = {}) {
+    format = MATCH_FORMAT.TEAMS, players = NET_LOBBY.defaultPlayers, bots = NET_LOBBY.defaultBots, arena = RANDOM_ARENA,
+    pilot = null, pilotBonus = true } = {}) {   // [C16]
     for (let i = 0; i < NET_LOBBY.createTries; i++) {
       const code = randomCode();
       const channel = await transport.join(roomName(code));
@@ -128,8 +148,8 @@ export class Lobby {
         const timer = setTimeout(() => { off(); resolve(false); }, NET_LOBBY.createProbeMs);
       });
       if (!taken) {
-        const lobby = new Lobby(transport, channel, code, true, name, loadout);
-        lobby.#initHost(mode, difficulty, sizes, { format, players, bots, arena });
+        const lobby = new Lobby(transport, channel, code, true, name, loadout, pilot);
+        lobby.#initHost(mode, difficulty, sizes, { format, players, bots, arena, pilotBonus });
         return lobby;
       }
       channel.leave();
@@ -138,17 +158,17 @@ export class Lobby {
   }
 
   /** Client: joins the room of a code; resolves once the host's lobby state arrived */
-  static async join(transport, codeText, { name = '', loadout = null } = {}) {
+  static async join(transport, codeText, { name = '', loadout = null, pilot = null } = {}) {   // [C16] pilot
     const code = normalizeCode(codeText);
     if (!code) throw Object.assign(new Error(LOBBY_ERROR.badCode), { i18nKey: LOBBY_ERROR.badCode });
     const channel = await transport.join(roomName(code));
-    const lobby = new Lobby(transport, channel, code, false, name, loadout);
+    const lobby = new Lobby(transport, channel, code, false, name, loadout, pilot);
     const timeout = transport.joinTimeoutMs ?? NET_LOBBY.joinTimeoutMs;
     await lobby.#waitForHost(timeout);
     return lobby;
   }
 
-  constructor(transport, channel, code, isHost, name, loadout = null) {
+  constructor(transport, channel, code, isHost, name, loadout = null, pilot = null) {
     this.transport = transport;
     this.channel = channel;
     this.code = code;
@@ -159,8 +179,10 @@ export class Lobby {
     this.ready = isHost;
     this.team = 0;
     this.loadout = cleanNetLoadout(loadout);   // active workshop loadout (presence); the host validates it at start
+    this.pilot = cleanNetPilot(pilot);         // [C16] { name, level, skills } | null (presence); the host checks it at start
     this.state = null;
     this.startedRound = 0;
+    this.waitingForHost = false;   // [C45] client back from a match: the host has not reopened the lobby yet (backFromMatch)
     this.listeners = new Map();   // event -> [fn]
     this.timers = new Set();
     this.unsubs = [];
@@ -170,7 +192,7 @@ export class Lobby {
     this.probe = new LinkProbe({ channel, isHost, hostId: this.hostId });   // [C7d] fast path check
     this.unsubs.push(channel.onFast((from, data) => this.probe.receive(from, data, performance.now())));
     channel.setPresence({ v: NET_QUANT.version, role: isHost ? ROLE.HOST : ROLE.CLIENT, name: this.name,
-      ready: this.ready, team: this.team, loadout: this.loadout });
+      ready: this.ready, team: this.team, loadout: this.loadout, pilot: this.pilot });
   }
 
   on(event, fn) {
@@ -216,9 +238,16 @@ export class Lobby {
     this.channel.setPresence({ loadout: this.loadout });
   }
 
+  /** [C16] Pilot to bring ({ name, level, skills } | null): its name / level show in the slot, the host checks the skills at start */
+  setPilot(pilot) {
+    this.pilot = cleanNetPilot(pilot);
+    this.channel.setPresence({ pilot: this.pilot });
+    if (this.isHost) this.#refreshHost();
+  }
+
   // ---------------------------------------------------------------- host
 
-  #initHost(mode, difficulty, sizes, { format, players, bots, arena }) {
+  #initHost(mode, difficulty, sizes, { format, players, bots, arena, pilotBonus = true }) {
     this.state = {
       v: NET_QUANT.version, app: NET.p2p.appId, code: this.code, hostId: this.selfId,
       mode: cleanId(mode) ?? NET_LOBBY.netModes[0], difficulty: difficulty === null ? null : cleanId(difficulty),
@@ -228,6 +257,7 @@ export class Lobby {
       players: cleanPlayers(players, NET_LOBBY.defaultPlayers),
       bots: typeof bots === 'boolean' ? bots : NET_LOBBY.defaultBots,
       arena: cleanId(arena) ?? RANDOM_ARENA,                              // [C29a] map choice
+      pilotBonus: pilotBonus !== false,                                   // [C16] false = "no pilot bonuses"
       slots: emptySlots(),
       started: false,
     };
@@ -257,7 +287,7 @@ export class Lobby {
   #peerGone(peerId) {
     if (!this.isHost || peerId === this.selfId) return;
     const s = this.state.slots.find((x) => x.peerId === peerId);
-    if (s) { s.peerId = null; s.name = ''; s.ready = false; }
+    if (s) { s.peerId = null; s.name = ''; s.ready = false; setSlotPilot(s, null); }
     this.limiter.forget(peerId);
     this.#emit('left', peerId);
     this.#publish();
@@ -294,11 +324,12 @@ export class Lobby {
       }
     }
     for (const s of st.slots) {
-      if (!s.peerId) continue;
-      if (s.peerId === this.selfId) { s.name = this.name; s.ready = true; continue; }
+      if (!s.peerId) { setSlotPilot(s, null); continue; }   // [C16] an emptied slot shows no pilot
+      if (s.peerId === this.selfId) { s.name = this.name; s.ready = true; setSlotPilot(s, this.pilot); continue; }
       const pr = byId.get(s.peerId);
       s.name = cleanName(pr?.name);
       s.ready = pr?.ready === true;
+      setSlotPilot(s, cleanNetPilot(pr?.pilot));   // [C16] name / level shown (the skills are checked at start)
     }
     this.#applyLinks(performance.now());
     this.#publish();
@@ -349,7 +380,7 @@ export class Lobby {
    * [C20] format must be the mode's format (the menu passes both from modeLimits; planMatch refuses a mismatch),
    * players = free-for-all slot count, bots = fill free active slots with bots.
    */
-  setOptions({ mode, difficulty, sizes, format, players, bots, arena } = {}) {
+  setOptions({ mode, difficulty, sizes, format, players, bots, arena, pilotBonus } = {}) {
     if (!this.isHost || this.state.started) return;
     const st = this.state;
     if (mode !== undefined && NET_LOBBY.netModes.includes(mode)) st.mode = mode;
@@ -361,6 +392,7 @@ export class Lobby {
     if (players !== undefined) st.players = cleanPlayers(players, st.players);
     if (typeof bots === 'boolean') st.bots = bots;
     if (arena !== undefined) st.arena = cleanId(arena) ?? st.arena;   // [C29a] RANDOM_ARENA or an arena id (planMatch checks the mode has it)
+    if (typeof pilotBonus === 'boolean') st.pilotBonus = pilotBonus;   // [C16] "no pilot bonuses" = false
     this.#refreshHost();
   }
 
@@ -384,7 +416,7 @@ export class Lobby {
    * Returns { payload, plan } or { error: i18nKey }. 'start' is sent NET_LOBBY.startRepeat times; the host also gets
    * the 'start' event.
    */
-  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1, arena = null }) {   // [C29a] arena: this round's map id
+  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1, arena = null, progression = null }) {   // [C29a] arena: this round's map id; [C16] progression: pilot skills
     if (!this.isHost) return { error: LOBBY_ERROR.notReady };
     this.#refreshHost();
     const st = this.state;
@@ -393,7 +425,8 @@ export class Lobby {
     if (st.slots.some((s) => s.peerId && s.peerId !== this.selfId && !s.linked)) return { error: LOBBY_ERROR.unlinked };
     let plan;
     try {
-      plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id), arena });
+      plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id), arena,
+        pilotOf: (id) => this.#pilotOf(id), progression });   // [C16]
     } catch (err) {   // never let one player's data block the start
       console.error('[net] planMatch failed', err);
       return { error: LOBBY_ERROR.plan };
@@ -419,11 +452,27 @@ export class Lobby {
     return this.channel.peers().find((p) => p.id === peerId)?.presence?.loadout ?? null;
   }
 
-  /** Host: back to the lobby after a match (slots kept) */
+  /** [C16] Raw pilot of a player: own, else from its presence (checked by planMatch) */
+  #pilotOf(peerId) {
+    if (peerId === this.selfId) return this.pilot;
+    return this.channel.peers().find((p) => p.id === peerId)?.presence?.pilot ?? null;
+  }
+
+  /** Host: back to the lobby after a match (slots kept); [C45] also called as soon as the host's match ends (NetScreen) */
   reopen() {
     if (!this.isHost) return;
     this.state.started = false;
     this.#refreshHost();
+  }
+
+  /**
+   * [C45] Client: back from a match. The state it holds may be the match's last picture (started, old slots) until the
+   * host reopens the lobby: waitingForHost stays true until a state with started === false arrives (the screen shows
+   * "waiting for the host" meanwhile). A state already reopened (the host was back first) needs no wait.
+   */
+  backFromMatch() {
+    if (this.isHost) return;
+    this.waitingForHost = this.state?.started !== false;
   }
 
   // ---------------------------------------------------------------- client
@@ -467,6 +516,7 @@ export class Lobby {
       const p = readStartPayload(msg);
       if (!p || p.hostId !== this.hostId || p.round === this.startedRound) return;   // garbage / repeat
       this.startedRound = p.round;
+      this.waitingForHost = false;   // [C45] a new match: nothing to wait for
       this.#emit('start', p);
     }));
     // the host's dispose() says 'bye' at once; the transport's peer-left comes seconds later (fallback): once only
@@ -483,6 +533,7 @@ export class Lobby {
 
   #acceptState(state) {
     this.state = state;
+    if (state.started === false) this.waitingForHost = false;   // [C45] the host reopened the lobby
     this.#emit('state', state);
     if (!state.slots.some((s) => s.peerId === this.selfId) && !state.started) this.#emit('error', LOBBY_ERROR.full);
   }

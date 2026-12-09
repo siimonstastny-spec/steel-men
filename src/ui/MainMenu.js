@@ -596,13 +596,27 @@ export class MainMenu {
       </div>`;
   }
 
+  /**
+   * Faction card line of the race modifiers: "label ±n %" per value ≠ 1. [FP1] Object values: per damage type
+   * (damageTaken: key mod.damageTaken.<type>) or per production category (cost / buildTime: "label (category)",
+   * key mod.category.<category>; the default entry has no suffix). A missing i18n key shows the data key.
+   */
   #modifierText(mods = {}) {
-    const parts = Object.entries(mods)
-      .filter(([, v]) => typeof v === 'number' && v !== 1)
-      .map(([k, v]) => {
-        const label = t(`mod.${k}`);
-        return `${label === `mod.${k}` ? k : label} ${v > 1 ? '+' : '−'}${Math.round(Math.abs(v - 1) * 100)} %`;
-      });
+    const label = (key, fallback) => { const s = t(key); return s === key ? fallback : s; };
+    const pct = (v) => `${v > 1 ? '+' : '−'}${Math.round(Math.abs(v - 1) * 100)} %`;
+    const parts = [];
+    for (const [k, v] of Object.entries(mods)) {
+      if (typeof v === 'number') {
+        if (v !== 1) parts.push(`${label(`mod.${k}`, k)} ${pct(v)}`);
+      } else if (v && typeof v === 'object') {
+        for (const [sub, f] of Object.entries(v)) {
+          if (typeof f !== 'number' || f === 1) continue;
+          if (k === 'damageTaken') parts.push(`${label(`mod.damageTaken.${sub}`, `${k} ${sub}`)} ${pct(f)}`);
+          else if (sub === 'default') parts.push(`${label(`mod.${k}`, k)} ${pct(f)}`);
+          else parts.push(`${label(`mod.${k}`, k)} (${label(`mod.category.${sub}`, sub)}) ${pct(f)}`);
+        }
+      }
+    }
     return parts.join(' · ') || t('setup.noModifiers');
   }
 

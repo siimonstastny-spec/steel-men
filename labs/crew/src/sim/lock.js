@@ -14,6 +14,7 @@ import { castSegment } from './raycast.js';
 import { TEAM } from './world.js';
 import { aimDirection, eyePosition } from './aim.js';
 import { MONSTER_LOCK, isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
+import { pilotOf } from './pilot.js';   // block C16
 
 export const LOCK = Object.freeze({ NONE: 0, SEARCH: 1, LOCKED: 2 });
 
@@ -135,7 +136,7 @@ export function stepLock(sim, p, cmd, dt) {
   }
   p.lockLostTimer = 0;
   if (p.lockState === LOCK.SEARCH) {
-    p.lockProgress += dt;
+    p.lockProgress += dt * pilotOf(p).lockTime;   // block C16: the pilot's lock skill = faster progress (HUD: progress / lockTime)
     if (p.lockProgress >= w.lockTime) {
       p.lockProgress = w.lockTime;
       p.lockState = LOCK.LOCKED;

@@ -115,12 +115,15 @@ export function buildCatalog({ stats, loadout, balance, models = null }) {
   for (const [letter, race] of Object.entries(stats.races ?? {})) {
     const mapped = L.factions?.[letter]?.model;
     const model = mapped && (!modelTypes || modelTypes.has(mapped)) ? mapped : L.fallbackModel;
+    // faction multipliers come from loadout.json only (Crew keeps its own copy, never race.modifiers of the RTS data)
+    const own = L.factions?.[letter]?.modifiers;
+    if (!own) warnings.push(`faction ${letter}: no modifiers in loadout.json (neutral 1 used)`);
     factions[letter] = {
       id: letter,
       name: race.name ?? letter,
       model,
       modelIsFallback: L.factions?.[letter]?.fallback === true || model !== mapped,   // drawn with another race's model
-      modifiers: { hp: 1, armor: 1, moveSpeed: 1, acceleration: 1, ...(race.modifiers ?? {}) },
+      modifiers: { hp: 1, armor: 1, moveSpeed: 1, acceleration: 1, ...(own ?? {}) },
       neon: race.uiColor?.neon ?? '#ffffff',
       startArm: race.startArm ?? null,
     };

@@ -58,6 +58,8 @@ export const EV = Object.freeze({
                         // u, v = source (x, z) - an arm shield stopped a monster's strike / projectile  x, y, z = point
   PORTAL_OPEN: 43,      // a = portal index (world.defense.portals), b = portals open now, c = the wave it opens for
                         // (sent when the wave before is cleared)                           x, y, z = portal centre
+  AMMO_REFILL: 44,      // a = arm index, b = mech, c = rounds now in the magazine (block C54: one refill step while
+                        // the arm does not fire; not sent for the full reload, that is RELOAD_DONE)
 });
 
 /**

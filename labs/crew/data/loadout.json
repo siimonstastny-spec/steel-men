@@ -22,11 +22,12 @@
 
   "factions": {
     "_comment": "model = RTS model type of data/models.json mechTypes drawn for the faction. Venus (Z) has no GLB copied: fallback type (a part without its own model is drawn with the model of the faction anyway).",
-    "X": { "model": "earth" },
-    "Y": { "model": "mars" },
-    "Z": { "model": "earth", "fallback": true },
-    "W": { "model": "mercury" }
+    "X": { "model": "earth", "modifiers": { "hp": 1.06, "armor": 1, "moveSpeed": 1, "acceleration": 1 } },
+    "Y": { "model": "mars", "modifiers": { "hp": 1.07, "armor": 1.05, "moveSpeed": 0.95, "acceleration": 1 } },
+    "Z": { "model": "earth", "fallback": true, "modifiers": { "hp": 0.92, "armor": 1, "moveSpeed": 1.1, "acceleration": 1.1 } },
+    "W": { "model": "mercury", "modifiers": { "hp": 1.01, "armor": 1.025, "moveSpeed": 1.025, "acceleration": 1.05 } }
   },
+  "factionModifiersComment": "factions.<race>.modifiers = Crew's own faction multipliers (hp, armor, moveSpeed, acceleration), copied on 2026-12-08 from the RTS data/rts/stats.json races.*.modifiers. They are NOT read from the RTS data any more (RTS changes its own multipliers independently). Missing = neutral 1 + a catalog warning.",
   "fallbackModel": "earth",
 
   "economy": {

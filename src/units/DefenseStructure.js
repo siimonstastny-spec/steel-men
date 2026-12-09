@@ -16,7 +16,7 @@ import { unitStats } from '../data/Stats.js';
 import { WALL, R2 } from '../config.js';
 import { Structure } from './Structure.js';
 import { registerStructureClass } from './structureClasses.js';
-import { isTargetable, areEnemies, inWeaponRange, releaseAttack, pickTarget, clearShot, firesIndirect } from '../game/Combat.js';
+import { isTargetable, areEnemies, inWeaponRange, releaseAttack, pickTarget, clearShot, firesIndirect, scanDue } from '../game/Combat.js';
 
 const DEG = Math.PI / 180;
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -138,7 +138,8 @@ export class DefenseStructure extends Structure {
   #pickTarget(dt) {
     this.#retarget -= dt;
     const valid = this.#canHit(this.#target);
-    if (!valid || this.#retarget <= 0) {
+    if (!valid && this.#retarget > 0 && !scanDue(this)) this.#target = null; // [PERF1] an idle turret looks every few ticks
+    else if (!valid || this.#retarget <= 0) {
       this.#retarget = WALL.turretRetargetInterval;
       if (!valid) {
         const range = Math.max(0, ...this.weapons.map((w) => w.stats.range));

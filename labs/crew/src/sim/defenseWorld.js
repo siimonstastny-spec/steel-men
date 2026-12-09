@@ -97,6 +97,8 @@ function prepareWaves(w, typeIndex) {
     maxAlive: Math.max(1, Math.floor(need(w.maxAlive, 'waves.maxAlive'))),
     hpPerWave: nonNeg(w.hpPerWave),
     damagePerWave: nonNeg(w.damagePerWave),
+    // C48: common monsters' HP x hpByMechs[defenders - 1] (beyond the list its last value; missing = x 1)
+    hpByMechs: Array.isArray(w.hpByMechs) ? w.hpByMechs.map((v) => nonNeg(v, 1)) : [],
     lowerTierChance: clamp(nonNeg(w.lowerTierChance), 0, 1),
     // gradual portals (missing section = every portal open from the start)
     portals: w.portals && typeof w.portals === 'object'

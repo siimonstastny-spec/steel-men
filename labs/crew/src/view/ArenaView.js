@@ -584,8 +584,9 @@ export class ArenaView {
     // walk bob (settings.controls.walkBob): a dip per step, slight roll
     const speed = frozen ? 0 : Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
     this.bobPhase += (speed * dt * Math.PI) / v.bobStepLength;
-    // the gyroscope aims with the phone: a bobbing view would fight the tilt (block C4)
-    const gyroDamp = this.controls.gyroMode && this.controls.gyroMode !== 'off' ? v.gyroBobDamp : 1;
+    // the gyroscope aims with the phone: a bobbing view would fight the tilt (block C4); [C47] not when it walks (tilt = legs)
+    const gyroDamp = this.controls.gyroMode && this.controls.gyroMode !== 'off' && this.controls.gyroTarget !== 'walk'
+      ? v.gyroBobDamp : 1;
     const amp = clamp(this.controls.walkBob, 0, 1) * clamp(speed / v.bobSpeedRef, 0, 1) * gyroDamp;
     this.bobY = -Math.abs(Math.sin(this.bobPhase)) * v.bobHeight * amp;
     const roll = Math.sin(this.bobPhase) * v.bobRollDeg * DEG_TO_RAD * amp;
@@ -662,9 +663,12 @@ export class ArenaView {
     const yaw = lerpAngle(m.prevLegYaw + m.prevTwist, m.legYaw + m.twist, alpha);
     const snap = this.specSnap || dt <= 0;
     this.specYaw = snap ? yaw : lerpAngle(this.specYaw, yaw, 1 - Math.exp(-c.yawFollowRate * dt));
-    const ly = c.lookHeight;
+    // [C53] under a ceiling (bunker) camera and look point stay ceilingMargin below it (the cast below catches the slab too)
+    const ceiling = this.sim.world.arena.ceiling;
+    const top = ceiling ? ceiling - c.ceilingMargin : Infinity;
+    const ly = Math.min(c.lookHeight, top);
     let cx = x + Math.sin(this.specYaw) * c.chaseDistance;   // behind = against the facing (-sin, -cos)
-    let cy = c.chaseHeight;
+    let cy = Math.min(c.chaseHeight, top);
     let cz = z + Math.cos(this.specYaw) * c.chaseDistance;
     const hit = this.specHit;
     if (castSegment(this.sim, x, ly, z, cx, cy, cz, TEAM.NONE, hit)) {
@@ -699,8 +703,10 @@ export class ArenaView {
     const cx = core.x + Math.sin(this.overviewYaw) * ov.distance;
     const cz = core.z + Math.cos(this.overviewYaw) * ov.distance;
     const ly = core.h * ov.lookShare;
-    this.camera.position.set(cx, ov.height, cz);
-    this.camera.rotation.set(Math.atan2(ly - ov.height, ov.distance), yawOf(core.x - cx, core.z - cz), 0);
+    const ceiling = this.sim.world.arena.ceiling;   // [C53] a Defense map with a ceiling: orbit under it
+    const cy = ceiling ? Math.min(ov.height, ceiling - (this.cfg.spectate?.ceilingMargin ?? 0)) : ov.height;
+    this.camera.position.set(cx, cy, cz);
+    this.camera.rotation.set(Math.atan2(ly - cy, ov.distance), yawOf(core.x - cx, core.z - cz), 0);
     this.camera.updateMatrixWorld();
   }
 

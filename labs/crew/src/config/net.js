@@ -222,7 +222,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 10,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 13,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -230,7 +230,13 @@ export const NET_QUANT = {
                             // 8 = Defense section (monsters, waves, building, respawn, monster stats), monster ids in
                             //     events as u32, lobby / start / list format 'coop' with 1 player (C26);
                             // 9 = lobby state `arena` = the host's map choice, 'random' or an arena id (C29a);
-                            // 10 = per-mech stat u8 partsLost + u16 monsterKillsMelee in the Defense monster stats (C33))
+                            // 10 = per-mech stat u8 partsLost + u16 monsterKillsMelee in the Defense monster stats (C33);
+                            // 11 = pilot { name, level, skills } in lobby presence / start mechs[i].pilot, slot pilotName +
+                            //      level, lobby / start `pilotBonus` = the host's "no pilot bonuses" option (C16);
+                            // 12 = u32 roundSeed in the snapshot header: the client's mirror rolls the spawns of every
+                            //      round with the host's seed (C45);
+                            // 13 = f64 refillWait + refillTimer per arm in the own-mech timers: the client predicts the
+                            //      magazine refill (C54))
   posScale: 100,            // mech position: int32 cm
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points

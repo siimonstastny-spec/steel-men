@@ -143,6 +143,16 @@ export const ARENA_DEFENSE = {
   coreSlotStep: 2,             // ... the nearest free place is searched in steps of this many metres ...
   coreSlotLead: 10,            // ... and they head at most this far ahead along the ring at a time (round the corners)
   coreSlotRingRef: 5,          // the ring's corners count as quarter circles of this radius (m) in the place coordinate
+  // C48 (verify-c36 point 4): a monster blocked on the way to its place (brutes striking from 12-13 m in front of it) goes
+  // round the crowd on the outside instead of waiting behind it
+  coreSlotProgress: 2,         // ... it gets closer to its place (front-row point) once it is this much nearer than before ...
+  coreSlotStuckSeconds: 4,     // ... no such progress this long while walking = blocked: it heads for the place round the
+                               // outside of the monsters holding places between it and the place (a 2nd block: a free place
+                               // the other way round the building, and so on, alternating)
+  coreSlotDetourGap: 1.5,      // ... on a ring this far beyond their outer edge (+ its own radius) from the wall ...
+  coreSlotDetourMax: 26,       // ... but at most this far (centre from the wall; forefield.json keeps ~28 m round the building
+                               // clear except the radar tower; a brute round striking brutes needs 24.9) ...
+  coreSlotDetourArrive: 1.5,   // ... until it is this close to its place along the ring: then it turns in (front row)
   ai: {
     guardDistance: 32,         // bots hold this far from the building centre (towards the open portals; C31: out of the
                                // strike distance of monsters hitting the building, which stand ~19 m from its centre)
@@ -281,6 +291,7 @@ export const ARENA_VIEW = {
     lookHeight: 7,           // ... looking at this height over the mech (its torso)
     minDistance: 4,          // a wall / obstacle behind the mech pulls the camera in, never closer than this
     wallMargin: 1.2,         // the camera stays this far in front of the wall / obstacle it was pulled in by
+    ceilingMargin: 2.5,      // [C53] under an arena ceiling (bunker) the camera stays at least this far below it
     followRate: 6,           // position follow (a switch snaps)
     yawFollowRate: 5,        // turn follow of the camera behind the torso
   }),
@@ -471,7 +482,7 @@ export const ARENA_INPUT = {
 export const ARENA_HUD = {
   hitMarkerSeconds: 0.15,
   killMarkerFactor: 2,        // the kill marker stays this many times longer than a hit marker
-  narrowWidthPx: 900,         // below this width the arm status moves under the crosshair (no overlap)
+  // [C46] (narrowWidthPx / the smc-narrow class are gone: the DOM HUD scales with the view, ARENA_HUD.view below)
   damageFlashSeconds: 0.3,
   aimMarkerMinPx: 3,          // the aim-target marker shows only when it is this far from the crosshair
   twistIndicatorPx: 140,      // width of the torso-vs-legs bar
@@ -482,6 +493,10 @@ export const ARENA_HUD = {
   partCriticalBelow: 0.33,
   schematicPxPerM: 6,         // own mech schematic scale (front view of the part boxes)
   zoneLabelSeconds: 0.7,      // hit zone label under the crosshair
+  // [C16] "pilot · lv. N" of the locked mech (network): its bottom edge this far ABOVE the crosshair centre (CSS px, scaled
+  // with the HUD), clear of the lock ring (24 px radius) - below the crosshair sit the arm status rows and the zone label,
+  // and the target marker's distance ("55 m") hangs under the marker box
+  lockLabelAbovePx: 34,
   partDestroyedSeconds: 1.6,  // "destroyed: left arm" message
   hitDirSeconds: 1.1,         // damage direction arc around the crosshair fades over this time
   hitDirSlots: 4,             // at most this many arcs at once (oldest reused)
@@ -508,7 +523,36 @@ export const ARENA_HUD = {
   radarRangeM: 220,           // radar range (metres to the edge); heading-up (torso direction = up)
   radarMissileDots: 12,       // at most this many missiles drawn on the radar
   radarStepPx: 1,             // dot positions quantised to this
-  instrumentsNarrowScale: 0.8,   // the whole console is scaled by this below narrowWidthPx
+  // [C46] instrumentsNarrowScale removed (nothing used it; the DOM console is only the invisible hit area now)
+  // [C46] DOM HUD size by the view (src/view/cockpit/hudFit.js, user 2026-12-08 "HUD on small displays should stretch
+  // with the display"): view = min(height / refHeightPx, width / refWidthPx) clamped to min..max, like the glass HUD
+  // (proportional to the view height; the width only decides views narrower than 4:3). DOM shapes = view x hudScale
+  // (never below HUD_SCALE.minShapeScale), DOM text = view x hudScale (never below HUD_SCALE.minTextScale), real CSS px.
+  view: { refHeightPx: 720, refWidthPx: 960, min: 0.5, max: 2 },
+  // [C46] DOM panel sizes the fit computes with (design CSS px at scale 1; arenaStyles.js builds its CSS from the same
+  // numbers, so the model and the page agree). tl = stats panel (top left; mirrored: top right), compact = its two-column
+  // form for short views; centre = torso / legs panel (level full); def = the Defense panel (under the torso panel, at
+  // light / clear in its place, or beside it at the top edge, away from the stats panel, when the crosshair group is too
+  // close: short views); cross = reach of the crosshair group around the centre. [C46 QA] Inside the group shapes go by
+  // s and the text boxes (.smc-arm, .smc-lock-label: scale --smc-hud-tc) by t, so the reach is inset x s + size x t:
+  // sideways at full the arm status boxes (crossArmInsetPx x s + crossArmWidthPx x t), at light / clear the hit direction
+  // arcs (crossReachGlassPx x s; the lock label's max-width is that width too); up / down the largest of the arcs
+  // (crossReachYPx x s), the arm boxes below (crossArmTopPx x s + crossArmHeightPx x t) and the lock label above
+  // (lockLabelAbovePx x s + lockLabelHeightPx x t).
+  fit: {
+    edgePx: 10,                 // panels this far from the view edges (CSS keeps the safe-area insets: Hud measures
+                                // them and the fit uses max(edgePx, inset))
+    gapPx: 6,                   // real px kept between a DOM panel and anything it must not touch
+    tl: { widthPx: 156, padX: 10, padY: 6, border: 1, rowPx: 18, barPx: 15,
+      compactWidthPx: 272, compactPadY: 4, compactBarPx: 10, compactColGap: 12, compactCellGap: 6 },
+    tcWidthPx: 220, tcHeightPx: 46,
+    defTopPx: 56, defWidthPx: 220, defHeightPx: 124,   // Defense panel: under the torso panel, height with the boss bar
+    crossArmInsetPx: 22, crossArmWidthPx: 92, crossArmTopPx: 26, crossArmHeightPx: 36,   // .smc-arm (3 rows)
+    crossReachGlassPx: 72, crossReachYPx: 72,   // .smc-hitdir radius
+    lockLabelHeightPx: 16,      // .smc-lock-label line (12 px text); its offset above the crosshair = lockLabelAbovePx
+    scaleStep: 0.05,            // the stats / Defense panels shrink in these steps (down to the text floor) when nothing else fits
+    hintMaxShare: 0.36,         // the "click to take control" hint wraps at this share of the view width
+  },
 };
 
 // ------------------------------------------------------------------------------------------------ Defense (block C25)

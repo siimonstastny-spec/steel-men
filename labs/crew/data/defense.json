@@ -34,7 +34,7 @@
       "xp": 10, "credits": 3
     },
     "tyrant_warden": {
-      "hp": 2400, "speed": 3.2, "radius": 7.6, "height": 22, "turnRateDeg": 70, "aggroRange": 28, "aggroLose": 44,
+      "hp": 1600, "speed": 3.2, "radius": 7.6, "height": 22, "turnRateDeg": 70, "aggroRange": 28, "aggroLose": 44,
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 70, "range": 11, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
       "view": { "family": "tyrant", "scale": 2.59, "color": "#aa4a3a" },
@@ -52,7 +52,7 @@
     ]
   },
   "waves": {
-    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave. spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
+    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave. spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). hpByMechs (C48 balance after C54): common monsters' HP x hpByMechs[mechs - 1] (beyond the list its last value; missing = x 1) - maxAlive caps how many fight at once, so with more defenders each faces fewer per head (C54 refill: 4 bots held Předpolí to wave 13, target 8-11; a linear x (1 + 0.1 x (mechs - 1)) gave 2 bots wave 10 (target 6-9) and 4 bots 8, so every team of 2+ gets the same x 1.2); the boss has boss.hpPerExtraMech. lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
     "first": 6,
     "perWave": 2.5,
     "perExtraMech": 1,
@@ -62,6 +62,7 @@
     "maxAlive": 40,
     "hpPerWave": 0.06,
     "damagePerWave": 0.04,
+    "hpByMechs": [1, 1.2, 1.2, 1.2],
     "lowerTierChance": 0.3,
     "portals": {
       "_comment": "Portals open gradually (user decision): open = min(arena portals, base + perExtraMech x (defending mechs - 1, bots included) + floor((wave - 1) / perWaves)). 1 mech: 1 portal up to wave 10, 2 from wave 11...; 4 mechs: all 4 at once. Monsters come only out of open portals. Order (fixed per round): first the portal the first defender's guard post faces, then by the angle from it. A portal opens for the coming wave when the one before is cleared (PORTAL_OPEN event).",
@@ -78,14 +79,14 @@
     ]
   },
   "boss": {
-    "_comment": "Every `every`-th wave is a boss wave: `count` bosses of types[k % length] (k = 0 for the first boss wave, 1 for the second...) plus escortShare x the wave's normal count (x defenders like the waves). Each further boss wave adds hpPerBoss / damagePerBoss to the boss (on top of the wave growth and the tier). hpPerExtraMech (block C36): boss HP x (1 + hpPerExtraMech x (mechs - 1)) - only a share, because the boss comes through one gate and mostly the defenders of that gate fight it (C36 QA: 1 bot 15 s, 2 bots 33 s at hp 640 x 1; target 45-90 s).",
+    "_comment": "Every `every`-th wave is a boss wave: `count` bosses of types[k % length] (k = 0 for the first boss wave, 1 for the second...) plus escortShare x the wave's normal count (x defenders like the waves). Each further boss wave adds hpPerBoss / damagePerBoss to the boss (on top of the wave growth and the tier). hpPerExtraMech (block C36): boss HP x (1 + hpPerExtraMech x (mechs - 1)) - only a share, because the boss comes through one gate and mostly the defenders of that gate fight it (C36 QA: 1 bot 15 s, 2 bots 33 s at hp 640 x 1; target 45-90 s). C48 balance after C54 (magazine refill made the wave-10 fight 103 / 126 s with 1 / 2 bots at tyrant_warden hp 2400 and hpPerExtraMech 0.2): hp 1600, hpPerExtraMech 0.1.",
     "every": 10,
     "types": ["tyrant_warden"],
     "count": 1,
     "escortShare": 0.5,
     "hpPerBoss": 0.5,
     "damagePerBoss": 0.2,
-    "hpPerExtraMech": 0.2
+    "hpPerExtraMech": 0.1
   },
   "core": {
     "_comment": "The building in the middle of the arena (position: data/arenas/<id>.json core): HP, footprint w (x) x d (z) and height h in metres. Destroyed = the game is over (the reached wave is the result).",

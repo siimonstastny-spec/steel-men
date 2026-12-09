@@ -40,8 +40,9 @@ const netError = (key) => Object.assign(new Error(key), { i18nKey: key });
 /**
  * Validates a network start and resolves its match.
  * @param {{ lobby: object, start: object, balance: object, arenaData: object }} net  from the network screen
- * @returns {{ match, me: number, isHost: boolean, names: string[], bots: boolean[] }}  names[i] = player name of
- *   mech i ('' = bot), bots[i] = mech i is a bot
+ * @returns {{ match, me: number, isHost: boolean, names: string[], bots: boolean[], pilots: ({ name, level }|null)[] }}
+ *   names[i] = player name of mech i ('' = bot), bots[i] = mech i is a bot, [C16] pilots[i] = its pilot from the start payload
+ *   (name + level; null = a bot / no pilot) - the HUD's label at the locked target
  */
 export function prepareNetMatch(net) {
   const { lobby, start, balance, arenaData } = net;
@@ -51,7 +52,8 @@ export function prepareNetMatch(net) {
   const isHost = lobby.isHost;
   const me = start.mechs.find((m) => m.peerId === lobby.selfId)?.mech ?? -1;
   if (me < 0 || (isHost && me !== 0)) throw netError(NET_ARENA_ERROR.mode);
-  return { match, me, isHost, names: start.mechs.map((m) => (m.peerId ? m.name : '')), bots: start.mechs.map((m) => m.bot) };
+  return { match, me, isHost, names: start.mechs.map((m) => (m.peerId ? m.name : '')), bots: start.mechs.map((m) => m.bot),
+    pilots: start.mechs.map((m) => (m.pilot?.name ? { name: m.pilot.name, level: m.pilot.level } : null)) };   // [C16]
 }
 
 // ---------------------------------------------------------------- single player
@@ -166,7 +168,7 @@ export class ClientDriver {
    */
   constructor(net, setup, onHostLost) {
     this.mirror = new NetMirror({ balance: net.balance, arena: net.arenaData, match: setup.match, rules: ARENA_RULES,
-      me: setup.me });
+      me: setup.me, seed: net.start.seed });   // [C45] the host's seed: spawn zones as on the host (later rounds: snapshots)
     this.sim = this.mirror.sim;
     this.fill = null;
     this.client = new ClientSession({

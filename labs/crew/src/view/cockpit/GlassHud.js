@@ -16,6 +16,7 @@
 // variant on the same base.
 
 import { COCKPIT_GLASS, COCKPIT_SCREENS, DEFENSE_HUD } from '../../config.js';
+import { energyShift, glassTextScale, shieldShift } from './hudFit.js';   // [C46 QA] text floors, labels kept clear
 import { openPortalMask, portalIsOpen } from '../portalState.js';   // [C25] Defense portals on the sonar
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK } from '../../sim/lock.js';
@@ -82,6 +83,10 @@ export class GlassHud {
     this.w = 0; this.h = 0; this.k = 1; this.W = 1;
     this.sc = 1;       // [C38] HUD size (shapes) ...
     this.tcomp = 1;    // ... and the text size on top of it (text scale / sc: text never below HUD_SCALE.minTextScale)
+    // [C46] side clusters (0 left, 1 right) placed by hudFit.js: scale and shift (drawing units) around (sideX, anchorY);
+    // sc null = the HUD size (no fit given)
+    this.fit = [{ sc: null, dx: 0, dy: 0 }, { sc: null, dx: 0, dy: 0 }];
+    this.armDy = 0;    // [C46 QA] arm readouts raised over the control targets (setFit)
     this.S = 1;        // [C38] base canvas scale of the current draw (CSS px per unit x pixel ratio)
     this.sx = 0; this.sy = 0;   // sonarPoint result
     // [C32 QA] Defense: the heading tape moves below the Defense panel (top centre, HudDefense) instead of touching it
@@ -208,29 +213,80 @@ export class GlassHud {
    * Called on a change only; the Defense panel (scaled by CSS before this call) is measured again.
    */
   setScale(scale, textScale = scale) {
-    if (scale === this.sc && textScale / scale === this.tcomp) return;
+    if (scale === this.sc && textScale === this.tsc) return;
     this.sc = scale;
+    this.tsc = textScale;   // [C46] (group() derives the text size per group from it)
     this.tcomp = textScale / scale;
     this.fonts = {};   // canvas fonts per size: the sizes changed
     this.relayout();
   }
 
+  /**
+   * [C46] Side clusters placed by hudFit.js (Hud on resize / level / settings): [left, right] of { sc, dx, dy } (scale
+   * and shift in drawing units around (sideX, scale.anchorY)); null = both at the HUD size, unmoved. Relayout on a change.
+   */
+  setFit(fit, armDy = 0) {
+    let changed = armDy !== this.armDy;
+    this.armDy = armDy;   // [C46 QA] arm readouts raised over the touch control targets (drawing units, <= 0)
+    for (let i = 0; i < 2; i++) {
+      const a = this.fit[i], b = fit ? fit[i] : null;
+      const sc = b ? b.sc : null, dx = b ? b.dx : 0, dy = b ? b.dy : 0;
+      if (a.sc !== sc || a.dx !== dx || a.dy !== dy) { a.sc = sc; a.dx = dx; a.dy = dy; changed = true; }
+    }
+    if (changed) this.relayout();
+    // the same refit moves / scales the Defense panel (CSS, no ResizeObserver call): measure it again a few updates on
+    if (this.avoid) this.avoidIn = this.cfg.tape.avoidRemeasure ?? 0;
+  }
+
   /** [C38] x of the anchor of a side (-1 left, 1 right; drawing units): its rail */
   sideX(side) { return this.W * (side < 0 ? this.cfg.heat.xW : 1 - this.cfg.heat.xW); }
 
-  /** [C38] The following drawing is scaled by the HUD size around (px, py) (drawing units) */
-  group(px, py) {
-    const S = this.S, sc = this.sc;
-    this.ctx.setTransform(S * sc, 0, 0, S * sc, S * px * (1 - sc), S * py * (1 - sc));
+  /**
+   * [C46 QA] Shift right (drawing units) of the left side's energy element (and speedometer) so it stays clear of the
+   * heat label (narrow views, text grown on a small side; hudFit.energyShift - the fit's boxes use the same formula)
+   */
+  energyShift() {
+    const sc = this.fit[0].sc ?? this.sc;
+    return energyShift(this.cfg, this.W, glassTextScale(this.cfg, sc, this.k) / sc);
   }
 
-  /** [C38] A rect in CSS px of the left side (the energy hit area) moved / sized by the HUD size like its drawing */
+  /** [C46 QA] x of the Earth energy triangle (drawing units) */
+  energyX() { return this.W * this.cfg.energyTri.xW + this.energyShift(); }
+
+  /**
+   * [C46 QA] Shift left (drawing units) of the right side's radar and the element beside it so the radar stays clear of
+   * the shield label (hudFit.shieldShift - the fit's boxes use the same formula)
+   */
+  shieldShift() {
+    const sc = this.fit[1].sc ?? this.sc;
+    return shieldShift(this.cfg, this.W, glassTextScale(this.cfg, sc, this.k) / sc);
+  }
+
+  /**
+   * [C38] The following drawing is scaled by `sc` (default the HUD size) around (px, py) (drawing units); [C46] and
+   * moved so that point lands on (tx, ty). Text keeps its floors at any group scale: HUD_SCALE.minTextScale and
+   * [C46 QA] fit.minTextPx real px for the main font (glassTextScale).
+   */
+  group(px, py, sc = this.sc, tx = px, ty = py) {
+    const S = this.S;
+    this.ctx.setTransform(S * sc, 0, 0, S * sc, S * (tx - px * sc), S * (ty - py * sc));
+    this.tcomp = glassTextScale(this.cfg, sc, this.k) / sc;
+  }
+
+  /** [C46] The following drawing belongs to side -1 (left) / 1 (right): its rail at anchorY, scaled / moved by the fit */
+  sideGroup(side) {
+    const f = this.fit[side < 0 ? 0 : 1];
+    const px = this.sideX(side), py = this.cfg.scale.anchorY;
+    this.group(px, py, f.sc ?? this.sc, px + f.dx, py + f.dy);
+  }
+
+  /** [C38] A rect in CSS px of the left side (the energy hit area) moved / sized like its drawing ([C46] incl. the fit) */
   scaleRect(r) {
-    const sc = this.sc;
-    if (sc === 1) return;
+    const f = this.fit[0], sc = f.sc ?? this.sc;
+    if (sc === 1 && f.dx === 0 && f.dy === 0) return;
     const px = this.sideX(-1) * this.k, py = this.cfg.scale.anchorY * this.k;
-    r.x = px + (r.x - px) * sc;
-    r.y = py + (r.y - py) * sc;
+    r.x = px + f.dx * this.k + (r.x - px) * sc;
+    r.y = py + f.dy * this.k + (r.y - py) * sc;
     r.w *= sc;
     r.h *= sc;
   }
@@ -240,7 +296,7 @@ export class GlassHud {
     const T = this.cfg.energyTri;
     const half = T.size * (0.5 + T.hitPad);
     const r = this.triRect;
-    r.x = (this.W * T.xW - half) * this.k;
+    r.x = (this.energyX() - half) * this.k;
     r.y = (T.y - half) * this.k;
     r.w = r.h = 2 * half * this.k;
     r.on = true;
@@ -253,7 +309,7 @@ export class GlassHud {
   triCorners() {
     const T = this.cfg.energyTri;
     const tc = this.tc ??= { ax: 0, ay: 0, bx: 0, by: 0, cx: 0, cy: 0 };
-    tc.ax = this.W * T.xW; tc.ay = T.y - T.size * TRI_APEX;
+    tc.ax = this.energyX(); tc.ay = T.y - T.size * TRI_APEX;
     tc.bx = tc.ax - T.size / 2; tc.by = T.y + T.size * TRI_BASE;
     tc.cx = tc.ax + T.size / 2; tc.cy = tc.by;
     return tc;
@@ -262,7 +318,7 @@ export class GlassHud {
   /** Triangle corners in drawing units: a = shield (top), b = weapons (bottom left), c = move (bottom right) */
   triPoint(s, w, m, out) {
     const T = this.cfg.energyTri;
-    const x = this.W * T.xW, y = T.y, z = T.size;
+    const x = this.energyX(), y = T.y, z = T.size;
     out.x = s * x + w * (x - z / 2) + m * (x + z / 2);
     out.y = s * (y - z * TRI_APEX) + (w + m) * (y + z * TRI_BASE);
     return out;
@@ -274,9 +330,9 @@ export class GlassHud {
    */
   barycentric(nx, ny) {
     const r = this.triRect;
-    // [C38] the hit area is scaled around the left side's anchor: back to the drawing's (unscaled) units
-    const ax0 = this.sideX(-1), ay0 = this.cfg.scale.anchorY, sc = this.sc;
-    const px = ax0 + ((r.x + nx * r.w) / this.k - ax0) / sc, py = ay0 + ((r.y + ny * r.h) / this.k - ay0) / sc;
+    // [C38] the hit area is scaled around the left side's anchor: back to the drawing's (unscaled) units ([C46] + the fit)
+    const f = this.fit[0], ax0 = this.sideX(-1), ay0 = this.cfg.scale.anchorY, sc = f.sc ?? this.sc;
+    const px = ax0 + ((r.x + nx * r.w) / this.k - ax0 - f.dx) / sc, py = ay0 + ((r.y + ny * r.h) / this.k - ay0 - f.dy) / sc;
     const tc = this.triCorners();
     const ax = tc.ax, ay = tc.ay, bx = tc.bx, by = tc.by, cx = tc.cx, cy = tc.cy;
     const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
@@ -503,15 +559,14 @@ export class GlassHud {
     ctx.fill();
 
     // [C38] left side (heat rail + energy triangle) and right side (shield rail + sonar + schematic), each scaled
-    // around its rail at scale.anchorY
-    const ay = g.scale.anchorY;
-    this.group(this.sideX(-1), ay);
+    // around its rail at scale.anchorY ([C46] moved / scaled by the fit: sideGroup)
+    this.sideGroup(-1);
     // heat (left) and shield (right) rails
     this.rail(W * g.heat.xW, -1, v.heat, v.hot ? g.red : g.hot, v.hot ? this.text.overheat : this.text.heat, v.hot ? g.red : glow);
     // energy triangle: outline, actual split (dot), target (hollow knob), percentages
     if (aim.energy) this.drawTriangle(aim.energy, glow);
 
-    this.group(this.sideX(1), ay);
+    this.sideGroup(1);
     this.rail(W * (1 - g.heat.xW), 1, v.sh, glow, this.text.shield, glow);
     // sonar + schematic
     this.drawSonar(aim.torsoYaw, glow);
@@ -524,7 +579,7 @@ export class GlassHud {
       const sig = this.armState[i];
       const state = sig % 4;
       const x = cx + (arm.mount.index === 0 ? -1 : 1) * W * Wp.dxW;
-      this.group(x, Wp.y);   // [C38] around its own centre
+      this.group(x, Wp.y, this.sc, x, Wp.y + this.armDy);   // [C38] around its own centre ([C46 QA] raised over the targets)
       const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
         : arm.weapon.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
       this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red);
@@ -552,7 +607,7 @@ export class GlassHud {
 
   drawTriangle(target, glow) {
     const ctx = this.ctx, g = this.cfg, T = g.energyTri, v = this.v;
-    const x = this.W * T.xW, y = T.y, z = T.size;
+    const x = this.energyX(), y = T.y, z = T.size;
     ctx.beginPath();
     ctx.moveTo(x, y - z * TRI_APEX); ctx.lineTo(x + z / 2, y + z * TRI_BASE); ctx.lineTo(x - z / 2, y + z * TRI_BASE);
     ctx.closePath();
@@ -574,7 +629,7 @@ export class GlassHud {
   drawSonar(torsoYaw, glow) {
     const ctx = this.ctx, g = this.cfg, S = g.sonar;
     const sim = this.sim, p = sim.player;
-    const x = this.W * S.xW, y = S.y, r = S.r;
+    const x = this.W * S.xW - this.shieldShift(), y = S.y, r = S.r;   // [C46 QA] off the shield label
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     this.stroke(glow, g.line);
@@ -681,7 +736,7 @@ export class GlassHud {
     const g = this.cfg, S = g.schematic, sm = this.schem;
     const size = S.size;
     const k = Math.min(size / (sm.maxX - sm.minX), size / sm.maxY);
-    const x0 = this.W * S.xW + S.dxC - ((sm.maxX - sm.minX) * k) / 2;
+    const x0 = this.W * S.xW + S.dxC - this.shieldShift() - ((sm.maxX - sm.minX) * k) / 2;   // [C46 QA] with the sonar
     const y0 = S.y - (sm.maxY * k) / 2;
     const parts = this.sim.player.def.parts;
     for (let i = 0; i < parts.length; i++) {

@@ -11,12 +11,12 @@ import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { GlbAttackFx } from '../procedural/robots/GlbAttackFx.js'; // [B5 glb-fx] visual only
 import {
   SOCKETS, MECH, MOVEMENT, TEAMS, PLAYER_TEAM, VFX, ORDERS, RINGS, ARRIVE_DISTANCE, BEHAVIOUR, basicLoadout, PING,
-  JUMP_JET, MECH_COLLISION, A16, RACE,
+  JUMP_JET, MECH_COLLISION, A16, RACE, TARGET_SCAN,
 } from '../config.js';
 import { loadStats, getStats, partStats, composeMech, teamRule } from '../data/Stats.js';
 import {
   isTargetable, areEnemies, edgeDistance, angleTo, canFireAt, engagementRange, releaseAttack, clipHitType, pickTarget,
-  dealDamage, clearShot, ignoredAutoTarget,
+  dealDamage, clearShot, ignoredAutoTarget, scanDue,
 } from '../game/Combat.js';
 import { blockingWall } from '../game/ShotLine.js'; // [C7-shot] breach a hostile wall when no way around it
 import { fogReaction, retargetAuto, lostTargetOrder, orderExpired, acquireRange } from './UnitCombat.js'; // [K5] acquireRange
@@ -267,8 +267,21 @@ export class ModularMech extends THREE.Group {
    * def = part data, stats = def with crew experience applied. A broken arm (0 HP, still mounted) has none.
    */
   get weapons() {
-    return WEAPON_SLOTS.flatMap((s) => (this.parts[s]?.alive ? this.parts[s].weapons : NO_WEAPONS));
+    // [PERF1] cached: rebuilt (a new array – callers may still loop over the old one) only when a slot's part, its
+    // `alive` or its weapon list changed. Read-only for callers.
+    const sig = this.#weaponSig;
+    let same = this.#weaponList !== null;
+    for (let i = 0; i < WEAPON_SLOTS.length; i++) {
+      const p = this.parts[WEAPON_SLOTS[i]] ?? null;
+      const ws = p?.alive ? p.weapons : NO_WEAPONS;
+      if (sig[i * 2] !== p || sig[i * 2 + 1] !== ws) { same = false; sig[i * 2] = p; sig[i * 2 + 1] = ws; }
+    }
+    if (!same) this.#weaponList = WEAPON_SLOTS.flatMap((s) => (this.parts[s]?.alive ? this.parts[s].weapons : NO_WEAPONS));
+    return this.#weaponList;
   }
+
+  #weaponList = null; // [PERF1] cache of the weapons getter
+  #weaponSig = new Array(WEAPON_SLOTS.length * 2).fill(undefined);
 
   /** Has both melee and ranged weapons – only then the stance choice matters */
   get hasMixedWeapons() {
@@ -785,7 +798,7 @@ export class ModularMech extends THREE.Group {
     const attacker = isTargetable(this.lastAttacker) && areEnemies(this, this.lastAttacker) && this.#canSee(this.lastAttacker)
       ? this.lastAttacker : null;
     if (this.behaviour === 'aggressive') {
-      if (!cur && getStats().rules.combat.autoAcquire) {
+      if (!cur && getStats().rules.combat.autoAcquire && (attacker || scanDue(this))) { // [PERF1] look around every few ticks
         const enemy = pickTarget(this, acquireRange(this)); // [K5] STORM
         if (enemy) this.order = { type: 'attack', target: enemy, auto: true };
         // Fight back against whoever shot at us, even from beyond sight range
@@ -828,6 +841,8 @@ export class ModularMech extends THREE.Group {
 
   // Enemy to engage during attack-move / patrol (in sight) or guard (near the guarded unit / point)
   #scan(o) {
+    // [PERF1] look around every few ticks (TARGET_SCAN); a hit on us / the guarded unit is answered at once
+    if (!scanDue(this) && !this.lastAttacker && !o.unit?.lastAttacker) return null;
     if (o.type === 'guard') {
       const anchor = this.#guardAnchor(o);
       const near = pickTarget({ position: anchor, team: this.team }, ORDERS.guardRadius, undefined, this.world);
@@ -875,7 +890,10 @@ export class ModularMech extends THREE.Group {
       if (moveOrder && s.stopsToFire) continue;
       let target = primary && canFireAt(this, s, primary) ? primary : null;
       // Targets of opportunity only for weapons that do not stop the mech
-      if (!target && !s.stopsToFire && this.#firesAtWill()) target = pickTarget(this, s.range, (u) => canFireAt(this, s, u));
+      // [PERF1] the opportunity scan every TARGET_SCAN.opportunityEveryTicks (a ready weapon used to scan every tick)
+      if (!target && !s.stopsToFire && this.#firesAtWill() && scanDue(this, TARGET_SCAN.opportunityEveryTicks)) {
+        target = pickTarget(this, s.range, (u) => canFireAt(this, s, u));
+      }
       if (!target) continue;
       this.#weaponIndex += k + 1;
       this.#fireWeapon(w, target, moving);

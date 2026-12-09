@@ -510,10 +510,19 @@ export class CommandInput {
     this.raycaster.setFromCamera(this.pointer, this.camera);
   }
 
+  // [PERF1] world.pickables builds its list anew on every read (all units' meshes); one hover update reads it once
+  #pickables() { return this.#pickCache ?? this.world.pickables; }
+
+  #pickCache = null;      // [PERF1] pickables of the running hover update (#updateHover), else null
+  #hoverQueued = false;   // [PERF1] a hover update waits for the next animation frame
+  #hoverRaf = 0;
+  #hoverEvent = { clientX: 0, clientY: 0 }; // [PERF1] last pointer position for #updateHover (recycled)
+  #hoverFrame = () => { this.#hoverQueued = false; this.#updateHover(); };
+
   /** @returns {{ part, crew, unit }} – unit = mech or crew under the cursor */
   #pick(e) {
     this.#setPointer(e);
-    const hit = this.raycaster.intersectObjects(this.world.pickables, false)[0];
+    const hit = this.raycaster.intersectObjects(this.#pickables(), false)[0];
     if (!hit) return { part: null, crew: null, unit: null };
     const part = findMechPart(hit.object);
     const crew = findCrew(hit.object);
@@ -554,7 +563,7 @@ export class CommandInput {
 
   /** First targetable enemy among all hits of the current ray (call after #pick / #setPointer) */
   #enemyUnderCursor() {
-    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+    for (const hit of this.raycaster.intersectObjects(this.#pickables(), false)) {
       const unit = findMechPart(hit.object)?.mech ?? findCrew(hit.object) ?? findUnit(hit.object);
       if (unit && areEnemies({ team: localTeam() }, unit) && isTargetable(unit)) return unit; // N5: allies are not targets
     }
@@ -567,7 +576,7 @@ export class CommandInput {
    */
   #foreignEmptyMechUnderCursor(enemy) {
     if (enemy?.isMech && !enemy.crew) return enemy;
-    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+    for (const hit of this.raycaster.intersectObjects(this.#pickables(), false)) {
       const mech = findMechPart(hit.object)?.mech;
       if (!mech || isLocal(mech)) continue; // own units (and wrecks) in front do not block
       return !mech.crew && isTargetable(mech) ? mech : null; // the first foreign mech decides
@@ -577,7 +586,7 @@ export class CommandInput {
 
   /** First own assembly bay among all hits of the current ray, even behind own units (call after #pick / #setPointer) */
   #bayUnderCursor() {
-    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+    for (const hit of this.raycaster.intersectObjects(this.#pickables(), false)) {
       const unit = findUnit(hit.object);
       if (isServiceBay(unit, localTeam())) return unit;
     }
@@ -586,7 +595,7 @@ export class CommandInput {
 
   /** First own finished building among all hits of the current ray, even behind own units (call after #pick / #setPointer) */
   #structureUnderCursor() {
-    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+    for (const hit of this.raycaster.intersectObjects(this.#pickables(), false)) {
       const unit = findUnit(hit.object);
       if (unit?.isStructure && isLocal(unit) && !unit.underConstruction) return unit;
     }
@@ -595,7 +604,7 @@ export class CommandInput {
 
   /** First collectable arm wreck among all hits of the current ray, even behind an own unit (call after #pick / #setPointer) */
   #armWreckUnderCursor() {
-    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+    for (const hit of this.raycaster.intersectObjects(this.#pickables(), false)) {
       const part = findMechPart(hit.object);
       if (part?.wreck && part.isArm) return part;
     }
@@ -604,7 +613,7 @@ export class CommandInput {
 
   /** First loadable legs / torso wreck among all hits of the current ray (call after #pick / #setPointer) */
   #salvageUnderCursor() {
-    for (const hit of this.raycaster.intersectObjects(this.world.pickables, false)) {
+    for (const hit of this.raycaster.intersectObjects(this.#pickables(), false)) {
       const wreck = findMechPart(hit.object)?.wreck;
       if (wreck && wreck.available) return wreck;
     }
@@ -623,6 +632,22 @@ export class CommandInput {
     if (this.downPos && e.buttons & 1) this.#updateBox(e);
     if (this.rightDown?.dragging) return; // panning – keep the grabbing cursor, no hover picking
     if (this.placement) { this.#setPointer(e); this.placement.move(this.#pickGround()); return; }
+    // [PERF1] hover picking at most once per animation frame (a fast mouse sends several moves per frame, each used to
+    // build the pickable list and raycast all units up to three times)
+    this.#hoverEvent.clientX = e.clientX;
+    this.#hoverEvent.clientY = e.clientY;
+    if (!this.#hoverQueued) { this.#hoverQueued = true; this.#hoverRaf = requestAnimationFrame(this.#hoverFrame); }
+  }
+
+  // [PERF1] The hover part of #onMove for the last pointer position: glow, tooltip position, cursor shape
+  #updateHover() {
+    if (this.rightDown?.dragging || this.placement) return; // started meanwhile (the press handles itself)
+    const e = this.#hoverEvent;
+    this.#pickCache = this.world.pickables;
+    try { this.#hoverAt(e); } finally { this.#pickCache = null; }
+  }
+
+  #hoverAt(e) {
     const { part, unit } = this.#pick(e);
     this.pointerClient = { x: e.clientX, y: e.clientY }; // wreck tooltip position
     this.#setHover(part, unit);
@@ -688,6 +713,7 @@ export class CommandInput {
 
   /** Drops all hover glow (cursor left the canvas, a panel is under it, the hovered unit died) */
   clearHover() {
+    if (this.#hoverQueued) { cancelAnimationFrame(this.#hoverRaf); this.#hoverQueued = false; } // [PERF1] no late re-light
     this.#setHover(null, null);
     this.pointerClient = null;
   }

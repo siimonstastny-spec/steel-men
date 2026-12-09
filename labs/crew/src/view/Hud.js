@@ -19,6 +19,7 @@ import { GlassHudMercury } from './cockpit/GlassHudMercury.js';   // [C41] the M
 import { GlassHudMars } from './cockpit/GlassHudMars.js';   // [C44] the Mars variant (layout mars)
 import { qualityTier } from './cockpit/screens.js';
 import { effectScale } from '../core/Graphics.js';
+import { createHudFit, createHudFitInput, fitHud } from './cockpit/hudFit.js';   // [C46] HUD size by the view, overlaps
 
 const ARM_STATE = Object.freeze({ READY: 0, RELOADING: 1, OVERHEATED: 2, DESTROYED: 3 });
 
@@ -39,6 +40,7 @@ export class Hud {
 
     // top left: HP + stats
     const tl = el('div', 'smc-panel smc-tl', root);
+    this.tlPanel = tl;   // [C46] compact form (smc-tl-compact) on short views (hudFit)
     // smc-own: the own mech's readouts, hidden while spectating (C21: a destroyed player saw its leftover armour)
     const hpRow = el('div', 'smc-row smc-own', tl);
     el('span', 'smc-label', hpRow, t('arena.hud.hp'));
@@ -82,6 +84,10 @@ export class Hud {
     this.drawCrosshair();
     this.lockRing = el('div', 'smc-lockring', cross);   // block C4: lock progress around the crosshair
     this.hasLock = lockWeapon(sim.player) !== null;
+    // [C16] "pilot · lv. N" of the mech being locked / locked (setLockLabels; network only), above the crosshair
+    this.lockLabels = null;
+    this.lockLabel = el('div', 'smc-lock-label', cross);
+    this.lockLabel.style.bottom = `${cfg.lockLabelAbovePx}px`;
     this.aimMark = el('div', 'smc-aim', cross);
     this.hitMark = el('div', 'smc-hitmark', cross);
     // side by the mount (an empty mount leaves its side empty), not by the arm's place in the list
@@ -107,9 +113,66 @@ export class Hud {
     this.defense = sim.defense ? new HudDefense(root, cross, t, sim, cfg, DEFENSE_HUD) : null;
     if (this.defense) this.statTargets.parentElement.style.display = 'none';
 
+    // [C46] HUD size by the view + fit of the panels / glass sides (hudFit.js): resize(), setHudLevel(), setLook()
+    this.fitIn = createHudFitInput();
+    this.fitIn.defense = !!this.defense;
+    // stat rows shown besides the armour row (targets hidden in Defense, time left only with a time limit)
+    let rows = 0;
+    for (const row of [this.statTargets, this.statKills, this.statAcc, this.statTime, this.statLeft]) {
+      if (row && row.parentElement.style.display !== 'none') rows++;
+    }
+    this.fitIn.statRows = rows;
+    this.fit = createHudFit();
+    // [C46 QA] safe-area insets for the fit (the CSS keeps max(10px, env(safe-area-inset-*)); measured on resize)
+    this.safeProbe = el('div', 'smc-safe-probe', root);
+    this.input = null;          // InputManager (control layout, touchActive) from resize()
+    this.sized = false;         // a view size is known
+    this.fitTouch = null;       // touchActive the fit was made for
+
     this.hitTimer = 0;
     this.damageTimer = 0;
     this.reset();
+  }
+
+  /**
+   * [C46] View size (CSS px) and the input (its control layout and touch state); call after input.resize on every
+   * resize / orientation change. The DOM HUD scales with the view, the panels and glass sides keep clear of each other.
+   */
+  resize(w, h, input) {
+    this.fitIn.w = Math.max(1, w);
+    this.fitIn.h = Math.max(1, h);
+    const cs = getComputedStyle(this.safeProbe);   // resize only
+    this.fitIn.insetT = parseFloat(cs.paddingTop) || 0;
+    this.fitIn.insetR = parseFloat(cs.paddingRight) || 0;
+    this.fitIn.insetB = parseFloat(cs.paddingBottom) || 0;
+    this.fitIn.insetL = parseFloat(cs.paddingLeft) || 0;
+    this.input = input ?? null;
+    this.sized = true;
+    this.refit();
+  }
+
+  /** [C46] Lays the HUD out for the current view, level, HUD size and touch state (resize-time only) */
+  refit() {
+    if (!this.sized) return;
+    const o = this.fitIn, f = this.fit;
+    const L = this.input?.layout ?? null;
+    o.controls = L;
+    o.touchOn = !!this.input?.touchActive;
+    o.mirror = !!L?.mirror;
+    this.fitTouch = o.touchOn;
+    fitHud(o, f);
+    const st = this.root.style;
+    st.setProperty('--smc-hud-s', String(f.s));
+    st.setProperty('--smc-hud-t', String(f.t));
+    st.setProperty('--smc-hud-tc', String(f.t / f.s));
+    st.setProperty('--smc-tl-s', String(f.tl.scale));
+    st.setProperty('--smc-tl-dx', `${f.tl.dx}px`);
+    st.setProperty('--smc-def-s', String(f.def.scale));
+    st.setProperty('--smc-def-dx', `${f.def.dx}px`);
+    st.setProperty('--smc-def-top', `${f.def.top}px`);
+    this.tlPanel.classList.toggle('smc-tl-compact', f.tl.compact);
+    this.glass?.setFit(f.glass, f.armDy);
+    this.v.aimX = 1e9;   // the aim marker offset is divided by the crosshair group's scale: place it again
   }
 
   /**
@@ -141,11 +204,17 @@ export class Hud {
     // [C38] the 'cockpit' crosshair colour follows the glass glow of the cockpit in use (any level)
     const glow = glass?.glow ?? COCKPIT_DATA.glass.glow;
     if (glow !== this.glow) { this.glow = glow; this.drawCrosshair(); }
+    // [C46] the fit depends on the level (glass or console), the cockpit layout and the control target shape
+    this.fitIn.level = level;
+    this.fitIn.cockpit = glass?.layout ?? COCKPIT_DATA.layout;
+    this.fitIn.ring = glass?.ring ?? COCKPIT_DATA.glass.ring;
+    this.refit();
   }
 
   /**
    * [C38] HUD look from settings.controls: size (hudScale: the DOM HUD by CSS variables, the glass HUD by setScale),
    * crosshair shape and colour. Call at the start and on a settings change (it touches the DOM only when a value changed).
+   * [C46] The DOM HUD size = view factor x hudScale (refit); the glass keeps hudScale (it follows the view by itself).
    * @param {{ hudScale?: number, crosshair?: string, crosshairColor?: string }} controls
    */
   setLook(controls) {
@@ -155,12 +224,9 @@ export class Hud {
     if (s !== this.scale) {
       this.scale = s;
       this.textScale = Math.max(s, HUD_SCALE.minTextScale);
-      const st = this.root.style;
-      st.setProperty('--smc-hud-s', String(s));
-      st.setProperty('--smc-hud-t', String(this.textScale));
-      st.setProperty('--smc-hud-tc', String(this.textScale / s));
       this.glass?.setScale(s, this.textScale);
-      this.v.aimX = 1e9;   // the aim marker offset is divided by the scale: place it again
+      this.fitIn.hudScale = s;
+      this.refit();
     }
     this.crosshair = controls.crosshair ?? CONTROLS_DEFAULTS.crosshair;
     this.crosshairColor = controls.crosshairColor ?? CONTROLS_DEFAULTS.crosshairColor;
@@ -186,7 +252,9 @@ export class Hud {
   /** Forget cached values (new round) */
   reset() {
     this.v = { hp: -1, hpFill: -1, legs: 1e9, alive: -1, kills: -1, acc: -1, time: -1,
-      aimX: 1e9, aimY: 1e9, aimOn: null, hint: null, lock: -1, lockStep: -1, spectate: null, left: -1 };
+      aimX: 1e9, aimY: 1e9, aimOn: null, hint: null, lock: -1, lockStep: -1, spectate: null, left: -1, lockLabel: '' };
+    this.lockLabel.textContent = '';
+    this.lockLabel.classList.remove('smc-on');
     this.spectateBox.classList.remove('smc-on');
     this.root.classList.remove('smc-spectating');
     this.lockRing.removeAttribute('data-state');
@@ -204,6 +272,15 @@ export class Hud {
     this.damage.classList.remove('smc-on');
     this.combat?.reset();
     this.defense?.reset();   // [C25]
+  }
+
+  /**
+   * [C16] Labels per mech index shown beside the lock ring while that mech is being locked / locked (network: "pilot · lv. N"
+   * of the humans, '' = none, e.g. bots). null = no labels (single player). Monster locks (Defense) never match an index.
+   */
+  setLockLabels(labels) {
+    this.lockLabels = Array.isArray(labels) ? labels.map((s) => (typeof s === 'string' ? s : '')) : null;
+    this.v.lockLabel = null;   // re-evaluated on the next update
   }
 
   /** [C20] Spectator banner: name of the watched mech's pilot, null = not watching (call on change only is fine) */
@@ -300,6 +377,13 @@ export class Hud {
         v.lockStep = step;
         this.lockRing.style.setProperty('--p', `${(step / steps) * PERCENT}%`);
       }
+      // [C16] who is being locked (network pilots); DOM only when the text changes
+      const label = this.lockLabels && st !== LOCK.NONE ? (this.lockLabels[p.lockTarget] ?? '') : '';
+      if (label !== v.lockLabel) {
+        v.lockLabel = label;
+        this.lockLabel.textContent = label;
+        this.lockLabel.classList.toggle('smc-on', label !== '');
+      }
     }
 
     // legs marker: where the legs point relative to the torso (= view direction)
@@ -345,11 +429,15 @@ export class Hud {
       const ax = Math.round(aim.markerX), ay = Math.round(aim.markerY);
       if (ax !== v.aimX || ay !== v.aimY) {
         v.aimX = ax; v.aimY = ay;
-        // [C38] screen px inside the scaled crosshair group: divided by the HUD size so the marker stays on its point
-        this.aimMark.style.transform = `translate(${ax / this.scale}px, ${ay / this.scale}px)`;
+        // [C38] screen px inside the scaled crosshair group: divided by its scale ([C46] view x HUD size, fit.s) so the
+        // marker stays on its point
+        const s = this.fit.s;
+        this.aimMark.style.transform = `translate(${ax / s}px, ${ay / s}px)`;
       }
     }
     if (aim.showHint !== v.hint) { v.hint = aim.showHint; this.hint.classList.toggle('smc-on', aim.showHint); }
+    // [C46] touch became active (first touch): the control targets / buttons appear, lay the HUD out again
+    if (this.input && this.input.touchActive !== this.fitTouch) this.refit();
   }
 
   updateArm(view, arm, overheated) {

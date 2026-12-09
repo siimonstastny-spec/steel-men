@@ -5,6 +5,8 @@
 // the targets mission still ends at its goal; determinism (2 runs = the same stateHash and the same XP).
 // [C26] Defense rewards: XP / credits for kills and waves, x difficulty, paid when left and when the building falls,
 // no C22 50 / 10, never negative, the highest-wave record, restarted games paid once each, the summary dialog.
+// [C16] Pilot skills: 9 skills in 3 branches, validation (level, maxRank, requires, budget), multipliers, points, respec for
+// credits, broken skill data, and a duel with pilotMods on the player mech (2 runs = same stateHash; all-1 = as before).
 // Open dev/progression-test.html through the local server; results print on the page. Prints "ALL OK" at the end.
 import { ArenaSim, PHASE, RESULT } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
@@ -12,7 +14,7 @@ import { createCommand } from '../src/sim/mech.js';
 import { createHit } from '../src/sim/raycast.js';
 import { SURFACE } from '../src/sim/events.js';
 import { createBrain } from '../src/ai/MechBrain.js';
-import { ARENA_RULES } from '../src/config.js';
+import { ARENA_RULES, SKILL_FORMAT } from '../src/config.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
 import { buildSession } from '../src/loadout/missions.js';
 import { PROGRESSION_DATA, PROGRESSION_ROOT_URL, PROGRESSION_LIMITS } from '../src/config/progression.js';
@@ -30,10 +32,19 @@ import {
 } from '../src/progression/defense.js';   // [C26]
 import { repairCost, roundCredits, settleCredits } from '../src/progression/credits.js';   // [C22]
 import { awardWorthShowing, multText, xpSummaryHtml } from '../src/ui/PilotXpSummary.js';
-import { pilotXpInfo } from '../src/ui/PilotFormat.js';
-import { compareHtml, partName, sectionName } from '../src/ui/HangarFormat.js';
+import { pilotXpInfo, skillPercentText } from '../src/ui/PilotFormat.js';
+import { compareHtml, money, partName, sectionName } from '../src/ui/HangarFormat.js';
 import { compareSummaries } from '../src/loadout/loadout.js';
 import { getLanguage, t } from '../src/i18n/i18n.js';
+import {
+  SKILL_BRANCHES, SKILL_ERROR, SKILL_LIMITS, addPoint, cleanSkillData, freePoints, pilotMods, pilotSkillState, respec, skillPercent,
+  skillsByBranch, validateSkills,
+} from '../src/progression/skills.js';                                                   // [C16]
+import { NEUTRAL_PILOT, PILOT_MOD_KEYS, PILOT_MOD_RANGE, pilotOf, preparePilotMods } from '../src/sim/pilot.js';
+import { energyDamageFactor } from '../src/sim/weapons.js';
+import { mergeBalancePatch, withDefaultMechPilot, withPilotMods } from '../src/loadout/convert.js';
+import { startKit } from '../src/loadout/catalog.js';
+import { LOADOUT_IDS } from '../src/config/loadout.js';
 
 const DUEL_TICKS = 3600;         // 2 min of AI vs. AI at 30 Hz
 const GOAL_TICKS = 3600;
@@ -545,6 +556,194 @@ function defenseChecks(data, rawDefense) {
   'summary: Defense block with the new record, kill / wave lines, no win / loss credits');
 }
 
+// ---------------------------------------------------------------------------------------------------------------- C16 skills
+
+/** A synthetic skill entry (cleaned shape) for rule checks that the file does not exercise (requires) */
+const synthSkill = (id, branch, mod, requires = [], maxRank = 3, perRank = 0.01) => ({ id, branch, maxRank, requires, effect: { mod, perRank } });
+
+/** AI vs. AI duel with the player's own loadout (crew_player, buildSession) and optional pilotMods on it */
+function pilotDuelRun(balance, arena, catalog, mods, seed, ticks = DUEL_TICKS) {
+  const kit = startKit(catalog, catalog.config.start.faction);
+  const session = buildSession(catalog, { loadout: kit.loadout, setup: { mode: 'duel', enemies: 2, difficulty: 'hard' } });
+  const patched = mergeBalancePatch(balance, withPilotMods(session.arenaOptions.balancePatch, LOADOUT_IDS.playerMech, mods));
+  const sim = new ArenaSim({
+    balance: patched, arena, match: resolveMatch(patched, session.arenaMode, session.arenaOptions), rules, seed, createBrain, autoPlayer: true,
+  });
+  const hashes = [];
+  for (let i = 0; i < ticks && sim.phase !== PHASE.OVER; i++) {
+    sim.step(null);
+    if (i % HASH_EVERY === 0) hashes.push(sim.stateHash());
+  }
+  hashes.push(sim.stateHash());
+  return { sim, hashes, patched };
+}
+
+const sameHashes = (a, b) => (a.length === b.length ? a.findIndex((h, i) => h !== b[i]) : 0);
+
+/** Block C16: data/progression.json skills, validation, multipliers, points, respec, the simulation with pilotMods */
+function skillChecks(data, raw, catalog, balance, arenas) {
+  section('C16: skill data');
+  const byBranch = skillsByBranch(data);
+  check(data.skills.length === 9 && SKILL_BRANCHES.every((b) => byBranch[b].length === 3), '9 skills, 3 per branch (power / defense / speed)',
+    SKILL_BRANCHES.map((b) => `${b}: ${byBranch[b].map((s) => s.id).join(', ')}`).join('; '));
+  check(data.respecCost === 1000 && raw.respecCost === 1000, 'respecCost 1000 credits');
+  const perRankOk = data.skills.every((s) => s.maxRank === 10 && s.requires.length === 0
+    && s.effect.perRank === (s.id === 'lockTime' ? 0.01 : 0.005) && PILOT_MOD_KEYS.includes(s.effect.mod));
+  check(perRankOk, 'every skill: maxRank 10, no requires, +0.5 % per point (lock 1 %), a known simulation key');
+  check(new Set(data.skills.map((s) => s.effect.mod)).size === PILOT_MOD_KEYS.length,
+    'every simulation key (src/sim/pilot.js PILOT_MOD_KEYS) has exactly one skill');
+
+  section('C16: validateSkills');
+  const v1 = validateSkills(data, 1, { damage: 3 });
+  check(v1.points === 0 && v1.spent === 0 && Object.keys(v1.skills).length === 0 && v1.changed, 'level 1: no point, a stored point dropped');
+  const v11 = validateSkills(data, 11, { damage: 8, fireRate: 5, walkSpeed: 2 });
+  check(v11.points === 10 && v11.spent === 10 && v11.skills.damage === 8 && v11.skills.fireRate === 2 && !('walkSpeed' in v11.skills) && v11.changed,
+    'level 11 = 10 points: an overspent pilot is cut in data order', JSON.stringify(v11.skills));
+  const vMax = validateSkills(data, 30, { damage: 15, bogus: 3, shield: 'x', partHp: -2, cooling: 2.7 });
+  check(vMax.skills.damage === 10 && !('bogus' in vMax.skills) && !('shield' in vMax.skills) && !('partHp' in vMax.skills)
+    && vMax.skills.cooling === 2 && vMax.changed, 'rank cut to maxRank, unknown id / garbage dropped, fractions floored', JSON.stringify(vMax.skills));
+  const vOk = validateSkills(data, 6, { lockTime: 2, legsTurn: 3 });
+  check(!vOk.changed && vOk.free === 0 && vOk.spent === 5, 'a valid pilot stays unchanged (changed = false)');
+  check(validateSkills(data, 'x', null).points === 0 && validateSkills(null, 5, { damage: 1 }).spent === 0, 'garbage level / data: no throw, nothing');
+  const tree = { ...data, skills: [synthSkill('a', 'power', 'damage'), synthSkill('b', 'power', 'fireRate', ['a']), synthSkill('c', 'speed', 'walkSpeed', ['b'])] };
+  const vt = validateSkills(tree, 30, { b: 2, c: 1 });
+  check(Object.keys(vt.skills).length === 0, 'requires (synthetic tree): skills without their required skill are dropped, in a chain');
+  check(validateSkills(tree, 30, { a: 1, b: 2, c: 1 }).spent === 4, 'requires met: every point kept');
+  // dependant first in data order: the budget keeps b and cuts a, then b (whose requirement is gone) is dropped too
+  const tree2 = { ...data, skills: [synthSkill('b', 'power', 'fireRate', ['a']), synthSkill('a', 'power', 'damage')] };
+  const vt2 = validateSkills(tree2, 2, { a: 1, b: 1 });
+  check(Object.keys(vt2.skills).length === 0 && vt2.free === 1, 'budget cut that empties a required skill drops its dependants too', JSON.stringify(vt2.skills));
+
+  section('C16: pilotMods');
+  const m1 = pilotMods(data, { damage: 5, walkSpeed: 2 });
+  check(JSON.stringify(m1) === JSON.stringify({ damage: 1.025, walkSpeed: 1.01 }), '{ damage 5, walkSpeed 2 } -> damage 1.025, walkSpeed 1.01', JSON.stringify(m1));
+  check(pilotMods(data, { lockTime: 10 }).lockTime === 1.1, 'lockTime 10 points -> x 1.1 (1 % per point)');
+  check(Object.keys(pilotMods(data, {})).length === 0 && Object.keys(pilotMods(data, null)).length === 0, 'no skills -> no multipliers ({})');
+  check(pilotMods(data, { damage: 50 }).damage === 1.05, 'pilotMods cuts ranks to maxRank too');
+  const st = pilotSkillState(data, { xp: xpForLevel(data, 11), skills: { partHp: 4, shield: 20 } });
+  check(st.level === 11 && st.skills.partHp === 4 && st.skills.shield === 6 && st.mods.partHp === 1.02 && st.mods.shield === 1.03,
+    'pilotSkillState: level from XP, validated skills, their multipliers', JSON.stringify(st));
+  check(pilotSkillState(data, null).level === 1 && Object.keys(pilotSkillState(null, { xp: 999 }).mods).length === 0, 'pilotSkillState without a pilot / data = neutral');
+  check(skillPercent(data.skills[0], 5) === 2.5 && skillPercent(data.skills.find((s) => s.id === 'lockTime'), 3) === 3, 'skillPercent: 5 x 0.5 % = 2.5, 3 x 1 % = 3');
+  // [C16 review] one rounding rule in the config (SKILL_FORMAT) for the multipliers and the shown percent
+  const third = { effect: { perRank: 1 / 3 } };
+  const pSep = new Intl.NumberFormat(getLanguage()).format(1.5).charAt(1);
+  check(SKILL_FORMAT.percentDecimals === 1 && SKILL_FORMAT.modScale === 1e6 && skillPercent(third, 1) === 33.3
+    && skillPercentText(2.5) === t('skill.percent', { n: `2${pSep}5` }) && skillPercentText(33.3) === t('skill.percent', { n: `33${pSep}3` }),
+  'SKILL_FORMAT (config): skillPercent rounds to percentDecimals and the UI shows the same decimals in the language format',
+    `${skillPercent(third, 1)} -> ${skillPercentText(skillPercent(third, 1))}`);
+  // [C16 QA] credits never wrap inside a button ("1 000" with a no-break space); the repeat reward share "×0,5" per language
+  check(money(1000) === '1 000' && money(1234567) === '1 234 567' && money(999) === '999' && money(-2500) === '-2 500'
+    && multText(0.5) === `×0${pSep}5`,
+  'money(): no-break space between digit groups; multText(0.5) in the language format', `${JSON.stringify(money(1234567))}, ${multText(0.5)}`);
+
+  section('C16: points and respec');
+  check(freePoints(data, 11, { damage: 4 }) === 6 && freePoints(data, 1, {}) === 0, 'freePoints = level - 1 - spent');
+  const a1 = addPoint(data, 3, {}, 'damage');
+  check(a1.ok && a1.skills.damage === 1 && a1.code === null, 'addPoint: +1 into a free skill');
+  check(addPoint(data, 3, {}, 'bogus').code === SKILL_ERROR.UNKNOWN, 'addPoint: unknown skill refused (unknown)');
+  check(addPoint(data, 30, { damage: 10 }, 'damage').code === SKILL_ERROR.MAX_RANK, 'addPoint: a full skill refused (maxRank)');
+  check(addPoint(data, 3, { damage: 2 }, 'shield').code === SKILL_ERROR.POINTS, 'addPoint: no free point refused (points)');
+  check(addPoint(tree, 30, {}, 'b').code === SKILL_ERROR.REQUIRES, 'addPoint: required skill without a point refused (requires)');
+  const r0 = respec(data, { skills: {}, credits: 5000 });
+  check(!r0.ok && r0.code === SKILL_ERROR.EMPTY && r0.credits === 5000, 'respec with nothing spent refused (empty), credits kept');
+  const rPoor = respec(data, { skills: { damage: 3 }, credits: 999 });
+  check(!rPoor.ok && rPoor.code === SKILL_ERROR.CREDITS && rPoor.credits === 999 && rPoor.skills.damage === 3, 'respec with 999 credits refused (credits), nothing lost');
+  const rOk = respec(data, { skills: { damage: 3, walkSpeed: 1 }, credits: 2500 });
+  check(rOk.ok && rOk.credits === 1500 && rOk.cost === 1000 && Object.keys(rOk.skills).length === 0, 'respec: every point back, credits - 1000');
+
+  section('C16: broken skill data');
+  const probs = [];
+  const bad = cleanSkillData([
+    { id: 'damage', branch: 'power', maxRank: 10, effect: { mod: 'damage', perRank: 0.005 } },
+    { id: 'damage', branch: 'power', maxRank: 10, effect: { mod: 'damage', perRank: 0.005 } },
+    { id: 'x', branch: 'magic', maxRank: 3, effect: { mod: 'damage', perRank: 0.01 } },
+    { id: 'y', branch: 'speed', maxRank: 3, effect: { mod: 'teleport', perRank: 0.01 } },
+    { id: 'z', branch: 'speed', maxRank: SKILL_LIMITS.maxRank + 5, requires: ['nope'], effect: { mod: 'walkSpeed', perRank: 0.5 } },
+    'junk', null,
+  ], -5, probs);
+  const z = bad.skills.find((s) => s.id === 'z');
+  check(bad.skills.length === 2 && z && z.maxRank === SKILL_LIMITS.maxRank && z.effect.perRank === SKILL_LIMITS.maxPerRank
+    && z.requires.length === 0 && bad.respecCost === 1000 && probs.length >= 7,
+  'duplicate / unknown branch / unknown mod / junk dropped, ranks and perRank clamped, unknown requires dropped, bad respecCost -> 1000',
+  `${probs.length} problems`);
+  const none = [];
+  const empty = cleanSkillData(undefined, 1000, none);
+  check(empty.skills.length === 0 && none.some((p) => p.includes('skills missing')), 'missing skills -> [] with a problem');
+  check(Object.isFrozen(data.skills) && Object.isFrozen(data.skills[0]), 'cleaned skills are frozen');
+
+  section('C16: simulation with pilotMods');
+  check(preparePilotMods(undefined) === NEUTRAL_PILOT && preparePilotMods({ damage: 1, walkSpeed: 'x' }) === NEUTRAL_PILOT,
+    'no / neutral / garbage pilotMods -> NEUTRAL_PILOT (all 1)');
+  const clamp = preparePilotMods({ damage: 9, shield: 0.01 });
+  check(clamp.damage === PILOT_MOD_RANGE.max && clamp.shield === PILOT_MOD_RANGE.min && clamp.walkSpeed === 1, 'out-of-range multipliers clamped');
+  const patch = { mechs: { a: { parts: {}, weapons: [] } }, weapons: {} };
+  check(withPilotMods(patch, 'a', {}) === patch && withPilotMods(patch, 'b', { damage: 1.1 }) === patch && withPilotMods(null, 'a', { damage: 1.1 }) === null,
+    'withPilotMods: no mods / unknown mech -> the same patch');
+  const wp = withPilotMods(patch, 'a', { damage: 1.1 });
+  check(wp !== patch && wp.mechs.a.pilotMods.damage === 1.1 && patch.mechs.a.pilotMods === undefined, 'withPilotMods copies, the input patch is untouched');
+
+  const mods = pilotMods(data, { damage: 10, partHp: 5, walkSpeed: 5 });
+  const pa = pilotDuelRun(balance, arenas.duel, catalog, mods, 11);
+  const pb = pilotDuelRun(balance, arenas.duel, catalog, mods, 11);
+  const pd = sameHashes(pa.hashes, pb.hashes);
+  check(pd === -1, 'duel with pilotMods on the player mech: 2 runs = same stateHash',
+    pd === -1 ? `final ${pa.hashes.at(-1).toString(16)}, ${pa.sim.tick} ticks` : `first difference at sample ${pd}`);
+  const plain = pilotDuelRun(balance, arenas.duel, catalog, null, 11);
+  check(sameHashes(pa.hashes, plain.hashes) !== -1, 'pilotMods change the match (hashes differ from the run without them)');
+  const neutral = pilotDuelRun(balance, arenas.duel, catalog, { damage: 1, walkSpeed: 1 }, 11);
+  check(sameHashes(neutral.hashes, plain.hashes) === -1, 'a mech without (or with all-1) pilotMods plays exactly as before: same stateHash');
+  const defP = pa.sim.mechs[0].def;
+  const defN = plain.sim.mechs[0].def;
+  const hpOk = defP.parts.every((p, i) => Math.abs(p.hp - defN.parts[i].hp * 1.025) < 1e-9);
+  check(defP.pilot.damage === 1.05 && defP.pilot.partHp === 1.025 && defP.pilot.walkSpeed === 1.025 && defN.pilot === NEUTRAL_PILOT,
+    'player def.pilot = the multipliers, bots / no bonus = NEUTRAL_PILOT', JSON.stringify(defP.pilot));
+  check(hpOk && Math.abs(defP.walkSpeed - defN.walkSpeed * 1.025) < 1e-9 && defP.twistRate === defN.twistRate,
+    'part HP and walk speed x the multiplier, untouched keys unchanged');
+  check(pa.sim.mechs.slice(1).every((m) => m.def.pilot === NEUTRAL_PILOT), 'enemy bots get no pilot bonus');
+  const wOk = Object.keys(plain.sim.world.weapons).every((id) => pa.sim.world.weapons[id].damage === plain.sim.world.weapons[id].damage);
+  check(wOk && pa.patched.weapons && JSON.stringify(pa.patched.weapons) === JSON.stringify(plain.patched.weapons),
+    'shared weapon records unchanged (the bonus lives on the mech, not on w_<Set>)');
+
+  // [C16 coordinator] fireRate speeds up cadence / reloads only: melee / laser damage take the energy part of fireRateFactor
+  section('C16: fireRate = cadence only');
+  const rateMods = pilotMods(data, { fireRate: 10 });
+  const fr = pilotDuelRun(balance, arenas.duel, catalog, rateMods, 13, 1);
+  const fr0 = pilotDuelRun(balance, arenas.duel, catalog, null, 13, 1);
+  const pr = fr.sim.mechs[0], pr0 = fr0.sim.mechs[0];
+  const close = (a, b) => Math.abs(a - b) < 1e-12;
+  check(rateMods.fireRate === 1.05 && close(pr.fireRateFactor, pr0.fireRateFactor * 1.05),
+    'fireRateFactor (cooldowns, reloads) = energy x 1.05', `${pr.fireRateFactor} vs ${pr0.fireRateFactor}`);
+  check(close(energyDamageFactor(pr, pilotOf(pr)), pr0.fireRateFactor) && energyDamageFactor(pr0, pilotOf(pr0)) === pr0.fireRateFactor,
+    'melee / laser damage factor = the energy only (the pilot fireRate divided out; x 1 exact without a bonus)');
+  const fake = { fireRateFactor: 1.3 * 1.05 };
+  check(close(energyDamageFactor(fake, { fireRate: 1.05 }), 1.3) && energyDamageFactor({ fireRateFactor: 1.3 }, NEUTRAL_PILOT) === 1.3,
+    'energyDamageFactor: weapons energy 1.3 + pilot fireRate 1.05 -> damage x 1.3');
+
+  // [C16 coordinator] the data's default mech (no workshop loadout) gets the bonus through a copy, bots keep the default
+  section('C16: default mech with the pilot bonus');
+  const dMods = pilotMods(data, { walkSpeed: 6, damage: 2 });
+  const baseMatch = resolveMatch(balance, 'duel', { enemies: 2, difficulty: 'hard' });
+  const defId = baseMatch.mechs[0].mech;
+  const dm = withDefaultMechPilot(balance, baseMatch, LOADOUT_IDS.playerMech, dMods);
+  const { pilotMods: cMods, ...cRest } = dm.balance.mechs[LOADOUT_IDS.playerMech] ?? {};
+  check(defId !== LOADOUT_IDS.playerMech && dm.match.mechs[0].mech === LOADOUT_IDS.playerMech && dm.match.playerMech === LOADOUT_IDS.playerMech
+    && JSON.stringify(cRest) === JSON.stringify(balance.mechs[defId]) && cMods?.walkSpeed === 1.03
+    && dm.match.mechs.slice(1).every((e, i) => e.mech === baseMatch.mechs[i + 1].mech) && !balance.mechs[LOADOUT_IDS.playerMech]
+    && baseMatch.mechs[0].mech === defId,
+  'the player plays a copy of the default mech with pilotMods; enemies, the base balance and the input match unchanged', `${defId} -> ${LOADOUT_IDS.playerMech}`);
+  const same = withDefaultMechPilot(balance, baseMatch, LOADOUT_IDS.playerMech, {});
+  check(same.balance === balance && same.match === baseMatch, 'no mods -> the same balance and match (default mech as before)');
+  const withLoadout = { ...balance, mechs: { ...balance.mechs, [LOADOUT_IDS.playerMech]: balance.mechs[defId] } };
+  const kept = withDefaultMechPilot(withLoadout, baseMatch, LOADOUT_IDS.playerMech, dMods);
+  check(kept.balance === withLoadout && kept.match === baseMatch, 'a balance that already has the player mech id (a workshop loadout) is left alone');
+  const ds = new ArenaSim({ balance: dm.balance, arena: arenas.duel, match: dm.match, rules, seed: 5, createBrain, autoPlayer: true });
+  const d0 = new ArenaSim({ balance, arena: arenas.duel, match: baseMatch, rules, seed: 5, createBrain, autoPlayer: true });
+  check(ds.mechs[0].def.pilot.walkSpeed === 1.03 && ds.mechs[0].def.pilot.damage === 1.01 && close(ds.mechs[0].def.walkSpeed, d0.mechs[0].def.walkSpeed * 1.03)
+    && ds.mechs.slice(1).every((m) => m.def.pilot === NEUTRAL_PILOT) && d0.mechs[0].def.pilot === NEUTRAL_PILOT,
+  'simulation: the default-mech player has def.pilot, walk speed x 1.03; the bots (same default mech) none');
+}
+
 // ---------------------------------------------------------------------------------------------------------------- main
 
 async function main() {
@@ -564,16 +763,18 @@ async function main() {
   phaseBChecks(data, catalog, missions, raw);
   creditChecks(data, raw, missions);
   defenseChecks(data, await fetchJson('data/defense.json'));   // [C26]
+  skillChecks(data, raw, catalog, balance, arenas);            // [C16]
   const all = await loadLoadoutData();
   check(all.progression && JSON.stringify(all.progression) === JSON.stringify(data) && !all.problems.some((p) => p.startsWith('progression')),
     'loadLoadoutData carries the cleaned progression (hangarDataNow().progression)');
 
   section('source scan');
-  for (const file of ['progression.js', 'defense.js']) {   // [C26] the Defense rewards are pure too
-    const src = await (await fetch(`../src/progression/${file}`)).text();
+  // [C26] the Defense rewards are pure too; [C16] skills, skill data and the simulation's pilot multipliers
+  for (const file of ['progression/progression.js', 'progression/defense.js', 'progression/skills.js', 'progression/skillData.js', 'sim/pilot.js']) {
+    const src = await (await fetch(`../src/${file}`)).text();
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     const m = code.match(FORBIDDEN);
-    check(!m, `src/progression/${file} uses no forbidden API (pure)`, m ? `found "${m[0]}"` : '');
+    check(!m, `src/${file} uses no forbidden API (pure)`, m ? `found "${m[0]}"` : '');
   }
 
   log(failures ? `\n<span class="bad">${failures} check(s) failed</span>` : '\n<span class="ok">ALL OK</span>');

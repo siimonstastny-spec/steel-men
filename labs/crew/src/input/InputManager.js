@@ -77,7 +77,7 @@ export class InputManager {
     const km = this.keyboardMouse.state, ts = this.touch.state, gp = this.gamepad.state;
     this.gyro.update(km.fireLeft || km.fireRight || ts.fireLeft || ts.fireRight || gp.fireLeft || gp.fireRight
       || km.fireLeftPressed || km.fireRightPressed || ts.fireLeftPressed || ts.fireRightPressed
-      || gp.fireLeftPressed || gp.fireRightPressed);
+      || gp.fireLeftPressed || gp.fireRightPressed, dt);
     const a = this.actions;
     let moveY = 0, turnX = 0, aimYaw = 0, aimPitch = 0, gyroYaw = 0, gyroPitch = 0;
     let sprint = false, fireL = false, fireR = false, center = false, pause = false, firedL = false, firedR = false;
@@ -115,6 +115,7 @@ export class InputManager {
     a.fireLeftPressed = a.fireLeftPressed || firedL;
     a.fireRightPressed = a.fireRightPressed || firedR;
     a.centerTorso = center;
+    if (center) this.gyro.recalibrate();   // [C47] the centre button also takes the phone's current pose as the walk's rest pose
     a.pause = pause;
     a.lockTarget = this.enabled && lock;
     a.lockPressed = this.enabled && (a.lockPressed || lockPressed);

@@ -12,6 +12,11 @@
 // control target, the Mars glass inside the view and off the centre (incl. the HUD size), the drop shutter covering the
 // view closed (also at the jerk) and clearing it open (COCKPIT_SHUTTER_DROP; 4:3 / 16:9 / 19.5:9 and 21:9), the Mars
 // entry resolving to the mars layout.
+// Block C46: the DOM HUD grows with the view (800x360 < 1280x720 < 2560x1440, text / shapes never below their floors),
+// the DOM panels, glass parts, touch buttons / targets and mask ears apart and on screen (fitHud = the very layout Hud.js
+// uses) on 4:3 / 16:9 / 19.5:9 / 21:9 and a landscape phone x hudScale min / 1 / max x touchScale min / max x HUD levels
+// x cockpits x left-handed x touch shown x Defense, the mask joysticks within the console limit (model measured), the
+// glass side labels (cs / en) within COCKPIT_GLASS.fit.labelHalf.
 // Open dev/hud-levels.html through the local server; results print on the page.
 import {
   HUD_LEVELS, CONTROLS_DEFAULTS, CONTROLS_RANGES, CONTROL_LAYOUT, COCKPIT_CONSOLE, COCKPIT_MASK, COCKPIT_RINGS,
@@ -28,12 +33,19 @@ import {
 import {
   COCKPIT_HEAVY, COCKPIT_HEAVY_SCREENS, COCKPIT_GLASS_MARS, COCKPIT_SHUTTER_DROP, COCKPIT_HELMET_MARS,
 } from '../src/config.js';   // [C44]
+import { ARENA_HUD } from '../src/config.js';   // [C46 QA] crosshair group / lock label sizes
 import { cleanControls } from '../src/core/Profile.js';            // [C38]
 import { crosshairSvg } from '../src/view/arenaStyles.js';          // [C38]
 import { computeControlLayout, createControlLayout } from '../src/input/controlLayout.js';
 import { cockpitKeyFor, resolveCockpitStyle } from '../src/view/cockpit/cockpitStyle.js';
 import { litOf } from '../src/view/cockpit/hudValues.js';
-import { innerMaxPx, placeSideScreen } from '../src/view/cockpit/sideScreens.js';   // [C41 QA], [C44 QA] innerMaxPx
+import { innerMaxPx, innerMaxWithFloor, placeSideScreen } from '../src/view/cockpit/sideScreens.js';   // [C41 QA], [C44 QA], [C46 QA]
+import {
+  createHudFit, createHudFitInput, energyShift, fitHud, glassEnergyBoxes, glassShieldBoxes, glassTextScale, hudViewScale,
+  overlaps, shieldShift,
+} from '../src/view/cockpit/hudFit.js';   // [C46]
+import csTexts from '../src/i18n/cs.js';   // [C46] glass label widths
+import enTexts from '../src/i18n/en.js';
 
 const out = document.getElementById('out');
 const lines = [];
@@ -236,6 +248,7 @@ async function run() {
       && mars.glass.ring === 'square', mars ? `${marsId}: ${mars.layout}, ${mars.models.helmet}, ${mars.models.maskConsole}, ${mars.glass.ring}` : 'none');
     await checkSideScreens(data);   // [C41 QA]
   }
+  await checkC46(data);   // [C46] (data may be null: config ring / model)
 
   // --- [C37] cockpit by the drawn body (cockpitKeyFor; mock catalog, no faction names in the code)
   const cat = {
@@ -345,7 +358,7 @@ function checkC38() {
       const left = Math.min(L(lx - W * G.heat.bulgeW), L(lx) - labelHalf, L(W * G.energyTri.xW - G.energyTri.size / 2));
       const right = Math.max(Rr(rx + W * G.heat.bulgeW), Rr(rx) + labelHalf, Rr(W * G.sonar.xW + G.sonar.r * G.sonar.ring2));
       const leftInner = L(W * G.energyTri.xW + G.energyTri.size / 2);
-      const rightInner = Rr(W * G.schematic.xW + G.schematic.dxC - G.schematic.size / 2);
+      const rightInner = Rr(W * G.schematic.xW + G.schematic.dxC - shieldShift(G, W) - G.schematic.size / 2);   // [C46 QA]
       const bottom = Math.max(Y(G.heat.labelY), G.weapons.y + (G.weapons.barGap + G.weapons.barH) * s);
       const tape = G.tape.halfC * s;
       check(`C38: Earth glass inside the view and off the centre (${tag})`,
@@ -357,8 +370,8 @@ function checkC38() {
       const VL = (u) => vl + (u - vl) * s, VR = (u) => vr + (u - vr) * s;
       const vLeft = Math.min(VL(vl - V.heat.bulge - V.heat.pillW / 2), VL(vl) - labelHalf, VL(W * V.core.xW + V.core.dxC - V.core.r * (1 + V.core.hitPad)));
       const vRight = Math.max(VR(W * V.shield.xW + V.shield.width / 2), VR(vr) + labelHalf, VR(W * V.sonar.xW + V.sonar.dxC + V.sonar.r));
-      const vLeftInner = VL(W * V.speed.xW + V.speed.dxC + V.speed.r);
-      const vRightInner = VR(W * V.camo.xW + V.camo.dxC - COCKPIT_CAMO_FIGURE.shoulderX);
+      const vLeftInner = VL(W * V.speed.xW + V.speed.dxC + V.speed.r + energyShift(V, W));   // [C46 QA] moves with the core
+      const vRightInner = VR(W * V.camo.xW + V.camo.dxC - shieldShift(V, W) - COCKPIT_CAMO_FIGURE.shoulderX);   // [C46 QA]
       check(`C38: Venus glass inside the view and off the centre (${tag})`,
         vLeft >= 0 && vRight <= W && vLeftInner < cx && vRightInner > cx,
         `left ${vLeft.toFixed(0)}, right ${vRight.toFixed(0)} of ${W.toFixed(0)}, inner ${vLeftInner.toFixed(0)} / ${vRightInner.toFixed(0)}`);
@@ -367,11 +380,12 @@ function checkC38() {
       const M = COCKPIT_GLASS_MERCURY, MH = M.heat;
       const ml = W * MH.xW, mr = W * (1 - MH.xW), may = M.scale.anchorY;
       const ML = (u) => ml + (u - ml) * s, MR = (u) => mr + (u - mr) * s, MY = (u) => may + (u - may) * s;
-      const prismX = W * M.prism.xW + M.prism.dxC, prismHalf = M.prism.s * (1 + M.prism.hitPad);
+      const mShift = energyShift(M, W);   // [C46 QA] prism + speed ladder off the heat label
+      const prismX = W * M.prism.xW + M.prism.dxC + mShift, prismHalf = M.prism.s * (1 + M.prism.hitPad);
       const mLeft = Math.min(ML(ml - MH.slant), ML(ml + MH.labelDx) - labelHalf, ML(prismX - prismHalf));
       const mRight = Math.max(MR(mr + MH.slant), MR(mr - MH.labelDx) + labelHalf, MR(W * M.sonar.xW + M.sonar.dxC + M.sonar.r));
-      const mLeftInner = Math.max(ML(prismX + prismHalf), ML(W * M.speed.xW + M.speed.dxC + M.speed.w));
-      const mRightInner = MR(W * M.armor.xW + M.armor.dxC - M.armor.size / 2);
+      const mLeftInner = Math.max(ML(prismX + prismHalf), ML(W * M.speed.xW + M.speed.dxC + M.speed.w + mShift));
+      const mRightInner = MR(W * M.armor.xW + M.armor.dxC - shieldShift(M, W) - M.armor.size / 2);   // [C46 QA]
       const mBottom = Math.max(MY(M.prism.labelY), MY(MH.labelY), M.weapons.y + (M.weapons.dotDy + M.weapons.dotH / 2) * s);
       const mTapeBottom = M.tape.y + (M.tape.markerDy + M.tape.markerS) * s;
       check(`C41: Mercury glass inside the view and off the centre (${tag})`,
@@ -385,8 +399,11 @@ function checkC38() {
       const A = COCKPIT_GLASS_MARS, AH = A.heat;
       const al = W * AH.xW, ar = W * (1 - AH.xW), aay = A.scale.anchorY;
       const AL = (u) => al + (u - al) * s, AR = (u) => ar + (u - ar) * s, AY = (u) => aay + (u - aay) * s;
-      const triX = W * A.tri.xW + A.tri.dxC, triHalf = A.tri.s * (1 + A.tri.hitPad);
-      const dialX = W * A.speed.xW + A.speed.dxC, radarX = W * A.sonar.xW + A.sonar.dxC, armorX = W * A.armor.xW + A.armor.dxC;
+      const aShift = energyShift(A, W);   // [C46 QA] triangle + speed dial off the heat label
+      const triX = W * A.tri.xW + A.tri.dxC + aShift, triHalf = A.tri.s * (1 + A.tri.hitPad);
+      const aRs = shieldShift(A, W);   // [C46 QA] radar + armour off the shield label
+      const dialX = W * A.speed.xW + A.speed.dxC + aShift, radarX = W * A.sonar.xW + A.sonar.dxC - aRs;
+      const armorX = W * A.armor.xW + A.armor.dxC - aRs;
       const aLeft = Math.min(AL(al), AL(al + AH.labelDx) - labelHalf, AL(triX - triHalf), AL(dialX - A.speed.r));
       const aRight = Math.max(AR(ar), AR(ar - AH.labelDx) + labelHalf, AR(radarX + A.sonar.r));
       const aLeftInner = Math.max(AL(triX + triHalf), AL(dialX + A.speed.r));
@@ -528,6 +545,7 @@ async function checkSideScreens(data) {
       narrow: [SH.screenScaleNarrow, SH.screenNarrowW, SH.screenWideW],
       gap: SH.screenLeverGap, innerMaxW: SH.screenInnerMaxW, minShare: SH.screenMinShare,
       innerNarrowW: SH.screenInnerMaxNarrowW, innerAspect: SH.screenInnerAspect, leverCapped: true,   // [C44 QA]
+      minFramePx: SH.screenMinFramePx,   // [C46 QA]
     },
     {
       name: 'Venus holo boards', path: lookup('venus'), cfg: CA,
@@ -539,6 +557,7 @@ async function checkSideScreens(data) {
       side: () => CA.holoSide,
       narrow: [CA.holoScaleNarrow, CA.holoNarrowW, CA.holoWideW],
       gap: CA.holoLeverGap, innerMaxW: CA.holoInnerMaxW, minShare: CA.holoMinShare,
+      minFramePx: CA.holoMinFramePx, sizeFloor: true,   // [C46 QA] (+ size floor: above the sphere past the limit)
     },
     {
       // [C44] Mars CRTs: the plate centre (node origin) centerIn from the side (centerInNarrow on narrow screens), the frame
@@ -570,7 +589,7 @@ async function checkSideScreens(data) {
     check(`C41 QA: ${c.name}: model measured (levers, frames)`, !!(reach && fr), c.path ?? 'no data entry');
     if (!reach || !fr) { if (scene) disposeCockpitScene(scene); continue; }
     const side = c.side(fr.fh, fr);
-    let worst = Infinity, worstTag = '', bad = 0;
+    let worst = Infinity, worstTag = '', bad = 0, overTop = 0, overTag = '';
     for (const sc of [...SCREENS, ...SIDE_SCREENS_EXTRA]) {
       for (let scale = S.min; scale <= S.max + 1e-9; scale += S.step) {
         const u = Math.min(sc.w, sc.h) * scale, W = sc.w / u;
@@ -585,19 +604,32 @@ async function checkSideScreens(data) {
         if (c.leverCapped && (c.cfg.lever.height + reach.top) * lu > limitShare * sc.h + 1e-6) {
           check(`C44 QA: ${c.name}: lever within the limit (${sc.name}, touch ${scale.toFixed(1)})`, false);
         }
+        // [C46 QA] Mercury / Venus: room beside the lever for minFramePx x view (CockpitConsole, innerMaxWithFloor)
+        const innerBase = innerMaxPx(sc.w, sc.h, c.innerMaxW, c.innerNarrowW, c.innerAspect);
+        const innerMax = c.minFramePx ? innerMaxWithFloor(innerBase, lc + reach.half * lu, c.gap * u,
+          c.minFramePx * hudViewScale(sc.w, sc.h), sc.w / 2 - c.cfg.centerHalf * u - c.gap * u) : innerBase;
         Object.assign(so, {
           limit: limitShare * sc.h, outer: fromEdge * uh, bottom: side.bottom * uh, k: ks * uh, fw: fr.fw, fh: fr.fh,
           leverOut: lc - reach.half * lu, leverIn: lc + reach.half * lu, leverTop: (c.cfg.lever.height + reach.top) * lu + c.gap * u,
-          gap: c.gap * u, innerMax: innerMaxPx(sc.w, sc.h, c.innerMaxW, c.innerNarrowW, c.innerAspect), minShare: c.minShare,
+          gap: c.gap * u, innerMax, minShare: c.minShare,
+          // [C46 QA] Venus: size floor (CockpitConsole.layoutCapsule so.minK)
+          minK: c.sizeFloor ? (c.minFramePx * hudViewScale(sc.w, sc.h)) / fr.fw : 0,
         });
         placeSideScreen(so, sp);
         const share = sp.k / so.k;
         const top = sp.bottom + fr.fh * sp.k, inner = sp.outer + fr.fw * sp.k;
-        const clear = sp.mode === 'free' || (sp.mode === 'above' ? sp.bottom >= so.leverTop - 1e-6
+        const clear = sp.mode === 'free' || (sp.mode === 'above' || sp.mode === 'aboveMin' ? sp.bottom >= so.leverTop - 1e-6
           : sp.mode === 'inside' ? sp.outer >= so.leverIn : inner <= so.leverOut);
         const tag = `${sc.name}, touch ${scale.toFixed(1)}`;
         if (share < worst) { worst = share; worstTag = `${tag} (${sp.mode})`; }
-        if (share < SIDE_SCREEN_MIN_SHARE || top > so.limit + 1e-6 || inner >= sc.w / 2 || !clear) {
+        // [C46 QA] at the size floor ('aboveMin') the top may pass the limit (reported as INFO below)
+        const overOk = sp.mode === 'aboveMin';
+        if (overOk && top > overTop) { overTop = top; overTag = `${tag}: ${(top / sc.h * 100).toFixed(1)} % of the view`; }
+        if (c.sizeFloor && fr.fw * sp.k < Math.min(fr.fw * so.k, so.minK * fr.fw) - 1e-6) {
+          bad++;
+          check(`C46 QA: ${c.name} at least ${c.minFramePx} px x view wide (${tag})`, false, `${(fr.fw * sp.k).toFixed(0)} px`);
+        }
+        if (share < SIDE_SCREEN_MIN_SHARE || (top > so.limit + 1e-6 && !overOk) || inner >= sc.w / 2 || !clear) {
           bad++;
           check(`C41 QA: ${c.name} (${tag})`, false,
             `${sp.mode}, size ${(share * 100).toFixed(0)} %, top ${(top / sc.h * 100).toFixed(1)} %, inner edge ${inner.toFixed(0)} of ${sc.w / 2}, lever clear ${clear}`);
@@ -606,7 +638,253 @@ async function checkSideScreens(data) {
     }
     check(`C41 QA: ${c.name} visible next to the levers, >= ${SIDE_SCREEN_MIN_SHARE * 100} % size, within the limit`, bad === 0,
       `smallest ${(worst * 100).toFixed(0)} % at ${worstTag}`);
+    if (overTag) lines.push(`INFO C46 QA: ${c.name} above the console limit at their size floor, highest at ${overTag}`);
     disposeCockpitScene(scene);
+  }
+}
+
+/**
+ * [C46] HUD by the view size (docs/notes/c46-hud-viewport.md). All boxes come from fitHud, the function Hud.js lays the
+ * HUD out with (CSS px): DOM stats panel (tl), torso / legs panel (centre), Defense panel (def), crosshair group; glass tape, arm
+ * readouts, side clusters; touch pause / centre buttons and control targets; mask console ears.
+ */
+async function checkC46(data) {
+  const S = CONTROLS_RANGES.touchScale, R = CONTROLS_RANGES.hudScale;
+  const EPS = 1e-6;
+  const fi = createHudFitInput(), fo = createHudFit();
+  const L = createControlLayout();
+  const ctl = { ...CONTROLS_DEFAULTS };
+  const pct = (v) => `${Math.round(v * 100)} %`;
+  const fmt = (b) => `[${b.x0.toFixed(0)},${b.y0.toFixed(0)} .. ${b.x1.toFixed(0)},${b.y1.toFixed(0)}]`;
+  const layout = (w, h, touchScale, leftHanded) => {
+    ctl.touchScale = touchScale; ctl.leftHanded = leftHanded;
+    computeControlLayout(w, h, ctl, CONTROL_LAYOUT, L);
+  };
+  const fit = (w, h, hudScale, level, cockpit, ring, touchOn, mirror, defense, sc = null) => {
+    fi.w = w; fi.h = h; fi.hudScale = hudScale; fi.level = level; fi.cockpit = cockpit; fi.ring = ring; fi.controls = L;
+    fi.touchOn = touchOn; fi.mirror = mirror; fi.defense = defense;
+    // [C46 QA] safe-area insets of the screen entry (notch phone), else none
+    fi.insetT = sc?.insetT ?? 0; fi.insetR = sc?.insetR ?? 0; fi.insetB = sc?.insetB ?? 0; fi.insetL = sc?.insetL ?? 0;
+    // Hud: kills, accuracy, time + targets / enemies + time left (duel / ffa: the most rows); [C46 QA] Defense: no
+    // targets row and no time limit (co-op: match.roundTimeLimit 0) = 3 rows (4 made the test fail where the game fits)
+    fi.statRows = defense ? 3 : 5;
+    fitHud(fi, fo);
+    return fo;
+  };
+
+  // --- 1. the DOM HUD grows with the view (level full, Earth, HUD 100 %, touch hidden)
+  const sizeAt = (w, h) => {
+    layout(w, h, CONTROLS_DEFAULTS.touchScale, false);
+    const f = fit(w, h, 1, 'full', COCKPIT_DATA.layout, COCKPIT_DATA.glass.ring, false, false, false);
+    const b = f.boxes.tl, c = f.boxes.centre;
+    return { view: f.view, s: f.s, t: f.t, tl: b.x1 - b.x0, centre: c.x1 - c.x0 };
+  };
+  const small = sizeAt(800, 360), mid = sizeAt(1280, 720), big = sizeAt(2560, 1440);
+  check('C46: DOM HUD grows with the view (800x360 < 1280x720 < 2560x1440)',
+    small.view < mid.view && mid.view < big.view && small.tl < mid.tl && mid.tl < big.tl
+      && small.centre < mid.centre && mid.centre < big.centre,
+    `view ${small.view.toFixed(2)} / ${mid.view.toFixed(2)} / ${big.view.toFixed(2)}, stats panel ${small.tl.toFixed(0)} / `
+      + `${mid.tl.toFixed(0)} / ${big.tl.toFixed(0)} px, centre panel ${small.centre.toFixed(0)} / ${mid.centre.toFixed(0)} / ${big.centre.toFixed(0)} px`);
+  check('C46: 1280x720 at HUD 100 % = the design size', Math.abs(mid.s - 1) < EPS && Math.abs(mid.t - 1) < EPS,
+    `s ${mid.s.toFixed(2)}, t ${mid.t.toFixed(2)}`);
+  layout(800, 360, S.min, false);
+  const tiny = fit(800, 360, R.min, 'full', COCKPIT_DATA.layout, COCKPIT_DATA.glass.ring, false, false, false);
+  check('C46: text / shapes never below their floors (800x360, HUD min)',
+    tiny.t >= HUD_SCALE.minTextScale - EPS && tiny.s >= HUD_SCALE.minShapeScale - EPS && tiny.tl.scale >= HUD_SCALE.minTextScale - EPS,
+    `t ${tiny.t.toFixed(2)}, s ${tiny.s.toFixed(2)}, stats panel ${tiny.tl.scale.toFixed(2)}`);
+
+  // --- 2. HUD parts apart and on screen (rectangles, CSS px)
+  const screens = [...SCREENS, { name: '21:9', w: 1680, h: 720 }, { name: 'phone 800x360', w: 800, h: 360 },
+    // [C46 QA] landscape phone with a notch / home bar (safe-area insets, iPhone-like)
+    { name: 'notch 844x390', w: 844, h: 390, insetT: 0, insetR: 47, insetB: 21, insetL: 47 }];
+  const ids = data ? Object.keys(data.factions ?? {}) : [];
+  const ringOf = {};
+  for (const key of Object.keys(COCKPIT_LAYOUTS)) {
+    const id = ids.find((f) => resolveCockpitStyle(data, f).layout === key);
+    ringOf[key] = id ? resolveCockpitStyle(data, id).glass.ring : COCKPIT_DATA.glass.ring;
+  }
+  const DOM = ['tl', 'centre', 'def', 'cross'];
+  const PAIRS = [];
+  for (let i = 0; i < DOM.length; i++) for (let j = i + 1; j < DOM.length; j++) PAIRS.push([DOM[i], DOM[j]]);
+  for (const a of DOM) for (const b of ['tape', 'armL', 'armR', 'glassL', 'glassR', 'earL', 'earR', 'pause', 'centerBtn']) PAIRS.push([a, b]);
+  for (const a of ['glassL', 'glassR']) for (const b of ['tape', 'armL', 'armR', 'pause', 'centerBtn', 'ringL', 'ringR']) PAIRS.push([a, b]);
+  PAIRS.push(['glassL', 'glassR']);
+  // [C46 QA] the arm readouts move up over the control targets (coordinator 2026-12-09)
+  for (const a of ['armL', 'armR']) for (const b of ['ringL', 'ringR']) PAIRS.push([a, b]);
+  // the tape / arm readouts stay at the view centre otherwise: touching a touch button or the tape a target = INFO
+  const INFO_PAIRS = [];
+  for (const a of ['tape', 'armL', 'armR']) for (const b of ['pause', 'centerBtn']) INFO_PAIRS.push([a, b]);
+  INFO_PAIRS.push(['tape', 'ringL'], ['tape', 'ringR']);
+  const ON_SCREEN = ['tl', 'centre', 'def', 'glassL', 'glassR'];
+  const MAX_SHOWN = 25;
+  let n = 0, bad = 0, infoN = 0, infoTag = '', minGlass = Infinity, minGlassTag = '', defTapeN = 0, armArcN = 0;
+  for (const sc of screens) {
+    for (const hs of [R.min, 1, R.max]) {
+      for (const ts of [S.min, S.max]) {
+        for (const mirror of [false, true]) {
+          layout(sc.w, sc.h, ts, mirror);
+          for (const level of HUD_LEVELS) {
+            for (const cockpit of Object.keys(COCKPIT_LAYOUTS)) {
+              for (const touchOn of [true, false]) {
+                for (const defense of [false, true]) {
+                  const f = fit(sc.w, sc.h, hs, level, cockpit, ringOf[cockpit], touchOn, mirror, defense, sc);
+                  const B = f.boxes;
+                  n++;
+                  let hit = '';
+                  for (const [a, b] of PAIRS) {
+                    const A = B[a], Bb = B[b];
+                    if (!(A.on && Bb.on && overlaps(A, Bb.x0, Bb.y0, Bb.x1, Bb.y1))) continue;
+                    // Defense: the tape moved under the Defense panel may reach the hit direction arcs (shown on a hit
+                    // only) on short views - INFO (note: questions)
+                    if (defense && a === 'cross' && b === 'tape') { defTapeN++; continue; }
+                    // [C46 QA] arm readouts raised over the targets may reach the hit direction arcs - INFO
+                    if (f.armDy < 0 && a === 'cross' && (b === 'armL' || b === 'armR')) { armArcN++; continue; }
+                    hit += ` ${a} ${fmt(A)} / ${b} ${fmt(Bb)};`;
+                  }
+                  // on screen, inside the safe-area insets
+                  const iL = sc.insetL ?? 0, iT = sc.insetT ?? 0, iR = sc.w - (sc.insetR ?? 0), iB = sc.h - (sc.insetB ?? 0);
+                  for (const nm of ON_SCREEN) {
+                    const b = B[nm];
+                    if (b.on && (b.x0 < iL - EPS || b.y0 < iT - EPS || b.x1 > iR + EPS || b.y1 > iB + EPS)) {
+                      hit += ` ${nm} off screen / in the insets ${fmt(b)};`;
+                    }
+                  }
+                  const tag = `${sc.name}, HUD ${pct(hs)}, touch ${ts}, ${level}, ${cockpit}${touchOn ? ', touch shown' : ''}`
+                    + `${mirror ? ', left-handed' : ''}${defense ? ', Defense' : ''}`;
+                  if (hit) {
+                    bad++;
+                    if (bad <= MAX_SHOWN) check(`C46: HUD parts apart (${tag})`, false, hit.trim());
+                  }
+                  for (const [a, b] of INFO_PAIRS) {
+                    const A = B[a], Bb = B[b];
+                    if (A.on && Bb.on && overlaps(A, Bb.x0, Bb.y0, Bb.x1, Bb.y1)) {
+                      if (!infoN) infoTag = `${tag}: ${a} / ${b}`;
+                      infoN++;
+                      break;
+                    }
+                  }
+                  if (level !== 'full') {
+                    for (const g of f.glass) if (g.sc < minGlass) { minGlass = g.sc; minGlassTag = tag; }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  check(`C46: DOM panels / glass / touch buttons / ears apart and on screen in all ${n} layouts`, bad === 0,
+    bad ? `${bad} failing${bad > MAX_SHOWN ? ` (first ${MAX_SHOWN} listed above)` : ''}` : '');
+  lines.push(`INFO C46: smallest glass side scale ${minGlass.toFixed(2)} (${minGlassTag}); arm readouts / tape touching a touch`
+    + ` button / the tape a target in ${infoN} layouts${infoN ? ` (first: ${infoTag})` : ''}; Defense tape reaching the hit`
+    + ` direction arcs in ${defTapeN} layouts; raised arm readouts reaching them in ${armArcN} layouts`);
+
+  // --- [C46 QA] lock label (pilot of the locked mech): max-width = the hit direction arcs' width (CSS), its line above
+  // the crosshair inside the crosshair group's box at every view / HUD size and level
+  let lockBad = '';
+  for (const sc of screens) {
+    for (const hs of [R.min, 1, R.max]) {
+      for (const level of ['full', 'light']) {
+        layout(sc.w, sc.h, CONTROLS_DEFAULTS.touchScale, false);
+        const f = fit(sc.w, sc.h, hs, level, COCKPIT_DATA.layout, COCKPIT_DATA.glass.ring, false, false, false, sc);
+        const c = f.boxes.cross, half = ARENA_HUD.fit.crossReachGlassPx * f.s;
+        const top = sc.h / 2 - (ARENA_HUD.lockLabelAbovePx * f.s + ARENA_HUD.fit.lockLabelHeightPx * f.t);
+        if (sc.w / 2 - half < c.x0 - EPS || sc.w / 2 + half > c.x1 + EPS || top < c.y0 - EPS) {
+          lockBad += ` ${sc.name} HUD ${pct(hs)} ${level}: label ±${half.toFixed(0)} top ${top.toFixed(0)} cross ${fmt(c)};`;
+        }
+      }
+    }
+  }
+  check('C46: lock label (max-width = 2 x crossReachGlassPx x s) inside the crosshair group', !lockBad, lockBad.trim());
+
+  // --- [C46 QA] left glass side: the heat label clear of the energy element and its label (all variants, narrow to wide
+  // views, the HUD sizes and the smallest side scale: text factor at its floors; verify-c45-c48 "TEPLOTAENERGIE")
+  const glassVariants = { earth: COCKPIT_GLASS, venus: COCKPIT_GLASS_VENUS, mercury: COCKPIT_GLASS_MERCURY, mars: COCKPIT_GLASS_MARS };
+  const HB = { x0: 0, y0: 0, x1: 0, y1: 0 }, EB = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  let energyBad = '';
+  for (const [gname, G] of Object.entries(glassVariants)) {
+    for (const sc of screens) {
+      const k = sc.h / G.unitsPerHeight, W = sc.w / k;
+      for (const scale of [G.fit.minScale, R.min, 1, R.max]) {
+        const f = glassTextScale(G, scale, k) / scale;
+        glassEnergyBoxes(G, W, f, HB, EB);
+        if (overlaps(HB, EB.x0, EB.y0, EB.x1, EB.y1, G.fit.gap - 1e-3)) {
+          energyBad += ` ${gname} ${sc.name} scale ${scale}: heat label ${fmt(HB)} energy ${fmt(EB)};`;
+        }
+        // right side: the shield label clear of the radar (verify-c45-c48 re-check 2.2, Mercury rhombus over "ŠTÍT")
+        glassShieldBoxes(G, W, f, HB, EB);
+        if (overlaps(HB, EB.x0, EB.y0, EB.x1, EB.y1, G.fit.gap - 1e-3)) {
+          energyBad += ` ${gname} ${sc.name} scale ${scale}: shield label ${fmt(HB)} radar ${fmt(EB)};`;
+        }
+      }
+    }
+  }
+  check('C46: glass heat label clear of the energy element, shield label clear of the radar (all cockpits)', !energyBad,
+    energyBad.trim());
+  // the stats panel beside the left ear on a landscape phone (verify-c44 P2), every touch scale
+  let earBad = '';
+  for (let ts = S.min; ts <= S.max + 1e-9; ts += S.step) {
+    layout(800, 360, ts, false);
+    const f = fit(800, 360, 1, 'full', 'earth', ringOf.earth, true, false, false);
+    const b = f.boxes.tl, e = f.boxes.earL;
+    if (!e.on || overlaps(e, b.x0, b.y0, b.x1, b.y1)) earBad += ` touch ${ts.toFixed(2)}: tl ${fmt(b)} ear ${fmt(e)};`;
+  }
+  check('C46: 800x360 stats panel clear of the left ear (every touch scale)', !earBad, earBad.trim());
+
+  // --- 3. mask joysticks: foot at the move zone (CockpitConsole), top within the console limit
+  let worst = 0, worstTag = '';
+  for (const sc of screens) {
+    for (let ts = S.min; ts <= S.max + 1e-9; ts += S.step) {
+      layout(sc.w, sc.h, ts, false);
+      const top = (sc.h - L.moveLever.y + COCKPIT_MASK.leverReach * L.u) / sc.h;
+      if (top > worst) { worst = top; worstTag = `${sc.name}, touch ${ts.toFixed(2)}`; }
+    }
+  }
+  check(`C46: mask joysticks <= ${COCKPIT_CONSOLE.sideHeight * 100} % of the view`, worst <= COCKPIT_CONSOLE.sideHeight + EPS,
+    `highest ${(worst * 100).toFixed(1)} % at ${worstTag}`);
+  // the reach / ear radius in the config = the model (mask_console.glb)
+  try {
+    const { loadCockpitPart, disposeCockpitScene } = await import('../src/view/cockpit/cockpitModels.js');
+    const { collectPart, findPart } = await import('../src/view/cockpit/modelParts.js');
+    const earthId = ids.find((f) => resolveCockpitStyle(data, f).layout === 'earth');
+    const path = earthId ? resolveCockpitStyle(data, earthId).models.maskConsole : COCKPIT_MODELS.maskConsole;
+    const scene = await loadCockpitPart(path);
+    let reach = -1, ear = -1;
+    for (const name of ['lever_legs', 'lever_torso']) {
+      const b = collectPart(findPart(scene, name))?.box;
+      if (b && !b.isEmpty()) reach = Math.max(reach, b.max.y);
+    }
+    for (const name of ['ear_L', 'ear_R']) {
+      const b = collectPart(findPart(scene, name), null, true)?.box;
+      if (b && !b.isEmpty()) ear = Math.max(ear, -b.min.x, b.max.x, -b.min.y, b.max.y);
+    }
+    check('C46: mask joystick reach (model) <= COCKPIT_MASK.leverReach', reach > 0 && reach <= COCKPIT_MASK.leverReach + 0.002,
+      `${reach.toFixed(3)} u vs ${COCKPIT_MASK.leverReach}`);
+    check('C46: mask ear radius (model) ~ COCKPIT_MASK.earRadius', ear > 0 && ear <= COCKPIT_MASK.earRadius + 0.003
+      && ear >= COCKPIT_MASK.earRadius - 0.02, `${ear.toFixed(3)} u vs ${COCKPIT_MASK.earRadius}`);
+    disposeCockpitScene(scene);
+  } catch (err) {
+    check('C46: mask console model measured', false, String(err));
+  }
+
+  // --- 4. glass side labels within fit.labelHalf (the fit's label room), cs / en; the dev page has no Barlow web font,
+  // the canvas falls back to the wider system-ui (stricter than the game)
+  const ctx = document.createElement('canvas').getContext('2d');
+  const KEYS = ['arena.hud.heat', 'arena.hud.overheat', 'arena.energy.shield', 'arena.glass.armor'];
+  const glasses = { earth: COCKPIT_GLASS, venus: COCKPIT_GLASS_VENUS, mercury: COCKPIT_GLASS_MERCURY, mars: COCKPIT_GLASS_MARS };
+  for (const [lang, dict] of [['cs', csTexts], ['en', enTexts]]) {
+    for (const [gname, G] of Object.entries(glasses)) {
+      ctx.font = G.font.replace('{px}', String(G.fontSize));
+      let widest = 0, widestText = '';
+      for (const key of KEYS) {
+        const text = String(dict[key] ?? key).toLocaleUpperCase();
+        const wpx = ctx.measureText(text).width;
+        if (wpx > widest) { widest = wpx; widestText = text; }
+      }
+      check(`C46: ${gname} glass side labels fit (${lang})`, widest <= 2 * G.fit.labelHalf,
+        `widest "${widestText}" ${widest.toFixed(0)} of ${2 * G.fit.labelHalf} units`);
+    }
   }
 }
 

@@ -5,7 +5,7 @@
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js';
 import {
-  AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, I18N, INGAME_SETTINGS, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS,
+  AIM_ASSIST_LEVELS, AUDIO_RANGE, AUDIO_VOLUMES, CONTROLS_RANGES, GRAPHICS, GYRO_MODES, GYRO_TARGETS, I18N, INGAME_SETTINGS, KEYBINDINGS, KEYS_FIXED, KEY_SLOTS,
   LEGS_MODES, MOUSE_BUTTONS, PERCENT_SCALE, SETTINGS_TABS, HUD_LEVELS,
   CROSSHAIRS, CROSSHAIR_COLORS, CROSSHAIR_COLOR_VALUES, HUD_SETTING_KEYS, COCKPIT_DATA,   // [C38] HUD section of the Game tab
 } from '../config.js';
@@ -15,6 +15,7 @@ import { REMAPPABLE, keyLabel, mouseCode } from './SettingsKeybindings.js';
 import { SettingsDraft, fullscreenAvailable, isFullscreen } from './SettingsDraft.js';
 import { choiceDialog } from './ChoiceDialog.js';
 import { SettingsProfile } from './SettingsProfile.js';   // [C34] Profile tab: transfer code
+import { SettingsPanel as TesterSettingsPanel } from '../tester/SettingsPanel.js';   // [TM2] tester mode section of the Game tab
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -35,6 +36,7 @@ export class SettingsScreen {
     this.swallowClick = false;      // the click that ends a mouse press used to bind a mouse button must not press anything
     this.draft = new SettingsDraft();
     this.profilePanel = new SettingsProfile();   // [C34] an immediate action, outside the draft
+    this.testerPanel = new TesterSettingsPanel();   // [TM2] immediate too (the switch is per device, not in the profile)
     this.onCaptureKey = (e) => this.#onKey(e);
     this.onCaptureMouse = (e) => this.#onMouse(e);
     this.onCaptureClick = (e) => { if (this.swallowClick) { e.preventDefault(); e.stopPropagation(); } };
@@ -70,7 +72,7 @@ export class SettingsScreen {
   }
 
   /** Called by the menu when the screen is opened */
-  open() { this.listening = null; this.message = ''; this.fullscreenRefused = false; this.draft.discard(); this.profilePanel.invalidate(); this.render(); }
+  open() { this.listening = null; this.message = ''; this.fullscreenRefused = false; this.draft.discard(); this.profilePanel.invalidate(); this.testerPanel.reset(); this.render(); }
 
   /** Save button: applies the draft */
   save() {
@@ -95,6 +97,7 @@ export class SettingsScreen {
     window.removeEventListener('contextmenu', this.onContextMenu, true);
     if (typeof this.offLanguage === 'function') this.offLanguage();
     this.profilePanel.dispose();
+    this.testerPanel.dispose();   // [TM2]
     this.#detach();
   }
 
@@ -142,6 +145,8 @@ export class SettingsScreen {
     // [C34] the Profile panel fills its own container (it keeps its state across redraws)
     if (this.tab === 'profile') this.profilePanel.mount(this.el.querySelector('[data-role="profile-panel"]'));
     else this.profilePanel.unmount();
+    if (this.tab === 'game') this.testerPanel.mount(this.el.querySelector('[data-role="tester-panel"]'));   // [TM2]
+    else this.testerPanel.unmount();
   }
 
   #panel() {
@@ -176,7 +181,7 @@ export class SettingsScreen {
         <select data-role="language">${I18N.languages.map((l) =>
           `<option value="${l}" ${l === lang ? 'selected' : ''}>${esc(I18N.names[l])}</option>`).join('')}</select></label>
       <p class="menu-muted small">${t('settings.game.profileNote')}</p>` : '';
-    return `${language}${show('hud') ? this.#hudSection() : ''}`;
+    return `${language}${show('hud') ? this.#hudSection() : ''}<div class="settings-tester" data-role="tester-panel"></div>`;   // [TM2] also over the arena
   }
 
   /** [C38] HUD section of the Game tab: level, size, crosshair shape (with a preview in the chosen colour) and colour */
@@ -283,6 +288,9 @@ export class SettingsScreen {
       <label class="setting-row"><span>${t('settings.controls.gyroMode')}</span>
         <select data-path="controls.gyroMode" data-type="string">${GYRO_MODES.map((m) =>
           `<option value="${m}" ${m === c.gyroMode ? 'selected' : ''}>${esc(t(`settings.controls.gyroMode.${m}`))}</option>`).join('')}</select></label>
+      <label class="setting-row"><span>${t('settings.controls.gyroTarget')}</span>
+        <select data-path="controls.gyroTarget" data-type="string">${GYRO_TARGETS.map((m) =>
+          `<option value="${m}" ${m === c.gyroTarget ? 'selected' : ''}>${esc(t(`settings.controls.gyroTarget.${m}`))}</option>`).join('')}</select></label>
       ${this.#slider('controls.gyroSens', t('settings.controls.gyroSens'), c.gyroSens, R.gyroSens)}
       ${this.#slider('controls.walkBob', t('settings.controls.walkBob'), c.walkBob, { ...R.walkBob, percent: true })}
       <p class="menu-muted small">${t('settings.controls.note')}</p>

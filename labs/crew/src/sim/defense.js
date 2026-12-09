@@ -237,6 +237,12 @@ function spawnNext(sim) {
     damageMul *= 1 + def.boss.damagePerBoss * k;
   } else {
     type = pickType(def, wave, rng);
+    // C48 balance after C54: common monsters' HP x waves.hpByMechs[defenders - 1] (beyond the list its last value) -
+    // maxAlive caps how many fight at once, so more defenders face fewer monsters per head (boss: boss.hpPerExtraMech)
+    const byMechs = def.waves.hpByMechs;
+    const n = byMechs.length;
+    const mechs = sim.mechs.length < 1 ? 1 : sim.mechs.length;
+    if (n > 0) hpMul *= byMechs[(mechs < n ? mechs : n) - 1];
   }
   const tier = pickTier(def, wave, rng);
   const slot = spawnMonster(sim, type, tier, x, z, portal.yaw, pi, hpMul, damageMul);
@@ -335,6 +341,7 @@ export function hashDefense(sim, add) {
     add(m.id); add(m.type); add(m.tier); add(m.x); add(m.z); add(m.yaw); add(m.hp); add(m.state); add(m.timer);
     add(m.target); add(m.strikeTarget); add(m.thinkTimer); add(m.direct ? 1 : 0); add(m.alive ? 1 : 0); add(m.lastHitBy);
     add(m.sight ? 1 : 0); add(m.bestDist); add(m.stuck); add(m.calm); add(m.anchor ? 1 : 0); add(m.ringS);
+    add(m.ringBest); add(m.ringStuck); add(m.ringBlocked); add(m.ringOut);   // C48
   }
   hashMechFlow(pool.mechFlow, add);
 }

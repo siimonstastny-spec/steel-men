@@ -12,6 +12,7 @@
 //   markings: [{ x1, z1, x2, z2, width, dash, gap, color, on? }] (dashes only where the ground is `on`, default asphalt) }
 import * as THREE from 'three';
 import { getCrackTexture, getGroundTextures, getSoilTexture, releaseGroundTextures } from './assets/groundTextures.js';
+import { groundDrop } from './assets/mapLayout.js';
 
 const LAYERS = 4;
 
@@ -164,7 +165,12 @@ vec3 gNrmW = vec3(0.0, 1.0, 0.0);   // [C28b] world normal of the soil relief (u
 const FRAG_NORMAL = /* glsl */`
 #include <normal_fragment_maps>
 #ifdef G_RELIEF
+#ifdef G_CURVED
+// [C52] curved ground: the relief tilts the bent plane's own normal (world = view normal x view rotation), not the up axis
+normal = normalize(mat3(viewMatrix) * normalize(gNrmW + normal * mat3(viewMatrix) - vec3(0.0, 1.0, 0.0)));
+#else
 normal = normalize(mat3(viewMatrix) * gNrmW);
+#endif
 #endif
 `;
 
@@ -178,12 +184,27 @@ function surfaceAt(ground, x, z) {
   return ground.base;
 }
 
+/**
+ * [C52] Ground plane (local x / y, turned flat by the mesh: world z = -local y) of segments x segments quads, its local
+ * z lowered by groundDrop at every vertex (the flat middle stays flat), normals from the bent shape
+ */
+function curvedPlane(size, segments, curve) {
+  const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setZ(i, -groundDrop(pos.getX(i), -pos.getY(i), curve));
+  pos.needsUpdate = true;
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 export class MapGround {
   /**
    * @param {object} opts
    * @param {object} opts.ground    arena.ground
    * @param {number} opts.half      half size of the arena (m)
-   * @param {object} opts.planet    MAP_PLANETS[arena.planet]
+   * @param {object} opts.planet    map environment: MAP_PLANETS[arena.planet] or resolveMapEnvironment() (C52: setting
+   *   over the planet; uses ground.surfaces, ground.markings and the optional ground.curve)
    * @param {object} opts.graphics  GRAPHICS.map[effectDensity] (mapGraphics())
    * @param {object} opts.cfg       MAP_GROUND
    */
@@ -270,11 +291,14 @@ export class MapGround {
     };
     this.material.customProgramCacheKey = () => 'crewMapGround';
     this.material.defines = {};
+    if (planet.ground.curve) this.material.defines.G_CURVED = '';   // [C52]
     this.setRelief(graphics.relief);
 
     const margin = ground.margin ?? cfg.defaultMargin;
     const size = half * 2 + margin * 2;
-    this.geometry = new THREE.PlaneGeometry(size, size);
+    const curve = planet.ground.curve ?? null;
+    // [C52] curved horizon (MAP_SETTINGS ground.curve): segmented plane bent once on the CPU (groundDrop)
+    this.geometry = curve ? curvedPlane(size, cfg.curveSegments, curve) : new THREE.PlaneGeometry(size, size);
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.rotation.x = -Math.PI / 2;
     this.mesh.name = 'mapGroundPlane';

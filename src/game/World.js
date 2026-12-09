@@ -23,6 +23,17 @@ import { resetShotLine } from './ShotLine.js'; // [C7-shot]
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 
+/** [PERF1] Does the list hold a removed unit? (World.update replaces a list only then) */
+function anyRemoved(list) {
+  for (let i = 0; i < list.length; i++) if (list[i].removed) return true;
+  return false;
+}
+
+/** [PERF1] Appends list's units to out (targetableOnly: isTargetable ones only) */
+function pushUnits(out, list, targetableOnly) {
+  for (let i = 0; i < list.length; i++) if (!targetableOnly || isTargetable(list[i])) out.push(list[i]);
+}
+
 export class World {
   /**
    * @param {THREE.Scene} scene
@@ -461,9 +472,34 @@ export class World {
     return structure;
   }
 
-  /** Every unit kind in the world (mechs, crews, vehicles, structures), alive or not – for HUD / fog / minimap */
+  /**
+   * Every unit kind in the world (mechs, crews, vehicles, structures), alive or not – for HUD / fog / minimap.
+   * [PERF1] Cached: rebuilt (as a NEW array, so a loop over the old one is never disturbed) only when one of the four
+   * lists was replaced or changed its length. Read-only for callers – never sort / push / splice the result.
+   */
   get allUnits() {
-    return [...this.mechs, ...this.crews, ...this.vehicles, ...this.structures];
+    const k = this.#allKey;
+    if (k[0] !== this.mechs || k[1] !== this.mechs.length || k[2] !== this.crews || k[3] !== this.crews.length
+      || k[4] !== this.vehicles || k[5] !== this.vehicles.length || k[6] !== this.structures || k[7] !== this.structures.length) {
+      k[0] = this.mechs; k[1] = this.mechs.length; k[2] = this.crews; k[3] = this.crews.length;
+      k[4] = this.vehicles; k[5] = this.vehicles.length; k[6] = this.structures; k[7] = this.structures.length;
+      this.#allCache = [...this.mechs, ...this.crews, ...this.vehicles, ...this.structures];
+    }
+    return this.#allCache;
+  }
+
+  #allCache = [];
+  #allKey = [null, -1, null, -1, null, -1, null, -1];
+  #mobile = []; // [PERF1] recycled list of World.update (#collectMobile)
+
+  // [PERF1] mechs, crews, vehicles in this order into the recycled list (targetableOnly: isTargetable ones only)
+  #collectMobile(targetableOnly) {
+    const out = this.#mobile;
+    out.length = 0;
+    pushUnits(out, this.mechs, targetableOnly);
+    pushUnits(out, this.crews, targetableOnly);
+    pushUnits(out, this.vehicles, targetableOnly);
+    return out;
   }
 
   /**
@@ -612,6 +648,11 @@ export class World {
    * deterministic: no Math.random (use this.rng), no wall-clock time, no reading the local player.
    */
   update(dt) {
+    // [PERF1] the tick's obstacle list (NavGrid.refresh) never outlives the tick, even when the tick throws
+    try { this.#tickBody(dt); } finally { this.nav.endTick(); }
+  }
+
+  #tickBody(dt) {
     this.tick++;
     // Fresh world matrices: rendering (and its interpolation in main.js) leaves them at a between-ticks pose,
     // and code reading matrixWorld must see the same values on every client however often it renders
@@ -626,25 +667,38 @@ export class World {
     }
     this.nav.refresh(); // obstacle layout changed (crew boarded / left a mech) -> units re-plan
     for (const mech of this.mechs) mech.update(dt);
-    for (const mech of this.mechs.filter((m) => m.removed)) { this.scene.remove(mech); mech.procVisual?.dispose(); mech.attackFx?.dispose(); } // [proc-robot] [B5 glb-fx]
-    this.mechs = this.mechs.filter((m) => !m.removed);
+    // [PERF1] the lists are replaced only when something was removed (World.allUnits keeps its cache otherwise)
+    if (anyRemoved(this.mechs)) {
+      for (const mech of this.mechs) if (mech.removed) { this.scene.remove(mech); mech.procVisual?.dispose(); mech.attackFx?.dispose(); } // [proc-robot] [B5 glb-fx]
+      this.mechs = this.mechs.filter((m) => !m.removed);
+    }
     for (const crew of this.crews) crew.update(dt);
-    for (const crew of this.crews.filter((c) => c.removed)) { this.scene.remove(crew); crew.dispose?.(); } // [glb-deploy QA #8] figures released
-    this.crews = this.crews.filter((c) => !c.removed);
+    if (anyRemoved(this.crews)) {
+      for (const crew of this.crews) if (crew.removed) { this.scene.remove(crew); crew.dispose?.(); } // [glb-deploy QA #8] figures released
+      this.crews = this.crews.filter((c) => !c.removed);
+    }
     for (const v of this.vehicles) v.update(dt);
     for (const s of this.structures) s.update(dt); // after the vehicles: builders registered this frame
     this.research?.noteDestroyedVehicles?.(this.vehicles); // [A9-buildings] vehicle wrecks for archeology (before removal)
-    for (const u of [...this.vehicles, ...this.structures].filter((x) => x.removed)) { this.scene.remove(u); u.procModel?.dispose(); u.procDriver?.dispose(); }
-    this.vehicles = this.vehicles.filter((v) => !v.removed);
-    this.structures = this.structures.filter((s) => !s.removed);
+    if (anyRemoved(this.vehicles)) {
+      for (const u of this.vehicles) if (u.removed) { this.scene.remove(u); u.procModel?.dispose(); u.procDriver?.dispose(); }
+      this.vehicles = this.vehicles.filter((v) => !v.removed);
+    }
+    if (anyRemoved(this.structures)) {
+      for (const u of this.structures) if (u.removed) { this.scene.remove(u); u.procModel?.dispose(); u.procDriver?.dispose(); }
+      this.structures = this.structures.filter((s) => !s.removed);
+    }
     this.economy?.update(dt); // income, deposit slots
     this.superweapons.update(dt); // [A9-superweapons] after Economy: charge energy, phase power-off overrides structure.powered
     this.auras.update(dt); // [A9-buildings] after Economy (structure.powered), before Production (aura production speed)
     this.stealth.update(dt); // [A9-buildings] cloak / detection, before the fog recompute
     this.production?.update(dt); // production queues (Production.js) – part of the simulation, not the UI
     this.research?.update(dt); // captured parts delivered to research facilities (Research.js)
-    updateStatusEffects(this, [...this.mechs, ...this.crews, ...this.vehicles], dt); // stun, knockback slide, burning
-    resolveCollisions(this.units.filter((u) => !u.isStructure), this); // buildings block by pathfinding instead
+    // [PERF1] one recycled list of the mobile units instead of new arrays every tick (same order as before)
+    const mobile = this.#mobile;
+    updateStatusEffects(this, this.#collectMobile(false), dt); // stun, knockback slide, burning
+    resolveCollisions(this.#collectMobile(true), this); // the targetable ones (buildings block by pathfinding instead)
+    mobile.length = 0;
     this.fog?.update(dt); // visibility grid, a few times per second
     for (const wreck of this.wrecks) wreck.update(dt, this);
     for (const wreck of this.salvage) wreck.update(dt, this);

@@ -9,6 +9,7 @@
 //   resolveMatch(balance2, 'duel', { playerMech: 'crew_player', enemyMechs: ['crew_enemy_m1_0'] });
 import { LOADOUT_IDS } from '../config/loadout.js';
 import { summarize } from './loadout.js';
+import { pilotMods, validateSkills } from '../progression/skills.js';   // [C16] pilot skill multipliers
 
 const ID_RE = /^[a-z0-9_-]+$/i;
 const DECIMALS = 100;
@@ -51,19 +52,69 @@ export function loadoutToMech(catalog, loadout) {
 }
 
 /**
- * Balance patch of several loadouts: entries [{ id, loadout }] (id = mech id: letters, digits, _ -). Invalid loadouts are skipped
- * and listed in `skipped` (not part of the patch itself, which stays JSON-safe).
+ * Balance patch of several loadouts: entries [{ id, loadout, pilot? }] (id = mech id: letters, digits, _ -). Invalid loadouts are
+ * skipped and listed in `skipped` (not part of the patch itself, which stays JSON-safe).
+ * [C16] pilot = { level, skills } (the pilot driving that mech) + `progression` (cleaned data/progression.json): the skills are
+ * validated for the level (progression/skills.js) and their multipliers go into the mech entry as `pilotMods` (src/sim/pilot.js).
+ * No pilot, no progression data or no spent point = no pilotMods (the mech entry stays exactly as before C16). Weapons are
+ * shared by id, so the pilot bonus never touches them.
  */
-export function buildBalancePatch(catalog, entries) {
+export function buildBalancePatch(catalog, entries, progression = null) {
   const patch = { mechs: {}, weapons: {} };
   const skipped = [];
   for (const e of entries) {
     const built = typeof e?.id === 'string' && ID_RE.test(e.id) ? loadoutToMech(catalog, e.loadout) : null;
     if (!built) { skipped.push(e?.id ?? null); continue; }
+    const mods = progression && e.pilot ? pilotEntryMods(progression, e.pilot) : null;
+    if (mods) built.mech.pilotMods = mods;
     patch.mechs[e.id] = built.mech;
     Object.assign(patch.weapons, built.weapons);
   }
   return { patch, skipped };
+}
+
+/** [C16] pilotMods of a patch entry's pilot { level, skills } (validated), null = none */
+export function pilotEntryMods(progression, pilot) {
+  const { skills } = validateSkills(progression, pilot.level, pilot.skills);
+  const mods = pilotMods(progression, skills);
+  return Object.keys(mods).length > 0 ? mods : null;
+}
+
+/**
+ * [C16] A patch with pilotMods on one mech entry (a new object; the patch itself is not changed). Used where the patch is built
+ * without the pilot (single player: missions.js buildSession builds it, the arena adds the active pilot's mods to the player
+ * mech). mods = pilotMods(...) result; empty / null or a mech id missing in the patch = the patch unchanged.
+ */
+export function withPilotMods(patch, mechId, mods) {
+  if (!patch?.mechs?.[mechId] || !mods || Object.keys(mods).length === 0) return patch;
+  return { ...patch, mechs: { ...patch.mechs, [mechId]: { ...patch.mechs[mechId], pilotMods: { ...mods } } } };
+}
+
+/**
+ * [C16] A pilot without its own loadout plays the data's default mech (balance.mechs[fromId], shared with bots): a copy of that
+ * entry under `id` carries the pilot's multipliers, so nobody else gets them. Returns a new balance; the same one when there are
+ * no mods, fromId is unknown or `id` already exists (a loadout mech - it got its mods through the patch).
+ */
+export function withPilotCopy(balance, id, fromId, mods) {
+  const from = balance?.mechs?.[fromId];
+  if (!from || balance.mechs[id] || !mods || Object.keys(mods).length === 0) return balance;
+  return { ...balance, mechs: { ...balance.mechs, [id]: { ...from, pilotMods: { ...mods } } } };
+}
+
+/**
+ * [C16] Single player: the player mech (match.mechs[0]) is the data's default mech -> it is replaced by a copy under `mechId`
+ * (LOADOUT_IDS.playerMech) with the pilot's multipliers (withPilotCopy). Returns { balance, match } (new objects; the same ones
+ * when there are no mods, the player already plays `mechId` or `mechId` is taken).
+ */
+export function withDefaultMechPilot(balance, match, mechId, mods) {
+  const own = match?.mechs?.[0]?.mech;
+  if (!own || own === mechId) return { balance, match };
+  const next = withPilotCopy(balance, mechId, own, mods);
+  if (next === balance) return { balance, match };
+  return {
+    balance: next,
+    match: { ...match, playerMech: mechId, mechs: match.mechs.map((e, i) => (i === 0 ? { ...e, mech: mechId } : e)) },
+  };
 }
 
 /** Clean copy of a patch received from outside (network, settings): only well-formed mech / weapon entries survive */

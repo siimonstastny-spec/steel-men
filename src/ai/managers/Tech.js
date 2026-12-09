@@ -11,7 +11,7 @@ import { getStats, unitStats } from '../../data/Stats.js';
 import { checkRules } from '../../game/commands/buildCommands.js';
 import { launchCommand } from '../../game/commands/superweaponCommands.js';
 import { PRIORITY, dist, posOf, add, rotate, centroid, affordsAbove, strengthOf } from '../util.js';
-import { resolveStructure, structureMatches, buildableStructures } from '../AiData.js';
+import { resolveStructure, structureMatches, buildableStructures, productionLines } from '../AiData.js';
 
 /** Escape directions per strike: units in the same sector of the circle get one move command (APM) */
 const EVAC_SECTORS = 8;
@@ -94,7 +94,8 @@ export class TechManager {
     if (!ai.bb.surplus || !a10Active(ai, cfg) || !cfg.buildings) return;
     for (const value in cfg.buildings) {
       const have = this.#owned(value);
-      if (have >= cfg.buildings[value]) continue;
+      // [FP1] × the race's build time factor of what the line makes (AiData.productionLines)
+      if (have >= productionLines(cfg.buildings[value], value, ai.race)) continue;
       const id = this.#buildable(value);
       if (!id) continue;
       list.push({ value: id, count: have + 1, priority: PRIORITY[cfg.buildingPriority] ?? PRIORITY.normal });

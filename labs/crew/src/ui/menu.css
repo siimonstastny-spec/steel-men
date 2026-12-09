@@ -708,3 +708,51 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .ach-toast-text { display: flex; flex-direction: column; min-width: 0; }
 .ach-toast-text small { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--menu-accent-hover); }
 .ach-toast-text b { font-size: 15px; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* [C16] Pilot skills (src/ui/PilotSkillsScreen.js): three branch columns, one row per skill; badge of free points; lobby pilot line */
+.skill-badge {
+  display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--menu-accent); color: var(--menu-accent-text);
+  font-size: 11px; line-height: 16px; letter-spacing: 0.06em; text-transform: uppercase; vertical-align: middle;
+}
+.skill-intro { margin: 0 0 10px; }
+.skill-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.skill-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.skill-col h3 {
+  margin: 0 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--menu-accent-text);
+  border-bottom: 1px solid var(--menu-border-soft); padding-bottom: 4px;
+}
+.skill-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name name add" "rank bonus add";
+  align-items: center; column-gap: 8px; row-gap: 2px; padding: 6px 8px; border: 1px solid var(--menu-border-soft);
+}
+.skill-row.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); }
+.skill-name { grid-area: name; display: flex; flex-direction: column; min-width: 0; }
+.skill-name b { font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--menu-text-bright); }
+.skill-name small { font-size: 11px; color: var(--menu-muted); }
+.skill-rank { grid-area: rank; font-size: 12px; color: var(--menu-muted); white-space: nowrap; }
+.skill-bonus { grid-area: bonus; font-size: 12px; color: var(--menu-muted); white-space: nowrap; justify-self: end; }
+.skill-bonus.up { color: var(--menu-accent-text); }
+.skill-add { grid-area: add; min-width: 48px; min-height: 40px; padding: 4px 10px; }
+/* QA: no "›" of the primary button over "+1" (also on hover / focus) */
+.menu-btn.skill-add::after, .menu-btn.skill-add:not(:disabled):hover::after, .menu-btn.skill-add:focus-visible::after { content: none; }
+.skill-name small.skill-why { color: var(--menu-warn); }
+.skill-respec-hint, .skill-add-hint { display: block; margin-top: 8px; }
+.skill-add-hint { margin: 0 0 8px; }
+.skill-respec-hint[hidden], .skill-add-hint[hidden] { display: none; }
+.net-pilot { display: block; font-size: 11px; color: var(--menu-muted); text-transform: none; letter-spacing: 0.02em; }
+/* [C45] network lobby slot row: name | ready · link | "Other team" - no fixed 200 px columns and no 220 px button minimum,
+   so the row stays inside the card (QA verify-c16: the button stuck out ~120 px); a narrow card wraps the button below */
+.setting-row.net-slot { flex-wrap: wrap; }
+.setting-row.net-slot > span:first-child { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
+.setting-row.net-slot > span.menu-muted { flex: 0 1 auto; min-width: 0; }
+.setting-row.net-slot > .menu-btn { flex: 0 0 auto; min-width: 0; margin-left: auto; padding: 8px 32px 8px 12px; font-size: 12px; letter-spacing: 0.06em; }
+@media (max-width: 760px) { .skill-cols { grid-template-columns: 1fr; } }
+@media (max-height: 520px) {   /* phone in landscape: three narrow columns, compact rows, the actions stay reachable */
+  .skill-intro { display: none; }
+  .skill-cols { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .skill-row { padding: 3px 6px; }
+  .skill-name small { display: none; }
+  .skill-name small.skill-why { display: block; }   /* the reason of a disabled +1 stays (touch) */
+  .skill-add { min-height: 34px; }
+  .skill-cols ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); }
+}

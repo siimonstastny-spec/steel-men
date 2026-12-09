@@ -626,7 +626,9 @@ export class InstrumentPainter {
       const rowH = H / 3;
       const y0 = r.y + rowH * 0.5, y1 = r.y + rowH * 1.5, y2 = r.y + rowH * 2.5;
       ctx.textAlign = 'left';
-      const nw = colW * this.mc.triNameShare, vw = colW * this.mc.triValueShare;
+      // [C46] keep a gap between name and value ("Zbraně 33 %", not "Zbraně33 %")
+      const gap = colW * this.mc.triGapShare;
+      const nw = colW * this.mc.triNameShare - gap, vw = colW * this.mc.triValueShare - gap;
       this.label(this.text.shield, x0, y0, f.font, c.dim, nw);
       this.label(this.text.weapons, x0, y1, f.font, c.dim, nw);
       this.label(this.text.move, x0, y2, f.font, c.dim, nw);
