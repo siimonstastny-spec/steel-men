@@ -1,7 +1,7 @@
 {
-  "_comment": "STEEL MEN: Crew cosmetics (block C18). Looks only: the simulation never reads them. slots = the slots of a loadout (only `head` has items now; back / shoulderL / shoulderR are ready for the first items). items[]: id (i18n cosmetic.<id>.name / .desc), slot, model (GLB path from the project root; origin = the base centre on the mount point, +Y up, forward like the RTS models; materials body* and team* - team* is multiplied by the team paint), placeholder (built-in shape drawn while the GLB is missing: bunnyEars), factions (null = every faction, else a list of faction letters X / Y / Z / W), price { currency: free | premium, amount } (premium = real money later, shown as Soon for now), tags. fit.<model type>.<slot> = { offset [x, y, z] in RTS model units, scale, rotation [x, y, z] degrees } on top of the mount point (head = top centre of the head node *_Head, else the top of the torso). The RTS models are not changed (the sync would overwrite them).",
+  "_comment": "STEEL MEN: Crew cosmetics (block C18). Looks only: the simulation never reads them. slots = the slots of a loadout (only `head` has items now; back / shoulderL / shoulderR are ready for the first items). items[]: id (i18n cosmetic.<id>.name / .desc), slot, model (GLB path from the project root; origin = the base centre on the mount point, +Y up, forward like the RTS models; materials body* and team* - team* is multiplied by the team paint), placeholder (built-in shape drawn while the GLB is missing: bunnyEars), factions (null = every faction, else a list of faction letters X / Y / Z / W), price { currency: free | premium, amount } (premium = real money later, shown as Soon for now), tags. fit.<model type>.<slot> = { offset [x, y, z] in RTS model units, scale, rotation [x, y, z] degrees } on top of the mount point (head = top centre of the head node *_Head, else the top of the torso). The RTS models are not changed (the sync would overwrite them). [C63] slot headSkin = a skin over the head, worn together with the head slot. An item may have `kind` (mount = default, a piece on a mount point; shell = a GLB in the coordinates of the V2 torso file, drawn as it is on the head group; replace = a shell that hides the torso meshes in `replaces`) and `variants` per mech model type (data/models.json mechTypes id: earth / venus / mars / mercury) { model, kind, replaces, emissive (the GLB glows; low graphics drop it), modelSet (v2 = drawn on V2 models only, an M1 model draws nothing) }; team paint of every piece (mount and shell) = a material named team* or with extras runtimeColor 'team-palette'; a faction whose model type has no variant is not offered the item. fit is tuned on the V2 heads (C63; anchor = top centre of the V2_Head group, Mercury = the cabin).",
   "version": 1,
-  "slots": ["head", "back", "shoulderL", "shoulderR"],
+  "slots": ["head", "headSkin", "back", "shoulderL", "shoulderR"],
   "items": [
     {
       "id": "bunny_ears",
@@ -11,11 +11,28 @@
       "factions": null,
       "price": { "currency": "free", "amount": 0 },
       "tags": ["ears", "fun"]
+    },
+    {
+      "id": "skull",
+      "slot": "headSkin",
+      "kind": "shell",
+      "model": null,
+      "variants": {
+        "earth":   { "model": "models/cosmetics/skull_earth.glb",   "modelSet": "v2" },
+        "venus":   { "model": "models/cosmetics/skull_venus.glb",   "modelSet": "v2", "emissive": true },
+        "mercury": { "model": "models/cosmetics/skull_mercury.glb", "modelSet": "v2" },
+        "mars":    { "model": "models/cosmetics/skull_mars.glb",    "modelSet": "v2", "emissive": true,
+                     "kind": "replace", "replaces": ["Y2_H_Helmet", "Y2_H_Visor", "Y2_H_Band", "Y2_H_Chin"] }
+      },
+      "factions": ["X", "Z", "W", "Y"],
+      "price": { "currency": "free", "amount": 0 },
+      "tags": ["skull", "skin"]
     }
   ],
   "fit": {
-    "earth": { "head": { "offset": [0, -0.06, 0], "scale": 1.8, "rotation": [0, 0, 0] } },
-    "mars": { "head": { "offset": [0, -0.25, 0], "scale": 2.0, "rotation": [0, 0, 0] } },
-    "mercury": { "head": { "offset": [0, 0, 0], "scale": 1.8, "rotation": [0, 0, 0] } }
+    "earth": { "head": { "offset": [0, -0.15, -0.6], "scale": 1.7, "rotation": [0, 0, 0] } },
+    "venus": { "head": { "offset": [0, -0.2, 0], "scale": 2.3, "rotation": [0, 0, 0] } },
+    "mars": { "head": { "offset": [0, -0.3, 0], "scale": 2.3, "rotation": [0, 0, 0] } },
+    "mercury": { "head": { "offset": [0, -0.15, -0.3], "scale": 2.0, "rotation": [0, 0, 0] } }
   }
 }

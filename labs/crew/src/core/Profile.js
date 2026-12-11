@@ -4,7 +4,7 @@
 // pilots); [C33] achievements owned by the device. Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
 import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, GYRO_TARGETS, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU,
-  CONTROLS_SETTINGS_VERSION, CONTROLS_MIGRATIONS, CROSSHAIRS, CROSSHAIR_COLORS } from '../config.js';   // [C38]
+  CONTROLS_SETTINGS_VERSION, CONTROLS_MIGRATIONS, CROSSHAIRS, CROSSHAIR_COLORS, ANNOUNCER_VOICES } from '../config.js';   // [C38] [C59] voices
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
 import { PILOT_DEFAULTS, PILOT_ERROR, PILOT_LIMITS } from '../config/pilots.js';               // [C14] pilots (until config.js re-exports it)
 import { cleanCosmeticsShape, cleanCosmeticsState } from '../cosmetics/shape.js';             // [C18] cosmetics (shape only)
@@ -67,7 +67,12 @@ export const getControls = (settings = getSettings()) => cleanControls(settings?
 
 function cleanAudio(data) {
   const out = sanitize(SETTINGS_DEFAULTS.audio, data);
-  for (const k of Object.keys(out)) out[k] = Number.isFinite(out[k]) ? clamp(out[k], AUDIO_RANGE.min, AUDIO_RANGE.max) : SETTINGS_DEFAULTS.audio[k];
+  // volumes clamped; [C59] the voice must be a known option, switches stay booleans (sanitize already checked the type)
+  for (const k of Object.keys(out)) {
+    const def = SETTINGS_DEFAULTS.audio[k];
+    if (typeof def === 'number') out[k] = Number.isFinite(out[k]) ? clamp(out[k], AUDIO_RANGE.min, AUDIO_RANGE.max) : def;
+    else if (k === 'voice') out[k] = ANNOUNCER_VOICES.includes(out[k]) ? out[k] : def;
+  }
   return out;
 }
 

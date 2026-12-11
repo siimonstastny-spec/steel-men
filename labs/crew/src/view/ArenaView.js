@@ -12,6 +12,9 @@
 // is not posed yet or a model has no plates. poseCamera() puts the camera in the own cockpit before the first render().
 // cockpitReady / shutterSpec tell the boot overlay when the real (closed) cockpit can replace its darkness and which
 // opening the loaded cockpit has.
+// Block C58: the own arms move by the RTS clips (cockpit/AnimArms.js, the same MechAnimator as every other mech) once the
+// own mech type and the animation library are loaded; until then (or when that fails) the grey ArmsView. The cabin / camera
+// follows the animated torso by settings.controls.cabinMotion (COCKPIT_ARMS.anim.cabinMotion by default).
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
@@ -25,14 +28,16 @@ import { PHASE } from '../sim/ArenaSim.js';   // [C21] round over: draw the froz
 import { TargetsView } from './TargetsView.js';
 import { EffectsView } from './EffectsView.js';
 import { MechsView } from './MechsView.js';
+import { isArmBroken } from './armState.js';   // [C60] Defense broken-arm rule of the look
 import { CockpitFrame } from './CockpitFrame.js';
 import { CockpitConsole } from './CockpitConsole.js';
 import { MapObjectModels, rectFromBox } from './assets/MapObjectModels.js';
 // [C28] big maps (data/arenas/<id>.json with `planet` + pieces / ground): planet look, ground, RTS buildings
 import { MapWorld, loadMapData } from './assets/MapWorld.js';
 import { ArmsView } from './cockpit/ArmsView.js';
+import { AnimArms } from './cockpit/AnimArms.js';   // [C58] own arms on the RTS clips (ArmsView = grey fallback meanwhile)
+import { getAnimLibrary } from '../anim/AnimLibrary.js';
 import { cockpitScreens } from './cockpit/screens.js';
-import { disposeCockpitModels, hasCockpitModels, loadCockpitModels } from './cockpit/cockpitModels.js';
 import { missileReadout } from './cockpit/hudValues.js';   // [C32] mask console's missile lights
 // [C10] own config area; to be re-exported through src/config.js by the coordinator (docs/notes/c10-cockpit.md)
 import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS, COCKPIT_SHUTTER } from '../config/cockpit.js';
@@ -109,7 +114,8 @@ export class ArenaView {
     this.targets = new TargetsView(this.scene, sim, v);
     this.effects = new EffectsView(this.scene, sim, cfg.fx, effectScale, this.rng);
     this.mechs = new MechsView(this.scene, sim, cfg.mechView, cfg.mech, this.rng,
-      models ? { library: models.library, types: models.mechTypes } : null);
+      models ? { library: models.library, types: models.mechTypes, parts: models.parts } : null);   // [C62] + loadout parts
+    this.mechs.setCamera(this.camera);   // [C57] off-screen mechs refresh their pose less often
     // [C25] Defense (sim.world.defense): monsters, portals and the building (its grey obstacle box is hidden)
     this.monsters = null;
     this.defenseScene = null;
@@ -142,19 +148,25 @@ export class ArenaView {
         cockpit: cockpitLayout });
     this.missiles = { ready: 0, total: 0, missiles: false };   // [C32] mask console's missile lights
 
-    // own arms (block C10): placeholders from the loadout, GLB models when COCKPIT_MODELS names any
+    // own arms (block C10): grey placeholders from the loadout until [C58] the own mech type and the animation library
+    // have loaded - then AnimArms (the RTS clips, as every other mech) replaces them (#ensureAnimArms). The C12 / C17
+    // arms files (models/cockpit/*/arms.glb, data/cockpit.json models.arms) are no longer loaded.
     this.arms = new ArmsView({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale, rng: this.rng,
       teamColor });
     this.arms.setLoadout(mountTypes(sim.player, _types));
-    this.armModels = null;
-    const armFiles = files ? { ...COCKPIT_MODELS, arms: files.arms } : COCKPIT_MODELS;   // [C32] faction's arms (null = none)
-    if (hasCockpitModels(armFiles)) {
-      loadCockpitModels(armFiles).then((m) => {
-        if (this.disposed) { disposeCockpitModels(m); return; }
-        this.armModels = m;
-        this.arms.applyModels(m);
-      });
-    }
+    this.effectScale = effectScale;
+    this.modelLibrary = models?.library ?? null;
+    this.ownArmsType = models?.ownType ?? null;            // optional: the own mech's model type (else by cockpit faction)
+    // [C62] own model key (type + loadout parts, MechsView.modelKeyFor) and its failure key: set by #ownType once the type is
+    // known - at once when models.ownType names it, so the own arms load with the other mechs during the boot
+    this.ownArmsKey = null;
+    this.ownArmsFailKey = null;
+    if (this.modelLibrary && this.ownArmsType) this.#setOwnKey(this.ownArmsType);
+    this.cockpitFaction = cockpit?.style?.faction ?? null;
+    this.ownTeamColor = teamColor;
+    this.animArmsDone = false;                              // AnimArms created, or its type failed (fallback for good)
+    this.armsConsoleTop = null;                             // guard b's console top (NDC) of the last resize
+    this.cabin = { x: 0, y: 0, z: 0, q: new THREE.Quaternion() };   // [C58] camera offset of the cabin motion
     this.armMotion = { bobPhase: 0, bobAmp: 0, yawRate: 0 };
     this.armBeam = new Uint8Array(this.arms.arms.length);
     this.muzzleOffsets = new Float32Array(this.arms.arms.length * 3);   // viewmodel muzzle - sim muzzle, per mount
@@ -393,7 +405,8 @@ export class ArenaView {
     this.frame.layout();
     this.console.resize(w, h);
     // [C17] real top edge of the side consoles (NDC) for the arm guard b); setConsoleTop lays the arms out again
-    this.arms.setConsoleTop(-1 + (2 * this.cfg.console.sideHeight * this.console.layout.u) / Math.max(1, h));
+    this.armsConsoleTop = -1 + (2 * this.cfg.console.sideHeight * this.console.layout.u) / Math.max(1, h);
+    this.arms.setConsoleTop(this.armsConsoleTop);
   }
 
   /**
@@ -449,7 +462,7 @@ export class ArenaView {
         }
         break;
       }
-      case EV.PART_DESTROYED: this.mechs.onPartDestroyed(e.a, e.b); break;
+      case EV.PART_DESTROYED: this.mechs.onPartDestroyed(e.a, e.b, e.u === 1); break;   // [C60] u = 1: broken, stays on
       case EV.MECH_DESTROYED:
         if (e.a !== me) this.effects.burst(e.x, this.cfg.mech.eyeHeight, e.z, fx.sparksPerWreck);
         break;
@@ -620,8 +633,17 @@ export class ArenaView {
     } else if (this.overview) {
       this.overviewCamera(dt);
     } else {
-      this.camera.position.set(_eye.x + sx, _eye.y + this.bobY + sy - dropY, _eye.z + sz);
+      // [C58] animated own arms: pose the own mech first; the cabin follows its torso motion by cabinMotion (setting)
+      this.#ensureAnimArms();
+      const cab = this.cabin;
+      const animated = this.arms.animated === true;
+      if (animated) {
+        const share = this.controls.cabinMotion ?? COCKPIT_ARMS.anim.cabinMotion;
+        this.arms.pose(dt, alpha, p, frozen, _eye, torsoYaw, aim.pitch, clamp(share, 0, 1) * gyroDamp, cab);
+      } else { cab.x = 0; cab.y = 0; cab.z = 0; }
+      this.camera.position.set(_eye.x + sx + cab.x, _eye.y + this.bobY + sy - dropY + cab.y, _eye.z + sz + cab.z);
       this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
+      if (animated) this.camera.quaternion.premultiply(cab.q);
       this.frame.setBob(this.bobY, v.bobFrameFactor);
       this.camera.updateMatrixWorld();
 
@@ -636,6 +658,7 @@ export class ArenaView {
 
     this.targets.update(dt, alpha);
     this.mechs.update(dt, alpha);
+    if (this.sim.defense) this.mechs.emitSparks(frozen ? 0 : dt, this.effects);   // [C60] broken arms, servicing mechs
     if (this.monsters) {   // [C25]
       this.monsters.update(dt, alpha, this.camera, frozen);
       this.defenseScene.update(dt, frozen);
@@ -723,11 +746,13 @@ export class ArenaView {
     for (let i = 0; i < arms.arms.length; i++) {
       arms.setBeam(i, this.armBeam[i] === 1);
       const mt = mounts[i];
-      const lost = !!mt && p.partHp[mt.part] <= 0;
+      // [C60] Defense (armsBreak): an arm at 0 HP breaks (stays, hangs) instead of being shot off
+      const lost = !!mt && p.partHp[mt.part] <= 0 && p.armsBreak !== true;
       if (arms.setLost(i, lost)) {
         const at = arms.lostAt;
         this.effects.burst(at.x, at.y, at.z, COCKPIT_ARMS.lostSparks);
       }
+      arms.setBroken(i, !!mt && isArmBroken(p, mt.part));
       arms.setRaise(i, 0);     // [C13] shield / empty mounts (no sim arm) hang along the body
       arms.setWindup(i, -1);
     }
@@ -743,6 +768,11 @@ export class ArenaView {
       if (ws > 0 && arm.swingTimer >= 0) arms.setWindup(arm.mount.index, 1 - arm.swingTimer / ws);
     }
     arms.update(dt, this.armMotion);
+    if (p.armsBreak === true) {   // [C60] a broken arm sparks now and then (only while the own mech lives)
+      for (let i = 0; i < arms.arms.length; i++) {
+        if (p.alive && arms.brokenSpark(i, dt, _v)) this.effects.burst(_v.x, _v.y, _v.z, COCKPIT_ARMS.broken.sparks);
+      }
+    }
 
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye);
     const off = this.muzzleOffsets;
@@ -755,6 +785,60 @@ export class ArenaView {
       off[i * 3 + 2] = _v.z - (_eye.z + _sm.z);
     }
     this.effects.setOwnMuzzles(off, torsoYaw, x, z, COCKPIT_ARMS.tracerConvergeM);
+  }
+
+  /**
+   * [C58] Model type of the own arms: the view option (models.ownType), else the loaded type whose catalog race is the
+   * cockpit's faction, else COCKPIT_ARMS.anim.fallbackType. null while the catalog / some mech type is still loading
+   * (the faction's type might be the one still on its way).
+   * [C62] Returns the own MODEL KEY (src/view/assets/mechModelKey.js): that type + the own parts by the same rule as every
+   * other mech (MechsView.modelKeyFor: loadout parts of the match balance, else arms per weapon type); requested from the
+   * library once (lazy V2 loading), then waited for.
+   */
+  #ownType() {
+    const lib = this.modelLibrary;
+    if (!this.ownArmsKey) {
+      if (!lib.catalogReady) { lib.loadCatalog(); return null; }   // shared job: cheap while it loads
+      this.#setOwnKey((this.cockpitFaction && lib.typeIdForRace(this.cockpitFaction)) || COCKPIT_ARMS.anim.fallbackType);
+    }
+    // [C58 QA] the GLB may still be on its way (network: render runs during the boot; 2nd match: new ModelLibrary,
+    // shared animation library) - wait for it, else the grey arms would stay for good
+    const k = this.ownArmsKey;
+    return lib.hasMech(k) || lib.failed.has(this.ownArmsFailKey) ? k : null;
+  }
+
+  /** [C62] Own model key of a model type (allocates: once) and its request */
+  #setOwnKey(type) {
+    this.ownArmsKey = this.mechs.modelKeyFor(this.sim.playerIndex, type) ?? type;
+    this.ownArmsFailKey = `mech:${this.ownArmsKey}`;
+    this.modelLibrary.requestMech(this.ownArmsKey);
+  }
+
+  /**
+   * [C58] Swaps the grey fallback arms for AnimArms once the own mech type and the animation library are loaded (checked
+   * each frame until then; a failed type / creation keeps the fallback for good, a warning in the console)
+   */
+  #ensureAnimArms() {
+    if (this.animArmsDone || !this.modelLibrary) return;
+    const animLib = getAnimLibrary();
+    if (!animLib) return;
+    const type = this.#ownType();
+    if (!type) return;
+    this.animArmsDone = true;
+    if (!this.modelLibrary.hasMech(type)) { console.warn(`[crew] own arms: mech type ${type} not loaded, grey arms kept`); return; }
+    let anim = null;
+    try {
+      anim = new AnimArms({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale: this.effectScale,
+        rng: this.rng, sim: this.sim, library: this.modelLibrary, typeId: type, teamColor: this.ownTeamColor, animLib,
+        modelParts: this.cfg.mechView?.modelParts, types: mountTypes(this.sim.player, _types) });
+      anim.setConsoleTop(this.armsConsoleTop);
+    } catch (err) {
+      console.warn('[crew] own arms: animated arms failed, grey arms kept', err);
+      anim?.dispose();
+      return;
+    }
+    this.arms.dispose();
+    this.arms = anim;
   }
 
   /** [C10] viewport shutter of the cockpit frame: 0 = open .. 1 = closed (hook for the C9 start sequence) */
@@ -804,8 +888,6 @@ export class ArenaView {
     this.frame.dispose();
     this.console.dispose();
     this.arms.dispose();
-    disposeCockpitModels(this.armModels);
-    this.armModels = null;
     this.groundGeo.dispose();
     this.groundMat.dispose();
     this.grid.geometry.dispose();

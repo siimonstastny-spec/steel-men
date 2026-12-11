@@ -7,12 +7,18 @@
 //   raise (C13: hanging along the body at rest, up to aim from the simulation's arm.raise, fist wind-up from its
 //   swing timer - setRaise / setWindup), recoil (per weapon type), fist punch (wind-up, strike, hold, return), autocannon barrel spin, laser emitter glow,
 //   muzzle flash, walk sway + torso-turn lag, hit jolt; a shot-off arm disappears (the caller adds sparks).
+// [C60] Defense: a broken arm (setBroken) stays, hangs slack and never rises; brokenSpark() tells the caller when and where
+//   to throw a few sparks. Kept apart in setBroken / applyBroken / brokenSpark (+ fields broken, brokenK, sparkT) so the
+//   C58 animation core can take the state over as it is (docs/notes/c60-arm-break-service.md, "Pro C58").
 // [C17 A2] The arms sit on the robot's real shoulders, the camera is the pilot's eye in the head: the arm roots come from
 // the arms file (`eye` -> `arm_L` / `arm_R`; placeholders: COCKPIT_ARMS.shoulder), the aiming pose turns from the real
 // shoulder onto the convergence point. Guards a) pauldron outside the view and b) attack visible above the console
 // correct this only where the physics fails (layout(): resize / fov / loadout / model load). Drawn with an own camera
 // (eyeCamera: same pose / fov as the world camera, near plane close to the eye).
 // Graphics: cylinder segments and sway amount follow the effect density tier; no allocation per frame.
+// [C58] In the arena this is now only the grey FALLBACK until the own mech type and the animation library have loaded
+// (then AnimArms.js: the RTS clips); ArenaView no longer loads an arms file (applyModels stays for dev/cockpit.html).
+// buildWeaponGeometry is shared with AnimArms.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -51,6 +57,34 @@ function findNode(root, name) {
   root.traverse((o) => { if (!hit && re.test(o.name)) hit = o; });
   return hit;
 }
+
+/**
+ * Merged placeholder geometries of one weapon shape (COCKPIT_WEAPONS entry): { body, dark, glow, spin } (null = none of
+ * that slot). Shared by ArmsView and the animated cockpit arms (AnimArms, C58); the caller owns and disposes them.
+ * Load / event time only (allocates).
+ */
+export function buildWeaponGeometry(shape, segments) {
+  const lists = { body: [], dark: [], glow: [], spin: [] };
+  const axis = shape.spinAxis ?? [0, 0];
+  for (const p of shape.parts) {
+    const geo = p.box ? new THREE.BoxGeometry(p.box[0], p.box[1], p.box[2])
+      : new THREE.CylinderGeometry(p.cyl[0], p.cyl[0], p.cyl[1], segments).rotateX(Math.PI / 2);
+    if (p.rot) geo.applyMatrix4(_m.makeRotationFromEuler(_e.set(p.rot[0], p.rot[1], p.rot[2])));
+    if (p.spin) geo.translate(p.at[0] - axis[0], p.at[1] - axis[1], p.at[2]);
+    else geo.translate(p.at[0], p.at[1], p.at[2]);
+    lists[p.spin ? 'spin' : p.mat].push(geo);
+  }
+  const g = {};
+  for (const k of MAT_SLOTS) {
+    const list = lists[k];
+    g[k] = list.length ? (list.length === 1 ? list[0] : mergeGeometries(list)) : null;
+    if (list.length > 1) for (const geo of list) geo.dispose();
+  }
+  return g;
+}
+
+/** Weapon geometry slots of buildWeaponGeometry (dispose loops) */
+export const WEAPON_SLOTS = MAT_SLOTS;
 
 export class ArmsView {
   /**
@@ -156,6 +190,7 @@ export class ArmsView {
       lagX: 0, lost: false,
       raise: 0, raiseTarget: 0,   // [C13] drawn raise (0 = hanging .. 1 = aiming) following the sim's arm.raise
       windup: 0, wound: false,    // [C13] sim melee wind-up progress 0..1; wound = this blow was wound up by the sim
+      broken: false, brokenK: 0, sparkT: 0,   // [C60] broken arm (Defense): state, drawn slack 0..1, spark timer
     };
   }
 
@@ -165,23 +200,7 @@ export class ArmsView {
   weaponGeometry(key) {
     let g = this.weaponGeo.get(key);
     if (g) return g;
-    const shape = this.shapes[key] ?? this.shapes.none;
-    const lists = { body: [], dark: [], glow: [], spin: [] };
-    const axis = shape.spinAxis ?? [0, 0];
-    for (const p of shape.parts) {
-      const geo = p.box ? new THREE.BoxGeometry(p.box[0], p.box[1], p.box[2])
-        : new THREE.CylinderGeometry(p.cyl[0], p.cyl[0], p.cyl[1], this.segments).rotateX(Math.PI / 2);
-      if (p.rot) geo.applyMatrix4(_m.makeRotationFromEuler(_e.set(p.rot[0], p.rot[1], p.rot[2])));
-      if (p.spin) geo.translate(p.at[0] - axis[0], p.at[1] - axis[1], p.at[2]);
-      else geo.translate(p.at[0], p.at[1], p.at[2]);
-      lists[p.spin ? 'spin' : p.mat].push(geo);
-    }
-    g = {};
-    for (const k of MAT_SLOTS) {
-      const list = lists[k];
-      g[k] = list.length ? (list.length === 1 ? list[0] : mergeGeometries(list)) : null;
-      if (list.length > 1) for (const geo of list) geo.dispose();
-    }
+    g = buildWeaponGeometry(this.shapes[key] ?? this.shapes.none, this.segments);
     this.weaponGeo.set(key, g);
     return g;
   }
@@ -624,7 +643,7 @@ export class ArmsView {
   /** A shot of mount i (FIRE) */
   onFire(i) {
     const a = this.arms[i];
-    if (!a || a.lost) return;
+    if (!a || a.lost || a.broken) return;   // [C60] a broken arm does not fire (the sim neither)
     const c = this.cfg;
     const r = c.recoil[a.type];
     if (r) {
@@ -662,6 +681,51 @@ export class ArmsView {
     a.arm.visible = !lost;
     if (!lost) return false;
     a.elbow.getWorldPosition(this.lostAt);
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------------------------ [C60] broken arm
+
+  /**
+   * [C60] Arm i broken (Defense: 0 HP, kept on; or repaired but not usable yet) or working again (EV.ARM_RESTORED, new
+   * round). A broken arm hangs slack (applyBroken), never rises to fire and shows no flash. The caller decides from the
+   * sim (ArenaView.updateArms); a lost (shot-off) arm is setLost, never this.
+   */
+  setBroken(i, broken) {
+    const a = this.arms[i];
+    if (!a || a.broken === broken) return;
+    a.broken = broken;
+    a.sparkT = 0;
+    if (broken) { a.flashT = 0; a.flash.visible = false; a.beam = false; }
+  }
+
+  /** [C60] Slack of a broken arm on top of the pose of this frame (after pose(); brokenK follows the state) */
+  applyBroken(a, dt) {
+    const B = this.cfg.broken;
+    if (!B) return;
+    const target = a.broken ? 1 : 0;
+    if (a.brokenK !== target) {
+      const step = B.followPerSec * dt;
+      a.brokenK = Math.abs(target - a.brokenK) <= step ? target : a.brokenK + Math.sign(target - a.brokenK) * step;
+    }
+    if (a.brokenK <= 0) return;
+    const e = smooth(a.brokenK);
+    a.shoulder.rotation.x += B.droopPitch * e;
+    a.elbow.rotation.x += B.droopBend * e;
+  }
+
+  /**
+   * [C60] Call once per frame per arm: true when broken arm i should throw a few sparks now (every cfg.broken.sparkEvery
+   * s); out = its elbow's world position (current frame), count = cfg.broken.sparks
+   */
+  brokenSpark(i, dt, out) {
+    const a = this.arms[i];
+    const B = this.cfg.broken;
+    if (!a || !a.broken || a.lost || !B) return false;
+    a.sparkT += dt;
+    if (a.sparkT < B.sparkEvery) return false;
+    a.sparkT = 0;
+    a.elbow.getWorldPosition(out);
     return true;
   }
 
@@ -726,9 +790,10 @@ export class ArmsView {
         pz = c.punch.pullZ * e; bend = c.punch.pullBend * e;
       }
 
-      // [C13] raise: towards the simulation's (hanging along the body .. aiming)
-      const dr = a.raiseTarget - a.raise;
-      a.raise = Math.abs(dr) <= raiseStep ? a.raiseTarget : a.raise + Math.sign(dr) * raiseStep;
+      // [C13] raise: towards the simulation's (hanging along the body .. aiming); [C60] a broken arm stays down
+      const goal = a.broken ? 0 : a.raiseTarget;
+      const dr = goal - a.raise;
+      a.raise = Math.abs(dr) <= raiseStep ? goal : a.raise + Math.sign(dr) * raiseStep;
 
       // sway: torso-turn lag (both arms) + walk (arms in opposite phase)
       a.lagX += (lagTarget - a.lagX) * follow;
@@ -739,6 +804,7 @@ export class ArmsView {
       const sy = shake > 0 ? rng.range(-shake, shake) : 0;
       this.place(a, a.lagX + wx + sx, wy + sy, pz, a.raise);
       this.pose(a, bend, a.kick, a.kickPitch, a.raise);
+      this.applyBroken(a, dt);   // [C60]
 
       // laser emitter glow
       const G = c.laserGlow;
@@ -778,6 +844,7 @@ export class ArmsView {
       a.raise = a.raiseTarget = 0;   // [C13] a new round starts with the arms hanging
       a.windup = 0;
       a.wound = false;
+      a.broken = false; a.brokenK = 0; a.sparkT = 0;   // [C60]
       a.arm.visible = true;
       this.place(a, 0, 0, 0, 0);
       this.pose(a, 0, 0, 0, 0);

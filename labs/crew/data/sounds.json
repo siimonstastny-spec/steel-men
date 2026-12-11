@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "comment": "Arena sounds (block C5). sounds.<id>: files = variants played in turn (paths under root), or synth = a procedural buffer (src/audio/synth.js). gain 0..1, pitchVar = random +-share of the playback rate, rate = base playback rate, minIntervalMs = rate limit per sound and source mech, maxVoices = how many of this sound may play at once, priority 1..10 (more important sounds take over voices), range = m (not played farther), lowpass = fixed low-pass Hz (dull sound), bus = effects (default) | ui, own = always played at the listener (cockpit). Event names are the keys of EV in src/sim/events.js.",
+  "comment": "Arena sounds (block C5). sounds.<id>: files = variants played in turn (paths under root), or synth = a procedural buffer (src/audio/synth.js). gain 0..1, pitchVar = random +-share of the playback rate, rate = base playback rate, minIntervalMs = rate limit per sound and source mech, maxVoices = how many of this sound may play at once, priority 1..10 (more important sounds take over voices), range = m (not played farther), lowpass = fixed low-pass Hz (dull sound), bus = effects (default) | ui | alerts ([C59] announcer earcons: own volume settings.audio.alerts, not ducked), own = always played at the listener (cockpit). Event names are the keys of EV in src/sim/events.js.",
   "root": "sounds/rts/sfx/",
 
   "sounds": {
@@ -11,7 +11,8 @@
     "shot.laser":      { "files": ["shotLaser_0.ogg", "shotLaser_1.ogg", "shotLaser_2.ogg", "shotLaser_3.ogg", "shotLaser_4.ogg"], "gain": 0.5, "rate": 0.9, "pitchVar": 0.03, "minIntervalMs": 260, "maxVoices": 3, "priority": 5, "range": 300 },
     "melee.swing":     { "files": ["meleeSlash_0.ogg", "meleeSlash_1.ogg", "meleeSlash_2.ogg"], "gain": 0.8, "pitchVar": 0.05, "minIntervalMs": 200, "maxVoices": 2, "priority": 6, "range": 160 },
     "melee.hit":       { "files": ["meleeCrush_0.ogg", "meleeCrush_1.ogg", "meleeCrush_2.ogg"], "gain": 1.0, "pitchVar": 0.05, "minIntervalMs": 150, "maxVoices": 2, "priority": 8, "range": 220 },
-    "laser.on":        { "files": ["shotLaser_2.ogg"], "gain": 0.35, "rate": 1.2, "minIntervalMs": 200, "maxVoices": 2, "priority": 5, "range": 250 },
+    "monster.weakHit": { "files": ["impactGround_0.ogg", "impactGround_2.ogg"], "gain": 0.8, "rate": 1.8, "pitchVar": 0.06, "minIntervalMs": 50, "maxVoices": 3, "priority": 5, "range": 200 },
+    "laser.on":       { "files": ["shotLaser_2.ogg"], "gain": 0.35, "rate": 1.2, "minIntervalMs": 200, "maxVoices": 2, "priority": 5, "range": 250 },
     "laser.off":       { "files": ["shotLaser_4.ogg"], "gain": 0.3, "rate": 0.7, "minIntervalMs": 200, "maxVoices": 2, "priority": 4, "range": 250 },
 
     "impact.metal":    { "files": ["impactMetal_0.ogg", "impactMetal_1.ogg", "impactMetal_2.ogg", "impactMetal_3.ogg", "impactMetal_4.ogg"], "gain": 0.6, "pitchVar": 0.08, "minIntervalMs": 50, "maxVoices": 5, "priority": 3, "range": 170 },
@@ -58,14 +59,27 @@
     "boot.fail":         { "files": ["uiError_0.ogg"], "gain": 0.8, "minIntervalMs": 300, "maxVoices": 1, "priority": 9, "own": true },
     "boot.shutdown":     { "synth": { "kind": "sweep", "dur": 1.0, "from": 420, "to": 70, "amp": 0.9, "harmonic": 0.25 }, "gain": 0.5, "minIntervalMs": 600, "maxVoices": 1, "priority": 8, "own": true },
     "boot.alarm":        { "synth": { "kind": "beeps", "period": 1.0, "beeps": [{ "freq": 880, "dur": 0.2 }, { "freq": 660, "dur": 0.2, "at": 0.3 }, { "freq": 880, "dur": 0.2, "at": 0.6 }] }, "gain": 0.55, "minIntervalMs": 1000, "maxVoices": 1, "priority": 10, "own": true },
-    "boot.shutterClose": { "files": ["impactMetal_1.ogg"], "gain": 0.85, "rate": 0.6, "minIntervalMs": 400, "maxVoices": 1, "priority": 8, "own": true }
+    "boot.shutterClose": { "files": ["impactMetal_1.ogg"], "gain": 0.85, "rate": 0.6, "minIntervalMs": 400, "maxVoices": 1, "priority": 8, "own": true },
+
+    "shot.plasma":     { "files": ["shotPlasma_0.ogg", "shotPlasma_1.ogg", "shotPlasma_2.ogg", "shotPlasma_3.ogg", "shotPlasma_4.ogg"], "gain": 0.7, "pitchVar": 0.04, "minIntervalMs": 140, "maxVoices": 3, "priority": 6, "range": 420 },
+    "shot.pulse":      { "files": ["shotPulse_0.ogg", "shotPulse_1.ogg", "shotPulse_2.ogg", "shotPulse_3.ogg", "shotPulse_4.ogg"], "gain": 0.5, "pitchVar": 0.04, "minIntervalMs": 110, "maxVoices": 4, "priority": 5, "range": 300 },
+    "shot.flame":      { "files": ["shotFlame.mp3"], "gain": 0.55, "pitchVar": 0.05, "minIntervalMs": 260, "maxVoices": 2, "priority": 5, "range": 200 },
+    "shot.railgun":    { "files": ["shotRailgun.mp3"], "gain": 0.8, "pitchVar": 0.03, "minIntervalMs": 200, "maxVoices": 2, "priority": 7, "range": 500 },
+    "shot.artillery":  { "files": ["shotArtillery.mp3"], "gain": 0.85, "pitchVar": 0.03, "minIntervalMs": 150, "maxVoices": 3, "priority": 6, "range": 450 },
+
+    "alert.earcon.critical": { "synth": { "kind": "beeps", "period": 1.05, "beeps": [{ "freq": 620, "dur": 0.22, "harmonic": 0.6 }, { "freq": 828, "dur": 0.22, "at": 0.24, "harmonic": 0.6 }, { "freq": 620, "dur": 0.22, "at": 0.48, "harmonic": 0.6 }, { "freq": 828, "dur": 0.3, "at": 0.72, "harmonic": 0.6 }] }, "gain": 0.4, "minIntervalMs": 300, "maxVoices": 1, "priority": 10, "own": true, "bus": "alerts" },
+    "alert.earcon.warning":  { "synth": { "kind": "beeps", "period": 0.55, "beeps": [{ "freq": 740, "dur": 0.16, "harmonic": 0.3 }, { "freq": 554, "dur": 0.3, "at": 0.2, "harmonic": 0.3 }] }, "gain": 0.45, "minIntervalMs": 300, "maxVoices": 1, "priority": 10, "own": true, "bus": "alerts" },
+    "alert.earcon.info":     { "synth": { "kind": "beeps", "period": 0.48, "beeps": [{ "freq": 659, "dur": 0.1, "harmonic": 0 }, { "freq": 880, "dur": 0.1, "at": 0.11, "harmonic": 0 }, { "freq": 1318, "dur": 0.22, "at": 0.22, "harmonic": 0, "amp": 0.8 }] }, "gain": 0.4, "minIntervalMs": 300, "maxVoices": 1, "priority": 10, "own": true, "bus": "alerts" }
   },
 
   "weaponSounds": {
-    "comment": "FIRE carries no weapon id: the sound comes from sim.mechs[b].arms[a].weapon. byId first, then byType, then fallback.",
+    "comment": "FIRE carries no weapon id: the sound comes from sim.mechs[b].arms[a].weapon. byId first, then byType, then fallback. [C59] Workshop weapons are w_<RTS set> (src/loadout/catalog.js) and collapse into 5 types; the ids below give the RTS look a fitting shot (plasma / photon orbs, ion pulse, laser repeater, flamethrower, carpet bomb artillery, plasma sniper rail).",
     "byId":   { "autocannon": "shot.autocannon", "cannon": "shot.cannon", "turretGun": "shot.turret",
                 "missile": "shot.missile", "missiles": "shot.missile", "rocket": "shot.missile",
-                "laser": "shot.laser", "melee": "melee.swing", "fist": "melee.swing", "blade": "melee.swing" },
+                "laser": "shot.laser", "melee": "melee.swing", "fist": "melee.swing", "blade": "melee.swing",
+                "w_PlasmaCannon": "shot.plasma", "w_PhotonLauncher": "shot.plasma", "w_PlasmaSniper": "shot.railgun",
+                "w_IonPulseGun": "shot.pulse", "w_LaserRepeater": "shot.pulse", "w_ArcRifle": "shot.pulse",
+                "w_Flamethrower": "shot.flame", "w_CarpetBomb": "shot.artillery" },
     "byType": { "rapid": "shot.autocannon", "projectile": "shot.cannon", "enemy": "shot.turret",
                 "missile": "shot.missile", "homing": "shot.missile", "laser": "shot.laser", "beam": "shot.laser",
                 "melee": "melee.swing", "contact": "melee.swing" },

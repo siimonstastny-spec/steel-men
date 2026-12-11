@@ -6,6 +6,7 @@
 import { getCosmetics, getProgress, updateProgress } from '../core/Profile.js';
 import { loadLoadoutData } from '../loadout/data.js';
 import { ensureStarted } from '../loadout/progress.js';
+import { modelTypeOf } from '../loadout/catalog.js';   // [C63]
 import { loadCosmeticCatalog } from '../cosmetics/data.js';
 import { repairProgressCosmetics } from '../cosmetics/loadout.js';
 
@@ -16,7 +17,9 @@ let data = null;       // the same, once resolved
  *  Resolves to { catalog, missions, problems, balance, progression, cosmetics } */
 export function ensureHangarData() {
   ready ??= loadLoadoutData().then(async (d) => {
-    const cosmetics = await loadCosmeticCatalog({ factionIds: d.catalog.factionIds });
+    // [C63] faction -> mech model type: an item with variants (skull) is offered only where the type has one
+    const factionModels = Object.fromEntries(d.catalog.factionIds.map((f) => [f, modelTypeOf(d.catalog, f)]));
+    const cosmetics = await loadCosmeticCatalog({ factionIds: d.catalog.factionIds, factionModels });
     updateProgress((p) => {
       ensureStarted(p, d.catalog);
       repairProgressCosmetics(p, cosmetics, getCosmetics().owned);   // [C18]

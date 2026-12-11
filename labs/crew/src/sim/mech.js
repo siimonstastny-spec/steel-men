@@ -11,8 +11,11 @@
 //     aimPitch: pitch target (rad, positive = up), fireLeft: bool, fireRight: bool, centerTorso: bool,
 //     lockTarget: bool (lock button held; a press starts / cancels a lock, lock.js), lockIndex: mech index to lock
 //     (a tapped enemy) or -1 = the one nearest to the crosshair,
-//     energy: { shield, weapons, move } reactor split (any non-negative numbers, normalised; energy.js) }
+//     energy: { shield, weapons, move } reactor split (any non-negative numbers, normalised; energy.js),
+//     service: bool (C60, Defense: button held; a press starts / ends the service at the building, service.js) }
 //   Trigger flags are named by MECH_SHAPE.mounts[].trigger (new mounts may add flags).
+// C60 service (mech.servicing, set only by service.js): the legs stand (no throttle / side step / sprint), the triggers
+// are ignored (no shot, blow or beam), legs and torso still turn on the spot.
 // Out-of-range or non-numeric values are clamped / zeroed (a command may come from the network).
 // State keeps the torso as `twist` relative to the legs (world torso yaw = legYaw + twist).
 
@@ -33,7 +36,7 @@ const EVEN = 1 / ENERGY_SHARES;
 /** A neutral command object (reuse one per source; fields are overwritten every tick) */
 export const createCommand = () => ({
   throttle: 0, turn: 0, strafe: 0, legsAlign: false, sprint: false, aimYaw: 0, aimPitch: 0,
-  fireLeft: false, fireRight: false, centerTorso: false, lockTarget: false, lockIndex: -1,
+  fireLeft: false, fireRight: false, centerTorso: false, lockTarget: false, lockIndex: -1, service: false,
   energy: { shield: EVEN, weapons: EVEN, move: EVEN },
 });
 
@@ -42,7 +45,7 @@ export function clearCommand(cmd) {
   cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.legsAlign = false; cmd.sprint = false;
   cmd.aimYaw = 0; cmd.aimPitch = 0;
   cmd.fireLeft = false; cmd.fireRight = false; cmd.centerTorso = false;
-  cmd.lockTarget = false; cmd.lockIndex = -1;
+  cmd.lockTarget = false; cmd.lockIndex = -1; cmd.service = false;
   if (!cmd.energy) cmd.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
   cmd.energy.shield = EVEN; cmd.energy.weapons = EVEN; cmd.energy.move = EVEN;
 }
@@ -128,8 +131,26 @@ export function createMech(spawn, index) {
       partsLost: 0, monsterKillsMelee: 0,   // [C33]
     },
     protect: 0,           // block C24: s of damage protection left after a respawn (damage.js ignores hits meanwhile)
+    // block C60 (Defense): armsBreak = the world's rule armBreaks (an arm at 0 HP stays on the mech, damage.js
+    // partPresent; set once by ArenaSim, constant); servicing = in the service at the building (service.js);
+    // serviceHeld = the command's service button last tick (a press = held now, not last tick)
+    armsBreak: false,
+    servicing: false,
+    serviceHeld: false,
   };
   return m;
+}
+
+/**
+ * The weapon state of an arm as after a respawn: attached, full magazine, no reload, lowered (resetMech; C60: a broken
+ * arm brought back by the service)
+ */
+export function resetArm(a) {
+  a.alive = true;
+  a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0; restartRefill(a);   // [C54]
+  a.trigger = false; a.dryLatched = false; a.firedTick = -1;
+  a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
+  a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
 }
 
 /** Zeroes a mech's round statistics */
@@ -173,13 +194,8 @@ export function resetMech(m, keepStats = false) {
   m.lastHitTick = -1;
   m.lastHitBy = -1;
   m.protect = 0;
-  for (const a of m.arms) {
-    a.alive = true;
-    a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0; restartRefill(a);   // [C54]
-    a.trigger = false; a.dryLatched = false; a.firedTick = -1;
-    a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
-    a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
-  }
+  m.servicing = false; m.serviceHeld = false;   // C60: a respawn / new round ends any service
+  for (let i = 0; i < m.arms.length; i++) resetArm(m.arms[i]);
   resetLock(m);
   if (!keepStats) resetMechStats(m.stats);
   updateFrames(m);   // energy / shield: energy.js resetEnergy (needs the world, called by ArenaSim.reset)
@@ -255,13 +271,15 @@ export function stepMechBody(sim, p, cmd, dt) {
     return;
   }
 
-  const throttle = clamp(num(cmd.throttle), -1, 1);
+  // C60: in the service the mech stands - throttle, side step and sprint are ignored, turning on the spot goes through
+  const standing = p.servicing === true;
+  const throttle = standing ? 0 : clamp(num(cmd.throttle), -1, 1);
   const turn = clamp(num(cmd.turn), -1, 1);
-  const strafe = clamp(num(cmd.strafe), -1, 1);
+  const strafe = standing ? 0 : clamp(num(cmd.strafe), -1, 1);
   p.throttle = throttle;
   p.turn = turn;
   p.strafe = strafe;
-  p.sprinting = cmd.sprint === true && throttle > 0 && p.mobility > 0;
+  p.sprinting = !standing && cmd.sprint === true && throttle > 0 && p.mobility > 0;
   stepEnergy(sim, p, cmd, dt);   // reactor split -> move / weapons / shield factors
 
   // legs: speed towards the throttle target (accelerate / brake), turning slower at speed and with damaged legs;
@@ -392,8 +410,9 @@ export function stepMechWeapons(sim, p, cmd, dt) {
   for (let ai = 0; ai < p.arms.length; ai++) {
     const arm = p.arms[ai];
     const w = arm.weapon;
-    if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off
-    arm.trigger = arm.alive && cmd[arm.mount.trigger] === true;
+    if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off / broke
+    arm.trigger = arm.alive && !p.servicing && cmd[arm.mount.trigger] === true;   // C60: no attack in the service
+    if (p.servicing) { arm.raiseShot = false; arm.swingTimer = -1; }   // C60: a committed shot / blow is dropped
     if (!arm.alive) {   // a shot-off laser arm stops its beam, a pending blow is lost
       arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; restartRefill(arm);   // [C54]
       beamOff(sim, p, arm);

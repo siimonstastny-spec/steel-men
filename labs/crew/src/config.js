@@ -21,3 +21,4 @@ export * from './config/achievements.js'; // [C33] achievements (data, facts, to
 export * from './config/ui.js';
 export * from './config/maps.js';    // [C28] big maps: planets, procedural ground, map world, layout checks
 export * from './config/tester.js';  // [TM2] tester mode: recording, storage, format constants
+export * from './config/anim.js';    // [C57] mech animation (src/anim): data path, view constants, node names, dev pages

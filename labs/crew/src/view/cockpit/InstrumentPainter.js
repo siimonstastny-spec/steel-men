@@ -30,6 +30,7 @@ import { LOCK, lockWeapon } from '../../sim/lock.js';
 import { MONSTER_LOCK } from '../../sim/monsterRef.js';
 import { COCKPIT_CAMO_FIGURE, COCKPIT_CAPSULE, COCKPIT_HEAVY, COCKPIT_SHIELD, DEFENSE_HUD } from '../../config.js';
 import { openPortalMask, portalIsOpen } from '../portalState.js';
+import { isArmBroken, PART_STATE_BROKEN, weaponLostKey } from '../armState.js';   // [C60] Defense: broken arm != shot off
 import { armorShare, camoFigurePath, litOf, missileReadout } from './hudValues.js';
 import {
   drawHeavyDigit, drawHeavyHammer, drawHeavyHeat, drawHeavyMech, drawHeavyRadar, heavyArms,
@@ -107,7 +108,7 @@ export class InstrumentPainter {
     this.text = {
       heat: t('arena.hud.heat'), overheat: t('arena.hud.overheat'), shield: t('arena.energy.shield'),
       weapons: t('arena.energy.weapons'), move: t('arena.energy.move'), lock: LOCK_KEYS.map((k) => t(k)),
-      lost: t('arena.hud.weaponDestroyed'), reloading: t('arena.hud.reloading'),   // [C32] mask weapons screen
+      lost: t(weaponLostKey(sim.player)), reloading: t('arena.hud.reloading'),   // [C32] mask weapons screen; [C60 QA] broken
     };
     this.hasLock = lockWeapon(sim.player) !== null;
     const capCurve = sim.world.energy.shieldCapacity;
@@ -443,6 +444,7 @@ export class InstrumentPainter {
   }
 
   partStateOf(p, i) {
+    if (p.armsBreak === true && isArmBroken(p, i)) return PART_STATE_BROKEN;   // [C60] kept on, not working
     const share = p.partHp[i] / p.def.parts[i].hp;
     return share <= 0 ? 3 : share < this.hud.partCriticalBelow ? 2 : share < this.hud.partDamagedBelow ? 1 : 0;
   }
@@ -680,7 +682,9 @@ export class InstrumentPainter {
     const parts = this.sim.player.def.parts;
     for (let i = 0; i < parts.length; i++) {
       const b = parts[i].box;
-      ctx.fillStyle = c.partColors[Math.max(0, this.partState[i])];
+      const st = this.partState[i];
+      ctx.fillStyle = st === PART_STATE_BROKEN ? DEFENSE_HUD.service.armBrokenColor   // [C60]
+        : c.partColors[Math.max(0, st)];
       ctx.fillRect(x0 + (b[0] - sm.minX) * k, y0 + (sm.maxY - b[4]) * k,
         Math.max(1, (b[3] - b[0]) * k - 1), Math.max(1, (b[4] - b[1]) * k - 1));
     }
@@ -1211,7 +1215,8 @@ export class InstrumentPainter {
     for (let i = 0; i < parts.length; i++) {
       const b = parts[i].box;
       const st = this.partState[i];
-      const color = st <= 0 ? sc.glow : st === 1 ? sc.hot : st === 2 ? sc.red : sc.off;
+      const color = st === PART_STATE_BROKEN ? DEFENSE_HUD.service.armBrokenColor   // [C60] broken arm
+        : st <= 0 ? sc.glow : st === 1 ? sc.hot : st === 2 ? sc.red : sc.off;
       const x = x0 + (b[0] - sm.minX) * k, y = y0 + (sm.maxY - b[4]) * k;
       const w = Math.max(1, (b[3] - b[0]) * k - 1), h = Math.max(1, (b[4] - b[1]) * k - 1);
       ctx.globalAlpha = M.fillAlpha;

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – announcer test (dev)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8e0; }
+    #hud-host { position: relative; width: 800px; height: 360px; margin-top: 12px; background: #2a2e32; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <p>Block C59: announcer and HUD alerts without the Web Audio API (fake audio + fake clock): simulation events / state ->
+    alert ids for the own mech (queue, priority, cooldown, armour hysteresis, a spectator gets nothing personal), the data
+    (classes, earcons in data/sounds.json, Crew lines in tools/crew-voice-lines.json), every WAV for both voices, the i18n
+    keys cs / en, smoke of HudAlerts (strips, banner, marks). Open through the local server (port 8090). Last line: ALL OK.</p>
+  <pre id="out">running…</pre>
+  <div id="hud-host" class="smc-hud"></div>
+  <script type="module" src="./announcer-test.js"></script>
+</body>
+</html>

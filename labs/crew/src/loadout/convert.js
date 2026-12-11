@@ -43,6 +43,10 @@ export function loadoutToMech(catalog, loadout) {
     legAlignRateDeg: r2((base.legAlignRateDeg ?? s.turn) * s.turnFactor),
     coolingFactor: s.cooling,        // x the heat dissipation in the simulation (block C8)
     model: s.model,
+    // [C62] the loadout's part ids: which V2 parts the views draw (src/view/assets/mechModelKey.js); the simulation never
+    // reads it. Built from the same loadout on every peer, so the network data fingerprint stays equal on both sides.
+    // (named modelLoadout, not modelParts: MECH_VIEW.modelParts is the sim part -> model part map of the views)
+    modelLoadout: { legs: loadout.legs, torso: loadout.torso, armL: loadout.armL, armR: loadout.armR },
     weapons: ids,
   };
   // shield arms (block C8, from summarize: the arm's HP split into the part and the shield): [left, right] =

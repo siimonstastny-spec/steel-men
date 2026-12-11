@@ -9,7 +9,7 @@ import { ActionState, ENERGY_PRESET_ACTIONS } from './ActionState.js';
 
 const MOUSE_PREFIX = 'Mouse';
 const ACTIONS = ['moveForward', 'moveBack', 'turnLeft', 'turnRight', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'pause',
-  'lockTarget', 'freeCursor', ...Object.keys(ENERGY_PRESET_ACTIONS)];
+  'lockTarget', 'freeCursor', 'service', ...Object.keys(ENERGY_PRESET_ACTIONS)];   // [C60] service (held + latch)
 
 export class KeyboardMouseSource {
   /**
@@ -121,6 +121,7 @@ export class KeyboardMouseSource {
       else if (a === 'fireLeft') s.fireLeftPressed = true;
       else if (a === 'fireRight') s.fireRightPressed = true;
       else if (a === 'lockTarget') s.lockPressed = true;
+      else if (a === 'service') s.servicePressed = true;   // [C60]
       else if (a === 'freeCursor') { s.freeCursor = true; this.toggleCursor(); }
       else if (a in ENERGY_PRESET_ACTIONS) s.energyPreset = ENERGY_PRESET_ACTIONS[a];
     }
@@ -160,6 +161,7 @@ export class KeyboardMouseSource {
     s.fireLeft = h.fireLeft > 0;
     s.fireRight = h.fireRight > 0;
     s.lockTarget = h.lockTarget > 0;
+    s.service = h.service > 0;   // [C60]
   }
 
   setEnabled(on) {

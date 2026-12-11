@@ -67,7 +67,7 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
     const rz = z0 - m.z;
     const parts = def.parts;
     for (let pi = 0; pi < parts.length; pi++) {
-      if (!partPresent(m, pi)) continue;            // an arm shot off is gone
+      if (!partPresent(m, pi)) continue;            // an arm shot off is gone (C60: a broken one stays, Defense)
       const part = parts[pi];
       const c = part.torsoFrame ? m.torsoCos : m.legCos;
       const s = part.torsoFrame ? m.torsoSin : m.legSin;
@@ -83,29 +83,103 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
 }
 
 /**
- * Block C24: living monsters of the Defense mode (not the caster's team) as upright boxes (radius x height, axis
- * aligned - cheap and close enough for small bodies); hit.index = pool slot, hit.zone = 0
+ * Block C61: centre (out.x / y / z, metres) and radius (out.r) of weak spot k of monster m: the spot of its type
+ * (world.defense.types[m.type].weakSpots, shares of the radius / height) in the REST pose, x the tier's size, turned by
+ * m.yaw (as the view's root: yaw 0 faces -Z, +X = its right). Shared by testMonsters and the debug view (MonstersView).
  */
-function testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit) {
+export function weakSpotCenter(m, type, tier, k, out) {
+  const s = type.weakSpots[k];
+  const size = tier ? tier.size : 1;
+  const lx = s.x * m.radius * size;
+  const lz = s.z * m.radius * size;
+  const c = Math.cos(m.yaw);
+  const sn = Math.sin(m.yaw);
+  out.x = m.x + lx * c + lz * sn;
+  out.z = m.z - lx * sn + lz * c;
+  out.y = s.y * m.height * size;
+  out.r = s.r * m.height * size;
+  return out;
+}
+
+/** Entry t in [0, tMax] of the segment (its line beyond t = 1 when tMax > 1) into the ball (0 = starts inside), -1 = misses */
+function segmentSphere(x0, y0, z0, dx, dy, dz, cx, cy, cz, r, tMax) {
+  const fx = x0 - cx, fy = y0 - cy, fz = z0 - cz;
+  const c = fx * fx + fy * fy + fz * fz - r * r;
+  if (c <= 0) return 0;
+  const b = fx * dx + fy * dy + fz * dz;
+  const a = dx * dx + dy * dy + dz * dz;
+  if (b >= 0 || a <= 0) return -1;              // pointing away
+  const disc = b * b - a * c;
+  if (disc < 0) return -1;
+  const t = (-b - Math.sqrt(disc)) / a;
+  return t <= tMax ? t : -1;
+}
+
+const _spot = { x: 0, y: 0, z: 0, r: 0 };
+
+/**
+ * Block C24: living monsters of the Defense mode (not the caster's team) as upright boxes (radius x height, axis
+ * aligned - cheap and close enough for small bodies); hit.index = pool slot, hit.zone = 0 (body).
+ * Block C61: plus the balls of the type's weak spots (weakSpotCenter); a weak spot hit -> hit.zone = 1 + spot index.
+ * The box is only a coarse hull (most heads sit inside it), so "nearest t wins" would hide them: a ball the segment hits
+ * wins over its own monster's box when it is reached first OR before the segment passes the monster's vertical axis
+ * (the near half: a head seen from the front, the spitter's sac from behind / above; a spot on the far side stays
+ * hidden behind the body). Against other monsters / walls the monster's order is its box entry (the weak spot lies
+ * inside / behind its own box).
+ * C61 review: ahead = the segment is one tick of a flying projectile that goes on (castSegment `ahead`). Such a short
+ * segment can enter the box and end before it reaches a head inside it - the box would win and the head shot be lost.
+ * With ahead, a winning ball is looked for along the segment's line beyond its end too, but only for a monster whose box
+ * the segment entered (tb in [0, 1]): the hit is reported at the ball (hit.t > 1, at most the box-to-head gap, a few
+ * metres inside the monster's own body - no wall / ground can lie there). Beams, melee and sight casts (ahead false)
+ * keep their end: a strike that reaches the body but not the head hits the body.
+ */
+function testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit, ahead) {
   const pool = sim.monsters;
   if (!pool || pool.team === team) return;
+  const def = sim.world.defense;
   const list = pool.list;
+  const len2 = dx * dx + dz * dz;
+  let best = hit.t;   // order of the nearest hit so far (a monster: its box entry when a ball wins inside the box)
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
     if (!m.alive) continue;
     const r = m.radius;
-    if (segDist2(m.x, m.z, x0, z0, dx, dz) > r * r * 2) continue;   // outside the box's ground circle (corner = r * sqrt 2)
-    const t = segmentAabb(x0, y0, z0, dx, dy, dz, m.x - r, 0, m.z - r, m.x + r, m.height, m.z + r);
-    if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.MONSTER; hit.index = i; hit.zone = 0; }
+    const type = def.types[m.type];
+    const tier = def.tiers[m.tier];
+    const spots = type.weakSpots;
+    const wb = spots.length > 0 ? type.weakBound * (tier ? tier.size : 1) : 0;
+    const reach2 = wb * wb > r * r * 2 ? wb * wb : r * r * 2;   // the box's ground circle (corner = r * sqrt 2) or the spots'
+    if (segDist2(m.x, m.z, x0, z0, dx, dz) > reach2) continue;
+    const tb = segmentAabb(x0, y0, z0, dx, dy, dz, m.x - r, 0, m.z - r, m.x + r, m.height, m.z + r);
+    const tMax = ahead && tb >= 0 ? Infinity : 1;   // look past the end only once the segment is inside this box
+    let tw = -1;
+    let zone = 0;
+    for (let k = 0; k < spots.length; k++) {
+      weakSpotCenter(m, type, tier, k, _spot);
+      const ts = segmentSphere(x0, y0, z0, dx, dy, dz, _spot.x, _spot.y, _spot.z, _spot.r, tMax);
+      if (ts >= 0 && (tw < 0 || ts < tw)) { tw = ts; zone = 1 + k; }
+    }
+    let t = tb;
+    let order = tb;
+    if (tw >= 0) {
+      // t where the segment's ground projection passes closest to the monster's axis (a vertical segment: always near)
+      const ta = len2 > 0 ? ((m.x - x0) * dx + (m.z - z0) * dz) / len2 : Infinity;
+      if (tw <= 1 && (tb < 0 || tw <= tb || tw <= ta)) { t = tw; order = tb >= 0 && tb < tw ? tb : tw; }
+      else if (tw > 1 && tw <= ta) { t = tw; order = tb; }   // ahead: the head lies beyond this tick's end (tb in [0, 1])
+      else zone = 0;
+    }
+    if (order >= 0 && order < best) { best = order; hit.t = t; hit.surface = SURFACE.MONSTER; hit.index = i; hit.zone = zone; }
   }
 }
 
 /**
  * Casts the segment (x0,y0,z0) -> (x1,y1,z1) for a caster of `team` (TEAM.NONE = static world only). Fills `hit` with
  * the nearest hit: t in [0, 1] along the segment, surface (SURFACE.*; NONE = nothing hit, t = 1), index (box / target /
- * mech index / monster slot), zone (target zone / mech part index), x / y / z (point). Returns true when something was hit.
+ * mech index / monster slot), zone (target zone / mech part index / monster: 0 body, 1 + k weak spot k), x / y / z (point). Returns true when something was hit.
+ * ahead (C61) = one tick of a flying projectile: a monster weak spot behind this tick's end inside the box it entered is
+ * hit now (hit.t may then exceed 1, see testMonsters). Only projectiles.js passes true.
  */
-export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit) {
+export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit, ahead = false) {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const dz = z1 - z0;
@@ -121,7 +195,7 @@ export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit) {
   if (team >= 0) {
     testTargets(sim, x0, y0, z0, dx, dy, dz, team, hit);
     testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit);
-    testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit);
+    testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit, ahead);
   }
   hit.x = x0 + dx * hit.t;
   hit.y = y0 + dy * hit.t;

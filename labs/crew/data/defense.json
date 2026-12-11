@@ -1,17 +1,19 @@
 {
   "_comment": "STEEL MEN: Crew - Defense mode (block C24): monsters (enslaved races of the Tyrants, docs/lore.md), their tiers, waves, bosses, the building (core) and mech respawn. Units: metres, seconds, degrees (converted to radians by the simulation), HP, shares. Loaded by Arena.js / the tests as balance.defense (src/sim/defenseWorld.js prepares it). Rules that are not balance (flow field grid, separation, AI tuning) live in src/config/arena.js ARENA_DEFENSE.",
   "monsters": {
-    "_comment": "Monster types (id = key). hp, speed m/s (a mech walks 11), radius / height m (hit box and collision; the view scales its shape to them; block C31: sized so the cockpit (eye 8 m, aim at most 20 degrees down, consoles at the bottom of the screen) shows at least the upper half of a melee monster with its raised arm when it strikes from its reach - calculation in docs/notes/c24-defense-sim.md, section C31; radius, attack range and aggro grew with the height), turnRateDeg per second, aggroRange m = a mech this close becomes the target instead of the building, aggroLose m = the mech target is dropped beyond this; a mech that hits the monster becomes its target too (while within aggroLose). heavy = pushes mechs aside instead of being pushed. boss = a boss type (waves.boss). attack: kind melee | acid | plasma (acid / plasma = a projectile), damage per hit, range m (melee: from the monster's edge to the mech's edge; ranged: centre to centre), windup s (visible wind-up, damage only after it), recover s (helpless after the strike), arcDeg = full arc in front that the strike covers, area = hits every mech (and the building) in reach and arc instead of only its target, projectileSpeed m/s (ranged), shieldDrain = share of the damage an arm shield loses when it blocks the attack (blocked attacks never hurt the mech; 0 = the shield keeps its HP). view = look key for block C25 (family of shapes, scale = size relative to the thrall (look proportion only; the real size in metres is radius / height), colour). xp / credits = reward per kill (x the tier's reward, read by block C26).",
+    "_comment": "Monster types (id = key). hp, speed m/s (a mech walks 11), radius / height m (hit box and collision; the view scales its shape to them; block C31: sized so the cockpit (eye 8 m, aim at most 20 degrees down, consoles at the bottom of the screen) shows at least the upper half of a melee monster with its raised arm when it strikes from its reach - calculation in docs/notes/c24-defense-sim.md, section C31; radius, attack range and aggro grew with the height), turnRateDeg per second, aggroRange m = a mech this close becomes the target instead of the building, aggroLose m = the mech target is dropped beyond this; a mech that hits the monster becomes its target too (while within aggroLose). heavy = pushes mechs aside instead of being pushed. boss = a boss type (waves.boss). attack: kind melee | acid | plasma (acid / plasma = a projectile), damage per hit, range m (melee: from the monster's edge to the mech's edge; ranged: centre to centre), windup s (visible wind-up, damage only after it), recover s (helpless after the strike), arcDeg = full arc in front that the strike covers, area = hits every mech (and the building) in reach and arc instead of only its target, projectileSpeed m/s (ranged), shieldDrain = share of the damage an arm shield loses when it blocks the attack (blocked attacks never hurt the mech; 0 = the shield keeps its HP). view = look key for block C25 (family of shapes, scale = size relative to the thrall (look proportion only; the real size in metres is radius / height), colour). xp / credits = reward per kill (x the tier's reward, read by block C26). weakSpots (block C61, user decision 2026-12-10): weak spots as balls in the monster's REST pose, turned with its yaw (the simulation does not follow the animation); a shot / beam / missile direct hit / melee strike that hits one does x weakSpot.damageMul (below) - splash without a hit point never does. at = centre [x, y, z]: y = share of the height, x / z = share of the radius (front = -Z, +X = the monster's right as src/view/assets/monsterShapes.js), r = ball radius as a share of the height; all x the tier's size (tiers.list[].size). Optional mul = own multiplier of that spot instead of weakSpot.damageMul (prepared, unused). Missing / empty = no weak spot. Today's values = the head part (spitter: the green acid sac) of the family in monsterShapes.js: at = part centre with x / z / footprint (the view stretches the shape sideways by radius / height / footprint, unclamped for every type today), r = the part's largest half axis x 1.15 (reserve for the walk lean / bob; caster: 0.115 so the glowing third eye counts too). How to redo them for a new model: docs/notes/c61-weak-spots.md; dev/weakspot-test.html checks them against the shapes.",
     "thrall": {
       "hp": 60, "speed": 6, "radius": 3.8, "height": 8.5, "turnRateDeg": 240, "aggroRange": 39, "aggroLose": 59,
       "attack": { "kind": "melee", "damage": 15, "range": 6.6, "windup": 0.7, "recover": 0.8, "arcDeg": 100, "shieldDrain": 0 },
       "view": { "family": "crawler", "scale": 1, "color": "#8a6a5a" },
+      "weakSpots": [{ "at": [0.119, 0.71, -0.714], "r": 0.135 }],
       "xp": 4, "credits": 1
     },
     "runner": {
       "hp": 32, "speed": 10, "radius": 3.4, "height": 7, "turnRateDeg": 320, "aggroRange": 47, "aggroLose": 69,
       "attack": { "kind": "melee", "damage": 10, "range": 6.4, "windup": 0.55, "recover": 0.7, "arcDeg": 90, "shieldDrain": 0 },
       "view": { "family": "hound", "scale": 0.82, "color": "#9a8a4a" },
+      "weakSpots": [{ "at": [0, 0.64, -1.12], "r": 0.168 }],
       "xp": 3, "credits": 1
     },
     "brute": {
@@ -19,18 +21,21 @@
       "heavy": true,
       "attack": { "kind": "melee", "damage": 40, "range": 7.4, "windup": 1.0, "recover": 1.1, "arcDeg": 110, "shieldDrain": 0 },
       "view": { "family": "ogre", "scale": 1.24, "color": "#6a5a7a" },
+      "weakSpots": [{ "at": [0, 0.82, -0.4], "r": 0.103 }],
       "xp": 12, "credits": 3
     },
     "spitter": {
       "hp": 70, "speed": 5, "radius": 3.4, "height": 7.5, "turnRateDeg": 200, "aggroRange": 48, "aggroLose": 66,
       "attack": { "kind": "acid", "damage": 18, "range": 44, "windup": 0.9, "recover": 1.6, "arcDeg": 30, "projectileSpeed": 38, "shieldDrain": 0 },
       "view": { "family": "spitter", "scale": 0.88, "color": "#6a9a4a" },
+      "weakSpots": [{ "at": [0.067, 0.68, 0.4], "r": 0.255 }],
       "xp": 8, "credits": 2
     },
     "plasma": {
       "hp": 90, "speed": 5, "radius": 3.2, "height": 8.5, "turnRateDeg": 200, "aggroRange": 56, "aggroLose": 72,
       "attack": { "kind": "plasma", "damage": 26, "range": 60, "windup": 1.1, "recover": 1.8, "arcDeg": 30, "projectileSpeed": 70, "shieldDrain": 0 },
       "view": { "family": "caster", "scale": 1, "color": "#4a7aaa" },
+      "weakSpots": [{ "at": [0, 0.9, -0.105], "r": 0.115 }],
       "xp": 10, "credits": 3
     },
     "tyrant_warden": {
@@ -38,26 +43,31 @@
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 70, "range": 11, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
       "view": { "family": "tyrant", "scale": 2.59, "color": "#aa4a3a" },
+      "weakSpots": [{ "at": [0, 0.88, -0.086], "r": 0.085 }],
       "xp": 150, "credits": 40
     }
   },
   "tiers": {
-    "_comment": "Look and strength steps by wave: a monster of wave w gets the highest tier whose fromWave <= w (or one lower at waves.lowerTierChance). hp / damage / speed = multipliers on the type, reward = multiplier on xp / credits, view = look variant for block C25 (other colours / spikes / size).",
+    "_comment": "Look and strength steps by wave: a monster of wave w gets the highest tier whose fromWave <= w (or one lower at waves.lowerTierChance). hp / damage / speed = multipliers on the type, reward = multiplier on xp / credits, view = look variant for block C25 (other colours / spikes / size). size (block C61) = drawn size of the tier: the simulation moves / grows the weak spots by it (the body hit box does not grow); MUST equal src/config/arena.js DEFENSE_VIEW.tiers.<view>.size (dev/weakspot-test.html checks it; missing = 1).",
     "list": [
-      { "fromWave": 1, "hp": 1, "damage": 1, "speed": 1, "reward": 1, "view": "t1" },
-      { "fromWave": 4, "hp": 1.25, "damage": 1.1, "speed": 1, "reward": 1.3, "view": "t2" },
-      { "fromWave": 8, "hp": 1.6, "damage": 1.25, "speed": 1.05, "reward": 1.7, "view": "t3" },
-      { "fromWave": 13, "hp": 2.1, "damage": 1.45, "speed": 1.1, "reward": 2.2, "view": "t4" },
-      { "fromWave": 19, "hp": 2.8, "damage": 1.7, "speed": 1.15, "reward": 3, "view": "t5" }
+      { "fromWave": 1, "hp": 1, "damage": 1, "speed": 1, "reward": 1, "view": "t1", "size": 1 },
+      { "fromWave": 4, "hp": 1.25, "damage": 1.1, "speed": 1, "reward": 1.3, "view": "t2", "size": 1.04 },
+      { "fromWave": 8, "hp": 1.6, "damage": 1.25, "speed": 1.05, "reward": 1.7, "view": "t3", "size": 1.08 },
+      { "fromWave": 13, "hp": 2.1, "damage": 1.45, "speed": 1.1, "reward": 2.2, "view": "t4", "size": 1.12 },
+      { "fromWave": 19, "hp": 2.8, "damage": 1.7, "speed": 1.15, "reward": 3, "view": "t5", "size": 1.18 }
     ]
   },
+  "weakSpot": {
+    "_comment": "Block C61 (user decision 2026-12-10): a hit on a monster's weak spot (monsters.<id>.weakSpots) takes damageMul x the damage (THE one value to tune; a spot's own mul wins). The HP actually taken counts in the stats as any hit.",
+    "damageMul": 2
+  },
   "waves": {
-    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave. spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). hpByMechs (C48 balance after C54): common monsters' HP x hpByMechs[mechs - 1] (beyond the list its last value; missing = x 1) - maxAlive caps how many fight at once, so with more defenders each faces fewer per head (C54 refill: 4 bots held Předpolí to wave 13, target 8-11; a linear x (1 + 0.1 x (mechs - 1)) gave 2 bots wave 10 (target 6-9) and 4 bots 8, so every team of 2+ gets the same x 1.2); the boss has boss.hpPerExtraMech. lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
+    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave (C60, user decision 2026-12-10: break 10 -> 16 s so there is time for the service at the building; the break itself repairs nothing). spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). hpByMechs (C48 balance after C54): common monsters' HP x hpByMechs[mechs - 1] (beyond the list its last value; missing = x 1) - maxAlive caps how many fight at once, so with more defenders each faces fewer per head (C54 refill: 4 bots held Předpolí to wave 13, target 8-11; a linear x (1 + 0.1 x (mechs - 1)) gave 2 bots wave 10 (target 6-9) and 4 bots 8, so every team of 2+ gets the same x 1.2); the boss has boss.hpPerExtraMech. lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
     "first": 6,
     "perWave": 2.5,
     "perExtraMech": 1,
     "firstBreak": 15,
-    "break": 10,
+    "break": 16,
     "spawnInterval": 0.45,
     "maxAlive": 40,
     "hpPerWave": 0.06,
@@ -100,6 +110,17 @@
     "easy": { "hp": 0.75, "damage": 0.7 },
     "medium": { "hp": 1, "damage": 1 },
     "hard": { "hp": 1.35, "damage": 1.3 }
+  },
+  "damage": {
+    "_comment": "Block C60 (user decision 2026-12-10, docs/bank_napadu/oprava-v-boji.md): mode rules of part damage. armBreaks = an arm at 0 HP does not fall off, it breaks: it stays on the mech (still takes hits, all of them go on to the torso), its weapon stops until the service brings it back. Missing / false = the arm falls off as in the PvP modes (Battle, network matches keep that).",
+    "armBreaks": true
+  },
+  "service": {
+    "_comment": "Block C60: service at the building. A living mech within radius m of the building's footprint (its edge, data/arenas/<id>.json core w / d or core above) starts the service with the action `service` (only when something needs repair) and ends it with the same action; it also ends when everything is repaired up to cap, when the mech is destroyed, when the round ends and when the mech is pushed out of the zone (SERVICE_END.ZONE, e.g. shoved by a heavy monster). While servicing the mech stands (no walking, side steps, sprint), does not fire, may only turn the legs and torso on the spot; hits do not interrupt it. Every part gains rate x its max HP per second up to cap x max; a broken arm works again (weapon as after a respawn: full magazine) once it reaches armUsableAt x max; an arm shield is repaired the same way (rate x its max up to cap) once its arm is usable again. A map may override the radius with serviceZone { radius } in data/arenas/<id>.json. The allied bots' service thresholds are rules, not data: ARENA_DEFENSE.ai.serviceHpBelow / serviceGoalDistance (src/config/arena.js).",
+    "radius": 14,
+    "rate": 0.1,
+    "cap": 1,
+    "armUsableAt": 0.25
   },
   "respawn": {
     "_comment": "A destroyed mech comes back at the building after base + perDeath x (its earlier deaths) seconds, at most max; then it cannot be damaged for protect seconds.",

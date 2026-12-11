@@ -27,9 +27,36 @@ function need(v, name) {
 }
 const nonNeg = (v, fallback = 0) => (Number.isFinite(v) && v >= 0 ? v : fallback);
 
-function prepareMonster(id, index, t, R) {
+/**
+ * Block C61: weak spots of a type (data monsters.<id>.weakSpots) -> [{ x, z (radius shares), y, r (height shares), mul }];
+ * mul = the spot's own multiplier or the global weakSpot.damageMul. A missing / empty list = no weak spot; a broken
+ * entry throws (data error).
+ */
+function prepareWeakSpots(id, list, defaultMul) {
+  if (!Array.isArray(list)) return [];
+  const spots = [];
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    const p = s?.at;
+    if (!Array.isArray(p) || p.length < 3 || !p.every(Number.isFinite) || !(Number.isFinite(s.r) && s.r > 0)) {
+      throw new Error(`defense: monsters.${id}.weakSpots[${i}] needs at [x, y, z] and r > 0`);
+    }
+    spots.push({ x: p[0], y: p[1], z: p[2], r: s.r, mul: Number.isFinite(s.mul) && s.mul > 0 ? s.mul : defaultMul });
+  }
+  return spots;
+}
+
+/** Horizontal reach (m, tier size 1) of a type's weak spots from its centre: the raycast's early rejection circle */
+function weakSpotBound(spots, radius, height) {
+  let b = 0;
+  for (const s of spots) b = Math.max(b, Math.hypot(s.x, s.z) * radius + s.r * height);
+  return b;
+}
+
+function prepareMonster(id, index, t, R, weakMul) {
   if (!t || typeof t !== 'object') throw new Error(`defense: monster "${id}" is not an object`);
   const at = t.attack ?? {};
+  const weakSpots = prepareWeakSpots(id, t.weakSpots, weakMul);
   const kind = at.kind === MONSTER_ATTACK.ACID || at.kind === MONSTER_ATTACK.PLASMA ? at.kind : MONSTER_ATTACK.MELEE;
   const ranged = kind !== MONSTER_ATTACK.MELEE;
   const range = need(at.range, `monsters.${id}.attack.range`);
@@ -63,6 +90,8 @@ function prepareMonster(id, index, t, R) {
       shieldDrain: nonNeg(at.shieldDrain),
     },
     view: t.view && typeof t.view === 'object' ? { ...t.view } : null,   // look key for the view (block C25)
+    weakSpots,                          // C61: [] = no weak spot (raycast.js testMonsters / weakSpotCenter)
+    weakBound: weakSpotBound(weakSpots, t.radius, t.height),
     xp: nonNeg(t.xp),
     credits: nonNeg(t.credits),
   };
@@ -76,6 +105,7 @@ function prepareTiers(list) {
     fromWave: Number.isInteger(t.fromWave) ? t.fromWave : 1,
     hp: mul(t.hp), damage: mul(t.damage), speed: mul(t.speed), reward: mul(t.reward),
     view: typeof t.view === 'string' ? t.view : `t${i + 1}`,
+    size: mul(t.size),                  // C61: drawn size; weak spots scale with it (= DEFENSE_VIEW.tiers.<view>.size)
   })).sort((a, b) => a.fromWave - b.fromWave || a.index - b.index).map((t, i) => ({ ...t, index: i }));
 }
 
@@ -123,6 +153,25 @@ function prepareBoss(b, typeIndex) {
     hpPerBoss: nonNeg(b?.hpPerBoss),
     damagePerBoss: nonNeg(b?.damagePerBoss),
     hpPerExtraMech: nonNeg(b?.hpPerExtraMech),   // C36: boss HP x (1 + this x (defenders - 1))
+  };
+}
+
+/**
+ * C60: service at the building (data service, the arena's serviceZone { radius } overrides the radius) -> { radius,
+ * rate, cap, armUsableAt, hpEps }, null = no service section (no service in this world). hpEps = R.serviceHpEps
+ * (ARENA_DEFENSE: half the snapshot's HP quantum, C60 QA). The bots' thresholds are ARENA_DEFENSE.ai.serviceHpBelow /
+ * serviceGoalDistance (DefenseBrain).
+ */
+function prepareService(s, zone, R) {
+  if (!s || typeof s !== 'object') return null;
+  const radius = Number.isFinite(zone?.radius) && zone.radius > 0 ? zone.radius : need(s.radius, 'service.radius');
+  const cap = clamp(need(s.cap, 'service.cap'), 0, 1);
+  return {
+    radius,
+    rate: need(s.rate, 'service.rate'),
+    cap,
+    armUsableAt: clamp(nonNeg(s.armUsableAt), 0, cap),   // never above the cap (the arm would never come back)
+    hpEps: nonNeg(R?.serviceHpEps),
   };
 }
 
@@ -348,7 +397,7 @@ export function distToBox(x, z, b) {
 /**
  * @param {object} data       balance.defense (data/defense.json)
  * @param {object} a          arena layout (core { x, z, w?, d?, h?, piece?, rot? }, portals [{ x, z, radius, yawDeg }],
- *                            portalOrder? 'data', guardPosts?, waves? - C36: an arena core with w / d / h replaces data core w / d / h,
+ *                            portalOrder? 'data', guardPosts?, waves?, serviceZone? { radius } (C60) - C36: an arena core with w / d / h replaces data core w / d / h,
  *                            piece = its look (map piece id, the view), portalOrder 'data' = portals open in array order,
  *                            waves = keys that replace data waves keys on this map)
  * @param {object[]} obstacles world obstacle boxes: the building's box is appended here (last)
@@ -361,10 +410,12 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
   if (!R) throw new Error('rules: no defense section (ARENA_DEFENSE)');
   const typeIndex = {};
   const types = [];
+  const wm = data.weakSpot?.damageMul;
+  const weakMul = Number.isFinite(wm) && wm > 0 ? wm : 1;   // C61: missing = weak spots do no extra damage
   for (const [id, t] of Object.entries(data.monsters ?? {})) {
     if (id.startsWith('_')) continue;   // _comment
     typeIndex[id] = types.length;
-    types.push(prepareMonster(id, types.length, t, R));
+    types.push(prepareMonster(id, types.length, t, R, weakMul));
   }
   if (types.length === 0) throw new Error('defense: no monsters');
   const tiers = prepareTiers(data.tiers?.list);
@@ -404,6 +455,7 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
     types,
     typeIndex,                          // monster id -> index into types
     difficulty: { id: difficultyId, hp: mul(dd?.hp), damage: mul(dd?.damage) },   // x every monster (missing = 1)
+    weakSpotMul: weakMul,               // C61: data weakSpot.damageMul (each spot carries its own mul too)
     tiers,
     waves,
     boss,
@@ -412,6 +464,8 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
     portalOrderData: a.portalOrder === 'data',   // C36: open the portals in array order (else defense.js portalOrder)
     guardPosts: prepareGuardPosts(a.guardPosts, portals.length, a.id, flow),   // C36: [] = bots use guardDistance
     respawn: { base: nonNeg(r.base), perDeath: nonNeg(r.perDeath), max: nonNeg(r.max, Infinity), protect: nonNeg(r.protect) },
+    armBreaks: data.damage?.armBreaks === true,      // C60: an arm at 0 HP breaks (stays) instead of falling off
+    service: prepareService(data.service, a.serviceZone, R),   // C60: service at the building (null = none)
     flow,
   };
 }

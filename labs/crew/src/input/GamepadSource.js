@@ -1,6 +1,6 @@
 // STEEL MEN: Crew - gamepad input source (standard mapping, polled each frame only while a pad is connected).
 // Left stick: throttle / leg turn; right stick: aim; LT / RT: left / right arm; L3: sprint; Y: centre torso; Start: pause;
-// RB: lock target; D-pad: energy presets (block C4).
+// RB: lock target; D-pad: energy presets (block C4); X: service at the building (block C60, Defense).
 // Button indices and tuning in ARENA_INPUT (config/arena.js).
 
 import { ActionState } from './ActionState.js';
@@ -19,6 +19,7 @@ export class GamepadSource {
     this.prevFireLeft = false;
     this.prevFireRight = false;
     this.prevLock = false;
+    this.prevService = false;   // [C60]
     this.prevPreset = -1;
     this.presetButtons = Object.keys(cfg.gamepad.energyPresets || {}).map(Number);
     this.onConnect = () => { this.connected++; };
@@ -75,6 +76,12 @@ export class GamepadSource {
     s.lockTarget = this.pressed(pad, m.lockTarget);
     if (s.lockTarget && !this.prevLock) s.lockPressed = true;
     this.prevLock = s.lockTarget;
+    // [C60] service (held + press latch)
+    if (m.service !== undefined) {
+      s.service = this.pressed(pad, m.service);
+      if (s.service && !this.prevService) s.servicePressed = true;
+      this.prevService = s.service;
+    }
     let preset = -1;
     for (let i = 0; i < this.presetButtons.length; i++) {
       if (this.pressed(pad, this.presetButtons[i])) { preset = this.presetButtons[i]; break; }
@@ -86,7 +93,9 @@ export class GamepadSource {
   releaseAll() {
     const s = this.state;
     s.moveY = 0; s.turnX = 0; s.sprint = false; s.fireLeft = false; s.fireRight = false; s.lockTarget = false;
+    s.service = false;   // [C60]
     this.prevFireLeft = false; this.prevFireRight = false; this.prevLock = false; this.prevPreset = -1;
+    this.prevService = false;
   }
 
   setEnabled(on) {

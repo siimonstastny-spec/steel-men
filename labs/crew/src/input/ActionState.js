@@ -29,6 +29,10 @@ export class ActionState {
     // block C4 edges: energy preset (balance.energy.presets key or null), release the mouse cursor (PC, no pause)
     this.energyPreset = null;
     this.freeCursor = false;
+    // [C60] service at the building (Defense): held + pressed since the last tick (a tap shorter than a tick still
+    // counts); the simulation starts / ends the service on the press (sim/service.js serviceCommand)
+    this.service = false;
+    this.servicePressed = false;
   }
 
   /** Clears the per-frame parts (aim deltas, edges); held states stay */

@@ -6,7 +6,14 @@
 //   cosmeticFitsFaction(item, 'Y')            // factions null = every faction
 //   cosmeticsFor(cat, { slot: 'head', faction: 'Y' })
 //   cosmeticFit(cat, 'earth', 'head')         // { offset: [x, y, z], scale, rotation: [x, y, z] } (defaults filled in)
-import { COSMETIC_CURRENCIES, COSMETIC_CURRENCY, COSMETIC_FIT_DEFAULT, COSMETIC_LIMITS } from '../config/cosmetics.js';
+//   [C63] cosmeticVariant(item, 'mars')       // { model, kind, replaces, emissive, modelSet } of the mech model type or null
+//
+// [C63] An item may have `variants` per mech model type (data/models.json mechTypes id: earth, venus, mars, mercury), each
+// with its own model (a skin shell made on that type's head). kind: 'mount' (default: a piece on a mount point, fit per type)
+// | 'shell' (a GLB in the coordinates of the torso file, drawn as it is) | 'replace' (a shell that hides the torso meshes named
+// in `replaces`). With opts.factionModels (faction letter -> model type) a faction whose type has no variant is dropped
+// from the item's factions, so the shop / workshop never offer it there.
+import { COSMETIC_CURRENCIES, COSMETIC_CURRENCY, COSMETIC_FIT_DEFAULT, COSMETIC_KINDS, COSMETIC_LIMITS } from '../config/cosmetics.js';
 import { validCosmeticId, validCosmeticSlot } from './shape.js';
 
 const L = COSMETIC_LIMITS;
@@ -15,6 +22,20 @@ const FACTION_RE = /^[A-Z]$/;
 const MODEL_RE = /^[A-Za-z0-9_\-/.]+\.(glb|gltf)$/;
 const PLACEHOLDER_RE = /^[A-Za-z0-9_]{1,32}$/;
 const TAG_RE = /^[a-z0-9_-]{1,24}$/;
+const TYPE_RE = /^[a-z0-9_]{1,32}$/;            // mech model type id
+const NODE_RE = /^[A-Za-z0-9_\-.]{1,64}$/;      // [C63] torso mesh name of `replaces`
+const MODEL_SET_RE = /^[a-z0-9_]{1,16}$/;       // [C63] 'v2' = only on V2 models
+
+/** [C63] variant of a model type: { model, kind, replaces, emissive, modelSet } (frozen) or null when unusable */
+function cleanVariant(v, itemKind) {
+  if (!isObject(v) || typeof v.model !== 'string' || !MODEL_RE.test(v.model)) return null;
+  const kind = COSMETIC_KINDS.includes(v.kind) ? v.kind : itemKind;
+  const replaces = kind === 'replace' && Array.isArray(v.replaces)
+    ? [...new Set(v.replaces.filter((n) => typeof n === 'string' && NODE_RE.test(n)))].slice(0, L.maxReplaces) : [];
+  if (kind === 'replace' && replaces.length === 0) return null;
+  const modelSet = typeof v.modelSet === 'string' && MODEL_SET_RE.test(v.modelSet) ? v.modelSet : null;
+  return Object.freeze({ model: v.model, kind, replaces: Object.freeze(replaces), emissive: v.emissive === true, modelSet });
+}
 
 const vec3 = (v, def) => (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) ? [v[0], v[1], v[2]] : [...def]);
 
@@ -39,13 +60,16 @@ export const emptyCosmeticCatalog = () => ({ slots: [], items: {}, list: [], fit
 
 /**
  * @param {object} raw  parsed data/cosmetics.json
- * @param {{ factionIds?: string[] }} [opts]  known faction letters: an item listing only unknown factions is dropped
+ * @param {{ factionIds?: string[], factionModels?: object }} [opts]  known faction letters: an item listing only unknown
+ *   factions is dropped; [C63] factionModels = { letter: model type }: an item with variants keeps only the factions whose
+ *   model type has a variant
  * @returns {{ slots: string[], items: object, list: object[], fit: object, problems: string[] }}
  */
-export function buildCosmeticCatalog(raw, { factionIds = null } = {}) {
+export function buildCosmeticCatalog(raw, { factionIds = null, factionModels = null } = {}) {
   const cat = emptyCosmeticCatalog();
   const problems = cat.problems;
   const known = Array.isArray(factionIds) && factionIds.length > 0 ? new Set(factionIds) : null;
+  const typeOf = isObject(factionModels) ? factionModels : null;   // [C63]
   if (!isObject(raw)) { problems.push('cosmetics: no data'); return cat; }
   cat.slots = [...new Set((Array.isArray(raw.slots) ? raw.slots : []).filter(validCosmeticSlot))].slice(0, L.maxSlots);
   for (const it of (Array.isArray(raw.items) ? raw.items : []).slice(0, L.maxItems)) {
@@ -62,15 +86,34 @@ export function buildCosmeticCatalog(raw, { factionIds = null } = {}) {
     }
     const model = typeof it.model === 'string' && MODEL_RE.test(it.model) ? it.model : null;
     const placeholder = typeof it.placeholder === 'string' && PLACEHOLDER_RE.test(it.placeholder) ? it.placeholder : null;
-    if (!model && !placeholder) { problems.push(`${id}: neither a model nor a placeholder`); continue; }
+    // [C63] kind and variants per mech model type
+    const kind = COSMETIC_KINDS.includes(it.kind) ? it.kind : COSMETIC_KINDS[0];
+    let variants = null;
+    if (isObject(it.variants)) {
+      const v = {};
+      for (const [type, raw2] of Object.entries(it.variants).slice(0, L.maxVariants)) {
+        const clean = TYPE_RE.test(type) ? cleanVariant(raw2, kind) : null;
+        if (clean) v[type] = clean; else problems.push(`${id}: bad variant "${type}"`);
+      }
+      if (Object.keys(v).length === 0) { problems.push(`${id}: no usable variant`); continue; }
+      variants = Object.freeze(v);
+      if (typeOf) {   // a faction whose model type has no variant cannot wear it
+        const list = (factions ?? Object.keys(typeOf)).filter((f) => Object.hasOwn(v, typeOf[f] ?? ''));
+        if (list.length === 0) { problems.push(`${id}: no faction has a variant`); continue; }
+        factions = list;
+      }
+    }
+    if (!model && !placeholder && !variants) { problems.push(`${id}: neither a model nor a placeholder`); continue; }
     const tags = (Array.isArray(it.tags) ? it.tags.filter((t) => typeof t === 'string' && TAG_RE.test(t)) : []).slice(0, L.maxTags);
-    const item = Object.freeze({ id, slot: it.slot, model, placeholder, factions: factions ? Object.freeze(factions) : null, price: Object.freeze(price), tags: Object.freeze(tags) });
+    const item = Object.freeze({
+      id, slot: it.slot, model, placeholder, kind, variants, factions: factions ? Object.freeze(factions) : null, price: Object.freeze(price), tags: Object.freeze(tags),
+    });
     cat.items[id] = item;
     cat.list.push(item);
   }
   if (isObject(raw.fit)) {
     for (const [type, slots] of Object.entries(raw.fit)) {
-      if (!/^[a-z0-9_]{1,32}$/.test(type) || !isObject(slots)) continue;
+      if (!TYPE_RE.test(type) || !isObject(slots)) continue;
       const per = {};
       for (const [slot, f] of Object.entries(slots)) if (cat.slots.includes(slot)) per[slot] = cleanFit(f);
       cat.fit[type] = per;
@@ -81,6 +124,16 @@ export function buildCosmeticCatalog(raw, { factionIds = null } = {}) {
 
 /** Item of an id (own keys only) or null */
 export const getCosmetic = (cat, id) => (cat && typeof id === 'string' && Object.hasOwn(cat.items, id) ? cat.items[id] : null);
+
+/**
+ * [C63] What a mech of a model type draws for the item: { model, kind, replaces, emissive, modelSet } or null (the item has
+ * variants but none for this type: nothing is drawn). An item without variants gives its own model (kind 'mount').
+ */
+export function cosmeticVariant(item, modelType) {
+  if (!item) return null;
+  if (!item.variants) return { model: item.model, kind: item.kind ?? COSMETIC_KINDS[0], replaces: [], emissive: false, modelSet: null };
+  return typeof modelType === 'string' && Object.hasOwn(item.variants, modelType) ? item.variants[modelType] : null;
+}
 
 /** May a mech of this faction wear the item? (factions null = every faction; no faction given = yes) */
 export const cosmeticFitsFaction = (item, faction) => !!item && (!item.factions || !faction || item.factions.includes(faction));

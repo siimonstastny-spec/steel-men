@@ -36,6 +36,7 @@ import { resetEnergy } from './energy.js';
 import { TEAM } from './world.js';
 import { createDefense, resetDefense, stepWaves, stepRespawn, hashDefense } from './defense.js';
 import { stepMonsters, damageMonster, monsterProjectileHit } from './monsters.js';
+import { serviceCommand, stepService } from './service.js';   // block C60
 
 export const PHASE = Object.freeze({ PLAYING: 'playing', OVER: 'over' });
 export { MODE, RESULT };
@@ -71,6 +72,9 @@ export class ArenaSim {
     this.core = null;
     this.defense = null;
     if (this.world.defense) createDefense(this);
+    // block C60: the world's rule "arms break instead of falling off" (Defense data damage.armBreaks; damage.js partPresent)
+    if (this.world.defense?.armBreaks) for (let i = 0; i < this.mechs.length; i++) this.mechs[i].armsBreak = true;
+    this.service = !!this.world.defense?.service;   // block C60: service at the building (service.js)
     // mech 0's own stats object (HUD, round-over screen, single player) plus the round's tick count
     this.stats = this.player.stats;
     this.stats.ticks = 0;
@@ -147,13 +151,16 @@ export class ArenaSim {
       const brain = this.brains[i];
       if (brain && !(i === this.playerIndex && playerCmd)) brain.think(this, this.commands[i], dt);
     }
-    // 2. bodies, 3. targets (Defense: waves, monsters), 4. weapons, 5. projectiles (Defense: 6. respawn)
+    // 1b. block C60: service presses (start / end) before any body moves (a servicing mech stands this tick)
+    if (this.service) for (let i = 0; i < mechs.length; i++) serviceCommand(this, mechs[i], this.commandFor(i, playerCmd));
+    // 2. bodies, 3. targets (Defense: waves, monsters), 4. weapons, 5. projectiles (Defense: 6. respawn, 7. service)
     for (let i = 0; i < mechs.length; i++) stepMechBody(this, mechs[i], this.commandFor(i, playerCmd), dt);
     stepTargets(this, dt);
     if (this.defense) { stepWaves(this, dt); stepMonsters(this, dt); }
     for (let i = 0; i < mechs.length; i++) stepMechWeapons(this, mechs[i], this.commandFor(i, playerCmd), dt);
     this.projectiles.step(this, dt);
     if (this.defense) stepRespawn(this, dt);
+    if (this.service) stepService(this, dt);   // C60: repair, end (done / destroyed / round decided)
     // C20: time limit reached without a decision -> decided on points
     if (this.result === RESULT.NONE && this.limitTicks > 0 && this.tick >= this.limitTicks) this.decideByTime();
     // round end: the decided round runs on for the mode's delay (wrecks fall), then the phase turns over
@@ -376,7 +383,11 @@ export class ArenaSim {
     }
     if (hit.surface === SURFACE.MONSTER) {   // block C24 (HIT_MONSTER; hits count for accuracy like any body)
       if (stats && countHit) stats.hits++;
-      damageMonster(this, hit.index, damage, owner, hit.x, hit.y, hit.z);
+      if (hit.zone >= 1) {   // C61: weak spot (raycast zone 1 + spot index): x its multiplier, HIT_MONSTER gets WEAK
+        const m = this.monsters.list[hit.index];
+        const spot = this.world.defense.types[m.type].weakSpots[hit.zone - 1];
+        damageMonster(this, hit.index, damage * (spot ? spot.mul : 1), owner, hit.x, hit.y, hit.z, spot ? EV_FLAG.WEAK : 0);
+      } else damageMonster(this, hit.index, damage, owner, hit.x, hit.y, hit.z);
       return;
     }
     if (impact) ev.push(EV.IMPACT, hit.surface, 0, 0, hit.x, hit.y, hit.z);
@@ -407,6 +418,7 @@ export class ArenaSim {
       add(p.energy.shield); add(p.energy.weapons); add(p.energy.move); add(p.shield); add(p.shieldDelay); add(p.overload);
       add(p.lockState); add(p.lockTarget); add(p.lockProgress); add(p.lockLostTimer); add(p.lockHeld ? 1 : 0);
       add(p.lastHitBy);   // block C20: read by the AI (threat in a free-for-all)
+      add(p.servicing ? 1 : 0); add(p.serviceHeld ? 1 : 0);   // block C60: service at the building
       for (let i = 0; i < p.partHp.length; i++) add(p.partHp[i]);
       for (let i = 0; i < p.armShieldHp.length; i++) add(p.armShieldHp[i]);   // arm shields (block C8)
       for (const a of p.arms) {

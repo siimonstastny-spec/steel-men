@@ -23,6 +23,7 @@ import { LOCK } from '../../sim/lock.js';
 import { MONSTER_LOCK } from '../../sim/monsterRef.js';
 import { el } from '../dom.js';
 import { litOf } from './hudValues.js';
+import { isArmBroken, PART_STATE_BROKEN, weaponLostKey } from '../armState.js';   // [C60] Defense: broken arm != shot off
 
 const TAU = Math.PI * 2;
 const EVEN = 1 / 3;
@@ -55,7 +56,7 @@ export class GlassHud {
     const up = (s) => String(s).toLocaleUpperCase();
     this.text = {
       heat: up(t('arena.hud.heat')), overheat: up(t('arena.hud.overheat')), shield: up(t('arena.energy.shield')),
-      lock: up(t('arena.glass.lock')), lost: up(t('arena.hud.weaponDestroyed')), reloading: up(t('arena.hud.reloading')),
+      lock: up(t('arena.glass.lock')), lost: up(t(weaponLostKey(sim.player))), reloading: up(t('arena.hud.reloading')),
       // [C37] Venus glass: lock label, energy core, speedometer unit, the (inactive) cloak
       target: up(t('arena.glass.target')), energy: up(t('arena.glass.energy')), kmh: t('arena.glass.kmh'),
       cloak: up(t('arena.glass.cloak')),
@@ -383,7 +384,8 @@ export class GlassHud {
     if (yaw !== v.yaw || legs !== v.legs) { v.yaw = yaw; v.legs = legs; d = true; }
     for (let i = 0; i < p.def.parts.length; i++) {
       const share = p.partHp[i] / p.def.parts[i].hp;
-      const st = share <= 0 ? 3 : share < hud.partCriticalBelow ? 2 : share < hud.partDamagedBelow ? 1 : 0;
+      const st = p.armsBreak === true && isArmBroken(p, i) ? PART_STATE_BROKEN   // [C60]
+        : share <= 0 ? 3 : share < hud.partCriticalBelow ? 2 : share < hud.partDamagedBelow ? 1 : 0;
       if (st !== this.partState[i]) { this.partState[i] = st; d = true; }
     }
     for (let i = 0; i < p.arms.length; i++) {
@@ -742,7 +744,8 @@ export class GlassHud {
     for (let i = 0; i < parts.length; i++) {
       const b = parts[i].box;
       const st = this.partState[i];
-      const color = st === 0 ? glow : st === 1 ? g.hot : st === 2 ? g.red : g.off;
+      const color = st === PART_STATE_BROKEN ? DEFENSE_HUD.service.armBrokenColor   // [C60] broken arm: kept on, not working
+        : st === 0 ? glow : st === 1 ? g.hot : st === 2 ? g.red : g.off;
       this.box(x0 + (b[0] - sm.minX) * k, y0 + (sm.maxY - b[4]) * k, Math.max(1, (b[3] - b[0]) * k - 1), Math.max(1, (b[4] - b[1]) * k - 1), color);
     }
   }

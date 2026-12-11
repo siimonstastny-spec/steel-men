@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>STEEL MEN: Crew – animation lab (dev)</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1d1f; color: #e6e9ec;
+      font-family: system-ui, sans-serif; overscroll-behavior: none; }
+    #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #panel { position: fixed; top: 0; left: 0; width: 340px; max-width: 100%; max-height: 100%; overflow: auto; box-sizing: border-box;
+      padding: 8px 10px; background: rgba(27, 29, 31, 0.82); font-size: 13px; }
+    #panel h3 { margin: 10px 0 4px; font-size: 13px; color: #9fb7d6; }
+    #panel label { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+    #panel label > span { min-width: 74px; }
+    #panel input[type=range] { flex: 1; }
+    #panel input[type=number] { width: 64px; font: inherit; background: #2b2e31; color: inherit; border: 1px solid #55595e; }
+    #panel select, #panel button { font: inherit; padding: 5px 8px; min-height: 32px; border: 1px solid #55595e; border-radius: 4px;
+      background: #2b2e31; color: inherit; }
+    #panel button.on { background: #4a6d9a; border-color: #7fa3d0; }
+    .row { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+    #timeline { width: 100%; display: block; background: #26292c; border: 1px solid #44484c; cursor: pointer; touch-action: none; }
+    #info { margin: 6px 0 0; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+    #json { width: 100%; height: 90px; font: 11px ui-monospace, Consolas, monospace; background: #202326; color: inherit; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="panel">
+    <b>Animation lab (C57)</b>
+    <h3>Mech</h3>
+    <label><span>type</span><select id="type"></select></label>
+    <label><span>legs V2</span><select id="partLegs"></select></label>
+    <label><span>torso V2</span><select id="partTorso"></select></label>
+    <label><span>arm L V2</span><select id="partArmL"></select></label>
+    <label><span>arm R V2</span><select id="partArmR"></select></label>
+    <label><span>left arm</span><select id="weaponL"></select></label>
+    <label><span>right arm</span><select id="weaponR"></select></label>
+    <label><span>speed</span><input id="speed" type="range" min="-6" max="20" step="0.1" value="0"><b id="speedV">0</b></label>
+    <label><span>aim pitch</span><input id="pitch" type="range" min="-30" max="30" step="1" value="0"><b id="pitchV">0°</b></label>
+    <label><span>twist</span><input id="twist" type="range" min="-90" max="90" step="1" value="0"><b id="twistV">0°</b></label>
+    <h3>Trigger (emulated simulation, times from data/balance.json)</h3>
+    <label><span>side</span><select id="side"><option value="armL">left (armL)</option><option value="armR" selected>right (armR)</option></select></label>
+    <div class="row">
+      <button id="hold">hold trigger</button>
+      <button id="tap">tap (one shot / blow)</button>
+      <button id="both">both arms hold</button>
+    </div>
+    <h3>Clip of the side (scrub = drag the time line)</h3>
+    <div class="row">
+      <button id="scrub">scrub</button>
+      <button id="variant">next variant</button>
+      <button id="headView">head view</button>
+      <button id="slow">slow ×0.25</button>
+      <button id="sources">re-measure clips</button>
+    </div>
+    <canvas id="timeline" height="48"></canvas>
+    <div class="row" id="marks"></div>
+    <textarea id="json" readonly></textarea>
+    <pre id="info">loading…</pre>
+  </div>
+  <script type="module" src="./anim-lab.js"></script>
+</body>
+</html>

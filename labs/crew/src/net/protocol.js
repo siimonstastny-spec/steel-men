@@ -26,6 +26,7 @@ const Q = NET_QUANT;
 
 // mech flag bits
 const M_ALIVE = 1, M_OVERHEATED = 2, M_SPRINTING = 4, M_HUMAN = 8, M_DROPPED = 16;
+const M_SERVICING = 32, M_SERVICE_HELD = 64;   // [C60] service at the building (protocol v14)
 // arm flag bits
 const A_ALIVE = 1, A_TRIGGER = 2, A_RELOADING = 4, A_BEAM = 8, A_BEAM_HIT = 16, A_RAISE_SHOT = 32, A_SWING = 64;   // C13: raise
 
@@ -307,6 +308,8 @@ function writeMech(w, sim, m, control) {
   if (m.sprinting) f |= M_SPRINTING;
   if (control === CONTROL.LOCAL || control === CONTROL.REMOTE) f |= M_HUMAN;
   if (control === CONTROL.DROPPED) f |= M_DROPPED;
+  if (m.servicing) f |= M_SERVICING;         // [C60]
+  if (m.serviceHeld) f |= M_SERVICE_HELD;    // [C60] the service button at this tick (client prediction: press edge)
   w.u8(f);
   w.i32(posQ(m.x)); w.i32(posQ(m.z));
   w.angle(m.legYaw); w.angle(m.twist); w.angle(m.pitch);
@@ -368,6 +371,8 @@ function readMech(r, m, tick) {
   m.sprinting = (f & M_SPRINTING) !== 0;
   m.human = (f & M_HUMAN) !== 0;
   m.dropped = (f & M_DROPPED) !== 0;
+  m.servicing = (f & M_SERVICING) !== 0;       // [C60]
+  m.serviceHeld = (f & M_SERVICE_HELD) !== 0;  // [C60]
   m.x = r.i32() / Q.posScale; m.z = r.i32() / Q.posScale;
   m.legYaw = r.angle(); m.twist = r.angle(); m.pitch = r.angle();
   m.speed = r.i16() / Q.speedScale; m.strafeSpeed = r.i16() / Q.speedScale;
@@ -448,6 +453,7 @@ export function createSnapshot() {
     }
     mechs.push({
       alive: false, overheated: false, sprinting: false, human: false, dropped: false,
+      servicing: false, serviceHeld: false,   // [C60]
       x: 0, z: 0, legYaw: 0, twist: 0, pitch: 0, speed: 0, strafeSpeed: 0, heat: 0, mobility: 1, turnShare: 1,
       partCount: 0, partHp: new Float64Array(S.maxParts), armCount: 0, arms,
       armShieldCount: 0, armShieldHp: new Float64Array(S.maxMounts),

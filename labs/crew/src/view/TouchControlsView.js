@@ -40,6 +40,9 @@ export class TouchControlsView {
     this.fireRight = el('div', 'smc-zone', this.root, t('arena.touch.fireRight'));
     this.center = el('div', 'smc-zone', this.root, t('arena.touch.center'));
     this.pause = el('div', 'smc-zone', this.root, t('arena.touch.pause'));
+    // [C60] service context button: shown only while TouchSource offers it (view.serviceAvail)
+    this.service = el('div', 'smc-zone smc-zone-service', this.root, t('arena.touch.service'));
+    this.service.style.display = 'none';
     this.joyBase = el('div', 'smc-joy-base', this.root);
     this.joyKnob = el('div', 'smc-joy-knob', this.root);
     // first-play hint "2x tap and hold = fire" (inline styles: the arena stylesheet is not part of this block)
@@ -61,7 +64,8 @@ export class TouchControlsView {
     this.hintState = hintSeen() ? 'done' : 'idle';   // idle -> showing -> done
     this.hintEnd = 0;
     this.shown = false;
-    this.last = { joy: null, kx: 1e9, ky: 1e9, bx: 1e9, by: 1e9, sprint: null, fl: null, fr: null, c: null, p: null };
+    this.last = { joy: null, kx: 1e9, ky: 1e9, bx: 1e9, by: 1e9, sprint: null, fl: null, fr: null, c: null, p: null,
+      sa: null, sv: null };   // [C60] service offered / held
     this.setVisible(false);
   }
 
@@ -101,6 +105,7 @@ export class TouchControlsView {
     this.fireLeft.style.display = this.fireRight.style.display = L.fireButtons ? '' : 'none';
     placeCircle(this.center, L.centerTorso);
     placeCircle(this.pause, L.pause);
+    if (L.service) placeCircle(this.service, L.service);   // [C60]
     const r = L.joystickRadius;
     this.joyBase.style.width = this.joyBase.style.height = `${r * 2}px`;
     const k = r * L.joystickKnobShare;
@@ -138,6 +143,9 @@ export class TouchControlsView {
     if (tv.fireRight !== s.fr) { s.fr = tv.fireRight; this.fireRight.classList.toggle('smc-on', tv.fireRight); }
     if (tv.center !== s.c) { s.c = tv.center; this.center.classList.toggle('smc-on', tv.center); }
     if (tv.pause !== s.p) { s.p = tv.pause; this.pause.classList.toggle('smc-on', tv.pause); }
+    // [C60] service context button
+    if (tv.serviceAvail !== s.sa) { s.sa = tv.serviceAvail; this.service.style.display = tv.serviceAvail ? '' : 'none'; }
+    if (tv.service !== s.sv) { s.sv = tv.service; this.service.classList.toggle('smc-on', tv.service); }
   }
 
   /** Hint lifecycle: shown from the first drawn frame until the gesture was used or TOUCH_HINT.seconds ran out */

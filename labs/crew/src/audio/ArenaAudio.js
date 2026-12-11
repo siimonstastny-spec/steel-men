@@ -19,7 +19,17 @@
 // own shield (its own bright clang), spit / plasma shots, wave start / cleared, the boss, hits on the building and its
 // fall, the own respawn. Sound definitions: DEFENSE_AUDIO.sounds (src/config/arena.js; data/sounds.json wins for an id it
 // defines too); the voice pool, maxVoices per sound and DEFENSE_AUDIO.steps.maxPerTick cap how many play at once.
-import { ARENA_AUDIO, AUDIO_DEFAULTS, AUDIO_ROOT_URL, DEFENSE_AUDIO, DEFENSE_VIEW } from '../config.js';
+// Block C59 (announcer, src/audio/Announcer.js decides what / when): an alerts bus with its own volume (settings.audio.alerts)
+// for earcons (sounds with "bus": "alerts") and voices; voices go through a radio chain (band-pass, soft clip, hiss, squelch
+// clicks: ANNOUNCER.radio) and duck the effects bus while they play. Voice files are loaded lazily (loadVoice) and shared.
+//   audio.voice                         // settings.audio.voice ('female' | 'male' | 'off')
+//   audio.loadVoice(url) -> Promise     // decode once (module cache); audio.hasVoice(url) = decoded
+//   audio.playAlert(soundId) -> s       // earcon on the alerts bus (0 = not played)
+//   audio.playVoice(url, delay) -> s    // radio voice, returns delay + its length (0 = not decoded yet / audio locked)
+//   audio.duckEffects(gain, untilTime)  // effects bus x gain until the context time
+//   audio.alertsRunning / audio.alertTime
+//   ArenaAudio.active                   // the newest live instance (the Settings screen plays the voice preview on it)
+import { ARENA_AUDIO, AUDIO_DEFAULTS, AUDIO_ROOT_URL, DEFENSE_AUDIO, DEFENSE_VIEW, ANNOUNCER } from '../config.js';
 import { EV, EV_FLAG, SURFACE } from '../sim/events.js';
 import { RESULT } from '../sim/match.js';
 import { WEAPON_KIND } from '../sim/world.js';
@@ -27,7 +37,31 @@ import { buildSynth } from './synth.js';
 import { openPortalMask, newlyOpened } from '../view/portalState.js';
 
 const bufferCache = new Map();   // url -> Promise<AudioBuffer | null> (decoded once, shared by every ArenaAudio)
+const voiceBuffers = new Map();  // [C59] url -> decoded voice AudioBuffer (filled when its loadBuffer job resolves)
+const voiceFailed = new Set();   // [C59] voice urls that failed to load / decode (never requested again until releaseCache)
 const NEVER = -1e9;
+const MS_PER_SECOND = 1000;
+let activeAudio = null;          // [C59] ArenaAudio.active
+
+/** [C59] Soft-clip curve of the radio voice (WaveShaper), made once per instance */
+function radioCurve(drive, samples) {
+  const curve = new Float32Array(samples);
+  const norm = Math.tanh(drive) || 1;
+  for (let i = 0; i < samples; i++) {
+    const x = (i / (samples - 1)) * 2 - 1;
+    curve[i] = drive > 0 ? Math.tanh(drive * x) / norm : x;
+  }
+  return curve;
+}
+
+/** [C59] White noise (hiss loop) or a decaying burst (squelch click); `rand` = 0..1 generator (view layer, not the simulation) */
+function noiseBuffer(ctx, seconds, decay, rand) {
+  const length = Math.max(1, Math.round(seconds * ctx.sampleRate));
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) data[i] = (rand() * 2 - 1) * (decay ? (1 - i / length) ** 2 : 1);
+  return buffer;
+}
 
 function setPosition(panner, x, y, z) {
   if (panner.positionX) { panner.positionX.value = x; panner.positionY.value = y; panner.positionZ.value = z; }
@@ -131,8 +165,11 @@ class LoopChannel {
 export class ArenaAudio {
   #ctx = null;
   #master = null;
-  #buses = null;                 // { effects, ui, music } gain nodes
-  #pools = { effects: [], ui: [] };
+  #buses = null;                 // { effects, ui, music, alerts } gain nodes
+  #duck = null;                  // [C59] gain between the effects bus and the master (announcer ducking)
+  #radio = null;                 // [C59] radio chain of the voices { input, noiseBuffer, clickBuffer, clickIn, nodes[] }
+  #radioSources = [null, null, null, null];   // [C59] sources of the last voice (click, voice, hiss, click) - reset() stops them
+  #pools = { effects: [], ui: [], alerts: [] };
   #sounds = new Map();           // id -> sound
   #loops = {};                   // name -> LoopChannel (after load)
   #def = null;
@@ -174,12 +211,17 @@ export class ArenaAudio {
     const ctx = this.#ctx;
     this.#master = ctx.createGain();
     this.#master.connect(ctx.destination);
-    this.#buses = { effects: ctx.createGain(), ui: ctx.createGain(), music: ctx.createGain() };
-    for (const bus of Object.values(this.#buses)) bus.connect(this.#master);
+    this.#buses = { effects: ctx.createGain(), ui: ctx.createGain(), music: ctx.createGain(), alerts: ctx.createGain() };
+    this.#duck = ctx.createGain();   // [C59] effects -> duck -> master; the other buses go straight to the master
+    this.#duck.connect(this.#master);
+    for (const [name, bus] of Object.entries(this.#buses)) bus.connect(name === 'effects' ? this.#duck : this.#master);
     Object.assign(this.#volumes, settings?.audio);
     this.setVolumes(this.#volumes, true);
     this.#pools.effects = this.#makePool(ARENA_AUDIO.maxVoices, this.#buses.effects);
     this.#pools.ui = this.#makePool(ARENA_AUDIO.uiVoices, this.#buses.ui);
+    this.#pools.alerts = this.#makePool(ANNOUNCER.alertVoices, this.#buses.alerts);   // [C59] earcons
+    this.#radio = this.#makeRadio();   // [C59]
+    activeAudio = this;
     this.#ready = this.#load();
   }
 
@@ -207,6 +249,159 @@ export class ArenaAudio {
     this.#buses.effects.gain.setTargetAtTime(this.#volumes.effects, now, tau);
     this.#buses.ui.gain.setTargetAtTime(this.#volumes.ui, now, tau);
     this.#buses.music.gain.setTargetAtTime(this.#volumes.music, now, tau);
+    this.#buses.alerts.gain.setTargetAtTime(this.#volumes.alerts ?? AUDIO_DEFAULTS.alerts, now, tau);   // [C59]
+  }
+
+  // ---- [C59] announcer ---------------------------------------------------------------------------------------------
+
+  /** The newest live instance (null after it was disposed): the Settings screen plays the voice preview on it */
+  static get active() { return activeAudio; }
+
+  /** settings.audio.voice: 'female' | 'male' | 'off' */
+  get voice() { return this.#volumes.voice ?? AUDIO_DEFAULTS.voice; }
+  /** Context time (s) of the announcer's schedule */
+  get alertTime() { return this.#ctx ? this.#ctx.currentTime : 0; }
+  /** Sounds can start now (unlocked, not paused / disposed) */
+  get alertsRunning() { return !!this.#ctx && !this.#paused && !this.#disposed && this.#ctx.state === 'running'; }
+
+  /** Decodes a voice file once (shared by every instance); resolves to the buffer or null. Never rejects. */
+  loadVoice(url) {
+    if (!this.#ctx || this.#disposed) return Promise.resolve(null);
+    if (voiceBuffers.has(url)) return Promise.resolve(voiceBuffers.get(url));
+    if (voiceFailed.has(url)) return Promise.resolve(null);   // missing / broken file: not fetched again every announcement
+    return loadBuffer(this.#ctx, url).then((b) => {
+      if (b) voiceBuffers.set(url, b); else voiceFailed.add(url);
+      return b;
+    });
+  }
+
+  /** The voice file is decoded (playVoice will play it) */
+  hasVoice(url) { return voiceBuffers.has(url); }
+
+  /** An earcon (data/sounds.json sound id, normally "bus": "alerts") at the listener; returns its length in s (0 = not played) */
+  playAlert(id) {
+    if (!this.#isReady || !this.alertsRunning) return 0;
+    const sound = this.#sounds.get(id);
+    if (!sound) return 0;
+    const buffer = sound.buffers[sound.next];   // the buffer #play takes
+    const before = sound.lastPlay[0];
+    this.#play(sound, 0, 0, 0, 1, 1, 0, true);
+    return sound.lastPlay[0] !== before ? buffer.duration / sound.rate : 0;   // lastPlay moves only when it started
+  }
+
+  /**
+   * A radio voice after `delay` s: opening click, the voice through the band-pass / soft clip with hiss under it, closing
+   * click. Returns delay + the whole length in s; 0 when the file is not decoded yet (its loading starts) or audio is locked.
+   */
+  playVoice(url, delay = 0) {
+    if (!this.alertsRunning) return 0;
+    const buffer = voiceBuffers.get(url);
+    if (!buffer) { this.loadVoice(url); return 0; }
+    return this.#voiceOut(buffer, delay);
+  }
+
+  /**
+   * Settings screen: a voice sample (url) or, with url '', the info earcon - also over the paused arena: the context wakes
+   * for the sample (effects ducked to silence so paused loops stay mute) and sleeps again unless the game resumed meanwhile.
+   * Call inside a user gesture. Loads the file first when needed.
+   */
+  previewVoice(url) {
+    if (!this.#ctx || this.#disposed) return;
+    const job = url ? this.loadVoice(url) : Promise.resolve(null);
+    if (this.#ctx.state === 'suspended') this.#ctx.resume().catch(() => {});   // inside the gesture
+    job.then((buffer) => {
+      if (this.#disposed || (url && !buffer)) return;
+      const ctx = this.#ctx;
+      const go = () => {
+        if (this.#disposed) return;
+        const paused = this.#paused;
+        if (paused) {
+          clearTimeout(this.#suspendTimer);
+          // effects to silence at once FIRST (paused loops / alarms must not leak while the master rises); they come back
+          // in resume() - the duck stays at 0 while the arena sleeps
+          this.#duck.gain.cancelScheduledValues(ctx.currentTime);
+          this.#duck.gain.setValueAtTime(0, ctx.currentTime);
+          this.#master.gain.cancelScheduledValues(ctx.currentTime);
+          this.#master.gain.setTargetAtTime(this.#volumes.master, ctx.currentTime, ARENA_AUDIO.pauseFadeSeconds / 4);
+        }
+        let total = 0;
+        if (buffer) total = this.#voiceOut(buffer, 0);
+        else if (this.#isReady) {
+          const sound = this.#sounds.get(ANNOUNCER.previewEarcon);
+          if (sound) { total = sound.buffers[0].duration; this.#play(sound, 0, 0, 0, 1, 1, 0, true); }
+        }
+        if (!paused) return;
+        this.#suspendTimer = setTimeout(() => {         // back to sleep, unless the game resumed meanwhile
+          if (!this.#paused || this.#disposed) return;
+          this.#master.gain.setTargetAtTime(0, ctx.currentTime, ARENA_AUDIO.pauseFadeSeconds / 4);
+          this.#suspendTimer = setTimeout(() => { if (this.#paused && !this.#disposed) ctx.suspend().catch(() => {}); }, ARENA_AUDIO.pauseFadeSeconds * MS_PER_SECOND);
+        }, (total + ANNOUNCER.previewTailSec) * MS_PER_SECOND);
+      };
+      if (ctx.state === 'running') go(); else ctx.resume().then(go, () => {});
+    });
+  }
+
+  /** The radio voice itself (no checks): clicks, band-passed voice, hiss; returns delay + its length in s */
+  #voiceOut(buffer, delay) {
+    const R = ANNOUNCER.radio;
+    const ctx = this.#ctx;
+    const r = this.#radio;
+    const t0 = ctx.currentTime + Math.max(0, delay);
+    const tVoice = t0 + R.leadSec;
+    const tEnd = tVoice + buffer.duration;
+    const src = this.#radioSources;   // kept so reset() can cut a scheduled voice (one voice at a time: the announcer queues)
+    src[0] = this.#startSource(r.clickBuffer, r.clickIn, t0, false);
+    src[1] = this.#startSource(buffer, r.input, tVoice, false);
+    src[2] = this.#startSource(r.noiseBuffer, r.noiseIn, t0, true);   // hiss under the voice
+    src[2].stop(tEnd + R.tailSec);
+    src[3] = this.#startSource(r.clickBuffer, r.clickIn, tEnd + R.tailSec, false);
+    return Math.max(0, delay) + R.leadSec + buffer.duration + R.tailSec + R.click.seconds;
+  }
+
+  /** Effects bus x gain now, back to full at the context time `until` (announcer ducking) */
+  duckEffects(gain, until) {
+    if (!this.#ctx || this.#disposed) return;
+    const A = ANNOUNCER;
+    const now = this.#ctx.currentTime;
+    const g = this.#duck.gain;
+    g.cancelScheduledValues(now);
+    g.setTargetAtTime(gain, now, A.duckAttackSec / 3);
+    g.setTargetAtTime(1, Math.max(now, until), A.duckReleaseSec / 3);
+  }
+
+  /** One-shot source of the radio chain (the only allocation of a voice; announcements are rare) */
+  #startSource(buffer, target, at, loop) {
+    const s = this.#ctx.createBufferSource();
+    s.buffer = buffer;
+    s.loop = loop;
+    s.connect(target);
+    s.onended = () => s.disconnect();
+    s.start(at);
+    return s;
+  }
+
+  /** Radio chain: (voice + hiss) -> high-pass -> low-pass -> soft clip -> gain -> alerts bus; clicks -> band-pass -> gain -> alerts bus */
+  #makeRadio() {
+    const ctx = this.#ctx;
+    const R = ANNOUNCER.radio;
+    let seed = 0x2545f491;   // a tiny LCG for the noise buffers (made once; Math.random would do too, this keeps them equal)
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = R.highpassHz; hp.Q.value = R.q;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = R.lowpassHz; lp.Q.value = R.q;
+    const shaper = ctx.createWaveShaper(); shaper.curve = radioCurve(R.drive, R.shaperSamples);
+    const out = ctx.createGain(); out.gain.value = ANNOUNCER.voiceGain;
+    const noiseIn = ctx.createGain(); noiseIn.gain.value = R.noiseGain;
+    const clickIn = ctx.createBiquadFilter(); clickIn.type = 'bandpass'; clickIn.frequency.value = R.click.freq; clickIn.Q.value = R.click.q;
+    const clickOut = ctx.createGain(); clickOut.gain.value = R.click.gain;
+    hp.connect(lp); lp.connect(shaper); shaper.connect(out); out.connect(this.#buses.alerts);
+    noiseIn.connect(hp);
+    clickIn.connect(clickOut); clickOut.connect(this.#buses.alerts);
+    return {
+      input: hp, noiseIn, clickIn,
+      noiseBuffer: noiseBuffer(ctx, R.noiseSeconds, false, rand),
+      clickBuffer: noiseBuffer(ctx, R.click.seconds, true, rand),
+      nodes: [hp, lp, shaper, out, noiseIn, clickIn, clickOut],
+    };
   }
 
   /** The ears: position of the cockpit camera and its yaw (as the torso: 0 = -Z, positive = left). Every frame is fine. */
@@ -262,6 +457,7 @@ export class ArenaAudio {
 
   /** Silences the loops and forgets the match state (between rounds / arenas when the object is reused) */
   reset() {
+    if (this.#ctx && !this.#disposed) this.#stopVoice();   // [C59] a scheduled / playing voice (e.g. Victory) must not play on in the menu
     if (!this.#isReady) return;
     for (const name in this.#loops) this.#loops[name].set(0);
     this.#lock = 0;
@@ -272,6 +468,22 @@ export class ArenaAudio {
     this.#portalMask = -1;
     this.#slamSlot = -1;
     this.#lastOwnHitWarn = NEVER;   // the first hit warning of a new round is never muted by the previous one
+    const now = this.#ctx.currentTime;   // [C59] no ducking left over from the last round's announcement
+    this.#duck.gain.cancelScheduledValues(now);
+    this.#duck.gain.setTargetAtTime(1, now, ARENA_AUDIO.rampTau);
+  }
+
+  /** [C59] Stops the radio voice that is playing or scheduled */
+  #stopVoice() {
+    const src = this.#radioSources;
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i];
+      if (!s) continue;
+      s.onended = null;
+      try { s.stop(); } catch { /* already stopped */ }
+      s.disconnect();
+      src[i] = null;
+    }
   }
 
   /** Arena pause: fades out, then suspends the context (everything freezes without a click) */
@@ -290,8 +502,11 @@ export class ArenaAudio {
     this.#paused = false;
     clearTimeout(this.#suspendTimer);
     const apply = () => {
-      this.#master.gain.cancelScheduledValues(this.#ctx.currentTime);
-      this.#master.gain.setTargetAtTime(this.#volumes.master, this.#ctx.currentTime, ARENA_AUDIO.pauseFadeSeconds / 4);
+      const now = this.#ctx.currentTime;
+      this.#master.gain.cancelScheduledValues(now);
+      this.#master.gain.setTargetAtTime(this.#volumes.master, now, ARENA_AUDIO.pauseFadeSeconds / 4);
+      this.#duck.gain.cancelScheduledValues(now);   // [C59] a voice preview in the pause left the effects at 0
+      this.#duck.gain.setValueAtTime(1, now);
     };
     if (this.#ctx.state === 'suspended') this.#ctx.resume().then(apply, apply);
     else apply();
@@ -303,7 +518,12 @@ export class ArenaAudio {
     clearTimeout(this.#suspendTimer);
     for (const name in this.#loops) this.#loops[name].dispose();
     this.#loops = {};
-    for (const pool of [this.#pools.effects, this.#pools.ui]) {
+    if (activeAudio === this) activeAudio = null;   // [C59]
+    this.#stopVoice();
+    if (this.#radio) for (const n of this.#radio.nodes) n.disconnect();
+    this.#radio = null;
+    this.#duck?.disconnect();
+    for (const pool of [this.#pools.effects, this.#pools.ui, this.#pools.alerts]) {
       for (const v of pool) {
         if (v.source) { v.source.onended = null; try { v.source.stop(); } catch { /* not started */ } v.source.disconnect(); }
         v.gain.disconnect(); v.filter.disconnect(); v.panner.disconnect();
@@ -318,7 +538,7 @@ export class ArenaAudio {
   }
 
   /** Frees the decoded sounds shared by all instances (the next ArenaAudio decodes them again) */
-  static releaseCache() { bufferCache.clear(); }
+  static releaseCache() { bufferCache.clear(); voiceBuffers.clear(); voiceFailed.clear(); }
 
   // ---- loading -----------------------------------------------------------------------------------------------------
 
@@ -362,7 +582,7 @@ export class ArenaAudio {
       range: d.range ?? ARENA_AUDIO.defaultRange,
       lowpass: d.lowpass ?? 0,
       own: !!d.own,
-      bus: d.bus === 'ui' ? 'ui' : 'effects',
+      bus: d.bus === 'ui' || d.bus === 'alerts' ? d.bus : 'effects',   // [C59] alerts = announcer earcons
       loop: !!d.synth?.loop,
       active: 0,
       next: 0,
@@ -605,7 +825,8 @@ export class ArenaAudio {
         this.#playId(e.b === WEAPON_KIND.acid ? 'monster.spit' : 'monster.plasma', e.x, e.y, e.z, 1, e.a % turretSlot, false);
         break;
       case EV.HIT_MONSTER:
-        if (!(e.f & EV_FLAG.BEAM)) this.#playId('monster.hit', e.x, e.y, e.z, 1, worldSlot, false);
+        // [C61] a weak spot hit has its own sharper sound (data/sounds.json monster.weakHit); beams stay silent per tick
+        if (!(e.f & EV_FLAG.BEAM)) this.#playId(e.f & EV_FLAG.WEAK ? 'monster.weakHit' : 'monster.hit', e.x, e.y, e.z, 1, worldSlot, false);
         break;
       case EV.MONSTER_KILLED:
         this.#playId('monster.death', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, e.a % turretSlot, false);
@@ -619,6 +840,10 @@ export class ArenaAudio {
         break;
       case EV.CORE_DESTROYED: this.#playId('core.destroyed', e.x, e.y, e.z, 1, worldSlot, false); break;
       case EV.MECH_RESPAWN: if (e.a === me) this.#playId('mech.respawn', 0, 0, 0, 1, 0, true); break;
+      // [C60] service at the building / a broken arm restored (own mech; DEFENSE_AUDIO.service = existing sound ids)
+      case EV.SERVICE_START: if (e.a === me) this.#playIds(DEFENSE_AUDIO.service?.start); break;
+      case EV.SERVICE_END: if (e.a === me) this.#playIds(DEFENSE_AUDIO.service?.end); break;
+      case EV.ARM_RESTORED: if (e.a === me) this.#playIds(DEFENSE_AUDIO.service?.restored); break;
       default: {
         const n = this.#named[e.type];
         if (n) this.#onNamed(n, e, me, worldSlot);
@@ -629,6 +854,12 @@ export class ArenaAudio {
   #playId(id, x, y, z, gainMul, slot, own) {
     const sound = this.#sounds.get(id);
     if (sound) this.#play(sound, x, y, z, gainMul, 1, slot, own);
+  }
+
+  /** [C60] Every sound id of a list at the listener (own mech; a missing list / id is silent) */
+  #playIds(ids) {
+    if (!ids) return;
+    for (let i = 0; i < ids.length; i++) this.#playId(ids[i], 0, 0, 0, 1, 0, true);
   }
 
   /** Hit on the own mech: dull impact by the damage + a warning beep (not more often than the cooldown) */

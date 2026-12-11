@@ -10,9 +10,10 @@
 import { angleDiff, yawOf } from '../sim/math.js';
 import { EV } from '../sim/events.js';
 import { el } from './dom.js';
+import { isArmBroken, PART_STATE_BROKEN } from './armState.js';   // [C60] Defense: broken arm != shot off
 
 const RAD_TO_DEG = 180 / Math.PI;
-const PART_STATE = ['smc-p-ok', 'smc-p-dmg', 'smc-p-crit', 'smc-p-dead'];
+const PART_STATE = ['smc-p-ok', 'smc-p-dmg', 'smc-p-crit', 'smc-p-dead', 'smc-p-broken'];   // [C60] 4 = broken arm (PART_STATE_BROKEN)
 const MARKER_STEP_PX = 2;    // marker size is quantised to this (fewer layout changes)
 const LOCK_CLASS = ['smc-lock-search', 'smc-lock-on'];   // marker of the lock target by LOCK state (SEARCH, LOCKED)
 
@@ -142,7 +143,8 @@ export class HudCombat {
     const parts = p.def.parts;
     for (let i = 0; i < parts.length; i++) {
       const share = p.partHp[i] / parts[i].hp;
-      const st = share <= 0 ? 3 : share < cfg.partCriticalBelow ? 2 : share < cfg.partDamagedBelow ? 1 : 0;
+      const st = p.armsBreak === true && isArmBroken(p, i) ? PART_STATE_BROKEN   // [C60] kept on, not working
+        : share <= 0 ? 3 : share < cfg.partCriticalBelow ? 2 : share < cfg.partDamagedBelow ? 1 : 0;
       const v = this.parts[i];
       if (st !== v.state) {
         if (v.state >= 0) v.el.classList.remove(PART_STATE[v.state]);

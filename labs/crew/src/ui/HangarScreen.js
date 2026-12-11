@@ -135,15 +135,15 @@ export class HangarScreen {
     if (worn.length > 0) rows.push(`<div class="hg-part"><span>${t('hangar.cosmetics')}</span><b>${worn.map((it) => esc(cosmeticName(it))).join(', ')}</b><small></small></div>`);
     q('parts').innerHTML = rows.join('');
     q('stats').innerHTML = summaryHtml(s);
-    this.#ensurePreview(s.model, progress.active.cosmetics ?? null);
+    this.#ensurePreview(s.model, progress.active.cosmetics ?? null, progress.active);
   }
 
-  #ensurePreview(model, cosmetics = null) {
+  #ensurePreview(model, cosmetics = null, loadout = null) {
     const host = this.el.querySelector('[data-role="preview"]');
     if (!host) return;
     this.preview ??= new WorkshopPreview(host);
     this.preview.setCosmetics(cosmetics);   // [C18]
-    this.preview.setModel(model, MECH_PREVIEW.teamColor);
+    this.preview.setModel(model, MECH_PREVIEW.teamColor, loadout);   // [C62] the loadout's V2 parts
     this.preview.start();
   }
 

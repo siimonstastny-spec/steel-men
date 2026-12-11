@@ -18,6 +18,12 @@
 // takes the first share), the bot faces the post's yaw there and chases within postLeash of it; when a monster gets
 // closer to the building along the flow field than every guarded gate (breachMargin), the gate bots fall back to the
 // post without portals (the square) until no such monster has lived for breachHoldSeconds.
+// C60: service at the building (world.defense.service): a bot with a broken arm or below ARENA_DEFENSE.ai.serviceHpBelow
+// of its max HP sets off during the break between waves (any number of bots), or during a wave when no monster is within
+// ai.serviceQuietRadius of it and no other bot is on the way / servicing (one at a time: the defence is never left
+// short; user 2026-12-10); once on the way it finishes even if monsters come, walks to
+// ai.serviceGoalDistance (at most service.radius) from the building's footprint, presses `service` in the zone, stands (torso straight) until
+// the service ends itself (everything repaired) and goes back to its post.
 
 import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
@@ -28,6 +34,8 @@ import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
 import { distToBox, flowDistance } from '../sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../sim/collision.js';
+import { DEFENSE_PHASE } from '../sim/defense.js';
+import { inServiceZone, needsRepair } from '../sim/service.js';
 import { detourPoint, lineOfSight, steer } from './navigation.js';
 
 const EVEN = 1 / 3;   // even reactor split (energy.js)
@@ -87,6 +95,7 @@ export class DefenseBrain {
     this.breach = false;       // a monster got past every guarded gate
     this.breachHold = 0;       // s the breach still holds after the last such monster (C36 QA: no flicker between posts)
     this.postYaw = NaN;       // facing at the post (NaN = none: the old guardDistance post)
+    this.serviceGo = false;    // C60: on the way to / in the service at the building
     this.updatePost(sim);
     this.goalX = this.postX; this.goalZ = this.postZ;
   }
@@ -206,6 +215,7 @@ export class DefenseBrain {
     add(this.goalX); add(this.goalZ); add(this.hunt); add(this.huntId);
     add(this.postX); add(this.postZ); add(this.postMask);
     add(this.gatePost); add(this.fallbackPost); add(this.postIndex); add(this.breach ? 1 : 0); add(this.breachHold);
+    add(this.serviceGo ? 1 : 0);   // C60
   }
 
   /** Every arm still attached is a melee weapon (walks right at monsters) */
@@ -237,9 +247,12 @@ export class DefenseBrain {
     for (let i = 0; i < m.arms.length; i++) cmd[m.arms[i].mount.trigger] = false;
     cmd.lockTarget = false;
     cmd.lockIndex = -1;
+    cmd.service = false;
+    if (!m.alive) this.serviceGo = false;   // C60: a wreck does not hold the one service slot of a wave
     if (!m.alive || !sim.monsters) { cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false; return; }
 
     if (sim.defense.openMask !== this.postMask) this.updatePost(sim);   // a portal opened
+    if (this.service(sim, cmd, dt)) return;   // C60
     this.thinkTimer -= dt;
     if (this.target >= 0) {
       const o = sim.monsters.list[this.target];
@@ -257,6 +270,94 @@ export class DefenseBrain {
     this.energy(sim, cmd);
     this.lockOn(sim, cmd, t);
     this.fire(sim, cmd, t);
+  }
+
+  // ------------------------------------------------------------------ C60 service at the building
+  /** Broken arm, or below ai.serviceHpBelow of the max HP (never above the cap: the service could not fix it) */
+  wantsService(svc) {
+    const m = this.mech;
+    for (let i = 0; i < m.arms.length; i++) if (!m.arms[i].alive) return true;
+    return m.hp < m.maxHp * Math.min(this.dcfg.serviceHpBelow, svc.cap) - EPS;
+  }
+
+  /**
+   * Service goal: goalDistance out from the point of the building's footprint nearest to the bot (moved out of
+   * obstacles like decide's goals)
+   */
+  servicePoint(sim, svc) {
+    const m = this.mech;
+    const core = sim.core;
+    const nx = clamp(m.x, core.minX, core.maxX), nz = clamp(m.z, core.minZ, core.maxZ);
+    let ux = m.x - nx, uz = m.z - nz;
+    let ul = Math.sqrt(ux * ux + uz * uz);
+    if (ul < EPS) { ux = m.x - core.x; uz = m.z - core.z; ul = Math.sqrt(ux * ux + uz * uz); }
+    if (ul < EPS) { ux = 0; uz = 1; ul = 1; }
+    const p = this.way;
+    const gd = clamp(this.dcfg.serviceGoalDistance, 0, svc.radius);   // inside the zone
+    p.x = nx + (ux / ul) * gd;
+    p.z = nz + (uz / ul) * gd;
+    const fit = sim.rules.mech.radius + this.dcfg.detourMargin;
+    const obs = sim.world.arena.obstacles;
+    for (let i = 0; i < obs.length; i++) pushCircleOutOfRect(p, fit, obs[i].minX, obs[i].minZ, obs[i].maxX, obs[i].maxZ);
+    this.goalX = p.x; this.goalZ = p.z;
+  }
+
+  /** C60: another bot's brain is on the way to / in the service (fixed brain order: deterministic) */
+  otherBotServicing(sim) {
+    const brains = sim.brains;
+    for (let i = 0; i < brains.length; i++) {
+      const b = brains[i];
+      if (b && b !== this && b.serviceGo === true) return true;
+    }
+    return false;
+  }
+
+  /** C60: a living monster within ai.serviceQuietRadius of this bot */
+  monsterNear(sim) {
+    const m = this.mech;
+    const r = this.dcfg.serviceQuietRadius;
+    const r2 = r * r;
+    const list = sim.monsters.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive) continue;
+      const dx = o.x - m.x, dz = o.z - m.z;
+      if (dx * dx + dz * dz <= r2) return true;
+    }
+    return false;
+  }
+
+  /**
+   * C60: the service rule (see the header). Returns true when it drove the bot this tick (the rest of think is skipped).
+   */
+  service(sim, cmd, dt) {
+    const def = sim.world.defense;
+    const svc = def.service;
+    if (!svc) return false;
+    const m = this.mech;
+    if (!m.servicing) {
+      if (!this.serviceGo) {
+        if (!this.wantsService(svc)) return false;
+        // during a wave (user 2026-12-10): only with no monster near this bot and no other bot on the way / servicing
+        if (sim.defense.phase !== DEFENSE_PHASE.BREAK && (this.otherBotServicing(sim) || this.monsterNear(sim))) return false;
+        this.serviceGo = true;
+        this.servicePoint(sim, svc);
+      } else if (!needsRepair(m, svc)) {   // repaired (the service ended itself): back to the post
+        this.serviceGo = false;
+        this.thinkTimer = 0;
+        return false;
+      }
+    }
+    this.target = -1; this.visible = false; this.hunt = -1; this.huntId = 0;
+    if (m.servicing || inServiceZone(def, m.x, m.z)) {
+      cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false;
+      if (!m.servicing) cmd.service = !m.serviceHeld;   // a press (the button released the tick before)
+    } else {
+      this.move(sim, cmd, null);
+    }
+    this.aim(sim, cmd, null, dt);
+    this.energy(sim, cmd);
+    return true;
   }
 
   updateTimers(dt) {

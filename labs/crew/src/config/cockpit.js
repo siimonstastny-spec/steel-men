@@ -214,6 +214,107 @@ export const COCKPIT_ARMS = {
   hitShake: { seconds: 0.18, meters: 0.02 },
   // shot-off arm: sparks at the elbow (view effect count, scaled by the effect density)
   lostSparks: 28,
+  // [C60] Defense: a broken arm (0 HP, kept on) hangs slack below the lowered pose and never rises to fire; a few sparks
+  // at its elbow now and then (view effect count, scaled by the effect density). droopPitch / droopBend (rad) are added
+  // to the shoulder pitch (negative = further down) and the elbow; the slack follows at followPerSec. Normal again after
+  // EV.ARM_RESTORED (the sim arm lives).
+  broken: { droopPitch: -0.12, droopBend: 0.35, followPerSec: 3, sparkEvery: 1.1, sparks: 4,
+    // [C58] animated arms (AnimArms): the clip keeps a broken arm hanging (its sim arm is dead -> attack layer off); on top
+    // the arm group swings back (pitch, rad, negative = backwards) and out (roll, rad, mirrored per side) - slack
+    anim: { pitch: -0.1, roll: 0.08 } },
+  // [C58] Own arms animated by the RTS clips (src/view/cockpit/AnimArms.js, block C58): the own mech type's MechModel
+  // (legs and torso hidden, only the two arms drawn) driven by the same MechAnimator as every other mech; the eye sits in
+  // the head cabin (data/models.json mechTypes.<type>.eye). ArmsView above stays as the grey fallback until the mech
+  // models and the animation library have loaded (or when they fail). Sizes in m unless said otherwise.
+  anim: {
+    cabinMotion: 0.25,         // default share of the animated torso motion the cabin / camera follows (0 = fixed cabin)
+                               // (settings.controls.cabinMotion overrides it, 0..1)
+    fallbackType: 'earth',     // mech type of the own arms when neither the view options nor the cockpit faction name one
+    // own camera of the arms pass (mech-sized arms: the closest arm point is ~1 m in front of the eye)
+    camera: { near: 0.2, far: 80 },
+    // eye fallback for a type without `eye` in data/models.json (model units of the torso file): the head node's box
+    // (*_Head) - centre height, this share of the depth towards its front; no head node: the torso box top-front, this
+    // share of its height below the top, `frontMargin` units in front of it
+    eyeFallback: { headDepthShare: 0.25, torsoTopShare: 0.15, frontMargin: 0.2 },
+    // node name suffixes inside an arm part: the fist (the weapon is held there) and the forearm (elbow: sparks, lostAt;
+    // the pauldron sphere of guard a = the upper arm's own meshes, down to the forearm node)
+    fistSuffix: '_Fist',
+    foreSuffix: '_Fore',
+    // [C62 B] placeholder weapons (COCKPIT_WEAPONS, in "placeholder metres") only in a Basic hand (a V2 arm with its own
+    // weapon / shield draws none: MechType.armHasModelWeapon): one placeholder metre = placeholderMeters real metres (the
+    // C58 size on the V1 arms: 0.316 m per V1 unit / 0.0407), x model.weaponScale[type] (shield: shieldScale). Grip = the
+    // centre of the fist's own meshes (measured, any model); fistMountDeg = rotation of the weapon in the fist (deg, Euler
+    // order YXZ): the gun's -z along the hanging arm, its top to the front. Muzzle of a bare fist / own V2 weapon: the most
+    // forward face of its mesh box at the attack's hit (AnimArms #placeMuzzle, no data).
+    placeholderMeters: 7.76,
+    shieldScale: 0.5,
+    fistMountDeg: [-90, 180, 0],
+    // extra kick per shot (placeholder metres along the gun, back) only where a weapon's clip recoils too weakly; decays at
+    // recoilReturnPerSec. 0 = the clip alone (default)
+    extraRecoil: { rapid: 0, projectile: 0, missile: 0, laser: 0, melee: 0 },
+    hitShakeMeters: 0.08,      // own mech hit: the arms jolt this much (decays over hitShake.seconds)
+    // guards (docs/cockpit-arms-guide.md ch. 2) on the clips, computed on resize / fov / loadout / creation only, the same
+    // rule for every mech type (AnimArms #guardArm; QA C58 + coordinator 2026-12-10):
+    // a) pauldron (each own mesh of the upper arm as a box) outside the view at rest: the arm group moves out / back by at
+    //    most outMax / backMax (searched in `steps` steps);
+    //    a) also holds while the OTHER arm's attack clip leans the torso (that arm at rest; QA C58 r2: Mercury's right
+    //    pauldron came in at the left fist's blow);
+    // b) the attack, checked on `samples` poses per attack clip variant (its `hit` + evenly over the clip; every variant,
+    //    so the result never depends on the moment of the call), from the rest eye with the torso straight: the arm group
+    //    gets an extra pitch + outward yaw about the shoulder + a shift (applied by the attack weight at run time), the
+    //    smallest of the grid b (+ pitch = raised forward / up, yaw + = outward, lateral + = outward, vertical + = up,
+    //    forward + = ahead; deg and arm-length shares) for which, in this order of importance:
+    //    1. at every `hit` the muzzle (bare fist: the fist) is seen in the lower part of the view on the arm's own half:
+    //       inside by guard.edge, at least ownHalfMargin (NDC x) to its side of the centre (left arm left), above the
+    //       console (guard.aboveConsole) and at most anchorTop high (NDC y; at least anchorBand above the console);
+    //    2. no forearm / fist / weapon box covers the keep-out square around the crosshair (half size keepOut of the half
+    //       height, NDC y; square on the screen) in any sample - except inside the hit window (hitWindow s around `hit`,
+    //       weapon types crossAtHit: the blow may cross the crosshair, coordinator 2026-12-10) - nor reaches the eye
+    //       (near plane, always);
+    //    3. the pauldron stays outside in every sample.
+    //    No grid candidate meets all: the next scale of the whole arm (scales, about the shoulder) is tried; still none:
+    //    the best in that order is kept (arm.guard.conflict = true, the report says what fails). Positive pitch at most
+    //    15 deg (a gun sticking up looks wrong, coordinator). General: also for the V2 arms (C62 part B).
+    // [C62 B] all shifts (outMax, backMax, lateral, vertical, forward) are SHARES OF THE ARM LENGTH (shoulder -> fist centre
+    // at rest, measured per arm, at least minArmLen m), so one grid fits every model size (V1 metres / ~3 m arm before).
+    // [C62 B QA] rule 1 also: the muzzle at most anchorMaxX (NDC x) from the centre - the weapon is SEEN inside the view
+    // above the console in every aspect, not just its flash at the edge (coordinator, same weight as "the blow is seen");
+    // the pauldron = its hull support points (extreme vertices) inside the view widened by pauldronMargin (NDC), not its
+    // box. Grid b = 8 x 5 x 6 x 5 x 4 = 4800 candidates (the search stops at the first without a violation; the time of
+    // the last layout() in view.arms.layoutMs).
+    guard: {
+      steps: 16, outMax: 0.25, backMax: 0.25, minArmLen: 0.5,
+      samples: 10,
+      keepOut: 0.35,
+      hitWindow: 0.15,
+      crossAtHit: ['melee'],
+      ownHalfMargin: 0.05,
+      anchorMaxX: 0.7,
+      pauldronMargin: 0.02,
+      // [C62 B QA 2] pauldron = the upper arm's own meshes whose box centre is above the elbow by at least this share of
+      // the shoulder -> elbow length (an elbow joint / blade on the upper arm node is checked as the rest of the arm);
+      // no box of the rest of the arm may fill more than coverMaxShare of the view in any sample (also in the hit
+      // window); own V2 weapon muzzle = mean of the vertices within muzzleTipShare (of the node's box size) behind the
+      // furthest forward vertex at `hit`; a flash at most flashMaxShare of the view width at the muzzle's distance
+      pauldronAboveElbow: 0.35,
+      coverMaxShare: 0.3,
+      muzzleTipShare: 0.04,
+      flashMaxShare: 0.12,
+      anchorTop: 0,
+      anchorBand: 0.25,
+      scales: [1, 0.9, 0.8, 0.7],
+      b: {
+        pitchDeg: [-90, -75, -60, -45, -30, -15, 0, 15],
+        yawDeg: [-15, 0, 15, 30, 45],
+        lateral: [-0.2, -0.1, 0, 0.15, 0.3, 0.45],
+        vertical: [-0.5, -0.33, -0.17, 0, 0.17],
+        forward: [-0.3, -0.15, 0, 0.15],
+      },
+    },
+    // dev/anim-lab.html "eye check": rays from the eye (rest pose, head straight) over a cols x rows grid of a view with
+    // this vertical fov / aspect against the torso meshes (head and glass materials skipped); a hit = the own torso in view
+    eyeCheck: { cols: 9, rows: 5, fovDeg: 70, aspect: 16 / 9, skipMaterial: /visor|glass/i },
+  },
 };
 
 /**

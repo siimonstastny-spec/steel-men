@@ -41,6 +41,11 @@ export class NetMirror {
     this.#bindPlayer();
     this.myTeam = sim.player.team;
     this.interp = createInterpState();
+    // [C57] read-only clock of the other mechs' drawn state for the view (MechsView -> ArmTracker): drawnTick = render
+    // clock in ticks, sampleTick = tick of the snapshot their arms come from. sim.tick is the NEWEST snapshot's tick and
+    // mirror.alpha the own prediction's clock - neither fits the interpolated (older) mechs.
+    this.view = { valid: false, drawnTick: 0, sampleTick: 0 };
+    sim.netView = this.view;
     this.predictor = new ClientPredictor({ world: sim.world, rules, mechs: sim.mechs, me });
     this.round = -1;
     this.seq = -1;
@@ -76,6 +81,7 @@ export class NetMirror {
     this.seq = -1;
     this.pendCount = 0;
     this.alpha = 0;
+    this.view.valid = false;
   }
 
   /** Own command for a tick (ClientSession commandSource): rounded like the wire, then predicted */
@@ -116,6 +122,9 @@ export class NetMirror {
     this.alpha = client.tickAlpha;
     const interp = this.interp;
     if (client.sample(interp)) {
+      this.view.valid = true;
+      this.view.drawnTick = interp.tick;
+      this.view.sampleTick = interp.sampleTick;
       const n = Math.min(sim.mechs.length, interp.mechCount);
       for (let i = 0; i < n; i++) {
         const m = sim.mechs[i];
@@ -329,6 +338,7 @@ function applyDiscrete(s, m) {
   m.alive = s.alive;
   m.overheated = s.overheated;
   m.sprinting = s.sprinting;
+  m.servicing = s.servicing === true;   // [C60] service at the building (protocol v14, M_SERVICING): sparks, HUD
   m.heat = s.heat;
   m.mobility = s.mobility;
   m.turnShare = s.turnShare;

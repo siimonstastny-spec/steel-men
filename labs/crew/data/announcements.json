@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "comment": "Announcer and HUD alerts (block C59). announcements.<id>: class = critical | warning | info (classes below: rank = queue priority, a higher one jumps the queue; earcon = sound id of data/sounds.json played before the voice; duckGain = effects bus x this while it plays; earconWithVoice false = the earcon only when there is no voice: voice off or its file not loaded, like the RTS; true = earcon, then the voice), cooldownMs = the same id is not announced again sooner, voice = file id (default = the announcement id), src = crew (sounds/crew/voice, rendered by tools/render-crew-voice.ps1) | rts (sounds/rts/voice, copied from the RTS), earcon = override of the class earcon ('' = none: C5 already plays its own cue for that event), banner = big round-end text on the HUD. Texts: i18n alert.<id> (banner: alert.banner.<id>). Ids must match tools/crew-voice-lines.json, the WAV files and i18n (dev/announcer-test.html checks it).",
+
+  "classes": {
+    "critical": { "rank": 3, "earcon": "alert.earcon.critical", "duckGain": 0.35, "earconWithVoice": false },
+    "warning":  { "rank": 2, "earcon": "alert.earcon.warning", "duckGain": 0.5, "earconWithVoice": false },
+    "info":     { "rank": 1, "earcon": "alert.earcon.info", "duckGain": 0.6, "earconWithVoice": false }
+  },
+
+  "thresholds": {
+    "comment": "Shares of the maximum. armorRearm = the armour must climb this much above a threshold (or the mech respawn) before that alert can come again. waveApproachingSec = Defense break time left when 'Wave approaching' is said. timeWarningSec = time-limit warning (only when the limit is longer).",
+    "armorCritical": 0.25,
+    "armorDamaged": 0.5,
+    "armorRearm": 0.1,
+    "shieldOnline": 0.6,
+    "legsDamaged": 0.25,
+    "coreCritical": 0.25,
+    "timeWarningSec": 60,
+    "waveApproachingSec": 5
+  },
+
+  "announcements": {
+    "armorCritical":   { "class": "critical", "cooldownMs": 10000, "src": "crew" },
+    "armorDamaged":    { "class": "warning", "cooldownMs": 10000, "src": "crew" },
+    "shieldDown":      { "class": "warning", "cooldownMs": 6000, "src": "crew", "earcon": "" },
+    "shieldOnline":    { "class": "info", "cooldownMs": 6000, "src": "crew" },
+    "armLostLeft":     { "class": "warning", "cooldownMs": 1500, "src": "crew" },
+    "armLostRight":    { "class": "warning", "cooldownMs": 1500, "src": "crew" },
+    "legsDamaged":     { "class": "warning", "cooldownMs": 10000, "src": "crew" },
+    "armShieldBroken": { "class": "warning", "cooldownMs": 3000, "src": "crew" },
+    "heatCritical":    { "class": "critical", "cooldownMs": 8000, "src": "crew", "earcon": "" },
+    "energyOverload":  { "class": "info", "cooldownMs": 20000, "src": "crew", "earcon": "" },
+    "lockWarning":     { "class": "warning", "cooldownMs": 8000, "src": "crew" },
+    "missileLock":     { "class": "critical", "cooldownMs": 5000, "src": "crew" },
+    "mechDestroyed":   { "class": "critical", "cooldownMs": 3000, "src": "crew" },
+    "systemsOnline":   { "class": "info", "cooldownMs": 3000, "src": "crew", "earcon": "" },
+    "enemyDestroyed":  { "class": "info", "cooldownMs": 2500, "src": "crew" },
+    "allyDown":        { "class": "warning", "cooldownMs": 4000, "src": "rts", "voice": "allyDefeated" },
+    "lastEnemy":       { "class": "info", "cooldownMs": 30000, "src": "crew" },
+    "roundStart":      { "class": "info", "cooldownMs": 5000, "src": "crew" },
+    "timeWarning":     { "class": "warning", "cooldownMs": 30000, "src": "crew" },
+    "victory":         { "class": "critical", "cooldownMs": 10000, "src": "rts", "earcon": "", "banner": true, "duckGain": 0.3 },
+    "defeat":          { "class": "critical", "cooldownMs": 10000, "src": "rts", "earcon": "", "banner": true, "duckGain": 0.3 },
+    "draw":            { "class": "critical", "cooldownMs": 10000, "src": "crew", "earcon": "", "banner": true, "duckGain": 0.3 },
+    "missionComplete": { "class": "critical", "cooldownMs": 10000, "src": "rts", "voice": "objectiveDone", "earcon": "", "banner": true, "duckGain": 0.3 },
+    "missionFailed":   { "class": "critical", "cooldownMs": 10000, "src": "rts", "voice": "objectiveFailed", "earcon": "", "banner": true, "duckGain": 0.3 },
+    "waveApproaching": { "class": "warning", "cooldownMs": 10000, "src": "crew" },
+    "waveCleared":     { "class": "info", "cooldownMs": 5000, "src": "crew", "earcon": "" },
+    "bossIncoming":    { "class": "critical", "cooldownMs": 10000, "src": "crew" },
+    "portalOpened":    { "class": "warning", "cooldownMs": 8000, "src": "crew" },
+    "coreUnderAttack": { "class": "warning", "cooldownMs": 15000, "src": "crew", "earcon": "" },
+    "coreCritical":    { "class": "critical", "cooldownMs": 30000, "src": "crew" },
+    "playerJoined":    { "class": "info", "cooldownMs": 2000, "src": "rts" },
+    "playerLeft":      { "class": "warning", "cooldownMs": 2000, "src": "rts" },
+    "playerDisconnected": { "class": "warning", "cooldownMs": 2000, "src": "rts" }
+  }
+}

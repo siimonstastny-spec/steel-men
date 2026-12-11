@@ -122,7 +122,8 @@ export class ProjectilePool {
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
       const nz = p.z + p.vz * dt;
-      if (castSegment(sim, p.x, p.y, p.z, nx, ny, nz, p.team, hit)) {
+      // ahead (C61): a head inside a monster's box beyond this tick's end still counts (no lost head shot per tick)
+      if (castSegment(sim, p.x, p.y, p.z, nx, ny, nz, p.team, hit, true)) {
         p.x = hit.x; p.y = hit.y; p.z = hit.z;
         sim.onProjectileHit(p, hit);
         this.remove(i);

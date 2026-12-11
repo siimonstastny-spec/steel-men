@@ -16,6 +16,7 @@ import { SettingsDraft, fullscreenAvailable, isFullscreen } from './SettingsDraf
 import { choiceDialog } from './ChoiceDialog.js';
 import { SettingsProfile } from './SettingsProfile.js';   // [C34] Profile tab: transfer code
 import { SettingsPanel as TesterSettingsPanel } from '../tester/SettingsPanel.js';   // [TM2] tester mode section of the Game tab
+import { ANNOUNCER_VOICES } from '../config.js';   // [C59] announcer voice options (Audio tab)
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -197,6 +198,8 @@ export class SettingsScreen {
       <label class="setting-row"><span>${t('settings.game.crosshair')}</span>${select('crosshair', CROSSHAIRS, 'settings.game.crosshair')}
         <span class="crosshair-preview" data-role="crosshair-preview" aria-hidden="true">${this.#crosshairPreview()}</span></label>
       <label class="setting-row"><span>${t('settings.game.crosshairColor')}</span>${select('crosshairColor', CROSSHAIR_COLORS, 'settings.game.crosshairColor')}</label>
+      ${this.#check('audio.alertStrips', t('settings.audio.alertStrips'), this.draft.settings.audio.alertStrips)}
+      ${this.#check('audio.alertVignette', t('settings.audio.alertVignette'), this.draft.settings.audio.alertVignette)}
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-hud">${t('common.reset')}</button></div>`;
   }
 
@@ -264,6 +267,10 @@ export class SettingsScreen {
     const a = this.draft.settings.audio;
     return `
       ${AUDIO_VOLUMES.map((id) => this.#slider(`audio.${id}`, t(`settings.audio.${id}`), a[id], { ...AUDIO_RANGE, percent: true })).join('')}
+      <label class="setting-row"><span>${t('settings.audio.voice')}</span>
+        <select data-path="audio.voice" data-type="string">${ANNOUNCER_VOICES.map((v) =>
+          `<option value="${v}" ${v === a.voice ? 'selected' : ''}>${esc(t(`settings.audio.voice.${v}`))}</option>`).join('')}</select></label>
+      <p class="menu-muted small">${t('settings.audio.voiceNote')}</p>
       <p class="menu-muted small">${t('settings.audio.note')}</p>
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-audio">${t('common.reset')}</button></div>`;
   }
@@ -293,6 +300,8 @@ export class SettingsScreen {
           `<option value="${m}" ${m === c.gyroTarget ? 'selected' : ''}>${esc(t(`settings.controls.gyroTarget.${m}`))}</option>`).join('')}</select></label>
       ${this.#slider('controls.gyroSens', t('settings.controls.gyroSens'), c.gyroSens, R.gyroSens)}
       ${this.#slider('controls.walkBob', t('settings.controls.walkBob'), c.walkBob, { ...R.walkBob, percent: true })}
+      ${this.#slider('controls.cabinMotion', t('settings.controls.cabinMotion'), c.cabinMotion, { ...R.cabinMotion, percent: true })}
+      <p class="menu-muted small">${t('settings.controls.cabinMotionHint')}</p>
       <p class="menu-muted small">${t('settings.controls.note')}</p>
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-controls">${t('common.reset')}</button></div>`;
   }
@@ -368,6 +377,11 @@ export class SettingsScreen {
     this.draft.set(path, value);
     if (type === 'number') {
       target.nextElementSibling.textContent = target.dataset.percent === 'true' ? `${Math.round(value * PERCENT_SCALE)} %` : value.toFixed(Number(target.dataset.decimals));
+    }
+    // [C59] a sample in the chosen voice; loaded on demand (the announcer pulls in the simulation modules the menu does not
+    // need); the audio context may start after the await thanks to the page's earlier user activation
+    if (path === 'audio.voice' && e.type === 'change') {
+      import('../audio/Announcer.js').then((m) => m.previewAnnouncerVoice(value)).catch((err) => console.warn('[settings] voice preview', err));
     }
     if (path === 'controls.crosshair' || path === 'controls.crosshairColor') {   // [C38] the preview follows at once
       const preview = this.el.querySelector('[data-role="crosshair-preview"]');

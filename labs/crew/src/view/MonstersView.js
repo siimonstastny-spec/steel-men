@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
 import { EV, EV_FLAG } from '../sim/events.js';
+import { weakSpotCenter } from '../sim/raycast.js';   // [C61] debug balls of the weak spots (same centre as the hit test)
 import { DEFENSE_VIEW, GRAPHICS } from '../config.js';
 import { getRenderSettings } from '../core/Graphics.js';
 import { MONSTER_SHAPES, MONSTER_SHAPE_FALLBACK, MONSTER_BONES } from './assets/monsterShapes.js';
@@ -50,6 +51,7 @@ const _sphere = new THREE.Sphere();
 const _poseX = new Float32Array(BONES);
 const _poseZ = new Float32Array(BONES);
 const _poseY = new Float32Array(BONES);   // body bob (unit heights)
+const _ws = { x: 0, y: 0, z: 0, r: 0 };   // [C61] weak spot centre / radius (weakSpotCenter)
 
 const smooth = (k) => k * k * (3 - 2 * k);
 const easeOut = (k) => 1 - (1 - k) * (1 - k);
@@ -468,6 +470,55 @@ export class MonstersView {
       if (warn.n) { warn.fill.instanceMatrix.needsUpdate = true; warn.edge.instanceMatrix.needsUpdate = true; }
     }
     this.drawn = drawn;
+    if (this.weakMesh?.visible) this.updateWeakSpots();
+  }
+
+  /**
+   * [C61] Debug / QA (console: steelMenCrew.arena.view.monsters.showWeakSpots(true)): draws every living monster's weak
+   * spots as see-through balls straight from the simulation state (sim position / yaw, rest pose - exactly what
+   * raycast.js tests, not the animated body). One InstancedMesh, made on first use, freed by dispose().
+   */
+  showWeakSpots(on = true) {
+    if (on && !this.weakMesh) {
+      const c = this.cfg.weakSpotDebug;
+      let most = 0;
+      for (const t of this.def.types) most = Math.max(most, t.weakSpots?.length ?? 0);
+      this.weakGeo = new THREE.SphereGeometry(1, c.segments, Math.max(2, c.segments >> 1));
+      this.weakMat = new THREE.MeshBasicMaterial({ color: c.color, transparent: true, opacity: c.opacity, depthWrite: false, depthTest: false });
+      this.weakCap = Math.max(1, most * this.capacity);
+      this.weakMesh = new THREE.InstancedMesh(this.weakGeo, this.weakMat, this.weakCap);
+      this.weakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.weakMesh.frustumCulled = false;
+      this.weakMesh.count = 0;
+      this.weakMesh.renderOrder = c.renderOrder;
+      this.scene.add(this.weakMesh);
+    }
+    if (this.weakMesh) this.weakMesh.visible = !!on;
+    return !!on;
+  }
+
+  /** [C61] Refills the debug balls (only while shown) */
+  updateWeakSpots() {
+    const mesh = this.weakMesh;
+    const def = this.def;
+    const list = this.sim.monsters.list;
+    let n = 0;
+    for (let slot = 0; slot < list.length; slot++) {
+      const m = list[slot];
+      if (!m.alive) continue;
+      const type = def.types[m.type];
+      const spots = type?.weakSpots;
+      if (!spots) continue;
+      const tier = def.tiers[m.tier];
+      for (let k = 0; k < spots.length && n < this.weakCap; k++) {
+        weakSpotCenter(m, type, tier, k, _ws);
+        _m.makeScale(_ws.r, _ws.r, _ws.r);
+        _m.setPosition(_ws.x, _ws.y, _ws.z);
+        mesh.setMatrixAt(n++, _m);
+      }
+    }
+    mesh.count = n;
+    if (n) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Bone rotations (_poseX / _poseZ, rad) and the body bob (_poseY, unit heights) for one monster */
@@ -530,5 +581,10 @@ export class MonstersView {
     }
     this.warnFillMat.dispose();
     this.warnEdgeMat.dispose();
+    if (this.weakMesh) {   // [C61] debug balls
+      this.scene.remove(this.weakMesh);
+      this.weakMesh.dispose(); this.weakGeo.dispose(); this.weakMat.dispose();
+      this.weakMesh = null;
+    }
   }
 }

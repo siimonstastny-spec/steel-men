@@ -82,6 +82,7 @@ export class InputManager {
     let moveY = 0, turnX = 0, aimYaw = 0, aimPitch = 0, gyroYaw = 0, gyroPitch = 0;
     let sprint = false, fireL = false, fireR = false, center = false, pause = false, firedL = false, firedR = false;
     let lock = false, lockPressed = false, preset = null, freeCursor = false;
+    let service = false, servicePressed = false;   // [C60]
     const src = this.sources;
     this.pauseFromKeyboard = this.keyboardMouse.state.pause;   // Esc (PC) vs. the touch / gamepad pause button
     for (let i = 0; i < src.length; i++) {
@@ -100,10 +101,13 @@ export class InputManager {
       lockPressed = lockPressed || s.lockPressed;
       if (s.energyPreset !== null) preset = s.energyPreset;
       freeCursor = freeCursor || s.freeCursor;
+      service = service || s.service;
+      servicePressed = servicePressed || s.servicePressed;
       s.endFrame();
       s.fireLeftPressed = false;
       s.fireRightPressed = false;
       s.lockPressed = false;
+      s.servicePressed = false;
     }
     a.moveY = clamp1(moveY);
     a.turnX = clamp1(turnX);
@@ -121,6 +125,9 @@ export class InputManager {
     a.lockPressed = this.enabled && (a.lockPressed || lockPressed);
     a.energyPreset = this.enabled ? preset : null;
     a.freeCursor = freeCursor;
+    // [C60] service at the building: held + pressed since the last tick (PlayerController -> cmd.service)
+    a.service = this.enabled && service;
+    a.servicePressed = this.enabled && (a.servicePressed || servicePressed);
   }
 
   /** Fire for the coming tick */
@@ -133,6 +140,7 @@ export class InputManager {
     this.actions.fireLeftPressed = false;
     this.actions.fireRightPressed = false;
     this.actions.lockPressed = false;
+    this.actions.servicePressed = false;   // [C60]
   }
 
   endFrame() { this.actions.endFrame(); }
@@ -149,6 +157,7 @@ export class InputManager {
       a.moveY = 0; a.turnX = 0; a.sprint = false; a.fireLeft = false; a.fireRight = false;
       a.fireLeftPressed = false; a.fireRightPressed = false;
       a.lockTarget = false; a.lockPressed = false;
+      a.service = false; a.servicePressed = false;   // [C60]
     }
   }
 

@@ -11,6 +11,9 @@
 // the replay fires on the host's ticks; a replay shot on an already shown tick that no shown shot covers (within
 // NET_PREDICT.shotMatchTicks) is queued late rather than lost (a correction moved it earlier, e.g. a command the host
 // got late). Projectiles, hits, damage and HP still come from the host only.
+// Block C60: the service at the building (Defense) is predicted with the simulation's own service.js (press, standing,
+// no shots, repair incl. arm shields, end - also SERVICE_END.ZONE when pushed out of the zone); the rewind takes
+// servicing / serviceHeld (protocol v14) and the arm shield HP from the snapshot.
 // Pure (no three.js, DOM, clock or randomness): runs in the browser and in the offline tests (dev/net-test).
 //
 //   const pred = new ClientPredictor({ world: mirror.world, rules, mechs: mirror.mechs, me });
@@ -26,6 +29,7 @@ import { resetEnergy } from '../sim/energy.js';
 import { createStepContext } from '../sim/predict.js';
 import { angleDiff, wrapAngle } from '../sim/math.js';
 import { NET_PREDICT } from '../config/net.js';
+import { serviceCommand, stepServiceMech } from '../sim/service.js';
 import { applyMechExtras, copyCommand, createNetCommand } from './protocol.js';
 
 const NEUTRAL = createNetCommand();
@@ -112,8 +116,10 @@ export class ClientPredictor {
 
   #stepOne(cmd, tick) {
     this.ctx.events.clear();
+    serviceCommand(this.ctx, this.mech, cmd);   // [C60] service press (start / end), as ArenaSim before the bodies
     stepMechBody(this.ctx, this.mech, cmd, this.dt);
     this.#stepArms(cmd, tick, tick <= this.endTick);
+    stepServiceMech(this.ctx, this.mech, this.dt);   // [C60] repair / end of the service, as ArenaSim at the tick's end
     if (tick > this.firedUntil) this.firedUntil = tick;
     this.tick = tick;
     const k = tick % this.ringTick.length;
@@ -133,8 +139,9 @@ export class ClientPredictor {
       const arm = m.arms[i];
       const w = arm.weapon;
       if (arm.alive && m.partHp[arm.mount.part] <= 0) arm.alive = false;   // part shot off (as stepMechWeapons)
-      const trigger = arm.alive && cmd[arm.mount.trigger] === true;
+      const trigger = arm.alive && !m.servicing && cmd[arm.mount.trigger] === true;   // [C60] no attack in the service
       arm.trigger = trigger;
+      if (m.servicing) { arm.raiseShot = false; arm.swingTimer = -1; }   // [C60] as stepMechWeapons
       if (!arm.alive) { arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; arm.beamOn = false; restartRefill(arm); continue; }
       // [C13] arm raise as stepMechWeapons: a press on a lowered arm commits one shot; fire only with the arm up
       if (m.overheated || arm.reloadTimer > 0 || arm.handler.step) arm.raiseShot = false;
@@ -273,8 +280,12 @@ export class ClientPredictor {
     m.x = s.x; m.z = s.z; m.legYaw = s.legYaw; m.twist = s.twist; m.pitch = s.pitch;
     m.speed = s.speed; m.strafeSpeed = s.strafeSpeed; m.heat = s.heat; m.overheated = s.overheated;
     m.alive = s.alive; m.mobility = s.mobility; m.turnShare = s.turnShare;
+    m.servicing = s.servicing; m.serviceHeld = s.serviceHeld;   // [C60] service and its button at S (press edge)
     const np = Math.min(s.partCount, m.partHp.length);
     for (let i = 0; i < np; i++) m.partHp[i] = s.partHp[i];
+    // [C60] arm shields at S: the service repairs them too (needsRepair / end DONE must agree with the host)
+    const nsh = Math.min(s.armShieldCount ?? 0, m.armShieldHp.length);
+    for (let i = 0; i < nsh; i++) m.armShieldHp[i] = s.armShieldHp[i];
     applyMechExtras(s, m);   // energy split, shield, lock (energy factors follow in the next body step)
     // arms at S (cooldown is sent clamped at 0; swingHeld = the trigger at S, as after the host's tick S)
     const na = Math.min(s.armCount, m.arms.length);
@@ -347,6 +358,7 @@ export class ClientPredictor {
     dst.pitch = m.pitch; dst.prevPitch = m.prevPitch;
     dst.speed = m.speed; dst.strafeSpeed = m.strafeSpeed;
     dst.sprinting = m.sprinting; dst.throttle = m.throttle; dst.turn = m.turn; dst.strafe = m.strafe;
+    dst.servicing = m.servicing;   // [C60] predicted service (HUD at once; other mechs: NetMirror from the snapshot)
     // energy factors (the arena's leg prediction reads legTurnShare / legSpeedShare of this mech)
     dst.moveSpeedFactor = m.moveSpeedFactor; dst.moveTurnFactor = m.moveTurnFactor; dst.coolFactor = m.coolFactor;
     dst.fireRateFactor = m.fireRateFactor; dst.shieldRegenFactor = m.shieldRegenFactor;

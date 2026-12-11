@@ -8,7 +8,7 @@
 // --smc-tl-s / --smc-tl-dx (fitted: shrunk / shifted past the left ear) and a compact two-column form (smc-tl-compact);
 // its sizes come from ARENA_HUD.fit.tl (the fit computes with the same numbers). No smc-narrow class any more.
 
-import { CROSSHAIRS, CROSSHAIR_SHAPES, ARENA_HUD } from '../config.js';
+import { CROSSHAIRS, CROSSHAIR_SHAPES, ARENA_HUD, DEFENSE_HUD } from '../config.js';   // [C60] DEFENSE_HUD.service colours
 
 const TL = ARENA_HUD.fit.tl;
 
@@ -82,6 +82,11 @@ export const ARENA_CSS = `
   -webkit-mask: radial-gradient(circle, transparent 9px, #000 10px); mask: radial-gradient(circle, transparent 9px, #000 10px); }
 .smc-hitmark.smc-on { opacity: 1; }
 .smc-hitmark.smc-kill { filter: drop-shadow(0 0 3px #f6c35a) sepia(1) saturate(4); }
+/* [C61] weak spot hit: bigger cross in its own colour (the kill marker replaces it, Hud.showHit) */
+.smc-hitmark.smc-weak { scale: ${ARENA_HUD.weakMarkerScale};
+  background: linear-gradient(45deg, transparent 44%, ${ARENA_HUD.weakMarkerColor} 44%, ${ARENA_HUD.weakMarkerColor} 56%, transparent 56%),
+              linear-gradient(-45deg, transparent 44%, ${ARENA_HUD.weakMarkerColor} 44%, ${ARENA_HUD.weakMarkerColor} 56%, transparent 56%);
+  filter: drop-shadow(0 0 3px ${ARENA_HUD.weakMarkerColor}); }
 /* [C46 QA] sizes = ARENA_HUD.fit.crossArm* (the fit's crosshair reach) */
 .smc-arm { position: absolute; top: ${ARENA_HUD.fit.crossArmTopPx}px; width: ${ARENA_HUD.fit.crossArmWidthPx}px; font-size: 11px;
   text-transform: uppercase; letter-spacing: 0.04em; scale: var(--smc-hud-tc); }
@@ -122,6 +127,8 @@ export const ARENA_CSS = `
 .smc-p-dmg { background: #d8c070; }
 .smc-p-crit { background: #e0704f; }
 .smc-p-dead { background: rgba(40, 42, 44, 0.8); border-color: #e0704f; }
+.smc-p-broken { background: repeating-linear-gradient(45deg, rgba(40, 42, 44, 0.8) 0 3px, ${DEFENSE_HUD.service.armBrokenColor} 3px 5px);
+  border-color: ${DEFENSE_HUD.service.armBrokenColor}; }
 .smc-zone-label { position: absolute; left: 0; top: 44px; transform: translateX(-50%); white-space: nowrap;
   font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; visibility: hidden; color: #f2f4f6;
   scale: var(--smc-hud-tc); transform-origin: 0 0; }
@@ -255,6 +262,7 @@ export const ARENA_CSS = `
   display: flex; align-items: center; justify-content: center; font-size: 12px; color: rgba(230, 233, 236, 0.6);
   text-transform: uppercase; letter-spacing: 0.04em; }
 .smc-zone.smc-on { border-color: rgba(246, 214, 140, 0.85); background: rgba(246, 214, 140, 0.12); }
+.smc-zone-service { border-color: ${DEFENSE_HUD.service.titleColor}; color: ${DEFENSE_HUD.service.titleColor}; }
 .smc-joy-base, .smc-joy-knob { left: 0; top: 0; }
 .smc-joy-base { position: absolute; border: 2px solid rgba(230, 233, 236, 0.3); border-radius: 50%; box-sizing: border-box; }
 .smc-joy-knob { position: absolute; background: rgba(230, 233, 236, 0.35); border-radius: 50%; }

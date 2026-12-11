@@ -12,7 +12,7 @@ import { createBrain } from '../src/ai/MechBrain.js';
 import { ARENA_SIM, ARENA_AI, MECH_SHAPE, MECH_VIEW, TARGET_SHAPES, PROFILE, NET_LOBBY } from '../src/config.js';
 import { LOADOUT_IDS, LOADOUT_ROOT_URL } from '../src/config/loadout.js';
 import { COSMETIC_LIMITS, COSMETICS_DATA } from '../src/config/cosmetics.js';
-import { buildCosmeticCatalog, cosmeticFit, getCosmetic, usedCosmeticSlots } from '../src/cosmetics/catalog.js';
+import { buildCosmeticCatalog, cosmeticFit, cosmeticFitsFaction, cosmeticVariant, getCosmetic, usedCosmeticSlots } from '../src/cosmetics/catalog.js';
 import { cleanCosmeticsShape, cleanCosmeticsState, sameCosmetics } from '../src/cosmetics/shape.js';
 import { COSMETIC_ERROR, canWearCosmetic, mountCosmetic, repairCosmetics, repairProgressCosmetics } from '../src/cosmetics/loadout.js';
 import { SHOP_STATE, acquireCosmetic, canAcquire, shopEntries } from '../src/cosmetics/shop.js';
@@ -31,6 +31,8 @@ import {
 import { cleanNetLoadout, dataFingerprint, matchFromStart, netCosmetics, netMechId, planMatch, readStartPayload, startBalance, startPayload } from '../src/net/matchSetup.js';
 import { ModelLibrary } from '../src/view/assets/ModelLibrary.js';
 import { MechsView } from '../src/view/MechsView.js';
+import { mechModelKey, modelPartsOfEntry } from '../src/view/assets/mechModelKey.js';   // [C62], [C63] mechModelKey
+import { modelTypeOf } from '../src/loadout/catalog.js';                                // [C63]
 
 const out = document.getElementById('out');
 const lines = [];
@@ -85,12 +87,12 @@ async function main() {
   const cat = buildCosmeticCatalog(raw, { factionIds: ids });
   const ears = getCosmetic(cat, EARS);
   check(cat.problems.length === 0, 'the data has no problems', cat.problems.join('; '));
-  check(['head', 'back', 'shoulderL', 'shoulderR'].every((s) => cat.slots.includes(s)) && usedCosmeticSlots(cat).join() === 'head',
-    'slots head / back / shoulderL / shoulderR; only head has items now');
+  check(['head', 'headSkin', 'back', 'shoulderL', 'shoulderR'].every((s) => cat.slots.includes(s)) && usedCosmeticSlots(cat).join() === 'head,headSkin',
+    'slots head / headSkin / back / shoulderL / shoulderR; head and [C63] headSkin have items now');
   check(!!ears && ears.slot === 'head' && ears.factions === null && ears.price.currency === 'free' && ears.price.amount === 0
     && ears.model === 'models/cosmetics/bunny_ears.glb' && ears.placeholder === 'bunnyEars', 'bunny ears: head, all factions, free, GLB + placeholder');
-  check(['earth', 'mars', 'mercury'].every((t) => cosmeticFit(cat, t, 'head').scale > 0) && cosmeticFit(cat, 'nope', 'head').offset.join() === '0,0,0',
-    'fit per model type (defaults for an unknown type)');
+  check(['earth', 'venus', 'mars', 'mercury'].every((t) => !!raw.fit?.[t]?.head && cosmeticFit(cat, t, 'head').scale > 0) && cosmeticFit(cat, 'nope', 'head').offset.join() === '0,0,0',
+    'fit per model type, [C63] all four V2 types incl. venus (defaults for an unknown type)');
   const synth = buildCosmeticCatalog({
     slots: ['head', 'back', 'bad slot!'],
     items: [
@@ -234,10 +236,11 @@ async function main() {
     const list = mechCosmeticsList(sim);
     check(list[sim.playerIndex]?.head === EARS && list.some((c, i) => i !== sim.playerIndex && c?.head === EARS), 'mechCosmeticsList finds the worn items by mech index');
     const library = new ModelLibrary();
-    await library.loadMechs();
     const types = sim.mechs.map((m, i) => (i === sim.playerIndex ? null : merged.mechs[m.def.id]?.model ?? null));
+    const parts = sim.mechs.map((m) => modelPartsOfEntry(merged.mechs[m.def.id]));   // [C62] V2 parts of the loadouts
     const scene = new THREE.Scene();
-    const view = new MechsView(scene, sim, MECH_VIEW, MECH_SHAPE, new Rng(1), { library, types });
+    const view = new MechsView(scene, sim, MECH_VIEW, MECH_SHAPE, new Rng(1), { library, types, parts });
+    await library.loadMechs();   // [C62] after the view: it requests the keys of its mechs (lazy V2 loading)
     view.update(1 / 60, 1);
     await view.cosmeticLibrary?.request(EARS);
     await tick();
@@ -301,8 +304,131 @@ async function main() {
   const evil = { ...back, mechs: back.mechs.map((m) => ({ ...m, loadout: { ...m.loadout, cosmetics: { head: 'nope' } } })) };
   check(Object.keys(netCosmetics(evil, cat)).length === 0, 'unknown items from the network are dropped');
 
+  await skullChecks(catalog, raw);   // [C63]
+
   log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
   window.steelMenCrewCosmeticsTest = { failures };
+}
+
+// ---- [C63] the skull (slot headSkin): variants per V2 model type, skin shells on the head group ----
+const SKULL = 'skull';
+const V2_TYPES = ['earth', 'venus', 'mars', 'mercury'];
+const MARS_REPLACES = ['Y2_H_Helmet', 'Y2_H_Visor', 'Y2_H_Band', 'Y2_H_Chin'];
+// torso variants whose head meshes have other names (Venus Camo) / other plates under the skull (Mercury Lightbending)
+const VARIANT_KEYS = [mechModelKey('venus', { torso: 'Camo.torso' }), mechModelKey('mercury', { torso: 'LightbendingTorso.torso' }),
+  mechModelKey('mars', { torso: 'Armor.torso' })];
+
+/** World box of the meshes under a node (visible ones only when asked) */
+function worldBox(node, visibleOnly = false) {
+  const box = new THREE.Box3();
+  node.updateWorldMatrix(true, true);   // parents too (a fresh model has stale parent matrices: C1 of verify-final-v2)
+  node.traverse((o) => {
+    if (!o.isMesh) return;
+    if (visibleOnly) { for (let p = o; p; p = p.parent) if (!p.visible) return; }   // hidden by any ancestor = not drawn
+    box.expandByObject(o);
+  });
+  return box;
+}
+const groupOf = (node, name) => { let g = null; node?.traverse((o) => { if (!g && o.name === name) g = o; }); return g; };
+
+async function skullChecks(catalog, raw) {
+  section('[C63] Data: the skull item (headSkin, variants per V2 model type)');
+  const factionModels = Object.fromEntries(catalog.factionIds.map((f) => [f, modelTypeOf(catalog, f)]));
+  const cat = buildCosmeticCatalog(raw, { factionIds: catalog.factionIds, factionModels });
+  const skull = getCosmetic(cat, SKULL);
+  check(cat.problems.length === 0, 'the data has no problems with factionModels', cat.problems.join('; '));
+  check(!!skull && skull.slot === 'headSkin' && skull.kind === 'shell' && skull.model === null && skull.price.currency === 'free'
+    && V2_TYPES.every((t) => cosmeticVariant(skull, t)?.model === `models/cosmetics/skull_${t}.glb` && cosmeticVariant(skull, t).modelSet === 'v2'),
+    'skull: headSkin, shell, free, one GLB per V2 type (modelSet v2)');
+  const mars = cosmeticVariant(skull, 'mars');
+  check(mars?.kind === 'replace' && mars.replaces.join() === MARS_REPLACES.join() && mars.emissive
+    && cosmeticVariant(skull, 'venus').emissive && !cosmeticVariant(skull, 'mercury').emissive && !cosmeticVariant(skull, 'earth').emissive
+    && cosmeticVariant(skull, 'earth').kind === 'shell', 'mars replaces its 4 head pieces; emissive venus + mars, not mercury (variant A) / earth');
+  check(cosmeticVariant(skull, 'nope') === null && cosmeticVariant(getCosmetic(cat, EARS), 'mars')?.model === getCosmetic(cat, EARS).model,
+    'a type without a variant draws nothing; an item without variants gives its own model');
+  check(catalog.factionIds.every((f) => cosmeticFitsFaction(skull, f) === V2_TYPES.includes(factionModels[f])),
+    'every faction with a V2 type may wear it', JSON.stringify(factionModels));
+  const synth = buildCosmeticCatalog({
+    slots: ['headSkin'],
+    items: [
+      { id: 'only_mars', slot: 'headSkin', kind: 'shell', variants: { mars: { model: 'm.glb' }, 'Bad Type': { model: 'x.glb' } }, factions: null, price: { currency: 'free' } },
+      { id: 'no_variant', slot: 'headSkin', variants: { venus: { model: 'v.glb' } }, factions: ['X'], price: { currency: 'free' } },
+      { id: 'bad_replace', slot: 'headSkin', variants: { mars: { model: 'm.glb', kind: 'replace', replaces: [] } }, price: { currency: 'free' } },
+    ],
+  }, { factionIds: ['X', 'Y'], factionModels: { X: 'earth', Y: 'mars' } });
+  check(synth.list.map((i) => i.id).join() === 'only_mars' && getCosmetic(synth, 'only_mars').factions.join() === 'Y' && synth.problems.length === 4,
+    'variants: the factions are cut to the types with a variant; a bad variant / no faction / a replace without names is a problem', synth.problems.join('; '));
+
+  section('[C63] Drawing: skull + ears on the V2 mechs');
+  const library = new ModelLibrary();
+  const cos = new CosmeticLibrary({ catalog: cat });
+  const keys = [...V2_TYPES, ...VARIANT_KEYS];
+  const types = await library.loadMechs(keys);
+  check(types.length === keys.length, 'the V2 types and torso variants load', [...library.failed].join());
+  for (const key of keys) {
+    const type = library.getMechType(key);
+    if (!type) continue;
+    const mt = type.catalogType;
+    await cos.request(SKULL, mt);
+    await cos.request(EARS, mt);
+    const model = library.createMech(key, 0x3ea6ff);
+    model.root.updateMatrixWorld(true);   // before measuring the head (verify-final-v2 C1)
+    const head = model.head;
+    const headBox = worldBox(head);
+    const kidsBefore = head.children.length;
+    model.setCosmetics({ head: EARS, headSkin: SKULL }, cos);
+    const shell = groupOf(head, 'cosmetic:headSkin');
+    const ears = groupOf(model.torso, 'cosmetic:head');
+    const shellBox = shell ? worldBox(shell) : new THREE.Box3();
+    const hh = headBox.max.y - headBox.min.y;
+    const near = !shellBox.isEmpty() && shellBox.intersectsBox(headBox) && Math.abs(shellBox.max.y - headBox.max.y) < 0.15 * hh
+      && Math.abs((shellBox.min.x + shellBox.max.x) / 2) < 0.05 * hh;
+    check(!!shell && shell.children.length > 0 && near, `${key}: the skull sits on the head group`,
+      `head y ${headBox.min.y.toFixed(2)}..${headBox.max.y.toFixed(2)}, skull y ${shellBox.min.y.toFixed(2)}..${shellBox.max.y.toFixed(2)} m`);
+    const earBox = ears ? worldBox(ears) : new THREE.Box3();
+    check(!!ears && !earBox.isEmpty() && earBox.min.y > headBox.max.y - 0.35 * hh && earBox.max.y > headBox.max.y + 0.5 * hh,
+      `${key}: the ears stand on top of the head together with the skull`, `ears y ${earBox.min.y.toFixed(2)}..${earBox.max.y.toFixed(2)} m`);
+    if (mt === 'mars') {
+      const pieces = MARS_REPLACES.map((n) => head.getObjectByName(n));
+      check(pieces.every((p) => p && !p.visible), `${key}: the replaced head pieces are hidden`);
+      model.setCosmeticsVisible(false);
+      check(pieces.every((p) => p.visible) && !shell.visible, `${key}: hidden cosmetics (far LOD) show the original head again`);
+      model.setCosmeticsVisible(true);
+      check(pieces.every((p) => !p.visible) && shell.visible, `${key}: shown again`);
+      model.setCosmetics({ head: EARS }, cos);
+      check(pieces.every((p) => p.visible) && !groupOf(head, 'cosmetic:headSkin') && head.children.length === kidsBefore,
+        `${key}: taking the skull off brings the original head back`);
+      model.setCosmetics({ head: EARS, headSkin: SKULL }, cos);
+    }
+    model.setDamage('torso', 0.8);
+    model.setFlash('torso', 1);
+    const sm = groupOf(head, 'cosmetic:headSkin')?.children[0];
+    check(!!sm && sm.material !== cos.piece(SKULL, mt).parts[0].material, `${key}: the skull flashes / darkens with the torso (own material copy)`);
+    model.setDamage('torso', 0);
+    model.setFlash('torso', 0);
+    check(sm.material === cos.piece(SKULL, mt).parts[0].material, `${key}: back to the shared material`);
+    const shellNow = groupOf(head, 'cosmetic:headSkin');
+    head.visible = false;   // the own cockpit view hides the head group
+    check(!!shellNow && worldBox(shellNow, true).isEmpty(), `${key}: hiding the head group (own cockpit view) hides the skull`);
+    head.visible = true;
+    model.dispose();
+    check(model.root.parent === null && !model.hasCosmetics, `${key}: dispose removes the pieces`);
+  }
+  cos.dispose();
+  library.dispose();
+
+  section('[C63] Graphics: no glow on low settings');
+  const lit = new CosmeticLibrary({ catalog: cat, glow: true });
+  const dim = new CosmeticLibrary({ catalog: cat, glow: false });
+  const pl = await lit.request(SKULL, 'venus');
+  const pd = await dim.request(SKULL, 'venus');
+  check(!!pl && pl.parts.some((p) => p.material.emissiveMap), 'venus skull glows (emission texture) on normal graphics');
+  check(!!pd && pd.parts.every((p) => !p.material.emissiveMap && p.material.emissiveIntensity === 0), 'low graphics: no emission');
+  const pm = await lit.request(SKULL, 'mercury');
+  check(!!pm && pm.parts.every((p) => !p.material.emissiveMap), 'mercury skull (variant A) has no emission texture');
+  check((await lit.request(SKULL, 'nope')) === null && lit.isFailed(SKULL, 'nope') && !lit.isFailed(SKULL, 'venus'), 'a type without a variant: no piece, no error');
+  lit.dispose();
+  dim.dispose();
 }
 
 main().catch((err) => {

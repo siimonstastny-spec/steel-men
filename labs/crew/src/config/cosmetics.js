@@ -18,7 +18,16 @@ export const COSMETIC_LIMITS = Object.freeze({
   maxItems: 200,                      // items read from data/cosmetics.json
   maxTags: 8,
   maxAmount: 1_000_000,               // price amount
+  maxVariants: 16,                    // [C63] variants per mech model type of one item
+  maxReplaces: 16,                    // [C63] torso meshes a 'replace' variant may hide
 });
+
+/**
+ * [C63] How an item is drawn (data/cosmetics.json item / variant `kind`): mount = a piece on a mount point of its slot (fit
+ * per model type); shell = a GLB in the coordinates of the torso file, put on the head group as it is (skin shells made on
+ * the V2 heads); replace = a shell that also hides the torso meshes named in `replaces` (a remodelled head). First = default.
+ */
+export const COSMETIC_KINDS = Object.freeze(['mount', 'shell', 'replace']);
 
 /** Currencies of a price: free = get it in the shop at once; premium = real money later (Steam / Google Play), "Soon" for now */
 export const COSMETIC_CURRENCY = Object.freeze({ FREE: 'free', PREMIUM: 'premium' });
@@ -56,6 +65,7 @@ export const COSMETICS_VIEW = Object.freeze({
   // Slots without an entry keep the whole-mech view.
   previewFocus: Object.freeze({
     head: Object.freeze({ lookHeightShare: 1.04, cameraHeightShare: 1.12, distanceFactor: 1.25 }),
+    headSkin: Object.freeze({ lookHeightShare: 0.92, cameraHeightShare: 0.98, distanceFactor: 0.75 }),   // [C63] the face
   }),
   previewFocusSpeed: 3.5,             // camera move to / from the focus: share of the way per second (eased)
   // placeholder pieces (until the GLB of the modeller exists; same origin: base centre on top of the head, +Y up, +Z forward).

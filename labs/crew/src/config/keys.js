@@ -20,6 +20,7 @@ export const KEYBINDINGS = Object.freeze({
   energyDefense: Object.freeze(['Digit3']),
   energySpeed: Object.freeze(['Digit4']),
   freeCursor: Object.freeze(['KeyX']),          // [C4] releases pointer lock without pausing (cockpit instruments)
+  service: Object.freeze(['KeyV']),             // [C60] service at the building (Defense): start / end
   pause: Object.freeze(['Escape']),
 });
 

@@ -32,6 +32,7 @@ export function createControlLayout() {
     fireRight: circle(),
     centerTorso: circle(),
     pause: circle(),
+    service: circle(),       // [C60] context button, active only while TouchSource.serviceButton
   };
 }
 
@@ -72,6 +73,11 @@ export function computeControlLayout(w, h, controls, cfg, out) {
   out.pause.x = mx(w - cfg.pause.x * u);
   out.pause.y = cfg.pause.yTop * u;
   out.pause.r = cfg.pause.r * u;
+  if (cfg.service) {   // [C60]
+    out.service.x = mx(w - cfg.service.x * u);
+    out.service.y = h - cfg.service.y * u;
+    out.service.r = cfg.service.r * u;
+  }
   return out;
 }
 

@@ -222,7 +222,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 13,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 14,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -236,7 +236,9 @@ export const NET_QUANT = {
                             // 12 = u32 roundSeed in the snapshot header: the client's mirror rolls the spawns of every
                             //      round with the host's seed (C45);
                             // 13 = f64 refillWait + refillTimer per arm in the own-mech timers: the client predicts the
-                            //      magazine refill (C54))
+                            //      magazine refill (C54);
+                            // 14 = command flag bit 6 `service` + mech flag bits 32 servicing / 64 serviceHeld: the
+                            //      service at the building of the Defense mode (C60))
   posScale: 100,            // mech position: int32 cm
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points
@@ -250,7 +252,7 @@ export const NET_QUANT = {
   timeScale: 1000,          // timers (cooldown, reload, endTimer): uint16 ms
   axisScale: 127,           // throttle / turn / strafe: int8
   // command flag bits in order (bit 0 first); new trigger flags are appended - at most 8
-  commandFlags: ['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget'],
+  commandFlags: ['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget', 'service'],   // C60 service
   noTarget: -1,             // lockIndex: no target
   energyScale: 255,         // reactor split shares (shield / weapons / move): uint8 each, normalised
   // [C26] Defense monsters (13 B each, see protocol.js writeDefense)

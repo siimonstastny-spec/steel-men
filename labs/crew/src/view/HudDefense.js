@@ -8,6 +8,10 @@
 //   - respawn countdown while the own mech is down (alone: over the building overview; with allies: over the spectator view)
 //   - "Blocked" under the crosshair and a blue arc towards the strike when the own arm shield stopped a monster
 //   - the lock bracket over a locked monster (ArenaView.markers[sim.mechs.length])
+//   - [C60] service at the building: in the zone (with something to repair) the prompt "Service [key]"; while servicing
+//     the "SERVICE" box with the progress (most damaged part / total, both as a share of the repair cap) and how to end
+//     it; "Arm broken" while an own arm is broken (Defense keeps it on - not the same as shot off). servicePrompt = the
+//     prompt is shown (Arena may show the touch context button from it, TouchSource.setServiceButton).
 // DOM is written only when a shown value changes.
 
 import { angleDiff, yawOf } from '../sim/math.js';
@@ -17,6 +21,7 @@ import { DEFENSE_PHASE, respawnLeft } from '../sim/defense.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { el } from './dom.js';
 import { openPortalMask, newlyOpened } from './portalState.js';
+import { inServiceZone, needsRepair } from '../sim/service.js';   // [C60] pure reads of the service rule
 
 const RAD_TO_DEG = 180 / Math.PI;
 const MARKER_STEP_PX = 2;
@@ -60,15 +65,70 @@ export class HudDefense {
     this.blocked = el('div', 'smc-def-blocked', cross, t('defense.blocked'));
     this.blockArc = el('div', 'smc-hitdir smc-def-blockdir', cross);
     this.lockBox = el('div', 'smc-marker smc-def-mmark', root);
+    // [C60] service: prompt in the zone, the SERVICE box while servicing, "arm broken" line (inline styles: the arena
+    // stylesheet is not part of the block; DEFENSE_HUD.service holds the look)
+    this.serviceKey = '';
+    this.servicePrompt = false;   // the prompt is shown (in the zone, something to repair, not servicing)
+    this.serviceButton = false;   // prompt or servicing: Arena feeds TouchSource.setServiceButton from it
+    this.svcPromptEl = el('div', 'smc-def-svc-prompt', root, '');
+    this.svcBox = el('div', 'smc-def-svc', root);
+    this.svcTitle = el('div', 'smc-def-svc-title', this.svcBox, t('hud.servicing'));
+    const svcBar = el('div', 'smc-bar smc-def-svc-bar', this.svcBox);
+    this.svcFill = el('div', 'smc-fill', svcBar);
+    this.svcText = el('div', 'smc-def-svc-text', this.svcBox, '');
+    this.svcHint = el('div', 'smc-def-svc-hint', this.svcBox, '');
+    this.armBrokenEl = el('div', 'smc-def-armbroken', root, t('hud.armBroken'));
+    this.styleService(cfg.service);
 
     this.bossNames = sim.world.defense.types.map((ty) => t(`monster.${ty.id}`));
     this.portalMsg = t('defense.portalOpened');
     this.reset();
   }
 
+  /** [C60] Inline look of the service elements (DEFENSE_HUD.service; positions as shares of the HUD root) */
+  styleService(sc) {
+    if (!sc) return;
+    const place = (e, top) => {
+      const s = e.style;
+      s.position = 'absolute'; s.left = '50%'; s.top = `${top * 100}%`; s.transform = 'translateX(-50%)';
+      s.pointerEvents = 'none'; s.textAlign = 'center'; s.display = 'none';
+      s.fontSize = `${sc.fontPx}px`; s.color = sc.textColor; s.textShadow = sc.textShadow;
+    };
+    place(this.svcPromptEl, sc.promptTop);
+    place(this.svcBox, sc.boxTop);
+    place(this.armBrokenEl, sc.armBrokenTop);
+    const ps = this.svcPromptEl.style;
+    ps.padding = sc.padding; ps.borderRadius = `${sc.radiusPx}px`; ps.background = sc.background;
+    const bs = this.svcBox.style;
+    bs.padding = sc.padding; bs.borderRadius = `${sc.radiusPx}px`; bs.background = sc.background;
+    bs.minWidth = `${sc.boxWidthPx}px`;
+    this.svcTitle.style.color = sc.titleColor;
+    this.svcTitle.style.letterSpacing = sc.titleSpacing;
+    this.svcFill.style.background = sc.barColor;
+    this.svcFill.style.transformOrigin = 'left center';
+    this.svcHint.style.opacity = String(sc.hintOpacity);
+    this.svcHint.style.fontSize = `${sc.hintFontPx}px`;
+    this.armBrokenEl.style.color = sc.armBrokenColor;
+    this.armBrokenEl.style.fontSize = `${sc.hintFontPx}px`;
+  }
+
+  /**
+   * [C60] Label of the service key for the prompt / hint (e.g. "V"; '' = touch / no key: the texts without a key).
+   * Called by Arena from the resolved KEYBINDINGS (coordinator wiring); safe to call any time.
+   */
+  setServiceKey(label) {
+    const k = typeof label === 'string' ? label : '';
+    if (k === this.serviceKey) return;
+    this.serviceKey = k;
+    if (this.v) { this.v.svcPrompt = null; this.v.svcOn = null; }   // texts again on the next update
+  }
+
   reset() {
     this.v = { wave: -1, status: 1e9, coreFill: -1, boss: -2, bossFill: -1, respawn: -2, down: null,
-      lockOn: false, lock: 0, lx: 1e9, ly: 1e9, size: -1, arcDeg: 1e9 };
+      lockOn: false, lock: 0, lx: 1e9, ly: 1e9, size: -1, arcDeg: 1e9,
+      svcPrompt: null, svcOn: null, svcWorst: -1, svcTotal: -1, armBroken: null };   // [C60]
+    this.servicePrompt = false;
+    this.serviceButton = false;
     this.coreHitTimer = 0;
     this.bannerTimer = 0;
     this.bannerSticky = false;
@@ -86,6 +146,61 @@ export class HudDefense {
     this.lockBox.classList.remove(...LOCK_CLASS);
     this.coreFill.parentElement.classList.remove('smc-def-hit');
     this.root.classList.remove(DOWN_CLASS);
+    for (const e of [this.svcPromptEl, this.svcBox, this.armBrokenEl]) e.style.display = 'none';   // [C60]
+  }
+
+  /** [C60] Service prompt / SERVICE box / broken-arm line (DOM only on change) */
+  updateService(p) {
+    const sim = this.sim;
+    const v = this.v;
+    const t = this.t;
+    const svc = sim.world.defense.service;
+    const playing = sim.phase === PHASE.PLAYING && sim.core?.alive !== false;
+    const on = playing && p.alive && p.servicing === true;
+    const prompt = !!svc && playing && p.alive && !on && inServiceZone(sim.world.defense, p.x, p.z)
+      && needsRepair(p, svc);
+    this.servicePrompt = prompt;
+    this.serviceButton = prompt || on;   // touch context button: start in the zone, end while servicing
+    const key = this.serviceKey;
+    if (prompt !== v.svcPrompt) {
+      v.svcPrompt = prompt;
+      this.svcPromptEl.style.display = prompt ? 'block' : 'none';
+      if (prompt) this.svcPromptEl.textContent = key ? t('hud.servicePrompt', { key }) : t('hud.servicePromptTouch');
+    }
+    if (on !== v.svcOn) {
+      v.svcOn = on;
+      this.svcBox.style.display = on ? 'block' : 'none';
+      if (on) this.svcHint.textContent = key ? t('hud.serviceEnd', { key }) : t('hud.serviceEndTouch');
+      v.svcWorst = -1; v.svcTotal = -1;
+    }
+    if (on) {
+      // shares of the repair cap: the most damaged part and all parts together (whole percent)
+      const parts = p.def.parts;
+      const cap = svc ? svc.cap : 1;
+      let worst = 1, sum = 0, max = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const top = cap * parts[i].hp;
+        const hp = Math.max(0, Math.min(top, p.partHp[i]));
+        if (top > 0 && hp / top < worst) worst = hp / top;
+        sum += hp; max += top;
+      }
+      const P = this.hud.percent;
+      const w = Math.round(worst * P);
+      const total = max > 0 ? Math.round((sum / max) * P) : P;
+      if (w !== v.svcWorst || total !== v.svcTotal) {
+        v.svcWorst = w; v.svcTotal = total;
+        this.svcFill.style.transform = `scaleX(${total / P})`;
+        this.svcText.textContent = t('hud.serviceProgress', { worst: w, total });
+      }
+    }
+    let broken = false;
+    if (p.alive && p.armsBreak === true) {
+      for (let i = 0; i < p.arms.length; i++) if (!p.arms[i].alive) { broken = true; break; }
+    }
+    if (broken !== v.armBroken) {
+      v.armBroken = broken;
+      this.armBrokenEl.style.display = broken ? 'block' : 'none';
+    }
   }
 
   /** sub = its own second line; a pending "new portal" message is appended to it (see update) */
@@ -242,6 +357,8 @@ export class HudDefense {
       if (shown >= 0) this.respawnEl.textContent = t('defense.respawn', { s: shown });
     }
 
+    this.updateService(p);   // [C60]
+
     // blocked: label + arc towards where the strike came from
     if (this.blockTimer > 0) {
       this.blockTimer -= dt;
@@ -274,6 +391,7 @@ export class HudDefense {
 
   dispose() {
     this.root.classList.remove(DOWN_CLASS);
-    for (const e of [this.panel, this.banner, this.warn, this.respawnEl, this.blocked, this.blockArc, this.lockBox]) e.remove();
+    for (const e of [this.panel, this.banner, this.warn, this.respawnEl, this.blocked, this.blockArc, this.lockBox,
+      this.svcPromptEl, this.svcBox, this.armBrokenEl]) e.remove();   // [C60] service elements
   }
 }

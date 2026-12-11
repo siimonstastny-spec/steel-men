@@ -10,15 +10,16 @@ import { LOCK } from '../src/sim/lock.js';
 import { energyFactor, resetEnergy } from '../src/sim/energy.js';
 import { resolveMatch, modeLimits, modeArenas, hasArenaChoice, keepArenaChoice, arenaChoiceIds, RANDOM_ARENA } from '../src/sim/match.js';
 import { canSpectate, firstSpectate, stepSpectate } from '../src/sim/spectate.js';
-import { damageMech, damageMechSplit } from '../src/sim/damage.js';
-import { castSegment, createHit } from '../src/sim/raycast.js';
-import { EV, SURFACE } from '../src/sim/events.js';
+import { damageMech, damageMechSplit, partPresent } from '../src/sim/damage.js';
+import { inServiceZone, needsRepair, SERVICE_END } from '../src/sim/service.js';   // block C60
+import { castSegment, createHit, weakSpotCenter } from '../src/sim/raycast.js';
+import { EV, EV_FLAG, SURFACE } from '../src/sim/events.js';
 import { TEAM, WEAPON_KIND } from '../src/sim/world.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, wrapAngle } from '../src/sim/math.js';
 import { createBrain, AI_STATE } from '../src/ai/MechBrain.js';
 import { createStepContext } from '../src/sim/predict.js';
-import { ARENA_SIM, ARENA_AI, ARENA_RULES, AIM_ASSIST, ARENA_VIEW, COCKPIT_CONSOLE } from '../src/config.js';
+import { ARENA_SIM, ARENA_AI, ARENA_RULES, AIM_ASSIST, ARENA_VIEW, COCKPIT_CONSOLE, NET_QUANT } from '../src/config.js';
 import { AimAssist, KIND as AIM_KIND } from '../src/game/AimAssist.js';   // client-side aim assist (C8): pure, works on a simulation
 // block C24: Defense mode
 import { spawnMonster, countAlive, damageMonster } from '../src/sim/monsters.js';
@@ -36,7 +37,8 @@ const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'mat
   'projectiles.js', 'raycast.js', 'Rng.js', 'targets.js', 'weapons.js', 'world.js',
   'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js',
   'defenseWorld.js', 'monsters.js', 'monsterRef.js', 'defense.js', 'core.js', 'mechFlow.js',   // block C24
-  'spawnZones.js'];   // block C27
+  'spawnZones.js',    // block C27
+  'service.js'];      // block C60
 const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
 const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
 const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js'];
@@ -2295,6 +2297,423 @@ function forefieldChecks() {
   'C36: the old arena "defense" is unchanged (building from data/defense.json, portal order by the first defender, guardDistance)');
 }
 
+// ---- block C60: Defense - a broken arm stays, service at the building ----
+const SVC_BOT_TICKS = ARENA_SIM.hz * 120;   // a bot from the Předpolí square to the service, repaired and back on its way
+const SVC_BACK_M = 20;                       // ... after the service it walks this far away from where it stood
+const SVC_SHIELD_HP = 200;                   // arm shield of the shielded test mech (as the C8 Defense check)
+const SVC_NEAR_TICKS = 10;                   // a wave with a monster right next to the bot: it must not set off in this time
+const SVC_WAVE_TICKS = ARENA_SIM.hz * 12;    // a wave with two broken bots: at most one on the way / servicing at a time
+
+/** A press of the service button: one released tick, then held (the edge is what counts) */
+function servicePress(sim, cmd) {
+  cmd.service = false; sim.step(cmd);
+  cmd.service = true; sim.step(cmd);
+}
+
+/** A copy of the first event of type for mech 0 (ev.a) in the last step, or null */
+const lastEvent = (sim, type) => {
+  for (let k = 0; k < sim.events.count; k++) if (sim.events.list[k].type === type && sim.events.list[k].a === 0) return { ...sim.events.list[k] };
+  return null;
+};
+
+// ------------------------------------------------------------------------------------------------ block C61: weak spots
+
+const WS_X = 0, WS_Z = 75;      // free ground of the old Defense arena (no obstacle within WS_RANGE)
+const WS_RANGE = 18;            // shots start / end this far from the aim point
+const WS_DAMAGE = 10;           // damage of one test shot (below every type's HP x its multiplier)
+const WS_DET_TICKS = ARENA_SIM.hz * 60;
+const WS_TICK_SHIFTS = 10;      // per-tick projectile check: start shifted by 0, 1/10 ... 10/10 of a tick segment
+const WS_TICK_MAX = 60;         // ... ticks of flight at most (the head is WS_RANGE + 1 segment away)
+
+/** A Defense sim with nobody moving and one monster of `typeId` (tier) at (WS_X, WS_Z) facing yaw; { s, m, type, tier } */
+function weakSim(typeId, yaw = 0, tier = 0, patch = null) {
+  const s = defenseSim(61, { allies: 0, brains: false, auto: false, patch: (d) => { isolated(d); return patch ? patch(d) : d; } });
+  const def = s.world.defense;
+  const slot = spawnMonster(s, def.typeIndex[typeId], tier, WS_X, WS_Z, yaw, -1);
+  const m = s.monsters.list[slot];
+  return { s, m, type: def.types[m.type], tier: def.tiers[m.tier] };
+}
+
+/**
+ * A level shot of mech 0 through (x, y, z) along (dx, dz) (unit), from WS_RANGE before to WS_RANGE after the point, with
+ * WS_DAMAGE applied as a projectile hit: { zone (raycast; -1 = no monster hit), c (HP taken), weak (EV_FLAG.WEAK) }
+ */
+function weakShot(s, x, y, z, dx, dz) {
+  const hit = createHit();
+  const sx = x - dx * WS_RANGE, sz = z - dz * WS_RANGE;
+  castSegment(s, sx, y, sz, x + dx * WS_RANGE, y, z + dz * WS_RANGE, s.player.team, hit);
+  if (hit.surface !== SURFACE.MONSTER) return { zone: -1, c: 0, weak: false };
+  const zone = hit.zone;
+  s.events.clear();
+  s.applyHit(s.playerIndex, WS_DAMAGE, sx, sz, hit, true, true);
+  for (let k = 0; k < s.events.count; k++) {
+    const e = s.events.list[k];
+    if (e.type === EV.HIT_MONSTER) return { zone, c: e.c, weak: (e.f & EV_FLAG.WEAK) !== 0 };
+  }
+  return { zone, c: 0, weak: false };
+}
+
+const spotOf = (w, k = 0) => weakSpotCenter(w.m, w.type, w.tier, k, { x: 0, y: 0, z: 0, r: 0 });
+const fmtShot = (r) => `zone ${r.zone}, ${r.c} HP${r.weak ? ', WEAK' : ''}`;
+
+function weakSpotChecks() {
+  // data: every type has its spot, the global multiplier comes from data/defense.json
+  const w0 = weakSim('thrall');
+  const def = w0.s.world.defense;
+  const mul = data.defense.weakSpot.damageMul;
+  check(def.weakSpotMul === mul && def.types.every((t) => t.weakSpots.length === 1 && t.weakSpots[0].mul === mul && t.weakBound > 0)
+    && def.tiers.every((t, i) => t.size === (data.defense.tiers.list[i].size ?? 1)),
+  'C61: weak spots prepared from data (one per type, x weakSpot.damageMul, tier sizes)', `damageMul ${mul}`);
+
+  // head shot vs body shot from the front: x damageMul
+  const hc = spotOf(w0);
+  const head = weakShot(w0.s, hc.x, hc.y, hc.z, 0, 1);
+  const body = weakShot(w0.s, w0.m.x, w0.m.height * 0.3, w0.m.z, 0, 1);
+  check(head.zone === 1 && head.weak && body.zone === 0 && !body.weak && head.c === body.c * mul && body.c === WS_DAMAGE,
+    'C61: thrall - a shot into the head takes damageMul x the body shot (HIT_MONSTER has WEAK)', `head ${fmtShot(head)}; body ${fmtShot(body)}`);
+  // from behind the head is hidden by the body (far side of the axis)
+  const wb = weakSim('thrall');
+  const hb = spotOf(wb);
+  const back = weakShot(wb.s, hb.x, hb.y, hb.z, 0, -1);
+  check(back.zone === 0 && !back.weak, 'C61: thrall - the same line from behind hits the body (the head is on the far side)', fmtShot(back));
+  // heads inside the coarse body box count from the front (brute) and from behind for a head on the axis (caster)
+  const wr = weakSim('brute');
+  const rc = spotOf(wr);
+  const brute = weakShot(wr.s, rc.x, rc.y, rc.z, 0, 1);
+  const wc = weakSim('plasma');
+  const cc = spotOf(wc);
+  const casterBack = weakShot(wc.s, cc.x, cc.y, cc.z, 0, -1);
+  check(brute.zone === 1 && brute.weak && casterBack.zone === 1 && casterBack.weak,
+    'C61: heads inside the body box count (brute from the front, caster from behind)', `brute ${fmtShot(brute)}; caster ${fmtShot(casterBack)}`);
+  // a multiplier changed in the data changes the damage (one value to tune)
+  const w3 = weakSim('thrall', 0, 0, (d) => { d.weakSpot.damageMul = 3; return d; });
+  const h3c = spotOf(w3);
+  const h3 = weakShot(w3.s, h3c.x, h3c.y, h3c.z, 0, 1);
+  check(h3.weak && h3.c === WS_DAMAGE * 3, 'C61: weakSpot.damageMul 3 in the data -> head shot x 3', fmtShot(h3));
+
+  // spitter: the green sac is the weak spot, its head is not; a front shot at the body stays a body hit
+  const ws = weakSim('spitter');
+  const sc = spotOf(ws);
+  const sac = weakShot(ws.s, sc.x, sc.y, sc.z, 0, -1);   // from behind (+Z side, the monster faces -Z)
+  const st = ws.type;
+  const headY = 0.66 * ws.m.height, headZ = ws.m.z - 0.8 * ws.m.radius;   // its head part (monsterShapes spitter)
+  const sHead = weakShot(ws.s, ws.m.x, headY, headZ, 1, 0);   // across the head from the side
+  const sFront = weakShot(ws.s, ws.m.x, ws.m.height * 0.5, ws.m.z, 0, 1);
+  check(sac.zone === 1 && sac.weak && sHead.zone === 0 && !sHead.weak && sFront.zone === 0 && st.weakSpots[0].z > 0,
+    'C61: spitter - the sac is weak, the head and a front body shot are not', `sac ${fmtShot(sac)}; head ${fmtShot(sHead)}; front ${fmtShot(sFront)}`);
+
+  // turned monster (yaw 90 deg: faces -X): the head is on the -X side, a shot from -X hits it, the old head line does not
+  const wy = weakSim('thrall', Math.PI / 2);
+  const yc = spotOf(wy);
+  const yHead = weakShot(wy.s, yc.x, yc.y, yc.z, 1, 0);
+  const yOld = weakShot(wy.s, wy.m.x + 0.119 * wy.m.radius, yc.y, wy.m.z, 0, 1);   // where the head is at yaw 0, crossing
+  check(yc.x < wy.m.x - 0.5 * wy.m.radius && Math.abs(yc.z - wy.m.z) < 0.2 * wy.m.radius && yHead.zone === 1 && yOld.zone === 0,
+    'C61: yaw turns the weak spot with the monster', `centre ${(yc.x - wy.m.x).toFixed(2)} / ${(yc.z - wy.m.z).toFixed(2)} m; `
+    + `front ${fmtShot(yHead)}; old line ${fmtShot(yOld)}`);
+
+  // tier size moves / grows the spot (as the view draws the tier bigger)
+  const wt = weakSim('thrall', 0, def.tiers.length - 1);
+  const tc = spotOf(wt);
+  const size = def.tiers[def.tiers.length - 1].size;
+  check(Math.abs(tc.y - hc.y * size) < 1e-9 && Math.abs(tc.r - hc.r * size) < 1e-9, 'C61: the tier size scales the weak spot',
+    `y ${hc.y.toFixed(2)} -> ${tc.y.toFixed(2)} m, r ${hc.r.toFixed(2)} -> ${tc.r.toFixed(2)} m (x ${size})`);
+
+  // a type without weakSpots: only the body (no crash), and data without weakSpot.damageMul: x 1
+  const wn = weakSim('thrall', 0, 0, (d) => { delete d.monsters.thrall.weakSpots; delete d.weakSpot; return d; });
+  const nShot = weakShot(wn.s, hc.x, hc.y, hc.z, 0, 1);
+  check(wn.type.weakSpots.length === 0 && wn.s.world.defense.weakSpotMul === 1 && nShot.zone === 0 && !nShot.weak && nShot.c === WS_DAMAGE,
+    'C61: a type without weakSpots has only the body', fmtShot(nShot));
+
+  // C61 review: a projectile is cast one tick at a time (projectiles.js, `ahead`); a head inside the body box must count
+  // however the short tick segments fall (every weapon's speed, start shifted by 0..1 segment), a beam / strike that
+  // ends inside the box before the head stays a body hit (ahead false)
+  const speeds = Object.values(data.balance.weapons).map((wp) => wp.projectileSpeed).filter((v) => v > 0);
+  const tickRows = [];
+  let tickOk = speeds.length > 0;
+  for (const id of ['brute', 'tyrant_warden', 'plasma']) {
+    const wt2 = weakSim(id);
+    const c2 = spotOf(wt2);
+    const hit = createHit();
+    let zones = '';
+    for (const speed of speeds) {
+      const len = speed / ARENA_SIM.hz;
+      for (let k = 0; k <= WS_TICK_SHIFTS; k++) {
+        let z = c2.z - WS_RANGE - (len * k) / WS_TICK_SHIFTS;
+        let zone = -1;
+        for (let n = 0; n < WS_TICK_MAX && zone < 0; n++, z += len) {
+          if (castSegment(wt2.s, c2.x, c2.y, z, c2.x, c2.y, z + len, wt2.s.player.team, hit, true)) {
+            zone = hit.surface === SURFACE.MONSTER ? hit.zone : -2;
+          }
+        }
+        if (zone !== 1) { tickOk = false; zones += ` ${speed}m/s+${k}/${WS_TICK_SHIFTS}:zone ${zone}`; }
+      }
+    }
+    // a strike ending 0.1 m inside the box (head farther in): body
+    const boxZ = wt2.m.z - wt2.m.radius;
+    castSegment(wt2.s, c2.x, c2.y, boxZ - 5, c2.x, c2.y, boxZ + 0.1, wt2.s.player.team, hit);
+    const strikeBody = hit.surface === SURFACE.MONSTER && hit.zone === 0;
+    if (!strikeBody) tickOk = false;
+    tickRows.push(`${id}${zones || ' all zone 1'}; strike ${strikeBody ? 'body' : `zone ${hit.zone}`}`);
+  }
+  check(tickOk, 'C61: projectiles cast per tick hit heads inside the body box from the front (every speed / shift); strikes ending short hit the body',
+    `speeds ${speeds.join(' / ')} m/s; ${tickRows.join('; ')}`);
+
+  // determinism with weak spots in play: 2 runs with 4 bots, same hashes
+  const detRun = () => {
+    const s = defenseSim('weakspot-det', { patch: (d) => { d.core.hp *= 20; d.waves.firstBreak = 3; return d; } });
+    const hashes = [];
+    let weak = 0;
+    for (let i = 0; i < WS_DET_TICKS && s.phase === PHASE.PLAYING; i++) {
+      s.step(null);
+      for (let k = 0; k < s.events.count; k++) if (s.events.list[k].type === EV.HIT_MONSTER && (s.events.list[k].f & EV_FLAG.WEAK)) weak++;
+      if (s.tick % HASH_EVERY === 0) hashes.push(s.stateHash());
+    }
+    return { hashes, weak };
+  };
+  const da = detRun(), db = detRun();
+  const diff = da.hashes.findIndex((h, i) => h !== db.hashes[i]);
+  check(diff === -1 && da.hashes.length === db.hashes.length && da.weak === db.weak, 'C61: 2 Defense runs with weak spots give the same hashes',
+    `${da.hashes.length} samples, ${da.weak} weak spot hits by the bots`);
+}
+
+function serviceChecks() {
+  // data: arm rule, service, the longer break (map with its own waves too)
+  const s = defenseSim(60, { allies: 0, brains: false, auto: false, patch: isolated });
+  const def = s.world.defense, svc = def.service, raw = data.defense.service;
+  const ffDef = forefieldSim(60, { allies: 0, brains: false, auto: false, patch: isolated }).world.defense;
+  check(def.armBreaks && s.player.armsBreak && svc && svc.radius === raw.radius && svc.rate === raw.rate && svc.cap === raw.cap
+    && svc.armUsableAt === raw.armUsableAt && def.waves.breakSeconds === 16 && ffDef.waves.breakSeconds === 16 && !!ffDef.service,
+  'C60: Defense data - arms break, service section, break between waves 16 s (Předpolí too)',
+  `radius ${svc?.radius} m, rate ${svc?.rate} / s, cap ${svc?.cap}, arm usable at ${svc?.armUsableAt}`);
+
+  // Defense: an arm at 0 HP stays (hit tests), its weapon stops, hits on it go to the torso
+  const p = s.player;
+  const ax = p.arms.findIndex((a) => a.weapon.magazine > 0 && !(a.weapon.lockTime > 0));
+  const pi = p.arms[ax].mount.part;
+  const torso = p.def.corePart;
+  destroyPart(s, p, p.def.parts[pi].id);
+  let pe = null;
+  for (let k = 0; k < s.events.count; k++) if (s.events.list[k].type === EV.PART_DESTROYED && s.events.list[k].b === pi) pe = { ...s.events.list[k] };
+  const fire = createCommand();
+  fire.fireLeft = true; fire.fireRight = true; fire.aimYaw = p.legYaw;
+  const counts = stepCount(s, fire, ARENA_SIM.hz);
+  p.shield = 0;
+  const t0 = p.partHp[torso];
+  damageMech(s, p, pi, 30, -1, p.x, p.z, p.x, p.def.parts[pi].cy, p.z);
+  check(pe && pe.u === 1 && partPresent(p, pi) && p.partHp[pi] === 0 && !p.arms[ax].alive && !counts[`fire:0:${ax}`]
+    && Math.abs(t0 - p.partHp[torso] - 30) < 1e-9,
+  'C60: Defense - an arm at 0 HP breaks (PART_DESTROYED u = 1), stays in hit tests, its weapon stops, a hit on it takes the torso',
+  `torso ${t0.toFixed(0)} -> ${p.partHp[torso].toFixed(0)}, shots of the arm ${counts[`fire:0:${ax}`] || 0}`);
+  // Battle: the arm falls off as before
+  const bt = duelSim(60, { enemies: 1 }, false, false);
+  const bp = bt.player;
+  destroyPart(bt, bp, bp.def.parts[pi].id);
+  let bpe = null;
+  for (let k = 0; k < bt.events.count; k++) if (bt.events.list[k].type === EV.PART_DESTROYED && bt.events.list[k].b === pi) bpe = { ...bt.events.list[k] };
+  check(!bp.armsBreak && bpe && bpe.u === 0 && !partPresent(bp, pi), 'C60: Battle - the arm still falls off (gone from hit tests, u = 0)');
+
+  // service only in the zone: the spawn of the old arena is outside, a press there does nothing
+  const cmd = createCommand();
+  cmd.aimYaw = p.legYaw;
+  const outside = !inServiceZone(def, p.x, p.z);
+  servicePress(s, cmd);
+  const noStart = !p.servicing && !lastEvent(s, EV.SERVICE_START);
+  cmd.service = false; s.step(cmd);
+  place(p, def.core.x, def.core.maxZ + svc.radius / 2, Math.PI);
+  cmd.aimYaw = Math.PI;
+  servicePress(s, cmd);
+  const startTick = s.tick;
+  check(outside && noStart && p.servicing && !!lastEvent(s, EV.SERVICE_START), 'C60: the service starts only in the zone at the building',
+    `spawn ${distToBox(p.spawn.x, p.spawn.z, def.core).toFixed(1)} m from the building, zone ${svc.radius} m`);
+
+  // in the service: full forward / side step / sprint / fire held - it stands, turns on the spot, does not fire
+  const push = createCommand();
+  push.service = true;   // still held: no new press
+  push.throttle = 1; push.strafe = 1; push.sprint = true; push.turn = 1; push.fireLeft = true; push.fireRight = true;
+  push.aimYaw = wrapAngle(Math.PI + 0.6);
+  const x0 = p.x, z0 = p.z, yaw0 = p.legYaw, tw0 = p.twist;
+  let restoredAt = -1, restoreEv = null;
+  const pc = {};
+  stepEvents(s, push, ARENA_SIM.hz, (e) => {
+    if (e.type === EV.FIRE && e.b === 0) pc.fire = (pc.fire || 0) + 1;
+    if (e.type === EV.ARM_RESTORED && e.a === 0 && restoredAt < 0) { restoredAt = s.tick; restoreEv = { ...e }; }
+  });
+  check(p.servicing && Math.hypot(p.x - x0, p.z - z0) < 1e-9 && Math.abs(angleDiff(yaw0, p.legYaw)) > 0.1 && p.twist !== tw0 && !pc.fire,
+    'C60: in the service the mech stands (full forward, side step, sprint ignored), turns on the spot and does not fire',
+    `moved ${Math.hypot(p.x - x0, p.z - z0).toExponential(1)} m, legs turned ${angleDiff(yaw0, p.legYaw).toFixed(2)} rad, shots ${pc.fire || 0}`);
+  // a hit does not interrupt it
+  p.shield = 0;
+  damageMech(s, p, torso, 20, -1, p.x, p.z, p.x, 5, p.z);
+  s.step(push);
+  const stillOn = p.servicing;
+  // the arm comes back at armUsableAt with a full magazine
+  const idle = createCommand();
+  idle.service = true; idle.aimYaw = p.legYaw + p.twist;
+  stepEvents(s, idle, 5 * ARENA_SIM.hz, (e) => {
+    if (e.type === EV.ARM_RESTORED && e.a === 0 && restoredAt < 0) { restoredAt = s.tick; restoreEv = { ...e }; }
+  }, () => restoredAt >= 0);
+  const expect = Math.round((svc.armUsableAt / svc.rate) * s.hz);
+  const arm = p.arms[ax];
+  check(stillOn && restoredAt >= 0 && Math.abs(restoredAt - startTick - expect) <= 1 && restoreEv.b === pi && arm.alive
+    && arm.ammo === arm.weapon.magazine && arm.reloadTimer === 0 && Math.abs(p.partHp[pi] - svc.armUsableAt * p.def.parts[pi].hp) < 1,
+  'C60: a hit does not stop the service; the broken arm works again at armUsableAt with a full magazine (ARM_RESTORED)',
+  `after ${restoredAt - startTick} ticks (expected ${expect}), arm ${p.partHp[pi].toFixed(1)} HP, ammo ${arm.ammo}/${arm.weapon.magazine}`);
+  // ... and the restored arm fires once the service is over: end by the player (a second press)
+  idle.service = false; s.step(idle);
+  idle.service = true; s.step(idle);
+  const endPlayer = lastEvent(s, EV.SERVICE_END);
+  const after = stepCount(s, fire, ARENA_SIM.hz);
+  check(!p.servicing && endPlayer && endPlayer.b === SERVICE_END.PLAYER && (after[`fire:0:${ax}`] || 0) > 0,
+    'C60: a second press ends the service (reason player); the restored arm fires again', `shots ${after[`fire:0:${ax}`] || 0}`);
+  // end by itself when everything is repaired up to the cap
+  place(p, def.core.x, def.core.maxZ + svc.radius / 2, Math.PI);
+  cmd.service = false;
+  servicePress(s, cmd);
+  const t1 = s.tick;
+  const done = stepUntilEvent(s, cmd, 15 * ARENA_SIM.hz, (e) => e.type === EV.SERVICE_END && e.a === 0);
+  const whole = p.def.parts.every((q, i) => Math.abs(p.partHp[i] - svc.cap * q.hp) < 1e-6);
+  check(done && done.b === SERVICE_END.DONE && whole && !p.servicing && Math.abs(p.hp - p.maxHp) < 1e-6,
+    'C60: the service ends by itself once every part is repaired up to the cap', done ? `after ${((done.tick - t1) / s.hz).toFixed(1)} s` : 'never');
+  // a press with nothing to repair does nothing
+  servicePress(s, cmd);
+  check(!p.servicing, 'C60: nothing to repair - a press does not start the service');
+
+  // end by destruction; the respawn clears the state
+  cmd.service = false; s.step(cmd);
+  destroyPart(s, p, p.def.parts[pi].id);
+  servicePress(s, cmd);
+  const wasOn = p.servicing;
+  p.shield = 0;
+  damageMech(s, p, torso, p.partHp[torso] + 1, -1, p.x, p.z, p.x, 5, p.z);
+  s.step(cmd);
+  const endDeath = lastEvent(s, EV.SERVICE_END);
+  cmd.service = true;   // held through the respawn: no service after it, the flag clears
+  stepEvents(s, cmd, (def.respawn.max + 2) * s.hz, () => {}, () => p.alive);
+  check(wasOn && endDeath && endDeath.b === SERVICE_END.DESTROYED && p.alive && !p.servicing && !p.serviceHeld && p.arms.every((a) => a.alive),
+    'C60: destruction ends the service (reason destroyed); the respawn clears the service state');
+  log(`     C60 Defense pause between waves: ${def.waves.breakSeconds} s (Předpolí ${ffDef.waves.breakSeconds} s); `
+    + `arm ${p.def.parts[pi].hp} HP usable after ${(svc.armUsableAt / svc.rate).toFixed(1)} s, whole after ${(svc.cap / svc.rate).toFixed(1)} s`);
+
+  // a bot with a broken arm in the break walks to the service, gets the arm back and goes back to its post; deterministic
+  const botRun = () => {
+    const sb = forefieldSim('c60-bot', { allies: 0, patch: isolated });
+    const bm = sb.player;
+    destroyPart(sb, bm, bm.def.parts[pi].id);
+    let start = -1, restored = -1, end = null, sx = 0, sz = 0, away = 0;
+    stepEvents(sb, null, SVC_BOT_TICKS, (e) => {
+      if (e.a !== 0) return;
+      if (e.type === EV.SERVICE_START && start < 0) { start = sb.tick; sx = bm.x; sz = bm.z; }
+      if (e.type === EV.ARM_RESTORED && restored < 0) restored = sb.tick;
+      if (e.type === EV.SERVICE_END && !end) end = { tick: sb.tick, b: e.b };
+    }, () => {
+      if (end) away = Math.hypot(bm.x - sx, bm.z - sz);
+      return away > SVC_BACK_M;
+    });
+    return { sb, bm, start, restored, end, away, hash: sb.stateHash() };
+  };
+  const r1 = botRun(), r2 = botRun();
+  check(r1.start > 0 && r1.restored > r1.start && r1.end && r1.end.b === SERVICE_END.DONE && r1.away > SVC_BACK_M
+    && r1.bm.arms.every((a) => a.alive) && !r1.sb.brains[0].serviceGo,
+  'C60: a bot with a broken arm goes to the service in the break, gets the arm back and walks back to its post',
+  `service at ${(r1.start / ARENA_SIM.hz).toFixed(1)} s, arm at ${(r1.restored / ARENA_SIM.hz).toFixed(1)} s, done at ${r1.end ? (r1.end.tick / ARENA_SIM.hz).toFixed(1) : '-'} s`);
+  check(r1.hash === r2.hash && r1.sb.tick === r2.sb.tick, 'C60: determinism - two runs of the bot service give the same state hash',
+    `${r1.hash.toString(16)} / ${r2.hash.toString(16)}`);
+  // during a wave (user 2026-12-10): not with a monster near it ...
+  const sw = forefieldSim('c60-wave', { allies: 0, patch: isolated });
+  startWave(sw, 1);
+  destroyPart(sw, sw.player, sw.player.def.parts[pi].id);
+  const swDef = sw.world.defense;
+  spawnMonster(sw, swDef.typeIndex.thrall, 0, sw.player.x + 12, sw.player.z, 0, -1, DEF_HUGE_HP);
+  stepEvents(sw, null, SVC_NEAR_TICKS, () => {});
+  check(!sw.brains[0].serviceGo && !sw.player.servicing,
+    'C60: during a wave a bot with a monster near it does not leave for the service');
+  // ... and with none near, only one bot at a time (quiet radius 0 = never "near"; two broken bots)
+  const ai = rules.defense.ai;
+  const quiet = ai.serviceQuietRadius;
+  let maxGo = 0, anyGo = 0, activeTicks = 0;
+  try {
+    ai.serviceQuietRadius = 0;
+    const s2 = forefieldSim('c60-wave2', { allies: 1, patch: isolated });
+    startWave(s2, 1);
+    for (let k = 0; k < 2; k++) destroyPart(s2, s2.mechs[k], s2.mechs[k].def.parts[pi].id);
+    for (let t = 0; t < SVC_WAVE_TICKS && s2.defense.phase === DEFENSE_PHASE.ACTIVE; t++) {
+      s2.step(null);
+      let go = 0;
+      for (const b of s2.brains) if (b && b.serviceGo) go++;
+      if (go > maxGo) maxGo = go;
+      if (go > 0) anyGo++;
+      activeTicks++;
+    }
+  } finally {
+    ai.serviceQuietRadius = quiet;
+  }
+  check(maxGo === 1 && anyGo > 0, 'C60: during a wave with no monster near, only one bot at a time goes to the service',
+    `most at once ${maxGo}, ticks with one on the way ${anyGo} of ${activeTicks} active`);
+
+  // arm shield (user 2026-12-10): repaired too, but only once its arm is usable again (it comes back with the arm)
+  const ss = defenseSim('c60-shield', { allies: 0, brains: false, auto: false, patch: isolated,
+    balancePatch: (b) => { b.mechs.standard.armShields = [{ hp: SVC_SHIELD_HP, absorb: 0.5 }, null]; return b; } });
+  const sp = ss.player;
+  const sDef = ss.world.defense;
+  const mp = sp.def.mounts[0].part;
+  const hasShield = sp.def.mounts[0].shieldHp > 0;
+  destroyPart(ss, sp, sp.def.parts[mp].id);
+  sp.armShieldHp[0] = 0;
+  place(sp, sDef.core.x, sDef.core.maxZ + sDef.service.radius / 2, Math.PI);
+  const sc = createCommand();
+  sc.aimYaw = Math.PI;
+  servicePress(ss, sc);
+  let shieldAtRestore = -1;
+  const sDone = stepUntilEvent(ss, sc, 20 * ARENA_SIM.hz, (e) => {
+    if (e.type === EV.ARM_RESTORED && e.a === 0 && e.b === mp && shieldAtRestore < 0) shieldAtRestore = sp.armShieldHp[0];
+    return e.type === EV.SERVICE_END && e.a === 0;
+  });
+  const shieldStep = sDef.service.rate * SVC_SHIELD_HP / ss.hz;
+  check(hasShield && sDone && sDone.b === SERVICE_END.DONE && shieldAtRestore >= 0 && shieldAtRestore <= shieldStep + 1e-9
+    && Math.abs(sp.armShieldHp[0] - sDef.service.cap * SVC_SHIELD_HP) < 1e-6 && !needsRepair(sp, sDef.service),
+  'C60: the service repairs the arm shield too, starting with the restored arm, up to the cap',
+  `shield at the arm's return ${shieldAtRestore.toFixed(2)}, at the end ${sp.armShieldHp[0].toFixed(1)} / ${SVC_SHIELD_HP}`);
+
+  // pushed out of the zone (user 2026-12-10): the service ends (reason zone)
+  const sz = defenseSim('c60-zone', { allies: 0, brains: false, auto: false, patch: isolated });
+  const zp = sz.player;
+  const zDef = sz.world.defense;
+  zp.shield = 0;
+  damageMech(sz, zp, zp.def.corePart, 40, -1, zp.x, zp.z, zp.x, 5, zp.z);
+  place(zp, zDef.core.x, zDef.core.maxZ + zDef.service.radius / 2, Math.PI);
+  const zc = createCommand();
+  zc.aimYaw = Math.PI;
+  servicePress(sz, zc);
+  const zOn = zp.servicing;
+  place(zp, zDef.core.x, zDef.core.maxZ + zDef.service.radius + 5, Math.PI);   // as if shoved out
+  sz.step(zc);   // still held: no new press
+  const zEnd = lastEvent(sz, EV.SERVICE_END);
+  check(zOn && zEnd && zEnd.b === SERVICE_END.ZONE && !zp.servicing,
+    'C60: a mech pushed out of the zone ends its service (reason zone)', zEnd ? `reason ${zEnd.b}` : 'no end');
+
+  // C60 QA: HP threshold = half the snapshot's HP quantum (rules), so the client's prediction on quantised HP decides alike
+  const se = defenseSim('c60-eps', { allies: 0, brains: false, auto: false, patch: isolated });
+  const ep = se.player;
+  const eSvc = se.world.defense.service;
+  const eps = rules.defense.serviceHpEps;
+  const tp = ep.def.corePart;
+  const top = eSvc.cap * ep.def.parts[tp].hp;
+  place(ep, se.world.defense.core.x, se.world.defense.core.maxZ + eSvc.radius / 2, Math.PI);
+  const ec = createCommand();
+  ec.aimYaw = Math.PI;
+  ep.partHp[tp] = top - eps * 0.8;   // within the threshold: rounds to the top in a snapshot
+  const under = needsRepair(ep, eSvc);
+  servicePress(se, ec);
+  const startedUnder = ep.servicing || !!lastEvent(se, EV.SERVICE_START);
+  ep.partHp[tp] = top - eps * 1.2;   // beyond it: a snapshot shows it damaged too
+  const over = needsRepair(ep, eSvc);
+  servicePress(se, ec);
+  const startedOver = !!lastEvent(se, EV.SERVICE_START);   // 0.06 HP is repaired in one tick: START and END (DONE) together
+  check(Math.abs(eSvc.hpEps - eps) < 1e-12 && eps >= 0.5 / NET_QUANT.hpScale - 1e-12 && !under && !startedUnder && over && startedOver,
+    'C60 QA: service HP threshold = half the snapshot HP quantum (below it nothing to repair, beyond it the service starts)',
+    `threshold ${eps} HP`);
+}
+
 // ---- block C27: spawn zones (District 7: data/arenas/district7.json from C28, else the proposal's fixture) ----
 const SPAWN_SEEDS = 200;            // rolls per configuration
 const SPAWN_PAIR_SEEDS = 20;        // team 1 v 1: seeds 1..this must give at least SPAWN_MIN_PAIRS different zone pairs
@@ -2760,7 +3179,9 @@ async function main() {
   magazineRefillChecks();   // block C54
   defenseChecks();   // block C24
   forefieldChecks();   // block C36
-  restartChecks();     // block C45
+  serviceChecks();     // block C60
+  weakSpotChecks();    // block C61
+  restartChecks();    // block C45
   ceilingChecks();     // block C53
 
   // source scan

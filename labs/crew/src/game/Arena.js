@@ -43,7 +43,7 @@ import { loadCockpitData, ownCockpitKey, resolveCockpitStyle } from '../view/coc
 import { qualityTier } from '../view/cockpit/screens.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
 import { onSettingsChange, getControls, getProgress, getActivePilot } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
-import { resolveKeybindings } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs
+import { resolveKeybindings, keyLabel } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs; [C60] key label
 import { hangarDataNow, ensureHangarData } from '../ui/HangarContext.js';   // [C16] ensureHangarData: progression for the pilot bonus
 import { partName } from '../ui/HangarFormat.js';
 import { BootSequence } from './BootSequence.js';
@@ -59,11 +59,13 @@ import { DEG_TO_RAD, angleDiff } from '../sim/math.js';
 import { LocalDriver, HostDriver, ClientDriver, prepareNetMatch } from './NetArena.js';
 import { InputManager } from '../input/InputManager.js';
 import { ArenaView } from '../view/ArenaView.js';
+import { modelPartsOfEntry } from '../view/assets/mechModelKey.js';   // [C62] V2 parts of a balance mech entry
 import { Hud } from '../view/Hud.js';
 import { TouchControlsView } from '../view/TouchControlsView.js';
 import { ARENA_CSS } from '../view/arenaStyles.js';
 import { ModelLibrary } from '../view/assets/ModelLibrary.js';
 import { ArenaAudio } from '../audio/ArenaAudio.js';
+import { Announcer } from '../audio/Announcer.js';   // [C59] voice alerts + HUD alert strips / marks
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
 import { PauseSettings } from './PauseSettings.js';
@@ -160,7 +162,8 @@ function mechModelTypes(sim, balance, arenaData) {
 }
 
 /** Input of a paused network match: the mech stands, the torso keeps its aim, nothing fires */
-const IDLE_ACTIONS = Object.freeze({ moveY: 0, turnX: 0, sprint: false, lockTarget: false });
+const IDLE_ACTIONS = Object.freeze({ moveY: 0, turnX: 0, sprint: false, lockTarget: false,
+  service: false, servicePressed: false });   // [C60]
 
 /**
  * @param {{ container: HTMLElement, renderer: import('three').WebGLRenderer, settings: object,
@@ -227,7 +230,12 @@ export async function mountArena({
     driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
       : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, (key) => (key ? endMatch(key) : onHostLost()));
     boot.done('sensors');
-    models = { library, arenaId: match.arena, mechTypes: mechModelTypes(driver.sim, balance, arenaData) };
+    models = { library, arenaId: match.arena, mechTypes: mechModelTypes(driver.sim, balance, arenaData),
+      // [C58] model type of the own arms in the cockpit (the drawn body: balance mech `model`, workshop loadouts set it);
+      // null = ArenaView picks it by the cockpit faction
+      ownType: balance.mechs?.[driver.sim.player.def.id]?.model ?? null,
+      // [C62] V2 parts per mech index from the match balance (network: net.balance), the compiled sim def does not carry them
+      parts: driver.sim.mechs.map((m) => modelPartsOfEntry(balance.mechs?.[m.def.id])) };
     // [C32 / C37] own cockpit = the body the game draws (cockpitKeyFor): network = the own mech's loadout in the start
     // payload, offline = the active workshop loadout when the match uses it; without a loadout the own mech's model
     // type, then the pilot's faction. Unknown / missing = the data's default entry. Neither call ever rejects.
@@ -259,6 +267,9 @@ export async function mountArena({
   const controls = mergeControls(settings?.controls);
   const hudLevelOf = (v) => (HUD_LEVELS.includes(v) ? v : CONTROLS_DEFAULTS.hudLevel);   // [C32]
   const binds = mergeKeybindings(keybindings || KEYBINDINGS);
+  // [C60] label of the service key for the Defense HUD prompt (first bound code; '' = none / touch)
+  const serviceKeyOf = (b) => keyLabel(b?.service?.find((c) => !!c) ?? '');
+  let serviceKeyText = serviceKeyOf(binds);
   const sim = driver.sim;   // what the view reads (client: the mirror)
   const isNet = driver.net;
   const canRestart = !isNet || driver.isHost;
@@ -336,6 +347,7 @@ export async function mountArena({
   let input = null;
   let view = null;
   let hud = null;
+  let announcer = null;   // [C59] made with the HUD; reads the same sim events as the sounds (own mech = sim.playerIndex)
   let touchView = null;
   let overlay = null;
   let settingsLayer = null;   // [C11] the Settings screen over the pause card
@@ -368,6 +380,10 @@ export async function mountArena({
     syncHudShown();   // [C39] hidden from the start: no HUD before the shutter opens
     applyHudLevel(hudLevelOf(controls.hudLevel));   // [C32] glass HUD + control targets of the light / clear levels
     hud.setLook(controls);   // [C38] HUD size, crosshair shape / colour
+    // [C59] announcer: voice through the arena's ArenaAudio, strips / marks on the HUD (options: settings.audio)
+    announcer = new Announcer({ audio, onShow: (id, cls, banner) => hud.alerts.show(id, cls, banner) });
+    hud.alerts.setSource(announcer);
+    hud.alerts.setOptions(settings?.audio);
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
@@ -387,7 +403,7 @@ export async function mountArena({
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [settingsLayer, overlay, touchView, hud, view, input, bootView, boot, library, driver]) {
+    for (const part of [settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
     if (sharedAudio) audio.reset(); else audio.dispose();
@@ -444,6 +460,7 @@ export async function mountArena({
   /** Remapped keys (src/input is not part of block C11): the keyboard source's code map is rebuilt here; a KeyboardMouseSource
    *  with its own setKeybindings() (proposal in docs/notes/c11-pause-settings.md) takes over */
   function applyKeybindings(next) {
+    serviceKeyText = serviceKeyOf(next);   // [C60]
     const km = input.keyboardMouse;
     if (typeof km.setKeybindings === 'function') { km.setKeybindings(next); return; }
     km.releaseAll();
@@ -470,6 +487,7 @@ export async function mountArena({
     applyControls(mergeControls(getControls(s)));
     if (patch?.keybindings !== undefined) applyKeybindings(mergeKeybindings(resolveKeybindings(s.keybindings)));
     if (s.audio && !sharedAudio) audio.setVolumes(s.audio);
+    if (s.audio) hud.alerts.setOptions(s.audio);   // [C59] alert strips / vignette (voice + alerts volume: setVolumes)
     applyEffectScale();
     needsDraw = true;
   });
@@ -511,6 +529,8 @@ export async function mountArena({
     controller.reset(sim.player);
     view.reset();
     hud.reset();
+    announcer.reset();   // [C59] queue, cooldowns, rule state of the old round
+    announcer.setLive(false);   // [C59] no "Engage." behind the shutter (on again in onBooted)
     audio.reset();
     audio.resume();
     audio.unlock();
@@ -576,6 +596,7 @@ export async function mountArena({
   /** The shutter has opened: the player may act */
   function onBooted() {
     booted = true;
+    announcer.setLive(true);   // [C59] roundStart may be said now (the network sim ticks during the boot)
     input.setEnabled(true);
     input.requestPointerLock();
     frameGate.reset();
@@ -754,13 +775,24 @@ export async function mountArena({
     needsDraw = true;
   }
 
-  function onHostLost() { endMatch('net.error.hostLeft'); }
+  function onHostLost() { announcer.announce('playerDisconnected'); endMatch('net.error.hostLeft'); }   // [C59] voice
 
   // network client: the host went back to the lobby (state.started false) or the lobby lost the host
   const lobbyUnsubs = [];
   if (isNet && !driver.isHost) {
     lobbyUnsubs.push(net.lobby.on('state', (st) => { if (st && !st.started) endMatch('net.over.ended'); }));
     lobbyUnsubs.push(net.lobby.on('error', (key) => { if (key === 'net.error.hostLeft') onHostLost(); }));
+  }
+  // [C59] a pilot left / came back during the match (host and clients: humans in the lobby slots)
+  if (isNet) {
+    const humans = (st) => (Array.isArray(st?.slots) ? st.slots.reduce((n, s) => n + (s.peerId ? 1 : 0), 0) : -1);
+    let lastHumans = humans(net.lobby.state);
+    lobbyUnsubs.push(net.lobby.on('state', (st) => {
+      const n = humans(st);
+      if (n < 0) return;
+      if (lastHumans >= 0 && n !== lastHumans && st.started !== false) announcer.announce(n < lastHumans ? 'playerLeft' : 'playerJoined');
+      lastHumans = n;
+    }));
   }
 
   // single player pauses in a hidden tab; a network match keeps running on a timer (no animation frames there)
@@ -797,6 +829,7 @@ export async function mountArena({
     rec?.tick(sim);   // [TM2] read-only: events, samples, track, checkpoints
     processEvents();
     audio.onTick(sim);   // reads sim.events, which the next step clears
+    announcer.onTick(sim);   // [C59] alerts of this tick (own mech / round); network client: the mirrored events
   }
 
   /** Hidden tab, network match: run the ticks without drawing (the host keeps serving its clients) */
@@ -822,7 +855,8 @@ export async function mountArena({
       // [C9] the systems are starting: report the real progress of what is still loading
       if (!linkDone && driver.linked) { linkDone = true; boot.done('link'); }
       if (bootMechTotal === 0) bootMechTotal = library.mechTypeIds().length;   // once: the catalog is known (no array per frame)
-      if (bootMechTotal > 0) boot.step('diagnostics', library.mechTypes.size / bootMechTotal);
+      // [C62] <= 1: the own arms' key may be requested after the total was taken
+      if (bootMechTotal > 0) boot.step('diagnostics', Math.min(1, library.mechTypes.size / bootMechTotal));
       if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) needsDraw = true;   // the cockpit lives behind the opening shutter
     }
     if (!booted && !sceneShown && view.cockpitReady) needsDraw = true;   // [C39] the cockpit model came in: draw it (closed) so the darkness can go
@@ -900,6 +934,11 @@ export async function mountArena({
       if (!sceneShown && view.cockpitReady) sceneShown = bootView.sceneDrawn();   // [C19/C39]
     }
     syncHudShown();   // [C39]
+    // [C60] Defense service: touch context button while the HUD offers it; key label in the prompt (touch: none)
+    if (hud.defense) {
+      input.touch.setServiceButton(hud.defense.serviceButton === true);
+      hud.defense.setServiceKey(input.touchActive ? '' : serviceKeyText);
+    }
     touchView.update();
     input.endFrame();
   }
@@ -934,6 +973,7 @@ export async function mountArena({
     overlay.dispose();
     touchView.dispose();
     hud.dispose();
+    announcer.dispose();   // [C59] after the HUD (its onShow targets the HUD)
     view.dispose();
     library.dispose();   // after the view: its models and map objects use the library's geometry / materials
     if (sharedAudio) { audio.reset(); audio.resume(); } else audio.dispose();   // shared: menu sounds keep working
@@ -946,6 +986,7 @@ export async function mountArena({
     pause: () => { if (sim.phase === PHASE.PLAYING) pause(); },
     debug: {
       sim, view, input, controller, controls, match, library, audio, driver,
+      get announcer() { return announcer; },   // [C59] .announce(id), .state, .status
       pause, resume, restart,
       get paused() { return paused; },
       net: () => (driver.stats ? driver.stats() : null),   // network traffic, RTT, prediction error (C7)

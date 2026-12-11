@@ -36,7 +36,9 @@ export function createInterpState() {
     monsters.push({ active: false, id: 0, x: 0, z: 0, yaw: 0, state: 0, timer: 0, snap: null });
   }
   return {
-    valid: false, time: 0, tick: 0, extrapolated: false, mechCount: 0, mechs, projCount: 0, projectiles,
+    // tick = render clock in ticks (fractional); sampleTick = [C57] tick of the snapshot the discrete fields (o.snap: arms...)
+    // come from (read-only for the view: animation of other mechs, src/anim/ArmTracker.js)
+    valid: false, time: 0, tick: 0, sampleTick: 0, extrapolated: false, mechCount: 0, mechs, projCount: 0, projectiles,
     monsterCount: 0, monsters, defense: null,
   };
 }
@@ -305,6 +307,7 @@ export class ClientSession {
     const tb = b.tick * dtSim;
     out.time = rt;
     out.tick = rt / dtSim;
+    out.sampleTick = b.tick;     // [C57] read by the view only
     out.extrapolated = extra > 0;
     const nm = b.mechCount;
     out.mechCount = nm;

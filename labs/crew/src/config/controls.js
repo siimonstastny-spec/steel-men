@@ -28,6 +28,7 @@ export const CONTROLS_DEFAULTS = {
   gyroSens: 1.0,     // 0.1-3 (aim: turn per degree of phone rotation; walk: tilt -> joystick slope)
   gyroTarget: 'aim', // [C47] 'aim' | 'walk' - what the gyroscope controls (see GYRO_TARGETS): the aim, or the legs (tilt = joystick)
   walkBob: 0.2,      // 0-1 cockpit bob while walking
+  cabinMotion: 0.25, // [C58] 0-1 share of the animated torso motion the cabin follows; keep = COCKPIT_ARMS.anim.cabinMotion
   aimAssist: 'low',  // 'off' | 'low' | 'medium' | 'high' - aim assist for touch and gamepad (AIM_ASSIST; the mouse has none)
   hudLevel: 'full',  // [C32] 'full' | 'light' | 'clear' - cockpit / HUD level (see HUD_LEVELS); [C38] shown in the Game tab
   hudScale: 1.0,     // [C38] 0.7-1.4 size of the 2D HUD (DOM HUD + glass HUD; not the 3D cockpit, not the touch controls)
@@ -46,6 +47,7 @@ export const CONTROLS_RANGES = {
   touchScale: { min: 0.7, max: 1.4, step: 0.1 },
   gyroSens: { min: 0.1, max: 3, step: 0.1 },
   walkBob: { min: 0, max: 1, step: 0.05 },
+  cabinMotion: { min: 0, max: 1, step: 0.05 },   // [C58]
   hudScale: { min: 0.7, max: 1.4, step: 0.05 },   // [C38]
 };
 

@@ -1,0 +1,107 @@
+{
+  "_comment": "STEEL MEN: Crew mech animation (block C57). Clips of the RTS robot skeleton (models/rts/anim/RobotSkeleton.glb, a copy of RTS models/animbase/RobotSkeleton.glb made by tools/sync-from-rts.ps1) are bound to the parts of a MechModel by the rest positions of their nodes (as RTS src/anim/AnimLibrary.js). Sides are Crew sides: armL = the pilot's left = skeleton RobotSkeleton_part13 (RTS 'rightArm' / clip side 'right'), armR = part18 (RTS 'leftArm' / 'left'). Sections (from / to = seconds of the ORIGINAL clip, never baked into new clips) were measured from the skeleton of 2026-12-10; every used clip has its source reference + fingerprint in 'clips', checked on load. RTS changed its animations -> docs/anim/GUIDE.md section 6. Read by src/anim/AnimLibrary.js; tuned in dev/anim-lab.html.",
+  "version": 1,
+  "skeleton": "models/rts/anim/RobotSkeleton.glb",
+  "roots": {
+    "_comment": "first skeleton node of each segment (RTS SKELETON_ROOTS); a segment stops where the next one starts",
+    "legs": "RobotSkeleton_part00",
+    "torso": "RobotSkeleton_part11",
+    "armL": "RobotSkeleton_part13",
+    "armR": "RobotSkeleton_part18"
+  },
+  "bindMaxDistance": 6,
+  "skipNodePrefixes": ["socket_", "pst_"],
+  "locomotion": {
+    "_comment": "stand / walk / run of the legs, pelvis, torso and the lowered arms. Speeds in RTS model units per second (the view divides the mech speed in metres by the model scale): the clip plays at rate speed / refSpeed, clamped to minRate..maxRate. Walk blends in from moveStartShare x moveFrom, fully in moveFrom m/s later (stand below). Run blends in between runFrom and runTo (m/s of the mech). blendSeconds = how fast stand / walk / run weights follow. torsoWeight = share of the clip's torso sway that the torso takes (the torso aims, the run swings it +-50 deg).",
+    "stand": "stand",
+    "walk": "walk",
+    "run": "run",
+    "walkRefSpeed": 15,
+    "runRefSpeed": 26,
+    "minRate": 0.4,
+    "maxRate": 2.2,
+    "moveFrom": 0.4,
+    "moveStartShare": 0.5,
+    "runFrom": 12.5,
+    "runTo": 16.5,
+    "blendSeconds": 0.25,
+    "torsoWeight": 0.45
+  },
+  "attack": {
+    "_comment": "maxSpeedup = the shot segment (hit -> end) plays at most this much faster than the clip; returnSeconds = cross-fade from the end of a shot back to the ready pose; restartBlend = cross-fade when the next shot comes before the segment ended; tailSeconds = laser: hit -> end after the beam turns off (at most); aimMaxDeg = the code adds the aim pitch to the raised arm up to this.",
+    "maxSpeedup": 3,
+    "returnSeconds": 0.18,
+    "restartBlend": 0.05,
+    "laserTailSeconds": 0.25,
+    "aimMaxDeg": 20
+  },
+  "clips": {
+    "_comment": "SOURCE REFERENCE of every clip used above and below (user 2026-12-10: when RTS changes its animations the sections must be swappable). Key = clip name in the RTS skeleton. file = skeleton GLB (Crew copy; RTS original models/animbase/RobotSkeleton.glb); duration = s; fingerprint = tracks (channels), keys (keyframes over all tracks), sum (sum of |value| over all keyframe values, rounded to 0.001) - measured from the GLB on 2026-12-10 (docs/anim/GUIDE.md section 6). src/anim/source.js compares it on load (duration +-ANIM_SOURCE.durationEps, sum relative +-ANIM_SOURCE.sumRelEps, tracks / keys exact) and warns with the clip and every section cut from it; the game keeps running. Sections are never baked into new clips: at runtime the original clip is read and played between from / to.",
+    "stand": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 0.3333, "tracks": 29, "keys": 189, "sum": 417.8 },
+    "walk": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.5, "tracks": 29, "keys": 1154, "sum": 2361.148 },
+    "run": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 1129, "sum": 2251.549 },
+    "RobotPartsBasic_RobotSkeleton_anim59": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 733, "sum": 1974.419 },
+    "RobotPartsBasic_RobotSkeleton_anim60": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 733, "sum": 1974.419 },
+    "RobotPartsBasic_RobotSkeleton_anim61": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.9667, "tracks": 29, "keys": 973, "sum": 2623.189 },
+    "RobotPartsBasic_RobotSkeleton_anim62": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.9667, "tracks": 29, "keys": 973, "sum": 2623.189 },
+    "RobotPartsGattlingGun_RobotSkeleton_anim79": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 821, "sum": 1955.849 },
+    "RobotPartsGattlingGun_RobotSkeleton_anim80": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 821, "sum": 1956.305 },
+    "RobotPartsPlasmaCannon_RobotSkeleton_anim108": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 0.8, "tracks": 29, "keys": 413, "sum": 1000.794 },
+    "RobotPartsPlasmaCannon_RobotSkeleton_anim109": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 0.8, "tracks": 29, "keys": 413, "sum": 1000.794 },
+    "RobotPartsHomingMissile_RobotSkeleton_anim86": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 733, "sum": 1859.505 },
+    "RobotPartsHomingMissile_RobotSkeleton_anim87": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.4667, "tracks": 29, "keys": 733, "sum": 1859.505 },
+    "RobotPartsSniperLaser_RobotSkeleton_anim118": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.6333, "tracks": 29, "keys": 813, "sum": 2071.726 },
+    "RobotPartsSniperLaser_RobotSkeleton_anim119": { "file": "models/rts/anim/RobotSkeleton.glb", "duration": 1.6333, "tracks": 29, "keys": 813, "sum": 2071.726 }
+  },
+  "weapons": {
+    "_comment": "Crew weapon type -> RTS clips per Crew side (variants alternate per attack, like RTS attackCounters). Each entry = the ORIGINAL clip (its reference is in 'clips') + the sections cut out of it, from / to in s of that clip: raise = the arm comes up (to = up and ready; fist: already cocked), windup = melee only: ready -> the blow lands (other weapons jump from raise.to straight to shot.from), shot = the shot / blow and its follow-through (from = the hit moment). Contiguous: windup.from = raise.to, windup.to = shot.from. origin = where in RTS the cut comes from: set (RTS clip set), rtsWeapon + attackTime (s) + hitAt (fraction of attackTime) from RTS data/stats.json; RTS plays the clip stretched over attackTime and fires at hitAt. torsoLean = weight of the clip's torso rotation (0 = the torso only aims from code). Why these sets: docs/anim/GUIDE.md section 3.",
+    "melee": {
+      "set": "Basic",
+      "torsoLean": 0.5,
+      "armL": [
+        { "clip": "RobotPartsBasic_RobotSkeleton_anim60", "sections": { "raise": { "from": 0, "to": 0.5 }, "windup": { "from": 0.5, "to": 0.73 }, "shot": { "from": 0.73, "to": 1.4 } },
+          "origin": { "set": "Basic", "rtsWeapon": "fist", "attackTime": 1.5, "hitAt": 0.5 } },
+        { "clip": "RobotPartsBasic_RobotSkeleton_anim62", "sections": { "raise": { "from": 0, "to": 0.53 }, "windup": { "from": 0.53, "to": 0.73 }, "shot": { "from": 0.73, "to": 1.73 } },
+          "origin": { "set": "Basic", "rtsWeapon": "fist", "attackTime": 1.5, "hitAt": 0.5 } }
+      ],
+      "armR": [
+        { "clip": "RobotPartsBasic_RobotSkeleton_anim59", "sections": { "raise": { "from": 0, "to": 0.5 }, "windup": { "from": 0.5, "to": 0.73 }, "shot": { "from": 0.73, "to": 1.4 } },
+          "origin": { "set": "Basic", "rtsWeapon": "fist", "attackTime": 1.5, "hitAt": 0.5 } },
+        { "clip": "RobotPartsBasic_RobotSkeleton_anim61", "sections": { "raise": { "from": 0, "to": 0.53 }, "windup": { "from": 0.53, "to": 0.73 }, "shot": { "from": 0.73, "to": 1.73 } },
+          "origin": { "set": "Basic", "rtsWeapon": "fist", "attackTime": 1.5, "hitAt": 0.5 } }
+      ]
+    },
+    "rapid": {
+      "set": "GattlingGun",
+      "torsoLean": 0.3,
+      "armL": [{ "clip": "RobotPartsGattlingGun_RobotSkeleton_anim80", "sections": { "raise": { "from": 0, "to": 0.33 }, "shot": { "from": 0.53, "to": 0.73 } },
+        "origin": { "set": "GattlingGun", "rtsWeapon": "gattling", "attackTime": 1.5, "hitAt": 0.5 } }],
+      "armR": [{ "clip": "RobotPartsGattlingGun_RobotSkeleton_anim79", "sections": { "raise": { "from": 0, "to": 0.33 }, "shot": { "from": 0.53, "to": 0.73 } },
+        "origin": { "set": "GattlingGun", "rtsWeapon": "gattling", "attackTime": 1.5, "hitAt": 0.5 } }]
+    },
+    "projectile": {
+      "set": "PlasmaCannon",
+      "torsoLean": 0.5,
+      "armL": [{ "clip": "RobotPartsPlasmaCannon_RobotSkeleton_anim109", "sections": { "raise": { "from": 0, "to": 0.25 }, "shot": { "from": 0.27, "to": 0.67 } },
+        "origin": { "set": "PlasmaCannon", "rtsWeapon": "plasmaCannon", "attackTime": 0.8, "hitAt": 0.5 } }],
+      "armR": [{ "clip": "RobotPartsPlasmaCannon_RobotSkeleton_anim108", "sections": { "raise": { "from": 0, "to": 0.25 }, "shot": { "from": 0.27, "to": 0.67 } },
+        "origin": { "set": "PlasmaCannon", "rtsWeapon": "plasmaCannon", "attackTime": 0.8, "hitAt": 0.5 } }]
+    },
+    "missile": {
+      "set": "HomingMissile",
+      "torsoLean": 0.4,
+      "armL": [{ "clip": "RobotPartsHomingMissile_RobotSkeleton_anim87", "sections": { "raise": { "from": 0.13, "to": 0.47 }, "shot": { "from": 0.53, "to": 0.73 } },
+        "origin": { "set": "HomingMissile", "rtsWeapon": "rocketArm", "attackTime": 1.1, "hitAt": 0.32 } }],
+      "armR": [{ "clip": "RobotPartsHomingMissile_RobotSkeleton_anim86", "sections": { "raise": { "from": 0.13, "to": 0.47 }, "shot": { "from": 0.53, "to": 0.73 } },
+        "origin": { "set": "HomingMissile", "rtsWeapon": "rocketArm", "attackTime": 1.1, "hitAt": 0.32 } }]
+    },
+    "laser": {
+      "set": "SniperLaser",
+      "torsoLean": 0,
+      "armL": [{ "clip": "RobotPartsSniperLaser_RobotSkeleton_anim119", "sections": { "raise": { "from": 0.13, "to": 0.6 }, "shot": { "from": 0.73, "to": 0.93 } },
+        "origin": { "set": "SniperLaser", "rtsWeapon": "sniperLaser", "attackTime": 2.0, "hitAt": 0.7, "note": "RTS plays GattlingGun clips for sniperLaser (ATTACK_CLIP_SET); Crew uses the SniperLaser set's own clips" } }],
+      "armR": [{ "clip": "RobotPartsSniperLaser_RobotSkeleton_anim118", "sections": { "raise": { "from": 0.13, "to": 0.6 }, "shot": { "from": 0.73, "to": 0.93 } },
+        "origin": { "set": "SniperLaser", "rtsWeapon": "sniperLaser", "attackTime": 2.0, "hitAt": 0.7, "note": "RTS plays GattlingGun clips for sniperLaser (ATTACK_CLIP_SET); Crew uses the SniperLaser set's own clips" } }]
+    }
+  }
+}

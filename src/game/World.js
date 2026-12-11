@@ -492,6 +492,22 @@ export class World {
   #allKey = [null, -1, null, -1, null, -1, null, -1];
   #mobile = []; // [PERF1] recycled list of World.update (#collectMobile)
 
+  // [PERF1] World matrices the simulation reads, fresh every tick on every client (rendering leaves them at an
+  // interpolated pose): every scene child with its whole subtree (mechs: part bounds / muzzles, wrecks…) except buildings
+  // and vehicles – only their root. Their inner nodes are read by the simulation only through self-updating calls
+  // (getWorldPosition, UnitKit.simSocketPosition, Walls.setCrop); the renderer updates them for drawing. (Buildings were
+  // ~60 % of the scene graph.)
+  // RULE: simulation code reading the world matrix of a node inside a building / vehicle must update the chain first
+  // (getWorldPosition / getWorldQuaternion / updateWorldMatrix(true, …)) – otherwise it reads a renderer-dependent value (desync).
+  #updateSimMatrices() {
+    const children = this.scene.children;
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (c.isStructure || c.isVehicle) c.updateWorldMatrix(false, false);
+      else c.updateMatrixWorld();
+    }
+  }
+
   // [PERF1] mechs, crews, vehicles in this order into the recycled list (targetableOnly: isTargetable ones only)
   #collectMobile(targetableOnly) {
     const out = this.#mobile;
@@ -656,7 +672,7 @@ export class World {
     this.tick++;
     // Fresh world matrices: rendering (and its interpolation in main.js) leaves them at a between-ticks pose,
     // and code reading matrixWorld must see the same values on every client however often it renders
-    this.scene.updateMatrixWorld();
+    this.#updateSimMatrices();
     this.#applySpawns(); // produced units whose time has come (spawnDeferred)
     // Delayed actions first (they may damage units updated below)
     if (this.events.length) {

@@ -236,5 +236,8 @@ export class PlayerController {
     cmd.fireLeft = fireLeft;
     cmd.fireRight = fireRight;
     cmd.centerTorso = false;   // centring is part of the predicted aim; the flag is for AI / remote commands
+    // [C60] service at the building: held or pressed since the last tick (a tap shorter than a tick still counts); the
+    // simulation acts on the press edge (sim/service.js serviceCommand)
+    cmd.service = actions.service === true || actions.servicePressed === true;
   }
 }

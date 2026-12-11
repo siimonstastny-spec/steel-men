@@ -5,6 +5,7 @@
 //
 //   const preview = new WorkshopPreview(hostElement);
 //   preview.setModel('mars', 0x3ea6ff);      // RTS model type (data/models.json mechTypes) + team colour; loads on demand
+//   preview.setModel('mars', 0x3ea6ff, loadout);   // [C62] + the loadout: its V2 parts (legs / torso / armL / armR part ids)
 //   preview.setCosmetics({ head: 'bunny_ears' });   // [C18] worn cosmetic pieces (null = none); kept across setModel
 //   preview.setFocus('head');                       // [C18] camera moves to a cosmetic slot (null = the whole mech again)
 //   preview.start();  ...  preview.stop();  preview.dispose();
@@ -13,6 +14,7 @@ import { MECH_PREVIEW } from '../config/loadout.js';
 import { COSMETICS_VIEW } from '../config/cosmetics.js';   // [C18] camera focus on a cosmetic slot
 import { createFrameGate, followGraphics, rendererOptions } from '../core/Graphics.js';
 import { ModelLibrary } from '../view/assets/ModelLibrary.js';
+import { mechModelKey } from '../view/assets/mechModelKey.js';   // [C62] V2 parts of the loadout
 import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';   // [C18]
 import { sameCosmetics } from '../cosmetics/shape.js';
 
@@ -111,9 +113,14 @@ export class WorkshopPreview {
     this.mech.setCosmetics(this.cosmetics, this.cosmeticLibrary);
   }
 
-  /** Shows the mech of an RTS model type in a team colour (same type: only the colour changes). Loads the model when needed. */
-  setModel(typeId, color = this.color) {
+  /**
+   * Shows the mech of an RTS model type in a team colour (same type: only the colour changes). Loads the model when needed.
+   * [C62] parts = the loadout ({ legs, torso, armL, armR } part ids; null = Basic V2): the preview draws those V2 parts
+   * (typeId may also be a ready model key of src/view/assets/mechModelKey.js).
+   */
+  setModel(typeId, color = this.color, parts = null) {
     if (!this.ok || this.disposed) return;
+    typeId = parts ? mechModelKey(typeId, parts) : typeId;
     this.color = color;
     if (this.type === typeId && this.mech) { this.mech.setTeamColor(color); return; }
     this.wantedType = typeId;

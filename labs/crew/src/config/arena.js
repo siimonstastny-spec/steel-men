@@ -4,6 +4,8 @@
 // Units: metres, seconds, radians unless the name says Deg / Px. Angles: yaw 0 = facing -Z, positive yaw = turn left
 // (counter-clockwise seen from above), positive pitch = up. Colours are 0xRRGGBB (grey PoC, tuned at the end).
 
+import { NET_QUANT } from './net.js';   // [C60 QA] service HP threshold = half the snapshot's HP quantum
+
 /** Fixed-step simulation (src/sim). Passed into ArenaSim by Arena.js - the simulation imports no config itself. */
 export const ARENA_SIM = {
   hz: 30,                    // ticks per second
@@ -112,6 +114,10 @@ export const ARENA_DEFENSE = {
   flowClearance: 3.6,          // obstacles grow by this for the flow field (about a common monster's radius, C31: 3.2-3.8)
   separationCell: 11,          // spatial hash of the monster spacing (m; >= 2 x the largest common monster radius, brute 5.2)
   separationShare: 0.5,        // a monster moves this share of an overlap with another monster per tick
+  // [C60 QA] service (sim/service.js): HP within this of a limit (repair cap, armUsableAt) counts as reaching it. Half the
+  // snapshot's HP quantum (NET_QUANT.hpScale, rounded to nearest): the client's prediction, rewound to quantised HP,
+  // then takes the same start / DONE / arm-restore decisions as the host
+  serviceHpEps: 0.5 / NET_QUANT.hpScale,
   // C31 QA: a monster that strikes (windup / attack / recover) or stands within its strike distance of its mech target is
   // anchored - monsters behind it give way completely instead of pushing it into the mech, and slide round it sideways
   spreadShare: 0.5,            // ... sideways slide per tick round an anchored monster, as a share of the overlap
@@ -177,6 +183,14 @@ export const ARENA_DEFENSE = {
     aimErrorShare: 0.6,        // x the difficulty's aim error (C24 0.45 for monsters half as big; C31 kept the hit rate)
     fireConeShare: 0.6,        // x the difficulty's fire cone
     meleeSlack: 1.5,           // melee: swing when the monster is within reach + this
+    // C60 service at the building (DefenseBrain; moved here from data/defense.json service.bot): a bot with a broken arm or
+    // below serviceHpBelow of its max HP (never above service.cap) goes to the service in the break between waves, to
+    // serviceGoalDistance m out from the building's footprint edge (never beyond service.radius)
+    serviceHpBelow: 0.6,
+    serviceGoalDistance: 7,
+    // during a wave a bot goes only with no living monster this close to it and no other bot on the way / servicing
+    // (user 2026-12-10: one bot at a time during waves, any number in the break)
+    serviceQuietRadius: 60,
   },
 };
 
@@ -325,10 +339,21 @@ export const MECH_VIEW = {
   debrisGravity: 22,
   // RTS models (ModelLibrary / MechModel, block C2M) replace the boxes of a mech once its type is loaded
   modelTeamColors: [0x3a78c8, 0xc8302c],   // team paint per team (0 = player side, 1 = hostile)
-  modelTypes: ['earth', 'mars', 'mercury'], // enemy N without a type in the data (arena spawn / balance mech) cycles these
-  modelArmRaiseDeg: 80,      // arm raise at aim pitch 0 (0 = hanging down, 90 = pointing forward); + the aim pitch
+  modelTypes: ['earth', 'mars', 'mercury', 'venus'], // enemy N without a type in the data (arena spawn / balance mech) cycles these ([C62] + Venus V2)
+  modelArmRaiseDeg: 80,      // arm raise at aim pitch 0 (0 = hanging down, 90 = pointing forward); + the aim pitch.
+                             // [C57] only the fallback pose: before the animation library loads / when it fails (src/anim)
   modelParts: { leftLeg: 'legL', rightLeg: 'legR', torso: 'torso', leftArm: 'armL', rightArm: 'armR' },   // sim part -> model
   modelDebrisRest: 0.7,      // a shot-off model arm stops falling when its pivot (shoulder) is this high
+  // [C60] Defense: a broken arm (world rule armBreaks, PART_DESTROYED.u = 1) stays on and hangs instead of falling off.
+  // Boxes: it droops by this angle around the shoulder instead of following the aim; models: the animated arm is at rest
+  // anyway (ArmTracker: the sim arm is dead), the fixed pose sets its raise to 0 (hanging).
+  brokenArmDroopDeg: 55,
+  brokenSparkEvery: 0.7,     // s between spark bursts of a broken arm (EffectsView.burst, scaled by the effect density)
+  brokenSparks: 3,
+  serviceSparkEvery: 0.3,    // a mech servicing at the building: welding sparks this often ...
+  serviceSparks: 4,          // ... this many per burst ...
+  serviceSparkHeight: 6.2,   // ... at this height (m) in front of the torso ...
+  serviceSparkAhead: 1.6,    // ... and this far ahead of the mech's centre
   details: [
     { part: 'leftLeg', frame: 'legL', box: [-2.2, 0, -2.0, -0.15, 0.7, 1.4] },     // foot
     { part: 'rightLeg', frame: 'legR', box: [0.15, 0, -2.0, 2.2, 0.7, 1.4] },
@@ -439,6 +464,9 @@ export const CONTROL_LAYOUT = {
   fireRight: { x: 0.20, y: 0.33, r: 0.125 },// right-arm trigger button
   centerTorso: { x: 0.07, y: 0.50, r: 0.055 },
   pause: { x: 0.07, yTop: 0.07, r: 0.05 },  // from top-right
+  // [C60] service context button (from bottom-right, above the centre-torso button): active and drawn only while the HUD
+  // offers the service (TouchSource.setServiceButton)
+  service: { x: 0.07, y: 0.68, r: 0.065 },
   joystickRadius: 0.12,
   joystickKnobShare: 0.8,                   // drawn knob diameter vs. joystick radius
   buttonHitScale: 1.15,                     // touch buttons accept a slightly larger circle than drawn
@@ -473,6 +501,8 @@ export const ARENA_INPUT = {
     // block C4: RB = lock target; D-pad = energy presets (up balanced, left attack, down defense, right speed)
     lockTarget: 5,
     energyPresets: { 12: 'balanced', 14: 'attack', 13: 'defense', 15: 'speed' },
+    // [C60] X (west face button) = service at the building; was free (A 0, B 1, LB 4, Back 8, R3 11 still are)
+    service: 2,
   },
   maxAimLeadDeg: 35,           // the aim target never runs further than this ahead of the torso (no wind-up)
   pauseDebounceMs: 350,        // an Esc key event right after the pointer-lock loss (same key press) does not unpause
@@ -482,6 +512,10 @@ export const ARENA_INPUT = {
 export const ARENA_HUD = {
   hitMarkerSeconds: 0.15,
   killMarkerFactor: 2,        // the kill marker stays this many times longer than a hit marker
+  // [C61] hit on a monster's weak spot (HIT_MONSTER with EV_FLAG.WEAK): longer, bigger, own colour (arenaStyles .smc-weak)
+  weakMarkerFactor: 1.6,
+  weakMarkerScale: 1.35,
+  weakMarkerColor: '#ff5a3c',
   // [C46] (narrowWidthPx / the smc-narrow class are gone: the DOM HUD scales with the view, ARENA_HUD.view below)
   damageFlashSeconds: 0.3,
   aimMarkerMinPx: 3,          // the aim-target marker shows only when it is this far from the crosshair
@@ -586,7 +620,8 @@ export const DEFENSE_VIEW = {
                              // reused slot), not walking: the walk speed ignores that frame
   frustumMargin: 1.2,        // per monster frustum test: bounding sphere radius = height x this
   // tiers (data/defense.json tiers.list[].view): size, tint over the type colour, glow / bone colours, growth level
-  // (shape parts with `t` <= growth are drawn: spikes, horns, pustules)
+  // (shape parts with `t` <= growth are drawn: spikes, horns, pustules). [C61] size is repeated in data/defense.json
+  // tiers.list[].size (the simulation scales the weak spots by it) - change both (dev/weakspot-test.html checks it)
   tiers: {
     t1: { size: 1, tint: 0xffffff, tintShare: 0, glow: 0xff8a3a, bone: 0xd8ccb0, growth: 0 },
     t2: { size: 1.04, tint: 0x8a3020, tintShare: 0.25, glow: 0xff4a22, bone: 0xc4b08c, growth: 1 },
@@ -595,6 +630,8 @@ export const DEFENSE_VIEW = {
     t5: { size: 1.18, tint: 0x5a0808, tintShare: 0.5, glow: 0xfff060, bone: 0x241414, growth: 4 },
   },
   tierFallback: 't1',
+  // [C61] debug balls of the weak spots (MonstersView.showWeakSpots): drawn through the bodies, on top
+  weakSpotDebug: { color: 0xff3060, opacity: 0.35, segments: 16, renderOrder: 10 },
   // ground warning of area strikes (boss): a sector of the reach that fills during the wind-up + its outline
   warn: { color: 0xff3a20, fillOpacity: 0.32, edgeOpacity: 0.85, edgeWidth: 0.6, lift: 0.06, segments: 40,
     pulseHz: 5, max: 6 },
@@ -676,6 +713,18 @@ export const DEFENSE_SCENE = {
   },
   // solo, waiting for the respawn: a slow orbit around the building instead of the own wreck
   overview: { distance: 46, height: 30, lookShare: 0.4, orbitDegPerSec: 9, afterDeathSeconds: 1.6 },
+  // [C60] edge of the service zone (world.defense.service.radius around the building's footprint, data/defense.json):
+  // one flat band on the ground (rounded rectangle, one draw call, unlit, no depth write). cornerSegments x the effect
+  // density (at least cornerSegmentsMin) per rounded corner. Colour / opacity: idle, own mech inside, own mech servicing
+  // (pulses at pulseHz between opacity and pulseOpacity); shown only while the own mech needs repair (needsRepair) or
+  // services (user 2026-12-10), hidden once the building has fallen.
+  service: {
+    band: 1.2, y: 0.06, cornerSegments: 10, cornerSegmentsMin: 3,
+    color: 0x5ec8ff, opacity: 0.22,
+    insideColor: 0x8ef0ff, insideOpacity: 0.5,
+    servicingColor: 0xffd27a, servicingOpacity: 0.55, pulseOpacity: 0.85, pulseHz: 1.4,
+    followPerSec: 6,         // colour / opacity change speed (share per second)
+  },
 };
 
 /** Particles of the Defense mode (EffectsView: monster projectiles, ichor, smoke) */
@@ -712,6 +761,15 @@ export const DEFENSE_HUD = {
   radarBossDot: 1.6,
   radarCoreSize: 1.6,        // building square half-size = the dot radius x this
   radarPortalSize: 1.4,
+  // [C60] service at the building (HudDefense): prompt in the zone, the SERVICE box with its progress, "arm broken" line.
+  // Tops = share of the HUD root height (below the crosshair, above the thumbs' area on a phone).
+  service: {
+    promptTop: 0.62, boxTop: 0.58, armBrokenTop: 0.7,
+    fontPx: 16, hintFontPx: 13, radiusPx: 8, padding: '4px 14px', boxWidthPx: 180,
+    background: 'rgba(0, 0, 0, 0.4)', textColor: 'rgba(230, 236, 240, 0.92)', textShadow: '0 1px 2px #000',
+    titleColor: '#ffd27a', titleSpacing: '0.15em', barColor: '#ffd27a', hintOpacity: 0.75,
+    armBrokenColor: '#ff9a5a',
+  },
 };
 
 /** Defense sounds (ArenaAudio): sound definitions in the format of data/sounds.json "sounds" (used when the file has no
@@ -747,6 +805,9 @@ export const DEFENSE_AUDIO = {
     heavyGain: 1, gain: 1,
   },
   windupNearM: 60,           // wind-up growls only of monsters this close to the listener (warning, not noise)
+  // [C60] service at the building, own mech only (existing sound ids of data/sounds.json: boot relay + crew mechanics);
+  // a list plays all of its ids at once. restored = an own broken arm works again (EV.ARM_RESTORED)
+  service: { start: ['boot.relay', 'reload.start'], end: ['reload.done'], restored: ['boot.reactor'] },
   sourceHeight: 2,           // m: height of monster / portal sounds whose event carries no height
   // procedural kinds of src/audio/synth.js added for the monsters (seed = own noise generator, the same buffer always)
   synth: {

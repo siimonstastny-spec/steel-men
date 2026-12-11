@@ -1,9 +1,15 @@
-// Audio settings (settings.audio in the profile). Only the volumes are stored for now; playing sounds comes later.
+// Audio settings (settings.audio in the profile): volumes 0..1, plus [C59] the announcer voice and the visual alerts.
+export * from './announcer.js';   // [C59] ANNOUNCER, ANNOUNCER_VOICES, HUD_ALERTS (reach src/config.js through this file)
 
-export const AUDIO_DEFAULTS = { master: 0.8, effects: 1, music: 0.6, ui: 0.8 };
+/**
+ * [C59] alerts = announcer volume (RTS default 0.9), voice = 'female' | 'male' | 'off' (ANNOUNCER_VOICES; RTS default
+ * female), alertStrips = alert strips + round-end banner on the HUD glass, alertVignette = red screen edge while the armour
+ * is critical (the permanent status marks always show). Cleaned by Profile.cleanAudio (numbers clamped, the rest by type).
+ */
+export const AUDIO_DEFAULTS = { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', alertStrips: true, alertVignette: true };
 
 /** Volume sliders in display order (i18n: settings.audio.<id>) and their range */
-export const AUDIO_VOLUMES = ['master', 'effects', 'music', 'ui'];
+export const AUDIO_VOLUMES = ['master', 'effects', 'music', 'ui', 'alerts'];
 export const AUDIO_RANGE = { min: 0, max: 1, step: 0.05 };
 
 /** Arena sounds (block C5, src/audio/ArenaAudio.js). What is played when is data/sounds.json; these are the engine numbers. */

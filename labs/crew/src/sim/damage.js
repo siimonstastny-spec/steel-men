@@ -2,7 +2,9 @@
 // balance.mechs.<id>.parts, rules from balance.damage:
 //   leg  - damaged legs slow the mech (and its leg turning); both destroyed = it stands, can still twist and fire;
 //          a destroyed leg stays as a stump, hits on it go to the core at destroyedLegTransfer
-//   arm  - destroyed = falls off with its weapons (gone from hit tests, weapons stop)
+//   arm  - destroyed = falls off with its weapons (gone from hit tests, weapons stop); C60, world rule armBreaks
+//          (Defense, mech.armsBreak): it breaks instead - stays (hits on it go to the core), weapons stop until the
+//          service at the building (service.js) brings it back
 //   core - destroyed = mech destroyed (wreck)
 // Arm shield (block C8): a mount with def.mounts[i].shieldHp > 0 (a workshop shield arm) covers its side's front - a hit
 // on the core or on that arm from within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg
@@ -35,16 +37,20 @@ export function updateMobility(mech, damage) {
   mech.turnShare = lerp(damage.leglessTurnShare, 1, mobility);
 }
 
-function sumHp(mech) {
+/** mech.hp = the sum of its parts' HP (C60: exported for the service's repair, service.js) */
+export function sumHp(mech) {
   let hp = 0;
   const p = mech.partHp;
   for (let i = 0; i < p.length; i++) if (p[i] > 0) hp += p[i];
   mech.hp = hp;
 }
 
-/** A part still takes hits (an arm shot off is gone; leg stumps and the core stay) */
+/**
+ * A part still takes hits (an arm shot off is gone; leg stumps and the core stay). C60: with the world rule armBreaks
+ * (mech.armsBreak, Defense) a broken arm stays on the mech and takes hits too (damageMech passes them on to the core).
+ */
 export function partPresent(mech, partIndex) {
-  return mech.partHp[partIndex] > 0 || mech.def.parts[partIndex].role !== 'arm';
+  return mech.partHp[partIndex] > 0 || mech.armsBreak === true || mech.def.parts[partIndex].role !== 'arm';
 }
 
 /** The shooting mech when it is on the other team than the hit mech (stats: kills / damageDealt / parts), else null */
@@ -211,7 +217,10 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   if (def.parts[pi].role === 'leg') updateMobility(mech, sim.world.damage);   // every leg hit slows the mech
   if (!destroyed) return false;
   const pe = sim.events.push(EV.PART_DESTROYED, mech.index, pi, 0, mech.x, 0, mech.z);
-  if (pe) pe.d = shooter;
+  if (pe) {
+    pe.d = shooter;
+    if (mech.armsBreak === true && def.parts[pi].role === 'arm') pe.u = 1;   // C60: broken, stays on the mech
+  }
   if (enemy) countPart(enemy.stats, def.parts[pi].role);
   mech.stats.partsLost++;   // [C33] own part lost, whoever destroyed it (achievements "untouched")
   if (pi === def.corePart) { destroyMech(sim, mech, shooter); return true; }

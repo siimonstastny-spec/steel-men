@@ -22,9 +22,9 @@ export function loadCosmeticData({ rootUrl = COSMETICS_ROOT_URL, fresh = false }
 }
 
 /** The cleaned catalog (buildCosmeticCatalog); never rejects: a missing / broken file gives an empty catalog with a problem line */
-export async function loadCosmeticCatalog({ factionIds = null, rootUrl, fresh = false } = {}) {
+export async function loadCosmeticCatalog({ factionIds = null, factionModels = null, rootUrl, fresh = false } = {}) {
   try {
-    return buildCosmeticCatalog(await loadCosmeticData({ rootUrl, fresh }), { factionIds });
+    return buildCosmeticCatalog(await loadCosmeticData({ rootUrl, fresh }), { factionIds, factionModels });   // [C63] factionModels
   } catch (err) {
     console.warn('[crew] cosmetics not loaded', err);
     const cat = emptyCosmeticCatalog();

@@ -61,6 +61,14 @@ export const GRAPHICS = {
     minimal: { groundTexture: 128, maskTexelsPerM: 0.5, windows: false, glow: false, backdropDetail: 1, shadows: false, anisotropy: 1,
       relief: false, skyClouds: false, skyStars: 1 },
   },
+  // [C57] Mech animation per effectDensity choice (src/anim/MechAnimator.js via MechsView): farEvery / offscreenEvery = a far
+  // (ANIM_VIEW.farDistance) / off-screen mech recomputes its pose every N-th frame (1 = every frame; the time still runs);
+  // farLean = far mechs lean the torso with the attack clips. Arms always come up and attack (it is game information, C13).
+  anim: {
+    full: { farEvery: 1, offscreenEvery: 4, farLean: true },
+    reduced: { farEvery: 2, offscreenEvery: 6, farLean: true },
+    minimal: { farEvery: 3, offscreenEvery: 10, farLean: false },
+  },
   // Device class from the WebGL renderer name (regex sources joined by '|', case insensitive; first class in `order` that matches wins)
   deviceClasses: {
     order: ['software', 'discrete', 'integrated'],

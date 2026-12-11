@@ -151,7 +151,7 @@ export class WorkshopScreen {
     this.#fillDetail(part, active, progress);
     this.#fillSaves(progress, d);
     this.#fillCosmetics(active, d);   // [C18]
-    if (current) this.#ensurePreview(current.model, active.cosmetics ?? null);
+    if (current) this.#ensurePreview(current.model, active.cosmetics ?? null, active);
   }
 
   /**
@@ -261,13 +261,13 @@ export class WorkshopScreen {
     this.#q('saves').innerHTML = cells.join('');
   }
 
-  #ensurePreview(model, cosmetics = null) {
+  #ensurePreview(model, cosmetics = null, loadout = null) {
     const host = this.#q('preview');
     if (!host) return;
     this.preview ??= new WorkshopPreview(host);
     this.preview.setCosmetics(cosmetics);   // [C18] before setModel: a new model wears them at once
     this.preview.setFocus(this.cosFocus);   // [C18] a piece just worn / taken off: the camera looks at its slot
-    this.preview.setModel(model, MECH_PREVIEW.teamColor);
+    this.preview.setModel(model, MECH_PREVIEW.teamColor, loadout);   // [C62] the loadout's V2 parts
     this.preview.start();
   }
 

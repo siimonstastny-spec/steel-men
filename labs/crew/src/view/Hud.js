@@ -20,6 +20,8 @@ import { GlassHudMars } from './cockpit/GlassHudMars.js';   // [C44] the Mars va
 import { qualityTier } from './cockpit/screens.js';
 import { effectScale } from '../core/Graphics.js';
 import { createHudFit, createHudFitInput, fitHud } from './cockpit/hudFit.js';   // [C46] HUD size by the view, overlaps
+import { HudAlerts } from './HudAlerts.js';   // [C59] alert strips, status marks, round-end banner (the Announcer feeds them)
+import { weaponLostKey } from './armState.js';   // [C60 QA] a dead arm: broken (Defense) / destroyed
 
 const ARM_STATE = Object.freeze({ READY: 0, RELOADING: 1, OVERHEATED: 2, DESTROYED: 3 });
 
@@ -129,6 +131,8 @@ export class Hud {
     this.sized = false;         // a view size is known
     this.fitTouch = null;       // touchActive the fit was made for
 
+    this.alerts = new HudAlerts(root, t);   // [C59] Arena: alerts.setSource(announcer), setOptions(settings.audio)
+
     this.hitTimer = 0;
     this.damageTimer = 0;
     this.reset();
@@ -204,6 +208,8 @@ export class Hud {
     // [C38] the 'cockpit' crosshair colour follows the glass glow of the cockpit in use (any level)
     const glow = glass?.glow ?? COCKPIT_DATA.glass.glow;
     if (glow !== this.glow) { this.glow = glow; this.drawCrosshair(); }
+    this.alerts.setLevel(level);   // [C59] 'clear' = critical strips only
+    this.alerts.setGlow(glow);     // [C59] info strips in the cockpit's glass colour
     // [C46] the fit depends on the level (glass or console), the cockpit layout and the control target shape
     this.fitIn.level = level;
     this.fitIn.cockpit = glass?.layout ?? COCKPIT_DATA.layout;
@@ -268,10 +274,11 @@ export class Hud {
     this.damageTimer = 0;
     this.beamInGate = 0;
     this.beamOutGate = 0;
-    this.hitMark.classList.remove('smc-on', 'smc-kill');
+    this.hitMark.classList.remove('smc-on', 'smc-kill', 'smc-weak');
     this.damage.classList.remove('smc-on');
     this.combat?.reset();
     this.defense?.reset();   // [C25]
+    this.alerts?.reset();    // [C59]
   }
 
   /**
@@ -294,13 +301,21 @@ export class Hud {
     this.root.classList.toggle('smc-spectating', on);
   }
 
-  showHit(kill) {
+  /** Hit marker; kill wins over [C61] weak (a monster's weak spot), weak over a plain hit (none is downgraded while it shows) */
+  showHit(kill, weak = false) {
+    const cl = this.hitMark.classList;
     if (kill) {
       this.hitTimer = this.cfg.hitMarkerSeconds * this.cfg.killMarkerFactor;
-      this.hitMark.classList.add('smc-on', 'smc-kill');
-    } else if (!this.hitMark.classList.contains('smc-kill')) {
+      cl.remove('smc-weak');
+      cl.add('smc-on', 'smc-kill');
+    } else if (cl.contains('smc-kill')) {
+      // keep the kill marker
+    } else if (weak) {
+      this.hitTimer = this.cfg.hitMarkerSeconds * this.cfg.weakMarkerFactor;
+      cl.add('smc-on', 'smc-weak');
+    } else if (!cl.contains('smc-weak')) {
       this.hitTimer = this.cfg.hitMarkerSeconds;
-      this.hitMark.classList.add('smc-on');
+      cl.add('smc-on');
     }
   }
 
@@ -327,7 +342,7 @@ export class Hud {
         } else if (e.d === me) this.showHit(false);
         break;
       case EV.MECH_DESTROYED: if (e.d === me && e.a !== me) this.showHit(true); break;
-      case EV.HIT_MONSTER: if (e.d === me) this.showHit(false); break;      // [C25]
+      case EV.HIT_MONSTER: if (e.d === me) this.showHit(false, (e.f & EV_FLAG.WEAK) !== 0); break;   // [C25], [C61] weak spot
       case EV.MONSTER_KILLED: if (e.d === me) this.showHit(true); break;
       default: break;
     }
@@ -350,7 +365,7 @@ export class Hud {
     if (this.beamOutGate > 0) this.beamOutGate -= dt;
     if (this.hitTimer > 0) {
       this.hitTimer -= dt;
-      if (this.hitTimer <= 0) this.hitMark.classList.remove('smc-on', 'smc-kill');
+      if (this.hitTimer <= 0) this.hitMark.classList.remove('smc-on', 'smc-kill', 'smc-weak');
     }
     if (this.damageTimer > 0) {
       this.damageTimer -= dt;
@@ -417,6 +432,7 @@ export class Hud {
     for (let i = 0; i < this.arms.length; i++) this.updateArm(this.arms[i], p.arms[i], p.overheated);
     this.combat.update(dt, aim.torsoYaw, markers);
     this.defense?.update(dt, aim.torsoYaw, markers);   // [C25]
+    this.alerts.update(dt);   // [C59]
     if (this.defense) {   // [C25] spawn protection after a respawn: the armour bar blinks
       const prot = (p.protect ?? 0) > 0;
       if (prot !== v.protect) { v.protect = prot; this.hpFill.parentElement.classList.toggle('smc-def-protect', prot); }
@@ -435,7 +451,11 @@ export class Hud {
         this.aimMark.style.transform = `translate(${ax / s}px, ${ay / s}px)`;
       }
     }
-    if (aim.showHint !== v.hint) { v.hint = aim.showHint; this.hint.classList.toggle('smc-on', aim.showHint); }
+    if (aim.showHint !== v.hint) {
+      v.hint = aim.showHint;
+      this.hint.classList.toggle('smc-on', aim.showHint);
+      this.alerts.setHint(aim.showHint);   // [C59] alert strips / banner do not cross the take-control hint
+    }
     // [C46] touch became active (first touch): the control targets / buttons appear, lay the HUD out again
     if (this.input && this.input.touchActive !== this.fitTouch) this.refit();
   }
@@ -458,7 +478,7 @@ export class Hud {
     const ammo = w.magazine > 0 ? arm.ammo : -1;
     if (state !== view.stateV || ammo !== view.ammoV) {
       const t = this.t;
-      if (state === ARM_STATE.DESTROYED) view.state.textContent = t('arena.hud.weaponDestroyed');
+      if (state === ARM_STATE.DESTROYED) view.state.textContent = t(weaponLostKey(this.sim.player));   // [C60 QA] broken in Defense
       else if (state === ARM_STATE.RELOADING) view.state.textContent = t('arena.hud.reloading');
       else if (state === ARM_STATE.OVERHEATED) view.state.textContent = t('arena.hud.overheat');
       else view.state.textContent = ammo >= 0 ? `${t('arena.hud.ready')} ${ammo}` : t('arena.hud.ready');
@@ -472,6 +492,7 @@ export class Hud {
   }
 
   dispose() {
+    this.alerts.dispose();     // [C59]
     this.defense?.dispose();   // [C25] (its elements live in this root / the crosshair)
     this.glass?.dispose();     // [C32]
     this.glass = null;

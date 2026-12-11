@@ -21,7 +21,8 @@ export const EV = Object.freeze({
   RELOAD_START: 12,     // a = arm index, b = mech
   RELOAD_DONE: 13,      // a = arm index, b = mech
   DRY_FIRE: 14,         // a = arm index, b = mech (trigger pulled, weapon blocked by heat) - once per pull
-  PART_DESTROYED: 15,   // a = mech, b = part index, d                         x, y, z = mech position
+  PART_DESTROYED: 15,   // a = mech, b = part index, d, u = 1 an arm that broke and stays on the mech (C60, world
+                        // rule armBreaks: Defense), 0 = gone (an arm shot off, or another part)   x, y, z = mech position
   ROUND_END: 16,        // a = result (RESULT.*, mech 0's side), b = winning team (FFA: mech), c = 1 decided by the time limit (C20); the phase turns 'over' after roundEndDelay
   // block C4 (names match data/sounds.json namedEvents)
   MISSILE_HIT: 17,      // a = surface (SURFACE.*), d = shooter                 x, y, z = point (instead of IMPACT)
@@ -46,7 +47,7 @@ export const EV = Object.freeze({
                         // d = blocking mount index (-1 = not blocked), u = id, f has BLOCKED   x, y, z = hit point
                         // (an area strike sends one per body hit)
   MONSTER_FIRE: 33,     // a = slot, b = projectile kind (WEAPON_KIND.acid / plasma), u = id     x, y, z = muzzle
-  HIT_MONSTER: 34,      // a = slot, b = type, c = damage, d = shooter mech, u = id (f: BEAM)    x, y, z = point
+  HIT_MONSTER: 34,      // a = slot, b = type, c = damage, d = shooter mech, u = id (f: BEAM, WEAK)    x, y, z = point
   MONSTER_KILLED: 35,   // a = slot, b = type, c = tier, d = killer mech (-1 none), u = id, v = 1 boss  x, y, z = position
   WAVE_START: 36,       // a = wave, b = monsters in it (bosses included), c = bosses
   WAVE_CLEARED: 37,     // a = wave, c = s of the break before the next one
@@ -60,14 +61,20 @@ export const EV = Object.freeze({
                         // (sent when the wave before is cleared)                           x, y, z = portal centre
   AMMO_REFILL: 44,      // a = arm index, b = mech, c = rounds now in the magazine (block C54: one refill step while
                         // the arm does not fire; not sent for the full reload, that is RELOAD_DONE)
+  // block C60: service at the building (Defense, src/sim/service.js)
+  SERVICE_START: 45,    // a = mech                                                          x, y, z = mech position
+  SERVICE_END: 46,      // a = mech, b = reason (SERVICE_END: 0 player, 1 done, 2 destroyed, 3 round over, 4 left the zone)  x, y, z = mech
+  ARM_RESTORED: 47,     // a = mech, b = part index, c = arm index (a broken arm works again, its weapon as after a respawn)  x, y, z = mech
 });
 
 /**
  * Event flags (ev.f, bit mask). BEAM = the hit came from a laser beam tick (HIT_MECH, SHIELD_HIT, HIT_TARGET arrive
  * every tick while a beam touches the body: views / HUD / sounds should not repeat one-shot effects for them).
  * BLOCKED (block C24) = a monster attack stopped by an arm shield (MONSTER_ATTACK).
+ * WEAK (block C61) = the hit struck a monster's weak spot (HIT_MONSTER; c already includes the multiplier). The network
+ * carries ev.f as u8 (src/net/protocol.js): flags must stay below 256.
  */
-export const EV_FLAG = Object.freeze({ BEAM: 1, BLOCKED: 2 });
+export const EV_FLAG = Object.freeze({ BEAM: 1, BLOCKED: 2, WEAK: 4 });
 
 /** What a projectile hit (IMPACT.a, raycast results); MONSTER = block C24 (hit.index = pool slot) */
 export const SURFACE = Object.freeze({ NONE: 0, GROUND: 1, WALL: 2, OBSTACLE: 3, TARGET: 4, MECH: 5, MONSTER: 6 });

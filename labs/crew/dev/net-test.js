@@ -53,6 +53,8 @@ const ARM_TEST = Object.freeze({ ticks: 150, holdFrom: 10, holdTo: 30, taps: [20
 const RAISE_TICK_EPS = 1e-6;     // as mech.js RAISE_SNAP: a raise of exactly n ticks reaches 1 on tick n
 // [C54] magazine refill: both triggers held over [holdFrom, holdTo), then idle (the refill runs) until ticks
 const REFILL_TEST = Object.freeze({ ticks: 240, holdFrom: 10, holdTo: 25 });
+// [C60] service: the service button held over [pressFrom, pressTo) while the mech pushes forward and fires, until ticks
+const SERVICE_TEST = Object.freeze({ ticks: 150, pressFrom: 10, pressTo: 14 });
 
 const out = document.getElementById('out');
 const lines = [];
@@ -1504,6 +1506,78 @@ function testMagazineRefill() {
   host.dispose();
 }
 
+/**
+ * [C60] Service at the building (protocol v14): the host's mech (arm broken, in the zone) presses `service` while it
+ * keeps pushing forward, turning and firing; a free-running ClientPredictor of it (same commands, same broken arm) keeps
+ * the same position, service state and restored arm on every tick. Then the codec: servicing / serviceHeld per mech.
+ */
+function testService() {
+  const T = SERVICE_TEST;
+  const B = { ...data.balance, defense: { ...data.defense, core: { ...data.defense.core, hp: 1e9 },
+    waves: { ...data.defense.waves, firstBreak: 1e6 } } };   // the building cannot fall, no wave comes
+  const lobby = coopLobbyOf(1, { 1: 'h' }, false);
+  const plan = planMatch(B, data.defArena, lobby, 'h');
+  if (!plan.ok) throw new Error(plan.error);
+  const fill = (cmd, tick) => {
+    clearCommand(cmd);
+    cmd.throttle = 1; cmd.strafe = 0.5; cmd.sprint = true; cmd.turn = 0.4; cmd.fireLeft = true; cmd.fireRight = true;
+    cmd.service = tick >= T.pressFrom && tick < T.pressTo;
+  };
+  let cmdTick = -1;
+  const host = new HostSession({ balance: B, arena: data.defArena, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'svc',
+    mechs: plan.mechs, selfId: 'h', localCommand: (cmd, tick, i) => { if (i === 0) { fill(cmd, tick); cmdTick = tick; } } });
+  const sim = host.sim;
+  const pred = new ClientPredictor({ world: sim.world, rules: ARENA_RULES, mechs: sim.mechs, me: 0 });
+  const pcmd = createNetCommand();
+  const hm = sim.mechs[0], pm = pred.mech;
+  const core = sim.world.defense.core;
+  const ax = hm.arms.findIndex((a) => a.weapon.magazine > 0);
+  const pi = hm.arms[ax].mount.part;
+  for (const m of [hm, pm]) {   // in the zone (half its radius off the building's south wall), the arm broken
+    m.x = m.prevX = core.x; m.z = m.prevZ = core.maxZ + sim.world.defense.service.radius / 2;
+    m.partHp[pi] = 0; m.arms[ax].alive = false;
+  }
+  let compared = 0, firstBad = '', started = -1, restored = -1, hostRestored = false, maxMove = 0;
+  let x0 = 0, z0 = 0;   // where the service started
+  for (let i = 0; i < T.ticks; i++) {
+    cmdTick = -1;
+    host.step();
+    if (cmdTick < 0) continue;
+    for (let k = 0; k < sim.events.count; k++) {
+      const e = sim.events.list[k];
+      if (e.type === EV.SERVICE_START && e.a === 0 && started < 0) { started = cmdTick; x0 = e.x; z0 = e.z; }
+      if (e.type === EV.ARM_RESTORED && e.a === 0) hostRestored = true;
+    }
+    fill(pcmd, cmdTick);
+    pred.step(pcmd, cmdTick);
+    pred.drainShots(() => {});
+    if (restored < 0 && pm.arms[ax].alive) restored = cmdTick;
+    if (hm.servicing) maxMove = Math.max(maxMove, Math.hypot(hm.x - x0, hm.z - z0));
+    compared++;
+    if (!firstBad && (Math.abs(hm.x - pm.x) > 1e-9 || Math.abs(hm.z - pm.z) > 1e-9 || Math.abs(angleDiff(hm.legYaw, pm.legYaw)) > 1e-9
+      || hm.servicing !== pm.servicing || hm.arms[ax].alive !== pm.arms[ax].alive || hm.arms[ax].ammo !== pm.arms[ax].ammo)) {
+      firstBad = `@${cmdTick}: host (${hm.x.toFixed(3)}, ${hm.z.toFixed(3)}) servicing ${hm.servicing} arm ${hm.arms[ax].alive}, `
+        + `predicted (${pm.x.toFixed(3)}, ${pm.z.toFixed(3)}) ${pm.servicing} ${pm.arms[ax].alive}`;
+    }
+  }
+  check(started === T.pressFrom && hostRestored && restored > started && !firstBad && maxMove < 1e-9,
+    'C60 service: client prediction and host agree on the own mech (stands while pushing forward, same service state, restored arm)',
+    `${compared} ticks compared, service from tick ${started}, arm back at ${restored}${firstBad ? `, first difference ${firstBad}` : ''}`);
+  host.dispose();
+  // codec: servicing / serviceHeld travel per mech
+  const h2 = makeDefenseHost('svc-codec');
+  h2.update(h2.dt);
+  h2.sim.mechs[1].servicing = true; h2.sim.mechs[1].serviceHeld = true; h2.sim.mechs[2].serviceHeld = true;
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const v = h2.encodeFor('c1');
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap);
+  const s = snap.mechs;
+  check(ok && s[1].servicing && s[1].serviceHeld && !s[2].servicing && s[2].serviceHeld && !s[0].servicing && !s[0].serviceHeld,
+    'C60 (protocol v14): servicing / serviceHeld per mech in the snapshot');
+  h2.dispose();
+}
+
 function testLinkOutage() {
   const W = NET_LINK.clientWarnMs / 1000, G = NET_LINK.giveUpMs / 1000, D = NET_SESSION.dropAfterMs / 1000;
   // a: link fine, cut after the start (both ways), back, cut for good
@@ -1879,7 +1953,7 @@ async function runOffline() {
   } catch (e) { console.error('workshop data', e); }
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
     testDefenseSetup, testDefenseCodec,   // [C26]
-    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testLinkOutage, testLinkProbe,
+    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testService, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]
     testMapStart, testMapMatch, testMapRandom, testMapLimits, testMapLobby,   // [C29a]
     testPilots, testPilotLobby,   // [C16]

@@ -13,14 +13,41 @@
 // here (created on the first mech that wears anything). The own mech is not drawn (cockpit), so its cosmetics never are.
 // Lowest graphics (effect scale below COSMETICS_VIEW.hideFarBelowEffectScale): mechs farther than hideDistance show none.
 
+// [C57] Animation from the RTS clips: once the page's AnimLibrary (src/anim/AnimLibrary.js, skeleton + data/animation.json)
+// has loaded, each model mech gets a MechAnimator: stand / walk / run from its speed, and per arm the attack clip of its
+// weapon driven by the arm state of the simulation (raise, wind-up, last shot, beam - ArmTracker reads the sim arm, so bots
+// and other players over the network look the same). Arms hang at rest and come up to attack; the aim pitch tilts the raised
+// arm. Until the library is there (or without it) the old fixed pose (modelArmRaiseDeg) stays. A wreck keeps its last pose.
+// Far / off-screen mechs recompute the pose less often (GRAPHICS.anim, ANIM_VIEW; off-screen only after setCamera()).
+
+// [C60] Defense (world rule armBreaks): an arm at 0 HP breaks instead of falling off (PART_DESTROYED with u = 1 -> no
+// debris). It stays drawn and hangs: animated models need nothing extra (ArmTracker sees the dead sim arm -> its layer goes
+// off -> rest pose = hanging), the fixed pose sets its raise to 0, boxes droop it by brokenArmDroopDeg around the shoulder.
+// emitSparks() (ArenaView, after update) throws small spark bursts from a broken arm and welding sparks at a mech that is
+// servicing at the building, through EffectsView (batched, scaled by the effect density). After EV.ARM_RESTORED the sim
+// arm lives again and everything is normal by itself (the look reads the sim state every frame). isArmBroken() (armState.js) is the rule.
+
+// [C62] V2 parts: each mech is drawn with the V2 parts of its loadout - the model KEY (src/view/assets/mechModelKey.js) of its
+// type (models.types) + the loadout parts of models.parts (per mech index, from the match balance entry's modelLoadout -
+// network: net.balance; the compiled sim def does not carry them); without a loadout (bots of data/balance.json) the
+// faction's arm per weapon type. The keys are requested from the ModelLibrary in the constructor (only these are loaded).
+// (Not to be confused with cfg.modelParts / this.modelPart = sim part -> model part of the damage look.)
+
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { TEAM } from '../sim/world.js';   // [C20] paint team in a free for all
 import { PHASE } from '../sim/ArenaSim.js';   // [C21] round over: no leg swing in place
-import { effectScale } from '../core/Graphics.js';
+import { effectScale, animGraphics } from '../core/Graphics.js';
+import { ANIM_VIEW } from '../config/anim.js';   // [C57] until config.js re-exports it
+import { getAnimLibrary } from '../anim/AnimLibrary.js';
+import { ArmTracker } from '../anim/ArmTracker.js';
+import { createArmInput } from '../anim/armPhase.js';
+import { resetToRest } from '../anim/rest.js';
 import { COSMETICS_VIEW } from '../config/cosmetics.js';   // [C18] until config.js re-exports it
 import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';
 import { matchCosmeticsFor } from '../cosmetics/matchCosmetics.js';
+import { isArmBroken } from './armState.js';   // [C60]
+import { mechModelKey, modelPartsFor } from './assets/mechModelKey.js';   // [C62]
 
 const FRAME = Object.freeze({ ROOT: 0, LEG_L: 1, LEG_R: 2, TORSO: 3, ARMS: 4 });
 const FRAME_BY_NAME = { legL: FRAME.LEG_L, legR: FRAME.LEG_R, torso: FRAME.TORSO, arms: FRAME.ARMS };
@@ -32,6 +59,7 @@ const _frames = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4(), 
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _c = new THREE.Color();
 const _p = new THREE.Vector3();
+const _broken = new THREE.Matrix4();   // [C60] frame of a broken (hanging) arm in box mode
 
 /** [C20] Paint team of mech i: a team match paints the teams as they are; a free for all paints the viewer's relation
  *  (TEAM.PLAYER = the viewer's own team, TEAM.HOSTILE = everyone else - each mech is its own team there) */
@@ -44,6 +72,10 @@ const _s = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _dq = new THREE.Quaternion();
 const _e = new THREE.Euler();
+// [C57] off-screen test (setCamera)
+const _frustum = new THREE.Frustum();
+const _projView = new THREE.Matrix4();
+const _sphere = new THREE.Sphere();
 
 /** Rotation about local X around a pivot at height h (legs at the hip, arms at the shoulder) into out */
 function pivotX(out, angle, h) {
@@ -140,7 +172,81 @@ export class MechsView {
     this.armRaise = cfg.modelArmRaiseDeg * DEG_TO_RAD;
     this.mDebris = [];     // { obj, vx, vy, vz, ax, ay, az, falling } (pool of debrisMax, oldest replaced)
     this.mDebrisNext = 0;
+    // [C57] animation: animator per slot (once the library and the model are there), arm trackers / inputs per slot and side,
+    // sim arm index per side (-1 = no weapon there), frames since the last pose update and the time gathered meanwhile
+    this.animators = new Array(n).fill(null);
+    this.trackers = this.slots.map(() => [new ArmTracker(), new ArmTracker()]);
+    this.armInputs = this.slots.map(() => [createArmInput(), createArmInput()]);
+    this.armSide = this.slots.map((mi) => this.armSidesOf(sim.mechs[mi]));
+    this.animWait = new Uint8Array(n);
+    this.animDt = new Float32Array(n);
+    this.camera = null;
+    // [C60] spark timers per slot: [left arm, right arm, service]; the sim part index of each model side (-1 = none)
+    this.sparkT = new Float32Array(n * 3);
+    this.sidePart = ['armL', 'armR'].map((side) => this.modelPart.indexOf(side));
+    this.brokenDroop = (cfg.brokenArmDroopDeg ?? 0) * DEG_TO_RAD;
+    // [C62] model key per slot (V2 parts of the mech's loadout; a bot without one: the faction's arm per weapon type) and
+    // start loading exactly these (the library loads nothing else)
+    this.loadoutParts = Array.isArray(models?.parts) ? models.parts : [];   // [C62] loadout parts per mech index (match balance)
+    this.modelKeys = this.slots.map((mi) => this.modelKeyFor(mi, this.modelTypes[mi]));
+    if (this.library) for (const k of this.modelKeys) if (k) this.library.requestMech(k);
     this.reset();
+  }
+
+  /**
+   * [C62] Model key of mech index mi drawn as model type `type`: the loadout parts (models.parts, from the match balance),
+   * else the arms per weapon type (mechModelKey.js modelPartsFor). ArenaView uses it for the own cockpit arms too, so the
+   * cockpit and the other players see the same parts. Allocates: construction / once per own key only.
+   */
+  modelKeyFor(mi, type) {
+    if (!type) return null;
+    const m = this.sim.mechs[mi];
+    if (!m) return null;
+    const [l, r] = this.armSidesOf(m);
+    return mechModelKey(type, modelPartsFor(this.loadoutParts[mi] ?? null,
+      l >= 0 ? m.arms[l].weapon?.type : null, r >= 0 ? m.arms[r].weapon?.type : null));
+  }
+
+  /** [C57] Sim arm index on the model's left / right arm ([-1, -1] = none); the arm's part index -> model part (modelPart) */
+  armSidesOf(m) {
+    const out = [-1, -1];
+    m.arms.forEach((a, i) => {
+      const side = this.modelPart[a.mount?.part];
+      if (side === 'armL') out[0] = i;
+      else if (side === 'armR') out[1] = i;
+    });
+    return out;
+  }
+
+  /** [C57] Camera of the view: off-screen mechs then update their animation less often (optional; ArenaView may call it) */
+  setCamera(camera) {
+    this.camera = camera ?? null;
+  }
+
+  /** [C57] The slot's animator, created when both the model and the animation library are ready (null = fixed pose) */
+  animatorFor(s, model) {
+    const a = this.animators[s];
+    if (a !== null) return a || null;   // false = creating it failed once: the slot keeps the fixed pose
+    const lib = getAnimLibrary();
+    if (!lib) return null;
+    let created = null;
+    try {
+      resetToRest(model.root);   // the mixer keeps the pose it finds as the "original" one: start from the rest pose
+      model.setArmRaise('armL', 0);
+      model.setArmRaise('armR', 0);
+      created = lib.createAnimator(model);
+      const m = this.sim.mechs[this.slots[s]];
+      const [l, r] = this.armSide[s];
+      created.setWeapons(l >= 0 ? m.arms[l].weapon?.type : null, r >= 0 ? m.arms[r].weapon?.type : null);
+    } catch (err) {
+      // an unexpected model tree / broken data must not throw every frame and stop the game loop
+      console.warn(`[anim] mech ${this.slots[s]}: animator failed, fixed pose kept:`, err);
+      created?.dispose();
+      this.animators[s] = false;
+      return null;
+    }
+    this.animators[s] = created;
+    return created;
   }
 
   reset() {
@@ -149,6 +255,8 @@ export class MechsView {
     this.flash.fill(0);
     this.dState.fill(0);
     this.dNext = 0;
+    this.sparkT?.fill(0);   // [C60]
+    for (const pair of this.trackers ?? []) { pair[0].reset(); pair[1].reset(); }   // [C57]
     for (let i = this.debrisBase; i < this.mesh.count; i++) this.mesh.setMatrixAt(i, _zero);
     this.mesh.instanceMatrix.needsUpdate = true;
     this.clearModelDebris();
@@ -165,7 +273,7 @@ export class MechsView {
     const model = this.models[s];
     if (model || !this.library) return model;
     const mi = this.slots[s];
-    const type = this.modelTypes[mi];
+    const type = this.modelKeys[s];   // [C62] model key (requested in the constructor)
     if (!type || !this.library.hasMech(type)) return null;
     const team = this.paint[s];
     const created = this.library.createMech(type, this.modelColors[team] ?? this.modelColors[this.modelColors.length - 1]);
@@ -198,10 +306,13 @@ export class MechsView {
     if (s >= 0) this.flash[s * this.partCount + part] = this.cfg.flashSeconds;
   }
 
-  /** A part was destroyed (EV.PART_DESTROYED): a shot-off arm falls as debris */
-  onPartDestroyed(mechIndex, part) {
+  /**
+   * A part was destroyed (EV.PART_DESTROYED): a shot-off arm falls as debris.
+   * [C60] broken = the event's u === 1 (Defense, armsBreak): the arm stays on and hangs, nothing falls.
+   */
+  onPartDestroyed(mechIndex, part, broken = false) {
     const s = this.slotOf[mechIndex];
-    if (s < 0) return;
+    if (s < 0 || broken) return;
     const m = this.sim.mechs[mechIndex];
     if (m.def.parts[part].role !== 'arm') return;
     const c = this.cfg;
@@ -272,22 +383,77 @@ export class MechsView {
   }
 
   /** Pose, damage and flash of a slot's model (no allocation) */
-  poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall) {
+  poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt = 0, alpha = 1, speed = 0) {
     const c = this.cfg;
     const root = model.root;
     root.position.set(x, -c.fallSink * fall, z);
     root.rotation.set(c.fallTiltDeg * DEG_TO_RAD * fall, legYaw, 0);
-    model.setPose(0, twist, this.armRaise + pitch, swing);   // legs / torso relative to the turned root
+    const animator = this.animatorFor(s, model);
+    if (animator) {
+      model.setYaw(0, twist);   // legs / torso relative to the turned root; legs and arms come from the clips
+      if (m.alive) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
+    } else {
+      model.setPose(0, twist, this.armRaise + pitch, swing);   // [C2M] fixed pose until the animation library is loaded
+      // [C60] a broken arm hangs (raise 0) instead of aiming
+      if (m.armsBreak === true) {
+        for (let k = 0; k < 2; k++) {
+          const pi = this.sidePart[k];
+          if (pi >= 0 && isArmBroken(m, pi)) model.setArmRaise(k === 0 ? 'armL' : 'armR', 0);
+        }
+      }
+    }
     const fBase = s * this.partCount;
     for (let pi = 0; pi < this.partCount; pi++) {
       const part = this.modelPart[pi];
       if (!part) continue;
       const hp = m.partHp[pi];
-      if (m.def.parts[pi].role === 'arm') model.setPartVisible(part, hp > 0);
+      if (m.def.parts[pi].role === 'arm') model.setPartVisible(part, hp > 0 || m.armsBreak === true);   // [C60] broken stays
       model.setDamage(part, m.alive ? 1 - hp / m.def.parts[pi].hp : 1);
       model.setFlash(part, m.alive ? clamp(this.flash[fBase + pi] / c.flashSeconds, 0, 1) : 0);
     }
     model.setDamage('legs', m.alive ? 0 : 1);   // the pelvis has no HP of its own: dark only on the wreck
+  }
+
+  /** [C57] Arm state -> animator; far / off-screen mechs recompute every N-th frame (the time gathered is not lost) */
+  animate(animator, s, m, dt, alpha, speed, pitch, x, z) {
+    const sim = this.sim;
+    const g = animGraphics();
+    const V = ANIM_VIEW;
+    const trackers = this.trackers[s];
+    const inputs = this.armInputs[s];
+    const sides = this.armSide[s];
+    // network client: the other mechs are an interpolated snapshot sample (NetMirror.view), older than sim.tick and not on
+    // the own prediction's alpha - observe at the sample's tick and draw at the render clock
+    const nv = sim.netView;
+    const net = !!nv && nv.valid;
+    for (let k = 0; k < 2; k++) {
+      const ai = sides[k];
+      const arm = ai >= 0 ? m.arms[ai] : null;
+      // a shot-off arm has arm.alive false (sim / snapshot): its layer goes off
+      if (net) { trackers[k].observe(arm, nv.sampleTick); trackers[k].fillAt(inputs[k], nv.drawnTick, sim.dt); }
+      else { trackers[k].observe(arm, sim.tick); trackers[k].fill(inputs[k], alpha, sim.dt); }
+    }
+    // how often: near and on screen = every frame
+    let every = 1;
+    let near = true;
+    if (g) {
+      const own = sim.mechs[sim.playerIndex];
+      const cx = this.camera ? this.camera.position.x : own ? own.x : x;
+      const cz = this.camera ? this.camera.position.z : own ? own.z : z;
+      near = (x - cx) * (x - cx) + (z - cz) * (z - cz) <= V.farDistance * V.farDistance;
+      if (!near) every = g.farEvery;
+      if (this.camera) {
+        _sphere.center.set(x, V.offscreenRadius, z);
+        _sphere.radius = V.offscreenRadius;
+        if (!_frustum.intersectsSphere(_sphere)) every = Math.max(every, g.offscreenEvery);
+      }
+    }
+    animator.leanEnabled = near || !g || g.farLean;
+    this.animDt[s] += Math.min(dt, V.maxFrameDt);
+    if (++this.animWait[s] < every) return;
+    animator.update(this.animDt[s], speed, pitch, inputs[0], inputs[1]);
+    this.animWait[s] = 0;
+    this.animDt[s] = 0;
   }
 
   /** dt = frame seconds, alpha = interpolation between the previous and the current tick */
@@ -301,6 +467,10 @@ export class MechsView {
     // [C18] lowest graphics: cosmetics of far mechs are hidden (distance from the own mech; no own mech = all shown)
     const own = sim.mechs[sim.playerIndex];
     const hideFar = !!own && this.cosmeticLibrary !== null && effectScale() < COSMETICS_VIEW.hideFarBelowEffectScale;
+    if (this.camera) {   // [C57] off-screen test of the animation (camera matrices of the last render are close enough)
+      _projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      _frustum.setFromProjectionMatrix(_projView);
+    }
     for (let s = 0; s < this.slots.length; s++) {
       const m = sim.mechs[this.slots[s]];
       const x = lerp(m.prevX, m.x, alpha);
@@ -331,7 +501,9 @@ export class MechsView {
           if (!hideFar) model.setCosmeticsVisible(true);
           else model.setCosmeticsVisible((x - own.x) * (x - own.x) + (z - own.z) * (z - own.z) <= this.hideFar2);
         }
-        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall);
+        // [C57] signed speed for the walk / run clips (side steps count; backwards plays the walk backwards)
+        const moveSpeed = frozen || !m.alive ? 0 : (m.speed < 0 ? -1 : 1) * Math.hypot(m.speed, m.strafeSpeed);
+        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt, alpha, moveSpeed);
         continue;
       }
 
@@ -343,14 +515,18 @@ export class MechsView {
       _frames[FRAME.LEG_R].multiplyMatrices(root, pivotX(_tmp, -swing, c.hipHeight));
       _frames[FRAME.TORSO].multiplyMatrices(root, _tmp.makeRotationY(twist));
       _frames[FRAME.ARMS].multiplyMatrices(_frames[FRAME.TORSO], pivotX(_tmp, pitch, c.shoulderHeight));
+      const breaks = m.armsBreak === true;   // [C60]
+      if (breaks) _broken.multiplyMatrices(_frames[FRAME.TORSO], pivotX(_tmp, -this.brokenDroop, c.shoulderHeight));
 
       const team = this.teamColors[this.paint[s]] ?? this.teamColors[this.teamColors.length - 1];
       const base = s * perMech;
       for (let b = 0; b < perMech; b++) {
         const box = this.boxes[b];
         const hp = m.partHp[box.part];
-        if (box.role === 'arm' && hp <= 0) { mesh.setMatrixAt(base + b, _zero); continue; }   // shot off
-        _m.multiplyMatrices(_frames[box.frame], box.local);
+        if (box.role === 'arm' && hp <= 0 && !breaks) { mesh.setMatrixAt(base + b, _zero); continue; }   // shot off
+        // [C60] a broken arm hangs from the shoulder (droop) instead of following the aim
+        const frame = breaks && box.frame === FRAME.ARMS && isArmBroken(m, box.part) ? _broken : _frames[box.frame];
+        _m.multiplyMatrices(frame, box.local);
         mesh.setMatrixAt(base + b, _m);
         if (!m.alive || hp <= 0) _c.copy(this.destroyedColor);
         else if (this.flash[fBase + box.part] > 0) _c.copy(this.flashColor);
@@ -365,6 +541,63 @@ export class MechsView {
     this.updateModelDebris(dt);
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  /**
+   * [C60] Spark bursts (call after update(), once per frame): a broken arm sparks now and then, a mech servicing at the
+   * building throws welding sparks in front of its torso. effects = EffectsView (burst() is batched and scaled by the
+   * effect density). No allocation; positions = where the arm was drawn (model node / its first box).
+   */
+  emitSparks(dt, effects) {
+    if (!effects) return;
+    const c = this.cfg;
+    const sim = this.sim;
+    const perMech = this.boxes.length;
+    for (let s = 0; s < this.slots.length; s++) {
+      const m = sim.mechs[this.slots[s]];
+      const t3 = s * 3;
+      if (!m.alive) { this.sparkT[t3] = 0; this.sparkT[t3 + 1] = 0; this.sparkT[t3 + 2] = 0; continue; }
+      if (m.armsBreak === true) {
+        for (let k = 0; k < 2; k++) {
+          const pi = this.sidePart[k];
+          if (pi < 0 || !isArmBroken(m, pi)) { this.sparkT[t3 + k] = 0; continue; }
+          this.sparkT[t3 + k] += dt;
+          if (this.sparkT[t3 + k] < c.brokenSparkEvery) continue;
+          this.sparkT[t3 + k] = 0;
+          if (!this.armPosition(s, pi, k, perMech)) continue;
+          effects.burst(_p.x, _p.y, _p.z, c.brokenSparks);
+        }
+      }
+      if (m.servicing === true) {
+        this.sparkT[t3 + 2] += dt;
+        if (this.sparkT[t3 + 2] < c.serviceSparkEvery) continue;
+        this.sparkT[t3 + 2] = 0;
+        // in front of the torso (yaw = legYaw + twist; yaw 0 faces -Z, + = left, as in sim/aim.js)
+        const yaw = m.legYaw + m.twist;
+        effects.burst(m.x - Math.sin(yaw) * c.serviceSparkAhead, c.serviceSparkHeight,
+          m.z - Math.cos(yaw) * c.serviceSparkAhead, c.serviceSparks);
+      } else this.sparkT[t3 + 2] = 0;
+    }
+  }
+
+  /** [C60] World position of slot s's arm part pi (model side k) as last drawn -> _p; false when unknown */
+  armPosition(s, pi, k, perMech) {
+    const model = this.models[s];
+    if (model) {
+      const node = model.nodes[k === 0 ? 'armL' : 'armR'];
+      if (!node) return false;
+      _p.setFromMatrixPosition(node.matrixWorld);   // updated by the last render (a frame old is close enough)
+      return true;
+    }
+    const base = s * perMech;
+    for (let b = 0; b < perMech; b++) {
+      const box = this.boxes[b];
+      if (box.part !== pi || box.detail) continue;
+      this.mesh.getMatrixAt(base + b, _m);
+      _p.setFromMatrixPosition(_m);
+      return true;
+    }
+    return false;
   }
 
   updateDebris(dt) {
@@ -399,6 +632,7 @@ export class MechsView {
 
   dispose() {
     this.clearModelDebris();
+    for (let s = 0; s < this.animators.length; s++) { this.animators[s]?.dispose(); this.animators[s] = null; }   // [C57]
     for (let s = 0; s < this.models.length; s++) { this.models[s]?.dispose(); this.models[s] = null; }
     this.cosmeticLibrary?.dispose();   // [C18] after the models that wore its pieces
     this.cosmeticLibrary = null;

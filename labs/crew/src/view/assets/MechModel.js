@@ -6,17 +6,27 @@
 //   root                     put it at the mech position, rotate it only if you want the whole mech turned
 //   root.legs                legs group, rotation.y = leg yaw
 //   legs.legL / legs.legR    thigh nodes with shin and foot (hip joints), rotation.x swings the leg (see setPose)
-//   root.torso               torso group at the torso mount, rotation.y = torso yaw (a SIBLING of legs, so give it the
+//   root.torsoBase           [C57] group at the torso mount; the animation moves it with the pelvis (walk bob / sway)
+//   torsoBase.torso          torso group, rotation.y = torso yaw (a SIBLING of legs, so give it the
 //                            world yaw, i.e. legYaw + twist, when root itself is not turned)
-//   torso.armL / torso.armR  arm groups at the shoulders, rotation.x raises the arm (0 = hanging down, + = forward / up)
+//   torso.torsoLean          [C57] the animation clip's torso rotation (identity without animation); holds the torso body,
+//                            the arms and the cosmetics
+//   torsoLean.armL / armR    arm groups at the shoulders, rotation.x raises the arm (0 = hanging down, + = forward / up);
+//                            with an animator (src/anim/MechAnimator.js) it is the aim pitch added on top of the clip
+//   head                     [C57] the torso node of the head (*_Head) or null (C58: camera of the head view)
+//   animRoots                [C57] { legs, torso, armL, armR }: the loaded part roots (pelvis, torso body, upper arms) the
+//                            animation binds to the skeleton; mechType = the MechType (per-type animation cache)
 //
 // [C18] setCosmetics({ head: 'bunny_ears' }, cosmeticLibrary) attaches cosmetic pieces to the torso group (looks only; mount points
 // measured once per type: MechType.cosmeticAnchors / cosmeticUnit), setCosmeticsVisible(false) hides them (graphics level).
+// [C63] Skin shells (kind 'shell' / 'replace', e.g. the skull of slot headSkin) sit on the V2 head group as modelled in the
+// torso file's coordinates; 'replace' hides the head meshes it stands in for while it is worn and visible.
 // Geometry and base materials are shared through the ModelLibrary (never disposed here). Team colour is a shared material
 // per (source material, colour). A part that is damaged or flashing gets its own material copies on first use (rare).
 import * as THREE from 'three';
 import { MECH_SHAPE, MECH_MODEL, MODEL_FACING_YAW, MODEL_SOCKETS } from '../../config.js';
 import { COSMETICS_VIEW } from '../../config/cosmetics.js';   // [C18] until config.js re-exports it
+import { ANIM_NODES } from '../../config/anim.js';            // [C57] until config.js re-exports it
 import { measureTree, nodePosition, requireNode } from './measure.js';
 
 /** Part names of setDamage / setFlash / setPartVisible. legs = the hull (pelvis) only, legL / legR = the legs, torso = the torso body */
@@ -70,6 +80,9 @@ export class MechType {
     this.def = def;
     this.roots = roots;
     this.library = library;
+    this.modelType = null;   // [C62] set by ModelLibrary for V2 types (see catalogType)
+    this.boneMap = null;     // [C62] joint group name -> skeleton node name (explicit animation pairing), null = nearest
+    this.v2 = null;          // [C62] V2 files / parts of the type
 
     const legs = measureTree(roots.legs);
     const torso = measureTree(roots.torso);
@@ -88,7 +101,9 @@ export class MechType {
     const hipY = (hipA.y + hipB.y) / 2;
 
     const minY = legs.box.min.y;
-    const modelHeight = this.mount.y + torso.box.max.y - minY;
+    // [C62] V2: one scale per faction (def.modelHeight = the height of the faction's Basic V2 mech, data/models-v2.json), so
+    // a tall torso / tall legs make that mech taller instead of shrinking it (and its cockpit eye); else measured (M1)
+    const modelHeight = def.modelHeight > 0 ? def.modelHeight : this.mount.y + torso.box.max.y - minY;
     const s = height / modelHeight;
     this.scale = s;
 
@@ -121,6 +136,22 @@ export class MechType {
     });
   }
 
+  /**
+   * [C62] Catalog model type id (data/models.json mechTypes, e.g. 'mars') - cosmetic fits are per model type. A V2 type's
+   * own id is its file key; ModelLibrary sets modelType, boneMap (joint group -> skeleton node) and v2 =
+   * { faction, files: { legs, torso, armL, armR }, parts: { slot: { part, file, basic, fallback } }, warnings }.
+   */
+  get catalogType() { return this.modelType ?? this.id; }
+
+  /**
+   * [C62] Does the arm's model carry its own weapon / shield (a V2 arm other than the Basic hand)? false = the Basic hand
+   * is drawn - a cockpit / view that shows weapons draws its placeholder weapon in the fist then. M1 types: false.
+   */
+  armHasModelWeapon(side) {
+    const p = this.v2?.parts?.[side];
+    return !!p && !p.basic;
+  }
+
   /** New mech of this type in the given team colour (0xRRGGBB / '#rrggbb' / THREE.Color) */
   create(teamColor = MECH_MODEL.defaultTeamColor) {
     return new MechModel(this, teamColor);
@@ -140,10 +171,13 @@ export class MechModel {
   #cosGroups = [];
   #cosMeshes = [];        // { mesh, src } (src = the piece material, re-painted on a team colour change)
   #cosVisible = true;
+  #cosHidden = [];        // [C63] torso objects hidden by a worn 'replace' piece (shown again when it comes off / is hidden)
+  #cosSlots = [];         // [C63] shell meshes registered as torso slots (damage / flash like the head they cover)
   #disposed = false;
 
   constructor(type, teamColor) {
     this.#type = type;
+    this.mechType = type;     // [C57] the animation caches its clips per type
     this.info = type.info;
     const s = type.scale;
     const def = type.def;
@@ -166,17 +200,35 @@ export class MechModel {
     this.legL.name = 'legL';
     this.legR.name = 'legR';
 
-    // torso
+    // torso: [C57] base (follows the animated pelvis) -> torso (yaw) -> lean (the clip's torso rotation) -> body + arms
+    this.torsoBase = new THREE.Group();
+    this.torsoBase.name = ANIM_NODES.torsoBase;
+    this.torsoBase.position.set(0, type.torsoPivotY, 0);
+    this.root.add(this.torsoBase);
     this.torso = new THREE.Group();
     this.torso.name = 'torso';
-    this.torso.position.set(0, type.torsoPivotY, 0);
-    this.root.add(this.torso);
+    this.torsoBase.add(this.torso);
+    this.torsoLean = new THREE.Group();
+    this.torsoLean.name = ANIM_NODES.torsoLean;
+    this.torso.add(this.torsoLean);
     const torsoWrap = wrap(type.roots.torso.clone(true), s);
-    this.torso.add(torsoWrap);
+    this.torsoLean.add(torsoWrap);
+    this.head = null;
+    // [C62] V2: the head group of the torso (userData.v2Head, MechV2.js) - the own cockpit view hides it, the eye check skips it
+    torsoWrap.traverse((o) => {
+      if (!this.head && (o.userData.v2Head || (o.userData.gltfNode && o.name.endsWith(ANIM_NODES.headSuffix)))) this.head = o;
+    });
 
     // arms (at the sockets of the torso, hanging down)
     this.armL = this.#mountArm('armL', type.shoulderL, s);
     this.armR = this.#mountArm('armR', type.shoulderR, s);
+    // [C57] part roots the animation binds (each wrap holds one cloned part root)
+    this.animRoots = {
+      legs: legsWrap.children[0],
+      torso: torsoWrap.children[0],
+      armL: this.armL.children[0].children[0],
+      armR: this.armR.children[0].children[0],
+    };
 
     // parts -> meshes (a mesh belongs to the innermost part)
     const partOf = new Map();
@@ -200,7 +252,7 @@ export class MechModel {
     group.name = side;
     group.position.copy(shoulder).multiplyScalar(s).applyAxisAngle(Y_AXIS, MODEL_FACING_YAW);
     group.add(wrap(this.#type.roots[side].clone(true), s));
-    this.torso.add(group);
+    this.torsoLean.add(group);   // [C57] the arms lean with the torso clip
     return group;
   }
 
@@ -210,7 +262,7 @@ export class MechModel {
     const library = this.#type.library;
     for (const part of MECH_PARTS) {
       for (const slot of this.#slots[part]) {
-        slot.base = library.teamMaterial(slot.src, this.#teamColor);
+        slot.base = slot.cos && this.#cosLibrary ? this.#cosLibrary.teamMaterial(slot.src, this.#teamColor) : library.teamMaterial(slot.src, this.#teamColor);   // [C63] shells: cosmetic rule
         this.#refresh(slot, part);
       }
     }
@@ -234,6 +286,7 @@ export class MechModel {
     if (this.#cosVisible === visible) return;
     this.#cosVisible = visible;
     for (let i = 0; i < this.#cosGroups.length; i++) this.#cosGroups[i].visible = visible;
+    for (let i = 0; i < this.#cosHidden.length; i++) this.#cosHidden[i].visible = !visible;   // [C63] the original head again
   }
 
   /** [C18] Does the mech wear any attached piece now? */
@@ -243,6 +296,56 @@ export class MechModel {
     for (const g of this.#cosGroups) g.removeFromParent();
     this.#cosGroups.length = 0;
     this.#cosMeshes.length = 0;
+    // [C63] the replaced head pieces come back; the shell slots leave the torso (their own damage copies are freed)
+    for (const o of this.#cosHidden) o.visible = true;
+    this.#cosHidden.length = 0;
+    if (this.#cosSlots.length > 0) {
+      const torso = this.#slots.torso;
+      for (const s of this.#cosSlots) {
+        const i = torso.indexOf(s);
+        if (i >= 0) torso.splice(i, 1);
+        if (s.own) {
+          const j = this.#owned.indexOf(s.own);
+          if (j >= 0) this.#owned.splice(j, 1);
+          s.own.dispose();
+        }
+      }
+      this.#cosSlots.length = 0;
+    }
+  }
+
+  /**
+   * [C63] A skin shell (kind 'shell' / 'replace'): its parts are in the coordinates of the V2 torso file, so they go on the
+   * head group (origin = the waist pivot, userData.fileOrigin) at -fileOrigin, unscaled - the head group hides with the head
+   * in the own cockpit view. The meshes join the torso slots (team paint of ModelLibrary, damage, hit flash). 'replace' hides
+   * the head meshes named in piece.replaces. M1 types (no V2 head group) draw nothing.
+   */
+  #attachShell(piece, slot) {
+    const head = this.head;
+    const o = head?.userData?.fileOrigin;
+    if (!Array.isArray(o)) return;
+    const group = new THREE.Group();
+    group.name = `cosmetic:${slot}`;
+    group.position.set(-o[0], -o[1], -o[2]);
+    group.visible = this.#cosVisible;
+    for (const part of piece.parts) {
+      const mesh = new THREE.Mesh(part.geometry, part.material);
+      part.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      group.add(mesh);
+      // team paint by the cosmetic library's rule (team* name or extras runtimeColor), like the mount pieces (setTeamColor too)
+      const entry = { mesh, src: part.material, base: this.#cosLibrary.teamMaterial(part.material, this.#teamColor), own: null, cos: true };
+      this.#slots.torso.push(entry);
+      this.#cosSlots.push(entry);
+      this.#refresh(entry, 'torso');
+    }
+    for (const name of piece.replaces ?? []) {
+      const n = head.getObjectByName(name);
+      if (!n) continue;
+      n.visible = !this.#cosVisible;
+      this.#cosHidden.push(n);
+    }
+    head.add(group);
+    this.#cosGroups.push(group);
   }
 
   #buildCosmetics() {
@@ -254,17 +357,21 @@ export class MechModel {
     const s = type.scale;
     for (const slot of Object.keys(wanted)) {
       const id = wanted[slot];
-      const anchor = Object.hasOwn(type.cosmeticAnchors, slot) ? type.cosmeticAnchors[slot] : null;
-      if (!anchor || typeof id !== 'string') continue;
-      const piece = lib.piece(id);
+      if (typeof id !== 'string') continue;
+      const mt = type.catalogType;   // [C63] an item with variants has its own piece per model type
+      const piece = lib.piece(id, mt);
       if (!piece) {
-        if (!lib.isFailed(id)) {
-          lib.request(id).then((p) => { if (p && !this.#disposed && this.#cosWanted === wanted && this.#cosLibrary === lib) this.#buildCosmetics(); });
+        if (!lib.isFailed(id, mt)) {
+          lib.request(id, mt).then((p) => { if (p && !this.#disposed && this.#cosWanted === wanted && this.#cosLibrary === lib) this.#buildCosmetics(); });
         }
         continue;
       }
       if (piece.slot !== slot) continue;
-      const fit = lib.fit(type.id, slot);
+      if (piece.modelSet === 'v2' && !type.v2) continue;   // [C63] made for the V2 models only (an M1 type draws nothing)
+      if (piece.kind === 'shell' || piece.kind === 'replace') { this.#attachShell(piece, slot); continue; }   // [C63]
+      const anchor = Object.hasOwn(type.cosmeticAnchors, slot) ? type.cosmeticAnchors[slot] : null;
+      if (!anchor) continue;
+      const fit = lib.fit(type.catalogType, slot);   // [C62] fits are per catalog model type, not per V2 file key
       const group = new THREE.Group();
       group.name = `cosmetic:${slot}`;
       // model space of the torso (anchor + data offset) -> the torso group: scale to metres, turn to face -Z (as wrap())
@@ -279,7 +386,7 @@ export class MechModel {
         group.add(mesh);
         this.#cosMeshes.push({ mesh, src: part.material });
       }
-      this.torso.add(group);
+      this.torsoLean.add(group);   // [C57] leans with the torso (torsoLean = identity without animation)
       this.#cosGroups.push(group);
     }
   }
@@ -299,6 +406,19 @@ export class MechModel {
     // the thigh nodes live in the +Z model frame (turned by MODEL_FACING_YAW), where a positive x rotation swings backwards
     this.legL.rotation.x = -legSwing;
     this.legR.rotation.x = legSwing;
+  }
+
+  /**
+   * [C57] Yaw only (an animated mech: the animator poses legs and arms). Angles in radians.
+   * ANIMATED MECH: legYaw MUST be 0 - turn model.root by the leg yaw instead. The clip's pelvis sway drives torsoBase,
+   * which is a child of root (not of legs), in the root frame: with legYaw != 0 the legs would turn but the torso would
+   * still bob / sway along the root's axes (review C57). MechsView and C58 call setYaw(0, twist).
+   * @param {number} legYaw    yaw of the legs relative to root (0 for an animated mech)
+   * @param {number} torsoYaw  yaw of the torso relative to root (= twist when legYaw is 0)
+   */
+  setYaw(legYaw, torsoYaw) {
+    this.legs.rotation.y = legYaw;
+    this.torso.rotation.y = torsoYaw;
   }
 
   /** Raises one arm (aim pitch of a weapon arm); side = 'armL' | 'armR' */

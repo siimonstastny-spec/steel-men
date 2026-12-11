@@ -8,6 +8,10 @@
 //   under the second touch. (Mirrored layout: the joystick is on the right but still fires the left arm.)
 //   Optional big fire buttons (settings.controls.touchFireButtons, layout.fireButtons): hold = fire, dragging the
 //   held button aims too. Small buttons: centre torso, pause.
+//   [C60] Service context button (layout.service): hit-tested and drawn only while setServiceButton(true) (the HUD
+//   offers the service: own mech in the zone with something to repair, or servicing). Press = service held + latch.
+//   While servicing the joystick and fire gestures still send their actions - the simulation ignores movement and the
+//   triggers then and lets turning through, so nothing here has to be blocked.
 // Zones come from controlLayout.js (they sit over the cockpit levers). The visuals are drawn by TouchControlsView,
 // which reads `this.view`.
 
@@ -15,7 +19,7 @@ import { ActionState } from './ActionState.js';
 import { inCircle } from './controlLayout.js';
 import { TOUCH_FIRE } from '../config.js';
 
-const ROLE = Object.freeze({ NONE: 0, MOVE: 1, AIM: 2, FIRE_LEFT: 3, FIRE_RIGHT: 4, CENTER: 5, PAUSE: 6 });
+const ROLE = Object.freeze({ NONE: 0, MOVE: 1, AIM: 2, FIRE_LEFT: 3, FIRE_RIGHT: 4, CENTER: 5, PAUSE: 6, SERVICE: 7 });
 const MAX_POINTERS = 10;
 const ARM = Object.freeze({ NONE: 0, LEFT: 1, RIGHT: 2 });
 
@@ -48,7 +52,9 @@ export class TouchSource {
     this.view = {
       joystick: false, baseX: 0, baseY: 0, knobX: 0, knobY: 0, sprint: false,
       fireLeft: false, fireRight: false, center: false, pause: false, doubleTapFired: false,
+      serviceAvail: false, service: false,   // [C60] context button offered / held
     };
+    this.serviceButton = false;   // [C60] setServiceButton
 
     this.onDown = (e) => this.handleDown(e);
     this.onMove = (e) => this.handleMove(e);
@@ -103,6 +109,7 @@ export class TouchSource {
     else if (!this.enabled) role = ROLE.NONE;
     else if (L.fireButtons && inCircle(L.fireLeft, x, y, L.buttonHitScale)) role = ROLE.FIRE_LEFT;
     else if (L.fireButtons && inCircle(L.fireRight, x, y, L.buttonHitScale)) role = ROLE.FIRE_RIGHT;
+    else if (this.serviceButton && L.service && inCircle(L.service, x, y, L.buttonHitScale)) role = ROLE.SERVICE;   // [C60]
     else if (inCircle(L.centerTorso, x, y, L.buttonHitScale)) role = ROLE.CENTER;
     else if (y >= L.topDeadBand) {
       const moveSide = L.moveOnLeft ? x < L.splitX : x >= L.splitX;
@@ -138,6 +145,7 @@ export class TouchSource {
         break;
       case ROLE.CENTER: s.centerTorso = true; v.center = true; break;
       case ROLE.PAUSE: s.pause = true; v.pause = true; break;
+      case ROLE.SERVICE: s.service = true; s.servicePressed = true; v.service = true; break;   // [C60]
       default: break;
     }
     if (slot.arm !== ARM.NONE) {
@@ -220,6 +228,7 @@ export class TouchSource {
       case ROLE.MOVE: s.moveY = 0; s.turnX = 0; s.sprint = false; v.joystick = false; v.sprint = false; break;
       case ROLE.CENTER: v.center = false; break;
       case ROLE.PAUSE: v.pause = false; break;
+      case ROLE.SERVICE: s.service = false; v.service = false; break;   // [C60]
       default: break;
     }
     if (slot.role === ROLE.MOVE || slot.role === ROLE.AIM) {
@@ -246,6 +255,16 @@ export class TouchSource {
   setEnabled(on) {
     this.enabled = on;
     if (!on) this.releaseAll();
+  }
+
+  /**
+   * [C60] Offer the service context button (call every frame, e.g. from HudDefense.serviceButton). A touch already on
+   * the button keeps its role until lifted; new touches there are ordinary aim / joystick touches while it is off.
+   */
+  setServiceButton(on) {
+    const v = on === true;
+    this.serviceButton = v;
+    this.view.serviceAvail = v;
   }
 
   dispose() {

@@ -792,8 +792,9 @@ function slideRound(sim, m, o, nx, nz, amount) {
 /**
  * Damage to the monster in `slot` from a mech (owner = mech index, -1 = unknown) at the hit point (shots, beams, melee).
  * The shooter becomes its target (within aggroLose). Returns true when it died. A decided round keeps its score.
+ * flags = EV_FLAG bits added to its HIT_MONSTER (C61: WEAK; `amount` already includes the weak spot multiplier).
  */
-export function damageMonster(sim, slot, amount, owner, hx, hy, hz) {
+export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0) {
   const m = sim.monsters.list[slot];
   if (!m.alive || !(amount > 0) || sim.winnerTeam >= 0) return false;
   const applied = amount < m.hp ? amount : m.hp;
@@ -803,7 +804,7 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz) {
   const shooter = owner >= 0 ? sim.mechs[owner] : null;
   if (shooter) shooter.stats.monsterDamage += applied;
   const e = sim.events.push(EV.HIT_MONSTER, slot, m.type, applied, hx, hy, hz);
-  if (e) { e.d = owner; e.u = m.id; }
+  if (e) { e.d = owner; e.u = m.id; e.f |= flags; }
   if (m.hp > 0) {
     if (shooter && shooter.alive && m.target !== owner && m.calm <= 0) {
       const t = sim.world.defense.types[m.type];

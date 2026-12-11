@@ -175,7 +175,7 @@ export class CosmeticsScreen {
     if (entry?.fits) worn[entry.item.slot] = entry.item.id;
     this.preview.setCosmetics(worn);
     this.preview.setFocus(entry?.fits ? entry.item.slot : null);   // the selected piece: the camera looks at its slot
-    this.preview.setModel(s.model, MECH_PREVIEW.teamColor);
+    this.preview.setModel(s.model, MECH_PREVIEW.teamColor, active);   // [C62] the loadout's V2 parts
     this.preview.start();
   }
 

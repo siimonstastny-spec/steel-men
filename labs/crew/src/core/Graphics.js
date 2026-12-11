@@ -249,6 +249,12 @@ export function mapGraphics() {
   return GRAPHICS.map[render.effectDensity] ?? GRAPHICS.map.full;
 }
 
+/** [C57] Mech animation options of the effect density in effect (GRAPHICS.anim[effectDensity]: update rate of far mechs) */
+export function animGraphics() {
+  ensureRender();
+  return GRAPHICS.anim?.[render.effectDensity] ?? GRAPHICS.anim?.full ?? null;
+}
+
 /** [C28] Building shadows of a big map: the shadows option and the effect density's map.shadows */
 export function mapShadowsOn() {
   ensureRender();

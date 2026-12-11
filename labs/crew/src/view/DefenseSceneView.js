@@ -15,12 +15,16 @@
 // that RTS model instead of the blocks (they stay until it loads, and when it fails): its bounds centred on the
 // simulation's box, own materials (MapAtlasMaterials) so the HP tint (darker, flash, glow colour, windows dimmed) touches
 // only this building; collapse = the whole model sinks and tilts. Smoke, sparks and the explosion use the box as before.
+// [C60] Service zone: a flat band on the ground at world.defense.service.radius around the building's footprint (the same
+// rule as inServiceZone in sim/service.js: distance to the box), brighter while the own mech is inside, pulsing amber while
+// it services; shown only while the own mech needs repair or services, hidden once the building has fallen. Other mechs' service shows as welding sparks (MechsView.emitSparks).
 
 import * as THREE from 'three';
 import { clamp, DEG_TO_RAD } from '../sim/math.js';
 import { EV } from '../sim/events.js';
 import { DEFENSE_SCENE, GRAPHICS, MAP_PATHS, MAP_PLANETS, MODEL_ROOT_URL } from '../config.js';
-import { getRenderSettings, mapGraphics } from '../core/Graphics.js';
+import { getRenderSettings, mapGraphics, effectScale } from '../core/Graphics.js';
+import { inServiceZone, needsRepair } from '../sim/service.js';   // [C60] pure reads of the service rule
 import { openPortalMask, portalIsOpen } from './portalState.js';
 import { ModelLibrary } from './assets/ModelLibrary.js';
 import { MapAtlasMaterials, isGlowMaterial } from './assets/MapAtlasMaterials.js';
@@ -117,6 +121,7 @@ export class DefenseSceneView {
     this.coreK = 0;              // last collapse progress drawn
     this.buildPortals(cfg.portal);
     this.buildCore(cfg.core);
+    this.buildServiceZone(cfg.service, def.service);   // [C60]
     this.reset();
     if (this.coreDef.piece) this.loadCoreModel();
   }
@@ -264,6 +269,87 @@ export class DefenseSceneView {
     for (const mesh of [this.coreBlocks, this.coreGlow]) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   }
 
+  /**
+   * [C60] Band on the ground along the edge of the service zone: the footprint box grown by radius with round corners,
+   * band m wide inside that edge. One BufferGeometry (triangle strip as indexed triangles), built once.
+   */
+  buildServiceZone(sc, service) {
+    this.zone = null;
+    this.zoneGeo = null;
+    this.zoneMat = null;
+    if (!sc || !service || !(service.radius > 0)) return;
+    const c = this.coreDef;
+    const minX = c.minX ?? c.x - c.w / 2, maxX = c.maxX ?? c.x + c.w / 2;
+    const minZ = c.minZ ?? c.z - c.d / 2, maxZ = c.maxZ ?? c.z + c.d / 2;
+    const R = service.radius;
+    const r0 = Math.max(0, R - sc.band);
+    const seg = Math.max(sc.cornerSegmentsMin, Math.round(sc.cornerSegments * effectScale()));
+    // corners in order around the box (centre of the arc, start angle); each arc spans a quarter turn
+    const corners = [[maxX, maxZ, 0], [minX, maxZ, Math.PI / 2], [minX, minZ, Math.PI], [maxX, minZ, Math.PI * 1.5]];
+    const n = corners.length * (seg + 1);
+    const pos = new Float32Array(n * 2 * 3);
+    let k = 0;
+    for (const [cx, cz, a0] of corners) {
+      for (let i = 0; i <= seg; i++) {
+        const a = a0 + (i / seg) * (Math.PI / 2);
+        const ca = Math.cos(a), sa = Math.sin(a);
+        pos[k++] = cx + ca * R; pos[k++] = sc.y; pos[k++] = cz + sa * R;
+        pos[k++] = cx + ca * r0; pos[k++] = sc.y; pos[k++] = cz + sa * r0;
+      }
+    }
+    const index = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const o0 = i * 2, i0 = i * 2 + 1, o1 = j * 2, i1 = j * 2 + 1;
+      index.push(o0, i0, o1, i0, i1, o1);
+    }
+    this.zoneGeo = new THREE.BufferGeometry();
+    this.zoneGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.zoneGeo.setIndex(index);
+    this.zoneGeo.computeBoundingSphere();
+    this.zoneMat = new THREE.MeshBasicMaterial({ color: sc.color, transparent: true, opacity: sc.opacity,
+      depthWrite: false, side: THREE.DoubleSide });
+    this.zone = new THREE.Mesh(this.zoneGeo, this.zoneMat);
+    this.zone.name = 'defenseServiceZone';
+    this.zone.renderOrder = 1;
+    this.scene.add(this.zone);
+    this.zoneIdle = new THREE.Color(sc.color);
+    this.zoneInside = new THREE.Color(sc.insideColor);
+    this.zoneServicing = new THREE.Color(sc.servicingColor);
+    this.zoneK = 0;        // 0 idle .. 1 own mech inside
+    this.zoneSvcK = 0;     // 0 .. 1 own mech servicing
+    this.zonePulse = 0;    // pulse phase (turns)
+  }
+
+  /** [C60] Zone band colour / opacity from the own mech (inside / servicing); hidden after the building fell */
+  updateServiceZone(dt, frozen) {
+    if (!this.zone) return;
+    const sc = this.cfg.service;
+    const p = this.sim.player;
+    const def = this.sim.world.defense;
+    // shown only while the own mech has something to repair (parts, broken arm, arm shield) or is servicing (user
+    // 2026-12-10); never after the building fell
+    const wanted = this.collapse < 0 && !!p && (p.servicing === true || (p.alive && needsRepair(p, def.service)));
+    if (!wanted) {
+      this.zone.visible = false;
+      this.zoneK = 0; this.zoneSvcK = 0;   // fresh look when it shows again
+      return;
+    }
+    this.zone.visible = true;
+    const inside = !!p && p.alive && inServiceZone(def, p.x, p.z);
+    const servicing = !!p && p.servicing === true;
+    const step = Math.min(1, sc.followPerSec * dt);
+    this.zoneK += ((inside ? 1 : 0) - this.zoneK) * step;
+    this.zoneSvcK += ((servicing ? 1 : 0) - this.zoneSvcK) * step;
+    if (!frozen) this.zonePulse = (this.zonePulse + dt * sc.pulseHz) % 1;
+    const pulse = 0.5 + 0.5 * Math.sin(this.zonePulse * TAU);
+    const mat = this.zoneMat;
+    mat.color.copy(this.zoneIdle).lerp(this.zoneInside, this.zoneK).lerp(this.zoneServicing, this.zoneSvcK);
+    const base = sc.opacity + (sc.insideOpacity - sc.opacity) * this.zoneK;
+    const svc = sc.servicingOpacity + (sc.pulseOpacity - sc.servicingOpacity) * pulse;
+    mat.opacity = base + (svc - base) * this.zoneSvcK;
+  }
+
   /** New round: the building stands again, portals calm */
   reset() {
     this.activity.fill(0);
@@ -362,6 +448,7 @@ export class DefenseSceneView {
     this.rings.instanceColor.needsUpdate = true;
     this.discs.instanceColor.needsUpdate = true;
     this.updateCore(dt, frozen);
+    this.updateServiceZone(dt, frozen);   // [C60] after the core (collapse state)
   }
 
   /** Portal i has just opened: the swirl starts growing, a burst of portal particles and sparks */
@@ -477,5 +564,11 @@ export class DefenseSceneView {
     for (const m of [this.rings, this.discs, this.grounds, this.coreBlocks, this.coreGlow]) m.dispose();
     for (const g of [this.ringGeo, this.discGeo, this.groundGeo, this.boxGeo]) g.dispose();
     for (const m of [this.ringMat, this.discMat, this.groundMat, this.coreMat, this.coreGlowMat]) m.dispose();
+    if (this.zone) {   // [C60]
+      this.scene.remove(this.zone);
+      this.zoneGeo.dispose();
+      this.zoneMat.dispose();
+      this.zone = null;
+    }
   }
 }
