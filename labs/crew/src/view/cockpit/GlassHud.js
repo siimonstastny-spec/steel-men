@@ -15,8 +15,9 @@
 // dirty values are overridable methods (layoutTri, triCorners, buildLockBox, extraDirty): GlassHudVenus draws the Venus
 // variant on the same base.
 
-import { COCKPIT_GLASS, COCKPIT_SCREENS, DEFENSE_HUD } from '../../config.js';
-import { energyShift, glassTextScale, shieldShift } from './hudFit.js';   // [C46 QA] text floors, labels kept clear
+import { hudWeaponName } from '../weaponLabel.js';
+import { COCKPIT_GLASS,COCKPIT_SCREENS, DEFENSE_HUD } from '../../config.js';
+import { energyShift, glassArmLabelHalf, glassTextScale, shieldShift } from './hudFit.js';   // [C46 QA] text floors, labels kept clear
 import { openPortalMask, portalIsOpen } from '../portalState.js';   // [C25] Defense portals on the sonar
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK } from '../../sim/lock.js';
@@ -62,7 +63,8 @@ export class GlassHud {
       cloak: up(t('arena.glass.cloak')),
     };
     const p = sim.player;
-    this.armLabels = p.arms.map((arm) => up(t(`arena.weapon.${hud.weaponLabelByType[arm.weapon.type] ?? hud.weaponLabelFallback}`)));
+    this.armLabels = p.arms.map((arm) => up(hudWeaponName(arm.weapon, 'glass')));   // [C70] part name
+    this.armChars = this.armLabels.reduce((m, s) => Math.max(m, s.length), 0);   // [C70] longest label (hudFit armChars)
     this.armState = new Int32Array(p.arms.length);
     this.partState = new Int8Array(p.def.parts.length);
     // schematic bounds (front view)
@@ -107,6 +109,16 @@ export class GlassHud {
   }
 
   /** Forget cached values (new round): everything repaints */
+  /** [C67] The own mech came back in another loadout (team deathmatch): weapon labels of its arms again, redrawn */
+  refreshArmLabels(sim) {
+    const p = sim.player;
+    this.armLabels = p.arms.map((arm) => String(hudWeaponName(arm.weapon, 'glass')).toLocaleUpperCase());   // as the constructor's up()
+    this.armChars = this.armLabels.reduce((m, s) => Math.max(m, s.length), 0);
+    if (this.armState.length !== p.arms.length) this.armState = new Int32Array(p.arms.length);
+    this.armState.fill(-1);
+    this.dirty = true;
+  }
+
   reset() {
     this.v = { heat: -1, hot: null, sh: -1, cap: -1, kx: -1, ky: -1, dx: -1, dy: -1, ps: -1, pw: -1, pm: -1,
       yaw: 1e9, legs: 1e9, radar: -1, lock: -1, lx: 1e9, ly: 1e9, lockOn: null };
@@ -512,15 +524,20 @@ export class GlassHud {
   }
 
   /** Text with a dark rim; size in drawing units */
-  label(text, x, y, size, color, align = 'center') {
+  label(text, x, y, size, color, align = 'center', maxW = undefined) {
     const ctx = this.ctx, g = this.cfg;
     ctx.font = this.fontOf(size * this.tcomp);   // [C38] text never below HUD_SCALE.minTextScale
     ctx.textAlign = align;
     ctx.lineWidth = g.rim;
     ctx.strokeStyle = g.rimColor;
-    ctx.strokeText(text, x, y);
+    ctx.strokeText(text, x, y, maxW);
     ctx.fillStyle = color;
-    ctx.fillText(text, x, y);
+    ctx.fillText(text, x, y, maxW);
+  }
+
+  /** [C70] Widest an arm readout label may be (units, the box hudFit.glassArmBox reserves): the text is squeezed to it */
+  armMaxW() {
+    return 2 * glassArmLabelHalf(this.cfg, this.armChars, this.tcomp);
   }
 
   draw(aim) {
@@ -584,7 +601,7 @@ export class GlassHud {
       this.group(x, Wp.y, this.sc, x, Wp.y + this.armDy);   // [C38] around its own centre ([C46 QA] raised over the targets)
       const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
         : arm.weapon.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
-      this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red);
+      this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red, 'center', this.armMaxW());
       if (state < 2) {
         const fill = (Math.floor(sig / 4) % (g.steps + 1)) / g.steps;
         this.box(x - Wp.barW / 2, Wp.y + Wp.barGap, Wp.barW, Wp.barH, g.off);

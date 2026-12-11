@@ -54,6 +54,7 @@ export class PlayerController {
     this.energy = { shield: EVEN, weapons: EVEN, move: EVEN };   // energy split target (sum 1)
     this.assist = null;          // AimAssist (block C8) once setAimAssist() was called
     this.assistActive = false;   // set by the arena every frame: the current input source gets the assist
+    this.loadoutChoice = -1;     // [C67] team deathmatch: loadout index picked on the respawn screen (-1 = none / not TDM)
     this.setLegsMode(legsMode);
     this.reset();
   }
@@ -105,6 +106,7 @@ export class PlayerController {
 
   /** @param {object} [player] sim.player to take the legs / torso from (new round) */
   reset(player = null) {
+    if (player?.def) this.mech = player.def;   // [C67] a respawn may bring another loadout (team deathmatch)
     this.legYaw = player ? player.legYaw : 0;               // predicted legs (world)
     this.torsoYaw = player ? wrapAngle(player.legYaw + player.twist) : 0;   // predicted torso = camera (world)
     this.desiredYaw = this.torsoYaw;                         // aim target (world)
@@ -128,7 +130,8 @@ export class PlayerController {
    */
   updateSpectate(sim, dt, dir, cfg) {
     const viewer = sim.playerIndex;
-    if (sim.mechs[viewer].alive) {
+    // [C67] riding up the lift (team deathmatch): back in the own cockpit, like a living mech
+    if (sim.mechs[viewer].alive || sim.mechs[viewer].arriving > 0) {
       this.spectate = -1; this.spectateWait = 0; this.spectateDown = false; this.spectateLost = false;
       return -1;
     }
@@ -222,6 +225,7 @@ export class PlayerController {
     this.lastLock = lock;
     cmd.lockTarget = lock;
     cmd.lockIndex = index;
+    cmd.loadoutChoice = this.loadoutChoice;   // [C67] loadout for the next arrival (respawn screen), -1 = no change
     const e = this.energy;
     cmd.energy.shield = e.shield;
     cmd.energy.weapons = e.weapons;

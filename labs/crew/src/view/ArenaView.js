@@ -15,12 +15,19 @@
 // Block C58: the own arms move by the RTS clips (cockpit/AnimArms.js, the same MechAnimator as every other mech) once the
 // own mech type and the animation library are loaded; until then (or when that fails) the grey ArmsView. The cabin / camera
 // follows the animated torso by settings.controls.cabinMotion (COCKPIT_ARMS.anim.cabinMotion by default).
+// Block C64: curved screen edges (settings.controls.lens, LensPass.js): the world (without the cockpit frame) is drawn
+// into a target and mapped to the screen by the Panini pass, then the frame alone (#drawFrameFlat), the arms and the
+// console straight over it. Every world point turned into screen px (markers, aim marker) goes through the same mapping.
+// Strength 0 = no target, no pass: the frame is drawn with the world as before.
+// Block C65: rear view (settings.controls.rearView, RearView.js): order in draw() = world (straight or C64-curved) + frame
+// -> rear pass (own target, straight, no shadow update, cockpit hidden; every N-th frame) + its picture -> arms -> console.
+// Off = no RearView at all.
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { eyePosition } from '../sim/mech.js';
 import { torsoToWorld } from '../sim/aim.js';
-import { EV, EV_FLAG } from '../sim/events.js';
+import { EV, EV_FLAG, SURFACE } from '../sim/events.js';   // [C68] SURFACE: barrier flashes
 import { TEAM } from '../sim/world.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { Rng } from '../sim/Rng.js';
@@ -34,6 +41,8 @@ import { CockpitConsole } from './CockpitConsole.js';
 import { MapObjectModels, rectFromBox } from './assets/MapObjectModels.js';
 // [C28] big maps (data/arenas/<id>.json with `planet` + pieces / ground): planet look, ground, RTS buildings
 import { MapWorld, loadMapData } from './assets/MapWorld.js';
+import { BunkerView } from './assets/BunkerView.js';   // [C68] team bunkers
+import { groundAt } from '../sim/barriers.js';   // [C68] wreck sparks on the bunker floor
 import { ArmsView } from './cockpit/ArmsView.js';
 import { AnimArms } from './cockpit/AnimArms.js';   // [C58] own arms on the RTS clips (ArmsView = grey fallback meanwhile)
 import { getAnimLibrary } from '../anim/AnimLibrary.js';
@@ -48,9 +57,13 @@ import { DefenseSceneView } from './DefenseSceneView.js';
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from '../sim/monsterRef.js';
 import { LOCK } from '../sim/lock.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
+import { LensPass } from './LensPass.js';   // [C64] curved screen edges
+import { syncRearView } from './RearView.js';   // [C65] rear view (settings.controls.rearView; off = nothing exists)
+import { LENS } from '../config.js';    // [C64] src/config/lens.js
 
 
 // scratch
+const _lp = { x: 0, y: 0, scale: 1 };   // [C64] a mapped marker point
 const _eye = { x: 0, y: 0, z: 0 };
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
@@ -198,7 +211,47 @@ export class ArenaView {
     this.veilBackground = null;
     this.veilShadowAuto = true;
     this.veilShadowNeeds = false;
+    // [C64] curved screen edges: target + pass (the target only while the strength is above 0)
+    this.lens = new LensPass(renderer, LENS);
+    // [C65] rear view: a RearView only while the setting is on (setRearView); its HUD root / texts, the last HUD layout and
+    // colour (applied when it is created), the own eye of the last cockpit frame (a picture at once when switched on paused)
+    this.rear = null;
+    this.rearHost = null;
+    this.rearFitIn = null;
+    this.rearFit = null;
+    this.rearColor = null;
+    this.rearEye = { x: 0, y: 0, z: 0, yaw: 0, set: false };
     this.reset();
+  }
+
+  /**
+   * [C65] Rear view on / off at once (settings.controls.rearView). host = { root: HUD root, t } (needed to switch on).
+   * Off disposes it: no camera, render target, pass or DOM frame.
+   */
+  setRearView(on, host = this.rearHost) {
+    this.rearHost = host;
+    const was = this.rear;
+    this.rear = syncRearView(this.rear, on === true && !!host, host ? {
+      renderer: this.renderer, scene: this.scene, worldCamera: this.camera, root: host.root, t: host.t,
+    } : null);
+    if (!this.rear || this.rear === was) return;
+    if (this.rearFit) this.rear.setLayout(this.rearFitIn.w, this.rearFitIn.h, this.rearFitIn, this.rearFit);
+    if (this.rearColor) this.rear.setColor(this.rearColor);
+    const e = this.rearEye;
+    if (e.set) this.rear.pose(e.x, e.y, e.z, e.yaw);
+  }
+
+  /** [C65] The HUD layout (Hud.fitIn / Hud.fit after each refit): where the rear view frame goes */
+  setRearLayout(fitIn, fit) {
+    this.rearFitIn = fitIn;
+    this.rearFit = fit;
+    this.rear?.setLayout(fitIn.w, fitIn.h, fitIn, fit);
+  }
+
+  /** [C65] Frame colour of the rear view (the HUD colour) */
+  setRearColor(css) {
+    this.rearColor = css;
+    this.rear?.setColor(css);
   }
 
   /**
@@ -219,14 +272,17 @@ export class ArenaView {
   poseCamera(aim) {
     if (this.spectate >= 0 || this.overview) return;
     const p = this.sim.player;
-    eyePosition(p.x, p.z, aim.torsoYaw, this.cfg.mech, _eye);
+    eyePosition(p.x, p.z, aim.torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
     this.camera.position.set(_eye.x, _eye.y, _eye.z);
     this.camera.rotation.set(aim.pitch, aim.torsoYaw, 0);
     this.camera.updateMatrixWorld();
   }
 
-  /** [C39] Hides the world (everything but the camera with its cockpit and the lights) and darkens the background */
-  #veilWorld() {
+  /**
+   * [C39] Hides the world (everything but the camera with its cockpit and the lights) and darkens the background.
+   * [C64] background = what to show behind the cockpit (null = nothing: the flat frame pass over the curved world).
+   */
+  #veilWorld(background = this.veilColor) {
     const list = this.scene.children;
     const saved = this.veilSaved;
     for (let i = 0; i < list.length; i++) {
@@ -235,7 +291,7 @@ export class ArenaView {
       if (o !== this.camera && !o.isLight) o.visible = false;
     }
     this.veilBackground = this.scene.background;
-    this.scene.background = this.veilColor;
+    this.scene.background = background;
     // the shadow map must not be rebuilt from the hidden world (MapWorld bakes it once: autoUpdate false + needsUpdate)
     const sm = this.renderer.shadowMap;
     this.veilShadowAuto = sm.autoUpdate;
@@ -288,6 +344,13 @@ export class ArenaView {
       for (let k = 0; k < arena.obstacles.length; k++) if (arena.obstacles[k].core) this.boxes.setMatrixAt(k, _m);
     }
     this.boxes.instanceMatrix.needsUpdate = true;
+    // [C68] the team bunkers (walls, sunken floor, ramps, shafts, barriers): BunkerView draws their boxes (o.bunker)
+    this.bunkerView = BunkerView.create({ scene: this.scene, sim: this.sim });
+    if (this.bunkerView) {
+      _m.makeScale(0, 0, 0);
+      for (let k = 0; k < arena.obstacles.length; k++) if (arena.obstacles[k].bunker !== undefined) this.boxes.setMatrixAt(k, _m);
+      this.bunkerView.attachGround([this.groundMat]);
+    }
     if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
     this.boxes.computeBoundingSphere();
     this.scene.add(ground, this.grid, this.boxes);
@@ -314,6 +377,7 @@ export class ArenaView {
     const obstacles = this.sim.world.arena.obstacles;
     try {
       this.mapWorld = this.#createMapWorld(models, data, obstacles);
+      this.bunkerView?.attachGround(this.mapWorld.ground?.materials() ?? []);   // [C68] the terrain opens over the sunken floor
     } catch (err) {
       console.error('[crew] big map not built (grey boxes stay)', err);
     }
@@ -402,6 +466,7 @@ export class ArenaView {
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.focalPx = (h / 2) / Math.tan((this.camera.fov * DEG_TO_RAD) / 2);
+    this.lens.setView(this.camera.fov, this.camera.aspect);   // [C64]
     this.frame.layout();
     this.console.resize(w, h);
     // [C17] real top edge of the side consoles (NDC) for the arm guard b); setConsoleTop lays the arms out again
@@ -437,12 +502,19 @@ export class ArenaView {
         break;
       }
       case EV.ENEMY_FIRE: this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break;
-      case EV.IMPACT: this.effects.burst(e.x, e.y, e.z, fx.sparksPerImpact); break;
+      case EV.IMPACT:
+        this.effects.burst(e.x, e.y, e.z, fx.sparksPerImpact);
+        if (e.a === SURFACE.WALL) this.bunkerView?.onImpact(e.x, e.y, e.z);   // [C68] a light barrier flashes
+        break;
       case EV.MELEE_HIT:
         this.effects.burst(e.x, e.y, e.z, fx.sparksPerMelee);
+        if (e.a === SURFACE.WALL) this.bunkerView?.onImpact(e.x, e.y, e.z);   // [C68]
         if (e.b === me) this.shakeTimer = this.cfg.view.shakeSeconds;   // own fist landed: the cockpit jolts
         break;
-      case EV.MISSILE_HIT: this.effects.burst(e.x, e.y, e.z, fx.sparksPerMissile); break;
+      case EV.MISSILE_HIT:
+        this.effects.burst(e.x, e.y, e.z, fx.sparksPerMissile);
+        if (e.a === SURFACE.WALL) this.bunkerView?.onImpact(e.x, e.y, e.z);   // [C68]
+        break;
       case EV.SHIELD_HIT:
         if (e.b !== me && !(e.f & EV_FLAG.BEAM)) this.effects.burst(e.x, e.y, e.z, fx.sparksPerShield);
         break;
@@ -464,7 +536,7 @@ export class ArenaView {
       }
       case EV.PART_DESTROYED: this.mechs.onPartDestroyed(e.a, e.b, e.u === 1); break;   // [C60] u = 1: broken, stays on
       case EV.MECH_DESTROYED:
-        if (e.a !== me) this.effects.burst(e.x, this.cfg.mech.eyeHeight, e.z, fx.sparksPerWreck);
+        if (e.a !== me) this.effects.burst(e.x, this.cfg.mech.eyeHeight + groundAt(this.sim.world.arena, e.x, e.z), e.z, fx.sparksPerWreck);   // [C68]
         break;
       default: break;
     }
@@ -523,21 +595,41 @@ export class ArenaView {
       if (i === sim.playerIndex || !m.alive || m.team === sim.player.team) continue;
       const x = lerp(m.prevX, m.x, alpha);
       const z = lerp(m.prevZ, m.z, alpha);
-      const y = m.def.aimY;
+      const y = m.def.aimY + groundAt(sim.world.arena, x, z);   // [C68] core on the bunker floor / ramp
       if (checkLos) {
         this.markerLos[i] = castSegment(sim, ex, ey, ez, x, y, z, TEAM.NONE, this.losHit) ? 0 : 1;
       }
       if (!this.markerLos[i]) continue;
       _v.set(x, y, z).project(cam);
-      if (_v.z < -1 || _v.z > 1 || _v.x < -1 || _v.x > 1 || _v.y < -1 || _v.y > 1) continue;
+      if (!this.#lensProject(_v)) continue;
       const dist = Math.hypot(x - ex, y - ey, z - ez);
       mk.on = true;
       mk.x = (_v.x + 1) * 0.5 * this.width;
       mk.y = (1 - _v.y) * 0.5 * this.height;
       mk.dist = dist;
-      mk.pxPerM = dist > 0 ? this.focalPx / dist : 0;
+      mk.pxPerM = dist > 0 ? (this.focalPx * _lp.scale) / dist : 0;
     }
     if (this.monsters) this.updateMonsterMarker(alpha);
+  }
+
+  /** [C64] Lens strength of the settings to the pass (same value = nothing); true while the curve is drawn */
+  #lensOn() {
+    return this.lens.setStrength(this.controls.lens ?? LENS.defaultStrength);
+  }
+
+  /**
+   * [C64] A projected point (rectilinear NDC in v, from Vector3.project) moved to where the curved picture shows it, the
+   * local scale in _lp.scale (1 without the curve). False = behind the camera or off screen.
+   */
+  #lensProject(v) {
+    _lp.scale = 1;
+    if (v.z < -1 || v.z > 1) return false;
+    if (this.#lensOn()) {
+      this.lens.mapNdc(v.x, v.y, _lp);
+      v.x = _lp.x;
+      v.y = _lp.y;
+    }
+    return v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
   }
 
   /** [C25] The locked monster's bracket (markers[monsterMarkerIndex]): projected aim point while the lock holds */
@@ -554,21 +646,31 @@ export class ArenaView {
     const z = lerp(m.prevZ, m.z, alpha);
     const y = monsterAimY(this.sim, m);
     _v.set(x, y, z).project(this.camera);
-    if (_v.z < -1 || _v.z > 1 || _v.x < -1 || _v.x > 1 || _v.y < -1 || _v.y > 1) return;
+    if (!this.#lensProject(_v)) return;   // [C64] through the curve like the picture
     const cam = this.camera.position;
     const dist = Math.hypot(x - cam.x, y - cam.y, z - cam.z);
     mk.on = true;
     mk.x = (_v.x + 1) * 0.5 * this.width;
     mk.y = (1 - _v.y) * 0.5 * this.height;
     mk.dist = dist;
-    mk.pxPerM = dist > 0 ? this.focalPx / dist : 0;
+    mk.pxPerM = dist > 0 ? (this.focalPx * _lp.scale) / dist : 0;
     mk.height = m.height;
   }
 
-  /** Offset of the aim target from the crosshair in CSS px (HUD marker); written into out { markerX, markerY } */
+  /**
+   * Offset of the aim target from the crosshair in CSS px (HUD marker); written into out { markerX, markerY }.
+   * [C64] The angle offsets (tan units) go through the curve like the picture.
+   */
   aimMarker(controller, out) {
-    out.markerX = -Math.tan(controller.aimLeadYaw) * this.focalPx;
-    out.markerY = -Math.tan(controller.desiredPitch - controller.pitch) * this.focalPx;
+    let x = -Math.tan(controller.aimLeadYaw);
+    let y = -Math.tan(controller.desiredPitch - controller.pitch);
+    if (this.#lensOn()) {
+      this.lens.mapTan(x, y, _lp);
+      x = _lp.x;
+      y = _lp.y;
+    }
+    out.markerX = x * this.focalPx;
+    out.markerY = y * this.focalPx;
     return out;
   }
 
@@ -592,7 +694,7 @@ export class ArenaView {
     const x = frozen ? p.x : p.x + (p.x - p.prevX) * alpha;
     const z = frozen ? p.z : p.z + (p.z - p.prevZ) * alpha;
     const torsoYaw = aim.torsoYaw;
-    eyePosition(x, z, torsoYaw, this.cfg.mech, _eye);
+    eyePosition(x, z, torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
 
     // walk bob (settings.controls.walkBob): a dip per step, slight roll
     const speed = frozen ? 0 : Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
@@ -653,6 +755,10 @@ export class ArenaView {
       mo.bobAmp = amp;
       mo.yawRate = Number.isNaN(this.prevYaw) || dt <= 0 ? 0 : angleDiff(this.prevYaw, torsoYaw) / dt;
       this.prevYaw = torsoYaw;
+      // [C65] the rear camera at the own eye (no bob / shake / cabin motion), torso + 180 deg; counts the refresh frame
+      const re = this.rearEye;
+      re.x = _eye.x; re.y = _eye.y; re.z = _eye.z; re.yaw = torsoYaw; re.set = true;
+      this.rear?.pose(_eye.x, _eye.y, _eye.z, torsoYaw);
       this.updateArms(dt, p, x, z, torsoYaw, aim.pitch);
     }
 
@@ -660,9 +766,12 @@ export class ArenaView {
     this.mechs.update(dt, alpha);
     if (this.sim.defense) this.mechs.emitSparks(frozen ? 0 : dt, this.effects);   // [C60] broken arms, servicing mechs
     if (this.monsters) {   // [C25]
-      this.monsters.update(dt, alpha, this.camera, frozen);
+      // [C65] a shown rear view also draws the monsters behind: no frustum culling / LOD by the world camera meanwhile
+      // (MonstersView: camera null = all monsters, full detail). Next step: MonstersView takes both cameras.
+      this.monsters.update(dt, alpha, this.rear?.shown ? null : this.camera, frozen);
       this.defenseScene.update(dt, frozen);
     }
+    this.bunkerView?.update(dt);   // [C68] lift platforms, barrier shimmer / flashes
     this.effects.update(dt, alpha);
     // [C20] nothing to lock as a spectator ([C25] nor from the building overview)
     if (this.spectate >= 0 || this.overview) for (const mk of this.markers) mk.on = false;
@@ -774,7 +883,7 @@ export class ArenaView {
       }
     }
 
-    eyePosition(x, z, torsoYaw, this.cfg.mech, _eye);
+    eyePosition(x, z, torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
     const off = this.muzzleOffsets;
     for (let i = 0; i < arms.arms.length; i++) {
       const mt = mounts[i];
@@ -805,6 +914,31 @@ export class ArenaView {
     // shared animation library) - wait for it, else the grey arms would stay for good
     const k = this.ownArmsKey;
     return lib.hasMech(k) || lib.failed.has(this.ownArmsFailKey) ? k : null;
+  }
+
+  /**
+   * [C67] The own mech came back in another loadout (team deathmatch respawn, QA C67): the own arms are rebuilt for its
+   * weapons and parts - grey placeholders at once, AnimArms again once that model key is loaded (#ensureAnimArms). The
+   * key comes from MechsView.keyForDef (balance model / parts of the loadout; Arena set them with setLoadoutModels), the
+   * type falling back to the current own type. Rare (a respawn); allocates.
+   */
+  refreshOwnLoadout() {
+    const p = this.sim.player;
+    if (this.modelLibrary && this.ownArmsKey) {
+      this.ownStartKey ??= this.ownArmsKey;   // choice 0 = the start loadout: its key as the boot found it
+      const key = this.mechs.ownKeyForChoice(this.sim.playerIndex, p.def) ?? this.ownStartKey;
+      if (key !== this.ownArmsKey) {
+        this.ownArmsKey = key;
+        this.ownArmsFailKey = `mech:${key}`;
+        this.modelLibrary.requestMech(key);
+      }
+    }
+    this.arms.dispose();
+    this.arms = new ArmsView({ camera: this.camera, cfg: COCKPIT_ARMS, shapes: COCKPIT_WEAPONS, effectScale: this.effectScale,
+      rng: this.rng, teamColor: this.ownTeamColor });
+    this.arms.setLoadout(mountTypes(p, _types));
+    if (this.armsConsoleTop !== null) this.arms.setConsoleTop?.(this.armsConsoleTop);
+    this.animArmsDone = false;
   }
 
   /** [C62] Own model key of a model type (allocates: once) and its request */
@@ -857,9 +991,20 @@ export class ArenaView {
     r.clear();
     // [C39] a fully closed shutter in the own cockpit: no map behind it (only the cockpit on the dark veil)
     const veil = this.frame.shutter >= 1 && this.spectate < 0 && !this.overview;
-    if (veil) this.#veilWorld();
-    r.render(this.scene, this.camera);
-    if (veil) this.#unveilWorld();
+    if (veil) {   // [C64] no curve behind a closed shutter
+      this.#veilWorld();
+      r.render(this.scene, this.camera);
+      this.#unveilWorld();
+    } else if (this.#lensOn()) {
+      this.#drawCurvedWorld();
+    } else {
+      r.render(this.scene, this.camera);
+    }
+    // [C65] rear view: its pass (every N-th rendered frame; none on a paused redraw) and its picture, after the world
+    // (+ frame), before the arms / console; render target null here. Not shown: spectator, overview, shutter not fully open,
+    // own mech destroyed (the frame hides; becoming active again takes a fresh pass).
+    // [C65 QA] only with the shutter fully open (like the arms): the HUD with the frame is hidden while it moves
+    if (this.rear) this.rear.draw(this.frame.shutter <= 0 && this.spectate < 0 && !this.overview && this.sim.player.alive);
     if (this.spectate >= 0 || this.overview) return;   // [C20] spectator ([C25] overview): the world only
     // the arms over the world (never cut by walls); hidden behind a closing viewport shutter. [C17] Own camera: same
     // pose / fov, near plane close to the eye (the forearm comes ~0.14 m in front of it)
@@ -872,10 +1017,46 @@ export class ArenaView {
     r.render(this.console.scene, this.console.camera);
   }
 
+  /**
+   * [C64] The world without the cockpit frame into the lens target, the curved picture to the screen, then the frame
+   * straight over it (#drawFrameFlat). The frame's visibility (spectator / overview hide it) is kept.
+   */
+  #drawCurvedWorld() {
+    const frame = this.frame.group;
+    const frameShown = frame.visible;
+    frame.visible = false;
+    this.lens.begin();
+    this.renderer.render(this.scene, this.camera);
+    frame.visible = frameShown;
+    this.lens.end();
+    if (frameShown) this.#drawFrameFlat();
+  }
+
+  /**
+   * [C64] Only the camera's children (the frame) with the scene's lights and fog, over the curved world: the world is
+   * hidden like behind the veil (#veilWorld, no background = no clear), the shadow maps and the scene's matrices of the
+   * world pass are reused (no second update).
+   */
+  #drawFrameFlat() {
+    const r = this.renderer;
+    const scene = this.scene;
+    r.clearDepth();
+    this.#veilWorld(null);
+    const autoMatrix = scene.matrixWorldAutoUpdate;
+    scene.matrixWorldAutoUpdate = false;
+    r.render(scene, this.camera);
+    scene.matrixWorldAutoUpdate = autoMatrix;
+    this.#unveilWorld();
+  }
+
   dispose() {
+    this.lens.dispose();   // [C64]
+    this.rear = syncRearView(this.rear, false);   // [C65] target, quad, DOM frame, graphics listener
     this.disposed = true;   // a map-object load finishing later builds nothing
     this.mapBuilt?.dispose();
     this.mapBuilt = null;
+    this.bunkerView?.dispose();   // [C68] before the map (gives the terrain materials their stencil back)
+    this.bunkerView = null;
     this.mapWorld?.dispose();   // [C28] also gives the renderer its shadow settings back
     this.mapWorld = null;
     this.targets.dispose();

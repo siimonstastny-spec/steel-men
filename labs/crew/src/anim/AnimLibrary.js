@@ -14,13 +14,23 @@
 // (raiseFrom / ready / hit / end) and checks every clip's source reference (fingerprint) on load -> this.sourceWarnings.
 // [C62] V2 parts: MechType.boneMap (data/models-v2.json bones: joint group name -> skeleton node) pairs the joint groups
 // explicitly; nodes without an entry fall back to the nearest rest position (M1 parts: boneMap null = all nearest).
+// [C71] Attack clips by the ARM SET the model draws (RTS MechAnimator.attack + clipsForSet + classifyClipSides, user
+// 2026-12-11): attackFor(type, set, side) - redirect (data/rts/stats.json rules.combat.attackClipSet, RTS data) -> the
+// set's own clips moving that arm (sides measured as RTS, overridden by rules.combat.attackClipSides) -> the set's stand-in
+// (data/rts/stats.json standInSet / standInModel; Crew deviation) -> the weapon type table (data weapons, as before C71).
+// Sections: measured (data sets) or automatic from the RTS hitAt (ANIM_SETS.autoTypes only). docs/anim/GUIDE.md section 3.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MODEL_ROOT_URL, MODEL_FACING_YAW } from '../config.js';
-import { ANIM_DATA_PATH, ANIM_NODES } from '../config/anim.js';   // until config.js re-exports it
+import { MODEL_ROOT_URL, MODEL_FACING_YAW, LOADOUT_DATA, SLOT_SECTION } from '../config.js';
+import { ANIM_DATA_PATH, ANIM_NODES, ANIM_SETS, ANIM_SOURCE } from '../config/anim.js';   // until config.js re-exports it
 import { markGltfNodes } from './rest.js';
-import { verifySources } from './source.js';
+import { applySections, setEntries, verifySources } from './source.js';
 import { MechAnimator } from './MechAnimator.js';
+
+/** Section of the arm parts in data/rts/stats.json parts.<Set>.<section> */
+const ARM_SECTION = SLOT_SECTION.armL;
+/** RTS clip sides (RTS 'leftArm' = skeleton part18 = Crew armR) -> Crew sides */
+const RTS_SIDE = { left: 'armR', right: 'armL', both: 'both' };
 
 /** Segments of a mech: legs (pelvis + legs + torso base), torso (lean + torso nodes), the two arms (Crew sides) */
 export const ANIM_SEGMENTS = ['legs', 'torso', 'armL', 'armR'];
@@ -54,24 +64,32 @@ export function getAnimLibrary() {
 }
 
 export class AnimLibrary {
-  /** Loads data/animation.json and the skeleton; resolves to an AnimLibrary (rejects on a missing file) */
-  static async load({ rootUrl = MODEL_ROOT_URL, data = null } = {}) {
+  /**
+   * Loads data/animation.json, the skeleton and [C71] data/rts/stats.json (stand-in sets, hitAt; optional: without it the
+   * sets have no stand-ins and the automatic sections use ANIM_SETS defaults); resolves to an AnimLibrary (rejects on a
+   * missing animation file or skeleton).
+   */
+  static async load({ rootUrl = MODEL_ROOT_URL, data = null, stats } = {}) {
     let d = data;
     if (!d) {
       const res = await fetch(new URL(ANIM_DATA_PATH, rootUrl));
       if (!res.ok) throw new Error(`${ANIM_DATA_PATH}: HTTP ${res.status}`);
       d = await res.json();
     }
-    const gltf = await new GLTFLoader().loadAsync(new URL(d.skeleton, rootUrl).href);
+    const statsJob = stats !== undefined ? Promise.resolve(stats)
+      : fetch(new URL(LOADOUT_DATA.stats, rootUrl)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [gltf, st] = await Promise.all([new GLTFLoader().loadAsync(new URL(d.skeleton, rootUrl).href), statsJob]);
+    if (!st) console.warn(`[anim] ${LOADOUT_DATA.stats} not read: arm sets without redirects / stand-ins, default hitAt`);
     markGltfNodes(gltf);
-    return new AnimLibrary(d, gltf);
+    return new AnimLibrary(d, gltf, st);
   }
 
   /**
    * @param {object} data  data/animation.json
    * @param {object} gltf  loaded skeleton (nodes marked by markGltfNodes)
+   * @param {object} [stats]  [C71] data/rts/stats.json (null = none)
    */
-  constructor(data, gltf) {
+  constructor(data, gltf, stats = null) {
     this.data = data;
     this.skeleton = gltf.scene.children.length ? gltf.scene : (gltf.scenes.find((s) => s.children.length) ?? gltf.scene);
     this.clips = new Map(gltf.animations.map((c) => [c.name, c]));
@@ -86,6 +104,17 @@ export class AnimLibrary {
     this.types = new WeakMap();        // MechType -> TypeBinding
     // source references (src/anim/source.js): sections -> marks on the weapon entries, fingerprints vs. the skeleton
     this.sourceWarnings = verifySources(data, (n) => this.clips.get(n));
+    // [C71] arm sets: which arm each set clip moves (RTS classifyClipSides), resolved attacks per type / set / side
+    this.stats = stats ?? null;
+    this.combat = this.stats?.rules?.combat ?? null;   // attackClipSet / attackClipSides (RTS data, synced)
+    this.clipSides = this.#classifySides();
+    this.attacks = new Map();          // `${type}|${set}|${side}` -> attackFor result
+    this.sourceWarnings.push(...this.#setCoverage());
+    // [C71] a set's own end -> ready cross-fade (sets.<Set>.returnSeconds) onto its entries (armPhase returnSecondsOf)
+    for (const { set, entry } of setEntries(data)) {
+      const ret = data.sets[set].returnSeconds;
+      if (Number.isFinite(ret) && ret > 0 && !(entry.returnSeconds > 0)) entry.returnSeconds = ret;
+    }
     for (const w of this.sourceWarnings) console.warn(`[anim] ${w}`);
   }
 
@@ -100,6 +129,152 @@ export class AnimLibrary {
   weapon(type) {
     const w = type ? this.data.weapons?.[type] : null;
     return w && typeof w === 'object' ? w : null;
+  }
+
+  // ---- [C71] attack clips by arm set (event time: setWeapons; results cached, never per frame) ----------------------
+
+  /**
+   * Attack clips of a Crew side for a weapon type and the set of the arm the model draws (src/view/assets/armSet.js).
+   * Returns (cached, shared - do not change) { entries: clip entries with marks, torsoLean, source, clipSet, sections }:
+   *   source   'set' (own clips) | 'redirect' (stats rules.combat.attackClipSet) | 'standInSet' (stats stand-in) | 'type' (weapons.<type>)
+   *            | 'none' (no clips: the arm only walks / stands)
+   *   clipSet  set whose clips play (weapons.<type>.set for 'type')
+   *   sections 'measured' (data sets / weapons) | 'auto' (from the RTS hitAt) | null
+   * @param {string|null} type  Crew weapon type (null = no weapon)
+   * @param {string|null} set   arm set ('Basic' / null = by type, as before C71)
+   * @param {'armL'|'armR'} side
+   */
+  attackFor(type, set, side) {
+    const key = `${type}|${set}|${side}`;
+    let r = this.attacks.get(key);
+    if (!r) { r = this.#resolveAttack(type ?? null, set ?? null, side); this.attacks.set(key, r); }
+    return r;
+  }
+
+  /** Set clips 'RobotParts<Set>_*' that move the Crew side (or both arms); none moves it -> all of the set (as RTS) */
+  clipsForSet(set, side = null) {
+    const prefix = `${ANIM_SETS.clipPrefix}${set}_`;
+    const all = [...this.clips.keys()].filter((n) => n.startsWith(prefix));
+    if (!side) return all;
+    const matching = all.filter((n) => this.clipSides.get(n) === side || this.clipSides.get(n) === 'both');
+    return matching.length ? matching : all;
+  }
+
+  /** Stand-in set of an arm set in data/rts/stats.json: standInSet, else the set of standInModel's path; null = none */
+  standInSetOf(set) {
+    const p = this.stats?.parts?.[set]?.[ARM_SECTION];
+    if (!p) return null;
+    if (typeof p.standInSet === 'string' && p.standInSet !== '') return p.standInSet;
+    const m = typeof p.standInModel === 'string' ? ANIM_SETS.standInModelSet.exec(p.standInModel) : null;
+    return m ? m[1] : null;
+  }
+
+  /** RTS weapon of an arm set (stats parts.<Set>.arm.weapons[0] + defaults.weapon): { id, attackTime, hitAt } or null */
+  rtsWeapon(set) {
+    const w = this.stats?.parts?.[set]?.[ARM_SECTION]?.weapons?.[0];
+    if (!w) return null;
+    const d = this.stats.defaults?.weapon ?? {};
+    return { id: w.id ?? null, attackTime: w.attackTime ?? d.attackTime ?? ANIM_SETS.defaultAttackTime,
+      hitAt: w.hitAt ?? d.hitAt ?? ANIM_SETS.defaultHitAt };
+  }
+
+  #resolveAttack(type, set, side) {
+    const byType = () => {
+      const w = this.weapon(type);
+      return { entries: w?.[side] ?? [], torsoLean: w?.torsoLean ?? 0, source: w ? 'type' : 'none',
+        clipSet: w?.set ?? null, sections: w ? 'measured' : null };
+    };
+    // a beam type holds the hit pose (armPhase laser): set clips (melee swings) would hold a blow - always by type (review C71)
+    if (!type || !set || set === ANIM_SETS.basicSet || ANIM_SETS.typeOnlyTypes.includes(type)) return byType();
+    // RTS data: stats.json rules.combat.attackClipSet (set -> set whose clips play; RTS Stats.js attackClipSetOf)
+    const redirect = (s) => { const r = this.combat?.attackClipSet?.[s]; return typeof r === 'string' && r !== '' ? r : s; };
+    const tries = [{ clipSet: redirect(set), source: redirect(set) !== set ? 'redirect' : 'set' }];
+    const standIn = this.standInSetOf(set);
+    if (standIn && standIn !== set) tries.push({ clipSet: redirect(standIn), source: 'standInSet' });
+    for (const t of tries) {
+      const r = this.#setAttack(type, set, t.clipSet, side);
+      if (r) { r.source = t.source; r.clipSet = t.clipSet; return r; }
+    }
+    return byType();
+  }
+
+  /** Clips of clipSet for the side: measured entries (data sets), else automatic sections (autoTypes); null = none */
+  #setAttack(type, set, clipSet, side) {
+    const names = this.clipsForSet(clipSet, side);
+    if (!names.length) return null;
+    const measured = this.data.sets?.[clipSet];
+    const lean = Number.isFinite(measured?.torsoLean) ? measured.torsoLean : (this.weapon(type)?.torsoLean ?? 0);
+    const list = (measured?.[side] ?? []).filter((e) => this.clips.has(e.clip));
+    if (list.length) return { entries: list, torsoLean: lean, sections: 'measured' };
+    if (!ANIM_SETS.autoTypes.includes(type)) return null;
+    // RTS plays the clip stretched over the attackTime of the weapon that attacks (the drawn set) and hits at its hitAt
+    const w = this.rtsWeapon(set) ?? this.rtsWeapon(clipSet);
+    return { entries: names.map((n) => this.#autoEntry(n, clipSet, w, side)), torsoLean: lean, sections: 'auto' };
+  }
+
+  /** Clip entry with automatic sections (ANIM_SETS shares around hit = hitAt x clip length) */
+  #autoEntry(name, clipSet, w, side) {
+    const dur = this.clips.get(name).duration;
+    const d = this.stats?.defaults?.weapon ?? {};
+    // a broken hitAt (> 1 or < 0) in the RTS data must not drop the clip (hit past the end -> applySections zeroes the marks)
+    const rawHitAt = w?.hitAt ?? d.hitAt ?? ANIM_SETS.defaultHitAt;
+    const hitAt = Number.isFinite(rawHitAt) ? Math.min(1, Math.max(0, rawHitAt)) : ANIM_SETS.defaultHitAt;
+    const r = (x) => Number(x.toFixed(ANIM_SOURCE.sectionDecimals));
+    const hit = r(hitAt * dur);
+    const ready = r(hit * ANIM_SETS.readyShare);
+    const end = Math.min(r(hit + (dur - hit) * ANIM_SETS.endShare), dur);
+    const from = Math.min(ANIM_SETS.raiseFrom, ready);
+    const entry = {
+      clip: name,
+      sections: { raise: { from, to: ready }, windup: { from: ready, to: hit }, shot: { from: hit, to: end } },
+      origin: { set: clipSet, rtsWeapon: w?.id ?? null, attackTime: w?.attackTime ?? d.attackTime ?? ANIM_SETS.defaultAttackTime,
+        hitAt, auto: true },
+    };
+    for (const p of applySections(entry, `auto ${clipSet}.${side}`)) console.warn(`[anim] ${p}`);
+    return entry;
+  }
+
+  /** RTS classifyClipSides in Crew sides: 'armL' | 'armR' | 'both' per set clip; stats rules.combat.attackClipSides (RTS sides) wins */
+  #classifySides() {
+    const roots = this.data.roots;
+    const subtree = (n) => { const s = new Set(); this.skeleton.getObjectByName(n)?.traverse((o) => s.add(o.name)); return s; };
+    const arms = { armL: subtree(roots.armL), armR: subtree(roots.armR) };
+    const a = new THREE.Quaternion();
+    const b = new THREE.Quaternion();
+    const motion = (clip, names) => {
+      let total = 0;
+      for (const t of clip.tracks) {
+        if (!t.name.endsWith('.quaternion') || !names.has(t.name.slice(0, t.name.lastIndexOf('.')))) continue;
+        for (let i = 4; i < t.values.length; i += 4) total += a.fromArray(t.values, i - 4).angleTo(b.fromArray(t.values, i));
+      }
+      return total;
+    };
+    const fixed = this.combat?.attackClipSides ?? {};   // RTS data: clip -> 'left' | 'right' (RTS Stats.js attackClipSideOf)
+    const sides = new Map();
+    for (const [name, clip] of this.clips) {
+      if (!name.startsWith(ANIM_SETS.clipPrefix)) continue;
+      const l = motion(clip, arms.armL);
+      const r = motion(clip, arms.armR);
+      const own = Math.max(l, r) < Math.min(l, r) * ANIM_SETS.bothArmsRatio ? 'both' : l > r ? 'armL' : 'armR';
+      sides.set(name, RTS_SIDE[fixed[name]] ?? own);
+    }
+    return sides;
+  }
+
+  /** Load warnings: set clips of the skeleton that a measured set (data sets) neither measures nor skips */
+  #setCoverage() {
+    const out = [];
+    for (const [set, s] of Object.entries(this.data.sets ?? {})) {
+      if (set.startsWith('_') || !s || typeof s !== 'object') continue;
+      const skip = new Set(s.skip ?? []);
+      for (const side of ['armL', 'armR']) {
+        const done = new Set((s[side] ?? []).map((e) => e.clip));
+        for (const n of this.clipsForSet(set, side)) {
+          if (!done.has(n) && !skip.has(n)) out.push(`set ${set} ${side}: clip "${n}" of the skeleton is not measured (sets.${set}.${side} or skip; dev/anim-lab.html)`);
+        }
+      }
+    }
+    return out;
   }
 
   /** New animator of a MechModel (binding of its type built on the first one) */
@@ -118,6 +293,7 @@ export class AnimLibrary {
   /** Drops the cached clips (they hold no GPU data; the mechs animated with them must be gone) */
   dispose() {
     this.types = new WeakMap();
+    this.attacks.clear();
     // the skeleton GLB may carry helper meshes: free their GPU data (the skeleton is never added to a scene)
     this.skeleton?.traverse((o) => {
       o.geometry?.dispose();

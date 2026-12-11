@@ -20,6 +20,7 @@ import { EV } from '../sim/events.js';
 import { seedFrom } from '../sim/Rng.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';
+import { mirrorReinforce } from '../sim/reinforce.js';   // [C67] team deathmatch
 import { createInterpState } from './ClientSession.js';
 import { ClientPredictor } from './ClientPredictor.js';
 import { applyMechExtras, quantizeCommand } from './protocol.js';
@@ -47,6 +48,7 @@ export class NetMirror {
     this.view = { valid: false, drawnTick: 0, sampleTick: 0 };
     sim.netView = this.view;
     this.predictor = new ClientPredictor({ world: sim.world, rules, mechs: sim.mechs, me });
+    if (sim.reinforce) this.predictor.setChoices(sim.reinforce.defs[me]);   // [C67] own loadout choices
     this.round = -1;
     this.seq = -1;
     this.alpha = 0;
@@ -166,6 +168,10 @@ export class NetMirror {
     }
     sim.stats.ticks = snap.tick;
     if (sim.defense && snap.defense.present) this.#applyDefense(snap.defense);
+    if (sim.reinforce && snap.tdm.present) {   // [C67] reinforcements, respawn / ride state, loadout of every mech
+      mirrorReinforce(sim, snap.tdm);
+      this.predictor.useChoice(sim.reinforce.choice[this.me]);
+    }
   }
 
   /** [C26] Waves, building, respawn timers, monster stats (all mechs; kills per type / tier only the own one) */

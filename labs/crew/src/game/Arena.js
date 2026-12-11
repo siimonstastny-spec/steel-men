@@ -44,14 +44,22 @@ import { qualityTier } from '../view/cockpit/screens.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
 import { onSettingsChange, getControls, getProgress, getActivePilot } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
 import { resolveKeybindings, keyLabel } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs; [C60] key label
+import { loadLoadoutData } from '../loadout/data.js';   // [C69] catalog for the bots' counter pick
+import { setBotLoadoutData } from '../ai/botLoadout.js';   // [C69]
 import { hangarDataNow, ensureHangarData } from '../ui/HangarContext.js';   // [C16] ensureHangarData: progression for the pilot bonus
-import { partName } from '../ui/HangarFormat.js';
+import { partName, savedLoadoutName } from '../ui/HangarFormat.js';
+import { sameLoadout } from '../loadout/loadout.js';   // [C67] network tiles: the own saved slot of an accepted loadout
 import { BootSequence } from './BootSequence.js';
 import { BootView } from '../view/BootView.js';
 import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch, RESULT } from '../sim/match.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';   // [C26] waves cleared for the round result
+import { EV } from '../sim/events.js';   // [C67] own lift ride / respawn
+import { reinforcementsLeft } from '../sim/reinforce.js';   // [C67] round result
+import { RespawnScreen, buildRespawnTiles } from '../ui/RespawnScreen.js';   // [C67] team deathmatch respawn screen
+import { TDM_VIEW } from '../config.js';   // [C67]
+import { loadBotNames, pickBotNames } from '../net/botNames.js';   // [C67] bot call signs "Name [bot]"
 import { mergeBalancePatch, withDefaultMechPilot, withPilotMods } from '../loadout/convert.js';
 import { pilotSkillState } from '../progression/skills.js';   // [C16] pilot skills -> player mech multipliers
 import { LOADOUT_IDS } from '../config/loadout.js';
@@ -126,7 +134,11 @@ const progressionData = async () => (await ensureHangarData().catch(() => null))
  */
 function withActivePilot(base, settings, progression) {
   const mods = activePilotMods(progression);
-  const balance = mergeBalancePatch(base, withPilotMods(settings?.arenaOptions?.balancePatch, LOADOUT_IDS.playerMech, mods));
+  let patch = withPilotMods(settings?.arenaOptions?.balancePatch, LOADOUT_IDS.playerMech, mods);
+  // [C67] team deathmatch: the saved loadouts the player may pick at a respawn carry the same pilot bonus
+  const choices = settings?.arenaOptions?.playerChoices;
+  if (Array.isArray(choices)) for (const id of choices) patch = withPilotMods(patch, id, mods);
+  const balance = mergeBalancePatch(base, patch);
   const match = withDebugArena(balance, resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions), settings?.arenaOptions);
   return withDefaultMechPilot(balance, match, LOADOUT_IDS.playerMech, mods);
 }
@@ -159,6 +171,17 @@ function mechModelTypes(sim, balance, arenaData) {
     enemy++;
     return typeof type === 'string' ? type : null;
   });
+}
+
+/**
+ * [C67] Shown name of a loadout that came back over the network (the payload drops names): the own saved slot with the same
+ * parts gives its name / default "<role> <slot number>" (as the workshop, C66 savedLoadoutName); none = null (tile: role)
+ */
+function savedSlotName(catalog, loadout) {
+  if (!catalog || !loadout) return null;
+  const slots = getProgress()?.slots ?? [];
+  for (let i = 0; i < slots.length; i++) if (slots[i] && sameLoadout(slots[i], loadout)) return savedLoadoutName(catalog, slots[i], i);
+  return null;
 }
 
 /** Input of a paused network match: the mech stands, the torso keeps its aim, nothing fires */
@@ -198,6 +221,7 @@ export async function mountArena({
   let booted = false;          // the shutter has opened: the player may act (until then: no match / input)
 
   let balance, match, arenaData, netSetup = null, driver = null;
+  let botNameList = [];   // [C67] data/botNames.json call signs
   let library = null, models = null;
   let cockpitStyle = null;     // [C32] models + glass style of the own faction (data/cockpit.json)
   try {
@@ -226,6 +250,12 @@ export async function mountArena({
       if (match.coop) balance = { ...balance, defense: await loadJson(DEFENSE_URL) };   // [C24] Defense: monsters, waves
       boot.step('sensors', 0.8);
     }
+    botNameList = await loadBotNames();   // [C67] bot call signs ([] on failure: numbered bots)
+    // [C69] counter pick of the bots (role data + balance.ai.counterPick): offline and on the network host (its brains;
+    // a client never runs brains). Static data, read by the brains at runtime - no sim rng, no protocol. A failed
+    // catalog = no counter pick (bots keep the simulation's random pick).
+    const loadoutData = await loadLoadoutData().catch(() => null);
+    setBotLoadoutData({ catalog: loadoutData?.catalog ?? null, balance });
 
     driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
       : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, (key) => (key ? endMatch(key) : onHostLost()));
@@ -310,7 +340,17 @@ export async function mountArena({
   let ended = false;         // network: the match is over for good (host left / ended it): only Exit remains
   let spectateTap = false;   // [C20] a tap while watching: the next mech
   // [C20] spectator banner names, once per mech (no string per frame): pilot names / bots numbered by mech index
-  const mechNames = sim.mechs.map((m, i) => (isNet && netSetup?.names?.[i]) || tr('arena.spectate.bot', { n: i }));
+  // [C67] bots: a call sign from data/botNames.json picked by the round seed (same on every peer), shown "Name [bot]";
+  // rebuilt for every round (refreshMechNames in resetRound). Without the list: numbered as before.
+  const mechIsBot = sim.mechs.map((m, i) => (isNet ? netSetup?.bots?.[i] === true : i !== sim.playerIndex && match.mechs[i]?.ai === true));
+  const mechNames = sim.mechs.map(() => '');
+  function refreshMechNames() {
+    const calls = pickBotNames(botNameList, sim.seed, mechIsBot);
+    for (let i = 0; i < mechNames.length; i++) {
+      mechNames[i] = (isNet && netSetup?.names?.[i]) || (calls[i] ? tr('bot.nameFormat', { name: calls[i] }) : tr('arena.spectate.bot', { n: i }));
+    }
+  }
+  refreshMechNames();
   // [C26] scoreboard row of the player offline: the active pilot's name (fallback "Pilot 1"); network: its lobby name
   const pilotName = getActivePilot()?.name || tr('pilot.defaultName', { n: 1 });
 
@@ -319,12 +359,27 @@ export async function mountArena({
   controller.setAimAssist(AIM_ASSIST, controls.aimAssist);   // [C8] touch / gamepad only (assistActive per frame)
   hudAim.energy = controller.energy;   // the triangle shows the split target (same object, updated in place)
 
+  /**
+   * [C67] Workshop loadout of the mech the player drives now (part names of the diagnostics): team deathmatch = the
+   * current loadout choice (offline arenaOptions.choiceLoadouts, network the start payload's accepted ones), else the
+   * active workshop loadout offline / the own payload loadout on the network. null = unknown (names stay empty).
+   */
+  function ownLoadoutNow() {
+    const k = sim.reinforce ? sim.reinforce.choice[sim.playerIndex] : 0;
+    if (isNet) {
+      const own = net?.start?.mechs?.find((m) => m.mech === sim.playerIndex) ?? null;
+      return (k > 0 ? own?.loadouts?.[k - 1] : own?.loadout) ?? null;
+    }
+    if (k > 0) return settings?.arenaOptions?.choiceLoadouts?.[k] ?? null;
+    return playerLoadout(settings, getProgress());
+  }
+
   /** [C9] What the diagnostics show: the real parts of the own mech (health from the sim, names from the active workshop loadout) */
   function bootDiagnostics() {
     const data = hangarDataNow();
     return buildDiagnostics(sim, {
       energy: controller.energy,
-      loadout: !isNet && data ? playerLoadout(settings, getProgress()) : null,
+      loadout: data ? ownLoadoutNow() : null,
       catalog: data?.catalog ?? null,
       partName,
     });
@@ -351,6 +406,9 @@ export async function mountArena({
   let touchView = null;
   let overlay = null;
   let settingsLayer = null;   // [C11] the Settings screen over the pause card
+  let respawn = null;         // [C67] team deathmatch respawn screen (null in other modes)
+  let liftShutter = -1;       // [C67] own lift ride: shutter 0 open .. 1 closed set by the ride (-1 = not riding)
+  let ownDef = sim.player.def;   // [C67 QA] own loadout the cockpit shows (a respawn in another one rebuilds it)
   try {
     input = new InputManager({
       element: inputLayer, keybindings: binds, controls, inputCfg: ARENA_INPUT, layoutCfg: CONTROL_LAYOUT,
@@ -369,17 +427,40 @@ export async function mountArena({
       models,
       cockpit: { style: cockpitStyle, hudLevel: hudLevelOf(controls.hudLevel) },   // [C32]
     });
+    // [C67] team deathmatch: model type / V2 parts of any loadout choice by its balance id (a respawn in another loadout)
+    if (sim.reinforce) view.mechs.setLoadoutModels((id) => { const t = balance.mechs?.[id]?.model; return typeof t === 'string' ? t : null; },
+      (id) => modelPartsOfEntry(balance.mechs?.[id]));
     bootView.attachScene(view, { onChange: onSceneChange });   // [C19] the cockpit model's shutter and cabin lights are the armour now
     hud = new Hud(root, tr, sim, ARENA_HUD, {
       onEnergy: (s, w, m) => { if (!paused && sim.phase === PHASE.PLAYING) controller.setEnergy(s, w, m); },
     });
+    hud.onRefit = (fitIn, fit) => view.setRearLayout(fitIn, fit);   // [C65] the rear view frame keeps clear of the HUD
     // [C16] network: "pilot · lv. N" beside the lock ring while locking / locked onto a human's mech (bots: none)
-    if (isNet) hud.setLockLabels((netSetup?.pilots ?? []).map((p) => (p ? tr('net.lobby.pilot', { name: p.name, level: p.level }) : '')));
+    // [C67] + bots: their call sign "Name [bot]" (offline too)
+    applyLockLabels();
     touchView = new TouchControlsView(root, input.touch.view, input.layout, tr);
     touchView.setVisible(input.touchActive);
+    if (sim.reinforce) {   // [C67] team deathmatch: loadout tiles while the own reinforcement waits (over the spectator)
+      const me = sim.playerIndex;
+      // workshop loadouts of the own choices when known: offline the menu's (arenaOptions.choiceLoadouts), network the
+      // ones the host accepted (start payload, review S4: exactly the choices, in order; choice 0 = the lobby mech)
+      const catalog = hangarDataNow()?.catalog ?? null;
+      let loadouts = settings?.arenaOptions?.choiceLoadouts ?? null;
+      let names = settings?.arenaOptions?.choiceNames ?? null;
+      if (isNet) {
+        const own = net?.start?.mechs?.find((m) => m.mech === me) ?? null;
+        loadouts = [own?.loadout ?? null, ...(own?.loadouts ?? [])];
+        names = loadouts.map((l, k) => (k === 0 ? tr('respawn.active') : savedSlotName(catalog, l)));
+      }
+      const tiles = buildRespawnTiles({ catalog, balance, defs: sim.reinforce.defs[me], loadouts, names });
+      respawn = new RespawnScreen(root, { t: tr, sim, me, tiles, onPick: (k) => { controller.loadoutChoice = k; } });
+    }
     syncHudShown();   // [C39] hidden from the start: no HUD before the shutter opens
     applyHudLevel(hudLevelOf(controls.hudLevel));   // [C32] glass HUD + control targets of the light / clear levels
     hud.setLook(controls);   // [C38] HUD size, crosshair shape / colour
+    // [C65] rear view (settings.controls.rearView, default off): the frame in the HUD root, in the HUD colour
+    view.setRearColor(hud.lookColor);
+    view.setRearView(controls.rearView === true, { root: hud.root, t: tr });
     // [C59] announcer: voice through the arena's ArenaAudio, strips / marks on the HUD (options: settings.audio)
     announcer = new Announcer({ audio, onShow: (id, cls, banner) => hud.alerts.show(id, cls, banner) });
     hud.alerts.setSource(announcer);
@@ -403,7 +484,7 @@ export async function mountArena({
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer
+    for (const part of [respawn, settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer, [C67] respawn
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
     if (sharedAudio) audio.reset(); else audio.dispose();
@@ -437,9 +518,11 @@ export async function mountArena({
       if (k === 'aimAssist') controller.setAimAssist(AIM_ASSIST, next[k]);
       else if (k === 'legsMode') controller.setLegsMode(next[k]);
       else if (k === 'hudLevel') applyHudLevel(hudLevelOf(next[k]));   // [C32] at once, no new arena
+      else if (k === 'rearView') view.setRearView(next[k] === true);   // [C65] at once (also paused: needsDraw below)
       else if (INGAME_SETTINGS.layoutKeys.includes(k)) layoutChanged = true;
     }
     hud.setLook(controls);   // [C38] HUD size, crosshair shape / colour at once (the HUD compares, touches only changes)
+    view.setRearColor(hud.lookColor);   // [C65] the rear view frame follows the crosshair colour
     if (!layoutChanged) return;
     root.classList.toggle('smc-mirror', controls.leftHanded === true);   // HUD panel moves away from the mirrored buttons
     resize();   // touch layout (scale, left-handed, fire buttons) + the view
@@ -453,6 +536,7 @@ export async function mountArena({
     const tier = qualityTier(effectScale());
     view.setHudLevel(level);
     hud.setHudLevel(level, cockpitStyle.glass);
+    view.setRearColor(hud.lookColor);   // [C65] 'cockpit' colour = the glass glow of the level's cockpit
     touchView.setHudLevel(level, { sim, glass: cockpitStyle.glass, tier });
     needsDraw = true;
   }
@@ -524,11 +608,24 @@ export async function mountArena({
   }
 
   /** View, HUD, controller and sounds back to the round start (a new round of the own or the host's simulation) */
+  /** [C16] lock labels: humans "pilot · lv. N" (network), [C67] bots their call sign */
+  function applyLockLabels() {
+    hud.setLockLabels(sim.mechs.map((m, i) => {
+      const p = isNet ? netSetup?.pilots?.[i] : null;
+      if (p) return tr('net.lobby.pilot', { name: p.name, level: p.level });
+      return mechIsBot[i] ? mechNames[i] : '';
+    }));
+  }
+
   function resetRound() {
+    refreshMechNames();   // [C67] the new round's seed picks new call signs
+    applyLockLabels();
     if (decidedResult) { earlierRounds.push(decidedResult); decidedResult = null; }   // [C26] paid at exit, [C33] achievements
     controller.reset(sim.player);
     view.reset();
     hud.reset();
+    respawn?.reset();    // [C67]
+    liftShutter = -1;    // [C67] the boot sequence owns the shutter now
     announcer.reset();   // [C59] queue, cooldowns, rule state of the old round
     announcer.setLive(false);   // [C59] no "Engage." behind the shutter (on again in onBooted)
     audio.reset();
@@ -684,6 +781,7 @@ export async function mountArena({
         partsLegs: s.partsLegs ?? 0, partsTorso: s.partsTorso ?? 0, partsArm: s.partsArm ?? 0,
         partsLost },   // [C33]
       ...(sim.defense ? { defense: defenseResult() } : null),   // [C26] Defense rewards / summary (src/progression/defense.js)
+      ...(sim.reinforce ? { tdm: { ...tdmInfo(), deaths: sim.player.stats.deaths ?? 0 } } : null),   // [C67]
     };
   }
 
@@ -720,13 +818,23 @@ export async function mountArena({
         killer: m.alive ? -1 : m.killer,   // [C20] row index of who destroyed this mech (-1 = standing / unknown)
         winner: i === sim.winnerMech,      // [C20] free for all: the last mech standing
         monsterKills: m.stats.monsterKills ?? 0, monsterDamage: Math.round(m.stats.monsterDamage ?? 0),   // [C26]
-        deaths: m.stats.deaths ?? 0 });
+        // [C67] statistics table: deaths (a round without respawn: the wreck = 1), parts destroyed, accuracy
+        deaths: sim.defense || sim.reinforce ? (m.stats.deaths ?? 0) : (m.alive ? 0 : 1),
+        parts: m.stats.partsDestroyed ?? 0, shots: m.stats.shots ?? 0, hits: m.stats.hits ?? 0 });
     }
     return rows;
   }
 
   /** [C26] Defense scoreboard info for the pause / round-over card: { wave } (null outside Defense) */
   function defenseInfo() { return sim.defense ? { wave: sim.defense.wave } : null; }
+
+  /** [C67] Team deathmatch info for the round-over card / result: reinforcements left per team (null outside TDM) */
+  function tdmInfo() {
+    if (!sim.reinforce) return null;
+    const left = [];
+    for (let team = 0; team < sim.reinforce.teams; team++) left.push(reinforcementsLeft(sim, team));
+    return { left, start: match.tdm?.reinforcements ?? 0, team: sim.player.team };
+  }
 
   function showRoundOver() {
     roundOverShown = true;
@@ -746,6 +854,12 @@ export async function mountArena({
       if (sim.defense) {   // [C26] Defense (single player and network): defenders' scoreboard + the wave reached
         overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
           defense: defenseInfo() });
+      } else if (sim.reinforce) {   // [C67] team deathmatch: per team reinforcements left + kills / deaths per pilot
+        overlay.showRoundOver(sim, { canRestart, note: canRestart || !isNet ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
+          // QA C67: a lost round is the team's (time up / out of reinforcements), not "mech destroyed"
+          tdm: tdmInfo(), loseKey: sim.timedOut ? 'tdm.over.timeLose' : 'tdm.over.lose' });
+      } else if (!isNet && sim.mechs.length > 1 && match.teamMatch) {   // [C67] statistics table offline too (Elimination, FFA)
+        overlay.showRoundOver(sim, { canRestart, scoreboard: scoreboard() });
       } else if (!isNet) overlay.showRoundOver(sim);
       else overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
         loseKey: 'net.over.lose' });
@@ -815,6 +929,8 @@ export async function mountArena({
       const e = ev.list[i];
       view.onEvent(e);
       hud.onEvent(e);
+      // [C67] own lift ride: the cockpit faces the bay with the picked loadout (its def), the shutter closes for the ride
+      if (e.type === EV.LIFT_START && e.a === sim.playerIndex) { controller.reset(sim.player); liftShutter = 1; }
     }
   }
 
@@ -889,7 +1005,11 @@ export async function mountArena({
       // [C20] spectator: the fire / lock buttons (keys via KEYBINDINGS, touch buttons, gamepad) or a tap switch the
       // watched mech; a wreck's command does nothing, so the presses are taken here (not counted twice next frame)
       let spectateDir = 0;
-      if (steering && !sim.player.alive) {
+      // [C67] the respawn screen takes the presses while the own reinforcement waits (tiles: previous / next / confirm)
+      const picking = steering && respawn ? respawn.update(dt, a) : false;
+      if (picking) {
+        if (a.fireLeftPressed || a.fireRightPressed || a.lockPressed) input.consumeTick();
+      } else if (steering && !sim.player.alive) {
         spectateDir = a.fireRightPressed || a.lockPressed || spectateTap ? 1 : a.fireLeftPressed ? -1 : 0;
         if (spectateDir !== 0) input.consumeTick();
       }
@@ -904,6 +1024,20 @@ export async function mountArena({
       const watch = sim.phase === PHASE.PLAYING ? controller.updateSpectate(sim, dt, spectateDir, ARENA_SPECTATE) : -1;
       view.setSpectate(watch);
       hud.setSpectate(watch >= 0 ? mechNames[watch] : null);
+      // [C67 QA] own mech back in another loadout (offline at once, a network client with the snapshot that applies it):
+      // weapon labels, console, glass HUD and the own cockpit arms follow it. Rare (a respawn).
+      if (sim.player.def !== ownDef) {
+        ownDef = sim.player.def;
+        hud.refreshLoadout();
+        view.refreshOwnLoadout();
+        boot.setDiagnostics(bootDiagnostics());   // the systems panel of the shutdown / next boot shows the new parts
+      }
+      if (liftShutter >= 0) {   // [C67] own lift ride: closed, opening over the last TDM_VIEW.shutterOpenSeconds
+        const ride = sim.player.arriving ?? 0;
+        liftShutter = ride > 0 ? Math.min(1, ride / TDM_VIEW.shutterOpenSeconds) : 0;
+        view.setShutter(liftShutter);
+        if (liftShutter <= 0) liftShutter = -1;
+      }
 
       // console levers follow the input (weapon stick = torso motion as a share of the max rate)
       const m = sim.player.def;
@@ -972,6 +1106,7 @@ export async function mountArena({
     settingsLayer.dispose();   // [C11] before the pause card: closes the Settings screen (its window listeners)
     overlay.dispose();
     touchView.dispose();
+    respawn?.dispose();   // [C67]
     hud.dispose();
     announcer.dispose();   // [C59] after the HUD (its onShow targets the HUD)
     view.dispose();

@@ -19,6 +19,7 @@ import { addHeat } from './heat.js';
 import { LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
 import { monsterAimY } from './monsterRef.js';
+import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { pilotOf } from './pilot.js';   // block C16: pilot damage multiplier (never written into the shared weapon)
 
 /**
@@ -107,7 +108,7 @@ function stepMelee(sim, mech, arm, trigger, dt) {
     const dx = o.x - mech.x, dz = o.z - mech.z;
     const d = Math.sqrt(dx * dx + dz * dz);
     if (d > reachR || d >= best || (d > 1e-6 && (dx * fx + dz * fz) / d < w.meleeCos)) continue;
-    best = d; tx = o.x; ty = o.def.aimY; tz = o.z;
+    best = d; tx = o.x; ty = o.def.aimY + groundAt(sim.world.arena, o.x, o.z); tz = o.z;   // [C68]
   }
   const targets = sim.targets;
   for (let i = 0; i < targets.length; i++) {

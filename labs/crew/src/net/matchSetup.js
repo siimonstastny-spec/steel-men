@@ -108,6 +108,26 @@ export function cleanNetLoadout(v) {
 /** Balance mech id of the loadout of mech i */
 export const netMechId = (i) => `${NET_LOADOUT.mechIdPrefix}${i}`;
 
+/** [C67] Balance mech id of saved loadout k (1..maxChoices) of mech i (team deathmatch choices) */
+export const choiceMechId = (i, k) => `${netMechId(i)}${NET_LOADOUT.choiceSeparator}${k}`;
+
+/**
+ * [C67] Saved loadouts from the network (presence `loadouts`, start mechs[i].loadouts): up to NET_LOADOUT.maxChoices
+ * clean shapes (cleanNetLoadout), garbage entries dropped; not an array = [].
+ */
+export function cleanNetLoadouts(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (let i = 0; i < v.length && out.length < NET_LOADOUT.maxChoices; i++) {
+    const l = cleanNetLoadout(v[i]);
+    if (l) out.push(l);
+  }
+  return out;
+}
+
+/** [C67] Is the mode a team deathmatch (reinforcements: every player brings its saved loadouts)? */
+export const isTdmMode = (balance, mode) => modeLimits(balance, mode)?.tdm === true;
+
 /**
  * [C18] Who wears what in a network match: { <balance mech id>: { slot: id } } from a validated start payload (every peer, the
  * host included). Only mechs whose loadout was accepted (they run as netMechId(i)); bots wear nothing. With `cosmeticCatalog`
@@ -116,11 +136,15 @@ export const netMechId = (i) => `${NET_LOADOUT.mechIdPrefix}${i}`;
  */
 export function netCosmetics(start, cosmeticCatalog = null) {
   const out = {};
-  for (const [i, m] of (start?.mechs ?? []).entries()) {
-    const l = m?.loadout;
-    if (!l?.cosmetics) continue;
+  const wear = (id, l) => {
+    if (!l?.cosmetics) return;
     const c = cosmeticCatalog ? repairCosmetics(cosmeticCatalog, l.cosmetics, { faction: l.faction }).cosmetics : cleanCosmeticsShape(l.cosmetics);
-    if (c) out[netMechId(i)] = c;
+    if (c) out[id] = c;
+  };
+  for (const [i, m] of (start?.mechs ?? []).entries()) {
+    wear(netMechId(i), m?.loadout);
+    // [C67] team deathmatch: every accepted saved loadout wears its own (choice ids as startBalance builds them; review S5)
+    if (Array.isArray(m?.loadouts)) m.loadouts.forEach((l, k) => wear(choiceMechId(i, k + 1), l));
   }
   return out;
 }
@@ -144,23 +168,39 @@ export function acceptLoadout(catalog, raw) {
  * accepted loadout gets the pilot's pilotMods (convert.js buildBalancePatch). pilots = null (option "no pilot bonuses") or no
  * progression = no bonuses. A human without an accepted loadout gets its bonus through withDefaultPilotMechs (planMatch,
  * startBalance); bots never.
- * @returns {{ balance: object, mechIds: (string|null)[] }}  mechIds[i] = balance mech id of mech i, null = default
+ * [C67] choices[i] = saved loadouts of mech i (team deathmatch; null / [] = none): each accepted one becomes
+ * choiceMechId(i, k) (k = 1.. in list order, rejected ones leave no gap), with the same pilot bonus.
+ * @returns {{ balance: object, mechIds: (string|null)[], choiceIds: string[][] }}  mechIds[i] = balance mech id of mech
+ *   i, null = default; choiceIds[i] = balance mech ids of its accepted saved loadouts
  */
-export function loadoutBalance(balance, catalog, loadouts, pilots = null, progression = null) {
+export function loadoutBalance(balance, catalog, loadouts, pilots = null, progression = null, choices = null) {
   const entries = [];
+  const choiceIds = loadouts.map(() => []);
+  const choiceSrc = loadouts.map(() => []);   // [C67] index into choices[i] of each choice id (review S4)
   if (catalog) {
     for (let i = 0; i < loadouts.length; i++) {
-      const l = acceptLoadout(catalog, loadouts[i]);
-      if (!l) continue;
       const pilot = pilots && progression ? acceptPilot(progression, pilots[i]) : null;
-      entries.push(pilot ? { id: netMechId(i), loadout: l, pilot } : { id: netMechId(i), loadout: l });
+      const add = (id, raw) => {
+        const l = acceptLoadout(catalog, raw);
+        if (!l) return false;
+        entries.push(pilot ? { id, loadout: l, pilot } : { id, loadout: l });
+        return true;
+      };
+      add(netMechId(i), loadouts[i]);
+      const list = Array.isArray(choices?.[i]) ? choices[i] : [];
+      for (let k = 0; k < list.length && choiceIds[i].length < NET_LOADOUT.maxChoices; k++) {
+        const id = choiceMechId(i, choiceIds[i].length + 1);
+        if (add(id, list[k])) { choiceIds[i].push(id); choiceSrc[i].push(k); }
+      }
     }
   }
-  if (entries.length === 0) return { balance, mechIds: loadouts.map(() => null) };
+  if (entries.length === 0) return { balance, mechIds: loadouts.map(() => null), choiceIds, choiceSrc };
   const { patch } = buildBalancePatch(catalog, entries, progression);
   return {
     balance: mergeBalancePatch(balance, patch),
     mechIds: loadouts.map((_, i) => (patch.mechs[netMechId(i)] ? netMechId(i) : null)),
+    choiceIds: choiceIds.map((ids) => ids.filter((id) => patch.mechs[id])),
+    choiceSrc: choiceSrc.map((src, i) => src.filter((_, k) => patch.mechs[choiceIds[i][k]])),
   };
 }
 
@@ -189,7 +229,7 @@ function withDefaultPilotMechs(lb, pilots, progression, resolve) {
     if (mechIds === lb.mechIds) mechIds = [...lb.mechIds];
     mechIds[i] = netMechId(i);
   }
-  return { balance, mechIds };
+  return { balance, mechIds, choiceIds: lb.choiceIds };   // [C67] saved loadouts unchanged (they carry their pilot)
 }
 
 /** Team of a slot (0 = A, 1 = B) */
@@ -221,6 +261,42 @@ export const isSlotList = (st) => isFfa(st) || isCoop(st);
 
 /** [C20] Is the slot active in the lobby state / start payload (teams: sizes per team; free for all / co-op: 1..players) */
 export const lobbySlotActive = (st, slot) => (isSlotList(st) ? slot >= 1 && slot <= st.players : slotActive(slot, st.sizes));
+
+/**
+ * [C67] Mechs per team of a team format (both teams always equal, PLAN kap. 1 2026-12-11): bots on ("fill up to the
+ * maximum") = the larger of the two team sizes; bots off = the larger human count (the smaller team gets bots). Humans
+ * per team = seated players (slots with a peer). Free for all / co-op: null (no teams).
+ */
+export function teamTarget(st) {
+  if (isSlotList(st)) return null;
+  if (fillsBots(st)) return Math.max(st.sizes[0], st.sizes[1]);
+  const humans = [0, 0];
+  for (const s of st.slots ?? []) if (s?.peerId) humans[slotTeam(s.slot)]++;
+  return Math.max(humans[0], humans[1]);
+}
+
+/**
+ * [C67] Slots that will be bots in a team format: per team the lowest free slots until the team has teamTarget mechs
+ * (humans first). Their spawn index (slotInTeam) stays below the target, so within the arena's team size. Free for all /
+ * co-op: the free active slots when bots are on (as before), else none.
+ */
+export function lobbyBotSlots(st) {
+  const out = new Set();
+  const free = (slot) => !st.slots?.[slot - 1]?.peerId;
+  if (isSlotList(st)) {
+    if (fillsBots(st)) for (let slot = 1; slot <= NET_LOBBY.slots; slot++) if (lobbySlotActive(st, slot) && free(slot)) out.add(slot);
+    return out;
+  }
+  const target = teamTarget(st);
+  for (let team = 0; team < 2; team++) {
+    let have = 0;
+    for (let slot = 1; slot <= NET_LOBBY.slots; slot++) if (slotTeam(slot) === team && !free(slot)) have++;
+    for (let slot = 1; slot <= NET_LOBBY.slots && have < target; slot++) {
+      if (slotTeam(slot) === team && free(slot)) { out.add(slot); have++; }
+    }
+  }
+  return out;
+}
 
 /** [C20] Number of active slots (teams: a + b; free for all / co-op: players) */
 export const lobbyActiveCount = (st) => (isSlotList(st) ? st.players : st.sizes[0] + st.sizes[1]);
@@ -259,6 +335,11 @@ export function maxTeamSize(balance, mode, arenaData) {
   const m = balance.modes?.[mode];
   if (!m) return 0;
   const spawns = arenaData?.teamSpawns;
+  if (modeLimits(balance, mode)?.tdm) {   // [C67] team deathmatch: bunkers of team A and B (world.js checks their bays)
+    const b = Array.isArray(arenaData?.bunkers) ? arenaData.bunkers : [];
+    const has = (t) => b.some((x) => x?.team === t);
+    return has(0) && has(1) ? Math.min(m.maxTeamSize ?? 0, NET_LOBBY.teamSlots) : 0;
+  }
   const perTeam = zoneCount(arenaData) > 0 ? ARENA_SPAWN.maxPerZone
     : Array.isArray(spawns) && spawns.length >= 2 ? Math.min(spawns[0]?.length ?? 0, spawns[1]?.length ?? 0) : 0;
   return Math.min(m.maxTeamSize ?? 0, perTeam, NET_LOBBY.teamSlots);
@@ -304,7 +385,9 @@ export function arenaChoiceLimits(balance, mode, arenaDataList) {
 function slotOrder(lobby, hostSlot) {
   const order = [];
   const bots = fillsBots(lobby);
-  const use = (slot) => lobbySlotActive(lobby, slot) && (bots || !!lobby.slots[slot - 1]?.peerId);   // [C20] bots off
+  const teamBots = isSlotList(lobby) ? null : lobbyBotSlots(lobby);   // [C67] team formats: balanced teams
+  const use = teamBots ? (slot) => !!lobby.slots[slot - 1]?.peerId || teamBots.has(slot)
+    : (slot) => lobbySlotActive(lobby, slot) && (bots || !!lobby.slots[slot - 1]?.peerId);   // [C20] bots off
   if (hostSlot && use(hostSlot)) order.push(hostSlot);
   for (let slot = 1; slot <= NET_LOBBY.slots; slot++) {
     if (slot !== hostSlot && use(slot)) order.push(slot);
@@ -317,8 +400,10 @@ function slotOrder(lobby, hostSlot) {
  * (mechs: [{ team, spawn, ai: true, mech? }]; mechIds[i] = balance mech of mech i (loadoutBalance), missing / null =
  * the mode's default per team) + the AI difficulty. [C20] ffa: mech i = team i, spawn i. [C26] format 'coop': team 0,
  * spawn i (the `ffa` argument may be a format string; true = 'ffa').
+ * [C67] tdm = { bots: bool[], choiceIds: string[][] } (team deathmatch, else null): a bot picks its loadout in the
+ * simulation (autoChoice), a human gets choices [its mech, ...the balance ids of its accepted saved loadouts].
  */
-export function matchOptions(slots, difficulty, mechIds = null, ffa = false) {
+export function matchOptions(slots, difficulty, mechIds = null, ffa = false, tdm = null) {
   const format = ffa === true ? MATCH_FORMAT.FFA : ffa;
   return {
     difficulty,
@@ -327,6 +412,10 @@ export function matchOptions(slots, difficulty, mechIds = null, ffa = false) {
         : format === MATCH_FORMAT.COOP ? { team: 0, spawn: i, ai: true }
           : { team: slotTeam(slot), spawn: slotInTeam(slot), ai: true };
       if (typeof mechIds?.[i] === 'string') e.mech = mechIds[i];
+      if (tdm) {   // choices[0] stands for the mech itself (match.js cleanChoices)
+        if (tdm.bots?.[i]) e.autoChoice = true;
+        else e.choices = [null, ...(tdm.choiceIds?.[i] ?? [])];
+      }
       return e;
     }),
   };
@@ -349,7 +438,7 @@ export function matchOptions(slots, difficulty, mechIds = null, ffa = false) {
  *   | { ok: false, error }}  balance = the base balance + the accepted loadouts (the match runs on it)
  */
 export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, loadoutOf = null, arena = null, pilotOf = null,
-  progression = null } = {}) {
+  progression = null, loadoutsOf = null } = {}) {   // [C67] loadoutsOf: (peerId) => raw saved loadouts (team deathmatch)
   if (!NET_LOBBY.netModes.includes(lobby.mode) || !balance.modes?.[lobby.mode]) return { ok: false, error: SETUP_ERROR.mode };
   const ffa = isFfa(lobby);
   const coop = isCoop(lobby);   // [C26]
@@ -370,12 +459,11 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
   const order = slotOrder(lobby, hostSlot);
   const peerOf = (slot) => lobby.slots[slot - 1]?.peerId ?? null;
   if (!order.some(peerOf)) return { ok: false, error: SETUP_ERROR.noPlayers };
-  if (!fillsBots(lobby)) {   // [C20] only the humans play
-    if (list && order.length < Math.max(minSlotPlayers(lobby.format), lim.minMechs)) return { ok: false, error: SETUP_ERROR.needPlayers };
-    if (!list && (!order.some((s) => slotTeam(s) === 0) || !order.some((s) => slotTeam(s) === 1))) {
-      return { ok: false, error: SETUP_ERROR.teamEmpty };
-    }
+  // [C20] only the humans play; [C67] teams are balanced with bots, so a team without a human is fine
+  if (!fillsBots(lobby) && list && order.length < Math.max(minSlotPlayers(lobby.format), lim.minMechs)) {
+    return { ok: false, error: SETUP_ERROR.needPlayers };
   }
+  if (!list && teamTarget(lobby) > maxTeamSize(balance, lobby.mode, arenaData)) return { ok: false, error: SETUP_ERROR.teamSize };
   const raw = order.map((slot) => (peerOf(slot) && loadoutOf ? acceptLoadout(catalog, loadoutOf(peerOf(slot))) : null));
   // [C16] pilots of the humans (bots none); their bonuses only with the lobby option on. Without progression data the host
   // cannot check them: no pilots at all and pilotBonus false in the payload (else a client with data would build bonuses the
@@ -383,17 +471,22 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
   const pilots = order.map((slot) => (peerOf(slot) && pilotOf && progression ? acceptPilot(progression, pilotOf(peerOf(slot))) : null));
   const pilotBonus = pilotBonusOn(lobby) && !!progression;
   const bonusPilots = pilotBonus ? pilots : null;
-  const lbLoadouts = loadoutBalance(balance, catalog, raw, bonusPilots, progression);
+  // [C67] team deathmatch: every human's saved loadouts (checked like the active one; bots none, they pick in the sim)
+  const tdm = lim.tdm;
+  const rawChoices = order.map((slot) => (tdm && peerOf(slot) && loadoutsOf && catalog
+    ? cleanNetLoadouts(loadoutsOf(peerOf(slot))).map((l) => acceptLoadout(catalog, l)).filter(Boolean) : []));
+  const lbLoadouts = loadoutBalance(balance, catalog, raw, bonusPilots, progression, rawChoices);
+  const tdmOf = (ids) => (tdm ? { bots: order.map((slot) => !peerOf(slot)), choiceIds: ids } : null);
   // [C29a] the round's map: must be one of the mode's (resolveMatch falls back to the default for any other)
   const arenaId = typeof arena === 'string' && arena !== RANDOM_ARENA ? arena
     : (typeof lobby.arena === 'string' && lobby.arena !== RANDOM_ARENA ? lobby.arena : null);
-  const resolveWith = (b, ids) => {
-    const options = matchOptions(order, lobby.difficulty, ids, lobby.format);
+  const resolveWith = (b, ids, choiceIds = lbLoadouts.choiceIds) => {
+    const options = matchOptions(order, lobby.difficulty, ids, lobby.format, tdmOf(choiceIds));
     if (arenaId) options.arena = arenaId;
     return resolveMatch(b, lobby.mode, options);
   };
   const lb = withDefaultPilotMechs(lbLoadouts, bonusPilots, progression, resolveWith);   // [C16] default mech + pilot bonus
-  const match = resolveWith(lb.balance, lb.mechIds);
+  const match = resolveWith(lb.balance, lb.mechIds, lb.choiceIds);
   if (arenaId && match.arena !== arenaId) return { ok: false, error: SETUP_ERROR.arena };
   if (!matchFits(match, lobby.format, order.length)) {
     return { ok: false, error: list ? SETUP_ERROR.players : SETUP_ERROR.teamSize };
@@ -401,8 +494,12 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
   const mechs = order.map((slot, mech) => {
     const s = lobby.slots[slot - 1];
     const peerId = s?.peerId ?? null;
+    // [C67] loadouts = the accepted saved loadouts in choice order (choices 1..; only those that built a mech)
+    // (review S4: exactly the ones that built a choice, in choice order - choiceSrc - not the first N)
+    const loadouts = rawChoices[mech].length > 0 ? (lbLoadouts.choiceSrc?.[mech] ?? []).map((k) => rawChoices[mech][k]) : null;
     return { mech, slot, team: mechTeam(lobby.format, slot, mech), peerId, name: peerId ? s.name : '', bot: !peerId,
-      host: peerId === hostId, loadout: lbLoadouts.mechIds[mech] ? raw[mech] : null, pilot: pilots[mech] };
+      host: peerId === hostId, loadout: lbLoadouts.mechIds[mech] ? raw[mech] : null, pilot: pilots[mech],
+      ...(loadouts && loadouts.length > 0 ? { loadouts } : {}) };
   });
   return { ok: true, match, balance: lb.balance, mechs, pilotBonus };
 }
@@ -425,12 +522,27 @@ function matchFits(match, format, count) {
  */
 export function startBalance(balance, catalog, start, progression = null) {
   const pilots = pilotBonusOn(start) ? start.mechs.map((m) => m.pilot ?? null) : null;   // [C16] pilots
-  const lb = loadoutBalance(balance, catalog, start.mechs.map((m) => m.loadout), pilots, progression);
+  const lb = loadoutBalance(balance, catalog, start.mechs.map((m) => m.loadout), pilots, progression,
+    start.mechs.map((m) => m.loadouts ?? null));   // [C67] saved loadouts (team deathmatch)
   // [C16] humans without a loadout: the default mech's copy with their bonus, resolved exactly as planMatch / matchFromStart
   const resolve = (b, ids) => (b.modes?.[start.mode] ? resolveMatch(b, start.mode, {
-    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, ids, start.format), arena: start.arena }) : null);
+    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, ids, start.format, startTdm(b, start, lb.choiceIds)),
+    arena: start.arena }) : null);
   return withDefaultPilotMechs(lb, pilots, progression, resolve).balance;
 }
+
+/** [C67] matchOptions' team-deathmatch part of a start payload (null = not a team deathmatch) */
+function startTdm(balance, start, choiceIds) {
+  return isTdmMode(balance, start.mode) ? { bots: start.mechs.map((m) => m.bot === true), choiceIds } : null;
+}
+
+/** [C67] Balance ids of the saved loadouts of every mech of a start payload, as startBalance built them */
+const startChoiceIds = (balance, start) => start.mechs.map((m, i) => {
+  const ids = [];
+  const n = Array.isArray(m.loadouts) ? m.loadouts.length : 0;
+  for (let k = 1; k <= n; k++) if (balance.mechs?.[choiceMechId(i, k)]) ids.push(choiceMechId(i, k));
+  return ids;
+});
 
 /**
  * Client: the match of a validated start payload (readStartPayload), resolved exactly as the host did (same roster
@@ -442,7 +554,8 @@ export function matchFromStart(balance, start) {
   // a loadout mech or [C16] the default mech's copy with the pilot's bonus (startBalance builds both as netMechId(i))
   const mechIds = start.mechs.map((m, i) => (balance.mechs?.[netMechId(i)] ? netMechId(i) : null));
   const match = resolveMatch(balance, start.mode, {
-    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds, start.format), arena: start.arena });
+    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds, start.format,
+      startTdm(balance, start, startChoiceIds(balance, start))), arena: start.arena });   // [C67]
   return matchFits(match, start.format, start.mechs.length) && match.arena === start.arena ? match : null;
 }
 
@@ -479,7 +592,8 @@ export function startPayload({ seed, round = 1, lobby, plan, dataHash, hostId })
     // [C16] false = "no pilot bonuses" or a host without progression data (nobody gets pilotMods); planMatch decides it
     pilotBonus: typeof plan.pilotBonus === 'boolean' ? plan.pilotBonus : pilotBonusOn(lobby),
     mechs: plan.mechs.map((m) => ({ mech: m.mech, slot: m.slot, peerId: m.peerId, name: m.name, loadout: m.loadout ?? null,
-      pilot: m.pilot ?? null })),      // [C16] { name, level, skills } | null (bots)
+      pilot: m.pilot ?? null,          // [C16] { name, level, skills } | null (bots)
+      ...(Array.isArray(m.loadouts) && m.loadouts.length > 0 ? { loadouts: m.loadouts } : {}) })),   // [C67] saved loadouts
     dataHash,
     hostId,
   };
@@ -514,26 +628,43 @@ export function readStartPayload(p) {
   const shape = { format, players, sizes };
   // bots off: at least 2 / one per team (matchFromStart checks teams) / [C26] co-op 1
   const minMechs = list ? minSlotPlayers(format) : MATCH_TEAMS;
-  if (!Array.isArray(p.mechs) || p.mechs.length > players || (p.bots ? p.mechs.length !== players : p.mechs.length < minMechs)) {
+  // [C67] teams: both teams equally big (bots balance them), bots on = max(sizes) per team, slots below that size
+  const teamCap = Math.max(sizes[0], sizes[1]);
+  if (!Array.isArray(p.mechs)) return null;
+  if (list ? p.mechs.length > players || (p.bots ? p.mechs.length !== players : p.mechs.length < minMechs)
+    : p.mechs.length % 2 !== 0 || p.mechs.length < minMechs || p.mechs.length > 2 * teamCap
+      || (p.bots && p.mechs.length !== 2 * teamCap)) {
     return null;
   }
+  const perTeam = [0, 0];
   const mechs = [];
   const seen = new Set();
   for (let i = 0; i < p.mechs.length; i++) {
     const m = p.mechs[i];
     if (!plainObject(m) || m.mech !== i) return null;
     const slot = cleanInt(m.slot, 1, NET_LOBBY.slots, 0);
-    if (!slot || seen.has(slot) || !lobbySlotActive(shape, slot)) return null;
+    if (!slot || seen.has(slot)) return null;
+    if (list ? !lobbySlotActive(shape, slot) : slotInTeam(slot) >= teamCap) return null;   // [C67] teams: any slot below the cap
     seen.add(slot);
+    if (!list) perTeam[slotTeam(slot)]++;
     const peerId = m.peerId === null ? null : cleanPeerId(m.peerId);
     if (m.peerId !== null && !peerId) return null;
-    if (!p.bots && !peerId) return null;   // bots off: every mech starts as a human
+    if (list && !p.bots && !peerId) return null;   // bots off: every mech starts as a human ([C67] teams: bots balance them)
     const loadout = m.loadout == null ? null : cleanNetLoadout(m.loadout);
     if ((m.loadout != null && !loadout) || (loadout && !peerId)) return null;   // garbage / a bot with a loadout
     // [C16] pilot shape (cleanNetPilot: bad points dropped, never the payload); a bot has none
     const pilot = peerId && m.pilot != null ? cleanNetPilot(m.pilot) : null;
-    mechs.push({ mech: i, slot, team: mechTeam(format, slot, i), peerId, name: cleanName(m.name), bot: !peerId, loadout, pilot });
+    // [C67] saved loadouts (team deathmatch): an array of clean loadouts of a human, every entry valid, at most maxChoices
+    let loadouts = null;
+    if (m.loadouts != null) {
+      if (!peerId || !Array.isArray(m.loadouts) || m.loadouts.length > NET_LOADOUT.maxChoices) return null;
+      loadouts = cleanNetLoadouts(m.loadouts);
+      if (loadouts.length !== m.loadouts.length) return null;
+    }
+    mechs.push({ mech: i, slot, team: mechTeam(format, slot, i), peerId, name: cleanName(m.name), bot: !peerId, loadout, pilot,
+      loadouts });
   }
+  if (!list && perTeam[0] !== perTeam[1]) return null;   // [C67] teams always even
   return {
     v: p.v, round: cleanInt(p.round, 0, NET_LOBBY.maxRound, 1), seed: p.seed, mode, arena, difficulty, sizes,
     format, players, bots: p.bots, pilotBonus: p.pilotBonus, mechs, dataHash: p.dataHash, hostId,

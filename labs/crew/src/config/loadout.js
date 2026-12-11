@@ -37,7 +37,7 @@ export const PART_ID_SEPARATOR = '.';
 
 /** Player progress saved in the profile (Profile.js, section `progress`) */
 export const PROGRESS_LIMITS = Object.freeze({
-  saveSlots: 3,                    // saved loadouts
+  saveSlots: 6,                    // saved loadouts ([C66] 3 -> 6; an old profile gets empty slots, see Profile.js cleanProgress)
   maxCredits: 1_000_000,
   maxTier: 9,
   maxOwned: 400,                   // ids in `owned`
@@ -46,6 +46,7 @@ export const PROGRESS_LIMITS = Object.freeze({
   idPattern: /^[A-Za-z0-9_.:-]{1,48}$/,
   factionPattern: /^[A-Z]$/,       // race letters of the RTS (X Y Z W)
   namePattern: /^[^<>]{0,24}$/,    // name of a saved slot
+  nameMaxLength: 24,               // [C66] maxlength of the name field in the workshop (= the {0,24} of namePattern)
 });
 
 export const PROGRESS_DEFAULTS = Object.freeze({

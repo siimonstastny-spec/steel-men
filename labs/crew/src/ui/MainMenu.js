@@ -30,7 +30,12 @@ import { HangarScreen } from './HangarScreen.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { WorkshopScreen } from './WorkshopScreen.js';
 import { NetScreen } from './NetScreen.js';   // [C7]
-import { factionName } from './HangarFormat.js';
+import { factionName, savedLoadoutName } from './HangarFormat.js';
+import { validateLoadout } from '../loadout/loadout.js';   // [C67] saved slots as respawn choices
+import { buildBalancePatch } from '../loadout/convert.js';
+import { LOADOUT_IDS } from '../config/loadout.js';
+import { cleanCosmeticsShape } from '../cosmetics/shape.js';    // [C67] cosmetics of the saved loadouts (review S5)
+import { repairCosmetics } from '../cosmetics/loadout.js';
 import { PilotCreateScreen } from './PilotCreateScreen.js';   // [C14]
 import { PilotSkillsScreen } from './PilotSkillsScreen.js';   // [C16]
 import { PilotsScreen } from './PilotsScreen.js';             // [C14]
@@ -64,6 +69,48 @@ const DEFENSE_MODE = 'defense';
 function defenseAllies(setup) {
   const r = ARENA_MENU.allies;
   return Number.isInteger(setup?.allies) ? Math.min(r.max, Math.max(r.min, setup.allies)) : r.default;
+}
+
+/** [C67] balance.modes id of the team deathmatch (reinforcements, respawn by lift) */
+const TDM_MODE = 'tdm';
+/** [C67] Balance id of saved slot i as a respawn choice (crew_player_s1..) */
+const tdmChoiceId = (i) => `${LOADOUT_IDS.playerMech}_s${i + 1}`;
+
+/**
+ * [C67] Team deathmatch session: team size = the saved bot allies + the player (the allies row of the battle screen),
+ * difficulty, and the valid saved workshop slots as loadout choices of a respawn (balance patch entries crew_player_s<n>,
+ * options.playerChoices; choiceLoadouts / choiceNames feed the respawn screen tiles, choice 0 = the active loadout).
+ */
+function withTdmChoices(session, catalog, progress, setup, cosmetics = null) {
+  const opts = { ...session.arenaOptions, teamSize: defenseAllies(setup) + 1, difficulty: setup.difficulty };
+  const entries = [];
+  const loadouts = [activeUsable(progress, catalog) ? progress.active : null];
+  const names = [t('respawn.active')];
+  (progress.slots ?? []).forEach((s, i) => {
+    if (!s || !validateLoadout(catalog, s, { owned: progress.owned }).ok) return;
+    entries.push({ id: tdmChoiceId(i), loadout: s });
+    loadouts.push(s);
+    names.push(savedLoadoutName(catalog, s, i));
+  });
+  const { patch } = buildBalancePatch(catalog, entries);
+  const ids = entries.map((e) => e.id).filter((id) => patch.mechs[id]);
+  if (ids.length > 0) {
+    const base = opts.balancePatch ?? { mechs: {}, weapons: {} };
+    opts.balancePatch = { mechs: { ...base.mechs, ...patch.mechs }, weapons: { ...base.weapons, ...patch.weapons } };
+    opts.playerChoices = ids;
+  }
+  // tiles line up with the choices only when every slot built (a skipped one would shift them): else names / roles from data
+  if (ids.length === entries.length) { opts.choiceLoadouts = loadouts; opts.choiceNames = names; }
+  // review S5: each saved loadout wears its own cosmetics (the view looks them up by the mech's current balance id)
+  const worn = { ...(opts.cosmetics ?? {}) };
+  for (const e of entries) {
+    if (!patch.mechs[e.id] || !e.loadout.cosmetics) continue;
+    const c = cosmetics ? repairCosmetics(cosmetics, e.loadout.cosmetics, { faction: e.loadout.faction }).cosmetics
+      : cleanCosmeticsShape(e.loadout.cosmetics);
+    if (c) worn[e.id] = c;
+  }
+  if (Object.keys(worn).length > 0) opts.cosmetics = worn;
+  return { ...session, arenaOptions: opts };
 }
 
 export class MainMenu {
@@ -303,6 +350,9 @@ export class MainMenu {
     if (session.arenaMode === DEFENSE_MODE) {   // [C26] Defense: bot allies 0..3 + the monsters' difficulty
       session.arenaOptions = { ...session.arenaOptions, allies: defenseAllies(setup), difficulty: setup.difficulty };
     }
+    if (session.arenaMode === TDM_MODE) Object.assign(session, withTdmChoices(session, d.catalog, progress, setup, d.cosmetics));   // [C67]
+    // [C67] free battle Elimination: teams always even (bot allies beside the player, match.js balancedRoster)
+    if (session.arenaMode === 'duel') session.arenaOptions = { ...session.arenaOptions, balanceTeams: true };
     // [C29a] a mode with a map choice: always a concrete map - "random" is decided here, on every start from the menu
     // (outside the simulation; a restart from the pause keeps the arena's map); bots capped by that map's spawns
     if (hasArenaChoice(d.balance, session.arenaMode)) {
@@ -379,6 +429,7 @@ export class MainMenu {
     const choice = (attr, value, on, label) => `<button class="faction ${on ? 'on' : ''}" data-${attr}="${value}"><b>${label}</b></button>`;
     const duel = s.mode === 'duel';
     const defense = s.mode === DEFENSE_MODE;   // [C26] bot allies + difficulty (of the monsters)
+    const tdm = s.mode === TDM_MODE;           // [C67] team size (= the allies setting + the player) + difficulty
     const range = (r) => Array.from({ length: r.max - r.min + 1 }, (_, i) => r.min + i);
     const allies = defenseAllies(s);
     // [C29a] bots: the menu range, capped by the chosen map(s) once their data is loaded (random: the smallest of the mode)
@@ -392,14 +443,14 @@ export class MainMenu {
       <div class="row-label">${t('menu.mode')}</div>
       <div class="factions battle-choices">${A.modes.map((m) => choice('mode', m, m === s.mode, t(`menu.mode.${m}`))).join('')}</div>
       ${this.#mapRowHtml(s, choice)}
-      <div ${duel || defense ? '' : 'hidden'}>
+      <div ${duel || defense || tdm ? '' : 'hidden'}>
         <div ${duel ? '' : 'hidden'}>
           <div class="row-label">${t('menu.enemies')}</div>
           <div class="factions battle-choices">${range(enemyRange).map((n) => choice('enemies', n, n === enemies, n)).join('')}</div>
         </div>
-        <div ${defense ? '' : 'hidden'}>
-          <div class="row-label">${t('menu.allies')}</div>
-          <div class="factions battle-choices">${range(A.allies).map((n) => choice('allies', n, n === allies, n)).join('')}</div>
+        <div ${defense || tdm ? '' : 'hidden'}>
+          <div class="row-label">${t(tdm ? 'tdm.menu.teamSize' : 'menu.allies')}</div>
+          <div class="factions battle-choices">${range(A.allies).map((n) => choice('allies', n, n === allies, tdm ? n + 1 : n)).join('')}</div>
         </div>
         <div class="row-label">${t('menu.difficulty')}</div>
         <div class="factions battle-choices">${A.difficulties.map((d) => choice('difficulty', d, d === s.difficulty, t(`menu.difficulty.${d}`))).join('')}</div>

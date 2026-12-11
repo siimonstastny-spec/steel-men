@@ -103,6 +103,41 @@ export const ARENA_AI = {
   energyAttackBelowHeat: 0.5,  // engaging: attack energy split below this heat share, balanced above
   threatMemorySeconds: 3,      // [C20] free for all: a mech that hit the bot this recently ...
   threatDistanceShare: 0.5,    // ... counts as this much nearer when the bot picks its target (most dangerous first)
+  seedTickMix: 0x85ebca6b,     // [C69] team deathmatch: the tick of a lift arrival mixed into the brain rng (another exit
+                               // and other choices after every respawn; tick 0 = round start = the seed as before)
+  // [C69] team deathmatch (src/ai/bunkerNav.js, MechBrain): leaving the bunker after the lift, other teams' doorways
+  tdm: {
+    exitIn: 6,                 // inside waypoint this far in front of the doorway (m, from the barrier centre inwards)
+    exitStep: 2,               // the outside point is searched outwards in steps of this (m) ...
+    exitMinOut: 4,             // ... from this far past the doorway ...
+    exitMaxOut: 60,            // ... up to this far: the first point on the terrain (ramp climbed) clear of obstacles
+    exitClearOut: 4,           // ... plus this (m; the mech walks fully off the ramp)
+    exitOpenMargin: 4,         // bunker without barriers (tdm_test): outside point this far past its outermost bay platform
+    exitAlignShare: 0.4,       // inside the hall: heads for the inside waypoint until this share of the doorway half
+                               // width off its axis (then straight out through the doorway)
+    exitDoneSlack: 2,          // the exit is done this close (m, along the doorway axis) to the outside point
+    exitMaxSeconds: 30,        // safety: gives up leaving after this long (then the usual behaviour)
+    exitRandomShare: 0.3,      // share of exits picked at random (brain rng) instead of the best scored one
+    exitEnemyPenalty: 40,      // m added to an exit's score per enemy near its outside point (a guarded doorway) ...
+    exitEnemyRadius: 35,       // ... within this many metres
+    exitStuckSeconds: 2.5,     // leaving: less than stuckDistance in this long = stuck -> another exit
+    campRadius: 26,            // [QA 2026-12-11] zone of another team's doorway (m round the barrier centre; covers its ramp)
+    openCampMargin: 10,        // bunker without barriers: zone = its outermost platform + this
+    campMaxSeconds: 5,         // a bot may stay in another team's doorway zone this long ...
+    campDecay: 1,              // ... (the time runs back at this rate outside, so stepping in and out does not reset it)
+    campAvoidSeconds: 15,      // ... then leaves it and keeps out of it this long
+    campAvoidMargin: 6,        // ... keeping this many metres more than the zone radius
+    campLeaveExtra: 4,         // ... walking out radially to this many metres past that (review C69: shortest way out)
+    groundEps: 0.05,           // ground within this of 0 counts as the terrain (m)
+    // [C69, coordinator 2026-12-11] a bot without a target patrols instead of standing (bunkerNav.js patrolPoint)
+    patrolCenterShare: 0.35,   // random point within this share of the arena half round its centre ...
+    patrolEnemyShare: 0.5,     // ... or (this share of the picks) a point between the centre and another team's outside point
+    patrolMidRange: [0.3, 0.65],   // ... at this share of the way from the centre (never in a doorway zone)
+    patrolTries: 16,           // draws until a clear point (else the outside point of an own exit; QA verify-c69)
+    patrolArrive: 8,           // a patrol point this close is reached -> the next one
+    patrolMaxSeconds: 25,      // a new patrol point at the latest after this long (blocked way)
+    counterMemoryMax: 4,       // loadout counter pick: at most this many killers remembered (data memory is clamped)
+  },
 };
 
 /**
@@ -543,6 +578,11 @@ export const ARENA_HUD = {
   // keep only the type of the balance weapon they were derived from; unknown types use weaponLabelFallback
   weaponLabelByType: Object.freeze({ rapid: 'autocannon', projectile: 'cannon', missile: 'missiles', melee: 'fist', laser: 'laser' }),
   weaponLabelFallback: 'cannon',
+  // [C70] the label is the arm part's name (HangarFormat weaponPartName); longer names are cut with an ellipsis per place
+  // (characters; ammo count comes after it). frame = DOM boxes (CSS ellipsis cuts too), glass = canvas glass HUD, console = instruments
+  weaponNameMaxChars: Object.freeze({ frame: 18, glass: 14, console: 14 }),
+  // [C70] generic arm parts whose set name is no weapon name (Basic.arm): the label is the weapon type's name instead
+  weaponNameFromTypeSets: Object.freeze(['Basic']),
   beamRepeatSeconds: 0.4,     // laser beam hits (every tick): hit marker / damage flash / arc / zone label at most this often
   lockTapMarginPx: 18,        // a tap this close around an enemy marker locks it (touch)
   lockRingSteps: 20,          // lock progress ring quantised to this many steps (fewer style writes)

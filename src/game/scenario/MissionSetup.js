@@ -243,7 +243,11 @@ export function scenarioPlacementJobs(world, def, ctx = {}) {
     if (!side) continue;
     const point = resolvePoints(map, def, h.at ?? 'start', side)[0];
     if (!point) { console.error(`[scenario] hero ${slot}: no point "${h.at ?? 'start'}"`); continue; }
-    const heroJobs = unitJobs(world, side.team, side.race, { unit: 'crew', n: 1, hero: slot }, point, { hero: slot, data });
+    // [HM4] the hero's character (same rule as Hero.js: mission heroes.<slot>.character, else the campaign's heroes.<slot>) and its
+    // model from characters.json (none = the ordinary crew figure); the figure is visual only, nothing in the simulation reads it
+    const charId = h.character ?? data.campaign?.heroes?.[slot] ?? slot;
+    const heroChar = { charId, model: data.characters?.[charId]?.model ?? null, slot };
+    const heroJobs = unitJobs(world, side.team, side.race, { unit: 'crew', n: 1, hero: slot }, point, { hero: slot, data, heroChar });
     const job = heroJobs[0];
     if (!job) continue;
     jobs.push({

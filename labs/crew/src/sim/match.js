@@ -24,8 +24,27 @@
 // entries; without it the player + `allies` bots (options.allies, else the mode's) with the mode's allyMechs in turn.
 // match.coop = true, teamMatch = false (no elimination: the round ends when the building falls), no time limit.
 
+//
+// Team deathmatch (block C67, mode 'tdm', format 'teams' + `reinforcements`): `teams` teams (data, default 2) of up to
+// maxTeamSize, each team has a pool of reinforcements; a destroyed mech comes back by lift in its team's bunker
+// (arena `bunkers`, src/sim/reinforce.js). options.mechs[i] may carry `choices: [mech id, ...]` (the loadouts the
+// player may pick for its next arrival, command loadoutChoice = index; choices[0] = the mech it starts with) and
+// `autoChoice: true` (a bot: the simulation picks its next loadout by its rng). Without options.mechs (single player):
+// the player + bots, `teamSize` (options, else maxTeamSize) mechs per team, team 0 = the player's. match.tdm = the
+// cleaned rules (tdmRules), match.teams = the team count; teamMatch = true (a destroyed mech 0 gets the respawn screen
+// while its team has reinforcements, else watches).
+
 /** Arena modes (balance.modes keys) */
-export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense' });
+export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense', TDM: 'tdm' });
+
+/** [C67] Ways a reinforcement arrives (balance.modes.<id>.arrival; src/sim/reinforce.js ARRIVALS); only the lift for now */
+export const ARRIVAL = Object.freeze({ LIFT: 'lift' });
+
+/** [C67] Most loadouts a mech may choose from (the active one + 6 saved slots of C66) */
+export const MAX_LOADOUT_CHOICES = 7;
+
+/** [C67] Most teams of a mode (data `teams`; team ids stay far below TEAM.MONSTERS) */
+export const MAX_TEAMS = 8;
 
 /** Mode formats (balance.modes.<id>.format; missing = TEAMS for modes with maxTeamSize) */
 export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa', COOP: 'coop' });
@@ -60,24 +79,93 @@ function cleanWeapons(list, weapons) {
  * more than maxTeamSize per team, a team empty. Unknown mech ids fall back to the mode's default per team, bad or
  * repeated spawn indexes to the next free one.
  */
-function cleanTeamMechs(list, mechs, weapons, maxTeamSize, playerMech, enemyMechs) {
-  if (!Array.isArray(list) || maxTeamSize < 1 || list.length < MATCH_TEAMS || list.length > MATCH_TEAMS * maxTeamSize) return null;
-  const count = [0, 0];
-  const used = [new Set(), new Set()];
+function cleanTeamMechs(list, mechs, weapons, maxTeamSize, playerMech, enemyMechs, teams = MATCH_TEAMS, tdm = false) {
+  if (!Array.isArray(list) || maxTeamSize < 1 || list.length < teams || list.length > teams * maxTeamSize) return null;
+  const count = new Array(teams).fill(0);
+  const used = count.map(() => new Set());
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
     if (!e || typeof e !== 'object') return null;
-    const team = e.team === 0 || e.team === 1 ? e.team : -1;
+    const team = Number.isInteger(e.team) && e.team >= 0 && e.team < teams ? e.team : -1;
     if (team < 0 || ++count[team] > maxTeamSize) return null;
     const fallback = team === 0 ? playerMech : enemyMechs[(count[team] - 1) % enemyMechs.length];
     const mech = typeof e.mech === 'string' && mechs[e.mech] ? e.mech : fallback;
     let spawn = Number.isInteger(e.spawn) && e.spawn >= 0 && e.spawn < maxTeamSize && !used[team].has(e.spawn) ? e.spawn : -1;
     if (spawn < 0) { spawn = 0; while (used[team].has(spawn)) spawn++; }
     used[team].add(spawn);
-    out.push({ team, mech, weapons: cleanWeapons(e.weapons, weapons), spawn, ai: e.ai === true });
+    const entry = { team, mech, weapons: cleanWeapons(e.weapons, weapons), spawn, ai: e.ai === true };
+    if (tdm) {   // [C67] loadout choices (choices[0] = the start mech; unknown ids dropped) and bot picking
+      entry.autoChoice = e.autoChoice === true;
+      // a bot without its own list picks among the mode's bot mechs (as tdmRoster)
+      entry.choices = entry.autoChoice && !(Array.isArray(e.choices) && e.choices.length > 1)
+        ? botChoices(mech, enemyMechs, mechs) : cleanChoices(e.choices, mechs, mech);
+    }
+    out.push(entry);
   }
-  return count[0] > 0 && count[1] > 0 ? out : null;
+  return count.every((n) => n > 0) ? out : null;
+}
+
+/** [C67] Loadout choices of a mech: [first, ...valid other mech ids] (at most MAX_LOADOUT_CHOICES; first = its start mech) */
+function cleanChoices(list, mechs, first) {
+  const out = [first];
+  if (!Array.isArray(list)) return out;
+  for (let i = 1; i < list.length && out.length < MAX_LOADOUT_CHOICES; i++) {
+    const id = list[i];
+    if (typeof id === 'string' && Object.hasOwn(mechs, id)) out.push(id);
+  }
+  return out;
+}
+
+/** [C67] A bot's loadout choices: its own mech first, then the mode's other bot mechs (enemyMechs order) */
+const botChoices = (mech, enemyMechs, mechs) => cleanChoices([mech, ...enemyMechs.filter((id) => id !== mech)], mechs, mech);
+
+/**
+ * [C67] Rules of a reinforcement mode (balance.modes.<id> with `reinforcements`), cleaned: null = not such a mode.
+ * { teams, reinforcements, respawnDelay, startDelay, arrival, liftSeconds, liftCooldown, protect, bayRadius }
+ */
+export function tdmRules(m) {
+  if (!m || typeof m !== 'object' || !Number.isInteger(m.reinforcements)) return null;
+  const nonNeg = (v, d) => (Number.isFinite(v) && v >= 0 ? v : d);
+  return {
+    teams: Number.isInteger(m.teams) && m.teams >= MATCH_TEAMS && m.teams <= MAX_TEAMS ? m.teams : MATCH_TEAMS,
+    reinforcements: Math.max(0, m.reinforcements),
+    respawnDelay: nonNeg(m.respawnDelay, 0),
+    startDelay: nonNeg(m.startDelay, 0),
+    arrival: Object.values(ARRIVAL).includes(m.arrival) ? m.arrival : ARRIVAL.LIFT,
+    liftSeconds: nonNeg(m.liftSeconds, 0),
+    liftCooldown: nonNeg(m.liftCooldown, 0),
+    protect: nonNeg(m.protect, 0),
+    bayRadius: Number.isFinite(m.bayRadius) && m.bayRadius > 0 ? m.bayRadius : 1,
+  };
+}
+
+/**
+ * [C67] Even teams of a single-player team match: the player (team 0, spawn 0) + `size - 1` bot allies (the mode's bot
+ * mechs, never the player's own loadout mech) against `size` enemies. Raw options.mechs shape (cleanTeamMechs cleans it).
+ */
+function balancedRoster(playerMech, enemyMechs, size) {
+  const out = [{ team: 0, mech: playerMech, spawn: 0, ai: false }];
+  for (let k = 1; k < size; k++) out.push({ team: 0, mech: enemyMechs[k % enemyMechs.length], spawn: k, ai: true });
+  for (let k = 0; k < size; k++) out.push({ team: 1, mech: enemyMechs[k % enemyMechs.length], spawn: k, ai: true });
+  return out;
+}
+
+/** [C67] Team deathmatch roster without options.mechs: `teams` x `size` mechs, mech 0 = the player (team 0), bots pick */
+function tdmRoster(playerMech, playerWeapons, enemyMechs, teams, size, mechs, playerChoices = null) {
+  const out = [];
+  for (let t = 0; t < teams; t++) {
+    for (let s = 0; s < size; s++) {
+      const k = out.length;
+      const player = k === 0;
+      const mech = player ? playerMech : enemyMechs[(k - 1) % enemyMechs.length];
+      // the player: its mech + options.playerChoices (single player: the saved workshop loadouts as balance ids); a bot the mode's
+      const choices = player ? cleanChoices([mech, ...(Array.isArray(playerChoices) ? playerChoices : [])], mechs, mech)
+        : botChoices(mech, enemyMechs, mechs);
+      out.push({ team: t, mech, weapons: player ? playerWeapons : null, spawn: s, ai: !player, choices, autoChoice: !player });
+    }
+  }
+  return out;
 }
 
 /**
@@ -137,10 +225,13 @@ export function modeLimits(balance, mode) {
     return { format: MATCH_FORMAT.COOP, ffa: false, coop: true, minMechs, maxMechs, maxTeamSize: maxMechs };
   }
   const ffa = m.format === MATCH_FORMAT.FFA;
+  const tdm = ffa ? null : tdmRules(m);   // [C67] reinforcements (team deathmatch): `teams` teams
+  const teams = tdm ? tdm.teams : MATCH_TEAMS;
   const maxTeamSize = ffa ? 1 : (m.maxTeamSize ?? 0);
-  const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : MATCH_TEAMS * maxTeamSize;
-  const minMechs = ffa ? Math.max(FFA_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : FFA_MIN_MECHS) : MATCH_TEAMS;
-  return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, coop: false, minMechs, maxMechs, maxTeamSize };
+  const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : teams * maxTeamSize;
+  const minMechs = ffa ? Math.max(FFA_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : FFA_MIN_MECHS) : teams;
+  return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, coop: false, minMechs, maxMechs, maxTeamSize,
+    tdm: !!tdm, teams };
 }
 
 // ---- [C29a] map choice: balance.modes.<id>.arenas = the maps a mode may run on (menu order); `arena` stays the default
@@ -243,8 +334,17 @@ export function resolveMatch(balance, mode, options) {
     teamMechs = cleanFfaMechs(o.mechs, mechs, weapons, lim.minMechs, lim.maxMechs, playerMech, enemyMechs)
       ?? ffaRoster(playerMech, playerWeapons, enemyMechs,
         Math.max(lim.minMechs - 1, Math.min(lim.maxMechs - 1, enemiesOpt)));
+  } else if (lim.tdm) {   // [C67] team deathmatch: options.mechs (network) or the player + bots, teamSize per team
+    const size = Math.max(1, Math.min(lim.maxTeamSize, Number.isInteger(o.teamSize) ? o.teamSize : lim.maxTeamSize));
+    teamMechs = cleanTeamMechs(o.mechs, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs, lim.teams, true)
+      ?? tdmRoster(playerMech, playerWeapons, enemyMechs, lim.teams, size, mechs, o.playerChoices);
   } else {
-    teamMechs = cleanTeamMechs(o.mechs, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs);
+    // [C67] options.balanceTeams (free battle, PLAN kap. 1 2026-12-11: teams always even): the player + enemies - 1 bot
+    // allies against the enemies, as a team match (arena.teamSpawns); missions keep the player alone
+    const list = Array.isArray(o.mechs) ? o.mechs
+      : (o.balanceTeams === true && enemies > 1 ? balancedRoster(playerMech, enemyMechs, enemies) : null);
+    teamMechs = cleanTeamMechs(list, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs);
+    if (teamMechs && !Array.isArray(o.mechs)) teamMechs[0].weapons = playerWeapons;
   }
   const roster = teamMechs ?? [{ team: 0, mech: playerMech, weapons: playerWeapons, spawn: 0, ai: false }];
   if (!teamMechs) {
@@ -268,6 +368,8 @@ export function resolveMatch(balance, mode, options) {
     coop: lim.coop,                       // C24: co-op (Defense), all team 0, spawns from arena.coopSpawns, respawn
     allies: lim.coop ? roster.length - 1 : 0,   // C24: mechs beside mech 0
     format: lim.format,
+    tdm: lim.tdm ? tdmRules(m) : null,    // [C67] reinforcement rules (sim/reinforce.js), null = no respawn by lift
+    teams: lim.tdm ? lim.teams : (lim.ffa ? roster.length : lim.coop ? 1 : MATCH_TEAMS),   // [C67] team count (FFA: one per mech)
     // modes without their own level (targets) still get one for AI brains (autoPlayer tests, AI spawns)
     difficulty: typeof o.difficulty === 'string' && difficulties[o.difficulty] ? o.difficulty
       : (m.difficulty ?? balance.ai?.defaultDifficulty ?? null),

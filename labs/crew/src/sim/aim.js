@@ -3,6 +3,7 @@
 // into caller-owned objects (no allocation). Angles: yaw 0 = -Z, positive = left; pitch positive = up.
 
 import { castSegment } from './raycast.js';
+import { clampMuzzle, groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps, barrier in the doorway
 
 /**
  * Torso-frame offset (ox right, oy up, oz back) to a world offset for torso yaw / pitch; written into out {x, y, z}.
@@ -19,10 +20,14 @@ export function torsoToWorld(ox, oy, oz, yaw, pitch, out) {
   return out;
 }
 
-/** Cockpit eye in the world for a body position and torso yaw (shared by the simulation and the view camera) */
-export function eyePosition(x, z, torsoYaw, mechShape, out) {
+/**
+ * Cockpit eye in the world for a body position and torso yaw (shared by the simulation and the view camera).
+ * [C68] arena: the eye stands on the ground under the body (barriers.js groundAt: sunken bunker floor / ramp, else 0);
+ * null = flat ground (callers without an arena).
+ */
+export function eyePosition(x, z, torsoYaw, mechShape, out, arena = null) {
   out.x = x - Math.sin(torsoYaw) * mechShape.eyeForward;
-  out.y = mechShape.eyeHeight;
+  out.y = mechShape.eyeHeight + (arena ? groundAt(arena, x, z) : 0);
   out.z = z - Math.cos(torsoYaw) * mechShape.eyeForward;
   return out;
 }
@@ -46,7 +51,7 @@ const _dir = { x: 0, y: 0, z: 0 };
 export function aimPoint(sim, p, out) {
   const rules = sim.rules;
   const torsoYaw = p.legYaw + p.twist;
-  eyePosition(p.x, p.z, torsoYaw, rules.mech, out.eye);
+  eyePosition(p.x, p.z, torsoYaw, rules.mech, out.eye, sim.world.arena);   // [C68] eye on the bunker floor / ramp
   aimDirection(torsoYaw, p.pitch, _dir);
   const e = out.eye;
   const range = rules.sim.aimRange;
@@ -66,5 +71,6 @@ export function muzzlePoint(sim, p, arm, eye, out) {
   const off = arm.mount.muzzle;
   torsoToWorld(off.x, off.y, off.z, p.legYaw + p.twist, p.pitch, out);
   out.x += eye.x; out.y += eye.y; out.z += eye.z;
+  clampMuzzle(sim.world.arena, eye.x, eye.y, eye.z, out);   // [C68] no shot through a barrier the mech stands in
   return out;
 }

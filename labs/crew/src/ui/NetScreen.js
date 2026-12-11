@@ -42,7 +42,7 @@ import { createTransport } from '../net/transports/index.js';
 import { Lobby, LOBBY_ERROR, normalizeCode } from '../net/Lobby.js';
 import { LobbyAnnouncer, LobbyDirectory } from '../net/LobbyDirectory.js';
 import { arenaChoiceLimits, dataFingerprint, fillsBots, isCoop, isSlotList, lobbySlotActive, SETUP_ERROR, showsDifficulty,
-  slotTeam, startBalance } from '../net/matchSetup.js';
+  slotTeam, startBalance, lobbyBotSlots } from '../net/matchSetup.js';
 import { MATCH_FORMAT, modeLimits, resolveMatch, arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena,
   RANDOM_ARENA } from '../sim/match.js';
 import { arenaDataNow, arenaName, loadArenaData, loadArenasData } from './ArenaDataCache.js';   // [C29a]
@@ -52,6 +52,7 @@ import { getActivePilot, getProgress } from '../core/Profile.js';
 import { pilotSkillState } from '../progression/skills.js';   // [C16] own pilot { name, level, skills } to the lobby
 import { loadLoadoutData } from '../loadout/data.js';
 import { activeUsable } from '../loadout/progress.js';
+import { validateLoadout } from '../loadout/loadout.js';   // [C67] saved slots to the lobby
 import { esc } from './HangarFormat.js';
 
 const VIEW = Object.freeze({ MENU: 'menu', BUSY: 'busy', LOBBY: 'lobby' });
@@ -348,6 +349,13 @@ export class NetScreen {
     return this.catalog && progress?.active && activeUsable(progress, this.catalog) ? progress.active : null;
   }
 
+  /** [C67] The valid saved workshop slots (in slot order, at most NET_LOADOUT.maxChoices; [] before the catalog is loaded) */
+  #mySavedLoadouts() {
+    const progress = getProgress();
+    if (!this.catalog || !Array.isArray(progress?.slots)) return [];
+    return progress.slots.filter((s) => s && validateLoadout(this.catalog, s, { owned: progress.owned }).ok);
+  }
+
   /**
    * [C16] The active pilot for the lobby: { name, level, skills } (level from XP, skills validated with the progression data),
    * null without a pilot or before the progression data is loaded (the join sends it again once the data is there)
@@ -366,6 +374,8 @@ export class NetScreen {
 
   #enterLobby(lobby) {
     this.lobby = lobby;
+    // [C67] the saved workshop slots go along (team deathmatch: picked at a respawn; other modes ignore them)
+    this.#loadCatalog().then(() => { if (this.lobby === lobby) lobby.setLoadouts(this.#mySavedLoadouts()); }).catch(() => {});
     this.view = VIEW.LOBBY;
     this.error = '';
     this.status = '';
@@ -810,6 +820,7 @@ export class NetScreen {
     const max = limits ? limits.maxTeamSize : NET_LOBBY.maxTeamSize;
     const ffa = isSlotList(st);   // [C20] one slot list without teams ([C26] also co-op)
     const bots = fillsBots(st);
+    const botSlots = lobbyBotSlots(st);   // [C67] free slots a bot takes (teams: always balanced, bots on = up to the maximum)
     const row = (s) => {
       const me = s.peerId === lobby.selfId;
       const tags = [];
@@ -819,7 +830,7 @@ export class NetScreen {
       const pilot = s.peerId && s.level > 0
         ? `<small class="net-pilot">${esc(t('net.lobby.pilot', { name: s.pilotName || '-', level: this.#shownLevel(s.level) }))}</small>` : '';
       const name = s.peerId ? `${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}${pilot}`
-        : esc(t(bots ? 'net.lobby.bot' : 'net.lobby.empty'));   // [C20] bots off: a free slot stays empty
+        : esc(t(botSlots.has(s.slot) ? 'net.lobby.bot' : 'net.lobby.empty'));   // [C20] / [C67] a free slot: bot or empty
       const ready = s.peerId ? (s.ready ? t('net.lobby.ready') : t('net.lobby.notReady')) : '';
       // [C7d] the host's probe of this player; [C21] its text is patched into the span (#patchLinks), not part of the
       // html compared for a rebuild - pings change every probe and a rebuild closed an open select
@@ -842,7 +853,8 @@ export class NetScreen {
       teams = `<p class="row-label">${t(heading)}${count(list)}</p>${players}${list.map(row).join('')}`;
     } else {
       teams = [0, 1].map((team) => {
-        const list = st.slots.filter((s) => slotTeam(s.slot) === team && lobbySlotActive(st, s.slot));
+        // [C67] + the slots past the team size where a balancing bot plays
+        const list = st.slots.filter((s) => slotTeam(s.slot) === team && (lobbySlotActive(st, s.slot) || botSlots.has(s.slot)));
         const size = host ? `<label class="setting-row"><span>${t('net.lobby.teamSize')}</span>
           <select data-net-field="${team === 0 ? 'sizeA' : 'sizeB'}">${this.#options(max, st.sizes[team])}</select></label>` : '';
         return `<p class="row-label">${t(team === 0 ? 'net.lobby.teamA' : 'net.lobby.teamB')}${count(list)}</p>${size}${list.map(row).join('')}`;

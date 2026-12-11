@@ -1,0 +1,40 @@
+{
+  "_comment": "STEEL MEN: Crew test arena of the team deathmatch (block C67): four team bunkers made of lift bays only (no models - C68 adds the bunker piece, barriers and Okrsek 7 TDM). bunkers: shape in docs/notes/c67-tdm.md - team, centre x / z, yawDeg (0 = facing -Z), bayRadius, bays in bunker space (x right, z back) turned by the bunker's yaw. 6 bays per bunker (> maxTeamSize 4). Teams 2 and 3 are used only by a 4-team mode (dev/tdm-test.html); a 2-team round ignores them. Metres, degrees.",
+  "id": "tdm_test",
+  "size": 300,
+  "wallHeight": 9,
+  "playerStart": { "x": 0, "z": 120, "yawDeg": 0 },
+  "obstacles": [
+    { "x": 0, "z": 0, "w": 16, "d": 16, "h": 14 },
+    { "x": -40, "z": 40, "w": 10, "d": 10, "h": 9 },
+    { "x": 40, "z": -40, "w": 10, "d": 10, "h": 9 },
+    { "x": 40, "z": 40, "w": 10, "d": 4, "h": 4 },
+    { "x": -40, "z": -40, "w": 10, "d": 4, "h": 4 },
+    { "x": 0, "z": 70, "w": 24, "d": 3, "h": 6 },
+    { "x": 0, "z": -70, "w": 24, "d": 3, "h": 6 },
+    { "x": -70, "z": 0, "w": 3, "d": 24, "h": 6 },
+    { "x": 70, "z": 0, "w": 3, "d": 24, "h": 6 }
+  ],
+  "bunkers": [
+    { "team": 0, "x": 0, "z": 125, "yawDeg": 0, "bayRadius": 4,
+      "bays": [
+        { "x": -25, "z": 0, "yawDeg": 0 }, { "x": -15, "z": 0, "yawDeg": 0 }, { "x": -5, "z": 0, "yawDeg": 0 },
+        { "x": 5, "z": 0, "yawDeg": 0 }, { "x": 15, "z": 0, "yawDeg": 0 }, { "x": 25, "z": 0, "yawDeg": 0 }
+      ] },
+    { "team": 1, "x": 0, "z": -125, "yawDeg": 180, "bayRadius": 4,
+      "bays": [
+        { "x": -25, "z": 0, "yawDeg": 0 }, { "x": -15, "z": 0, "yawDeg": 0 }, { "x": -5, "z": 0, "yawDeg": 0 },
+        { "x": 5, "z": 0, "yawDeg": 0 }, { "x": 15, "z": 0, "yawDeg": 0 }, { "x": 25, "z": 0, "yawDeg": 0 }
+      ] },
+    { "team": 2, "x": -125, "z": 0, "yawDeg": -90, "bayRadius": 4,
+      "bays": [
+        { "x": -25, "z": 0, "yawDeg": 0 }, { "x": -15, "z": 0, "yawDeg": 0 }, { "x": -5, "z": 0, "yawDeg": 0 },
+        { "x": 5, "z": 0, "yawDeg": 0 }, { "x": 15, "z": 0, "yawDeg": 0 }, { "x": 25, "z": 0, "yawDeg": 0 }
+      ] },
+    { "team": 3, "x": 125, "z": 0, "yawDeg": 90, "bayRadius": 4,
+      "bays": [
+        { "x": -25, "z": 0, "yawDeg": 0 }, { "x": -15, "z": 0, "yawDeg": 0 }, { "x": -5, "z": 0, "yawDeg": 0 },
+        { "x": 5, "z": 0, "yawDeg": 0 }, { "x": 15, "z": 0, "yawDeg": 0 }, { "x": 25, "z": 0, "yawDeg": 0 }
+      ] }
+  ]
+}

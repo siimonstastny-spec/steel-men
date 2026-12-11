@@ -156,7 +156,8 @@ const nameOf = (group, id) => { const key = `${group}.${id}`; const text = t(key
  * @param {string} race
  * @param {{unit:string, n?:number, loadout?:string|object, crew?:boolean, hero?:string}} spec
  * @param {{x:number, z:number, yaw?:number}} point
- * @param {{tag?:string|null, data?:object, catalog?:object, complete?:boolean, hero?:string}} [opts]
+ * @param {{tag?:string|null, data?:object, catalog?:object, complete?:boolean, hero?:string, heroChar?:{charId:string, model:string|null, slot:string}}} [opts]
+ *   [HM4] heroChar = the character of a hero squad (MissionSetup): its `model` (characters.json) gives the crew its own figure
  * @returns {{load: () => Promise<object>, add: (obj: object) => object}[]}
  */
 export function unitJobs(world, team, race, spec, point, opts = {}) {
@@ -201,7 +202,7 @@ function oneJob(world, team, race, kind, id, spec, at, data, opts, members) {
       };
     case 'crew':
       return {
-        load: () => new Crew(race, { team, name: 'Crew', members }).load(),
+        load: () => new Crew(race, { team, name: 'Crew', members, hero: opts.heroChar ?? null }).load(), // [HM4] heroChar = { charId, model, slot } of a hero (own model, visual only)
         add: (c) => {
           world.addCrew(c, x, z, yaw);
           c.nameIndex = c.eid; // generated name 'Crew {n} ({race})' (Crew.displayName); a hero gets its own (Hero.js)

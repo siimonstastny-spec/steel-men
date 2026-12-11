@@ -35,6 +35,9 @@ import { RESULT } from '../sim/match.js';
 import { WEAPON_KIND } from '../sim/world.js';
 import { buildSynth } from './synth.js';
 import { openPortalMask, newlyOpened } from '../view/portalState.js';
+import { barrierIndexAt } from '../sim/barriers.js';   // [C68] a shot ending on a light barrier
+
+const BARRIER_SOUND = 'impact.energy';   // [C68] data/sounds.json id of a hit on a light barrier (the shield hit sound)
 
 const bufferCache = new Map();   // url -> Promise<AudioBuffer | null> (decoded once, shared by every ArenaAudio)
 const voiceBuffers = new Map();  // [C59] url -> decoded voice AudioBuffer (filled when its loadBuffer job resolves)
@@ -740,6 +743,11 @@ export class ArenaAudio {
         this.#playId('shot.turret', e.x, e.y, e.z, 1, turretSlot, false);
         break;
       case EV.IMPACT: {
+        // [C68] a light barrier (reported as SURFACE.WALL) hums like a shield instead of clanging like metal
+        if (e.a === SURFACE.WALL && barrierIndexAt(sim.world.arena, e.x, e.y, e.z) >= 0) {
+          this.#playId(BARRIER_SOUND, e.x, e.y, e.z, 1, worldSlot, false);
+          break;
+        }
         const sound = this.#surface[e.a];
         if (sound) this.#play(sound, e.x, e.y, e.z, 1, 1, worldSlot, false);
         break;

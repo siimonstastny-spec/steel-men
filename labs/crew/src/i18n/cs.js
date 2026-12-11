@@ -11,10 +11,10 @@ export default {
   'menu.battle': 'Bitva',
   'menu.mode': 'Režim',
   'menu.mode.targets': 'Terče',
-  'menu.mode.duel': 'Souboj',
+  'menu.mode.duel': 'Eliminace',   // id 'duel' kept (missions, achievements, network); user 2026-12-11
   'menu.mode.ffa': 'Každý proti každému',   // [C20]
   'menu.modeShort.ffa': 'FFA',
-  'menu.modeShort.duel': 'Týmy',
+  'menu.modeShort.duel': 'Eliminace',
   'menu.mode.defense': 'Obrana',   // [C26]
   'menu.modeShort.defense': 'Obrana',
   'menu.allies': 'Spojenci (boti)',
@@ -316,8 +316,8 @@ export default {
   'net.lobby.mode': 'Režim',   // [C20]
   'net.lobby.map': 'Mapa',     // [C29a]
   'net.lobby.players': 'Hráči',
-  'net.lobby.bots': 'Doplnit boty',
-  'net.lobby.noBots': 'Bez botů: hrají jen lidé.',
+  'net.lobby.bots': 'Doplnit boty do maxima',   // [C67] teams are always balanced with bots; this fills up to the maximum
+  'net.lobby.noBots': 'Bez doplnění: boti jen vyrovnají týmy.',
   'net.lobby.ffaSlots': 'Piloti',
   'net.lobby.empty': 'Volno',
   'net.error.players': 'Tolik hráčů režim ani aréna nedovolí.',
@@ -861,4 +861,62 @@ export default {
   'alert.mark.armLeft': 'L ruka',
   'alert.mark.armRight': 'P ruka',
   'alert.mark.lock': 'Zámek',
+  // [C64] curved screen edges (Settings -> Game, HUD section)
+  'settings.game.lens': 'Zakřivení okrajů obrazu',
+  'settings.game.lensOff': 'Vypnuto',
+  'settings.game.lensHint': 'Svět za sklem kabiny se na krajích zakřiví jako oblý výhled. Střed se mírně přiblíží, kokpit a HUD zůstanou rovné. 0 = vypnuto.',
+  // [C65] zpětná kamera (Nastavení -> Hra, sekce HUD; rámeček v HUD)
+  'settings.game.rearView': 'Zpětná kamera',
+  'settings.game.rearView.hint': 'Malý obraz toho, co je za robotem, u kraje obrazovky. Je to kamera, ne zrcátko (obraz není převrácený). Na slabém telefonu může ubrat snímky; vypnutá nic nestojí.',
+  'hud.rearView.label': 'Zadní',
+  // [C66] jména uložených sestav a značky rolí (dílna; API pro respawn, lobby, zaměřeného nepřítele)
+  'workshop.slotNameDefault': '{role} {n}',
+  'workshop.slotNameLabel': 'Jméno sestavy ve slotu {n}',
+  'workshop.slotNameSaved': 'Přejmenováno: {name}',
+  'workshop.slotNameCleared': 'Slot {n}: jméno smazáno, ukazuje se výchozí podle role',
+  'workshop.slotNameInvalid': 'Jméno se nepřijalo: nejvýš {max} znaků, bez < a >',
+  'workshop.slotNameEdit': 'Jméno',
+  'workshop.slotNameTitle': 'Jméno sestavy ve slotu {n}',
+  'workshop.slotNameHint': 'Nejvýš {max} znaků. Prázdné = výchozí jméno podle role.',
+  'workshop.slotNameOk': 'Přejmenovat',
+  'role.brawler': 'Rváč',
+  'role.brawler.hint': 'Na blízko: většina poškození z úderů nebo jen zbraně na krátkou vzdálenost',
+  'role.sniper': 'Odstřelovač',
+  'role.sniper.hint': 'Okamžitý zásah na dlouhou vzdálenost (laser)',
+  'role.tank': 'Tank',
+  'role.tank.hint': 'Těžký pancíř: hodně životů, pomalý',
+  'role.scout': 'Lovec',
+  'role.scout.hint': 'Rychlý a lehký: málo životů',
+  'role.artillery': 'Raketometník',
+  'role.artillery.hint': 'Většina poškození z raket se zámkem cíle',
+  'role.allround': 'Univerzál',
+  'role.allround.hint': 'Nic z výbavy nevyčnívá',
+  // [C67] týmový deathmatch: režim, HUD posil, obrazovka respawnu, výsledek kola
+  'menu.mode.tdm': 'Týmový deathmatch',
+  'menu.modeShort.tdm': 'TDM',
+  'tdm.menu.teamSize': 'Velikost týmu',
+  'tdm.hud.low': 'Posily docházejí (≤ {n})',
+  'tdm.team': 'Tým {n}',
+  'respawn.down': 'Zničen · posily za {n} s',
+  'respawn.start': 'Výběr sestavy · výjezd za {n} s',
+  'respawn.waitLift': 'Zničen · čeká na výtah',
+  'respawn.boot': 'Výtah · start systémů',
+  'respawn.hint': 'Vyber sestavu (střelba vlevo / vpravo), potvrď zaměřením',
+  'respawn.active': 'Aktivní sestava',
+  'respawn.power': 'Výkon {n}',
+  'respawn.stats': 'HP {hp} · rychlost {speed} m/s',
+  // [C67] statistiky na konci kola, jména botů
+  'stats.columns': 'Zab. · Sm. · Pošk. · Části · Přesnost',
+  'stats.teamReinforcements': '{team} · posily spotřebováno {used}, zbývá {left}',
+  'bot.nameFormat': '{name} [bot]',
+  'stats.accuracy': '{n} %',
+  'stats.noShots': '–',
+  'tdm.over.timeLose': 'Čas vypršel · prohra',
+  'tdm.over.lose': 'Tým vyřazen',
+  // [C68] mapa Okrsek 7 TDM (bunkry týmů)
+  'arena.name.district7_tdm': 'Okrsek 7 TDM',
+  'arena.name.tdm_test': 'Test TDM',   // debug arena (modes.tdm.debugArenas)
+  // [C66] role Dělostřelec (dělo; přání uživatele 2026-12-11)
+  'role.cannon': 'Dělostřelec',
+  'role.cannon.hint': 'Dělo na dlouhou vzdálenost: střely s velkým poškozením na výstřel',
 };

@@ -37,6 +37,7 @@ import { TEAM } from './world.js';
 import { createDefense, resetDefense, stepWaves, stepRespawn, hashDefense } from './defense.js';
 import { stepMonsters, damageMonster, monsterProjectileHit } from './monsters.js';
 import { serviceCommand, stepService } from './service.js';   // block C60
+import { createReinforce, resetReinforce, stepReinforce, tdmTimeWinner, hashReinforce } from './reinforce.js';   // block C67
 
 export const PHASE = Object.freeze({ PLAYING: 'playing', OVER: 'over' });
 export { MODE, RESULT };
@@ -75,6 +76,9 @@ export class ArenaSim {
     // block C60: the world's rule "arms break instead of falling off" (Defense data damage.armBreaks; damage.js partPresent)
     if (this.world.defense?.armBreaks) for (let i = 0; i < this.mechs.length; i++) this.mechs[i].armsBreak = true;
     this.service = !!this.world.defense?.service;   // block C60: service at the building (service.js)
+    // block C67, team deathmatch (match.tdm): reinforcements, respawn queue, lifts, loadout choices (reinforce.js)
+    this.reinforce = null;
+    if (this.match.tdm) createReinforce(this);
     // mech 0's own stats object (HUD, round-over screen, single player) plus the round's tick count
     this.stats = this.player.stats;
     this.stats.ticks = 0;
@@ -117,6 +121,7 @@ export class ArenaSim {
     }
     for (let i = 0; i < this.targets.length; i++) resetTarget(this.targets[i]);
     if (this.defense) resetDefense(this);
+    if (this.reinforce) resetReinforce(this);   // C67: every mech waits in its bunker for the first ride
     for (let i = 0; i < this.brains.length; i++) this.brains[i]?.reset(this);
     this.stats.ticks = 0;   // the mechs' stats were zeroed by resetMech
   }
@@ -161,6 +166,7 @@ export class ArenaSim {
     this.projectiles.step(this, dt);
     if (this.defense) stepRespawn(this, dt);
     if (this.service) stepService(this, dt);   // C60: repair, end (done / destroyed / round decided)
+    if (this.reinforce) stepReinforce(this, dt, playerCmd);   // C67: deaths, lifts, queue, round end
     // C20: time limit reached without a decision -> decided on points
     if (this.result === RESULT.NONE && this.limitTicks > 0 && this.tick >= this.limitTicks) this.decideByTime();
     // round end: the decided round runs on for the mode's delay (wrecks fall), then the phase turns over
@@ -186,6 +192,7 @@ export class ArenaSim {
   checkRoundEnd() {
     if (this.result !== RESULT.NONE) return;
     if (this.match.coop) return;   // block C24, Defense: only the building decides (core.js damageCore)
+    if (this.match.tdm) return;    // block C67: reinforce.js decides at the end of the tick (reinforcements, queue)
     const p = this.player;
     const other = p.team === 0 ? 1 : 0;
     let winner = NO_TEAM;
@@ -215,7 +222,9 @@ export class ArenaSim {
   decideByTime() {
     const mechs = this.mechs;
     let winner = NO_TEAM;
-    if (this.match.ffa) {
+    if (this.reinforce) {   // C67: more reinforcements, then more mechs in play, more HP, more damage
+      winner = tdmTimeWinner(this);
+    } else if (this.match.ffa) {
       let best = -1;
       for (let i = 0; i < mechs.length; i++) {
         const m = mechs[i];
@@ -447,6 +456,7 @@ export class ArenaSim {
       add(s.monsterKills); add(s.bossKills); add(s.monsterDamage); add(s.monsterXp); add(s.deaths); add(p.protect);   // C24
     }
     if (this.defense) hashDefense(this, add);   // block C24: waves, building, monsters, respawn
+    if (this.reinforce) hashReinforce(this, add);   // block C67: reinforcements, queue, bays, rides, loadout choices
     return h >>> 0;
   }
 }

@@ -4,9 +4,9 @@
 // Distances are fractions of the layout unit u (min(screen w, h) x touchScale), so they scale with the phone.
 
 export const TOUCH_FIRE = {
-  tapMaxMs: 250,           // a touch shorter than this (and moved less than tapMaxMoveU) counts as the first tap
+  tapMaxMs: 350,          // a touch shorter than this (and moved less than tapMaxMoveU) counts as the first tap
   tapMaxMoveU: 0.04,       // max finger travel of the first tap
-  doubleTapWindowMs: 300,  // the second touch must start within this after the first tap was lifted
+  doubleTapWindowMs: 500, // the second touch must start within this after the first tap was lifted
   doubleTapMaxDistU: 0.12, // ...and within this distance of where the first tap started
 };
 

@@ -27,6 +27,7 @@ import { checkHeat } from './heat.js';
 import { stepEnergy, ENERGY_SHARES } from './energy.js';
 import { stepLock, resetLock, LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
+import { collideBarriers } from './barriers.js';   // [C68]
 
 export { torsoToWorld, eyePosition, aimDirection } from './aim.js';
 
@@ -318,6 +319,7 @@ function collideBody(sim, p) {
     const o = obs[i];
     pushCircleOutOfRect(p, r, o.minX, o.minZ, o.maxX, o.maxZ);
   }
+  if (arena.barriers) collideBarriers(arena, p, p.team, r);   // [C68] light barriers: the other team's mech cannot pass
   const targets = sim.targets;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
@@ -327,7 +329,8 @@ function collideBody(sim, p) {
   const mechs = sim.mechs;
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
-    if (o !== p) pushCircleOutOfCircle(p, r, o.x, o.z, r);
+    // [C67] a mech riding its lift (arriving > 0) is still in the shaft: it pushes nobody
+    if (o !== p && !(o.arriving > 0)) pushCircleOutOfCircle(p, r, o.x, o.z, r);
   }
   // block C24: heavy monsters (brutes, bosses) push mechs aside; the others give way themselves (monsters.js)
   const pool = sim.monsters;

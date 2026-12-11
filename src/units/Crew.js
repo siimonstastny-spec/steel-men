@@ -6,7 +6,7 @@ import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, crewStats, rankFor, applyArmor, raceName } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
 import { drapeRing } from './TerrainRing.js'; // [C6-ring]
-import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, CREW, ARRIVE_DISTANCE, BEHAVIOUR, CREW_EVAC, MECH_COLLISION_H2, CREW_ANIM, BLOOD_STAINS } from '../config.js';
+import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, CREW, ARRIVE_DISTANCE, BEHAVIOUR, CREW_EVAC, MECH_COLLISION_H2, CREW_ANIM, BLOOD_STAINS, HERO_MODEL } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { blockedOnTheWay, followPath, contactDistance } from '../game/Movement.js';
 import { isTargetable, areEnemies, edgeDistance } from '../game/Combat.js';
@@ -16,6 +16,7 @@ import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { isCrewBay, approachCrewBay } from '../game/BayCrew.js';
 import { hasProcCrew, createProcCrewMember } from '../procedural/crew/ProcCrew.js'; // [B5] procedural crew (visual only)
 import { prepareGlbCrew } from './glb/GlbModels.js'; // [glb-deploy] approved GLB crew figures (visual only)
+import { prepareHeroFigure, heroPhase } from './hero/HeroFigure.js'; // [HM4] campaign hero model + clips (visual only)
 import { loadBuildingStyles } from '../procedural/registry.js';
 
 const DEG = Math.PI / 180;
@@ -69,9 +70,13 @@ export class Crew extends THREE.Group {
     return this.nameIndex == null ? this.name : t('unit.crewName', { n: this.nameIndex, race: raceName(this.race) });
   }
 
-  constructor(race, { name = 'Crew', team = PLAYER_TEAM, nameIndex = null, members = null } = {}) {
+  constructor(race, { name = 'Crew', team = PLAYER_TEAM, nameIndex = null, members = null, hero = null } = {}) {
     super();
     this.name = name;
+    // [HM4] { charId, model, slot } of a mission hero whose character has a model (data/campaign/characters.json): drawn with its
+    // own figure (HeroFigure.js). Visual only: radius, bodyHeight, aimHeight and all stats come from the ordinary crew as before.
+    this.hero = hero?.model ? hero : null;
+    this.boardLeft = 0;    // [HM4] s the hero figure still plays its board clip in the scene before it is hidden (0 = none)
     // [K1c] scenario squads with their own size (a hero = 1 member); null = stats squadSize. hpMul (hero, set by
     // scenario/Hero.js after load) is left undefined here and survives applyResearch.
     this.memberCount = Number.isInteger(members) && members > 0 ? members : null;
@@ -109,8 +114,9 @@ export class Crew extends THREE.Group {
     // so the simulation is the same with procedural models on or off
     // [glb-deploy] approved GLB figures first (same member API as the procedural ones), else procedural, else the old GLB
     const glbCrew = await prepareGlbCrew(this.race, this.stats);
-    const procOn = !!glbCrew || hasProcCrew(this.race);
-    if (procOn && !glbCrew) await loadBuildingStyles();
+    const heroFigure = this.hero ? await prepareHeroFigure(this.hero.model) : null; // [HM4] null = ordinary crew figure
+    const procOn = !!glbCrew || !!heroFigure || hasProcCrew(this.race);
+    if (procOn && !glbCrew && !heroFigure) await loadBuildingStyles();
     const [animSource, ...objects] = await Promise.all([
       loadGltf(this.stats.animationSource),
       ...Array.from({ length: procOn ? 1 : n }, () => loadModel(this.stats.model)),
@@ -124,8 +130,9 @@ export class Crew extends THREE.Group {
     if (procOn) {
       const color = TEAMS[this.team].color;
       for (let i = 0; i < n; i++) {
-        const object = glbCrew ? glbCrew.create(color, ((i + 1) * CREW_ANIM.phaseStep) % 1) : createProcCrewMember(this.race, color, i);
-        object.scale.setScalar(glbCrew ? object.glbScale : (this.stats.modelScale ?? 1));
+        const object = heroFigure ? heroFigure.create(color, heroPhase(this.hero.slot)) // [HM4] deterministic phase per hero slot
+          : glbCrew ? glbCrew.create(color, ((i + 1) * CREW_ANIM.phaseStep) % 1) : createProcCrewMember(this.race, color, i);
+        object.scale.setScalar(heroFigure || glbCrew ? object.glbScale : (this.stats.modelScale ?? 1));
         object.userData.crew = this;
         object.position.copy(offsets[i]); // y = 0: the procedural figure stands on its feet
         this.add(object);
@@ -245,6 +252,7 @@ export class Crew extends THREE.Group {
     this.hp -= dealt;
     if (dealt > 0) this.markCombat();
     if (this.hp <= 0) this.#die();
+    else if (dealt > 0) for (const m of this.members) m.object.playHit?.(); // [HM4] hero flinch (visual only; other figures have no playHit)
     return dealt;
   }
 
@@ -355,18 +363,25 @@ export class Crew extends THREE.Group {
     clearQueue(this); // orders queued after boarding are dropped (the mech has its own)
     this.speed = 0;
     this.setSelected(false);
+    if (this.#startBoardClip()) return; // [HM4] a hero plays its board clip in the scene first (update hides it)
     this.#hideProc(true);
     this.removeFromParent();
   }
 
-  /** Called by ModularMech when the squad gets out (eject or mech destroyed) */
-  exit(position, yaw) {
+  /**
+   * Called by ModularMech when the squad gets out (eject or mech destroyed). [HM4] eject = false (leaving a bay on foot) skips
+   * the hero's eject clip.
+   */
+  exit(position, yaw, eject = true) {
     this.mech = null;
+    this.#endBoardClip();
     this.position.copy(position);
     this.position.y = this.world.heightAt(position.x, position.z);
     this.rotation.y = yaw;
     this.world.scene.add(this);
     this.#hideProc(false);
+    // [HM4] hero jumps out (visual only); without a jump (bay) it only leaves the board pose
+    for (const m of this.members) { if (eject) m.object.playEject?.(); else m.object.leaveBoard?.(); }
     this.#play('idle');
   }
 
@@ -384,13 +399,16 @@ export class Crew extends THREE.Group {
   /** [N2] Called by BayCrew when the squad leaves the bay queue on foot (release, bay lost) */
   leaveBay(position, yaw) {
     this.bay = null;
-    this.exit(position, yaw);
+    this.exit(position, yaw, false);
   }
 
   update(dt) {
     if (this.dead) return;
     this.calmTime += dt; // [P2711-W1] runs inside a mech / bay too (no healing there, see #heal)
-    if (this.inside) return;
+    if (this.inside) {
+      if (this.boardLeft > 0) this.#tickBoardClip(dt); // [HM4] hero still jumping into the mech
+      return;
+    }
     drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
     drapeRing(this.teamRing, this);
     this.#heal(dt);
@@ -597,7 +615,40 @@ export class Crew extends THREE.Group {
     // Display only: BloodStains (src/game/BloodStains.js) leaves a stain per member where they fell
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(BLOOD_STAINS.event, { detail: { crew: this } }));
     // [B5] procedural figures release their batched far instances (shared geometry is ref-counted)
-    for (const m of this.members) if (m.proc) m.object.dispose();
+    // [HM4] a hero figure stays behind as a visual corpse for its death clip (the squad itself leaves the world at once)
+    this.boardLeft = 0;
+    for (const m of this.members) {
+      if (!m.proc) continue;
+      if (m.object.becomeCorpse) m.object.becomeCorpse(this.world?.scene, this.visible);
+      else m.object.dispose();
+    }
+  }
+
+  // [HM4] A hero boarding a mech plays its board clip where it stands: the squad stays in the scene (hidden by update once the
+  // clip says so). Only for a figure that has the clip; 0 = no hero clip, the squad leaves the scene at once as before.
+  #startBoardClip() {
+    if (!this.parent) return false;
+    let seconds = 0;
+    for (const m of this.members) if (m.proc) seconds = Math.max(seconds, m.object.playBoard?.() ?? 0);
+    if (seconds <= 0) return false;
+    this.boardLeft = seconds;
+    if (this.teamRing) this.teamRing.visible = false;
+    return true;
+  }
+
+  #tickBoardClip(dt) {
+    for (const m of this.members) if (m.proc) { m.object.setMotion(0); m.object.tick(dt); }
+    this.boardLeft -= dt;
+    if (this.boardLeft > 0) return;
+    this.#endBoardClip();
+    this.#hideProc(true);
+    this.removeFromParent();
+  }
+
+  #endBoardClip() {
+    if (this.boardLeft <= 0) return;
+    this.boardLeft = 0;
+    if (this.teamRing) this.teamRing.visible = true;
   }
 
   // [B5] Procedural figures hidden while the squad is inside a mech / bay (the batcher would keep drawing far instances)
@@ -616,8 +667,9 @@ export class Crew extends THREE.Group {
   }
 
   #createSelectionRing(offsets) {
-    const r = Math.max(...offsets.map((o) => Math.hypot(o.x, o.z))) + CREW.ringMargin;
-    this.radius = r;
+    const margin = Math.max(...offsets.map((o) => Math.hypot(o.x, o.z))) + CREW.ringMargin;
+    this.radius = margin; // simulation radius: the same for a hero as for any squad
+    const r = this.hero ? margin * HERO_MODEL.ringScale : margin; // [HM4] the drawn ring only follows the hero model size
     const make = (inner, outer, color, opacity) => {
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(inner, outer, RINGS.crewSegments),

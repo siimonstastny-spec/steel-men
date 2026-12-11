@@ -14,6 +14,7 @@ import { NET_QUANT, NET_SESSION, NET_LIMITS } from '../config/net.js';
 import { ENERGY_SHARES } from '../sim/energy.js';
 import { EV } from '../sim/events.js';
 import { seedFrom } from '../sim/Rng.js';
+import { REINF } from '../sim/reinforce.js';   // [C67] team deathmatch section
 
 export { PacketReader, PacketWriter };
 
@@ -58,6 +59,7 @@ const EVEN = 1 / ENERGY_SHARES;
  */
 export function createNetCommand() {
   const c = { tick: 0, throttle: 0, turn: 0, strafe: 0, aimYaw: 0, aimPitch: 0, lockIndex: Q.noTarget,
+    loadoutChoice: Q.noChoice,   // [C67] loadout for the next arrival (team deathmatch), -1 = no change
     energy: { shield: EVEN, weapons: EVEN, move: EVEN } };
   for (const f of Q.commandFlags) c[f] = false;
   return c;
@@ -73,6 +75,7 @@ export function copyCommand(src, dst) {
   dst.throttle = src.throttle; dst.turn = src.turn; dst.strafe = src.strafe;
   dst.aimYaw = src.aimYaw; dst.aimPitch = src.aimPitch;
   dst.lockIndex = Number.isInteger(src.lockIndex) ? src.lockIndex : Q.noTarget;
+  dst.loadoutChoice = cleanChoice(src.loadoutChoice);   // [C67]
   const e = src.energy;
   if (!dst.energy || typeof dst.energy !== 'object') dst.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
   if (e && typeof e === 'object') {
@@ -109,6 +112,13 @@ function writeCommand(w, c) {
     if (a >= b && a >= c) a += rest; else if (b >= c) b += rest; else c += rest;
     w.u8(a); w.u8(b); w.u8(c);
   } else { w.u8(0); w.u8(0); w.u8(0); }
+  const ch = cleanChoice(c.loadoutChoice);   // [C67] protocol v15: u8 loadout choice, 255 = no change
+  w.u8(ch >= 0 ? ch : NONE_U8);
+}
+
+/** [C67] A loadout choice of a command: 0..maxChoice, anything else = Q.noChoice (no change) */
+function cleanChoice(v) {
+  return Number.isInteger(v) && v >= 0 && v <= Q.maxChoice ? v : Q.noChoice;
 }
 
 function readCommand(r, c) {
@@ -126,6 +136,7 @@ function readCommand(r, c) {
   const sum = s + wp + mv;
   if (sum > 0) { c.energy.shield = s / sum; c.energy.weapons = wp / sum; c.energy.move = mv / sum; }
   else { c.energy.shield = EVEN; c.energy.weapons = EVEN; c.energy.move = EVEN; }
+  c.loadoutChoice = cleanChoice(r.u8());   // [C67] 255 -> no change
 }
 
 const quantWriter = new PacketWriter(HEADER_BYTES * 8);
@@ -480,6 +491,7 @@ export function createSnapshot() {
       refillWait: new Float64Array(S.maxArms), refillTimer: new Float64Array(S.maxArms) },   // [C54] v13
     projTotal: 0, projCount: 0, projectiles,
     defense: createSnapshotDefense(),   // [C26] present = false outside the Defense mode
+    tdm: createSnapshotTdm(),           // [C67] present = false outside the team deathmatch
     eventsFrom: 0, eventsThrough: 0, eventCount: 0, events,
     receivedAt: 0,   // client time (s) when it arrived (set by ClientSession)
   };
@@ -510,6 +522,72 @@ function createSnapshotDefense() {
   };
 }
 
+/** [C67] Decoded team-deathmatch section of a snapshot (preallocated; fields as sim.reinforce) */
+function createSnapshotTdm() {
+  const S = NET_SESSION;
+  return {
+    present: false,
+    teams: 0, left: new Int32Array(Q.maxTeams), outMask: 0,
+    mechCount: 0,
+    state: new Int8Array(S.maxMechs),     // REINF.* (src/sim/reinforce.js)
+    shown: new Uint8Array(S.maxMechs),    // 1 = has ridden up this round (else the view hides it)
+    timer: new Int32Array(S.maxMechs),    // ticks: until it may take a bay (DOWN) / of the ride left (ARRIVING)
+    bay: new Int8Array(S.maxMechs),       // bay it rides / stands on, -1 none
+    choice: new Uint8Array(S.maxMechs),   // loadout index it plays now
+    protect: new Float64Array(S.maxMechs),
+    deaths: new Int32Array(S.maxMechs),
+  };
+}
+
+/**
+ * [C67] Team-deathmatch section (protocol v15):
+ *   u8 teams | teams x u16 reinforcements left | u8 out mask (bit t = team t out) | u8 mechs |
+ *   mechs x (u8 state | shown << 3, u16 timer ticks, i8 bay, u8 loadout choice, u8 protect x monsterTimeScale, u16 deaths)
+ */
+function writeTdm(w, sim, nm) {
+  const r = sim.reinforce;
+  const teams = Math.min(r.teams, Q.maxTeams);
+  w.u8(teams);
+  let mask = 0;
+  for (let t = 0; t < teams; t++) { w.u16(r.left[t]); if (r.out[t]) mask |= 1 << t; }
+  w.u8(mask);
+  w.u8(nm);
+  for (let i = 0; i < nm; i++) {
+    const s = r.state[i];
+    w.u8((s & 7) | (r.shown[i] ? 8 : 0));
+    const timer = s === REINF.ARRIVING ? r.rideTicks[i] : Math.max(0, r.readyTick[i] - sim.tick);
+    w.u16(Math.min(0xffff, timer));
+    w.i8(r.bayOf[i]);
+    w.u8(r.choice[i]);
+    const p = sim.mechs[i].protect;
+    w.u8((p > 0 ? p : 0) * Q.monsterTimeScale);
+    w.u16(sim.mechs[i].stats.deaths);
+  }
+}
+
+function readTdm(r, d) {
+  const teams = r.u8();
+  if (!r.ok || teams > d.left.length) return false;
+  d.teams = teams;
+  for (let t = 0; t < teams; t++) d.left[t] = r.u16();
+  d.outMask = r.u8();
+  const nm = r.u8();
+  if (!r.ok || nm > d.state.length) return false;
+  d.mechCount = nm;
+  for (let i = 0; i < nm; i++) {
+    const f = r.u8();
+    d.state[i] = f & 7;
+    d.shown[i] = (f & 8) !== 0 ? 1 : 0;
+    d.timer[i] = r.u16();
+    d.bay[i] = r.i8();
+    d.choice[i] = r.u8();
+    d.protect[i] = r.u8() / Q.monsterTimeScale;
+    d.deaths[i] = r.u16();
+  }
+  d.present = r.ok;
+  return r.ok;
+}
+
 /**
  * Per-client data the host passes to encodeSnapshot:
  *   { mechIndex (-1 = spectator), ackCmdTick, ackEventTick, echoStamp, holdMs }
@@ -520,6 +598,8 @@ function createSnapshotDefense() {
  *   u32 echoStamp | u16 holdMs | u8 mechCount | mechs... | own weapon timers (writeOwnTimers) |
  *   u16 projTotal | u16 projCount | projectiles... |
  *   u8 defense (0 / 1) | (1) Defense section (writeDefense, protocol v8) |
+ *   u8 tdm (0 / 1) | (1) team deathmatch section (writeTdm, protocol v15: u8 teams | u16 left x teams | u8 outMask |
+ *     u8 mechs | per mech u8 state|shown<<3, u16 timer ticks, i8 bay, u8 choice, u8 protect, u16 deaths) |
  *   u32 eventsFrom (exclusive) | u32 eventsThrough (inclusive) | u16 eventCount | events...
  * [C45] roundSeed = seedFrom(seed of the round) (uint32): the client resets its mirror with it (spawn zones rolled like
  * the host's). The host passes it precomputed (HostSession.roundSeed); the default hashes sim.seed.
@@ -560,6 +640,10 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
   if (sim.defense && sim.monsters && sim.core) {
     w.u8(1);
     writeDefense(w, sim, client.mechIndex >= 0 && client.mechIndex < nm ? mechs[client.mechIndex] : null, nm);
+  } else w.u8(0);
+  if (sim.reinforce) {   // [C67] team deathmatch section (protocol v15)
+    w.u8(1);
+    writeTdm(w, sim, nm);
   } else w.u8(0);
   writeEvents(w, events, client.ackEventTick, tick);
   if (w.overflow) return null;
@@ -828,6 +912,9 @@ export function decodeSnapshot(r, snap) {
   const hasDefense = r.u8();
   snap.defense.present = false;
   if (hasDefense === 1 && !readDefense(r, snap.defense, tick)) return false;
+  const hasTdm = r.u8();   // [C67]
+  snap.tdm.present = false;
+  if (hasTdm === 1 && !readTdm(r, snap.tdm)) return false;
   snap.eventsFrom = r.u32();
   snap.eventsThrough = r.u32();
   const ne = r.u16();

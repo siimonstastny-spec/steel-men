@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – role badges + named loadouts test (dev, C66)</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="../src/ui/menu.css">
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; }
+    table { border-collapse: collapse; margin: 8px 0 24px; font-size: 12px; }
+    td, th { border: 1px solid #3a3f44; padding: 2px 8px; text-align: left; }
+    #ui-host { position: absolute; left: -9999px; top: 0; width: 900px; height: 700px; }
+  </style>
+</head>
+<body>
+  <p>Block C66: role badges of loadouts (src/loadout/roles.js, data/loadout.json <code>roles</code>), named saved slots (6), migration
+    3 → 6, transfer code. Open through the local server (port 8090): <code>http://localhost:8090/dev/roles-test.html</code>.
+    The page saves and restores the real profile around the storage tests. The last line says <b>ALL OK</b> or the number of failures.</p>
+  <pre id="out">running…</pre>
+  <div id="tables"></div>
+  <div id="ui-host"><section id="ui-workshop"></section></div>
+  <script type="module" src="./roles-test.js"></script>
+</body>
+</html>

@@ -14,6 +14,7 @@
 import { EV } from './events.js';
 import { angleDiff, lerp, yawOf } from './math.js';
 import { resetLock } from './lock.js';
+import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 
 /** Recomputes the leg-dependent mobility (speed share) and leg turn share of a mech */
 export function updateMobility(mech, damage) {
@@ -236,11 +237,12 @@ export function damageMechSplit(sim, mech, amount, shooter, sx, sz) {
   const parts = mech.def.parts;
   let total = 0;
   for (let i = 0; i < parts.length; i++) if (partPresent(mech, i)) total += parts[i].hitWeight;
-  if (total <= 0) return damageMech(sim, mech, mech.def.corePart, amount, shooter, sx, sz, mech.x, mech.def.aimY, mech.z);
+  const gy = groundAt(sim.world.arena, mech.x, mech.z);   // [C68] event points on the bunker floor / ramp
+  if (total <= 0) return damageMech(sim, mech, mech.def.corePart, amount, shooter, sx, sz, mech.x, mech.def.aimY + gy, mech.z);
   for (let i = 0; i < parts.length && mech.alive; i++) {
     const w = parts[i].hitWeight;
     if (w <= 0 || !partPresent(mech, i)) continue;
-    if (damageMech(sim, mech, i, (amount * w) / total, shooter, sx, sz, mech.x, parts[i].cy, mech.z)) return true;
+    if (damageMech(sim, mech, i, (amount * w) / total, shooter, sx, sz, mech.x, parts[i].cy + gy, mech.z)) return true;
   }
   return false;
 }

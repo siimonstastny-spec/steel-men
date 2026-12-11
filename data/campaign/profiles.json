@@ -1,5 +1,6 @@
 {
   "levers": ["waveUnits", "aiIncome", "aiBuildSpeed", "firstAttack", "waveInterval", "holdTimer", "deadline", "playerStart"],
+  "heroMinHp": 570,
   "difficulty": {
     "easy":   { "waveUnits": 0.75, "aiIncome": 0.8, "aiBuildSpeed": 0.85, "firstAttack": 1.3, "waveInterval": 1.2,  "holdTimer": 0.85, "deadline": 1.25, "playerStart": 1.25 },
     "normal": { "waveUnits": 1.0,  "aiIncome": 1.0, "aiBuildSpeed": 1.0,  "firstAttack": 1.0, "waveInterval": 1.0,  "holdTimer": 1.0,  "deadline": 1.0,  "playerStart": 1.0 },

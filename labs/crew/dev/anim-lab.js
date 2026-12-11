@@ -10,7 +10,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MODEL_DEV } from '../src/config.js';
 import { ANIM_DEV, ANIM_SOURCE } from '../src/config/anim.js';
-import { clipFingerprint, roundFingerprint, sectionsFromMarks, weaponEntries } from '../src/anim/source.js';
+import { clipFingerprint, roundFingerprint, sectionsFromMarks, clipEntries } from '../src/anim/source.js';
+import { armSetOf } from '../src/view/assets/armSet.js';   // [C71] attack clips by the drawn arm set
+import { ANIM_SETS } from '../src/config/anim.js';
 import { ModelLibrary } from '../src/view/assets/ModelLibrary.js';
 import { loadAnimLibrary } from '../src/anim/AnimLibrary.js';
 import { ArmTracker } from '../src/anim/ArmTracker.js';
@@ -212,9 +214,23 @@ async function buildMech() {
   console.info(`[anim-lab] ${key}: unbound nodes`, b.unbound);
 }
 
+/** [C71] Arm set of a side: the select, or '(model)' = the set of the V2 arm the model draws (as the game) */
+const MODEL_SET = 'model';
+const setOf = (s) => {
+  const v = $(s === 'armL' ? 'setL' : 'setR').value;
+  return v === MODEL_SET ? armSetOf(state.model?.mechType, s) : v;
+};
+/** [C71] Where the side's clips come from, as text: set -> clip set (source, measured / auto sections) */
+function attackText(s) {
+  const a = state.animator?.attackInfo(s);
+  if (!a) return `${s}: -`;
+  const dest = a.source === 'type' ? `weapons.${state.animator.arms[s].type}.${s}` : a.source === 'none' ? '-' : `sets.${a.clipSet}.${s}`;
+  return `${s}: set ${setOf(s) ?? '?'} -> ${a.clipSet ?? '-'} (${a.source}, ${a.sections ?? 'no'} sections) = ${dest}`;
+}
+
 function setWeapons() {
   const wl = $('weaponL').value, wr = $('weaponR').value;
-  state.animator.setWeapons(wl === 'none' ? null : wl, wr === 'none' ? null : wr);
+  state.animator.setWeapons(wl === 'none' ? null : wl, wr === 'none' ? null : wr, setOf('armL'), setOf('armR'));
   state.arms.armL = fakeArm(wl);
   state.arms.armR = fakeArm(wr);
   for (const s of ['armL', 'armR']) state.trackers[s].reset();
@@ -252,19 +268,27 @@ function buildMarkFields() {
   }
   showJson();
 }
-/** The side's clip entry as it belongs into data/animation.json weapons.<type>.<side>[i] (original clip + sections) */
+/**
+ * The side's clip entry as it belongs into data/animation.json weapons.<type>.<side>[i] or [C71] sets.<Set>.<side>[i]
+ * (destination: the info line "clips"); an automatic entry loses origin.auto (pasted = measured)
+ */
 function showJson() {
   const mark = state.animator?.mark(side());
   if (!mark) { $('json').value = ''; return; }
   const entry = { clip: mark.clip, sections: sectionsFromMarks(mark, !!mark.sections?.windup) };
-  if (mark.origin) entry.origin = mark.origin;
+  if (mark.origin) {
+    const { auto, ...origin } = mark.origin;
+    entry.origin = origin;
+  }
   $('json').value = JSON.stringify(entry);
 }
 /** Re-measures the source reference of every used clip from the loaded skeleton (new data.clips) + the load warnings */
 function showSources() {
   const lib = state.lib;
   const names = new Set(['stand', 'walk', 'run'].map((k) => lib.data.locomotion[k]));
-  for (const { entry } of weaponEntries(lib.data)) names.add(entry.clip);
+  for (const { entry } of clipEntries(lib.data)) names.add(entry.clip);   // [C71] weapons + measured sets
+  // [C71] + the clips the current sides play (an automatic set has no reference yet: measure it, then paste both)
+  for (const s of ['armL', 'armR']) for (const e of state.animator?.attackInfo(s)?.entries ?? []) names.add(e.clip);
   const clips = {};
   for (const n of names) {
     const c = lib.clips.get(n);
@@ -315,6 +339,8 @@ function wire() {
   for (const id of ['partLegs', 'partTorso', 'partArmL', 'partArmR']) $(id).addEventListener('change', buildMech);   // [C62]
   $('weaponL').addEventListener('change', setWeapons);
   $('weaponR').addEventListener('change', setWeapons);
+  $('setL').addEventListener('change', setWeapons);   // [C71]
+  $('setR').addEventListener('change', setWeapons);
   $('side').addEventListener('change', buildMarkFields);
   for (const id of ['speed', 'pitch', 'twist']) {
     $(id).addEventListener('input', () => { $(`${id}V`).textContent = id === 'speed' ? $(id).value : `${$(id).value}°`; });
@@ -384,6 +410,7 @@ function frame(now) {
         + `  w ${p.weight.toFixed(2)}  t ${p.timeA.toFixed(3)}${p.mixB > 0 ? ` -> ${p.timeB.toFixed(3)} (${p.mixB.toFixed(2)})` : ''}`
         + (arm ? `\n   raise ${arm.raise.toFixed(2)} swing ${arm.swingTimer.toFixed(2)} fired ${arm.firedTick} beam ${arm.beamOn}` : ''));
     }
+    lines.push(`clips ${attackText('armL')}\n      ${attackText('armR')}`);   // [C71]
     const w = a.locoW;
     lines.push(`stand ${w[0].toFixed(2)} walk ${w[1].toFixed(2)} run ${w[2].toFixed(2)}  cycle ${a.phase.toFixed(2)}`);
     if (state.eyeReport) lines.push(state.eyeReport);   // [C58]
@@ -417,6 +444,16 @@ async function main() {
   fillParts();
   const weapons = ['none', ...Object.keys(lib.data.weapons).filter((k) => !k.startsWith('_'))];
   for (const id of ['weaponL', 'weaponR']) for (const w of weapons) $(id).add(new Option(w, w));
+  // [C71] arm sets: '(model)' first, then every set with clips in the skeleton or an arm part in data/rts/stats.json
+  const sets = new Set();
+  for (const n of lib.clips.keys()) {
+    if (n.startsWith(ANIM_SETS.clipPrefix)) sets.add(n.slice(ANIM_SETS.clipPrefix.length, n.indexOf('_')));
+  }
+  for (const [s, p] of Object.entries(lib.stats?.parts ?? {})) if (p?.arm) sets.add(s);
+  for (const id of ['setL', 'setR']) {
+    $(id).add(new Option('(model)', MODEL_SET));
+    for (const s of [...sets].sort()) $(id).add(new Option(s, s));
+  }
   $('weaponL').value = 'rapid';
   $('weaponR').value = 'melee';
   wire();

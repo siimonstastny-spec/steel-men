@@ -1,0 +1,324 @@
+// STEEL MEN: Crew - light barriers in the doorways of the team bunkers and the bunkers' local hangar roofs (block C68).
+// Pure simulation: deterministic, no three.js / DOM, no allocation per tick (preparation in buildWorld allocates once).
+//
+// Rules (user's wish 2026-12-11, docs/modes/tdm-proposal.md ch. 5, docs/blocks/C68.md ch. 3):
+// - every shot stops on a barrier in BOTH directions, whatever the team: projectiles, missiles, laser beams and melee
+//   strikes (they all cast through raycast.js castSegment, which tests the barriers for every caster);
+// - aiming, lock-on and sight casts (TEAM.NONE) do not pass either: a barrier is opaque for everything that shoots;
+// - a mech of ANOTHER team cannot walk through (solid wall, collideBarriers); its own team walks through freely.
+// A hit on a barrier is reported as SURFACE.WALL with hit.index = BARRIER_HIT_BASE + barrier index, so the existing
+// IMPACT / MISSILE_HIT / MELEE_HIT events carry it; the view finds the barrier by the point (barrierIndexAt).
+// The roof of a hangar (data `roof`) is a slab over the hangar (minY = roof height): shots from inside end on it and a
+// missile cannot drop into the hangar from above. Mechs never reach it (2D movement), so it is no obstacle.
+//
+// Data (arena `bunkers[i]`, the shape of C67 extended here, docs/notes/c68-bunker.md). Heights are world y (terrain = 0):
+//   barriers: [{ x, z, w, d, y?, h }] boxes in bunker space (x right, z back) from y (default 0) up to y + h; the team = the
+//                                     bunker's
+//   roof: { x, z, w, d, h, t }       optional slab: centre / size in bunker space, underside at world y h, thickness t
+//   boxes: [{ x, z, w, d, y?, h }]   the bunker's solid structure (hangar walls, berm, ramp rails): appended to the arena
+//                                     obstacles (world.js) with minY = y (a sunken hangar's walls reach down to its floor)
+//   floor: { x, z, w, d, y }         [user's wish 2026-12-11, approved with height in the simulation] the hangar floor
+//                                     lies at world y (< 0) inside the rect
+//   ramps: [{ x0, x1, z, w }] or [{ z0, z1, x, w }]  ramps along bunker x (or z): ground = floor y at x0 rising linearly
+//                                     to 0 at x1, w wide around z (or x)
+// The ground height (groundAt) and the ground hit of every cast (castGround, raycast.js) follow floor + ramps; outside
+// them the terrain is the plane y = 0. Mechs move in 2D: their height offset is groundAt at their position.
+// Bunker space is turned by the bunker's yawDeg exactly like its bays (world.js prepareBunkers):
+//   world = (b.x + x cos + z sin, b.z - x sin + z cos). Only quarter turns keep boxes axis aligned (checked).
+
+import { DEG_TO_RAD } from './math.js';
+import { segmentAabb, pushCircleOutOfRect } from './collision.js';
+
+/** hit.index of a barrier hit = this + barrier index (surface SURFACE.WALL; arena.walls never get this many boxes) */
+export const BARRIER_HIT_BASE = 10000;
+/** hit.index of a hangar roof hit = this + roof index (surface SURFACE.WALL) */
+export const ROOF_HIT_BASE = 20000;
+
+const QUARTER_EPS = 1e-6;   // rad: a bunker yaw this close to a multiple of 90 degrees counts as a quarter turn
+const EPS = 1e-9;
+
+/** Turns a bunker-space box into a world box (quarter turns only: w / d swap on an odd quarter) */
+function worldBox(b, cos, sin, odd, q, minY, maxY) {
+  const x = b.x + q.x * cos + q.z * sin;
+  const z = b.z - q.x * sin + q.z * cos;
+  const w = odd ? q.d : q.w;
+  const d = odd ? q.w : q.d;
+  return { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, minY, maxY };
+}
+
+const positive = (v) => Number.isFinite(v) && v > 0;
+const finite = (v) => Number.isFinite(v);
+
+/**
+ * Prepares the bunker geometry of an arena. `bunkers` = the arena data's `bunkers` (raw: { team, x, z, yawDeg, ... }) or
+ * world.js prepareBunkers' result ([{ team, x, z, yaw, raw }]); null = none. Returns
+ *   { barriers: [{ minX, maxX, minZ, maxZ, minY, maxY, team, bunker }], roofs: [{ ...box, team }],
+ *     boxes: [{ minX, maxX, minZ, maxZ, minY, maxY, bunker }] (obstacles), grounds: [{ minX, maxX, minZ, maxZ, axis,
+ *     a0, a1, y0, y1 }] (axis 0 = x, 1 = z; ground y0 at world coordinate a0 to y1 at a1, a0 === a1 = flat) }
+ * (empty arrays without bunkers). Throws on bad data.
+ */
+export function prepareBarriers(bunkers, arenaId = '?') {
+  const barriers = [];
+  const roofs = [];
+  const boxes = [];
+  const grounds = [];
+  if (!bunkers) return { barriers, roofs, boxes, grounds };
+  for (let bi = 0; bi < bunkers.length; bi++) {
+    const b = bunkers[bi];
+    if (!b) continue;
+    const raw = b.raw ?? b;
+    const list = Array.isArray(raw.barriers) ? raw.barriers : [];
+    const solid = Array.isArray(raw.boxes) ? raw.boxes : [];
+    const ramps = Array.isArray(raw.ramps) ? raw.ramps : [];
+    const roof = raw.roof ?? null;
+    const floor = raw.floor ?? null;
+    if (list.length === 0 && !roof && solid.length === 0 && !floor && ramps.length === 0) continue;
+    const yaw = finite(b.yaw) ? b.yaw : bunkerYaw(b.yawDeg);
+    const style = Number.isInteger(raw.style) ? raw.style : 0;   // look of the bunker (BunkerView), not simulated
+    const quarter = yaw / (Math.PI / 2);
+    const turns = Math.round(quarter);
+    if (Math.abs(quarter - turns) * (Math.PI / 2) > QUARTER_EPS) {
+      throw new Error(`arena "${arenaId}": bunker of team ${b.team} with barriers / roof must be turned by a multiple of 90 degrees`);
+    }
+    const odd = ((turns % 2) + 2) % 2 === 1;
+    // exact cos / sin of the quarter turn (no rounding drift in the boxes)
+    const k = ((turns % 4) + 4) % 4;
+    const cos = k === 0 ? 1 : k === 2 ? -1 : 0;
+    const sin = k === 1 ? 1 : k === 3 ? -1 : 0;
+    for (const q of list) {
+      if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.z) || !positive(q.w) || !positive(q.d) || !positive(q.h)) {
+        throw new Error(`arena "${arenaId}": bad barrier of team ${b.team} (needs x, z, w, d, h > 0)`);
+      }
+      const y = finite(q.y) ? q.y : 0;
+      const box = worldBox(b, cos, sin, odd, q, y, y + q.h);
+      box.team = b.team;
+      box.bunker = bi;
+      box.style = style;
+      barriers.push(box);
+    }
+    for (const q of solid) {
+      if (!q || !finite(q.x) || !finite(q.z) || !positive(q.w) || !positive(q.d) || !positive(q.h)) {
+        throw new Error(`arena "${arenaId}": bad bunker box of team ${b.team} (needs x, z, w, d, h > 0)`);
+      }
+      const y = finite(q.y) ? q.y : 0;
+      const box = worldBox(b, cos, sin, odd, q, y, y + q.h);
+      box.bunker = bi;
+      box.kind = typeof q.kind === 'string' ? q.kind : 'wall';   // look only (BunkerView)
+      box.style = style;
+      boxes.push(box);
+    }
+    if (floor) {
+      if (!finite(floor.x) || !finite(floor.z) || !positive(floor.w) || !positive(floor.d) || !(floor.y < 0)) {
+        throw new Error(`arena "${arenaId}": bad floor of team ${b.team} (needs x, z, w, d > 0, y < 0)`);
+      }
+      const box = worldBox(b, cos, sin, odd, floor, floor.y, 0);
+      grounds.push({ minX: box.minX, maxX: box.maxX, minZ: box.minZ, maxZ: box.maxZ, axis: 0, a0: 0, a1: 0, y0: floor.y, y1: floor.y, style, ramp: false });
+    }
+    for (const r of ramps) {
+      const alongX = r && finite(r.x0) && finite(r.x1);
+      const alongZ = r && finite(r.z0) && finite(r.z1);
+      if (!floor || (alongX === alongZ) || !positive(r.w) || !(alongX ? finite(r.z) : finite(r.x))
+        || (alongX ? r.x0 === r.x1 : r.z0 === r.z1)) {
+        throw new Error(`arena "${arenaId}": bad ramp of team ${b.team} (needs a floor, x0 / x1 + z or z0 / z1 + x, w > 0)`);
+      }
+      const q = alongX
+        ? { x: (r.x0 + r.x1) / 2, z: r.z, w: Math.abs(r.x1 - r.x0), d: r.w }
+        : { x: r.x, z: (r.z0 + r.z1) / 2, w: r.w, d: Math.abs(r.z1 - r.z0) };
+      const box = worldBox(b, cos, sin, odd, q, floor.y, 0);
+      // low end (bunker x0 / z0) and high end turned into the world: which world axis the slope runs along
+      const lx = alongX ? r.x0 : r.x, lz = alongX ? r.z : r.z0;
+      const hx = alongX ? r.x1 : r.x, hz = alongX ? r.z : r.z1;
+      const wlx = b.x + lx * cos + lz * sin, wlz = b.z - lx * sin + lz * cos;
+      const whx = b.x + hx * cos + hz * sin, whz = b.z - hx * sin + hz * cos;
+      const axis = Math.abs(whx - wlx) > Math.abs(whz - wlz) ? 0 : 1;
+      grounds.push({ minX: box.minX, maxX: box.maxX, minZ: box.minZ, maxZ: box.maxZ, axis,
+        a0: axis === 0 ? wlx : wlz, a1: axis === 0 ? whx : whz, y0: floor.y, y1: 0, style, ramp: true });
+    }
+    if (roof) {
+      if (!Number.isFinite(roof.x) || !Number.isFinite(roof.z) || !positive(roof.w) || !positive(roof.d) || !positive(roof.h) || !positive(roof.t)) {
+        throw new Error(`arena "${arenaId}": bad roof of team ${b.team} (needs x, z, w, d, h, t > 0)`);
+      }
+      const box = worldBox(b, cos, sin, odd, roof, roof.h, roof.h + roof.t);
+      box.team = b.team;
+      box.style = style;
+      roofs.push(box);
+    }
+  }
+  return { barriers, roofs, boxes, grounds };
+}
+
+/** Height of one prepared ground piece at world (x, z) (inside its rect; the slope clamped to its ends) */
+function pieceY(g, x, z) {
+  if (g.a0 === g.a1) return g.y0;
+  let u = ((g.axis === 0 ? x : z) - g.a0) / (g.a1 - g.a0);
+  if (u < 0) u = 0; else if (u > 1) u = 1;
+  return g.y0 + (g.y1 - g.y0) * u;
+}
+
+/**
+ * Ground height (world y) at (x, z): the bunker floor / ramp under the point, else 0. Mechs walk in 2D; this is their
+ * height offset (feet, eyes, muzzles, hit zones) in the sim and the view. No allocation.
+ */
+export function groundAt(arena, x, z) {
+  const gs = arena.grounds;
+  if (!gs) return 0;
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    if (x >= g.minX && x <= g.maxX && z >= g.minZ && z <= g.maxZ) return pieceY(g, x, z);
+  }
+  return 0;
+}
+
+/** Is (x, z) over a ground piece (sunken floor or ramp) */
+function overPiece(gs, x, z) {
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    if (x >= g.minX && x <= g.maxX && z >= g.minZ && z <= g.maxZ) return true;
+  }
+  return false;
+}
+
+/**
+ * Ground hit of a segment (x0, y0, z0) + (dx, dy, dz) * t on an arena with bunker floors / ramps (raycast.js
+ * castSegment uses this instead of the plane y = 0 when arena.grounds is not empty): the plane y = 0 outside the pieces,
+ * each piece's (sloped) plane inside its rect, hit only from above. Writes hit.t / hit.surface when nearer. No allocation.
+ * Known gap: a segment already below 0 that leaves a ramp through its top end into the terrain is not stopped there
+ * (the ramp is ~0 m deep at that end); every other side of the sunken area is a bunker box reaching down to the floor.
+ */
+export function castGround(arena, x0, y0, z0, dx, dy, dz, hit, surface) {
+  const gs = arena.grounds;
+  // terrain plane y = 0, except where the crossing point lies over a sunken piece
+  if (dy < 0 && y0 >= 0 && y0 + dy < 0) {
+    const t = y0 / -dy;
+    if (t < hit.t && !overPiece(gs, x0 + dx * t, z0 + dz * t)) { hit.t = t; hit.surface = surface; }
+  }
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    // plane y = yb + s * (c - a0) with c = x or z; the segment's height above it: f(t) = f0 + df * t
+    const s = g.a0 === g.a1 ? 0 : (g.y1 - g.y0) / (g.a1 - g.a0);
+    const c0 = g.axis === 0 ? x0 : z0, dc = g.axis === 0 ? dx : dz;
+    const f0 = y0 - (g.y0 + s * (c0 - g.a0));
+    const df = dy - s * dc;
+    if (f0 < 0 || df >= 0) continue;   // starts under the plane or does not descend towards it
+    const t = f0 / -df;
+    if (t > 1 || t >= hit.t) continue;
+    const px = x0 + dx * t, pz = z0 + dz * t;
+    if (px < g.minX || px > g.maxX || pz < g.minZ || pz > g.maxZ) continue;
+    hit.t = t; hit.surface = surface;
+  }
+}
+
+/** Converts degrees of a data yaw into radians (prepareBarriers reads yawDeg of raw bunkers through it) */
+export const bunkerYaw = (yawDeg) => (yawDeg ?? 0) * DEG_TO_RAD;
+
+/**
+ * Segment (x0, y0, z0) + (dx, dy, dz) * t against the barriers and roofs of `arena` (raycast.js castSegment): every
+ * caster, every team. Writes into hit when nearer than hit.t (surface = the caller's wall surface). No allocation.
+ */
+export function castBarriers(arena, x0, y0, z0, dx, dy, dz, hit, surface) {
+  const bs = arena.barriers;
+  if (bs) {
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i];
+      const t = segmentAabb(x0, y0, z0, dx, dy, dz, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+      if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = surface; hit.index = BARRIER_HIT_BASE + i; hit.zone = -1; }
+    }
+  }
+  const rs = arena.roofs;
+  if (rs) {
+    for (let i = 0; i < rs.length; i++) {
+      const b = rs[i];
+      const t = segmentAabb(x0, y0, z0, dx, dy, dz, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+      if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = surface; hit.index = ROOF_HIT_BASE + i; hit.zone = -1; }
+    }
+  }
+}
+
+const _muzzleHit = { t: 1, surface: 0, index: -1, zone: -1 };
+
+/**
+ * [C68 review S3] A mech of the own team may stand astride its barrier (it walks through) with the muzzle already
+ * outside: every shot would then start beyond the curtain. aim.js muzzlePoint calls this: when the segment eye -> muzzle
+ * crosses a barrier (or a roof), the muzzle is pulled back onto that face (out mutated), so the projectile / beam / strike
+ * starts on the barrier and its first cast ends there (IMPACT on SURFACE.WALL). Returns true when it moved. No allocation.
+ */
+export function clampMuzzle(arena, ex, ey, ez, out) {
+  if (!arena.barriers || arena.barriers.length === 0) return false;
+  const dx = out.x - ex, dy = out.y - ey, dz = out.z - ez;
+  _muzzleHit.t = 1;
+  castBarriers(arena, ex, ey, ez, dx, dy, dz, _muzzleHit, 0);
+  if (_muzzleHit.t >= 1) return false;
+  out.x = ex + dx * _muzzleHit.t; out.y = ey + dy * _muzzleHit.t; out.z = ez + dz * _muzzleHit.t;
+  return true;
+}
+
+/** Index of the barrier a hit landed on (hit.index from castSegment), -1 = not a barrier */
+export const barrierOfHit = (index) => (index >= BARRIER_HIT_BASE && index < ROOF_HIT_BASE ? index - BARRIER_HIT_BASE : -1);
+
+/**
+ * Pushes a mech body (body.x / z, radius r) of `team` out of every barrier of another team (mech.js collideBody calls
+ * this after the obstacles). Own barriers are passable. Mutates body; returns true when it was pushed.
+ */
+export function collideBarriers(arena, body, team, r) {
+  const bs = arena.barriers;
+  if (!bs || bs.length === 0) return false;
+  let pushed = false;
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i];
+    if (b.team === team) continue;
+    if (pushCircleOutOfRect(body, r, b.minX, b.minZ, b.maxX, b.maxZ)) pushed = true;
+  }
+  return pushed;
+}
+
+/** 2D: does the ground segment (x0, z0) -> (x1, z1) cross a box (slab method, no allocation) */
+function segmentCrossesRect(x0, z0, x1, z1, minX, minZ, maxX, maxZ) {
+  const dx = x1 - x0, dz = z1 - z0;
+  let t0 = 0, t1 = 1;
+  if (Math.abs(dx) < EPS) { if (x0 < minX || x0 > maxX) return false; } else {
+    let a = (minX - x0) / dx, c = (maxX - x0) / dx;
+    if (a > c) { const s = a; a = c; c = s; }
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return false;
+  }
+  if (Math.abs(dz) < EPS) { if (z0 < minZ || z0 > maxZ) return false; } else {
+    let a = (minZ - z0) / dz, c = (maxZ - z0) / dz;
+    if (a > c) { const s = a; a = c; c = s; }
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/**
+ * Navigation API for the AI (block C69): true when a mech of `team` walking the ground segment (x0, z0) -> (x1, z1)
+ * would run into a barrier of another team (boxes grown by `grow`, e.g. the mech radius). Own barriers never block.
+ * Shooting / sight need no call: castSegment already stops at every barrier.
+ */
+export function barrierBlocks(arena, team, x0, z0, x1, z1, grow = 0) {
+  const bs = arena.barriers;
+  if (!bs) return false;
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i];
+    if (b.team === team) continue;
+    if (segmentCrossesRect(x0, z0, x1, z1, b.minX - grow, b.minZ - grow, b.maxX + grow, b.maxZ + grow)) return true;
+  }
+  return false;
+}
+
+/**
+ * For the view (BunkerView: flash where a shot hit the barrier): index of the barrier whose box (grown by eps) holds
+ * the point, -1 = none. Use with IMPACT / MISSILE_HIT / MELEE_HIT events of surface SURFACE.WALL and with laser beam ends.
+ */
+export function barrierIndexAt(arena, x, y, z, eps = 0.05) {
+  const bs = arena.barriers;
+  if (!bs) return -1;
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i];
+    if (x >= b.minX - eps && x <= b.maxX + eps && z >= b.minZ - eps && z <= b.maxZ + eps
+      && y >= b.minY - eps && y <= b.maxY + eps) return i;
+  }
+  return -1;
+}

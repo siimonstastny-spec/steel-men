@@ -583,6 +583,8 @@ export const COCKPIT_GLASS = {
   // The left side's energy element (triangle / core / prism, with the speedometer) moves right when the heat label would
   // reach it (narrow views, grown text; hudFit.energyShift: label halves + gap, no own constant).
   fit: { gap: 8, edge: 6, minScale: 0.4, scaleStep: 0.05, shiftStep: 10, maxShift: 360, labelHalf: 66, descent: 0.3,
+    // [C70] arm label = part name: half width = (glyphs + armExtraChars for " 99") x armGlyphEm x fontSize / 2 (hudFit.glassArmLabelHalf)
+    armGlyphEm: 0.7, armExtraChars: 4,
     minTextPx: 9 },
 };
 

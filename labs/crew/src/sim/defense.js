@@ -308,10 +308,20 @@ export function stepRespawn(sim, dt) {
   }
 }
 
-function respawnMech(sim, i) {
+/**
+ * The respawn shared by the modes (Defense here, team deathmatch in reinforce.js, block C67): mech i whole at its
+ * mech.spawn (x, z, yaw), same round statistics, reactor reset. Sets no protection, sends no event and leaves the
+ * brain (bot) reset to the mode, after its own state is set (the brain may read it).
+ */
+export function restoreMech(sim, i) {
   const m = sim.mechs[i];
   resetMech(m, true);   // keeps the round statistics
   resetEnergy(sim, m);
+  return m;
+}
+
+function respawnMech(sim, i) {
+  const m = restoreMech(sim, i);
   m.protect = sim.world.defense.respawn.protect;
   sim.defense.respawnTick[i] = -1;
   sim.brains[i]?.reset(sim);

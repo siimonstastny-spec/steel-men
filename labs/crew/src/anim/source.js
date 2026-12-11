@@ -97,21 +97,39 @@ export function weaponEntries(data) {
   return out;
 }
 
-/** Where a clip is used: locomotion keys and weapon sections, as text for warnings */
+/** [C71] Every measured set clip entry of the data (data.sets.<Set>.armL / armR): [{ set, side, index, entry }] */
+export function setEntries(data) {
+  const out = [];
+  for (const [set, s] of Object.entries(data.sets ?? {})) {
+    if (set.startsWith('_') || !s || typeof s !== 'object') continue;
+    for (const side of ['armL', 'armR']) (s[side] ?? []).forEach((entry, index) => out.push({ set, side, index, entry }));
+  }
+  return out;
+}
+
+/** [C71] Every clip entry with sections (weapons + sets): [{ where ('weapons.melee.armR[0]' / 'sets.HammerHand.armR[1]'), entry }] */
+export function clipEntries(data) {
+  return [
+    ...weaponEntries(data).map(({ type, side, index, entry }) => ({ where: `weapons.${type}.${side}[${index}]`, entry })),
+    ...setEntries(data).map(({ set, side, index, entry }) => ({ where: `sets.${set}.${side}[${index}]`, entry })),
+  ];
+}
+
+/** Where a clip is used: locomotion keys, weapon and set sections, as text for warnings */
 function usesOf(data, name) {
   const uses = [];
   for (const k of ['stand', 'walk', 'run']) if (data.locomotion?.[k] === name) uses.push(`locomotion.${k}`);
-  for (const { type, side, index, entry } of weaponEntries(data)) {
+  for (const { where, entry } of clipEntries(data)) {
     if (entry.clip !== name) continue;
     const secs = Object.keys(entry.sections ?? {}).map((s) => `${s} ${entry.sections[s].from}..${entry.sections[s].to}`);
-    uses.push(`weapons.${type}.${side}[${index}] (${secs.join(', ')})`);
+    uses.push(`${where} (${secs.join(', ')})`);
   }
   return uses;
 }
 
 /**
- * Normalises the weapon entries (applySections) and checks every used clip against its source reference.
- * @param {object} data   data/animation.json (weapon entries get raiseFrom / ready / hit / end)
+ * Normalises the weapon and [C71] set entries (applySections) and checks every used clip against its source reference.
+ * @param {object} data   data/animation.json (weapon / set entries get raiseFrom / ready / hit / end)
  * @param {(name: string) => object|undefined} getClip  clip of the loaded skeleton by name
  * @returns {string[]} warnings (empty = every reference matches); each names the clip and the sections cut from it
  */
@@ -119,9 +137,9 @@ export function verifySources(data, getClip) {
   const warnings = [];
   const used = new Set();
   for (const k of ['stand', 'walk', 'run']) if (data.locomotion?.[k]) used.add(data.locomotion[k]);
-  for (const { type, side, index, entry } of weaponEntries(data)) {
+  for (const { where, entry } of clipEntries(data)) {
     used.add(entry.clip);
-    warnings.push(...applySections(entry, `weapons.${type}.${side}[${index}]`));
+    warnings.push(...applySections(entry, where));
   }
   const refs = data.clips ?? {};
   for (const name of used) {
@@ -135,9 +153,9 @@ export function verifySources(data, getClip) {
       const diff = compareFingerprint(ref, clipFingerprint(clip));
       if (diff.length) warnings.push(`clip "${name}" changed in RTS (${diff.join(', ')}): re-measure ${uses}`);
     }
-    for (const { type, side, index, entry } of weaponEntries(data)) {
+    for (const { where, entry } of clipEntries(data)) {
       if (entry.clip === name && entry.end > clip.duration + ANIM_SOURCE.durationEps) {
-        warnings.push(`weapons.${type}.${side}[${index}] ${name}: shot.to ${entry.end} past the clip end ${clip.duration.toFixed(4)} s`);
+        warnings.push(`${where} ${name}: shot.to ${entry.end} past the clip end ${clip.duration.toFixed(4)} s`);
       }
     }
   }

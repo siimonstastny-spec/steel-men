@@ -105,6 +105,14 @@
           "RobotPartsHammerHand_RobotSkeleton_anim81", "RobotPartsHammerHand_RobotSkeleton_anim82"
         ]
       },
+      "attackClipSet": {
+        "SniperLaser": "GattlingGun",
+        "RocketArm": "HomingMissile"
+      },
+      "attackClipSides": {
+        "RobotPartsHomingMissile_RobotSkeleton_anim86": "left",
+        "RobotPartsHomingMissile_RobotSkeleton_anim87": "right"
+      },
       "minHitChance": 0.05,
       "accuracy": {
         "optimalRangeFactor": 0.4,

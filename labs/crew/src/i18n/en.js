@@ -11,10 +11,10 @@ export default {
   'menu.battle': 'Battle',
   'menu.mode': 'Mode',
   'menu.mode.targets': 'Targets',
-  'menu.mode.duel': 'Duel',
+  'menu.mode.duel': 'Elimination',   // id 'duel' kept (missions, achievements, network); user 2026-12-11
   'menu.mode.ffa': 'Free for all',   // [C20]
   'menu.modeShort.ffa': 'FFA',
-  'menu.modeShort.duel': 'Teams',
+  'menu.modeShort.duel': 'Elim.',
   'menu.mode.defense': 'Defense',   // [C26]
   'menu.modeShort.defense': 'Defense',
   'menu.allies': 'Allies (bots)',
@@ -316,8 +316,8 @@ export default {
   'net.lobby.mode': 'Mode',   // [C20]
   'net.lobby.map': 'Map',     // [C29a]
   'net.lobby.players': 'Players',
-  'net.lobby.bots': 'Fill with bots',
-  'net.lobby.noBots': 'No bots: only humans play.',
+  'net.lobby.bots': 'Fill with bots to the maximum',   // [C67] teams are always balanced with bots; this fills up to the maximum
+  'net.lobby.noBots': 'No fill: bots only balance the teams.',
   'net.lobby.ffaSlots': 'Pilots',
   'net.lobby.empty': 'Open',
   'net.error.players': 'The mode or arena does not allow that many players.',
@@ -861,4 +861,62 @@ export default {
   'alert.mark.armLeft': 'L arm',
   'alert.mark.armRight': 'R arm',
   'alert.mark.lock': 'Lock',
+  // [C64] curved screen edges (Settings -> Game, HUD section)
+  'settings.game.lens': 'Curved screen edges',
+  'settings.game.lensOff': 'Off',
+  'settings.game.lensHint': 'The world behind the cockpit glass bends at the edges like a rounded view. The centre zooms in slightly, the cockpit and HUD stay straight. 0 = off.',
+  // [C65] rear view (Settings -> Game, HUD section; frame on the HUD)
+  'settings.game.rearView': 'Rear camera',
+  'settings.game.rearView.hint': 'A small picture of what is behind your mech, at the screen edge. It is a camera, not a mirror (the picture is not flipped). May cost frames on a weak phone; off costs nothing.',
+  'hud.rearView.label': 'Rear',
+  // [C66] names of saved loadouts and role badges (workshop; API for respawn, lobby, targeted enemy)
+  'workshop.slotNameDefault': '{role} {n}',
+  'workshop.slotNameLabel': 'Name of the loadout in slot {n}',
+  'workshop.slotNameSaved': 'Renamed: {name}',
+  'workshop.slotNameCleared': 'Slot {n}: name removed, the default role name is shown',
+  'workshop.slotNameInvalid': 'Name refused: at most {max} characters, no < or >',
+  'workshop.slotNameEdit': 'Name',
+  'workshop.slotNameTitle': 'Name of the loadout in slot {n}',
+  'workshop.slotNameHint': 'At most {max} characters. Empty = the default name of the role.',
+  'workshop.slotNameOk': 'Rename',
+  'role.brawler': 'Brawler',
+  'role.brawler.hint': 'Close combat: most damage from melee hits or only short-range weapons',
+  'role.sniper': 'Sniper',
+  'role.sniper.hint': 'Instant hits at long range (laser)',
+  'role.tank': 'Heavy',
+  'role.tank.hint': 'Heavy armour: lots of HP, slow',
+  'role.scout': 'Scout',
+  'role.scout.hint': 'Fast and light: low HP',
+  'role.artillery': 'Artillery',
+  'role.artillery.hint': 'Most damage from lock-on rockets',
+  'role.allround': 'Allrounder',
+  'role.allround.hint': 'Nothing in the loadout stands out',
+  // [C67] team deathmatch: mode, reinforcement HUD, respawn screen, round result
+  'menu.mode.tdm': 'Team Deathmatch',
+  'menu.modeShort.tdm': 'TDM',
+  'tdm.menu.teamSize': 'Team size',
+  'tdm.hud.low': 'Reinforcements running low (≤ {n})',
+  'tdm.team': 'Team {n}',
+  'respawn.down': 'Destroyed · reinforcements in {n} s',
+  'respawn.start': 'Pick a loadout · deploying in {n} s',
+  'respawn.waitLift': 'Destroyed · waiting for a lift',
+  'respawn.boot': 'Lift · systems starting',
+  'respawn.hint': 'Pick a loadout (fire left / right), confirm with lock',
+  'respawn.active': 'Active loadout',
+  'respawn.power': 'Power {n}',
+  'respawn.stats': 'HP {hp} · speed {speed} m/s',
+  // [C67] end-of-round statistics, bot names
+  'stats.columns': 'K · D · Dmg · Parts · Acc.',
+  'stats.teamReinforcements': '{team} · reinforcements used {used}, left {left}',
+  'bot.nameFormat': '{name} [bot]',
+  'stats.accuracy': '{n} %',
+  'stats.noShots': '–',
+  'tdm.over.timeLose': 'Time up · defeat',
+  'tdm.over.lose': 'Team eliminated',
+  // [C68] map District 7 TDM (team bunkers)
+  'arena.name.district7_tdm': 'District 7 TDM',
+  'arena.name.tdm_test': 'TDM test',   // debug arena (modes.tdm.debugArenas)
+  // [C66] cannon role (user 2026-12-11)
+  'role.cannon': 'Gunner',
+  'role.cannon.hint': 'Long-range cannon: shells with heavy damage per shot',
 };

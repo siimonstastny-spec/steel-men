@@ -37,6 +37,7 @@ import { ArmTracker } from '../../anim/ArmTracker.js';
 import { createArmInput } from '../../anim/armPhase.js';
 import { resetToRest } from '../../anim/rest.js';
 import { measureTree } from '../assets/measure.js';
+import { armSetOf } from '../assets/armSet.js';   // [C71]
 import { qualityTier } from './screens.js';
 import { buildWeaponGeometry, WEAPON_SLOTS } from './ArmsView.js';
 
@@ -397,7 +398,8 @@ export class AnimArms {
       const t = this.lib.weapon(a.type) ? a.type : null;
       if (a.side === 'armL') l = t; else r = t;
     }
-    this.animator.setWeapons(l, r);
+    // [C71] + the arm set the own model draws (the same clips as the opponents see on this mech)
+    this.animator.setWeapons(l, r, armSetOf(this.model.mechType, 'armL'), armSetOf(this.model.mechType, 'armR'));
     this.layout();
   }
 

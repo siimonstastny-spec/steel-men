@@ -148,5 +148,27 @@
     "repeatShare": 0.5,
     "firstClear": 100,
     "entryCost": 0
+  },
+
+  "roles": {
+    "_comment": "Block C66: automatic role badges of a loadout (src/loadout/roles.js). Metrics from summarize(): hpRatio = total HP / HP of the baseMech (balance.json 'standard' = 880), speedFactor (1 = baseMech, overload and faction included), meleeShare / lockShare = DPS share of melee weapons (balance weapon type in meleeWeaponTypes) / lock-on weapons (lockField > 0), maxOptimalRange = highest optimal range of any weapon, maxDirectRange = the same without melee and lock-on weapons. A role holds when its conditions hold (mode all = every one, any = at least one); { min } = value >= min, { max } = value <= max. Score = value / min or max / value (all: lowest, any: highest), capped at scoreMax; badges = the holding roles by score (ties: list order), at most maxBadges; fallback (no conditions) only when nothing else holds. countBash: false = the bash of a shield arm is no weapon for the roles (two shields = a tank, not a brawler). icon = one character for the UI (text next to it from i18n role.<id>). Thresholds checked against the start kits and the mode mechs: docs/notes/c66-loadout-names.md.",
+    "maxBadges": 2,
+    "scoreMax": 2,
+    "fallback": "allround",
+    "countBash": false,
+    "meleeWeaponTypes": ["melee"],
+    "lockField": "lockTime",
+    "instantWeaponTypes": ["laser"],
+    "heavyShotDamage": 30,
+    "_commentCannon": "User 2026-12-11: a cannon gets its own badge 'cannon' (Dělostřelec / Gunner), the laser stays 'sniper'. instantRange = highest optimal range of a weapon that hits at once (balance weapon type in instantWeaponTypes) -> sniper; heavyShotRange = the same for projectile weapons (not instant, not melee, not lock-on) with damage per shot >= heavyShotDamage (cannon 35..140, autocannon 3.5..14) -> cannon.",
+    "list": [
+      { "id": "brawler", "icon": "⚔", "mode": "any", "conditions": [{ "metric": "meleeShare", "min": 0.6 }, { "metric": "maxOptimalRange", "max": 60 }] },
+      { "id": "sniper", "icon": "◎", "mode": "all", "conditions": [{ "metric": "instantRange", "min": 88 }] },
+      { "id": "cannon", "icon": "●", "mode": "all", "conditions": [{ "metric": "heavyShotRange", "min": 80 }] },
+      { "id": "tank", "icon": "▣", "mode": "all", "conditions": [{ "metric": "hpRatio", "min": 1.35 }, { "metric": "speedFactor", "max": 0.95 }] },
+      { "id": "scout", "icon": "»", "mode": "all", "conditions": [{ "metric": "speedFactor", "min": 1.12 }, { "metric": "hpRatio", "max": 1.05 }] },
+      { "id": "artillery", "icon": "⇶", "mode": "all", "conditions": [{ "metric": "lockShare", "min": 0.5 }] },
+      { "id": "allround", "icon": "◇" }
+    ]
   }
 }

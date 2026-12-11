@@ -161,12 +161,18 @@ export class SettingsScreen {
 
   // ---------- panels ----------
 
-  /** Slider row bound to a draft path; `decimals` digits shown, or percent */
-  #slider(path, label, value, { min = 0, max = 1, step = 0.05, percent = false, decimals = 1 } = {}) {
-    const shown = percent ? `${Math.round(value * PERCENT_SCALE)} %` : value.toFixed(decimals);
+  /** Slider row bound to a draft path; `decimals` digits shown, or percent; [C64] `offText` shown instead of 0 */
+  #slider(path, label, value, { min = 0, max = 1, step = 0.05, percent = false, decimals = 1, offText = '' } = {}) {
+    const shown = this.#sliderText(value, percent, decimals, offText);
     return `<label class="setting-row"><span>${label}</span>
-      <input type="range" data-path="${path}" data-type="number" data-percent="${percent}" data-decimals="${decimals}" min="${min}" max="${max}" step="${step}" value="${value}">
-      <output>${shown}</output></label>`;
+      <input type="range" data-path="${path}" data-type="number" data-percent="${percent}" data-decimals="${decimals}" data-off="${esc(offText)}" min="${min}" max="${max}" step="${step}" value="${value}">
+      <output>${esc(shown)}</output></label>`;
+  }
+
+  /** Text beside a slider: percent / decimals; [C64] offText (when given) at 0 */
+  #sliderText(value, percent, decimals, offText) {
+    if (offText && value === 0) return offText;
+    return percent ? `${Math.round(value * PERCENT_SCALE)} %` : value.toFixed(decimals);
   }
 
   #check(path, label, value) {
@@ -195,6 +201,11 @@ export class SettingsScreen {
       <div class="row-label settings-hud-title">${t('settings.game.hud')}</div>
       <label class="setting-row"><span>${t('settings.game.hudLevel')}</span>${select('hudLevel', HUD_LEVELS, 'settings.game.hudLevel')}</label>
       ${this.#slider('controls.hudScale', t('settings.game.hudScale'), c.hudScale, { ...CONTROLS_RANGES.hudScale, percent: true })}
+      ${this.#slider('controls.lens', t('settings.game.lens'), c.lens,
+        { ...CONTROLS_RANGES.lens, percent: true, offText: t('settings.game.lensOff') })}
+      <p class="menu-muted small">${t('settings.game.lensHint')}</p>
+      ${this.#check('controls.rearView', t('settings.game.rearView'), c.rearView)}
+      <p class="menu-muted small">${t('settings.game.rearView.hint')}</p>
       <label class="setting-row"><span>${t('settings.game.crosshair')}</span>${select('crosshair', CROSSHAIRS, 'settings.game.crosshair')}
         <span class="crosshair-preview" data-role="crosshair-preview" aria-hidden="true">${this.#crosshairPreview()}</span></label>
       <label class="setting-row"><span>${t('settings.game.crosshairColor')}</span>${select('crosshairColor', CROSSHAIR_COLORS, 'settings.game.crosshairColor')}</label>
@@ -376,7 +387,8 @@ export class SettingsScreen {
     const value = type === 'boolean' ? target.checked : type === 'number' ? Number(target.value) : target.value.trim();
     this.draft.set(path, value);
     if (type === 'number') {
-      target.nextElementSibling.textContent = target.dataset.percent === 'true' ? `${Math.round(value * PERCENT_SCALE)} %` : value.toFixed(Number(target.dataset.decimals));
+      target.nextElementSibling.textContent = this.#sliderText(value, target.dataset.percent === 'true',
+        Number(target.dataset.decimals), target.dataset.off ?? '');   // [C64] offText at 0
     }
     // [C59] a sample in the chosen voice; loaded on demand (the announcer pulls in the simulation modules the menu does not
     // need); the audio context may start after the await thanks to the page's earlier user activation

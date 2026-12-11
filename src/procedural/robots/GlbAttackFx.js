@@ -6,7 +6,8 @@
 // the mech), so Box3.setFromObject(mech), picking, highlight and mech traversals never see them.
 // Visual only: time comes from update(dt); update allocates nothing (pool + slots built once); dispose() releases everything.
 import * as THREE from 'three';
-import { PROC_ROBOTS, ATTACK_CLIP_SET, MUZZLE } from '../../config.js';
+import { PROC_ROBOTS, MUZZLE } from '../../config.js';
+import { attackClipSetOf } from '../../data/Stats.js';
 
 const F = PROC_ROBOTS.glbFx;
 
@@ -98,8 +99,8 @@ export function glbFxKind(stats) {
   return F.byShape[stats.projectileShape] ?? F.byClass[stats.class] ?? (stats.projectileColor ? 'beam' : 'gun');
 }
 
-/** True when the weapon's set plays no own attack clip: fallback clip or a set borrowed from another (ATTACK_CLIP_SET) */
-export const lacksOwnClip = (set, clip) => clip === F.fallbackClip || set in ATTACK_CLIP_SET;
+/** True when the weapon's set plays no own attack clip: fallback clip or a set borrowed from another (stats attackClipSet) */
+export const lacksOwnClip = (set, clip) => clip === F.fallbackClip || attackClipSetOf(set) !== null;
 
 export class GlbAttackFx {
   /** @param {THREE.Object3D} mech  ModularMech – only read (position, rotation, scale, parent, procModel) */

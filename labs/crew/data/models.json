@@ -1,41 +1,15 @@
 {
-  "_comment": "STEEL MEN: Crew model catalog (block C2M). GLB files are copied from the RTS by tools/sync-from-rts.ps1 into models/rts/. Paths are relative to the project root. mechTypes ([C62]): the four RTS races (X = Earth, Z = Venus, Y = Mars, W = Mercury), every one drawn with V2 parts (v2 -> data/models-v2.json, see _mechTypesComment). mechTypesM1: the old hand-modelled Basic M1 parts (models/rts/mech/, no Venus), kept for comparison only - no code reads them; their sides / legNodes: armL / legL = the pilot's left = -x in the arena (the RTS models face +Z and the arena -Z), the thigh with the larger model x becomes legL. mapModels: a file may hold several models (root nodes); ruins and variants that do not suit cover are left out.",
+  "_comment": "STEEL MEN: Crew model catalog (block C2M). GLB files are copied from the RTS by tools/sync-from-rts.ps1 into models/rts/. Paths are relative to the project root. mechTypes ([C62]): the four RTS races (X = Earth, Z = Venus, Y = Mars, W = Mercury), every one drawn with V2 parts (v2 -> data/models-v2.json, see _mechTypesComment). The old hand-modelled Basic M1 parts (mechTypesM1, models/rts/mech/) were removed 2026-12-11 (user). mapModels: a file may hold several models (root nodes); ruins and variants that do not suit cover are left out.",
   "version": 1,
   "mechDir": "models/rts/mech/",
   "mapDir": "models/rts/map/",
   "v2": "data/models-v2.json",
-  "_mechTypesComment": "[C62] every mech is drawn with V2 parts (user 2026-12-10): mechTypes.<id>.v2 = the faction in data/models-v2.json (files, pivots, eye, part id -> file). A mech's parts come from its model key (src/view/assets/mechModelKey.js: '<id>' = Basic V2, '<id>|legs|torso|armL|armR' = loadout part ids). race = RTS race letter (C58 own arms by cockpit faction). The old M1 entries are kept below in mechTypesM1 (not loaded; the coordinator removes them with models/rts/mech/ after QA).",
+  "_mechTypesComment": "[C62] every mech is drawn with V2 parts (user 2026-12-10): mechTypes.<id>.v2 = the faction in data/models-v2.json (files, pivots, eye, part id -> file). A mech's parts come from its model key (src/view/assets/mechModelKey.js: '<id>' = Basic V2, '<id>|legs|torso|armL|armR' = loadout part ids). race = RTS race letter (C58 own arms by cockpit faction).",
   "mechTypes": {
     "earth": { "race": "X", "v2": "earth" },
     "venus": { "race": "Z", "v2": "venus" },
     "mars": { "race": "Y", "v2": "mars" },
     "mercury": { "race": "W", "v2": "mercury" }
-  },
-  "mechTypesM1": {
-    "earth": {
-      "race": "X",
-      "legs": { "file": "BasicLegsX.glb", "root": "BasicLegsX_Pelvis", "legNodes": ["BasicLegsX_ThighL", "BasicLegsX_ThighR"] },
-      "torso": { "file": "BasicTorsoX.glb", "root": "BasicTorsoX_Body" },
-      "armL": { "file": "RightBasicHandArmX.glb", "root": "RightBasicHandArmX_Upper", "socket": "socket_ArmRight" },
-      "armR": { "file": "LeftBasicHandArmX.glb", "root": "LeftBasicHandArmX_Upper", "socket": "socket_ArmLeft" },
-      "eye": { "at": [0, 8.69, 1.3], "_comment": "C58 cockpit eye, model units of the torso file (+Z = front). Head node BasicTorsoX_Head (0, 6.6, 0.2): height = centre of the visor glass (x_visortex local y 1.26..2.92 -> 8.69), depth ~0.6 behind the middle of the slanted glass (local z 0.7..2.75 -> 0.9..2.95). Above every torso body box (max y 8.1), inside the head (hidden in the arms pass)." }
-    },
-    "mars": {
-      "race": "Y",
-      "legs": { "file": "BasicLegsY.glb", "root": "BasicLegsY_Pelvis", "legNodes": ["BasicLegsY_ThighL", "BasicLegsY_ThighR"] },
-      "torso": { "file": "BasicTorsoY.glb", "root": "BasicTorsoY_Body" },
-      "armL": { "file": "RightBasicHandArmY.glb", "root": "RightBasicHandArmY_Upper", "socket": "socket_ArmRight" },
-      "armR": { "file": "LeftBasicHandArmY.glb", "root": "LeftBasicHandArmY_Upper", "socket": "socket_ArmLeft" },
-      "eye": { "at": [0, 8.62, 0.86], "_comment": "C58 cockpit eye, model units of the torso file (+Z = front). Head node BasicTorsoY_Head (0.12, 6.9, -0.57): centre of the visor slit (y_visor local x -1.37..1.13 -> world x 0, y 1.54..1.9 -> 8.62), 0.6 behind the inner face of the glass (local z 2.03 -> 1.46)." }
-    },
-    "mercury": {
-      "race": "W",
-      "legs": { "file": "BasicLegsW.glb", "root": "BasicLegsW_Pelvis", "legNodes": ["BasicLegsW_ThighL", "BasicLegsW_ThighR"] },
-      "torso": { "file": "BasicTorsoW.glb", "root": "BasicTorsoW_Body" },
-      "armL": { "file": "RightBasicHandArmW.glb", "root": "RightBasicHandArmW_Upper", "socket": "socket_ArmRight" },
-      "armR": { "file": "LeftBasicHandArmW.glb", "root": "LeftBasicHandArmW_Upper", "socket": "socket_ArmLeft" },
-      "eye": { "at": [0, 8.0, 3.8], "_comment": "C58 cockpit eye, model units of the torso file (+Z = front). No head node: the sphere core BasicTorsoW_Core (0, 6.6, 0.2, mesh world y 5.5..8.3). Upper half of the core, 0.2 in front of every torso box (front max z 3.59) - outside all torso meshes." }
-    }
   },
   "mapModels": [
     { "file": "Map_Container.glb", "roots": ["Map_Container", "Map_Container_Open", "Map_Container_Stack2", "Map_Container_Stack3"] },

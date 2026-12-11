@@ -372,7 +372,8 @@ export function setPilotFactions(ids, fallback) {
 }
 
 /** Progress of the active pilot (live object - change it with updateProgress):
- *  { initialized, faction, credits, tier, owned[], missions{}, slots[3], active }. Without a pilot: an unsaved new progress. */
+ *  { initialized, faction, credits, tier, owned[], missions{}, slots[PROGRESS_LIMITS.saveSlots], active }. Without a pilot: an unsaved
+ *  new progress. [C66] 6 slots; an older profile with fewer slots is filled with null by cleanProgress (nothing is lost). */
 export const getProgress = () => activePilotOf()?.progress ?? (detached ??= cleanProgress(null));
 
 /**
@@ -508,6 +509,21 @@ function sameData(a, b) {
   return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && sameData(a[k], b[k]));
 }
 
+/**
+ * [C66] Copy of transferred pilots whose saved-loadout lists shorter than PROGRESS_LIMITS.saveSlots are filled with null (a code
+ * made before the slots went 3 -> 6). Only for the "did cleaning change anything" check of prepareTransfer: padding loses nothing,
+ * a longer list (more slots than this version has) still counts as a change and the import is refused.
+ */
+function padSavedSlots(pilots) {
+  if (!isObject(pilots) || !Array.isArray(pilots.slots)) return pilots;
+  const pad = (pilot) => {
+    const slots = pilot?.progress?.slots;
+    if (!Array.isArray(slots) || slots.length >= P.saveSlots) return pilot;
+    return { ...pilot, progress: { ...pilot.progress, slots: [...slots, ...Array(P.saveSlots - slots.length).fill(null)] } };
+  };
+  return { ...pilots, slots: pilots.slots.map((s) => (isObject(s) ? pad(s) : s)) };
+}
+
 /** Clean copy of the transferred keys (what the transfer code carries): { pilots, cosmetics, ... } */
 export function getTransferData() {
   const p = getProfile();
@@ -522,7 +538,8 @@ function prepareTransfer(data) {
   for (const k of transferKeys()) {
     if (!Object.hasOwn(data, k) || data[k] === undefined) continue;
     const c = TRANSFER_CLEANERS[k](clone(data[k]));
-    if (!sameData(c, data[k])) return { ok: false, error: TRANSFER_ERROR_INVALID };
+    const incoming = k === 'pilots' ? padSavedSlots(data[k]) : data[k];   // [C66] a code from before 6 slots is not "changed"
+    if (!sameData(c, incoming)) return { ok: false, error: TRANSFER_ERROR_INVALID };
     clean[k] = c;
   }
   if (Object.keys(clean).length === 0) return { ok: false, error: TRANSFER_ERROR_INVALID };

@@ -28,7 +28,8 @@ import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK, lockWeapon } from '../../sim/lock.js';
 // [C25] Defense on the radar: monsters (boss bigger), the building (square), open portals (rings), the locked monster
 import { MONSTER_LOCK } from '../../sim/monsterRef.js';
-import { COCKPIT_CAMO_FIGURE, COCKPIT_CAPSULE, COCKPIT_HEAVY, COCKPIT_SHIELD, DEFENSE_HUD } from '../../config.js';
+import { hudWeaponName } from '../weaponLabel.js';
+import { COCKPIT_CAMO_FIGURE,COCKPIT_CAPSULE, COCKPIT_HEAVY, COCKPIT_SHIELD, DEFENSE_HUD } from '../../config.js';
 import { openPortalMask, portalIsOpen } from '../portalState.js';
 import { isArmBroken, PART_STATE_BROKEN, weaponLostKey } from '../armState.js';   // [C60] Defense: broken arm != shot off
 import { armorShare, camoFigurePath, litOf, missileReadout } from './hudValues.js';
@@ -208,7 +209,7 @@ export class InstrumentPainter {
     this.modeVersion = -1;
     this.missiles = { ready: 0, total: 0, missiles: false };
     this.armSig = new Int32Array(sim.player.arms.length);
-    this.armLabels = sim.player.arms.map((arm) => t(`arena.weapon.${hud.weaponLabelByType[arm.weapon.type] ?? hud.weaponLabelFallback}`));
+    this.armLabels = sim.player.arms.map((arm) => hudWeaponName(arm.weapon, 'console'));   // [C70] part name
     this.armLabelsUp = this.armLabels.map(up);   // [C37] holo boards
     this.bary = { s: EVEN, w: EVEN, m: EVEN };
 
@@ -242,6 +243,15 @@ export class InstrumentPainter {
   }
 
   /** Forget cached values (new round): everything repaints */
+  /** [C67] The own mech came back in another loadout (team deathmatch): weapon labels of its arms again, redrawn */
+  refreshArmLabels(sim) {
+    this.armLabels = sim.player.arms.map((arm) => hudWeaponName(arm.weapon, 'console'));
+    this.armLabelsUp = this.armLabels.map((s) => String(s).toLocaleUpperCase());   // as the constructor's up()
+    if (this.armSig.length !== sim.player.arms.length) this.armSig = new Int32Array(sim.player.arms.length);
+    this.armSig.fill(-1);
+    this.dirty.fill(1);
+  }
+
   reset() {
     this.v = { heat: -1, hot: null, kx: -1, ky: -1, dx: -1, dy: -1, ps: -1, pw: -1, pm: -1, sh: -1, cap: -1,
       radar: -1, lock: -1, lockFill: -1, mready: -1, mtotal: -1, kmh: -1, twist: 1e9, hvAmmo: -2, armor: -1 };   // [C44] hvAmmo, armor

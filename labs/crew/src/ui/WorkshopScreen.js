@@ -1,6 +1,9 @@
 // STEEL MEN: Crew - workshop screen (block C6): pick a slot (legs, torso, left arm, right arm), browse the parts of the pilot's
 // faction (shared + exclusive; [C14] the faction is the pilot's and fixed, no switch here) with price and a green / red comparison
-// against the mounted part, buy, mount, save the loadout into one of 3 slots and load it back.
+// against the mounted part, buy, mount, save the loadout into one of PROGRESS_LIMITS.saveSlots (6) slots and load it back.
+// [C66] The saves bar is one compact row: 6 slot chips (number, role icons, name - own or the default "<main role> <n>") and the
+// buttons of the selected slot (Name = a small dialog, Save, Load); role badges from src/loadout/roles.js; the top row shows the
+// live badges of the active loadout.
 // Mouse / touch: tap a part to select it (comparison), tap the action button (Buy / Mount). Keyboard: Up / Down part, Left / Right
 // slot, Enter = action, Esc = back (the menu's). The preview shows the loadout with the models of block C2M.
 // [C18] Row "Cosmetics": wear / take off the owned cosmetic items per slot (looks only); saved loadouts carry them.
@@ -11,11 +14,12 @@ import { LOADOUT_SLOTS, MECH_PREVIEW, PROGRESS_LIMITS, SLOT_SECTION, WORKSHOP_UI
 import { getActivePilot, getCosmetics, getProgress, updateProgress } from '../core/Profile.js';   // [C18] getCosmetics: owned by the device
 import { getPart, partsFor } from '../loadout/catalog.js';
 import { compareSummaries, loadoutParts, sameLoadout, summarize } from '../loadout/loadout.js';
-import { buyPart, buyRequirement, canBuy, loadSlot, mountPart, saveSlot } from '../loadout/progress.js';
+import { buyPart, buyRequirement, canBuy, loadSlot, mountPart, renameSlot, saveSlot } from '../loadout/progress.js';
+import { loadoutRoles, roleIcon } from '../loadout/roles.js';   // [C66] role badges
 import { levelFromXp } from '../progression/progression.js';   // [C15] pilot level for the level gate
 import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
-import { compareHtml, esc, factionName, money, partName, slotName, summaryHtml, tr, weaponTypeName } from './HangarFormat.js';
+import { compareHtml, esc, money, partName, roleBadgesHtml, roleText, savedLoadoutName, slotName, summaryHtml, tr, weaponTypeName } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
 import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
 import { multText } from './PilotXpSummary.js';   // [C16 QA] "×0,9" in the language's number format (legs speed)
@@ -39,6 +43,8 @@ export class WorkshopScreen {
     this.messageTimer = 0;
     this.preview = null;
     this.el = null;
+    this.saveSel = null;          // [C66] saved slot picked in the bar (null = the one of the active loadout / first empty)
+    this.nameDialog = null;       // [C66] { el, onKey } of the open name dialog
     this.onClick = (e) => this.#onClick(e);
     this.onKey = (e) => this.#onKey(e);
     this.attach(el);
@@ -73,6 +79,7 @@ export class WorkshopScreen {
   close() {
     this.isOpen = false;
     window.removeEventListener('keydown', this.onKey);
+    this.#closeNameDialog();   // [C66]
     clearTimeout(this.messageTimer);
     this.preview?.dispose();
     this.preview = null;
@@ -117,7 +124,8 @@ export class WorkshopScreen {
     const d = this.data;
     this.#q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), d?.catalog);   // [C14]
     this.#q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`
-      + (d?.progression ? `<span>${t('workshop.pilotLevel')}: <b>${this.#gate().level}</b></span>` : '');   // [C15]
+      + (d?.progression ? `<span>${t('workshop.pilotLevel')}: <b>${this.#gate().level}</b></span>` : '')   // [C15]
+      + (d && progress.active ? `<span class="ws-roles-live">${roleBadgesHtml(d.catalog, loadoutRoles(d.catalog, progress.active))}</span>` : '');   // [C66] live badges
     const msg = this.#q('msg');
     msg.textContent = this.error ? t('hangar.error', { error: this.error }) : this.message;
     msg.className = `ws-msg ${this.error ? 'down' : this.messageKind}`;
@@ -248,17 +256,98 @@ export class WorkshopScreen {
     detail.innerHTML = `<b>${esc(partName(part))}</b> <small>${esc(this.#partInfo(part))}</small>${reason ? `<div class="st-note ${kind}">${esc(reason)}</div>` : ''}`;
   }
 
+  /** [C66] Selected saved slot: the user's pick, else the slot equal to the active loadout, else the first empty one, else 0 */
+  #saveIndex(progress) {
+    const n = PROGRESS_LIMITS.saveSlots;
+    if (Number.isInteger(this.saveSel) && this.saveSel >= 0 && this.saveSel < n) return this.saveSel;
+    const same = progress.slots.findIndex((s) => s && progress.active && sameLoadout(s, progress.active));
+    const empty = progress.slots.findIndex((s) => !s);
+    return same >= 0 ? same : (empty >= 0 ? empty : 0);
+  }
+
+  /**
+   * Saved loadouts ([C66 QA] compact: one row): 6 slot chips (number, role icons, name - own or the default "<main role> <n>") and
+   * the buttons of the selected slot: Name (dialog), Save, Load; on wide screens also its role badges + power.
+   */
   #fillSaves(progress, d) {
-    const cells = [];
+    const sel = this.#saveIndex(progress);
+    const chips = [];
     for (let i = 0; i < PROGRESS_LIMITS.saveSlots; i++) {
       const s = progress.slots[i];
-      const sum = s ? summarize(d.catalog, s) : null;
-      const label = s ? `${s.name ? esc(s.name) : t('workshop.saveSlot', { n: i + 1 })} · ${esc(factionName(d.catalog, s.faction))}${sum ? ` · ${sum.power}` : ''}` : t('workshop.saveEmpty', { n: i + 1 });
-      cells.push(`<div class="ws-save"><span>${label}</span>
-        <button class="menu-btn" data-save="${i}">${t('workshop.save')}</button>
-        <button class="menu-btn" data-load="${i}" ${s ? '' : 'disabled'}>${t('workshop.load')}</button></div>`);
+      const same = s && progress.active && sameLoadout(s, progress.active);
+      const roles = s ? loadoutRoles(d.catalog, s) : [];
+      const name = s ? savedLoadoutName(d.catalog, s, i) : '';
+      const icons = roles.map((id) => roleIcon(d.catalog, id)).join('');
+      const title = s ? `${name} · ${roleText(d.catalog, roles)}` : t('workshop.saveEmpty', { n: i + 1 });
+      chips.push(`<button class="ws-save ${i === sel ? 'sel' : ''} ${same ? 'on' : ''} ${s ? '' : 'empty'} ${s?.name ? '' : 'dflt'}" data-save-sel="${i}"
+        aria-pressed="${i === sel}" title="${esc(title)}"><span class="ws-save-n">${i + 1}</span><i aria-hidden="true">${esc(icons)}</i><span class="ws-save-label">${s ? esc(name) : '–'}</span></button>`);
     }
-    this.#q('saves').innerHTML = cells.join('');
+    const s = progress.slots[sel];
+    const sum = s ? summarize(d.catalog, s) : null;
+    const info = s ? `${roleBadgesHtml(d.catalog, loadoutRoles(d.catalog, s))}${sum ? `<small>${t('loadout.stat.power')} ${sum.power}</small>` : ''}` : '';
+    this.#q('saves').innerHTML = `<div class="ws-save-chips" role="group">${chips.join('')}</div>
+      <div class="ws-save-acts"><span class="ws-save-info">${info}</span>
+        <button class="menu-btn" data-ws="rename" ${s ? '' : 'disabled'} title="${esc(t('workshop.slotNameEdit'))}">✎<span class="ws-save-btn-text"> ${t('workshop.slotNameEdit')}</span></button>
+        <button class="menu-btn" data-save="${sel}">${t('workshop.save')}</button>
+        <button class="menu-btn" data-load="${sel}" ${s ? '' : 'disabled'}>${t('workshop.load')}</button></div>`;
+  }
+
+  /**
+   * [C66 QA] Name dialog of a saved slot (own layer on document.body, top of the screen so a phone keyboard does not hide it):
+   * one text field (max PROGRESS_LIMITS.nameMaxLength), placeholder = the default name; OK / Enter = rename, Cancel / Esc / backdrop
+   * = nothing. Empty name = the default name of the main role.
+   */
+  #openNameDialog(i) {
+    const d = this.data;
+    const s = getProgress().slots[i];
+    if (!d || !s) return;
+    this.#closeNameDialog();
+    const dlg = document.createElement('div');
+    dlg.className = 'confirm-backdrop ws-name-backdrop';
+    dlg.innerHTML = `<div class="confirm-dialog ws-name-dialog" role="dialog" aria-modal="true">
+      <p>${esc(t('workshop.slotNameTitle', { n: i + 1 }))}</p>
+      <input class="ws-save-name" type="text" data-name="${i}" maxlength="${PROGRESS_LIMITS.nameMaxLength}" value="${esc(s.name ?? '')}"
+        placeholder="${esc(savedLoadoutName(d.catalog, { ...s, name: '' }, i))}" aria-label="${esc(t('workshop.slotNameLabel', { n: i + 1 }))}"
+        autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="done">
+      <small class="menu-muted">${esc(t('workshop.slotNameHint', { max: PROGRESS_LIMITS.nameMaxLength }))}</small>
+      <div class="confirm-buttons"><button type="button" data-name-act="cancel">${t('common.cancel')}</button>
+        <button type="button" data-name-act="ok">${t('workshop.slotNameOk')}</button></div></div>`;
+    const input = dlg.querySelector('input');
+    const close = () => this.#closeNameDialog();
+    const commit = () => {
+      const r = updateProgress((p) => renameSlot(p, i, input.value));
+      if (!r.ok) { this.#say(t('workshop.slotNameInvalid', { max: PROGRESS_LIMITS.nameMaxLength }), 'down'); this.#fill(); input.focus(); return; }
+      const saved = getProgress().slots[i];
+      this.#say(saved?.name ? t('workshop.slotNameSaved', { name: saved.name }) : t('workshop.slotNameCleared', { n: i + 1 }), 'up');
+      close();
+      this.#fill();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') {   // e.key: phone keyboards may send no code
+        if (e.target?.dataset?.nameAct === 'cancel') close(); else commit();
+      }
+      else if (e.key === 'Escape' || e.code === 'Escape') close();
+      else return;
+      e.preventDefault();      // MainMenu ignores a handled Esc (no "back")
+      e.stopPropagation();     // the workshop keys (Enter = buy / mount) do not see it
+    };
+    dlg.addEventListener('click', (e) => {
+      const act = e.target.closest?.('[data-name-act]')?.dataset.nameAct;
+      if (act === 'ok') commit();
+      else if (act === 'cancel' || e.target === dlg) close();
+    });
+    window.addEventListener('keydown', onKey, true);
+    document.body.appendChild(dlg);
+    this.nameDialog = { el: dlg, onKey };
+    input.focus();
+    input.select();
+  }
+
+  #closeNameDialog() {
+    if (!this.nameDialog) return;
+    window.removeEventListener('keydown', this.nameDialog.onKey, true);
+    this.nameDialog.el.remove();
+    this.nameDialog = null;
   }
 
   #ensurePreview(model, cosmetics = null, loadout = null) {
@@ -309,6 +398,8 @@ export class WorkshopScreen {
     const d = this.data;
     if (btn.dataset.slot) { this.slot = btn.dataset.slot; this.sel = null; this.cosFocus = null; this.#fill(); return; }
     if (btn.dataset.part) { this.sel = btn.dataset.part; this.cosFocus = null; this.#fill(); return; }
+    if (btn.dataset.saveSel !== undefined) { this.saveSel = Number(btn.dataset.saveSel); this.#fill(); return; }   // [C66] pick a saved slot
+    if (btn.dataset.ws === 'rename') { this.#openNameDialog(this.#saveIndex(getProgress())); return; }             // [C66] name dialog
     if (btn.dataset.save !== undefined && d) {
       const i = Number(btn.dataset.save);
       updateProgress((p) => saveSlot(p, i));
@@ -335,6 +426,7 @@ export class WorkshopScreen {
   // Up / Down part, Left / Right slot, Enter action (Esc = back is the menu's)
   #onKey(e) {
     if (!this.isOpen || e.defaultPrevented || e.repeat || !this.data || this.el.closest('[hidden]')) return;
+    if (e.target?.matches?.('input, textarea')) return;   // [C66] typing a slot name: the arrows move the caret, not the parts
     const progress = getProgress();
     if (!progress.active) return;
     const section = SLOT_SECTION[this.slot];

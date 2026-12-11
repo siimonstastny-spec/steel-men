@@ -1,5 +1,6 @@
 // Controls settings (settings.controls in the profile). Shape and ranges are fixed by docs/blocks/_interface.md;
 // the arena reads only settings.controls and fills missing fields from CONTROLS_DEFAULTS.
+import { LENS } from './lens.js';   // [C64] default lens strength (one place: LENS.defaultStrength)
 
 /**
  * [C38] Version of the saved controls settings (settings.controls.version; the pattern of graphics.version). A saved
@@ -34,10 +35,13 @@ export const CONTROLS_DEFAULTS = {
   hudScale: 1.0,     // [C38] 0.7-1.4 size of the 2D HUD (DOM HUD + glass HUD; not the 3D cockpit, not the touch controls)
   crosshair: 'gapCross',      // [C38] crosshair shape (CROSSHAIRS)
   crosshairColor: 'cockpit',  // [C38] crosshair colour (CROSSHAIR_COLORS; 'cockpit' = the glass glow of the cockpit in use)
+  lens: LENS.defaultStrength, // [C64] 0-1 curved screen edges (Panini, world only; 0 = off: no extra pass), src/config/lens.js
+  rearView: false,   // [C65] small rear camera picture at the screen edge (src/view/RearView.js, REAR_VIEW); off = no cost
 };
 
-/** [C38] Controls fields edited in the Game tab (HUD section): the Controls tab's reset leaves them alone */
-export const HUD_SETTING_KEYS = ['hudLevel', 'hudScale', 'crosshair', 'crosshairColor'];
+/** [C38] Controls fields edited in the Game tab (HUD section): the Controls tab's reset leaves them alone; [C64] + lens;
+ *  [C65] + rearView */
+export const HUD_SETTING_KEYS = ['hudLevel', 'hudScale', 'crosshair', 'crosshairColor', 'lens', 'rearView'];
 
 /** Allowed ranges of the numeric controls (min, max, step of the sliders; Profile.js clamps saved values) */
 export const CONTROLS_RANGES = {
@@ -49,6 +53,7 @@ export const CONTROLS_RANGES = {
   walkBob: { min: 0, max: 1, step: 0.05 },
   cabinMotion: { min: 0, max: 1, step: 0.05 },   // [C58]
   hudScale: { min: 0.7, max: 1.4, step: 0.05 },   // [C38]
+  lens: { min: 0, max: 1, step: 0.05 },           // [C64] curved screen edges, 0 = off
 };
 
 /**

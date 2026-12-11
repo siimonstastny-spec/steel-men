@@ -38,6 +38,24 @@ export function getStats() {
   return stats;
 }
 
+// ---------- attack clips (animation, read by STEEL MEN: Crew too) ----------
+// rules.combat.attackClipSet: part set -> set whose attack clips play instead (MechAnimator.attack). Entries:
+//   SniperLaser -> GattlingGun: SniperLaser's own clips (anim118–123) swing the barrel ~55° inwards across the body at
+//     the shot, so the rifle points at the mech's own chest; the GattlingGun clips (anim79/80) hold it straight forward.
+//   RocketArm -> HomingMissile: [basic-m1] data-only set on the HomingMissile stand-in: its launch clips anim86 / anim87.
+//   Remove an entry to go back to the set's own clips.
+// rules.combat.attackClipSides: clip name -> arm ('left' | 'right') where AnimLibrary's motion measure is wrong (it sums
+//   frame-to-frame motion; the HomingMissile launch clips move the body a lot and come out 'both'). [basic-m1]
+// Both read nothing (no redirect / no override) while stats.json is not loaded; AnimLibrary loads it first.
+const NO_MAP = Object.freeze({});
+const combatMap = (key) => stats?.rules?.combat?.[key] ?? NO_MAP;
+
+/** Set whose attack clips a part set plays (rules.combat.attackClipSet), or null = its own */
+export const attackClipSetOf = (set) => (Object.hasOwn(combatMap('attackClipSet'), set) ? combatMap('attackClipSet')[set] : null);
+
+/** Arm override of a set attack clip (rules.combat.attackClipSides): 'left' | 'right' | null = measured */
+export const attackClipSideOf = (clip) => (Object.hasOwn(combatMap('attackClipSides'), clip) ? combatMap('attackClipSides')[clip] : null);
+
 // ---------- races / factions ----------
 
 /** Race keys in data order (stats.json → races) */

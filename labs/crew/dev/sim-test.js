@@ -38,10 +38,11 @@ const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'mat
   'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js',
   'defenseWorld.js', 'monsters.js', 'monsterRef.js', 'defense.js', 'core.js', 'mechFlow.js',   // block C24
   'spawnZones.js',    // block C27
-  'service.js'];      // block C60
+  'service.js',       // block C60
+  'reinforce.js', 'barriers.js'];   // blocks C67, C68
 const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
 const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
-const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js'];
+const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js', 'bunkerNav.js', 'botLoadout.js'];   // [C69]
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
 
 const out = document.getElementById('out');

@@ -57,17 +57,24 @@ export function shotSeconds(mark, interval, attack) {
   return s < fastest ? fastest : s;
 }
 
+/**
+ * [C71] Seconds of the end -> ready cross-fade of a clip entry: its own returnSeconds (set clips whose ready pose is far
+ * from the follow-through end: hammer behind the back, data sets.<Set>.returnSeconds) or the data attack block's.
+ */
+export const returnSecondsOf = (mark, attack) => (mark.returnSeconds > 0 ? mark.returnSeconds : attack.returnSeconds);
+
 /** Section after a shot (k s after it, k >= 0) into pose (times as if the arm were fully up) */
 function afterShot(mark, k, shot, attack, pose) {
+  const ret = returnSecondsOf(mark, attack);
   if (shot > 0 && k < shot) {
     pose.phase = ARM_PHASE.SHOT;
     pose.timeA = mark.hit + (mark.end - mark.hit) * (k / shot);
     pose.mixB = 0;
-  } else if (attack.returnSeconds > 0 && k < shot + attack.returnSeconds) {
+  } else if (ret > 0 && k < shot + ret) {
     pose.phase = ARM_PHASE.RETURN;
     pose.timeA = mark.end;
     pose.timeB = mark.ready;
-    pose.mixB = smooth01((k - shot) / attack.returnSeconds);
+    pose.mixB = smooth01((k - shot) / ret);
   } else {
     pose.phase = ARM_PHASE.READY;
     pose.timeA = mark.ready;
@@ -113,7 +120,7 @@ export function armPhase(input, mark, attack, pose, laser = false) {
       const gap = input.prevGap;
       let prev = mark.ready;
       if (gap < shot) prev = mark.hit + (mark.end - mark.hit) * (gap / shot);
-      else if (gap < shot + attack.returnSeconds) prev = smooth01((gap - shot) / attack.returnSeconds) < 0.5 ? mark.end : mark.ready;
+      else if (gap < shot + returnSecondsOf(mark, attack)) prev = smooth01((gap - shot) / returnSecondsOf(mark, attack)) < 0.5 ? mark.end : mark.ready;
       pose.timeA = prev;
       pose.timeB = nowA;
       pose.mixB = smooth01(input.sinceFire / attack.restartBlend);

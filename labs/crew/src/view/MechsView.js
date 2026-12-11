@@ -48,6 +48,10 @@ import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';
 import { matchCosmeticsFor } from '../cosmetics/matchCosmetics.js';
 import { isArmBroken } from './armState.js';   // [C60]
 import { mechModelKey, modelPartsFor } from './assets/mechModelKey.js';   // [C62]
+import { armSetOf } from './assets/armSet.js';   // [C71] attack clips by the drawn arm set
+import { mechShown } from '../sim/reinforce.js';   // [C67] team deathmatch: hidden before the first ride
+import { BUNKER_VIEW } from '../config.js';   // [C68] shaft depth
+import { groundAt } from '../sim/barriers.js';       // [C68] sunken bunker floor / ramps
 
 const FRAME = Object.freeze({ ROOT: 0, LEG_L: 1, LEG_R: 2, TORSO: 3, ARMS: 4 });
 const FRAME_BY_NAME = { legL: FRAME.LEG_L, legR: FRAME.LEG_R, torso: FRAME.TORSO, arms: FRAME.ARMS };
@@ -190,6 +194,12 @@ export class MechsView {
     this.loadoutParts = Array.isArray(models?.parts) ? models.parts : [];   // [C62] loadout parts per mech index (match balance)
     this.modelKeys = this.slots.map((mi) => this.modelKeyFor(mi, this.modelTypes[mi]));
     if (this.library) for (const k of this.modelKeys) if (k) this.library.requestMech(k);
+    // [C67] team deathmatch: slotDef = the definition the slot's model was built for (a change -> changeLoadout);
+    // choiceKeys = model key per loadout choice (setLoadoutModels; null = the start model stays)
+    this.typeOfDef = null;
+    this.partsOfDef = null;
+    this.slotDef = this.slots.map((mi) => sim.mechs[mi].def);
+    this.choiceKeys = this.slots.map(() => null);
     this.reset();
   }
 
@@ -237,7 +247,9 @@ export class MechsView {
       created = lib.createAnimator(model);
       const m = this.sim.mechs[this.slots[s]];
       const [l, r] = this.armSide[s];
-      created.setWeapons(l >= 0 ? m.arms[l].weapon?.type : null, r >= 0 ? m.arms[r].weapon?.type : null);
+      // [C71] + the arm set the model draws: attack clips by set (as RTS), else by weapon type
+      created.setWeapons(l >= 0 ? m.arms[l].weapon?.type : null, r >= 0 ? m.arms[r].weapon?.type : null,
+        armSetOf(model.mechType, 'armL'), armSetOf(model.mechType, 'armR'));
     } catch (err) {
       // an unexpected model tree / broken data must not throw every frame and stop the game loop
       console.warn(`[anim] mech ${this.slots[s]}: animator failed, fixed pose kept:`, err);
@@ -378,20 +390,22 @@ export class MechsView {
       o.position.z += d.vz * dt;
       _e.set(d.ax * dt, d.ay * dt, d.az * dt);
       o.quaternion.multiply(_dq.setFromEuler(_e));
-      if (o.position.y <= c.modelDebrisRest) { o.position.y = c.modelDebrisRest; d.falling = false; }
+      const rest = c.modelDebrisRest + groundAt(this.sim.world.arena, o.position.x, o.position.z);   // [C68] floor / ramp
+      if (o.position.y <= rest) { o.position.y = rest; d.falling = false; }
     }
   }
 
   /** Pose, damage and flash of a slot's model (no allocation) */
-  poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt = 0, alpha = 1, speed = 0) {
+  poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt = 0, alpha = 1, speed = 0, liftY = 0) {
     const c = this.cfg;
     const root = model.root;
-    root.position.set(x, -c.fallSink * fall, z);
+    const live = m.alive || m.arriving > 0;   // [C67] a mech riding up its lift is whole (not a wreck)
+    root.position.set(x, -c.fallSink * fall + liftY, z);
     root.rotation.set(c.fallTiltDeg * DEG_TO_RAD * fall, legYaw, 0);
     const animator = this.animatorFor(s, model);
     if (animator) {
       model.setYaw(0, twist);   // legs / torso relative to the turned root; legs and arms come from the clips
-      if (m.alive) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
+      if (live) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
     } else {
       model.setPose(0, twist, this.armRaise + pitch, swing);   // [C2M] fixed pose until the animation library is loaded
       // [C60] a broken arm hangs (raise 0) instead of aiming
@@ -408,10 +422,10 @@ export class MechsView {
       if (!part) continue;
       const hp = m.partHp[pi];
       if (m.def.parts[pi].role === 'arm') model.setPartVisible(part, hp > 0 || m.armsBreak === true);   // [C60] broken stays
-      model.setDamage(part, m.alive ? 1 - hp / m.def.parts[pi].hp : 1);
-      model.setFlash(part, m.alive ? clamp(this.flash[fBase + pi] / c.flashSeconds, 0, 1) : 0);
+      model.setDamage(part, live ? 1 - hp / m.def.parts[pi].hp : 1);
+      model.setFlash(part, live ? clamp(this.flash[fBase + pi] / c.flashSeconds, 0, 1) : 0);
     }
-    model.setDamage('legs', m.alive ? 0 : 1);   // the pelvis has no HP of its own: dark only on the wreck
+    model.setDamage('legs', live ? 0 : 1);   // the pelvis has no HP of its own: dark only on the wreck
   }
 
   /** [C57] Arm state -> animator; far / off-screen mechs recompute every N-th frame (the time gathered is not lost) */
@@ -456,6 +470,90 @@ export class MechsView {
     this.animDt[s] = 0;
   }
 
+  /** [C67] Slot s not drawn this frame (team deathmatch: the mech waits below ground before its first ride) */
+  hideSlot(s) {
+    const model = this.models[s];
+    if (model) { model.root.visible = false; return; }
+    const base = s * this.boxes.length;
+    for (let b = 0; b < this.boxes.length; b++) this.mesh.setMatrixAt(base + b, _zero);
+  }
+
+  /**
+   * [C67] Model key of loadout definition `def` of mech index mi (team deathmatch choices): the balance entry's model type
+   * and V2 parts (models.typeOfDef / partsOfDef from the arena), else the slot's start type; arms per the def's mounts.
+   * Construction only (allocates).
+   */
+  keyForDef(mi, def) {
+    const type = this.typeOfDef?.(def.id) ?? this.modelTypes[mi];
+    if (!type) return null;
+    const side = [null, null];
+    for (const mount of def.mounts ?? []) {
+      const p = this.modelPart[mount.part];
+      if (p === 'armL') side[0] = mount.weapon?.type ?? null;
+      else if (p === 'armR') side[1] = mount.weapon?.type ?? null;
+    }
+    const parts = this.partsOfDef ? this.partsOfDef(def.id) : (this.loadoutParts[mi] ?? null);
+    return mechModelKey(type, modelPartsFor(parts ?? null, side[0], side[1]));
+  }
+
+  /**
+   * [C67] Team deathmatch: how a loadout choice looks - typeOfDef(balance id) -> model type, partsOfDef(balance id) -> V2
+   * parts (the arena knows the match balance). The model key of every choice is requested now, so a respawn in another
+   * loadout finds it loaded. Call once after construction (Arena.js); without it a slot keeps its start model.
+   */
+  setLoadoutModels(typeOfDef, partsOfDef) {
+    const r = this.sim.reinforce;
+    if (!r) return;
+    this.typeOfDef = typeof typeOfDef === 'function' ? typeOfDef : null;
+    this.partsOfDef = typeof partsOfDef === 'function' ? partsOfDef : null;
+    this.choiceKeys = this.slots.map((mi, s) => (r.defs[mi]?.length > 1
+      ? r.defs[mi].map((def, k) => (k === 0 ? this.modelKeys[s] : this.keyForDef(mi, def))) : null));
+    if (this.library) for (const keys of this.choiceKeys) for (const k of keys ?? []) if (k) this.library.requestMech(k);
+  }
+
+  /**
+   * [C67] Slot s now plays another loadout (sim.reinforce applied a choice; a mirror got it from the host): the model of
+   * that loadout replaces the old one (boxes until the library has it), the animator and arm sides follow. Rare (a respawn).
+   */
+  changeLoadout(s, m) {
+    const oldDef = this.slotDef[s];
+    this.slotDef[s] = m.def;
+    const k = this.sim.reinforce ? this.sim.reinforce.choice[this.slots[s]] : -1;
+    const key = this.choiceKeys[s]?.[k] ?? this.modelKeys[s];
+    this.armSide[s] = this.armSidesOf(m);
+    // review S5: cosmetics go with the loadout (the round's table by balance id, cosmeticsOf) - other ones = a new model
+    const sameWear = this.cosmeticsByIndex || matchCosmeticsFor(oldDef?.id) === matchCosmeticsFor(m.def.id);
+    if (key === this.modelKeys[s] && sameWear) {   // same look: only the weapons of the animation may differ
+      const a = this.animators[s];
+      if (a) a.setWeapons(this.armSide[s][0] >= 0 ? m.arms[this.armSide[s][0]].weapon?.type : null,
+        this.armSide[s][1] >= 0 ? m.arms[this.armSide[s][1]].weapon?.type : null,
+        armSetOf(a.model.mechType, 'armL'), armSetOf(a.model.mechType, 'armR'));   // [C71] same model = same arm sets
+      return;
+    }
+    this.modelKeys[s] = key;
+    if (this.animators[s]) this.animators[s].dispose();
+    this.animators[s] = null;
+    const old = this.models[s];
+    if (old) { old.root.removeFromParent(); old.dispose(); }
+    this.models[s] = null;
+    this.trackers[s][0].reset(); this.trackers[s][1].reset();
+  }
+
+  /**
+   * [C67] Own model key of the current loadout choice (ArenaView.refreshOwnLoadout after a respawn): the choice's key as for
+   * any mech (keyForDef), choice 0 = null (the caller keeps its start key). Allocates (a respawn).
+   */
+  ownKeyForChoice(mi, def) {
+    const k = this.sim.reinforce ? this.sim.reinforce.choice[mi] : 0;
+    return k > 0 ? this.keyForDef(mi, def) : null;
+  }
+
+  /** [C67] Seconds of a lift ride (team deathmatch rules; 1 outside it - nobody rides then) */
+  get liftSeconds() {
+    const s = this.sim.match?.tdm?.liftSeconds;
+    return s > 0 ? s : 1;
+  }
+
   /** dt = frame seconds, alpha = interpolation between the previous and the current tick */
   update(dt, alpha) {
     const c = this.cfg;
@@ -480,7 +578,18 @@ export class MechsView {
       const pitch = lerp(m.prevPitch, m.pitch, alpha);
       let swing = 0;
       let fall = 0;
-      if (m.alive) {
+      // [C67] team deathmatch: not drawn before its first ride of the round (it waits below ground); while riding it rises
+      // from below ground to the floor (the platform of C68 BunkerView goes with it)
+      if (!mechShown(sim, this.slots[s])) { this.hideSlot(s); continue; }
+      if (m.def !== this.slotDef[s]) this.changeLoadout(s, m);   // [C67] a respawn in another loadout: its model
+      const riding = m.arriving > 0;
+      // [C68] + the ground under the mech (sunken bunker floor / ramp, barriers.js groundAt; 0 elsewhere) and the ride
+      // starts BUNKER_VIEW.shaftDepth under the floor (the shaft model of BunkerView)
+      const liftY = groundAt(sim.world.arena, x, z)
+        + (riding ? -BUNKER_VIEW.shaftDepth * clamp(m.arriving / this.liftSeconds, 0, 1) : 0);
+      if (riding) {
+        this.deathTime[s] = 0;
+      } else if (m.alive) {
         this.deathTime[s] = 0;
         // walking and side-stepping both swing the legs; [C21] round over (the sim stands still, speeds frozen): no
         // walking in place
@@ -503,14 +612,15 @@ export class MechsView {
         }
         // [C57] signed speed for the walk / run clips (side steps count; backwards plays the walk backwards)
         const moveSpeed = frozen || !m.alive ? 0 : (m.speed < 0 ? -1 : 1) * Math.hypot(m.speed, m.strafeSpeed);
-        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt, alpha, moveSpeed);
+        model.root.visible = true;   // [C67] shown again after hideSlot
+        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt, alpha, moveSpeed, liftY);
         continue;
       }
 
       const root = _frames[FRAME.ROOT];
       root.makeRotationY(legYaw);
       if (fall > 0) root.multiply(_tmp.makeRotationX(c.fallTiltDeg * DEG_TO_RAD * fall));
-      root.setPosition(x, -c.fallSink * fall, z);
+      root.setPosition(x, -c.fallSink * fall + liftY, z);
       _frames[FRAME.LEG_L].multiplyMatrices(root, pivotX(_tmp, swing, c.hipHeight));
       _frames[FRAME.LEG_R].multiplyMatrices(root, pivotX(_tmp, -swing, c.hipHeight));
       _frames[FRAME.TORSO].multiplyMatrices(root, _tmp.makeRotationY(twist));
@@ -528,7 +638,7 @@ export class MechsView {
         const frame = breaks && box.frame === FRAME.ARMS && isArmBroken(m, box.part) ? _broken : _frames[box.frame];
         _m.multiplyMatrices(frame, box.local);
         mesh.setMatrixAt(base + b, _m);
-        if (!m.alive || hp <= 0) _c.copy(this.destroyedColor);
+        if ((!m.alive && !riding) || hp <= 0) _c.copy(this.destroyedColor);
         else if (this.flash[fBase + box.part] > 0) _c.copy(this.flashColor);
         else {
           _c.copy(box.detail ? box.color : team);
@@ -618,7 +728,8 @@ export class MechsView {
         _q.multiply(_dq.setFromEuler(_e));
         this.dQuat[i4] = _q.x; this.dQuat[i4 + 1] = _q.y; this.dQuat[i4 + 2] = _q.z; this.dQuat[i4 + 3] = _q.w;
         // lies down once its centre is about half its thinnest side above the ground
-        const rest = Math.min(this.dScale[i3], this.dScale[i3 + 1], this.dScale[i3 + 2]) / 2;
+        const rest = Math.min(this.dScale[i3], this.dScale[i3 + 1], this.dScale[i3 + 2]) / 2
+          + groundAt(this.sim.world.arena, this.dPos[i3], this.dPos[i3 + 2]);   // [C68] bunker floor / ramp
         if (this.dPos[i3 + 1] <= rest) { this.dPos[i3 + 1] = rest; this.dState[k] = 2; }
       }
       _p.set(this.dPos[i3], this.dPos[i3 + 1], this.dPos[i3 + 2]);

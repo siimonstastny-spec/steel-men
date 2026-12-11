@@ -65,6 +65,10 @@ export const EV = Object.freeze({
   SERVICE_START: 45,    // a = mech                                                          x, y, z = mech position
   SERVICE_END: 46,      // a = mech, b = reason (SERVICE_END: 0 player, 1 done, 2 destroyed, 3 round over, 4 left the zone)  x, y, z = mech
   ARM_RESTORED: 47,     // a = mech, b = part index, c = arm index (a broken arm works again, its weapon as after a respawn)  x, y, z = mech
+  // block C67: team deathmatch (src/sim/reinforce.js); the ride ends with MECH_RESPAWN (c = s of spawn protection)
+  LIFT_START: 48,       // a = mech, b = team, c = bay index (world.arena.bunkers[b].bays)              x, y, z = bay centre
+  REINFORCEMENT_LOST: 49, // a = team, b = reinforcements left, c = mech destroyed
+  TEAM_OUT: 50,         // a = team (no reinforcements and no mech left: out of the round)
 });
 
 /**

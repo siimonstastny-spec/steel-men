@@ -45,6 +45,29 @@
       "maxMechs": 4,
       "difficulty": "medium",
       "roundEndDelay": 4
+    },
+    "tdm": {
+      "_comment": "Block C67: team deathmatch - `teams` teams (data for N; the menus offer 2) of up to maxTeamSize, each with `reinforcements` (a destroyed mech costs one; with any left it comes back after respawnDelay s, whole, with the loadout picked on the respawn screen). Every mech arrives by lift in its team's bunker (arena `bunkers`, shape in docs/notes/c67-tdm.md; more bays than maxTeamSize): the round starts with startDelay s of loadout choice, a ride takes liftSeconds, a bay is taken while its mech stands on it (bayRadius, an arena bunker may override) and liftCooldown s after it left. protect = s of damage protection after the ride (ends with the first shot). A team with no reinforcements and no mech left is out; the last team in wins. roundTimeLimit s: then more reinforcements, more mechs, more HP. arenas = only maps with bunkers (tdm_test = the test arena without models until C68 adds Okrsek 7 TDM).",
+      "arena": "district7_tdm",
+      "arenas": ["district7_tdm"],
+      "debugArenas": ["tdm_test"],
+      "format": "teams",
+      "teams": 2,
+      "maxTeamSize": 4,
+      "playerMech": "standard",
+      "enemyMech": "gunner",
+      "enemyMechs": ["gunner", "brawler", "lancer", "standard"],
+      "reinforcements": 20,
+      "respawnDelay": 8,
+      "startDelay": 5,
+      "arrival": "lift",
+      "liftSeconds": 4,
+      "liftCooldown": 2,
+      "protect": 3,
+      "bayRadius": 4,
+      "difficulty": "medium",
+      "roundEndDelay": 4,
+      "roundTimeLimit": 720
     }
   },
   "mechs": {
@@ -302,6 +325,21 @@
         "preferredRangeShare": 0.9,
         "burstSeconds": 0,
         "burstPause": 0
+      }
+    },
+    "counterPick": {
+      "_comment": "Block C69, team deathmatch: the loadout a bot picks for its next lift ride (among its mode's mechs, match.js choices). memory = how many of its last killers it remembers per difficulty (0 = random pick by the simulation's rng, as before). Every choice scores by the roles (block C66, src/loadout/roles.js, data/loadout.json roles) of the killers: for each remembered killer role, + 1 for each role of the choice listed in counters[killer role] (the killer's second badge counts secondaryShare, an older killer x olderShare per step). Highest score wins (ties by the bot's rng); no score above 0 = the random pick. Keys and values are the role ids of data/loadout.json roles.list (src/ai/botLoadout.js drops unknown ids; dev/tdm-ai-test.html checks every role has a rule): a new role there needs its line here.",
+      "memory": { "easy": 0, "medium": 1, "hard": 3 },
+      "secondaryShare": 0.5,
+      "olderShare": 0.6,
+      "counters": {
+        "tank": ["sniper", "cannon", "artillery"],
+        "scout": ["brawler"],
+        "brawler": ["sniper", "cannon", "artillery"],
+        "sniper": ["scout", "brawler"],
+        "cannon": ["scout", "brawler"],
+        "artillery": ["brawler", "scout"],
+        "allround": []
       }
     }
   }

@@ -413,8 +413,9 @@ function testBigMatch() {
     commandSource: (cmd, tick) => { const s = client.latest; pilot(cmd, tick, s?.mechs[s.yourMech], s?.mechs[0], 2); } });
   for (let f = 0; f < 600; f++) { hub.advance(16); host.update(0.016); client.update(0.016); }
   const cs = client.stats(), hs = host.stats().clients[0];
-  check(host.sim.mechs.length === 4 && client.latest?.mechCount === 4 && client.latest.yourMech === 2,
-    '1 v 3 with bots: client owns mech 2, sees 4 mechs', `controls ${host.controls.join(',')}`);
+  // [C67] bots even the teams out: 1 v 3 with bots = 3 v 3 (slots 1 host, 2, 3 bots | 5 bot, 6 c1, 7 bot) - c1 is mech 4
+  check(host.sim.mechs.length === 6 && client.latest?.mechCount === 6 && client.latest.yourMech === 4,
+    '1 v 3 with bots (evened to 3 v 3): client owns mech 4, sees 6 mechs', `controls ${host.controls.join(',')}`);
   log(`<span class="dim">     1 v 3: host -> client ${kb(hs.rate.bytesOut)}, client -> host ${kb(hs.rate.bytesIn)}, rtt ${cs.rttMs} ms</span>`);
   const big = planMatch(data.balance, data.duel, lobbyOf([5, 5], { 1: 'host' }), 'host');
   check(!big.ok && big.error === 'net.error.teamSizeTooBig', '5 v 5 refused (mode / arena allow 4 per team)');
@@ -879,15 +880,20 @@ function testFfaSetup() {
     [ffaLobbyOf(1, { 1: 'host' }), 'net.error.players'],
     [ffaLobbyOf((range?.max ?? 0) + 1, { 1: 'host' }), 'net.error.players'],
     [ffaLobbyOf(4, { 1: 'host' }, false), 'net.error.needPlayers'],
-    [{ ...lobbyOf([2, 2], { 1: 'host', 2: 'c1' }), bots: false }, 'net.error.teamEmpty'],
     [{ ...lobbyOf([1, 1], { 1: 'host' }), format: 'ffa', players: 4 }, 'net.error.mode'],   // duel is a team mode
     [{ ...ffaLobbyOf(4, { 1: 'host' }), format: 'teams' }, 'net.error.mode'],
   ];
   const wrong = errs.filter(([l, key]) => { const p = planMatch(data.balance, data.duel, l, 'host'); return p.ok || p.error !== key; });
   check(wrong.length === 0, 'bad FFA / bots setups refused with their error', wrong.map(([, k]) => k).join(', '));
+  // [C67] bots always even the teams out: with bots off up to the larger human team (an empty team gets bots, no error)
   const twoOne = planMatch(data.balance, data.duel, { ...lobbyOf([2, 2], { 1: 'host', 2: 'c1', 5: 'c2' }), bots: false }, 'host');
-  check(twoOne.ok && twoOne.mechs.length === 3 && twoOne.match.mechs.map((e) => e.team).join(',') === '0,0,1',
-    'teams bots off: 2 v 1 of humans only', twoOne.ok ? '' : twoOne.error);
+  check(twoOne.ok && twoOne.mechs.length === 4 && twoOne.match.mechs.map((e) => e.team).join(',') === '0,0,1,1'
+    && twoOne.mechs.filter((m) => m.bot).length === 1,
+    'teams bots off: 2 v 1 of humans evened to 2 v 2 by one bot', twoOne.ok ? '' : twoOne.error);
+  const empty = planMatch(data.balance, data.duel, { ...lobbyOf([2, 2], { 1: 'host', 2: 'c1' }), bots: false }, 'host');
+  check(empty.ok && empty.mechs.length === 4 && empty.mechs.filter((m) => m.bot).length === 2
+    && empty.match.mechs.map((e) => e.team).join(',') === '0,0,1,1',
+    'teams bots off, all humans in one team: the other team gets as many bots', empty.ok ? '' : empty.error);
   if (!solo.ok) return;
   // start payload of a free for all without bots
   const lobby = ffaLobbyOf(6, { 1: 'host', 3: 'c1', 5: 'c2' }, false);
@@ -950,8 +956,8 @@ async function testLobbyRooms() {
   const rooms = [
     { label: 'FFA 4 humans + 2 bots', humans: 4, host: { mode: 'ffa', format: 'ffa', players: 6, bots: true }, mechs: 6, bots: 2, ffa: true },
     { label: 'FFA 3 humans, bots off', humans: 3, host: { mode: 'ffa', format: 'ffa', players: 6, bots: false }, mechs: 3, bots: 0, ffa: true },
-    { label: 'teams 3 humans, bots off (2 v 1)', humans: 3, host: { mode: 'duel', format: 'teams', sizes: [2, 2], bots: false },
-      mechs: 3, bots: 0, ffa: false },
+    { label: 'teams 3 humans, bots off (2 v 1 evened by a bot)', humans: 3,
+      host: { mode: 'duel', format: 'teams', sizes: [2, 2], bots: false }, mechs: 4, bots: 1, ffa: false },
     { label: 'teams 4 humans + 2 bots (3 v 3)', humans: 4, host: { mode: 'duel', format: 'teams', sizes: [3, 3], bots: true },
       mechs: 6, bots: 2, ffa: false },
   ];
@@ -1653,7 +1659,9 @@ function testStartPayload() {
   const hash = dataFingerprint(data.balance, data.duel);
   const p = startPayload({ seed: 'abc', lobby, plan, dataHash: hash, hostId: 'host' });
   const back = readStartPayload(JSON.parse(JSON.stringify(p)));
-  check(!!back && back.mechs.length === 3 && back.mechs[1].peerId === 'c1' && back.mechs[2].bot && back.dataHash === hash,
+  // [C67] bots even the teams out: 1 v 2 with bots = 2 v 2 (slots 1 host, 2 bot, 5 c1, 6 bot)
+  check(!!back && back.mechs.length === 4 && back.mechs[2].peerId === 'c1' && back.mechs[1].bot && back.mechs[3].bot
+    && back.dataHash === hash,
     'start payload round trip', back ? `${back.mode}, ${back.arena}, seed ${back.seed}` : 'rejected');
   const evil = [
     { ...p, v: 99 }, { ...p, mode: '../x' }, { ...p, seed: 'x'.repeat(500) }, { ...p, mechs: [{ mech: 5 }] },

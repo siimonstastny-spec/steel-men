@@ -11,7 +11,9 @@ import { el } from './dom.js';
 import { HudCombat } from './HudCombat.js';
 import { CockpitInstruments } from './CockpitInstruments.js';
 import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, building, boss, respawn, blocked, monster lock)
-import { COCKPIT_LAYOUTS, DEFENSE_HUD, COCKPIT_DATA, CONTROLS_DEFAULTS, CONTROLS_RANGES, CROSSHAIR_COLOR_VALUES, CROSSHAIR_SHAPES, HUD_SCALE } from '../config.js';
+import { HudReinforce } from './HudReinforce.js';   // [C67] team deathmatch reinforcements
+import { hudWeaponName } from './weaponLabel.js';
+import { COCKPIT_LAYOUTS,DEFENSE_HUD, COCKPIT_DATA, CONTROLS_DEFAULTS, CONTROLS_RANGES, CROSSHAIR_COLOR_VALUES, CROSSHAIR_SHAPES, HUD_SCALE } from '../config.js';
 import { crosshairSvg } from './arenaStyles.js';   // [C38] crosshair shapes
 import { GlassHud } from './cockpit/GlassHud.js';   // [C32] HUD levels light / clear: instruments on the visor glass
 import { GlassHudVenus } from './cockpit/GlassHudVenus.js';   // [C37] the Venus variant (layout venus)
@@ -95,9 +97,8 @@ export class Hud {
     // side by the mount (an empty mount leaves its side empty), not by the arm's place in the list
     this.arms = sim.player.arms.map((arm) => {
       const box = el('div', `smc-arm ${arm.mount.index === 0 ? 'smc-arm-l' : 'smc-arm-r'}`, cross);
-      // name by the weapon type, not the id (workshop weapons are w_<Set>, block C6)
-      const label = cfg.weaponLabelByType[arm.weapon.type] ?? cfg.weaponLabelFallback;
-      const name = el('div', '', box, t(`arena.weapon.${label}`));
+      // [C70] name of the arm part (as in the workshop); a weapon without a part: the name of its type
+      const name = el('div', '', box, hudWeaponName(arm.weapon, 'frame'));
       const bar = el('div', 'smc-bar', box);
       const fill = el('div', 'smc-fill', bar);
       const state = el('div', '', box, '');
@@ -114,10 +115,13 @@ export class Hud {
     // [C25] Defense: its own panel; no enemy mechs to count (the row is hidden), kills = monster kills
     this.defense = sim.defense ? new HudDefense(root, cross, t, sim, cfg, DEFENSE_HUD) : null;
     if (this.defense) this.statTargets.parentElement.style.display = 'none';
+    this.reinforce = sim.reinforce ? new HudReinforce(root, t, sim) : null;   // [C67]
 
     // [C46] HUD size by the view + fit of the panels / glass sides (hudFit.js): resize(), setHudLevel(), setLook()
     this.fitIn = createHudFitInput();
     this.fitIn.defense = !!this.defense;
+    // [C70] glyphs of the longest arm name (the glass arm readout boxes in hudFit are as wide as the part names)
+    this.fitIn.armChars = this.arms.reduce((m, a) => Math.max(m, a.name.textContent.length), 0);
     // stat rows shown besides the armour row (targets hidden in Defense, time left only with a time limit)
     let rows = 0;
     for (const row of [this.statTargets, this.statKills, this.statAcc, this.statTime, this.statLeft]) {
@@ -132,6 +136,7 @@ export class Hud {
     this.fitTouch = null;       // touchActive the fit was made for
 
     this.alerts = new HudAlerts(root, t);   // [C59] Arena: alerts.setSource(announcer), setOptions(settings.audio)
+    this.onRefit = null;   // [C65] (fitIn, fit) => void after every refit (the rear view frame's place)
 
     this.hitTimer = 0;
     this.damageTimer = 0;
@@ -177,6 +182,7 @@ export class Hud {
     this.tlPanel.classList.toggle('smc-tl-compact', f.tl.compact);
     this.glass?.setFit(f.glass, f.armDy);
     this.v.aimX = 1e9;   // the aim marker offset is divided by the crosshair group's scale: place it again
+    this.onRefit?.(o, f);   // [C65] the rear view frame keeps clear of the new layout (Arena -> ArenaView.setRearLayout)
   }
 
   /**
@@ -239,6 +245,11 @@ export class Hud {
     this.drawCrosshair();
   }
 
+  /** [C65] HUD colour in effect (the crosshair colour; 'cockpit' = the cockpit's glass glow): the rear view frame */
+  get lookColor() {
+    return CROSSHAIR_COLOR_VALUES[this.crosshairColor] ?? this.glow ?? COCKPIT_DATA.glass.glow;
+  }
+
   /** [C38] Crosshair markup of the chosen shape in the resolved colour (only when one of them changed) */
   drawCrosshair() {
     const shape = this.crosshair ?? CONTROLS_DEFAULTS.crosshair;
@@ -278,6 +289,7 @@ export class Hud {
     this.damage.classList.remove('smc-on');
     this.combat?.reset();
     this.defense?.reset();   // [C25]
+    this.reinforce?.reset(); // [C67]
     this.alerts?.reset();    // [C59]
   }
 
@@ -288,6 +300,23 @@ export class Hud {
   setLockLabels(labels) {
     this.lockLabels = Array.isArray(labels) ? labels.map((s) => (typeof s === 'string' ? s : '')) : null;
     this.v.lockLabel = null;   // re-evaluated on the next update
+  }
+
+  /**
+   * [C67] The own mech came back in another loadout (team deathmatch respawn, QA C67): weapon names by the crosshair, the
+   * console instruments and the glass HUD read its arms again; the glass fit follows the longest name. Rare (a respawn).
+   */
+  refreshLoadout() {
+    const p = this.sim.player;
+    for (let i = 0; i < this.arms.length && i < p.arms.length; i++) {
+      const a = this.arms[i];
+      a.name.textContent = hudWeaponName(p.arms[i].weapon, 'frame');
+      a.fillV = -1; a.stateV = -1; a.ammoV = -1; a.blockedV = null;
+    }
+    this.instruments.painter?.refreshArmLabels(this.sim);
+    this.glass?.refreshArmLabels?.(this.sim);
+    this.fitIn.armChars = this.arms.reduce((m, a) => Math.max(m, a.name.textContent.length), 0);
+    this.refit();
   }
 
   /** [C20] Spectator banner: name of the watched mech's pilot, null = not watching (call on change only is fine) */
@@ -348,6 +377,7 @@ export class Hud {
     }
     this.combat.onEvent(e);
     this.defense?.onEvent(e);
+    this.reinforce?.onEvent(e);   // [C67]
   }
 
   /**
@@ -432,8 +462,9 @@ export class Hud {
     for (let i = 0; i < this.arms.length; i++) this.updateArm(this.arms[i], p.arms[i], p.overheated);
     this.combat.update(dt, aim.torsoYaw, markers);
     this.defense?.update(dt, aim.torsoYaw, markers);   // [C25]
+    this.reinforce?.update();   // [C67]
     this.alerts.update(dt);   // [C59]
-    if (this.defense) {   // [C25] spawn protection after a respawn: the armour bar blinks
+    if (this.defense || this.reinforce) {   // [C25] spawn protection after a respawn: the armour bar blinks (C67: TDM too)
       const prot = (p.protect ?? 0) > 0;
       if (prot !== v.protect) { v.protect = prot; this.hpFill.parentElement.classList.toggle('smc-def-protect', prot); }
     }
@@ -494,6 +525,7 @@ export class Hud {
   dispose() {
     this.alerts.dispose();     // [C59]
     this.defense?.dispose();   // [C25] (its elements live in this root / the crosshair)
+    this.reinforce?.dispose(); // [C67]
     this.glass?.dispose();     // [C32]
     this.glass = null;
     this.instruments.dispose();

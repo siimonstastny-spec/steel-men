@@ -190,7 +190,7 @@ export class GlassHudVenus extends GlassHud {
       this.group(x, Wp.y, this.sc, x, Wp.y + this.armDy);   // [C38] around its own centre ([C46 QA] raised over the targets)
       const text = state === 3 ? this.text.lost : state === 1 ? this.text.reloading : state === 2 ? this.text.overheat
         : w.magazine > 0 ? `${this.armLabels[i]} ${arm.ammo}` : this.armLabels[i];
-      this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red);
+      this.label(text, x, Wp.y, g.fontSize, state === 0 ? glow : state === 1 ? g.hot : g.red, 'center', this.armMaxW());
       const fill = (Math.floor(sig / 4) % (g.steps + 1)) / g.steps;
       const lit = state >= 2 ? 0 : state === 0 && w.magazine > 0 ? litOf(arm.ammo / w.magazine, Wp.pills)
         : Math.round(fill * Wp.pills);

@@ -1,5 +1,5 @@
 // Steel Men – mission heroes (DESIGN 7): a crew of one member placed by MissionSetup (unit.scnHero = slot), HP × heroHpMul
-// (difficulty profile), name from data/campaign/characters.json (nameKey), fallback = character id.
+// (difficulty profile), at least profiles.json heroMinHp ([HHP1]), name from data/campaign/characters.json (nameKey), fallback = character id.
 //   solo:  hero dies → state 'dead', defeat('heroDead') (not when heroes.<slot>.optional)
 //   coop:  first fallen → 'wounded' (the unit is gone: evacuation, visual K7), the game goes on;
 //          the second one → 'dead', defeat('heroesDead') (not when optional – [K7])
@@ -17,6 +17,8 @@ export class Heroes {
     this.slots = [];
     const def = sc.def;
     const mul = sc.diff?.heroHpMul ?? SCENARIO.heroHpMul;
+    // [HHP1] minimum HP of a hero crew: no single attack of one mech kills it (profiles.json heroMinHp, tools/hero-hp-calc.ps1)
+    const minHp = sc.data?.profiles?.heroMinHp ?? SCENARIO.heroMinHp;
     for (const slot of Object.keys(def.heroes ?? {}).sort()) {
       if (slot !== 'A' && !sc.coop) continue;
       const h = def.heroes[slot];
@@ -25,7 +27,7 @@ export class Heroes {
       const charId = h?.character ?? sc.data?.campaign?.heroes?.[slot] ?? slot;
       const entry = { slot, team: side ? side.team : -1, unit, state: unit ? 'alive' : 'none', charId, optional: !!h?.optional, x: null, z: null }; // [K7] x, z
       if (!unit) sc.warn(`hero ${slot}: unit not placed`);
-      else this.#attach(unit, entry, mul);
+      else this.#attach(unit, entry, mul, minHp);
       this.slots.push(entry);
     }
   }
@@ -36,15 +38,26 @@ export class Heroes {
     return null;
   }
 
-  #attach(unit, entry, mul) {
+  #attach(unit, entry, mul, minHp) {
     unit.isHero = true;
     unit.heroSlot = entry.slot;
     unit.heroCharacter = entry.charId;
     // HP multiplier: kept on the unit as hpMul (Crew.applyResearch must re-apply it – see docs/notes/k1a-core.md)
-    if (!(unit.hpMul > 0) && mul > 0 && mul !== 1) {
-      unit.hpMul = mul;
-      unit.maxHp *= mul;
-      unit.hp = unit.maxHp;
+    // [HHP1] maxHp = max(HP × heroHpMul, minHp) for a crew; a raised floor is kept as hpMul = minHp / base HP, so
+    // applyResearch (stats.hp × hpMul) keeps it too
+    if (!(unit.hpMul > 0)) {
+      const base = unit.maxHp;
+      const k = mul > 0 ? mul : 1;
+      const floor = !unit.isMech && minHp > 0 ? minHp : 0;
+      if (base > 0 && base * k < floor) {
+        unit.hpMul = floor / base;
+        unit.maxHp = floor;
+        unit.hp = floor;
+      } else if (k !== 1) {
+        unit.hpMul = k;
+        unit.maxHp *= k;
+        unit.hp = unit.maxHp;
+      }
     }
     const ch = this.sc.data?.characters?.[entry.charId];
     unit.nameIndex = null; // Crew.displayName then shows `name`

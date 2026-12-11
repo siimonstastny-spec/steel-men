@@ -127,11 +127,35 @@ export function setFaction(progress, catalog, faction) {
   return { ok: true, code: null };
 }
 
-/** Saves the active loadout into a saved slot (0 .. saveSlots-1) with an optional name */
-export function saveSlot(progress, index, name = '') {
+/** [C66] A slot name made valid: trimmed string matching PROGRESS_LIMITS.namePattern (max 24 characters, no < >), '' = no name;
+ *  null = refused (not a string, too long, forbidden character) */
+export function cleanSlotName(name) {
+  if (typeof name !== 'string' || !PROGRESS_LIMITS.namePattern.test(name)) return null;
+  return name.trim();
+}
+
+/**
+ * Saves the active loadout into a saved slot (0 .. saveSlots-1). name: a string = that name (invalid = no name), undefined =
+ * [C66] keep the name the slot already has (saving over a named slot keeps its name).
+ */
+export function saveSlot(progress, index, name = undefined) {
   if (!Number.isInteger(index) || index < 0 || index >= PROGRESS_LIMITS.saveSlots || !progress.active) return { ok: false, code: PROGRESS_ERROR.SLOT };
-  const clean = typeof name === 'string' && PROGRESS_LIMITS.namePattern.test(name) ? name.trim() : '';
+  const clean = name === undefined ? (progress.slots[index]?.name ?? '') : (cleanSlotName(name) ?? '');
   progress.slots[index] = { ...copyLoadout(progress.active), ...(clean ? { name: clean } : {}) };
+  return { ok: true, code: null };
+}
+
+/**
+ * [C66] Renames a saved slot without saving the loadout again. '' (or only spaces) removes the name (the UI then shows the
+ * default name of the main role). { ok: false, code: 'slot' } = empty / bad slot, 'invalid' = refused name (the slot keeps its name).
+ */
+export function renameSlot(progress, index, name) {
+  const saved = Number.isInteger(index) && index >= 0 && index < PROGRESS_LIMITS.saveSlots ? progress.slots[index] : null;
+  if (!saved) return { ok: false, code: PROGRESS_ERROR.SLOT };
+  const clean = cleanSlotName(name);
+  if (clean === null) return { ok: false, code: PROGRESS_ERROR.INVALID };
+  if (clean) saved.name = clean;
+  else delete saved.name;
   return { ok: true, code: null };
 }
 

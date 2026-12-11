@@ -78,7 +78,7 @@ export class PauseOverlay {
    *   network match (block C7): canRestart false = only the host starts the next round (note says so),
    *   scoreboard = one row per mech (by team), loseKey = title of a lost round
    */
-  showRoundOver(sim, { canRestart = true, note = '', scoreboard = null, loseKey = 'arena.over.title', defense = null } = {}) {
+  showRoundOver(sim, { canRestart = true, note = '', scoreboard = null, loseKey = 'arena.over.title', defense = null, tdm = null } = {}) {
     this.mode = 'over';
     const t = this.t;
     const s = sim.stats;
@@ -100,7 +100,7 @@ export class PauseOverlay {
       this.#finishOver(note, canRestart);
       return;
     }
-    if (scoreboard) this.#scoreboard(scoreboard, sim.match?.ffa === true);
+    if (scoreboard) this.#scoreboard(scoreboard, sim.match?.ffa === true, tdm);
     const lines = [
       [t('arena.hud.kills'), String(s.kills + (s.targetsDestroyed ?? 0))],
       [t('arena.hud.accuracy'), `${Math.round(sim.accuracy() * percent)} %`],
@@ -170,32 +170,46 @@ export class PauseOverlay {
    * it, row.killer = row index). [C20] Free for all (ffa): the winner (row.winner) first, then one list by kills and
    * damage - no teams.
    */
-  #scoreboard(rows, ffa = false) {
+  #scoreboard(rows, ffa = false, tdm = null) {
+    // [C67] statistics table (PLAN kap. 1 2026-12-11): one row per pilot - kills · deaths · damage dealt · parts destroyed ·
+    // accuracy; by team (free for all: one list, the winner first), sorted by kills then damage; own row ▶ and marked
     const t = this.t;
-    const head = el('div', 'smc-row', this.stats);
-    el('span', 'smc-label', head, t('net.over.pilot'));
-    el('span', 'smc-label', head, `${t('arena.hud.kills')} · ${t('arena.over.damageDealt')}`);
+    const head = el('div', 'smc-row smc-label', this.stats);
+    el('span', '', head, t('net.over.pilot'));
+    el('span', '', head, t('stats.columns'));
+    const byScore = (a, b) => (b.kills - a.kills) || (b.damage - a.damage);
     if (ffa) {
       const winner = rows.find((r) => r.winner);
       el('div', 'smc-row smc-label', this.stats,
         winner ? t('net.over.winner', { name: winner.name }) : t('net.over.ffa'));
-      const order = rows.slice().sort((a, b) => (b.winner - a.winner) || (b.kills - a.kills) || (b.damage - a.damage));
-      for (const r of order) this.#scoreRow(r, rows);
+      const order = rows.slice().sort((a, b) => (b.winner - a.winner) || byScore(a, b));
+      for (const r of order) this.#scoreRow(r, rows, false);
       return;
     }
-    for (let team = 0; team < 2; team++) {
-      el('div', 'smc-row smc-label', this.stats, t(team === 0 ? 'net.lobby.teamA' : 'net.lobby.teamB'));
-      for (const r of rows) if (r.team === team) this.#scoreRow(r, rows);
+    const teams = tdm ? tdm.left.length : 2;
+    for (let team = 0; team < teams; team++) {
+      const name = team === 0 ? t('net.lobby.teamA') : team === 1 ? t('net.lobby.teamB') : t('tdm.team', { n: team + 1 });
+      // [C67] team deathmatch: reinforcements used / left of the team
+      el('div', 'smc-row smc-label', this.stats, tdm
+        ? t('stats.teamReinforcements', { team: name, used: Math.max(0, tdm.start - Math.max(0, tdm.left[team])), left: Math.max(0, tdm.left[team]) })
+        : name);
+      const order = rows.filter((r) => r.team === team).sort(byScore);
+      for (const r of order) this.#scoreRow(r, rows, !!tdm);
     }
   }
 
-  /** One scoreboard row; a wreck says who destroyed it ([C20] row.killer -> rows[killer].name) */
-  #scoreRow(r, rows) {
-    const killer = !r.alive && Number.isInteger(r.killer) && r.killer >= 0 ? rows[r.killer] : null;
+  /**
+   * One statistics row; in a round without respawn a wreck says who destroyed it ([C20] row.killer -> rows[killer].name).
+   * [C67] values: kills · deaths · damage · parts destroyed · accuracy (hits / shots, '–' without a shot).
+   */
+  #scoreRow(r, rows, respawns) {
+    const killer = !respawns && !r.alive && Number.isInteger(r.killer) && r.killer >= 0 ? rows[r.killer] : null;
     const by = killer && killer !== r ? ` (${this.t('net.over.killedBy', { name: killer.name })})` : '';
-    const row = el('div', 'smc-row', this.stats);
-    el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}${by}`);
-    el('span', '', row, `${r.kills} · ${Math.round(r.damage)}`);
+    const row = el('div', r.me ? 'smc-row smc-score-me' : 'smc-row', this.stats);
+    if (r.me) row.style.fontWeight = 'bold';
+    el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive || respawns ? '' : ' ✕'}${by}`);
+    const acc = r.shots > 0 ? this.t('stats.accuracy', { n: Math.round((r.hits / r.shots) * this.cfg.percent) }) : this.t('stats.noShots');
+    el('span', '', row, `${r.kills} · ${r.deaths ?? 0} · ${Math.round(r.damage)} · ${r.parts ?? 0} · ${acc}`);
   }
 
   /** Keyboard focus to the main button (Continue in the pause, Restart at round over, Exit in a message) */

@@ -1,8 +1,9 @@
 // STEEL MEN: Crew - text and HTML helpers shared by the hangar, missions and workshop screens (block C6).
 // All texts go through i18n t(key); a part / mission name without a key falls back to a readable form of its id
 // (GattlingGun -> Gattling Gun), so new RTS parts show up in the workshop before they are translated.
-import { WORKSHOP_UI } from '../config/loadout.js';
+import { WORKSHOP_UI, LOADOUT_IDS } from '../config.js';
 import { t } from '../i18n/i18n.js';
+import { primaryRole, roleIcon } from '../loadout/roles.js';   // [C66] role badges
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -19,12 +20,62 @@ export function humanize(id) {
 }
 
 export const partName = (part) => tr(`loadout.part.${part.set}`, humanize(part.set));
+/**
+ * [C70] Name of the arm part a derived weapon came from (weapon id w_<Set> -> the same name as in the workshop / hangar),
+ * or null for a weapon without a part (test arenas, old balance.weapons ids): the caller falls back to the type name.
+ */
+export function weaponPartName(weapon) {
+  const set = weaponSetOf(weapon);
+  return set === null ? null : partName({ set });
+}
+
+/** [C70] Set of the part a derived weapon (id w_<Set>) came from, or null (no part) */
+export function weaponSetOf(weapon) {
+  const id = weapon?.id;
+  const prefix = LOADOUT_IDS.weaponPrefix;
+  return typeof id === 'string' && id.startsWith(prefix) && id.length > prefix.length ? id.slice(prefix.length) : null;
+}
+
+/** [C70] `text` cut to `max` characters with an ellipsis (a name for a narrow place) */
+export function ellipsize(text, max) {
+  const s = String(text);
+  return s.length <= max ? s : `${s.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
+
 export const missionName = (m) => tr(`mission.${m.id}.name`, humanize(m.id));
 export const missionDesc = (m) => tr(`mission.${m.id}.desc`, '');
 export const factionName = (catalog, id) => tr(`loadout.faction.${id}`, catalog.factions[id]?.name ?? id);
 export const slotName = (slot) => t(`loadout.slot.${slot}`);
 /** [C15] Name of a part section (legs / torso / arm): the slot name, an arm = loadout.section.arm (fallback: humanized id) */
-export const sectionName = (section) => (section === 'arm' ? tr('loadout.section.arm', humanize(section)) : slotName(section));export const weaponTypeName = (type) => tr(`loadout.weapon.${type}`, humanize(type));
+export const sectionName = (section) => (section === 'arm' ? tr('loadout.section.arm', humanize(section)) : slotName(section));
+export const weaponTypeName = (type) => tr(`loadout.weapon.${type}`, humanize(type));
+
+// ---------------------------------------------------------------------------------------------------------------- [C66] roles
+
+/** Name of a role badge (i18n role.<id>; unknown id: humanized) */
+export const roleName = (id) => tr(`role.${id}`, humanize(id));
+
+/** Role badges (ids of src/loadout/roles.js loadoutRoles / mechRoles) as plain text: '⚔ Brawler · ▣ Heavy' ('' = none) */
+export function roleText(catalog, ids) {
+  return (ids ?? []).map((id) => `${roleIcon(catalog, id)} ${roleName(id)}`.trim()).join(' · ');
+}
+
+/** Role badges as HTML chips (class role-badge, styles in menu.css; title = the hint of the role) */
+export function roleBadgesHtml(catalog, ids) {
+  return (ids ?? []).map((id) => `<span class="role-badge" data-role-id="${esc(id)}" title="${esc(tr(`role.${id}.hint`, ''))}">`
+    + `<i aria-hidden="true">${esc(roleIcon(catalog, id))}</i><span class="role-badge-name">${esc(roleName(id))}</span></span>`).join('');
+}
+
+/**
+ * Shown name of a saved loadout: its own name, else the default name "<main role> <slot number>" ('Brawler 2'). The default is
+ * only shown, never saved (it follows the language and the parts). saved = progress.slots[index] (null = an empty slot: '').
+ */
+export function savedLoadoutName(catalog, saved, index) {
+  if (!saved) return '';
+  if (typeof saved.name === 'string' && saved.name) return saved.name;
+  const role = primaryRole(catalog, saved) ?? catalog?.config?.roles?.fallback ?? '';
+  return t('workshop.slotNameDefault', { role: role ? roleName(role) : t('workshop.saveSlot', { n: index + 1 }), n: index + 1 });
+}
 
 /** No-break space between digit groups: "1 000" never wraps inside a button or a row (QA C16, 375 px) */
 const MONEY_GROUP_SEPARATOR = ' ';

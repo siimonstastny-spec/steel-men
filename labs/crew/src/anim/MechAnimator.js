@@ -7,12 +7,13 @@
 // After the mixer the code adds the aim pitch to the raised arm groups (model.armL / armR rotation.x); the torso twist and
 // the leg yaw stay with the caller (MechModel.setYaw). Created by AnimLibrary.createAnimator(model).
 //
-//   animator.setWeapons('rapid', 'melee');              // Crew weapon type per side (armL, armR), null = no weapon
+//   animator.setWeapons('rapid', 'melee', setL, setR);  // Crew weapon type per side (armL, armR), null = no weapon;
+//                                                       // [C71] + the arm set the model draws (armSet.js armSetOf)
 //   each frame: animator.update(dt, speed, aimPitch, inputL, inputR);   // inputs = createArmInput() (ArmTracker.fill)
 //   animator.dispose();
 // No allocation per frame (scratch objects of the module / fields of the instance).
 import * as THREE from 'three';
-import { armPhase, createArmPose, createLocomotion, locomotion, ARM_PHASE } from './armPhase.js';
+import { armPhase, createArmPose, createLocomotion, locomotion, smooth01, ARM_PHASE } from './armPhase.js';
 
 const LOCO = ['stand', 'walk', 'run'];
 const SIDES = ['armL', 'armR'];
@@ -57,8 +58,11 @@ export class MechAnimator {
     // attack per side: weapon entry, variant actions, pose
     this.arms = {};
     for (const side of SIDES) {
-      this.arms[side] = { type: null, weapon: null, variants: [], variant: 0, pose: createArmPose(),
-        prevPhase: ARM_PHASE.DOWN, switchPending: false, lean: 0 };
+      // [C71] set = arm set the model draws; attack = AnimLibrary.attackFor result (clip source, sections; dev pages)
+      // fadeFrom / fade / fadePose: [C71] the previous variant fading out after a switch (set variants have far apart ready
+      // poses: a hammer behind the back / overhead) - its own pose for the same input, weight 1 -> 0 over attack.variantBlend
+      this.arms[side] = { type: null, set: null, attack: null, variants: [], variant: 0, pose: createArmPose(),
+        prevPhase: ARM_PHASE.DOWN, switchPending: false, lean: 0, fadeFrom: -1, fade: 0, fadePose: createArmPose() };
     }
     this.probe = createArmPose();   // scratch pose: would the next variant rest? (variant switch)
     this.attackEnabled = true;   // false = graphics: no attack layers (arms only follow walk / stand)
@@ -81,32 +85,41 @@ export class MechAnimator {
   }
 
   /**
-   * Weapon type of each Crew side ('rapid' | 'projectile' | 'missile' | 'melee' | 'laser' | null). Event time (creates
-   * the actions of a new type on first use); the same types again do nothing.
+   * Weapon type of each Crew side ('rapid' | 'projectile' | 'missile' | 'melee' | 'laser' | null) and [C71] the set of the
+   * arm the model draws on that side (src/view/assets/armSet.js armSetOf; 'Basic' / null / omitted = clips by the weapon
+   * type as before C71). The clips come from AnimLibrary.attackFor (set clips like RTS, else the type table). Event time
+   * (creates the actions on first use); the same types and sets again do nothing.
    */
-  setWeapons(typeL, typeR) {
-    this.#setWeapon('armL', typeL ?? null);
-    this.#setWeapon('armR', typeR ?? null);
+  setWeapons(typeL, typeR, setL = null, setR = null) {
+    this.#setWeapon('armL', typeL ?? null, setL ?? null);
+    this.#setWeapon('armR', typeR ?? null, setR ?? null);
   }
 
-  #setWeapon(side, type) {
+  #setWeapon(side, type, set) {
     const arm = this.arms[side];
-    if (arm.type === type) return;
+    if (arm.type === type && arm.set === set) return;
     for (const v of arm.variants) for (const a of [v.armA, v.armB, v.torsoA, v.torsoB]) a?.setEffectiveWeight(0);
     arm.type = type;
-    arm.weapon = this.lib.weapon(type);
+    arm.set = set;
+    arm.attack = this.lib.attackFor(type, set, side);
     arm.variants = [];
     arm.variant = 0;
     arm.prevPhase = ARM_PHASE.DOWN;
     arm.switchPending = false;
-    const list = arm.weapon?.[side] ?? [];
+    arm.fadeFrom = -1;
+    const list = arm.attack.entries;
     for (const mark of list) {
       const armA = this.#action(mark.clip, side, 0);
       if (!armA) continue;
       arm.variants.push({ mark, armA, armB: this.#action(mark.clip, side, 1),
         torsoA: this.#action(mark.clip, 'torso', 0), torsoB: this.#action(mark.clip, 'torso', 1) });
     }
-    arm.lean = arm.weapon?.torsoLean ?? 0;
+    arm.lean = arm.attack.torsoLean ?? 0;
+  }
+
+  /** [C71] Where the side's clips come from (dev pages): AnimLibrary.attackFor result { source, clipSet, sections, ... } */
+  attackInfo(side) {
+    return this.arms[side].attack;
   }
 
   /** Mark set of the side's current variant (dev pages) or null */
@@ -158,6 +171,7 @@ export class MechAnimator {
     }
     // attack layers
     const attack = this.data.attack;
+    const blend = attack.variantBlend > 0 ? attack.variantBlend : 0;
     let leanSum = 0;
     for (let s = 0; s < 2; s++) {
       const side = SIDES[s];
@@ -165,8 +179,10 @@ export class MechAnimator {
       const input = s === 0 ? inL : inR;
       const pose = arm.pose;
       const v0 = arm.variants[arm.variant];
+      if (arm.fadeFrom >= 0) { arm.fade += dt; if (!(arm.fade < blend)) arm.fadeFrom = -1; }   // [C71]
       if (!v0 || !input || !this.attackEnabled) {
         pose.phase = ARM_PHASE.DOWN; pose.weight = 0; pose.mixB = 0;
+        arm.fadeFrom = -1;
       } else {
         const laser = arm.type === 'laser';
         armPhase(input, v0.mark, attack, pose, laser);
@@ -184,16 +200,20 @@ export class MechAnimator {
             const next = (arm.variant + 1) % arm.variants.length;
             armPhase(input, arm.variants[next].mark, attack, this.probe, laser);
             if (resting(this.probe.phase)) {
+              if (blend > 0) { arm.fadeFrom = arm.variant; arm.fade = 0; }   // [C71] the old ready pose fades out
               arm.variant = next;
               arm.switchPending = false;
               copyPose(this.probe, pose);
             }
           }
         }
+        // [C71] pose of the fading variant for the same input (its own ready / raise times)
+        if (arm.fadeFrom >= 0) armPhase(input, arm.variants[arm.fadeFrom].mark, attack, arm.fadePose, laser);
       }
       arm.prevPhase = pose.phase;
       if (v0 && this.scrub[side] >= 0) {
         pose.phase = ARM_PHASE.READY; pose.weight = 1; pose.timeA = this.scrub[side]; pose.mixB = 0;
+        arm.fadeFrom = -1;
       }
       if (this.leanEnabled) leanSum += arm.lean * pose.weight;
     }
@@ -210,15 +230,25 @@ export class MechAnimator {
       const arm = this.arms[SIDES[s]];
       const pose = arm.pose;
       const lean = this.leanEnabled ? arm.lean * pose.weight : 0;
+      // [C71] after a variant switch: the new variant k (0 -> 1), the old one (1 - k) in its own pose; the sum stays pose.weight
+      const k = arm.fadeFrom >= 0 ? smooth01(arm.fade / blend) : 1;
       for (let j = 0; j < arm.variants.length; j++) {
         const v = arm.variants[j];
+        if (j === arm.fadeFrom && pose.weight > 0) {
+          const f = arm.fadePose;
+          this.#set(v.armA, pose.weight * (1 - k) * (1 - f.mixB), f.timeA);
+          this.#set(v.armB, pose.weight * (1 - k) * f.mixB, f.timeB);
+          this.#set(v.torsoA, lean * (1 - k) * (1 - f.mixB), f.timeA);
+          this.#set(v.torsoB, lean * (1 - k) * f.mixB, f.timeB);
+          continue;
+        }
         const on = j === arm.variant && pose.weight > 0;
-        const wA = on ? pose.weight * (1 - pose.mixB) : 0;
-        const wB = on ? pose.weight * pose.mixB : 0;
+        const wA = on ? pose.weight * (1 - pose.mixB) * k : 0;
+        const wB = on ? pose.weight * pose.mixB * k : 0;
         this.#set(v.armA, wA, pose.timeA);
         this.#set(v.armB, wB, pose.timeB);
-        this.#set(v.torsoA, on ? lean * (1 - pose.mixB) : 0, pose.timeA);
-        this.#set(v.torsoB, on ? lean * pose.mixB : 0, pose.timeB);
+        this.#set(v.torsoA, on ? lean * (1 - pose.mixB) * k : 0, pose.timeA);
+        this.#set(v.torsoB, on ? lean * pose.mixB * k : 0, pose.timeB);
       }
     }
     this.mixer.update(0);

@@ -81,7 +81,8 @@ export const NET_LOBBY = {
   createTries: 5,           // ... and try this many codes
   joinTimeoutMs: 8000,      // client: no lobby state from a host by then = error (P2P uses NET.p2p.joinTimeoutMs)
   // match options a host may choose (validated on both sides); modes come from balance.modes
-  netModes: ['duel', 'ffa', 'defense'],   // targets mode has turrets / dummies that the snapshot does not carry (yet);
+  netModes: ['duel', 'ffa', 'defense', 'tdm'],   // targets mode has turrets / dummies that the snapshot does not carry (yet);
+                               // [C67] tdm = team deathmatch (format 'teams' + reinforcements, maps with bunkers only)
                                // [C20] each mode's format (teams / ffa) and mech cap come from balance.modes (modeLimits)
                                // [C26] defense = co-op (format 'coop'): slots 1..players like a free for all, all team 0
   // [C20] free for all: slots 1..players are active (no teams); the menu starts at the mode's enemies + 1
@@ -188,6 +189,10 @@ export const NET_DIRECTORY = {
 export const NET_LOADOUT = {
   mechIdPrefix: 'crew_net_',    // balance mech id of the loadout of mech i: prefix + i (built the same on every peer)
   maxIdLength: 64,              // faction / part id of a loadout from the network (e.g. 'RocketArm.arm')
+  // [C67] team deathmatch: a player also brings its saved loadouts (presence `loadouts`, start mechs[i].loadouts) to pick
+  // from at every respawn; loadout k (1..) of mech i runs as balance mech prefix + i + choiceSeparator + k
+  maxChoices: 6,                // saved loadouts beside the active one (C66 slots)
+  choiceSeparator: '_',
 };
 
 export const NET_ARENA = {
@@ -222,7 +227,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 14,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 15,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -238,8 +243,13 @@ export const NET_QUANT = {
                             // 13 = f64 refillWait + refillTimer per arm in the own-mech timers: the client predicts the
                             //      magazine refill (C54);
                             // 14 = command flag bit 6 `service` + mech flag bits 32 servicing / 64 serviceHeld: the
-                            //      service at the building of the Defense mode (C60))
+                            //      service at the building of the Defense mode (C60);
+                            // 15 = command u8 loadoutChoice, snapshot team-deathmatch section (reinforcements, respawn
+                            //      state, lift ride, loadout), lobby presence `loadouts` + start mechs[i].loadouts (C67))
   posScale: 100,            // mech position: int32 cm
+  noChoice: -1,             // [C67] command loadoutChoice: no change (travels as u8 255)
+  maxChoice: 15,            // [C67] highest loadout choice index a command may carry
+  maxTeams: 8,              // [C67] teams in the snapshot's team-deathmatch section
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points
   speedScale: 100,          // mech speed: int16 cm/s
@@ -285,7 +295,9 @@ export const NET_LIMITS = {
   maxPacketBytes: 16000,    // any binary packet (one SCTP message; Trystero frames are <= 16 KiB)
   maxCmdPacketBytes: 256,   // a client's command packet
   maxCmdsPerPacket: 16,     // commands in one packet (the client sends NET_SESSION.cmdRedundancy)
-  maxJsonChars: 4096,       // a reliable JSON message (lobby / hello / start)
+  maxJsonChars: 14000,      // a reliable JSON message (lobby / hello / start); [C67] 4096 -> 14000: the team deathmatch
+                            // start carries up to 8 x 7 loadouts (measured in dev/tdm-test, docs/notes/c67-tdm.md);
+                            // stays under one 16 KiB frame for ASCII ids (names may be a few UTF-8 bytes longer)
   fastPerSec: 90,           // binary packets per peer per second (token bucket rate) ...
   fastBurst: 30,            // ... and burst
   jsonPerSec: 8,            // reliable JSON messages per peer per second ...

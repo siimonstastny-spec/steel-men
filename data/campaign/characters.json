@@ -1,41 +1,41 @@
 {
   "ilja": {
-    "nameKey": "char.ilja.name", "roleKey": "char.ilja.role", "race": "W",
+    "nameKey": "char.ilja.name", "roleKey": "char.ilja.role", "race": "W", "model": "HeroIlja",
     "portrait": { "head": "oval", "jaw": 0.4, "skin": "#c89a7a", "hair": "short", "hairColor": "#2a2420", "headgear": "none",
                   "eyes": "narrow", "brow": 0.6, "beard": "stubble", "scar": "cheekL", "age": 0.3, "collar": "high", "insignia": "rebelStar" }
   },
   "mira": {
-    "nameKey": "char.mira.name", "roleKey": "char.mira.role", "race": "W",
+    "nameKey": "char.mira.name", "roleKey": "char.mira.role", "race": "W", "model": "HeroMira",
     "portrait": { "head": "oval", "jaw": 0.3, "skin": "#d9a67c", "hair": "tied", "hairColor": "#5a3a28", "headgear": "none",
                   "eyes": "wide", "brow": 0.35, "beard": "none", "scar": "none", "age": 0.28, "mouth": "smile", "collar": "open", "insignia": "rebelStar" }
   },
   "selene": {
-    "nameKey": "char.selene.name", "roleKey": "char.selene.role", "race": "Z",
+    "nameKey": "char.selene.name", "roleKey": "char.selene.role", "race": "Z", "model": "HeroSelene",
     "portrait": { "head": "long", "jaw": 0.35, "skin": "#e6bfa0", "hair": "tied", "hairColor": "#8a8a8a", "headgear": "goggles",
                   "eyes": "round", "brow": 0.3, "beard": "none", "scar": "none", "age": 0.55, "collar": "wide", "insignia": "ring" }
   },
   "daren": {
-    "nameKey": "char.daren.name", "roleKey": "char.daren.role", "race": "Z",
+    "nameKey": "char.daren.name", "roleKey": "char.daren.role", "race": "Z", "model": "HeroDaren",
     "portrait": { "head": "square", "jaw": 0.7, "skin": "#a9744f", "hair": "shaved", "hairColor": "#1a1a1e", "headgear": "none",
                   "eyes": "narrow", "brow": 0.75, "beard": "stubble", "scar": "brow", "age": 0.45, "mouth": "grim", "collar": "high", "insignia": "bars" }
   },
   "reyes": {
-    "nameKey": "char.reyes.name", "roleKey": "char.reyes.role", "race": "X",
+    "nameKey": "char.reyes.name", "roleKey": "char.reyes.role", "race": "X", "model": "HeroReyes",
     "portrait": { "head": "square", "jaw": 0.6, "skin": "#8a5a3c", "hair": "short", "hairColor": "#1a1a1e", "headgear": "cap",
                   "eyes": "tired", "brow": 0.5, "beard": "mustache", "scar": "none", "age": 0.55, "collar": "high", "insignia": "chevron" }
   },
   "lena": {
-    "nameKey": "char.lena.name", "roleKey": "char.lena.role", "race": "X",
+    "nameKey": "char.lena.name", "roleKey": "char.lena.role", "race": "X", "model": "HeroLena",
     "portrait": { "head": "oval", "jaw": 0.45, "skin": "#f0c8a4", "hair": "short", "hairColor": "#b08a54", "headgear": "none",
                   "eyes": "wide", "brow": 0.4, "beard": "none", "scar": "none", "age": 0.35, "collar": "high", "insignia": "bars" }
   },
   "kaja": {
-    "nameKey": "char.kaja.name", "roleKey": "char.kaja.role", "race": "Y",
+    "nameKey": "char.kaja.name", "roleKey": "char.kaja.role", "race": "Y", "model": "HeroKaja",
     "portrait": { "head": "round", "jaw": 0.5, "skin": "#6b4429", "hair": "tied", "hairColor": "#1a1a1e", "headgear": "hood",
                   "eyes": "narrow", "brow": 0.65, "beard": "none", "scar": "cheekR", "age": 0.4, "mouth": "grim", "collar": "open", "insignia": "chevron" }
   },
   "arin": {
-    "nameKey": "char.arin.name", "roleKey": "char.arin.role", "race": "Y",
+    "nameKey": "char.arin.name", "roleKey": "char.arin.role", "race": "Y", "model": "HeroArin",
     "portrait": { "head": "long", "jaw": 0.4, "skin": "#8a5a3c", "hair": "short", "hairColor": "#4a3426", "headgear": "goggles",
                   "eyes": "wide", "brow": 0.45, "beard": "goatee", "scar": "none", "age": 0.3, "collar": "open", "insignia": "ring" }
   },

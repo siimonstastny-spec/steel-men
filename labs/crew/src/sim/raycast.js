@@ -7,6 +7,7 @@
 import { segmentAabb } from './collision.js';
 import { SURFACE } from './events.js';
 import { partPresent } from './damage.js';
+import { castBarriers, castGround, groundAt } from './barriers.js';   // [C68]
 
 export const createHit = () => ({ t: 1, surface: SURFACE.NONE, index: -1, zone: -1, x: 0, y: 0, z: 0 });
 
@@ -65,6 +66,7 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
     if (segDist2(m.x, m.z, x0, z0, dx, dz) > def.bound * def.bound) continue;
     const rx = x0 - m.x;
     const rz = z0 - m.z;
+    const ly0 = y0 - groundAt(sim.world.arena, m.x, m.z);   // [C68] hit zones stand on the bunker floor / ramp
     const parts = def.parts;
     for (let pi = 0; pi < parts.length; pi++) {
       if (!partPresent(m, pi)) continue;            // an arm shot off is gone (C60: a broken one stays, Defense)
@@ -76,7 +78,7 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
       const ldx = dx * c - dz * s;
       const ldz = dx * s + dz * c;
       const b = part.box;
-      const t = segmentAabb(lx, y0, lz, ldx, dy, ldz, b[0], b[1], b[2], b[3], b[4], b[5]);
+      const t = segmentAabb(lx, ly0, lz, ldx, dy, ldz, b[0], b[1], b[2], b[3], b[4], b[5]);
       if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.MECH; hit.index = i; hit.zone = pi; }
     }
   }
@@ -184,14 +186,19 @@ export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit, ahead = fals
   const dy = y1 - y0;
   const dz = z1 - z0;
   hit.t = 1; hit.surface = SURFACE.NONE; hit.index = -1; hit.zone = -1;
+  const arena = sim.world.arena;
+  // [C68] an arena with sunken bunker floors / ramps: their (sloped) ground inside, the plane y = 0 elsewhere
+  if (arena.grounds && arena.grounds.length > 0) castGround(arena, x0, y0, z0, dx, dy, dz, hit, SURFACE.GROUND);
   // ground plane y = 0
-  if (y1 < 0 && y0 >= 0 && dy < 0) {
+  else if (y1 < 0 && y0 >= 0 && dy < 0) {
     const t = y0 / -dy;
     if (t < hit.t) { hit.t = t; hit.surface = SURFACE.GROUND; }
   }
-  const arena = sim.world.arena;
   testBoxes(arena.walls, SURFACE.WALL, x0, y0, z0, dx, dy, dz, hit);
   testBoxes(arena.obstacles, SURFACE.OBSTACLE, x0, y0, z0, dx, dy, dz, hit);
+  // [C68] light barriers of the team bunkers + hangar roofs: stop every caster of every team (shots, beams, melee,
+  // aim, lock and sight), reported as SURFACE.WALL (barriers.js BARRIER_HIT_BASE / ROOF_HIT_BASE in hit.index)
+  if (arena.barriers) castBarriers(arena, x0, y0, z0, dx, dy, dz, hit, SURFACE.WALL);
   if (team >= 0) {
     testTargets(sim, x0, y0, z0, dx, dy, dz, team, hit);
     testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit);

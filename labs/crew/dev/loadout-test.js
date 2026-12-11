@@ -340,7 +340,8 @@ async function main() {
     } else {
       check(true, 'no affordable part to buy at the start (skipped)');
     }
-    wEl.querySelector('[data-save="2"]').click();
+    wEl.querySelector('[data-save-sel="2"]').click();   // [C66] pick slot 3, then the one Save button
+    wEl.querySelector('[data-save]').click();
     check(getProgress().slots[2] !== null, 'the save button stores the loadout');
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
     check(true, 'keyboard handler runs');

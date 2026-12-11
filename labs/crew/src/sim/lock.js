@@ -13,6 +13,7 @@ import { EV } from './events.js';
 import { castSegment } from './raycast.js';
 import { TEAM } from './world.js';
 import { aimDirection, eyePosition } from './aim.js';
+import { groundAt } from './barriers.js';   // [C68]
 import { MONSTER_LOCK, isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
 import { pilotOf } from './pilot.js';   // block C16
 
@@ -35,7 +36,7 @@ export function lockWeapon(p) {
  * range or hidden behind the static world. Uses the eye / aim direction scratch filled by the caller.
  */
 function lockCos(sim, t, range, hit) {
-  return lockCosAt(sim, t.x, t.def.aimY, t.z, range, hit);
+  return lockCosAt(sim, t.x, t.def.aimY + groundAt(sim.world.arena, t.x, t.z), t.z, range, hit);   // [C68] core on the bunker floor / ramp
 }
 
 /** lockCos for a point (block C24: a monster's centre) */
@@ -49,7 +50,7 @@ function lockCosAt(sim, tx, ty, tz, range, hit) {
 
 function prepareAim(sim, p) {
   const torsoYaw = p.legYaw + p.twist;
-  eyePosition(p.x, p.z, torsoYaw, sim.rules.mech, _eye);
+  eyePosition(p.x, p.z, torsoYaw, sim.rules.mech, _eye, sim.world.arena);   // [C68] eye on the bunker floor / ramp
   aimDirection(torsoYaw, p.pitch, _dir);
 }
 

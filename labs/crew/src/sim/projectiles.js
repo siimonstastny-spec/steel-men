@@ -3,6 +3,7 @@
 // Each tick a projectile moves by v * dt and its path segment is cast against the world (hits inside one tick are exact).
 
 import { castSegment, createHit } from './raycast.js';
+import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
 
 const EPS = 1e-6;
@@ -24,7 +25,7 @@ function steerMissile(sim, p, dt) {
       if (slot >= 0) { t = sim.monsters.list[slot]; ty = monsterAimY(sim, t); }
     } else {
       t = sim.mechs[p.target];
-      if (t && t.alive) ty = t.def.aimY; else t = null;
+      if (t && t.alive) ty = t.def.aimY + groundAt(sim.world.arena, t.x, t.z); else t = null;   // [C68] floor / ramp
     }
     if (!t) p.target = -1;
     else {

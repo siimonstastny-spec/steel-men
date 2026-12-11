@@ -78,8 +78,32 @@ export class ClientPredictor {
     this.reset();
   }
 
+  /**
+   * [C67] Team deathmatch: the own mech's loadout choices (the mirror's sim.reinforce.defs[me]); their arms are prepared
+   * here once (own objects: NetMirror writes the snapshot into the mirror's mech, the prediction keeps its own).
+   */
+  setChoices(defs) {
+    if (!Array.isArray(defs) || defs.length === 0) return;
+    const spawn = this.mech.spawn;
+    this.choiceDefs = defs;
+    this.choiceArms = defs.map((def, k) => (k === 0 && def === this.mech.def ? this.mech.arms
+      : createMech({ ...spawn, def }, this.me).arms));
+    this.choice = 0;
+    this.useChoice(0);
+  }
+
+  /** [C67] The own mech plays loadout k (as the host reports it); no-op without choices or when already so */
+  useChoice(k) {
+    const defs = this.choiceDefs;
+    if (!defs || !(k >= 0 && k < defs.length) || (k === this.choice && this.mech.def === defs[k])) return;
+    this.mech.def = defs[k];
+    this.mech.arms = this.choiceArms[k];
+    this.choice = k;
+  }
+
   /** New round: the mech at its spawn, no history, no correction */
   reset() {
+    if (this.choiceDefs) this.useChoice(0);   // [C67] every round starts with the first loadout (as resetReinforce)
     resetMech(this.mech);
     resetEnergy(this.ctx, this.mech);
     this.tick = 0;
@@ -228,7 +252,7 @@ export class ClientPredictor {
     const q = this.shotArm.length;
     if (this.shotCount >= q) { this.shotStart = (this.shotStart + 1) % q; this.shotCount--; }   // full: oldest goes
     const k = (this.shotStart + this.shotCount) % q;
-    eyePosition(m.x, m.z, m.legYaw + m.twist, this.ctx.rules.mech, eye);
+    eyePosition(m.x, m.z, m.legYaw + m.twist, this.ctx.rules.mech, eye, this.ctx.world.arena);   // [C68] floor / ramp
     muzzlePoint(this.ctx, m, m.arms[armIndex], eye, muzzle);
     this.shotArm[k] = armIndex; this.shotTick[k] = tick;
     this.shotX[k] = muzzle.x; this.shotY[k] = muzzle.y; this.shotZ[k] = muzzle.z;

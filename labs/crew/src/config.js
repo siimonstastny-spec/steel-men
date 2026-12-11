@@ -22,3 +22,7 @@ export * from './config/ui.js';
 export * from './config/maps.js';    // [C28] big maps: planets, procedural ground, map world, layout checks
 export * from './config/tester.js';  // [TM2] tester mode: recording, storage, format constants
 export * from './config/anim.js';    // [C57] mech animation (src/anim): data path, view constants, node names, dev pages
+export { LENS } from './config/lens.js';            // [C64] curved screen edges (Panini, world only)
+export { REAR_VIEW } from './config/rearView.js';   // [C65] rear camera
+export * from './config/tdm.js';     // [C67] team deathmatch: lift view, reinforcement HUD, respawn screen
+export * from './config/bunker.js';  // [C68] team bunker look (shaft depth, barrier, stencil)

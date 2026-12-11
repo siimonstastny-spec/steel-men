@@ -1,7 +1,8 @@
 // Steel Men – animace chování robota (stání, chůze, zásah, útok, smrt) – SIT
 import * as THREE from 'three';
 import { bindPart, retargetClip } from './AnimLibrary.js';
-import { MECH, ATTACK_CLIP_SET } from '../config.js';
+import { MECH } from '../config.js';
+import { attackClipSetOf } from '../data/Stats.js';
 
 const CLIPS = {
   idle: 'stand',                 // crew on board – stands ready
@@ -110,7 +111,7 @@ export class MechAnimator {
    */
   attack(set, side = null, duration = null) {
     // Some sets borrow the clips of another set (their own ones do not fit the weapon model)
-    let names = this.lib.clipsForSet(ATTACK_CLIP_SET[set] ?? set, side);
+    let names = this.lib.clipsForSet(attackClipSetOf(set) ?? set, side);
     if (names.length === 0) names = [CLIPS.attackFallback];
     // Cycle through the variants of this weapon only, not through other weapons' clips
     const key = `${set}/${side}`;

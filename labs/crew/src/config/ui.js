@@ -43,7 +43,7 @@ export const ORIENTATION = {
 /** Battle setup screen (Play -> "Battle"; saved as settings.arena = { mode, enemies, difficulty }).
  *  mode -> mountArena settings.arenaMode; enemies + difficulty -> settings.arenaOptions. Values are the ids of balance.modes / balance.ai. */
 export const ARENA_MENU = {
-  modes: ['duel', 'targets', 'defense'],       // order = button order (i18n: menu.mode.<id>); [C26] defense = co-op vs. monster waves
+  modes: ['duel', 'tdm', 'targets', 'defense'],       // order = button order (i18n: menu.mode.<id>); [C26] defense = co-op vs. monster waves
   defaultMode: 'duel',
   enemies: { min: 1, max: 3, default: 2 },     // duel only
   allies: { min: 0, max: 3, default: 3 },      // [C26] defense only: ally bots beside the player

@@ -1,0 +1,8 @@
+{
+  "_comment": "Block C67: bot call signs. Copy of the RTS list ../steel-mans/src/config.js AI_PLAYERS.names [N6] (read only there; keep in step by hand or via tools/sync-manifest.json). Shown as i18n bot.nameFormat ('Name [bot]'). Picked per round from the round seed without repeats (src/net/botNames.js).",
+  "names": [
+    "Anvil", "Bastion", "Cinder", "Dagger", "Ember", "Forge", "Gantry", "Hammer",
+    "Ingot", "Jackal", "Kiln", "Lancer", "Mantis", "Onyx", "Piston", "Quarry",
+    "Rivet", "Sable", "Talon", "Umbra", "Vulcan", "Warden", "Xenon", "Zenith"
+  ]
+}

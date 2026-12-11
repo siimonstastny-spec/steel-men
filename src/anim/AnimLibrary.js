@@ -3,7 +3,8 @@
 // Uzly kostry se mapují na uzly dílů podle pozice ve stromu (nejbližší sourozenec).
 import * as THREE from 'three';
 import { loadGltf } from '../core/AssetLoader.js';
-import { R2, ATTACK_CLIP_SIDES } from '../config.js';
+import { R2 } from '../config.js';
+import { loadStats, attackClipSideOf } from '../data/Stats.js';
 
 const SKELETON = 'animbase/RobotSkeleton.glb';
 const AMPUTATED = {
@@ -32,8 +33,9 @@ let libraryPromise = null;
 /** Načte kostru a klipy jednou pro celou hru */
 export function loadAnimLibrary() {
   libraryPromise ??= (async () => {
+    // stats.json first: rules.combat.attackClipSides / attackClipSet (Stats.js) are read below and by MechAnimator.attack
     const [sk, ampL, ampR] = await Promise.all([
-      loadGltf(SKELETON), loadGltf(AMPUTATED.leftArm), loadGltf(AMPUTATED.rightArm),
+      loadGltf(SKELETON), loadGltf(AMPUTATED.leftArm), loadGltf(AMPUTATED.rightArm), loadStats(),
     ]);
     const clips = new Map(sk.animations.map((c) => [c.name, c]));
 
@@ -89,7 +91,7 @@ function classifyClipSides(skeleton, clips) {
     if (!name.startsWith('RobotParts')) continue;
     const l = motion(clip, arms.left);
     const r = motion(clip, arms.right);
-    sides.set(name, ATTACK_CLIP_SIDES[name] ?? (Math.max(l, r) < Math.min(l, r) * BOTH_ARMS_RATIO ? 'both' : l > r ? 'left' : 'right'));
+    sides.set(name, attackClipSideOf(name) ?? (Math.max(l, r) < Math.min(l, r) * BOTH_ARMS_RATIO ? 'both' : l > r ? 'left' : 'right'));
   }
   return sides;
 }

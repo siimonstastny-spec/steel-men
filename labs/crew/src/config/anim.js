@@ -30,6 +30,29 @@ export const ANIM_SOURCE = {
   sectionDecimals: 3,       // rounding of printed section from / to
 };
 
+/**
+ * [C71] Attack clips by the ARM SET the model draws (as RTS MechAnimator.attack / clipsForSet). AnimLibrary.attackFor(type,
+ * set, side): set redirect (data/rts/stats.json rules.combat.attackClipSet) -> own clips 'RobotParts<Set>_*' moving that arm -> the set's stand-in
+ * (data/rts/stats.json standInSet / standInModel, a Crew deviation) -> the weapon type table (data weapons). Measured
+ * sections (data sets) win; without them only autoTypes get automatic sections from the RTS hitAt:
+ *   hit = hitAt x clip length, ready = hit x readyShare, end = hit + (clip end - hit) x endShare, raise from raiseFrom.
+ * Shares measured 2026-12-11 on the hand-measured sets (Basic, HammerHand, KatanaSword, LaserSword): ready / hit 0.53-0.74,
+ * (end - hit) / (clip end - hit) 0.33-0.91. docs/anim/GUIDE.md section 3.
+ */
+export const ANIM_SETS = {
+  basicSet: 'Basic',          // set of a Basic arm / no part: plays the weapon type table (weapons.melee = the Basic set, measured)
+  clipPrefix: 'RobotParts',   // RTS clip names of a set: RobotParts<Set>_RobotSkeleton_animNN
+  autoTypes: ['melee'],       // Crew weapon types that take a set's clips with AUTOMATIC sections (others: measured only)
+  typeOnlyTypes: ['laser'],   // Crew weapon types that never take set clips (a beam holds the hit pose: weapons.<type> only)
+  raiseFrom: 0,               // s: every RTS attack clip starts in the combat stance
+  readyShare: 0.68,           // ready (end of raise = start of wind-up) as a share of hit
+  endShare: 0.6,              // end of the follow-through as a share of hit -> clip end
+  defaultHitAt: 0.5,          // RTS data/stats.json defaults.weapon.hitAt - only when stats.json cannot be read
+  defaultAttackTime: 1.5,     // RTS data/stats.json defaults.weapon.attackTime - the same
+  bothArmsRatio: 1.1,         // RTS src/anim/AnimLibrary.js BOTH_ARMS_RATIO: arms moving within this ratio = a two-handed clip
+  standInModelSet: /^RobotParts([^/]+)\//,   // set of a stats.json standInModel path ('RobotPartsLaserSword/{side}...')
+};
+
 /** Names given to the extra groups of a MechModel that the clips drive (MechModel.torsoBase / torsoLean) */
 export const ANIM_NODES = {
   torsoBase: 'animTorsoBase',   // follows the pelvis (walk bob / sway), parent of model.torso

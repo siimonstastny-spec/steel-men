@@ -108,9 +108,11 @@ import { EconomyAlerts } from './ui/EconomyAlerts.js'; // [D2]
 import { spawnProceduralPreview } from './procedural/ProcPreview.js'; // [N3] prototype, console only
 import { spawnRobotPreview, spawnPartCompare, spawnRobotCompare } from './procedural/robots/RobotPreview.js'; // [proc-robot] experiment, console only
 import { spawnCrewCompare } from './procedural/crew/CrewPreview.js'; // [B6] GLB vs proc crew, console only
+import { setHeroCamera, disposeHeroCorpses } from './units/hero/HeroFigure.js'; // [HM4] hero figures: camera for far / off-screen throttling, corpse cleanup
 import { loadBuildingStyles, getBuildingStyle } from './procedural/BuildingStyle.js'; // [18A] faction building styles (data/buildingStyles.json)
 
 const { renderer, scene, camera, controls, ground } = createScene(document.getElementById('app'));
+setHeroCamera(camera); // [HM4]
 // [W6] nothing is drawn behind the main menu: the canvas stays hidden and unrendered until startSimulation()
 let worldVisible = false;
 renderer.domElement.style.visibility = 'hidden';
@@ -1374,6 +1376,7 @@ let attackFlash = null; // [C1-1] created per match in startSimulation
 
 function startSimulation(seed) {
   damageSmoke.clear();
+  disposeHeroCorpses(); // [HM4] hero corpses of the previous game (they also go by themselves after the death clip)
   bloodStains?.dispose(); bloodStains = new BloodStains(world); window.steelMen.bloodStains = bloodStains; // [A7]
   gameSounds?.dispose(); gameSounds = new GameSounds({ world, match: game.match }); window.steelMen.gameSounds = gameSounds; // [A6], [Z4] match = victory / defeat announcements
   attackFlash?.dispose(); attackFlash = new AttackFlash(); window.steelMen.attackFlash = attackFlash; // [C1-1] red screen edge on attack

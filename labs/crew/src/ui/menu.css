@@ -427,9 +427,42 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .ws-part.locked .ws-part-tag, .ws-part.poor .ws-part-tag { color: #ff6b5b; }
 .ws-detail { min-height: 40px; font-size: 13px; }
 .ws-detail small { color: var(--menu-muted); }
-.ws-saves { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 12px; }
-.ws-save { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 4px 8px; border: 1px solid var(--menu-border-soft); background: var(--menu-faction-bg); font-size: 12px; }
-.ws-save .menu-btn { min-width: 0; padding: 2px 12px; }
+/* [C66 QA] saves bar = ONE row: 6 slot chips (number, role icons, name; the selected one lit, the one equal to the active loadout
+   with an accent edge) + the buttons of the selected slot (Name = dialog, Save, Load); wide screens also show its badges + power */
+.ws-saves { display: flex; align-items: center; gap: 8px; margin-top: 12px; min-width: 0; }
+.ws-save-chips { flex: 1 1 auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+.ws-save { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 32px; padding: 2px 6px; border: 1px solid var(--menu-border-soft);
+  background: var(--menu-faction-bg); color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.ws-save.sel { background: var(--menu-selected-bg); border-color: var(--menu-accent); }
+.ws-save.on { box-shadow: inset 3px 0 0 var(--menu-accent); }   /* = the active loadout */
+.ws-save i { font-style: normal; font-variant-emoji: text; color: var(--menu-accent-text); white-space: nowrap; }
+.ws-save-n { color: var(--menu-muted); font-weight: 700; }
+.ws-save-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-save.dflt .ws-save-label { font-style: italic; color: var(--menu-muted); }   /* default name (own name not set) */
+.ws-save.empty .ws-save-label { color: var(--menu-faint); }
+.ws-save-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
+.ws-save-acts .menu-btn { min-width: 0; padding: 2px 12px; }
+.ws-save-info { display: flex; align-items: center; gap: 4px 6px; white-space: nowrap; }
+.ws-save-info small { color: var(--menu-muted); }
+@media (max-width: 1500px) { .ws-save-info { display: none; } }   /* the chips' icons + title say it; room for the chips */
+@media (max-width: 1100px) { .ws-save-btn-text { display: none; } }   /* only the ✎ icon */
+/* narrow portrait: chips on one row, the buttons under them */
+@media (max-width: 700px) { .ws-saves { flex-wrap: wrap; } .ws-save-chips { flex-basis: 100%; } .ws-save-acts { margin-left: auto; } }
+/* [C66 QA] name dialog (confirmDialog.css look): at the top of the screen so a phone keyboard does not cover it */
+.ws-name-backdrop { align-items: flex-start; padding-top: 12px; }
+.ws-name-dialog { display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 24px)); }
+.ws-name-dialog p { margin: 0; }
+@media (max-height: 520px) { .ws-name-backdrop { padding-top: 4px; } .ws-name-dialog { padding: 8px 12px; gap: 6px; } }
+/* a plain text field (phones: font-size 16px = no zoom on focus) */
+.ws-save-name { width: 100%; box-sizing: border-box; padding: 4px 8px; font: inherit; font-size: 16px; color: inherit;
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--menu-border-soft); border-radius: 2px; }
+.ws-save-name:focus { outline: none; border-color: var(--menu-accent); }
+.ws-save-name::placeholder { color: var(--menu-muted); opacity: 1; font-style: italic; }
+/* [C66] role badge (icon + name); also usable by other screens (lobby, respawn) */
+.role-badge { display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; border: 1px solid var(--menu-border-soft);
+  border-radius: 2px; font-size: 11px; line-height: 16px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.04em; }
+.role-badge i { font-style: normal; font-variant-emoji: text; color: var(--menu-accent-text); }
+.ws-roles-live { display: inline-flex; gap: 4px; }
 .ws-msg { display: block; min-height: 18px; margin-top: 8px; font-size: 13px; }
 .ws-msg.up { color: #5fd16b; }
 
@@ -447,7 +480,7 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
    in landscape (short screen) the workshop is three columns: slots | factions + parts + detail | preview + parameters */
 :root { --ws-touch-target: 44px; }
 @media (pointer: coarse), (max-height: 520px) {
-  .hg-body .menu-btn, .ws-main .tab, .ws-main .faction, .ws-part, .hg-mission, .ws-save .menu-btn, .hg-missions ~ .menu-actions .menu-btn,
+  .hg-body .menu-btn, .ws-main .tab, .ws-main .faction, .ws-part, .hg-mission, .ws-save, .ws-save-acts .menu-btn, .hg-missions ~ .menu-actions .menu-btn,
   .ws-saves ~ .menu-actions .menu-btn, .hg-body ~ .menu-actions .menu-btn { min-height: var(--ws-touch-target); }
 }
 /* the workshop action bar (saves + Back + Buy / Mount) is always at the bottom of the screen: sticky inside the scrolling menu */
@@ -475,8 +508,11 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
   .ws-left .mech-preview { grid-area: preview; height: 84px; }
   .ws-left .hg-stats { grid-area: stats; }
   .ws-left .st-row { padding: 0 4px; font-size: 12px; }
-  .ws-bar .ws-saves { grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .ws-bar .ws-save { padding: 0 6px; }
+  /* [C66 QA] one row of 6 chips + 3 buttons, the same height as the old 3-slot row (--ws-chrome stays 190 px) */
+  .ws-bar .ws-saves { gap: 6px; }
+  .ws-bar .ws-save { padding: 0 4px; gap: 3px; }
+  .ws-bar .ws-save-acts { gap: 4px; }
+  .ws-bar .ws-save-acts .menu-btn { padding: 2px 8px; }
   .ws-bar .menu-actions { margin-top: 6px; flex-wrap: nowrap; }
   .ws-bar .ws-msg { position: absolute; left: 0; right: 0; bottom: 100%; min-height: 0; padding: 2px 8px; background: var(--menu-bg-strong); }
   .hg-missions { grid-template-columns: minmax(200px, 3fr) minmax(260px, 4fr); }

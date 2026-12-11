@@ -33,7 +33,7 @@
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
-import { cleanFormat, cleanNetLoadout, cleanNetPilot, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload,
+import { cleanFormat, cleanNetLoadout, cleanNetLoadouts, cleanNetPilot, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload,
   slotTeam, startPayload } from './matchSetup.js';
 import { PROGRESSION_LIMITS } from '../config/progression.js';   // [C16] pilot level shown in a slot
 import { MATCH_FORMAT, COOP_MIN_MECHS, RANDOM_ARENA } from '../sim/match.js';
@@ -180,6 +180,7 @@ export class Lobby {
     this.team = 0;
     this.loadout = cleanNetLoadout(loadout);   // active workshop loadout (presence); the host validates it at start
     this.pilot = cleanNetPilot(pilot);         // [C16] { name, level, skills } | null (presence); the host checks it at start
+    this.loadouts = [];                        // [C67] saved loadouts (presence; team deathmatch choices, setLoadouts)
     this.state = null;
     this.startedRound = 0;
     this.waitingForHost = false;   // [C45] client back from a match: the host has not reopened the lobby yet (backFromMatch)
@@ -192,7 +193,7 @@ export class Lobby {
     this.probe = new LinkProbe({ channel, isHost, hostId: this.hostId });   // [C7d] fast path check
     this.unsubs.push(channel.onFast((from, data) => this.probe.receive(from, data, performance.now())));
     channel.setPresence({ v: NET_QUANT.version, role: isHost ? ROLE.HOST : ROLE.CLIENT, name: this.name,
-      ready: this.ready, team: this.team, loadout: this.loadout, pilot: this.pilot });
+      ready: this.ready, team: this.team, loadout: this.loadout, pilot: this.pilot, loadouts: this.loadouts });
   }
 
   on(event, fn) {
@@ -236,6 +237,15 @@ export class Lobby {
   setLoadout(loadout) {
     this.loadout = cleanNetLoadout(loadout);
     this.channel.setPresence({ loadout: this.loadout });
+  }
+
+  /**
+   * [C67] Saved workshop loadouts to bring (team deathmatch: picked at every respawn; at most NET_LOADOUT.maxChoices,
+   * empty / invalid slots left out by the caller or dropped here); the host checks each one at start
+   */
+  setLoadouts(list) {
+    this.loadouts = cleanNetLoadouts(list);
+    this.channel.setPresence({ loadouts: this.loadouts });
   }
 
   /** [C16] Pilot to bring ({ name, level, skills } | null): its name / level show in the slot, the host checks the skills at start */
@@ -426,7 +436,8 @@ export class Lobby {
     let plan;
     try {
       plan = planMatch(balance, arenaData, st, this.selfId, { catalog, loadoutOf: (id) => this.#loadoutOf(id), arena,
-        pilotOf: (id) => this.#pilotOf(id), progression });   // [C16]
+        pilotOf: (id) => this.#pilotOf(id), progression,   // [C16]
+        loadoutsOf: (id) => this.#loadoutsOf(id) });        // [C67]
     } catch (err) {   // never let one player's data block the start
       console.error('[net] planMatch failed', err);
       return { error: LOBBY_ERROR.plan };
@@ -450,6 +461,12 @@ export class Lobby {
   #loadoutOf(peerId) {
     if (peerId === this.selfId) return this.loadout;
     return this.channel.peers().find((p) => p.id === peerId)?.presence?.loadout ?? null;
+  }
+
+  /** [C67] Raw saved loadouts of a player: own, else from its presence (checked by planMatch) */
+  #loadoutsOf(peerId) {
+    if (peerId === this.selfId) return this.loadouts;
+    return this.channel.peers().find((p) => p.id === peerId)?.presence?.loadouts ?? null;
   }
 
   /** [C16] Raw pilot of a player: own, else from its presence (checked by planMatch) */

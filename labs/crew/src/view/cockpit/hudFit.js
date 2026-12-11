@@ -65,6 +65,7 @@ export function createHudFitInput() {
     mirror: false,                       // left-handed: stats panel top right
     statRows: 4,                         // stats panel rows besides the armour row
     defense: false,                      // Defense panel shown
+    armChars: 0,                         // [C70] glyphs of the longest arm label on the glass (Hud sets it; 0 = labelHalf only)
     insetT: 0, insetR: 0, insetB: 0, insetL: 0,   // [C46 QA] safe-area insets (CSS px; Hud measures them on resize)
   };
 }
@@ -314,12 +315,18 @@ export function glassTapeBox(G, out) {
   return out;
 }
 
+/** [C70] Half width (units) of an arm label of `chars` glyphs + the ammo count at text factor f (0 chars = 0) */
+export function glassArmLabelHalf(G, chars, f = 1) {
+  return chars > 0 ? ((chars + G.fit.armExtraChars) * G.fit.armGlyphEm * G.fontSize * f) / 2 : 0;
+}
+
 /**
  * Arm readout box of a glass variant at scale 1 around (its x, weapons.y): half width, top, bottom (units);
  * [C46 QA] f = text factor (the label grows)
  */
-export function glassArmBox(G, out, f = 1) {
-  const Wp = G.weapons, L = G.fit.labelHalf * f;
+export function glassArmBox(G, out, f = 1, armChars = 0) {
+  // [C70] the label is the arm part's name (up to armChars glyphs + the ammo count), not ~6 glyphs
+  const Wp = G.weapons, L = Math.max(G.fit.labelHalf * f, glassArmLabelHalf(G, armChars, f));
   out.y0 = Wp.y - G.fontSize * f;
   if (G === COCKPIT_GLASS_VENUS) {
     const rowW = Wp.pills * Wp.pillW + (Wp.pills - 1) * Wp.pillGap;
@@ -405,7 +412,7 @@ export function fitHud(o, out) {
     const ty = G.tape.y + out.tapeDy;
     setBox(B.tape, (cx - TB.half * hs) * k, (ty + (TB.y0 - G.tape.y) * hs) * k, (cx + TB.half * hs) * k,
       (ty + (TB.y1 - G.tape.y) * hs) * k);
-    glassArmBox(G, TB, glassTextScale(G, hs, k) / hs);
+    glassArmBox(G, TB, glassTextScale(G, hs, k) / hs, o.armChars);
     const Wp = G.weapons;
     for (let i = 0; i < 2; i++) {
       const x = cx + (i === 0 ? -1 : 1) * W * Wp.dxW;

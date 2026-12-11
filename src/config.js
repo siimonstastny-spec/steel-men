@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v45';
+export const GAME_VERSION = 'v46';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -1124,23 +1124,9 @@ export const RINGS = {
   crewTeamRing: { inset: 0.7, width: 0.5, opacity: 0.7 },
 };
 
-/**
- * Attack clips borrowed from another part set (MechAnimator.attack): set -> set whose clips play instead.
- * SniperLaser's own clips (anim118–123) swing the barrel ~55° inwards across the body at the shot, so the
- * rifle points at the mech's own chest; the GattlingGun clips (anim79/80) hold the barrel straight forward.
- * Remove an entry to go back to the set's own clips.
- */
-export const ATTACK_CLIP_SET = {
-  SniperLaser: 'GattlingGun',
-  RocketArm: 'HomingMissile', // [basic-m1] data-only set on the HomingMissile stand-in: its launch clips anim86 / anim87 (side-matched)
-};
-
-// [basic-m1] Arm of a set attack clip where AnimLibrary's motion measure is wrong (it sums frame-to-frame motion; these
-// launch clips move the body a lot and come out 'both'). Measured as deviation from the first frame: anim86 left, anim87 right.
-export const ATTACK_CLIP_SIDES = {
-  RobotPartsHomingMissile_RobotSkeleton_anim86: 'left',
-  RobotPartsHomingMissile_RobotSkeleton_anim87: 'right',
-};
+// Attack clips borrowed from another part set and the arm overrides of set clips moved to DATA (2026-12-11, user: STEEL MEN:
+// Crew reads the same redirect from its synced copy of stats.json): data/stats.json rules.combat.attackClipSet /
+// attackClipSides, read through src/data/Stats.js attackClipSetOf() / attackClipSideOf(). Why the entries exist is there.
 
 // RTS orders of mechs (ModularMech): attack-move, guard, patrol
 export const ORDERS = {
@@ -1482,6 +1468,15 @@ export const GRAPHICS = {
   frameGate: { toleranceMs: 2, msPerSecond: 1000 },
   // [GFX1] multiplier of effect counts (particles, stars, asteroids, debris, smoke…) per effectDensity choice
   effectDensityScale: { full: 1, reduced: 0.5, minimal: 0.2 },
+  // [HM4] campaign hero figures (src/units/hero/HeroFigure.js), keyed by the effectDensity choice (full / reduced / minimal = the
+  // three graphics presets): ponytail = procedural hair spring on / off; the animation mixer of a hero farther from the camera
+  // than farDistance (world units) steps every farInterval-th tick, one outside the view every offscreenInterval-th (the time
+  // accumulates, nothing is lost; 1 = every tick). Visual only.
+  heroDetail: {
+    full: { ponytail: true, farDistance: 260, farInterval: 1, offscreenInterval: 2 },
+    reduced: { ponytail: true, farDistance: 200, farInterval: 2, offscreenInterval: 4 },
+    minimal: { ponytail: false, farDistance: 140, farInterval: 3, offscreenInterval: 6 },
+  },
   // [GFX1] building auto LOD under an FPS cap: the frame-time thresholds grow to at least cap interval × factor
   // (otherwise a 30 FPS cap reads as "slow" and walks the level down, and never up)
   fpsCapLod: { degradeFactor: 1.25, upgradeFactor: 1.05 },
@@ -3785,6 +3780,52 @@ export const CREW_ANIM = {
 };
 // --- [I2] end ---
 
+// --- [HM4] campaign hero figures (src/units/hero/*, docs/notes/hm4-hero-ingame.md) ---
+// A mission hero (crew of one, unit.scnHero) is drawn with its own skinned model Hero<Id>.glb (data/campaign/characters.json →
+// character.model) and the clips of HeroAnims.glb. VISUAL ONLY: radius, bodyHeight, aimHeight and every simulation value stay as
+// they were (they come from the ordinary crew model); nothing here is read by the simulation. Quality: GRAPHICS.heroDetail.
+export const HERO_MODEL = {
+  enabled: true,                   // false = heroes use the ordinary crew figure
+  dir: 'heroes/',                  // under MODELS_BASE: models/heroes/<character.model>.glb (copy of blender/heroes/export/)
+  animFile: 'HeroAnims.glb',       // the shared clips (copy of blender/heroes/export/HeroAnims.glb)
+  sizeRatio: 1,                    // hero figure scale against its export size (the export is in game units: Mira = 7.0 like a crew figure)
+  ringScale: 1,                    // multiplier of the selection / team ring radius (drawing only; crew.radius is simulation and unchanged)
+  pickWidthRatio: 0.3,             // invisible pick box: width and depth = figure height × this (skinned meshes are not raycast)
+  referenceBone: 'pelvis',         // its world scale in the export = units per metre (U × k) of the figure
+  clips: {                         // logical name → clip name in HeroAnims.glb
+    idle: 'idle', walk: 'walk', run: 'run', board: 'board', eject: 'eject', hit: 'hit', death: 'death',
+    talk: 'talk', point: 'point', salute: 'salute',   // gestures: API only (cutscenes later); 'test_pose' is never played
+  },
+  loopGestures: ['talk'],          // gestures that loop until stopped (the others play once and hold their last frame until left)
+  walkSpeedMps: 1.219,             // m/s the walk clip covers at timeScale 1 (hm3-hero-anims.md; × units per metre × size = units/s)
+  runSpeedMps: 3.0,                // m/s the run clip covers at timeScale 1
+  runThreshold: 0.6,               // share of the run reference speed above which the hero runs instead of walking
+  thresholdHysteresis: 0.05,       // ± this share around runThreshold (no walk / run flicker while accelerating)
+  minTimeScale: 0.25,              // a walking hero's clip never plays slower than this (keeps the legs moving)
+  maxTimeScale: 2.5,               // … nor faster than this
+  fade: 0.2,                       // s cross-fade between idle / walk / run (phase kept between walk and run)
+  actionFade: 0.1,                 // s cross-fade into board / eject / death / a gesture
+  gestureFade: 0.25,               // s cross-fade back from a gesture to idle
+  hitMinProgress: 0.5,             // a new hit restarts the hit flinch only after this share of it played
+  board: { hideAt: 1.0 },          // s: the hero stays in the scene for the board clip, hidden at this time (clip: jump at 0.5 s)
+  eject: { cancelAfter: 0.63 },    // s into the eject clip (deepest crouch) after which moving cuts it short; else it plays to the end
+  death: { hold: 4 },              // s a hero corpse (visual copy, the unit is gone from the world at once) stays after the death clip
+  corpseMaxDt: 0.1,                // s: longest step of the corpse timer (a hidden tab must not jump the clip)
+  // Procedural ponytail (bones hair_01 / hair_02, only on models whose skin weights use them): a damped spring on each bone tip
+  // after the mixer step. stiffness / damping in 1/s² and 1/s, gravity = droop of the target as a share of the bone length,
+  // maxAngleDeg = most a bone turns from its rest direction, groundClearance (m, canonical) = tip never lower than the ground
+  // plus this, lastBoneLength (m, canonical) = length of the last bone (no child to measure), maxStep = longest spring step,
+  // snapLengths = tip farther than this many bone lengths from its target jumps there (teleport, first frame), minWeight = skin
+  // weight above which a bone counts as used, minLengthSq / minFlat = below these (squared length of head → tip, horizontal share of
+  // the direction) a direction counts as degenerate and the rest direction / straight down is used.
+  ponytail: {
+    bones: ['hair_01', 'hair_02'], stiffness: 60, damping: 8, gravity: 0.3, maxAngleDeg: 70,
+    groundClearance: 0.02, lastBoneLength: 0.27, maxStep: 1 / 60, snapLengths: 3, minWeight: 0.01,
+    minLengthSq: 1e-12, minFlat: 1e-6,
+  },
+};
+// --- [HM4] end ---
+
 // --- [b5-crew] procedural crew member (src/procedural/crew/ProcCrew.js, docs/notes/b5-crew-venus.md) ---
 // Visual only. One crew member as a ProcUnit (UnitKit: LOD0 skinned, far LOD instanced by the UnitBatcher). Model units =
 // the GLB crew (≈ 7 high, feet on y = 0, forward +Z); Crew applies stats.crew.modelScale (0.5). The simulation never reads
@@ -3935,7 +3976,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 28; // 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 29; // 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4303,6 +4344,7 @@ export const SCENARIO = {
   endDialogMaxSeconds: 90,     // [UPR1] a decided victory / scripted defeat waits for the queued dialog at most this long (sim time)
   hintDefaultSeconds: 6,       // hint without `seconds`
   heroHpMul: 1,                // fallback hero HP multiplier when the difficulty profile has none
+  heroMinHp: 0,                // [HHP1] fallback minimum HP of a hero crew when profiles.json has no heroMinHp (0 = none; tools/hero-hp-calc.ps1)
   coop: {
     giveMax: 5000,             // scnGive: most ore + energy one team may send per tick ★
     reinforce: { cost: { ore: 600 }, cooldownSeconds: 180 }, // scnReinforce ★
