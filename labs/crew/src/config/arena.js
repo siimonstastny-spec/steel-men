@@ -441,6 +441,12 @@ export const COCKPIT_FRAME = {
   sideStrutX: 0.86,
   topBarY: 0.78,
   slant: 0.18,               // side struts lean inwards at the top by this share of the half-width
+  // [C72] the opaque helmet / frame parts cover the own arms (a stencil mask of the frame before the arms pass);
+  // false = the arms over the whole cockpit frame as before (A/B check: window.steelMenCrew.arena.view.armsUnderHelmet)
+  armsUnderHelmet: true,
+  // [C72] stencil bit of that mask (screen buffer, written / read only around the arms pass); BunkerView (C68) uses
+  // bits 1 and 2 in the world pass - keep them apart
+  armsMaskStencilBit: 4,
 };
 
 /**

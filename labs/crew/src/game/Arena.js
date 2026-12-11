@@ -56,7 +56,8 @@ import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch, RESULT } from '../sim/match.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';   // [C26] waves cleared for the round result
 import { EV } from '../sim/events.js';   // [C67] own lift ride / respawn
-import { reinforcementsLeft } from '../sim/reinforce.js';   // [C67] round result
+import { reinforcementsLeft, mechShown } from '../sim/reinforce.js';   // [C67] round result; start ride
+import { bootOpenDue, liftShutterClosed } from './liftShutter.js';   // [C67] shutter against the own lift ride
 import { RespawnScreen, buildRespawnTiles } from '../ui/RespawnScreen.js';   // [C67] team deathmatch respawn screen
 import { TDM_VIEW } from '../config.js';   // [C67]
 import { loadBotNames, pickBotNames } from '../net/botNames.js';   // [C67] bot call signs "Name [bot]"
@@ -301,6 +302,9 @@ export async function mountArena({
   const serviceKeyOf = (b) => keyLabel(b?.service?.find((c) => !!c) ?? '');
   let serviceKeyText = serviceKeyOf(binds);
   const sim = driver.sim;   // what the view reads (client: the mirror)
+  // [C67] team deathmatch: ONE start - the boot holds its shutter (READY), the start ride runs behind it, the shutter
+  // opens so that TDM_VIEW.rideVisibleSeconds of the ride are left (frame: bootOpenDue)
+  if (sim.reinforce) boot.holdOpening(true);
   const isNet = driver.net;
   const canRestart = !isNet || driver.isHost;
 
@@ -724,6 +728,7 @@ export async function mountArena({
     boot = new BootSequence({ net: isNet, timing: { ...BOOT_TIMING, minSeconds: BOOT_TIMING.restartMinSeconds }, onSound: onBootSound });
     for (const s of BOOT_STEPS) boot.done(s.id);
     boot.setDiagnostics(bootDiagnostics());
+    if (sim.reinforce) boot.holdOpening(true);   // [C67] the new round's start ride behind the closed shutter
     bootView = new BootView(root, boot, { t: tr, expectScene: true });
     bootView.attachScene(view, { onChange: onSceneChange, drawn: sceneShown });   // [C19]
     watchBoot(boot);
@@ -738,6 +743,7 @@ export async function mountArena({
     if (earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();   // [C26] restarted games ([C33] every mode)
     if (boot.phase !== BOOT_PHASE.OPEN) { onExit?.(result); return; }   // still starting / already powered down: leave at once
     exiting = true;
+    liftShutter = -1;        // [C67] the power-down owns the shutter (a ride's opening must not fight it)
     settingsLayer.close();   // [C11]
     overlay.hide();
     input.setEnabled(false);
@@ -839,6 +845,7 @@ export async function mountArena({
   function showRoundOver() {
     roundOverShown = true;
     paused = false;
+    liftShutter = -1;        // [C67] the power-down owns the shutter (a ride's opening must not fight it)
     settingsLayer.close();   // [C11] a network round can end while the player is in Settings
     input.setEnabled(false);
     input.exitPointerLock();
@@ -930,7 +937,8 @@ export async function mountArena({
       view.onEvent(e);
       hud.onEvent(e);
       // [C67] own lift ride: the cockpit faces the bay with the picked loadout (its def), the shutter closes for the ride
-      if (e.type === EV.LIFT_START && e.a === sim.playerIndex) { controller.reset(sim.player); liftShutter = 1; }
+      // (the round's start ride: the boot sequence still holds its shutter - no second closing / opening)
+      if (e.type === EV.LIFT_START && e.a === sim.playerIndex) { controller.reset(sim.player); if (booted && !roundOverShown && !exiting) liftShutter = 1; }
     }
   }
 
@@ -974,7 +982,15 @@ export async function mountArena({
       // [C62] <= 1: the own arms' key may be requested after the total was taken
       if (bootMechTotal > 0) boot.step('diagnostics', Math.min(1, library.mechTypes.size / bootMechTotal));
       if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) needsDraw = true;   // the cockpit lives behind the opening shutter
+      // [C67] start ride: release the held shutter so its opening ends with rideVisibleSeconds of the ride left
+      if (boot.holding && bootOpenDue(sim.player.arriving, mechShown(sim, sim.playerIndex), TDM_VIEW.rideVisibleSeconds, boot.openSeconds)) {
+        boot.holdOpening(false);
+      }
+      // [C67] behind the held shutter the respawn screen offers the loadout for the start ride (startDelay): its input on
+      // (steering stays off until the shutter has opened)
+      if (boot.holding && respawn && !input.enabled) input.setEnabled(true);
     }
+    respawn?.setOverBoot(!booted);   // [C67] round start: the tiles above the boot view
     if (!booted && !sceneShown && view.cockpitReady) needsDraw = true;   // [C39] the cockpit model came in: draw it (closed) so the darkness can go
 
     // [C11] while the Settings screen is open the pause key / button belongs to it (Esc = Back, see PauseSettings)
@@ -989,7 +1005,10 @@ export async function mountArena({
     // single player runs only while playing and not paused; a network match always runs (snapshots, round end)
     // [C9] until the shutter has opened (and while powering down for Exit) a single player match stands still and the mech
     // of a network match idles (the match goes on)
-    const running = isNet ? !ended : !paused && booted && !exiting && sim.phase === PHASE.PLAYING;
+    // [C67] team deathmatch: the single player match already runs while the boot is up and holds its shutter (the start
+    // ride behind it) - only steering waits for the opened shutter
+    const live = booted || (!!sim.reinforce && (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING));
+    const running = isNet ? !ended : !paused && live && !exiting && sim.phase === PHASE.PLAYING;
     if (running) {
       const steering = !paused && booted && !exiting && sim.phase === PHASE.PLAYING;
       setRegulationActive(steering);
@@ -1002,11 +1021,16 @@ export async function mountArena({
       controller.assistActive = !input.isPointerLocked() && (input.touchActive || input.gamepadActive());
       if (steering && sim.player.alive) controller.update(dt, a, sim);   // a wreck no longer turns its torso
       else controller.clearAssist();
+      if (sim.player.arriving > 0) controller.faceMech(sim.player);   // [C67] lift ride: straight along the shaft's yaw
       // [C20] spectator: the fire / lock buttons (keys via KEYBINDINGS, touch buttons, gamepad) or a tap switch the
       // watched mech; a wreck's command does nothing, so the presses are taken here (not counted twice next frame)
       let spectateDir = 0;
       // [C67] the respawn screen takes the presses while the own reinforcement waits (tiles: previous / next / confirm)
-      const picking = steering && respawn ? respawn.update(dt, a) : false;
+      // (also behind the held start shutter: the start ride's loadout, see the boot hold above)
+      // QA v47: the screen follows the state every running frame (it hides on arrival at once); presses only when picking
+      // is allowed. Not riding / not waiting any more = the usual HUD hint asks for the click (pointer lock).
+      const canPick = steering || (!booted && live && !paused);
+      const picking = respawn ? respawn.update(dt, canPick ? a : null) && canPick : false;
       if (picking) {
         if (a.fireLeftPressed || a.fireRightPressed || a.lockPressed) input.consumeTick();
       } else if (steering && !sim.player.alive) {
@@ -1019,6 +1043,7 @@ export async function mountArena({
       if (rec) rec.frame(frameGate.dt, performance.now() - runT0);   // [TM2] real frame time (dt above is capped for the simulation) + cost of the simulation part
       if (driver.takeNewRound?.()) resetRound();   // network client: the host started the next round
       controller.predictLegs(sim.player, a, after);   // legs at the present again, after the ticks
+      respawn?.update(0, null);   // [C67] this frame's ticks may have ended the ride: hidden at once (no presses taken)
       if (sim.phase !== PHASE.PLAYING && !roundOverShown) showRoundOver();
       // [C20] watched mech (-1 = own cockpit: alive, still on the own wreck, round over - the shutter closes there)
       const watch = sim.phase === PHASE.PLAYING ? controller.updateSpectate(sim, dt, spectateDir, ARENA_SPECTATE) : -1;
@@ -1032,9 +1057,9 @@ export async function mountArena({
         view.refreshOwnLoadout();
         boot.setDiagnostics(bootDiagnostics());   // the systems panel of the shutdown / next boot shows the new parts
       }
-      if (liftShutter >= 0) {   // [C67] own lift ride: closed, opening over the last TDM_VIEW.shutterOpenSeconds
+      if (liftShutter >= 0) {   // [C67] own respawn ride: closed, open with TDM_VIEW.rideVisibleSeconds of it left
         const ride = sim.player.arriving ?? 0;
-        liftShutter = ride > 0 ? Math.min(1, ride / TDM_VIEW.shutterOpenSeconds) : 0;
+        liftShutter = liftShutterClosed(ride, TDM_VIEW.rideVisibleSeconds, TDM_VIEW.shutterOpenSeconds);
         view.setShutter(liftShutter);
         if (liftShutter <= 0) liftShutter = -1;
       }

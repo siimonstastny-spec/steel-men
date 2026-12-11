@@ -60,6 +60,7 @@ import { MONSTER_STATE } from '../sim/monsters.js';
 import { LensPass } from './LensPass.js';   // [C64] curved screen edges
 import { syncRearView } from './RearView.js';   // [C65] rear view (settings.controls.rearView; off = nothing exists)
 import { LENS } from '../config.js';    // [C64] src/config/lens.js
+import { BUNKER_VIEW } from '../config.js';   // [C67] own lift ride: the eye starts shaftDepth under the bay floor
 
 
 // scratch
@@ -70,7 +71,6 @@ const _c = new THREE.Color();
 const _v = new THREE.Vector3();
 const _sm = { x: 0, y: 0, z: 0 };
 const _types = ['none', 'none'];
-
 /**
  * Placeholder key per mount of a mech: 'shield' (shield arm, block C8 - wins over its weapon: a workshop shield arm may
  * still carry a bash weapon), else its weapon type, else 'none'
@@ -211,6 +211,15 @@ export class ArenaView {
     this.veilBackground = null;
     this.veilShadowAuto = true;
     this.veilShadowNeeds = false;
+    // [C72] the opaque helmet covers the own arms: a stencil mask of the frame (#drawHelmetMask) the arms pass skips.
+    // Mask material: only the stencil bit, no colour / depth, both sides (the eye sits inside the helmet), no fog.
+    this.armsUnderHelmet = cfg.frame.armsUnderHelmet !== false;
+    const bit = cfg.frame.armsMaskStencilBit;
+    this.armsMaskBit = bit;
+    this.helmetMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false,
+      side: THREE.DoubleSide, fog: false, stencilWrite: true, stencilRef: bit, stencilFuncMask: bit, stencilWriteMask: bit,
+      stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+    this.helmetMaskMat.name = 'helmetArmsMask';
     // [C64] curved screen edges: target + pass (the target only while the strength is above 0)
     this.lens = new LensPass(renderer, LENS);
     // [C65] rear view: a RearView only while the setting is on (setRearView); its HUD root / texts, the last HUD layout and
@@ -273,9 +282,21 @@ export class ArenaView {
     if (this.spectate >= 0 || this.overview) return;
     const p = this.sim.player;
     eyePosition(p.x, p.z, aim.torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
+    _eye.y += this.liftOffset(p, 0);   // [C67] riding up the lift
     this.camera.position.set(_eye.x, _eye.y, _eye.z);
     this.camera.rotation.set(aim.pitch, aim.torsoYaw, 0);
     this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * [C67] Height of mech m's lift ride under its bay floor (0 or negative): -shaftDepth at the ride's start .. 0 on
+   * arrival, as MechsView raises the other mechs (BUNKER_VIEW.shaftDepth x ride left / liftSeconds). alpha 0..1 carries
+   * the tick on, so the own camera rises smoothly between ticks. 0 when not riding.
+   */
+  liftOffset(m, alpha) {
+    if (!(m.arriving > 0)) return 0;
+    const ride = Math.max(0, m.arriving - alpha * this.sim.dt);
+    return -BUNKER_VIEW.shaftDepth * clamp(ride / this.mechs.liftSeconds, 0, 1);
   }
 
   /**
@@ -695,6 +716,7 @@ export class ArenaView {
     const z = frozen ? p.z : p.z + (p.z - p.prevZ) * alpha;
     const torsoYaw = aim.torsoYaw;
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
+    _eye.y += this.liftOffset(p, frozen ? 0 : alpha);   // [C67] own lift ride: the eye rises with the platform
 
     // walk bob (settings.controls.walkBob): a dip per step, slight roll
     const speed = frozen ? 0 : Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
@@ -716,7 +738,9 @@ export class ArenaView {
 
     // own mech destroyed: the cockpit sinks and rolls over
     let dropY = 0, deathRoll = 0, deathPitch = 0;
-    if (p.alive) this.deathTime = 0;   // [C25] respawned (Defense): the next death sinks from the start again
+    // [C25] respawned (Defense): the next death sinks from the start again. [C67] a mech riding up its lift is not a
+    // wreck (the sim keeps alive = false during the ride): no sinking / rolling over - that was the crooked view on arrival
+    if (p.alive || p.arriving > 0) this.deathTime = 0;
     else {
       this.deathTime += dt;
       const t = clamp(this.deathTime / v.deathSeconds, 0, 1);
@@ -1004,13 +1028,27 @@ export class ArenaView {
     // (+ frame), before the arms / console; render target null here. Not shown: spectator, overview, shutter not fully open,
     // own mech destroyed (the frame hides; becoming active again takes a fresh pass).
     // [C65 QA] only with the shutter fully open (like the arms): the HUD with the frame is hidden while it moves
-    if (this.rear) this.rear.draw(this.frame.shutter <= 0 && this.spectate < 0 && !this.overview && this.sim.player.alive);
+    if (this.rear) this.rear.draw(this.frame.shutter <= 0 && this.spectate < 0 && !this.overview && (this.sim.player.alive || this.sim.player.arriving > 0));   // [C67] riding up
     if (this.spectate >= 0 || this.overview) return;   // [C20] spectator ([C25] overview): the world only
     // the arms over the world (never cut by walls); hidden behind a closing viewport shutter. [C17] Own camera: same
     // pose / fov, near plane close to the eye (the forearm comes ~0.14 m in front of it)
+    // [C72] the opaque helmet covers them: its stencil mask (world camera, exactly where the frame was drawn) before the
+    // arms pass, which is drawn with the stencil test locked to "not in the mask"; walls still never cut them
     if (this.frame.shutter <= 0) {
       r.clearDepth();
+      const masked = this.armsUnderHelmet && this.#drawHelmetMask();
+      const st = r.state.buffers.stencil;
+      if (masked) {
+        st.setTest(true);
+        st.setFunc(THREE.NotEqualStencilFunc, this.armsMaskBit, this.armsMaskBit);
+        st.setOp(THREE.KeepStencilOp, THREE.KeepStencilOp, THREE.KeepStencilOp);
+        st.setLocked(true);   // the arms' own materials (stencilWrite false) would switch the test off
+      }
       r.render(this.arms.scene, this.arms.eyeCamera);
+      if (masked) {
+        st.setLocked(false);
+        st.setTest(false);
+      }
     }
     if (!this.console.visible) return;   // [C32] HUD levels light / clear: no mask console
     r.clearDepth();
@@ -1049,7 +1087,38 @@ export class ArenaView {
     this.#unveilWorld();
   }
 
+  /**
+   * [C72] Stencil mask (bit armsMaskBit, the stencil cleared first) of the opaque cockpit frame / helmet - the camera's
+   * children: every faction's helmet, frame.glb, the placeholders, whatever the HUD level shows - seen by the world camera,
+   * so the mask is exactly the frame drawn on the screen (straight, also over the C64-curved world). Not depth: the helmet
+   * sits ~1.2 m from the eye, the mech-sized arms come closer (~1 m). Like #drawFrameFlat: the world veiled (no background
+   * = no clear, no shadow update), the world pass's matrices reused; one override material, the frame's see-through parts
+   * (CockpitFrame.setOccluderPass) hidden meanwhile. Costs one draw call per shown frame mesh (the helmet batch: one per
+   * material, plus dial / ear segment meshes). false = no mask (the frame is hidden: own mech destroyed).
+   */
+  #drawHelmetMask() {
+    const frame = this.frame;
+    if (!frame.group.visible) return false;
+    const r = this.renderer;
+    const scene = this.scene;
+    // every bit (three 0.160 clear() sets the write mask to all bits itself): the C68 bunker bits are done after the world pass
+    r.clearStencil();
+    this.#veilWorld(null);
+    const autoMatrix = scene.matrixWorldAutoUpdate;
+    const override = scene.overrideMaterial;
+    scene.matrixWorldAutoUpdate = false;
+    scene.overrideMaterial = this.helmetMaskMat;
+    frame.setOccluderPass(true);
+    r.render(scene, this.camera);
+    frame.setOccluderPass(false);
+    scene.overrideMaterial = override;
+    scene.matrixWorldAutoUpdate = autoMatrix;
+    this.#unveilWorld();
+    return true;
+  }
+
   dispose() {
+    this.helmetMaskMat.dispose();   // [C72]
     this.lens.dispose();   // [C64]
     this.rear = syncRearView(this.rear, false);   // [C65] target, quad, DOM frame, graphics listener
     this.disposed = true;   // a map-object load finishing later builds nothing

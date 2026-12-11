@@ -114,6 +114,7 @@ export class RespawnScreen {
     this.shown = false;
     this.folded = false;
     this.sel = -1;          // framed tile
+    this.overBoot = false;  // [C67] setOverBoot: above the boot view (round start)
     this.repeat = 0;        // s until the stick repeats
     this.textTimer = 0;     // s until the title is rewritten
     this.lastText = '';
@@ -177,6 +178,16 @@ export class RespawnScreen {
   }
 
   /** New round: hidden until the own mech waits again */
+  /**
+   * [C67] Above the boot view (round start: the loadout of the start ride is picked behind the held shutter, the boot view
+   * covers the arena then) or at its usual place under the pause card. Per frame is fine: writes only on change.
+   */
+  setOverBoot(on) {
+    if (on === this.overBoot) return;
+    this.overBoot = on;
+    this.box.style.zIndex = String(on ? TDM_RESPAWN.overBootZIndex : TDM_RESPAWN.zIndex);
+  }
+
   reset() {
     this.shown = false;
     this.folded = false;

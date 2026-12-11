@@ -63,18 +63,94 @@
         box.appendChild(inner);
         document.body.appendChild(box);
       }
-      import(BOOT_ENTRY).then(function () {
-        if (store) store.removeItem(BOOT_KEY);
-      }, function (err) {
-        console.error('[boot] loading failed (attempt ' + (attempts + 1) + ')', err);
-        if (attempts < BOOT_MAX_RELOADS) {
-          store.setItem(BOOT_KEY, String(attempts + 1));
-          setTimeout(function () { location.reload(); }, BOOT_RELOAD_DELAY_MS * (attempts + 1));
-        } else {
-          if (store) store.removeItem(BOOT_KEY);
-          showError(err);
+      // [cache-guard] Cache guard (copy of the RTS loader, ../steel-mans/docs/notes/cache-guard.md). The RTS web build writes
+      // labs/crew/version.json (build id + list of text files). The host caches files for minutes, so after a release the
+      // browser could mix old and new modules (a plain reload or even Ctrl+F5 does not help a dynamic import()). When the
+      // build differs from the one remembered, every listed file that is in the HTTP cache is revalidated (cache
+      // 'no-cache': 304 = cheap, 200 = new copy stored), then the page reloads once. Only cache entries are touched, never
+      // the profile. No version.json (Crew alone on port 8090, RTS dev server, offline) = normal start.
+      var GUARD_URL = './version.json';
+      var GUARD_BUILD_KEY = 'steelMenCrew.build';        // localStorage: build id this browser last started with
+      var GUARD_TRIED_KEY = 'steelMenCrew.cacheGuard';   // sessionStorage: build already refreshed in this tab (no loop)
+      var GUARD_PARALLEL = 12;                           // concurrent revalidation requests
+      var GUARD_TIMEOUT_MS = 20000;                      // give up refreshing after this and reload anyway
+      var local = null;
+      try { local = window.localStorage; } catch (e) { /* storage blocked: guard off */ }
+      function setStatus(text) {
+        var el = document.getElementById('boot-status');
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'boot-status';
+          el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1000;color:#8a96a3;font:13px system-ui,sans-serif;';
+          document.body.appendChild(el);
         }
-      });
+        el.textContent = text;
+      }
+      function refreshFiles(urls) {
+        var next = 0, changed = 0;
+        function stamp(r) { return (r.headers.get('ETag') || '') + '|' + (r.headers.get('Last-Modified') || ''); }
+        function one(url) {
+          // only-if-cached: files never cached will come from the network anyway, skip them
+          return fetch(url, { cache: 'only-if-cached', mode: 'same-origin' }).then(function (cached) {
+            if (cached.body) cached.body.cancel();
+            var before = stamp(cached);
+            return fetch(url, { cache: 'no-cache' }).then(function (r) {
+              // the cached copy was older (or carries no validator): the page must reload to use the new one
+              if (before === '|' || stamp(r) !== before) changed++;
+              return r.arrayBuffer();
+            });
+          }).catch(function () { /* not cached or unreachable */ });
+        }
+        function worker() {
+          if (next >= urls.length) return Promise.resolve();
+          return one(urls[next++]).then(worker);
+        }
+        var workers = [];
+        for (var i = 0; i < GUARD_PARALLEL; i++) workers.push(worker());
+        var timeout = new Promise(function (resolve) { setTimeout(resolve, GUARD_TIMEOUT_MS); });
+        return Promise.race([Promise.all(workers), timeout]).then(function () { return next < urls.length ? -1 : changed; });
+      }
+      // resolves true when the page is reloading (do not start the game)
+      function cacheGuard() {
+        if (!local || !store || !window.fetch || !window.Promise) return Promise.resolve(false);
+        return fetch(GUARD_URL, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+          .then(function (v) {
+            if (!v || typeof v.build !== 'string' || !v.build) return false;
+            if (local.getItem(GUARD_BUILD_KEY) === v.build) return false;
+            if (store.getItem(GUARD_TRIED_KEY) === v.build) { local.setItem(GUARD_BUILD_KEY, v.build); return false; }
+            store.setItem(GUARD_TRIED_KEY, v.build);
+            setStatus(/^cs\b/i.test(navigator.language || '') ? 'Načítám novou verzi hry…' : 'Loading the new version of the game…');
+            var urls = [location.href.split('#')[0]];
+            var files = Array.isArray(v.files) ? v.files : [];
+            for (var i = 0; i < files.length; i++) urls.push(new URL(encodeURI(files[i]), location.href).href);
+            return refreshFiles(urls).then(function (changed) {
+              local.setItem(GUARD_BUILD_KEY, v.build);
+              console.info('[boot] new build ' + v.build + ' (' + (v.game || '') + '): ' + (changed < 0 ? 'timeout' : changed + ' cached files changed'));
+              if (!changed) { var s = document.getElementById('boot-status'); if (s) s.remove(); return false; }
+              location.reload();
+              return true;
+            });
+          }).catch(function (err) { console.warn('[boot] cache guard skipped', err); return false; });
+      }
+      cacheGuard().then(function (reloading) { if (!reloading) boot(); });
+      function boot() {
+        import(BOOT_ENTRY).then(function () {
+          if (store) store.removeItem(BOOT_KEY);
+          var s = document.getElementById('boot-status'); if (s) s.remove();
+        }, function (err) {
+          console.error('[boot] loading failed (attempt ' + (attempts + 1) + ')', err);
+          // a failed load may be a stale cached module: let the next start run the cache guard again
+          if (local) local.removeItem(GUARD_BUILD_KEY);
+          if (store) store.removeItem(GUARD_TRIED_KEY);
+          if (attempts < BOOT_MAX_RELOADS) {
+            store.setItem(BOOT_KEY, String(attempts + 1));
+            setTimeout(function () { location.reload(); }, BOOT_RELOAD_DELAY_MS * (attempts + 1));
+          } else {
+            if (store) store.removeItem(BOOT_KEY);
+            showError(err);
+          }
+        });
+      }
     })();
   </script>
 </body>

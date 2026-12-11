@@ -10,7 +10,9 @@ import { EV, SURFACE } from '../src/sim/events.js';
 import { TEAM } from '../src/sim/world.js';
 import { createBrain } from '../src/ai/MechBrain.js';
 import { REINF, reinforcementsLeft, reinforceSeconds, loadoutChoiceCount, mirrorReinforce } from '../src/sim/reinforce.js';
-import { ARENA_RULES } from '../src/config.js';
+import { ARENA_RULES, TDM_VIEW, BOOT_STEPS, BOOT_PHASE, BOOT_TIMING } from '../src/config.js';
+import { BootSequence } from '../src/game/BootSequence.js';
+import { bootOpenDue, liftShutterClosed } from '../src/game/liftShutter.js';
 import { NET_QUANT, NET_LOADOUT, NET_LOBBY, NET_LIMITS } from '../src/config/net.js';
 import {
   createNetCommand, copyCommand, quantizeCommand, encodeSnapshot, decodeSnapshot, createSnapshot, createPacketWriter,
@@ -459,6 +461,52 @@ async function balanceChecks() {
   check(mission.mechs.filter((e) => e.team === 0).length === 1, 'missions (no balanceTeams) keep the player alone');
 }
 
+// ---- [C67] start by lift: one boot sequence, its shutter opens so that rideVisibleSeconds of the ride are left
+function liftStartChecks() {
+  const FRAME = 1 / 60;
+  const visible = TDM_VIEW.rideVisibleSeconds;
+  // the pure timing
+  check(!bootOpenDue(0, false, visible, 1) && bootOpenDue(0, true, visible, 1) && !bootOpenDue(3, true, visible, 1)
+    && bootOpenDue(2, true, visible, 1), 'bootOpenDue: held before the first ride, due with visible + open s left, at once when up');
+  check(liftShutterClosed(4, visible, 1.2) === 1 && liftShutterClosed(visible, visible, 1.2) === 0
+    && Math.abs(liftShutterClosed(visible + 0.6, visible, 1.2) - 0.5) < 1e-9 && liftShutterClosed(0, visible, 1.2) === 0,
+  'liftShutterClosed: closed, opens linearly, open with rideVisibleSeconds left');
+  // a held boot stays READY with the shutter closed
+  const held = new BootSequence({ net: false });
+  for (const s of BOOT_STEPS) held.done(s.id);
+  held.holdOpening(true);
+  for (let t = 0; t < 10; t += FRAME) held.update(FRAME);
+  check(held.holding && held.phase === BOOT_PHASE.READY && held.model.shutter === 0, 'a held boot waits READY, shutter closed');
+  held.holdOpening(false);
+  for (let t = 0; t < held.openSeconds + BOOT_TIMING.readyHoldSeconds + 0.1; t += FRAME) held.update(FRAME);
+  check(held.phase === BOOT_PHASE.OPEN, 'released: the shutter opens');
+  held.dispose();
+  // the arena's frame loop in short (Arena.js): the simulation runs while the boot is READY / OPENING (single player)
+  const sim = makeSim();
+  const boot = new BootSequence({ net: false });
+  for (const s of BOOT_STEPS) boot.done(s.id);
+  boot.holdOpening(true);
+  const me = sim.playerIndex;
+  let acc = 0, openings = 0, phase = boot.phase, rodeClosed = false, leftAtOpen = -1;
+  for (let f = 0; f < 60 * 30 && boot.phase !== BOOT_PHASE.OPEN; f++) {
+    if (boot.holding && bootOpenDue(sim.player.arriving, sim.reinforce.shown[me] === 1, visible, boot.openSeconds)) boot.holdOpening(false);
+    boot.update(FRAME);
+    if (boot.phase !== phase) { if (boot.phase === BOOT_PHASE.OPENING) openings++; phase = boot.phase; }
+    if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) {
+      acc += FRAME;
+      while (acc >= sim.dt) { acc -= sim.dt; sim.step(); }
+    }
+    if (sim.player.arriving > 0 && boot.model.shutter === 0) rodeClosed = true;
+    if (boot.phase === BOOT_PHASE.OPEN) leftAtOpen = sim.player.arriving;
+  }
+  const tol = sim.dt + FRAME;
+  check(boot.phase === BOOT_PHASE.OPEN && openings === 1 && rodeClosed, 'round start: one opening, the ride starts behind the closed shutter',
+    `openings ${openings}, phase ${boot.phase}`);
+  check(Math.abs(leftAtOpen - visible) <= tol, 'round start: the shutter is open with rideVisibleSeconds of the ride left',
+    `${leftAtOpen.toFixed(3)} s left (want ${visible} ± ${tol.toFixed(3)})`);
+  boot.dispose();
+}
+
 async function main() {
   const load = async (p) => (await fetch(p)).json();
   data.balance = await load('../data/balance.json');
@@ -476,6 +524,7 @@ async function main() {
   endChecks();
   determinismChecks();
   arenaChecks();
+  liftStartChecks();
   netChecks(catalog);
   await balanceChecks();
   const src = await (await fetch('../src/sim/reinforce.js')).text();

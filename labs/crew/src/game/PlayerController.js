@@ -124,6 +124,20 @@ export class PlayerController {
   }
 
   /**
+   * [C67] Riding up the lift (team deathmatch): the view faces where the mech stands on the bay - the shaft's yaw, level
+   * (legs + twist, pitch of the restored mech). Every frame of the ride, so a network client that got the new pose with a
+   * later snapshot than LIFT_START still looks straight. No allocation.
+   */
+  faceMech(player) {
+    this.legYaw = player.legYaw;
+    this.torsoYaw = wrapAngle(player.legYaw + player.twist);
+    this.desiredYaw = this.torsoYaw;
+    this.pitch = player.pitch;
+    this.desiredPitch = this.pitch;
+    this.centering = false;
+  }
+
+  /**
    * [C20] Spectator step (call every frame). dir = -1 / +1 from a switch action this frame, else 0; cfg =
    * ARENA_SPECTATE { delaySeconds (own wreck first), switchSeconds (a watched mech destroyed: its wreck first) }.
    * Returns the mech index to watch, -1 = stay in the own cockpit (alive, still waiting, nobody to watch).

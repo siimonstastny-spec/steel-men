@@ -10,6 +10,7 @@
 //   boot.skip();                    // tap / key: skips the animation when everything is loaded (true when it did something)
 //   await boot.shutdown('destroyed' | 'roundEnd' | 'exit');   // systems go dark, the shutter closes; resolves when it is closed
 //   boot.update(dt);                // driven by the view; boot.model is the picture state (one live object, read only)
+//   boot.holdOpening(true|false);   // [C67] READY keeps the shutter closed until released (team deathmatch lift ride)
 //
 // Deterministic and DOM free, so it can be tested without a browser. Time only comes from update(dt).
 import { BOOT_DIAGNOSTICS, BOOT_PHASE, BOOT_SHUTDOWN, BOOT_SOUNDS, BOOT_STEPS, BOOT_TIMING } from '../config.js';
@@ -50,6 +51,7 @@ export class BootSequence {
     this.display = 0;            // 0..1 bar shown
     this.stallTime = 0;
     this.skipped = false;
+    this.openHold = false;       // [C67] holdOpening(true): READY waits with the shutter closed (team deathmatch lift ride)
     this.disposed = false;
     this.shutterFrom = 1;
     this.shownDone = 0;          // steps whose completion was already announced (relay sound)
@@ -124,7 +126,8 @@ export class BootSequence {
 
   /** True while everything is loaded and the sequence still animates: a tap / key may skip it */
   get skippable() {
-    return !this.skipped && (this.phase === BOOT_PHASE.READY || this.phase === BOOT_PHASE.OPENING
+    // [C67] not while the opening is held (a tap picking a loadout behind the shutter must not turn into a skip)
+    return !this.skipped && !this.openHold && (this.phase === BOOT_PHASE.READY || this.phase === BOOT_PHASE.OPENING
       || (this.phase === BOOT_PHASE.LOADING && this.list.every((s) => s.finished)));
   }
 
@@ -192,6 +195,19 @@ export class BootSequence {
   }
 
   /**
+   * [C67] Holds the opening: while on, a READY sequence (everything up, lights on) keeps its shutter closed; off = it opens
+   * as usual (at once when READY lasted readyHoldSeconds already). The team deathmatch start: the own lift ride runs
+   * behind the closed shutter, the arena releases it so the opening ends shortly before the arrival (liftShutter.js).
+   */
+  holdOpening(on) { this.openHold = !!on; }
+
+  /** [C67] Everything is up and the shutter waits for holdOpening(false) */
+  get holding() { return this.openHold && this.phase === BOOT_PHASE.READY; }
+
+  /** [C67] Seconds the shutter takes to open from now on (skipped = the short opening) */
+  get openSeconds() { return this.skipped ? this.timing.skipShutterSeconds : this.timing.shutterSeconds; }
+
+  /**
    * [C39] May the HUD (DOM HUD, glass HUD, touch controls, control targets) be seen: from the moment the shutter starts to
    * open, and during a shutdown until the shutter starts to close. Never while loading / ready / failed / off.
    */
@@ -223,7 +239,7 @@ export class BootSequence {
       case BOOT_PHASE.LOADING: this.#loading(dt); break;
       case BOOT_PHASE.READY:
         this.phaseTime += dt;
-        if (this.phaseTime >= (this.skipped ? 0 : T.readyHoldSeconds)) { this.phase = BOOT_PHASE.OPENING; this.phaseTime = 0; this.#sound(BOOT_SOUNDS.shutter); }
+        if (!this.openHold && this.phaseTime >= (this.skipped ? 0 : T.readyHoldSeconds)) { this.phase = BOOT_PHASE.OPENING; this.phaseTime = 0; this.#sound(BOOT_SOUNDS.shutter); }
         break;
       case BOOT_PHASE.OPENING: {
         this.phaseTime += dt;

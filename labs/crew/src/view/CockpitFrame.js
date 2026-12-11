@@ -116,6 +116,7 @@ export class CockpitFrame {
     this.segLamps = null;        // [C37] { on, off, base } materials of the gauge segments
     this.seam = null;            // [C41] { mat, base } of the shutter seam (vsplit)
     this.steam = null;           // [C44] steam puffs of the drop shutter { mesh, geo, mat, tex, per }
+    this.steamShown = false;     // [C72] their visibility saved over the helmet stencil mask pass (setOccluderPass)
     this.shutterOpening = true;  // [C44] the shutter's last direction (drop: jerk + steam only while opening)
     this.level = level;
     this.loadSettled = !top;     // [C39] the model chain has ended (a model applied or every file failed)
@@ -785,6 +786,23 @@ export class CockpitFrame {
     sm.mat.emissiveIntensity = sm.base * this.lightLevel * f;
     sm.mat.color.copy(sm.color).multiplyScalar(f);   // [C41 QA] darkens with the glow, hidden once out
     sm.mat.visible = f > 0;
+  }
+
+  /**
+   * [C72] ArenaView's helmet stencil mask pass (one override material for everything shown): on = the see-through parts are
+   * hidden meanwhile (the steam puffs, transparent: they must not cover the arms), off = shown again as they were.
+   * Every other part of the frame / helmet is opaque (no alphaMode BLEND / MASK in helmet.glb / frame.glb): a new
+   * see-through part (glass, a cut-out texture) goes here too.
+   */
+  setOccluderPass(on) {
+    const st = this.steam;
+    if (!st) return;
+    if (on) {
+      this.steamShown = st.mesh.visible;
+      st.mesh.visible = false;
+    } else {
+      st.mesh.visible = this.steamShown === true;
+    }
   }
 
   /** Cabin lights 0..1 (block C9: the lights come up with the reactor) */
