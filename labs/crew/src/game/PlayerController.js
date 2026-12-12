@@ -181,7 +181,7 @@ export class PlayerController {
    * the ticks of the frame. Derived from the sim state every time, so it never drifts. Drags the torso at the limit.
    */
   predictLegs(player, actions, ahead) {
-    if (player.alive) {
+    if (player.alive && !(player.stun > 0)) {   // [C85 fix] a stunned mech's legs stand (sim stepMechBody)
       // the simulation's own leg formula (damaged legs turn slower; strafeAlign turns them towards the torso)
       const align = this.legsMode === LEGS_MODE.STRAFE_ALIGN;
       this.legYaw = nextLegYaw(player.legYaw, this.turnInput(actions), align, wrapAngle(player.legYaw + player.twist),
@@ -205,6 +205,18 @@ export class PlayerController {
    */
   update(dt, actions, sim = null) {
     const m = this.mech;
+    // [C85 fix] stunned by an EMP: the simulation holds torso and pitch, so the view does too (no aim that the next
+    // command would only take back; the aim input of the stun is dropped)
+    const p = sim?.player;
+    if (p && p.alive && p.stun > 0) {
+      this.torsoYaw = wrapAngle(p.legYaw + p.twist);
+      this.desiredYaw = this.torsoYaw;
+      this.pitch = p.pitch;
+      this.desiredPitch = this.pitch;
+      this.centering = false;
+      this.clearAssist();
+      return;
+    }
     if (actions.centerTorso) this.centering = true;
     if (actions.aimYaw !== 0) this.centering = false;
     if (this.centering) this.desiredYaw = this.legYaw;

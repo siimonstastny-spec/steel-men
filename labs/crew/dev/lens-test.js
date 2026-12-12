@@ -1,14 +1,15 @@
-// STEEL MEN: Crew - lens test (block C64, dev page): the Panini mapping of src/view/LensPass.js.
-//   - strength 0 = identity (no curve), centre point = itself, centre scale = fit (the documented magnification),
+// STEEL MEN: Crew - lens test (block C64, [C73] barrel): the mapping of src/view/LensPass.js.
+//   - strength 0 = identity (no curve), centre point = itself, centre scale = 1 (no zoom, C73),
 //   - symmetry (left / right, up / down), monotonic towards the edges, the edges compressed (scale falls off),
 //   - lensInverse(lensForward(p)) = p (markers and the picture use one mapping),
-//   - crop to fit: the screen's side edge samples the picture's side edge, nothing outside the picture is sampled,
+//   - no wider view: the whole rendered picture lands on the screen, the rest of the screen samples beyond it (dark),
+//     the inverse never flips direction (maxTheta guard),
 //   - GPU: the shader (LENS_FRAGMENT, debug uv) samples the same point as lensInverse (same constants),
 //   - LensPass: target only while active, freed at strength 0, dispose.
 // Output ALL OK / FAIL. The GPU part is SKIP (not a failure) without WebGL2 + float render targets.
 
 import * as THREE from 'three';
-import { LensPass, lensParams, lensForward, lensInverse, lensForwardScaled } from '../src/view/LensPass.js';
+import { LensPass, lensParams, lensForward, lensInverse, lensForwardScaled, lensFade } from '../src/view/LensPass.js';
 import { LENS } from '../src/config/lens.js';
 
 const FOV = 70;                                  // ARENA_VIEW.fovDeg (the test's own copy: only the shape matters)
@@ -16,7 +17,7 @@ const ASPECTS = [4 / 3, 16 / 9, 21 / 9];
 const STRENGTHS = [0.05, 0.35, 0.7, 1];
 const CFGS = [
   { name: 'LENS', cfg: LENS },
-  { name: 'LENS + sMax 0.4', cfg: { ...LENS, sMax: 0.4 } },   // the vertical compression path too
+  { name: 'LENS + bendMax 1', cfg: { ...LENS, bendMax: 1 } },   // the equidistant limit (kappa 0) and the maxTheta guard
 ];
 const GRID = 9;
 const EPS = 1e-9;
@@ -46,7 +47,7 @@ function pureChecks() {
       lensForward(X, Y, p, a); lensInverse(X, Y, p, b);
       worst = Math.max(worst, Math.abs(a.x - X), Math.abs(a.y - Y), Math.abs(b.x - X), Math.abs(b.y - Y));
     }
-    check(!p.active && worst === 0 && p.fit === 1, `strength ${k}: off, identity both ways`, `worst ${worst}, fit ${p.fit}`);
+    check(!p.active && worst === 0 && p.kappa === 1, `strength ${k}: off, identity both ways`, `worst ${worst}, kappa ${p.kappa}`);
   }
 
   for (const { name, cfg } of CFGS) {
@@ -56,9 +57,9 @@ function pureChecks() {
         const tag = `${name} k ${k} aspect ${aspect.toFixed(2)}`;
         // centre
         lensForwardScaled(0, 0, p, a, cfg.scaleStepTan);
-        const centreOk = Math.abs(a.x) < EPS && Math.abs(a.y) < EPS && Math.abs(a.scale - p.fit) < 1e-3 * p.fit;
-        check(centreOk && p.active && p.fit >= 1, `${tag}: centre stays, centre scale = fit`,
-          `scale ${a.scale.toFixed(4)}, fit ${p.fit.toFixed(4)}`);
+        const centreOk = Math.abs(a.x) < EPS && Math.abs(a.y) < EPS && Math.abs(a.scale - 1) < 1e-3;
+        check(centreOk && p.active && p.kappa < 1, `${tag}: centre stays, centre scale = 1 (no zoom)`,
+          `scale ${a.scale.toFixed(4)}, kappa ${p.kappa.toFixed(3)}`);
 
         // symmetry + round trip over a grid a bit wider than the screen
         let sym = 0, trip = 0;
@@ -83,24 +84,48 @@ function pureChecks() {
         }
         check(mono, `${tag}: monotonic to the edge, horizontal scale falls off`, `edge scale ${prevSx.toFixed(3)}`);
 
-        // crop to fit: side edge samples the side edge (s = 0 exactly), no screen pixel samples outside the picture
-        lensInverse(p.tanH, 0, p, a);
-        const sideOk = cfg.sMax > 0 ? a.x <= p.tanH + EPS : Math.abs(a.x - p.tanH) < 1e-9;
-        let outside = 0;
-        for (let i = 0; i < GRID * 3; i++) for (let j = 0; j < GRID * 3; j++) {
-          const u = (i / (GRID * 3 - 1) * 2 - 1) * p.tanH, v = (j / (GRID * 3 - 1) * 2 - 1) * p.tanV;
-          lensInverse(u, v, p, b);
-          outside = Math.max(outside, Math.abs(b.x) - p.tanH, Math.abs(b.y) - p.tanV);
+        // no wider view: every point of the rendered picture (its border) lands inside the screen, the screen's side
+        // edge samples beyond the picture (that strip is the dark fade, never extra world)
+        let lost = 0;
+        for (let i = 0; i < GRID * 3; i++) {
+          const t = i / (GRID * 3 - 1) * 2 - 1;
+          lensForward(p.tanH, t * p.tanV, p, a); lost = Math.max(lost, Math.abs(a.x) - p.tanH, Math.abs(a.y) - p.tanV);
+          lensForward(t * p.tanH, p.tanV, p, a); lost = Math.max(lost, Math.abs(a.x) - p.tanH, Math.abs(a.y) - p.tanV);
         }
-        check(sideOk && outside < 1e-9, `${tag}: crop to fit, screen samples inside the picture`,
-          `side edge -> ${a.x.toFixed(5)} / ${p.tanH.toFixed(5)}, worst overshoot ${outside.toExponential(2)}`);
+        lensInverse(p.tanH, 0, p, a);
+        check(lost < 1e-9 && a.x > p.tanH, `${tag}: whole picture on screen, screen edge beyond it (dark)`,
+          `picture overshoot ${lost.toExponential(2)}, side edge -> ${a.x.toFixed(4)} / ${p.tanH.toFixed(4)}`);
+
+        // the inverse never flips (direction kept, finite) even in the screen corners
+        let flip = false;
+        for (const [su, sv] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+          lensInverse(su * p.tanH, sv * p.tanV, p, b);
+          if (!Number.isFinite(b.x) || Math.sign(b.x) !== su || Math.sign(b.y) !== sv) flip = true;
+        }
+        check(!flip, `${tag}: corners map outward, finite`, `corner -> ${b.x.toFixed(3)}, ${b.y.toFixed(3)}`);
+
+        // [C73 QA A1] vignette, not a black band: untouched centre, starts well inside today's view edge (wide ramp),
+        // still half bright where today's view ends, the side / top edge dim but not black, only the corners near black
+        const fEdge = lensFade(p.edgeX, 0, p);
+        const fSide = lensFade(1, 0, p);
+        const fCorner = lensFade(1, 1, p);
+        const wide = p.fadeX0 < p.edgeX && (1 - p.fadeX0) >= 1.9 * (1 - p.edgeX) - 1e-9;
+        check(lensFade(0, 0, p) === 1 && lensFade(p.fadeX0, 0, p) === 1 && wide && fEdge >= 0.4
+          && Math.abs(fSide - cfg.edgeFadeMin) < 1e-9 && fSide > 0 && fCorner <= fSide,
+        `${tag}: soft wide vignette`, `start ${p.fadeX0.toFixed(3)}, view edge ${p.edgeX.toFixed(3)} (x${fEdge.toFixed(2)}), side x${fSide.toFixed(2)}, corner x${fCorner.toFixed(3)}`);
       }
     }
   }
 
-  // the default is mild: centre zoom of the shipped default at 16:9
+  // [C73] the default is visible: the edge of a 16:9 screen is squeezed noticeably (horizontal scale at the side edge)
   const p = lensParams(LENS.defaultStrength, FOV, 16 / 9, LENS, {});
-  check(p.fit > 1 && p.fit < 1.25, `default ${LENS.defaultStrength} at 16:9: mild centre zoom`, `x${p.fit.toFixed(3)}`);
+  lensInverse(p.tanH, 0, p, b);
+  lensForwardScaled(b.x, 0, p, a, LENS.scaleStepTan);
+  const xs = a.x;
+  lensForward(b.x + LENS.scaleStepTan, 0, p, a);
+  const edgeScale = (a.x - xs) / LENS.scaleStepTan;
+  check(p.active && edgeScale < 0.85, `default ${LENS.defaultStrength} at 16:9: edges visibly squeezed`,
+    `horizontal scale at the side edge x${edgeScale.toFixed(3)}`);
 }
 
 function gpuChecks() {
@@ -138,9 +163,9 @@ function gpuChecks() {
         lensInverse(nx * p.tanH, ny * p.tanV, p, a);
         const u = a.x / p.tanH * 0.5 + 0.5, v = a.y / p.tanV * 0.5 + 0.5;
         const o = (j * GPU_W + i) * 4;
-        worst = Math.max(worst, Math.abs(px[o] - u), Math.abs(px[o + 1] - v));
+        worst = Math.max(worst, Math.abs(px[o] - u), Math.abs(px[o + 1] - v), Math.abs(px[o + 2] - lensFade(nx, ny, p)));
       }
-      check(worst < GPU_EPS_UV, `GPU ${name} k ${k}: shader samples the point of lensInverse`, `worst ${worst.toExponential(2)} uv`);
+      check(worst < GPU_EPS_UV, `GPU ${name} k ${k}: shader samples the point of lensInverse, vignette = lensFade`, `worst ${worst.toExponential(2)} uv`);
       pass.dispose();
     }
   }

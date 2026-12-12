@@ -1,0 +1,25 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C101, format src/view/campaign/cutsceneData.js). V1 'Cizinec' on veil (420 x 420 m, tallest obstacle ~47 m): the flight starts high over the south-west, crosses the city northwards (where Kolar's commando will come from), swings east and back south over the hospital block (0, 140) and lands at the player's start (0, 168) at the cockpit's eye height, looking north at the hospital. units 'm' (metres). Every key above the obstacles except the last descent over the open southern strip (x 0..30, z 170..195). Played by the mission script (cutscenes.intro = 'v1_intro').",
+  "version": 1,
+  "id": "v1_intro",
+  "arena": "veil",
+  "units": "m",
+  "fov": 58,
+  "fadeIn": 1.2,
+  "fadeOut": 1.0,
+  "title": "campaign.mission.v1.name",
+  "sub": "campaign.chapter.venus.name",
+  "keys": [
+    { "t": 0,  "pos": [-185, 110, 185], "look": [0, 0, 0], "fov": 62 },
+    { "t": 6,  "pos": [-60, 90, -40],   "look": [0, 10, -150] },
+    { "t": 12, "pos": [80, 78, 20],     "look": [0, 5, 140] },
+    { "t": 17, "pos": [25, 52, 190],    "look": [0, 8, 140], "fov": 56 },
+    { "t": 22, "pos": [0, 9, 176],      "look": [0, 8, 140], "fov": 58 }
+  ],
+  "subtitles": [
+    { "at": 1.5,  "speaker": "mion", "key": "campaign.cutscene.v1_intro.1" },
+    { "at": 7.5,  "speaker": "merc", "key": "campaign.cutscene.v1_intro.2" },
+    { "at": 13.0, "speaker": "mion", "key": "campaign.cutscene.v1_intro.3" },
+    { "at": 18.5, "speaker": "merc", "key": "campaign.cutscene.v1_intro.4" }
+  ]
+}

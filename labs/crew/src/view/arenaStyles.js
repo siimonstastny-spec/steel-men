@@ -8,7 +8,7 @@
 // --smc-tl-s / --smc-tl-dx (fitted: shrunk / shifted past the left ear) and a compact two-column form (smc-tl-compact);
 // its sizes come from ARENA_HUD.fit.tl (the fit computes with the same numbers). No smc-narrow class any more.
 
-import { CROSSHAIRS, CROSSHAIR_SHAPES, ARENA_HUD, DEFENSE_HUD } from '../config.js';   // [C60] DEFENSE_HUD.service colours
+import { CROSSHAIRS, CROSSHAIR_SHAPES, ARENA_HUD, DEFENSE_HUD, AUX_HUD } from '../config.js';   // [C60] DEFENSE_HUD.service colours, [C85] AUX_HUD
 
 const TL = ARENA_HUD.fit.tl;
 
@@ -123,6 +123,19 @@ export const ARENA_CSS = `
 .smc-mech-slot { display: flex; justify-content: center; margin: 2px 0 6px; }
 .smc-mech { position: relative; }
 .smc-mp { position: absolute; box-sizing: border-box; border: 1px solid rgba(20, 22, 24, 0.6); }
+/* [C85] torso / legs slot rows (HudCombat): dim while not ready, lit while ready; the howitzer's impact countdown
+   (AUX_HUD). [C85 QA fix] They live in .smc-aux in the crosshair group (Hud.placeAux sets its top from hudFit.fitAuxBox:
+   under the arm status boxes / hit arcs, or above the crosshair when the energy triangle is under them), centred,
+   text scaled like the arm boxes (--smc-hud-tc); AUX_HUD.widthPx x rowPx per row = the fit's box */
+.smc-mech-slot { flex-wrap: wrap; }
+.smc-aux { position: absolute; left: 0; top: 0; width: ${AUX_HUD.widthPx}px; transform: translateX(-50%);
+  scale: var(--smc-hud-tc); transform-origin: 0 0; pointer-events: none;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.7); }
+.smc-aux-row, .smc-aux-impact { text-align: center; font-size: 12px; line-height: ${AUX_HUD.rowPx}px; height: ${AUX_HUD.rowPx}px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smc-aux-row.smc-aux-dim { opacity: ${AUX_HUD.dimOpacity}; }
+.smc-aux-row.smc-aux-ready { color: #c8f0b8; }
+.smc-aux-impact { color: #ffd27a; }
 .smc-p-ok { background: #9fbf98; }
 .smc-p-dmg { background: #d8c070; }
 .smc-p-crit { background: #e0704f; }
@@ -156,6 +169,13 @@ export const ARENA_CSS = `
 .smc-marker.smc-on { visibility: visible; }
 .smc-marker-dist { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 2px;
   font-size: 11px; white-space: nowrap; color: rgba(255, 190, 170, 0.95); }
+/* [C82] co-op: pilot name over another human's mech (HudCombat.setNameplates). The anchor (zero size, moved by transform)
+   is the point over the mech's top; the text hangs centred above it, scaled with the HUD text size, never takes taps */
+.smc-nameplate { position: absolute; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; }
+.smc-nameplate.smc-on { visibility: visible; }
+.smc-nameplate-text { position: absolute; left: 0; bottom: 0; transform: translateX(-50%); white-space: nowrap;
+  font-size: 13px; letter-spacing: 0.04em; color: rgba(150, 225, 255, 0.9); opacity: 0.85; pointer-events: none;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.7); scale: var(--smc-hud-t); transform-origin: 0 100%; }
 .smc-arm.smc-lost { color: #8a8e92; text-decoration: line-through; }
 .smc-arm.smc-lost .smc-fill { background: transparent; }
 
@@ -263,6 +283,7 @@ export const ARENA_CSS = `
   text-transform: uppercase; letter-spacing: 0.04em; }
 .smc-zone.smc-on { border-color: rgba(246, 214, 140, 0.85); background: rgba(246, 214, 140, 0.12); }
 .smc-zone-service { border-color: ${DEFENSE_HUD.service.titleColor}; color: ${DEFENSE_HUD.service.titleColor}; }
+.smc-zone-aux { font-size: 12px; border-style: dashed; }   /* [C85] torso / legs slot buttons (TouchControlsView) */
 .smc-joy-base, .smc-joy-knob { left: 0; top: 0; }
 .smc-joy-base { position: absolute; border: 2px solid rgba(230, 233, 236, 0.3); border-radius: 50%; box-sizing: border-box; }
 .smc-joy-knob { position: absolute; background: rgba(230, 233, 236, 0.35); border-radius: 50%; }

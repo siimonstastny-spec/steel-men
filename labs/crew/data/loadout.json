@@ -5,9 +5,8 @@
   "baseMech": "standard",
 
   "start": {
-    "_comment": "State of a new pilot (block C14: the start kit depends on the pilot's faction). credits / tier: every pilot. owned: the parts every faction gets (they stay owned even when saved data lost them). byFaction.<race>: the two T1 weapon arms of the faction (melee + ranged), owned and mounted into the arm slots of armSlots. loadout: legs and torso of every start loadout; as a whole = the start loadout of the default faction (also read by dev/net-test.js). faction: the default faction (repair of broken data, migration of an old profile). Owned parts can be mounted whatever their tier; the tier only gates buying.",
+    "_comment": "State of a new pilot (block C14: the start kit depends on the pilot's faction). credits: every pilot. owned: the parts every faction gets (they stay owned even when saved data lost them). byFaction.<race>: the two T1 weapon arms of the faction (melee + ranged), owned and mounted into the arm slots of armSlots. loadout: legs and torso of every start loadout; as a whole = the start loadout of the default faction (also read by dev/net-test.js). faction: the default faction (repair of broken data, migration of an old profile). Owned parts can be mounted whatever their level; [C90] the pilot level (data/progression.json levelUnlocks) only gates buying - every part outside this start kit has a level there.",
     "credits": 500,
-    "tier": 1,
     "faction": "X",
     "owned": ["Basic.legs", "Basic.torso", "Basic.arm"],
     "loadout": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
@@ -106,11 +105,54 @@
     "rangeFields": ["range", "optimalRange"]
   },
 
+  "auxWeapons": {
+    "_comment": "[C85] The first RTS weapon of a torso / legs part becomes its slot weapon (Q torso / E legs, src/sim/auxWeapons.js; catalog.js deriveAuxWeapon) with id idPrefix + '<Set>_<section>'. Unlike the arms (DPS ratio to a reference part) the slot weapons keep their RTS shape (burst, splash, cooldown) with plain scales (coordinator's night decision 2026-12-12): damage per hit = (physical + energy) x damageScale, range / minRange / pierce length x rangeScale, projectile speed x speedScale, cooldown = (cooldown + attackTime) x cooldownScale, spread deg = (1 - accuracy) x spreadPerMissDeg, splash radius x splashScale, stun = the RTS effect of type stunEffect. Crew type (sounds, damage bonus) = the arms' weaponMapping (fallbackType when its balance weapon is missing). behaviors: the first matching rule (class, shapes, hitscan = no projectile speed) gives the slot behaviour shot | missile | shell | ray | area, else fallbackBehavior. Ammo per life is balance data (data/balance.json auxWeapons.weapons).",
+    "idPrefix": "x_",
+    "damageScale": 1.5,
+    "rangeScale": 1.5,
+    "speedScale": 1.5,
+    "cooldownScale": 1,
+    "spreadPerMissDeg": 10,
+    "splashScale": 1,
+    "stunEffect": "stun",
+    "fallbackType": "projectile",
+    "behaviors": [
+      { "class": "area", "behavior": "area" },
+      { "class": "artillery", "behavior": "shell" },
+      { "shapes": ["missile"], "behavior": "missile" },
+      { "hitscan": true, "behavior": "ray" }
+    ],
+    "fallbackBehavior": "shot"
+  },
+
   "bash": {
     "_comment": "An arm without a weapon (a shield) can still bash: the 'fist' weapon with damage x damageShare. false = an empty mount.",
     "enabled": true,
     "type": "fist",
-    "damageShare": 0.4
+    "damageShare": 0.4,
+    "_commentShieldArm": "Block C83: an arm whose ONLY RTS weapon has class weaponClass and which carries an ability of abilityTypes (RTS AB1: Shield = shieldBash + guard) is a shield arm in Crew: its weapon is dropped, the arm bashes with the weapon above and keeps its C8 arm shield (recognised by data, not by part name). Missing = every armed arm keeps its weapon.",
+    "shieldArm": { "weaponClass": "melee", "abilityTypes": ["guard", "shield"] }
+  },
+
+  "abilities": {
+    "_comment": "Block C83: passive part abilities of the RTS data (stats.json parts.<Set>.<section>.abilities, AB1) in Crew units (src/loadout/catalog.js -> summarize -> convert.js mech entry `abilities` -> src/sim/abilities.js). Shield / area shield capacity and recharge and the self-repair HP/s are RTS HP: x hp.slotScale of the part's section (like the part HP) x capacityScale / regenScale / repairScale. Area shield radius: RTS units x radiusScale = m (the Crew optimal ranges equal the RTS ranges, so 1 m per unit). evasion value x evasionScale, deflect chance x deflectScale, damageBonus (multiplier - 1) x bonusScale. rules = fallbacks when the RTS data has none (stats.json rules.combat.guardMinFactor, deflect.maxChance, deflect.reflectDamageFactor). power: the loadout power counts personal shield capacity x shieldWeight and area shield capacity x areaShieldWeight as extra HP. All ★ (night decision C83, user to confirm).",
+    "capacityScale": 1,
+    "regenScale": 1,
+    "repairScale": 1,
+    "radiusScale": 1,
+    "evasionScale": 1,
+    "deflectScale": 1,
+    "bonusScale": 1,
+    "rules": { "guardMinFactor": 0.6, "deflectMaxChance": 0.45, "reflectDamageFactor": 1 },
+    "power": { "shieldWeight": 1, "areaShieldWeight": 0.5 },
+    "active": {
+      "_comment": "[C86] Active abilities (src/sim/activeAbilities.js) in Crew units (catalog.js activeUnits): like the slot weapons (auxWeapons rangeScale / speedScale / damageScale 1.5) flight range, charge range and detection radius x rangeScale, flight speed x speedScale, charge hitDamage x damageScale, flight / hop height x heightScale; the hop is a short leap of a fast walker, not a 63 m jump: its range x hopRangeScale ★ 0.5. Cloak (seconds) unchanged. Copies of the converted records: data/balance.json activeAbilities.bots.sets (re-derive when these change).",
+      "rangeScale": 1.5,
+      "speedScale": 1.5,
+      "heightScale": 1,
+      "hopRangeScale": 0.5,
+      "damageScale": 1.5
+    }
   },
 
   "armShield": {
@@ -131,23 +173,9 @@
   },
 
   "tiers": {
-    "_comment": "Part requiresTier (a number, or a map per race letter) gates BUYING; the player tier is raised by missions (missions.json unlockTier).",
+    "_comment": "Part requiresTier of the RTS (a number, or a map per race letter): only the ORDER of the parts lists now (catalog sort; start = the tier of a part with a broken map). [C90] Buying is gated by the pilot level alone (data/progression.json levelUnlocks, derived from requiresTier); there is no player tier any more.",
     "start": 1,
     "max": 3
-  },
-
-  "rewardDefaults": {
-    "_comment": "Defaults of a mission reward (a mission overrides any of these in missions.json). win = credits for a win; perPart = per enemy part destroyed (counted up to maxParts); perKill = per enemy / target destroyed; timeBonusMax = extra credits for a win at time 0, falling linearly to 0 at timeBonusPar seconds; loseShare = share of the earned credits kept after a lost round; repeatShare = share kept on a mission already completed; firstClear = one-time bonus; entryCost = paid at the start (repairs and ammo).",
-    "win": 200,
-    "perPart": 10,
-    "maxParts": 10,
-    "perKill": 0,
-    "timeBonusMax": 100,
-    "timeBonusPar": 120,
-    "loseShare": 0.3,
-    "repeatShare": 0.5,
-    "firstClear": 100,
-    "entryCost": 0
   },
 
   "roles": {

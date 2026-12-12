@@ -33,6 +33,10 @@
 // faction's arm per weapon type. The keys are requested from the ModelLibrary in the constructor (only these are loaded).
 // (Not to be confused with cfg.modelParts / this.modelPart = sim part -> model part of the damage look.)
 
+// [C84] Hover legs (MechAnimator.hover): the legs play hover_* clips from the drawn motion (hoverMotion), a hit staggers
+// them (hover_hit), a hover wreck does not tip over - it keeps animating hover_death (falls, holds) and its wreck burst
+// waits for the landing (holdsWreckBurst / emitLandings, ArenaView). isHover(mi) tells the audio to skip the steps.
+
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { TEAM } from '../sim/world.js';   // [C20] paint team in a free for all
@@ -50,8 +54,11 @@ import { isArmBroken } from './armState.js';   // [C60]
 import { mechModelKey, modelPartsFor } from './assets/mechModelKey.js';   // [C62]
 import { armSetOf } from './assets/armSet.js';   // [C71] attack clips by the drawn arm set
 import { mechShown } from '../sim/reinforce.js';   // [C67] team deathmatch: hidden before the first ride
+import { respawnWaitsForBreak } from '../sim/defense.js';   // [C76 x C78] a wreck waiting for the break stays
 import { BUNKER_VIEW } from '../config.js';   // [C68] shaft depth
 import { groundAt } from '../sim/barriers.js';       // [C68] sunken bunker floor / ramps
+import { ACT_MOVE, FLIGHT_PHASE, activeOf, flightPhase, hiddenFrom } from '../sim/activeAbilities.js';   // [C86]
+import { ACTIVE_VIEW } from '../config.js';   // [C86] active abilities: cloak materials, jet flame
 
 const FRAME = Object.freeze({ ROOT: 0, LEG_L: 1, LEG_R: 2, TORSO: 3, ARMS: 4 });
 const FRAME_BY_NAME = { legL: FRAME.LEG_L, legR: FRAME.LEG_R, torso: FRAME.TORSO, arms: FRAME.ARMS };
@@ -64,6 +71,13 @@ const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _c = new THREE.Color();
 const _p = new THREE.Vector3();
 const _broken = new THREE.Matrix4();   // [C60] frame of a broken (hanging) arm in box mode
+
+// [C86] cloak: how a slot is drawn (0 normal, 1 ally / own half transparent, 2 enemy shimmer) and the mesh collector
+const CLOAK_DRAW = Object.freeze({ NONE: 0, ALLY: 1, ENEMY: 2 });
+let _collectInto = null;
+function collectMesh(o) {
+  if (o.isMesh && !Array.isArray(o.material)) _collectInto.push(o);
+}
 
 /** [C20] Paint team of mech i: a team match paints the teams as they are; a free for all paints the viewer's relation
  *  (TEAM.PLAYER = the viewer's own team, TEAM.HOSTILE = everyone else - each mech is its own team there) */
@@ -157,6 +171,7 @@ export class MechsView {
     this.slots.forEach((mi, s) => { this.slotOf[mi] = s; });
     this.phase = new Float32Array(n);
     this.deathTime = new Float32Array(n);
+    this.landed = new Uint8Array(n).fill(1);   // [C84] 0 = a hover wreck's burst waits for its landing (emitLandings)
     this.flash = new Float32Array(n * this.partCount);
     // debris: position, rotation (quaternion), scale, velocity, angular velocity (rad/s), colour team
     const dm = cfg.debrisMax;
@@ -171,6 +186,7 @@ export class MechsView {
 
     // models: one MechModel per slot once its type is loaded; sim part index -> model part name; model arm debris
     this.models = new Array(n).fill(null);
+    this.hiddenCompiled = false;   // [C95 QA] compileHidden() done
     this.modelPart = shape.parts.map((p) => cfg.modelParts[p.id] ?? null);
     this.modelColors = cfg.modelTeamColors.map((c) => new THREE.Color(c));
     this.armRaise = cfg.modelArmRaiseDeg * DEG_TO_RAD;
@@ -200,7 +216,101 @@ export class MechsView {
     this.partsOfDef = null;
     this.slotDef = this.slots.map((mi) => sim.mechs[mi].def);
     this.choiceKeys = this.slots.map(() => null);
+    // [C86] active abilities: two SHARED cloak materials (ally / enemy shimmer: the enemy's opacity pulses once per frame),
+    // per slot the meshes swapped to one of them (collected at the cloak start: the model's meshes + cosmetics), the model
+    // they were collected from, how the slot is drawn now (CLOAK_DRAW); jet flame timers
+    const V = ACTIVE_VIEW;
+    this.cloakAlly = new THREE.MeshBasicMaterial({ color: V.cloakAllyColor, transparent: true, opacity: V.cloakAllyOpacity,
+      depthWrite: false });
+    this.cloakEnemy = new THREE.MeshBasicMaterial({ color: V.cloakEnemyColor, transparent: true, opacity: V.shimmerMin,
+      depthWrite: false });
+    this.cloakMeshes = this.slots.map(() => []);
+    this.cloakModel = this.slots.map(() => null);
+    this.cloakDraw = new Uint8Array(n);
+    this.cloakTime = 0;
+    this.flameT = new Float32Array(n);
     this.reset();
+  }
+
+  /**
+   * [C86] How slot s's mech is drawn now: an enemy hidden from the viewer (activeAbilities.js hiddenFrom) shimmers, a
+   * cloaked mech of the viewer's team is half transparent, else normal
+   */
+  cloakDrawOf(m) {
+    if (!m.alive || !(m.cloak > 0) || !m.cloaked) return CLOAK_DRAW.NONE;
+    const own = this.sim.mechs[this.sim.playerIndex];
+    const team = own ? own.team : -1;
+    if (m.team === team) return CLOAK_DRAW.ALLY;   // free for all: every mech is its own team (only the own one)
+    return hiddenFrom(m, team) ? CLOAK_DRAW.ENEMY : CLOAK_DRAW.NONE;
+  }
+
+  /**
+   * [C86] Swaps slot s's model meshes to the cloak material of `draw` (every frame while cloaked: MechModel may have set a
+   * damage / flash material meanwhile - that one becomes the mesh's base) or back to their base materials (draw NONE).
+   * The base is kept in mesh.userData.cloakBase (no allocation per frame; the list is collected at the cloak start).
+   */
+  applyCloak(s, model, draw) {
+    const was = this.cloakDraw[s];
+    if (draw === CLOAK_DRAW.NONE && was === CLOAK_DRAW.NONE) return;
+    const list = this.cloakMeshes[s];
+    if (draw !== CLOAK_DRAW.NONE && (was === CLOAK_DRAW.NONE || this.cloakModel[s] !== model)) {
+      this.restoreCloak(s);
+      list.length = 0;
+      _collectInto = list;
+      model.root.traverse(collectMesh);
+      _collectInto = null;
+      this.cloakModel[s] = model;
+    }
+    this.cloakDraw[s] = draw;
+    if (draw === CLOAK_DRAW.NONE) { this.restoreCloak(s); return; }
+    const mat = draw === CLOAK_DRAW.ALLY ? this.cloakAlly : this.cloakEnemy;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (o.material !== this.cloakAlly && o.material !== this.cloakEnemy) o.userData.cloakBase = o.material;
+      o.material = mat;
+    }
+  }
+
+  /** [C86] Slot s's meshes back to their base materials (cloak over, a model change, dispose) */
+  restoreCloak(s) {
+    const list = this.cloakMeshes[s];
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      const base = o.userData.cloakBase;
+      if (base && (o.material === this.cloakAlly || o.material === this.cloakEnemy)) o.material = base;
+      o.userData.cloakBase = null;
+    }
+    list.length = 0;
+    this.cloakModel[s] = null;
+    this.cloakDraw[s] = CLOAK_DRAW.NONE;
+  }
+
+  /**
+   * [C86] Jet flame of flying jetpack mechs (call after update(), once per frame, like emitSparks): a small spark burst
+   * under the feet every ACTIVE_VIEW.flameEvery s (longer on low graphics: / effect density), only near the camera and
+   * not for a hidden enemy. effects = EffectsView (burst() is batched and scaled by the effect density). No allocation.
+   */
+  emitFlames(dt, effects) {
+    if (!effects) return;
+    const V = ACTIVE_VIEW;
+    const sim = this.sim;
+    const R = sim.world.act;
+    if (!R) return;
+    const scale = effectScale();
+    if (!(scale > 0)) return;
+    const every = V.flameEvery / scale;
+    const cx = this.camera ? this.camera.position.x : 0, cz = this.camera ? this.camera.position.z : 0;
+    const far2 = V.flameNearDistance * V.flameNearDistance;
+    for (let s = 0; s < this.slots.length; s++) {
+      const m = sim.mechs[this.slots[s]];
+      if (!m.alive || m.actMove !== ACT_MOVE.FLIGHT || this.cloakDraw[s] === CLOAK_DRAW.ENEMY) { this.flameT[s] = 0; continue; }
+      if (this.camera && (m.x - cx) * (m.x - cx) + (m.z - cz) * (m.z - cz) > far2) continue;
+      this.flameT[s] -= dt;
+      if (this.flameT[s] > 0) continue;
+      this.flameT[s] = every;
+      const y = groundAt(sim.world.arena, m.x, m.z) + m.alt - V.flameDrop;
+      effects.burst(m.x, y, m.z, V.flameSparks);
+    }
   }
 
   /**
@@ -264,6 +374,7 @@ export class MechsView {
   reset() {
     this.phase.fill(0);
     this.deathTime.fill(0);
+    this.landed?.fill(1);   // [C84]
     this.flash.fill(0);
     this.dState.fill(0);
     this.dNext = 0;
@@ -312,10 +423,59 @@ export class MechsView {
     return matchCosmeticsFor(this.sim.mechs[mi]?.def?.id);
   }
 
-  /** A mech part was hit (EV.HIT_MECH) */
-  onHit(mechIndex, part) {
+  /** A mech part was hit (EV.HIT_MECH); beam = a laser beam tick (EV_FLAG.BEAM: every tick, so no stagger) */
+  onHit(mechIndex, part, beam = false) {
     const s = this.slotOf[mechIndex];
-    if (s >= 0) this.flash[s * this.partCount + part] = this.cfg.flashSeconds;
+    if (s >= 0) {
+      this.flash[s * this.partCount + part] = this.cfg.flashSeconds;
+      // [C84] hover legs stagger (hover_hit) on a shot / blow; other legs: nothing. Not under a beam (it would restart
+      // every time it ends: review C83 / C84)
+      if (!beam && this.animators[s]) this.animators[s].hit();
+    }
+  }
+
+  /** [C84] Slot s draws hover legs (its animator plays the hover_* clips) */
+  isHoverSlot(s) {
+    const a = this.animators[s];
+    return !!a && a.hover === true;
+  }
+
+  /** [C84] Mech index mi (not the own one) is drawn with hover legs - no step sounds (ArenaAudio.setSteplessCheck) */
+  isHover(mi) {
+    const s = mi >= 0 && mi < this.slotOf.length ? this.slotOf[mi] : -1;
+    return s >= 0 && this.isHoverSlot(s);
+  }
+
+  /**
+   * [C84] The wreck burst of mech mi waits until its hover_death has landed (ArenaView EV.MECH_DESTROYED skips its burst,
+   * emitLandings() throws it later); false = burst at once as before
+   */
+  holdsWreckBurst(mi) {
+    const s = mi >= 0 && mi < this.slotOf.length ? this.slotOf[mi] : -1;
+    if (s < 0 || !this.isHoverSlot(s)) return false;
+    this.landed[s] = 0;
+    return true;
+  }
+
+  /**
+   * [C84] Delayed wreck bursts (call once per frame after update()): a hover wreck whose hover_death has landed
+   * (deathTime >= animator.deathLandTime) bursts once at eye height, like ArenaView's EV.MECH_DESTROYED burst.
+   * @param {object} effects  EffectsView
+   * @param {number} sparks   burst count (ARENA_FX sparksPerWreck)
+   * @param {number} height   m above the ground (MECH eyeHeight)
+   */
+  emitLandings(effects, sparks, height) {
+    if (!effects) return;
+    const sim = this.sim;
+    for (let s = 0; s < this.slots.length; s++) {
+      if (this.landed[s] !== 0) continue;
+      const m = sim.mechs[this.slots[s]];
+      if (m.alive || m.arriving > 0) { this.landed[s] = 1; continue; }   // revived before landing: no late burst
+      const a = this.animators[s];
+      if (a && this.deathTime[s] < a.deathLandTime) continue;
+      this.landed[s] = 1;
+      effects.burst(m.x, height + groundAt(sim.world.arena, m.x, m.z), m.z, sparks);
+    }
   }
 
   /**
@@ -405,7 +565,11 @@ export class MechsView {
     const animator = this.animatorFor(s, model);
     if (animator) {
       model.setYaw(0, twist);   // legs / torso relative to the turned root; legs and arms come from the clips
-      if (live) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
+      // [C84] hover legs: the drawn motion picks the legs clip; a hover wreck keeps animating (hover_death, then holds)
+      animator.setDead(!live);
+      if (animator.hover) animator.hoverMotion(x, z, legYaw);
+      this.airClip(animator, m, live);   // [C86] jetpack takeOff / fly / land clips of the ability data
+      if (live || animator.hover) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
     } else {
       model.setPose(0, twist, this.armRaise + pitch, swing);   // [C2M] fixed pose until the animation library is loaded
       // [C60] a broken arm hangs (raise 0) instead of aiming
@@ -426,6 +590,23 @@ export class MechsView {
       model.setFlash(part, live ? clamp(this.flash[fBase + pi] / c.flashSeconds, 0, 1) : 0);
     }
     model.setDamage('legs', live ? 0 : 1);   // the pelvis has no HP of its own: dark only on the wreck
+  }
+
+  /**
+   * [C86] Air layer of the animator: a running flight plays its ability's clips (data `clips`: takeOff over the climb share
+   * of the flight, fly looped, land over the descent share); anything else = none (the layer eases out)
+   */
+  airClip(animator, m, live) {
+    const R = this.sim.world.act;
+    const phase = live ? flightPhase(R, m) : FLIGHT_PHASE.NONE;
+    const a = phase !== FLIGHT_PHASE.NONE ? activeOf(R, m, m.actSlot) : null;
+    const clips = a ? a.clips : null;
+    if (!clips) { animator.setAir(null, 0, false); return; }
+    const t = m.actDur > 0 ? m.actT / m.actDur : 1;
+    const share = R.climbShare;
+    if (phase === FLIGHT_PHASE.TAKE_OFF) animator.setAir(clips.takeOff, clamp(t / share, 0, 1), false);
+    else if (phase === FLIGHT_PHASE.LAND) animator.setAir(clips.land, clamp((t - (1 - share)) / share, 0, 1), false);
+    else animator.setAir(clips.fly, m.actT - share * m.actDur, true);
   }
 
   /** [C57] Arm state -> animator; far / off-screen mechs recompute every N-th frame (the time gathered is not lost) */
@@ -534,6 +715,7 @@ export class MechsView {
     if (this.animators[s]) this.animators[s].dispose();
     this.animators[s] = null;
     const old = this.models[s];
+    this.restoreCloak(s);   // [C86 review] its own materials back first (else dispose() would free the shared cloak ones)
     if (old) { old.root.removeFromParent(); old.dispose(); }
     this.models[s] = null;
     this.trackers[s][0].reset(); this.trackers[s][1].reset();
@@ -550,8 +732,38 @@ export class MechsView {
 
   /** [C67] Seconds of a lift ride (team deathmatch rules; 1 outside it - nobody rides then) */
   get liftSeconds() {
-    const s = this.sim.match?.tdm?.liftSeconds;
+    const s = this.sim.match?.tdm?.liftSeconds ?? this.sim.defense?.lift?.liftSeconds;   // [C76] + Defense bunker lift
     return s > 0 ? s : 1;
+  }
+
+  /**
+   * [C76] Defense bunker lift (C75): mech of slot s waits in the queue for a bay (dead, not riding, queued) - not drawn,
+   * like mechShown of team deathmatch. Its wreck stays until the respawn delay is over (data/defense.json respawn): the
+   * host queues it only then, a network client's mirror never clears `queued` (not in the snapshot), so the delay decides
+   * there (deathTime grows while the wreck is drawn and stays once hidden). No death yet this round = round start:
+   * everybody waits for the first ride.
+   */
+  /**
+   * [C76] Defense lift stopped by the round's end (defense.js steps the bays only while the round runs): a mech caught
+   * mid-ride is drawn at the floor, not hanging in the shaft under the end card (also BunkerView, ArenaView eye)
+   */
+  get liftStopped() {
+    const sim = this.sim;
+    return !sim.reinforce && !!sim.defense?.lift && sim.phase !== PHASE.PLAYING;
+  }
+
+  liftWaiting(s, m) {
+    const sim = this.sim;
+    const L = sim.defense?.lift;
+    if (!L || m.alive || m.arriving > 0 || L.queued[this.slots[s]] !== 1) return false;
+    // C78 "respawn only between waves": the wreck stays until the break (the host queues it only then; the client's
+    // mirror would otherwise hide it after the plain delay) - the same on both
+    if (respawnWaitsForBreak(sim, this.slots[s])) return false;
+    const fell = this.deathTime[s];
+    if (fell === 0 && !(m.stats.deaths > 0)) return true;
+    const r = sim.world.defense?.respawn;
+    const delay = r ? Math.min(r.base + r.perDeath * Math.max(0, (m.stats.deaths ?? 1) - 1), r.max) : 0;
+    return fell >= delay;
   }
 
   /** dt = frame seconds, alpha = interpolation between the previous and the current tick */
@@ -562,6 +774,10 @@ export class MechsView {
     const perMech = this.boxes.length;
     const swingMax = c.legSwingDeg * DEG_TO_RAD;
     const frozen = sim.phase !== PHASE.PLAYING;   // [C21] ArenaView passes alpha 1 then (no tick to interpolate to)
+    // [C86] the enemy cloak shimmer (one shared material: one opacity per frame)
+    const V = ACTIVE_VIEW;
+    this.cloakTime += dt;
+    this.cloakEnemy.opacity = lerp(V.shimmerMin, V.shimmerMax, 0.5 + 0.5 * Math.sin(this.cloakTime * V.shimmerHz * 2 * Math.PI));
     // [C18] lowest graphics: cosmetics of far mechs are hidden (distance from the own mech; no own mech = all shown)
     const own = sim.mechs[sim.playerIndex];
     const hideFar = !!own && this.cosmeticLibrary !== null && effectScale() < COSMETICS_VIEW.hideFarBelowEffectScale;
@@ -581,25 +797,32 @@ export class MechsView {
       // [C67] team deathmatch: not drawn before its first ride of the round (it waits below ground); while riding it rises
       // from below ground to the floor (the platform of C68 BunkerView goes with it)
       if (!mechShown(sim, this.slots[s])) { this.hideSlot(s); continue; }
+      if (this.liftWaiting(s, m)) { this.hideSlot(s); continue; }   // [C76] Defense: waits below for a bay
       if (m.def !== this.slotDef[s]) this.changeLoadout(s, m);   // [C67] a respawn in another loadout: its model
       const riding = m.arriving > 0;
       // [C68] + the ground under the mech (sunken bunker floor / ramp, barriers.js groundAt; 0 elsewhere) and the ride
       // starts BUNKER_VIEW.shaftDepth under the floor (the shaft model of BunkerView)
-      const liftY = groundAt(sim.world.arena, x, z)
-        + (riding ? -BUNKER_VIEW.shaftDepth * clamp(m.arriving / this.liftSeconds, 0, 1) : 0);
+      // [C86] + the height over the ground (a jump, a roof; activeAbilities.js mech.alt)
+      const liftY = groundAt(sim.world.arena, x, z) + lerp(m.prevAlt, m.alt, alpha)
+        + (riding && !this.liftStopped ? -BUNKER_VIEW.shaftDepth * clamp(m.arriving / this.liftSeconds, 0, 1) : 0);
+      // [C86] a jump / charge / fall moves the mech, not its legs: no steps
+      const airborne = m.actMove !== ACT_MOVE.NONE || m.vy !== 0;
       if (riding) {
         this.deathTime[s] = 0;
       } else if (m.alive) {
         this.deathTime[s] = 0;
         // walking and side-stepping both swing the legs; [C21] round over (the sim stands still, speeds frozen): no
         // walking in place
-        const speed = frozen ? 0 : Math.hypot(m.speed, m.strafeSpeed);
+        const speed = frozen || airborne ? 0 : Math.hypot(m.speed, m.strafeSpeed);
         this.phase[s] += (speed * dt * Math.PI) / c.stepLength;
         swing = Math.sin(this.phase[s]) * swingMax * clamp(speed / c.swingSpeedRef, 0, 1);
       } else {
         this.deathTime[s] += dt;
-        const t = clamp(this.deathTime[s] / c.fallSeconds, 0, 1);
-        fall = t * t * (3 - 2 * t);   // smoothstep
+        // [C84] hover legs: hover_death drops the mech (no tip-over / sink of the whole model on top of it)
+        if (!this.isHoverSlot(s)) {
+          const t = clamp(this.deathTime[s] / c.fallSeconds, 0, 1);
+          fall = t * t * (3 - 2 * t);   // smoothstep
+        }
       }
 
       const fBase = s * this.partCount;
@@ -611,11 +834,13 @@ export class MechsView {
           else model.setCosmeticsVisible((x - own.x) * (x - own.x) + (z - own.z) * (z - own.z) <= this.hideFar2);
         }
         // [C57] signed speed for the walk / run clips (side steps count; backwards plays the walk backwards)
-        const moveSpeed = frozen || !m.alive ? 0 : (m.speed < 0 ? -1 : 1) * Math.hypot(m.speed, m.strafeSpeed);
+        const moveSpeed = frozen || !m.alive || airborne ? 0 : (m.speed < 0 ? -1 : 1) * Math.hypot(m.speed, m.strafeSpeed);
         model.root.visible = true;   // [C67] shown again after hideSlot
         this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt, alpha, moveSpeed, liftY);
+        this.applyCloak(s, model, this.cloakDrawOf(m));   // [C86] after poseModel (it may have set damage materials)
         continue;
       }
+      if (this.cloakDrawOf(m) === CLOAK_DRAW.ENEMY) { this.hideSlot(s); continue; }   // [C86] box mode: a hidden enemy is not drawn
 
       const root = _frames[FRAME.ROOT];
       root.makeRotationY(legYaw);
@@ -741,7 +966,35 @@ export class MechsView {
     }
   }
 
+  /**
+   * [C95 QA] Once every slot's model type has loaded: creates the models of the slots not drawn yet (campaign groups
+   * waiting offstage for a trigger, team deathmatch mechs before their ride) and compiles their shaders, shown for the
+   * compile only - a later spawn does not stall the frame (QA: 3 FPS at Z1's first ambush). ArenaView.draw calls it every
+   * frame until done (cheap check, no allocation).
+   */
+  compileHidden(renderer, camera) {
+    if (this.hiddenCompiled || !this.library) return;
+    for (let s = 0; s < this.slots.length; s++) {
+      const k = this.modelKeys[s];
+      if (k && !this.models[s] && !this.library.hasMech(k)) return;   // still loading
+    }
+    this.hiddenCompiled = true;
+    const fresh = [];   // once
+    for (let s = 0; s < this.slots.length; s++) {
+      if (this.models[s] || !this.modelKeys[s]) continue;
+      const model = this.modelFor(s);
+      if (model) { model.root.visible = true; fresh.push(model); }
+    }
+    if (fresh.length === 0) return;
+    try { renderer.compile(this.scene, camera); } catch (err) { console.warn('[MechsView] compile:', err); } finally {
+      for (const model of fresh) model.root.visible = false;   // update() shows the ones drawn
+    }
+  }
+
   dispose() {
+    for (let s = 0; s < this.slots.length; s++) this.restoreCloak(s);   // [C86] the models' own materials back first
+    this.cloakAlly.dispose();
+    this.cloakEnemy.dispose();
     this.clearModelDebris();
     for (let s = 0; s < this.animators.length; s++) { this.animators[s]?.dispose(); this.animators[s] = null; }   // [C57]
     for (let s = 0; s < this.models.length; s++) { this.models[s]?.dispose(); this.models[s] = null; }

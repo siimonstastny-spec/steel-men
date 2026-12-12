@@ -7,6 +7,9 @@
 // Block C7c: own shots predicted by ClientPredictor become FIRE events at once (muzzle flash, recoil, sound); the
 // host's FIRE of the same arm close to that tick (NET_PREDICT.shotMatchTicks) is dropped, an unmatched one plays
 // late as before (a shot the prediction missed).
+// [C85 fix] Own torso / legs slot shots (ClientPredictor shot index < 0) become AUX_FIRE events at once the same way;
+// the host's matching AUX_FIRE is not dropped but passed on with EV_FLAG.SHOWN (it alone knows the ray end and the
+// shell's flight time / landing point: views draw those, the muzzle sparks and the sound are skipped).
 // Pure (no three.js, DOM or clock).
 //
 //   const mirror = new NetMirror({ balance, arena, match, rules, me, seed });   // seed = start payload's (C45)
@@ -16,14 +19,19 @@
 //   mirror.onBeforeReset = (sim) => ...   // [C26] last look at a round before the host's next round resets the mirror
 
 import { ArenaSim, PHASE, RESULT } from '../sim/ArenaSim.js';
-import { EV } from '../sim/events.js';
+import { EV, EV_FLAG } from '../sim/events.js';
+import { auxWeaponOf } from '../sim/auxWeapons.js';   // [C85 fix] predicted slot shots
 import { seedFrom } from '../sim/Rng.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';
+import { mirrorDefenseLift } from '../sim/defenseLift.js';   // [C75]
 import { mirrorReinforce } from '../sim/reinforce.js';   // [C67] team deathmatch
+import { mirrorCrystals } from '../sim/crystals.js';         // [C74] points, crystals
+import { mirrorStructures } from '../sim/structures.js';     // [C74] structures (boxes join the mirror's obstacles)
+import { mirrorUpgrades } from '../sim/upgrades.js';         // [C78] own upgrade levels, levels open
 import { createInterpState } from './ClientSession.js';
-import { ClientPredictor } from './ClientPredictor.js';
-import { applyMechExtras, quantizeCommand } from './protocol.js';
+import { ClientPredictor, auxShotIndex, auxSlotOfShot } from './ClientPredictor.js';
+import { applyAuxSlots, applyMechExtras, applyActive, quantizeCommand } from './protocol.js';
 import { NET_PREDICT } from '../config/net.js';
 
 export class NetMirror {
@@ -117,6 +125,12 @@ export class NetMirror {
     if (!snap) return newRound;
     if (client.snapshotSeq !== this.seq) {
       this.seq = client.snapshotSeq;
+      // [C74] the snapshot's structures first: the replay runs against the boxes of the snapshot's tick (a wall built or
+      // demolished at S blocks / frees the own mech in the replay of S+1.. as on the host)
+      const b = snap.defense.present ? snap.defense.build : null;
+      if (sim.structures && b && b.present) mirrorStructures(sim, b);
+      // [C78] own upgrade levels before the replay too (the predicted copy cools / fires with the host's factors)
+      if (sim.upgrades && b && b.present) mirrorUpgrades(sim, b, this.predictor.mech);
       this.predictor.reconcile(snap, client);
       this.#applyRound(snap);
     }
@@ -136,6 +150,7 @@ export class NetMirror {
         m.legYaw = m.prevLegYaw = o.legYaw; m.twist = m.prevTwist = o.twist; m.pitch = m.prevPitch = o.pitch;
         m.speed = o.speed; m.strafeSpeed = o.strafeSpeed;
         applyDiscrete(o.snap, m);
+        m.alt = m.prevAlt = o.alt;   // [C86] interpolated height over the ground (after applyActive's snapshot value)
       }
       this.#applyProjectiles(interp);
       if (sim.monsters) this.#applyMonsters(interp);
@@ -183,16 +198,19 @@ export class NetMirror {
     def.spawned = d.spawned; def.killed = d.killed; def.killedTotal = d.killedTotal;
     def.alive = d.alive; def.bossAlive = d.bossAlive;
     def.openPortals = d.openPortals; def.openMask = d.openMask | 0;   // [C24] same int as the host's (bit p = portal p)
+    def.readyMask = d.readyMask; def.readyHumans = d.readyHumans;     // [C79] 'ready' of the first countdown (HUD)
     core.hp = d.coreHp; core.alive = d.coreAlive; core.hitTick = d.coreHitTick; core.destroyedTick = d.coreDestroyedTick;
     const n = Math.min(sim.mechs.length, d.mechCount);
     for (let i = 0; i < n && i < def.respawnTick.length; i++) def.respawnTick[i] = d.respawnTick[i];
     for (let i = 0; i < n; i++) {
       const from = d.mech[i], m = sim.mechs[i], to = m.stats;
+      m.protect = from.protect;
+      if (!from.statsPresent) continue;   // [C78 QA] others' stats only at the statsDue cadence (protocol v18)
       to.monsterKills = from.monsterKills; to.bossKills = from.bossKills; to.monsterDamage = from.monsterDamage;
       to.monsterXp = from.monsterXp; to.monsterCredits = from.monsterCredits; to.deaths = from.deaths;
       to.monsterKillsMelee = from.monsterKillsMelee;   // [C33] (protocol v10)
-      m.protect = from.protect;
     }
+    mirrorDefenseLift(sim, d);   // [C75] rides / bays of the defenders' bunker lift (protocol v17)
     const own = sim.player.stats;
     if (own.monsterKillsByType) {
       const nt = Math.min(d.typeCount, own.monsterKillsByType.length);
@@ -202,6 +220,8 @@ export class NetMirror {
       const nr = Math.min(d.tierCount, own.monsterKillsByTier.length);
       for (let i = 0; i < nr; i++) own.monsterKillsByTier[i] = d.killsByTier[i];
     }
+    // [C74] own points, crystals (structures: before the predictor's replay, update())
+    if (d.build.present && sim.crystals) mirrorCrystals(sim, d.build);
   }
 
   /**
@@ -277,8 +297,14 @@ export class NetMirror {
 
   /** A predicted own shot -> FIRE event now + a pending record for the host's confirmation */
   #pushShot(arm, tick, x, y, z) {
-    const e = this.sim.events.push(EV.FIRE, arm, this.me, 0, x, y, z);
+    const slot = auxSlotOfShot(arm);   // [C85 fix] < 0 = an arm; else a torso / legs slot shot -> AUX_FIRE
+    const e = slot < 0 ? this.sim.events.push(EV.FIRE, arm, this.me, 0, x, y, z)
+      : this.sim.events.push(EV.AUX_FIRE, slot, this.me, 0, x, y, z);
     if (!e) return false;   // buffer full: next frame
+    if (slot >= 0) {   // c / u / v (ray end, flight time): only the host's event knows them
+      e.d = auxWeaponOf(this.sim.player, slot)?.behavior ?? 0;
+      e.f = EV_FLAG.PREDICTED;
+    }
     this.shotStats.predicted++;
     const q = this.pendArm.length;
     if (this.pendCount >= q) this.#removePending(0);   // full: the oldest is forgotten
@@ -322,9 +348,12 @@ export class NetMirror {
 
   #pushEvent(src) {
     if (src.type === EV.FIRE && src.b === this.me && this.#confirmShot(src.a, src.tick)) return true;   // shown already
+    // [C85 fix] the own slot shot shown by the prediction: passed on marked SHOWN (ray end / shell flight only)
+    // (matched only once the event is in: a full buffer retries next frame with the pending record intact)
     const e = this.sim.events.push(src.type, src.a, src.b, src.c, src.x, src.y, src.z);
     if (!e) return false;   // buffer full: the rest stays queued for the next frame
-    e.d = src.d; e.u = src.u; e.v = src.v; e.f = src.f;
+    const shown = src.type === EV.AUX_FIRE && src.b === this.me && this.#confirmShot(auxShotIndex(src.a), src.tick);
+    e.d = src.d; e.u = src.u; e.v = src.v; e.f = shown ? src.f | EV_FLAG.SHOWN : src.f;
     if (src.type === EV.MONSTER_SPAWN || src.type === EV.HIT_MONSTER) this.#monsterEvent(src);
     // ROUND_END.a is the host's result (mech 0's side): sounds and HUD need the own team's
     if (src.type === EV.ROUND_END) e.a = src.b === this.myTeam ? RESULT.WIN : RESULT.LOSE;
@@ -345,6 +374,9 @@ function applyDiscrete(s, m) {
   m.overheated = s.overheated;
   m.sprinting = s.sprinting;
   m.servicing = s.servicing === true;   // [C60] service at the building (protocol v14, M_SERVICING): sparks, HUD
+  // [C74] building / repairing (M_WORKING): other mechs only know "working" (1); the own mech's kind and slot come
+  // from the predictor (writeTo, after this)
+  if (!s.working) { m.work = 0; m.workSlot = -1; } else if (!(m.work > 0)) m.work = 1;
   m.heat = s.heat;
   m.mobility = s.mobility;
   m.turnShare = s.turnShare;
@@ -374,4 +406,6 @@ function applyDiscrete(s, m) {
   m.killer = s.killer;
   m.lastHitTick = s.lastHitTick;
   applyMechExtras(s, m);
+  applyAuxSlots(s, m);   // [C85] torso / legs slots (HUD: ammo, cooldown, volley; view: firedTick)
+  applyActive(s, m);     // [C86] height, running jump / charge, cloak (view, HUD; the own mech: the predictor's after)
 }

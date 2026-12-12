@@ -21,9 +21,12 @@ import { energyShift, glassArmLabelHalf, glassTextScale, shieldShift } from './h
 import { openPortalMask, portalIsOpen } from '../portalState.js';   // [C25] Defense portals on the sonar
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK } from '../../sim/lock.js';
-import { MONSTER_LOCK } from '../../sim/monsterRef.js';
+import { MONSTER_LOCK, VEHICLE_LOCK, isVehicleRef } from '../../sim/monsterRef.js';
+import { VEHICLE_HUD } from '../../config.js';   // [C95] vehicle contacts on the sonar
+import { CONTACT_HUD } from '../../config.js';   // [C97] aircraft triangles, neutral contacts
 import { el } from '../dom.js';
-import { litOf } from './hudValues.js';
+import { litOf, shieldReadout, shieldTopOf } from './hudValues.js';
+import { drawEnergyIcon, energyIconPos, ENERGY_ICON_COUNT } from './energyIcons.js';   // [C81] corner icons
 import { isArmBroken, PART_STATE_BROKEN, weaponLostKey } from '../armState.js';   // [C60] Defense: broken arm != shot off
 
 const TAU = Math.PI * 2;
@@ -74,7 +77,12 @@ export class GlassHud {
     }
     this.schem = { minX, maxX, maxY };
     const capCurve = sim.world.energy.shieldCapacity;
-    this.shieldTop = sim.world.shield.max * Math.max(capCurve[0], 1, capCurve[1]);
+    // [C83] reactor shield top + the mech's full part / area shield; shieldOut = shieldReadout result (no allocation)
+    // shieldDef: the def it was computed for - a TDM loadout change (reinforce.js applyChoice) swaps p.def: update() recomputes
+    this.reactorTop = sim.world.shield.max * Math.max(capCurve[0], 1, capCurve[1]);
+    this.shieldTop = shieldTopOf(this.reactorTop, p);
+    this.shieldDef = p.def;
+    this.shieldOut = { value: 0, max: 0 };
 
     this.canvas = el('canvas', 'smc-glass smc-own', parent);   // smc-own: hidden while spectating (arenaStyles)
     Object.assign(this.canvas.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', pointerEvents: 'none' });
@@ -375,7 +383,8 @@ export class GlassHud {
     let d = this.dirty;
     const heat = litOf(p.heat / sim.world.heat.max, g.heat.segs);
     if (heat !== v.heat || p.overheated !== v.hot) { v.heat = heat; v.hot = p.overheated; d = true; }
-    const sh = litOf(p.shield / this.shieldTop, g.shieldSegs ?? g.heat.segs);   // [C37] Venus: three shield arcs
+    if (p.def !== this.shieldDef) { this.shieldDef = p.def; this.shieldTop = shieldTopOf(this.reactorTop, p); }   // [C83]
+    const sh = litOf(shieldReadout(p, this.shieldOut).value / this.shieldTop, g.shieldSegs ?? g.heat.segs);   // [C37] Venus: three shield arcs
     if (sh !== v.sh) { v.sh = sh; d = true; }
     if (this.extraDirty(p)) d = true;
     const target = aim.energy;
@@ -472,16 +481,81 @@ export class GlassHud {
       const portals = sim.world.defense?.portals;
       if (portals) sig = (sig + (openPortalMask(sim, portals.length) + 1) * SIG_F) % SIG_MOD;
     }
+    return this.vehicleSignature(sig, cos, sin, scale, locked);
+  }
+
+  /** [C95] Campaign vehicles mixed into a radar signature (positions quantised by `scale`, side, lock) */
+  vehicleSignature(sig, cos, sin, scale, locked) {
+    const sim = this.sim, p = sim.player;
+    const veh = sim.vehicles;
+    if (!veh) return sig;
+    for (let i = 0; i < veh.list.length; i++) {
+      const o = veh.list[i];
+      if (!o.alive || o.offstage) continue;
+      const dx = o.x - p.x, dz = o.z - p.z;
+      const rx = Math.round((dx * cos - dz * sin) * scale), fy = Math.round((-dx * sin - dz * cos) * scale);
+      sig = (sig + ((rx * SIG_X) ^ (fy * SIG_Y) ^ ((i + 1) * SIG_F)) + (VEHICLE_LOCK + i === locked ? SIG_F : 0) + o.team) % SIG_MOD;
+    }
     return sig;
   }
 
-  /** Lock box over the locked mech / monster marker (every frame, a transform only when it moved by a pixel) */
+  /**
+   * [C95] Campaign vehicles as the profile's contacts (this.contact: circle / square / diamond), VEHICLE_HUD.radarSize x
+   * the mech dot; hostile = enemy colour, own side = friend colour, [C97] neutral side = CONTACT_HUD.neutral; [C97] an
+   * aircraft = a triangle (airContact, every profile); the locked one ringed
+   */
+  drawVehicleContacts(x, y, r, cos, sin, scale, dr, friend, enemy, locked) {
+    const sim = this.sim, p = sim.player;
+    const veh = sim.vehicles;
+    if (!veh) return;
+    const size = dr * VEHICLE_HUD.radarSize;
+    const air = dr * CONTACT_HUD.airSize;
+    for (let i = 0; i < veh.list.length; i++) {
+      const o = veh.list[i];
+      if (!o.alive || o.offstage) continue;
+      const color = o.neutral ? CONTACT_HUD.neutral : o.team !== p.team ? enemy : friend;
+      if (o.air) this.airContact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, air, color, VEHICLE_LOCK + i === locked);
+      else this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, size, color, VEHICLE_LOCK + i === locked);
+    }
+  }
+
+  /** [C97] Mech contact colour: own side = friend, neutral side (sides.js) = CONTACT_HUD.neutral, else enemy */
+  mechColor(o, friend, enemy) {
+    return o.neutral === true ? CONTACT_HUD.neutral : o.team === this.sim.player.team ? friend : enemy;
+  }
+
+  /** [C97] An aircraft contact: a triangle pointing up (half height `size`), a larger outline triangle when locked */
+  airContact(x, y, r, dx, dz, cos, sin, scale, size, color, ring) {
+    const ctx = this.ctx;
+    this.sonarPoint(dx, dz, cos, sin, scale, r);
+    const px = x + this.sx, py = y - this.sy;
+    this.trianglePath(px, py, size);
+    ctx.fillStyle = color;
+    ctx.fill();
+    if (ring) {
+      this.trianglePath(px, py, size * 2);
+      this.stroke(this.cfg.red ?? this.cfg.target, this.cfg.line);
+    }
+  }
+
+  /** [C97] Path of an upward triangle centred at (px, py), half height s */
+  trianglePath(px, py, s) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(px, py - s);
+    ctx.lineTo(px - s * 0.85, py + s * 0.6);
+    ctx.lineTo(px + s * 0.85, py + s * 0.6);
+    ctx.closePath();
+  }
+
+  /** Lock box over the locked mech / monster / [C95] vehicle marker (every frame, a transform only when it moved by a pixel) */
   updateLock(p, markers) {
     const v = this.v;
     let on = false, x = 0, y = 0;
     if (markers && p.lockState !== LOCK.NONE && p.lockTarget >= 0) {
+      const vi = isVehicleRef(p.lockTarget) ? p.lockTarget - VEHICLE_LOCK : -1;
       const i = p.lockTarget >= MONSTER_LOCK ? this.sim.mechs.length : p.lockTarget;
-      const mk = markers[i];
+      const mk = vi >= 0 ? markers.vehicles?.[vi] : markers[i];
       if (mk && mk.on) { on = true; x = Math.round(mk.x); y = Math.round(mk.y); }
     }
     const st = on ? p.lockState : -1;
@@ -631,6 +705,8 @@ export class GlassHud {
     ctx.moveTo(x, y - z * TRI_APEX); ctx.lineTo(x + z / 2, y + z * TRI_BASE); ctx.lineTo(x - z / 2, y + z * TRI_BASE);
     ctx.closePath();
     this.stroke(glow, g.line);
+    this.triCorners();
+    this.drawEnergyIcons(T.icon, glow);   // [C81] under the dot / knob
     const en = this.sim.player.energy;
     const pt = this.pt ??= { x: 0, y: 0 };
     this.triPoint(en.shield, en.weapons, en.move, pt);
@@ -643,6 +719,23 @@ export class GlassHud {
     ctx.arc(pt.x, pt.y, z * T.knob, 0, TAU);
     this.stroke(COCKPIT_SCREENS.triKnob, g.line);
     this.label(`${v.ps} · ${v.pw} · ${v.pm}`, x, T.labelY, g.smallFont, glow);
+  }
+
+  /**
+   * [C81] Icons of the energy split (shield / arm / leg, energyIcons.js) by the corners of this.tc (call triCorners()
+   * first): each `I.gap` + half its size from its corner in the direction I.deg[i]; with reach > 0 (Venus core) from
+   * (ox, oy) by reach + gap + half the size instead. The size follows the text factor (tcomp) like the labels.
+   */
+  drawEnergyIcons(I, glow, reach = 0, ox = 0, oy = 0) {
+    const g = this.cfg, E = g.energyIcon, tc = this.tc;
+    const p = this.iconPt ??= { x: 0, y: 0 };
+    const size = I.size * this.tcomp, dist = reach + I.gap + size / 2;
+    for (let i = 0; i < ENERGY_ICON_COUNT; i++) {
+      const ax = reach > 0 ? ox : i === 0 ? tc.ax : i === 1 ? tc.bx : tc.cx;
+      const ay = reach > 0 ? oy : i === 0 ? tc.ay : i === 1 ? tc.by : tc.cy;
+      energyIconPos(ax, ay, I.deg[i], dist, p);
+      drawEnergyIcon(this.ctx, i, p.x, p.y, size, glow, E.line, g.rimColor, E.rim);
+    }
   }
 
   drawSonar(torsoYaw, glow) {
@@ -686,8 +779,9 @@ export class GlassHud {
       if (i === sim.playerIndex) continue;
       const o = sim.mechs[i];
       if (!o.alive) continue;
-      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, o.team === p.team ? glow : g.red, i === locked);
+      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, this.mechColor(o, glow, g.red), i === locked);   // [C97] neutral
     }
+    this.drawVehicleContacts(x, y, r, cos, sin, scale, dr, glow, g.red, locked);   // [C95]
     const pool = sim.projectiles;
     for (let i = 0; i < pool.count; i++) {
       const pr = pool.list[i];

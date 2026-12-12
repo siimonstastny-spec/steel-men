@@ -82,6 +82,7 @@ function nearestEnemy(sim, t) {
   for (let i = 0; i < mechs.length; i++) {
     const m = mechs[i];
     if (!m.alive || m.team === t.team) continue;
+    if (m.cloaked === true && m.revealed !== true) continue;   // [C86] a cloaked mech (activeAbilities.js hiddenFrom)
     const dx = m.x - t.x, dz = m.z - t.z;
     const d = dx * dx + dz * dz;
     if (d < bestD) { bestD = d; best = m; }
@@ -106,7 +107,7 @@ function stepTurret(sim, t, dt) {
   muzzle.x = t.x - t.aimSin * shape.muzzleForward;
   muzzle.y = shape.muzzleHeight;
   muzzle.z = t.z - t.aimCos * shape.muzzleForward;
-  const chestY = sim.rules.mech.height * sim.rules.sim.turretAimHeight;
+  const chestY = sim.rules.mech.height * sim.rules.sim.turretAimHeight + p.alt;   // [C86] + its height (a jump, a roof)
   // line of sight to the mech's chest through the static world only
   const ax = p.x - muzzle.x, ay = chestY - muzzle.y, az = p.z - muzzle.z;
   const len = Math.sqrt(ax * ax + ay * ay + az * az);

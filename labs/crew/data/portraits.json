@@ -1,0 +1,26 @@
+{
+  "_comment": "STEEL MEN: Crew pilot portraits (block C87). Neutral (no faction colours). Order of items = order in the picker. items[]: id (unique, also against data/cosmetics.json item ids: cosmetic portraits share profile.cosmetics.owned with the mech cosmetics; i18n portrait.<id>.name), gender m | f (the campaign mercenary picks the gender first, then the portrait: voices), image (path from the project root, 320x400 JPG 4:5; made by docs/campaign/portraits/finalize.ps1), set base (always owned) | cosmetic (owned through the cosmetics shop, survives a pilot reset, travels in the transfer code), price { currency: free | premium, amount } like data/cosmetics.json (premium = real money later, shown as Soon; a base item ignores it), tags. [C91] set campaign = earned in the mercenary campaign (never bought, no price): campaign = the chapter id of data/campaign.json whose end gives it, or finale (= data/campaign.json finale.reward); owned through profile.campaign.rewards, shown locked as 'Campaign: <chapter>'. Their images stay in data/image/characters/ (the campaign's character portraits, npc_*; Tesa and Oren are no rewards). defaults[slot] = the portrait a pilot of that slot gets when it has none / an unknown one (deterministic, never random); a missing entry = the base portrait at the slot's index.",
+  "version": 1,
+  "defaults": ["merc_m1", "merc_f1"],
+  "items": [
+    { "id": "merc_m1", "gender": "m", "image": "data/image/portraits/merc_m1.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["veteran"] },
+    { "id": "merc_m2", "gender": "m", "image": "data/image/portraits/merc_m2.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["hotshot"] },
+    { "id": "merc_m3", "gender": "m", "image": "data/image/portraits/merc_m3.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["professional"] },
+    { "id": "merc_m4", "gender": "m", "image": "data/image/portraits/merc_m4.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["killer"] },
+    { "id": "merc_m5", "gender": "m", "image": "data/image/portraits/merc_m5.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["drifter"] },
+    { "id": "merc_f1", "gender": "f", "image": "data/image/portraits/merc_f1.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["sharp"] },
+    { "id": "merc_f2", "gender": "f", "image": "data/image/portraits/merc_f2.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["veteran"] },
+    { "id": "merc_f3", "gender": "f", "image": "data/image/portraits/merc_f3.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["bold"] },
+    { "id": "merc_f4", "gender": "f", "image": "data/image/portraits/merc_f4.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["cyborg"] },
+    { "id": "merc_f5", "gender": "f", "image": "data/image/portraits/merc_f5.jpg", "set": "base", "price": { "currency": "free", "amount": 0 }, "tags": ["commander"] },
+    { "id": "merc_x_m1", "gender": "m", "image": "data/image/portraits/merc_x_m1.jpg", "set": "cosmetic", "price": { "currency": "free", "amount": 0 }, "tags": ["survivor"] },
+    { "id": "merc_x_m2", "gender": "m", "image": "data/image/portraits/merc_x_m2.jpg", "set": "cosmetic", "price": { "currency": "free", "amount": 0 }, "tags": ["brawler"] },
+    { "id": "merc_x_f1", "gender": "f", "image": "data/image/portraits/merc_x_f1.jpg", "set": "cosmetic", "price": { "currency": "free", "amount": 0 }, "tags": ["desert"] },
+    { "id": "merc_x_f2", "gender": "f", "image": "data/image/portraits/merc_x_f2.jpg", "set": "cosmetic", "price": { "currency": "free", "amount": 0 }, "tags": ["offduty"] },
+    { "id": "npc_wendt", "gender": "f", "image": "data/image/characters/npc_wendt.jpg", "set": "campaign", "campaign": "earth", "tags": ["colonel"] },
+    { "id": "npc_dral", "gender": "m", "image": "data/image/characters/npc_dral.jpg", "set": "campaign", "campaign": "mars", "tags": ["aide"] },
+    { "id": "npc_kolar", "gender": "m", "image": "data/image/characters/npc_kolar.jpg", "set": "campaign", "campaign": "mercury", "tags": ["cleaner"] },
+    { "id": "npc_mion", "gender": "f", "image": "data/image/characters/npc_mion.jpg", "set": "campaign", "campaign": "venus", "tags": ["captain"] },
+    { "id": "npc_kowacz", "gender": "m", "image": "data/image/characters/npc_kowacz.jpg", "set": "campaign", "campaign": "finale", "tags": ["rival"] }
+  ]
+}

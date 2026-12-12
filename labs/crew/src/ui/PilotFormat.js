@@ -7,6 +7,7 @@ import { esc, tr } from './HangarFormat.js';
 import { levelFromXp } from '../progression/progression.js';   // [C15]
 import { getLanguage } from '../i18n/i18n.js';
 import { freePoints, pilotSkillState } from '../progression/skills.js';   // [C16] free skill points
+import { pilotPortraitId, portraitFaceHtml } from '../portraits/html.js';  // [C87] pilot portrait
 
 let percentFormat = null;           // { lang, format } rebuilt when the language changes
 
@@ -74,16 +75,28 @@ export function pilotLevelHtml(pilot, catalog = null, progression = null) {
       ${xpBarHtml(info.share, progression ? xpProgressText(info) : '')}`;
 }
 
-/** Inline card of a pilot: emblem, name, faction, level, XP bar (home screen) */
+/**
+ * [C87] The pilot's portrait face (src/portraits/html.js; silhouette before the data). attrs = attributes of a button around it
+ * (e.g. 'data-hg="portrait"': a tap opens the portrait picker); '' = a plain face.
+ */
+export function pilotPortraitHtml(pilot, size = 'card', attrs = '') {
+  const face = portraitFaceHtml(pilotPortraitId(pilot), { size });
+  if (!attrs) return face;
+  const label = esc(t('portrait.change'));
+  return `<button type="button" class="pt-face-btn" ${attrs} aria-label="${label}" title="${label}">${face}</button>`;
+}
+
+/** Inline card of a pilot: [C87] portrait, emblem, name, faction, level, XP bar (home screen) */
 export function pilotCardHtml(pilot, catalog = null, progression = null) {
   if (!pilot) return `<span class="pilot-card-body"><b>${t('pilot.none')}</b><small>${t('pilot.createHint')}</small></span>`;
-  return `${factionEmblem(pilot.faction, catalog)}
+  return `${pilotPortraitHtml(pilot, 'card')}${factionEmblem(pilot.faction, catalog)}
     <span class="pilot-card-body"><b>${esc(pilot.name)}</b>
       ${pilotLevelHtml(pilot, catalog, progression)}</span>`;
 }
 
-/** Small heading part of the hangar / workshop: "name · faction" of the active pilot ('' without a pilot) */
-export function pilotHeadHtml(pilot, catalog = null) {
+/** Small heading part of the hangar / workshop: [C87] portrait + "name · faction" of the active pilot ('' without a pilot);
+ *  portraitAttrs = make the portrait a button with these attributes (hangar: change the portrait) */
+export function pilotHeadHtml(pilot, catalog = null, portraitAttrs = '') {
   if (!pilot) return '';
-  return `<span class="pilot-head">${factionEmblem(pilot.faction, catalog, 'small')}<span>${esc(pilot.name)} · ${esc(pilotFactionName(pilot.faction, catalog))}</span></span>`;
+  return `<span class="pilot-head">${pilotPortraitHtml(pilot, 'head', portraitAttrs)}${factionEmblem(pilot.faction, catalog, 'small')}<span>${esc(pilot.name)} · ${esc(pilotFactionName(pilot.faction, catalog))}</span></span>`;
 }

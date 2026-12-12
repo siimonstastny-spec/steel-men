@@ -11,7 +11,7 @@ export * from './config/profile.js';
 export * from './config/touch.js';   // [C3] touch fire gesture + hint
 export * from './config/models.js';  // [C2M] RTS model catalog paths, team paint, model quality
 export * from './config/net.js';     // [C7] P2P transport, lobby, protocol quantisation
-export * from './config/loadout.js'; // [C6] workshop, hangar, missions
+export * from './config/loadout.js'; // [C6] workshop, hangar ([C90] missions removed)
 export * from './config/boot.js';    // [C9] cockpit systems start (loading) and shutdown
 export * from './config/cockpit.js'; // [C10] cockpit parts, screens, own arms
 export * from './config/pilots.js';  // [C14] pilot slots, names, pilot screens
@@ -26,3 +26,12 @@ export { LENS } from './config/lens.js';            // [C64] curved screen edges
 export { REAR_VIEW } from './config/rearView.js';   // [C65] rear camera
 export * from './config/tdm.js';     // [C67] team deathmatch: lift view, reinforcement HUD, respawn screen
 export * from './config/bunker.js';  // [C68] team bunker look (shaft depth, barrier, stencil)
+export * from './config/auxWeapons.js'; // [C85] torso / legs weapons (slots Q / E): input, HUD, muzzles
+export * from './config/activeAbilities.js'; // [C86] active part abilities (jetpack, hop, charge, cloak, detection)
+export * from './config/weaponFx.js'; // [C88] weapon effects from the RTS GLB models (src/view/fx)
+export * from './config/portraits.js'; // [C87] pilot portraits (data, sizes, limits)
+export * from './config/campaign.js'; // [C91] mercenary campaign (data, save, effects)
+export * from './config/campaignUi.js'; // [C93] campaign radio, choice screen, cutscenes
+export * from './config/onFoot.js'; // [C94] on-foot player (view, controls)
+export * from './config/vehicles.js'; // [C95] RTS ground vehicles (models, view, HUD)
+export * from './config/aircraft.js'; // [C97] RTS aircraft (models, view, HUD)

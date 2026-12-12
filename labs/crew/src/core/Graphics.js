@@ -243,6 +243,21 @@ export function effectCount(n, min = 0) {
   return Math.max(min, Math.round(n * render.effectScale));
 }
 
+/**
+ * [C88] Weapon effect tier of the effect density in effect (GRAPHICS.weaponFx): 'glb' = the RTS effect models
+ * (src/view/fx/**), 'simple' = boxes and sparks (minimal). Live: listen with onGraphicsChange.
+ */
+export function weaponFxTier() {
+  ensureRender();
+  return GRAPHICS.weaponFx?.[render.effectDensity] === 'glb' ? 'glb' : 'simple';
+}
+
+/** [C88] effectDensity key in effect ('full' | 'reduced' | 'minimal'): limits of WEAPON_FX / WEAPON_FX_CLIPS.byDensity */
+export function effectDensity() {
+  ensureRender();
+  return render.effectDensity;
+}
+
 /** [C28] Big-map options of the effect density in effect (GRAPHICS.map[effectDensity]: ground texture, windows, backdrop...) */
 export function mapGraphics() {
   ensureRender();

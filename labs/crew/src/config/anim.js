@@ -53,6 +53,51 @@ export const ANIM_SETS = {
   standInModelSet: /^RobotParts([^/]+)\//,   // set of a stats.json standInModel path ('RobotPartsLaserSword/{side}...')
 };
 
+/**
+ * [C84] Hover legs (data/rts/stats.json parts.<Set>.legs.mobility.movementType === hoverType, e.g. PhotonJetLegs): the legs
+ * play the RTS hover_* clips (models/rts/anim/HoverClips.glb, a sync copy of RTS models/animbase/HoverClips.glb), the
+ * torso and arms stand (+ attack clips). Clip choice = copy of the RTS rule (RTS docs/notes/ab1-w4-hover-anim.md, RTS
+ * src/config.js HOVER_ANIM): measured from the DRAWN motion in the SKELETON frame (forward = skeleton +Z, side = skeleton
+ * +X = the Crew pilot's LEFT, turn + = forward towards skeleton +X = Crew turn left), so hover_strafe / hover_spin /
+ * hover_turn (RTS "right" = skeleton +X) play when a Crew mech moves / turns to the pilot's LEFT. Speeds in m/s of the
+ * arena (RTS: units/s; Crew walk 11 m/s), rates in rad/s (same as RTS). docs/notes/c84-hover-legs.md.
+ */
+export const HOVER_ANIM = {
+  clipsFile: 'models/rts/anim/HoverClips.glb',   // path from the project root (MODEL_ROOT_URL); missing = hover legs walk
+  hoverType: 'hover',          // mobility.movementType of hover legs
+  clips: {
+    idle: 'hover_idle', move: 'hover_move', back: 'hover_back',
+    strafe: 'hover_strafe', strafeLeft: 'hover_strafe_left', spin: 'hover_spin', spinLeft: 'hover_spin_left',
+    turn: 'hover_turn', turnLeft: 'hover_turn_left', hit: 'hover_hit', death: 'hover_death',
+  },
+  velocitySmooth: 0.12,  // s: low-pass time constant of the measured speed / yaw rate (RTS 0.12)
+  maxDrawnSpeed: 60,     // m/s: a drawn move faster than this is a position jump (respawn, lift, network snap): ignored (RTS 80 u/s)
+  moveOn: 1.5,           // m/s: speed above which the mech counts as moving (RTS 2.5 u/s; Crew accel 5-6 m/s2)
+  moveOff: 0.7,          // m/s: ...and below which it stops (hysteresis; RTS 1.2 u/s)
+  strafeRatio: 1,        // sideways / forward speed above which the move is a strafe (1 = beyond 45 deg, RTS 1)
+  spinOn: 0.7,           // rad/s: yaw rate that starts the turn on the spot (RTS 0.7; Crew legs 0.96 rad/s, hover x2)
+  spinOff: 0.35,         // rad/s
+  turnOn: 0.4,           // rad/s: yaw rate that turns forward flight into hover_turn (RTS 0.4)
+  turnOff: 0.2,          // rad/s
+  minHold: 0.3,          // s: a chosen leg clip is kept at least this long (no flicker on the thresholds)
+  fade: 0.25,            // s: cross-fade between the leg clips
+  hitFade: 0.1,          // s: into / out of hover_hit
+  deathFade: 0.2,        // s: into hover_death
+  fps: 30,               // frame rate of the clips (RTS blender/notes/hover-clips.md)
+  deathLandFrame: 68,    // hover_death: the mech has fallen and lies - the wreck burst comes then (deathLandTime 2.27 s)
+};
+
+/**
+ * [C84] Cockpit of a hover mech (ArenaView): no step bob - a slow hover instead, scaled by the same setting as the walk
+ * bob (settings.controls.walkBob) and the gyroscope damping. The bob frame factor (VIEW bobFrameFactor) still applies.
+ */
+export const HOVER_VIEW = {
+  bobHeight: 0.06,       // m: up / down amplitude of the camera
+  bobPeriod: 2.6,        // s: one slow rise and fall
+  rollDeg: 0.4,          // deg: slight roll amplitude (period bobPeriod x rollPeriodShare)
+  rollPeriodShare: 1.7,  // the roll runs slower than the rise and fall (not in step with it)
+};
+
 /** Names given to the extra groups of a MechModel that the clips drive (MechModel.torsoBase / torsoLean) */
 export const ANIM_NODES = {
   torsoBase: 'animTorsoBase',   // follows the pelvis (walk bob / sway), parent of model.torso

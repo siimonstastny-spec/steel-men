@@ -10,7 +10,8 @@ import {
   cleanPilotName, createPilot, getActivePilot, getPilots, getProfile, getProgress, onPilotChange, onProgressChange, reloadProfile,
   resetPilot, setActivePilot, setPilotFactions, updatePilot, updateProgress,
 } from '../src/core/Profile.js';
-import { availableTo, getPart, startKit, tierFor } from '../src/loadout/catalog.js';
+import { availableTo, getPart, startKit } from '../src/loadout/catalog.js';
+import { levelGate } from '../src/progression/progression.js';   // [C90] the start kit has no level gate
 import { validateLoadout } from '../src/loadout/loadout.js';
 import { ensureStarted, loadSlot, saveSlot } from '../src/loadout/progress.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
@@ -38,7 +39,7 @@ function loadRaw(data) {
 }
 
 async function main() {
-  const { catalog } = await loadLoadoutData({ fresh: true });
+  const { catalog, progression } = await loadLoadoutData({ fresh: true });
   const start = catalog.config.start;
   const ids = catalog.factionIds;
 
@@ -46,11 +47,11 @@ async function main() {
   section('Start kit per faction');
   for (const f of ids) {
     const kit = startKit(catalog, f);
-    const p = { initialized: false, credits: 0, tier: 1, owned: [], missions: {}, slots: [null, null, null], active: null };
+    const p = { initialized: false, credits: 0, owned: [], slots: [null, null, null], active: null };
     ensureStarted(p, catalog, f);
     const v = validateLoadout(catalog, p.active, { owned: p.owned });
     const arms = start.byFaction[f];
-    const allT1 = Object.values(arms).every((id) => tierFor(getPart(catalog, id), f) <= start.tier);
+    const allT1 = Object.values(arms).every((id) => levelGate(progression, id, f) === null);   // [C90] no level gate (was: tier 1)
     check(v.ok && p.active.faction === f && p.faction === f && p.credits === start.credits
       && p.active[start.armSlots.ranged] === arms.ranged && p.active[start.armSlots.melee] === arms.melee
       && p.active.legs === start.loadout.legs && p.active.torso === start.loadout.torso
@@ -78,8 +79,8 @@ async function main() {
     const m = getActivePilot();
     check(m && m.name === PILOT_LIMITS.migratedName && m.faction === 'Y' && m.xp === 0 && Object.keys(m.skills).length === 0
       && getPilots().active === 0 && getPilots().slots[1] === null, 'old progress -> pilot 1 (name, faction of the active loadout, xp 0)');
-    check(getProgress().credits === 777 && getProgress().tier === 2 && getProgress().missions.first_steps?.done && getProgress().owned.includes('GattlingGun.arm'),
-      'credits, tier, missions and parts are kept');
+    check(getProgress().credits === 777 && getProgress().owned.includes('GattlingGun.arm'), 'credits and parts are kept');
+    check(!('tier' in getProgress()) && !('missions' in getProgress()), '[C90] the old tier and missions are dropped');
     check(getProgress().slots[0]?.faction === 'Y' && getProgress().slots[0]?.name === 'Old X', 'a saved loadout of another faction gets the pilot\'s faction');
     check(!('progress' in getProfile()), 'the old progress key is gone from the profile');
     updateProgress((p) => { ensureStarted(p, catalog); });

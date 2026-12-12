@@ -1,19 +1,19 @@
 {
   "_comment": "STEEL MEN: Crew - Defense mode (block C24): monsters (enslaved races of the Tyrants, docs/lore.md), their tiers, waves, bosses, the building (core) and mech respawn. Units: metres, seconds, degrees (converted to radians by the simulation), HP, shares. Loaded by Arena.js / the tests as balance.defense (src/sim/defenseWorld.js prepares it). Rules that are not balance (flow field grid, separation, AI tuning) live in src/config/arena.js ARENA_DEFENSE.",
   "monsters": {
-    "_comment": "Monster types (id = key). hp, speed m/s (a mech walks 11), radius / height m (hit box and collision; the view scales its shape to them; block C31: sized so the cockpit (eye 8 m, aim at most 20 degrees down, consoles at the bottom of the screen) shows at least the upper half of a melee monster with its raised arm when it strikes from its reach - calculation in docs/notes/c24-defense-sim.md, section C31; radius, attack range and aggro grew with the height), turnRateDeg per second, aggroRange m = a mech this close becomes the target instead of the building, aggroLose m = the mech target is dropped beyond this; a mech that hits the monster becomes its target too (while within aggroLose). heavy = pushes mechs aside instead of being pushed. boss = a boss type (waves.boss). attack: kind melee | acid | plasma (acid / plasma = a projectile), damage per hit, range m (melee: from the monster's edge to the mech's edge; ranged: centre to centre), windup s (visible wind-up, damage only after it), recover s (helpless after the strike), arcDeg = full arc in front that the strike covers, area = hits every mech (and the building) in reach and arc instead of only its target, projectileSpeed m/s (ranged), shieldDrain = share of the damage an arm shield loses when it blocks the attack (blocked attacks never hurt the mech; 0 = the shield keeps its HP). view = look key for block C25 (family of shapes, scale = size relative to the thrall (look proportion only; the real size in metres is radius / height), colour). xp / credits = reward per kill (x the tier's reward, read by block C26). weakSpots (block C61, user decision 2026-12-10): weak spots as balls in the monster's REST pose, turned with its yaw (the simulation does not follow the animation); a shot / beam / missile direct hit / melee strike that hits one does x weakSpot.damageMul (below) - splash without a hit point never does. at = centre [x, y, z]: y = share of the height, x / z = share of the radius (front = -Z, +X = the monster's right as src/view/assets/monsterShapes.js), r = ball radius as a share of the height; all x the tier's size (tiers.list[].size). Optional mul = own multiplier of that spot instead of weakSpot.damageMul (prepared, unused). Missing / empty = no weak spot. Today's values = the head part (spitter: the green acid sac) of the family in monsterShapes.js: at = part centre with x / z / footprint (the view stretches the shape sideways by radius / height / footprint, unclamped for every type today), r = the part's largest half axis x 1.15 (reserve for the walk lean / bob; caster: 0.115 so the glowing third eye counts too). How to redo them for a new model: docs/notes/c61-weak-spots.md; dev/weakspot-test.html checks them against the shapes.",
+    "_comment": "Monster types (id = key). hp, speed m/s (a mech walks 11), radius / height m (hit box and collision; the view scales its shape to them; block C31: sized so the cockpit (eye 8 m, aim at most 20 degrees down, consoles at the bottom of the screen) shows at least the upper half of a melee monster with its raised arm when it strikes from its reach - calculation in docs/notes/c24-defense-sim.md, section C31; radius, attack range and aggro grew with the height), turnRateDeg per second, aggroRange m = a mech this close becomes the target instead of the building, aggroLose m = the mech target is dropped beyond this; a mech that hits the monster becomes its target too (while within aggroLose). heavy = pushes mechs aside instead of being pushed. boss = a boss type (waves.boss). attack: kind melee | acid | plasma (acid / plasma = a projectile), damage per hit, range m (melee: from the monster's edge to the mech's edge; ranged: centre to centre), windup s (visible wind-up, damage only after it), recover s (helpless after the strike), arcDeg = full arc in front that the strike covers, area = hits every mech (and the building) in reach and arc instead of only its target, projectileSpeed m/s (ranged), shieldDrain = share of the damage an arm shield loses when it blocks the attack (blocked attacks never hurt the mech; 0 = the shield keeps its HP). view = look key for block C25 (family of shapes, scale = size relative to the thrall (look proportion only; the real size in metres is radius / height), colour). xp / credits = reward per kill (x the tier's reward, read by block C26). weakSpots (block C61, user decision 2026-12-10): weak spots as balls in the monster's REST pose, turned with its yaw (the simulation does not follow the animation); a shot / beam / missile direct hit / melee strike that hits one does x weakSpot.damageMul (below) - splash without a hit point never does. at = centre [x, y, z]: y = share of the height, x / z = share of the radius (front = -Z, +X = the monster's right as src/view/assets/monsterShapes.js), r = ball radius as a share of the height; all x the tier's size (tiers.list[].size). Optional mul = own multiplier of that spot instead of weakSpot.damageMul (prepared, unused). Missing / empty = no weak spot. Today's values = the head part (spitter: the green acid sac) of the family in monsterShapes.js: at = part centre with x / z / footprint (the view stretches the shape sideways by radius / height / footprint, unclamped for every type today), r = the part's largest half axis x 1.15 (reserve for the walk lean / bob). Families with a model (docs/monsters/GUIDE.md section 5) take them from the model's weakRef instead (models/monsters/<id>.json). How to redo them for a new model: docs/notes/c61-weak-spots.md; dev/weakspot-test.html checks them against the shapes.",
     "thrall": {
       "hp": 60, "speed": 6, "radius": 3.8, "height": 8.5, "turnRateDeg": 240, "aggroRange": 39, "aggroLose": 59,
       "attack": { "kind": "melee", "damage": 15, "range": 6.6, "windup": 0.7, "recover": 0.8, "arcDeg": 100, "shieldDrain": 0 },
       "view": { "family": "crawler", "scale": 1, "color": "#8a6a5a" },
-      "weakSpots": [{ "at": [0.119, 0.71, -0.714], "r": 0.135 }],
+      "weakSpots": [{ "at": [0.025, 0.884, -0.478], "r": 0.136 }],
       "xp": 4, "credits": 1
     },
     "runner": {
       "hp": 32, "speed": 10, "radius": 3.4, "height": 7, "turnRateDeg": 320, "aggroRange": 47, "aggroLose": 69,
       "attack": { "kind": "melee", "damage": 10, "range": 6.4, "windup": 0.55, "recover": 0.7, "arcDeg": 90, "shieldDrain": 0 },
       "view": { "family": "hound", "scale": 0.82, "color": "#9a8a4a" },
-      "weakSpots": [{ "at": [0, 0.64, -1.12], "r": 0.168 }],
+      "weakSpots": [{ "at": [-0.002, 0.821, -1.071], "r": 0.186 }],
       "xp": 3, "credits": 1
     },
     "brute": {
@@ -21,21 +21,21 @@
       "heavy": true,
       "attack": { "kind": "melee", "damage": 40, "range": 7.4, "windup": 1.0, "recover": 1.1, "arcDeg": 110, "shieldDrain": 0 },
       "view": { "family": "ogre", "scale": 1.24, "color": "#6a5a7a" },
-      "weakSpots": [{ "at": [0, 0.82, -0.4], "r": 0.103 }],
+      "weakSpots": [{ "at": [0.005, 0.913, -0.325], "r": 0.104 }],
       "xp": 12, "credits": 3
     },
     "spitter": {
       "hp": 70, "speed": 5, "radius": 3.4, "height": 7.5, "turnRateDeg": 200, "aggroRange": 48, "aggroLose": 66,
       "attack": { "kind": "acid", "damage": 18, "range": 44, "windup": 0.9, "recover": 1.6, "arcDeg": 30, "projectileSpeed": 38, "shieldDrain": 0 },
       "view": { "family": "spitter", "scale": 0.88, "color": "#6a9a4a" },
-      "weakSpots": [{ "at": [0.067, 0.68, 0.4], "r": 0.255 }],
+      "weakSpots": [{ "at": [-0.002, 0.899, 0.085], "r": 0.37 }],
       "xp": 8, "credits": 2
     },
     "plasma": {
       "hp": 90, "speed": 5, "radius": 3.2, "height": 8.5, "turnRateDeg": 200, "aggroRange": 56, "aggroLose": 72,
       "attack": { "kind": "plasma", "damage": 26, "range": 60, "windup": 1.1, "recover": 1.8, "arcDeg": 30, "projectileSpeed": 70, "shieldDrain": 0 },
       "view": { "family": "caster", "scale": 1, "color": "#4a7aaa" },
-      "weakSpots": [{ "at": [0, 0.9, -0.105], "r": 0.115 }],
+      "weakSpots": [{ "at": [0.014, 0.906, 0.019], "r": 0.108 }],
       "xp": 10, "credits": 3
     },
     "tyrant_warden": {
@@ -62,11 +62,12 @@
     "damageMul": 2
   },
   "waves": {
-    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave (C60, user decision 2026-12-10: break 10 -> 16 s so there is time for the service at the building; the break itself repairs nothing). spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). hpByMechs (C48 balance after C54): common monsters' HP x hpByMechs[mechs - 1] (beyond the list its last value; missing = x 1) - maxAlive caps how many fight at once, so with more defenders each faces fewer per head (C54 refill: 4 bots held Předpolí to wave 13, target 8-11; a linear x (1 + 0.1 x (mechs - 1)) gave 2 bots wave 10 (target 6-9) and 4 bots 8, so every team of 2+ gets the same x 1.2); the boss has boss.hpPerExtraMech. lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
+    "_comment": "Wave w brings round(round(first + perWave x (w - 1)) x (1 + perExtraMech x (mechs - 1))) monsters (mechs = every mech of the round, bot allies included; block C36, user decision: perExtraMech 1 = exact multiples, 2 defenders = twice the monsters, open portals only split them). firstBreak / break = s of the countdown before wave 1 / after a cleared wave (C60, user decision 2026-12-10: break 10 -> 16 s so there is time for the service at the building; the break itself repairs nothing; C79, user wish 2026-12-11: firstBreak 15 -> 45 s so the players can look at the map, the intro flyover runs during it). readyBreak (C79) = s left of the FIRST countdown once every human defender pressed 'ready' (bots never count; only shortens, never lengthens; the breaks between waves do not change). spawnInterval = s between two monsters leaving the portals (each takes a portal by the simulation's rng). maxAlive = most living monsters at once (phone, network); the rest wait in the portals. hpPerWave / damagePerWave = growth per wave after the first (+8 % = 0.08). hpByMechs (C48 balance after C54): common monsters' HP x hpByMechs[mechs - 1] (beyond the list its last value; missing = x 1) - maxAlive caps how many fight at once, so with more defenders each faces fewer per head (C54 refill: 4 bots held Předpolí to wave 13, target 8-11; a linear x (1 + 0.1 x (mechs - 1)) gave 2 bots wave 10 (target 6-9) and 4 bots 8, so every team of 2+ gets the same x 1.2); the boss has boss.hpPerExtraMech. lowerTierChance = share of monsters one tier below the wave's. weights: type mix by wave - an entry counts from fromWave with weight + perWave x (w - fromWave).",
     "first": 6,
     "perWave": 2.5,
     "perExtraMech": 1,
-    "firstBreak": 15,
+    "firstBreak": 45,
+    "readyBreak": 5,
     "break": 16,
     "spawnInterval": 0.45,
     "maxAlive": 40,
@@ -128,6 +129,44 @@
     "perDeath": 2,
     "max": 20,
     "protect": 3
+  },
+  "build": {
+    "_comment": "Block C74 (user decision 2026-12-11, docs/modes/defense-build-proposal.md chapter 5): points and building in the Defense mode. Points are personal (never sent to another player) and live only in the round (not the profile's credits). points: start = every mech at the round start; wave = every defender (living or not, bots too) when a wave is cleared; byType = the crystal a killed monster drops (monster id -> points; missing type = 0); weakSpot = + this when the killing hit struck a weak spot (C61). crystal: a killed monster (by a mech, a turret or anything) drops a crystal with its points where it died; a HUMAN mech (not a bot) that comes within pickRadius m (mech centre) picks it up and gets the points; it vanishes after lifeSeconds. structures: id -> { kind wall | turret (behaviour, the code knows no ids), limit = limit group (limits below), cost points, hp, buildSeconds, w x d footprint (m, before the quarter turn), h height (m), turrets: range m, turnRateDeg, beam false = gun (hitscan shots of damage every fireInterval s) / true = laser (dps while the beam is on), bossFirst = a boss in range wins over nearer monsters, muzzleHeight m (above the box: the turret sees over its own box) }. Wall h 3.5 m: below the mechs' muzzles (eye 8 m - 2.2 = 5.8 m) and their height (10 m), above the monsters' ground rays (0.5 m), as the arenas' low walls (docs/notes/c74-defense-build.md). limits = per mech and limit group. placeMin / placeMax = distance (m) from the mech centre to the structure centre. refundShare = share of the cost a demolished finished structure gives back (an interrupted build gives everything back). repair: range m from the mech centre to the structure's footprint edge, rate = share of max HP per second, costShare = points per repaired HP x cost / hp (0.5 = a full repair costs half the price). snapDistance m = a new wall whose end comes this close to the end of any wall of the defenders (own or another player's - the defence is shared, coordinator 2026-12-11) of the same turn continues that wall's line end to end. portalGap / coreGap / spawnGap m = no structure within (portal radius +) this of a portal, this of the building's footprint, this of a mech start / respawn point.",
+    "points": {
+      "start": 20,
+      "wave": 5,
+      "weakSpot": 1,
+      "byType": { "thrall": 1, "runner": 1, "brute": 3, "spitter": 2, "plasma": 2, "tyrant_warden": 25 }
+    },
+    "crystal": { "pickRadius": 6, "lifeSeconds": 25 },
+    "structures": {
+      "wall": { "kind": "wall", "limit": "wall", "cost": 10, "hp": 800, "buildSeconds": 2, "w": 6, "d": 1.2, "h": 3.5 },
+      "turretGun": { "kind": "turret", "limit": "turret", "cost": 30, "hp": 400, "buildSeconds": 4, "w": 3.6, "d": 3.6, "h": 3.2,
+        "range": 45, "turnRateDeg": 180, "beam": false, "damage": 6, "fireInterval": 0.15, "bossFirst": false, "muzzleHeight": 0.8 },
+      "turretLaser": { "kind": "turret", "limit": "turret", "cost": 45, "hp": 300, "buildSeconds": 5, "w": 3.6, "d": 3.6, "h": 3.2,
+        "range": 65, "turnRateDeg": 60, "beam": true, "dps": 35, "bossFirst": true, "muzzleHeight": 1.0 }
+    },
+    "limits": { "wall": 8, "turret": 3 },
+    "placeMin": 4,
+    "placeMax": 15,
+    "refundShare": 0.5,
+    "repair": { "range": 8, "rate": 0.2, "costShare": 0.5 },
+    "snapDistance": 2,
+    "portalGap": 12,
+    "coreGap": 4,
+    "spawnGap": 5
+  },
+  "upgrades": {
+    "_comment": "Block C78 (user 2026-12-11, docs/blocks/C78.md): upgrades of the own mech bought with the personal points of build (only with the match option 'building and upgrades' on). branches: id -> { mod = pilot multiplier key (src/sim/pilot.js: damage = every shot / blow / beam tick, fireRate = cooldowns, magazine reloads and refills, melee swing, cooling = the torso's heat dissipation), perLevel = + this x level on the multiplier (level 2 of 0.08 = x 1.16; on top of the pilot's bonus: multiplied) } or { mods: { key: perLevel, ... } } for several keys at once (cooling, user 2026-12-11: less heat per shot AND faster cooling - heatPerShot = x the heat of every shot / swing / beam second, upgrade only; a negative perLevel must keep 1 + perLevel x maxLevel above 0). Levels add up (user 2026-12-11: level 3 of 0.08 = x 1.24, not 1.08^3). Order = the command's branch index (1-based on the wire). Unlocking: 'lvl' = wave (user confirmed 2026-12-11): nothing before the boss of firstUnlockWave is beaten; every beaten boss wave from firstUnlockWave on (every boss.every-th wave: 10, 20, 30 ...) opens unlockEveryBoss more levels in every branch, at most maxLevel (<= 15: the wire packs a level into 4 bits). Price of level L (1 = the first) = cost.base + cost.step x L (40, 60, 80, 100 ...). Upgrades last the round; the match option 'death wipes upgrades and points' resets them (and the points) when the mech is destroyed.",
+    "firstUnlockWave": 10,
+    "unlockEveryBoss": 2,
+    "maxLevel": 10,
+    "cost": { "base": 20, "step": 20 },
+    "branches": {
+      "damage": { "mod": "damage", "perLevel": 0.12 },
+      "fireRate": { "mod": "fireRate", "perLevel": 0.12 },
+      "cooling": { "mods": { "cooling": 0.12, "heatPerShot": -0.08 } }
+    }
   },
   "rewards": {
     "_comment": "Block C26 - pilot rewards of a Defense game on top of the per-kill xp / credits of the monster types (x tier reward, kills of the pilot's own mech). A cleared wave w adds waveXp + waveXpPerWave x (w - 1) XP and waveCredits + waveCreditsPerWave x (w - 1) credits (shared: every defender gets the full bonus). XP (kills + waves) x the difficulty multiplier of data/progression.json; credits are not multiplied. Paid when the pilot leaves and when the building falls; the win / loss credits of other rounds (progression.json roundCredits) are not paid in Defense. Read by src/progression/defense.js only (the simulation ignores this section).",

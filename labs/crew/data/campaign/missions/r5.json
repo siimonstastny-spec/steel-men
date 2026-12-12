@@ -1,0 +1,113 @@
+{
+  "_comment": "STEEL MEN: Crew - mission R5 'Betrayal' (block C99, docs/campaign/OUTLINE.md kap. 4, user rules docs/campaign/NEXT.md kap. 1): red_mine. The contract is over, Dral does not pay and sends his units after the mercenary, who starts in an almost broken mech ([C99 re-check] about 55 % armour: torso 0.6, legs 0.65, Gattling arm 0.6; hunters only at 28 s from behind (north-west), slow Armor legs, Shield + Gattling, no hammer: an escape, not a fight; conditions damagedMech + armDisabled of data/campaign.json: every part at modes.campaign.damagedPartShare or start.partHp, the hammer arm dead, the Gattling barely holding) in the colony's north-west and runs for a smugglers' escape boat in the south-east pocket (prop: map piece earth_ship_docked at 0.55 - visual only, a ship a mech does not fit in). Choice 2 'spare' gives the flag guide: Oren of clan Sahr shows the dry riverbed east of the ore hall (objective 'ravine', ~640 m in all) and two clan mechs cover the mercenary (allies 'sahr'); without it the long way through the colony and the south market (~790 m) with mobile artillery and a road block (groups if '!guide'). 'enemies' (burn +1..+3) adds hunters and pursuers. [C99 QA] At the boat (zone 'pier') its engines warm up: objective 'hold' 40 s against a last wave (lastWave, 2 mechs); hunters / pursuit take at most +1 of the effect enemies (effectMax: burn stays beatable with 39 % armour and one arm). Then the mech does not fit: the mercenary climbs out on the hatch side (exitMech toward hatch, stand-in group 'wreck' = the player's mech, C94), Dral's heavy bombers come in, a few steps on foot to the hatch; at the hatch a blast wrecks the empty mech (destroy wreck, Dral thinks the mercenary is dead) and objective 'takeoff' (7 s) lets the radio finish = won; the outro cutscene r5_outro is the take-off seen from the boat (camera only: the prop does not move). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "r5",
+  "arena": "red_mine",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": -170, "z": -165, "yawDeg": -135 },
+  "cutscenes": { "outro": "r5_outro" },
+  "start": { "partHp": { "torso": 0.6, "leftLeg": 0.65, "rightLeg": 0.65, "rightArm": 0.6 }, "armDisabled": "leftArm" },
+  "props": [
+    { "piece": "earth_ship_docked", "x": 200, "z": 205, "rot": 0, "scale": 0.55 }
+  ],
+  "zones": {
+    "yard": { "x": -60, "z": -62, "r": 16 },
+    "ravine": { "x": 75, "z": 60, "r": 16 },
+    "south": { "x": -150, "z": 120, "r": 18 },
+    "market": { "x": 30, "z": 175, "r": 18 },
+    "pier": { "x": 178, "z": 178, "r": 11 },
+    "hatch": { "x": 196, "z": 192, "r": 3.5 },
+    "bombZone": { "x": 150, "z": 150, "r": 35 }
+  },
+  "groups": [
+    { "id": "hunters", "side": "enemies", "effect": "enemies", "effectMax": 1, "count": 1, "spawn": "trigger",
+      "speedShare": { "easy": 0.5, "normal": 0.6, "hard": 0.9 }, "damageOut": { "easy": 0.35, "normal": 0.5, "hard": 1 },
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -200, "z": -185, "yawDeg": -135 }, { "x": -185, "z": -200, "yawDeg": -135 }, { "x": -150, "z": -200, "yawDeg": -135 }, { "x": -200, "z": -150, "yawDeg": -135 }] },
+    { "id": "stalkers", "side": "enemies", "count": 1, "spawn": "trigger",
+      "speedShare": { "easy": 0.5, "normal": 0.6, "hard": 0.9 }, "damageOut": { "easy": 0.35, "normal": 0.5, "hard": 1 },
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -185, "z": -200, "yawDeg": -135 }, { "x": -150, "z": -200, "yawDeg": -135 }] },
+    { "id": "pursuit", "side": "enemies", "effect": "enemies", "effectMax": 1, "count": 1, "spawn": "trigger",
+      "speedShare": { "easy": 0.5, "normal": 0.6, "hard": 0.9 }, "damageOut": { "easy": 0.35, "normal": 0.5, "hard": 1 },
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 0, "z": -203, "yawDeg": 180 }, { "x": 18, "z": -203, "yawDeg": 180 }, { "x": -18, "z": -203, "yawDeg": 180 }, { "x": 0, "z": -214, "yawDeg": 180 }, { "x": 30, "z": -190, "yawDeg": 180 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -30, "z": -190, "yawDeg": 180 }] },
+    { "id": "artillery", "side": "enemies", "if": "!guide", "kind": "vehicle", "vehicle": "mobileArtillery", "faction": "Y", "count": 1, "spawn": "trigger", "behavior": "guard",
+      "damageOut": { "easy": 0.35, "normal": 0.5, "hard": 1 },
+      "points": [{ "x": -200, "z": -200, "yawDeg": -135 }] },
+    { "id": "roadblock", "side": "enemies", "if": "!guide", "count": 1, "spawn": "start",
+      "speedShare": { "easy": 0.5, "normal": 0.6, "hard": 0.9 }, "damageOut": { "easy": 0.35, "normal": 0.5, "hard": 1 },
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "BastionTorso.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 60, "z": 110, "yawDeg": 180 }, { "x": 75, "z": 105, "yawDeg": 180 }, { "x": 50, "z": 100, "yawDeg": 180 }] },
+    { "id": "sahr", "side": "allies", "if": "guide", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 85, "z": 45, "yawDeg": 180 }, { "x": 65, "z": 45, "yawDeg": 180 }, { "x": 95, "z": 40, "yawDeg": 180 }] },
+    { "id": "lastWave", "side": "enemies", "count": 2, "spawn": "trigger",
+      "speedShare": { "easy": 0.5, "normal": 0.6, "hard": 0.9 }, "damageOut": { "easy": 0.35, "normal": 0.5, "hard": 1 },
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 170, "z": 30, "yawDeg": 180 }, { "x": 160, "z": -20, "yawDeg": 180 }, { "x": 203, "z": 40, "yawDeg": 180 }] },
+    { "id": "bombers", "side": "enemies", "kind": "aircraft", "aircraft": "heavyBomber", "faction": "Y", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "bombZone", "passes": 2,
+      "points": [{ "x": 225, "z": -150, "yawDeg": 180 }, { "x": 225, "z": -120, "yawDeg": 180 }] },
+    { "id": "wreck", "side": "allies", "count": 1, "spawn": "trigger", "ai": false, "follow": false,
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "BastionTorso.torso", "armL": "HammerHand.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 178, "z": 178, "yawDeg": -135 }] }
+  ],
+  "objectives": [
+    { "id": "breakout", "type": "reach", "zone": "yard", "text": "campaign.goal.r5.breakout", "brief": "settle", "start": true, "next": ["ravine", "south"] },
+    { "id": "ravine", "type": "reach", "zone": "ravine", "if": "guide", "text": "campaign.goal.r5.ravine", "brief": "settle", "next": ["pier"] },
+    { "id": "south", "type": "reach", "zone": "south", "if": "!guide", "text": "campaign.goal.r5.south", "brief": "settle", "next": ["market"] },
+    { "id": "market", "type": "reach", "zone": "market", "if": "!guide", "text": "campaign.goal.r5.market", "brief": "settle", "next": ["pier"] },
+    { "id": "pier", "type": "reach", "zone": "pier", "text": "campaign.goal.r5.pier", "brief": "settle", "next": ["hold", "holdAlone"] },
+    { "id": "hold", "type": "survive", "seconds": 30, "if": "guide", "text": "campaign.goal.r5.hold", "brief": "settle" },
+    { "id": "holdAlone", "type": "survive", "seconds": 12, "if": "!guide", "text": "campaign.goal.r5.hold", "brief": "settle" },
+    { "id": "hatch", "type": "reach", "zone": "hatch", "text": "campaign.goal.r5.hatch", "brief": "settle", "next": ["takeoff"] },
+    { "id": "takeoff", "type": "survive", "seconds": 7, "text": "campaign.goal.r5.takeoff", "brief": "settle" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.hello" }] },
+    { "on": { "type": "objectiveDone", "objective": "breakout" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.hunters" }] },
+    { "on": { "type": "time", "s": 28 }, "if": "hard", "do": [{ "type": "spawn", "group": "hunters" }] },
+    { "on": { "type": "time", "s": 45 }, "if": "!hard", "do": [{ "type": "spawn", "group": "hunters" }] },
+    { "on": { "type": "time", "s": 60 }, "do": [{ "type": "spawn", "group": "stalkers" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.merc" }] },
+    { "on": { "type": "time", "s": 14 }, "if": "guide", "do": [{ "type": "radio", "speaker": "oren", "key": "campaign.radio.r5.oren" }] },
+    { "on": { "type": "time", "s": 14 }, "if": "!guide", "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.alone" }] },
+    { "on": { "type": "objectiveDone", "objective": "breakout" }, "delay": 20, "do": [
+      { "type": "spawn", "group": "pursuit" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.pursuit" }] },
+    { "on": { "type": "objectiveDone", "objective": "breakout" }, "if": "!guide", "delay": 20, "do": [
+      { "type": "spawn", "group": "artillery" },
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.artillery" }] },
+    { "on": { "type": "objectiveStart", "objective": "ravine" }, "delay": 6, "do": [{ "type": "radio", "speaker": "oren", "key": "campaign.radio.r5.trail" }] },
+    { "on": { "type": "objectiveDone", "objective": "ravine" }, "do": [
+      { "type": "spawn", "group": "sahr" },
+      { "type": "radio", "speaker": "oren", "key": "campaign.radio.r5.cover" }] },
+    { "on": { "type": "objectiveDone", "objective": "south" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.roadblock" }] },
+    { "on": { "type": "objectiveStart", "objective": "hatch" }, "do": [
+      { "type": "spawn", "group": "bombers" },
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.bombers" }] },
+    { "on": { "type": "objectiveDone", "objective": "pier" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.engines" }] },
+    { "on": { "type": "objectiveStart", "objective": "hold" }, "delay": 4, "do": [
+      { "type": "spawn", "group": "lastWave" },
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.last" }] },
+    { "on": { "type": "objectiveDone", "objective": "hold" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.fit" }] },
+    { "on": { "type": "objectiveDone", "objective": "hold" }, "delay": 2, "do": [
+      { "type": "exitMech", "group": "wreck", "mech": "stay", "toward": "hatch" },
+      { "type": "objective", "objective": "hatch" }] },
+    { "on": { "type": "objectiveDone", "objective": "holdAlone" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.fit" }] },
+    { "on": { "type": "objectiveDone", "objective": "holdAlone" }, "delay": 2, "do": [
+      { "type": "exitMech", "group": "wreck", "mech": "stay", "toward": "hatch" },
+      { "type": "objective", "objective": "hatch" }] },
+    { "on": { "type": "objectiveDone", "objective": "hatch" }, "do": [
+      { "type": "blast", "x": 178, "z": 178 },
+      { "type": "destroy", "group": "wreck" },
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r5.hit" }] },
+    { "on": { "type": "objectiveDone", "objective": "hatch" }, "delay": 2.5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r5.goodbye" }] }
+  ]
+}

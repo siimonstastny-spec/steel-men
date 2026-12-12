@@ -1,0 +1,4 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign missions that have a script (block C92). Only these get an active Start mission button in the briefing; the rest stays 'coming soon'. Script format: src/sim/campaignPlan.js head, docs/notes/c92-campaign-sim.md.",
+  "missions": ["p1", "p2", "r1", "r2", "r3", "r4", "r5", "z1", "z2", "z3", "z4", "z5", "w1", "w2", "w3", "w4", "w5", "v1", "v2", "v3", "v4", "v5"]
+}

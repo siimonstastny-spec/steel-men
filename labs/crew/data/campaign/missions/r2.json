@@ -1,0 +1,71 @@
+{
+  "_comment": "STEEL MEN: Crew - mission R2 'Sahr settlement' (block C99, docs/campaign/OUTLINE.md kap. 4 + 7): red_mine, the clan quarter in the east (variant native_quarter: only a label, the look is the map's). Dral sends the mercenary with two mechs of the colonial administration (allies) to 'clean out' the Sahr settlement, where Mercury weapons are said to hide. The mercenary searches six houses ([C99 QA] longer: objective search 7 s in each zone, a second clan group 'elders' 50 s into the search; halted while a clan mech is within 35 m) and finds nothing; the clans defend their homes - honourably: below 30 % HP a clan mech withdraws to the east wall (group retreat, C98). Oren of clan Sahr speaks on the open channel (no unit). After the search Dral orders the settlement burnt anyway; the mission ends after his order and the choice 'settlement' (spare / burn, data/campaign.json) follows. Points checked against the red_mine obstacles (PowerShell, radius 5 m). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "r2",
+  "arena": "red_mine",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 30, "z": 200, "yawDeg": -40 },
+  "zones": {
+    "edge": { "x": 140, "z": 150, "r": 26 },
+    "hut1": { "x": 150, "z": 100, "r": 9 },
+    "hut2": { "x": 205, "z": 72, "r": 9 },
+    "hut3": { "x": 120, "z": 38, "r": 9 },
+    "hut4": { "x": 190, "z": -55, "r": 9 },
+    "hut5": { "x": 170, "z": 30, "r": 9 },
+    "hut6": { "x": 160, "z": -20, "r": 9 }
+  },
+  "groups": [
+    { "id": "colonials", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 15, "z": 205, "yawDeg": -40 }, { "x": 45, "z": 205, "yawDeg": -40 }, { "x": 30, "z": 215, "yawDeg": -40 }] },
+    { "id": "watch", "side": "enemies", "count": 2, "spawn": "start",
+      "retreat": { "hp": 0.3, "x": 215, "z": -5 },
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 175, "z": 150, "yawDeg": 135 }, { "x": 150, "z": 160, "yawDeg": 135 }, { "x": 190, "z": 160, "yawDeg": 135 }] },
+    { "id": "defenders", "side": "enemies", "count": 3, "spawn": "trigger",
+      "retreat": { "hp": 0.3, "x": 215, "z": -5 },
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 203, "z": -15, "yawDeg": 135 }, { "x": 203, "z": 0, "yawDeg": 135 }, { "x": 203, "z": 15, "yawDeg": 135 }, { "x": 195, "z": 30, "yawDeg": 135 }, { "x": 210, "z": -30, "yawDeg": 135 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "retreat": { "hp": 0.3, "x": 215, "z": -5 },
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 210, "z": 60, "yawDeg": 135 }] },
+    { "id": "elders", "side": "enemies", "count": 2, "spawn": "trigger",
+      "retreat": { "hp": 0.3, "x": 215, "z": -5 },
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 215, "z": -40, "yawDeg": 135 }, { "x": 170, "z": -90, "yawDeg": 135 }, { "x": 180, "z": -20, "yawDeg": 135 }] }
+  ],
+  "objectives": [
+    { "id": "approach", "type": "reach", "zone": "edge", "text": "campaign.goal.r2.approach", "brief": "search", "start": true, "next": ["search"] },
+    { "id": "search", "type": "search", "zones": ["hut1", "hut2", "hut3", "hut4", "hut5", "hut6"], "seconds": 7, "contested": 35,
+      "text": "campaign.goal.r2.search", "brief": "search", "next": ["orders"] },
+    { "id": "orders", "type": "survive", "seconds": 18, "text": "campaign.goal.r2.orders", "brief": "search" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r2.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.merc" }] },
+    { "on": { "type": "time", "s": 14 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r2.dral" }] },
+    { "on": { "type": "objectiveDone", "objective": "approach" }, "do": [
+      { "type": "radio", "speaker": "oren", "key": "campaign.radio.r2.oren" }] },
+    { "on": { "type": "objectiveStart", "objective": "search" }, "delay": 6, "do": [
+      { "type": "spawn", "group": "defenders" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "oren", "key": "campaign.radio.r2.defend" }] },
+    { "on": { "type": "objectiveStart", "objective": "search" }, "delay": 12, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r2.resist" }] },
+    { "on": { "type": "retreated", "group": "watch" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.withdraw" }] },
+    { "on": { "type": "searched", "objective": "search", "zone": "hut1" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.hut1" }] },
+    { "on": { "type": "searched", "objective": "search", "zone": "hut2" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.hut2" }] },
+    { "on": { "type": "searched", "objective": "search", "zone": "hut3" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.hut3" }] },
+    { "on": { "type": "searched", "objective": "search", "zone": "hut4" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.hut4" }] },
+    { "on": { "type": "searched", "objective": "search", "zone": "hut5" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.hut5" }] },
+    { "on": { "type": "searched", "objective": "search", "zone": "hut6" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.hut6" }] },
+    { "on": { "type": "objectiveStart", "objective": "search" }, "delay": 50, "do": [
+      { "type": "spawn", "group": "elders" },
+      { "type": "radio", "speaker": "oren", "key": "campaign.radio.r2.elders" }] },
+    { "on": { "type": "objectiveDone", "objective": "search" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.nothing" }] },
+    { "on": { "type": "objectiveStart", "objective": "orders" }, "delay": 3, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r2.burn" }] },
+    { "on": { "type": "objectiveStart", "objective": "orders" }, "delay": 9, "do": [{ "type": "radio", "speaker": "oren", "key": "campaign.radio.r2.plea" }] },
+    { "on": { "type": "objectiveStart", "objective": "orders" }, "delay": 14, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r2.think" }] }
+  ]
+}

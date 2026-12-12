@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { loadModel } from '../core/AssetLoader.js';
 import { getRenderClock } from '../core/Graphics.js';
 import { PLACEMENT, TEAMS } from '../config.js';
-import { structureScale } from '../units/Structure.js';
+import { structureScale, placeConceptGlb } from '../units/Structure.js';
 import { useProceduralModel, createProceduralStructure, loadBuildingStyles } from '../procedural/registry.js';
 import { prepareGlbStructure } from '../units/glb/GlbModels.js'; // [glb-deploy] approved GLB buildings
 
@@ -158,7 +158,7 @@ export async function createPreviewSource({ id, race, team, stats, fp }) {
       model.scale.setScalar(scale);
       const c = proc ? model.glbCentre : null;
       if (proc) model.position.set(c ? -c.x * scale : 0, 0, c ? -c.z * scale : 0);
-      else model.position.set(-fp.offsetX, 0, -fp.offsetZ);
+      else placeConceptGlb(model, fp);
       return model;
     },
     release(model) {

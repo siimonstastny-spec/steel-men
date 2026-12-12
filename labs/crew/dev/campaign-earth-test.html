@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – campaign Earth missions test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8d8; }
+  </style>
+</head>
+<body>
+  <p>Block C98: the rest of the Earth chapter (missions Z3, Z4, Z5) and the general withdrawal of a group (retreat: a unit
+    below its HP threshold cannot be destroyed, withdraws, leaves the scene; trigger retreated). Checks: the retreat in the
+    plan and the simulation (synthetic duel script, with the AI brain), the three scripts against the campaign data, arenas,
+    balance and catalog, their i18n, the consequences of choice 1 (release / obey) on the counts of Z4 / Z5, robotic passes
+    of Z3, Z4 (Kowacz withdraws and lives) and Z5 (Wendt pays, Dral calls), an AI run of Z4 (Kowacz never destroyed),
+    determinism. Open through the local server (port 8090). Nothing is saved.</p>
+  <pre id="out">running…</pre>
+  <script type="module" src="./campaign-earth-test.js"></script>
+</body>
+</html>

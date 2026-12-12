@@ -59,7 +59,8 @@ export async function replayLog(log, { loadJson, onProgress = null, onTick = nul
   const replay = log?.replay;
   const fail = (reason) => ({ ok: false, reason, ticks: 0, checked: 0, mismatches: [], finalOk: false, fingerprintOk: false });
   if (!replay || (replay.kind !== 'solo' && replay.kind !== 'host')) return fail('no-replay');
-  if (replay.version !== TESTER.replayVersion) return fail('replay-version');
+  // [C85] older versions decode with today's InputCodec (append-only flags; see its header)
+  if (!(replay.version >= TESTER.replayMinVersion && replay.version <= TESTER.replayVersion)) return fail('replay-version');
   const match = replay.match;
   const balance = await buildBalance(replay, loadJson);
   const arena = await loadJson(`arenas/${match.arena}.json`);
@@ -72,12 +73,15 @@ export async function replayLog(log, { loadJson, onProgress = null, onTick = nul
   const controls = new Int8Array(n).fill(CONTROL.AI);
   const ctx = { controls, decoders };
   let sim;
+  // [C85 fix] the bots' slot sets: rolled with the match's first seed (later rounds reset with others); a v1 log was
+  // recorded before bots had slot sets; [C86] a log below v3 was recorded before bots had active-ability sets
+  const aux = { matchSeed: replay.matchSeed ?? replay.seed, auxBots: replay.version >= 2, activeBots: replay.version >= 3 };
   if (host) {
     for (let i = 0; i < n; i++) controls[i] = replay.controlsStart?.[i] ?? CONTROL.AI;
-    sim = new ArenaSim({ balance, arena, match, rules: ARENA_RULES, seed: replay.seed, autoPlayer: true,
+    sim = new ArenaSim({ balance, arena, match, rules: ARENA_RULES, seed: replay.seed, autoPlayer: true, ...aux,
       createBrain: (s, mech) => new ReplayBrain(ctx, mech, createBrain(s, mech)) });
   } else {
-    sim = new ArenaSim({ balance, arena, match, rules: ARENA_RULES, seed: replay.seed, createBrain });
+    sim = new ArenaSim({ balance, arena, match, rules: ARENA_RULES, seed: replay.seed, createBrain, ...aux });
   }
   const timeline = (replay.controls ?? []).slice().sort((a, b) => a[0] - b[0]);
   let tl = 0;

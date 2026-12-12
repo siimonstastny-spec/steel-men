@@ -1,0 +1,26 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C99, format src/view/campaign/cutsceneData.js). R5 'Betrayal' outro on red_mine, units 'm': the take-off of the smugglers' escape boat seen from its window. The boat is a script prop of data/campaign/missions/r5.json (map piece earth_ship_docked x 0.55 at x 200 z 205: hull about x 185..213, z 196..214, 7.5 m high) - props are visual and never move, so the camera IS the boat: it starts just outside the hatch side of the hull (zone 'hatch' x 196 z 192, never inside the model), looks back at the wreck of the mercenary's mech left at the pier (zone 'pier' x 178 z 178), then climbs over the Red Mine and turns to the sky - towards the Sun, i.e. Mercury, without naming the next employer. If the boat prop or the pier move in r5.json, move these keys too.",
+  "version": 1,
+  "id": "r5_outro",
+  "arena": "red_mine",
+  "units": "m",
+  "fov": 60,
+  "fadeIn": 0.8,
+  "fadeOut": 1.4,
+  "title": "campaign.mission.r5.name",
+  "sub": "campaign.chapter.mars.name",
+  "keys": [
+    { "t": 0,    "pos": [195, 4.5, 191],  "look": [176, 4, 173] },
+    { "t": 3.5,  "pos": [195.5, 6, 190.5], "look": [176, 3, 172] },
+    { "t": 6.5,  "pos": [192, 28, 183],   "look": [150, 0, 140], "fov": 62 },
+    { "t": 10.5, "pos": [162, 90, 142],   "look": [0, 0, 0] },
+    { "t": 14.5, "pos": [100, 185, 70],   "look": [-120, 150, -150], "fov": 58 },
+    { "t": 19,   "pos": [40, 320, 0],     "look": [-300, 430, -300], "fov": 54 }
+  ],
+  "subtitles": [
+    { "at": 0.8,  "speaker": "merc", "key": "campaign.cutscene.r5_outro.1" },
+    { "at": 5.5,  "speaker": "merc", "key": "campaign.cutscene.r5_outro.2" },
+    { "at": 10.5, "speaker": "merc", "key": "campaign.cutscene.r5_outro.3" },
+    { "at": 15.0, "speaker": "merc", "key": "campaign.cutscene.r5_outro.4" }
+  ]
+}

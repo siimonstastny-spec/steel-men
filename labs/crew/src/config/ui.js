@@ -2,9 +2,20 @@
 
 /** Screens of the main menu (MainMenu.show) */
 export const MENU = {
-  screens: ['home', 'battle', 'settings', 'credits'],
+  screens: ['home', 'play', 'battle', 'settings', 'credits'],
   defaultScreen: 'home',
   backScreen: 'home',          // Esc in a sub-screen leads here
+  // [C90] Play submenu (user 2026-12-12): Campaign / Solo (= the battle screen) / Multiplayer (= the network game 'net').
+  // Back / Esc from Solo and Multiplayer leads to the submenu, from the submenu home (Multiplayer: HANGAR_BACK of config/loadout.js).
+  playScreen: 'play',
+  playBack: Object.freeze({ battle: 'play' }),
+  // Items of the submenu in order: data-action of the button, i18n label, enabled (false = "coming soon", cannot be clicked).
+  // [C91] 'campaign' opens the campaign screens of MainMenu (New mercenary / campaign map / briefing).
+  playItems: Object.freeze([
+    Object.freeze({ action: 'campaign', label: 'menu.campaign', enabled: true }),
+    Object.freeze({ action: 'solo', label: 'menu.solo', enabled: true }),
+    Object.freeze({ action: 'multiplayer', label: 'menu.multiplayer', enabled: true }),
+  ]),
 };
 
 export const UI_SCALE = {
@@ -49,4 +60,26 @@ export const ARENA_MENU = {
   allies: { min: 0, max: 3, default: 3 },      // [C26] defense only: ally bots beside the player
   difficulties: ['easy', 'medium', 'hard'],    // i18n: menu.difficulty.<id>
   defaultDifficulty: 'medium',
+  // [C78] Defense match options (user 2026-12-11): check boxes of the battle screen (Defense) and the network lobby (host),
+  // remembered in settings.arena (Profile cleanArena; the lobby reads / saves the same values). Default = before any choice.
+  // Keys = resolveMatch options (src/sim/match.js) = lobby / start payload fields (src/net/matchSetup.js DEFENSE_OPTION_KEYS).
+  // i18n: menu.defense.<key>; deathWipe needs building (greyed out without it).
+  defenseOptions: Object.freeze({ defenseBuild: true, defenseDeathWipe: true, defenseRespawnBetweenWaves: true }),
+  disabledOptionOpacity: 0.45,   // [C78] a check box that cannot be used now (deathWipe without building): dimmed row
+
 };
+
+/**
+ * [C78 part B] Defense upgrades in the arena (src/game/UpgradeControl.js, HudDefense upgrade tab): the second tab of the
+ * build bar (the same build action cycles closed -> structures -> upgrades -> closed).
+ * sounds = data/sounds.json ids played at the own mech (ArenaAudio.playOwn); holdMaxSeconds = the purchase held in the
+ * command at most (at least NET_SESSION.cmdRedundancy ticks, until the simulation answers); denySeconds / noticeSeconds =
+ * how long a refusal / an "unlocked" or "lost" notice stays in the HUD.
+ */
+export const DEFENSE_UPGRADE_UI = Object.freeze({
+  holdMaxSeconds: 1.5,
+  denySeconds: 1.8,
+  noticeSeconds: 4,
+  sounds: Object.freeze({ open: 'ui.select', buy: 'ui.confirm', deny: 'ui.error', unlocked: 'alert.earcon.info',
+    lost: 'alert.earcon.warning' }),
+});

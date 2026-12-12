@@ -9,7 +9,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v47';
+export const GAME_VERSION = 'v48';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -1079,6 +1079,32 @@ export const MECH = {
   walkAnimScale: 1.2,   // rychlost přehrávání animace chůze
 };
 
+// --- [AB1-W4] hover legs animation (src/anim/MechAnimator.js; clips in animbase/HoverClips.glb, docs/notes/ab1-w4-hover-anim.md) ---
+// Clip choice comes only from the drawn position / yaw of the mech: speed along / across its facing and yaw rate.
+export const HOVER_ANIM = {
+  clips: {
+    idle: 'hover_idle', move: 'hover_move', back: 'hover_back',
+    strafe: 'hover_strafe', strafeLeft: 'hover_strafe_left', spin: 'hover_spin', spinLeft: 'hover_spin_left',
+    turn: 'hover_turn', turnLeft: 'hover_turn_left', hit: 'hover_hit', death: 'hover_death',
+  },
+  velocitySmooth: 0.12,  // s – low-pass time constant of the measured speed / yaw rate (sim ticks are stepped)
+  maxDrawnSpeed: 80,     // units/s – a drawn move faster than this is a position jump (jet, rift hop, bay exit), not motion: ignored
+  moveOn: 2.5,          // units/s – speed above which the mech counts as moving
+  moveOff: 1.2,          // units/s – …and below which it stops (hysteresis)
+  strafeRatio: 1,        // sideways speed / forward speed above which the move is a strafe (1 = beyond 45°)
+  spinOn: 0.7,           // rad/s – yaw rate that starts the turn on the spot
+  spinOff: 0.35,         // rad/s
+  turnOn: 0.4,           // rad/s – yaw rate that turns forward flight into hover_turn
+  turnOff: 0.2,          // rad/s
+  minHold: 0.3,          // s – a chosen leg clip is kept at least this long (no flicker on the thresholds)
+  fade: 0.25,            // s – cross-fade between the leg clips (0.2–0.3 per hover-clips.md)
+  hitFade: 0.1,          // s – into / out of hover_hit
+  deathFade: 0.2,        // s – into hover_death
+  fps: 30,               // frame rate of the clips (blender/notes/hover-clips.md)
+  deathLandFrame: 68,    // hover_death: the mech has fallen and lies – burning and the explosion start here
+};
+// --- [AB1-W4] end ---
+
 // Units arriving at a move target (mechs and crews)
 export const ARRIVE_DISTANCE = 0.5; // units – a move order is done this close to its target
 
@@ -1299,6 +1325,67 @@ export const VFX = {
   },
   tracerLife: 0.12,          // s – instant shot line fades out in this time
 };
+
+// --- [FX1-W1] weapon effects from models/fx/ (src/fx/*, src/game/Effects.js, data/fxModels.json, docs/notes/fx1-w1.md) ---
+// Visual only: the simulation (projectile flight, arrival order, hit points) never reads any of it. Projectiles of the GLB
+// tier are drawn per Proj_* model as instanced meshes; tier by effectDensity (Graphics.weaponFxTier); minimal = VFX spheres.
+export const WEAPON_FX = {
+  dataUrl: './data/fxModels.json',
+  fallbackTracerColor: 0xffffff, // simple tracer colour when the shot has none (colour -1)
+  sizeScale: 1.0,             // projectile / muzzle scale = weapon projectileSize (or the fxModels fallbackSize) × this
+  defaultSize: 0.6,            // size of a weapon without projectileSize and without fallbackSize (= VFX.projectile.defaultSize)
+  maxInstancesPerMesh: 256,    // InstancedMesh capacity of each Proj_* model (the density limit below is ≤ this)
+  maxItems: 256,               // pooled visual-only items (beams, flying bullets, waves, flames)
+  // halo (extras glow > 0): the same geometry, additive, cross-section × (1 + glow × haloWidth), length × (1 + glow × haloLength)
+  haloWidth: 0.35,
+  haloLength: 0.06,
+  haloStrength: 0.22,          // halo colour = projectile colour × glow × this (additive)
+  // instant weapons (projectileSpeed 0)
+  beamSeconds: 0.12,           // laser / arc beam lifetime (= VFX.tracerLife); fades over the last part
+  beamFadeFraction: 0.5,
+  beamWidthScale: 1.0,         // beam x / z = extras beam_width (arc: arc_width) × fxModels beamWidth × this
+  bulletSpeed: 420,            // (units/s) visual flight of a hitscan bullet / rail dart along the shot line
+  bulletMaxSeconds: 0.35,      // a long shot line is flown in at most this time (speed rises)
+  bulletMinSeconds: 0.03,
+  waveFadeSeconds: 0.35,       // EMP wave: after expand_seconds it fades over this
+  flameSeconds: 0.16,          // one flameCone tick of the Proj_Flame cone (burst interval 0.08 → overlapping ticks)
+  flameConeDeg: 40,            // cone angle of Proj_Flame (extras cone_angle overrides); scaled to the weapon cone
+  flameHoldGap: 0.25,          // (s) no flameCone near a held muzzle / impact this long → endHold
+  flameMatchRadius: 3,         // flameCone within this distance of a held flame continues it
+  ballisticArc: 0.18,          // extras ballistic: visual arc height = flight length × this (drawn only, rec.pos unchanged)
+  ballisticMaxHeight: 60,
+  wobbleEnvelope: true,        // wobble fades in / out along the flight (starts and ends on the real path)
+  impactClassFrom: { M: 4, L: 10 },   // splashRadius → impact size class S (< M) / M / L (≥ L) (ANIM-P0)
+  impactClassOrder: { S: ['S', 'M', 'L'], M: ['M', 'S', 'L'], L: ['L', 'M', 'S'] }, // fallback when a class GLB is missing
+  defaultImpactRadius: 2,      // impact scale when neither splash nor the GLB radius_ref is known
+  airburstHeight: 3,           // impact higher than this above the ground (Effects.setTerrain) = airburst (= groundBurstHeight)
+  suppressRadius: 8,           // Combat.explode burst within this XZ distance of a GLB impact of the same shot is skipped
+  matchEpsilon: 0.01,          // pierce / deflect: a shot starting this close to the previous hit / bounce point
+  rangeSlack: 1.35,            // ambiguous instant shot: the candidate whose range × this covers the shot length (WeaponFxMap)
+  // copy of Combat.js COLOR_PHYSICAL / COLOR_ENERGY (shot colour by dominant damage type) – part of the instant shot signature
+  combatColors: { physical: 0xffd27a, energy: 0x66e0ff },
+  // family of a weapon missing in fxModels.json / of an unknown projectile signature (WeaponFxMap.familyByRule)
+  familyRule: { heavyMissileSize: 1.6, tracerMaxSize: 0.6, tracerMinSpeed: 120 },
+  rngSeed: 0x5eed0f1,          // own visual generator (phases, flicker), never world.rng
+  makerFlameWhiten: 0.45,      // fusion flamethrower: particle colour at the nozzle = maker colour mixed this much with white
+  // trails (extras trail): puffs per second per projectile × effectScale, into the explosion particle field (glow / smoke)
+  trails: {
+    smoke:      { pool: 'smoke', rate: 26, life: [0.5, 0.9], size: [0.5, 1.6], color: [0.42, 0.40, 0.38], rise: 1.5, spread: 0.6 },
+    smoke_thin: { pool: 'smoke', rate: 16, life: [0.4, 0.7], size: [0.3, 0.9], color: [0.55, 0.53, 0.5], rise: 1, spread: 0.3 },
+    glow:       { pool: 'glow', rate: 30, life: [0.15, 0.3], size: [0.5, 0.15], color: null, rise: 0, spread: 0.2 },
+    tracer:     { pool: 'glow', rate: 24, life: [0.08, 0.16], size: [0.35, 0.1], color: null, rise: 0, spread: 0.05 },
+    streak:     { pool: 'glow', rate: 18, life: [0.06, 0.12], size: [0.25, 0.08], color: null, rise: 0, spread: 0.02 },
+  },
+  trailMax: 4,                 // at most this many puffs per projectile and frame (a long frame does not burst)
+  // per effectDensity: glb = draw the models (false = VFX spheres and lines), instance limit per Proj_* model, visual items,
+  // trails, muzzle flashes and impacts (ClipFxPool, its own limits in WEAPON_FX_CLIPS)
+  byDensity: {
+    full:    { glb: true,  maxPerMesh: 256, maxItems: 256, trails: true,  muzzles: true, impacts: true },
+    reduced: { glb: true,  maxPerMesh: 128, maxItems: 128, trails: true,  muzzles: true, impacts: true },
+    minimal: { glb: false, maxPerMesh: 0,   maxItems: 0,   trails: false, muzzles: false, impacts: false },
+  },
+};
+// --- [FX1-W1] end ---
 
 /** Název sady dílu z cesty, např. 'RobotPartsBasic/...' -> 'Basic' */
 export const setFromPath = (path) => path.split('/')[0].replace('RobotParts', '');
@@ -3271,6 +3358,28 @@ export const A16 = {
 };
 // --- [A16] end ---
 
+// --- [AB1-W1] part abilities shield / areaShield / guard / evasion / regen (src/game/Shields.js, docs/notes/ab1-w1-sim.md).
+// Balance numbers live in data/stats.json (abilities, rules.combat.guardMinFactor); here only rule fallbacks and FX geometry. ---
+export const ABILITIES = {
+  damageTypeBits: { physical: 1, energy: 2 }, // bit mask of the damage types a shield absorbs (Shields.js, no strings in the tick)
+  epsilon: 1e-6,                     // damage / hp below this counts as nothing (float leftovers)
+  guardMinFactorDefault: 0.6,        // floor of the combined guard factor when rules.combat.guardMinFactor is missing
+  regenDefaultDelay: 5,              // s – SelfRepair out-of-combat delay when the ability has no outOfCombatDelay
+  regenMaxSteps: 4,                  // parts one regen tick may move on to when the most damaged one is full (= part slots)
+  regenPartOrder: ['torso', 'legs', 'leftArm', 'rightArm'], // tie order of equally damaged parts (most damaged first)
+  noTick: -1,                        // value of the *FxHitTick / *FxBreakTick / last-hit fields before the first event
+  deflectFlashSize: 0.6,             // × VFX.energyImpact size of the flash where a shot bounces off (A16 had 0.35: hardly seen)
+  // [AB1-W3] legs with mobility.strafe (PhotonJetLegs): move in any direction while the front stays on the fight
+  // (ModularMech.#move, docs/notes/ab1-w3-hover-sim.md). Balance (pivotTurnFactor, strafe / reverse speed) is in the legs' data.
+  strafe: {
+    pivotMaxSpeed: 0.5,              // units/s – at or below this speed the mech counts as standing: turns at turnSpeed × pivotTurnFactor
+    faceHoldTime: 3,                 // s – after a shot the front stays on that target (unless the order names another one)
+    defaultSideFactor: 1,            // mobility.strafeSpeedFactor when the data has none
+    defaultReverseFactor: 1,         // mobility.reverseSpeedFactor when the data has none
+  },
+};
+// --- [AB1-W1] end ---
+
 // --- [N7] aircraft and anti-air (src/units/Aircraft.js, Movement.followPath, Combat.hitsLayer – docs/notes/n7-air.md) ---
 export const AIR = {
   movementType: 'air',               // stats mobility.movementType of flying units (data value)
@@ -3470,7 +3579,7 @@ export const GLB_SKINS = {
     W: {
       enabled: true,
       // [basic-m1] the approved W set replaces the draft Basic. [t-parts-W] the modeller's working exports (T_PARTS.W)
-      // replace the colleague's draft weapon arms too (models/RobotPartsMercuryDraft stays on disk, unused).
+      // replace the colleague's draft weapon arms too (models/RobotPartsMercuryDraft deleted 2026-12-12).
       sets: tPartSets('W', { Basic: basicM1Set('W') }),
     },
   },
@@ -3976,7 +4085,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 29; // 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 30; // 30 = AB1 (part abilities: personal / area shields absorb before the parts and recharge, guard factor after armour × race damageTaken, LightbendingTorso evasion instead of cloak, SelfRepair regen out of combat, shield bash weapon, physical instant hits / pellets deflectable, AI ability scores for shields / guard / evasion / regen; AB1-W3: legs mobility.strafe – PhotonJetLegs move sideways / backwards with the front on the fight, speed × strafe / reverse factor, pivotTurnFactor turn when standing, optional part variants byRace / fusions incl. own weapons); 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -5048,3 +5157,75 @@ export const TESTER = {
 };
 SETTINGS_DEFAULTS.ui.testerMode = TESTER.defaultOn;  // Profile.js only keeps keys that exist in the defaults
 // --- [TM1] end ---
+
+// --- [AB1-W2] shield bubble visual (src/game/ShieldFx.js). Visual only, the simulation never reads it. ---
+export const SHIELD_FX = {
+  bubbleCapacity: 96,          // InstancedMesh slots for bubbles (personal + area shields shown at once)
+  flashCapacity: 192,          // InstancedMesh slots for hit flashes
+  sphereWidthSegments: 20,     // shared sphere geometry
+  sphereHeightSegments: 14,
+  bubbleMinEffectScale: 0.5,   // GRAPHICS.effectDensityScale at or above this draws the bubble; below (minimal) only the hit flash
+  renderOrder: 11,             // after the units (VFX.renderOrder 10 is the weapon effects)
+  personalRadiusFactor: 1.25,  // bubble radius = mech.radius × this
+  personalHeightFactor: 0.65,  // bubble half-height = bodyHeight × this (an ellipsoid hugging the body)
+  personalCenterFactor: 0.5,   // bubble centre height = bodyHeight × this
+  minHalfHeightFactor: 0.8,    // half-height never below radius × this
+  fallbackBodyHeight: 10,      // mech without a measured bodyHeight yet
+  hitSeconds: 0.9,             // bubble stays visible this long after an absorbed hit (fades out)
+  hitBaseIntensity: 0.85,      // bubble brightness at the moment of the hit (before the strength scaling)
+  areaIntensityFactor: 0.45,   // a big area sphere is drawn dimmer than a personal bubble
+  minStrength: 0.3,            // brightness at nearly empty capacity; full capacity = 1 (strength = min + (1 − min) × hp / max)
+  breakSeconds: 0.6,           // collapse when the capacity hits 0: bubble expands and fades
+  breakGrow: 0.3,              // bubble radius grows by this fraction during the collapse
+  breakIntensity: 1.1,         // brightness at the start of the collapse
+  flashSeconds: 0.35,          // hit flash lifetime
+  flashRadiusFrom: 0.4,        // flash radius (world units) at the start / end
+  flashRadiusTo: 2.4,
+  flashIntensity: 1.4,
+  areaFlashRadiusFactor: 1.6,  // the flash of an area shield is this many times bigger
+  rimPower: 2.5,               // fresnel exponent: higher = thinner glow on the edge
+  rimGain: 1.6,                // brightness of the edge
+  bodyGain: 0.25,              // brightness of the face-on part of the bubble (the film)
+  teamColorMix: 0.65,          // shield colour = team colour mixed this much towards white-ish tint (0 = pure team colour)
+  tintColor: '#bfe8ff',        // the tint the team colour is mixed with
+  panelBarColor: '#5fc8ff',      // RobotPanel: personal shield bar
+  panelAreaBarColor: '#8fa8ff',  // RobotPanel: area shield bar
+  pruneEveryFrames: 120,       // forget tracked mechs that no longer show a shield every N frames
+  snapDistanceFactor: 1,       // jump longer than SIM.interpolationSnapDistance × this is not blended (teleport)
+};
+// --- [AB1-W2] end ---
+
+// --- [FX1-W2] weapon effect clips: muzzle flashes + impacts from GLB clips (src/fx/ClipFxPool.js, docs/notes/fx1-w2.md) ---
+// Pool of cloned GLB instances (one AnimationMixer each, time driven by hand). Limits per effectDensity (GRAPHICS.presets);
+// a density with all limits 0 draws nothing from the pool (the game then keeps the simple effects – weaponFxTier()).
+export const WEAPON_FX_CLIPS = {
+  clipFps: 30,                 // frames of the GLB extras (fire_frames, hold_frames…) per second = the Blender scene rate
+  handleGenerationMask: 0x3ffff, // generation counter wraps at this mask (18 bits)
+  handleSlots: 4096,           // handle = slot + handleSlots × generation (a stale handle never touches a recycled instance)
+  maxHoldSeconds: 6,           // a held effect (laser / flame / arc) ends by itself after this long without endHold
+  restartDistance: 0.8,        // extras rapid_fire = 'restart': a flash of the same kind closer than this is restarted, not doubled
+  rollSteps: 8,                // roll_step: the roll angle is k × step with k cycling 0…rollSteps-1 (per effect name)
+  uprightNames: ['Muzzle_EmpWave'],   // omni-directional flashes: ignore the shot direction (Y up)
+  // materials: emissive ones (fire, energy, plasma, laser) are drawn additively, the others (smoke, dust, scorch) alpha blended
+  emissiveCap: 1.2,            // emissiveIntensity above this is clamped (there is no bloom; more only turns everything white)
+  additiveToneMapped: false,
+  // tint extras: materials starting with these get the weapon colour; names of effects that are tinted although their GLB
+  // has no `tint` extra (e.g. blue ion bolts on Impact_Laser_S, see ANIM-P3 question 1) go to forceTintNames
+  tintMaterialPrefixes: ['fx_energy', 'fx_laser_'],
+  forceTintNames: [],
+  hotMaterialSuffix: '_hot',   // a hot material (core of a flash) is tinted towards white by hotTintWhiten
+  hotTintWhiten: 0.5,
+  // airburst impacts (flak, AA missiles vs aircraft): nodes hidden, no scorch
+  airburstHideNodes: [/^fx_ground/, /^fx_scorch/, /^fx_glow/, /^fx_burn/, /^fx_dust/, /^debris/],
+  // scorch (extras scorch_seconds): these nodes stay after the clip ends, everything else is hidden; they fade over the last part
+  scorchNodes: [/^fx_scorch/, /^fx_burn/],
+  scorchFadeFraction: 0.35,    // share of scorch time over which the mark shrinks away
+  scorchStep: 1 / 30,          // (s) the fade is recomputed at most this often (the scorch nodes are written, no allocation)
+  // limits per effectDensity key: instances per effect name / over all, scorch marks kept, scorch time multiplier
+  byDensity: {
+    full: { muzzlePerName: 6, muzzleTotal: 28, impactPerName: 8, impactTotal: 40, scorchMax: 24, scorchTime: 1 },
+    reduced: { muzzlePerName: 4, muzzleTotal: 14, impactPerName: 5, impactTotal: 20, scorchMax: 10, scorchTime: 0.6 },
+    minimal: { muzzlePerName: 0, muzzleTotal: 0, impactPerName: 0, impactTotal: 0, scorchMax: 0, scorchTime: 0 },
+  },
+};
+// --- [FX1-W2] end ---

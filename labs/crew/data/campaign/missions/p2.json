@@ -1,0 +1,40 @@
+{
+  "_comment": "STEEL MEN: Crew - mission P2 'Hands on the levers' (block C92, docs/campaign/OUTLINE.md kap. 2): training on the duel arena. Kowacz (radio) leads step by step: walk into a zone, shoot two standing dummies, sprint with the energy on the legs into a second zone, then a sparring duel with his training mech (condition training: hits on the player are weaker, its core keeps a floor - data/balance.json modes.campaign). At the end Wendt calls with the first contract. Format: src/sim/campaignPlan.js. Points in arena metres (yawDeg 0 = facing -Z).",
+  "version": 1,
+  "id": "p2",
+  "arena": "duel",
+  "difficulty": "easy",
+  "player": { "x": 0, "z": 95, "yawDeg": 0 },
+  "zones": {
+    "walk": { "x": 0, "z": 62, "r": 10 },
+    "sprint": { "x": 55, "z": 62, "r": 8 }
+  },
+  "groups": [
+    { "id": "dummies", "side": "enemies", "mech": "gunner", "count": 2, "spawn": "start", "ai": false,
+      "points": [{ "x": -24, "z": 26, "yawDeg": 180 }, { "x": 24, "z": 26, "yawDeg": 180 }] },
+    { "id": "sparring", "side": "enemies", "character": "kowacz", "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "count": 1, "points": [{ "x": 0, "z": -95, "yawDeg": 180 }] }
+  ],
+  "objectives": [
+    { "id": "walk", "type": "reach", "zone": "walk", "text": "campaign.goal.p2.walk", "brief": "training", "start": true, "next": ["aim"] },
+    { "id": "aim", "type": "destroy", "groups": ["dummies"], "text": "campaign.goal.p2.aim", "brief": "training", "next": ["sprint"] },
+    { "id": "sprint", "type": "reach", "zone": "sprint", "text": "campaign.goal.p2.sprint", "brief": "training", "next": ["duel"] },
+    { "id": "duel", "type": "destroy", "groups": ["sparring"], "text": "campaign.goal.p2.duel", "brief": "training", "next": ["call"] },
+    { "id": "call", "type": "survive", "seconds": 9, "text": "campaign.goal.p2.call", "brief": "training" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.hello" }] },
+    { "on": { "type": "time", "s": 6 }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.walk" }] },
+    { "on": { "type": "objectiveStart", "objective": "aim" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.aim" }] },
+    { "on": { "type": "objectiveStart", "objective": "sprint" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.sprint" }] },
+    { "on": { "type": "objectiveStart", "objective": "sprint" }, "delay": 6, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.abilities" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "do": [
+      { "type": "spawn", "group": "sparring" },
+      { "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.duel" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.p2.mercPay" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 9, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.rules" }] },
+    { "on": { "type": "objectiveDone", "objective": "duel" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.done" }] },
+    { "on": { "type": "objectiveDone", "objective": "duel" }, "delay": 4, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.p2.wendt" }] }
+  ]
+}

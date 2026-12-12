@@ -1,0 +1,25 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C100, format src/view/campaign/cutsceneData.js, docs/notes/c93-campaign-story-ui.md). W5 'False flag' outro on veil (420 x 420 m), units 'arena' (x / z = shares of the half size 210 m, y metres): the mercenary has turned on Kolar's strike team and reached the Venus lines. The camera rises over the measuring station by the data terrace (north-west), looks back over the city at the plasma core and the smoke, and ends high over the core facing the yellow overcast - the chapter's end (both exits: the short way west and the long way north-east; the keys name neither). Subtitles: captain Mion receives the pilot, the mercenary answers. Played after a won W5 (mission script cutscenes.outro = 'w5_outro').",
+  "version": 1,
+  "id": "w5_outro",
+  "arena": "veil",
+  "units": "arena",
+  "fov": 58,
+  "fadeIn": 1.0,
+  "fadeOut": 1.4,
+  "title": "campaign.mission.w5.name",
+  "sub": "campaign.chapter.mercury.name",
+  "keys": [
+    { "t": 0,    "pos": [-0.55, 14, -0.2],  "look": [-0.43, 6, -0.3], "fov": 56 },
+    { "t": 5,    "pos": [-0.6, 32, -0.05],  "look": [-0.3, 4, -0.35] },
+    { "t": 10,   "pos": [-0.35, 55, 0.3],   "look": [0.0, 10, 0.0] },
+    { "t": 15,   "pos": [0.25, 80, 0.4],    "look": [0.0, 20, -0.2], "fov": 60 },
+    { "t": 20,   "pos": [0.1, 110, 0.15],   "look": [-0.2, 140, -0.9], "fov": 62 }
+  ],
+  "subtitles": [
+    { "at": 1.0,  "speaker": "mion", "key": "campaign.cutscene.w5_outro.1" },
+    { "at": 6.5,  "speaker": "merc", "key": "campaign.cutscene.w5_outro.2" },
+    { "at": 11.5, "speaker": "mion", "key": "campaign.cutscene.w5_outro.3" },
+    { "at": 16.0, "speaker": "merc", "key": "campaign.cutscene.w5_outro.4" }
+  ]
+}

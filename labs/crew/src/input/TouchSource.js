@@ -14,12 +14,20 @@
 //   triggers then and lets turning through, so nothing here has to be blocked.
 // Zones come from controlLayout.js (they sit over the cockpit levers). The visuals are drawn by TouchControlsView,
 // which reads `this.view`.
+//   [C76] Building (Defense with structures): buttons offered by setBuildUi (BuildControl decides, per frame): the build
+//   toggle (open / close the bar; buildMenu), in the bar the type icons (buildSelect), rotate (buildRotate) and place
+//   (buildPlace - a button, never a tap into the 3D view), out of the bar the context buttons repair (buildRepair) and
+//   demolish (buildDemolish held). They are hit-tested before the joystick / aim halves, only while offered.
+//   [C85] Torso / legs slot buttons (layout.aux, setAuxButtons): held + press latch of ability1 / ability2, only while
+//   the slot holds something.
 
 import { ActionState } from './ActionState.js';
-import { inCircle } from './controlLayout.js';
+import { inCircle, placeBuildTypes } from './controlLayout.js';
 import { TOUCH_FIRE } from '../config.js';
 
-const ROLE = Object.freeze({ NONE: 0, MOVE: 1, AIM: 2, FIRE_LEFT: 3, FIRE_RIGHT: 4, CENTER: 5, PAUSE: 6, SERVICE: 7 });
+const ROLE = Object.freeze({ NONE: 0, MOVE: 1, AIM: 2, FIRE_LEFT: 3, FIRE_RIGHT: 4, CENTER: 5, PAUSE: 6, SERVICE: 7,
+  BUILD_TOGGLE: 8, BUILD_ROTATE: 9, BUILD_PLACE: 10, BUILD_REPAIR: 11, BUILD_DEMOLISH: 12, BUILD_TYPE: 13,   // [C76]
+  AUX_TORSO: 14, AUX_LEGS: 15 });   // [C85] torso / legs slot buttons
 const MAX_POINTERS = 10;
 const ARM = Object.freeze({ NONE: 0, LEFT: 1, RIGHT: 2 });
 
@@ -43,7 +51,8 @@ export class TouchSource {
     this.slots = [];
     for (let i = 0; i < MAX_POINTERS; i++) {
       // t0 = event time of the touch start, moved2 = largest squared travel from the start, arm = the arm this touch fires
-      this.slots.push({ id: -1, role: ROLE.NONE, x: 0, y: 0, ox: 0, oy: 0, t0: 0, moved2: 0, arm: ARM.NONE });
+      // arg = [C76] the type icon of a BUILD_TYPE touch
+      this.slots.push({ id: -1, role: ROLE.NONE, x: 0, y: 0, ox: 0, oy: 0, t0: 0, moved2: 0, arm: ARM.NONE, arg: -1 });
     }
     // last short tap per side (move half / aim half), waiting for its double tap
     this.tapMove = { valid: false, t: 0, x: 0, y: 0 };
@@ -53,8 +62,14 @@ export class TouchSource {
       joystick: false, baseX: 0, baseY: 0, knobX: 0, knobY: 0, sprint: false,
       fireLeft: false, fireRight: false, center: false, pause: false, doubleTapFired: false,
       serviceAvail: false, service: false,   // [C60] context button offered / held
+      auxAvail: [false, false], auxHeld: [false, false],   // [C85] torso / legs slot buttons offered / held
+      // [C76] building buttons: offered (setBuildUi) and held; typeCount icons, selected = the bar's type, typeHeld = icon held
+      build: { toggle: false, open: false, typeCount: 0, selected: -1, rotate: false, place: false, repair: false,
+        demolish: false, placeOk: false,
+        held: { toggle: false, rotate: false, place: false, repair: false, demolish: false }, typeHeld: -1 },
     };
     this.serviceButton = false;   // [C60] setServiceButton
+    this.onFoot = false;          // [C94] setOnFoot: no weapons (fire buttons, centre, double tap)
 
     this.onDown = (e) => this.handleDown(e);
     this.onMove = (e) => this.handleMove(e);
@@ -107,10 +122,13 @@ export class TouchSource {
     let role = ROLE.NONE;
     if (inCircle(L.pause, x, y, L.buttonHitScale)) role = ROLE.PAUSE;
     else if (!this.enabled) role = ROLE.NONE;
-    else if (L.fireButtons && inCircle(L.fireLeft, x, y, L.buttonHitScale)) role = ROLE.FIRE_LEFT;
-    else if (L.fireButtons && inCircle(L.fireRight, x, y, L.buttonHitScale)) role = ROLE.FIRE_RIGHT;
+    else if (L.fireButtons && !this.onFoot && inCircle(L.fireLeft, x, y, L.buttonHitScale)) role = ROLE.FIRE_LEFT;   // [C94] not on foot
+    else if (L.fireButtons && !this.onFoot && inCircle(L.fireRight, x, y, L.buttonHitScale)) role = ROLE.FIRE_RIGHT;
     else if (this.serviceButton && L.service && inCircle(L.service, x, y, L.buttonHitScale)) role = ROLE.SERVICE;   // [C60]
-    else if (inCircle(L.centerTorso, x, y, L.buttonHitScale)) role = ROLE.CENTER;
+    else if (this.view.auxAvail[0] && L.aux && inCircle(L.aux[0], x, y, L.buttonHitScale)) role = ROLE.AUX_TORSO;   // [C85]
+    else if (this.view.auxAvail[1] && L.aux && inCircle(L.aux[1], x, y, L.buttonHitScale)) role = ROLE.AUX_LEGS;
+    else if ((role = this.buildRole(x, y, slot)) !== ROLE.NONE) { /* [C76] a build button */ }
+    else if (!this.onFoot && inCircle(L.centerTorso, x, y, L.buttonHitScale)) role = ROLE.CENTER;   // [C94] not on foot
     else if (y >= L.topDeadBand) {
       const moveSide = L.moveOnLeft ? x < L.splitX : x >= L.splitX;
       if (moveSide) role = this.hasRole(ROLE.MOVE) ? ROLE.NONE : ROLE.MOVE;
@@ -124,7 +142,7 @@ export class TouchSource {
     slot.moved2 = 0;
     slot.arm = ARM.NONE;
     // double tap + hold: a second quick tap on the same side of a short first tap fires (move half = left arm)
-    if (role === ROLE.MOVE || role === ROLE.AIM) {
+    if ((role === ROLE.MOVE || role === ROLE.AIM) && !this.onFoot) {   // [C94] on foot: no fire gesture
       const tap = role === ROLE.MOVE ? this.tapMove : this.tapAim;
       if (tap.valid) {
         tap.valid = false;
@@ -146,6 +164,15 @@ export class TouchSource {
       case ROLE.CENTER: s.centerTorso = true; v.center = true; break;
       case ROLE.PAUSE: s.pause = true; v.pause = true; break;
       case ROLE.SERVICE: s.service = true; s.servicePressed = true; v.service = true; break;   // [C60]
+      case ROLE.AUX_TORSO: s.ability1 = true; s.ability1Pressed = true; v.auxHeld[0] = true; break;   // [C85]
+      case ROLE.AUX_LEGS: s.ability2 = true; s.ability2Pressed = true; v.auxHeld[1] = true; break;
+      // [C76] building buttons: edges on the press, demolish held while the finger stays
+      case ROLE.BUILD_TOGGLE: s.buildMenu = true; v.build.held.toggle = true; break;
+      case ROLE.BUILD_ROTATE: s.buildRotate += 1; v.build.held.rotate = true; break;
+      case ROLE.BUILD_PLACE: s.buildPlace = true; v.build.held.place = true; break;
+      case ROLE.BUILD_REPAIR: s.buildRepair = true; v.build.held.repair = true; break;
+      case ROLE.BUILD_DEMOLISH: s.buildDemolish = true; v.build.held.demolish = true; break;
+      case ROLE.BUILD_TYPE: s.buildSelect = slot.arg; v.build.typeHeld = slot.arg; break;
       default: break;
     }
     if (slot.arm !== ARM.NONE) {
@@ -229,6 +256,14 @@ export class TouchSource {
       case ROLE.CENTER: v.center = false; break;
       case ROLE.PAUSE: v.pause = false; break;
       case ROLE.SERVICE: s.service = false; v.service = false; break;   // [C60]
+      case ROLE.AUX_TORSO: s.ability1 = false; v.auxHeld[0] = false; break;   // [C85]
+      case ROLE.AUX_LEGS: s.ability2 = false; v.auxHeld[1] = false; break;
+      case ROLE.BUILD_TOGGLE: v.build.held.toggle = false; break;   // [C76]
+      case ROLE.BUILD_ROTATE: v.build.held.rotate = false; break;
+      case ROLE.BUILD_PLACE: v.build.held.place = false; break;
+      case ROLE.BUILD_REPAIR: v.build.held.repair = false; break;
+      case ROLE.BUILD_DEMOLISH: s.buildDemolish = false; v.build.held.demolish = false; break;
+      case ROLE.BUILD_TYPE: v.build.typeHeld = -1; break;
       default: break;
     }
     if (slot.role === ROLE.MOVE || slot.role === ROLE.AIM) {
@@ -243,7 +278,48 @@ export class TouchSource {
     slot.id = -1;
     slot.role = ROLE.NONE;
     slot.arm = ARM.NONE;
+    slot.arg = -1;
     this.refreshFire();
+  }
+
+  /** [C76] Build button under (x, y) among those offered (setBuildUi), or ROLE.NONE; a type icon sets slot.arg */
+  buildRole(x, y, slot) {
+    const b = this.view.build;
+    const L = this.layout;
+    const lb = L.build;
+    if (!lb) return ROLE.NONE;
+    const k = L.buttonHitScale;
+    if (b.toggle && inCircle(lb.toggle, x, y, k)) return ROLE.BUILD_TOGGLE;
+    if (b.open) {
+      if (inCircle(lb.place, x, y, k)) return ROLE.BUILD_PLACE;
+      if (inCircle(lb.rotate, x, y, k)) return ROLE.BUILD_ROTATE;
+      for (let i = 0; i < lb.typeCount; i++) {
+        if (inCircle(lb.types[i], x, y, k)) { slot.arg = i; return ROLE.BUILD_TYPE; }
+      }
+      return ROLE.NONE;
+    }
+    if (b.repair && inCircle(lb.repair, x, y, k)) return ROLE.BUILD_REPAIR;
+    if (b.demolish && inCircle(lb.demolish, x, y, k)) return ROLE.BUILD_DEMOLISH;
+    return ROLE.NONE;
+  }
+
+  /**
+   * [C76] Building buttons offered this frame (BuildControl.touchUi, call every frame like setServiceButton): toggle =
+   * the build button, open = the bar is open (type icons, rotate, place), typeCount / selected = the bar's types,
+   * placeOk = the hologram may be placed (look only), repair / demolish = context buttons out of the bar. A touch already
+   * on a button keeps its role until lifted.
+   */
+  setBuildUi(ui) {
+    const b = this.view.build;
+    b.toggle = ui.toggle === true;
+    b.open = ui.open === true;
+    b.selected = ui.selected;
+    b.placeOk = ui.placeOk === true;
+    b.repair = ui.repair === true;
+    b.demolish = ui.demolish === true;
+    const n = ui.typeCount | 0;
+    if (n !== b.typeCount && this.layout.build) placeBuildTypes(this.layout, n);
+    b.typeCount = this.layout.build ? this.layout.build.typeCount : 0;
   }
 
   releaseAll() {
@@ -265,6 +341,25 @@ export class TouchSource {
     const v = on === true;
     this.serviceButton = v;
     this.view.serviceAvail = v;
+  }
+
+  /**
+   * [C85] Offer the torso / legs slot buttons (call every frame like setServiceButton: true while the slot holds a
+   * weapon or ability of the own mech). A touch already on a button keeps its role until lifted.
+   */
+  setAuxButtons(torso, legs) {
+    this.view.auxAvail[0] = torso === true;
+    this.view.auxAvail[1] = legs === true;
+  }
+
+  /**
+   * [C94] On foot (campaign): no weapons - the big fire buttons, the centre button and the double-tap fire are off (a
+   * second tap only moves / looks); the joystick (walk, X = side steps, pushed far = run), the look drag and pause stay.
+   * Call every frame or on change; a touch already firing keeps its role until lifted.
+   */
+  setOnFoot(on) {
+    this.onFoot = on === true;
+    this.view.onFoot = this.onFoot;
   }
 
   dispose() {

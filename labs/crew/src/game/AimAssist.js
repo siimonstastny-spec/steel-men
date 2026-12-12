@@ -23,6 +23,7 @@ import { castSegment, createHit } from '../sim/raycast.js';
 import { TEAM } from '../sim/world.js';
 import { monsterSlot, monsterAimY } from '../sim/monsterRef.js';
 import { groundAt } from '../sim/barriers.js';   // [C68] sunken bunker floor / ramps
+import { hiddenFrom } from '../sim/activeAbilities.js';   // [C86] no assist onto a cloaked enemy
 
 const MIN_AIM_DISTANCE = 1;   // m: the pitch is computed over at least this ground distance (no division by ~0)
 const AIM_ZONE = 'torso';     // target shape zone aimed at (else the centre of all zones)
@@ -122,8 +123,9 @@ export class AimAssist {
   aim(sim, p, kind, i) {
     if (kind === KIND.MECH) {
       const o = sim.mechs[i];
-      if (!o || o === p || !o.alive || o.team === p.team) return false;
-      this.ax = o.x; this.ay = o.def.aimY + groundAt(sim.world.arena, o.x, o.z); this.az = o.z;   // [C68]
+      // [C86] a cloaked enemy (not revealed) is no target: the assist would give it away
+      if (!o || o === p || !o.alive || o.team === p.team || hiddenFrom(o, p.team)) return false;
+      this.ax = o.x; this.ay = o.def.aimY + groundAt(sim.world.arena, o.x, o.z) + o.alt; this.az = o.z;   // [C68] [C86] alt
       return true;
     }
     if (kind === KIND.MONSTER) return this.aimMonster(sim, p, monsterSlot(sim, i));
@@ -148,7 +150,7 @@ export class AimAssist {
     const dx = this.ax - p.x, dz = this.az - p.z;
     this.dist = Math.sqrt(dx * dx + dz * dz);
     this.yaw = yawOf(dx, dz);
-    const ey = sim.rules.mech.eyeHeight + groundAt(sim.world.arena, p.x, p.z);   // [C68] eye on the floor / ramp
+    const ey = sim.rules.mech.eyeHeight + groundAt(sim.world.arena, p.x, p.z) + p.alt;   // [C68] floor / ramp; [C86] alt
     this.pitchTo = Math.atan2(this.ay - ey, Math.max(this.dist, MIN_AIM_DISTANCE));
   }
 
@@ -159,7 +161,7 @@ export class AimAssist {
 
   /** Static-world line of sight from the eye to the last aim point */
   visible(sim, p) {
-    const ey = sim.rules.mech.eyeHeight + groundAt(sim.world.arena, p.x, p.z);   // [C68]
+    const ey = sim.rules.mech.eyeHeight + groundAt(sim.world.arena, p.x, p.z) + p.alt;   // [C68] [C86] alt
     return !castSegment(sim, p.x, ey, p.z, this.ax, this.ay, this.az, TEAM.NONE, this.hit);
   }
 

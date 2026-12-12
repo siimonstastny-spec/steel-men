@@ -21,6 +21,11 @@ export const KEYBINDINGS = Object.freeze({
   energySpeed: Object.freeze(['Digit4']),
   freeCursor: Object.freeze(['KeyX']),          // [C4] releases pointer lock without pausing (cockpit instruments)
   service: Object.freeze(['KeyV']),             // [C60] service at the building (Defense): start / end
+  buildMenu: Object.freeze(['KeyB']),           // [C76] Defense build bar open / close
+  buildRotate: Object.freeze(['KeyT']),         // [C76] rotate the hologram +90° (also the mouse wheel)
+  structureRepair: Object.freeze(['KeyG']),     // [C76] repair the aimed structure
+  structureDemolish: Object.freeze(['KeyZ']),   // [C76] hold: demolish the own aimed structure
+  ready: Object.freeze(['Enter']),              // [C79] ready during the first Defense countdown (all ready -> 5 s)
   pause: Object.freeze(['Escape']),
 });
 

@@ -1,0 +1,58 @@
+{
+  "_comment": "STEEL MEN: Crew - mission Z3 'Sklad' (block C98, docs/campaign/OUTLINE.md kap. 3 + 7): Okrsek 7 TDM (district7_tdm). The mercenary raids a warehouse of the 'Bez kvót' movement in the north-west (by the big hangar) for Atlas Guard / the Direktiva. Kind: attack. A rebel patrol (2 mechs, mixed parts) blocks the middle of the district; then the yard by the hangar: entering it brings the defenders out (3 mechs + a missile car). Civilians: two hover trucks full of people stand in the yard - a neutral, protected side (cannot be hurt nor targeted, never fire); coming near them = the mercenary's line on the radio. After the defenders: reach the hangar door, Wendt orders that nobody leaves -> the choice 'warehouse' of data/campaign.json (MainMenu shows it after the first win). The effect 'enemies' changes the defenders' count. Points checked against the arena's obstacles (dev/campaign-earth-test); the sunken team bunkers (NW / SE corners) are avoided. Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "z3",
+  "arena": "district7_tdm",
+  "difficulty": "medium",
+  "timeLimit": 720,
+  "player": { "x": 0, "z": 153, "yawDeg": 0 },
+  "zones": {
+    "yard": { "x": -30, "z": -130, "r": 24 },
+    "civilians": { "x": -50, "z": -154, "r": 30 },
+    "door": { "x": -50, "z": -154, "r": 9 }
+  },
+  "routes": {
+    "yardAttack": [{ "x": -20, "z": -125 }, { "x": -10, "z": -100 }]
+  },
+  "groups": [
+    { "id": "civilians", "side": "neutral", "band": "civilians", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "X",
+      "count": 2, "spawn": "start", "ai": false, "protected": true, "behavior": "guard",
+      "points": [{ "x": -52, "z": -168, "yawDeg": 0 }, { "x": -52, "z": -140, "yawDeg": 0 }] },
+    { "id": "patrol", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -15, "z": -50, "yawDeg": 180 }, { "x": 30, "z": -48, "yawDeg": 180 }, { "x": 60, "z": -48, "yawDeg": 180 }] },
+    { "id": "defenders", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Armor.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -40, "z": -165, "yawDeg": 180 }, { "x": -15, "z": -150, "yawDeg": 180 }, { "x": 10, "z": -165, "yawDeg": 180 },
+        { "x": -25, "z": -128, "yawDeg": 180 }, { "x": 30, "z": -140, "yawDeg": 180 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Armor.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 50, "z": -150, "yawDeg": 180 }] },
+    { "id": "car", "side": "enemies", "kind": "vehicle", "vehicle": "missileCar", "faction": "X", "count": 1, "spawn": "trigger",
+      "behavior": "attack", "route": "yardAttack",
+      "points": [{ "x": 40, "z": -160, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "patrol", "type": "destroy", "groups": ["patrol"], "text": "campaign.goal.z3.patrol", "brief": "raid", "start": true, "next": ["yard"] },
+    { "id": "yard", "type": "reach", "zone": "yard", "text": "campaign.goal.z3.yard", "brief": "raid", "next": ["raid"] },
+    { "id": "raid", "type": "destroy", "groups": ["defenders", "car", "hardSquad"], "text": "campaign.goal.z3.raid", "brief": "raid", "next": ["door"] },
+    { "id": "door", "type": "reach", "zone": "door", "text": "campaign.goal.z3.door", "brief": "raid", "next": ["orders"] },
+    { "id": "orders", "type": "survive", "seconds": 10, "text": "campaign.goal.z3.orders", "brief": "raid" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z3.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z3.merc" }] },
+    { "on": { "type": "time", "s": 12 }, "do": [{ "type": "spawn", "group": "patrol" }] },
+    { "on": { "type": "objectiveStart", "objective": "yard" }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z3.yard" }] },
+    { "on": { "type": "objectiveStart", "objective": "raid" }, "do": [
+      { "type": "spawn", "group": "defenders" },
+      { "type": "spawn", "group": "car" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "noquota_channel", "key": "campaign.radio.z3.rebels" }] },
+    { "on": { "type": "objectiveStart", "objective": "raid" }, "delay": 6, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z3.raid" }] },
+    { "on": { "type": "enter", "zone": "civilians" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z3.civilians" }] },
+    { "on": { "type": "objectiveDone", "objective": "raid" }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z3.clear" }] },
+    { "on": { "type": "objectiveStart", "objective": "orders" }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z3.orders" }] },
+    { "on": { "type": "objectiveStart", "objective": "orders" }, "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z3.think" }] }
+  ]
+}

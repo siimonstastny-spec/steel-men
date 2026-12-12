@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – campaign aircraft test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8d8; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <p>Block C97: aircraft of the campaign (src/sim/aircraft.js on top of src/sim/vehicles.js, the aircraft groups and the
+    raid / shootDown objectives of campaignPlan.js / campaign.js, the proximity fuse of projectiles.js): balance.aircraft
+    against data/rts/stats.json (the conversion rules), the approved RTS unit GLBs (C102: models/rts/units, data/rts/glbModels.json;
+    bodies, clips, bomb / engine sockets, and AircraftView drawing every type with LOD and dispose), the plan (aircraft groups,
+    unknown type, no target, maxAircraft), a raid's path (approach / run / egress / passes / leave), a hit in the air
+    (raycast), flak bursting near an aircraft, bombs on the raid point and the raid zone's integrity, shot down -> fall ->
+    crash, determinism (state hash); mission Z2 checked against the campaign data, arena, balance and catalog, played to the
+    end by a robotic player (shoots down what comes near the ramp) and without defence (the raid must win), and by the AI
+    player; i18n cs / en. Open through the local server (port 8090). Nothing is saved.</p>
+  <pre id="out">running…</pre>
+  <script type="module" src="./campaign-aircraft-test.js"></script>
+</body>
+</html>

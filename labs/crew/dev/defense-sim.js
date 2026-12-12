@@ -25,6 +25,8 @@ const VIEW = Object.freeze({
   obstacle: '#4a4f55', coreBox: '#b0bec5', portal: '#7c4dff', portalClosed: '#3a3550', flow: 'rgba(255,255,255,0.18)',
   projectileMech: '#fff59d', projectileMonster: '#76ff03',
   post: '#26c6da', postSize: 3,   // C36 guard posts (px half size)
+  wall: '#a1887f', turret: '#ffd54f', turretAimShare: 0.15, beam: 'rgba(255,82,82,0.8)', unfinished: 0.45,   // C74 structures (alpha while built)
+  crystal: '#18ffff', crystalSize: 2.5,   // C74 crystals (px half diagonal)
   usAvgShare: 0.05,        // exponential average of the tick cost
 });
 const ARENA_ID_RE = /^[a-z0-9_-]+$/;   // ?arena= ids (files of data/arenas)
@@ -145,8 +147,8 @@ function draw() {
 
   if (flowEl.checked) drawFlow(w.defense.flow);
 
-  for (const o of w.arena.obstacles) {   // the building is the last obstacle (o.core)
-    if (o.core) continue;
+  for (const o of w.arena.obstacles) {   // the building is the last static obstacle (o.core)
+    if (o.core || o.structure !== undefined) continue;   // C74 structures: drawStructures
     ctx.fillStyle = VIEW.obstacle;
     ctx.fillRect(px(o.minX), py(o.minZ), (o.maxX - o.minX) * scale, (o.maxZ - o.minZ) * scale);
   }
@@ -163,9 +165,52 @@ function draw() {
   });
   ctx.lineWidth = 1;
 
+  drawStructures();
+  drawCrystals();
   drawMonsters();
   drawProjectiles();
   drawMechs();
+}
+
+/** C74: walls and turrets (alpha while built, HP bar, turret aim line, laser beam) */
+function drawStructures() {
+  const st = sim.structures;
+  if (!st) return;
+  const types = sim.world.defense.build.types;
+  for (const s of st.list) {
+    if (!s.active) continue;
+    const b = s.box;
+    const turret = types[s.type].turret;
+    ctx.globalAlpha = s.done ? 1 : VIEW.unfinished;
+    ctx.fillStyle = turret ? VIEW.turret : VIEW.wall;
+    ctx.fillRect(px(b.minX), py(b.minZ), (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
+    ctx.globalAlpha = 1;
+    const w = Math.max(4, (b.maxX - b.minX) * scale);
+    ctx.fillStyle = '#222'; ctx.fillRect(px(b.minX), py(b.minZ) - 5, w, 3);
+    ctx.fillStyle = VIEW.wall; ctx.fillRect(px(b.minX), py(b.minZ) - 5, w * Math.max(0, s.hp / s.maxHp), 3);
+    if (!turret) continue;
+    const r = types[s.type].range * VIEW.turretAimShare;
+    ctx.strokeStyle = VIEW.turret;
+    ctx.beginPath(); ctx.moveTo(px(s.x), py(s.z));
+    ctx.lineTo(px(s.x - Math.sin(s.aimYaw) * r), py(s.z - Math.cos(s.aimYaw) * r)); ctx.stroke();
+    if (s.beamOn) {
+      ctx.strokeStyle = VIEW.beam;
+      ctx.beginPath(); ctx.moveTo(px(s.x), py(s.z)); ctx.lineTo(px(s.beamX), py(s.beamZ)); ctx.stroke();
+    }
+  }
+}
+
+/** C74: crystals (small diamonds) */
+function drawCrystals() {
+  const pool = sim.crystals;
+  if (!pool) return;
+  ctx.fillStyle = VIEW.crystal;
+  const k = VIEW.crystalSize;
+  for (const c of pool.list) {
+    if (!c.active) continue;
+    const x = px(c.x), y = py(c.z);
+    ctx.beginPath(); ctx.moveTo(x, y - k); ctx.lineTo(x + k, y); ctx.lineTo(x, y + k); ctx.lineTo(x - k, y); ctx.fill();
+  }
 }
 
 function drawFlow(f) {
@@ -282,14 +327,15 @@ function info() {
     `projectiles ${sim.projectiles.count}   tick ${usAvg.toFixed(0)} us avg / ${usMax.toFixed(0)} us max`,
     sim.result !== RESULT.NONE ? `RESULT ${sim.result}` : '',
     '',
-    'mech  type        hp     kills boss  deaths  xp   credits',
+    'mech  type        hp     kills boss  deaths  xp   credits  points',
   ];
   for (let i = 0; i < sim.mechs.length; i++) {
     const m = sim.mechs[i];
     const s = m.stats;
     lines.push(`${String(i).padEnd(5)} ${String(m.def.id ?? '').padEnd(11)} ${(m.alive ? Math.ceil(m.hp) : 0).toString().padStart(5)}  `
       + `${String(s.monsterKills).padStart(5)} ${String(s.bossKills).padStart(4)}  ${String(s.deaths).padStart(6)}  `
-      + `${String(s.monsterXp).padStart(4)} ${String(s.monsterCredits).padStart(6)}`);
+      + `${String(s.monsterXp).padStart(4)} ${String(s.monsterCredits).padStart(6)}`
+      + `  ${sim.defense.points ? sim.defense.points[i].toFixed(0).padStart(6) : '-'}`);   // C74 (bots collect none)
   }
   infoEl.textContent = lines.join('\n');
   logEl.textContent = log.join('\n');

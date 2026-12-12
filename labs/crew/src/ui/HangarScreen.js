@@ -1,21 +1,24 @@
-// STEEL MEN: Crew - hangar screen (block C6): the active loadout (model preview + summary), credits / tier, the result of the
-// last mission, and the buttons Missions / Workshop / Back. Rendered into the menu section [data-screen="hangar"].
+// STEEL MEN: Crew - hangar screen (block C6): the active loadout (model preview + summary), credits / pilot level, and the
+// buttons Skills / Workshop / Back. Rendered into the menu section [data-screen="hangar"]. [C90] The old missions (button,
+// result banner, tier) are gone: parts are bought in the workshop by pilot level.
 //
 //   const hangar = new HangarScreen(sectionEl, { navigate: (screen) => ... });
-//   hangar.open();  hangar.close();  hangar.showResult({ mission, reward });  hangar.dispose();
+//   hangar.open();  hangar.close();  hangar.dispose();
 //   hangar.attach(newSectionEl)       // the menu was rebuilt (language change): re-render into the new element
 //
 // Own click handler by delegation (data-hg attributes), so it never clashes with the menu's data-action buttons.
+// [C87] The pilot's portrait in the heading is a button: a tap opens the portrait picker (pickPortraitDialog).
 import { LOADOUT_SLOTS, MECH_PREVIEW } from '../config/loadout.js';
-import { getActivePilot, getProgress } from '../core/Profile.js';
+import { getActivePilot, getOwnedPortraitIds, getPilotPortrait, getPilots, getProgress, setPilotPortrait } from '../core/Profile.js';   // [C87] portrait, [C91] owned = cosmetics + campaign rewards
+import { loadPortraitCatalog, portraitCatalogNow } from '../portraits/data.js';   // [C87]
+import { pickPortraitDialog } from './PortraitPicker.js';
 import { getPart } from '../loadout/catalog.js';
 import { summarize } from '../loadout/loadout.js';
 import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
-import { esc, factionName, missionName, money, partName, slotName, summaryHtml, weaponText } from './HangarFormat.js';
+import { esc, factionName, money, partName, slotName, summaryHtml, weaponText } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
-import { freePointsBadge, pilotFreePoints, pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading, [C16] free points
-import { awardWorthShowing, xpSummaryHtml } from './PilotXpSummary.js';   // [C15] pilot XP of the mission round
+import { freePointsBadge, pilotFreePoints, pilotHeadHtml, pilotLevel } from './PilotFormat.js';   // [C14] pilot name and faction in the heading, [C16] free points
 import { cleanCosmeticsShape } from '../cosmetics/shape.js';                 // [C18] worn cosmetics (row + preview)
 import { getCosmetic } from '../cosmetics/catalog.js';
 import { cosmeticName } from './CosmeticsFormat.js';
@@ -30,8 +33,8 @@ export class HangarScreen {
     this.data = null;
     this.error = '';
     this.isOpen = false;
-    this.result = null;           // { mission, reward } of the last mission round (banner)
     this.preview = null;
+    this.picking = false;         // [C87] the portrait dialog is open
     this.onClick = (e) => this.#onClick(e);
     this.el = null;
     this.attach(el);
@@ -49,6 +52,7 @@ export class HangarScreen {
     this.isOpen = true;
     this.error = '';
     this.#build();
+    if (!portraitCatalogNow()) loadPortraitCatalog().then(() => { if (this.isOpen) this.#fill(); });   // [C87] the face
     ensureHangarData().then((d) => {
       this.data = d;
       if (this.isOpen) this.#fill();
@@ -60,15 +64,7 @@ export class HangarScreen {
 
   close() {
     this.isOpen = false;
-    this.result = null;
     this.#teardownPreview();
-  }
-
-  /** Shows the outcome of a mission round (call before open() / show('hangar')): { mission, reward } from applyMissionResult,
-   *  [C15] award = the pilot's XP (roundAward, may be null) */
-  showResult(info) {
-    this.result = info;
-    if (this.isOpen) this.#fill();
   }
 
   #teardownPreview() {
@@ -94,13 +90,11 @@ export class HangarScreen {
           <div data-role="stats" class="hg-stats"></div>
         </div>
       </div>
-      <div class="hg-banner" data-role="banner" hidden></div>
       <small class="menu-warn menu-error" data-role="error" role="alert" hidden></small>
       <div class="menu-actions">
         <button class="menu-btn" data-hg="back">${t('common.back')}</button>
         <button class="menu-btn" data-hg="skills" data-role="skills">${t('skill.title')}</button>
-        <button class="menu-btn" data-hg="workshop">${t('hangar.workshop')}</button>
-        <button class="menu-btn primary" data-hg="missions">${t('hangar.missions')}</button>
+        <button class="menu-btn primary" data-hg="workshop">${t('hangar.workshop')}</button>
       </div>`;
     this.#fill();
   }
@@ -108,14 +102,13 @@ export class HangarScreen {
   #fill() {
     const q = (role) => this.el.querySelector(`[data-role="${role}"]`);
     const progress = getProgress();
-    q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), this.data?.catalog);   // [C14]
-    q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`;
+    q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), this.data?.catalog, 'data-hg="portrait"');   // [C14]; [C87] tap = portrait
+    q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.level')}: <b>${pilotLevel(getActivePilot(), this.data?.progression ?? null)}</b></span>`;   // [C90] pilot level instead of the tier
     // [C16] Skills button + badge of free skill points
     q('skills').innerHTML = `${t('skill.title')}${freePointsBadge(pilotFreePoints(getActivePilot(), this.data?.progression ?? null))}`;
     const err = q('error');
     err.textContent = this.error ? t('hangar.error', { error: this.error }) : '';
     err.hidden = !this.error;
-    this.#fillBanner(q('banner'));
     const d = this.data;
     if (!d || !progress.active) {
       for (const role of ['faction', 'parts', 'stats']) q(role).innerHTML = '';
@@ -147,21 +140,18 @@ export class HangarScreen {
     this.preview.start();
   }
 
-  #fillBanner(banner) {
-    const r = this.result;
-    if (!r) { banner.hidden = true; banner.innerHTML = ''; return; }
-    const { mission, reward } = r;
-    const lines = reward.breakdown.filter((b) => b.credits !== 0).map((b) => `<div class="st-row"><span>${t(`hangar.reward.${b.key}`)}</span><b>${b.credits > 0 ? '+' : ''}${money(b.credits)}</b></div>`);
-    const net = reward.net;
-    banner.hidden = false;
-    banner.className = `hg-banner ${reward.success ? 'win' : 'lose'}`;
-    banner.innerHTML = `
-      <div class="hg-banner-title">${esc(missionName(mission))}: ${t(reward.success ? 'hangar.result.success' : 'hangar.result.fail')}</div>
-      ${lines.join('')}
-      ${reward.entryCost > 0 ? `<div class="st-row"><span>${t('hangar.reward.entry')}</span><b class="down">-${money(reward.entryCost)}</b></div>` : ''}
-      <div class="st-row total"><span>${t('hangar.reward.total')}</span><b class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${money(net)}</b></div>
-      ${reward.newTier ? `<div class="st-note up">${t('hangar.reward.tier', { tier: reward.newTier })}</div>` : ''}
-      ${awardWorthShowing(r.award) ? xpSummaryHtml(r.award, this.data?.catalog) : ''}`;
+  /** [C87] Portrait picker for the active pilot; a chosen face is saved at once and the heading re-drawn */
+  async #changePortrait() {
+    const slot = getPilots().active;
+    if (!getActivePilot() || this.picking) return;
+    this.picking = true;
+    try {
+      const cat = await loadPortraitCatalog();
+      const id = await pickPortraitDialog({ cat, owned: getOwnedPortraitIds(), selected: getPilotPortrait(slot) });
+      if (id && setPilotPortrait(slot, id).ok && this.isOpen) this.#fill();
+    } finally {
+      this.picking = false;
+    }
   }
 
   #onClick(e) {
@@ -169,7 +159,7 @@ export class HangarScreen {
     if (hg === 'back') this.navigate('home');
     else if (hg === 'workshop') this.navigate('workshop');
     else if (hg === 'skills') this.navigate('pilotSkills');   // [C16] PilotSkillsScreen
-    else if (hg === 'missions') this.navigate('missions');
+    else if (hg === 'portrait') this.#changePortrait();       // [C87]
   }
 
   dispose() {

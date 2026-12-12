@@ -1,0 +1,63 @@
+{
+  "_comment": "STEEL MEN: Crew - mission Z5 'Přistávací zóna' (block C98, docs/campaign/OUTLINE.md kap. 3 + 7; end of the Earth chapter): Red Mine on Mars. Earth lands colonists (two hover trucks of people: allies, protected, ai false - scenery that cannot be lost) in the open south-west; the mercenary holds the landing zone (zone 'lz'; an enemy standing in it 8 s = lost) with the colonial administration (2 Mars mechs: effect 'allies', choice 1 'release' takes 1-2) and an Earth gun tank (effect 'tanks': choice 'obey' adds one) against the clans (Native Mars mechs, Mars parts): wave A from the north, wave B from the east (the clan quarter), wave C from the north-east (effect 'enemies'). Kind: defence. After the hold the rest is cleared; then Wendt pays and says she has no more work, and Kassian Dral (Mars) calls with a new contract - not an overbid (user 2026-12-12). The chapter reward (Wendt's portrait) comes from data/campaign.json. Kaja (RTS character) is only on the radio. Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "z5",
+  "arena": "red_mine",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": -170, "z": 175, "yawDeg": 0 },
+  "zones": {
+    "lz": { "x": -185, "z": 190, "r": 32 }
+  },
+  "groups": [
+    { "id": "colonists", "side": "allies", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "X", "count": 2, "spawn": "start",
+      "ai": false, "protected": true, "follow": false, "behavior": "guard",
+      "points": [{ "x": -205, "z": 205, "yawDeg": 0 }, { "x": -185, "z": 212, "yawDeg": 0 }] },
+    { "id": "tanks", "side": "allies", "kind": "vehicle", "vehicle": "gunTank", "faction": "X", "effect": "tanks", "count": 1, "spawn": "start",
+      "behavior": "guard",
+      "points": [{ "x": -160, "z": 168, "yawDeg": 0 }, { "x": -205, "z": 160, "yawDeg": 0 }, { "x": -215, "z": 185, "yawDeg": 0 }] },
+    { "id": "colonials", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -150, "z": 185, "yawDeg": 0 }, { "x": -190, "z": 165, "yawDeg": 0 }, { "x": -170, "z": 200, "yawDeg": 0 }] },
+    { "id": "waveA", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -200, "z": -150, "yawDeg": 180 }, { "x": -170, "z": -150, "yawDeg": 180 }, { "x": -140, "z": -150, "yawDeg": 180 }] },
+    { "id": "waveB", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 200, "z": 150, "yawDeg": 90 }, { "x": 205, "z": 170, "yawDeg": 90 }, { "x": 195, "z": 140, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 30, "z": -165, "yawDeg": 180 }] },
+    { "id": "waveC", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 120, "z": -165, "yawDeg": 180 }, { "x": 150, "z": -170, "yawDeg": 180 }, { "x": 90, "z": -165, "yawDeg": 180 },
+        { "x": 170, "z": -160, "yawDeg": 180 }, { "x": 60, "z": -170, "yawDeg": 180 }] }
+  ],
+  "objectives": [
+    { "id": "hold", "type": "defend", "zone": "lz", "seconds": 200, "text": "campaign.goal.z5.hold", "brief": "defend", "start": true, "next": ["clear"] },
+    { "id": "clear", "type": "destroy", "groups": ["waveA", "waveB", "waveC", "hardSquad"], "text": "campaign.goal.z5.clear", "brief": "defend", "next": ["pay"] },
+    { "id": "pay", "type": "survive", "seconds": 28, "text": "campaign.goal.z5.pay", "brief": "defend" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z5.hello" }] },
+    { "on": { "type": "time", "s": 7 }, "do": [{ "type": "radio", "speaker": "kaja", "key": "campaign.radio.z5.kaja" }] },
+    { "on": { "type": "time", "s": 13 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z5.merc" }] },
+    { "on": { "type": "time", "s": 16 }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "kaja", "key": "campaign.radio.z5.waveA" }] },
+    { "on": { "type": "time", "s": 75 }, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "radio", "speaker": "kaja", "key": "campaign.radio.z5.waveB" }] },
+    { "on": { "type": "time", "s": 135 }, "do": [
+      { "type": "spawn", "group": "waveC" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z5.waveC" }] },
+    { "on": { "type": "time", "s": 145 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z5.honor" }] },
+    { "on": { "type": "groupDestroyed", "group": "tanks" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z5.tankLost" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "do": [{ "type": "radio", "speaker": "kaja", "key": "campaign.radio.z5.clear" }] },
+    { "on": { "type": "objectiveStart", "objective": "pay" }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z5.pay" }] },
+    { "on": { "type": "objectiveStart", "objective": "pay" }, "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z5.mercPay" }] },
+    { "on": { "type": "objectiveStart", "objective": "pay" }, "delay": 11, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.z5.dral" }] },
+    { "on": { "type": "objectiveStart", "objective": "pay" }, "delay": 16, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z5.mercDral" }] }
+  ]
+}

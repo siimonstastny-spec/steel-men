@@ -1,0 +1,76 @@
+{
+  "_comment": "STEEL MEN: Crew - mission Z2 'Kosmodrom Atlas' (block C97, docs/campaign/OUTLINE.md kap. 3): Předpolí (forefield). The mercenary (the employer's flak mech of data/campaign.json) defends the launch ramp of an Atlas ark on the open plain north-east of the city (zone 'ramp', 34 m round (165, -95): nothing of the arena stands in it; the ark is a visual prop only, no collision - script props, C94) against an air raid of Mercury (faction W: the RTS has no Mercury aircraft model, the view falls back to race X) and Venus (Z). Four waves by time: jets from the north, Venus laser jets with a hover bomber from the east, Venus mechs on foot from the east with heavy fighters from the north-east, and last two heavy bombers with an escort from the north. Every raider's shot, bomb or falling wreck landing in the ramp zone takes its damage off the ramp's integrity (hp 3000; one heavy bomber's two runs deal ~1500 - the player must stop the bombers). Won when every raider is shot down or flew off (raid objective); lost at integrity 0, when the player falls or at the time limit. Optional: shoot down 8 aircraft. Two Atlas Guard gun tanks guard the ramp (effect 'tanks'); they cannot hit aircraft (no anti-air weapon), only the Venus mechs. Aircraft spawn outside the arena walls (within balance.aircraft.rules.edgeMargin). Points checked against the arena's obstacles (dev/campaign-aircraft-test). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "z2",
+  "arena": "forefield",
+  "difficulty": "medium",
+  "timeLimit": 660,
+  "player": { "x": 150, "z": -58, "yawDeg": 0 },
+  "zones": {
+    "ramp": { "x": 165, "z": -95, "r": 34 }
+  },
+  "groups": [
+    { "id": "guard", "side": "allies", "kind": "vehicle", "vehicle": "gunTank", "faction": "X", "effect": "tanks", "count": 2, "spawn": "start",
+      "behavior": "guard",
+      "points": [{ "x": 200, "z": -62, "yawDeg": -90 }, { "x": 128, "z": -122, "yawDeg": 90 }, { "x": 200, "z": -128, "yawDeg": -90 }] },
+    { "id": "jets1", "side": "enemies", "kind": "aircraft", "aircraft": "hoverJet", "faction": "W", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "behavior": "raid", "target": "ramp", "passes": 2,
+      "points": [{ "x": 145, "z": -295, "yawDeg": 180 }, { "x": 165, "z": -300, "yawDeg": 180 }, { "x": 185, "z": -295, "yawDeg": 180 }, { "x": 125, "z": -290, "yawDeg": 180 }] },
+    { "id": "lasers", "side": "enemies", "kind": "aircraft", "aircraft": "lightLaserJet", "faction": "Z", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "ramp", "passes": 2,
+      "points": [{ "x": 300, "z": -80, "yawDeg": 90 }, { "x": 300, "z": -110, "yawDeg": 90 }, { "x": 295, "z": -140, "yawDeg": 90 }] },
+    { "id": "venusBomber", "side": "enemies", "kind": "aircraft", "aircraft": "hoverBomber", "faction": "Z", "count": 1, "spawn": "trigger",
+      "behavior": "raid", "target": "ramp", "passes": 2,
+      "points": [{ "x": 305, "z": -95, "yawDeg": 90 }] },
+    { "id": "venusMechs", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Z", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": 222, "z": -50, "yawDeg": 90 }, { "x": 222, "z": -150, "yawDeg": 90 }, { "x": 225, "z": -100, "yawDeg": 90 }] },
+    { "id": "heavies", "side": "enemies", "kind": "aircraft", "aircraft": "heavyFighterJet", "faction": "W", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "ramp", "passes": 2,
+      "points": [{ "x": 290, "z": -280, "yawDeg": 135 }, { "x": 270, "z": -300, "yawDeg": 135 }] },
+    { "id": "bombers", "side": "enemies", "kind": "aircraft", "aircraft": "heavyBomber", "faction": "W", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "ramp", "passes": 2,
+      "points": [{ "x": 150, "z": -305, "yawDeg": 180 }, { "x": 180, "z": -305, "yawDeg": 180 }] },
+    { "id": "escort", "side": "enemies", "kind": "aircraft", "aircraft": "hoverJet", "faction": "W", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "ramp", "passes": 3,
+      "points": [{ "x": 120, "z": -290, "yawDeg": 180 }, { "x": 210, "z": -290, "yawDeg": 180 }, { "x": 100, "z": -285, "yawDeg": 180 }] }
+  ],
+  "objectives": [
+    { "id": "ramp", "type": "raid", "zone": "ramp", "groups": ["jets1", "lasers", "venusBomber", "heavies", "bombers", "escort"], "hp": 3000,
+      "text": "campaign.goal.z2.ramp", "brief": "defend", "start": true },
+    { "id": "aircraft", "type": "shootDown", "groups": ["jets1", "lasers", "venusBomber", "heavies", "bombers", "escort"], "count": 8, "optional": true,
+      "text": "campaign.goal.z2.aircraft", "brief": "aircraft", "start": true }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.hello" }] },
+    { "on": { "type": "time", "s": 9 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z2.merc" }] },
+    { "on": { "type": "time", "s": 15 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.rules" }] },
+    { "on": { "type": "time", "s": 25 }, "do": [
+      { "type": "spawn", "group": "jets1" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.wave1" }] },
+    { "on": { "type": "time", "s": 115 }, "do": [
+      { "type": "spawn", "group": "lasers" },
+      { "type": "spawn", "group": "venusBomber" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.wave2" }] },
+    { "on": { "type": "unitDestroyed", "group": "venusBomber", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z2.bomberDown" }] },
+    { "on": { "type": "time", "s": 205 }, "do": [
+      { "type": "spawn", "group": "venusMechs" },
+      { "type": "spawn", "group": "heavies" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.wave3" }] },
+    { "on": { "type": "groupDestroyed", "group": "venusMechs" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z2.mechsDown" }] },
+    { "on": { "type": "time", "s": 300 }, "do": [
+      { "type": "spawn", "group": "bombers" },
+      { "type": "spawn", "group": "escort" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.wave4" }] },
+    { "on": { "type": "unitDestroyed", "group": "bombers", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.heavyDown" }] },
+    { "on": { "type": "unitDestroyed", "group": "bombers", "unit": 1 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.heavyDown" }] },
+    { "on": { "type": "groupDestroyed", "group": "guard" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.guardLost" }] },
+    { "on": { "type": "objectiveDone", "objective": "aircraft" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z2.ace" }] },
+    { "on": { "type": "objectiveDone", "objective": "ramp" }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z2.done" }] }
+  ],
+  "props": [
+    { "piece": "earth_ship_docked", "x": 165, "z": -95, "rot": 90 },
+    { "piece": "neutral_fuel_tank", "x": 206, "z": -80, "rot": 0 },
+    { "piece": "neutral_fuel_tank", "x": 206, "z": -112, "rot": 0 }
+  ]
+}

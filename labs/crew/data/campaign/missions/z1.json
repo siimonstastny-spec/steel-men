@@ -1,0 +1,79 @@
+{
+  "_comment": "STEEL MEN: Crew - mission Z1 'Ochranka' (block C95, docs/campaign/OUTLINE.md kap. 3): Okrsek 7 (district7). The mercenary escorts a Direktiva convoy (three hover trucks with the quota sheets) with two Atlas Guard gun tanks (allies; the choice effect 'tanks' changes their count) from the south-west along the open band (z 108) and up the east corridor to the Direktiva depot in the north-east. The 'Bez kvót' movement attacks three times as the trucks pass the ambush zones (groupEnter): mechs from the north and the south, missile cars from the east with a mech, mechs on the last stretch. Lost when two trucks are destroyed (losses 2) or the player falls; won when the trucks still standing are in the depot. The convoy stops while a hostile unit is near, while the player lags more than balance vehicles.rules.escortLeash behind, or to keep its gap (src/sim/vehicles.js). Points checked against the arena's obstacles (dev/campaign-vehicles-test). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "z1",
+  "arena": "district7",
+  "difficulty": "medium",
+  "timeLimit": 720,
+  "player": { "x": -112, "z": 126, "yawDeg": -90 },
+  "zones": {
+    "ambush1": { "x": -10, "z": 100, "r": 30 },
+    "ambush2": { "x": 138, "z": 10, "r": 30 },
+    "ambush3": { "x": 114, "z": -80, "r": 26 },
+    "depot": { "x": 116, "z": -132, "w": 40, "d": 66 }
+  },
+  "routes": {
+    "convoy": [
+      { "x": -115, "z": 108 }, { "x": -40, "z": 108 }, { "x": -28, "z": 100 }, { "x": 45, "z": 100 }, { "x": 50, "z": 112 },
+      { "x": 112, "z": 112 }, { "x": 120, "z": 100 }, { "x": 120, "z": 62 },
+      { "x": 138, "z": 45 }, { "x": 138, "z": -45 }, { "x": 115, "z": -60 }, { "x": 112, "z": -100 }, { "x": 118, "z": -155 }
+    ],
+    "lead": [
+      { "x": -60, "z": 108 }, { "x": -40, "z": 108 }, { "x": -28, "z": 100 }, { "x": 45, "z": 100 }, { "x": 50, "z": 112 },
+      { "x": 112, "z": 112 }, { "x": 120, "z": 100 }, { "x": 120, "z": 62 },
+      { "x": 138, "z": 45 }, { "x": 138, "z": -45 }, { "x": 115, "z": -60 }, { "x": 112, "z": -100 }, { "x": 118, "z": -155 }
+    ],
+    "eastAttack": [{ "x": 150, "z": -5 }]
+  },
+  "groups": [
+    { "id": "trucks", "side": "allies", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "X", "count": 3, "spawn": "start",
+      "behavior": "escort", "route": "convoy", "speed": 3.2, "hp": 2.5,
+      "points": [{ "x": -128, "z": 108, "yawDeg": -90 }, { "x": -144, "z": 108, "yawDeg": -90 }, { "x": -160, "z": 108, "yawDeg": -90 }] },
+    { "id": "leadTank", "side": "allies", "kind": "vehicle", "vehicle": "gunTank", "faction": "X", "count": 1, "spawn": "start",
+      "behavior": "escort", "route": "lead", "speed": 3.2,
+      "points": [{ "x": -96, "z": 108, "yawDeg": -90 }] },
+    { "id": "tanks", "side": "allies", "kind": "vehicle", "vehicle": "gunTank", "faction": "X", "effect": "tanks", "count": 1, "spawn": "start",
+      "behavior": "escort", "route": "convoy", "speed": 3.2,
+      "points": [{ "x": -172, "z": 120, "yawDeg": -90 }, { "x": -150, "z": 124, "yawDeg": -90 }, { "x": -134, "z": 124, "yawDeg": -90 }] },
+    { "id": "waveA", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -35, "z": 40, "yawDeg": 180 }, { "x": 20, "z": 150, "yawDeg": 0 }, { "x": -50, "z": 150, "yawDeg": 0 }] },
+    { "id": "waveB", "side": "enemies", "kind": "vehicle", "vehicle": "missileCar", "faction": "X", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "behavior": "attack", "route": "eastAttack",
+      "points": [{ "x": 165, "z": -10, "yawDeg": 90 }, { "x": 165, "z": 12, "yawDeg": 90 }, { "x": 168, "z": 34, "yawDeg": 90 }] },
+    { "id": "waveBmech", "side": "enemies", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Armor.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 90, "z": -40, "yawDeg": -90 }] },
+    { "id": "waveC", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "HammerHand.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": 60, "z": -125, "yawDeg": -90 }, { "x": 165, "z": -115, "yawDeg": 90 }, { "x": 60, "z": -150, "yawDeg": -90 }] },
+    { "id": "hardWave", "side": "enemies", "if": "hard", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Armor.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 150, "z": -140, "yawDeg": 90 }, { "x": 140, "z": -100, "yawDeg": 90 }, { "x": 100, "z": -130, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "convoy", "type": "escort", "groups": ["trucks"], "zone": "depot", "losses": 2, "text": "campaign.goal.z1.convoy", "brief": "escort", "start": true }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z1.merc" }] },
+    { "on": { "type": "time", "s": 13 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.rules" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush1" }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.ambush1" }] },
+    { "on": { "type": "groupDestroyed", "group": "waveA" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z1.clear" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush2" }, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "spawn", "group": "waveBmech" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.ambush2" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush3" }, "do": [
+      { "type": "spawn", "group": "waveC" },
+      { "type": "spawn", "group": "hardWave" },
+      { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.ambush3" }] },
+    { "on": { "type": "unitDestroyed", "group": "trucks", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.truckLost" }] },
+    { "on": { "type": "unitDestroyed", "group": "trucks", "unit": 1 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.truckLost" }] },
+    { "on": { "type": "unitDestroyed", "group": "trucks", "unit": 2 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.truckLost" }] },
+    { "on": { "type": "groupDestroyed", "group": "tanks" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.tanksLost" }] },
+    { "on": { "type": "objectiveDone", "objective": "convoy" }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z1.done" }] }
+  ]
+}

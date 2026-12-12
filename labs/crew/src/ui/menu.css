@@ -361,12 +361,18 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .orientation-text { margin: 0; font-size: 20px; text-align: center; letter-spacing: 0.06em; text-transform: uppercase; }
 @keyframes orientation-turn { 0%, 25% { transform: rotate(0deg); } 65%, 100% { transform: rotate(-90deg); } }
 
-/* battle setup screen (MainMenu #battleHtml): compact choice buttons, touch sized through --ui-hit-target */
+/* [C90] Play submenu (MainMenu #playHtml): the home screen's framed buttons (.menu-home); a disabled item (Campaign until C91)
+   is greyed with "coming soon" under its label */
+.play-items .play-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.play-items .play-item.soon { color: var(--menu-faint); cursor: default; }
+.play-items .play-soon { font: 400 var(--menu-font-small) var(--menu-font); color: var(--menu-muted); text-transform: none; letter-spacing: 0.02em; }
+
+/* battle setup screen (MainMenu #battleHtml; [C90] = Play -> Solo): compact choice buttons, touch sized through --ui-hit-target */
 .battle-choices { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
 .battle-choices .faction { align-items: center; text-align: center; justify-content: center; }
 
-/* ---- hangar, missions, workshop (block C6; src/ui/Hangar*.js, Workshop*.js) ---- */
-#menu[data-screen="hangar"] .menu-frame, #menu[data-screen="missions"] .menu-frame, #menu[data-screen="workshop"] .menu-frame { --f2-w: 980px; }
+/* ---- hangar, workshop (block C6; src/ui/Hangar*.js, Workshop*.js; [C90] the missions screen is gone) ---- */
+#menu[data-screen="hangar"] .menu-frame, #menu[data-screen="workshop"] .menu-frame { --f2-w: 980px; }
 .battle-loadout { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; color: var(--menu-muted); }
 .battle-loadout .menu-btn { min-width: 0; padding: 4px 18px; }
 .hg-top { display: flex; gap: 22px; flex-wrap: wrap; margin: -4px 0 10px; color: var(--menu-muted); text-transform: uppercase; letter-spacing: 0.08em; font-size: var(--menu-font-small); }
@@ -389,22 +395,6 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .up { color: #5fd16b; }
 .down { color: #ff6b5b; }
 .menu-muted { color: var(--menu-muted); }
-.hg-banner { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--menu-border); background: var(--menu-card-bg); }
-.hg-banner.win { border-color: #3d9a49; box-shadow: inset 0 0 14px rgba(95, 209, 107, 0.18); }
-.hg-banner.lose { border-color: var(--menu-danger); }
-.hg-banner-title { margin-bottom: 6px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--menu-text-bright); }
-
-.hg-missions { display: grid; grid-template-columns: minmax(200px, 4fr) minmax(260px, 6fr); gap: 16px; align-items: start; }
-.hg-mission-list { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; }
-.hg-mission { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; text-align: left; cursor: pointer; min-height: var(--ui-hit-target); box-sizing: border-box;
-  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-faction-bg); color: var(--menu-text); font: 14px var(--menu-font); text-transform: uppercase; letter-spacing: 0.08em; }
-.hg-mission small { color: var(--menu-muted); font-size: var(--menu-font-small); text-transform: none; letter-spacing: 0.02em; }
-.hg-mission:hover { border-color: var(--menu-border-hover); }
-.hg-mission.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
-.hg-mission.locked { color: var(--menu-faint); }
-.hg-mission.done small { color: #5fd16b; }
-.hg-mission-detail h3 { margin: 0 0 6px; font-size: 16px; color: var(--menu-accent-text); text-transform: uppercase; letter-spacing: 0.1em; }
-.hg-mission-detail p { margin: 0 0 8px; color: var(--menu-muted); font-size: 13px; }
 
 .ws-left { display: flex; flex-direction: column; gap: 10px; }
 .ws-right { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -467,20 +457,20 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .ws-msg.up { color: #5fd16b; }
 
 @media (max-width: 700px) {
-  .hg-body, .ws-main, .hg-missions { grid-template-columns: 1fr; }
+  .hg-body, .ws-main { grid-template-columns: 1fr; }
   .mech-preview { height: 200px; }
-  .hg-mission-list, .ws-parts { max-height: 30vh; }
+  .ws-parts { max-height: 30vh; }
 }
 @media (max-height: 520px) {   /* phone in landscape: preview and lists shrink, the screen scrolls */
   .mech-preview { height: 150px; }
-  .ws-parts, .hg-mission-list { max-height: 24vh; }
+  .ws-parts { max-height: 24vh; }
 }
 
-/* hangar / missions / workshop on a phone (block C6): tap targets of at least --ws-touch-target (= WORKSHOP_UI.touchTargetPx);
+/* hangar / workshop on a phone (block C6): tap targets of at least --ws-touch-target (= WORKSHOP_UI.touchTargetPx);
    in landscape (short screen) the workshop is three columns: slots | factions + parts + detail | preview + parameters */
 :root { --ws-touch-target: 44px; }
 @media (pointer: coarse), (max-height: 520px) {
-  .hg-body .menu-btn, .ws-main .tab, .ws-main .faction, .ws-part, .hg-mission, .ws-save, .ws-save-acts .menu-btn, .hg-missions ~ .menu-actions .menu-btn,
+  .hg-body .menu-btn, .ws-main .tab, .ws-main .faction, .ws-part, .ws-save, .ws-save-acts .menu-btn,
   .ws-saves ~ .menu-actions .menu-btn, .hg-body ~ .menu-actions .menu-btn { min-height: var(--ws-touch-target); }
 }
 /* the workshop action bar (saves + Back + Buy / Mount) is always at the bottom of the screen: sticky inside the scrolling menu */
@@ -491,9 +481,9 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
    --ws-chrome = height of everything above and below the parts list (title row, bar, paddings); mirrors WORKSHOP_UI.landscapeChromePx */
 @media (max-height: 520px) and (min-width: 700px) {
   :root { --ws-chrome: 190px; }
-  #menu[data-screen="workshop"] .menu-content, #menu[data-screen="missions"] .menu-content { justify-content: flex-start; padding-top: 6px; padding-bottom: 0; }
-  #menu[data-screen="workshop"] .menu-frame, #menu[data-screen="missions"] .menu-frame { gap: 6px; }
-  #menu[data-screen="workshop"] .menu-card h2, #menu[data-screen="missions"] .menu-card h2 { display: none; }
+  #menu[data-screen="workshop"] .menu-content { justify-content: flex-start; padding-top: 6px; padding-bottom: 0; }
+  #menu[data-screen="workshop"] .menu-frame { gap: 6px; }
+  #menu[data-screen="workshop"] .menu-card h2 { display: none; }
   .hg-top { margin: 0 0 4px; }
   .ws-main { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(250px, 3fr) minmax(180px, 1.4fr); grid-template-rows: auto 1fr auto;
     grid-template-areas: "slots parts preview" "slots parts stats" "factions parts detail"; gap: 6px 12px; align-items: start; }
@@ -515,10 +505,8 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
   .ws-bar .ws-save-acts .menu-btn { padding: 2px 8px; }
   .ws-bar .menu-actions { margin-top: 6px; flex-wrap: nowrap; }
   .ws-bar .ws-msg { position: absolute; left: 0; right: 0; bottom: 100%; min-height: 0; padding: 2px 8px; background: var(--menu-bg-strong); }
-  .hg-missions { grid-template-columns: minmax(200px, 3fr) minmax(260px, 4fr); }
-  .hg-mission-list { max-height: calc(100vh - var(--ws-chrome)); max-height: calc(100dvh - var(--ws-chrome)); }
-  /* missions / hangar: the button row stays at the bottom as well */
-  .hg-missions ~ .menu-actions, .hg-body ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); flex-wrap: nowrap; }
+  /* hangar: the button row stays at the bottom as well */
+  .hg-body ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); flex-wrap: nowrap; }
 }
 @media (max-height: 420px) and (min-width: 700px) {   /* 740x360: no room for the preview, the parameters keep the column */
   .ws-left .mech-preview { display: none; }
@@ -606,9 +594,8 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 @media (max-height: 520px) and (min-width: 700px) {   /* [C14] the workshop has no faction row: the slots column takes the whole height */
   .ws-main { grid-template-areas: "slots parts preview" "slots parts stats" "slots parts detail"; }
 }
-/* [C15] pilot XP summary after a round (hangar mission banner, dialog after a battle / network game) */
+/* [C15] pilot XP summary after a round (dialog after a Solo / Multiplayer round; [C90] the hangar mission banner is gone) */
 .xp-summary { margin-top: 10px; }
-.hg-banner .xp-summary { padding-top: 6px; border-top: 1px solid var(--menu-border-soft); }
 .xp-summary .xp-head { border-top: 0; }
 .xp-level { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; }
 .xp-level > span { color: var(--menu-text-bright); white-space: nowrap; }
@@ -782,6 +769,43 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 .setting-row.net-slot > span:first-child { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
 .setting-row.net-slot > span.menu-muted { flex: 0 1 auto; min-width: 0; }
 .setting-row.net-slot > .menu-btn { flex: 0 0 auto; min-width: 0; margin-left: auto; padding: 8px 32px 8px 12px; font-size: 12px; letter-spacing: 0.06em; }
+/* [C87] pilot portraits: a thin frame in the Crew menu colours (never a faction colour); size from src/config/portraits.js
+   PORTRAIT_VIEW (inline --pt-w / --pt-h). pt-none = neutral silhouette drawn here (unknown id / data not loaded) */
+.pt-face { position: relative; display: inline-block; flex: 0 0 auto; width: var(--pt-w, 56px); height: var(--pt-h, 70px); overflow: hidden;
+  border: 1px solid var(--menu-border-hover); background: var(--menu-faction-bg); box-shadow: 0 0 0 1px var(--menu-shadow); vertical-align: middle; }
+.pt-face img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pt-face.pt-none::before { content: ""; position: absolute; left: 32%; top: 18%; width: 36%; height: 34%; border-radius: 50%; background: var(--menu-faint); }
+.pt-face.pt-none::after { content: ""; position: absolute; left: 14%; right: 14%; bottom: -12%; height: 40%; border-radius: 50% 50% 0 0; background: var(--menu-faint); }
+button.pt-face-btn { padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; }
+button.pt-face-btn:hover .pt-face, button.pt-face-btn:focus-visible .pt-face { border-color: var(--menu-accent); box-shadow: var(--menu-neon-glow); }
+button.pt-face-btn:focus-visible { outline: none; }
+.pilot-head .pt-face { margin-right: -2px; }
+.pt-picker { display: flex; flex-direction: column; gap: 8px; }
+.pt-tabs { margin: 0; }
+.pt-grid { display: flex; flex-wrap: wrap; gap: 8px; max-height: 50vh; overflow-y: auto; padding: 2px; }
+.pt-cell { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px; border: 1px solid transparent;
+  background: none; color: var(--menu-text); cursor: pointer; font: inherit; }
+.pt-cell:hover .pt-face { border-color: var(--menu-accent-hover); }
+.pt-cell:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 1px; }
+.pt-cell.on { border-color: var(--menu-accent); background: var(--menu-selected-bg); }
+.pt-cell.on .pt-face { border-color: var(--menu-accent); box-shadow: var(--menu-neon-glow); }
+.pt-cell.locked { cursor: not-allowed; }
+.pt-cell.locked .pt-face img { filter: grayscale(1) brightness(0.45); }
+.pt-cell-name { max-width: 84px; font-size: 11px; color: var(--menu-muted); letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-cell.on .pt-cell-name { color: var(--menu-text-bright); }
+.pt-lock { position: absolute; top: 12px; left: 50%; width: 14px; height: 11px; margin-left: -7px; border-radius: 2px; background: var(--menu-warn); }
+.pt-lock::before { content: ""; position: absolute; left: 3px; top: -7px; width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--menu-warn); border-bottom: 0; border-radius: 5px 5px 0 0; }
+.pt-price { position: absolute; left: 4px; right: 4px; top: 30px; font-size: 10px; color: var(--menu-warn); text-align: center; }
+.pt-dialog { max-width: min(640px, 94vw); }
+.pt-dialog-title { margin-bottom: 8px; }
+.pt-dialog-hint { display: block; margin-top: 6px; }
+.pt-dialog-hint[hidden] { display: none; }
+.pilot-portrait-row { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 4px; }
+.net-slot .pt-face, .smc-row .pt-face { margin-right: 6px; }
+.cs-card .pt-face { align-self: center; }
+.cs-detail .pt-face { float: left; margin: 0 10px 6px 0; }
+.cs-detail::after { content: ""; display: block; clear: both; }
+@media (max-height: 520px) { .pt-grid { max-height: 40vh; } }
 @media (max-width: 760px) { .skill-cols { grid-template-columns: 1fr; } }
 @media (max-height: 520px) {   /* phone in landscape: three narrow columns, compact rows, the actions stay reachable */
   .skill-intro { display: none; }
@@ -791,4 +815,89 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
   .skill-name small.skill-why { display: block; }   /* the reason of a disabled +1 stays (touch) */
   .skill-add { min-height: 34px; }
   .skill-cols ~ .menu-actions { position: sticky; bottom: 0; z-index: 3; margin-top: 6px; padding: 4px 0 6px; background: var(--menu-bg-strong); }
+}
+
+/* [C91] Campaign of the mercenary: New mercenary, the map (chapters, missions, effects), the briefing (src/ui/Campaign*.js) */
+#menu[data-screen="campaign"] .menu-frame, #menu[data-screen="campaignBriefing"] .menu-frame { --f2-w: 980px; }
+#menu[data-screen="campaignCreate"] .menu-frame { --f2-w: 760px; }
+.cmp-genders { grid-template-columns: repeat(2, minmax(140px, 1fr)); max-width: 420px; }
+.cmp-gender { align-items: center; padding: 14px 11px; }
+.cmp-merc { display: flex; align-items: center; gap: 12px; }
+.cmp-merc-text { display: flex; flex-direction: column; gap: 2px; }
+.cmp-merc-text b { text-transform: uppercase; letter-spacing: 0.1em; color: var(--menu-text-bright); }
+.cmp-intro { margin: 8px 0 4px; }
+.cmp-chapters { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.cmp-chapter { padding: 8px 10px; border: 1px solid var(--menu-border-soft); background: var(--menu-brushed), var(--menu-faction-bg); box-shadow: var(--menu-edge); }
+.cmp-chapter.done { border-color: var(--menu-border); }
+.cmp-chapter-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.cmp-chapter-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.cmp-chapter-text b { text-transform: uppercase; letter-spacing: 0.1em; color: var(--menu-text-bright); }
+.cmp-rewards { display: flex; gap: 8px; }
+.cmp-reward { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--menu-muted); }
+.cmp-reward.locked .pt-face img { filter: grayscale(1) brightness(0.45); }
+.cmp-reward.owned small { color: #5fd16b; }
+.cmp-missions { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.cmp-mission { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 9px; text-align: left; cursor: pointer;
+  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-plate); color: var(--menu-text); font: 13px var(--menu-font); box-shadow: var(--menu-edge); }
+.cmp-mission small { font-size: 11px; color: var(--menu-muted); }
+.cmp-mission-code { font-weight: 700; letter-spacing: 0.12em; color: var(--menu-accent); }
+.cmp-mission-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.cmp-mission:hover:not(:disabled), .cmp-mission:focus-visible { outline: none; border-color: var(--menu-accent); box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.cmp-mission.open { border-color: var(--menu-accent); background: var(--menu-selected-bg); }
+.cmp-mission.done .cmp-mission-code { color: #5fd16b; }
+.cmp-mission.locked { cursor: default; opacity: 0.45; }
+.cmp-mission.bad small { color: var(--menu-warn); }
+.cmp-tag { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--menu-muted); }
+.cmp-tag.done { color: #5fd16b; }
+.cmp-tag.open { color: var(--menu-accent); }
+/* [C96] the difficulty a done mission was finished on (map, briefing): ★ / ★★ / ★★★ */
+.cmp-diff { font-size: 11px; font-weight: 400; letter-spacing: -0.05em; color: var(--menu-muted); white-space: nowrap; }
+.cmp-diff-hard { color: var(--menu-accent); }
+.cs-tag.campaign { color: var(--menu-muted); }
+.cmp-effects, .cmp-list { margin: 0; padding-left: 18px; font-size: 13px; }
+.cmp-effects li, .cmp-list li { margin: 2px 0; }
+.cmp-ending { margin-top: 10px; color: var(--menu-text-bright); }
+.cmp-sub { margin-left: 8px; font-size: 13px; letter-spacing: 0.06em; color: var(--menu-muted); text-shadow: none; }
+.cmp-brief { display: flex; gap: 16px; align-items: flex-start; }
+.cmp-brief-client { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 0 0 auto; max-width: 140px; text-align: center; }
+.cmp-brief-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.cmp-brief-text p { margin: 2px 0 4px; }
+.cmp-brief-name { font-size: 16px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--menu-text-bright); }
+.cmp-mech { max-width: 420px; }
+.cmp-start { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+@media (max-width: 700px) { .cmp-brief { flex-direction: column; align-items: stretch; } .cmp-brief-client { flex-direction: row; max-width: none; text-align: left; } }
+
+/* [C93] choice after a campaign mission / the ending (src/ui/CampaignChoice.js): full screen, cannot be closed without a choice */
+.cmp-choice-backdrop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px;
+  box-sizing: border-box; background: var(--menu-bg-weak); color: var(--menu-text); font-family: var(--menu-font); overflow: auto; }
+.cmp-choice { width: min(760px, 100%); max-height: 100%; overflow: auto; box-sizing: border-box; padding: 18px 20px;
+  display: flex; flex-direction: column; gap: 12px; background: var(--menu-bg-strong); }
+.cmp-choice h2 { margin: 2px 0 4px; font-size: 22px; letter-spacing: 0.06em; color: var(--menu-text-bright); }
+.cmp-choice-head { display: flex; gap: 16px; align-items: flex-start; }
+.cmp-choice-who { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 0 0 auto; max-width: 170px; text-align: center;
+  font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--menu-text-bright); }
+.cmp-choice-text { min-width: 0; flex: 1 1 auto; }
+.cmp-choice-kicker { font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--menu-accent); }
+.cmp-choice-situation { margin: 4px 0 0; line-height: 1.5; white-space: pre-line; }
+.cmp-choice-merc { display: flex; align-items: center; gap: 10px; color: var(--menu-muted); font-size: 13px; }
+.cmp-choice-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.cmp-choice-opt { display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 64px; text-align: left; cursor: pointer;
+  border: 1px solid var(--menu-border); background: var(--menu-brushed), var(--menu-plate); color: var(--menu-text); font: 15px var(--menu-font);
+  box-shadow: var(--menu-edge); clip-path: var(--menu-btn-cut); touch-action: manipulation; }
+.cmp-choice-opt:hover, .cmp-choice-opt:focus-visible, .cmp-choice-opt:focus { outline: none; border-color: var(--menu-accent);
+  background: var(--menu-selected-bg); box-shadow: var(--menu-edge), var(--menu-neon-inset); }
+.cmp-choice-opt-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cmp-choice-opt b { font-size: 16px; letter-spacing: 0.04em; color: var(--menu-text-bright); }
+.cmp-choice-line { font-style: italic; color: var(--menu-muted); }
+.cmp-choice-hint { margin: 0; font-size: 12px; color: var(--menu-faint); text-align: center; }
+.cmp-epilogue-reward { display: flex; align-items: center; gap: 12px; color: var(--menu-muted); }
+.cmp-epilogue-credits { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 8px; border-top: 1px solid var(--menu-border-soft);
+  color: var(--menu-muted); font-size: 13px; }
+.cmp-epilogue-credits b { color: var(--menu-text-bright); letter-spacing: 0.1em; text-transform: uppercase; }
+@media (max-width: 700px), (max-height: 480px) {
+  .cmp-choice { padding: 12px; gap: 8px; }
+  .cmp-choice-head { gap: 10px; }
+  .cmp-choice-who { max-width: 90px; font-size: 11px; }
+  .cmp-choice-who .pt-face { --pt-w: 80px !important; --pt-h: 100px !important; }
+  .cmp-choice h2 { font-size: 18px; }
 }

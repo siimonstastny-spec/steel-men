@@ -421,8 +421,10 @@ export function withModelRaceParts(catalog) {
  * @param {string} slot  'legs' | 'torso' | 'leftArm' | 'rightArm'
  * @param {string} [ownerRace]  faction producing the part – used for models without a race suffix (e.g. Frame)
  * @param {number} [team]       owner team – its completed research applies last (none without a team)
+ * @param {string} [fusionMaker] [AB1-W3] race that built this part as a fusion – its `fusions.<maker>` variant applies
+ *                               (no caller yet: fusions are not wired); null = the native `byRace.<race>` variant, if any
  */
-export function partStats(path, slot, ownerRace = null, team = null) {
+export function partStats(path, slot, ownerRace = null, team = null, fusionMaker = null) {
   const s = getStats();
   const set = setFromPath(path);
   const kind = SLOT_KIND[slot];
@@ -430,7 +432,7 @@ export function partStats(path, slot, ownerRace = null, team = null) {
   const raw = s.parts[set]?.[kind];
   if (!raw) console.warn(`[Stats] No stats for parts.${set}.${kind} (${path}), using defaults`);
 
-  const part = deepMerge(s.defaults.part, raw ?? {});
+  const part = deepMerge(s.defaults.part, partVariant(raw, race, fusionMaker));
   part.set = set;
   part.kind = kind;
   part.path = path;
@@ -606,6 +608,25 @@ export function applyExperience({ mobility, weapons = [], abilities = [] }, b = 
 }
 
 // ---------- internal ----------
+
+/**
+ * [AB1-W3] Raw part data with its variant merged in: `fusions.<fusionMaker>` for a fusion, else `byRace.<race>` (or of the
+ * race's modelRace) – the same shape as resolveUnit's byRace. deepMerge replaces arrays whole, so a variant's `weapons`
+ * list replaces the part's list (defaults.weapon is merged into each weapon afterwards, in partStats). The variant keys
+ * themselves are dropped from the result.
+ */
+function partVariant(raw, race, fusionMaker) {
+  if (!raw) return {};
+  const s = getStats();
+  const variant = fusionMaker
+    ? raw.fusions?.[fusionMaker]
+    : raw.byRace?.[race] ?? raw.byRace?.[s.races?.[race]?.modelRace];
+  if (!raw.byRace && !raw.fusions) return raw;
+  const out = variant ? deepMerge(raw, variant) : { ...raw };
+  delete out.byRace;
+  delete out.fusions;
+  return out;
+}
 
 function resolveUnit(raw, id, race, category = null) {
   const s = getStats();

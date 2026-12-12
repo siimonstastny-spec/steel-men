@@ -21,8 +21,9 @@
 
 import {
   ARENA_HUD, HUD_SCALE, COCKPIT_GLASS, COCKPIT_GLASS_VENUS, COCKPIT_GLASS_MERCURY, COCKPIT_GLASS_MARS, COCKPIT_LAYOUTS,
-  COCKPIT_DATA, COCKPIT_MASK, COCKPIT_RINGS,
+  COCKPIT_DATA, COCKPIT_MASK, COCKPIT_RINGS, AUX_HUD,
 } from '../../config.js';
+import { energyIconPos, ENERGY_ICON_COUNT } from './energyIcons.js';   // [C81] corner icons in the left side box
 
 const GLASS_CFG = { earth: COCKPIT_GLASS, venus: COCKPIT_GLASS_VENUS, mercury: COCKPIT_GLASS_MERCURY, mars: COCKPIT_GLASS_MARS };
 const DEG = Math.PI / 180;
@@ -31,13 +32,13 @@ const NONE = 1e9;
 
 /** Box names (CSS px) the fit fills; `on` = present in this layout */
 export const HUD_BOXES = ['tl', 'centre', 'def', 'cross', 'tape', 'armL', 'armR', 'glassL', 'glassR', 'pause', 'centerBtn',
-  'ringL', 'ringR', 'earL', 'earR'];
+  'ringL', 'ringR', 'earL', 'earR', 'aux'];   // [C85 QA fix] aux = torso / legs slot rows (fitAuxBox)
 // the Defense panel keeps clear of these (placed before the stats panel, which then avoids it)
-const DEF_OBSTACLES = ['centre', 'cross', 'earL', 'earR', 'pause', 'centerBtn'];
+const DEF_OBSTACLES = ['centre', 'cross', 'aux', 'earL', 'earR', 'pause', 'centerBtn'];
 // the stats panel keeps clear of these (the glass sides move around it instead)
 const TL_OBSTACLES = ['centre', 'def', 'earL', 'earR', 'pause', 'centerBtn', 'tape'];
 // the glass sides keep clear of these
-const SIDE_OBSTACLES = ['tl', 'centre', 'def', 'cross', 'tape', 'armL', 'armR', 'pause', 'centerBtn', 'ringL', 'ringR'];
+const SIDE_OBSTACLES = ['tl', 'centre', 'def', 'cross', 'aux', 'tape', 'armL', 'armR', 'pause', 'centerBtn', 'ringL', 'ringR'];
 
 // work arrays (drawing units) of the side fit
 const OB = { n: 0, x0: new Float64Array(16), y0: new Float64Array(16), x1: new Float64Array(16), y1: new Float64Array(16) };
@@ -66,6 +67,7 @@ export function createHudFitInput() {
     statRows: 4,                         // stats panel rows besides the armour row
     defense: false,                      // Defense panel shown
     armChars: 0,                         // [C70] glyphs of the longest arm label on the glass (Hud sets it; 0 = labelHalf only)
+    auxRows: 0,                          // [C85 QA fix] torso / legs slot rows under the crosshair (Hud sets it; 0 = none)
     insetT: 0, insetR: 0, insetB: 0, insetL: 0,   // [C46 QA] safe-area insets (CSS px; Hud measures them on resize)
   };
 }
@@ -81,7 +83,8 @@ export function createHudFit() {
     glass: [{ sc: 1, dx: 0, dy: 0, ok: true }, { sc: 1, dx: 0, dy: 0, ok: true }],   // left / right side (units)
     tapeDy: 0,                           // the model's tape shift under the Defense panel (units)
     armDy: 0,                            // [C46 QA] glass arm readouts raised over the control targets (units, <= 0)
-    k: 1,                                // CSS px per drawing unit
+    auxTop: 0,                           // [C85 QA fix] top of the slot rows below the crosshair point (CSS px, < 0 = above)
+    k: 1,                               // CSS px per drawing unit
     boxes,
   };
 }
@@ -288,7 +291,36 @@ export function glassSideBox(G, side, W, out, f = 1) {
       out.y1 = Math.max(Math.max(A.y + A.labelDy, Hh.labelY) + desc, R.y + R.r);
     }
   }
+  if (side < 0) energyIconsBox(G, kind, W * energyCfg(G).xW + (energyCfg(G).dxC ?? 0) + es, f, out);   // [C81]
   return out;
+}
+
+const SQRT3 = Math.sqrt(3);
+const IC = { x: 0, y: 0 };
+/**
+ * [C81] Grows the left side box `out` by the energy element's corner icons (energyIcons.js), element centre x `ex`
+ * (units), text factor f (the icons grow like the labels). Mirrors GlassHud.drawEnergyIcons and the corners of
+ * GlassHud / GlassHudMars / GlassHudMercury.triCorners and the Venus core (reach past the arcs) - change them together.
+ * energyShift does not count the icons: they sit beside / above the element, apart from the heat label's height band.
+ */
+function energyIconsBox(G, kind, ex, f, out) {
+  const E = energyCfg(G), I = E.icon;
+  if (!I) return;
+  const size = I.size * f, half = size * (0.5 + G.energyIcon.line / 2 + G.energyIcon.rim), ey = E.y;   // + half the stroke
+  for (let i = 0; i < ENERGY_ICON_COUNT; i++) {
+    let ax = ex, ay = ey, reach = 0;
+    if (kind === 'venus') reach = E.r * (1 + E.width / 2);
+    else if (kind === 'earth') {
+      ax = i === 0 ? ex : ex + (i === 1 ? -1 : 1) * E.size / 2;
+      ay = i === 0 ? ey - (E.size * SQRT3) / 3 : ey + (E.size * SQRT3) / 6;
+    } else {   // mars / mercury: b = weapons right down, c = move left down
+      ax = i === 0 ? ex : ex + (i === 1 ? 1 : -1) * (E.s * SQRT3) / 2;
+      ay = i === 0 ? ey - E.s : ey + E.s / 2;
+    }
+    energyIconPos(ax, ay, I.deg[i], reach + I.gap + size / 2, IC);
+    out.x0 = Math.min(out.x0, IC.x - half); out.x1 = Math.max(out.x1, IC.x + half);
+    out.y0 = Math.min(out.y0, IC.y - half); out.y1 = Math.max(out.y1, IC.y + half);
+  }
 }
 
 /** Heading tape box of a glass variant at scale 1 around (centre, tape.y): half width, top, bottom (units) */
@@ -379,6 +411,9 @@ export function fitHud(o, out) {
   const reachY = Math.max(F.crossReachYPx * s, F.crossArmTopPx * s + F.crossArmHeightPx * t,
     ARENA_HUD.lockLabelAbovePx * s + F.lockLabelHeightPx * t);
   setBox(B.cross, w / 2 - reach, h / 2 - reachY, w / 2 + reach, h / 2 + reachY);
+  // [C85 QA fix] torso / legs slot rows under the crosshair group (the energy triangle is not known yet: Hud places them
+  // again with it, fitAuxBox)
+  fitAuxBox(o, out, null);
   // touch buttons and control targets
   const L = o.controls;
   if (L && o.touchOn) {
@@ -448,6 +483,35 @@ export function fitHud(o, out) {
   }
   tryGlassOption(o, out, bestI, G);   // the winner again (out holds the last try)
   return out;
+}
+
+/**
+ * [C85 QA fix] Box of the torso / legs slot rows (o.auxRows rows of AUX_HUD.widthPx x rowPx at text scale t, centred on
+ * the crosshair): under the crosshair group (below the hit arcs and the arm status boxes, gapPx apart), or above it
+ * (over the lock label) when the energy triangle `tri` (CSS px { x, y, w, h, on }; null = unknown) with its corner icons
+ * (AUX_HUD.triMarginShare of its larger side around it) would be under them. Sets out.boxes.aux and out.auxTop (CSS px
+ * of the rows' top from the crosshair point). Hud calls it again whenever the triangle's rect moves (resize-time only).
+ * @param {object} o    createHudFitInput()
+ * @param {object} out  createHudFit() after fitHud
+ * @param {{ x: number, y: number, w: number, h: number, on: boolean }|null} tri
+ */
+export function fitAuxBox(o, out, tri) {
+  const B = out.boxes.aux;
+  B.on = false;
+  if (!(o.auxRows > 0)) return;
+  const F = ARENA_HUD.fit, A = AUX_HUD, w = o.w, h = o.h, s = out.s, t = out.t, gap = F.gapPx;
+  const half = (A.widthPx * t) / 2, rows = o.auxRows * A.rowPx * t;
+  const x0 = w / 2 - half, x1 = w / 2 + half;
+  let top = Math.max(F.crossReachYPx * s, F.crossArmTopPx * s + F.crossArmHeightPx * t) + gap;
+  if (tri && tri.on && tri.w > 0 && tri.h > 0) {
+    const m = A.triMarginShare * Math.max(tri.w, tri.h);
+    const y0 = h / 2 + top;
+    if (tri.x - m < x1 + gap && tri.x + tri.w + m > x0 - gap && tri.y - m < y0 + rows + gap && tri.y + tri.h + m > y0 - gap) {
+      top = -Math.max(F.crossReachYPx * s, ARENA_HUD.lockLabelAbovePx * s + F.lockLabelHeightPx * t) - gap - rows;
+    }
+  }
+  out.auxTop = top;
+  setBox(B, x0, h / 2 + top, x1, h / 2 + top + rows);
 }
 
 /**

@@ -1,0 +1,65 @@
+{
+  "_comment": "STEEL MEN: Crew - mission W3 'Ash of the archive' (block C100, docs/campaign/OUTLINE.md kap. 5 + 7): vault = Shaft 9, the archive under Hermopolis = the north-middle room (zone 'archive'). Kolar sends the mercenary to 'evacuate' the archive from Earth saboteurs: first the saboteurs in the north ring corridor, then the archive room is held while Kolar's cleaners (allies, they stay in the room: follow false) 'load' it - in truth they burn it (scripted blasts: visual explosions, no damage, src/sim/onFootScript.js scriptBlast). Engineer Tesa Imri (a protected neutral truck, ai false: she cannot be hurt) wants to run with a copy of the data. Waves come through the west and the east north rooms. After the hold the mercenary finds Tesa among the stacks (zone 'stacks'); the mission ends with Kolar waiting for the report -> choice 3 'archive' (data/campaign.json: free = intel in W5, ally in V1; hand_over = fewer patrols in W4-W5, more enemies and the long route in W5). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "w3",
+  "arena": "vault",
+  "difficulty": "medium",
+  "timeLimit": 780,
+  "player": { "x": -140, "z": 0, "yawDeg": -90 },
+  "zones": {
+    "archive": { "x": 0, "z": -126, "w": 104, "d": 48 },
+    "stacks": { "x": -30, "z": -128, "r": 16 }
+  },
+  "groups": [
+    { "id": "raiders", "side": "enemies", "count": 2, "spawn": "start",
+      "mech": { "faction": "X", "mixed": true, "legs": "SprintLegs.legs", "torso": "Recon.torso", "armL": "GattlingGun.arm", "armR": "KatanaSword.arm" },
+      "points": [{ "x": -40, "z": -66, "yawDeg": 90 }, { "x": 30, "z": -66, "yawDeg": 90 }] },
+    { "id": "cleaners", "side": "allies", "count": 2, "spawn": "start", "follow": false,
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "points": [{ "x": 40, "z": -140, "yawDeg": 0 }, { "x": 20, "z": -108, "yawDeg": 0 }] },
+    { "id": "tesa", "side": "neutral", "band": "civilians", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "X", "count": 1, "spawn": "start",
+      "protected": true, "ai": false,
+      "points": [{ "x": -30, "z": -136, "yawDeg": 90 }] },
+    { "id": "waveA", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Armor.legs", "torso": "JetPack.torso", "armL": "RocketArm.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -126, "z": -132, "yawDeg": -90 }, { "x": -126, "z": -112, "yawDeg": -90 }, { "x": -140, "z": -122, "yawDeg": -90 }] },
+    { "id": "waveB", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "TankCannon.arm" },
+      "points": [{ "x": 146, "z": -142, "yawDeg": 90 }, { "x": 146, "z": -122, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "points": [{ "x": 146, "z": -104, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "corridor", "type": "destroy", "groups": ["raiders"], "text": "campaign.goal.w3.corridor", "brief": "evacuate", "start": true, "next": ["reach"] },
+    { "id": "reach", "type": "reach", "zone": "archive", "text": "campaign.goal.w3.reach", "brief": "evacuate", "next": ["evac"] },
+    { "id": "evac", "type": "defend", "zone": "archive", "seconds": 120, "text": "campaign.goal.w3.evac", "brief": "evacuate", "next": ["find"] },
+    { "id": "find", "type": "reach", "zone": "stacks", "text": "campaign.goal.w3.find", "brief": "evacuate", "next": ["talk"] },
+    { "id": "talk", "type": "survive", "seconds": 12, "text": "campaign.goal.w3.talk", "brief": "evacuate" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w3.merc" }] },
+    { "on": { "type": "objectiveStart", "objective": "reach" }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.reach" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.evac" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 16, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w3.tesa" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 22, "do": [{ "type": "blast", "x": 52, "z": -136 }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 24, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w3.fire" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 30, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.orders" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 40, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "blast", "x": 20, "z": -146 },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.waveB" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 58, "do": [{ "type": "blast", "x": 44, "z": -146 }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 64, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w3.copy" }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 80, "do": [{ "type": "blast", "x": -4, "z": -144 }] },
+    { "on": { "type": "objectiveStart", "objective": "evac" }, "delay": 100, "do": [{ "type": "blast", "x": 36, "z": -110 }] },
+    { "on": { "type": "objectiveStart", "objective": "find" }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.find" }] },
+    { "on": { "type": "objectiveStart", "objective": "find" }, "delay": 5, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w3.here" }] },
+    { "on": { "type": "objectiveStart", "objective": "talk" }, "delay": 1, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w3.plea" }] },
+    { "on": { "type": "objectiveStart", "objective": "talk" }, "delay": 7, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w3.report" }] }
+  ]
+}

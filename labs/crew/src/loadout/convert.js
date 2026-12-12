@@ -42,6 +42,8 @@ export function loadoutToMech(catalog, loadout) {
     legTurnRateAtSprintDeg: r2((base.legTurnRateAtSprintDeg ?? s.turn) * s.turnFactor),
     legAlignRateDeg: r2((base.legAlignRateDeg ?? s.turn) * s.turnFactor),
     coolingFactor: s.cooling,        // x the heat dissipation in the simulation (block C8)
+    // [C97 follow-up] a torso may aim up farther (base mech pitchUpDegByTorso, e.g. the Flak torso against aircraft)
+    pitchUpDeg: base.pitchUpDegByTorso?.[loadout.torso] > 0 ? base.pitchUpDegByTorso[loadout.torso] : base.pitchUpDeg,
     model: s.model,
     // [C62] the loadout's part ids: which V2 parts the views draw (src/view/assets/mechModelKey.js); the simulation never
     // reads it. Built from the same loadout on every peer, so the network data fingerprint stays equal on both sides.
@@ -52,6 +54,32 @@ export function loadoutToMech(catalog, loadout) {
   // shield arms (block C8, from summarize: the arm's HP split into the part and the shield): [left, right] =
   // { hp, absorb } | null; omitted when the loadout has none
   if (s.armShields?.[0] || s.armShields?.[1]) mech.armShields = s.armShields.map((x) => (x ? { ...x } : null));
+  // [C83] passive part abilities (src/sim/abilities.js prepareAbilities): the list by slot and the RTS rules that bound
+  // them; omitted when no part has any (the mech entry stays as before)
+  if (s.abilities.length > 0) {
+    mech.abilities = {
+      list: s.abilities.map((a) => JSON.parse(JSON.stringify(a))),
+      guardMin: catalog.rules.guardMinFactor,
+      deflectMax: catalog.rules.deflectMaxChance,
+      reflectFactor: catalog.rules.reflectDamageFactor,
+    };
+  }
+  // [C85] torso / legs slot weapons (src/sim/auxWeapons.js): [torso id | null, legs id | null] + their definitions;
+  // omitted when neither part has one (the mech entry stays as before)
+  const aux = s.auxWeapons ?? [];
+  if (aux[0] || aux[1]) {
+    mech.auxWeapons = aux.map((a) => {
+      if (!a || !catalog.weapons[a.id]) return null;
+      weapons[a.id] = catalog.weapons[a.id];
+      return a.id;
+    });
+  }
+  // [C83] hover legs (RTS PhotonJetLegs mobility.strafe): faster side step, reverse walk x reverseSpeedFactor when faster
+  // than the base (loadout.js summarize), pivot factor (C84); no strafeSpeedFactor (null) = the base strafeSpeedShare
+  if (s.hover) {
+    if (s.hover.strafeSpeedFactor != null) mech.strafeSpeedShare = s.hover.strafeSpeedFactor;
+    mech.pivotTurnFactor = s.hover.pivotTurnFactor;
+  }
   return { mech, weapons };
 }
 
@@ -86,7 +114,7 @@ export function pilotEntryMods(progression, pilot) {
 
 /**
  * [C16] A patch with pilotMods on one mech entry (a new object; the patch itself is not changed). Used where the patch is built
- * without the pilot (single player: missions.js buildSession builds it, the arena adds the active pilot's mods to the player
+ * without the pilot (single player: session.js buildSession builds it, the arena adds the active pilot's mods to the player
  * mech). mods = pilotMods(...) result; empty / null or a mech id missing in the patch = the patch unchanged.
  */
 export function withPilotMods(patch, mechId, mods) {
@@ -142,5 +170,6 @@ export function mergeBalancePatch(balance, patch) {
   return { ...balance, mechs: { ...balance.mechs, ...clean.mechs }, weapons: { ...balance.weapons, ...clean.weapons } };
 }
 
-/** Mech id of the enemy `index` of a mission */
-export const enemyMechId = (missionId, index) => `${LOADOUT_IDS.enemyMechPrefix}${String(missionId).replace(/[^a-z0-9_-]/gi, '_')}_${index}`;
+/** Mech id of the enemy `index` of a session `key` built from catalog loadouts (the old missions until C90; kept for the
+ *  campaign's enemy loadouts, block C91+) */
+export const enemyMechId = (key, index) => `${LOADOUT_IDS.enemyMechPrefix}${String(key).replace(/[^a-z0-9_-]/gi, '_')}_${index}`;

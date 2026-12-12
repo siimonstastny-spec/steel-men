@@ -1,4 +1,4 @@
-// STEEL MEN: Crew - shared data of the hangar screens (block C6): loads the part catalog and missions once, applies the start
+// STEEL MEN: Crew - shared data of the hangar screens (block C6): loads the part catalog once ([C90] no missions), applies the start
 // state of a new player to the saved progress, hands out the cached result synchronously for click handlers (the arena must be
 // started inside the click that asked for it, so those cannot wait for a fetch).
 // [C18] Also the cosmetics catalog (data/cosmetics.json; a missing file = an empty catalog, never an error) as `cosmetics`; the worn
@@ -10,11 +10,11 @@ import { modelTypeOf } from '../loadout/catalog.js';   // [C63]
 import { loadCosmeticCatalog } from '../cosmetics/data.js';
 import { repairProgressCosmetics } from '../cosmetics/loadout.js';
 
-let ready = null;      // promise of { catalog, missions, problems, ..., cosmetics }
+let ready = null;      // promise of { catalog, problems, ..., cosmetics }
 let data = null;       // the same, once resolved
 
-/** Loads the catalog + missions (+ [C18] cosmetics) and makes the progress usable (first run: start credits and parts).
- *  Resolves to { catalog, missions, problems, balance, progression, cosmetics } */
+/** Loads the catalog (+ [C18] cosmetics) and makes the progress usable (first run: start credits and parts).
+ *  Resolves to { catalog, problems, balance, progression, cosmetics } */
 export function ensureHangarData() {
   ready ??= loadLoadoutData().then(async (d) => {
     // [C63] faction -> mech model type: an item with variants (skull) is offered only where the type has one

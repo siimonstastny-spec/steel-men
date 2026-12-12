@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zakřivení okrajů – vzorník</title>
+<meta name="claude:search" content="Vzorník zakřivení okrajů obrazu pro hru z kokpitu mecha. Ulice s budovami, sloupy a mechem se kreslí třemi variantami zakřivení (barrel, roztažení okrajů, Panini) s posuvníkem síly a přepínačem poměru stran. Rám kokpitu, ruce a zaměřovač zůstávají rovné; ukazatel přiblížení středu a zorného pole.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#141517;--panel:#1d1f22;--ink:#e9eaec;--dim:#9a9ea5;--acc:#ff4f00;--line:#2d3035}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Geist,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:14px}
+h1{font-size:30px;line-height:1.05;margin:4px 0 0;font-weight:600}
+p{margin:0;color:var(--dim);max-width:75ch}
+#stage{position:relative;width:100%;background:#000;display:grid;place-items:center;border-radius:6px;overflow:hidden}
+#view{position:relative}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hold{position:absolute;right:12px;top:12px;z-index:3}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{background:var(--panel);color:var(--ink);border:0;padding:10px 14px;font:inherit;cursor:pointer;min-height:44px}
+.seg button[aria-pressed=true]{background:var(--acc);color:#111;font-weight:600}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label{display:flex;gap:8px;align-items:center;color:var(--dim)}
+input[type=range]{width:220px;accent-color:var(--acc);height:28px}
+input[type=checkbox]{accent-color:var(--acc);width:20px;height:20px}
+.read{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.read div{background:var(--panel);border-radius:6px;padding:10px 12px}
+.read b{display:block;font-size:24px;font-weight:500;color:var(--ink)}
+.read span{color:var(--dim);font-size:13px}
+.read .bad b{color:var(--acc)}
+#desc{background:var(--panel);border-left:3px solid var(--acc);padding:10px 14px;border-radius:0 6px 6px 0;color:var(--ink)}
+.holdbtn{background:#000c;color:#fff;border:1px solid #fff5;border-radius:6px;padding:10px 14px;font:inherit;min-height:44px;cursor:pointer;user-select:none;touch-action:none}
+small{color:var(--dim)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Zakřivení okrajů obrazu – tři varianty k výběru</h1>
+    <p>Vyber variantu a sílu. Zakřivuje se jen svět; rám helmy, ruce, konzole a zaměřovač zůstávají rovné. Podrž „Bez zakřivení“ pro srovnání.</p>
+  </header>
+  <div class="bar">
+    <div class="seg" id="variants" role="group" aria-label="Varianta">
+      <button data-v="0" aria-pressed="true">A – oblé sklo (barrel)</button>
+      <button data-v="1" aria-pressed="false">B – roztažené okraje</button>
+      <button data-v="2" aria-pressed="false">C – dnešní Panini</button>
+    </div>
+    <div class="seg" id="aspects" role="group" aria-label="Poměr stran">
+      <button data-a="1.7777778" aria-pressed="true">16:9</button>
+      <button data-a="1.3333333" aria-pressed="false">4:3</button>
+      <button data-a="2.3333333" aria-pressed="false">21:9</button>
+    </div>
+  </div>
+  <div class="bar">
+    <label>Síla <input id="strength" type="range" min="0" max="1" step="0.05" value="0.6"> <output id="strengthOut">60 %</output></label>
+    <label id="pMaxL">Max. ohyb <input id="pMax" type="range" min="0.2" max="1" step="0.05" value="0.5"> <output id="pMaxOut"></output></label>
+    <label id="sMaxL" hidden>Panini svislá komprese sMax <input id="sMax" type="range" min="0" max="1" step="0.05" value="0"> <output id="sMaxOut"></output></label>
+    <label><input id="frame" type="checkbox" checked> Rám helmy a ruce</label>
+    <label><input id="clip" type="checkbox" checked> Jen dnešní zorné pole (víc = tma)</label>
+  </div>
+  <div id="desc"></div>
+  <div id="stage">
+    <div id="view">
+      <canvas id="gl"></canvas>
+      <canvas id="hud"></canvas>
+    </div>
+    <div id="hold"><button class="holdbtn" id="holdBtn">Podržet: bez zakřivení</button></div>
+  </div>
+  <div class="read">
+    <div id="rZoom"><b>–</b><span>přiblížení středu (má být 1,00)</span></div>
+    <div id="rFovH"><b>–</b><span>vodorovné zorné pole na okraji obrazovky</span></div>
+    <div id="rFovV"><b>–</b><span>svislé zorné pole uprostřed</span></div>
+    <div id="rEdge"><b>–</b><span>velikost předmětu u bočního okraje (vůči dnešku)</span></div>
+  </div>
+  <small>Ukázková scéna (ulice, sloupy u krajů, mech uprostřed). Svislé zorné pole 70° jako ve hře (ARENA_VIEW.fovDeg). Scéna se kreslí paprskem přímo ve shaderu, ve hře by svět prošel render targetem a jedním celoobrazovkovým průchodem.</small>
+</main>
+<script type="module" src="./lens-lab.js"></script>
+</body>
+</html>

@@ -5,10 +5,16 @@
 //   block C20: free-for-all scoreboard (one list, the winner first) and who destroyed each wreck
 //   block C26: Defense - pause and round over list the defenders (monster kills · damage to monsters · deaths) and the
 //   wave reached; the round-over title says the building fell at wave n
+//   block C78: Defense with building - a points column (row.points) and the own points earned / spent / on upgrades and
+//   structures built (defense.build from Arena.js defenseInfo)
+//   block C87: a human's row starts with its pilot portrait (row.portrait; unknown = silhouette, bots none)
 // Large touch targets; texts only through t(key).
 
 import { el } from '../view/dom.js';
 import { RESULT } from '../sim/match.js';
+import { portraitFaceEl } from '../portraits/html.js';   // [C87] pilot portraits in the scoreboard
+
+const NO_VALUE = '–';   // [C78] a statistic not known here (another mech's points on a network client)
 
 export class PauseOverlay {
   /**
@@ -97,6 +103,15 @@ export class PauseOverlay {
         [t('defense.stat.deaths'), String(s.deaths ?? 0)],
         [t('arena.hud.time'), time],
       ]);
+      const b = defense.build;
+      if (b) {   // [C78] building: own points earned / spent (of that on upgrades), own structures finished
+        this.#lines([
+          [t('defense.stat.pointsEarned'), String(b.earned)],
+          [t('defense.stat.pointsSpent'), String(b.spent)],
+          [t('defense.stat.upgradesSpent'), String(b.upgrades)],
+        ]);
+        el('div', 'smc-row', this.stats, t('defense.result.structures', { n: b.structures }));
+      }
       this.#finishOver(note, canRestart);
       return;
     }
@@ -140,15 +155,17 @@ export class PauseOverlay {
    */
   #defenseBoard(rows, defense) {
     const t = this.t;
+    const build = !!defense.build;   // [C78] building on: + the points column (row.points, null = not known here: '–')
     this.#lines([[t('defense.score.wave'), String(defense.wave)]]);
     const head = el('div', 'smc-row', this.stats);
     el('span', 'smc-label', head, t('defense.score.defenders'));
-    el('span', 'smc-label', head, t('defense.score.columns'));
+    el('span', 'smc-label', head, `${t('defense.score.columns')}${build ? ` · ${t('net.stats.points')}` : ''}`);
     const order = rows.slice().sort((a, b) => (b.monsterKills - a.monsterKills) || (b.monsterDamage - a.monsterDamage));
     for (const r of order) {
       const row = el('div', 'smc-row', this.stats);
-      el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}`);
-      el('span', '', row, `${r.monsterKills ?? 0} · ${Math.round(r.monsterDamage ?? 0)} · ${r.deaths ?? 0}`);
+      this.#nameCell(row, r, `${r.me ? '▶ ' : ''}${r.name}${r.alive ? '' : ' ✕'}`);
+      const pts = build ? ` · ${Number.isFinite(r.points) ? r.points : NO_VALUE}` : '';
+      el('span', '', row, `${r.monsterKills ?? 0} · ${Math.round(r.monsterDamage ?? 0)} · ${r.deaths ?? 0}${pts}`);
     }
   }
 
@@ -207,9 +224,17 @@ export class PauseOverlay {
     const by = killer && killer !== r ? ` (${this.t('net.over.killedBy', { name: killer.name })})` : '';
     const row = el('div', r.me ? 'smc-row smc-score-me' : 'smc-row', this.stats);
     if (r.me) row.style.fontWeight = 'bold';
-    el('span', '', row, `${r.me ? '▶ ' : ''}${r.name}${r.alive || respawns ? '' : ' ✕'}${by}`);
+    this.#nameCell(row, r, `${r.me ? '▶ ' : ''}${r.name}${r.alive || respawns ? '' : ' ✕'}${by}`);
     const acc = r.shots > 0 ? this.t('stats.accuracy', { n: Math.round((r.hits / r.shots) * this.cfg.percent) }) : this.t('stats.noShots');
     el('span', '', row, `${r.kills} · ${r.deaths ?? 0} · ${Math.round(r.damage)} · ${r.parts ?? 0} · ${acc}`);
+  }
+
+  /** [C87] Name cell of a row: the pilot's portrait (row.portrait: id, '' = silhouette, null = a bot: none) + the text */
+  #nameCell(row, r, text) {
+    const cell = el('span', '', row);
+    if (typeof r.portrait === 'string') portraitFaceEl(cell, r.portrait || null, { size: 'score' });
+    cell.appendChild(document.createTextNode(text));
+    return cell;
   }
 
   /** Keyboard focus to the main button (Continue in the pause, Restart at round over, Exit in a message) */

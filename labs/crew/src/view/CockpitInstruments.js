@@ -4,6 +4,7 @@
 // a transparent hit area over the energy triangle screen (drag a finger / the mouse = barycentric split ->
 // onEnergy(shield, weapons, move)), positioned from the screen rects the console lays out on resize.
 // The own mech schematic is drawn on the mid screen too; `schematicSlot` stays (HudCombat still fills it) but hidden.
+// [C85 QA fix] The torso / legs slot rows are not in it any more (Hud's .smc-aux in the crosshair group).
 // Heat, energy split, shield, part states, radar and lock are compared as rounded values every frame; a changed screen
 // is repainted at most COCKPIT_SCREENS.redrawHz times per second (graphics tier). No allocation per frame.
 
@@ -43,7 +44,8 @@ export class CockpitInstruments {
     this.schematicSlot = el('div', 'smc-mech-slot', root);   // HudCombat fills it; the mid screen shows the schematic
     this.schematicSlot.style.display = 'none';
     this.layoutVersion = -1;
-    this.glass = null;          // [C32] GlassHud of the light / clear levels: the triangle is drawn on the glass
+    this.triVersion = 0;        // [C85 QA fix] +1 whenever the triangle's rect (triRect) was placed again (Hud: slot rows)
+    this.glass = null;        // [C32] GlassHud of the light / clear levels: the triangle is drawn on the glass
 
     // triangle drag (pointer: finger or mouse; works without pointer lock)
     this.dragId = -1;
@@ -106,6 +108,12 @@ export class CockpitInstruments {
     st.top = `${Math.round(r.y)}px`;
     st.width = `${Math.round(r.w)}px`;
     st.height = `${Math.round(r.h)}px`;
+    this.triVersion++;
+  }
+
+  /** [C85 QA fix] CSS px rect { x, y, w, h, on } of the energy triangle in use (the glass one or the console screen) */
+  get triRect() {
+    return this.glass ? this.glass.triRect : this.screens.rects.tri;
   }
 
   /**

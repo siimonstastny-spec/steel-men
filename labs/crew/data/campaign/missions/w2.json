@@ -1,0 +1,70 @@
+{
+  "_comment": "STEEL MEN: Crew - mission W2 'Mirror field' (block C100, docs/campaign/OUTLINE.md kap. 5): node (440 x 440 m). The mercenary and two Mercury guards (allies; effect 'allies') defend the 'solar collectors' = the primary mirror in the middle of the ring of Node walls (zone 'mirror': an enemy mech / vehicle standing in it zoneEnemySeconds = lost) against an Earth strike: jets and a heavy bomber from the north (raid objective: what they drop into the zone takes its integrity), mechs from the south and west gates, gun tanks from the east. Engineer Tesa Imri (radio) lets slip that the collectors do not collect - they send (a hint, no reveal: the mercenary does not know about the bore; Kolar cuts her off). Format: src/sim/campaignPlan.js. Aircraft spawn beyond the north wall (within balance.aircraft.rules.edgeMargin).",
+  "version": 1,
+  "id": "w2",
+  "arena": "node",
+  "difficulty": "medium",
+  "timeLimit": 840,
+  "player": { "x": 0, "z": 50, "yawDeg": 0 },
+  "zones": {
+    "mirror": { "x": 0, "z": 0, "r": 36 }
+  },
+  "routes": {
+    "eastGate": [{ "x": 195, "z": 45 }, { "x": 120, "z": 45 }, { "x": 60, "z": 25 }]
+  },
+  "groups": [
+    { "id": "guards", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "W", "legs": "LaserShieldLegs.legs", "torso": "PhotonDeflectorTorso.torso", "armL": "LaserShield.arm", "armR": "LaserRepeater.arm" },
+      "points": [{ "x": -30, "z": 40, "yawDeg": 0 }, { "x": 30, "z": 40, "yawDeg": 0 }, { "x": 0, "z": 64, "yawDeg": 0 }] },
+    { "id": "jets", "side": "enemies", "kind": "aircraft", "aircraft": "hoverJet", "faction": "X", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "mirror", "passes": 2,
+      "points": [{ "x": -25, "z": -270, "yawDeg": 180 }, { "x": 25, "z": -270, "yawDeg": 180 }, { "x": 0, "z": -280, "yawDeg": 180 }] },
+    { "id": "bomber", "side": "enemies", "kind": "aircraft", "aircraft": "heavyBomber", "faction": "X", "count": 1, "spawn": "trigger",
+      "behavior": "raid", "target": "mirror", "passes": 2,
+      "points": [{ "x": 0, "z": -285, "yawDeg": 180 }] },
+    { "id": "waveA", "side": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "PowerShield.legs", "torso": "Flak.torso", "armL": "Shield.arm", "armR": "IonPulseGun.arm" },
+      "points": [{ "x": -15, "z": 192, "yawDeg": 0 }, { "x": 15, "z": 192, "yawDeg": 0 }, { "x": 0, "z": 202, "yawDeg": 0 }] },
+    { "id": "waveB", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "points": [{ "x": -195, "z": 40, "yawDeg": -90 }, { "x": -195, "z": 60, "yawDeg": -90 }, { "x": -185, "z": 50, "yawDeg": -90 }] },
+    { "id": "tanks", "side": "enemies", "kind": "vehicle", "vehicle": "gunTank", "faction": "X", "count": 2, "spawn": "trigger",
+      "behavior": "attack", "route": "eastGate",
+      "points": [{ "x": 195, "z": 45, "yawDeg": 90 }, { "x": 195, "z": 70, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "points": [{ "x": -195, "z": 75, "yawDeg": -90 }] }
+  ],
+  "objectives": [
+    { "id": "hold", "type": "defend", "zone": "mirror", "seconds": 200, "text": "campaign.goal.w2.hold", "brief": "defend", "start": true, "next": ["clear"] },
+    { "id": "air", "type": "raid", "zone": "mirror", "groups": ["jets", "bomber"], "hp": 3000, "text": "campaign.goal.w2.air", "brief": "defend", "start": true },
+    { "id": "clear", "type": "destroy", "groups": ["waveA", "waveB", "tanks", "hardSquad"], "text": "campaign.goal.w2.clear", "brief": "defend", "next": ["debrief"] },
+    { "id": "debrief", "type": "survive", "seconds": 16, "text": "campaign.goal.w2.debrief", "brief": "defend" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w2.tesa" }] },
+    { "on": { "type": "time", "s": 15 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w2.merc" }] },
+    { "on": { "type": "time", "s": 28 }, "do": [
+      { "type": "spawn", "group": "jets" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.jets" }] },
+    { "on": { "type": "time", "s": 60 }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.waveA" }] },
+    { "on": { "type": "time", "s": 92 }, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w2.hint" }] },
+    { "on": { "type": "time", "s": 100 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.cut" }] },
+    { "on": { "type": "time", "s": 106 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w2.wonder" }] },
+    { "on": { "type": "time", "s": 118 }, "do": [
+      { "type": "spawn", "group": "bomber" },
+      { "type": "spawn", "group": "waveB" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.bomber" }] },
+    { "on": { "type": "unitDestroyed", "group": "bomber", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w2.bomberDown" }] },
+    { "on": { "type": "time", "s": 150 }, "do": [
+      { "type": "spawn", "group": "tanks" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.tanks" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.clear" }] },
+    { "on": { "type": "objectiveStart", "objective": "debrief" }, "delay": 1, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w2.done" }] },
+    { "on": { "type": "objectiveStart", "objective": "debrief" }, "delay": 8, "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w2.thanks" }] }
+  ]
+}

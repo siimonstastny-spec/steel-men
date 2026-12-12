@@ -7,6 +7,10 @@
 //   - data tiers.list[].size equals DEFENSE_VIEW.tiers.<view>.size.
 // Reference part per family (REF below): the largest 'ball' on the head bone; spitter = the largest green sac part.
 // A new model / family: add its selector to REF (or make its head the largest head ball). Output ALL OK / FAIL.
+// [C80] A family with a GLB model (monsterShapes.js `model`) is checked against the MODEL (what the player sees once
+// it has loaded): the reference part of spot k = the k-th box of `weakRef` in models/monsters/<file>.json (written by
+// blender/monsters/build_monster.py next to the GLB), the width stretch uses model.footprint. The procedural fallback
+// shape of such a family is not checked (it is only drawn while the model loads).
 
 import { ArenaSim } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
@@ -24,6 +28,7 @@ const REF_DEFAULT = [(p) => p.b === 'head' && p.g === 'ball'];
 const YAWS = [0, Math.PI / 2, -2.2, Math.PI];
 const POS = { x: 13, z: -7 };         // any point: the comparison is relative
 const EPS = 1e-6;
+const MODEL_WIDTH_EPS = 0.005;        // [C80] model width stretch allowed off 1 (footprint rounded to 3 places)
 
 const out = document.getElementById('out');
 const lines = [];
@@ -43,6 +48,13 @@ function refPart(familyName, shape, k) {
   let best = null;
   for (const p of shape.parts) if (f(p) && (!best || volume(p) > volume(best))) best = p;
   return best;
+}
+
+/** [C80] Reference part of spot k from a model sidecar: the k-th weakRef box as a part { p: centre, s: full size } */
+function modelPart(meta, k) {
+  const boxes = Object.values(meta.weakRef).filter(Boolean);
+  const b = boxes[k] ?? boxes[boxes.length - 1];
+  return b ? { p: b.center, s: b.half.map((h) => h * 2) } : null;
 }
 
 /** World centre and largest half axis of a rest-pose part as MonstersView draws it (no animation) */
@@ -72,15 +84,29 @@ async function main() {
   }
 
   const ws = { x: 0, y: 0, z: 0, r: 0 };
+  const modelMeta = new Map();   // [C80] model file -> sidecar json (null = missing)
   for (const type of def.types) {
     const famName = MONSTER_SHAPES[type.view?.family] ? type.view.family : MONSTER_SHAPE_FALLBACK;
     const shape = MONSTER_SHAPES[famName];
     if (type.weakSpots.length === 0) { log(`--   ${type.id}: no weak spot (body only)`); continue; }
-    const rawWidth = type.radius / Math.max(1e-3, type.height) / shape.footprint;
+    let meta = null;
+    if (shape.model) {   // [C80] reference = the model's weakRef boxes
+      if (!modelMeta.has(shape.model.file)) {
+        modelMeta.set(shape.model.file, await load(`../${cfg.models.dir}${shape.model.file}.json`).catch(() => null));
+      }
+      meta = modelMeta.get(shape.model.file);
+      if (!meta?.weakRef) { check(false, `${type.id}: model sidecar ${cfg.models.dir}${shape.model.file}.json with weakRef`); continue; }
+    }
+    const footprint = shape.model ? shape.model.footprint : shape.footprint;
+    const rawWidth = type.radius / Math.max(1e-3, type.height) / footprint;
+    if (shape.model) {   // [C80 review] model.footprint is a copy of radius / height: the model must not be stretched
+      check(Math.abs(rawWidth - 1) < MODEL_WIDTH_EPS, `${type.id}: model.footprint (${famName}) = radius / height of the type`,
+        `${footprint} vs ${(type.radius / type.height).toFixed(4)} (width x${rawWidth.toFixed(4)})`);
+    }
     const width = clamp(rawWidth, cfg.widthMin, cfg.widthMax);
     for (let k = 0; k < type.weakSpots.length; k++) {
-      const part = refPart(famName, shape, k);
-      if (!part) { check(false, `${type.id} spot ${k}: reference part found in family ${famName}`); continue; }
+      const part = meta ? modelPart(meta, k) : refPart(famName, shape, k);
+      if (!part) { check(false, `${type.id} spot ${k}: reference part found in family ${famName}${meta ? ' (model weakRef)' : ''}`); continue; }
       // worst case over tiers / yaws: the largest (centre gap - reserve); OK while it stays <= 0
       let worstExcess = -Infinity, worst = 0, worstReserve = 0;
       for (const tier of def.tiers) {

@@ -1,7 +1,7 @@
 // STEEL MEN: Crew - checks of block C18 (cosmetics): data/cosmetics.json and its cleaning, shape checks of stored / received data,
 // repair of worn items (unknown, other slot, other faction, not owned), the shop rules (free = get, premium = soon), ownership
-// shared by two pilots (a pilot reset keeps it), a loadout with cosmetics survives mount / save / load / reload, the enemy of a
-// mission wears its cosmetics, the network start payload carries them both ways (host <-> client) without changing the data
+// shared by two pilots (a pilot reset keeps it), a loadout with cosmetics survives mount / save / load / reload, a workshop-built
+// enemy ([C90] the campaign way, missions are gone) wears its cosmetics, the network start payload carries them both ways (host <-> client) without changing the data
 // fingerprint, a match with cosmetics has the same stateHash as without, and the arena view (MechsView) draws them on an enemy.
 // Open dev/cosmetics-test.html through the local server (port 8090). The page saves the real profile and restores it at the end.
 import * as THREE from 'three';
@@ -21,8 +21,8 @@ import { CosmeticLibrary } from '../src/cosmetics/CosmeticLibrary.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
 import { startKit } from '../src/loadout/catalog.js';
 import { copyLoadout, repairLoadout } from '../src/loadout/loadout.js';
-import { enemyMechId, mergeBalancePatch } from '../src/loadout/convert.js';
-import { buildSession } from '../src/loadout/missions.js';
+import { buildBalancePatch, enemyMechId, mergeBalancePatch } from '../src/loadout/convert.js';
+import { buildSession } from '../src/loadout/session.js';   // [C90] free play only
 import { ensureStarted, loadSlot, mountPart, saveSlot } from '../src/loadout/progress.js';
 import {
   createPilot, getActivePilot, getCosmetics, getProgress, reloadProfile, resetPilot, setActivePilot, setPilotFactions, updateCosmetics,
@@ -77,7 +77,7 @@ const lobbyOf = (sizes, slotPeers) => {
 };
 
 async function main() {
-  const { catalog, missions, balance } = await loadLoadoutData({ fresh: true });
+  const { catalog, balance } = await loadLoadoutData({ fresh: true });
   const duel = await fetchJson('data/arenas/duel.json');
   const raw = await fetchJson(COSMETICS_DATA.file);
   const ids = catalog.factionIds;
@@ -205,23 +205,29 @@ async function main() {
   const withEars = { ...loX, cosmetics: { head: EARS } };
   check(copyLoadout(withEars).cosmetics?.head === EARS && !('cosmetics' in copyLoadout(loX)), 'copyLoadout keeps the cosmetics (no key when none)');
   check(repairLoadout(catalog, withEars, null)?.cosmetics?.head === EARS, 'repairLoadout keeps the cosmetics');
-  const pY = { initialized: false, credits: 0, tier: 1, owned: [], missions: {}, slots: [null, null, null], active: null };
+  const pY = { initialized: false, credits: 0, owned: [], slots: [null, null, null], active: null };
   ensureStarted(pY, catalog, 'X');
   pY.slots[1] = { ...copyLoadout(pY.active), cosmetics: { head: 'y_horns' } };
   const ly = loadSlot(pY, catalog, 1, { catalog: synth, owned: ['y_horns'] });
   check(ly.ok && ly.repaired && !pY.active.cosmetics, 'loading a slot drops an item of another faction (repaired)');
 
-  // ---- missions ----
-  section('Missions: enemies wear cosmetics');
-  const scout = missions.find((m) => m.enemies.some((e) => e.cosmetics?.head === EARS));
-  check(!!scout, 'a mission has an enemy in bunny ears', scout?.id ?? 'none');
-  if (scout) {
-    const enemyIdx = scout.enemies.findIndex((e) => e.cosmetics?.head === EARS);
-    const session = buildSession(catalog, { mission: scout, loadout: withEars, cosmetics: cat });
-    const enemyId = enemyMechId(scout.id, enemyIdx);
-    check(session.arenaOptions.cosmetics?.[enemyId]?.head === EARS && session.arenaOptions.cosmetics?.[LOADOUT_IDS.playerMech]?.head === EARS,
-      'arenaOptions.cosmetics: the enemy and the player by balance mech id', JSON.stringify(session.arenaOptions.cosmetics));
-    const plain = buildSession(catalog, { mission: { ...scout, enemies: scout.enemies.map(({ cosmetics, ...e }) => e) }, loadout: loX });
+  // ---- a workshop-built enemy wears cosmetics ([C90] the missions are gone: the session is built by hand the way a
+  // campaign will build it - free play session of the player + an enemy mech from a loadout under enemyMechId) ----
+  section('Workshop-built enemy wears cosmetics');
+  const freeSession = buildSession(catalog, { loadout: withEars, setup: { mode: 'duel', enemies: 1, difficulty: 'easy' }, cosmetics: cat });
+  check(freeSession.arenaOptions.cosmetics?.[LOADOUT_IDS.playerMech]?.head === EARS, 'free play session: arenaOptions.cosmetics of the player by balance mech id',
+    JSON.stringify(freeSession.arenaOptions.cosmetics));
+  {
+    const enemyId = enemyMechId('campaign', 0);
+    const enemyLoadout = { faction: 'Y', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'GattlingGun.arm' };
+    const sessionWith = (wear) => {
+      const { patch } = buildBalancePatch(catalog, [{ id: LOADOUT_IDS.playerMech, loadout: wear ? withEars : loX }, { id: enemyId, loadout: enemyLoadout }]);
+      const arenaOptions = { enemies: 1, difficulty: 'easy', playerMech: LOADOUT_IDS.playerMech, enemyMechs: [enemyId], balancePatch: patch };
+      if (wear) arenaOptions.cosmetics = { [LOADOUT_IDS.playerMech]: { head: EARS }, [enemyId]: { head: EARS } };
+      return { arenaMode: 'duel', arenaOptions };
+    };
+    const session = sessionWith(true);
+    const plain = sessionWith(false);
     check(JSON.stringify(plain.arenaOptions.balancePatch) === JSON.stringify(session.arenaOptions.balancePatch) && !plain.arenaOptions.cosmetics,
       'the balance patch is the same with and without cosmetics');
     const a = runHashes(balance, duel, session);

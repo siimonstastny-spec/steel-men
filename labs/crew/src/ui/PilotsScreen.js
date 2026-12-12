@@ -1,16 +1,19 @@
 // STEEL MEN: Crew - "Pilots" screen (block C14): the two pilot slots of the device. An occupied slot shows the pilot (emblem, name,
-// faction, level, credits, tier, missions done) with Select (make it active) and Reset pilot; an empty slot has New pilot.
-// Reset = two confirmations, then the slot is cleared completely (credits, parts, XP, skills, missions) and the New pilot screen
+// faction, level, credits, parts owned; [C90] tier and missions done are gone) with Select (make it active) and Reset pilot; an
+// empty slot has New pilot. Reset = two confirmations, then the slot is cleared completely (credits, parts, XP, skills) and the New pilot screen
 // opens for that slot (a new faction choice; leaving it keeps the slot empty).
+// [C87] The pilot's portrait is a button: a tap opens the portrait picker (pickPortraitDialog), the change is saved at once.
 // Mouse / touch: buttons. Keyboard: Tab + Enter, Esc = back (the menu's).
 //
 //   const s = new PilotsScreen(sectionEl, { navigate, onCreate: (slot) => ... });  s.open(); s.close(); s.attach(el); s.dispose();
-import { getPilots, onPilotChange, resetPilot, setActivePilot } from '../core/Profile.js';
+import { getOwnedPortraitIds, getPilotPortrait, getPilots, onPilotChange, resetPilot, setActivePilot, setPilotPortrait } from '../core/Profile.js';   // [C87] portrait, [C91] owned = cosmetics + campaign rewards
 import { t } from '../i18n/i18n.js';
 import { choiceDialog } from './ChoiceDialog.js';
 import { hangarDataNow } from './HangarContext.js';
 import { esc, money } from './HangarFormat.js';
-import { factionEmblem, pilotLevelHtml } from './PilotFormat.js';
+import { factionEmblem, pilotLevelHtml, pilotPortraitHtml } from './PilotFormat.js';
+import { loadPortraitCatalog, portraitCatalogNow } from '../portraits/data.js';
+import { pickPortraitDialog } from './PortraitPicker.js';
 
 export class PilotsScreen {
   /**
@@ -39,6 +42,7 @@ export class PilotsScreen {
     this.isOpen = true;
     this.offPilots ??= onPilotChange(() => { if (this.isOpen) this.#fill(); });
     this.#build();
+    if (!portraitCatalogNow()) loadPortraitCatalog().then(() => { if (this.isOpen) this.#fill(); });   // [C87] faces
     if (typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches) this.el.querySelector('.pilot-slot button:not(:disabled)')?.focus();
   }
 
@@ -70,14 +74,12 @@ export class PilotsScreen {
     const catalog = hangarDataNow()?.catalog ?? null;
     const progression = hangarDataNow()?.progression ?? null;   // [C15] level and XP
     const p = pilot.progress;
-    const done = Object.values(p.missions).filter((m) => m.done).length;
     return `<div class="pilot-slot ${isActive ? 'on' : ''}">
-      <div class="pilot-slot-head">${factionEmblem(pilot.faction, catalog)}
+      <div class="pilot-slot-head">${pilotPortraitHtml(pilot, 'card', `data-portrait="${i}"`)}${factionEmblem(pilot.faction, catalog)}
         <span class="pilot-card-body"><b>${esc(pilot.name)}</b>
           ${pilotLevelHtml(pilot, catalog, progression)}</span></div>
       <div class="st-row"><span>${t('hangar.credits')}</span><b>${money(p.credits)}</b></div>
-      <div class="st-row"><span>${t('hangar.tier')}</span><b>${p.tier}</b></div>
-      <div class="st-row"><span>${t('pilot.missionsDone')}</span><b>${done}</b></div>
+      <div class="st-row"><span>${t('pilot.partsOwned')}</span><b>${p.owned.length}</b></div>
       <div class="pilot-slot-actions">
         <button class="menu-btn ${isActive ? '' : 'primary'}" data-select="${i}" ${isActive ? 'disabled' : ''}>${t(isActive ? 'pilot.active' : 'pilot.select')}</button>
         <button class="menu-btn danger" data-reset="${i}">${t('pilot.reset')}</button>
@@ -109,11 +111,25 @@ export class PilotsScreen {
     }
   }
 
+  /** [C87] Portrait picker for the pilot of slot i (any time); a chosen face is saved at once */
+  async #changePortrait(i) {
+    if (!getPilots().slots[i] || this.busy) return;
+    this.busy = true;
+    try {
+      const cat = await loadPortraitCatalog();
+      const id = await pickPortraitDialog({ cat, owned: getOwnedPortraitIds(), selected: getPilotPortrait(i) });
+      if (id) setPilotPortrait(i, id);   // the pilot listeners re-draw the slots
+    } finally {
+      this.busy = false;
+    }
+  }
+
   #onClick(e) {
     const btn = e.target.closest('button');
     if (!btn || btn.disabled || this.busy) return;
     const d = btn.dataset;
-    if (d.select !== undefined) setActivePilot(Number(d.select));
+    if (d.portrait !== undefined) this.#changePortrait(Number(d.portrait));   // [C87]
+    else if (d.select !== undefined) setActivePilot(Number(d.select));
     else if (d.create !== undefined) this.onCreate?.(Number(d.create));
     else if (d.reset !== undefined) this.#reset(Number(d.reset));
     else if (d.pl === 'back') this.navigate('home');

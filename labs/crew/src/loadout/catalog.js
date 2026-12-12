@@ -10,7 +10,12 @@
 //
 // Part = { id, set, section, cost{ore,energy}, price, tier (number | {race: n}), factions (null = shared | ['Y', ...]),
 //          rtsHp, armor{physical,energy}, mass, hp (crew HP before race modifiers), capacity, speedModifier, turnSpeed, cooling,
-//          weapon: null | { id, type, rtsId, ratio, rangeRatio, dps }, unusedWeapons[], ownModel, modelFallback }
+//          weapon: null | { id, type, rtsId, ratio, rangeRatio, dps }, unusedWeapons[], ownModel, modelFallback,
+//          [C83] abilities: [{ type, ... }] (RTS abilities, Crew units - normalizeAbilities), shieldArm: { rtsId } | null
+//          (an RTS shield-bash arm: no weapon in Crew, bash + C8 arm shield), hover: null | { strafeSpeedFactor,
+//          reverseSpeedFactor, pivotTurnFactor } (RTS legs mobility.strafe),
+//          [C85] auxWeapon: null | { id, rtsId, type, behavior, damage, burst, range, minRange, splash, cooldown, stopsToFire,
+//          homing, stun, ammo } (torso / legs weapon -> slot weapon catalog.weapons[id], data/loadout.json auxWeapons) }
 import { PART_ID_SEPARATOR, PART_SECTIONS, WEAPON_TYPES, LOADOUT_IDS } from '../config/loadout.js';
 
 const num = (v, d) => (Number.isFinite(v) ? v : d);
@@ -35,7 +40,78 @@ function rtsWeapon(raw, defaults) {
     cooldown: num(raw.cooldown, num(d.cooldown, 1)),
     shape: raw.projectileShape ?? d.projectileShape ?? '',
     splash: num(raw.splashRadius, num(d.splashRadius, 0)),
+    // [C85] fields of the torso / legs weapons (deriveAuxWeapon; the arm weapons do not read them)
+    minRange: num(raw.minRange, num(d.minRange, 0)),
+    speed: num(raw.projectileSpeed, num(d.projectileSpeed, 0)),
+    accuracy: num(raw.accuracy, num(d.accuracy, 1)),
+    stopsToFire: (raw.stopsToFire ?? d.stopsToFire) === true,
+    homing: raw.homing === true,
+    pierce: raw.pierce && typeof raw.pierce === 'object' ? raw.pierce : null,
+    effects: Array.isArray(raw.effects) ? raw.effects : [],
   };
+}
+
+/**
+ * [C85] Slot behaviour of a torso / legs weapon (data/loadout.json auxWeapons.behaviors: the first matching rule wins;
+ * conditions class, shapes, hitscan = no projectile speed), else the fallback
+ */
+function auxBehavior(w, C) {
+  for (const r of C.behaviors ?? []) {
+    if (r.class !== undefined && w.class !== r.class) continue;
+    if (r.shapes !== undefined && !r.shapes.includes(w.shape)) continue;
+    if (r.hitscan === true && w.speed > 0) continue;
+    return r.behavior;
+  }
+  return C.fallbackBehavior;
+}
+
+/**
+ * [C85] Simulation weapon of a torso / legs part (balance.weapons format + an `aux` record, src/sim/auxWeapons.js) from
+ * its RTS weapon, by data/loadout.json auxWeapons: damage per hit = (physical + energy) x damageScale, range / minRange x
+ * rangeScale, speed x speedScale, cooldown = (cooldown + attackTime) x cooldownScale, spread = (1 - accuracy) x
+ * spreadPerMissDeg, splash x splashScale, stun = the RTS `stun` effect. type = the Crew weapon type of the arms' mapping
+ * (sounds, damage bonus). Ammo is balance data (balance.auxWeapons.weapons.<rtsId>.ammo), only shown here.
+ */
+function deriveAuxWeapon(w, section, L, balance) {
+  const C = L.auxWeapons;
+  const baseId = mapWeaponType(w, L.weaponMapping);
+  const type = balance.weapons[baseId]?.type ?? C.fallbackType;
+  const behavior = auxBehavior(w, C);
+  const range = round2(w.range * C.rangeScale);
+  const speed = w.speed > 0 ? round2(w.speed * C.speedScale) : 0;
+  const cooldown = round2((w.cooldown + w.attackTime) * C.cooldownScale);
+  const stun = w.effects.find((e) => e?.type === C.stunEffect);
+  const pierce = w.pierce ? { count: num(w.pierce.count, 0), damageFactor: num(w.pierce.damageFactor, 1),
+    length: round2(num(w.pierce.length, 0) * C.rangeScale) } : null;
+  const def = {
+    type,
+    playerUsable: false,          // not an arm weapon (arena weapon lists)
+    damage: round2((w.physical + w.energy) * C.damageScale),
+    damageKind: w.energy > w.physical ? 'energy' : 'physical',   // [C83] the larger damage part of the RTS weapon
+    fireInterval: cooldown,
+    projectileSpeed: speed,
+    spreadDeg: round2((1 - clamp(w.accuracy, 0, 1)) * C.spreadPerMissDeg),
+    heatPerShot: 0,
+    range,
+    optimalRange: range,
+    magazine: 0,
+    reloadTime: 0,
+    aux: {
+      slot: section,
+      rtsId: w.id,
+      behavior,
+      burst: Math.max(1, Math.round(w.burst)),
+      cooldown,
+      minRange: round2(w.minRange * C.rangeScale),
+      splash: round2(w.splash * C.splashScale),
+      stopsToFire: w.stopsToFire,
+      homing: w.homing,
+      pierce,
+      stun: stun ? num(stun.duration, 0) : 0,
+    },
+  };
+  const ammo = balance.auxWeapons?.weapons?.[w.id]?.ammo ?? balance.auxWeapons?.ammoDefault ?? 0;
+  return { def, type, behavior, ammo };
 }
 
 /** RTS damage per second of a weapon (physical + energy x energyWeight, burst, cycle = cooldown + attackTime x attackWeight) */
@@ -87,6 +163,78 @@ function deriveWeapon(w, type, scale, base, reference) {
 }
 
 const round2 = (v) => Math.round(v * 100) / 100;
+
+// ---------------------------------------------------------------------------------------------------------------- [C83] abilities
+
+/**
+ * [C83] RTS abilities of a part (`abilities`: an object or a list) as a list of plain objects in Crew units
+ * (data/loadout.json abilities): capacity / regenPerSecond / hpPerSecond x slotScale of the section x the scale, radius
+ * x radiusScale, evasion value / deflect chance / damageBonus x their scales. Unknown types are kept as they are (block
+ * C86 reads them), never a warning. Every entry is a copy (the RTS data stays untouched).
+ */
+export function normalizeAbilities(raw, section, L) {
+  const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? [raw] : []);
+  const A = L.abilities ?? {};
+  const slot = num(L.hp?.slotScale?.[section], 1);
+  const hpScale = (k) => slot * num(A[k], 1);
+  const out = [];
+  for (const a of list) {
+    if (!a || typeof a !== 'object' || typeof a.type !== 'string') continue;
+    const c = JSON.parse(JSON.stringify(a));
+    if (Number.isFinite(c.capacity) && (c.type === 'shield' || c.type === 'areaShield')) c.capacity = round2(c.capacity * hpScale('capacityScale'));
+    if (Number.isFinite(c.regenPerSecond)) c.regenPerSecond = round2(c.regenPerSecond * hpScale('regenScale'));
+    if (Number.isFinite(c.hpPerSecond)) c.hpPerSecond = round2(c.hpPerSecond * hpScale('repairScale'));
+    if (Number.isFinite(c.radius) && c.type === 'areaShield') c.radius = round2(c.radius * num(A.radiusScale, 1));
+    if (c.type === 'evasion' && Number.isFinite(c.value)) c.value = round2(c.value * num(A.evasionScale, 1));
+    if (c.type === 'deflect' && Number.isFinite(c.chance)) c.chance = round2(c.chance * num(A.deflectScale, 1));
+    if (c.type === 'damageBonus' && Number.isFinite(c.multiplier)) c.multiplier = round2(1 + (c.multiplier - 1) * num(A.bonusScale, 1));
+    activeUnits(c, A.active);   // [C86] flight / hopRun / charge / detection: RTS units -> m, m/s, Crew damage
+    out.push(c);
+  }
+  return out;
+}
+
+/**
+ * [C86] An active ability record (a copy) in Crew units by data/loadout.json abilities.active: flight range x rangeScale,
+ * speed x speedScale, height x heightScale; hopRun range x hopRangeScale, height x heightScale; charge range x rangeScale,
+ * hitDamage x damageScale; detection radius x rangeScale. Other types (cloak: seconds only) stay as they are. No section =
+ * RTS numbers unchanged.
+ */
+function activeUnits(c, S) {
+  if (!S || typeof S !== 'object') return;
+  const sc = (k, f) => { if (Number.isFinite(c[k])) c[k] = round2(c[k] * num(S[f], 1)); };
+  if (c.type === 'flight') { sc('range', 'rangeScale'); sc('speed', 'speedScale'); sc('height', 'heightScale'); }
+  else if (c.type === 'hopRun') { sc('range', 'hopRangeScale'); sc('height', 'heightScale'); }
+  else if (c.type === 'charge') {
+    sc('range', 'rangeScale');
+    const h = c.hitDamage;
+    if (h && typeof h === 'object') for (const k of Object.keys(h)) if (Number.isFinite(h[k])) h[k] = round2(h[k] * num(S.damageScale, 1));
+  } else if (c.type === 'detection') sc('radius', 'rangeScale');
+}
+
+/**
+ * [C83] Hover legs of the RTS (legs mobility.strafe: true): the factors Crew uses, else null. A missing
+ * strafeSpeedFactor = null (convert.js keeps the base strafeSpeedShare; 1 would mean a side step at full walk speed);
+ * the reverse / pivot factors default to the neutral 1.
+ */
+function hoverOf(mobility) {
+  if (mobility?.strafe !== true) return null;
+  return {
+    strafeSpeedFactor: Number.isFinite(mobility.strafeSpeedFactor) ? mobility.strafeSpeedFactor : null,
+    reverseSpeedFactor: num(mobility.reverseSpeedFactor, 1),
+    pivotTurnFactor: num(mobility.pivotTurnFactor, 1),
+  };
+}
+
+/**
+ * [C83] Is this arm an RTS shield-bash arm (data/loadout.json bash.shieldArm)? Its only weapon has the rule's class and
+ * the part carries an ability of the rule's types. Crew drops that weapon: the arm bashes and keeps its C8 arm shield.
+ */
+function isShieldArm(list, abilities, rule) {
+  if (!rule || list.length !== 1 || list[0].class !== rule.weaponClass) return false;
+  const types = Array.isArray(rule.abilityTypes) ? rule.abilityTypes : [];
+  return abilities.some((a) => types.includes(a.type));
+}
 
 // ---------------------------------------------------------------------------------------------------------------- catalog
 
@@ -174,23 +322,40 @@ export function buildCatalog({ stats, loadout, balance, models = null }) {
           ? clamp(1 + (armor.energy - L.cooling.baselineEnergyArmor) * L.cooling.perEnergyArmor, L.cooling.min, L.cooling.max)
           : 1,
         weapon: null,
+        auxWeapon: null,   // [C85] torso / legs slot weapon (deriveAuxWeapon summary; the def is catalog.weapons[id])
         unusedWeapons: [],
         ownModel: typeof raw.model === 'string' && raw.model !== '',
         modelFallback: !(typeof raw.model === 'string' && raw.model !== ''),
+        abilities: normalizeAbilities(raw.abilities, section, L),   // [C83]
+        shieldArm: null,                                             // [C83]
+        hover: section === 'legs' ? hoverOf(raw.mobility) : null,    // [C83]
       };
       const list = (raw.weapons ?? []).map((w) => rtsWeapon(w, defWeapon));
-      if (section === 'arm' && list.length > 0) {
+      if (section === 'arm' && isShieldArm(list, part.abilities, L.bash?.shieldArm)) {
+        part.shieldArm = { rtsId: list[0].id };   // [C83] shield bash -> the Crew bash, the arm shield stays
+      } else if (section === 'arm' && list.length > 0) {
         const w = list[0];
         const type = mapWeaponType(w, L.weaponMapping);
         const base = balance.weapons[type];
         if (base) {
           const d = deriveWeapon(w, type, L.weaponScale, base, refs[type]);
           const wid = `${LOADOUT_IDS.weaponPrefix}${set}`;
+          d.def.damageKind = w.energy > w.physical ? 'energy' : 'physical';   // [C83] the larger damage part of the RTS weapon
           weapons[wid] = d.def;
           part.weapon = { id: wid, type, rtsId: w.id, ratio: round2(d.ratio), rangeRatio: round2(d.rangeRatio), dps: round2(weaponDps(d.def)) };
         } else {
           warnings.push(`${id}: no balance weapon "${type}"`);
         }
+      } else if (list.length > 0 && section !== 'arm' && L.auxWeapons) {
+        // [C85] the torso / legs weapon (the first one) becomes the part's slot weapon; further ones stay unused
+        const a = deriveAuxWeapon(list[0], section, L, balance);
+        const wid = `${L.auxWeapons.idPrefix}${set}_${section}`;
+        weapons[wid] = a.def;
+        part.auxWeapon = { id: wid, rtsId: list[0].id, type: a.type, behavior: a.behavior, damage: a.def.damage,
+          burst: a.def.aux.burst, range: a.def.range, minRange: a.def.aux.minRange, splash: a.def.aux.splash,
+          cooldown: a.def.aux.cooldown, stopsToFire: a.def.aux.stopsToFire, homing: a.def.aux.homing,
+          stun: a.def.aux.stun, ammo: a.ammo };
+        part.unusedWeapons = list.slice(1).map((w) => ({ rtsId: w.id, type: mapWeaponType(w, L.weaponMapping) }));
       } else if (list.length > 0) {
         part.unusedWeapons = list.map((w) => ({ rtsId: w.id, type: mapWeaponType(w, L.weaponMapping) }));
       }
@@ -222,6 +387,10 @@ export function buildCatalog({ stats, loadout, balance, models = null }) {
       armorScale,
       mechModifiers: rules.mechModifiers ?? {},
       overloadMinSpeedFactor: num(rules.overload?.minSpeedFactor, 0.4),
+      // [C83] ability rules of the RTS (rules.combat), fallbacks in data/loadout.json abilities.rules
+      guardMinFactor: num(rules.combat?.guardMinFactor, num(L.abilities?.rules?.guardMinFactor, 0)),
+      deflectMaxChance: num(rules.combat?.deflect?.maxChance, num(L.abilities?.rules?.deflectMaxChance, 1)),
+      reflectDamageFactor: num(rules.combat?.deflect?.reflectDamageFactor, num(L.abilities?.rules?.reflectDamageFactor, 1)),
     },
     config: L,
     baseMech: balance.mechs?.[L.baseMech] ?? null,

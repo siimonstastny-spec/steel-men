@@ -19,10 +19,14 @@
 // set's own clips moving that arm (sides measured as RTS, overridden by rules.combat.attackClipSides) -> the set's stand-in
 // (data/rts/stats.json standInSet / standInModel; Crew deviation) -> the weapon type table (data weapons, as before C71).
 // Sections: measured (data sets) or automatic from the RTS hitAt (ANIM_SETS.autoTypes only). docs/anim/GUIDE.md section 3.
+// [C84] Hover legs (RTS AB1-W4): HoverClips.glb (HOVER_ANIM.clipsFile, 11 hover_* clips keying only the legs nodes
+// part00-part10) loads beside the skeleton (missing = warned, hoverClips empty: hover legs walk as before). sourceClip()
+// finds them like the skeleton's clips (re-targeted onto the 'legs' segment); isHover(mechType) = the drawn legs part has
+// stats mobility.movementType HOVER_ANIM.hoverType. legNodes = skeleton nodes of the legs (part00 without the torso subtree).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MODEL_ROOT_URL, MODEL_FACING_YAW, LOADOUT_DATA, SLOT_SECTION } from '../config.js';
-import { ANIM_DATA_PATH, ANIM_NODES, ANIM_SETS, ANIM_SOURCE } from '../config/anim.js';   // until config.js re-exports it
+import { MODEL_ROOT_URL, MODEL_FACING_YAW, LOADOUT_DATA, SLOT_SECTION, PART_ID_SEPARATOR } from '../config.js';
+import { ANIM_DATA_PATH, ANIM_NODES, ANIM_SETS, ANIM_SOURCE, HOVER_ANIM } from '../config/anim.js';   // until config.js re-exports it
 import { markGltfNodes } from './rest.js';
 import { applySections, setEntries, verifySources } from './source.js';
 import { MechAnimator } from './MechAnimator.js';
@@ -78,21 +82,40 @@ export class AnimLibrary {
     }
     const statsJob = stats !== undefined ? Promise.resolve(stats)
       : fetch(new URL(LOADOUT_DATA.stats, rootUrl)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [gltf, st] = await Promise.all([new GLTFLoader().loadAsync(new URL(d.skeleton, rootUrl).href), statsJob]);
+    const loader = new GLTFLoader();
+    // [C84] hover legs clips: optional (a missing file only warns - hover legs then walk like every other legs)
+    const hoverJob = loader.loadAsync(new URL(HOVER_ANIM.clipsFile, rootUrl).href).catch((err) => {
+      console.warn(`[anim] ${HOVER_ANIM.clipsFile} not loaded: hover legs walk`, err);
+      return null;
+    });
+    const [gltf, st, hover] = await Promise.all([loader.loadAsync(new URL(d.skeleton, rootUrl).href), statsJob, hoverJob]);
     if (!st) console.warn(`[anim] ${LOADOUT_DATA.stats} not read: arm sets without redirects / stand-ins, default hitAt`);
     markGltfNodes(gltf);
-    return new AnimLibrary(d, gltf, st);
+    return new AnimLibrary(d, gltf, st, hover);
   }
 
   /**
    * @param {object} data  data/animation.json
    * @param {object} gltf  loaded skeleton (nodes marked by markGltfNodes)
    * @param {object} [stats]  [C71] data/rts/stats.json (null = none)
+   * @param {object} [hover]  [C84] loaded HoverClips.glb (null = none: hover legs walk)
    */
-  constructor(data, gltf, stats = null) {
+  constructor(data, gltf, stats = null, hover = null) {
     this.data = data;
     this.skeleton = gltf.scene.children.length ? gltf.scene : (gltf.scenes.find((s) => s.children.length) ?? gltf.scene);
     this.clips = new Map(gltf.animations.map((c) => [c.name, c]));
+    // [C84] hover legs: clips by name, the skeleton's legs nodes (part00 subtree without the torso's); a hover clip keying
+    // another node is warned (it would move a node the legs segment does not own)
+    this.hoverClips = new Map((hover?.animations ?? []).map((c) => [c.name, c]));
+    this.legNodes = new Set();
+    const torsoRoot = this.skeleton.getObjectByName(data.roots.torso);
+    const addLegs = (o) => { if (o === torsoRoot) return; this.legNodes.add(o.name); for (const c of o.children) addLegs(c); };
+    const legsRoot0 = this.skeleton.getObjectByName(data.roots.legs);
+    if (legsRoot0) addLegs(legsRoot0);
+    for (const c of this.hoverClips.values()) {
+      const off = c.tracks.find((t) => !this.legNodes.has(t.name.slice(0, t.name.lastIndexOf('.'))));
+      if (off) console.warn(`[anim] hover clip "${c.name}" keys "${off.name}" outside the legs (ignored there)`);
+    }
     // pelvis height in the stand clip: the pelvis offset of other legs is counted from it (RTS pelvisRef)
     const legsRoot = data.roots.legs;
     const stand = this.clips.get(data.locomotion.stand)?.tracks.find((t) => t.name === `${legsRoot}.position`);
@@ -120,9 +143,27 @@ export class AnimLibrary {
 
   /** Clip of the skeleton or null (warns once per name) */
   sourceClip(name) {
-    const c = this.clips.get(name);
+    const c = this.clips.get(name) ?? this.hoverClips.get(name);   // [C84] + the hover legs clips
     if (!c && !this.missing.has(name)) { this.missing.add(name); console.warn(`[anim] clip "${name}" not in the skeleton`); }
     return c ?? null;
+  }
+
+  /**
+   * [C84] mobility.movementType of the legs part a MechType draws (data/rts/stats.json parts.<Set>.legs.mobility; the
+   * loadout part id of MechType.v2.parts.legs, also when drawn with the Basic file) or null (no V2 type / no stats / Basic)
+   */
+  movementTypeOf(mechType) {
+    const id = mechType?.v2?.parts?.legs?.part;
+    if (typeof id !== 'string' || id.startsWith('@')) return null;
+    const i = id.lastIndexOf(PART_ID_SEPARATOR);
+    const set = i > 0 ? id.slice(0, i) : id;
+    const t = this.stats?.parts?.[set]?.legs?.mobility?.movementType;
+    return typeof t === 'string' ? t : null;
+  }
+
+  /** [C84] Legs of the MechType hover (movementType HOVER_ANIM.hoverType) AND the hover clips are loaded */
+  isHover(mechType) {
+    return this.hoverClips.size > 0 && this.movementTypeOf(mechType) === HOVER_ANIM.hoverType;
   }
 
   /** Weapon entry of data.weapons for a Crew weapon type (null = no clips: the arm only follows walk / stand) */
@@ -294,6 +335,7 @@ export class AnimLibrary {
   dispose() {
     this.types = new WeakMap();
     this.attacks.clear();
+    this.hoverClips.clear();   // [C84] (keyframe data only, no GPU data)
     // the skeleton GLB may carry helper meshes: free their GPU data (the skeleton is never added to a scene)
     this.skeleton?.traverse((o) => {
       o.geometry?.dispose();

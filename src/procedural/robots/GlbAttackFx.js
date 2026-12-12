@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { PROC_ROBOTS, MUZZLE } from '../../config.js';
 import { attackClipSetOf } from '../../data/Stats.js';
+import { weaponFxTier } from '../../core/Graphics.js';
 
 const F = PROC_ROBOTS.glbFx;
 
@@ -126,6 +127,7 @@ export class GlbAttackFx {
   attack(part, stats, clip, duration, shots = 1) {
     if (this.disposed || (this.mech.procModel && !this.mech.procModel.isGlbSkin)) return false; // a procedural robot draws its own attack; [W-skin] a GLB skin does not
     if (clip && !lacksOwnClip(part.set, clip)) return false;    // the set's own clip carries the weapon
+    if (weaponFxTier() === 'glb') return false;                 // [FX1-W2] the GLB muzzle flash is drawn by Effects at the projectile start
     const kind = glbFxKind(stats);
     const cfg = kind ? F.kinds[kind] : null;
     if (!cfg || part.key === 'legs') return false;

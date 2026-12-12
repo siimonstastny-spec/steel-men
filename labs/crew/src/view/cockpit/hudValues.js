@@ -3,6 +3,8 @@
 // results go into caller-owned objects.
 
 import { WEAPON_KIND } from '../../sim/world.js';
+import { auxStatus, auxWeaponOf } from '../../sim/auxWeapons.js';   // [C85] torso / legs slots
+import { ACT_KIND, activeOf, activeStatus } from '../../sim/activeAbilities.js';   // [C86] active abilities on the slots
 import { COCKPIT_CAMO_FIGURE } from '../../config.js';
 
 /**
@@ -69,6 +71,64 @@ export function armorShare(p) {
     max += parts[i].hp;
   }
   return max > 0 ? hp / max : 1;
+}
+
+/**
+ * [C83] The shield every HUD shows (one definition): the reactor shield (C4) + the personal part shield + the area shield
+ * this mech bears itself (an ally's area shield protecting it is not counted). value / max in HP into `out`.
+ * @param {object} p  sim mech
+ * @param {{ value: number, max: number }} out
+ */
+export function shieldReadout(p, out) {
+  out.value = Math.max(0, p.shield) + Math.max(0, p.partShield ?? 0) + Math.max(0, p.areaShield ?? 0);
+  out.max = Math.max(0, p.shieldMax) + Math.max(0, p.partShieldMax ?? 0) + Math.max(0, p.areaShieldMax ?? 0);
+  return out;
+}
+
+/**
+ * [C83] Top of a HUD's shield scale for a mech: the reactor shield's top (world.shield.max x the highest capacity
+ * factor - what GlassHud / InstrumentPainter compute as shieldTop) + the full part and area shield of its definition
+ */
+export function shieldTopOf(reactorTop, p) {
+  const ab = p.def?.abilities;
+  return reactorTop + (ab ? ab.shieldFull + ab.areaFull : 0);
+}
+
+/**
+ * [C85] Torso (k = 0) / legs (k = 1) slot of the own mech for the HUDs: weapon = the slot weapon (null = empty slot or
+ * a C86 ability), status = AUX_STATUS, ammo / maxAmmo = volleys left / per life, cooldown = s left. Into `out`.
+ * @param {object|null} rules  sim.world.aux
+ * @param {object} p  sim mech
+ * @param {number} k
+ * @param {{ weapon: object|null, status: number, ammo: number, maxAmmo: number, cooldown: number }} out
+ */
+export function auxReadout(rules, p, k, out) {
+  const w = auxWeaponOf(p, k);
+  const s = p.aux ? p.aux[k] : null;
+  out.weapon = w;
+  out.status = auxStatus(rules, p, k);
+  out.ammo = w && s ? s.ammo : 0;
+  out.maxAmmo = w ? w.ammo : 0;
+  out.cooldown = w && s ? Math.max(0, s.cooldown) : 0;
+  return out;
+}
+
+/**
+ * [C86] Active ability of the own mech's torso (k = 0) / legs (k = 1) slot for the HUDs: ability = the prepared ability
+ * (null = none / a weapon there), kind = ACT_KIND, status = ACT_STATUS, cooldown = s left, active = s left of the running
+ * cloak / jump / charge. Into `out`.
+ * @param {object|null} R  sim.world.act
+ */
+export function activeReadout(R, p, k, out) {
+  const a = activeOf(R, p, k);
+  out.ability = a;
+  out.kind = a ? a.kind : 0;
+  out.status = activeStatus(R, p, k);
+  const s = p.aux ? p.aux[k] : null;
+  out.cooldown = a && s ? Math.max(0, s.cooldown) : 0;
+  out.active = !a ? 0 : a.kind === ACT_KIND.CLOAK ? Math.max(0, p.cloak)
+    : p.actSlot === k && p.actMove !== 0 ? Math.max(0, p.actDur - p.actT) : 0;
+  return out;
 }
 
 /** `count` lit of `slots` for a share 0..1 (any value above zero lights at least one) */

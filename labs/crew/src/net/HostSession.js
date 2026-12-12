@@ -44,17 +44,23 @@ class SlotBrain {
   think(sim, cmd, dt) {
     const i = this.mech.index;
     const ctl = this.host.controls[i];
+    // [C79 QA] cmd.aiDriven: the AI drives this mech now (a bot, a player who left / went silent - CONTROL AI / DROPPED);
+    // the simulation leaves such a mech out of 'everyone ready' (defense.js stepReady). A command field, so the rule
+    // stays inside the simulation's inputs (the controls are hashed by hash() below as well).
     if (ctl === CONTROL.LOCAL) {
       this.wasHuman = true;
       if (this.host.localCommand) this.host.localCommand(cmd, sim.tick, i);
       else clearCommand(cmd);
+      cmd.aiDriven = false;
       return;
     }
     if (ctl === CONTROL.REMOTE) {
       this.wasHuman = true;
       this.host.remoteCommand(i, cmd, sim.tick);
+      cmd.aiDriven = false;
       return;
     }
+    cmd.aiDriven = true;
     if (!this.inner) { clearCommand(cmd); return; }
     if (this.wasHuman) { this.inner.reset(sim); this.wasHuman = false; }   // AI takes over from the current state
     this.inner.think(sim, cmd, dt);

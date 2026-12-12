@@ -144,8 +144,23 @@ export function summarize(catalog, loadout) {
   const shieldHp = (armShields[0]?.hp ?? 0) + (armShields[1]?.hp ?? 0);
   const hpTotal = Object.values(hpParts).reduce((a, b) => a + b, 0) + shieldHp;   // power counts the shields too
   const dps = r2(weapons.reduce((a, w) => a + (w ? w.dps : 0), 0));
-  const power = Math.round(Math.sqrt(hpTotal * (dps + C.power.dpsFloor)) * Math.sqrt(speedFactor) / C.power.divisor);
+  // [C83] passive part abilities (catalog part.abilities, Crew units) by slot; personal / area shield capacity also count
+  // for the power (data/loadout.json abilities.power) - not in hpTotal (the HP row of the workshop stays the parts' HP)
+  const abilities = [];
+  for (const slot of LOADOUT_SLOTS) for (const a of parts[slot].abilities ?? []) abilities.push({ slot, ...a });
+  const capOf = (type) => abilities.reduce((s, a) => s + (a.type === type && a.capacity > 0 ? a.capacity : 0), 0);
+  const partShield = capOf('shield');
+  const areaShield = capOf('areaShield');
+  const AW = C.abilities?.power ?? {};
+  const shieldPower = partShield * (AW.shieldWeight ?? 0) + areaShield * (AW.areaShieldWeight ?? 0);
+  const power = Math.round(Math.sqrt((hpTotal + shieldPower) * (dps + C.power.dpsFloor)) * Math.sqrt(speedFactor) / C.power.divisor);
   const accelFactor = mod.acceleration;
+  // [C83] hover legs (RTS mobility.strafe, PhotonJetLegs): side step share = strafeSpeedFactor, reverse = walk x
+  // reverseSpeedFactor when faster than the base reverse, pivotTurnFactor for the simulation (block C84 turns with it)
+  const hover = legs.hover ?? null;
+  const walk = r2((base.walkSpeed ?? 0) * speedFactor);
+  const baseReverse = r2((base.reverseSpeed ?? 0) * speedFactor);
+  const reverse = hover ? Math.max(baseReverse, r2(walk * hover.reverseSpeedFactor)) : baseReverse;
   return {
     faction: loadout.faction,
     model: faction.model,
@@ -156,8 +171,12 @@ export function summarize(catalog, loadout) {
     shieldHp,            // sum of the arm shield HP (part of hpTotal)
     load: over.load, capacity: over.capacity, overloaded: over.over, overloadFactor: r2(over.factor),
     speedFactor: r2(speedFactor),
-    walk: r2((base.walkSpeed ?? 0) * speedFactor),
-    reverse: r2((base.reverseSpeed ?? 0) * speedFactor),
+    walk,
+    reverse,
+    hover,               // [C83] { strafeSpeedFactor, reverseSpeedFactor, pivotTurnFactor } of hover legs, else null
+    abilities,           // [C83] [{ slot, type, ... }] passive (and other) part abilities, Crew units
+    partShield,          // [C83] personal shield capacity of all parts (HP)
+    areaShield,          // [C83] area shield capacity (HP)
     sprint: r2((base.sprintSpeed ?? 0) * speedFactor),
     accel: r2((base.accel ?? 0) * accelFactor),
     brake: r2((base.brake ?? 0) * accelFactor),
@@ -165,6 +184,8 @@ export function summarize(catalog, loadout) {
     turn: r2((base.legTurnRateDeg ?? 0) * turnFactor),
     cooling: r2(torso.cooling),
     weapons,
+    // [C85] torso / legs slot weapons [torso, legs] (catalog part.auxWeapon, ids in catalog.weapons) | null each
+    auxWeapons: [torso.auxWeapon ?? null, legs.auxWeapon ?? null],
     dps,
     range: weapons.reduce((m, w) => Math.max(m, w ? w.optimalRange : 0), 0),
     power,

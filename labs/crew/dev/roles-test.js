@@ -207,7 +207,7 @@ async function main() {
     reloadProfile();
     createPilot(0, { name: 'Shop', faction: 'X' });
     const data = await loadLoadoutData({ fresh: true });
-    updateProgress((d) => { ensureStarted(d, data.catalog, 'X'); saveSlot(d, 1); });
+    updateProgress((d) => { ensureStarted(d, data.catalog, 'X'); saveSlot(d, 1); d.slots[2] = { ...d.active, armL: 'KatanaSword.arm' }; });   // slot 3 = other arms
     const wEl = document.getElementById('ui-workshop');
     workshop = new WorkshopScreen(wEl, { navigate: () => {} });
     workshop.open();
@@ -216,16 +216,42 @@ async function main() {
     const chip = (i) => wEl.querySelector(`[data-save-sel="${i}"]`);
     const label = (i) => chip(i)?.querySelector('.ws-save-label')?.textContent;
     const want = savedLoadoutName(data.catalog, getProgress().slots[1], 1);
-    check(wEl.querySelectorAll('[data-save-sel]').length === 6 && wEl.querySelectorAll('[data-save]').length === 1 && wEl.querySelectorAll('[data-load]').length === 1,
-      'six slot chips, one Save and one Load (of the selected slot)');
+    check(wEl.querySelectorAll('[data-save-sel]').length === 6 && wEl.querySelectorAll('[data-save]').length === 1 && wEl.querySelectorAll('[data-load]').length === 0,
+      'six slot chips, one Save (of the selected slot), no Load button (a tap loads)');
     check(wEl.querySelector('.ws-saves').offsetHeight < 60, 'the saves bar is one row (900 px wide)', `${wEl.querySelector('.ws-saves').offsetHeight} px`);
     check(chip(1)?.classList.contains('sel') && chip(1).classList.contains('on') && chip(1).classList.contains('dflt') && label(1) === want,
       'the slot equal to the active loadout is selected and shows the default role name', label(1));
     check(wEl.querySelector('.ws-roles-live .role-badge') !== null && (chip(1)?.querySelector('i')?.textContent ?? '').length > 0, 'live badge of the active loadout, role icons on the chip');
+    const activeBefore = JSON.stringify(getProgress().active);
     chip(0).click();
-    check(chip(0).classList.contains('sel') && wEl.querySelector('[data-save="0"]') && wEl.querySelector('[data-load]').disabled && wEl.querySelector('[data-ws="rename"]').disabled,
-      'an empty slot selected: Save to it, no Load, no Name');
+    check(chip(0).classList.contains('sel') && wEl.querySelector('[data-save="0"]') && wEl.querySelector('[data-ws="rename"]').disabled
+      && JSON.stringify(getProgress().active) === activeBefore, 'an empty slot is only selected: Save to it, no Name, the active loadout stays');
+    // [C66, user 2026-12-11] a tap on a saved slot loads it at once
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    chip(2).click();
+    await tick();
+    check(getProgress().active.armL === 'KatanaSword.arm' && chip(2).classList.contains('sel') && chip(2).classList.contains('on') && !document.querySelector('.confirm-backdrop'),
+      'tap on a saved slot loads its parts at once (no question: the active loadout was saved in slot 2)');
+    updateProgress((p) => { p.active = { ...p.active, armL: 'Basic.arm' }; });   // a change saved nowhere
+    const confirmBtn = (k) => document.querySelectorAll('.confirm-backdrop:not(.ws-name-backdrop) .confirm-buttons button')[k];
     chip(1).click();
+    await tick();
+    check(!!confirmBtn(1) && getProgress().active.armL === 'Basic.arm', 'unsaved active loadout: a confirmation comes first');
+    confirmBtn(0)?.click();
+    await tick();
+    check(getProgress().active.armL === 'Basic.arm' && !document.querySelector('.confirm-backdrop'), 'Cancel keeps the unsaved loadout');
+    chip(1).click();
+    await tick();
+    confirmBtn(1)?.click();
+    await tick();
+    check(getProgress().active.armL === 'RocketArm.arm' && chip(1).classList.contains('sel'), 'Load in the confirmation loads slot 2');
+    // [C66 QA B1] same parts, other cosmetics: the tap still loads the slot (its cosmetics) and the preview camera shows the whole mech
+    updateProgress((p) => { p.active = { ...p.active, cosmetics: { head: 'qa_other_head' } }; });
+    workshop.cosFocus = 'head';   // as after picking a head cosmetic
+    chip(1).click();
+    await tick();
+    check(!getProgress().active.cosmetics?.head && !document.querySelector('.confirm-backdrop') && workshop.cosFocus === null,
+      'same parts + other cosmetics: tap loads the slot cosmetics (no question), camera back on the whole mech', JSON.stringify(getProgress().active.cosmetics ?? null));
     wEl.querySelector('[data-ws="rename"]').click();
     let input = document.querySelector('.ws-name-dialog input[data-name="1"]');
     check(!!input && input.value === '' && input.placeholder === want, 'Name opens the dialog: empty field, placeholder = default role name', input?.placeholder);

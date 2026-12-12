@@ -11,7 +11,7 @@ import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { GlbAttackFx } from '../procedural/robots/GlbAttackFx.js'; // [B5 glb-fx] visual only
 import {
   SOCKETS, MECH, MOVEMENT, TEAMS, PLAYER_TEAM, VFX, ORDERS, RINGS, ARRIVE_DISTANCE, BEHAVIOUR, basicLoadout, PING,
-  JUMP_JET, MECH_COLLISION, A16, RACE, TARGET_SCAN,
+  JUMP_JET, MECH_COLLISION, A16, RACE, TARGET_SCAN, ABILITIES,
 } from '../config.js';
 import { loadStats, getStats, partStats, composeMech, teamRule } from '../data/Stats.js';
 import {
@@ -30,6 +30,7 @@ import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { mayCapture } from './Crew.js'; // [P2711-W1] capture of an enemy crewless mech
 import { discardPart } from './ArmWreck.js'; // [UPR2-W4] a detached arm without a wreck
+import { refreshMechAbilities } from '../game/Shields.js'; // [AB1-W1] shield / area shield / guard / evasion / regen
 
 const DEG = Math.PI / 180;
 
@@ -45,6 +46,18 @@ const WEAPON_SLOTS = [...ARM_SLOTS, 'torso', 'legs']; // order of ModularMech.we
 const NO_WEAPONS = Object.freeze([]);
 const CHARGE_IGNORE = [null, null]; // [A16] scratch: [mech, target] of the charge line test (cleared after each use)
 const CHARGE_NEXT = { x: 0, z: 0 };  // [A16] scratch: end of one charge step
+const ANY_TARGET = () => true;       // [AB1-W3] pickTarget filter of the strafe facing scan (no closure per call)
+
+/**
+ * [AB1-W3] Speed factor of strafing legs by the angle between the front and the move direction (rad):
+ * forward 1 → sideways mobility.strafeSpeedFactor → backward mobility.reverseSpeedFactor, blended by cos.
+ */
+function strafeFactor(m, angle) {
+  const side = m.strafeSpeedFactor ?? ABILITIES.strafe.defaultSideFactor;
+  const c = Math.cos(angle);
+  if (c >= 0) return side + (1 - side) * c;
+  return side + ((m.reverseSpeedFactor ?? ABILITIES.strafe.defaultReverseFactor) - side) * -c;
+}
 
 const distXZ = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -103,6 +116,33 @@ export class ModularMech extends THREE.Group {
     this.chargeAbility = null; // best 'charge' ability of the mounted parts (longest range), crew bonuses applied
     this.chargeCooldown = 0;   // s until the next charge is possible
     this.charging = false;     // dashing straight at the attack target (display may read it: boosters on)
+    // [AB1-W3] strafing legs (mobility.strafe): the enemy the front stays on while moving (set by a shot, held faceTimer s)
+    this.faceTarget = null;
+    this.faceTimer = 0;
+    // [AB1-W1] part abilities (src/game/Shields.js, contract docs/notes/ab1-api.md). Derived fields are recomputed by
+    // Shields.refreshMechAbilities on part changes; shieldHp / areaShieldHp are simulation state (World.stateHash).
+    this.shieldHp = 0;         // personal shield left (sum of live 'shield' parts); 0 = none / empty
+    this.shieldMax = 0;
+    this.shieldRegen = 0;      // personal shield recharge per s (sum)
+    this.shieldTypeCap = { physical: 0, energy: 0 }; // capacity of the shield parts absorbing each damage type
+    this.areaShieldHp = 0;     // area shield pool on this bearer ('areaShield' torso), protects allies in radius
+    this.areaShieldMax = 0;
+    this.areaShieldRegen = 0;
+    this.areaShieldRadius = 0;
+    this.areaShieldTypeCap = { physical: 0, energy: 0 };
+    this.guardTaken = { physical: 1, energy: 1 }; // × damage after armour from 'guard' abilities (1 = none)
+    this.evasionBonus = 0;     // sum of 'evasion' abilities of live parts (in this.evasion)
+    this.regenAbility = null;  // { hpPerSecond, outOfCombatDelay } of 'regen' parts (this.regenBuf) or null
+    this.regenBuf = { hpPerSecond: 0, outOfCombatDelay: 0 };
+    this.regenActive = false;  // self-repair is healing right now (display)
+    this.lastHitTick = -Infinity;    // tick of the last hit taken (absorbed too) – self-repair delay
+    this.lastAttackTick = -Infinity; // tick of the last own attack released – self-repair delay
+    this.abilityAliveMask = 0; // live parts when the fields were derived (Shields.updateShields re-derives on change)
+    this.abilityInit = false;  // first derivation done (shields start full)
+    // display only (ShieldFx), never read by the simulation, not hashed: tick + world point of the last absorbed hit / break
+    this.shieldFxHitTick = -1; this.shieldFxHitX = 0; this.shieldFxHitY = 0; this.shieldFxHitZ = 0; this.shieldFxBreakTick = -1;
+    this.areaShieldFxHitTick = -1; this.areaShieldFxHitX = 0; this.areaShieldFxHitY = 0; this.areaShieldFxHitZ = 0;
+    this.areaShieldFxBreakTick = -1;
     // [proc-robot] display only (ProcMechVisual.js): procedural robot drawn over the hidden GLB parts, or null
     this.procVisual = null;
     this.procModel = null;     // current ProcRobot (Highlight.js, World disposes it with procVisual)
@@ -185,12 +225,14 @@ export class ModularMech extends THREE.Group {
   get freeArmSlots() { return ARM_SLOTS.filter((s) => !this.parts[s]?.alive); }
   /** Arm slots with a broken arm still mounted (0 HP: no weapons, may fall off when hit again) */
   get brokenArmSlots() { return ARM_SLOTS.filter((s) => this.parts[s] && !this.parts[s].alive); }
-  get evasion() { return this.stats?.evasion ?? 0; }
+  /** Crew evasion bonus + [AB1-W1] 'evasion' abilities of live parts (LightbendingTorso) – always, attacking or moving */
+  get evasion() { return (this.stats?.evasion ?? 0) + this.evasionBonus; }
 
   /**
    * [A16] Chance that a shot hitting this mech is sent back (Combat.deflectShot): every live part with a 'deflect'
    * ability adds its `chance` as 1 − Π(1 − chance), capped at rules.combat.deflect.maxChance. Only while the mech is
-   * powered (active crew, not stunned). `beam` = instant hit (laser): only abilities with `beams: true` count.
+   * powered (active crew, not stunned). `beam` = instant energy hit (laser, [AB1-W1] Combat.isBeam – bullets are not
+   * beams): only abilities with `beams: true` count.
    * Reads the parts' own stats (research applied), so a broken arm deflects nothing. No allocation.
    */
   deflectChance(beam = false) {
@@ -446,7 +488,13 @@ export class ModularMech extends THREE.Group {
     play('mechDestroyed', { position: this.position });
     this.order = null;
     this.setSelected(false);
-    this.world?.effects.unitDeath(this); // [R9] burns first, explodes after the fall (data/explosions.json)
+    // [R9] burns first, explodes after the fall (data/explosions.json). [AB1-W3] a hover mech falls with its own clip
+    // (hover_death): the animator starts the burning when the clip lands (MechAnimator.scheduleDeathFx below); without an
+    // animator (headless) or a delay it starts now. Effects.unitDeath is visual only – the simulation does not depend on it.
+    // The proc-robot wrapper (ProcRobotAnimator) forwards to the GLB animator in `inner`.
+    const deathAnim = this.animator?.inner ?? this.animator;
+    const landDelay = deathAnim?.scheduleDeathFx ? deathAnim.deathLandTime ?? 0 : 0;
+    if (!(landDelay > 0)) this.world?.effects.unitDeath(this);
     if (this.teamRing) this.teamRing.visible = false;
     if (getStats().rules.crew.ejectOnDestroy) {
       // Survivors jump out and run from the enemies their team knows about (and the killer), then walk to their HQ
@@ -466,9 +514,14 @@ export class ModularMech extends THREE.Group {
     this.#throwOffSalvage();
     for (const part of Object.values(this.parts)) part.setCharred(true);
     this.procVisual?.setCharred(true); // [proc-robot] hides the slots that flew off, darkens the whole robot
-    if (!Object.keys(this.parts).length) { this.removed = true; return; } // everything flew off
+    if (!Object.keys(this.parts).length) { // everything flew off
+      if (landDelay > 0) this.world?.effects.unitDeath(this); // [AB1-W3] nothing left to fall: burn / explode now
+      this.removed = true;
+      return;
+    }
     this.animator?.rebuild();
     this.animator?.die();
+    if (landDelay > 0) deathAnim.scheduleDeathFx(landDelay); // [AB1-W3]
     this.sinkTimer = MECH.hulkSinkDelay;
   }
 
@@ -722,6 +775,8 @@ export class ModularMech extends THREE.Group {
     if (this.inFlight) this.#updateFlight(dt); // [R2] a flight always ends with a landing (even a wreck lands first)
     this.flightCooldown = Math.max(0, this.flightCooldown - dt);
     this.chargeCooldown = Math.max(0, this.chargeCooldown - dt); // [A16]
+    this.faceTimer = Math.max(0, this.faceTimer - dt); // [AB1-W3]
+    if (this.faceTarget !== null && (this.destroyed || !isTargetable(this.faceTarget))) this.faceTarget = null; // do not keep the dead
     this.reboardBlock = Math.max(0, this.reboardBlock - dt);
     if (this.destroyed) { if (!this.inFlight) this.#sink(dt); return; }
     if (this.bay) { this.#paintInBay(); this.speed = 0; this.animator?.setMoving(false); updateService(this, dt); return; } // in an assembly bay (Repair.js)
@@ -905,6 +960,7 @@ export class ModularMech extends THREE.Group {
     const s = weapon.stats;
     this.attackLock = s.attackTime;
     weapon.cooldown = s.attackTime + s.cooldown;
+    if (this.stats.mobility.strafe) { this.faceTarget = target; this.faceTimer = ABILITIES.strafe.faceHoldTime; } // [AB1-W3]
     if (s.stopsToFire) { this.holdTimer = s.attackTime; this.speed = 0; }
     // Body attack animation only when standing – shooting on the move keeps the walk cycle
     let clip = null;
@@ -1015,10 +1071,14 @@ export class ModularMech extends THREE.Group {
     if (path.hop && this.hopAbility && !this.hopping) this.#startHop(path.point);
 
     const m = this.stats.mobility;
-    const diff = this.#turnTo(path.point, dt);
+    // [AB1-W3] strafing legs face the fight (attack target / last shot target / an enemy in weapon range), else the way;
+    // they move along the path whatever the facing, so turning never holds them up (facing diff 0 for blockedOnTheWay)
+    const face = m.strafe ? this.#strafeFacePoint(o) : null;
+    const diff = this.#turnTo(face ?? path.point, dt);
+    const moveDiff = m.strafe ? angleTo(this, path.point) + MECH.modelYawOffset : diff;
     // Spot taken by another unit (or later a building): a plain move / collect gives up after a while;
     // attack-move and patrol never give up – near the goal it counts as reached, further away they step aside
-    if (!o.detour && blockedOnTheWay(o, dist, diff, dt)) {
+    if (!o.detour && blockedOnTheWay(o, dist, m.strafe ? 0 : diff, dt)) {
       if (ORDERS.giveUpWhenBlocked.includes(o.type)) { this.order = null; return false; }
       if (ORDERS.detourWhenBlocked.includes(o.type)) {
         if (dist < MOVEMENT.nearTargetDistance) {
@@ -1032,9 +1092,9 @@ export class ModularMech extends THREE.Group {
     }
 
     // Speed: accelerate to moveSpeed, brake in time to stop at the target,
-    // and slow down while facing away from it (mechs do not strafe)
+    // and slow down while facing away from it (mechs do not strafe; [AB1-W3] strafing legs: speed by direction)
     const brakeSpeed = ORDERS.brakeAtGoal.includes(o.type) ? Math.sqrt(2 * m.deceleration * dist) : Infinity;
-    const facing = Math.max(0, Math.cos(diff));
+    const facing = m.strafe ? strafeFactor(m, moveDiff) : Math.max(0, Math.cos(diff));
     const wantSpeed = Math.min(m.moveSpeed, brakeSpeed) * facing;
     this.speed = this.speed < wantSpeed
       ? Math.min(wantSpeed, this.speed + m.acceleration * dt)
@@ -1261,12 +1321,54 @@ export class ModularMech extends THREE.Group {
     if (target && hit && isTargetable(target) && areEnemies(this, target)) dealDamage(this, target, hit, this.position);
   }
 
-  /** Turns towards a point at turnSpeed; returns the remaining angle (rad) */
+  /**
+   * Turns towards a point at turnSpeed; returns the remaining angle (rad).
+   * [AB1-W3] legs with mobility.pivotTurnFactor turn that many times faster while standing (speed ≤ strafe.pivotMaxSpeed).
+   */
   #turnTo(point, dt) {
+    const m = this.stats.mobility;
     const diff = angleTo(this, point) + MECH.modelYawOffset;
-    const maxTurn = this.stats.mobility.turnSpeed * DEG * dt;
+    const pivot = m.pivotTurnFactor > 0 && this.speed <= ABILITIES.strafe.pivotMaxSpeed ? m.pivotTurnFactor : 1;
+    const maxTurn = m.turnSpeed * pivot * DEG * dt;
     this.rotation.y += THREE.MathUtils.clamp(diff, -maxTurn, maxTurn);
     return diff;
+  }
+
+  /**
+   * [AB1-W3] Point a strafing mech keeps its front on while it moves (null = face the way, as other legs):
+   * 1. the target of an attack order; 2. the target of its last shot for strafe.faceHoldTime s; 3. when it fires at
+   * will, the best enemy within its longest ranged weapon's range (looked for on the target-scan ticks only).
+   * The enemy must stay targetable; reads only simulation state (deterministic).
+   */
+  #strafeFacePoint(o) {
+    if (o.type === 'attack' && isTargetable(o.target)) return o.target.position;
+    const ft = this.faceTarget;
+    const live = ft !== null && isTargetable(ft) && areEnemies(this, ft);
+    if (live && this.faceTimer > 0) return ft.position;
+    if (!this.#firesAtWill()) { this.faceTarget = null; return null; }
+    // Hold time over: keep facing it until the next scan tick looks around again (no flicker back to the way)
+    if (!scanDue(this, TARGET_SCAN.opportunityEveryTicks)) return live ? ft.position : null;
+    const range = this.#rangedReach();
+    const enemy = range > 0 ? pickTarget(this, range, ANY_TARGET) : null;
+    this.faceTarget = enemy;
+    if (!enemy) return null;
+    this.faceTimer = ABILITIES.strafe.faceHoldTime;
+    return enemy.position;
+  }
+
+  // [AB1-W3] Longest range of the live ranged (non-melee) weapons; 0 = none (walks the parts – the getter allocates)
+  #rangedReach() {
+    let best = 0;
+    for (let i = 0; i < WEAPON_SLOTS.length; i++) {
+      const part = this.parts[WEAPON_SLOTS[i]];
+      if (!part?.alive) continue;
+      const ws = part.weapons;
+      for (let k = 0; k < ws.length; k++) {
+        const s = ws[k].stats;
+        if (s && s.class !== 'melee' && s.range > best) best = s.range;
+      }
+    }
+    return best;
   }
 
   #nextPatrolPoint(o) {
@@ -1378,6 +1480,7 @@ export class ModularMech extends THREE.Group {
     }
     if (!this.hopAbility) this.hopping = false;
     if (!this.chargeAbility) this.charging = false;
+    refreshMechAbilities(this); // [AB1-W1] shields / guard / evasion / regen of the live parts
     this.animator?.setWalkClip(this.parts.legs?.stats.anim?.move ?? null); // [R2] legs' own run loop (stats anim.move; none = common walk)
     // Move speed at which the legs' loop plays at normal rate (anim.moveRefSpeed – a run stride differs from the walk)
     this.moveAnimRef = this.parts.legs?.stats.anim?.moveRefSpeed ?? MECH.walkAnimRefSpeed;

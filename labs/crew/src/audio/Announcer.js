@@ -24,6 +24,7 @@ import { RESULT } from '../sim/match.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';
 import { ArenaAudio } from './ArenaAudio.js';
+import { shieldReadout } from '../view/cockpit/hudValues.js';   // [C83] the total shield every HUD shows
 
 const MS_PER_SEC = 1000;
 
@@ -47,6 +48,8 @@ export class AlertRules {
     this.lockLevel = 0;            // 0 nobody, 1 an enemy is locking me, 2 an enemy has locked me
     this.lockers = new Int8Array(0);   // lock level per mech index on the own mech
     this.live = false;             // the player sees the arena (Announcer.setLive); reset() keeps it
+    // [C83] total shield of the own mech (reactor + part + own area shield, hudValues.shieldReadout): reused, no allocation
+    this.shieldOut = { value: 0, max: 0 };
     this.reset();
   }
 
@@ -94,8 +97,9 @@ export class AlertRules {
       }
       if (share > th.armorCritical + th.armorRearm) this.armCrit = true;
       if (share > th.armorDamaged + th.armorRearm) this.armDmg = true;
-      // shield back over the threshold after it went down
-      if (this.shieldWasDown && p.shieldMax > 0 && p.shield >= th.shieldOnline * p.shieldMax) {
+      // shield back over the threshold after it went down ([C83] the total shield: reactor + part + own area shield)
+      const so = shieldReadout(p, this.shieldOut);
+      if (this.shieldWasDown && so.max > 0 && so.value >= th.shieldOnline * so.max) {
         this.shieldWasDown = false;
         say('shieldOnline');
       }
@@ -135,8 +139,14 @@ export class AlertRules {
 
   #onEvent(e, sim, me, p, say) {
     switch (e.type) {
+      // [C83] "shield down" = the TOTAL shield is gone: whichever layer empties last (reactor SHIELD_DOWN, part shield
+      // PART_SHIELD_DOWN, own area shield AREA_SHIELD_DOWN a = bearer); a layer down while another holds says nothing
       case EV.SHIELD_DOWN:
-        if (e.b === me && p.alive) { this.shieldWasDown = true; say('shieldDown'); }
+      case EV.PART_SHIELD_DOWN:
+        if (e.b === me) this.#shieldLayerDown(p, say);
+        break;
+      case EV.AREA_SHIELD_DOWN:
+        if (e.a === me) this.#shieldLayerDown(p, say);
         break;
       case EV.PART_DESTROYED: {
         if (e.a !== me || !p.alive) break;
@@ -182,7 +192,7 @@ export class AlertRules {
         }
         break;
       case EV.ROUND_END: {
-        const mission = sim.match.goalKills > 0;
+        const mission = sim.match.goalKills > 0 || !!sim.match.campaign;   // [C92] campaign missions too
         if (e.a === RESULT.WIN) say(mission ? 'missionComplete' : 'victory');
         else if (e.a === RESULT.LOSE) say(mission ? 'missionFailed' : 'defeat');
         else say('draw');   // no draw result in the simulation yet (RESULT.NONE): kept for a future one
@@ -196,12 +206,21 @@ export class AlertRules {
     }
   }
 
+  /** [C83] A shield layer of the own mech emptied: shieldDown once the total shield (shieldReadout) is gone */
+  #shieldLayerDown(p, say) {
+    if (!p.alive || this.shieldWasDown) return;
+    if (shieldReadout(p, this.shieldOut).value > 0) return;
+    this.shieldWasDown = true;
+    say('shieldDown');
+  }
+
   #updateStatus(p) {
     let lock = 0;
     for (let i = 0; i < this.lockers.length; i++) if (this.lockers[i] > lock) lock = this.lockers[i];
     if (!p.alive) { this.status = 0; this.lockLevel = 0; return; }
     let s = 0;
-    if (p.shieldMax > 0 && (this.shieldWasDown || p.shield <= 0)) s |= ALERT_STATUS.SHIELD_DOWN;
+    const so = shieldReadout(p, this.shieldOut);   // [C83] total shield (reactor + part + own area)
+    if (so.max > 0 && (this.shieldWasDown || so.value <= 0)) s |= ALERT_STATUS.SHIELD_DOWN;
     const parts = p.def.parts;
     for (let i = 0; i < parts.length; i++) {
       if (parts[i].role !== 'arm' || p.partHp[i] > 0) continue;

@@ -10,7 +10,7 @@
 
 import { EV } from './events.js';
 import { lerp } from './math.js';
-import { pilotOf } from './pilot.js';   // block C16: pilot fireRate / shield multipliers
+import { pilotOf, upgradeCooling } from './pilot.js';   // block C16: pilot fireRate / shield multipliers; C78 upgrades
 
 export const ENERGY_SHARES = 3;                 // shield, weapons, move
 const EVEN = 1 / ENERGY_SHARES;
@@ -52,7 +52,7 @@ function applyFactors(sim, p) {
   const pilot = pilotOf(p);   // block C16: pilot skills (x 1 without a bonus)
   p.moveSpeedFactor = energyFactor(en.move, e.moveSpeed);
   p.moveTurnFactor = energyFactor(en.move, e.moveTurn);
-  p.coolFactor = energyFactor(en.weapons, e.cooling);
+  p.coolFactor = energyFactor(en.weapons, e.cooling) * upgradeCooling(p);   // C78: x the Defense cooling upgrade (1 = none)
   p.fireRateFactor = energyFactor(en.weapons, e.fireRate) * pilot.fireRate;
   p.shieldMax = sim.world.shield.max * energyFactor(en.shield, e.shieldCapacity) * pilot.shield;
   p.shieldRegenFactor = energyFactor(en.shield, e.shieldRegen) * pilot.shield;

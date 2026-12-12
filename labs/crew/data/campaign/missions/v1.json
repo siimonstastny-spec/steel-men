@@ -1,0 +1,61 @@
+{
+  "_comment": "STEEL MEN: Crew - mission V1 'Cizinec' (block C101, docs/campaign/OUTLINE.md kap. 6): Under the Veil (veil), Venus. Venus does not shoot the mercenary who turned on Kolar (W5), but tests them: with two Venus guard mechs of captain Mion (allies, effect 'allies') hold the city hospital (zone 'hospital' round the block at (0, 140); an enemy inside it 8 s = lost) against Kolar's clean-up commando of Mercury: mechs from the north, mechs from the east, laser hovers from the west along the street (route 'westStreet'), on hard a fourth mech. If Tesa was let go with the data in W3 (choice 3 'free' -> effect 'ally' in V1, coordinator decision 1) she comes in a light Mercury mech beside the player (group 'tesa', if 'ally') and speaks on the radio; else Mion's line stands in. After the hold the rest is cleared, then Mion's verdict (survive 12 s: radio) = won. Intro cutscene v1_intro (arrival over the city). Points checked against the arena's obstacles (dev/campaign-venus-test). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "v1",
+  "arena": "veil",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 0, "z": 168, "yawDeg": 0 },
+  "cutscenes": { "intro": "v1_intro" },
+  "zones": {
+    "hospital": { "x": 0, "z": 140, "w": 70, "d": 40 }
+  },
+  "routes": {
+    "westStreet": [{ "x": -150, "z": 0 }, { "x": -150, "z": 65 }, { "x": -35, "z": 65 }, { "x": -35, "z": 118 }]
+  },
+  "groups": [
+    { "id": "guard", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "Z", "legs": "Armor.legs", "torso": "LightenedTorso.torso", "armL": "PlasmaCannon.arm", "armR": "PlasmaSniper.arm" },
+      "points": [{ "x": -30, "z": 125, "yawDeg": 0 }, { "x": 30, "z": 125, "yawDeg": 0 }, { "x": 45, "z": 160, "yawDeg": 0 }] },
+    { "id": "tesa", "side": "allies", "if": "ally", "character": "tesa", "count": 1, "spawn": "start",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "points": [{ "x": -15, "z": 168, "yawDeg": 0 }] },
+    { "id": "waveA", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "points": [{ "x": -15, "z": -178, "yawDeg": 180 }, { "x": 15, "z": -178, "yawDeg": 180 }, { "x": 0, "z": -165, "yawDeg": 180 }] },
+    { "id": "waveB", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "PhotonJetLegs.legs", "torso": "LaserGunsTorso.torso", "armL": "PhotonDeflector.arm", "armR": "LaserRepeater.arm" },
+      "points": [{ "x": 182, "z": -10, "yawDeg": 90 }, { "x": 185, "z": 10, "yawDeg": 90 }, { "x": 178, "z": 22, "yawDeg": 90 }] },
+    { "id": "hovers", "side": "enemies", "kind": "vehicle", "vehicle": "lightLaserHover", "faction": "W", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "behavior": "attack", "route": "westStreet",
+      "points": [{ "x": -185, "z": -12, "yawDeg": -90 }, { "x": -185, "z": 12, "yawDeg": -90 }, { "x": -170, "z": -30, "yawDeg": -90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "LaserShieldLegs.legs", "torso": "PhotonDeflectorTorso.torso", "armL": "LaserShield.arm", "armR": "SniperLaser.arm" },
+      "points": [{ "x": 175, "z": 40, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "hold", "type": "defend", "zone": "hospital", "seconds": 200, "text": "campaign.goal.v1.hold", "brief": "protect", "start": true, "next": ["clear"] },
+    { "id": "clear", "type": "destroy", "groups": ["waveA", "waveB", "hovers", "hardSquad"], "text": "campaign.goal.v1.clear", "brief": "protect", "next": ["verdict"] },
+    { "id": "verdict", "type": "survive", "seconds": 12, "text": "campaign.goal.v1.verdict", "brief": "protect" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v1.merc", "stage": "hold" }] },
+    { "on": { "type": "time", "s": 13 }, "if": "ally", "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.v1.tesa", "stage": "hold" }] },
+    { "on": { "type": "time", "s": 13 }, "if": "!ally", "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.alone", "stage": "hold" }] },
+    { "on": { "type": "time", "s": 18 }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.waveA" }] },
+    { "on": { "type": "time", "s": 70 }, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.waveB" }] },
+    { "on": { "type": "time", "s": 120 }, "do": [
+      { "type": "spawn", "group": "hovers" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.hovers" }] },
+    { "on": { "type": "time", "s": 128 }, "if": "ally", "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.v1.tesaHovers", "stage": "hold" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.clear" }] },
+    { "on": { "type": "objectiveStart", "objective": "verdict" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v1.mercDone" }] },
+    { "on": { "type": "objectiveStart", "objective": "verdict" }, "delay": 4, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v1.verdict" }] }
+  ]
+}

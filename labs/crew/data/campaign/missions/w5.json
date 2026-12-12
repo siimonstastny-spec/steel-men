@@ -1,0 +1,72 @@
+{
+  "_comment": "STEEL MEN: Crew - mission W5 'False flag' (block C100, docs/campaign/OUTLINE.md kap. 5; docs/campaign/NEXT.md kap. 1): veil = a Venus city. Kolar sends the mercenary with a strike team in Earth colours (group 'strike': Earth mechs, allies at the start) to destroy the Venus measuring station (zone 'station', by the data terrace in the north-west quarter) - it measures the beam to the Node. First the Venus checkpoint (pickets: they fall back below half HP - retreat, nobody has to die; effect 'patrols'), then the station. There the mercenary sees civilians (neutral protected trucks, ai false: no one can hurt them, never a target) and the station's data, and sees through the Protector: he hurts civilians to hide the bore. At the end of 'scan' the sides switch (action side, src/sim/campaign.js setGroupSide): the strike team becomes enemies, the station's militia (neutral band 'venus' until then: it and the player ignore each other) becomes allies; Kolar's backup arrives from the east (effect 'enemies'). Then the escape to the Venus lines: with choice 3 'free' (flag intel: Tesa's map) or without a choice the short way west (zone exitNear); with 'hand_over' (flag longRoute) the long way to the north-east gate past an ambush. The won mission plays w5_outro (flight to the Venusians). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "w5",
+  "arena": "veil",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 150, "z": 150, "yawDeg": 0 },
+  "cutscenes": { "outro": "w5_outro" },
+  "zones": {
+    "station": { "x": -90, "z": -62, "r": 24 },
+    "exitNear": { "x": -185, "z": -5, "r": 18 },
+    "exitFar": { "x": 176, "z": -176, "r": 18 }
+  },
+  "groups": [
+    { "id": "strike", "side": "allies", "count": 3, "spawn": "start",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "points": [{ "x": 135, "z": 162, "yawDeg": 0 }, { "x": 165, "z": 162, "yawDeg": 0 }, { "x": 150, "z": 174, "yawDeg": 0 }] },
+    { "id": "pickets", "side": "enemies", "effect": "patrols", "count": 3, "spawn": "start",
+      "retreat": { "hp": 0.5, "x": 0, "z": -150, "seconds": 6 },
+      "mech": { "faction": "Z", "legs": "HighSpeed.legs", "torso": "Camo.torso", "armL": "PlasmaCannon.arm", "armR": "PlasmaCutter.arm" },
+      "points": [{ "x": 30, "z": 58, "yawDeg": -135 }, { "x": 60, "z": 58, "yawDeg": -135 }, { "x": 45, "z": 72, "yawDeg": -135 }] },
+    { "id": "civilians", "side": "neutral", "band": "civilians", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "Z", "count": 2, "spawn": "start",
+      "protected": true, "ai": false,
+      "points": [{ "x": -125, "z": -52, "yawDeg": 90 }, { "x": -58, "z": -48, "yawDeg": -90 }] },
+    { "id": "militia", "side": "neutral", "band": "venus", "count": 2, "spawn": "start", "follow": false,
+      "mech": { "faction": "Z", "legs": "StealthLegs.legs", "torso": "EMP.torso", "armL": "ElectroGrip.arm", "armR": "ArcRifle.arm" },
+      "points": [{ "x": -114, "z": -68, "yawDeg": 180 }, { "x": -66, "z": -68, "yawDeg": 180 }] },
+    { "id": "backup", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "TankCannon.arm" },
+      "points": [{ "x": 190, "z": -30, "yawDeg": 90 }, { "x": 190, "z": -10, "yawDeg": 90 }, { "x": 182, "z": -45, "yawDeg": 90 }, { "x": 182, "z": 5, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "JetPack.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "points": [{ "x": 195, "z": 20, "yawDeg": 90 }] },
+    { "id": "ambush", "side": "enemies", "if": "longRoute", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "points": [{ "x": 60, "z": -130, "yawDeg": 0 }, { "x": 100, "z": -140, "yawDeg": 0 }] }
+  ],
+  "objectives": [
+    { "id": "pickets", "type": "destroy", "groups": ["pickets"], "text": "campaign.goal.w5.pickets", "brief": "destroy", "start": true, "next": ["station"] },
+    { "id": "station", "type": "reach", "zone": "station", "text": "campaign.goal.w5.station", "brief": "destroy", "next": ["scan"] },
+    { "id": "scan", "type": "survive", "seconds": 18, "text": "campaign.goal.w5.scan", "brief": "destroy", "next": ["turn"] },
+    { "id": "turn", "type": "destroy", "groups": ["strike", "backup", "hardSquad"], "text": "campaign.goal.w5.turn", "brief": "escape", "next": ["escapeNear", "escapeFar"] },
+    { "id": "escapeNear", "type": "reach", "zone": "exitNear", "if": "!longRoute", "text": "campaign.goal.w5.escapeNear", "brief": "escape" },
+    { "id": "escapeFar", "type": "reach", "zone": "exitFar", "if": "longRoute", "text": "campaign.goal.w5.escapeFar", "brief": "escape" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w5.hello" }] },
+    { "on": { "type": "time", "s": 9 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.colours" }] },
+    { "on": { "type": "time", "s": 15 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w5.checkpoint" }] },
+    { "on": { "type": "time", "s": 24 }, "if": "intel", "do": [{ "type": "radio", "speaker": "tesa", "key": "campaign.radio.w5.tesa" }] },
+    { "on": { "type": "retreated", "group": "pickets" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.fallBack" }] },
+    { "on": { "type": "objectiveStart", "objective": "station" }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w5.station" }] },
+    { "on": { "type": "enter", "zone": "station" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.civilians" }] },
+    { "on": { "type": "objectiveStart", "objective": "scan" }, "delay": 4, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w5.burn" }] },
+    { "on": { "type": "objectiveStart", "objective": "scan" }, "delay": 10, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.data" }] },
+    { "on": { "type": "objectiveDone", "objective": "scan" }, "do": [
+      { "type": "side", "group": "strike", "side": "enemies" },
+      { "type": "side", "group": "militia", "side": "allies", "follow": false },
+      { "type": "spawn", "group": "backup" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.turn" }] },
+    { "on": { "type": "objectiveDone", "objective": "scan" }, "delay": 4, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w5.traitor" }] },
+    { "on": { "type": "objectiveDone", "objective": "scan" }, "delay": 10, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.w5.mion" }] },
+    { "on": { "type": "objectiveStart", "objective": "escapeNear" }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.w5.west" }] },
+    { "on": { "type": "objectiveStart", "objective": "escapeNear" }, "if": "intel", "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.tesaMap" }] },
+    { "on": { "type": "objectiveStart", "objective": "escapeFar" }, "do": [
+      { "type": "spawn", "group": "ambush" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.w5.northEast" }] },
+    { "on": { "type": "objectiveStart", "objective": "escapeFar" }, "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w5.longWay" }] }
+  ]
+}

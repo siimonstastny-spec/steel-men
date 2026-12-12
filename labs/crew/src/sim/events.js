@@ -45,7 +45,7 @@ export const EV = Object.freeze({
   MONSTER_WINDUP: 31,   // a = slot, b = target (-1 building, else mech), c = wind-up s, u = id   x, y, z = position
   MONSTER_ATTACK: 32,   // a = slot, b = mech hit (-1 building, -2 nothing in reach), c = damage dealt (0 = blocked),
                         // d = blocking mount index (-1 = not blocked), u = id, f has BLOCKED   x, y, z = hit point
-                        // (an area strike sends one per body hit)
+                        // (an area strike sends one per body hit); C83: c = 0, d = -1 also when the mech evaded (EVADED)
   MONSTER_FIRE: 33,     // a = slot, b = projectile kind (WEAPON_KIND.acid / plasma), u = id     x, y, z = muzzle
   HIT_MONSTER: 34,      // a = slot, b = type, c = damage, d = shooter mech, u = id (f: BEAM, WEAK)    x, y, z = point
   MONSTER_KILLED: 35,   // a = slot, b = type, c = tier, d = killer mech (-1 none), u = id, v = 1 boss  x, y, z = position
@@ -69,6 +69,60 @@ export const EV = Object.freeze({
   LIFT_START: 48,       // a = mech, b = team, c = bay index (world.arena.bunkers[b].bays)              x, y, z = bay centre
   REINFORCEMENT_LOST: 49, // a = team, b = reinforcements left, c = mech destroyed
   TEAM_OUT: 50,         // a = team (no reinforcements and no mech left: out of the round)
+  // block C74: points, crystals and structures of the Defense mode (src/sim/crystals.js, structures.js). "structure" =
+  // slot in sim.structures.list (reused; u = its unique id), "stype" = index into world.defense.build.types
+  POINTS: 51,           // a = mech, b = reason (POINTS_REASON: 1 wave bonus, 2 refund), c = points added
+  CRYSTAL_DROP: 52,     // a = crystal slot, c = points in it, u = crystal id                 x, y, z = position
+  CRYSTAL_PICK: 53,     // a = crystal slot, b = mech that picked it up, c = points, u = id     x, y, z = position
+  CRYSTAL_EXPIRE: 54,   // a = crystal slot, u = id (life ran out / pool full)                  x, y, z = position
+  BUILD_DENIED: 55,     // a = mech, b = BUILD_DENY code (HUD text), c = stype (-1 none), d = the command's op
+  BUILD_START: 56,      // a = mech, b = structure, c = stype, u = id                           x, y, z = structure centre
+  STRUCTURE_DONE: 57,   // a = structure, b = owner mech, c = stype, u = id                     x, y, z = centre
+  STRUCTURE_REMOVED: 58,// a = structure, b = REMOVE_REASON (0 interrupted, 1 demolished), c = points back, d = owner, u = id
+  STRUCTURE_HIT: 59,    // a = structure, b = monster slot (-1 projectile), c = damage, u = id   x, y, z = hit point
+  STRUCTURE_DESTROYED: 60, // a = structure, b = owner mech, c = stype, u = id (by monsters)      x, y, z = centre
+  WORK_START: 61,       // a = mech, b = structure, c = WORK kind (1 build, 2 repair)            x, y, z = mech
+  WORK_END: 62,         // a = mech, b = WORK_END reason, c = WORK kind, d = structure           x, y, z = mech
+  TURRET_FIRE: 63,      // a = structure, b = monster slot hit (-1 none), c = damage, u = id    x, y, z = hit point (gun shot)
+  TURRET_BEAM: 64,      // a = structure, b = 1 on / 0 off, u = id                              x, y, z = muzzle
+  // block C78: upgrades of the own mech in the Defense mode (src/sim/upgrades.js; branch = index into the data's branches)
+  UPGRADE: 65,          // a = mech, b = branch, c = its new level, v = points paid
+  UPGRADE_DENIED: 66,   // a = mech, b = UPGRADE_DENY code (HUD text), c = branch
+  UPGRADES_UNLOCKED: 67,// a = levels open per branch now, b = previous, c = the wave whose boss opened them
+  UPGRADES_LOST: 68,    // a = mech, b = levels lost (all branches), c = points lost (death wipe match option)
+  // block C83: passive part abilities (src/sim/abilities.js). A hit absorbed by the personal part shield or an area shield
+  // is a SHIELD_HIT too (u = SHIELD_LAYER: 0 reactor, 1 part shield, 2 area shield; v = the area shield's bearer)
+  PART_SHIELD_DOWN: 69, // b = mech (its personal part shield emptied)                            x, y, z = hit point
+  AREA_SHIELD_DOWN: 70, // a = bearer mech (its area shield emptied), b = mech whose hit emptied it  x, y, z = hit point
+  EVADED: 71,           // a = mech that evaded, b = AVOID_SRC (0 strike, 1 projectile, 2 beam), d = shooter (-1 turret /
+                        // monster), u, v = source (x, z) - the hit missed: no damage, no shield   x, y, z = hit point
+  DEFLECTED: 72,        // a = deflecting mech, b = WEAPON_KIND of the shot, c = damage sent back, d = old shooter (-1
+                        // turret / monster) - a projectile flies back (now the deflector's), a beam tick hits the shooter  x, y, z = point
+  SELF_REPAIR: 73,      // a = mech, b = 1 self-repair started / 0 stopped (regen ability)       x, y, z = mech
+  // block C85: torso / legs slot weapons (src/sim/auxWeapons.js)
+  AUX_FIRE: 74,         // a = slot (0 torso, 1 legs), b = mech, c = flight time s of a ballistic shell / end height (y)
+                        // of a ray (0 = other), d = AUX_KIND (0 shot, 1 missile, 2 shell, 3 ray, 4 area), u, v = end (x, z)
+                        // of a ray / aimed landing point (x, z) of a shell                                    x, y, z = muzzle
+  EMP_BLAST: 75,        // a = mech, c = radius (m), d = mech                                   x, y, z = mech centre
+  STUNNED: 76,          // a = mech index / monster slot, b = SURFACE (MECH / MONSTER), c = s of stun, d = source mech,
+                        // u = monster id (b = MONSTER; travels as u32 like the monster events)  x, y, z = position
+  // block C86: active part abilities on the torso / legs slots (src/sim/activeAbilities.js)
+  ACTIVE_START: 77,     // a = mech, b = slot (0 torso, 1 legs), c = ACT_KIND (1 flight, 2 hop, 3 charge, 4 cloak),
+                        // u, v = landing / end point (x, z) of a move (else the mech)      x, y, z = mech (feet)
+  ACTIVE_END: 78,       // a = mech, b = ACT_MOVE that ended (1 flight, 2 hop, 3 charge, 4 a fall), c = vertical speed
+                        // at the touchdown (m/s, >= 0), d = ACT_END (0 landed, 1 blocked by a wall, 2 hit a body) x, y, z = feet
+  CHARGE_HIT: 79,       // a = charging mech, b = SURFACE (MECH / MONSTER), c = damage dealt (0 = evaded), d = hit mech
+                        // index (-1 = a monster), u = monster id (b = MONSTER; u32 on the wire)   x, y, z = contact point
+  CLOAK: 80,            // a = mech, b = 1 on / 0 off, c = CLOAK_END reason when off (0 time, 1 attack, 2 destroyed, 3
+                        // round reset)                                                     x, y, z = mech
+  // [C95] campaign ground vehicles (src/sim/vehicles.js; campaign = single player, never on the network)
+  VEHICLE_FIRE: 81,     // a = vehicle, b = weapon index, c = 1 missile                       x, y, z = muzzle
+  VEHICLE_HIT: 82,      // a = vehicle, b = zone (0 hull, 1 turret), c = damage taken, d = shooter mech (-1 vehicle / none)  x, y, z = point
+  VEHICLE_DESTROYED: 83, // a = vehicle, d = shooter mech (-1 vehicle / none)                 x, y, z = vehicle centre
+  VEHICLE_SPAWN: 84,    // a = vehicle                                                        x, y, z = position
+  // [C97] campaign aircraft (src/sim/aircraft.js; vehicles with air - the VEHICLE_* events above serve them too)
+  AIRCRAFT_CRASH: 85,   // a = vehicle (a shot-down aircraft hit the ground / a roof)         x, y, z = crash point
+  AIRCRAFT_BOMB: 86,    // a = vehicle, b = weapon index (a bomb released)                    x, y, z = release point (belly)
 });
 
 /**
@@ -78,10 +132,17 @@ export const EV = Object.freeze({
  * WEAK (block C61) = the hit struck a monster's weak spot (HIT_MONSTER; c already includes the multiplier). The network
  * carries ev.f as u8 (src/net/protocol.js): flags must stay below 256.
  */
-export const EV_FLAG = Object.freeze({ BEAM: 1, BLOCKED: 2, WEAK: 4 });
+// C85 fix, client only (NetMirror; never set by the simulation, never on the wire): PREDICTED = an own AUX_FIRE the
+// prediction made (muzzle + sound only: no ray end / flight time in it); SHOWN = the host's AUX_FIRE of the own mech
+// whose predicted copy already showed the muzzle and played the sound (views / audio only add the ray end, the shell
+// flight time / landing point)
+export const EV_FLAG = Object.freeze({ BEAM: 1, BLOCKED: 2, WEAK: 4, SHOWN: 8, PREDICTED: 16 });
 
-/** What a projectile hit (IMPACT.a, raycast results); MONSTER = block C24 (hit.index = pool slot) */
-export const SURFACE = Object.freeze({ NONE: 0, GROUND: 1, WALL: 2, OBSTACLE: 3, TARGET: 4, MECH: 5, MONSTER: 6 });
+/**
+ * What a projectile hit (IMPACT.a, raycast results); MONSTER = block C24 (hit.index = pool slot); VEHICLE = block C95
+ * (a campaign vehicle: hit.index = sim.vehicles.list index, hit.zone 0 hull / 1 turret)
+ */
+export const SURFACE = Object.freeze({ NONE: 0, GROUND: 1, WALL: 2, OBSTACLE: 3, TARGET: 4, MECH: 5, MONSTER: 6, VEHICLE: 7 });
 
 export class EventBuffer {
   constructor(capacity) {

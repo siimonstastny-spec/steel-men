@@ -1,5 +1,5 @@
 // STEEL MEN: Crew - test profile generator (block C42, a development tool, not part of the game). Builds one or two test pilots
-// (level cap, every part of the faction from the catalog, every mission done, credits, every cosmetic item) and turns them into the
+// (level cap, every part of the faction from the catalog, credits, every cosmetic item; [C90] no missions any more) and turns them into the
 // profile transfer code of block C34 WITHOUT achievements (encodeTransfer of src/core/ProfileTransfer.js). Before the code is shown
 // it is decoded again and checked like the game checks a pasted code (decodeTransfer + previewTransferData after setPilotFactions),
 // and the game's start repair (ensureStarted) must not change any pilot. Nothing is saved until "Použít v tomto prohlížeči".
@@ -24,7 +24,6 @@ const DEFAULT_CREDITS = 100_000;
 const DEFAULT_DEFENSE_BEST_WAVE = 0;
 const DEFAULT_LEVEL_MODE = 'max';        // 'max' | 'custom'
 const DEFAULT_ALL_PARTS = true;
-const DEFAULT_ALL_MISSIONS = true;
 const DEFAULT_ALL_COSMETICS = true;
 /**
  * [C16] Skill points: 'none' = nothing spent (every point free, for testing the Skills screen), 'spread' = one point at a time
@@ -32,8 +31,6 @@ const DEFAULT_ALL_COSMETICS = true;
  */
 const DEFAULT_SKILLS_MODE = 'none';
 const SKILLS_MODES = Object.freeze(['none', 'spread', 'fill']);
-/** A mission record of a "completed" mission */
-const DONE_MISSION_RECORD = Object.freeze({ done: true, plays: 1, wins: 1, bestSeconds: 0 });
 /** Data keys that must never be in the test code */
 const FORBIDDEN_KEYS = Object.freeze(['achievements']);
 const MAX_PILOTS = PILOT_LIMITS.slots;
@@ -55,12 +52,6 @@ function newProgress(faction) {
 /** Every part a pilot of the faction can see in the workshop (shared + exclusive, every section) */
 function factionPartIds(catalog, faction) {
   return PART_SECTIONS.flatMap((section) => partsFor(catalog, faction, section).map((p) => p.id));
-}
-
-/** The highest tier the missions give (their unlockTier), at least the start tier */
-function maxMissionTier(ctx) {
-  const tiers = ctx.missions.map((m) => m.unlockTier).filter(Number.isFinite);
-  return clamp(Math.max(ctx.catalog.config.start.tier, ...tiers), 1, PROGRESS_LIMITS.maxTier);
 }
 
 /**
@@ -93,7 +84,7 @@ function skillsFor(progression, level, mode) {
  * @returns {{ pilot: object, warnings: string[] }}
  */
 function buildPilot(spec, opts, ctx) {
-  const { catalog, missions, progression } = ctx;
+  const { catalog, progression } = ctx;
   const warnings = [];
   const f = spec.faction;
   const progress = newProgress(f);
@@ -104,12 +95,6 @@ function buildPilot(spec, opts, ctx) {
       warnings.push(`${spec.name}: ${progress.owned.length} dílů, uloží se jen ${PROGRESS_LIMITS.maxOwned} (PROGRESS_LIMITS.maxOwned)`);
       progress.owned = progress.owned.slice(0, PROGRESS_LIMITS.maxOwned);
     }
-  }
-  if (opts.allMissions) {
-    const list = missions.slice(0, PROGRESS_LIMITS.maxMissions);
-    if (list.length < missions.length) warnings.push(`misí je ${missions.length}, uloží se jen ${list.length} (PROGRESS_LIMITS.maxMissions)`);
-    for (const m of list) progress.missions[m.id] = { ...DONE_MISSION_RECORD };
-    progress.tier = Math.max(progress.tier, maxMissionTier(ctx));
   }
   progress.credits = opts.credits;
   progress.defense.bestWave = opts.defenseWave;
@@ -173,7 +158,7 @@ async function makeCode(opts, ctx, { compress = true } = {}) {
 
 // ---------------------------------------------------------------------------------------------------------------- data
 
-let ctx = null;   // { catalog, missions, progression, cosmetics }
+let ctx = null;   // { catalog, progression, cosmetics }
 
 /** The data the hangar uses, loaded WITHOUT ensureHangarData (that one saves the progress of the active pilot) */
 async function loadContext() {
@@ -181,7 +166,7 @@ async function loadContext() {
   const cosmetics = await loadCosmeticCatalog({ factionIds: d.catalog.factionIds });
   // like Settings -> Profile -> Načíst: from now on a pilot of an unknown faction is refused by previewTransferData
   setPilotFactions(d.catalog.factionIds, d.catalog.config.start.faction);
-  return { catalog: d.catalog, missions: d.missions, progression: d.progression, cosmetics, problems: d.problems };
+  return { catalog: d.catalog, progression: d.progression, cosmetics, problems: d.problems };
 }
 
 /** The default options (selftest) */
@@ -191,7 +176,6 @@ function defaultOptions(c, { pilotCount = DEFAULT_PILOT_COUNT, factions = null }
     pilots: Array.from({ length: pilotCount }, (_, i) => ({ name: DEFAULT_PILOT_NAMES[i], faction: factions?.[i] ?? first })),
     level: 'max',
     allParts: DEFAULT_ALL_PARTS,
-    allMissions: DEFAULT_ALL_MISSIONS,
     credits: Math.min(DEFAULT_CREDITS, PROGRESS_LIMITS.maxCredits),
     allCosmetics: DEFAULT_ALL_COSMETICS,
     defenseWave: DEFAULT_DEFENSE_BEST_WAVE,
@@ -216,7 +200,6 @@ function fillForm(c) {
   $('pilot-count').value = String(DEFAULT_PILOT_COUNT);
   setRadio('level', DEFAULT_LEVEL_MODE);
   setRadio('parts', DEFAULT_ALL_PARTS ? 'all' : 'start');
-  setRadio('missions', DEFAULT_ALL_MISSIONS ? 'all' : 'none');
   setRadio('cosmetics', DEFAULT_ALL_COSMETICS ? 'all' : 'none');
   setRadio('skills', DEFAULT_SKILLS_MODE);   // [C16]
   for (let i = 0; i < MAX_PILOTS; i++) {
@@ -272,7 +255,6 @@ function readForm(c) {
     opts: {
       pilots, level, credits, defenseWave,
       allParts: radio('parts') === 'all',
-      allMissions: radio('missions') === 'all',
       allCosmetics: radio('cosmetics') === 'all',
       skills: SKILLS_MODES.includes(radio('skills')) ? radio('skills') : DEFAULT_SKILLS_MODE,   // [C16]
     },
@@ -314,10 +296,9 @@ function showResult(r) {
     const pilot = r.data.pilots.slots[s.slot];
     const lv = levelFromXp(ctx.progression, s.xp);
     const all = factionPartIds(ctx.catalog, s.faction).length;
-    const done = Object.values(pilot.progress.missions).filter((m) => m.done).length;
     addLine(list, `${s.name} – frakce ${ctx.catalog.factions[s.faction]?.name ?? s.faction} (${s.faction}), úroveň ${lv.level}${lv.maxed ? ' (max)' : ''}, `
-      + `${fmt(s.xp)} XP, díly ${pilot.progress.owned.length} (frakce má ${all}), kredity ${fmt(s.credits)}, mise ${done}/${ctx.missions.length}, `
-      + `stupeň dílů ${pilot.progress.tier}, rekord vlny ${pilot.progress.defense.bestWave}, `
+      + `${fmt(s.xp)} XP, díly ${pilot.progress.owned.length} (frakce má ${all}), kredity ${fmt(s.credits)}, `
+      + `rekord vlny ${pilot.progress.defense.bestWave}, `
       + `dovednosti ${spentPoints(ctx.progression, pilot.skills)} b. (volné ${freePoints(ctx.progression, lv.level, pilot.skills)})${s.active ? ', aktivní' : ''}`);
   }
   addLine(list, `Kosmetika: ${r.summary.cosmetics} ks (katalog má ${ctx.cosmetics.list.length}). Úspěchy: v kódu nejsou.`);
@@ -421,8 +402,7 @@ async function selftest(c) {
       const missing = need.filter((id) => !pilot.progress.owned.includes(id));
       check(missing.length === 0, `všechny díly frakce (${need.length})${missing.length ? `, chybí ${missing.join(', ')}` : ''}`);
       check(pilot.progress.owned.every((id) => c.catalog.parts[id]), 'žádný neznámý díl');
-      check(c.missions.every((m) => pilot.progress.missions[m.id]?.done === true), `všechny mise splněné (${c.missions.length})`);
-      check(pilot.progress.tier === maxMissionTier(c), `stupeň dílů ${pilot.progress.tier} = nejvyšší z misí`);
+      check(!('missions' in pilot.progress) && !('tier' in pilot.progress), '[C90] bez misí a stupně dílů');
       check(pilot.progress.credits === opts.credits, `kredity ${opts.credits}`);
       check(pilot.progress.defense.bestWave === DEFAULT_DEFENSE_BEST_WAVE, 'rekord vlny Obrany');
       check(sameJson(pilot.skills, {}), 'skills: {} (výchozí: všechny body volné)');
@@ -439,8 +419,8 @@ async function selftest(c) {
     if (two.ok) lines.push(`INFO délka kódu se 2 piloty: ${two.code.length} znaků`);
     const plain = await makeCode(opts, c, { compress: false });
     check(plain.ok && plain.decoded.encoding === 'plain', `nekomprimovaný kód (SMC1p) projde${plain.ok ? `, ${plain.code.length} znaků` : ` (${plain.error})`}`);
-    const none = await makeCode({ ...opts, allParts: false, allMissions: false, allCosmetics: false, level: 1 }, c);
-    check(none.ok, `startovní sada, nic splněno, úroveň 1: kód projde${none.ok ? '' : ` (${none.error})`}`);
+    const none = await makeCode({ ...opts, allParts: false, allCosmetics: false, level: 1 }, c);
+    check(none.ok, `startovní sada, úroveň 1: kód projde${none.ok ? '' : ` (${none.error})`}`);
     // [C16] skill points: spent within the game's rules, the game keeps them (previewTransferData in makeCode)
     const maxLv = c.progression.levels.maxLevel;
     const capacity = (c.progression.skills ?? []).reduce((n, s) => n + s.maxRank, 0);

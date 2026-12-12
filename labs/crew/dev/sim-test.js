@@ -28,6 +28,20 @@ import { flowDirection, distToBox } from '../src/sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../src/sim/collision.js';
 import { MONSTER_LOCK } from '../src/sim/monsterRef.js';
 import { loadDistrict7 } from './district7-fixture.js';   // block C27: spawn zones
+// block C74: building in the Defense mode
+import { BUILD_OP, BUILD_DENY, WORK, WORK_END, REMOVE_REASON, checkPlace, createPlace, damageStructure, flowRebuilding,
+  structureInWay, createNavField, navDirection } from '../src/sim/structures.js';
+import { createMechReach, fillMechReach, mechReached } from '../src/sim/mechFlow.js';   // block C75 (QA C77)
+import { dropCrystal } from '../src/sim/crystals.js';
+// block C78: upgrades, death wipe, respawn between waves
+import { UPGRADE_DENY, upgradeCost, upgradeLevel } from '../src/sim/upgrades.js';
+import { pilotOf, upgradeCooling, upgradeShotHeat } from '../src/sim/pilot.js';
+import { addShotHeat } from '../src/sim/heat.js';   // [C78] cooling upgrade: heat per shot
+import { respawnWaitsForBreak } from '../src/sim/defense.js';
+import { eyePosition, muzzlePoint } from '../src/sim/aim.js';
+import { firstCountdown, readyCounts } from '../src/sim/defense.js';   // [C79] ready / first countdown
+import { buildMapPoints, buildIntroRoute, introBoxes, routeHitsObstacle, routeInViewSeconds, INTRO_KIND } from '../src/view/IntroFlyover.js';   // [C79] (no three.js)
+import { ARENA_INTRO, MECH_SHAPE } from '../src/config.js';   // [C79] flyover route checks
 
 const TICKS = 1800;              // 60 s at 30 Hz
 const AIM_PHASE_TICKS = 300;     // first 10 s: stand still and fire at the first dummy
@@ -35,11 +49,19 @@ const HASH_EVERY = 30;
 const DUEL_TICKS = 3600;         // 2 min of AI vs. AI
 const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'match.js', 'math.js', 'mech.js',
   'projectiles.js', 'raycast.js', 'Rng.js', 'targets.js', 'weapons.js', 'world.js',
-  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js',
+  'aim.js', 'heat.js', 'energy.js', 'lock.js', 'predict.js', 'spectate.js', 'abilities.js', 'auxWeapons.js', 'activeAbilities.js',   // C83, C85, C86
   'defenseWorld.js', 'monsters.js', 'monsterRef.js', 'defense.js', 'core.js', 'mechFlow.js',   // block C24
   'spawnZones.js',    // block C27
   'service.js',       // block C60
-  'reinforce.js', 'barriers.js'];   // blocks C67, C68
+  'defenseLift.js',   // block C75
+  'reinforce.js', 'barriers.js',    // blocks C67, C68
+  'structures.js', 'crystals.js',   // block C74
+  'upgrades.js', 'pilot.js',        // block C78
+  'campaign.js', 'campaignPlan.js', 'sides.js',   // block C92
+  'onFoot.js', 'onFootScript.js',   // block C94
+  'vehicles.js',                    // block C95
+  'aircraft.js',                    // block C97
+  'campaignDifficulty.js', 'boss.js'];   // blocks C96, C101 (coordinator)
 const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
 const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
 const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js', 'bunkerNav.js', 'botLoadout.js'];   // [C69]
@@ -70,9 +92,10 @@ const targetsSim = (seed) => new ArenaSim({
  * A duel simulation with AI enemies (autoPlayer: mech 0 is driven by an AI brain too; brains = false: the enemies
  * stand idle - for isolated part-damage checks)
  */
-const duelSim = (seed, options, autoPlayer = false, brains = true) => new ArenaSim({
+// [C85 QA fix] matchSeed: the bots' slot sets (undefined = seed; C45 restart checks pass round 1's)
+const duelSim = (seed, options, autoPlayer = false, brains = true, matchSeed = undefined) => new ArenaSim({
   balance: data.balance, arena: data.duel, match: resolveMatch(data.balance, 'duel', options), rules, seed,
-  createBrain: brains ? createBrain : null, autoPlayer,
+  createBrain: brains ? createBrain : null, autoPlayer, matchSeed,
 });
 
 const partOf = (mech, id) => mech.def.parts.findIndex((p) => p.id === id);
@@ -907,7 +930,7 @@ function teamRoster(n) {
 }
 
 /** A team match in the duel arena (brains = false: every mech stands idle) */
-const teamSim = (seed, n, brains = true) => duelSim(seed, { mechs: teamRoster(n) }, brains, brains);
+const teamSim = (seed, n, brains = true, matchSeed = undefined) => duelSim(seed, { mechs: teamRoster(n) }, brains, brains, matchSeed);
 
 /**
  * Bots only (step(null)); brains re-initialised mid-round like a host take-over. Tallies the events and checks every
@@ -1096,9 +1119,9 @@ const FFA_SPAWN_HALF_FOV_FIRST6_DEG = 50;   // ... the first six spawns (rounds 
 const FFA_LOS_LATERAL = [-3, 0, 3]; // sight lines to the other mech: across its width (m) ...
 const FFA_LOS_HEIGHTS = [1, 5, 9.4];   // ... and up its height (m)
 
-const ffaSim = (seed, options, autoPlayer = true, brains = true) => new ArenaSim({
+const ffaSim = (seed, options, autoPlayer = true, brains = true, matchSeed = undefined) => new ArenaSim({
   balance: data.balance, arena: data.duel, match: resolveMatch(data.balance, 'ffa', options), rules, seed,
-  createBrain: brains ? createBrain : null, autoPlayer,
+  createBrain: brains ? createBrain : null, autoPlayer, matchSeed,   // [C85 QA fix] matchSeed as duelSim
 });
 
 /** Kills mech `victim` by mech `shooter` (core destroyed outright, shield emptied first) */
@@ -1648,10 +1671,11 @@ function defenseBalance(patch = null, balancePatch = null) {
  * A Defense simulation: allies bot allies, auto = mech 0 is a bot too, brains = false: every mech stands idle;
  * arena = layout (default the old ring arena data/arenas/defense.json; C36 forefieldSim passes forefield.json)
  */
-function defenseSim(seed, { allies = 3, auto = true, brains = true, patch = null, balancePatch = null, arena = null } = {}) {
+function defenseSim(seed, { allies = 3, auto = true, brains = true, patch = null, balancePatch = null, arena = null,
+  matchSeed = undefined } = {}) {   // [C85 QA fix] matchSeed as duelSim
   const b = defenseBalance(patch, balancePatch);
   return new ArenaSim({ balance: b, arena: arena ?? data.defenseArena, match: resolveMatch(b, 'defense', { allies }), rules, seed,
-    createBrain: brains ? createBrain : null, autoPlayer: auto });
+    createBrain: brains ? createBrain : null, autoPlayer: auto, matchSeed });
 }
 
 /** Patch for isolated checks: the building cannot fall, no wave starts by itself */
@@ -2115,18 +2139,20 @@ function defenseChecks() {
 }
 
 // ---- block C36: Defense map Předpolí (data/arenas/forefield.json), monsters x defenders ----
-const FF_GATES = Object.freeze({   // gaps of the city wall between the gate towers (docs/maps/forefield-proposal.html GATES)
-  A: Object.freeze({ minX: -98, maxX: -72, minZ: -69, maxZ: -41 }),
-  B: Object.freeze({ minX: 16, maxX: 44, minZ: 72, maxZ: 98 }),
+const FF_GATES = Object.freeze({   // gaps of the city wall between the gate towers (C75 v2: docs/maps/forefield-v2-proposal.html GATES)
+  A: Object.freeze({ minX: -70, maxX: -44, minZ: -97, maxZ: -69 }),
+  B: Object.freeze({ minX: 44, maxX: 72, minZ: 44, maxZ: 70 }),
 });
 const FF_PARK = [[195, 195], [187, 195], [195, 187], [187, 187]];   // mechs out of the monsters' way (plain, south-east)
 const FF_WALK_TICKS = ARENA_SIM.hz * 200;      // a thrall from every portal to the building (~500 m at 6 m/s)
-const FF_POST_TICKS = ARENA_SIM.hz * 90;       // a bot from the square to its gate post
+const FF_POST_TICKS = ARENA_SIM.hz * 90;       // a bot from its start to its gate post (C75 v2: the lift 4 s + ~330 m from the bunker, ~35 s)
 const FF_BREACH_TICKS = ARENA_SIM.hz * 3;      // the gate bot notices a monster inside the city (thinkSeconds 0.25 s)
 const FF_BALANCE_TICKS = ARENA_SIM.hz * 3600;  // balance runs: at most 60 min of play
 const FF_BOSS_TICKS = ARENA_SIM.hz * 480;      // the wave-10 boss walks ~500 m (3.2 m/s) and is fought at the gate
-const FF_WAVE_TARGET = Object.freeze({ 1: [6, 9], 2: [6, 9], 4: [8, 11] });   // wave reached per defenders (C36 point 7)
-const FF_BOSS_SECONDS = Object.freeze([45, 90]);   // wave-10 boss fight (first hit to death) with 1 and 2 defenders
+const FF_WAVE_TARGET = Object.freeze({ 1: [6, 9], 2: [6, 9], 4: [8, 12] });   // wave reached per defenders (C36 point 7; 4: up to 12 since C89 model weak spots, user 2026-12-12: fine to reach the wave-10 boss and beyond)
+// wave-10 boss fight (first hit to death) with 1 and 2 defenders; C75 v2, user 2026-12-11: "boss 45–110 s je ok" (the
+// longer way keeps the boss alive longer; the boss data stay as they are)
+const FF_BOSS_SECONDS = Object.freeze([45, 110]);
 const FF_BOSS_SEEDS = Object.freeze(['', '-b', '-c']);   // C48: seed suffixes of the boss runs (median; '' = the C36 seed)
 const FF_TRACE_MAX = 2000;                     // traceFlowVia: half-metre steps
 
@@ -2134,7 +2160,7 @@ const FF_TRACE_MAX = 2000;                     // traceFlowVia: half-metre steps
 const forefieldSim = (seed, opts = {}) => defenseSim(seed, { ...opts, arena: data.forefield });
 
 /** traceFlow with the gates passed on the way: { steps (-1 = never), via ('A', 'B', 'AB'...) } */
-function traceFlowVia(sim, x, z, r) {
+function traceFlowVia(sim, x, z, r, gates = FF_GATES) {
   const def = sim.world.defense;
   const obs = sim.world.arena.obstacles;
   const dir = { x: 0, z: 0 };
@@ -2143,7 +2169,7 @@ function traceFlowVia(sim, x, z, r) {
   let via = '';
   for (let i = 0; i < FF_TRACE_MAX; i++) {
     if (distToBox(body.x, body.z, def.core) <= r + NEAR) return { steps: i, via };
-    for (const [id, g] of Object.entries(FF_GATES)) {
+    for (const [id, g] of Object.entries(gates)) {
       if (!via.includes(id) && body.x >= g.minX && body.x <= g.maxX && body.z >= g.minZ && body.z <= g.maxZ) via += id;
     }
     flowDirection(def.flow, body.x, body.z, dir);
@@ -2232,23 +2258,23 @@ function forefieldChecks() {
   stepEvents(s1, null, FF_POST_TICKS, () => {}, () => Math.hypot(p1.x - b1.postX, p1.z - b1.postZ) < rules.defense.ai.arriveDistance + 1);
   const gap1 = Math.hypot(p1.x - b1.postX, p1.z - b1.postZ);
   check(b1.postIndex === postOf(0) && gap1 < rules.defense.ai.arriveDistance + 1,
-    'C36: a lone bot walks from the square to the gate of the open portal (gate B)',
+    'C36 / C75: a lone bot rides up in the bunker and walks to the gate of the open portal (gate B)',
     `post ${b1.postIndex} at (${b1.postX}, ${b1.postZ}), ${gap1.toFixed(1)} m away after ${(s1.tick / s1.hz).toFixed(0)} s`);
   const s2b = forefieldSim(5, { allies: 1, patch: isolated });
   const posts2 = s2b.brains.map((br) => br.postIndex).sort().join();
   check(posts2 === [postOf(0), postOf(1)].sort().join(), 'C36: two mechs (portals 1 and 2 open) take one gate each', `posts ${posts2}`);
-  // ... a monster inside the city: the gate bot falls back to the square, and back to the gate once it is dead
-  const slot = spawnMonster(s1, def.typeIndex.thrall, 0, -100, 125, 0, -1);
+  // ... a monster inside the city (C75 v2: in the street behind gate V; v1 (-100, 125) is inside the registry now): the gate bot falls back to the last line, and back to the gate once it is dead
+  const slot = spawnMonster(s1, def.typeIndex.thrall, 0, -65, 120, 0, -1);
   s1.monsters.list[slot].speed = 0;
   stepEvents(s1, null, FF_BREACH_TICKS, () => {}, () => b1.postIndex === fallback);
   const fellBack = b1.postIndex === fallback;
-  damageMonster(s1, slot, DEF_HUGE_HP, -1, -100, 1, 125);
+  damageMonster(s1, slot, DEF_HUGE_HP, -1, -65, 1, 120);
   const killTick = s1.tick;
   const hold = rules.defense.ai.breachHoldSeconds;
   stepEvents(s1, null, 2 * FF_BREACH_TICKS + Math.ceil(hold * s1.hz), () => {}, () => b1.postIndex === postOf(0));
   const backAfter = (s1.tick - killTick) / s1.hz;
   check(fallback >= 0 && fellBack && b1.postIndex === postOf(0) && backAfter >= hold - rules.ai.thinkSeconds,
-    'C36: a monster past the gates sends the gate bot back to the square; dead, the bot returns to its gate (after the breach hold)',
+    'C36: a monster past the gates sends the gate bot back to the last line (behind gate V); dead, the bot returns to its gate (after the breach hold)',
     `back after ${backAfter.toFixed(1)} s (hold ${hold} s)`);
 
   // balance (C36 point 7): bots on medium until the building falls
@@ -2296,6 +2322,175 @@ function forefieldChecks() {
     && od.guardPosts.length === 0 && data.defenseArena.portals.length === 4 && !('guardPosts' in data.defenseArena)
     && !('portalOrder' in data.defenseArena) && defenseSim(18, { allies: 0, patch: isolated }).brains[0].postIndex === -1,
   'C36: the old arena "defense" is unchanged (building from data/defense.json, portal order by the first defender, guardDistance)');
+}
+
+// ---- block C75: Předpolí v2 - the defenders' bunker (start / respawn by lift), monsters x barriers, the last line ----
+const FF_V = Object.freeze({ V: Object.freeze({ minX: -73, maxX: -47, minZ: 56, maxZ: 64 }) });   // inner gate V (v2 proposal GATES)
+const FF_NUDGE = 0.3;                          // m per tick the barrier check pushes a monster into the bunker's barrier
+const FF_NUDGE_TICKS = ARENA_SIM.hz * 4;       // ... for this long
+const FF_ALIVE_TICKS = ARENA_SIM.hz * 10;      // every mech up from the bunker (the ride 4 s + margin)
+const FF_HIT_EPS = 0.05;                       // m of collision tolerance
+
+/**
+ * C75 QA: steps until every mech rode up from the defenders' bunker (at once without a bunker) and turns its spawn
+ * protection off - damage set up before (a broken arm) would be repaired by the ride (restoreMech) or blocked
+ */
+function upFromBunker(sim) {
+  stepEvents(sim, null, FF_ALIVE_TICKS, () => {}, () => sim.mechs.every((m) => m.alive));
+  for (const m of sim.mechs) m.protect = 0;
+}
+
+/** Destroys mech m now (its spawn protection off): the core part shot off */
+function killMech(sim, m) {
+  m.protect = 0;
+  m.shield = 0;   // the energy shield would absorb part of the blow (as destroyPart)
+  const part = m.def.corePart;
+  damageMech(sim, m, part, m.partHp[part] + 1, -1, m.x, m.z, m.x, 5, m.z);
+}
+
+function forefieldV2Checks() {
+  const ff = data.forefield;
+  const raw = ff.bunkers[0];
+
+  // round start: every defender rides up its own bay of the bunker (no coopSpawn), then stands on it
+  const s = forefieldSim('c75-lift', { allies: 1, brains: false, auto: false, patch: isolated });
+  const L = s.defense.lift;
+  const bunker = s.world.arena.bunkers?.[0] ?? null;
+  const liftTicks = Math.round(raw.liftSeconds * s.hz);
+  stepEvents(s, null, 1, () => {});   // the first rides start on the first tick (their LIFT_START reaches the game)
+  const riding = L !== null && bunker !== null && s.mechs.every((m, i) => !m.alive && m.arriving > 0 && L.bayOf[i] >= 0)
+    && L.bayOf[0] !== L.bayOf[1];
+  stepEvents(s, null, liftTicks, () => {});
+  const onBay = (m, i) => L.bayOf[i] >= 0
+    && Math.hypot(m.x - bunker.bays[L.bayOf[i]].x, m.z - bunker.bays[L.bayOf[i]].z) < bunker.radius;
+  check(riding && s.mechs.every((m, i) => m.alive && m.arriving === 0 && onBay(m, i)),
+    'C75: Předpolí v2 - the round starts in the bunker: every defender rides up its own bay (liftSeconds), then stands on it',
+    `bays ${s.mechs.map((m, i) => (L ? L.bayOf[i] : '-')).join(', ')}, ride ${raw.liftSeconds} s`);
+
+  // two defenders destroyed on one tick: after the respawn delay both ride up at once, each in its own bay
+  if (L) {
+    const t0 = s.tick;
+    s.mechs.forEach((m) => killMech(s, m));
+    const r = s.world.defense.respawn;
+    const delayTicks = Math.round(Math.min(r.base, r.max) * s.hz);
+    const starts = [];
+    stepEvents(s, null, delayTicks + liftTicks + FF_ALIVE_TICKS, (e) => {
+      if (e.type === EV.LIFT_START) starts.push({ i: e.a, bay: e.c, tick: s.tick });
+    }, () => s.mechs.every((m) => m.alive));
+    check(starts.length === 2 && starts[0].bay !== starts[1].bay && starts.every((q) => Math.abs(q.tick - t0 - delayTicks) <= 2)
+      && s.mechs.every((m, i) => m.alive && m.stats.deaths === 1 && onBay(m, i)),
+    'C75: two defenders destroyed on one tick ride up after the respawn delay at once, each in its own bay',
+    `${starts.map((q) => `mech ${q.i} bay ${q.bay} after ${((q.tick - t0) / s.hz).toFixed(2)} s`).join(', ')} (delay ${r.base} s)`);
+  }
+
+  // a Defense map without a bunker (the old arena) is unchanged: start and respawn at the coopSpawn, no lift
+  const so = defenseSim('c75-old', { allies: 0, brains: false, auto: false, patch: isolated });
+  const po = so.player;
+  const startOk = po.alive && !(po.arriving > 0);
+  const sx = po.spawn.x, sz = po.spawn.z;
+  killMech(so, po);
+  stepEvents(so, null, Math.round(so.world.defense.respawn.max * so.hz) + 2, () => {}, () => po.alive);
+  check(so.defense.lift === null && so.world.arena.bunkers === null && startOk && po.alive && !(po.arriving > 0)
+    && Math.hypot(po.x - sx, po.z - sz) < FF_HIT_EPS,
+  'C75: a Defense map without a bunker is unchanged (old arena: start and respawn at the coopSpawn, no lift)');
+
+  // the monsters of every portal reach the building only through the inner gate V (flow field)
+  const sf = forefieldSim('c75-v', { brains: false, auto: false, patch: isolated });
+  const df = sf.world.defense;
+  const viaV = df.portals.map((p) => traceFlowVia(sf, p.x, p.z, df.types[df.typeIndex.thrall].radius, FF_V));
+  check(viaV.every((q) => q.steps >= 0 && q.via === 'V'),
+    'C75: Předpolí v2 - the monsters of every portal reach the building through the inner gate V',
+    viaV.map((q, i) => `${i + 1}: ${q.steps} via ${q.via || '-'}`).join(', '));
+
+  // the bunker's light barrier is solid for a monster, and a mech in the hangar is no target
+  const sb = forefieldSim('c75-barrier', { allies: 0, brains: false, auto: false, patch: isolated });
+  stepEvents(sb, null, FF_ALIVE_TICKS, () => {}, () => sb.player.alive);
+  const bar = sb.world.arena.barriers.find((q) => q.team === 0);
+  const bk = sb.world.arena.bunkers[0];
+  const cx = (bar.minX + bar.maxX) / 2, cz = (bar.minZ + bar.maxZ) / 2;
+  const thinX = bar.maxX - bar.minX <= bar.maxZ - bar.minZ;
+  const ox = thinX ? Math.sign(cx - bk.x) : 0, oz = thinX ? 0 : Math.sign(cz - bk.z);   // outwards
+  const halfThick = (thinX ? bar.maxX - bar.minX : bar.maxZ - bar.minZ) / 2;
+  const pb = sb.player;
+  place(pb, cx - ox * 10, cz - oz * 10, 0);   // in the hangar, 10 m behind the barrier
+  const ms = spawnMonster(sb, sb.world.defense.typeIndex.thrall, 0, cx + ox * 12, cz + oz * 12, 0, -1);
+  const mon = sb.monsters.list[ms];
+  let minOut = Infinity, took = false;
+  for (let k = 0; k < FF_NUDGE_TICKS; k++) {
+    mon.x -= ox * FF_NUDGE; mon.z -= oz * FF_NUDGE;
+    sb.step(null);
+    minOut = Math.min(minOut, (mon.x - cx) * ox + (mon.z - cz) * oz);
+    if (mon.target === pb.index) took = true;
+  }
+  check(mon.alive && !took && minOut >= halfThick + mon.radius - FF_HIT_EPS && pb.alive && pb.hp === pb.maxHp,
+    'C75: the bunker\'s light barrier stops a monster pushed into it, and it never takes the mech in the hangar as its target',
+    `closest ${(minOut - halfThick).toFixed(2)} m from the barrier (radius ${mon.radius} m), target ${mon.target}, mech HP ${pb.hp}/${pb.maxHp}`);
+
+  // gate bots: a monster behind gate V sends them to the fallback post of the data, where they stand side by side
+  const sl = forefieldSim('c75-line', { allies: 1, patch: isolated });
+  stepEvents(sl, null, FF_ALIVE_TICKS, () => {}, () => sl.mechs.every((m) => m.alive));
+  const slot = spawnMonster(sl, sl.world.defense.typeIndex.thrall, 0, -65, 120, 0, -1);
+  sl.monsters.list[slot].speed = 0;
+  stepEvents(sl, null, FF_BREACH_TICKS, () => {}, () => sl.brains.every((br) => br.postIndex === br.fallbackPost));
+  stepEvents(sl, null, Math.ceil(rules.ai.thinkSeconds * sl.hz) + 1, () => {});   // one more think: both placed on the line
+  const want = sl.brains.map((br) => ff.guardPosts[br.gatePost]?.fallback);
+  const [lb0, lb1] = sl.brains;
+  const line = ff.guardPosts[want[0]] ?? { width: NaN };
+  const gap = Math.hypot(lb0.postX - lb1.postX, lb0.postZ - lb1.postZ);
+  check(want.every((f, i) => Number.isInteger(f) && sl.brains[i].fallbackPost === f && sl.brains[i].postIndex === f)
+    && lb0.gatePost !== lb1.gatePost && Math.abs(gap - line.width / 2) < FF_HIT_EPS,
+  'C75: gate bots fall back to the post the data names (fallback) and stand side by side there (width: two bots width / 2 apart)',
+  `gates ${lb0.gatePost} / ${lb1.gatePost} -> ${lb0.postIndex} / ${lb1.postIndex}, places (${lb0.postX.toFixed(1)}, ${lb0.postZ.toFixed(1)}) `
+    + `(${lb1.postX.toFixed(1)}, ${lb1.postZ.toFixed(1)}), ${gap.toFixed(1)} m apart (width ${line.width} m)`);
+  forefieldWallChecks();
+}
+
+// QA C77: the players close the inner gate V (x -73..-47 between two 28 m tower boxes, z 60) with 4 walls of 6 m (24 m;
+// the 2 m left are narrower than a mech: radius 3.2 m); the player builds them from inside the gate's passage
+const FF_V_WALLS = Object.freeze([-70, -64, -58, -52]);
+const FF_V_WALL_Z = 60;
+const FF_V_BUILDER = Object.freeze({ x: -60, z: 70 });
+const FF_OUTSIDE = Object.freeze({ x: -20, z: 20 });   // on the belt between the gates and V: outside the closed gate
+const FF_RESPAWN_SECONDS = 40;                         // respawn countdown + lift ride (max)
+const FF_WALK_SECONDS = 50;                            // bunker -> the last line behind V (~140 m) with room
+const FF_POST_NEAR = 10;                              // m: "at the post" (arriveDistance + the line's spread)
+const FF_WALL_CLEAR = 63.5;                           // z: south of the walls (z 60.6) + nearly a mech radius
+
+/**
+ * C75 (QA C77): a bot whose post is walled off from where it stands (respawned in the bunker, gate V closed) falls back
+ * to the post it can reach (its fallback: the last line behind V) instead of standing at the wall; a bot outside whose
+ * post it can reach stays out there.
+ */
+function forefieldWallChecks() {
+  const ff = data.forefield;
+  const s = buildSim('c75-wall', { arena: ff, brains: true });
+  const bot = s.mechs[1], br = s.brains[1];
+  const wallT = s.world.defense.build.typeIndex.wall;
+  s.defense.openMask = (1 << ff.portals.length) - 1;   // every portal open: the bot's post is a gate outside V
+  upFromBunker(s);
+  place(bot, FF_OUTSIDE.x, FF_OUTSIDE.z, 0);
+  br.reset(s);
+  place(s.player, FF_V_BUILDER.x, FF_V_BUILDER.z, 0);
+  const walls = FF_V_WALLS.map((x) => buildNow(s, 0, wallT, x, FF_V_WALL_Z));
+  const gate = br.gatePost;
+  const outsideStays = br.postIndex === gate && gate >= 0 && ff.guardPosts[gate].portals.length > 0;
+  // the walls close V for a mech: the gate post cannot be reached from the last line behind V
+  const line = ff.guardPosts[gate]?.fallback ?? -1;
+  const r = createMechReach(s);
+  fillMechReach(s, r, ff.guardPosts[line].x, ff.guardPosts[line].z);
+  const closed = r.ok && !mechReached(s, r, ff.guardPosts[gate].x, ff.guardPosts[gate].z);
+  // the bot is destroyed, rides up in the bunker (behind the walls) and has to fall back to the line
+  killMech(s, bot);
+  stepEvents(s, null, FF_RESPAWN_SECONDS * s.hz, () => {}, () => bot.alive);
+  const respawned = bot.alive;
+  let minZ = Infinity;
+  stepEvents(s, null, FF_WALK_SECONDS * s.hz, () => { minZ = Math.min(minZ, bot.z); });
+  const atLine = Math.hypot(bot.x - ff.guardPosts[line].x, bot.z - ff.guardPosts[line].z) < FF_POST_NEAR;
+  check(walls.every((w) => w >= 0) && closed && outsideStays && respawned && br.gatePost === gate && br.postIndex === line
+    && atLine && minZ > FF_WALL_CLEAR,
+  'C75 (QA C77): gate V walled off - a bot outside keeps its gate post, one respawned in the bunker falls back to the line behind V (never at the walls)',
+  `walls ${walls.join(', ')}, V closed for mechs ${closed}, outside post ${outsideStays ? gate : 'lost'}, respawned ${respawned}, `
+    + `post ${br.postIndex} (gate ${br.gatePost}, line ${line}), at (${bot.x.toFixed(1)}, ${bot.z.toFixed(1)}), northmost z ${minZ.toFixed(1)}`);
 }
 
 // ---- block C60: Defense - a broken arm stays, service at the building ----
@@ -2408,7 +2603,8 @@ function weakSpotChecks() {
   const yc = spotOf(wy);
   const yHead = weakShot(wy.s, yc.x, yc.y, yc.z, 1, 0);
   const yOld = weakShot(wy.s, wy.m.x + 0.119 * wy.m.radius, yc.y, wy.m.z, 0, 1);   // where the head is at yaw 0, crossing
-  check(yc.x < wy.m.x - 0.5 * wy.m.radius && Math.abs(yc.z - wy.m.z) < 0.2 * wy.m.radius && yHead.zone === 1 && yOld.zone === 0,
+  // [C80] threshold 0.5 -> 0.4: the model's head is 0.478 radius ahead (was 0.714)
+  check(yc.x < wy.m.x - 0.4 * wy.m.radius && Math.abs(yc.z - wy.m.z) < 0.2 * wy.m.radius && yHead.zone === 1 && yOld.zone === 0,
     'C61: yaw turns the weak spot with the monster', `centre ${(yc.x - wy.m.x).toFixed(2)} / ${(yc.z - wy.m.z).toFixed(2)} m; `
     + `front ${fmtShot(yHead)}; old line ${fmtShot(yOld)}`);
 
@@ -2599,6 +2795,7 @@ function serviceChecks() {
   const botRun = () => {
     const sb = forefieldSim('c60-bot', { allies: 0, patch: isolated });
     const bm = sb.player;
+    upFromBunker(sb);   // C75: the arm is broken after the lift ride
     destroyPart(sb, bm, bm.def.parts[pi].id);
     let start = -1, restored = -1, end = null, sx = 0, sz = 0, away = 0;
     stepEvents(sb, null, SVC_BOT_TICKS, (e) => {
@@ -2621,6 +2818,7 @@ function serviceChecks() {
     `${r1.hash.toString(16)} / ${r2.hash.toString(16)}`);
   // during a wave (user 2026-12-10): not with a monster near it ...
   const sw = forefieldSim('c60-wave', { allies: 0, patch: isolated });
+  upFromBunker(sw);   // C75
   startWave(sw, 1);
   destroyPart(sw, sw.player, sw.player.def.parts[pi].id);
   const swDef = sw.world.defense;
@@ -2635,6 +2833,7 @@ function serviceChecks() {
   try {
     ai.serviceQuietRadius = 0;
     const s2 = forefieldSim('c60-wave2', { allies: 1, patch: isolated });
+    upFromBunker(s2);   // C75
     startWave(s2, 1);
     for (let k = 0; k < 2; k++) destroyPart(s2, s2.mechs[k], s2.mechs[k].def.parts[pi].id);
     for (let t = 0; t < SVC_WAVE_TICKS && s2.defense.phase === DEFENSE_PHASE.ACTIVE; t++) {
@@ -2749,6 +2948,711 @@ function spawnPairSeen(sim, a, b, hit) {
 }
 
 /** Checks the current start of every mech against the C27 rules; tallies into acc */
+// ------------------------------------------------------------------ block C74: building (Defense)
+const BUILD_POINTS = 1000;        // enough points for every build check
+const FAR_AWAY = { x: -100, z: -100 };   // mechs parked out of every check's way (no obstacle, far from monsters)
+// a pocket round mech 0's spawn (0, 24) of data/arenas/defense.json, open to the north (z = 40, 14 m wide): one wall
+// in the middle of its mouth cuts the spawn off the building, one at the side does not
+const SPAWN_POCKET = [
+  { x: -8, z: 28, w: 2, d: 24, h: 10 }, { x: 8, z: 28, w: 2, d: 24, h: 10 }, { x: 0, z: 15, w: 18, d: 2, h: 10 },
+];
+// a dead-end pocket at (0, 70..96), 16 m wide, open to the south (z = 70): three walls at z = 68.4 (x -9..9) close it
+const MONSTER_POCKET = [
+  { x: -9, z: 82, w: 2, d: 24, h: 10 }, { x: 9, z: 82, w: 2, d: 24, h: 10 }, { x: 0, z: 95, w: 20, d: 2, h: 10 },
+];
+const POCKET_WALLS = [-6, 0, 6];   // x of the walls at z = 68.4 (mech 0 builds them from (0, 60))
+
+const withObstacles = (extra) => ({ ...data.defenseArena, obstacles: [...data.defenseArena.obstacles, ...extra] });
+
+/** Defense sim for the build checks: mech 0 human, mech 1 an idle bot (no brain), nothing comes by itself */
+function buildSim(seed, { arena = null, patch = null, brains = false } = {}) {
+  const s = defenseSim(seed, { allies: 1, brains, auto: false, arena,
+    patch: (d) => { isolated(d); return patch ? patch(d) : d; } });
+  s.defense.points[0] = BUILD_POINTS;
+  s.defense.points[1] = BUILD_POINTS;
+  return s;
+}
+
+/** A command with a build op */
+function opCmd(op, type = 0, x = 0, z = 0, rot = 0, target = -1) {
+  const c = createCommand();
+  c.buildOp = op; c.buildType = type; c.buildX = x; c.buildZ = z; c.buildRot = rot; c.buildTarget = target;
+  return c;
+}
+
+/** One tick with command c for mech i (mech 0: the player command; others: sim.commands[i]) */
+function stepAs(s, i, c) {
+  if (i === 0) { s.step(c); return; }
+  Object.assign(s.commands[i], c);
+  s.step(createCommand());
+}
+
+const evCopies = (s) => { const a = []; for (let k = 0; k < s.events.count; k++) a.push({ ...s.events.list[k] }); return a; };
+const evFind = (list, type, pred = () => true) => list.find((e) => e.type === type && pred(e)) ?? null;
+
+/** A press of op by mech i (a tick without op first: the edge); returns that tick's events */
+function issue(s, i, c) {
+  stepAs(s, i, createCommand());
+  stepAs(s, i, c);
+  return evCopies(s);
+}
+
+/** Steps (mech i idle) until event type for structure / mech matches, max ticks; returns the event copy or null */
+function waitEvent(s, i, type, pred, max) {
+  for (let k = 0; k < max; k++) {
+    stepAs(s, i, createCommand());
+    for (let e = 0; e < s.events.count; e++) {
+      const ev = s.events.list[e];
+      if (ev.type === type && pred(ev)) return { ...ev, tick: s.tick };
+    }
+  }
+  return null;
+}
+
+/** Mech i builds type at (x, z) rot from where it stands and waits until it is done; returns the structure slot or -1 */
+function buildNow(s, i, type, x, z, rot = 0) {
+  const evs = issue(s, i, opCmd(BUILD_OP.BUILD, type, x, z, rot));
+  const st = evFind(evs, EV.BUILD_START, (e) => e.a === i);
+  if (!st) return -1;
+  const T = s.world.defense.build.types[type];
+  return waitEvent(s, i, EV.STRUCTURE_DONE, (e) => e.a === st.b, Math.ceil(T.buildSeconds * s.hz) + 5) ? st.b : -1;
+}
+
+function waitFlow(s, max = 300) {
+  for (let k = 0; k < max && flowRebuilding(s); k++) s.step(createCommand());
+  return !flowRebuilding(s);
+}
+
+/** A monster of type id at (x, z) that stands still (speed 0) unless walk */
+function testMonster(s, id, x, z, walk = false) {
+  const slot = spawnMonster(s, s.world.defense.typeIndex[id], 0, x, z, 0, 0);
+  if (slot >= 0 && !walk) s.monsters.list[slot].speed = 0;
+  return slot;
+}
+
+function buildChecks() {
+  // data, points at the start, who picks up crystals
+  const s = buildSim(74);
+  const b = s.world.defense.build;
+  const p = s.player, m1 = s.mechs[1];
+  const wallT = b.typeIndex.wall, gunT = b.typeIndex.turretGun, laserT = b.typeIndex.turretLaser;
+  const fresh = defenseSim(74, { allies: 1, brains: false, auto: false, patch: isolated });
+  check(b && s.crystals && s.structures && fresh.defense.points[0] === b.startPoints && fresh.defense.points[1] === b.startPoints
+    && s.defense.human[0] === 1 && s.defense.human[1] === 0 && wallT >= 0 && gunT >= 0 && laserT >= 0
+    && s.structures.capacity === (b.groups.reduce((a, g) => a + g.max, 0)) * s.mechs.length,
+  'C74: build data prepared (3 structure types, limits), every mech starts with build.points.start, mech 0 human, mech 1 a bot',
+  `start ${b.startPoints} points, pool ${s.structures.capacity} structures`);
+
+  // building off (match option defenseBuild = false, user 2026-12-11): no points, crystals or structures; a build command
+  // does nothing; the round runs like before C74
+  const offBal = defenseBalance(isolated);
+  const off = new ArenaSim({ balance: offBal, arena: data.defenseArena, rules, seed: 74, createBrain: null, autoPlayer: false,
+    match: resolveMatch(offBal, 'defense', { allies: 1, defenseBuild: false }) });
+  place(off.player, 0, 80, 0);
+  const offEv = issue(off, 0, opCmd(BUILD_OP.BUILD, wallT, 0, 72, 0));
+  const ko = testMonster(off, 'thrall', 40, 60);
+  damageMonster(off, ko, 1e6, 0, 40, 2, 60);
+  const offKill = evCopies(off);
+  const buildTypes = new Set([EV.POINTS, EV.CRYSTAL_DROP, EV.BUILD_DENIED, EV.BUILD_START, EV.WORK_START]);
+  check(off.match.defenseBuild === false && s.match.defenseBuild === true && off.structures === null && off.crystals === null
+    && !off.defense.points && off.world.arena.obstacles.length === s.structures.base
+    && ![...offEv, ...offKill].some((e) => buildTypes.has(e.type)) && off.player.work === 0,
+  'C74: building off (match.defenseBuild false): no structures, points or crystals, a build command does nothing',
+  `obstacles ${off.world.arena.obstacles.length}`);
+
+  // crystals: a human picks one up, a bot does not, it vanishes after its life; a kill drops one (weak spot: more)
+  place(p, 0, 80, 0); place(m1, -20, 85, 0);
+  const pts0 = s.defense.points[0], pts1 = s.defense.points[1];
+  dropCrystal(s, 2, 81, 3);
+  dropCrystal(s, -20, 86, 4);
+  const pick = waitEvent(s, 0, EV.CRYSTAL_PICK, () => true, 3);
+  const exp = waitEvent(s, 0, EV.CRYSTAL_EXPIRE, () => true, Math.ceil(b.crystal.life * s.hz) + 2);
+  check(pick && pick.b === 0 && s.defense.points[0] === pts0 + 3 && s.defense.points[1] === pts1 && exp && s.crystals.active === 0,
+    'C74: a crystal is picked up by a human mech within pickRadius, not by a bot; an unpicked one vanishes after its life',
+    `mech 0 ${pts0} -> ${s.defense.points[0]}, bot ${pts1} -> ${s.defense.points[1]}, expired at ${exp ? ((exp.tick - pick.tick) / s.hz).toFixed(1) : '-'} s`);
+  const thrall = s.world.defense.typeIndex.thrall;
+  const k1 = testMonster(s, 'thrall', 40, 60);
+  damageMonster(s, k1, 1e6, 0, 40, 2, 60);
+  const drop1 = evFind(evCopies(s), EV.CRYSTAL_DROP);
+  const k2 = testMonster(s, 'thrall', 44, 60);
+  damageMonster(s, k2, 1e6, 0, 44, 2, 60, EV_FLAG.WEAK);
+  const drop2 = evCopies(s).filter((e) => e.type === EV.CRYSTAL_DROP).pop() ?? null;   // the second drop (no step between)
+  check(drop1 && drop1.c === b.typePoints[thrall] && drop2 && drop2.c === b.typePoints[thrall] + b.weakPoints,
+    'C74: a killed monster drops a crystal with its type\'s points, + weakSpot points for a weak-spot kill',
+    `${drop1?.c} / ${drop2?.c}`);
+
+  // a cleared wave gives every defender (the bot too) build.wavePoints
+  const sw = buildSim(75);
+  const w0 = [sw.defense.points[0], sw.defense.points[1]];
+  startWave(sw, 1);
+  let cleared = false;
+  for (let i = 0; i < 60 * sw.hz && !cleared; i++) {
+    for (const m of sw.monsters.list) if (m.alive) damageMonster(sw, m.slot, 1e9, -1, m.x, 1, m.z);
+    sw.step(createCommand());
+    for (let k = 0; k < sw.events.count; k++) if (sw.events.list[k].type === EV.WAVE_CLEARED) cleared = true;
+  }
+  check(cleared && sw.defense.points[0] === w0[0] + b.wavePoints && sw.defense.points[1] === w0[1] + b.wavePoints,
+    'C74: a cleared wave gives every defender build.wavePoints (bots too)', `${w0[0]} -> ${sw.defense.points[0]}`);
+
+  // denials (sim checks everything): points, range, obstacle, building, portal, spawn, limit, mech, monster, cut-off
+  const sd = buildSim(76);
+  const pd = sd.player;
+  const core = sd.world.defense.core;
+  const denyOf = (evs) => evFind(evs, EV.BUILD_DENIED, (e) => e.a === 0)?.b ?? BUILD_DENY.OK;
+  const tryAt = (mx, mz, x, z, type = wallT, rot = 0) => { place(pd, mx, mz, 0); return denyOf(issue(sd, 0, opCmd(BUILD_OP.BUILD, type, x, z, rot))); };
+  sd.defense.points[0] = 5;
+  const dPoints = tryAt(0, 80, 0, 72);
+  sd.defense.points[0] = BUILD_POINTS;
+  const dRange = tryAt(0, 80, 0, 40);
+  const dBlocked = tryAt(0, 62, 0, 53);
+  const dCore = tryAt(0, core.maxZ + 10, 0, core.maxZ + 2);
+  const dPortal = tryAt(0, -100, 0, -108);
+  const dSpawn = tryAt(0, 38, 0, 28);
+  const st = sd.structures;
+  st.counts[b.types[wallT].group] = b.groups[b.types[wallT].group].max;   // mech 0's walls at the limit
+  const dLimit = tryAt(0, 80, 0, 72);
+  st.counts[b.types[wallT].group] = 0;
+  place(sd.mechs[1], 0, 72, 0);
+  const dMech = tryAt(0, 80, 0, 72);
+  place(sd.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const km = testMonster(sd, 'runner', 0, 72);
+  const dMonster = tryAt(0, 86, 0, 72);   // 14 m: the monster keeps its place (monsters keep their strike gap to a mech)
+  damageMonster(sd, km, 1e9, -1, 0, 1, 72);
+  const sp = buildSim(76, { arena: withObstacles(SPAWN_POCKET) });
+  place(sp.player, 0, 34, Math.PI);
+  const out = createPlace();
+  const cutMid = checkPlace(sp, 0, wallT, 0, 41, 0, out);
+  const cutSide = checkPlace(sp, 0, wallT, -4, 41, 0, out);
+  const cutCmd = evFind(issue(sp, 0, opCmd(BUILD_OP.BUILD, wallT, 0, 41, 0)), EV.BUILD_DENIED);
+  const codes = { dPoints, dRange, dBlocked, dCore, dPortal, dSpawn, dLimit, dMech, dMonster, cutMid, cutSide };
+  check(dPoints === BUILD_DENY.POINTS && dRange === BUILD_DENY.RANGE && dBlocked === BUILD_DENY.BLOCKED && dCore === BUILD_DENY.CORE
+    && dPortal === BUILD_DENY.PORTAL && dSpawn === BUILD_DENY.SPAWN && dLimit === BUILD_DENY.LIMIT && dMech === BUILD_DENY.MECH
+    && dMonster === BUILD_DENY.MONSTER && st.active === 0 && sd.defense.points[0] === BUILD_POINTS,
+  'C74: build denied (BUILD_DENIED code) without points / out of range / on an obstacle / at the building / portal / spawn / over the limit / on a mech / on a monster; nothing spent',
+  Object.entries(codes).map(([k, v]) => `${k} ${v}`).join(', '));
+  check(cutMid === BUILD_DENY.CUTOFF && cutSide === BUILD_DENY.OK && cutCmd && cutCmd.b === BUILD_DENY.CUTOFF,
+    'C74: a wall that cuts a respawn point off the building is denied (CUTOFF); one that leaves a mech-wide gap is fine',
+    `middle ${cutMid}, side ${cutSide}`);
+
+  // building takes buildSeconds, costs at once, HP grows; a move interrupts it with a full refund; no shots while building
+  const sb = buildSim(77);
+  const pb = sb.player;
+  place(pb, 0, 80, 0);
+  place(sb.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const before = sb.defense.points[0];
+  const evB = issue(sb, 0, opCmd(BUILD_OP.BUILD, wallT, 0, 72, 0));
+  const start = evFind(evB, EV.BUILD_START, (e) => e.a === 0);
+  const ws = start ? sb.structures.list[start.b] : null;
+  const hp0 = ws ? ws.hp : 0;
+  const startTick = sb.tick;
+  const spent = before - sb.defense.points[0];
+  // fire held + turning while building: stands, no shot
+  const hold = createCommand();
+  hold.fireLeft = true; hold.fireRight = true; hold.turn = 1; hold.aimYaw = 0.5;
+  let shots = 0;
+  const x0 = pb.x, z0 = pb.z;
+  stepEvents(sb, hold, Math.round(sb.hz), (e) => { if (e.type === EV.FIRE && e.b === 0) shots++; });
+  const still = Math.hypot(pb.x - x0, pb.z - z0) < 1e-9 && pb.work === WORK.BUILD;
+  const done = waitEvent(sb, 0, EV.STRUCTURE_DONE, (e) => e.a === start?.b, 3 * sb.hz);
+  const expectTicks = Math.round(b.types[wallT].buildSeconds * sb.hz);
+  // the start tick already grows it by one tick (stepWork runs at the end of the tick of the command)
+  const hpStart = b.types[wallT].hp * rules.defense.build.startHpShare;
+  const hpTick = b.types[wallT].hp * (1 - rules.defense.build.startHpShare) / expectTicks;
+  const okHp0 = Math.abs(hp0 - hpStart - hpTick) < 1e-6, okTicks = !!done && Math.abs(done.tick - startTick - expectTicks) <= 1;
+  const okEnd = !!ws && Math.abs(ws.hp - ws.maxHp) < 1e-6 && ws.done && pb.work === WORK.NONE;
+  check(start && spent === b.types[wallT].cost && okHp0 && okTicks && okEnd,
+  'C74: a build costs at once, stands with startHpShare of its HP (+ one tick) and is done after buildSeconds (full HP)',
+  `cost ${spent}, hp at start ${hp0.toFixed(3)} (expected ${(hpStart + hpTick).toFixed(3)}), ${done ? done.tick - startTick : '-'} ticks`
+  + ` (expected ${expectTicks}), end hp ${ws?.hp} / ${ws?.maxHp}, done ${ws?.done}, work ${pb.work}`);
+  check(still && shots === 0, 'C74: while building the mech stands, turns, and does not fire (fire held)', `shots ${shots}`);
+  const wall1 = start?.b ?? -1;
+  const before2 = sb.defense.points[0];
+  const evI = issue(sb, 0, opCmd(BUILD_OP.BUILD, wallT, 6.5, 72.3, 0));
+  const start2 = evFind(evI, EV.BUILD_START, (e) => e.a === 0);
+  const snapped = start2 ? sb.structures.list[start2.b] : null;
+  const snapOk = snapped && snapped.x === ws.x + 2 * ws.hw && snapped.z === ws.z;
+  const go = createCommand();
+  go.throttle = 1;
+  sb.step(go);
+  const evM = evCopies(sb);
+  const end = evFind(evM, EV.WORK_END, (e) => e.a === 0);
+  const removed = evFind(evM, EV.STRUCTURE_REMOVED, (e) => e.d === 0);
+  check(start2 && snapOk && end && end.b === WORK_END.MOVE && removed && removed.b === REMOVE_REASON.INTERRUPTED
+    && sb.defense.points[0] === before2 && !snapped.active && pb.z < z0,
+  'C74: walls snap end to end; moving interrupts a build: the structure goes, the full cost comes back, the mech moves that tick',
+  `snapped to (${snapped?.x}, ${snapped?.z}), points ${before2} -> ${sb.defense.points[0]}`);
+  // demolish (own, finished): refundShare of the cost back
+  const back = sb.defense.points[0];
+  const evD = issue(sb, 0, opCmd(BUILD_OP.DEMOLISH, 0, 0, 0, 0, wall1));
+  const dem = evFind(evD, EV.STRUCTURE_REMOVED, (e) => e.a === wall1);
+  check(dem && dem.b === REMOVE_REASON.DEMOLISHED && Math.abs(sb.defense.points[0] - back - b.types[wallT].cost * b.refundShare) < 1e-9
+    && !sb.structures.list[wall1].active && sb.world.arena.obstacles.length === sb.structures.base,
+  'C74: demolishing an own finished structure returns refundShare of its cost (its box leaves the obstacles)',
+  `+${(sb.defense.points[0] - back).toFixed(2)} points`);
+
+  // repair: a foreign structure (mech 1's wall) and an own one; costs points per HP; stops without points
+  const sr = buildSim(78);
+  const pr = sr.player, r1 = sr.mechs[1];
+  place(pr, FAR_AWAY.x, FAR_AWAY.z, 0);
+  place(r1, 20, 80, 0);
+  const rw = buildNow(sr, 1, wallT, 20, 72);
+  const rs = rw >= 0 ? sr.structures.list[rw] : null;
+  if (rs) damageStructure(sr, rw, rs.maxHp / 2, -1, 20, 1, 72);
+  place(pr, 12, 76, 0);
+  const rp0 = sr.defense.points[0];
+  const hpA = rs ? rs.hp : 0;
+  const evR = issue(sr, 0, opCmd(BUILD_OP.REPAIR, 0, 0, 0, 0, rw));
+  const rStart = evFind(evR, EV.WORK_START, (e) => e.a === 0 && e.c === WORK.REPAIR);
+  stepCount(sr, createCommand(), Math.round(sr.hz) - 1);
+  const gained = rs ? rs.hp - hpA : 0;
+  const paid = rp0 - sr.defense.points[0];
+  const perHp = (b.types[wallT].cost / b.types[wallT].hp) * b.repair.costShare;
+  sr.defense.points[0] = 0.3;
+  const noPts = waitEvent(sr, 0, EV.WORK_END, (e) => e.a === 0, 3 * sr.hz);
+  const ownRep = evFind(issue(sr, 1, opCmd(BUILD_OP.REPAIR, 0, 0, 0, 0, rw)), EV.WORK_START, (e) => e.a === 1);
+  check(rStart && Math.abs(gained - b.repair.rate * rs.maxHp) < rs.maxHp * 0.02 && Math.abs(paid - gained * perHp) < 1e-6
+    && noPts && noPts.b === WORK_END.NO_POINTS && sr.defense.points[0] < 1e-6 && ownRep,
+  'C74: repair of a foreign structure (rate x maxHp per s, cost per HP from cost x costShare) stops without points; own structures too',
+  `+${gained.toFixed(0)} HP in 1 s for ${paid.toFixed(2)} points, end ${noPts?.b}`);
+
+  // turrets: fire only with a line of sight; aggro on the turret; the laser prefers a boss
+  const sg = buildSim(79);
+  place(sg.player, 32, 60, 0);
+  place(sg.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const gun = buildNow(sg, 0, gunT, 32, 50);
+  place(sg.player, FAR_AWAY.x + 10, FAR_AWAY.z, 0);
+  const hidden = testMonster(sg, 'thrall', 32, 14);   // behind the pillar at (32, 32)
+  let hiddenShots = 0, visibleShots = 0;
+  stepEvents(sg, createCommand(), Math.round(1.5 * sg.hz), (e) => { if (e.type === EV.TURRET_FIRE && e.a === gun) hiddenShots++; });
+  const visible = testMonster(sg, 'thrall', 45, 50);
+  stepEvents(sg, createCommand(), Math.round(1.5 * sg.hz), (e) => { if (e.type === EV.TURRET_FIRE && e.a === gun && e.b === visible) visibleShots++; });
+  const vm = sg.monsters.list[visible];
+  check(gun >= 0 && hiddenShots === 0 && visibleShots > 0 && (vm.structure === gun || !vm.alive),
+    'C74: a gun turret fires only at a monster it sees (not behind a pillar); the monster it hits goes for it',
+    `hidden ${hiddenShots} shots, visible ${visibleShots} shots, monster.structure ${vm.structure}`);
+  const sl = buildSim(80);
+  place(sl.player, -32, 60, 0);
+  place(sl.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const laser = buildNow(sl, 0, laserT, -32, 50);
+  place(sl.player, FAR_AWAY.x + 10, FAR_AWAY.z, 0);
+  const near = testMonster(sl, 'thrall', -20, 45);
+  const boss = testMonster(sl, 'tyrant_warden', -32, 95);
+  let beamOn = false, bossHit = 0;
+  // 4 s: the turret starts facing -Z, the boss lies behind it (+Z): 180 deg at 60 deg/s = 3 s before the beam
+  stepEvents(sl, createCommand(), Math.round(4 * sl.hz), (e) => {
+    if (e.type === EV.TURRET_BEAM && e.a === laser && e.b === 1) beamOn = true;
+    if (e.type === EV.HIT_MONSTER && e.a === boss && (e.f & EV_FLAG.BEAM)) bossHit++;
+  });
+  const ls = sl.structures.list[laser];
+  check(laser >= 0 && beamOn && bossHit > 0 && ls.target === boss && sl.monsters.list[near].hp === sl.monsters.list[near].maxHp,
+    'C74: the laser turret burns the boss before a nearer common monster', `target ${ls.target} (boss ${boss}), ${bossHit} beam ticks`);
+
+  // a wall that closes the only way: the monster breaks it, then goes on; an open wall: walked round
+  const sc = buildSim(81, { arena: withObstacles(MONSTER_POCKET), patch: (d) => { d.build.structures.wall.hp = 60; return d; } });
+  place(sc.player, 0, 60, Math.PI);
+  place(sc.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const cw = POCKET_WALLS.map((x) => buildNow(sc, 0, wallT, x, 68.4));
+  place(sc.player, FAR_AWAY.x + 10, FAR_AWAY.z, 0);
+  const flowDone = waitFlow(sc);
+  const cm = testMonster(sc, 'thrall', 0, 86, true);
+  let hitTick = -1, downTick = -1, outTick = -1;
+  for (let i = 0; i < 60 * sc.hz && outTick < 0; i++) {
+    sc.step(createCommand());
+    for (let k = 0; k < sc.events.count; k++) {
+      const e = sc.events.list[k];
+      if (e.type === EV.STRUCTURE_HIT && e.b === cm && hitTick < 0) hitTick = sc.tick;
+      if (e.type === EV.STRUCTURE_DESTROYED && downTick < 0) downTick = sc.tick;
+    }
+    if (downTick >= 0 && sc.monsters.list[cm].z < 64) outTick = sc.tick;
+  }
+  check(cw.every((x) => x >= 0) && flowDone && hitTick > 0 && downTick > hitTick && outTick > downTick,
+    'C74: walls closing the only way: the monster (flow field through the expensive wall) breaks one, then walks on',
+    `hit at ${(hitTick / sc.hz).toFixed(1)} s, down at ${(downTick / sc.hz).toFixed(1)} s, out at ${(outTick / sc.hz).toFixed(1)} s`);
+  const so = buildSim(82);
+  place(so.player, 75, 12, 0);
+  place(so.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const ow = buildNow(so, 0, wallT, 75, 0, 1);
+  place(so.player, FAR_AWAY.x + 10, FAR_AWAY.z, 0);
+  const oFlow = waitFlow(so);
+  const om = testMonster(so, 'thrall', 100, 0, true);
+  let oHits = 0, passed = false;
+  for (let i = 0; i < 20 * so.hz && !passed; i++) {
+    so.step(createCommand());
+    for (let k = 0; k < so.events.count; k++) if (so.events.list[k].type === EV.STRUCTURE_HIT) oHits++;
+    if (so.monsters.list[om].x < 68) passed = true;
+  }
+  check(ow >= 0 && oFlow && passed && oHits === 0, 'C74: a wall with a free way round it is walked round (no strike at it)',
+    `${oHits} hits, passed ${passed}`);
+
+  // shots: a mech's shot passes over a wall, a monster's low shot hits it, a spitter's shot at a mech's centre passes over
+  const sh = buildSim(83);
+  const ph = sh.player;
+  place(ph, 0, 80, 0);
+  place(sh.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const hw = buildNow(sh, 0, wallT, 0, 72);
+  const target = testMonster(sh, 'thrall', 0, 58);
+  const eye = { x: 0, y: 0, z: 0 }, muz = { x: 0, y: 0, z: 0 };
+  eyePosition(ph.x, ph.z, ph.legYaw + ph.twist, rules.mech, eye, sh.world.arena);
+  muzzlePoint(sh, ph, ph.arms[0], eye, muz);
+  const tm = sh.monsters.list[target];
+  const mh = createHit();
+  castSegment(sh, muz.x, muz.y, muz.z, tm.x, tm.height / 2, tm.z, ph.team, mh);
+  const hs = sh.structures.list[hw];
+  const hpBefore = hs.hp;
+  sh.projectiles.spawn(0, 1.5, 60, 0, 0, 38, 2, TEAM.MONSTERS, -1, 18, WEAPON_KIND.acid);
+  const low = waitEvent(sh, 0, EV.STRUCTURE_HIT, (e) => e.a === hw, sh.hz);
+  const hpLow = hs.hp;
+  const dz = ph.z - 60, dy = ph.def.aimY - 5.25;
+  const l = Math.hypot(dz, dy);
+  sh.projectiles.spawn(0, 5.25, 60, 0, (dy / l) * 38, (dz / l) * 38, 2, TEAM.MONSTERS, -1, 18, WEAPON_KIND.acid);
+  const high = waitEvent(sh, 0, EV.STRUCTURE_HIT, (e) => e.a === hw, sh.hz);
+  check(hw >= 0 && mh.surface === SURFACE.MONSTER && low && low.b === -1 && Math.abs(hpBefore - hpLow - 18) < 1e-6 && !high && hs.hp === hpLow,
+    'C74: the wall (h 3.5 m) lets a mech\'s shot over it, stops a monster\'s low shot (damage), a spitter\'s shot at a mech passes over',
+    `muzzle ${muz.y.toFixed(2)} m, mech ray hit surface ${mh.surface}, wall ${hpBefore} -> ${hpLow}`);
+
+  // review V2: a melee monster at a wall with the mech right behind it (in its reach) strikes the wall, never the mech
+  const sv = buildSim(87);
+  place(sv.player, 0, 80, 0);
+  place(sv.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  const vw = buildNow(sv, 0, wallT, 0, 72);
+  place(sv.player, 0, 77, 0);   // 4.4 m behind the wall
+  const v2m = testMonster(sv, 'thrall', 0, 60, true);
+  let wallHits = 0, mechHits = 0;
+  stepEvents(sv, createCommand(), 8 * sv.hz, (e) => {
+    if (e.type === EV.STRUCTURE_HIT && e.a === vw && e.b === v2m) wallHits++;
+    if (e.type === EV.MONSTER_ATTACK && e.a === v2m && e.b >= 0) mechHits++;
+  });
+  check(vw >= 0 && wallHits > 0 && mechHits === 0,
+    'C74 (review V2): a melee monster at a wall strikes the wall, not the mech right behind it (in its reach)',
+    `${wallHits} wall hits, ${mechHits} strikes at the mech, monster at z ${sv.monsters.list[v2m].z.toFixed(1)}`);
+
+  // bots: never build; one behind a wall line finds its way round (nav field), not stuck
+  const sbot = buildSim(84, { brains: true });
+  const bot = sbot.mechs[1];
+  place(sbot.player, 0, 60, Math.PI);
+  place(bot, FAR_AWAY.x, FAR_AWAY.z, 0);
+  const lw = POCKET_WALLS.map((x) => buildNow(sbot, 0, wallT, x, 68.4));
+  place(sbot.player, FAR_AWAY.x + 10, FAR_AWAY.z, 0);
+  place(bot, 0, 77, 0);
+  sbot.brains[1]?.reset(sbot);
+  let crossed = -1, botOps = 0;
+  for (let i = 0; i < 25 * sbot.hz && crossed < 0; i++) {
+    sbot.step(createCommand());
+    if (sbot.commands[1].buildOp !== 0) botOps++;
+    if (bot.z < 64) crossed = sbot.tick;
+  }
+  const f = createNavField(sbot);
+  const nd = { x: 0, z: 0 };
+  const inWay = structureInWay(sbot, 0, 77, 0, 30, rules.mech.radius);
+  const navOk = navDirection(sbot, f, 0, 77, 0, 30, nd);
+  check(lw.every((x) => x >= 0) && crossed > 0 && botOps === 0 && inWay >= 0 && navOk,
+    'C74: a bot behind a wall line walks round it (nav field over the mech grid) and never builds',
+    `crossed after ${crossed > 0 ? ((crossed / sbot.hz) | 0) : '-'} s, way round (${nd.x.toFixed(2)}, ${nd.z.toFixed(2)})`);
+
+  // determinism: two runs with building, a turret, demolish, moving and the flow field rebuild
+  const det = (seed) => {
+    const sim = defenseSim(seed, { allies: 1, brains: true, auto: false });
+    place(sim.player, 0, 24, Math.PI);   // the builds below are within reach from here
+    const hashes = [];
+    for (let t = 1; t <= 1500; t++) {
+      const c = createCommand();
+      c.aimYaw = Math.PI;
+      if (t >= 30 && t < 32) { c.buildOp = BUILD_OP.BUILD; c.buildType = wallT; c.buildX = 0; c.buildZ = 36; }
+      if (t >= 100 && t < 102) { c.buildOp = BUILD_OP.BUILD; c.buildType = gunT; c.buildX = 8; c.buildZ = 34; }
+      if (t >= 400 && t < 402) { c.buildOp = BUILD_OP.DEMOLISH; c.buildTarget = 0; }
+      if (t >= 500 && t < 560) c.throttle = 1;
+      if (t >= 900 && t < 960) c.throttle = -1;
+      if (t === 20) sim.defense.points[0] = 200;
+      sim.step(c);
+      if (t % 30 === 0) hashes.push(sim.stateHash());
+    }
+    return { hashes, rebuilt: sim.structures.job.lastTicks, structures: sim.structures.nextId - 1 };
+  };
+  const da = det(85), db = det(85);
+  check(da.hashes.join() === db.hashes.join() && da.rebuilt > 0 && da.structures >= 2,
+    'C74: determinism - two runs with building, turret, demolish and the flow rebuild give the same state hashes',
+    `${da.structures} structures, last flow rebuild ${da.rebuilt} ticks`);
+
+  // time of the flow field rebuild (budget per tick: flowPopsPerTick / flowDirCellsPerTick)
+  const tf = buildSim(86);
+  place(tf.player, 0, 80, 0);
+  const idleMs = [];
+  for (let i = 0; i < 30; i++) { const t0 = performance.now(); tf.step(createCommand()); idleMs.push(performance.now() - t0); }
+  issue(tf, 0, opCmd(BUILD_OP.BUILD, wallT, 0, 72, 0));
+  const busyMs = [];
+  for (let i = 0; i < 200 && flowRebuilding(tf); i++) { const t0 = performance.now(); tf.step(createCommand()); busyMs.push(performance.now() - t0); }
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+  const flow = tf.world.defense.flow;
+  log(`<span class="dim">     C74 flow rebuild (${flow.cols}x${flow.cols} cells): ${tf.structures.job.lastTicks} ticks, step ${avg(busyMs).toFixed(3)} ms`
+    + ` (max ${Math.max(0, ...busyMs).toFixed(3)}) vs idle ${avg(idleMs).toFixed(3)} ms</span>`);
+  check(!flowRebuilding(tf) && tf.structures.job.lastTicks > 0 && tf.structures.job.lastTicks <= tf.hz,
+    'C74: the flow field rebuild after a change is spread over ticks and done within 1 s', `${tf.structures.job.lastTicks} ticks`);
+}
+
+// ------------------------------------------------------------------ block C78: upgrades, death wipe, respawn between waves
+const UPG_POINTS = 1000;                        // enough points for every purchase of the checks
+const UPG_BOSS_TICKS = ARENA_SIM.hz * 60;       // at most this long until a boss wave's bosses left their portals
+const UPG_RESPAWN_TICKS = ARENA_SIM.hz * 30;    // longer than the longest respawn delay (data respawn.max 20 s)
+const UPG_CLEAR_TICKS = ARENA_SIM.hz * 5;       // a cleared wave turns to the break within this
+const UPG_HASH_TICKS = ARENA_SIM.hz * 60;       // hash comparison runs (wave 1 starts after firstBreak, 45 s since C79)
+const UPG_DET_TICKS = ARENA_SIM.hz * 40;        // determinism run with purchases, a death wipe and between-wave respawns
+const UPG_EPS = 1e-9;
+const UPG_SHOT_HEAT = 10;                       // heat of the test shot (below heat.max: no overheat clamp)
+const UPG_PROTECT_S = 3600;                    // damage protection of the defender kept alive in the between-waves check
+const upgNear = (a, b, eps) => Math.abs(a - b) <= eps;
+
+/** Defense sim with the C78 match options opts; mech 0 human (auto false), bots without brains, nothing comes by itself */
+function upgSim(seed, opts = {}, { allies = 1, brains = false, auto = false, patch = isolated } = {}) {
+  const b = defenseBalance(patch);
+  return new ArenaSim({ balance: b, arena: data.defenseArena, rules, seed, createBrain: brains ? createBrain : null, autoPlayer: auto,
+    match: resolveMatch(b, 'defense', { allies, ...opts }) });
+}
+
+/** A command pressing upgrade op (branch + 1; 0 = none) */
+function upgCmd(op) {
+  const c = createCommand();
+  c.upgrade = op;
+  return c;
+}
+
+/** Mech 0 presses branch b (released the tick before); returns that tick's events */
+const buyAs0 = (s, b) => issue(s, 0, upgCmd(b + 1));
+
+/** Kills every living monster (owner mech 0) */
+function killAllMonsters(s) {
+  const list = s.monsters.list;
+  for (let k = 0; k < list.length; k++) if (list[k].alive) damageMonster(s, k, 1e9, 0, list[k].x, 2, list[k].z);
+}
+
+/**
+ * Starts boss wave `wave`, waits until its bosses are out and kills only them; returns the events of the next tick
+ * (UPGRADES_UNLOCKED) and whether the wave was still running then (escort alive / waiting). Then clears the wave.
+ */
+function beatBoss(s, wave) {
+  startWave(s, wave);
+  for (let k = 0; k < UPG_BOSS_TICKS && s.defense.bossToSpawn > 0; k++) s.step(null);
+  const list = s.monsters.list;
+  for (let k = 0; k < list.length; k++) if (list[k].alive && list[k].boss) damageMonster(s, k, 1e9, 0, list[k].x, 2, list[k].z);
+  s.step(null);
+  const evs = evCopies(s);
+  const running = s.defense.phase === DEFENSE_PHASE.ACTIVE;
+  s.defense.toSpawn = 0;   // the escort: no more, the living ones killed -> the break
+  killAllMonsters(s);
+  for (let k = 0; k < UPG_CLEAR_TICKS && s.defense.phase !== DEFENSE_PHASE.BREAK; k++) s.step(null);
+  return { evs, running };
+}
+
+/** Hashes every DEF_HASH_EVERY ticks of a run */
+function hashRun(s, ticks, each = null) {
+  const out = [];
+  for (let t = 1; t <= ticks; t++) {
+    s.step(each ? each(s, t) : null);
+    if (t % DEF_HASH_EVERY === 0) out.push(s.stateHash());
+  }
+  return out;
+}
+
+function upgradeChecks() {
+  // building off (and the C78 options off) = the hash of a world without the build / upgrades data (as before C74 / C78)
+  const offRun = (patch) => {
+    const b = defenseBalance(patch);
+    const s = new ArenaSim({ balance: b, arena: data.defenseArena, rules, seed: 'c78-off', createBrain, autoPlayer: true,
+      match: resolveMatch(b, 'defense', { allies: 3, defenseBuild: false }) });
+    return { s, h: hashRun(s, UPG_HASH_TICKS) };
+  };
+  const withData = offRun(null);
+  const without = offRun((d) => { delete d.build; delete d.upgrades; return d; });
+  const firstDiff = withData.h.findIndex((h, i) => h !== without.h[i]);
+  check(firstDiff === -1 && withData.s.upgrades === null && withData.s.crystals === null && withData.s.match.defenseDeathWipe === false
+    && withData.s.match.defenseRespawnBetweenWaves === false && withData.s.defense.wave >= 1,
+  'C78: building off (+ the C78 options off) = the same state hashes as a world without build / upgrades data',
+  firstDiff === -1 ? `${withData.h.length} hashes, wave ${withData.s.defense.wave}` : `first difference at sample ${firstDiff}`);
+
+  // data, locked before the boss of wave 10
+  const s = upgSim('c78');
+  const U = s.upgrades;
+  const p = s.player;
+  const def = U?.def;
+  const br = (id) => def.branches.findIndex((x) => x.id === id);
+  const dmgB = br('damage'), rateB = br('fireRate'), coolB = br('cooling');
+  place(s.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  s.defense.points[0] = UPG_POINTS;
+  const locked = buyAs0(s, dmgB);
+  check(!!U && U.branches === 3 && dmgB >= 0 && rateB >= 0 && coolB >= 0 && def.firstUnlockWave === 10 && def.unlockEveryBoss === 2
+    && U.unlocked === 0 && upgradeLevel(s, 0, dmgB) === 0 && s.defense.points[0] === UPG_POINTS
+    && !!evFind(locked, EV.UPGRADE_DENIED, (e) => e.a === 0 && e.b === UPGRADE_DENY.LOCKED && e.c === dmgB),
+  'C78: upgrade data (3 branches, first at wave 10, 2 per boss); before the boss of wave 10 a purchase is refused (LOCKED)',
+  `branches ${U?.branches}, unlocked ${U?.unlocked}`);
+
+  // the boss of wave 10 beaten -> levels 1-2 open (while its escort still fights), level 3 refused
+  const b10 = beatBoss(s, 10);
+  const un10 = evFind(b10.evs, EV.UPGRADES_UNLOCKED);
+  const pts0 = s.defense.points[0];
+  const e1 = buyAs0(s, dmgB), e2 = buyAs0(s, dmgB), e3 = buyAs0(s, dmgB);
+  const c1 = upgradeCost(def, 1), c2 = upgradeCost(def, 2);
+  check(un10 && un10.a === 2 && un10.b === 0 && un10.c === 10 && b10.running && U.unlocked === 2
+    && evFind(e1, EV.UPGRADE, (e) => e.a === 0 && e.b === dmgB && e.c === 1 && e.v === c1)
+    && evFind(e2, EV.UPGRADE, (e) => e.c === 2) && evFind(e3, EV.UPGRADE_DENIED, (e) => e.b === UPGRADE_DENY.LOCKED)
+    && upgradeLevel(s, 0, dmgB) === 2 && upgNear(s.defense.points[0], pts0 - c1 - c2, UPG_EPS) && c1 === 40 && c2 === 60,
+  'C78: the boss of wave 10 opens levels 1-2 (escort still alive), bought for 40 + 60 points, level 3 refused',
+  `unlocked ${U.unlocked}, damage level ${upgradeLevel(s, 0, dmgB)}, points ${pts0} -> ${s.defense.points[0]}`);
+
+  // damage factor from the data, x the pilot's own bonus
+  const base = p.def.pilot;
+  const dmgOk = upgNear(pilotOf(p).damage, base.damage * (1 + def.branches[dmgB].perLevel * 2), UPG_EPS);
+
+  // wave 20's boss -> levels 3-4
+  const b20 = beatBoss(s, 20);
+  const un20 = evFind(b20.evs, EV.UPGRADES_UNLOCKED);
+  const e4 = buyAs0(s, dmgB);
+  check(un20 && un20.a === 4 && un20.b === 2 && U.unlocked === 4 && evFind(e4, EV.UPGRADE, (e) => e.c === 3) && dmgOk,
+    'C78: the boss of wave 20 opens levels 3-4; damage x (1 + perLevel x level) on top of the pilot',
+    `unlocked ${U.unlocked}, damage x ${pilotOf(p).damage.toFixed(3)}`);
+
+  // fire rate (cooldowns / reloads: energy.js fireRateFactor) and cooling (heat dissipation) changed by the data
+  s.step(null);
+  const fr0 = p.fireRateFactor;
+  buyAs0(s, rateB);
+  const fr1 = p.fireRateFactor;
+  const heatDrop = () => { p.heat = 50; p.overheated = false; s.step(null); return 50 - p.heat; };
+  const d0 = heatDrop();
+  buyAs0(s, coolB);
+  const d1 = heatDrop();
+  const per = (b) => 1 + def.branches[b].perLevel;
+  check(upgNear(fr1 / fr0, per(rateB), 1e-9) && upgNear(d1 / d0, per(coolB), 1e-9) && upgradeCooling(p) === per(coolB),
+    'C78: fire rate (x fireRateFactor: cooldowns, reloads) and cooling (x heat dissipation) change by the data per level',
+    `fire rate x ${(fr1 / fr0).toFixed(4)}, heat drop ${d0.toFixed(4)} -> ${d1.toFixed(4)}`);
+
+  // cooling also cuts the heat of a shot (user 2026-12-11): data mods.heatPerShot per level, through heat.js addShotHeat
+  // (the one path of mech.js shots, weapons.js melee and beam); a mech without upgrades keeps the full heat
+  const shotMod = def.branches[coolB].mods.find((m) => m.mod === 'heatPerShot');
+  const coolLv = upgradeLevel(s, 0, coolB);
+  const shotHeat = (mech) => { mech.heat = 0; mech.overheated = false; addShotHeat(s, mech, UPG_SHOT_HEAT); return mech.heat; };
+  const hUp = shotHeat(p), hPlain = shotHeat(s.mechs[1]);
+  check(!!shotMod && shotMod.perLevel < 0 && coolLv === 1 && upgNear(upgradeShotHeat(p), 1 + shotMod.perLevel * coolLv, UPG_EPS)
+    && upgNear(hUp, UPG_SHOT_HEAT * (1 + shotMod.perLevel * coolLv), 1e-9) && hPlain === UPG_SHOT_HEAT && upgradeShotHeat(s.mechs[1]) === 1,
+  'C78: cooling also lowers the heat per shot (x 1 + data heatPerShot x level), a mech without upgrades keeps the full heat',
+  `heat of a ${UPG_SHOT_HEAT} shot: ${hUp.toFixed(4)} (level ${coolLv}) vs ${hPlain}`);
+
+  // death wipe off: the upgrades and points survive a respawn
+  const lv = [dmgB, rateB, coolB].map((b) => upgradeLevel(s, 0, b));
+  const ptsBefore = s.defense.points[0];
+  killMech(s, p);
+  const back = stepUntilEvent(s, null, UPG_RESPAWN_TICKS, (e) => e.type === EV.MECH_RESPAWN && e.a === 0);
+  check(back && p.alive && [dmgB, rateB, coolB].every((b, k) => upgradeLevel(s, 0, b) === lv[k]) && s.defense.points[0] === ptsBefore
+    && upgNear(pilotOf(p).damage, base.damage * (1 + def.branches[dmgB].perLevel * 3), UPG_EPS),
+  'C78: "death wipes" off - the levels and points survive the destruction and the respawn', `levels ${lv.join('/')}`);
+
+  // death wipe on: levels and points to 0 at the death, the mech's structures stand
+  const w = upgSim('c78-wipe', { defenseDeathWipe: true });
+  const wp = w.player;
+  place(w.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  place(wp, 0, 80, 0);
+  w.defense.points[0] = UPG_POINTS;
+  w.upgrades.unlocked = 2;
+  buyAs0(w, dmgB);
+  const wall = buildNow(w, 0, w.world.defense.build.typeIndex.wall, 0, 72);
+  const lostPts = w.defense.points[0];
+  killMech(w, wp);
+  const lost = stepUntilEvent(w, null, 5, (e) => e.type === EV.UPGRADES_LOST && e.a === 0);
+  check(wall >= 0 && lost && lost.b === 1 && upgNear(lost.c, lostPts, UPG_EPS) && upgradeLevel(w, 0, dmgB) === 0 && w.defense.points[0] === 0
+    && pilotOf(wp) === wp.def.pilot && upgradeCooling(wp) === 1 && w.structures.list[wall].active,
+  'C78: "death wipes" on - the destroyed mech loses its levels (back to the pilot) and points; its wall stands',
+  `lost ${lost?.b} levels, ${lost?.c} points, wall ${wall}`);
+
+  // review V2: death in the middle of an own build - the unfinished structure goes, its full refund is wiped with the
+  // points (it used to come from stepWork after the wipe and survive)
+  const wb = upgSim('c78-wipe-build', { defenseDeathWipe: true });
+  const wbp = wb.player;
+  place(wb.mechs[1], FAR_AWAY.x, FAR_AWAY.z, 0);
+  place(wbp, 0, 80, 0);
+  wb.defense.points[0] = UPG_POINTS;
+  const startEvs = issue(wb, 0, opCmd(BUILD_OP.BUILD, wb.world.defense.build.typeIndex.wall, 0, 72));
+  const bs = evFind(startEvs, EV.BUILD_START, (e) => e.a === 0);
+  const building = !!bs && wbp.work === WORK.BUILD && wb.structures.list[bs.b].active && !wb.structures.list[bs.b].done;
+  killMech(wb, wbp);
+  const lostB = stepUntilEvent(wb, null, 5, (e) => e.type === EV.UPGRADES_LOST && e.a === 0);
+  for (let k = 0; k < UPG_CLEAR_TICKS; k++) wb.step(null);   // no refund may come later
+  check(building && lostB && upgNear(lostB.c, UPG_POINTS, UPG_EPS) && wb.defense.points[0] === 0 && wbp.work === WORK.NONE
+    && !wb.structures.list[bs.b].active,
+  'C78: "death wipes" on - death mid-build: the unfinished structure goes and its refund is wiped too (points stay 0)',
+  `building ${building}, lost ${lostB?.c} points (had ${UPG_POINTS} before the build), points now ${wb.defense.points[0]}`);
+
+  // respawn only between waves: a mech (and a bot) destroyed in a wave waits past its delay while a defender (mech 2,
+  // protected far away) lives; both come back at the break
+  const bw = upgSim('c78-bw', { defenseRespawnBetweenWaves: true }, { allies: 2 });
+  place(bw.mechs[2], FAR_AWAY.x, FAR_AWAY.z, 0);
+  bw.mechs[2].protect = UPG_PROTECT_S;
+  startWave(bw, 1);
+  bw.step(null);
+  killMech(bw, bw.mechs[0]);
+  killMech(bw, bw.mechs[1]);
+  let early = false;
+  for (let k = 0; k < UPG_RESPAWN_TICKS; k++) {
+    bw.step(null);
+    for (let e = 0; e < bw.events.count; e++) if (bw.events.list[e].type === EV.MECH_RESPAWN) early = true;
+  }
+  const waiting = respawnWaitsForBreak(bw, 0) && respawnWaitsForBreak(bw, 1) && bw.defense.phase === DEFENSE_PHASE.ACTIVE;
+  bw.defense.toSpawn = 0;
+  killAllMonsters(bw);
+  const respawned = [-1, -1];
+  let breakTick = -1;
+  for (let k = 0; k < UPG_CLEAR_TICKS && (respawned[0] < 0 || respawned[1] < 0); k++) {
+    bw.step(null);
+    if (breakTick < 0 && bw.defense.phase === DEFENSE_PHASE.BREAK) breakTick = bw.tick;
+    for (let e = 0; e < bw.events.count; e++) {
+      const ev = bw.events.list[e];
+      if (ev.type === EV.MECH_RESPAWN) respawned[ev.a] = bw.tick;
+    }
+  }
+  check(!early && waiting && respawned[0] === breakTick && respawned[1] === breakTick && bw.mechs.every((m) => m.alive),
+    'C78: "respawn only between waves" - while a defender lives, destroyed mechs (the bot too) wait past their delay, all come back at the start of the break',
+    `break @${breakTick}, respawns @${respawned.join(', @')}`);
+
+  // [C78 QA] no defender alive (solo without bots): the normal delay during the wave - the last monster could keep the wave
+  // going for ever (coordinator's decision)
+  const solo = upgSim('c78-bw-solo', { defenseRespawnBetweenWaves: true }, { allies: 0 });
+  startWave(solo, 1);
+  solo.step(null);
+  killMech(solo, solo.player);
+  solo.step(null);
+  const soloDue = solo.defense.respawnTick[0];
+  const soloWaits = respawnWaitsForBreak(solo, 0);
+  const rs = stepUntilEvent(solo, null, UPG_RESPAWN_TICKS, (e) => e.type === EV.MECH_RESPAWN && e.a === 0);
+  check(solo.mechs.length === 1 && !soloWaits && rs && rs.tick === soloDue && solo.defense.phase === DEFENSE_PHASE.ACTIVE,
+    'C78: "respawn only between waves" with no defender alive (solo, no bots) - back after the normal delay in the running wave',
+    `${solo.mechs.length} mech, due @${soloDue}, respawn @${rs?.tick}, phase ${solo.defense.phase}`);
+
+  // off: the delay as before, during the wave (bots too)
+  const nb = upgSim('c78-bw-off');
+  startWave(nb, 1);
+  nb.step(null);
+  killMech(nb, nb.mechs[1]);
+  nb.step(null);
+  const due = nb.defense.respawnTick[1];
+  const r1 = stepUntilEvent(nb, null, UPG_RESPAWN_TICKS, (e) => e.type === EV.MECH_RESPAWN && e.a === 1);
+  check(r1 && r1.tick === due && nb.defense.phase === DEFENSE_PHASE.ACTIVE && !respawnWaitsForBreak(nb, 0),
+    'C78: "respawn only between waves" off - a bot comes back after its delay in the running wave (as before)',
+    `due @${due}, respawn @${r1?.tick}`);
+
+  // determinism: purchases, a death wipe, between-wave respawns, bots - same seed + commands = same hashes
+  const detRun = () => {
+    const d = upgSim('c78-det', { defenseDeathWipe: true, defenseRespawnBetweenWaves: true }, { allies: 2, brains: true, patch: null });
+    d.defense.points[0] = UPG_POINTS;
+    d.upgrades.unlocked = 4;
+    const presses = { 30: dmgB + 1, 60: rateB + 1, 90: coolB + 1, 120: dmgB + 1 };
+    const cmd = createCommand();
+    return hashRun(d, UPG_DET_TICKS, (sim, t) => {
+      cmd.upgrade = presses[t] ?? 0;
+      if (t === 300) killMech(sim, sim.player);
+      return cmd;
+    });
+  };
+  const ha = detRun(), hb = detRun();
+  const dd = ha.findIndex((x, i) => x !== hb[i]);
+  check(dd === -1, 'C78: determinism with upgrades, death wipe and respawn between waves', dd === -1 ? `${ha.length} hashes` : `first difference at sample ${dd}`);
+}
+
 function checkSpawnRoll(sim, cfg, acc, hit) {
   const arena = sim.world.arena;
   const zones = arena.spawnZones.zones;
@@ -2933,13 +3837,18 @@ const RESTART_CHECK_TICKS = 600;    // round 2 compared tick by tick with a fres
 /** Does a brain hold state that a fresh brain would not have (MechBrain cover point)? */
 const brainCoverSet = (sim) => sim.brains.filter((b) => b?.cover && (b.cover.x !== 0 || b.cover.z !== 0)).length;
 
+/**
+ * make(seed, matchSeed): matchSeed undefined = seed. [C85 QA fix, verify defect 4] reset() keeps the match's first seed
+ * (sim.matchSeed: the bots' slot sets), so the fresh simulation of round 2 gets round 1's matchSeed (as the tester replay
+ * and a client of round 2 do).
+ */
 function restartRun(label, make) {
   const a = make('c45-round-1');
   for (let i = 0; i < RESTART_TICKS && a.phase === PHASE.PLAYING; i++) a.step(null);
   const coverBefore = brainCoverSet(a);
   a.reset('c45-round-2');
   const coverAfter = brainCoverSet(a);
-  const b = make('c45-round-2');
+  const b = make('c45-round-2', a.matchSeed);
   let first = a.stateHash() === b.stateHash() ? -1 : 0;
   for (let i = 1; i <= RESTART_CHECK_TICKS && first < 0; i++) {
     a.step(null);
@@ -2953,12 +3862,14 @@ function restartRun(label, make) {
 }
 
 function restartChecks() {
-  restartRun('duel 1 v 1 AI', (seed) => duelSim(seed, {}, true));
-  restartRun('team 2 v 2 bots', (seed) => teamSim(seed, 2));
-  restartRun('ffa 4 bots', (seed) => ffaSim(seed, { enemies: 3 }));
-  restartRun('ffa 4 bots, District 7 (spawn zones)', (seed) => new ArenaSim({ balance: data.balance, arena: data.d7,
-    match: resolveMatch(data.balance, 'ffa', { enemies: 3 }), rules, seed, createBrain, autoPlayer: true }));
-  restartRun('Defense 2 bots', (seed) => defenseSim(seed, { allies: 1 }));
+  restartRun('duel 1 v 1 AI', (seed, ms) => duelSim(seed, {}, true, true, ms));
+  restartRun('team 2 v 2 bots', (seed, ms) => teamSim(seed, 2, true, ms));
+  restartRun('ffa 4 bots', (seed, ms) => ffaSim(seed, { enemies: 3 }, true, true, ms));
+  restartRun('ffa 4 bots, District 7 (spawn zones)', (seed, ms) => new ArenaSim({ balance: data.balance, arena: data.d7,
+    match: resolveMatch(data.balance, 'ffa', { enemies: 3 }), rules, seed, createBrain, autoPlayer: true, matchSeed: ms }));
+  restartRun('Defense 2 bots', (seed, ms) => defenseSim(seed, { allies: 1, matchSeed: ms }));
+  // C75 review D3: the bunker lift moved the mechs' spawns to their bays, so tick 0 after a reset differed
+  restartRun('Defense Předpolí 2 bots (bunker lift, tick 0 included)', (seed, ms) => forefieldSim(seed, { allies: 1, matchSeed: ms }));
 }
 
 // ------------------------------------------------------------------ block C53: ceiling (bunker Shaft 9)
@@ -3084,6 +3995,185 @@ function ceilingChecks() {
     `in rooms ${inRoom}, same hashes ${same}, alive after 60 s ${v1.mechs.filter((m) => m.alive).length}/${v1.mechs.length}`);
 }
 
+// ------------------------------------------------------------------ block C79: first countdown, 'ready', intro route
+const RDY_HASH_TICKS = ARENA_SIM.hz * 20;   // determinism runs: ready at RDY_PRESS_TICK, wave 1 inside the run
+const RDY_PRESS_TICK = ARENA_SIM.hz * 3;
+const RDY_SECOND_BREAK = 30;                // s: the between-waves break of the 'first countdown only' check
+const RDY_ASPECT = 16 / 9;                  // route checks: a landscape screen
+const RDY_EPS = 1e-6;
+const RDY_MAPS = ['defense', 'forefield', 'district7_tdm'];
+
+/** A command with ready = r */
+function readyCmd(r) {
+  const c = createCommand();
+  c.ready = r;
+  return c;
+}
+
+/** Defense sim of the data (firstBreak as in data/defense.json); mechs = match entries (no ai = human), nobody moves */
+function readySim(seed, mechs, patch = (d) => { d.core.hp = DEF_HUGE_HP; return d; }) {
+  const b = defenseBalance(patch);
+  return new ArenaSim({ balance: b, arena: data.defenseArena, rules, seed, createBrain: null, autoPlayer: false,
+    match: resolveMatch(b, 'defense', { mechs }) });
+}
+
+/** Hashes of a run where mech 0 presses ready at RDY_PRESS_TICK (null = never) */
+function readyHashRun(press) {
+  const s = readySim('c79-det', [{}, { ai: true }]);
+  const on = readyCmd(true), off = readyCmd(false);
+  return hashRun(s, RDY_HASH_TICKS, (sim, t) => (press !== null && t >= press ? on : off));
+}
+
+/** The flyover route of map id (Defense maps through defenseSim, the others with their mode) from the own mech's eye */
+function introRouteOf(id) {
+  let s;
+  if (id === 'defense') s = defenseSim('c79-route', { allies: 0, brains: false, auto: false, patch: isolated });
+  else if (id === 'forefield') s = defenseSim('c79-route', { allies: 0, brains: false, auto: false, patch: isolated, arena: data.forefield });
+  else s = new ArenaSim({ balance: data.balance, arena: data.tdm, match: resolveMatch(data.balance, 'tdm'), rules, seed: 'c79-route' });
+  const p = s.player;
+  const yaw = p.legYaw + p.twist;
+  const eye = eyePosition(p.x, p.z, yaw, MECH_SHAPE, { x: 0, y: 0, z: 0 }, s.world.arena);
+  const map = buildMapPoints(s.world, { portalOrder: s.defense?.portalOrder ?? null, mechs: s.mechs.length, team: p.team });
+  const boxes = introBoxes(s.world);
+  const route = buildIntroRoute(s.world, map, { x: eye.x, y: eye.y, z: eye.z, yaw }, { boxes });
+  return { s, map, boxes, route };
+}
+
+function introReadyChecks() {
+  // data: the first countdown 45 s, 'everyone ready' 5 s
+  const s1 = readySim('c79-a', [{}, { ai: true }]);
+  const w = s1.world.defense.waves;
+  check(data.defense.waves.firstBreak === 45 && w.readyBreak === 5 && s1.defense.timer === w.firstBreak
+    && firstCountdown(s1) && s1.defense.readyHumans === 1,
+  'C79: the first countdown is 45 s (data), readyBreak 5 s; humans = the player only (the bot does not count)',
+  `timer ${s1.defense.timer}, readyBreak ${w.readyBreak}, humans mask ${s1.defense.readyHumans}`);
+
+  // a bot's 'ready' does nothing; the single human's press -> 5 s (the bot is not waited for)
+  s1.commands[1].ready = true;
+  for (let i = 0; i < ARENA_SIM.hz; i++) s1.step(readyCmd(false));
+  const afterBot = s1.defense.timer;
+  s1.step(readyCmd(true));
+  const rc = readyCounts(s1, {});
+  check(afterBot > w.firstBreak - 1 - RDY_EPS && s1.defense.timer <= w.readyBreak && s1.defense.timer > w.readyBreak - 1
+    && rc.on && rc.ready === 1 && rc.need === 1 && rc.own && rc.shortened,
+  'C79: a bot\'s ready is ignored; the only human ready -> the countdown drops to readyBreak (bots not needed)',
+  `after the bot ${afterBot.toFixed(2)} s, after ready ${s1.defense.timer.toFixed(2)} s, counts ${rc.ready}/${rc.need}`);
+
+  // two humans: one ready is not enough; the press is latched (released later it still counts); both -> 5 s
+  const s2 = readySim('c79-b', [{}, {}]);
+  s2.step(readyCmd(false));   // [C79 review V1] ready counts after one not-ready command of the round (armed)
+  s2.step(readyCmd(true));
+  for (let i = 0; i < ARENA_SIM.hz; i++) s2.step(readyCmd(false));
+  const one = readyCounts(s2, {});
+  const t1 = s2.defense.timer;
+  s2.commands[1].ready = true;
+  s2.step(readyCmd(false));
+  const both = readyCounts(s2, {});
+  check(s2.defense.readyHumans === 3 && one.ready === 1 && one.need === 2 && !one.shortened && t1 > w.readyBreak
+    && both.ready === 2 && both.shortened && s2.defense.timer <= w.readyBreak,
+  'C79: two humans - one ready keeps the countdown, the press stays latched, both ready -> readyBreak',
+  `one ${one.ready}/${one.need} (${t1.toFixed(1)} s), both ${both.ready}/${both.need} (${s2.defense.timer.toFixed(2)} s)`);
+
+  // [C79 QA] a human whose command is AI-driven (network: dropped / left) does not count; its latch goes too
+  const s2d = readySim('c79-b2', [{}, {}]);
+  s2d.step(readyCmd(false));                       // both armed
+  s2d.commands[1].ready = true;
+  s2d.step(readyCmd(false));                       // mech 1 ready, the player not
+  s2d.commands[1].aiDriven = true;                 // mech 1's player dropped: the AI drives it
+  s2d.step(readyCmd(true));                        // the player alone is everyone now
+  const dropped = readyCounts(s2d, {});
+  check(dropped.need === 1 && dropped.ready === 1 && dropped.shortened && s2d.defense.timer <= w.readyBreak
+    && s2d.defense.readyMask === 1,
+  'C79: an AI-driven human (dropped player) is not waited for and loses its ready latch',
+  `counts ${dropped.ready}/${dropped.need}, mask ${s2d.defense.readyMask}, ${s2d.defense.timer.toFixed(2)} s`);
+
+  // [C79 review V1] restart after 'ready': a ready command carried over from the last round (the host repeating the
+  // client's last command, a client frame before its resetRound) does not count until a not-ready command came
+  const sr = readySim('c79-restart', [{}, {}]);
+  sr.step(readyCmd(false));
+  sr.commands[1].ready = true;
+  sr.step(readyCmd(true));
+  const before = sr.defense.timer <= w.readyBreak;
+  sr.reset('c79-restart-2');
+  sr.commands[1].ready = true;                     // stale: still pressed from the last round
+  for (let i = 0; i < 3; i++) sr.step(readyCmd(true));
+  const stale = sr.defense.readyMask === 0 && sr.defense.readyArm === 0 && sr.defense.timer > w.readyBreak;
+  sr.commands[1].ready = false;
+  sr.step(readyCmd(false));                        // the new round's first not-ready commands arm both
+  sr.commands[1].ready = true;
+  sr.step(readyCmd(true));
+  check(before && stale && sr.defense.readyMask === 3 && sr.defense.timer <= w.readyBreak,
+    'C79: after a restart a carried-over ready does not count; ready again after one not-ready command (armed)',
+    `stale mask ${stale ? 0 : sr.defense.readyMask}, then mask ${sr.defense.readyMask}, ${sr.defense.timer.toFixed(2)} s`);
+
+  // only the first countdown: a break between waves is not shortened (and never lengthened)
+  const s3 = readySim('c79-c', [{}, { ai: true }], (d) => { d.core.hp = DEF_HUGE_HP; d.waves.break = RDY_SECOND_BREAK; return d; });
+  startWave(s3, 1);
+  s3.defense.toSpawn = 0;
+  s3.defense.bossToSpawn = 0;
+  killAllMonsters(s3);
+  for (let k = 0; k < UPG_CLEAR_TICKS && s3.defense.phase !== DEFENSE_PHASE.BREAK; k++) s3.step(null);
+  const tBreak = s3.defense.timer;
+  s3.step(readyCmd(true));
+  check(s3.defense.wave === 1 && s3.defense.phase === DEFENSE_PHASE.BREAK && !firstCountdown(s3)
+    && s3.defense.timer > w.readyBreak && s3.defense.timer < tBreak && s3.defense.readyMask === 0,
+  'C79: ready works only in the first countdown (the break after wave 1 stays)',
+  `wave ${s3.defense.wave}, break ${tBreak.toFixed(1)} -> ${s3.defense.timer.toFixed(1)} s`);
+  // a long first countdown is shortened only: a timer already under readyBreak stays
+  const s4 = readySim('c79-d', [{}, { ai: true }]);
+  s4.defense.timer = w.readyBreak / 2;
+  const tLow = s4.defense.timer;
+  s4.step(readyCmd(true));
+  check(s4.defense.timer < tLow && s4.defense.timer > tLow - 1, 'C79: ready never lengthens the countdown',
+    `${tLow} -> ${s4.defense.timer.toFixed(3)} s`);
+
+  // determinism: same presses -> same hashes; the press changes the hash (readyMask is hashed) and wave 1 comes earlier
+  const ha = readyHashRun(RDY_PRESS_TICK), hb = readyHashRun(RDY_PRESS_TICK), hn = readyHashRun(null);
+  const diff = ha.findIndex((h, i) => h !== hb[i]);
+  const pressSample = Math.ceil(RDY_PRESS_TICK / DEF_HASH_EVERY) - 1;
+  check(diff === -1 && ha[pressSample] !== hn[pressSample], 'C79: determinism with ready (same run = same hashes, the press is in the hash)',
+    diff === -1 ? `${ha.length} hashes` : `first difference at sample ${diff}`);
+  const sw = readySim('c79-e', [{}, { ai: true }]);
+  for (let t = 1; t <= RDY_HASH_TICKS && sw.defense.wave === 0; t++) sw.step(readyCmd(t >= RDY_PRESS_TICK));
+  const startedAt = sw.tick / ARENA_SIM.hz;
+  check(sw.defense.wave === 1 && startedAt <= RDY_PRESS_TICK / ARENA_SIM.hz + w.readyBreak + RDY_EPS + 1 / ARENA_SIM.hz,
+    'C79: after everyone is ready wave 1 starts readyBreak s later', `wave 1 at ${startedAt.toFixed(2)} s`);
+
+  // intro route (general, from the map data): exists, finite, never through an obstacle, every portal / the building
+  // (TDM: the bunkers) in the picture at least minInViewSeconds
+  for (const id of RDY_MAPS) {
+    let r = null, err = '';
+    try { r = introRouteOf(id); } catch (e) { err = String(e?.message ?? e); }
+    const route = r?.route;
+    let finite = !!route && route.n > 1;
+    for (let k = 0; finite && k < route.pos.length; k++) if (!Number.isFinite(route.pos[k]) || !Number.isFinite(route.look[k])) finite = false;
+    check(finite && route.stops.length > 0, `C79 intro route ${id}: built from the map data`,
+      err || (route ? `${route.n} samples, ${route.stops.length} stops, ${route.seconds} s` : 'no route'));
+    if (!finite) continue;
+    const hit = routeHitsObstacle(route, r.boxes);
+    check(hit === -1, `C79 intro route ${id}: never through an obstacle / wall / roof`, hit === -1 ? `${r.boxes.length} boxes` : `segment ${hit}`);
+    const must = r.map.points.filter((p) => p.kind === INTRO_KIND.PORTAL || p.kind === INTRO_KIND.CORE
+      || (id === 'district7_tdm' && (p.kind === INTRO_KIND.BUNKER || p.kind === INTRO_KIND.ENEMY_BUNKER)));
+    const seen = must.map((p) => ({ p, sec: routeInViewSeconds(route, p.x, p.ground, p.z, ARENA_VIEW.fovDeg, RDY_ASPECT) }));
+    const bad = seen.filter((v) => v.sec < ARENA_INTRO.minInViewSeconds);
+    check(must.length > 0 && bad.length === 0, `C79 intro route ${id}: every portal / the building (TDM: bunkers) in view >= ${ARENA_INTRO.minInViewSeconds} s`,
+      `${seen.map((v) => `${v.p.kind} ${v.sec.toFixed(1)} s`).join(', ')}${bad.length ? ` - too short: ${bad.length}` : ''}`);
+  }
+  // a missing place is left out: no guard posts / bunkers -> still a route (Defense without last lines)
+  const bare = { ...data.forefield, guardPosts: [] };
+  delete bare.bunkers;   // the mechs start on coopSpawns then
+  let ok = false, info = '';
+  try {
+    const s = defenseSim('c79-bare', { allies: 0, brains: false, auto: false, patch: isolated, arena: bare });
+    const map = buildMapPoints(s.world, { portalOrder: s.defense.portalOrder, mechs: 1, team: 0 });
+    const p = s.player;
+    const route = buildIntroRoute(s.world, map, { x: p.x, y: MECH_SHAPE.eyeHeight, z: p.z, yaw: p.legYaw }, {});
+    ok = !!route && route.n > 1 && !map.points.some((q) => q.kind === INTRO_KIND.LAST_LINE || q.kind === INTRO_KIND.BUNKER);
+    info = `${map.points.length} places, ${route?.stops.length ?? 0} stops`;
+  } catch (e) { info = String(e?.message ?? e); }
+  check(ok, 'C79 intro route: places without data are left out (forefield without guard posts / bunkers)', info);
+}
+
 async function main() {
   const load = async (p) => (await fetch(p)).json();
   const balance = await load('../data/balance.json');
@@ -3099,6 +4189,7 @@ async function main() {
   data.maps = {};                                                   // block C29a: every map of duel / FFA
   for (const id of new Set([...modeArenas(balance, 'duel'), ...modeArenas(balance, 'ffa')])) data.maps[id] = await load(`../data/arenas/${id}.json`);
   data.vault = data.maps.vault ?? await load('../data/arenas/vault.json');   // block C53: the bunker with a ceiling
+  data.tdm = await load('../data/arenas/district7_tdm.json');       // block C79: intro route on a TDM map
 
   const a = run(balance, 12345);
   const b = run(balance, 12345);
@@ -3180,7 +4271,11 @@ async function main() {
   magazineRefillChecks();   // block C54
   defenseChecks();   // block C24
   forefieldChecks();   // block C36
+  forefieldV2Checks();   // block C75
   serviceChecks();     // block C60
+  buildChecks();       // block C74
+  upgradeChecks();     // block C78
+  introReadyChecks();  // block C79
   weakSpotChecks();    // block C61
   restartChecks();    // block C45
   ceilingChecks();     // block C53

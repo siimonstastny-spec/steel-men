@@ -76,6 +76,10 @@ export const COCKPIT_SCREENS = {
   heatColumnBottom: 0.2,
   triTop: 0.03,              // triangle square: from this share of the height ...
   triSize: 0.72,             // ... this share of the height (the percentages go below it)
+  // [C81] corner icons (src/view/cockpit/energyIcons.js: shield / arm / leg at corners a / b / c), shares of the screen
+  // height: icon size, gap from the corner, stroke (share of the icon size), direction from the corner per corner
+  // (degrees counterclockwise from the right): shield above the apex, weapons left of b, move right of c
+  triIcon: { size: 0.1, gap: 0.025, line: 0.1, deg: [90, 180, 0] },
   barHeight: 0.07,
   schematicTop: 0.3,         // mid screen: shield bar on top, the schematic below
   schematicPad: 0.08,
@@ -519,6 +523,8 @@ export const COCKPIT_MASK_SCREENS = {
   triNameShare: 0.6,             // tri screen rows: name / value widths (shares of the column right of the triangle)
   triValueShare: 0.4,
   triGapShare: 0.06,             // [C46] room between the name and the percent (share of that column; "Zbraně 33 %")
+  // [C81] corner icons as COCKPIT_SCREENS.triIcon; the rows sit right of the triangle, so weapons / move go under b / c
+  triIcon: { size: 0.12, gap: 0.02, line: 0.1, deg: [90, -90, -90] },
   heatSplit: 0.55,             // heat screen: heat part width with a lock weapon (the lock row takes the rest)
   heatBarScale: 1.6,             // heat / lock bar height vs. barHeight
   heatMarkOverPx: 2,             // recovery mark reaches this far over / under the bar (atlas px)
@@ -560,7 +566,12 @@ export const COCKPIT_GLASS = {
     avoidRemeasure: 3 },
   // heat (left, hot colour) and shield (right, glow colour): curved rail + 8 segments from the bottom up
   heat: { xW: 0.1, bulgeW: 0.025, segOffW: 0.01, top: 330, bottom: 640, segX: 4, segW: 26, segH: 20, segStep: 34, segBottom: 600, segs: 8, labelY: 675 },
-  energyTri: { xW: 0.2, y: 585, size: 90, labelY: 650, knob: 0.1, dot: 0.07, hitPad: 0.3 },
+  energyTri: { xW: 0.2, y: 585, size: 90, labelY: 650, knob: 0.1, dot: 0.07, hitPad: 0.3,
+    // [C81] corner icons: size (units, grows with the text factor like the labels), gap from the corner (clears the
+    // knob), direction from the corner (degrees counterclockwise from the right; a = shield, b = weapons, c = move)
+    icon: { size: 22, gap: 10, deg: [90, 180, 0] } },
+  // [C81] corner icon strokes of every glass variant (energyIcons.js): line / dark rim per side as shares of the icon size
+  energyIcon: { line: 0.1, rim: 0.08 },
   sonar: { xW: 0.8, y: 575, r: 70, inner: 0.55, ring1: 1.18, ring2: 1.36, dot: 0.08, missileDot: 0.05, dash: [4, 6], dimAlpha: 0.45 },
   schematic: { xW: 0.8, dxC: -125, y: 585, size: 80 },
   weapons: { y: 795, dxW: 0.14, barW: 90, barH: 5, barGap: 12 },
@@ -595,6 +606,18 @@ export const COCKPIT_GLASS = {
  * left = legs health, right = ready missiles (no missile weapon: one dot per weapon arm, lit when ready).
  * Angles of the dot arc in turns of PI from the right, clockwise (the drawing's 1.15 .. 1.85 = over the top).
  */
+/**
+ * [C81 B] Corner icons on the 3D energy element of the capsule / shield / heavy consoles (CockpitConsole.addEnergyIcons):
+ * one texture of three cells (shield, weapons, move; src/view/cockpit/energyIcons.js) per console, white strokes with
+ * a dark rim, tinted by the console's energyIcon.color. texPx = one cell's side (canvas px), fill = icon share of the
+ * cell, line / rim = stroke / rim per side (shares of the icon), opacity at full screen power (fades with it, powerOff).
+ */
+export const COCKPIT_ENERGY_ICONS = { texPx: 128, fill: 0.84, line: 0.1, rim: 0.07, rimColor: 'rgba(0, 0, 0, 0.6)',
+  opacity: 0.95,
+  // [C81 B QA] an icon's lower edge stays this share of the view height above the bottom edge (NDC -0.95; the 3D
+  // elements sit at the edge: icons below them moved up, CockpitConsole.liftEnergyIcons)
+  bottomShare: 0.03 };
+
 export const COCKPIT_RINGS = {
   fillAlpha: 0.08,
   innerFillAlpha: 0.14,
@@ -699,6 +722,10 @@ export const COCKPIT_CAPSULE = {
   coreHit: 0.085,
   coreTri: 0.42,                 // triangle corners at this share of the hit square's side from its centre
   coreArcDeg: [25, -95, 145],    // ring centres (deg, counterclockwise from the right): shield, weapons, move
+  // [C81 B] corner icons on the 3D core (COCKPIT_ENERGY_ICONS): size / gap past the rings / lift in front of them (u),
+  // direction from the core centre per corner (shield, weapons, move), tint (the Venus glass light). [C81 B QA] weapons
+  // not down at its ring (-95): the core sits at the screen's bottom edge (verify-c81-c82 V1) - beside it on the right
+  energyIcon: { size: 0.03, gap: 0.006, lift: 0.002, deg: [25, -5, 145], color: '#e4c2ff' },
   coreFullShare: 0.6,
   coreRingMin: 0.15,             // a ring at share 0 keeps this share of its glow
   corePulseHz: 0.8,
@@ -778,6 +805,9 @@ export const COCKPIT_GLASS_VENUS = {
   shieldSegs: 3,
   core: { xW: 0.2, dxC: -78, y: 585, r: 48, orb: 0.55, width: 0.16, arcHalf: 54, arcDeg: [26, -94, 146], labelY: 665,
     labelSize: 17, hitPad: 0.3, tri: 1, knob: 0.12, fullShare: 0.6,   // tri: drag corners (x r) at the arc centres
+    // [C81] corner icons outside the arcs: gap from the arcs' outer edge, direction from the core centre (weapons not
+    // straight down at its arc centre -94: "ENERGIE" is there; -140 is still inside its arc's span -148 .. -40)
+    icon: { size: 22, gap: 4, deg: [26, -140, 146] },
     // orb: radial gradient, focus offset / radius in shares of the orb radius, stops (light / glow = the palette's)
     orbFocus: [-0.16, -0.24], orbRadius: 1.2, orbStops: [0, 0.3, 0.72, 1], orbInner: '#ffffff', orbOuter: '#3b1660' },
   // value / unit sizes and the unit offset are shares of r; valueDy = drawing units under the centre (baseline)
@@ -882,6 +912,9 @@ export const COCKPIT_SHIELD = {
   coreHit: 0.085,
   coreTri: 0.42,
   coreArcDeg: [90, -30, 210],    // drag corners (deg, counterclockwise from the right): shield, weapons, move
+  // [C81 B] corner icons past the beams (as COCKPIT_CAPSULE.energyIcon; tint = the Mercury glass light)
+  // [C81 B QA] weapons / move to the sides (-5 / 185), not down along the beams: the prism sits at the bottom edge
+  energyIcon: { size: 0.03, gap: 0.006, lift: 0.002, deg: [90, -5, 185], color: '#ffe39a' },
   coreFullShare: 0.6,
   coreBeamMin: 0.15,             // a beam at share 0 keeps this share of its glow
   sensorPulseHz: 0.8,
@@ -946,7 +979,9 @@ export const COCKPIT_GLASS_MERCURY = {
   heat: { xW: 0.07, w: 64, h: 12, slant: 8, top: 300, step: 27, segs: 9, labelDx: 28, labelY: 560 },
   shieldSegs: 9,
   prism: { xW: 0.2, dxC: -80, y: 592, s: 46, fillAlpha: 0.12, line: 3, beam: 3, centre: 9, knob: 8, fullShare: 0.6,
-    labelY: 665, labelSize: 17, hitPad: 0.35 },
+    labelY: 665, labelSize: 17, hitPad: 0.35,
+    // [C81] corner icons as COCKPIT_GLASS.energyTri.icon; weapons (b, right down) steeply down: the speed ladder is right
+    icon: { size: 20, gap: 9, deg: [90, -60, -150] } },
   speed: { xW: 0.2, dxC: -10, y: 610, w: 150, n: 10, h: 10, width: 4, textDy: 20, textSize: 22 },
   kmhPerMs: 3.6,
   armor: { xW: 0.8, dxC: -90, y: 572, size: 100, fillAlpha: 0.35, labelDy: 72, labelSize: 17 },
@@ -1067,6 +1102,9 @@ export const COCKPIT_HEAVY = {
   coreHit: 0.07,
   coreTri: 0.42,
   coreArcDeg: [90, -30, 210],    // drag corners (deg, counterclockwise from the right): shield, weapons, move
+  // [C81 B] corner icons past the segments (as COCKPIT_CAPSULE.energyIcon; tint = the Mars glass light)
+  // [C81 B QA] weapons / move to the sides (-5 / 185), not down: the triangle sits at the bottom edge
+  energyIcon: { size: 0.026, gap: 0.005, lift: 0.002, deg: [90, -5, 185], color: '#ffb4a2' },
   coreFullShare: 0.6,
   coreSegMin: 0.15,              // a segment at share 0 keeps this share of its glow
   triggersWithFireButtons: true,
@@ -1136,7 +1174,9 @@ export const COCKPIT_GLASS_MARS = {
   heat: { xW: 0.07, w: 40, h: 20, step: 26, top: 330, segs: 9, labelDx: 20, labelY: 590 },
   shieldSegs: 9,
   tri: { xW: 0.2, dxC: -84, y: 592, s: 44, fillAlpha: 0.12, line: 4, rivet: 10, knob: 9, dot: 6, labelY: 665, labelSize: 17,
-    hitPad: 0.35 },
+    hitPad: 0.35,
+    // [C81] corner icons as COCKPIT_GLASS.energyTri.icon; b = weapons right down, c = move left down (radial)
+    icon: { size: 22, gap: 11, deg: [90, -30, -150] } },
   speed: { xW: 0.2, dxC: 46, y: 590, r: 50, ticks: 9, from: 135, sweep: 270, tickIn: 0.78, tickOut: 0.92, redFrom: 7,
     needle: 0.75, hub: 5, tickWidth: 3, needleWidth: 4, ringWidth: 5, valueDy: 0.55, valueSize: 13 },
   kmhPerMs: 3.6,

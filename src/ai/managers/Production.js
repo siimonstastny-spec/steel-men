@@ -1078,7 +1078,7 @@ function abilityBoost(w, parts, classes, scale = null) {
       for (const a of p.abilities ?? []) {
         const e = table[a.type];
         if (!e || (e.needsClass && !classes.includes(e.needsClass))) continue;
-        k += e.value * (a.chance ?? 1) * (scale?.[a.type] ?? 1); // [A10-tech] score.abilityShare
+        k += e.value * abilityMagnitude(a, e.stat) * (scale?.[a.type] ?? 1); // [A10-tech] score.abilityShare
       }
     }
     if (moves && p.kind === 'legs') {
@@ -1087,4 +1087,16 @@ function abilityBoost(w, parts, classes, scale = null) {
     }
   }
   return k;
+}
+
+/**
+ * [AB1-W1] Size of an ability for its armies.json score entry: `stat` names the ability field (capacity of a shield,
+ * hpPerSecond of a regen, value of an evasion); 'reduction' = 1 − mean of a guard's damageTaken (physical, energy);
+ * no `stat` = the ability's chance, 1 when it has none (A16 rule: deflect chance, charge 1).
+ */
+function abilityMagnitude(a, stat) {
+  if (!stat) return a.chance ?? 1;
+  if (stat === 'reduction') return 1 - ((a.damageTaken?.physical ?? 1) + (a.damageTaken?.energy ?? 1)) / 2;
+  const v = a[stat];
+  return typeof v === 'number' ? v : 0;
 }

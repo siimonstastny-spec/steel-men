@@ -3,14 +3,25 @@
 // pilot's mech wearing it (WorkshopPreview, the same as the workshop). A free item is acquired with Get (the same path a purchase
 // will take); premium items show their price and a disabled Soon. Cosmetics belong to the device (both pilots); they are put on in
 // the workshop (hangar -> workshop, row Cosmetics). Looks only.
+// [C87] Tab Portraits: the cosmetic pilot portraits (data/portraits.json set cosmetic) with the same Get / Owned / Soon rules and
+// the same ownership (profile.cosmetics.owned); an owned one can be put on the active pilot at once ("Use for my pilot").
+// [C91] The Portraits tab also lists the portraits earned in the campaign (set campaign): locked "Campaign: <chapter>" until
+// profile.campaign.rewards holds them (never sold), then owned and usable like the others.
 // Rendered into [data-screen="cosmetics"]; own click handler by delegation (data-cs attributes).
 //
 //   const shop = new CosmeticsScreen(sectionEl, { navigate });  shop.open(); shop.close(); shop.attach(el); shop.dispose();
 import { COSMETICS_UI } from '../config/cosmetics.js';
 import { MECH_PREVIEW } from '../config/loadout.js';
-import { getActivePilot, getCosmetics, getProgress, onCosmeticsChange, updateCosmetics } from '../core/Profile.js';
+import { getActivePilot, getCosmetics, getPilotPortrait, getPilots, getProgress, onCosmeticsChange, setPilotPortrait, updateCosmetics } from '../core/Profile.js';
+import { getCampaign, onCampaignChange } from '../core/Profile.js';   // [C91] portraits earned in the campaign
+import { isCampaignPortrait } from '../portraits/catalog.js';
+import { portraitLockText } from '../portraits/html.js';
 import { getCosmetic, usedCosmeticSlots } from '../cosmetics/catalog.js';
-import { SHOP_STATE, acquireCosmetic, shopEntries } from '../cosmetics/shop.js';
+import { SHOP_STATE, acquireCosmetic, acquirePortrait, portraitShopEntries, shopEntries } from '../cosmetics/shop.js';   // [C87] portraits
+import { PORTRAIT_UI } from '../config/portraits.js';
+import { getPortrait } from '../portraits/catalog.js';
+import { loadPortraitCatalog } from '../portraits/data.js';
+import { portraitFaceHtml, portraitName } from '../portraits/html.js';
 import { cleanCosmeticsShape } from '../cosmetics/shape.js';
 import { summarize } from '../loadout/loadout.js';
 import { t } from '../i18n/i18n.js';
@@ -31,6 +42,8 @@ export class CosmeticsScreen {
     this.slot = COSMETICS_UI.filterAll;
     this.onlyFaction = false;
     this.sel = null;              // selected item id (preview)
+    this.selPortrait = null;      // [C87] selected portrait id (Portraits tab)
+    this.portraits = null;        // [C87] portrait catalog (src/portraits/data.js)
     this.message = '';
     this.messageKind = '';
     this.messageTimer = 0;
@@ -58,7 +71,12 @@ export class CosmeticsScreen {
     this.error = '';
     this.message = '';
     this.offCosmetics ??= onCosmeticsChange(() => { if (this.isOpen) this.#fill(); });
+    this.offCampaign ??= onCampaignChange(() => { if (this.isOpen) this.#fill(); });   // [C91] a reward earned (debug / import)
     this.#build();
+    loadPortraitCatalog().then((cat) => {   // [C87] the Portraits tab
+      this.portraits = cat;
+      if (this.isOpen) this.#fill();
+    });
     ensureHangarData().then((d) => {
       this.data = d;
       if (this.isOpen) this.#fill();
@@ -73,6 +91,8 @@ export class CosmeticsScreen {
     clearTimeout(this.messageTimer);
     this.offCosmetics?.();
     this.offCosmetics = null;
+    this.offCampaign?.();   // [C91]
+    this.offCampaign = null;
     this.preview?.dispose();
     this.preview = null;
   }
@@ -128,11 +148,16 @@ export class CosmeticsScreen {
       if (!this.error) this.#q('grid').innerHTML = `<p class="menu-muted">${t('hangar.loading')}</p>`;
       return;
     }
-    // slot filter: All + the slots that have items
+    // slot filter: All + the slots that have items; [C87] + Portraits when the data has cosmetic portraits
     const slots = usedCosmeticSlots(cat);
-    if (this.slot !== COSMETICS_UI.filterAll && !slots.includes(this.slot)) this.slot = COSMETICS_UI.filterAll;
+    const portraitEntries = portraitShopEntries(this.portraits, getCosmetics(), { earned: getCampaign().rewards });   // [C91] + campaign portraits
+    const portraitTab = portraitEntries.length > 0;
+    if (this.slot !== COSMETICS_UI.filterAll && !slots.includes(this.slot) && !(portraitTab && this.slot === PORTRAIT_UI.shopTab)) this.slot = COSMETICS_UI.filterAll;
     const tab = (value, label) => `<button class="tab ${value === this.slot ? 'on' : ''}" role="tab" aria-selected="${value === this.slot}" data-cs-slot="${esc(value)}">${esc(label)}</button>`;
-    this.#q('slots').innerHTML = tab(COSMETICS_UI.filterAll, t('cosmetics.filter.all')) + slots.map((s) => tab(s, cosmeticSlotName(s))).join('');
+    this.#q('slots').innerHTML = tab(COSMETICS_UI.filterAll, t('cosmetics.filter.all')) + slots.map((s) => tab(s, cosmeticSlotName(s))).join('')
+      + (portraitTab ? tab(PORTRAIT_UI.shopTab, t('portrait.shopTab')) : '');
+    toggle.hidden = this.slot === PORTRAIT_UI.shopTab;   // [C87] portraits fit every faction
+    if (this.slot === PORTRAIT_UI.shopTab) { this.#fillPortraits(portraitEntries, d); return; }
     // cards
     const state = getCosmetics();
     const entries = shopEntries(cat, state, { slot: this.slot === COSMETICS_UI.filterAll ? null : this.slot, faction, onlyFaction: this.onlyFaction });
@@ -141,6 +166,59 @@ export class CosmeticsScreen {
       : entries.map((e) => this.#cardHtml(e, d)).join('');
     this.#fillDetail(entries.find((e) => e.item.id === this.sel) ?? null, d);
     this.#ensurePreview(entries.find((e) => e.item.id === this.sel) ?? null, d);
+  }
+
+  // ------------------------------------------------------------------------------------------------- [C87] portraits tab
+
+  /** Cards of the cosmetic portraits (face, name, price, Get / Owned / Soon); the detail shows the selected face large with
+   *  "Use for my pilot" once it is owned. The preview keeps the pilot's mech as it is. */
+  #fillPortraits(entries, d) {
+    if (!this.selPortrait || !entries.some((e) => e.item.id === this.selPortrait)) this.selPortrait = entries[0]?.item.id ?? null;
+    this.#q('grid').innerHTML = entries.map((e) => this.#portraitCardHtml(e)).join('');
+    const sel = entries.find((e) => e.item.id === this.selPortrait) ?? null;
+    const host = this.#q('detail');
+    if (!sel) host.innerHTML = '';
+    else {
+      const { item, state } = sel;
+      const slot = getPilots().active;
+      const mine = getActivePilot() && getPilotPortrait(slot) === item.id;
+      const use = state !== SHOP_STATE.OWNED || !getActivePilot() ? ''
+        : (mine ? `<div class="st-note up">${t('portrait.inUse')}</div>`
+          : `<button class="menu-btn primary" data-cs-use="${esc(item.id)}">${t('portrait.use')}</button>`);
+      host.innerHTML = `${portraitFaceHtml(item.id, { size: 'detail', cat: this.portraits })}<b>${esc(portraitName(item))}</b>
+        <small>${esc(t(isCampaignPortrait(item) ? 'portrait.campaign' : 'portrait.cosmetic'))} · ${esc(portraitLockText(item))}</small>${use}`;   // [C91]
+    }
+    this.#ensurePreview(null, d);
+  }
+
+  #portraitCardHtml({ item, state }) {
+    // [C91] a campaign portrait not earned yet: a lock tag, never a Get button
+    const action = state === SHOP_STATE.OWNED ? `<span class="cs-tag owned">${t('cosmetics.owned')}</span>`
+      : (state === SHOP_STATE.GET ? `<button class="menu-btn primary cs-get" data-cs-get-portrait="${esc(item.id)}">${t('cosmetics.get')}</button>`
+        : state === SHOP_STATE.CAMPAIGN ? `<span class="cs-tag campaign">${t('portrait.locked')}</span>`
+          : `<button class="menu-btn cs-soon" disabled>${t('cosmetics.soon')}</button>`);
+    const on = item.id === this.selPortrait;
+    return `<div class="cs-card ${on ? 'on' : ''}" data-cs-portrait="${esc(item.id)}" role="button" tabindex="0" aria-pressed="${on}">
+      ${portraitFaceHtml(item.id, { size: 'picker', cat: this.portraits })}
+      <span class="cs-card-name">${esc(portraitName(item))}</span>
+      <span class="cs-card-price">${esc(portraitLockText(item))}</span>
+      ${action}</div>`;
+  }
+
+  #acquirePortrait(id) {
+    const item = getPortrait(this.portraits, id);
+    if (!item) return;
+    this.selPortrait = id;
+    const r = updateCosmetics((draft) => acquirePortrait(draft, this.portraits, id));   // listeners re-draw the screen
+    this.#say(r.ok ? t('cosmetics.got', { item: portraitName(item) }) : t(`cosmetics.error.${r.code}`), r.ok ? 'up' : 'down');
+    this.#fill();
+  }
+
+  /** The active pilot wears the (owned) portrait from now on */
+  #usePortrait(id) {
+    const r = setPilotPortrait(getPilots().active, id);
+    this.#say(r.ok ? t('portrait.used', { name: portraitName(id) }) : t(`portrait.error.${r.code}`), r.ok ? 'up' : 'down');
+    this.#fill();
   }
 
   #cardHtml({ item, state, fits }, d) {
@@ -202,18 +280,30 @@ export class CosmeticsScreen {
     const btn = e.target.closest('button');
     if (btn?.disabled) return;
     if (btn?.dataset.csGet) { this.#acquire(btn.dataset.csGet); return; }
+    if (btn?.dataset.csGetPortrait) { this.#acquirePortrait(btn.dataset.csGetPortrait); return; }   // [C87]
+    if (btn?.dataset.csUse) { this.#usePortrait(btn.dataset.csUse); return; }
     if (btn?.dataset.csSlot) { this.slot = btn.dataset.csSlot; this.#fill(); return; }
     const cs = btn?.dataset.cs;
     if (cs === 'faction') { this.onlyFaction = !this.onlyFaction; this.#fill(); return; }
     if (cs === 'back') { this.navigate('home'); return; }
     if (cs === 'workshop') { this.navigate('workshop'); return; }
     const card = e.target.closest('[data-cs-item]');
-    if (card) { this.sel = card.dataset.csItem; this.#fill(); }
+    if (card) { this.sel = card.dataset.csItem; this.#fill(); return; }
+    const face = e.target.closest('[data-cs-portrait]');   // [C87]
+    if (face) { this.selPortrait = face.dataset.csPortrait; this.#fill(); }
   }
 
   /** Enter / Space on a focused card selects it (the cards are not buttons: a card holds its own Get button) */
   #onKey(e) {
     if (e.defaultPrevented || (e.code !== 'Enter' && e.code !== 'Space')) return;
+    const face = e.target?.dataset?.csPortrait ? e.target : null;   // [C87] a portrait card
+    if (face) {
+      e.preventDefault();
+      this.selPortrait = face.dataset.csPortrait;
+      this.#fill();
+      this.el.querySelector(`[data-cs-portrait="${CSS.escape(this.selPortrait)}"]`)?.focus();
+      return;
+    }
     const card = e.target?.dataset?.csItem ? e.target : null;
     if (!card) return;
     e.preventDefault();

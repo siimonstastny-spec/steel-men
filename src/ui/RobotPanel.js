@@ -2,7 +2,7 @@
 //   left column (arm / arm / crew boxes + EJECT buttons), hologram (5 masks tinted by --hud-neon, a missing part = no mask),
 //   right labels (crew, torso, right arm, left arm, legs). Layout numbers: config.js HUD_PANELS.robot, styles selection-panel.css.
 // Pure view: html(mech) returns the markup, onPointer(e) handles the EJECT buttons through the input command path.
-import { HUD_PANELS, TEAMS } from '../config.js';
+import { HUD_PANELS, TEAMS, SHIELD_FX } from '../config.js'; // [AB1-W2] SHIELD_FX: bar colours
 import { isLocal } from '../core/LocalPlayer.js';
 import { t } from '../i18n/i18n.js';
 import { avatarHtml } from './Avatar.js';
@@ -138,7 +138,7 @@ export class RobotPanel {
     const armor = p.stats.armor ?? {};
     const accuracy = p.weapons.map((w) => `${weaponName(w.def?.id)}: ${accuracyText(w)}`);
     const tip = [t('part.armor', { physical: armor.physical ?? 0, energy: armor.energy ?? 0 }), ...accuracy].join('\n');
-    const hp = `${esc(p.set)}${SEP}${Math.ceil(p.hp)}/${p.maxHp}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
+    const hp = `${esc(p.set)}${SEP}${Math.ceil(p.hp)}/${Math.round(p.maxHp)}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
       + ` ${slimBar(p.hp, p.maxHp)}`;
     return [hp, this.#detail(mech, slot, p), tip];
   }
@@ -160,13 +160,37 @@ export class RobotPanel {
       if (mech.hopAbility) parts.push(t('ability.hopRun'));
       // [A16] charge legs, photon deflector (any part), hover legs
       if (mech.chargeAbility) parts.push(t('ability.charge'));
-      if (mech.deflectChance?.() > 0) parts.push(t('ability.deflect'));
+      const deflect = mech.deflectChance?.() ?? 0;
+      if (deflect > 0) parts.push(t('ability.deflectPct', { chance: pct(deflect) })); // [AB1-W2] with the chance
       if (mech.stats?.mobility?.movementType === 'hover') parts.push(t('ability.hover'));
       if (mech.hasMixedWeapons) parts.push(t('unit.stance', { stance: t(mech.stance === 'melee' ? 'cmd.stanceMelee' : 'cmd.stanceRanged') }));
-      return esc(parts.join(SEP) || '–');
+      return esc(parts.join(SEP) || '–') + this.#shieldHtml(mech);
     }
     // arm: weapons with cooldown
     return esc(p.weapons.map(weaponState).join(SEP) || '–');
+  }
+
+  /** [AB1-W2] Shield bars, guard %, evasion %, self-repair of the whole mech (fields of docs/notes/ab1-api.md; missing = nothing) */
+  #shieldHtml(mech) {
+    let out = '';
+    if ((mech.shieldMax ?? 0) > 0) {
+      out += `${SEP}${esc(t('ability.shieldBar', { hp: Math.ceil(mech.shieldHp ?? 0), max: Math.round(mech.shieldMax) }))} `
+        + slimBar(mech.shieldHp ?? 0, mech.shieldMax, SHIELD_FX.panelBarColor);
+    }
+    if ((mech.areaShieldMax ?? 0) > 0) {
+      out += `${SEP}${esc(t('ability.areaShieldBar', { hp: Math.ceil(mech.areaShieldHp ?? 0), max: Math.round(mech.areaShieldMax) }))} `
+        + slimBar(mech.areaShieldHp ?? 0, mech.areaShieldMax, SHIELD_FX.panelAreaBarColor);
+    }
+    const g = mech.guardTaken;
+    if (g) {
+      const phys = pct(1 - g.physical), en = pct(1 - g.energy); // a type with 0 % is left out
+      if (phys > 0 && en > 0) out += `${SEP}${esc(t('ability.guardPct', { physical: phys, energy: en }))}`;
+      else if (en > 0) out += `${SEP}${esc(t('ability.guardPctEnergy', { energy: en }))}`;
+      else if (phys > 0) out += `${SEP}${esc(t('ability.guardPctPhysical', { physical: phys }))}`;
+    }
+    if ((mech.evasionBonus ?? 0) > 0) out += `${SEP}${esc(t('ability.evasionPct', { value: pct(mech.evasionBonus) }))}`;
+    if (mech.regenAbility) out += `${SEP}${esc(t(mech.regenActive ? 'ability.regenActive' : 'ability.regenIdle'))}`;
+    return out;
   }
 
   dispose() {

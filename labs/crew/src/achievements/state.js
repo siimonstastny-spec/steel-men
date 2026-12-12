@@ -2,7 +2,8 @@
 // { name: n } }. Owned by the device (like a Steam / Google account), resetting a pilot does not touch it. Pure: no DOM, no storage.
 // Only the shape is checked here (Profile.js load / transfer use it): ids unknown to the data stay (a newer game version may know
 // them), so a transfer code never loses anything. isoTime '' = unlocked at an unknown time.
-import { ACHIEVEMENT_LIMITS as L } from '../config/achievements.js';
+// [C90] Exception: ACHIEVEMENT_REMOVED_IDS (the achievements of the old missions, removed from the game for good) are dropped.
+import { ACHIEVEMENT_LIMITS as L, ACHIEVEMENT_REMOVED_IDS } from '../config/achievements.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -12,10 +13,23 @@ export const validUnlockTime = (v) => typeof v === 'string' && v.length <= L.max
 /** A saved counter value: a whole number 0..L.maxCount */
 const validCount = (v) => Number.isInteger(v) && v >= 0 && v <= L.maxCount;
 
+/** [C90] An achievement id removed from the game for good (its saved unlock is dropped) */
+export const removedAchievement = (id) => ACHIEVEMENT_REMOVED_IDS.includes(id);
+
 /**
- * profile.achievements made valid (a new object): unlocked = valid ids with a valid time (at most L.maxUnlocked), counters = valid
- * names with whole numbers 0..maxCount (anything else is dropped, never rounded: the transfer refuses data the cleaning changes).
- * Cleaning a cleaned state gives the same state.
+ * [C90] Copy of a saved / transferred achievements state without the removed ids (ACHIEVEMENT_REMOVED_IDS) - the migration of
+ * an old profile / transfer code; anything else stays as it is (Profile.js compares the rest against the cleaned state).
+ */
+export function withoutRemovedAchievements(data) {
+  if (!isObject(data) || !isObject(data.unlocked)) return data;
+  return { ...data, unlocked: Object.fromEntries(Object.entries(data.unlocked).filter(([id]) => !removedAchievement(id))) };
+}
+
+/**
+ * profile.achievements made valid (a new object): unlocked = valid ids with a valid time (at most L.maxUnlocked; [C90] removed
+ * ids dropped), counters = valid names with whole numbers 0..maxCount (anything else is dropped, never rounded: the transfer
+ * refuses data the cleaning changes - except the removed ids, see withoutRemovedAchievements). Cleaning a cleaned state gives
+ * the same state.
  */
 export function cleanAchievementsState(data) {
   const d = isObject(data) ? data : {};
@@ -24,7 +38,7 @@ export function cleanAchievementsState(data) {
   if (isObject(d.unlocked)) {
     for (const [id, at] of Object.entries(d.unlocked)) {
       if (n >= L.maxUnlocked) break;
-      if (L.idPattern.test(id) && validUnlockTime(at)) { unlocked[id] = at; n++; }
+      if (L.idPattern.test(id) && validUnlockTime(at) && !removedAchievement(id)) { unlocked[id] = at; n++; }
     }
   }
   const counters = {};

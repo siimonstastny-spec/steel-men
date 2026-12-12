@@ -12,10 +12,18 @@
 //     lockTarget: bool (lock button held; a press starts / cancels a lock, lock.js), lockIndex: mech index to lock
 //     (a tapped enemy) or -1 = the one nearest to the crosshair,
 //     energy: { shield, weapons, move } reactor split (any non-negative numbers, normalised; energy.js),
-//     service: bool (C60, Defense: button held; a press starts / ends the service at the building, service.js) }
+//     service: bool (C60, Defense: button held; a press starts / ends the service at the building, service.js),
+//     buildOp: BUILD_OP (C74, Defense: 0 none, 1 build, 2 cancel, 3 demolish, 4 repair - acts when it changes to a
+//     non-zero op, structures.js buildCommand), buildType (structure type index), buildX / buildZ (centre, m),
+//     buildRot (quarter turns 0..3), buildTarget (structure slot to demolish / repair),
+//     upgrade: C78, Defense: 0 none, 1.. = upgrade branch + 1 - buys its next level when it changes to non-zero, upgrades.js,
+//     ability1 / ability2: C85, torso / legs slot held (Q / E: the part's weapon, auxWeapons.js; C86 active abilities) }
 //   Trigger flags are named by MECH_SHAPE.mounts[].trigger (new mounts may add flags).
 // C60 service (mech.servicing, set only by service.js): the legs stand (no throttle / side step / sprint), the triggers
-// are ignored (no shot, blow or beam), legs and torso still turn on the spot.
+// are ignored (no shot, blow or beam), legs and torso still turn on the spot. C74 building / repairing (mech.work > 0,
+// set only by structures.js) does the same; a move command ends the work there before the body moves.
+// C85 stun (mech.stun s > 0, set only by auxWeapons.js - an EMP): no throttle / side step / sprint / turning, the torso
+// holds still, no shot; it runs down in stepMechBody (the client's prediction counts it the same way).
 // Out-of-range or non-numeric values are clamped / zeroed (a command may come from the network).
 // State keeps the torso as `twist` relative to the legs (world torso yaw = legYaw + twist).
 
@@ -23,21 +31,29 @@ import { angleDiff, approach, approachAngle, clamp, lerp, wrapAngle } from './ma
 import { pushCircleOutOfCircle, pushCircleOutOfRect } from './collision.js';
 import { EV } from './events.js';
 import { weaponHandler } from './weapons.js';
-import { checkHeat } from './heat.js';
+import { checkHeat, addShotHeat } from './heat.js';
 import { stepEnergy, ENERGY_SHARES } from './energy.js';
 import { stepLock, resetLock, LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
 import { collideBarriers } from './barriers.js';   // [C68]
+import { resetAbilities } from './abilities.js';   // [C83] passive part abilities: state of the pools
+import { createAuxSlots, resetAux } from './auxWeapons.js';   // [C85] torso / legs slot weapons, stun
+import { resetActive, activeCommand, stepActiveMove, stepVertical, stopActive, aboveObstacle, feetOf, ACT_MOVE }
+  from './activeAbilities.js';   // [C86] active abilities: jumps, charge, cloak; height over the ground (alt)
 
 export { torsoToWorld, eyePosition, aimDirection } from './aim.js';
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const EVEN = 1 / ENERGY_SHARES;
+const STUN_SNAP = 1e-6;   // C85: stun left within this of 0 counts as over (float sums of dt)
 
 /** A neutral command object (reuse one per source; fields are overwritten every tick) */
 export const createCommand = () => ({
   throttle: 0, turn: 0, strafe: 0, legsAlign: false, sprint: false, aimYaw: 0, aimPitch: 0,
   fireLeft: false, fireRight: false, centerTorso: false, lockTarget: false, lockIndex: -1, service: false,
+  buildOp: 0, buildType: 0, buildX: 0, buildZ: 0, buildRot: 0, buildTarget: -1,   // C74 (structures.js)
+  upgrade: 0,   // C78: Defense upgrade purchase, 0 none, 1.. = branch + 1 (upgrades.js upgradeCommand, an edge)
+  ability1: false, ability2: false,   // C85: torso / legs slot held (auxWeapons.js)
   energy: { shield: EVEN, weapons: EVEN, move: EVEN },
 });
 
@@ -47,6 +63,9 @@ export function clearCommand(cmd) {
   cmd.aimYaw = 0; cmd.aimPitch = 0;
   cmd.fireLeft = false; cmd.fireRight = false; cmd.centerTorso = false;
   cmd.lockTarget = false; cmd.lockIndex = -1; cmd.service = false;
+  cmd.buildOp = 0; cmd.buildType = 0; cmd.buildX = 0; cmd.buildZ = 0; cmd.buildRot = 0; cmd.buildTarget = -1;   // C74
+  cmd.upgrade = 0;   // C78
+  cmd.ability1 = false; cmd.ability2 = false;   // C85
   if (!cmd.energy) cmd.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
   cmd.energy.shield = EVEN; cmd.energy.weapons = EVEN; cmd.energy.move = EVEN;
 }
@@ -114,6 +133,12 @@ export function createMech(spawn, index) {
     energy: { shield: EVEN, weapons: EVEN, move: EVEN },
     moveSpeedFactor: 1, moveTurnFactor: 1, coolFactor: 1, fireRateFactor: 1, shieldRegenFactor: 1,
     shield: 0, shieldMax: 0, shieldDelay: 0, overload: -1,
+    // [C83] passive part abilities (abilities.js): personal part shield and the area shield this mech bears (pools in
+    // HP; *Max / *Regen / *Cap[kind] / areaShieldRadius derived from the living parts every tick), self-repair quiet
+    // time (s since the last hit or own shot, up to the regen delay) and whether it is repairing now
+    partShield: 0, partShieldMax: 0, partShieldRegen: 0, partShieldCap: new Float64Array(2),
+    areaShield: 0, areaShieldMax: 0, areaShieldRegen: 0, areaShieldRadius: 0, areaShieldCap: new Float64Array(2),
+    regenIdle: 0, regenOn: false, regenHitTick: -1,   // regenHitTick: tick of the last hit (stepAbilities: no idle time then)
     // target lock (lock.js)
     lockState: LOCK.NONE, lockTarget: -1, lockProgress: 0, lockLostTimer: 0, lockHeld: false,
     // round statistics of this mech (block C4b; sim.stats = mech 0's, plus ticks). Hits count every body / target hit,
@@ -138,7 +163,30 @@ export function createMech(spawn, index) {
     armsBreak: false,
     servicing: false,
     serviceHeld: false,
+    // block C74 (Defense, structures.js): work = WORK (0 none, 1 building, 2 repairing) - stands and does not fire like
+    // the service; workSlot = the structure it works on (-1 none); buildOpHeld = the command's buildOp last tick (edge)
+    work: 0,
+    workSlot: -1,
+    buildOpHeld: 0,
+    // block C85 (auxWeapons.js): torso / legs slot states (weapon, ammo per life, cooldown, running volley) and the
+    // EMP stun (s left; no movement, turning or shot)
+    aux: createAuxSlots(),
+    stun: 0,
+    // block C92 (campaign, set only by campaign.js; other modes keep these values): offstage = a unit not spawned yet
+    // (no collision, no target, hidden), invulnerable = a protected unit (damage.js, sides.js), neutral = a neutral side
+    // (sides.js), damageScale = x every hit on it (a boss's shield, training), minCoreShare = its core never drops below
+    // this share of its HP (training), campaignGroup = index of its group in the mission plan (-1 = none / the player)
+    offstage: false,
+    invulnerable: false,
+    neutral: false,
+    damageScale: 1,
+    minCoreShare: 0,
+    campaignGroup: -1,
+    followPlayer: false,   // [C92 QA] campaign ally: MechBrain keeps it near the player while it sees no enemy
   };
+  resetAbilities(m);   // [C83] full pools of the definition
+  resetAux(m);         // [C85] the definition's slot weapons, full ammo
+  resetActive(m);      // [C86] height over the ground (alt), no move / cloak running
   return m;
 }
 
@@ -196,9 +244,13 @@ export function resetMech(m, keepStats = false) {
   m.lastHitBy = -1;
   m.protect = 0;
   m.servicing = false; m.serviceHeld = false;   // C60: a respawn / new round ends any service
+  m.work = 0; m.workSlot = -1; m.buildOpHeld = 0;   // C74: structures.js ends the work first (its own bookkeeping)
   for (let i = 0; i < m.arms.length; i++) resetArm(m.arms[i]);
   resetLock(m);
   if (!keepStats) resetMechStats(m.stats);
+  resetAbilities(m);   // [C83] part / area shields full, no self-repair running (after the part HP: pools of living parts)
+  resetAux(m);         // [C85] slot weapons of the (current) definition, full ammo, no stun
+  resetActive(m);      // [C86] on the ground, no move / cloak (resetAux zeroed the slot cooldowns)
   updateFrames(m);   // energy / shield: energy.js resetEnergy (needs the world, called by ArenaSim.reset)
 }
 
@@ -214,9 +266,25 @@ export function nextLegSpeed(speed, throttle, sprinting, m, dt, mobility = 1) {
   return approach(speed, target, (speedingUp ? m.accel : m.brake) * dt);
 }
 
-/** Leg turn rate (rad/s) at a speed: slower when fast, x turnShare (damaged legs). Pure, shared with the prediction. */
+/**
+ * [C84] Pivot factor of the legs at a speed: def.pivotTurnFactor (hover legs 2; missing / invalid = 1) when standing,
+ * easing to 1 at walkSpeed (no jump: a hover mech turns fast on the spot, like any other mech once it walks). Factor 1 =
+ * exactly 1 (lerp(1, 1, k) = 1, the hash unchanged). Pure; multiplies both the command turn (legTurnRate) and the legs
+ * aligning to the torso (nextLegYaw, coordinator decision after review C83 / C84: the default strafeAlign control).
+ */
+export function pivotFactor(speed, m) {
+  const pivot = m.pivotTurnFactor > 0 ? m.pivotTurnFactor : 1;
+  if (pivot === 1) return 1;
+  return lerp(pivot, 1, m.walkSpeed > 0 ? clamp(Math.abs(speed) / m.walkSpeed, 0, 1) : 1);
+}
+
+/**
+ * Leg turn rate (rad/s) at a speed: slower when fast, x turnShare (damaged legs), x pivotFactor [C84]. Pure, shared
+ * with the prediction.
+ */
 export function legTurnRate(speed, m, turnShare = 1) {
-  return lerp(m.legTurnRate, m.legTurnRateAtSprint, clamp(Math.abs(speed) / m.sprintSpeed, 0, 1)) * turnShare;
+  const a = Math.abs(speed);
+  return lerp(m.legTurnRate, m.legTurnRateAtSprint, clamp(a / m.sprintSpeed, 0, 1)) * turnShare * pivotFactor(speed, m);
 }
 
 /** Side-step velocity after one step towards strafe x strafeSpeed (same accelerate / brake as the legs). Pure. */
@@ -227,12 +295,12 @@ export function nextStrafeSpeed(speed, strafe, m, dt, mobility = 1) {
 }
 
 /**
- * Legs yaw after one step: turned by the command, then (legsAlign) towards the torso's world yaw at legAlignRate.
- * Pure, shared with the client prediction (PlayerController.predictLegs).
+ * Legs yaw after one step: turned by the command, then (legsAlign) towards the torso's world yaw at legAlignRate
+ * x pivotFactor [C84]. Pure, shared with the client prediction (PlayerController.predictLegs).
  */
 export function nextLegYaw(legYaw, turn, legsAlign, torsoYaw, speed, m, turnShare, dt) {
   let yaw = wrapAngle(legYaw - turn * legTurnRate(speed, m, turnShare) * dt);
-  if (legsAlign) yaw = approachAngle(yaw, torsoYaw, m.legAlignRate * turnShare * dt);
+  if (legsAlign) yaw = approachAngle(yaw, torsoYaw, m.legAlignRate * turnShare * pivotFactor(speed, m) * dt);
   return yaw;
 }
 
@@ -262,46 +330,62 @@ export function stopBeams(sim, p) {
 export function stepMechBody(sim, p, cmd, dt) {
   const m = p.def;
   p.prevX = p.x; p.prevZ = p.z; p.prevLegYaw = p.legYaw; p.prevTwist = p.twist; p.prevPitch = p.pitch;
+  p.prevAlt = p.alt;   // C86
 
   const h = sim.world.heat;
   if (!p.alive) {
     // wreck: no motion; heat still bleeds off (nothing reads it, but the state stays tidy)
     p.speed = 0; p.sprinting = false; p.throttle = 0; p.turn = 0; p.strafeSpeed = 0; p.strafe = 0;
+    p.stun = 0;   // C85
+    if (p.actMove !== ACT_MOVE.NONE) stopActive(p);   // C86: a wreck in the air falls
+    if (p.alt > 0 || p.vy !== 0) stepVertical(sim, p, dt);
     stopBeams(sim, p);
     p.heat = Math.max(0, p.heat - h.dissipationPerSec * m.cooling * dt);
     return;
   }
 
   // C60: in the service the mech stands - throttle, side step and sprint are ignored, turning on the spot goes through
-  const standing = p.servicing === true;
+  // (C74: building / repairing the same)
+  // C85: a stunned mech (EMP) stands and does not turn either; the stun runs down here (host and client prediction)
+  const stunned = p.stun > 0;
+  if (stunned) { p.stun -= dt; if (p.stun <= STUN_SNAP) p.stun = 0; }
+  // C86: a running jump / charge (activeAbilities.js) moves the mech instead of its legs: no throttle, steering or sprint
+  const moving = p.actMove !== ACT_MOVE.NONE;
+  const standing = p.servicing === true || p.work > 0 || stunned || moving;
   const throttle = standing ? 0 : clamp(num(cmd.throttle), -1, 1);
-  const turn = clamp(num(cmd.turn), -1, 1);
+  const turn = stunned || moving ? 0 : clamp(num(cmd.turn), -1, 1);
   const strafe = standing ? 0 : clamp(num(cmd.strafe), -1, 1);
   p.throttle = throttle;
   p.turn = turn;
   p.strafe = strafe;
   p.sprinting = !standing && cmd.sprint === true && throttle > 0 && p.mobility > 0;
   stepEnergy(sim, p, cmd, dt);   // reactor split -> move / weapons / shield factors
+  activeCommand(sim, p, cmd, dt);   // C86: ability presses (Q / E), cooldowns, cloak time
 
-  // legs: speed towards the throttle target (accelerate / brake), turning slower at speed and with damaged legs;
-  // optional alignment towards the torso (held in the world, so aligning the legs does not move the view).
-  // The move energy scales speed and turning (legTurnShare / legSpeedShare: the client prediction uses the same).
-  const mobility = legSpeedShare(p);
-  p.speed = nextLegSpeed(p.speed, throttle, p.sprinting, m, dt, mobility);
-  p.strafeSpeed = nextStrafeSpeed(p.strafeSpeed, strafe, m, dt, mobility);
-  p.legYaw = nextLegYaw(p.legYaw, turn, cmd.legsAlign === true, p.legYaw + p.twist, p.speed, m, legTurnShare(p), dt);
-  const s = Math.sin(p.legYaw), c = Math.cos(p.legYaw);
-  p.x += (-s * p.speed + c * p.strafeSpeed) * dt;   // forward = (-sin, -cos), right = (cos, -sin)
-  p.z += (-c * p.speed - s * p.strafeSpeed) * dt;
-  collideBody(sim, p);
+  if (p.actMove !== ACT_MOVE.NONE) {
+    stepActiveMove(sim, p, dt);   // C86: along the jump / charge path (the legs keep their yaw)
+  } else {
+    // legs: speed towards the throttle target (accelerate / brake), turning slower at speed and with damaged legs;
+    // optional alignment towards the torso (held in the world, so aligning the legs does not move the view).
+    // The move energy scales speed and turning (legTurnShare / legSpeedShare: the client prediction uses the same).
+    const mobility = legSpeedShare(p);
+    p.speed = nextLegSpeed(p.speed, throttle, p.sprinting, m, dt, mobility);
+    p.strafeSpeed = nextStrafeSpeed(p.strafeSpeed, strafe, m, dt, mobility);
+    p.legYaw = nextLegYaw(p.legYaw, turn, cmd.legsAlign === true && !stunned && !moving, p.legYaw + p.twist, p.speed, m, legTurnShare(p), dt);
+    const s = Math.sin(p.legYaw), c = Math.cos(p.legYaw);
+    p.x += (-s * p.speed + c * p.strafeSpeed) * dt;   // forward = (-sin, -cos), right = (cos, -sin)
+    p.z += (-c * p.speed - s * p.strafeSpeed) * dt;
+    collideBody(sim, p);
+  }
+  if (p.actMove === ACT_MOVE.NONE && (p.alt > 0 || p.vy !== 0)) stepVertical(sim, p, dt);   // C86: on a roof / falling
 
   // torso: keeps its world direction while the legs turn under it (free counter-rotation), dragged along at the
   // ±twistMax limit; then turns towards the command's world aim at a limited rate
   const held = clamp(p.twist - angleDiff(p.prevLegYaw, p.legYaw), -m.twistMax, m.twistMax);
-  const twistTarget = cmd.centerTorso === true ? 0
+  const twistTarget = stunned ? held : cmd.centerTorso === true ? 0   // C85: a stunned torso holds still
     : clamp(angleDiff(p.legYaw, num(cmd.aimYaw)), -m.twistMax, m.twistMax);
   p.twist = approach(held, twistTarget, m.twistRate * dt);
-  p.pitch = approach(p.pitch, clamp(num(cmd.aimPitch), -m.pitchDown, m.pitchUp), m.pitchRate * dt);
+  if (!stunned) p.pitch = approach(p.pitch, clamp(num(cmd.aimPitch), -m.pitchDown, m.pitchUp), m.pitchRate * dt);
   updateFrames(p);
 
   // heat: dissipation (x the weapons energy's cooling x the torso's coolingFactor, C8), sprint load, overheat / recovery
@@ -311,12 +395,22 @@ export function stepMechBody(sim, p, cmd, dt) {
   checkHeat(sim, p);
 }
 
-function collideBody(sim, p) {
+/**
+ * Pushes a walking mech out of the world (obstacles, barriers, targets, mechs, heavy monsters, arena edge). C86: a mech
+ * off the ground (alt > 0: on a roof) skips the obstacles under its feet (+ activeAbilities stepHeight) and bodies at a
+ * very different height; on the ground (alt 0, every mech of a match without jumps) it is exactly the old collision.
+ */
+export function collideBody(sim, p) {
   const r = sim.rules.mech.radius;
   const arena = sim.world.arena;
   const obs = arena.obstacles;
+  const up = p.alt > 0;
+  const feet = up ? feetOf(arena, p) : 0;
+  const step = up && sim.world.act ? sim.world.act.stepHeight : 0;
+  const tall = sim.rules.mech.height;
   for (let i = 0; i < obs.length; i++) {
     const o = obs[i];
+    if (up && aboveObstacle(o, feet, step)) continue;   // C86: it stands on / above this top
     pushCircleOutOfRect(p, r, o.minX, o.minZ, o.maxX, o.maxZ);
   }
   if (arena.barriers) collideBarriers(arena, p, p.team, r);   // [C68] light barriers: the other team's mech cannot pass
@@ -330,7 +424,9 @@ function collideBody(sim, p) {
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
     // [C67] a mech riding its lift (arriving > 0) is still in the shaft: it pushes nobody
-    if (o !== p && !(o.arriving > 0)) pushCircleOutOfCircle(p, r, o.x, o.z, r);
+    if (o === p || o.arriving > 0 || o.offstage) continue;   // [C92] a campaign unit not spawned yet is not there
+    if ((up || o.alt > 0) && Math.abs(feetOf(arena, o) - (up ? feet : feetOf(arena, p))) > tall) continue;   // C86
+    pushCircleOutOfCircle(p, r, o.x, o.z, r);
   }
   // block C24: heavy monsters (brutes, bosses) push mechs aside; the others give way themselves (monsters.js)
   const pool = sim.monsters;
@@ -338,7 +434,7 @@ function collideBody(sim, p) {
     const list = pool.list;
     for (let i = 0; i < list.length; i++) {
       const mo = list[i];
-      if (mo.alive && mo.heavy) pushCircleOutOfCircle(p, r, mo.x, mo.z, mo.radius);
+      if (mo.alive && mo.heavy && !(up && feet > mo.height)) pushCircleOutOfCircle(p, r, mo.x, mo.z, mo.radius);   // C86
     }
   }
   const lim = arena.half - r;
@@ -409,13 +505,16 @@ export function stepMechWeapons(sim, p, cmd, dt) {
   const rules = sim.rules;
   let aimReady = false;
   stepLock(sim, p, cmd, dt);
+  // C60 service / C74 building or repairing: hands busy, no attack; C85 stunned (EMP): the same
+  // [C98 parley] holdFire: a campaign rival begs (campaign.js stepParley) - the player's weapons are blocked, like busy
+  const busy = p.servicing || p.work > 0 || p.stun > 0 || p.holdFire === true;
 
   for (let ai = 0; ai < p.arms.length; ai++) {
     const arm = p.arms[ai];
     const w = arm.weapon;
     if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off / broke
-    arm.trigger = arm.alive && !p.servicing && cmd[arm.mount.trigger] === true;   // C60: no attack in the service
-    if (p.servicing) { arm.raiseShot = false; arm.swingTimer = -1; }   // C60: a committed shot / blow is dropped
+    arm.trigger = arm.alive && !busy && cmd[arm.mount.trigger] === true;   // C60: no attack in the service
+    if (busy) { arm.raiseShot = false; arm.swingTimer = -1; }   // C60: a committed shot / blow is dropped
     if (!arm.alive) {   // a shot-off laser arm stops its beam, a pending blow is lost
       arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; restartRefill(arm);   // [C54]
       beamOff(sim, p, arm);
@@ -466,8 +565,7 @@ export function stepMechWeapons(sim, p, cmd, dt) {
       arm.cooldown += w.fireInterval / p.fireRateFactor;   // weapons energy: faster cycling
       shots++;
       arm.raiseShot = false;
-      p.heat += w.heatPerShot;
-      checkHeat(sim, p);
+      addShotHeat(sim, p, w.heatPerShot);   // [C78] x the Defense cooling upgrade (heat.js, the one place)
       if (w.magazine > 0 && --arm.ammo <= 0) {
         if (w.reloadTime > 0) {
           arm.ammo = 0;

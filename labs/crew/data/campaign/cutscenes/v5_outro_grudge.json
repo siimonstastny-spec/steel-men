@@ -1,0 +1,27 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C101, format src/view/campaign/cutsceneData.js; outline kap. 9a). V5 'Uzel' outro on node (440 x 440 m, tallest obstacle ~39 m), played after the won boss fight, before the menu asks choice 5 (kolar) and the ending: over the wreck in sector SHIELD (south-east), round the sector to the Node's centre, then up to the sky where the Protector's ship got away. The subtitles carry the ending of outline 9a: Kolar's data (the drill plans left on a ship hired through mercenary contracts), Kowacz admits he took that contract and offers a seat (towards Jupiter), Mion offers a place in the Venusian guard. units 'm'. Every key far above the obstacles. [C101 + docs/campaign/kowacz-parley.md] GRUDGE variant: the same flight, Kowacz's lines 4-5 differ - played when the player let him go neither in Z4 nor in W4 (he fought in V5 and ejected: now captured and wounded, he admits the contract out of spite). The mission script picks it (cutscenes.outro list with ifFlag).",
+  "version": 1,
+  "id": "v5_outro_grudge",
+  "arena": "node",
+  "units": "m",
+  "fov": 56,
+  "fadeIn": 1.0,
+  "fadeOut": 1.5,
+  "title": "campaign.mission.v5.name",
+  "sub": "campaign.chapter.venus.name",
+  "keys": [
+    { "t": 0,  "pos": [95, 60, 125],    "look": [60, 5, 40], "fov": 52 },
+    { "t": 9,  "pos": [145, 70, 20],    "look": [55, 8, 40] },
+    { "t": 18, "pos": [110, 82, -60],   "look": [0, 20, 0] },
+    { "t": 27, "pos": [40, 120, -140],  "look": [0, 70, -300], "fov": 58 },
+    { "t": 35, "pos": [0, 160, -120],   "look": [0, 150, -330], "fov": 62 }
+  ],
+  "subtitles": [
+    { "at": 1.0,  "speaker": "merc",   "key": "campaign.cutscene.v5_outro.1", "duration": 4.5 },
+    { "at": 6.0,  "speaker": "merc",   "key": "campaign.cutscene.v5_outro.2", "duration": 4.5 },
+    { "at": 11.0, "speaker": "merc",   "key": "campaign.cutscene.v5_outro.3", "duration": 6 },
+    { "at": 17.5, "speaker": "kowacz", "key": "campaign.cutscene.v5_outro_grudge.4", "duration": 5.5 },
+    { "at": 23.5, "speaker": "kowacz", "key": "campaign.cutscene.v5_outro_grudge.5", "duration": 4.5 },
+    { "at": 28.5, "speaker": "mion",   "key": "campaign.cutscene.v5_outro.6", "duration": 5.5 }
+  ]
+}

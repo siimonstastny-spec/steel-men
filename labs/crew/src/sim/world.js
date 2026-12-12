@@ -8,6 +8,7 @@ import { prepareDefense } from './defenseWorld.js';
 import { prepareSpawnZones } from './spawnZones.js';   // block C27
 import { preparePilotMods } from './pilot.js';           // block C16
 import { prepareBarriers } from './barriers.js';         // block C68
+import { prepareAbilities, damageKindOf } from './abilities.js';   // block C83
 
 /** Weapon type ids (projectile.kind, view tracer style); acid / plasma = monster projectiles (block C24) */
 export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5, acid: 6, plasma: 7 });
@@ -27,12 +28,15 @@ function prepareRefill(w, r) {
   return { refillStep: step, refillInterval: reloadTime * (step / magazine) / r.rateFactor, refillDelay: r.delaySeconds };
 }
 
-function prepareWeapon(id, w, raise = null, refill = null) {
+function prepareWeapon(id, w, raise = null, refill = null, kinds = null) {
   if (!w) throw new Error(`balance: unknown weapon "${id}"`);
   const speed = w.projectileSpeed ?? 0;
   const seconds = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
   return {
     ...prepareRefill(w, refill),        // [C54] refillStep, refillInterval, refillDelay (mech.js stepMagazineRefill)
+    // [C83] damage kind (DAMAGE_KIND): the weapon's own damageKind (workshop weapons: the RTS weapon's larger damage
+    // part, catalog.js), else balance.damage.kindByWeaponType[type], else physical
+    damageKind: damageKindOf(w.damageKind ?? kinds?.[w.type]),
     // [C13] arm raise (balance.armRaise): seconds from a lowered arm to the first shot; melee wind-up per blow
     raiseSeconds: seconds(w.raiseSeconds ?? raise?.raiseSeconds?.[w.type]),
     windupSeconds: seconds(w.windupSeconds ?? raise?.windupSeconds?.[w.type]),
@@ -158,6 +162,10 @@ function prepareMech(id, m, weapons, shape, damage) {
     legParts,
     corePart,
     mounts,
+    // block C83: passive part abilities (abilities.js; NO_ABILITIES when the entry has none)
+    abilities: prepareAbilities(m.abilities, { legParts, corePart, mountParts: mounts.map((mt) => mt.part) }),
+    // block C83: x leg turn rate on the spot (RTS PhotonJetLegs mobility.pivotTurnFactor; 1 = none). Used by block C84.
+    pivotTurnFactor: m.pivotTurnFactor > 0 && Number.isFinite(m.pivotTurnFactor) ? m.pivotTurnFactor : 1,
     hasArmShield,         // any mount with an arm shield (block C8, damage.js)
     bound,               // ground radius around the pivot that contains every part (broad phase of hit tests)
     maxHp,                // sum of part HP (HUD integrity)
@@ -219,7 +227,21 @@ function prepareDamage(d) {
     // arm shield cover (block C8): hits from within halfCone of the torso front turned side towards the shield's arm
     armShieldHalfCone: (d.armShieldHalfConeDeg ?? 0) * DEG_TO_RAD,
     armShieldSide: (d.armShieldSideDeg ?? 0) * DEG_TO_RAD,
+    // block C83 (abilities.js): damage kind name per weapon type (prepareWeapon), the kind of a monster projectile per
+    // WEAPON_KIND (monsters.js) and of a monster strike; evasion cap; extra life of a deflected projectile
+    kindByType: d.kindByWeaponType ?? null,
+    projectileKind: projectileKinds(d.kindByWeaponType),
+    monsterStrikeKind: damageKindOf(d.kindByWeaponType?.monsterStrike),
+    evasionMax: Number.isFinite(d.evasionMax) ? clamp(d.evasionMax, 0, 1) : 1,
+    reflectLifeMargin: Number.isFinite(d.reflectLifeMarginSec) && d.reflectLifeMarginSec > 0 ? d.reflectLifeMarginSec : 0,
   };
+}
+
+/** [C83] DAMAGE_KIND per WEAPON_KIND id (projectile.kind -> projectile.dmgKind of a monster shot) from the kind table */
+function projectileKinds(table) {
+  const out = new Uint8Array(Math.max(...Object.values(WEAPON_KIND)) + 1);
+  for (const [name, id] of Object.entries(WEAPON_KIND)) out[id] = damageKindOf(table?.[name]);
+  return out;
 }
 
 function prepareTargetKind(id, k, weapons, shapes) {
@@ -262,11 +284,11 @@ export const TEAM = Object.freeze({ NONE: -1, PLAYER: 0, HOSTILE: 1, MONSTERS: 6
  * match, bays turned from bunker space into the world (three.js rotation.y of the bunker), more bays than the mode's
  * maxTeamSize, bays of one bunker not overlapping. Returns [{ team, x, z, yaw, radius, bays: [{ x, z, yaw }], raw }]
  * indexed by team; raw = the data object (C68: barriers, model). Throws on an unusable arena.
+ * [C75] Also the defenders' bunker of a Defense arena (team 0 only, need = the round's mechs + 1, bayRadius from the
+ * data - Defense has no match.tdm): teams / need / defaultRadius are passed in.
  */
-function prepareBunkers(a, match, mode) {
+function prepareBunkers(a, teams, need, defaultRadius) {
   const list = Array.isArray(a.bunkers) ? a.bunkers : [];
-  const teams = match.teams;
-  const need = (mode?.maxTeamSize ?? 0) + 1;
   const out = new Array(teams).fill(null);
   for (const b of list) {
     if (!b || !Number.isInteger(b.team) || b.team < 0) throw new Error(`arena "${a.id}": bunker without a valid team`);
@@ -274,7 +296,8 @@ function prepareBunkers(a, match, mode) {
     if (out[b.team]) throw new Error(`arena "${a.id}": two bunkers of team ${b.team}`);
     const yaw = (b.yawDeg ?? 0) * DEG_TO_RAD;
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    const radius = Number.isFinite(b.bayRadius) && b.bayRadius > 0 ? b.bayRadius : match.tdm.bayRadius;
+    const radius = Number.isFinite(b.bayRadius) && b.bayRadius > 0 ? b.bayRadius : defaultRadius;
+    if (!(radius > 0)) throw new Error(`arena "${a.id}": bunker of team ${b.team} needs bayRadius`);
     const bays = (Array.isArray(b.bays) ? b.bays : []).map((p) => ({
       x: b.x + p.x * c + p.z * s,
       z: b.z - p.x * s + p.z * c,
@@ -304,11 +327,13 @@ function prepareBunkers(a, match, mode) {
  *   spawnZones (C27, null = points) } }
  */
 export function buildWorld(balance, a, match, rules) {
+  const damage = prepareDamage(balance.damage);   // [C83] first: the weapons take their damage kind from it
   const weapons = {};
-  for (const [id, w] of Object.entries(balance.weapons)) weapons[id] = prepareWeapon(id, w, balance.armRaise, balance.magazineRefill);
+  for (const [id, w] of Object.entries(balance.weapons)) {
+    weapons[id] = prepareWeapon(id, w, balance.armRaise, balance.magazineRefill, damage.kindByType);
+  }
   const targetKinds = {};
   for (const [id, k] of Object.entries(balance.targets)) targetKinds[id] = prepareTargetKind(id, k, weapons, rules.targets);
-  const damage = prepareDamage(balance.damage);
   const mechs = {};
   for (const [id, m] of Object.entries(balance.mechs)) mechs[id] = prepareMech(id, m, weapons, rules.mech, damage);
   const mechDef = (id) => {
@@ -361,9 +386,14 @@ export function buildWorld(balance, a, match, rules) {
   // block C27: spawn zones take precedence over the points in a duel (solo vs. bots), free for all and team match; the
   // targets mode and co-op (Defense: coopSpawns) keep their points. ArenaSim.reset draws the mechs into the zones
   // (spawnZones.js) and writes mechSpawns[i].x / z / yaw; until then they stand at the first zone's centre.
-  const spawnZones = !match.coop && !match.targets && !match.tdm ? prepareSpawnZones(a.spawnZones, half, rules) : null;
+  const spawnZones = !match.coop && !match.targets && !match.tdm && !match.campaign ? prepareSpawnZones(a.spawnZones, half, rules) : null;
   // [C67] team deathmatch: the team bunkers with their lift bays (reinforce.js); every mech starts in a bay
-  const bunkers = match.tdm ? prepareBunkers(a, match, balance.modes?.[match.mode]) : null;
+  // [C75] Defense: an arena with a bunker of team 0 = the defenders' bunker (defense.js: start and respawn by lift)
+  const bunkers = match.tdm
+    ? prepareBunkers(a, match.teams, (balance.modes?.[match.mode]?.maxTeamSize ?? 0) + 1, match.tdm.bayRadius)
+    : match.coop && Array.isArray(a.bunkers) && a.bunkers.some((b) => b?.team === 0)
+      ? prepareBunkers(a, 1, match.mechs.length + 1, NaN)
+      : null;
   // [C68] the bunkers' geometry (barriers.js): light barriers in the doorways, hangar roofs, the solid structure (walls,
   // berm, rails) joining the obstacles, and the ground of sunken floors and ramps. Deathmatch: the bunkers of the teams in
   // play (prepareBunkers); any other mode: every bunker of the arena data (the map looks the same)
@@ -378,7 +408,10 @@ export function buildWorld(balance, a, match, rules) {
   const enemySpawns = a.enemySpawns ?? [];
   for (const e of match.mechs) {
     let s;
-    if (bunkers) {   // [C67] placeholder in its team's bunker (bay = spawn index); reinforce.js assigns the real bay
+    if (match.campaign) {   // [C92] campaign: the script's point of every unit (the player: its own, else playerStart)
+      s = e.at ?? (e.team === TEAM.PLAYER ? a.playerStart : null);
+      if (!s) throw new Error(`arena "${a.id}": campaign mech without a start point`);
+    } else if (bunkers) {   // [C67] placeholder in its team's bunker (bay = spawn index); reinforce.js assigns the real bay
       const bay = bunkers[e.team].bays[e.spawn % bunkers[e.team].bays.length];
       s = { x: bay.x, z: bay.z, yawDeg: bay.yaw / DEG_TO_RAD };
     } else if (firstZone) {   // block C27: placeholder, the zone roll of ArenaSim.reset decides
@@ -401,7 +434,7 @@ export function buildWorld(balance, a, match, rules) {
     // team 0 / 1 = TEAM.PLAYER / TEAM.HOSTILE; a free-for-all mech keeps its own team (its index)
     // [C67] team deathmatch: team ids 0..teams-1 as they are (0 / 1 = TEAM.PLAYER / TEAM.HOSTILE)
     mechSpawns.push({ def: loadoutDef(e.mech, e.weapons),
-      team: match.ffa || match.tdm ? e.team : (e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE),
+      team: match.ffa || match.tdm || match.campaign ? e.team : (e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE),   // [C92] campaign: neutral bands 2..
       x: s.x, z: s.z, yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: e.ai === true });
   }
   // block C24, Defense: monster types, waves, portals, the flow field; the building joins the obstacles (last one)
@@ -432,7 +465,7 @@ export function buildWorld(balance, a, match, rules) {
       spawns,
       mechSpawns,
       spawnZones,         // block C27: prepared zones (spawnZones.js prepareSpawnZones), null = fixed spawn points
-      bunkers,            // [C67] prepared team bunkers (prepareBunkers), null outside the team deathmatch
+      bunkers,            // [C67] prepared team bunkers (prepareBunkers), null outside the team deathmatch; [C75] Defense: the defenders' bunker (team 0) when the arena has one
       barriers: barrierWorld.barriers,   // [C68] [{ minX..maxY, team, bunker }] light barriers (raycast.js, mech collision)
       roofs: barrierWorld.roofs,         // [C68] [{ minX..maxY, team }] hangar roof slabs (raycast.js only)
       grounds: barrierWorld.grounds,     // [C68] sunken floors + ramps (barriers.js groundAt / castGround), [] = flat

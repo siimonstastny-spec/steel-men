@@ -1,0 +1,97 @@
+{
+  "_comment": "STEEL MEN: Crew - mission W4 'Kova' (block C100, docs/campaign/OUTLINE.md kap. 5): anchorage plays the asteroid Kova in the belt, where Mercury builds a new base (zone 'base' on the open south-west plain; an enemy standing in it zoneEnemySeconds = lost). Raiders hired by the Red Fleet (Mars parts) attack: scouts at the start (effect 'patrols': choice 3 'hand_over' takes one - Kolar trusts the mercenary and shares his patrol reports), a wave from the east, two mobile artillery from the west (attack: they drive their route until they see a target), a wave from the north-east. After the hold the rest is cleared, then Jared Kowacz (rival, boss with a shield, again on the other side) comes from the east. Kowacz must live on to the finale. Parley (docs/campaign/kowacz-parley.md, C98): below 35 % he stops fighting and begs, the player's fire is blocked a moment, then the player decides - no hit = spared (his retreat to the south-east corner, out of sight), a hit = refused (he fights on and ejects below 20 %: the mech is destroyed, the pilot lives); the outcome is saved as the campaign flag kowaczW4. His mech depends on Z4: kowaczZ4 'refused' = the stronger group 'kowaczPlus' (heavier parts, shield 0.45), otherwise (spared or no flag) the usual group 'kowacz' (ifFlag '!refused'). The plea line differs when he was spared in Z4. Mercury garrison (allies, effect 'allies') and a protected drill truck (backdrop). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "w4",
+  "arena": "anchorage",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": -40, "z": 140, "yawDeg": 0 },
+  "zones": {
+    "base": { "x": -40, "z": 130, "w": 70, "d": 40 }
+  },
+  "routes": {
+    "westFlank": [{ "x": -200, "z": 30 }, { "x": -160, "z": 80 }, { "x": -140, "z": 125 }]
+  },
+  "groups": [
+    { "id": "garrison", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "W", "legs": "LaserShieldLegs.legs", "torso": "LaserGunsTorso.torso", "armL": "LaserShield.arm", "armR": "SniperLaser.arm" },
+      "points": [{ "x": -60, "z": 122, "yawDeg": 0 }, { "x": -20, "z": 122, "yawDeg": 0 }, { "x": -40, "z": 112, "yawDeg": 0 }] },
+    { "id": "drill", "side": "allies", "kind": "vehicle", "vehicle": "drillTruck", "faction": "X", "count": 1, "spawn": "start",
+      "protected": true, "ai": false,
+      "points": [{ "x": -85, "z": 140, "yawDeg": 0 }] },
+    { "id": "scouts", "side": "enemies", "effect": "patrols", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 20, "z": 200, "yawDeg": -90 }, { "x": 40, "z": 190, "yawDeg": -90 }, { "x": 60, "z": 200, "yawDeg": -90 }] },
+    { "id": "waveA", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 190, "z": 135, "yawDeg": 90 }, { "x": 200, "z": 150, "yawDeg": 90 }, { "x": 180, "z": 160, "yawDeg": 90 }, { "x": 205, "z": 128, "yawDeg": 90 }] },
+    { "id": "artillery", "side": "enemies", "kind": "vehicle", "vehicle": "mobileArtillery", "faction": "Y", "count": 2, "spawn": "trigger",
+      "behavior": "attack", "route": "westFlank",
+      "points": [{ "x": -200, "z": 30, "yawDeg": 180 }, { "x": -200, "z": 5, "yawDeg": 180 }] },
+    { "id": "waveB", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "JetHammer.arm" },
+      "points": [{ "x": 150, "z": 40, "yawDeg": 135 }, { "x": 170, "z": 40, "yawDeg": 135 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Howitzer.torso", "armL": "CarpetBomb.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 160, "z": 25, "yawDeg": 135 }] },
+    { "id": "kowacz", "side": "enemies", "character": "kowacz", "count": 1, "spawn": "trigger", "boss": true, "shield": 0.3,
+      "ifFlag": { "kowaczZ4": "!refused" },
+      "retreat": { "hp": 0.35, "x": 205, "z": 205, "seconds": 9 },
+      "parley": { "at": 0.35, "ejectAt": 0.2, "choice": "kowaczW4" },
+      "mech": { "faction": "Y", "mixed": true, "legs": "SprintLegs.legs", "torso": "BastionTorso.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "points": [{ "x": 170, "z": 128, "yawDeg": 90 }] },
+    { "id": "kowaczPlus", "side": "enemies", "character": "kowacz", "count": 1, "spawn": "trigger", "boss": true, "shield": 0.45,
+      "ifFlag": { "kowaczZ4": "refused" },
+      "retreat": { "hp": 0.35, "x": 205, "z": 205, "seconds": 9 },
+      "parley": { "at": 0.35, "ejectAt": 0.2, "choice": "kowaczW4" },
+      "mech": { "faction": "Y", "mixed": true, "legs": "HeavyShieldLegs.legs", "torso": "BastionTorso.torso", "armL": "HeavyRocketArm.arm", "armR": "IonHeavySword.arm" },
+      "points": [{ "x": 170, "z": 128, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "hold", "type": "defend", "zone": "base", "seconds": 170, "text": "campaign.goal.w4.hold", "brief": "defend", "start": true, "next": ["clear"] },
+    { "id": "clear", "type": "destroy", "groups": ["scouts", "waveA", "artillery", "waveB", "hardSquad"], "text": "campaign.goal.w4.clear", "brief": "defend", "next": ["duel"] },
+    { "id": "duel", "type": "boss", "groups": ["kowacz", "kowaczPlus"], "text": "campaign.goal.w4.duel", "brief": "defend", "next": ["report"] },
+    { "id": "report", "type": "survive", "seconds": 16, "text": "campaign.goal.w4.report", "brief": "defend" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.merc" }] },
+    { "on": { "type": "time", "s": 14 }, "do": [
+      { "type": "spawn", "group": "scouts" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.scouts" }] },
+    { "on": { "type": "time", "s": 40 }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.waveA" }] },
+    { "on": { "type": "time", "s": 58 }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.kowaczHello" }] },
+    { "on": { "type": "time", "s": 66 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.mercKowacz" }] },
+    { "on": { "type": "time", "s": 80 }, "do": [
+      { "type": "spawn", "group": "artillery" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.artillery" }] },
+    { "on": { "type": "time", "s": 120 }, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.waveB" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.clear" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "do": [
+      { "type": "spawn", "group": "kowacz" },
+      { "type": "spawn", "group": "kowaczPlus" },
+      { "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.duel" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "ifFlag": { "kowaczZ4": "refused" }, "delay": 3, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.newMech" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.mercDuel" }] },
+    { "on": { "type": "parley", "group": "kowacz" }, "ifFlag": { "kowaczZ4": "!spared" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.plea" }] },
+    { "on": { "type": "parley", "group": "kowacz" }, "ifFlag": { "kowaczZ4": "spared" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.pleaAgain" }] },
+    { "on": { "type": "parley", "group": "kowaczPlus" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.plea" }] },
+    { "on": { "type": "retreated", "group": "kowacz" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.retreat" }] },
+    { "on": { "type": "retreated", "group": "kowacz" }, "delay": 5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.letGo" }] },
+    { "on": { "type": "retreated", "group": "kowaczPlus" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.retreat" }] },
+    { "on": { "type": "retreated", "group": "kowaczPlus" }, "delay": 5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.letGo" }] },
+    { "on": { "type": "parley", "group": "kowacz", "outcome": "refused" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.refused" }] },
+    { "on": { "type": "parley", "group": "kowaczPlus", "outcome": "refused" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.refused" }] },
+    { "on": { "type": "parley", "group": "kowacz", "outcome": "ejected" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.ejected" }] },
+    { "on": { "type": "parley", "group": "kowacz", "outcome": "ejected" }, "delay": 4, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.mercEjected" }] },
+    { "on": { "type": "parley", "group": "kowaczPlus", "outcome": "ejected" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.w4.ejected" }] },
+    { "on": { "type": "parley", "group": "kowaczPlus", "outcome": "ejected" }, "delay": 4, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.mercEjected" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 2, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w4.done" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 10, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w4.mercDone" }] }
+  ]
+}

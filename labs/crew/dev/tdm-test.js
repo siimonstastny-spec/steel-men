@@ -340,7 +340,8 @@ function arenaChecks() {
 // ---- network: command field, snapshot section, start payload with every loadout
 
 function netChecks(catalog) {
-  check(NET_QUANT.version === PROTOCOL_BEFORE + 1, `protocol version +1 (${PROTOCOL_BEFORE} -> ${NET_QUANT.version})`);
+  // later blocks raise the version further (C79 = 19, C83 = 20): only check it moved past C67's
+  check(NET_QUANT.version >= PROTOCOL_BEFORE + 1, `protocol version >= C67 (${PROTOCOL_BEFORE + 1}, now ${NET_QUANT.version})`);
   const c = createNetCommand();
   c.loadoutChoice = 3;
   const d = createNetCommand();
@@ -458,7 +459,7 @@ async function balanceChecks() {
   check(duel.teamMatch && sides.join() === '3,3' && duel.mechs[0].ai === false && duel.mechs.slice(1).every((e) => e.ai),
     'free battle Elimination: 3 enemies -> 2 bot allies beside the player', sides.join());
   const mission = resolveMatch(data.balance, 'duel', { enemies: 3 });
-  check(mission.mechs.filter((e) => e.team === 0).length === 1, 'missions (no balanceTeams) keep the player alone');
+  check(mission.mechs.filter((e) => e.team === 0).length === 1, 'a session without balanceTeams keeps the player alone');
 }
 
 // ---- [C67] start by lift: one boot sequence, its shutter opens so that rideVisibleSeconds of the ride are left

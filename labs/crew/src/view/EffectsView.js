@@ -16,7 +16,17 @@
 import * as THREE from 'three';
 import { lerp } from '../sim/math.js';
 import { WEAPON_KIND } from '../sim/world.js';
-import { DEFENSE_FX } from '../config.js';
+import { DEFENSE_FX, AUX_FX, WEAPON_FX } from '../config.js';
+import { WeaponFx } from './fx/WeaponFx.js';
+
+// [C88] Weapon effects from the RTS GLB models (src/view/fx/WeaponFx.js, `weaponFx`): a mech projectile, an arm beam
+// drawn by it is not drawn as a box here; everything it does not draw (no effect entry, model still loading, effect
+// density minimal) keeps the look of before. ArenaView feeds it the events (flashes, impacts, EMP) and asks burstWith
+// for the sparks beside a GLB effect.
+
+// [C85 fix] Torso / legs slot weapons: ray traces (short-lived boxes in the laser colour of the side, one batch per
+// side) and the EMP ring (flat ring growing to the blast radius and fading, additive, one batch), AUX_FX; counts follow
+// the effect density like the sparks. ArenaView calls auxRay / empRing from the AUX_FIRE / EMP_BLAST events.
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
@@ -115,6 +125,32 @@ export class EffectsView {
 
     // [C25] Defense: monster projectiles, coloured particles, smoke
     this.defense = sim.world?.defense ? this.buildDefense(DEFENSE_FX, cap, effectScale) : null;
+
+    // [C85 fix] slot weapon ray traces (start, end, life, side) and EMP rings (centre, radius, life)
+    const A = AUX_FX;
+    this.auxCfg = A;
+    this.rayCap = Math.max(A.rayMin, Math.round(A.rayMax * effectScale));
+    this.rayPlayer = this.instanced(this.tracerGeo, this.laserPlayerMat, this.rayCap);
+    this.rayEnemy = this.instanced(this.tracerGeo, this.laserEnemyMat, this.rayCap);
+    this.rayPos = new Float32Array(this.rayCap * 6);
+    this.rayLife = new Float32Array(this.rayCap);
+    this.rayMine = new Uint8Array(this.rayCap);
+    this.rayCount = 0;
+    this.empCap = Math.max(A.empMin, Math.round(A.empMax * effectScale));
+    this.empGeo = new THREE.RingGeometry(1 - A.empRingWidth, 1, A.empSegments);
+    this.empGeo.rotateX(-Math.PI / 2);   // flat on the ground
+    this.empMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    this.empMesh = this.instanced(this.empGeo, this.empMat, this.empCap);
+    for (let i = 0; i < this.empCap; i++) this.empMesh.setColorAt(i, _c.setRGB(0, 0, 0));   // instanceColor before the first draw
+    this.empMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    this.empColor = new THREE.Color(A.empColor);
+    this.empPos = new Float32Array(this.empCap * 4);   // x, y, z, radius
+    this.empLife = new Float32Array(this.empCap);
+    this.empCount = 0;
+
+    // [C88] GLB weapon effects (loads the models only when the effect density draws them)
+    this.weaponFx = new WeaponFx(scene, sim);
 
     // own shots from the arm's barrel (block C10): mount of each side by the sign of its sim muzzle x
     this.ownOffsets = null;
@@ -294,6 +330,83 @@ export class EffectsView {
     if (d.smokeCount) { d.smoke.instanceMatrix.needsUpdate = true; d.smoke.instanceColor.needsUpdate = true; }
   }
 
+  /** [C85 fix] A slot ray's trace from (sx, sy, sz) to (ex, ey, ez); mine = the player's side (laser colour) */
+  auxRay(sx, sy, sz, ex, ey, ez, mine) {
+    if (this.rayCount >= this.rayCap) return;
+    const k = this.rayCount++;
+    const p = this.rayPos;
+    p[k * 6] = sx; p[k * 6 + 1] = sy; p[k * 6 + 2] = sz; p[k * 6 + 3] = ex; p[k * 6 + 4] = ey; p[k * 6 + 5] = ez;
+    this.rayLife[k] = this.auxCfg.raySeconds;
+    this.rayMine[k] = mine ? 1 : 0;
+  }
+
+  /** [C85 fix] An EMP blast's ring at (x, y, z) growing to `radius` m */
+  empRing(x, y, z, radius) {
+    if (this.empCount >= this.empCap || !(radius > 0)) return;
+    const k = this.empCount++;
+    const p = this.empPos;
+    p[k * 4] = x; p[k * 4 + 1] = y; p[k * 4 + 2] = z; p[k * 4 + 3] = radius;
+    this.empLife[k] = this.auxCfg.empSeconds;
+  }
+
+  /** [C85 fix] Ray traces and EMP rings of this frame (swap-remove of the dead ones, like the sparks) */
+  updateAux(dt) {
+    const A = this.auxCfg;
+    const rp = this.rayPos, rl = this.rayLife, rm = this.rayMine;
+    let i = 0, np = 0, ne = 0;
+    while (i < this.rayCount) {
+      rl[i] -= dt;
+      if (rl[i] <= 0) {
+        const last = --this.rayCount;
+        if (i !== last) {
+          for (let a = 0; a < 6; a++) rp[i * 6 + a] = rp[last * 6 + a];
+          rl[i] = rl[last]; rm[i] = rm[last];
+        }
+        continue;
+      }
+      const o = i * 6;
+      _d.set(rp[o + 3] - rp[o], rp[o + 4] - rp[o + 1], rp[o + 5] - rp[o + 2]);
+      const len = _d.length();
+      if (len > 0) {
+        _d.multiplyScalar(1 / len);
+        _p.set((rp[o] + rp[o + 3]) * 0.5, (rp[o + 1] + rp[o + 4]) * 0.5, (rp[o + 2] + rp[o + 5]) * 0.5);
+        _q.setFromUnitVectors(Z_AXIS, _d);
+        const w = A.rayWidth * Math.min(1, rl[i] / A.raySeconds);   // thins out as it fades
+        _s.set(w, w, len);
+        _m.compose(_p, _q, _s);
+        if (rm[i]) this.rayPlayer.setMatrixAt(np++, _m); else this.rayEnemy.setMatrixAt(ne++, _m);
+      }
+      i++;
+    }
+    this.rayPlayer.count = np;
+    this.rayEnemy.count = ne;
+    if (np) this.rayPlayer.instanceMatrix.needsUpdate = true;
+    if (ne) this.rayEnemy.instanceMatrix.needsUpdate = true;
+
+    const ep = this.empPos, el = this.empLife;
+    i = 0;
+    while (i < this.empCount) {
+      el[i] -= dt;
+      if (el[i] <= 0) {
+        const last = --this.empCount;
+        if (i !== last) {
+          for (let a = 0; a < 4; a++) ep[i * 4 + a] = ep[last * 4 + a];
+          el[i] = el[last];
+        }
+        continue;
+      }
+      const fade = el[i] / A.empSeconds;          // 1 at the blast .. 0
+      const r = ep[i * 4 + 3] * (1 - fade * fade); // grows fast, slows at the edge
+      _m.makeScale(r, 1, r);
+      _m.setPosition(ep[i * 4], ep[i * 4 + 1], ep[i * 4 + 2]);
+      this.empMesh.setMatrixAt(i, _m);
+      this.empMesh.setColorAt(i, _c.copy(this.empColor).multiplyScalar(fade));   // additive: black = invisible
+      i++;
+    }
+    this.empMesh.count = this.empCount;
+    if (this.empCount) { this.empMesh.instanceMatrix.needsUpdate = true; this.empMesh.instanceColor.needsUpdate = true; }
+  }
+
   /** n sparks at (x, y, z) (n is scaled by the effect density) */
   burst(x, y, z, n) {
     const c = this.cfg;
@@ -310,7 +423,18 @@ export class EffectsView {
     }
   }
 
+  /**
+   * [C88] Sparks beside an effect: n (as burst) when no GLB effect was drawn, n x WEAPON_FX.sparksWithGlb when it was
+   * (none when that share rounds to 0)
+   */
+  burstWith(x, y, z, n, glb) {
+    if (!glb) { this.burst(x, y, z, n); return; }
+    const k = Math.round(n * WEAPON_FX.sparksWithGlb);
+    if (k > 0) this.burst(x, y, z, k);
+  }
+
   clear() {
+    this.weaponFx.clear();   // [C88]
     this.sparkCount = 0;
     this.sparks.count = 0;
     this.playerTracers.count = 0;
@@ -320,6 +444,8 @@ export class EffectsView {
     this.playerBeams.count = 0;
     this.enemyBeams.count = 0;
     this.beamSparkAcc = 0;
+    this.rayCount = 0; this.rayPlayer.count = 0; this.rayEnemy.count = 0;   // [C85 fix]
+    this.empCount = 0; this.empMesh.count = 0;
     const d = this.defense;
     if (d) {
       d.acid.count = 0; d.plasma.count = 0;
@@ -329,10 +455,13 @@ export class EffectsView {
   }
 
   update(dt, alpha) {
+    this.weaponFx.begin(dt);   // [C88]
     this.updateTracers(alpha);
     this.updateBeams(dt);
     this.updateSparks(dt);
+    this.updateAux(dt);   // [C85 fix]
     if (this.defense) this.updateDefense(dt);
+    this.weaponFx.end();       // [C88] GLB items, flames, held beam flashes, clip pool
   }
 
   /** Laser beams of every mech (sim arm.beam* of the last tick) + sparks at the beam ends */
@@ -359,6 +488,11 @@ export class EffectsView {
         _d.set(a.beamX - bsx, a.beamY - bsy, a.beamZ - bsz);
         const len = _d.length();
         if (len <= 0) continue;
+        // [C88] GLB beam (+ held flash / impact): the sparks stay, the box not
+        if (this.weaponFx.armBeam(i, k, i === me, bsx, bsy, bsz, a.beamX, a.beamY, a.beamZ, a.beamHit >= 0)) {
+          if (sparks > 0 && a.beamHit >= 0) { this.burst(a.beamX, a.beamY, a.beamZ, sparks); sparked = true; }
+          continue;
+        }
         _d.multiplyScalar(1 / len);
         _p.set((bsx + a.beamX) * 0.5, (bsy + a.beamY) * 0.5, (bsz + a.beamZ) * 0.5);
         _q.setFromUnitVectors(Z_AXIS, _d);
@@ -401,6 +535,7 @@ export class EffectsView {
         _s.set(w, w, len);
         _m.compose(_p, _q, _s);
         if (acid) dfx.acid.setMatrixAt(na++, _m); else dfx.plasma.setMatrixAt(npl++, _m);
+        this.weaponFx.track(p);   // [C88 review V3] its hits: no mech weapon's GLB impact
         continue;
       }
       const missile = p.kind === WEAPON_KIND.missile;
@@ -418,6 +553,7 @@ export class EffectsView {
           x += off[o] * f; y += off[o + 1] * f; z += off[o + 2] * f;
         }
       }
+      if (this.weaponFx.projectile(p, x, y, z, _d.x, _d.y, _d.z, speed)) continue;   // [C88] GLB model (or flame: hidden)
       _p.set(x - _d.x * len * 0.5, y - _d.y * len * 0.5, z - _d.z * len * 0.5);
       _q.setFromUnitVectors(Z_AXIS, _d);
       _s.set(w, w, len);
@@ -475,12 +611,18 @@ export class EffectsView {
   }
 
   dispose() {
+    this.weaponFx.dispose();   // [C88] (the shared model library stays for the next arena)
     this.scene.remove(this.playerTracers, this.enemyTracers, this.sparks, this.playerMissiles, this.enemyMissiles,
       this.playerBeams, this.enemyBeams);
     this.playerTracers.dispose();
     this.enemyTracers.dispose();
     this.sparks.dispose();
     for (const m of [this.playerMissiles, this.enemyMissiles, this.playerBeams, this.enemyBeams]) m.dispose();
+    // [C85 fix] ray traces share tracerGeo and the laser materials (disposed here); the EMP ring has its own
+    this.scene.remove(this.rayPlayer, this.rayEnemy, this.empMesh);
+    for (const m of [this.rayPlayer, this.rayEnemy, this.empMesh]) m.dispose();
+    this.empGeo.dispose();
+    this.empMat.dispose();
     for (const m of [this.missilePlayerMat, this.missileEnemyMat, this.laserPlayerMat, this.laserEnemyMat]) m.dispose();
     this.tracerGeo.dispose();
     this.sparkGeo.dispose();

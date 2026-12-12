@@ -17,6 +17,9 @@ import { choiceDialog } from './ChoiceDialog.js';
 import { SettingsProfile } from './SettingsProfile.js';   // [C34] Profile tab: transfer code
 import { SettingsPanel as TesterSettingsPanel } from '../tester/SettingsPanel.js';   // [TM2] tester mode section of the Game tab
 import { ANNOUNCER_VOICES } from '../config.js';   // [C59] announcer voice options (Audio tab)
+import { SUBTITLE_SIZES } from '../config.js';     // [C93] campaign radio / cutscene subtitle sizes (Audio tab)
+import { ARENA_INTRO } from '../config.js';   // [C79] intro flyover modes (Game tab)
+import { introMode, setIntroMode } from '../view/IntroFlyover.js';   // [C79] device storage, applies at once (not the draft)
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -188,7 +191,17 @@ export class SettingsScreen {
         <select data-role="language">${I18N.languages.map((l) =>
           `<option value="${l}" ${l === lang ? 'selected' : ''}>${esc(I18N.names[l])}</option>`).join('')}</select></label>
       <p class="menu-muted small">${t('settings.game.profileNote')}</p>` : '';
-    return `${language}${show('hud') ? this.#hudSection() : ''}<div class="settings-tester" data-role="tester-panel"></div>`;   // [TM2] also over the arena
+    return `${language}${show('hud') ? this.#hudSection() : ''}${this.#introRow()}<div class="settings-tester" data-role="tester-panel"></div>`;   // [TM2] also over the arena
+  }
+
+  /** [C79] intro flyover of a Defense map: always / first time on the map / never (this device; applies at once) */
+  #introRow() {
+    const mode = introMode();
+    return `
+      <label class="setting-row"><span>${t('settings.game.intro')}</span>
+        <select data-role="intro-flyover">${ARENA_INTRO.modes.map((m) =>
+          `<option value="${m}" ${m === mode ? 'selected' : ''}>${esc(t(`settings.game.intro.${m}`))}</option>`).join('')}</select></label>
+      <p class="menu-muted small">${t('settings.game.intro.hint')}</p>`;
   }
 
   /** [C38] HUD section of the Game tab: level, size, crosshair shape (with a preview in the chosen colour) and colour */
@@ -282,6 +295,11 @@ export class SettingsScreen {
         <select data-path="audio.voice" data-type="string">${ANNOUNCER_VOICES.map((v) =>
           `<option value="${v}" ${v === a.voice ? 'selected' : ''}>${esc(t(`settings.audio.voice.${v}`))}</option>`).join('')}</select></label>
       <p class="menu-muted small">${t('settings.audio.voiceNote')}</p>
+      ${this.#check('audio.radio', t('settings.audio.radio'), a.radio)}
+      <label class="setting-row"><span>${t('settings.audio.subtitleSize')}</span>
+        <select data-path="audio.subtitleSize" data-type="string">${SUBTITLE_SIZES.map((v) =>
+          `<option value="${v}" ${v === a.subtitleSize ? 'selected' : ''}>${esc(t(`settings.audio.subtitleSize.${v}`))}</option>`).join('')}</select></label>
+      <p class="menu-muted small">${t('settings.audio.radioNote')}</p>
       <p class="menu-muted small">${t('settings.audio.note')}</p>
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-audio">${t('common.reset')}</button></div>`;
   }
@@ -382,6 +400,7 @@ export class SettingsScreen {
     if (target.dataset.role === 'language') { this.draft.set('language', target.value); this.#syncSave(); return; }
     if (target.dataset.role === 'gfx-adv') { this.#setAdvanced(target); this.render(); return; }
     if (target.dataset.role === 'fullscreen') { this.draft.fullscreen = target.checked; this.#syncSave(); return; }
+    if (target.dataset.role === 'intro-flyover') { setIntroMode(target.value); return; }   // [C79] outside the draft
     const { path, type } = target.dataset;
     if (!path) return;
     const value = type === 'boolean' ? target.checked : type === 'number' ? Number(target.value) : target.value.trim();

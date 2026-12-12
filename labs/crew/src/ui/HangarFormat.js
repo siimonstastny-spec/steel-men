@@ -1,5 +1,5 @@
-// STEEL MEN: Crew - text and HTML helpers shared by the hangar, missions and workshop screens (block C6).
-// All texts go through i18n t(key); a part / mission name without a key falls back to a readable form of its id
+// STEEL MEN: Crew - text and HTML helpers shared by the hangar and workshop screens (block C6; [C90] the missions screen is gone).
+// All texts go through i18n t(key); a part name without a key falls back to a readable form of its id
 // (GattlingGun -> Gattling Gun), so new RTS parts show up in the workshop before they are translated.
 import { WORKSHOP_UI, LOADOUT_IDS } from '../config.js';
 import { t } from '../i18n/i18n.js';
@@ -42,8 +42,6 @@ export function ellipsize(text, max) {
   return s.length <= max ? s : `${s.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
 }
 
-export const missionName = (m) => tr(`mission.${m.id}.name`, humanize(m.id));
-export const missionDesc = (m) => tr(`mission.${m.id}.desc`, '');
 export const factionName = (catalog, id) => tr(`loadout.faction.${id}`, catalog.factions[id]?.name ?? id);
 export const slotName = (slot) => t(`loadout.slot.${slot}`);
 /** [C15] Name of a part section (legs / torso / arm): the slot name, an arm = loadout.section.arm (fallback: humanized id) */

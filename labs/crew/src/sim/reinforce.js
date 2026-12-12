@@ -41,6 +41,8 @@ import { EV } from './events.js';
 import { createMech } from './mech.js';
 import { restoreMech } from './defense.js';   // the respawn shared with the Defense mode
 import { ARRIVAL } from './match.js';
+import { botActiveChoice } from './activeAbilities.js';   // [C86 review] bots keep their ability set on every choice
+import { botAuxChoice } from './auxWeapons.js';   // [C86 fix] ... and their C85 slot set
 
 /** sim.reinforce.state[i] */
 export const REINF = Object.freeze({ ACTIVE: 0, DOWN: 1, QUEUED: 2, ARRIVING: 3, OUT: 4 });
@@ -74,7 +76,9 @@ export function createReinforce(sim) {
     const d = [m.def];
     const a = [m.arms];
     for (let k = 1; k < ids.length; k++) {
-      const def = sim.world.mechs[ids[k]] ?? m.def;
+      // [C86 review] a bot's slot set (prepareAuxWorld variant, C85) / ability set (prepareActiveWorld variant) = m.def
+      // stays with it on every choice
+      const def = botActiveChoice(sim.world.act, m.def, botAuxChoice(m.def, sim.world.mechs[ids[k]] ?? m.def));
       d.push(def);
       a.push(createMech({ ...m.spawn, def }, i).arms);   // same body shape: only the arms differ
     }
@@ -389,9 +393,10 @@ export const loadoutChoiceNow = (sim, i) => (sim.reinforce ? sim.reinforce.choic
 
 /**
  * Is mech i on the field (view: draw it)? false = in a team deathmatch before its first ride of the round (it waits
- * below ground); a wreck or a riding mech counts as shown. Always true outside the team deathmatch.
+ * below ground); a wreck or a riding mech counts as shown. Always true outside the team deathmatch, except [C92] a
+ * campaign unit not spawned yet (mech.offstage, src/sim/campaign.js).
  */
-export const mechShown = (sim, i) => !sim.reinforce || sim.reinforce.shown[i] === 1;
+export const mechShown = (sim, i) => (!sim.reinforce || sim.reinforce.shown[i] === 1) && sim.mechs[i]?.offstage !== true;   // [C92] campaign units not spawned yet
 
 /**
  * Network mirror (NetMirror): puts mech i into the loadout the host reports (its prepared definition and arms). The

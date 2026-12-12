@@ -2,22 +2,29 @@
 // ctx.now). The data (data/achievements.json) names kinds of conditions only; this module never knows single achievements.
 //
 //   const data = cleanAchievements(raw)                         // -> { version, groups, counters, achievements, index, problems }
-//   applyRound(state, data, result, { mission?, now? })         // -> { state, unlocked: [id] }   after an arena visit
+//   applyRound(state, data, result, { now? })                   // -> { state, unlocked: [id] }   after an arena visit
 //   syncFromProfile(state, data, profile, { now? })             // -> { state, unlocked: [id] }   kind 'state' (retroactive)
-//   roundFacts(result, { mission? })                            // -> the facts conditions read (see ACHIEVEMENT_FACTS)
-//   profileValues(profile)                                      // -> { missionsDone, missionDone: Set, partsOwned, bestWave }
+//   roundFacts(result)                                          // -> the facts conditions read (see ACHIEVEMENT_FACTS)
+//   profileValues(profile)                                      // -> { partsOwned, bestWave, campaignChapter: Set ([C91]), campaignAllHard ([C96]) }
+// [C90] The old missions are gone: no scope 'mission', no fact `mission`, no state values missionsDone / missionDone.
 //   progressOf(entry, state, values)                            // -> { unlocked, at, current, target } (Achievements screen)
 //   achievementSummary(state, data)                             // -> { unlocked, total }
 //
 // state = profile.achievements { unlocked: { id: isoTime }, counters: { name: n } } (src/achievements/state.js). The input state is
-// never changed: a new state comes back. Unlocked achievements never lock again (nothing here removes an id).
+// never changed: a new state comes back. Unlocked achievements never lock again (nothing here removes an id; [C90] only the ids
+// removed from the game for good, ACHIEVEMENT_REMOVED_IDS, are dropped by state.js cleanAchievementsState).
 // A round result = Arena.js roundResult (+ result.earlierRounds: the games of the same arena visit before a restart - each counts).
 import {
   ACHIEVEMENTS_DATA, ACHIEVEMENT_FACTS, ACHIEVEMENT_KINDS, ACHIEVEMENT_LIMITS as L, ACHIEVEMENT_OUTCOMES, ACHIEVEMENT_SCOPES,
-  ACHIEVEMENT_STATE_VALUES,
+  ACHIEVEMENT_STATE_ARG_VALUES, ACHIEVEMENT_STATE_VALUES,
 } from '../config/achievements.js';
 import { RESULT } from '../sim/match.js';
 import { cleanAchievementsState, validUnlockTime } from './state.js';
+
+// [C91] campaignChapter <chapter id> = 1 when that chapter is done (profile.campaign.chapters; retroactive like the others)
+// [C96] campaignAllHard = 1 when every campaign mission was done on hard (profile.campaign.allHard; retroactive)
+const STATE_VALUES = ACHIEVEMENT_STATE_VALUES;
+const STATE_ARG_VALUES = ACHIEVEMENT_STATE_ARG_VALUES;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -94,9 +101,9 @@ function cleanEntry(a, groups, counters) {
   if (!ACHIEVEMENT_KINDS.includes(a.kind)) return `${a.id}: unknown kind`;
   const base = { id: a.id, group: a.group, kind: a.kind, platform: cleanPlatform(a.platform) };
   if (a.kind === 'state') {
-    if (!ACHIEVEMENT_STATE_VALUES.includes(a.value)) return `${a.id}: unknown state value`;
+    if (!STATE_VALUES.includes(a.value)) return `${a.id}: unknown state value`;
     if (!positiveInt(a.target, L.maxTarget)) return `${a.id}: bad target`;
-    const needsArg = a.value === 'missionDone';
+    const needsArg = STATE_ARG_VALUES.includes(a.value);
     if (needsArg && !(typeof a.arg === 'string' && L.argPattern.test(a.arg))) return `${a.id}: bad arg`;
     return { ...base, value: a.value, arg: needsArg ? a.arg : null, target: a.target };
   }
@@ -168,18 +175,16 @@ const text = (v) => (typeof v === 'string' ? v : null);
 const count = (v, fallback) => (Number.isInteger(v) && v >= 0 ? v : fallback);
 
 /**
- * What the conditions read about one round: scope (a Defense result = 'defense' also over the network; else net / mission / free),
+ * What the conditions read about one round: scope (a Defense result = 'defense' also over the network; else net / free),
  * outcome, mode, format, difficulty, humans (people incl. the player; missing = ACHIEVEMENT_LIMITS.defaultHumans), mechCount,
- * teamSize, seconds, mission (id or null), accuracy (hits / shots), stats.<n>, defense.<n>.
+ * teamSize, seconds, accuracy (hits / shots), stats.<n>, defense.<n>. [C90] the mission scope / fact is gone.
  * @param {object} result  Arena.js roundResult
- * @param {{ mission?: string | null }} [ctx]  mission = the id of the mission played (the menu knows it, the result does not)
  */
-export function roundFacts(result, { mission = null } = {}) {
+export function roundFacts(result) {
   const r = isObject(result) ? result : {};
   const defense = isObject(r.defense);
-  const missionId = typeof mission === 'string' && mission ? mission : null;
   const S = ACHIEVEMENT_SCOPES;
-  const scope = defense ? S.defense : r.net === true ? S.net : missionId ? S.mission : S.free;
+  const scope = defense ? S.defense : r.net === true ? S.net : S.free;
   const stats = numbers(r.stats);
   const shots = finite(stats.shots);
   return {
@@ -192,7 +197,6 @@ export function roundFacts(result, { mission = null } = {}) {
     mechCount: count(r.mechCount, 0),
     teamSize: count(r.teamSize, 0),
     seconds: finite(r.seconds),
-    mission: missionId,
     accuracy: shots > 0 ? finite(stats.hits) / shots : 0,
     stats,
     defense: numbers(r.defense),
@@ -244,7 +248,7 @@ const inDataOrder = (data, ids) => ids.sort((a, b) => data.index[a] - data.index
  * @param {object} state   profile.achievements
  * @param {object} data    cleanAchievements(...)
  * @param {object} result  Arena.js roundResult
- * @param {{ mission?: string | null, now?: string }} [ctx]  mission id of a mission round; now = ISO time of the unlock
+ * @param {{ now?: string }} [ctx]  now = ISO time of the unlock
  * @returns {{ state: object, unlocked: string[] }}  a new state; the ids unlocked now, in data order
  */
 export function applyRound(state, data, result, ctx = {}) {
@@ -253,7 +257,7 @@ export function applyRound(state, data, result, ctx = {}) {
   if (!data || !isObject(result)) return { state: s, unlocked: got };
   const now = unlockTime(ctx.now);
   for (const round of roundsOf(result)) {
-    const facts = roundFacts(round, ctx);
+    const facts = roundFacts(round);
     for (const [name, c] of Object.entries(data.counters)) {
       if (!passes(c.filter, facts)) continue;
       const add = amountOf(c.add, facts);
@@ -270,35 +274,34 @@ export function applyRound(state, data, result, ctx = {}) {
 }
 
 /**
- * Profile values of kind 'state', the best pilot of the device: missionsDone (missions done by one pilot), missionDone (ids done by
- * any pilot), partsOwned (parts one pilot owns), bestWave (highest Defense wave of one pilot).
+ * Profile values of kind 'state', the best pilot of the device: partsOwned (parts one pilot owns), bestWave (highest Defense
+ * wave of one pilot). [C90] missionsDone / missionDone are gone with the old missions.
  */
 export function profileValues(profile) {
-  const out = { missionsDone: 0, missionDone: new Set(), partsOwned: 0, bestWave: 0 };
+  // [C91] campaignChapter = the chapters the mercenary finished (a Set: an arg value, see stateValue)
+  const chapters = Array.isArray(profile?.campaign?.chapters) ? profile.campaign.chapters.filter((c) => typeof c === 'string') : [];
+  // [C96] campaignAllHard = 1 once every campaign mission was done on hard (profile.campaign.allHard, set by applyMissionResult)
+  const out = { partsOwned: 0, bestWave: 0, campaignChapter: new Set(chapters), campaignAllHard: profile?.campaign?.allHard === true ? 1 : 0 };
   const slots = Array.isArray(profile?.pilots?.slots) ? profile.pilots.slots : [];
   for (const pilot of slots) {
     const p = pilot?.progress;
     if (!isObject(p)) continue;
-    let done = 0;
-    if (isObject(p.missions)) {
-      for (const [id, m] of Object.entries(p.missions)) if (m?.done === true) { done++; out.missionDone.add(id); }
-    }
-    out.missionsDone = Math.max(out.missionsDone, done);
     out.partsOwned = Math.max(out.partsOwned, Array.isArray(p.owned) ? p.owned.length : 0);
     out.bestWave = Math.max(out.bestWave, finite(p.defense?.bestWave));
   }
   return out;
 }
 
-/** The current value of a 'state' achievement */
+/** The current value of a 'state' achievement (a value with an arg, ACHIEVEMENT_STATE_ARG_VALUES: values[value] is a Set of
+ *  the args reached - 1 when it holds a.arg; none since C90) */
 function stateValue(a, values) {
-  if (a.value === 'missionDone') return values.missionDone.has(a.arg) ? 1 : 0;
+  if (a.arg !== null) return values[a.value] instanceof Set && values[a.value].has(a.arg) ? 1 : 0;
   return finite(values[a.value]);
 }
 
 /**
  * Unlocks the achievements of kind 'state' the profile already reaches (at start, after progress changes, after an import):
- * the retroactive part - missions done, parts owned, the wave record were all saved before achievements existed.
+ * the retroactive part - parts owned and the wave record were saved before achievements existed.
  * @returns {{ state: object, unlocked: string[] }}
  */
 export function syncFromProfile(state, data, profile, ctx = {}) {

@@ -1,0 +1,76 @@
+{
+  "_comment": "STEEL MEN: Crew - mission V2 'Data' (block C101, docs/campaign/OUTLINE.md kap. 6): Under the Veil (veil), variant night. The mercenary escorts the scientists of the measuring station (three Venus hover trucks with the station's data; allies, escort, losses 2) with a Venus plasma hover tank (effect 'tanks') from the south-west, east along the open band (z 125), north up the east corridor (x 130-150) to the shuttle field in the north-east (zone 'field'; [C101 QA] r 40 round the column's stop: the lead truck stops at the route's end (168, -190), the others 16 m apart behind it - all three inside; the tank's route 'lead' ends aside at (190, -125), never on the trucks' way). Selene (an RTS character) is only on the radio. Mercury hunters strike at three places as the trucks pass (groupEnter): mechs from the north at the middle of the band, laser hovers from the east at the corridor, mechs and a heavier laser hover at the last stretch; on hard a fourth mech. Lost when two trucks are destroyed or the player falls; won when the trucks still standing are in the field. Points checked against the arena's obstacles (dev/campaign-venus-test). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "v2",
+  "arena": "veil",
+  "difficulty": "medium",
+  "timeLimit": 780,
+  "player": { "x": -125, "z": 140, "yawDeg": -90 },
+  "zones": {
+    "ambush1": { "x": 0, "z": 125, "r": 32 },
+    "ambush2": { "x": 140, "z": 30, "r": 30 },
+    "ambush3": { "x": 140, "z": -90, "r": 28 },
+    "field": { "x": 166, "z": -172, "r": 40 }
+  },
+  "routes": {
+    "data": [
+      { "x": -140, "z": 125 }, { "x": 130, "z": 125 }, { "x": 140, "z": 65 }, { "x": 147, "z": 0 }, { "x": 140, "z": -65 },
+      { "x": 133, "z": -125 }, { "x": 165, "z": -160 }, { "x": 168, "z": -190 }
+    ],
+    "lead": [
+      { "x": -100, "z": 125 }, { "x": 130, "z": 125 }, { "x": 140, "z": 65 }, { "x": 147, "z": 0 }, { "x": 140, "z": -65 },
+      { "x": 133, "z": -125 }, { "x": 190, "z": -125 }
+    ],
+    "eastAttack": [{ "x": 160, "z": 30 }],
+    "northAttack": [{ "x": 150, "z": -110 }]
+  },
+  "groups": [
+    { "id": "trucks", "side": "allies", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "Z", "count": 3, "spawn": "start",
+      "behavior": "escort", "route": "data", "speed": 3.2, "hp": 2.5,
+      "points": [{ "x": -150, "z": 125, "yawDeg": -90 }, { "x": -166, "z": 125, "yawDeg": -90 }, { "x": -182, "z": 125, "yawDeg": -90 }] },
+    { "id": "tanks", "side": "allies", "kind": "vehicle", "vehicle": "lightPlasmaTank", "faction": "Z", "effect": "tanks", "count": 1, "spawn": "start",
+      "behavior": "escort", "route": "lead", "speed": 3.2,
+      "points": [{ "x": -112, "z": 125, "yawDeg": -90 }, { "x": -198, "z": 125, "yawDeg": -90 }, { "x": -95, "z": 140, "yawDeg": -90 }] },
+    { "id": "waveA", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "points": [{ "x": -20, "z": 60, "yawDeg": 180 }, { "x": 15, "z": 60, "yawDeg": 180 }, { "x": -60, "z": 60, "yawDeg": 180 }] },
+    { "id": "waveB", "side": "enemies", "kind": "vehicle", "vehicle": "lightLaserHover", "faction": "W", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "behavior": "attack", "route": "eastAttack",
+      "points": [{ "x": 190, "z": 45, "yawDeg": 90 }, { "x": 190, "z": 65, "yawDeg": 90 }, { "x": 190, "z": 25, "yawDeg": 90 }] },
+    { "id": "waveC", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "Laser.legs", "torso": "Recon.torso", "armL": "PhotonLauncher.arm", "armR": "LaserDisc.arm" },
+      "points": [{ "x": 60, "z": -120, "yawDeg": -90 }, { "x": 30, "z": -125, "yawDeg": -90 }, { "x": 80, "z": -130, "yawDeg": -90 }] },
+    { "id": "waveChover", "side": "enemies", "kind": "vehicle", "vehicle": "mediumLaserHover", "faction": "W", "count": 1, "spawn": "trigger",
+      "behavior": "attack", "route": "northAttack",
+      "points": [{ "x": 188, "z": -120, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "PhotonJetLegs.legs", "torso": "LaserGunsTorso.torso", "armL": "PhotonDeflector.arm", "armR": "LaserRepeater.arm" },
+      "points": [{ "x": 100, "z": -60, "yawDeg": -90 }] }
+  ],
+  "objectives": [
+    { "id": "convoy", "type": "escort", "groups": ["trucks"], "zone": "field", "losses": 2, "text": "campaign.goal.v2.convoy", "brief": "escort", "start": true, "next": ["report"] },
+    { "id": "report", "type": "survive", "seconds": 10, "text": "campaign.goal.v2.report", "brief": "escort" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v2.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v2.selene", "stage": "convoy" }] },
+    { "on": { "type": "time", "s": 16 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v2.merc", "stage": "convoy" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush1" }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v2.waveA" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush2" }, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v2.waveB" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush3" }, "do": [
+      { "type": "spawn", "group": "waveC" },
+      { "type": "spawn", "group": "waveChover" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v2.waveC" }] },
+    { "on": { "type": "groupEnter", "group": "trucks", "zone": "ambush3" }, "delay": 6, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v2.seleneHold", "stage": "convoy" }] },
+    { "on": { "type": "unitDestroyed", "group": "trucks", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v2.truckLost" }] },
+    { "on": { "type": "unitDestroyed", "group": "trucks", "unit": 1 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v2.truckLost" }] },
+    { "on": { "type": "unitDestroyed", "group": "trucks", "unit": 2 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v2.truckLost" }] },
+    { "on": { "type": "objectiveDone", "objective": "convoy" }, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v2.done" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v2.mercDone" }] }
+  ]
+}

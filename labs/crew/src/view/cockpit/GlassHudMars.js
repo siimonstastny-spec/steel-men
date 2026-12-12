@@ -16,7 +16,7 @@
 import { COCKPIT_GLASS_MARS } from '../../config.js';
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK } from '../../sim/lock.js';
-import { MONSTER_LOCK } from '../../sim/monsterRef.js';
+import { MONSTER_LOCK, isVehicleRef, vehicleOfRef } from '../../sim/monsterRef.js';
 import { GlassHud } from './GlassHud.js';
 import { armorShare, litOf } from './hudValues.js';
 
@@ -106,7 +106,10 @@ export class GlassHudMars extends GlassHud {
     if (!this.v.lockOn || p.lockState === LOCK.NONE) return;
     const sim = this.sim, lt = p.lockTarget;
     let tx = 0, tz = 0, ok = false;
-    if (lt >= MONSTER_LOCK) {
+    if (isVehicleRef(lt)) {   // [C95] a campaign vehicle
+      const o = vehicleOfRef(sim, lt);
+      if (o) { tx = o.x; tz = o.z; ok = true; }
+    } else if (lt >= MONSTER_LOCK) {
       const mons = sim.monsters;
       if (mons) {
         for (let i = 0; i < mons.list.length; i++) {
@@ -306,6 +309,7 @@ export class GlassHudMars extends GlassHud {
     this.box(tc.ax - rv / 2, tc.ay - rv / 2, rv, rv, g.light);
     this.box(tc.bx - rv / 2, tc.by - rv / 2, rv, rv, g.light);
     this.box(tc.cx - rv / 2, tc.cy - rv / 2, rv, rv, g.light);
+    this.drawEnergyIcons(T.icon, glow);   // [C81] shield / arm / leg by the corners, under the dot / knob
     const en = this.sim.player.energy, pt = this.pt;
     pt.x = en.shield * tc.ax + en.weapons * tc.bx + en.move * tc.cx;
     pt.y = en.shield * tc.ay + en.weapons * tc.by + en.move * tc.cy;
@@ -415,8 +419,9 @@ export class GlassHudMars extends GlassHud {
       if (i === sim.playerIndex) continue;
       const o = sim.mechs[i];
       if (!o.alive) continue;
-      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, o.team === p.team ? glow : g.target, i === locked);
+      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, this.mechColor(o, glow, g.target), i === locked);   // [C97] neutral
     }
+    this.drawVehicleContacts(x, y, r, cos, sin, scale, dr, glow, g.target, locked);   // [C95] campaign vehicles
     const pool = sim.projectiles;
     for (let i = 0; i < pool.count; i++) {
       const pr = pool.list[i];

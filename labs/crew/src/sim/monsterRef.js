@@ -6,8 +6,20 @@
 /** Lock / homing targets at or above this are monsters: MONSTER_LOCK + monster id */
 export const MONSTER_LOCK = 1024;
 
+/**
+ * [C95] Lock / homing / AI targets at or above this are campaign vehicles: VEHICLE_LOCK + index into sim.vehicles.list
+ * (src/sim/vehicles.js; a vehicle keeps its index for the whole round). Far above any monster id of a round.
+ */
+export const VEHICLE_LOCK = 1 << 24;
+
 /** The target value refers to a monster */
-export const isMonsterRef = (target) => target >= MONSTER_LOCK;
+export const isMonsterRef = (target) => target >= MONSTER_LOCK && target < VEHICLE_LOCK;
+
+/** [C95] The target value refers to a campaign vehicle */
+export const isVehicleRef = (target) => target >= VEHICLE_LOCK;
+
+/** [C95] The vehicle of a vehicle reference (null = no vehicles / no such index) - alive or not */
+export const vehicleOfRef = (sim, target) => (sim.vehicles ? sim.vehicles.list[target - VEHICLE_LOCK] ?? null : null);
 
 /** The monster id of a monster reference */
 export const monsterIdOf = (target) => target - MONSTER_LOCK;

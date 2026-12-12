@@ -1,8 +1,8 @@
 // STEEL MEN: Crew - checks of block C15 (pilot XP, levels, parts unlocked by level), no rendering: data/progression.json
 // cleans without problems against the part catalog; the level curve (level 2 at 100 XP, level 10 ~ 9 200 XP, cap 30);
-// XP from model statistics (difficulty, success, first clear, a lost round keeps its XP); level gates and parts unlocked
+// XP from model statistics (difficulty, success, a lost round keeps its XP; [C90] no first clear); level gates and parts unlocked
 // between two levels; broken data never throws; the simulation keeps targets apart from mech kills and counts parts by role;
-// the targets mission still ends at its goal; determinism (2 runs = the same stateHash and the same XP).
+// a targets round with a goal still ends at it; [C90] every part outside the start kit has a level; determinism (2 runs = the same stateHash and the same XP).
 // [C26] Defense rewards: XP / credits for kills and waves, x difficulty, paid when left and when the building falls,
 // no C22 50 / 10, never negative, the highest-wave record, restarted games paid once each, the summary dialog.
 // [C16] Pilot skills: 9 skills in 3 branches, validation (level, maxRank, requires, budget), multipliers, points, respec for
@@ -16,7 +16,7 @@ import { SURFACE } from '../src/sim/events.js';
 import { createBrain } from '../src/ai/MechBrain.js';
 import { ARENA_RULES, SKILL_FORMAT } from '../src/config.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
-import { buildSession } from '../src/loadout/missions.js';
+import { buildSession } from '../src/loadout/session.js';   // [C90] free play only
 import { PROGRESSION_DATA, PROGRESSION_ROOT_URL, PROGRESSION_LIMITS } from '../src/config/progression.js';
 import {
   applyXp, cleanProgression, computeXp, difficultyMultiplier, levelFromXp, levelGate, levelGateMet, pointsForLevel,
@@ -25,7 +25,7 @@ import {
 import { loadProgressionData, resetProgressionData } from '../src/progression/data.js';
 import { roundAward, roundXpStats } from '../src/progression/award.js';                 // [C15 B]
 import { ROUND_RESULT, PROGRESS_LIMITS } from '../src/config/loadout.js';
-import { addRoundCredits, applyMissionResult, buyPart, canBuy, recordDefenseWave } from '../src/loadout/progress.js';
+import { addRoundCredits, buyPart, canBuy, recordDefenseWave } from '../src/loadout/progress.js';
 import {
   DEFENSE_LINE, cleanDefenseRewards, defenseCredits, defenseGameAward, defenseRounds, defenseSummary, defenseXp, isDefenseResult,
   waveBonus,
@@ -43,12 +43,13 @@ import {
 import { NEUTRAL_PILOT, PILOT_MOD_KEYS, PILOT_MOD_RANGE, pilotOf, preparePilotMods } from '../src/sim/pilot.js';
 import { energyDamageFactor } from '../src/sim/weapons.js';
 import { mergeBalancePatch, withDefaultMechPilot, withPilotMods } from '../src/loadout/convert.js';
-import { startKit } from '../src/loadout/catalog.js';
+import { availableTo, startKit } from '../src/loadout/catalog.js';
 import { LOADOUT_IDS } from '../src/config/loadout.js';
 
 const DUEL_TICKS = 3600;         // 2 min of AI vs. AI at 30 Hz
 const GOAL_TICKS = 3600;
 const REAL_FIRE_GOAL = 2;        // targets destroyed by real fire in the determinism run
+const TARGETS_GOAL = 6;          // [C90] kill goal of the goal round (the removed first targets mission had 6)
 const HASH_EVERY = 30;
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
 
@@ -72,9 +73,21 @@ function dataChecks(raw, catalog) {
   check(problems.length === 0, 'cleans without problems against the catalog', problems.join('; '));
   const ids = Object.keys(raw.levelUnlocks).filter((k) => !k.startsWith('_'));
   check(Object.keys(data.levelUnlocks).length === ids.length, 'every levelUnlocks entry kept', `${ids.length} parts`);
-  const weaponArms = Object.keys(data.levelUnlocks).filter((id) => catalog.parts[id]?.section === 'arm' && catalog.parts[id].weapon);
-  check(weaponArms.length === 0, 'proposal rule: no arm with a weapon is gated by level (weapons = missions / tier)',
-    weaponArms.join(', '));
+  // [C90] the pilot level is the only rule: every part a faction can buy that is not in its start kit has a level <= maxLevel
+  const maxLevel = data.levels.maxLevel;
+  const missing = [];
+  const tooHigh = [];
+  for (const f of catalog.factionIds) {
+    const kit = new Set(startKit(catalog, f).owned);
+    for (const part of Object.values(catalog.parts)) {
+      if (!availableTo(part, f) || kit.has(part.id)) continue;
+      const lv = levelGate(data, part.id, f);
+      if (lv === null) missing.push(`${part.id}/${f}`);
+      else if (!(Number.isInteger(lv) && lv >= 1 && lv <= maxLevel)) tooHigh.push(`${part.id}/${f} ${lv}`);
+    }
+  }
+  check(missing.length === 0, '[C90] every part outside the start kit has a level in levelUnlocks', missing.join(', '));
+  check(tooHigh.length === 0, `[C90] every level is 1..${maxLevel} (levels.maxLevel)`, tooHigh.join(', '));
   return data;
 }
 
@@ -106,17 +119,18 @@ function curveChecks(data) {
 function xpChecks(data) {
   section('XP of a round');
   const stats = { partsLegs: 2, partsArm: 1, partsTorso: 1, kills: 1, targetsDestroyed: 0, partsDestroyed: 4 };
+  // [C90] firstClear (missions) removed: an old caller's firstClear option is ignored
   const won = computeXp(data, { stats, success: true, firstClear: true, difficulty: 'hard' });
-  // each line x 1.5 rounded on its own: legs 2 x 10, arm 10, torso 15, kill 40, win 25; + firstClear 50 (not scaled) = 216
-  const wonExpected = [20, 10, 15, 40, 25].reduce((a, v) => a + Math.round(v * 1.5), 0) + 50;
+  // each line x 1.5 rounded on its own: legs 2 x 10, arm 10, torso 15, kill 40, win 25 = 166
+  const wonExpected = [20, 10, 15, 40, 25].reduce((a, v) => a + Math.round(v * 1.5), 0);
   const byKey = Object.fromEntries(won.lines.map((l) => [l.key, l]));
-  check(won.total === wonExpected && wonExpected === 216 && byKey.partLegs.count === 2 && byKey.partLegs.xp === 30 && byKey.firstClear.xp === 50
-    && byKey.win.xp === Math.round(25 * 1.5) && !byKey.target,
-  'hard win + first clear: every source x 1.5 except firstClear, no line for 0 targets', `${won.total} XP`);
-  check(won.lines.map((l) => l.key).join() === 'partLegs,partArm,partTorso,mechKill,win,firstClear', 'lines in summary order');
-  const lost = computeXp(data, { stats, success: false, firstClear: true, difficulty: 'medium' });
-  check(lost.total === 85 && !lost.lines.some((l) => l.key === 'win' || l.key === 'firstClear'),
-    'lost round keeps part / kill XP, no win / first clear', `${lost.total} XP`);
+  check(won.total === wonExpected && wonExpected === 166 && byKey.partLegs.count === 2 && byKey.partLegs.xp === 30 && !byKey.firstClear
+    && byKey.win.xp === Math.round(25 * 1.5) && !byKey.target && !('firstClear' in data.xp),
+  'hard win: every source x 1.5, no line for 0 targets, [C90] no firstClear', `${won.total} XP`);
+  check(won.lines.map((l) => l.key).join() === 'partLegs,partArm,partTorso,mechKill,win', 'lines in summary order');
+  const lost = computeXp(data, { stats, success: false, difficulty: 'medium' });
+  check(lost.total === 85 && !lost.lines.some((l) => l.key === 'win'),
+    'lost round keeps part / kill XP, no win', `${lost.total} XP`);
   const easy = computeXp(data, { stats: { targetsDestroyed: 6 }, success: true, difficulty: 'easy' });
   check(easy.total === Math.round(18 * 0.75) + Math.round(25 * 0.75) && easy.multiplier === 0.75, 'easy x 0.75, targets 3 XP each',
     `${easy.total} XP`);
@@ -142,12 +156,12 @@ function xpChecks(data) {
 
 function gateChecks(data, catalog) {
   section('level gates (buying)');
-  check(levelGate(data, 'Armor.legs', 'Y') === 3 && levelGate(data, 'Armor.legs', 'X') === 9 && levelGate(data, 'Armor.legs', 'Z') === 15,
-    'per-faction map: Armor.legs Y 3 / X 9 / Z 15');
-  check(levelGate(data, 'Armor.legs', 'W') === 15, 'map without the faction = its highest value (like tierFor)');
+  check(levelGate(data, 'Armor.legs', 'Y') === 3 && levelGate(data, 'Armor.legs', 'X') === 9 && levelGate(data, 'Armor.legs', 'Z') === 17,
+    'per-faction map: Armor.legs Y 3 / X 9 / Z 17');
+  check(levelGate(data, 'Armor.legs', 'W') === 17, 'map without the faction = its highest value (like tierFor)');
   check(levelGate(data, 'Recon.legs', 'W') === 8 && levelGate(data, 'Shield.arm', 'X') === 4, 'plain number for every faction');
   check(levelGate(data, 'Basic.legs', 'X') === null && levelGate(data, 'Nope.legs', 'X') === null && levelGate(data, null, 'X') === null,
-    'part not listed = null (tier rule)');
+    'part not listed = null ([C90] = level 1)');
   check(levelGateMet(data, 'Armor.legs', 'Y', 3) && !levelGateMet(data, 'Armor.legs', 'Y', 2) && levelGateMet(data, 'Basic.legs', 'Y', 1),
     'levelGateMet: level >= gate, no gate = true');
   const x = unlocksBetween(data, 'X', 1, 5, catalog).map((u) => u.id);
@@ -207,10 +221,13 @@ function killTarget(sim, hit) {
   return true;
 }
 
-/** The targets mission as the game builds it (buildSession -> resolveMatch); extra = option overrides (tests) */
-function missionSim(balance, arena, catalog, mission, seed, extra = null) {
-  const session = buildSession(catalog, { mission });
-  const match = resolveMatch(balance, session.arenaMode, { ...session.arenaOptions, ...extra });
+/**
+ * A targets round with a kill goal (the generic options.goal of the sim; [C90] the targets mission is gone, the campaign may
+ * use goals again): free targets play as the game builds it (buildSession -> resolveMatch) + the goal; extra = option overrides
+ */
+function goalSim(balance, arena, catalog, seed, extra = null) {
+  const session = buildSession(catalog, { setup: { mode: 'targets' } });
+  const match = resolveMatch(balance, session.arenaMode, { ...session.arenaOptions, goal: { kills: TARGETS_GOAL }, ...extra });
   return new ArenaSim({ balance, arena, match, rules, seed });
 }
 
@@ -218,8 +235,8 @@ function missionSim(balance, arena, catalog, mission, seed, extra = null) {
  * Scripted fire at the nearest living target (real projectiles) until the round is over; hashes every HASH_EVERY ticks.
  * The 'gunner' (autocannon + cannon fire without a lock) and a short goal, like dev/sim-test.js goalRun.
  */
-function targetRun(balance, arena, catalog, mission, seed) {
-  const sim = missionSim(balance, arena, catalog, mission, seed, { playerMech: 'gunner', goal: { kills: REAL_FIRE_GOAL } });
+function targetRun(balance, arena, catalog, seed) {
+  const sim = goalSim(balance, arena, catalog, seed, { playerMech: 'gunner', goal: { kills: REAL_FIRE_GOAL } });
   const cmd = createCommand();
   const hashes = [];
   for (let i = 0; i < GOAL_TICKS && sim.phase !== PHASE.OVER; i++) {
@@ -253,13 +270,10 @@ function duelRun(balance, arena, seed) {
   return { sim, hashes };
 }
 
-function simChecks(balance, arenas, catalog, missions, data) {
+function simChecks(balance, arenas, catalog, data) {
   section('simulation statistics');
-  const mission = missions.find((m) => m.mode === 'targets' && m.goal.kills > 0);
-  check(!!mission, 'data/missions.json has a targets mission with a kill goal', mission?.id ?? '');
-  if (!mission) return;
-  const goal = mission.goal.kills;
-  const s = missionSim(balance, arenas.targets, catalog, mission, 3);
+  const goal = TARGETS_GOAL;
+  const s = goalSim(balance, arenas.targets, catalog, 3);
   const hit = createHit();
   let decidedAt = -1;
   for (let i = 0; i < goal + 2; i++) {
@@ -270,16 +284,16 @@ function simChecks(balance, arenas, catalog, missions, data) {
   }
   const st = s.player.stats;
   check(s.match.goalKills === goal && decidedAt === goal && s.result === RESULT.WIN,
-    `targets mission "${mission.id}": won exactly at target ${goal} (as before C15)`, `decided at target ${decidedAt}`);
+    `targets round with a goal: won exactly at target ${goal} (as before C15)`, `decided at target ${decidedAt}`);
   check(st.targetsDestroyed === goal && st.kills === 0 && st.partsDestroyed === 0,
     'targets go to targetsDestroyed, not to kills / partsDestroyed; a decided round keeps its score',
     `targets ${st.targetsDestroyed}, kills ${st.kills}`);
-  const xp = computeXp(data, { stats: st, success: true, firstClear: true, difficulty: mission.difficulty });
-  log(`     XP of "${mission.id}" (first clear): ${xp.total} (${xp.lines.map((l) => `${l.key} ${l.count} = ${l.xp}`).join(', ')})`);
+  const xp = computeXp(data, { stats: st, success: true, difficulty: null });
+  log(`     XP of a won targets round (goal ${goal}): ${xp.total} (${xp.lines.map((l) => `${l.key} ${l.count} = ${l.xp}`).join(', ')})`);
 
   section('determinism');
-  const ta = targetRun(balance, arenas.targets, catalog, mission, 21);
-  const tb = targetRun(balance, arenas.targets, catalog, mission, 21);
+  const ta = targetRun(balance, arenas.targets, catalog, 21);
+  const tb = targetRun(balance, arenas.targets, catalog, 21);
   const tdiff = ta.hashes.length === tb.hashes.length ? ta.hashes.findIndex((h, i) => h !== tb.hashes[i]) : 0;
   const ts = ta.sim.player.stats;
   check(tdiff === -1 && ta.sim.result === RESULT.WIN && ts.targetsDestroyed === REAL_FIRE_GOAL && ts.kills === 0,
@@ -310,10 +324,10 @@ function simChecks(balance, arenas, catalog, missions, data) {
 
 // ---------------------------------------------------------------------------------------------------------------- phase B
 
-/** Block C15 phase B: XP of an arena result (Arena.js roundResult), the level gate of buying, first clear, summary HTML */
-function phaseBChecks(data, catalog, missions, rawData) {
+/** Block C15 phase B: XP of an arena result (Arena.js roundResult), the level gate of buying, summary HTML */
+function phaseBChecks(data, catalog, rawData) {
   section('phase B: round award');
-  // an arena result as Arena.js roundResult builds it: kills = mechs + targets (missions.js), mechKills = mechs only
+  // an arena result as Arena.js roundResult builds it: kills = mechs + targets, mechKills = mechs only
   const result = {
     result: ROUND_RESULT.WIN, mode: 'duel', seconds: 60, net: false, difficulty: 'hard',
     stats: { kills: 2, mechKills: 2, targetsDestroyed: 0, partsLegs: 1, partsTorso: 2, partsArm: 0, partsDestroyed: 3 },
@@ -325,22 +339,22 @@ function phaseBChecks(data, catalog, missions, rawData) {
   const exp = Math.round(10 * 1.5) + Math.round(30 * 1.5) + Math.round(80 * 1.5) + Math.round(25 * 1.5);
   check(a && a.xp.total === exp && a.xp.multiplier === 1.5 && a.gain.xp === exp && a.gain.after.level === levelFromXp(data, exp).level,
     'won hard duel: parts + kills + win x 1.5, default success = won', `${a?.xp.total} XP, level ${a?.gain.after.level}`);
-  const tg = roundAward(data, { result: ROUND_RESULT.WIN, mode: 'targets', difficulty: 'medium', stats: { kills: 6, mechKills: 0, targetsDestroyed: 6 } },
+  const tg = roundAward({ ...data, freeTargetsXp: true }, { result: ROUND_RESULT.WIN, mode: 'targets', difficulty: 'medium', stats: { kills: 6, mechKills: 0, targetsDestroyed: 6 } },
     { mission: true, success: true, firstClear: true });
-  check(tg.xp.total === 6 * 3 + 25 + 50 && !tg.xp.lines.some((l) => l.key === 'mechKill'),
-    'targets mission (first clear): targets are not mech kills', `${tg.xp.total} XP`);
+  check(tg.xp.total === 6 * 3 + 25 && !tg.xp.lines.some((l) => l.key === 'mechKill' || l.key === 'firstClear'),
+    'won targets round: targets are not mech kills; [C90] old mission / firstClear options ignored', `${tg.xp.total} XP`);
   const net = roundAward(data, { result: ROUND_RESULT.LOSE, net: true, difficulty: null, stats: { mechKills: 1, partsTorso: 1 } });
   check(net.xp.total === 55 && net.xp.multiplier === 1 && !net.xp.lines.some((l) => l.key === 'win'),
     'network game lost: default difficulty x 1, kill XP kept, no win');
   check(roundAward(data, undefined) === null && roundAward(data, null) === null && roundAward(null, result) === null,
     'no result (arena never started) / no data = no award');
-  // free targets play (Battle -> Targets, no mission) is training: no XP while freeTargetsXp is false; target missions give XP
+  // free targets play (Solo -> Targets) is training: no XP while freeTargetsXp is false ([C90] no targets mission any more)
   const freeTargets = { result: ROUND_RESULT.NONE, mode: 'targets', difficulty: 'medium', stats: { kills: 40, mechKills: 0, targetsDestroyed: 40 } };
-  const targetsMission = { ...freeTargets, result: ROUND_RESULT.WIN, stats: { kills: 6, mechKills: 0, targetsDestroyed: 6 } };
+  const targetsGoal = { ...freeTargets, result: ROUND_RESULT.WIN, stats: { kills: 6, mechKills: 0, targetsDestroyed: 6 } };
   check(data.freeTargetsXp === false && roundAward(data, freeTargets, { xp: 0 }) === null && !awardWorthShowing(roundAward(data, freeTargets)),
     'free targets play: no award, no summary (freeTargetsXp false)');
-  const tm = roundAward(data, targetsMission, { mission: true, success: true });
-  check(tm && tm.xp.total === 6 * 3 + 25, 'targets mission (mission: true): XP as before', `${tm?.xp.total} XP`);
+  check(roundAward(data, targetsGoal, { mission: true, success: true }) === null,
+    '[C90] an old mission: true flag no longer opens XP for a targets round');
   const allowed = roundAward({ ...data, freeTargetsXp: true }, freeTargets);
   check(allowed && allowed.xp.total === 40 * 3, 'freeTargetsXp true: free targets play gives target XP');
   const ft = (v) => cleanProgression({ ...rawData, freeTargetsXp: v }, catalog);
@@ -380,18 +394,21 @@ function phaseBChecks(data, catalog, missions, rawData) {
     'pilot card: level and bar share from XP; 1 / empty while the data loads');
 
   section('phase B: buying by pilot level');
-  const prog = { credits: 99999, tier: 1, owned: [], missions: {} };
+  const prog = { credits: 99999, owned: [] };
   const gate = (level) => ({ progression: data, level });
   const c2 = canBuy(prog, catalog, 'Armor.legs', 'Y', gate(2));
   check(!c2.ok && c2.code === 'level' && c2.need.kind === 'level' && c2.need.value === 3, 'Armor.legs (Y) at level 2: code level, needs 3');
-  check(canBuy(prog, catalog, 'Armor.legs', 'Y', gate(3)).ok, 'Armor.legs (Y) at level 3: can buy (tier ignored for level parts)');
-  const tierPart = canBuy(prog, catalog, 'TankCannon.arm', 'X', gate(30));
-  check(!tierPart.ok && tierPart.code === 'tier' && tierPart.need.kind === 'tier', 'a weapon arm keeps the tier rule even at level 30');
-  check(canBuy(prog, catalog, 'Armor.legs', 'Y').ok && canBuy(prog, catalog, 'Armor.legs', 'Y').need.kind === 'tier',
-    'without a gate (old callers): the tier rule for every part');
+  check(canBuy(prog, catalog, 'Armor.legs', 'Y', gate(3)).ok, 'Armor.legs (Y) at level 3: can buy');
+  // [C90] weapon arms are gated by level too (no tier rule any more)
+  const tankLevel = levelGate(data, 'TankCannon.arm', 'X');
+  const tankLow = canBuy(prog, catalog, 'TankCannon.arm', 'X', gate(tankLevel - 1));
+  check(Number.isInteger(tankLevel) && !tankLow.ok && tankLow.code === 'level' && tankLow.need.value === tankLevel
+    && canBuy(prog, catalog, 'TankCannon.arm', 'X', gate(tankLevel)).ok, `[C90] a weapon arm follows the level too (TankCannon X ${tankLevel})`);
+  check(canBuy(prog, catalog, 'Armor.legs', 'Y').ok && canBuy(prog, catalog, 'Armor.legs', 'Y').need.kind === 'level',
+    'without a gate (no progression data): no level check, need.kind is level');
   check(canBuy({ ...prog, credits: 0 }, catalog, 'Armor.legs', 'Y', gate(5)).code === 'credits'
     && canBuy(prog, catalog, 'Armor.legs', 'X', gate(5)).code === 'level', 'credits checked after the level; per-faction level (X 9)');
-  const bp = { credits: 99999, tier: 1, owned: [], missions: {} };
+  const bp = { credits: 99999, owned: [] };
   const refused = buyPart(bp, catalog, 'DrunkMissile.legs', 'X', gate(2));
   const bought = buyPart(bp, catalog, 'DrunkMissile.legs', 'X', gate(3));
   check(!refused.ok && refused.code === 'level' && bought.ok && bp.owned.includes('DrunkMissile.legs'), 'buyPart follows the gate');
@@ -409,22 +426,12 @@ function phaseBChecks(data, catalog, missions, rawData) {
   const negHtml = compareHtml([neg]);
   check(negHtml.includes('(+40)') && !negHtml.includes('%') && compareHtml([pos]).includes('(+100%)') && !compareHtml([same]).includes('<small>'),
     'compareHtml: "-2 → 38 (+40)" without %, "(+100%)" from a positive base, nothing for no change', negHtml.replace(/<[^>]+>/g, ' ').trim());
-
-  section('phase B: first clear');
-  const first = missions[0];
-  const mp = { credits: 0, tier: 1, owned: [], missions: {} };
-  const win = { result: ROUND_RESULT.WIN, seconds: 50, stats: { kills: first.goal.kills ?? 1, partsDestroyed: 0 } };
-  const r1 = applyMissionResult(mp, first, win);
-  const r2 = applyMissionResult(mp, first, win);
-  const r3 = applyMissionResult({ credits: 0, tier: 1, owned: [], missions: {} }, first, { ...win, result: ROUND_RESULT.LOSE });
-  check(r1.success && r1.firstClear === true && r2.success && r2.firstClear === false && r3.firstClear === false,
-    'applyMissionResult: firstClear only on the first success');
 }
 
 // ---------------------------------------------------------------------------------------------------------------- C22
 
-/** Block C22: credits of a round outside a mission (win 50 / loss 10), never negative, missions unchanged */
-function creditChecks(data, rawData, missions) {
+/** Block C22: credits of a round (win 50 / loss 10), never negative ([C90] no mission rewards any more) */
+function creditChecks(data, rawData) {
   section('C22: round credits');
   check(data.roundCredits.win === 50 && data.roundCredits.loss === 10, 'data: roundCredits win 50 / loss 10');
   const r = (result, extra = {}) => ({ result, mode: 'duel', seconds: 90, net: false, difficulty: 'medium', stats: { mechKills: 1 }, ...extra });
@@ -440,13 +447,7 @@ function creditChecks(data, rawData, missions) {
   check(client?.net === 50 && host?.net === 10, 'network game (client FFA win / host team loss): 50 / 10');
   check(roundCredits(data, r(ROUND_RESULT.WIN, { mode: 'targets' })) === null
     && roundCredits(data, r(ROUND_RESULT.NONE, { mode: 'targets' })) === null, 'free targets play: nothing');
-  check(roundCredits(data, r(ROUND_RESULT.WIN), { mission: true }) === null, 'a mission round: nothing here (missions.js pays its own reward)');
-  // missions unchanged: the reward of the first mission is still computeReward's (no 50 / 10 added by applyMissionResult)
-  const first = missions[0];
-  const mp = { credits: 0, tier: 1, owned: [], missions: {} };
-  const rew = applyMissionResult(mp, first, { result: ROUND_RESULT.WIN, seconds: 50, stats: { kills: first.goal.kills ?? 1 } });
-  check(rew.success && mp.credits === rew.gross && typeof rew.outcome !== 'string',   // outcome = cleaned mission result (object), never the C22 'win' / 'loss'
-    'missions keep computeReward (credits = gross of the mission reward)', `${rew.gross} credits`);
+  check(roundCredits(data, r(ROUND_RESULT.WIN), { mission: true })?.net === 50, '[C90] an old mission flag is ignored (a won round pays 50)');
   // never negative: repairs above the gross end at 0
   const s1 = settleCredits(50, 80), s2 = settleCredits(10, 3), s3 = settleCredits(-5, NaN);
   check(s1.net === 0 && s1.repair === 80 && s2.net === 7 && s3.net === 0 && s3.gross === 0 && repairCost(data, r(ROUND_RESULT.WIN)) === 0,
@@ -525,7 +526,7 @@ function defenseChecks(data, rawDefense) {
   const left = res(ROUND_RESULT.NONE);
   check(roundCredits(data, left)?.net === cr.net && roundAward(data, left)?.xp.total === x.total,
     'paid when the pilot leaves (undecided) exactly as when the building falls', `${cr.net} credits, ${x.total} XP`);
-  check(roundCredits(data, left, { mission: true }) === null, 'a mission flag still pays nothing here');
+  check(roundCredits(data, left, { mission: true })?.net === cr.net, '[C90] an old mission flag is ignored (no missions any more)');
   // never negative / garbage
   const junk = res(ROUND_RESULT.LOSE, { monsterXp: -50, monsterCredits: NaN, kills: -3, wavesCleared: -2, wave: 'x', killsByType: { '<b>': 3, ok: -1 }, rewards: { waveXp: -5, waveCredits: 'x' } });
   const jx = defenseXp(data, junk), jc = defenseCredits(data, junk), js = defenseSummary(junk);
@@ -748,7 +749,7 @@ function skillChecks(data, raw, catalog, balance, arenas) {
 
 async function main() {
   const raw = await fetchJson(PROGRESSION_DATA.file);
-  const { catalog, missions, balance } = await loadLoadoutData();
+  const { catalog, balance } = await loadLoadoutData();
   const arenas = { targets: await fetchJson('data/arenas/targets.json'), duel: await fetchJson('data/arenas/duel.json') };
 
   const data = dataChecks(raw, catalog);
@@ -759,9 +760,9 @@ async function main() {
   xpChecks(data);
   gateChecks(data, catalog);
   cleanChecks(catalog);
-  simChecks(balance, arenas, catalog, missions, data);
-  phaseBChecks(data, catalog, missions, raw);
-  creditChecks(data, raw, missions);
+  simChecks(balance, arenas, catalog, data);
+  phaseBChecks(data, catalog, raw);
+  creditChecks(data, raw);
   defenseChecks(data, await fetchJson('data/defense.json'));   // [C26]
   skillChecks(data, raw, catalog, balance, arenas);            // [C16]
   const all = await loadLoadoutData();

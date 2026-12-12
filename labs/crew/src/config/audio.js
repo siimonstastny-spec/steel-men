@@ -6,7 +6,12 @@ export * from './announcer.js';   // [C59] ANNOUNCER, ANNOUNCER_VOICES, HUD_ALER
  * female), alertStrips = alert strips + round-end banner on the HUD glass, alertVignette = red screen edge while the armour
  * is critical (the permanent status marks always show). Cleaned by Profile.cleanAudio (numbers clamped, the rest by type).
  */
-export const AUDIO_DEFAULTS = { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', alertStrips: true, alertVignette: true };
+export const AUDIO_DEFAULTS = { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', alertStrips: true, alertVignette: true,
+  radio: true, subtitleSize: 'medium' };   // [C93] campaign radio subtitles on / off, their size (SUBTITLE_SIZES)
+
+/** [C93] Subtitle sizes of the campaign radio / cutscenes (settings.audio.subtitleSize; i18n settings.audio.subtitleSize.<id>;
+ *  scale factors CAMPAIGN_SUBTITLE_SCALE of config/campaignUi.js) */
+export const SUBTITLE_SIZES = Object.freeze(['small', 'medium', 'large', 'huge']);
 
 /** Volume sliders in display order (i18n: settings.audio.<id>) and their range */
 export const AUDIO_VOLUMES = ['master', 'effects', 'music', 'ui', 'alerts'];

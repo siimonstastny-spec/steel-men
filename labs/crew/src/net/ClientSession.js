@@ -24,7 +24,7 @@ import {
 export function createInterpState() {
   const mechs = [];
   for (let i = 0; i < NET_SESSION.maxMechs; i++) {
-    mechs.push({ x: 0, z: 0, legYaw: 0, twist: 0, pitch: 0, speed: 0, strafeSpeed: 0, snap: null });
+    mechs.push({ x: 0, z: 0, legYaw: 0, twist: 0, pitch: 0, speed: 0, strafeSpeed: 0, alt: 0, snap: null });   // [C86] alt
   }
   const projectiles = [];
   for (let i = 0; i < NET_SESSION.maxSnapshotProjectiles; i++) {
@@ -336,6 +336,8 @@ export class ClientSession {
         o.speed = lerp(ma.speed, mb.speed, alpha);
         o.strafeSpeed = lerp(ma.strafeSpeed, mb.strafeSpeed, alpha);
       }
+      // [C86] height over the ground (a jump, a roof): interpolated; extrapolation / a respawn keep the newer value
+      o.alt = ma.alive !== mb.alive || extrap ? mb.act.alt : lerp(ma.act.alt, mb.act.alt, alpha);
     }
     // projectiles: matched by id in both snapshots -> interpolated; only in the newer -> moved by its velocity
     const np = b.projCount;

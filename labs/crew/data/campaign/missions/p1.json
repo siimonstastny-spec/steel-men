@@ -1,0 +1,87 @@
+{
+  "_comment": "STEEL MEN: Crew - mission P1 'Escape' (block C94, docs/campaign/OUTLINE.md kap. 2): prologue ON FOOT, movement only. Okrsek 7 (district7, 360 x 360 m): the Directive (band 'directive') fights the mechs of the No Quotas movement (band 'noquota') - neutral bands, they fight each other and never aim at the pedestrian (src/sim/sides.js; the pedestrian is no target at all, src/sim/onFoot.js). Route ~430 m from the south-east pocket west along the docks, north through the corridor east of the tower block, west along the north yard past the fuel tank to the apron of the contractor's assembly hall (earth_hall_hangar, east side). Scripted blasts / a falling mech along the way (blast / destroy: they only stagger the pedestrian), radio = the mercenary to themself + two foreign channels (unknown speakers: names campaign.character.<id>.name). On the apron stands the employer's P2 mech (allies, protected, no AI): the outro cutscene p1_outro walks up to it and into the cockpit, then the player boards it (outroBoot) and the cockpit's systems start (C39 boot). playerMech = the P2 starter loadout (the mech of the cockpit at the end). Directive mechs = Earth (X) parts only; No Quotas mechs = mixed (patched together from whatever they found, coordinator 2026-12-12). Props = visual map pieces only (no collision): off the walking line. Points in arena metres (yawDeg 0 = facing -Z, 90 = facing -X). Format: src/sim/campaignPlan.js head, docs/notes/c94-on-foot.md.",
+  "version": 1,
+  "id": "p1",
+  "arena": "district7",
+  "difficulty": "easy",
+  "onFoot": true,
+  "outroBoot": { "group": "contract", "unit": 0 },
+  "playerMech": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+  "player": { "x": 139, "z": 128, "yawDeg": 90 },
+  "cutscenes": { "outro": "p1_outro" },
+  "zones": {
+    "docks": { "x": 45, "z": 114, "r": 10 },
+    "square": { "x": 25, "z": 34, "r": 8 },
+    "corridor": { "x": 35, "z": -20, "r": 8 },
+    "yard": { "x": 32, "z": -100, "r": 9 },
+    "depot": { "x": -40, "z": -104, "r": 8 },
+    "hall": { "x": -56, "z": -136, "r": 9 }
+  },
+  "groups": [
+    { "id": "contract", "side": "allies", "ai": false, "protected": true, "follow": false, "count": 1, "spawn": "start",
+      "mech": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "points": [{ "x": -56, "z": -142, "yawDeg": 270 }] },
+    { "id": "dir_east", "side": "neutral", "band": "directive", "count": 2, "spawn": "start",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": 100, "z": 35, "yawDeg": 0 }, { "x": 128, "z": 40, "yawDeg": 0 }] },
+    { "id": "nq_east", "side": "neutral", "band": "noquota", "count": 2, "spawn": "start",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "HammerHand.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": 48, "z": 142, "yawDeg": 180 }, { "x": 112, "z": 158, "yawDeg": 180 }] },
+    { "id": "nq_fall", "side": "neutral", "band": "noquota", "ai": false, "count": 1, "spawn": "start",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 44, "z": 60, "yawDeg": 90 }] },
+    { "id": "dir_mid", "side": "neutral", "band": "directive", "count": 2, "spawn": "start",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "points": [{ "x": -30, "z": 40, "yawDeg": 270 }, { "x": -30, "z": -30, "yawDeg": 270 }] },
+    { "id": "nq_mid", "side": "neutral", "band": "noquota", "count": 1, "spawn": "start",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "HammerHand.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": 100, "z": -10, "yawDeg": 90 }] },
+    { "id": "dir_north", "side": "neutral", "band": "directive", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": 55, "z": -122, "yawDeg": 90 }, { "x": 52, "z": -150, "yawDeg": 90 }] },
+    { "id": "nq_north", "side": "neutral", "band": "noquota", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": -15, "z": -150, "yawDeg": 270 }, { "x": 5, "z": -160, "yawDeg": 270 }] }
+  ],
+  "objectives": [
+    { "id": "docks", "type": "reach", "zone": "docks", "text": "campaign.goal.p1.docks", "brief": "reachHall", "start": true, "next": ["square"] },
+    { "id": "square", "type": "reach", "zone": "square", "text": "campaign.goal.p1.square", "brief": "reachHall", "next": ["corridor"] },
+    { "id": "corridor", "type": "reach", "zone": "corridor", "text": "campaign.goal.p1.corridor", "brief": "reachHall", "next": ["yard"] },
+    { "id": "yard", "type": "reach", "zone": "yard", "text": "campaign.goal.p1.yard", "brief": "reachHall", "next": ["depot"] },
+    { "id": "depot", "type": "reach", "zone": "depot", "text": "campaign.goal.p1.depot", "brief": "reachHall", "next": ["hall"] },
+    { "id": "hall", "type": "reach", "zone": "hall", "text": "campaign.goal.p1.hall", "brief": "reachHall" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1.5 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.p1.wake" }] },
+    { "on": { "type": "time", "s": 4 }, "do": [{ "type": "blast", "x": 127, "z": 119 }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "directive_broadcast", "key": "campaign.radio.p1.broadcast" }] },
+    { "on": { "type": "time", "s": 16 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.p1.hall" }] },
+    { "on": { "type": "objectiveDone", "objective": "docks" }, "do": [
+      { "type": "blast", "x": 52, "z": 104 },
+      { "type": "radio", "speaker": "noquota_channel", "key": "campaign.radio.p1.noquota" }] },
+    { "on": { "type": "enter", "zone": "square" }, "do": [
+      { "type": "destroy", "group": "nq_fall", "unit": 0 },
+      { "type": "blast", "x": 42, "z": 50 }] },
+    { "on": { "type": "enter", "zone": "square" }, "delay": 2.5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.p1.fall" }] },
+    { "on": { "type": "objectiveDone", "objective": "square" }, "delay": 3, "do": [{ "type": "blast", "x": 44, "z": 4 }] },
+    { "on": { "type": "objectiveDone", "objective": "corridor" }, "do": [
+      { "type": "spawn", "group": "dir_north" },
+      { "type": "spawn", "group": "nq_north" },
+      { "type": "radio", "speaker": "directive_broadcast", "key": "campaign.radio.p1.curfew" }] },
+    { "on": { "type": "objectiveDone", "objective": "corridor" }, "delay": 6, "do": [{ "type": "blast", "x": 36, "z": -64 }] },
+    { "on": { "type": "objectiveDone", "objective": "yard" }, "do": [
+      { "type": "blast", "x": 12, "z": -118 },
+      { "type": "radio", "speaker": "merc", "key": "campaign.radio.p1.yard" }] },
+    { "on": { "type": "objectiveDone", "objective": "depot" }, "do": [{ "type": "blast", "x": -22, "z": -96 }] }
+  ],
+  "props": [
+    { "piece": "neutral_wreck_mech", "x": 75, "z": 104, "rot": 0 },
+    { "piece": "neutral_wreck_vehicle", "x": 112, "z": 108, "rot": 90 },
+    { "piece": "neutral_wreck_pile", "x": 48, "z": 86, "rot": 0 },
+    { "piece": "neutral_wreck_mech", "x": 48, "z": -112, "rot": 180 },
+    { "piece": "neutral_wreck_pile", "x": -20, "z": -92, "rot": 90 },
+    { "piece": "neutral_server_rack_pair", "x": -62, "z": -154, "rot": 90 },
+    { "piece": "neutral_container_open", "x": -48, "z": -156, "rot": 0 },
+    { "piece": "neutral_container_stack2", "x": -62, "z": -126, "rot": 90 }
+  ]
+}

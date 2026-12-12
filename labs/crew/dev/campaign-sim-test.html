@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – campaign simulation test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8d8; }
+  </style>
+</head>
+<body>
+  <p>Block C92: the campaign mode of the simulation (src/sim/campaignPlan.js, campaign.js, sides.js) - plan from a script
+    (counts with the choices' effects, flags, broken objectives switched off, vehicles / on foot reported), objectives
+    (reach, destroy, survive, defend), triggers (time, objective done / started, group destroyed, delay), spawns from offstage,
+    radio notices in the C93 shape, win / loss (destroyed, time, failed objective, left), neutral sides ignoring the player,
+    protected units, training, damaged mech / disabled arm, the variant's AI sight, determinism (state hash); the mission
+    scripts P2 and R1 checked against the campaign data, the arenas, the balance and the part catalog, the arena sessions
+    built, both played to the end by an AI player (R1) / a scripted player (P2); i18n cs / en of the scripts' keys.
+    Open through the local server (port 8090). Nothing is saved.</p>
+  <pre id="out">running…</pre>
+  <script type="module" src="./campaign-sim-test.js"></script>
+</body>
+</html>

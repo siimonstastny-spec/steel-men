@@ -19,11 +19,21 @@ export const ACHIEVEMENT_SCREENS = Object.freeze(['achievements']);
  */
 export const ACHIEVEMENT_KINDS = Object.freeze(['state', 'count', 'round']);
 
-/** Profile values a `state` achievement may name (src/achievements/achievements.js profileValues; arg = mission id for missionDone) */
-export const ACHIEVEMENT_STATE_VALUES = Object.freeze(['missionsDone', 'missionDone', 'partsOwned', 'bestWave']);
+/** Profile values a `state` achievement may name (src/achievements/achievements.js profileValues). [C90] missionsDone /
+ *  missionDone are gone with the old missions. [C91] campaignChapter = the chapters of the mercenary campaign done. */
+export const ACHIEVEMENT_STATE_VALUES = Object.freeze(['partsOwned', 'bestWave', 'campaignChapter', 'campaignAllHard']);   // [C96] + campaignAllHard (every campaign mission done on hard)
+/** State values that need an `arg` (argPattern): [C91] campaignChapter + arg <chapter id> = 1 when that chapter is done */
+export const ACHIEVEMENT_STATE_ARG_VALUES = Object.freeze(['campaignChapter']);
 
-/** Where a round was played (facts.scope): a mission, a free battle, a network match (not Defense), Defense (single / network) */
-export const ACHIEVEMENT_SCOPES = Object.freeze({ mission: 'mission', free: 'free', net: 'net', defense: 'defense' });
+/**
+ * [C90] Achievements removed from the data for good (the old missions): a saved unlock of these ids is dropped when the profile
+ * or a transfer code is read (src/achievements/state.js cleanAchievementsState). Ids are stable: never reuse one of these.
+ */
+export const ACHIEVEMENT_REMOVED_IDS = Object.freeze(['campaign_first_steps', 'campaign_half', 'campaign_all', 'campaign_untouched', 'campaign_fast']);
+
+/** Where a round was played (facts.scope): a free battle (Solo), a network match (not Defense), Defense (single / network).
+ *  [C90] 'mission' is gone with the old missions (the campaign adds its own scope in C91). */
+export const ACHIEVEMENT_SCOPES = Object.freeze({ free: 'free', net: 'net', defense: 'defense' });
 
 /** facts.outcome of a round from the own side ('none' = left / not decided) */
 export const ACHIEVEMENT_OUTCOMES = Object.freeze({ win: 'win', lose: 'lose', none: 'none' });
@@ -33,7 +43,7 @@ export const ACHIEVEMENT_OUTCOMES = Object.freeze({ win: 'win', lose: 'lose', no
  * number of the round result's stats / defense sections). See roundFacts in src/achievements/achievements.js.
  */
 export const ACHIEVEMENT_FACTS = Object.freeze({
-  plain: Object.freeze(['scope', 'outcome', 'mode', 'format', 'difficulty', 'humans', 'mechCount', 'teamSize', 'seconds', 'mission', 'accuracy']),
+  plain: Object.freeze(['scope', 'outcome', 'mode', 'format', 'difficulty', 'humans', 'mechCount', 'teamSize', 'seconds', 'accuracy']),
   sections: Object.freeze(['stats', 'defense']),
 });
 
@@ -43,7 +53,7 @@ export const ACHIEVEMENT_LIMITS = Object.freeze({
   counterPattern: /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/,
   groupPattern: /^[a-z][a-z0-9_]{0,23}$/,
   factPattern: /^[a-zA-Z]{1,32}(\.[a-zA-Z]{1,32})?$/,
-  argPattern: /^[a-z0-9_-]{1,40}$/i,             // state arg (a mission id)
+  argPattern: /^[a-z0-9_-]{1,40}$/i,             // state arg (ACHIEVEMENT_STATE_ARG_VALUES)
   platformIdPattern: /^[A-Za-z0-9_.:-]{1,64}$/,  // future Steam / Google Play achievement ids
   platforms: Object.freeze(['steam', 'play']),
   maxAchievements: 200,

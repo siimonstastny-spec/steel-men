@@ -260,6 +260,7 @@ export class GlassHudMercury extends GlassHud {
     ctx.fill();
     ctx.globalAlpha = g.opacity;
     this.stroke(glow, P.line);
+    this.drawEnergyIcons(P.icon, glow);   // [C81] shield / arm / leg by the corners, under the beams / knob
     const en = this.sim.player.energy;
     for (let i = 0; i < 3; i++) {
       const share = i === 0 ? en.shield : i === 1 ? en.weapons : en.move;
@@ -369,8 +370,9 @@ export class GlassHudMercury extends GlassHud {
       if (i === sim.playerIndex) continue;
       const o = sim.mechs[i];
       if (!o.alive) continue;
-      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, o.team === p.team ? glow : g.red, i === locked);
+      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, this.mechColor(o, glow, g.red), i === locked);   // [C97] neutral
     }
+    this.drawVehicleContacts(x, y, r, cos, sin, scale, dr, glow, g.red, locked);   // [C95] campaign vehicles
     const pool = sim.projectiles;
     for (let i = 0; i < pool.count; i++) {
       const pr = pool.list[i];

@@ -13,6 +13,7 @@ import { FogOfWar } from './FogOfWar.js';
 import { MapObjectsRenderer } from '../render/mapObjects/MapObjectsRenderer.js'; // [K11-mapObjects]
 import { Auras } from './Auras.js'; // [A9-buildings]
 import { Stealth } from './Stealth.js'; // [A9-buildings]
+import { updateShields } from './Shields.js'; // [AB1-W1] shield recharge, self-repair, area shield bearers
 import { Superweapons } from './Superweapons.js'; // [A9-superweapons]
 import { buildTerrainGeometry, sampleHeightField } from '../core/SceneSetup.js';
 import { Rng } from '../core/Rng.js';
@@ -708,6 +709,7 @@ export class World {
     this.superweapons.update(dt); // [A9-superweapons] after Economy: charge energy, phase power-off overrides structure.powered
     this.auras.update(dt); // [A9-buildings] after Economy (structure.powered), before Production (aura production speed)
     this.stealth.update(dt); // [A9-buildings] cloak / detection, before the fog recompute
+    updateShields(this, dt); // [AB1-W1] after the units: recharge, self-repair, bearer list for the hits of this tick on
     this.production?.update(dt); // production queues (Production.js) – part of the simulation, not the UI
     this.research?.update(dt); // captured parts delivered to research facilities (Research.js)
     // [PERF1] one recycled list of the mobile units instead of new arrays every tick (same order as before)
@@ -749,6 +751,9 @@ export class World {
       mix(val(u.isMech ? Object.values(u.parts).reduce((sum, p) => sum + p.hp, 0) : u.hp));
       mix(u.destroyed ? 1 : 0);
       mixText(u.order?.type ?? '');
+      // [AB1-W1] shield pools (only mechs that have one: hashes of matches without shields stay as they were)
+      if (u.isMech && u.shieldMax > 0) mix(val(u.shieldHp));
+      if (u.isMech && u.areaShieldMax > 0) mix(val(u.areaShieldHp));
     }
     for (const w of [...this.wrecks, ...this.salvage]) {
       mix(w.eid ?? -1);

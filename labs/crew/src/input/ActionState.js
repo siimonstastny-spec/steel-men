@@ -33,6 +33,33 @@ export class ActionState {
     // counts); the simulation starts / ends the service on the press (sim/service.js serviceCommand)
     this.service = false;
     this.servicePressed = false;
+    // [C85] torso / legs slot (Q / E: weapon of the torso / legs part, later a C86 active ability): held + pressed since
+    // the last tick (a tap shorter than a tick still fires; InputManager.abilityForTick)
+    this.ability1 = false;
+    this.ability2 = false;
+    this.ability1Pressed = false;
+    this.ability2Pressed = false;
+    // [C76] building (Defense with structures). Edges (one frame, endFrame clears them) and two held states; what they
+    // do depends on the build bar (BuildControl in view/BuildPreview.js), the sources never know it:
+    //   buildMenu      edge  open / close the build bar (key, LB, touch toggle)
+    //   buildSelect    edge  type index 0.. (-1 none): the energy preset keys / D-pad in their order, touch type icons
+    //   buildCycle     edge  +1 / -1 next / previous type (RB = the lock button on the pad)
+    //   buildRotate    edge  quarter turns (+ / -, mouse wheel steps add up; key, pad A, touch)
+    //   buildPlace     edge  touch "Place" (keyboard / pad place with the fire buttons in the bar)
+    //   buildCancel    edge  pad B / touch: close the bar, or cancel the work
+    //   buildRepair    edge  repair the aimed structure (key, pad A, touch)
+    //   buildDemolish  held  demolish the aimed own structure once held demolishHoldSeconds (key, pad B, touch)
+    this.buildMenu = false;
+    this.buildSelect = -1;
+    this.buildCycle = 0;
+    this.buildRotate = 0;
+    this.buildPlace = false;
+    this.buildCancel = false;
+    this.buildRepair = false;
+    this.buildDemolish = false;
+    // [C79] 'ready' in the first Defense countdown (edge: key, pad Back; touch = a tap on the HUD prompt). It travels with
+    // the build edges (cleared / merged with them: InputManager merges a source's per-frame edges only there)
+    this.ready = false;
   }
 
   /** Clears the per-frame parts (aim deltas, edges); held states stay */
@@ -45,6 +72,32 @@ export class ActionState {
     this.pause = false;
     this.energyPreset = null;
     this.freeCursor = false;
+    this.clearBuildEdges();
+  }
+
+  /** [C76] Clears the build edges (buildDemolish is held, it stays) */
+  clearBuildEdges() {
+    this.buildMenu = false;
+    this.buildSelect = -1;
+    this.buildCycle = 0;
+    this.buildRotate = 0;
+    this.buildPlace = false;
+    this.buildCancel = false;
+    this.buildRepair = false;
+    this.ready = false;   // [C79]
+  }
+
+  /** [C76] Adds source s's build actions of this frame to this state (InputManager.update merges every source) */
+  mergeBuild(s) {
+    this.buildMenu = this.buildMenu || s.buildMenu;
+    if (s.buildSelect >= 0) this.buildSelect = s.buildSelect;
+    this.buildCycle += s.buildCycle;
+    this.buildRotate += s.buildRotate;
+    this.buildPlace = this.buildPlace || s.buildPlace;
+    this.buildCancel = this.buildCancel || s.buildCancel;
+    this.buildRepair = this.buildRepair || s.buildRepair;
+    this.buildDemolish = this.buildDemolish || s.buildDemolish;
+    this.ready = this.ready || s.ready;   // [C79]
   }
 }
 
@@ -55,3 +108,9 @@ export const ENERGY_PRESET_ACTIONS = Object.freeze({
   energyDefense: 'defense',
   energySpeed: 'speed',
 });
+
+/**
+ * [C76] Energy preset (balance.energy.presets key) -> build type index of the same key / D-pad direction in the build
+ * bar: the order of ENERGY_PRESET_ACTIONS (keys 1 2 3 4; pad up / left / down / right)
+ */
+export const BUILD_SELECT_OF_PRESET = Object.freeze(Object.fromEntries(Object.values(ENERGY_PRESET_ACTIONS).map((p, i) => [p, i])));

@@ -6,7 +6,7 @@
 //   const s = new AchievementsScreen(sectionEl, { navigate });  s.open(); s.close(); s.attach(el); s.dispose();
 import { MENU } from '../config.js';
 import { ACHIEVEMENTS_SCREEN } from '../config/achievements.js';
-import { getAchievements, getProfile, onAchievementsChange, onProgressChange } from '../core/Profile.js';
+import { getAchievements, getProfile, onAchievementsChange, onCampaignChange, onProgressChange } from '../core/Profile.js';   // [C91] campaign
 import { achievementSummary, profileValues, progressOf } from '../achievements/achievements.js';
 import { achievementsNow, loadAchievements } from '../achievements/data.js';
 import { getLanguage, t } from '../i18n/i18n.js';
@@ -50,7 +50,7 @@ export class AchievementsScreen {
     this.isOpen = true;
     if (this.offs.length === 0) {
       const refill = () => { if (this.isOpen) this.#fill(); };
-      this.offs.push(onAchievementsChange(refill), onProgressChange(refill));
+      this.offs.push(onAchievementsChange(refill), onProgressChange(refill), onCampaignChange(refill));   // [C91] chapters done
     }
     this.#build();
     if (!achievementsNow()) loadAchievements().then(() => { if (!this.disposed && this.isOpen) this.#fill(); });

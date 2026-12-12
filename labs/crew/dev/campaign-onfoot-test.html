@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – campaign on foot test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8d8; }
+  </style>
+</head>
+<body>
+  <p>Block C94 (campaign K5): the pedestrian of the simulation (src/sim/onFoot.js) - walk / run / back / strafe, look, collision
+    with walls, mechs and the arena edge, blasts only stagger it, state hash; the script actions exitMech (stand-in stays / own
+    mech explodes), board, blast, destroy (src/sim/onFootScript.js); the plan fields onFoot / outroBoot / props; the action layer
+    on foot (src/input/onFootControl.js); the mission P1 on district7 (script, session from playerMech, i18n cs / en, the outro
+    cutscene p1_outro), the AI ignoring the pedestrian, a robot run to the assembly hall (win), determinism.
+    Open through the local server (port 8090). Nothing is saved. The robot run takes a few seconds.</p>
+  <pre id="out">running…</pre>
+  <script type="module" src="./campaign-onfoot-test.js"></script>
+</body>
+</html>

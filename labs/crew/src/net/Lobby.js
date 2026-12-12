@@ -28,14 +28,20 @@
 // lobby.setPilot(pilot)); the state's slots show pilotName + level (0 = none) and the state carries pilotBonus (host option
 // "no pilot bonuses" = false; default true). Start: lobby.start({ ..., progression }) - the host checks every pilot (planMatch).
 //   Lobby.host(transport, { pilot, pilotBonus: true }); lobby.setOptions({ pilotBonus: false })
+// Block C87: the pilot also carries `portrait` (id; presence and the state's slots, '' = none) - an optional JSON field, no
+// protocol version change (an older peer ignores it, a newer one shows the silhouette without it).
+// Block C78 (protocol v18): the state carries the host's Defense options defenseBuild, defenseDeathWipe,
+// defenseRespawnBetweenWaves (matchSetup DEFENSE_OPTION_KEYS; missing = on); planMatch puts them into the match / start:
+//   Lobby.host(transport, { defense: { defenseBuild: true, ... } }); lobby.setOptions({ defenseDeathWipe: false })
 // Block C45: after a match the host calls lobby.reopen() as soon as its match ends; a client calls lobby.backFromMatch()
 // and shows "waiting for the host" while lobby.waitingForHost (cleared by the first state with started === false).
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
 import { cleanFormat, cleanNetLoadout, cleanNetLoadouts, cleanNetPilot, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload,
-  slotTeam, startPayload } from './matchSetup.js';
+  slotTeam, startPayload, DEFENSE_OPTION_KEYS, defenseOptionsOf } from './matchSetup.js';
 import { PROGRESSION_LIMITS } from '../config/progression.js';   // [C16] pilot level shown in a slot
+import { cleanPortraitId } from '../portraits/shape.js';          // [C87] pilot portrait id shown in a slot
 import { MATCH_FORMAT, COOP_MIN_MECHS, RANDOM_ARENA } from '../sim/match.js';
 
 // [C26] co-op (Defense) may be played alone: 1..slots (a free for all below its 2 is refused by planMatch)
@@ -94,13 +100,14 @@ function emptySlots() {
   return slots;
 }
 
-/** [C16] Pilot fields of a slot: pilotName ('' = none), level (0 = no pilot) */
-const noPilot = () => ({ pilotName: '', level: 0 });
+/** [C16] Pilot fields of a slot: pilotName ('' = none), level (0 = no pilot); [C87] portrait id ('' = none: silhouette) */
+const noPilot = () => ({ pilotName: '', level: 0, portrait: '' });
 
-/** [C16] Copies a (cleaned) pilot's name / level into a slot (null = none) */
+/** [C16] Copies a (cleaned) pilot's name / level ([C87] / portrait) into a slot (null = none) */
 function setSlotPilot(s, pilot) {
   s.pilotName = pilot ? pilot.name : '';
   s.level = pilot ? pilot.level : 0;
+  s.portrait = pilot ? pilot.portrait ?? '' : '';
 }
 
 /** Client: validates the host's lobby state; null = garbage / other version */
@@ -117,6 +124,7 @@ function readLobbyState(msg, code) {
   const players = cleanPlayers(msg.players, 0);
   if (!format || !players || typeof msg.bots !== 'boolean') return null;
   if (typeof msg.pilotBonus !== 'boolean') return null;   // [C16]
+  for (const k of DEFENSE_OPTION_KEYS) if (msg[k] !== undefined && typeof msg[k] !== 'boolean') return null;   // [C78]
   const slots = [];
   for (let i = 0; i < NET_LOBBY.slots; i++) {
     const s = msg.slots[i];
@@ -127,19 +135,20 @@ function readLobbyState(msg, code) {
       linked: !!peerId && s.linked === true, ping: peerId ? cleanInt(s.ping, -1, NET_LINK.maxPingMs, -1) : -1,
       via: s.via === 'relay' || s.via === 'direct' ? s.via : '',
       // [C16] the pilot shown in the slot
-      pilotName: peerId ? cleanName(s.pilotName) : '', level: peerId ? cleanInt(s.level, 0, PROGRESSION_LIMITS.maxLevelCap, 0) : 0 });
+      pilotName: peerId ? cleanName(s.pilotName) : '', level: peerId ? cleanInt(s.level, 0, PROGRESSION_LIMITS.maxLevelCap, 0) : 0,
+      portrait: peerId ? cleanPortraitId(s.portrait) : '' });   // [C87] optional (a host without it: '' = silhouette)
   }
   const arena = cleanId(msg.arena);   // [C29a] the host's map choice (RANDOM_ARENA or an arena id)
   if (!arena) return null;
   return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots,
-    pilotBonus: msg.pilotBonus, arena, slots, started: msg.started === true };
+    pilotBonus: msg.pilotBonus, ...defenseOptionsOf(msg), arena, slots, started: msg.started === true };   // [C78] Defense options
 }
 
 export class Lobby {
   /** Host: creates a room with a fresh code (retries when the code is in use); [C20] format / players / bots see the header */
   static async host(transport, { name = '', mode = NET_LOBBY.netModes[0], difficulty = null, sizes = null, loadout = null,
     format = MATCH_FORMAT.TEAMS, players = NET_LOBBY.defaultPlayers, bots = NET_LOBBY.defaultBots, arena = RANDOM_ARENA,
-    pilot = null, pilotBonus = true } = {}) {   // [C16]
+    pilot = null, pilotBonus = true, defense = null } = {}) {   // [C16]; [C78] defense = Defense options (defenseOptionsOf)
     for (let i = 0; i < NET_LOBBY.createTries; i++) {
       const code = randomCode();
       const channel = await transport.join(roomName(code));
@@ -149,7 +158,7 @@ export class Lobby {
       });
       if (!taken) {
         const lobby = new Lobby(transport, channel, code, true, name, loadout, pilot);
-        lobby.#initHost(mode, difficulty, sizes, { format, players, bots, arena, pilotBonus });
+        lobby.#initHost(mode, difficulty, sizes, { format, players, bots, arena, pilotBonus, defense });
         return lobby;
       }
       channel.leave();
@@ -257,7 +266,7 @@ export class Lobby {
 
   // ---------------------------------------------------------------- host
 
-  #initHost(mode, difficulty, sizes, { format, players, bots, arena, pilotBonus = true }) {
+  #initHost(mode, difficulty, sizes, { format, players, bots, arena, pilotBonus = true, defense = null }) {
     this.state = {
       v: NET_QUANT.version, app: NET.p2p.appId, code: this.code, hostId: this.selfId,
       mode: cleanId(mode) ?? NET_LOBBY.netModes[0], difficulty: difficulty === null ? null : cleanId(difficulty),
@@ -268,6 +277,7 @@ export class Lobby {
       bots: typeof bots === 'boolean' ? bots : NET_LOBBY.defaultBots,
       arena: cleanId(arena) ?? RANDOM_ARENA,                              // [C29a] map choice
       pilotBonus: pilotBonus !== false,                                   // [C16] false = "no pilot bonuses"
+      ...defenseOptionsOf(defense),   // [C78] defenseBuild / defenseDeathWipe / defenseRespawnBetweenWaves (missing = on)
       slots: emptySlots(),
       started: false,
     };
@@ -390,7 +400,7 @@ export class Lobby {
    * [C20] format must be the mode's format (the menu passes both from modeLimits; planMatch refuses a mismatch),
    * players = free-for-all slot count, bots = fill free active slots with bots.
    */
-  setOptions({ mode, difficulty, sizes, format, players, bots, arena, pilotBonus } = {}) {
+  setOptions({ mode, difficulty, sizes, format, players, bots, arena, pilotBonus, ...rest } = {}) {
     if (!this.isHost || this.state.started) return;
     const st = this.state;
     if (mode !== undefined && NET_LOBBY.netModes.includes(mode)) st.mode = mode;
@@ -403,6 +413,7 @@ export class Lobby {
     if (typeof bots === 'boolean') st.bots = bots;
     if (arena !== undefined) st.arena = cleanId(arena) ?? st.arena;   // [C29a] RANDOM_ARENA or an arena id (planMatch checks the mode has it)
     if (typeof pilotBonus === 'boolean') st.pilotBonus = pilotBonus;   // [C16] "no pilot bonuses" = false
+    for (const k of DEFENSE_OPTION_KEYS) if (typeof rest[k] === 'boolean') st[k] = rest[k];   // [C78] Defense options
     this.#refreshHost();
   }
 

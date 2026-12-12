@@ -69,6 +69,10 @@ export const GRAPHICS = {
     reduced: { farEvery: 2, offscreenEvery: 6, farLean: true },
     minimal: { farEvery: 3, offscreenEvery: 10, farLean: false },
   },
+  // [C88] Weapon effects per effectDensity choice (Graphics.weaponFxTier()): 'glb' = projectiles, muzzle flashes and
+  // impacts from the RTS GLB models (src/view/fx/**, limits WEAPON_FX / WEAPON_FX_CLIPS of src/config/weaponFx.js);
+  // 'simple' = the boxes and sparks of before (the GLB files are not loaded at all)
+  weaponFx: { full: 'glb', reduced: 'glb', minimal: 'simple' },
   // Device class from the WebGL renderer name (regex sources joined by '|', case insensitive; first class in `order` that matches wins)
   deviceClasses: {
     order: ['software', 'discrete', 'integrated'],

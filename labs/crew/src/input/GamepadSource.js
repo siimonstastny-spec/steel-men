@@ -2,8 +2,14 @@
 // Left stick: throttle / leg turn; right stick: aim; LT / RT: left / right arm; L3: sprint; Y: centre torso; Start: pause;
 // RB: lock target; D-pad: energy presets (block C4); X: service at the building (block C60, Defense).
 // Button indices and tuning in ARENA_INPUT (config/arena.js).
+// [C76] building (Defense): LB = build bar; A = buildRotate + buildRepair, B = buildCancel (edge) + buildDemolish (held),
+// RB press also gives buildCycle +1, the D-pad presets also buildSelect - the build bar decides what counts.
+// [C79] Back / Select = 'ready' in the first Defense countdown.
+// [C85] R3 = torso slot (ability1), hold Y + R3 = legs slot (ability2) - AUX_GAMEPAD (config/auxWeapons.js; every other
+// button is taken, B would demolish own structures in Defense).
 
-import { ActionState } from './ActionState.js';
+import { ActionState, BUILD_SELECT_OF_PRESET } from './ActionState.js';
+import { AUX_GAMEPAD } from '../config.js';
 
 export class GamepadSource {
   /** @param {{ controls: object, cfg: object }} opts  cfg = ARENA_INPUT */
@@ -20,6 +26,12 @@ export class GamepadSource {
     this.prevFireRight = false;
     this.prevLock = false;
     this.prevService = false;   // [C60]
+    this.prevBuildMenu = false;   // [C76]
+    this.prevBuildA = false;
+    this.prevBuildB = false;
+    this.prevReady = false;   // [C79]
+    this.prevAbility1 = false;   // [C85]
+    this.prevAbility2 = false;
     this.prevPreset = -1;
     this.presetButtons = Object.keys(cfg.gamepad.energyPresets || {}).map(Number);
     this.onConnect = () => { this.connected++; };
@@ -74,19 +86,51 @@ export class GamepadSource {
     this.prevCenter = center;
     // block C4: lock (held + press latch), energy presets on the D-pad (edges)
     s.lockTarget = this.pressed(pad, m.lockTarget);
-    if (s.lockTarget && !this.prevLock) s.lockPressed = true;
+    if (s.lockTarget && !this.prevLock) { s.lockPressed = true; s.buildCycle += 1; }   // [C76] next type in the build bar
     this.prevLock = s.lockTarget;
+    // [C76] building: LB bar, A rotate / repair, B cancel (edge) / demolish (held)
+    if (m.buildMenu !== undefined) {
+      const menu = this.pressed(pad, m.buildMenu);
+      if (menu && !this.prevBuildMenu) s.buildMenu = true;
+      this.prevBuildMenu = menu;
+      const ba = this.pressed(pad, m.buildA);
+      if (ba && !this.prevBuildA) { s.buildRotate += 1; s.buildRepair = true; }
+      this.prevBuildA = ba;
+      const bb = this.pressed(pad, m.buildB);
+      if (bb && !this.prevBuildB) s.buildCancel = true;
+      s.buildDemolish = bb;
+      this.prevBuildB = bb;
+    }
     // [C60] service (held + press latch)
     if (m.service !== undefined) {
       s.service = this.pressed(pad, m.service);
       if (s.service && !this.prevService) s.servicePressed = true;
       this.prevService = s.service;
     }
+    // [C85] torso / legs slot (held + press latch): R3 alone = torso, Y held + R3 = legs (AUX_GAMEPAD);
+    // ARENA_INPUT.gamepad.ability1 / ability2 (plain buttons) override when set
+    const slotBtn = this.pressed(pad, AUX_GAMEPAD.button);
+    const legsMod = this.pressed(pad, AUX_GAMEPAD.legsModifier);
+    s.ability1 = m.ability1 !== undefined ? this.pressed(pad, m.ability1) : slotBtn && !legsMod;
+    s.ability2 = m.ability2 !== undefined ? this.pressed(pad, m.ability2) : slotBtn && legsMod;
+    if (s.ability1 && !this.prevAbility1) s.ability1Pressed = true;
+    if (s.ability2 && !this.prevAbility2) s.ability2Pressed = true;
+    this.prevAbility1 = s.ability1;
+    this.prevAbility2 = s.ability2;
+    // [C79] Back / Select = 'ready' in the first Defense countdown (edge)
+    if (m.ready !== undefined) {
+      const rd = this.pressed(pad, m.ready);
+      if (rd && !this.prevReady) s.ready = true;
+      this.prevReady = rd;
+    }
     let preset = -1;
     for (let i = 0; i < this.presetButtons.length; i++) {
       if (this.pressed(pad, this.presetButtons[i])) { preset = this.presetButtons[i]; break; }
     }
-    if (preset >= 0 && preset !== this.prevPreset) s.energyPreset = m.energyPresets[preset];
+    if (preset >= 0 && preset !== this.prevPreset) {
+      s.energyPreset = m.energyPresets[preset];
+      s.buildSelect = BUILD_SELECT_OF_PRESET[s.energyPreset] ?? -1;   // [C76] type in the build bar
+    }
     this.prevPreset = preset;
   }
 
@@ -94,8 +138,12 @@ export class GamepadSource {
     const s = this.state;
     s.moveY = 0; s.turnX = 0; s.sprint = false; s.fireLeft = false; s.fireRight = false; s.lockTarget = false;
     s.service = false;   // [C60]
+    s.buildDemolish = false;   // [C76]
     this.prevFireLeft = false; this.prevFireRight = false; this.prevLock = false; this.prevPreset = -1;
     this.prevService = false;
+    this.prevBuildMenu = false; this.prevBuildA = false; this.prevBuildB = false;
+    this.prevReady = false;   // [C79]
+    s.ability1 = false; s.ability2 = false; this.prevAbility1 = false; this.prevAbility2 = false;   // [C85]
   }
 
   setEnabled(on) {

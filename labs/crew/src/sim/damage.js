@@ -10,11 +10,16 @@
 // on the core or on that arm from within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg
 // towards the arm first loses shieldAbsorb x damage into mech.armShieldHp[i] (after the energy shield). No recharge.
 // Block C24: a monster attack from inside that cone is blocked completely (damageMechByMonster).
+// Block C83 (passive part abilities, abilities.js): every hit carries a damage kind (DAMAGE_KIND, physical / energy).
+// Order on a mech: evasion -> deflection (callers: ArenaSim, damageMechByMonster) -> reactor shield (C4) -> personal part
+// shield -> area shields of allies -> arm shield (C8) -> guard -> part HP. Mechs without abilities behave as before.
 
 import { EV } from './events.js';
+import { absorbAreaShield, absorbPartShield, guardFactor, refreshAbilities, avoidHit, AVOID, AVOID_SRC } from './abilities.js';
 import { angleDiff, lerp, yawOf } from './math.js';
 import { resetLock } from './lock.js';
 import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
+import { sideIgnoresHit } from './sides.js';   // [C92] campaign sides
 
 /** Recomputes the leg-dependent mobility (speed share) and leg turn share of a mech */
 export function updateMobility(mech, damage) {
@@ -131,8 +136,8 @@ function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
   return absorbed;
 }
 
-/** damageMechByMonster results besides a blocking mount index (>= 0) */
-export const MONSTER_HIT = Object.freeze({ HIT: -1, NONE: -2 });
+/** damageMechByMonster results besides a blocking mount index (>= 0); EVADED = block C83 evasion (no damage, no shield) */
+export const MONSTER_HIT = Object.freeze({ HIT: -1, NONE: -2, EVADED: -3 });
 
 /**
  * Block C24: a monster's strike or projectile on a mech, from (sx, sz) (the monster / where the projectile was fired),
@@ -141,9 +146,14 @@ export const MONSTER_HIT = Object.freeze({ HIT: -1, NONE: -2 });
  * picked by balance.damage.hitWeights (the simulation's rng) takes it through damageMech (energy shield first).
  * part >= 0 = that part (a projectile's hit box). Returns the blocking mount index, MONSTER_HIT.HIT (damage went
  * through) or MONSTER_HIT.NONE (a wreck, spawn protection or a decided round: nothing happened).
+ * Block C83: kind = DAMAGE_KIND of the attack (-1 = a strike: balance.damage.kindByWeaponType.monsterStrike); avoid =
+ * roll the mech's evasion first (MONSTER_HIT.EVADED); a projectile comes with avoid false (ArenaSim.onProjectileHit
+ * rolled evasion and deflection already).
  */
-export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, hy, hz, part = -1) {
+export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, hy, hz, part = -1, kind = -1, avoid = true) {
   if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0 || mech.protect > 0) return MONSTER_HIT.NONE;
+  if (avoid && avoidHit(sim, mech, -1, AVOID_SRC.STRIKE, null, hx, hy, hz, sx, sz) === AVOID.EVADED) return MONSTER_HIT.EVADED;
+  const dk = kind >= 0 ? kind : sim.world.damage.monsterStrikeKind;
   const blocker = armShieldCover(sim, mech, -1, sx, sz);
   if (blocker >= 0) {
     const drained = drain > 0 ? drainArmShield(sim, mech, blocker, amount * drain, hx, hy, hz) : 0;
@@ -165,19 +175,38 @@ export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, 
       if (roll < 0) { pi = i; break; }
     }
   }
-  damageMech(sim, mech, pi, amount, -1, sx, sz, hx, hy, hz);
+  damageMech(sim, mech, pi, amount, -1, sx, sz, hx, hy, hz, dk);
   return MONSTER_HIT.HIT;
 }
 
 /**
  * Damage to one part of a mech. shooter = mech index (-1 = turret / unknown), (sx, sz) = where the shot came from,
- * (hx, hy, hz) = hit point. Returns true when the mech was destroyed by this hit.
+ * (hx, hy, hz) = hit point, kind = DAMAGE_KIND (block C83; 0 = physical). Returns true when the mech was destroyed by
+ * this hit. Evasion / deflection are the caller's (abilities.js avoidHit) - this applies the damage.
  */
-export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy, hz) {
+export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy, hz, kind = 0) {
   // a decided round is final (block C4b): shots still in the air during roundEndDelay hurt nobody; a mech just respawned
   // in the Defense mode (block C24, mech.protect s) cannot be damaged
   if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0 || mech.protect > 0) return false;
+  // [C92] campaign: a protected unit takes nothing, a neutral side's hits on the player's side do nothing, damageScale
+  // (a boss's shield, training) scales every hit (1 in every other mode)
+  if (mech.invulnerable || (shooter >= 0 && sideIgnoresHit(sim.mechs[shooter], mech))) return false;
+  // [C98 QA C100] a begging campaign rival (campaign.js stepParley): who hit it, before any shield absorbs the hit
+  if (mech.parleying === true) { mech.parleyHitBy = shooter; mech.parleyHitTick = sim.tick; }
+  if (mech.damageScale !== 1) {
+    amount *= mech.damageScale;
+    if (!(amount > 0)) return false;
+  }
+  // [C99] campaign group damageOut (campaignPlan.js): the shooter's hits x it (undefined outside the campaign = no change)
+  const out = shooter >= 0 ? sim.mechs[shooter]?.damageOut : undefined;
+  if (out !== undefined && out !== 1) {
+    amount *= out;
+    if (!(amount > 0)) return false;
+  }
   const def = mech.def;
+  const ab = def.abilities;   // block C83
+  mech.regenIdle = 0;         // any hit (absorbed ones too) restarts the self-repair's quiet time
+  mech.regenHitTick = sim.tick;
   let pi = partIndex;
   let dmg = amount;
   // energy shield (block C4): absorbs a share of the hit while it lasts; any hit delays its recharge
@@ -192,14 +221,30 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
     if (mech.shield <= 0) { mech.shield = 0; sim.events.push(EV.SHIELD_DOWN, 0, mech.index, 0, hx, hy, hz); }
     if (!(dmg > 0)) return false;
   }
+  // block C83: personal part shield, then the area shields of allied bearers in range (the mech's own too)
+  if (mech.partShield > 0) {
+    dmg = absorbPartShield(sim, mech, dmg, kind, shooter, partIndex, hx, hy, hz);
+    if (!(dmg > 0)) return false;
+  }
+  dmg = absorbAreaShield(sim, mech, dmg, kind, shooter, partIndex, hx, hy, hz);
+  if (!(dmg > 0)) return false;
   if (def.hasArmShield) {   // block C8: a shield arm covering this side takes its share first
     dmg -= armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz);
     if (!(dmg > 0)) return false;
+  }
+  if (ab.guard.length > 0) {   // block C83: guard of living parts (x 1 = no change)
+    const g = guardFactor(mech, kind);
+    if (g !== 1) dmg *= g;
   }
   if (mech.partHp[pi] <= 0) {
     // a destroyed part passes damage on to the core (leg stumps only partly)
     if (def.parts[pi].role === 'leg') dmg *= sim.world.damage.destroyedLegTransfer;
     pi = def.corePart;
+  }
+  if (mech.minCoreShare > 0 && pi === def.corePart) {   // [C92] training: the core keeps its floor (0 in every other mode)
+    const room = mech.partHp[pi] - def.parts[pi].hp * mech.minCoreShare;
+    if (dmg > room) dmg = room;
+    if (!(dmg > 0)) return false;
   }
   const applied = dmg < mech.partHp[pi] ? dmg : mech.partHp[pi];
   mech.partHp[pi] -= dmg;
@@ -225,6 +270,7 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   if (enemy) countPart(enemy.stats, def.parts[pi].role);
   mech.stats.partsLost++;   // [C33] own part lost, whoever destroyed it (achievements "untouched")
   if (pi === def.corePart) { destroyMech(sim, mech, shooter); return true; }
+  if (ab.any) refreshAbilities(mech);   // block C83: the lost part's shield / guard / ... share is gone at once
   return false;
 }
 
@@ -232,17 +278,18 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
  * Damage without a known hit zone (splash, collisions - block C4): split over the parts still present by
  * balance.damage.hitWeights. Returns true when the mech was destroyed.
  */
-export function damageMechSplit(sim, mech, amount, shooter, sx, sz) {
+export function damageMechSplit(sim, mech, amount, shooter, sx, sz, kind = 0) {
   if (!mech.alive || !(amount > 0)) return false;
   const parts = mech.def.parts;
   let total = 0;
   for (let i = 0; i < parts.length; i++) if (partPresent(mech, i)) total += parts[i].hitWeight;
-  const gy = groundAt(sim.world.arena, mech.x, mech.z);   // [C68] event points on the bunker floor / ramp
-  if (total <= 0) return damageMech(sim, mech, mech.def.corePart, amount, shooter, sx, sz, mech.x, mech.def.aimY + gy, mech.z);
+  // [C68] event points on the bunker floor / ramp; [C86 review] + the height over it (a jump, a roof)
+  const gy = groundAt(sim.world.arena, mech.x, mech.z) + mech.alt;
+  if (total <= 0) return damageMech(sim, mech, mech.def.corePart, amount, shooter, sx, sz, mech.x, mech.def.aimY + gy, mech.z, kind);
   for (let i = 0; i < parts.length && mech.alive; i++) {
     const w = parts[i].hitWeight;
     if (w <= 0 || !partPresent(mech, i)) continue;
-    if (damageMech(sim, mech, i, (amount * w) / total, shooter, sx, sz, mech.x, parts[i].cy + gy, mech.z)) return true;
+    if (damageMech(sim, mech, i, (amount * w) / total, shooter, sx, sz, mech.x, parts[i].cy + gy, mech.z, kind)) return true;
   }
   return false;
 }

@@ -6,6 +6,10 @@
 //        SMC1p.<base64url>.<crc32>     (plain JSON: the browser has no CompressionStream 'deflate-raw')
 // The CRC32 (8 lowercase hex) covers everything before the last '.', so a changed version flag is caught too.
 // JSON inside: { v: PROFILE.version, savedAt: ISO time, data: { pilots, cosmetics, ... } } (PROFILE_TRANSFER.keys).
+// [C90] v 2 = no old missions / tier. A code of v 1 (made before C90, with mission records, tier and mission achievements) still
+// decodes here (only a NEWER v is refused); Profile.js prepareTransfer drops what v 2 no longer keeps (legacyAligned).
+// [C91] data.campaign = the mercenary's save (key 'campaign' of PROFILE_TRANSFER.keys); a code without it (older) keeps
+// the campaign of the device, so the profile version stays 2.
 //
 //   encodeTransfer(data, { savedAt?, compress? })  -> Promise<string>
 //   decodeTransfer(text)                           -> Promise<{ ok: true, data, savedAt, v, encoding } | { ok: false, error }>

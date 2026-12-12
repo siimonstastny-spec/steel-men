@@ -85,7 +85,7 @@ function makePilot(catalog, slot, name, faction) {
 }
 
 async function main() {
-  const { catalog, missions } = await loadLoadoutData({ fresh: true });
+  const { catalog } = await loadLoadoutData({ fresh: true });
   const ids = catalog.factionIds;
   const start = catalog.config.start;
 
@@ -117,12 +117,14 @@ async function main() {
     updatePilot((d) => { d.xp = 345; d.skills = { armor: 2 }; });
     updateProgress((p) => { p.credits = 4321; });
     updateCosmetics((c) => { c.owned.push('test_hat', 'test_cape'); });
-    const achA = { unlocked: { mp_triple: '2026-12-01T08:00:00.000Z', campaign_fast: '' }, counters: { mpWins: 4, monsters: 321 } };   // [C33]
+    const achA = { unlocked: { mp_triple: '2026-12-01T08:00:00.000Z', workshop_collector: '' }, counters: { mpWins: 4, monsters: 321 } };   // [C33]
     updateAchievements(() => achA);
     const dataA = getTransferData();
     check(sameJson(dataA.achievements, achA), '[C33] getTransferData carries the achievements');
-    check(Object.keys(dataA).every((k) => PROFILE_TRANSFER.keys.includes(k)) && 'pilots' in dataA && 'cosmetics' in dataA && !('settings' in dataA),
-      'getTransferData has only the transferred keys');
+    // [C91] + 'campaign' (the mercenary, in PROFILE_TRANSFER.keys)
+    check(PROFILE_TRANSFER.keys.includes('campaign'), '[C91] PROFILE_TRANSFER.keys has campaign');
+    check(Object.keys(dataA).every((k) => PROFILE_TRANSFER.keys.includes(k)) && 'pilots' in dataA && 'cosmetics' in dataA
+      && 'campaign' in dataA && !('settings' in dataA), 'getTransferData has only the transferred keys ([C91] campaign too)');
     check(dataA.pilots !== getActivePilot() && dataA.pilots.slots[0].name === 'Alpha' && dataA.cosmetics.owned.length === 2, 'a copy, not the live profile');
     const savedAt = '2026-12-07T10:20:30.000Z';
     const plain = await encodeTransfer(dataA, { savedAt, compress: false });
@@ -250,7 +252,7 @@ async function main() {
       && getActivePilot().skills.armor === 2 && sameButAch(getTransferData(), dataA), 'pilots and progress replaced by the imported ones');
     check(sameJson(getCosmetics().owned, ['test_hat', 'test_cape']), 'cosmetics replaced');
     // [C33] merged: unlocked = union of both devices, counters = max of each
-    const achAB = { unlocked: { defense_boss: '2026-11-30T20:00:00.000Z', mp_triple: '2026-12-01T08:00:00.000Z', campaign_fast: '' },
+    const achAB = { unlocked: { defense_boss: '2026-11-30T20:00:00.000Z', mp_triple: '2026-12-01T08:00:00.000Z', workshop_collector: '' },
       counters: { meleeKills: 12, mpWins: 4, monsters: 321 } };
     check(sameAch(getAchievements(), achAB) && achievementEvents >= 1, '[C33] achievements merged with the imported ones (union, max), their listeners called',
       `${JSON.stringify(getAchievements())}, ${achievementEvents} event(s)`);
@@ -289,10 +291,9 @@ async function main() {
     info(`1 new pilot (start kit): ${await lengthOf(getTransferData())} characters`);
     makePilot(catalog, 1, 'Pilot Two', ids[1] ?? ids[0]);
     info(`2 new pilots (start kit): ${await lengthOf(getTransferData())} characters`);
-    // a long played pilot: every part of its faction, every mission played, all saved loadouts
+    // a long played pilot: every part of its faction, all saved loadouts
     const heavy = (p) => {
       p.owned = [...new Set([...p.owned, ...Object.keys(catalog.parts)])];
-      for (const m of missions ?? []) p.missions[m.id] = { done: true, plays: 12, wins: 9, bestSeconds: 123.4 };
       p.slots = p.slots.map((s, i) => ({ ...p.active, name: `Save ${i + 1}` }));
       p.credits = 987654;
     };
@@ -300,8 +301,37 @@ async function main() {
     setActivePilot(1); updateProgress(heavy); updatePilot((d) => { d.xp = 55555; });
     updateCosmetics((c) => { for (let i = 0; i < 40; i++) c.owned.push(`item_${i}`); });
     const heavyPlain = await encodeTransfer(getTransferData(), { compress: false });
-    info(`2 long played pilots (${Object.keys(catalog.parts).length} parts, ${missions?.length ?? 0} missions, 40 cosmetics): ${await lengthOf(getTransferData())} characters`);
+    info(`2 long played pilots (${Object.keys(catalog.parts).length} parts, 40 cosmetics): ${await lengthOf(getTransferData())} characters`);
     check(heavyPlain.length < PROFILE_TRANSFER.maxInputLength && (await decodeTransfer(heavyPlain)).ok, 'even a big plain code fits maxInputLength and decodes');
+
+    // ---- [C90] an old code (before C90): missions, tier and removed campaign achievements ----
+    section('[C90] Old code with missions');
+    loadRaw(null);
+    makePilot(catalog, 0, 'Oldie', ids[0]);
+    updateProgress((p) => { p.credits = 777; p.owned.push(...Object.keys(catalog.parts).slice(0, 2)); });
+    const fresh = getTransferData();
+    const legacy = structuredClone(fresh);
+    for (const s of legacy.pilots.slots) {
+      if (!s?.progress) continue;
+      s.progress.tier = 2;
+      s.progress.missions = { m1_first_steps: { done: true, plays: 3, wins: 1, bestSeconds: 61.5 } };
+    }
+    legacy.achievements = { unlocked: { campaign_first_steps: '2026-11-01T10:00:00.000Z', campaign_fast: '', mp_triple: '' },
+      counters: { mpWins: 2 } };
+    const legacyCode = await encodeTransfer(legacy, { savedAt: '2026-11-01T10:00:00.000Z' });
+    const legacyDecoded = await decodeTransfer(legacyCode);
+    check(legacyDecoded.ok, 'an old code with missions decodes', legacyDecoded.error ?? '');
+    check(legacyDecoded.ok && !previewTransferData(legacyDecoded.data).error, 'its preview is not refused (missions / tier / removed achievements)',
+      legacyDecoded.ok ? previewTransferData(legacyDecoded.data).error ?? '' : '');
+    loadRaw(null);
+    check(legacyDecoded.ok && applyTransferData(legacyDecoded.data) === true, 'the old code imports');
+    const imported = getActivePilot()?.progress;
+    check(getActivePilot()?.name === 'Oldie' && imported?.credits === 777 && sameJson(imported?.owned, fresh.pilots.slots[0].progress.owned),
+      'name, credits and owned parts are kept');
+    check(imported && !('tier' in imported) && !('missions' in imported), 'tier and missions are dropped');
+    const achNow = getAchievements();
+    check(!('campaign_first_steps' in achNow.unlocked) && !('campaign_fast' in achNow.unlocked) && 'mp_triple' in achNow.unlocked,
+      'removed campaign achievements dropped, the others kept', JSON.stringify(achNow.unlocked));
 
     // ---- Settings -> Profile panel (smoke) ----
     section('Settings -> Profile panel (smoke test)');

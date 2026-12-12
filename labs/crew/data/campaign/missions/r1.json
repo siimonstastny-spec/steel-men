@@ -1,0 +1,40 @@
+{
+  "_comment": "STEEL MEN: Crew - mission R1 'Martial law' (block C92, docs/campaign/OUTLINE.md kap. 4): Red Mine, the clans block the ark shipyard; the mercenary breaks the blockade with two mechs of the colonial administration (allies; the choice effect 'allies' changes their count, 'enemies' the clans', 'patrols' the patrol). Kaja (an RTS character, protected) is only on the radio. When the blockade falls, clan reinforcements come from the east. Format: src/sim/campaignPlan.js. Points = the arena's team spawns / spawn zones (free of obstacles).",
+  "version": 1,
+  "id": "r1",
+  "arena": "red_mine",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 0, "z": 202, "yawDeg": 0 },
+  "cutscenes": { "intro": "r1_intro" },
+  "zones": {},
+  "groups": [
+    { "id": "colonials", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -18, "z": 202, "yawDeg": 0 }, { "x": 18, "z": 202, "yawDeg": 0 }, { "x": 0, "z": 213, "yawDeg": 0 }] },
+    { "id": "blockade", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 0, "z": -202, "yawDeg": 180 }, { "x": 18, "z": -202, "yawDeg": 180 }, { "x": -18, "z": -202, "yawDeg": 180 }, { "x": 0, "z": -213, "yawDeg": 180 }] },
+    { "id": "patrol", "side": "enemies", "effect": "patrols", "count": 1, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -185, "z": -185, "yawDeg": 135 }, { "x": -199, "z": -199, "yawDeg": 135 }] },
+    { "id": "wave", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 203, "z": -20, "yawDeg": 90 }, { "x": 203, "z": 0, "yawDeg": 90 }, { "x": 203, "z": 20, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "blockade", "type": "destroy", "groups": ["blockade", "patrol"], "text": "campaign.goal.r1.blockade", "brief": "disperse", "start": true },
+    { "id": "wave", "type": "destroy", "groups": ["wave"], "text": "campaign.goal.r1.wave", "brief": "disperse" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r1.dral" }] },
+    { "on": { "type": "time", "s": 7 }, "do": [{ "type": "radio", "speaker": "kaja", "key": "campaign.radio.r1.kaja" }] },
+    { "on": { "type": "time", "s": 13 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r1.merc" }] },
+    { "on": { "type": "groupDestroyed", "group": "patrol" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "kaja", "key": "campaign.radio.r1.patrol" }] },
+    { "on": { "type": "objectiveDone", "objective": "blockade" }, "do": [
+      { "type": "spawn", "group": "wave" },
+      { "type": "objective", "objective": "wave" },
+      { "type": "radio", "speaker": "kaja", "key": "campaign.radio.r1.wave" }] },
+    { "on": { "type": "objectiveDone", "objective": "wave" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r1.done" }] }
+  ]
+}

@@ -25,12 +25,18 @@ import { angleDiff, approach, approachAngle, clamp, clampAngleAround, lerp, wrap
 import { createHit } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
 import { LOCK, lockWeapon } from '../sim/lock.js';
+import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs slot weapons
+import { activeBotCommand, botSees } from '../sim/activeAbilities.js';   // [C86] active abilities, cloaked enemies
 import { lineOfSight, steer, findCover } from './navigation.js';
 import { DefenseBrain } from './DefenseBrain.js';
 import { groundAt } from '../sim/barriers.js';
+import { playerX, playerZ, playerDown } from '../sim/onFoot.js';   // [C94 review] allies follow the player on foot too
 import { prepareBunkerNav, bunkerOf, interiorAt, foreignZoneAt, inZone, exitAlong, exitAcross, pickExit, patrolPoint }
   from './bunkerNav.js';
 import { counterChoice, counterMemory, defRoleIds } from './botLoadout.js';
+import { mayTarget } from '../sim/sides.js';   // [C92] campaign sides (protected, neutral, offstage units)
+// [C95] campaign vehicles as targets: this.target >= VEHICLE_REF = vehicle (this.target - VEHICLE_REF), else a mech index
+import { targetBody, VEHICLE_REF } from '../sim/vehicles.js';
 
 export const AI_STATE = Object.freeze({ IDLE: 0, SEARCH: 1, ENGAGE: 2, COVER: 3, RETREAT: 4 });
 const EVEN = 1 / 3;   // even reactor split (energy.js)
@@ -183,16 +189,33 @@ export class MechBrain {
     cmd.lockTarget = false;
     cmd.lockIndex = -1;
     cmd.loadoutChoice = -1;
+    cmd.ability1 = false; cmd.ability2 = false;   // [C85] torso / legs slot (auxBotCommand below)
     if (!m.alive) {
       cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false;
       if (this.nav) this.pickLoadout(sim, cmd);   // [C69] down: the loadout for the next lift ride
+      return;
+    }
+    if (m.withdrawing === true) {   // [C98] campaign retreat (campaign.js): sprint to the group's point, never fire
+      this.forced = true;
+      this.forcedX = m.withdrawX;
+      this.forcedZ = m.withdrawZ;
+      this.visible = false;
+      this.move(sim, cmd, null, dt);
+      cmd.centerTorso = true;
+      return;
+    }
+    if (m.parleying === true) {   // [C98 parley] begging to be let go (campaign.js stepParley): stands, never fires
+      cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false;
+      cmd.centerTorso = true;
       return;
     }
 
     this.thinkTimer -= dt;
     // the target went down since the last decision (or [review 6.1] slipped behind its own barrier): re-think now
     // instead of shooting the wreck / the barrier
-    if (this.target >= 0 && (!sim.mechs[this.target].alive || this.sheltered(sim.mechs[this.target])) && this.thinkTimer > 0) {
+    // [C86] ... or it cloaked (activeAbilities.js; a bot sees it only within bots.seeDistance)
+    const cur = targetBody(sim, this.target);   // [C95] a mech or a campaign vehicle
+    if (cur && (!cur.alive || this.sheltered(cur) || this.lostCloaked(sim, cur)) && this.thinkTimer > 0) {
       this.visible = false;
       this.thinkTimer = 0;
     }
@@ -201,7 +224,7 @@ export class MechBrain {
       this.perceive(sim);
       this.decide(sim);
     }
-    const t = this.target >= 0 ? sim.mechs[this.target] : null;
+    const t = targetBody(sim, this.target);
     this.updateTimers(dt);
     this.forced = false;
     if (this.nav) this.bunkerWays(sim, dt);   // [C69] out of the own bunker, away from other teams' doorways
@@ -210,6 +233,20 @@ export class MechBrain {
     this.energy(sim, cmd);
     this.lockOn(sim, cmd, t);
     this.fire(sim, cmd, t, dt);
+    // [C85] torso / legs slot weapons on the target in sight (stopsToFire: stands for it)
+    const seen = t && this.visible && this.seeTime >= this.diff.reactionTime ? t : null;
+    auxBotCommand(sim, m, cmd, seen);
+    // [C86] active abilities: charge / hop / jetpack at the target, jetpack away / cloak when retreating
+    activeBotCommand(sim, m, cmd, seen, this.state === AI_STATE.RETREAT);
+    // [C99] campaign group speedShare (campaignPlan.js): the unit drives at most that share of its speed (R5 hunters)
+    if (m.speedShare < 1) { cmd.throttle *= m.speedShare; cmd.strafe *= m.speedShare; }
+  }
+
+  /** [C86] The target is cloaked and farther than bots.seeDistance (activeAbilities.js botSees) */
+  lostCloaked(sim, o) {
+    const m = this.mech;
+    const dx = o.x - m.x, dz = o.z - m.z;
+    return !botSees(sim.world.act, o, m.team, dx * dx + dz * dz);
   }
 
   // ------------------------------------------------------------------ [C69] team deathmatch
@@ -335,7 +372,7 @@ export class MechBrain {
   /** Lock-on weapons: press the lock button on the visible target (a press while locked on another one cancels it) */
   lockOn(sim, cmd, t) {
     const m = this.mech;
-    if (!t || !this.visible || !lockWeapon(m)) return;
+    if (!t || !this.visible || !lockWeapon(m) || this.target >= VEHICLE_REF) return;   // [C95] no lock on a vehicle
     // difficulty (C8): a longer look before the first press, a pause between presses (easy locks rarely)
     if (this.seeTime < this.diff.reactionTime + this.diff.lockDelay || this.lockTimer > 0) return;
     // only when a press can succeed: in lock range, the torso already on the target (no LOCK_FAILED spam)
@@ -384,7 +421,7 @@ export class MechBrain {
     const m = this.mech;
     const step = this.cfg.thinkSeconds;
     const arena = sim.world.arena;
-    const ex = m.x, ey = sim.rules.mech.eyeHeight + groundAt(arena, m.x, m.z), ez = m.z;   // [C69] over the bunker ground
+    const ex = m.x, ey = sim.rules.mech.eyeHeight + groundAt(arena, m.x, m.z) + m.alt, ez = m.z;   // [C69] bunker ground, [C86] + alt
     const range2 = this.diff.sightRange * this.diff.sightRange;
     // block C20, free for all: the mech that hit it lately (threatMemorySeconds) counts as nearer by threatDistanceShare
     // (squared on the squared distances) - the most dangerous foe before a merely closer one. Teams: nearest only.
@@ -395,15 +432,34 @@ export class MechBrain {
     let seen = -1, seenD = Infinity, seenScore = Infinity, any = -1, anyD = Infinity;
     for (let i = 0; i < sim.mechs.length; i++) {
       const o = sim.mechs[i];
-      if (!o.alive || o.team === m.team) continue;
+      if (!o.alive || o.team === m.team || !mayTarget(m, o)) continue;   // [C92] campaign: protected / neutral / offstage
       if (this.sheltered(o)) continue;   // [C69] behind its own barrier: not a target, not hunted
       const dx = o.x - ex, dz = o.z - ez;
       const d = dx * dx + dz * dz;
+      if (!botSees(sim.world.act, o, m.team, d)) continue;   // [C86] cloaked and farther than bots.seeDistance: unseen
+      const oy = o.def.aimY + groundAt(arena, o.x, o.z) + o.alt;   // [C86] + its height (a jump, a roof)
       if (d < anyD) { anyD = d; any = i; }
       const score = i === threat ? d * threatShare2 : d;
       if (d > range2 || score >= seenScore) continue;
-      if (lineOfSight(sim, ex, ey, ez, o.x, o.def.aimY + groundAt(arena, o.x, o.z), o.z, this.hit)) {
+      if (lineOfSight(sim, ex, ey, ez, o.x, oy, o.z, this.hit)) {
         seen = i; seenD = d; seenScore = score;
+      }
+    }
+    // [C95] campaign vehicles of other sides: counted mechTargetDistanceShare farther (mechs are fought first)
+    const vs = sim.vehicles;
+    if (vs) {
+      const share2 = vs.rules.mechTargetDistanceShare * vs.rules.mechTargetDistanceShare;
+      for (let i = 0; i < vs.list.length; i++) {
+        const o = vs.list[i];
+        if (!o.alive || o.team === m.team || !mayTarget(m, o) || this.sheltered(o)) continue;
+        const dx = o.x - ex, dz = o.z - ez;
+        const d = dx * dx + dz * dz;
+        const score = d * share2;
+        if (score < anyD) { anyD = score; any = VEHICLE_REF + i; }
+        if (d > range2 || score >= seenScore) continue;
+        if (lineOfSight(sim, ex, ey, ez, o.x, o.y + o.def.aimY, o.z, this.hit)) {
+          seen = VEHICLE_REF + i; seenD = d; seenScore = score;
+        }
       }
     }
     if (seen >= 0) {
@@ -412,7 +468,7 @@ export class MechBrain {
       this.visible = true;
       this.seeTime += step;
       this.lostTime = 0;
-      const t = sim.mechs[seen];
+      const t = targetBody(sim, seen);
       this.hasLastSeen = true;
       this.lastSeenX = t.x; this.lastSeenZ = t.z;
       this.targetDist = Math.sqrt(seenD);
@@ -420,10 +476,11 @@ export class MechBrain {
       this.visible = false;
       this.seeTime = 0;
       this.lostTime += step;
-      const cur = this.target >= 0 ? sim.mechs[this.target] : null;
-      if (!cur || !cur.alive || this.sheltered(cur)) { this.target = any; this.hasLastSeen = false; }
+      const cur = targetBody(sim, this.target);
+      // [C100] cur.team === m.team: a campaign side action made the old target a team mate
+      if (!cur || !cur.alive || cur.team === m.team || this.sheltered(cur) || !mayTarget(m, cur)) { this.target = any; this.hasLastSeen = false; }
       if (this.target >= 0) {
-        const t = sim.mechs[this.target];
+        const t = targetBody(sim, this.target);
         this.targetDist = Math.hypot(t.x - m.x, t.z - m.z);
       }
     }
@@ -438,7 +495,7 @@ export class MechBrain {
     this.coverTimer -= c.thinkSeconds;
     const coreShare = m.partHp[def.corePart] / def.parts[def.corePart].hp;
     const heatShare = m.heat / sim.world.heat.max;
-    const t = this.target >= 0 ? sim.mechs[this.target] : null;
+    const t = targetBody(sim, this.target);
 
     // retreat: limited in time (then back to the fight once cooled down), not again before the cooldown
     if (this.state === AI_STATE.RETREAT) this.retreatTime += c.thinkSeconds;
@@ -447,11 +504,14 @@ export class MechBrain {
       && !(this.retreatTime >= c.retreatMaxSeconds && heatShare <= c.coverExitHeatShare);
     const wantsRetreat = d.retreatBelow > 0 && coreShare < d.retreatBelow && this.retreatCooldown <= 0;
 
+    // [C101] a raging campaign boss (boss.js phase rage): never covers / retreats, closes in to bossRageRangeShare
+    const rage = m.bossRage === true;
+    if (rage) this.preferred *= sim.campaign?.plan.rules.bossRageRangeShare ?? 1;
     let state;
     if (!t) state = AI_STATE.IDLE;
-    else if (retreating || (this.state !== AI_STATE.RETREAT && wantsRetreat)) state = AI_STATE.RETREAT;
-    else if (this.state === AI_STATE.COVER && heatShare > c.coverExitHeatShare) state = AI_STATE.COVER;
-    else if (this.visible && heatShare >= d.coverHeatShare) state = AI_STATE.COVER;
+    else if (!rage && (retreating || (this.state !== AI_STATE.RETREAT && wantsRetreat))) state = AI_STATE.RETREAT;
+    else if (!rage && this.state === AI_STATE.COVER && heatShare > c.coverExitHeatShare) state = AI_STATE.COVER;
+    else if (!rage && this.visible && heatShare >= d.coverHeatShare) state = AI_STATE.COVER;
     else state = this.visible ? AI_STATE.ENGAGE : AI_STATE.SEARCH;
 
     if (state !== this.state) {
@@ -493,6 +553,19 @@ export class MechBrain {
       this.hasGoal = true;
     } else {
       this.hasGoal = false;
+    }
+    // [C92 QA] campaign ally (mech.followPlayer): while it sees no enemy it does not hunt / patrol away - it walks back to
+    // the player when farther than the mission's allyFollowDistance, else it holds its place
+    if (m.followPlayer && !this.visible && (state === AI_STATE.SEARCH || state === AI_STATE.IDLE)) {
+      // [C94 review 4.3] the player, not mech 0: on foot the pedestrian (mech 0 is offstage / parked), else mech 0
+      const far = sim.campaign?.plan.rules.allyFollowDistance ?? 0;
+      if (far > 0 && !playerDown(sim) && (sim.onFoot?.active || !sim.player.offstage)) {
+        const px = playerX(sim), pz = playerZ(sim);
+        const away = Math.hypot(px - m.x, pz - m.z) > far;
+        this.hasGoal = away;
+        if (away) { this.goalX = px; this.goalZ = pz; }
+        this.hasPatrol = false;
+      }
     }
     if (state !== AI_STATE.IDLE) this.hasPatrol = false;
   }
@@ -639,7 +712,9 @@ export class MechBrain {
       this.wantYaw = wrapAngle(yawOf(dx, dz) + this.errYaw);
       // [C69] both heights over the bunker ground under them (floor -5 / ramp, C68 groundAt; 0 elsewhere)
       const arena = sim.world.arena;
-      const rise = t.def.aimY + groundAt(arena, px, pz) - mechShape.eyeHeight - groundAt(arena, m.x, m.z);
+      // [C86 review] + both heights over that ground (a jump, a roof); an unseen target: its height is not known
+      const rise = t.def.aimY + groundAt(arena, px, pz) + (this.visible ? t.alt : 0)
+        - mechShape.eyeHeight - groundAt(arena, m.x, m.z) - m.alt;
       this.wantPitch = Math.atan2(rise, Math.max(horiz, this.cfg.aimMinDistance)) + this.errPitch;
     } else {
       this.wantYaw = m.legYaw;   // nothing known: look where it walks

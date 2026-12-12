@@ -236,7 +236,9 @@ export function validateMapCultures(arena, catalog, planets) {
     }
   };
   (arena.pieces ?? []).forEach((p, i) => check(p, `pieces[${i}]`));
-  (arena.backdrop ?? []).forEach((p, i) => check(p, `backdrop[${i}]`));
+  // [C99] a campaign script prop (ArenaView marks it `scripted`) is a deliberate set piece of a mission (R5: an Earth
+  // boat on Mars): it may be of any culture and stand outside the districts
+  (arena.backdrop ?? []).forEach((p, i) => { if (p.scripted !== true) check(p, `backdrop[${i}]`); });
   const e = arena.edge;
   if (e) {
     // the edge stands on the arena border: checked at the middle of the north wall / the north-west corner

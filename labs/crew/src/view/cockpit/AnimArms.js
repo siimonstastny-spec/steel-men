@@ -385,6 +385,11 @@ export class AnimArms {
     };
   }
 
+  /** [C84] The own mech has hover legs (ArenaView: slow hover instead of the step bob; no step sounds) */
+  get hover() {
+    return !this.disposed && this.animator?.hover === true;
+  }
+
   // ------------------------------------------------------------------------------------------------ weapons
 
   /**
@@ -1025,8 +1030,11 @@ export class AnimArms {
     root.position.set(0, 0, 0);
     root.rotation.set(0, legYaw, 0);
     model.setYaw(0, twist);
-    const sp = frozen ? 0 : Math.hypot(p.speed, p.strafeSpeed);
+    // [C86] a jump / charge / fall moves the mech, not its legs: no walk clip (no step sway of the cabin)
+    const sp = frozen || p.actMove > 0 || p.vy > 0 || p.vy < 0 ? 0 : Math.hypot(p.speed, p.strafeSpeed);
     this.lastSpeed = p.speed < 0 ? -sp : sp;
+    // [C84] hover legs: no walk clip (no step sway of the cabin); the drawn motion picks the hover_* legs clip
+    if (this.animator.hover) this.animator.hoverMotion(p.x + (p.x - p.prevX) * ex, p.z + (p.z - p.prevZ) * ex, legYaw);
     this.lastPitch = pitch;
     this.animator.update(dtA, this.lastSpeed, pitch, this.inputs.armL, this.inputs.armR);
     // guard shift / pitch (b by the attack weight) and scale, [C60] slack of a broken arm, extra kick
@@ -1125,6 +1133,14 @@ export class AnimArms {
       a.flash.scale.set(size * k, size * k, size * 1.6 * k);
       a.flash.position.z = -size * 0.6 * k;
     }
+  }
+
+  /** [C88 review D6] The muzzle flash of mount i off (ArenaView drew a GLB flash at its barrel instead) */
+  hideFlash(i) {
+    const a = this.arms[i];
+    if (!a?.flash) return;
+    a.flashT = 0;
+    a.flash.visible = false;
   }
 
   /** Laser beam of mount i on / off (sim arm.beamOn): emitter glow */

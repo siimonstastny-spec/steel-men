@@ -50,7 +50,11 @@ export const TESTER = Object.freeze({
   panelZIndex: 40,
   confirmDelete: true,
   // ---- replay (src/tester/Replay.js, dev/testlog-test.html)
-  replayVersion: 1,
+  // 2 = C85 fix: varint flag field + ability1 / ability2 / service (InputCodec.js); older logs still decode (append-only
+  // flags), so Replay.js accepts replayMinVersion .. replayVersion
+  // 3 = C86: bots of the stock mechs get active-ability sets (Replay.js activeBots); the input encoding is that of v2
+  replayVersion: 3,
+  replayMinVersion: 1,
   neutralLock: -1,
   chunkTicks: 4096,                // the checker yields to the page after this many ticks
 });

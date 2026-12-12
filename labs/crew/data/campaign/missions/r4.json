@@ -1,0 +1,68 @@
+{
+  "_comment": "STEEL MEN: Crew - mission R4 'Anchorage' (block C99, docs/campaign/OUTLINE.md kap. 4): the Mars asteroid Anchorage, the transport of the Red Fleet docked in the middle (map piece mars_transport_redfleet, an obstacle). Dral wants it sabotaged so that it looks like the clans' work: four clan-made charges onto the hull ([C99 QA] longer: objective search 8 s at each of the zones bow / keel / stern / port, a deck crew of two 60 s in, halted while a guard is within 30 m), then the ammunition carriers (three hover trucks of the fleet) destroyed - the noise brings the alarm (Kaja, an RTS character, only on the radio) - then out through the east pocket; the charges go off behind the mercenary (scripted blasts: effects only, the map piece stays). First suspicion against Dral on the radio. Effects of choice 2: 'enemies' on the alarm group, 'patrols' on the patrol. Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "r4",
+  "arena": "anchorage",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 0, "z": 193, "yawDeg": 0 },
+  "zones": {
+    "bow": { "x": -100, "z": 0, "r": 8 },
+    "keel": { "x": 2, "z": 26, "r": 7 },
+    "stern": { "x": 100, "z": 0, "r": 8 },
+    "port": { "x": 50, "z": -40, "r": 7 },
+    "exit": { "x": 193, "z": 0, "r": 15 }
+  },
+  "groups": [
+    { "id": "guards", "side": "enemies", "count": 3, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": -60, "z": 40, "yawDeg": 180 }, { "x": 60, "z": 42, "yawDeg": 180 }, { "x": 0, "z": -40, "yawDeg": 0 }, { "x": -125, "z": -45, "yawDeg": 90 }] },
+    { "id": "patrol", "side": "enemies", "effect": "patrols", "count": 1, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -150, "z": -45, "yawDeg": 90 }, { "x": 150, "z": -50, "yawDeg": -90 }] },
+    { "id": "ammo", "side": "enemies", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "Y", "count": 3, "spawn": "start", "behavior": "guard",
+      "points": [{ "x": -45, "z": 45, "yawDeg": 90 }, { "x": 35, "z": 45, "yawDeg": 90 }, { "x": 75, "z": 40, "yawDeg": 90 }] },
+    { "id": "tank", "side": "enemies", "kind": "vehicle", "vehicle": "gunTank", "faction": "Y", "count": 1, "spawn": "start", "behavior": "guard",
+      "points": [{ "x": -140, "z": 30, "yawDeg": 180 }] },
+    { "id": "alarm", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 0, "z": -193, "yawDeg": 180 }, { "x": 18, "z": -193, "yawDeg": 180 }, { "x": -18, "z": -193, "yawDeg": 180 }, { "x": -193, "z": 0, "yawDeg": -90 }, { "x": -193, "z": 15, "yawDeg": -90 }, { "x": -193, "z": -15, "yawDeg": -90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 150, "z": 45, "yawDeg": -90 }] },
+    { "id": "deck", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "GattlingGun.arm" },
+      "points": [{ "x": 150, "z": -60, "yawDeg": -90 }, { "x": 30, "z": -80, "yawDeg": 180 }] }
+  ],
+  "objectives": [
+    { "id": "charges", "type": "search", "zones": ["bow", "keel", "stern", "port"], "seconds": 8, "contested": 30,
+      "text": "campaign.goal.r4.charges", "brief": "sabotage", "start": true, "next": ["ammo"] },
+    { "id": "ammo", "type": "destroy", "groups": ["ammo"], "text": "campaign.goal.r4.ammo", "brief": "sabotage", "next": ["escape"] },
+    { "id": "escape", "type": "reach", "zone": "exit", "text": "campaign.goal.r4.escape", "brief": "sabotage", "next": ["report"] },
+    { "id": "report", "type": "survive", "seconds": 18, "text": "campaign.goal.r4.report", "brief": "sabotage" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r4.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r4.merc" }] },
+    { "on": { "type": "time", "s": 14 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r4.clans" }] },
+    { "on": { "type": "objectiveStart", "objective": "charges" }, "delay": 60, "do": [
+      { "type": "spawn", "group": "deck" },
+      { "type": "radio", "speaker": "kaja", "key": "campaign.radio.r4.sensors" }] },
+    { "on": { "type": "searched", "objective": "charges" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r4.first" }] },
+    { "on": { "type": "objectiveDone", "objective": "charges" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r4.armed" }] },
+    { "on": { "type": "objectiveDone", "objective": "ammo" }, "do": [
+      { "type": "spawn", "group": "alarm" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "kaja", "key": "campaign.radio.r4.alarm" }] },
+    { "on": { "type": "objectiveDone", "objective": "ammo" }, "delay": 7, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r4.out" }] },
+    { "on": { "type": "objectiveDone", "objective": "escape" }, "do": [
+      { "type": "blast", "x": -100, "z": 0 }, { "type": "blast", "x": 2, "z": 20 }] },
+    { "on": { "type": "objectiveDone", "objective": "escape" }, "delay": 0.7, "do": [
+      { "type": "blast", "x": 100, "z": 0 }, { "type": "blast", "x": -50, "z": -18 }] },
+    { "on": { "type": "objectiveDone", "objective": "escape" }, "delay": 1.5, "do": [
+      { "type": "blast", "x": 45, "z": 18 }, { "type": "blast", "x": -20, "z": -20 },
+      { "type": "radio", "speaker": "kaja", "key": "campaign.radio.r4.boom" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 6, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r4.done" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 12, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r4.doubt" }] }
+  ]
+}

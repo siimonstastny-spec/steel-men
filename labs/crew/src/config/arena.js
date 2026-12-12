@@ -167,6 +167,8 @@ export const ARENA_DEFENSE = {
   muzzleHeightShare: 0.7,      // monster projectiles leave at this share of the monster's height ...
   muzzleForwardShare: 1,       // ... this many radii in front of it
   aimHeightShare: 0.5,         // mechs aim / lock / melee at this share of a monster's height (its centre)
+  strikeReachUp: 1.0,          // ★ [C86 review] a melee strike misses a mech whose feet are higher (alt: a jump, a roof)
+                               // than the monster's height + this (alt 0 = never checked, old matches hash the same)
   // chasing a mech (QA fix): straight only over clear ground, else along the mech's flow field (src/sim/mechFlow.js)
   groundRayHeight: 0.5,        // clear-ground rays run this high (under the low walls' 3.5 m)
   groundRaySideShare: 0.8,     // ... one in the middle and one on each side this share of the monster's radius out
@@ -194,6 +196,33 @@ export const ARENA_DEFENSE = {
   coreSlotDetourMax: 26,       // ... but at most this far (centre from the wall; forefield.json keeps ~28 m round the building
                                // clear except the radar tower; a brute round striking brutes needs 24.9) ...
   coreSlotDetourArrive: 1.5,   // ... until it is this close to its place along the ring: then it turns in (front row)
+  // C74: building in the Defense mode (src/sim/structures.js, crystals.js) - rules, not balance (balance: data/defense.json
+  // build). Structures are dynamic obstacles (world.arena.obstacles after the static ones): mechs, monsters, shots and the
+  // bots' navigation all read them there.
+  build: {
+    crystalCapacity: 96,       // crystal pool (the oldest crystal makes room when it is full); snapshots carry them all
+    startHpShare: 0.1,         // a structure under construction starts with this share of its HP, the rest grows with it
+    moveDeadzone: 0.05,        // |throttle| or |strafe| above this interrupts a build / repair (turning does not)
+    mapMargin: 2,              // a structure's footprint stays this far inside the arena edge
+    overlapEps: 0.01,          // footprints may touch (snapped walls end to end): an overlap below this is no overlap
+    turretThinkSeconds: 0.25,  // turrets re-pick their target this often (staggered by slot)
+    turretFireConeDeg: 4,      // ... and fire / burn only within this of the target's bearing
+    turretAimHeightShare: 0.5, // ... aiming at this share of the monster's height (its centre, as the mechs)
+    // monster flow field (defenseWorld.js grid): a cell whose centre lies in a structure grown by flowClearance costs this
+    // many extra cells per HP of the structure (expensive passage, not a wall: a free way round wins, a closed line leads
+    // through the wall); rebuilt over several ticks after a change (the old field holds meanwhile)
+    flowCostPerHp: 0.05,
+    flowPopsPerTick: 1500,     // ... Dijkstra cells settled per tick
+    flowDirCellsPerTick: 4000, // ... cells whose direction is written per tick (after the Dijkstra)
+    blockTouch: 1.0,           // a walking monster whose edge is within this of a structure ...
+    blockCos: 0.7,             // ... and whose way points into it (cos of the angle) attacks it (it stands in its way)
+    // mechs (cut-off check and the bots' detour): an own grid of navCell metres (finer than the flow field: a mech gap of
+    // a few metres matters), cells blocked within the mech radius x navClearanceShare of an obstacle / structure
+    navCell: 2,
+    navClearanceShare: 1,
+    navGoalCells: 2,           // cells within (mech radius + this many cells) of the building's footprint = the building
+    navRefreshSeconds: 0.5,    // a bot's detour field is rebuilt at most this often (and only after a change)
+  },
   ai: {
     guardDistance: 32,         // bots hold this far from the building centre (towards the open portals; C31: out of the
                                // strike distance of monsters hitting the building, which stand ~19 m from its centre)
@@ -330,6 +359,9 @@ export const ARENA_VIEW = {
   deathRollDeg: 28,
   deathPitchDeg: -12,
   markerLosSeconds: 0.15,    // enemy markers re-check the line of sight this often
+  // [C82] co-op (match.coop): the pilot's name over every other human's mech (ArenaView.updateNameplates, HudCombat);
+  // its anchor this far above the mech's top (sim.rules.mech.height), m; line of sight re-checked every markerLosSeconds
+  nameplateAboveM: 1.2,
   // [C20] spectator: a destroyed player watches a living mech until the round is over (team match: teammates, free for
   // all: anyone) through a chase camera (ArenaView.setSpectate, PlayerController.updateSpectate). Rates are 1/s.
   spectate: Object.freeze({
@@ -508,6 +540,20 @@ export const CONTROL_LAYOUT = {
   // [C60] service context button (from bottom-right, above the centre-torso button): active and drawn only while the HUD
   // offers the service (TouchSource.setServiceButton)
   service: { x: 0.07, y: 0.68, r: 0.065 },
+  // [C76] building (Defense with structures, TouchSource.setBuildUi): build toggle (open the bar / close it), and while
+  // the bar is open rotate + place; out of the bar the context buttons repair / demolish (hold) at the structure aimed at.
+  // From bottom-right like the service button. Type icons: a row under the top edge, centred (yTop from the top, gap =
+  // centre distance), shown only while the bar is open (at most typesMax).
+  build: {
+    toggle: { x: 0.2, y: 0.62, r: 0.06 },
+    rotate: { x: 0.2, y: 0.8, r: 0.055 },
+    place: { x: 0.36, y: 0.62, r: 0.08 },
+    repair: { x: 0.36, y: 0.62, r: 0.07 },
+    demolish: { x: 0.36, y: 0.8, r: 0.06 },
+    types: { yTop: 0.24, gap: 0.17, r: 0.07 },
+    typesMax: 4,
+    typeFontPx: 11,        // label size of a type icon (TouchControlsView)
+  },
   joystickRadius: 0.12,
   joystickKnobShare: 0.8,                   // drawn knob diameter vs. joystick radius
   buttonHitScale: 1.15,                     // touch buttons accept a slightly larger circle than drawn
@@ -526,6 +572,7 @@ export const ARENA_KEY_DEFAULTS = Object.freeze({
   energyDefense: Object.freeze(['Digit3']),
   energySpeed: Object.freeze(['Digit4']),
   freeCursor: Object.freeze(['KeyX']),
+  // [C76] building keys live in KEYBINDINGS (src/config/keys.js) - no duplicate here
 });
 
 /** Input tuning (src/input) */
@@ -544,6 +591,13 @@ export const ARENA_INPUT = {
     energyPresets: { 12: 'balanced', 14: 'attack', 13: 'defense', 15: 'speed' },
     // [C60] X (west face button) = service at the building; was free (A 0, B 1, LB 4, Back 8, R3 11 still are)
     service: 2,
+    // [C76] building (Defense): LB (was free) opens / closes the build bar. The buttons below are read always; what they do
+    // depends on the bar (BuildControl): A = rotate in the bar / repair the aimed structure out of it; B = close the bar /
+    // cancel the work, held out of the bar = demolish the aimed own structure; in the bar the D-pad (energy presets
+    // up / left / down) picks type 1 / 2 / 3, RB (lock) the next type, LT / RT (fire) place.
+    buildMenu: 4, buildA: 0, buildB: 1,
+    // [C79] Back / Select (was free; R3 11 still is) = 'ready' in the first Defense countdown
+    ready: 8,
   },
   maxAimLeadDeg: 35,           // the aim target never runs further than this ahead of the torso (no wind-up)
   pauseDebounceMs: 350,        // an Esc key event right after the pointer-lock loss (same key press) does not unpause
@@ -579,6 +633,11 @@ export const ARENA_HUD = {
   markerMinPx: 22,            // marker box size limits (scaled by distance)
   markerMaxPx: 120,
   markerHeightShare: 1.15,    // marker box height vs. the projected mech height
+  // [C82] co-op name tags over the other humans (HudCombat.setNameplates; anchor height = ARENA_VIEW.nameplateAboveM)
+  nameplateMaxDistance: 400,  // shown only up to this distance (m)
+  nameplateMaxChars: 16,      // longer pilot names are cut with an ellipsis
+  nameplateEllipsis: '…',
+  nameplateStepPx: 2,         // tag position quantised to this (fewer style writes)
   // block C4: cockpit instruments (DOM console, bottom centre between the thumb zones)
   // weapon name in the HUD by the weapon's simulation type (i18n arena.weapon.<key>): workshop weapons (C6, w_<Set>)
   // keep only the type of the balance weapon they were derived from; unknown types use weaponLabelFallback
@@ -699,6 +758,9 @@ export const DEFENSE_VIEW = {
   slamDustSize: 1.4,         // ... and their size multiplier
   blockedShakeShare: 0.5,    // a strike blocked by the own shield jolts the cockpit less (x ARENA_VIEW.shakeSeconds)
   geometry: { coneSegments: 6, cylSegments: 7 },   // ball detail: DEFENSE_GRAPHICS (graphics tier, read once)
+  // [C80] GLB models of the families with `model` (monsterShapes.js, src/view/assets/MonsterModels.js): folder from
+  // the project root; LOD0 within GRAPHICS.defense.*.lodDistance, the last LOD beyond it
+  models: { dir: 'models/monsters/' },
 };
 
 /** Portals and the building (DefenseSceneView) */
@@ -773,6 +835,85 @@ export const DEFENSE_SCENE = {
   },
 };
 
+/**
+ * [C76] Look of the Defense building mode (block C76): structures (StructuresView), crystals (CrystalsView), the
+ * placement hologram (BuildPreview) and the build control's timing (BuildControl). Sizes of the structures always come
+ * from the data (data/defense.json build.structures: w, d, h, muzzleHeight); here only how they are drawn.
+ */
+export const DEFENSE_BUILD_VIEW = {
+  // RTS models (copied by tools/sync-from-rts.ps1 into models/rts/defense/, coordinator) per structure KIND + beam:
+  // wall / gun turret / laser turret. Same model for every faction; team paint of the defenders (vertex mask _TEAM).
+  // A missing file (before the sync) or a failed load = the placeholder blocks below (built from the data box).
+  models: {
+    dir: 'models/rts/defense/',
+    wall: 'MobileWallSegmentX.glb',
+    turretGun: 'PointDefenseSystemY.glb',
+    turretLaser: 'MobileWallLaserTurretW.glb',
+  },
+  // which nodes of an RTS building GLB are drawn: LOD0 (or the level below, see lodByDensity), not the scaffold, the
+  // muzzle flashes, the effect / icon empties (no meshes anyway). The turret head = the descendants of turretNode.
+  modelSkip: /^(scaffold|glow_flash|icon_view|fx_)/,
+  lodPattern: /_LOD(\d)$/,
+  turretNode: 'turret',
+  stagePattern: /^stage_(\d+)$/,
+  lodByDensity: { full: 0, reduced: 1, low: 2 },   // effect density -> wanted LOD (the nearest coarser one that exists)
+  teamPaint: 0x3a78c8,     // fallback team paint of the defenders (MECH_VIEW.modelTeamColors[team] wins)
+  turretForwardYaw: 0,     // model yaw of the turret head's barrel (0 = -Z as the simulation's yaw 0)
+  // placeholder blocks (no model): shares of the data box (w, h, d); turrets = base + head + barrel (the head turns)
+  placeholder: {
+    color: 0x8c949b, glowColor: 0x6ee6ff, laserGlowColor: 0xff5a8c,
+    turretBaseH: 0.55,       // base height share
+    headW: 0.62, headH: 0.32, // head box (w share, h share) on the base
+    barrelW: 0.12, barrelL: 0.62, laserBarrelL: 0.8,   // barrel (w share of the footprint; length share of d, forward)
+    wallStripH: 0.06,        // glow strip along the wall top (h share)
+  },
+  // under construction: the stages of the model appear with the progress (stage k of N from (k-1)/N; a placeholder
+  // rises out of the ground) + a translucent box of the full footprint in the hologram colour
+  ghostColor: 0x5ec8ff, ghostOpacity: 0.18,
+  riseMinShare: 0.15,      // placeholder: visible height share at progress 0
+  // damage: darker with lost HP, a short flash on a hit, smoke below smokeBelow (GRAPHICS.defense tier smokePerSec x this)
+  scorchColor: 0x2a2624, scorchShare: 0.55, flashColor: 0xffd0a0, flashSeconds: 0.08, flashShare: 0.4,
+  smokeBelow: 0.5, smokeRate: 0.6, hitSparks: 3,
+  destroySparks: 40, destroyFire: 24, destroySmoke: 6, fireColor: 0xff7a2a,
+  destroySparkShare: 0.5,  // sparks / fire at this share of the structure's height, smoke at destroySmokeShare
+  destroySmokeShare: 0.6, destroyFireSize: 1.6, destroySmokeSize: 1.2,
+  fallbackHeight: 2,       // m: height of an effect whose structure type is unknown (event of a removed type)
+  dustY: 1, dustCount: 2, dustSize: 0.8,   // demolished: a little dust (height m, puffs, puff size)
+  doneSparks: 10,          // finished: a burst of sparks
+  turretFollowPerSec: 14,  // shown head yaw follows the simulation's (smoothing between ticks)
+  // gun turret: tracer from the muzzle to the hit (one batch), muzzle flash (one batch), sparks at the hit
+  tracerColor: 0xffe08a, tracerWidth: 0.12, tracerSeconds: 0.06, tracerMax: 32,
+  flashSize: 0.9, flashSeconds: 0.05, hitSparks2: 2,
+  // laser turret: one box per beam (one batch), sparks where it touches
+  beamColor: 0xff4a7a, beamWidth: 0.22, beamSparksPerSec: 10,
+  // crystals: a glowing octahedron (one batch) hovering and turning, a faint light pillar (one batch, effect density
+  // >= pillarMinScale) so they show from far; blink in the last blinkSeconds of life; a pop on drop / pick-up
+  crystal: {
+    color: 0x6cf0ff, size: 0.9, hoverY: 1.6, bob: 0.25, bobHz: 0.7, spinDegPerSec: 90, pulseHz: 1.6, pulse: 0.15,
+    popSeconds: 0.35, blinkSeconds: 4, blinkHz: 5,
+    phaseStep: 0.618,      // phase share per crystal id (golden ratio: neighbours never bob in step)
+    glowBase: 0.85, glowPulse: 0.3,   // brightness = glowBase + glowPulse x sin(pulse)
+    pillarColor: 0x6cf0ff, pillarOpacity: 0.22, pillarHeight: 22, pillarWidth: 0.35, pillarMinScale: 0.5,
+    pickParticles: 14, expireParticles: 6,
+  },
+  // hologram (BuildPreview): green = can place, red = cannot; a ring on the ground at placeMax round the own mech
+  hologram: {
+    okColor: 0x46ff8c, badColor: 0xff4a3a, opacity: 0.35, edgeOpacity: 0.9, lift: 0.04,
+    rangeColor: 0x5ec8ff, rangeOpacity: 0.28, rangeBand: 0.35, rangeSegments: 64, rangeY: 0.05,
+    step: 0.5,             // m: the wanted centre is rounded to this (the cut-off check runs only when it changes)
+    rangeMargin: 0.25,     // m inside placeMin..placeMax (rounding never leaves the range)
+    arrowLength: 1.2,      // turret: a short arrow showing the front (rotation)
+    arrowLift: 0.3,        // m: the arrow above the hologram's floor
+    targetGrow: 0.2,       // m: the aimed structure's outline is this much bigger than its box (no z-fighting)
+  },
+  // context target: the structure the cockpit looks at within this ray length (m, from the eye)
+  aimRayLength: 40,
+  // BuildControl: a build op stays in the command until the simulation answered (WORK_START / BUILD_DENIED /
+  // STRUCTURE_REMOVED / WORK_END of the own mech) but at least NET_SESSION.cmdRedundancy ticks and at most holdMaxSeconds;
+  // then one tick 0 before the next op (C74: the op acts on its edge). demolishHoldSeconds = hold the demolish button.
+  control: { holdMaxSeconds: 1.5, demolishHoldSeconds: 0.5, denySeconds: 1.8 },
+};
+
 /** Particles of the Defense mode (EffectsView: monster projectiles, ichor, smoke) */
 export const DEFENSE_FX = {
   acidColor: 0x9cff3a, plasmaColor: 0x8a6cff,
@@ -816,6 +957,36 @@ export const DEFENSE_HUD = {
     titleColor: '#ffd27a', titleSpacing: '0.15em', barColor: '#ffd27a', hintOpacity: 0.75,
     armBrokenColor: '#ff9a5a',
   },
+  // [C76] building (HudDefense): points (panel row + "+N" popups), the build bar (types, cost, limit, greyed with the
+  // reason), the work box (build / repair progress), deny line, context prompt. Tops = share of the HUD root height.
+  // QA C76: tops are only the start values - HudDefense.fitBuild places the bar / work box / prompt under the crosshair
+  // group (scaled to the band above the arm readouts, never below minScale) and the deny line above it, by the HUD fit
+  build: {
+    barTop: 0.58, workTop: 0.58, denyTop: 0.4, promptTop: 0.58,
+    minScale: 0.6,         // the slot boxes never shrink below this (readability before a perfect fit on tiny views)
+    compactItemWidthPx: 84,   // a type's width in the compact bar (itemWidthPx otherwise)
+    tapeClearUnits: 24,    // glass units kept clear under the tape's fit box for the refusal line (its legs marker)
+    popTop: 0.3, popRisePx: 36, popSeconds: 1.1, popsMax: 4,
+    popFadeRate: 2,        // "+N" opacity = min(1, popFadeRate x time left share): full for the first half, then fades
+    popOpacitySteps: 20,   // opacity written in these steps (no string every frame)
+    lineSeconds: 1.8,      // s a refusal / end-of-work line stays (= DEFENSE_BUILD_VIEW.control.denySeconds)
+    fontPx: 14, smallFontPx: 12, radiusPx: 6, padding: '3px 10px', itemWidthPx: 118, gapPx: 6, workWidthPx: 180,
+    background: 'rgba(0, 0, 0, 0.42)', textColor: 'rgba(230, 236, 240, 0.92)', textShadow: '0 1px 2px #000',
+    selectedBorder: '2px solid #46ff8c', idleBorder: '2px solid rgba(255, 255, 255, 0.15)', disabledOpacity: 0.45,
+    pointsColor: '#6cf0ff', popColor: '#9ff6ff', denyColor: '#ff7a5a', barColor: '#46ff8c', repairColor: '#ffd27a',
+    holdColor: '#ff9a5a',
+  },
+  // [C79] first countdown (wave 0): big "First wave in 0:38", the 'ready' prompt (a button: touch taps it), how many are
+  // ready, the build hint. Tops = share of the HUD root height; the block hides once wave 1 starts.
+  first: {
+    top: 0.2,              // share of the HUD height until the first HUD fit (then HudDefense.placeTop: under the tape)
+    fullMinScale: 0.7,     // [C79 QA re-check 1/2] the full block (big time) wherever it fits at this scale or more ...
+    minScale: 0.6,         // ... else compact (only the 'ready' row) at this or more; fits nowhere = hidden
+    fontPx: 30, subFontPx: 15, gapPx: 4, radiusPx: 8, padding: '4px 16px',
+    background: 'rgba(0, 0, 0, 0.38)', textColor: 'rgba(236, 242, 246, 0.95)', textShadow: '0 1px 3px #000',
+    readyColor: '#46ff8c', readyBorder: '2px solid rgba(70, 255, 140, 0.7)', waitColor: '#ffd27a', buildColor: '#6cf0ff',
+    secondsPerMinute: 60,
+  },
 };
 
 /** Defense sounds (ArenaAudio): sound definitions in the format of data/sounds.json "sounds" (used when the file has no
@@ -854,12 +1025,112 @@ export const DEFENSE_AUDIO = {
   // [C60] service at the building, own mech only (existing sound ids of data/sounds.json: boot relay + crew mechanics);
   // a list plays all of its ids at once. restored = an own broken arm works again (EV.ARM_RESTORED)
   service: { start: ['boot.relay', 'reload.start'], end: ['reload.done'], restored: ['boot.reactor'] },
-  sourceHeight: 2,           // m: height of monster / portal sounds whose event carries no height
+  // [C76] building (sound ids of data/sounds.json, existing files): work = repeated while the own mech builds / repairs
+  // (its minIntervalMs = the loop's beat), place = a build starts (at the structure), done = finished, deny = refused (own),
+  // gun / laser = turret shots / beam on, destroyed = a structure fell, pick = own crystal pick-up, open = build bar
+  build: {
+    work: 'build.work', place: 'build.place', done: 'build.done', deny: 'ui.error', open: 'ui.select',
+    gun: 'turret.gun', laserOn: 'laser.on', laserOff: 'laser.off', hit: 'impact.metal',
+    destroyed: 'structure.destroyed', demolished: 'build.place', pick: 'crystal.pick',
+  },
+  sourceHeight: 2,          // m: height of monster / portal sounds whose event carries no height
   // procedural kinds of src/audio/synth.js added for the monsters (seed = own noise generator, the same buffer always)
   synth: {
     growl: { harmonics: 6, amHz: 28, amJitterHz: 18, amDepth: 0.9, defaultRough: 0.6, breath: 0.6, breathSmooth: 0.08,
       attack: 0.05, releaseShare: 0.45, seed: 0x5eed1 },
     noise: { attack: 0.01, releaseShare: 0.7, seed: 0x5eed2 },
     horn: { harmonics: 5, vibratoHz: 5, vibratoDepth: 0.006, attack: 0.25, releaseShare: 0.4 },
+  },
+};
+
+/**
+ * [C79] Intro flyover of the map (src/view/IntroFlyover.js route + runtime, src/view/MapMarkers.js highlights / labels).
+ * Everything is built at run time from the map's data (portals, flow field paths, guard posts, building, bunkers, own
+ * start): no map is named here. Lengths in m are shares of the map size (arena.half x 2) where they scale with the map.
+ */
+export const ARENA_INTRO = {
+  // setting (device storage, not the profile; Settings > Game): always / first time on a map / never
+  storageKey: 'steelMenCrew.introFlyover',
+  seenKey: 'steelMenCrew.introSeen',   // JSON list of the arena ids already flown over ("first" mode)
+  modes: Object.freeze(['always', 'first', 'never']),
+  defaultMode: 'always',               // the user wants everyone to see the map
+  seconds: 12,                         // flight length (full / reduced effect density)
+  lowSeconds: 8,                       // weak graphics (effectScale() below lowEffectScale): shorter, no light columns /
+  lowEffectScale: 0.3,                 // arrows / ring - only the labels
+  titleSeconds: 2.4,                   // map title at the start
+  fadeSeconds: 0.5,                    // fade to black at the end (and after a skip) before the cockpit
+  blackSeconds: 0.15,                  // black kept after the fade, then the cockpit (closed shutter) is drawn
+  skipFadeSeconds: 0.25,
+  bakeHz: 30,                          // route samples per second (the runtime only interpolates them)
+  zIndexOffset: 1,                     // layer above the boot overlay (BOOT_VIEW.zIndex + this), below the pause card
+  route: {
+    // focus shot: camera height / distance back from the focus, as shares of the map size (clamped)
+    heightShare: 0.11, minHeight: 26, maxHeight: 80,
+    backShare: 0.13, minBack: 30, maxBack: 95,
+    // overview at the start (title): above the map centre, back along the direction away from the first portal
+    overviewHeightShare: 0.42, overviewBackShare: 0.32,
+    holdOrbitDeg: 14,                  // the camera drifts sideways this much around a focus while it holds
+    lookHeight: 4,                     // m above the ground the camera looks at (a focus point)
+    clearMargin: 5,                    // m kept above / around every obstacle, roof and wall (raised, then smoothed)
+    climbSlope: 0.7,                   // m of height per m of ground the raise may ramp in (no jumps)
+    edgeMargin: 8,                     // m inside the map edge
+    finalBack: 34, finalHeight: 18,    // the last approach to the own mech (open sky): behind / above it
+    finalAbove: 14,                    // m above a roof over the own start (bunker): the flight ends there (fade)
+    finalLookAhead: 60,                // m ahead of the own eye the last frame looks
+    // [C79 review D1] shares of the route geometry (were literals in IntroFlyover.js buildIntroRoute)
+    coreLookShare: 0.5,                // the camera looks at this share of core.h above the building's ground
+    nearStopShare: 0.25,               // a stop closer than this x back distance to the last one: approach from the centre
+    roofEndShare: 0.25,                // the end above the own bunker: this share of the way from its centre to the last key
+    coverEndBackShare: 0.3,            // the end above a cover over the own mech: this x back distance behind it
+    eyeLookShare: 0.5,                 // the approach to the own eye looks this share of finalLookAhead ahead
+    finalHoldShare: 0.6,               // the last key's time weight = this x weights.own
+    // time weights (normalised to the flight length): hold per kind, travel per map size of distance
+    weights: { overview: 1.7, portal: 0.75, gate: 0.85, lastLine: 0.7, core: 1.3, bunker: 0.9, enemyBunker: 0.8,
+      own: 1.0, travel: 1.1 },
+  },
+  // monster paths (flow field) and the gates found on them
+  paths: {
+    step: 4,                           // m per trace step along the flow field
+    maxSteps: 900,
+    coreReach: 14,                     // m from the building's box: the path ends
+    probeShare: 0.09, minProbe: 24, maxProbe: 60,   // m a side probe looks for a wall (flow field blocked cells)
+    probeStep: 1.5,
+    gateMaxWidthShare: 0.075, minGateWidth: 18, maxGateWidth: 44,   // a passage is at most this wide (m)
+    narrowRatio: 0.62,                 // ... and this much narrower than the widest point within contextM along the path
+    contextM: 48,
+    endSkipM: 22,                      // no gate this close to the portal / the building
+    clusterM: 34,                      // passages of several paths this close = one gate
+    mergeLastLineM: 30,                // a gate this close to a last-line post keeps both labels but one camera stop
+    maxGates: 6,
+    maxWaveSearch: 200,                // portal label "opens in wave N": searched up to this wave
+  },
+  minInViewSeconds: 0.6,               // test: every portal and the building in the picture at least this long
+  inViewShare: 0.8,                    // test: inside this share of the half field of view
+  // highlights shown through the whole first countdown (wave 0), not on weak graphics
+  markers: {
+    columnHeightShare: 0.22, minColumnHeight: 60,   // light column over each portal
+    columnRadiusShare: 0.7,            // x portal radius
+    minColumnRadius: 0.5,              // [C79 review D1] m, a column is never thinner
+    arrowShaftShare: 0.45,             // [C79 review D1] the arrow's shaft width, share of its head width
+    columnOpacity: 0.34, closedShare: 0.45,         // a portal not open yet: dimmer
+    pulseHz: 0.8, pulseDepth: 0.25,
+    arrowSpacing: 16, arrowLength: 5, arrowWidth: 3.4, arrowLift: 0.35, arrowOpacity: 0.7, arrowMax: 240,
+    arrowDedupeShare: 0.55,            // an arrow within spacing x this of another one is left out (merged paths)
+    ringGap: 7, ringWidth: 1.6, ringLift: 0.3, ringOpacity: 0.75,
+  },
+  labels: {
+    maxDistShare: 0.7,                 // a label further than this share of the map size from the camera hides
+    focusDistShare: 1.2,               // ... the focused one (the camera's current stop) up to this
+    fontPx: 15, titleFontPx: 34, subFontPx: 16, hintFontPx: 13, padding: '3px 10px', radiusPx: 6,
+    background: 'rgba(0, 0, 0, 0.5)', textShadow: '0 1px 3px #000', textColor: '#eef3f6',
+    liftM: 6,                          // m above the point (ground / bunker roof)
+    portalRadiusLift: 2,               // [C79 review D1] a portal's label: this x its radius above the ground (+ liftM)
+    serviceReachShare: 0.5,            // [C79 review D1] the service label: this share of the zone radius out of the building
+    coreHeightShare: 0.6,              // [C79 QA] the control room's label: this share of core.h (the area box's height) ...
+    coreLiftM: 2,                      // ... + this (m) above the ground
+    stackGapPx: 2,                     // [C79 QA] labels that would overlap on the screen stack upwards with this gap
+    pxStep: 1,                         // positions written in whole px (no string per frame for a still label)
+    colors: { portal: '#c18bff', gate: '#ffd27a', lastLine: '#ff8a5a', core: '#7fe3ff', service: '#ffe27a',
+      bunker: '#6dff9e', enemyBunker: '#ff6a6a' },
   },
 };

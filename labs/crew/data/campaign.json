@@ -1,0 +1,133 @@
+{
+  "_comment": "STEEL MEN: Crew - mercenary campaign (block C91, outline docs/campaign/OUTLINE.md approved by the user 2026-12-12). The code knows no id here: everything is data. characters[]: id (i18n campaign.character.<id>.name), portrait (image id: data/image/characters/<portrait>.jpg; null = none yet, e.g. an RTS character only on the radio), faction (catalog faction id X Earth | Y Mars | Z Venus | W Mercury, or null = none of them: Native Mars, the rival), protected (true = an RTS character: never hurt, never a target - the mercenary never gets revenge on them). chapters[] in play order: id (i18n campaign.chapter.<id>.name / .desc), faction (the employer), client (character id: gives the work, shown in the briefings), reward (portrait id of data/portraits.json set campaign, owned once the chapter is done; null = none). finale.reward = the portrait owned once the last mission is done. missions[] in play order (= the order they unlock; a mission belongs to one chapter, the chapters' missions in a row): id (i18n campaign.mission.<id>.name / .desc), chapter, arena (data/arenas/<id>.json), variant (optional look / weather of the arena: night | storm | native_quarter ...; block K3 makes it real), client (optional: another character than the chapter's; null = nobody gives this one), mech (the employer's mech: faction + legs / torso / armL / armR = catalog part ids <Set>.<section>, the first part named in the outline tables is armR; mixed true = parts of any faction; null = on foot), conditions (optional: onFoot | training | damagedMech | armDisabled - descriptive until block K3), objectives (i18n keys campaign.objective.<key>: descriptive until block K3 sets their format), choice (optional: id (i18n campaign.choice.<id>.title), options [{ id, effects | variants }]: i18n campaign.choice.<id>.<option>.name / .line = the mercenary's line; [C93] speaker = character id shown on the choice screen (who it is about / who gives the order), options[].speaker optional = a face on that option's button; the situation text is i18n campaign.choice.<id>.situation). An effect = { key (allies | enemies | tanks | patrols | calm | guide | intel | ally | longRoute | bossShield), min, max (whole numbers; the strength is rolled once from this range when the choice is made, deterministic from the campaign seed), delay (missions skipped first, default 0), missions (how many missions it lasts) }: delay + missions = at most 3 missions ahead (user 2026-12-11). variants = several effect lists, one of them is rolled (\"a little unpredictable\"). ending = the last choice after the final mission (cutscene only, outline 9a): options stay | fly ([C93] speaker / options[].speaker as for a choice: Kowacz, Mion beside stay, Kowacz beside fly). A broken mission (unknown part / arena / character) is reported to the console and marked bad; nothing crashes.",
+  "version": 1,
+  "characters": [
+    { "id": "wendt", "portrait": "npc_wendt", "faction": "X", "protected": false },
+    { "id": "dral", "portrait": "npc_dral", "faction": "Y", "protected": false },
+    { "id": "kolar", "portrait": "npc_kolar", "faction": "W", "protected": false },
+    { "id": "tesa", "portrait": "npc_tesa", "faction": "W", "protected": false },
+    { "id": "oren", "portrait": "npc_oren", "faction": null, "protected": false },
+    { "id": "kowacz", "portrait": "npc_kowacz", "faction": null, "protected": false },
+    { "id": "mion", "portrait": "npc_mion", "faction": "Z", "protected": false },
+    { "id": "protector", "portrait": "rts_protector", "faction": "W", "protected": true },
+    { "id": "selene", "portrait": "rts_selene", "faction": "Z", "protected": true },
+    { "id": "kaja", "portrait": "rts_kaja", "faction": "Y", "protected": true },
+    { "id": "directive_broadcast", "portrait": null, "faction": null, "protected": true },
+    { "id": "noquota_channel", "portrait": null, "faction": null, "protected": true }
+  ],
+  "chapters": [
+    { "id": "prologue", "faction": "X", "client": "kowacz", "reward": null },
+    { "id": "earth", "faction": "X", "client": "wendt", "reward": "npc_wendt" },
+    { "id": "mars", "faction": "Y", "client": "dral", "reward": "npc_dral" },
+    { "id": "mercury", "faction": "W", "client": "kolar", "reward": "npc_kolar" },
+    { "id": "venus", "faction": "Z", "client": "mion", "reward": "npc_mion" }
+  ],
+  "finale": { "reward": "npc_kowacz" },
+  "missions": [
+    { "id": "p1", "chapter": "prologue", "arena": "district7", "client": null, "mech": null,
+      "conditions": ["onFoot"], "objectives": ["reachHall"] },
+    { "id": "p2", "chapter": "prologue", "arena": "duel",
+      "mech": { "faction": "X", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "conditions": ["training"], "objectives": ["training"] },
+
+    { "id": "z1", "chapter": "earth", "arena": "district7",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "objectives": ["escort"] },
+    { "id": "z2", "chapter": "earth", "arena": "forefield",
+      "mech": { "faction": "X", "legs": "PowerShield.legs", "torso": "Flak.torso", "armL": "Shield.arm", "armR": "IonPulseGun.arm" },
+      "objectives": ["defend", "aircraft"] },
+    { "id": "z3", "chapter": "earth", "arena": "district7_tdm",
+      "mech": { "faction": "X", "legs": "DrunkMissile.legs", "torso": "JetPack.torso", "armL": "TankCannon.arm", "armR": "IonKatana.arm" },
+      "objectives": ["raid"],
+      "choice": { "id": "warehouse", "speaker": "wendt", "options": [
+        { "id": "release", "effects": [
+          { "key": "allies", "min": -2, "max": -1, "missions": 2 },
+          { "key": "calm", "min": 1, "max": 1, "missions": 1 } ] },
+        { "id": "obey", "effects": [
+          { "key": "enemies", "min": 1, "max": 2, "missions": 1 },
+          { "key": "tanks", "min": 1, "max": 1, "delay": 1, "missions": 1 } ] }
+      ] } },
+    { "id": "z4", "chapter": "earth", "arena": "district7", "variant": "night",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "SelfRepair.torso", "armL": "RocketArm.arm", "armR": "IonHeavySword.arm" },
+      "objectives": ["protect"] },
+    { "id": "z5", "chapter": "earth", "arena": "red_mine",
+      "mech": { "faction": "X", "legs": "Recon.legs", "torso": "DrunkMissile.torso", "armL": "Shield.arm", "armR": "TankCannon.arm" },
+      "objectives": ["defend"] },
+
+    { "id": "r1", "chapter": "mars", "arena": "red_mine",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "objectives": ["disperse"] },
+    { "id": "r2", "chapter": "mars", "arena": "red_mine", "variant": "native_quarter",
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "JetHammer.arm" },
+      "objectives": ["search"],
+      "choice": { "id": "settlement", "speaker": "dral", "options": [
+        { "id": "spare", "effects": [
+          { "key": "enemies", "min": -2, "max": -1, "missions": 2 },
+          { "key": "guide", "min": 1, "max": 1, "delay": 2, "missions": 1 } ] },
+        { "id": "burn", "effects": [
+          { "key": "enemies", "min": 1, "max": 3, "missions": 3 } ] }
+      ] } },
+    { "id": "r3", "chapter": "mars", "arena": "red_mine", "variant": "storm",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "objectives": ["ambush"] },
+    { "id": "r4", "chapter": "mars", "arena": "anchorage",
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Howitzer.torso", "armL": "GattlingGun.arm", "armR": "CarpetBomb.arm" },
+      "objectives": ["sabotage"] },
+    { "id": "r5", "chapter": "mars", "arena": "red_mine",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "BastionTorso.torso", "armL": "HammerHand.arm", "armR": "GattlingGun.arm" },
+      "conditions": ["damagedMech", "armDisabled"], "objectives": ["settle"] },
+
+    { "id": "w1", "chapter": "mercury", "arena": "vault",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "objectives": ["clear"] },
+    { "id": "w2", "chapter": "mercury", "arena": "node",
+      "mech": { "faction": "W", "legs": "LaserShieldLegs.legs", "torso": "PhotonDeflectorTorso.torso", "armL": "LaserShield.arm", "armR": "SniperLaser.arm" },
+      "objectives": ["defend"] },
+    { "id": "w3", "chapter": "mercury", "arena": "vault",
+      "mech": { "faction": "W", "legs": "Laser.legs", "torso": "Recon.torso", "armL": "PhotonLauncher.arm", "armR": "LaserDisc.arm" },
+      "objectives": ["evacuate"],
+      "choice": { "id": "archive", "speaker": "tesa", "options": [
+        { "id": "free", "effects": [
+          { "key": "intel", "min": 1, "max": 1, "delay": 1, "missions": 1 },
+          { "key": "ally", "min": 1, "max": 1, "delay": 2, "missions": 1 } ] },
+        { "id": "hand_over", "effects": [
+          { "key": "patrols", "min": -1, "max": -1, "missions": 2 },
+          { "key": "enemies", "min": 1, "max": 2, "delay": 1, "missions": 1 },
+          { "key": "longRoute", "min": 1, "max": 1, "delay": 1, "missions": 1 } ] }
+      ] } },
+    { "id": "w4", "chapter": "mercury", "arena": "anchorage",
+      "mech": { "faction": "W", "legs": "PhotonJetLegs.legs", "torso": "LaserGunsTorso.torso", "armL": "PhotonDeflector.arm", "armR": "LaserRepeater.arm" },
+      "objectives": ["defend"] },
+    { "id": "w5", "chapter": "mercury", "arena": "veil",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightbendingTorso.torso", "armL": "LaserRipper.arm", "armR": "SniperLaser.arm" },
+      "objectives": ["destroy", "escape"] },
+
+    { "id": "v1", "chapter": "venus", "arena": "veil",
+      "mech": { "faction": "Z", "legs": "HighSpeed.legs", "torso": "Camo.torso", "armL": "PlasmaCannon.arm", "armR": "PlasmaCutter.arm" },
+      "objectives": ["protect"] },
+    { "id": "v2", "chapter": "venus", "arena": "veil", "variant": "night",
+      "mech": { "faction": "Z", "legs": "StealthLegs.legs", "torso": "EMP.torso", "armL": "ArcRifle.arm", "armR": "ElectroGrip.arm" },
+      "objectives": ["escort"] },
+    { "id": "v3", "chapter": "venus", "arena": "anchorage",
+      "mech": { "faction": "Z", "legs": "PlasmaLegs.legs", "torso": "PlasmaGunsTorso.torso", "armL": "EnergyShield.arm", "armR": "PlasmaBlade.arm" },
+      "objectives": ["raid"],
+      "choice": { "id": "dral", "speaker": "dral", "options": [
+        { "id": "execute", "variants": [
+          [ { "key": "enemies", "min": -2, "max": -1, "missions": 1 } ],
+          [ { "key": "enemies", "min": 1, "max": 3, "missions": 2 } ] ] },
+        { "id": "spare", "effects": [
+          { "key": "bossShield", "min": -1, "max": -1, "delay": 1, "missions": 1 } ] }
+      ] } },
+    { "id": "v4", "chapter": "venus", "arena": "veil",
+      "mech": { "faction": "Z", "legs": "Armor.legs", "torso": "LightenedTorso.torso", "armL": "PlasmaCannon.arm", "armR": "PlasmaSniper.arm" },
+      "objectives": ["holdLine"] },
+    { "id": "v5", "chapter": "venus", "arena": "node",
+      "mech": { "faction": "Z", "mixed": true, "legs": "PhotonJetLegs.legs", "torso": "ForceField.torso", "armL": "HeavyRocketArm.arm", "armR": "PlasmaSniper.arm" },
+      "objectives": ["boss"],
+      "choice": { "id": "kolar", "speaker": "kolar", "options": [
+        { "id": "kill", "effects": [] },
+        { "id": "capture", "effects": [] }
+      ] } }
+  ],
+  "ending": { "id": "ending", "speaker": "kowacz", "options": [ { "id": "stay", "speaker": "mion" }, { "id": "fly", "speaker": "kowacz" } ] }
+}

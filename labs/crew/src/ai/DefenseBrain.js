@@ -24,19 +24,27 @@
 // short; user 2026-12-10); once on the way it finishes even if monsters come, walks to
 // ai.serviceGoalDistance (at most service.radius) from the building's footprint, presses `service` in the zone, stands (torso straight) until
 // the service ends itself (everything repaired) and goes back to its post.
+// C75: a gate post's fallback comes from the data (guardPosts[].fallback, else the first post without portals); a post with
+// a width spreads the bots holding it along a line across its facing (spreadOnPost). Leaving the defenders' bunker after
+// the lift needs no own code: the hangar walls are map obstacles, so the bot follows the mech grid (navDirection) out
+// through the doorway (its own team's light barrier lets it through), up the ramp to its post.
 
 import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { createHit } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
 import { LOCK, lockWeapon } from '../sim/lock.js';
+import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs slot weapons
+import { activeBotCommand } from '../sim/activeAbilities.js';   // [C86] active abilities
 import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
-import { MONSTER_STATE } from '../sim/monsters.js';
+import { MONSTER_STATE, TARGET_CORE } from '../sim/monsters.js';
 import { distToBox, flowDistance } from '../sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../sim/collision.js';
 import { DEFENSE_PHASE } from '../sim/defense.js';
 import { inServiceZone, needsRepair } from '../sim/service.js';
 import { detourPoint, lineOfSight, steer } from './navigation.js';
+import { wayBlocked, createNavField, resetNavField, navDirection, hashNavField } from '../sim/structures.js';   // C74
+import { createMechReach, resetMechReach, fillMechReach, mechReached } from '../sim/mechFlow.js';         // C75 (QA C77)
 
 const EVEN = 1 / 3;   // even reactor split (energy.js)
 const EPS = 1e-6;
@@ -58,9 +66,16 @@ export class DefenseBrain {
     this.rng = new Rng(0);
     this.hit = createHit();
     this.way = { x: 0, z: 0 };   // scratch: the point walked to this tick (goal or a detour corner)
+    // block C74: bots never build, collect or repair, but walk round the players' structures: with a structure on the
+    // straight way to the goal they follow their own field over the mech grid (structures.js navDirection); the
+    // structures are obstacles, so the feelers, cover and line of sight see them anyway (low walls: shots pass over)
+    this.navField = createNavField(sim);   // null = no structures in this world
+    this.navDir = { x: 0, z: 0 };          // scratch
     const posts = sim.world.defense.guardPosts ?? [];
     this.postWeight = new Float64Array(Math.max(1, posts.length));   // scratch: open portals per post (choosePost)
     this.postCount = new Int32Array(Math.max(1, posts.length));      // scratch: mechs given to each post
+    // C75 (QA C77): where the bot can walk with the players' walls standing (mechFlow.js fillMechReach over the mech grid)
+    this.reach = createMechReach(sim);   // null = no mech grid
     this.reset(sim);
   }
 
@@ -78,6 +93,7 @@ export class DefenseBrain {
     this.evade = false;        // a boss reaches this bot
     this.evadeX = 0; this.evadeZ = 0;
     this.thinkTimer = (c.thinkSeconds * (m.index % 4)) / 4;   // staggered decisions
+    resetNavField(this.navField);   // C74 review V1: the tick starts from 0 again (the field would wait for the old tick)
     this.orbitDir = this.rng.chance(HALF) ? 1 : -1;
     this.aimYaw = wrapAngle(m.legYaw + m.twist);
     this.aimPitch = m.pitch;
@@ -96,6 +112,8 @@ export class DefenseBrain {
     this.breachHold = 0;       // s the breach still holds after the last such monster (C36 QA: no flicker between posts)
     this.postYaw = NaN;       // facing at the post (NaN = none: the old guardDistance post)
     this.serviceGo = false;    // C60: on the way to / in the service at the building
+    resetMechReach(this.reach);   // C75: filled again on the first decision (also after a respawn: another place)
+    this.reachVersion = -1;       // sim.structures.version of the last fill (-1 = none)
     this.updatePost(sim);
     this.goalX = this.postX; this.goalZ = this.postZ;
   }
@@ -165,9 +183,39 @@ export class DefenseBrain {
         const q = w[i] / (n[i] + 1);
         if (q > best + EPS) { best = q; pick = i; }
       }
+      if (pick < 0) break;   // C75 review: no weight above EPS (cannot happen with `any`, a guard for n[-1])
       n[pick]++;
     }
+    if (pick < 0) { this.gatePost = this.fallbackPost; return; }
     this.gatePost = pick;
+    // C75: the gate's own fallback post from the data (guardPosts[].fallback), else the first post without portals
+    const fb = posts[pick].fallback;
+    if (Number.isInteger(fb) && fb >= 0 && fb < posts.length && fb !== pick) this.fallbackPost = fb;
+  }
+
+  /**
+   * C75: a post with a width (guardPosts[].width, m) - the bots holding it stand side by side on a line across its
+   * facing, evenly over the width in mech index order (bots only; players stand where they like), not in one point.
+   * Moves postX / postZ off the post's centre (each think: other bots come and go).
+   */
+  spreadOnPost(sim, posts) {
+    const i = this.postIndex;
+    const p = posts[i];
+    const width = p.width;
+    this.postX = p.x; this.postZ = p.z;
+    if (!(width > 0)) return;
+    const brains = sim.brains;
+    let n = 0, rank = 0;
+    for (let j = 0; j < brains.length; j++) {
+      const b = brains[j];
+      if (!b || b.postIndex !== i || !sim.mechs[j].alive) continue;
+      if (j < this.mech.index) rank++;
+      n++;
+    }
+    if (n <= 1) return;
+    const s = width * ((rank + HALF) / n - HALF);   // m along the line across the facing
+    this.postX = p.x + Math.cos(p.yaw) * s;
+    this.postZ = p.z - Math.sin(p.yaw) * s;
   }
 
   /** C36: holds the gate post, or the fallback while breached; false = no usable post (the old guardDistance post) */
@@ -207,6 +255,7 @@ export class DefenseBrain {
   }
 
   hash(add) {
+    hashNavField(this.navField, add);   // C74
     add(this.rng.state & 0xffff); add(this.rng.state >>> 16);
     add(this.target); add(this.targetId); add(this.visible ? 1 : 0); add(this.seeTime); add(this.targetDist);
     add(this.evade ? 1 : 0); add(this.evadeX); add(this.evadeZ); add(this.thinkTimer); add(this.orbitDir);
@@ -216,6 +265,7 @@ export class DefenseBrain {
     add(this.postX); add(this.postZ); add(this.postMask);
     add(this.gatePost); add(this.fallbackPost); add(this.postIndex); add(this.breach ? 1 : 0); add(this.breachHold);
     add(this.serviceGo ? 1 : 0);   // C60
+    if (this.reachVersion >= 0) { add(this.reachVersion); add(this.reach.ok ? 1 : 0); }   // C75 (QA C77): only with walls
   }
 
   /** Every arm still attached is a melee weapon (walks right at monsters) */
@@ -248,6 +298,7 @@ export class DefenseBrain {
     cmd.lockTarget = false;
     cmd.lockIndex = -1;
     cmd.service = false;
+    cmd.ability1 = false; cmd.ability2 = false;   // [C85] torso / legs slot (auxBotCommand at the end)
     if (!m.alive) this.serviceGo = false;   // C60: a wreck does not hold the one service slot of a wave
     if (!m.alive || !sim.monsters) { cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false; return; }
 
@@ -270,6 +321,11 @@ export class DefenseBrain {
     this.energy(sim, cmd);
     this.lockOn(sim, cmd, t);
     this.fire(sim, cmd, t);
+    // [C85] torso / legs slot weapons on the monster in sight (stopsToFire: stands for it)
+    const seen = t && this.visible && this.seeTime >= this.diff.reactionTime ? t : null;
+    auxBotCommand(sim, m, cmd, seen);
+    // [C86] active abilities on the monster in sight (charge / hop / jetpack leap); a Defense bot never flees (service)
+    activeBotCommand(sim, m, cmd, seen, false);
   }
 
   // ------------------------------------------------------------------ C60 service at the building
@@ -383,7 +439,7 @@ export class DefenseBrain {
     const list = sim.monsters.list;
     const core = sim.core;
     const types = sim.world.defense.types;
-    const ex = m.x, ey = sim.rules.mech.eyeHeight, ez = m.z;
+    const ex = m.x, ey = sim.rules.mech.eyeHeight + m.alt, ez = m.z;   // [C86 review] + alt (a jetpack leap, a roof)
     const range2 = this.diff.sightRange * this.diff.sightRange;
     let best = -1, bestScore = Infinity, bestD = 0;
     let threat = -1, threatD = Infinity, any = -1, anyD = Infinity;   // hunt candidates (out of sight is fine)
@@ -400,7 +456,8 @@ export class DefenseBrain {
         if (d < reach && d < evadeD) { evadeD = d; this.evade = true; this.evadeX = o.x; this.evadeZ = o.z; }
       }
       // threatens the building: goes for it, or strikes it right now (a monster chasing a mech hits it when next to it)
-      const onCore = (o.target < 0 || (o.state !== MONSTER_STATE.WALK && o.strikeTarget < 0))
+      // (C74 review D5: a monster going for / striking a structure is no threat to the building)
+      const onCore = ((o.target < 0 && o.structure < 0) || (o.state !== MONSTER_STATE.WALK && o.strikeTarget === TARGET_CORE))
         && distToBox(o.x, o.z, core) <= dc.coreThreatRadius;
       if (onCore && d < threatD) { threatD = d; threat = i; }
       if (d < anyD) { anyD = d; any = i; }
@@ -431,6 +488,9 @@ export class DefenseBrain {
     const core = sim.core;
     const posts = sim.world.defense.guardPosts ?? [];
     if (posts.length > 0) this.checkBreach(sim, posts);   // C36
+    const walled = this.walled(sim);   // C75 (QA C77): the players' structures stand - walk only where a mech gets
+    if (posts.length > 0) this.checkReach(sim, posts, walled);
+    if (this.postIndex >= 0 && this.postIndex < posts.length) this.spreadOnPost(sim, posts);   // C75: side by side
     let gx = this.postX, gz = this.postZ;
     const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
     const h = this.hunt >= 0 ? sim.monsters.list[this.hunt] : null;
@@ -463,7 +523,64 @@ export class DefenseBrain {
     const fit = sim.rules.mech.radius + dc.detourMargin;
     const obs = sim.world.arena.obstacles;
     for (let i = 0; i < obs.length; i++) pushCircleOutOfRect(p, fit, obs[i].minX, obs[i].minZ, obs[i].maxX, obs[i].maxZ);
+    // C75 (QA C77): a goal behind the players' walls (a monster beyond them): back to the post, or hold and shoot
+    if (walled && !mechReached(sim, this.reach, p.x, p.z)) {
+      if (mechReached(sim, this.reach, this.postX, this.postZ)) { p.x = this.postX; p.z = this.postZ; } else { p.x = m.x; p.z = m.z; }
+    }
     this.goalX = p.x; this.goalZ = p.z;
+  }
+
+  /**
+   * C75 (QA C77): do the players' structures stand? Then the bot's reach (where a mech can walk from where it stands)
+   * is filled again when they changed or after a reset / respawn - the bot cannot cross a wall, so its region holds
+   * between two changes. Without structures: false and nothing changes (the hash as before).
+   */
+  walled(sim) {
+    const st = sim.structures;
+    if (!this.reach || !st || st.active === 0) return false;
+    if (this.reachVersion !== st.version) {
+      fillMechReach(sim, this.reach, this.mech.x, this.mech.z);
+      this.reachVersion = st.version;
+    }
+    return true;
+  }
+
+  /**
+   * C75 (QA C77): the post this bot should hold (the gate, or its fallback while breached) walled off from where it
+   * stands (bots respawned in the bunker behind a wall the players built across the inner gate): it falls back to the
+   * post's fallback chain, then its fallback post, then the nearest post it can reach (straight distance, ties: lower
+   * index); none reachable = keeps the post (holds and shoots, decide never walks into the wall). A bot outside whose
+   * post it can reach stays out there. Walls gone: the wanted post again.
+   */
+  checkReach(sim, posts, walled) {
+    const want = this.breach && this.fallbackPost >= 0 ? this.fallbackPost : this.gatePost;
+    if (want < 0) return;
+    const pick = walled ? this.reachablePost(sim, posts, want) : want;
+    if (pick === this.postIndex) return;
+    const p = posts[pick];
+    this.postIndex = pick;
+    this.postX = p.x; this.postZ = p.z; this.postYaw = p.yaw;
+  }
+
+  reachablePost(sim, posts, want) {
+    const r = this.reach;
+    if (mechReached(sim, r, posts[want].x, posts[want].z)) return want;
+    let fb = posts[want].fallback;
+    for (let k = 0; k < posts.length && fb >= 0; k++) {
+      if (mechReached(sim, r, posts[fb].x, posts[fb].z)) return fb;
+      fb = posts[fb].fallback;
+    }
+    const own = this.fallbackPost;
+    if (own >= 0 && mechReached(sim, r, posts[own].x, posts[own].z)) return own;
+    const m = this.mech;
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < posts.length; i++) {
+      if (!mechReached(sim, r, posts[i].x, posts[i].z)) continue;
+      const dx = posts[i].x - m.x, dz = posts[i].z - m.z;
+      const d = dx * dx + dz * dz;
+      if (d < bd - EPS) { bd = d; best = i; }
+    }
+    return best >= 0 ? best : want;
   }
 
   // ------------------------------------------------------------------ legs
@@ -476,10 +593,16 @@ export class DefenseBrain {
     const walk = dist > this.dcfg.arriveDistance;
     let heading = m.legYaw;
     if (walk) {   // round the building / a wall in the way by its corner (the feelers alone get stuck on wide boxes)
-      const w = this.way;
-      detourPoint(sim, m.x, m.z, this.goalX, this.goalZ, sim.rules.mech.radius, this.dcfg.detourMargin,
-        c.feelerRadiusShare, w);
-      heading = yawOf(w.x - m.x, w.z - m.z);
+      const r = sim.rules.mech.radius;
+      const nd = this.navDir;
+      if (this.navField && wayBlocked(sim, m.x, m.z, this.goalX, this.goalZ, r)
+        && navDirection(sim, this.navField, m.x, m.z, this.goalX, this.goalZ, nd)) {
+        heading = yawOf(nd.x, nd.z);   // C74 / C75 QA: a wall of the map or a structure in the way - along the mech grid
+      } else {
+        const w = this.way;
+        detourPoint(sim, m.x, m.z, this.goalX, this.goalZ, r, this.dcfg.detourMargin, c.feelerRadiusShare, w);
+        heading = yawOf(w.x - m.x, w.z - m.z);
+      }
     }
     const threat = t ? yawOf(t.x - m.x, t.z - m.z) : NaN;
     cmd.strafe = 0;
@@ -535,7 +658,8 @@ export class DefenseBrain {
       const dx = px - m.x, dz = pz - m.z;
       const horiz = Math.sqrt(dx * dx + dz * dz);
       this.wantYaw = wrapAngle(yawOf(dx, dz) + this.errYaw);
-      this.wantPitch = Math.atan2(monsterAimY(sim, t) - sim.rules.mech.eyeHeight, Math.max(horiz, this.cfg.aimMinDistance))
+      // [C86 review] the eye + alt (a jetpack leap, a roof)
+      this.wantPitch = Math.atan2(monsterAimY(sim, t) - sim.rules.mech.eyeHeight - m.alt, Math.max(horiz, this.cfg.aimMinDistance))
         + this.errPitch;
     } else {
       this.wantYaw = m.legYaw;

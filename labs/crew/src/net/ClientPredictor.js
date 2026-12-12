@@ -14,6 +14,16 @@
 // Block C60: the service at the building (Defense) is predicted with the simulation's own service.js (press, standing,
 // no shots, repair incl. arm shields, end - also SERVICE_END.ZONE when pushed out of the zone); the rewind takes
 // servicing / serviceHeld (protocol v14) and the arm shield HP from the snapshot.
+// Block C74: building / repairing (mech.work) - the rewind takes the own work, its slot and buildOpHeld from the
+// snapshot's build part (protocol v16); the replay ends it like the host (structures.js predictWork: moving, CANCEL,
+// service, death) and fires no shot while it runs. Starting a build / repair is NOT predicted (it needs the host's
+// checks): the mech stands from the snapshot that reports it (about one round trip later).
+// [C85 fix] The torso / legs slots (Q / E) are predicted like the arms: auxWeapons.js stepAuxSlot (the host's own timer
+// step), a slot shot is queued as shot index auxShotIndex(k) < 0 and NetMirror shows it as a predicted AUX_FIRE; the
+// rewind takes ammo / cooldown / volley from the snapshot (applyAuxSlots).
+// [C86] Active abilities (jetpack flight, hop, charge, cloak time) need nothing here: stepMechBody runs them
+// (activeAbilities.js activeCommand / stepActiveMove / stepVertical); the rewind takes height, move, cloak and the
+// buttons held at S from the snapshot (applyActive, protocol v22). Charge hits and cloak state stay the host's.
 // Pure (no three.js, DOM, clock or randomness): runs in the browser and in the offline tests (dev/net-test).
 //
 //   const pred = new ClientPredictor({ world: mirror.world, rules, mechs: mirror.mechs, me });
@@ -30,7 +40,16 @@ import { createStepContext } from '../sim/predict.js';
 import { angleDiff, wrapAngle } from '../sim/math.js';
 import { NET_PREDICT } from '../config/net.js';
 import { serviceCommand, stepServiceMech } from '../sim/service.js';
-import { applyMechExtras, copyCommand, createNetCommand } from './protocol.js';
+import { predictWork } from '../sim/structures.js';   // [C74]
+import { applyAuxSlots, applyMechExtras, applyActive, copyCommand, createNetCommand } from './protocol.js';
+// [C85 fix, review defect 4] torso / legs slots predicted like the arms: the same timer step as the host (stepAuxSlot),
+// a shot = a predicted AUX_FIRE queued with the arm shots under the index auxShotIndex(k) (< 0; NetMirror)
+import { ABILITY_FLAGS, auxMuzzle, resetAux, stepAuxSlot } from '../sim/auxWeapons.js';
+
+/** Shot-queue index of slot k (the arms use 0..; drainShots hands it to NetMirror, auxSlotOfShot turns it back) */
+export const auxShotIndex = (k) => -1 - k;
+/** Slot of a shot-queue index (-1 = an arm) */
+export const auxSlotOfShot = (i) => (i < 0 ? -1 - i : -1);
 
 const NEUTRAL = createNetCommand();
 const eye = { x: 0, y: 0, z: 0 };      // scratch: muzzle of a predicted shot
@@ -99,6 +118,7 @@ export class ClientPredictor {
     this.mech.def = defs[k];
     this.mech.arms = this.choiceArms[k];
     this.choice = k;
+    resetAux(this.mech);   // [C85 review] the slots of the new definition (auxNeedsAmmo / HUD as on the host)
   }
 
   /** New round: the mech at its spawn, no history, no correction */
@@ -141,8 +161,10 @@ export class ClientPredictor {
   #stepOne(cmd, tick) {
     this.ctx.events.clear();
     serviceCommand(this.ctx, this.mech, cmd);   // [C60] service press (start / end), as ArenaSim before the bodies
+    if (this.ctx.world.defense?.build) predictWork(this.ctx, this.mech, cmd);   // [C74] build / repair interrupted
     stepMechBody(this.ctx, this.mech, cmd, this.dt);
     this.#stepArms(cmd, tick, tick <= this.endTick);
+    this.#stepAux(cmd, tick, tick <= this.endTick);   // [C85 fix] after the arms, as ArenaSim (stepAux)
     stepServiceMech(this.ctx, this.mech, this.dt);   // [C60] repair / end of the service, as ArenaSim at the tick's end
     if (tick > this.firedUntil) this.firedUntil = tick;
     this.tick = tick;
@@ -163,9 +185,10 @@ export class ClientPredictor {
       const arm = m.arms[i];
       const w = arm.weapon;
       if (arm.alive && m.partHp[arm.mount.part] <= 0) arm.alive = false;   // part shot off (as stepMechWeapons)
-      const trigger = arm.alive && !m.servicing && cmd[arm.mount.trigger] === true;   // [C60] no attack in the service
+      const busy = m.servicing || m.work > 0 || m.stun > 0;   // [C60] service, [C74] building / repairing, [C85] stun: no attack
+      const trigger = arm.alive && !busy && cmd[arm.mount.trigger] === true;
       arm.trigger = trigger;
-      if (m.servicing) { arm.raiseShot = false; arm.swingTimer = -1; }   // [C60] as stepMechWeapons
+      if (busy) { arm.raiseShot = false; arm.swingTimer = -1; }   // as stepMechWeapons
       if (!arm.alive) { arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; arm.beamOn = false; restartRefill(arm); continue; }
       // [C13] arm raise as stepMechWeapons: a press on a lowered arm commits one shot; fire only with the arm up
       if (m.overheated || arm.reloadTimer > 0 || arm.handler.step) arm.raiseShot = false;
@@ -218,6 +241,21 @@ export class ClientPredictor {
     }
   }
 
+  /**
+   * [C85 fix, review defect 4] Own torso / legs slots for one tick: the host's timer step (stepAuxSlot: ammo, cooldown,
+   * volley, stun / service / work / legs breaks); each shot goes through #shot as auxShotIndex(k) (queue / replay match
+   * exactly like an arm). Projectiles, rays, splash and stun stay the host's.
+   */
+  #stepAux(cmd, tick, live) {
+    const m = this.mech;
+    const R = this.ctx.world.aux;
+    if (!R || !m.aux) return;
+    for (let k = 0; k < m.aux.length; k++) {
+      const shots = stepAuxSlot(R, m, k, cmd[ABILITY_FLAGS[k]] === true, this.dt);
+      if (live) for (let i = 0; i < shots; i++) this.#shot(auxShotIndex(k), tick);
+    }
+  }
+
   /** A shot of arm i at tick: a new tick is queued at once; a shown tick (replay) only when no shown shot covers it */
   #shot(armIndex, tick) {
     if (tick > this.firedUntil) { this.#queueShot(armIndex, tick); this.#record(armIndex, tick); return; }
@@ -253,7 +291,9 @@ export class ClientPredictor {
     if (this.shotCount >= q) { this.shotStart = (this.shotStart + 1) % q; this.shotCount--; }   // full: oldest goes
     const k = (this.shotStart + this.shotCount) % q;
     eyePosition(m.x, m.z, m.legYaw + m.twist, this.ctx.rules.mech, eye, this.ctx.world.arena);   // [C68] floor / ramp
-    muzzlePoint(this.ctx, m, m.arms[armIndex], eye, muzzle);
+    eye.y += m.alt;   // [C86] a jump / a roof
+    if (armIndex < 0) auxMuzzle(this.ctx.world, m, auxSlotOfShot(armIndex), eye, muzzle);   // [C85 fix] slot shot
+    else muzzlePoint(this.ctx, m, m.arms[armIndex], eye, muzzle);
     this.shotArm[k] = armIndex; this.shotTick[k] = tick;
     this.shotX[k] = muzzle.x; this.shotY[k] = muzzle.y; this.shotZ[k] = muzzle.z;
     this.shotCount++;
@@ -305,12 +345,17 @@ export class ClientPredictor {
     m.speed = s.speed; m.strafeSpeed = s.strafeSpeed; m.heat = s.heat; m.overheated = s.overheated;
     m.alive = s.alive; m.mobility = s.mobility; m.turnShare = s.turnShare;
     m.servicing = s.servicing; m.serviceHeld = s.serviceHeld;   // [C60] service and its button at S (press edge)
+    const b = snap.defense.present ? snap.defense.build : null;   // [C74] own work at S (protocol v16)
+    if (b && b.present) { m.work = b.work; m.workSlot = b.workSlot; m.buildOpHeld = b.buildOpHeld; }
+    else { m.work = s.working ? 1 : 0; m.workSlot = -1; }
     const np = Math.min(s.partCount, m.partHp.length);
     for (let i = 0; i < np; i++) m.partHp[i] = s.partHp[i];
     // [C60] arm shields at S: the service repairs them too (needsRepair / end DONE must agree with the host)
     const nsh = Math.min(s.armShieldCount ?? 0, m.armShieldHp.length);
     for (let i = 0; i < nsh; i++) m.armShieldHp[i] = s.armShieldHp[i];
-    applyMechExtras(s, m);   // energy split, shield, lock (energy factors follow in the next body step)
+    applyMechExtras(s, m);   // energy split, shield, lock (energy factors follow in the next body step); [C85] stun at S
+    applyAuxSlots(s, m);     // [C85] slot ammo at S (the service's needsRepair counts it, service.js); [C86] ability cooldowns
+    applyActive(s, m);       // [C86] height, running jump / charge, cloak and the ability buttons held at S (press edges)
     // arms at S (cooldown is sent clamped at 0; swingHeld = the trigger at S, as after the host's tick S)
     const na = Math.min(s.armCount, m.arms.length);
     for (let i = 0; i < na; i++) {
@@ -341,6 +386,7 @@ export class ClientPredictor {
     if (end <= S) {
       this.tick = S;
       m.prevX = m.x; m.prevZ = m.z; m.prevLegYaw = m.legYaw; m.prevTwist = m.twist; m.prevPitch = m.pitch;
+      m.prevAlt = m.alt;   // [C86]
     } else {
       // a skipped tick repeats the newest command at or before it, as on the host
       let prev = null;
@@ -383,6 +429,7 @@ export class ClientPredictor {
     dst.speed = m.speed; dst.strafeSpeed = m.strafeSpeed;
     dst.sprinting = m.sprinting; dst.throttle = m.throttle; dst.turn = m.turn; dst.strafe = m.strafe;
     dst.servicing = m.servicing;   // [C60] predicted service (HUD at once; other mechs: NetMirror from the snapshot)
+    dst.work = m.work; dst.workSlot = m.workSlot; dst.buildOpHeld = m.buildOpHeld;   // [C74] predicted work
     // energy factors (the arena's leg prediction reads legTurnShare / legSpeedShare of this mech)
     dst.moveSpeedFactor = m.moveSpeedFactor; dst.moveTurnFactor = m.moveTurnFactor; dst.coolFactor = m.coolFactor;
     dst.fireRateFactor = m.fireRateFactor; dst.shieldRegenFactor = m.shieldRegenFactor;
@@ -394,6 +441,21 @@ export class ClientPredictor {
       a.trigger = b.trigger; a.ammo = b.ammo; a.reloadTimer = b.reloadTimer; a.cooldown = b.cooldown;
       a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13] arm pose
     }
+    // [C85 fix] predicted slots (HUD: ammo, cooldown, volley at once); firedTick stays the host's
+    if (dst.aux && m.aux) {
+      const nx = Math.min(dst.aux.length, m.aux.length);
+      for (let k = 0; k < nx; k++) {
+        const a = dst.aux[k], b = m.aux[k];
+        a.ammo = b.ammo; a.cooldown = b.cooldown; a.burstLeft = b.burstLeft; a.trigger = b.trigger;
+      }
+    }
+    // [C86] predicted jump / charge / fall / cloak time (camera height, HUD rows at once); cloaked / revealed stay the
+    // host's (stepActive)
+    dst.alt = m.alt; dst.prevAlt = m.prevAlt; dst.vy = m.vy;
+    dst.actMove = m.actMove; dst.actSlot = m.actSlot; dst.actT = m.actT; dst.actDur = m.actDur;
+    dst.actFromX = m.actFromX + this.offX; dst.actFromZ = m.actFromZ + this.offZ; dst.actFromY = m.actFromY;
+    dst.actToX = m.actToX + this.offX; dst.actToZ = m.actToZ + this.offZ; dst.actToY = m.actToY; dst.actApex = m.actApex;
+    dst.actHeld = m.actHeld; dst.cloak = m.cloak; dst.cloakSlot = m.cloakSlot;
     dst.legCos = Math.cos(dst.legYaw); dst.legSin = Math.sin(dst.legYaw);
     const t = dst.legYaw + dst.twist;
     dst.torsoCos = Math.cos(t); dst.torsoSin = Math.sin(t);

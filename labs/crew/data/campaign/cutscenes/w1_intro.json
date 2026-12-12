@@ -1,0 +1,26 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C100, format src/view/campaign/cutsceneData.js, docs/notes/c93-campaign-story-ui.md). W1 'Hired by Hermopolis' intro on vault (Shaft 9, a bunker: ceiling 22 m, so every key stays below ~18 m), units 'm' (arena metres): the mercenary's escape boat from R5 has landed on Mercury; the camera starts high in the central hall over the reactor pylon, glides south through the ring corridor and the door of the south-middle room (x about -2, z 86-98) and ends at the player's start (0, 138) at the cockpit's eye height, looking north. If the start or the rooms in data/campaign/missions/w1.json / data/arenas/vault.json move, move these keys too.",
+  "version": 1,
+  "id": "w1_intro",
+  "arena": "vault",
+  "units": "m",
+  "fov": 60,
+  "fadeIn": 1.2,
+  "fadeOut": 1.0,
+  "title": "campaign.mission.w1.name",
+  "sub": "campaign.chapter.mercury.name",
+  "keys": [
+    { "t": 0,    "pos": [30, 17, -30],  "look": [6, 4, 2], "fov": 64 },
+    { "t": 6,    "pos": [-20, 15, 14],  "look": [0, 6, 60] },
+    { "t": 11,   "pos": [-2, 11, 62],   "look": [-2, 7, 100] },
+    { "t": 15,   "pos": [-2, 9, 96],    "look": [0, 7, 130] },
+    { "t": 19,   "pos": [6, 9, 128],    "look": [0, 7, 150], "fov": 58 },
+    { "t": 22,   "pos": [0, 8, 142],    "look": [0, 7, 110], "fov": 60 }
+  ],
+  "subtitles": [
+    { "at": 1.2,  "speaker": "merc",  "key": "campaign.cutscene.w1_intro.1" },
+    { "at": 7.5,  "speaker": "kolar", "key": "campaign.cutscene.w1_intro.2" },
+    { "at": 13.5, "speaker": "kolar", "key": "campaign.cutscene.w1_intro.3" },
+    { "at": 18.5, "speaker": "merc",  "key": "campaign.cutscene.w1_intro.4" }
+  ]
+}

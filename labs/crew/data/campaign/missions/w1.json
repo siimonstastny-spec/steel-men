@@ -1,0 +1,49 @@
+{
+  "_comment": "STEEL MEN: Crew - mission W1 'Hired by Hermopolis' (block C100, docs/campaign/OUTLINE.md kap. 5): vault = Shaft 9 under Hermopolis (308 x 308 m bunker, ceiling 22 m). The escape boat of R5 has landed; Mercury hires pilots against the Earth quotas and gives the mercenary its mech. The test: clear the shaft of the Earth (Directive) inspection. Ves Kolar (the Protector's 'Cleaner') gives the orders; the Protector (an RTS character) only speaks once on the radio (a broadcast). Start in the south-middle room, the gate squad holds the south ring corridor (it spawns at 18 s, after the intro radio: QA C100 margin, as Z3's patrol), the inspection (3 mechs + a missile car) waits in the central hall and the north corridor. No spoiler: nobody hints at the bore here. Format: src/sim/campaignPlan.js. Points checked against the arena's obstacles (dev/campaign-mercury-test).",
+  "version": 1,
+  "id": "w1",
+  "arena": "vault",
+  "difficulty": "medium",
+  "timeLimit": 720,
+  "player": { "x": 0, "z": 138, "yawDeg": 0 },
+  "cutscenes": { "intro": "w1_intro" },
+  "zones": {
+    "hall": { "x": 10, "z": -12, "r": 24 }
+  },
+  "groups": [
+    { "id": "gate", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketArm.arm" },
+      "points": [{ "x": -30, "z": 64, "yawDeg": 180 }, { "x": 30, "z": 64, "yawDeg": 180 }] },
+    { "id": "inspection", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "points": [{ "x": -20, "z": -28, "yawDeg": 180 }, { "x": 30, "z": -28, "yawDeg": 180 }, { "x": 10, "z": -36, "yawDeg": 180 }, { "x": -10, "z": -20, "yawDeg": 180 }] },
+    { "id": "scanner", "side": "enemies", "kind": "vehicle", "vehicle": "missileCar", "faction": "X", "count": 1, "spawn": "trigger",
+      "behavior": "guard",
+      "points": [{ "x": 20, "z": -70, "yawDeg": 180 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "points": [{ "x": -60, "z": -66, "yawDeg": 180 }] }
+  ],
+  "objectives": [
+    { "id": "gate", "type": "destroy", "groups": ["gate"], "text": "campaign.goal.w1.gate", "brief": "clear", "start": true, "next": ["hall"] },
+    { "id": "hall", "type": "reach", "zone": "hall", "text": "campaign.goal.w1.hall", "brief": "clear", "next": ["clear"] },
+    { "id": "clear", "type": "destroy", "groups": ["inspection", "scanner", "hardSquad"], "text": "campaign.goal.w1.clear", "brief": "clear", "next": ["report"] },
+    { "id": "report", "type": "survive", "seconds": 14, "text": "campaign.goal.w1.report", "brief": "clear" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w1.hello" }] },
+    { "on": { "type": "time", "s": 7 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w1.merc" }] },
+    { "on": { "type": "time", "s": 13 }, "do": [{ "type": "radio", "speaker": "protector", "key": "campaign.radio.w1.protector" }] },
+    { "on": { "type": "time", "s": 18 }, "do": [{ "type": "spawn", "group": "gate" }] },
+    { "on": { "type": "objectiveStart", "objective": "hall" }, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w1.hall" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "do": [
+      { "type": "spawn", "group": "inspection" },
+      { "type": "spawn", "group": "scanner" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "directive_broadcast", "key": "campaign.radio.w1.inspection" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "delay": 6, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w1.clear" }] },
+    { "on": { "type": "unitDestroyed", "group": "scanner", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w1.scanner" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 1, "do": [{ "type": "radio", "speaker": "kolar", "key": "campaign.radio.w1.done" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 8, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.w1.mercDone" }] }
+  ]
+}

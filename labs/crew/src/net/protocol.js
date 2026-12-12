@@ -15,6 +15,9 @@ import { ENERGY_SHARES } from '../sim/energy.js';
 import { EV } from '../sim/events.js';
 import { seedFrom } from '../sim/Rng.js';
 import { REINF } from '../sim/reinforce.js';   // [C67] team deathmatch section
+import { UPGRADE_BRANCHES_MAX, UPGRADE_LEVEL_MAX } from '../sim/upgrades.js';   // [C78] upgrades in the build part
+import { hasAux } from '../sim/auxWeapons.js';   // [C85] torso / legs slots in the mech section
+import { hasActive } from '../sim/activeAbilities.js';   // [C86] active abilities: slot cooldowns + the active section
 
 export { PacketReader, PacketWriter };
 
@@ -28,6 +31,7 @@ const Q = NET_QUANT;
 // mech flag bits
 const M_ALIVE = 1, M_OVERHEATED = 2, M_SPRINTING = 4, M_HUMAN = 8, M_DROPPED = 16;
 const M_SERVICING = 32, M_SERVICE_HELD = 64;   // [C60] service at the building (protocol v14)
+const M_WORKING = 128;                          // [C74] building / repairing (mech.work > 0, protocol v16)
 // arm flag bits
 const A_ALIVE = 1, A_TRIGGER = 2, A_RELOADING = 4, A_BEAM = 8, A_BEAM_HIT = 16, A_RAISE_SHOT = 32, A_SWING = 64;   // C13: raise
 
@@ -38,6 +42,44 @@ export const CONTROL = Object.freeze({ AI: 0, LOCAL: 1, REMOTE: 2, DROPPED: 3 })
 const ID_EVENT = new Uint8Array(256);
 for (const t of [EV.MONSTER_SPAWN, EV.MONSTER_WINDUP, EV.MONSTER_ATTACK, EV.MONSTER_FIRE, EV.HIT_MONSTER, EV.MONSTER_KILLED,
   EV.BOSS_SPAWN]) ID_EVENT[t] = 1;
+// [C74] crystal / structure ids too (protocol v16)
+for (const t of [EV.CRYSTAL_DROP, EV.CRYSTAL_PICK, EV.CRYSTAL_EXPIRE, EV.BUILD_START, EV.STRUCTURE_DONE, EV.STRUCTURE_REMOVED,
+  EV.STRUCTURE_HIT, EV.STRUCTURE_DESTROYED, EV.TURRET_FIRE, EV.TURRET_BEAM]) ID_EVENT[t] = 1;
+ID_EVENT[EV.STUNNED] = 1;   // [C85] u = the stunned monster's id (0 for a mech)
+ID_EVENT[EV.CHARGE_HIT] = 1;   // [C86] u = the hit monster's id (0 for a mech)
+
+// [C86] active section flag bits (protocol v22, writeActive): AIR = alt / vy, MOVE = a running jump / charge, CLOAK =
+// cloak time left + its slot, CLOAKED / REVEALED = hidden now / revealed by a detector, HELD1 / HELD2 = the ability
+// buttons held last tick (the client's prediction needs the press edges)
+const X_AIR = 1, X_MOVE = 2, X_CLOAK = 4, X_CLOAKED = 8, X_REVEALED = 16, X_HELD1 = 32, X_HELD2 = 64;
+
+// [C74] build part of the Defense section (protocol v16; wire-only constants, layout: writeBuild)
+const BUILD_OP_BUILD = 1;            // src/sim/structures.js BUILD_OP.BUILD (carries type / rot / position)
+const BUILD_OP_TARGETED_MIN = 3;     // BUILD_OP.DEMOLISH / REPAIR (carry a structure slot)
+const BUILD_OP_MAX = 4;
+const BUILD_POS_SCALE = 100;         // command build position: int32 cm (as mech positions)
+const BUILD_ROT_SHIFT = 6;           // command u8: type (6 bits) | rot << 6
+const BUILD_TYPE_MASK = (1 << BUILD_ROT_SHIFT) - 1;
+const POINTS_SCALE = 100;            // points: uint32 hundredths (repairs cost fractions)
+const S_DONE = 4, S_BEAM = 8;        // structure flags byte: rot (bits 0-1) | done | beam on
+const S_ROT_MASK = 3;
+const PROGRESS_STEPS = 255;          // build progress: u8 share
+const HP_SCALE = 10;                 // structure HP: u16 tenths
+const BEAM_POS_SCALE = 10;           // laser end: int16 dm
+const CRYSTAL_POS_SCALE = 10;        // crystal position: int16 dm
+const SNAP_MAX_STRUCTURES = 128;     // decoded snapshot capacity (host pool = limits x mechs)
+const SNAP_MAX_CRYSTALS = 128;       // ... (host pool = ARENA_DEFENSE.build.crystalCapacity)
+const ID_SPAN = 0xffff;              // ids travel as u16 nextId - id
+// crystals travel only every CRYSTAL_SNAP_SECONDS (they lie still; C74 QA: every snapshot cost ~6 KB/s with 40 monsters),
+// in the snapshot whose tick falls into the first snapshot interval of each period (any snapshot phase hits it once)
+export const CRYSTAL_SNAP_SECONDS = 0.5;
+const CRYSTAL_LIFE_SCALE = 10;       // crystal life left: u8 tenths of a second (max 25.5 s: data lifeSeconds)
+// [C78] upgrades in the build part: 4 bits per level (src/sim/upgrades.js UPGRADE_LEVEL_MAX 15, UPGRADE_BRANCHES_MAX 4)
+const UPG_SHIFT = 4;
+const UPG_MASK = (1 << UPG_SHIFT) - 1;
+// [C79] protocol v19: the command's upgrade byte carries `ready` (first Defense countdown) in its top bit
+const CMD_READY = 0x80;
+const CMD_UPGRADE_MASK = 0x7f;
 
 // [C26] Defense: phase byte, "no respawn pending", packed monster bytes
 const PHASE_ACTIVE = 'active';     // sim.defense.phase (src/sim/defense.js DEFENSE_PHASE.ACTIVE)
@@ -60,6 +102,9 @@ const EVEN = 1 / ENERGY_SHARES;
 export function createNetCommand() {
   const c = { tick: 0, throttle: 0, turn: 0, strafe: 0, aimYaw: 0, aimPitch: 0, lockIndex: Q.noTarget,
     loadoutChoice: Q.noChoice,   // [C67] loadout for the next arrival (team deathmatch), -1 = no change
+    upgrade: 0,                  // [C78] Defense upgrade purchase: 0 none, 1.. = branch + 1 (src/sim/upgrades.js)
+    ready: false,                // [C79] 'ready' in the first Defense countdown (src/sim/defense.js stepReady)
+    buildOp: 0, buildType: 0, buildX: 0, buildZ: 0, buildRot: 0, buildTarget: -1,   // [C74] (src/sim/mech.js)
     energy: { shield: EVEN, weapons: EVEN, move: EVEN } };
   for (const f of Q.commandFlags) c[f] = false;
   return c;
@@ -76,6 +121,9 @@ export function copyCommand(src, dst) {
   dst.aimYaw = src.aimYaw; dst.aimPitch = src.aimPitch;
   dst.lockIndex = Number.isInteger(src.lockIndex) ? src.lockIndex : Q.noTarget;
   dst.loadoutChoice = cleanChoice(src.loadoutChoice);   // [C67]
+  dst.upgrade = cleanUpgrade(src.upgrade);              // [C78]
+  dst.ready = src.ready === true;                       // [C79]
+  copyBuild(src, dst);                                   // [C74]
   const e = src.energy;
   if (!dst.energy || typeof dst.energy !== 'object') dst.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
   if (e && typeof e === 'object') {
@@ -97,7 +145,7 @@ function writeCommand(w, c) {
   let bits = 0;
   const flags = Q.commandFlags;
   for (let i = 0; i < flags.length; i++) if (c[flags[i]] === true) bits |= 1 << i;
-  w.u8(bits);
+  w.u16(bits);   // [C85] v21: u16 (9 flags with ability1 / ability2)
   w.i8(Number.isInteger(c.lockIndex) ? c.lockIndex : Q.noTarget);
   // reactor split: normalised shares x energyScale (the simulation normalises again)
   const e = c.energy;
@@ -114,6 +162,35 @@ function writeCommand(w, c) {
   } else { w.u8(0); w.u8(0); w.u8(0); }
   const ch = cleanChoice(c.loadoutChoice);   // [C67] protocol v15: u8 loadout choice, 255 = no change
   w.u8(ch >= 0 ? ch : NONE_U8);
+  // [C78] protocol v18: u8 upgrade (0 none, 1.. = branch + 1); [C79] v19: bit 7 = ready
+  w.u8(cleanUpgrade(c.upgrade) | (c.ready === true ? CMD_READY : 0));
+  // [C74] protocol v16: u8 buildOp | BUILD: u8 type | rot << 6, i32 x, i32 z (cm) | DEMOLISH / REPAIR: u8 slot (255 none)
+  const op = cleanOp(c.buildOp);
+  w.u8(op);
+  if (op === BUILD_OP_BUILD) {
+    w.u8((cleanInt(c.buildType, BUILD_TYPE_MASK, 0)) | (cleanInt(c.buildRot, S_ROT_MASK, 0) << BUILD_ROT_SHIFT));
+    w.i32(fin(c.buildX) * BUILD_POS_SCALE); w.i32(fin(c.buildZ) * BUILD_POS_SCALE);
+  } else if (op >= BUILD_OP_TARGETED_MIN) {
+    const t = cleanInt(c.buildTarget, NONE_U8 - 1, -1);
+    w.u8(t >= 0 ? t : NONE_U8);
+  }
+}
+
+/** [C78] upgrade of a command: 0..UPGRADE_BRANCHES_MAX (branch + 1), anything else = 0 (none) */
+const cleanUpgrade = (v) => (Number.isInteger(v) && v >= 0 && v <= UPGRADE_BRANCHES_MAX ? v : 0);
+
+/** [C74] build fields: op 0..BUILD_OP_MAX, integers within 0..max (else `none`), finite numbers */
+const cleanOp = (v) => (Number.isInteger(v) && v >= 0 && v <= BUILD_OP_MAX ? v : 0);
+const cleanInt = (v, max, none) => (Number.isInteger(v) && v >= 0 && v <= max ? v : none);
+const fin = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** [C74] copies the build fields of a command (clean: a bad value = none) */
+function copyBuild(src, dst) {
+  dst.buildOp = cleanOp(src.buildOp);
+  dst.buildType = cleanInt(src.buildType, BUILD_TYPE_MASK, 0);
+  dst.buildX = fin(src.buildX); dst.buildZ = fin(src.buildZ);
+  dst.buildRot = cleanInt(src.buildRot, S_ROT_MASK, 0);
+  dst.buildTarget = cleanInt(src.buildTarget, NONE_U8 - 1, -1);
 }
 
 /** [C67] A loadout choice of a command: 0..maxChoice, anything else = Q.noChoice (no change) */
@@ -128,7 +205,7 @@ function readCommand(r, c) {
   if (c.strafe < -1) c.strafe = -1;
   c.aimYaw = r.angle();
   c.aimPitch = r.angle();
-  const bits = r.u8();
+  const bits = r.u16();   // [C85] v21
   const flags = Q.commandFlags;
   for (let i = 0; i < flags.length; i++) c[flags[i]] = (bits & (1 << i)) !== 0;
   c.lockIndex = r.i8();
@@ -137,6 +214,20 @@ function readCommand(r, c) {
   if (sum > 0) { c.energy.shield = s / sum; c.energy.weapons = wp / sum; c.energy.move = mv / sum; }
   else { c.energy.shield = EVEN; c.energy.weapons = EVEN; c.energy.move = EVEN; }
   c.loadoutChoice = cleanChoice(r.u8());   // [C67] 255 -> no change
+  const ub = r.u8();
+  c.upgrade = cleanUpgrade(ub & CMD_UPGRADE_MASK);   // [C78] 0 none, 1.. = branch + 1
+  c.ready = (ub & CMD_READY) !== 0;                  // [C79] v19
+  const op = cleanOp(r.u8());              // [C74]
+  c.buildOp = op;
+  c.buildType = 0; c.buildRot = 0; c.buildX = 0; c.buildZ = 0; c.buildTarget = -1;
+  if (op === BUILD_OP_BUILD) {
+    const tr = r.u8();
+    c.buildType = tr & BUILD_TYPE_MASK; c.buildRot = (tr >> BUILD_ROT_SHIFT) & S_ROT_MASK;
+    c.buildX = r.i32() / BUILD_POS_SCALE; c.buildZ = r.i32() / BUILD_POS_SCALE;
+  } else if (op >= BUILD_OP_TARGETED_MIN) {
+    const t = r.u8();
+    c.buildTarget = t === NONE_U8 ? -1 : t;
+  }
 }
 
 const quantWriter = new PacketWriter(HEADER_BYTES * 8);
@@ -321,6 +412,7 @@ function writeMech(w, sim, m, control) {
   if (control === CONTROL.DROPPED) f |= M_DROPPED;
   if (m.servicing) f |= M_SERVICING;         // [C60]
   if (m.serviceHeld) f |= M_SERVICE_HELD;    // [C60] the service button at this tick (client prediction: press edge)
+  if (m.work > 0) f |= M_WORKING;            // [C74] building / repairing (stands, does not fire)
   w.u8(f);
   w.i32(posQ(m.x)); w.i32(posQ(m.z));
   w.angle(m.legYaw); w.angle(m.twist); w.angle(m.pitch);
@@ -358,6 +450,17 @@ function writeMech(w, sim, m, control) {
   const sh = m.armShieldHp;   // arm shield HP per mount (block C8; protocol v3)
   w.u8(sh.length);
   for (let i = 0; i < sh.length; i++) w.u16(Math.max(0, sh[i]) * Q.hpScale);
+  // [C85] torso / legs slots (protocol v21): u8 count (0 = the definition has no slot weapon) | per slot u8 ammo,
+  // u16 cooldown ms, u8 shots left of the volley, u8 ticks since its last shot (255 = never / long ago)
+  // [C86] the same section carries the cooldowns of active abilities (hasActive)
+  const aux = m.aux && (hasAux(m.def) || hasActive(sim.world.act, m.def)) ? m.aux : null;
+  const nx = aux ? Math.min(aux.length, NET_SESSION.maxAuxSlots) : 0;
+  w.u8(nx);
+  for (let i = 0; i < nx; i++) {
+    const s = aux[i];
+    w.u8(s.ammo); w.u16(Math.max(0, s.cooldown) * Q.timeScale); w.u8(s.burstLeft); w.u8(ago(sim.tick, s.firedTick));
+  }
+  writeActive(w, m);   // [C86] v22
   w.i32(m.deathTick);
   w.i8(m.killer);
   w.u8(ago(sim.tick, m.lastHitTick));
@@ -384,6 +487,7 @@ function readMech(r, m, tick) {
   m.dropped = (f & M_DROPPED) !== 0;
   m.servicing = (f & M_SERVICING) !== 0;       // [C60]
   m.serviceHeld = (f & M_SERVICE_HELD) !== 0;  // [C60]
+  m.working = (f & M_WORKING) !== 0;           // [C74]
   m.x = r.i32() / Q.posScale; m.z = r.i32() / Q.posScale;
   m.legYaw = r.angle(); m.twist = r.angle(); m.pitch = r.angle();
   m.speed = r.i16() / Q.speedScale; m.strafeSpeed = r.i16() / Q.speedScale;
@@ -423,6 +527,16 @@ function readMech(r, m, tick) {
   if (ns > m.armShieldHp.length) return false;
   m.armShieldCount = ns;
   for (let i = 0; i < ns; i++) m.armShieldHp[i] = r.u16() / Q.hpScale;
+  const nx = r.u8();   // [C85] torso / legs slots (v21)
+  if (nx > m.aux.length) return false;
+  m.auxCount = nx;
+  for (let i = 0; i < nx; i++) {
+    const s = m.aux[i];
+    s.ammo = r.u8(); s.cooldown = r.u16() / Q.timeScale; s.burstLeft = r.u8();
+    const fx = r.u8();
+    s.firedTick = fx === NONE_U8 ? -1 : tick - fx;
+  }
+  readActive(r, m.act);   // [C86] v22
   m.deathTick = r.i32();
   m.killer = r.i8();
   const ha = r.u8();
@@ -439,6 +553,72 @@ function readMech(r, m, tick) {
   return r.ok;
 }
 
+/**
+ * [C86] Active section of a mech (protocol v22): u8 flags (X_*) | AIR: u16 alt cm, i16 vy cm/s | MOVE: u8 actMove,
+ * u8 actSlot, u16 actT ms, u16 actDur ms, i32 x4 from / to x, z (cm), i16 x2 from / to feet y (cm), u16 apex cm |
+ * CLOAK: u16 cloak ms, u8 cloakSlot. A mech on the ground with nothing running = 1 byte. Its own section instead of
+ * mech extras (13 x i32 for every mech every snapshot): the move fields travel only while a move runs.
+ */
+function writeActive(w, m) {
+  const air = m.alt > 0 || m.vy !== 0, move = m.actMove !== 0, cloak = m.cloak > 0;
+  let f = 0;
+  if (air) f |= X_AIR;
+  if (move) f |= X_MOVE;
+  if (cloak) f |= X_CLOAK;
+  if (m.cloaked) f |= X_CLOAKED;
+  if (m.revealed) f |= X_REVEALED;
+  if (m.actHeld & 1) f |= X_HELD1;
+  if (m.actHeld & 2) f |= X_HELD2;
+  w.u8(f);
+  const A = Q.altScale;
+  if (air) { w.u16(m.alt * A); w.i16(m.vy * A); }
+  if (move) {
+    w.u8(m.actMove); w.u8(m.actSlot < 0 ? NONE_U8 : m.actSlot);
+    w.u16(m.actT * Q.timeScale); w.u16(m.actDur * Q.timeScale);
+    w.i32(posQ(m.actFromX)); w.i32(posQ(m.actFromZ)); w.i32(posQ(m.actToX)); w.i32(posQ(m.actToZ));
+    w.i16(m.actFromY * A); w.i16(m.actToY * A); w.u16(m.actApex * A);
+  }
+  if (cloak) { w.u16(m.cloak * Q.timeScale); w.u8(m.cloakSlot < 0 ? NONE_U8 : m.cloakSlot); }
+}
+
+function readActive(r, a) {
+  const f = r.u8();
+  const A = Q.altScale;
+  a.alt = 0; a.vy = 0; a.actMove = 0; a.actSlot = -1; a.actT = 0; a.actDur = 0; a.cloak = 0; a.cloakSlot = -1;
+  a.cloaked = (f & X_CLOAKED) !== 0;
+  a.revealed = (f & X_REVEALED) !== 0;
+  a.actHeld = ((f & X_HELD1) !== 0 ? 1 : 0) | ((f & X_HELD2) !== 0 ? 2 : 0);
+  if (f & X_AIR) { a.alt = r.u16() / A; a.vy = r.i16() / A; }
+  if (f & X_MOVE) {
+    a.actMove = r.u8();
+    const s = r.u8();
+    a.actSlot = s === NONE_U8 ? -1 : s;
+    a.actT = r.u16() / Q.timeScale; a.actDur = r.u16() / Q.timeScale;
+    a.actFromX = r.i32() / Q.posScale; a.actFromZ = r.i32() / Q.posScale;
+    a.actToX = r.i32() / Q.posScale; a.actToZ = r.i32() / Q.posScale;
+    a.actFromY = r.i16() / A; a.actToY = r.i16() / A; a.actApex = r.u16() / A;
+  }
+  if (f & X_CLOAK) {
+    a.cloak = r.u16() / Q.timeScale;
+    const s = r.u8();
+    a.cloakSlot = s === NONE_U8 ? -1 : s;
+  }
+}
+
+/**
+ * [C86] Writes a decoded snapshot mech's active state (height, running move, cloak) into a simulation mech (NetMirror:
+ * every mech; ClientPredictor: the own mech's rewind). actHit is host-only (-1).
+ */
+export function applyActive(src, dst) {
+  const a = src.act;
+  dst.alt = a.alt; dst.vy = a.vy;
+  dst.actMove = a.actMove; dst.actSlot = a.actSlot; dst.actT = a.actT; dst.actDur = a.actDur;
+  dst.actFromX = a.actFromX; dst.actFromZ = a.actFromZ; dst.actToX = a.actToX; dst.actToZ = a.actToZ;
+  dst.actFromY = a.actFromY; dst.actToY = a.actToY; dst.actApex = a.actApex;
+  dst.actHeld = a.actHeld; dst.actHit = -1;
+  dst.cloak = a.cloak; dst.cloakSlot = a.cloakSlot; dst.cloaked = a.cloaked; dst.revealed = a.revealed;
+}
+
 /** Writes a decoded snapshot mech's extra fields (NET_QUANT.mechExtraFields) into a simulation mech */
 export function applyMechExtras(src, dst) {
   const fields = Q.mechExtraFields;
@@ -448,6 +628,28 @@ export function applyMechExtras(src, dst) {
     if (!f.sub) { dst[f.key] = src.extras[i]; continue; }
     const o = dst[f.key];
     if (o && typeof o === 'object') o[f.sub] = src.extras[i];
+  }
+}
+
+/** [C85] Decoded slot states of a snapshot mech (preallocated) */
+function makeAuxSlots(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push({ ammo: 0, cooldown: 0, burstLeft: 0, firedTick: -1 });
+  return out;
+}
+
+/**
+ * [C85] Writes a decoded snapshot mech's torso / legs slot states into a simulation mech (NetMirror: HUD / view of every
+ * mech; ClientPredictor: the own mech's ammo for the service's needsRepair). A mech without slots in the snapshot
+ * (count 0) keeps its own.
+ */
+export function applyAuxSlots(src, dst) {
+  const st = dst.aux;
+  if (!st) return;
+  const n = Math.min(src.auxCount ?? 0, st.length);
+  for (let i = 0; i < n; i++) {
+    const a = st[i], b = src.aux[i];
+    a.ammo = b.ammo; a.cooldown = b.cooldown; a.burstLeft = b.burstLeft; a.firedTick = b.firedTick;
   }
 }
 
@@ -465,9 +667,13 @@ export function createSnapshot() {
     mechs.push({
       alive: false, overheated: false, sprinting: false, human: false, dropped: false,
       servicing: false, serviceHeld: false,   // [C60]
+      working: false,                         // [C74]
       x: 0, z: 0, legYaw: 0, twist: 0, pitch: 0, speed: 0, strafeSpeed: 0, heat: 0, mobility: 1, turnShare: 1,
       partCount: 0, partHp: new Float64Array(S.maxParts), armCount: 0, arms,
       armShieldCount: 0, armShieldHp: new Float64Array(S.maxMounts),
+      auxCount: 0, aux: makeAuxSlots(S.maxAuxSlots),   // [C85] torso / legs slots (applyAuxSlots)
+      act: { alt: 0, vy: 0, actMove: 0, actSlot: -1, actT: 0, actDur: 0, actFromX: 0, actFromZ: 0, actToX: 0, actToZ: 0,
+        actFromY: 0, actToY: 0, actApex: 0, actHeld: 0, cloak: 0, cloakSlot: -1, cloaked: false, revealed: false },   // [C86]
       deathTick: -1, killer: -1, lastHitTick: -1, extraCount: 0, extras: new Float64Array(S.maxExtras),
       stats: { shots: 0, hits: 0, kills: 0, damageTaken: 0, damageDealt: 0, partsDestroyed: 0,
         targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0, partsLost: 0 },   // [C15], [C33] partsLost
@@ -503,7 +709,9 @@ function createSnapshotDefense() {
   const mech = [];
   for (let i = 0; i < S.maxMechs; i++) {
     mech.push({ monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0, protect: 0,
-      monsterKillsMelee: 0 });   // [C33]
+      monsterKillsMelee: 0,   // [C33]
+      statsPresent: false,    // [C78 QA, v18] the round stats above came in this snapshot (own: always; others: statsDue)
+      ride: 0, bay: -1 });    // [C75] lift of the defenders' bunker: ticks of the ride left, bay (-1 none)
   }
   const monsters = [];
   for (let i = 0; i < S.maxMonsters; i++) {
@@ -513,12 +721,16 @@ function createSnapshotDefense() {
     present: false,
     wave: 0, active: false, timer: 0, toSpawn: 0, bossToSpawn: 0, waveTotal: 0, waveBosses: 0, spawned: 0, killed: 0,
     killedTotal: 0, alive: 0, bossAlive: 0, openPortals: 0, openMask: 0,
+    readyMask: 0, readyHumans: 0,   // [C79] v19: 'ready' of the first countdown (bit = mech index)
     coreHp: 0, coreAlive: true, coreHitTick: -1, coreDestroyedTick: -1,
     respawnCount: 0, respawnTick: new Int32Array(S.maxMechs),   // absolute host tick, -1 = none pending
+    statsAll: false,   // [C78 QA, v18] every mech's round stats in this snapshot (else only the recipient's)
+    lift: false,     // [C75] the host has the defenders' bunker lift (mech[i].ride / bay valid)
     mechCount: 0, mech,
     typeCount: 0, killsByType: new Int32Array(S.maxMonsterTypes),   // the recipient's own mech
     tierCount: 0, killsByTier: new Int32Array(S.maxMonsterTiers),
     capacity: 0, nextId: 0, monsters,   // monsters[slot] (host pool slot), active = in the pool (alive or dying)
+    build: createSnapshotBuild(),       // [C74] present = false without a build section
   };
 }
 
@@ -669,10 +881,14 @@ function u8ToYaw(v) {
  * type / tier, then the monster pool as a bit mask of the used slots + one record per used slot (alive or dying).
  *   u16 wave | u8 active | u16 timer ms | u16 toSpawn | u8 bossToSpawn | u16 waveTotal | u8 waveBosses | u16 spawned |
  *   u16 killed | u32 killedTotal | u8 alive | u8 bossAlive | u8 openPortals | u32 openMask (bit p = portal p open, C24) |
+ *   u8 readyMask | u8 readyHumans [C79, protocol v19] |
  *   f32 core hp | u8 core alive | u8 core hit ticks ago (255 = never / long ago) | i32 core destroyedTick |
  *   u8 mechs | mechs x u16 respawn ticks left (0xffff = none) |
- *   mechs x (u16 monsterKills, u8 bossKills, u32 monsterDamage, f32 monsterXp, f32 monsterCredits, u16 deaths,
- *            u8 protect x monsterTimeScale, u16 monsterKillsMelee [C33, protocol v10]) |
+ *   mechs x u8 protect x monsterTimeScale |
+ *   u8 all (statsDue: 1 = every mech's stats follow, 0 = only the recipient's) [C78, protocol v18] | u8 own mech (255 none) |
+ *   for each mech with all || i === own: (u16 monsterKills, u8 bossKills, u32 monsterDamage, f32 monsterXp,
+ *            f32 monsterCredits, u16 deaths, u16 monsterKillsMelee [C33, protocol v10]) |
+ *   u8 lift (0 / 1) | (1) mechs x (u16 ride ticks left, i8 bay or -1) [C75, protocol v17: the defenders' bunker lift] |
  *   u8 types | types x u16 own kills | u8 tiers | tiers x u16 own kills   (0 / 0 for a spectator)
  *   u8 capacity | u32 nextId | ceil(capacity / 8) x u8 used-slot mask (bit k of byte j = slot 8j + k) |
  *   per used slot: u16 nextId - id | u8 tier << typeBits | type | u8 (target + 1) << stateBits | state |
@@ -687,6 +903,7 @@ function writeDefense(w, sim, own, nm) {
   w.u16(d.toSpawn); w.u8(d.bossToSpawn); w.u16(d.waveTotal); w.u8(d.waveBosses); w.u16(d.spawned); w.u16(d.killed);
   w.u32(d.killedTotal); w.u8(d.alive); w.u8(d.bossAlive);
   w.u8(d.openPortals ?? 0); w.u32((d.openMask ?? 0) >>> 0);   // [C24] portals opened so far (view: dark / open, banner)
+  w.u8((d.readyMask ?? 0) & NONE_U8); w.u8((d.readyHumans ?? 0) & NONE_U8);   // [C79] v19 (maxMechs 8 fits a byte)
   w.f32(c.hp); w.u8(c.alive ? 1 : 0); w.u8(ago(tick, c.hitTick)); w.i32(c.destroyedTick);
   const mechs = sim.mechs;
   w.u8(nm);
@@ -695,11 +912,26 @@ function writeDefense(w, sim, own, nm) {
     w.u16(t < 0 ? NO_RESPAWN : Math.min(NO_RESPAWN - 1, Math.max(0, t - tick)));
   }
   for (let i = 0; i < nm; i++) {
-    const m = mechs[i], s = m.stats;
+    const m = mechs[i];
+    w.u8((m.protect > 0 ? m.protect : 0) * Q.monsterTimeScale);
+  }
+  // [C78 QA, v18] round stats: the recipient's own every snapshot, the other mechs' only when statsDue (2 Hz, always after
+  // the decision) - they are scoreboard numbers; saves ~19 B per other mech in most snapshots
+  const oi = own && own.index >= 0 && own.index < nm ? own.index : -1;
+  const all = statsDue(sim);
+  w.u8(all ? 1 : 0);
+  w.u8(oi >= 0 ? oi : NONE_U8);
+  for (let i = 0; i < nm; i++) {
+    if (!all && i !== oi) continue;
+    const s = mechs[i].stats;
     w.u16(s.monsterKills ?? 0); w.u8(s.bossKills ?? 0); w.u32(Math.max(0, Math.round(s.monsterDamage ?? 0)));
     w.f32(s.monsterXp ?? 0); w.f32(s.monsterCredits ?? 0); w.u16(s.deaths ?? 0);
-    w.u8((m.protect > 0 ? m.protect : 0) * Q.monsterTimeScale);
     w.u16(s.monsterKillsMelee ?? 0);   // [C33] (PacketWriter clamps to 0..65535) kills with a melee weapon (achievements)
+  }
+  const lift = d.lift;   // [C75] protocol v17: the lift of the defenders' bunker (src/sim/defenseLift.js)
+  w.u8(lift ? 1 : 0);
+  if (lift) {
+    for (let i = 0; i < nm; i++) { w.u16(lift.rideTicks[i]); w.i8(lift.bayOf[i]); }
   }
   const byType = own?.stats.monsterKillsByType, byTier = own?.stats.monsterKillsByTier;
   const nt = byType ? Math.min(byType.length, NET_SESSION.maxMonsterTypes) : 0;
@@ -730,6 +962,219 @@ function writeDefense(w, sim, own, nm) {
     w.u16(Math.ceil(Math.max(0, m.maxHp) / Q.monsterMaxHpStep));
     w.u8(Math.max(0, m.timer) * Q.monsterTimeScale);
   }
+  if (sim.structures && sim.crystals) {   // [C74] protocol v16
+    w.u8(1);
+    writeBuild(w, sim, own, nm);
+  } else w.u8(0);
+}
+
+/** [C74] Decoded build part of the Defense section (preallocated; fields as sim.defense points / structures / crystals) */
+function createSnapshotBuild() {
+  const S = NET_SESSION;
+  const structures = [];
+  for (let i = 0; i < SNAP_MAX_STRUCTURES; i++) {
+    structures.push({ active: false, id: 0, type: 0, owner: -1, x: 0, z: 0, rot: 0, hp: 0, done: false, progress: 0,
+      builder: -1, aimYaw: 0, target: -1, beamOn: false, beamX: 0, beamY: 0, beamZ: 0 });
+  }
+  const crystals = [];
+  for (let i = 0; i < SNAP_MAX_CRYSTALS; i++) crystals.push({ active: false, id: 0, x: 0, z: 0, points: 0, life: 0 });
+  return {
+    present: false,
+    ownIndex: -1, points: 0, earned: 0, spent: 0,   // the recipient's own points only (points are personal)
+    // [C78] upgrades: present (the match has them), levels open per branch, the recipient's own levels per branch
+    upgradesPresent: false, unlocked: 0, levels: new Array(UPGRADE_BRANCHES_MAX).fill(0),
+    crystalsPresent: false,                         // the crystal block (+ earned / spent) came in this snapshot
+    work: 0, workSlot: -1, buildOpHeld: 0,   // the recipient's own mech
+    structureCap: 0, structureNextId: 0, structures,
+    crystalCap: 0, crystalNextId: 0, crystals,
+  };
+}
+
+const pts = (v) => Math.max(0, Math.round(v * POINTS_SCALE));
+
+/**
+ * [C74] Build part (protocol v16), after the monster pool:
+ *   u8 own mech index (255 = spectator) | (own) u32 points (hundredths; points are personal: only the recipient's) |
+ *   [C78, v18] upgrades (writeUpgrades: u8 branches << 4 | open, (own) the own levels as nibbles) |
+ *   u8 own work (0 none / spectator) | u8 own work slot (255 none) | u8 own buildOpHeld |
+ *   u8 structure cap (0 = none standing) | u32 nextId | ceil(cap / 8) x u8 used-slot mask |
+ *   per used slot: u16 nextId - id | u8 type | i8 owner | u8 rot | done << 2 | beam << 3 | i32 x, i32 z (cm) |
+ *     u16 hp x 10 | u8 progress x 255 | i8 builder | u8 aimYaw | i8 target | (beam on) i16 x, y, z of its end (dm) |
+ *   u8 crystal block present (crystalsDue) | (present) (own) u32 earned, u32 spent | u8 crystal cap | u32 nextId |
+ *     mask | per used slot: u16 nextId - id | i16 x, i16 z (dm) | u16 points x 100 | u8 life x 10
+ */
+function writeBuild(w, sim, own, nm) {
+  const d = sim.defense;
+  const oi = own && own.index >= 0 && own.index < nm ? own.index : -1;
+  w.u8(oi >= 0 ? oi : NONE_U8);
+  if (oi >= 0) w.u32(pts(d.points[oi]));
+  writeUpgrades(w, sim, oi);   // [C78] protocol v18
+  w.u8(own ? own.work : 0);
+  w.u8(own && own.workSlot >= 0 ? own.workSlot : NONE_U8);
+  w.u8(own ? own.buildOpHeld : 0);
+  const st = sim.structures;
+  const list = st.list;
+  const cap = st.active > 0 ? Math.min(list.length, SNAP_MAX_STRUCTURES) : 0;   // none standing: no mask
+  w.u8(cap);
+  w.u32(st.nextId);
+  for (let j = 0; j < cap; j += 8) {
+    let bits = 0;
+    for (let k = 0; k < 8 && j + k < cap; k++) if (list[j + k].active) bits |= 1 << k;
+    w.u8(bits);
+  }
+  for (let i = 0; i < cap; i++) {
+    const s = list[i];
+    if (!s.active) continue;
+    w.u16(Math.min(ID_SPAN, Math.max(0, st.nextId - s.id)));
+    w.u8(s.type); w.i8(s.owner);
+    w.u8((s.rot & S_ROT_MASK) | (s.done ? S_DONE : 0) | (s.beamOn ? S_BEAM : 0));
+    w.i32(posQ(s.x)); w.i32(posQ(s.z));
+    w.u16(Math.ceil(Math.max(0, s.hp) * HP_SCALE));
+    w.u8(Math.round(s.progress * PROGRESS_STEPS));
+    w.i8(s.builder);
+    w.u8(yawToU8(s.aimYaw));
+    w.i8(s.target);
+    if (s.beamOn) { w.i16(s.beamX * BEAM_POS_SCALE); w.i16(s.beamY * BEAM_POS_SCALE); w.i16(s.beamZ * BEAM_POS_SCALE); }
+  }
+  if (!crystalsDue(sim)) { w.u8(0); return; }
+  w.u8(1);
+  if (oi >= 0) { w.u32(pts(d.pointsEarned[oi])); w.u32(pts(d.pointsSpent[oi])); }   // round stats: as rarely as crystals
+  const pool = sim.crystals;
+  const cl = pool.list;
+  const cc = Math.min(cl.length, SNAP_MAX_CRYSTALS);
+  w.u8(cc);
+  w.u32(pool.nextId);
+  for (let j = 0; j < cc; j += 8) {
+    let bits = 0;
+    for (let k = 0; k < 8 && j + k < cc; k++) if (cl[j + k].active) bits |= 1 << k;
+    w.u8(bits);
+  }
+  for (let i = 0; i < cc; i++) {
+    const c = cl[i];
+    if (!c.active) continue;
+    w.u16(Math.min(ID_SPAN, Math.max(0, pool.nextId - c.id)));
+    w.i16(c.x * CRYSTAL_POS_SCALE); w.i16(c.z * CRYSTAL_POS_SCALE);
+    w.u16(pts(c.points));
+    w.u8(Math.max(0, c.life) * CRYSTAL_LIFE_SCALE);
+  }
+}
+
+/**
+ * [C78] Upgrades in the build part (after the own points): u8 branches << 4 | levels open (0 = no upgrades in this match) |
+ * (own mech, branches > 0) ceil(branches / 2) x u8: the own levels, two per byte (branch 2k low nibble, 2k + 1 high).
+ * Levels are personal like the points (only the recipient's travel); the open levels are the same for everybody.
+ */
+function writeUpgrades(w, sim, oi) {
+  const u = sim.upgrades;
+  if (!u) { w.u8(0); return; }
+  const nb = u.branches;
+  w.u8((nb << UPG_SHIFT) | Math.min(UPGRADE_LEVEL_MAX, u.unlocked));
+  if (oi < 0) return;
+  for (let k = 0; k < nb; k += 2) {
+    const lo = u.level[oi * nb + k];
+    const hi = k + 1 < nb ? u.level[oi * nb + k + 1] : 0;
+    w.u8((lo & UPG_MASK) | ((hi & UPG_MASK) << UPG_SHIFT));
+  }
+}
+
+/** [C78] Reads the upgrades of the build part into b (upgradesPresent, unlocked, levels); false = malformed */
+function readUpgrades(r, b) {
+  const h = r.u8();
+  const nb = h >> UPG_SHIFT;
+  if (!r.ok || nb > UPGRADE_BRANCHES_MAX) return false;
+  b.upgradesPresent = nb > 0;
+  b.unlocked = h & UPG_MASK;
+  const lv = b.levels;
+  for (let k = 0; k < lv.length; k++) lv[k] = 0;
+  if (nb === 0 || b.ownIndex < 0) return r.ok;
+  for (let k = 0; k < nb; k += 2) {
+    const v = r.u8();
+    lv[k] = v & UPG_MASK;
+    if (k + 1 < nb) lv[k + 1] = v >> UPG_SHIFT;
+  }
+  return r.ok;
+}
+
+/**
+ * [C74] Does this tick's snapshot carry the crystal block? Once per CRYSTAL_SNAP_SECONDS: the ticks of the period's first
+ * snapshot interval (hz / snapshotHz ticks), so exactly one snapshot of every period has it whatever the snapshot phase.
+ * After a decided round always (the frozen end state).
+ */
+export function crystalsDue(sim) {
+  const period = Math.max(1, Math.round(CRYSTAL_SNAP_SECONDS * sim.hz));
+  const span = Math.max(1, Math.ceil(sim.hz / NET_SESSION.snapshotHz));
+  return sim.winnerTeam >= 0 || sim.tick % period < span;
+}
+
+/**
+ * [C78 QA] Does this tick's snapshot carry every mech's Defense round stats (not only the recipient's)? The same slow
+ * cadence as the crystals (crystalsDue: once per CRYSTAL_SNAP_SECONDS, always after a decided round - the final numbers).
+ */
+export const statsDue = (sim) => crystalsDue(sim);
+
+/** [C74] Reads the build part into b; false = malformed */
+function readBuild(r, b) {
+  b.present = true;
+  const oi = r.u8();
+  if (!r.ok || (oi !== NONE_U8 && oi >= NET_SESSION.maxMechs)) return false;
+  b.ownIndex = oi === NONE_U8 ? -1 : oi;
+  if (b.ownIndex >= 0) b.points = r.u32() / POINTS_SCALE;
+  if (!readUpgrades(r, b)) return false;   // [C78] protocol v18
+  b.work = r.u8();
+  const ws = r.u8();
+  b.workSlot = ws === NONE_U8 ? -1 : ws;
+  b.buildOpHeld = r.u8();
+  const cap = r.u8();
+  if (!r.ok || cap > b.structures.length) return false;
+  b.structureCap = cap;
+  b.structureNextId = r.u32();
+  const list = b.structures;
+  for (let i = 0; i < list.length; i++) { list[i].active = false; list[i].beamOn = false; }
+  let maskAt = r.pos;
+  let maskBytes = Math.ceil(cap / 8);
+  if (!r.has(maskBytes)) return false;
+  r.pos += maskBytes;
+  for (let i = 0; i < cap; i++) {
+    if ((r.peekU8(maskAt + (i >> 3)) & (1 << (i & 7))) === 0) continue;
+    const s = list[i];
+    s.active = true;
+    s.id = b.structureNextId - r.u16();
+    s.type = r.u8(); s.owner = r.i8();
+    const f = r.u8();
+    s.rot = f & S_ROT_MASK; s.done = (f & S_DONE) !== 0; s.beamOn = (f & S_BEAM) !== 0;
+    s.x = r.i32() / Q.posScale; s.z = r.i32() / Q.posScale;
+    s.hp = r.u16() / HP_SCALE;
+    s.progress = r.u8() / PROGRESS_STEPS;
+    s.builder = r.i8();
+    s.aimYaw = u8ToYaw(r.u8());
+    s.target = r.i8();
+    if (s.beamOn) { s.beamX = r.i16() / BEAM_POS_SCALE; s.beamY = r.i16() / BEAM_POS_SCALE; s.beamZ = r.i16() / BEAM_POS_SCALE; }
+  }
+  const has = r.u8();
+  if (!r.ok || has > 1) return false;
+  b.crystalsPresent = has === 1;
+  if (!b.crystalsPresent) return true;   // crystals, earned / spent: the last ones received stand (NetMirror)
+  if (b.ownIndex >= 0) { b.earned = r.u32() / POINTS_SCALE; b.spent = r.u32() / POINTS_SCALE; }
+  const cc = r.u8();
+  if (!r.ok || cc > b.crystals.length) return false;
+  b.crystalCap = cc;
+  b.crystalNextId = r.u32();
+  const cl = b.crystals;
+  for (let i = 0; i < cl.length; i++) cl[i].active = false;
+  maskAt = r.pos;
+  maskBytes = Math.ceil(cc / 8);
+  if (!r.has(maskBytes)) return false;
+  r.pos += maskBytes;
+  for (let i = 0; i < cc; i++) {
+    if ((r.peekU8(maskAt + (i >> 3)) & (1 << (i & 7))) === 0) continue;
+    const c = cl[i];
+    c.active = true;
+    c.id = b.crystalNextId - r.u16();
+    c.x = r.i16() / CRYSTAL_POS_SCALE; c.z = r.i16() / CRYSTAL_POS_SCALE;
+    c.points = r.u16() / POINTS_SCALE;
+    c.life = r.u8() / CRYSTAL_LIFE_SCALE;
+  }
+  return r.ok;
 }
 
 /** [C26] Reads the Defense section into snap.defense; false = malformed */
@@ -739,6 +1184,7 @@ function readDefense(r, d, tick) {
   d.toSpawn = r.u16(); d.bossToSpawn = r.u8(); d.waveTotal = r.u16(); d.waveBosses = r.u8(); d.spawned = r.u16();
   d.killed = r.u16(); d.killedTotal = r.u32(); d.alive = r.u8(); d.bossAlive = r.u8();
   d.openPortals = r.u8(); d.openMask = r.u32();
+  d.readyMask = r.u8(); d.readyHumans = r.u8();   // [C79] v19
   d.coreHp = r.f32(); d.coreAlive = r.u8() === 1;
   const ha = r.u8();
   d.coreHitTick = ha === NONE_U8 ? -1 : tick - ha;
@@ -748,14 +1194,26 @@ function readDefense(r, d, tick) {
   if (!r.ok || nm > d.mech.length) return false;
   d.respawnCount = nm; d.mechCount = nm;
   for (let i = 0; i < nm; i++) { const t = r.u16(); d.respawnTick[i] = t === NO_RESPAWN ? -1 : tick + t; }
+  for (let i = 0; i < nm; i++) d.mech[i].protect = r.u8() / Q.monsterTimeScale;
+  const all = r.u8();   // [C78 QA, v18] 1 = every mech's stats, 0 = only the recipient's (index below)
+  const oi = r.u8();
+  if (!r.ok || all > 1 || (oi !== NONE_U8 && oi >= nm)) return false;
+  d.statsAll = all === 1;
   for (let i = 0; i < nm; i++) {
     const s = d.mech[i];
+    s.statsPresent = d.statsAll || i === oi;
+    if (!s.statsPresent) continue;   // the last received numbers stand (NetMirror copies only present ones)
     s.monsterKills = r.u16(); s.bossKills = r.u8(); s.monsterDamage = r.u32();
     s.monsterXp = r.f32(); s.monsterCredits = r.f32(); s.deaths = r.u16();
-    s.protect = r.u8() / Q.monsterTimeScale;
     s.monsterKillsMelee = r.u16();   // [C33]
     if (!Number.isFinite(s.monsterXp) || !Number.isFinite(s.monsterCredits) || s.monsterXp < 0 || s.monsterCredits < 0) return false;
   }
+  d.lift = r.u8() === 1;   // [C75] protocol v17
+  for (let i = 0; i < nm; i++) {
+    const s = d.mech[i];
+    if (d.lift) { s.ride = r.u16(); s.bay = r.i8(); } else { s.ride = 0; s.bay = -1; }
+  }
+  if (!r.ok) return false;
   const nt = r.u8();
   if (!r.ok || nt > d.killsByType.length) return false;
   d.typeCount = nt;
@@ -790,6 +1248,10 @@ function readDefense(r, d, tick) {
     m.hp = share * m.maxHp;
     m.timer = r.u8() / Q.monsterTimeScale;
   }
+  d.build.present = false;   // [C74] protocol v16
+  const hasBuild = r.u8();
+  if (!r.ok || hasBuild > 1) return false;
+  if (hasBuild === 1 && !readBuild(r, d.build)) return false;
   return r.ok;
 }
 

@@ -1,0 +1,27 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C93, format src/view/campaign/cutsceneData.js, docs/notes/c93-campaign-story-ui.md). R1 'Martial law' on red_mine (460 x 460 m): the flight starts high over the south-west colony quarter, swings east over the clan quarter (the blockade), crosses north of the ore hall, turns back south over the hall roof and lands at the player's start (south pocket, playerStart z 203) at the cockpit's eye height, looking north. units 'arena': x / z are shares of the half size (230 m), y metres. keys: t seconds (first 0, rising; the last = the length), pos / look [x, y, z], fov optional. subtitles: at seconds, speaker = character id of data/campaign.json or 'merc', key = i18n text (campaign.cutscene.r1_intro.<n>), duration optional (default by text length). Played by the mission script (C92: cutscenes.intro = 'r1_intro').",
+  "version": 1,
+  "id": "r1_intro",
+  "arena": "red_mine",
+  "units": "arena",
+  "fov": 58,
+  "fadeIn": 1.2,
+  "fadeOut": 1.0,
+  "title": "campaign.mission.r1.name",
+  "sub": "campaign.chapter.mars.name",
+  "keys": [
+    { "t": 0,    "pos": [-0.95, 120, 1.10], "look": [0.0, 0, 0.0], "fov": 62 },
+    { "t": 6,    "pos": [0.35, 95, 0.95],   "look": [0.62, 0, 0.05] },
+    { "t": 11.5, "pos": [0.95, 62, 0.05],   "look": [0.45, 4, -0.25] },
+    { "t": 16,   "pos": [0.45, 70, -0.75],  "look": [0.0, 12, 0.0] },
+    { "t": 20,   "pos": [-0.15, 58, -0.05], "look": [0.0, 6, 0.75], "fov": 56 },
+    { "t": 23,   "pos": [0.0, 26, 0.62],    "look": [0.0, 7, 0.95] },
+    { "t": 25.5, "pos": [0.0, 9, 0.9],      "look": [0.0, 7, 0.5], "fov": 58 }
+  ],
+  "subtitles": [
+    { "at": 1.6,  "speaker": "dral",  "key": "campaign.cutscene.r1_intro.1" },
+    { "at": 8.0,  "speaker": "kaja",  "key": "campaign.cutscene.r1_intro.2" },
+    { "at": 14.5, "speaker": "dral",  "key": "campaign.cutscene.r1_intro.3" },
+    { "at": 20.5, "speaker": "merc",  "key": "campaign.cutscene.r1_intro.4" }
+  ]
+}

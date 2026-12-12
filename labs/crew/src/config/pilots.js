@@ -1,5 +1,5 @@
-// Pilots (block C14): two pilot slots per device, each with a name, a fixed faction and its own progress (credits, parts, tier,
-// missions, saved loadouts). XP and skills are only stored here (blocks C15 / C16 use them). Settings stay shared by the device.
+// Pilots (block C14): two pilot slots per device, each with a name, a fixed faction and its own progress (credits, parts,
+// saved loadouts, Defense record; [C90] no tier and no missions any more). XP and skills are only stored here (blocks C15 / C16 use them). Settings stay shared by the device.
 // Re-export from src/config.js is the coordinator's job (docs/notes/c14-pilots.md); until then modules import this file directly.
 
 /** Limits of the pilot data saved in the profile (src/core/Profile.js, section `pilots`) */

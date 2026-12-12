@@ -7,6 +7,8 @@ import { R2 } from '../config.js';
 import { loadStats, attackClipSideOf } from '../data/Stats.js';
 
 const SKELETON = 'animbase/RobotSkeleton.glb';
+// [AB1-W4] hover legs' clips on the same skeleton (nodes part00–part10 only, see blender/notes/hover-clips.md)
+const HOVER_CLIPS_FILE = 'animbase/HoverClips.glb';
 const AMPUTATED = {
   leftArm: 'animbase/AmputatedLeftArmSkeleton.glb',
   rightArm: 'animbase/AmputatedRightArmSkeleton.glb',
@@ -34,10 +36,14 @@ let libraryPromise = null;
 export function loadAnimLibrary() {
   libraryPromise ??= (async () => {
     // stats.json first: rules.combat.attackClipSides / attackClipSet (Stats.js) are read below and by MechAnimator.attack
-    const [sk, ampL, ampR] = await Promise.all([
-      loadGltf(SKELETON), loadGltf(AMPUTATED.leftArm), loadGltf(AMPUTATED.rightArm), loadStats(),
+    const [sk, ampL, ampR, hover] = await Promise.all([
+      loadGltf(SKELETON), loadGltf(AMPUTATED.leftArm), loadGltf(AMPUTATED.rightArm),
+      loadGltf(HOVER_CLIPS_FILE).catch((err) => { console.warn('[AnimLibrary] HoverClips.glb missing, hover legs use the walk', err); return null; }),
+      loadStats(),
     ]);
     const clips = new Map(sk.animations.map((c) => [c.name, c]));
+    const hoverClips = new Map((hover?.animations ?? []).map((c) => [c.name, c]));
+    const legNodes = legNodeNames(sk.scene);
 
     // Výška pánve ve stoje – od ní se počítá posun pánve u jiných nohou
     const stand = clips.get('stand')?.tracks.find((t) => t.name === `${SKELETON_ROOTS.legs}.position`);
@@ -47,6 +53,8 @@ export function loadAnimLibrary() {
     return {
       skeleton: sk.scene,
       clips,
+      hoverClips,  // [AB1-W4] hover_* clips (legs only); empty if the file did not load
+      legNodes,    // [AB1-W4] skeleton node names of the legs subtree (part00–part10)
       pelvisRef,
       sides,
       amputated: { leftArm: ampL.animations[0], rightArm: ampR.animations[0] },
@@ -63,6 +71,19 @@ export function loadAnimLibrary() {
     };
   })();
   return libraryPromise;
+}
+
+/** [AB1-W4] Names of the skeleton nodes of the legs segment (pelvis down to, not including, the torso mount) */
+function legNodeNames(skeleton) {
+  const names = new Set();
+  const walk = (o) => {
+    if (o.name === SKELETON_ROOTS.torso) return;
+    names.add(o.name);
+    for (const c of o.children) walk(c);
+  };
+  const root = skeleton.getObjectByName(SKELETON_ROOTS.legs);
+  if (root) walk(root);
+  return names;
 }
 
 /**
@@ -149,13 +170,18 @@ function bindTree(partNode, skelNode, stops, mirror, out, isPelvis = false) {
   }
 }
 
-/** Vytvoří kopii klipu, jejíž stopy míří na konkrétní uzly dílů (podle uuid) */
-export function retargetClip(src, bindings, lib) {
+/**
+ * Vytvoří kopii klipu, jejíž stopy míří na konkrétní uzly dílů (podle uuid)
+ * @param {Set<string>} [skipNodes]  skeleton node names whose tracks are left out (hover legs: the full-body clips must not touch the legs)
+ */
+export function retargetClip(src, bindings, lib, skipNodes = null) {
   const tracks = [];
   const q = new THREE.Quaternion();
   for (const t of src.tracks) {
     const dot = t.name.lastIndexOf('.');
-    const b = bindings.get(t.name.slice(0, dot));
+    const nodeName = t.name.slice(0, dot);
+    if (skipNodes?.has(nodeName)) continue;
+    const b = bindings.get(nodeName);
     if (!b) continue;
     const prop = t.name.slice(dot + 1);
 

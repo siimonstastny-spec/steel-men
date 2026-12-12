@@ -35,7 +35,7 @@ export const CONTROLS_DEFAULTS = {
   hudScale: 1.0,     // [C38] 0.7-1.4 size of the 2D HUD (DOM HUD + glass HUD; not the 3D cockpit, not the touch controls)
   crosshair: 'gapCross',      // [C38] crosshair shape (CROSSHAIRS)
   crosshairColor: 'cockpit',  // [C38] crosshair colour (CROSSHAIR_COLORS; 'cockpit' = the glass glow of the cockpit in use)
-  lens: LENS.defaultStrength, // [C64] 0-1 curved screen edges (Panini, world only; 0 = off: no extra pass), src/config/lens.js
+  lens: LENS.defaultStrength, // [C64] 0-1 curved screen edges ([C73] barrel, world only; 0 = off: no extra pass), src/config/lens.js
   rearView: false,   // [C65] small rear camera picture at the screen edge (src/view/RearView.js, REAR_VIEW); off = no cost
 };
 

@@ -32,16 +32,33 @@ import { TEAM, WEAPON_KIND } from './world.js';
 import { approachAngle, yawOf } from './math.js';
 import { pushCircleOutOfRect, pushCircleOutOfCircle } from './collision.js';
 import { castSegment, createHit } from './raycast.js';
-import { flowDirection, distToBox } from './defenseWorld.js';
+import { flowDirection, distToBox, STRUCTURE_KIND } from './defenseWorld.js';
 import { damageMechByMonster, MONSTER_HIT } from './damage.js';
 import { damageCore } from './core.js';
 import { createMechFlow, resetMechFlow, stepMechFlow, mechFlowWanted, mechFlowDirection } from './mechFlow.js';
+import { dropCrystal } from './crystals.js';                                                         // block C74
+import { damageStructure, structureOfObstacle, structureInWay, TARGET_STRUCTURE } from './structures.js';            // block C74
+import { collideBarriers } from './barriers.js';                                                    // block C75
+
+// Block C75: the defenders' bunker (world.js prepareBunkers in Defense, barriers.js) - its light barriers are solid for
+// the monsters (collide, like a mech of another team), and a mech in its hangar (the sunken floor behind the barriers) is
+// no target: a monster never takes it and lets it go at its next think (shots stop on the barriers anyway).
+
+// Block C74 (structures.js): monster.structure = a structure it goes for (slot, -1 none). A walking melee monster whose
+// way runs into a structure (edge within build.blockTouch, way within acos(build.blockCos) of it) strikes it
+// (strikeTarget TARGET_STRUCTURE): a wall line that closes the way is broken through, an open one is walked round (the
+// flow field makes structures expensive, not blocked). A turret hitting a monster with no mech target draws it (within
+// aggroLose); a boss goes for the nearest turret within its aggroRange first. Ranged monsters never attack walls (only
+// turrets that drew them / a boss). Area strikes hit structures in reach too. A killed monster drops a crystal
+// (build.points.byType + weakSpot when the killing hit struck a weak spot, crystals.js).
 
 /** Monster states (monster.state) */
 export const MONSTER_STATE = Object.freeze({ WALK: 0, WINDUP: 1, ATTACK: 2, RECOVER: 3, DYING: 4 });
 
 /** monster.target / strikeTarget: the building; >= 0 = a mech index */
 export const TARGET_CORE = -1;
+
+const STUN_SNAP = 1e-6;   // [C85] stun left within this of 0 counts as over (float sums of dt)
 
 const EPS = 1e-6;
 const NONE = -1;          // empty spatial hash cell / list end
@@ -78,6 +95,8 @@ function createMonster(slot) {
     strikeTarget: TARGET_CORE,   // what the current wind-up aims at (fixed when it starts)
     direct: false,          // clear ground to its mech target at the last think (walks straight at it)
     sight: false,           // line of sight from its muzzle to the mech target (ranged monsters fire only then)
+    structure: -1,          // C74: structure slot it goes for / strikes (-1 none, see the C74 note above)
+    structureSight: false,  // C74: line of sight from its muzzle to that structure (ranged monsters fire only then)
     bestDist: 0,            // nearest it got to its mech target since it took it (progress check)
     stuck: 0,               // s without getting closer to the mech target (giveUpSeconds -> back to the building)
     calm: 0,                // s left of ignoring mechs after giving up on one
@@ -91,6 +110,7 @@ function createMonster(slot) {
     hitTick: -1,            // last tick it took damage (view flash)
     lastHitBy: -1,          // mech index of the last hit
     spawnTick: -1,
+    stun: 0,                // [C85] s left of an EMP stun (auxWeapons.js stunMonster): no move, no strike meanwhile
   };
 }
 
@@ -127,6 +147,8 @@ export function resetMonsterPool(pool) {
     m.active = false; m.alive = false; m.id = 0; m.state = MONSTER_STATE.WALK; m.timer = 0;
     m.target = TARGET_CORE; m.strikeTarget = TARGET_CORE; m.direct = false; m.hitTick = -1; m.lastHitBy = -1;
     m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; clearRing(m);
+    m.structure = -1; m.structureSight = false;
+    m.stun = 0;   // [C85]
   }
   pool.nextId = 1;
   pool.active = 0;
@@ -161,8 +183,10 @@ export function spawnMonster(sim, typeIndex, tierIndex, x, z, yaw, portal, hpMul
   m.state = MONSTER_STATE.WALK; m.timer = 0;
   m.target = TARGET_CORE; m.strikeTarget = TARGET_CORE; m.direct = false;
   m.sight = false; m.bestDist = 0; m.stuck = 0; m.calm = 0; m.anchor = false; clearRing(m);
+  m.structure = -1; m.structureSight = false;
   m.thinkTimer =(R.thinkSeconds * (slot % 4)) / 4;   // staggered re-checks
   m.hitTick = -1; m.lastHitBy = -1; m.spawnTick = sim.tick;
+  m.stun = 0;   // [C85]
   pool.active++;
   const d = sim.defense;
   d.alive++;
@@ -208,6 +232,11 @@ export function stepMonsters(sim, dt) {
     if (!m.alive) {   // dying: the slot frees after the death animation
       m.timer -= dt;
       if (m.timer <= 0) { m.active = false; m.timer = 0; pool.active--; }
+      continue;
+    }
+    if (m.stun > 0) {   // [C85] EMP stun (auxWeapons.js): stands, no think / strike until it runs out
+      m.stun -= dt;
+      if (m.stun <= STUN_SNAP) m.stun = 0;
       continue;
     }
     stepMonster(sim, m, dt);
@@ -271,17 +300,19 @@ function think(sim, m, t) {
   const R = sim.rules.defense;
   const mechs = sim.mechs;
   if (m.calm > 0) m.calm -= R.thinkSeconds;
+  if (sim.structures) thinkStructure(sim, m, t);   // C74
+  const arena = sim.world.arena;
   if (m.target >= 0) {
     const o = mechs[m.target];
     const dx = o.x - m.x, dz = o.z - m.z;
-    if (!o.alive || dx * dx + dz * dz > t.aggroLose * t.aggroLose) m.target = TARGET_CORE;
+    if (!o.alive || dx * dx + dz * dz > t.aggroLose * t.aggroLose || inHangar(arena, o.x, o.z)) m.target = TARGET_CORE;
   }
   if (m.target < 0 && t.aggroRange > 0 && m.calm <= 0) {
     let best = TARGET_CORE;
     let bestD = t.aggroRange * t.aggroRange;
     for (let i = 0; i < mechs.length; i++) {
       const o = mechs[i];
-      if (!o.alive) continue;
+      if (!o.alive || inHangar(arena, o.x, o.z)) continue;   // C75: behind the bunker's barriers
       const dx = o.x - m.x, dz = o.z - m.z;
       const d = dx * dx + dz * dz;
       if (d < bestD) { bestD = d; best = i; }
@@ -311,9 +342,51 @@ function think(sim, m, t) {
   m.direct = groundClear(sim, m, o, d);
   if (t.attack.ranged) {
     const y = m.height * R.muzzleHeightShare;
-    m.sight = !castSegment(sim, m.x, y, m.z, o.x, o.def.aimY, o.z, TEAM.NONE, losHit);
+    m.sight = !castSegment(sim, m.x, y, m.z, o.x, o.def.aimY + o.alt, o.z, TEAM.NONE, losHit);   // [C86] + alt
   }
   if (!m.direct) mechFlowWanted(sim, m.target);
+}
+
+/** C75: (x, z) on a bunker's sunken hangar floor (barriers.js grounds, not a ramp) - behind its light barriers */
+function inHangar(arena, x, z) {
+  const gs = arena.grounds;
+  if (!gs) return false;
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    if (!g.ramp && x >= g.minX && x <= g.maxX && z >= g.minZ && z <= g.maxZ) return true;
+  }
+  return false;
+}
+
+/**
+ * C74, at its think: forget a structure that is gone or farther than aggroLose (at least strike distance), a boss takes
+ * the nearest turret within its aggroRange, a ranged monster checks its line of sight to the structure.
+ */
+function thinkStructure(sim, m, t) {
+  const R = sim.rules.defense;
+  const list = sim.structures.list;
+  if (m.structure >= 0) {
+    const s = list[m.structure];
+    const keep = Math.max(t.aggroLose, m.radius + t.attack.range + R.coreReachMargin + R.build.blockTouch);
+    if (!s.active || distToBox(m.x, m.z, s.box) > keep) m.structure = -1;
+  }
+  if (m.boss && m.structure < 0 && t.aggroRange > 0) {
+    let best = -1, bestD = t.aggroRange;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s.active || s.kind !== STRUCTURE_KIND.TURRET) continue;
+      const d = distToBox(m.x, m.z, s.box);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) { m.structure = best; clearRing(m); }
+  }
+  m.structureSight = false;
+  if (m.structure >= 0 && t.attack.ranged) {
+    const s = list[m.structure];
+    const y = m.height * R.muzzleHeightShare;
+    const hitAny = castSegment(sim, m.x, y, m.z, s.x, s.h * R.aimHeightShare, s.z, TEAM.NONE, losHit);
+    m.structureSight = !hitAny || (losHit.surface === SURFACE.OBSTACLE && structureOfObstacle(sim, losHit.index) === s.slot);
+  }
 }
 
 /**
@@ -551,11 +624,17 @@ function walk(sim, m, t, dt) {
   const R = sim.rules.defense;
   const flow = sim.world.defense.flow;
   const core = sim.core;
+  if (m.structure >= 0 && walkStructure(sim, m, t, dt)) return;   // C74: a structure it goes for
   if (m.target >= 0) {
     const o = sim.mechs[m.target];
     const ox = o.x - m.x, oz = o.z - m.z;
     const d = Math.sqrt(ox * ox + oz * oz);
     const reach = at.ranged ? at.range * R.rangedStopShare : m.radius + sim.rules.mech.radius + at.range;
+    // C74 review V2: a melee monster with a structure between it and its mech goes for the structure (a wall covers)
+    if (d <= reach && !at.ranged && sim.structures) {
+      const sw = structureInWay(sim, m.x, m.z, o.x, o.z, 0);
+      if (sw >= 0) { m.structure = sw; if (walkStructure(sim, m, t, dt)) return; }
+    }
     if (d <= reach && (m.sight || !at.ranged)) { startWindup(sim, m, t, m.target); return; }
     // next to the building with the mech out of reach: the building gets the strike
     if (core.alive && distToBox(m.x, m.z, core) <= coreReach(m, t, R)) { startWindup(sim, m, t, TARGET_CORE); return; }
@@ -575,10 +654,71 @@ function walk(sim, m, t, dt) {
     if (m.ringS >= 0 && core.alive) ringDirection(sim, m, dir);   // C36 QA: to its free place round the building
     else flowDirection(flow, m.x, m.z, dir);
   }
+  if (blockedByStructure(sim, m, t)) return;   // C74: a structure in its way gets the strike
+  stepAlong(m, t, dt);
+}
+
+/** Turns towards dir and walks one step along it */
+function stepAlong(m, t, dt) {
   m.yaw = approachAngle(m.yaw, yawOf(dir.x, dir.z), t.turnRate * dt);
   const step = m.speed * dt;
   m.x += dir.x * step;
   m.z += dir.z * step;
+}
+
+/**
+ * C74: a walking melee monster whose way (dir) runs into a structure - its edge within build.blockTouch of the box, the
+ * way within acos(build.blockCos) of the box's nearest point - takes it and starts the wind-up. Ranged ones never.
+ */
+function blockedByStructure(sim, m, t) {
+  const st = sim.structures;
+  if (!st || st.active === 0 || t.attack.ranged) return false;
+  const B = sim.rules.defense.build;
+  const touch = m.radius + B.blockTouch;
+  const list = st.list;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (!s.active) continue;
+    const b = s.box;
+    const px = m.x < b.minX ? b.minX : m.x > b.maxX ? b.maxX : m.x;
+    const pz = m.z < b.minZ ? b.minZ : m.z > b.maxZ ? b.maxZ : m.z;
+    const dx = px - m.x, dz = pz - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d > touch) continue;
+    if (d > EPS && (dx * dir.x + dz * dir.z) / d < B.blockCos) continue;
+    m.structure = i;
+    startWindup(sim, m, t, TARGET_STRUCTURE);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * C74: going for structure m.structure: in reach (melee: its edge within attack range; ranged: within range x
+ * rangedStopShare with a line of sight) the wind-up starts, else it walks straight at the box's nearest point (a
+ * structure in the way gets the strike first). False = the structure is gone (walk on as usual).
+ */
+function walkStructure(sim, m, t, dt) {
+  const s = sim.structures.list[m.structure];
+  if (!s.active) { m.structure = -1; return false; }
+  const at = t.attack;
+  // C74 review D10: a ranged one without a line of sight lets the structure go (walking straight at it would push it
+  // into another wall); a turret that hits it again gives it back (damageMonster)
+  if (at.ranged && !m.structureSight) { m.structure = -1; return false; }
+  const R = sim.rules.defense;
+  const b = s.box;
+  const px = m.x < b.minX ? b.minX : m.x > b.maxX ? b.maxX : m.x;
+  const pz = m.z < b.minZ ? b.minZ : m.z > b.maxZ ? b.maxZ : m.z;
+  const dx = px - m.x, dz = pz - m.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (at.ranged ? d <= at.range * R.rangedStopShare && m.structureSight : d <= m.radius + at.range + R.coreReachMargin) {
+    startWindup(sim, m, t, TARGET_STRUCTURE);
+    return true;
+  }
+  if (d > EPS) { dir.x = dx / d; dir.z = dz / d; } else flowDirection(sim.world.defense.flow, m.x, m.z, dir);
+  if (blockedByStructure(sim, m, t)) return true;
+  stepAlong(m, t, dt);
+  return true;
 }
 
 function startWindup(sim, m, t, target) {
@@ -594,6 +734,14 @@ function strikePoint(sim, m) {
   if (m.strikeTarget >= 0) {
     const o = sim.mechs[m.strikeTarget];
     dir.x = o.x; dir.z = o.z;
+    return;
+  }
+  if (m.strikeTarget === TARGET_STRUCTURE) {   // C74: the structure's nearest point (gone: where it stands itself)
+    const s = m.structure >= 0 ? sim.structures.list[m.structure] : null;
+    if (!s || !s.active) { dir.x = m.x; dir.z = m.z; return; }
+    const b = s.box;
+    dir.x = m.x < b.minX ? b.minX : m.x > b.maxX ? b.maxX : m.x;
+    dir.z = m.z < b.minZ ? b.minZ : m.z > b.maxZ ? b.maxZ : m.z;
     return;
   }
   const c = sim.core;
@@ -632,6 +780,8 @@ function strike(sim, m, t) {
     const dx = o.x - m.x, dz = o.z - m.z;
     const d = Math.sqrt(dx * dx + dz * dz);
     if (d > reach || !inArc(m, dx, dz, d, at.arcCos)) continue;
+    if (o.alt > m.height + R.strikeReachUp) continue;   // [C86 review] too high (a jump, a roof): alt 0 never skips
+    if (sim.structures && structureInWay(sim, m.x, m.z, o.x, o.z, 0) >= 0) continue;   // C74 review V2: a wall covers it
     const k = d > EPS ? mechR / d : 0;   // the hit lands on the mech's near side
     const hx = o.x - dx * k, hz = o.z - dz * k;
     const res = damageMechByMonster(sim, o, m.damage, at.shieldDrain, m.slot, m.x, m.z, hx, hy, hz);
@@ -651,6 +801,26 @@ function strike(sim, m, t) {
       damageCore(sim, m.damage, m.slot, px, hy, pz);
       const e = sim.events.push(EV.MONSTER_ATTACK, m.slot, TARGET_CORE, m.damage, px, hy, pz);
       if (e) e.u = m.id;
+    }
+  }
+  const st = sim.structures;   // C74: its structure (area strikes: every structure in reach)
+  if (st && st.active > 0 && (at.area || m.strikeTarget === TARGET_STRUCTURE)) {
+    const list = st.list;
+    const sreach = m.radius + at.range + R.coreReachMargin;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s.active || (!at.area && i !== m.structure)) continue;
+      const b = s.box;
+      const px = m.x < b.minX ? b.minX : m.x > b.maxX ? b.maxX : m.x;
+      const pz = m.z < b.minZ ? b.minZ : m.z > b.maxZ ? b.maxZ : m.z;
+      const dx = px - m.x, dz = pz - m.z;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d > sreach || !inArc(m, dx, dz, d, at.arcCos)) continue;
+      const sy = hy < s.h ? hy : s.h;
+      hits++;
+      const e = sim.events.push(EV.MONSTER_ATTACK, m.slot, TARGET_STRUCTURE, m.damage, px, sy, pz);
+      if (e) { e.d = i; e.u = m.id; }
+      damageStructure(sim, i, m.damage, m.slot, px, sy, pz);
     }
   }
   if (hits === 0) {   // the target stepped away: a whiff in front of it
@@ -674,7 +844,15 @@ function fire(sim, m, t) {
       if (e) e.u = m.id;
       return;
     }
-    tx = o.x; ty = o.def.aimY; tz = o.z;
+    tx = o.x; ty = o.def.aimY + o.alt; tz = o.z;   // [C86] a jumping mech / one on a roof
+  } else if (m.strikeTarget === TARGET_STRUCTURE) {   // C74: the structure's centre (gone: a whiff)
+    const s = m.structure >= 0 ? sim.structures.list[m.structure] : null;
+    if (!s || !s.active) {
+      const e = sim.events.push(EV.MONSTER_ATTACK, m.slot, WHIFF, 0, mx, my, mz);
+      if (e) e.u = m.id;
+      return;
+    }
+    tx = s.x; ty = s.h * R.aimHeightShare; tz = s.z;
   } else {
     strikePoint(sim, m);
     tx = dir.x; ty = sim.core.h * R.aimHeightShare; tz = dir.z;
@@ -686,7 +864,10 @@ function fire(sim, m, t) {
   dx *= v; dy *= v; dz *= v;
   const kind = WEAPON_KIND[at.kind];
   const p = sim.projectiles.spawn(mx, my, mz, dx, dy, dz, at.life, TEAM.MONSTERS, -1, m.damage, kind);
-  if (p) p.drain = at.shieldDrain;
+  if (p) {
+    p.drain = at.shieldDrain;
+    p.dmgKind = sim.world.damage.projectileKind[kind];   // C83: balance.damage.kindByWeaponType (acid / plasma)
+  }
   const e = sim.events.push(EV.MONSTER_FIRE, m.slot, kind, 0, mx, my, mz);
   if (e) e.u = m.id;
 }
@@ -703,6 +884,7 @@ function collide(sim, m, t) {
     const o = obs[i];
     pushCircleOutOfRect(m, r, o.minX, o.minZ, o.maxX, o.maxZ);
   }
+  collideBarriers(sim.world.arena, m, TEAM.MONSTERS, r);   // C75: the bunker's light barriers are solid for monsters
   separate(sim, m);
   if (!m.heavy) {
     const mechR = sim.rules.mech.radius;
@@ -793,8 +975,9 @@ function slideRound(sim, m, o, nx, nz, amount) {
  * Damage to the monster in `slot` from a mech (owner = mech index, -1 = unknown) at the hit point (shots, beams, melee).
  * The shooter becomes its target (within aggroLose). Returns true when it died. A decided round keeps its score.
  * flags = EV_FLAG bits added to its HIT_MONSTER (C61: WEAK; `amount` already includes the weak spot multiplier).
+ * C74: structure = the turret that fired (owner -1): it draws a monster without a mech target (within aggroLose).
  */
-export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0) {
+export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0, structure = -1) {
   const m = sim.monsters.list[slot];
   if (!m.alive || !(amount > 0) || sim.winnerTeam >= 0) return false;
   const applied = amount < m.hp ? amount : m.hp;
@@ -810,11 +993,18 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0) {
       const t = sim.world.defense.types[m.type];
       const dx = shooter.x - m.x, dz = shooter.z - m.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= t.aggroLose * t.aggroLose) { takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; clearRing(m); m.thinkTimer = 0; }
+      if (d2 <= t.aggroLose * t.aggroLose) {
+        takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; clearRing(m); m.thinkTimer = 0;
+        m.structure = -1;   // C74: the mech now (a wall in the way is taken again when it walks into it)
+      }
+    } else if (structure >= 0 && m.structure < 0 && m.target < 0 && m.calm <= 0 && sim.structures) {   // C74: turret aggro
+      const s = sim.structures.list[structure];
+      const t = sim.world.defense.types[m.type];
+      if (s.active && distToBox(m.x, m.z, s.box) <= t.aggroLose) { m.structure = structure; m.structureSight = true; clearRing(m); m.thinkTimer = 0; }
     }
     return false;
   }
-  killMonster(sim, m, owner);
+  killMonster(sim, m, owner, flags);
   return true;
 }
 
@@ -837,13 +1027,18 @@ function meleeKill(sim, k, m) {
   return false;
 }
 
-function killMonster(sim, m, killer) {
+function killMonster(sim, m, killer, flags = 0) {
   const def = sim.world.defense;
   const t = def.types[m.type];
   const tier = def.tiers[m.tier];
   m.alive = false;
   m.hp = 0;
   clearRing(m);
+  m.structure = -1;
+  if (sim.crystals) {   // C74: a crystal where it died (its type's points, + weakSpot points for a weak-spot kill)
+    const b = def.build;
+    dropCrystal(sim, m.x, m.z, b.typePoints[m.type] + ((flags & EV_FLAG.WEAK) !== 0 ? b.weakPoints : 0));
+  }
   m.state = MONSTER_STATE.DYING;
   m.timer = sim.rules.defense.dyingSeconds;
   const d = sim.defense;
@@ -872,12 +1067,17 @@ function killMonster(sim, m, killer) {
  */
 export function monsterProjectileHit(sim, p, hit) {
   if (hit.surface === SURFACE.MECH) {
-    damageMechByMonster(sim, sim.mechs[hit.index], p.damage, p.drain, -1, p.sx, p.sz, hit.x, hit.y, hit.z, hit.zone);
+    // C83: its damage kind; evasion / deflection were rolled by ArenaSim.onProjectileHit (avoid = false)
+    damageMechByMonster(sim, sim.mechs[hit.index], p.damage, p.drain, -1, p.sx, p.sz, hit.x, hit.y, hit.z, hit.zone, p.dmgKind, false);
     return;
   }
   if (hit.surface === SURFACE.OBSTACLE && sim.core && hit.index === sim.core.obstacle) {
     damageCore(sim, p.damage, -1, hit.x, hit.y, hit.z);
     return;
+  }
+  if (hit.surface === SURFACE.OBSTACLE && sim.structures) {   // C74: a structure (a low shot at a mech behind a wall)
+    const s = structureOfObstacle(sim, hit.index);
+    if (s >= 0) { damageStructure(sim, s, p.damage, -1, hit.x, hit.y, hit.z); return; }
   }
   sim.events.push(EV.IMPACT, hit.surface, 0, 0, hit.x, hit.y, hit.z);
 }

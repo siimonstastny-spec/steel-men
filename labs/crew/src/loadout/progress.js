@@ -6,22 +6,22 @@
 //   updateProgress((p) => ensureStarted(p, catalog));                      // first run: credits, owned parts, active loadout
 //   updateProgress((p) => buyPart(p, catalog, 'TankCannon.arm', 'X'));     // -> { ok, code, price }
 //   updateProgress((p) => mountPart(p, catalog, 'armL', 'TankCannon.arm'));
-//   updateProgress((p) => beginMission(p, mission));                       // pays the entry cost
-//   updateProgress((p) => applyMissionResult(p, mission, outcome));        // credits, record, tier -> the reward (computeReward)
+//   updateProgress((p) => addRoundCredits(p, credits.net));                // [C22] credits of a Solo / Multiplayer round
+// [C90] The old missions (beginMission / applyMissionResult) and the player tier are gone: parts are bought by pilot level only.
 import { LOADOUT_SLOTS, PROGRESS_LIMITS, SLOT_SECTION } from '../config/loadout.js';
-import { getPart, tierFor, availableTo, startKit } from './catalog.js';
+import { getPart, availableTo, startKit } from './catalog.js';
 import { canMount, copyLoadout, repairLoadout, validateLoadout } from './loadout.js';
-import { computeReward, normalizeOutcome } from './missions.js';
 import { levelGate } from '../progression/progression.js';   // [C15] parts bought by pilot level
+import { NO_GATE_LEVEL } from '../config/progression.js';   // [C90]
 import { repairLoadoutCosmetics } from '../cosmetics/loadout.js';   // [C18] worn cosmetics of a loaded slot
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const addCredits = (p, delta) => { p.credits = clamp(Math.round(p.credits + delta), 0, PROGRESS_LIMITS.maxCredits); };
 
-/** Error codes of buyPart / mountPart / beginMission (i18n: workshop.error.<code>) */
+/** Error codes of buyPart / mountPart (i18n: workshop.error.<code>); [C90] tier / locked (missions) are gone */
 export const PROGRESS_ERROR = Object.freeze({
-  UNKNOWN_PART: 'unknownPart', OWNED: 'owned', NOT_OWNED: 'notOwned', TIER: 'tier', CREDITS: 'credits', FACTION: 'faction',
-  LOCKED: 'locked', INVALID: 'invalid', SLOT: 'slot', LEVEL: 'level',   // [C15] level = the pilot level is too low
+  UNKNOWN_PART: 'unknownPart', OWNED: 'owned', NOT_OWNED: 'notOwned', CREDITS: 'credits', FACTION: 'faction',
+  INVALID: 'invalid', SLOT: 'slot', LEVEL: 'level',   // [C15] level = the pilot level is too low
 });
 
 /** [C14] Faction of a pilot's progress: the given one, else progress.faction (= the pilot's, kept by Profile.js), else the faction
@@ -46,7 +46,6 @@ export function ensureStarted(progress, catalog, faction) {
   if (!progress.initialized) {
     progress.initialized = true;
     progress.credits = clamp(start.credits, 0, PROGRESS_LIMITS.maxCredits);
-    progress.tier = clamp(start.tier, 1, PROGRESS_LIMITS.maxTier);
     progress.owned = kit.owned.slice(0, PROGRESS_LIMITS.maxOwned);
     progress.active = null;
     changed = true;
@@ -64,18 +63,19 @@ export function ensureStarted(progress, catalog, faction) {
 }
 
 /**
- * [C15] What a part needs before it can be bought: { kind: 'level', value } when data/progression.json levelUnlocks lists it
- * (and `gate.progression` is given), else { kind: 'tier', value }. gate = { progression, level } of the active pilot.
+ * [C15] What a part needs before it can be bought: { kind: 'level', value } = the pilot level of data/progression.json
+ * levelUnlocks ([C90] the only rule: a part not listed / no progression data = NO_GATE_LEVEL). gate = { progression, level }
+ * of the active pilot. kind stays in the result for the callers (always 'level' since C90).
  */
 export function buyRequirement(catalog, part, faction, gate = null) {
   const level = gate?.progression ? levelGate(gate.progression, part.id, faction) : null;
-  return level !== null ? { kind: 'level', value: level } : { kind: 'tier', value: tierFor(part, faction) };
+  return { kind: 'level', value: level ?? NO_GATE_LEVEL };   // NO_GATE_LEVEL: src/config/progression.js
 }
 
 /**
  * Can the player buy the part for this faction now? { ok, code, price, need } (price of the part also when it is refused).
- * [C15] gate = { progression, level }: a part of levelUnlocks needs the pilot level (code 'level') instead of the tier;
- * without gate every part keeps the tier rule. need = buyRequirement (what the text "from level / tier N" shows).
+ * [C15] gate = { progression, level }: the part needs the pilot level (code 'level'); [C90] without gate (no progression data)
+ * the level is not checked (only credits). need = buyRequirement (what the text "from level N" shows).
  */
 export function canBuy(progress, catalog, id, faction, gate = null) {
   const part = getPart(catalog, id);
@@ -84,9 +84,7 @@ export function canBuy(progress, catalog, id, faction, gate = null) {
   const result = (code) => ({ ok: code === null, code, price: part.price, need });
   if (progress.owned.includes(id)) return result(PROGRESS_ERROR.OWNED);
   if (faction && !availableTo(part, faction)) return result(PROGRESS_ERROR.FACTION);
-  if (need.kind === 'level') {
-    if (!(Number.isInteger(gate.level) && gate.level >= need.value)) return result(PROGRESS_ERROR.LEVEL);
-  } else if (need.value > progress.tier) return result(PROGRESS_ERROR.TIER);
+  if (gate && !(Number.isInteger(gate.level) && gate.level >= need.value)) return result(PROGRESS_ERROR.LEVEL);
   if (progress.credits < part.price) return result(PROGRESS_ERROR.CREDITS);
   return result(null);
 }
@@ -176,10 +174,10 @@ export function loadSlot(progress, catalog, index, cosmetics = null) {
 /** Is the active loadout usable in the arena (valid and owned)? */
 export const activeUsable = (progress, catalog) => !!progress.active && validateLoadout(catalog, progress.active, { owned: progress.owned }).ok;
 
-// ---------------------------------------------------------------------------------------------------------------- missions
+// ---------------------------------------------------------------------------------------------------------------- rounds
 
 /**
- * [C22] Adds the credits of a round outside a mission (src/progression/credits.js roundCredits().net). Never takes credits away,
+ * [C22] Adds the credits of a Solo / Multiplayer round (src/progression/credits.js roundCredits().net). Never takes credits away,
  * capped at PROGRESS_LIMITS.maxCredits. Returns { added, credits } (added = what really came in after the cap).
  */
 export function addRoundCredits(progress, amount) {
@@ -199,41 +197,4 @@ export function recordDefenseWave(progress, wave) {
   if (!progress.defense || typeof progress.defense !== 'object') progress.defense = { bestWave: previous };
   if (isRecord) progress.defense.bestWave = w;
   return { best: isRecord ? w : previous, previous, isRecord };
-}
-
-/** Starts a mission: it must be open (requires completed) and affordable; pays the entry cost. { ok, code, cost } */
-export function beginMission(progress, mission) {
-  const cost = mission.reward.entryCost;
-  const open = mission.requires === null || progress.missions[mission.requires]?.done === true;
-  if (!open) return { ok: false, code: PROGRESS_ERROR.LOCKED, cost };
-  if (progress.credits < cost) return { ok: false, code: PROGRESS_ERROR.CREDITS, cost };
-  addCredits(progress, -cost);
-  return { ok: true, code: null, cost };
-}
-
-/**
- * Applies the result of a mission round: pays the reward, updates the mission record (plays, wins, best time, done), raises the
- * tier on the first completion. Returns the reward (computeReward) plus { newTier } (the tier reached now, or null) and
- * [C15] { firstClear } (the mission was completed now for the first time - pilot XP).
- * The entry cost was paid by beginMission, so only the gross reward is added here.
- */
-export function applyMissionResult(progress, mission, rawOutcome) {
-  const outcome = normalizeOutcome(rawOutcome);
-  const record = progress.missions[mission.id] ?? { done: false, plays: 0, wins: 0, bestSeconds: 0 };
-  const reward = computeReward(mission, outcome, { repeat: record.done });
-  const firstClear = reward.success && !record.done;   // [C15] pilot XP bonus of the first completion
-  addCredits(progress, reward.gross);
-  record.plays = Math.min(record.plays + 1, PROGRESS_LIMITS.maxCount);
-  let newTier = null;
-  if (reward.success) {
-    record.wins = Math.min(record.wins + 1, PROGRESS_LIMITS.maxCount);
-    if (!record.done && mission.unlockTier && mission.unlockTier > progress.tier) {
-      progress.tier = clamp(mission.unlockTier, 1, PROGRESS_LIMITS.maxTier);
-      newTier = progress.tier;
-    }
-    record.done = true;
-    if (outcome.seconds > 0 && (record.bestSeconds === 0 || outcome.seconds < record.bestSeconds)) record.bestSeconds = Math.round(outcome.seconds * 10) / 10;
-  }
-  progress.missions[mission.id] = record;
-  return { ...reward, outcome, newTier, firstClear };
 }

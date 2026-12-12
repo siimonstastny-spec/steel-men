@@ -1,5 +1,5 @@
 {
-  "_comment": "Block C33: achievements (24 = 6 campaign / 12 network / 6 Defense, approved 2026-12-07). Ids are stable: the final game maps them to Steam / Google Play (platform.steam / platform.play = their ids there, null = not mapped yet). Names and descriptions: i18n achievement.<id>.name / .desc, groups achievement.group.<id>. kind 'state' = a profile value (missionsDone, missionDone + arg = mission id, partsOwned, bestWave: the best pilot of the device) reaches target, checked retroactively; 'count' = a counter below reaches target; 'round' = one round passes filter and need. Conditions (filter, need, counter filter) map a fact to: a value (equal), a list (one of) or { min, max } (numbers). Facts: scope (mission | free | net | defense; network Defense = defense), outcome (win | lose | none), mode, format (teams | ffa | coop), difficulty, humans (people in the match incl. the player), mechCount, teamSize (the own team incl. the player), seconds, mission (id), accuracy (hits / shots), stats.<n> and defense.<n> (numbers of the round result). A counter adds a number or a fact per round that passes its filter. Network play counts only with another person in the match (humans min 2); bots on top do not matter.",
+  "_comment": "Block C33: achievements (approved 2026-12-07; [C90, user 2026-12-11/12] the 5 achievements of the old missions - campaign_first_steps, campaign_half, campaign_all, campaign_untouched, campaign_fast - were removed with the missions: 19 = 1 campaign / 12 network / 6 Defense; saved unlocks of the removed ids are dropped on load, src/config/achievements.js ACHIEVEMENT_REMOVED_IDS, never reuse those ids; the campaign group gets its new achievements in block C91). [C91] Campaign of the mercenary: campaign_prologue / campaign_earth / campaign_mars / campaign_mercury (that chapter of data/campaign.json done) and campaign_finale (the last chapter, venus, done = the finale; NOT campaign_all - that id is removed for good, ACHIEVEMENT_REMOVED_IDS) = kind 'state', value campaignChapter + arg <chapter id> (profile.campaign.chapters, retroactive); 24 = 6 campaign / 12 network / 6 Defense (25 %). [C96] campaign_hard (user 2026-12-12: the whole campaign on hard) = kind 'state', value campaignAllHard (profile.campaign.allHard: every mission has its hardest done difficulty 'hard'; the difficulty may change between missions); 25 = 7 campaign / 12 network / 6 Defense (28 %, coordinator to confirm against C33's 25 %). Achievements for how a mission went (no damage, fast) come with block K3. Ids are stable: the final game maps them to Steam / Google Play (platform.steam / platform.play = their ids there, null = not mapped yet). Names and descriptions: i18n achievement.<id>.name / .desc, groups achievement.group.<id>. kind 'state' = a profile value (partsOwned, bestWave: the best pilot of the device) reaches target, checked retroactively; 'count' = a counter below reaches target; 'round' = one round passes filter and need. Conditions (filter, need, counter filter) map a fact to: a value (equal), a list (one of) or { min, max } (numbers). Facts: scope (free | net | defense; network Defense = defense), outcome (win | lose | none), mode, format (teams | ffa | coop), difficulty, humans (people in the match incl. the player), mechCount, teamSize (the own team incl. the player), seconds, accuracy (hits / shots), stats.<n> and defense.<n> (numbers of the round result). A counter adds a number or a fact per round that passes its filter. Network play counts only with another person in the match (humans min 2); bots on top do not matter.",
   "version": 1,
   "groups": ["campaign", "mp", "defense"],
   "counters": {
@@ -10,17 +10,17 @@
     "meleeKills": { "filter": { "scope": "defense" }, "add": "defense.meleeKills" }
   },
   "achievements": [
-    { "id": "campaign_first_steps", "group": "campaign", "kind": "state", "value": "missionDone", "arg": "first_steps", "target": 1,
+    { "id": "campaign_prologue", "group": "campaign", "kind": "state", "value": "campaignChapter", "arg": "prologue", "target": 1,
       "platform": { "steam": null, "play": null } },
-    { "id": "campaign_half", "group": "campaign", "kind": "state", "value": "missionsDone", "target": 4,
+    { "id": "campaign_earth", "group": "campaign", "kind": "state", "value": "campaignChapter", "arg": "earth", "target": 1,
       "platform": { "steam": null, "play": null } },
-    { "id": "campaign_all", "group": "campaign", "kind": "state", "value": "missionsDone", "target": 8,
+    { "id": "campaign_mars", "group": "campaign", "kind": "state", "value": "campaignChapter", "arg": "mars", "target": 1,
       "platform": { "steam": null, "play": null } },
-    { "id": "campaign_untouched", "group": "campaign", "kind": "round",
-      "filter": { "scope": "mission", "mode": "duel", "outcome": "win" }, "need": { "stats.partsLost": 0 },
+    { "id": "campaign_mercury", "group": "campaign", "kind": "state", "value": "campaignChapter", "arg": "mercury", "target": 1,
       "platform": { "steam": null, "play": null } },
-    { "id": "campaign_fast", "group": "campaign", "kind": "round",
-      "filter": { "scope": "mission", "mode": "duel", "outcome": "win" }, "need": { "seconds": { "max": 60 } },
+    { "id": "campaign_finale", "group": "campaign", "kind": "state", "value": "campaignChapter", "arg": "venus", "target": 1,
+      "platform": { "steam": null, "play": null } },
+    { "id": "campaign_hard", "group": "campaign", "kind": "state", "value": "campaignAllHard", "target": 1,
       "platform": { "steam": null, "play": null } },
     { "id": "workshop_collector", "group": "campaign", "kind": "state", "value": "partsOwned", "target": 20,
       "platform": { "steam": null, "play": null } },

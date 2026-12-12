@@ -35,7 +35,7 @@
 // while its team has reinforcements, else watches).
 
 /** Arena modes (balance.modes keys) */
-export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense', TDM: 'tdm' });
+export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense', TDM: 'tdm', CAMPAIGN: 'campaign' });
 
 /** [C67] Ways a reinforcement arrives (balance.modes.<id>.arrival; src/sim/reinforce.js ARRIVALS); only the lift for now */
 export const ARRIVAL = Object.freeze({ LIFT: 'lift' });
@@ -47,7 +47,7 @@ export const MAX_LOADOUT_CHOICES = 7;
 export const MAX_TEAMS = 8;
 
 /** Mode formats (balance.modes.<id>.format; missing = TEAMS for modes with maxTeamSize) */
-export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa', COOP: 'coop' });
+export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa', COOP: 'coop', CAMPAIGN: 'campaign' });   // [C92] campaign
 
 /** Fewest mechs of a co-op round when the mode does not say (balance.modes.<id>.minMechs) */
 export const COOP_MIN_MECHS = 1;
@@ -63,6 +63,8 @@ export const FFA_MIN_MECHS = 2;
 
 /** [C29a] Map choice "random" (battle setup / lobby state): picked from the mode's arenas each round outside the simulation */
 export const RANDOM_ARENA = 'random';
+
+import { planCampaign, campaignRules } from './campaignPlan.js';   // [C92]
 
 const ID_RE = /^[a-z0-9_-]+$/i;
 const MAX_GOAL_KILLS = 1000;   // sanity cap of options.goal.kills (it may come from a profile / the network)
@@ -204,7 +206,13 @@ function ffaRoster(playerMech, playerWeapons, enemyMechs, count) {
  */
 function cleanCoopMechs(list, mechs, weapons, minMechs, maxMechs, playerMech, allyMechs) {
   const out = cleanFfaMechs(list, mechs, weapons, minMechs, maxMechs, playerMech, allyMechs);
-  if (out) for (let i = 0; i < out.length; i++) out[i].team = 0;
+  if (out) {
+    for (let i = 0; i < out.length; i++) {
+      out[i].team = 0;
+      // [C74] a network player's mech (it is `ai`: a SlotBrain drives it): picks up the Defense crystals (crystals.js)
+      out[i].human = list[i]?.human === true;
+    }
+  }
   return out;
 }
 
@@ -219,6 +227,10 @@ function coopRoster(playerMech, playerWeapons, allyMechs, count) {
 export function modeLimits(balance, mode) {
   const m = balance?.modes?.[mode];
   if (!m || typeof m !== 'object') return null;
+  if (m.format === MATCH_FORMAT.CAMPAIGN) {   // [C92] campaign: the player + the mission's units (one player only)
+    const maxMechs = 1 + campaignRules(m).maxUnits;
+    return { format: MATCH_FORMAT.CAMPAIGN, ffa: false, coop: false, campaign: true, minMechs: 1, maxMechs, maxTeamSize: maxMechs };
+  }
   if (m.format === MATCH_FORMAT.COOP) {   // block C24: 1..maxMechs mechs on one side
     const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : COOP_MIN_MECHS;
     const minMechs = Math.min(maxMechs, Math.max(COOP_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : COOP_MIN_MECHS));
@@ -297,7 +309,11 @@ export function pickArena(balance, mode, choice, random01) {
  * @param {string} [mode]    'targets' | 'duel' (settings.arenaMode); default balance.defaultMode
  * @param {object} [options] { arena?, enemies?, difficulty?, playerMech?, playerWeapons?: [left, right] weapon ids,
  *                            enemyMech?, enemyMechs?: mech ids per enemy, mechs?: team match (see the header),
- *                            goal?: { kills: n } mission goal (single player: won at n kills of mech 0) }
+ *                            goal?: { kills: n } kill goal (single player: won at n kills of mech 0; set by nobody since
+ *                            the old missions were removed in C90 - kept for the campaign, docs/campaign/BLOCKS.md K3),
+ *                            defenseBuild?: false = Defense without building (C74; default on),
+ *                            defenseDeathWipe?: true = death wipes upgrades + points, defenseRespawnBetweenWaves?: true =
+ *                            respawn only in the break (C78; both default OFF here - the UI / network pass them) }
  *                            (settings.arenaOptions; mechs from the network lobby)
  */
 export function resolveMatch(balance, mode, options) {
@@ -323,6 +339,7 @@ export function resolveMatch(balance, mode, options) {
   // every mech of the round: a free-for-all (C20) from the options or the player + bots; a team match from the
   // options; else the player + the enemies
   const lim = modeLimits(balance, id);
+  if (lim.campaign) return campaignMatch(balance, id, m, o, playerMech, playerWeapons, enemyMech, enemyMechs, difficulties);   // [C92]
   let teamMechs = null;
   if (lim.coop) {   // block C24: co-op from the options or the player + bot allies
     const allyIds = Array.isArray(m.allyMechs) ? m.allyMechs.map(mechId).filter(Boolean) : [];
@@ -340,7 +357,7 @@ export function resolveMatch(balance, mode, options) {
       ?? tdmRoster(playerMech, playerWeapons, enemyMechs, lim.teams, size, mechs, o.playerChoices);
   } else {
     // [C67] options.balanceTeams (free battle, PLAN kap. 1 2026-12-11: teams always even): the player + enemies - 1 bot
-    // allies against the enemies, as a team match (arena.teamSpawns); missions keep the player alone
+    // allies against the enemies, as a team match (arena.teamSpawns); without it (a session that does not ask) the player stays alone
     const list = Array.isArray(o.mechs) ? o.mechs
       : (o.balanceTeams === true && enemies > 1 ? balancedRoster(playerMech, enemyMechs, enemies) : null);
     teamMechs = cleanTeamMechs(list, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs);
@@ -373,14 +390,74 @@ export function resolveMatch(balance, mode, options) {
     // modes without their own level (targets) still get one for AI brains (autoPlayer tests, AI spawns)
     difficulty: typeof o.difficulty === 'string' && difficulties[o.difficulty] ? o.difficulty
       : (m.difficulty ?? balance.ai?.defaultDifficulty ?? null),
+    // [C74] Defense building (points, crystals, structures; src/sim/structures.js): options.defenseBuild, default on
+    // (user 2026-12-11: a check box at the game start, on by default - menu / lobby in C78); only a co-op mode with a
+    // build section in its data builds at all (defense.js createDefense)
+    defenseBuild: lim.coop ? o.defenseBuild !== false : false,
+    // [C78] Defense match options (user 2026-12-11: check boxes at the game start, on by default in the menu / lobby,
+    // remembered): death wipes the mech's upgrades and points (needs building on), respawn only between waves. Here the
+    // default is OFF (=== true): a caller without the options (tests, replays, dev tools) keeps the old rules; every UI /
+    // network path passes them explicitly (MainMenu, matchSetup defenseOptions).
+    defenseDeathWipe: lim.coop ? o.defenseDeathWipe === true : false,
+    defenseRespawnBetweenWaves: lim.coop ? o.defenseRespawnBetweenWaves === true : false,
     targets: m.targets === true,          // spawn the arena's targets (test arena)
     winOnNoEnemies: m.winOnNoEnemies === true,
-    // mission goal (block C8, options.goal = { kills: n } from missions.js buildSession): the round is won once mech 0
-    // destroyed n targets / enemy mechs; 0 = no goal (free targets play never ends by itself)
+    // kill goal (block C8, options.goal = { kills: n }; the old missions set it until C90, the campaign may again): the round
+    // is won once mech 0 destroyed n targets / enemy mechs; 0 = no goal (free targets play never ends by itself)
     goalKills: Number.isInteger(o.goal?.kills) && o.goal.kills > 0 ? Math.min(o.goal.kills, MAX_GOAL_KILLS) : 0,
     roundEndDelay: m.roundEndDelay ?? 0,  // s between the deciding moment and the round-over screen
     // C20: s until a team / free-for-all round is decided on points (ArenaSim.decideByTime); 0 = none. Single player
-    // (missions vs. AI) never has one.
+    // (Solo vs. AI without teams) never has one.
     roundTimeLimit: teamMechs && !lim.coop && Number.isFinite(m.roundTimeLimit) && m.roundTimeLimit > 0 ? m.roundTimeLimit : 0,
+  };
+}
+
+/**
+ * [C92] Campaign mission (balance.modes.<id>.format 'campaign', single player only): options.campaign = { mission, script,
+ * effects?, conditions?, variant? } (src/campaign/missionSession.js; script = data/campaign/missions/<id>.json cleaned by
+ * src/campaign/mission.js) -> match.campaign = the plan (campaignPlan.js). match.mechs = the player (options.playerMech:
+ * the employer's mech of the balance patch, no pilot bonus) + every unit of every group in plan order (team 0 allies,
+ * 1 enemies, 2.. neutral bands; spawn `at` = the script's point, read by world.js). The script's difficulty, else the
+ * options', else the mode's. Throws when the script gives no plan (the arena shows the error).
+ */
+function campaignMatch(balance, id, m, o, playerMech, playerWeapons, enemyMech, enemyMechs, difficulties) {
+  const mechs = balance.mechs ?? {};
+  const vehicleTypes = balance.vehicles?.types ?? {};   // [C95] vehicle groups: a known balance.vehicles type
+  const aircraftTypes = balance.aircraft?.types ?? {};   // [C97] aircraft groups: a known balance.aircraft type
+  const { plan, problems } = planCampaign(m, o.campaign, (mid) => typeof mid === 'string' && Object.hasOwn(mechs, mid),
+    (vid) => typeof vid === 'string' && Object.hasOwn(vehicleTypes, vid),
+    (aid) => typeof aid === 'string' && Object.hasOwn(aircraftTypes, aid));
+  if (!plan) throw new Error(`campaign: unusable mission script (${problems.join('; ')})`);
+  const roster = [{ team: 0, mech: playerMech, weapons: playerWeapons, spawn: 0, ai: false, at: plan.player }];
+  for (const u of plan.units) {
+    roster.push({ team: u.team, mech: u.mech, weapons: null, spawn: 0, ai: u.ai, at: { x: u.x, z: u.z, yawDeg: u.yawDeg } });
+  }
+  const level = (v) => (typeof v === 'string' && difficulties[v] ? v : null);
+  return {
+    mode: id,
+    arena: typeof o.arena === 'string' && ID_RE.test(o.arena) ? o.arena : m.arena,   // the mission's arena (campaign data)
+    playerMech,
+    playerWeapons,
+    enemyMech,
+    enemyMechs,
+    enemies: roster.filter((e) => e.team !== 0).length,
+    mechs: roster,
+    teamMatch: false,
+    ffa: false,
+    coop: false,
+    allies: 0,
+    format: MATCH_FORMAT.CAMPAIGN,
+    tdm: null,
+    teams: 2 + plan.bands.length,
+    difficulty: level(plan.difficulty) ?? level(o.difficulty) ?? level(m.difficulty) ?? balance.ai?.defaultDifficulty ?? null,
+    defenseBuild: false,
+    defenseDeathWipe: false,
+    defenseRespawnBetweenWaves: false,
+    targets: false,
+    winOnNoEnemies: false,
+    goalKills: 0,
+    roundEndDelay: m.roundEndDelay ?? 0,
+    roundTimeLimit: 0,       // the mission's own time limit is the plan's (campaign.js)
+    campaign: plan,          // [C92] read by ArenaSim (sim/campaign.js), the arena and the HUD
   };
 }

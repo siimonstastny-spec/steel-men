@@ -155,7 +155,8 @@ export class Recorder {
         leftHanded: controls.leftHanded, gyroMode: controls.gyroMode, gyroTarget: controls.gyroTarget },
       replay: this.kind === KIND.CLIENT
         ? { version: TESTER.replayVersion, kind: this.kind, local: this.local, note: 'client: own inputs only, no replay' }
-        : { version: TESTER.replayVersion, kind: this.kind, seed: sim.seed, local: this.local, tickRate: sim.hz, match,
+        : { version: TESTER.replayVersion, kind: this.kind, seed: sim.seed, matchSeed: sim.matchSeed,   // [C85 fix] bot slot sets
+          local: this.local, tickRate: sim.hz, match,
           patch: balancePatchFor(ctx.balance, match), defense: match.coop === true, humans: this.humanList,
           controlsStart: hostControls, hashEvery: TESTER.hashTicks },
     };

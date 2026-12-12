@@ -2,7 +2,8 @@
 // All numbers come from data/stats.json (weapon stats and rules.combat).
 import * as THREE from 'three';
 import { getStats, applyArmor, teamRule } from '../data/Stats.js';
-import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, TARGET_SCAN, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16 } from '../config.js';
+import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, TARGET_SCAN, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16, ABILITIES } from '../config.js';
+import { absorbShields, guardedTotal } from './Shields.js'; // [AB1-W1] shields before the parts, guard after armour
 import { play, weaponSoundEvent, meleeSoundEvent, impactSoundEvent } from '../audio/Sound.js';
 import { applyWeaponEffects } from './StatusEffects.js';
 import { areHostile } from './Alliances.js';
@@ -406,12 +407,13 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
   // A swing misses a target that got pushed / walked out of reach since the attack started
   if (s.class === 'melee' && !meleeReaches(attacker, s, target)) return;
   world.stealth?.noteFired(attacker); // [A9-buildings] firing reveals a cloaked unit (Stealth.js)
+  if (attacker.isMech) attacker.lastAttackTick = world.tick; // [AB1-W1] an own attack delays self-repair (Shields.js)
   const color =(s.damage.energy ?? 0) > (s.damage.physical ?? 0) ? COLOR_ENERGY : COLOR_PHYSICAL;
 
   for (let i = 0; i < s.burst; i++) {
     world.schedule(i * BURST_INTERVAL, () => {
       if (!isTargetable(target)) return;
-      if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); return; }
+      if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); world.effects.weaponHit?.(s.id, aimPoint(target, _v)); return; } // [FX1] melee impact (visual only, reads position)
       const aim = aimPoint(target);
       const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part, not the part origin
       play(weaponSoundEvent(s), { position: from }); // [A6] presentation only: never read back
@@ -428,7 +430,7 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
         const hitWall = wall && isTargetable(wall) && sideFactor(world, attacker, wall, s) > 0
           ? () => hitBlockingWall(world, attacker, s, wall) : NO_OP;
         if (s.projectileSpeed > 0) world.effects.projectile(from, () => stop, s.projectileSpeed, color, hitWall, projectileLook(s, impactSoundEvent(s, !wall)));
-        else { world.effects.tracer(from, stop, s.projectileColor || color, impactSoundEvent(s, !wall)); hitWall(); } // [Z4] obstacle = ground sound
+        else { world.effects.tracer(from, stop, s.projectileColor || color, impactSoundEvent(s, !wall), s.id); hitWall(); } // [Z4] obstacle = ground sound
         return;
       }
       if (s.cone) { fireCone(world, attacker, s, from); return; } // [A16] flamethrower: everything in the cone
@@ -457,7 +459,7 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
         const homing = () => (isTargetable(target) ? aimPoint(target, _v) : aim);
         world.effects.projectile(from, miss ? () => miss : homing, s.projectileSpeed, color, land, projectileLook(s, impact));
       } else {
-        world.effects.tracer(from, miss ?? aim, s.projectileColor || color, impact); // data colour (e.g. laser beams) overrides the damage-type colour
+        world.effects.tracer(from, miss ?? aim, s.projectileColor || color, impact, s.id); // data colour (e.g. laser beams) overrides the damage-type colour
         land(miss ?? aim);
       }
     });
@@ -472,6 +474,7 @@ function projectileLook(s, impact = impactSoundEvent(s, false)) {
     shape: s.projectileShape || VFX.projectile.defaultShape[energy ? 'energy' : 'physical'],
     color: s.projectileColor || null,
     impact, // [Z4] sound event at arrival (Sound.impactSoundEvent)
+    weapon: s.id, // [FX1] weapon id → effect models (data/fxModels.json), visual only
   };
 }
 
@@ -745,9 +748,11 @@ function firePellet(world, attacker, s, from, aim, color) {
     const t = groundHit(world, from, dir, length);
     if (t !== null) end = from.clone().addScaledVector(dir, t);
   }
-  world.effects.tracer(from, end, color, impactSoundEvent(s, !hit && !wreckHit)); // [Z4]
+  world.effects.tracer(from, end, color, impactSoundEvent(s, !hit && !wreckHit), s.id); // [Z4] [FX1]
   if (wreckHit) { damageWreck(world, wreckHit.wreck, s, 1); return; }
   if (!hit) return;
+  // [AB1-W1] a pellet (bullet) that hits a photon deflector may bounce back at the shooter like a projectile
+  if (deflectShot(world, attacker, s, hit.unit, hit.point, from, color)) return;
   const score = { dealt: 0, kills: 0 };
   if (areEnemies(attacker, hit.unit)) noteAttacker(hit.unit, attacker);
   applyHit(world, attacker, s, hit.unit, hit.factor, from, 1, score);
@@ -780,18 +785,26 @@ function fireCone(world, attacker, s, from) {
     if (d > range || Math.abs(angleTo(attacker, near)) > half) continue;
     damageWreck(world, wreck, s, 1);
   }
-  world.effects.flameCone?.(from, attacker.rotation.y, range + (attacker.radius ?? 0), half); // visual only
+  world.effects.flameCone?.(from, attacker.rotation.y, range + (attacker.radius ?? 0), half, s.id); // visual only
   awardXp(attacker, score.dealt, score.kills);
 }
 
 /**
- * [A16] Can this shot be sent back by a photon deflector? Only real projectiles of direct-fire weapons: not melee, not
- * artillery (lobbed shells / area bombardment), not cone / pellet weapons (those never reach this point); instant
- * hits (lasers, projectileSpeed 0) only when the deflector allows `beams`.
+ * [A16] Can this shot be sent back by a photon deflector? Direct-fire shots only: not melee, not artillery (lobbed
+ * shells / area bombardment), not cone weapons. [AB1-W1] Beams (isBeam) need a deflector with `beams` – ModularMech
+ * .deflectChance(beam) counts only those; bullets (physical instant hits, pellets) deflect like projectiles.
  */
-function deflectable(s, beams) {
-  if (s.class === 'melee' || s.class === 'artillery' || s.cone) return false;
-  return s.projectileSpeed > 0 || beams;
+function deflectable(s) {
+  return s.class !== 'melee' && s.class !== 'artillery' && !s.cone;
+}
+
+/**
+ * [AB1-W1] A beam = an instant hit (projectileSpeed 0) of a mostly-energy weapon (lasers, lightning). A16 counted every
+ * instant hit as a beam, so the bullets of physical guns (gattling pellets, rail gun) were never deflected – the main
+ * reason the deflector seemed to do nothing in play.
+ */
+function isBeam(s) {
+  return !(s.projectileSpeed > 0) && (s.damage?.energy ?? 0) > (s.damage?.physical ?? 0);
 }
 
 /**
@@ -799,10 +812,9 @@ function deflectable(s, beams) {
  * parts with a 'deflect' ability), 0 for units without it or shots that cannot be deflected.
  */
 export function deflectChanceAgainst(unit, s) {
-  if (typeof unit?.deflectChance !== 'function') return 0;
-  const beam = !(s.projectileSpeed > 0);
-  const chance = unit.deflectChance(beam);
-  return chance > 0 && deflectable(s, beam) ? chance : 0;
+  if (typeof unit?.deflectChance !== 'function' || !deflectable(s)) return 0;
+  const chance = unit.deflectChance(isBeam(s));
+  return chance > 0 ? chance : 0;
 }
 
 /**
@@ -818,7 +830,7 @@ function deflectShot(world, attacker, s, unit, point, from, color) {
   if (chance <= 0 || world.rng.next() >= chance) return false;
   const factor = getStats().rules.combat.deflect?.reflectDamageFactor ?? 1;
   const at = surfacePoint(unit, point, from);
-  world.effects.burst(VFX.energyImpact, at, { size: A16.fx.deflectFlashSize, sound: 'impact' }); // visual only
+  world.effects.burst(VFX.energyImpact, at, { size: ABILITIES.deflectFlashSize, sound: 'impact' }); // visual only
   // friendly fire settings apply to the way back too (the deflecting unit is the shooter now)
   const back = (p) => {
     const k = sideFactor(world, unit, attacker, s);
@@ -830,7 +842,7 @@ function deflectShot(world, attacker, s, unit, point, from, color) {
     world.effects.projectile(at, homing, s.projectileSpeed, color, back, projectileLook(s));
   } else {
     const end = aimPoint(attacker, new THREE.Vector3());
-    world.effects.tracer(at, end, s.projectileColor || color, impactSoundEvent(s, false)); // [Z4]
+    world.effects.tracer(at, end, s.projectileColor || color, impactSoundEvent(s, false), s.id); // [Z4] [FX1]
     back(end);
   }
   return true;
@@ -843,7 +855,7 @@ function pierce(world, attacker, s, from, point, target, score) {
   const hits = traceUnits(world, attacker, s, point, dir, p.length, [attacker, target], p.count);
   for (const h of hits) applyHit(world, attacker, s, h.unit, p.damageFactor * h.factor, point, 1, score);
   const color = (s.damage.energy ?? 0) > (s.damage.physical ?? 0) ? COLOR_ENERGY : COLOR_PHYSICAL;
-  world.effects.tracer(point, hits.at(-1)?.point ?? point.clone().addScaledVector(dir, p.length), s.projectileColor || color, impactSoundEvent(s, !hits.length)); // [Z4]
+  world.effects.tracer(point, hits.at(-1)?.point ?? point.clone().addScaledVector(dir, p.length), s.projectileColor || color, impactSoundEvent(s, !hits.length), s.id); // [Z4] [FX1]
 }
 
 /**
@@ -1019,6 +1031,12 @@ const groundPoint = (world, p) => new THREE.Vector3(p.x, world.heightAt(p.x, p.z
 /** Applies damage to a mech (random hit location) or a crew squad */
 function damageUnit(unit, damage, source, rules) {
   const wasAlive = !unit.destroyed;
+  // [AB1-W1] personal / area shields take the absorbed types first (never for buildings); fully absorbed = no part
+  // picked (no rng draw), nothing dealt
+  if (!unit.isStructure && unit.world) {
+    damage = absorbShields(unit, damage, source);
+    if (damage === null) return { dealt: 0, killed: false };
+  }
   if (!unit.isMech) {
     const dealt = unit.takeDamage(damage, source);
     return { dealt, killed: wasAlive && unit.destroyed };
@@ -1058,7 +1076,8 @@ function hitMechPart(mech, part, damage, source, rules) {
     const torso = mech.parts.torso;
     return torso?.alive ? hitMechPart(mech, torso, damage, source, rules) : 0;
   }
-  const amount = applyArmor(damage, part.stats.armor).total;
+  // armour → race damageTaken (inside applyArmor, FP1) × [AB1-W1] the mech's guard factors (Shield / EnergyShield arms)
+  const amount = guardedTotal(applyArmor(damage, part.stats.armor), mech.guardTaken);
   const loss = new Map(); // part -> HP to remove
   if (part.isArm) {
     loss.set(part, Math.min(amount, part.hp));

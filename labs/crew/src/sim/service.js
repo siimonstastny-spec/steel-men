@@ -18,6 +18,8 @@
 import { EV } from './events.js';
 import { resetArm } from './mech.js';
 import { sumHp, updateMobility } from './damage.js';
+// [C85] torso / legs slot ammo: below a full life counts as "needs repair", the service refills it at once
+import { auxNeedsAmmo, refillAux } from './auxWeapons.js';
 import { distToBox } from './defenseWorld.js';
 
 /** Why a service ended (EV.SERVICE_END.b) */
@@ -43,7 +45,7 @@ export function needsRepair(m, svc) {
   for (let i = 0; i < m.arms.length; i++) if (!m.arms[i].alive) return true;
   const mounts = m.def.mounts;
   for (let i = 0; i < mounts.length; i++) if (mounts[i].shieldHp > 0 && m.armShieldHp[i] < cap * mounts[i].shieldHp - eps) return true;
-  return false;
+  return auxNeedsAmmo(m);   // [C85] slot ammo below a full life
 }
 
 /**
@@ -135,6 +137,7 @@ export function stepServiceMech(sim, m, dt) {
   // pushed out of the zone (collisions with monsters / mechs; user 2026-12-10): the service ends
   if (!inServiceZone(sim.world.defense, m.x, m.z)) { endService(sim, m, SERVICE_END.ZONE); return; }
   const s = sim.world.defense.service;
+  refillAux(m);   // [C85] slot ammo full at once (like a magazine)
   if (!repairParts(sim, m, s.rate, s.cap, s.armUsableAt, dt, s.hpEps) && !needsRepair(m, s)) endService(sim, m, SERVICE_END.DONE);
 }
 

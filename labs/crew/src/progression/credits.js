@@ -1,9 +1,9 @@
-// STEEL MEN: Crew - credits of a finished round outside a mission (block C22): free battle against bots and network games
+// STEEL MEN: Crew - credits of a finished round (block C22): Solo battle against bots and Multiplayer games
 // (FFA and teams, host and client). Pure and deterministic: the arena result (Arena.js roundResult) and the cleaned
 // data/progression.json come in, the credits go out; the caller adds `net` to the active pilot's progress
 // (progress.js addRoundCredits inside Profile.updateProgress) and shows them next to the XP.
 //
-//   const credits = roundCredits(progression, result);        // null = nothing (mission, undecided / left, free targets)
+//   const credits = roundCredits(progression, result);        // null = nothing (undecided / left, free targets)
 //   [C26] a Defense result (result.defense) -> defense.js defenseCredits (outcome 'defense', also when left; no win / loss)
 //   if (credits?.net > 0) updateProgress((p) => addRoundCredits(p, credits.net));
 //
@@ -38,14 +38,15 @@ export function settleCredits(gross, repair) {
 }
 
 /**
- * Credits of a round, or null when it gives none: a mission (own rewards, missions.js), no result (the arena never started),
- * free targets play (training: roundGivesXp), a round not decided (left before the end, link lost without a result).
+ * Credits of a round, or null when it gives none: no result (the arena never started), free targets play (training:
+ * roundGivesXp), a round not decided (left before the end, link lost without a result). [C90] The old missions (own rewards)
+ * are gone; a campaign round (C91) gives no credits - the caller does not ask then.
  * @returns {null | { outcome: 'win' | 'loss', gross: number, repair: number, net: number }}
  */
-export function roundCredits(data, result, { mission = false } = {}) {
+export function roundCredits(data, result) {
   // [C26] Defense: credits of the own kills + the wave bonus, paid also when left; never the win / loss credits
-  if (mission !== true && data && isDefenseResult(result)) return defenseCredits(data, result);
-  if (mission === true || !data?.roundCredits || !isObj(result) || !roundGivesXp(data, result, false)) return null;
+  if (data && isDefenseResult(result)) return defenseCredits(data, result);
+  if (!data?.roundCredits || !isObj(result) || !roundGivesXp(data, result)) return null;
   const outcome = creditOutcome(result);
   if (outcome === null) return null;
   return { outcome, ...settleCredits(data.roundCredits[outcome], repairCost(data, result)) };

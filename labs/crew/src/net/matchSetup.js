@@ -30,6 +30,8 @@
 // (acceptPilot: shape, level cap, validateSkills) and puts it into the start payload (mechs[i].pilot); the lobby state's
 // `pilotBonus` (host option "no pilot bonuses" = false) decides whether the skills become pilotMods of the mech entries.
 // Every peer re-checks the pilots with its own progression data (startBalance) - the fingerprint covers the result.
+// [C87] The pilot also carries its portrait id (mechs[i].pilot.portrait, '' = none): looks only, an optional JSON field (older
+// peers ignore it; the binary protocol / NET_QUANT.version are unchanged); acceptPilot drops it, so the balance never sees it.
 //
 // Co-op / Defense (block C26): format 'coop' is a slot list like the free for all (slots 1..players active, no teams,
 // `players` 1..maxMechs of the mode and the arena's coopSpawns), but every mech is team 0 and starts at
@@ -46,6 +48,7 @@ import { cleanId, cleanInt, cleanName, cleanPeerId, plainObject } from './securi
 import { cleanCosmeticsShape } from '../cosmetics/shape.js';   // [C18] cosmetics travel with the loadout (looks only)
 import { repairCosmetics } from '../cosmetics/loadout.js';
 import { PILOT_LIMITS } from '../config/pilots.js';                // [C16] pilot skills in the lobby
+import { cleanPortraitId } from '../portraits/shape.js';           // [C87] pilot portrait id (looks only)
 import { PROGRESSION_LIMITS } from '../config/progression.js';
 import { validateSkills } from '../progression/skills.js';
 
@@ -68,20 +71,41 @@ export function cleanNetPilot(v) {
       n++;
     }
   }
-  return { name: cleanName(v.name), level: cleanInt(v.level, 1, PROGRESSION_LIMITS.maxLevelCap, 1), skills };
+  // [C87] + portrait id only when valid (no key = none / bad shape: a silhouette); looks only - acceptPilot drops it, so it never
+  // reaches the balance
+  const portrait = cleanPortraitId(v.portrait);
+  return { name: cleanName(v.name), level: cleanInt(v.level, 1, PROGRESSION_LIMITS.maxLevelCap, 1), skills, ...(portrait ? { portrait } : {}) };
+}
+
+/** [C87] An accepted pilot + the portrait id of its raw (presence) pilot when valid (no key without one); null stays null */
+function withPortrait(pilot, raw) {
+  const portrait = pilot ? cleanPortraitId(raw?.portrait) : '';
+  return portrait ? { ...pilot, portrait } : pilot;
 }
 
 /** [C16] A network pilot checked against the progression data: level capped at maxLevel, invalid points dropped; null = none */
 export function acceptPilot(progression, raw) {
   const p = cleanNetPilot(raw);
   if (!p) return null;
-  if (!progression) return p;
+  if (!progression) return { name: p.name, level: p.level, skills: p.skills };   // [C87] never the portrait (looks only)
   const level = Math.min(p.level, progression.levels?.maxLevel ?? p.level);
   return { name: p.name, level, skills: validateSkills(progression, level, p.skills).skills };
 }
 
 /** [C16] Do the pilots' skill bonuses apply in this lobby state / start payload? (host option "no pilot bonuses"; missing = yes) */
 export const pilotBonusOn = (st) => st?.pilotBonus !== false;
+
+/** [C78] The Defense match options a lobby state / start payload carries (host's check boxes); missing = on (UI default) */
+export const DEFENSE_OPTION_KEYS = Object.freeze(['defenseBuild', 'defenseDeathWipe', 'defenseRespawnBetweenWaves']);
+
+/**
+ * [C74 / C78] The Defense match options of a lobby state / start payload as resolveMatch options: every key of
+ * DEFENSE_OPTION_KEYS, missing / not false = on (the user's default; resolveMatch alone would keep the two C78 options off)
+ */
+export function defenseOptionsOf(st) {
+  return { defenseBuild: st?.defenseBuild !== false, defenseDeathWipe: st?.defenseDeathWipe !== false,
+    defenseRespawnBetweenWaves: st?.defenseRespawnBetweenWaves !== false };
+}
 
 const LOADOUT_ID_RE = /^[A-Za-z0-9_.-]+$/;
 const loadoutId = (v) => (typeof v === 'string' && v.length > 0 && v.length <= NET_LOADOUT.maxIdLength
@@ -402,14 +426,15 @@ function slotOrder(lobby, hostSlot) {
  * spawn i (the `ffa` argument may be a format string; true = 'ffa').
  * [C67] tdm = { bots: bool[], choiceIds: string[][] } (team deathmatch, else null): a bot picks its loadout in the
  * simulation (autoChoice), a human gets choices [its mech, ...the balance ids of its accepted saved loadouts].
+ * [C74] humans = bool[] (mech i has a player): co-op mechs carry human: true (Defense crystals, src/sim/crystals.js).
  */
-export function matchOptions(slots, difficulty, mechIds = null, ffa = false, tdm = null) {
+export function matchOptions(slots, difficulty, mechIds = null, ffa = false, tdm = null, humans = null) {
   const format = ffa === true ? MATCH_FORMAT.FFA : ffa;
   return {
     difficulty,
     mechs: slots.map((slot, i) => {
       const e = format === MATCH_FORMAT.FFA ? { team: i, spawn: i, ai: true }
-        : format === MATCH_FORMAT.COOP ? { team: 0, spawn: i, ai: true }
+        : format === MATCH_FORMAT.COOP ? { team: 0, spawn: i, ai: true, human: humans?.[i] === true }
           : { team: slotTeam(slot), spawn: slotInTeam(slot), ai: true };
       if (typeof mechIds?.[i] === 'string') e.mech = mechIds[i];
       if (tdm) {   // choices[0] stands for the mech itself (match.js cleanChoices)
@@ -481,8 +506,10 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
   const arenaId = typeof arena === 'string' && arena !== RANDOM_ARENA ? arena
     : (typeof lobby.arena === 'string' && lobby.arena !== RANDOM_ARENA ? lobby.arena : null);
   const resolveWith = (b, ids, choiceIds = lbLoadouts.choiceIds) => {
-    const options = matchOptions(order, lobby.difficulty, ids, lobby.format, tdmOf(choiceIds));
+    const options = matchOptions(order, lobby.difficulty, ids, lobby.format, tdmOf(choiceIds),
+      order.map((slot) => !!peerOf(slot)));   // [C74] players' mechs (crystals)
     if (arenaId) options.arena = arenaId;
+    Object.assign(options, defenseOptionsOf(lobby));   // [C74 / C78] Defense building, death wipe, respawn between waves
     return resolveMatch(b, lobby.mode, options);
   };
   const lb = withDefaultPilotMechs(lbLoadouts, bonusPilots, progression, resolveWith);   // [C16] default mech + pilot bonus
@@ -498,7 +525,9 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
     // (review S4: exactly the ones that built a choice, in choice order - choiceSrc - not the first N)
     const loadouts = rawChoices[mech].length > 0 ? (lbLoadouts.choiceSrc?.[mech] ?? []).map((k) => rawChoices[mech][k]) : null;
     return { mech, slot, team: mechTeam(lobby.format, slot, mech), peerId, name: peerId ? s.name : '', bot: !peerId,
-      host: peerId === hostId, loadout: lbLoadouts.mechIds[mech] ? raw[mech] : null, pilot: pilots[mech],
+      host: peerId === hostId, loadout: lbLoadouts.mechIds[mech] ? raw[mech] : null,
+      // [C87] + the player's portrait id (shown in the round results; not part of acceptPilot / the balance)
+      pilot: withPortrait(pilots[mech], peerId && pilotOf ? pilotOf(peerId) : null),
       ...(loadouts && loadouts.length > 0 ? { loadouts } : {}) };
   });
   return { ok: true, match, balance: lb.balance, mechs, pilotBonus };
@@ -526,8 +555,9 @@ export function startBalance(balance, catalog, start, progression = null) {
     start.mechs.map((m) => m.loadouts ?? null));   // [C67] saved loadouts (team deathmatch)
   // [C16] humans without a loadout: the default mech's copy with their bonus, resolved exactly as planMatch / matchFromStart
   const resolve = (b, ids) => (b.modes?.[start.mode] ? resolveMatch(b, start.mode, {
-    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, ids, start.format, startTdm(b, start, lb.choiceIds)),
-    arena: start.arena }) : null);
+    ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, ids, start.format, startTdm(b, start, lb.choiceIds),
+      start.mechs.map((m) => m.bot !== true)),   // [C74] players' mechs
+    arena: start.arena, ...defenseOptionsOf(start) }) : null);   // [C74 / C78]
   return withDefaultPilotMechs(lb, pilots, progression, resolve).balance;
 }
 
@@ -555,7 +585,7 @@ export function matchFromStart(balance, start) {
   const mechIds = start.mechs.map((m, i) => (balance.mechs?.[netMechId(i)] ? netMechId(i) : null));
   const match = resolveMatch(balance, start.mode, {
     ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds, start.format,
-      startTdm(balance, start, startChoiceIds(balance, start))), arena: start.arena });   // [C67]
+      startTdm(balance, start, startChoiceIds(balance, start)), start.mechs.map((m) => m.bot !== true)), arena: start.arena, ...defenseOptionsOf(start) });   // [C67]; [C78] Defense options
   return matchFits(match, start.format, start.mechs.length) && match.arena === start.arena ? match : null;
 }
 
@@ -569,7 +599,8 @@ export function dataFingerprint(balance, arenaData) {
 
 /**
  * The 'start' message of the host. seed: string or uint32; plan from planMatch.
- * { v, app, round, seed, mode, arena, difficulty, sizes, format, players, bots, pilotBonus,
+ * { v, app, round, seed, mode, arena, difficulty, sizes, format, players, bots, pilotBonus, defenseBuild (C74),
+ *   defenseDeathWipe, defenseRespawnBetweenWaves (C78),
  *   mechs: [{ mech, slot, peerId, name, loadout, pilot }], dataHash, hostId }
  *   (format / players / bots: block C20; players = active slots: teams a + b, free for all 1..players;
  *    [C16] pilotBonus = the host's "no pilot bonuses" option off, pilot = { name, level, skills } | null)
@@ -591,6 +622,9 @@ export function startPayload({ seed, round = 1, lobby, plan, dataHash, hostId })
     bots: fillsBots(lobby),
     // [C16] false = "no pilot bonuses" or a host without progression data (nobody gets pilotMods); planMatch decides it
     pilotBonus: typeof plan.pilotBonus === 'boolean' ? plan.pilotBonus : pilotBonusOn(lobby),
+    defenseBuild: plan.match.defenseBuild === true,   // [C74] Defense building on (false: off or not Defense)
+    defenseDeathWipe: plan.match.defenseDeathWipe === true,                       // [C78] (false: off or not Defense)
+    defenseRespawnBetweenWaves: plan.match.defenseRespawnBetweenWaves === true,   // [C78]
     mechs: plan.mechs.map((m) => ({ mech: m.mech, slot: m.slot, peerId: m.peerId, name: m.name, loadout: m.loadout ?? null,
       pilot: m.pilot ?? null,          // [C16] { name, level, skills } | null (bots)
       ...(Array.isArray(m.loadouts) && m.loadouts.length > 0 ? { loadouts: m.loadouts } : {}) })),   // [C67] saved loadouts
@@ -621,6 +655,8 @@ export function readStartPayload(p) {
   const format = cleanFormat(p.format);
   if (!format || typeof p.bots !== 'boolean') return null;
   if (typeof p.pilotBonus !== 'boolean') return null;   // [C16] protocol v11
+  // [C74] protocol v16, [C78] v18: the Defense options are booleans (missing = on)
+  for (const k of DEFENSE_OPTION_KEYS) if (p[k] !== undefined && typeof p[k] !== 'boolean') return null;
   const ffa = format === MATCH_FORMAT.FFA;
   const list = ffa || format === MATCH_FORMAT.COOP;   // [C26] co-op: slot list, all team 0
   const players = list ? cleanInt(p.players, minSlotPlayers(format), NET_LOBBY.slots, 0) : sizes[0] + sizes[1];
@@ -667,6 +703,6 @@ export function readStartPayload(p) {
   if (!list && perTeam[0] !== perTeam[1]) return null;   // [C67] teams always even
   return {
     v: p.v, round: cleanInt(p.round, 0, NET_LOBBY.maxRound, 1), seed: p.seed, mode, arena, difficulty, sizes,
-    format, players, bots: p.bots, pilotBonus: p.pilotBonus, mechs, dataHash: p.dataHash, hostId,
+    format, players, bots: p.bots, pilotBonus: p.pilotBonus, ...defenseOptionsOf(p), mechs, dataHash: p.dataHash, hostId,
   };
 }

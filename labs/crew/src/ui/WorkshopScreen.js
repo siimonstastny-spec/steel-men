@@ -2,7 +2,7 @@
 // faction (shared + exclusive; [C14] the faction is the pilot's and fixed, no switch here) with price and a green / red comparison
 // against the mounted part, buy, mount, save the loadout into one of PROGRESS_LIMITS.saveSlots (6) slots and load it back.
 // [C66] The saves bar is one compact row: 6 slot chips (number, role icons, name - own or the default "<main role> <n>") and the
-// buttons of the selected slot (Name = a small dialog, Save, Load); role badges from src/loadout/roles.js; the top row shows the
+// buttons of the selected slot (Name = a small dialog, Save); a tap on a saved chip loads it at once (user 2026-12-11); role badges from src/loadout/roles.js; the top row shows the
 // live badges of the active loadout.
 // Mouse / touch: tap a part to select it (comparison), tap the action button (Buy / Mount). Keyboard: Up / Down part, Left / Right
 // slot, Enter = action, Esc = back (the menu's). The preview shows the loadout with the models of block C2M.
@@ -17,17 +17,42 @@ import { compareSummaries, loadoutParts, sameLoadout, summarize } from '../loado
 import { buyPart, buyRequirement, canBuy, loadSlot, mountPart, renameSlot, saveSlot } from '../loadout/progress.js';
 import { loadoutRoles, roleIcon } from '../loadout/roles.js';   // [C66] role badges
 import { levelFromXp } from '../progression/progression.js';   // [C15] pilot level for the level gate
-import { t } from '../i18n/i18n.js';
+import { getLanguage, t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { compareHtml, esc, money, partName, roleBadgesHtml, roleText, savedLoadoutName, slotName, summaryHtml, tr, weaponTypeName } from './HangarFormat.js';
 import { WorkshopPreview } from './WorkshopPreview.js';
 import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
+import { choiceDialog } from './ChoiceDialog.js';   // [C66] confirm loading over an unsaved active loadout
 import { multText } from './PilotXpSummary.js';   // [C16 QA] "×0,9" in the language's number format (legs speed)
 import { cosmeticFitsFaction, getCosmetic, usedCosmeticSlots } from '../cosmetics/catalog.js';
 import { mountCosmetic, wornCosmetic } from '../cosmetics/loadout.js';
 import { cosmeticName, cosmeticSlotName } from './CosmeticsFormat.js';
+import { keyLabel, resolveKeybindings } from './SettingsKeybindings.js';   // [C85 fix] slot key labels (Q / E remapped)
 
 const MS = 1000;
+const WORKSHOP_AUX_JOIN = ' · ';   // [C85] separator of the slot weapon's notes (stands only, homing, stun, ...)
+
+let numFormat = null;   // [C85] { lang, format } - rebuilt when the language changes (like PilotXpSummary multText)
+
+/** [C85] A plain number in the language's format ("11,2" cs / "11.2" en); the caller rounds it first */
+function numText(v) {
+  const lang = getLanguage();
+  if (numFormat?.lang !== lang) {
+    let format;
+    try { format = new Intl.NumberFormat(lang, { maximumFractionDigits: Math.max(0, Math.round(Math.log10(WORKSHOP_UI.abilityRound))) }); } catch { format = null; }
+    numFormat = { lang, format };
+  }
+  return numFormat.format ? numFormat.format.format(v) : String(v);
+}
+
+/** [C66 QA B1] Same worn cosmetics ({ slot: id }; missing / empty = none) - sameLoadout compares only the parts */
+function sameWorn(a, b) {
+  const ca = a?.cosmetics ?? {};
+  const cb = b?.cosmetics ?? {};
+  const keys = new Set([...Object.keys(ca), ...Object.keys(cb)]);
+  for (const k of keys) if ((ca[k] ?? null) !== (cb[k] ?? null)) return false;
+  return true;
+}
 
 export class WorkshopScreen {
   constructor(el, { navigate }) {
@@ -123,7 +148,7 @@ export class WorkshopScreen {
     const progress = getProgress();
     const d = this.data;
     this.#q('pilot').innerHTML = pilotHeadHtml(getActivePilot(), d?.catalog);   // [C14]
-    this.#q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span><span>${t('hangar.tier')}: <b>${progress.tier}</b></span>`
+    this.#q('top').innerHTML = `<span>${t('hangar.credits')}: <b>${money(progress.credits)}</b></span>`   // [C90] no tier any more
       + (d?.progression ? `<span>${t('workshop.pilotLevel')}: <b>${this.#gate().level}</b></span>` : '')   // [C15]
       + (d && progress.active ? `<span class="ws-roles-live">${roleBadgesHtml(d.catalog, loadoutRoles(d.catalog, progress.active))}</span>` : '');   // [C66] live badges
     const msg = this.#q('msg');
@@ -196,7 +221,7 @@ export class WorkshopScreen {
     this.#fill();
   }
 
-  /** [C15] Level gate of the active pilot for canBuy: { progression, level } (no progression data: null = tier rule only) */
+  /** [C15] Level gate of the active pilot for canBuy: { progression, level } (no progression data: null = no level check) */
   #gate() {
     const prog = this.data?.progression;
     return prog ? { progression: prog, level: levelFromXp(prog, getActivePilot()?.xp ?? 0).level } : null;
@@ -206,11 +231,11 @@ export class WorkshopScreen {
     const mountedId = active[this.slot];
     const owned = progress.owned.includes(p.id);
     const gate = this.#gate();
-    const need = buyRequirement(this.data.catalog, p, active.faction, gate);   // [C15] pilot level or tier
-    const locked = !owned && (need.kind === 'level' ? gate.level < need.value : need.value > progress.tier);
+    const need = buyRequirement(this.data.catalog, p, active.faction, gate);   // [C15] pilot level ([C90] the only rule)
+    const locked = !owned && gate !== null && gate.level < need.value;
     const poor = !owned && !locked && progress.credits < p.price;
     const state = p.id === mountedId ? 'mounted' : (owned ? 'owned' : (locked ? 'locked' : (poor ? 'poor' : 'buy')));
-    const lockTag = need.kind === 'level' ? t('workshop.level', { n: need.value }) : t('workshop.tier', { tier: need.value });
+    const lockTag = t('workshop.level', { n: need.value });   // "from level N"
     const tag = p.id === mountedId ? t('workshop.mounted') : (owned ? t('workshop.owned') : (locked ? lockTag : money(p.price)));
     return `<button class="ws-part ${state} ${p.id === this.sel ? 'on' : ''}" role="option" aria-selected="${p.id === this.sel}" data-part="${esc(p.id)}">
       <span class="ws-part-name">${esc(partName(p))}</span><span class="ws-part-info">${esc(this.#partInfo(p))}</span><span class="ws-part-tag">${esc(tag)}</span></button>`;
@@ -246,14 +271,104 @@ export class WorkshopScreen {
       if (!c.ok) {
         disabled = true;
         kind = 'down';
-        if (c.code === 'tier') reason = t('workshop.needTier', { tier: c.need.value });
-        else if (c.code === 'level') reason = t('workshop.needLevel', { n: c.need.value });
+        if (c.code === 'level') reason = t('workshop.needLevel', { n: c.need.value });
         else reason = t(`workshop.error.${c.code}`);
       }
     }
     action.textContent = label;
     action.disabled = disabled;
-    detail.innerHTML = `<b>${esc(partName(part))}</b> <small>${esc(this.#partInfo(part))}</small>${reason ? `<div class="st-note ${kind}">${esc(reason)}</div>` : ''}`;
+    detail.innerHTML = `<b>${esc(partName(part))}</b> <small>${esc(this.#partInfo(part))}</small>`
+      + this.#abilityRows(part).map((r) => `<div class="st-note">${esc(r)}</div>`).join('')
+      + `${reason ? `<div class="st-note ${kind}">${esc(reason)}</div>` : ''}`;
+  }
+
+  /**
+   * [C83] Lines about the part's passive abilities (catalog part.abilities in Crew units, hover legs, a shield-bash arm):
+   * i18n workshop.ability.*; [C86] active abilities (workshop.act.*) after the slot weapon.
+   */
+  #abilityRows(part) {
+    const pct = (v) => Math.round(v * WORKSHOP_UI.percentScale);
+    // [C85] in the language's number format ("11,2/s" in Czech, like multText), not the JS decimal point
+    const n = (v) => numText(Math.round(v * WORKSHOP_UI.abilityRound) / WORKSHOP_UI.abilityRound);
+    const types = (a) => {
+      const list = Array.isArray(a.absorbs) ? a.absorbs : ['physical', 'energy'];
+      const key = list.includes('physical') && list.includes('energy') ? 'both' : (list.includes('energy') ? 'energy' : 'physical');
+      return t(`workshop.ability.types.${key}`);
+    };
+    const rows = [];
+    for (const a of part.abilities ?? []) {
+      if (a.type === 'shield') {
+        rows.push(t('workshop.ability.shield', { capacity: n(a.capacity), regen: n(a.regenPerSecond ?? 0), types: types(a) }));
+      } else if (a.type === 'areaShield') {
+        rows.push(t('workshop.ability.areaShield',
+          { capacity: n(a.capacity), radius: n(a.radius ?? 0), regen: n(a.regenPerSecond ?? 0), types: types(a) }));
+      } else if (a.type === 'guard') {
+        rows.push(t('workshop.ability.guard',
+          { physical: pct(1 - (a.damageTaken?.physical ?? 1)), energy: pct(1 - (a.damageTaken?.energy ?? 1)) }));
+      } else if (a.type === 'evasion') {
+        rows.push(t('workshop.ability.evasion', { value: pct(a.value ?? 0) }));
+      } else if (a.type === 'regen') {
+        rows.push(t('workshop.ability.regen', { hp: n(a.hpPerSecond ?? 0), delay: n(a.outOfCombatDelay ?? 0) }));
+      } else if (a.type === 'deflect') {
+        rows.push(t(a.beams ? 'workshop.ability.deflectBeams' : 'workshop.ability.deflect', { chance: pct(a.chance ?? 0) }));
+      } else if (a.type === 'damageBonus') {
+        const p = { pct: pct((a.multiplier ?? 1) - 1) };
+        rows.push(t(a.weaponClass === 'ranged' ? 'workshop.ability.damageBonusRanged' : 'workshop.ability.damageBonus', p));
+      }
+    }
+    if (part.shieldArm) rows.push(t('workshop.ability.shieldBash'));
+    if (part.hover) {
+      const h = part.hover;
+      // strafeSpeedFactor null = the base side step (catalog.js hoverOf): shown as a dash
+      const side = h.strafeSpeedFactor != null ? multText(h.strafeSpeedFactor) : WORKSHOP_UI.missingValue;
+      rows.push(t('workshop.ability.hover', { side, back: multText(h.reverseSpeedFactor), pivot: multText(h.pivotTurnFactor) }));
+    }
+    const aw = part.auxWeapon;   // [C85] torso / legs slot weapon (Q / E): damage, burst, range, reload, ammo per life
+    if (aw) {
+      // [C85 fix, review defect 6] the slot's key from the (remapped) bindings; none bound = the label without a key
+      const key = keyLabel(resolveKeybindings()[part.section === SLOT_SECTION.legs ? 'ability2' : 'ability1']?.find((c) => !!c) ?? '');
+      rows.push(t('workshop.aux.line', {
+        slot: key ? t(`workshop.aux.slot.${part.section}`, { key }) : t(`workshop.aux.slotNoKey.${part.section}`),
+        kind: t(`arena.aux.kind.${aw.behavior}`),
+        damage: n(aw.damage),
+        burst: aw.burst > 1 ? t('workshop.aux.burst', { n: aw.burst }) : '',
+        range: n(aw.range),
+        cooldown: n(aw.cooldown),
+        ammo: aw.ammo,
+      }));
+      const notes = [];
+      if (aw.stopsToFire) notes.push(t('workshop.aux.stops'));
+      if (aw.homing) notes.push(t('workshop.aux.homing'));
+      if (aw.stun > 0) notes.push(t('workshop.aux.stun', { s: n(aw.stun) }));
+      if (aw.splash > 0) notes.push(t('workshop.aux.splash', { r: n(aw.splash) }));
+      if (aw.minRange > 0) notes.push(t('workshop.aux.minRange', { m: n(aw.minRange) }));
+      if (notes.length > 0) rows.push(notes.join(WORKSHOP_AUX_JOIN));
+    }
+    // [C86] active abilities of a torso / legs part on its slot key (a slot weapon wins: no ability row then) and the
+    // passive detection (Recon); catalog numbers in Crew units (data/loadout.json abilities.active)
+    const slotOf = () => {
+      const key = keyLabel(resolveKeybindings()[part.section === SLOT_SECTION.legs ? 'ability2' : 'ability1']?.find((c) => !!c) ?? '');
+      return key ? t(`workshop.act.slot.${part.section}`, { key }) : t(`workshop.act.slotNoKey.${part.section}`);
+    };
+    const slotPart = part.section === SLOT_SECTION.legs || part.section === SLOT_SECTION.torso;
+    for (const a of part.abilities ?? []) {
+      if (a.type === 'detection') { rows.push(t('workshop.act.detection', { radius: n(a.radius ?? 0) })); continue; }
+      if (!slotPart || aw) continue;
+      if (a.type === 'flight') {
+        rows.push(t('workshop.act.flight', { slot: slotOf(), range: n(a.range ?? 0), height: n(a.height ?? 0), cooldown: n(a.cooldown ?? 0) }));
+      } else if (a.type === 'hopRun') {
+        rows.push(t('workshop.act.hopRun', { slot: slotOf(), range: n(a.range ?? 0), height: n(a.height ?? 0) }));
+      } else if (a.type === 'charge') {
+        const d = (a.hitDamage?.physical ?? 0) + (a.hitDamage?.energy ?? 0);
+        rows.push(t('workshop.act.charge', { slot: slotOf(), range: n(a.range ?? 0), damage: n(d), cooldown: n(a.cooldown ?? 0) }));
+      } else if (a.type === 'cloak') {
+        rows.push(t('workshop.act.cloak', { slot: slotOf(), duration: n(a.duration ?? 0), cooldown: n(a.cooldown ?? 0) }));
+        const notes = [t(a.whileMoving ? 'workshop.act.cloakMoving' : 'workshop.act.cloakStanding')];
+        if (a.breaksOnAttack) notes.push(t('workshop.act.breaksOnAttack'));
+        rows.push(notes.join(WORKSHOP_AUX_JOIN));
+      }
+    }
+    return rows;
   }
 
   /** [C66] Selected saved slot: the user's pick, else the slot equal to the active loadout, else the first empty one, else 0 */
@@ -267,7 +382,8 @@ export class WorkshopScreen {
 
   /**
    * Saved loadouts ([C66 QA] compact: one row): 6 slot chips (number, role icons, name - own or the default "<main role> <n>") and
-   * the buttons of the selected slot: Name (dialog), Save, Load; on wide screens also its role badges + power.
+   * the buttons of the selected slot: Name (dialog), Save (no Load button: a tap on a saved chip loads it, #pickSaved); on wide
+   * screens also its role badges + power.
    */
   #fillSaves(progress, d) {
     const sel = this.#saveIndex(progress);
@@ -288,8 +404,40 @@ export class WorkshopScreen {
     this.#q('saves').innerHTML = `<div class="ws-save-chips" role="group">${chips.join('')}</div>
       <div class="ws-save-acts"><span class="ws-save-info">${info}</span>
         <button class="menu-btn" data-ws="rename" ${s ? '' : 'disabled'} title="${esc(t('workshop.slotNameEdit'))}">✎<span class="ws-save-btn-text"> ${t('workshop.slotNameEdit')}</span></button>
-        <button class="menu-btn" data-save="${sel}">${t('workshop.save')}</button>
-        <button class="menu-btn" data-load="${sel}" ${s ? '' : 'disabled'}>${t('workshop.load')}</button></div>`;
+        <button class="menu-btn" data-save="${sel}">${t('workshop.save')}</button></div>`;
+  }
+
+  /**
+   * [C66, user 2026-12-11] Tap on a slot chip: an empty slot is only selected (the active loadout stays, to be saved into it);
+   * a saved slot is selected AND loaded at once (parts, cosmetics, preview; loadSlot repairs invalid parts). The active loadout is
+   * a working copy: loading replaces it; only when it is saved in no slot (its changes would be lost) a short confirmation comes.
+   */
+  async #pickSaved(i) {
+    const d = this.data;
+    const progress = getProgress();
+    const saved = progress.slots[i];
+    this.saveSel = i;
+    // [C66 QA B1] same parts AND same cosmetics = nothing to load; same parts with other cosmetics still loads (no confirm: parts kept)
+    if (!d || !saved || (progress.active && sameLoadout(saved, progress.active) && sameWorn(saved, progress.active))) { this.#fill(); return; }
+    const unsaved = progress.active && !progress.slots.some((s) => s && sameLoadout(s, progress.active));
+    if (unsaved) {
+      this.#fill();   // the chip shows as selected under the dialog
+      const choice = await choiceDialog({ messageKey: 'workshop.slotLoadConfirm', params: { name: savedLoadoutName(d.catalog, saved, i) },
+        choices: [{ id: 'cancel', labelKey: 'common.cancel' }, { id: 'load', labelKey: 'workshop.load' }], cancelId: 'cancel', defaultId: 'load' });
+      if (choice !== 'load' || !this.isOpen) { if (this.isOpen) this.#fill(); return; }
+    }
+    this.#loadSaved(i);
+  }
+
+  /** Loads saved slot i as the active loadout ([C18] worn cosmetics repaired too) */
+  #loadSaved(i) {
+    const d = this.data;
+    const cosmetics = d.cosmetics ? { catalog: d.cosmetics, owned: getCosmetics().owned } : null;
+    const r = updateProgress((p) => loadSlot(p, d.catalog, i, cosmetics));
+    this.sel = null;
+    this.cosFocus = null;   // [C66 QA] the preview camera back on the whole mech (a cosmetic pick zoomed it to its slot)
+    this.#say(r.ok ? t(r.repaired ? 'workshop.loadedRepaired' : 'workshop.loaded', { n: i + 1 }) : t('workshop.error.invalid'), r.ok ? 'up' : 'down');
+    this.#fill();
   }
 
   /**
@@ -398,7 +546,7 @@ export class WorkshopScreen {
     const d = this.data;
     if (btn.dataset.slot) { this.slot = btn.dataset.slot; this.sel = null; this.cosFocus = null; this.#fill(); return; }
     if (btn.dataset.part) { this.sel = btn.dataset.part; this.cosFocus = null; this.#fill(); return; }
-    if (btn.dataset.saveSel !== undefined) { this.saveSel = Number(btn.dataset.saveSel); this.#fill(); return; }   // [C66] pick a saved slot
+    if (btn.dataset.saveSel !== undefined) { this.#pickSaved(Number(btn.dataset.saveSel)); return; }   // [C66] pick (and load) a saved slot
     if (btn.dataset.ws === 'rename') { this.#openNameDialog(this.#saveIndex(getProgress())); return; }             // [C66] name dialog
     if (btn.dataset.save !== undefined && d) {
       const i = Number(btn.dataset.save);
@@ -408,15 +556,6 @@ export class WorkshopScreen {
       return;
     }
     if (btn.dataset.cosSlot !== undefined && d) { this.#wearCosmetic(btn.dataset.cosSlot, btn.dataset.cosItem); return; }   // [C18]
-    if (btn.dataset.load !== undefined && d) {
-      const i = Number(btn.dataset.load);
-      const cosmetics = d.cosmetics ? { catalog: d.cosmetics, owned: getCosmetics().owned } : null;   // [C18] worn items repaired too
-      const r = updateProgress((p) => loadSlot(p, d.catalog, i, cosmetics));
-      this.sel = null;
-      this.#say(r.ok ? t(r.repaired ? 'workshop.loadedRepaired' : 'workshop.loaded', { n: i + 1 }) : t('workshop.error.invalid'), r.ok ? 'up' : 'down');
-      this.#fill();
-      return;
-    }
     const ws = btn.dataset.ws;
     if (ws === 'back') this.navigate('hangar');
     else if (ws === 'shop') this.navigate('cosmetics');   // [C18] the cosmetics shop

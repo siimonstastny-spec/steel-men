@@ -27,15 +27,18 @@
 import { WEAPON_KIND } from '../../sim/world.js';
 import { LOCK, lockWeapon } from '../../sim/lock.js';
 // [C25] Defense on the radar: monsters (boss bigger), the building (square), open portals (rings), the locked monster
-import { MONSTER_LOCK } from '../../sim/monsterRef.js';
+import { MONSTER_LOCK, VEHICLE_LOCK } from '../../sim/monsterRef.js';
+import { VEHICLE_HUD } from '../../config.js';   // [C95] vehicle contacts on the radar
+import { CONTACT_HUD } from '../../config.js';   // [C97] aircraft triangles, neutral contacts
 import { hudWeaponName } from '../weaponLabel.js';
 import { COCKPIT_CAMO_FIGURE,COCKPIT_CAPSULE, COCKPIT_HEAVY, COCKPIT_SHIELD, DEFENSE_HUD } from '../../config.js';
 import { openPortalMask, portalIsOpen } from '../portalState.js';
 import { isArmBroken, PART_STATE_BROKEN, weaponLostKey } from '../armState.js';   // [C60] Defense: broken arm != shot off
-import { armorShare, camoFigurePath, litOf, missileReadout } from './hudValues.js';
+import { armorShare, camoFigurePath, litOf, missileReadout, shieldReadout, shieldTopOf } from './hudValues.js';
 import {
   drawHeavyDigit, drawHeavyHammer, drawHeavyHeat, drawHeavyMech, drawHeavyRadar, heavyArms,
 } from './heavyScreens.js';   // [C44]
+import { drawEnergyIcon, energyIconPos, ENERGY_ICON_COUNT } from './energyIcons.js';   // [C81] corner icons
 
 const LOCK_KEYS = ['arena.lock.none', 'arena.lock.search', 'arena.lock.locked'];
 const SQRT3_2 = Math.sqrt(3) / 2;
@@ -113,7 +116,12 @@ export class InstrumentPainter {
     };
     this.hasLock = lockWeapon(sim.player) !== null;
     const capCurve = sim.world.energy.shieldCapacity;
-    this.shieldTop = sim.world.shield.max * Math.max(capCurve[0], 1, capCurve[1]);
+    // [C83] reactor shield top + the mech's full part / area shield; shieldOut = shieldReadout result (no allocation)
+    // shieldDef: the def it was computed for - a TDM loadout change (reinforce.js applyChoice) swaps p.def: update() recomputes
+    this.reactorTop = sim.world.shield.max * Math.max(capCurve[0], 1, capCurve[1]);
+    this.shieldTop = shieldTopOf(this.reactorTop, sim.player);
+    this.shieldDef = sim.player.def;
+    this.shieldOut = { value: 0, max: 0 };
 
     // energy triangle in the tri screen, in units of the screen height (x from the left, y from the top)
     const c = this.cfg;
@@ -212,6 +220,7 @@ export class InstrumentPainter {
     this.armLabels = sim.player.arms.map((arm) => hudWeaponName(arm.weapon, 'console'));   // [C70] part name
     this.armLabelsUp = this.armLabels.map(up);   // [C37] holo boards
     this.bary = { s: EVEN, w: EVEN, m: EVEN };
+    this.iconPt = { x: 0, y: 0 };   // [C81] corner icon centre (drawTri)
 
     // schematic: part boxes, front view (x right, y up) - bounds of the own mech
     const parts = sim.player.def.parts;
@@ -299,8 +308,10 @@ export class InstrumentPainter {
     // [C37] values for the 3D cockpit lights (Venus ear gauges, energy core; [C41] Mercury slats, prism, mask dots), in
     // every mode
     const rd = scr.readout;
+    if (p.def !== this.shieldDef) { this.shieldDef = p.def; this.shieldTop = shieldTopOf(this.reactorTop, p); }   // [C83]
+    const so = shieldReadout(p, this.shieldOut);   // [C83] reactor + part + own area shield
     if (rd) {
-      rd.shield = p.shield / this.shieldTop;
+      rd.shield = so.value / this.shieldTop;
       rd.energyShield = p.energy.shield; rd.energyWeapons = p.energy.weapons; rd.energyMove = p.energy.move;
       rd.heat = p.heat / sim.world.heat.max;
       rd.speed = p.def.sprintSpeed > 0 ? Math.min(1, Math.abs(p.speed) / p.def.sprintSpeed) : 0;   // [C44]
@@ -335,8 +346,8 @@ export class InstrumentPainter {
     }
 
     // shield + schematic
-    const sh = Math.round((p.shield / this.shieldTop) * PERCENT);
-    const cap = Math.round((p.shieldMax / this.shieldTop) * PERCENT);
+    const sh = Math.round((so.value / this.shieldTop) * PERCENT);
+    const cap = Math.round((so.max / this.shieldTop) * PERCENT);
     if (sh !== v.sh || cap !== v.cap) { v.sh = sh; v.cap = cap; d[SCREEN.mid] = 1; }
     const parts = p.def.parts;
     for (let i = 0; i < parts.length; i++) {
@@ -512,6 +523,16 @@ export class InstrumentPainter {
       const portals = sim.world.defense?.portals;   // only open portals are shown
       if (portals) sig = (sig + (openPortalMask(sim, portals.length) + 1) * SIG_F) % SIG_MOD;
     }
+    const veh = sim.vehicles;   // [C95] campaign vehicles
+    if (veh) {
+      for (let i = 0; i < veh.list.length; i++) {
+        const o = veh.list[i];
+        if (!o.alive || o.offstage) continue;
+        const dx = o.x - p.x, dz = o.z - p.z;
+        const rx = Math.round((dx * cos - dz * sin) * scale), fy = Math.round((-dx * sin - dz * cos) * scale);
+        sig = (sig + ((rx * SIG_X) ^ (fy * SIG_Y) ^ ((i + 1) * SIG_F)) + (VEHICLE_LOCK + i === locked ? SIG_F : 0) + o.team) % SIG_MOD;
+      }
+    }
     return sig;
   }
 
@@ -621,6 +642,14 @@ export class InstrumentPainter {
     ctx.moveTo(X(mx), Y(my)); ctx.lineTo(X(this.bx), Y(this.by));
     ctx.moveTo(X(mx), Y(my)); ctx.lineTo(X(this.cx), Y(this.cy));
     ctx.stroke();
+    // [C81] shield / arm / leg by the corners a / b / c (energyIcons.js), under the dot / knob
+    const I = mask ? this.mc.triIcon : c.triIcon, ip = this.iconPt;
+    const isz = I.size * H, idist = I.gap * H + isz / 2;
+    for (let i = 0; i < ENERGY_ICON_COUNT; i++) {
+      energyIconPos(X(i === 0 ? this.ax : i === 1 ? this.bx : this.cx), Y(i === 0 ? this.ay : i === 1 ? this.by : this.cy),
+        I.deg[i], idist, ip);
+      drawEnergyIcon(ctx, i, ip.x, ip.y, isz, c.text, I.line);
+    }
     // actual split (dot) and target (hollow knob)
     const en = this.sim.player.energy;
     const knobR = (this.hud.triangleKnobR / this.hud.triangleViewBox) * this.triS * H;
@@ -861,7 +890,29 @@ export class InstrumentPainter {
       this.radarPoint(o.x - p.x, o.z - p.z, cos, sin, scale, R);
       const x = cx + this.rx, y = cy - this.ry;
       if (i === locked) this.dot(x, y, dotR * 1.8, c.radarLock);
-      this.dot(x, y, dotR, o.team === p.team ? c.radarFriend : c.radarEnemy);
+      // [C97] a neutral side (campaign civilians / gangs): the neutral colour
+      this.dot(x, y, dotR, o.neutral === true ? CONTACT_HUD.neutral : o.team === p.team ? c.radarFriend : c.radarEnemy);
+    }
+    const veh = sim.vehicles;   // [C95] campaign vehicles: squares (mechs are dots), the locked one on a lock dot
+    if (veh) {
+      const s = dotR * VEHICLE_HUD.radarSize;
+      const a = dotR * CONTACT_HUD.airSize;   // [C97] aircraft: a triangle pointing up
+      for (let i = 0; i < veh.list.length; i++) {
+        const o = veh.list[i];
+        if (!o.alive || o.offstage) continue;
+        this.radarPoint(o.x - p.x, o.z - p.z, cos, sin, scale, R);
+        const x = cx + this.rx, y = cy - this.ry;
+        if (VEHICLE_LOCK + i === locked) this.dot(x, y, (o.air ? a : s) * 1.8, c.radarLock);
+        ctx.fillStyle = o.neutral ? CONTACT_HUD.neutral : o.team !== p.team ? c.radarEnemy : c.radarFriend;
+        if (o.air) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - a);
+          ctx.lineTo(x - a * 0.85, y + a * 0.6);
+          ctx.lineTo(x + a * 0.85, y + a * 0.6);
+          ctx.closePath();
+          ctx.fill();
+        } else ctx.fillRect(x - s, y - s, 2 * s, 2 * s);
+      }
     }
     const pool = sim.projectiles;
     const mr = c.missileDotPx * ref;

@@ -11,7 +11,7 @@
 // (GraphicsBenchmark.js). The dynamic resolution is an Advanced option (off by default) that changes the resolution only.
 // Description: docs/notes/gfx2-auto.md, docs/notes/gfx3-benchmark.md.
 import * as THREE from 'three';
-import { GRAPHICS, BUILDING_LOD } from '../config.js';
+import { GRAPHICS, BUILDING_LOD, WEAPON_FX } from '../config.js';
 import {
   onSettingsChange, getGraphicsOptions, graphicsPresetOptions, updateSettings, isGraphicsFirstRun, finishGraphicsFirstRun,
 } from './Profile.js';
@@ -244,6 +244,15 @@ export const getAntialiasState = () => antialiasState;
 export function effectScale() {
   ensureRender();
   return render.effectScale;
+}
+
+/**
+ * [FX1] Weapon effects tier of the current effect density (WEAPON_FX.byDensity[effectDensity].glb): 'glb' = projectile,
+ * muzzle and impact models from models/fx/, 'simple' = the old spheres and lines (minimal). Read every time (live change).
+ */
+export function weaponFxTier() {
+  ensureRender();
+  return WEAPON_FX.byDensity[render.effectDensity]?.glb === false ? 'simple' : 'glb';
 }
 
 /** Count n scaled by the effect density, rounded, at least `min` (keep min ≥ 1 where an effect must stay visible) */

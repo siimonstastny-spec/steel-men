@@ -664,6 +664,14 @@ export class ArmsView {
     }
   }
 
+  /** [C88 review D6] The muzzle flash of mount i off (ArenaView drew a GLB flash at its barrel instead) */
+  hideFlash(i) {
+    const a = this.arms[i];
+    if (!a?.flash) return;
+    a.flashT = 0;
+    a.flash.visible = false;
+  }
+
   /** Laser beam of mount i on / off (sim arm.beamOn) */
   setBeam(i, on) { if (this.arms[i]) this.arms[i].beam = on; }
 

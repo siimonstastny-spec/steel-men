@@ -14,10 +14,13 @@ import { FullscreenOffer } from './ui/FullscreenOffer.js';
 import { OrientationGuard } from './ui/OrientationGuard.js';
 import { resolveKeybindings } from './ui/SettingsKeybindings.js';
 import { requestGyroPermission } from './input/GyroSource.js'; // [C3]
+import { loadPortraitCatalog } from './portraits/data.js'; // [C87]
+import { campaignDebug } from './campaign/debug.js'; // [C91] console helpers for the campaign
 
 const menuEl = document.getElementById('menu');
 const arenaEl = document.getElementById('arena');
 document.title = GAME_NAME;
+loadPortraitCatalog(); // [C87] pilot portraits: start loading at once (never rejects), pilot listeners redraw the cards
 
 // ---------------------------------------------------------------- renderer (created on the first Play, then reused)
 
@@ -171,6 +174,7 @@ window.steelMenCrew = {
   get graphics() { return getRenderSettings(); },
   keybindings: resolveKeybindings,
   pilots: { getPilots, getActivePilot, setActivePilot, resetPilot },   // [C14]
+  campaign: campaignDebug,   // [C91] complete(id, { choice }), reset() … (src/campaign/debug.js)
   rtsUrl,
   stop() { stopFollowing?.(); },
 };

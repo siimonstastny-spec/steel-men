@@ -2,9 +2,15 @@
 // Play / Settings / Credits / Back to STEEL MEN, version bottom right. Esc in a sub-screen = back. Touch friendly:
 // large targets (menu.css), readable in landscape and portrait.
 // Contract with main.js: callbacks onPlay(session) and onExitToRts(); show(screen) / showError(text) / afterArena(result, opts) /
-// dispose(). [C6] Hangar, Missions and Workshop are screens of this menu: onPlay gets session = { arenaMode, arenaOptions, missionId }
+// dispose(). [C6] Hangar and Workshop are screens of this menu: onPlay gets session = { arenaMode, arenaOptions }
 // (arenaOptions carry the active loadout as a balance patch, see docs/notes/c6-workshop.md) or null when the data is not loaded;
-// after the round main.js calls afterArena(result) instead of show('home'): a mission round pays its reward and opens the hangar.
+// after the round main.js calls afterArena(result) instead of show('home'): rewards, then back where the round was started.
+// [C90] Play opens a submenu (screen 'play'): Campaign (disabled until block C91 wires the onCampaign hook) / Solo (the battle
+// screen) / Multiplayer (the network game, screen 'net'). The old missions (Missions screen, entry cost, mission reward) are gone.
+// [C91] Play -> Campaign opens the campaign screens of this menu (CAMPAIGN_SCREENS: New mercenary while there is none, else the
+// campaign map -> mission briefing); MENU.playItems enables the item.
+// The onCampaign hook of main.js is still called after the screen opens (optional). Campaign changes re-check the 'state'
+// achievements (chapters done).
 import { ARENA_MENU, CREW_VERSION, GAME_NAME, GAME_NAME_SEPARATOR, MENU } from '../config.js';
 import { HANGAR_BACK, HANGAR_SCREENS } from '../config/loadout.js';   // [C6] until config.js re-exports it
 import { PILOT_BACK, PILOT_SCREENS } from '../config/pilots.js';      // [C14] until config.js re-exports it
@@ -19,17 +25,17 @@ import { roundAward } from '../progression/award.js';            // [C15] pilot 
 import { applyXp } from '../progression/progression.js';
 import { awardWorthShowing, closeXpSummary, showXpSummary } from './PilotXpSummary.js';
 import { summarize } from '../loadout/loadout.js';
-import { buildSession } from '../loadout/missions.js';
-import { activeUsable, addRoundCredits, applyMissionResult, beginMission, recordDefenseWave } from '../loadout/progress.js';
-import { roundCredits } from '../progression/credits.js';   // [C22] credits of a round outside a mission
+import { buildSession } from '../loadout/session.js';   // [C90] moved out of the removed missions.js
+import { activeUsable, addRoundCredits, recordDefenseWave } from '../loadout/progress.js';
+import { roundCredits } from '../progression/credits.js';   // [C22] credits of a Solo / Multiplayer round
 import { defenseGameAward, isDefenseResult } from '../progression/defense.js';   // [C26] Defense rewards
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { ensureHangarData, hangarDataNow } from './HangarContext.js';
-import { HangarMissions } from './HangarMissions.js';
 import { HangarScreen } from './HangarScreen.js';
 import { SettingsScreen } from './SettingsScreen.js';
 import { WorkshopScreen } from './WorkshopScreen.js';
 import { NetScreen } from './NetScreen.js';   // [C7]
+import { defenseOptions, defenseOptionsHtml } from './defenseOptions.js';   // [C78] Defense check boxes
 import { factionName, savedLoadoutName } from './HangarFormat.js';
 import { validateLoadout } from '../loadout/loadout.js';   // [C67] saved slots as respawn choices
 import { buildBalancePatch } from '../loadout/convert.js';
@@ -46,6 +52,18 @@ import { setMatchCosmetics } from '../cosmetics/matchCosmetics.js';
 import { netCosmetics, soloMaxEnemies } from '../net/matchSetup.js';
 import { arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena, RANDOM_ARENA } from '../sim/match.js';   // [C29a] map choice
 import { arenaDataNow, arenaName, loadArenasData } from './ArenaDataCache.js';
+import { CAMPAIGN_BACK, CAMPAIGN_MENU, CAMPAIGN_SCREENS } from '../config.js';   // [C91]
+import { getCampaign, onCampaignChange, updateCampaign } from '../core/Profile.js';       // [C91] [C92] mission results
+import { campaignStarted } from '../campaign/save.js';
+import { CampaignScreen } from './CampaignScreen.js';
+import { CampaignCreateScreen } from './CampaignCreateScreen.js';
+import { CampaignBriefingScreen } from './CampaignBriefingScreen.js';
+import { CampaignResultScreen } from './CampaignResultScreen.js';                     // [C92] mission result
+import { buildMissionSession } from '../campaign/missionSession.js';
+import { closeStoryUi, loadStoryUi, missionChoice, missionEnding } from '../campaign/missionHooks.js';   // [C101] missionEnding; [C101 review] closeStoryUi
+import { applyMissionResult } from '../campaign/progress.js';
+import { getMission } from '../campaign/campaign.js';
+import { campaignNow } from '../campaign/data.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -116,31 +134,40 @@ function withTdmChoices(session, catalog, progress, setup, cosmetics = null) {
 export class MainMenu {
   /**
    * @param {HTMLElement} el  the #menu element
-   * @param {{onPlay: () => void, onExitToRts: () => void}} opts
+   * @param {{onPlay: () => void, onExitToRts: () => void, onCampaign?: () => void}} opts
+   *   [C90] onCampaign = the hook of Play -> Campaign (block C91); the item stays disabled while MENU.playItems says so
    */
-  constructor(el, { onPlay, onExitToRts } = {}) {
+  constructor(el, { onPlay, onExitToRts, onCampaign = null } = {}) {
     this.el = el;
     this.onPlay = onPlay;
     this.onExitToRts = onExitToRts;
+    this.onCampaign = onCampaign;   // [C90] hook for C91
     this.screen = MENU.defaultScreen;
     this.error = '';
     this.busy = false;     // the arena is being loaded: Play is disabled
     this.settingsScreen = null;
-    this.hangarScreens = null;   // [C6] { hangar, missions, workshop } (screens of src/ui/Hangar*.js, Workshop*.js)
-    this.pending = null;         // [C6] the mission whose round is running (entry cost paid, reward due in afterArena)
+    this.hangarScreens = null;   // [C6] { hangar, workshop, net, ... } (screens of src/ui/Hangar*.js, Workshop*.js, ...)
     this.netPending = false;     // [C7] the running round is a network match (NetScreen onStart)
+    this.campaignPending = null;  // [C92] the running round is a campaign mission: { mission, session }
+    this.campaignLast = null;     // [C92] the last mission played (Retry on the result screen)
     this.onElClick = (e) => this.#onClick(e);
     this.onKeyDown = (e) => this.#onKey(e);
     el.addEventListener('click', this.onElClick);
     window.addEventListener('keydown', this.onKeyDown);
+    // [C96 QA] a pointer lock the arena asked for just before it closed may be granted after it (the renderer's canvas stays in
+    // the page, hidden): while the menu shows, any lock is released at once - else the first click in the menu goes to the
+    // hidden canvas (QA: the first tap on a mission of the campaign map after a mission did nothing)
+    this.onLockChange = () => { if (!this.el.hidden && document.pointerLockElement) document.exitPointerLock?.(); };
+    document.addEventListener('pointerlockchange', this.onLockChange);
     this.offLanguage = onLanguageChange(() => this.#render());
     this.offPilots = onPilotChange(() => this.#renderPilotCard());   // [C14]
     this.disposed = false;
     // [C33] achievements: toasts over the menu (a click opens the Achievements screen); kind 'state' follows the progress
-    // (missions done, parts bought, wave record, pilot switch, import) and is checked once the data is loaded (retroactive)
+    // (parts bought, wave record, pilot switch, import) and is checked once the data is loaded (retroactive)
     this.toast = new AchievementToast({ host: document.body, onOpen: () => this.show('achievements') });
     this.syncQueued = false;
     this.offProgress = onProgressChange(() => this.#queueAchievementSync());
+    this.offCampaign = onCampaignChange(() => this.#queueAchievementSync());   // [C91] chapters done -> campaign achievements
     loadAchievements().then(() => { if (!this.disposed) this.#syncAchievements(); });
     this.#render();
     // [C14] the catalog tells the pilots which factions exist; without a pilot the New pilot screen opens by itself (#pilotGate)
@@ -171,7 +198,7 @@ export class MainMenu {
     if (el) el.innerHTML = pilotCardHtml(getActivePilot(), hangarDataNow()?.catalog ?? null, hangarDataNow()?.progression ?? null);
   }
 
-  /** Switches the visible screen ('home' | 'settings' | 'credits'); false hides the whole menu */
+  /** Switches the visible screen ('home' | 'play' | 'battle' | 'settings' | 'credits' | a hangar-group screen); false hides the whole menu */
   show(screen = this.screen) {
     screen = this.#pilotGate(screen);   // [C14]
     const prev = this.screen;
@@ -182,7 +209,10 @@ export class MainMenu {
     this.el.dataset.screen = screen; // frame width per screen (menu.css)
     for (const s of this.el.querySelectorAll('[data-screen]')) s.hidden = s.dataset.screen !== screen;
     if (screen === 'settings' && prev !== 'settings') this.settingsScreen?.open();
-    if (screen === 'credits') this.el.querySelector('[data-screen="credits"] [data-action="home"]')?.focus();
+    // [C90 QA] `section[...]`: the menu root itself carries data-screen (= the current screen), so a bare [data-screen] hits it too
+    if (screen === 'credits') this.el.querySelector('section[data-screen="credits"] [data-action="home"]')?.focus();
+    // [C90] Play submenu: focus on the first item that can be chosen (keyboard / gamepad go on from there; Campaign is disabled)
+    if (screen === MENU.playScreen && prev !== MENU.playScreen) this.el.querySelector(`section[data-screen="${MENU.playScreen}"] button:not(:disabled)`)?.focus();
     this.#syncHangarScreens(screen);
     if (screen === 'battle') ensureHangarData().then(() => { if (this.screen === 'battle') { this.#renderBattle(); this.#loadBattleArenas(); } }).catch(() => {});   // [C6] loadout line, [C29a] maps
   }
@@ -204,7 +234,6 @@ export class MainMenu {
   /** Disables Start while the arena is loading (busy) and shows the loading text on it */
   setBusy(busy) {
     this.busy = busy;
-    this.hangarScreens?.missions.setBusy(busy);   // [C6]
     const btn = this.el.querySelector('[data-action="start"]');
     if (!btn) return;
     btn.disabled = busy;
@@ -213,48 +242,95 @@ export class MainMenu {
 
   /**
    * [C6] Called by main.js when the arena has been left (replaces show('home')): result = what the arena passed to onExit
-   * (see docs/notes/c6-workshop.md; undefined = no result). A mission round pays its reward and the hangar shows it; a free
-   * round goes back to the home screen. opts.failed = the arena never started: the entry cost of a mission is paid back.
+   * (see docs/notes/c6-workshop.md; undefined = no result). The round's rewards are paid, then the menu shows the screen the
+   * round was started from ([C90] block brief: network -> Multiplayer 'net', Solo -> the Solo screen 'battle').
+   * opts.failed = the arena never started (nothing is paid).
    */
   afterArena(result, { failed = false } = {}) {
-    const mission = this.pending;
-    this.pending = null;
-    const wasNet = this.netPending || !!result?.net;   // [C7] a network match: back to the net screen, nothing is paid
+    if (document.pointerLockElement) document.exitPointerLock?.();   // [C96 QA] the menu never runs with a locked pointer
+    // [C92] a campaign mission: no pilot XP / credits / achievements (the campaign does not touch the pilot); the result
+    // goes to the campaign save (applyMissionResult, the choice first), then the result screen
+    const mission = this.campaignPending;
+    this.campaignPending = null;
+    if (mission) {
+      this.campaignLast = mission;
+      if (failed || !result?.campaign) { this.show(CAMPAIGN_MENU.briefing); return; }
+      this.#afterMission(mission.mission, result.campaign);
+      return;
+    }
+    const wasNet = this.netPending || !!result?.net;   // [C7] a network match: back to the net screen
     this.netPending = false;
-    if (!failed) this.#evaluateAchievements(result, mission?.id ?? null);   // [C33] every path (runs after the rewards below)
+    // [C90] Multiplayer / Solo; an arena that never started shows home (main.js puts the error line under its buttons)
+    const back = wasNet ? 'net' : (failed ? MENU.backScreen : 'battle');
+    if (!failed) this.#evaluateAchievements(result);   // [C33] every path (runs after the rewards below)
     if (!failed && isDefenseResult(result)) {   // [C26] Defense (single player / network): kills + waves, the wave record
-      this.show(wasNet ? 'net' : 'home');
+      this.show(back);
       this.#awardDefense(result);
       return;
     }
-    if (wasNet) {
-      const award = failed ? null : this.#awardXp(result);   // [C15] XP for the active pilot (network: default difficulty)
-      const credits = failed ? null : this.#awardCredits(result);   // [C22] win / loss credits (host and client)
-      this.show('net');
-      this.#showAward(award, credits);
-      return;
-    }
-    if (mission && failed) {
-      updateProgress((p) => { p.credits += mission.reward.entryCost; });
-      this.show('home');
-      return;
-    }
-    if (mission) {
-      const reward = updateProgress((p) => applyMissionResult(p, mission, result));
-      const award = this.#awardXp(result, { mission: true, success: reward.success, firstClear: reward.firstClear });   // [C15]
-      this.hangarScreens?.hangar.showResult({ mission, reward, award });
-      this.show('hangar');
-      return;
-    }
-    const award = failed ? null : this.#awardXp(result);   // [C15] free battle (free targets play: none while freeTargetsXp is false)
-    const credits = failed ? null : this.#awardCredits(result);   // [C22] free battle against bots: win / loss credits
-    this.show('home');
+    const award = failed ? null : this.#awardXp(result);   // [C15] XP (network: default difficulty; free targets play: none while freeTargetsXp is false)
+    const credits = failed ? null : this.#awardCredits(result);   // [C22] win / loss credits (Solo against bots; network: host and client)
+    this.show(back);
     this.#showAward(award, credits);
   }
 
   /**
-   * [C22] Credits of a round outside a mission for the active pilot (src/progression/credits.js), added with updateProgress.
-   * null = none (no result, round not decided / left, free targets, no pilot, data not loaded). Missions never call this.
+   * [C92] A campaign mission ended (Arena roundResult().campaign = { missionId, success, reason, seconds, kills,
+   * objectivesDone }): a first success with a choice asks it (C93 screen through missionChoice; default the first option),
+   * then applyMissionResult saves it; the result screen shows what happened. A failure changes nothing (Retry / Map).
+   */
+  async #afterMission(mission, r) {
+    const screen = this.hangarScreens?.[CAMPAIGN_MENU.result];
+    const data = campaignNow();
+    const save = getCampaign();
+    const view = { mission, result: r, choice: null, events: null, error: '', ending: null };   // [C101 QA] ending
+    const fresh = r.success && data && getMission(data, mission.id) && !save.done.includes(mission.id);
+    if (fresh) {
+      let option = null;
+      if (mission.choice) {
+        this.show(CAMPAIGN_MENU.map);   // the menu behind the choice screen (it lies over everything)
+        await loadStoryUi();
+        option = await missionChoice(mission, { data, save, result: r });
+        if (this.disposed) return;
+        view.choice = { id: mission.choice, option };
+      }
+      // [C101] the last mission (outline 9a): after its choice the ending (stay / fly) and the epilogue card (C93
+      // showCampaignEnding: epilogue, credits, the finale reward portrait); saved with the result (applyMissionResult ending)
+      let ending = null;
+      if (data.ending && data.missions[data.missions.length - 1]?.id === mission.id) {
+        if (!mission.choice) this.show(CAMPAIGN_MENU.map);
+        await loadStoryUi();
+        ending = await missionEnding({ data, save });
+        if (this.disposed) return;
+      }
+      let applied = null;
+      // [C96] the difficulty it was played on (Arena missionResult; missing = the save's)
+      updateCampaign((s) => { applied = applyMissionResult(s, mission.id, { success: true, choice: option ?? undefined, ending: ending ?? undefined, difficulty: r.difficulty ?? undefined, flags: r.flags ?? undefined }, data); return applied.save; });
+      view.events = applied?.events ?? null;
+      if (applied?.ok && ending && applied.save?.ending === ending) view.ending = ending;   // [C101 QA] shown on the result screen
+      if (applied && !applied.ok) {
+        view.error = t(`campaign.error.${applied.code}`);
+        console.warn(`[crew] campaign: mission ${mission.id} result refused (${applied.code})`);
+      }
+    } else if (r.success) {
+      if (mission.choice) {
+        const chosen = save.choices?.[mission.choice];   // a replay: the choice made the first time
+        if (chosen) view.choice = { id: mission.choice, option: chosen };
+      }
+      // [C96] a replay that succeeded: only the mission's difficulty record may rise (campaign_hard)
+      if (data && getMission(data, mission.id)) {
+        let applied = null;   // [C98 parley] + its flags
+        updateCampaign((s) => { applied = applyMissionResult(s, mission.id, { success: true, difficulty: r.difficulty ?? undefined, flags: r.flags ?? undefined }, data); return applied.save; });
+        if (applied?.ok) view.events = applied.events;
+      }
+    }
+    screen?.setResult(view);
+    this.show(CAMPAIGN_MENU.result);
+  }
+
+  /**
+   * [C22] Credits of a Solo / Multiplayer round for the active pilot (src/progression/credits.js), added with updateProgress.
+   * null = none (no result, round not decided / left, free targets, no pilot, data not loaded).
    */
   #awardCredits(result) {
     const d = hangarDataNow();
@@ -266,14 +342,13 @@ export class MainMenu {
 
   /**
    * [C15] XP of the round for the active pilot: computed (src/progression/award.js) and added with updatePilot.
-   * null = nothing to award (no result: the arena never started, no pilot, data not loaded). opts = { success, firstClear }
-   * of a mission (default: success = the round was won).
+   * null = nothing to award (no result: the arena never started, no pilot, data not loaded). success = the round was won.
    */
-  #awardXp(result, opts = {}) {
+  #awardXp(result) {
     const d = hangarDataNow();
     const pilot = getActivePilot();
     if (!d?.progression || !pilot || !result || typeof result !== 'object') return null;
-    const award = roundAward(d.progression, result, { xp: pilot.xp, faction: pilot.faction, catalog: d.catalog, ...opts });
+    const award = roundAward(d.progression, result, { xp: pilot.xp, faction: pilot.faction, catalog: d.catalog });
     if (award && award.xp.total > 0) updatePilot((p) => { p.xp = applyXp(d.progression, p.xp, award.xp.total).xp; });
     return award;
   }
@@ -299,16 +374,16 @@ export class MainMenu {
 
   /**
    * [C33] Achievements of the arena visit (src/achievements/achievements.js): counters, round and count kinds, then the profile
-   * values (a mission just done, the new wave record). Asynchronous (the data may still load), so it always runs after the
+   * values (the new wave record, parts). Asynchronous (the data may still load), so it always runs after the
    * rewards afterArena saves synchronously. Nothing for a round that never started (afterArena's failed) or without a result.
-   * @param {object} result  Arena.js roundResult  @param {string | null} mission  id of the mission played
+   * @param {object} result  Arena.js roundResult
    */
-  #evaluateAchievements(result, mission) {
+  #evaluateAchievements(result) {
     if (!result || typeof result !== 'object') return;
     loadAchievements().then((data) => {
       if (this.disposed || (data.achievements.length === 0 && Object.keys(data.counters).length === 0)) return;
       const now = new Date().toISOString();
-      const round = applyRound(getAchievements(), data, result, { mission, now });
+      const round = applyRound(getAchievements(), data, result, { now });
       const state = syncFromProfile(round.state, data, getProfile(), { now });
       updateAchievements(() => state.state);
       this.toast?.push([...round.unlocked, ...state.unlocked]);
@@ -335,7 +410,7 @@ export class MainMenu {
     this.toast?.push(r.unlocked);
   }
 
-  /** [C15] The XP summary dialog over the menu (free battle / network game), when the round gave anything; [C22] + credits */
+  /** [C15] The XP summary dialog over the menu (Solo / Multiplayer), when the round gave anything; [C22] + credits */
   #showAward(award, credits = null) {
     if (awardWorthShowing(award) || credits) showXpSummary({ award, credits, catalog: hangarDataNow()?.catalog ?? null });
   }
@@ -346,9 +421,10 @@ export class MainMenu {
     if (!d) return null;
     const progress = getProgress();
     const setup = getArenaSetup();
-    const session = { ...buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup, cosmetics: d.cosmetics }), missionId: null };
+    const session = buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup, cosmetics: d.cosmetics });
     if (session.arenaMode === DEFENSE_MODE) {   // [C26] Defense: bot allies 0..3 + the monsters' difficulty
-      session.arenaOptions = { ...session.arenaOptions, allies: defenseAllies(setup), difficulty: setup.difficulty };
+      session.arenaOptions = { ...session.arenaOptions, allies: defenseAllies(setup), difficulty: setup.difficulty,
+        ...defenseOptions(setup) };   // [C78] building and upgrades, death wipe, respawn between waves (check boxes)
     }
     if (session.arenaMode === TDM_MODE) Object.assign(session, withTdmChoices(session, d.catalog, progress, setup, d.cosmetics));   // [C67]
     // [C67] free battle Elimination: teams always even (bot allies beside the player, match.js balancedRoster)
@@ -398,19 +474,6 @@ export class MainMenu {
     this.onPlay?.(session);
   }
 
-  /** [C6] The Start button of a mission: pays the entry cost, builds the session and starts the arena (synchronously inside the click) */
-  #startMission(mission) {
-    const d = hangarDataNow();
-    if (!d || this.busy) return;
-    const progress = getProgress();
-    if (!activeUsable(progress, d.catalog)) return;
-    const paid = updateProgress((p) => beginMission(p, mission));
-    if (!paid.ok) { this.hangarScreens?.missions.open(); return; }
-    this.pending = mission;
-    const session = { ...buildSession(d.catalog, { mission, loadout: getProgress().active, cosmetics: d.cosmetics }), missionId: mission.id };
-    this.#play(session);   // [C18] cosmetics of the enemies to the view
-  }
-
   /** [C6] One line on the battle screen: the active loadout and a button to the hangar */
   #loadoutLine() {
     const d = hangarDataNow();
@@ -438,7 +501,7 @@ export class MainMenu {
     const enemyRange = { min: A.enemies.min, max: Math.max(A.enemies.min, Math.min(A.enemies.max, soloMax ?? A.enemies.max)) };
     const enemies = Math.min(s.enemies, enemyRange.max);
     return `
-      <h2>${t('menu.battle')}</h2>
+      <h2>${t('menu.solo')}</h2>
       ${this.#loadoutLine()}
       <div class="row-label">${t('menu.mode')}</div>
       <div class="factions battle-choices">${A.modes.map((m) => choice('mode', m, m === s.mode, t(`menu.mode.${m}`))).join('')}</div>
@@ -455,8 +518,9 @@ export class MainMenu {
         <div class="row-label">${t('menu.difficulty')}</div>
         <div class="factions battle-choices">${A.difficulties.map((d) => choice('difficulty', d, d === s.difficulty, t(`menu.difficulty.${d}`))).join('')}</div>
       </div>
+      ${defense ? defenseOptionsHtml(defenseOptions(s), false) : ''}
       <div class="menu-actions">
-        <button class="menu-btn" data-action="home">${t('common.back')}</button>
+        <button class="menu-btn" data-action="play">${t('common.back')}</button>
         <button class="menu-btn primary" data-action="start" ${this.busy ? 'disabled' : ''}>${t(this.busy ? 'menu.loading' : 'menu.start')}</button>
       </div>`;
   }
@@ -466,27 +530,70 @@ export class MainMenu {
     if (el) el.innerHTML = this.#battleHtml();
   }
 
+  /**
+   * [C90] The Play submenu (user 2026-12-12): Campaign / Solo / Multiplayer (MENU.playItems). A disabled item (Campaign until
+   * block C91) shows "coming soon" under its label and cannot be focused or clicked.
+   */
+  #playHtml() {
+    const on = (it) => it.enabled;
+    const item = (it) => `<button class="menu-btn p9 cmp play-item ${on(it) ? '' : 'soon'}" data-action="${it.action}" ${on(it) ? '' : 'disabled aria-disabled="true"'}>
+        <span>${t(it.label)}</span>${on(it) ? '' : `<small class="play-soon">${t('menu.comingSoon')}</small>`}</button>`;
+    return `
+      <h2>${t('menu.play')}</h2>
+      <nav class="menu-home play-items">${MENU.playItems.map(item).join('')}</nav>
+      <div class="menu-actions">
+        <button class="menu-btn" data-action="home">${t('common.back')}</button>
+      </div>`;
+  }
+
   /** [C6] Creates the hangar screens on the first render, binds them to the new section elements on every later one */
   #attachHangar() {
     const section = (name) => this.el.querySelector(`[data-screen="${name}"]`);
     if (this.hangarScreens) {
-      for (const name of [...HANGAR_SCREENS, ...PILOT_SCREENS, ...COSMETICS_SCREENS, ...ACHIEVEMENT_SCREENS]) this.hangarScreens[name].attach(section(name));   // [C14] pilot screens too, [C18] the shop, [C33] achievements
+      for (const name of [...HANGAR_SCREENS, ...PILOT_SCREENS, ...COSMETICS_SCREENS, ...ACHIEVEMENT_SCREENS, ...CAMPAIGN_SCREENS]) this.hangarScreens[name].attach(section(name));   // [C14] pilot screens too, [C18] the shop, [C33] achievements, [C91] campaign
       return;
     }
     const navigate = (screen) => this.show(screen);
+    // [C91] campaign: the map opens a mission's briefing
+    // [C92] Start mission: the arena session of the mission (synchronously inside the click: main.js needs the gesture)
+    const startMission = (mission, script, ctx) => {
+      const session = buildMissionSession(ctx?.catalog ?? null, { mission, script: script?.script ?? null, save: getCampaign() });
+      if (!session) { console.warn(`[crew] campaign: mission ${mission?.id} cannot be played`); return; }
+      closeXpSummary();
+      this.campaignPending = { mission, session };
+      loadStoryUi();   // C93's choice screen etc. ready by the end of the mission (never rejects)
+      this.#play(session);
+    };
+    const briefing = new CampaignBriefingScreen(section(CAMPAIGN_MENU.briefing), { navigate, onStart: startMission });
+    const openBriefing = (id) => { briefing.setMission(id); this.show(CAMPAIGN_MENU.briefing); };
+    // [C92] the result after a mission; Retry = the same session again
+    const result = new CampaignResultScreen(section(CAMPAIGN_MENU.result), {
+      navigate,
+      onRetry: () => {
+        const last = this.campaignLast;
+        if (!last) return;
+        this.campaignPending = last;
+        this.#play(last.session);
+      },
+    });
+    // [C90] Multiplayer: its Back leads to the Play submenu (NetScreen navigates to 'home')
+    const netNavigate = (screen) => this.show(screen === MENU.backScreen ? MENU.playScreen : screen);
     this.hangarScreens = {
       hangar: new HangarScreen(section('hangar'), { navigate }),
-      missions: new HangarMissions(section('missions'), { navigate, onStartMission: (mission) => this.#startMission(mission) }),
       workshop: new WorkshopScreen(section('workshop'), { navigate }),
-      // [C7] network game: its close() outside a match leaves the room, so it lives in the same open / close group
+      // [C7] network game ([C90] Play -> Multiplayer): its close() outside a match leaves the room, so it lives in the same open / close group
       // [C45] closeXpSummary: the last round's summary left open in the lobby must not stay over the next match
-      net: new NetScreen(section('net'), { navigate, onStart: (net) => { closeXpSummary(); this.pending = null; this.netPending = true; this.#play({ net }); } }),   // [C18] #play: cosmetics of the payload to the view
+      net: new NetScreen(section('net'), { navigate: netNavigate, onStart: (net) => { closeXpSummary(); this.netPending = true; this.#play({ net }); } }),   // [C18] #play: cosmetics of the payload to the view
       // [C14] pilots: the same open / close group (one screen open at a time)
       pilots: new PilotsScreen(section('pilots'), { navigate, onCreate: (slot) => this.#openCreate(slot) }),
       pilotCreate: new PilotCreateScreen(section('pilotCreate'), { navigate }),
       pilotSkills: new PilotSkillsScreen(section('pilotSkills'), { navigate }),   // [C16] pilot skills
       cosmetics: new CosmeticsScreen(section('cosmetics'), { navigate }),   // [C18] the cosmetics shop
       achievements: new AchievementsScreen(section('achievements'), { navigate }),   // [C33]
+      [CAMPAIGN_MENU.map]: new CampaignScreen(section(CAMPAIGN_MENU.map), { navigate, openBriefing }),   // [C91]
+      [CAMPAIGN_MENU.create]: new CampaignCreateScreen(section(CAMPAIGN_MENU.create), { navigate }),
+      [CAMPAIGN_MENU.briefing]: briefing,
+      [CAMPAIGN_MENU.result]: result,   // [C92]
     };
   }
 
@@ -514,7 +621,6 @@ export class MainMenu {
           <button class="menu-btn p9 cmp primary" data-action="hangar">${t('menu.hangar')}</button>
           <button class="menu-btn p9 cmp" data-action="cosmetics">${t('menu.cosmetics')}</button>
           <button class="menu-btn p9 cmp" data-action="play">${t('menu.play')}</button>
-          <button class="menu-btn p9 cmp" data-action="net">${t('net.menu.title')}</button>
           <button class="menu-btn p9 cmp" data-action="achievements">${t('menu.achievements')}</button>
           <button class="menu-btn p9 cmp" data-action="settings">${t('menu.settings')}</button>
           <button class="menu-btn p9 cmp" data-action="credits">${t('menu.credits')}</button>
@@ -523,10 +629,10 @@ export class MainMenu {
           <small class="menu-version">${t('menu.version', { v: CREW_VERSION })}</small>
         </nav>
 
+        <section class="menu-card play" data-screen="play">${this.#playHtml()}</section>
         <section class="menu-card battle" data-screen="battle"></section>
 
         <section class="menu-card hangar" data-screen="hangar"></section>
-        <section class="menu-card hangar" data-screen="missions"></section>
         <section class="menu-card hangar" data-screen="workshop"></section>
         <section class="menu-card net" data-screen="net"></section>
         <section class="menu-card pilots" data-screen="pilots"></section>
@@ -534,6 +640,10 @@ export class MainMenu {
         <section class="menu-card hangar pilots" data-screen="pilotSkills"></section>
         <section class="menu-card hangar cosmetics" data-screen="cosmetics"></section>
         <section class="menu-card ach" data-screen="achievements"></section>
+        <section class="menu-card cmp" data-screen="campaign"></section>
+        <section class="menu-card cmp" data-screen="campaignCreate"></section>
+        <section class="menu-card cmp" data-screen="campaignBriefing"></section>
+        <section class="menu-card cmp" data-screen="campaignResult"></section>
 
         <section class="menu-card settings" data-screen="settings"></section>
 
@@ -557,6 +667,13 @@ export class MainMenu {
   }
 
   #onClick(e) {
+    // [C78] Defense check boxes (a click on the box; its label forwards the click): saved at once, deathWipe greys out
+    const opt = e.target.closest?.('input[data-defense-opt]');
+    if (opt) {
+      saveArenaSetup({ [opt.dataset.defenseOpt]: opt.checked === true });
+      this.#renderBattle();
+      return;
+    }
     const btn = e.target.closest('button');
     const d = btn?.dataset ?? {};
     const action = d.action;
@@ -574,10 +691,15 @@ export class MainMenu {
     else if (action === 'hangar') this.show('hangar');
     else if (action === 'pilots') this.show('pilots');   // [C14]
     else if (action === 'cosmetics') this.show('cosmetics');   // [C18]
-    else if (action === 'net') this.show('net');   // [C7]
     else if (action === 'achievements') this.show('achievements');   // [C33]
-    else if (action === 'play') this.show('battle');
-    else if (action === 'start') { this.pending = null; this.#play(this.#freeSession()); }   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
+    else if (action === 'play') this.show(MENU.playScreen);   // [C90] the Play submenu
+    else if (action === 'solo') this.show('battle');          // [C90] Play -> Solo = the battle screen
+    else if (action === 'multiplayer') this.show('net');      // [C90] Play -> Multiplayer = the network game (C7)
+    else if (action === CAMPAIGN_MENU.playAction) {           // [C91] New mercenary first, then the campaign map; [C90] hook after
+      this.show(campaignStarted(getCampaign()) ? CAMPAIGN_MENU.map : CAMPAIGN_MENU.create);
+      this.onCampaign?.();
+    }
+    else if (action === 'start') this.#play(this.#freeSession());   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
     else if (action === 'settings') this.show('settings');
     else if (action === 'credits') this.show('credits');
     else if (action === 'rts') this.onExitToRts?.();
@@ -589,16 +711,19 @@ export class MainMenu {
     if (this.el.hidden || e.code !== 'Escape' || e.repeat || e.defaultPrevented) return;
     if (this.screen === 'settings') { e.preventDefault(); this.settingsScreen?.requestLeave(); }
     else if (this.screen === 'pilotCreate' && !getActivePilot()) e.preventDefault();   // [C14] no pilot yet: no way back
-    else if (this.screen !== MENU.backScreen) { e.preventDefault(); this.show(HANGAR_BACK[this.screen] ?? PILOT_BACK[this.screen] ?? COSMETICS_BACK[this.screen] ?? MENU.backScreen); }   // [C6] workshop / missions -> hangar, [C14] pilot screens
+    else if (this.screen !== MENU.backScreen) { e.preventDefault(); this.show(HANGAR_BACK[this.screen] ?? PILOT_BACK[this.screen] ?? COSMETICS_BACK[this.screen] ?? MENU.playBack[this.screen] ?? CAMPAIGN_BACK[this.screen] ?? MENU.backScreen); }   // [C6] workshop -> hangar, [C14] pilot screens, [C90] Solo / Multiplayer -> Play, [C91] campaign screens
   }
 
   dispose() {
     this.disposed = true;
+    closeStoryUi();   // [C101 review 1.2] an open choice / ending screen: its key listener and gamepad loop end
     this.el.removeEventListener('click', this.onElClick);
     window.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('pointerlockchange', this.onLockChange);   // [C96 QA]
     if (typeof this.offLanguage === 'function') this.offLanguage();
     this.offPilots?.();   // [C14]
     this.offProgress?.();   // [C33]
+    this.offCampaign?.();   // [C91]
     this.toast?.dispose();
     this.toast = null;
     this.settingsScreen?.dispose();

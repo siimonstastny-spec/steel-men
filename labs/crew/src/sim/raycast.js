@@ -66,7 +66,8 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
     if (segDist2(m.x, m.z, x0, z0, dx, dz) > def.bound * def.bound) continue;
     const rx = x0 - m.x;
     const rz = z0 - m.z;
-    const ly0 = y0 - groundAt(sim.world.arena, m.x, m.z);   // [C68] hit zones stand on the bunker floor / ramp
+    // [C68] hit zones stand on the bunker floor / ramp; [C86] + the height over it (a jump, a roof; 0 on the ground)
+    const ly0 = y0 - groundAt(sim.world.arena, m.x, m.z) - m.alt;
     const parts = def.parts;
     for (let pi = 0; pi < parts.length; pi++) {
       if (!partPresent(m, pi)) continue;            // an arm shot off is gone (C60: a broken one stays, Defense)
@@ -81,6 +82,38 @@ function testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit) {
       const t = segmentAabb(lx, ly0, lz, ldx, dy, ldz, b[0], b[1], b[2], b[3], b[4], b[5]);
       if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.MECH; hit.index = i; hit.zone = pi; }
     }
+  }
+}
+
+/**
+ * [C95] Campaign vehicles of other teams (sim.vehicles, vehicles.js): hull box (zone 0, turns with yaw) and turret box
+ * (zone 1, turns with turretYaw around its pivot, local z = def.turret.pivot), both over the vehicle's ground (v.y).
+ */
+function testVehicles(sim, x0, y0, z0, dx, dy, dz, team, hit) {
+  const list = sim.vehicles.list;
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    if (!v.alive || v.team === team) continue;
+    const def = v.def;
+    if (segDist2(v.x, v.z, x0, z0, dx, dz) > def.bound * def.bound) continue;
+    const ly0 = y0 - v.y;
+    let c = Math.cos(v.yaw);
+    let s = Math.sin(v.yaw);
+    let rx = x0 - v.x;
+    let rz = z0 - v.z;
+    let b = def.hull;
+    let t = segmentAabb(rx * c - rz * s, ly0, rx * s + rz * c, dx * c - dz * s, dy, dx * s + dz * c, b[0], b[1], b[2], b[3], b[4], b[5]);
+    if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.VEHICLE; hit.index = i; hit.zone = 0; }
+    const tu = def.turret;
+    if (!tu) continue;
+    // turret frame: origin at the pivot (hull local (0, pivot) in the world), turned by turretYaw
+    rx -= tu.pivot * s;
+    rz -= tu.pivot * c;
+    c = Math.cos(v.turretYaw);
+    s = Math.sin(v.turretYaw);
+    b = tu.box;
+    t = segmentAabb(rx * c - rz * s, ly0, rx * s + rz * c, dx * c - dz * s, dy, dx * s + dz * c, b[0], b[1], b[2], b[3], b[4], b[5]);
+    if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.VEHICLE; hit.index = i; hit.zone = 1; }
   }
 }
 
@@ -203,6 +236,7 @@ export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit, ahead = fals
     testTargets(sim, x0, y0, z0, dx, dy, dz, team, hit);
     testMechs(sim, x0, y0, z0, dx, dy, dz, team, hit);
     testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit, ahead);
+    if (sim.vehicles) testVehicles(sim, x0, y0, z0, dx, dy, dz, team, hit);   // [C95] campaign vehicles
   }
   hit.x = x0 + dx * hit.t;
   hit.y = y0 + dy * hit.t;

@@ -42,18 +42,21 @@ import { createTransport } from '../net/transports/index.js';
 import { Lobby, LOBBY_ERROR, normalizeCode } from '../net/Lobby.js';
 import { LobbyAnnouncer, LobbyDirectory } from '../net/LobbyDirectory.js';
 import { arenaChoiceLimits, dataFingerprint, fillsBots, isCoop, isSlotList, lobbySlotActive, SETUP_ERROR, showsDifficulty,
-  slotTeam, startBalance, lobbyBotSlots } from '../net/matchSetup.js';
+  slotTeam, startBalance, lobbyBotSlots, defenseOptionsOf } from '../net/matchSetup.js';
 import { MATCH_FORMAT, modeLimits, resolveMatch, arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena,
   RANDOM_ARENA } from '../sim/match.js';
 import { arenaDataNow, arenaName, loadArenaData, loadArenasData } from './ArenaDataCache.js';   // [C29a]
 import { PHASE } from '../sim/ArenaSim.js';            // [C26] player notices end with the round
 import { LINK_TEXT } from '../net/LinkWatch.js';
-import { getActivePilot, getProgress } from '../core/Profile.js';
+import { getActivePilot, getArenaSetup, getProgress, saveArenaSetup } from '../core/Profile.js';
+import { DEFENSE_OPTION_ORDER, defenseOptions, defenseOptionsHtml } from './defenseOptions.js';   // [C78]
 import { pilotSkillState } from '../progression/skills.js';   // [C16] own pilot { name, level, skills } to the lobby
 import { loadLoadoutData } from '../loadout/data.js';
 import { activeUsable } from '../loadout/progress.js';
 import { validateLoadout } from '../loadout/loadout.js';   // [C67] saved slots to the lobby
 import { esc } from './HangarFormat.js';
+import { loadPortraitCatalog, portraitCatalogNow } from '../portraits/data.js';   // [C87] pilot portraits in the lobby
+import { pilotPortraitId, portraitFaceHtml } from '../portraits/html.js';
 
 const VIEW = Object.freeze({ MENU: 'menu', BUSY: 'busy', LOBBY: 'lobby' });
 // room code in the lobby: big, monospace, selectable (read out to friends). Own style: .menu-title is hidden outside
@@ -217,6 +220,14 @@ export class NetScreen {
     }
     this.renderedKey = '';
     this.#render();
+    if (!portraitCatalogNow()) {   // [C87] faces of the lobby rows; the own portrait id is known only with the data
+      loadPortraitCatalog().then(() => {
+        const pilot = this.#myPilot();
+        if (pilot && this.lobby) this.lobby.setPilot(pilot);
+        this.renderedKey = '';
+        this.#render();
+      });
+    }
   }
 
   /** Hidden: outside a match the room is left */
@@ -253,7 +264,8 @@ export class NetScreen {
         NET_LOBBY.defaultTeamSize], loadout: this.#myLoadout(), format: lim?.format ?? MATCH_FORMAT.TEAMS,
         players: ffaPlayers(data.balance, data.mode, choiceLimits(data, data.mode, RANDOM_ARENA)?.range ?? null, null),
         bots: NET_LOBBY.defaultBots, arena: RANDOM_ARENA,   // [C29a] the map choice starts at Random
-        pilot: this.#myPilot(), pilotBonus: true });         // [C16] pilot bonuses on by default
+        pilot: this.#myPilot(), pilotBonus: true,            // [C16] pilot bonuses on by default
+        defense: defenseOptions(getArenaSetup()) });         // [C78] Defense options: the last ones (offline or lobby)
       if (attempt !== this.attempt) { lobby.dispose(); return; }   // cancelled meanwhile
       this.#enterLobby(lobby);
     } catch (err) {
@@ -364,7 +376,7 @@ export class NetScreen {
     const pilot = getActivePilot();
     if (!pilot || !this.progression) return null;
     const { level, skills } = pilotSkillState(this.progression, pilot);
-    return { name: pilot.name, level, skills };
+    return { name: pilot.name, level, skills, portrait: pilotPortraitId(pilot) ?? '' };   // [C87] the portrait id (looks only)
   }
 
   /** [C16] A pilot level from another peer as shown: capped at the data's maxLevel (a cheat's "lv. 999" shows as the cap) */
@@ -667,6 +679,11 @@ export class NetScreen {
     else if (f === 'players') lobby.setOptions({ players: Number(v) });
     else if (f === 'bots') lobby.setOptions({ bots: e.target.checked === true });
     else if (f === 'noPilotBonus') lobby.setOptions({ pilotBonus: e.target.checked !== true });   // [C16] "no pilot bonuses"
+    else if (DEFENSE_OPTION_ORDER.includes(f)) {   // [C78] Defense options: the lobby and the remembered setup (same as offline)
+      const on = e.target.checked === true;
+      lobby.setOptions({ [f]: on });
+      saveArenaSetup({ [f]: on });
+    }
   }
 
   // ---------------------------------------------------------------- render
@@ -829,7 +846,9 @@ export class NetScreen {
       // [C16] the player's pilot: "Kapitán · úr. 7" under the name (level 0 = no pilot / older data)
       const pilot = s.peerId && s.level > 0
         ? `<small class="net-pilot">${esc(t('net.lobby.pilot', { name: s.pilotName || '-', level: this.#shownLevel(s.level) }))}</small>` : '';
-      const name = s.peerId ? `${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}${pilot}`
+      // [C87] a human's portrait (unknown id = silhouette); bots none
+      const face = s.peerId ? portraitFaceHtml(s.portrait || null, { size: 'lobby' }) : '';
+      const name = s.peerId ? `${face}${esc(s.name || t('net.lobby.player', { n: s.slot }))} ${esc(tags.join(' '))}${pilot}`
         : esc(t(botSlots.has(s.slot) ? 'net.lobby.bot' : 'net.lobby.empty'));   // [C20] / [C67] a free slot: bot or empty
       const ready = s.peerId ? (s.ready ? t('net.lobby.ready') : t('net.lobby.notReady')) : '';
       // [C7d] the host's probe of this player; [C21] its text is patched into the span (#patchLinks), not part of the
@@ -885,6 +904,8 @@ export class NetScreen {
     const pilotRow = host && !st.started
       ? `<label class="setting-row check"><input type="checkbox" data-net-field="noPilotBonus"${bonusOn ? '' : ' checked'}><span>${t('net.lobby.noPilotBonus')}</span></label>`
       : (bonusOn ? '' : `<p class="menu-muted">${t('net.lobby.noPilotBonusOn')}</p>`);
+    // [C78] Defense options (co-op only): the host's check boxes, clients see the ones that are on
+    const defenseRows = isCoop(st) ? defenseOptionsHtml(defenseOptionsOf(st), !(host && !st.started), 'data-net-field') : '';
     const levels = d ? Object.keys(d.balance.ai?.difficulty ?? {}) : [];
     const diffName = (id) => t(`menu.difficulty.${id}`);
     // [C26] clients see it read-only: the host's choice, else the mode's default (what the match will run with; in
@@ -924,6 +945,7 @@ export class NetScreen {
       ${teams}
       ${botsRow}
       ${pilotRow}
+      ${defenseRows}
       ${difficulty}
       ${visibility}
       ${mech}

@@ -36,6 +36,8 @@ import { WEAPON_KIND } from '../sim/world.js';
 import { buildSynth } from './synth.js';
 import { openPortalMask, newlyOpened } from '../view/portalState.js';
 import { barrierIndexAt } from '../sim/barriers.js';   // [C68] a shot ending on a light barrier
+import { ACT_KIND, ACT_MOVE } from '../sim/activeAbilities.js';   // [C86]
+import { ACTIVE_SOUND } from '../config.js';   // [C86] active abilities: existing sounds
 
 const BARRIER_SOUND = 'impact.energy';   // [C68] data/sounds.json id of a hit on a light barrier (the shield hit sound)
 
@@ -188,6 +190,7 @@ export class ArenaAudio {
   #lx = 0; #ly = 0; #lz = 0; #yaw = NaN;
   #stepTimer = new Float32Array(0);
   #stepSide = new Uint8Array(0);
+  #stepless = null;   // [C84] (mechIndex) => true: no step sounds (hover legs); setSteplessCheck
   #kickArmed = true;
   #lastOwnHitWarn = NEVER;
   #lock = 0;
@@ -439,11 +442,20 @@ export class ArenaAudio {
       if (this.#portalMask >= 0 && newlyOpened(this.#portalMask, mask) >= 0) this.#playId('portal.open', 0, 0, 0, 1, 0, true);
       this.#portalMask = mask;
     }
+    // [C76] own building / repair work: the sound's minIntervalMs makes the beat (WORK.NONE = 0)
+    const p = sim.player;
+    if (p && p.alive && p.work > 0) this.#playId(DEFENSE_AUDIO.build.work, 0, 0, 0, 1, 0, true);
     const now = this.#ctx.currentTime;
     for (const name in this.#loops) this.#loops[name].idle(now);
   }
 
   /** A menu / interface sound by id ('click', 'hover', 'open', 'error', 'select', 'confirm') */
+  /** [C76] A sound by its id in data/sounds.json "sounds", played at the listener (build bar / refusal) */
+  playOwn(id) {
+    if (!this.#isReady || this.#disposed || !id) return;
+    this.#playId(id, 0, 0, 0, 1, 0, true);
+  }
+
   playUi(id) {
     if (!this.#isReady || this.#disposed) return;
     const sound = this.#sounds.get(this.#def.ui?.[id]);
@@ -518,6 +530,7 @@ export class ArenaAudio {
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#stepless = null;   // [C84] the closure holds the view
     clearTimeout(this.#suspendTimer);
     for (const name in this.#loops) this.#loops[name].dispose();
     this.#loops = {};
@@ -739,6 +752,36 @@ export class ArenaAudio {
         this.#play(sound, e.x, e.y, e.z, own ? 1 : this.#def.weaponSounds.ownerGainOthers ?? 1, 1, e.b % turretSlot, own);
         break;
       }
+      case EV.AUX_FIRE: {   // [C85] torso / legs slot weapon: its sound by id / type like an arm's (data/sounds.json weaponSounds)
+        if (e.f & EV_FLAG.SHOWN) break;   // [C85 fix] network client: the predicted copy already played it
+        const mech = sim.mechs[e.b];
+        const sound = this.#weaponSound(mech?.def.aux?.[e.a]);
+        if (!sound) break;
+        const own = e.b === me;
+        this.#play(sound, e.x, e.y, e.z, own ? 1 : this.#def.weaponSounds.ownerGainOthers ?? 1, 1, e.b % turretSlot, own);
+        break;
+      }
+      case EV.EMP_BLAST:   // [C85] data/sounds.json weaponSounds.empBlast (placeholder sound until the FX block)
+        if (this.#def.weaponSounds?.empBlast) this.#playId(this.#def.weaponSounds.empBlast, e.x, e.y, e.z, 1, worldSlot, e.a === me);
+        break;
+      // [C86] active abilities (src/config/activeAbilities.js ACTIVE_SOUND: existing sounds, no new files)
+      case EV.ACTIVE_START: {
+        const S = ACTIVE_SOUND;
+        if (e.c !== ACT_KIND.CLOAK) this.#playId(S.thrust, e.x, e.y, e.z, S.thrustVolume, e.a % turretSlot, e.a === me);
+        break;
+      }
+      case EV.ACTIVE_END:
+        if (e.c > 0 || e.b === ACT_MOVE.HOP) this.#playId(ACTIVE_SOUND.land, e.x, e.y, e.z, ACTIVE_SOUND.landVolume, worldSlot, e.a === me);
+        break;
+      case EV.CHARGE_HIT:
+        this.#playId(ACTIVE_SOUND.chargeHit, e.x, e.y, e.z, ACTIVE_SOUND.chargeHitVolume, worldSlot, e.a === me);
+        break;
+      case EV.CLOAK:
+        // an enemy's cloak is silent (that is the point); own / allies hear it
+        if (sim.mechs[e.a] && sim.mechs[e.a].team === sim.mechs[me]?.team) {
+          this.#playId(ACTIVE_SOUND.cloak, e.x, e.y, e.z, ACTIVE_SOUND.cloakVolume, worldSlot, e.a === me);
+        }
+        break;
       case EV.ENEMY_FIRE:
         this.#playId('shot.turret', e.x, e.y, e.z, 1, turretSlot, false);
         break;
@@ -852,6 +895,30 @@ export class ArenaAudio {
       case EV.SERVICE_START: if (e.a === me) this.#playIds(DEFENSE_AUDIO.service?.start); break;
       case EV.SERVICE_END: if (e.a === me) this.#playIds(DEFENSE_AUDIO.service?.end); break;
       case EV.ARM_RESTORED: if (e.a === me) this.#playIds(DEFENSE_AUDIO.service?.restored); break;
+      // [C76] building (DEFENSE_AUDIO.build = sound ids of data/sounds.json)
+      case EV.BUILD_START: { // carries no position: the structure slot still holds it
+        const s = sim.structures?.list[e.b];
+        if (s) this.#playId(DEFENSE_AUDIO.build.place, s.x, DEFENSE_AUDIO.sourceHeight, s.z, 1, e.a % turretSlot, e.a === me);
+        break;
+      }
+      case EV.STRUCTURE_DONE: this.#playId(DEFENSE_AUDIO.build.done, e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, e.b === me); break;
+      case EV.BUILD_DENIED: if (e.a === me) this.#playId(DEFENSE_AUDIO.build.deny, 0, 0, 0, 1, 0, true); break;
+      case EV.STRUCTURE_DESTROYED: this.#playId(DEFENSE_AUDIO.build.destroyed, e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false); break;
+      case EV.STRUCTURE_REMOVED: { // REMOVE_REASON.DEMOLISHED = 1; the freed slot keeps its last position
+        const s = e.b === 1 ? sim.structures?.list[e.a] : null;
+        if (s) this.#playId(DEFENSE_AUDIO.build.demolished, s.x, DEFENSE_AUDIO.sourceHeight, s.z, 0.8, worldSlot, e.d === me);
+        break;
+      }
+      case EV.STRUCTURE_HIT: this.#playId(DEFENSE_AUDIO.build.hit, e.x, e.y, e.z, 0.8, worldSlot, false); break;
+      case EV.TURRET_FIRE: {
+        const s = sim.structures?.list[e.a];
+        if (s) this.#playId(DEFENSE_AUDIO.build.gun, s.x, DEFENSE_AUDIO.sourceHeight, s.z, 1, e.a % turretSlot, false);
+        break;
+      }
+      case EV.TURRET_BEAM:
+        this.#playId(e.b === 1 ? DEFENSE_AUDIO.build.laserOn : DEFENSE_AUDIO.build.laserOff, e.x, e.y, e.z, 1, e.a % turretSlot, false);
+        break;
+      case EV.CRYSTAL_PICK: if (e.b === me) this.#playId(DEFENSE_AUDIO.build.pick, 0, 0, 0, 1, 0, true); break;
       default: {
         const n = this.#named[e.type];
         if (n) this.#onNamed(n, e, me, worldSlot);
@@ -995,6 +1062,14 @@ export class ArenaAudio {
     }
   }
 
+  /**
+   * [C84] Mechs without step sounds (hover legs): check(mechIndex) -> true = silent. Set once per arena (the view knows
+   * which mechs hover: own = ArenaView.arms.hover, others = MechsView.isHover); null = every mech steps (as before).
+   */
+  setSteplessCheck(check) {
+    this.#stepless = typeof check === 'function' ? check : null;
+  }
+
   /** Heavy mech steps: one per stride, quicker and louder with speed (the player's own are quieter, inside the cockpit) */
   #updateSteps(sim) {
     const mechs = sim.mechs;
@@ -1016,6 +1091,7 @@ export class ArenaAudio {
       const m = mechs[i];
       const speed = Math.abs(m.speed);
       if (!m.alive || speed < st.minSpeed) { timers[i] = 0.08; continue; }   // the first step comes soon after the start
+      if (this.#stepless !== null && this.#stepless(i)) { timers[i] = 0.08; continue; }   // [C84] hover legs: no steps
       timers[i] -= sim.dt;
       if (timers[i] > 0) continue;
       const interval = Math.min(st.maxInterval, Math.max(st.minInterval, st.strideLength / speed));

@@ -4,6 +4,12 @@
 //   y 0..1 = the monster's height, x / z in the same unit, front = -Z (yaw 0 faces -Z, as the simulation).
 // When real models come (free / own GLB), a family gets a model instead of `parts` - MonstersView only needs bones
 // (pivots + animation) and a list of instanced pieces per bone, so the swap stays inside this file and the loader.
+// [C80] A family with `model: { file, footprint }` is drawn from models/monsters/<file>.glb (MonsterModels.js; made by
+// blender/monsters/build_monster.py, docs/monsters/GUIDE.md) once it has loaded: the GLB brings its own bone pivots
+// and parents (they may differ from `bones` below), its pieces and growths; `anim` / `gait` stay from here (an
+// optional `model.anim` overrides single keys). Until the model loads, or when it is missing / broken, the procedural
+// `bones` + `parts` below are drawn (the fallback). model.footprint = the model's authored radius (as `footprint`),
+// set to type radius / height so the model is not stretched sideways (width 1).
 //
 // Family = {
 //   footprint   authored radius in unit space: the shape is stretched sideways by (type radius / height) / footprint
@@ -30,6 +36,8 @@ export const MONSTER_SHAPES = Object.freeze({
   crawler: {
     footprint: 0.42,
     gait: 'biped',
+    // [C80] Thrall model (Hunyuan3D shape, no jaw bone - the jaw keys of anim do nothing on it); footprint = 3.8 / 8.5
+    model: { file: 'thrall', footprint: 0.447 },
     bones: {
       body: { at: [0, 0.42, 0.06], parent: 'root' },
       head: { at: [0.04, 0.70, -0.2], parent: 'body' },
@@ -83,6 +91,8 @@ export const MONSTER_SHAPES = Object.freeze({
   hound: {
     footprint: 0.5,
     gait: 'quad',
+    // [C80] Runner model (its left hind leg = the right one mirrored, the Hunyuan stub cut away); footprint = 3.4 / 7
+    model: { file: 'runner', footprint: 0.486 },
     bones: {
       body: { at: [0, 0.55, 0], parent: 'root' },
       head: { at: [0, 0.62, -0.42], parent: 'body' },
@@ -133,6 +143,9 @@ export const MONSTER_SHAPES = Object.freeze({
   ogre: {
     footprint: 0.5,
     gait: 'biped',
+    // [C89] Brute model (shoulder plates turn with the arms, no jaw bone - the jaw keys of anim do nothing on it);
+    // footprint = 5.2 / 10.5
+    model: { file: 'brute', footprint: 0.495 },
     bones: {
       body: { at: [0, 0.4, 0.04], parent: 'root' },
       head: { at: [0, 0.8, -0.12], parent: 'body' },
@@ -186,6 +199,13 @@ export const MONSTER_SHAPES = Object.freeze({
   spitter: {
     footprint: 0.45,
     gait: 'quad',
+    // [C89] Spitter model: the top of the sac glows (role glow = tier glow, not the green `c` of the part below; it
+    // flares to the warn colour in the wind-up) and is the weak spot. The model has a tail bone (the fallback none):
+    // it sways a little and in the wind-up turns against the body so it stays on the ground. footprint = 3.4 / 7.5
+    model: {
+      file: 'spitter', footprint: 0.453,
+      anim: { tailSway: 6, windup: { body: 10, head: 30, jaw: -45, tail: -10 } },
+    },
     bones: {
       body: { at: [0, 0.45, 0.05], parent: 'root' },
       head: { at: [0, 0.6, -0.22], parent: 'body' },
@@ -233,6 +253,9 @@ export const MONSTER_SHAPES = Object.freeze({
   caster: {
     footprint: 0.38,
     gait: 'biped',
+    // [C89] Plasma caster model: stands in an A-pose (arms out, glowing plasma in the palms), third eye on the forehead,
+    // no jaw bone (the jaw keys of anim do nothing on it); footprint = 3.2 / 8.5
+    model: { file: 'plasma', footprint: 0.376 },
     bones: {
       body: { at: [0, 0.5, 0.02], parent: 'root' },
       head: { at: [0, 0.84, -0.04], parent: 'body' },
@@ -347,3 +370,6 @@ export const MONSTER_SHAPE_FALLBACK = 'crawler';
 
 /** Bones the animation knows (MonstersView); a family uses any subset ('root' is the ground frame) */
 export const MONSTER_BONES = Object.freeze(['body', 'head', 'jaw', 'tail', 'armL', 'armR', 'legL', 'legR', 'legBL', 'legBR']);
+
+/** [C80] Colour roles (index = the role number in MonstersView and in the model's monInfo attribute) */
+export const MONSTER_ROLES = Object.freeze(['skin', 'dark', 'bone', 'glow', 'claw']);

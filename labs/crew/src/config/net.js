@@ -92,6 +92,31 @@ export const NET_LOBBY = {
   maxRound: 255,            // round numbers 1..maxRound (the snapshot carries a u8; clients ignore a repeated start)
 };
 
+/**
+ * Extra numeric mech fields in every snapshot (int32 of value x scale; `sub` = field of an object field), same order on
+ * host and client (snapshot mech.extras[i], protocol.js applyMechExtras). C4 state as of 2026-12-06 (energy.js,
+ * lock.js); a missing field is sent as 0. [C85] One list for both its users: NET_SESSION.maxExtras (the snapshot's
+ * preallocated extras) is its length and NET_QUANT.mechExtraFields is this list - a new field is one line here (+ a
+ * protocol version bump), no second number to keep in step. The wire carries the count (u8), so at most 255.
+ */
+const MECH_EXTRA_FIELDS = Object.freeze([
+  { key: 'energy', sub: 'shield', scale: 1000 },
+  { key: 'energy', sub: 'weapons', scale: 1000 },
+  { key: 'energy', sub: 'move', scale: 1000 },
+  { key: 'shield', scale: 10 },
+  { key: 'shieldMax', scale: 10 },
+  { key: 'overload', scale: 1000 },
+  { key: 'lockState', scale: 1 },
+  { key: 'lockTarget', scale: 1 },
+  { key: 'lockProgress', scale: 1000 },
+  // [C83] passive part abilities (abilities.js): personal part shield, its max (parts lost), the area shield borne
+  { key: 'partShield', scale: 10 },
+  { key: 'partShieldMax', scale: 10 },
+  { key: 'areaShield', scale: 10 },
+  // [C85] EMP stun (s left, auxWeapons.js): the client's prediction stands / does not turn the own mech meanwhile
+  { key: 'stun', scale: 1000 },
+]);
+
 /** Host / client sessions */
 export const NET_SESSION = {
   snapshotHz: 15,           // snapshots per second (sim ticks at ARENA_SIM.hz; every hz / snapshotHz ticks)
@@ -121,7 +146,8 @@ export const NET_SESSION = {
   maxParts: 8,              // parts per mech in a snapshot (MECH_SHAPE.parts)
   maxArms: 4,               // weapon arms per mech (MECH_SHAPE.mounts with a weapon)
   maxMounts: 4,             // arm mounts per mech in a snapshot (arm shield HP, MECH_SHAPE.mounts)
-  maxExtras: 12,            // NET_QUANT.mechExtraFields
+  maxExtras: MECH_EXTRA_FIELDS.length,   // [C85] = NET_QUANT.mechExtraFields (one list, MECH_EXTRA_FIELDS)
+  maxAuxSlots: 2,           // [C85] torso / legs slots per mech in a snapshot (src/sim/auxWeapons.js AUX_SLOTS)
   // [C26] Defense: monster pool slots in a snapshot (>= data/defense.json waves.maxAlive; a bigger pool is cut here),
   // monster types / tiers whose kills travel per type (own mech), mechs whose respawn timer travels
   maxMonsters: 64,
@@ -227,7 +253,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 15,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 22,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -245,8 +271,32 @@ export const NET_QUANT = {
                             // 14 = command flag bit 6 `service` + mech flag bits 32 servicing / 64 serviceHeld: the
                             //      service at the building of the Defense mode (C60);
                             // 15 = command u8 loadoutChoice, snapshot team-deathmatch section (reinforcements, respawn
-                            //      state, lift ride, loadout), lobby presence `loadouts` + start mechs[i].loadouts (C67))
+                            //      state, lift ride, loadout), lobby presence `loadouts` + start mechs[i].loadouts (C67);
+                            // 16 = command u8 buildOp (+ build / target fields), mech flag bit 128 working, Defense
+                            //      build part (points, own work, structures, crystals), structure / crystal events
+                            //      with u32 ids (C74; layout in src/net/protocol.js writeBuild);
+                            // 17 = Defense section: u8 lift + per mech u16 ride ticks left / i8 bay of the defenders'
+                            //      bunker lift (C75, src/sim/defenseLift.js);
+                            // 18 = command u8 upgrade (branch + 1), build part: own upgrade levels + levels open, lobby /
+                            //      start defenseDeathWipe + defenseRespawnBetweenWaves (+ lobby defenseBuild) (C78,
+                            //      src/sim/upgrades.js); Defense section: protect per mech in its own loop, then u8 all
+                            //      + u8 own mech and the round stats of every mech only when statsDue (= crystalsDue:
+                            //      every CRYSTAL_SNAP_SECONDS, always after the decision), else only the recipient's)
+                            // 19 = command upgrade byte bit 7 = `ready` (first Defense countdown), Defense section:
+                            //      u8 readyMask + u8 readyHumans after openMask (C79, src/sim/defense.js stepReady)
+                            // 20 = mech extras partShield, partShieldMax, areaShield (part abilities, C83,
+                            //      src/sim/abilities.js); new event types 69-73 (generic event layout, no change)
+                            // 21 = command flags u16 (+ bits 7 ability1 / 8 ability2: torso / legs slot), mech extra
+                            //      `stun` (13 extras; MECH_EXTRA_FIELDS = one list), per mech a slot section after the arm
+                            //      shields (u8 count | count x (u8 ammo, u16 cooldown ms, u8 burstLeft, u8 fired ticks
+                            //      ago)), events 74-76 (AUX_FIRE, EMP_BLAST, STUNNED: u = monster id u32) (C85,
+                            //      src/sim/auxWeapons.js)
+                            // 22 = per mech an active section after the slot section (u8 flags | alt + vy | running
+                            //      jump / charge | cloak; protocol.js writeActive), the slot section also for active
+                            //      abilities' cooldowns, events 77-80 (ACTIVE_START, ACTIVE_END, CHARGE_HIT: u = monster
+                            //      id u32, CLOAK) (C86, src/sim/activeAbilities.js)
   posScale: 100,            // mech position: int32 cm
+  altScale: 100,            // [C86] height over the ground / feet y / vertical speed / jump apex: (u|i)16 cm (cm/s)
   noChoice: -1,             // [C67] command loadoutChoice: no change (travels as u8 255)
   maxChoice: 15,            // [C67] highest loadout choice index a command may carry
   maxTeams: 8,              // [C67] teams in the snapshot's team-deathmatch section
@@ -261,8 +311,9 @@ export const NET_QUANT = {
   shareScale: 1000,         // mobility / turnShare: uint16 thousandths
   timeScale: 1000,          // timers (cooldown, reload, endTimer): uint16 ms
   axisScale: 127,           // throttle / turn / strafe: int8
-  // command flag bits in order (bit 0 first); new trigger flags are appended - at most 8
-  commandFlags: ['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget', 'service'],   // C60 service
+  // command flag bits in order (bit 0 first); new trigger flags are appended - at most 16 ([C85] v21: u16 on the wire)
+  commandFlags: ['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget', 'service',   // C60 service
+    'ability1', 'ability2'],   // [C85] torso / legs slot (Q / E)
   noTarget: -1,             // lockIndex: no target
   energyScale: 255,         // reactor split shares (shield / weapons / move): uint8 each, normalised
   // [C26] Defense monsters (13 B each, see protocol.js writeDefense)
@@ -274,20 +325,8 @@ export const NET_QUANT = {
   monsterTypeBits: 5,       // type and tier share a byte: type in the low 5 bits (32 types), tier in the high 3 (8 tiers)
   monsterStateBits: 3,      // state (MONSTER_STATE) and target share a byte: state low 3 bits, target + 1 in the high 5
   monsterIdSpan: 65535,     // id travels as uint16 nextId - id (an older living monster is clamped: never in practice)
-  // extra numeric mech fields in every snapshot (int32 of value x scale; `sub` = field of an object field), at most
-  // NET_SESSION.maxExtras, same order on host and client (snapshot mech.extras[i]). C4 state as of 2026-12-06
-  // (energy.js, lock.js) - re-check in phase B; a missing field is sent as 0.
-  mechExtraFields: [
-    { key: 'energy', sub: 'shield', scale: 1000 },
-    { key: 'energy', sub: 'weapons', scale: 1000 },
-    { key: 'energy', sub: 'move', scale: 1000 },
-    { key: 'shield', scale: 10 },
-    { key: 'shieldMax', scale: 10 },
-    { key: 'overload', scale: 1000 },
-    { key: 'lockState', scale: 1 },
-    { key: 'lockTarget', scale: 1 },
-    { key: 'lockProgress', scale: 1000 },
-  ],
+  // extra numeric mech fields in every snapshot: see MECH_EXTRA_FIELDS (above NET_SESSION)
+  mechExtraFields: MECH_EXTRA_FIELDS,   // [C85] the list lives above NET_SESSION (MECH_EXTRA_FIELDS)
 };
 
 /** Limits for everything that arrives from other players (src/net/security.js) */

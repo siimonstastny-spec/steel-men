@@ -4,7 +4,9 @@
 
 import { castSegment, createHit } from './raycast.js';
 import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
-import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
+import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY, isVehicleRef, vehicleOfRef } from './monsterRef.js';
+import { hiddenFrom } from './activeAbilities.js';   // [C86] a cloaked target is not homed on
+import { proximityBurst } from './aircraft.js';   // [C97] splash shots burst near an enemy aircraft (flak)
 
 const EPS = 1e-6;
 const SLERP_MIN_SIN = 1e-3;   // below this sin(angle) (target ~straight behind) the missile turns about a fixed normal axis
@@ -23,12 +25,18 @@ function steerMissile(sim, p, dt) {
     if (isMonsterRef(p.target)) {
       const slot = monsterSlot(sim, monsterIdOf(p.target));
       if (slot >= 0) { t = sim.monsters.list[slot]; ty = monsterAimY(sim, t); }
+    } else if (isVehicleRef(p.target)) {   // [C95] a campaign vehicle (VEHICLE_LOCK + index): its aimY over its ground
+      t = vehicleOfRef(sim, p.target);
+      if (t && t.alive && !t.offstage) ty = t.y + t.def.aimY; else t = null;
     } else {
       t = sim.mechs[p.target];
-      if (t && t.alive) ty = t.def.aimY + groundAt(sim.world.arena, t.x, t.z); else t = null;   // [C68] floor / ramp
+      // [C68] floor / ramp; [C86] + height over the ground (a jump, a roof)
+      if (t && t.alive) ty = t.def.aimY + groundAt(sim.world.arena, t.x, t.z) + t.alt; else t = null;
     }
     if (!t) p.target = -1;
-    else {
+    else if (!isMonsterRef(p.target) && hiddenFrom(t, p.team)) {
+      // [C86] a cloaked target: the missile flies on straight (keeps the target - guided again once it is seen)
+    } else {
       let dx = t.x - p.x, dy = ty - p.y, dz = t.z - p.z;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (d > EPS) {
@@ -76,6 +84,18 @@ export class ProjectilePool {
         // missiles (block C4): homing target mech (-1 = straight), turn rate (rad/s), acceleration up to maxSpeed
         target: -1, turnRate: 0, accel: 0, maxSpeed: 0,
         drain: 0,       // block C24: monster projectiles - share of the damage an arm shield loses when it blocks it
+        // block C83: damage kind (DAMAGE_KIND of abilities.js, set by the shooter after spawn; 0 = physical) and
+        // reflected = sent back by a deflector (abilities.js reflectProjectile: never deflected again, no accuracy hit)
+        dmgKind: 0, reflected: false,
+        // block C85 (auxWeapons.js): splash radius (m, 0 = none; ArenaSim.onProjectileHit -> auxSplash) and gravity
+        // (m/s², 0 = straight; the howitzer's ballistic shell)
+        splash: 0, gravity: 0,
+        // block C97: fired / dropped by a campaign aircraft (campaign.js raidHit: a raid objective's zone loses integrity)
+        air: false,
+        // block C88, VISUAL ONLY (never read by the simulation, not in the hash, not on the wire): the weapon object that
+        // fired it (ArenaSim.fireProjectile, auxWeapons.js spawnShot; null = unknown) and the shot id it belongs to
+        // (fxId === id: a network client's mirrored pool reuses the objects without these fields)
+        fx: null, fxId: 0,
       };
     }
     this.count = 0;
@@ -99,6 +119,10 @@ export class ProjectilePool {
     p.sx = x; p.sz = z;
     p.target = -1; p.turnRate = 0; p.accel = 0; p.maxSpeed = 0;
     p.drain = 0;
+    p.dmgKind = 0; p.reflected = false;   // block C83
+    p.splash = 0; p.gravity = 0;          // block C85
+    p.air = false;                        // block C97
+    p.fx = null; p.fxId = 0;              // block C88 (visual only)
     p.id = this.nextId++;
     return p;
   }
@@ -112,7 +136,10 @@ export class ProjectilePool {
     }
   }
 
-  /** One tick: move, cast, resolve hits through sim.onProjectileHit */
+  /**
+   * One tick: move, cast, resolve hits through sim.onProjectileHit (block C83: it returns true when the projectile goes on -
+   * deflected back from the hit point - else it is removed)
+   */
   step(sim, dt) {
     const hit = this.hit;
     let i = 0;
@@ -120,13 +147,21 @@ export class ProjectilePool {
       const p = this.list[i];
       p.px = p.x; p.py = p.y; p.pz = p.z;
       if (p.accel > 0 || p.target >= 0) steerMissile(sim, p, dt);
+      if (p.gravity > 0) p.vy -= p.gravity * dt;   // block C85: ballistic shell
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
       const nz = p.z + p.vz * dt;
       // ahead (C61): a head inside a monster's box beyond this tick's end still counts (no lost head shot per tick)
       if (castSegment(sim, p.x, p.y, p.z, nx, ny, nz, p.team, hit, true)) {
         p.x = hit.x; p.y = hit.y; p.z = hit.z;
-        sim.onProjectileHit(p, hit);
+        if (sim.onProjectileHit(p, hit) === true) { i++; continue; }   // C83: deflected, flies back next tick
+        this.remove(i);
+        continue;
+      }
+      // [C97] proximity fuse: a straight splash shot passing an enemy aircraft bursts there (campaign aircraft only)
+      if (p.splash > 0 && sim.vehicles && sim.vehicles.airCount > 0 && proximityBurst(sim, p, nx, ny, nz, hit)) {
+        p.x = hit.x; p.y = hit.y; p.z = hit.z;
+        if (sim.onProjectileHit(p, hit) === true) { i++; continue; }
         this.remove(i);
         continue;
       }

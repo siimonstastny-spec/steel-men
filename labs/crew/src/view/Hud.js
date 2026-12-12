@@ -12,6 +12,7 @@ import { HudCombat } from './HudCombat.js';
 import { CockpitInstruments } from './CockpitInstruments.js';
 import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, building, boss, respawn, blocked, monster lock)
 import { HudReinforce } from './HudReinforce.js';   // [C67] team deathmatch reinforcements
+import { HudMission } from './HudMission.js';   // [C92] campaign mission: objective, arrow, notices, subtitles
 import { hudWeaponName } from './weaponLabel.js';
 import { COCKPIT_LAYOUTS,DEFENSE_HUD, COCKPIT_DATA, CONTROLS_DEFAULTS, CONTROLS_RANGES, CROSSHAIR_COLOR_VALUES, CROSSHAIR_SHAPES, HUD_SCALE } from '../config.js';
 import { crosshairSvg } from './arenaStyles.js';   // [C38] crosshair shapes
@@ -21,7 +22,9 @@ import { GlassHudMercury } from './cockpit/GlassHudMercury.js';   // [C41] the M
 import { GlassHudMars } from './cockpit/GlassHudMars.js';   // [C44] the Mars variant (layout mars)
 import { qualityTier } from './cockpit/screens.js';
 import { effectScale } from '../core/Graphics.js';
-import { createHudFit, createHudFitInput, fitHud } from './cockpit/hudFit.js';   // [C46] HUD size by the view, overlaps
+import { createHudFit, createHudFitInput, fitAuxBox, fitHud } from './cockpit/hudFit.js';   // [C46] HUD size by the view, overlaps
+import { AUX_KIND, AUX_SLOTS, auxWeaponOf } from '../sim/auxWeapons.js';   // [C85 QA fix] slot rows under the crosshair
+import { activeOf } from '../sim/activeAbilities.js';   // [C86] ability rows under the crosshair
 import { HudAlerts } from './HudAlerts.js';   // [C59] alert strips, status marks, round-end banner (the Announcer feeds them)
 import { weaponLostKey } from './armState.js';   // [C60 QA] a dead arm: broken (Defense) / destroyed
 
@@ -111,17 +114,25 @@ export class Hud {
     this.spectateBox = el('div', 'smc-hint smc-spectate', root);
     this.spectateName = el('div', '', this.spectateBox, '');
     el('div', 'smc-label', this.spectateBox, t('arena.spectate.hint'));
-    this.combat = new HudCombat(this.instruments.schematicSlot, cross, root, t, sim, cfg);
+    // [C85 QA fix] torso / legs slot rows: in the crosshair group (every HUD level / cockpit), placed by fitAuxBox
+    this.auxBox = el('div', 'smc-aux', cross);
+    this.auxBox.style.display = 'none';
+    this.auxTop = NaN;            // shown top (CSS px below the crosshair point)
+    this.auxTriVersion = -1;      // instruments.triVersion the rows were placed for
+    this.auxSlotSeq = -1;         // [v48 QA fix] defense.slotUsed.seq the rows were placed for
+    this.combat = new HudCombat(this.instruments.schematicSlot, cross, root, t, sim, cfg, this.auxBox);
     // [C25] Defense: its own panel; no enemy mechs to count (the row is hidden), kills = monster kills
     this.defense = sim.defense ? new HudDefense(root, cross, t, sim, cfg, DEFENSE_HUD) : null;
     if (this.defense) this.statTargets.parentElement.style.display = 'none';
     this.reinforce = sim.reinforce ? new HudReinforce(root, t, sim) : null;   // [C67]
+    this.mission = sim.campaign ? new HudMission(root, t, sim) : null;   // [C92] (Arena feeds its notices)
 
     // [C46] HUD size by the view + fit of the panels / glass sides (hudFit.js): resize(), setHudLevel(), setLook()
     this.fitIn = createHudFitInput();
     this.fitIn.defense = !!this.defense;
     // [C70] glyphs of the longest arm name (the glass arm readout boxes in hudFit are as wide as the part names)
     this.fitIn.armChars = this.arms.reduce((m, a) => Math.max(m, a.name.textContent.length), 0);
+    this.fitIn.auxRows = this.auxRowCount();   // [C85 QA fix]
     // stat rows shown besides the armour row (targets hidden in Defense, time left only with a time limit)
     let rows = 0;
     for (const row of [this.statTargets, this.statKills, this.statAcc, this.statTime, this.statLeft]) {
@@ -182,7 +193,57 @@ export class Hud {
     this.tlPanel.classList.toggle('smc-tl-compact', f.tl.compact);
     this.glass?.setFit(f.glass, f.armDy);
     this.v.aimX = 1e9;   // the aim marker offset is divided by the crosshair group's scale: place it again
+    this.placeAux(false);   // [C85 QA fix]
     this.onRefit?.(o, f);   // [C65] the rear view frame keeps clear of the new layout (Arena -> ArenaView.setRearLayout)
+  }
+
+  /**
+   * [C85 QA fix] Rows the torso / legs slots need under the crosshair: one per slot with a weapon, + the howitzer's
+   * "impact in" line when a slot holds a shell weapon. 0 = no slot weapons (no rows, no box).
+   */
+  auxRowCount() {
+    const p = this.sim.player;
+    let n = 0, shell = false;
+    for (let k = 0; k < AUX_SLOTS; k++) {
+      const w = auxWeaponOf(p, k);
+      if (!w && !activeOf(this.sim.world.act, p, k)) continue;   // [C86] an ability slot has its row too
+      n++;
+      if (w && w.behavior === AUX_KIND.SHELL) shell = true;
+    }
+    return n + (shell ? 1 : 0);
+  }
+
+  /**
+   * [C85 QA fix] Places the slot rows for the current fit and energy triangle (fitAuxBox: under the crosshair group, or
+   * above it when the triangle + its icons would be under them). Resize / level change / triangle move only.
+   * @param {boolean} notify  tell onRefit when the rows moved (a triangle move outside refit)
+   */
+  placeAux(notify) {
+    this.auxTriVersion = this.instruments.triVersion;
+    const used = this.defense?.slotUsed ?? null;
+    if (used) this.auxSlotSeq = used.seq;
+    if (!this.sized) return;
+    const f = this.fit;
+    fitAuxBox(this.fitIn, f, this.instruments.triRect);
+    let on = f.boxes.aux.on;
+    let auxTop = f.auxTop;
+    // [v48 QA fix] Defense: a shown slot box (build bar, upgrade tab, work box, prompt; HudDefense.placeSlot) takes the
+    // band under the crosshair group - the rows move just under it, or hide while it is shown when they would not fit
+    // above the band's bottom (small views). boxes.aux keeps the fit's place (the slot boxes are placed from it).
+    if (on && used?.on) {
+      const A = f.boxes.aux, gap = this.cfg.fit.gapPx;
+      if (A.y0 < used.y1 + gap && A.y1 + gap > used.y0) {
+        const y0 = used.y1 + gap;
+        if (y0 + (A.y1 - A.y0) <= used.limit) auxTop = y0 - this.fitIn.h / 2;
+        else on = false;
+      }
+    }
+    const top = on ? auxTop / f.s : NaN;   // inside the crosshair group (scaled by s)
+    const moved = top !== this.auxTop && !(Number.isNaN(top) && Number.isNaN(this.auxTop));
+    this.auxBox.style.display = on ? '' : 'none';
+    if (on) this.auxBox.style.top = `${top}px`;
+    this.auxTop = top;
+    if (notify && moved) this.onRefit?.(this.fitIn, f);
   }
 
   /**
@@ -290,6 +351,7 @@ export class Hud {
     this.combat?.reset();
     this.defense?.reset();   // [C25]
     this.reinforce?.reset(); // [C67]
+    this.mission?.reset();   // [C92]
     this.alerts?.reset();    // [C59]
   }
 
@@ -300,6 +362,11 @@ export class Hud {
   setLockLabels(labels) {
     this.lockLabels = Array.isArray(labels) ? labels.map((s) => (typeof s === 'string' ? s : '')) : null;
     this.v.lockLabel = null;   // re-evaluated on the next update
+  }
+
+  /** [C82] Co-op pilot names over the other humans' mechs (per mech index, '' = none): HudCombat.setNameplates */
+  setNameplates(names) {
+    this.combat.setNameplates(names);
   }
 
   /**
@@ -316,6 +383,7 @@ export class Hud {
     this.instruments.painter?.refreshArmLabels(this.sim);
     this.glass?.refreshArmLabels?.(this.sim);
     this.fitIn.armChars = this.arms.reduce((m, a) => Math.max(m, a.name.textContent.length), 0);
+    this.fitIn.auxRows = this.auxRowCount();   // [C85 QA fix] the new loadout's slot weapons
     this.refit();
   }
 
@@ -410,6 +478,8 @@ export class Hud {
 
     if (aim.energy) this.instruments.update(aim.torsoYaw, aim.energy);
     this.glass?.update(aim, markers, performance.now());   // [C32]
+    // [C85 QA fix] the energy triangle was placed again (console layout / glass): the slot rows keep clear of it
+    if (this.instruments.triVersion !== this.auxTriVersion) this.placeAux(true);
 
     // lock ring: progress while locking, full + coloured when locked (data-state = LOCK value)
     if (this.hasLock) {
@@ -437,10 +507,11 @@ export class Hud {
     if (legs !== v.legs) { v.legs = legs; this.legsMark.style.transform = `translateX(${legs}px)`; }
 
     // duel: enemies standing / total; targets: targets standing / total
-    const alive = this.duel ? sim.enemiesAlive() : sim.targetsAlive();
+    // [C94 QA] campaign: neutral sides (mech.neutral, sides.js) fight each other, not the player - not counted as enemies
+    const alive = !this.duel ? sim.targetsAlive() : sim.campaign ? hostileMechs(sim, true) : sim.enemiesAlive();
     if (alive !== v.alive) {
       v.alive = alive;
-      this.statTargets.textContent = `${alive} / ${this.duel ? sim.enemiesTotal() : sim.targets.length}`;
+      this.statTargets.textContent = `${alive} / ${!this.duel ? sim.targets.length : sim.campaign ? hostileMechs(sim, false) : sim.enemiesTotal()}`;
     }
     // [C15] targets counted apart from mech kills; [C25] monsters too
     const kills = sim.stats.kills + (sim.stats.targetsDestroyed ?? 0) + (sim.stats.monsterKills ?? 0);
@@ -462,7 +533,10 @@ export class Hud {
     for (let i = 0; i < this.arms.length; i++) this.updateArm(this.arms[i], p.arms[i], p.overheated);
     this.combat.update(dt, aim.torsoYaw, markers);
     this.defense?.update(dt, aim.torsoYaw, markers);   // [C25]
+    // [v48 QA fix] a Defense slot box was shown / hidden / placed again: the slot rows keep clear of it (no refit)
+    if (this.defense && this.defense.slotUsed.seq !== this.auxSlotSeq) this.placeAux(false);
     this.reinforce?.update();   // [C67]
+    this.mission?.update(dt, aim.torsoYaw);   // [C92]
     this.alerts.update(dt);   // [C59]
     if (this.defense || this.reinforce) {   // [C25] spawn protection after a respawn: the armour bar blinks (C67: TDM too)
       const prot = (p.protect ?? 0) > 0;
@@ -526,11 +600,25 @@ export class Hud {
     this.alerts.dispose();     // [C59]
     this.defense?.dispose();   // [C25] (its elements live in this root / the crosshair)
     this.reinforce?.dispose(); // [C67]
+    this.mission?.dispose();   // [C92]
     this.glass?.dispose();     // [C32]
     this.glass = null;
     this.instruments.dispose();
+    this.combat.dispose();     // [C82] name tags
     this.root.remove();
   }
+}
+
+/** [C94 QA] Campaign: mechs hostile to the player (not its team, not a neutral side); alive = standing in the match now */
+function hostileMechs(sim, alive) {
+  const team = sim.player.team;
+  let n = 0;
+  for (let i = 0; i < sim.mechs.length; i++) {
+    const m = sim.mechs[i];
+    if (m.team === team || m.neutral === true) continue;
+    if (!alive || (m.alive && m.offstage !== true)) n++;
+  }
+  return n;
 }
 
 function formatTime(secs, secondsPerMinute) {

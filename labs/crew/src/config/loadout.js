@@ -1,5 +1,6 @@
-// Hangar, workshop and missions (block C6): constants of src/loadout/** and src/ui/Hangar*.js, Workshop*.js. Balance numbers
-// (prices, conversion RTS -> Crew, rewards) are data: data/loadout.json, data/missions.json. Here are only code constants.
+// Hangar and workshop (block C6): constants of src/loadout/** and src/ui/Hangar*.js, Workshop*.js. Balance numbers
+// (prices, conversion RTS -> Crew) are data: data/loadout.json; part levels: data/progression.json. Here are only code constants.
+// [C90] the old missions (data/missions.json, missions.js, HangarMissions.js) and the player tier are gone.
 // Re-export from src/config.js is the coordinator's job (docs/notes/c6-workshop.md); until then modules import this file directly.
 
 /** Project root as a URL (this file sits in src/config/): data paths are relative to it, so the lab works too */
@@ -9,7 +10,6 @@ export const LOADOUT_ROOT_URL = new URL('../../', import.meta.url).href;
 export const LOADOUT_DATA = Object.freeze({
   stats: 'data/rts/stats.json',        // RTS parts, races, rules (copied by tools/sync-from-rts.ps1)
   loadout: 'data/loadout.json',        // conversion RTS -> Crew, prices, start state, enemy power
-  missions: 'data/missions.json',
   balance: 'data/balance.json',        // template mech and weapons of the simulation
   models: 'data/models.json',          // which RTS model types exist (mechTypes)
 });
@@ -28,7 +28,7 @@ export const LOADOUT_IDS = Object.freeze({
   weaponPrefix: 'w_',              // derived weapon of an RTS weapon: w_<Set>
   bashWeapon: 'w_bash',            // weapon of an arm without a weapon (a shield)
   playerMech: 'crew_player',
-  enemyMechPrefix: 'crew_enemy_',  // + <missionId>_<index>
+  enemyMechPrefix: 'crew_enemy_',  // + <key>_<index> (enemyMechId of convert.js: enemy loadouts built from the catalog; none since C90)
   mechPrefix: 'crew_',
 });
 
@@ -39,10 +39,8 @@ export const PART_ID_SEPARATOR = '.';
 export const PROGRESS_LIMITS = Object.freeze({
   saveSlots: 6,                    // saved loadouts ([C66] 3 -> 6; an old profile gets empty slots, see Profile.js cleanProgress)
   maxCredits: 1_000_000,
-  maxTier: 9,
   maxOwned: 400,                   // ids in `owned`
-  maxMissions: 64,
-  maxCount: 1_000_000,             // plays / wins counters
+  maxCount: 1_000_000,             // counters (defense.bestWave)
   idPattern: /^[A-Za-z0-9_.:-]{1,48}$/,
   factionPattern: /^[A-Z]$/,       // race letters of the RTS (X Y Z W)
   namePattern: /^[^<>]{0,24}$/,    // name of a saved slot
@@ -53,9 +51,7 @@ export const PROGRESS_DEFAULTS = Object.freeze({
   initialized: false,              // false until the start state (data/loadout.json `start`) is applied
   faction: null,                   // [C14] the pilot's faction (Profile.js keeps it = pilot.faction; ensureStarted uses it)
   credits: 0,
-  tier: 1,
   owned: Object.freeze([]),
-  missions: Object.freeze({}),
   slots: Object.freeze(Array(PROGRESS_LIMITS.saveSlots).fill(null)),
   active: null,
 });
@@ -64,8 +60,8 @@ export const PROGRESS_DEFAULTS = Object.freeze({
 export const ROUND_RESULT = Object.freeze({ NONE: 0, WIN: 1, LOSE: 2 });   // = sim RESULT
 
 /** Screens added to the main menu (data-screen of the sections) and where Esc leads from each */
-export const HANGAR_SCREENS = Object.freeze(['hangar', 'missions', 'workshop', 'net']);   // 'net' = NetScreen (C7), same open / close group
-export const HANGAR_BACK = Object.freeze({ hangar: 'home', missions: 'hangar', workshop: 'hangar' });
+export const HANGAR_SCREENS = Object.freeze(['hangar', 'workshop', 'net']);   // 'net' = NetScreen (C7, [C90] Play -> Multiplayer), same open / close group
+export const HANGAR_BACK = Object.freeze({ hangar: 'home', workshop: 'hangar', net: 'play' });   // [C90] Multiplayer -> the Play menu
 
 /** Workshop UI */
 export const WORKSHOP_UI = Object.freeze({
@@ -76,6 +72,8 @@ export const WORKSHOP_UI = Object.freeze({
   messageSeconds: 3,               // how long a "bought / saved" line stays
   touchTargetPx: 44,               // min height of a tap target on a phone (menu.css --ws-touch-target mirrors it)
   landscapeChromePx: 190,          // short screens: height around the parts list (menu.css --ws-chrome mirrors it)
+  abilityRound: 10,                // [C83] ability numbers (shield HP, regen, radius, delay) rounded to 1 / this
+  missingValue: '–',               // [C83] a factor the RTS data does not give (hover strafeSpeedFactor)
 });
 
 /** Mech preview (own small renderer in the hangar / workshop; uses ModelLibrary + MechModel of block C2M) */

@@ -16,7 +16,7 @@
 // own mech type and the animation library are loaded; until then (or when that fails) the grey ArmsView. The cabin / camera
 // follows the animated torso by settings.controls.cabinMotion (COCKPIT_ARMS.anim.cabinMotion by default).
 // Block C64: curved screen edges (settings.controls.lens, LensPass.js): the world (without the cockpit frame) is drawn
-// into a target and mapped to the screen by the Panini pass, then the frame alone (#drawFrameFlat), the arms and the
+// into a target and mapped to the screen by the lens pass ([C73] barrel), then the frame alone (#drawFrameFlat), the arms and the
 // console straight over it. Every world point turned into screen px (markers, aim marker) goes through the same mapping.
 // Strength 0 = no target, no pass: the frame is drawn with the world as before.
 // Block C65: rear view (settings.controls.rearView, RearView.js): order in draw() = world (straight or C64-curved) + frame
@@ -28,6 +28,7 @@ import { clamp, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/mat
 import { eyePosition } from '../sim/mech.js';
 import { torsoToWorld } from '../sim/aim.js';
 import { EV, EV_FLAG, SURFACE } from '../sim/events.js';   // [C68] SURFACE: barrier flashes
+import { AUX_KIND } from '../sim/auxWeapons.js';   // [C85] slot weapon events
 import { TEAM } from '../sim/world.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { Rng } from '../sim/Rng.js';
@@ -54,6 +55,10 @@ import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS, COCKPIT_SHU
 import { DEFENSE_VIEW, DEFENSE_SCENE } from '../config.js';
 import { MonstersView } from './MonstersView.js';
 import { DefenseSceneView } from './DefenseSceneView.js';
+// [C76] Defense building: structures, crystals, the build bar's hologram (BuildControl = the player's build side)
+import { StructuresView } from './StructuresView.js';
+import { CrystalsView } from './CrystalsView.js';
+import { BuildControl, BuildPreview } from './BuildPreview.js';
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from '../sim/monsterRef.js';
 import { LOCK } from '../sim/lock.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
@@ -61,6 +66,25 @@ import { LensPass } from './LensPass.js';   // [C64] curved screen edges
 import { syncRearView } from './RearView.js';   // [C65] rear view (settings.controls.rearView; off = nothing exists)
 import { LENS } from '../config.js';    // [C64] src/config/lens.js
 import { BUNKER_VIEW } from '../config.js';   // [C67] own lift ride: the eye starts shaftDepth under the bay floor
+// [C79] intro flyover (route from the map's data) + highlights of the first countdown (columns, path arrows, ring, labels)
+import { ARENA_INTRO } from '../config.js';
+import { CAMPAIGN_VARIANT_LOOK, CAMPAIGN_DUST } from '../config.js';   // [C92] campaign arena variants (night, storm); [C99] dust
+import { MissionMarkerView } from './MissionMarkerView.js';   // [C92] campaign objective column / ring
+import { StormDustView } from './StormDustView.js';   // [C99] blowing dust of the storm variant
+import { VehiclesView, escortGroups, vehicleSide } from './VehiclesView.js';   // [C95] campaign vehicles
+import { VEHICLE_HUD } from '../config.js';   // [C95]
+import { AircraftView } from './AircraftView.js';   // [C97] campaign aircraft
+import { AIRCRAFT_HUD } from '../config.js';   // [C97] src/config/aircraft.js
+import { HOVER_VIEW } from '../config.js';   // [C84] hover legs: slow hover instead of the step bob
+import { buildMapPoints, buildIntroRoute, introBoxes } from './IntroFlyover.js';
+import { MapMarkers } from './MapMarkers.js';
+import { openPortalMask } from './portalState.js';
+import { effectScale as graphicsEffectScale } from '../core/Graphics.js';
+import { ACT_KIND, ACT_MOVE, detectRadius, hiddenFrom } from '../sim/activeAbilities.js';   // [C86]
+import { ACTIVE_VIEW } from '../config.js';   // [C86] active abilities: landing dip, dust
+import { WEAPON_FX } from '../config.js';     // [C88] own GLB muzzle flash only with the barrel in view
+
+const NO_MECH = Object.freeze({ cloaked: false, revealed: false, team: -1 });   // [C86] hiddenFrom of a missing mech
 
 
 // scratch
@@ -70,7 +94,11 @@ const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
 const _sm = { x: 0, y: 0, z: 0 };
+const _fxPos = new THREE.Vector3();   // [C88] own barrel / aim of a GLB muzzle flash
+const _fxDir = new THREE.Vector3();
+const _fxNdc = new THREE.Vector3();
 const _types = ['none', 'none'];
+const _intro = { px: 0, py: 0, pz: 0, lx: 0, ly: 0, lz: 0 };   // [C79] flyover camera of the frame
 /**
  * Placeholder key per mount of a mech: 'shield' (shield arm, block C8 - wins over its weapon: a workshop shield arm may
  * still carry a bash weapon), else its weapon type, else 'none'
@@ -136,6 +164,27 @@ export class ArenaView {
       this.monsters = new MonstersView(this.scene, sim, { cfg: DEFENSE_VIEW, effects: this.effects, rng: this.rng });
       this.defenseScene = new DefenseSceneView(this.scene, sim, { cfg: DEFENSE_SCENE, effects: this.effects, rng: this.rng });
     }
+    // [C79] the map's places (from its data) for the intro flyover and the first countdown's highlights
+    this.introOn = false;
+    this.mapPoints = null;
+    this.mapMarkers = null;
+    if (this.defenseScene) {
+      this.mapPoints = buildMapPoints(sim.world, { portalOrder: sim.defense.portalOrder, mechs: sim.mechs.length,
+        team: sim.player.team });
+      const pc = DEFENSE_SCENE.portal;
+      const teamColors = cfg.mechView?.modelTeamColors;
+      this.mapMarkers = new MapMarkers(this.scene, this.mapPoints, {
+        portalColor: _c.setHex(pc.colorA).lerp(new THREE.Color(pc.colorB), 0.5).getHex(),
+        teamColor: teamColors?.[sim.player.team] ?? teamColors?.[0] ?? DEFENSE_SCENE.core.color,
+        core: sim.world.defense.core, groundAt: (x, z) => groundAt(sim.world.arena, x, z),
+      });
+    }
+    // [C76] building (C74: sim.structures / sim.crystals exist only with the build section and the match option on).
+    // buildControl is read by the arena (input, command, touch buttons) and the HUD.
+    this.structures = sim.structures ? new StructuresView(this.scene, sim, { effects: this.effects, rng: this.rng }) : null;
+    this.crystals = sim.crystals ? new CrystalsView(this.scene, sim, { effects: this.effects }) : null;
+    this.buildControl = sim.structures ? new BuildControl(sim) : null;
+    this.buildPreview = this.buildControl ? new BuildPreview(this.scene, sim, this.buildControl) : null;
     this.overview = false;     // [C25] solo, waiting for the respawn: orbit camera around the building
     this.overviewYaw = 0;
     this.slamSlot = -1;        // [C25] last area strike seen (one dust burst per strike)
@@ -183,10 +232,21 @@ export class ArenaView {
     this.armMotion = { bobPhase: 0, bobAmp: 0, yawRate: 0 };
     this.armBeam = new Uint8Array(this.arms.arms.length);
     this.muzzleOffsets = new Float32Array(this.arms.arms.length * 3);   // viewmodel muzzle - sim muzzle, per mount
+    // [C88 QA] own shot of the tick per mount, its GLB flash drawn after the arms' pose of the frame (updateArms)
+    this.ownFxPend = new Uint8Array(this.arms.arms.length);
+    this.ownFxArm = new Int8Array(this.arms.arms.length);
+    this.ownFxSim = new Float32Array(this.arms.arms.length * 3);   // sim muzzle (a flame cone's start out of view)
     this.prevYaw = NaN;
 
     // enemy markers for the HUD, one per mech (index = mech index): on screen + in line of sight, CSS px
-    this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0 }));
+    // [C82] co-op: tag / tagX / tagY = the pilot name tag's anchor over an ally (updateNameplates; HudCombat shows a name
+    // only where Arena set one: the other humans)
+    this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0, tag: false, tagX: 0, tagY: 0, tagDist: 0 }));
+    // [C82 review] only mechs that carry a name (setNameplateMask: the other humans in co-op); none = no work at all
+    this.nameplates = false;
+    this.tagWanted = new Uint8Array(sim.mechs.length);
+    this.tagLos = new Uint8Array(sim.mechs.length);
+    this.tagLosTimer = 0;
     // [C25] one more entry after the mechs (index sim.mechs.length): the locked monster (HudDefense draws its bracket;
     // `height` = its height in m). HudCombat only reads the mech indices, so the extra entry is invisible to it.
     this.monsterMarkerIndex = sim.mechs.length;
@@ -230,7 +290,106 @@ export class ArenaView {
     this.rearFit = null;
     this.rearColor = null;
     this.rearEye = { x: 0, y: 0, z: 0, yaw: 0, set: false };
+    // [C92] campaign: the objective's column / ring, the arena variant's look, a cutscene drawn with this camera
+    this.mission = sim.campaign ? new MissionMarkerView(this.scene, sim, effectScale) : null;
+    this.variantLook = CAMPAIGN_VARIANT_LOOK[sim.campaign?.plan.variant] ?? null;
+    this.applyVariantLook();
+    // [C99] a variant with dust (storm): motes blown round the camera (count by the effect density)
+    const dustCfg = this.variantLook?.dust ? CAMPAIGN_DUST[this.variantLook.dust] : null;
+    this.dust = dustCfg ? new StormDustView(this.scene, dustCfg) : null;
+    this.cutsceneOn = false;
+    this.cutsceneFov = this.camera.fov;
+    this.onFootOn = false;   // [C94] the player on foot: the world from its eyes (renderOnFoot), no cockpit layers
+    this.onFootFov = this.camera.fov;
+    // [C95] campaign vehicles (sim.vehicles only in missions with vehicle groups): models + HUD brackets. The brackets ride
+    // on the marker array as markers.vehicles (per vehicle index: on, x, y, dist, pxPerM, side) - HudCombat draws them,
+    // every other reader of the array only sees the mech indices.
+    this.vehicles = null;
+    if (sim.vehicles) {
+      this.vehicles = new VehiclesView(this.scene, sim, { effects: this.effects, library: models?.library ?? null,
+        teamColors: cfg.mechView?.modelTeamColors ?? null });
+      const escort = escortGroups(sim.campaign?.plan);
+      this.vehicleEscort = escort;   // [C95 review] the side is recomputed when a `side` action changes a vehicle's team
+      // [C97] an aircraft's bracket: air (HudCombat draws it round), sized from its span (def.markerSize)
+      this.markers.vehicles = sim.vehicles.list.map((veh) => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0,
+        height: veh.def.markerSize ?? veh.def.height, side: vehicleSide(sim, veh, escort), air: veh.air === true,
+        team: veh.team, neutral: veh.neutral === true }));
+      this.vehicleLos = new Uint8Array(sim.vehicles.list.length);
+      this.vehicleLosTimer = 0;
+    }
+    // [C97] campaign aircraft (sim.vehicles entries with air): models, glow, smoke, crashes; onFlyby = the sound hook
+    this.aircraft = null;
+    this.onFlyby = null;
+    if (sim.vehicles?.airCount > 0) {
+      this.aircraft = new AircraftView(this.scene, sim, { effects: this.effects, library: models?.library ?? null,
+        teamColors: cfg.mechView?.modelTeamColors ?? null, onFlyby: (i, x, y, z) => this.onFlyby?.(i, x, y, z) });
+    }
     this.reset();
+  }
+
+  /** [C94] Cockpit frame shown: own cockpit (no spectator / overview / flyover / cutscene / on foot) */
+  #frameShown() {
+    return this.spectate < 0 && !this.overview && !this.introOn && !this.cutsceneOn && !this.onFootOn;
+  }
+
+  /**
+   * [C94] On foot (fov = the on-foot camera fov) or back in the cockpit (its fov again): the cockpit frame, arms, console and
+   * rear view are not drawn on foot; the mission column stays.
+   */
+  setOnFoot(on, fov = this.onFootFov) {
+    if (on === this.onFootOn) return;
+    this.onFootOn = on;
+    if (on) {
+      this.onFootFov = this.camera.fov;
+      if (fov !== this.camera.fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); this.focalPx = (this.height / 2) / Math.tan((fov * DEG_TO_RAD) / 2); }
+    } else if (this.camera.fov !== this.onFootFov) {
+      this.camera.fov = this.onFootFov;
+      this.camera.updateProjectionMatrix();
+      this.focalPx = (this.height / 2) / Math.tan((this.onFootFov * DEG_TO_RAD) / 2);
+    }
+    this.frame.group.visible = this.#frameShown();
+    for (const mk of this.markers) mk.on = false;
+  }
+
+  /**
+   * [C94] One frame on foot: footView (OnFootView) poses the camera at the pedestrian's eyes; the world, the mission column
+   * and effects - no cockpit, arms, console, rear view or lock markers. alpha = the drivers' tick share.
+   */
+  renderOnFoot(dt, alpha, footView, look) {
+    const frozen = this.sim.phase !== PHASE.PLAYING;
+    if (frozen) alpha = 1;
+    footView.pose(this.camera, dt, alpha, look, frozen);
+    this.camera.updateMatrixWorld();
+    this.targets.update(dt, alpha);
+    this.mechs.update(dt, alpha);
+    this.mechs.emitLandings(this.effects, this.cfg.fx.sparksPerWreck, this.cfg.mech.eyeHeight);
+    this.mechs.emitFlames(frozen ? 0 : dt, this.effects);
+    this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
+    this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
+    this.bunkerView?.update(dt);
+    this.mission?.update(dt, this.camera);   // [C98 QA2] camera: the column fades out around it
+    this.dust?.update(dt, this.camera);   // [C99] the weather blows on (also while the round waits)
+    this.effects.update(dt, alpha);
+    for (const mk of this.markers) mk.on = false;
+    this.#clearVehicleMarkers();
+    this.draw();
+  }
+
+  /** [C92] Fog / background / light of the campaign arena variant (night, storm); again after the big map set its own */
+  applyVariantLook() {
+    const k = this.variantLook;
+    if (!k) return;
+    // [C98] a big map's sky dome (MapSky: the planet's day sky, drawn without fog) would stay bright over a night /
+    // storm: hide it, the flat variant colour shows behind the fog instead (district7 night = Z4)
+    if (this.mapWorld?.sky) this.mapWorld.sky.mesh.visible = false;
+    if (this.scene.background?.isColor) this.scene.background.setHex(k.sky);
+    if (this.scene.fog) {
+      this.scene.fog.color.setHex(k.fogColor);
+      this.scene.fog.near = k.fogNear;
+      this.scene.fog.far = k.fogFar;
+    }
+    this.hemi.intensity *= k.light;
+    this.sun.intensity *= k.light;
   }
 
   /**
@@ -282,7 +441,7 @@ export class ArenaView {
     if (this.spectate >= 0 || this.overview) return;
     const p = this.sim.player;
     eyePosition(p.x, p.z, aim.torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
-    _eye.y += this.liftOffset(p, 0);   // [C67] riding up the lift
+    _eye.y += this.liftOffset(p, 0) + p.alt;   // [C67] riding up the lift, [C86] height over the ground
     this.camera.position.set(_eye.x, _eye.y, _eye.z);
     this.camera.rotation.set(aim.pitch, aim.torsoYaw, 0);
     this.camera.updateMatrixWorld();
@@ -294,8 +453,8 @@ export class ArenaView {
    * the tick on, so the own camera rises smoothly between ticks. 0 when not riding.
    */
   liftOffset(m, alpha) {
-    if (!(m.arriving > 0)) return 0;
-    const ride = Math.max(0, m.arriving - alpha * this.sim.dt);
+    if (!(m.arriving > 0) || this.mechs.liftStopped) return 0;   // [C76] Defense round over mid-ride: at the floor
+    const ride =Math.max(0, m.arriving - alpha * this.sim.dt);
     return -BUNKER_VIEW.shaftDepth * clamp(ride / this.mechs.liftSeconds, 0, 1);
   }
 
@@ -359,6 +518,10 @@ export class ArenaView {
     };
     for (const b of arena.obstacles) put(b, v.obstacleColor);
     for (const b of arena.walls) put(b, v.wallColor);
+    // [C76] structures (C74 dynamic obstacles, o.structure = slot; a network client may join with some standing) are drawn
+    // by StructuresView: their boxes stay out of the batch (they would stay as crates after the structure fell)
+    _m.makeScale(0, 0, 0);
+    for (let k = 0; k < arena.obstacles.length; k++) if (arena.obstacles[k].structure !== undefined) this.boxes.setMatrixAt(k, _m);
     // [C25] the Defense building is drawn by DefenseSceneView: its box (o.core) stays out of the batch
     if (this.sim.world.defense) {
       _m.makeScale(0, 0, 0);
@@ -396,8 +559,12 @@ export class ArenaView {
       return;
     }
     const obstacles = this.sim.world.arena.obstacles;
+    // [C94] campaign script props (visual map pieces, no collision): drawn like the map's backdrop (detail 1 = always)
+    const props = this.sim.campaign?.plan.props;
+    if (props?.length) data.arena.backdrop = [...(data.arena.backdrop ?? []), ...props.map((p) => ({ ...p, detail: 1, scripted: true }))];   // [C99] scripted: no culture check
     try {
       this.mapWorld = this.#createMapWorld(models, data, obstacles);
+      this.applyVariantLook();   // [C92] the map's look came in over the variant's
       this.bunkerView?.attachGround(this.mapWorld.ground?.materials() ?? []);   // [C68] the terrain opens over the sunken floor
     } catch (err) {
       console.error('[crew] big map not built (grey boxes stay)', err);
@@ -429,7 +596,7 @@ export class ArenaView {
     const obstacles = this.sim.world.arena.obstacles;
     // [C25] the Defense building (o.core) is no map object: DefenseSceneView draws it
     const rects = [];
-    for (const o of obstacles) if (!o.core) rects.push(rectFromBox(o));
+    for (const o of obstacles) if (!o.core && o.structure === undefined) rects.push(rectFromBox(o));   // [C76] no structures
     this.mapBuilt = new MapObjectModels(library, { seed: arenaId }).build(rects, { parent: this.scene });
     if (!this.mapBuilt) return;
     _m.makeScale(0, 0, 0);
@@ -442,12 +609,20 @@ export class ArenaView {
   reset() {
     this.bobPhase = 0;
     this.bobY = 0;
+    this.hoverTime = 0;   // [C84] s of the cockpit hover (hover legs)
     this.shakeTimer = 0;
+    this.landShake = 0; this.landTimer = 0;   // [C86] own landing dip (m, s left)
     this.recoil = 0;
     this.deathTime = 0;
     this.losTimer = 0;
     this.markerLos.fill(0);
-    for (const mk of this.markers) mk.on = false;
+    this.ownFxPend.fill(0);    // [C88 QA]
+    this.tagLos.fill(0);       // [C82]
+    this.tagLosTimer = 0;
+    for (const mk of this.markers) { mk.on = false; mk.tag = false; }
+    if (this.markers.vehicles) for (const mk of this.markers.vehicles) mk.on = false;   // [C95]
+    this.vehicleLos?.fill(0);
+    this.vehicleLosTimer = 0;
     this.rng.seed(this.cfg.view.viewSeed);
     this.effects.clear();
     this.mechs.reset();
@@ -456,6 +631,12 @@ export class ArenaView {
     this.prevYaw = NaN;
     this.monsters?.reset();      // [C25]
     this.defenseScene?.reset();
+    this.structures?.reset();    // [C76]
+    this.crystals?.reset();
+    this.mission?.reset();       // [C92]
+    this.vehicles?.reset();      // [C95]
+    this.aircraft?.reset();      // [C97]
+    this.buildControl?.reset();
     this.overview = false;
     this.setSpectate(-1);
   }
@@ -469,7 +650,7 @@ export class ArenaView {
     if (next === this.spectate) return;
     this.spectate = next;
     this.specSnap = true;
-    this.frame.group.visible = next < 0 && !this.overview;
+    this.frame.group.visible = this.#frameShown();   // [C94] + on foot
   }
 
   /** [C25] Solo overview of the building while waiting for the respawn (the cockpit layers hide meanwhile) */
@@ -477,7 +658,121 @@ export class ArenaView {
     if (on === this.overview) return;
     this.overview = on;
     this.specSnap = true;
-    this.frame.group.visible = this.spectate < 0 && !on;
+    this.frame.group.visible = this.#frameShown();   // [C94] + on foot
+  }
+
+  // ---------------------------------------------------------------- [C79] intro flyover
+
+  /** Weak graphics (effect density below ARENA_INTRO.lowEffectScale): shorter flight, no columns / arrows / ring */
+  get introLow() { return graphicsEffectScale() < ARENA_INTRO.lowEffectScale; }
+
+  /** The map has places to fly over (Defense) */
+  get introAvailable() { return !!this.mapPoints; }
+
+  /**
+   * The flyover route of this map (IntroFlyover.js, from the map's data) ending at the own mech's start / bunker;
+   * null = nothing to fly over. Length by the graphics setting.
+   */
+  buildIntroRoute() {
+    if (!this.mapPoints) return null;
+    const p = this.sim.player;
+    const yaw = p.legYaw + p.twist;
+    eyePosition(p.x, p.z, yaw, this.cfg.mech, _eye, this.sim.world.arena);
+    return buildIntroRoute(this.sim.world, this.mapPoints, { x: _eye.x, y: _eye.y, z: _eye.z, yaw },
+      { seconds: this.introLow ? ARENA_INTRO.lowSeconds : ARENA_INTRO.seconds, boxes: introBoxes(this.sim.world) });
+  }
+
+  /** The flyover's labels go into `container` (the arena root) while it plays */
+  attachIntroLabels(container, t) { this.mapMarkers?.attachLabels(container, t); }
+
+  /** The highlights of the first countdown: wave 0 of a living round, not on weak graphics */
+  #updateMapMarkers(dt) {
+    const mk = this.mapMarkers;
+    if (!mk) return;
+    const sim = this.sim;
+    const show = !this.introLow && sim.defense.wave === 0 && sim.core?.alive !== false && sim.phase === PHASE.PLAYING;
+    mk.update(dt, show, show ? openPortalMask(sim, sim.world.defense.portals.length) : mk.openMask);
+  }
+
+  /**
+   * One frame of the flyover (IntroFlyover.sample = the camera): the world only (no cockpit, arms, console, markers),
+   * the highlights and the labels; alpha = the drivers' tick share (1 while the single player match waits).
+   */
+  renderIntro(dt, alpha, flyover) {
+    if (!this.introOn) {
+      this.introOn = true;
+      this.frame.group.visible = false;
+    }
+    flyover.sample(_intro);
+    const dx = _intro.lx - _intro.px, dy = _intro.ly - _intro.py, dz = _intro.lz - _intro.pz;
+    this.camera.position.set(_intro.px, _intro.py, _intro.pz);
+    this.camera.rotation.set(Math.atan2(dy, Math.hypot(dx, dz)), yawOf(dx, dz), 0);
+    this.camera.updateMatrixWorld();
+    const frozen = this.sim.phase !== PHASE.PLAYING;
+    if (frozen) alpha = 1;
+    this.targets.update(dt, alpha);
+    this.mechs.update(dt, alpha);
+    this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
+    this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
+    if (this.monsters) {
+      this.monsters.update(dt, alpha, this.camera, frozen);
+      this.defenseScene.update(dt, frozen);
+    }
+    this.buildControl?.clearAim();
+    this.buildPreview?.update(alpha);
+    this.structures?.update(dt, frozen);
+    this.crystals?.update(dt, frozen);
+    this.bunkerView?.update(dt);
+    this.effects.update(dt, alpha);
+    for (const mk of this.markers) mk.on = false;
+    this.#clearVehicleMarkers();   // [C95]
+    this.#updateMapMarkers(dt);
+    this.mapMarkers?.updateLabels(this.camera, this.width, this.height, flyover.stopPoint);
+    this.draw();
+  }
+
+  /**
+   * [C92] One frame of a campaign cutscene (C93 CutscenePlayer posed this.camera: position, lookAt, fov): the world only,
+   * like the flyover - no cockpit, arms, console, markers or mission column.
+   */
+  renderCutscene(dt, alpha) {
+    if (!this.cutsceneOn) {
+      this.cutsceneOn = true;
+      this.cutsceneFov = this.camera.fov;
+      this.frame.group.visible = false;
+      this.mission?.setVisible(false);
+    }
+    this.camera.updateMatrixWorld();
+    const frozen = this.sim.phase !== PHASE.PLAYING;
+    if (frozen) alpha = 1;
+    this.targets.update(dt, alpha);
+    this.mechs.update(dt, alpha);
+    this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
+    this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
+    this.dust?.update(dt, this.camera);   // [C99] the storm in a cutscene too
+    this.effects.update(dt, alpha);
+    for (const mk of this.markers) mk.on = false;
+    this.#clearVehicleMarkers();
+    this.draw();
+  }
+
+  /** [C92] The cutscene is over: the cockpit camera (its fov) and frame back */
+  endCutscene(aim) {
+    if (!this.cutsceneOn) return;
+    this.cutsceneOn = false;
+    if (this.camera.fov !== this.cutsceneFov) { this.camera.fov = this.cutsceneFov; this.camera.updateProjectionMatrix(); }
+    this.frame.group.visible = this.#frameShown();   // [C94] + on foot
+    this.mission?.setVisible(true);
+    if (aim) this.poseCamera(aim);
+  }
+
+  /** The flyover is over: back to the own cockpit (labels gone; the highlights stay for the countdown) */
+  endIntro(aim) {
+    if (!this.introOn && !this.mapMarkers?.labels) return;
+    this.introOn = false;
+    this.mapMarkers?.hideLabels();
+    this.frame.group.visible = this.#frameShown();   // [C94] + on foot
+    if (aim) this.poseCamera(aim);
   }
 
   /** Screen size in CSS px (after renderer.setSize and the control layout update) */
@@ -510,30 +805,86 @@ export class ArenaView {
   onEvent(e) {
     const fx = this.cfg.fx;
     const me = this.sim.playerIndex;
+    const wfx = this.effects.weaponFx;   // [C88] GLB weapon effects (false from every call = today's look)
     switch (e.type) {
       case EV.FIRE: {
-        if (e.b !== me) { this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break; }   // other mech's muzzle
+        if (e.b !== me) {   // other mech's muzzle: [C88] GLB flash at once (user 2026-12-12), fewer sparks beside it
+          this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerEnemyShot, wfx.fire(e.b, e.a, e.x, e.y, e.z));
+          break;
+        }
         const arm = this.sim.player.arms[e.a];
         if (arm) {
           this.console.onFire(arm.mount.index);   // the trigger on that mount's side (empty mounts have no arm)
           this.arms.onFire(arm.mount.index);      // recoil / punch / flash of that arm
+          // [C88] own shot recorded now; its GLB flash at the cockpit arm's barrel after the arms' pose of the frame
+          // (updateArms, QA: not in the air before the arm is up), where it replaces the arm's box flash
+          const mi = arm.mount.index;
+          if (wfx.on && mi < this.ownFxPend.length) {
+            wfx.fire(me, e.a, e.x, e.y, e.z, true);
+            this.ownFxPend[mi] = 1;
+            this.ownFxArm[mi] = e.a;
+            this.ownFxSim[mi * 3] = e.x; this.ownFxSim[mi * 3 + 1] = e.y; this.ownFxSim[mi * 3 + 2] = e.z;
+          }
         }
         const type = arm?.weapon.type;
         this.recoil += (this.cfg.view.recoilDeg[type] ?? 0) * DEG_TO_RAD;
         break;
       }
       case EV.ENEMY_FIRE: this.effects.burst(e.x, e.y, e.z, fx.sparksPerEnemyShot); break;
-      case EV.IMPACT:
-        this.effects.burst(e.x, e.y, e.z, fx.sparksPerImpact);
+      // [C85] torso / legs slot weapon: sparks at its muzzle (own too: it is outside the arms' recoil / console), a ray
+      // also a short trace and sparks where it ended ((u, c, v), C85 fix); the EMP a wreck-sized burst + a growing ring.
+      // Network client (C85 fix): a PREDICTED own shot has no end yet, the host's SHOWN copy no muzzle again.
+      // [C88] GLB: flash (bit 1) and the ray's beam + end impact (bit 2) of WeaponFx.auxFire; the EMP's wave + impact
+      // after it (WeaponFx.emp) replace the ring
+      case EV.AUX_FIRE: {
+        const g = wfx.auxFire(e, e.b === me);
+        if (!(e.f & EV_FLAG.SHOWN)) this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerEnemyShot, (g & 1) !== 0);
+        if (e.d === AUX_KIND.RAY && !(e.f & EV_FLAG.PREDICTED)) {
+          if (!(g & 2)) this.effects.auxRay(e.x, e.y, e.z, e.u, e.c, e.v, this.sim.mechs[e.b]?.team === this.sim.player.team);
+          this.effects.burstWith(e.u, e.c, e.v, fx.sparksPerHit, (g & 2) !== 0);
+        }
+        break;
+      }
+      case EV.EMP_BLAST: {
+        const g = wfx.emp(e, e.a === me);
+        this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerWreck, g);
+        if (!g) this.effects.empRing(e.x, e.y, e.z, e.c);   // [C85 fix] c = radius
+        break;
+      }
+      // [C86] active abilities: dust at a take-off / landing (not of a hidden enemy), sparks of a charge hit; the own
+      // landing dips the cockpit (landShake, x the walk bob setting)
+      case EV.ACTIVE_START:
+        if (e.c !== ACT_KIND.CLOAK && !hiddenFrom(this.sim.mechs[e.a] ?? NO_MECH, this.sim.player.team)) {
+          this.effects.burst(e.x, e.y, e.z, fx.sparksPerImpact);
+        }
+        break;
+      case EV.ACTIVE_END:
+        if (e.a === me && e.c > 0) {
+          const A = ACTIVE_VIEW;
+          this.landShake = A.landShakeMax * clamp(e.c / A.landShakeSpeed, 0, 1);
+          this.landTimer = A.landShakeSeconds;
+        }
+        if (e.c > 0 && !hiddenFrom(this.sim.mechs[e.a] ?? NO_MECH, this.sim.player.team)) this.effects.burst(e.x, e.y, e.z, fx.sparksPerImpact);
+        break;
+      case EV.CHARGE_HIT:
+        this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
+        if (e.d === me) { this.shakeTimer = this.cfg.view.shakeSeconds; this.arms.onHit(); }   // rammed
+        else if (e.a === me) this.shakeTimer = this.cfg.view.shakeSeconds;                     // own ram landed
+        break;
+      // [C88] impacts: the GLB impact of the weapon (WeaponFx finds it from the tracked projectile / the shooter's last
+      // shot), fewer sparks beside it
+      case EV.IMPACT:   // [C88 review D3] a laser beam's tick on a surface (BEAM): no GLB impact (armBeam holds one)
+        this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerImpact,
+          (e.f & EV_FLAG.BEAM) === 0 && wfx.impact(e.x, e.y, e.z, -1, e.a));
         if (e.a === SURFACE.WALL) this.bunkerView?.onImpact(e.x, e.y, e.z);   // [C68] a light barrier flashes
         break;
       case EV.MELEE_HIT:
-        this.effects.burst(e.x, e.y, e.z, fx.sparksPerMelee);
+        this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerMelee, wfx.melee(e, e.b === me));
         if (e.a === SURFACE.WALL) this.bunkerView?.onImpact(e.x, e.y, e.z);   // [C68]
         if (e.b === me) this.shakeTimer = this.cfg.view.shakeSeconds;   // own fist landed: the cockpit jolts
         break;
       case EV.MISSILE_HIT:
-        this.effects.burst(e.x, e.y, e.z, fx.sparksPerMissile);
+        this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerMissile, wfx.impact(e.x, e.y, e.z, e.d, e.a));
         if (e.a === SURFACE.WALL) this.bunkerView?.onImpact(e.x, e.y, e.z);   // [C68]
         break;
       case EV.SHIELD_HIT:
@@ -542,7 +893,9 @@ export class ArenaView {
       // laser beam ticks (EV_FLAG.BEAM, every tick): no sparks (EffectsView draws the beam's own), no shake restart
       case EV.HIT_TARGET:
         this.targets.onHit(e.a, e.b);
-        if (!(e.f & EV_FLAG.BEAM)) this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
+        if (!(e.f & EV_FLAG.BEAM)) {
+          this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerHit, wfx.impact(e.x, e.y, e.z, e.d, SURFACE.TARGET));   // [C88]
+        }
         break;
       case EV.HIT_MECH: {
         const beam = (e.f & EV_FLAG.BEAM) !== 0;
@@ -550,24 +903,66 @@ export class ArenaView {
           if (!beam || this.shakeTimer <= 0) { this.shakeTimer = this.cfg.view.shakeSeconds; this.arms.onHit(); }
         }
         else {
-          this.mechs.onHit(e.a, e.b);
-          if (!beam) this.effects.burst(e.x, e.y, e.z, fx.sparksPerHit);
+          this.mechs.onHit(e.a, e.b, beam);   // [C84] a beam tick: flash only, no hover_hit stagger
+          // [C88] + the GLB impact (never on the own mech: it would fill the cockpit view)
+          if (!beam) this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerHit, wfx.impact(e.x, e.y, e.z, e.d, SURFACE.MECH));
         }
         break;
       }
       case EV.PART_DESTROYED: this.mechs.onPartDestroyed(e.a, e.b, e.u === 1); break;   // [C60] u = 1: broken, stays on
       case EV.MECH_DESTROYED:
-        if (e.a !== me) this.effects.burst(e.x, this.cfg.mech.eyeHeight + groundAt(this.sim.world.arena, e.x, e.z), e.z, fx.sparksPerWreck);   // [C68]
+        // [C84] a hover wreck bursts when its hover_death has landed (MechsView.emitLandings), not now
+        if (e.a !== me && !this.mechs.holdsWreckBurst(e.a)) this.effects.burst(e.x, this.cfg.mech.eyeHeight + groundAt(this.sim.world.arena, e.x, e.z), e.z, fx.sparksPerWreck);   // [C68]
+        break;
+      case EV.VEHICLE_FIRE:        // [C95] campaign vehicles: muzzle sparks, hits, destruction (VehiclesView)
+      case EV.VEHICLE_HIT:
+      case EV.VEHICLE_DESTROYED:
+        // [C97] an aircraft's events go to AircraftView
+        if (this.aircraft && this.sim.vehicles.list[e.a]?.air) this.aircraft.onEvent(e, fx);
+        else this.vehicles?.onEvent(e, fx);
+        break;
+      case EV.AIRCRAFT_CRASH:           // [C97] a shot-down aircraft hits the ground; a bomb released
+      case EV.AIRCRAFT_BOMB:
+        this.aircraft?.onEvent(e, fx);
         break;
       default: break;
     }
     if (this.monsters) this.onDefenseEvent(e, me);
   }
 
+  /**
+   * [C88 QA] Own shots of the tick: the GLB flash at the barrel posed this frame, only when the barrel is in view (an arm
+   * still coming up gets none); it replaces the arm's box flash (hideFlash, review D6). A flamethrower's cone starts at
+   * the sim muzzle while the barrel is out of view.
+   */
+  #ownShotFx() {
+    const wfx = this.effects.weaponFx;
+    const pend = this.ownFxPend;
+    let any = false;
+    for (let i = 0; i < pend.length; i++) any = any || pend[i] === 1;
+    if (!any) return;
+    this.camera.getWorldDirection(_fxDir);
+    for (let i = 0; i < pend.length; i++) {
+      if (pend[i] !== 1) continue;
+      pend[i] = 0;
+      let pos = null;
+      if (this.arms.muzzleWorld(i, _fxPos)) {
+        _fxNdc.copy(_fxPos).project(this.camera);
+        const lim = WEAPON_FX.ownFlashNdcMax;
+        if (_fxNdc.z > -1 && _fxNdc.z < 1 && Math.abs(_fxNdc.x) <= lim && Math.abs(_fxNdc.y) <= lim) pos = _fxPos;
+      }
+      const s = this.ownFxSim;
+      if (wfx.ownShot(this.ownFxArm[i], s[i * 3], s[i * 3 + 1], s[i * 3 + 2], pos, _fxDir) && pos) this.arms.hideFlash?.(i);
+    }
+  }
+
   /** [C25] Defense events: monsters / portals / building react; strikes on (or near) the own mech jolt the cockpit */
   onDefenseEvent(e, me) {
     this.monsters.onEvent(e);
     this.defenseScene.onEvent(e);
+    this.structures?.onEvent(e);     // [C76]
+    this.crystals?.onEvent(e);
+    this.buildControl?.onEvent(e);
     const fx = this.cfg.fx;
     switch (e.type) {
       case EV.MONSTER_ATTACK: {
@@ -609,18 +1004,24 @@ export class ArenaView {
     const checkLos = this.losTimer <= 0;
     if (checkLos) this.losTimer = v.markerLosSeconds;
     const ex = cam.position.x, ey = cam.position.y, ez = cam.position.z;
+    // [C86] the own Recon torso (detection) shows enemies within its radius (+ body radius) through walls
+    const det = detectRadius(sim.world.act, sim.player);
+    const detR = det > 0 ? det + sim.rules.mech.radius : 0;
     for (let i = 0; i < sim.mechs.length; i++) {
       const mk = this.markers[i];
       const m = sim.mechs[i];
       mk.on = false;
       if (i === sim.playerIndex || !m.alive || m.team === sim.player.team) continue;
+      if (hiddenFrom(m, sim.player.team)) continue;   // [C86] cloaked (and not revealed by a detector): no marker
       const x = lerp(m.prevX, m.x, alpha);
       const z = lerp(m.prevZ, m.z, alpha);
-      const y = m.def.aimY + groundAt(sim.world.arena, x, z);   // [C68] core on the bunker floor / ramp
+      // [C68] core on the bunker floor / ramp; [C86] + its height over it (a jump, a roof)
+      const y = m.def.aimY + groundAt(sim.world.arena, x, z) + lerp(m.prevAlt, m.alt, alpha);
       if (checkLos) {
         this.markerLos[i] = castSegment(sim, ex, ey, ez, x, y, z, TEAM.NONE, this.losHit) ? 0 : 1;
       }
-      if (!this.markerLos[i]) continue;
+      const detected = detR > 0 && (x - sim.player.x) * (x - sim.player.x) + (z - sim.player.z) * (z - sim.player.z) <= detR * detR;
+      if (!this.markerLos[i] && !detected) continue;
       _v.set(x, y, z).project(cam);
       if (!this.#lensProject(_v)) continue;
       const dist = Math.hypot(x - ex, y - ey, z - ez);
@@ -631,6 +1032,55 @@ export class ArenaView {
       mk.pxPerM = dist > 0 ? (this.focalPx * _lp.scale) / dist : 0;
     }
     if (this.monsters) this.updateMonsterMarker(alpha);
+  }
+
+  /**
+   * [C95] Brackets of the campaign vehicles (markers.vehicles[vehicle index]): every living vehicle in front of the camera,
+   * on screen, within VEHICLE_HUD.maxDistance and in line of sight (re-checked every VEHICLE_HUD.losSeconds); the side
+   * (enemy / ally / escort / neutral) was fixed at the start. HudCombat draws them; they cannot be tapped to lock.
+   */
+  updateVehicleMarkers(dt, alpha) {
+    const list = this.markers.vehicles;
+    if (!list) return;
+    const sim = this.sim;
+    const H = VEHICLE_HUD;
+    const cam = this.camera;
+    this.vehicleLosTimer -= dt;
+    const checkLos = this.vehicleLosTimer <= 0;
+    if (checkLos) this.vehicleLosTimer = H.losSeconds;
+    const ex = cam.position.x, ey = cam.position.y, ez = cam.position.z;
+    const vs = sim.vehicles.list;
+    for (let i = 0; i < list.length; i++) {
+      const mk = list[i];
+      const v = vs[i];
+      mk.on = false;
+      if (!v.alive || v.offstage) continue;
+      if (v.team !== mk.team || (v.neutral === true) !== mk.neutral) {   // [C95 review] a `side` action switched it
+        mk.team = v.team;
+        mk.neutral = v.neutral === true;
+        mk.side = vehicleSide(sim, v, this.vehicleEscort);
+      }
+      const x = lerp(v.prevX, v.x, alpha);
+      const z = lerp(v.prevZ, v.z, alpha);
+      const y = (v.air ? lerp(v.prevY, v.y, alpha) : v.y) + v.def.aimY;   // [C97] an aircraft's height moves
+      const dist = Math.hypot(x - ex, y - ey, z - ez);
+      if (dist > (v.air ? AIRCRAFT_HUD.maxDistance : H.maxDistance)) continue;
+      if (checkLos) this.vehicleLos[i] = castSegment(sim, ex, ey, ez, x, y, z, TEAM.NONE, this.losHit) ? 0 : 1;
+      if (!this.vehicleLos[i]) continue;
+      _v.set(x, y, z).project(cam);
+      if (!this.#lensProject(_v)) continue;
+      mk.on = true;
+      mk.x = (_v.x + 1) * 0.5 * this.width;
+      mk.y = (1 - _v.y) * 0.5 * this.height;
+      mk.dist = dist;
+      mk.pxPerM = dist > 0 ? (this.focalPx * _lp.scale) / dist : 0;
+    }
+  }
+
+  /** [C95] No vehicle bracket (flyover, cutscene, on foot, spectating) */
+  #clearVehicleMarkers() {
+    const list = this.markers.vehicles;
+    if (list) for (let i = 0; i < list.length; i++) list[i].on = false;
   }
 
   /** [C64] Lens strength of the settings to the pass (same value = nothing); true while the curve is drawn */
@@ -651,6 +1101,56 @@ export class ArenaView {
       v.y = _lp.y;
     }
     return v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
+  }
+
+  /**
+   * [C82 review] Which mechs get a name tag (names per mech index, a non-empty string = yes; Arena passes the same list
+   * as hud.setNameplates). Call on change only (start / a new round). Nobody = updateNameplates is skipped.
+   */
+  setNameplateMask(names) {
+    let any = false;
+    for (let i = 0; i < this.tagWanted.length; i++) {
+      const on = Array.isArray(names) && typeof names[i] === 'string' && names[i].trim() !== '';
+      this.tagWanted[i] = on ? 1 : 0;
+      if (on) any = true;
+      else this.markers[i].tag = false;
+    }
+    this.nameplates = any;
+  }
+
+  /**
+   * [C82] Only while some mech carries a name (this.nameplates, setNameplateMask): anchors of the pilot name tags over the other living allies (markers[i].tag /
+   * tagX / tagY / tagDist, CSS px): a point nameplateAboveM over the mech's top, on screen (through the lens curve) and
+   * in line of sight like the enemy markers. Never over the own mech, nor over the watched one while spectating, nor
+   * from the solo building overview. Which allies get a name is HudCombat's (bots: none).
+   */
+  updateNameplates(dt, alpha) {
+    const sim = this.sim;
+    const v = this.cfg.view;
+    const cam = this.camera;
+    this.tagLosTimer -= dt;
+    const checkLos = this.tagLosTimer <= 0;
+    if (checkLos) this.tagLosTimer = v.markerLosSeconds;
+    const ex = cam.position.x, ey = cam.position.y, ez = cam.position.z;
+    const above = sim.rules.mech.height + v.nameplateAboveM;
+    const team = sim.player.team;
+    for (let i = 0; i < sim.mechs.length; i++) {
+      const mk = this.markers[i];
+      const m = sim.mechs[i];
+      mk.tag = false;
+      if (!this.tagWanted[i] || this.overview || i === sim.playerIndex || i === this.spectate || !m.alive || m.team !== team) continue;
+      const x = lerp(m.prevX, m.x, alpha);
+      const z = lerp(m.prevZ, m.z, alpha);
+      const y = above + groundAt(sim.world.arena, x, z);   // [C68] bunker floor (a lift ride is never alive)
+      if (checkLos) this.tagLos[i] = castSegment(sim, ex, ey, ez, x, y, z, TEAM.NONE, this.losHit) ? 0 : 1;
+      if (!this.tagLos[i]) continue;
+      _v.set(x, y, z).project(cam);
+      if (!this.#lensProject(_v)) continue;
+      mk.tag = true;
+      mk.tagX = (_v.x + 1) * 0.5 * this.width;
+      mk.tagY = (1 - _v.y) * 0.5 * this.height;
+      mk.tagDist = Math.hypot(x - ex, y - ey, z - ez);
+    }
   }
 
   /** [C25] The locked monster's bracket (markers[monsterMarkerIndex]): projected aim point while the lock holds */
@@ -717,16 +1217,35 @@ export class ArenaView {
     const torsoYaw = aim.torsoYaw;
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
     _eye.y += this.liftOffset(p, frozen ? 0 : alpha);   // [C67] own lift ride: the eye rises with the platform
+    _eye.y += frozen ? p.alt : lerp(p.prevAlt, p.alt, alpha);   // [C86] jetpack / hop / a roof: the eye rises with the mech
+    // [C86] own landing: a short dip of the cockpit, x the walk bob setting (the camera motion setting)
+    let landDip = 0;
+    if (this.landTimer > 0) {
+      this.landTimer -= dt;
+      landDip = this.landShake * clamp(this.controls.walkBob, 0, 1) * Math.max(0, this.landTimer / ACTIVE_VIEW.landShakeSeconds);
+    }
+    _eye.y -= landDip;
 
-    // walk bob (settings.controls.walkBob): a dip per step, slight roll
-    const speed = frozen ? 0 : Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
+    // walk bob (settings.controls.walkBob): a dip per step, slight roll; [C86] none while a jump / charge / fall moves it
+    const airborne = p.actMove !== ACT_MOVE.NONE || p.vy !== 0;
+    const speed = frozen || airborne ? 0 : Math.hypot(p.speed, p.strafeSpeed);   // walking and side-stepping both bob
     this.bobPhase += (speed * dt * Math.PI) / v.bobStepLength;
     // the gyroscope aims with the phone: a bobbing view would fight the tilt (block C4); [C47] not when it walks (tilt = legs)
     const gyroDamp = this.controls.gyroMode && this.controls.gyroMode !== 'off' && this.controls.gyroTarget !== 'walk'
       ? v.gyroBobDamp : 1;
-    const amp = clamp(this.controls.walkBob, 0, 1) * clamp(speed / v.bobSpeedRef, 0, 1) * gyroDamp;
+    let amp = clamp(this.controls.walkBob, 0, 1) * clamp(speed / v.bobSpeedRef, 0, 1) * gyroDamp;
     this.bobY = -Math.abs(Math.sin(this.bobPhase)) * v.bobHeight * amp;
-    const roll = Math.sin(this.bobPhase) * v.bobRollDeg * DEG_TO_RAD * amp;
+    let roll = Math.sin(this.bobPhase) * v.bobRollDeg * DEG_TO_RAD * amp;
+    // [C84] hover legs (own animated mech, AnimArms.hover): no steps - a slow hover, same setting / gyroscope damping
+    if (this.arms?.hover === true) {
+      const H = HOVER_VIEW;
+      if (!frozen) this.hoverTime += dt;   // no wrap: the two sines have different periods (a double lasts for ages)
+      const k = clamp(this.controls.walkBob, 0, 1) * gyroDamp;
+      const ph = (2 * Math.PI * this.hoverTime) / H.bobPeriod;
+      this.bobY = Math.sin(ph) * H.bobHeight * k;
+      roll = Math.sin(ph / H.rollPeriodShare) * H.rollDeg * DEG_TO_RAD * k;
+      amp = 0;   // the arms' walk sway (ArmsView) stays still
+    }
 
     let sx = 0, sy = 0, sz = 0;
     if (this.shakeTimer > 0) {
@@ -788,18 +1307,33 @@ export class ArenaView {
 
     this.targets.update(dt, alpha);
     this.mechs.update(dt, alpha);
+    this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
+    this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
+    this.mechs.emitLandings(this.effects, this.cfg.fx.sparksPerWreck, this.cfg.mech.eyeHeight);   // [C84] hover wrecks
     if (this.sim.defense) this.mechs.emitSparks(frozen ? 0 : dt, this.effects);   // [C60] broken arms, servicing mechs
+    this.mechs.emitFlames(frozen ? 0 : dt, this.effects);   // [C86] jet flame under flying jetpack mechs
     if (this.monsters) {   // [C25]
       // [C65] a shown rear view also draws the monsters behind: no frustum culling / LOD by the world camera meanwhile
       // (MonstersView: camera null = all monsters, full detail). Next step: MonstersView takes both cameras.
       this.monsters.update(dt, alpha, this.rear?.shown ? null : this.camera, frozen);
       this.defenseScene.update(dt, frozen);
     }
+    if (this.buildControl) {   // [C76] hologram / context target from the own eye (not as a spectator or from the overview)
+      if (this.spectate < 0 && !this.overview) this.buildControl.aim(_eye.x, _eye.y, _eye.z, torsoYaw, aim.pitch);
+      else this.buildControl.clearAim();
+      this.buildPreview.update(alpha);
+    }
+    this.structures?.update(dt, frozen);
+    this.crystals?.update(dt, frozen);
     this.bunkerView?.update(dt);   // [C68] lift platforms, barrier shimmer / flashes
+    this.#updateMapMarkers(dt);    // [C79] first countdown: portal columns, path arrows, ring round the building
+    this.mission?.update(dt, this.camera);   // [C92] campaign objective column / ring; [C98 QA2] fades around the camera
+    this.dust?.update(dt, this.camera);   // [C99] storm dust round the camera (the weather blows on while the round waits)
     this.effects.update(dt, alpha);
     // [C20] nothing to lock as a spectator ([C25] nor from the building overview)
-    if (this.spectate >= 0 || this.overview) for (const mk of this.markers) mk.on = false;
-    else this.updateMarkers(dt, alpha);
+    if (this.spectate >= 0 || this.overview) { for (const mk of this.markers) mk.on = false; this.#clearVehicleMarkers(); }
+    else { this.updateMarkers(dt, alpha); this.updateVehicleMarkers(dt, alpha); }   // [C95] vehicle brackets
+    if (this.nameplates) this.updateNameplates(dt, alpha);   // [C82] co-op name tags (spectating too)
     if (this.console.visible) {   // [C32] mask console's missile lights (ready missiles, else weapon arms ready)
       this.console.setMissiles(missileReadout(this.sim.player, this.missiles).ready);
     }
@@ -901,6 +1435,7 @@ export class ArenaView {
       if (ws > 0 && arm.swingTimer >= 0) arms.setWindup(arm.mount.index, 1 - arm.swingTimer / ws);
     }
     arms.update(dt, this.armMotion);
+    this.#ownShotFx();   // [C88 QA] after the pose: the flash at the barrel of this frame
     if (p.armsBreak === true) {   // [C60] a broken arm sparks now and then (only while the own mech lives)
       for (let i = 0; i < arms.arms.length; i++) {
         if (p.alive && arms.brokenSpark(i, dt, _v)) this.effects.burst(_v.x, _v.y, _v.z, COCKPIT_ARMS.broken.sparks);
@@ -908,6 +1443,7 @@ export class ArenaView {
     }
 
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
+    _eye.y += p.alt;   // [C86] the sim's muzzle eye (aim.js) stands at the mech's height over the ground too
     const off = this.muzzleOffsets;
     for (let i = 0; i < arms.arms.length; i++) {
       const mt = mounts[i];
@@ -1011,10 +1547,14 @@ export class ArenaView {
   /** Draws the current state again without advancing anything (paused, resized) */
   draw() {
     const r = this.renderer;
+    this.effects.weaponFx.compile(r, this.camera);   // [C88 review D5] once after the effect models loaded
+    this.mechs.compileHidden(r, this.camera);        // [C95 QA] mechs / vehicles spawned later: no stall at the spawn
+    this.vehicles?.compile(r, this.camera);
+    this.aircraft?.compile(r, this.camera);   // [C97]
     r.autoClear = false;
     r.clear();
     // [C39] a fully closed shutter in the own cockpit: no map behind it (only the cockpit on the dark veil)
-    const veil = this.frame.shutter >= 1 && this.spectate < 0 && !this.overview;
+    const veil = this.frame.shutter >= 1 && this.#frameShown();   // [C79] flyover, [C92] cutscene, [C94] on foot: the world
     if (veil) {   // [C64] no curve behind a closed shutter
       this.#veilWorld();
       r.render(this.scene, this.camera);
@@ -1028,8 +1568,8 @@ export class ArenaView {
     // (+ frame), before the arms / console; render target null here. Not shown: spectator, overview, shutter not fully open,
     // own mech destroyed (the frame hides; becoming active again takes a fresh pass).
     // [C65 QA] only with the shutter fully open (like the arms): the HUD with the frame is hidden while it moves
-    if (this.rear) this.rear.draw(this.frame.shutter <= 0 && this.spectate < 0 && !this.overview && (this.sim.player.alive || this.sim.player.arriving > 0));   // [C67] riding up
-    if (this.spectate >= 0 || this.overview) return;   // [C20] spectator ([C25] overview): the world only
+    if (this.rear) this.rear.draw(this.frame.shutter <= 0 && this.#frameShown() && (this.sim.player.alive || this.sim.player.arriving > 0));   // [C67] riding up, [C94] not on foot
+    if (!this.#frameShown()) return;   // [C20] spectator ([C25] overview, [C79] flyover, [C92] cutscene, [C94] on foot): the world only
     // the arms over the world (never cut by walls); hidden behind a closing viewport shutter. [C17] Own camera: same
     // pose / fov, near plane close to the eye (the forearm comes ~0.14 m in front of it)
     // [C72] the opaque helmet covers them: its stencil mask (world camera, exactly where the frame was drawn) before the
@@ -1132,6 +1672,22 @@ export class ArenaView {
     this.mechs.dispose();
     this.monsters?.dispose();      // [C25] before the effects they feed
     this.defenseScene?.dispose();
+    this.mapMarkers?.dispose();    // [C79]
+    this.mapMarkers = null;
+    this.mission?.dispose();       // [C92]
+    this.dust?.dispose();          // [C99]
+    this.dust = null;
+    this.mission = null;
+    this.vehicles?.dispose();      // [C95] before the effects it feeds
+    this.vehicles = null;
+    this.aircraft?.dispose();      // [C97]
+    this.aircraft = null;
+    this.structures?.dispose();    // [C76]
+    this.crystals?.dispose();
+    this.buildPreview?.dispose();
+    this.structures = null;
+    this.crystals = null;
+    this.buildPreview = null;
     this.monsters = null;
     this.defenseScene = null;
     this.effects.dispose();

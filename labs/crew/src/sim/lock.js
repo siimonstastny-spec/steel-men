@@ -7,6 +7,7 @@
 // Lock parameters come from the first working arm whose weapon can lock (balance weapon lockTime > 0).
 // Block C24: a press also picks monsters of the Defense mode (their centre); then lockTarget = MONSTER_LOCK + monster id
 // (monsterRef.js; never equal to a mech index), and a fired missile homes on that monster.
+// Block C95: likewise campaign vehicles (lockTarget = VEHICLE_LOCK + vehicle index, their aimY over their ground).
 // Events (b = mech, a = target mech index): LOCK_START, LOCK_ACQUIRED, LOCK_LOST, LOCK_FAILED (a = -1, nothing to lock).
 
 import { EV } from './events.js';
@@ -14,8 +15,9 @@ import { castSegment } from './raycast.js';
 import { TEAM } from './world.js';
 import { aimDirection, eyePosition } from './aim.js';
 import { groundAt } from './barriers.js';   // [C68]
-import { MONSTER_LOCK, isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from './monsterRef.js';
+import { MONSTER_LOCK, isMonsterRef, monsterIdOf, monsterSlot, monsterAimY, VEHICLE_LOCK, isVehicleRef, vehicleOfRef } from './monsterRef.js';
 import { pilotOf } from './pilot.js';   // block C16
+import { mayTarget } from './sides.js';   // [C92] campaign sides
 
 export const LOCK = Object.freeze({ NONE: 0, SEARCH: 1, LOCKED: 2 });
 
@@ -36,7 +38,9 @@ export function lockWeapon(p) {
  * range or hidden behind the static world. Uses the eye / aim direction scratch filled by the caller.
  */
 function lockCos(sim, t, range, hit) {
-  return lockCosAt(sim, t.x, t.def.aimY + groundAt(sim.world.arena, t.x, t.z), t.z, range, hit);   // [C68] core on the bunker floor / ramp
+  if (t.cloaked === true && t.revealed !== true) return -2;   // [C86] a cloaked mech (activeAbilities.js hiddenFrom) cannot be locked
+  // [C68] core on the bunker floor / ramp; [C86] + its height over it (a jump, a roof)
+  return lockCosAt(sim, t.x, t.def.aimY + groundAt(sim.world.arena, t.x, t.z) + t.alt, t.z, range, hit);
 }
 
 /** lockCos for a point (block C24: a monster's centre) */
@@ -51,6 +55,7 @@ function lockCosAt(sim, tx, ty, tz, range, hit) {
 function prepareAim(sim, p) {
   const torsoYaw = p.legYaw + p.twist;
   eyePosition(p.x, p.z, torsoYaw, sim.rules.mech, _eye, sim.world.arena);   // [C68] eye on the bunker floor / ramp
+  _eye.y += p.alt;   // [C86] height over the ground (a jump, a roof)
   aimDirection(torsoYaw, p.pitch, _dir);
 }
 
@@ -85,14 +90,14 @@ export function stepLock(sim, p, cmd, dt) {
     prepareAim(sim, p);
     let pick = -1;
     const mechs = sim.mechs;
-    if (want >= 0 && want < mechs.length && mechs[want].alive && mechs[want].team !== p.team
+    if (want >= 0 && want < mechs.length && mechs[want].alive && mechs[want].team !== p.team && mayTarget(p, mechs[want])   // [C92]
       && lockCos(sim, mechs[want], w.lockRange, hit) >= w.lockKeepCos) {
       pick = want;
     } else {
       let best = w.lockCos;
       for (let i = 0; i < mechs.length; i++) {
         const o = mechs[i];
-        if (!o.alive || o.team === p.team) continue;
+        if (!o.alive || o.team === p.team || !mayTarget(p, o)) continue;   // [C92] protected / neutral / offstage units
         const c = lockCos(sim, o, w.lockRange, hit);
         if (c >= best) { best = c; pick = i; }
       }
@@ -105,6 +110,17 @@ export function stepLock(sim, p, cmd, dt) {
           if (!o.alive) continue;
           const c = lockCosAt(sim, o.x, monsterAimY(sim, o), o.z, w.lockRange, hit);
           if (c >= best) { best = c; pick = MONSTER_LOCK + o.id; }
+        }
+      }
+      // [C95] campaign vehicles lock like mechs (target = VEHICLE_LOCK + index, monsterRef.js), aimed at their aimY
+      const veh = sim.vehicles;
+      if (veh) {
+        const list = veh.list;
+        for (let i = 0; i < list.length; i++) {
+          const o = list[i];
+          if (!o.alive || o.team === p.team || !mayTarget(p, o)) continue;   // offstage / protected / neutral
+          const c = lockCosAt(sim, o.x, o.y + o.def.aimY, o.z, w.lockRange, hit);
+          if (c >= best) { best = c; pick = VEHICLE_LOCK + i; }
         }
       }
     }
@@ -124,6 +140,10 @@ export function stepLock(sim, p, cmd, dt) {
     alive = slot >= 0;
     const o = alive ? sim.monsters.list[slot] : null;
     c = alive ? lockCosAt(sim, o.x, monsterAimY(sim, o), o.z, w.lockRange, hit) : -2;
+  } else if (isVehicleRef(p.lockTarget)) {   // [C95] a campaign vehicle (wrecked = lost)
+    const o = vehicleOfRef(sim, p.lockTarget);
+    alive = !!o && o.alive && !o.offstage;
+    c = alive ? lockCosAt(sim, o.x, o.y + o.def.aimY, o.z, w.lockRange, hit) : -2;
   } else {
     const t = sim.mechs[p.lockTarget];
     alive = t.alive;

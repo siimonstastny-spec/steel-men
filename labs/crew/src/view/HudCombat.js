@@ -5,12 +5,28 @@
 //   - damage direction: arcs around the crosshair pointing to where hits came from (turn with the view)
 //   - enemy markers: a bracket + distance over every mech in sight (projected by ArenaView.updateMarkers); the lock
 //     target's marker shows the lock state, markerAt() finds a tapped marker (block C4 tap-to-lock)
+//   - [C82] co-op: the other humans' pilot names over their mechs (setNameplates; anchors by ArenaView.updateNameplates);
+//     not markers, so markerAt() never finds them (no tap-to-lock on allies)
 // DOM is written only when a shown value changes (rounded), never per frame for idle elements.
 
 import { angleDiff, yawOf } from '../sim/math.js';
-import { EV } from '../sim/events.js';
+import { EV, EV_FLAG, SURFACE } from '../sim/events.js';   // [C85] SURFACE: STUNNED of the own mech
 import { el } from './dom.js';
 import { isArmBroken, PART_STATE_BROKEN } from './armState.js';   // [C60] Defense: broken arm != shot off
+import { AUX_KIND, AUX_SLOTS, AUX_STATUS } from '../sim/auxWeapons.js';   // [C85] torso / legs slot readout
+import { auxReadout, activeReadout } from './cockpit/hudValues.js';
+import { AUX_HUD } from '../config.js';
+import { ACT_STATUS } from '../sim/activeAbilities.js';   // [C86] active abilities on the slot rows
+import { ACTIVE_HUD } from '../config.js';   // [C86] active abilities: HUD keys
+import { VEHICLE_HUD } from '../config.js';   // [C95] vehicle brackets
+import { AIRCRAFT_HUD } from '../config.js';   // [C97] aircraft brackets (src/config/aircraft.js)
+import { VEHICLE_LOCK } from '../sim/monsterRef.js';   // [C95] a locked vehicle's bracket
+
+// [C85] i18n key parts of the slot readout: AUX_KIND -> arena.aux.kind.<key>, AUX_STATUS -> arena.aux.status.<key>
+const AUX_KIND_KEYS = Object.freeze(['shot', 'missile', 'shell', 'ray', 'area']);
+const AUX_STATUS_KEYS = Object.freeze(['none', 'ready', 'firing', 'cooldown', 'empty', 'busy', 'broken', 'stop', 'arc']);
+const AUX_READY_CLASS = 'smc-aux-ready';   // the row while the slot is ready (arenaStyles.js)
+const AUX_DIM_CLASS = 'smc-aux-dim';       // ... while it is not (opacity AUX_HUD.dimOpacity)
 
 const RAD_TO_DEG = 180 / Math.PI;
 const PART_STATE = ['smc-p-ok', 'smc-p-dmg', 'smc-p-crit', 'smc-p-dead', 'smc-p-broken'];   // [C60] 4 = broken arm (PART_STATE_BROKEN)
@@ -25,8 +41,10 @@ export class HudCombat {
    * @param {(key: string, params?: object) => string} t
    * @param {object} sim          ArenaSim
    * @param {object} cfg          ARENA_HUD
+   * @param {HTMLElement} [auxPanel]  [C85 QA fix] where the torso / legs slot rows go (Hud: .smc-aux in the crosshair
+   *                                  group; the schematic panel is hidden since C10)
    */
-  constructor(panel, cross, root, t, sim, cfg) {
+  constructor(panel, cross, root, t, sim, cfg, auxPanel = panel) {
     this.t = t;
     this.sim = sim;
     this.cfg = cfg;
@@ -59,12 +77,72 @@ export class HudCombat {
     }
     this.nextArc = 0;
     this.mechHeight = sim.rules.mech.height;
-    this.markers = sim.mechs.map(() => {
+    // [C97] a neutral side's mech (sides.js m.neutral: campaign civilians / gangs) gets the neutral bracket colour of the
+    // vehicles (VEHICLE_HUD.colors.neutral) instead of the enemy one; a lock state's class colour wins while locked
+    this.markers = sim.mechs.map((m) => {
       const box = el('div', 'smc-marker', root);
       const dist = el('div', 'smc-marker-dist', box, '');
-      return { box, dist, on: false, x: 1e9, y: 1e9, size: -1, d: -1, lock: 0 };
+      const neutral = m.neutral === true ? VEHICLE_HUD.colors.neutral : '';
+      if (neutral) box.style.borderColor = neutral;
+      return { box, dist, on: false, x: 1e9, y: 1e9, size: -1, d: -1, lock: 0, neutral };
     });
+    // [C95] campaign vehicles: a bracket per vehicle in its side's colour (ArenaView markers.vehicles; no lock, no tap)
+    const vh = VEHICLE_HUD;
+    this.vehMarkers = (sim.vehicles?.list ?? []).map((veh) => {
+      const box = el('div', 'smc-marker', root);
+      if (veh.air) box.style.borderRadius = AIRCRAFT_HUD.markerRadius;   // [C97] an aircraft: a round bracket
+      const dist = el('div', 'smc-marker-dist', box, '');
+      return { box, dist, on: false, x: 1e9, y: 1e9, size: -1, d: -1, side: '', lock: 0 };
+    });
+    this.vehHud = vh;
+    // [C82] co-op pilot name tags (setNameplates): per mech index, the element made on the first name, then reused
+    this.root = root;
+    this.tags = sim.mechs.map(() => ({ el: null, text: null, name: '', on: false, x: 1e9, y: 1e9 }));
+    // [C85] torso / legs slot rows ([C85 QA fix] in auxPanel, under the crosshair): "<slot>: <kind> · <ammo> · <status>",
+    // shown while the slot holds a weapon; text only when a shown value changes
+    this.auxRead = { weapon: null, status: 0, ammo: 0, maxAmmo: 0, cooldown: 0 };
+    // [C86] a slot without a weapon shows its active ability: "<slot>: <ability> · <status / time>"
+    this.actRead = { ability: null, kind: 0, status: 0, cooldown: 0, active: 0 };
+    this.aux = [];
+    for (let k = 0; k < AUX_SLOTS; k++) {
+      const row = el('div', `smc-aux-row ${AUX_DIM_CLASS}`, auxPanel, '');
+      row.style.display = 'none';
+      this.aux.push({ el: row, weapon: undefined, name: '', key: '', status: -1, ammo: -1, cd: -1 });
+    }
+    // [C85 fix, review defect 6] key label per slot (setAuxKeys: remapped KEYBINDINGS ability1 / ability2; '' = touch)
+    this.auxKeys = ['', ''];
+    // [C85 fix, review defect 5] howitzer: "impact in {s} s" after an own shell (AUX_FIRE c = flight time)
+    this.impactEl = el('div', 'smc-aux-impact', auxPanel, '');
+    this.impactEl.style.display = 'none';
+    this.impactTimer = 0;
+    this.impactShown = -1;
     this.reset();
+  }
+
+  /**
+   * [C82] Names shown over the mechs (index = mech index, '' / missing = none): Arena gives the other humans' pilot
+   * names in co-op, nothing elsewhere. Placed at ArenaView's markers[i].tag anchors. Call on change only (a new round).
+   */
+  setNameplates(names) {
+    const cfg = this.cfg;
+    for (let i = 0; i < this.tags.length; i++) {
+      const g = this.tags[i];
+      let name = Array.isArray(names) && typeof names[i] === 'string' ? names[i].trim() : '';
+      if (name.length > cfg.nameplateMaxChars) name = name.slice(0, cfg.nameplateMaxChars - 1) + cfg.nameplateEllipsis;
+      if (name === g.name) continue;
+      g.name = name;
+      if (name && !g.el) {   // zero-size anchor moved by transform; the scaled text hangs centred above it (CSS)
+        g.el = el('div', 'smc-nameplate', this.root);
+        g.text = el('div', 'smc-nameplate-text', g.el, '');
+      }
+      if (g.el) g.text.textContent = name;
+      if (!name && g.on) { g.on = false; g.el.classList.remove('smc-on'); }
+    }
+  }
+
+  /** [C82] Removes the name tags (the rest lives in the HUD root, removed by Hud.dispose) */
+  dispose() {
+    for (const g of this.tags) { g.el?.remove(); g.el = null; g.text = null; g.name = ''; g.on = false; }
   }
 
   reset() {
@@ -75,6 +153,24 @@ export class HudCombat {
     this.partMsg.classList.remove('smc-on', 'smc-own');
     for (const a of this.arcs) { a.timer = 0; a.op = -1; a.el.style.opacity = '0'; }
     for (const m of this.markers) { m.on = false; m.lock = 0; m.box.classList.remove('smc-on', ...LOCK_CLASS); }
+    for (const m of this.vehMarkers) { m.on = false; m.lock = 0; m.box.classList.remove('smc-on', ...LOCK_CLASS); }   // [C95]
+    for (const g of this.tags) { g.on = false; g.el?.classList.remove('smc-on'); }   // [C82] names stay (setNameplates)
+    for (const v of this.aux) { v.weapon = undefined; v.status = -1; v.ammo = -1; v.cd = -1; }   // [C85] rewritten next update
+    this.impactTimer = 0;   // [C85 fix]
+    if (this.impactShown !== -1) { this.impactShown = -1; this.impactEl.style.display = 'none'; }
+  }
+
+  /**
+   * [C85 fix, review defect 6] Labels of the torso / legs slot keys (Arena: the first bound code of KEYBINDINGS ability1
+   * / ability2 through keyLabel, '' on touch / unbound). Called every frame; the rows' names change only when a label does.
+   */
+  setAuxKeys(torso, legs) {
+    for (let k = 0; k < this.aux.length; k++) {
+      const key = (k === 0 ? torso : legs) || '';
+      if (key === this.auxKeys[k]) continue;
+      this.auxKeys[k] = key;
+      this.aux[k].weapon = undefined;   // the name is rebuilt by the next updateAux
+    }
   }
 
   /**
@@ -120,6 +216,105 @@ export class HudCombat {
       const m = sim.mechs[e.a];
       if (e.a === me) this.showMessage(this.t('arena.hud.ownPartDestroyed', { part: this.partName(m, e.b) }), true);
       else if (e.d === me) this.showMessage(this.t('arena.hud.partDestroyed', { part: this.partName(m, e.b) }), false);
+    } else if (e.type === EV.STUNNED && e.b === SURFACE.MECH && e.a === me) {   // [C85] an EMP stunned the own mech
+      this.showMessage(this.t('arena.hud.stunned', { s: Math.ceil(e.c) }), true);
+    } else if (e.type === EV.AUX_FIRE && e.b === me && e.d === AUX_KIND.SHELL && e.c > 0 && !(e.f & EV_FLAG.PREDICTED)) {
+      this.impactTimer = e.c;   // [C85 fix] own howitzer shell: count down to its landing (the newest shell)
+    }
+  }
+
+  /** [C85] Torso / legs slot rows of the own mech (DOM only when a shown value changes) */
+  updateAux(p) {
+    const rules = this.sim.world.aux;
+    const r = this.auxRead;
+    const ar = this.actRead;
+    for (let k = 0; k < this.aux.length; k++) {
+      const v = this.aux[k];
+      auxReadout(rules, p, k, r);
+      if (!r.weapon) activeReadout(this.sim.world.act, p, k, ar); else ar.ability = null;   // [C86]
+      const shown = r.weapon ?? ar.ability;
+      if (shown !== v.weapon) {
+        v.weapon = shown;
+        v.el.style.display = shown ? '' : 'none';
+        // [C85 fix] the key from the bindings ({key}); without one (touch / unbound) the text without it
+        const key = this.auxKeys[k];
+        const weapon = r.weapon ? this.t(`arena.aux.kind.${AUX_KIND_KEYS[r.weapon.behavior]}`)
+          : ar.ability ? this.t(`arena.act.kind.${ACTIVE_HUD.kindKeys[ar.kind]}`) : '';   // [C86]
+        v.name = !shown ? '' : key ? this.t(`arena.aux.slot${k}`, { key, weapon }) : this.t(`arena.aux.slot${k}NoKey`, { weapon });
+        v.status = -1;
+      }
+      if (!shown) continue;
+      if (!r.weapon) { this.#activeRow(v, ar); continue; }   // [C86]
+      const step = AUX_HUD.cooldownStep;
+      const cd = r.status === AUX_STATUS.COOLDOWN ? Math.ceil(r.cooldown / step) : 0;
+      if (r.status === v.status && r.ammo === v.ammo && cd === v.cd) continue;
+      if ((r.status === AUX_STATUS.READY) !== (v.status === AUX_STATUS.READY)) {
+        const ready = r.status === AUX_STATUS.READY;
+        v.el.classList.toggle(AUX_READY_CLASS, ready);
+        v.el.classList.toggle(AUX_DIM_CLASS, !ready);
+      }
+      v.status = r.status; v.ammo = r.ammo; v.cd = cd;
+      const status = this.t(`arena.aux.status.${AUX_STATUS_KEYS[r.status]}`, { s: cd * step });
+      v.el.textContent = this.t('arena.aux.line', { slot: v.name, ammo: r.ammo, max: r.maxAmmo, status });
+    }
+  }
+
+  /**
+   * [C86] Row of an active ability: status + the seconds of the cooldown / of the running cloak or jump (rounded to
+   * AUX_HUD.cooldownStep; DOM only when a shown value changes). i18n arena.act.line / arena.act.status.<key>.
+   */
+  #activeRow(v, ar) {
+    const step = AUX_HUD.cooldownStep;
+    const time = ar.status === ACT_STATUS.COOLDOWN ? ar.cooldown : ar.status === ACT_STATUS.ACTIVE ? ar.active : 0;
+    const cd = Math.ceil(time / step);
+    if (ar.status === v.status && cd === v.cd) return;
+    if (ar.status !== v.status) {   // ready / running = bright, else dim
+      const ready = ar.status === ACT_STATUS.READY || ar.status === ACT_STATUS.ACTIVE;
+      v.el.classList.toggle(AUX_READY_CLASS, ready);
+      v.el.classList.toggle(AUX_DIM_CLASS, !ready);
+    }
+    v.status = ar.status; v.cd = cd;
+    const status = this.t(`arena.act.status.${ACTIVE_HUD.statusKeys[ar.status]}`, { s: cd * step });
+    v.el.textContent = this.t('arena.act.line', { slot: v.name, status });
+  }
+
+  /**
+   * [C95] Vehicle brackets (ArenaView.updateVehicleMarkers: per vehicle index on / x / y / dist / pxPerM / height / side):
+   * sized from the vehicle's height, coloured by side (VEHICLE_HUD.colors, inline: no style sheet change); DOM only on change
+   */
+  #updateVehicleMarkers(list) {
+    const cfg = this.cfg;
+    const vh = this.vehHud;
+    for (let i = 0; i < this.vehMarkers.length; i++) {
+      const v = this.vehMarkers[i];
+      const mk = list ? list[i] : null;
+      const on = !!mk && mk.on;
+      if (on !== v.on) { v.on = on; v.box.classList.toggle('smc-on', on); }
+      const p = this.sim.player;   // the locked vehicle's bracket shows the lock state, as a mech marker
+      const lock = VEHICLE_LOCK + i === p.lockTarget ? p.lockState : 0;
+      if (lock !== v.lock) {
+        if (v.lock > 0) v.box.classList.remove(LOCK_CLASS[v.lock - 1]);
+        if (lock > 0) v.box.classList.add(LOCK_CLASS[lock - 1]);
+        v.lock = lock;
+        // the lock colour of the style sheet while locking / locked (the inline side colour would hide it)
+        v.box.style.borderColor = lock > 0 || !v.side ? '' : (vh.colors[v.side] ?? vh.colors.enemy);
+      }
+      if (!on) continue;
+      if (mk.side !== v.side) {
+        if (v.side) v.box.classList.remove(vh.sideClass + v.side);
+        v.side = mk.side;
+        v.box.classList.add(vh.sideClass + mk.side);
+        const color = vh.colors[mk.side] ?? vh.colors.enemy;
+        if (v.lock === 0) v.box.style.borderColor = color;
+        v.dist.style.color = color;
+      }
+      let size = mk.height * mk.pxPerM * vh.heightShare;
+      size = Math.round(Math.min(cfg.markerMaxPx, Math.max(cfg.markerMinPx, size)) / MARKER_STEP_PX) * MARKER_STEP_PX;
+      if (size !== v.size) { v.size = size; v.box.style.width = `${size}px`; v.box.style.height = `${size}px`; }
+      const x = Math.round(mk.x - size / 2), y = Math.round(mk.y - size / 2);
+      if (x !== v.x || y !== v.y) { v.x = x; v.y = y; v.box.style.transform = `translate(${x}px, ${y}px)`; }
+      const d = Math.round(mk.dist);
+      if (d !== v.d) { v.d = d; v.dist.textContent = this.t('arena.hud.distance', { m: d }); }
     }
   }
 
@@ -151,6 +346,18 @@ export class HudCombat {
         v.el.classList.add(PART_STATE[st]);
         v.state = st;
       }
+    }
+
+    this.updateAux(p);   // [C85]
+    // [C85 fix, review defect 5] own howitzer shell in flight: "impact in {s} s" in whole AUX_HUD.impactStep steps
+    if (this.impactTimer > 0) this.impactTimer = Math.max(0, this.impactTimer - dt);
+    const ist = AUX_HUD.impactStep;
+    const shown = this.impactTimer > 0 ? Math.ceil(this.impactTimer / ist) : -1;
+    if (shown !== this.impactShown) {
+      if (this.impactShown === -1) this.impactEl.style.display = '';
+      if (shown === -1) this.impactEl.style.display = 'none';
+      else this.impactEl.textContent = this.t('arena.aux.impactIn', { s: shown * ist });
+      this.impactShown = shown;
     }
 
     if (this.zoneTimer > 0) {
@@ -185,6 +392,7 @@ export class HudCombat {
       if (lock !== v.lock) {
         if (v.lock > 0) v.box.classList.remove(LOCK_CLASS[v.lock - 1]);
         if (lock > 0) v.box.classList.add(LOCK_CLASS[lock - 1]);
+        if (v.neutral) v.box.style.borderColor = lock > 0 ? '' : v.neutral;   // [C97]
         v.lock = lock;
       }
       if (!on) continue;
@@ -195,6 +403,21 @@ export class HudCombat {
       if (x !== v.x || y !== v.y) { v.x = x; v.y = y; v.box.style.transform = `translate(${x}px, ${y}px)`; }
       const d = Math.round(mk.dist);
       if (d !== v.d) { v.d = d; v.dist.textContent = this.t('arena.hud.distance', { m: d }); }
+    }
+
+    this.#updateVehicleMarkers(markers?.vehicles ?? null);   // [C95]
+
+    // [C82] co-op pilot name tags (only mechs with a name; the anchor from ArenaView.updateNameplates)
+    const step = cfg.nameplateStepPx;
+    for (let i = 0; i < this.tags.length; i++) {
+      const g = this.tags[i];
+      if (!g.el || !g.name) continue;
+      const mk = markers ? markers[i] : null;
+      const on = !!mk && mk.tag === true && mk.tagDist <= cfg.nameplateMaxDistance;
+      if (on !== g.on) { g.on = on; g.el.classList.toggle('smc-on', on); }
+      if (!on) continue;
+      const x = Math.round(mk.tagX / step) * step, y = Math.round(mk.tagY / step) * step;
+      if (x !== g.x || y !== g.y) { g.x = x; g.y = y; g.el.style.transform = `translate(${x}px, ${y}px)`; }
     }
   }
 }

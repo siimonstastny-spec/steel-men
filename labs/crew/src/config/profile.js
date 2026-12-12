@@ -8,7 +8,10 @@ import { ARENA_MENU } from './ui.js';
 
 export const PROFILE = {
   storageKey: `${STORAGE_PREFIX}profile`,
-  version: 1,
+  // 2 = [C90]: the old missions and the player tier are gone (pilot.progress.missions / .tier are dropped when a profile or a
+  // transfer code of version 1 is read; achievements of the removed missions are dropped too, ACHIEVEMENT_REMOVED_IDS).
+  // A transfer code of a newer version than this is refused (ProfileTransfer.js), an older one is migrated on import.
+  version: 2,
 };
 
 /**
@@ -25,7 +28,8 @@ export const PROFILE_TRANSFER = Object.freeze({
   encodings: Object.freeze({ deflate: '', plain: 'p' }),   // flag right after the version: 'SMC1.' compressed, 'SMC1p.' plain JSON
   compression: 'deflate-raw',                               // CompressionStream format
   checksumHexLength: 8,                                     // CRC32 as 8 lowercase hex digits
-  keys: Object.freeze(['pilots', 'cosmetics', 'achievements']),   // [C33] achievements of the device travel too
+  // [C33] achievements of the device travel too; [C91] the mercenary campaign (= CAMPAIGN_SAVE.profileKey of config/campaign.js)
+  keys: Object.freeze(['pilots', 'cosmetics', 'achievements', 'campaign']),
   backupKey: `${STORAGE_PREFIX}profileBackup`,              // the profile before the last import (restoreProfileBackup)
   maxInputLength: 120_000,                                  // longer pasted text is refused without decoding (tooLong)
   maxJsonLength: 262_144,                                   // decompressed data limit in bytes (a bigger result = corrupt)

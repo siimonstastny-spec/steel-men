@@ -32,10 +32,13 @@ export const PROC_VEHICLE = {
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const _v = new THREE.Vector3();
 
+/** True when createVehicleProc gives this resolved vehicle stats entry a procedural model (sync) */
+export const hasVehicleProc = (stats) => !!stats.procModel && proceduralEnabled() && hasProceduralUnit(stats.procModel);
+
 /** Procedural model for a resolved vehicle stats entry, or null (no procModel, models off, unknown id → GLB is used) */
 export async function createVehicleProc(stats, race, teamColor) {
   const id = stats.procModel;
-  if (!id || !proceduralEnabled() || !hasProceduralUnit(id)) return null;
+  if (!hasVehicleProc(stats)) return null;
   await loadBuildingStyles();
   const model = createProceduralUnit(id, race, teamColor);
   model?.enableBatching();

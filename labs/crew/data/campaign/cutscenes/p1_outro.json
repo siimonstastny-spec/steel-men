@@ -1,0 +1,24 @@
+{
+  "_comment": "STEEL MEN: Crew - campaign cutscene (block C94, format src/view/campaign/cutsceneData.js, docs/notes/c93-campaign-story-ui.md). P1 'Escape' outro on district7, units 'm' (arena metres): the mercenary (eye height 1.7 m) walks up to the employer's P2 mech standing on the apron east of the assembly hall (script group 'contract', x -56 z -142, facing east = +X), rises along it to the cockpit (eye ~8 m = ARENA_VIEW.eyeHeight) and ends ~5 m in front of the open cockpit looking into it (C94 QA: never inside the model - its polygons show from within); the fade-out cuts to the closed cockpit: the Arena then puts the player in that mech (outroBoot) and the closed cockpit's systems start (C39 boot). If the mech or its point in data/campaign/missions/p1.json moves, move these keys too.",
+  "version": 1,
+  "id": "p1_outro",
+  "arena": "district7",
+  "units": "m",
+  "fov": 64,
+  "fadeIn": 0.8,
+  "fadeOut": 1.0,
+  "title": "campaign.mission.p1.name",
+  "keys": [
+    { "t": 0,    "pos": [-36, 1.7, -128],   "look": [-56, 6, -142] },
+    { "t": 5,    "pos": [-44, 1.8, -134],   "look": [-56, 7.5, -142] },
+    { "t": 9,    "pos": [-49, 4.5, -139],   "look": [-56, 8, -142] },
+    { "t": 12,   "pos": [-51, 8.4, -147],   "look": [-56, 8, -142], "fov": 62 },
+    { "t": 14.5, "pos": [-49, 8.3, -144], "look": [-56, 8, -142] },
+    { "t": 16.5, "pos": [-51, 8.1, -142],   "look": [-56, 8, -142], "fov": 56 }
+  ],
+  "subtitles": [
+    { "at": 1.0,  "speaker": "merc", "key": "campaign.cutscene.p1_outro.1" },
+    { "at": 6.0,  "speaker": "merc", "key": "campaign.cutscene.p1_outro.2" },
+    { "at": 11.5, "speaker": "merc", "key": "campaign.cutscene.p1_outro.3" }
+  ]
+}

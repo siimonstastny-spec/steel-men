@@ -1,15 +1,24 @@
 // STEEL MEN: Crew - lossless encoding of the commands of human-controlled mechs (block TM2, replay layer C).
 // The simulation must get exactly the same numbers again, so values are stored as float64 (never quantised) and only
-// when they change: a record = varint tick delta | u16 mask | the changed float64 values | u8 flags (if changed).
+// when they change: a record = varint tick delta | u16 mask | the changed float64 values | varint flags (if changed).
 // Fields (bit order): throttle, turn, strafe, aimYaw, aimPitch, lockIndex, energy.shield, energy.weapons, energy.move,
-// bit 9 = flag byte (bits of FLAGS). Start state = a neutral command (createCommand), so an idle stretch costs nothing.
+// bit 9 = flag field (bits of FLAGS). Start state = a neutral command (createCommand), so an idle stretch costs nothing.
 // Ticks are 1-based: tick t = sim.tick after the step that used the command.
+//
+// Versions (TESTER.replayVersion; Replay.js reads TESTER.replayMinVersion .. replayVersion):
+//   1 (TM2)  flags = u8 of the first 6 INPUT_FLAGS
+//   2 (C85)  flags = varint, + ability1, ability2 (C85 slots) and service (C60). Flags are only ever appended: a v1
+//            flag byte is < 0x40, which is the same single byte as a varint, and the new bits read as 0 - v1 logs
+//            decode unchanged with this decoder.
+//   3 (C86)  the same encoding as 2; only the simulation set-up differs (bot active-ability sets, Replay.js activeBots).
 import { createCommand } from '../sim/mech.js';
 import { GrowBytes } from './GrowBuffer.js';
 
 export const INPUT_FIELDS = Object.freeze(['throttle', 'turn', 'strafe', 'aimYaw', 'aimPitch', 'lockIndex']);
 const ENERGY_FIELDS = Object.freeze(['shield', 'weapons', 'move']);
-export const INPUT_FLAGS = Object.freeze(['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget']);
+// append only (bit i = index i; see the versions above)
+export const INPUT_FLAGS = Object.freeze(['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget',
+  'ability1', 'ability2', 'service']);
 const NUM = INPUT_FIELDS.length + ENERGY_FIELDS.length;
 const FLAG_BIT = NUM;   // mask bit of the flag byte
 
@@ -57,7 +66,7 @@ export class InputEncoder {
       b.f64(v);
       prev[i] = v;
     }
-    if (mask & (1 << FLAG_BIT)) { b.u8(flags); this.prevFlags = flags; }
+    if (mask & (1 << FLAG_BIT)) { b.varint(flags); this.prevFlags = flags; }
     b.commit();
     this.records++;
     return energyChanged ? 3 : 1;
@@ -101,7 +110,10 @@ export class InputDecoder {
     const mask = this.bytes[p + 1] | (this.bytes[p + 2] << 8);
     let need = p + 3;
     for (let i = 0; i < NUM; i++) if (mask & (1 << i)) need += 8;
-    if (mask & (1 << FLAG_BIT)) need += 1;
+    if (mask & (1 << FLAG_BIT)) {   // varint flags (v1: one byte < 0x80, the same)
+      while (need < len && (this.bytes[need] & 0x80) !== 0) need++;
+      need += 1;
+    }
     if (need > len) { this.nextTick = Infinity; return; }
     this.nextTick = this.tick + this.#varint();
     this.pendingMask = this.bytes[this.pos] | (this.bytes[this.pos + 1] << 8);
@@ -115,7 +127,7 @@ export class InputDecoder {
       for (let k = 0; k < 8; k++) view.setUint8(k, this.bytes[this.pos++]);
       this.state[i] = view.getFloat64(0, true);
     }
-    if (mask & (1 << FLAG_BIT)) this.flags = this.bytes[this.pos++];
+    if (mask & (1 << FLAG_BIT)) this.flags = this.#varint();
     this.tick = this.nextTick;
     this.#readHeader();
   }

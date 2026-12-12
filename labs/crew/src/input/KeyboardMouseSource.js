@@ -5,11 +5,18 @@
 // Block C4: lockTarget (held + pressed latch), energy presets (edges), freeCursor (edge: releases pointer lock without
 // pausing, so the cockpit instruments can be used with the mouse; a click on the view captures it again).
 
-import { ActionState, ENERGY_PRESET_ACTIONS } from './ActionState.js';
+// [C76] building (Defense): buildMenu, buildRotate (+ the mouse wheel, one quarter turn per wheel step while the pointer
+// is captured), structureRepair (edges), structureDemolish (held); the energy preset keys also give buildSelect (their
+// order) - the build bar decides what counts (BuildControl).
+
+import { ActionState, ENERGY_PRESET_ACTIONS, BUILD_SELECT_OF_PRESET } from './ActionState.js';
 
 const MOUSE_PREFIX = 'Mouse';
 const ACTIONS = ['moveForward', 'moveBack', 'turnLeft', 'turnRight', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'pause',
-  'lockTarget', 'freeCursor', 'service', ...Object.keys(ENERGY_PRESET_ACTIONS)];   // [C60] service (held + latch)
+  'lockTarget', 'freeCursor', 'service', ...Object.keys(ENERGY_PRESET_ACTIONS),   // [C60] service (held + latch)
+  'buildMenu', 'buildRotate', 'structureRepair', 'structureDemolish',              // [C76]
+  'ready',                                                                          // [C79] first Defense countdown
+  'ability1', 'ability2'];                                                          // [C85] torso / legs slot (held + latch)
 
 export class KeyboardMouseSource {
   /**
@@ -63,6 +70,13 @@ export class KeyboardMouseSource {
       this.state.aimPitch -= e.movementY * this.radPerPx * c.mouseSensY * (c.invertY ? -1 : 1);
     };
     this.onContextMenu = (e) => { e.preventDefault(); };
+    // [C76] wheel = rotate the structure in the build bar (only while the pointer is captured: a free cursor may scroll
+    // a menu); one step per wheel event, the direction by its sign
+    this.onWheel = (e) => {
+      if (!this.enabled || !this.isLocked() || e.deltaY === 0) return;
+      e.preventDefault();
+      this.state.buildRotate += e.deltaY > 0 ? 1 : -1;
+    };
     this.onLockChange = () => {
       if (this.isLocked()) return;
       if (this.lockWanted) {
@@ -82,6 +96,7 @@ export class KeyboardMouseSource {
     document.addEventListener('mouseup', this.onMouseUp);
     document.addEventListener('mousemove', this.onMouseMove);
     element.addEventListener('contextmenu', this.onContextMenu);
+    element.addEventListener('wheel', this.onWheel, { passive: false });   // [C76]
     document.addEventListener('pointerlockchange', this.onLockChange);
   }
 
@@ -123,7 +138,16 @@ export class KeyboardMouseSource {
       else if (a === 'lockTarget') s.lockPressed = true;
       else if (a === 'service') s.servicePressed = true;   // [C60]
       else if (a === 'freeCursor') { s.freeCursor = true; this.toggleCursor(); }
-      else if (a in ENERGY_PRESET_ACTIONS) s.energyPreset = ENERGY_PRESET_ACTIONS[a];
+      else if (a in ENERGY_PRESET_ACTIONS) {
+        s.energyPreset = ENERGY_PRESET_ACTIONS[a];
+        s.buildSelect = BUILD_SELECT_OF_PRESET[s.energyPreset];   // [C76] the same key picks a type in the build bar
+      }
+      else if (a === 'buildMenu') s.buildMenu = true;              // [C76]
+      else if (a === 'buildRotate') s.buildRotate += 1;
+      else if (a === 'structureRepair') s.buildRepair = true;
+      else if (a === 'ready') s.ready = true;   // [C79]
+      else if (a === 'ability1') s.ability1Pressed = true;   // [C85]
+      else if (a === 'ability2') s.ability2Pressed = true;
     }
     this.syncHeld();
   }
@@ -162,6 +186,8 @@ export class KeyboardMouseSource {
     s.fireRight = h.fireRight > 0;
     s.lockTarget = h.lockTarget > 0;
     s.service = h.service > 0;   // [C60]
+    s.buildDemolish = h.structureDemolish > 0;   // [C76]
+    s.ability1 = h.ability1 > 0; s.ability2 = h.ability2 > 0;   // [C85]
   }
 
   setEnabled(on) {
@@ -177,6 +203,7 @@ export class KeyboardMouseSource {
     document.removeEventListener('mouseup', this.onMouseUp);
     document.removeEventListener('mousemove', this.onMouseMove);
     this.element.removeEventListener('contextmenu', this.onContextMenu);
+    this.element.removeEventListener('wheel', this.onWheel, { passive: false });   // [C76]
     document.removeEventListener('pointerlockchange', this.onLockChange);
     this.exitLock();
   }

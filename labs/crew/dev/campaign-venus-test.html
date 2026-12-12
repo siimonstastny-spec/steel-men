@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – campaign Venus missions test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8d8; }
+  </style>
+</head>
+<body>
+  <p>Block C101: the Venus chapter (missions V1–V5) and the end of the campaign. Checks: the generic boss phases
+    (src/sim/boss.js: plan, shield / rage per HP threshold, trigger bossPhase, bossShield effect, difficulty lever, HUD
+    status, the raging brain), the five scripts against the campaign data, arenas, balance and catalog, their i18n, the
+    cutscenes v1_intro / v5_outro (clean, path clear of the obstacles), choice 3 (Tesa helps in V1), choice 4 (both
+    branches: enemies in V4 / V5, bossShield on Kolar), robotic passes of V1–V5 (Kolar's phases fire), the ending (both
+    options save the ending, give npc_kowacz and unlock campaign_finale; the ending hook), determinism, forbidden APIs.
+    Open through the local server (port 8090). Nothing is saved.</p>
+  <pre id="out">running…</pre>
+  <script type="module" src="./campaign-venus-test.js"></script>
+</body>
+</html>

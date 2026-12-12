@@ -83,7 +83,10 @@ export class InputManager {
     let sprint = false, fireL = false, fireR = false, center = false, pause = false, firedL = false, firedR = false;
     let lock = false, lockPressed = false, preset = null, freeCursor = false;
     let service = false, servicePressed = false;   // [C60]
+    let ab1 = false, ab2 = false, ab1Pressed = false, ab2Pressed = false;   // [C85] torso / legs slot
     const src = this.sources;
+    a.clearBuildEdges();   // [C76] build actions of this frame (edges; buildDemolish = held by any source)
+    a.buildDemolish = false;
     this.pauseFromKeyboard = this.keyboardMouse.state.pause;   // Esc (PC) vs. the touch / gamepad pause button
     for (let i = 0; i < src.length; i++) {
       const s = src[i];
@@ -103,11 +106,15 @@ export class InputManager {
       freeCursor = freeCursor || s.freeCursor;
       service = service || s.service;
       servicePressed = servicePressed || s.servicePressed;
+      ab1 = ab1 || s.ability1; ab2 = ab2 || s.ability2;   // [C85]
+      ab1Pressed = ab1Pressed || s.ability1Pressed; ab2Pressed = ab2Pressed || s.ability2Pressed;
+      if (this.enabled) a.mergeBuild(s);   // [C76]
       s.endFrame();
       s.fireLeftPressed = false;
       s.fireRightPressed = false;
       s.lockPressed = false;
       s.servicePressed = false;
+      s.ability1Pressed = false; s.ability2Pressed = false;   // [C85]
     }
     a.moveY = clamp1(moveY);
     a.turnX = clamp1(turnX);
@@ -128,6 +135,17 @@ export class InputManager {
     // [C60] service at the building: held + pressed since the last tick (PlayerController -> cmd.service)
     a.service = this.enabled && service;
     a.servicePressed = this.enabled && (a.servicePressed || servicePressed);
+    // [C85] torso / legs slot (Q / E): held + pressed since the last tick (Arena -> cmd.ability1 / ability2)
+    a.ability1 = this.enabled && ab1;
+    a.ability2 = this.enabled && ab2;
+    a.ability1Pressed = this.enabled && (a.ability1Pressed || ab1Pressed);
+    a.ability2Pressed = this.enabled && (a.ability2Pressed || ab2Pressed);
+  }
+
+  /** [C85] Torso (k = 0, Q) / legs (k = 1, E) slot for the coming tick: held, or pressed since the last tick */
+  abilityForTick(k) {
+    const a = this.actions;
+    return k === 0 ? a.ability1 || a.ability1Pressed : a.ability2 || a.ability2Pressed;
   }
 
   /** Fire for the coming tick */
@@ -141,6 +159,7 @@ export class InputManager {
     this.actions.fireRightPressed = false;
     this.actions.lockPressed = false;
     this.actions.servicePressed = false;   // [C60]
+    this.actions.ability1Pressed = false; this.actions.ability2Pressed = false;   // [C85]
   }
 
   endFrame() { this.actions.endFrame(); }
@@ -158,6 +177,8 @@ export class InputManager {
       a.fireLeftPressed = false; a.fireRightPressed = false;
       a.lockTarget = false; a.lockPressed = false;
       a.service = false; a.servicePressed = false;   // [C60]
+      a.ability1 = false; a.ability2 = false; a.ability1Pressed = false; a.ability2Pressed = false;   // [C85]
+      a.clearBuildEdges(); a.buildDemolish = false;   // [C76]
     }
   }
 

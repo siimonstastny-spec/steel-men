@@ -4,10 +4,10 @@
 // targetsDestroyed), the pilot's XP from the profile (block C14) - both are passed in, nothing is changed here.
 //
 //   const { data, problems } = cleanProgression(rawJson, catalog);   // catalog optional: unknown part ids -> problems
-//   const xp = computeXp(data, { stats, success, firstClear, difficulty });   // -> { total, lines: [{ key, count, xp }] }
+//   const xp = computeXp(data, { stats, success, difficulty });   // -> { total, lines: [{ key, count, xp }] }
 //   levelFromXp(data, pilot.xp)               // -> { level, xpInLevel, xpForNext, maxed }
 //   pointsForLevel(level)                     // skill points of a level (block C16): level - 1
-//   levelGate(data, 'Armor.legs', 'Y')        // -> 3 (pilot level needed to BUY the part) | null = the tier rule
+//   levelGate(data, 'Armor.legs', 'Y')        // -> 3 (pilot level needed to BUY the part) | null = not listed (level 1)
 //   applyXp(data, pilot.xp, xp.total)         // -> { xp, before, after, levelsGained, pointsGained }
 //   unlocksBetween(data, faction, 4, 6, catalog)   // part ids whose level gate is 5..6, for the faction
 import {
@@ -17,7 +17,7 @@ import { availableTo } from '../loadout/catalog.js';
 import { PROGRESS_LIMITS } from '../config/loadout.js';   // [C22] credits cap
 import { cleanSkillData } from './skillData.js';           // [C16] skills + respecCost
 
-/** [C22] Keys of progression.json roundCredits (outcome of a round outside a mission) */
+/** [C22] Keys of progression.json roundCredits (outcome of a Solo / Multiplayer round) */
 export const ROUND_CREDIT_KEYS = Object.freeze(['win', 'loss']);
 
 const L = PROGRESSION_LIMITS;
@@ -27,7 +27,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 /** A count from the statistics: a non-negative integer, garbage = 0 */
 const count = (v) => (isNum(v) && v > 0 ? Math.floor(v) : 0);
 /** Every XP key of progression.json in summary order */
-const XP_KEYS = Object.freeze([...XP_STAT_SOURCES.map((s) => s.key), XP_OUTCOME_KEYS.win, XP_OUTCOME_KEYS.firstClear]);
+const XP_KEYS = Object.freeze([...XP_STAT_SOURCES.map((s) => s.key), ...Object.values(XP_OUTCOME_KEYS)]);
 
 // ---------------------------------------------------------------------------------------------------------------- cleaning
 
@@ -97,7 +97,7 @@ function cleanUnlocks(raw, maxLevel, catalog, problems) {
         if (lv !== null) map[faction] = lv;
       }
       if (Object.keys(map).length > 0) unlocks[id] = Object.freeze(map);
-      else problems.push(`progression: levelUnlocks ${id}: empty map (tier rule)`);
+      else problems.push(`progression: levelUnlocks ${id}: empty map (no level: buyable from level 1)`);
       continue;
     }
     const lv = gateValue(v, id, maxLevel, problems);
@@ -106,10 +106,10 @@ function cleanUnlocks(raw, maxLevel, catalog, problems) {
   return unlocks;
 }
 
-/** [C22] Credits of a round outside a mission: { win, loss } whole credits 0..maxCredits; broken = 0 (no credits) + a problem */
+/** [C22] Credits of a Solo / Multiplayer round: { win, loss } whole credits 0..maxCredits; broken = 0 (no credits) + a problem */
 function cleanRoundCredits(raw, problems) {
   const r = isObj(raw) ? raw : {};
-  if (!isObj(raw)) problems.push('progression: roundCredits missing (no credits for rounds outside missions)');
+  if (!isObj(raw)) problems.push('progression: roundCredits missing (no credits for rounds)');
   const out = {};
   for (const key of ROUND_CREDIT_KEYS) {
     const v = r[key];
@@ -158,12 +158,11 @@ export function difficultyMultiplier(data, difficulty) {
 
 /**
  * XP of one finished round (changes nothing). stats = the player's round statistics (garbage = 0); success = the round was
- * won / the mission goal reached; firstClear = the mission was completed for the first time (counts only with success);
- * difficulty = balance.ai.difficulty id (null = defaultDifficulty, e.g. network games). XP is never negative: a lost round
+ * won ([C90] the mission firstClear bonus is gone); difficulty = balance.ai.difficulty id (null = defaultDifficulty, e.g. network games). XP is never negative: a lost round
  * keeps its part / kill / target XP. Each line is rounded on its own; total = the sum of the lines.
  * @returns {{ total: number, multiplier: number, lines: Array<{ key: string, count: number, xp: number }> }}  only lines with XP
  */
-export function computeXp(data, { stats = null, success = false, firstClear = false, difficulty = null } = {}) {
+export function computeXp(data, { stats = null, success = false, difficulty = null } = {}) {
   const s = isObj(stats) ? stats : {};
   const mult = difficultyMultiplier(data, difficulty);
   const lines = [];
@@ -177,10 +176,7 @@ export function computeXp(data, { stats = null, success = false, firstClear = fa
     total += xp;
   };
   for (const src of XP_STAT_SOURCES) add(src.key, count(s[src.stat]));
-  if (success === true) {
-    add(XP_OUTCOME_KEYS.win, 1);
-    if (firstClear === true) add(XP_OUTCOME_KEYS.firstClear, 1);
-  }
+  if (success === true) add(XP_OUTCOME_KEYS.win, 1);
   return { total, multiplier: mult, lines };
 }
 
@@ -233,8 +229,9 @@ export function applyXp(data, oldXp, gained) {
 // ---------------------------------------------------------------------------------------------------------------- unlocks
 
 /**
- * Pilot level needed to BUY a part (block C15), or null = the part is not in levelUnlocks (the tier rule applies).
- * A map without the faction: its highest value (like catalog tierFor).
+ * Pilot level needed to BUY a part (block C15), or null = the part is not in levelUnlocks ([C90] no gate: buyable from level 1;
+ * every part outside the start kit should be listed - dev/progression-test.html checks it). A map without the faction: its
+ * highest value (like catalog tierFor).
  */
 export function levelGate(data, partId, faction) {
   const v = typeof partId === 'string' ? data.levelUnlocks[partId] : undefined;
@@ -244,7 +241,7 @@ export function levelGate(data, partId, faction) {
   return Math.max(...Object.values(v));
 }
 
-/** Is the part's level gate (if any) met by a pilot level? Parts without a gate: true (the tier decides) */
+/** Is the part's level gate (if any) met by a pilot level? Parts without a gate: true */
 export const levelGateMet = (data, partId, faction, level) => {
   const gate = levelGate(data, partId, faction);
   return gate === null || (Number.isInteger(level) && level >= gate);

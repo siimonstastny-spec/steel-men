@@ -110,23 +110,27 @@ export class Crew extends THREE.Group {
     this.stats = this.#squadStats();
     this.behaviour ??= getStats().rules.crew.defaultBehaviour;
     const n = this.stats.squadSize;
-    // [B5] Procedural figures (visual only): one GLB is still loaded – it alone gives bodyHeight / aimHeight below,
-    // so the simulation is the same with procedural models on or off
+    // [models-cleanup] bodyHeight / aimHeight come from data (stats crew.simBody, measured from the old GLB figure), so
+    // the simulation is the same whatever draws the figures. The old GLB (stats.model) is loaded only when it is drawn
+    // (own models off), or as the measurement fallback without simBody.
     // [glb-deploy] approved GLB figures first (same member API as the procedural ones), else procedural, else the old GLB
     const glbCrew = await prepareGlbCrew(this.race, this.stats);
     const heroFigure = this.hero ? await prepareHeroFigure(this.hero.model) : null; // [HM4] null = ordinary crew figure
     const procOn = !!glbCrew || !!heroFigure || hasProcCrew(this.race);
     if (procOn && !glbCrew && !heroFigure) await loadBuildingStyles();
+    const simBody = this.stats.simBody;
+    const dataHeight = simBody ? (simBody.byRace?.[this.race]?.bodyHeight ?? simBody.bodyHeight) : null;
+    const glbCount = procOn ? (dataHeight === null ? 1 : 0) : n;
     const [animSource, ...objects] = await Promise.all([
-      loadGltf(this.stats.animationSource),
-      ...Array.from({ length: procOn ? 1 : n }, () => loadModel(this.stats.model)),
+      procOn ? null : loadGltf(this.stats.animationSource),
+      ...Array.from({ length: glbCount }, () => loadModel(this.stats.model)),
     ]);
     this.maxHp = this.hp = this.stats.hp;
     this.rank = rankFor(this.xp);
 
     const offsets = formation(n, this.stats.formationSpacing);
     for (const object of objects) object.scale.setScalar(this.stats.modelScale ?? 1);
-    const lift = this.#groundOffset(objects[0]);
+    const lift = procOn ? 0 : this.#groundOffset(objects[0]);
     if (procOn) {
       const color = TEAMS[this.team].color;
       for (let i = 0; i < n; i++) {
@@ -163,8 +167,11 @@ export class Crew extends THREE.Group {
     this.refreshTeamColor();
 
     this.#createSelectionRing(offsets);
-    const box = new THREE.Box3().setFromObject(objects[0]);
-    this.bodyHeight = box.max.y - box.min.y; // body height for 3D splash / pellet hits
+    if (dataHeight !== null) this.bodyHeight = dataHeight; // body height for 3D splash / pellet hits
+    else {
+      const box = new THREE.Box3().setFromObject(objects[0]);
+      this.bodyHeight = box.max.y - box.min.y;
+    }
     this.aimHeight = this.bodyHeight * CREW.aimHeightFactor;
     return this;
   }

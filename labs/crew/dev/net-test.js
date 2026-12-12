@@ -27,6 +27,12 @@ import { loadLoadoutData } from '../src/loadout/data.js';
 import { PacketWriter, PacketReader, angleToI16, i16ToAngle } from '../src/net/packet.js';
 import { CommandHistory, EventHistory, createCommandPacket, createSnapshot, decodeCommands, decodeSnapshot,
   encodeCommands, createPacketWriter, encodeProbe, isProbePacket, PACKET, createNetCommand } from '../src/net/protocol.js';
+import { copyCommand, quantizeCommand, crystalsDue, CRYSTAL_SNAP_SECONDS, statsDue } from '../src/net/protocol.js';           // [C74], [C78]
+import { ArenaSim } from '../src/sim/ArenaSim.js';                                            // [C74] client mirror sim
+import { mirrorCrystals, dropCrystal } from '../src/sim/crystals.js';               // [C74]
+import { mirrorStructures, BUILD_OP, WORK } from '../src/sim/structures.js';                  // [C74]
+import { mirrorUpgrades, upgradeLevel } from '../src/sim/upgrades.js';                         // [C78]
+import { pilotOf, upgradeCooling, upgradeShotHeat } from '../src/sim/pilot.js';                               // [C78]
 import { LinkProbe } from '../src/net/LinkProbe.js';
 import { ClientLinkWatch, LINK, LINK_TEXT, hostLinkNotices } from '../src/net/LinkWatch.js';
 import { NET_SESSION, NET_DEBUG, NET_QUANT, NET_LOBBY, NET_PREDICT, NET_LINK, NET_LIMITS } from '../src/config/net.js';
@@ -35,6 +41,7 @@ import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, yawOf } from '../src/sim/math.js';
 import { EV } from '../src/sim/events.js';
 import { portalCount } from '../src/sim/defense.js';   // [C24] portals open at wave 1
+import { mirrorDefenseLift } from '../src/sim/defenseLift.js';   // [C75] lift of the defenders' bunker
 import { clearCommand } from '../src/sim/mech.js';
 import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_RULES, ARENA_SPAWN } from '../src/config.js';
 
@@ -55,6 +62,18 @@ const RAISE_TICK_EPS = 1e-6;     // as mech.js RAISE_SNAP: a raise of exactly n 
 const REFILL_TEST = Object.freeze({ ticks: 240, holdFrom: 10, holdTo: 25 });
 // [C60] service: the service button held over [pressFrom, pressTo) while the mech pushes forward and fires, until ticks
 const SERVICE_TEST = Object.freeze({ ticks: 150, pressFrom: 10, pressTo: 14 });
+// [C74] Defense bandwidth with the build part: crystals lying in a fight (worst case), the limit (coordinator: ~11 KB/s)
+const DEF_BAND = Object.freeze({ crystals: 40, totalKB: 11 });
+// [C78] protocol v18: one mech's Defense round stats (u16 kills, u8 boss kills, u32 damage, f32 xp, f32 credits, u16 deaths,
+// u16 melee kills)
+const DEF_STATS_BYTES = 19;
+// [C74] building over the wire: c1's mech at (0, 80) facing -Z builds a wall 8 m ahead (fire held: no shot), builds a
+// second one and walks off (interrupt + refund), walks into the first one (collision), demolishes it; snapshots reach
+// the client LAG ticks late (the predictor replays), the decoded build part goes into a mirror simulation
+const BUILD_TEST = Object.freeze({ ticks: 220, lag: 3, at: { x: 0, z: 80 }, wall1: { x: 0, z: 72 }, wall2: { x: 6, z: 72 },
+  posTolCm: 2, build1: 6, build1Off: 8, fireTicks: 50, build2: 90, build2Off: 92, move: 100, stop: 140, demolish: 185, demolishOff: 187 });
+// demolish only once the mech stands still: pressed against the wall it keeps its leg speed (collision does not brake it),
+// so a wall removed at once lets it go on on the host one round trip before the client sees the removal (not predicted)
 
 const out = document.getElementById('out');
 const lines = [];
@@ -1131,16 +1150,21 @@ function compareDefense(sim, snap, me) {
   const errs = [];
   const d = snap.defense, sd = sim.defense, core = sim.core, pool = sim.monsters;
   if (!d.present) return ['no defense section'];
+  if (d.statsAll !== statsDue(sim)) errs.push(`stats all ${d.statsAll} vs statsDue ${statsDue(sim)}`);   // [C78] v18
   if (d.wave !== sd.wave || d.active !== (sd.phase === 'active') || !near(d.timer, sd.timer, 0.0011) || d.toSpawn !== sd.toSpawn
     || d.bossToSpawn !== sd.bossToSpawn || d.waveTotal !== sd.waveTotal || d.spawned !== sd.spawned || d.killed !== sd.killed
     || d.killedTotal !== sd.killedTotal || d.alive !== sd.alive || d.bossAlive !== sd.bossAlive) errs.push('wave state');
   if (d.openPortals !== sd.openPortals || d.openMask !== sd.openMask) errs.push(`portals ${d.openMask} vs ${sd.openMask}`);   // [C24]
+  if (d.readyMask !== sd.readyMask || d.readyHumans !== sd.readyHumans) errs.push(`ready ${d.readyMask}/${d.readyHumans}`);   // [C79] v19
   if (!near(d.coreHp, core.hp, 0.01) || d.coreAlive !== core.alive || d.coreDestroyedTick !== core.destroyedTick
     || (core.hitTick >= 0 && sim.tick - core.hitTick < 255 && d.coreHitTick !== core.hitTick)) errs.push('building');
   for (let i = 0; i < sim.mechs.length; i++) {
     const t = sd.respawnTick[i];
     if (d.respawnTick[i] !== (t < 0 ? -1 : t)) errs.push(`respawn ${i}`);
     const s = sim.mechs[i].stats, q = d.mech[i];
+    // [C78] protocol v18: every mech's stats only when statsDue, the recipient's always
+    if (q.statsPresent !== (d.statsAll || i === me)) errs.push(`mech ${i} stats present ${q.statsPresent}`);
+    if (!q.statsPresent) continue;
     if (q.monsterKills !== s.monsterKills || q.bossKills !== s.bossKills || q.deaths !== s.deaths
       || !near(q.monsterDamage, s.monsterDamage, 0.51) || !near(q.monsterXp, s.monsterXp, 0.01) || !near(q.monsterCredits, s.monsterCredits, 0.01)) {
       errs.push(`mech ${i} monster stats`);
@@ -1174,19 +1198,25 @@ function testDefenseCodec() {
   const r = new PacketReader();
   const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
   let peak = 0, peakBytes = 0, peakDefBytes = 0, firstActive = 0, firstDefBytes = 0, spawnIdOk = false, idEvents = 0;
+  let peakDue = false, firstDue = false;   // [C78] v18: did that snapshot carry every mech's round stats (statsDue)?
   for (let i = 0; i < maxTicks; i++) {
     host.update(host.dt);
     const active = host.sim.monsters.active;
     if (active > peak) {
       if (!host.encodeFor('c1')) continue;
+      // [C74] the build part (points, structures, crystals) is measured on its own below: here monsters only
+      const st74 = host.sim.structures;
+      host.sim.structures = null;
+      host.encodeFor('c1');
+      host.sim.structures = st74;
       const withDef = host.writer.pos;   // exact length (the finished view is padded)
       const def = host.sim.defense;
       host.sim.defense = null;   // the same snapshot without the Defense section: the section's own size
       host.encodeFor('c1');
       const without = host.writer.pos;
       host.sim.defense = def;
-      peak = active; peakBytes = withDef; peakDefBytes = withDef - without;
-      if (firstActive === 0) { firstActive = active; firstDefBytes = peakDefBytes; }
+      peak = active; peakBytes = withDef; peakDefBytes = withDef - without; peakDue = statsDue(host.sim);   // [C78] v18
+      if (firstActive === 0) { firstActive = active; firstDefBytes = peakDefBytes; firstDue = peakDue; }
     }
     if (peak >= host.sim.monsters.capacity / 2 && host.sim.defense.killedTotal > 0 && host.sim.defense.alive >= MIN_CODEC_ALIVE) break;
   }
@@ -1216,21 +1246,119 @@ function testDefenseCodec() {
   host.sim.monsters.nextId = saved;
   for (const m of host.sim.monsters.list) if (m.active) m.id -= 70000;
   check(ok2, 'monster ids above 65535 travel exactly (id delta to nextId)');
-  // [C33] protocol v10: melee kills per mech in the Defense monster stats (set by hand: bots rarely use fists)
+  // [C78] protocol v18: a snapshot off the statsDue cadence carries only the recipient's round stats (the others keep
+  // the last received numbers on the client)
+  for (let k = 0; k < 2 * HZ && statsDue(host.sim); k++) host.step();
+  const vOwn = host.encodeFor('c1');
+  const ownOnly = !statsDue(host.sim) && r.attach(vOwn.slice().buffer) && decodeSnapshot(r, snap) && !snap.defense.statsAll
+    && compareDefense(host.sim, snap, me).length === 0
+    && snap.defense.mech.slice(0, host.sim.mechs.length).every((q, i) => q.statsPresent === (i === me));
+  check(ownOnly, 'C78 (protocol v18): off the statsDue cadence the Defense section carries only the own round stats');
+  // [C33] protocol v10: melee kills per mech in the Defense monster stats (set by hand: bots rarely use fists); on a
+  // statsDue tick ([C78] v18), when every mech's stats travel
+  for (let k = 0; k < 2 * HZ && !statsDue(host.sim); k++) host.step();
   const meleeBefore = host.sim.mechs.map((m) => m.stats.monsterKillsMelee);
   host.sim.mechs.forEach((m, i) => { m.stats.monsterKillsMelee = 500 + i * 7; });
   const v3 = host.encodeFor('c1');
-  const meleeOk = r.attach(v3.slice().buffer) && decodeSnapshot(r, snap) && compareDefense(host.sim, snap, me).length === 0
-    && host.sim.mechs.every((m, i) => snap.defense.mech[i].monsterKillsMelee === 500 + i * 7);
+  const meleeOk = r.attach(v3.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.statsAll
+    && compareDefense(host.sim, snap, me).length === 0 && host.sim.mechs.every((m, i) => snap.defense.mech[i].monsterKillsMelee === 500 + i * 7);
   host.sim.mechs.forEach((m, i) => { m.stats.monsterKillsMelee = meleeBefore[i]; });
   check(meleeOk, 'C33 (protocol v10): monsterKillsMelee per mech in the Defense section');
-  // bytes per monster from two measured points (the mask grows by a byte per 8 slots: the slope includes it)
-  const perMonster = peak > firstActive ? (peakDefBytes - firstDefBytes) / (peak - firstActive) : 0;
-  const at40 = Math.round(peakDefBytes + (40 - peak) * perMonster);
-  log(`<span class="dim">     Defense section ${peakDefBytes} B with ${peak} monsters (${perMonster.toFixed(0)} B / monster), snapshot ${peakBytes} B;`
-    + ` 40 monsters ≈ ${at40} B x ${NET_SESSION.snapshotHz} Hz = ${kb(at40 * NET_SESSION.snapshotHz)} per client</span>`);
-  check(at40 * NET_SESSION.snapshotHz <= 10 * 1024, 'Defense: 40 monsters fit in ~10 KB/s per client', kb(at40 * NET_SESSION.snapshotHz));
+  // [C78] protocol v18: the other mechs' round stats block (same tick, statsDue forced by a decided round; no build part)
+  const sim78 = host.sim;
+  for (let k = 0; k < 2 * HZ && statsDue(sim78); k++) host.step();
+  const st78 = sim78.structures, wt78 = sim78.winnerTeam;
+  sim78.structures = null;
+  host.encodeFor('c1');
+  const ownStatsLen = host.writer.pos;
+  sim78.winnerTeam = 0;
+  host.encodeFor('c1');
+  const allStatsLen = host.writer.pos;
+  sim78.winnerTeam = wt78; sim78.structures = st78;
+  const statsBlock = allStatsLen - ownStatsLen;
+  const others = sim78.mechs.length - 1;
+  check(statsBlock === others * DEF_STATS_BYTES, `C78 (protocol v18): the others' round stats block = ${DEF_STATS_BYTES} B per other mech`,
+    `${statsBlock} B for ${others} other mechs`);
+  // bytes per monster from two measured points (the mask grows by a byte per 8 slots: the slope includes it); both
+  // points without the others' stats (subtracted where that snapshot was statsDue)
+  const peakDef = peakDefBytes - (peakDue ? statsBlock : 0), firstDef = firstDefBytes - (firstDue ? statsBlock : 0);
+  const perMonster = peak > firstActive ? (peakDef - firstDef) / (peak - firstActive) : 0;
+  const at40 = Math.round(peakDef + (40 - peak) * perMonster);
+  const statsHz = 1 / CRYSTAL_SNAP_SECONDS;   // statsDue = crystalsDue cadence
+  const defRate = at40 * NET_SESSION.snapshotHz + statsBlock * statsHz;
+  const savedRate = statsBlock * (NET_SESSION.snapshotHz - statsHz);   // (renamed by the coordinator: 'saved' clashed) vs. v17: every mech's stats in every snapshot
+  log(`<span class="dim">     Defense section ${peakDef} B (without the others' stats) with ${peak} monsters (${perMonster.toFixed(0)} B / monster),`
+    + ` snapshot ${peakBytes} B; 40 monsters ≈ ${at40} B x ${NET_SESSION.snapshotHz} Hz + others' stats ${statsBlock} B x ${statsHz} Hz`
+    + ` = ${kb(defRate)} per client; C78 saving ${kb(savedRate)} with ${sim78.mechs.length} mechs`
+    + ` (${kb(DEF_STATS_BYTES * (NET_SESSION.snapshotHz - statsHz))} per other mech)</span>`);
+  check(defRate <= 10 * 1024, 'Defense: 40 monsters fit in ~10 KB/s per client', kb(defRate));
+  // [C74] build part: every snapshot (own points, work, structures) + the crystal block every CRYSTAL_SNAP_SECONDS, with
+  // DEF_BAND.crystals crystals lying (worst case of a fight) and no structure (bots do not build); total <= DEF_BAND.totalKB
+  const sim = host.sim;
+  const buildBytes = (due) => {
+    for (let k = 0; k < 2 * HZ && crystalsDue(sim) !== due; k++) host.step();
+    if (!host.encodeFor('c1')) return -1;
+    const all = host.writer.pos;
+    const st = sim.structures;
+    sim.structures = null;
+    host.encodeFor('c1');
+    sim.structures = st;
+    return all - host.writer.pos;
+  };
+  for (let k = sim.crystals.active; k < DEF_BAND.crystals; k++) dropCrystal(sim, -60 + k * 1.5, -40, 2);
+  const plain = buildBytes(false), withCrystals = buildBytes(true);
+  const crystalHz = 1 / CRYSTAL_SNAP_SECONDS;
+  const buildRate = plain * (NET_SESSION.snapshotHz - crystalHz) + withCrystals * crystalHz;
+  const total = defRate + buildRate;
+  log(`<span class="dim">     C74 build part: ${plain} B per snapshot, ${withCrystals} B with ${sim.crystals.active} crystals every`
+    + ` ${CRYSTAL_SNAP_SECONDS} s = ${kb(buildRate)}; Defense total ${kb(total)} per client</span>`);
+  check(plain > 0 && withCrystals > plain && total <= DEF_BAND.totalKB * 1024,
+    `C74: Defense with 40 monsters + ${DEF_BAND.crystals} crystals (build part) fits in ~${DEF_BAND.totalKB} KB/s per client`, kb(total));
   host.dispose();
+}
+
+/**
+ * [C75] protocol v17: the lift of the defenders' bunker (Předpolí) travels in the Defense section - per mech the ride's
+ * ticks left and its bay; the mirror gets mech.arriving and the bays (BunkerView platforms). A map without a bunker
+ * (the old arena) sends lift 0.
+ */
+function testDefenseLift() {
+  const B = data.defBalance, A = data.forefield;
+  const lobby = coopLobbyOf(DEF_PLAYERS, { 2: 'c1' });
+  const plan = planMatch(B, A, lobby, 'h');
+  if (!plan.ok) { check(false, 'C75: Předpolí Defense plan', plan.error); return; }
+  const host = new HostSession({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'def-lift',
+    mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const L = sim.defense.lift;
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  host.step();   // the first rides start on the first tick
+  const half = Math.max(1, Math.floor(L.liftTicks / 2));
+  for (let k = 0; k < half; k++) host.step();
+  const v = host.encodeFor('c1');
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.lift;
+  const errs = [];
+  for (let i = 0; ok && i < sim.mechs.length; i++) {
+    const q = snap.defense.mech[i];
+    if (q.ride !== L.rideTicks[i] || q.bay !== L.bayOf[i]) errs.push(`mech ${i}: ${q.ride}/${q.bay} vs ${L.rideTicks[i]}/${L.bayOf[i]}`);
+  }
+  const mirror = new ArenaSim({ balance: B, arena: A, match: sim.match, rules: ARENA_RULES, seed: 0 });
+  if (ok) mirrorDefenseLift(mirror, snap.defense);
+  const ml = mirror.defense.lift;
+  const mirrorOk = ok && sim.mechs.every((m, i) => near(mirror.mechs[i].arriving, m.arriving, 1e-9) && m.arriving > 0
+    && ml.bayOf[i] === L.bayOf[i] && ml.bayMech[0][L.bayOf[i]] === i);
+  check(ok && errs.length === 0 && mirrorOk,
+    'C75 (protocol v17): the bunker lift (ride ticks left, bay per mech) travels in the Defense section; the mirror rides along',
+    errs.length ? errs.slice(0, 3).join(', ') : `mid-ride ${L.rideTicks[0]} ticks left, bays ${sim.mechs.map((m, i) => L.bayOf[i]).join(', ')}`);
+  host.dispose();
+  const old = makeDefenseHost('def-nolift');
+  old.step();
+  const v2 = old.encodeFor('c1');
+  check(!!v2 && r.attach(v2.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.present && !snap.defense.lift
+    && snap.defense.mech[0].bay === -1 && old.sim.defense.lift === null,
+  'C75: a Defense map without a bunker sends no lift (lift 0)');
+  old.dispose();
 }
 
 /**
@@ -1582,6 +1710,379 @@ function testService() {
   check(ok && s[1].servicing && s[1].serviceHeld && !s[2].servicing && s[2].serviceHeld && !s[0].servicing && !s[0].serviceHeld,
     'C60 (protocol v14): servicing / serviceHeld per mech in the snapshot');
   h2.dispose();
+}
+
+/** [C74] Build part of a decoded snapshot vs. the host's simulation (errors as strings) */
+function compareBuild(sim, b, me) {
+  const errs = [];
+  if (!b.present) return ['no build part'];
+  const d = sim.defense;
+  // points are personal: only the recipient's own travel (earned / spent with the crystal block)
+  if (b.ownIndex !== me || !near(b.points, d.points[me], 0.006)) errs.push('own points');
+  if (b.crystalsPresent && (!near(b.earned, d.pointsEarned[me], 0.006) || !near(b.spent, Math.max(0, d.pointsSpent[me]), 0.006))) {
+    errs.push('own earned / spent');
+  }
+  const st = sim.structures;
+  if (b.structureNextId !== st.nextId) errs.push('structure nextId');
+  for (let i = 0; i < st.list.length; i++) {
+    const s = st.list[i], q = b.structures[i];
+    if (s.active !== q.active) { errs.push(`structure ${i} active`); continue; }
+    if (!s.active) continue;
+    if (q.id !== s.id || q.type !== s.type || q.owner !== s.owner || q.rot !== s.rot || q.done !== s.done || q.builder !== s.builder
+      || !near(q.x, s.x, 0.006) || !near(q.z, s.z, 0.006)) errs.push(`structure ${i} identity`);
+    if (!near(q.hp, s.hp, 0.11) || !near(q.progress, s.progress, 0.5 / 255 + 1e-9)) errs.push(`structure ${i} hp / progress`);
+  }
+  if (!b.crystalsPresent) return errs;   // crystals only every CRYSTAL_SNAP_SECONDS
+  const pool = sim.crystals;
+  if (b.crystalNextId !== pool.nextId) errs.push('crystal nextId');
+  for (let i = 0; i < pool.list.length; i++) {
+    const c = pool.list[i], q = b.crystals[i];
+    if (c.active !== q.active) { errs.push(`crystal ${i} active`); continue; }
+    if (!c.active) continue;
+    if (q.id !== c.id || !near(q.x, c.x, 0.051) || !near(q.z, c.z, 0.051) || !near(q.points, c.points, 0.006)
+      || !near(q.life, c.life, 0.051)) errs.push(`crystal ${i}`);
+  }
+  return errs;
+}
+
+/**
+ * [C74] Building in a network match: the host and the client's prediction agree on the own mech (stands while building,
+ * no shots, interrupted by moving, collides with the structure), the snapshot carries structures, points and crystals
+ * (codec + mirror), the build command travels exactly.
+ */
+function testBuild() {
+  const T = BUILD_TEST;
+  // command codec: the build fields survive the wire (cm), garbage becomes "nothing"
+  const q = createNetCommand();
+  q.buildOp = BUILD_OP.BUILD; q.buildType = 1; q.buildRot = 3; q.buildX = 12.3456; q.buildZ = -7.891;
+  quantizeCommand(q);
+  const g = createNetCommand();
+  g.buildOp = 9; g.buildType = 1.5; g.buildX = NaN; g.buildTarget = 'x';
+  quantizeCommand(g);
+  const t2 = createNetCommand();
+  t2.buildOp = BUILD_OP.REPAIR; t2.buildTarget = 17;
+  quantizeCommand(t2);
+  check(q.buildOp === BUILD_OP.BUILD && q.buildType === 1 && q.buildRot === 3 && near(q.buildX, 12.35, 1e-9) && near(q.buildZ, -7.89, 1e-9)
+    && g.buildOp === 0 && g.buildType === 0 && g.buildX === 0 && g.buildTarget === -1 && t2.buildOp === BUILD_OP.REPAIR && t2.buildTarget === 17,
+  'C74 (protocol v16): the build command travels (op, type, rotation, position in cm, target slot), garbage = no op',
+  `x ${q.buildX}, z ${q.buildZ}`);
+
+  // the building cannot fall, no wave comes (monsters would push the mechs); crystals are dropped by hand
+  const D = data.defBalance.defense;
+  const B = { ...data.defBalance, defense: { ...D, core: { ...D.core, hp: 1e9 }, waves: { ...D.waves, firstBreak: 1e6 } } };
+  const plan = planMatch(B, data.defArena, coopLobbyOf(DEF_PLAYERS, { 2: 'c1' }), 'h');
+  if (!plan.ok) throw new Error(plan.error);
+  const host = new HostSession({ balance: B, arena: data.defArena, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'c74-build',
+    mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const c = host.clients.get('c1');
+  const me = c.mechIndex;
+  const humanByMatch = sim.defense.human[me] === 1;   // Uint8Array 0 / 1 (crystals.js); fixed by the coordinator after re-verify 2   // review D6: derived from the match (planMatch: a peer = human)
+  c.started = true;
+  const mirror = new ArenaSim({ balance: B, arena: data.defArena, match: sim.match, rules: ARENA_RULES, seed: 0 });
+  // the predictor collides with the mirror's world, as NetMirror (its structures come by snapshot, the host's are ahead)
+  const pred = new ClientPredictor({ world: mirror.world, rules: ARENA_RULES, mechs: sim.mechs, me });
+  const hm = sim.mechs[me], pm = pred.mech;
+  for (const m of [hm, pm]) { m.x = m.prevX = T.at.x; m.z = m.prevZ = T.at.z; m.legYaw = m.prevLegYaw = 0; m.twist = m.prevTwist = 0; }
+  sim.defense.points[me] = 100;
+  const hist = new CommandHistory(NET_SESSION.cmdBufferTicks);
+  const history = { commandAt: (t) => hist.at(t), cmdTick: 0 };
+  for (let i = 0; i < 6; i++) dropCrystal(sim, -40 + i * 3.7, 60.25, 1 + i * 0.5);   // a few crystals for the codec
+  const pressed = T.wall1.z + data.defBalance.defense.build.structures.wall.d / 2 + ARENA_RULES.mech.radius;   // z against wall 1
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const pending = [];   // [{ tick, bytes }] snapshots on their way to the client
+  const cmd = createNetCommand();
+  let wall1 = -1, shots = 0, started = 0, interrupted = false, refunded = false, demolished = false, collided = false;
+  let rested = false, compared = 0, firstBad = '', codecErrs = '', mirrorErrs = '', decoded = 0, graceUntil = -1;
+  for (let i = 0; i < T.ticks; i++) {
+    const t = sim.tick + 1;   // the tick host.step() simulates (the ring slot is read for it, as HostSession.receive fills it)
+    clearCommand(cmd);
+    cmd.aimYaw = 0;
+    const fire = t >= T.build1 && t < T.build1 + T.fireTicks;   // held while building wall 1: no shot may come
+    cmd.fireLeft = fire; cmd.fireRight = fire;
+    if (t >= T.build1 && t < T.build1Off) { cmd.buildOp = BUILD_OP.BUILD; cmd.buildType = 0; cmd.buildX = T.wall1.x; cmd.buildZ = T.wall1.z; }
+    if (t >= T.build2 && t < T.build2Off) { cmd.buildOp = BUILD_OP.BUILD; cmd.buildType = 0; cmd.buildX = T.wall2.x; cmd.buildZ = T.wall2.z; }
+    if (t >= T.move && t < T.stop) cmd.throttle = 1;
+    if (t >= T.demolish && t < T.demolishOff) { cmd.buildOp = BUILD_OP.DEMOLISH; cmd.buildTarget = wall1; }
+    quantizeCommand(cmd);
+    const slot = hist.slot(t); copyCommand(cmd, slot); slot.tick = t;
+    const ring = c.ring[t % c.ring.length]; copyCommand(cmd, ring); ring.tick = t;   // as HostSession.receive
+    history.cmdTick = t;
+    pred.step(cmd, t);
+    pred.drainShots(() => {});
+    host.step();
+    for (let k = 0; k < sim.events.count; k++) {
+      const e = sim.events.list[k];
+      if (e.type === EV.FIRE && e.b === me) shots++;
+      if (e.type === EV.BUILD_START && e.a === me) { started++; if (wall1 < 0) wall1 = e.b; graceUntil = t + T.lag; }
+      if (e.type === EV.WORK_END && e.a === me) graceUntil = t + T.lag;   // the end comes by snapshot (a move: predicted)
+      if (e.type === EV.WORK_END && e.a === me && e.b === 2) interrupted = true;   // WORK_END.MOVE
+      if (e.type === EV.STRUCTURE_REMOVED && e.d === me && e.b === 0) refunded = true;
+      if (e.type === EV.STRUCTURE_REMOVED && e.d === me && e.b === 1) demolished = true;
+    }
+    if (t === T.stop - 1 && wall1 >= 0 && sim.structures.list[wall1].active) collided = Math.abs(hm.z - pressed) < 0.2;   // stopped by it
+    if (t === T.demolish - 1) rested = hm.speed === 0 && hm.strafeSpeed === 0;   // the test's premise (BUILD_TEST)
+    const v = host.encodeFor('c1');
+    if (v) pending.push({ tick: t, bytes: v.slice() });
+    while (pending.length > 0 && pending[0].tick <= t - T.lag) {
+      const p = pending.shift();
+      if (!(r.attach(p.bytes.buffer) && decodeSnapshot(r, snap))) { codecErrs = codecErrs || `@${p.tick} decode`; continue; }
+      decoded++;
+      mirrorStructures(mirror, snap.defense.build);   // before the replay, as NetMirror.update
+      pred.reconcile(snap, history);
+      mirrorCrystals(mirror, snap.defense.build);
+    }
+    // the build part of this tick's snapshot vs the host now
+    if (v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap)) {
+      const errs = compareBuild(sim, snap.defense.build, me);
+      if (errs.length && !codecErrs) codecErrs = `@${t}: ${errs.slice(0, 3).join(', ')}`;
+    }
+    compared++;
+    const workOk = t <= graceUntil || (hm.work > 0) === (pm.work > 0);   // start / done are not predicted (one round trip)
+    // the replay after a reconcile starts from the snapshot's quantised pose (cm, cm/s: NET_QUANT): mm differences while
+    // moving are the wire, not the prediction (QA 2026-12-11: 3 mm at tick 103) - until the first move exactly
+    const tol = t < T.move ? 1e-6 : T.posTolCm / NET_QUANT.posScale;
+    if (!firstBad && (Math.abs(hm.x - pm.x) > tol || Math.abs(hm.z - pm.z) > tol || !workOk)) {
+      firstBad = `@${t}: host (${hm.x.toFixed(3)}, ${hm.z.toFixed(3)}) work ${hm.work}, predicted (${pm.x.toFixed(3)}, ${pm.z.toFixed(3)}) work ${pm.work}`;
+    }
+  }
+  // mirror vs host at the last applied snapshot: same structures (boxes in its obstacles), same points
+  const hs = sim.structures, ms = mirror.structures;
+  for (let i = 0; i < hs.list.length; i++) {
+    if (hs.list[i].active !== ms.list[i].active) mirrorErrs = `structure ${i}`;
+  }
+  const boxes = (s) => s.world.arena.obstacles.filter((o) => o.structure !== undefined).length;
+  if (boxes(sim) !== boxes(mirror)) mirrorErrs = `boxes ${boxes(sim)} vs ${boxes(mirror)}`;
+  if (!near(mirror.defense.points[me], sim.defense.points[me], 0.006)) mirrorErrs = 'points';
+  check(started === 2 && shots === 0 && interrupted && refunded && demolished && collided && rested && humanByMatch && !firstBad,
+    'C74: host and client prediction agree on the own mech while building (stands, no shot, a move interrupts with a refund, the wall blocks it, demolish)',
+    `${compared} ticks, ${started} builds, shots ${shots}, rested ${rested}, human ${humanByMatch}${firstBad ? `, first difference ${firstBad}` : ''}`);
+  check(decoded > 0 && !codecErrs, 'C74 (protocol v16): structures, points and crystals in the snapshot = host within quantisation',
+    codecErrs || `${decoded} snapshots`);
+  check(!mirrorErrs, 'C74: the client mirror holds the same structures (boxes in its obstacles) and points as the host', mirrorErrs);
+  // the start option: building off in the lobby -> the payload -> the client's match; the host's simulation builds nothing
+  const offLobby = { ...coopLobbyOf(DEF_PLAYERS, { 1: 'h', 2: 'c1' }), defenseBuild: false };
+  const offPlan = planMatch(data.defBalance, data.defArena, offLobby, 'h');
+  const offStart = offPlan.ok ? readStartPayload(JSON.parse(JSON.stringify(startPayload({ seed: 'off', lobby: offLobby, plan: offPlan,
+    dataHash: dataFingerprint(offPlan.balance, data.defArena), hostId: 'h' })))) : null;
+  const offMatch = offStart ? matchFromStart(startBalance(data.defBalance, null, offStart), offStart) : null;
+  const onPlan = planMatch(data.defBalance, data.defArena, coopLobbyOf(DEF_PLAYERS, { 1: 'h', 2: 'c1' }), 'h');
+  const offHost = offPlan.ok ? new HostSession({ balance: data.defBalance, arena: data.defArena, match: offPlan.match, rules: ARENA_RULES,
+    createBrain, seed: 'off', mechs: offPlan.mechs, selfId: 'h' }) : null;
+  check(offPlan.ok && offPlan.match.defenseBuild === false && offStart?.defenseBuild === false && offMatch?.defenseBuild === false
+    && onPlan.ok && onPlan.match.defenseBuild === true && offHost && offHost.sim.structures === null && offHost.sim.crystals === null,
+  'C74: the start option defenseBuild (lobby -> start payload -> client match) - off = no structures, points or crystals',
+  `plan ${offPlan.match?.defenseBuild}, payload ${offStart?.defenseBuild}, client ${offMatch?.defenseBuild}`);
+  offHost?.dispose();
+  // crystals: a full pool of them still fits the snapshot, ids travel exactly
+  for (let i = 0; i < sim.crystals.capacity; i++) dropCrystal(sim, -60 + i * 0.5, 40, 3.25);
+  for (let k = 0; k < HZ && !crystalsDue(sim); k++) host.step();   // a snapshot with the crystal block
+  const v = host.encodeFor('c1');
+  const okC = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && compareBuild(sim, snap.defense.build, me).length === 0 && snap.defense.build.crystalsPresent;
+  check(okC, 'C74: a full crystal pool travels in the snapshot', v ? `${host.writer.pos} B snapshot` : 'snapshot too big');
+  host.dispose();
+}
+
+/**
+ * [C78] Upgrades in a network match: the command's upgrade travels (garbage = none), the client's purchases reach the host
+ * through its command ring, the snapshot carries the own levels and the open levels, the client's mirror and predicted copy
+ * get the host's factors; the Defense options go lobby -> start payload -> client match (missing = on, garbage refused).
+ */
+function testUpgrades() {
+  const q = createNetCommand();
+  q.upgrade = 3;
+  quantizeCommand(q);
+  const g = createNetCommand();
+  g.upgrade = 9;
+  quantizeCommand(g);
+  const h = createNetCommand();
+  h.upgrade = 1.5;
+  quantizeCommand(h);
+  check(q.upgrade === 3 && g.upgrade === 0 && h.upgrade === 0,
+    'C78 (protocol v18): the command\'s upgrade (branch + 1) travels, garbage = no purchase', `3 -> ${q.upgrade}, 9 -> ${g.upgrade}`);
+
+  // host + client c1: nothing comes, the building cannot fall; levels open by hand (the boss path: dev/sim-test)
+  const D = data.defBalance.defense;
+  const B = { ...data.defBalance, defense: { ...D, core: { ...D.core, hp: 1e9 }, waves: { ...D.waves, firstBreak: 1e6 } } };
+  const plan = planMatch(B, data.defArena, coopLobbyOf(DEF_PLAYERS, { 2: 'c1' }), 'h');
+  if (!plan.ok) throw new Error(plan.error);
+  const host = new HostSession({ balance: B, arena: data.defArena, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'c78-upg',
+    mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const c = host.clients.get('c1');
+  const me = c.mechIndex;
+  c.started = true;
+  const mirror = new ArenaSim({ balance: B, arena: data.defArena, match: sim.match, rules: ARENA_RULES, seed: 0 });
+  const pred = new ClientPredictor({ world: mirror.world, rules: ARENA_RULES, mechs: sim.mechs, me });
+  const u = sim.upgrades;
+  const nb = u ? u.branches : 0;
+  sim.defense.points[me] = 500;
+  if (u) u.unlocked = Math.min(u.def.maxLevel, 4);
+  const presses = [[5, 1], [9, 1], [13, nb], [17, 2]];   // tick -> branch + 1 (held 2 ticks, released between)
+  const cmd = createNetCommand();
+  let bought = 0;
+  for (let t = sim.tick + 1, end = t + 24; t < end; t++) {
+    clearCommand(cmd);
+    cmd.upgrade = 0;
+    for (const [at, op] of presses) if (t >= at && t < at + 2) cmd.upgrade = op;
+    quantizeCommand(cmd);
+    const ring = c.ring[t % c.ring.length]; copyCommand(cmd, ring); ring.tick = t;   // as HostSession.receive
+    host.step();
+    for (let k = 0; k < sim.events.count; k++) if (sim.events.list[k].type === EV.UPGRADE && sim.events.list[k].a === me) bought++;
+  }
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const v = host.encodeFor('c1');
+  const ok = !!u && !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.build.present;
+  if (ok) {
+    mirrorCrystals(mirror, snap.defense.build);
+    mirrorUpgrades(mirror, snap.defense.build, pred.mech);
+  }
+  const errs = [];
+  const hm = sim.mechs[me], mm = mirror.mechs[me], pm = pred.mech;
+  for (let b = 0; ok && b < nb; b++) {
+    if (upgradeLevel(mirror, me, b) !== upgradeLevel(sim, me, b)) errs.push(`branch ${b}: ${upgradeLevel(mirror, me, b)} vs ${upgradeLevel(sim, me, b)}`);
+  }
+  if (ok && mirror.upgrades.unlocked !== u.unlocked) errs.push(`unlocked ${mirror.upgrades.unlocked} vs ${u.unlocked}`);
+  if (ok && !near(mirror.defense.points[me], sim.defense.points[me], 0.006)) errs.push('points');
+  for (const [name, m] of [['mirror', mm], ['predicted', pm]]) {
+    for (const k of ['damage', 'fireRate', 'lockTime', 'shield']) if (pilotOf(m)[k] !== pilotOf(hm)[k]) errs.push(`${name} ${k}`);
+    if (upgradeCooling(m) !== upgradeCooling(hm)) errs.push(`${name} cooling`);
+    if (upgradeShotHeat(m) !== upgradeShotHeat(hm)) errs.push(`${name} heat per shot`);   // [C78] cooling = both
+  }
+  check(ok && bought === presses.length && errs.length === 0 && upgradeLevel(sim, me, 0) === 2,
+    'C78 (protocol v18): purchases of the client reach the host; client and host agree on levels, open levels, points and factors',
+    errs.length ? errs.slice(0, 3).join(', ') : `bought ${bought}, levels ${Array.from({ length: nb }, (_, b) => upgradeLevel(sim, me, b)).join('/')}, points ${sim.defense.points[me]}`);
+  host.dispose();
+
+  // the Defense options: lobby -> plan -> start payload -> client match (missing = on; a non-boolean = invalid payload)
+  const lob = { ...coopLobbyOf(DEF_PLAYERS, { 1: 'h', 2: 'c1' }), defenseDeathWipe: false };
+  const p2 = planMatch(data.defBalance, data.defArena, lob, 'h');
+  const raw = p2.ok ? startPayload({ seed: 'opt', lobby: lob, plan: p2, dataHash: dataFingerprint(p2.balance, data.defArena), hostId: 'h' }) : null;
+  const st = raw ? readStartPayload(JSON.parse(JSON.stringify(raw))) : null;
+  const cm = st ? matchFromStart(startBalance(data.defBalance, null, st), st) : null;
+  const missing = raw ? readStartPayload({ ...JSON.parse(JSON.stringify(raw)), defenseDeathWipe: undefined, defenseRespawnBetweenWaves: undefined }) : null;
+  const broken = raw ? readStartPayload({ ...JSON.parse(JSON.stringify(raw)), defenseRespawnBetweenWaves: 'yes' }) : 'x';
+  check(p2.ok && p2.match.defenseDeathWipe === false && p2.match.defenseRespawnBetweenWaves === true
+    && raw?.defenseDeathWipe === false && raw?.defenseRespawnBetweenWaves === true
+    && cm?.defenseDeathWipe === false && cm?.defenseRespawnBetweenWaves === true && cm?.defenseBuild === true
+    && missing?.defenseDeathWipe === true && missing?.defenseRespawnBetweenWaves === true && broken === null,
+  'C78: the Defense options travel lobby -> start payload -> client match (missing = on, garbage refused)',
+  `plan ${p2.match?.defenseDeathWipe}/${p2.match?.defenseRespawnBetweenWaves}, client ${cm?.defenseDeathWipe}/${cm?.defenseRespawnBetweenWaves}`);
+}
+
+/** [C79] protocol v19: 'ready' in the command (bit 7 of the upgrade byte), the host's countdown and ready state in the snapshot */
+function testReady() {
+  // codec: ready + upgrade share a byte and both survive; garbage ready = false
+  const w = createPacketWriter();
+  const r = new PacketReader();
+  const hist = new CommandHistory(NET_SESSION.cmdHistoryTicks);
+  const pkt = createCommandPacket();
+  const cases = [[true, 3], [false, 3], [true, 0], [false, 0], ['yes', 2]];
+  let bad = 0;
+  for (let k = 0; k < cases.length; k++) {
+    const tick = k + 1;
+    const c = hist.slot(tick);
+    clearCommand(c);
+    c.tick = tick;
+    c.ready = cases[k][0];
+    c.upgrade = cases[k][1];
+    const v = encodeCommands(w, { round: 1, ackSnapTick: 0, ackEventTick: 0, stamp: 0 }, hist, tick, 1);
+    if (!r.attach(v.slice().buffer) || !decodeCommands(r, pkt)) { bad++; continue; }
+    const d = pkt.cmds[pkt.count - 1];
+    if (d.ready !== (cases[k][0] === true) || d.upgrade !== cases[k][1]) bad++;
+  }
+  const cp = createNetCommand();
+  copyCommand({ ...createNetCommand(), ready: true }, cp);
+  check(bad === 0 && cp.ready === true, 'C79 (protocol v19): the command\'s ready travels with the upgrade byte (garbage = not ready)', `${bad} mismatches`);
+
+  // host + client c1 with the data's first countdown (45 s); the host presses first, the client later
+  const D = data.defense;
+  const B = { ...data.balance, defense: { ...D, core: { ...D.core, hp: 1e9 } } };
+  let hostReady = false;
+  const plan = planMatch(B, data.defArena, coopLobbyOf(DEF_PLAYERS, { 1: 'h', 2: 'c1' }), 'h');   // the host has a slot (Lobby.js)
+  if (!plan.ok) throw new Error(plan.error);
+  const host = new HostSession({ balance: B, arena: data.defArena, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'c79-ready',
+    mechs: plan.mechs, selfId: 'h', localCommand: (cmd) => { clearCommand(cmd); cmd.ready = hostReady; } });
+  const sim = host.sim;
+  const c = host.clients.get('c1');
+  const me = c.mechIndex;
+  c.started = true;
+  const cmd = createNetCommand();
+  const feed = (ready) => {
+    const t = sim.tick + 1;
+    clearCommand(cmd);
+    cmd.upgrade = 0;
+    cmd.ready = ready;
+    quantizeCommand(cmd);
+    const ring = c.ring[t % c.ring.length]; copyCommand(cmd, ring); ring.tick = t;   // as HostSession.receive
+    host.step();
+  };
+  const first = sim.defense.timer;
+  const humans = sim.defense.readyHumans;
+  feed(false);        // [C79 review V1] everyone sends a not-ready command first (armed)
+  hostReady = true;
+  for (let k = 0; k < HZ; k++) feed(false);
+  const hostOnly = sim.defense.timer;
+  const maskHost = sim.defense.readyMask;
+  feed(true);
+  const after = sim.defense.timer;
+  const snap = createSnapshot();
+  const v = host.encodeFor('c1');
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.present;
+  const errs = [];
+  if (!ok) errs.push('no snapshot');
+  else {
+    if (snap.defense.readyMask !== sim.defense.readyMask || snap.defense.readyHumans !== sim.defense.readyHumans) {
+      errs.push(`ready ${snap.defense.readyMask}/${snap.defense.readyHumans} vs ${sim.defense.readyMask}/${sim.defense.readyHumans}`);
+    }
+    if (!near(snap.defense.timer, sim.defense.timer, 0.0011)) errs.push(`timer ${snap.defense.timer} vs ${sim.defense.timer}`);
+  }
+  const twoHumans = ((humans >> me) & 1) === 1 && ((humans >> sim.playerIndex) & 1) === 1 && humans === ((1 << me) | (1 << sim.playerIndex));
+  check(first === D.waves.firstBreak && twoHumans && maskHost === (1 << sim.playerIndex) && hostOnly > D.waves.readyBreak
+    && after <= D.waves.readyBreak && errs.length === 0,
+  'C79 (protocol v19): the client\'s ready reaches the host (bots not counted); the countdown / ready state match on both sides',
+  errs.length ? errs.join(', ') : `humans ${humans}, ${first} s -> host ready ${hostOnly.toFixed(1)} s -> both ${after.toFixed(2)} s`);
+
+  // [C79 review V1] restart after both were ready: the host repeats the client's last (ready) command until its first
+  // packet of the new round - that must not count; the new round's not-ready command arms it, then ready counts
+  host.restart('c79-ready-2');
+  c.started = true;
+  hostReady = false;
+  for (let k = 0; k < 3; k++) host.step();   // no packet yet: c.last (still ready) repeated
+  const staleMask = sim.defense.readyMask, staleTimer = sim.defense.timer;
+  feed(false);
+  hostReady = true;
+  feed(true);
+  const again = sim.defense.timer;
+  check(staleMask === 0 && staleTimer > D.waves.readyBreak && sim.defense.readyMask === ((1 << me) | (1 << sim.playerIndex))
+    && again <= D.waves.readyBreak,
+  'C79: after a restart the client\'s repeated last-round ready does not count; ready again after a not-ready command',
+  `stale mask ${staleMask} (${staleTimer.toFixed(1)} s), then mask ${sim.defense.readyMask} (${again.toFixed(2)} s)`);
+  host.dispose();
+
+  // [C79 QA] a dropped player (the AI drives its mech: CONTROL.DROPPED) is not waited for; back, it counts again
+  let host2Ready = false;
+  const host2 = new HostSession({ balance: B, arena: data.defArena, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'c79-drop',
+    mechs: plan.mechs, selfId: 'h', localCommand: (cmd) => { clearCommand(cmd); cmd.ready = host2Ready; } });
+  const s2 = host2.sim;
+  const c2 = host2.clients.get('c1');
+  const me2 = c2.mechIndex;
+  c2.started = true;
+  const hostBit = 1 << s2.playerIndex;
+  host2.step();   // not ready yet (armed)
+  host2Ready = true;
+  host2.step();   // host ready, the client present but not ready
+  const waits = s2.defense.timer > D.waves.readyBreak && s2.defense.readyHumans === (hostBit | (1 << me2));
+  host2.controls[me2] = CONTROL.DROPPED;
+  host2.step();
+  const dropHumans = s2.defense.readyHumans;
+  const dropTimer = s2.defense.timer;
+  check(waits && dropHumans === hostBit && dropTimer <= D.waves.readyBreak,
+    'C79: a dropped player (AI-driven, CONTROL.DROPPED) is left out of "everyone ready" (host alone ready -> readyBreak)',
+    `present: humans ${(hostBit | (1 << me2))}, dropped: humans ${dropHumans}, timer ${dropTimer.toFixed(2)} s`);
+  host2.dispose();
 }
 
 function testLinkOutage() {
@@ -1946,6 +2447,7 @@ async function runOffline() {
   // [C26] Defense: balance + data/defense.json (as NetScreen / Arena.js build it), a short first countdown for the tests
   data.defense = await load('../data/defense.json');
   data.defArena = await load('../data/arenas/defense.json');
+  data.forefield = await load('../data/arenas/forefield.json');   // [C75] the bunker lift
   data.d7 = (await loadDistrict7()).arena;   // [C27] spawn zones
   // [C29a] every map of the network modes with a map choice (data/arenas/<id>.json)
   const mapIds = [...new Set(['duel', 'ffa'].flatMap((mode) => modeArenas(data.balance, mode)))];
@@ -1960,8 +2462,8 @@ async function runOffline() {
     data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
   } catch (e) { console.error('workshop data', e); }
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
-    testDefenseSetup, testDefenseCodec,   // [C26]
-    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testService, testLinkOutage, testLinkProbe,
+    testDefenseSetup, testDefenseCodec, testDefenseLift,   // [C26], [C75]
+    testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testService, testBuild, testUpgrades, testReady, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]
     testMapStart, testMapMatch, testMapRandom, testMapLimits, testMapLobby,   // [C29a]
     testPilots, testPilotLobby,   // [C16]

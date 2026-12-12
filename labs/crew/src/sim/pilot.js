@@ -40,5 +40,53 @@ export function preparePilotMods(raw) {
   return any ? Object.freeze(out) : NEUTRAL_PILOT;
 }
 
-/** The pilot factors of a mech (its definition's; NEUTRAL_PILOT for a definition built without world.js) */
-export const pilotOf = (mech) => mech.def.pilot ?? NEUTRAL_PILOT;
+/**
+ * The pilot factors of a mech: its definition's (NEUTRAL_PILOT for a definition built without world.js), or - block C78 -
+ * the mech's own `boost` (the definition's pilot x the Defense upgrades, set by applyUpgradeMods) while it has upgrades
+ */
+export const pilotOf = (mech) => mech.boost ?? mech.def.pilot ?? NEUTRAL_PILOT;
+
+/**
+ * Block C78: x the static cooling of the definition (def.cooling already holds the pilot's cooling skill, world.js) from the
+ * Defense upgrades; 1 without upgrades. Read per tick by energy.js (coolFactor).
+ */
+export const upgradeCooling = (mech) => mech.boostCooling ?? 1;
+
+/**
+ * Block C78 (user 2026-12-11: the cooling upgrade = less heat per shot and faster cooling): x the heat of a shot / a beam
+ * second (heat.js addShotHeat) from the Defense upgrades; 1 without upgrades. Not a pilot skill.
+ */
+export const upgradeShotHeat = (mech) => mech.boostShotHeat ?? 1;
+
+/**
+ * Block C78: keys a Defense upgrade may change - the pilot's per-tick ones (read through pilotOf), cooling (upgradeCooling)
+ * and heatPerShot (upgradeShotHeat, upgrade only)
+ */
+export const UPGRADE_MOD_KEYS = Object.freeze(['damage', 'fireRate', 'lockTime', 'shield', 'cooling', 'heatPerShot']);
+const PER_TICK_UPGRADE_KEYS = Object.freeze(['damage', 'fireRate', 'lockTime', 'shield']);
+
+/**
+ * Block C78: the Defense upgrades of a mech (src/sim/upgrades.js) as multipliers on top of its pilot bonus - the same keys
+ * and the same code paths as the pilot's skills (weapons.js damage, energy.js fireRate, cooling), no second formula.
+ * factors = { <UPGRADE_MOD_KEYS key>: multiplier } (1 / missing = none). Called on a purchase, a death wipe, a round reset
+ * and on a network client when the snapshot's levels change - never per tick (it allocates the combined object). `key` =
+ * a number that identifies the levels (0 = none; a repeated call with the key the mech already has does nothing).
+ */
+export function applyUpgradeMods(mech, factors, key) {
+  if (mech.boostKey === key) return;
+  mech.boostKey = key;
+  const c = factors?.cooling;
+  mech.boostCooling = c > 0 ? c : 1;
+  const h = factors?.heatPerShot;
+  mech.boostShotHeat = h > 0 ? h : 1;
+  const base = mech.def.pilot ?? NEUTRAL_PILOT;
+  let out = null;
+  for (let i = 0; i < PER_TICK_UPGRADE_KEYS.length; i++) {
+    const k = PER_TICK_UPGRADE_KEYS[i];
+    const f = factors?.[k];
+    if (!(f > 0) || f === 1) continue;
+    if (!out) out = { ...base };
+    out[k] = base[k] * f;
+  }
+  mech.boost = out ? Object.freeze(out) : null;
+}

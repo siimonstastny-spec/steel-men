@@ -1,15 +1,25 @@
 // STEEL MEN: Crew - local player profile in localStorage (one key, PROFILE.storageKey = 'steelMenCrew.profile').
 // Holds language, settings (key bindings, controls, audio, graphics, ui) shared by the device, and [C14] two pilot slots, each
-// with its own progress (credits, parts, tier, missions, saved loadouts); [C18] cosmetics owned by the device (shared by the
-// pilots); [C33] achievements owned by the device. Cut down from the RTS Profile.js.
+// with its own progress (credits, parts, saved loadouts, Defense record); [C18] cosmetics owned by the device (shared by the
+// pilots); [C33] achievements owned by the device; [C87] each pilot's portrait (pilot.portrait; cosmetic portraits owned in
+// profile.cosmetics.owned like the mech cosmetics). Cut down from the RTS Profile.js.
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
+// [C90] Profile version 2 (PROFILE.version): the old missions and the player tier are gone. A version 1 profile / transfer code
+// still loads: progress.missions / progress.tier are dropped by cleanProgress (owned parts stay), unlocks of the removed mission
+// achievements by cleanAchievementsState; the transfer check ignores exactly these (legacyAligned).
+// [C91] profile.campaign = the mercenary's save (device-owned like the cosmetics, outside the pilot slots: a pilot reset keeps it;
+// travels in the transfer code); its earned portraits (campaign.rewards) count as owned portraits.
 import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, GYRO_TARGETS, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU,
   CONTROLS_SETTINGS_VERSION, CONTROLS_MIGRATIONS, CROSSHAIRS, CROSSHAIR_COLORS, ANNOUNCER_VOICES } from '../config.js';   // [C38] [C59] voices
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
 import { PILOT_DEFAULTS, PILOT_ERROR, PILOT_LIMITS } from '../config/pilots.js';               // [C14] pilots (until config.js re-exports it)
 import { cleanCosmeticsShape, cleanCosmeticsState } from '../cosmetics/shape.js';             // [C18] cosmetics (shape only)
 import { RANDOM_ARENA } from '../sim/match.js';                                             // [C29a] map choice "random"
-import { cleanAchievementsState, mergeAchievementsState } from '../achievements/state.js';   // [C33] achievements (shape, transfer merge)
+import { cleanAchievementsState, mergeAchievementsState, withoutRemovedAchievements } from '../achievements/state.js';   // [C33] achievements (shape, transfer merge); [C90] migration
+import { PORTRAIT_ERROR } from '../config/portraits.js';                                    // [C87] pilot portrait (until config.js re-exports it)
+import { validPortraitId } from '../portraits/shape.js';                                   // [C87] portrait id shape
+import { CAMPAIGN_SAVE } from '../config.js';                                              // [C91] mercenary campaign
+import { cleanCampaignState } from '../campaign/save.js';                                  // [C91] shape of profile.campaign
 
 const ARENA_CHOICE_RE = /^[a-z0-9_-]{1,40}$/i;   // [C29a] a saved map choice (arena id shape; the menu checks it against the data)
 
@@ -89,6 +99,8 @@ function cleanArena(data) {
     difficulty: A.difficulties.includes(data?.difficulty) ? data.difficulty : A.defaultDifficulty,
     // [C29a] map choice: RANDOM_ARENA or an arena id (checked against the mode's maps by the menu / resolveMatch)
     arena: typeof data?.arena === 'string' && ARENA_CHOICE_RE.test(data.arena) ? data.arena : RANDOM_ARENA,
+    // [C78] Defense match options (check boxes, remembered; ARENA_MENU.defenseOptions = the default before any choice)
+    ...Object.fromEntries(Object.entries(A.defenseOptions).map(([k, def]) => [k, typeof data?.[k] === 'boolean' ? data[k] : def])),
   };
 }
 
@@ -162,35 +174,20 @@ function cleanLoadoutRecord(d) {
   return out;
 }
 
-function cleanMissionRecord(d) {
-  if (!isObject(d)) return null;
-  return {
-    done: d.done === true,
-    plays: count(d.plays, P.maxCount),
-    wins: count(d.wins, P.maxCount),
-    bestSeconds: Number.isFinite(d.bestSeconds) && d.bestSeconds > 0 ? Math.round(Math.min(d.bestSeconds, P.maxCount) * 10) / 10 : 0,
-  };
-}
+/** [C90] Keys of a version 1 progress that are gone (the old missions, the player tier): dropped by cleanProgress */
+const LEGACY_PROGRESS_KEYS = Object.freeze(['missions', 'tier']);
 
-/** progress made valid: credits / tier clamped, owned = unique valid ids, mission records and saved slots cleaned, missing = defaults */
+/** progress made valid: credits clamped, owned = unique valid ids, saved slots cleaned, missing = defaults.
+ *  [C90] the old `missions` records and `tier` are not kept (LEGACY_PROGRESS_KEYS) */
 function cleanProgress(data) {
   const d = isObject(data) ? data : {};
   const owned = [...new Set(Array.isArray(d.owned) ? d.owned.filter(validId) : [])].slice(0, P.maxOwned);
-  const missions = {};
-  if (isObject(d.missions)) {
-    for (const [id, rec] of Object.entries(d.missions).slice(0, P.maxMissions)) {
-      const r = validId(id) ? cleanMissionRecord(rec) : null;
-      if (r) missions[id] = r;
-    }
-  }
   const slots = Array.from({ length: P.saveSlots }, (_, i) => cleanLoadoutRecord(Array.isArray(d.slots) ? d.slots[i] : null));
   return {
     initialized: d.initialized === true,
     faction: typeof d.faction === 'string' && P.factionPattern.test(d.faction) ? d.faction : PROGRESS_DEFAULTS.faction,   // [C14] = the pilot's faction
     credits: Number.isFinite(d.credits) ? Math.round(clamp(d.credits, 0, P.maxCredits)) : PROGRESS_DEFAULTS.credits,
-    tier: Number.isFinite(d.tier) ? Math.round(clamp(d.tier, 1, P.maxTier)) : PROGRESS_DEFAULTS.tier,
     owned,
-    missions,
     slots,
     active: cleanLoadoutRecord(d.active),
     defense: { bestWave: count(d.defense?.bestWave, P.maxCount) },   // [C26] the pilot's highest Defense wave
@@ -209,7 +206,7 @@ function forceFaction(progress, faction) {
 // ---------- pilots (profile.pilots, block C14) ----------
 //
 // profile.pilots = { active: 0 | 1, slots: [pilot | null, pilot | null] }
-// pilot = { name, faction, xp, skills: { id: level }, progress }      (xp / skills: blocks C15 / C16)
+// pilot = { name, faction, xp, skills: { id: level }, progress, portrait }   (xp / skills: blocks C15 / C16; [C87] portrait id)
 // faction null = not known yet (only a pilot migrated from an old profile without any faction): setPilotFactions gives it the
 // default faction of the data.
 
@@ -217,6 +214,35 @@ const PL = PILOT_LIMITS;
 let factionRules = null;   // { ids: Set, fallback } from the catalog (setPilotFactions); null = only the shape of the id is checked
 
 const knownFaction = (f) => typeof f === 'string' && P.factionPattern.test(f) && (!factionRules || factionRules.ids.has(f));
+
+// [C87] portrait rules from data/portraits.json (setPortraitRules): { ids: Set, locked: Set (cosmetic portraits: owned through
+// profile.cosmetics.owned), defaults: [id per slot] }; null = not loaded yet: only the shape of a stored id is checked and a pilot
+// without one keeps portrait null (the UI shows the silhouette) until the rules come.
+let portraitRules = null;
+
+/** pilot.portrait made valid: a known id (any while the rules are not known), else the slot's default (null before the rules).
+ *  Ownership is not checked here (an import brings the pilots before the cosmetics): getPilotPortrait shows the default then. */
+function cleanPortrait(v, slot) {
+  if (validPortraitId(v) && (!portraitRules || portraitRules.ids.has(v))) return v;
+  return portraitRules?.defaults[slot] ?? null;
+}
+
+/** May the device use the portrait? Known, and a cosmetic one owned (profile.cosmetics.owned) or [C91] earned in the campaign
+ *  (profile.campaign.rewards) */
+function portraitUsable(id, p = getProfile()) {
+  if (!validPortraitId(id) || (portraitRules && !portraitRules.ids.has(id))) return false;
+  return !portraitRules?.locked.has(id) || p.cosmetics.owned.includes(id) || p.campaign.rewards.includes(id);
+}
+
+/**
+ * [C91] The portrait ids the device owns besides the base ones: cosmetic portraits (profile.cosmetics.owned, also holds the mech
+ * cosmetics) + the portraits earned in the campaign (profile.campaign.rewards). Pass it as `owned` to the portrait helpers
+ * (portraitsFor, portraitOwned, PortraitPicker). A fresh array.
+ */
+export function getOwnedPortraitIds() {
+  const p = getProfile();
+  return [...new Set([...p.cosmetics.owned, ...p.campaign.rewards])];
+}
 
 /** The trimmed name when it is a valid pilot name (2-16 letters incl. diacritics, digits, space, '-', '_'), else null */
 export function cleanPilotName(v) {
@@ -235,8 +261,8 @@ function cleanSkills(d) {
   return out;
 }
 
-/** A pilot made valid, or null (no valid name, an unknown faction, not an object) */
-function cleanPilot(d) {
+/** A pilot made valid, or null (no valid name, an unknown faction, not an object); slot = its pilot slot ([C87] default portrait) */
+function cleanPilot(d, slot = 0) {
   if (!isObject(d)) return null;
   const name = cleanPilotName(d.name);
   if (!name) return null;
@@ -244,13 +270,13 @@ function cleanPilot(d) {
   if (faction === undefined) return null;
   const progress = cleanProgress(d.progress);
   if (faction) forceFaction(progress, faction);
-  return { name, faction, xp: count(d.xp, PL.maxXp), skills: cleanSkills(d.skills), progress };
+  return { name, faction, xp: count(d.xp, PL.maxXp), skills: cleanSkills(d.skills), progress, portrait: cleanPortrait(d.portrait, slot) };   // [C87]
 }
 
 /** { active, slots } made valid; `active` pointing at an empty slot moves to the other slot, or 0 */
 function cleanPilots(d) {
   const src = isObject(d) && Array.isArray(d.slots) ? d.slots : [];
-  const slots = Array.from({ length: PL.slots }, (_, i) => cleanPilot(src[i]));
+  const slots = Array.from({ length: PL.slots }, (_, i) => cleanPilot(src[i], i));
   let active = Number.isInteger(d?.active) && d.active >= 0 && d.active < PL.slots ? d.active : 0;
   if (!slots[active]) {
     const other = slots.findIndex(Boolean);
@@ -299,15 +325,16 @@ export function setActivePilot(i) {
 /**
  * New pilot in an empty slot i: { name, faction } (faction = a known faction id). It becomes the active pilot; its progress is
  * new (apply the start kit with ensureStarted(progress, catalog, faction) of src/loadout/progress.js). -> { ok, code }
- * (code: PILOT_ERROR slot | name | faction)
+ * (code: PILOT_ERROR slot | name | faction). [C87] portrait = an id the device may use (else the slot's default portrait).
  */
-export function createPilot(i, { name, faction } = {}) {
+export function createPilot(i, { name, faction, portrait = null } = {}) {
   const p = getProfile();
   if (!Number.isInteger(i) || i < 0 || i >= PL.slots || p.pilots.slots[i]) return { ok: false, code: PILOT_ERROR.SLOT };
   const clean = cleanPilotName(name);
   if (!clean) return { ok: false, code: PILOT_ERROR.NAME };
   if (!knownFaction(faction)) return { ok: false, code: PILOT_ERROR.FACTION };
-  p.pilots.slots[i] = { name: clean, faction, ...clone(PILOT_DEFAULTS), progress: forceFaction(cleanProgress(null), faction) };
+  p.pilots.slots[i] = { name: clean, faction, ...clone(PILOT_DEFAULTS), progress: forceFaction(cleanProgress(null), faction),
+    portrait: portraitUsable(portrait, p) ? portrait : cleanPortrait(null, i) };   // [C87]
   p.pilots.active = i;
   persist();
   notifyPilots();
@@ -315,7 +342,7 @@ export function createPilot(i, { name, faction } = {}) {
   return { ok: true, code: null };
 }
 
-/** Clears slot i completely (credits, parts, XP, skills, missions); the active pilot moves to the other slot when it was this one */
+/** Clears slot i completely (credits, parts, XP, skills); the active pilot moves to the other slot when it was this one */
 export function resetPilot(i) {
   const p = getProfile();
   if (!Number.isInteger(i) || i < 0 || i >= PL.slots) return false;
@@ -340,7 +367,7 @@ export function updatePilot(change) {
   const result = change(draft);
   const next = isObject(result) && 'name' in result && 'progress' in result ? result : draft;
   const faction = pilot.faction ?? (knownFaction(next.faction) ? next.faction : null);
-  p.pilots.slots[p.pilots.active] = cleanPilot({ ...next, name: cleanPilotName(next.name) ? next.name : pilot.name, faction });
+  p.pilots.slots[p.pilots.active] = cleanPilot({ ...next, name: cleanPilotName(next.name) ? next.name : pilot.name, faction }, p.pilots.active);
   persist();
   notifyPilots();
   notifyProgress();
@@ -371,8 +398,64 @@ export function setPilotFactions(ids, fallback) {
   notifyProgress();
 }
 
+// ---------- pilot portrait (pilot.portrait, block C87) ----------
+
+/**
+ * [C87] The portraits of the data (src/portraits/data.js calls it once the catalog is loaded; portraitRulesOf of catalog.js):
+ * { ids: [id], locked: [cosmetic ids], defaults: [id per pilot slot] }. From now on a pilot without a portrait / with an unknown
+ * one gets its slot's default (old profiles: migrated and saved here). The pilot listeners are called (the faces can be drawn now).
+ */
+export function setPortraitRules({ ids, locked = [], defaults = [] } = {}) {
+  const list = Array.isArray(ids) ? ids.filter(validPortraitId) : [];
+  if (list.length === 0) return;
+  const known = new Set(list);
+  portraitRules = {
+    ids: known,
+    locked: new Set((Array.isArray(locked) ? locked : []).filter((id) => known.has(id))),
+    defaults: Array.from({ length: PL.slots }, (_, i) => (known.has(defaults?.[i]) ? defaults[i] : null)),
+  };
+  const p = getProfile();
+  const before = JSON.stringify(p.pilots);
+  p.pilots = cleanPilots(p.pilots);
+  if (JSON.stringify(p.pilots) !== before) persist();
+  notifyPilots();
+}
+
+/**
+ * [C87] Sets the portrait of the pilot in slot i (at any time): -> { ok, code } (code: PORTRAIT_ERROR slot | unknown | locked =
+ * a cosmetic portrait the device does not own). Saved, the pilot listeners are called.
+ */
+export function setPilotPortrait(i, id) {
+  const p = getProfile();
+  const pilot = Number.isInteger(i) ? p.pilots.slots[i] : null;
+  if (!pilot) return { ok: false, code: PORTRAIT_ERROR.SLOT };
+  if (!validPortraitId(id) || (portraitRules && !portraitRules.ids.has(id))) return { ok: false, code: PORTRAIT_ERROR.UNKNOWN };
+  if (!portraitUsable(id, p)) return { ok: false, code: PORTRAIT_ERROR.LOCKED };
+  if (pilot.portrait !== id) {
+    pilot.portrait = id;
+    persist();
+    notifyPilots();
+  }
+  return { ok: true, code: null };
+}
+
+/**
+ * [C87] The portrait shown for the pilot in slot i: its own when the device may use it, else the slot's default (a cosmetic
+ * portrait no longer owned, e.g. after an import). null = no pilot, or the portraits are not loaded yet (silhouette).
+ */
+export function getPilotPortrait(i) {
+  const p = getProfile();
+  const pilot = Number.isInteger(i) ? p.pilots.slots[i] : null;
+  if (!pilot) return null;
+  if (portraitUsable(pilot.portrait, p)) return pilot.portrait;
+  return portraitRules?.defaults[i] ?? null;
+}
+
+/** [C87] Slot index of a pilot object of this profile (live object of getPilots / getActivePilot), -1 = not one of them */
+export const pilotSlotOf = (pilot) => (pilot ? getProfile().pilots.slots.indexOf(pilot) : -1);
+
 /** Progress of the active pilot (live object - change it with updateProgress):
- *  { initialized, faction, credits, tier, owned[], missions{}, slots[PROGRESS_LIMITS.saveSlots], active }. Without a pilot: an unsaved
+ *  { initialized, faction, credits, owned[], slots[PROGRESS_LIMITS.saveSlots], active, defense }. Without a pilot: an unsaved
  *  new progress. [C66] 6 slots; an older profile with fewer slots is filled with null by cleanProgress (nothing is lost). */
 export const getProgress = () => activePilotOf()?.progress ?? (detached ??= cleanProgress(null));
 
@@ -402,7 +485,7 @@ export function onProgressChange(fn) {
   return () => progressListeners.delete(fn);
 }
 
-/** The active pilot back to a new player (credits, parts, missions, saved loadouts; name, faction, XP stay); the start kit is
+/** The active pilot back to a new player (credits, parts, saved loadouts; name, faction, XP stay); the start kit is
  *  applied again by the hangar (ensureStarted) */
 export function resetProgress() {
   const pilot = activePilotOf();
@@ -478,6 +561,43 @@ export function onAchievementsChange(fn) {
   return () => achievementListeners.delete(fn);
 }
 
+// ---------- mercenary campaign (profile.campaign, block C91) ----------
+//
+// profile.campaign = the mercenary's save (shape: src/campaign/save.js; rules: src/campaign/progress.js) - owned by the device like
+// the cosmetics: resetting a pilot never touches it; it travels in the transfer code. The portraits it earned (campaign.rewards)
+// are owned like cosmetic portraits (portraitUsable, getOwnedPortraitIds).
+
+const campaignListeners = new Set();
+
+function notifyCampaign() {
+  const c = getProfile().campaign;
+  for (const fn of campaignListeners) fn(c);
+  notifyPilots();   // an earned / lost reward portrait can change the faces shown
+}
+
+/** The mercenary's save (live object, read only - change it with updateCampaign) */
+export const getCampaign = () => getProfile().campaign;
+
+/**
+ * Changes profile.campaign: `change(draft)` gets a copy to modify or returns a replacement save (e.g. applyMissionResult(...).save
+ * of src/campaign/progress.js); the result is cleaned, saved and the listeners are called. Returns whatever `change` returned.
+ */
+export function updateCampaign(change) {
+  const p = getProfile();
+  const draft = clone(p.campaign);
+  const result = change(draft);
+  p.campaign = cleanCampaignState(isObject(result) && 'done' in result && 'rewards' in result ? result : draft);
+  persist();
+  notifyCampaign();
+  return result;
+}
+
+/** Calls fn(campaign) after every change of profile.campaign (also after an import / restore); returns an unsubscribe function */
+export function onCampaignChange(fn) {
+  campaignListeners.add(fn);
+  return () => campaignListeners.delete(fn);
+}
+
 // ---------- transfer to another device (block C34) ----------
 //
 // The keys of PROFILE_TRANSFER.keys travel in the transfer code (src/core/ProfileTransfer.js); settings never do. Every key has a
@@ -485,11 +605,13 @@ export function onAchievementsChange(fn) {
 // a line in TRANSFER_CLEANERS and TRANSFER_NOTIFY. A key with a TRANSFER_MERGE function is merged into this device's value
 // instead of replacing it (import and backup restore alike); the others are replaced.
 
-const TRANSFER_CLEANERS = { pilots: cleanPilots, cosmetics: cleanCosmeticsState, achievements: cleanAchievementsState };   // [C33]
+const TRANSFER_CLEANERS = { pilots: cleanPilots, cosmetics: cleanCosmeticsState, achievements: cleanAchievementsState,   // [C33]
+  [CAMPAIGN_SAVE.profileKey]: cleanCampaignState };   // [C91]
 const TRANSFER_NOTIFY = {
   pilots: () => { notifyPilots(); notifyProgress(); },
   cosmetics: () => { const c = getProfile().cosmetics; for (const fn of cosmeticsListeners) fn(c); },
   achievements: () => notifyAchievements(),   // [C33]
+  [CAMPAIGN_SAVE.profileKey]: () => notifyCampaign(),   // [C91]
 };
 // [C33] merge(current, incoming) -> the value to keep. Achievements never lock again: unlocked = union (earlier time), counters = max
 const TRANSFER_MERGE = { achievements: mergeAchievementsState };
@@ -498,6 +620,7 @@ const TRANSFER_MERGE = { achievements: mergeAchievementsState };
 const transferValue = (k, current, incoming) => (TRANSFER_MERGE[k] ? TRANSFER_MERGE[k](current, incoming) : incoming);
 const TRANSFER_ERROR_INVALID = 'invalid';
 
+// [C91] PROFILE_TRANSFER.keys lists 'campaign' too (a code without a key keeps this device's value)
 const transferKeys = () => PROFILE_TRANSFER.keys.filter((k) => typeof TRANSFER_CLEANERS[k] === 'function');
 
 /** Same data: plain objects compared key by key whatever the order, arrays item by item */
@@ -524,6 +647,46 @@ function padSavedSlots(pilots) {
   return { ...pilots, slots: pilots.slots.map((s) => (isObject(s) ? pad(s) : s)) };
 }
 
+/**
+ * [C87] Copy of transferred pilots whose portrait is the cleaned one: only for the "did cleaning change anything" check of
+ * prepareTransfer. A code made before portraits (no key) or with an id this data does not know gets the slot's default portrait -
+ * a face never makes an import fail (no progress is lost by it).
+ */
+function alignPortraits(pilots, clean) {
+  if (!isObject(pilots) || !Array.isArray(pilots.slots) || !Array.isArray(clean?.slots)) return pilots;
+  return { ...pilots, slots: pilots.slots.map((s, i) => (isObject(s) && clean.slots[i] ? { ...s, portrait: clean.slots[i].portrait } : s)) };
+}
+
+/**
+ * [C90] Copy of transferred data without what profile version 2 dropped on purpose: progress.missions / progress.tier of every
+ * pilot (LEGACY_PROGRESS_KEYS) and the unlocks of the removed mission achievements. Only for the "did cleaning change anything"
+ * check of prepareTransfer: a version 1 code (made before C90) still imports - the parts, credits, XP and the rest must match.
+ */
+function legacyAligned(k, value) {
+  if (k === 'achievements') return withoutRemovedAchievements(value);
+  if (k !== 'pilots' || !isObject(value) || !Array.isArray(value.slots)) return value;
+  const strip = (pilot) => {
+    if (!isObject(pilot) || !isObject(pilot.progress)) return pilot;
+    const progress = { ...pilot.progress };
+    for (const key of LEGACY_PROGRESS_KEYS) delete progress[key];
+    return { ...pilot, progress };
+  };
+  return { ...value, slots: value.slots.map(strip) };
+}
+
+/**
+ * [C96] Copy of a transferred campaign with the keys a code made before the campaign difficulty lacks (difficulty, best,
+ * allHard; [C98 parley] flags - CAMPAIGN_SAVE.addedKeys) taken from the cleaned one: only for the "did cleaning change
+ * anything" check of prepareTransfer. Such a code
+ * imports (missing = normal / no records / false); a present but broken value still counts as a change.
+ */
+function alignCampaignDifficulty(campaign, clean) {
+  if (!isObject(campaign) || !isObject(clean)) return campaign;
+  const out = { ...campaign };
+  for (const key of CAMPAIGN_SAVE.addedKeys) if (!Object.hasOwn(out, key)) out[key] = clean[key];
+  return out;
+}
+
 /** Clean copy of the transferred keys (what the transfer code carries): { pilots, cosmetics, ... } */
 export function getTransferData() {
   const p = getProfile();
@@ -538,7 +701,11 @@ function prepareTransfer(data) {
   for (const k of transferKeys()) {
     if (!Object.hasOwn(data, k) || data[k] === undefined) continue;
     const c = TRANSFER_CLEANERS[k](clone(data[k]));
-    const incoming = k === 'pilots' ? padSavedSlots(data[k]) : data[k];   // [C66] a code from before 6 slots is not "changed"
+    // [C66] a code from before 6 slots is not "changed"; [C87] nor one without / with an unknown portrait; [C90] nor one with
+    // the old missions / tier / mission achievements (legacyAligned)
+    const raw = legacyAligned(k, data[k]);
+    const incoming = k === 'pilots' ? alignPortraits(padSavedSlots(raw), c)
+      : (k === CAMPAIGN_SAVE.profileKey ? alignCampaignDifficulty(raw, c) : raw);   // [C96] a code from before difficulties
     if (!sameData(c, incoming)) return { ok: false, error: TRANSFER_ERROR_INVALID };
     clean[k] = c;
   }
@@ -565,6 +732,7 @@ export function previewTransferData(data, { savedAt = null } = {}) {
       savedAt,
       pilots: pilots.slots.map((s, slot) => (s ? { slot, name: s.name, faction: s.faction, xp: s.xp, credits: s.progress.credits, active: slot === pilots.active } : null)).filter(Boolean),
       cosmetics: (r.clean.cosmetics ?? p.cosmetics).owned.length,
+      campaignDone: (r.clean[CAMPAIGN_SAVE.profileKey] ?? p.campaign).done.length,   // [C91] missions the mercenary finished
       same: Object.keys(r.clean).every((k) => sameData(transferValue(k, current[k], r.clean[k]), current[k])),   // [C33] merged keys: nothing new
     },
   };
@@ -670,7 +838,7 @@ export function reloadProfile() {
 
 function defaults() {
   return { version: PROFILE.version, settings: clone(SETTINGS_DEFAULTS), pilots: cleanPilots(null), cosmetics: cleanCosmeticsState(null),
-    achievements: cleanAchievementsState(null) };   // [C33]
+    achievements: cleanAchievementsState(null), campaign: cleanCampaignState(null) };   // [C33] [C91]
 }
 
 function readStorage(key) {
@@ -700,6 +868,7 @@ function load() {
     profile.pilots = isObject(stored.pilots) ? cleanPilots(stored.pilots) : migrateProgress(stored.progress);
     profile.cosmetics = cleanCosmeticsState(stored.cosmetics);   // [C18] owned by the device, outside the pilots
     profile.achievements = cleanAchievementsState(stored.achievements);   // [C33] owned by the device too
+    profile.campaign = cleanCampaignState(stored[CAMPAIGN_SAVE.profileKey]);   // [C91] the mercenary: outside the pilot slots
   }
   return profile;
 }

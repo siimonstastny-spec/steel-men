@@ -51,8 +51,9 @@ import { innerMaxPx, innerMaxWithFloor, placeSideScreen } from './cockpit/sideSc
 import { hudViewScale } from './cockpit/hudFit.js';   // [C46 QA] side screen minimum grows with the view
 import {
   COCKPIT_CAPSULE, COCKPIT_CAPSULE_SCREENS, COCKPIT_DATA, COCKPIT_LAYOUTS, COCKPIT_MASK, COCKPIT_MASK_SCREENS, COCKPIT_MODELS,
-  COCKPIT_SHIELD, COCKPIT_SHIELD_SCREENS, COCKPIT_HEAVY, COCKPIT_HEAVY_SCREENS,
+  COCKPIT_SHIELD, COCKPIT_SHIELD_SCREENS, COCKPIT_HEAVY, COCKPIT_HEAVY_SCREENS, COCKPIT_ENERGY_ICONS,
 } from '../config.js';
+import { drawEnergyIcon, energyIconPos, ENERGY_ICON_COUNT } from './cockpit/energyIcons.js';   // [C81 B]
 
 const QUAD_VERTS = 4;
 const QUAD_INDEX = [0, 2, 1, 2, 3, 1];
@@ -80,6 +81,7 @@ const _scl = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _eul = new THREE.Euler();
 const _inv = new THREE.Matrix4();
+const _ip = { x: 0, y: 0 };   // [C81 B] icon centre (load time)
 
 /** Matrix of a placed part: position, rotation about x, scale (resize only) */
 function placed(x, y, z, rx, sx, sy, sz) {
@@ -146,6 +148,7 @@ export class CockpitConsole {
     this.core = null;            // [C37] core lamps { orb, rings[3] } of the capsule
     this.modelScene = null;
     this.ownedMats = [];         // team / cap clones of the model materials
+    this.icons = null;           // [C81 B] energy corner icons { tex, mat, geos[3] } (addEnergyIcons)
     this.glowMats = [];          // model glow materials { mat, base } (follow the screen power)
     this.lamps = [];             // [C32] mask lamps { mat, base, on } (power x on, or x lampOff)
     this.power = 1;
@@ -374,6 +377,9 @@ export class CockpitConsole {
     if (this.screenMat) this.screenMat.color.setScalar(lerp(this.screens.cfg.powerOff, 1, this.power));
     for (const g of this.glowMats) g.mat.emissiveIntensity = g.base * this.power;   // C12: model indicator lamps
     for (const l of this.lamps) this.lightLamp(l, l.on);                            // [C32] mask lamps
+    if (this.icons) {   // [C81 B] energy corner icons fade like the screens
+      this.icons.mat.opacity = COCKPIT_ENERGY_ICONS.opacity * (this.screens ? lerp(this.screens.cfg.powerOff, 1, this.power) : this.power);
+    }
   }
 
   /** [C32] Mask lamp on / off (its glow x the power; off keeps lampOff of it) */
@@ -596,6 +602,8 @@ export class CockpitConsole {
     this.core = { orb: lamps[0], rings: lamps.slice(1) };
     M.orbPos = new THREE.Vector3().setFromMatrixPosition(_inv.copy(centerNode.matrixWorld).invert().multiply(coreNodes[0].matrixWorld));
     this.scene.add(M.coreGroup);
+    // [C81 B] shield / arm / leg past the rings, in the ring directions
+    this.addEnergyIcons(M.coreGroup, M.orbPos, coreNodes.map((n) => boxIn(centerNode, n)), C.energyIcon);
     // control spheres: the stick (orb, core, orbit ring) on the pivot, which stands on the file's *_pivot node
     M.sticks = this.buildJoysticks(levers, seen);
     // [C37 QA] the spheres' reach above / beside their base (u, file space): the holo boards keep clear of it
@@ -639,6 +647,7 @@ export class CockpitConsole {
     b.add(c, placed(X(0), cy, c.z * u, 0, u, u, u));
     M.coreGroup.position.set(X(0), cy, c.z * u);
     M.coreGroup.scale.setScalar(u);
+    this.liftEnergyIcons(cy, h);   // [C81 B]
     // fill strips (only where the sides and the centre part leave a gap: 19.5:9)
     if (W >= 2 * (C.sideInset + C.centerHalf)) {
       const f = M.fill;
@@ -841,6 +850,8 @@ export class CockpitConsole {
     this.prism = { sensor: lamps[0], beams: lamps.slice(1) };
     M.prismPos = new THREE.Vector3().setFromMatrixPosition(_inv.copy(centerNode.matrixWorld).invert().multiply(prismNode.matrixWorld));
     this.scene.add(M.prismGroup);
+    // [C81 B] shield / arm / leg past the prism and its beams, along the beams
+    this.addEnergyIcons(M.prismGroup, M.prismPos, [prismNode, ...prismNodes].map((n) => boxIn(centerNode, n)), C.energyIcon);
     // mask dots: one group per side (placed like its side), each dot swapping between a lit and an unlit lamp clone
     const src = dotNodes[0][0].material;
     const onLamp = this.lamp(src), offLamp = this.lamp(src);
@@ -911,6 +922,7 @@ export class CockpitConsole {
     b.add(c, placed(X(0), cy, c.z * u, 0, u, u, u));
     M.prismGroup.position.set(X(0), cy, c.z * u);
     M.prismGroup.scale.setScalar(u);
+    this.liftEnergyIcons(cy, h);   // [C81 B]
     // fill strips only where the sides and the centre leave a gap (not before ~21:9 with the scaled sides)
     const gap = W / 2 - C.centerHalf - C.sideLen * sx;
     if (gap > 0) {
@@ -1133,6 +1145,8 @@ export class CockpitConsole {
     });
     M.triPos = new THREE.Vector3().setFromMatrixPosition(_inv.copy(centerNode.matrixWorld).invert().multiply(triNode.matrixWorld));
     this.scene.add(M.triGroup);
+    // [C81 B] shield / arm / leg past the triangle and its segments, at its corners' directions
+    this.addEnergyIcons(M.triGroup, M.triPos, [triNode, ...segNodes].map((n) => boxIn(centerNode, n)), C.energyIcon);
     // heavy levers: the stick (boot rings, shaft, grip, button, trigger) on the pivot at the file's *_pivot node
     M.sticks = this.buildJoysticks(levers, seen);
     // the levers' reach above / beside their foot (u, file space): the side screens keep clear of it
@@ -1178,6 +1192,7 @@ export class CockpitConsole {
     b.add(c, placed(X(0), cy, c.z * u, 0, u, u, u));
     M.triGroup.position.set(X(0), cy, c.z * u);
     M.triGroup.scale.setScalar(u);
+    this.liftEnergyIcons(cy, h);   // [C81 B]
     // fill strips only where the sides and the centre leave a gap (from ~2.5 : 1 with the scaled sides)
     const gap = W / 2 - C.centerHalf - C.sideLen * sx;
     if (gap > 0) {
@@ -1778,6 +1793,77 @@ export class CockpitConsole {
       this.screenMat.dispose();
       this.screenTex.dispose();
     }
+    if (this.icons) {   // [C81 B]
+      for (const g of this.icons.geos) g.dispose();
+      this.icons.mat.dispose();
+      this.icons.tex.dispose();
+      this.icons = null;
+    }
     this.scene.clear();
+  }
+
+  /**
+   * [C81 B] Shield / arm / leg icons (energyIcons.js) by the 3D energy element of the capsule / shield / heavy console:
+   * three quads in `group` (the centre part's node space, u), each I.deg[i] from `centre` past the farthest xy extent
+   * of `boxes` (the element's parts in that space) by I.gap + half the icon, I.lift in front of them. One texture /
+   * material / three geometries per console (dispose), the material fades with the screen power. Load time only.
+   */
+  addEnergyIcons(group, centre, boxes, I) {
+    const E = COCKPIT_ENERGY_ICONS;
+    let reach = 0, front = centre.z;
+    for (const b of boxes) {
+      if (!b) continue;
+      for (let j = 0; j < 4; j++) {
+        const x = (j & 1) ? b.max.x : b.min.x, y = (j & 2) ? b.max.y : b.min.y;
+        reach = Math.max(reach, Math.hypot(x - centre.x, y - centre.y));
+      }
+      front = Math.max(front, b.max.z);
+    }
+    if (!this.icons) {
+      const n = ENERGY_ICON_COUNT, px = E.texPx;
+      const canvas = document.createElement('canvas');
+      canvas.width = n * px; canvas.height = px;
+      const ctx = canvas.getContext('2d');
+      for (let i = 0; i < n; i++) {
+        drawEnergyIcon(ctx, i, (i + 0.5) * px, px / 2, px * E.fill, '#ffffff', E.line, E.rimColor, E.rim);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, color: I.color, transparent: true, depthWrite: false });
+      const geos = [];
+      for (let i = 0; i < n; i++) {   // one cell of the texture each
+        const geo = new THREE.PlaneGeometry(1, 1);
+        const uv = geo.attributes.uv;
+        for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / n);
+        geos.push(geo);
+      }
+      this.icons = { tex, mat, geos, placed: [] };   // placed: { m, y0 } (liftEnergyIcons)
+      this.setScreenPower(this.power);
+    }
+    const dist = reach + I.gap + I.size / 2;
+    for (let i = 0; i < ENERGY_ICON_COUNT; i++) {
+      const m = new THREE.Mesh(this.icons.geos[i], this.icons.mat);
+      energyIconPos(centre.x, centre.y, I.deg[i], dist, _ip);
+      m.position.set(_ip.x, -_ip.y + 2 * centre.y, front + I.lift);   // energyIconPos is y down, three y up
+      m.scale.setScalar(I.size);
+      m.frustumCulled = false;
+      m.renderOrder = 1;
+      group.add(m);
+      this.icons.placed.push({ m, y0: m.position.y });
+    }
+  }
+
+  /**
+   * [C81 B] Keeps the energy icons above the screen's bottom edge (verify-c81-c82 V1: the 3D elements sit by the edge):
+   * an icon whose lower edge would come closer than COCKPIT_ENERGY_ICONS.bottomShare x h moves up (only up, never
+   * past its own place). cy = three y of the element group (its parent space: CSS px, bottom edge = -h). Resize only.
+   */
+  liftEnergyIcons(cy, h) {
+    if (!this.icons) return;
+    const u = this.u, floor = -h + COCKPIT_ENERGY_ICONS.bottomShare * h;
+    for (const p of this.icons.placed) {
+      const minY = (floor - cy) / u + p.m.scale.y / 2;   // icon centre in the group's units
+      p.m.position.y = Math.max(p.y0, minY);
+    }
   }
 }

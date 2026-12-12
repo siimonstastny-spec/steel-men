@@ -279,6 +279,8 @@ export class GlassHudVenus extends GlassHud {
       }
     }
     ctx.lineCap = 'butt';
+    // [C81] shield / arm / leg outside the arcs (from the core centre past the arcs' outer edge), under the knob
+    this.drawEnergyIcons(C.icon, glow, r * (1 + C.width / 2), x, y);
     // target split: hollow knob between the arc centres
     const tc = this.triCorners();
     const pt = this.pt;
@@ -357,8 +359,9 @@ export class GlassHudVenus extends GlassHud {
       if (i === sim.playerIndex) continue;
       const o = sim.mechs[i];
       if (!o.alive) continue;
-      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, o.team === p.team ? glow : g.red, i === locked);
+      this.contact(x, y, r, o.x - p.x, o.z - p.z, cos, sin, scale, dr, this.mechColor(o, glow, g.red), i === locked);   // [C97] neutral
     }
+    this.drawVehicleContacts(x, y, r, cos, sin, scale, dr, glow, g.red, locked);   // [C95] campaign vehicles
     const pool = sim.projectiles;
     for (let i = 0; i < pool.count; i++) {
       const pr = pool.list[i];

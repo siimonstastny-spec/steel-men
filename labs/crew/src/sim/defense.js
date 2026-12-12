@@ -3,7 +3,8 @@
 //   createDefense(sim) once  -> sim.monsters (monsters.js pool), sim.core (core.js), sim.defense (wave state below)
 //   resetDefense(sim)        -> round start: wave 0, countdown world.defense.waves.firstBreak
 //   stepWaves(sim, dt)       -> countdown / wave start / releasing monsters / wave cleared (before the monsters move)
-//   stepRespawn(sim, dt)     -> destroyed mechs come back at their coopSpawn after the delay (end of the tick)
+//   stepRespawn(sim, dt)     -> destroyed mechs come back at their coopSpawn after the delay (end of the tick); C75: with
+//                               the defenders' bunker of the arena by lift instead (defenseLift.js)
 //   hashDefense(sim, add)    -> state hash part
 // Waves (data/defense.json waves / boss): wave w brings waveMonsterCount() monsters (boss waves: escortShare of them
 // plus the bosses first), one every waves.spawnInterval s from a portal picked by sim.rng, while fewer than
@@ -25,7 +26,15 @@
 //   portalOrder[],   // portal indexes in opening order (fixed per simulation, see portalOrder)
 //   openPortals,     // how many of portalOrder are open (data waves.portals; monsters come only out of those)
 //   openMask,        // bit p set = portal p open (portalOpen(sim, p))
+//   readyMask,       // C79: bit i = human mech i pressed 'ready' during the first countdown (latched for the round)
+//   readyArm,        // C79 review V1: bit i = mech i sent ready !== true in this round's first countdown (armed)
+//   readyHumans,     // C79: bit i = mech i is a human defender who counts for 'everyone ready' now, refreshed every
+//                    //      tick of the first countdown (stepReady); bots and AI-driven (dropped / left) players never
 // }
+// C79 'ready': stepReady(sim, cmdOf) reads cmd.ready of every human mech during the FIRST countdown (wave 0, break);
+// once all humans (at least one) are ready the countdown drops to waves.readyBreak s (only shortens). A human whose
+// command has aiDriven === true (network host: its SlotBrain - the player dropped or left, the AI drives) is left out.
+// readyCounts() = HUD.
 
 import { EV } from './events.js';
 import { createMonsterPool, resetMonsterPool, spawnMonster, MONSTER_STATE } from './monsters.js';
@@ -33,6 +42,11 @@ import { hashMechFlow } from './mechFlow.js';
 import { createCore, resetCore } from './core.js';
 import { resetMech } from './mech.js';
 import { resetEnergy } from './energy.js';
+import { createCrystals, resetCrystals, awardWave, hashCrystals } from './crystals.js';   // block C74
+import { createStructures, hashStructures, createMechNav } from './structures.js';                     // block C74
+import { createDefenseLift, resetDefenseLift, stepLiftBays, queueLift, startLiftRides, liftRiding, hashDefenseLift }
+  from './defenseLift.js';                                                                              // block C75
+import { wipeOnDeath } from './upgrades.js';                                                           // block C78
 
 const EPS = 1e-6;
 
@@ -89,11 +103,27 @@ export function createDefense(sim) {
     portalOrder: portalOrder(sim),   // portal indexes in opening order (fixed)
     openPortals: 0,                  // how many of portalOrder are open
     openMask: 0,                     // bit p set = portal p open
+    lift: null,                      // C75: the defenders' bunker lift (defenseLift.js), null = coopSpawns
+    readyMask: 0,                    // C79: humans ready in the first countdown (bit = mech index)
+    readyHumans: 0,                  // C79: humans who count for 'everyone ready'
+    readyArm: 0,                     // C79 review V1: mechs that sent ready !== true this round (only those may be ready)
   };
+  sim.defense.lift = createDefenseLift(sim);
   for (let i = 0; i < sim.mechs.length; i++) {
     const s = sim.mechs[i].stats;
     s.monsterKillsByType = new Array(def.types.length).fill(0);   // kills per monster type (index into def.types)
     s.monsterKillsByTier = new Array(def.tiers.length).fill(0);   // kills per tier
+  }
+  // block C74: points, crystals (crystals.js) and structures (structures.js) when the data has a build section and the
+  // match has building on (match.defenseBuild, a start option: off = no points, crystals, structures or build commands,
+  // everything as before C74)
+  // the mech grid (bots round the map walls and the structures, the cut-off check) in every Defense match (C75 QA)
+  sim.mechNav = createMechNav(sim);
+  sim.crystals = null;
+  sim.structures = null;
+  if (def.build && sim.match.defenseBuild !== false) {
+    createCrystals(sim);
+    createStructures(sim);
   }
 }
 
@@ -110,9 +140,95 @@ export function resetDefense(sim) {
   d.spawned = 0; d.killed = 0; d.killedTotal = 0; d.alive = 0; d.bossAlive = 0;
   d.spawnTimer = 0;
   d.respawnTick.fill(-1);
+  d.readyMask = 0;     // C79
+  d.readyHumans = 0;
+  d.readyArm = 0;      // C79 review V1: a new round arms again
+  if (d.lift) resetDefenseLift(sim);   // C75: the round starts with every defender riding up from the bunker
   d.openPortals = 0;
   d.openMask = 0;
   openPortals(sim, 1, false);   // the portals of wave 1 are open from the start (no event)
+  if (sim.crystals) resetCrystals(sim);   // C74 (the structures were reset by ArenaSim.reset before the spawn roll)
+  d.readyHumans = humanMask(sim);         // C79 (after resetCrystals: its human flags)
+}
+
+// ------------------------------------------------------------------------------------------------ C79 'ready'
+
+/**
+ * C79: mech i has a player in this match (from the match, fixed for the round). With points (C74) the crystals' human
+ * flags (crystals.js isHuman at the round start - HostSession does not call setHuman today, so they equal the match
+ * rule); else the same rule as crystals.js isHuman (kept in step by hand, docs/notes/c79-intro-flyover.md "Místa, která
+ * se rozejdou"). Whether that player is still there is the command's aiDriven (stepReady).
+ */
+function readyHuman(sim, i) {
+  const h = sim.defense.human;
+  if (h) return h[i] === 1;
+  const e = sim.match?.mechs?.[i];
+  if (e && e.human === true) return true;
+  if (sim.autoPlayer && i === sim.playerIndex) return false;
+  return !sim.mechs[i].spawn.ai;
+}
+
+/** C79: bit i = mech i counts for 'everyone ready' */
+function humanMask(sim) {
+  let m = 0;
+  for (let i = 0; i < sim.mechs.length && i < READY_BITS; i++) if (readyHuman(sim, i)) m |= 1 << i;
+  return m;
+}
+
+const READY_BITS = 31;   // C79: mech bits of readyMask / readyHumans (int32, the sign bit unused)
+
+/** C79: the first countdown is running (wave 0, break, round not decided): 'ready' counts */
+export const firstCountdown = (sim) => {
+  const d = sim.defense;
+  return !!d && d.wave === 0 && d.phase === DEFENSE_PHASE.BREAK && sim.winnerTeam < 0;
+};
+
+/**
+ * C79, every tick before stepWaves (ArenaSim.step 1e): in the first countdown every human mech whose command has
+ * ready === true is marked ready (latched while it stays human); once all humans (at least one) are ready the countdown
+ * drops to waves.readyBreak s (only shortens). [C79 QA] a human mech whose command has aiDriven === true (the network
+ * host's SlotBrain: the player dropped / left, the AI drives) does not count this tick and loses its latch (back: it
+ * counts again, its client keeps sending ready). playerCmd as in ArenaSim.step (sim.commandFor).
+ * [C79 review V1] 'ready' counts only once the mech has sent ready !== true in this round (d.readyArm, like the upgrade
+ * key's HELD_RELEASE): a last-round command the host repeats after a restart (HostSession clears c.last without ready) or
+ * a client frame before its own resetRound cannot make it ready. The arm stays through a drop (a returning client keeps
+ * sending its level).
+ */
+export function stepReady(sim, playerCmd) {
+  if (!firstCountdown(sim)) return;
+  const d = sim.defense;
+  let humans = humanMask(sim);
+  let ready = d.readyMask;
+  for (let i = 0; i < sim.mechs.length && i < READY_BITS; i++) {
+    const bit = 1 << i;
+    if ((humans & bit) === 0) continue;
+    const c = sim.commandFor(i, playerCmd);
+    if (c.aiDriven === true) humans &= ~bit;
+    else if (c.ready !== true) d.readyArm |= bit;
+    else if ((d.readyArm & bit) !== 0) ready |= bit;
+  }
+  d.readyHumans = humans;
+  d.readyMask = ready & humans;
+  const rb = sim.world.defense.waves.readyBreak;
+  if (humans !== 0 && d.readyMask === humans && d.timer > rb) d.timer = rb;
+}
+
+const bitCount = (v) => { let n = 0; for (let x = v >>> 0; x !== 0; x &= x - 1) n++; return n; };
+
+/**
+ * C79 (HUD): out.on = the first countdown runs, out.ready / out.need = humans ready / counting, out.own = the own mech
+ * (sim.playerIndex) is ready, out.shortened = everyone ready (the countdown is at readyBreak or below). Fills out.
+ */
+export function readyCounts(sim, out) {
+  const d = sim.defense;
+  out.on = firstCountdown(sim);
+  const humans = d ? d.readyHumans | 0 : 0;
+  const ready = d ? d.readyMask & humans : 0;
+  out.need = bitCount(humans);
+  out.ready = bitCount(ready);
+  out.own = sim.playerIndex < READY_BITS && (ready & (1 << sim.playerIndex)) !== 0;
+  out.shortened = humans !== 0 && ready === humans;
+  return out;
 }
 
 /**
@@ -280,6 +396,7 @@ export function stepWaves(sim, dt) {
     d.phase = DEFENSE_PHASE.BREAK;
     d.timer = w.breakSeconds;
     sim.events.push(EV.WAVE_CLEARED, d.wave, 0, w.breakSeconds);
+    if (sim.crystals) awardWave(sim);   // C74: build.wavePoints for every defender
     openPortals(sim, d.wave + 1, true);   // a new portal shows during the break before its wave
   }
 }
@@ -288,24 +405,86 @@ export function stepWaves(sim, dt) {
  * Respawn: a destroyed mech gets its time (respawn.base + perDeath x earlier deaths, at most max; whole ticks) the tick
  * it is found down, then comes back at its coopSpawn whole, same loadout, with respawn.protect s of damage protection
  * (MECH_RESPAWN). Its brain (bot) starts over. Protection runs out here too. No respawn after the round was decided.
+ * C75: with the defenders' bunker (sim.defense.lift) the mech whose time is over waits for a free bay and rides up
+ * (defenseLift.js) instead of appearing at its coopSpawn; a riding / queued mech starts no new countdown.
+ * C78: match options defenseRespawnBetweenWaves (respawnReady: only in the break, all waiting at once) and
+ * defenseDeathWipe (upgrades.js wipeOnDeath when the death is counted).
  */
 export function stepRespawn(sim, dt) {
   const r = sim.world.defense.respawn;
   const d = sim.defense;
+  const lift = d.lift;
   const mechs = sim.mechs;
+  if (lift && sim.winnerTeam < 0) stepLiftBays(sim);   // C75: rides first (a mech at the top is alive below)
   for (let i = 0; i < mechs.length; i++) {
     const m = mechs[i];
     if (m.protect > 0) m.protect = m.protect > dt ? m.protect - dt : 0;
     if (m.alive) continue;
+    if (lift && liftRiding(lift, i)) continue;   // C75: waits for a bay / rides up
     if (d.respawnTick[i] < 0) {
       if (sim.winnerTeam >= 0) continue;
       const delay = Math.min(r.base + r.perDeath * m.stats.deaths, r.max);
       m.stats.deaths++;
       d.respawnTick[i] = sim.tick + Math.max(1, Math.round(delay * sim.hz));
+      // C78: match option "death wipes upgrades and points" (only with points: building on)
+      if (sim.match.defenseDeathWipe === true && sim.crystals) wipeOnDeath(sim, i);
       continue;
     }
-    if (sim.tick >= d.respawnTick[i] && sim.winnerTeam < 0) respawnMech(sim, i);
+    if (respawnReady(sim, i)) {
+      if (lift) queueLift(sim, i);   // C75: the bay queue (FIFO by this tick, then index)
+      else respawnMech(sim, i);
+    }
   }
+  if (lift && respawnAllowed(sim)) startLiftRides(sim);
+}
+
+/** C78: match option "respawn only between waves" (match.defenseRespawnBetweenWaves) */
+const betweenWaves = (sim) => sim.match.defenseRespawnBetweenWaves === true;
+
+/** C78 QA: is any defender (mech; all mechs of a Defense round are defenders) alive? */
+function defenderAlive(sim) {
+  const mechs = sim.mechs;
+  for (let i = 0; i < mechs.length; i++) if (mechs[i].alive) return true;
+  return false;
+}
+
+/**
+ * C78: the one condition of "respawn only between waves": the destroyed wait for the break while a wave runs - but only
+ * while some defender is alive (coordinator's decision after QA: with no defender alive - a solo player without bots -
+ * the last monster could keep the wave going for ever; then the normal respawn delay applies as with the option off,
+ * and once someone lives again the rule holds again for the rest).
+ */
+function holdForBreak(sim) {
+  return betweenWaves(sim) && sim.defense.phase !== DEFENSE_PHASE.BREAK && defenderAlive(sim);
+}
+
+/**
+ * C75: the one place that decides whether mechs whose respawn is due may come back now (coopSpawn or lift): never after the
+ * round was decided; C78 not while holdForBreak.
+ */
+function respawnAllowed(sim) {
+  return sim.winnerTeam < 0 && !holdForBreak(sim);
+}
+
+/**
+ * C78: destroyed mech i (its death counted: respawnTick set) may come back now. Normally once its delay is over; with
+ * "respawn only between waves" in the break the delay does not count: every waiting mech comes back at the start of the
+ * break (all at once; with the bunker through the bay queue), a mech destroyed during a break at once.
+ */
+function respawnReady(sim, i) {
+  if (!respawnAllowed(sim)) return false;
+  return (betweenWaves(sim) && sim.defense.phase === DEFENSE_PHASE.BREAK) || sim.tick >= sim.defense.respawnTick[i];
+}
+
+/**
+ * C78: destroyed mech i waits for the end of the wave ("respawn only between waves", a wave running) - HUD text instead of
+ * the countdown of respawnLeft; false while no defender is alive (holdForBreak: then the countdown runs)
+ */
+export function respawnWaitsForBreak(sim, i) {
+  const d = sim.defense;
+  if (!d || d.phase !== DEFENSE_PHASE.ACTIVE || !holdForBreak(sim)) return false;
+  const m = sim.mechs[i];
+  return !!m && !m.alive && d.respawnTick[i] >= 0 && !(d.lift && d.lift.rideTicks[i] > 0);
 }
 
 /**
@@ -330,6 +509,8 @@ function respawnMech(sim, i) {
 
 /** Seconds until destroyed mech i comes back (HUD; -1 = alive / none pending) */
 export function respawnLeft(sim, i) {
+  const lift = sim.defense?.lift;
+  if (lift && lift.rideTicks[i] > 0) return lift.rideTicks[i] * sim.dt;   // C75: riding up - the ride's time left
   const t = sim.defense?.respawnTick[i] ?? -1;
   return t < 0 ? -1 : Math.max(0, (t - sim.tick) * sim.dt);
 }
@@ -340,7 +521,9 @@ export function hashDefense(sim, add) {
   add(d.wave); add(d.phase === DEFENSE_PHASE.ACTIVE ? 1 : 0); add(d.timer); add(d.toSpawn); add(d.bossToSpawn);
   add(d.waveTotal); add(d.spawned); add(d.killed); add(d.killedTotal); add(d.alive); add(d.bossAlive); add(d.spawnTimer);
   add(d.openPortals); add(d.openMask);
+  add(d.readyMask); add(d.readyHumans); add(d.readyArm);   // C79 (readyArm: host only, not on the wire)
   for (let i = 0; i < d.respawnTick.length; i++) add(d.respawnTick[i]);
+  if (d.lift) hashDefenseLift(sim, add);   // C75 (no bunker: the hash as before)
   const c = sim.core;
   add(c.hp); add(c.alive ? 1 : 0);
   const pool = sim.monsters;
@@ -352,8 +535,11 @@ export function hashDefense(sim, add) {
     add(m.target); add(m.strikeTarget); add(m.thinkTimer); add(m.direct ? 1 : 0); add(m.alive ? 1 : 0); add(m.lastHitBy);
     add(m.sight ? 1 : 0); add(m.bestDist); add(m.stuck); add(m.calm); add(m.anchor ? 1 : 0); add(m.ringS);
     add(m.ringBest); add(m.ringStuck); add(m.ringBlocked); add(m.ringOut);   // C48
+    if (sim.structures) { add(m.structure); add(m.structureSight ? 1 : 0); }   // C74 (off: the hash as before C74)
   }
   hashMechFlow(pool.mechFlow, add);
+  if (sim.crystals) hashCrystals(sim, add);       // C74: points, crystals
+  if (sim.structures) hashStructures(sim, add);   // C74: structures, flow rebuild
 }
 
 export { MONSTER_STATE };

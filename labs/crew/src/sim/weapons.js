@@ -15,12 +15,16 @@
 
 import { EV } from './events.js';
 import { castSegment } from './raycast.js';
-import { addHeat } from './heat.js';
+import { addShotHeat } from './heat.js';   // block C78: x the Defense cooling upgrade
 import { LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
 import { monsterAimY } from './monsterRef.js';
 import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { pilotOf } from './pilot.js';   // block C16: pilot damage multiplier (never written into the shared weapon)
+// block C83: every shot / blow / beam tick carries the weapon's damage kind (weapon.damageKind -> projectile.dmgKind /
+// applyHit); damageBonus parts of the mech (e.g. melee x1.25) multiply its damage like the pilot (x 1 = untouched)
+import { attackFactor } from './abilities.js';
+import { hiddenFrom } from './activeAbilities.js';   // [C86] melee assist ignores a cloaked enemy
 
 /**
  * Damage factor of melee / laser from the weapons energy only. fireRateFactor = energy x the pilot's fireRate (energy.js), and
@@ -31,7 +35,11 @@ export const energyDamageFactor = (mech, pilot) => (pilot.fireRate === 1 ? mech.
 /** Projectile weapons (cannon, autocannon): a ballistic shot with the weapon's spread */
 function fireProjectile(sim, mech, arm, mx, my, mz, ax, ay, az) {
   const p = sim.fireProjectile(mx, my, mz, ax - mx, ay - my, az - mz, arm.weapon, mech.team, mech.index);
-  if (p) p.damage *= pilotOf(mech).damage;   // C16: the projectile's own damage, the weapon record stays shared
+  if (p) {
+    p.damage *= pilotOf(mech).damage;   // C16: the projectile's own damage, the weapon record stays shared
+    const bonus = attackFactor(mech, arm.weapon);   // C83
+    if (bonus !== 1) p.damage *= bonus;   // damage kind: set by sim.fireProjectile (C83)
+  }
 }
 
 /** Lock-on missile: towards the aim point, launched upwards and homing when the mech holds a lock */
@@ -53,6 +61,9 @@ function fireMissile(sim, mech, arm, mx, my, mz, ax, ay, az) {
   const v = w.launchSpeed;
   const p = sim.projectiles.spawn(mx, my, mz, dx * v, dy * v, dz * v, w.life, mech.team, mech.index, w.damage * pilotOf(mech).damage, w.kind);   // C16 pilot
   if (p) {
+    const bonus = attackFactor(mech, w);   // C83
+    if (bonus !== 1) p.damage *= bonus;
+    p.dmgKind = w.damageKind;
     p.target = target;
     p.turnRate = w.turnRate;
     p.accel = w.accel;
@@ -104,11 +115,11 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   const mechs = sim.mechs;
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
-    if (!o.alive || o.team === mech.team) continue;
+    if (!o.alive || o.team === mech.team || hiddenFrom(o, mech.team)) continue;   // [C86] no assist onto a cloaked one
     const dx = o.x - mech.x, dz = o.z - mech.z;
     const d = Math.sqrt(dx * dx + dz * dz);
     if (d > reachR || d >= best || (d > 1e-6 && (dx * fx + dz * fz) / d < w.meleeCos)) continue;
-    best = d; tx = o.x; ty = o.def.aimY + groundAt(sim.world.arena, o.x, o.z); tz = o.z;   // [C68]
+    best = d; tx = o.x; ty = o.def.aimY + groundAt(sim.world.arena, o.x, o.z) + o.alt; tz = o.z;   // [C68] [C86] + alt
   }
   const targets = sim.targets;
   for (let i = 0; i < targets.length; i++) {
@@ -149,13 +160,17 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   const hit = sim.scratchHit;
   if (castSegment(sim, muzzle.x, muzzle.y, muzzle.z, ex, ey, ez, mech.team, hit)) {
     const pilot = pilotOf(mech);   // C16: damage skill yes, fireRate skill no
-    const damage = w.damage * energyDamageFactor(mech, pilot) * pilot.damage;
+    let damage = w.damage * energyDamageFactor(mech, pilot) * pilot.damage;
+    const bonus = attackFactor(mech, w);   // C83: damageBonus (HTHupgrade legs, Ergonomics torso: melee)
+    if (bonus !== 1) damage *= bonus;
     strike.owner = mech.index; strike.damage = damage; strike.sx = mech.x; strike.sz = mech.z;
-    sim.applyHit(strike.owner, strike.damage, strike.sx, strike.sz, hit, true, true);
-    const e = sim.events.push(EV.MELEE_HIT, hit.surface, mech.index, damage, hit.x, hit.y, hit.z);
-    if (e) e.d = mech.index;
+    // MELEE_HIT only when the blow landed (not evaded / on a protected mech: review C83 / C84)
+    if (sim.applyHit(strike.owner, strike.damage, strike.sx, strike.sz, hit, true, true, false, w.damageKind)) {
+      const e = sim.events.push(EV.MELEE_HIT, hit.surface, mech.index, damage, hit.x, hit.y, hit.z);
+      if (e) e.d = mech.index;
+    }
   }
-  addHeat(sim, mech, w.heatPerShot);
+  addShotHeat(sim, mech, w.heatPerShot);
   return true;
 }
 
@@ -191,14 +206,17 @@ function stepLaser(sim, mech, arm, trigger, dt) {
     const fresh = body !== arm.beamHit;
     arm.beamHit = body;
     const pilot = pilotOf(mech);   // C16: damage skill yes, fireRate skill no
-    sim.applyHit(mech.index, w.dps * dt * energyDamageFactor(mech, pilot) * pilot.damage, mech.x, mech.z, hit, fresh, fresh, true);
+    let damage = w.dps * dt * energyDamageFactor(mech, pilot) * pilot.damage;
+    const bonus = attackFactor(mech, w);   // C83
+    if (bonus !== 1) damage *= bonus;
+    sim.applyHit(mech.index, damage, mech.x, mech.z, hit, fresh, fresh, true, w.damageKind);
   } else {
     arm.beamHit = -1;
   }
   arm.beamSX = muzzle.x; arm.beamSY = muzzle.y; arm.beamSZ = muzzle.z;
   arm.beamX = ex; arm.beamY = ey; arm.beamZ = ez;
   arm.firedTick = sim.tick;
-  addHeat(sim, mech, w.heatPerSec * dt);
+  addShotHeat(sim, mech, w.heatPerSec * dt);
   return true;
 }
 

@@ -31,13 +31,23 @@ import { createHit } from './raycast.js';
 import { createCommand, clearCommand, createMech, resetMech, stepMechBody, stepMechWeapons, stopBeams } from './mech.js';
 import { createTargets, resetTarget, stepTargets, damageTarget } from './targets.js';
 import { damageMech } from './damage.js';
+import { stepAbilities, hashAbilities, avoidHit, reflectProjectile, reflectBeam, AVOID, AVOID_SRC } from './abilities.js';   // C83
 import { resolveMatch, MODE, RESULT } from './match.js';
 import { resetEnergy } from './energy.js';
 import { TEAM } from './world.js';
-import { createDefense, resetDefense, stepWaves, stepRespawn, hashDefense } from './defense.js';
+import { createDefense, resetDefense, stepWaves, stepRespawn, hashDefense, stepReady } from './defense.js';   // C79 stepReady
 import { stepMonsters, damageMonster, monsterProjectileHit } from './monsters.js';
 import { serviceCommand, stepService } from './service.js';   // block C60
+import { resetStructures, buildCommand, stepStructures, stepWork } from './structures.js';   // block C74
+import { stepCrystals } from './crystals.js';                                                // block C74
+import { createUpgrades, resetUpgrades, upgradeCommand, stepUpgrades, hashUpgrades } from './upgrades.js';   // block C78
 import { createReinforce, resetReinforce, stepReinforce, tdmTimeWinner, hashReinforce } from './reinforce.js';   // block C67
+import { prepareAuxWorld, stepAux, auxSplash, hashAux } from './auxWeapons.js';   // block C85: torso / legs slot weapons
+import { prepareActiveWorld, stepActive, hashActive } from './activeAbilities.js';   // block C86: active abilities
+import { createCampaign, resetCampaign, stepCampaign, hashCampaign, raidHit } from './campaign.js';   // block C92: campaign missions; [C97] raidHit
+import { stepOnFoot } from './onFoot.js';   // [C94] the player on foot (campaign)
+import { outroBoard } from './onFootScript.js';   // [C94 review] the outro's board command (cmd.board)
+import { createVehicles, resetVehicles, stepVehicles, damageVehicle, vehicleSplash, hashVehicles } from './vehicles.js';   // [C95]
 
 export const PHASE = Object.freeze({ PLAYING: 'playing', OVER: 'over' });
 export { MODE, RESULT };
@@ -53,12 +63,23 @@ export class ArenaSim {
    *           seed?: number|string, createBrain?: (sim: ArenaSim, mech: object) => object, autoPlayer?: boolean }} opts
    *   arena = parsed data/arenas/<id>.json; match = resolveMatch(...) (default: the balance's default mode)
    */
-  constructor({ balance, arena, match = null, rules, seed = 0, createBrain = null, autoPlayer = false }) {
+  // [C85 fix] matchSeed = the seed the bots' slot sets are rolled with (auxWeapons.js prepareAuxWorld; default = seed):
+  // fixed for the whole match, later rounds reset() with other seeds; replays pass the recorded one (TM2 replay v2).
+  // auxBots = false: no bot slot sets (replays of logs recorded before them, replay v1)
+  // [C86] activeBots = false: no bot active-ability sets (replays recorded before C86; default = auxBots)
+  constructor({ balance, arena, match = null, rules, seed = 0, createBrain = null, autoPlayer = false, matchSeed = seed,
+    auxBots = true, activeBots = auxBots }) {
     this.rules = rules;
     this.hz = rules.sim.hz;
     this.dt = 1 / rules.sim.hz;
     this.match = match ?? resolveMatch(balance);
+    this.autoPlayer = autoPlayer === true;   // C74: mech 0 driven by the AI is no human (crystals.js)
     this.world = buildWorld(balance, arena, this.match, rules);
+    // block C85: world.aux rules, def.aux slot weapons (before the mechs are made); matchSeed: the bots' slot sets (own rng)
+    prepareAuxWorld(this.world, balance, matchSeed, auxBots);
+    // block C86: world.act rules (balance.activeAbilities), def.act active abilities, the bots' ability sets (own rng)
+    prepareActiveWorld(this.world, balance, matchSeed, activeBots);
+    this.matchSeed = matchSeed;   // [C85 fix] recorded by the tester (Recorder replay.matchSeed)
     this.rng = new Rng(seed);
     this.events = new EventBuffer(rules.sim.maxEvents);
     this.projectiles = new ProjectilePool(rules.sim.maxProjectiles);
@@ -72,13 +93,27 @@ export class ArenaSim {
     this.monsters = null;
     this.core = null;
     this.defense = null;
-    if (this.world.defense) createDefense(this);
+    this.crystals = null;     // block C74: points / crystals (crystals.js), structures (structures.js) - set by createDefense
+    this.structures = null;
+    this.upgrades = null;     // block C78: mech upgrades for points (upgrades.js) - only with points and data upgrades
+    if (this.world.defense) {
+      createDefense(this);
+      createUpgrades(this, balance.defense?.upgrades);
+    }
     // block C60: the world's rule "arms break instead of falling off" (Defense data damage.armBreaks; damage.js partPresent)
     if (this.world.defense?.armBreaks) for (let i = 0; i < this.mechs.length; i++) this.mechs[i].armsBreak = true;
     this.service = !!this.world.defense?.service;   // block C60: service at the building (service.js)
     // block C67, team deathmatch (match.tdm): reinforcements, respawn queue, lifts, loadout choices (reinforce.js)
     this.reinforce = null;
     if (this.match.tdm) createReinforce(this);
+    // block C92, campaign mission (match.campaign): objectives, triggers, groups, start conditions (campaign.js); before the
+    // brains (a night / storm variant shortens world.difficulty.sightRange, which the brains keep)
+    this.campaign = null;
+    this.onFoot = null;   // [C94] the player on foot (onFoot.js; made by createCampaign)
+    // [C95] campaign vehicles (vehicles.js; null = the mission has none) - before createCampaign, which maps its groups
+    this.vehicles = null;
+    if (this.match.campaign) createVehicles(this, balance);
+    if (this.match.campaign) createCampaign(this);
     // mech 0's own stats object (HUD, round-over screen, single player) plus the round's tick count
     this.stats = this.player.stats;
     this.stats.ticks = 0;
@@ -113,7 +148,10 @@ export class ArenaSim {
     this.timedOut = false;
     this.events.clear();
     this.projectiles.clear();
+    if (this.structures) resetStructures(this);   // C74: the structure boxes leave the obstacles before the spawn roll
     if (this.spawnRng) this.rollSpawnZones(seed);   // block C27: new start points before the mechs go back to them
+    // C78: no levels, nothing unlocked (every mech back to its pilot bonus) - before resetEnergy, which reads the factors
+    if (this.upgrades) resetUpgrades(this);
     for (let i = 0; i < this.mechs.length; i++) {
       resetMech(this.mechs[i]);
       resetEnergy(this, this.mechs[i]);
@@ -124,6 +162,8 @@ export class ArenaSim {
     if (this.reinforce) resetReinforce(this);   // C67: every mech waits in its bunker for the first ride
     for (let i = 0; i < this.brains.length; i++) this.brains[i]?.reset(this);
     this.stats.ticks = 0;   // the mechs' stats were zeroed by resetMech
+    if (this.vehicles) resetVehicles(this);   // C95: before resetCampaign, which hides the vehicles of trigger groups
+    if (this.campaign) resetCampaign(this);   // C92: hidden groups, start conditions, first objectives (after the brains)
   }
 
   /**
@@ -146,7 +186,12 @@ export class ArenaSim {
    */
   step(playerCmd = null) {
     this.events.clear();
-    if (this.phase !== PHASE.PLAYING) return;
+    if (this.campaign) this.campaign.outCount = 0;   // C92: the mission's notices of the last tick are read
+    if (this.phase !== PHASE.PLAYING) {
+      // [C94 review 3.1] the won mission's outro boarding (script outroBoot, P1): the one command an over round takes
+      if (this.campaign && this.phase === PHASE.OVER && playerCmd?.board === true) outroBoard(this);
+      return;
+    }
     const dt = this.dt;
     this.tick++;
     this.stats.ticks++;
@@ -158,15 +203,35 @@ export class ArenaSim {
     }
     // 1b. block C60: service presses (start / end) before any body moves (a servicing mech stands this tick)
     if (this.service) for (let i = 0; i < mechs.length; i++) serviceCommand(this, mechs[i], this.commandFor(i, playerCmd));
-    // 2. bodies, 3. targets (Defense: waves, monsters), 4. weapons, 5. projectiles (Defense: 6. respawn, 7. service)
+    // 1c. block C74: build ops (build / cancel / demolish / repair); moving interrupts a build before the body moves
+    if (this.structures) for (let i = 0; i < mechs.length; i++) buildCommand(this, mechs[i], this.commandFor(i, playerCmd));
+    // 1d. block C78: upgrade purchases (the bodies and weapons of this tick already use the new level)
+    if (this.upgrades) for (let i = 0; i < mechs.length; i++) upgradeCommand(this, mechs[i], this.commandFor(i, playerCmd));
+    // 1e. block C79: 'ready' presses of the first countdown (everyone ready -> waves.readyBreak); hash in hashDefense
+    if (this.defense) stepReady(this, playerCmd);
+    // 2. bodies, 3. targets (Defense: waves, monsters, C74 turrets), 4. weapons, 5. projectiles (Defense: 5b. crystals,
+    // 6. respawn, 7. service, 7b. build progress / repairs)
     for (let i = 0; i < mechs.length; i++) stepMechBody(this, mechs[i], this.commandFor(i, playerCmd), dt);
     stepTargets(this, dt);
+    if (this.vehicles) stepVehicles(this, dt);   // C95: campaign vehicles (drive, turret, fire) after the mech bodies
     if (this.defense) { stepWaves(this, dt); stepMonsters(this, dt); }
+    if (this.structures) stepStructures(this, dt);   // C74: turrets, the monster flow field rebuild
     for (let i = 0; i < mechs.length; i++) stepMechWeapons(this, mechs[i], this.commandFor(i, playerCmd), dt);
+    // 4b. block C85: torso / legs slot weapons (after the arms: the lock of this tick is known)
+    if (this.world.aux) for (let i = 0; i < mechs.length; i++) stepAux(this, mechs[i], this.commandFor(i, playerCmd), dt);
+    // 4c. block C86: charge hits of this tick, cloak broken by this tick's shots, who is cloaked / revealed
+    if (this.world.act) stepActive(this, dt);
     this.projectiles.step(this, dt);
+    stepAbilities(this, dt);   // C83: part / area shield recharge, self-repair (after this tick's shots and hits)
+    if (this.crystals) stepCrystals(this, dt);       // C74: pick-up after this tick's moves and kills
+    if (this.upgrades) stepUpgrades(this);           // C78: levels unlocked by a boss killed this tick
     if (this.defense) stepRespawn(this, dt);
     if (this.service) stepService(this, dt);   // C60: repair, end (done / destroyed / round decided)
+    if (this.structures) stepWork(this, dt);   // C74: build progress, repairs (end: work interrupted this tick)
     if (this.reinforce) stepReinforce(this, dt, playerCmd);   // C67: deaths, lifts, queue, round end
+    if (this.campaign) stepCampaign(this, dt);   // C92: objectives, triggers, spawns, the mission's end
+    // [C94] the player on foot walks with the player's command (its mech, if any, got the parked command: commandFor)
+    if (this.onFoot?.active) stepOnFoot(this, playerCmd ?? this.commands[this.playerIndex], dt);
     // C20: time limit reached without a decision -> decided on points
     if (this.result === RESULT.NONE && this.limitTicks > 0 && this.tick >= this.limitTicks) this.decideByTime();
     // round end: the decided round runs on for the mode's delay (wrecks fall), then the phase turns over
@@ -180,6 +245,7 @@ export class ArenaSim {
   }
 
   commandFor(i, playerCmd) {
+    if (i === this.playerIndex && this.onFoot?.active) return this.onFoot.idle;   // [C94] its pilot is out: it stands
     return i === this.playerIndex && playerCmd ? playerCmd : this.commands[i];
   }
 
@@ -193,6 +259,7 @@ export class ArenaSim {
     if (this.result !== RESULT.NONE) return;
     if (this.match.coop) return;   // block C24, Defense: only the building decides (core.js damageCore)
     if (this.match.tdm) return;    // block C67: reinforce.js decides at the end of the tick (reinforcements, queue)
+    if (this.match.campaign) return;   // block C92: campaign.js decides at the end of the tick (objectives, player down)
     const p = this.player;
     const other = p.team === 0 ? 1 : 0;
     let winner = NO_TEAM;
@@ -339,36 +406,61 @@ export class ArenaSim {
     }
     const cp = Math.cos(pitch);
     const v = weapon.projectileSpeed;
-    return this.projectiles.spawn(x, y, z, -Math.sin(yaw) * cp * v, Math.sin(pitch) * v, -Math.cos(yaw) * cp * v,
+    const p = this.projectiles.spawn(x, y, z, -Math.sin(yaw) * cp * v, Math.sin(pitch) * v, -Math.cos(yaw) * cp * v,
       weapon.life, team, owner, weapon.damage, weapon.kind);
+    if (p) {
+      p.dmgKind = weapon.damageKind;   // [C83] mechs and targets / turrets alike (world.js prepareWeapon)
+      p.fx = weapon; p.fxId = p.id;    // [C88] visual only: which weapon's effect models the view draws
+    }
+    return p;
   }
 
-  /** Called by the projectile pool when a projectile hits something */
+  /**
+   * Called by the projectile pool when a projectile hits something. Returns true when the projectile goes on (block C83:
+   * a deflector sent it back), else the pool removes it. C83: a mech hit first rolls the mech's evasion (the shot is
+   * gone, no damage) and deflection (abilities.js avoidHit).
+   */
   onProjectileHit(p, hit) {
-    if (p.team === TEAM.MONSTERS) { monsterProjectileHit(this, p, hit); return; }   // block C24: acid / plasma
+    if (hit.surface === SURFACE.MECH) {   // C83: evasion / deflection before anything (mech or monster projectile)
+      const target = this.mechs[hit.index];
+      const av = avoidHit(this, target, p.owner, AVOID_SRC.PROJECTILE, p, hit.x, hit.y, hit.z, p.sx, p.sz);
+      if (av === AVOID.EVADED) return false;
+      if (av === AVOID.DEFLECTED) return reflectProjectile(this, target, p, hit.x, hit.y, hit.z);
+    }
+    if (p.team === TEAM.MONSTERS) { monsterProjectileHit(this, p, hit); return false; }   // block C24: acid / plasma
+    if (p.air && this.campaign) raidHit(this, p, hit);   // [C97] an aircraft's shot / bomb / crash in a raid objective's zone
     if (p.kind === WEAPON_KIND.missile) {
       // a missile explodes: MISSILE_HIT instead of the plain impact (the hit body still gets HIT_MECH / HIT_TARGET)
       const e = this.events.push(EV.MISSILE_HIT, hit.surface, 0, p.damage, hit.x, hit.y, hit.z);
       if (e) e.d = p.owner;
-      this.applyHit(p.owner, p.damage, p.sx, p.sz, hit, true, false);
-      return;
+      this.applyHit(p.owner, p.damage, p.sx, p.sz, hit, !p.reflected, false, false, p.dmgKind, true);
+      if (p.splash > 0) auxSplash(this, p, hit);   // block C85: slot weapons' splash around the hit
+      if (p.splash > 0 && this.vehicles) vehicleSplash(this, p, hit);   // C95: and on the campaign vehicles
+      return false;
     }
-    this.applyHit(p.owner, p.damage, p.sx, p.sz, hit, true, true);
+    this.applyHit(p.owner, p.damage, p.sx, p.sz, hit, !p.reflected, true, false, p.dmgKind, true);
+    if (p.splash > 0) auxSplash(this, p, hit);   // block C85
+    if (p.splash > 0 && this.vehicles) vehicleSplash(this, p, hit);   // C95
+    return false;
   }
 
   /**
    * Damage of a shot / strike / beam tick at a hit (raycast result). owner = shooter mech index (-1 = turret),
    * (sx, sz) = where it came from; countHit = counts for the player's accuracy; impact = IMPACT event on the world;
-   * beam = a laser beam tick (its hit events carry EV_FLAG.BEAM in ev.f).
+   * beam = a laser beam tick (its hit events carry EV_FLAG.BEAM in ev.f). Block C83: kind = DAMAGE_KIND (abilities.js);
+   * avoided = evasion / deflection already rolled (projectiles: onProjectileHit), else a mech hit rolls them here.
+   * Returns false when a mech hit did not land (evaded, deflected, or the mech is protected after a respawn, C24): the
+   * melee step then sends no MELEE_HIT (review C83 / C84).
    */
-  applyHit(owner, damage, sx, sz, hit, countHit, impact, beam = false) {
+  applyHit(owner, damage, sx, sz, hit, countHit, impact, beam = false, kind = 0, avoided = false) {
     const ev = this.events;
     ev.flags = beam ? EV_FLAG.BEAM : 0;
-    this.resolveHit(owner, damage, sx, sz, hit, countHit, impact);
+    const landed = this.resolveHit(owner, damage, sx, sz, hit, countHit, impact, beam, kind, avoided);
     ev.flags = 0;
+    return landed;
   }
 
-  resolveHit(owner, damage, sx, sz, hit, countHit, impact) {
+  resolveHit(owner, damage, sx, sz, hit, countHit, impact, beam = false, kind = 0, avoided = false) {
     const ev = this.events;
     const stats = owner >= 0 ? this.mechs[owner].stats : null;   // null = a turret's shot
     if (hit.surface === SURFACE.TARGET) {
@@ -383,12 +475,21 @@ export class ArenaSim {
       }
       const e = ev.push(EV.HIT_TARGET, hit.index, hit.zone, damage, hit.x, hit.y, hit.z);
       if (e) e.d = owner;
-      return;
+      return true;
     }
     if (hit.surface === SURFACE.MECH) {
+      const target = this.mechs[hit.index];
+      if (!avoided) {   // C83: a blow / beam tick - evasion, a beam also a deflector with `beams`
+        const av = avoidHit(this, target, owner, beam ? AVOID_SRC.BEAM : AVOID_SRC.STRIKE, null, hit.x, hit.y, hit.z, sx, sz);
+        if (av === AVOID.EVADED) return false;
+        if (av === AVOID.DEFLECTED) {
+          reflectBeam(this, target, owner, damage, kind, WEAPON_KIND.laser, hit.x, hit.y, hit.z);
+          return false;
+        }
+      }
       if (stats && countHit) stats.hits++;
-      damageMech(this, this.mechs[hit.index], hit.zone, damage, owner, sx, sz, hit.x, hit.y, hit.z);
-      return;
+      damageMech(this, target, hit.zone, damage, owner, sx, sz, hit.x, hit.y, hit.z, kind);
+      return !(target.protect > 0);   // C24: a protected mech takes nothing (damageMech)
     }
     if (hit.surface === SURFACE.MONSTER) {   // block C24 (HIT_MONSTER; hits count for accuracy like any body)
       if (stats && countHit) stats.hits++;
@@ -397,9 +498,16 @@ export class ArenaSim {
         const spot = this.world.defense.types[m.type].weakSpots[hit.zone - 1];
         damageMonster(this, hit.index, damage * (spot ? spot.mul : 1), owner, hit.x, hit.y, hit.z, spot ? EV_FLAG.WEAK : 0);
       } else damageMonster(this, hit.index, damage, owner, hit.x, hit.y, hit.z);
-      return;
+      return true;
+    }
+    if (hit.surface === SURFACE.VEHICLE) {   // C95: a campaign vehicle (vehicles.js: EV.VEHICLE_HIT / DESTROYED)
+      if (stats && countHit) stats.hits++;
+      const v = this.vehicles.list[hit.index];
+      damageVehicle(this, v, hit.zone, damage, owner, kind, hit.x, hit.y, hit.z);
+      return !v.invulnerable;
     }
     if (impact) ev.push(EV.IMPACT, hit.surface, 0, 0, hit.x, hit.y, hit.z);
+    return true;
   }
 
   /** Accuracy 0..1 of the round so far */
@@ -428,8 +536,10 @@ export class ArenaSim {
       add(p.lockState); add(p.lockTarget); add(p.lockProgress); add(p.lockLostTimer); add(p.lockHeld ? 1 : 0);
       add(p.lastHitBy);   // block C20: read by the AI (threat in a free-for-all)
       add(p.servicing ? 1 : 0); add(p.serviceHeld ? 1 : 0);   // block C60: service at the building
+      if (this.structures) { add(p.work); add(p.workSlot); add(p.buildOpHeld); }   // block C74: building / repairing
       for (let i = 0; i < p.partHp.length; i++) add(p.partHp[i]);
       for (let i = 0; i < p.armShieldHp.length; i++) add(p.armShieldHp[i]);   // arm shields (block C8)
+      hashAbilities(p, add);   // block C83: part / area shield, self-repair (only mechs with abilities: others as before)
       for (const a of p.arms) {
         add(a.cooldown); add(a.ammo); add(a.reloadTimer); add(a.alive ? 1 : 0); add(a.trigger ? 1 : 0); add(a.dryLatched ? 1 : 0);
         add(a.swingHeld ? 1 : 0); add(a.beamOn ? 1 : 0); add(a.beamHit);
@@ -437,6 +547,8 @@ export class ArenaSim {
         add(a.refillWait); add(a.refillTimer);   // [C54] magazine refill
       }
     }
+    hashAux(this, add);   // block C85: slot weapons, stunned mechs / monsters (none: the hash as before)
+    hashActive(this, add);   // block C86: active abilities, mechs off the ground (none: the hash as before)
     for (const b of this.brains) if (b) b.hash(add);
     add(this.result); add(this.winnerTeam); add(this.endTimer); add(this.timedOut ? 1 : 0);
     for (const t of this.targets) {
@@ -448,6 +560,8 @@ export class ArenaSim {
     for (let i = 0; i < pr.count; i++) {
       const q = pr.list[i];
       add(q.x); add(q.y); add(q.z); add(q.vx); add(q.vy); add(q.vz); add(q.life); add(q.target);
+      // [C83] a reflected projectile changed team / owner / damage (rng): only then, matches without a reflection hash as before
+      if (q.reflected) { add(1); add(q.team); add(q.owner); add(q.damage); }
     }
     for (const p of this.mechs) {
       const s = p.stats;
@@ -456,7 +570,10 @@ export class ArenaSim {
       add(s.monsterKills); add(s.bossKills); add(s.monsterDamage); add(s.monsterXp); add(s.deaths); add(p.protect);   // C24
     }
     if (this.defense) hashDefense(this, add);   // block C24: waves, building, monsters, respawn
+    if (this.upgrades) hashUpgrades(this, add);   // block C78: levels, unlocked, presses (none: the hash as before)
     if (this.reinforce) hashReinforce(this, add);   // block C67: reinforcements, queue, bays, rides, loadout choices
+    if (this.campaign) hashCampaign(this, add);   // block C92: objectives, triggers, spawned groups (none: the hash as before)
+    if (this.vehicles) hashVehicles(this, add);   // C95: campaign vehicles (none: the hash as before)
     return h >>> 0;
   }
 }

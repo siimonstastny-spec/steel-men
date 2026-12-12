@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { BUNKER_VIEW } from '../../config.js';
 import { mapGraphics, onGraphicsChange } from '../../core/Graphics.js';
 import { barrierIndexAt, groundAt } from '../../sim/barriers.js';
+import { PHASE } from '../../sim/ArenaSim.js';   // [C76] Defense round over: the lift stands
 
 const HOLE_ORDER = -10;        // stencil writers draw before every opaque mesh
 const BIT_TERRAIN = 1;         // stencil bit: no terrain here (sunken floor / ramp)
@@ -283,8 +284,11 @@ export class BunkerView {
    * cooldown after it left = going down, free = at the bottom of the shaft (green rim; orange otherwise).
    */
   #placePlatforms() {
-    const sim = this.sim, r = sim.reinforce, cfg = BUNKER_VIEW;
-    const lift = sim.match?.tdm?.liftSeconds ?? 1;
+    // [C76] team deathmatch reinforcements or the Defense bunker lift (C75 defenseLift.js: the same bayMech / bayFree /
+    // cooldownTicks shape, one team)
+    const sim = this.sim, r = sim.reinforce ?? sim.defense?.lift, cfg = BUNKER_VIEW;
+    const lift = sim.match?.tdm?.liftSeconds ?? sim.defense?.lift?.liftSeconds ?? 1;
+    const stopped = !sim.reinforce && !!sim.defense?.lift && sim.phase !== PHASE.PLAYING;
     const depth = cfg.shaftDepth, th = cfg.platformThickness;
     for (let i = 0; i < this.bays.length; i++) {
       const b = this.bays[i];
@@ -293,7 +297,8 @@ export class BunkerView {
       if (r) {
         const mi = r.bayMech[b.team]?.[b.index] ?? -1;
         const m = mi >= 0 ? sim.mechs[mi] : null;
-        if (m && m.arriving > 0) { down = Math.min(1, Math.max(0, m.arriving / lift)); busy = true; }
+        // [C76] Defense round over mid-ride (the lift is no longer stepped): the platform stands at the floor
+        if (m && m.arriving > 0 && !stopped) { down = Math.min(1, Math.max(0, m.arriving / lift)); busy = true; }
         else if (m) { down = 0; busy = true; }
         else {
           const left = (r.bayFree[b.team]?.[b.index] ?? 0) - sim.tick;

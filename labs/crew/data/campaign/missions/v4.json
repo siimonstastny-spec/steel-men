@@ -1,0 +1,72 @@
+{
+  "_comment": "STEEL MEN: Crew - mission V4 'Vysílání' (block C101, docs/campaign/OUTLINE.md kap. 6 + 7): Under the Veil (veil), Venus. Selene (an RTS character, radio only) is about to publish the proof from the transmitter mast north of the city centre (the RTS mission V8 - the mercenary only holds the line). The mercenary, two Venus guard mechs (effect 'allies') and a plasma hover tank (effect 'tanks') hold the mast (zone 'mast' round the mast block at (0, -140); an enemy inside it 8 s = lost) for 220 s against Mercury: mechs from the south, mechs from the west, hover jets and a heavy bomber that run at the mast (raid objective 'mastHp': what they drop on the zone takes its integrity, 0 = lost), heavy mechs from the east with a fourth on hard. Choice 4 (V3: dral) changes the enemy groups with effect 'enemies' (execute: the Loyalists leave Dral's cause, -1..-2, or go for revenge, +1..+3 - rolled; data/campaign.json). After the hold the rest is cleared, then Selene's broadcast (survive 16 s: radio) = won. Aircraft spawn outside the walls (within balance.aircraft.rules.edgeMargin). Points checked against the arena's obstacles (dev/campaign-venus-test). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "v4",
+  "arena": "veil",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 0, "z": -118, "yawDeg": 180 },
+  "zones": {
+    "mast": { "x": 0, "z": -130, "w": 70, "d": 30 }
+  },
+  "groups": [
+    { "id": "guard", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "Z", "legs": "HighSpeed.legs", "torso": "Camo.torso", "armL": "PlasmaCannon.arm", "armR": "PlasmaCutter.arm" },
+      "points": [{ "x": -28, "z": -118, "yawDeg": 180 }, { "x": 28, "z": -118, "yawDeg": 180 }, { "x": 0, "z": -105, "yawDeg": 180 }] },
+    { "id": "tanks", "side": "allies", "kind": "vehicle", "vehicle": "lightPlasmaTank", "faction": "Z", "effect": "tanks", "count": 1, "spawn": "start",
+      "behavior": "guard",
+      "points": [{ "x": 50, "z": -122, "yawDeg": 180 }, { "x": -50, "z": -122, "yawDeg": 180 }, { "x": 70, "z": -125, "yawDeg": 180 }] },
+    { "id": "waveA", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "points": [{ "x": -15, "z": 178, "yawDeg": 0 }, { "x": 15, "z": 178, "yawDeg": 0 }, { "x": 0, "z": 165, "yawDeg": 0 }] },
+    { "id": "waveB", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "Laser.legs", "torso": "Recon.torso", "armL": "PhotonLauncher.arm", "armR": "LaserDisc.arm" },
+      "points": [{ "x": -182, "z": -10, "yawDeg": -90 }, { "x": -185, "z": 10, "yawDeg": -90 }, { "x": -178, "z": 22, "yawDeg": -90 },
+        { "x": -178, "z": -22, "yawDeg": -90 }, { "x": -170, "z": 0, "yawDeg": -90 }] },
+    { "id": "jets", "side": "enemies", "kind": "aircraft", "aircraft": "hoverJet", "faction": "W", "count": 2, "spawn": "trigger",
+      "behavior": "raid", "target": "mast", "passes": 2,
+      "points": [{ "x": -20, "z": 270, "yawDeg": 0 }, { "x": 20, "z": 270, "yawDeg": 0 }] },
+    { "id": "bomber", "side": "enemies", "kind": "aircraft", "aircraft": "heavyBomber", "faction": "W", "count": 1, "spawn": "trigger",
+      "behavior": "raid", "target": "mast", "passes": 2,
+      "points": [{ "x": 270, "z": -130, "yawDeg": 90 }] },
+    { "id": "waveC", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "LaserShieldLegs.legs", "torso": "PhotonDeflectorTorso.torso", "armL": "LaserShield.arm", "armR": "SniperLaser.arm" },
+      "points": [{ "x": 182, "z": -10, "yawDeg": 90 }, { "x": 185, "z": 10, "yawDeg": 90 }, { "x": 178, "z": 22, "yawDeg": 90 },
+        { "x": 178, "z": -22, "yawDeg": 90 }, { "x": 170, "z": 0, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "PhotonJetLegs.legs", "torso": "LaserGunsTorso.torso", "armL": "PhotonDeflector.arm", "armR": "LaserRepeater.arm" },
+      "points": [{ "x": 175, "z": 40, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "hold", "type": "defend", "zone": "mast", "seconds": 220, "text": "campaign.goal.v4.hold", "brief": "holdLine", "start": true, "next": ["clear"] },
+    { "id": "mastHp", "type": "raid", "zone": "mast", "groups": ["jets", "bomber"], "hp": 2500, "text": "campaign.goal.v4.mastHp", "brief": "holdLine", "start": true },
+    { "id": "clear", "type": "destroy", "groups": ["waveA", "waveB", "waveC", "hardSquad"], "text": "campaign.goal.v4.clear", "brief": "holdLine", "next": ["broadcast"] },
+    { "id": "broadcast", "type": "survive", "seconds": 16, "text": "campaign.goal.v4.broadcast", "brief": "holdLine" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v4.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v4.selene", "stage": "hold" }] },
+    { "on": { "type": "time", "s": 15 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v4.merc", "stage": "hold" }] },
+    { "on": { "type": "time", "s": 18 }, "do": [
+      { "type": "spawn", "group": "waveA" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v4.waveA" }] },
+    { "on": { "type": "time", "s": 70 }, "do": [
+      { "type": "spawn", "group": "waveB" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v4.waveB" }] },
+    { "on": { "type": "time", "s": 100 }, "do": [
+      { "type": "spawn", "group": "jets" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v4.jets" }] },
+    { "on": { "type": "time", "s": 150 }, "do": [
+      { "type": "spawn", "group": "waveC" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v4.waveC" }] },
+    { "on": { "type": "time", "s": 165 }, "do": [
+      { "type": "spawn", "group": "bomber" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v4.bomber" }] },
+    { "on": { "type": "unitDestroyed", "group": "bomber", "unit": 0 }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v4.bomberDown" }] },
+    { "on": { "type": "time", "s": 120 }, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v4.seleneHalf", "stage": "hold" }] },
+    { "on": { "type": "objectiveStart", "objective": "clear" }, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v4.clear" }] },
+    { "on": { "type": "objectiveStart", "objective": "broadcast" }, "do": [{ "type": "radio", "speaker": "selene", "key": "campaign.radio.v4.broadcast" }] },
+    { "on": { "type": "objectiveStart", "objective": "broadcast" }, "delay": 8, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v4.mercDone" }] }
+  ]
+}

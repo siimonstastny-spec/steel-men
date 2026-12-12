@@ -21,10 +21,14 @@ export const XP_STAT_SOURCES = Object.freeze([
   Object.freeze({ key: 'mechKill', stat: 'kills' }),
   Object.freeze({ key: 'target', stat: 'targetsDestroyed' }),
 ]);
-/** XP for the round outcome (only on success): win = a won round / reached goal, firstClear = first completion of a mission */
-export const XP_OUTCOME_KEYS = Object.freeze({ win: 'win', firstClear: 'firstClear' });
-/** Outcome keys the difficulty multiplier does NOT scale */
-export const XP_UNSCALED_KEYS = Object.freeze(['firstClear']);
+/** XP for the round outcome (only on success): win = a won round. [C90] firstClear (first completion of a mission) is gone */
+export const XP_OUTCOME_KEYS = Object.freeze({ win: 'win' });
+/** Outcome keys the difficulty multiplier does NOT scale (none since C90) */
+export const XP_UNSCALED_KEYS = Object.freeze([]);
+
+/** [C90] Pilot level of a part that data/progression.json levelUnlocks does not list (buyRequirement of src/loadout/progress.js).
+ *  Every part outside the start kit should be listed (dev/progression-test.html checks the coverage). */
+export const NO_GATE_LEVEL = 1;
 
 /** Sanity limits of the cleaned data and of saved XP (the data may be edited by hand, XP comes from a profile) */
 export const PROGRESSION_LIMITS = Object.freeze({

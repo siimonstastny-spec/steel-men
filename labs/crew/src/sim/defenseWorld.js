@@ -122,6 +122,7 @@ function prepareWaves(w, typeIndex) {
     perWave: nonNeg(w.perWave),
     perExtraMech: nonNeg(w.perExtraMech),
     firstBreak: nonNeg(w.firstBreak),
+    readyBreak: nonNeg(w.readyBreak, Infinity),   // C79: first countdown once every human is ready (missing = no shortening)
     breakSeconds: nonNeg(w.break),
     spawnInterval: nonNeg(w.spawnInterval),
     maxAlive: Math.max(1, Math.floor(need(w.maxAlive, 'waves.maxAlive'))),
@@ -175,6 +176,101 @@ function prepareService(s, zone, R) {
   };
 }
 
+/** C74: structure behaviour kinds (data build.structures.<id>.kind); the code knows no structure ids */
+export const STRUCTURE_KIND = Object.freeze({ WALL: 0, TURRET: 1 });
+
+/**
+ * C74: no-build zones of the arena (respawn bunker of C75 and the like): a.bunkers / a.noBuild entries { x, z, w, d } or
+ * { x, z, radius } -> [{ minX, maxX, minZ, maxZ }] (a radius becomes its square). Entries without a position are skipped.
+ */
+function prepareNoBuild(a) {
+  const out = [];
+  const add = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const z of list) {
+      if (!Number.isFinite(z?.x) || !Number.isFinite(z?.z)) continue;
+      const hw = Number.isFinite(z.w) ? z.w / 2 : nonNeg(z.radius);
+      const hd = Number.isFinite(z.d) ? z.d / 2 : nonNeg(z.radius);
+      if (!(hw > 0 && hd > 0)) continue;
+      out.push({ minX: z.x - hw, maxX: z.x + hw, minZ: z.z - hd, maxZ: z.z + hd });
+    }
+  };
+  add(a.bunkers);
+  add(a.noBuild);
+  return out;
+}
+
+/**
+ * C74: data build (data/defense.json) -> the prepared building rules, null = no build section (no points, crystals or
+ * structures in this world). typeIndex = monster id -> index. Degrees become radians, ids indexes.
+ */
+function prepareBuild(b, typeIndex, typeCount, a) {
+  if (!b || typeof b !== 'object') return null;
+  const p = b.points ?? {};
+  const typePoints = new Array(typeCount).fill(0);
+  for (const [id, v] of Object.entries(p.byType ?? {})) {
+    const t = typeIndex[id];
+    if (t === undefined) throw new Error(`defense: build.points.byType has unknown monster "${id}"`);
+    typePoints[t] = nonNeg(v);
+  }
+  const groups = [];          // limit groups [{ id, max }]
+  const groupIndex = {};
+  for (const [id, v] of Object.entries(b.limits ?? {})) {
+    if (id.startsWith('_')) continue;
+    groupIndex[id] = groups.length;
+    groups.push({ id, max: Math.max(0, Math.floor(nonNeg(v))) });
+  }
+  const types = [];
+  const structIndex = {};
+  for (const [id, s] of Object.entries(b.structures ?? {})) {
+    if (id.startsWith('_')) continue;
+    const kind = s.kind === 'turret' ? STRUCTURE_KIND.TURRET : s.kind === 'wall' ? STRUCTURE_KIND.WALL : -1;
+    if (kind < 0) throw new Error(`defense: build.structures.${id}.kind must be wall or turret`);
+    const group = groupIndex[s.limit];
+    if (group === undefined) throw new Error(`defense: build.structures.${id}.limit "${s.limit}" is no limits key`);
+    const turret = kind === STRUCTURE_KIND.TURRET;
+    const beam = turret && s.beam === true;
+    structIndex[id] = types.length;
+    types.push({
+      id, index: types.length, kind, group, turret, beam,
+      cost: nonNeg(s.cost),
+      hp: need(s.hp, `build.structures.${id}.hp`),
+      buildSeconds: need(s.buildSeconds, `build.structures.${id}.buildSeconds`),
+      w: need(s.w, `build.structures.${id}.w`), d: need(s.d, `build.structures.${id}.d`), h: need(s.h, `build.structures.${id}.h`),
+      range: turret ? need(s.range, `build.structures.${id}.range`) : 0,
+      turnRate: turret ? need(s.turnRateDeg, `build.structures.${id}.turnRateDeg`) * DEG_TO_RAD : 0,
+      damage: turret && !beam ? nonNeg(s.damage) : 0,
+      fireInterval: turret && !beam ? need(s.fireInterval, `build.structures.${id}.fireInterval`) : 0,
+      dps: beam ? nonNeg(s.dps) : 0,
+      bossFirst: s.bossFirst === true,
+      muzzleY: turret ? need(s.h, 'h') + nonNeg(s.muzzleHeight) : 0,   // muzzle height above the ground
+    });
+  }
+  if (types.length === 0) throw new Error('defense: build.structures is empty');
+  const c = b.crystal ?? {};
+  const r = b.repair ?? {};
+  const placeMin = nonNeg(b.placeMin);
+  return {
+    startPoints: nonNeg(p.start),
+    wavePoints: nonNeg(p.wave),
+    weakPoints: nonNeg(p.weakSpot),
+    typePoints,                          // [monster type] -> crystal points
+    crystal: { pickRadius: need(c.pickRadius, 'build.crystal.pickRadius'), life: need(c.lifeSeconds, 'build.crystal.lifeSeconds') },
+    types,                               // structure types (index = the command's buildType)
+    typeIndex: structIndex,              // structure id -> index
+    groups,                              // limit groups [{ id, max }] per mech
+    placeMin,
+    placeMax: Math.max(placeMin, nonNeg(b.placeMax)),
+    refundShare: clamp(nonNeg(b.refundShare), 0, 1),
+    repair: { range: nonNeg(r.range), rate: need(r.rate, 'build.repair.rate'), costShare: nonNeg(r.costShare) },
+    snapDistance: nonNeg(b.snapDistance),
+    portalGap: nonNeg(b.portalGap),
+    coreGap: nonNeg(b.coreGap),
+    spawnGap: nonNeg(b.spawnGap),
+    noBuild: prepareNoBuild(a),          // [{ minX, maxX, minZ, maxZ }] (bunkers of C75, a.noBuild)
+  };
+}
+
 /** C36: rotation of the arena's building piece in degrees (0 / 90 / 180 / 270; missing = 0) */
 function quarterTurn(deg, arenaId) {
   if (deg === undefined || deg === null) return 0;
@@ -186,6 +282,8 @@ function quarterTurn(deg, arenaId) {
  * C36: guard posts of the arena [{ x, z, yawDeg, portals: [portal index] | portal: index }] -> [{ x, z, yaw, portals,
  * flow }]. A post with portals guards the way of those portals' monsters (a gate); one without = the fallback (the
  * square). flow = its path length to the building along the flow field (cells; DefenseBrain: a monster nearer got through).
+ * C75: fallback = index of the post its bots fall back to (-1 = none given: the first post without portals), width = m of
+ * a line across the post where its bots stand side by side (0 = one point).
  */
 function prepareGuardPosts(list, portalCount, arenaId, flow) {
   if (!Array.isArray(list)) return [];
@@ -195,8 +293,15 @@ function prepareGuardPosts(list, portalCount, arenaId, flow) {
     for (const k of raw) {
       if (!Number.isInteger(k) || k < 0 || k >= portalCount) throw new Error(`arena "${arenaId}": guardPosts[${i}] portal ${k}`);
     }
+    const fb = p.fallback ?? -1;
+    if (!Number.isInteger(fb) || fb < -1 || fb >= list.length || fb === i) {
+      throw new Error(`arena "${arenaId}": guardPosts[${i}] fallback ${fb}`);
+    }
+    if (p.width !== undefined && !(Number.isFinite(p.width) && p.width >= 0)) {
+      throw new Error(`arena "${arenaId}": guardPosts[${i}] width ${p.width}`);
+    }
     return { x: p.x, z: p.z, yaw: (Number.isFinite(p.yawDeg) ? p.yawDeg : 0) * DEG_TO_RAD, portals: raw.slice(),
-      flow: flowDistance(flow, p.x, p.z) };
+      flow: flowDistance(flow, p.x, p.z), fallback: fb, width: p.width ?? 0 };   // C75
   });
 }
 
@@ -466,6 +571,7 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
     respawn: { base: nonNeg(r.base), perDeath: nonNeg(r.perDeath), max: nonNeg(r.max, Infinity), protect: nonNeg(r.protect) },
     armBreaks: data.damage?.armBreaks === true,      // C60: an arm at 0 HP breaks (stays) instead of falling off
     service: prepareService(data.service, a.serviceZone, R),   // C60: service at the building (null = none)
+    build: prepareBuild(data.build, typeIndex, types.length, a),   // C74: points, crystals, structures (null = none)
     flow,
   };
 }

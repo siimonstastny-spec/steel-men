@@ -5,7 +5,7 @@
 // the Achievements screen and the toast. Open dev/achievements-test.html through the local server (port 8090).
 // The page saves the real profile (localStorage steelMenCrew.profile + steelMenCrew.profileBackup) and restores it at the end.
 import { ARENA_RULES, PROFILE, PROFILE_TRANSFER } from '../src/config.js';
-import { ACHIEVEMENT_LIMITS, ACHIEVEMENT_TOAST } from '../src/config/achievements.js';
+import { ACHIEVEMENT_LIMITS, ACHIEVEMENT_REMOVED_IDS, ACHIEVEMENT_TOAST } from '../src/config/achievements.js';
 import {
   achievementSummary, applyRound, cleanAchievements, profileValues, progressOf, roundFacts, roundsOf, syncFromProfile,
 } from '../src/achievements/achievements.js';
@@ -62,23 +62,22 @@ function loadRaw(data) {
 const NOW = '2026-12-07T10:00:00.000Z';
 const LATER = '2026-12-08T10:00:00.000Z';
 const EMPTY = { unlocked: {}, counters: {} };
+const ACH_TOTAL = 25;   // [C90] 24 - the 5 removed campaign_* achievements; [C91] + 5 of the mercenary campaign; [C96] + campaign_hard
 
 // ---- round results shaped like Arena.js roundResult ----
 const baseStats = (s) => ({ kills: 0, partsDestroyed: 0, damageDealt: 0, damageTaken: 0, shots: 0, hits: 0, mechKills: 0, targetsDestroyed: 0,
   partsLegs: 0, partsTorso: 0, partsArm: 0, partsLost: 1, ...s });
 const netRound = ({ result = RESULT.WIN, humans = 2, format = 'teams', mechCount = 2, teamSize = 1, mode = 'duel', seconds = 90, stats = {} } = {}) => ({
   result, mode, seconds, net: true, difficulty: null, humans, format, mechCount, teamSize, stats: baseStats(stats) });
-const missionRound = ({ result = RESULT.WIN, mode = 'duel', seconds = 90, stats = {} } = {}) => ({
+const freeRound = ({ result = RESULT.WIN, mode = 'duel', seconds = 90, stats = {} } = {}) => ({
   result, mode, seconds, net: false, difficulty: 'easy', humans: 1, format: mode === 'duel' ? 'teams' : null, mechCount: 2, teamSize: 1, stats: baseStats(stats) });
-const freeRound = (o = {}) => ({ ...missionRound(o) });
 const defenseRound = ({ net = false, humans = 1, wave = 3, kills = 10, bossKills = 0, meleeKills = 0 } = {}) => ({
   result: RESULT.LOSE, mode: 'defense', seconds: 300, net, difficulty: 'normal', humans, format: 'coop', mechCount: 4, teamSize: 4,
   stats: baseStats({ shots: 100, hits: 90, mechKills: 5 }),
   defense: { wave, wavesCleared: wave - 1, kills, bossKills, killsByType: {}, monsterXp: 0, monsterCredits: 0, damage: 0, deaths: 0, meleeKills, rewards: null } });
 
-/** A profile-shaped object (only what profileValues reads) */
+/** A profile-shaped object (only what profileValues reads; [C90] no missions) */
 const fakeProfile = (...pilots) => ({ pilots: { active: 0, slots: pilots.map((p) => (p ? { progress: {
-  missions: Object.fromEntries((p.missions ?? []).map((id) => [id, { done: true, plays: 1, wins: 1, bestSeconds: 50 }])),
   owned: Array.from({ length: p.owned ?? 0 }, (_, i) => `part_${i}`), defense: { bestWave: p.wave ?? 0 } } } : null)) } });
 
 /** Applies rounds one after another; returns { state, unlocked: every id unlocked, in order } */
@@ -104,8 +103,11 @@ async function main() {
     const ids = data.achievements.map((a) => a.id);
     check(data.problems.length === 0, 'the data cleans without problems', data.problems.join('; '));
     const byGroup = (g) => data.achievements.filter((a) => a.group === g).length;
-    check(data.achievements.length === 24 && byGroup('campaign') === 6 && byGroup('mp') === 12 && byGroup('defense') === 6,
-      '24 achievements: 6 campaign / 12 network / 6 Defense (25 / 50 / 25 %)', `${byGroup('campaign')} / ${byGroup('mp')} / ${byGroup('defense')}`);
+    check(data.achievements.length === ACH_TOTAL && byGroup('campaign') === 7 && byGroup('mp') === 12 && byGroup('defense') === 6,
+      `${ACH_TOTAL} achievements: 7 campaign ([C91] 5 chapters + [C96] campaign_hard + workshop_collector) / 12 network / 6 Defense`,
+      `${byGroup('campaign')} / ${byGroup('mp')} / ${byGroup('defense')}`);
+    check(ACHIEVEMENT_REMOVED_IDS.every((id) => !ids.includes(id)) && ACHIEVEMENT_REMOVED_IDS.length === 5,
+      '[C90] the removed campaign ids are not in the data', ACHIEVEMENT_REMOVED_IDS.join(', '));
     check(sameJson(data.groups, ['campaign', 'mp', 'defense']) && new Set(ids).size === ids.length && ids.every((id) => ACHIEVEMENT_LIMITS.idPattern.test(id)),
       'groups in order, ids unique and of the stable id shape');
     check(data.achievements.every((a) => sameJson(a.platform, { steam: null, play: null })), 'every achievement has platform { steam: null, play: null }');
@@ -113,13 +115,13 @@ async function main() {
     const missingText = ids.filter((id) => t(`achievement.${id}.name`) === `achievement.${id}.name` || t(`achievement.${id}.desc`) === `achievement.${id}.desc`);
     check(missingText.length === 0, 'every achievement has an i18n name and description (keys of docs/notes/c33-achievements.md)', missingText.join(', '));
     const loaded = await loadAchievements({ fresh: true });
-    check(loaded.achievements.length === 24, 'loadAchievements gives the cleaned data');
+    check(loaded.achievements.length === ACH_TOTAL, 'loadAchievements gives the cleaned data');
 
     // ---- facts ----
     section('Facts of a round');
     check(roundFacts(defenseRound({ net: true })).scope === 'defense' && roundFacts(netRound()).scope === 'net'
-      && roundFacts(missionRound(), { mission: 'scout' }).scope === 'mission' && roundFacts(freeRound()).scope === 'free',
-    'scope: Defense (also over the network) / net / mission (by the menu\'s mission id) / free');
+      && roundFacts(freeRound(), { mission: 'scout' }).scope === 'free' && roundFacts(freeRound()).scope === 'free',
+    'scope: Defense (also over the network) / net / free ([C90] no mission scope: an old mission id is ignored)');
     const f = roundFacts(netRound({ stats: { shots: 40, hits: 30 } }));
     check(f.outcome === 'win' && f.accuracy === 0.75 && f.humans === 2 && f.stats.partsLost === 1, 'outcome, accuracy = hits / shots, humans, stats');
     const noHumans = netRound();
@@ -131,18 +133,18 @@ async function main() {
 
     // ---- kind state (retroactive) ----
     section('Kind "state" (from the profile, retroactive)');
-    const p1 = fakeProfile({ missions: ['first_steps'], owned: 20, wave: 10 });
+    const p1 = fakeProfile({ owned: 20, wave: 10 });
     const s1 = syncFromProfile(EMPTY, data, p1, { now: NOW });
-    check(same(s1.unlocked, ['campaign_first_steps', 'workshop_collector', 'defense_wave_10']),
-      'first mission + 20 parts + wave 10 -> unlocked at once', s1.unlocked.join());
-    check(s1.state.unlocked.campaign_first_steps === NOW, 'the unlock time is ctx.now');
-    check(syncFromProfile(EMPTY, data, fakeProfile({ missions: ['scout', 'patrol', 'crossfire'] }, { missions: ['squad', 'champions'] })).unlocked.length === 0,
-      'missions are counted per pilot (the best pilot): 3 + 2 -> not "4 missions"');
-    const all8 = ['first_steps', 'scout', 'patrol', 'armored_target', 'crossfire', 'squad', 'champions', 'last_stand'];
-    check(same(syncFromProfile(EMPTY, data, fakeProfile(null, { missions: all8, owned: 19, wave: 25 })).unlocked,
-      ['campaign_first_steps', 'campaign_half', 'campaign_all', 'defense_wave_10', 'defense_wave_25']), 'all 8 missions (second slot) + wave 25 (19 parts: no collector)');
-    const values = profileValues(fakeProfile({ missions: ['scout'], owned: 7, wave: 4 }, { owned: 12, wave: 2 }));
-    check(values.missionsDone === 1 && values.partsOwned === 12 && values.bestWave === 4 && values.missionDone.has('scout'), 'profileValues: the best pilot per value');
+    check(same(s1.unlocked, ['workshop_collector', 'defense_wave_10']),
+      '20 parts + wave 10 -> unlocked at once', s1.unlocked.join());
+    check(s1.state.unlocked.workshop_collector === NOW, 'the unlock time is ctx.now');
+    check(syncFromProfile(EMPTY, data, fakeProfile({ owned: 12 }, { owned: 12 })).unlocked.length === 0,
+      'parts are counted per pilot (the best pilot): 12 + 12 -> not "20 parts"');
+    check(same(syncFromProfile(EMPTY, data, fakeProfile(null, { owned: 19, wave: 25 })).unlocked,
+      ['defense_wave_10', 'defense_wave_25']), 'wave 25 (second slot) (19 parts: no collector)');
+    const values = profileValues(fakeProfile({ owned: 7, wave: 4 }, { owned: 12, wave: 2 }));
+    check(values.partsOwned === 12 && values.bestWave === 4 && !('missionsDone' in values) && !('missionDone' in values),
+      'profileValues: the best pilot per value ([C90] no missionsDone / missionDone)');
     check(syncFromProfile(s1.state, data, p1, { now: LATER }).unlocked.length === 0 && syncFromProfile(s1.state, data, p1).state.unlocked.workshop_collector === NOW,
       'a second sync unlocks nothing and keeps the first time');
     check(syncFromProfile(s1.state, data, fakeProfile()).state.unlocked.defense_wave_10 === NOW, 'a reset profile never locks them again');
@@ -189,13 +191,8 @@ async function main() {
       && !got(netRound({ format: 'teams', mechCount: 6 })).includes('mp_ffa_win'), 'mp_ffa_win: free for all with at least 4 mechs');
     check(got(netRound({ teamSize: 4, mechCount: 8 })).includes('mp_team_4v4') && !got(netRound({ teamSize: 4, mechCount: 7 })).includes('mp_team_4v4')
       && !got(netRound({ teamSize: 3, mechCount: 6 })).includes('mp_team_4v4'), 'mp_team_4v4: a 4 v 4 team round');
-    check(got(missionRound({ stats: { partsLost: 0 } }), { mission: 'scout' }).includes('campaign_untouched')
-      && !got(missionRound({ stats: { partsLost: 0 } })).includes('campaign_untouched')
-      && !got(missionRound({ mode: 'targets', stats: { partsLost: 0 } }), { mission: 'first_steps' }).includes('campaign_untouched')
-      && !got(missionRound({ result: RESULT.LOSE, stats: { partsLost: 0 } }), { mission: 'scout' }).includes('campaign_untouched'),
-    'campaign_untouched: a won duel mission without a lost part (a free battle / targets mission / loss do not count)');
-    check(got(missionRound({ seconds: 60 }), { mission: 'scout' }).includes('campaign_fast') && !got(missionRound({ seconds: 60.1 }), { mission: 'scout' }).includes('campaign_fast'),
-      'campaign_fast: a won duel mission within 60 s');
+    check(got(freeRound({ seconds: 30, stats: { partsLost: 0 } }), { mission: 'scout' }).length === 0,
+      '[C90] an old mission round (fast, untouched) unlocks nothing any more');
     check(got(defenseRound({ bossKills: 1 })).includes('defense_boss') && !got(defenseRound()).includes('defense_boss'), 'defense_boss: the last hit on a boss');
     check(got(defenseRound({ net: true, humans: 2, wave: 10 })).includes('defense_coop_10') && !got(defenseRound({ humans: 1, wave: 14 })).includes('defense_coop_10')
       && !got(defenseRound({ net: true, humans: 2, wave: 9 })).includes('defense_coop_10'), 'defense_coop_10: wave 10 with another person');
@@ -227,12 +224,12 @@ async function main() {
     applyRound(input, data, netRound());
     syncFromProfile(input, data, p1);
     check(sameJson(input, once.state), 'the input state is never changed (a new state comes back)');
-    check(sameJson(achievementSummary(twice.state, data), { unlocked: twice.unlocked.length + once.unlocked.length, total: 24 })
+    check(sameJson(achievementSummary(twice.state, data), { unlocked: twice.unlocked.length + once.unlocked.length, total: ACH_TOTAL })
       && achievementSummary(future, data).unlocked === 1, 'achievementSummary counts only the data\'s achievements');
     const pr = progressOf(data.achievements[data.index.mp_wins_10], w9.state, null);
-    const ps = progressOf(data.achievements[data.index.campaign_half], EMPTY, profileValues(fakeProfile({ missions: ['scout', 'patrol'] })));
-    check(pr.current === 9 && pr.target === 10 && !pr.unlocked && ps.current === 2 && ps.target === 4
-      && progressOf(data.achievements[data.index.mp_triple], once.state).at === NOW, 'progressOf: counter 9 / 10, profile value 2 / 4, unlock time');
+    const ps = progressOf(data.achievements[data.index.workshop_collector], EMPTY, profileValues(fakeProfile({ owned: 7 })));
+    check(pr.current === 9 && pr.target === 10 && !pr.unlocked && ps.current === 7 && ps.target === 20
+      && progressOf(data.achievements[data.index.mp_triple], once.state).at === NOW, 'progressOf: counter 9 / 10, profile value 7 / 20, unlock time');
 
     // ---- broken data ----
     section('Broken data');
@@ -249,7 +246,7 @@ async function main() {
         { id: 'no_kind', group: 'g', kind: 'magic', need: { scope: 'net' } },
         { id: 'lost_counter', group: 'g', kind: 'count', counter: 'bad', target: 1 },
         { id: 'zero_target', group: 'g', kind: 'count', counter: 'ok', target: 0 },
-        { id: 'no_arg', group: 'g', kind: 'state', value: 'missionDone', target: 1 },
+        { id: 'no_arg', group: 'g', kind: 'state', value: 'missionDone', target: 1 },   // [C90] a removed value -> dropped
         { id: 'bad_value', group: 'g', kind: 'state', value: 'credits', target: 1 },
         { id: 'bad_fact', group: 'g', kind: 'round', need: { banana: 1 } },
         { id: 'deep_fact', group: 'g', kind: 'round', need: { 'stats.a.b': 1 } },
@@ -283,6 +280,10 @@ async function main() {
     check(sameJson(clean, { unlocked: { ok_id: NOW, blank: '' }, counters: { a: 3 } }), 'bad ids / times / counters are dropped (never rounded)', JSON.stringify(clean));
     check(sameJson(cleanAchievementsState(clean), clean) && sameJson(cleanAchievementsState(null), EMPTY) && sameJson(cleanAchievementsState([1]), EMPTY),
       'cleaning is stable; garbage = empty');
+    const oldSaved = { unlocked: { campaign_first_steps: NOW, campaign_half: '', campaign_all: NOW, campaign_untouched: NOW, campaign_fast: '', mp_triple: NOW },
+      counters: { mpWins: 2 } };
+    check(sameJson(cleanAchievementsState(oldSaved), { unlocked: { mp_triple: NOW }, counters: { mpWins: 2 } }),
+      '[C90] saved unlocks of the removed campaign_* ids are dropped without an error, the rest stays');
     const many = { unlocked: Object.fromEntries(Array.from({ length: ACHIEVEMENT_LIMITS.maxUnlocked + 5 }, (_, i) => [`id_${i}`, ''])), counters: {} };
     check(Object.keys(cleanAchievementsState(many).unlocked).length === ACHIEVEMENT_LIMITS.maxUnlocked, 'at most maxUnlocked ids are kept');
     // [QA] merge (import / backup restore): unlocked = union with the earlier time, counters = max
@@ -405,7 +406,7 @@ async function main() {
     check(PROFILE_TRANSFER.keys.includes('achievements'), "PROFILE_TRANSFER.keys has 'achievements'");
     loadRaw(null);
     createPilot(0, { name: 'Sender', faction: catalog.factionIds[0] });
-    updateAchievements(() => ({ unlocked: { mp_triple: NOW, campaign_fast: '' }, counters: { mpWins: 7, monsters: 123 } }));
+    updateAchievements(() => ({ unlocked: { mp_triple: NOW, workshop_collector: '' }, counters: { mpWins: 7, monsters: 123 } }));
     const sent = getTransferData();
     check(sameJson(sent.achievements, getAchievements()), 'getTransferData carries the achievements');
     const code = await encodeTransfer(sent);
@@ -421,7 +422,7 @@ async function main() {
     const off2 = onAchievementsChange(() => { got2++; });
     const gotAch = () => getAchievements();
     check(applyTransferData(dec.data) && got2 >= 1 && gotAch().unlocked.mp_first_game === NOW && gotAch().unlocked.mp_triple === EARLIER
-      && gotAch().unlocked.campaign_fast === '' && gotAch().counters.mpWins === 9 && gotAch().counters.mpGames === 1 && gotAch().counters.monsters === 123,
+      && gotAch().unlocked.workshop_collector === '' && gotAch().counters.mpWins === 9 && gotAch().counters.mpGames === 1 && gotAch().counters.monsters === 123,
     '[QA] import: achievements merged (both sets, the earlier time, counters max), listener called', JSON.stringify(gotAch()));
     const afterImport = structuredClone(getAchievements());
     check(previewTransferData(dec.data).summary.same === true, '[QA] preview of the same code again: same (its achievements are already merged in)');
@@ -454,10 +455,13 @@ async function main() {
     const screen = new AchievementsScreen(host, { navigate: (s) => { navigated = s; } });
     try {
       screen.open();
-      await waitFor(() => host.querySelectorAll('.ach-item').length === 24);
+      await waitFor(() => host.querySelectorAll('.ach-item').length === ACH_TOTAL);
       const items = host.querySelectorAll('.ach-item');
-      check(items.length === 24 && host.querySelectorAll('.ach-group').length === 3, '3 groups, 24 rows');
-      check(host.querySelectorAll('.ach-item.on').length === 1 && host.querySelectorAll('.ach-item.locked').length === 23, 'one unlocked, 23 locked');
+      const groups = host.querySelectorAll('.ach-group');
+      check(items.length === ACH_TOTAL && groups.length === 3, `3 groups, ${ACH_TOTAL} rows`);
+      check([...groups].some((g) => g.querySelectorAll('.ach-item').length === 6), '[C91] the campaign group renders its 6 achievements');
+      check(host.querySelectorAll('.ach-item.on').length === 1 && host.querySelectorAll('.ach-item.locked').length === ACH_TOTAL - 1,
+        `one unlocked, ${ACH_TOTAL - 1} locked`);
       const prog = t('achievements.progress', { n: 7, target: 10 });
       check([...items].some((li) => li.classList.contains('locked') && li.textContent.includes(prog)), 'a locked counter shows its progress', prog);
       updateAchievements((d) => { d.unlocked.mp_triple = NOW; });
@@ -475,7 +479,7 @@ async function main() {
     let opened = 0;
     const toast = new AchievementToast({ host: toastHost, onOpen: () => { opened++; } });
     try {
-      toast.push(['mp_first_win', 'mp_triple', 'mp_wins_10', 'campaign_fast']);
+      toast.push(['mp_first_win', 'mp_triple', 'mp_wins_10', 'workshop_collector']);
       await tick((ACHIEVEMENT_TOAST.gapSeconds * 4 + 0.3) * 1000);
       const shown = toastHost.querySelectorAll('.ach-toast').length;
       check(shown === ACHIEVEMENT_TOAST.maxVisible, `at most ${ACHIEVEMENT_TOAST.maxVisible} toasts at once, the rest wait`, `${shown}`);

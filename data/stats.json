@@ -107,7 +107,8 @@
       },
       "attackClipSet": {
         "SniperLaser": "GattlingGun",
-        "RocketArm": "HomingMissile"
+        "RocketArm": "HomingMissile",
+        "Shield": "Basic"
       },
       "attackClipSides": {
         "RobotPartsHomingMissile_RobotSkeleton_anim86": "left",
@@ -128,7 +129,8 @@
       "brokenArmDetachChance": 0.04,
       "armDetachOnDeathChance": 0.25,
       "damageSyncThreshold": 0.4,
-      "deflect": { "maxChance": 0.45, "reflectDamageFactor": 1 }
+      "deflect": { "maxChance": 0.45, "reflectDamageFactor": 1 },
+      "guardMinFactor": 0.6
     },
     "terrain": {
       "speed": {
@@ -417,7 +419,8 @@
     },
     "EnergyShield": {
       "arm": { "cost": { "ore": 70, "energy": 70 }, "buildTime": 10, "hp": 110, "armor": { "physical": 15, "energy": 70 }, "mass": 22,
-               "abilities": [{ "type": "shield", "absorbs": ["energy"], "capacity": 120, "regenPerSecond": 6 }] }
+               "abilities": [{ "type": "shield", "absorbs": ["energy"], "capacity": 120, "regenPerSecond": 6 },
+                             { "type": "guard", "damageTaken": { "energy": 0.85 } }] }
     },
     "GattlingGun": {
       "arm": { "procModel": "gattling", "cost": { "ore": 100, "energy": 20 }, "buildTime": 10, "hp": 80, "armor": { "physical": 15, "energy": 10 }, "mass": 22,
@@ -439,7 +442,10 @@
                              "splashRadius": 5, "accuracy": 0.9 }] }
     },
     "Shield": {
-      "arm": { "cost": { "ore": 80, "energy": 0 }, "buildTime": 9, "hp": 150, "armor": { "physical": 70, "energy": 20 }, "mass": 25 }
+      "arm": { "cost": { "ore": 80, "energy": 0 }, "buildTime": 9, "hp": 150, "armor": { "physical": 70, "energy": 20 }, "mass": 25,
+               "weapons": [{ "id": "shieldBash", "stopsToFire": true, "class": "melee", "damage": { "physical": 14, "energy": 0 }, "range": 10, "attackTime": 1.6, "cooldown": 0.8,
+                             "effects": [{ "type": "knockback", "force": 4 }] }],
+               "abilities": [{ "type": "guard", "damageTaken": { "physical": 0.85, "energy": 0.95 } }] }
     },
     "SniperLaser": {
       "arm": { "cost": { "ore": 120, "energy": 70 }, "buildTime": 12, "hp": 65, "armor": { "physical": 5, "energy": 20 }, "mass": 18,
@@ -519,7 +525,8 @@
     },
     "LaserShield": {
       "arm": { "standInSet": "EnergyShield", "procModel": "energyShield", "cost": { "ore": 80, "energy": 50 }, "buildTime": 10, "hp": 120, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
-               "abilities": [{ "type": "shield", "absorbs": ["energy"], "capacity": 110, "regenPerSecond": 6 }] }
+               "abilities": [{ "type": "shield", "absorbs": ["energy"], "capacity": 110, "regenPerSecond": 6 },
+                             { "type": "guard", "damageTaken": { "energy": 0.88 } }] }
     },
     "LaserShieldLegs": {
       "legs": { "standInSet": "PowerShield", "procModel": "laserShieldLegs", "cost": { "ore": 140, "energy": 85 }, "buildTime": 13, "hp": 180, "armor": { "physical": 20, "energy": 35 }, "mass": 62, "loadCapacity": 100,
@@ -619,7 +626,7 @@
     "LightbendingTorso": {
       "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 75 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 25 }, "mass": 40, "sightRange": 95,
                  "requiresTier": 2,
-                 "abilities": [{ "type": "cloak", "duration": 14, "cooldown": 30, "breaksOnAttack": true }] }
+                 "abilities": [{ "type": "evasion", "value": 0.15 }] }
     },
     "LaserGunsTorso": {
       "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 100 }, "buildTime": 15, "hp": 210, "armor": { "physical": 15, "energy": 35 }, "mass": 50, "sightRange": 100,
@@ -640,11 +647,25 @@
     "PhotonJetLegs": {
       "legs": { "standInSet": "HighSpeed", "procModel": "photonJetLegs", "cost": { "ore": 150, "energy": 95 }, "buildTime": 13, "hp": 160, "armor": { "physical": 20, "energy": 30 }, "mass": 52, "loadCapacity": 90,
                 "requiresTier": 3,
-                "mobility": { "movementType": "hover", "speedModifier": 1.2, "turnSpeed": 260, "acceleration": 40, "deceleration": 55 } }
+                "mobility": { "movementType": "hover", "speedModifier": 1.2, "turnSpeed": 260, "acceleration": 40, "deceleration": 55,
+                              "strafe": true, "pivotTurnFactor": 2, "strafeSpeedFactor": 0.85, "reverseSpeedFactor": 0.7 } }
     }
   },
 
   "overrides": {},
+
+  "fusion": {
+    "description": "Fusion parts (blender/v2/FUSION-V2.md §9, user 2026-12-11). Not read by the game yet. A merge group = native part sets that count as one part for replacement, salvage research and fusions: a race owning any set of the group already has it researched (no research possible); researching any other set of the group yields the fusion named `name`, researched at `tier` (tier of the part named `name`, whichever set was captured). `source` = the only origin race whose model fusions are built from (else the model is chosen per maker). [AB1-W3] A part may differ per variant: parts.<set>.<kind>.byRace.<race> (native variant of that race) and parts.<set>.<kind>.fusions.<makerRace> (fusion built by that maker) hold field overrides merged over the part (Stats.partStats; a `weapons` list replaces the part's whole list, each weapon over defaults.weapon). fusions.* are read only when a caller passes the fusion maker (none yet).",
+    "merges": [
+      { "name": "EnergyShield", "slot": "arm", "sets": ["EnergyShield", "LaserShield"], "tier": 1 },
+      { "name": "SniperLaser", "slot": "arm", "sets": ["SniperLaser", "PlasmaSniper"], "tier": 2 },
+      { "name": "ForceField", "slot": "torso", "sets": ["ForceField", "BastionTorso"], "tier": 3 },
+      { "name": "SprintLegs", "slot": "legs", "sets": ["SprintLegs", "HighSpeed"], "tier": 3 },
+      { "name": "Shield", "slot": "arm", "sets": ["Shield"], "source": "X", "tier": 1 },
+      { "name": "Armor", "slot": "torso", "sets": ["Armor"], "source": "Z", "tier": 2 },
+      { "name": "Armor", "slot": "legs", "sets": ["Armor"], "source": "Y", "tier": 2 }
+    ]
+  },
 
   "crew": {
     "model": "vehicles/RobotCrew{race}_Anim.glb", "races": ["X", "Y"],
@@ -653,6 +674,7 @@
     "producedAt": ["cryoFarm", "crewTrainingFacility", "crewQuarters"],
     "squadSize": 5,
     "modelScale": 0.5,
+    "simBody": { "bodyHeight": 3.4909201860427856, "byRace": { "Y": { "bodyHeight": 3.4909199476242065 } } },
     "formationSpacing": 2.5,
     "costPerMember": { "ore": 10, "energy": 5 },
     "supplyPerMember": 2,
@@ -1348,9 +1370,9 @@
     "shieldCapacitors": {
       "tier": 1, "researchedAt": "researchFacility", "cost": { "ore": 150, "energy": 100 }, "researchTime": 50,
       "effects": [
-        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "capacity", "op": "mul", "value": 1.20, "pending": true },
-        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "regenPerSecond", "op": "mul", "value": 1.20, "pending": true },
-        { "type": "modify", "target": { "category": "ability", "abilityType": "regen" }, "stat": "hpPerSecond", "op": "mul", "value": 1.20, "pending": true }
+        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "capacity", "op": "mul", "value": 1.20 },
+        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "regenPerSecond", "op": "mul", "value": 1.20 },
+        { "type": "modify", "target": { "category": "ability", "abilityType": "regen" }, "stat": "hpPerSecond", "op": "mul", "value": 1.20 }
       ]
     },
     "hardenedSteel": {

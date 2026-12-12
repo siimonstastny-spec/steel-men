@@ -52,6 +52,7 @@ export function aimPoint(sim, p, out) {
   const rules = sim.rules;
   const torsoYaw = p.legYaw + p.twist;
   eyePosition(p.x, p.z, torsoYaw, rules.mech, out.eye, sim.world.arena);   // [C68] eye on the bunker floor / ramp
+  out.eye.y += p.alt;   // [C86] height over the ground (a jump, a roof)
   aimDirection(torsoYaw, p.pitch, _dir);
   const e = out.eye;
   const range = rules.sim.aimRange;

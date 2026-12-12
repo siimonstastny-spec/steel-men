@@ -1,5 +1,5 @@
-// STEEL MEN: Crew - cosmetics (block C18): shape checks of cosmetic data that is stored or arrives from outside (profile, network,
-// data/missions.json). Only the form is checked here (ids, at most one item per slot); whether an item exists, fits the slot and
+// STEEL MEN: Crew - cosmetics (block C18): shape checks of cosmetic data that is stored or arrives from outside (profile, network;
+// data/missions.json until C90). Only the form is checked here (ids, at most one item per slot); whether an item exists, fits the slot and
 // the faction is checked against the catalog (catalog.js / loadout.js). Pure, no catalog needed (Profile.js and net use it).
 import { COSMETIC_LIMITS } from '../config/cosmetics.js';
 

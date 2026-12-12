@@ -88,21 +88,43 @@ export async function modelFootprint(id, race) {
   if (cached) return cached;
   await loadStats();
   const stats = unitStats('structures', id, race);
+  const body = structureSimBody(stats, race);
+  // [models-cleanup] with a simBody the old concept GLB (stats.model) is not read at all: sizes come from data. The
+  // offset only centres that GLB when it is drawn (fallback with own models off): glbCentreOffset() measures it there.
+  const fp = body
+    ? { halfX: body.halfX + STRUCTURE.footprintPadding, halfZ: body.halfZ + STRUCTURE.footprintPadding,
+      bodyHeight: body.bodyHeight, offsetX: null, offsetZ: null }
+    : await glbFootprint(id, stats);
+  footprintCache.set(footprintKey(id, race), fp);
+  return fp;
+}
+
+/** Fallback footprint measured from the concept GLB (stats.model) of a building without simBody */
+async function glbFootprint(id, stats) {
   const gltf = await loadGltf(stats.model);
   const box = new THREE.Box3().setFromObject(gltf.scene);
   const s = structureScale(stats);
   const size = box.getSize(new THREE.Vector3()).multiplyScalar(s);
   const centre = box.getCenter(new THREE.Vector3()).multiplyScalar(s);
-  const body = structureSimBody(stats, race);
-  if (!body) console.warn(`[Structure] ${id}: no stats.simBody – footprint measured from the GLB model`);
-  const fp = {
-    halfX: (body ? body.halfX : size.x / 2) + STRUCTURE.footprintPadding,
-    halfZ: (body ? body.halfZ : size.z / 2) + STRUCTURE.footprintPadding,
-    bodyHeight: body ? body.bodyHeight : box.max.y * s, // top of the model (part of it may be sunk into the ground)
+  console.warn(`[Structure] ${id}: no stats.simBody – footprint measured from the GLB model`);
+  return {
+    halfX: size.x / 2 + STRUCTURE.footprintPadding,
+    halfZ: size.z / 2 + STRUCTURE.footprintPadding,
+    bodyHeight: box.max.y * s, // top of the model (part of it may be sunk into the ground)
     offsetX: centre.x, offsetZ: centre.z,
   };
-  footprintCache.set(footprintKey(id, race), fp);
-  return fp;
+}
+
+/**
+ * Places a concept GLB (stats.model, drawn only with own models off) so its box centre sits on the building origin.
+ * Uses the footprint offset when known, else measures the model's own box (scale already applied). Load / preview time only.
+ */
+export function placeConceptGlb(model, fp) {
+  if (fp.offsetX !== null) { model.position.set(-fp.offsetX, 0, -fp.offsetZ); return; }
+  model.position.set(0, 0, 0);
+  model.updateMatrixWorld(true);
+  const centre = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3());
+  model.position.set(-centre.x, 0, -centre.z);
 }
 
 // Footprints once computed. The simulation (build commands) reads them synchronously via cachedFootprint(), so every
@@ -221,7 +243,7 @@ export class Structure extends THREE.Group {
     // unless they declare `glbCentre` (built in GLB coordinates, e.g. the aircraft hangar): centre that point instead.
     const c = this.procModel?.glbCentre;
     if (this.procModel) model.position.set(c ? -c.x * model.scale.x : 0, 0, c ? -c.z * model.scale.x : 0);
-    else model.position.set(-fp.offsetX, 0, -fp.offsetZ);
+    else placeConceptGlb(model, fp);
     // ([glb-deploy] QA #3) a GLB sets its own shadows: no cast for glow / LOD2, no receive for glow
     if (!this.procModel?.isGlbModel) model.traverse((o) => {
       if (!o.isMesh) return;

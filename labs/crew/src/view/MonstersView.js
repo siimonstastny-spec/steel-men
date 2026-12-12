@@ -11,6 +11,13 @@
 // recovery, death (falls forward, sinks, darkens, shrinks; particles via EffectsView), spawn (grows out of the portal),
 // hit flash (monster.hitTick). Far monsters drop their detail pieces (graphics LOD), monsters off screen are skipped.
 // No allocation per frame: scratch matrices / colours of the module, typed arrays per pool slot.
+//
+// [C80] Model families (monsterShapes.js `model`, GLB from MonsterModels.js): once loaded, every monster of such a
+// family is ONE instance of the family's LOD mesh (one draw call per LOD for all of them). The rigid pieces are posed
+// in the vertex shader: bone matrices per pool slot in a float data texture (row = slot, 4 texels per bone of
+// MONSTER_BONES), per instance the skin colour, death darkening, slot, tier, wind-up warn and hit flash (attributes
+// monA / monB); roles and tier colours / growth levels as uniforms - the same colouring rules as the pieces.
+// Until the model is loaded (or without it) the procedural shape is drawn.
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
@@ -19,11 +26,12 @@ import { EV, EV_FLAG } from '../sim/events.js';
 import { weakSpotCenter } from '../sim/raycast.js';   // [C61] debug balls of the weak spots (same centre as the hit test)
 import { DEFENSE_VIEW, GRAPHICS } from '../config.js';
 import { getRenderSettings } from '../core/Graphics.js';
-import { MONSTER_SHAPES, MONSTER_SHAPE_FALLBACK, MONSTER_BONES } from './assets/monsterShapes.js';
+import { MONSTER_SHAPES, MONSTER_SHAPE_FALLBACK, MONSTER_BONES, MONSTER_ROLES } from './assets/monsterShapes.js';
+import { MonsterModels } from './assets/MonsterModels.js';   // [C80]
 
 const TAU = Math.PI * 2;
 const GLOW_ROLES = new Set(['glow', 'claw']);
-const ROLE = Object.freeze({ skin: 0, dark: 1, bone: 2, glow: 3, claw: 4 });
+const ROLE = Object.freeze(Object.fromEntries(MONSTER_ROLES.map((r, i) => [r, i])));   // skin 0, dark 1, bone 2, glow 3, claw 4
 const BONE_INDEX = Object.fromEntries(MONSTER_BONES.map((b, i) => [b, i]));
 const BONES = MONSTER_BONES.length;
 const ROOT = -1;
@@ -69,6 +77,54 @@ function makeGeometry(kind, cfg, ballDetail) {
     default: return null;
   }
 }
+
+// [C80] model shader (MeshLambertMaterial + onBeforeCompile): bone matrix from the data texture, colour by role.
+// texture2D with texel centres (not texelFetch) so it also compiles on WebGL1 (needs float textures there).
+const MODEL_VERTEX_PARS = /* glsl */`
+attribute vec3 monInfo;   // bone index, role index, growth tier (0 = always)
+attribute vec4 monA;      // instance: skin rgb, death darkening share
+attribute vec4 monB;      // instance: pool slot, tier index, wind-up warn share, hit flash share
+uniform highp sampler2D monBones;
+uniform vec2 monBonesSize;
+uniform vec3 monTierBone[MON_TIERS];
+uniform vec3 monTierGlow[MON_TIERS];
+uniform float monTierGrowth[MON_TIERS];
+uniform float monDark;
+uniform float monClaw;
+uniform vec3 monWarn;
+uniform vec3 monFlash;
+uniform vec3 monDie;
+varying vec3 vMonColor;
+varying float vMonGlow;
+vec4 monTexel(float col, float row) { return texture2D(monBones, (vec2(col, row) + 0.5) / monBonesSize); }
+mat4 monBoneMatrix() {
+  float c = floor(monInfo.x + 0.5) * 4.0;
+  float r = floor(monB.x + 0.5);
+  return mat4(monTexel(c, r), monTexel(c + 1.0, r), monTexel(c + 2.0, r), monTexel(c + 3.0, r));
+}
+`;
+const MODEL_BEGIN_NORMAL = /* glsl */`
+mat4 monM = monBoneMatrix();
+vec3 objectNormal = mat3(monM) * normal;
+`;
+const MODEL_BEGIN_VERTEX = /* glsl */`
+vec3 transformed = (monM * vec4(position, 1.0)).xyz;
+int monTier = int(monB.y + 0.5);
+if (monInfo.z > monTierGrowth[monTier] + 0.5) transformed = vec3(0.0);   // growth of a higher tier: collapsed
+int monRole = int(monInfo.y + 0.5);
+vec3 monC = monA.rgb;
+vMonGlow = 0.0;
+if (monRole == 1) monC *= monDark;
+else if (monRole == 2) monC = monTierBone[monTier];
+else if (monRole == 3) { monC = monTierGlow[monTier]; vMonGlow = 1.0; }
+else if (monRole == 4) { monC = monTierBone[monTier] * monClaw; vMonGlow = 1.0; }
+monC = vMonGlow > 0.5 ? mix(monC, monWarn, monB.z) : mix(monC, monFlash, monB.w);
+vMonColor = mix(monC, monDie, monA.w);
+`;
+const MODEL_FRAGMENT_PARS = /* glsl */`
+varying vec3 vMonColor;
+varying float vMonGlow;
+`;
 
 /** Defense graphics tier in effect (GRAPHICS.defense by the effect density setting) */
 export function defenseGraphics() {
@@ -145,6 +201,34 @@ export class MonstersView {
     this.fxScale = def.types.map((t) => Math.max(0.5, t.view?.scale ?? 1));   // death particle count
     // death particle size / throw from the real height (C31: view.scale is relative to the thrall, whose size changed)
     this.fxSize = def.types.map((t) => Math.max(0.5, t.height / cfg.fxRefHeight));
+
+    // [C80] model families: the GLBs load in the background; until then (or without them) the procedural shape is drawn
+    this.models = new MonsterModels();
+    this.modelFams = [];                                   // compiled model families (with their LOD meshes)
+    this.typeModel = def.types.map(() => null);            // per type: its compiled model family once loaded
+    this.widthModel = new Float32Array(def.types.length);  // per type: sideways stretch of the model
+    this.disposed = false;
+    const wanted = new Map();                              // family name -> type indices
+    def.types.forEach((t, i) => {
+      const name = MONSTER_SHAPES[t.view?.family] ? t.view.family : MONSTER_SHAPE_FALLBACK;
+      if (!MONSTER_SHAPES[name].model) return;
+      if (!wanted.has(name)) wanted.set(name, []);
+      wanted.get(name).push(i);
+    });
+    for (const [name, typeIdx] of wanted) {
+      const shape = MONSTER_SHAPES[name];
+      this.models.load(shape.model.file).then((model) => {
+        if (!model || this.disposed) return;
+        const mf = this.compileModelFamily(shape, model);
+        if (!mf) return;
+        this.modelFams.push(mf);
+        for (const i of typeIdx) {
+          const t = def.types[i];
+          this.widthModel[i] = clamp(t.radius / Math.max(1e-3, t.height) / mf.footprint, cfg.widthMin, cfg.widthMax);
+          this.typeModel[i] = mf;
+        }
+      }).catch((err) => console.warn(`[MonstersView] ${shape.model.file}: ${err?.message ?? err} - procedural shape stays`));
+    }
 
     // blob shadows
     const bc = cfg.blob;
@@ -251,12 +335,92 @@ export class MonstersView {
     };
   }
 
+  /**
+   * [C80] A model family: bones (pivots + parents) from the GLB in parent-first order, anim / gait from the shape
+   * (+ shape.model.anim), no procedural parts; one InstancedMesh per LOD sharing one material and one bone texture.
+   * @returns compiled family (as compileFamily) + .model { tex, data, mat, lods: [{ mesh, a, b, n }] }, or null
+   */
+  compileModelFamily(shape, model) {
+    const bonesDef = {};
+    let left = Object.keys(model.bones);
+    while (left.length) {
+      const next = left.filter((n) => { const p = model.bones[n].parent; return p === 'root' || p in bonesDef; });
+      if (!next.length) { console.warn(`[MonstersView] ${model.file}: bone parents ${left.join(', ')} unresolved`); return null; }
+      for (const n of next) bonesDef[n] = model.bones[n];
+      left = left.filter((n) => !(n in bonesDef));
+    }
+    const anim = { ...shape.anim, ...(shape.model.anim ?? {}) };
+    const fam = this.compileFamily({ footprint: shape.model.footprint, gait: shape.gait, bones: bonesDef, anim, parts: [] }, 0);
+    for (const bn of fam.bones) bn.inv = new THREE.Matrix4().makeTranslation(-bn.at[0], -bn.at[1], -bn.at[2]);
+    const cap = this.capacity;
+    const texW = BONES * 4;   // 4 texels (matrix columns) per bone of MONSTER_BONES, one row per pool slot
+    const data = new Float32Array(texW * cap * 4);
+    const tex = new THREE.DataTexture(data, texW, cap, THREE.RGBAFormat, THREE.FloatType);
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    const mat = this.makeModelMaterial(tex, texW, cap);
+    const lods = model.lods.map((geo) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+      const b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+      a.setUsage(THREE.DynamicDrawUsage);
+      b.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('monA', a);
+      geo.setAttribute('monB', b);
+      const mesh = new THREE.InstancedMesh(geo, mat, cap);   // instance matrices stay identity (pose in the shader)
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      // in the scene right away with count 0: three 0.160 builds the program in setProgram() before it looks at the
+      // instance count, so the shader compiles on the next frame after loading (before a model monster is drawn),
+      // not in the middle of a wave. The program is shared by every model family (customProgramCacheKey).
+      this.scene.add(mesh);
+      return { mesh, a, b, n: 0 };
+    });
+    fam.model = { tex, data, mat, lods };
+    return fam;
+  }
+
+  /** [C80] Lambert material of a model family: the model shader chunks + its uniforms (tier colours from the config) */
+  makeModelMaterial(tex, texW, rows) {
+    const cfg = this.cfg;
+    const tiers = this.tierCfg;
+    const uniforms = {
+      monBones: { value: tex },
+      monBonesSize: { value: new THREE.Vector2(texW, rows) },
+      monTierBone: { value: tiers.map((tc) => new THREE.Color(tc.bone)) },
+      monTierGlow: { value: tiers.map((tc) => new THREE.Color(tc.glow).multiplyScalar(cfg.glowIdle)) },
+      monTierGrowth: { value: tiers.map((tc) => tc.growth ?? 0) },
+      monDark: { value: cfg.darkShare },
+      monClaw: { value: cfg.clawIdle },
+      monWarn: { value: this.warnColor },
+      monFlash: { value: this.flashColor },
+      monDie: { value: this.dieColor },
+    };
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    mat.defines = { MON_TIERS: tiers.length };
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${MODEL_VERTEX_PARS}`)
+        .replace('#include <beginnormal_vertex>', MODEL_BEGIN_NORMAL)
+        .replace('#include <begin_vertex>', MODEL_BEGIN_VERTEX);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${MODEL_FRAGMENT_PARS}`)
+        .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb = vMonColor;')
+        .replace('#include <opaque_fragment>', '\toutgoingLight = mix(outgoingLight, diffuseColor.rgb, vMonGlow);\n\t#include <opaque_fragment>');
+    };
+    mat.customProgramCacheKey = () => `smc-monster-model-${tiers.length}`;
+    return mat;
+  }
+
   /** New round: forget animation state */
   reset() {
     this.animId.fill(0);
     this.phase.fill(0);
     this.speedSm.fill(0);
     for (const b of this.batches) b.mesh.count = 0;
+    for (const mf of this.modelFams) for (const L of mf.model.lods) { L.mesh.count = 0; L.n = 0; }   // [C80]
     this.blobs.count = 0;
     for (const w of this.warnByType) if (w) { w.fill.count = 0; w.edge.count = 0; }
   }
@@ -320,6 +484,10 @@ export class MonstersView {
       camX = camera.position.x; camY = camera.position.y; camZ = camera.position.z;
     }
     for (let b = 0; b < this.batches.length; b++) this.batches[b].n = 0;
+    for (let f = 0; f < this.modelFams.length; f++) {   // [C80]
+      const lods = this.modelFams[f].model.lods;
+      for (let l = 0; l < lods.length; l++) lods[l].n = 0;
+    }
     for (let w = 0; w < this.warnByType.length; w++) if (this.warnByType[w]) this.warnByType[w].n = 0;
     let nb = 0;
     let drawn = 0;
@@ -338,7 +506,8 @@ export class MonstersView {
       }
       const type = types[m.type];
       if (!type) continue;
-      const fam = this.typeFam[m.type];
+      const mf = this.typeModel[m.type];   // [C80] loaded model family, else the procedural one
+      const fam = mf ?? this.typeFam[m.type];
       const tier = this.tierCfg[m.tier] ?? this.tierCfg[0];
       const yaw = lerpAngle(m.prevYaw, m.yaw, alpha);
 
@@ -394,7 +563,7 @@ export class MonstersView {
         _root.multiply(_t.makeRotationX(-cfg.collapseDeg * DEG_TO_RAD * f));
         _root.setPosition(x, -cfg.sinkShare * m.height * f * f, z);
       } else _root.setPosition(x, 0, z);
-      const w = size * this.width[m.type];
+      const w = size * (mf ? this.widthModel[m.type] : this.width[m.type]);
       _root.multiply(_s.makeScale(w, size, w));
       for (let i = 0; i < fam.bones.length; i++) {
         const bn = fam.bones[i];
@@ -414,7 +583,8 @@ export class MonstersView {
       const dieK = dying ? smooth(k) * cfg.dieDarkShare : 0;
       const growth = tier.growth;
 
-      for (let i = 0; i < fam.parts.length; i++) {
+      if (mf) this.drawModel(mf, slot, this.palette[m.type][m.tier] ? m.tier : 0, pal, detail, warnK, flash, dieK);
+      for (let i = 0; i < fam.parts.length; i++) {   // procedural pieces (none on a model family)
         const p = fam.parts[i];
         if (p.tier > growth || (p.detail && !detail)) continue;
         const bt = this.batches[p.batch];
@@ -457,6 +627,16 @@ export class MonstersView {
       const bt = this.batches[b];
       bt.mesh.count = bt.n;
       if (bt.n) { bt.mesh.instanceMatrix.needsUpdate = true; bt.mesh.instanceColor.needsUpdate = true; }
+    }
+    for (let f = 0; f < this.modelFams.length; f++) {   // [C80]
+      const md = this.modelFams[f].model;
+      let any = false;
+      for (let l = 0; l < md.lods.length; l++) {
+        const L = md.lods[l];
+        L.mesh.count = L.n;
+        if (L.n) { L.a.needsUpdate = true; L.b.needsUpdate = true; any = true; }
+      }
+      if (any) md.tex.needsUpdate = true;
     }
     this.blobs.count = nb;
     if (nb) this.blobs.instanceMatrix.needsUpdate = true;
@@ -521,6 +701,26 @@ export class MonstersView {
     if (n) mesh.instanceMatrix.needsUpdate = true;
   }
 
+  /**
+   * [C80] One monster of a model family: its bone matrices (_frames x the inverse pivot) into its texture row, one
+   * instance in the LOD mesh (LOD0 near, the last LOD beyond the graphics LOD distance)
+   */
+  drawModel(mf, slot, tierIdx, pal, detail, warnK, flash, dieK) {
+    const md = mf.model;
+    const off = slot * BONES * 16;
+    for (let i = 0; i < mf.bones.length; i++) {
+      const bn = mf.bones[i];
+      _m.multiplyMatrices(_frames[bn.index], bn.inv);
+      _m.toArray(md.data, off + bn.index * 16);
+    }
+    const L = md.lods[detail ? 0 : md.lods.length - 1];
+    if (L.n >= this.capacity) return;
+    const skin = pal[ROLE.skin];
+    L.a.setXYZW(L.n, skin.r, skin.g, skin.b, dieK);
+    L.b.setXYZW(L.n, slot, tierIdx, warnK, flash ? this.cfg.flashShare : 0);
+    L.n++;
+  }
+
   /** Bone rotations (_poseX / _poseZ, rad) and the body bob (_poseY, unit heights) for one monster */
   pose(fam, st, k, walk, phase, slot, frozen) {
     _poseX.fill(0); _poseZ.fill(0); _poseY.fill(0);
@@ -563,6 +763,15 @@ export class MonstersView {
   }
 
   dispose() {
+    this.disposed = true;   // [C80] model families: a model still loading is dropped when it arrives
+    for (const mf of this.modelFams) {
+      for (const L of mf.model.lods) { this.scene.remove(L.mesh); L.mesh.dispose(); }
+      mf.model.mat.dispose();
+      mf.model.tex.dispose();
+    }
+    this.modelFams.length = 0;
+    this.typeModel.fill(null);
+    this.models.dispose();   // the merged LOD geometries (with their instance attributes)
     for (const b of this.batches) { this.scene.remove(b.mesh); b.mesh.dispose(); }
     this.batches.length = 0;
     for (const key of Object.keys(this.geometries)) this.geometries[key].dispose();

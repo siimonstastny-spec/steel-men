@@ -29,6 +29,10 @@ import { commandBus } from './game/commands/CommandBus.js';
 import { localTeam, setLocalTeam, isLocal } from './core/LocalPlayer.js';
 import { randomSeed } from './core/Rng.js';
 import { preloadModels } from './core/AssetLoader.js';
+import { loadGlbManifest, hasGlbStructure, hasGlbVehicle } from './units/glb/GlbModels.js'; // [models-cleanup]
+import { hasVehicleProc } from './units/ProcVehicle.js';
+import { hasProcCrew } from './procedural/crew/ProcCrew.js';
+import { useProceduralModel } from './procedural/registry.js';
 import { LoadingScreen } from './ui/LoadingScreen.js'; // [W6]
 import { SolarInterlude, isSolarInterludeOpen } from './ui/campaign/SolarInterlude.js'; // [SOL1]
 import { SolarPrologue } from './ui/campaign/SolarPrologue.js'; // [PRO1] prologue cutscene (runs from CampaignMenu)
@@ -41,6 +45,7 @@ import { disposeIconRenderer, initIconRenderer, onIconReady, prewarmBuildingIcon
 import { Research } from './game/Research.js';
 import { superweaponsFromSettings } from './game/Superweapons.js'; // [A9] match option
 import { SuperweaponFx } from './procedural/fx/SuperweaponFx.js'; // [A9/B3] superweapon flight + impact visuals
+import { ShieldFx } from './game/ShieldFx.js'; // [AB1] shield bubbles / hit flashes (visual only, reads mech shield fields)
 import { RankPromotion } from './ui/RankPromotion.js'; // [UPR1] promotion animation above units
 import { SuperweaponWarnings, RangeRings } from './ui/SuperweaponUi.js'; // [A9-F4a] strike warnings, aura / detection rings
 import { ResearchView } from './ui/ResearchView.js';
@@ -119,9 +124,11 @@ renderer.domElement.style.visibility = 'hidden';
 const loading = new LoadingScreen();
 
 const world = new World(scene, ground);
+world.effects.setTerrain((x, z) => world.heightAt(x, z)); // [FX1] ground / airburst weapon impacts
 const hqBeams = new HqBeams(world); // src/game/HqBeams.js – team-coloured beam above each HQ
 // [A9] superweapon visuals: simulation events → SuperweaponFx (visual only; payloads are copied by the fx)
 const superweaponFx = new SuperweaponFx(scene);
+const shieldFx = new ShieldFx(scene); // [AB1] one instance for the persistent world (prunes gone mechs itself)
 world.superweapons.on('launch', (e) => superweaponFx.launch(e));
 world.superweapons.on('impact', (e) => superweaponFx.impact(e));
 let superweaponFxHeadless = false;
@@ -354,17 +361,31 @@ async function loadThenAdd(jobs) {
  * Model paths a match with these races may produce (crews, buildable vehicles / structures with turrets, basic
  * mech parts) – preloaded into the AssetLoader cache so productions load from memory.
  */
+/**
+ * [models-cleanup] True when a vehicle / building is drawn by its own model (approved Blender GLB or procedural), so its
+ * old concept GLB (stats.model, turret.models) is never loaded. Buildings with simBody need no GLB for the footprint
+ * (Structure.modelFootprint). Needs the GLB manifest loaded (loadGlbManifest).
+ */
+function drawsOwnModel(group, id, race, u) {
+  if (group === 'vehicles') return hasGlbVehicle(id, race) || hasVehicleProc(u);
+  return !!u.simBody && (hasGlbStructure(id, race) || useProceduralModel(id));
+}
+
 function matchModelPaths(races) {
   const s = getStats();
   const paths = [];
   for (const race of new Set(races.filter(Boolean))) { // [A8] seats without a race load nothing
     const crew = crewStats(race);
-    paths.push(crew.model, crew.animationSource, ...Object.values(basicLoadout(modelRaceOf(race) ?? race))); // [N17] stand-in models of W
+    // [models-cleanup] old crew GLB only when it draws the figures (Crew.load: sizes from crew.simBody)
+    if (!(crew.simBody && (hasGlbVehicle('crew', race) || hasProcCrew(race)))) paths.push(crew.model, crew.animationSource);
+    paths.push(...Object.values(basicLoadout(modelRaceOf(race) ?? race))); // [N17] stand-in models of W
     for (const group of ['vehicles', 'structures']) {
       for (const [id, raw] of Object.entries(s[group] ?? {})) {
         if (raw.buildable === false) continue; // never produced (starting units are loaded already)
         try {
           const u = unitStats(group, id, race);
+          if (drawsOwnModel(group, id, race, u)) continue; // [models-cleanup] the old concept GLB is never read
+
           const turrets = u.turret?.models;
           paths.push(u.model, turrets ? turrets[race] ?? Object.values(turrets)[0] : null);
         } catch (err) { console.warn(err); }
@@ -615,7 +636,7 @@ async function startGame(settings) {
   await preloadCssImages(); // [LOADING-CSS] HUD frames / panel art are drawn complete when the loading screen goes
   // [W6] the models of later productions are cached before the match starts: nothing pops in during play
   loading.step('models');
-  try { await preloadModels(matchModelPaths(game.races)); } catch (err) { console.warn(err); }
+  try { await loadGlbManifest(); await preloadModels(matchModelPaths(game.races)); } catch (err) { console.warn(err); }
   // ?seed=123 in the URL fixes the seed (determinism checks: same seed + same commands = same world.stateHash())
   noteMatchStart(settings, seed); // [J1] record: settings + seed, AI seats run live on restore
   // [LOADING] solo match (skirmish or campaign): the match is drawn under the loading screen (shaders warm up), but no tick
@@ -1564,6 +1585,7 @@ renderer.setAnimationLoop((time) => { // time = rAF timestamp (same clock as per
   if (drawWorld) {
     world.map?.update(dt); // [A8] lava animation (visual time)
     world.mapObjects?.update(dt); // [K11-mapObjects] clips, gates, map-state check
+    shieldFx.update(world, dt, alpha); // [AB1] before applyInterpolation: it interpolates mech positions itself
     applyInterpolation(alpha);
     renderer.render(scene, camera);
     restoreInterpolation();

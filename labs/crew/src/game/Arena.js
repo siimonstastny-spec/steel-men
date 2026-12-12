@@ -37,12 +37,14 @@
 import {
   ARENA_SIM, MECH_SHAPE, ARENA_RULES, ARENA_VIEW, ARENA_FX, MECH_VIEW, COCKPIT_FRAME, COCKPIT_CONSOLE,
   CONTROL_LAYOUT, ARENA_INPUT, ARENA_HUD, CONTROLS_DEFAULTS, KEYBINDINGS, ARENA_KEY_DEFAULTS, NET_ARENA, AIM_ASSIST,
+  DEFENSE_AUDIO,   // [C76] build sounds
+  AIRCRAFT_VIEW,   // [C97] flyby sound of the campaign aircraft
   BOOT_STEPS, BOOT_TIMING, BOOT_PHASE, BOOT_VIEW, INGAME_SETTINGS, HUD_LEVELS,
 } from '../config.js';
 import { loadCockpitData, ownCockpitKey, resolveCockpitStyle } from '../view/cockpit/cockpitStyle.js';   // [C32] cockpit per faction, [C37] per drawn body
 import { qualityTier } from '../view/cockpit/screens.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
-import { onSettingsChange, getControls, getProgress, getActivePilot } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
+import { onSettingsChange, getControls, getProgress, getActivePilot, getCampaign } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
 import { resolveKeybindings, keyLabel } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs; [C60] key label
 import { loadLoadoutData } from '../loadout/data.js';   // [C69] catalog for the bots' counter pick
 import { setBotLoadoutData } from '../ai/botLoadout.js';   // [C69]
@@ -54,8 +56,16 @@ import { BootView } from '../view/BootView.js';
 import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch, RESULT } from '../sim/match.js';
-import { DEFENSE_PHASE } from '../sim/defense.js';   // [C26] waves cleared for the round result
+import { DEFENSE_PHASE, firstCountdown } from '../sim/defense.js';   // [C26] waves cleared for the round result; [C79] ready
+import { IntroFlyover, introWanted, markIntroSeen } from '../view/IntroFlyover.js';   // [C79] intro flyover of the map
+// [C92] campaign mission: notices of the simulation, C93's radio / cutscenes through the hooks, campaign data for the speakers
+import { NOTICE, LEFT_REASON, OBJ_STATE, parleyHoldsFire, campaignFlagsOf } from '../sim/campaign.js';   // [C98 parley] fire block, flags
+import { FAIL, RADIO_SPEAKER_MERC } from '../sim/campaignPlan.js';
+import { campaignHooks, createMissionRadio, loadStoryUi, playMissionCutscene } from '../campaign/missionHooks.js';
+import { campaignNow } from '../campaign/data.js';
+import { characterName } from '../ui/CampaignFormat.js';
 import { EV } from '../sim/events.js';   // [C67] own lift ride / respawn
+import { auxWeaponOf } from '../sim/auxWeapons.js';   // [C85] torso / legs slot touch buttons
 import { reinforcementsLeft, mechShown } from '../sim/reinforce.js';   // [C67] round result; start ride
 import { bootOpenDue, liftShutterClosed } from './liftShutter.js';   // [C67] shutter against the own lift ride
 import { RespawnScreen, buildRespawnTiles } from '../ui/RespawnScreen.js';   // [C67] team deathmatch respawn screen
@@ -77,13 +87,22 @@ import { ArenaAudio } from '../audio/ArenaAudio.js';
 import { Announcer } from '../audio/Announcer.js';   // [C59] voice alerts + HUD alert strips / marks
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
+import { pilotPortraitId } from '../portraits/html.js';   // [C87] the own pilot's portrait in the round results
+import { UpgradeControl } from './UpgradeControl.js';   // [C78] Defense upgrades: the build bar's second tab
+import { DEFENSE_UPGRADE_UI } from '../config.js';      // [C78]
+import { clearBuildButtons } from '../input/controlLayout.js';   // [C76 QA C77 B2]
 import { PauseSettings } from './PauseSettings.js';
 import { isEnabled as testerEnabled, startRecording } from '../tester/TestMode.js';   // [TM2] tester mode: null while the switch is off
 import { RECORDER_KIND } from '../tester/Recorder.js';
 import { ResultPanel } from '../tester/ResultPanel.js';
 import { TESTER_END } from '../config.js';
+import { CAMPAIGN_RADIO } from '../config.js';   // [C98 QA2] a won mission waits for the radio's last lines
 import { getLanguage } from '../i18n/i18n.js';
 import { getRenderSettings } from '../core/Graphics.js';
+import { OnFootControl } from '../input/onFootControl.js';   // [C94] campaign on foot: look / command of the pedestrian
+import { OnFootView } from '../view/OnFootView.js';           // [C94] its first-person camera, HUD down to the mission
+import { ON_FOOT_VIEW, ON_FOOT_INPUT, ON_FOOT_BOARDING } from '../config/onFoot.js';   // [C94] (re-export in src/config.js: coordinator)
+import { createCommand } from '../sim/mech.js';   // [C94 review] outroBoot: the board command of the over round
 
 const ARENA_SPECTATE = ARENA_VIEW.spectate;   // [C20] spectator camera / timing (src/config/arena.js)
 
@@ -128,12 +147,17 @@ const activePilotMods = (progression) => pilotSkillState(progression ?? null, ge
 const progressionData = async () => (await ensureHangarData().catch(() => null))?.progression ?? null;
 
 /**
- * [C16] Single player: the balance with the workshop patch (missions.js buildSession, built without the pilot) and the active
+ * [C16] Single player: the balance with the workshop patch (loadout/session.js buildSession, built without the pilot) and the active
  * pilot's multipliers on the player mech (LOADOUT_IDS.playerMech), and the match resolved on it. Without a workshop loadout the
  * player plays the data's default mech: a copy of it under LOADOUT_IDS.playerMech carries the bonus (withDefaultMechPilot), so
- * bots with the same default mech get none. Enemies, mission bots and Defense allies never get a bonus.
+ * bots with the same default mech get none. Enemies and Defense allies never get a bonus.
  */
 function withActivePilot(base, settings, progression) {
+  // [C92] campaign: the mission's mech flies as it is (the campaign does not touch the pilot, docs/campaign/OUTLINE.md)
+  if (settings?.arenaOptions?.campaign) {
+    const balance = mergeBalancePatch(base, settings.arenaOptions.balancePatch ?? null);
+    return { balance, match: resolveMatch(balance, settings.arenaMode, settings.arenaOptions) };
+  }
   const mods = activePilotMods(progression);
   let patch = withPilotMods(settings?.arenaOptions?.balancePatch, LOADOUT_IDS.playerMech, mods);
   // [C67] team deathmatch: the saved loadouts the player may pick at a respawn carry the same pilot bonus
@@ -142,6 +166,11 @@ function withActivePilot(base, settings, progression) {
   const balance = mergeBalancePatch(base, patch);
   const match = withDebugArena(balance, resolveMatch(balance, settings?.arenaMode, settings?.arenaOptions), settings?.arenaOptions);
   return withDefaultMechPilot(balance, match, LOADOUT_IDS.playerMech, mods);
+}
+
+/** [C92] Loadout of the own mech offline: a campaign mission's mech (arenaOptions.campaignLoadout), else the workshop's */
+function ownOfflineLoadout(settings) {
+  return settings?.arenaOptions?.campaign ? (settings.arenaOptions.campaignLoadout ?? null) : playerLoadout(settings, getProgress());
 }
 
 function mergeControls(saved) {
@@ -216,7 +245,8 @@ export async function mountArena({
   container.appendChild(root);
 
   let audio = null;   // the arena's sounds (the shared ArenaAudio or its own), set below
-  const onBootSound = (id) => audio?.playBoot?.(id);   // [C11] sounds of the cockpit start / power-down (BOOT_SOUNDS -> data/sounds.json "boot"); volumes follow the settings
+  let bootSilent = false;   // [C94] a round that starts on foot: its boot only loads (no cockpit sounds)
+  const onBootSound = (id) => { if (!bootSilent) audio?.playBoot?.(id); };   // [C11] sounds of the cockpit start / power-down (BOOT_SOUNDS -> data/sounds.json "boot"); volumes follow the settings
   let boot = new BootSequence({ net: !!net, onSound: onBootSound });
   let bootView = new BootView(root, boot, { t: tr, expectScene: true });   // [C19] dark until the 3D cockpit (its shutter) is drawn
   let booted = false;          // the shutter has opened: the player may act (until then: no match / input)
@@ -252,6 +282,7 @@ export async function mountArena({
       boot.step('sensors', 0.8);
     }
     botNameList = await loadBotNames();   // [C67] bot call signs ([] on failure: numbered bots)
+    if (match.campaign) await loadStoryUi();   // [C92] C93's radio / cutscenes / choice (never rejects)
     // [C69] counter pick of the bots (role data + balance.ai.counterPick): offline and on the network host (its brains;
     // a client never runs brains). Static data, read by the brains at runtime - no sim rng, no protocol. A failed
     // catalog = no counter pick (bots keep the simulation's random pick).
@@ -271,7 +302,7 @@ export async function mountArena({
     // payload, offline = the active workshop loadout when the match uses it; without a loadout the own mech's model
     // type, then the pilot's faction. Unknown / missing = the data's default entry. Neither call ever rejects.
     const netLoadout = net ? (net.start.mechs.find((m) => m.mech === netSetup.me)?.loadout ?? null) : null;
-    const cockpitKey = await ownCockpitKey(net ? netLoadout : playerLoadout(settings, getProgress()), {
+    const cockpitKey = await ownCockpitKey(net ? netLoadout : ownOfflineLoadout(settings), {
       model: balance.mechs?.[driver.sim.player.def.id]?.model ?? null,
       faction: netLoadout?.faction ?? getActivePilot()?.faction ?? null,
     });
@@ -301,10 +332,25 @@ export async function mountArena({
   // [C60] label of the service key for the Defense HUD prompt (first bound code; '' = none / touch)
   const serviceKeyOf = (b) => keyLabel(b?.service?.find((c) => !!c) ?? '');
   let serviceKeyText = serviceKeyOf(binds);
+  // [C79] label of the 'ready' key for the first countdown's prompt ('' = unbound / touch: "tap")
+  const readyKeyOf = (b) => keyLabel(b?.ready?.find((c) => !!c) ?? '');
+  let readyKeyText = readyKeyOf(binds);
+  // [C76] labels of the build keys for the Defense HUD hints (first bound code each; touch: NO_BUILD_KEYS)
+  const firstKeyOf = (b, name) => keyLabel(b?.[name]?.find((c) => !!c) ?? '');
+  const buildKeysOf = (b) => ({ menu: firstKeyOf(b, 'buildMenu'), rotate: firstKeyOf(b, 'buildRotate'),
+    repair: firstKeyOf(b, 'structureRepair'), demolish: firstKeyOf(b, 'structureDemolish') });
+  const NO_BUILD_KEYS = Object.freeze({});
+  let buildKeys = buildKeysOf(binds);
+  // [C85 fix] labels of the torso / legs slot keys for the HUD slot rows (remapped ability1 / ability2; touch: none)
+  const auxKeysOf = (b) => [firstKeyOf(b, 'ability1'), firstKeyOf(b, 'ability2')];
+  let auxKeys = auxKeysOf(binds);
   const sim = driver.sim;   // what the view reads (client: the mirror)
   // [C67] team deathmatch: ONE start - the boot holds its shutter (READY), the start ride runs behind it, the shutter
   // opens so that TDM_VIEW.rideVisibleSeconds of the ride are left (frame: bootOpenDue)
-  if (sim.reinforce) boot.holdOpening(true);
+  // [C76 / C75 B] Defense with the defenders' bunker lift: the same held start (rides of defenseLift.js; the client's
+  // mirror gets the rides from the snapshot, v17). liftStart = the match starts with a ride behind the held shutter
+  const liftStart = !!sim.reinforce || !!sim.defense?.lift;
+  if (liftStart) boot.holdOpening(true);
   const isNet = driver.net;
   const canRestart = !isNet || driver.isHost;
 
@@ -331,8 +377,8 @@ export async function mountArena({
   // [C26] Defense: result of the game whose building fell; [C33] also any other decided round (until the next round starts)
   let decidedResult = null;
   // [C26] results of earlier games of this arena (restarts), passed at exit as result.earlierRounds: Defense games (paid with
-  // the last, src/progression/defense.js) and [C33] decided rounds of the other modes (achievements only: XP / credits /
-  // missions read the last result alone)
+  // the last, src/progression/defense.js) and [C33] decided rounds of the other modes (achievements only: XP / credits
+  // read the last result alone)
   const earlierRounds = [];
   /** [C26] / [C33] a round being replaced still counts: Defense always (left = paid), other modes once decided */
   const roundCounts = () => !!sim.defense || sim.result !== RESULT.NONE;
@@ -351,6 +397,11 @@ export async function mountArena({
   function refreshMechNames() {
     const calls = pickBotNames(botNameList, sim.seed, mechIsBot);
     for (let i = 0; i < mechNames.length; i++) {
+      // a human without a lobby name (empty name field): its pilot name, else "Player <slot>" as in the lobby - never "Bot N"
+      if (isNet && !mechIsBot[i]) {
+        mechNames[i] = netSetup?.names?.[i] || netSetup?.pilots?.[i]?.name || tr('net.lobby.player', { n: net.start.mechs[i]?.slot ?? i + 1 });
+        continue;
+      }
       mechNames[i] = (isNet && netSetup?.names?.[i]) || (calls[i] ? tr('bot.nameFormat', { name: calls[i] }) : tr('arena.spectate.bot', { n: i }));
     }
   }
@@ -375,7 +426,7 @@ export async function mountArena({
       return (k > 0 ? own?.loadouts?.[k - 1] : own?.loadout) ?? null;
     }
     if (k > 0) return settings?.arenaOptions?.choiceLoadouts?.[k] ?? null;
-    return playerLoadout(settings, getProgress());
+    return ownOfflineLoadout(settings);
   }
 
   /** [C9] What the diagnostics show: the real parts of the own mech (health from the sim, names from the active workshop loadout) */
@@ -398,7 +449,7 @@ export async function mountArena({
 
   /** Touch tap (local px): an enemy marker under the finger is locked with the next command */
   function onTap(x, y) {
-    if (paused || sim.phase !== PHASE.PLAYING || !hud) return;
+    if (paused || sim.phase !== PHASE.PLAYING || !hud || footOn) return;   // [C94] on foot: nothing to lock / watch
     if (!sim.player.alive) { spectateTap = true; return; }   // [C20] spectator: a tap watches the next mech
     const i = hud.combat.markerAt(x, y, ARENA_HUD.lockTapMarginPx);
     if (i >= 0) controller.requestLock(i);
@@ -411,8 +462,30 @@ export async function mountArena({
   let overlay = null;
   let settingsLayer = null;   // [C11] the Settings screen over the pause card
   let respawn = null;         // [C67] team deathmatch respawn screen (null in other modes)
+  let buildCtl = null;        // [C76] view.buildControl when the match builds (Defense with structures), else null
+  let upgCtl = null;          // [C78] UpgradeControl when the match has upgrades (Defense with building), else null
   let liftShutter = -1;       // [C67] own lift ride: shutter 0 open .. 1 closed set by the ride (-1 = not riding)
+  // [C79] intro flyover of the map (IntroFlyover) after loading, before the shutter opens: null = none / over. While it is
+  // pending / flying the boot holds its shutter and a single player match waits (the network match runs on).
+  let intro = null;
+  let introPending = false;   // [C79] wanted, waits for the boot's READY (everything loaded)
+  const introHolds = () => introPending || intro !== null || cutscenePending || cutsceneFrame !== null;   // [C92] + a cutscene
+  let ownReady = false;      // [C79] the own 'ready' of the first countdown (sent in every command until wave 1)
   let ownDef = sim.player.def;   // [C67 QA] own loadout the cockpit shows (a respawn in another one rebuilds it)
+  // [C92] campaign mission (single player only): C93's radio (null = the mission HUD's subtitles), the cutscene playing now
+  // (its per-frame callback; the simulation stands meanwhile), an intro cutscene waiting for the boot's READY
+  const campaign = !isNet && sim.campaign ? sim.campaign : null;
+  const campaignData = campaign ? campaignNow() : null;
+  let missionRadio = null;
+  let cutsceneFrame = null;
+  let cutscenePlayer = null;
+  let cutscenePending = false;
+  // [C94] on foot (campaign: condition onFoot, script exitMech / board): the pedestrian's look + command, its camera;
+  // footOn = the view shows the pedestrian now (follows sim.onFoot.active: syncOnFoot); boardTimer = outro boarding hold
+  const footCtl = campaign ? new OnFootControl(ON_FOOT_INPUT) : null;
+  let footView = null;
+  let footOn = false;
+  let boardTimer = 0;
   try {
     input = new InputManager({
       element: inputLayer, keybindings: binds, controls, inputCfg: ARENA_INPUT, layoutCfg: CONTROL_LAYOUT,
@@ -434,16 +507,46 @@ export async function mountArena({
     // [C67] team deathmatch: model type / V2 parts of any loadout choice by its balance id (a respawn in another loadout)
     if (sim.reinforce) view.mechs.setLoadoutModels((id) => { const t = balance.mechs?.[id]?.model; return typeof t === 'string' ? t : null; },
       (id) => modelPartsOfEntry(balance.mechs?.[id]));
-    bootView.attachScene(view, { onChange: onSceneChange });   // [C19] the cockpit model's shutter and cabin lights are the armour now
+    if (campaign) footView = new OnFootView({ sim, controls, root, cfg: ON_FOOT_VIEW });   // [C94]
+    // [C97] an aircraft passing close to the camera: its flyby sound at the listener (placeholder sound, data/sounds.json)
+    view.onFlyby = () => audio?.playOwn?.(AIRCRAFT_VIEW.flybySound);
+    attachBoot(false);   // [C19] the cockpit model's shutter and cabin lights are the armour now ([C94] not on foot)
+    // [C84] hover legs make no step sounds (own mech: the cockpit arms, others: the mechs view)
+    audio.setSteplessCheck?.((i) => (i === view.sim.playerIndex ? view.arms?.hover === true : view.mechs?.isHover(i) === true));
     hud = new Hud(root, tr, sim, ARENA_HUD, {
       onEnergy: (s, w, m) => { if (!paused && sim.phase === PHASE.PLAYING) controller.setEnergy(s, w, m); },
     });
-    hud.onRefit = (fitIn, fit) => view.setRearLayout(fitIn, fit);   // [C65] the rear view frame keeps clear of the HUD
+    hud.onRefit = (fitIn, fit) => {
+      view.setRearLayout(fitIn, fit);                   // [C65] the rear view frame keeps clear of the HUD
+      // [C76 QA] build bar / lines clear of the tape and arm readouts; [C78 QA] + the HUD size (the tape's marker scales)
+      // [C79 QA] + the glass HUD: the real heading tape (its shift under the Defense panel) bounds the top band
+      hud.defense?.fitBuild(fit, fitIn.w, fitIn.h, Number.isFinite(fitIn.hudScale) ? fitIn.hudScale : 1, hud.glass ?? null);
+      // [C76 QA C77 B2] touch build buttons rotate / demolish off the HUD (Defense panel by its real bottom)
+      if (buildCtl && input.layout?.build) {
+        clearBuildButtons(input.layout, input.layoutCfg, fit.boxes, ARENA_HUD.fit.gapPx, hud.defense?.panelBottom ?? 0);
+        touchView?.placeBuildButtons();
+      }
+    };
     // [C16] network: "pilot · lv. N" beside the lock ring while locking / locked onto a human's mech (bots: none)
     // [C67] + bots: their call sign "Name [bot]" (offline too)
     applyLockLabels();
     touchView = new TouchControlsView(root, input.touch.view, input.layout, tr);
     touchView.setVisible(input.touchActive);
+    // [C76] Defense building: the bar / targets of ArenaView's BuildControl; its UI sounds, HUD block, touch type icons
+    buildCtl = view.buildControl?.available ? view.buildControl : null;
+    if (buildCtl) {
+      buildCtl.onSound = (k) => audio?.playOwn?.(DEFENSE_AUDIO.build[k]);
+      hud.defense?.attachBuild(buildCtl);
+      touchView.setBuildTypeLabels(buildCtl.types.map((T) => tr(`defense.build.type.${T.id}`)));
+    }
+    // [C78] Defense upgrades (building on, data upgrades): the build bar's second tab, its sounds, HUD tab, touch icons
+    upgCtl = sim.upgrades ? new UpgradeControl(sim, { onSound: (k) => audio?.playOwn?.(DEFENSE_UPGRADE_UI.sounds[k]) }) : null;
+    if (upgCtl) {
+      hud.defense?.attachUpgrades?.(upgCtl);
+      touchView.enableUpgrades(upgCtl.branches.map((B) => tr(`defense.upgrade.branch.${B.id}`)));
+    }
+    // [C79] the HUD's ready prompt is a button too (touch: the only way; the key / pad come through the actions)
+    if (hud.defense) hud.defense.onReady = () => { if (booted && !paused && firstCountdown(sim)) ownReady = true; };
     if (sim.reinforce) {   // [C67] team deathmatch: loadout tiles while the own reinforcement waits (over the spectator)
       const me = sim.playerIndex;
       // workshop loadouts of the own choices when known: offline the menu's (arenaOptions.choiceLoadouts), network the
@@ -469,6 +572,8 @@ export async function mountArena({
     announcer = new Announcer({ audio, onShow: (id, cls, banner) => hud.alerts.show(id, cls, banner) });
     hud.alerts.setSource(announcer);
     hud.alerts.setOptions(settings?.audio);
+    // [C92] campaign: the radio window of C93 (lines of the mission script); none = subtitles in the mission HUD
+    if (campaign) missionRadio = createMissionRadio({ root, t: tr, missionId: campaign.plan.mission, save: getCampaign(), data: campaignData });
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
@@ -488,9 +593,10 @@ export async function mountArena({
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [respawn, settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer, [C67] respawn
+    for (const part of [footView, missionRadio, respawn, settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer, [C67] respawn
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
+    audio?.setSteplessCheck?.(null);   // [C84]
     if (sharedAudio) audio.reset(); else audio.dispose();
     root.remove();
     throw err;
@@ -549,6 +655,9 @@ export async function mountArena({
    *  with its own setKeybindings() (proposal in docs/notes/c11-pause-settings.md) takes over */
   function applyKeybindings(next) {
     serviceKeyText = serviceKeyOf(next);   // [C60]
+    readyKeyText = readyKeyOf(next);       // [C79]
+    buildKeys = buildKeysOf(next);         // [C76]
+    auxKeys = auxKeysOf(next);             // [C85 fix]
     const km = input.keyboardMouse;
     if (typeof km.setKeybindings === 'function') { km.setKeybindings(next); return; }
     km.releaseAll();
@@ -582,7 +691,7 @@ export async function mountArena({
 
   // ---------------------------------------------------------------- pause / round
   function pause() {
-    if (paused || disposed || ended || !booted || exiting) return;
+    if (paused || disposed || ended || !booted || exiting || cutsceneFrame) return;   // [C92] a cutscene takes Esc itself
     paused = true;
     rec?.pause();   // [TM2]
     input.setEnabled(false);
@@ -619,6 +728,10 @@ export async function mountArena({
       if (p) return tr('net.lobby.pilot', { name: p.name, level: p.level });
       return mechIsBot[i] ? mechNames[i] : '';
     }));
+    // [C82] co-op (PVE) over the network: the other humans' lobby names over their mechs (bots, own mech, PVP: none)
+    const plates = sim.mechs.map((m, i) => (match.coop && isNet && !mechIsBot[i] && i !== sim.playerIndex ? mechNames[i] : ''));
+    hud.setNameplates(plates);
+    view?.setNameplateMask(plates);   // [C82 review] the view projects only these
   }
 
   function resetRound() {
@@ -628,6 +741,14 @@ export async function mountArena({
     controller.reset(sim.player);
     view.reset();
     hud.reset();
+    footView?.reset();   // [C94] the new round may start on foot (or in the mech again)
+    if (sim.onFoot?.active) footCtl.reset(sim.onFoot);
+    syncOnFoot();
+    upgCtl?.reset();     // [C78]
+    ownReady = false;    // [C79]
+    endIntro();          // [C79] (a restart / the host's next round during the flyover: straight to the boot)
+    stopCutscene();      // [C92] a cutscene still playing / waiting
+    missionRadio?.clear();   // [C92] old lines
     respawn?.reset();    // [C67]
     liftShutter = -1;    // [C67] the boot sequence owns the shutter now
     announcer.reset();   // [C59] queue, cooldowns, rule state of the old round
@@ -657,7 +778,7 @@ export async function mountArena({
     const name = isNet ? (mechNames[me] || pilotName) : pilotName;
     let loadouts = null;
     try {
-      loadouts = isNet ? net.start.mechs.map((m) => m.loadout ?? null) : (playerLoadout(settings, getProgress()) ?? null);
+      loadouts = isNet ? net.start.mechs.map((m) => m.loadout ?? null) : (ownOfflineLoadout(settings) ?? null);
       loadouts = loadouts ? JSON.parse(JSON.stringify(loadouts)) : null;
     } catch { loadouts = null; }
     rec = startRecording({
@@ -728,16 +849,75 @@ export async function mountArena({
     boot = new BootSequence({ net: isNet, timing: { ...BOOT_TIMING, minSeconds: BOOT_TIMING.restartMinSeconds }, onSound: onBootSound });
     for (const s of BOOT_STEPS) boot.done(s.id);
     boot.setDiagnostics(bootDiagnostics());
-    if (sim.reinforce) boot.holdOpening(true);   // [C67] the new round's start ride behind the closed shutter
+    if (liftStart) boot.holdOpening(true);   // [C67] the new round's start ride behind the closed shutter ([C76] + Defense lift)
     bootView = new BootView(root, boot, { t: tr, expectScene: true });
-    bootView.attachScene(view, { onChange: onSceneChange, drawn: sceneShown });   // [C19]
+    attachBoot(sceneShown);   // [C19] ([C94] not on foot)
     watchBoot(boot);
+    needsDraw = true;
+  }
+
+  /**
+   * [C94] The boot's picture: in the cockpit the 3D shutter / cabin power (attachScene); a round that starts on foot has no
+   * cockpit - the boot only loads behind its dark DOM plates, which open like eyes (no panel, lamps or sounds).
+   */
+  function attachBoot(drawn) {
+    const foot = sim.onFoot?.active === true;
+    bootSilent = foot;
+    bootView.panel.style.visibility = bootView.lamps.style.visibility = foot ? 'hidden' : '';
+    if (!foot) bootView.attachScene(view, { onChange: onSceneChange, drawn });
+  }
+
+  /** [C94] Follows sim.onFoot (mission start, script board / exitMech): view, HUD layers, touch buttons, look */
+  function syncOnFoot() {
+    const on = sim.onFoot?.active === true;
+    if (on === footOn) return;
+    footOn = on;
+    if (on) footCtl.reset(sim.onFoot); else controller.reset(sim.player);
+    view.setOnFoot(on, ON_FOOT_VIEW.fovDeg);
+    footView?.setActive(on);
+    input.touch.setOnFoot(on);
+    needsDraw = true;
+  }
+
+  /**
+   * [C94] Won mission with script outroBoot (P1): after the outro cutscene the player takes the mech's place - [C94 review
+   * 3.1] by a command: one sim.step with `board: true`, which the over round (PHASE.OVER, no more ticks) still takes
+   * (ArenaSim.step -> onFootScript.js outroBoard; the Arena changes no sim state itself), the cockpit's systems start
+   * (the C39 boot of a match start, full length, skippable), ON_FOOT_BOARDING.holdSeconds with the open cockpit, then the
+   * menu's result screen (no power-down).
+   */
+  function boardingBoot(result) {
+    const boardCmd = createCommand();   // once per mission end (not in the loop)
+    boardCmd.board = true;
+    sim.step(boardCmd);
+    // [C94 QA] the boarded unit is offstage now: MechsView hides it on its next update, but a decided round only draws
+    // (view.draw, no update) - without this its model stays around the cockpit (dark polygons behind the glass)
+    view.mechs.update(0, 1);
+    syncOnFoot();   // the cockpit view again, the controller at the mech
+    missionRadio?.clear();
+    booted = false;
+    bootSilent = false;
+    bootView.dispose();
+    boot.dispose();
+    boot = new BootSequence({ net: false, onSound: onBootSound });
+    for (const s of BOOT_STEPS) boot.done(s.id);
+    boot.setDiagnostics(bootDiagnostics());
+    bootView = new BootView(root, boot, { t: tr, expectScene: true });
+    bootView.attachScene(view, { onChange: onSceneChange, drawn: sceneShown });
+    const seq = boot;
+    const leave = () => {
+      if (disposed || seq !== boot) return;
+      boardTimer = setTimeout(() => { boardTimer = 0; if (!disposed) onExit?.(result); }, ON_FOOT_BOARDING.holdSeconds * MS);
+    };
+    seq.finish().then(leave, leave);
     needsDraw = true;
   }
 
   /** Exit: single player / host power the systems down first (the shutter closes), then onExit(result of the round) */
   function exitArena() {
     if (disposed || exiting) return;
+    missionRadio?.clear();   // [C92 QA] no radio line over the closing shutter
+    hud.mission?.reset();
     closeRecording(TESTER_END.QUIT);   // [TM2] a round left before its end (a finished one is closed already)
     const result = roundResult();   // read before the shutdown (dispose comes after onExit)
     if (earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();   // [C26] restarted games ([C33] every mode)
@@ -781,13 +961,32 @@ export async function mountArena({
       // [C15] XP multiplier: the match's AI level (null = network game -> progression defaultDifficulty);
       // [C26] Defense: the lobby's / menu's difficulty also over the network (it is the monsters' level)
       difficulty: isNet && !match.coop ? null : match.difficulty,
-      // kills = mechs + targets (missions.js goal / reward, as before C15); the rest: pilot XP (src/progression)
+      // kills = mechs + targets (as before C15; the old missions read it until C90); the rest: pilot XP (src/progression)
       stats: { kills: s.kills + (s.targetsDestroyed ?? 0), partsDestroyed: s.partsDestroyed, damageDealt: s.damageDealt, damageTaken: s.damageTaken,
         shots: s.shots, hits: s.hits, mechKills: s.kills, targetsDestroyed: s.targetsDestroyed ?? 0,
         partsLegs: s.partsLegs ?? 0, partsTorso: s.partsTorso ?? 0, partsArm: s.partsArm ?? 0,
         partsLost },   // [C33]
       ...(sim.defense ? { defense: defenseResult() } : null),   // [C26] Defense rewards / summary (src/progression/defense.js)
       ...(sim.reinforce ? { tdm: { ...tdmInfo(), deaths: sim.player.stats.deaths ?? 0 } } : null),   // [C67]
+      ...(campaign ? { campaign: missionResult() } : null),   // [C92] src/ui/CampaignResultScreen.js, applyMissionResult
+    };
+  }
+
+  /**
+   * [C92] The campaign part of the round result: the mission, won or not, why it was lost (FAIL codes of
+   * src/sim/campaignPlan.js; undecided = left from the pause), time, mechs destroyed, objectives done.
+   */
+  function missionResult() {
+    const cs = sim.campaign;
+    const decided = sim.result !== RESULT.NONE;
+    let objectivesDone = 0;
+    for (let i = 0; i < cs.obj.length; i++) if (cs.obj[i] === OBJ_STATE.DONE) objectivesDone++;
+    return {
+      missionId: cs.plan.mission, success: decided && sim.result === RESULT.WIN && cs.reason === FAIL.NONE,
+      reason: decided ? cs.reason : LEFT_REASON, seconds: sim.roundSeconds(), kills: sim.stats.kills, objectivesDone,
+      difficulty: cs.plan.levers?.choice ?? null,   // [C96] the difficulty it was played on (applyMissionResult, result screen)
+      flags: campaignFlagsOf(sim),   // [C98 parley] parley outcomes (applyMissionResult saves them on success)
+      failText: decided ? (cs.failText ?? null) : null,   // [C99 QA] a lose action's own failure text (i18n key)
     };
   }
 
@@ -809,6 +1008,13 @@ export async function mountArena({
       damage: Math.round(s.monsterDamage ?? 0), deaths: s.deaths ?? 0,
       meleeKills: s.monsterKillsMelee ?? 0,   // [C33] kills with a melee weapon (a network client: from the snapshot, v10)
       rewards: balance.defense?.rewards ?? null,
+      // [C76] building: points earned / spent this round, own structures finished (null outside building)
+      ...(buildCtl ? {
+        pointsEarned: pointsEarnedOf(sim.playerIndex) ?? 0,
+        pointsSpent: Math.round(d.pointsSpent?.[sim.playerIndex] ?? 0),
+        structuresBuilt: buildCtl.stats.built,
+        upgradesSpent: Math.round(upgCtl?.stats.spent ?? 0),   // [C78] of pointsSpent: on upgrades
+      } : null),
     };
   }
 
@@ -821,18 +1027,53 @@ export async function mountArena({
       const name = i === sim.playerIndex ? `${isNet ? mechNames[i] : pilotName} ${tr('net.lobby.you')}` : mechNames[i];
       rows.push({ name, team: m.team, kills: m.stats.kills, damage: m.stats.damageDealt, alive: m.alive,
         me: i === sim.playerIndex,
+        portrait: portraitOf(i),           // [C87] id | '' (a human of an unknown portrait: silhouette) | null (a bot: none)
         killer: m.alive ? -1 : m.killer,   // [C20] row index of who destroyed this mech (-1 = standing / unknown)
         winner: i === sim.winnerMech,      // [C20] free for all: the last mech standing
         monsterKills: m.stats.monsterKills ?? 0, monsterDamage: Math.round(m.stats.monsterDamage ?? 0),   // [C26]
         // [C67] statistics table: deaths (a round without respawn: the wreck = 1), parts destroyed, accuracy
         deaths: sim.defense || sim.reinforce ? (m.stats.deaths ?? 0) : (m.alive ? 0 : 1),
-        parts: m.stats.partsDestroyed ?? 0, shots: m.stats.shots ?? 0, hits: m.stats.hits ?? 0 });
+        parts: m.stats.partsDestroyed ?? 0, shots: m.stats.shots ?? 0, hits: m.stats.hits ?? 0,
+        points: pointsEarnedOf(i) });   // [C76] build points earned this round (null = not known here)
     }
     return rows;
   }
 
-  /** [C26] Defense scoreboard info for the pause / round-over card: { wave } (null outside Defense) */
-  function defenseInfo() { return sim.defense ? { wave: sim.defense.wave } : null; }
+  /** [C87] Portrait of mech i in the round results: network = its pilot's from the start payload, offline = the own pilot's */
+  function portraitOf(i) {
+    if (mechIsBot[i]) return null;
+    if (isNet) return netSetup?.pilots?.[i]?.portrait ?? '';
+    return i === sim.playerIndex ? pilotPortraitId(getActivePilot()) ?? '' : null;
+  }
+
+  /** [C76] Build points mech i earned this round; null outside building, and for others' mechs on a network client
+   *  (the snapshot carries the own points only - C75) */
+  function pointsEarnedOf(i) {
+    const earned = sim.defense?.pointsEarned;
+    if (!buildCtl || !earned || i >= earned.length) return null;
+    if (isNet && !driver.isHost && i !== sim.playerIndex) return null;
+    return Math.round(earned[i]);
+  }
+
+  /** [C67 / C76] The own mech counts as up this round (bootOpenDue): team deathmatch reinforce.js mechShown; the Defense
+   *  lift: alive (its queue is not mirrored to a client, the ride itself is: arriving goes through bootOpenDue's rideLeft) */
+  function ownShown() {
+    if (sim.reinforce) return mechShown(sim, sim.playerIndex);
+    return !!sim.player?.alive;
+  }
+
+  /**
+   * [C26] Defense scoreboard info for the pause / round-over card: { wave } (null outside Defense); [C78] with building
+   * + build: own points earned / spent / spent on upgrades, own structures finished (PauseOverlay: points column, summary)
+   */
+  function defenseInfo() {
+    if (!sim.defense) return null;
+    if (!buildCtl) return { wave: sim.defense.wave };
+    const me = sim.playerIndex;
+    return { wave: sim.defense.wave, build: { earned: pointsEarnedOf(me) ?? 0,
+      spent: Math.round(sim.defense.pointsSpent?.[me] ?? 0), upgrades: Math.round(upgCtl?.stats.spent ?? 0),
+      structures: buildCtl.stats.built } };
+  }
 
   /** [C67] Team deathmatch info for the round-over card / result: reinforcements left per team (null outside TDM) */
   function tdmInfo() {
@@ -840,6 +1081,21 @@ export async function mountArena({
     const left = [];
     for (let team = 0; team < sim.reinforce.teams; team++) left.push(reinforcementsLeft(sim, team));
     return { left, start: match.tdm?.reinforcements ?? 0, team: sim.player.team };
+  }
+
+  // [C98 QA2] resolves once the mission radio has nothing on air nor queued (or after CAMPAIGN_RADIO.endWaitMaxSeconds,
+  // or when the round / arena is gone). View-side real time: the simulation is already decided.
+  function radioDrained(seq) {
+    return new Promise((resolve) => {
+      let waited = 0;
+      const poll = () => {
+        const idle = !missionRadio || (!missionRadio.busy && !(missionRadio.pending > 0));
+        if (idle || disposed || seq !== boot || !roundOverShown || exiting || waited >= CAMPAIGN_RADIO.endWaitMaxSeconds * MS) { resolve(); return; }
+        waited += CAMPAIGN_RADIO.endWaitPollMs;
+        setTimeout(poll, CAMPAIGN_RADIO.endWaitPollMs);
+      };
+      poll();
+    });
   }
 
   function showRoundOver() {
@@ -856,6 +1112,24 @@ export async function mountArena({
     const token = ++recToken;
     // [C26] the building fell: these rewards are due even after a restart; [C33] any decided round counts for achievements
     if (roundCounts()) decidedResult = roundResult();
+    if (campaign) {   // [C92] a campaign mission: (won: the outro cutscene), the power-down, then the menu's result screen
+      const won = sim.result === RESULT.WIN && campaign.reason === FAIL.NONE;
+      // [C98 QA2] a won mission lets the queued closing lines play out first (capped), a lost one cuts them at once
+      (won ? radioDrained(seq) : Promise.resolve()).then(() => {
+        if (disposed || seq !== boot || !roundOverShown || exiting) return null;
+        missionRadio?.clear();
+        return won ? runCutscene(campaign.plan.cutscenes.outro) : null;
+      }).then(() => {
+        if (disposed || seq !== boot || !roundOverShown || exiting) return;
+        const result = roundResult();
+        if (earlierRounds.length > 0) result.earlierRounds = earlierRounds.slice();
+        exiting = true;
+        if (won && campaign.plan.outroBoot) { boardingBoot(result); return; }   // [C94] P1: into the mech, its systems start
+        // [C94] on foot nothing was destroyed: the plain power-down (silent, the dark plates close like eyes)
+        seq.shutdown(sim.player.alive || footOn ? 'roundEnd' : 'destroyed').then(() => { if (!disposed) onExit?.(result); });
+      });
+      return;
+    }
     seq.shutdown(sim.player.alive ? 'roundEnd' : 'destroyed').then(() => {
       if (disposed || seq !== boot || !roundOverShown || exiting) return;   // a new round / exit came first
       if (sim.defense) {   // [C26] Defense (single player and network): defenders' scoreboard + the wave reached
@@ -936,24 +1210,103 @@ export async function mountArena({
       const e = ev.list[i];
       view.onEvent(e);
       hud.onEvent(e);
+      upgCtl?.onEvent(e);   // [C78] purchase answers, unlocked / lost notices
       // [C67] own lift ride: the cockpit faces the bay with the picked loadout (its def), the shutter closes for the ride
       // (the round's start ride: the boot sequence still holds its shutter - no second closing / opening)
       if (e.type === EV.LIFT_START && e.a === sim.playerIndex) { controller.reset(sim.player); if (booted && !roundOverShown && !exiting) liftShutter = 1; }
     }
   }
 
+  /** [C92] What the mission script did this tick (sim.campaign.out): radio lines to C93's radio (else HUD subtitles),
+   *  objective / end notices to the mission HUD */
+  function missionNotices() {
+    const cs = sim.campaign;
+    for (let i = 0; i < cs.outCount; i++) {
+      const n = cs.out[i];
+      if (n.kind === NOTICE.RADIO) {
+        if (missionRadio) missionRadio.push(n);
+        else hud.mission?.subtitle(n, n.speaker === RADIO_SPEAKER_MERC ? tr('campaign.mercenary') : characterName(n.speaker));
+      } else hud.mission?.notice(n);
+    }
+  }
+
+  /**
+   * [C92] A campaign cutscene (C93 CutscenePlayer through the hook) in the arena's scene: it poses the view's camera, the
+   * frame loop calls it and draws the world from it (view.renderCutscene); the simulation stands, input is off. Resolves
+   * when it is over / skipped / stopped (never rejects).
+   */
+  function runCutscene(id) {
+    if (!id || !campaign || disposed) return Promise.resolve();
+    input.setEnabled(false);
+    input.exitPointerLock();
+    const bv = bootView;   // the boot overlay (shutter plates, panel; same z-index as the cutscene) would cover the world
+    if (bv?.root) bv.root.style.visibility = 'hidden';
+    const ctx = {
+      root, camera: view.camera, renderer, scene: view.scene,
+      size: { w: Math.max(1, container.clientWidth), h: Math.max(1, container.clientHeight) },
+      arena: { id: match.arena, size: arenaData.size, half: arenaData.size / 2, data: arenaData },
+      sim, t: tr, missionId: campaign.plan.mission, data: campaignData, save: getCampaign(),
+      render: () => view.renderCutscene(0, 1),
+      hideHud: () => { missionRadio?.setVisible?.(false); return () => missionRadio?.setVisible?.(true); },
+      frames: (cb) => { cutsceneFrame = cb; needsDraw = true; return () => { if (cutsceneFrame === cb) cutsceneFrame = null; }; },
+    };
+    return playMissionCutscene(id, ctx, { onStart: (p) => { cutscenePlayer = p; } }).then(() => {
+      if (bv?.root) bv.root.style.visibility = '';
+      cutscenePlayer = null;
+      cutsceneFrame = null;
+      if (!disposed) view.endCutscene(controller);
+      needsDraw = true;
+    });
+  }
+
+  /** [C92] Stops a cutscene still playing (restart, dispose): its promise resolves as skipped */
+  function stopCutscene() {
+    cutscenePending = false;
+    const p = cutscenePlayer;
+    cutscenePlayer = null;
+    try { p?.dispose(); } catch (err) { console.warn('[crew] cutscene stop failed', err); }
+    cutsceneFrame = null;
+    if (!disposed) view.endCutscene(controller);
+  }
+
+  /** [C92] The boot is READY (shutter held): the mission's intro cutscene, then the shutter opens */
+  function startMissionIntro() {
+    cutscenePending = false;
+    runCutscene(campaign.plan.cutscenes.intro).then(() => { if (!disposed) boot.holdOpening(liftStart); });
+  }
+
   // command of one tick (bound once: no closure per frame)
   function fillFromInput(c) {
+    if (sim.onFoot?.active) {   // [C94] on foot: walk / run / look only (weapons, lock, slots, building off)
+      footCtl.fill(c, input.actions);
+      input.consumeTick();
+      rec?.command(c);
+      return;
+    }
     controller.fillCommand(c, input.actions, input.fireLeftForTick(), input.fireRightForTick(), input.lockPressedForTick());
+    c.ability1 = input.abilityForTick(0);   // [C85] torso / legs slot (Q / E; held or pressed since the last tick)
+    c.ability2 = input.abilityForTick(1);
     input.consumeTick();
+    if (buildCtl) {   // [C76] the held build op (BuildControl.fill); an open bar keeps fire / lock out of the command
+      buildCtl.fill(c);
+      if (buildCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; }
+    }
+    if (upgCtl) {     // [C78] the held purchase; the open upgrade tab keeps fire / lock out of the command too
+      upgCtl.fill(c);
+      if (upgCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; }
+    }
+    if (campaign && parleyHoldsFire(sim)) { c.fireLeft = false; c.fireRight = false; c.ability1 = false; c.ability2 = false; }   // [C98 parley] a rival begs: no shot
+    c.ready = ownReady;   // [C79] a level, not an edge: a lost packet cannot lose it (the simulation latches it)
     rec?.command(c);   // [TM2] the command exactly as the simulation gets it (single player / client)
   }
-  function fillIdle(c) { controller.fillCommand(c, IDLE_ACTIONS, false, false, false); rec?.command(c); }
+  function fillIdle(c) { if (sim.onFoot?.active) { footCtl.fill(c, IDLE_ACTIONS); rec?.command(c); return; }   // [C94] stands, keeps its look
+    controller.fillCommand(c, IDLE_ACTIONS, false, false, false); c.ability1 = false; c.ability2 = false; buildCtl?.fillIdle(c); upgCtl?.fillIdle(c); c.ready = ownReady; rec?.command(c); }   // [C79] ready, [C85] slots
   function onTick() {
     rec?.tick(sim);   // [TM2] read-only: events, samples, track, checkpoints
     processEvents();
     audio.onTick(sim);   // reads sim.events, which the next step clears
     announcer.onTick(sim);   // [C59] alerts of this tick (own mech / round); network client: the mirrored events
+    if (campaign) missionNotices();   // [C92] radio lines, objective notices of this tick
   }
 
   /** Hidden tab, network match: run the ticks without drawing (the host keeps serving its clients) */
@@ -974,6 +1327,7 @@ export async function mountArena({
     lastStep = performance.now();
     input.update(dt);
     const a = input.actions;
+    if (footCtl && !exiting) syncOnFoot();   // [C94] the last frame's ticks may have boarded / left the mech
 
     if (!booted) {
       // [C9] the systems are starting: report the real progress of what is still loading
@@ -982,13 +1336,27 @@ export async function mountArena({
       // [C62] <= 1: the own arms' key may be requested after the total was taken
       if (bootMechTotal > 0) boot.step('diagnostics', Math.min(1, library.mechTypes.size / bootMechTotal));
       if (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING) needsDraw = true;   // the cockpit lives behind the opening shutter
+      // [C79] everything loaded (READY, the shutter held): the intro flyover starts; the shutter waits for its end
+      if (introPending && boot.phase === BOOT_PHASE.READY) startIntro();
+      if (cutscenePending && boot.phase === BOOT_PHASE.READY) startMissionIntro();   // [C92] campaign intro cutscene
       // [C67] start ride: release the held shutter so its opening ends with rideVisibleSeconds of the ride left
-      if (boot.holding && bootOpenDue(sim.player.arriving, mechShown(sim, sim.playerIndex), TDM_VIEW.rideVisibleSeconds, boot.openSeconds)) {
+      if (boot.holding && !introHolds() && bootOpenDue(sim.player.arriving, ownShown(), TDM_VIEW.rideVisibleSeconds, boot.openSeconds)) {
         boot.holdOpening(false);
       }
       // [C67] behind the held shutter the respawn screen offers the loadout for the start ride (startDelay): its input on
       // (steering stays off until the shutter has opened)
       if (boot.holding && respawn && !input.enabled) input.setEnabled(true);
+    }
+    if (cutsceneFrame) {   // [C92] campaign cutscene: it poses the camera, the world is drawn from it; nothing else runs
+      cutsceneFrame(dt);
+      if (cutsceneFrame) view.renderCutscene(dt, 1);
+      syncHudShown();
+      input.endFrame();
+      return;
+    }
+    if (intro) {   // [C79] the flyover's time / skip; over: the cockpit (closed shutter) takes the picture back
+      intro.update(dt);
+      if (intro.done) endIntro();
     }
     respawn?.setOverBoot(!booted);   // [C67] round start: the tiles above the boot view
     if (!booted && !sceneShown && view.cockpitReady) needsDraw = true;   // [C39] the cockpit model came in: draw it (closed) so the darkness can go
@@ -1007,20 +1375,27 @@ export async function mountArena({
     // of a network match idles (the match goes on)
     // [C67] team deathmatch: the single player match already runs while the boot is up and holds its shutter (the start
     // ride behind it) - only steering waits for the opened shutter
-    const live = booted || (!!sim.reinforce && (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING));
+    // [C79] a single player match also waits for the intro flyover (the network match runs on: each player flies alone)
+    const live = booted || (liftStart && !introHolds() && (boot.phase === BOOT_PHASE.READY || boot.phase === BOOT_PHASE.OPENING));
     const running = isNet ? !ended : !paused && live && !exiting && sim.phase === PHASE.PLAYING;
     if (running) {
       const steering = !paused && booted && !exiting && sim.phase === PHASE.PLAYING;
       setRegulationActive(steering);
-      if (steering && a.energyPreset !== null) applyEnergyPreset(a.energyPreset);
+      if (steering && a.ready && firstCountdown(sim)) ownReady = true;   // [C79] key / pad (touch: the HUD prompt)
+      // [C76] build bar / targets first: while the bar is open it takes fire, lock and the energy preset keys
+      // [C78] the upgrade tab before it: it takes the build action to / from its tab and every build edge while open
+      if (upgCtl) { if (steering) upgCtl.input(a, dt, buildCtl); else upgCtl.idle(dt); }
+      if (buildCtl) { if (steering) buildCtl.input(a, dt); else buildCtl.suppress = false; }
+      if (steering && a.energyPreset !== null && !buildCtl?.suppress && !upgCtl?.suppress) applyEnergyPreset(a.energyPreset);
       const prevYaw = controller.torsoYaw;
       const prevPitch = controller.pitch;
       const ahead = driver.begin(dt);
       controller.predictLegs(sim.player, a, ahead);
       // [C8] aim assist for touch and gamepad, never while the mouse is captured (pointer lock): the mouse aims by itself
       controller.assistActive = !input.isPointerLocked() && (input.touchActive || input.gamepadActive());
-      if (steering && sim.player.alive) controller.update(dt, a, sim);   // a wreck no longer turns its torso
+      if (steering && sim.player.alive && !footOn) controller.update(dt, a, sim);   // a wreck no longer turns its torso
       else controller.clearAssist();
+      if (steering && footOn) footCtl.update(a, sim.onFoot.maxPitch);   // [C94] the pedestrian's look (before the ticks)
       if (sim.player.arriving > 0) controller.faceMech(sim.player);   // [C67] lift ride: straight along the shaft's yaw
       // [C20] spectator: the fire / lock buttons (keys via KEYBINDINGS, touch buttons, gamepad) or a tap switch the
       // watched mech; a wreck's command does nothing, so the presses are taken here (not counted twice next frame)
@@ -1033,7 +1408,7 @@ export async function mountArena({
       const picking = respawn ? respawn.update(dt, canPick ? a : null) && canPick : false;
       if (picking) {
         if (a.fireLeftPressed || a.fireRightPressed || a.lockPressed) input.consumeTick();
-      } else if (steering && !sim.player.alive) {
+      } else if (steering && !sim.player.alive && !footOn && !upgCtl?.suppress) {   // [C78 QA] the open upgrade tab takes the clicks ([C94] on foot: no spectator)
         spectateDir = a.fireRightPressed || a.lockPressed || spectateTap ? 1 : a.fireLeftPressed ? -1 : 0;
         if (spectateDir !== 0) input.consumeTick();
       }
@@ -1046,7 +1421,7 @@ export async function mountArena({
       respawn?.update(0, null);   // [C67] this frame's ticks may have ended the ride: hidden at once (no presses taken)
       if (sim.phase !== PHASE.PLAYING && !roundOverShown) showRoundOver();
       // [C20] watched mech (-1 = own cockpit: alive, still on the own wreck, round over - the shutter closes there)
-      const watch = sim.phase === PHASE.PLAYING ? controller.updateSpectate(sim, dt, spectateDir, ARENA_SPECTATE) : -1;
+      const watch = sim.phase === PHASE.PLAYING && !footOn ? controller.updateSpectate(sim, dt, spectateDir, ARENA_SPECTATE) : -1;
       view.setSpectate(watch);
       hud.setSpectate(watch >= 0 ? mechNames[watch] : null);
       // [C67 QA] own mech back in another loadout (offline at once, a network client with the snapshot that applies it):
@@ -1075,33 +1450,102 @@ export async function mountArena({
       levers.center = input.touch.view.center;
 
       hudAim.twist = controller.twist;
-      hudAim.torsoYaw = controller.torsoYaw;
+      hudAim.torsoYaw = footOn ? footCtl.yaw : controller.torsoYaw;   // [C94] the mission arrow follows the look on foot
       view.aimMarker(controller, hudAim);
       hudAim.showHint = steering && !input.touchActive && !input.gamepadActive() && !input.isPointerLocked();
-      view.render(dt, driver.alpha, controller, levers);
+      if (intro?.active) view.renderIntro(dt, driver.alpha, intro);   // [C79] network match: it runs under the flyover
+      else if (footOn) view.renderOnFoot(dt, driver.alpha, footView, footCtl);   // [C94] the world from the pedestrian's eyes
+      else view.render(dt, driver.alpha, controller, levers);
       const cam = view.camera;   // this frame's camera: rotation.y = torso yaw (0 = -Z, + = left)
       audio.setListener(cam.position.x, cam.position.y, cam.position.z, cam.rotation.y);
       hud.update(dt, hudAim, view.markers);
+      missionRadio?.update(dt);   // [C92] (stands while paused: not called)
       needsDraw = false;
       if (!sceneShown && view.cockpitReady) sceneShown = bootView.sceneDrawn();   // [C19/C39] the real, closed cockpit is on screen: the DOM plates may go
+    } else if (intro?.active) {
+      view.renderIntro(dt, 1, intro);   // [C79] the single player match waits under the flyover
     } else if (needsDraw) {
       hudAim.showHint = false;
       hud.update(0, hudAim, view.markers);
-      if (!booted) view.poseCamera(controller);   // [C39] never a picture from the arena origin before the first render()
-      view.draw();
+      if (footOn) view.renderOnFoot(0, 1, footView, footCtl);   // [C94] on foot (loading behind the eyelids, pause)
+      else {
+        if (!booted) view.poseCamera(controller);   // [C39] never a picture from the arena origin before the first render()
+        view.draw();
+      }
       needsDraw = false;
       if (!sceneShown && view.cockpitReady) sceneShown = bootView.sceneDrawn();   // [C19/C39]
     }
+    // [C98 QA3] a decided mission no longer runs the branch above: the radio plays its backlog on (radioDrained waits for it)
+    if (!running && roundOverShown && !exiting && !disposed) missionRadio?.update(dt);
     syncHudShown();   // [C39]
+    // [C85] torso / legs slot touch buttons while the own mech's definition has something in the slot
+    input.touch.setAuxButtons(!footOn && auxWeaponOf(sim.player, 0) !== null, !footOn && auxWeaponOf(sim.player, 1) !== null);   // [C94] none on foot
+    hud.combat?.setAuxKeys(input.touchActive ? '' : auxKeys[0], input.touchActive ? '' : auxKeys[1]);   // [C85 fix]
     // [C60] Defense service: touch context button while the HUD offers it; key label in the prompt (touch: none)
     if (hud.defense) {
       input.touch.setServiceButton(hud.defense.serviceButton === true);
       hud.defense.setServiceKey(input.touchActive ? '' : serviceKeyText);
+      hud.defense.setReadyKey?.(input.touchActive ? '' : readyKeyText);   // [C79]
+      if (buildCtl) hud.defense.setBuildKeys(input.touchActive ? NO_BUILD_KEYS : buildKeys);   // [C76]
+    }
+    // [C76] build buttons offered (BuildControl.aim); [C78] the upgrade tab's (or its toggle while the own mech is down)
+    if (upgCtl) { input.touch.setBuildUi(upgCtl.touchUiWith(buildCtl)); touchView.setUpgradeTab(upgCtl.open); }
+    else if (buildCtl) input.touch.setBuildUi(buildCtl.touchUi);
+    // [C76 QA C77 B1] touch: the open bar's type icon row - the 'Tap: ready' block / refusal line keep out of it
+    if (hud.defense && (buildCtl || upgCtl)) {
+      const tb = input.touch.view.build, lb = input.layout.build;
+      const ic = lb?.types[0];
+      const on = input.touchActive && tb.open && tb.typeCount > 0 && !!ic;
+      const hr = on ? ic.r * input.layout.buttonHitScale : 0;
+      hud.defense.setTouchBarBand(on, on ? ic.y - hr : 0, on ? ic.y + hr : 0);
     }
     touchView.update();
     input.endFrame();
   }
 
+  // [C79] intro flyover (Defense map, settings: always / first time on the map / never): the boot shutter stays held
+  // until everything is loaded (READY), then the flyover plays instead of the shutter; its end gives the picture back
+  // to the closed shutter (and the [C75] lift ride behind it). Only the first round of a mount, a restart goes straight.
+  if (sim.defense && view?.introAvailable && introWanted(match.arena)) {
+    introPending = true;
+    boot.holdOpening(true);
+  }
+
+  // [C92] campaign: the mission's intro cutscene (script cutscenes.intro) plays once everything is loaded, the shutter waits
+  // for its end (only the first round of a mount: a restart goes straight in)
+  if (campaign?.plan.cutscenes.intro && campaignHooks().playCutscene) {
+    cutscenePending = true;
+    boot.holdOpening(true);
+  }
+
+  /** [C79] the boot is READY: builds the route (the own mech stands at its start now) and starts the flyover */
+  function startIntro() {
+    introPending = false;
+    const route = view.buildIntroRoute();
+    if (!route) { boot.holdOpening(liftStart); return; }
+    markIntroSeen(match.arena);
+    intro = new IntroFlyover({
+      root, route,
+      title: tr(`arena.name.${match.arena}`),
+      sub: tr('mode.defense'),
+      hint: tr(input.touchActive ? 'intro.skipTouch' : 'intro.skip'),
+    });
+    view.attachIntroLabels(root, tr);
+    intro.start();
+    needsDraw = true;
+  }
+
+  /** [C79] the flyover over / skipped / the round reset: the cockpit back, the shutter as before (held for a ride) */
+  function endIntro() {
+    if (!intro && !introPending) return;
+    introPending = false;
+    if (intro) { intro.dispose(); intro = null; }
+    view.endIntro(controller);
+    boot.holdOpening(liftStart);
+    needsDraw = true;
+  }
+
+  if (footCtl) syncOnFoot();   // [C94] a mission that starts on foot: the pedestrian's view from the first picture
   beginRecording();   // [TM2] tester mode: the first round's log (null with the switch off)
   input.requestPointerLock();   // works only if mounting followed a click (Play button); otherwise the hint asks for one
   frameGate.reset();
@@ -1116,6 +1560,16 @@ export async function mountArena({
     recPanel = null;
     cancelAnimationFrame(raf);
     clearTimeout(failTimer);
+    intro?.dispose();   // [C79]
+    intro = null;
+    try { cutscenePlayer?.dispose(); } catch (err) { console.warn('[crew] cutscene stop failed', err); }   // [C92]
+    cutscenePlayer = null;
+    cutsceneFrame = null;
+    missionRadio?.dispose();   // [C92]
+    missionRadio = null;
+    clearTimeout(boardTimer);   // [C94]
+    footView?.dispose();        // [C94] its style + the root's class
+    footView = null;
     bootView.dispose();   // [C9]
     boot.dispose();
     if (pump) { clearInterval(pump); pump = 0; }
@@ -1136,6 +1590,7 @@ export async function mountArena({
     announcer.dispose();   // [C59] after the HUD (its onShow targets the HUD)
     view.dispose();
     library.dispose();   // after the view: its models and map objects use the library's geometry / materials
+    audio.setSteplessCheck?.(null);   // [C84]
     if (sharedAudio) { audio.reset(); audio.resume(); } else audio.dispose();   // shared: menu sounds keep working
     root.remove();
   }

@@ -1,0 +1,69 @@
+{
+  "_comment": "STEEL MEN: Crew - mission R3 'Dust' (block C99, docs/campaign/OUTLINE.md kap. 4; RTS R6): red_mine in a dust storm (variant storm: the AI sees balance modes.campaign.variants.storm.sightShare of its range, the view adds fog and blowing dust - src/view/StormDustView.js). Mercury emissaries bring weapons to the clans this time: a convoy of three hover trucks (Mercury has no vehicles of its own: race X models) with two Mercury mechs drives from the north-west pocket along route 'smuggle' (computed free of obstacles for a vehicle radius of 7 m) to the east pocket; reaching zone 'meet' = lost (own failure text campaign.fail.r3.convoy). After the convoy the clans come for the delivery (effect 'enemies': choice 2 'spare' -1..-2, 'burn' +1..+3) - everything is cleared (the 'clans' radio line only when the group has units: ifUnits), then [C99 QA] the meeting place in the east pocket is searched (objective 'cache', two zones; a rearguard of two colonial-made clan mechs comes from the north-east), Dral reports. Directions: -z = north. Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "r3",
+  "arena": "red_mine",
+  "difficulty": "medium",
+  "timeLimit": 900,
+  "player": { "x": 0, "z": 202, "yawDeg": 0 },
+  "zones": {
+    "half": { "x": 48, "z": -112, "r": 25 },
+    "meet": { "x": 203, "z": 5, "r": 16 },
+    "cacheA": { "x": 203, "z": 5, "r": 10 },
+    "cacheB": { "x": 203, "z": 40, "r": 9 }
+  },
+  "routes": {
+    "smuggle": [{ "x": -128, "z": -168 }, { "x": 48, "z": -112 }, { "x": 84, "z": -76 }, { "x": 92, "z": -68 }, { "x": 140, "z": -28 }, { "x": 144, "z": -24 }, { "x": 203, "z": 5 }]
+  },
+  "groups": [
+    { "id": "convoy", "side": "enemies", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "X", "count": 3, "spawn": "trigger",
+      "behavior": "escort", "route": "smuggle", "speed": 2.8, "hp": 1.6,
+      "points": [{ "x": -195, "z": -195, "yawDeg": -120 }, { "x": -180, "z": -207, "yawDeg": -120 }, { "x": -207, "z": -180, "yawDeg": -120 }] },
+    { "id": "emissaries", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRepeater.arm", "armR": "LaserRipper.arm" },
+      "points": [{ "x": -170, "z": -185, "yawDeg": -120 }, { "x": -185, "z": -170, "yawDeg": -120 }, { "x": -160, "z": -200, "yawDeg": -120 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "W", "legs": "ArmorSpeedLegs.legs", "torso": "LightArmorTorso.torso", "armL": "LaserRipper.arm", "armR": "LaserRepeater.arm" },
+      "points": [{ "x": -150, "z": -180, "yawDeg": -120 }] },
+    { "id": "patrol", "side": "enemies", "effect": "patrols", "count": 1, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 150, "z": -120, "yawDeg": 135 }, { "x": 170, "z": -90, "yawDeg": 135 }] },
+    { "id": "clans", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HTHupgrade.legs", "torso": "ErgonomicsTorso.torso", "armL": "Flamethrower.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 203, "z": 40, "yawDeg": 135 }, { "x": 215, "z": 20, "yawDeg": 135 }, { "x": 180, "z": -20, "yawDeg": 135 }, { "x": 170, "z": -90, "yawDeg": 135 }, { "x": 160, "z": -160, "yawDeg": 135 }, { "x": 100, "z": -60, "yawDeg": 135 }] },
+    { "id": "rearguard", "side": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": 170, "z": -90, "yawDeg": 160 }, { "x": 160, "z": -160, "yawDeg": 160 }, { "x": 100, "z": -60, "yawDeg": 160 }] }
+  ],
+  "objectives": [
+    { "id": "convoy", "type": "destroy", "groups": ["convoy"], "text": "campaign.goal.r3.convoy", "brief": "ambush", "start": true, "next": ["sweep"] },
+    { "id": "sweep", "type": "destroy", "groups": ["emissaries", "hardSquad", "patrol", "clans"], "text": "campaign.goal.r3.sweep", "brief": "ambush", "next": ["cache"] },
+    { "id": "cache", "type": "search", "zones": ["cacheA", "cacheB"], "seconds": 7, "contested": 30, "text": "campaign.goal.r3.cache", "brief": "ambush", "next": ["report"] },
+    { "id": "report", "type": "survive", "seconds": 16, "text": "campaign.goal.r3.report", "brief": "ambush" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.hello" }] },
+    { "on": { "type": "time", "s": 8 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r3.merc" }] },
+    { "on": { "type": "time", "s": 15 }, "do": [
+      { "type": "spawn", "group": "convoy" },
+      { "type": "spawn", "group": "emissaries" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.convoy" }] },
+    { "on": { "type": "groupEnter", "group": "convoy", "zone": "half" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.half" }] },
+    { "on": { "type": "unitDestroyed", "group": "convoy", "unit": "any" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r3.first" }] },
+    { "on": { "type": "groupEnter", "group": "convoy", "zone": "meet" }, "do": [
+      { "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.lost" },
+      { "type": "lose", "reason": "objective", "text": "campaign.fail.r3.convoy" }] },
+    { "on": { "type": "objectiveDone", "objective": "convoy" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.weapons" }] },
+    { "on": { "type": "objectiveDone", "objective": "convoy" }, "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r3.right" }] },
+    { "on": { "type": "objectiveStart", "objective": "sweep" }, "delay": 4, "do": [{ "type": "spawn", "group": "clans" }] },
+    { "on": { "type": "objectiveStart", "objective": "sweep" }, "delay": 11, "ifUnits": "clans", "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.clans" }] },
+    { "on": { "type": "objectiveStart", "objective": "cache" }, "delay": 1, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.cache" }] },
+    { "on": { "type": "objectiveStart", "objective": "cache" }, "delay": 9, "do": [
+      { "type": "spawn", "group": "rearguard" },
+      { "type": "radio", "speaker": "merc", "key": "campaign.radio.r3.rearguard" }] },
+    { "on": { "type": "searched", "objective": "cache" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r3.crates" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 1, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.r3.done" }] },
+    { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 8, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.r3.quiet" }] }
+  ]
+}

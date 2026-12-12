@@ -1,0 +1,58 @@
+{
+  "_comment": "STEEL MEN: Crew - mission V3 'Starý známý' (block C101, docs/campaign/OUTLINE.md kap. 6 + 7): Anchorage (anchorage), the mining asteroid of Mars. Kassian Dral (Mars, the new character who betrayed the mercenary in R5) sells seats on the arks to the Loyalists (Věrní) by the landed transport. The mercenary and two Venus guard mechs (allies, effect 'allies') land in the south, walk up to the yard (reach), then raid the deal (zone 'deal' north of the yard): Dral's three Mars guard mechs and a heavy rocket tank, Dral's reserve of two mechs from the south-east after 20 s, on hard a third. The buyers' two trucks are neutral and protected (people, not targets); Dral's own truck is protected too (he must live to be judged). Once every guard is down the mercenary walks to Dral's truck (reach 'dral') and the last radio exchange runs (survive 10 s) = won; the menu then asks choice 4 (dral: execute / spare, data/campaign.json). Points checked against the arena's obstacles (dev/campaign-venus-test). Format: src/sim/campaignPlan.js.",
+  "version": 1,
+  "id": "v3",
+  "arena": "anchorage",
+  "difficulty": "medium",
+  "timeLimit": 780,
+  "player": { "x": 0, "z": 190, "yawDeg": 0 },
+  "zones": {
+    "yard": { "x": -30, "z": 122, "r": 22 },
+    "deal": { "x": 0, "z": 45, "r": 30 },
+    "dral": { "x": -8, "z": 46, "r": 13 }
+  },
+  "groups": [
+    { "id": "guard", "side": "allies", "effect": "allies", "count": 2, "spawn": "start",
+      "mech": { "faction": "Z", "legs": "PlasmaLegs.legs", "torso": "PlasmaGunsTorso.torso", "armL": "EnergyShield.arm", "armR": "PlasmaBlade.arm" },
+      "points": [{ "x": -22, "z": 196, "yawDeg": 0 }, { "x": 22, "z": 196, "yawDeg": 0 }, { "x": 0, "z": 205, "yawDeg": 0 }] },
+    { "id": "dralTruck", "side": "enemies", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "Y", "character": "dral", "count": 1, "spawn": "start",
+      "ai": false, "protected": true, "behavior": "guard",
+      "points": [{ "x": -8, "z": 46, "yawDeg": 90 }] },
+    { "id": "buyers", "side": "neutral", "band": "loyalists", "kind": "vehicle", "vehicle": "hoverTruck", "faction": "Y", "count": 2, "spawn": "start",
+      "ai": false, "protected": true, "behavior": "guard",
+      "points": [{ "x": 22, "z": 50, "yawDeg": -90 }, { "x": 40, "z": 46, "yawDeg": -90 }] },
+    { "id": "dralGuard", "side": "enemies", "count": 3, "spawn": "start",
+      "mech": { "faction": "Y", "legs": "ChargeLegs.legs", "torso": "Armor.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "points": [{ "x": -45, "z": 52, "yawDeg": 180 }, { "x": 60, "z": 40, "yawDeg": 180 }, { "x": -25, "z": 75, "yawDeg": 180 }] },
+    { "id": "tank", "side": "enemies", "kind": "vehicle", "vehicle": "rocketHeavyTank", "faction": "Y", "count": 1, "spawn": "start",
+      "behavior": "guard",
+      "points": [{ "x": 75, "z": 45, "yawDeg": 180 }] },
+    { "id": "reserve", "side": "enemies", "effect": "enemies", "count": 2, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "HeavyShieldLegs.legs", "torso": "ShoulderMissileTorso.torso", "armL": "Shield.arm", "armR": "HeavyRocketArm.arm" },
+      "points": [{ "x": 145, "z": 125, "yawDeg": 90 }, { "x": 120, "z": 128, "yawDeg": 90 }, { "x": 160, "z": 150, "yawDeg": 90 }] },
+    { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
+      "mech": { "faction": "Y", "legs": "Armor.legs", "torso": "Howitzer.torso", "armL": "GattlingGun.arm", "armR": "CarpetBomb.arm" },
+      "points": [{ "x": 160, "z": 150, "yawDeg": 90 }] }
+  ],
+  "objectives": [
+    { "id": "approach", "type": "reach", "zone": "yard", "text": "campaign.goal.v3.approach", "brief": "raid", "start": true, "next": ["raid"] },
+    { "id": "raid", "type": "destroy", "groups": ["dralGuard", "tank", "reserve", "hardSquad"], "text": "campaign.goal.v3.raid", "brief": "raid", "next": ["dral"] },
+    { "id": "dral", "type": "reach", "zone": "dral", "text": "campaign.goal.v3.dral", "brief": "raid", "next": ["talk"] },
+    { "id": "talk", "type": "survive", "seconds": 10, "text": "campaign.goal.v3.talk", "brief": "raid" }
+  ],
+  "triggers": [
+    { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v3.hello" }] },
+    { "on": { "type": "time", "s": 6 }, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v3.rules", "stage": "approach" }] },
+    { "on": { "type": "time", "s": 12 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v3.merc", "stage": "approach" }] },
+    { "on": { "type": "objectiveStart", "objective": "raid" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.v3.dralSees" }] },
+    { "on": { "type": "objectiveStart", "objective": "raid" }, "delay": 6, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v3.mercRaid", "stage": "raid" }] },
+    { "on": { "type": "objectiveStart", "objective": "raid" }, "delay": 20, "do": [
+      { "type": "spawn", "group": "reserve" },
+      { "type": "spawn", "group": "hardSquad" },
+      { "type": "radio", "speaker": "mion", "key": "campaign.radio.v3.reserve" }] },
+    { "on": { "type": "groupDestroyed", "group": "tank" }, "emptyOk": false, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v3.tank", "stage": "raid" }] },
+    { "on": { "type": "objectiveStart", "objective": "dral" }, "do": [{ "type": "radio", "speaker": "dral", "key": "campaign.radio.v3.dralBeg" }] },
+    { "on": { "type": "objectiveStart", "objective": "talk" }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.v3.mercFace" }] },
+    { "on": { "type": "objectiveStart", "objective": "talk" }, "delay": 4, "do": [{ "type": "radio", "speaker": "mion", "key": "campaign.radio.v3.mionChoice" }] }
+  ]
+}

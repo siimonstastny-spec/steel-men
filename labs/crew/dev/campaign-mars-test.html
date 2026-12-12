@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STEEL MEN: Crew – campaign Mars missions test (dev)</title>
+  <style>
+    body { margin: 0; padding: 16px; background: #1b1d1f; color: #e6e9ec; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+    .ok { color: #9fd49a; } .bad { color: #f08a6f; } .info { color: #8fb8d8; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/build/three.module.js",
+        "three/addons/": "../vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <p>Block C99: the Mars chapter (missions R2 settlement Sahr + choice 2, R3 dust storm, R4 sabotage at the Anchorage, R5
+    betrayal: a broken mech, on foot to the boat) and the general extensions (objective search + trigger searched, the storm
+    dust view, the AI sees less in the storm). Checks: search in the plan and the simulation (synthetic duel script), the
+    storm, the four scripts against the campaign data, arenas, balance and catalog, their i18n, the outro cutscene, the
+    consequences of choice 2 (spare / burn) on R3-R5 incl. Oren's guide in R5, robotic passes of R2-R5 (R5 both branches:
+    starts damaged, ends on foot), an AI run of R3 (informative), determinism. Open through the local server (port 8090).
+    Nothing is saved.</p>
+  <pre id="out">running…</pre>
+  <script type="module" src="./campaign-mars-test.js"></script>
+</body>
+</html>
