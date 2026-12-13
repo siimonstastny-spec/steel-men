@@ -321,12 +321,18 @@ function pickType(def, wave, rng) {
   return last;
 }
 
-/** Tier of a monster of wave `wave`: the highest reached, one lower at waves.lowerTierChance */
+/**
+ * Tier of a monster of wave `wave`: the highest reached, one lower at waves.lowerTierChance. C104: boss-only tiers
+ * (tiers.list[].bossOnly) are skipped - bosses get them by boss.repeatTiers (spawnNext)
+ */
 function pickTier(def, wave, rng) {
   const tiers = def.tiers;
-  let t = 0;
-  for (let i = 0; i < tiers.length; i++) if (tiers[i].fromWave <= wave) t = i;
-  if (t > 0 && rng.chance(def.waves.lowerTierChance)) t--;
+  let t = 0, below = 0;
+  for (let i = 1; i < tiers.length; i++) {
+    if (tiers[i].bossOnly || tiers[i].fromWave > wave) continue;
+    below = t; t = i;
+  }
+  if (t > 0 && rng.chance(def.waves.lowerTierChance)) t = below;
   return t;
 }
 
@@ -346,9 +352,14 @@ function spawnNext(sim) {
   let damageMul = waveDamageMul(def, wave);
   const boss = d.bossToSpawn > 0;
   let type;
+  let repeatTier = -1;   // C104: tier of a boss of a repeat cycle (-1 = the wave's tier)
   if (boss) {
     const k = Math.max(0, Math.floor(wave / def.boss.every) - 1);   // 0 = the first boss wave
-    type = def.boss.types[k % def.boss.types.length];
+    const nt = def.boss.types.length;
+    type = def.boss.types[k % nt];
+    const cycle = Math.floor(k / nt);   // 0 = the first pass through boss.types, 1 = the first repeat ...
+    const rt = def.boss.repeatTiers;
+    if (cycle > 0 && rt.length > 0) repeatTier = rt[(cycle - 1 < rt.length ? cycle : rt.length) - 1];
     hpMul *= (1 + def.boss.hpPerBoss * k) * (1 + def.boss.hpPerExtraMech * Math.max(0, sim.mechs.length - 1));
     damageMul *= 1 + def.boss.damagePerBoss * k;
   } else {
@@ -360,7 +371,8 @@ function spawnNext(sim) {
     const mechs = sim.mechs.length < 1 ? 1 : sim.mechs.length;
     if (n > 0) hpMul *= byMechs[(mechs < n ? mechs : n) - 1];
   }
-  const tier = pickTier(def, wave, rng);
+  const picked = pickTier(def, wave, rng);   // always (the rng stream stays the same for a repeat boss)
+  const tier = repeatTier >= 0 ? repeatTier : picked;
   const slot = spawnMonster(sim, type, tier, x, z, portal.yaw, pi, hpMul, damageMul);
   if (slot < 0) return false;
   d.spawned++;

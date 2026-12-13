@@ -683,6 +683,8 @@ export default {
   'monster.spitter': 'Spitter',
   'monster.plasma': 'Plasma Caster',
   'monster.tyrant_warden': 'Tyrant Warden',
+  'monster.tyrant_overseer': 'Tyrant Overseer',
+  'monster.tyrant_colossus': 'Tyrant Colossus',
   'defense.wave': 'Wave {n}',
   'defense.waveIn': 'Next wave in {s} s',
   'defense.boss': 'Boss!',

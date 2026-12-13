@@ -766,8 +766,12 @@ export class MechsView {
     return fell >= delay;
   }
 
-  /** dt = frame seconds, alpha = interpolation between the previous and the current tick */
-  update(dt, alpha) {
+  /**
+   * dt = frame seconds, alpha = interpolation between the previous and the current tick. [C103] cullCamera (optional):
+   * the camera of the off-screen test instead of setCamera's (ArenaView: the lens overscan camera, LensPass.cullCamera,
+   * so mechs at the curved screen's edge animate every frame); null = setCamera's camera.
+   */
+  update(dt, alpha, cullCamera = null) {
     const c = this.cfg;
     const sim = this.sim;
     const mesh = this.mesh;
@@ -782,7 +786,8 @@ export class MechsView {
     const own = sim.mechs[sim.playerIndex];
     const hideFar = !!own && this.cosmeticLibrary !== null && effectScale() < COSMETICS_VIEW.hideFarBelowEffectScale;
     if (this.camera) {   // [C57] off-screen test of the animation (camera matrices of the last render are close enough)
-      _projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      const fc = cullCamera ?? this.camera;   // [C103] the lens overscan view while the curve is drawn
+      _projView.multiplyMatrices(fc.projectionMatrix, fc.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_projView);
     }
     for (let s = 0; s < this.slots.length; s++) {

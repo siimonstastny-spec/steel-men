@@ -733,6 +733,11 @@ export const DEFENSE_VIEW = {
     t3: { size: 1.08, tint: 0x40285a, tintShare: 0.3, glow: 0xd04cff, bone: 0x8c7a68, growth: 2 },
     t4: { size: 1.12, tint: 0x181818, tintShare: 0.45, glow: 0x3ee6ff, bone: 0x463a30, growth: 3 },
     t5: { size: 1.18, tint: 0x5a0808, tintShare: 0.5, glow: 0xfff060, bone: 0x241414, growth: 4 },
+    // [C104] boss-only tiers (data tiers.list[].bossOnly, boss.repeatTiers): the bosses of the repeats from wave 40 on
+    // (user wish 2026-12-11: other eyes / skin so it is clear it is a stronger version); size = t5 (gates, C31 view)
+    // t6 tintShare 0.78 (user 2026-12-13 "i jiná kůže": at 0.5 the red Warden kept its red-brown skin, only eyes changed)
+    t6: { size: 1.18, tint: 0x12503e, tintShare: 0.78, glow: 0x4dff7a, bone: 0x1c2a24, growth: 4 },
+    t7: { size: 1.18, tint: 0xc8c8d8, tintShare: 0.45, glow: 0xff2a70, bone: 0x101018, growth: 4 },
   },
   tierFallback: 't1',
   // [C61] debug balls of the weak spots (MonstersView.showWeakSpots): drawn through the bodies, on top

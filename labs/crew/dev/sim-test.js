@@ -19,7 +19,7 @@ import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, wrapAngle } from '../src/sim/math.js';
 import { createBrain, AI_STATE } from '../src/ai/MechBrain.js';
 import { createStepContext } from '../src/sim/predict.js';
-import { ARENA_SIM, ARENA_AI, ARENA_RULES, AIM_ASSIST, ARENA_VIEW, COCKPIT_CONSOLE, NET_QUANT } from '../src/config.js';
+import { ARENA_SIM, ARENA_AI, ARENA_RULES, AIM_ASSIST, ARENA_VIEW, COCKPIT_CONSOLE, NET_QUANT, NET_SESSION } from '../src/config.js';
 import { AimAssist, KIND as AIM_KIND } from '../src/game/AimAssist.js';   // client-side aim assist (C8): pure, works on a simulation
 // block C24: Defense mode
 import { spawnMonster, countAlive, damageMonster } from '../src/sim/monsters.js';
@@ -1680,6 +1680,8 @@ function defenseSim(seed, { allies = 3, auto = true, brains = true, patch = null
 
 /** Patch for isolated checks: the building cannot fall, no wave starts by itself */
 const isolated = (d) => { d.core.hp = DEF_HUGE_HP; d.waves.firstBreak = DEF_NEVER; return d; };
+/** C104: boss waves checked for the boss rotation and the repeat looks (3 boss types: 10-30 first pass, 40-60 2nd, 70+ 3rd+) */
+const C104_BOSS_WAVES = Object.freeze([10, 20, 30, 40, 50, 60, 70, 100]);
 
 /** Follows the flow field from (x, z) in 0.5 m steps with a body of radius r; steps to the building, -1 = never */
 function traceFlow(sim, x, z, r) {
@@ -1817,6 +1819,49 @@ function defenseChecks() {
   startWave(sb, 9);
   check(b10 && b20 && sb.monsters.list[b20.a].boss && hp20 > hp10 && b10.c === 10 && b20.c === 20 && sb.defense.waveBosses === 0,
     'defense: a boss comes in waves 10 and 20 (stronger later), none in wave 9', `boss HP ${hp10.toFixed(0)} / ${hp20.toFixed(0)}`);
+
+  // [C104] boss rotation (boss.types): wave 10 Warden, 20 Overseer, 30 Colossus, from wave 40 the same again in a
+  // boss-only look (boss.repeatTiers: the 2nd pass the first entry, the 3rd and later passes the last one)
+  const bossOf = (wave) => {
+    const sv = defenseSim(`c104-boss-${wave}`, { brains: false, auto: false, patch: isolated });
+    startWave(sv, wave);
+    const e = stepUntilEvent(sv, null, 60, (ev) => ev.type === EV.BOSS_SPAWN);
+    const m = e ? sv.monsters.list[e.a] : null;
+    const dv = sv.world.defense;
+    return m ? { wave, id: dv.types[m.type].id, view: dv.tiers[m.tier].view, bossOnly: dv.tiers[m.tier].bossOnly, hp: m.maxHp }
+      : { wave, id: '-', view: '-', bossOnly: false, hp: 0 };
+  };
+  const rot = C104_BOSS_WAVES.map(bossOf);
+  const rotOf = (wave) => rot.find((r) => r.wave === wave);
+  const rotText = rot.map((r) => `${r.wave}: ${r.id} ${r.view} ${r.hp.toFixed(0)} HP`).join(', ');
+  check(rotOf(10).id === 'tyrant_warden' && rotOf(20).id === 'tyrant_overseer' && rotOf(30).id === 'tyrant_colossus'
+    && rotOf(40).id === 'tyrant_warden' && rotOf(50).id === 'tyrant_overseer' && rotOf(60).id === 'tyrant_colossus'
+    && rotOf(70).id === 'tyrant_warden',
+  'C104: bosses rotate Warden (wave 10) / Overseer (20) / Colossus (30), from wave 40 again', rotText);
+  const rv = def.boss.repeatTiers.map((ti) => def.tiers[ti].view);
+  check(rv.length >= 2 && rot.every((r) => (r.wave < 40 ? !r.bossOnly : r.bossOnly))
+    && rotOf(40).view === rv[0] && rotOf(50).view === rv[0] && rotOf(60).view === rv[0]
+    && rotOf(70).view === rv[rv.length - 1] && rotOf(100).view === rv[rv.length - 1]
+    && rotOf(40).view !== rotOf(10).view && rotOf(40).hp > rotOf(10).hp && rotOf(30).hp > rotOf(20).hp,
+  'C104: a repeated boss has a boss-only look (2nd pass the first repeatTiers entry, later the last), stronger each time',
+  `repeatTiers ${rv.join(' / ')}; ${rotText}`);
+  // boss-only tiers are never picked for a common monster (wave 80: every tier unlocked by fromWave)
+  const sbt = defenseSim('c104-tiers', { brains: false, auto: false, patch: isolated });
+  startWave(sbt, 80);
+  let normalSpawns = 0, normalBossOnly = 0;
+  stepEvents(sbt, null, 30 * sbt.hz, (e) => {
+    if (e.type === EV.MONSTER_SPAWN && e.v !== 1) { normalSpawns++; if (sbt.world.defense.tiers[e.c].bossOnly) normalBossOnly++; }
+  });
+  check(normalSpawns > 0 && normalBossOnly === 0 && def.tiers.some((tr) => tr.bossOnly),
+    'C104: common monsters never get a boss-only tier', `wave 80: ${normalSpawns} spawned, ${normalBossOnly} boss-only`);
+  check(def.boss.repeatTiers.every((ti) => def.tiers[ti].bossOnly), 'C104: boss.repeatTiers name boss-only tiers',
+    def.boss.repeatTiers.map((ti) => def.tiers[ti].view).join(' / '));
+  // C104 review: the snapshot carries type + tier in one byte (type low monsterTypeBits bits, tier the rest) and the
+  // kill stats per type / tier are capped by NET_SESSION - more types / tiers would be cut without a sign
+  const typeCap = Math.min(NET_SESSION.maxMonsterTypes, 1 << NET_QUANT.monsterTypeBits);
+  const tierCap = Math.min(NET_SESSION.maxMonsterTiers, 1 << (8 - NET_QUANT.monsterTypeBits));
+  check(def.types.length <= typeCap && def.tiers.length <= tierCap, 'defense: monster types / tiers fit the snapshot and the kill stats',
+    `${def.types.length} types (max ${typeCap}), ${def.tiers.length} tiers (max ${tierCap})`);
 
   // damage only after the wind-up
   const st = monsterStrike('thrall', -1, false);
@@ -2149,6 +2194,7 @@ const FF_POST_TICKS = ARENA_SIM.hz * 90;       // a bot from its start to its ga
 const FF_BREACH_TICKS = ARENA_SIM.hz * 3;      // the gate bot notices a monster inside the city (thinkSeconds 0.25 s)
 const FF_BALANCE_TICKS = ARENA_SIM.hz * 3600;  // balance runs: at most 60 min of play
 const FF_BOSS_TICKS = ARENA_SIM.hz * 480;      // the wave-10 boss walks ~500 m (3.2 m/s) and is fought at the gate
+const FF_BOSS_WALK_TICKS = ARENA_SIM.hz * 420; // C104: a boss alone from a portal to the building (Colossus ~700 m at 2.6 m/s)
 const FF_WAVE_TARGET = Object.freeze({ 1: [6, 9], 2: [6, 9], 4: [8, 12] });   // wave reached per defenders (C36 point 7; 4: up to 12 since C89 model weak spots, user 2026-12-12: fine to reach the wave-10 boss and beyond)
 // wave-10 boss fight (first hit to death) with 1 and 2 defenders; C75 v2, user 2026-12-11: "boss 45–110 s je ok" (the
 // longer way keeps the boss alive longer; the boss data stay as they are)
@@ -2234,6 +2280,32 @@ function forefieldChecks() {
     () => hitAt.size === dw.portals.length);
   check(hitAt.size === dw.portals.length, 'C36: Předpolí - a thrall from each portal reaches and hits the building',
     `${hitAt.size}/${dw.portals.length}, first hits after ${[...hitAt.values()].map((tk) => (tk / sw.hz).toFixed(0)).join(' / ')} s`);
+
+  // [C104] every boss type (own radius) has a flow route from every portal, and the new bosses (Overseer, Colossus -
+  // the widest body) walk it: one boss alone per run (heavy bodies would push each other), mechs parked
+  const bossRoutes = def.boss.types.map((ti) => ({
+    id: def.types[ti].id, steps: def.portals.map((p) => traceFlowVia(s0, p.x, p.z, def.types[ti].radius).steps),
+  }));
+  check(bossRoutes.every((r) => r.steps.every((st) => st >= 0)),
+    'C104: Předpolí - the flow field reaches the building from every portal for every boss type',
+    bossRoutes.map((r) => `${r.id} ${r.steps.join('/')}`).join(', ') + ' half-metre steps');
+  const walkRows = [];
+  let walkOk = true;
+  // the first boss (Warden) walks in the C36 / C48 boss runs already; every later one of boss.types here
+  for (const ti of def.boss.types.slice(1)) {
+    const id = def.types[ti].id;
+    const times = def.portals.map((pt, i) => {
+      const sv = forefieldSim(`c104-walk-${id}-${i}`, { brains: false, auto: false, patch: isolated });
+      sv.mechs.forEach((mm, k) => place(mm, FF_PARK[k][0], FF_PARK[k][1], 0));
+      const slot = spawnMonster(sv, sv.world.defense.typeIndex[id], 0, pt.x, pt.z, pt.yaw, i);
+      const hit = slot >= 0 ? stepUntilEvent(sv, null, FF_BOSS_WALK_TICKS, (e) => e.type === EV.CORE_HIT && e.b === slot) : null;
+      if (!hit) walkOk = false;
+      return hit ? (hit.tick / sv.hz).toFixed(0) : 'never';
+    });
+    walkRows.push(`${id} ${times.join(' / ')} s`);
+  }
+  check(walkOk && walkRows.length === def.boss.types.length - 1,
+    'C104: Předpolí - every boss after the first (Overseer, Colossus) from each portal reaches and hits the building', walkRows.join('; '));
 
   // monsters x defenders (user decision): every defender a whole multiple, the boss escort too
   let mulOk = true;

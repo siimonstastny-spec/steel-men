@@ -1,5 +1,7 @@
 // STEEL MEN: Crew - dev page for block C25: the Defense monsters without the arena (own renderer, orbit camera).
-//   gallery   every monster type (columns) x every tier (rows, t1 in front), the boss is the last column;
+//   gallery   every monster type (columns) x the tiers it can get in a game (rows, t1 in front): common types the
+//             tiers by wave (not the boss-only ones), each boss the two tiers of its first wave + boss.repeatTiers
+//             (C104: 8 types x 7 tiers would not fit the pool of 40); the bosses are the last columns;
 //             walking goes back and forth across the cell (the view measures the walk from the drawn movement)
 //   stress    40 monsters (the pool) walking around the building, with the portals and the building (hit / destroy);
 //             "open portal" steps the open portals (1, 2, ... all, 1) through sim.defense.openPortals / openMask (C24 order)
@@ -130,6 +132,27 @@ function add(type, tier, x, z, yaw, angle = 0, r = 0) {
   return slot;
 }
 
+/** Tier indices of the common tiers (by wave, not boss-only) */
+function commonTiers(def) {
+  const out = [];
+  def.tiers.forEach((tr, k) => { if (!tr.bossOnly) out.push(k); });
+  return out;
+}
+
+/**
+ * C104: tier indices a type can get in a game. Common type: every common tier. Boss: the tier of its first boss wave
+ * and the one below it (src/sim/defense.js pickTier: lowerTierChance), then boss.repeatTiers (repeat passes).
+ */
+function typeTiers(def, typeIndex) {
+  const k = def.boss.types.indexOf(typeIndex);
+  if (!def.types[typeIndex].boss || k < 0) return commonTiers(def);
+  const wave = def.boss.every * (k + 1);
+  const reached = commonTiers(def).filter((ti) => def.tiers[ti].fromWave <= wave);
+  const out = reached.slice(-2);   // the wave's tier and the lower one
+  for (const ti of def.boss.repeatTiers) if (!out.includes(ti)) out.push(ti);
+  return out;
+}
+
 function buildGallery() {
   clearMonsters();
   const def = sim.world.defense;
@@ -140,11 +163,15 @@ function buildGallery() {
   const cols = types.map((t) => { const cx = x + t.radius; x += t.radius * 2 + DEV.galleryGap; return cx; });
   const offX = DEV.galleryCenter.x - (x - DEV.galleryGap) / 2;
   const offZ = DEV.galleryCenter.z - ((def.tiers.length - 1) * width) / 2;
+  const tierName = (ti) => def.tiers[ti].view ?? ti;
+  let missing = 0;
   types.forEach((t, i) => {
-    lines.push(`  ${t.id.padEnd(16)} r ${t.radius} m  h ${t.height} m  ${t.attack.kind}${t.attack.area ? ' area' : ''}${t.boss ? '  BOSS' : ''}  family ${t.view?.family ?? '-'}`);
-    def.tiers.forEach((tr, k) => add(i, k, offX + cols[i], offZ + k * width, DEV.galleryYaw));
+    const tiers = typeTiers(def, i);
+    lines.push(`  ${t.id.padEnd(16)} r ${t.radius} m  h ${t.height} m  ${t.attack.kind}${t.attack.area ? ' area' : ''}${t.boss ? '  BOSS' : ''}  family ${t.view?.family ?? '-'}  tiers ${tiers.map(tierName).join(' ')}`);
+    for (const k of tiers) if (add(i, k, offX + cols[i], offZ + k * width, DEV.galleryYaw) < 0) missing++;
   });
-  lines.push(`rows (back -> front): ${def.tiers.map((tr) => tr.view ?? tr.index).join(', ')}`);
+  lines.push(`rows (back -> front): ${def.tiers.map((tr, k) => tierName(k)).join(', ')} (empty cell = a tier the type never gets)`);
+  if (missing > 0) lines.push(`!! ${missing} monsters did not fit the pool (${sim.monsters.list.length})`);
   st.galleryText = lines.join('\n');
   setCamera('gallery');
 }
@@ -158,8 +185,9 @@ function buildStress() {
   const n = Math.min(DEV.stressCount, sim.monsters.list.length);
   for (let i = 0; i < n; i++) {
     const boss = bosses.length > 0 && i % DEV.stressBossEvery === 0;
-    const type = boss ? bosses[0] : normal[rng.int(normal.length)];
-    const tier = rng.int(def.tiers.length);
+    const type = boss ? bosses[rng.int(bosses.length)] : normal[rng.int(normal.length)];
+    const tiers = typeTiers(def, type);   // C104: a common type never gets a boss-only tier
+    const tier = tiers[rng.int(tiers.length)];
     const angle = rng.angle();
     const r = rng.range(DEV.stressRadius[0], DEV.stressRadius[1]);
     const c = sim.core;

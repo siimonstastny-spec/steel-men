@@ -100,13 +100,17 @@ function prepareMonster(id, index, t, R, weakMul) {
 function prepareTiers(list) {
   if (!Array.isArray(list) || list.length === 0) throw new Error('defense: tiers.list is empty');
   const mul = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
-  return list.map((t, i) => ({
+  const out = list.map((t, i) => ({
     index: i,
     fromWave: Number.isInteger(t.fromWave) ? t.fromWave : 1,
     hp: mul(t.hp), damage: mul(t.damage), speed: mul(t.speed), reward: mul(t.reward),
     view: typeof t.view === 'string' ? t.view : `t${i + 1}`,
     size: mul(t.size),                  // C61: drawn size; weak spots scale with it (= DEFENSE_VIEW.tiers.<view>.size)
+    // C104: a boss-only tier is never picked by the wave (defense.js pickTier); bosses get it by boss.repeatTiers
+    bossOnly: t.bossOnly === true,
   })).sort((a, b) => a.fromWave - b.fromWave || a.index - b.index).map((t, i) => ({ ...t, index: i }));
+  if (out[0].bossOnly) throw new Error('defense: the first tier (lowest fromWave) must not be bossOnly');
+  return out;
 }
 
 function prepareWaves(w, typeIndex) {
@@ -140,13 +144,23 @@ function prepareWaves(w, typeIndex) {
   };
 }
 
-function prepareBoss(b, typeIndex) {
+function prepareBoss(b, typeIndex, tiers) {
   const types = (Array.isArray(b?.types) ? b.types : []).map((id) => {
     const t = typeIndex[id];
     if (t === undefined) throw new Error(`defense: boss.types has unknown monster "${id}"`);
     return t;
   });
+  // C104 (user wish 2026-12-11): every repeat of the boss list (cycle c >= 1 = boss waves 40-60, 70-90 ... with three
+  // types) gives its bosses the tier repeatTiers[min(c - 1, length - 1)] (a tier view key) - another eye / skin colour
+  const repeatTiers = (Array.isArray(b?.repeatTiers) ? b.repeatTiers : []).map((view) => {
+    const tr = tiers.find((x) => x.view === view);
+    if (!tr) throw new Error(`defense: boss.repeatTiers has unknown tier "${view}"`);
+    // a common tier would give the repeat boss the look of common monsters (the user's wish lost without a sign)
+    if (!tr.bossOnly) throw new Error(`defense: boss.repeatTiers "${view}" is not a bossOnly tier`);
+    return tr.index;
+  });
   return {
+    repeatTiers,                        // tier indexes by repeat cycle (empty = the wave's tier as any monster)
     every: Number.isInteger(b?.every) && b.every > 0 && types.length > 0 ? b.every : 0,   // 0 = no boss waves
     types,
     count: Number.isInteger(b?.count) && b.count > 0 ? b.count : 1,
@@ -528,7 +542,7 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
   // walk make it easier to hold than the open arena)
   const ownWaves = a.waves && typeof a.waves === 'object' ? a.waves : null;
   const waves = prepareWaves(ownWaves ? { ...data.waves, ...ownWaves } : data.waves, typeIndex);
-  const boss = prepareBoss(data.boss, typeIndex);
+  const boss = prepareBoss(data.boss, typeIndex, tiers);
   const c = data.core ?? {};
   const cx = Number.isFinite(a.core?.x) ? a.core.x : 0;
   const cz = Number.isFinite(a.core?.z) ? a.core.z : 0;

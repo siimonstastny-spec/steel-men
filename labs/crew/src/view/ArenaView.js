@@ -80,6 +80,7 @@ import { buildMapPoints, buildIntroRoute, introBoxes } from './IntroFlyover.js';
 import { MapMarkers } from './MapMarkers.js';
 import { openPortalMask } from './portalState.js';
 import { effectScale as graphicsEffectScale } from '../core/Graphics.js';
+import { getRenderSettings } from '../core/Graphics.js';   // [C103] lens overscan target cap (tier, maxRenderResolution)
 import { ACT_KIND, ACT_MOVE, detectRadius, hiddenFrom } from '../sim/activeAbilities.js';   // [C86]
 import { ACTIVE_VIEW } from '../config.js';   // [C86] active abilities: landing dip, dust
 import { WEAPON_FX } from '../config.js';     // [C88] own GLB muzzle flash only with the barrel in view
@@ -281,7 +282,8 @@ export class ArenaView {
       stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
     this.helmetMaskMat.name = 'helmetArmsMask';
     // [C64] curved screen edges: target + pass (the target only while the strength is above 0)
-    this.lens = new LensPass(renderer, LENS);
+    // [C103] the live render settings: the graphics tier and maxRenderResolution cap the overscan target
+    this.lens = new LensPass(renderer, LENS, { renderSettings: getRenderSettings() });
     // [C65] rear view: a RearView only while the setting is on (setRearView); its HUD root / texts, the last HUD layout and
     // colour (applied when it is created), the own eye of the last cockpit frame (a picture at once when switched on paused)
     this.rear = null;
@@ -361,7 +363,7 @@ export class ArenaView {
     footView.pose(this.camera, dt, alpha, look, frozen);
     this.camera.updateMatrixWorld();
     this.targets.update(dt, alpha);
-    this.mechs.update(dt, alpha);
+    this.mechs.update(dt, alpha, this.#cullCamera());   // [C103] the overscan edge counts as on screen
     this.mechs.emitLandings(this.effects, this.cfg.fx.sparksPerWreck, this.cfg.mech.eyeHeight);
     this.mechs.emitFlames(frozen ? 0 : dt, this.effects);
     this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
@@ -715,7 +717,7 @@ export class ArenaView {
     this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
     this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
     if (this.monsters) {
-      this.monsters.update(dt, alpha, this.camera, frozen);
+      this.monsters.update(dt, alpha, this.camera, frozen);   // [C103] no lens in the flyover (#lensOn)
       this.defenseScene.update(dt, frozen);
     }
     this.buildControl?.clearAim();
@@ -1085,7 +1087,17 @@ export class ArenaView {
 
   /** [C64] Lens strength of the settings to the pass (same value = nothing); true while the curve is drawn */
   #lensOn() {
+    // [C103] coordinator 2026-12-13: no curve in the flyover (renderIntro) nor a campaign cutscene (C92): no cockpit glass
+    // there (also keeps the cutscene's animated fov away from the target size). The target stays allocated meanwhile.
+    if (this.introOn || this.cutsceneOn) return false;
+    // [C103] the camera's fov also changes without a resize (on foot): same values = nothing
+    this.lens.setView(this.camera.fov, this.camera.aspect);
     return this.lens.setStrength(this.controls.lens ?? LENS.defaultStrength);
+  }
+
+  /** [C103] Camera for view-side culling: the overscan view while the curve is drawn, else the camera itself */
+  #cullCamera() {
+    return this.#lensOn() ? this.lens.cullCamera(this.camera) : this.camera;
   }
 
   /**
@@ -1306,7 +1318,7 @@ export class ArenaView {
     }
 
     this.targets.update(dt, alpha);
-    this.mechs.update(dt, alpha);
+    this.mechs.update(dt, alpha, this.#cullCamera());   // [C103] the overscan edge counts as on screen
     this.vehicles?.update(dt, alpha, frozen, this.camera);   // [C95]; [C102] camera = GLB LOD distance
     this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
     this.mechs.emitLandings(this.effects, this.cfg.fx.sparksPerWreck, this.cfg.mech.eyeHeight);   // [C84] hover wrecks
@@ -1315,7 +1327,8 @@ export class ArenaView {
     if (this.monsters) {   // [C25]
       // [C65] a shown rear view also draws the monsters behind: no frustum culling / LOD by the world camera meanwhile
       // (MonstersView: camera null = all monsters, full detail). Next step: MonstersView takes both cameras.
-      this.monsters.update(dt, alpha, this.rear?.shown ? null : this.camera, frozen);
+      // [C103] with the lens: cull against the overscan view (the curved screen's edges show more than the camera)
+      this.monsters.update(dt, alpha, this.rear?.shown ? null : this.#cullCamera(), frozen);
       this.defenseScene.update(dt, frozen);
     }
     if (this.buildControl) {   // [C76] hologram / context target from the own eye (not as a spectator or from the overview)
@@ -1603,10 +1616,13 @@ export class ArenaView {
     const frame = this.frame.group;
     const frameShown = frame.visible;
     frame.visible = false;
-    this.lens.begin();
-    this.renderer.render(this.scene, this.camera);
-    frame.visible = frameShown;
-    this.lens.end();
+    this.lens.begin(this.camera);   // [C103] the camera draws the world with the wider overscan projection
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } finally {   // [C103 review] a throw mid-pass must not leave the wide projection / hidden frame / bound target behind
+      frame.visible = frameShown;
+      this.lens.end();   // [C103] the camera's own projection back before the frame / arms / HUD
+    }
     if (frameShown) this.#drawFrameFlat();
   }
 

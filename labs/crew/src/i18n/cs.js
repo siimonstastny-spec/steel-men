@@ -683,6 +683,8 @@ export default {
   'monster.spitter': 'Plivač',
   'monster.plasma': 'Plazmatik',
   'monster.tyrant_warden': 'Tyran Strážce',
+  'monster.tyrant_overseer': 'Tyran Dozorce',
+  'monster.tyrant_colossus': 'Tyran Kolos',
   'defense.wave': 'Vlna {n}',
   'defense.waveIn': 'Další vlna za {s} s',
   'defense.boss': 'Boss!',
