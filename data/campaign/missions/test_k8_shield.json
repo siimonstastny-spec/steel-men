@@ -2,10 +2,10 @@
   "id": "TEST_K8_SHIELD", "map": "C_M06", "profile": "test",
   "titleKey": "mission.TEST_K8_SHIELD.title", "briefingKey": "mission.TEST_K8_SHIELD.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "squad" } ] },
-    { "id": "port", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+    { "id": "port", "race": "mercury", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
       "ai": { "mode": "script" },
       "place": [ { "entity": "ark", "marker": "m:t1", "tag": "core" },
                  { "entity": "terminal", "marker": "m:r1", "tag": "gen1" },

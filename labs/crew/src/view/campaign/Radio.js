@@ -13,7 +13,7 @@ import { CAMPAIGN_RADIO, CAMPAIGN_SUBTITLE_SCALE } from '../../config/campaignUi
 import { SUBTITLE_SIZES } from '../../config/audio.js';
 import { PORTRAIT_IMAGE_BASE } from '../../config/portraits.js';
 import { getCampaign, getSettings, onSettingsChange } from '../../core/Profile.js';
-import { messageSeconds, playVoice, resolveSpeaker, speakerText, validSpeaker } from './speakers.js';
+import { messageSeconds, playVoice, resolveSpeaker, speakerText, stopVoice, validSpeaker } from './speakers.js';
 
 const CSS = `
 .smc-radio { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; display: flex; justify-content: center;
@@ -167,13 +167,14 @@ export class Radio {
     const save = this.save ?? getCampaign?.() ?? null;
     const who = resolveSpeaker(this.data, save, msg.speaker, { size: this.cfg.portraitPx, base: this.base });
     const text = speakerText(msg.key, msg.speaker, save, msg.params ?? {});
-    const voice = playVoice(msg.key, { speaker: msg.speaker, gender: save?.gender ?? null });
+    const voice = playVoice(msg.key, { speaker: msg.speaker, gender: save?.gender ?? null, owner: this });   // [C114] the dub
     const byText = messageSeconds(text, msg.duration, this.cfg);
     this.duration = voice !== null && voice > byText ? voice : byText;
     this.faceEl.innerHTML = who.faceHtml;   // built from data ids only (escaped)
     this.nameEl.textContent = who.name;
     this.textEl.textContent = text;
-    this.current = { speaker: msg.speaker, key: msg.key, text, name: who.name, known: who.known, duration: this.duration };
+    this.current = { speaker: msg.speaker, key: msg.key, text, name: who.name, known: who.known, duration: this.duration,
+      voice };   // [C114] seconds of the dub line (null = subtitle only)
     this.state = STATE.SHOW;
     this.time = 0;
     this.#writeOpacity(false);
@@ -181,6 +182,7 @@ export class Radio {
 
   /** Empties the queue and hides the window */
   clear() {
+    stopVoice(this);   // [C114] the line of this radio stops with it (skip, mission end)
     this.queue.length = 0;
     this.state = STATE.IDLE;
     this.current = null;
@@ -209,6 +211,7 @@ export class Radio {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    stopVoice(this);   // [C114]
     this.offSettings?.();
     this.offSettings = null;
     this.queue.length = 0;

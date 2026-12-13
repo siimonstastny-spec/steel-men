@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "note": "FX1: weapon id -> visual effect models (models/fx/). Visual only, the simulation never reads this file (stats.json stays the simulation's). A weapon entry = its family + the fields it overrides. Format: docs/notes/fx1-w1.md. makerColors = race letter (stats.json races) -> glow / flame / trail / energy-hit colour of a weapon built by that race when the race does not own the weapon natively (fusion, docs/notes/fx-fusion-colors.md): X azure, Y red, Z violet, W amber. Kinetic shots (no energy damage, not a flame) keep the native projectile and trail colour, only muzzle flash and impact take the maker colour.",
-  "makerColors": { "X": "#3ea6ff", "Y": "#ff3a1e", "Z": "#b347ff", "W": "#ffb62e" },
+  "note": "FX1: weapon id -> visual effect models (models/fx/). Visual only, the simulation never reads this file (stats.json stays the simulation's). A weapon entry = its family + the fields it overrides. Format: docs/notes/fx1-w1.md. makerColors = race letter (stats.json races) -> glow / flame / trail / energy-hit colour of a weapon built by that race when the race does not own the weapon natively (fusion, docs/notes/fx-fusion-colors.md): earth azure, mars red, venus violet, mercury amber. Kinetic shots (no energy damage, not a flame) keep the native projectile and trail colour, only muzzle flash and impact take the maker colour.",
+  "makerColors": { "earth": "#3ea6ff", "mars": "#ff3a1e", "venus": "#b347ff", "mercury": "#ffb62e" },
   "paths": { "projectile": "fx/projectiles/", "muzzle": "fx/muzzle/", "impact": "fx/impact/" },
   "files": {
     "projectile": ["Proj_Rocket", "Proj_Rocket_Heavy", "Proj_Rocket_AA", "Proj_Shell", "Proj_Shell_Artillery", "Proj_Tracer",

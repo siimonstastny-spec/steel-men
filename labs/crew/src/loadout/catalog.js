@@ -5,10 +5,10 @@
 //   const catalog = buildCatalog({ stats, loadout, balance, models });   // see data.js for loading the four files
 //   catalog.parts['Basic.legs']          -> Part (below)
 //   catalog.bySection.arm                -> parts of a section, sorted (tier, price, id)
-//   partsFor(catalog, 'Y', 'arm')        -> arm parts the faction Y can mount (shared + exclusive)
+//   partsFor(catalog, 'mars', 'arm')     -> arm parts the faction mars can mount (shared + exclusive)
 //   catalog.weapons['w_GattlingGun']     -> derived simulation weapon (balance.weapons format)
 //
-// Part = { id, set, section, cost{ore,energy}, price, tier (number | {race: n}), factions (null = shared | ['Y', ...]),
+// Part = { id, set, section, cost{ore,energy}, price, tier (number | {race: n}), factions (null = shared | ['mars', ...]),
 //          rtsHp, armor{physical,energy}, mass, hp (crew HP before race modifiers), capacity, speedModifier, turnSpeed, cooling,
 //          weapon: null | { id, type, rtsId, ratio, rangeRatio, dps }, unusedWeapons[], ownModel, modelFallback,
 //          [C83] abilities: [{ type, ... }] (RTS abilities, Crew units - normalizeAbilities), shieldArm: { rtsId } | null
@@ -135,11 +135,11 @@ export function mapWeaponType(w, mapping) {
 
 /** Sets / sections an RTS race owns exclusively: entries 'Set' (all sections) or 'Set:section' */
 function exclusiveOwners(races) {
-  const owners = new Map();    // 'Set' | 'Set:section' -> [race letters]
-  for (const [letter, race] of Object.entries(races ?? {})) {
+  const owners = new Map();    // 'Set' | 'Set:section' -> [race ids]
+  for (const [id, race] of Object.entries(races ?? {})) {
     for (const entry of race.exclusive?.partSets ?? []) {
       if (!owners.has(entry)) owners.set(entry, []);
-      owners.get(entry).push(letter);
+      owners.get(entry).push(id);
     }
   }
   return owners;
@@ -260,17 +260,17 @@ export function buildCatalog({ stats, loadout, balance, models = null }) {
 
   // factions
   const factions = {};
-  for (const [letter, race] of Object.entries(stats.races ?? {})) {
-    const mapped = L.factions?.[letter]?.model;
+  for (const [id, race] of Object.entries(stats.races ?? {})) {   // [FN1] id = planet id (earth, mars ...)
+    const mapped = L.factions?.[id]?.model;
     const model = mapped && (!modelTypes || modelTypes.has(mapped)) ? mapped : L.fallbackModel;
     // faction multipliers come from loadout.json only (Crew keeps its own copy, never race.modifiers of the RTS data)
-    const own = L.factions?.[letter]?.modifiers;
-    if (!own) warnings.push(`faction ${letter}: no modifiers in loadout.json (neutral 1 used)`);
-    factions[letter] = {
-      id: letter,
-      name: race.name ?? letter,
+    const own = L.factions?.[id]?.modifiers;
+    if (!own) warnings.push(`faction ${id}: no modifiers in loadout.json (neutral 1 used)`);
+    factions[id] = {
+      id,
+      name: race.name ?? id,
       model,
-      modelIsFallback: L.factions?.[letter]?.fallback === true || model !== mapped,   // drawn with another race's model
+      modelIsFallback: L.factions?.[id]?.fallback === true || model !== mapped,   // drawn with another race's model
       modifiers: { hp: 1, armor: 1, moveSpeed: 1, acceleration: 1, ...(own ?? {}) },
       neon: race.uiColor?.neon ?? '#ffffff',
       startArm: race.startArm ?? null,
@@ -410,7 +410,7 @@ export function weaponDps(def) {
   return Number.isFinite(def.damage) && def.fireInterval > 0 ? def.damage / def.fireInterval : 0;
 }
 
-/** Lowest tier at which any faction can buy the part (tier may be a number or a map per race letter) */
+/** Lowest tier at which any faction can buy the part (tier may be a number or a map per race id) */
 export function minTier(part, fallback = 1) {
   const t = part.tier;
   if (typeof t === 'number') return t;

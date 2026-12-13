@@ -70,6 +70,11 @@ export class HudCombat {
     });
 
     this.zoneLabel = el('div', 'smc-zone-label', cross, '');
+    // [C108] "shield raised" under the crosshair while a raised arm shield covers (hidden otherwise; always built: a team
+    // deathmatch respawn may bring a loadout with a shield arm)
+    this.shieldEl = el('div', 'smc-shield-up', cross, t('arena.hud.shieldUp'));
+    this.shieldEl.style.display = 'none';
+    this.shieldOn = false;
     this.partMsg = el('div', 'smc-partmsg', root, '');
     this.arcs = [];
     for (let i = 0; i < cfg.hitDirSlots; i++) {
@@ -349,6 +354,10 @@ export class HudCombat {
     }
 
     this.updateAux(p);   // [C85]
+    {   // [C108] raised shield covers (damage.js: from raisedCoverFrom of the raise)
+      const on = p.alive && p.shieldRaise >= this.sim.world.damage.raisedCoverFrom;
+      if (on !== this.shieldOn) { this.shieldOn = on; this.shieldEl.style.display = on ? '' : 'none'; }
+    }
     // [C85 fix, review defect 5] own howitzer shell in flight: "impact in {s} s" in whole AUX_HUD.impactStep steps
     if (this.impactTimer > 0) this.impactTimer = Math.max(0, this.impactTimer - dt);
     const ist = AUX_HUD.impactStep;

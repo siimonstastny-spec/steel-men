@@ -85,7 +85,10 @@ export class TouchControlsView {
     this.hintEnd = 0;
     this.shown = false;
     this.last = { joy: null, kx: 1e9, ky: 1e9, bx: 1e9, by: 1e9, sprint: null, fl: null, fr: null, c: null, p: null,
-      sa: null, sv: null };   // [C60] service offered / held
+      sa: null, sv: null,     // [C60] service offered / held
+      shL: null, shR: null };  // [C108] fire button of a shield arm (label = the shield)
+    this.fireText = [t('arena.touch.fireLeft'), t('arena.touch.fireRight')];
+    this.shieldText = t('arena.touch.shield');
     this.setVisible(false);
   }
 
@@ -184,6 +187,11 @@ export class TouchControlsView {
     }
     if (tv.fireLeft !== s.fl) { s.fl = tv.fireLeft; this.fireLeft.classList.toggle('smc-on', tv.fireLeft); }
     if (tv.fireRight !== s.fr) { s.fr = tv.fireRight; this.fireRight.classList.toggle('smc-on', tv.fireRight); }
+    if (tv.shieldArm) {   // [C108] a shield arm's fire button raises the shield while held: show it (DOM only on change)
+      const l = tv.shieldArm[0] === true, r = tv.shieldArm[1] === true;
+      if (l !== s.shL) { s.shL = l; this.fireLeft.textContent = l ? this.shieldText : this.fireText[0]; this.fireLeft.classList.toggle('smc-zone-shield', l); }
+      if (r !== s.shR) { s.shR = r; this.fireRight.textContent = r ? this.shieldText : this.fireText[1]; this.fireRight.classList.toggle('smc-zone-shield', r); }
+    }
     if (tv.center !== s.c) { s.c = tv.center; this.center.classList.toggle('smc-on', tv.center); }
     if (tv.pause !== s.p) { s.p = tv.pause; this.pause.classList.toggle('smc-on', tv.pause); }
     // [C60] service context button

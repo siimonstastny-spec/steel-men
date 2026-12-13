@@ -2,12 +2,12 @@
   "id": "TEST_K10_VORTEX", "map": "C_R06", "profile": "test",
   "titleKey": "mission.TEST_K10_VORTEX.title", "briefingKey": "mission.TEST_K10_VORTEX.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 400, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:v1", "tag": "victims" },
                  { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:p3", "tag": "bystanders" },
                  { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "safe" } ] },
-    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "dummy", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" } } ],
   "mechanics": {
     "vortex": { "cores": "m:v1", "mode": "path", "path": ["m:v1", "m:p3"], "form": 3, "rest": 6, "radius": 35, "speed": 8,

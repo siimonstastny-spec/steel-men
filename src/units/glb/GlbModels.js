@@ -19,6 +19,7 @@ import { glbEnabled, loadGlbManifest, glbManifest, glbEntry, loadGlbTemplate, re
 import { GlbUnitModel } from './GlbUnitModel.js';
 import { GlbStructureModel } from './GlbStructureModel.js';
 import { GlbCrewMember } from './GlbCrewMember.js';
+import { modelSuffix } from '../../data/FactionIds.js'; // [FN1] glbScale.json is keyed by the model suffix
 import { createProceduralUnit, hasProceduralUnit } from '../../procedural/units/UnitKit.js';
 import '../../procedural/units/index.js';   // registers the procedural units (reference sizes)
 import { createProceduralStructure, hasProceduralModel, loadBuildingStyles } from '../../procedural/registry.js';
@@ -305,7 +306,7 @@ export const glbScaleTable = () => [...scaleRows.values()];
 /** Scales measured so far in the data/glbScale.json shape (copy into the file to freeze them) */
 export function glbScales() {
   const out = { units: {}, structures: {}, crew: {} };
-  for (const r of scaleRows.values()) (out[r.kind][r.id] ??= {})[r.race] = Math.round(r.scale * 1000) / 1000;
+  for (const r of scaleRows.values()) (out[r.kind][r.id] ??= {})[modelSuffix(r.race)] = Math.round(r.scale * 1000) / 1000;
   return out;
 }
 

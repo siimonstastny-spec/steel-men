@@ -30,6 +30,8 @@ export const UPGRADE_LEVEL_MAX = 15;
 export const UPGRADE_BRANCHES_MAX = 4;
 /** EV.UPGRADE_DENIED.b: why a purchase was refused (HUD text: defense.upgrade.deny.<key>) */
 export const UPGRADE_DENY = Object.freeze({ LOCKED: 1, MAX: 2, POINTS: 3, ROUND: 4 });
+/** [C105] data upgrades.unlock: 'open' = every level open from the start (missing = unlocked by beaten bosses, C78) */
+export const UPGRADE_UNLOCK = Object.freeze({ OPEN: 'open' });
 
 const LEVEL_BITS = 4;
 const HELD_RELEASE = 255;   // held after a reset: a purchase needs the command's upgrade at 0 first (a stale press)
@@ -72,10 +74,13 @@ export function prepareUpgrades(raw) {
       if (!(1 + m.perLevel * maxLevel > 0)) throw new Error(`defense: upgrades.branches.${br.id}.${m.mod} reaches 0 at maxLevel`);
     }
   }
+  // [C105] unlock 'open' (Monster Hunter: no bosses) = every level open from the round start; the boss keys are not read
+  const open = raw.unlock === UPGRADE_UNLOCK.OPEN;
   return {
     branches,   // [{ id, index, mods: [{ mod, perLevel }], mod / perLevel = the first of mods }]
-    firstUnlockWave: Math.max(1, Math.floor(num(raw.firstUnlockWave, 'firstUnlockWave'))),
-    unlockEveryBoss: Math.floor(num(raw.unlockEveryBoss, 'unlockEveryBoss')),
+    open,
+    firstUnlockWave: open ? 1 : Math.max(1, Math.floor(num(raw.firstUnlockWave, 'firstUnlockWave'))),
+    unlockEveryBoss: open ? 0 : Math.floor(num(raw.unlockEveryBoss, 'unlockEveryBoss')),
     maxLevel,
     costBase: num(raw.cost?.base, 'cost.base'),
     costStep: num(raw.cost?.step, 'cost.step'),
@@ -106,7 +111,7 @@ export function resetUpgrades(sim) {
   const u = sim.upgrades;
   u.level.fill(0);
   u.held.fill(HELD_RELEASE);
-  u.unlocked = 0;
+  u.unlocked = u.def.open ? u.def.maxLevel : 0;   // [C105] unlock 'open': all of them from the start (no event)
   for (let i = 0; i < sim.mechs.length; i++) applyLevels(u, i, sim.mechs[i]);
 }
 
@@ -199,6 +204,7 @@ function beatenBossWaves(sim, first) {
 export function stepUpgrades(sim) {
   const u = sim.upgrades;
   const def = u.def;
+  if (def.open) return;   // [C105] everything open since the reset
   const open = Math.min(def.maxLevel, def.unlockEveryBoss * beatenBossWaves(sim, def.firstUnlockWave));
   if (open <= u.unlocked) return;
   const before = u.unlocked;

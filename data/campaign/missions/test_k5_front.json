@@ -2,12 +2,12 @@
   "id": "TEST_K5_FRONT", "map": "C_M05", "profile": "test",
   "titleKey": "mission.TEST_K5_FRONT.title", "briefingKey": "mission.TEST_K5_FRONT.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 400, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "west" },
                  { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:u1", "tag": "shaded" },
                  { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:n1", "tag": "east" } ] },
-    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "dummy", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" } } ],
   "mechanics": {
     "front": { "from": "west", "bands": 8, "bandSeconds": 5, "damage": 300, "pulse": 1, "shadeProtects": true, "shade": "m:u" }

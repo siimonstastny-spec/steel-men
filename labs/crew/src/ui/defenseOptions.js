@@ -21,13 +21,17 @@ export function defenseOptions(setup) {
  * Check boxes of the options (attribute data-defense-opt = key; `attr` other name for the lobby). readOnly: the options
  * that are on as a muted list (network client). deathWipe is disabled while building is off (it has nothing to wipe).
  */
-export function defenseOptionsHtml(opts, readOnly, attr = 'data-defense-opt') {
+export function defenseOptionsHtml(opts, readOnly, attr = 'data-defense-opt', hunter = false) {
+  // [C105] Monster Hunter: only the options of ARENA_MENU.hunterOptions (no building; respawn between waves is a rule),
+  // deathWipe is never greyed out there (points exist without building)
+  const keys = hunter ? DEFENSE_OPTION_ORDER.filter((k) => ARENA_MENU.hunterOptions.includes(k)) : DEFENSE_OPTION_ORDER;
+  const needsBuild = (k) => !hunter && k === 'defenseDeathWipe' && opts.defenseBuild !== true;
   if (readOnly) {
-    const on = DEFENSE_OPTION_ORDER.filter((k) => opts[k] === true && (k !== 'defenseDeathWipe' || opts.defenseBuild === true));
+    const on = keys.filter((k) => opts[k] === true && !needsBuild(k));
     return on.map((k) => `<p class="menu-muted">${t(`menu.defense.${k}.on`)}</p>`).join('');
   }
-  return DEFENSE_OPTION_ORDER.map((k) => {
-    const off = k === 'defenseDeathWipe' && opts.defenseBuild !== true;
+  return keys.map((k) => {
+    const off = needsBuild(k);
     // dimmed (menu.css has no style for a disabled row): the box alone greys out too faintly to see
     const dim = off ? ` aria-disabled="true" style="opacity:${ARENA_MENU.disabledOptionOpacity};cursor:not-allowed"` : '';
     return `<label class="setting-row check${off ? ' disabled' : ''}"${dim}><input type="checkbox" ${attr}="${k}"${opts[k] === true ? ' checked' : ''}${off ? ' disabled' : ''}><span>${t(`menu.defense.${k}`)}</span></label>`;

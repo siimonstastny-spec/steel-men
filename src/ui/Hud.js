@@ -15,7 +15,7 @@ import { HUD, HUD_V2, TEAMS, UI_SCALE, ECONOMY_ALERTS, KEYBINDINGS, FORMATION, S
 import { localTeam } from '../core/LocalPlayer.js';
 import { getSettings, onSettingsChange } from '../core/Profile.js';
 import { formatGameTime, gameSpeed, speedLabel } from '../game/GameSpeed.js';
-import { getStats } from '../data/Stats.js';
+import { getStats, raceName } from '../data/Stats.js';
 import { t, getLanguage } from '../i18n/i18n.js';
 import { keyLabel, TARGETED_ORDERS } from '../input/CommandInput.js';
 import { OptionGrid } from './OptionGrid.js';
@@ -712,7 +712,7 @@ export class Hud {
     const tip = this.el.tooltip;
     if (!wreck || !p || !this.pointerOnCanvas) { tip.hidden = true; return; }
     const w = wreckInfo(wreck);
-    this.#set(tip, `<b>${esc(w.name)}</b> · ${esc(w.set)} (${esc(w.race)})<br>${esc(t('wreck.hp', { hp: w.hp, max: w.maxHp }))}`);
+    this.#set(tip, `<b>${esc(w.name)}</b> · ${esc(wreck.part.fusionMaker ? t('part.fusionName', { set: w.set, maker: raceName(wreck.part.fusionMaker) }) : w.set)}${wreck.part.fusionMaker ? '' : ` (${esc(w.race)})`}<br>${esc(t('wreck.hp', { hp: w.hp, max: w.maxHp }))}`);
     tip.style.left = `${p.x + HUD.wreckTooltip.offsetX}px`;
     tip.style.top = `${p.y + HUD.wreckTooltip.offsetY}px`;
     tip.hidden = false;

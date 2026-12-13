@@ -116,8 +116,8 @@ export function prepareWeapon(w, R) {
 }
 
 /**
- * Body of a family for a race (model race of the script faction): bodies.<family> (race X) with races.<race>'s hull /
- * turret / muzzle over it, key by key; an unknown race (W, none) = the base. null = no such family. Setup only.
+ * Body of a family for a race (model race of the script faction): bodies.<family> (its base race, e.g. earth) with
+ * races.<race>'s hull / turret / muzzle over it, key by key; a race without an entry (e.g. mercury, none) = the base. null = no such family. Setup only.
  */
 export function vehicleBody(bodies, family, race) {
   const base = bodies?.[family];

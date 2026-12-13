@@ -28,18 +28,30 @@
 // a width spreads the bots holding it along a line across its facing (spreadOnPost). Leaving the defenders' bunker after
 // the lift needs no own code: the hangar walls are map obstacles, so the bot follows the mech grid (navDirection) out
 // through the doorway (its own team's light barrier lets it through), up the ramp to its post.
+// [C109] Monster Hunter knock-down (minimum; C110 fills it): a downed bot (mech.downed > 0) skips perceive / decide /
+// the leap dodge, targets the monster holding it (mech.pinnedBy, always in sight), aims at its weak spot nearest to the
+// cockpit (in its jaws) within ±pin.twist of the legs, its pitch command minus pin.lie (the sim adds the lie), and its
+// melee arms swing as soon as the monster is in reach (the throw-off). The other bots need nothing new: in Monster Hunter
+// the holder is the one monster, so their perceive targets it anyway.
+// [C110] Monster Hunter matches get HunterBrain (a subclass, src/ai/HunterBrain.js; createBrain picks it): the Hunter
+// branches here (leapDodge, the C105 ranges, no leash) are only the C107 / C109 minimum a DefenseBrain on a Hunter match
+// still plays - dev/hunter-checks.js measures it as "before". Changing shared code here changes HunterBrain too.
 
 import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
-import { createHit } from '../sim/raycast.js';
+import { createHit, weakSpotCenter } from '../sim/raycast.js';
+import { lieOf, twistLimit } from '../sim/mech.js';   // [C109] knocked down
 import { WEAPON_KIND } from '../sim/world.js';
 import { LOCK, lockWeapon } from '../sim/lock.js';
 import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs slot weapons
 import { activeBotCommand } from '../sim/activeAbilities.js';   // [C86] active abilities
+import { createShieldState, resetShieldState, hashShieldState, clearShieldTriggers, shieldBotCommand, inShieldFront }
+  from './shieldTactics.js';   // [C108] raised arm shield
 import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
 import { MONSTER_STATE, TARGET_CORE } from '../sim/monsters.js';
 import { distToBox, flowDistance } from '../sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../sim/collision.js';
+import { clampToIsland } from '../sim/barriers.js';   // [C107 review] leap dodge stays on the island
 import { DEFENSE_PHASE } from '../sim/defense.js';
 import { inServiceZone, needsRepair } from '../sim/service.js';
 import { detourPoint, lineOfSight, steer } from './navigation.js';
@@ -49,12 +61,17 @@ import { createMechReach, resetMechReach, fillMechReach, mechReached } from '../
 const EVEN = 1 / 3;   // even reactor split (energy.js)
 const EPS = 1e-6;
 const HALF = 0.5;     // orbit side coin flip
+const dodgeGoal = { x: 0, z: 0 };   // [C107] leapDodge scratch (clampToIsland)
+const _spot = { x: 0, y: 0, z: 0, r: 0 };   // [C109] weak spot scratch (weakSpotCenter)
 
 export class DefenseBrain {
   constructor(sim, mech) {
     this.mech = mech;
     this.cfg = sim.rules.ai;
-    this.dcfg = sim.rules.defense.ai;
+    // [C105] Monster Hunter (no building, sim.core null): ARENA_DEFENSE.hunter.ai replaces some keys (ranges for giants);
+    // no posts (the bot's start point is its 'post' between waves), no leash, no service - it hunts the wave's monster
+    this.hunter = !sim.core;
+    this.dcfg = this.hunter ? { ...sim.rules.defense.ai, ...sim.rules.defense.hunter.ai } : sim.rules.defense.ai;
     this.diff = sim.world.difficulty;
     const c = this.cfg;
     this.k = {
@@ -65,6 +82,7 @@ export class DefenseBrain {
     };
     this.rng = new Rng(0);
     this.hit = createHit();
+    this.shield = createShieldState();   // [C108] raised shield timing (shieldTactics.js)
     this.way = { x: 0, z: 0 };   // scratch: the point walked to this tick (goal or a detour corner)
     // block C74: bots never build, collect or repair, but walk round the players' structures: with a structure on the
     // straight way to the goal they follow their own field over the mech grid (structures.js navDirection); the
@@ -85,7 +103,8 @@ export class DefenseBrain {
     this.rng.seed((seedFrom(sim.seed) ^ Math.imul(m.index + 1, c.seedMix)) >>> 0);
     this.target = -1;          // monster pool slot
     this.targetId = 0;         // ... and its id (a reused slot is another monster)
-    this.hunt = -1;            // nothing in sight: the monster it goes looking for (slot) ...
+    resetShieldState(this.shield);   // [C108]
+    this.hunt = -1;           // nothing in sight: the monster it goes looking for (slot) ...
     this.huntId = 0;           // ... and its id
     this.visible = false;
     this.seeTime = 0;
@@ -128,6 +147,11 @@ export class DefenseBrain {
     const core = sim.core;
     const d = sim.defense;
     this.postMask = d.openMask;
+    if (!core) {   // [C105] Monster Hunter: its start point (no building, no portals)
+      this.postYaw = NaN;
+      this.postX = m.spawn.x; this.postZ = m.spawn.z;
+      return;
+    }
     const posts = sim.world.defense.guardPosts ?? [];
     if (posts.length > 0) {
       this.choosePost(sim, posts);
@@ -265,6 +289,7 @@ export class DefenseBrain {
     add(this.postX); add(this.postZ); add(this.postMask);
     add(this.gatePost); add(this.fallbackPost); add(this.postIndex); add(this.breach ? 1 : 0); add(this.breachHold);
     add(this.serviceGo ? 1 : 0);   // C60
+    hashShieldState(this.shield, this.mech, add);   // [C108] only a mech with a raisable shield
     if (this.reachVersion >= 0) { add(this.reachVersion); add(this.reach.ok ? 1 : 0); }   // C75 (QA C77): only with walls
   }
 
@@ -295,6 +320,7 @@ export class DefenseBrain {
     cmd.centerTorso = false;
     cmd.legsAlign = false;
     for (let i = 0; i < m.arms.length; i++) cmd[m.arms[i].mount.trigger] = false;
+    clearShieldTriggers(m, cmd);   // [C108] shield mounts without an arm too
     cmd.lockTarget = false;
     cmd.lockIndex = -1;
     cmd.service = false;
@@ -309,11 +335,16 @@ export class DefenseBrain {
       const o = sim.monsters.list[this.target];
       if (!o.alive || o.id !== this.targetId) { this.target = -1; this.visible = false; this.thinkTimer = 0; }
     }
+    const downed = m.downed > 0 && m.pinnedBy >= 0;   // [C109] knocked down: the holder is the target
     if (this.thinkTimer <= 0) {
       this.thinkTimer += this.cfg.thinkSeconds;
-      this.perceive(sim);
-      this.decide(sim);
+      if (!downed) {
+        this.perceive(sim);
+        this.decide(sim);
+      }
     }
+    if (downed) this.pinned(sim, dt);
+    else if (this.hunter) this.leapDodge(sim);   // [C107] out of a landing circle (every tick while a monster flies)
     const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
     this.updateTimers(dt);
     this.move(sim, cmd, t);
@@ -326,6 +357,91 @@ export class DefenseBrain {
     auxBotCommand(sim, m, cmd, seen);
     // [C86] active abilities on the monster in sight (charge / hop / jetpack leap); a Defense bot never flees (service)
     activeBotCommand(sim, m, cmd, seen, false);
+    // [C108] raise the shield while a monster's wind-up aims at this bot from in front
+    if (m.def.hasShieldRaise) shieldBotCommand(sim, m, cmd, this.shield, this.windupAtMe(sim), dt);
+  }
+
+  /**
+   * [C109] Knocked down: the monster holding the mech (pinnedBy) is the target, in sight (its jaws are over the cockpit);
+   * the reaction time runs on from 0 when it was not the target yet (seeTime + dt: no perceive while downed)
+   */
+  pinned(sim, dt) {
+    const m = this.mech;
+    const o = sim.monsters.list[m.pinnedBy];
+    if (!o || !o.alive) return;
+    if (this.target !== m.pinnedBy || this.targetId !== o.id) this.seeTime = 0;
+    else this.seeTime += dt;
+    this.target = m.pinnedBy;
+    this.targetId = o.id;
+    this.visible = true;
+    this.hunt = -1; this.huntId = 0;
+    const dx = o.x - m.x, dz = o.z - m.z;
+    this.targetDist = Math.sqrt(dx * dx + dz * dz);
+  }
+
+  /**
+   * [C109] Aim point of a knocked-down bot: the holder's weak spot nearest to the cockpit (in its jaws), into `_spot`;
+   * false = the monster's type has no weak spot (aim at its centre as usual)
+   */
+  pinSpot(sim, t) {
+    const def = sim.world.defense;
+    const type = def.types[t.type];
+    const spots = type?.weakSpots;
+    if (!spots || spots.length === 0) return false;
+    const m = this.mech;
+    const tier = def.tiers[t.tier];
+    const ey = sim.rules.mech.eyeHeight + m.alt;
+    let best = -1, bestD = Infinity;
+    for (let k = 0; k < spots.length; k++) {
+      weakSpotCenter(t, type, tier, k, _spot);
+      const dx = _spot.x - m.x, dy = _spot.y - ey, dz = _spot.z - m.z;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    weakSpotCenter(t, type, tier, best, _spot);
+    return true;
+  }
+
+  /** [C108] A living monster winds up an attack on this mech (MONSTER_STATE.WINDUP, strikeTarget) from in front of it */
+  windupAtMe(sim) {
+    const m = this.mech;
+    const list = sim.monsters.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (o.alive && o.state === MONSTER_STATE.WINDUP && o.strikeTarget === m.index && inShieldFront(sim, m, o.x, o.z)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * [C107] Monster Hunter, the minimum (C109 dodges properly): a bot within the landing circle of a monster in flight
+   * (state LEAP: the landing point leapEX / leapEZ, the attack's radius + mech radius + ai.leapDodgeMargin) takes a goal
+   * straight out of it, leapDodgeMargin beyond that edge (overrides decide's goal until the next decide). Deterministic.
+   */
+  leapDodge(sim) {
+    const m = this.mech;
+    const list = sim.monsters.list;
+    const types = sim.world.defense.types;
+    const margin = this.dcfg.leapDodgeMargin ?? 0;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive || o.state !== MONSTER_STATE.LEAP || o.atk < 0) continue;
+      const at = types[o.type]?.attacks?.[o.atk];
+      if (!at) continue;
+      // [C115] the landing circle by the monster's size (Monster Hunter waves.scale; 1 otherwise), as monsters.js land
+      const r = at.radius * (o.scale ?? 1) + sim.rules.mech.radius + margin;
+      let dx = m.x - o.leapEX, dz = m.z - o.leapEZ;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d >= r) continue;
+      if (d > EPS) { dx /= d; dz /= d; } else { dx = -Math.sin(m.legYaw); dz = -Math.cos(m.legYaw); }
+      // [C107 review] out of the circle, but never into the deep water (round island; no-op without water)
+      dodgeGoal.x = o.leapEX + dx * (r + margin);
+      dodgeGoal.z = o.leapEZ + dz * (r + margin);
+      clampToIsland(sim.world.arena, dodgeGoal, sim.rules.mech.radius);
+      this.goalX = dodgeGoal.x;
+      this.goalZ = dodgeGoal.z;
+      return;
+    }
   }
 
   // ------------------------------------------------------------------ C60 service at the building
@@ -457,7 +573,8 @@ export class DefenseBrain {
       }
       // threatens the building: goes for it, or strikes it right now (a monster chasing a mech hits it when next to it)
       // (C74 review D5: a monster going for / striking a structure is no threat to the building)
-      const onCore = ((o.target < 0 && o.structure < 0) || (o.state !== MONSTER_STATE.WALK && o.strikeTarget === TARGET_CORE))
+      const onCore = !!core   // [C105] no building in Monster Hunter
+        && ((o.target < 0 && o.structure < 0) || (o.state !== MONSTER_STATE.WALK && o.strikeTarget === TARGET_CORE))
         && distToBox(o.x, o.z, core) <= dc.coreThreatRadius;
       if (onCore && d < threatD) { threatD = d; threat = i; }
       if (d < anyD) { anyD = d; any = i; }
@@ -510,13 +627,16 @@ export class DefenseBrain {
     } else if (h && h.alive && h.id === this.huntId) {   // out of sight: walk to it (round the building), fight on sight
       gx = h.x; gz = h.z;
     }
-    // leash: never further than `leash` from the building (C36: postLeash from the arena guard post held)
-    const onPost = this.postIndex >= 0;
-    const ax = onPost ? this.postX : core.x, az = onPost ? this.postZ : core.z;
-    const leash = onPost ? dc.postLeash : dc.leash;
-    const cx = gx - ax, cz = gz - az;
-    const cl = Math.sqrt(cx * cx + cz * cz);
-    if (cl > leash) { gx = ax + (cx / cl) * leash; gz = az + (cz / cl) * leash; }
+    // leash: never further than `leash` from the building (C36: postLeash from the arena guard post held);
+    // [C105] Monster Hunter: no leash (the monster is the only thing to go for)
+    if (core) {
+      const onPost = this.postIndex >= 0;
+      const ax = onPost ? this.postX : core.x, az = onPost ? this.postZ : core.z;
+      const leash = onPost ? dc.postLeash : dc.leash;
+      const cx = gx - ax, cz = gz - az;
+      const cl = Math.sqrt(cx * cx + cz * cz);
+      if (cl > leash) { gx = ax + (cx / cl) * leash; gz = az + (cz / cl) * leash; }
+    }
     // a goal inside the building / a wall (backing off behind it): moved out to where the mech fits
     const p = this.way;
     p.x = gx; p.z = gz;
@@ -647,7 +767,14 @@ export class DefenseBrain {
   aim(sim, cmd, t, dt) {
     const m = this.mech;
     const def = m.def;
-    if (t && this.visible) {
+    const lie = lieOf(sim, m);   // [C109] knocked down: the sim adds it to the pitch command
+    if (t && this.visible && lie > 0 && this.pinSpot(sim, t)) {
+      // [C109] the weak spot in the jaws over the cockpit (the holder stands: no lead)
+      const dx = _spot.x - m.x, dz = _spot.z - m.z;
+      this.wantYaw = wrapAngle(yawOf(dx, dz) + this.errYaw);
+      this.wantPitch = Math.atan2(_spot.y - sim.rules.mech.eyeHeight - m.alt, Math.max(Math.sqrt(dx * dx + dz * dz), EPS))
+        + this.errPitch - lie;
+    } else if (t && this.visible) {
       let px = t.x, pz = t.z;
       const speed = this.shotSpeed();
       if (speed > 0 && this.diff.leadTarget > 0) {
@@ -667,7 +794,7 @@ export class DefenseBrain {
     }
     const rate = this.diff.aimRateShare * dt;
     this.aimYaw = approachAngle(this.aimYaw, this.wantYaw, def.twistRate * rate);
-    this.aimYaw = clampAngleAround(this.aimYaw, m.legYaw, def.twistMax);
+    this.aimYaw = clampAngleAround(this.aimYaw, m.legYaw, twistLimit(sim, m));   // [C109] ±pin.twist while downed
     this.aimPitch = approach(this.aimPitch, clamp(this.wantPitch, -def.pitchDown, def.pitchUp), def.pitchRate * rate);
     cmd.aimYaw = this.aimYaw;
     cmd.aimPitch = this.aimPitch;
@@ -693,12 +820,13 @@ export class DefenseBrain {
   /**
    * The torso is on the target (fire cone x fireConeShare). Pitch against the reachable pitch: a monster below the
    * mech's pitchDown counts as aimed at with the pitch at its limit (the shots still reach it from minRange on).
+   * [C109] Knocked down: the mech's pitch carries pin.lie on top of the command (wantPitch is the command).
    */
-  aimed() {
+  aimed(sim) {
     const m = this.mech;
     const cone = this.diff.fireCone * this.dcfg.fireConeShare;
     const want = clamp(this.wantPitch, -m.def.pitchDown, m.def.pitchUp);
-    return Math.abs(angleDiff(m.legYaw + m.twist, this.wantYaw)) <= cone && Math.abs(m.pitch - want) <= cone;
+    return Math.abs(angleDiff(m.legYaw + m.twist, this.wantYaw)) <= cone && Math.abs(m.pitch - lieOf(sim, m) - want) <= cone;
   }
 
   /** Lock-on weapons: a press with the crosshair on the target picks the monster nearest to it (lock.js) */
@@ -706,7 +834,7 @@ export class DefenseBrain {
     const m = this.mech;
     const lw = lockWeapon(m);
     if (!lw || !t || !this.visible || this.lockTimer > 0 || m.lockHeld || m.lockState !== LOCK.NONE) return;
-    if (this.seeTime < this.diff.reactionTime + this.diff.lockDelay || this.targetDist > lw.lockRange || !this.aimed()) return;
+    if (this.seeTime < this.diff.reactionTime + this.diff.lockDelay || this.targetDist > lw.lockRange || !this.aimed(sim)) return;
     cmd.lockTarget = true;
     cmd.lockIndex = -1;
     this.lockTimer = this.diff.lockRetrySeconds;
@@ -734,12 +862,12 @@ export class DefenseBrain {
     const m = this.mech;
     const d = this.diff;
     if (m.overheated) return;
-    const ready = t && this.visible && this.seeTime >= d.reactionTime && this.aimed();
+    const ready = t && this.visible && this.seeTime >= d.reactionTime && this.aimed(sim);
     const heatCap = sim.world.heat.max * d.heatStopShare;
     for (let i = 0; i < m.arms.length; i++) {
       const arm = m.arms[i];
       const w = arm.weapon;
-      if (!arm.alive || arm.reloadTimer > 0) continue;
+      if (!arm.alive || arm.reloadTimer > 0 || arm.mount.shieldRaise) continue;   // [C108] its trigger raises the shield
       if (w.kind === WEAPON_KIND.melee) {
         if (arm.swingHeld || arm.cooldown > 0 || !this.meleeInReach(sim, w)) continue;
       } else {

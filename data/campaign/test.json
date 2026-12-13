@@ -1,7 +1,7 @@
 {
   "id": "test",
   "debug": true,
-  "race": "W",
+  "race": "mercury",
   "order": 99,
   "titleKey": "campaign.test.title",
   "heroes": { "A": "ilja", "B": "mira" },

@@ -71,22 +71,23 @@ async function main() {
   try {
     // ---- migration ----
     section('Migration of an old profile');
+    // [FN1] an old profile keeps the old faction letters (X = earth, Y = mars): they are converted on load
     const oldSlot = { faction: 'X', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'Basic.arm', name: 'Old X' };
     const oldActive = { faction: 'Y', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'GattlingGun.arm', armR: 'Basic.arm' };
     loadRaw({ version: 1, settings: { language: 'cs' }, progress: {
       initialized: true, credits: 777, tier: 2, owned: ['Basic.legs', 'Basic.torso', 'Basic.arm', 'GattlingGun.arm'],
       missions: { first_steps: { done: true, plays: 2, wins: 1, bestSeconds: 40 } }, slots: [oldSlot, null, null], active: oldActive } });
     const m = getActivePilot();
-    check(m && m.name === PILOT_LIMITS.migratedName && m.faction === 'Y' && m.xp === 0 && Object.keys(m.skills).length === 0
-      && getPilots().active === 0 && getPilots().slots[1] === null, 'old progress -> pilot 1 (name, faction of the active loadout, xp 0)');
+    check(m && m.name === PILOT_LIMITS.migratedName && m.faction === 'mars' && m.xp === 0 && Object.keys(m.skills).length === 0
+      && getPilots().active === 0 && getPilots().slots[1] === null, 'old progress -> pilot 1 (name, faction of the active loadout - old letter Y = mars, xp 0)');
     check(getProgress().credits === 777 && getProgress().owned.includes('GattlingGun.arm'), 'credits and parts are kept');
     check(!('tier' in getProgress()) && !('missions' in getProgress()), '[C90] the old tier and missions are dropped');
-    check(getProgress().slots[0]?.faction === 'Y' && getProgress().slots[0]?.name === 'Old X', 'a saved loadout of another faction gets the pilot\'s faction');
+    check(getProgress().slots[0]?.faction === 'mars' && getProgress().slots[0]?.name === 'Old X', 'a saved loadout of another faction gets the pilot\'s faction');
     check(!('progress' in getProfile()), 'the old progress key is gone from the profile');
     updateProgress((p) => { ensureStarted(p, catalog); });
     check(stored()?.pilots && !('progress' in stored()), 'after the next save the storage holds pilots, no progress');
     const lr = updateProgress((p) => loadSlot(p, catalog, 0));
-    check(lr.ok && getProgress().active.faction === 'Y' && validateLoadout(catalog, getProgress().active, { owned: getProgress().owned }).ok,
+    check(lr.ok && getProgress().active.faction === 'mars' && validateLoadout(catalog, getProgress().active, { owned: getProgress().owned }).ok,
       'loading that saved loadout repairs it to the pilot\'s faction');
 
     loadRaw({ version: 1, settings: {}, progress: { initialized: false, credits: 0 } });
@@ -104,8 +105,8 @@ async function main() {
     check(getActivePilot() === null && getProgress().initialized === false, 'empty storage: no pilot, an unsaved new progress');
     updateProgress((p) => { p.credits = 99; });
     check(stored() === null || !stored().progress, 'progress without a pilot is never saved');
-    check(createPilot(0, { name: 'a', faction: 'X' }).code === 'name' && createPilot(0, { name: 'Alpha', faction: 'Q' }).code === 'faction'
-      && createPilot(5, { name: 'Alpha', faction: 'X' }).code === 'slot', 'createPilot refuses a bad name / unknown faction / slot');
+    check(createPilot(0, { name: 'a', faction: 'earth' }).code === 'name' && createPilot(0, { name: 'Alpha', faction: 'Q' }).code === 'faction'
+      && createPilot(5, { name: 'Alpha', faction: 'earth' }).code === 'slot', 'createPilot refuses a bad name / unknown faction / slot');
     let pilotEvents = 0;
     let progressEvents = 0;
     const offA = onPilotChange(() => { pilotEvents++; });

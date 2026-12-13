@@ -2,11 +2,11 @@
   "id": "TEST_K3B_CAPTURED", "map": "C_M01", "profile": "test",
   "titleKey": "mission.TEST_K3B_CAPTURED.title", "briefingKey": "mission.TEST_K3B_CAPTURED.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" },
                  { "unit": "crew", "n": 2, "at": "start" } ] },
-    { "id": "garrison", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+    { "id": "garrison", "race": "mercury", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
       "ai": { "mode": "script" },
       "place": [ { "entity": "terminal", "marker": "m:t1", "tag": "post" } ] } ],
   "relations": [ ["garrison", "*", "neutral"] ],

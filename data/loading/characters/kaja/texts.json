@@ -1,5 +1,5 @@
 {
-  "showIn": ["Y"],
+  "showIn": ["mars"],
   "lines": [
     { "kind": "joke", "cs": "Venušani nám říkají skládka. Na skládce aspoň něco roste. Na Venuši jen kyselá mlha.", "en": "The Venusians call us a dump. At least something grows on a dump. On Venus only the acid fog does." },
     { "kind": "joke", "cs": "Kolonisté přiletěli s papíry na naši půdu. Půda o tom neví.", "en": "The colonists flew in with papers for our soil. The soil was never told." },

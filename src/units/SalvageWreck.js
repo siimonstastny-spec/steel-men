@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { WRECK, MECH } from '../config.js';
 import { applyWreckFog } from './MechPart.js'; // [P2711] hidden in the fog of war like other foreign objects
+import { createSalvageWreckView } from './ProcMechVisual.js'; // [V2R-W2b] V2 legs / torso (display only)
 
 const _box = new THREE.Box3();
 const _a = new THREE.Vector3();
@@ -55,6 +56,8 @@ export class SalvageWreck {
     this.startQuat = this.object.quaternion.clone();
     this.endQuat = new THREE.Quaternion().setFromAxisAngle(_axis, tilt).multiply(this.startQuat);
     this.tiltTime = 0;
+    // [V2R-W2b] the V2 part of a mech drawn by V2 follows the (hidden) stand-in part – display only, null = stand-in drawn
+    this.procView = createSalvageWreckView(part, fromMech, world.scene);
   }
 
   /** Can be picked up (by the future builder unit) */
@@ -92,13 +95,24 @@ export class SalvageWreck {
   }
 
   /** Taken by a carrier – the caller owns the part from now on */
-  dispose() { this.collected = true; this.object.visible = true; }
+  dispose() {
+    this.collected = true;
+    this.object.visible = true;
+    this.#dropView();
+  }
+
+  // [V2R-W2b] the V2 part goes, the stand-in is drawn again wherever the part ends up (display only)
+  #dropView() {
+    this.procView?.dispose();
+    this.procView = null;
+  }
 
   #sink(dt, world) {
     if ((this.sinkTimer -= dt) > 0) return;
     this.object.position.y -= MECH.sinkSpeed * dt;
     if (this.object.position.y < world.heightAt(this.object.position.x, this.object.position.z) - MECH.sinkDepth) {
       this.removed = true;
+      this.#dropView();
     }
   }
 }

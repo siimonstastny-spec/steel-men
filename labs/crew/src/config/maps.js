@@ -253,7 +253,87 @@ export const MAP_SETTINGS = {
       },
     },
   },
+  acid_sea: {
+    // [C106] Isle (Monster Hunter, approved plan docs/maps/isle-proposal.html; user 2026-12-13: "Venuše s kyselým
+    // oceánem"): Venus under its yellow overcast, but a yellow-green acid haze over the open sea - the fog (= horizon)
+    // takes the sea's colour so the water fades into it without a seam; the fog starts later than in the city (Under
+    // the Veil) so a monster is seen rising ~170 m away. The water itself: MAP_WATER.
+    look: {
+      background: 0xa9a666, fogNear: 110, fogFar: 560,
+      hemiSky: 0xe6dca0, hemiGround: 0x5a5430, hemiIntensity: 1.45,
+    },
+    sky: sky(0xb4ab68, 0x9c8c50, 0.4, 0xfff0c0, 2.5, 0.3, 200, 0.2,
+      clouds(1.2, 0.26, 0.45, 0.8, 0.08, 0.2, 0xf0e2a2, 0x948650)),
+    ground: {
+      surfaces: {
+        // pale sulfur sand of the island (dunes only as the soil's fake relief; the beach ring is MAP_WATER)
+        sand: surface(0xb8a66e, 0x9a8a58, 0.6, 0.45, 0.2, 0.05, 0, 0, 0.15, 0.1,
+          soil(1, 0.35, 0.5, 0.9, 0.3, 0.6, 0.4, 0.1, 0xcab884, 0x6e6238, 0xd2c494)),
+      },
+    },
+  },
 };
+
+/**
+ * [C106] Water around a round island (src/view/WaterView.js; arena `shape: "circle"` + `water` - the radii come from the
+ * arena data, everything visual from here). ONE ring mesh from the beach to the horizon, one shared ShaderMaterial (no
+ * texture), transparent over the ground (the bottom shows through the shallows), fog like the rest of the map.
+ * Beach: the ring starts `beach` m inside shoreRadius at `beachLift` and rises to `level` at the shore (a wet sand
+ * slope); from the shore the surface lies at `level` (m over the simulation's ground y 0: the wading mech's feet are
+ * under it). Colours by the distance from the centre: sand -> shallow (shoreRadius) -> deep (from deepRadius, darker with
+ * the distance), foam lines at the shore and at the deep edge (where the mechs must stop). GRAPHICS.map.water = detail
+ * tier 0..2 (src/config/graphics.js): 0 flat colours + a slow tone ripple, 1 + ripple normals with the sun glint,
+ * 2 + vertex swell and broken foam. Times in s, lengths in m.
+ */
+export const MAP_WATER = Object.freeze({
+  level: 0.8,                  // water surface over the ground (m): ankles / knees of a 10 m mech
+  beach: 12,                   // wet sand band inside shoreRadius (m)
+  beachLift: 0.04,             // y of the ring's inner edge (just over the ground: no z-fighting with it)
+  outerRadius: 950,            // m (inside the arena camera's far plane, ARENA_VIEW cameraFar 1000)
+  // radii of the ring's vertex circles relative to the arena data: inner = shoreRadius - beach, then these offsets
+  // from shoreRadius / deepRadius (more rings where the colour changes), then the far rings (absolute m)
+  shoreRings: Object.freeze([-6, 0, 3, 8]),
+  deepRings: Object.freeze([-8, -3, 0, 3, 10, 30]),
+  farRings: Object.freeze([320, 520, 950]),
+  angularSegments: Object.freeze([64, 96, 128]),   // per detail tier 0, 1, 2
+  renderOrder: 2,              // after the opaque world (mechs wade through it)
+  colors: Object.freeze({
+    sand: 0xc9b67e, wetSand: 0x8c7d4c,
+    shallow: 0xa8b94e, deep: 0x4a5a20, far: 0x34401a,
+    foam: 0xf2ecb0, glint: 0xfff2c4,
+  }),
+  alpha: Object.freeze({ beach: 0.9, shallow: 0.55, deep: 0.9, far: 1 }),
+  beachFade: 4,                // m: the sand band fades in from the ring's inner edge (blends into the island's ground)
+  deepBlend: 6,                // m: shallow -> deep colour across the deep edge
+  farBlend: 160,               // m beyond deepRadius where the deep colour reaches `far`
+  opaqueFrom: 24,              // m beyond deepRadius from where the water is fully opaque (hides the ground's end)
+  foam: Object.freeze({ shoreWidth: 2.6, deepWidth: 2.2, strength: 0.75, pulse: 0.25, pulseSpeed: 0.7 }),
+  ripple: Object.freeze({ scale: 0.11, speed: 0.35, tone: 0.06 }),       // tier 0: tone ripple (1 / m, rad / s, share)
+  normal: Object.freeze({ scale: 0.23, speed: 0.6, strength: 0.35 }),    // tier 1+: ripple normals
+  glint: Object.freeze({ power: 60, strength: 0.55 }),                   // tier 1+: sun specular
+  swell: Object.freeze({ height: 0.18, length: 26, speed: 0.8 }),        // tier 2: vertex swell (m, m, rad / s)
+  foamNoise: Object.freeze({ scale: 0.35, speed: 0.5, cut: 0.45 }),      // tier 2: broken foam lines
+  // Ripple tone, ripple normals and broken foam are a SUM of these directional waves (QA C106: products of x / z sines
+  // tiled into a visible grid of white dashes seen from high up). Directions off the axes and not multiples of each
+  // other, wavelength ratios irrational-ish, so the pattern never lines up. angle deg from +X, scale x the base 1 / m,
+  // speed x the base rad / s, amp = share (sum ~1).
+  waves: Object.freeze([
+    Object.freeze({ angle: 17, scale: 1, speed: 1, amp: 0.4 }),
+    Object.freeze({ angle: 113, scale: 1.37, speed: -0.83, amp: 0.27 }),
+    Object.freeze({ angle: 236, scale: 0.61, speed: 0.71, amp: 0.2 }),
+    Object.freeze({ angle: 301, scale: 2.23, speed: 1.19, amp: 0.13 }),
+  ]),
+  // fade of every small detail (tone ripple, normals -> glint becomes one smooth sun reflection, foam noise) with the
+  // distance from the camera (m): near full detail, far flat - no tiling seen from far / high, no specular aliasing
+  detailFade: Object.freeze({ near: 45, far: 180 }),
+});
+
+/**
+ * [C106] Deep-water warning on the HUD (src/view/Hud.js): the own mech's centre within water.warnWidth of its boundary
+ * (deepRadius - mech radius) shows the alert strip `alert.deepWater` (class warning; HudAlerts keeps it while refreshed).
+ * View only: the simulation and the network do not know it.
+ */
+export const MAP_WATER_WARNING = Object.freeze({ alertId: 'deepWater', alertClass: 'warning' });
 
 /**
  * [C52] Procedural rocks of an asteroid (src/view/assets/MapRocks.js; arena `rocks: { seed, horizon, rifts }`, colours
@@ -475,4 +555,10 @@ export const MAP_TEST = {
   boundsTolerance: 0.5,        // catalog bounds vs the loaded GLB (m)
   passageMin: 11,              // free gap between two 'building' pieces (m)
   sight: { samples: 6, margin: 5, minHeight: 10 },   // zone-to-zone sight: n x n points, zone margin, blocking height
+  // [C106] round island (arena shape circle, docs/maps/isle-proposal.html): monsterRadius = estimated radius of the
+  // largest (3x mech) monster; passages between 'building' pieces and from a building to the deep water >= passageWidths
+  // x its width, around smaller pieces >= coverWidths x its width; the straight lane from every emerge point to the
+  // centre keeps the monster's radius clear of every piece (sampled every laneStep m); pieces stay landBeach m inside
+  // the shore (on dry land), coop spawns keep spawnClear m from every piece
+  island: { monsterRadius: 10.5, passageWidths: 3, coverWidths: 1, laneStep: 0.5, landBeach: 12, spawnClear: 4 },
 };

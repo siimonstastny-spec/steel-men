@@ -29,11 +29,14 @@ import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs sl
 import { activeBotCommand, botSees } from '../sim/activeAbilities.js';   // [C86] active abilities, cloaked enemies
 import { lineOfSight, steer, findCover } from './navigation.js';
 import { DefenseBrain } from './DefenseBrain.js';
+import { HunterBrain } from './HunterBrain.js';   // [C110] Monster Hunter bots
 import { groundAt } from '../sim/barriers.js';
 import { playerX, playerZ, playerDown } from '../sim/onFoot.js';   // [C94 review] allies follow the player on foot too
 import { prepareBunkerNav, bunkerOf, interiorAt, foreignZoneAt, inZone, exitAlong, exitAcross, pickExit, patrolPoint }
   from './bunkerNav.js';
 import { counterChoice, counterMemory, defRoleIds } from './botLoadout.js';
+import { createShieldState, resetShieldState, hashShieldState, clearShieldTriggers, shieldBotCommand, inShieldFront, threatens }
+  from './shieldTactics.js';   // [C108] raised arm shield
 import { mayTarget } from '../sim/sides.js';   // [C92] campaign sides (protected, neutral, offstage units)
 // [C95] campaign vehicles as targets: this.target >= VEHICLE_REF = vehicle (this.target - VEHICLE_REF), else a mech index
 import { targetBody, VEHICLE_REF } from '../sim/vehicles.js';
@@ -42,9 +45,13 @@ export const AI_STATE = Object.freeze({ IDLE: 0, SEARCH: 1, ENGAGE: 2, COVER: 3,
 const EVEN = 1 / 3;   // even reactor split (energy.js)
 
 
-/** Factory passed to ArenaSim ({ createBrain }); block C24: the Defense mode (match.coop) gets allied bots (DefenseBrain) */
+/**
+ * Factory passed to ArenaSim ({ createBrain }); block C24: the Defense mode (match.coop) gets allied bots (DefenseBrain);
+ * [C110] Monster Hunter (match.hunter) its own subclass (HunterBrain: Defense unchanged)
+ */
 export function createBrain(sim, mech) {
-  return sim.match.coop ? new DefenseBrain(sim, mech) : new MechBrain(sim, mech);
+  if (!sim.match.coop) return new MechBrain(sim, mech);
+  return sim.match.hunter === true ? new HunterBrain(sim, mech) : new DefenseBrain(sim, mech);
 }
 
 export class MechBrain {
@@ -82,6 +89,7 @@ export class MechBrain {
     this.killerHash = 0;        // running hash of the remembered killer roles (state hash)
     this.deathSeen = -1;
     this.patrol = { x: 0, z: 0 };
+    this.shield = createShieldState();   // [C108] raised shield timing (shieldTactics.js)
     this.reset(sim);
   }
 
@@ -142,6 +150,7 @@ export class MechBrain {
     this.lockTimer = 0;         // s until the next lock press may come (difficulty lockRetrySeconds, C8)
     this.missileTimer = 0;      // s until missiles may fire again (difficulty missilePause, C8)
     this.missileFiredTick = -1; // firedTick of the missile arm last seen (a change = a missile left)
+    resetShieldState(this.shield);   // [C108]
   }
 
   /** Shortest optimal range of the weapons still attached (a fist pulls it in), x the difficulty's share */
@@ -172,6 +181,7 @@ export class MechBrain {
     add(this.hasGoal ? 1 : 0); add(this.goalX); add(this.goalZ);
     add(this.errTargetYaw); add(this.errTargetPitch); add(this.targetDist); add(this.lockTimer);
     add(this.missileTimer); add(this.missileFiredTick);
+    hashShieldState(this.shield, this.mech, add);   // [C108] only a mech with a raisable shield
     if (this.nav) {   // [C69]
       add(this.exiting ? 1 : 0); add(this.exitIdx); add(this.exitTime); add(this.exitStuckTime);
       add(this.campTime); add(this.avoidZone); add(this.avoidTimer); add(this.forced ? 1 : 0);
@@ -186,6 +196,7 @@ export class MechBrain {
     const m = this.mech;
     cmd.centerTorso = false;
     for (let i = 0; i < m.arms.length; i++) cmd[m.arms[i].mount.trigger] = false;
+    clearShieldTriggers(m, cmd);   // [C108] shield mounts without an arm too
     cmd.lockTarget = false;
     cmd.lockIndex = -1;
     cmd.loadoutChoice = -1;
@@ -235,6 +246,12 @@ export class MechBrain {
     this.fire(sim, cmd, t, dt);
     // [C85] torso / legs slot weapons on the target in sight (stopsToFire: stands for it)
     const seen = t && this.visible && this.seeTime >= this.diff.reactionTime ? t : null;
+    // [C108] raise the shield against an enemy in front that aims / fires at it; down when retreating or running at it
+    if (m.def.hasShieldRaise) {
+      const want = seen !== null && this.state !== AI_STATE.RETREAT && !this.closingIn && !cmd.sprint
+        && inShieldFront(sim, m, seen.x, seen.z) && (this.target < VEHICLE_REF ? threatens(sim, seen, m) : true);   // a vehicle: in front is enough
+      shieldBotCommand(sim, m, cmd, this.shield, want, dt);
+    }
     auxBotCommand(sim, m, cmd, seen);
     // [C86] active abilities: charge / hop / jetpack at the target, jetpack away / cloak when retreating
     activeBotCommand(sim, m, cmd, seen, this.state === AI_STATE.RETREAT);
@@ -757,7 +774,7 @@ export class MechBrain {
     for (let i = 0; i < m.arms.length; i++) {
       const arm = m.arms[i];
       const w = arm.weapon;
-      if (!arm.alive || arm.reloadTimer > 0) continue;
+      if (!arm.alive || arm.reloadTimer > 0 || arm.mount.shieldRaise) continue;   // [C108] its trigger raises the shield
       if (w.kind === WEAPON_KIND.melee) {
         // a fresh press per swing, the target in reach (+ body radius, as stepMelee) and in the cone
         if (arm.swingHeld || arm.cooldown > 0 || dist > w.reach + sim.rules.mech.radius || front < w.meleeCos) continue;

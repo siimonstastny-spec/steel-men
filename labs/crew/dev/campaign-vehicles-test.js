@@ -319,26 +319,26 @@ async function main() {
     }
     const bodies = V.bodies;
     // [C102] a race with its own GLB has its own body; a race without one = the base (the base race's GLB)
-    const rx = vehicleBody(bodies, 'GunTank', 'X'), rz = vehicleBody(bodies, 'GunTank', 'Z'), rw = vehicleBody(bodies, 'GunTank', 'W');
+    const rx = vehicleBody(bodies, 'GunTank', 'earth'), rz = vehicleBody(bodies, 'GunTank', 'venus'), rw = vehicleBody(bodies, 'GunTank', 'mercury');
     check(rw === bodies.GunTank && rx === bodies.GunTank && rz === bodies.GunTank, 'GunTank (only GunTankX.glb): every race = the base');
-    const hz = vehicleBody(bodies, 'HoverTruck', 'Z'), hw = vehicleBody(bodies, 'HoverTruck', 'W');
-    check(hz.hull !== bodies.HoverTruck.hull && hw.hull !== bodies.HoverTruck.hull && hz.race === 'Z' && hw.model === 'hoverTruck',
-      'HoverTruck: races W / Z have their own body, model and race');
-    check(vehicleBody(bodies, 'HoverTruck', 'Y').turret === null, 'a race without its own turret keeps the base one (none)');
-    const ry = vehicleBody(bodies, 'RocketHeavyTank', 'Y');
-    check(ry.turret !== bodies.RocketHeavyTank.turret && ry.muzzle !== bodies.RocketHeavyTank.muzzle, 'RocketHeavyTank Y: own turret and muzzle');
-    const z = campaignSim({ ...convoyScript(), groups: [{ ...convoyScript().groups[0], faction: 'Z' }] });
+    const hz = vehicleBody(bodies, 'HoverTruck', 'venus'), hw = vehicleBody(bodies, 'HoverTruck', 'mercury');
+    check(hz.hull !== bodies.HoverTruck.hull && hw.hull !== bodies.HoverTruck.hull && hz.race === 'venus' && hw.model === 'hoverTruck',
+      'HoverTruck: races mercury / venus have their own body, model and race');
+    check(vehicleBody(bodies, 'HoverTruck', 'mars').turret === null, 'a race without its own turret keeps the base one (none)');
+    const ry = vehicleBody(bodies, 'RocketHeavyTank', 'mars');
+    check(ry.turret !== bodies.RocketHeavyTank.turret && ry.muzzle !== bodies.RocketHeavyTank.muzzle, 'RocketHeavyTank mars: own turret and muzzle');
+    const z = campaignSim({ ...convoyScript(), groups: [{ ...convoyScript().groups[0], faction: 'venus' }] });
     const [tz] = unitsOf(z, 'trucks');
-    check(near(tz.def.radius, vehicleRadius(V.types.hoverTruck, bodies, 'Z')) && !near(tz.def.radius, vehicleRadius(V.types.hoverTruck, bodies, 'X')),
-      'a Z truck gets the Z body', `${tz.def.radius.toFixed(2)} m`);
-    check(tz.def.model === 'hoverTruck' && tz.def.modelRace === 'Z', '[C102] a Z truck draws HoverTruckZ', `${tz.def.model} ${tz.def.modelRace}`);
+    check(near(tz.def.radius, vehicleRadius(V.types.hoverTruck, bodies, 'venus')) && !near(tz.def.radius, vehicleRadius(V.types.hoverTruck, bodies, 'earth')),
+      'a venus truck gets the venus body', `${tz.def.radius.toFixed(2)} m`);
+    check(tz.def.model === 'hoverTruck' && tz.def.modelRace === 'venus', '[C102] a venus truck draws HoverTruckZ', `${tz.def.model} ${tz.def.modelRace}`);
     const [tk] = unitsOf(z, 'tanks').length ? unitsOf(z, 'tanks') : [null];
-    if (tk) check(tk.def.modelRace === 'X', '[C102] a tank without a race GLB draws the base race', tk.def.modelRace);
+    if (tk) check(tk.def.modelRace === 'earth', '[C102] a tank without a race GLB draws the base race', tk.def.modelRace);
   }
 
   section('View: every vehicle type drawn as its GLB (VehiclesView, C102)');
   {
-    // every type in its base race, then the race variants (HoverTruck / DrillTruck W Y Z, RocketHeavyTank Y): two simulations,
+    // every type in its base race, then the race variants (HoverTruck / DrillTruck mercury mars venus, RocketHeavyTank mars): two simulations,
     // each within modes.campaign.maxVehicles
     const base = Object.entries(V.types).map(([id, t]) => [id, V.bodies[t.body].race]);
     const variants = Object.entries(V.types).flatMap(([id, t]) => Object.keys(V.bodies[t.body].races ?? {}).map((race) => [id, race]));

@@ -11,24 +11,24 @@
   },
   "groups": [
     { "id": "guard", "side": "allies", "effect": "allies", "count": 3, "spawn": "start",
-      "mech": { "faction": "X", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketArm.arm" },
+      "mech": { "faction": "earth", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketArm.arm" },
       "points": [{ "x": 58, "z": 112, "yawDeg": 0 }, { "x": 92, "z": 112, "yawDeg": 0 }, { "x": 75, "z": 122, "yawDeg": 0 }] },
     { "id": "waveA", "side": "enemies", "count": 2, "spawn": "trigger",
-      "mech": { "faction": "X", "mixed": true, "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "GattlingGun.arm" },
+      "mech": { "faction": "earth", "mixed": true, "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "GattlingGun.arm" },
       "points": [{ "x": 150, "z": -20, "yawDeg": 180 }, { "x": 160, "z": 0, "yawDeg": 180 }, { "x": 140, "z": -40, "yawDeg": 180 }] },
     { "id": "waveB", "side": "enemies", "count": 2, "spawn": "trigger",
-      "mech": { "faction": "X", "mixed": true, "legs": "Armor.legs", "torso": "Basic.torso", "armL": "HammerHand.arm", "armR": "RocketArm.arm" },
+      "mech": { "faction": "earth", "mixed": true, "legs": "Armor.legs", "torso": "Basic.torso", "armL": "HammerHand.arm", "armR": "RocketArm.arm" },
       "points": [{ "x": -150, "z": 115, "yawDeg": -90 }, { "x": -150, "z": 125, "yawDeg": -90 }, { "x": -160, "z": 108, "yawDeg": -90 }] },
     { "id": "noquota", "side": "enemies", "effect": "enemies", "if": "!calm", "count": 1, "spawn": "trigger",
-      "mech": { "faction": "X", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
+      "mech": { "faction": "earth", "mixed": true, "legs": "Basic.legs", "torso": "Basic.torso", "armL": "GattlingGun.arm", "armR": "HammerHand.arm" },
       "points": [{ "x": -130, "z": 160, "yawDeg": -90 }, { "x": -150, "z": 150, "yawDeg": -90 }, { "x": -120, "z": 170, "yawDeg": -90 }, { "x": -160, "z": 165, "yawDeg": -90 }] },
     { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
-      "mech": { "faction": "X", "mixed": true, "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "mech": { "faction": "earth", "mixed": true, "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
       "points": [{ "x": -150, "z": 135, "yawDeg": -90 }] },
     { "id": "kowacz", "side": "enemies", "character": "kowacz", "count": 1, "spawn": "trigger", "boss": true, "shield": 0.3,
       "retreat": { "hp": 0.35, "x": 140, "z": -140, "seconds": 9 },
       "parley": { "at": 0.35, "ejectAt": 0.2, "choice": "kowaczZ4" },
-      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "mech": { "faction": "earth", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
       "points": [{ "x": 110, "z": -48, "yawDeg": 180 }] }
   ],
   "objectives": [
@@ -39,7 +39,7 @@
   ],
   "triggers": [
     { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z4.hello" }] },
-    { "on": { "type": "time", "s": 7 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z4.merc" }] },
+    { "on": { "type": "time", "s": 16.5 }, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z4.merc" }] },
     { "on": { "type": "time", "s": 12 }, "do": [
       { "type": "spawn", "group": "waveA" },
       { "type": "radio", "speaker": "wendt", "key": "campaign.radio.z4.waveA" }] },
@@ -60,10 +60,10 @@
     { "on": { "type": "parley", "group": "kowacz" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.z4.plead" }] },
     { "on": { "type": "parley", "group": "kowacz", "outcome": "decide" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.z4.plead2" }] },
     { "on": { "type": "parley", "group": "kowacz", "outcome": "spared" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.z4.spared" }] },
-    { "on": { "type": "parley", "group": "kowacz", "outcome": "spared" }, "delay": 4, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z4.letGo" }] },
+    { "on": { "type": "parley", "group": "kowacz", "outcome": "spared" }, "delay": 4.5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z4.letGo" }] },
     { "on": { "type": "parley", "group": "kowacz", "outcome": "refused" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.z4.refused" }] },
     { "on": { "type": "parley", "group": "kowacz", "outcome": "ejected" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.z4.eject" }] },
-    { "on": { "type": "parley", "group": "kowacz", "outcome": "ejected" }, "delay": 3, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z4.mercEject" }] },
+    { "on": { "type": "parley", "group": "kowacz", "outcome": "ejected" }, "delay": 3.5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.z4.mercEject" }] },
     { "on": { "type": "objectiveStart", "objective": "report" }, "delay": 8, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.z4.done" }] }
   ]
 }

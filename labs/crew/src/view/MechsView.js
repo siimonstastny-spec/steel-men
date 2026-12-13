@@ -38,7 +38,7 @@
 // waits for the landing (holdsWreckBurst / emitLandings, ArenaView). isHover(mi) tells the audio to skip the steps.
 
 import * as THREE from 'three';
-import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
+import { approach, clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { TEAM } from '../sim/world.js';   // [C20] paint team in a free for all
 import { PHASE } from '../sim/ArenaSim.js';   // [C21] round over: no leg swing in place
 import { effectScale, animGraphics } from '../core/Graphics.js';
@@ -205,6 +205,18 @@ export class MechsView {
     this.sparkT = new Float32Array(n * 3);
     this.sidePart = ['armL', 'armR'].map((side) => this.modelPart.indexOf(side));
     this.brokenDroop = (cfg.brokenArmDroopDeg ?? 0) * DEG_TO_RAD;
+    this.shieldLift = -1;     // [C108] raised-shield pose (rad, data/animation.json shield.procedural.external), read lazily
+    this.shieldInward = 0;
+    this.shieldTwist = 0;   // [C108 QA 2] rotation.y of armL (armR mirrored)
+    this.shieldEase = 0;    // drawn raise = 1 - (1 - shieldUp)^p (0 = smoothstep)
+    this.shieldPosed = new Uint8Array(n * 2);   // [C108] per slot and side: the shield pose was applied last frame
+    // [C109] knocked down (Monster Hunter mech.downed): lies back by pin.external.tiltDeg, sinks by sinkM (data/animation.json
+    // pin, read lazily like the shield pose; -1 = not read yet), blended over blendSeconds per slot (0..1)
+    this.pinTilt = -1;
+    this.pinSink = 0;
+    this.pinBlend = 0;
+    this.pinShift = 0;   // [C109 QA] m: eyeHeight x pivotShare (forward slide x sin(lie))
+    this.downBlend = new Float32Array(n);
     // [C62] model key per slot (V2 parts of the mech's loadout; a bot without one: the faction's arm per weapon type) and
     // start loading exactly these (the library loads nothing else)
     this.loadoutParts = Array.isArray(models?.parts) ? models.parts : [];   // [C62] loadout parts per mech index (match balance)
@@ -360,6 +372,18 @@ export class MechsView {
       // [C71] + the arm set the model draws: attack clips by set (as RTS), else by weapon type
       created.setWeapons(l >= 0 ? m.arms[l].weapon?.type : null, r >= 0 ? m.arms[r].weapon?.type : null,
         armSetOf(model.mechType, 'armL'), armSetOf(model.mechType, 'armR'));
+      // [C108 clips] the shield arm's Raise / Hold / Lower clips (data shield.useClips; a missing clip = procedural pose)
+      const SH = lib.data?.shield;
+      if (SH?.useClips === true && m.def.hasShieldRaise) {
+        for (const mt of m.def.mounts) {
+          if (!mt.shieldRaise) continue;
+          const k = this.sidePart[0] === mt.part ? 0 : this.sidePart[1] === mt.part ? 1 : -1;
+          const side = k === 0 ? 'armL' : 'armR';
+          if (k >= 0 && !created.setShieldClips(side, SH.clips?.[side] ?? null)) {
+            console.warn(`[anim] mech ${this.slots[s]}: shield clips of ${side} missing, procedural shield pose`);
+          }
+        }
+      }
     } catch (err) {
       // an unexpected model tree / broken data must not throw every frame and stop the game loop
       console.warn(`[anim] mech ${this.slots[s]}: animator failed, fixed pose kept:`, err);
@@ -556,12 +580,13 @@ export class MechsView {
   }
 
   /** Pose, damage and flash of a slot's model (no allocation) */
-  poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt = 0, alpha = 1, speed = 0, liftY = 0) {
+  poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt = 0, alpha = 1, speed = 0, liftY = 0, lie = 0) {
     const c = this.cfg;
     const root = model.root;
     const live = m.alive || m.arriving > 0;   // [C67] a mech riding up its lift is whole (not a wreck)
     root.position.set(x, -c.fallSink * fall + liftY, z);
-    root.rotation.set(c.fallTiltDeg * DEG_TO_RAD * fall, legYaw, 0);
+    // [C109] + lying back (lie > 0, alive: no fall) about the mech's own sideways axis (root order YXZ)
+    root.rotation.set(c.fallTiltDeg * DEG_TO_RAD * fall + lie, legYaw, 0);
     const animator = this.animatorFor(s, model);
     if (animator) {
       model.setYaw(0, twist);   // legs / torso relative to the turned root; legs and arms come from the clips
@@ -569,6 +594,7 @@ export class MechsView {
       animator.setDead(!live);
       if (animator.hover) animator.hoverMotion(x, z, legYaw);
       this.airClip(animator, m, live);   // [C86] jetpack takeOff / fly / land clips of the ability data
+      if (m.def.hasShieldRaise) this.shieldClips(animator, m);   // [C108 clips] before the animator's update
       if (live || animator.hover) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
     } else {
       model.setPose(0, twist, this.armRaise + pitch, swing);   // [C2M] fixed pose until the animation library is loaded
@@ -580,6 +606,7 @@ export class MechsView {
         }
       }
     }
+    if (m.def.hasShieldRaise) this.shieldPose(model, s, m, !!animator);   // [C108] after the clips / the fixed pose
     const fBase = s * this.partCount;
     for (let pi = 0; pi < this.partCount; pi++) {
       const part = this.modelPart[pi];
@@ -590,6 +617,87 @@ export class MechsView {
       model.setFlash(part, live ? clamp(this.flash[fBase + pi] / c.flashSeconds, 0, 1) : 0);
     }
     model.setDamage('legs', live ? 0 : 1);   // the pelvis has no HP of its own: dark only on the wreck
+  }
+
+  /**
+   * [C109] Drawn knock-down blend 0..1 (smoothstep) of slot s: towards 1 while mech m is alive and downed (sim / snapshot
+   * mech.downed > 0), back to 0 after the release, over pin.external.blendSeconds (data/animation.json, read lazily; 0
+   * until it is loaded). No allocation.
+   */
+  downOf(s, m, dt) {
+    if (this.pinTilt < 0) {
+      const lib = getAnimLibrary();
+      if (!lib) return 0;
+      const P = lib.data?.pin?.external;
+      this.pinTilt = (Number.isFinite(P?.tiltDeg) ? P.tiltDeg : 0) * DEG_TO_RAD;
+      this.pinSink = Number.isFinite(P?.sinkM) ? P.sinkM : 0;
+      this.pinBlend = Number.isFinite(P?.blendSeconds) && P.blendSeconds > 0 ? P.blendSeconds : 0;
+      this.pinShift = (Number.isFinite(P?.pivotShare) ? P.pivotShare : 0) * this.sim.rules.mech.eyeHeight;
+    }
+    const want = m.alive && m.downed > 0 ? 1 : 0;
+    const b = this.pinBlend > 0 ? approach(this.downBlend[s], want, dt / this.pinBlend) : want;
+    this.downBlend[s] = b;
+    return b * b * (3 - 2 * b);
+  }
+
+  /**
+   * [C108 clips] Shield raise of mech m (mech.shieldUp per mount) -> the animator's shield layer of the sides that play
+   * the RTS clips (MechAnimator.setShieldClips succeeded at creation; data shield.useClips). Before animate(). No allocation.
+   */
+  shieldClips(animator, m) {
+    const mounts = m.def.mounts;
+    for (let i = 0; i < mounts.length; i++) {
+      const mt = mounts[i];
+      if (!mt.shieldRaise) continue;
+      const k = this.sidePart[0] === mt.part ? 0 : this.sidePart[1] === mt.part ? 1 : -1;
+      const side = k === 0 ? 'armL' : 'armR';
+      if (k >= 0 && animator.hasShieldClips(side)) animator.setShield(side, m.alive && m.shieldUp ? m.shieldUp[i] : 0);
+    }
+  }
+
+  /**
+   * [C108] Raised arm shield of mech m (sim / snapshot mech.shieldUp per mount): the shield arm's group goes up / forward
+   * by liftDeg and towards the body's middle by inwardDeg (x smoothstep of the raise; data/animation.json
+   * shield.procedural.external) - procedural until the RTS delivers ShieldRaise / ShieldHold clips. Absolute values: the
+   * animator may skip frames (far mechs), so nothing accumulates; shieldPosed[slot x 2 + side] marks the pose (undone once on lowering). No allocation.
+   */
+  shieldPose(model, s, m, animated) {
+    if (this.shieldLift < 0) {
+      const lib = getAnimLibrary();
+      if (!lib) return;   // the animation data is not loaded yet: arms as they are
+      const PR = lib.data?.shield?.procedural;
+      const P = PR?.external;
+      this.shieldLift = (Number.isFinite(P?.liftDeg) ? P.liftDeg : 0) * DEG_TO_RAD;
+      this.shieldInward = (Number.isFinite(P?.inwardDeg) ? P.inwardDeg : 0) * DEG_TO_RAD;
+      this.shieldTwist = (Number.isFinite(P?.twistDeg) ? P.twistDeg : 0) * DEG_TO_RAD;   // [C108 QA 2] armL; armR mirrored
+      this.shieldEase = Number.isFinite(PR?.easeOutPower) && PR.easeOutPower > 0 ? PR.easeOutPower : 0;   // 0 = smoothstep
+    }
+    const mounts = m.def.mounts;
+    for (let i = 0; i < mounts.length; i++) {
+      const mt = mounts[i];
+      if (!mt.shieldRaise) continue;
+      const k = this.sidePart[0] === mt.part ? 0 : this.sidePart[1] === mt.part ? 1 : -1;
+      if (k < 0) continue;
+      const an = animated ? this.animators[s] : null;
+      if (an && an.hasShieldClips(k === 0 ? 'armL' : 'armR')) continue;   // [C108 clips] the clips pose this arm
+      const g = k === 0 ? model.armL : model.armR;
+      const u = m.alive && m.shieldUp ? m.shieldUp[i] : 0;
+      const f = s * 2 + k;
+      if (u > 0) {
+        const r = this.shieldEase > 0 ? 1 - (1 - u) ** this.shieldEase : u * u * (3 - 2 * u);
+        g.rotation.x = this.shieldLift * r;
+        g.rotation.z = (k === 0 ? -1 : 1) * this.shieldInward * r;   // armL sits at model +x: towards -x is inwards
+        g.rotation.y = (k === 0 ? 1 : -1) * this.shieldTwist * r;    // [C108 QA 2] the shield flat before the chest
+        this.shieldPosed[f] = 1;
+      } else if (this.shieldPosed[f] === 1) {   // lowered this frame: undo the pose once
+        this.shieldPosed[f] = 0;
+        g.rotation.z = 0;
+        g.rotation.y = 0;   // nothing else turns the arm groups about y / z
+        // with the animator the clips own rotation.x again from the next update (a wreck keeps its last pose: hang it);
+        // the fixed pose (setPose / setArmRaise above, every frame) already set this frame's rotation.x
+        if (animated) g.rotation.x = 0;
+      }
+    }
   }
 
   /**
@@ -792,11 +900,17 @@ export class MechsView {
     }
     for (let s = 0; s < this.slots.length; s++) {
       const m = sim.mechs[this.slots[s]];
-      const x = lerp(m.prevX, m.x, alpha);
-      const z = lerp(m.prevZ, m.z, alpha);
       const legYaw = lerpAngle(m.prevLegYaw, m.legYaw, alpha);
       const twist = lerpAngle(m.prevTwist, m.twist, alpha);
-      const pitch = lerp(m.prevPitch, m.pitch, alpha);
+      // [C109] knocked down: the body lies back by `lie`, the arms aim at the sim pitch relative to it
+      const down = this.downOf(s, m, frozen ? 0 : dt);   // 0 until the animation data is read (pinTilt set)
+      const lie = down > 0 ? this.pinTilt * down : 0;
+      // [C109 QA] ... about its cockpit, not its feet: the model slides forward (under the monster) by the cockpit's
+      // back travel x pin.external.pivotShare, so the cockpit stays where the own camera / the hold distance put it
+      const shift = lie > 0 ? this.pinShift * Math.sin(lie) : 0;
+      const x = lerp(m.prevX, m.x, alpha) - Math.sin(legYaw) * shift;
+      const z = lerp(m.prevZ, m.z, alpha) - Math.cos(legYaw) * shift;
+      const pitch = lerp(m.prevPitch, m.pitch, alpha) - lie;
       let swing = 0;
       let fall = 0;
       // [C67] team deathmatch: not drawn before its first ride of the round (it waits below ground); while riding it rises
@@ -809,6 +923,7 @@ export class MechsView {
       // starts BUNKER_VIEW.shaftDepth under the floor (the shaft model of BunkerView)
       // [C86] + the height over the ground (a jump, a roof; activeAbilities.js mech.alt)
       const liftY = groundAt(sim.world.arena, x, z) + lerp(m.prevAlt, m.alt, alpha)
+        - this.pinSink * down   // [C109] lying: sunk by sinkM x the blend
         + (riding && !this.liftStopped ? -BUNKER_VIEW.shaftDepth * clamp(m.arriving / this.liftSeconds, 0, 1) : 0);
       // [C86] a jump / charge / fall moves the mech, not its legs: no steps
       const airborne = m.actMove !== ACT_MOVE.NONE || m.vy !== 0;
@@ -841,7 +956,7 @@ export class MechsView {
         // [C57] signed speed for the walk / run clips (side steps count; backwards plays the walk backwards)
         const moveSpeed = frozen || !m.alive || airborne ? 0 : (m.speed < 0 ? -1 : 1) * Math.hypot(m.speed, m.strafeSpeed);
         model.root.visible = true;   // [C67] shown again after hideSlot
-        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt, alpha, moveSpeed, liftY);
+        this.poseModel(model, s, m, x, z, legYaw, twist, pitch, swing, fall, dt, alpha, moveSpeed, liftY, lie);
         this.applyCloak(s, model, this.cloakDrawOf(m));   // [C86] after poseModel (it may have set damage materials)
         continue;
       }
@@ -850,6 +965,7 @@ export class MechsView {
       const root = _frames[FRAME.ROOT];
       root.makeRotationY(legYaw);
       if (fall > 0) root.multiply(_tmp.makeRotationX(c.fallTiltDeg * DEG_TO_RAD * fall));
+      if (lie > 0) root.multiply(_tmp.makeRotationX(lie));   // [C109] lying back
       root.setPosition(x, -c.fallSink * fall + liftY, z);
       _frames[FRAME.LEG_L].multiplyMatrices(root, pivotX(_tmp, swing, c.hipHeight));
       _frames[FRAME.LEG_R].multiplyMatrices(root, pivotX(_tmp, -swing, c.hipHeight));

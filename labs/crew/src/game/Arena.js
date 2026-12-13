@@ -85,6 +85,7 @@ import { ARENA_CSS } from '../view/arenaStyles.js';
 import { ModelLibrary } from '../view/assets/ModelLibrary.js';
 import { ArenaAudio } from '../audio/ArenaAudio.js';
 import { Announcer } from '../audio/Announcer.js';   // [C59] voice alerts + HUD alert strips / marks
+import { CampaignVoice } from '../audio/CampaignVoice.js';   // [C114] campaign dub (the radio / cutscene voice hook)
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
 import { pilotPortraitId } from '../portraits/html.js';   // [C87] the own pilot's portrait in the round results
@@ -102,12 +103,13 @@ import { getRenderSettings } from '../core/Graphics.js';
 import { OnFootControl } from '../input/onFootControl.js';   // [C94] campaign on foot: look / command of the pedestrian
 import { OnFootView } from '../view/OnFootView.js';           // [C94] its first-person camera, HUD down to the mission
 import { ON_FOOT_VIEW, ON_FOOT_INPUT, ON_FOOT_BOARDING } from '../config/onFoot.js';   // [C94] (re-export in src/config.js: coordinator)
-import { createCommand } from '../sim/mech.js';   // [C94 review] outroBoot: the board command of the over round
+import { createCommand, shieldMountOf } from '../sim/mech.js';   // [C94 review] outroBoot: the board command of the over round; [C108] shield arms (touch)
 
 const ARENA_SPECTATE = ARENA_VIEW.spectate;   // [C20] spectator camera / timing (src/config/arena.js)
 
 const BALANCE_URL = new URL('../../data/balance.json', import.meta.url);
 const DEFENSE_URL = new URL('../../data/defense.json', import.meta.url);   // [C24] read by the simulation as balance.defense
+const HUNTER_URL = new URL('../../data/hunter.json', import.meta.url);     // [C105] Monster Hunter: the same, match.hunter
 const MS = 1000;   // ms per second ([C9] fail-exit timer)
 
 /** A fresh seed per round (outside the simulation, which never touches crypto / Math.random) */
@@ -278,7 +280,8 @@ export async function mountArena({
       ({ balance, match } = withActivePilot(base, settings, progression));   // + the default mech's copy (C16)
       boot.step('sensors', 0.4);
       arenaData = await loadJson(arenaUrl(match.arena));
-      if (match.coop) balance = { ...balance, defense: await loadJson(DEFENSE_URL) };   // [C24] Defense: monsters, waves
+      // [C24] Defense: monsters, waves; [C105] Monster Hunter: data/hunter.json in its place (same schema)
+      if (match.coop) balance = { ...balance, defense: await loadJson(match.hunter ? HUNTER_URL : DEFENSE_URL) };
       boot.step('sensors', 0.8);
     }
     botNameList = await loadBotNames();   // [C67] bot call signs ([] on failure: numbered bots)
@@ -469,7 +472,7 @@ export async function mountArena({
   // pending / flying the boot holds its shutter and a single player match waits (the network match runs on).
   let intro = null;
   let introPending = false;   // [C79] wanted, waits for the boot's READY (everything loaded)
-  const introHolds = () => introPending || intro !== null || cutscenePending || cutsceneFrame !== null;   // [C92] + a cutscene
+  const introHolds = () => introPending || intro !== null || cutscenePending || introVoiceWait || cutsceneFrame !== null;   // [C92] + a cutscene, [C114] its voice
   let ownReady = false;      // [C79] the own 'ready' of the first countdown (sent in every command until wave 1)
   let ownDef = sim.player.def;   // [C67 QA] own loadout the cockpit shows (a respawn in another one rebuilds it)
   // [C92] campaign mission (single player only): C93's radio (null = the mission HUD's subtitles), the cutscene playing now
@@ -477,9 +480,12 @@ export async function mountArena({
   const campaign = !isNet && sim.campaign ? sim.campaign : null;
   const campaignData = campaign ? campaignNow() : null;
   let missionRadio = null;
+  let campaignVoice = null;   // [C114] the dub player of the mission and its cutscenes (installed as the voice hook)
   let cutsceneFrame = null;
   let cutscenePlayer = null;
   let cutscenePending = false;
+  let introVoiceWait = false;   // [C114 QA] the intro cutscene waits for its voice files (CAMPAIGN_VOICE.readyTimeoutSec at most)
+  let introWaitSeq = 0;         // bumped by stopCutscene: a stale wait does not start the intro
   // [C94] on foot (campaign: condition onFoot, script exitMech / board): the pedestrian's look + command, its camera;
   // footOn = the view shows the pedestrian now (follows sim.onFoot.active: syncOnFoot); boardTimer = outro boarding hold
   const footCtl = campaign ? new OnFootControl(ON_FOOT_INPUT) : null;
@@ -569,11 +575,18 @@ export async function mountArena({
     view.setRearColor(hud.lookColor);
     view.setRearView(controls.rearView === true, { root: hud.root, t: tr });
     // [C59] announcer: voice through the arena's ArenaAudio, strips / marks on the HUD (options: settings.audio)
-    announcer = new Announcer({ audio, onShow: (id, cls, banner) => hud.alerts.show(id, cls, banner) });
+    // [C114] an announcement ducks a running campaign line (announcer first)
+    announcer = new Announcer({ audio, onShow: (id, cls, banner) => { hud.alerts.show(id, cls, banner); campaignVoice?.onAnnounce(); } });
     hud.alerts.setSource(announcer);
     hud.alerts.setOptions(settings?.audio);
     // [C92] campaign: the radio window of C93 (lines of the mission script); none = subtitles in the mission HUD
     if (campaign) missionRadio = createMissionRadio({ root, t: tr, missionId: campaign.plan.mission, save: getCampaign(), data: campaignData });
+    // [C114] campaign dub: the voices of the mission's radio and its cutscenes (files of these folders fetched now)
+    if (campaign) {
+      campaignVoice = new CampaignVoice({ audio }).install();
+      // [C114 QA] fetched in this order: the intro first (it plays first; startMissionIntro waits for it)
+      campaignVoice.preload([campaign.plan.cutscenes.intro, campaign.plan.mission, campaign.plan.cutscenes.outro]);
+    }
     overlay = new PauseOverlay(root, tr, ARENA_HUD, {
       onResume: () => resume(),
       onRestart: () => restart(),
@@ -593,7 +606,7 @@ export async function mountArena({
     resize();
   } catch (err) {
     // a half-built arena must not leave listeners (window / document) or layers behind
-    for (const part of [footView, missionRadio, respawn, settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer, [C67] respawn
+    for (const part of [footView, missionRadio, campaignVoice, respawn,settingsLayer, overlay, touchView, hud, announcer, view, input, bootView, boot, library, driver]) {   // [C59] announcer, [C67] respawn
       try { part?.dispose(); } catch (e) { console.error('[crew] arena cleanup failed', e); }
     }
     audio?.setSteplessCheck?.(null);   // [C84]
@@ -698,7 +711,7 @@ export async function mountArena({
     input.exitPointerLock();
     setRegulationActive(false);
     overlay.showPause({ canRestart, ...(sim.defense ? { scoreboard: scoreboard(), defense: defenseInfo() } : null) });   // [C26]
-    if (!isNet) audio.pause();   // network: the match goes on, so do its sounds
+    if (!isNet) { audio.pause(); campaignVoice?.setPaused(true); }   // network: the match goes on, so do its sounds; [C114 QA] dub
     needsDraw = true;
   }
 
@@ -714,6 +727,7 @@ export async function mountArena({
     rec?.resume();   // [TM2]
     overlay.hide();
     audio.resume();               // in a click / key handler: the browser lets the suspended context start
+    campaignVoice?.setPaused(false);   // [C114 QA]
     input.setEnabled(true);
     input.requestPointerLock();   // called from a click / key handler: allowed as a user gesture (may still be refused)
     frameGate.reset();
@@ -755,6 +769,7 @@ export async function mountArena({
     announcer.setLive(false);   // [C59] no "Engage." behind the shutter (on again in onBooted)
     audio.reset();
     audio.resume();
+    campaignVoice?.setPaused(false);   // [C114 QA] restart from the pause card
     audio.unlock();
     settingsLayer.close();   // [C11]
     overlay.hide();
@@ -929,7 +944,7 @@ export async function mountArena({
     input.setEnabled(false);
     input.exitPointerLock();
     setRegulationActive(false);
-    if (paused) audio.resume();   // [C11] Exit from the pause card (a click: the browser lets the sound start): the power-down is heard
+    if (paused) { audio.resume(); campaignVoice?.setPaused(false); }   // [C11] Exit from the pause card (a click: the browser lets the sound start): the power-down is heard
     boot.shutdown('exit').then(() => { if (!disposed) onExit?.(result); });
   }
 
@@ -1007,7 +1022,8 @@ export async function mountArena({
       monsterXp: s.monsterXp ?? 0, monsterCredits: s.monsterCredits ?? 0,
       damage: Math.round(s.monsterDamage ?? 0), deaths: s.deaths ?? 0,
       meleeKills: s.monsterKillsMelee ?? 0,   // [C33] kills with a melee weapon (a network client: from the snapshot, v10)
-      rewards: balance.defense?.rewards ?? null,
+      rewards: balance.defense?.rewards ?? null,   // [C105] Monster Hunter: data/hunter.json rewards (loaded as balance.defense)
+      hunter: match.hunter === true,   // [C105] Monster Hunter: own wave record (src/progression/hunter.js)
       // [C76] building: points earned / spent this round, own structures finished (null outside building)
       ...(buildCtl ? {
         pointsEarned: pointsEarnedOf(sim.playerIndex) ?? 0,
@@ -1068,9 +1084,10 @@ export async function mountArena({
    */
   function defenseInfo() {
     if (!sim.defense) return null;
-    if (!buildCtl) return { wave: sim.defense.wave };
+    const hunter = match.hunter === true;   // [C105 QA] Monster Hunter: the end card's own title (PauseOverlay)
+    if (!buildCtl) return { wave: sim.defense.wave, hunter };
     const me = sim.playerIndex;
-    return { wave: sim.defense.wave, build: { earned: pointsEarnedOf(me) ?? 0,
+    return { wave: sim.defense.wave, hunter, build: { earned: pointsEarnedOf(me) ?? 0,
       spent: Math.round(sim.defense.pointsSpent?.[me] ?? 0), upgrades: Math.round(upgCtl?.stats.spent ?? 0),
       structures: buildCtl.stats.built } };
   }
@@ -1262,6 +1279,8 @@ export async function mountArena({
   /** [C92] Stops a cutscene still playing (restart, dispose): its promise resolves as skipped */
   function stopCutscene() {
     cutscenePending = false;
+    introVoiceWait = false;   // [C114 QA] an intro still waiting for its voice is dropped (introWaitSeq)
+    introWaitSeq++;
     const p = cutscenePlayer;
     cutscenePlayer = null;
     try { p?.dispose(); } catch (err) { console.warn('[crew] cutscene stop failed', err); }
@@ -1272,7 +1291,16 @@ export async function mountArena({
   /** [C92] The boot is READY (shutter held): the mission's intro cutscene, then the shutter opens */
   function startMissionIntro() {
     cutscenePending = false;
-    runCutscene(campaign.plan.cutscenes.intro).then(() => { if (!disposed) boot.holdOpening(liftStart); });
+    const id = campaign.plan.cutscenes.intro;
+    // [C114 QA] its voice first (the first line would start late and be cut off), with a time limit; the shutter stays held
+    introVoiceWait = true;
+    const seq = ++introWaitSeq;
+    const voiceReady = campaignVoice ? campaignVoice.whenReady(id) : Promise.resolve();
+    voiceReady.then(() => {
+      if (disposed || seq !== introWaitSeq) return null;   // stopped / restarted meanwhile
+      introVoiceWait = false;
+      return runCutscene(id).then(() => { if (!disposed) boot.holdOpening(liftStart); });
+    });
   }
 
   // command of one tick (bound once: no closure per frame)
@@ -1286,16 +1314,17 @@ export async function mountArena({
     controller.fillCommand(c, input.actions, input.fireLeftForTick(), input.fireRightForTick(), input.lockPressedForTick());
     c.ability1 = input.abilityForTick(0);   // [C85] torso / legs slot (Q / E; held or pressed since the last tick)
     c.ability2 = input.abilityForTick(1);
+    c.shieldBash = input.shieldBashForTick();   // [C108] prepared action, no default key (the shield itself rides the arm's trigger)
     input.consumeTick();
     if (buildCtl) {   // [C76] the held build op (BuildControl.fill); an open bar keeps fire / lock out of the command
       buildCtl.fill(c);
-      if (buildCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; }
+      if (buildCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; c.shieldBash = false; }
     }
     if (upgCtl) {     // [C78] the held purchase; the open upgrade tab keeps fire / lock out of the command too
       upgCtl.fill(c);
-      if (upgCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; }
+      if (upgCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; c.shieldBash = false; }
     }
-    if (campaign && parleyHoldsFire(sim)) { c.fireLeft = false; c.fireRight = false; c.ability1 = false; c.ability2 = false; }   // [C98 parley] a rival begs: no shot
+    if (campaign && parleyHoldsFire(sim)) { c.fireLeft = false; c.fireRight = false; c.ability1 = false; c.ability2 = false; c.shieldBash = false; }   // [C98 parley] a rival begs: no shot
     c.ready = ownReady;   // [C79] a level, not an edge: a lost packet cannot lose it (the simulation latches it)
     rec?.command(c);   // [TM2] the command exactly as the simulation gets it (single player / client)
   }
@@ -1481,6 +1510,9 @@ export async function mountArena({
     // [C85] torso / legs slot touch buttons while the own mech's definition has something in the slot
     input.touch.setAuxButtons(!footOn && auxWeaponOf(sim.player, 0) !== null, !footOn && auxWeaponOf(sim.player, 1) !== null);   // [C94] none on foot
     hud.combat?.setAuxKeys(input.touchActive ? '' : auxKeys[0], input.touchActive ? '' : auxKeys[1]);   // [C85 fix]
+    // [C108] fire buttons of shield arms show the shield (the button raises it while held); none on foot
+    input.touch.setShieldArms(!footOn && shieldMountOf(sim.player.def, 'fireLeft') >= 0,
+      !footOn && shieldMountOf(sim.player.def, 'fireRight') >= 0);
     // [C60] Defense service: touch context button while the HUD offers it; key label in the prompt (touch: none)
     if (hud.defense) {
       input.touch.setServiceButton(hud.defense.serviceButton === true);
@@ -1506,7 +1538,8 @@ export async function mountArena({
   // [C79] intro flyover (Defense map, settings: always / first time on the map / never): the boot shutter stays held
   // until everything is loaded (READY), then the flyover plays instead of the shutter; its end gives the picture back
   // to the closed shutter (and the [C75] lift ride behind it). Only the first round of a mount, a restart goes straight.
-  if (sim.defense && view?.introAvailable && introWanted(match.arena)) {
+  // [C105] not in Monster Hunter (the flyover follows the Defense portals / building)
+  if (sim.defense && !match.hunter && view?.introAvailable && introWanted(match.arena)) {
     introPending = true;
     boot.holdOpening(true);
   }
@@ -1567,6 +1600,8 @@ export async function mountArena({
     cutsceneFrame = null;
     missionRadio?.dispose();   // [C92]
     missionRadio = null;
+    campaignVoice?.dispose();  // [C114] stops the line, uninstalls the hook
+    campaignVoice = null;
     clearTimeout(boardTimer);   // [C94]
     footView?.dispose();        // [C94] its style + the root's class
     footView = null;

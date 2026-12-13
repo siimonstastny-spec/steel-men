@@ -2,23 +2,24 @@
 // Pure and deterministic (no I/O): the same raw data gives the same catalog on every machine.
 //
 //   const cat = buildCosmeticCatalog(raw, { factionIds: catalog.factionIds });
-//   getCosmetic(cat, 'bunny_ears')            // { id, slot, model, placeholder, factions: null | ['X'], price: { currency, amount }, tags }
-//   cosmeticFitsFaction(item, 'Y')            // factions null = every faction
-//   cosmeticsFor(cat, { slot: 'head', faction: 'Y' })
+//   getCosmetic(cat, 'bunny_ears')            // { id, slot, model, placeholder, factions: null | ['earth'], price: { currency, amount }, tags }
+//   cosmeticFitsFaction(item, 'mars')         // factions null = every faction
+//   cosmeticsFor(cat, { slot: 'head', faction: 'mars' })
 //   cosmeticFit(cat, 'earth', 'head')         // { offset: [x, y, z], scale, rotation: [x, y, z] } (defaults filled in)
 //   [C63] cosmeticVariant(item, 'mars')       // { model, kind, replaces, emissive, modelSet } of the mech model type or null
 //
 // [C63] An item may have `variants` per mech model type (data/models.json mechTypes id: earth, venus, mars, mercury), each
 // with its own model (a skin shell made on that type's head). kind: 'mount' (default: a piece on a mount point, fit per type)
 // | 'shell' (a GLB in the coordinates of the torso file, drawn as it is) | 'replace' (a shell that hides the torso meshes named
-// in `replaces`). With opts.factionModels (faction letter -> model type) a faction whose type has no variant is dropped
+// in `replaces`). With opts.factionModels (faction id -> model type) a faction whose type has no variant is dropped
 // from the item's factions, so the shop / workshop never offer it there.
 import { COSMETIC_CURRENCIES, COSMETIC_CURRENCY, COSMETIC_FIT_DEFAULT, COSMETIC_KINDS, COSMETIC_LIMITS } from '../config/cosmetics.js';
 import { validCosmeticId, validCosmeticSlot } from './shape.js';
+import { PROGRESS_LIMITS } from '../config/loadout.js';   // [FN1] shape of a faction id
 
 const L = COSMETIC_LIMITS;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const FACTION_RE = /^[A-Z]$/;
+const FACTION_RE = PROGRESS_LIMITS.factionPattern;   // [FN1] planet ids of the data (earth, mars ...), checked against factionIds
 const MODEL_RE = /^[A-Za-z0-9_\-/.]+\.(glb|gltf)$/;
 const PLACEHOLDER_RE = /^[A-Za-z0-9_]{1,32}$/;
 const TAG_RE = /^[a-z0-9_-]{1,24}$/;
@@ -60,8 +61,8 @@ export const emptyCosmeticCatalog = () => ({ slots: [], items: {}, list: [], fit
 
 /**
  * @param {object} raw  parsed data/cosmetics.json
- * @param {{ factionIds?: string[], factionModels?: object }} [opts]  known faction letters: an item listing only unknown
- *   factions is dropped; [C63] factionModels = { letter: model type }: an item with variants keeps only the factions whose
+ * @param {{ factionIds?: string[], factionModels?: object }} [opts]  known faction ids: an item listing only unknown
+ *   factions is dropped; [C63] factionModels = { faction id: model type }: an item with variants keeps only the factions whose
  *   model type has a variant
  * @returns {{ slots: string[], items: object, list: object[], fit: object, problems: string[] }}
  */

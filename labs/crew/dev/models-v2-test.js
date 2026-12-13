@@ -134,7 +134,7 @@ async function main() {
   check(byW.armL === '@rapid' && byW.armR === null && byW.legs === null, 'no loadout: arms per weapon type');
   check(modelPartsFor({ armL: 'Shield.arm' }, 'rapid', 'melee').armL === 'Shield.arm', 'loadout parts win over weapon types');
   // the loadout code writes them (src/loadout/convert.js), the views read them from the match balance
-  const kit = startKit(catalog, 'Z')?.loadout;
+  const kit = startKit(catalog, 'venus')?.loadout;
   const conv = kit ? loadoutToMech(catalog, kit) : null;
   check(!!conv?.mech.modelLoadout && conv.mech.modelLoadout.torso === kit.torso, 'loadoutToMech writes modelLoadout', conv ? '' : 'no start kit');
   check(weaponArmPart('rapid') === '@rapid' && weaponArmPart(null) === null, 'weapon-type arm part');

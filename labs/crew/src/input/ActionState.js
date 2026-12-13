@@ -39,6 +39,11 @@ export class ActionState {
     this.ability2 = false;
     this.ability1Pressed = false;
     this.ability2Pressed = false;
+    // [C108] shield bash (physical shield arm): held + pressed since the last tick. No source has a default binding
+    // (KEYBINDINGS / gamepad / touch: assign it in Settings); raising the shield needs nothing here - it is the shield
+    // arm's own fire button (the simulation reads that trigger as "shield up": src/sim/mech.js stepShieldRaise)
+    this.shieldBash = false;
+    this.shieldBashPressed = false;
     // [C76] building (Defense with structures). Edges (one frame, endFrame clears them) and two held states; what they
     // do depends on the build bar (BuildControl in view/BuildPreview.js), the sources never know it:
     //   buildMenu      edge  open / close the build bar (key, LB, touch toggle)

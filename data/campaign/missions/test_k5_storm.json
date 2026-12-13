@@ -2,10 +2,10 @@
   "id": "TEST_K5_STORM", "map": "C_M05", "profile": "test",
   "titleKey": "mission.TEST_K5_STORM.title", "briefingKey": "mission.TEST_K5_STORM.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 400, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
-    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "dummy", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" } } ],
   "mechanics": {
     "storm": { "period": 30, "warn": 5, "duration": 10, "sightMul": 0.4 }

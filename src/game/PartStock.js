@@ -3,8 +3,11 @@
 // (RobotPartFactory) fills and the assembly bay (RobotAssemblyBay) takes from. One stock lives in
 // world.economy.parts. Parts are counted by model path; an arm is universal: left and right models of one type share one stock entry.
 // Only the simulation changes the stock (Production.js, Repair.js); the UI reads it.
-import { partStats, canProduce, tierLocked, withModelRaceParts, withDataParts, SLOT_KIND } from '../data/Stats.js';
+// [V2R-W3] A fusion part has its own catalog entry and stock key (Stats.fusionPath: the path carries the maker), so a
+// produced fusion and a captured original of the same set are never mixed in one stock entry.
+import { partStats, canProduce, tierLocked, withModelRaceParts, withDataParts, withFusionParts, raceOwnsPart, SLOT_KIND } from '../data/Stats.js';
 import { ARMS } from '../config.js';
+import { catalogWithRaceIds } from '../data/FactionIds.js'; // [FN1] parts.json race = model suffix
 
 export const MECH_SLOTS = ['legs', 'torso', 'leftArm', 'rightArm'];
 /** Slots of the part factory / stock: an arm is ONE universal part (ARMS.slot), mounted on either side */
@@ -36,19 +39,27 @@ export function loadPartCatalog(url = CATALOG_URL) {
   catalogPromise ??= fetch(url).then((res) => {
     if (!res.ok) throw new Error(`Part catalog ${url}: HTTP ${res.status}`);
     return res.json();
-  }).then(withDataParts).then(withModelRaceParts); // [A9] data-only parts; factions with stand-in models (stats.json races[*].modelRace) get the model race's parts
+  }).then(catalogWithRaceIds).then(withDataParts).then(withModelRaceParts) // [A9] data-only parts; factions with stand-in models (stats.json races[*].modelRace) get the model race's parts
+    .then(withFusionParts); // [V2R-W3] fusion entries (virtual paths carrying the maker), after every native entry
   return catalogPromise;
 }
 
 /**
- * Parts of a slot a faction may make, Basic first. Models without a race (e.g. Frame) are offered to every
- * faction unless their stats say buildable: false.
+ * [V2R-W3] Is a catalog entry one the faction makes itself? A fusion entry only for its maker; a native entry of the
+ * faction only for a part kind it owns (a foreign set it analysed is made as a fusion, never as the original);
+ * models without a race (e.g. Frame) for every faction unless their stats say buildable: false.
  */
+function madeBy(p, slot, race) {
+  if (p.fusionMaker) return p.fusionMaker === race;
+  if (p.race === race) return raceOwnsPart(race, p.set, SLOT_KIND[slot]);
+  return p.race === null && partStats(p.path, slot, race).buildable;
+}
+
+/** Parts of a slot a faction may make, Basic first (madeBy + canProduce: research / salvage unlock per part kind) */
 export function partOptions(catalog, factorySlot, race, unlocked = null) {
   const slot = catalogSlot(factorySlot); // 'arm' lists the canonical side; its key stands for both sides
   return (catalog?.[slot] ?? [])
-    .filter((p) => (p.race === race || (p.race === null && partStats(p.path, slot, race).buildable))
-      && canProduce(race, PRODUCTION_KIND, p.set, unlocked, SLOT_KIND[slot])) // research / salvage unlock per part kind
+    .filter((p) => madeBy(p, slot, race) && canProduce(race, PRODUCTION_KIND, p.set, unlocked, SLOT_KIND[slot]))
     .sort((a, b) => (a.set === BASE_SET ? -1 : b.set === BASE_SET ? 1 : a.set.localeCompare(b.set)));
 }
 
@@ -61,7 +72,7 @@ export function tierLockedParts(catalog, factorySlot, race, unlocked = null) {
   const kind = SLOT_KIND[slot];
   const out = [];
   for (const p of catalog?.[slot] ?? []) {
-    if (p.race !== race) continue;
+    if (p.race === null || !madeBy(p, slot, race)) continue; // [V2R-W3] own native parts and own fusions
     const tier = tierLocked(race, PRODUCTION_KIND, p.set, unlocked, kind);
     if (tier) out.push({ entry: p, tier });
   }

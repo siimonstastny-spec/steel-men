@@ -5,7 +5,7 @@
 //   resolveSpeaker(data, save, id, { size, base }) -> { id, known, merc, name, faceHtml }
 //   speakerText(key, id, save, params)            -> the subtitle (the mercenary's `<key>.m` / `<key>.f` wins when it exists)
 //   messageSeconds(text, duration)                -> how long a message stays (explicit duration or by length)
-//   playVoice(key, info) / setVoicePlayer(fn)     -> the voice hook (nothing yet: the voices come once the whole campaign is done)
+//   playVoice(key, info) / stopVoice(owner) / setVoicePlayer(fn, stop)   -> the voice hook ([C114] src/audio/CampaignVoice.js)
 import { CAMPAIGN_RADIO } from '../../config/campaignUi.js';
 import { PORTRAIT_IMAGE_BASE } from '../../config/portraits.js';
 import { getCharacter } from '../../campaign/campaign.js';
@@ -63,14 +63,16 @@ export function messageSeconds(textValue, duration, cfg = CAMPAIGN_RADIO) {
 // ------------------------------------------------------------------------------------------------ voice hook
 
 let voicePlayer = null;
+let voiceStop = null;
 
 /**
- * The voice hook: called when a message starts. Voices come once the whole campaign is written (user 2026-12-12: generate them
- * only once) - until then nothing plays and the subtitle timing stays by text length. A player set by setVoicePlayer(fn) gets
- * (key, { speaker, gender }) and may return the clip length in seconds (the message then stays at least that long) or null.
+ * The voice hook: called when a message starts. [C114] The arena installs src/audio/CampaignVoice.js (the campaign dub);
+ * without a player nothing plays and the subtitle timing stays by text length. A player set by setVoicePlayer(fn, stop) gets
+ * (key, { speaker, gender, owner }) and may return the clip length in seconds (the message then stays at least that long) or
+ * null. owner = who shows the message (a Radio): stopVoice(owner) stops only a line that owner started.
  */
 export function playVoice(key, info) {
-  if (!voicePlayer) return null;   // hlasy po dokončení kampaně (voices after the campaign is done)
+  if (!voicePlayer) return null;   // no dub player (dev pages, before the arena)
   try {
     const s = voicePlayer(key, info);
     return Number.isFinite(s) && s > 0 ? s : null;
@@ -80,9 +82,16 @@ export function playVoice(key, info) {
   }
 }
 
-/** Installs the voice player (null = none). Returns the previous one. */
-export function setVoicePlayer(fn) {
-  const prev = voicePlayer;
+/** [C114] Stops the line playing (Radio clear / dispose, a cutscene skip); owner given = only a line that owner started */
+export function stopVoice(owner = null) {
+  if (!voiceStop) return;
+  try { voiceStop(owner); } catch (err) { console.warn('[crew] campaign voice stop failed', err); }
+}
+
+/** Installs the voice player and its stop function (null = none). Returns the previous { play, stop }. */
+export function setVoicePlayer(fn, stop = null) {
+  const prev = { play: voicePlayer, stop: voiceStop };
   voicePlayer = typeof fn === 'function' ? fn : null;
+  voiceStop = voicePlayer && typeof stop === 'function' ? stop : null;
   return prev;
 }

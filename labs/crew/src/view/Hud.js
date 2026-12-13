@@ -14,6 +14,7 @@ import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, bui
 import { HudReinforce } from './HudReinforce.js';   // [C67] team deathmatch reinforcements
 import { HudMission } from './HudMission.js';   // [C92] campaign mission: objective, arrow, notices, subtitles
 import { hudWeaponName } from './weaponLabel.js';
+import { MAP_WATER_WARNING } from '../config.js';   // [C106] deep-water alert
 import { COCKPIT_LAYOUTS,DEFENSE_HUD, COCKPIT_DATA, CONTROLS_DEFAULTS, CONTROLS_RANGES, CROSSHAIR_COLOR_VALUES, CROSSHAIR_SHAPES, HUD_SCALE } from '../config.js';
 import { crosshairSvg } from './arenaStyles.js';   // [C38] crosshair shapes
 import { GlassHud } from './cockpit/GlassHud.js';   // [C32] HUD levels light / clear: instruments on the visor glass
@@ -538,6 +539,7 @@ export class Hud {
     this.reinforce?.update();   // [C67]
     this.mission?.update(dt, aim.torsoYaw);   // [C92]
     this.alerts.update(dt);   // [C59]
+    this.#deepWaterWarning(p);   // [C106]
     if (this.defense || this.reinforce) {   // [C25] spawn protection after a respawn: the armour bar blinks (C67: TDM too)
       const prot = (p.protect ?? 0) > 0;
       if (prot !== v.protect) { v.protect = prot; this.hpFill.parentElement.classList.toggle('smc-def-protect', prot); }
@@ -563,6 +565,18 @@ export class Hud {
     }
     // [C46] touch became active (first touch): the control targets / buttons appear, lay the HUD out again
     if (this.input && this.input.touchActive !== this.fitTouch) this.refit();
+  }
+
+  /**
+   * [C106] Island map: the own mech within water.warnWidth of its deep-water boundary shows the alert strip
+   * alert.deepWater (refreshed every frame while there, it fades out after leaving). View only: the simulation's
+   * boundary (barriers.js clampToIsland) and the network know nothing of it. No allocation.
+   */
+  #deepWaterWarning(p) {
+    const w = this.sim.world.arena.water;
+    if (!w || w.warnWidth <= 0 || !p.alive) return;
+    const lim = w.deepRadius - this.sim.rules.mech.radius - w.warnWidth;
+    if (p.x * p.x + p.z * p.z >= lim * lim) this.alerts.show(MAP_WATER_WARNING.alertId, MAP_WATER_WARNING.alertClass, false);
   }
 
   updateArm(view, arm, overheated) {

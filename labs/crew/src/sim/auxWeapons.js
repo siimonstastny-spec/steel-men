@@ -34,7 +34,7 @@ import { pilotOf } from './pilot.js';
 import { attackFactor, damageKindOf, avoidHit, reflectBeam, AVOID, AVOID_SRC } from './abilities.js';
 import { damageMechSplit } from './damage.js';
 import { damageMonster } from './monsters.js';
-import { monsterAimY } from './monsterRef.js';
+import { monsterAimY, monsterGapY } from './monsterRef.js';
 import { WEAPON_KIND, TEAM } from './world.js';
 import { DEG_TO_RAD, lerp } from './math.js';
 import { Rng, seedFrom } from './Rng.js';   // [C85 fix] bot slot sets (prepareAuxWorld only, never per tick)
@@ -514,8 +514,9 @@ function empBlast(sim, m, w, R) {
       const o = list[i];
       if (!o.alive) continue;
       const dx = o.x - m.x, dz = o.z - m.z;
+      const dy = monsterGapY(o, m.alt ?? 0);   // [C107 review] a monster high in a leap / under the sea: 3D (0 = old 2D)
       const rr = r + o.radius;
-      if (dx * dx + dz * dz > rr * rr) continue;
+      if (dx * dx + dz * dz + dy * dy > rr * rr) continue;
       damageMonster(sim, i, damage, m.index, o.x, monsterAimY(sim, o), o.z);
       if (o.alive) stunMonster(sim, o, w.stun, m.index, R);
     }
@@ -583,7 +584,9 @@ export function auxSplash(sim, p, hit) {
       const o = list[i];
       if (i === directMonster || !o.alive) continue;
       const dx = o.x - hit.x, dz = o.z - hit.z;
-      const d = Math.max(0, Math.sqrt(dx * dx + dz * dz) - o.radius);
+      const d0 = Math.max(0, Math.sqrt(dx * dx + dz * dz) - o.radius);
+      const dy = monsterGapY(o, hit.y);   // [C107 review] a monster high in a leap / under the sea: 3D (0 = old 2D)
+      const d = dy > 0 ? Math.sqrt(d0 * d0 + dy * dy) : d0;
       if (d > r) continue;
       damageMonster(sim, i, base * lerp(1, R.splashEdge, d / r), p.owner, o.x, monsterAimY(sim, o), o.z);
     }

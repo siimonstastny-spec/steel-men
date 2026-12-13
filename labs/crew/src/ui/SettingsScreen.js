@@ -295,11 +295,12 @@ export class SettingsScreen {
         <select data-path="audio.voice" data-type="string">${ANNOUNCER_VOICES.map((v) =>
           `<option value="${v}" ${v === a.voice ? 'selected' : ''}>${esc(t(`settings.audio.voice.${v}`))}</option>`).join('')}</select></label>
       <p class="menu-muted small">${t('settings.audio.voiceNote')}</p>
+      ${this.#check('audio.dub', t('settings.audio.dub'), a.dub)}
       ${this.#check('audio.radio', t('settings.audio.radio'), a.radio)}
       <label class="setting-row"><span>${t('settings.audio.subtitleSize')}</span>
         <select data-path="audio.subtitleSize" data-type="string">${SUBTITLE_SIZES.map((v) =>
           `<option value="${v}" ${v === a.subtitleSize ? 'selected' : ''}>${esc(t(`settings.audio.subtitleSize.${v}`))}</option>`).join('')}</select></label>
-      <p class="menu-muted small">${t('settings.audio.radioNote')}</p>
+      <p class="menu-muted small">${t('settings.audio.dubNote')}</p>
       <p class="menu-muted small">${t('settings.audio.note')}</p>
       <div class="menu-actions left"><button class="menu-btn" data-action="reset-audio">${t('common.reset')}</button></div>`;
   }

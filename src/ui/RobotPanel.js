@@ -9,6 +9,7 @@ import { avatarHtml } from './Avatar.js';
 import { accuracyText } from './CenterPanel.js';
 import { pilotSlot } from '../units/ModularMech.js';
 import { esc, partLabel, mechState, teamTag, bonusText, weaponState, weaponName, slimBar, pct, plainText } from './hudUtil.js';
+import { raceName } from '../data/Stats.js'; // [V2R-W2c] fusion maker name
 import { iconHtml } from './icons.js';
 import { codeAttr } from './markings.js';
 import { rankBadgeHtml, rankName } from './RankInsignia.js'; // [UPR1]
@@ -138,7 +139,7 @@ export class RobotPanel {
     const armor = p.stats.armor ?? {};
     const accuracy = p.weapons.map((w) => `${weaponName(w.def?.id)}: ${accuracyText(w)}`);
     const tip = [t('part.armor', { physical: armor.physical ?? 0, energy: armor.energy ?? 0 }), ...accuracy].join('\n');
-    const hp = `${esc(p.set)}${SEP}${Math.ceil(p.hp)}/${Math.round(p.maxHp)}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
+    const hp = `${esc(p.fusionMaker ? t('part.fusionName', { set: p.set, maker: raceName(p.fusionMaker) }) : p.set)}${SEP}${Math.ceil(p.hp)}/${Math.round(p.maxHp)}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
       + ` ${slimBar(p.hp, p.maxHp)}`;
     return [hp, this.#detail(mech, slot, p), tip];
   }

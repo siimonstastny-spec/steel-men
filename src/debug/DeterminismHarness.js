@@ -4,7 +4,7 @@
 // the run in IndexedDB and compares it LIVE (every tick) with the previous run of the same configuration: at the first
 // differing tick it keeps the rows of tick N - 1 and N and stops after the next snapshots. Reload before every run.
 //   await steelMen.det.human()                                   – human/human, 24 points × 300 ticks, attackMove at tick 90
-//   await steelMen.det.ai({ races: ['X', 'Y'], difficulty: 'hard', startResearch: 3, seconds: 1800 })
+//   await steelMen.det.ai({ races: ['earth', 'mars'], difficulty: 'hard', startResearch: 3, seconds: 1800 })
 //   await steelMen.det.ai({ ..., loop: true, delayMs: 400 })     – the game loop ticks, model loads delayed artificially
 //   await steelMen.det.compare('keyA', 'keyB'); await steelMen.det.list(); steelMen.det.parts(); await steelMen.det.step(30)
 // Debug code only: it reads the simulation, never changes it except through commandBus (attackMove) and the AI.
@@ -13,6 +13,7 @@ import { SIM, DETERMINISM, GAME_SPEED } from '../config.js';
 import { updateAis, aiPlayers } from '../ai/index.js';
 import { startAiVsAi } from '../ai/aiVsAi.js';
 import { getStats, loadStats } from '../data/Stats.js';
+import { normalizeRaceIds } from '../data/FactionIds.js'; // [FN1]
 
 const FNV_OFFSET = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
@@ -512,7 +513,7 @@ async function finish(run, opts, keys) {
 export async function runHuman(opts = {}) {
   const h = handle();
   const config = {
-    mode: 'human', races: opts.races ?? await defaultRaces(), seed: opts.seed ?? DETERMINISM.seed,
+    mode: 'human', races: normalizeRaceIds(opts.races) ?? await defaultRaces(), seed: opts.seed ?? DETERMINISM.seed,
     startSet: opts.startSet ?? null, map: opts.map ?? null,
     points: opts.points ?? DETERMINISM.humanPoints, interval: opts.interval ?? DETERMINISM.humanInterval,
     attackTick: opts.attackTick ?? DETERMINISM.attackTick, loop: Boolean(opts.loop), delayMs: opts.delayMs ?? 0,
@@ -563,7 +564,7 @@ function submitAttackMoves(h) {
  */
 export async function runAi(opts = {}) {
   const h = handle();
-  const races = opts.races ?? await defaultRaces(opts.players ?? 2);
+  const races = normalizeRaceIds(opts.races) ?? await defaultRaces(opts.players ?? 2); // [FN1] old letters still accepted
   const config = {
     mode: 'ai', races, difficulty: opts.difficulty ?? 'normal',
     alliances: Array.isArray(opts.alliances) ? opts.alliances.slice(0, races.length) : null, // [A4-SIM]

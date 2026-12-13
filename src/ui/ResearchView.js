@@ -9,6 +9,7 @@
 // finished research stays.
 import { HUD, RESEARCH, TEAMS } from '../config.js';
 import { t } from '../i18n/i18n.js';
+import { raceName } from '../data/Stats.js';
 import { unitName } from './BuildMenu.js';
 import { unitIconUrl } from './IconRenderer.js';
 import { uiId, UI_ID, hasUiHighlightPrefix } from './tutorialHighlight.js';
@@ -180,11 +181,13 @@ export class ResearchView {
       const { cost, buildTime } = this.research.analysisStats(this.team, loot);
       const active = this.research.isActive(this.team, loot.key);
       const label = this.#analysisLabel(loot);
+      const fusion = this.research.fusionOf(this.team, loot); // [V2R-W2a] what the analysis unlocks (null for vehicle wrecks)
+      const yields = fusion ? t('research.analysisYieldsFusion', { set: fusion.set, maker: raceName(fusion.maker) }) : '';
       const iconUrl = loot.kind === 'vehicle'
         ? unitIconUrl(loot.vehicle, this.buildMenu.race, TEAMS[this.team]?.color) ?? undefined : undefined; // [A9-F4a] vehicle wreck icon
       return {
         icon: RESEARCH.analysisIcon, iconUrl, label, pending: active, disabled: active || full,
-        tip: [label, t('research.analysis.tip'), t('grid.cost', { ore: cost.ore ?? 0, energy: cost.energy ?? 0 }),
+        tip: [label, yields, t('research.analysis.tip'), t('grid.cost', { ore: cost.ore ?? 0, energy: cost.energy ?? 0 }),
           t('grid.time', { time: +buildTime.toFixed(TIME_DECIMALS) }), active ? t('research.active') : ''].filter(Boolean).join('\n'),
         onClick: () => this.#queueAnalysis(structure, loot),
       };

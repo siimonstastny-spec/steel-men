@@ -93,7 +93,7 @@ const raidScript = (type = 'hoverJet', o = {}) => ({
   version: 1, id: 'ta', arena: 'forefield', player: o.player ?? { x: 60, z: 200, yawDeg: 0 },
   zones: { ramp: { x: 165, z: -95, r: 34 } },
   groups: [
-    { id: 'air', side: 'enemies', kind: 'aircraft', aircraft: type, faction: o.faction ?? 'X', count: o.count ?? 1, spawn: o.spawn ?? 'start',
+    { id: 'air', side: 'enemies', kind: 'aircraft', aircraft: type, faction: o.faction ?? 'earth', count: o.count ?? 1, spawn: o.spawn ?? 'start',
       behavior: o.behavior ?? 'raid', target: 'ramp', passes: o.passes ?? 2,
       points: [{ x: 165, z: -300, yawDeg: 180 }, { x: 140, z: -300, yawDeg: 180 }, { x: 190, z: -300, yawDeg: 180 }] },
     ...(o.groups ?? []),
@@ -189,11 +189,11 @@ async function main() {
     const unknown = [...used].filter((id) => !AC.types[id]);
     check(used.size > 0 && unknown.length === 0, `every aircraft type of the missions is a checked type (${[...used].join(', ')})`, unknown.join(', '));
     // every RTS aircraft has one GLB race: any faction draws (and flies with) that body
-    const bx = aircraftBody(AC.bodies, 'HoverJet', 'X'), bz = aircraftBody(AC.bodies, 'HoverJet', 'Z');
-    check(bz === bx && bx.model === 'hoverJet' && bx.race === 'X', 'HoverJet: race Z = the base body (hoverJet X)', `${bx?.model} ${bx?.race}`);
-    const hj = campaignSim(raidScript('hoverJet', { faction: 'Z' }));
+    const bx = aircraftBody(AC.bodies, 'HoverJet', 'earth'), bz = aircraftBody(AC.bodies, 'HoverJet', 'venus');
+    check(bz === bx && bx.model === 'hoverJet' && bx.race === 'earth', 'HoverJet: race venus = the base body (hoverJet earth)', `${bx?.model} ${bx?.race}`);
+    const hj = campaignSim(raidScript('hoverJet', { faction: 'venus' }));
     const [v] = unitsOf(hj, 'air');
-    check(v?.def.model === 'hoverJet' && v.def.modelRace === 'X', 'a Z hover jet draws hoverJet X', `${v?.def.model} ${v?.def.modelRace}`);
+    check(v?.def.model === 'hoverJet' && v.def.modelRace === 'earth', 'a venus hover jet draws hoverJet earth', `${v?.def.model} ${v?.def.modelRace}`);
   }
 
   section('Plan (campaignPlan.js)');
@@ -318,7 +318,7 @@ async function main() {
   section('Determinism');
   {
     const script = raidScript('hoverJet', { count: 3, groups: [
-      { id: 'bomb', side: 'enemies', kind: 'aircraft', aircraft: 'hoverBomber', faction: 'Z', count: 1, behavior: 'raid', target: 'ramp',
+      { id: 'bomb', side: 'enemies', kind: 'aircraft', aircraft: 'hoverBomber', faction: 'venus', count: 1, behavior: 'raid', target: 'ramp',
         points: [{ x: 300, z: -95, yawDeg: 90 }] },
       { id: 'tank', side: 'allies', kind: 'vehicle', vehicle: 'gunTank', count: 1, behavior: 'guard', points: [{ x: 200, z: -62, yawDeg: -90 }] }] });
     script.player = { x: 150, z: -58, yawDeg: 0 };

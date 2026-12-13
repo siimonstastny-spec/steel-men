@@ -1,4 +1,4 @@
-// Steel Men – procedural Phase Charge (superweapon of Z: crystal / phase generator). Built from the style modules:
+// Steel Men – procedural Phase Charge (superweapon of Venus: crystal / phase generator). Built from the style modules:
 //   • footprint 20 × 22.7 (stats.structures.phaseCharge.simBody halfX 10, halfZ 11.36, bodyHeight ≈ 15.8; structureScale = 1)
 //   • four pylons round a cradle by style.silhouette (rounded: columns · angular: tapered pylons, faceted core · round: columns
 //     with orbs · faceted: blades, crystal core); a blue-violet core hangs between two precessing gyro rings

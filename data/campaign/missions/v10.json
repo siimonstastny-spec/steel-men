@@ -3,7 +3,7 @@
   "titleKey": "mission.V10.title", "briefingKey": "mission.V10.briefing",
   "briefingDialog": [ { "id": "b1", "speaker": "earthCommander", "seconds": 9 }, { "id": "b2", "speaker": "selene", "seconds": 5 } ],
   "sides": [
-    { "id": "player", "race": "Z", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "venus", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 3000, "energy": 1200 },
       "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "solarPanel", "energyBank", "vehicleFactory", "vehicleFactory", "crewTrainingFacility",
                                                    "robotPartFactory", "robotAssemblyBay", "aircraftHangar"] },
@@ -13,8 +13,8 @@
                  { "unit": "vehicle:electricTank", "n": 3, "at": "start" },
                  { "unit": "vehicle:stealthTank", "n": 3, "at": "start" },
                  { "unit": "vehicle:stealthJet", "n": 2, "at": "start" },
-                 { "unit": "mech", "loadout": "z_medium", "crew": true, "n": 4, "at": "start" } ] },
-    { "id": "loyalists", "nameKey": "campaign.side.loyal", "race": "W", "role": "enemy", "controller": "ai", "start": 2, "color": "loyalists", "alliance": 1,
+                 { "unit": "mech", "loadout": "venus_medium", "crew": true, "n": 4, "at": "start" } ] },
+    { "id": "loyalists", "nameKey": "campaign.side.loyal", "race": "mercury", "role": "enemy", "controller": "ai", "start": 2, "color": "loyalists", "alliance": 1,
       "ai": { "mode": "fullBase", "expand": false, "homeRadius": 260, "firstAttack": 300, "waveInterval": 140,
               "wave": { "first": 4, "growth": 1, "max": 9 }, "superNode": true },
       "tech": { "tier": 2 },
@@ -29,8 +29,8 @@
                  { "entity": "loyalistHall", "marker": "m:h2", "tag": "hangar" },
                  { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start", "tag": "guard" },
                  { "unit": "vehicle:mediumLaserHover", "n": 3, "at": "start", "tag": "guard" },
-                 { "unit": "mech", "loadout": "w_medium", "crew": true, "n": 3, "at": "start", "tag": "guard" } ] },
-    { "id": "raiders", "nameKey": "campaign.side.raidersLoyal", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "loyalists", "alliance": 1,
+                 { "unit": "mech", "loadout": "mercury_medium", "crew": true, "n": 3, "at": "start", "tag": "guard" } ] },
+    { "id": "raiders", "nameKey": "campaign.side.raidersLoyal", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "loyalists", "alliance": 1,
       "ai": { "mode": "waves" } } ],
   "heroes": { "A": { "side": "player", "at": "start", "carrier": "crew" } },
   "objectives": [
@@ -96,6 +96,6 @@
   "test": { "autopilot": "destroyObjectives",
             "params": { "targets": ["tag:guard", "tag:ship"],
                         "place": [ { "unit": "vehicle:lightPlasmaTank", "n": 8, "at": "start" },
-                                   { "unit": "mech", "loadout": "z_medium", "crew": true, "n": 4, "at": "start" } ] },
+                                   { "unit": "mech", "loadout": "venus_medium", "crew": true, "n": 4, "at": "start" } ] },
             "expect": "victory", "maxMinutes": 35 }
 }

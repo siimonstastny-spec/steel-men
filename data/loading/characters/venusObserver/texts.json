@@ -1,5 +1,5 @@
 {
-  "showIn": ["Z"],
+  "showIn": ["venus"],
   "lines": [
     { "kind": "joke", "cs": "Děkuji vesmíru, že nás od té špinavé skládky zvané Mars oddělil aspoň jednou planetou.", "en": "I thank the universe for putting at least one planet between us and that filthy dump called Mars." },
     { "kind": "joke", "cs": "Země nám poslala Evakuační direktivu. Zaznamenala jsem ji. Do složky Beletrie.", "en": "Earth sent us its Evacuation Directive. I filed it. Under Fiction." },

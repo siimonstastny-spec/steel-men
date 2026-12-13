@@ -1,6 +1,6 @@
 {
   "id": "venus",
-  "race": "Z",
+  "race": "venus",
   "order": 2,
   "titleKey": "campaign.venus.title",
   "heroes": { "A": "selene", "B": "daren" },

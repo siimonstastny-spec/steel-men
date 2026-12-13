@@ -42,6 +42,16 @@ import { eyePosition, muzzlePoint } from '../src/sim/aim.js';
 import { firstCountdown, readyCounts } from '../src/sim/defense.js';   // [C79] ready / first countdown
 import { buildMapPoints, buildIntroRoute, introBoxes, routeHitsObstacle, routeInViewSeconds, INTRO_KIND } from '../src/view/IntroFlyover.js';   // [C79] (no three.js)
 import { ARENA_INTRO, MECH_SHAPE } from '../src/config.js';   // [C79] flyover route checks
+import { hunterChecks, hunterAttackChecks, hunterPinChecks, hunterBotChecks } from './hunter-checks.js';   // [C110] bots   // [C109] knock-down   // [C105] Monster Hunter (own module, loads its data itself); [C107] attacks
+import { shieldChecks } from './shield-checks.js';   // [C108] raised arm shield (own module, loads the workshop catalog itself)
+// block C106: round island (circle boundary, shallows) - jetpack flight needs a workshop-built mech (as active-abilities-test)
+import { prepareWater, clampToIsland, insideWater, inDeepWater, waterSlowAt } from '../src/sim/barriers.js';
+import { collideBody } from '../src/sim/mech.js';
+import { ACT_MOVE, ACT_STATUS, activeStatus } from '../src/sim/activeAbilities.js';
+import { LOADOUT_DATA, LOADOUT_ROOT_URL } from '../src/config/loadout.js';
+import { buildCatalog } from '../src/loadout/catalog.js';
+import { makeLoadout } from '../src/loadout/loadout.js';
+import { buildBalancePatch, mergeBalancePatch } from '../src/loadout/convert.js';
 
 const TICKS = 1800;              // 60 s at 30 Hz
 const AIM_PHASE_TICKS = 300;     // first 10 s: stand still and fire at the first dummy
@@ -64,7 +74,8 @@ const SIM_FILES = ['ArenaSim.js', 'collision.js', 'damage.js', 'events.js', 'mat
   'campaignDifficulty.js', 'boss.js'];   // blocks C96, C101 (coordinator)
 const TEAM_TICKS = 2700;         // 90 s of a team match (2 v 2, 4 v 4 bots)
 const TEAM_BRAIN_RESET_TICK = 900;   // brains re-initialised mid-round (host take-over, C7 point 6)
-const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js', 'bunkerNav.js', 'botLoadout.js'];   // [C69]
+const AI_FILES = ['MechBrain.js', 'navigation.js', 'DefenseBrain.js', 'bunkerNav.js', 'botLoadout.js',   // [C69]
+  'shieldTactics.js', 'HunterBrain.js'];   // [C108]; [C110]
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
 
 const out = document.getElementById('out');
@@ -4017,6 +4028,183 @@ function lockedMissileApex(ceiling) {
  * unlocked missile aimed up end on its underside, a sight cast straight up too; without it they fly on; Shaft 9
  * (once listed in balance arenas) has its ceiling, every other map none.
  */
+// ---------------------------------------------------------------------------------------------------------------------
+// block C106: the round island (data/arenas/isle.json `shape: "circle"` + `water`). The deep water is the mechs'
+// boundary (deepRadius - mech radius) whatever moves them: walking straight / at a slant / side-stepping, a C86 jetpack
+// flight, a push by another mech or a heavy monster; the shallows slow the legs (water.slow); square maps unchanged.
+const ISLE_EPS = 1e-9;             // m: float slack of the circle clamp
+const ISLE_WALK_SECONDS = 25;      // long enough to reach the water from where the mech starts
+const ISLE_SPEED_SECONDS = 4;      // to full leg speed (accel) on land / in the shallows
+const ISLE_SLOW_TOL = 0.01;        // speed ratio shallows / land within this of water.slow
+const ISLE_RUN_TICKS = 900;        // determinism run (30 s)
+const ISLE_FLIGHT_TICKS = 600;
+
+/** Puts a mech at (x, z) facing yaw, standing (no leg speed), as if it had always stood there */
+function placeStill(m, x, z, yaw) {
+  place(m, x, z, yaw);
+  m.speed = 0; m.strafeSpeed = 0; m.pitch = m.prevPitch = 0;
+}
+
+/** Isle duel: the player + one idle enemy (the island has no enemySpawns: one is added in the copy), no brains */
+function isleSim(isle, seed, balance = data.balance, match = null) {
+  const arena = { ...isle, enemySpawns: [{ x: 0, z: 60, yawDeg: 180 }] };
+  const s = new ArenaSim({ balance, arena, match: match ?? resolveMatch(balance, 'duel', { enemies: 1 }), rules, seed });
+  return s;
+}
+
+/** Steps `seconds` of one command; returns the largest distance of the player from the centre seen after any tick */
+function isleWalk(s, cmd, seconds) {
+  let maxR = 0;
+  for (let i = 0; i < Math.round(seconds * ARENA_SIM.hz); i++) {
+    s.step(cmd);
+    maxR = Math.max(maxR, Math.hypot(s.player.x, s.player.z));
+  }
+  return maxR;
+}
+
+async function islandChecks() {
+  const load = async (p) => (await fetch(p)).json();
+  const isle = await load('../data/arenas/isle.json');
+  const W = prepareWater(isle);
+  check(!!W && W.shoreRadius === isle.water.shoreRadius && W.deepRadius === isle.water.deepRadius && W.slow === isle.water.slow,
+    'C106: prepareWater reads shape circle + water of isle.json', JSON.stringify(W));
+  let threw = false;
+  try { prepareWater({ id: 'bad', size: 100, shape: 'circle', water: { shoreRadius: 60, deepRadius: 40 } }); } catch { threw = true; }
+  check(threw && prepareWater(data.duel) === null && prepareWater(data.forefield) === null,
+    'C106: a broken water block throws; square maps (no shape) get no water');
+  const r = rules.mech.radius, lim = W.deepRadius - r;
+
+  const s0 = isleSim(isle, 3);
+  check(!!s0.world.arena.water && s0.world.arena.water.deepRadius === W.deepRadius,
+    'C106: buildWorld puts arena.water on the island (world.js: water: prepareWater(a))',
+    s0.world.arena.water ? 'ok' : 'MISSING - the remaining island checks set it themselves');
+  check(s0.world.arena.half === isle.size / 2 && isle.size / 2 >= W.deepRadius,
+    'C106: arena.half stays the square envelope of the circle', `half ${s0.world.arena.half}, deep ${W.deepRadius}`);
+  // until world.js prepares it (C105's file), the checks below give the prepared world the water themselves
+  const sim = (seed, balance, match) => { const s = isleSim(isle, seed, balance, match); s.world.arena.water ??= prepareWater(isle); return s; };
+
+  // helpers of the prepared water
+  check(!insideWater(s0.world.arena, 0, 149) && insideWater(s0.world.arena, 0, 151) && !inDeepWater(s0.world.arena, 184, 0)
+    && inDeepWater(s0.world.arena, 0, -186) && !insideWater(data.duel, 0, 1e6),
+  'C106: insideWater / inDeepWater by the radii (false without water)');
+  const body = { x: 300, z: -400 };
+  const moved = clampToIsland(sim(1).world.arena, body, r);
+  check(moved && Math.abs(Math.hypot(body.x, body.z) - lim) < 1e-6 && body.x > 0 && body.z < 0,
+    'C106: clampToIsland pushes a body back along its radius to deepRadius - r', `${body.x.toFixed(2)}, ${body.z.toFixed(2)}`);
+
+  // walking into the sea: straight out (south), at a slant, side-stepping
+  const cmd = createCommand();
+  const walks = [
+    { label: 'straight out (south)', x: 0, z: 128, yaw: Math.PI, set: (c) => { c.throttle = 1; c.sprint = true; } },
+    { label: 'at a slant (30 deg off the radius, east)', x: 70, z: 70, yaw: -Math.PI / 2 - Math.PI / 12, set: (c) => { c.throttle = 1; c.sprint = true; } },
+    { label: 'side-stepping (strafe left, west)', x: -100, z: 40, yaw: 0, set: (c) => { c.strafe = -1; } },
+    { label: 'reverse (backing out, north)', x: 30, z: -110, yaw: Math.PI, set: (c) => { c.throttle = -1; } },
+  ];
+  for (const w of walks) {
+    const s = sim(11);
+    placeStill(s.player, w.x, w.z, w.yaw);
+    const c = createCommand();
+    w.set(c);
+    c.aimYaw = w.yaw;
+    const maxR = isleWalk(s, c, ISLE_WALK_SECONDS);
+    const end = Math.hypot(s.player.x, s.player.z);
+    check(maxR <= lim + ISLE_EPS && end >= lim - 1, `C106: a mech walking ${w.label} stops at the deep water`,
+      `max ${maxR.toFixed(3)} m, end ${end.toFixed(2)} m, boundary ${lim.toFixed(2)} m`);
+  }
+
+  // pushed outward at the boundary by another mech and by a heavy monster: the clamp is the last step of collideBody
+  {
+    const s = sim(5);
+    const p = s.player, o = s.mechs[1];
+    placeStill(p, 0, lim - 0.2, 0);
+    placeStill(o, 0, lim - 0.2 - 2 * r + 1.5, 0);   // overlaps by 1.5 m on the inside
+    collideBody({ rules, world: s.world, targets: [], mechs: [p, o], monsters: null }, p);
+    check(Math.hypot(p.x, p.z) <= lim + ISLE_EPS, 'C106: another mech cannot push a mech into the deep water',
+      `${Math.hypot(p.x, p.z).toFixed(3)} m`);
+    placeStill(p, lim - 0.2, 0, 0);
+    const monster = { alive: true, heavy: true, x: lim - 0.2 - r - 10 + 3, z: 0, radius: 10, height: 30 };
+    collideBody({ rules, world: s.world, targets: [], mechs: [p], monsters: { list: [monster] } }, p);
+    check(Math.hypot(p.x, p.z) <= lim + ISLE_EPS, 'C106: a heavy monster cannot push a mech into the deep water',
+      `${Math.hypot(p.x, p.z).toFixed(3)} m`);
+  }
+
+  // shallows: the legs reach water.slow x their land speed
+  {
+    const s = sim(7);
+    const c = createCommand();
+    c.throttle = 1;
+    placeStill(s.player, 0, 0, 0);
+    c.aimYaw = 0;
+    isleWalk(s, c, ISLE_SPEED_SECONDS);
+    const land = s.player.speed;
+    placeStill(s.player, 0, 160, -Math.PI / 2);   // shallows, walking east (tangential: stays in the shallows)
+    c.aimYaw = -Math.PI / 2;
+    isleWalk(s, c, ISLE_SPEED_SECONDS);
+    const wet = s.player.speed, rr = Math.hypot(s.player.x, s.player.z);
+    check(land > 0 && Math.abs(wet / land - W.slow) <= ISLE_SLOW_TOL && rr > W.shoreRadius && rr < W.deepRadius,
+      'C106: the shallows slow the legs to water.slow', `land ${land.toFixed(2)} m/s, shallows ${wet.toFixed(2)} m/s (x ${(wet / land).toFixed(3)})`);
+    check(waterSlowAt(data.duel, 0, 1e6) === 1 && waterSlowAt(s.world.arena, 0, 0) === 1,
+      'C106: no slowdown on land and on maps without water');
+  }
+
+  // square map unchanged: walking into a corner of the duel arena still ends in the square's corner (beyond the circle
+  // the island would allow), and the duel arena has no water
+  {
+    const s = duelSim(4, { enemies: 1 }, false, false);
+    const half = s.world.arena.half;
+    placeStill(s.player, half - 40, -(half - 40), -Math.PI / 4);   // facing north-east
+    const c = createCommand();
+    c.throttle = 1; c.sprint = true; c.aimYaw = -Math.PI / 4;
+    isleWalk(s, c, ISLE_WALK_SECONDS);
+    const e = half - r;
+    check(!s.world.arena.water && Math.abs(s.player.x - e) < 1e-6 && Math.abs(s.player.z + e) < 1e-6,
+      'C106: square maps keep the square edge (a mech reaches the corner)', `${s.player.x.toFixed(2)}, ${s.player.z.toFixed(2)} (edge ${e})`);
+  }
+
+  // jetpack flight (C86) aimed out to sea ends at the boundary
+  try {
+    const fetchRoot = async (p) => (await fetch(new URL(p, LOADOUT_ROOT_URL))).json();
+    const [stats, loadoutData, models] = await Promise.all([
+      fetchRoot(LOADOUT_DATA.stats), fetchRoot(LOADOUT_DATA.loadout), fetchRoot(LOADOUT_DATA.models)]);
+    const catalog = buildCatalog({ stats, loadout: loadoutData, balance: data.balance, models });
+    const base = { legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'Basic.arm' };
+    const mk = (id, parts) => { const l = { ...base, ...parts }; return { id, loadout: makeLoadout('earth',l.legs, l.torso, l.armL, l.armR) }; };
+    const { patch } = buildBalancePatch(catalog, [mk('isleJet', { torso: 'JetPack.torso' }), mk('isleZ', {})]);
+    const b = mergeBalancePatch(data.balance, patch);
+    const match = resolveMatch(b, 'duel', { playerMech: 'isleJet', enemyMechs: ['isleZ'], enemies: 1 });
+    const s = sim(9, b, match);
+    const p = s.player;
+    const c = createCommand();
+    let ready = false;
+    for (let i = 0; i < 600 && !ready; i++) { ready = activeStatus(s.world.act, p, 0) === ACT_STATUS.READY; if (!ready) s.step(c); }
+    placeStill(p, 0, 128, Math.PI);   // facing south, just past the south building, the shallows 22 m ahead
+    c.aimYaw = Math.PI; c.aimPitch = 0;
+    c.ability1 = true; s.step(c); c.ability1 = false;
+    const flew = p.actMove !== ACT_MOVE.NONE;
+    let maxR = Math.hypot(p.x, p.z);
+    for (let i = 0; i < ISLE_FLIGHT_TICKS && p.actMove !== ACT_MOVE.NONE; i++) { s.step(c); maxR = Math.max(maxR, Math.hypot(p.x, p.z)); }
+    for (let i = 0; i < ARENA_SIM.hz; i++) { s.step(c); maxR = Math.max(maxR, Math.hypot(p.x, p.z)); }
+    check(flew && maxR <= lim + ISLE_EPS && p.alt === 0, 'C106: a jetpack flight out to sea ends at the deep water',
+      `flew ${flew}, max ${maxR.toFixed(3)} m, alt ${p.alt}`);
+  } catch (err) {
+    check(false, 'C106: jetpack flight check threw', String(err?.stack ?? err));
+  }
+
+  // determinism on the island (seeded random walk with sprint / side steps)
+  const islandRun = (seed) => {
+    const s = sim(seed);
+    const rng = new Rng(seed ^ 0x106);
+    const c = createCommand();
+    for (let i = 0; i < ISLE_RUN_TICKS; i++) {
+      if (i % 20 === 0) { c.throttle = rng.next() * 2 - 1; c.strafe = rng.next() * 2 - 1; c.turn = rng.next() * 2 - 1; c.sprint = rng.next() < 0.5; }
+      s.step(c);
+    }
+    return s.stateHash();
+  };
+  const h1 = islandRun(21), h2 = islandRun(21);
+  check(h1 === h2, 'C106: island determinism (same seed -> same hash)', `${h1.toString(16)} / ${h2.toString(16)}`);
+}
+
 function ceilingChecks() {
   const on = ceilingShots(CEILING_TEST_HEIGHT), off = ceilingShots(0);
   const a = on.s.world.arena, b = off.s.world.arena;
@@ -4351,6 +4539,12 @@ async function main() {
   weakSpotChecks();    // block C61
   restartChecks();    // block C45
   ceilingChecks();     // block C53
+  await hunterChecks({ check, log, balance: data.balance, rules });   // block C105
+  await hunterAttackChecks({ check, log, balance: data.balance, rules });   // block C107
+  await islandChecks();   // block C106
+  await shieldChecks({ check, log, balance: data.balance, rules, duel: data.duel });   // block C108
+  await hunterPinChecks({ check, log, balance: data.balance, rules });   // block C109
+  await hunterBotChecks({ check, log, balance: data.balance, rules });   // block C110
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

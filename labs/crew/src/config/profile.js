@@ -10,8 +10,10 @@ export const PROFILE = {
   storageKey: `${STORAGE_PREFIX}profile`,
   // 2 = [C90]: the old missions and the player tier are gone (pilot.progress.missions / .tier are dropped when a profile or a
   // transfer code of version 1 is read; achievements of the removed missions are dropped too, ACHIEVEMENT_REMOVED_IDS).
+  // 3 = [FN1]: faction ids are planet ids (earth, mars, venus, mercury), not the letters X / Y / Z / W; an older profile,
+  // transfer code or backup is converted by normalizeFactionId (src/core/FactionIds.js) in the cleaners of Profile.js.
   // A transfer code of a newer version than this is refused (ProfileTransfer.js), an older one is migrated on import.
-  version: 2,
+  version: 3,
 };
 
 /**

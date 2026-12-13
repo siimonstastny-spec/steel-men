@@ -21,6 +21,8 @@ export default {
   'menu.modeShort.duel': 'Elim.',
   'menu.mode.defense': 'Defense',   // [C26]
   'menu.modeShort.defense': 'Defense',
+  'menu.mode.hunter': 'Monster Hunter',   // [C105]
+  'menu.modeShort.hunter': 'Hunter',
   'menu.allies': 'Allies (bots)',
   'menu.enemies': 'Enemies',
   'menu.difficulty': 'Difficulty',
@@ -141,6 +143,7 @@ export default {
   'settings.game.crosshairColor.red': 'Red',
   'settings.game.crosshairColor.magenta': 'Magenta',
   'arena.touch.doubleTapHint': 'Double-tap and hold = fire',
+  'arena.touch.shield': 'Shield',   // [C108] fire button of a shield arm
 
   'settings.keys.hint': 'Click a slot and press a key or a mouse button. Esc cancels, Backspace / Delete clears the binding. Pause (Esc) cannot be remapped.',
   'settings.keys.pressKey': 'Press a key…',
@@ -158,6 +161,7 @@ export default {
   'key.sprint': 'Sprint',
   'key.fireLeft': 'Fire – left hand',
   'key.fireRight': 'Fire – right hand',
+  'key.shieldBash': 'Shield bash',   // [C108] no default binding (user)
   'key.centerTorso': 'Align torso with legs',
   'key.lockTarget': 'Lock target',
   'key.ability1': 'Torso: weapon / ability',   // [C85 / C86]
@@ -238,6 +242,7 @@ export default {
   'arena.hud.hp': 'Armor',
   'arena.hud.heat': 'Heat',
   'arena.hud.overheat': 'OVERHEAT',
+  'arena.hud.shieldUp': 'Shield up',   // [C108]
   'arena.hud.legs': 'Legs',
   'arena.glass.lock': 'Lock',
   'arena.glass.legs': 'Legs',
@@ -392,6 +397,8 @@ export default {
   'arena.name.duel': 'Training Ground',
   'arena.name.district7': 'District 7',
   'arena.name.forefield': 'Forefield',   // [C36] Defense map
+  'arena.name.hunter_test': 'Hunt test',   // [C105] debug map of Monster Hunter
+  'arena.name.isle': 'Isle',   // [C106] Monster Hunter map (Venus, acid sea)
   'arena.name.defense': 'Ring',          // [C36] the old Defense arena (debug / map choice later)
   'arena.name.red_mine': 'Red Mine',     // [C49] Mars
   'arena.name.veil': 'Under the Veil',   // [C50] Venus
@@ -526,10 +533,10 @@ export default {
   'loadout.weapon.missiles': 'Missiles',
   'loadout.weapon.fist': 'Melee',
   'loadout.weapon.laser': 'Laser',
-  'loadout.faction.X': 'Earth',
-  'loadout.faction.Y': 'Mars',
-  'loadout.faction.Z': 'Venus',
-  'loadout.faction.W': 'Mercury',
+  'loadout.faction.earth': 'Earth',
+  'loadout.faction.mars': 'Mars',
+  'loadout.faction.venus': 'Venus',
+  'loadout.faction.mercury': 'Mercury',
   'loadout.noWeapon': 'no weapon',
   'loadout.bash': 'shield bash',
   'loadout.warning.overload': 'Overloaded: {pct}% slower',
@@ -649,10 +656,10 @@ export default {
   'pilot.error.slot': 'The pilot slot is not free.',
   'pilot.error.name': 'Invalid pilot name.',
   'pilot.error.faction': 'Unknown faction.',
-  'pilot.faction.X.desc': 'A versatile faction: missiles, shields and repairs.',
-  'pilot.faction.Y.desc': 'Heavy armour, close combat and heavy guns. Tough but slower.',
-  'pilot.faction.Z.desc': 'Speed and energy weapons. Fast but more fragile.',
-  'pilot.faction.W.desc': 'A balanced faction with laser technology.',
+  'pilot.faction.earth.desc': 'A versatile faction: missiles, shields and repairs.',
+  'pilot.faction.mars.desc': 'Heavy armour, close combat and heavy guns. Tough but slower.',
+  'pilot.faction.venus.desc': 'Speed and energy weapons. Fast but more fragile.',
+  'pilot.faction.mercury.desc': 'A balanced faction with laser technology.',
 
   // [C15] experience and levels
   'xp.title': 'Experience',
@@ -685,6 +692,31 @@ export default {
   'monster.tyrant_warden': 'Tyrant Warden',
   'monster.tyrant_overseer': 'Tyrant Overseer',
   'monster.tyrant_colossus': 'Tyrant Colossus',
+  // [C105] Monster Hunter (one giant monster per wave, docs/monster-hunter/GUIDE.md)
+  'mode.hunter': 'Monster Hunter',
+  'mode.hunter.desc': 'One giant monster rises from the sea each wave. Survive as long as you can.',
+  'hunter.wave': 'Wave {n} – {name}',
+  'hunter.tier': 'Bigger and stronger (class {n})',
+  'hunter.lost': 'Every pilot is down – wave {n} reached',
+  // [C109] knocked down by a monster
+  'hunter.pin.title': 'KNOCKED DOWN',
+  'hunter.pin.hintMelee': 'Throw it off with a melee strike – or wound it by 5 %',
+  'hunter.pin.hintShoot': 'Shoot its jaws and hold on until it loses 5 %',
+  'hunter.pin.icon': 'DOWN',
+  'hunter.pin.allyDown': 'Ally knocked down – help!',
+  'hunter.pin.freedBy': 'An ally freed you',
+  'hunter.pin.youFreed': 'You freed an ally',
+  'monster.leaper': 'Leaper',
+  'monster.scythe': 'Scytheleg',
+  'monster.twinmaw': 'Twinmaw',
+  'monster.skimmer': 'Skimmer',
+  'monster.cragback': 'Crystalback',
+  'monster.hive': 'Hiver',
+  'monster.beakmaw': 'Beakmaw',
+  'monster.sailback': 'Sailback',
+  'monster.lurer': 'Lurer',
+  'monster.burrower': 'Burrower',
+  'monster.abyssal': 'Abyssal',
   'defense.wave': 'Wave {n}',
   'defense.waveIn': 'Next wave in {s} s',
   'defense.boss': 'Boss!',
@@ -708,6 +740,7 @@ export default {
   'net.lobby.coopSlots': 'Defenders',
   'defense.score.wave': 'Wave reached',
   'defense.score.defenders': 'Defenders',
+  'hunter.score.hunters': 'Hunters',   // [C105] Monster Hunter end / pause card column
   'defense.score.columns': 'Kills · Damage · Deaths',
   'defense.stat.kills': 'Monsters killed',
   'defense.stat.bosses': 'Bosses killed',
@@ -857,6 +890,7 @@ export default {
   'settings.audio.alertStrips': 'Visual alerts (alert strips, round-end text)',
   'settings.audio.alertVignette': 'Red screen edge while the armour is critical',
   'alert.armorCritical': 'Armor critical',
+  'alert.deepWater': 'Deep water – cannot go further',   // [C106] Isle: near the deep-water edge
   'alert.armorDamaged': 'Armor damaged',
   'alert.shieldDown': 'Shield down',
   'alert.shieldOnline': 'Shield online',
@@ -1703,7 +1737,8 @@ export default {
   'campaign.ending.stay.epilogue': 'You put the last contract away and wear the colours of the Venusian guard. Kowacz\'s ship fades into the glare of the Sun. Who paid for the drill plans is still a question – but not yours this time.',
   'campaign.ending.fly.epilogue': 'Mion shakes your hand goodbye. Kowacz\'s ship lifts off Venus and turns for Jupiter. You will find out who is paying – and then decide who you belong to.',
   'settings.audio.radio': 'Campaign radio subtitles',
-  'settings.audio.radioNote': 'Campaign characters speak in subtitles only for now; voices come once the whole campaign is done.',
+  'settings.audio.dub': 'Campaign voice acting',   // [C114]
+  'settings.audio.dubNote': 'Campaign characters speak English over the radio; subtitles stay in the game language.',
   'settings.audio.subtitleSize': 'Subtitle size',
   'settings.audio.subtitleSize.small': 'Small',
   'settings.audio.subtitleSize.medium': 'Medium',

@@ -34,7 +34,7 @@
 import { EV, SURFACE } from './events.js';
 import { eyePosition, aimDirection } from './aim.js';
 import { castSegment, createHit } from './raycast.js';
-import { groundAt } from './barriers.js';
+import { groundAt, clampToIsland } from './barriers.js';   // [C107] clampToIsland: knockMech (island)
 import { pushCircleOutOfRect, pushCircleOutOfCircle } from './collision.js';
 import { addHeat } from './heat.js';
 import { avoidHit, damageKindOf, AVOID, AVOID_SRC } from './abilities.js';
@@ -683,22 +683,43 @@ function chargeHit(sim, m, R) {
   damageMechSplit(sim, o, a.damage, m.index, m.x, m.z, a.damageKind);
   if (!(R.knockback > 0) || !o.alive || o.protect > 0) return;
   // knock-back along the charge, out of the obstacles taller than its feet and inside the arena
-  o.x += ux * R.knockback; o.z += uz * R.knockback;
+  knockMech(sim, o, ux, uz, R.knockback, R.stepHeight);
+}
+
+/**
+ * Throws mech o `dist` metres along the unit direction (ux, uz) in one move: out of the obstacles taller than its feet
+ * + step, out of another team's light barriers ([C86 review] C68: the knocked mech could not walk out of one), inside the
+ * arena square. island = [C107] also inside the round island's deep water edge (barriers.js clampToIsland; no-op on a
+ * map without water). Shared by the C86 charge (island false: its behaviour unchanged) and the Monster Hunter leap
+ * landing (monsters.js, island true, in steps of ARENA_DEFENSE.hunter.attacks.knockStep).
+ */
+export function knockMech(sim, o, ux, uz, dist, step, island = false) {
+  const arena = sim.world.arena;
+  o.x += ux * dist; o.z += uz * dist;
   const r = sim.rules.mech.radius;
+  pushOutOfSolids(arena, o, r, step);
+  if (island && arena.water) {   // [C107 review] the island edge may pull it back into an obstacle: push out once more
+    clampToIsland(arena, o, r);
+    pushOutOfSolids(arena, o, r, step);
+    return;
+  }
+  const edge = arena.half - r;
+  o.x = clamp(o.x, -edge, edge); o.z = clamp(o.z, -edge, edge);
+}
+
+/** knockMech: mech o (radius r) out of the obstacles taller than its feet + step and out of other teams' light barriers */
+function pushOutOfSolids(arena, o, r, step) {
   const y = feetOf(arena, o);
   const obs = arena.obstacles;
   for (let i = 0; i < obs.length; i++) {
     const b = obs[i];
-    if (!aboveObstacle(b, y, R.stepHeight)) pushCircleOutOfRect(o, r, b.minX, b.minZ, b.maxX, b.maxZ);
+    if (!aboveObstacle(b, y, step)) pushCircleOutOfRect(o, r, b.minX, b.minZ, b.maxX, b.maxZ);
   }
-  // [C86 review] ... and never into another team's light barrier (C68: the knocked mech could not walk out of it)
   const bs = arena.barriers;
   if (bs) for (let i = 0; i < bs.length; i++) {
     const b = bs[i];
     if (b.team !== o.team) pushCircleOutOfRect(o, r, b.minX, b.minZ, b.maxX, b.maxZ);
   }
-  const edge = arena.half - r;
-  o.x = clamp(o.x, -edge, edge); o.z = clamp(o.z, -edge, edge);
 }
 
 /**

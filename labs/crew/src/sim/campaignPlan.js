@@ -37,7 +37,7 @@
 // destroy { group, unit? } (src/sim/onFootScript.js).
 
 // [C95] Vehicles (block K6): routes? { <id>: [{ x, z }] } (paths vehicles drive); a group with kind 'vehicle' names
-// vehicle (balance.vehicles.types id), faction? (X | Y | Z: the model's race, default X), behavior? (escort | attack |
+// vehicle (balance.vehicles.types id), faction? (faction id, e.g. earth | mars | venus: the model's race, default earth), behavior? (escort | attack |
 // patrol | guard, default guard), route? (route id: escort / patrol need one, attack drives it until it sees a target),
 // speed? (m/s cap: a convoy keeps together), hp? (x the type's HP), and its points / count / effect (tanks) / side / ai /
 // protected as a mech group. Its units go to plan.vehicles (sim.vehicles.list, vehicles.js; group.first = index there,
@@ -72,7 +72,7 @@
 import { onFootRules } from './onFoot.js';   // [C94] balance.modes.campaign.onFoot
 import { BEHAVIOR_IDS, BEHAVIOR } from './vehicles.js';   // [C95]
 // [C97] Aircraft (block K7): a group with kind 'aircraft' names aircraft (balance.aircraft.types id), faction? (model race,
-// default X), behavior? (raid | orbit | patrol, default raid), target? (zone id: raid = its attack runs cross it, orbit =
+// default earth), behavior? (raid | orbit | patrol, default raid), target? (zone id: raid = its attack runs cross it, orbit =
 // circles over it; both need one), route? (raid: the approach path before the first run; patrol: the path it flies round),
 // passes? (raid: attack runs before it leaves through its spawn point - out of the match, not destroyed; default
 // balance.aircraft.rules.defaultPasses), alt? (cruise height over the ground, m; default the type's), hp? (x the type's HP),
@@ -160,7 +160,7 @@ const TEAM_PLAYER = 0;    // = world.js TEAM.PLAYER (allies)
 const TEAM_ENEMY = 1;     // = TEAM.HOSTILE
 const FIRST_NEUTRAL_TEAM = 2;   // neutral bands get teams 2, 3, ... (far below TEAM.MONSTERS)
 const DEFAULT_BAND = 'neutral';
-const DEFAULT_FACTION = 'X';   // [C95] a vehicle group's model race when the script names none
+const DEFAULT_FACTION = 'earth';   // [C95] a vehicle group's model race when the script names none ([FN1] was 'X')
 
 /** The cleaned campaign rules of balance.modes.<campaign mode> (defaults when a number is missing / bad) */
 export function campaignRules(m) {

@@ -46,14 +46,15 @@ const yieldToPage = () => new Promise((resolve) => setTimeout(resolve));
 async function buildBalance(replay, loadJson) {
   const base = await loadJson('balance.json');
   let balance = { ...base, mechs: { ...base.mechs, ...replay.patch?.mechs }, weapons: { ...base.weapons, ...replay.patch?.weapons } };
-  if (replay.defense) balance = { ...balance, defense: await loadJson('defense.json') };
+  // [C105] a Monster Hunter round (replay.hunter, Recorder) ran on data/hunter.json as its Defense data
+  if (replay.defense) balance = { ...balance, defense: await loadJson(replay.hunter === true ? 'hunter.json' : 'defense.json') };
   return balance;
 }
 
 /**
  * @param {object} log   decoded .smtest
  * @param {{ loadJson: (path: string) => Promise<object>, onProgress?: (tick: number, total: number) => void }} o
- *   loadJson paths: 'balance.json', 'defense.json', 'arenas/<id>.json' (relative to the data folder)
+ *   loadJson paths: 'balance.json', 'defense.json' ([C105] or 'hunter.json'), 'arenas/<id>.json' (relative to the data folder)
  */
 export async function replayLog(log, { loadJson, onProgress = null, onTick = null }) {   // onTick(sim, tick): after every step (diagnostics)
   const replay = log?.replay;

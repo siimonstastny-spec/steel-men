@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 const OUT = dirname(fileURLToPath(import.meta.url));
 // copy of data/stats.json races.<r>.uiColor (primary, accent, neon) – the SVGs are static files
 const FACTION = {
-  X: { p: '#3a7bd5', a: '#8cc4ff', n: '#3ea6ff' }, // Earth – blue
-  Y: { p: '#c0392b', a: '#ff9a6b', n: '#ff3b30' }, // Mars – red
-  Z: { p: '#8a4fd0', a: '#5fd39a', n: '#b84dff' }, // Venus – purple
-  W: { p: '#e8a21a', a: '#ffd75e', n: '#ffb62e' }, // Mercury – yellow
+  earth: { p: '#3a7bd5', a: '#8cc4ff', n: '#3ea6ff' }, // Earth – blue
+  mars: { p: '#c0392b', a: '#ff9a6b', n: '#ff3b30' }, // Mars – red
+  venus: { p: '#8a4fd0', a: '#5fd39a', n: '#b84dff' }, // Venus – purple
+  mercury: { p: '#e8a21a', a: '#ffd75e', n: '#ffb62e' }, // Mercury – yellow
 };
 const INK = '#15171d';
 const GOLD = '#c9a24a';
@@ -94,10 +94,10 @@ function defs(g, s, c, out) {
 const SKYLINE = [[0, 18, 22], [8, 10, 34], [18, 12, 26], [30, 8, 40], [38, 14, 20], [52, 10, 30], [62, 16, 24], [78, 9, 44], [87, 12, 28], [99, 8, 36], [107, 13, 22]];
 function background(s, c) {
   let o = '<rect width="120" height="150" fill="url(#bg)"/>';
-  if (s.race === 'W') o += C(106, 12, 34, '#ffcf7a', op(0.13)) + C(106, 12, 22, '#fff0c4', op(0.13)) + L('M70 30 q6 -3 12 0 t12 0 M64 40 q6 -3 12 0 t12 0', '#ffe2a0', 0.8, 0.18);
-  if (s.race === 'X') o += P(SKYLINE.map(([x, w, h]) => d`M${x} 124 V${124 - h} H${x + w} V124Z`).join(''), shade(c.p, 0.24), op(0.75)) + SKYLINE.map(([x, w, h], i) => (i % 2 ? d`<rect x="${x + 2}" y="${124 - h + 4}" width="1.4" height="1.4" fill="${c.a}" opacity="0.5"/>` : '')).join('');
-  if (s.race === 'Y') o += P('M0 108 L12 101 L24 103 L31 94 L47 95 L52 90 L68 91 L76 99 L92 97 L99 88 L113 89 L120 95 V150 H0Z', shade(c.p, 0.22), op(0.8)) + C(22, 22, 4, '#e6d8c8', op(0.35)) + C(31, 15, 2, '#e6d8c8', op(0.3));
-  if (s.race === 'Z') o += L('M-4 26 C20 16 40 34 64 22 S104 14 126 24 M-4 44 C24 36 46 50 72 40 S108 34 126 42 M-4 98 C18 90 38 104 60 96', c.a, 2.2, 0.12);
+  if (s.race === 'mercury') o += C(106, 12, 34, '#ffcf7a', op(0.13)) + C(106, 12, 22, '#fff0c4', op(0.13)) + L('M70 30 q6 -3 12 0 t12 0 M64 40 q6 -3 12 0 t12 0', '#ffe2a0', 0.8, 0.18);
+  if (s.race === 'earth') o += P(SKYLINE.map(([x, w, h]) => d`M${x} 124 V${124 - h} H${x + w} V124Z`).join(''), shade(c.p, 0.24), op(0.75)) + SKYLINE.map(([x, w, h], i) => (i % 2 ? d`<rect x="${x + 2}" y="${124 - h + 4}" width="1.4" height="1.4" fill="${c.a}" opacity="0.5"/>` : '')).join('');
+  if (s.race === 'mars') o += P('M0 108 L12 101 L24 103 L31 94 L47 95 L52 90 L68 91 L76 99 L92 97 L99 88 L113 89 L120 95 V150 H0Z', shade(c.p, 0.22), op(0.8)) + C(22, 22, 4, '#e6d8c8', op(0.35)) + C(31, 15, 2, '#e6d8c8', op(0.3));
+  if (s.race === 'venus') o += L('M-4 26 C20 16 40 34 64 22 S104 14 126 24 M-4 44 C24 36 46 50 72 40 S108 34 126 42 M-4 98 C18 90 38 104 60 96', c.a, 2.2, 0.12);
   o += C(58, 64, 54, 'url(#gw)');
   return o;
 }
@@ -693,74 +693,74 @@ function draw(s) {
 
 // ---------- characters (ids = keys of data/campaign/characters.json) ----------
 const CHARACTERS = {
-  // Mercury (W): hero, deputy, comms, engineers, scouts, the Protector and his guard
-  ilja: { race: 'W', skin: '#c89a7a', iris: '#5b6e4e', hair: 'tousled', hc: '#2a2420', outfit: 'rebel', jawW: 16.5, chinW: 6, eyeOpen: 0.85, eyeTilt: 0.4,
+  // Mercury: hero, deputy, comms, engineers, scouts, the Protector and his guard
+  ilja: { race: 'mercury', skin: '#c89a7a', iris: '#5b6e4e', hair: 'tousled', hc: '#2a2420', outfit: 'rebel', jawW: 16.5, chinW: 6, eyeOpen: 0.85, eyeTilt: 0.4,
     browIn: 1.5, browOut: -0.5, browTh: 2.4, beard: 'stubble', scars: [[-15, 7, -9, 19]], marks: ['sunburn'], gear: ['earpiece'] },
-  mira: { race: 'W', female: true, skin: '#d9a67c', iris: '#6b4a2e', hair: 'ponytail', hc: '#5a3a28', outfit: 'rebel', strap: false, open: true, bust: 1.7, bustY: 3, shY: 118, mouth: 'smile', browIn: -0.3,
+  mira: { race: 'mercury', female: true, skin: '#d9a67c', iris: '#6b4a2e', hair: 'ponytail', hc: '#5a3a28', outfit: 'rebel', strap: false, open: true, bust: 1.7, bustY: 3, shY: 118, mouth: 'smile', browIn: -0.3,
     marks: ['freckles', 'sunburn'], blush: true, gear: ['earpiece'], look: 0.4 },
-  dispatcher: { race: 'W', skin: '#e0b896', iris: '#3d5a78', hair: 'sidePart', hc: '#6a5038', outfit: 'rebel', strap: false, faceW: 22, jawW: 17, mouth: 'open',
+  dispatcher: { race: 'mercury', skin: '#e0b896', iris: '#3d5a78', hair: 'sidePart', hc: '#6a5038', outfit: 'rebel', strap: false, faceW: 22, jawW: 17, mouth: 'open',
     openH: 2.4, age: 0.45, glasses: 'rect', gear: ['glasses', 'headset'] },
-  engineer: { race: 'W', skin: '#d4a882', iris: '#5a6a7a', hair: 'messy', hc: '#8a8478', outfit: 'rebel', strap: false, star: false, hiVis: true, beard: 'beardShort',
+  engineer: { race: 'mercury', skin: '#d4a882', iris: '#5a6a7a', hair: 'messy', hc: '#8a8478', outfit: 'rebel', strap: false, star: false, hiVis: true, beard: 'beardShort',
     beardC: '#9a948a', age: 0.65, eyeOpen: 0.8, browIn: -0.8, browOut: 0.8, bushy: true, mouth: 'frown', marks: ['soot', 'sunburn'], gear: ['goggles'] },
-  scout: { race: 'W', skin: '#b88a68', iris: '#3a3a3a', hair: 'buzz', hc: '#3a2a20', outfit: 'armor', light: true, webbing: true, faceW: 19.5, jawW: 14.5, chin: 97,
+  scout: { race: 'mercury', skin: '#b88a68', iris: '#3a3a3a', hair: 'buzz', hc: '#3a2a20', outfit: 'armor', light: true, webbing: true, faceW: 19.5, jawW: 14.5, chin: 97,
     eyeOpen: 1.05, browIn: 0.8, marks: ['facepaint', 'sunburn'], gear: ['monocular'] },
-  protector: { race: 'W', skin: '#e2c0a2', iris: '#9ab8d8', hair: 'slick', hc: '#c8ccd2', browC: '#9a9ea6', outfit: 'regal', faceW: 19.5, jawW: 13,
+  protector: { race: 'mercury', skin: '#e2c0a2', iris: '#9ab8d8', hair: 'slick', hc: '#c8ccd2', browC: '#9a9ea6', outfit: 'regal', faceW: 19.5, jawW: 13,
     chinW: 5, chin: 100, top: 29, eyeOpen: 0.75, eyeTilt: 0.8, browIn: 0.8, browOut: -1.5, browTh: 1.6, noseY: 78, noseW: 3.4, mouth: 'smirk', mouthW: 5.6, lipU: 1,
     lipL: 1.2, age: 0.7, hollow: true },
-  loyalist: { race: 'W', skin: '#c49474', iris: '#4a3a2a', hair: 'crew', hc: '#1e1a18', outfit: 'armor', trimGold: true, emblem: 'star', faceW: 22.5, jawW: 18.5,
+  loyalist: { race: 'mercury', skin: '#c49474', iris: '#4a3a2a', hair: 'crew', hc: '#1e1a18', outfit: 'armor', trimGold: true, emblem: 'star', faceW: 22.5, jawW: 18.5,
     chinW: 7.5, chin: 99, eyeOpen: 0.8, browIn: 2, browTh: 2.8, mouth: 'grim', scars: [[-6, 9, 6, 5]], age: 0.35, broad: 1.08, neckW: 11, marks: ['cleft'] },
-  mercuryCommander: { race: 'W', skin: '#efcfb4', faceW: 20.5, jawW: 15.5, iris: '#3e7fa8', hair: 'undercut', hc: '#e4e0d4', browC: '#a89e8a', outfit: 'armor', emblem: 'star', steel: '#5a5a62', webbing: true,
+  mercuryCommander: { race: 'mercury', skin: '#efcfb4', faceW: 20.5, jawW: 15.5, iris: '#3e7fa8', hair: 'undercut', hc: '#e4e0d4', browC: '#a89e8a', outfit: 'armor', emblem: 'star', steel: '#5a5a62', webbing: true,
     eyeTilt: 0.6, browIn: 1, mouth: 'grim', marks: ['burn'] },
   // Venus (Z)
-  selene: { race: 'Z', female: true, skin: '#e6bfa0', iris: '#7a5a2a', hair: 'bun', hc: '#9c9ca0', streak: '#e2e2e6', browC: '#7a7a80', outfit: 'venus', wideCollar: true,
+  selene: { race: 'venus', female: true, skin: '#e6bfa0', iris: '#7a5a2a', hair: 'bun', hc: '#9c9ca0', streak: '#e2e2e6', browC: '#7a7a80', outfit: 'venus', wideCollar: true,
     chin: 98.5, eyeOpen: 1.05, browIn: -0.2, mouth: 'soft', age: 0.5, gear: ['goggles'], gogY: 31, look: -0.3 },
-  daren: { race: 'Z', skin: '#a9744f', iris: '#3a2a1a', hair: 'shaved', hc: '#1a1a1e', outfit: 'armor', steel: '#6e655a', emblem: 'ring', faceW: 22.5, jawW: 19, chinW: 8,
+  daren: { race: 'venus', skin: '#a9744f', iris: '#3a2a1a', hair: 'shaved', hc: '#1a1a1e', outfit: 'armor', steel: '#6e655a', emblem: 'ring', faceW: 22.5, jawW: 19, chinW: 8,
     eyeOpen: 0.8, browIn: 2, browTh: 3, beard: 'stubble', scars: [[7, -13, 11, 3]], mouth: 'grim', age: 0.4, broad: 1.1, neckW: 11 },
-  venusCommander: { race: 'Z', skin: '#d8a880', iris: '#6a4a2a', outfit: 'regal', beard: 'beardNeat', hc: '#3a2c22', beardC: '#4a3a2e', faceW: 21.5,
+  venusCommander: { race: 'venus', skin: '#d8a880', iris: '#6a4a2a', outfit: 'regal', beard: 'beardNeat', hc: '#3a2c22', beardC: '#4a3a2e', faceW: 21.5,
     jawW: 17, eyeOpen: 0.85, browIn: 1, browTh: 2.4, age: 0.5, capShade: true, gear: ['helmetOpen'] },
-  venusObserver: { race: 'Z', female: true, skin: '#c69a78', iris: '#4a7a6a', hair: 'asymBob', hc: '#2a2226', streak: '#b84dff', outfit: 'venus', open: true, bust: 1.15, shY: 119, tee: '#2a2236', faceW: 19, chin: 96,
+  venusObserver: { race: 'venus', female: true, skin: '#c69a78', iris: '#4a7a6a', hair: 'asymBob', hc: '#2a2226', streak: '#b84dff', outfit: 'venus', open: true, bust: 1.15, shY: 119, tee: '#2a2236', faceW: 19, chin: 96,
     eyeOpen: 1.1, browIn: 0.2, mouth: 'flat', gear: ['hudVisor'], earring: true },
   // Earth (X)
-  reyes: { race: 'X', skin: '#8a5a3c', iris: '#2a1e14', hair: 'cropGrey', hc: '#2a2624', temples: '#9a968e', outfit: 'officer', rank: 'chevron', ribbons: 5, beard: 'mustache',
+  reyes: { race: 'earth', skin: '#8a5a3c', iris: '#2a1e14', hair: 'cropGrey', hc: '#2a2624', temples: '#9a968e', outfit: 'officer', rank: 'chevron', ribbons: 5, beard: 'mustache',
     beardC: '#4a4440', faceW: 22, jawW: 18, chinW: 7.5, eyeOpen: 0.75, heavyLid: true, bags: true, browIn: 0.2, browOut: 0.9, mouth: 'flat', age: 0.55, capShade: true,
     gear: ['peakedCap'] },
-  lena: { race: 'X', female: true, skin: '#f0c8a4', iris: '#5a8ab0', hair: 'bob', hc: '#b08a54', browC: '#7a5a34', outfit: 'officer', rank: 'bars', ribbons: 2,
+  lena: { race: 'earth', female: true, skin: '#f0c8a4', iris: '#5a8ab0', hair: 'bob', hc: '#b08a54', browC: '#7a5a34', outfit: 'officer', rank: 'bars', ribbons: 2,
     mouth: 'smirk', eyeTilt: 0.5, browIn: 0.6, browOut: -1, lipC: '#b0525a', gear: ['earpiece'], look: 0.6 },
-  earthCommander: { race: 'X', skin: '#d8b08e', iris: '#4a4a52', hair: 'buzz', hc: '#5a4a3a', outfit: 'officer', rank: 'bars', ribbons: 4, faceW: 22, jawW: 19, chinW: 8.5,
+  earthCommander: { race: 'earth', skin: '#d8b08e', iris: '#4a4a52', hair: 'buzz', hc: '#5a4a3a', outfit: 'officer', rank: 'bars', ribbons: 4, faceW: 22, jawW: 19, chinW: 8.5,
     mouth: 'frown', browIn: 1.4, browTh: 2.4, age: 0.45, marks: ['cleft'], gear: ['beret'] },
-  councilHawk: { race: 'X', skin: '#e4c0a4', iris: '#6a6a6a', hair: 'bald', bald: true, hc: '#c8c4bc', browC: '#b8b4ac', bushy: true, outfit: 'suit', tie: '#1c3a8a',
+  councilHawk: { race: 'earth', skin: '#e4c0a4', iris: '#6a6a6a', hair: 'bald', bald: true, hc: '#c8c4bc', browC: '#b8b4ac', bushy: true, outfit: 'suit', tie: '#1c3a8a',
     hook: true, browIn: 2, browTh: 2.6, eyeOpen: 0.7, mouth: 'frown', age: 0.85, noseW: 4.4, mouthW: 6.6, hollow: true },
-  earthHQ: { race: 'X', female: true, skin: '#d9b394', iris: '#4a5a6a', hair: 'tightBun', hc: '#7a7672', browC: '#5a5652', outfit: 'officer', rank: 'bars', ribbons: 6,
+  earthHQ: { race: 'earth', female: true, skin: '#d9b394', iris: '#4a5a6a', hair: 'tightBun', hc: '#7a7672', browC: '#5a5652', outfit: 'officer', rank: 'bars', ribbons: 6,
     age: 0.55, mouth: 'flat', browIn: 0.6, gear: ['headset'], faceW: 20 },
-  rebelLeader: { race: 'X', skin: '#b07a58', iris: '#2a1a10', hair: 'mohawk', hc: '#1a1414', tips: '#c0392b', outfit: 'rough', faceW: 20, jawW: 15.5, chin: 97,
+  rebelLeader: { race: 'earth', skin: '#b07a58', iris: '#2a1a10', hair: 'mohawk', hc: '#1a1414', tips: '#c0392b', outfit: 'rough', faceW: 20, jawW: 15.5, chin: 97,
     mouth: 'open', openH: 3.6, browIn: 2.2, eyeOpen: 1.1, beard: 'stubble', earring: true, scars: [[-4, -15, 0, -11]] },
-  colonialPolice: { race: 'X', skin: '#ecc4a8', iris: '#6a8aa0', hc: '#a0522d', beard: 'stubble', outfit: 'armor', steel: '#3a3e48', jawW: 18, chinW: 7.5,
+  colonialPolice: { race: 'earth', skin: '#ecc4a8', iris: '#6a8aa0', hc: '#a0522d', beard: 'stubble', outfit: 'armor', steel: '#3a3e48', jawW: 18, chinW: 7.5,
     mouth: 'grim', browIn: 1.2, eyeOpen: 0.85, capShade: true, gear: ['riotHelmet'] },
-  colonist: { race: 'X', female: true, skin: '#c8a080', iris: '#5a4030', hair: 'headscarf', hc: '#3a2a20', scarf: '#7a6a5a', outfit: 'refugee', eyeOpen: 0.9, browIn: -1,
+  colonist: { race: 'earth', female: true, skin: '#c8a080', iris: '#5a4030', hair: 'headscarf', hc: '#3a2a20', scarf: '#7a6a5a', outfit: 'refugee', eyeOpen: 0.9, browIn: -1,
     browOut: 0.8, mouth: 'frown', age: 0.5, marks: ['dirt'], faceW: 19 },
-  artilleryOfficer: { race: 'X', skin: '#f0c8a8', iris: '#4a7ab0', hair: 'crew', hc: '#c8a868', browC: '#9a7a48', outfit: 'officer', rank: 'chevron', faceW: 22.5, jawW: 19,
+  artilleryOfficer: { race: 'earth', skin: '#f0c8a8', iris: '#4a7ab0', hair: 'crew', hc: '#c8a868', browC: '#9a7a48', outfit: 'officer', rank: 'chevron', faceW: 22.5, jawW: 19,
     chinW: 8, mouth: 'flat', browIn: 1, broad: 1.1, gear: ['earmuffs'] },
   // Mars (Y): native clans and the colonial administration
-  kaja: { race: 'Y', female: true, skin: '#6b4429', iris: '#3a2a14', hair: 'braid', hc: '#141216', outfit: 'cloak', hood: '#5e4a3c', hoodTrim: '#ff9a6b',
+  kaja: { race: 'mars', female: true, skin: '#6b4429', iris: '#3a2a14', hair: 'braid', hc: '#141216', outfit: 'cloak', hood: '#5e4a3c', hoodTrim: '#ff9a6b',
     scars: [[14, 6, 9, 18]], marks: ['tattoo', 'dust'], scrap: true, mouth: 'grim', eyeOpen: 0.8, browIn: 1.6, browTh: 1.9, faceW: 20, jawW: 14.5 },
-  arin: { race: 'Y', skin: '#8a5a3c', iris: '#4a3020', hair: 'messy', hc: '#4a3426', beard: 'beardShort', beardC: '#3a2a1e', outfit: 'cloak', scarfC: '#4a6a4a', scrap: true,
+  arin: { race: 'mars', skin: '#8a5a3c', iris: '#4a3020', hair: 'messy', hc: '#4a3426', beard: 'beardShort', beardC: '#3a2a1e', outfit: 'cloak', scarfC: '#4a6a4a', scrap: true,
     marks: ['dust'], scars: [[-14, 10, -10, 17]], faceW: 20, chin: 100,
     mouth: 'smirk', eyeOpen: 1, browIn: 0, gear: ['goggles'], look: 0.4 },
-  colonialGovernor: { race: 'Y', skin: '#f0caa8', iris: '#5a5a5a', hair: 'receding', hc: '#8a7a68', outfit: 'suit', sash: '#c0392b', faceW: 24, jawW: 21, chinW: 9, chin: 100,
+  colonialGovernor: { race: 'mars', skin: '#f0caa8', iris: '#5a5a5a', hair: 'receding', hc: '#8a7a68', outfit: 'suit', sash: '#c0392b', faceW: 24, jawW: 21, chinW: 9, chin: 100,
     neckW: 12, mouth: 'smirk', eyeOpen: 0.75, age: 0.6, marks: ['doubleChin', 'mole'], glasses: 'round', gear: ['glasses'], broad: 1.08 },
-  clanElder: { race: 'Y', skin: '#7a5034', iris: '#8a7a5a', hair: 'long', hc: '#e4e0d8', browC: '#d8d4cc', bushy: true, beard: 'beardFull', outfit: 'cloak', scarf: false,
+  clanElder: { race: 'mars', skin: '#7a5034', iris: '#8a7a5a', hair: 'long', hc: '#e4e0d8', browC: '#d8d4cc', bushy: true, beard: 'beardFull', outfit: 'cloak', scarf: false,
     beads: true, hood: '#4a4038', age: 1, eyeOpen: 0.65, browTh: 2.6, browIn: 0.4, mouth: 'flat', marks: ['tattoo', 'dust'], skinLine: '#4a2a18' },
-  marsCommander: { race: 'Y', skin: '#b88a6a', beard: 'stubble', jawW: 17, iris: '#4a4a3a', hair: 'cropGrey', hc: '#8a8a86', browC: '#5a5a56', outfit: 'officer', cloth: '#4a2622',
+  marsCommander: { race: 'mars', skin: '#b88a6a', beard: 'stubble', jawW: 17, iris: '#4a4a3a', hair: 'cropGrey', hc: '#8a8a86', browC: '#5a5a56', outfit: 'officer', cloth: '#4a2622',
     trim: '#ff9a6b', rank: 'bars', ribbons: 4, mouth: 'grim', browIn: 1.2, age: 0.4, scars: [[13, 4, 17, 13]], marks: ['dust'], gear: ['cyberEye'] },
-  councilChair: { race: 'Y', skin: '#9a6a4a', iris: '#3a2a1a', hair: 'sidePart', hc: '#8a8580', browC: '#5a5450', outfit: 'suit', tie: '#8a2a22', faceW: 20, jawW: 14.5,
+  councilChair: { race: 'mars', skin: '#9a6a4a', iris: '#3a2a1a', hair: 'sidePart', hc: '#8a8580', browC: '#5a5450', outfit: 'suit', tie: '#8a2a22', faceW: 20, jawW: 14.5,
     chin: 100, eyeOpen: 0.7, eyeTilt: 0.3, mouth: 'smile', age: 0.6, hollow: true },
-  radicalLeader: { race: 'Y', female: true, skin: '#8a5434', iris: '#2a1a0a', hair: 'shavedTattoo', hc: '#1a1210', outfit: 'cloak', hoodDown: true, scarf: false,
+  radicalLeader: { race: 'mars', female: true, skin: '#8a5434', iris: '#2a1a0a', hair: 'shavedTattoo', hc: '#1a1210', outfit: 'cloak', hoodDown: true, scarf: false,
     marks: ['warpaint', 'dust'], scars: [[-15, 8, -11, 16]], scrap: true, mouth: 'open', openH: 3.4, browIn: 2.2, eyeOpen: 1.05, gear: ['respirator'] },
-  radicalBor: { race: 'Y', skin: '#7a4c30', iris: '#2a1a0a', hair: 'shaved', hc: '#2a2018', outfit: 'cloak', scarfC: '#3a3438', hood: '#2e2a2e', torn: true, beard: 'stubble',
+  radicalBor: { race: 'mars', skin: '#7a4c30', iris: '#2a1a0a', hair: 'shaved', hc: '#2a2018', outfit: 'cloak', scarfC: '#3a3438', hood: '#2e2a2e', torn: true, beard: 'stubble',
     scars: [[6, -13, 10, 3]], marks: ['tattoo', 'dust'], mouth: 'grim', eyeOpen: 0.7, browIn: 2.4, browTh: 3, faceW: 20, chin: 100, jawW: 16.5 },
-  clanChief: { race: 'Y', skin: '#7f4f33', iris: '#4a3a2a', hc: '#5a4a3a', beard: 'beardBraided', outfit: 'cloak', fur: '#8a7a64', hood: '#5a3e30', scarf: false,
+  clanChief: { race: 'mars', skin: '#7f4f33', iris: '#4a3a2a', hc: '#5a4a3a', beard: 'beardBraided', outfit: 'cloak', fur: '#8a7a64', hood: '#5a3e30', scarf: false,
     beads: true, scrap: true, marks: ['dust'], scars: [[-14, -2, -9, 9]], faceW: 23.5, jawW: 20, chin: 97, eyeOpen: 1.05, browIn: 1.4, browTh: 2.8, mouth: 'grim', age: 0.55, broad: 1.1 },
-  redFleet: { race: 'Y', skin: '#c09070', iris: '#4a5a3a', hc: '#3a2a20', beard: 'stubble', outfit: 'flight', marks: ['dust'], scars: [[10, 8, 14, 15]], mouth: 'flat', browIn: 0.6, capShade: true, gear: ['flightHelmet'] },
+  redFleet: { race: 'mars', skin: '#c09070', iris: '#4a5a3a', hc: '#3a2a20', beard: 'stubble', outfit: 'flight', marks: ['dust'], scars: [[10, 8, 14, 15]], mouth: 'flat', browIn: 0.6, capShade: true, gear: ['flightHelmet'] },
 };
 
 const ids = Object.keys(CHARACTERS);

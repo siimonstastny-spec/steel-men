@@ -1,15 +1,15 @@
 {
-  "_comment": "STEEL MEN: Crew model catalog (block C2M). GLB files are copied from the RTS by tools/sync-from-rts.ps1 into models/rts/. Paths are relative to the project root. mechTypes ([C62]): the four RTS races (X = Earth, Z = Venus, Y = Mars, W = Mercury), every one drawn with V2 parts (v2 -> data/models-v2.json, see _mechTypesComment). The old hand-modelled Basic M1 parts (mechTypesM1, models/rts/mech/) were removed 2026-12-11 (user). mapModels: a file may hold several models (root nodes); ruins and variants that do not suit cover are left out.",
+  "_comment": "STEEL MEN: Crew model catalog (block C2M). GLB files are copied from the RTS by tools/sync-from-rts.ps1 into models/rts/. Paths are relative to the project root. mechTypes ([C62]): the four RTS races (earth, venus, mars, mercury; the model files keep the letters X / Z / Y / W until FN2), every one drawn with V2 parts (v2 -> data/models-v2.json, see _mechTypesComment). The old hand-modelled Basic M1 parts (mechTypesM1, models/rts/mech/) were removed 2026-12-11 (user). mapModels: a file may hold several models (root nodes); ruins and variants that do not suit cover are left out.",
   "version": 1,
   "mechDir": "models/rts/mech/",
   "mapDir": "models/rts/map/",
   "v2": "data/models-v2.json",
-  "_mechTypesComment": "[C62] every mech is drawn with V2 parts (user 2026-12-10): mechTypes.<id>.v2 = the faction in data/models-v2.json (files, pivots, eye, part id -> file). A mech's parts come from its model key (src/view/assets/mechModelKey.js: '<id>' = Basic V2, '<id>|legs|torso|armL|armR' = loadout part ids). race = RTS race letter (C58 own arms by cockpit faction).",
+  "_mechTypesComment": "[C62] every mech is drawn with V2 parts (user 2026-12-10): mechTypes.<id>.v2 = the faction in data/models-v2.json (files, pivots, eye, part id -> file). A mech's parts come from its model key (src/view/assets/mechModelKey.js: '<id>' = Basic V2, '<id>|legs|torso|armL|armR' = loadout part ids). race = RTS race id (data/rts/stats.json races) (C58 own arms by cockpit faction).",
   "mechTypes": {
-    "earth": { "race": "X", "v2": "earth" },
-    "venus": { "race": "Z", "v2": "venus" },
-    "mars": { "race": "Y", "v2": "mars" },
-    "mercury": { "race": "W", "v2": "mercury" }
+    "earth": { "race": "earth", "v2": "earth" },
+    "venus": { "race": "venus", "v2": "venus" },
+    "mars": { "race": "mars", "v2": "mars" },
+    "mercury": { "race": "mercury", "v2": "mercury" }
   },
   "mapModels": [
     { "file": "Map_Container.glb", "roots": ["Map_Container", "Map_Container_Open", "Map_Container_Stack2", "Map_Container_Stack3"] },

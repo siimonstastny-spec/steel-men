@@ -96,7 +96,7 @@ async function main() {
   const synth = buildCosmeticCatalog({
     slots: ['head', 'back', 'bad slot!'],
     items: [
-      { id: 'y_horns', slot: 'head', placeholder: 'bunnyEars', factions: ['Y'], price: { currency: 'free', amount: 0 } },
+      { id: 'y_horns', slot: 'head', placeholder: 'bunnyEars', factions: ['mars'], price: { currency: 'free', amount: 0 } },
       { id: 'gold_crown', slot: 'head', placeholder: 'bunnyEars', factions: null, price: { currency: 'premium', amount: 199 } },
       { id: 'cape', slot: 'back', placeholder: 'bunnyEars', factions: null, price: { currency: 'free', amount: 0 } },
       { id: 'Bad Id', slot: 'head', placeholder: 'x', price: { currency: 'free' } },
@@ -126,13 +126,13 @@ async function main() {
 
   // ---- repair / wear ----
   section('Wearing and repair');
-  const rep = repairCosmetics(synth, { head: 'nope', back: 'y_horns' }, { faction: 'Y' });
+  const rep = repairCosmetics(synth, { head: 'nope', back: 'y_horns' }, { faction: 'mars' });
   check(rep.cosmetics === null && rep.dropped.length === 2, 'unknown id and an item in the wrong slot are dropped');
-  check(repairCosmetics(synth, { head: 'y_horns' }, { faction: 'X' }).cosmetics === null && repairCosmetics(synth, { head: 'y_horns' }, { faction: 'Y' }).cosmetics?.head === 'y_horns',
+  check(repairCosmetics(synth, { head: 'y_horns' }, { faction: 'earth' }).cosmetics === null && repairCosmetics(synth, { head: 'y_horns' }, { faction: 'mars' }).cosmetics?.head === 'y_horns',
     'an item of another faction is dropped');
   check(repairCosmetics(synth, { back: 'cape' }, { owned: [] }).cosmetics === null && repairCosmetics(synth, { back: 'cape' }, { owned: ['cape'] }).cosmetics?.back === 'cape',
     'an item that is not owned is dropped (when ownership is checked)');
-  const loX = { ...startKit(catalog, 'X').loadout, faction: 'X' };
+  const loX = { ...startKit(catalog, 'earth').loadout, faction: 'earth' };
   check(canWearCosmetic(synth, loX, 'head', 'y_horns', ['y_horns']).code === COSMETIC_ERROR.FACTION
     && canWearCosmetic(synth, loX, 'head', 'cape', ['cape']).code === COSMETIC_ERROR.SLOT
     && canWearCosmetic(synth, loX, 'back', 'cape', []).code === COSMETIC_ERROR.NOT_OWNED
@@ -144,9 +144,9 @@ async function main() {
   const st = { owned: [] };
   check(canAcquire(st, synth, 'gold_crown').code === COSMETIC_ERROR.SOON && canAcquire(st, synth, 'nope').code === COSMETIC_ERROR.UNKNOWN, 'premium = soon, unknown = refused');
   check(acquireCosmetic(st, synth, 'cape').ok && st.owned.join() === 'cape' && acquireCosmetic(st, synth, 'cape').code === COSMETIC_ERROR.OWNED, 'a free item is acquired once');
-  const cards = shopEntries(synth, st, { faction: 'X' });
+  const cards = shopEntries(synth, st, { faction: 'earth' });
   check(cards.length === 3 && cards.find((c) => c.item.id === 'cape').state === SHOP_STATE.OWNED && cards.find((c) => c.item.id === 'gold_crown').state === SHOP_STATE.SOON
-    && cards.find((c) => c.item.id === 'y_horns').fits === false && shopEntries(synth, st, { faction: 'X', onlyFaction: true }).length === 2
+    && cards.find((c) => c.item.id === 'y_horns').fits === false && shopEntries(synth, st, { faction: 'earth', onlyFaction: true }).length === 2
     && shopEntries(synth, st, { slot: 'back' }).length === 1, 'cards: states, faction filter, slot filter');
 
   // ---- profile: shared ownership, loadouts ----
@@ -155,13 +155,13 @@ async function main() {
     section('Profile: ownership shared by the pilots, loadouts');
     loadRaw(null);
     setPilotFactions(ids, catalog.config.start.faction);
-    createPilot(0, { name: 'Ears X', faction: 'X' });
+    createPilot(0, { name: 'Ears X', faction: 'earth' });
     updateProgress((p) => { ensureStarted(p, catalog); });
     const got = updateCosmetics((d) => acquireCosmetic(d, cat, EARS));
     check(got.ok && getCosmetics().owned.includes(EARS) && stored()?.cosmetics?.owned?.includes(EARS), 'acquired bunny ears are saved in profile.cosmetics');
-    createPilot(1, { name: 'Ears Y', faction: 'Y' });
+    createPilot(1, { name: 'Ears Y', faction: 'mars' });
     updateProgress((p) => { ensureStarted(p, catalog); });
-    check(getActivePilot().faction === 'Y' && getCosmetics().owned.includes(EARS), 'the second pilot owns them too (shared by the device)');
+    check(getActivePilot().faction === 'mars' && getCosmetics().owned.includes(EARS), 'the second pilot owns them too (shared by the device)');
     const wearY = updateProgress((p) => mountCosmetic(p, cat, 'head', EARS, getCosmetics().owned));
     check(wearY.ok && getProgress().active.cosmetics?.head === EARS, 'pilot 2 wears the ears');
     setActivePilot(0);
@@ -206,7 +206,7 @@ async function main() {
   check(copyLoadout(withEars).cosmetics?.head === EARS && !('cosmetics' in copyLoadout(loX)), 'copyLoadout keeps the cosmetics (no key when none)');
   check(repairLoadout(catalog, withEars, null)?.cosmetics?.head === EARS, 'repairLoadout keeps the cosmetics');
   const pY = { initialized: false, credits: 0, owned: [], slots: [null, null, null], active: null };
-  ensureStarted(pY, catalog, 'X');
+  ensureStarted(pY, catalog, 'earth');
   pY.slots[1] = { ...copyLoadout(pY.active), cosmetics: { head: 'y_horns' } };
   const ly = loadSlot(pY, catalog, 1, { catalog: synth, owned: ['y_horns'] });
   check(ly.ok && ly.repaired && !pY.active.cosmetics, 'loading a slot drops an item of another faction (repaired)');
@@ -219,7 +219,7 @@ async function main() {
     JSON.stringify(freeSession.arenaOptions.cosmetics));
   {
     const enemyId = enemyMechId('campaign', 0);
-    const enemyLoadout = { faction: 'Y', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'GattlingGun.arm' };
+    const enemyLoadout = { faction: 'mars', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'GattlingGun.arm' };
     const sessionWith = (wear) => {
       const { patch } = buildBalancePatch(catalog, [{ id: LOADOUT_IDS.playerMech, loadout: wear ? withEars : loX }, { id: enemyId, loadout: enemyLoadout }]);
       const arenaOptions = { enemies: 1, difficulty: 'easy', playerMech: LOADOUT_IDS.playerMech, enemyMechs: [enemyId], balancePatch: patch };
@@ -286,8 +286,8 @@ async function main() {
 
   // ---- network ----
   section('Network: cosmetics travel with the lobby loadout');
-  const kitX = startKit(catalog, 'X').loadout;
-  const kitY = startKit(catalog, 'Y').loadout;
+  const kitX = startKit(catalog, 'earth').loadout;
+  const kitY = startKit(catalog, 'mars').loadout;
   const garbage = cleanNetLoadout({ ...kitX, cosmetics: { head: 'Bad Id', 'x y': EARS } });
   check(!!garbage && !garbage.cosmetics && cleanNetLoadout({ ...kitX, cosmetics: { head: EARS } }).cosmetics.head === EARS,
     'presence: garbage cosmetics are dropped, the loadout stays');
@@ -358,11 +358,11 @@ async function skullChecks(catalog, raw) {
     slots: ['headSkin'],
     items: [
       { id: 'only_mars', slot: 'headSkin', kind: 'shell', variants: { mars: { model: 'm.glb' }, 'Bad Type': { model: 'x.glb' } }, factions: null, price: { currency: 'free' } },
-      { id: 'no_variant', slot: 'headSkin', variants: { venus: { model: 'v.glb' } }, factions: ['X'], price: { currency: 'free' } },
+      { id: 'no_variant', slot: 'headSkin', variants: { venus: { model: 'v.glb' } }, factions: ['earth'], price: { currency: 'free' } },
       { id: 'bad_replace', slot: 'headSkin', variants: { mars: { model: 'm.glb', kind: 'replace', replaces: [] } }, price: { currency: 'free' } },
     ],
-  }, { factionIds: ['X', 'Y'], factionModels: { X: 'earth', Y: 'mars' } });
-  check(synth.list.map((i) => i.id).join() === 'only_mars' && getCosmetic(synth, 'only_mars').factions.join() === 'Y' && synth.problems.length === 4,
+  }, { factionIds: ['earth', 'mars'], factionModels: { earth: 'earth', mars: 'mars' } });
+  check(synth.list.map((i) => i.id).join() === 'only_mars' && getCosmetic(synth, 'only_mars').factions.join() === 'mars' && synth.problems.length === 4,
     'variants: the factions are cut to the types with a variant; a bad variant / no faction / a replace without names is a problem', synth.problems.join('; '));
 
   section('[C63] Drawing: skull + ears on the V2 mechs');

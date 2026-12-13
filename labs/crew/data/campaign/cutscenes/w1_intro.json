@@ -11,16 +11,16 @@
   "sub": "campaign.chapter.mercury.name",
   "keys": [
     { "t": 0,    "pos": [30, 17, -30],  "look": [6, 4, 2], "fov": 64 },
-    { "t": 6,    "pos": [-20, 15, 14],  "look": [0, 6, 60] },
-    { "t": 11,   "pos": [-2, 11, 62],   "look": [-2, 7, 100] },
-    { "t": 15,   "pos": [-2, 9, 96],    "look": [0, 7, 130] },
-    { "t": 19,   "pos": [6, 9, 128],    "look": [0, 7, 150], "fov": 58 },
-    { "t": 22,   "pos": [0, 8, 142],    "look": [0, 7, 110], "fov": 60 }
+    { "t": 7.4,  "pos": [-20, 15, 14],  "look": [0, 6, 60] },
+    { "t": 13.5, "pos": [-2, 11, 62],   "look": [-2, 7, 100] },
+    { "t": 18.4, "pos": [-2, 9, 96],    "look": [0, 7, 130] },
+    { "t": 23.3, "pos": [6, 9, 128],    "look": [0, 7, 150], "fov": 58 },
+    { "t": 27,   "pos": [0, 8, 142],    "look": [0, 7, 110], "fov": 60 }
   ],
   "subtitles": [
     { "at": 1.2,  "speaker": "merc",  "key": "campaign.cutscene.w1_intro.1" },
     { "at": 7.5,  "speaker": "kolar", "key": "campaign.cutscene.w1_intro.2" },
-    { "at": 13.5, "speaker": "kolar", "key": "campaign.cutscene.w1_intro.3" },
-    { "at": 18.5, "speaker": "merc",  "key": "campaign.cutscene.w1_intro.4" }
+    { "at": 14.7, "speaker": "kolar", "key": "campaign.cutscene.w1_intro.3" },
+    { "at": 22.2, "speaker": "merc",  "key": "campaign.cutscene.w1_intro.4" }
   ]
 }

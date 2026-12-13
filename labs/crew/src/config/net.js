@@ -81,7 +81,7 @@ export const NET_LOBBY = {
   createTries: 5,           // ... and try this many codes
   joinTimeoutMs: 8000,      // client: no lobby state from a host by then = error (P2P uses NET.p2p.joinTimeoutMs)
   // match options a host may choose (validated on both sides); modes come from balance.modes
-  netModes: ['duel', 'ffa', 'defense', 'tdm'],   // targets mode has turrets / dummies that the snapshot does not carry (yet);
+  netModes: ['duel', 'ffa', 'defense', 'tdm', 'hunter'],   // [C105] hunter = Monster Hunter (co-op like defense); targets mode has turrets / dummies that the snapshot does not carry (yet);
                                // [C67] tdm = team deathmatch (format 'teams' + reinforcements, maps with bunkers only)
                                // [C20] each mode's format (teams / ffa) and mech cap come from balance.modes (modeLimits)
                                // [C26] defense = co-op (format 'coop'): slots 1..players like a free for all, all team 0
@@ -179,6 +179,7 @@ export const NET_UI = {
   balanceUrl: '../../data/balance.json',    // game data, relative to src/ui/
   arenaUrl: '../../data/arenas/{id}.json',
   defenseUrl: '../../data/defense.json',    // [C26] co-op modes: monsters / waves, joined to the balance as balance.defense
+  hunterUrl: '../../data/hunter.json',      // [C105] Monster Hunter (modeLimits(...).hunter): in place of defenseUrl
 };
 
 /**
@@ -253,7 +254,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 22,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 26,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -295,6 +296,21 @@ export const NET_QUANT = {
                             //      jump / charge | cloak; protocol.js writeActive), the slot section also for active
                             //      abilities' cooldowns, events 77-80 (ACTIVE_START, ACTIVE_END, CHARGE_HIT: u = monster
                             //      id u32, CLOAK) (C86, src/sim/activeAbilities.js)
+                            // 23 = Defense section: the lift byte carries bit 1 = Monster Hunter attacks, then per
+                            //      monster i16 y (monsterPosScale) + u8 attack index (255 none) after its timer; monster
+                            //      states LEAP 5 / EMERGE 6; events 87-88 (MONSTER_LEAP, MONSTER_LAND: u = monster id
+                            //      u32) (C107, src/sim/monsters.js; Defense snapshots keep their size)
+                            // 24 = command flag bit 9 shieldBash; per mech after the arm shield HP one u8 per mount = its
+                            //      shield raise (mech.shieldUp x shieldRaiseSteps) (C108, src/sim/mech.js stepShieldRaise)
+                            // 25 = Defense section, Monster Hunter only (hunt bit): per mech after the lift records u8
+                            //      holding monster slot + 1 (0 = standing) and, when held, u16 ms held + u8 release
+                            //      progress x pinProgressSteps; monster state BITE_HOLD 7; events 89-90 (MECH_PINNED,
+                            //      MECH_RELEASED: u = monster id u32) (C109, src/sim/monsters.js "Knock-down")
+                            // 26 = [FN1] faction ids in loadouts (lobby presence / start mechs[i].loadout(s).faction,
+                            //      player faction) are planet ids (earth, mars, venus, mercury), not the letters
+                            //      X / Y / Z / W: a client of v25 is refused by the version check (no binary layout change)
+  shieldRaiseSteps: 255,    // [C108] arm shield raise 0..1 per mount: uint8
+  pinProgressSteps: 255,    // [C109] release progress 0..1 of a knocked-down mech: uint8
   posScale: 100,            // mech position: int32 cm
   altScale: 100,            // [C86] height over the ground / feet y / vertical speed / jump apex: (u|i)16 cm (cm/s)
   noChoice: -1,             // [C67] command loadoutChoice: no change (travels as u8 255)
@@ -313,7 +329,8 @@ export const NET_QUANT = {
   axisScale: 127,           // throttle / turn / strafe: int8
   // command flag bits in order (bit 0 first); new trigger flags are appended - at most 16 ([C85] v21: u16 on the wire)
   commandFlags: ['legsAlign', 'sprint', 'fireLeft', 'fireRight', 'centerTorso', 'lockTarget', 'service',   // C60 service
-    'ability1', 'ability2'],   // [C85] torso / legs slot (Q / E)
+    'ability1', 'ability2',   // [C85] torso / legs slot (Q / E)
+    'shieldBash'],            // [C108] bash with the physical shield arm (v24; the raise itself rides the fire flags)
   noTarget: -1,             // lockIndex: no target
   energyScale: 255,         // reactor split shares (shield / weapons / move): uint8 each, normalised
   // [C26] Defense monsters (13 B each, see protocol.js writeDefense)

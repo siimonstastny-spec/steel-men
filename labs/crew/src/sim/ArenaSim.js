@@ -97,7 +97,7 @@ export class ArenaSim {
     this.structures = null;
     this.upgrades = null;     // block C78: mech upgrades for points (upgrades.js) - only with points and data upgrades
     if (this.world.defense) {
-      createDefense(this);
+      createDefense(this, balance.defense);   // [C109] the raw data too (Monster Hunter pin section)
       createUpgrades(this, balance.defense?.upgrades);
     }
     // block C60: the world's rule "arms break instead of falling off" (Defense data damage.armBreaks; damage.js partPresent)
@@ -539,6 +539,10 @@ export class ArenaSim {
       if (this.structures) { add(p.work); add(p.workSlot); add(p.buildOpHeld); }   // block C74: building / repairing
       for (let i = 0; i < p.partHp.length; i++) add(p.partHp[i]);
       for (let i = 0; i < p.armShieldHp.length; i++) add(p.armShieldHp[i]);   // arm shields (block C8)
+      if (p.def.hasShieldRaise) {   // block C108: raised shields (only mechs with a raisable shield: others hash as before)
+        for (let i = 0; i < p.shieldUp.length; i++) add(p.shieldUp[i]);
+        add(p.shieldRaise); add(p.shieldMove);
+      }
       hashAbilities(p, add);   // block C83: part / area shield, self-repair (only mechs with abilities: others as before)
       for (const a of p.arms) {
         add(a.cooldown); add(a.ammo); add(a.reloadTimer); add(a.alive ? 1 : 0); add(a.trigger ? 1 : 0); add(a.dryLatched ? 1 : 0);

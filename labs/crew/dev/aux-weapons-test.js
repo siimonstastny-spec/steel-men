@@ -49,7 +49,7 @@ function place(m, x, z, yaw) {
 function balanceWith(loadouts) {
   const entries = Object.entries(loadouts).map(([id, parts]) => {
     const l = { ...BASE, ...parts };
-    return { id, loadout: makeLoadout('X', l.legs, l.torso, l.armL, l.armR) };
+    return { id, loadout: makeLoadout('earth',l.legs, l.torso, l.armL, l.armR) };
   });
   const { patch, skipped } = buildBalancePatch(catalog, entries);
   if (skipped.length) throw new Error(`loadouts skipped: ${skipped.join(', ')}`);

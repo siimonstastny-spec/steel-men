@@ -175,7 +175,7 @@ export class ProductionManager {
   #vehicleTried(issued, now) {
     if (issued) { this.vehWaitSince = null; return; }
     if (this.lastFail !== REASON.population && this.lastFail !== REASON.resources) return;
-    // [A10-tech r2] hold.maxHave: only a team with (almost) no combat vehicle holds crews / parts for one – Z hard
+    // [A10-tech r2] hold.maxHave: only a team with (almost) no combat vehicle holds crews / parts for one – Venus hard
     // poured robots' population and ore into replacing lost light tanks (A10 tournament: 0/4 wins)
     const max = this.ai.armies.vehicles?.hold?.maxHave;
     if (max !== undefined && this.#haveVehicles('@combatVehicle') >= max) { this.vehWaitSince = null; return; }
@@ -802,7 +802,7 @@ export class ProductionManager {
           }
         }
         // [A1-5] the next part may still fit: before, one part that could not be paid (energy) stopped the parts of
-        // every other plan – X hard kept 3000 ore and never got a robot
+        // every other plan – Earth hard kept 3000 ore and never got a robot
         continue;
       }
     }

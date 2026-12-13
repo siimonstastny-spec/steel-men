@@ -2,7 +2,7 @@
   "id": "TEST_K8_FLOOD", "map": "C_M06", "profile": "test",
   "titleKey": "mission.TEST_K8_FLOOD.title", "briefingKey": "mission.TEST_K8_FLOOD.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "squad" },
                  { "unit": "vehicle:gunTank", "n": 2, "at": "m:x1", "tag": "bridge" },

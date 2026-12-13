@@ -23,6 +23,9 @@
 // options.mechs = [{ mech?, weapons?, spawn?: index into arena.coopSpawns, ai? }] (team ignored), minMechs..maxMechs
 // entries; without it the player + `allies` bots (options.allies, else the mode's) with the mode's allyMechs in turn.
 // match.coop = true, teamMatch = false (no elimination: the round ends when the building falls), no time limit.
+// [C105] Monster Hunter (mode 'hunter': format 'coop' + `hunter: true` in balance.modes.<id>): the same co-op core with
+// match.hunter = true - one giant monster per wave, no building (data/hunter.json as balance.defense), the round ends when
+// every mech is down during a wave, respawn always only between waves (match.defenseRespawnBetweenWaves forced on).
 
 //
 // Team deathmatch (block C67, mode 'tdm', format 'teams' + `reinforcements`): `teams` teams (data, default 2) of up to
@@ -35,7 +38,8 @@
 // while its team has reinforcements, else watches).
 
 /** Arena modes (balance.modes keys) */
-export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense', TDM: 'tdm', CAMPAIGN: 'campaign' });
+export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense', TDM: 'tdm', CAMPAIGN: 'campaign',
+  HUNTER: 'hunter' });   // [C105] Monster Hunter
 
 /** [C67] Ways a reinforcement arrives (balance.modes.<id>.arrival; src/sim/reinforce.js ARRIVALS); only the lift for now */
 export const ARRIVAL = Object.freeze({ LIFT: 'lift' });
@@ -234,7 +238,8 @@ export function modeLimits(balance, mode) {
   if (m.format === MATCH_FORMAT.COOP) {   // block C24: 1..maxMechs mechs on one side
     const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : COOP_MIN_MECHS;
     const minMechs = Math.min(maxMechs, Math.max(COOP_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : COOP_MIN_MECHS));
-    return { format: MATCH_FORMAT.COOP, ffa: false, coop: true, minMechs, maxMechs, maxTeamSize: maxMechs };
+    // [C105] hunter = Monster Hunter (the mode's `hunter: true`): its data file, rules and HUD instead of Defense's
+    return { format: MATCH_FORMAT.COOP, ffa: false, coop: true, minMechs, maxMechs, maxTeamSize: maxMechs, hunter: m.hunter === true };
   }
   const ffa = m.format === MATCH_FORMAT.FFA;
   const tdm = ffa ? null : tdmRules(m);   // [C67] reinforcements (team deathmatch): `teams` teams
@@ -383,6 +388,7 @@ export function resolveMatch(balance, mode, options) {
     teamMatch: teamMechs !== null && !lim.coop,
     ffa: lim.ffa,                         // C20: free for all, one team per mech, spawns from arena.ffaSpawns
     coop: lim.coop,                       // C24: co-op (Defense), all team 0, spawns from arena.coopSpawns, respawn
+    hunter: lim.coop && lim.hunter === true,   // [C105] Monster Hunter (co-op variant: data/hunter.json, no building)
     allies: lim.coop ? roster.length - 1 : 0,   // C24: mechs beside mech 0
     format: lim.format,
     tdm: lim.tdm ? tdmRules(m) : null,    // [C67] reinforcement rules (sim/reinforce.js), null = no respawn by lift
@@ -399,7 +405,8 @@ export function resolveMatch(balance, mode, options) {
     // default is OFF (=== true): a caller without the options (tests, replays, dev tools) keeps the old rules; every UI /
     // network path passes them explicitly (MainMenu, matchSetup defenseOptions).
     defenseDeathWipe: lim.coop ? o.defenseDeathWipe === true : false,
-    defenseRespawnBetweenWaves: lim.coop ? o.defenseRespawnBetweenWaves === true : false,
+    // [C105] Monster Hunter: always (user 2026-12-11 'během vlny nebude respawn, až po vlně' - a rule, not an option)
+    defenseRespawnBetweenWaves: lim.coop ? (lim.hunter === true || o.defenseRespawnBetweenWaves === true) : false,
     targets: m.targets === true,          // spawn the arena's targets (test arena)
     winOnNoEnemies: m.winOnNoEnemies === true,
     // kill goal (block C8, options.goal = { kills: n }; the old missions set it until C90, the campaign may again): the round

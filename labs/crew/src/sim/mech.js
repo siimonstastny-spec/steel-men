@@ -17,13 +17,21 @@
 //     non-zero op, structures.js buildCommand), buildType (structure type index), buildX / buildZ (centre, m),
 //     buildRot (quarter turns 0..3), buildTarget (structure slot to demolish / repair),
 //     upgrade: C78, Defense: 0 none, 1.. = upgrade branch + 1 - buys its next level when it changes to non-zero, upgrades.js,
-//     ability1 / ability2: C85, torso / legs slot held (Q / E: the part's weapon, auxWeapons.js; C86 active abilities) }
+//     ability1 / ability2: C85, torso / legs slot held (Q / E: the part's weapon, auxWeapons.js; C86 active abilities),
+//     shieldBash: C108, bash with the physical shield arm (an action with no default key; held = pressed) }
 //   Trigger flags are named by MECH_SHAPE.mounts[].trigger (new mounts may add flags).
+// C108 raised shield: the trigger of a mount with def.mounts[i].shieldRaise (a workshop shield arm) raises its shield
+// instead of firing (stepShieldRaise: mech.shieldUp[i] 0..1 over damage.shieldRaiseTime / shieldLowerTime, mech.shieldRaise
+// = the highest of them). A raised shield covers the torso front (damage.js armShieldCover), slows the legs (legSpeedShare)
+// and its arm neither fires nor bashes; cmd.shieldBash bashes with a lowered physical shield (mount.shieldBash) only.
 // C60 service (mech.servicing, set only by service.js): the legs stand (no throttle / side step / sprint), the triggers
 // are ignored (no shot, blow or beam), legs and torso still turn on the spot. C74 building / repairing (mech.work > 0,
 // set only by structures.js) does the same; a move command ends the work there before the body moves.
 // C85 stun (mech.stun s > 0, set only by auxWeapons.js - an EMP): no throttle / side step / sprint / turning, the torso
 // holds still, no shot; it runs down in stepMechBody (the client's prediction counts it the same way).
+// C109 knock-down (mech.downed > 0, set / ended only by monsters.js in Monster Hunter): the legs stand and do not turn,
+// the torso turns at most pin.twist off the legs (twistLimit), the pitch gets pin.lie on top (lieOf: the cockpit lies
+// back), no shield raise / active ability; shots, melee and slot weapons go on. downed counts the s held here.
 // Out-of-range or non-numeric values are clamped / zeroed (a command may come from the network).
 // State keeps the torso as `twist` relative to the legs (world torso yaw = legYaw + twist).
 
@@ -35,7 +43,7 @@ import { checkHeat, addShotHeat } from './heat.js';
 import { stepEnergy, ENERGY_SHARES } from './energy.js';
 import { stepLock, resetLock, LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
-import { collideBarriers } from './barriers.js';   // [C68]
+import { collideBarriers, clampToIsland, waterSlowAt } from './barriers.js';   // [C68], [C106] island boundary / shallows
 import { resetAbilities } from './abilities.js';   // [C83] passive part abilities: state of the pools
 import { createAuxSlots, resetAux } from './auxWeapons.js';   // [C85] torso / legs slot weapons, stun
 import { resetActive, activeCommand, stepActiveMove, stepVertical, stopActive, aboveObstacle, feetOf, ACT_MOVE }
@@ -54,8 +62,12 @@ export const createCommand = () => ({
   buildOp: 0, buildType: 0, buildX: 0, buildZ: 0, buildRot: 0, buildTarget: -1,   // C74 (structures.js)
   upgrade: 0,   // C78: Defense upgrade purchase, 0 none, 1.. = branch + 1 (upgrades.js upgradeCommand, an edge)
   ability1: false, ability2: false,   // C85: torso / legs slot held (auxWeapons.js)
+  shieldBash: false,   // C108: bash with the physical shield arm (stepMechWeapons)
   energy: { shield: EVEN, weapons: EVEN, move: EVEN },
 });
+
+/** [C109] The command a knocked-down mech's active abilities see (no jump / charge / cloak press; never written) */
+const NO_ACTIVE = createCommand();
 
 /** Sets a command to neutral (no input) */
 export function clearCommand(cmd) {
@@ -66,6 +78,7 @@ export function clearCommand(cmd) {
   cmd.buildOp = 0; cmd.buildType = 0; cmd.buildX = 0; cmd.buildZ = 0; cmd.buildRot = 0; cmd.buildTarget = -1;   // C74
   cmd.upgrade = 0;   // C78
   cmd.ability1 = false; cmd.ability2 = false;   // C85
+  cmd.shieldBash = false;   // C108
   if (!cmd.energy) cmd.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
   cmd.energy.shield = EVEN; cmd.energy.weapons = EVEN; cmd.energy.move = EVEN;
 }
@@ -119,6 +132,11 @@ export function createMech(spawn, index) {
     strafeSpeed: 0, strafe: 0,   // side-step velocity (m/s, + = right of the legs) and its command
     partHp: def.parts.map((p) => p.hp),
     armShieldHp: def.mounts.map((mt) => mt.shieldHp),   // arm shield HP per mount (block C8; 0 = none / broken)
+    // [C108] raise of each mount's arm shield 0 (passive, C8) .. 1 (raised in front of the torso), stepShieldRaise;
+    // shieldRaise = the highest of them (HUD, AI, C109)
+    shieldUp: new Float64Array(def.mounts.length),
+    shieldRaise: 0,
+    shieldMove: 1,        // [C108] leg speed factor of the raised shield (legSpeedShare; exactly 1 when lowered)
     hp: def.maxHp, maxHp: def.maxHp,
     mobility: 1,          // leg speed share (damaged legs)
     turnShare: 1,         // leg turn rate share (damaged legs)
@@ -155,6 +173,7 @@ export function createMech(spawn, index) {
       targetsDestroyed: 0, partsLegs: 0, partsTorso: 0, partsArm: 0,
       monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0,
       partsLost: 0, monsterKillsMelee: 0,   // [C33]
+      pins: 0, rescues: 0,   // [C109] Monster Hunter: times knocked down / mechs freed by its hit (rewards later)
     },
     protect: 0,           // block C24: s of damage protection left after a respawn (damage.js ignores hits meanwhile)
     // block C60 (Defense): armsBreak = the world's rule armBreaks (an arm at 0 HP stays on the mech, damage.js
@@ -172,6 +191,13 @@ export function createMech(spawn, index) {
     // EMP stun (s left; no movement, turning or shot)
     aux: createAuxSlots(),
     stun: 0,
+    // block C109 (Monster Hunter knock-down, monsters.js): downed = s held under a monster (> 0 = knocked down: legs
+    // stand, torso ±pin.twist, cockpit lying back pin.lie, no shield / jump / charge / cloak; shots and melee go on),
+    // pinnedBy = the holding monster's slot (-1 none), pinProtect = s left of no new knock-down after standing up
+    downed: 0,
+    pinnedBy: -1,
+    pinLie: 0,          // [C109 C111] rad: this hold's cockpit tilt (monsters.js holdPose; up to a tall head, down to a low one)
+    pinProtect: 0,
     // block C92 (campaign, set only by campaign.js; other modes keep these values): offstage = a unit not spawned yet
     // (no collision, no target, hidden), invulnerable = a protected unit (damage.js, sides.js), neutral = a neutral side
     // (sides.js), damageScale = x every hit on it (a boss's shield, training), minCoreShare = its core never drops below
@@ -208,6 +234,7 @@ export function resetMechStats(s) {
   s.targetsDestroyed = 0; s.partsLegs = 0; s.partsTorso = 0; s.partsArm = 0;
   s.monsterKills = 0; s.bossKills = 0; s.monsterDamage = 0; s.monsterXp = 0; s.monsterCredits = 0; s.deaths = 0;
   s.partsLost = 0; s.monsterKillsMelee = 0;   // [C33]
+  s.pins = 0; s.rescues = 0;   // [C109]
   if (s.monsterKillsByType) s.monsterKillsByType.fill(0);
   if (s.monsterKillsByTier) s.monsterKillsByTier.fill(0);
 }
@@ -216,6 +243,28 @@ function updateFrames(m) {
   m.legCos = Math.cos(m.legYaw); m.legSin = Math.sin(m.legYaw);
   const t = m.legYaw + m.twist;
   m.torsoCos = Math.cos(t); m.torsoSin = Math.sin(t);
+}
+
+/**
+ * [C109] Turns a mech at once to legs (and torso) yaw `legYaw` (a knock-down: it lies facing the monster, monsters.js
+ * pinMech). prev* too: the view does not sweep the turn over a tick.
+ */
+export function setMechFacing(m, legYaw) {
+  m.legYaw = m.prevLegYaw = wrapAngle(legYaw);
+  m.twist = m.prevTwist = 0;
+  updateFrames(m);
+}
+
+/** [C109] Torso twist limit (rad) of a mech now: pin.twist while knocked down, else its twistMax (pure, prediction too) */
+export function twistLimit(sim, p) {
+  const pin = p.downed > 0 ? sim.world.defense?.pin : null;
+  return pin ? Math.min(p.def.twistMax, pin.twist) : p.def.twistMax;
+}
+
+/** [C109] Pitch (rad) the cockpit of a knocked-down mech tilts by (p.pinLie of its hold, C111; added to its aim pitch), else 0 */
+export function lieOf(sim, p) {
+  const pin = p.downed > 0 ? sim.world.defense?.pin : null;
+  return pin ? (Number.isFinite(p.pinLie) ? p.pinLie : pin.lie) : 0;   // [C109 C111] the hold's tilt by the type's head
 }
 
 /**
@@ -234,6 +283,7 @@ export function resetMech(m, keepStats = false) {
   m.strafeSpeed = 0; m.strafe = 0;
   for (let i = 0; i < def.parts.length; i++) m.partHp[i] = def.parts[i].hp;
   for (let i = 0; i < def.mounts.length; i++) m.armShieldHp[i] = def.mounts[i].shieldHp;
+  lowerShields(m);   // [C108]
   m.hp = m.maxHp = def.maxHp;
   m.mobility = 1; m.turnShare = 1;
   m.heat = 0; m.overheated = false;
@@ -245,6 +295,7 @@ export function resetMech(m, keepStats = false) {
   m.protect = 0;
   m.servicing = false; m.serviceHeld = false;   // C60: a respawn / new round ends any service
   m.work = 0; m.workSlot = -1; m.buildOpHeld = 0;   // C74: structures.js ends the work first (its own bookkeeping)
+  m.downed = 0; m.pinnedBy = -1; m.pinLie = 0; m.pinProtect = 0;   // C109: a holding monster lets go at its next step (stepHold)
   for (let i = 0; i < m.arms.length; i++) resetArm(m.arms[i]);
   resetLock(m);
   if (!keepStats) resetMechStats(m.stats);
@@ -304,8 +355,66 @@ export function nextLegYaw(legYaw, turn, legsAlign, torsoYaw, speed, m, turnShar
   return yaw;
 }
 
-/** Leg speed share of a mech: damaged legs x the move energy (pure, shared with the client prediction) */
-export const legSpeedShare = (p) => p.mobility * p.moveSpeedFactor;
+/**
+ * Leg speed share of a mech: damaged legs x the move energy x the raised shield [C108] (pure, shared with the client
+ * prediction; shieldMove is exactly 1 with the shield lowered, so the product is the old one)
+ */
+export const legSpeedShare = (p) => p.mobility * p.moveSpeedFactor * p.shieldMove;
+
+const SHIELD_SNAP = 1e-6;   // [C108] shield raise within this of 1 / 0 counts as fully up / down (float sums of dt)
+
+/** [C108] Mount index of the raisable shield arm driven by this trigger flag ('fireLeft' ...), or -1 (touch icon, HUD, AI) */
+export function shieldMountOf(def, trigger) {
+  if (!def.hasShieldRaise) return -1;
+  const mounts = def.mounts;
+  for (let i = 0; i < mounts.length; i++) if (mounts[i].shieldRaise && mounts[i].trigger === trigger) return i;
+  return -1;
+}
+
+/** [C108] All arm shields lowered at once (respawn, round start, wreck) */
+export function lowerShields(p) {
+  p.shieldUp.fill(0);
+  p.shieldRaise = 0;
+  p.shieldMove = 1;
+}
+
+/**
+ * [C108] May this mech raise (keep raising) a shield now? Not a wreck, not in the service / building / repairing, not
+ * stunned (EMP); C109 adds a knocked-down mech here (p.downed > 0)
+ */
+export const canRaiseShield = (p) => p.alive && !p.servicing && !(p.work > 0) && !(p.stun > 0) && !(p.downed > 0);
+
+/**
+ * [C108] Raise / lower the arm shields of one mech for one tick from its command: a mount with def.mounts[i].shieldRaise
+ * whose trigger is held (canRaiseShield, its arm attached, its shield not broken) goes up over damage.shieldRaiseTime,
+ * otherwise down over shieldLowerTime. Sets shieldRaise (the highest) and shieldMove (lerp(1, raisedMoveFactor, it)).
+ * Called by stepMechBody (host and client prediction alike). No-op for mechs without such a mount.
+ */
+export function stepShieldRaise(sim, p, cmd, dt) {
+  const def = p.def;
+  if (!def.hasShieldRaise) return;
+  const D = sim.world.damage;
+  const free = canRaiseShield(p);
+  const mounts = def.mounts;
+  let top = 0;
+  for (let i = 0; i < mounts.length; i++) {
+    const mt = mounts[i];
+    if (!mt.shieldRaise) continue;
+    let r = p.shieldUp[i];
+    const hold = free && cmd[mt.trigger] === true && p.armShieldHp[i] > 0 && p.partHp[mt.part] > 0;
+    if (hold) {
+      r = D.shieldRaiseTime > 0 ? r + dt / D.shieldRaiseTime : 1;
+      if (r >= 1 - SHIELD_SNAP) r = 1;
+    } else if (r > 0) {
+      r = D.shieldLowerTime > 0 && p.partHp[mt.part] > 0 ? r - dt / D.shieldLowerTime : 0;   // a lost arm: down at once
+      if (r <= SHIELD_SNAP) r = 0;
+    }
+    p.shieldUp[i] = r;
+    if (r > top) top = r;
+  }
+  p.shieldRaise = top;
+  p.shieldMove = top > 0 ? lerp(1, D.raisedMoveFactor, top) : 1;
+}
 
 /** Leg turn share of a mech: damaged legs x the move energy (pure, shared with the client prediction) */
 export const legTurnShare = (p) => p.turnShare * p.moveTurnFactor;
@@ -337,6 +446,7 @@ export function stepMechBody(sim, p, cmd, dt) {
     // wreck: no motion; heat still bleeds off (nothing reads it, but the state stays tidy)
     p.speed = 0; p.sprinting = false; p.throttle = 0; p.turn = 0; p.strafeSpeed = 0; p.strafe = 0;
     p.stun = 0;   // C85
+    if (p.shieldRaise > 0) lowerShields(p);   // C108: a wreck holds no shield up
     if (p.actMove !== ACT_MOVE.NONE) stopActive(p);   // C86: a wreck in the air falls
     if (p.alt > 0 || p.vy !== 0) stepVertical(sim, p, dt);
     stopBeams(sim, p);
@@ -349,29 +459,36 @@ export function stepMechBody(sim, p, cmd, dt) {
   // C85: a stunned mech (EMP) stands and does not turn either; the stun runs down here (host and client prediction)
   const stunned = p.stun > 0;
   if (stunned) { p.stun -= dt; if (p.stun <= STUN_SNAP) p.stun = 0; }
+  // C109: knocked down (Monster Hunter): the legs stand and do not turn; the time held counts here (prediction too)
+  const downed = p.downed > 0;
+  if (downed) p.downed += dt;
   // C86: a running jump / charge (activeAbilities.js) moves the mech instead of its legs: no throttle, steering or sprint
   const moving = p.actMove !== ACT_MOVE.NONE;
-  const standing = p.servicing === true || p.work > 0 || stunned || moving;
+  const standing = p.servicing === true || p.work > 0 || stunned || moving || downed;
   const throttle = standing ? 0 : clamp(num(cmd.throttle), -1, 1);
-  const turn = stunned || moving ? 0 : clamp(num(cmd.turn), -1, 1);
+  const turn = stunned || moving || downed ? 0 : clamp(num(cmd.turn), -1, 1);
   const strafe = standing ? 0 : clamp(num(cmd.strafe), -1, 1);
   p.throttle = throttle;
   p.turn = turn;
   p.strafe = strafe;
   p.sprinting = !standing && cmd.sprint === true && throttle > 0 && p.mobility > 0;
   stepEnergy(sim, p, cmd, dt);   // reactor split -> move / weapons / shield factors
-  activeCommand(sim, p, cmd, dt);   // C86: ability presses (Q / E), cooldowns, cloak time
+  stepShieldRaise(sim, p, cmd, dt);   // C108: shield arm triggers raise / lower the shields (-> shieldMove, legSpeedShare)
+  activeCommand(sim, p, downed ? NO_ACTIVE : cmd, dt);   // C86: ability presses (Q / E), cooldowns, cloak time; C109 none
 
   if (p.actMove !== ACT_MOVE.NONE) {
     stepActiveMove(sim, p, dt);   // C86: along the jump / charge path (the legs keep their yaw)
+    // [C106] a jump / flight / charge ends at the deep water too (activeAbilities.js clamps only to the square)
+    if (sim.world.arena.water) clampToIsland(sim.world.arena, p, sim.rules.mech.radius);
   } else {
     // legs: speed towards the throttle target (accelerate / brake), turning slower at speed and with damaged legs;
     // optional alignment towards the torso (held in the world, so aligning the legs does not move the view).
     // The move energy scales speed and turning (legTurnShare / legSpeedShare: the client prediction uses the same).
-    const mobility = legSpeedShare(p);
+    // [C106] in the shallows of an island map the legs are slower (water.slow; 1 = none, every other map)
+    const mobility = legSpeedShare(p) * waterSlowAt(sim.world.arena, p.x, p.z);
     p.speed = nextLegSpeed(p.speed, throttle, p.sprinting, m, dt, mobility);
     p.strafeSpeed = nextStrafeSpeed(p.strafeSpeed, strafe, m, dt, mobility);
-    p.legYaw = nextLegYaw(p.legYaw, turn, cmd.legsAlign === true && !stunned && !moving, p.legYaw + p.twist, p.speed, m, legTurnShare(p), dt);
+    p.legYaw = nextLegYaw(p.legYaw, turn, cmd.legsAlign === true && !stunned && !moving && !downed, p.legYaw + p.twist, p.speed, m, legTurnShare(p), dt);
     const s = Math.sin(p.legYaw), c = Math.cos(p.legYaw);
     p.x += (-s * p.speed + c * p.strafeSpeed) * dt;   // forward = (-sin, -cos), right = (cos, -sin)
     p.z += (-c * p.speed - s * p.strafeSpeed) * dt;
@@ -381,11 +498,15 @@ export function stepMechBody(sim, p, cmd, dt) {
 
   // torso: keeps its world direction while the legs turn under it (free counter-rotation), dragged along at the
   // ±twistMax limit; then turns towards the command's world aim at a limited rate
-  const held = clamp(p.twist - angleDiff(p.prevLegYaw, p.legYaw), -m.twistMax, m.twistMax);
+  // C109: knocked down, the torso turns at most pin.twist off the legs (which face the monster) and the cockpit lies back
+  // by pin.lie on top of the aim pitch (it looks up into the jaws; the commands keep their usual range)
+  const tmax = downed ? twistLimit(sim, p) : m.twistMax;
+  const held = clamp(p.twist - angleDiff(p.prevLegYaw, p.legYaw), -tmax, tmax);
   const twistTarget = stunned ? held : cmd.centerTorso === true ? 0   // C85: a stunned torso holds still
-    : clamp(angleDiff(p.legYaw, num(cmd.aimYaw)), -m.twistMax, m.twistMax);
+    : clamp(angleDiff(p.legYaw, num(cmd.aimYaw)), -tmax, tmax);
   p.twist = approach(held, twistTarget, m.twistRate * dt);
-  if (!stunned) p.pitch = approach(p.pitch, clamp(num(cmd.aimPitch), -m.pitchDown, m.pitchUp), m.pitchRate * dt);
+  const lie = downed ? lieOf(sim, p) : 0;
+  if (!stunned) p.pitch = approach(p.pitch, clamp(num(cmd.aimPitch), -m.pitchDown, m.pitchUp) + lie, m.pitchRate * dt);
   updateFrames(p);
 
   // heat: dissipation (x the weapons energy's cooling x the torso's coolingFactor, C8), sprint load, overheat / recovery
@@ -437,6 +558,8 @@ export function collideBody(sim, p) {
       if (mo.alive && mo.heavy && !(up && feet > mo.height)) pushCircleOutOfCircle(p, r, mo.x, mo.z, mo.radius);   // C86
     }
   }
+  // [C106] a round island (arena.water): the deep water is the boundary (circle); every other map: the square edge
+  if (arena.water) { clampToIsland(arena, p, r); return; }
   const lim = arena.half - r;
   p.x = clamp(p.x, -lim, lim);
   p.z = clamp(p.z, -lim, lim);
@@ -513,7 +636,16 @@ export function stepMechWeapons(sim, p, cmd, dt) {
     const arm = p.arms[ai];
     const w = arm.weapon;
     if (arm.alive && p.partHp[arm.mount.part] <= 0) arm.alive = false;   // the part carrying it was shot off / broke
-    arm.trigger = arm.alive && !busy && cmd[arm.mount.trigger] === true;   // C60: no attack in the service
+    const mt = arm.mount;
+    if (mt.shieldRaise) {
+      // C108: this trigger raises the shield (stepShieldRaise), it never fires; the bash comes from cmd.shieldBash with
+      // a lowered physical shield only; a raised shield drops a pending blow
+      const up = p.shieldUp[mt.index] > 0;
+      arm.trigger = arm.alive && !busy && !up && mt.shieldBash && cmd.shieldBash === true;
+      if (up) { arm.raiseShot = false; arm.swingTimer = -1; }
+    } else {
+      arm.trigger = arm.alive && !busy && cmd[mt.trigger] === true;   // C60: no attack in the service
+    }
     if (busy) { arm.raiseShot = false; arm.swingTimer = -1; }   // C60: a committed shot / blow is dropped
     if (!arm.alive) {   // a shot-off laser arm stops its beam, a pending blow is lost
       arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; restartRefill(arm);   // [C54]

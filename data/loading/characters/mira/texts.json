@@ -1,5 +1,5 @@
 {
-  "showIn": ["W"],
+  "showIn": ["mercury"],
   "lines": [
     { "kind": "tip", "cs": "{key:formation} přepíná formaci: volná, čtverec, kolona, klín. Tažením pravým tlačítkem po zemi určíš, kam se dívají.", "en": "{key:formation} cycles the formation: free, box, column, wedge. Right-drag on the ground to set where they face." },
     { "kind": "tip", "cs": "Vyber továrnu a klikni pravým do pole – nové jednotky půjdou rovnou tam. Se Shiftem nakreslíš celou trasu.", "en": "Select a factory and right-click the field – new units head straight there. Add Shift to draw a whole route." },

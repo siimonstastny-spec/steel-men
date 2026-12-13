@@ -19,8 +19,12 @@ import { buildTerrainGeometry, sampleHeightField } from '../core/SceneSetup.js';
 import { Rng } from '../core/Rng.js';
 import { getStats } from '../data/Stats.js'; // [UPR2-W4] rules.wrecks (wreck damping)
 import { disposeGlbAssets } from '../units/glb/GlbAssets.js'; // [glb-deploy QA #13]
+import { releaseUnusedMechV2Assets } from '../units/v2/MechV2Assets.js'; // [V2R-W2b] V2 mech parts no mech uses any more
 import { TEAMS, VFX, FOG, SIM } from '../config.js';
 import { resetShotLine } from './ShotLine.js'; // [C7-shot]
+
+/** Mech slots in the fixed order the state hash visits them (not the insertion order of u.parts) */
+const HASH_MECH_SLOTS = ['legs', 'torso', 'leftArm', 'rightArm'];
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 
@@ -145,6 +149,7 @@ export class World {
     await mapObjects.load();
     this.mapObjects?.dispose(); // [K11-mapObjects] previous map's objects
     disposeGlbAssets(); // [glb-deploy QA #13] GLB templates no unit uses any more (live ones stay)
+    releaseUnusedMechV2Assets(); // [V2R-W2b] same for V2 mech parts (GPU memory across missions without reload)
     this.map?.dispose();
     resetShotLine(); // [C7-shot] the shot-line caches drop the old world's map blockers / walls
     this.map = map;
@@ -754,12 +759,15 @@ export class World {
       // [AB1-W1] shield pools (only mechs that have one: hashes of matches without shields stay as they were)
       if (u.isMech && u.shieldMax > 0) mix(val(u.shieldHp));
       if (u.isMech && u.areaShieldMax > 0) mix(val(u.areaShieldHp));
+      // [V2R-W3] fusion parts (maker of each one; matches without fusions hash as before)
+      if (u.isMech) for (let i = 0; i < HASH_MECH_SLOTS.length; i++) { const slot = HASH_MECH_SLOTS[i]; const m = u.parts[slot]?.fusionMaker; if (m) { mixText(slot); mixText(m); } } // fixed slot order [V2R-W2c]
     }
     for (const w of [...this.wrecks, ...this.salvage]) {
       mix(w.eid ?? -1);
       mix(pos(w.object.position.x));
       mix(pos(w.object.position.z));
       mix(val(w.part?.hp));
+      if (w.part?.fusionMaker) mixText(w.part.fusionMaker); // [V2R-W3]
     }
     const eco = this.economy;
     if (eco?.accounts) {

@@ -146,6 +146,10 @@ export const ARENA_CSS = `
   font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; visibility: hidden; color: #f2f4f6;
   scale: var(--smc-hud-tc); transform-origin: 0 0; }
 .smc-zone-label.smc-on { visibility: visible; }
+/* [C108] "shield up" under the zone label (HudCombat.shieldEl; shown by display while the raised cover holds) */
+.smc-shield-up { position: absolute; left: 0; top: 62px; transform: translateX(-50%); white-space: nowrap;
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #a8d8ff;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.8); scale: var(--smc-hud-tc); transform-origin: 0 0; pointer-events: none; }
 .smc-zone-label[data-role="core"] { color: #f6c35a; }
 .smc-zone-label[data-role="leg"] { color: #a8c8e8; }
 /* [C16] pilot of the locked mech (network), above the crosshair; bottom offset = ARENA_HUD.lockLabelAbovePx (Hud.js) */
@@ -273,6 +277,24 @@ export const ARENA_CSS = `
 .smc-hitdir.smc-def-blockdir.smc-on { opacity: 1; }
 .smc-def-mmark { border-color: rgba(255, 190, 110, 0.8); }
 .smc-bar.smc-def-protect { animation: smc-def-blink 0.4s steps(2, start) infinite; }
+/* [C109] Monster Hunter knock-down: own box (title + stop marks, hint, release bar), ally line, icons over downed allies */
+.smc-def-pin { position: absolute; left: 50%; top: min(max(58%, calc(env(safe-area-inset-top) + 340px * var(--smc-hud-t))), calc(100% - 96px * var(--smc-hud-t)));
+  transform: translateX(-50%); min-width: 220px; padding: 6px 14px 8px; text-align: center; white-space: nowrap;
+  background: rgba(60, 20, 16, 0.72); border: 1px solid rgba(255, 122, 96, 0.7); scale: var(--smc-hud-t); transform-origin: 0 0; }
+.smc-def-pin-head { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.smc-def-pin-title { font-size: 20px; font-weight: bold; letter-spacing: 0.16em; color: #ff9a80;
+  animation: smc-def-blink 0.8s steps(2, start) infinite; }
+.smc-def-pin-stop { font-size: 14px; color: rgba(255, 154, 128, 0.25); }
+.smc-def-pin-stop.smc-on { color: #ffd27a; text-shadow: 0 0 6px rgba(255, 210, 122, 0.9); }
+.smc-def-pin-hint { margin-top: 2px; font-size: 13px; color: #f6d68c; letter-spacing: 0.04em; }
+.smc-bar.smc-def-pin-bar { margin-top: 6px; }
+.smc-def-pin-bar .smc-fill { background: #ffd27a; }
+.smc-def-pin-line { position: absolute; left: 50%; top: min(max(36%, calc(env(safe-area-inset-top) + 286px * var(--smc-hud-t))), calc(100% - 48px * var(--smc-hud-t)));
+  transform: translateX(-50%); padding: 3px 12px; white-space: nowrap; font-size: 14px; letter-spacing: 0.06em;
+  text-transform: uppercase; background: rgba(28, 31, 34, 0.7); color: #ffb08c; scale: var(--smc-hud-t); transform-origin: 0 0; }
+.smc-def-pin-icon { position: absolute; left: 0; top: 0; padding: 1px 6px; font-size: 12px; font-weight: bold;
+  letter-spacing: 0.08em; white-space: nowrap; color: #2a0f0a; background: #ff9a80; border-radius: 3px;
+  box-shadow: 0 0 8px rgba(255, 122, 96, 0.8); pointer-events: none; animation: smc-def-blink 0.6s steps(2, start) infinite; }
 @keyframes smc-def-blink { to { opacity: 0.35; } }
 
 /* --- touch zone outlines (over the cockpit levers) --- */
@@ -284,6 +306,7 @@ export const ARENA_CSS = `
 .smc-zone.smc-on { border-color: rgba(246, 214, 140, 0.85); background: rgba(246, 214, 140, 0.12); }
 .smc-zone-service { border-color: ${DEFENSE_HUD.service.titleColor}; color: ${DEFENSE_HUD.service.titleColor}; }
 .smc-zone-aux { font-size: 12px; border-style: dashed; }   /* [C85] torso / legs slot buttons (TouchControlsView) */
+.smc-zone-shield { border-style: double; border-color: #a8d8ff; color: #a8d8ff; }   /* [C108] fire button of a shield arm */
 .smc-joy-base, .smc-joy-knob { left: 0; top: 0; }
 .smc-joy-base { position: absolute; border: 2px solid rgba(230, 233, 236, 0.3); border-radius: 50%; box-sizing: border-box; }
 .smc-joy-knob { position: absolute; background: rgba(230, 233, 236, 0.35); border-radius: 50%; }

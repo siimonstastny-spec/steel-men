@@ -1,7 +1,7 @@
 // Steel Men – shared assets of the approved unit / building GLBs (docs/notes/glb-deploy.md, contracts
 // blender/units/CONTRACT.md, blender/buildings/CONTRACT.md). Visual only: nothing here is read by the simulation.
 //   loadGlbManifest()                 data/glbModels.json (+ optional data/glbScale.json), once
-//   glbEntry('units', 'gunTank', 'X') manifest entry { file, fp, centre, height, race } or null
+//   glbEntry('units', 'gunTank', 'earth') manifest entry { file, fp, centre, height, race } or null
 //   loadGlbTemplate(group, entry)     prepared template (one per file, kept for the session like AssetLoader's cache)
 //   acquirePaint / releasePaint       team-coloured copies of a paint material (COLOR_0 × detail atlas, `_TEAM` mask)
 // Template preparation (once per file): every mesh is merged into one mesh per (anchor node, LOD level, material), where
@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLB_MODELS, HIGHLIGHT } from '../../config.js';
+import { raceFromModelSuffix } from '../../data/FactionIds.js';
 
 const ROOT = new URL('../../../', import.meta.url);   // project root (works from index.html and from docs/*.html)
 const loader = new GLTFLoader();
@@ -21,6 +22,21 @@ let manifestJob = null;
 let manifest = null;
 let fixedScales = null;
 
+/**
+ * [FN1] The manifests are keyed by the model file suffix ({ group: { id: { 'X': … } } }, written by blender/tools/
+ * glb-manifest.ps1, read by Crew too): re-keyed to faction ids once on load. FN2: drop this when the files carry the ids.
+ */
+function rekeyBySuffix(groups) {
+  const out = {};
+  for (const [group, ids] of Object.entries(groups)) {
+    out[group] = {};
+    for (const [id, bySuffix] of Object.entries(ids ?? {})) {
+      out[group][id] = Object.fromEntries(Object.entries(bySuffix ?? {}).map(([k, v]) => [raceFromModelSuffix(k) ?? k, v]));
+    }
+  }
+  return out;
+}
+
 /** GLB models switched on: GLB_MODELS.enabled, and `window.steelMen.glb = false` turns them off (comparison / fallback) */
 export const glbEnabled = () => GLB_MODELS.enabled && globalThis.window?.steelMen?.glb !== false;
 
@@ -29,11 +45,11 @@ export function loadGlbManifest() {
   if (!manifestJob) {
     const get = (path) => fetch(new URL(path, ROOT)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     manifestJob = Promise.all([get(GLB_MODELS.manifest), get(GLB_MODELS.scales)]).then(([m, s]) => {
-      manifest = m ?? { units: {}, structures: {} };
+      manifest = rekeyBySuffix(m ?? { units: {}, structures: {} });
       for (const group of Object.values(manifest)) {
         for (const byRace of Object.values(group)) for (const [race, e] of Object.entries(byRace)) e.race = race;
       }
-      fixedScales = s ?? {};
+      fixedScales = rekeyBySuffix(s ?? {});
       return manifest;
     });
   }

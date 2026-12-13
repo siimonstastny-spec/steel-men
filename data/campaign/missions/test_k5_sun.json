@@ -2,12 +2,12 @@
   "id": "TEST_K5_SUN", "map": "C_M05", "profile": "test",
   "titleKey": "mission.TEST_K5_SUN.title", "briefingKey": "mission.TEST_K5_SUN.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 400, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "exposed" },
                  { "unit": "vehicle:lightLaserHover", "n": 3, "at": "start", "tag": "movers" },
                  { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:u1", "tag": "shaded" } ] },
-    { "id": "dummy", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "dummy", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" } } ],
   "mechanics": {
     "sun": { "shade": "m:u", "mode": "cycle", "period": 60, "warn": 5, "burn": 15, "pulse": 1, "damage": 300 }

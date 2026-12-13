@@ -4,10 +4,10 @@
 //   • lab block per style.silhouette (RESEARCH_SHAPES): flat deck / armoured / vault / ridge, windows (blinking while
 //     researching), team bands, pilasters, entrance with header and emblem, side emblems
 //   • data core tower: open cage around a pulsing glowing column (X, Y), plasma orb with levitating rings (Z) or a
-//     floating crystal scanner held by lasers (W); style decides vents (fans / radiators / plasma orbs), pipes /
+//     floating crystal scanner held by lasers (Mercury); style decides vents (fans / radiators / plasma orbs), pipes /
 //     plasma conduit, markings, lights, texture
 //   • animated: rotating radar dish / crystal scanner / rings, sweeping scan arm with a beam on the roof, pulsing
-//     core, blinking windows and beacons, heating radiators (W), arcs (Z); slower and dimmer when idle
+//     core, blinking windows and beacons, heating radiators (Mercury), arcs (Venus); slower and dimmer when idle
 // Footprint: everything stays inside the pad ±9.5 × ±9.5 around the model origin, which is inside the footprint of the
 // GLBs of all races (see docs/notes/proc-research.md). Visual only: update() reads nothing from the simulation.
 import * as THREE from 'three';

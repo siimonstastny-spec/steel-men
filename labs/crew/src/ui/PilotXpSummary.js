@@ -68,13 +68,15 @@ function monsterName(id) {
 
 /**
  * [C26] The Defense part: wave reached (+ "Nový rekord!" / the record), kills by monster type, bosses.
- * defense = { summary: defenseSummary(...) (src/progression/defense.js), record: recordDefenseWave(...) | null, games }
+ * defense = { summary: defenseSummary(...) (src/progression/defense.js), record: recordDefenseWave(...) | null, games,
+ *   titleKey? ([C105] Monster Hunter: 'mode.hunter'; default 'defense.summary.title') }
  */
 function defenseHtml(defense) {
   if (!defense?.summary) return '';
   const s = defense.summary;
   const rec = defense.record;
-  const rows = [`<div class="st-row total xp-head xp-defense"><span>${esc(t('defense.summary.title'))}</span><b>${esc(t('defense.summary.wave', { n: s.wave }))}</b></div>`];
+  const title = t(typeof defense.titleKey === 'string' ? defense.titleKey : 'defense.summary.title');
+  const rows = [`<div class="st-row total xp-head xp-defense"><span>${esc(title)}</span><b>${esc(t('defense.summary.wave', { n: s.wave }))}</b></div>`];
   if (rec?.isRecord) rows.push(`<div class="st-note up xp-record"><b>${esc(t('defense.summary.newRecord'))}</b></div>`);
   else if (rec) rows.push(`<div class="st-row"><span>${esc(t('defense.summary.record'))}</span><b>${esc(String(rec.best))}</b></div>`);
   if (defense.games > 1) rows.push(`<div class="st-row"><span>${esc(t('defense.summary.games'))}</span><b>${esc(String(defense.games))}</b></div>`);

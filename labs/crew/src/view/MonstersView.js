@@ -21,7 +21,8 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
-import { MONSTER_STATE } from '../sim/monsters.js';
+import { MONSTER_STATE, pinJitter } from '../sim/monsters.js';
+import { HUNT_ATTACK } from '../sim/defenseWorld.js';   // [C107] which Monster Hunter attack (leap / bite poses)
 import { EV, EV_FLAG } from '../sim/events.js';
 import { weakSpotCenter } from '../sim/raycast.js';   // [C61] debug balls of the weak spots (same centre as the hit test)
 import { DEFENSE_VIEW, GRAPHICS } from '../config.js';
@@ -60,6 +61,8 @@ const _poseX = new Float32Array(BONES);
 const _poseZ = new Float32Array(BONES);
 const _poseY = new Float32Array(BONES);   // body bob (unit heights)
 const _ws = { x: 0, y: 0, z: 0, r: 0 };   // [C61] weak spot centre / radius (weakSpotCenter)
+const _hp = { lift: 0, tilt: 0, fwd: 0 };  // [C107] huntPose result
+const _jit = { yaw: 0, pitch: 0 };         // [C109] pinJitter result (head nod of a holding monster)
 
 const smooth = (k) => k * k * (3 - 2 * k);
 const easeOut = (k) => 1 - (1 - k) * (1 - k);
@@ -200,6 +203,7 @@ export class MonstersView {
     });
     this.fxScale = def.types.map((t) => Math.max(0.5, t.view?.scale ?? 1));   // death particle count
     // death particle size / throw from the real height (C31: view.scale is relative to the thrall, whose size changed)
+    // [C115 review] only a fallback now: the effects take the monster's real height (fxSizeOf; Monster Hunter by the wave)
     this.fxSize = def.types.map((t) => Math.max(0.5, t.height / cfg.fxRefHeight));
 
     // [C80] model families: the GLBs load in the background; until then (or without them) the procedural shape is drawn
@@ -266,6 +270,12 @@ export class MonstersView {
       return { fill, edge, fillGeo, edgeGeo, n: 0 };
     });
 
+    // [C107] Monster Hunter look of the attacks (rules.defense.hunter.view; null in a stand-in without it)
+    this.hv = sim.rules?.defense?.hunter?.view ?? null;
+    this.hunter = def.hunter ?? null;   // emergeSeconds / emergeDepth (null = Defense)
+    this.pin = def.pin ?? null;         // [C109] knock-down rules (head jitter; null = no pin section / Defense)
+    this.splashColor = new THREE.Color(this.hv?.splashColor ?? 0xffffff);
+
     // per pool slot animation state
     this.animId = new Int32Array(capacity);
     this.phase = new Float32Array(capacity);
@@ -297,6 +307,15 @@ export class MonstersView {
       const i = BONE_INDEX[name];
       windX[i] = poseXOf(a.windup?.[name]); windZ[i] = poseZOf(a.windup?.[name]);
       attX[i] = poseXOf(a.attack?.[name]); attZ[i] = poseZOf(a.attack?.[name]);
+    }
+    // [C111] Monster Hunter: pose in a leap (anim.leap, null = none: Defense families stay as they were)
+    let leapX = null, leapZ = null;
+    if (a.leap) {
+      leapX = new Float32Array(BONES); leapZ = new Float32Array(BONES);
+      for (const name of MONSTER_BONES) {
+        const i = BONE_INDEX[name];
+        leapX[i] = poseXOf(a.leap[name]); leapZ[i] = poseZOf(a.leap[name]);
+      }
     }
     const parts = [];
     const batchCount = [];
@@ -332,6 +351,9 @@ export class MonstersView {
       anim: a, windX, windZ, attX, attZ,
       legSwing: a.legSwing * DEG_TO_RAD, armSwing: a.armSwing * DEG_TO_RAD, sway: a.sway * DEG_TO_RAD,
       lean: a.lean * DEG_TO_RAD, tailSway: (a.tailSway ?? 0) * DEG_TO_RAD,
+      leapX, leapZ,
+      // [C111] wing beat (anim.flap { deg, hz }: z roll of armL / armR, opposite; 0 = none)
+      flapDeg: (a.flap?.deg ?? 0) * DEG_TO_RAD, flapHz: a.flap?.hz ?? 0,
     };
   }
 
@@ -440,10 +462,11 @@ export class MonstersView {
       case EV.MONSTER_KILLED: {
         const t = this.def.types[e.b];
         if (!t) break;
-        const y = t.height * 0.5;
+        const mk = this.sim.monsters.list[e.a];   // [C115] its real height (Monster Hunter: by the wave) while it is in its slot
+        const y = (mk && mk.id === e.u ? mk.height : t.height) * 0.5;
         const k = this.fxScale[e.b];
         const boss = e.v === 1;
-        fx.splat(e.x, y, e.z, (boss ? cfg.bossDeathIchor : cfg.deathIchor) * k, this.ichorColor[e.b], this.fxSize[e.b]);
+        fx.splat(e.x, y, e.z, (boss ? cfg.bossDeathIchor : cfg.deathIchor) * k, this.ichorColor[e.b], this.fxSizeOf(e.a, e.u, e.b));
         fx.burst(e.x, y, e.z, (boss ? cfg.bossDeathSparks : cfg.deathSparks) * k);
         break;
       }
@@ -453,8 +476,53 @@ export class MonstersView {
         if (t) fx.splat(e.x, e.y, e.z, cfg.fireIchor, this.palette[m.type][m.tier][ROLE.glow]);
         break;
       }
+      case EV.MONSTER_SPAWN: {   // [C107] the wave's monster breaks the sea's surface (Monster Hunter rise)
+        const t = this.def.types[e.b];
+        if (!t?.hunt || !this.hv || !(this.hunter?.emergeSeconds > 0)) break;
+        fx.splat(e.x, this.hv.fxHeight, e.z, this.hv.emergeSplash * this.fxScale[e.b], this.splashColor,
+          this.fxSizeOf(e.a, e.u, e.b));   // [C115 review] its real size
+        break;
+      }
       default: break;
     }
+  }
+
+  /**
+   * [C115 review] Particle size of the monster in `slot` with id `id`: from its real height (Monster Hunter: by the wave),
+   * the type's (this.fxSize) when the slot holds another monster / none yet (a network client before its record)
+   */
+  fxSizeOf(slot, id, type) {
+    const m = this.sim.monsters.list[slot];
+    return m && m.id === id ? Math.max(0.5, m.height / this.cfg.fxRefHeight) : this.fxSize[type];
+  }
+
+  /** [C107] Monster Hunter: height of the drawn body over the ground, its pitch (rad) and forward thrust (m) this frame */
+  huntPose(m, type, st, k, out) {
+    out.lift = 0; out.tilt = 0; out.fwd = 0;
+    const hv = this.hv;
+    if (!hv || !type.hunt) return out;
+    const at = m.atk >= 0 ? type.attacks[m.atk] : null;
+    if (st === MONSTER_STATE.EMERGE) {
+      const H = this.hunter;
+      out.lift = -(H?.emergeDepth ?? 1) * m.height * (1 - smooth(k));
+    } else if (st === MONSTER_STATE.LEAP && at) {
+      out.lift = 4 * at.arcHeight * (m.scale ?? 1) * k * (1 - k);   // [C115] x its size by the wave (as stepLeap)
+      out.tilt = (at.arcHeight > 0 ? (1 - 2 * k) * hv.leapTiltDeg : -hv.lungeTiltDeg) * DEG_TO_RAD;
+    } else if (st === MONSTER_STATE.DYING) {
+      out.lift = m.y;   // killed in the air / while rising: to the ground (simulation y; no arc any more)
+    } else if (st === MONSTER_STATE.BITE_HOLD) {   // [C109] bent over the knocked-down mech, jaws on its cockpit
+      const pv = hv.pin;
+      out.fwd = (pv?.holdThrustShare ?? 0) * m.radius;
+      out.tilt = -(pv?.holdTiltDeg ?? 0) * DEG_TO_RAD;
+    } else if (at && at.hunt === HUNT_ATTACK.LEAP && st === MONSTER_STATE.WINDUP) {
+      out.lift = -hv.crouchShare * m.height * smooth(k);   // crouches for the leap
+    } else if (at && at.hunt === HUNT_ATTACK.BITE) {   // the whole body thrusts (models with a jaw: C110)
+      const L = hv.biteLungeShare * m.radius;
+      if (st === MONSTER_STATE.WINDUP) out.fwd = -hv.biteWindupBackShare * L * smooth(k);
+      else if (st === MONSTER_STATE.ATTACK) out.fwd = L * easeOut(k);
+      else if (st === MONSTER_STATE.RECOVER) out.fwd = L * (1 - smooth(k));
+    }
+    return out;
   }
 
   /**
@@ -515,7 +583,7 @@ export class MonstersView {
       const moved = Math.hypot(x - this.lastX[slot], z - this.lastZ[slot]);
       this.lastX[slot] = x; this.lastZ[slot] = z;
       if (!frozen) {
-        if (dt > 0 && moved <= cfg.jumpMeters) {
+        if (dt > 0 && moved <= cfg.jumpMeters && m.state !== MONSTER_STATE.LEAP) {   // [C107] no walk cycle in a leap
           this.speedSm[slot] += (moved / dt - this.speedSm[slot]) * Math.min(1, dt * SPEED_SMOOTH_PER_SEC);
         }
         const step = Math.max(1e-3, fam.anim.stepShare * m.height);
@@ -534,18 +602,23 @@ export class MonstersView {
       const st = m.state;
       const left = Math.max(0, m.timer - now);
       let k = 0;
-      if (st === MONSTER_STATE.WINDUP) k = 1 - left / Math.max(1e-3, type.attack.windup);
+      // [C107] Monster Hunter: the times of its current attack (wind-up / recovery / flight), the rise out of the sea
+      const hat = type.hunt && m.atk >= 0 ? type.attacks[m.atk] : null;
+      if (st === MONSTER_STATE.WINDUP) k = 1 - left / Math.max(1e-3, hat ? hat.windup : type.attack.windup);
       else if (st === MONSTER_STATE.ATTACK) k = 1 - left / Math.max(1e-3, rules.strikeSeconds);
-      else if (st === MONSTER_STATE.RECOVER) k = 1 - left / Math.max(1e-3, type.attack.recover);
+      else if (st === MONSTER_STATE.RECOVER) k = 1 - left / Math.max(1e-3, hat ? hat.recover : type.attack.recover);
       else if (st === MONSTER_STATE.DYING) k = 1 - left / Math.max(1e-3, rules.dyingSeconds);
+      else if (st === MONSTER_STATE.LEAP && hat) k = 1 - left / Math.max(1e-3, hat.flight);
+      else if (st === MONSTER_STATE.EMERGE) k = 1 - left / Math.max(1e-3, this.hunter?.emergeSeconds ?? 1);
       k = clamp(k, 0, 1);
       const dying = st === MONSTER_STATE.DYING;
       if (dying && k > cfg.shrinkFrom) size *= 1 - smooth((k - cfg.shrinkFrom) / (1 - cfg.shrinkFrom));
       if (size <= 1e-3) continue;
+      const hp = this.huntPose(m, type, st, k, _hp);   // [C107] lift / pitch / thrust (all 0 in Defense)
 
       // off screen: skip (bounding sphere around the body)
       if (camera) {
-        _sphere.center.set(x, size * 0.5, z);
+        _sphere.center.set(x, size * 0.5 + hp.lift, z);
         _sphere.radius = size * cfg.frustumMargin;
         if (!_frustum.intersectsSphere(_sphere)) continue;
       }
@@ -554,15 +627,37 @@ export class MonstersView {
       const detail = !camera || dx * dx + dy * dy + dz * dz <= lod2;
 
       // pose per bone
-      this.pose(fam, st, k, walk, this.phase[slot], slot, frozen);
+      if (st === MONSTER_STATE.BITE_HOLD) {
+        // [C109] chewing: the attack pose swings between chewMin and 1 at chewHz; the head twitches (pinJitter's pitch;
+        // the turn is the simulation's yaw) rising over the time the mech has been held (its downed seconds)
+        const pv = this.hv?.pin;
+        const ck = frozen || !pv ? 1 : pv.chewMin + (1 - pv.chewMin) * (0.5 + 0.5 * Math.sin(time * TAU * pv.chewHz + slot));
+        this.pose(fam, MONSTER_STATE.ATTACK, ck, 0, this.phase[slot], slot, frozen);
+        if (this.pin && !frozen) {
+          const o = m.strikeTarget >= 0 ? sim.mechs[m.strikeTarget] : null;
+          const held = o && o.downed > 0 ? o.downed : 0;
+          _poseX[BONE_INDEX.head] += pinJitter(this.pin.jitter, m.id, sim.tick * tickDt + now, held, _jit).pitch;
+        }
+      } else this.pose(fam, st, k, st === MONSTER_STATE.LEAP ? 0 : walk, this.phase[slot], slot, frozen);
 
       // root: position, facing, death fall (forward) and sink, size (stretched sideways to the type radius)
+      // [C107] + the Monster Hunter lift (leap arc, crouch, rise), pitch in a leap and the bite's thrust
       _root.makeRotationY(yaw);
       if (dying) {
         const f = smooth(k);
         _root.multiply(_t.makeRotationX(-cfg.collapseDeg * DEG_TO_RAD * f));
-        _root.setPosition(x, -cfg.sinkShare * m.height * f * f, z);
-      } else _root.setPosition(x, 0, z);
+        _root.setPosition(x, -cfg.sinkShare * m.height * f * f + hp.lift, z);
+      } else {
+        if (hp.tilt !== 0) _root.multiply(_t.makeRotationX(hp.tilt));
+        _root.setPosition(x - Math.sin(yaw) * hp.fwd, hp.lift, z - Math.cos(yaw) * hp.fwd);
+      }
+      if (st === MONSTER_STATE.EMERGE && !frozen && this.effects && this.rng && this.hv
+        && this.rng.next() < this.hv.emergeDrops * (getRenderSettings().effectScale ?? 1) * dt) {   // [C107] drops while
+        // it rises (x the effect density scale)
+        const rr = m.radius;
+        this.effects.splat(x + (this.rng.next() - 0.5) * 2 * rr, this.hv.fxHeight, z + (this.rng.next() - 0.5) * 2 * rr, 1,
+          this.splashColor, Math.max(0.5, m.height / cfg.fxRefHeight));   // [C115 review] its real size
+      }
       const w = size * (mf ? this.widthModel[m.type] : this.width[m.type]);
       _root.multiply(_s.makeScale(w, size, w));
       for (let i = 0; i < fam.bones.length; i++) {
@@ -744,6 +839,18 @@ export class MonstersView {
     if (!frozen) {   // a standing monster sways a little; the tail never stops
       _poseZ[B.body] += Math.sin(this.time * TAU * IDLE_SWAY_HZ + slot) * IDLE_SWAY_DEG * DEG_TO_RAD * (1 - walk);
       _poseZ[B.tail] += Math.sin(this.time * TAU * IDLE_SWAY_HZ * 2 + slot) * fam.tailSway * 0.5;
+      if (fam.flapDeg > 0) {   // [C111] wings beat all the time (a flyer), left and right opposite
+        const fl = Math.sin(this.time * TAU * fam.flapHz + slot) * fam.flapDeg;
+        _poseZ[B.armL] -= fl; _poseZ[B.armR] += fl;
+      }
+    }
+    // [C111] leap pose: k = share of the flight; eases in over leapInShare, out over the last leapOutShare
+    if (st === MONSTER_STATE.LEAP && fam.leapX) {
+      const cfg = this.cfg;
+      const w = smooth(clamp(k / cfg.leapInShare, 0, 1)) * smooth(clamp((1 - k) / cfg.leapOutShare, 0, 1));
+      if (w > 0) {
+        for (let i = 0; i < BONES; i++) { _poseX[i] += fam.leapX[i] * w; _poseZ[i] += fam.leapZ[i] * w; }
+      }
     }
     // attack poses on top
     let wX = 0, aX = 0;   // weights of the windup / attack pose

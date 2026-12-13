@@ -7,6 +7,7 @@ import { MechPart } from './MechPart.js';
 import { ProcRobotAnimator } from '../procedural/robots/ProcRobotAnimator.js'; // [proc-robot]
 import { ProcMechVisual, procRobotCandidate, prepareProcRobots } from './ProcMechVisual.js'; // [proc-robot]
 import { hasGlbSkins, missingGlbSkins } from './GlbSkinVisual.js'; // [basic-m1] hand-made GLB parts of every race
+import { mechV2Candidate, prepareMechV2 } from './v2/MechV2Assets.js'; // [V2R-W1] V2 parts (display only)
 import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { GlbAttackFx } from '../procedural/robots/GlbAttackFx.js'; // [B5 glb-fx] visual only
 import {
@@ -200,10 +201,11 @@ export class ModularMech extends THREE.Group {
     this.#refreshStats();
 
     await missingGlbSkins(this, this.race ?? RACE); // [basic-m1/t-parts] skin models of the mounted parts only (display)
+    await prepareMechV2(this); // [V2R-W1] catalog + LOD0 of the mounted parts' V2 models (display; never rejects)
     this.animator = new MechAnimator(this, lib);
     // [proc-robot] the procedural display wraps the GLB animator (its clips keep driving the hidden simulation body)
     // [basic-m1] a race with GLB skins gets the display wrapper too (config only, the same on every client)
-    if (procRobotCandidate(this.race, this.loadout) || hasGlbSkins(this.race ?? RACE)) {
+    if (procRobotCandidate(this.race, this.loadout) || hasGlbSkins(this.race ?? RACE) || mechV2Candidate()) { // [V2R-W1]
       this.procVisual = new ProcMechVisual(this);
       this.animator = new ProcRobotAnimator(this, null, this.animator);
     }

@@ -94,7 +94,8 @@ export class PauseOverlay {
     this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : loseKey);
     this.stats.textContent = '';
     if (defense) {   // [C26] Defense: the building fell - the wave reached, the defenders, the own monster numbers
-      this.title.textContent = t('defense.coreDestroyed', { n: defense.wave });   // key proposed by C24 (C25 adds it)
+      // key proposed by C24 (C25 adds it); [C105] Monster Hunter: every pilot down (defenseResult().hunter)
+      this.title.textContent = t(defense.hunter === true ? 'hunter.lost' : 'defense.coreDestroyed', { n: defense.wave });
       if (scoreboard) this.#defenseBoard(scoreboard, defense);
       this.#lines([
         [t('defense.stat.kills'), String(s.monsterKills ?? 0)],
@@ -158,7 +159,7 @@ export class PauseOverlay {
     const build = !!defense.build;   // [C78] building on: + the points column (row.points, null = not known here: '–')
     this.#lines([[t('defense.score.wave'), String(defense.wave)]]);
     const head = el('div', 'smc-row', this.stats);
-    el('span', 'smc-label', head, t('defense.score.defenders'));
+    el('span', 'smc-label', head, t(defense?.hunter === true ? 'hunter.score.hunters' : 'defense.score.defenders'));   // [C105]
     el('span', 'smc-label', head, `${t('defense.score.columns')}${build ? ` · ${t('net.stats.points')}` : ''}`);
     const order = rows.slice().sort((a, b) => (b.monsterKills - a.monsterKills) || (b.monsterDamage - a.monsterDamage));
     for (const r of order) {

@@ -11,6 +11,7 @@ import { localTeam } from '../core/LocalPlayer.js';
 import { commandBus } from '../game/commands/CommandBus.js';
 import '../game/commands/productionCommands.js';
 import { armModel } from '../game/PartStock.js';
+import { raceName } from '../data/Stats.js'; // [V2R-W2c] fusion maker name
 import { Production } from '../game/Production.js';
 import { unitName } from './BuildMenu.js';
 import { researchName } from './ResearchView.js';
@@ -27,7 +28,7 @@ export function itemLabel(item, world) {
   switch (item.kind) {
     case 'vehicle': return unitName('vehicles', item.unitId);
     case 'crew': return t('grid.training');
-    case 'part': return `${t(`part.${item.slot}`)}: ${item.set}`;
+    case 'part': return `${t(`part.${item.slot}`)}: ${item.fusionMaker ? t('part.fusionName', { set: item.set, maker: raceName(item.fusionMaker) }) : item.set}`; // [V2R-W2c]
     case 'mech': return t('assembly.mech');
     case 'research': return researchName(item.researchId, world?.research?.defs?.[item.researchId]);
     case 'analysis': return t('research.analysis', { set: item.set, kind: t(`research.kind.${item.lootKind}`) });

@@ -54,12 +54,14 @@ export const GRAPHICS = {
     // [C28b] relief = fake relief of the soil surfaces (normal from the soil height texture), skyClouds = clouds of the sky dome
     // [C52] skyStars = star layers of a space sky (MAP_SETTINGS sky.kind 'space'; 0..MAP_SKY.space.maxStarLayers, layer 0 =
     // the few bright stars); the procedural rocks of an asteroid follow backdropDetail (MAP_ROCKS.share)
+    // [C106] water = detail tier of the water around an island (MAP_WATER, src/view/WaterView.js): 0 flat colours + tone
+    // ripple, 1 + ripple normals / sun glint, 2 + vertex swell / broken foam
     full: { groundTexture: 512, maskTexelsPerM: 1, windows: true, glow: true, backdropDetail: 3, shadows: true, anisotropy: 4,
-      relief: true, skyClouds: true, skyStars: 2 },
+      relief: true, skyClouds: true, skyStars: 2, water: 2 },
     reduced: { groundTexture: 256, maskTexelsPerM: 0.5, windows: true, glow: true, backdropDetail: 2, shadows: false, anisotropy: 2,
-      relief: true, skyClouds: true, skyStars: 2 },
+      relief: true, skyClouds: true, skyStars: 2, water: 1 },
     minimal: { groundTexture: 128, maskTexelsPerM: 0.5, windows: false, glow: false, backdropDetail: 1, shadows: false, anisotropy: 1,
-      relief: false, skyClouds: false, skyStars: 1 },
+      relief: false, skyClouds: false, skyStars: 1, water: 0 },
   },
   // [C57] Mech animation per effectDensity choice (src/anim/MechAnimator.js via MechsView): farEvery / offscreenEvery = a far
   // (ANIM_VIEW.farDistance) / off-screen mech recomputes its pose every N-th frame (1 = every frame; the time still runs);

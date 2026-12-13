@@ -84,6 +84,7 @@ export class InputManager {
     let lock = false, lockPressed = false, preset = null, freeCursor = false;
     let service = false, servicePressed = false;   // [C60]
     let ab1 = false, ab2 = false, ab1Pressed = false, ab2Pressed = false;   // [C85] torso / legs slot
+    let bash = false, bashPressed = false;   // [C108] shield bash (no default binding)
     const src = this.sources;
     a.clearBuildEdges();   // [C76] build actions of this frame (edges; buildDemolish = held by any source)
     a.buildDemolish = false;
@@ -108,6 +109,7 @@ export class InputManager {
       servicePressed = servicePressed || s.servicePressed;
       ab1 = ab1 || s.ability1; ab2 = ab2 || s.ability2;   // [C85]
       ab1Pressed = ab1Pressed || s.ability1Pressed; ab2Pressed = ab2Pressed || s.ability2Pressed;
+      bash = bash || s.shieldBash; bashPressed = bashPressed || s.shieldBashPressed;   // [C108]
       if (this.enabled) a.mergeBuild(s);   // [C76]
       s.endFrame();
       s.fireLeftPressed = false;
@@ -115,6 +117,7 @@ export class InputManager {
       s.lockPressed = false;
       s.servicePressed = false;
       s.ability1Pressed = false; s.ability2Pressed = false;   // [C85]
+      s.shieldBashPressed = false;   // [C108]
     }
     a.moveY = clamp1(moveY);
     a.turnX = clamp1(turnX);
@@ -140,7 +143,13 @@ export class InputManager {
     a.ability2 = this.enabled && ab2;
     a.ability1Pressed = this.enabled && (a.ability1Pressed || ab1Pressed);
     a.ability2Pressed = this.enabled && (a.ability2Pressed || ab2Pressed);
+    // [C108] shield bash: held + pressed since the last tick (-> cmd.shieldBash: shieldBashForTick)
+    a.shieldBash = this.enabled && bash;
+    a.shieldBashPressed = this.enabled && (a.shieldBashPressed || bashPressed);
   }
+
+  /** [C108] Shield bash for the coming tick (cmd.shieldBash): held, or pressed since the last tick */
+  shieldBashForTick() { return this.actions.shieldBash || this.actions.shieldBashPressed; }
 
   /** [C85] Torso (k = 0, Q) / legs (k = 1, E) slot for the coming tick: held, or pressed since the last tick */
   abilityForTick(k) {
@@ -160,6 +169,7 @@ export class InputManager {
     this.actions.lockPressed = false;
     this.actions.servicePressed = false;   // [C60]
     this.actions.ability1Pressed = false; this.actions.ability2Pressed = false;   // [C85]
+    this.actions.shieldBashPressed = false;   // [C108]
   }
 
   endFrame() { this.actions.endFrame(); }
@@ -178,6 +188,7 @@ export class InputManager {
       a.lockTarget = false; a.lockPressed = false;
       a.service = false; a.servicePressed = false;   // [C60]
       a.ability1 = false; a.ability2 = false; a.ability1Pressed = false; a.ability2Pressed = false;   // [C85]
+      a.shieldBash = false; a.shieldBashPressed = false;   // [C108]
       a.clearBuildEdges(); a.buildDemolish = false;   // [C76]
     }
   }

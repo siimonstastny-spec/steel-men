@@ -3,12 +3,12 @@
 // (UI side, never the simulation – performance.now is fine here): walk in place, punches, turret bursts, hits.
 // Signature of this module: spawnRobotPreview(scene, race, color, pos, opts). The console helper wired in main.js,
 // steelMen.spawnRobotPreview(race, color, pos, opts), passes the scene itself – the examples below use that helper:
-//   p = await steelMen.spawnRobotPreview('W', '#3a5ccc', { x: 0, y: 0, z: 0 }, { legs: 'recon', torso: 'flak' });
-//   p = await steelMen.spawnRobotPreview('W', '#c8302c', pos, { combos: 'all', original: true });
+//   p = await steelMen.spawnRobotPreview('mercury', '#3a5ccc', { x: 0, y: 0, z: 0 }, { legs: 'recon', torso: 'flak' });
+//   p = await steelMen.spawnRobotPreview('mercury', '#c8302c', pos, { combos: 'all', original: true });
 //   p.walk = false; p.attack('rightArm'); p.attack('torso'); p.powered = false; p.robots[0].hit('left'); p.stats(); p.dispose();
 //   p.addPart('rightArm', 'gattling') – single arm model (arm wreck, createProcRobotPart) after the row
 // Without the main.js wiring: const { spawnRobotPreview } = await import('./src/procedural/robots/RobotPreview.js');
-//   spawnRobotPreview(steelMen.scene, 'W', '#3a5ccc', pos, opts)  (the wired helper passes the scene itself)
+//   spawnRobotPreview(steelMen.scene, 'mercury', '#3a5ccc', pos, opts)  (the wired helper passes the scene itself)
 import * as THREE from 'three';
 import { loadBuildingStyles } from '../BuildingStyle.js';
 import { loadModel } from '../../core/AssetLoader.js';
@@ -18,6 +18,7 @@ import { partStats } from '../../data/Stats.js';
 import { ProcRobot, ProcRobotPart, robotPartIds } from './RobotParts.js';
 import { procPartId } from './RobotPartMap.js';
 import { createFrameGate } from '../../core/Graphics.js';
+import { catalogWithRaceIds } from '../../data/FactionIds.js'; // [FN1] parts.json race = model suffix
 
 const TAU = Math.PI * 2;
 
@@ -25,7 +26,7 @@ const TAU = Math.PI * 2;
 export const ROBOT_PREVIEW = {
   gap: 24,                 // world units between robots of a row (+X)
   originalGap: 24,         // the GLB Basic robot stands this far to the left (−X) of the first robot
-  glbRaces: ['X', 'Y', 'Z'],   // races with GLB robot parts (others show the first one)
+  glbRaces: ['earth', 'mars', 'venus'],   // races with GLB robot parts (others show the first one)
   maxDelta: 0.1,           // s – frame delta clamp
   teamColor: '#3a5ccc',
   // combos: 'all' = these combinations in a row (every part appears at least once)
@@ -101,14 +102,14 @@ function disposeOriginal(holder) {
 /**
  * Spawns procedural robots in a row along +X.
  * @param {THREE.Object3D} scene
- * @param {string|string[]} race      style key ('W' …) or several (one robot per style)
+ * @param {string|string[]} race      style key ('mercury' …) or several (one robot per style)
  * @param {THREE.ColorRepresentation} color
  * @param {{x:number, y?:number, z:number}} pos
  * @param {object} [o] { legs, torso, arms (both arms), leftArm, rightArm, combos ('all' | array of part combos),
  *   demo = true, walk = true, original = false (GLB Basic robot on the left), batching = false }
  * @returns handle { robots, originals, demo, walk, powered, attack(slot), stats(), parts(), dispose() }
  */
-export async function spawnRobotPreview(scene, race = 'W', color = ROBOT_PREVIEW.teamColor, pos = { x: 0, y: 0, z: 0 }, {
+export async function spawnRobotPreview(scene, race = 'mercury', color = ROBOT_PREVIEW.teamColor, pos = { x: 0, y: 0, z: 0 }, {
   legs, torso, arms, leftArm, rightArm, combos, demo = true, walk = true, original = false, batching = false,
 } = {}) {
   await loadBuildingStyles();
@@ -212,7 +213,7 @@ export async function spawnRobotPreview(scene, race = 'W', color = ROBOT_PREVIEW
 
 let catalogPromise = null;
 /** parts.json once (what GLB models exist per slot): { legs: [{ path, set, race }], … } */
-const loadCatalog = () => (catalogPromise ??= fetch('./parts.json').then((r) => r.json()));
+const loadCatalog = () => (catalogPromise ??= fetch('./parts.json').then((r) => r.json()).then(catalogWithRaceIds));
 
 // Text sprite above a pair member (UI only)
 function makeLabel(text) {
@@ -248,18 +249,18 @@ function disposeLabel(sprite) {
  * label only on the GLB side. Works for races outside PROC_ROBOTS.races (the preview ignores that switch).
  * Console (main.js wires steelMen.scene; this module is imported on demand):
  *   const { spawnPartCompare } = await import('./src/procedural/robots/RobotPreview.js');
- *   p = await spawnPartCompare(steelMen.scene, 'X', 'legs', ['Recon', 'HighStrength'], { x: 0, y: 0, z: 0 });
- *   p = await spawnPartCompare(steelMen.scene, 'Y', 'rightArm', ['HammerHand', 'Shield'], pos, { color: '#c8302c' });
+ *   p = await spawnPartCompare(steelMen.scene, 'earth', 'legs', ['Recon', 'HighStrength'], { x: 0, y: 0, z: 0 });
+ *   p = await spawnPartCompare(steelMen.scene, 'mars', 'rightArm', ['HammerHand', 'Shield'], pos, { color: '#c8302c' });
  *   p.dispose()
  * @param {THREE.Object3D} scene
- * @param {string} race   style + GLB model race ('X' | 'Y' | 'Z'; others use the first GLB race for the GLB side)
+ * @param {string} race   style + GLB model race ('earth' | 'mars' | 'venus'; others use the first GLB race for the GLB side)
  * @param {'legs'|'torso'|'leftArm'|'rightArm'} slot
  * @param {string[]} sets part sets ('Recon', 'Flak', 'HammerHand' …; as in stats.json parts)
  * @param {{x:number,y?:number,z:number}} [pos]
  * @param {{ color?: string, labels?: boolean, procIds?: Object<string,string> }} [o] procIds = { Set: procId } override
  * @returns handle { pairs: [{ set, glb, proc, procId }], dispose() }
  */
-export async function spawnPartCompare(scene, race = 'X', slot = 'legs', sets = ['Basic'], pos = { x: 0, y: 0, z: 0 }, {
+export async function spawnPartCompare(scene, race = 'earth', slot = 'legs', sets = ['Basic'], pos = { x: 0, y: 0, z: 0 }, {
   color = ROBOT_PREVIEW.teamColor, labels = true, procIds = {},
 } = {}) {
   const C = ROBOT_PREVIEW.compare;
@@ -322,7 +323,7 @@ export async function spawnPartCompare(scene, race = 'X', slot = 'legs', sets = 
  * assembled by the sockets like in game; left arm = the Left model) on the left, procedural robot (ids by procPartId:
  * stats.procModel, else RobotPartMap) on the right, labelled. A missing slot / set falls back to Basic.
  *   const { spawnRobotCompare } = await import('./src/procedural/robots/RobotPreview.js');
- *   p = await spawnRobotCompare(steelMen.scene, 'X', [
+ *   p = await spawnRobotCompare(steelMen.scene, 'earth', [
  *     { legs: 'Recon', torso: 'Flak', leftArm: 'HammerHand', rightArm: 'GattlingGun' },
  *     { legs: 'Armor', torso: 'Armor', leftArm: 'Shield', rightArm: 'KatanaSword' } ], { x: 0, y: 0, z: 0 });
  *   p.dispose()
@@ -330,7 +331,7 @@ export async function spawnPartCompare(scene, race = 'X', slot = 'legs', sets = 
  * @param {Array<{legs?:string,torso?:string,leftArm?:string,rightArm?:string}>} combos
  * @returns handle { pairs: [{ combo, glb, proc, ids }], dispose() }
  */
-export async function spawnRobotCompare(scene, race = 'X', combos = [{}], pos = { x: 0, y: 0, z: 0 }, {
+export async function spawnRobotCompare(scene, race = 'earth', combos = [{}], pos = { x: 0, y: 0, z: 0 }, {
   color = ROBOT_PREVIEW.teamColor, labels = true,
 } = {}) {
   const C = ROBOT_PREVIEW.compare;

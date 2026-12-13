@@ -36,5 +36,20 @@ export function monsterSlot(sim, id) {
   return -1;
 }
 
-/** Height a mech aims / locks / homes at on a monster (its centre, rules.defense.aimHeightShare) */
-export const monsterAimY = (sim, m) => m.height * sim.rules.defense.aimHeightShare;
+/**
+ * Height a mech aims / locks / homes at on a monster (its centre, rules.defense.aimHeightShare). [C107] + m.y: a Monster
+ * Hunter monster in a leap (above the ground) or rising out of the sea (below); Defense: y is 0 (same value as before).
+ */
+export const monsterAimY = (sim, m) => (m.y ?? 0) + m.height * sim.rules.defense.aimHeightShare;
+
+/**
+ * [C107] Vertical gap (m, >= 0) from height py to a Monster Hunter monster's body lifted by m.y: below a body in the air
+ * (bottom y > py) or above a body still under the ground (top y + height < py). 0 for every monster with y 0 (Defense:
+ * area hits keep their old 2D test exactly). auxWeapons.js EMP / splash damage add it as the height of a 3D distance.
+ */
+export function monsterGapY(m, py) {
+  const y = m.y ?? 0;
+  if (y > py) return y - py;
+  if (y < 0 && py > y + m.height) return py - (y + m.height);
+  return 0;
+}

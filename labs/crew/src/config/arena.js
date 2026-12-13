@@ -138,6 +138,15 @@ export const ARENA_AI = {
     patrolMaxSeconds: 25,      // a new patrol point at the latest after this long (blocked way)
     counterMemoryMax: 4,       // loadout counter pick: at most this many killers remembered (data memory is clamped)
   },
+  // [C108] bots raising a shield arm (src/ai/shieldTactics.js; MechBrain in PvP, DefenseBrain on a monster's wind-up)
+  shield: Object.freeze({
+    aimConeDeg: 10,          // PvP: the enemy's torso points at the bot within this -> it is aiming at it
+    firedRecentSeconds: 1,   // PvP: ... or one of its arms fired within this
+    frontShare: 0.8,         // the threat lies within this share of the raised cover cone (damage.raisedHalfCone)
+    minHoldSeconds: 0.6,     // once raised, held at least this long
+    maxHoldSeconds: 3,       // held at most this long ...
+    restSeconds: 1.5,        // ... then lowered at least this long
+  }),
 };
 
 /**
@@ -255,6 +264,135 @@ export const ARENA_DEFENSE = {
     // during a wave a bot goes only with no living monster this close to it and no other bot on the way / servicing
     // (user 2026-12-10: one bot at a time during waves, any number in the break)
     serviceQuietRadius: 60,
+  },
+  // [C105] Monster Hunter (match.hunter, data/hunter.json): rules, not balance (balance: data/hunter.json)
+  hunter: {
+    goalHalf: 4,               // half size (m) of the box round arena.hunter.center the flow field leads to (no building)
+    switchShare: 0.6,          // the monster leaves its mech for another one only when that one is nearer than this x
+                               // the current distance (no flicker between two mechs at about the same distance)
+    emergeFarShare: 0.6,       // the wave's monster rises at one of the emerge points whose nearest living mech is at least
+                               // this share of the farthest such distance (far from the mechs, not always the same point)
+    bagSalt: 0x5a3c9e17,       // [C115] mixed into the round seed for the wave bag (data waves.pick 'bag'): its own stream,
+                               // apart from the fight's rng and the spawn zones' (defense.js huntWaveType)
+    // bots (DefenseBrain without posts): these keys replace ARENA_DEFENSE.ai for the giant monsters (strike distance of the
+    // biggest ~22 m: mech radius + radius 9.6 + reach 11)
+    ai: {
+      preferredRange: 36,      // ranged bots keep about this far from the monster ...
+      minRange: 27,            // ... and back off inside this
+      bossAvoidMargin: 6,      // (a type with boss: true - none today)
+      leapDodgeMargin: 4,      // [C107] a bot within the landing circle of a monster in flight (radius + mech radius + this)
+                               // walks out of it, to this much beyond its edge (the full dodge is C109)
+      // [C110] HunterBrain (src/ai/HunterBrain.js; docs/monster-hunter/GUIDE.md "Boti"). Ring = the circle round the
+      // monster's centre the bot walks on; edge = gap between the bodies (monster radius + mech radius off the centres)
+      orbitLead: 14,           // m ahead along the ring the bot walks to: it never stands (the monsters are quick)
+      orbitMaxStep: 0.6,       // rad: ... at most this far round per decision (a small ring)
+      biteKeepMargin: 6,       // ranged bots: ring edge = the monster's bite reach (maxRange x its size + biteReachSlack) + this
+      minGap: 6,               // ring edge at least this (m) unless striking in melee
+      gunRangeShare: 0.8,      // ... and the ring within this share of the longest working gun's range (it must still hit)
+      kiteMargin: 6,           // the bot the monster hunts keeps this far beyond its leap's reach (edge maxRange x leapScale)
+      kiteCooldownSeconds: 1.5,   // ... while the leap's cooldown left is under this (the leap is about ready)
+      kiteSprintHeatShare: 0.45,  // ... sprinting to its ring below this heat share
+      meleeApproachShare: 0.7, // a melee bot closes in to this share of its reach (edge) when the monster is busy with
+                               // another mech (wind-up / strike / hold on it) or holds an ally it rescues
+      rescueMeleeRadius: 40,   // ... a melee bot this close (edge) to the monster holding an ally goes to strike it
+      rescueRangeShare: 0.7,   // ranged bots close in to this share of their ring while the monster holds an ally
+      spreadMargin: 4,         // bots keep the monster's landing circle's diameter + this from each other on the ring ...
+      spreadMin: 16,           // ... at least this (m; a monster without a leap)
+      spreadFitShare: 0.95,    // ... at most this share of the chord that the living mechs leave each other on the ring
+      spreadGain: 0.6,         // share of the overlap turned away per pass ...
+      spreadPasses: 2,         // ... over every other mech
+      shoreMargin: 4,          // goals stay this far inside the shore (the shallows slow); a dodge may go into the shallows
+      deepMargin: 2,           // every goal stays this far inside the deep water boundary (deepRadius - mech radius)
+      dodgeReactShare: 0.15,   // a wind-up is noticed after the difficulty's reactionTime x this (medium 1 s -> 0.15 s)
+      leapReactShare: 0,       // ... a leap's crouch (big, slow, telegraphed) after reactionTime x this: at once. C111
+                               // made the flat types' landing circles 25 m: every 0.1 s of reaction is ~1 m of the run
+      leapAllyShare: 1,        // the leap's target, which cannot run out of its own landing (note c110), also weighs how
+                               // far the landing ends from the others (each capped at the circle + leapDodgeMargin) x this:
+                               // it drags the landing away from its team
+      leapEndTieShare: 0.01,   // ... + its own end distance x this (prefers farther among equally good headings)
+      dodgeStepDeg: 15,        // dodge headings are tried in steps of this off the legs ...
+      dodgeSteps: 5,           // ... this many to each side (the legs turn slowly: velocity follows the legs)
+      dodgeAllSteps: 24,       // ... all round when the bot is slower than turnFreeSpeed (it turns in place first)
+      turnFreeSpeed: 1.5,      // m/s
+      turnCostShare: 1,        // a heading's turn time (leg turn rate) is taken off its run x this
+      turnPenalty: 2,          // m of score per rad of turn (ties: the straighter heading)
+      dodgeGoalMin: 12,        // a dodge goal lies at least this far ahead (the legs keep running)
+      dodgeSprintHeatShare: 0.85,   // dodging sprints below this heat share
+      leapShieldSeconds: 0.6,  // inside a landing circle it cannot leave: shield raised (torso to the landing) this long
+                               // before the landing (a raised shield blocks, halves the throw and prevents the knock-down) ...
+      jumpLeadSeconds: 0.5,    // ... and a flight ability jumps this long before it (in the air the landing misses)
+      meleeHookShare: 0.8,     // a bite wind-up at it: melee swings only within this share of attacks.meleeHookSeconds
+                               // before the bite (the blow counts as MELEE then: no knock-down)
+      coverReach: 14,          // a ranged wind-up at it: cover within this many metres (findCover), else a side step ...
+      sidestepDistance: 14,    // ... of this many metres
+      coverHoldSeconds: 1.2,   // ... kept this long after the wind-up (the shot flies)
+      pinLeadSeconds: 0.1,     // knocked down: the head twitch is led by the shot's flight + this (x difficulty leadTarget)
+      weakSpotShare: { easy: 0.15, medium: 0.45, hard: 0.75 },   // share of the aim periods (aimWanderSeconds) at a weak
+                               // spot by the difficulty id (missing id = 0: the centre)
+    },
+    // [C107] attacks and agility of the giant monsters (data/hunter.json attacks[] / agility; src/sim/monsters.js
+    // "Monster Hunter attacks"); rules, not balance
+    attacks: {
+      max: 4,                  // most attacks[] per monster type (cooldowns: a fixed array per pool slot)
+      biteReachSlack: 0.5,     // a bite lands on its target within its maxRange + this (m, edge to edge; the target moved
+                               // a little during the wind-up)
+      leapStopMargin: 1.5,     // a leap whose way crosses an obstacle taller than its arcHeight ends this far before it (m)
+      leapAirTolerance: 1.5,   // a mech whose feet are higher than this (m) at the landing (a C86 jump / flight) is missed
+      landHitHeight: 1.5,      // the landing's hit point on a mech: this high (m; its feet / legs)
+      blockedKnockShare: 0.5,  // a landing blocked by an arm shield still throws the mech this share of the knockback
+      knockStep: 2,            // the knockback moves in steps of at most this many metres (out of the obstacles after each:
+                               // a thin wall is not jumped)
+      knockStepHeight: 1.5,    // obstacles up to this over the mech's feet do not stop the throw (balance.active.stepHeight
+                               // when the match has active abilities)
+      meleeHookSeconds: 0.3,   // C108 hook: a mech counts as striking in melee when a melee arm fired within this (s) or
+                               // a blow is pending (arm.swingTimer)
+      circleBand: 6,           // the monster circles its mech while waiting for a cooldown within circleRange + this (m)
+      circleRadialGain: 1.5,   // ... steering back to circleRange: radial share per (distance off / circleRange)
+      dyingFallSpeed: 30,      // m/s a monster killed in the air / rising falls (sinks) to the ground while dying
+    },
+    // [C107] look of the attacks (src/view/MonstersView.js, LeapMarkers.js, ArenaView.js): view only, never the simulation
+    view: {
+      leapTiltDeg: 20,         // a leaping monster pitches nose up at the take-off, nose down at the landing
+      crouchShare: 0.12,       // the leap's wind-up crouches it by this share of its height
+      lungeTiltDeg: 8,         // a low lunge (arcHeight 0) leans forward this much
+      biteLungeShare: 0.45,    // a bite thrusts the whole body this share of its radius forwards (models: C110)
+      emergeSplash: 18,        // splash particles when it starts to rise (x the effect density scale)
+      emergeDrops: 6,          // drops per second while it rises (x the effect density scale)
+      landDust: 10,            // dust puffs at a landing on sand / ground (smoke; x the effect density scale) ...
+      landDustSize: 2.2,       // ... size factor
+      landSplash: 16,          // splash particles of a landing in the shallow water
+      landSparks: 10,          // ... sparks
+      landShakeRadiusShare: 3, // the cockpit shakes within the landing radius x this (full at the centre, none at the edge)
+      splashColor: 0xb8d06a,   // acid sea splash (isle: MAP_WATER colours; the dust of a landing is the effects' smoke)
+      // landing circle during the flight (src/view/LeapMarkers.js: fills up as the landing nears; edge ring from
+      // edgeInnerShare of the radius out, its opacity pulsing at pulseHz)
+      marker: { color: 0xff3a20, fillOpacity: 0.36, edgeOpacity: 0.95, edgeInnerShare: 0.92, lift: 0.08, segments: 48,
+        pulseHz: 3, pulseShare: 0.35, minFill: 0.05,   // pulseShare = opacity swing; minFill = fill share at take-off
+        edgeLift: 0.12,                                // m: the edge ring over the fill (no z-fight)
+        // [C107 review] contrast on the pale shallow water seen from above: a dark rim round the red edge (always drawn,
+        // it is gameplay); weak graphics (effect density < lowEffectScale) draw the circles with lowSegments
+        rimColor: 0x2a0400, rimOpacity: 0.85, rimOuterShare: 1.1, rimLift: 0.1, lowSegments: 24, lowEffectScale: 0.5 },
+      fxHeight: 0.5,              // m: height of the splash / dust / spark bursts of a rise or a landing
+      biteWindupBackShare: 0.25,  // bite wind-up: the body draws back this share of the bite thrust
+      // [C109] knock-down look (MonstersView, ArenaView, HudDefense; the numbers of the rules are data/hunter.json pin, the
+      // lying mech seen from outside data/animation.json pin.external)
+      pin: {
+        // [C109 QA] the simulation pulls the monster in over the mech (data pin.holdAimDeg); the look only adds a little
+        // lean / thrust, so the drawn head stays near the hit-tested weak spot
+        holdTiltDeg: 5,           // the holding monster leans its body down over the mech (nose down)
+        holdThrustShare: 0.05,    // ... and pushes it forward this share of its radius
+        chewHz: 2,                // jaw rhythm: the attack pose of its bones swings 0..1 this often per s
+        chewMin: 0.35,            // ... between this and 1 (never fully closed)
+        lieBlendSeconds: 0.45,    // own cockpit: the camera lies back / gets up over this (smoothstep; pin.lie of the data)
+        eyeDropM: 1.2,            // own cockpit: ... and the eye sinks this much (m, x the same blend; the body lies)
+        biteShakeShare: 0.6,      // own cockpit: a bite shakes it this share of ARENA_VIEW.shakeSeconds
+        stopFlashSeconds: 0.35,   // HUD: the torso stop marks light up this long when the aim runs into the ±pin.twist limit
+        stopAtShare: 0.98,        // HUD: ... the torso counts as at the stop from this share of the limit on
+        iconAboveM: 3,            // HUD: the 'knocked down' icon of an ally floats this high over its mech's top (m)
+        allyLineSeconds: 2.5,     // HUD: "an ally is knocked down" / "freed" line under the banner this long
+        progressSteps: 100,       // HUD: the release bar's fill is written in these steps (DOM only on change)
+      },
+    },
   },
 };
 
@@ -721,6 +859,10 @@ export const DEFENSE_VIEW = {
   widthMin: 0.8,             // horizontal stretch of a shape to the type's radius is clamped to this range (no shear)
   widthMax: 1.25,
   speedRefShare: 1,          // limbs swing fully at the type's own speed x this
+  // [C111] Monster Hunter leap pose (family anim.leap): reached over this first share of the flight, held, and left
+  // over this last share (the legs open again for the landing)
+  leapInShare: 0.25,
+  leapOutShare: 0.2,
   jumpMeters: 5,             // the drawn position moving more than this between two frames = a jump (network snap,
                              // reused slot), not walking: the walk speed ignores that frame
   frustumMargin: 1.2,        // per monster frustum test: bounding sphere radius = height x this

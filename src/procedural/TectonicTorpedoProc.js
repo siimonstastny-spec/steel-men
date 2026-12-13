@@ -1,4 +1,4 @@
-// Steel Men – procedural Tectonic Torpedo (superweapon of Y: derrick over a deep shaft with a giant drill). Built from the style
+// Steel Men – procedural Tectonic Torpedo (superweapon of Mars: derrick over a deep shaft with a giant drill). Built from the style
 // modules:
 //   • footprint 20 × 22 (stats.structures.tectonicTorpedo.simBody halfX 10, halfZ 11, bodyHeight ≈ 17.4; structureScale = 1)
 //   • four-legged derrick by style.silhouette (rounded: column legs and a frame crown · angular: tapered legs with spikes ·

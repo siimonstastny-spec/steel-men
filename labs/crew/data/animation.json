@@ -9,6 +9,24 @@
     "armL": "RobotSkeleton_part13",
     "armR": "RobotSkeleton_part18"
   },
+  "shield": {
+    "_comment": "[C108] Raised arm shield (the simulation's mech.shieldUp per mount, 0..1). The RTS skeleton has NO raise / hold clip yet (2026-12-13): RobotPartsShield_RobotSkeleton_anim116 / 117 (1.47 s, mirrored pair) are the shield BASH attacks (whole body: legs up to 93 deg, torso 50-77 deg, the shield arm 126 deg at 0.87 s - 116 swings part18 = Crew armR, 117 part13 = Crew armL), Defends_RobotSkeleton_anim35-48 (7 mirrored pairs, 1.47-2.3 s) are whole-body defence moves (legs 28-80 deg, arms up to 171 deg, no held section) - neither holds a shield still in front, and their legs would fight the locomotion layer (docs/notes/c108-shield-raise.md). Until the RTS coordinator delivers ShieldRaise / ShieldHold / ShieldLower (upper body only), the arm group is turned procedurally: x the raise (smoothstep), rotation.x + liftDeg (up / forward), rotation.z towards the body's middle by inwardDeg (external = MechsView, other mechs; cockpit = AnimArms, the own arms - QA C108: 90 / 30 brings the shield into the lower side of the view, 120 covers too much; external 50 / 25: 75 put the shield over the shoulder). clips = the names to play (side = Crew side; useClips false = procedural; since 2026-12-13 the clips exist, see _clipsComment).",
+    "_clipsComment": "[C108 clips 2026-12-13] RTS delivered ShieldRaise_L/_R (0.267 s), ShieldHold_L/_R (2 s loop), ShieldLower_L/_R (0.3 s): rotations of part11-27 only (torso, cabin, both arms; legs keep walking), last Raise key = first Hold key = first Lower key; _L = RTS slot leftArm = part18 = Crew armR, _R = part13 = Crew armL (../steel-mans/docs/notes/shield-anim.md). useClips true = the external view (MechsView -> MechAnimator setShieldClips / setShield) plays them on the shield arm's segment + the torso: rising shieldUp -> Raise at u x length, 1 -> Hold looped, falling -> Lower at (1 - u) x length (the sim's raise / lower seconds stretch the clips). clipFadeShare = the layer weight eases in over this share of the raise (smoothstep; the Raise clip starts from stand, the arm may be mid-walk); clipTorsoShare = share of the clips' torso (4 deg lean, 8 deg twist) over the walk torso. The free arm is NOT driven (it keeps walking / firing). A missing clip = warned, that side keeps the procedural pose below. The cockpit (AnimArms) stays procedural.",
+    "useClips": true,
+    "clipFadeShare": 0.25,
+    "clipTorsoShare": 1,
+    "clips": {
+      "armL": { "raise": "ShieldRaise_R", "hold": "ShieldHold_R", "lower": "ShieldLower_R" },
+      "armR": { "raise": "ShieldRaise_L", "hold": "ShieldHold_L", "lower": "ShieldLower_L" }
+    },
+    "procedural": {
+      "_comment": "[C108 QA round 2] external: twistDeg = rotation.y of armL (armR mirrored), -60 turns the shield flat before the chest at lift 25. cockpit: 80 / 30 keeps the crosshair free for the physical shield and the energy-field plate alike; armR overrides (the right shield edge sat 18 px from the crosshair: a little lower / further out). easeOutPower: the drawn raise = 1 - (1 - shieldUp)^p (both views), so the arm enters the view earlier in the raise (smoothstep showed it only from ~0.67). field = the energy / laser shield plate in the cockpit (the arm has no shield in its model): additive, transparent, opacity pulsing at pulseHz by pulse share (not on the minimal graphics tier)",
+      "easeOutPower": 2,
+      "external": { "liftDeg": 25, "inwardDeg": 25, "twistDeg": -60 },
+      "cockpit": { "liftDeg": 80, "inwardDeg": 30, "armR": { "liftDeg": 77, "inwardDeg": 25 } },
+      "field": { "color": "#5cc8ff", "opacity": 0.32, "pulse": 0.25, "pulseHz": 1.5 }
+    }
+  },
   "bindMaxDistance": 6,
   "skipNodePrefixes": ["socket_", "pst_"],
   "locomotion": {
@@ -35,6 +53,10 @@
     "laserTailSeconds": 0.25,
     "aimMaxDeg": 20,
     "variantBlend": 0.2
+  },
+  "pin": {
+    "_comment": "[C109] A mech knocked down by a Monster Hunter monster (simulation mech.downed > 0, docs/monster-hunter/GUIDE.md 'Povaleni'), seen from outside (src/view/MechsView.js). The RTS skeleton has NO knock-down / lying clip (2026-12-13: no clip name with fall / down / knock / lie / stun among the 122; the Death clips end in a wreck pose): the whole model tilts back procedurally - root rotation.x + tiltDeg (backwards, away from the monster in front of it) and down by sinkM, blended in / out over blendSeconds (smoothstep). The aim pitch of the arms loses the tilt again (they still point where the mech aims). A clip from RTS later: name it here and play it in place of the tilt. [C109 QA] pivotShare: the tilt turns about the cockpit, not the feet - the model slides forward (its legs under the monster standing over it) by eyeHeight x sin(tilt) x pivotShare (1 = the cockpit stays above the mech's position, where the own camera and the monster's hold distance put it; 0 = about the feet). The tilt itself lowers the cockpit to eyeHeight x cos(tilt) (40 deg: ~6.1 m, the own camera lies at eyeHeight - eyeDropM ~6.8 m), so sinkM is 0.",
+    "external": { "tiltDeg": 40, "sinkM": 0, "blendSeconds": 0.35, "pivotShare": 1 }
   },
   "clips": {
     "_comment": "SOURCE REFERENCE of every clip used above and below (user 2026-12-10: when RTS changes its animations the sections must be swappable). Key = clip name in the RTS skeleton. file = skeleton GLB (Crew copy; RTS original models/animbase/RobotSkeleton.glb); duration = s; fingerprint = tracks (channels), keys (keyframes over all tracks), sum (sum of |value| over all keyframe values, rounded to 0.001) - measured from the GLB on 2026-12-10 (docs/anim/GUIDE.md section 6). src/anim/source.js compares it on load (duration +-ANIM_SOURCE.durationEps, sum relative +-ANIM_SOURCE.sumRelEps, tracks / keys exact) and warns with the clip and every section cut from it; the game keeps running. Sections are never baked into new clips: at runtime the original clip is read and played between from / to.",

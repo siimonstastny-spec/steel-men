@@ -63,6 +63,9 @@ export class TouchSource {
       fireLeft: false, fireRight: false, center: false, pause: false, doubleTapFired: false,
       serviceAvail: false, service: false,   // [C60] context button offered / held
       auxAvail: [false, false], auxHeld: [false, false],   // [C85] torso / legs slot buttons offered / held
+      // [C108] the left / right fire button belongs to a shield arm (setShieldArms): TouchControlsView draws a shield icon
+      // (i18n arena.touch.shield) instead of the weapon letter - the button raises the shield while held
+      shieldArm: [false, false],
       // [C76] building buttons: offered (setBuildUi) and held; typeCount icons, selected = the bar's type, typeHeld = icon held
       build: { toggle: false, open: false, typeCount: 0, selected: -1, rotate: false, place: false, repair: false,
         demolish: false, placeOk: false,
@@ -350,6 +353,16 @@ export class TouchSource {
   setAuxButtons(torso, legs) {
     this.view.auxAvail[0] = torso === true;
     this.view.auxAvail[1] = legs === true;
+  }
+
+  /**
+   * [C108] Which fire buttons belong to a shield arm (the player's def.mounts[i].shieldRaise by trigger fireLeft /
+   * fireRight): look only - the button still sends fireLeft / fireRight, the simulation raises the shield with it.
+   * Call on change (or every frame: no allocation).
+   */
+  setShieldArms(left, right) {
+    this.view.shieldArm[0] = left === true;
+    this.view.shieldArm[1] = right === true;
   }
 
   /**

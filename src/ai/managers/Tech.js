@@ -153,7 +153,7 @@ export class TechManager {
         if (!this.#buildable(m.id)) continue; // research facility: Economy wants it; requiresTier not open yet: later
         const rebuild = tier <= this.maxTier;
         // [A10-tech] research ran dry at its tier (Research.stalledSince): the gates below must not keep the DataRelay
-        // back for good (A9: X hard "no research for roles" from 840 s with 29 600 ore and no DataRelay – e.g. 'defend')
+        // back for good (A9: Earth hard "no research for roles" from 840 s with 29 600 ore and no DataRelay – e.g. 'defend')
         const stalled = !rebuild && this.#researchStalled();
         if (!rebuild && !stalled) {
           const producers = this.own.complete.filter((s) => PRODUCTION_ROLES.some((r) => structureMatches(r, s.unitId))).length;

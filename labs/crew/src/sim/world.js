@@ -7,7 +7,7 @@ import { DEG_TO_RAD, clamp } from './math.js';
 import { prepareDefense } from './defenseWorld.js';
 import { prepareSpawnZones } from './spawnZones.js';   // block C27
 import { preparePilotMods } from './pilot.js';           // block C16
-import { prepareBarriers } from './barriers.js';         // block C68
+import { prepareBarriers, prepareWater } from './barriers.js';   // block C68, C106 (water)
 import { prepareAbilities, damageKindOf } from './abilities.js';   // block C83
 
 /** Weapon type ids (projectile.kind, view tracer style); acid / plasma = monster projectiles (block C24) */
@@ -137,6 +137,7 @@ function prepareMech(id, m, weapons, shape, damage) {
   if (corePart < 0) throw new Error('mech shape: no part with role "core"');
   const loadout = m.weapons ?? [];
   let hasArmShield = false;
+  let hasShieldRaise = false;   // [C108]
   const mounts = shape.mounts.map((mt, i) => {
     const wid = loadout[i];
     const part = partIndex(mt.part);
@@ -145,6 +146,10 @@ function prepareMech(id, m, weapons, shape, damage) {
     const shieldHp = sh && sh.hp > 0 && Number.isFinite(sh.hp) ? sh.hp : 0;
     const shieldAbsorb = shieldHp > 0 && sh.absorb > 0 ? Math.min(sh.absorb, 1) : 0;
     if (shieldHp > 0 && shieldAbsorb > 0) hasArmShield = true;
+    // [C108] armShields[i].raise = the trigger of this arm raises the shield (workshop shield arms, loadout.js); .bash =
+    // the arm can bash with cmd.shieldBash (the physical RTS Shield). Test / mode entries without them: the old C8 shield
+    const shieldRaise = shieldAbsorb > 0 && sh.raise === true;
+    if (shieldRaise) hasShieldRaise = true;
     return {
       index: i,
       part,
@@ -154,6 +159,8 @@ function prepareMech(id, m, weapons, shape, damage) {
       shieldHp: shieldAbsorb > 0 ? shieldHp : 0,   // 0 = no shield on this arm
       shieldAbsorb,                                 // share of a covered hit the shield takes
       shieldSide: parts[part].cx < 0 ? 1 : -1,      // +1 = left of the torso (yaw + = left), -1 = right
+      shieldRaise,                                  // [C108] trigger = raise the shield (never fires / bashes)
+      shieldBash: shieldRaise && sh.bash === true,  // [C108] cmd.shieldBash bashes with this arm (shield lowered)
     };
   });
   return {
@@ -167,6 +174,7 @@ function prepareMech(id, m, weapons, shape, damage) {
     // block C83: x leg turn rate on the spot (RTS PhotonJetLegs mobility.pivotTurnFactor; 1 = none). Used by block C84.
     pivotTurnFactor: m.pivotTurnFactor > 0 && Number.isFinite(m.pivotTurnFactor) ? m.pivotTurnFactor : 1,
     hasArmShield,         // any mount with an arm shield (block C8, damage.js)
+    hasShieldRaise,       // [C108] any mount whose shield is raised by its trigger (mech.js stepShieldRaise)
     bound,               // ground radius around the pivot that contains every part (broad phase of hit tests)
     maxHp,                // sum of part HP (HUD integrity)
     aimY: parts[corePart].cy,   // height of the core's centre (AI aim, turret aim)
@@ -216,6 +224,9 @@ function prepareDifficulty(id, d) {
   };
 }
 
+// [C108] lowest raise from which a raised shield covers (a 0 threshold would make any lowered shield "raised")
+const MIN_RAISED_COVER_FROM = 1e-3;
+
 /** Damage rules (balance.damage) */
 function prepareDamage(d) {
   return {
@@ -227,6 +238,15 @@ function prepareDamage(d) {
     // arm shield cover (block C8): hits from within halfCone of the torso front turned side towards the shield's arm
     armShieldHalfCone: (d.armShieldHalfConeDeg ?? 0) * DEG_TO_RAD,
     armShieldSide: (d.armShieldSideDeg ?? 0) * DEG_TO_RAD,
+    // [C108] raised arm shield (damage.js armShieldCover, mech.js stepShieldRaise): raise / lower time (s, 0 = instant),
+    // share of the raise from which it covers, its cone around the torso front, absorb floor, walk factor at full raise.
+    // Missing keys: instant, covers like the passive cone, absorb of the arm, no slowdown.
+    shieldRaiseTime: Number.isFinite(d.armShieldRaiseSeconds) && d.armShieldRaiseSeconds > 0 ? d.armShieldRaiseSeconds : 0,
+    shieldLowerTime: Number.isFinite(d.armShieldLowerSeconds) && d.armShieldLowerSeconds > 0 ? d.armShieldLowerSeconds : 0,
+    raisedCoverFrom: Number.isFinite(d.armShieldRaisedCoverFrom) ? clamp(d.armShieldRaisedCoverFrom, MIN_RAISED_COVER_FROM, 1) : 1,
+    raisedHalfCone: (Number.isFinite(d.armShieldRaisedHalfConeDeg) ? d.armShieldRaisedHalfConeDeg : (d.armShieldHalfConeDeg ?? 0)) * DEG_TO_RAD,
+    raisedAbsorb: Number.isFinite(d.armShieldRaisedAbsorb) ? clamp(d.armShieldRaisedAbsorb, 0, 1) : 0,
+    raisedMoveFactor: Number.isFinite(d.armShieldRaisedMoveFactor) ? clamp(d.armShieldRaisedMoveFactor, 0, 1) : 1,
     // block C83 (abilities.js): damage kind name per weapon type (prepareWeapon), the kind of a monster projectile per
     // WEAPON_KIND (monsters.js) and of a monster strike; evasion cap; extra life of a deflected projectile
     kindByType: d.kindByWeaponType ?? null,
@@ -441,7 +461,8 @@ export function buildWorld(balance, a, match, rules) {
   let defense = null;
   if (match.coop) {
     if (!balance.defense) throw new Error('balance: Defense mode without balance.defense (data/defense.json)');
-    defense = prepareDefense(balance.defense, a, obstacles, half, rules, match.difficulty);
+    // [C105] match.hunter: data/hunter.json (no building / portals; defense.hunter = the wave order, emerge points, points)
+    defense = prepareDefense(balance.defense, a, obstacles, half, rules, match.difficulty, match.hunter === true);
   }
   return {
     defense,              // block C24: prepared data/defense.json + arena portals / flow field (null outside Defense)
@@ -469,6 +490,7 @@ export function buildWorld(balance, a, match, rules) {
       barriers: barrierWorld.barriers,   // [C68] [{ minX..maxY, team, bunker }] light barriers (raycast.js, mech collision)
       roofs: barrierWorld.roofs,         // [C68] [{ minX..maxY, team }] hangar roof slabs (raycast.js only)
       grounds: barrierWorld.grounds,     // [C68] sunken floors + ramps (barriers.js groundAt / castGround), [] = flat
+      water: prepareWater(a),            // [C106] { shoreRadius, deepRadius, warnWidth, slow } on a "circle" arena, null = square map
     },
   };
 }

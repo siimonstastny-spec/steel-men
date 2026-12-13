@@ -17,6 +17,7 @@
 // Graphics: the path's sample rate follows the graphics quality (CAMPAIGN_CUTSCENE.samplesPerSecond), the own loop honours the
 // fps cap (Graphics.createFrameGate); nothing else is drawn here.
 import { CAMPAIGN_CUTSCENE } from '../../config/campaignUi.js';
+import { CAMPAIGN_VOICE } from '../../config.js';   // [C114] the cutscene waits for its voice
 import { PORTRAIT_IMAGE_BASE } from '../../config/portraits.js';
 import { createFrameGate } from '../../core/Graphics.js';
 import { getSettings } from '../../core/Profile.js';
@@ -70,6 +71,8 @@ export class CutscenePlayer {
     this.cam = { px: 0, py: 0, pz: 0, lx: 0, ly: 0, lz: 0, fov: cutscene.fov };
     this.lastFov = -1;
     this.time = 0;
+    this.endAt = this.route.seconds;   // [C114] end of the cutscene (moves while a dubbed line is still on air)
+    this.voiced = false;               // [C114] a line of this cutscene got a voice
     this.started = false;
     this.done = false;
     this.skipped = false;
@@ -218,11 +221,28 @@ export class CutscenePlayer {
       this.nextSub++;
     }
     this.radio.update(step);
+    this.#holdForVoice(step);
     this.#pose();
     this.#visuals();
     const c = this.cfg;
-    const end = this.skipAt >= 0 ? this.skipAt + c.skipFadeSeconds + c.blackSeconds : this.route.seconds + c.blackSeconds;
+    const end = this.skipAt >= 0 ? this.skipAt + c.skipFadeSeconds + c.blackSeconds : this.endAt + c.blackSeconds;
     if (this.time >= end) this.#finish();
+  }
+
+  /**
+   * [C114] The cutscene waits for its voice: while a dubbed line is still on air (or voiced lines wait in the queue) when the
+   * fade-out should start, the end moves on - the camera rests at its last key, the fade-out starts once the radio is done
+   * (at most CAMPAIGN_VOICE.cutsceneHoldMaxSec). Without the dub (no file / switched off) nothing changes.
+   */
+  #holdForVoice(step) {
+    if (this.skipAt >= 0) return;
+    const cur = this.radio.current;
+    if (cur?.voice) this.voiced = true;
+    const talking = (cur?.voice ?? 0) > 0 || (this.voiced && this.radio.pending > 0);
+    const fadeStart = this.endAt - this.cs.fadeOut;
+    if (!talking || this.time + step < fadeStart) return;
+    if (this.endAt - this.route.seconds >= CAMPAIGN_VOICE.cutsceneHoldMaxSec) return;
+    this.endAt = this.time + step + this.cs.fadeOut;
   }
 
   /** Camera of this frame onto ctx.camera */
@@ -247,7 +267,7 @@ export class CutscenePlayer {
     if (this.skipAt >= 0) black = clamp01((this.time - this.skipAt) / c.skipFadeSeconds);
     else {
       const fin = cs.fadeIn > 0 ? 1 - clamp01(this.time / cs.fadeIn) : 0;
-      const fout = cs.fadeOut > 0 ? clamp01((this.time - (this.route.seconds - cs.fadeOut)) / cs.fadeOut) : (this.time >= this.route.seconds ? 1 : 0);
+      const fout = cs.fadeOut > 0 ? clamp01((this.time - (this.endAt - cs.fadeOut)) / cs.fadeOut) : (this.time >= this.endAt ? 1 : 0);   // [C114] endAt
       black = fin > fout ? fin : fout;
     }
     this.#opacity('fadeEl', 'fadeQ', black);

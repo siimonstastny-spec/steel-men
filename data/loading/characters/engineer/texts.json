@@ -1,5 +1,5 @@
 {
-  "showIn": ["W"],
+  "showIn": ["mercury"],
   "lines": [
     { "kind": "tip", "cs": "Pod deseti procenty energie jedou spotřebiče na čtvrt výkonu a věže zhasnou. Hlídej baterie dřív než obranu.", "en": "Below ten percent energy, consumers run at a quarter and towers go dark. Watch the batteries before the defences." },
     { "kind": "tip", "cs": "{key:stockWindow} otevře sklad dílů. Přebytky prodáš, se Shiftem všechny kusy naráz.", "en": "{key:stockWindow} opens the part stock. Sell the surplus – with Shift every piece at once." },

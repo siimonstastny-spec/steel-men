@@ -32,6 +32,7 @@ export * from './config/weaponFx.js'; // [C88] weapon effects from the RTS GLB m
 export * from './config/portraits.js'; // [C87] pilot portraits (data, sizes, limits)
 export * from './config/campaign.js'; // [C91] mercenary campaign (data, save, effects)
 export * from './config/campaignUi.js'; // [C93] campaign radio, choice screen, cutscenes
+export * from './config/campaignVoice.js'; // [C114] campaign dub (files, radio filter, ducking)
 export * from './config/onFoot.js'; // [C94] on-foot player (view, controls)
 export * from './config/vehicles.js'; // [C95] RTS ground vehicles (models, view, HUD)
 export * from './config/aircraft.js'; // [C97] RTS aircraft (models, view, HUD)

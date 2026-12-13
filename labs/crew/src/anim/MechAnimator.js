@@ -22,6 +22,10 @@
 //   animator.hoverMotion(x, z, legYaw); animator.update(...);   animator.hit();   animator.setDead(!alive);
 // [C86] Air layer: setAir(clipName | null, t, loop) before update - a jetpack flight plays the ability data's takeOff / fly
 // / land clips on the torso segment (names from data, never in code), eased in / out like the locomotion.
+// [C108 clips] Raised shield: setShieldClips(side, {raise, hold, lower}) once (data shield.clips.<side>), then each frame
+// setShield(side, mech.shieldUp) before update - Raise / Hold (looped) / Lower on the side's arm segment (replacing its
+// walk / attack share) and on the torso (x shield.clipTorsoShare); the free arm keeps walking / firing.
+//   animator.setShieldClips('armL', names); animator.setShield('armL', up); animator.update(...);
 import * as THREE from 'three';
 import { MODEL_FACING_YAW, HOVER_ANIM } from '../config.js';
 import { armPhase, createArmPose, createLocomotion, locomotion, smooth01, ARM_PHASE } from './armPhase.js';
@@ -84,7 +88,77 @@ export class MechAnimator {
     // [C86] air layer (jetpack flight): clip name of the ability data (takeOff / fly / land), its time (s when looped, else
     // share 0..1 of the clip), eased weight; actions by clip name created on first use (null = missing in the skeleton)
     this.air = { name: null, t: 0, loop: false, w: 0, cur: null, acts: new Map() };
+    // [C108 clips] raised shield per Crew side: Raise / Hold / Lower actions on the arm segment and on the torso (null = no
+    // clips: MechsView poses the arm procedurally), drawn raise u (0..1, mech.shieldUp), its direction, hold loop time
+    this.shield = {};
+    for (const side of SIDES) {
+      this.shield[side] = { on: false, arm: null, torso: null, u: 0, prevU: 0, dir: 1, holdT: 0, w: 0 };
+    }
     this.#initHover();
+  }
+
+  // ---- [C108 clips] raised shield (RTS ShieldRaise / ShieldHold / ShieldLower, upper body only) --------------------
+
+  /**
+   * Shield clips of a Crew side ({ raise, hold, lower } clip names of data shield.clips.<side>, null = none). Event time
+   * (creates the actions on the side's arm segment and the torso); returns true when all three play on the arm.
+   */
+  setShieldClips(side, names) {
+    const sh = this.shield[side];
+    for (const list of [sh.arm, sh.torso]) if (list) for (const a of list) a?.setEffectiveWeight(0);
+    sh.on = false; sh.arm = null; sh.torso = null; sh.w = 0;
+    if (!names) return false;
+    const keys = ['raise', 'hold', 'lower'];
+    const arm = keys.map((k) => (typeof names[k] === 'string' ? this.#action(names[k], side, 0) : null));
+    if (arm.some((a) => !a)) { for (const a of arm) a?.setEffectiveWeight(0); return false; }
+    sh.arm = arm;
+    sh.torso = keys.map((k) => this.#action(names[k], 'torso', 0));
+    sh.on = true;
+    return true;
+  }
+
+  /** The side plays shield clips (setShieldClips succeeded) */
+  hasShieldClips(side) {
+    return this.shield[side].on;
+  }
+
+  /** Drawn raise of the side's shield this frame (mech.shieldUp of its mount, 0 = down); call before update() */
+  setShield(side, up) {
+    this.shield[side].u = up > 0 ? (up < 1 ? up : 1) : 0;
+  }
+
+  /**
+   * Shield layer of a side for this update: which clip, its time and the layer weight (sh.w). The sim's raise ramp picks
+   * the clip: rising -> Raise at u x its length, full -> Hold looped (own time), falling -> Lower at (1 - u) x its length.
+   */
+  #stepShield(side, dt) {
+    const sh = this.shield[side];
+    if (!sh.on) return;
+    const D = this.data.shield;
+    const fade = D?.clipFadeShare > 0 ? D.clipFadeShare : 0;
+    const u = sh.u;
+    if (u > sh.prevU) sh.dir = 1; else if (u < sh.prevU) sh.dir = -1;
+    sh.prevU = u;
+    sh.w = u <= 0 ? 0 : fade > 0 && u < fade ? smooth01(u / fade) : 1;
+    let idx = -1;
+    let t = 0;
+    if (u >= 1) {
+      const d = sh.arm[1].getClip().duration;
+      sh.holdT += dt;
+      if (d > 0) sh.holdT %= d;
+      idx = 1; t = sh.holdT;
+    } else if (u > 0) {
+      sh.holdT = 0;
+      idx = sh.dir > 0 ? 0 : 2;
+      t = (sh.dir > 0 ? u : 1 - u) * sh.arm[idx].getClip().duration;
+    } else {
+      sh.holdT = 0;
+    }
+    const tw = sh.w * (Number.isFinite(D?.clipTorsoShare) ? D.clipTorsoShare : 1);
+    for (let i = 0; i < 3; i++) {
+      this.#set(sh.arm[i], i === idx ? sh.w : 0, t);
+      this.#set(sh.torso[i], i === idx ? tw : 0, t);
+    }
   }
 
   /**
@@ -424,33 +498,40 @@ export class MechAnimator {
     }
     // weights and times; [C86] the air layer (jetpack) takes its share of the torso
     const airW = this.#stepAir(k);
-    const torsoBase = loco.torsoWeight * Math.max(0, 1 - leanSum) * (1 - airW);
+    // [C108 clips] shield layers: the shield arm's clip replaces its walk / attack share, its torso share the torso's
+    this.#stepShield('armL', dt);
+    this.#stepShield('armR', dt);
+    const shL = this.shield.armL.w;
+    const shR = this.shield.armR.w;
+    const shTorso = Math.min(1, (shL + shR) * (Number.isFinite(this.data.shield?.clipTorsoShare) ? this.data.shield.clipTorsoShare : 1));
+    const torsoBase = loco.torsoWeight * Math.max(0, 1 - leanSum) * (1 - airW) * (1 - shTorso);
     for (let i = 0; i < 3; i++) {
       const t = i === 0 ? 0 : this.phase * this.durations[i];
       this.#set(this.loco.legs[i], this.hover ? 0 : w[i], t);   // [C84] hover legs: the hover_* layer instead
       this.#set(this.loco.torso[i], w[i] * torsoBase, t);
-      this.#set(this.loco.armL[i], w[i] * (1 - this.arms.armL.pose.weight), t);
-      this.#set(this.loco.armR[i], w[i] * (1 - this.arms.armR.pose.weight), t);
+      this.#set(this.loco.armL[i], w[i] * (1 - this.arms.armL.pose.weight) * (1 - shL), t);
+      this.#set(this.loco.armR[i], w[i] * (1 - this.arms.armR.pose.weight) * (1 - shR), t);
     }
     for (let s = 0; s < 2; s++) {
       const arm = this.arms[SIDES[s]];
       const pose = arm.pose;
       const lean = this.leanEnabled ? arm.lean * pose.weight : 0;
+      const keep = 1 - this.shield[SIDES[s]].w;   // [C108 clips] (the sim fires no raised shield arm: pose.weight ~0)
       // [C71] after a variant switch: the new variant k (0 -> 1), the old one (1 - k) in its own pose; the sum stays pose.weight
       const k = arm.fadeFrom >= 0 ? smooth01(arm.fade / blend) : 1;
       for (let j = 0; j < arm.variants.length; j++) {
         const v = arm.variants[j];
         if (j === arm.fadeFrom && pose.weight > 0) {
           const f = arm.fadePose;
-          this.#set(v.armA, pose.weight * (1 - k) * (1 - f.mixB), f.timeA);
-          this.#set(v.armB, pose.weight * (1 - k) * f.mixB, f.timeB);
+          this.#set(v.armA, pose.weight * (1 - k) * (1 - f.mixB) * keep, f.timeA);
+          this.#set(v.armB, pose.weight * (1 - k) * f.mixB * keep, f.timeB);
           this.#set(v.torsoA, lean * (1 - k) * (1 - f.mixB), f.timeA);
           this.#set(v.torsoB, lean * (1 - k) * f.mixB, f.timeB);
           continue;
         }
         const on = j === arm.variant && pose.weight > 0;
-        const wA = on ? pose.weight * (1 - pose.mixB) * k : 0;
-        const wB = on ? pose.weight * pose.mixB * k : 0;
+        const wA = on ? pose.weight * (1 - pose.mixB) * k * keep : 0;
+        const wB = on ? pose.weight * pose.mixB * k * keep : 0;
         this.#set(v.armA, wA, pose.timeA);
         this.#set(v.armB, wB, pose.timeB);
         this.#set(v.torsoA, on ? lean * (1 - pose.mixB) * k : 0, pose.timeA);
@@ -464,8 +545,8 @@ export class MechAnimator {
     this.mixer.update(0);
     // aim: the clips aim level, the code tilts the raised arm group by the aim pitch
     const p = aimPitch > this.aimMax ? this.aimMax : aimPitch < -this.aimMax ? -this.aimMax : aimPitch;
-    this.model.armL.rotation.x = p * this.arms.armL.pose.weight;
-    this.model.armR.rotation.x = p * this.arms.armR.pose.weight;
+    this.model.armL.rotation.x = p * this.arms.armL.pose.weight * (1 - shL);
+    this.model.armR.rotation.x = p * this.arms.armR.pose.weight * (1 - shR);
   }
 
   #set(action, weight, time) {
@@ -482,6 +563,7 @@ export class MechAnimator {
     this.hoverActs.clear();   // [C84] (the actions went with the roots)
     this.air.acts.clear(); this.air.cur = null;   // [C86]
     this.legCur = null; this.legPrev = null;
+    for (const side of SIDES) { const sh = this.shield[side]; sh.on = false; sh.arm = null; sh.torso = null; }   // [C108 clips]
     this.model.armL.rotation.x = 0;
     this.model.armR.rotation.x = 0;
   }

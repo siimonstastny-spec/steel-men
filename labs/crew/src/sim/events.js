@@ -43,6 +43,7 @@ export const EV = Object.freeze({
   // where given), "type" = index into sim.world.defense.types, "tier" = index into sim.world.defense.tiers
   MONSTER_SPAWN: 30,    // a = slot, b = type, c = tier, d = portal, u = id, v = 1 boss  x, y, z = position
   MONSTER_WINDUP: 31,   // a = slot, b = target (-1 building, else mech), c = wind-up s, u = id   x, y, z = position
+                        // [C107] Monster Hunter: d = attack index (type.attacks)
   MONSTER_ATTACK: 32,   // a = slot, b = mech hit (-1 building, -2 nothing in reach), c = damage dealt (0 = blocked),
                         // d = blocking mount index (-1 = not blocked), u = id, f has BLOCKED   x, y, z = hit point
                         // (an area strike sends one per body hit); C83: c = 0, d = -1 also when the mech evaded (EVADED)
@@ -123,6 +124,23 @@ export const EV = Object.freeze({
   // [C97] campaign aircraft (src/sim/aircraft.js; vehicles with air - the VEHICLE_* events above serve them too)
   AIRCRAFT_CRASH: 85,   // a = vehicle (a shot-down aircraft hit the ground / a roof)         x, y, z = crash point
   AIRCRAFT_BOMB: 86,    // a = vehicle, b = weapon index (a bomb released)                    x, y, z = release point (belly)
+  // [C107] Monster Hunter attacks (src/sim/monsters.js "Monster Hunter attacks"; u = monster id, u32 on the wire). Also:
+  // MONSTER_WINDUP d = the attack index (type.attacks), MONSTER_FIRE d = the ranged attack's index, MONSTER_ATTACK v =
+  // HUNT_HOOK bits (PIN 1, MELEE 2, SHIELD 4, LEAP 8: the C108 knock-down hook, RAISED 16: a raised shield (C108) took
+  // the blow, HOLD 32 [C109]: a bite of a monster holding a knocked-down mech, PINNED 64 [C109]: this hit knocked the
+  // mech down) - all only in Monster Hunter
+  MONSTER_LEAP: 87,     // a = slot, b = attack index, c = flight s, d = target mech (-1 none), u = id, v = arc height m
+                        // (0 = a low lunge) - the take-off                                  x, y, z = landing point (y 0)
+  MONSTER_LAND: 88,     // a = slot, b = attack index, c = radius m, d = mechs hit, u = id, v = 1 in the shallow water
+                        // (its MONSTER_ATTACK per mech hit follow)                         x, y, z = landing point
+  // [C109] Monster Hunter knock-down (src/sim/monsters.js "Knock-down"; u = monster id, u32 on the wire). While a monster
+  // holds a mech its bites come as MONSTER_ATTACK (b = the held mech, v = HUNT_HOOK.HOLD 32), one per pin.bitePeriod
+  MECH_PINNED: 89,      // a = mech, b = monster slot, c = attack index that knocked it down, d = monster slot, u = id,
+                        // v = 1 by a leap's landing                                         x, y, z = mech position
+  MECH_RELEASED: 90,    // a = mech, b = PIN_RELEASE reason (0 melee, 1 damage, 2 the held mech died, 3 timeout,
+                        // 4 reset, 5 the monster was killed), c = share of
+                        // pin.releaseShare the monster had lost, d = rescuer mech (-1 none: the held mech itself / no one),
+                        // u = id                                                           x, y, z = mech position
 });
 
 /**

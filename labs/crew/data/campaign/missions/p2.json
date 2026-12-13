@@ -13,7 +13,7 @@
     { "id": "dummies", "side": "enemies", "mech": "gunner", "count": 2, "spawn": "start", "ai": false,
       "points": [{ "x": -24, "z": 26, "yawDeg": 180 }, { "x": 24, "z": 26, "yawDeg": 180 }] },
     { "id": "sparring", "side": "enemies", "character": "kowacz", "spawn": "trigger",
-      "mech": { "faction": "X", "legs": "SprintLegs.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "mech": { "faction": "earth", "legs": "SprintLegs.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
       "count": 1, "points": [{ "x": 0, "z": -95, "yawDeg": 180 }] }
   ],
   "objectives": [
@@ -25,15 +25,15 @@
   ],
   "triggers": [
     { "on": { "type": "time", "s": 1 }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.hello" }] },
-    { "on": { "type": "time", "s": 6 }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.walk" }] },
+    { "on": { "type": "time", "s": 7 }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.walk" }] },
     { "on": { "type": "objectiveStart", "objective": "aim" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.aim" }] },
     { "on": { "type": "objectiveStart", "objective": "sprint" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.sprint" }] },
-    { "on": { "type": "objectiveStart", "objective": "sprint" }, "delay": 6, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.abilities" }] },
+    { "on": { "type": "objectiveStart", "objective": "sprint" }, "delay": 7.5, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.abilities" }] },
     { "on": { "type": "objectiveStart", "objective": "duel" }, "do": [
       { "type": "spawn", "group": "sparring" },
       { "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.duel" }] },
-    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.p2.mercPay" }] },
-    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 9, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.rules" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 6.5, "do": [{ "type": "radio", "speaker": "merc", "key": "campaign.radio.p2.mercPay" }] },
+    { "on": { "type": "objectiveStart", "objective": "duel" }, "delay": 9.5, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.rules" }] },
     { "on": { "type": "objectiveDone", "objective": "duel" }, "do": [{ "type": "radio", "speaker": "kowacz", "key": "campaign.radio.p2.done" }] },
     { "on": { "type": "objectiveDone", "objective": "duel" }, "delay": 4, "do": [{ "type": "radio", "speaker": "wendt", "key": "campaign.radio.p2.wendt" }] }
   ]

@@ -10,8 +10,11 @@ import './units/index.js';   // registers every procedural unit
 import { ProcRobot, ProcRobotPart, robotPartIds } from './robots/RobotParts.js';
 import { emblemPathData } from './ProcModules.js';
 import { getStats, partStats, isDataOnlyPart, SLOT_KIND } from '../data/Stats.js';
-import { ICON_RENDERER, setFromPath } from '../config.js';
+import { ICON_RENDERER, GLB_SKINS, setFromPath } from '../config.js';
 import { procPartId as mappedPartId } from './robots/RobotPartMap.js';   // [B6] set → proc id table
+import * as THREE from 'three';
+import { partModel, partAsset, requestLevel, mechV2Catalog } from '../units/v2/MechV2Assets.js';   // [V2R-W2c] V2 LOD0 icons
+import { legsWaist, shoulderOffset } from '../units/MechHologram.js';
 
 const TAU = Math.PI * 2;
 const I = ICON_RENDERER;
@@ -125,6 +128,155 @@ export function createPartIconModel(slot, partId, race, teamColor) {
   }
   m.updateMatrixWorld(true);
   return m;
+}
+
+// ---------------------------------------------------------------- [V2R-W2c] robots and parts from V2 LOD0 (static rest pose)
+
+const v2ModelCache = new Map();   // `${slot}|${path}` → V2 model path ('' = none)
+const _w = new THREE.Vector3();
+const _a = new THREE.Vector3();
+const _o = new THREE.Vector3();
+const _tint = new THREE.Color();
+const _white = new THREE.Color(1, 1, 1);
+
+/** V2 model path (no level suffix) of a part model path of a slot, or '' (no V2 model / stats or catalog not loaded yet) */
+export function v2PartModelOf(slot, path, race) {
+  if (!mechV2Catalog() || typeof path !== 'string' || !path.includes('/') || !SLOT_KIND[slot]) return '';   // procedural part ids have no V2 model
+  const key = `${slot}|${path}|${race ?? ''}`;
+  let r = v2ModelCache.get(key);
+  if (r !== undefined) return r;
+  let stats;
+  try { stats = partStats(path, slot, race ?? null); } catch { return ''; }   // stats not loaded yet: ask again later; [V2R-W5] the owner's race (stand-in models)
+  r = partModel({ stats }, slot, stats.race ?? race, true) ?? '';   // quiet: an icon query is no reason to warn
+  v2ModelCache.set(key, r);
+  return r;
+}
+
+/**
+ * Loads the LOD0 of V2 models. true = still loading (`done(ok)` is called once, ok = every asset is there); false = all loaded.
+ * @param {string[]} paths
+ */
+export function v2IconPending(paths, done) {
+  if (paths.every((p) => partAsset(p))) return false;
+  Promise.all(paths.map((p) => requestLevel(p, 0))).then(() => done(paths.every((p) => partAsset(p))));
+  return true;
+}
+
+/** Team paint of the V2 team material (colour kept readable: GlbSkin 'native' luminance rule) */
+function iconPaint(color, out) {
+  out.set(color);
+  const lum = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
+  const N = GLB_SKINS.nativePaint;
+  if (lum < N.minLum) out.lerp(_white, (N.minLum - lum) / (1 - lum));
+  else if (lum > N.maxLum) out.multiplyScalar(N.maxLum / lum);
+  return out;
+}
+
+/** Adds one V2 part (LOD0, rest pose, file frame → mech frame) to `model`: reference point `ref` of the file at `anchor` */
+function addV2Part(model, asset, ref, anchor, paint, owned) {
+  const rest = asset.joints.map((j) => (j.frame ? j.frame.clone().invert() : new THREE.Matrix4().makeTranslation(j.pivot.x, j.pivot.y, j.pivot.z)));
+  const group = new THREE.Group();
+  group.scale.setScalar(asset.scale);
+  group.position.set(anchor.x - ref.x * asset.scale, anchor.y - ref.y * asset.scale, anchor.z - ref.z * asset.scale);
+  const m = new THREE.Matrix4();
+  const n = new THREE.Matrix3();
+  const v = new THREE.Vector3();
+  for (const b of asset.levels[0].batches) {
+    const g = b.geometry;
+    const p = g.attributes.position;
+    const nor = g.attributes.normal;
+    const jt = g.attributes.aJoint;
+    const team = g.attributes.aTeam;
+    const pos = new Float32Array(p.count * 3);
+    const nrm = new Float32Array(p.count * 3);
+    for (let k = 0; k < p.count; k++) {
+      m.copy(rest[jt.getX(k)] ?? rest[0]);
+      n.getNormalMatrix(m);
+      v.fromBufferAttribute(p, k).applyMatrix4(m).toArray(pos, k * 3);
+      v.fromBufferAttribute(nor, k).applyMatrix3(n).normalize().toArray(nrm, k * 3);
+    }
+    const posAttr = new THREE.BufferAttribute(pos, 3);
+    const nrmAttr = new THREE.BufferAttribute(nrm, 3);
+    // body triangles / team-paint triangles (a triangle takes the team flag of its first vertex)
+    // [V2R-W5] two passes into typed arrays (no per-triangle push)
+    const count = g.index ? g.index.count : p.count;
+    let nTeam = 0;
+    for (let k = 0; k < count; k += 3) if (team.getX(g.index ? g.index.getX(k) : k) > 0.5) nTeam += 3;
+    const body = new Uint32Array(count - nTeam);
+    const paintIdx = new Uint32Array(nTeam);
+    let ib = 0;
+    let ip = 0;
+    for (let k = 0; k < count; k += 3) {
+      const isP = team.getX(g.index ? g.index.getX(k) : k) > 0.5;
+      for (let c = 0; c < 3; c++) {
+        const v = g.index ? g.index.getX(k + c) : k + c;
+        if (isP) paintIdx[ip++] = v; else body[ib++] = v;
+      }
+    }
+    for (const [list, isTeam] of [[body, false], [paintIdx, true]]) {
+      if (!list.length) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', posAttr);
+      geo.setAttribute('normal', nrmAttr);
+      if (g.attributes.uv) geo.setAttribute('uv', g.attributes.uv);
+      geo.setIndex(new THREE.BufferAttribute(list, 1)); // [V2R-W5 fix] r160 setIndex takes an array or a BufferAttribute, not a typed array
+      owned.push(geo);
+      let mat = b.material;
+      if (isTeam || b.team) {   // team material: the colour factor is the tag colour → the team paint (or white on the body triangles)
+        mat = b.material.clone();
+        mat.color.copy(isTeam ? paint : _white);
+        owned.push(mat);
+      }
+      group.add(new THREE.Mesh(geo, mat));
+    }
+  }
+  model.add(group);
+}
+
+function v2Model(owned) {
+  const model = new THREE.Group();
+  model.dispose = () => { for (const o of owned) o.dispose(); owned.length = 0; };
+  return model;
+}
+
+/** Whole robot from V2 model paths { legs, torso, leftArm, rightArm } ('' = no arm); every asset must be loaded */
+export function createV2RobotIconModel(models, teamColor) {
+  const owned = [];
+  const model = v2Model(owned);
+  const paint = iconPaint(teamColor, new THREE.Color());
+  try { // [V2R-W5] a failure after a partial build must not leak the geometries made so far
+    const legs = partAsset(models.legs);
+    const torso = partAsset(models.torso);
+    addV2Part(model, legs, _o.set(0, legs.minY, 0), _w.set(0, 0, 0), paint, owned);
+    legsWaist(legs, _a);
+    addV2Part(model, torso, torso.pivots.waist, _a, paint, owned);
+    for (const slot of ['leftArm', 'rightArm']) {
+      const arm = models[slot] ? partAsset(models[slot]) : null;
+      if (!arm) continue;
+      shoulderOffset(torso, slot, _w).add(_a);
+      addV2Part(model, arm, arm.joints[0].pivot, _w, paint, owned);
+    }
+    return model;
+  } catch (err) {
+    model.dispose();
+    throw err;
+  }
+}
+
+/** One V2 part alone at the origin (legs standing on y = 0) */
+export function createV2PartIconModel(slot, modelPath, teamColor) {
+  const owned = [];
+  const model = v2Model(owned);
+  const paint = iconPaint(teamColor, new THREE.Color());
+  try { // [V2R-W5] no leak on a partial build
+    const asset = partAsset(modelPath);
+    const ref = slot === 'legs' ? _o.set(0, asset.minY, 0) : slot === 'torso' ? asset.pivots.waist : asset.joints[0].pivot;
+    addV2Part(model, asset, ref, _w.set(0, 0, 0), paint, owned);
+    return model;
+  } catch (err) {
+    model.dispose();
+    throw err;
+  }
 }
 
 /** Bounds of the drawn pose in world space (skinned: bones moved / hidden after the build are honoured) */

@@ -46,7 +46,7 @@ const fmt = (n) => Number(n).toLocaleString('cs-CZ');
 
 /** A new, not yet started progress (the shape cleanProgress of Profile.js makes) of the faction */
 function newProgress(faction) {
-  return { ...clone(PROGRESS_DEFAULTS), faction, defense: { bestWave: 0 } };
+  return { ...clone(PROGRESS_DEFAULTS), faction, defense: { bestWave: 0 }, hunter: { bestWave: 0 } };   // [C105] hunter record
 }
 
 /** Every part a pilot of the faction can see in the workshop (shared + exclusive, every section) */

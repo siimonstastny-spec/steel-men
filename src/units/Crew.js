@@ -153,7 +153,7 @@ export class Crew extends THREE.Group {
         o.receiveShadow = true;
       });
       this.add(object);
-      // Crew models of all races share node names, so clips from the X model drive every variant
+      // Crew models of all races share node names, so clips from the Earth model drive every variant
       const mixer = new THREE.AnimationMixer(object);
       const actions = {};
       for (const [key, clipName] of Object.entries(this.stats.clips)) {

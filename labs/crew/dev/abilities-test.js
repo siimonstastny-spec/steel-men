@@ -52,7 +52,7 @@ function place(m, x, z, yaw) {
 function balanceWith(loadouts, extra = {}) {
   const entries = Object.entries(loadouts).map(([id, parts]) => {
     const l = { ...BASE, ...parts };
-    return { id, loadout: makeLoadout('X', l.legs, l.torso, l.armL, l.armR) };
+    return { id, loadout: makeLoadout('earth',l.legs, l.torso, l.armL, l.armR) };
   });
   const { patch, skipped } = buildBalancePatch(catalog, entries);
   if (skipped.length) throw new Error(`loadouts skipped: ${skipped.join(', ')}`);
@@ -133,7 +133,7 @@ function catalogChecks() {
 
 function summaryChecks() {
   section('Summary and mech entry');
-  const lo = (p) => { const l = { ...BASE, ...p }; return makeLoadout('X', l.legs, l.torso, l.armL, l.armR); };
+  const lo = (p) => { const l = { ...BASE, ...p }; return makeLoadout('earth',l.legs, l.torso, l.armL, l.armR); };
   const plain = summarize(catalog, lo({}));
   const shielded = summarize(catalog, lo({ legs: 'PowerShield.legs' }));
   check(plain.abilities.length === 0 && plain.partShield === 0 && plain.areaShield === 0, 'Basic loadout: no abilities');

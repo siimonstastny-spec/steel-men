@@ -322,3 +322,71 @@ export function barrierIndexAt(arena, x, y, z, eps = 0.05) {
   }
   return -1;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// [C106] Round island in water (Monster Hunter map Isle, data/arenas/isle.json, docs/notes/c106-isle.md).
+// Arena data: `shape: "circle"` + `water: { shoreRadius, deepRadius, warnWidth, slow }` (m from the arena centre):
+//   land up to shoreRadius; shallows shoreRadius..deepRadius (walkable, leg speed x slow, 1 = no slowdown);
+//   deep water from deepRadius = the mechs' boundary (a mech's centre stays within deepRadius - its radius).
+//   warnWidth = the view's warning band before the boundary (the simulation does not read it).
+// arena.half stays the square envelope (grids, flow fields, walls far out in the sea); arena.water = null on every
+// other map, so their behaviour is bit for bit unchanged. Pure: sqrt only (no Math.hypot - engine-dependent rounding).
+
+/**
+ * Prepares arena.water from the raw arena data (world.js buildWorld): null unless shape is "circle" with a valid
+ * water block. Throws on a broken block (a typo would otherwise silently turn the island into a square map).
+ */
+export function prepareWater(a) {
+  if (!a || a.shape !== 'circle') return null;
+  const w = a.water;
+  const shore = w?.shoreRadius, deep = w?.deepRadius;
+  if (!(Number.isFinite(shore) && Number.isFinite(deep) && shore > 0 && deep >= shore && deep <= a.size / 2)) {
+    throw new Error(`arena "${a.id}": shape circle needs water { shoreRadius > 0, deepRadius >= shoreRadius, <= size / 2 }`);
+  }
+  const slow = Number.isFinite(w.slow) ? Math.min(1, Math.max(0, w.slow)) : 1;
+  const warn = Number.isFinite(w.warnWidth) && w.warnWidth > 0 ? w.warnWidth : 0;
+  return { shoreRadius: shore, deepRadius: deep, warnWidth: warn, slow };
+}
+
+/** Distance of (x, z) from the arena centre */
+const radiusOf = (x, z) => Math.sqrt(x * x + z * z);
+
+/** Is (x, z) in the water (shallows or deep) - false on land and on every map without water */
+export function insideWater(arena, x, z) {
+  const w = arena.water;
+  return !!w && radiusOf(x, z) > w.shoreRadius;
+}
+
+/** Is (x, z) in the deep water (beyond the mechs' boundary) - false on every map without water */
+export function inDeepWater(arena, x, z) {
+  const w = arena.water;
+  return !!w && radiusOf(x, z) > w.deepRadius;
+}
+
+/** Leg speed share of the water at (x, z): water.slow in the shallows (and beyond), 1 on land / without water */
+export function waterSlowAt(arena, x, z) {
+  const w = arena.water;
+  if (!w || w.slow >= 1) return 1;
+  return radiusOf(x, z) > w.shoreRadius ? w.slow : 1;
+}
+
+/**
+ * Keeps a body (any object with x, z) of radius r within the island boundary (deepRadius - r): pushed straight back
+ * towards the centre. Returns true when it was moved; no-op (false) without water. Monsters may call it with their own
+ * radius and a larger limit through clampToRadius.
+ */
+export function clampToIsland(arena, body, r) {
+  const w = arena.water;
+  return !!w && clampToRadius(body, w.deepRadius - r);
+}
+
+/** Keeps body.x / z within `limit` m of the arena centre (pushed back along the radius). True when moved. */
+export function clampToRadius(body, limit) {
+  const lim = limit > 0 ? limit : 0;
+  const d2 = body.x * body.x + body.z * body.z;
+  if (d2 <= lim * lim) return false;
+  const k = lim / Math.sqrt(d2);
+  body.x *= k;
+  body.z *= k;
+  return true;
+}

@@ -19,7 +19,7 @@
 // (touch / gamepad) and passes the simulation to update().
 
 import { approach, approachAngle, angleDiff, clamp, clampAngleAround, wrapAngle } from '../sim/math.js';
-import { nextLegYaw, legTurnShare } from '../sim/mech.js';
+import { nextLegYaw, legTurnShare, twistLimit } from '../sim/mech.js';   // [C109] twistLimit: ±pin.twist while downed
 import { normalizeEnergy } from '../sim/energy.js';
 import { canSpectate, firstSpectate, stepSpectate } from '../sim/spectate.js';
 import { AimAssist } from './AimAssist.js';
@@ -181,7 +181,8 @@ export class PlayerController {
    * the ticks of the frame. Derived from the sim state every time, so it never drifts. Drags the torso at the limit.
    */
   predictLegs(player, actions, ahead) {
-    if (player.alive && !(player.stun > 0)) {   // [C85 fix] a stunned mech's legs stand (sim stepMechBody)
+    // [C85 fix] a stunned mech's legs stand (sim stepMechBody); [C109] so do a knocked-down mech's (Monster Hunter)
+    if (player.alive && !(player.stun > 0) && !(player.downed > 0)) {
       // the simulation's own leg formula (damaged legs turn slower; strafeAlign turns them towards the torso)
       const align = this.legsMode === LEGS_MODE.STRAFE_ALIGN;
       this.legYaw = nextLegYaw(player.legYaw, this.turnInput(actions), align, wrapAngle(player.legYaw + player.twist),
@@ -192,9 +193,12 @@ export class PlayerController {
     this.clampToLegs();
   }
 
-  /** Torso and aim target at most ±twistMax from the legs (the torso is dragged along at the limit) */
+  /**
+   * Torso and aim target at most ±twistMax from the legs (the torso is dragged along at the limit); [C109] ±pin.twist
+   * while knocked down (this.twistNow, set by update from the simulation's twistLimit)
+   */
   clampToLegs() {
-    const max = this.mech.twistMax;
+    const max = this.twistNow ?? this.mech.twistMax;
     this.torsoYaw = clampAngleAround(this.torsoYaw, this.legYaw, max);
     this.desiredYaw = clampAngleAround(this.desiredYaw, this.legYaw, max);
   }
@@ -208,6 +212,8 @@ export class PlayerController {
     // [C85 fix] stunned by an EMP: the simulation holds torso and pitch, so the view does too (no aim that the next
     // command would only take back; the aim input of the stun is dropped)
     const p = sim?.player;
+    // [C109] knocked down (Monster Hunter): the torso at most ±pin.twist off the standing legs, like stepMechBody
+    this.twistNow = p ? twistLimit(sim, p) : m.twistMax;
     if (p && p.alive && p.stun > 0) {
       this.torsoYaw = wrapAngle(p.legYaw + p.twist);
       this.desiredYaw = this.torsoYaw;
@@ -225,7 +231,7 @@ export class PlayerController {
     if (this.assist && sim && this.assistActive && !this.centering) {
       this.assist.update(sim, this, dt, actions.aimYaw, actions.aimPitch);
     } else this.clearAssist();
-    this.desiredYaw = clampAngleAround(this.desiredYaw, this.legYaw, m.twistMax);
+    this.desiredYaw = clampAngleAround(this.desiredYaw, this.legYaw, this.twistNow);
     this.desiredYaw = clampAngleAround(this.desiredYaw, this.torsoYaw, this.maxLead);
     this.torsoYaw = approachAngle(this.torsoYaw, this.desiredYaw, m.twistRate * dt);
     this.clampToLegs();

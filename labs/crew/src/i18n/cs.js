@@ -21,6 +21,8 @@ export default {
   'menu.modeShort.duel': 'Eliminace',
   'menu.mode.defense': 'Obrana',   // [C26]
   'menu.modeShort.defense': 'Obrana',
+  'menu.mode.hunter': 'Monster Hunter',   // [C105]
+  'menu.modeShort.hunter': 'Hunter',
   'menu.allies': 'Spojenci (boti)',
   'menu.enemies': 'Počet nepřátel',
   'menu.difficulty': 'Obtížnost',
@@ -141,6 +143,7 @@ export default {
   'settings.game.crosshairColor.red': 'Červená',
   'settings.game.crosshairColor.magenta': 'Purpurová',
   'arena.touch.doubleTapHint': '2× ťukni a drž = střelba',
+  'arena.touch.shield': 'Štít',   // [C108] fire button of a shield arm
 
   'settings.keys.hint': 'Klikni na políčko a stiskni klávesu nebo tlačítko myši. Esc zruší, Backspace / Delete smaže přiřazení. Pauza (Esc) se přemapovat nedá.',
   'settings.keys.pressKey': 'Stiskni klávesu…',
@@ -158,6 +161,7 @@ export default {
   'key.sprint': 'Sprint',
   'key.fireLeft': 'Střelba – levá ruka',
   'key.fireRight': 'Střelba – pravá ruka',
+  'key.shieldBash': 'Úder štítem',   // [C108] no default binding (user)
   'key.centerTorso': 'Srovnat trup s nohama',
   'key.lockTarget': 'Zamknout cíl',
   'key.ability1': 'Trup: zbraň / schopnost',   // [C85 / C86]
@@ -238,6 +242,7 @@ export default {
   'arena.hud.hp': 'Pancíř',
   'arena.hud.heat': 'Teplota',
   'arena.hud.overheat': 'PŘEHŘÁTÍ',
+  'arena.hud.shieldUp': 'Štít zvednut',   // [C108]
   'arena.hud.legs': 'Nohy',
   'arena.glass.lock': 'Zámek',
   'arena.glass.legs': 'Nohy',
@@ -392,6 +397,8 @@ export default {
   'arena.name.duel': 'Cvičiště',
   'arena.name.district7': 'Okrsek 7',
   'arena.name.forefield': 'Předpolí',   // [C36] Defense map
+  'arena.name.hunter_test': 'Lovecká zkouška',   // [C105] debug map of Monster Hunter
+  'arena.name.isle': 'Ostrov',   // [C106] Monster Hunter map (Venus, acid sea)
   'arena.name.defense': 'Kruh',          // [C36] the old Defense arena (debug / map choice later)
   'arena.name.red_mine': 'Rudý důl',     // [C49] Mars
   'arena.name.veil': 'Pod závojem',      // [C50] Venus
@@ -526,10 +533,10 @@ export default {
   'loadout.weapon.missiles': 'Rakety',
   'loadout.weapon.fist': 'Blízko',
   'loadout.weapon.laser': 'Laser',
-  'loadout.faction.X': 'Země',
-  'loadout.faction.Y': 'Mars',
-  'loadout.faction.Z': 'Venuše',
-  'loadout.faction.W': 'Merkur',
+  'loadout.faction.earth': 'Země',
+  'loadout.faction.mars': 'Mars',
+  'loadout.faction.venus': 'Venuše',
+  'loadout.faction.mercury': 'Merkur',
   'loadout.noWeapon': 'bez zbraně',
   'loadout.bash': 'úder štítem',
   'loadout.warning.overload': 'Přetíženo: o {pct} % pomalejší',
@@ -649,10 +656,10 @@ export default {
   'pilot.error.slot': 'Slot pilota není volný.',
   'pilot.error.name': 'Neplatné jméno pilota.',
   'pilot.error.faction': 'Neznámá frakce.',
-  'pilot.faction.X.desc': 'Všestranná frakce: rakety, štíty a opravy.',
-  'pilot.faction.Y.desc': 'Těžký pancíř, boj zblízka a těžké zbraně. Odolná, ale pomalejší.',
-  'pilot.faction.Z.desc': 'Rychlost a energetické zbraně. Rychlá, ale křehčí.',
-  'pilot.faction.W.desc': 'Vyvážená frakce s laserovou technologií.',
+  'pilot.faction.earth.desc': 'Všestranná frakce: rakety, štíty a opravy.',
+  'pilot.faction.mars.desc': 'Těžký pancíř, boj zblízka a těžké zbraně. Odolná, ale pomalejší.',
+  'pilot.faction.venus.desc': 'Rychlost a energetické zbraně. Rychlá, ale křehčí.',
+  'pilot.faction.mercury.desc': 'Vyvážená frakce s laserovou technologií.',
 
   // [C15] experience and levels
   'xp.title': 'Zkušenosti',
@@ -685,6 +692,31 @@ export default {
   'monster.tyrant_warden': 'Tyran Strážce',
   'monster.tyrant_overseer': 'Tyran Dozorce',
   'monster.tyrant_colossus': 'Tyran Kolos',
+  // [C105] Monster Hunter (one giant monster per wave, docs/monster-hunter/GUIDE.md)
+  'mode.hunter': 'Monster Hunter',
+  'mode.hunter.desc': 'Každá vlna jedno obří monstrum z vody. Přežijte co nejdéle.',
+  'hunter.wave': 'Vlna {n} – {name}',
+  'hunter.tier': 'Větší a silnější (třída {n})',
+  'hunter.lost': 'Všichni piloti padli – dosažená vlna {n}',
+  // [C109] knocked down by a monster
+  'hunter.pin.title': 'POVALEN',
+  'hunter.pin.hintMelee': 'Odhoď ho útokem zblízka – nebo ho zraň o 5 %',
+  'hunter.pin.hintShoot': 'Střílej do tlamy a vydrž, než ztratí 5 %',
+  'hunter.pin.icon': 'POVALEN',
+  'hunter.pin.allyDown': 'Spojenec povalen – pomoz mu!',
+  'hunter.pin.freedBy': 'Spojenec tě vysvobodil',
+  'hunter.pin.youFreed': 'Vysvobodil jsi spojence',
+  'monster.leaper': 'Skokoun',
+  'monster.scythe': 'Srpkonoh',
+  'monster.twinmaw': 'Dvojhlav',
+  'monster.skimmer': 'Plochozub',
+  'monster.cragback': 'Krystalhřbet',
+  'monster.hive': 'Úlník',
+  'monster.beakmaw': 'Chapadlozob',
+  'monster.sailback': 'Plachtohřbet',
+  'monster.lurer': 'Lákavec',
+  'monster.burrower': 'Rypák',
+  'monster.abyssal': 'Hlubinář',
   'defense.wave': 'Vlna {n}',
   'defense.waveIn': 'Další vlna za {s} s',
   'defense.boss': 'Boss!',
@@ -708,6 +740,7 @@ export default {
   'net.lobby.coopSlots': 'Obránci',
   'defense.score.wave': 'Dosažená vlna',
   'defense.score.defenders': 'Obránci',
+  'hunter.score.hunters': 'Lovci',   // [C105] Monster Hunter end / pause card column
   'defense.score.columns': 'Zabití · Poškození · Smrti',
   'defense.stat.kills': 'Zabité příšery',
   'defense.stat.bosses': 'Zabití bossové',
@@ -857,6 +890,7 @@ export default {
   'settings.audio.alertStrips': 'Vizuální upozornění (pruhy hlášek, nápis konce kola)',
   'settings.audio.alertVignette': 'Červený okraj obrazovky při kritickém pancíři',
   'alert.armorCritical': 'Pancíř kritický',
+  'alert.deepWater': 'Hluboká voda – dál nelze',   // [C106] Isle: near the deep-water edge
   'alert.armorDamaged': 'Pancíř poškozen',
   'alert.shieldDown': 'Štít dole',
   'alert.shieldOnline': 'Štít obnoven',
@@ -1703,7 +1737,8 @@ export default {
   'campaign.ending.stay.epilogue': 'Odkládáš poslední kontrakt a oblékáš barvy venušských gard. Kowaczova loď mizí v záři Slunce. Kdo platil za plány vrtu, zůstává otázkou – tentokrát ale ne tvojí.',
   'campaign.ending.fly.epilogue': 'Mion ti podá ruku na rozloučenou. Kowaczova loď se zvedá z Venuše a míří k Jupiteru. Zjistíš, kdo platí – a pak se rozhodneš, komu patříš.',
   'settings.audio.radio': 'Titulky rádia v kampani',
-  'settings.audio.radioNote': 'Postavy kampaně zatím mluví jen v titulcích; hlasy přijdou po dokončení celé kampaně.',
+  'settings.audio.dub': 'Dabing kampaně',   // [C114]
+  'settings.audio.dubNote': 'Postavy kampaně mluví anglicky přes vysílačku; titulky zůstávají v jazyce hry.',
   'settings.audio.subtitleSize': 'Velikost titulků',
   'settings.audio.subtitleSize.small': 'Malé',
   'settings.audio.subtitleSize.medium': 'Střední',

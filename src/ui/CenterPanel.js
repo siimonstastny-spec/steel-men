@@ -6,7 +6,7 @@ import { HUD, HUD_PANELS, STEALTH } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { canGather } from '../game/Production.js';
 import { isLocal } from '../core/LocalPlayer.js';
-import { accuracyProfile } from '../data/Stats.js';
+import { accuracyProfile, raceName } from '../data/Stats.js';
 import { buildingIconHtml, unitIconHtml, robotIconHtml } from './IconRenderer.js';
 import { unitName, incomeText, storageText, incomeOf } from './BuildMenu.js';
 import { serviceState } from './RobotProduction.js';
@@ -291,7 +291,7 @@ export class CenterPanel {
 
   #wreck(wreck) {
     const w = wreckInfo(wreck);
-    const rows = [[t('cp.set'), esc(`${w.set} (${w.race})`)], [t('cp.hp'), hpValue(w.hp, w.maxHp)],
+    const rows = [[t('cp.set'), esc(`${wreck.part.fusionMaker ? t('part.fusionName', { set: w.set, maker: raceName(wreck.part.fusionMaker) }) : `${w.set} (${w.race})`}`)], [t('cp.hp'), hpValue(w.hp, w.maxHp)],
       [t('cp.hint'), esc(t(w.isArm ? 'wreck.pickup' : 'wreck.salvage'))]];
     return this.#sheet(esc(t('wreck.title', { part: w.name })), rows);
   }

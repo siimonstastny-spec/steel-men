@@ -19,7 +19,7 @@
 // Deterministic: no frame time, no Date / Math.random, producers iterate by eid, item ids come from a counter.
 // Queue items are plain JSON (no object references):
 //   { id, team, producer (eid), kind: 'vehicle'|'crew'|'part'|'mech'|'research'|'analysis',
-//     unitId?, slot?, path?, set?, loadout?, parts?, researchId?, lootKey?, lootKind?,
+//     unitId?, slot?, path?, set?, fusionMaker? ([V2R-W3] part: maker of a fusion, else null), loadout?, parts?, researchId?, lootKey?, lootKind?,
 //     cost, supply, total, elapsed, due?, paid?, reserved?, waitingPopulation? }
 //   ([W5b] due / paid: deferred part of the cost, e.g. { energy: 40 }; [UPR1] reserved / waitingPopulation: only on
 //   items with supply > 0 – population held by this item / head item waiting for free population)
@@ -396,7 +396,8 @@ export class Production {
     if (reason) return no(reason, { cost, supply: 0 });
     return ok({
       cost, supply: 0,
-      run: () => this.#enqueue(s, { kind: 'part', slot: cmd.slot, path: entry.path, set: entry.set, cost, supply: 0, buildTime: stats.buildTime }),
+      // [V2R-W3] a fusion entry's path carries its maker (the stock keeps it); fusionMaker is for the queue UI only
+      run: () => this.#enqueue(s, { kind: 'part', slot: cmd.slot, path: entry.path, set: entry.set, fusionMaker: entry.fusionMaker ?? null, cost, supply: 0, buildTime: stats.buildTime }),
     });
   }
 

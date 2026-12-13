@@ -25,6 +25,7 @@ import { MAP, MENU, PLAYER_TEAM, TEAMS, basicLoadout, ECONOMY, START_LAYOUT, TES
 import { assignStarts } from './game/MapStarts.js';
 import { validMapId } from './game/MapCatalog.js';
 import { loadStats, raceList, raceName, createUnlocks, getStats, unitStats, crewStats, modelRaceOf, partStats, setScenarioContext } from './data/Stats.js';
+import { normalizeRaceId, normalizeRaceIds } from './data/FactionIds.js'; // [FN1] old letter keys of stored settings / debug calls
 import { commandBus } from './game/commands/CommandBus.js';
 import { localTeam, setLocalTeam, isLocal } from './core/LocalPlayer.js';
 import { randomSeed } from './core/Rng.js';
@@ -246,20 +247,22 @@ installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/not
 installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
 window.steelMen.formation = { run: (opts) => import('./debug/formationProbe.js').then((F) => F.runFormationProbe(opts)) }; // [UPR2] steelMen.formation.run({ scenario: 'gap', n: 8, mode: 'box' })
+window.steelMen.mechV2Stats = () => import('./units/v2/MechV2Batcher.js').then((B) => B.mechV2Stats(scene)); // [V2R-W1] V2 mech draw calls / LOD / triangles
 window.steelMen.modelBudget = (opts) => import('./procedural/debug/ModelBudget.js').then((B) => B.runModelBudget(opts)); // [B4] model triangle / draw call budget
 window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent, define: defineSoundEvent, preload: preloadSounds, announce, announcer: announcerState, lastAlert: lastAlertPosition, startLoop, setLoopPosition, stopLoop, loops: loopStats, respond }; // [A6] steelMen.sound.play('shotCannon'), [Z1], [Z4]
 input.onJumpToAlert = () => { const p = lastAlertPosition(); if (p) cameraKeys.focus(p); }; // [Z1]
 installUiSounds(); // [A6]
 const listenerRight = new THREE.Vector3(); // [A6] camera right vector for stereo pan (reused every frame)
-// [N3] procedural factory preview: p = await steelMen.spawnProceduralPreview('Y', '#c8302c', {x, y, z}); p.dispose()
-window.steelMen.spawnProceduralPreview = (race = 'X', color = '#3a5ccc', pos = { x: 0, y: 0, z: 0 }, opts) =>
-  spawnProceduralPreview(scene, pos, race, color, opts);
-// [proc-robot] p = await steelMen.spawnRobotPreview('W', '#3a5ccc', {x, y, z}, { combos: 'all', original: true }); p.dispose()
-window.steelMen.spawnRobotPreview = (race = 'W', color = '#3a5ccc', pos = { x: 0, y: 0, z: 0 }, opts) =>
-  spawnRobotPreview(scene, race, color, pos, opts);
-// [B6] GLB (left) vs proc (right) comparisons: p = await steelMen.spawnPartCompare('X', 'legs', ['Recon']); p.dispose()
-window.steelMen.spawnPartCompare = (race, slot, sets, pos, opts) => spawnPartCompare(scene, race, slot, sets, pos, opts);
-window.steelMen.spawnRobotCompare = (race, combos, pos, opts) => spawnRobotCompare(scene, race, combos, pos, opts);
+// [N3] procedural factory preview: p = await steelMen.spawnProceduralPreview('mars', '#c8302c', {x, y, z}); p.dispose()
+// [FN1] the race arguments of these debug helpers also take an old letter (normalizeRaceId)
+window.steelMen.spawnProceduralPreview = (race = 'earth', color = '#3a5ccc', pos = { x: 0, y: 0, z: 0 }, opts) =>
+  spawnProceduralPreview(scene, pos, normalizeRaceId(race), color, opts);
+// [proc-robot] p = await steelMen.spawnRobotPreview('mercury', '#3a5ccc', {x, y, z}, { combos: 'all', original: true }); p.dispose()
+window.steelMen.spawnRobotPreview = (race = 'mercury', color = '#3a5ccc', pos = { x: 0, y: 0, z: 0 }, opts) =>
+  spawnRobotPreview(scene, Array.isArray(race) ? normalizeRaceIds(race) : normalizeRaceId(race), color, pos, opts);
+// [B6] GLB (left) vs proc (right) comparisons: p = await steelMen.spawnPartCompare('earth', 'legs', ['Recon']); p.dispose()
+window.steelMen.spawnPartCompare = (race, slot, sets, pos, opts) => spawnPartCompare(scene, race === undefined ? race : normalizeRaceId(race), slot, sets, pos, opts);
+window.steelMen.spawnRobotCompare = (race, combos, pos, opts) => spawnRobotCompare(scene, race === undefined ? race : normalizeRaceId(race), combos, pos, opts);
 window.steelMen.spawnCrewCompare = (pos, opts) => spawnCrewCompare(scene, pos, opts);
 
 // Místa pro nové roboty: řady po 5 vedle sebe
@@ -378,7 +381,7 @@ function matchModelPaths(races) {
     const crew = crewStats(race);
     // [models-cleanup] old crew GLB only when it draws the figures (Crew.load: sizes from crew.simBody)
     if (!(crew.simBody && (hasGlbVehicle('crew', race) || hasProcCrew(race)))) paths.push(crew.model, crew.animationSource);
-    paths.push(...Object.values(basicLoadout(modelRaceOf(race) ?? race))); // [N17] stand-in models of W
+    paths.push(...Object.values(basicLoadout(modelRaceOf(race) ?? race))); // [N17] stand-in models of Mercury
     for (const group of ['vehicles', 'structures']) {
       for (const [id, raw] of Object.entries(s[group] ?? {})) {
         if (raw.buildable === false) continue; // never produced (starting units are loaded already)
@@ -499,6 +502,8 @@ function enemyJobs(race, loadouts) {
  */
 async function startGame(settings) {
   stopSimulation();
+  // [FN1] settings from older storage (solo restart, tester, tournament plan, debug calls) may still name factions by letter
+  if (Array.isArray(settings?.races)) settings = { ...settings, races: normalizeRaceIds(settings.races) };
   // [GFX1] campaign solar interlude BEFORE loading: nothing of the mission is loaded yet and its own renderer is gone before
   // loading starts. Solo: first time per mission; co-op: every time on both sides (the loading barrier keeps them together).
   const sc = settings.campaign;
@@ -935,6 +940,7 @@ function factionPartIcons(catalog, race) {
   const out = [];
   for (const slot of MECH_SLOTS) {
     for (const p of catalog?.[slot] ?? []) {
+      if (p.fusionMaker) continue; // [V2R-W3] fusions: icon on demand (prewarming would load dozens of V2 GLBs at match start)
       if (p.race === race || (p.race === null && partStats(p.path, slot, race).buildable)) out.push({ slot, model: p.path });
     }
   }

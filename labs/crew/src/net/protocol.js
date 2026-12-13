@@ -18,6 +18,7 @@ import { REINF } from '../sim/reinforce.js';   // [C67] team deathmatch section
 import { UPGRADE_BRANCHES_MAX, UPGRADE_LEVEL_MAX } from '../sim/upgrades.js';   // [C78] upgrades in the build part
 import { hasAux } from '../sim/auxWeapons.js';   // [C85] torso / legs slots in the mech section
 import { hasActive } from '../sim/activeAbilities.js';   // [C86] active abilities: slot cooldowns + the active section
+import { pinProgress } from '../sim/monsters.js';   // [C109] release progress of a knocked-down mech (Defense section)
 
 export { PacketReader, PacketWriter };
 
@@ -47,6 +48,14 @@ for (const t of [EV.CRYSTAL_DROP, EV.CRYSTAL_PICK, EV.CRYSTAL_EXPIRE, EV.BUILD_S
   EV.STRUCTURE_HIT, EV.STRUCTURE_DESTROYED, EV.TURRET_FIRE, EV.TURRET_BEAM]) ID_EVENT[t] = 1;
 ID_EVENT[EV.STUNNED] = 1;   // [C85] u = the stunned monster's id (0 for a mech)
 ID_EVENT[EV.CHARGE_HIT] = 1;   // [C86] u = the hit monster's id (0 for a mech)
+ID_EVENT[EV.MONSTER_LEAP] = 1; ID_EVENT[EV.MONSTER_LAND] = 1;   // [C107] u = the leaping monster's id (protocol v23)
+ID_EVENT[EV.MECH_PINNED] = 1; ID_EVENT[EV.MECH_RELEASED] = 1;   // [C109] u = the holding monster's id (protocol v25)
+
+// [C107] protocol v23: the Defense section's lift byte (bit 0 = the bunker lift follows) carries bit 1 = Monster Hunter
+// attacks (every monster record then has i16 y + u8 attack index); Defense snapshots keep their size
+const LIFT_ON = 1, HUNT_ON = 2;
+const NO_ATTACK = 255;
+const PIN_MIN_DOWNED = 1e-3;   // [C109] s: a held mech's downed never reads 0 (0 ms held = just knocked down, still > 0)
 
 // [C86] active section flag bits (protocol v22, writeActive): AIR = alt / vy, MOVE = a running jump / charge, CLOAK =
 // cloak time left + its slot, CLOAKED / REVEALED = hidden now / revealed by a detector, HELD1 / HELD2 = the ability
@@ -450,6 +459,9 @@ function writeMech(w, sim, m, control) {
   const sh = m.armShieldHp;   // arm shield HP per mount (block C8; protocol v3)
   w.u8(sh.length);
   for (let i = 0; i < sh.length; i++) w.u16(Math.max(0, sh[i]) * Q.hpScale);
+  // [C108] shield raise per mount (v24), same count as the shield HP: u8 x shieldRaiseSteps (others' looks, prediction)
+  const up = m.shieldUp;
+  for (let i = 0; i < sh.length; i++) w.u8(Math.round((up ? up[i] : 0) * Q.shieldRaiseSteps));
   // [C85] torso / legs slots (protocol v21): u8 count (0 = the definition has no slot weapon) | per slot u8 ammo,
   // u16 cooldown ms, u8 shots left of the volley, u8 ticks since its last shot (255 = never / long ago)
   // [C86] the same section carries the cooldowns of active abilities (hasActive)
@@ -527,6 +539,7 @@ function readMech(r, m, tick) {
   if (ns > m.armShieldHp.length) return false;
   m.armShieldCount = ns;
   for (let i = 0; i < ns; i++) m.armShieldHp[i] = r.u16() / Q.hpScale;
+  for (let i = 0; i < ns; i++) m.shieldUp[i] = Math.min(1, r.u8() / Q.shieldRaiseSteps);   // [C108] v24
   const nx = r.u8();   // [C85] torso / legs slots (v21)
   if (nx > m.aux.length) return false;
   m.auxCount = nx;
@@ -671,6 +684,7 @@ export function createSnapshot() {
       x: 0, z: 0, legYaw: 0, twist: 0, pitch: 0, speed: 0, strafeSpeed: 0, heat: 0, mobility: 1, turnShare: 1,
       partCount: 0, partHp: new Float64Array(S.maxParts), armCount: 0, arms,
       armShieldCount: 0, armShieldHp: new Float64Array(S.maxMounts),
+      shieldUp: new Float64Array(S.maxMounts),   // [C108] shield raise per mount (armShieldCount of them)
       auxCount: 0, aux: makeAuxSlots(S.maxAuxSlots),   // [C85] torso / legs slots (applyAuxSlots)
       act: { alt: 0, vy: 0, actMove: 0, actSlot: -1, actT: 0, actDur: 0, actFromX: 0, actFromZ: 0, actToX: 0, actToZ: 0,
         actFromY: 0, actToY: 0, actApex: 0, actHeld: 0, cloak: 0, cloakSlot: -1, cloaked: false, revealed: false },   // [C86]
@@ -711,11 +725,13 @@ function createSnapshotDefense() {
     mech.push({ monsterKills: 0, bossKills: 0, monsterDamage: 0, monsterXp: 0, monsterCredits: 0, deaths: 0, protect: 0,
       monsterKillsMelee: 0,   // [C33]
       statsPresent: false,    // [C78 QA, v18] the round stats above came in this snapshot (own: always; others: statsDue)
-      ride: 0, bay: -1 });    // [C75] lift of the defenders' bunker: ticks of the ride left, bay (-1 none)
+      ride: 0, bay: -1,       // [C75] lift of the defenders' bunker: ticks of the ride left, bay (-1 none)
+      pinnedBy: -1, downed: 0, pinProgress: 0 });   // [C109] knock-down: holding monster slot, s held, release 0..1
   }
   const monsters = [];
   for (let i = 0; i < S.maxMonsters; i++) {
-    monsters.push({ active: false, id: 0, type: 0, tier: 0, state: 0, target: -1, x: 0, z: 0, yaw: 0, hp: 0, maxHp: 0, timer: 0 });
+    monsters.push({ active: false, id: 0, type: 0, tier: 0, state: 0, target: -1, x: 0, z: 0, yaw: 0, hp: 0, maxHp: 0, timer: 0,
+      y: 0, atk: -1 });   // [C107] Monster Hunter: height over the ground, attack index (-1 none)
   }
   return {
     present: false,
@@ -726,6 +742,7 @@ function createSnapshotDefense() {
     respawnCount: 0, respawnTick: new Int32Array(S.maxMechs),   // absolute host tick, -1 = none pending
     statsAll: false,   // [C78 QA, v18] every mech's round stats in this snapshot (else only the recipient's)
     lift: false,     // [C75] the host has the defenders' bunker lift (mech[i].ride / bay valid)
+    hunt: false,     // [C107] Monster Hunter: monsters[i].y / atk valid
     mechCount: 0, mech,
     typeCount: 0, killsByType: new Int32Array(S.maxMonsterTypes),   // the recipient's own mech
     tierCount: 0, killsByTier: new Int32Array(S.maxMonsterTiers),
@@ -849,7 +866,7 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
     w.u8(p.kind); w.i8(p.owner); w.i8(p.team);
     w.u16(Math.max(0, p.life) * Q.timeScale);
   }
-  if (sim.defense && sim.monsters && sim.core) {
+  if (sim.defense && sim.monsters) {   // [C105] Monster Hunter too (no building: sim.core null, writeDefense)
     w.u8(1);
     writeDefense(w, sim, client.mechIndex >= 0 && client.mechIndex < nm ? mechs[client.mechIndex] : null, nm);
   } else w.u8(0);
@@ -888,12 +905,14 @@ function u8ToYaw(v) {
  *   u8 all (statsDue: 1 = every mech's stats follow, 0 = only the recipient's) [C78, protocol v18] | u8 own mech (255 none) |
  *   for each mech with all || i === own: (u16 monsterKills, u8 bossKills, u32 monsterDamage, f32 monsterXp,
  *            f32 monsterCredits, u16 deaths, u16 monsterKillsMelee [C33, protocol v10]) |
- *   u8 lift (0 / 1) | (1) mechs x (u16 ride ticks left, i8 bay or -1) [C75, protocol v17: the defenders' bunker lift] |
+ *   u8 lift (bit 0 lift, bit 1 hunt [C107, v23]) | (lift) mechs x (u16 ride ticks left, i8 bay or -1) [C75, protocol v17:
+ *   the defenders' bunker lift] | (hunt) mechs x (u8 holding monster slot + 1, 0 = standing | (held) u16 ms held,
+ *   u8 release progress x pinProgressSteps) [C109, v25: knock-down] |
  *   u8 types | types x u16 own kills | u8 tiers | tiers x u16 own kills   (0 / 0 for a spectator)
  *   u8 capacity | u32 nextId | ceil(capacity / 8) x u8 used-slot mask (bit k of byte j = slot 8j + k) |
  *   per used slot: u16 nextId - id | u8 tier << typeBits | type | u8 (target + 1) << stateBits | state |
  *     i16 x, i16 z (monsterPosScale) | u8 yaw | u8 hp share (monsterHpSteps) | u16 maxHp / monsterMaxHpStep |
- *     u8 timer x monsterTimeScale
+ *     u8 timer x monsterTimeScale | (hunt) i16 y (monsterPosScale) + u8 attack index (255 none) [C107, v23]
  * target = what a walking monster goes for, the strike target in a wind-up / strike / recovery (-1 = the building).
  */
 function writeDefense(w, sim, own, nm) {
@@ -904,7 +923,9 @@ function writeDefense(w, sim, own, nm) {
   w.u32(d.killedTotal); w.u8(d.alive); w.u8(d.bossAlive);
   w.u8(d.openPortals ?? 0); w.u32((d.openMask ?? 0) >>> 0);   // [C24] portals opened so far (view: dark / open, banner)
   w.u8((d.readyMask ?? 0) & NONE_U8); w.u8((d.readyHumans ?? 0) & NONE_U8);   // [C79] v19 (maxMechs 8 fits a byte)
-  w.f32(c.hp); w.u8(c.alive ? 1 : 0); w.u8(ago(tick, c.hitTick)); w.i32(c.destroyedTick);
+  // [C105] Monster Hunter has no building: the same bytes with a whole, never hit building (the client has none either)
+  if (c) { w.f32(c.hp); w.u8(c.alive ? 1 : 0); w.u8(ago(tick, c.hitTick)); w.i32(c.destroyedTick); }
+  else { w.f32(0); w.u8(1); w.u8(NONE_U8); w.i32(-1); }
   const mechs = sim.mechs;
   w.u8(nm);
   for (let i = 0; i < nm; i++) {
@@ -929,9 +950,20 @@ function writeDefense(w, sim, own, nm) {
     w.u16(s.monsterKillsMelee ?? 0);   // [C33] (PacketWriter clamps to 0..65535) kills with a melee weapon (achievements)
   }
   const lift = d.lift;   // [C75] protocol v17: the lift of the defenders' bunker (src/sim/defenseLift.js)
-  w.u8(lift ? 1 : 0);
+  const hunt = !!d.hunt;   // [C107] v23: Monster Hunter - the monster records carry y + attack index
+  w.u8((lift ? LIFT_ON : 0) | (hunt ? HUNT_ON : 0));
   if (lift) {
     for (let i = 0; i < nm; i++) { w.u16(lift.rideTicks[i]); w.i8(lift.bayOf[i]); }
+  }
+  if (hunt) {   // [C109] v25: knock-down per mech (holding monster slot + 1; held: ms held, release progress)
+    for (let i = 0; i < nm; i++) {
+      const m = mechs[i];
+      const held = m.downed > 0 && m.pinnedBy >= 0;
+      w.u8(held ? m.pinnedBy + 1 : 0);
+      if (!held) continue;
+      w.u16(Math.round(m.downed * Q.timeScale));
+      w.u8(Math.round(pinProgress(sim, pool.list[m.pinnedBy]) * Q.pinProgressSteps));
+    }
   }
   const byType = own?.stats.monsterKillsByType, byTier = own?.stats.monsterKillsByTier;
   const nt = byType ? Math.min(byType.length, NET_SESSION.maxMonsterTypes) : 0;
@@ -961,8 +993,9 @@ function writeDefense(w, sim, own, nm) {
     w.u8(m.maxHp > 0 && m.hp > 0 ? Math.ceil((m.hp / m.maxHp) * Q.monsterHpSteps) : 0);
     w.u16(Math.ceil(Math.max(0, m.maxHp) / Q.monsterMaxHpStep));
     w.u8(Math.max(0, m.timer) * Q.monsterTimeScale);
+    if (hunt) { w.i16(m.y * Q.monsterPosScale); w.u8(m.atk >= 0 && m.atk < NO_ATTACK ? m.atk : NO_ATTACK); }   // [C107]
   }
-  if (sim.structures && sim.crystals) {   // [C74] protocol v16
+  if (sim.crystals) {   // [C74] protocol v16; [C105] Monster Hunter: points + upgrades without structures (no wire change)
     w.u8(1);
     writeBuild(w, sim, own, nm);
   } else w.u8(0);
@@ -1012,11 +1045,11 @@ function writeBuild(w, sim, own, nm) {
   w.u8(own ? own.work : 0);
   w.u8(own && own.workSlot >= 0 ? own.workSlot : NONE_U8);
   w.u8(own ? own.buildOpHeld : 0);
-  const st = sim.structures;
-  const list = st.list;
-  const cap = st.active > 0 ? Math.min(list.length, SNAP_MAX_STRUCTURES) : 0;   // none standing: no mask
+  const st = sim.structures;   // [C105] null in Monster Hunter: written as 'none standing'
+  const list = st ? st.list : null;
+  const cap = st && st.active > 0 ? Math.min(list.length, SNAP_MAX_STRUCTURES) : 0;   // none standing: no mask
   w.u8(cap);
-  w.u32(st.nextId);
+  w.u32(st ? st.nextId : 0);
   for (let j = 0; j < cap; j += 8) {
     let bits = 0;
     for (let k = 0; k < 8 && j + k < cap; k++) if (list[j + k].active) bits |= 1 << k;
@@ -1208,10 +1241,24 @@ function readDefense(r, d, tick) {
     s.monsterKillsMelee = r.u16();   // [C33]
     if (!Number.isFinite(s.monsterXp) || !Number.isFinite(s.monsterCredits) || s.monsterXp < 0 || s.monsterCredits < 0) return false;
   }
-  d.lift = r.u8() === 1;   // [C75] protocol v17
+  const lb = r.u8();   // [C75] protocol v17: bit 0 lift; [C107] v23: bit 1 Monster Hunter monster records
+  if (!r.ok || lb > (LIFT_ON | HUNT_ON)) return false;
+  d.lift = (lb & LIFT_ON) !== 0;
+  d.hunt = (lb & HUNT_ON) !== 0;
   for (let i = 0; i < nm; i++) {
     const s = d.mech[i];
     if (d.lift) { s.ride = r.u16(); s.bay = r.i8(); } else { s.ride = 0; s.bay = -1; }
+  }
+  for (let i = 0; i < nm; i++) {   // [C109] v25: knock-down (Monster Hunter only)
+    const s = d.mech[i];
+    s.pinnedBy = -1; s.downed = 0; s.pinProgress = 0;
+    if (!d.hunt) continue;
+    const pb = r.u8();
+    if (pb === 0) continue;
+    s.pinnedBy = pb - 1;
+    if (s.pinnedBy >= d.monsters.length) return false;
+    s.downed = Math.max(r.u16() / Q.timeScale, PIN_MIN_DOWNED);
+    s.pinProgress = Math.min(1, r.u8() / Q.pinProgressSteps);
   }
   if (!r.ok) return false;
   const nt = r.u8();
@@ -1247,6 +1294,11 @@ function readDefense(r, d, tick) {
     m.maxHp = r.u16() * Q.monsterMaxHpStep;
     m.hp = share * m.maxHp;
     m.timer = r.u8() / Q.monsterTimeScale;
+    if (d.hunt) {   // [C107] v23
+      m.y = r.i16() / Q.monsterPosScale;
+      const a = r.u8();
+      m.atk = a === NO_ATTACK ? -1 : a;
+    } else { m.y = 0; m.atk = -1; }
   }
   d.build.present = false;   // [C74] protocol v16
   const hasBuild = r.u8();

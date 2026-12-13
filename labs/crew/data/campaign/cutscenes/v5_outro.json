@@ -11,17 +11,17 @@
   "sub": "campaign.chapter.venus.name",
   "keys": [
     { "t": 0,  "pos": [95, 60, 125],    "look": [60, 5, 40], "fov": 52 },
-    { "t": 9,  "pos": [145, 70, 20],    "look": [55, 8, 40] },
-    { "t": 18, "pos": [110, 82, -60],   "look": [0, 20, 0] },
-    { "t": 27, "pos": [40, 120, -140],  "look": [0, 70, -300], "fov": 58 },
-    { "t": 35, "pos": [0, 160, -120],   "look": [0, 150, -330], "fov": 62 }
+    { "t": 10.4, "pos": [145, 70, 20],    "look": [55, 8, 40] },
+    { "t": 20.8, "pos": [110, 82, -60],   "look": [0, 20, 0] },
+    { "t": 31.2, "pos": [40, 120, -140],  "look": [0, 70, -300], "fov": 58 },
+    { "t": 40.5, "pos": [0, 160, -120],   "look": [0, 150, -330], "fov": 62 }
   ],
   "subtitles": [
     { "at": 1.0,  "speaker": "merc",   "key": "campaign.cutscene.v5_outro.1", "duration": 4.5 },
     { "at": 6.0,  "speaker": "merc",   "key": "campaign.cutscene.v5_outro.2", "duration": 4.5 },
     { "at": 11.0, "speaker": "merc",   "key": "campaign.cutscene.v5_outro.3", "duration": 6 },
-    { "at": 17.5, "speaker": "kowacz", "key": "campaign.cutscene.v5_outro.4", "duration": 5.5 },
-    { "at": 23.5, "speaker": "kowacz", "key": "campaign.cutscene.v5_outro.5", "duration": 4.5 },
-    { "at": 28.5, "speaker": "mion",   "key": "campaign.cutscene.v5_outro.6", "duration": 5.5 }
+    { "at": 18.4, "speaker": "kowacz", "key": "campaign.cutscene.v5_outro.4", "duration": 5.5 },
+    { "at": 28.7, "speaker": "kowacz", "key": "campaign.cutscene.v5_outro.5", "duration": 4.5 },
+    { "at": 34.0, "speaker": "mion",   "key": "campaign.cutscene.v5_outro.6", "duration": 5.5 }
   ]
 }

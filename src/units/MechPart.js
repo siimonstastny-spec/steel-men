@@ -20,6 +20,9 @@ export class MechPart {
     this.key = key;
     this.stats = stats;
     this.set = stats.set; // sada dílu, např. 'Basic', 'HammerHand' (určuje útočné animace)
+    // [V2R-W3] race id of the faction that built this part as a fusion (stats.fusionMaker from its fusion model path,
+    // Stats.parseFusionPath), null = a native part. Read by the V2 visual (fusion model resolver); never changes.
+    this.fusionMaker = stats.fusionMaker ?? null;
     this.object = object;
     this.maxHp = maxHp;
     this.hp = maxHp;
@@ -92,6 +95,7 @@ export class MechPart {
   setStats(stats) {
     const ratio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
     this.stats = stats;
+    this.fusionMaker = stats.fusionMaker ?? null; // [V2R-W3] same model path = same maker
     this.maxHp = stats.hp;
     if (this.hp > 0) this.hp = Math.max(Number.EPSILON, ratio * this.maxHp);
     this.weapons.forEach((w, i) => { if (stats.weapons[i]) w.def = stats.weapons[i]; });

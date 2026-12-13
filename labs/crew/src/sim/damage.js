@@ -10,6 +10,9 @@
 // on the core or on that arm from within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg
 // towards the arm first loses shieldAbsorb x damage into mech.armShieldHp[i] (after the energy shield). No recharge.
 // Block C24: a monster attack from inside that cone is blocked completely (damageMechByMonster).
+// Block C108: a shield raised by its arm's trigger (mech.shieldUp[i] >= damage.raisedCoverFrom) covers the torso front
+// itself (no side turn) within raisedHalfConeDeg, the core and both arms, and takes max(absorb, raisedAbsorb); monster
+// attacks from there are blocked as above. Lowered = the C8 rule unchanged.
 // Block C83 (passive part abilities, abilities.js): every hit carries a damage kind (DAMAGE_KIND, physical / energy).
 // Order on a mech: evasion -> deflection (callers: ArenaSim, damageMechByMonster) -> reactor shield (C4) -> personal part
 // shield -> area shields of allies -> arm shield (C8) -> guard -> part HP. Mechs without abilities behave as before.
@@ -101,14 +104,50 @@ export function armShieldCover(sim, mech, pi, sx, sz) {
   if (dx * dx + dz * dz < NO_DIRECTION * NO_DIRECTION) return -1;
   const rel = angleDiff(mech.legYaw + mech.twist, yawOf(dx, dz));   // source relative to the torso front (+ = left)
   const d = sim.world.damage;
+  // [C108] a raised shield first: it stands in front of the torso (the view direction) and covers the core and both arms
+  const raised = def.hasShieldRaise && mech.shieldRaise >= d.raisedCoverFrom;
+  if (raised && (pi < 0 || pi === def.corePart || def.parts[pi].role === 'arm') && Math.abs(rel) <= d.raisedHalfCone) {
+    for (let i = 0; i < def.mounts.length; i++) {
+      if (shieldRaisedAt(sim, mech, i)) return i;
+    }
+  }
   for (let i = 0; i < def.mounts.length; i++) {
     const mt = def.mounts[i];
     if (!(mech.armShieldHp[i] > 0) || mech.partHp[mt.part] <= 0) continue;     // none / broken / the arm is gone
+    if (raised && shieldRaisedAt(sim, mech, i)) continue;                    // [C108] raised: no longer at the side
     if (pi >= 0 && pi !== def.corePart && pi !== mt.part) continue;           // covers the core and its own arm
     if (Math.abs(angleDiff(mt.shieldSide * d.armShieldSide, rel)) > d.armShieldHalfCone) continue;
     return i;   // one shield per hit
   }
   return -1;
+}
+
+/**
+ * [C108] Is the arm shield of mount i raised far enough to cover (damage.raisedCoverFrom), with HP left and its arm
+ * attached? (A raised shield covers the torso front within raisedHalfCone, the core and both arms: armShieldCover.)
+ */
+export function shieldRaisedAt(sim, mech, i) {
+  const mt = mech.def.mounts[i];
+  return mt.shieldRaise && mech.shieldUp[i] >= sim.world.damage.raisedCoverFrom && mech.armShieldHp[i] > 0
+    && mech.partHp[mt.part] > 0;
+}
+
+/**
+ * [C108, for C109] Does a RAISED arm shield of mech m cover an attack from (x, z) (any part)? The covering mount index or
+ * -1 (no raised shield / outside its cone / broken). A covering passive (C8) shield does not count here: armShieldCover.
+ */
+export function raisedShieldCover(sim, m, x, z) {
+  if (!m.def.hasShieldRaise || !(m.shieldRaise >= sim.world.damage.raisedCoverFrom)) return -1;
+  const i = armShieldCover(sim, m, -1, x, z);
+  return i >= 0 && shieldRaisedAt(sim, m, i) ? i : -1;
+}
+
+/** [C108] Share of a covered hit arm shield i takes: a raised shield at least damage.raisedAbsorb */
+function shieldAbsorbOf(sim, mech, i) {
+  const a = mech.def.mounts[i].shieldAbsorb;
+  if (!shieldRaisedAt(sim, mech, i)) return a;
+  const r = sim.world.damage.raisedAbsorb;
+  return r > a ? r : a;
 }
 
 /** Arm shield i loses `amount` HP; ARM_SHIELD_BROKEN when that empties it */
@@ -129,7 +168,7 @@ function drainArmShield(sim, mech, i, amount, hx, hy, hz) {
 function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
   const i = armShieldCover(sim, mech, pi, sx, sz);
   if (i < 0) return 0;
-  const absorbed = Math.min(mech.armShieldHp[i], dmg * mech.def.mounts[i].shieldAbsorb);
+  const absorbed = Math.min(mech.armShieldHp[i], dmg * shieldAbsorbOf(sim, mech, i));   // [C108] raised: more
   const e = sim.events.push(EV.ARM_SHIELD_HIT, i, mech.index, absorbed, hx, hy, hz);
   if (e) e.d = shooter;
   drainArmShield(sim, mech, i, absorbed, hx, hy, hz);
@@ -149,12 +188,15 @@ export const MONSTER_HIT = Object.freeze({ HIT: -1, NONE: -2, EVADED: -3 });
  * Block C83: kind = DAMAGE_KIND of the attack (-1 = a strike: balance.damage.kindByWeaponType.monsterStrike); avoid =
  * roll the mech's evasion first (MONSTER_HIT.EVADED); a projectile comes with avoid false (ArenaSim.onProjectileHit
  * rolled evasion and deflection already).
+ * [C109] cover = false: no arm shield blocks it completely (the bites of a monster holding a knocked-down mech); the hit
+ * goes through damageMech like any other (a covering arm shield still absorbs its C8 share there).
  */
-export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, hy, hz, part = -1, kind = -1, avoid = true) {
+export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, hy, hz, part = -1, kind = -1, avoid = true,
+  cover = true) {
   if (!mech.alive || !(amount > 0) || sim.winnerTeam >= 0 || mech.protect > 0) return MONSTER_HIT.NONE;
   if (avoid && avoidHit(sim, mech, -1, AVOID_SRC.STRIKE, null, hx, hy, hz, sx, sz) === AVOID.EVADED) return MONSTER_HIT.EVADED;
   const dk = kind >= 0 ? kind : sim.world.damage.monsterStrikeKind;
-  const blocker = armShieldCover(sim, mech, -1, sx, sz);
+  const blocker = cover ? armShieldCover(sim, mech, -1, sx, sz) : -1;
   if (blocker >= 0) {
     const drained = drain > 0 ? drainArmShield(sim, mech, blocker, amount * drain, hx, hy, hz) : 0;
     const e = sim.events.push(EV.MONSTER_BLOCKED, mech.index, blocker, drained, hx, hy, hz);

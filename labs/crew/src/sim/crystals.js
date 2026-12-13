@@ -22,7 +22,8 @@
 import { EV } from './events.js';
 
 /** EV.POINTS.b: why points were added */
-export const POINTS_REASON = Object.freeze({ CRYSTAL: 0, WAVE: 1, REFUND: 2 });
+// [C105] Monster Hunter: HUNT_DAMAGE = the wave's share of the monster's HP (perPercent), HUNT_KILL = the killing blow's bonus
+export const POINTS_REASON = Object.freeze({ CRYSTAL: 0, WAVE: 1, REFUND: 2, HUNT_DAMAGE: 3, HUNT_KILL: 4 });
 
 function createCrystal(slot) {
   return { slot, id: 0, active: false, x: 0, z: 0, points: 0, life: 0 };
@@ -52,7 +53,8 @@ export function resetCrystals(sim) {
   pool.nextId = 1;
   pool.active = 0;
   const d = sim.defense;
-  const start = sim.world.defense.build.startPoints;
+  const def = sim.world.defense;
+  const start = def.build ? def.build.startPoints : (def.points?.start ?? 0);   // [C105] Monster Hunter: points.start
   for (let i = 0; i < sim.mechs.length; i++) {
     d.points[i] = start;
     d.pointsEarned[i] = 0;
@@ -107,7 +109,9 @@ export function spendPoints(sim, i, amount) {
 
 /** The wave bonus: every defender (living or not, bots too) gets build.wavePoints */
 export function awardWave(sim) {
-  const v = sim.world.defense.build.wavePoints;
+  const b = sim.world.defense.build;
+  if (!b) return;   // [C105] Monster Hunter pays by damage instead (defense.js payHunt)
+  const v = b.wavePoints;
   if (!(v > 0)) return;
   for (let i = 0; i < sim.mechs.length; i++) addPoints(sim, i, v, POINTS_REASON.WAVE);
 }
@@ -115,7 +119,7 @@ export function awardWave(sim) {
 /** A crystal with `points` at (x, z); a full pool drops its oldest crystal (least life left, lowest slot) first */
 export function dropCrystal(sim, x, z, points) {
   const pool = sim.crystals;
-  if (!pool || !(points > 0)) return -1;
+  if (!pool || !(points > 0) || !sim.world.defense.build) return -1;   // [C105] Monster Hunter: no crystals
   const list = pool.list;
   let slot = -1;
   for (let i = 0; i < list.length; i++) if (!list[i].active) { slot = i; break; }
@@ -146,7 +150,7 @@ function expire(sim, c) {
 /** Life runs down; a living human mech within pickRadius picks a crystal up (mech order decides a tie) */
 export function stepCrystals(sim, dt) {
   const pool = sim.crystals;
-  if (!pool || pool.active === 0) return;
+  if (!pool || pool.active === 0 || !sim.world.defense.build) return;   // [C105] Monster Hunter: never a crystal
   const r = sim.world.defense.build.crystal.pickRadius;
   const r2 = r * r;
   const mechs = sim.mechs;

@@ -42,6 +42,19 @@ export function freeDistance(sim, x, z, dx, dz, len, r, radiusShare, team = -1) 
   else if (sx < -EPS) t = Math.min(t, Math.max(0, (-lim - x) / sx));
   if (sz > EPS) t = Math.min(t, Math.max(0, (lim - z) / sz));
   else if (sz < -EPS) t = Math.min(t, Math.max(0, (-lim - z) / sz));
+  // [C110] a round island (arena.water, C106): the deep water boundary (the body is clamped to deepRadius - r) is a wall
+  // too - no-op on every map without water
+  const w = sim.world.arena.water;
+  if (w) {
+    const wl = w.deepRadius - r;
+    const a = sx * sx + sz * sz;
+    if (a > EPS) {
+      const b = x * sx + z * sz;              // half the linear term of |p + s t|^2 = wl^2
+      const c = x * x + z * z - wl * wl;
+      if (c >= 0) { if (b >= 0) t = 0; }     // on / beyond the boundary: only inwards is free
+      else t = Math.min(t, Math.max(0, (-b + Math.sqrt(b * b - a * c)) / a));
+    }
+  }
   return t * len;
 }
 

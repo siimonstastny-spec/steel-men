@@ -29,17 +29,33 @@
 //   audio.duckEffects(gain, untilTime)  // effects bus x gain until the context time
 //   audio.alertsRunning / audio.alertTime
 //   ArenaAudio.active                   // the newest live instance (the Settings screen plays the voice preview on it)
+// Block C116 (Stable Audio monster / water / laser sounds in sounds/crew/sfx, tools/sfx/build-monster-sfx.ps1): monster
+// voices by size class (data/sounds.json "monsterVoices": emerge, roar, growl, attack, hurt, death, land, splash, boss
+// steps; rate = size, never a type name), variants picked at random ("random"), a shared voice cap per group ("groups":
+// every monster voice, lower on weak graphics via effectCount, a boss wins, nearer wins), per-monster gaps (hurt, wind-up,
+// idle growl). Water: a mech's step in the shallows = water.step, a jump / knock-down into them and a monster landing /
+// dying there = water.splash. The beam loop is a file now (data/sounds.json "loops" picks the loop sound of a channel).
 import { ARENA_AUDIO, AUDIO_DEFAULTS, AUDIO_ROOT_URL, DEFENSE_AUDIO, DEFENSE_VIEW, ANNOUNCER } from '../config.js';
 import { EV, EV_FLAG, SURFACE } from '../sim/events.js';
 import { RESULT } from '../sim/match.js';
 import { WEAPON_KIND } from '../sim/world.js';
 import { buildSynth } from './synth.js';
 import { openPortalMask, newlyOpened } from '../view/portalState.js';
-import { barrierIndexAt } from '../sim/barriers.js';   // [C68] a shot ending on a light barrier
+import { barrierIndexAt, insideWater } from '../sim/barriers.js';   // [C68] a shot ending on a light barrier; [C116] shallows (read only)
+import { effectCount } from '../core/Graphics.js';   // [C116] weak graphics / phone: fewer monster voices at once
 import { ACT_KIND, ACT_MOVE } from '../sim/activeAbilities.js';   // [C86]
+import { PIN_RELEASE, HUNT_HOOK } from '../sim/monsters.js';   // [C109] no getting-up sound when the held mech died; [C116] hold bites
 import { ACTIVE_SOUND } from '../config.js';   // [C86] active abilities: existing sounds
 
 const BARRIER_SOUND = 'impact.energy';   // [C68] data/sounds.json id of a hit on a light barrier (the shield hit sound)
+// [C108] raised shield: existing data/sounds.json ids (no own sound yet), gains, height of the sound at other mechs (m)
+const SHIELD_SOUNDS = Object.freeze({ raise: 'servo.kick', lower: 'servo.kick', raiseGain: 0.8, lowerGain: 0.5, heightM: 3 });
+// [C109] Monster Hunter knock-down: existing data/sounds.json ids (no own sound yet) - the crash of the mech going down
+// (+ metal), the servos of it getting up; the bites are MONSTER_ATTACK (monster.strike), a melee throw-off MELEE_HIT
+const PIN_SOUNDS = Object.freeze({ down: 'monster.land', downGain: 0.9, crunch: 'impact.metal', crunchGain: 1,
+  up: 'servo.kick', upGain: 1, heightM: 1.5 });
+// [C116] water (data/sounds.json ids): a mech's step in the shallows instead of "step", a jump / knock-down into them
+const WATER_SOUNDS = Object.freeze({ step: 'water.step', splash: 'water.splash', heightM: 0 });   // heightM = the water surface
 
 const bufferCache = new Map();   // url -> Promise<AudioBuffer | null> (decoded once, shared by every ArenaAudio)
 const voiceBuffers = new Map();  // [C59] url -> decoded voice AudioBuffer (filled when its loadBuffer job resolves)
@@ -108,7 +124,7 @@ class Voice {
     this.score = 0;        // importance: priority and nearness (a lower score is taken over first)
     this.onEnded = () => {   // made once, shared by every source this voice ever plays
       this.busy = false;
-      if (this.sound) this.sound.active--;
+      if (this.sound) { this.sound.active--; if (this.sound.group) this.sound.group.active--; }   // [C116] group
       this.sound = null;
       if (this.source) { this.source.disconnect(); this.source = null; }
     };
@@ -191,6 +207,7 @@ export class ArenaAudio {
   #stepTimer = new Float32Array(0);
   #stepSide = new Uint8Array(0);
   #stepless = null;   // [C84] (mechIndex) => true: no step sounds (hover legs); setSteplessCheck
+  #shieldWas = new Float32Array(0);   // [C108] mech.shieldRaise last tick (edge 0 -> up / down -> 0 plays the servo)
   #kickArmed = true;
   #lastOwnHitWarn = NEVER;
   #lock = 0;
@@ -203,6 +220,14 @@ export class ArenaAudio {
   #portalMask = -1;                     // [C25] open portals last seen (-1 = not read yet: no sound for the first ones)
   #slamSlot = -1;                       // [C25] last area strike (one slam sound per strike, not per body hit)
   #slamTick = -1;
+  // [C116] monster voices (data/sounds.json "monsterVoices"): size classes, groups with a voice cap, per-monster timers
+  #groups = new Map();                  // group name -> { max, min, active } (data/sounds.json "groups")
+  #mv = null;                           // resolved monsterVoices { sizes: [{ maxHeight, kinds: { kind: { sound, rate } } }], ... }
+  #mvId = new Int32Array(0);            // monster id the slot's voice timers belong to (-1 = none)
+  #mvHurtAt = new Float64Array(0);      // context time of the slot's last hurt sound
+  #mvWindupAt = new Float64Array(0);    // ... of its last wind-up roar / growl
+  #mvGrowlAt = new Float64Array(0);     // context time of its next idle growl (near the listener)
+  #mvHoldAt = new Float64Array(0);      // ... of its last chewing growl over a knocked-down mech (C109 hold)
 
   /** @param {{ settings?: { audio?: object } }} [options] */
   constructor({ settings } = {}) {
@@ -432,9 +457,11 @@ export class ArenaAudio {
   onTick(sim) {
     if (!this.#isReady || this.#paused || this.#disposed) return;
     const ev = sim.events;
+    if (sim.monsters && this.#mvId.length < sim.monsters.list.length) this.#growMonsterVoices(sim.monsters.list.length);   // [C116]
     for (let i = 0; i < ev.count; i++) this.#onEvent(ev.list[i], sim);
     this.#updatePlayer(sim);
     this.#updateSteps(sim);
+    this.#updateShields(sim);   // [C108]
     if (sim.monsters) this.#updateMonsterSteps(sim);   // [C25]
     const portals = sim.world?.defense?.portals;
     if (portals) {   // [C25] a portal opened (change of the open portals): one call heard everywhere
@@ -479,8 +506,10 @@ export class ArenaAudio {
     this.#kickArmed = true;
     this.#stepTimer.fill(0);
     this.#monsterStepId.fill(0);    // [C25]
+    this.#mvId.fill(-1);            // [C116] voice timers start over with the next monsters
     this.#monsterTick = -1;
     this.#portalMask = -1;
+    this.#shieldWas.fill(0);   // [C108]
     this.#slamSlot = -1;
     this.#lastOwnHitWarn = NEVER;   // the first hit warning of a new round is never muted by the previous one
     const now = this.#ctx.currentTime;   // [C59] no ducking left over from the last round's announcement
@@ -549,6 +578,8 @@ export class ArenaAudio {
     if (this.#buses) for (const bus of Object.values(this.#buses)) bus.disconnect();
     this.#master?.disconnect();
     this.#sounds.clear();
+    this.#groups.clear();   // [C116]
+    this.#mv = null;
     this.#ctx?.close().catch(() => {});
     this.#isReady = false;
   }
@@ -572,6 +603,11 @@ export class ArenaAudio {
       if (this.#disposed) return;
       this.#def = def;
       const root = new URL(def.root, AUDIO_ROOT_URL);
+      // [C116] voice groups (a cap shared by many sounds, e.g. every monster voice), before the sounds refer to them
+      for (const [name, g] of Object.entries(def.groups ?? {})) {
+        if (name === 'comment') continue;
+        this.#groups.set(name, { max: g.maxVoices ?? ARENA_AUDIO.maxVoices, min: g.minVoices ?? 1, active: 0 });
+      }
       const jobs = [];
       for (const [id, d] of Object.entries(def.sounds)) jobs.push(this.#makeSound(id, d, root));
       // [C25] Defense sounds the file does not define (same format, same root)
@@ -599,7 +635,9 @@ export class ArenaAudio {
       lowpass: d.lowpass ?? 0,
       own: !!d.own,
       bus: d.bus === 'ui' || d.bus === 'alerts' ? d.bus : 'effects',   // [C59] alerts = announcer earcons
-      loop: !!d.synth?.loop,
+      loop: !!(d.synth?.loop || d.loop),   // [C116] loop = a file loop (laser beam) as well as a synth one
+      random: !!d.random,                  // [C116] variants picked at random (never the same twice in a row), else in turn
+      group: d.group ? this.#groups.get(d.group) ?? null : null,   // [C116] shared voice cap (data/sounds.json "groups")
       active: 0,
       next: 0,
       lastPlay: new Float64Array(ARENA_AUDIO.slots).fill(NEVER),
@@ -608,11 +646,13 @@ export class ArenaAudio {
       const buffer = buildSynth(this.#ctx, d.synth);
       if (buffer) sound.buffers.push(buffer);
     } else {
-      const list = await Promise.all((d.files ?? []).map((f) => loadBuffer(this.#ctx, new URL(f, root).href)));
+      const base = d.root ? new URL(d.root, AUDIO_ROOT_URL) : root;   // [C116] own folder (sounds/crew/sfx/...) instead of "root"
+      const list = await Promise.all((d.files ?? []).map((f) => loadBuffer(this.#ctx, new URL(f, base).href)));
       for (const b of list) if (b) sound.buffers.push(b);
     }
     if (this.#disposed) return;
     if (!sound.buffers.length) { console.warn(`[audio] sound "${id}" has no buffer`); return; }
+    if (sound.random) sound.next = Math.floor(Math.random() * sound.buffers.length);
     this.#sounds.set(id, sound);
   }
 
@@ -622,7 +662,7 @@ export class ArenaAudio {
       servo: 'loop.servo', alarmOverheat: 'loop.alarm.overheat', alarmHeat: 'loop.alarm.heat',
       lockSearch: 'loop.lock.search', lockOn: 'loop.lock.on', laser: 'loop.laser',
     })) {
-      const s = this.#sounds.get(key);
+      const s = this.#sounds.get(def.loops?.[name] ?? key);   // [C116] data/sounds.json "loops" may point a loop elsewhere
       if (s) this.#loops[name] = new LoopChannel(this.#ctx, bus, s.buffers[0], s.gain);
     }
     for (const [name, id] of Object.entries(def.surfaces ?? {})) {
@@ -634,6 +674,38 @@ export class ArenaAudio {
       this.#named[type] = { sound: n.play ? this.#sounds.get(n.play) ?? null : null, lock: n.lock, owner: n.owner ?? '', ownOnly: !!n.ownOnly };
     }
     for (const t of def.weaponSounds?.laserTypes ?? []) this.#laserTypes.add(t);
+    this.#mv = this.#resolveMonsterVoices(def.monsterVoices);   // [C116]
+  }
+
+  /**
+   * [C116] data/sounds.json "monsterVoices" -> { sizes: [{ id, maxHeight, kinds: { <kind>: { sound, rate } } }], heavyMin,
+   * bossMin, roarFrom, splashFrom, tierRateExp, hurtMs, windupMs, growl, bossBonus }. A kind of a size = its "sets" entry
+   * (sound id or { sound, rate }), else the shared "sets" id at the size's rate. A missing sound = that kind is silent.
+   */
+  #resolveMonsterVoices(d) {
+    if (!d || !Array.isArray(d.sizes) || !d.sizes.length) return null;
+    const indexOf = (id, fallback) => { const i = d.sizes.findIndex((s) => s.id === id); return i >= 0 ? i : fallback; };
+    const last = d.sizes.length - 1;
+    const sizes = d.sizes.map((s) => {
+      const kinds = {};
+      const rate = s.rate ?? 1;
+      for (const [kind, id] of Object.entries(d.sets ?? {})) kinds[kind] = { sound: this.#sounds.get(id) ?? null, rate };
+      for (const [kind, o] of Object.entries(s.sets ?? {})) {
+        const own = typeof o === 'string' ? { sound: o } : o;
+        kinds[kind] = own?.sound ? { sound: this.#sounds.get(own.sound) ?? null, rate: own.rate ?? rate } : { sound: null, rate };
+      }
+      return { id: s.id, maxHeight: Number.isFinite(s.maxHeight) ? s.maxHeight : Infinity, kinds };
+    });
+    return {
+      sizes,
+      heavyMin: indexOf(d.heavyMinSize, 0), bossMin: indexOf(d.bossMinSize, last),
+      roarFrom: indexOf(d.roarFromSize, last), splashFrom: indexOf(d.splashFromSize, 0),
+      tierRateExp: d.tierSizeRateExp ?? 0,
+      hurtMs: d.perMonsterMs?.hurt ?? 0, windupMs: d.perMonsterMs?.windup ?? 0, holdMs: d.perMonsterMs?.hold ?? 0,
+      growl: { nearM: d.growl?.nearM ?? 0, minS: d.growl?.minS ?? 1, maxS: d.growl?.maxS ?? 1 },
+      bossBonus: d.bossBonus ?? 0,
+      feetY: d.feetHeightM ?? 0, splashY: d.splashHeightM ?? 0,   // QA C116: heights of steps / landings and splashes
+    };
   }
 
   // ---- one-shots ---------------------------------------------------------------------------------------------------
@@ -642,30 +714,36 @@ export class ArenaAudio {
    * Plays a sound at a point (or at the listener when `own`). Drops it when it is rate-limited, too far, or less important
    * than everything that is playing while the pool is full.
    */
-  #play(sound, x, y, z, gainMul, rateMul, slot, own) {
+  #play(sound, x, y, z, gainMul, rateMul, slot, own, bonus = 0) {
     const ctx = this.#ctx;
-    if (ctx.state !== 'running') return;   // locked / suspended: a sound scheduled now would burst out later
+    if (ctx.state !== 'running') return false;   // locked / suspended: a sound scheduled now would burst out later
     const now = ctx.currentTime;
-    if (now - sound.lastPlay[slot] < sound.minInterval) return;
+    if (now - sound.lastPlay[slot] < sound.minInterval) return false;
     let dist = 0;
     if (own) { x = this.#lx; y = this.#ly; z = this.#lz; } else {
       const dx = x - this.#lx; const dy = y - this.#ly; const dz = z - this.#lz;
       dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (dist > sound.range) return;
+      if (dist > sound.range) return false;
     }
-    const score = sound.priority * 1000 + (own ? 500 : -dist);
+    // bonus [C116]: a boss's voice wins over the other monsters'; nearer wins over farther
+    const score = sound.priority * 1000 + bonus + (own ? 500 : -dist);
     const pool = this.#pools[sound.bus];
+    const group = sound.group;
     let voice = null;
     let stolen = false;
     if (sound.active >= sound.maxVoices) {
-      voice = this.#weakest(pool, sound);          // the same sound at its limit: replace its weakest voice
-      if (!voice || voice.score >= score) return;
+      voice = this.#weakest(pool, sound, null);    // the same sound at its limit: replace its weakest voice
+      if (!voice || voice.score >= score) return false;
+      stolen = true;
+    } else if (group && group.active >= effectCount(group.max, group.min)) {   // [C116] the group's cap (lower on weak graphics)
+      voice = this.#weakest(pool, null, group);
+      if (!voice || voice.score >= score) return false;
       stolen = true;
     } else {
       for (let i = 0; i < pool.length; i++) if (!pool[i].busy) { voice = pool[i]; break; }
       if (!voice) {
-        voice = this.#weakest(pool, null);
-        if (!voice || voice.score >= score) return;
+        voice = this.#weakest(pool, null, null);
+        if (!voice || voice.score >= score) return false;
         stolen = true;
       }
     }
@@ -673,7 +751,11 @@ export class ArenaAudio {
     const startAt = stolen ? now + ARENA_AUDIO.stealFadeSeconds : now;
 
     const buffer = sound.buffers[sound.next];
-    sound.next = (sound.next + 1) % sound.buffers.length;
+    const n = sound.buffers.length;
+    if (sound.random && n > 1) {   // [C116] a random other variant (playAlert reads buffers[next] ahead, so it is drawn now)
+      const r = Math.floor(Math.random() * (n - 1));
+      sound.next = r >= sound.next ? r + 1 : r;
+    } else sound.next = (sound.next + 1) % n;
     const rate = sound.rate * rateMul * (1 + sound.pitchVar * (Math.random() * 2 - 1));
     voice.gain.gain.setValueAtTime(sound.gain * gainMul, startAt);
     const air = ARENA_AUDIO.airAbsorption;
@@ -691,15 +773,17 @@ export class ArenaAudio {
     voice.score = score;
     voice.end = startAt + buffer.duration / rate;
     sound.active++;
+    if (group) group.active++;   // [C116]
     sound.lastPlay[slot] = now;
+    return true;
   }
 
-  /** The least important busy voice (of one sound, or of the pool when `sound` is null) */
-  #weakest(pool, sound) {
+  /** The least important busy voice (of one sound, of one group [C116], or of the pool when both are null) */
+  #weakest(pool, sound, group) {
     let best = null;
     for (let i = 0; i < pool.length; i++) {
       const v = pool[i];
-      if (!v.busy || (sound && v.sound !== sound)) continue;
+      if (!v.busy || (sound && v.sound !== sound) || (group && v.sound?.group !== group)) continue;
       if (!best || v.score < best.score || (v.score === best.score && v.end < best.end)) best = v;
     }
     return best;
@@ -715,7 +799,7 @@ export class ArenaAudio {
       old.onended = null;
       old.stop(now + fade);
       const done = voice.sound;
-      if (done) done.active--;
+      if (done) { done.active--; if (done.group) done.group.active--; }   // [C116] group
       voice.sound = null;
       voice.source = null;
       // the node is released by the browser after it ended; nothing else holds it
@@ -771,7 +855,11 @@ export class ArenaAudio {
         break;
       }
       case EV.ACTIVE_END:
-        if (e.c > 0 || e.b === ACT_MOVE.HOP) this.#playId(ACTIVE_SOUND.land, e.x, e.y, e.z, ACTIVE_SOUND.landVolume, worldSlot, e.a === me);
+        if (e.c > 0 || e.b === ACT_MOVE.HOP) {
+          this.#playId(ACTIVE_SOUND.land, e.x, e.y, e.z, ACTIVE_SOUND.landVolume, worldSlot, e.a === me);
+          // [C116] a jump / flight / fall ending in the shallow water splashes (a charge does not leave the ground)
+          if (e.b !== ACT_MOVE.CHARGE && this.#wet(sim, e.x, e.z)) this.#playId(WATER_SOUNDS.splash, e.x, WATER_SOUNDS.heightM, e.z, 1, worldSlot, e.a === me);
+        }
         break;
       case EV.CHARGE_HIT:
         this.#playId(ACTIVE_SOUND.chargeHit, e.x, e.y, e.z, ACTIVE_SOUND.chargeHitVolume, worldSlot, e.a === me);
@@ -841,19 +929,28 @@ export class ArenaAudio {
         this.#playId(e.a === RESULT.WIN ? 'round.win' : 'round.lose', 0, 0, 0, 1, 0, true);
         break;
       // ---- [C25] Defense ----
-      case EV.MONSTER_SPAWN:
-        this.#playId('monster.portal', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false);
+      // ---- [C116] monster voices (data/sounds.json "monsterVoices": size class -> sound set + playback rate) ----
+      case EV.MONSTER_SPAWN: {   // out of a portal (Defense) / out of the sea (Hunter): emerge (+ a splash in the water)
+        this.#monsterVoice('emerge', sim, e.a, e.x, DEFENSE_AUDIO.sourceHeight, e.z);
+        if (this.#mv && this.#wet(sim, e.x, e.z)) this.#monsterVoice('splash', sim, e.a, e.x, this.#mv.splashY, e.z);
         break;
+      }
       case EV.BOSS_SPAWN:
-        this.#playId('boss.roar', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false);
+        this.#monsterVoice('roar', sim, e.a, e.x, DEFENSE_AUDIO.sourceHeight, e.z);
         break;
-      case EV.MONSTER_WINDUP: {
+      case EV.MONSTER_WINDUP: {   // large / boss: a roar; smaller: a growl, only near (a warning, not noise); per monster rare
         const m = sim.monsters?.list[e.a];
-        if (!m) break;
-        if (m.boss) { this.#playId('boss.windup', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false); break; }
-        const dx = e.x - this.#lx, dz = e.z - this.#lz;
-        const near = DEFENSE_AUDIO.windupNearM;
-        if (dx * dx + dz * dz <= near * near) this.#playId('monster.windup', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, e.a % turretSlot, false);
+        const mv = this.#mv;
+        if (!m || !mv || !this.#monsterSlot(sim, e.a)) break;
+        const now = this.#ctx.currentTime;
+        if ((now - this.#mvWindupAt[e.a]) * MS_PER_SECOND < mv.windupMs) break;
+        const big = this.#monsterSize(sim, m) >= mv.roarFrom;
+        if (!big) {
+          const dx = e.x - this.#lx, dz = e.z - this.#lz;
+          const near = DEFENSE_AUDIO.windupNearM;
+          if (dx * dx + dz * dz > near * near) break;
+        }
+        if (this.#monsterVoice(big ? 'roar' : 'growl', sim, e.a, e.x, DEFENSE_AUDIO.sourceHeight, e.z)) this.#mvWindupAt[e.a] = now;
         break;
       }
       case EV.MONSTER_ATTACK: {
@@ -864,9 +961,32 @@ export class ArenaAudio {
           if (e.a === this.#slamSlot && sim.tick === this.#slamTick) break;
           this.#slamSlot = e.a; this.#slamTick = sim.tick;
           this.#playId('boss.slam', m.x, 1, m.z, 1, worldSlot, false);
-        } else if (e.b >= -1) this.#playId('monster.strike', e.x, e.y, e.z, 1, e.a % turretSlot, e.b === me);
+          this.#monsterVoice('attack', sim, e.a, m.x, DEFENSE_AUDIO.sourceHeight, m.z);
+        } else if (e.v & HUNT_HOOK.HOLD) {   // [C116] chewing a knocked-down mech (one bite per pin.bitePeriod): a growl
+          this.#monsterGated('hold', sim, e.a, e.x, e.y, e.z);   // at most once per perMonsterMs.hold, not every bite
+        } else if (e.b >= -1) this.#monsterVoice('attack', sim, e.a, e.x, e.y, e.z);
         break;
       }
+      case EV.MONSTER_LEAP: {   // take-off: a cry from where it jumps (x, z of the event = the landing point)
+        const m = sim.monsters?.list[e.a];
+        if (m) this.#monsterVoice('attack', sim, e.a, m.x, DEFENSE_AUDIO.sourceHeight, m.z);
+        break;
+      }
+      case EV.MONSTER_LAND:     // v = 1: into the shallow water
+        if (this.#mv) this.#monsterVoice(e.v === 1 ? 'splash' : 'land', sim, e.a, e.x, e.v === 1 ? this.#mv.splashY : this.#mv.feetY, e.z);
+        break;
+      case EV.MECH_PINNED: {   // [C109] a: the mech knocked down (at its x / z)
+        const own = e.a === me;
+        this.#playId(PIN_SOUNDS.down, e.x, PIN_SOUNDS.heightM, e.z, PIN_SOUNDS.downGain, worldSlot, own);
+        this.#playId(PIN_SOUNDS.crunch, e.x, PIN_SOUNDS.heightM, e.z, PIN_SOUNDS.crunchGain, own ? 0 : e.a % turretSlot, own);
+        if (this.#wet(sim, e.x, e.z)) this.#playId(WATER_SOUNDS.splash, e.x, WATER_SOUNDS.heightM, e.z, 1, worldSlot, own);   // [C116]
+        const m = sim.monsters?.list[e.b];   // [C116] the monster's cry over its prey (b = monster slot)
+        if (m) this.#monsterVoice('pin', sim, e.b, m.x, DEFENSE_AUDIO.sourceHeight, m.z);
+        break;
+      }
+      case EV.MECH_RELEASED:   // [C109] getting up (the own mech's servos; others are too quiet to matter)
+        if (e.a === me && e.b !== PIN_RELEASE.DEATH) this.#playId(PIN_SOUNDS.up, 0, 0, 0, PIN_SOUNDS.upGain, 0, true);
+        break;
       case EV.MONSTER_BLOCKED: {
         const own = e.a === me;
         this.#playId('monster.blocked', e.x, e.y, e.z, 1, own ? 0 : e.a % turretSlot, own);
@@ -875,14 +995,26 @@ export class ArenaAudio {
       case EV.MONSTER_FIRE:
         this.#playId(e.b === WEAPON_KIND.acid ? 'monster.spit' : 'monster.plasma', e.x, e.y, e.z, 1, e.a % turretSlot, false);
         break;
-      case EV.HIT_MONSTER:
+      case EV.HIT_MONSTER: {
         // [C61] a weak spot hit has its own sharper sound (data/sounds.json monster.weakHit); beams stay silent per tick
         if (!(e.f & EV_FLAG.BEAM)) this.#playId(e.f & EV_FLAG.WEAK ? 'monster.weakHit' : 'monster.hit', e.x, e.y, e.z, 1, worldSlot, false);
+        // [C116] its pain cry (beams too): at most once per perMonsterMs.hurt per monster, the sound's own caps on top
+        const mv = this.#mv;
+        if (!mv || !this.#monsterSlot(sim, e.a)) break;
+        const now = this.#ctx.currentTime;
+        if ((now - this.#mvHurtAt[e.a]) * MS_PER_SECOND < mv.hurtMs) break;
+        if (this.#monsterVoice('hurt', sim, e.a, e.x, e.y, e.z)) this.#mvHurtAt[e.a] = now;
         break;
-      case EV.MONSTER_KILLED:
-        this.#playId('monster.death', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, e.a % turretSlot, false);
+      }
+      case EV.MONSTER_KILLED: {   // [C116] its death cry; a body falling into the water splashes (not the small ones)
+        this.#monsterVoice('death', sim, e.a, e.x, DEFENSE_AUDIO.sourceHeight, e.z);
+        const m = sim.monsters?.list[e.a];
+        if (m && this.#mv && this.#wet(sim, e.x, e.z) && this.#monsterSize(sim, m) >= this.#mv.splashFrom) {
+          this.#monsterVoice('splash', sim, e.a, e.x, this.#mv.splashY, e.z);
+        }
         if (e.v === 1) this.#playId('explosion.large', e.x, DEFENSE_AUDIO.sourceHeight, e.z, 1, worldSlot, false);
         break;
+      }
       case EV.WAVE_START: this.#playId('wave.start', 0, 0, 0, 1, 0, true); break;
       case EV.WAVE_CLEARED: this.#playId('wave.cleared', 0, 0, 0, 1, 0, true); break;
       case EV.CORE_HIT:
@@ -929,6 +1061,77 @@ export class ArenaAudio {
   #playId(id, x, y, z, gainMul, slot, own) {
     const sound = this.#sounds.get(id);
     if (sound) this.#play(sound, x, y, z, gainMul, 1, slot, own);
+  }
+
+  // ---- [C116] monster voices ---------------------------------------------------------------------------------------
+
+  /** (x, z) is in the shallow water of an island map (src/sim/barriers.js, read only); false on every other map */
+  #wet(sim, x, z) {
+    const arena = sim.world?.arena;
+    return !!arena?.water && insideWater(arena, x, z);
+  }
+
+  /** Per-slot voice timers for a monster pool of n (once per match: the pool size does not change) */
+  #growMonsterVoices(n) {
+    this.#mvId = new Int32Array(n).fill(-1);
+    this.#mvHurtAt = new Float64Array(n).fill(NEVER);
+    this.#mvWindupAt = new Float64Array(n).fill(NEVER);
+    this.#mvGrowlAt = new Float64Array(n);
+    this.#mvHoldAt = new Float64Array(n).fill(NEVER);
+  }
+
+  /** A monster voice at most once per perMonsterMs.hold for that monster (the chewing of a held mech) */
+  #monsterGated(kind, sim, slot, x, y, z) {
+    const mv = this.#mv;
+    if (!mv || !this.#monsterSlot(sim, slot)) return;
+    const now = this.#ctx.currentTime;
+    if ((now - this.#mvHoldAt[slot]) * MS_PER_SECOND < mv.holdMs) return;
+    if (this.#monsterVoice(kind, sim, slot, x, y, z)) this.#mvHoldAt[slot] = now;
+  }
+
+  /** The slot's timers belong to the monster in it now (a reused slot starts over); false = no such slot */
+  #monsterSlot(sim, slot) {
+    const m = sim.monsters?.list[slot];
+    if (!m || !m.alive || slot >= this.#mvId.length) return false;   // QA C116: a dead monster gets no hurt / wind-up voice
+    if (this.#mvId[slot] !== m.id) {
+      this.#mvId[slot] = m.id;
+      this.#mvHurtAt[slot] = NEVER;
+      this.#mvWindupAt[slot] = NEVER;
+      this.#mvHoldAt[slot] = NEVER;
+      const g = this.#mv?.growl;   // the first idle growl comes at a random time (not every monster at once)
+      this.#mvGrowlAt[slot] = this.#ctx.currentTime + (g ? g.minS + Math.random() * (g.maxS - g.minS) : 0);
+    }
+    return true;
+  }
+
+  /** Size class index of a monster: its height (Hunter: x its wave scale) against sizes[].maxHeight; heavy / boss lift it */
+  #monsterSize(sim, m) {
+    const mv = this.#mv;
+    const sizes = mv.sizes;
+    let k = sizes.length - 1;
+    for (let i = 0; i < sizes.length; i++) if (m.height <= sizes[i].maxHeight) { k = i; break; }
+    if (m.heavy && k < mv.heavyMin) k = mv.heavyMin;
+    if (m.boss && k < mv.bossMin) k = mv.bossMin;
+    return k;
+  }
+
+  /**
+   * One monster voice of a kind (emerge, roar, growl, attack, hurt, death, land, splash, step) at (x, y, z): the sound and
+   * the playback rate of its size class, slower for a bigger tier (tier size ^ tierSizeRateExp); a boss gets bossBonus
+   * in the voice competition. Returns true when it started.
+   */
+  #monsterVoice(kind, sim, slot, x, y, z, gainMul = 1) {
+    const mv = this.#mv;
+    const m = sim.monsters?.list[slot];
+    if (!mv || !m) return false;
+    const k = mv.sizes[this.#monsterSize(sim, m)].kinds[kind];
+    if (!k || !k.sound) return false;
+    const tierSize = sim.world?.defense?.tiers?.[m.tier]?.size ?? 1;
+    const rate = mv.tierRateExp > 0 && tierSize > 0 && tierSize !== 1 ? k.rate / tierSize ** mv.tierRateExp : k.rate;
+    // a sound of a group (every monster voice) has ONE rate-limit slot for all monsters (QA C116: per-monster slots let
+    // a big wave restart maxVoices-1 sounds over and over); the gaps per monster are the #mv*At timers
+    const src = k.sound.group ? ARENA_AUDIO.slots - 1 : slot % (ARENA_AUDIO.slots - 2);
+    return this.#play(k.sound, x, y, z, gainMul, rate, src, false, m.boss ? mv.bossBonus : 0);
   }
 
   /** [C60] Every sound id of a list at the listener (own mech; a missing list / id is silent) */
@@ -1000,11 +1203,12 @@ export class ArenaAudio {
     loops.alarmOverheat?.set(p.overheated ? 1 : 0);
     loops.alarmHeat?.set(hot && !p.overheated ? 1 : 0);
 
-    // laser beam hum while a laser arm's trigger is held
+    // laser beam hum while a laser arm's beam is on (QA C116: arm.beamOn, not the trigger - the beam starts only once the
+    // arm is raised, ~1 s after the press, together with LASER_ON = laser.on; so the hum and the ignition start together)
     let beam = false;
     for (let i = 0; i < p.arms.length; i++) {
       const a = p.arms[i];
-      if (a.alive && a.trigger && (this.#laserTypes.has(a.weapon.type) || this.#laserTypes.has(a.weapon.id))) { beam = true; break; }
+      if (a.alive && a.beamOn && (this.#laserTypes.has(a.weapon.type) || this.#laserTypes.has(a.weapon.id))) { beam = true; break; }
     }
     loops.laser?.set(beam && !p.overheated ? 1 : 0, A.laserHum.rate);
   }
@@ -1024,7 +1228,6 @@ export class ArenaAudio {
     const st = DEFENSE_AUDIO.steps;
     const light = this.#sounds.get('monster.step');
     const heavy = this.#sounds.get('monster.stepHeavy');
-    if (!light && !heavy) return;
     const timers = this.#monsterStep;
     const ids = this.#monsterStepId;
     const lastX = this.#monsterLastX;
@@ -1035,10 +1238,19 @@ export class ArenaAudio {
     if (ticks <= 0) return;
     const dt = ticks * sim.dt;
     const slotMax = ARENA_AUDIO.slots - 2;
+    const mv = this.#mv;   // [C116] boss steps, idle growls near the listener
+    const now = this.#ctx.currentTime;
+    const growlNear2 = mv ? mv.growl.nearM * mv.growl.nearM : 0;
     let started = 0;
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
       if (!m.alive) continue;
+      if (growlNear2 > 0 && this.#monsterSlot(sim, i) && now >= this.#mvGrowlAt[i]) {   // [C116] an idle growl, now and then
+        const dx = m.x - this.#lx, dz = m.z - this.#lz;
+        if (dx * dx + dz * dz <= growlNear2) this.#monsterVoice('growl', sim, i, m.x, DEFENSE_AUDIO.sourceHeight, m.z);
+        const g = mv.growl;   // next try (also when it was too far or the group was full: no burst once it comes near)
+        this.#mvGrowlAt[i] = now + g.minS + Math.random() * (g.maxS - g.minS);
+      }
       if (ids[i] !== m.id) {   // new monster: staggered first step, no movement yet
         ids[i] = m.id; timers[i] = (i % 4) * st.minInterval;
         lastX[i] = m.x; lastZ[i] = m.z;
@@ -1049,12 +1261,18 @@ export class ArenaAudio {
       if (moved > DEFENSE_VIEW.jumpMeters) continue;   // a jump (network snap), not a step
       const speed = moved / dt;
       if (speed < ARENA_AUDIO.steps.minSpeed) continue;
+      if (m.y) continue;   // [C116] feet off the ground (Hunter LEAP > 0, EMERGE < 0): no steps in the air / under the sea
       timers[i] -= dt;
       if (timers[i] > 0) continue;
       const interval = Math.min(st.maxInterval, Math.max(st.minInterval, (m.height * st.strideShare) / speed));
       timers[i] += interval;
       if (timers[i] < 0) timers[i] = interval;
       if (started >= st.maxPerTick) continue;
+      // [C116] a size class with a "step" voice (bosses / the largest: data/sounds.json monsterVoices) stomps with it
+      if (mv && mv.sizes[this.#monsterSize(sim, m)].kinds.step?.sound) {
+        if (this.#monsterVoice('step', sim, i, m.x, mv.feetY, m.z)) started++;
+        continue;
+      }
       const sound = m.heavy || m.boss ? heavy ?? light : light;
       if (!sound) continue;
       started++;
@@ -1085,6 +1303,7 @@ export class ArenaAudio {
     const st = ARENA_AUDIO.steps;
     const sound = this.#sounds.get('step');
     if (!sound) return;
+    const wetSound = this.#sounds.get(WATER_SOUNDS.step) ?? sound;   // [C116] a step in the shallow water
     const timers = this.#stepTimer;
     const slotMax = ARENA_AUDIO.slots - 2;
     for (let i = 0; i < mechs.length; i++) {
@@ -1101,8 +1320,37 @@ export class ArenaAudio {
       const gain = Math.min(st.gainMax, st.gainAtWalk * share);
       sides[i] ^= 1;   // left / right foot: the sim state is only read, the side is kept here
       const rate = st.rateBase + (sides[i] ? st.rateSwing : -st.rateSwing);
-      if (i === sim.playerIndex) this.#play(sound, 0, 0, 0, gain * st.ownGain, rate, i % slotMax, true);
-      else this.#play(sound, m.x, 0.5, m.z, gain, rate, i % slotMax, false);
+      const s = this.#wet(sim, m.x, m.z) ? wetSound : sound;   // [C116]
+      if (i === sim.playerIndex) this.#play(s, 0, 0, 0, gain * st.ownGain, rate, i % slotMax, true);
+      else this.#play(s, m.x, 0.5, m.z, gain, rate, i % slotMax, false);
+    }
+  }
+
+  /**
+   * [C108] Shield raised / lowered: the edge of mech.shieldRaise (0 -> above 0 = raise, above 0 -> 0 = lowered) plays an
+   * existing servo sound (SHIELD_SOUNDS); the own mech at the listener, others at their position. The simulation sends
+   * no event for it (the raise rides the trigger), so the view-side edge is the source (host, single player and the
+   * network mirror alike)
+   */
+  #updateShields(sim) {
+    const mechs = sim.mechs;
+    if (this.#shieldWas.length < mechs.length) {   // once per match (the mech count does not change)
+      const grown = new Float32Array(mechs.length);
+      grown.set(this.#shieldWas);
+      this.#shieldWas = grown;
+    }
+    const was = this.#shieldWas;
+    const S = SHIELD_SOUNDS;
+    for (let i = 0; i < mechs.length; i++) {
+      const m = mechs[i];
+      const r = m.alive && m.def.hasShieldRaise ? m.shieldRaise : 0;
+      const before = was[i];
+      was[i] = r;
+      const up = before <= 0 && r > 0, down = before > 0 && r <= 0 && m.alive;
+      if (!up && !down) continue;
+      const id = up ? S.raise : S.lower, gain = up ? S.raiseGain : S.lowerGain;
+      if (i === sim.playerIndex) this.#playId(id, 0, 0, 0, gain, 0, true);
+      else this.#playId(id, m.x, S.heightM, m.z, gain, 0, false);
     }
   }
 }

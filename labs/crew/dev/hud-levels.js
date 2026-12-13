@@ -209,7 +209,7 @@ async function run() {
   checkC38();
 
   // --- faction style
-  const none = resolveCockpitStyle(null, 'X');
+  const none = resolveCockpitStyle(null, 'earth');
   check('no data: config models + Earth glass', none.models.helmet === COCKPIT_MODELS.helmet && none.glass.glow === COCKPIT_DATA.glass.glow
     && none.glass.ring === COCKPIT_DATA.glass.ring);
   let data = null;

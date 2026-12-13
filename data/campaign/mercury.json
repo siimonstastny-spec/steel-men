@@ -1,6 +1,6 @@
 {
   "id": "mercury",
-  "race": "W",
+  "race": "mercury",
   "order": 1,
   "titleKey": "campaign.mercury.title",
   "heroes": { "A": "ilja", "B": "mira" },

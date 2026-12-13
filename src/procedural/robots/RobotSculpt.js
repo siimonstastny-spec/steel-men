@@ -1,7 +1,7 @@
 // Steel Men – sculpted robot forms (construction time only): lofted hulls and limbs, shaped armour panels, hinge hubs,
 // hydraulics, built from ProcShapes. One code path for every style; the look comes from style.silhouette through
 // ROBOT_SCULPT.families (cross-section family, point count, crease angle):
-//   faceted (W) – keeled octagon hulls / diamond hexagon limbs, crisp facets, smooth along the length (rounded transitions)
+//   faceted (Mercury) – keeled octagon hulls / diamond hexagon limbs, crisp facets, smooth along the length (rounded transitions)
 //   rounded (X) – chamfered sections smoothed into soft rounded volumes
 //   round   (Z) – elliptic sections, fully smooth
 //   angular (Y) – near-rectangular sections, hard edges, tapered by the profiles

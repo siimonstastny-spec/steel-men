@@ -54,7 +54,8 @@ export const ORIENTATION = {
 /** Battle setup screen (Play -> "Battle"; saved as settings.arena = { mode, enemies, difficulty }).
  *  mode -> mountArena settings.arenaMode; enemies + difficulty -> settings.arenaOptions. Values are the ids of balance.modes / balance.ai. */
 export const ARENA_MENU = {
-  modes: ['duel', 'tdm', 'targets', 'defense'],       // order = button order (i18n: menu.mode.<id>); [C26] defense = co-op vs. monster waves
+  // order = button order (i18n: menu.mode.<id>); [C26] defense = co-op vs. monster waves; [C105] hunter = Monster Hunter
+  modes: ['duel', 'tdm', 'targets', 'defense', 'hunter'],
   defaultMode: 'duel',
   enemies: { min: 1, max: 3, default: 2 },     // duel only
   allies: { min: 0, max: 3, default: 3 },      // [C26] defense only: ally bots beside the player
@@ -65,6 +66,8 @@ export const ARENA_MENU = {
   // Keys = resolveMatch options (src/sim/match.js) = lobby / start payload fields (src/net/matchSetup.js DEFENSE_OPTION_KEYS).
   // i18n: menu.defense.<key>; deathWipe needs building (greyed out without it).
   defenseOptions: Object.freeze({ defenseBuild: true, defenseDeathWipe: true, defenseRespawnBetweenWaves: true }),
+  // [C105] the check boxes Monster Hunter shows (keys of defenseOptions): no building, respawn only between waves is a rule
+  hunterOptions: Object.freeze(['defenseDeathWipe']),
   disabledOptionOpacity: 0.45,   // [C78] a check box that cannot be used now (deathWipe without building): dimmed row
 
 };

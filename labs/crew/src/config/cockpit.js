@@ -419,7 +419,7 @@ export const COCKPIT_MODELS = {
 
 /**
  * [C32] Faction cockpits: data/cockpit.json (path from the project root, MODEL_ROOT_URL) maps a faction id of the data
- * (X / Y / Z / W) to its models and glass style; a faction without an entry (or a missing file) gets the default
+ * (earth / mars / venus / mercury) to its models and glass style; a faction without an entry (or a missing file) gets the default
  * entry. The code never knows faction names. `glass` below is the style when the file cannot be read at all.
  */
 export const COCKPIT_DATA = {

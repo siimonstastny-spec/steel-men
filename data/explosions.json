@@ -43,7 +43,7 @@
       ]
     },
 
-    "X": {
+    "earth": {
       "size": 0.8, "speed": 0.9, "ring": 0,
       "mix": { "glow": 1, "smoke": 1, "debris": 1 },
       "palette": { "core": "#fff2c0", "fire": "#ff8a2a", "spark": "#ffd25a", "smoke": "#2a2a2a", "debris": "#3a3430" },
@@ -54,7 +54,7 @@
       ]
     },
 
-    "Y": {
+    "mars": {
       "size": 1.35, "speed": 0.8, "ring": 0,
       "mix": { "glow": 1.2, "smoke": 1.6, "debris": 1.8 },
       "palette": { "core": "#ffe9b0", "fire": "#ff5a1f", "spark": "#ff9a4a", "smoke": "#1c1a19", "debris": "#2e2622" },
@@ -68,7 +68,7 @@
       ]
     },
 
-    "Z": {
+    "venus": {
       "size": 1.0, "speed": 1.25, "ring": 0.55,
       "mix": { "glow": 1.8, "smoke": 0.25, "debris": 0.3 },
       "palette": { "core": "#e8ffd8", "fire": "#b84dff", "spark": "#5fd39a", "smoke": "#2b1740", "debris": "#2a2236" },

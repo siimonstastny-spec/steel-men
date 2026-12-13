@@ -7,7 +7,7 @@
 //   const xp = computeXp(data, { stats, success, difficulty });   // -> { total, lines: [{ key, count, xp }] }
 //   levelFromXp(data, pilot.xp)               // -> { level, xpInLevel, xpForNext, maxed }
 //   pointsForLevel(level)                     // skill points of a level (block C16): level - 1
-//   levelGate(data, 'Armor.legs', 'Y')        // -> 3 (pilot level needed to BUY the part) | null = not listed (level 1)
+//   levelGate(data, 'Armor.legs', 'mars')     // -> 3 (pilot level needed to BUY the part) | null = not listed (level 1)
 //   applyXp(data, pilot.xp, xp.total)         // -> { xp, before, after, levelsGained, pointsGained }
 //   unlocksBetween(data, faction, 4, 6, catalog)   // part ids whose level gate is 5..6, for the faction
 import {

@@ -4,8 +4,9 @@
 //   • tiers: rules.research.tiers[tier] { requiresStructures, requiresCompleted { tier, count } }
 //   • effects of completed research: 'modify' (stats, applied by Stats.js per team), 'rule' (Stats.teamRule),
 //     'unlock' (production); items with requiresResearch are unlocked once all their research is done
-//   • salvage analysis: a captured part the team cannot make, brought to a research facility, can be analysed
-//     there; it unlocks production of that part kind (not the whole set) and is not used up
+//   • salvage analysis: a captured part of a set whose merge group (stats fusion.merges) the team's faction does not
+//     own, brought to a research facility, can be analysed there; [V2R-W3] it unlocks the fusion of that part kind
+//     (group name, built by the team's faction – Stats.withFusionParts / fusionPath), not the original, and is not used up
 //   • [A9] tiers may also need completed research with a flag (requiresCompletedFlag, e.g. a superweapon program)
 //     and the match option superweapons (tier rule "superweapons": true); research may need one of a list
 //     (requiresAnyResearch). Superweapon items are unavailable while world.settings.superweapons === false
@@ -18,7 +19,7 @@
 // (Alliances / FogOfWar), so the network adds no sight of its own.
 // Queueing / paying / completion is driven by world.production (src/game/Production.js, commands
 // 'queueResearch' / 'queueAnalysis'); ResearchView only shows it.
-import { getStats, canProduce, exclusiveListed, unlockId, setResearchEffects, researchTimeFactor, teamRule, partStats, SLOT_KIND, setResearchContext, isSuperweaponItem, unitStats } from '../data/Stats.js';
+import { getStats, canProduce, exclusiveListed, unlockId, unlockKey, setResearchEffects, researchTimeFactor, teamRule, partStats, SLOT_KIND, setResearchContext, isSuperweaponItem, unitStats, fusionName, raceHasPartGroup } from '../data/Stats.js';
 import { RESEARCH, SALVAGE_DROP, RESEARCH_A9, ARCHEOLOGY } from '../config.js';
 import { edgeDistance } from './Combat.js';
 import { areAllies, allianceLeader } from './Alliances.js';
@@ -401,14 +402,56 @@ export class Research {
     return true;
   }
 
+  /**
+   * [V2R-W3] A captured part kind can be analysed when the team's faction owns no set of its merge group
+   * (fusion.merges), the fusion it yields exists, is buildable and is not unlocked yet. A captured fusion counts as its
+   * set (the fusion name): analysing it yields the same fusion, made by the analysing team.
+   */
   #canAnalyse(team, set, kind) {
-    const raw = getStats().parts?.[set]?.[kind];
-    return Boolean(raw) && raw.buildable !== false && !canProduce(this.races[team], PART_GROUP, set, this.unlocks[team], kind);
+    const parts = getStats().parts;
+    const raw = parts?.[set]?.[kind];
+    if (!raw || raw.buildable === false || raceHasPartGroup(this.races[team], set, kind)) return false;
+    const name = fusionName(set, kind);
+    const fusion = parts?.[name]?.[kind];
+    return Boolean(fusion) && fusion.buildable !== false && !this.unlocks[team]?.[PART_GROUP]?.has?.(unlockKey(name, kind));
+  }
+
+  /** [V2R-W3] Fusion a stored captured part yields: { set: fusion name, kind, maker: the team's faction } (UI), or null */
+  fusionOf(team, loot) {
+    if (!loot || loot.vehicle) return null;
+    return { set: fusionName(loot.set, loot.kind), kind: loot.kind, maker: this.races[team] };
+  }
+
+  /**
+   * [V2R-W3] Maker of the fusion a team builds of a part kind: its faction when it analysed the kind (owns no set of
+   * the group, has the fusion unlocked), else null (a native part, or not available)
+   */
+  fusionMaker(team, set, kind) {
+    const race = this.races[team];
+    if (raceHasPartGroup(race, set, kind)) return null;
+    return this.unlocks[team]?.[PART_GROUP]?.has?.(unlockKey(fusionName(set, kind), kind)) ? race : null;
   }
 
   // [A9-buildings] loot still worth analysing: a part kind the team cannot make, or a foreign vehicle not unlocked yet
   #lootOpen(team, loot) {
-    return loot.vehicle ? this.canAnalyseVehicle(team, loot.vehicle) : this.#canAnalyse(team, loot.set, loot.kind);
+    if (loot.vehicle) return this.canAnalyseVehicle(team, loot.vehicle);
+    return this.#canAnalyse(team, loot.set, loot.kind) && !this.#groupBusy(team, loot);
+  }
+
+  /**
+   * [V2R-W2a] Another loot of the same fusion (same fusion name and kind) is being analysed right now: a second analysis
+   * would only unlock the same fusion again, so it cannot be queued (and is not listed). Iterates the active map
+   * (insertion order is irrelevant: only a yes / no answer). Not used in update().
+   */
+  #groupBusy(team, loot) {
+    const t = this.teams[team];
+    const name = fusionName(loot.set, loot.kind);
+    for (const key of t.active.keys()) {
+      if (key === loot.key) continue;
+      const other = t.loot.get(key);
+      if (other && !other.vehicle && other.kind === loot.kind && fusionName(other.set, other.kind) === name) return true;
+    }
+    return false;
   }
 
   /** Stored captured parts (and [A9-buildings] vehicle wrecks) that can still be analysed */
@@ -438,13 +481,17 @@ export class Research {
     return { cost, buildTime: time };
   }
 
-  /** Analysis finished: the team may produce that part kind (the part is kept – consumesPart false) or that vehicle */
+  /**
+   * Analysis finished: the team may produce that vehicle, or [V2R-W3] the fusion of that part kind (fusionName: the
+   * merge group's name, built by the team's faction – catalog entries of Stats.withFusionParts). The captured part is
+   * kept (consumesPart false) and stays the original.
+   */
   completeAnalysis(team, loot) {
     const t = this.teams[team];
     t.active.delete(loot.key);
     t.analysed.add(loot.key);
     if (loot.vehicle) this.#unlock(team, VEHICLE_GROUP, loot.vehicle); // [A9-buildings]
-    else this.#unlock(team, PART_GROUP, unlockId(loot.set, loot.kind));
+    else this.#unlock(team, PART_GROUP, unlockId(fusionName(loot.set, loot.kind), loot.kind));
     if (getStats().rules.salvageResearch?.consumesPart) t.loot.delete(loot.key);
   }
 

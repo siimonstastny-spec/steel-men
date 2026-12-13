@@ -28,7 +28,7 @@
     "impact":            { "alias": "impactMetal" },
     "impactMetal":       { "files": ["sfx/impactMetal_0.ogg", "sfx/impactMetal_1.ogg", "sfx/impactMetal_2.ogg", "sfx/impactMetal_3.ogg", "sfx/impactMetal_4.ogg"], "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.7 },
     "impactGround":      { "files": ["sfx/impactGround_0.ogg", "sfx/impactGround_1.ogg", "sfx/impactGround_2.ogg", "sfx/impactGround_3.ogg", "sfx/impactGround_4.ogg"], "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.7 },
-    "impactEnergy":      { "files": ["sfx/impactEnergy_0.ogg", "sfx/impactEnergy_1.ogg"], "end": 0.5, "fadeOut": 0.15, "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.6 },
+    "impactEnergy":      { "files": ["sfx/impactLaser_0.mp3", "sfx/impactLaser_1.mp3", "sfx/impactLaser_2.mp3", "sfx/impactLaser_3.mp3", "sfx/impactLaser_4.mp3", "sfx/impactLaser_5.mp3", "sfx/impactLaser_6.mp3", "sfx/impactLaser_7.mp3", "sfx/impactLaser_8.mp3", "sfx/impactLaser_9.mp3"], "end": 1.2, "fadeOut": 0.5, "synth": "impact", "priority": 1, "minIntervalMs": 35, "maxPerEvent": 4, "gain": 0.5 },
     "explosionSmall":    { "files": ["sfx/explosionSmall.mp3"], "synth": "explosionSmall", "priority": 4, "minIntervalMs": 60, "maxPerEvent": 4 },
     "explosion":         { "alias": "explosionSmall" },
     "explosionLarge":    { "files": ["sfx/explosionLarge.mp3"], "synth": "explosionLarge", "priority": 5, "minIntervalMs": 90, "maxPerEvent": 3 },

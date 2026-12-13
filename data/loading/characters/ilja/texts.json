@@ -1,5 +1,5 @@
 {
-  "showIn": ["W", "X", "Y"],
+  "showIn": ["mercury", "earth", "mars"],
   "lines": [
     { "kind": "tip", "cs": "Podrž Shift a rozdávej příkazy za sebou – fronta jich udrží šestnáct. Klid před kvotami.", "en": "Hold Shift and chain your orders – the queue holds sixteen. Calm before the quotas." },
     { "kind": "tip", "cs": "Zkušenosti má posádka, ne mech. Mech postavíš znovu, veterána ne – {key:eject} ji vysadí včas.", "en": "Experience belongs to the crew, not the mech. You can rebuild a mech, not a veteran – {key:eject} gets them out in time." },

@@ -2,12 +2,12 @@
   "id": "TEST_K3B_ESCORT", "map": "C_M06", "profile": "test",
   "titleKey": "mission.TEST_K3B_ESCORT.title", "briefingKey": "mission.TEST_K3B_ESCORT.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 800, "energy": 200 },
       "place": [ { "base": "start", "structures": ["matterConverter"] },
                  { "unit": "vehicle:hoverTruck", "n": 3, "at": "m:p1", "tag": "convoy" },
                  { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
-    { "id": "raiders", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "raiders", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "patrol", "path": ["m:p3", "m:p2"] },
       "place": [ { "unit": "vehicle:gunTank", "n": 2, "at": "m:p4", "tag": "raid" } ] } ],
   "objectives": [

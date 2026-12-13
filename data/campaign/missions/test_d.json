@@ -2,11 +2,11 @@
   "id": "TEST_D", "map": "C_M12", "profile": "test",
   "titleKey": "mission.TEST_D.title", "briefingKey": "mission.TEST_D.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
-      "place": [ { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 2, "at": "start" },
+      "place": [ { "unit": "mech", "loadout": "mercury_basic", "crew": true, "n": 2, "at": "start" },
                  { "unit": "crew", "n": 3, "at": "start" } ] },
-    { "id": "loyalists", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "loyalists", "alliance": 1, "ai": { "mode": "patrol" } } ],
+    { "id": "loyalists", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "loyalists", "alliance": 1, "ai": { "mode": "patrol" } } ],
   "heroes": { "A": { "side": "player", "at": "start", "carrier": "crew" } },
   "techDeny": { "structures": ["vehicleFactory", "aircraftHangar", "outpost"], "vehicles": ["lightLaserJet"] },
   "objectives": [

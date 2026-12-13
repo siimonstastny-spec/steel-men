@@ -113,7 +113,7 @@ export class StockWindow {
         .map((key) => {
           const entry = catalogEntry(catalog, catalogSlot(slot), key);
           const stats = partStats(key, catalogSlot(slot), race);
-          return { key, set: entry?.set ?? '', race: stats.race, hp: stats.hp ?? '–', count: stock.count(team, key), value: sellValue(w, team, key) };
+          return { key, set: entry?.set ?? '', race: stats.race, fusionMaker: stats.fusionMaker ?? null, hp: stats.hp ?? '–', count: stock.count(team, key), value: sellValue(w, team, key) };
         })
         .sort((a, b) => a.set.localeCompare(b.set) || a.key.localeCompare(b.key));
       return { slot, rows };
@@ -164,7 +164,9 @@ export class StockWindow {
   }
 
   #rowHtml(r, slot, team) {
-    const faction = r.race ? ` <small>${esc(raceName(r.race))}</small>` : '';
+    // [V2R-W2a] a fusion shows its maker (the original race is only the source of the model)
+    const faction = r.fusionMaker ? ` <small>${esc(t('part.fusionMark', { maker: raceName(r.fusionMaker) }))}</small>`
+      : r.race ? ` <small>${esc(raceName(r.race))}</small>` : '';
     const value = r.value ? t('stock.gain', { ore: r.value.ore, energy: r.value.energy }) : '';
     return `<div class="stk-row${r.key === this.selected ? ' on' : ''}" data-key="${esc(r.key)}">
       <span class="stk-name">${this.#iconHtml(slot, r.key, team)}${esc(r.set)}${faction}</span>

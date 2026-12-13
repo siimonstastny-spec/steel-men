@@ -35,14 +35,30 @@
 // once all humans (at least one) are ready the countdown drops to waves.readyBreak s (only shortens). A human whose
 // command has aiDriven === true (network host: its SlotBrain - the player dropped or left, the AI drives) is left out.
 // readyCounts() = HUD.
+//
+// [C105] Monster Hunter (match.hunter, world.defense.hunter set): no building (sim.core = null), no portals. Every wave is
+// ONE monster of the type waves.order[(w - 1) % n] (its tier = the cycle), rising at one of arena.hunter.emerge (rng,
+// preferring points far from the mechs); the wave ends with its death. Points are paid then (payHunt: perPercent per 1 %
+// of its max HP dealt, killBonus for the last blow, also to destroyed mechs); destroyed mechs come back only in the break
+// (always, holdForBreak) and the round is lost (sim.decide(TEAM.MONSTERS)) when no mech lives while the monster does.
+// sim.defense.hunt = { type, tier, slot, id, emerge (index), maxHp (of this wave's monster), dealt[i] (HP mech i took
+// from it this wave; monsters.js damageMonster), killer (mech of the last blow, -1), paid[i] / paidWave (the last payout:
+// HUD) } - null in Defense.
+// [C115] The wave's type by data waves.pick (huntWaveType: 'bag' = shuffled per cycle from the round seed, see "The wave
+// bag" below; 'order' = waves.order in turn), its size / HP / damage by the wave with waves.scale (huntScale, huntStrength;
+// scaleMonster sizes it). hunt also has bag[] / bagCycle (the bag's cache) and scale (of this wave's monster).
 
 import { EV } from './events.js';
-import { createMonsterPool, resetMonsterPool, spawnMonster, MONSTER_STATE } from './monsters.js';
+import { TEAM } from './world.js';   // [C105] the round lost to the monsters (Monster Hunter)
+import { createMonsterPool, resetMonsterPool, spawnMonster, startEmerge, MONSTER_STATE, preparePin, scaleMonster }
+  from './monsters.js';   // [C107] startEmerge, [C109] preparePin, [C115] scaleMonster
+import { HUNT_PICK } from './defenseWorld.js';   // [C115]
+import { Rng, seedFrom } from './Rng.js';         // [C115] the wave bag's own stream
 import { hashMechFlow } from './mechFlow.js';
 import { createCore, resetCore } from './core.js';
 import { resetMech } from './mech.js';
 import { resetEnergy } from './energy.js';
-import { createCrystals, resetCrystals, awardWave, hashCrystals } from './crystals.js';   // block C74
+import { createCrystals, resetCrystals, awardWave, hashCrystals, addPoints, POINTS_REASON } from './crystals.js';   // block C74
 import { createStructures, hashStructures, createMechNav } from './structures.js';                     // block C74
 import { createDefenseLift, resetDefenseLift, stepLiftBays, queueLift, startLiftRides, liftRiding, hashDefenseLift }
   from './defenseLift.js';                                                                              // block C75
@@ -81,10 +97,13 @@ const waveHpMul = (def, wave) => 1 + def.waves.hpPerWave * (wave - 1);
 const waveDamageMul = (def, wave) => 1 + def.waves.damagePerWave * (wave - 1);
 
 /** Sets up the Defense state on a simulation whose world has world.defense (ArenaSim constructor) */
-export function createDefense(sim) {
+export function createDefense(sim, data = null) {
   const def = sim.world.defense;
+  // [C109] Monster Hunter knock-down (data/hunter.json pin, balance.defense passed by ArenaSim): world.defense.pin, null =
+  // no knock-down (Defense, or a Monster Hunter data without the section). Prepared here (defenseWorld.js does not read it).
+  if (def.hunter && def.pin === undefined) def.pin = preparePin(data?.pin);
   sim.monsters = createMonsterPool(sim.world, sim.rules);
-  sim.core = createCore(def.core);
+  sim.core = def.core ? createCore(def.core) : null;   // [C105] Monster Hunter: no building
   sim.defense = {
     wave: 0,
     phase: DEFENSE_PHASE.BREAK,
@@ -107,6 +126,7 @@ export function createDefense(sim) {
     readyMask: 0,                    // C79: humans ready in the first countdown (bit = mech index)
     readyHumans: 0,                  // C79: humans who count for 'everyone ready'
     readyArm: 0,                     // C79 review V1: mechs that sent ready !== true this round (only those may be ready)
+    hunt: def.hunter ? createHunt(sim.mechs.length, def.hunter.cycle) : null,   // [C105] Monster Hunter wave state (see the header)
   };
   sim.defense.lift = createDefenseLift(sim);
   for (let i = 0; i < sim.mechs.length; i++) {
@@ -124,7 +144,24 @@ export function createDefense(sim) {
   if (def.build && sim.match.defenseBuild !== false) {
     createCrystals(sim);
     createStructures(sim);
+  } else if (def.points) {
+    createCrystals(sim);   // [C105] Monster Hunter: points (and upgrades) without structures; no monster drops a crystal
   }
+}
+
+/** [C105] Monster Hunter wave state for `n` mechs (sim.defense.hunt); [C115] cycle = types per bag (waves.order length) */
+function createHunt(n, cycle) {
+  return { type: -1, tier: 0, slot: -1, id: 0, emerge: -1, maxHp: 0, dealt: new Float64Array(n), killer: -1,
+    paid: new Float64Array(n), paidWave: 0,
+    // [C115] the wave bag (waves.pick 'bag'): the type order of cycle bagCycle (-1 = none yet), refilled by huntWaveType
+    bag: new Int16Array(cycle), bagCycle: -1, scale: 1 };
+}
+
+function resetHunt(h) {
+  h.type = -1; h.tier = 0; h.slot = -1; h.id = 0; h.emerge = -1; h.maxHp = 0; h.killer = -1; h.paidWave = 0;
+  h.dealt.fill(0);
+  h.paid.fill(0);
+  h.bagCycle = -1; h.bag.fill(0); h.scale = 1;   // [C115] the next round's seed refills it
 }
 
 /** Round start: no monsters, the building whole, the countdown to wave 1 (the mechs were reset by ArenaSim) */
@@ -132,7 +169,8 @@ export function resetDefense(sim) {
   const def = sim.world.defense;
   const d = sim.defense;
   resetMonsterPool(sim.monsters);
-  resetCore(sim.core);
+  if (sim.core) resetCore(sim.core);   // [C105] none in Monster Hunter
+  if (d.hunt) resetHunt(d.hunt);
   d.wave = 0;
   d.phase = DEFENSE_PHASE.BREAK;
   d.timer = def.waves.firstBreak;
@@ -239,6 +277,7 @@ export function readyCounts(sim, out) {
 function portalOrder(sim) {
   const def = sim.world.defense;
   if (def.portalOrderData) return def.portals.map((p, i) => i);
+  if (!def.core) return [];   // [C105] Monster Hunter: no portals
   const core = def.core;
   const s = sim.mechs[0].spawn;
   let ux = s.x - core.x, uz = s.z - core.z;
@@ -391,6 +430,7 @@ export function stepWaves(sim, dt) {
   if (sim.winnerTeam >= 0) return;
   const def = sim.world.defense;
   const d = sim.defense;
+  if (d.hunt) { stepHunt(sim, dt); return; }   // [C105] Monster Hunter: one monster per wave
   const w = def.waves;
   if (d.phase === DEFENSE_PHASE.BREAK) {
     d.timer -= dt;
@@ -411,6 +451,268 @@ export function stepWaves(sim, dt) {
     if (sim.crystals) awardWave(sim);   // C74: build.wavePoints for every defender
     openPortals(sim, d.wave + 1, true);   // a new portal shows during the break before its wave
   }
+}
+
+// ------------------------------------------------------------------------------------------------ [C105] Monster Hunter
+
+const PAY_EPS = 1e-9;   // [C105] a share of exactly n % must not floor to n - 1 by float rounding
+
+/** [C105] Type index of the monster of wave `wave` by the fixed order (waves.pick 'order'; [C115] any pick: huntWaveType) */
+export const huntType = (def, wave) => def.hunter.order[(Math.max(1, wave) - 1) % def.hunter.cycle];
+
+// [C115] The wave bag (data waves.pick 'bag', user 2026-12-13): cycle c (waves c x n + 1 .. c x n + n, n = order length)
+// brings every type of waves.order once, shuffled (Fisher-Yates) by an own generator seeded from the ROUND seed (sim.seed),
+// rules.defense.hunter.bagSalt and c - a pure function of (seed, c): the fight's sim.rng is never touched (the order of the
+// waves does not depend on what happened in them), a network client computes the same bag from the round seed it knows
+// (no wire change), and a restart with the same seed gives the same order. No type twice in a row across a cycle's
+// boundary: when cycle c starts with the last type of cycle c - 1, its first entry is swapped with one at 1 .. n - 2 (the
+// same stream) - never with the last one, so a cycle's last type is that of its raw shuffle and cycle c - 1 needs no fix
+// to be known. n = 2 alternates (every cycle = cycle 0's shuffle); n = 1 repeats (nothing else to bring).
+const bagRng = new Rng(0);             // scratch generator, reseeded per shuffle (no state between calls)
+const BAG_CYCLE_MIX = 0x9e3779b1;     // spreads the cycle index over the seed bits (golden ratio, 32 bit)
+let peekBag = new Int16Array(0);      // scratch of huntWaveType without a cache (HUD, network client: the sim untouched)
+
+/** [C115] The raw shuffle of bag cycle c into out[0 .. n) (before the no-repeat fix); leaves bagRng after it */
+function shuffleBag(order, seed, c, out) {
+  const n = order.length;
+  bagRng.seed((seed ^ Math.imul(c + 1, BAG_CYCLE_MIX)) >>> 0);
+  for (let i = 0; i < n; i++) out[i] = order[i];
+  for (let i = n - 1; i > 0; i--) {
+    const j = bagRng.int(i + 1);
+    const s = out[i]; out[i] = out[j]; out[j] = s;
+  }
+}
+
+/** [C115] The type order of bag cycle c (no repeat across its start) into out; seed = round seed ^ bagSalt (uint32) */
+function fillBag(order, seed, c, out) {
+  const n = order.length;
+  if (n === 2) {   // [C115 review] every cycle = cycle 0's shuffle (a, b, a, b ...: reversing odd cycles would give b, b)
+    shuffleBag(order, seed, 0, out);
+    return;
+  }
+  let prevLast = -1;
+  if (c > 0 && n > 2) { shuffleBag(order, seed, c - 1, out); prevLast = out[n - 1]; }
+  shuffleBag(order, seed, c, out);
+  if (out[0] === prevLast) {
+    const j = 1 + bagRng.int(n - 2);
+    const s = out[0]; out[0] = out[j]; out[j] = s;
+  }
+}
+
+/** [C115] Bag seed of a simulation's round (uint32): host and network client agree (seedFrom of the round seed) */
+const bagSeed = (sim) => (seedFrom(sim.seed) ^ sim.rules.defense.hunter.bagSalt) >>> 0;
+
+/**
+ * [C115] Type index of the monster of Monster Hunter wave `wave` by data waves.pick: 'bag' (see above) or 'order'
+ * (huntType). own = true: the simulation's own call (startHuntWave) - the bag of sim.defense.hunt is the cache (part of the
+ * state hash); false (default: HUD, network client, tools) computes into a scratch array and changes nothing in the sim.
+ */
+export function huntWaveType(sim, wave, own = false) {
+  const def = sim.world.defense;
+  const H = def.hunter;
+  if (H.pick !== HUNT_PICK.BAG) return huntType(def, wave);
+  const n = H.cycle;
+  const w = Math.max(1, wave) - 1;
+  const c = Math.floor(w / n);
+  const h = sim.defense?.hunt;
+  if (own && h) {
+    if (h.bagCycle !== c) { fillBag(H.order, bagSeed(sim), c, h.bag); h.bagCycle = c; }
+    return h.bag[w % n];
+  }
+  if (peekBag.length < n) peekBag = new Int16Array(n);   // once (a longer order)
+  fillBag(H.order, bagSeed(sim), c, peekBag);
+  return peekBag[w % n];
+}
+
+/** [C115] Growth share 0..1 of wave `wave` towards waves.scale.capWave (curve applied) */
+function huntGrowth(S, wave) {
+  const lin = S.capWave > 1 ? (Math.max(1, wave) - 1) / (S.capWave - 1) : 1;
+  const s = lin > 1 ? 1 : lin;
+  return S.easeOut ? 1 - (1 - s) * (1 - s) : s;
+}
+
+/**
+ * [C115] Body scale of a type-`type` monster of wave `wave`: its height (waves.scale by the wave x the type's sizeFactor) /
+ * the type's data height; 1 without waves.scale (as before C115). A pure function of the data: the network client sizes the
+ * monsters it mirrors with it (NetMirror), the host with the same numbers (spawnHunt).
+ */
+export function huntScale(def, type, wave) {
+  const S = def.hunter?.scale;
+  const t = def.types[type];
+  if (!S || !t) return 1;
+  return ((S.heightFirst + (S.heightCap - S.heightFirst) * huntGrowth(S, wave)) * t.sizeFactor) / t.height;
+}
+
+/** [C115] Scale of a leap's distance window for body scale `scale` (scale ^ waves.scale.leapTravelExp; 1 without scale) */
+export function huntLeapScale(def, scale) {
+  const S = def.hunter?.scale;
+  return S && scale !== 1 ? Math.pow(scale, S.leapTravelExp) : 1;
+}
+
+/**
+ * [C115] HP / damage of the monster of wave `wave` with waves.scale (out: hpMul / damageMul for spawnMonster on top of the
+ * type's hp / attack.damage, atkNorm = its attacks' factor beyond damageMul). HP = hpBase x size growth x wave growth x
+ * hpFactor (the type's hp cancels); damageMul = wave growth x damageFactor (the knock-down bites read it: pin.biteDps);
+ * atkNorm = damageBase x size growth / the type's bite damage (its other attacks keep their ratio to the bite).
+ */
+function huntStrength(def, type, wave, out) {
+  const S = def.hunter.scale;
+  const t = def.types[type];
+  out.hpMul = waveHpMul(def, wave);
+  out.damageMul = waveDamageMul(def, wave);
+  out.atkNorm = 1;
+  if (!S) return out;
+  const g = huntGrowth(S, wave);
+  out.hpMul *= (S.hpBase * (1 + (S.hpAtCap - 1) * g) * t.hpFactor) / t.hp;
+  out.damageMul *= t.damageFactor;
+  out.atkNorm = t.attack.damage > 0 ? (S.damageBase * (1 + (S.damageAtCap - 1) * g)) / t.attack.damage : 1;
+  return out;
+}
+
+const strength = { hpMul: 1, damageMul: 1, atkNorm: 1 };   // [C115] scratch of spawnHunt
+
+/** [C105] Tier index of wave `wave`: its pass through waves.order (0 = the first), at most the last tier */
+export function huntTier(def, wave) {
+  const k = Math.floor((Math.max(1, wave) - 1) / def.hunter.cycle);
+  return k < def.tiers.length ? k : def.tiers.length - 1;
+}
+
+/**
+ * [C105] Emerge point of the next monster: among arena.hunter.emerge the points whose nearest living mech is at least
+ * rules.defense.hunter.emergeFarShare of the farthest such distance (no living mech: all), one of them by sim.rng
+ */
+function pickEmerge(sim) {
+  const pts = sim.world.defense.hunter.emerge;
+  const mechs = sim.mechs;
+  let far = 0;
+  for (let k = 0; k < pts.length; k++) {
+    const near = nearestMech(mechs, pts[k].x, pts[k].z);
+    if (near > far) far = near;
+  }
+  const min = far === Infinity ? 0 : far * sim.rules.defense.hunter.emergeFarShare;
+  let count = 0;
+  for (let k = 0; k < pts.length; k++) if (nearestMech(mechs, pts[k].x, pts[k].z) >= min) count++;
+  let pick = sim.rng.int(count);
+  for (let k = 0; k < pts.length; k++) {
+    if (nearestMech(mechs, pts[k].x, pts[k].z) < min) continue;
+    if (pick === 0) return k;
+    pick--;
+  }
+  return 0;
+}
+
+/** [C105] Distance from (x, z) to the nearest living mech (Infinity = none) */
+function nearestMech(mechs, x, z) {
+  let best = Infinity;
+  for (let i = 0; i < mechs.length; i++) {
+    const m = mechs[i];
+    if (!m.alive) continue;
+    const dx = m.x - x, dz = m.z - z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/**
+ * [C105] Starts Monster Hunter wave `wave` (after the break; tests may jump): WAVE_START (a = wave, b = 1 monster, c = 0
+ * bosses), then its monster rises (spawnHunt; a full pool - the last one still dying - tries again next tick)
+ */
+export function startHuntWave(sim, wave) {
+  const d = sim.defense;
+  const h = d.hunt;
+  d.wave = wave;
+  d.phase = DEFENSE_PHASE.ACTIVE;
+  d.timer = 0;
+  d.toSpawn = 1; d.bossToSpawn = 0; d.waveTotal = 1; d.waveBosses = 0;
+  d.spawned = 0; d.killed = 0; d.spawnTimer = 0;
+  h.dealt.fill(0);
+  h.killer = -1;
+  h.type = huntWaveType(sim, wave, true);   // [C115] by waves.pick (the bag: its own stream, not sim.rng)
+  h.tier = huntTier(sim.world.defense, wave);
+  h.slot = -1; h.id = 0; h.maxHp = 0;
+  sim.events.push(EV.WAVE_START, wave, 1, 0);
+  spawnHunt(sim);
+}
+
+/** [C105] The wave's monster rises at an emerge point (wave growth, mechs and difficulty in its HP / damage) */
+function spawnHunt(sim) {
+  const def = sim.world.defense;
+  const d = sim.defense;
+  const h = d.hunt;
+  const w = def.waves;
+  const wave = d.wave;
+  const k = pickEmerge(sim);
+  const p = def.hunter.emerge[k];
+  const byMechs = w.hpByMechs;
+  const n = byMechs.length;
+  const mechs = sim.mechs.length < 1 ? 1 : sim.mechs.length;
+  // [C115] with waves.scale HP / damage by the wave (huntStrength); without: the type's x wave growth (as before)
+  const s = huntStrength(def, h.type, wave, strength);
+  const hpMul = s.hpMul * (n > 0 ? byMechs[(mechs < n ? mechs : n) - 1] : 1);
+  const slot = spawnMonster(sim, h.type, h.tier, p.x, p.z, p.yaw, -1, hpMul, s.damageMul);
+  if (slot < 0) return false;
+  const m = sim.monsters.list[slot];
+  // [C115] its size by the wave (before the rise: startEmerge reads its height); no waves.scale = scale 1, nothing changes
+  h.scale = huntScale(def, h.type, wave);
+  if (def.hunter.scale) scaleMonster(sim, slot, h.scale, huntLeapScale(def, h.scale), s.atkNorm);
+  h.slot = slot; h.id = m.id; h.maxHp = m.maxHp; h.emerge = k;
+  // [C107] it rises out of the sea first (only a type with the C107 attacks: monsters.js stepHunter plays EMERGE)
+  if (def.types[h.type].hunt) startEmerge(sim, slot, def.hunter.emergeSeconds, def.hunter.emergeDepth);
+  d.toSpawn = 0;
+  d.spawned = 1;
+  return true;
+}
+
+/** [C105] Monster Hunter waves: countdown, the wave's monster, the wave over (its death) -> payout and the break */
+function stepHunt(sim, dt) {
+  const d = sim.defense;
+  const w = sim.world.defense.waves;
+  if (d.phase === DEFENSE_PHASE.BREAK) {
+    d.timer -= dt;
+    if (d.timer <= 0) startHuntWave(sim, d.wave + 1);
+    return;
+  }
+  if (d.toSpawn > 0) { spawnHunt(sim); return; }
+  if (d.alive > 0) return;
+  payHunt(sim);
+  d.phase = DEFENSE_PHASE.BREAK;
+  d.timer = w.breakSeconds;
+  sim.events.push(EV.WAVE_CLEARED, d.wave, 0, w.breakSeconds);
+}
+
+/**
+ * [C105] The wave's points (user 2026-12-13): every mech floor(perPercent x its share of the monster's max HP in %),
+ * the mech of the killing blow + killBonus; destroyed mechs too (EV.POINTS, reasons HUNT_DAMAGE / HUNT_KILL)
+ */
+function payHunt(sim) {
+  const P = sim.world.defense.points;
+  const h = sim.defense.hunt;
+  const n = h.dealt.length;
+  for (let i = 0; i < n; i++) {
+    const pct = h.maxHp > 0 ? (h.dealt[i] * 100) / h.maxHp : 0;
+    const pts = Math.floor(pct * P.perPercent + PAY_EPS);
+    h.paid[i] = pts;
+    if (pts > 0) addPoints(sim, i, pts, POINTS_REASON.HUNT_DAMAGE);
+  }
+  if (h.killer >= 0 && h.killer < n && P.killBonus > 0) {
+    h.paid[h.killer] += P.killBonus;
+    addPoints(sim, h.killer, P.killBonus, POINTS_REASON.HUNT_KILL);
+  }
+  h.paidWave = sim.defense.wave;
+}
+
+/**
+ * [C105] Monster Hunter: no mech alive (and none riding up) while the wave's monster lives or still has to rise = the
+ * round is lost (end of the tick, after the respawns: a killed monster ends the wave first)
+ */
+function checkHuntLost(sim) {
+  const d = sim.defense;
+  if (sim.winnerTeam >= 0 || d.phase !== DEFENSE_PHASE.ACTIVE || (d.alive === 0 && d.toSpawn === 0)) return;
+  if (defenderAlive(sim)) return;
+  const lift = d.lift;
+  if (lift) for (let i = 0; i < sim.mechs.length; i++) if (liftRiding(lift, i)) return;
+  sim.decide(TEAM.MONSTERS);
 }
 
 /**
@@ -448,6 +750,7 @@ export function stepRespawn(sim, dt) {
     }
   }
   if (lift && respawnAllowed(sim)) startLiftRides(sim);
+  if (d.hunt) checkHuntLost(sim);   // [C105] Monster Hunter: every mech down during the wave = the end
 }
 
 /** C78: match option "respawn only between waves" (match.defenseRespawnBetweenWaves) */
@@ -467,6 +770,8 @@ function defenderAlive(sim) {
  * and once someone lives again the rule holds again for the rest).
  */
 function holdForBreak(sim) {
+  // [C105] Monster Hunter: always held (nobody alive = the round is lost, checkHuntLost - no rescue respawn)
+  if (sim.defense.hunt) return sim.defense.phase !== DEFENSE_PHASE.BREAK;
   return betweenWaves(sim) && sim.defense.phase !== DEFENSE_PHASE.BREAK && defenderAlive(sim);
 }
 
@@ -537,7 +842,21 @@ export function hashDefense(sim, add) {
   for (let i = 0; i < d.respawnTick.length; i++) add(d.respawnTick[i]);
   if (d.lift) hashDefenseLift(sim, add);   // C75 (no bunker: the hash as before)
   const c = sim.core;
-  add(c.hp); add(c.alive ? 1 : 0);
+  if (c) { add(c.hp); add(c.alive ? 1 : 0); }   // [C105] none in Monster Hunter
+  const h = d.hunt;
+  if (h) {   // [C105] Monster Hunter (Defense: the hash as before)
+    add(h.type); add(h.tier); add(h.slot); add(h.id); add(h.emerge); add(h.maxHp); add(h.killer); add(h.paidWave);
+    add(h.bagCycle); add(h.scale);   // [C115] the wave bag (its cache) and the wave monster's size
+    for (let i = 0; i < h.bag.length; i++) add(h.bag[i]);
+    for (let i = 0; i < h.dealt.length; i++) { add(h.dealt[i]); add(h.paid[i]); }
+    // [C109] knock-down state of every mech (Defense never has it: the hash as before)
+    if (sim.world.defense.pin) {
+      for (let i = 0; i < sim.mechs.length; i++) {
+        const p = sim.mechs[i];
+        add(p.downed); add(p.pinnedBy); add(p.pinProtect); add(p.stats.pins); add(p.stats.rescues);
+      }
+    }
+  }
   const pool = sim.monsters;
   add(pool.nextId); add(pool.active);
   for (let i = 0; i < pool.list.length; i++) {
@@ -548,6 +867,14 @@ export function hashDefense(sim, add) {
     add(m.sight ? 1 : 0); add(m.bestDist); add(m.stuck); add(m.calm); add(m.anchor ? 1 : 0); add(m.ringS);
     add(m.ringBest); add(m.ringStuck); add(m.ringBlocked); add(m.ringOut);   // C48
     if (sim.structures) { add(m.structure); add(m.structureSight ? 1 : 0); }   // C74 (off: the hash as before C74)
+    if (h) {   // [C107] Monster Hunter attacks / agility (Defense: the hash as before)
+      add(m.y); add(m.atk); add(m.dmgMul); add(m.heavy ? 1 : 0); add(m.side); add(m.dodgeWant ? 1 : 0);
+      add(m.dodgeT); add(m.dodgeX); add(m.dodgeZ); add(m.dodgeCool);
+      add(m.leapSX); add(m.leapSZ); add(m.leapEX); add(m.leapEZ); add(m.leapT);
+      for (let k = 0; k < m.cool.length; k++) add(m.cool[k]);
+      add(m.scale); add(m.leapScale); add(m.atkNorm);   // [C115] size / attack strength by the wave
+      if (sim.world.defense.pin) { add(m.holdT); add(m.biteT); add(m.pinHp); add(m.holdYaw); add(m.holdDist); }   // [C109]
+    }
   }
   hashMechFlow(pool.mechFlow, add);
   if (sim.crystals) hashCrystals(sim, add);       // C74: points, crystals

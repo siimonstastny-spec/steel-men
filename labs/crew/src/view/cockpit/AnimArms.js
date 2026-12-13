@@ -289,6 +289,26 @@ export class AnimArms {
     model.setArmRaise('armR', 0);
     this.animator = animLib.createAnimator(model);
     this.lib = animLib;
+    // [C108] procedural raised-shield pose of the own arms (data/animation.json shield.procedural.cockpit, degrees)
+    const PR = animLib.data?.shield?.procedural;
+    const SP = PR?.cockpit;
+    const deg = (v, d) => (Number.isFinite(v) ? v : d) * DEG;
+    this.shieldLift = deg(SP?.liftDeg, 0);
+    this.shieldInward = deg(SP?.inwardDeg, 0);
+    // [C108 QA 2] per side (armR may override: its edge sat close to the crosshair), the raise curve, the energy field
+    this.shieldSide = {
+      armL: { lift: deg(SP?.armL?.liftDeg, SP?.liftDeg ?? 0), inward: deg(SP?.armL?.inwardDeg, SP?.inwardDeg ?? 0) },
+      armR: { lift: deg(SP?.armR?.liftDeg, SP?.liftDeg ?? 0), inward: deg(SP?.armR?.inwardDeg, SP?.inwardDeg ?? 0) },
+    };
+    this.shieldEase = Number.isFinite(PR?.easeOutPower) && PR.easeOutPower > 0 ? PR.easeOutPower : 0;   // 0 = smoothstep
+    const F = PR?.field;
+    this.field = {
+      color: typeof F?.color === 'string' ? F.color : '#5cc8ff',
+      opacity: Number.isFinite(F?.opacity) ? F.opacity : 0.3,
+      pulse: Number.isFinite(F?.pulse) ? F.pulse : 0,
+      pulseHz: Number.isFinite(F?.pulseHz) ? F.pulseHz : 0,
+      t: 0,
+    };
     this.eye = eyeLocal(model.mechType, this.A.eyeFallback, new THREE.Vector3());
     this.pivot = model.torsoBase.position.clone();   // rest position of the torso base (the clips move it)
 
@@ -321,6 +341,9 @@ export class AnimArms {
       dark: new THREE.MeshLambertMaterial({ color: col.dark }),
       flash: new THREE.MeshBasicMaterial({ color: col.flash, transparent: true, blending: THREE.AdditiveBlending,
         depthWrite: false }),
+      // [C108 QA 2] energy / laser shield plate (no shield in the arm model): a see-through field, shared by both arms
+      field: new THREE.MeshBasicMaterial({ color: this.field.color, transparent: true, opacity: this.field.opacity,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
     };
     this.box = new THREE.BoxGeometry(1, 1, 1);
     this.weaponGeo = new Map();
@@ -371,6 +394,7 @@ export class AnimArms {
       ownWeapon: false, armLen, flashSize: 0,
       pauldron: this.#pauldronMeshes(upper, fore), mount, body, bodyZ: 0, muzzle, flash, glowMat, parts: [], spin: null, type: null,
       lost: false, broken: false, brokenK: 0, sparkT: 0, beam: false, glow: 0, spinRate: 0, spinHold: 0, flashT: 0, kick: 0,
+      shield: 0,   // [C108] raise of this mount's arm shield (sim mech.shieldUp; 0 = not a raisable shield / lowered)
       tracker: new ArmTracker(), input: createArmInput(),
       // network client: the sim arm with the own shot clock (firedTick = local tick of the last predicted FIRE)
       proxy: { raise: 0, swingTimer: -1, firedTick: -1, beamOn: false, alive: true, weapon: null }, localFired: -1,
@@ -449,9 +473,11 @@ export class AnimArms {
         parent.add(m);
         a.parts.push(m);
       };
-      add(g.body, this.mat.body, a.body);
-      add(g.dark, this.mat.dark, a.body);
-      add(g.glow, a.glowMat, a.body);
+      // [C108 QA 2] the shield placeholder (energy / laser shield arm: no shield in its model) is an energy field
+      const field = key === 'shield' ? this.mat.field : null;
+      add(g.body, field ?? this.mat.body, a.body);
+      add(g.dark, field ?? this.mat.dark, a.body);
+      add(g.glow, field ?? a.glowMat, a.body);
       if (g.spin) {
         a.spin = new THREE.Group();
         a.spin.name = 'barrels';
@@ -963,6 +989,13 @@ export class AnimArms {
       a.group.rotation.x += a.pitchB * w + (B ? B.pitch * e : 0);
       a.group.rotation.y = a.yawB * w;
       a.group.rotation.z = B ? a.sign * B.roll * e : 0;
+      if (a.shield > 0) {   // [C108] raised shield: the arm up / forward and towards the middle (procedural until clips)
+        // [C108 QA 2] ease-out (data easeOutPower): the arm reaches the view earlier in the raise than with smoothstep
+        const r = this.shieldEase > 0 ? 1 - (1 - a.shield) ** this.shieldEase : smooth(a.shield);
+        const S = this.shieldSide[a.side];
+        a.group.rotation.x += S.lift * r;
+        a.group.rotation.z -= a.sign * S.inward * r;   // QA C108: + sign moved the arm out (left x -1.92 -> -2.37)
+      }
       a.group.scale.setScalar(a.scale);
       a.body.position.z = a.bodyZ + a.kick;
     }
@@ -1037,6 +1070,9 @@ export class AnimArms {
     if (this.animator.hover) this.animator.hoverMotion(p.x + (p.x - p.prevX) * ex, p.z + (p.z - p.prevZ) * ex, legYaw);
     this.lastPitch = pitch;
     this.animator.update(dtA, this.lastSpeed, pitch, this.inputs.armL, this.inputs.armR);
+    // [C108] raised shields of the own mech (simulation / snapshot state, per mount)
+    const mounts = p.def.mounts;
+    for (const a of this.arms) a.shield = p.shieldUp && mounts[a.index]?.shieldRaise ? p.shieldUp[a.index] : 0;
     // guard shift / pitch (b by the attack weight) and scale, [C60] slack of a broken arm, extra kick
     this.#applyArms();
     // eye: animated (torso chain of the root frame) and at rest (no clip): the cabin offset between them
@@ -1081,6 +1117,11 @@ export class AnimArms {
     const c = this.cfg;
     const rng = this.rng;
     if (this.hitT > 0) this.hitT -= dt;
+    const F = this.field;   // [C108 QA 2] energy shield field: a slow opacity pulse (not on the minimal graphics tier)
+    if (this.flicker && F.pulse > 0 && F.pulseHz > 0) {
+      F.t = (F.t + dt * F.pulseHz) % 1;
+      this.mat.field.opacity = F.opacity * (1 + F.pulse * Math.sin(F.t * 2 * Math.PI));
+    }
     const recoilDecay = Math.exp(-c.recoilReturnPerSec * dt);
     const B = c.broken;
     for (const a of this.arms) {

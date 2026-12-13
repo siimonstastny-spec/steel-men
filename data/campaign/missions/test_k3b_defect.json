@@ -2,12 +2,12 @@
   "id": "TEST_K3B_DEFECT", "map": "C_M01", "profile": "test",
   "titleKey": "mission.TEST_K3B_DEFECT.title", "briefingKey": "mission.TEST_K3B_DEFECT.briefing",
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
       "place": [ { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" },
-                 { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 2, "at": "start" },
+                 { "unit": "mech", "loadout": "mercury_basic", "crew": true, "n": 2, "at": "start" },
                  { "unit": "crew", "n": 2, "at": "start" } ] },
-    { "id": "rebels", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "rebels", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" },
       "place": [ { "entity": "objective", "marker": "m:t1", "tag": "velin" } ] } ],
   "objectives": [

@@ -57,7 +57,7 @@ async function main() {
 
   // ---- start kits ----
   section('Start kits of the factions');
-  const expectedStart = { X: ['artillery'], Y: ['brawler'], Z: ['cannon'], W: ['brawler'] };   // Z: PlasmaCannon = a cannon
+  const expectedStart = { earth: ['artillery'], mars: ['brawler'], venus: ['cannon'], mercury: ['brawler'] };   // venus: PlasmaCannon = a cannon
   const startRows = [];
   for (const f of catalog.factionIds) {
     const kit = startKit(catalog, f).loadout;
@@ -84,14 +84,14 @@ async function main() {
   section('Edge loadouts');
   const L = (faction, legs, torso, armL, armR) => ({ faction, legs, torso, armL, armR });
   const edges = [
-    { name: '2x melee (X Katana)', lo: L('X', 'Basic.legs', 'Basic.torso', 'KatanaSword.arm', 'KatanaSword.arm'), primary: 'brawler', has: ['brawler'] },
-    { name: '2x rockets (X RocketArm)', lo: L('X', 'Basic.legs', 'Basic.torso', 'RocketArm.arm', 'RocketArm.arm'), primary: 'artillery', has: ['artillery'] },
-    { name: 'heavy, 2 shields (Y Armor + Shield)', lo: L('Y', 'Armor.legs', 'Armor.torso', 'Shield.arm', 'Shield.arm'), primary: 'tank', exact: ['tank'] },
-    { name: 'fast light (Z HighSpeed + Lightened)', lo: L('Z', 'HighSpeed.legs', 'LightenedTorso.torso', 'ElectroGrip.arm', 'PlasmaBlade.arm'), has: ['scout'] },
-    { name: 'sniper laser (W SniperLaser + Repeater)', lo: L('W', 'Basic.legs', 'Basic.torso', 'SniperLaser.arm', 'LaserRepeater.arm'), primary: 'sniper', exact: ['sniper'] },
-    { name: 'tank cannon (X TankCannon + Katana)', lo: L('X', 'Basic.legs', 'Basic.torso', 'TankCannon.arm', 'KatanaSword.arm'), primary: 'cannon', has: ['cannon'], not: ['sniper'] },
-    { name: '2x cannon (X TankCannon)', lo: L('X', 'Basic.legs', 'Basic.torso', 'TankCannon.arm', 'TankCannon.arm'), exact: ['cannon'] },
-    { name: 'basic arms only (X Basic x2)', lo: L('X', 'Basic.legs', 'Basic.torso', 'Basic.arm', 'Basic.arm'), primary: 'brawler', has: ['brawler'] },
+    { name: '2x melee (earth Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'KatanaSword.arm', 'KatanaSword.arm'), primary: 'brawler', has: ['brawler'] },
+    { name: '2x rockets (earth RocketArm)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'RocketArm.arm', 'RocketArm.arm'), primary: 'artillery', has: ['artillery'] },
+    { name: 'heavy, 2 shields (mars Armor + Shield)', lo: L('mars', 'Armor.legs', 'Armor.torso', 'Shield.arm', 'Shield.arm'), primary: 'tank', exact: ['tank'] },
+    { name: 'fast light (venus HighSpeed + Lightened)', lo: L('venus', 'HighSpeed.legs', 'LightenedTorso.torso', 'ElectroGrip.arm', 'PlasmaBlade.arm'), has: ['scout'] },
+    { name: 'sniper laser (mercury SniperLaser + Repeater)', lo: L('mercury', 'Basic.legs', 'Basic.torso', 'SniperLaser.arm', 'LaserRepeater.arm'), primary: 'sniper', exact: ['sniper'] },
+    { name: 'tank cannon (earth TankCannon + Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'TankCannon.arm', 'KatanaSword.arm'), primary: 'cannon', has: ['cannon'], not: ['sniper'] },
+    { name: '2x cannon (earth TankCannon)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'TankCannon.arm', 'TankCannon.arm'), exact: ['cannon'] },
+    { name: 'basic arms only (earth Basic x2)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'Basic.arm', 'Basic.arm'), primary: 'brawler', has: ['brawler'] },
   ];
   const edgeRows = [];
   for (const e of edges) {
@@ -105,7 +105,7 @@ async function main() {
     if (e.exact) check(same(badges, e.exact), `${e.name}: exactly ${e.exact.join(', ')}`, badges.join(', '));
   }
   table('Edge loadouts', edgeRows);
-  check(same(loadoutRoles(catalog, L('X', 'Nope.legs', 'Basic.torso', 'Basic.arm', 'Basic.arm')), []) && primaryRole(catalog, null) === null, 'unknown loadout = no badge, primary null');
+  check(same(loadoutRoles(catalog, L('earth', 'Nope.legs', 'Basic.torso', 'Basic.arm', 'Basic.arm')), []) && primaryRole(catalog, null) === null, 'unknown loadout = no badge, primary null');
 
   // ---- core rule ----
   section('Core rule (rolesFromMetrics, synthetic data)');
@@ -141,7 +141,7 @@ async function main() {
   check(cleanSlotName('<b>bold</b>') === null && cleanSlotName('a>b') === null && cleanSlotName('x'.repeat(25)) === null && cleanSlotName(5) === null,
     'refused: < >, more than 24 characters, not a string');
   check(cleanSlotName('x'.repeat(PROGRESS_LIMITS.nameMaxLength)) !== null && PROGRESS_LIMITS.nameMaxLength === 24, 'nameMaxLength = 24 = the pattern limit');
-  const p = { active: startKit(catalog, 'X').loadout, slots: Array(PROGRESS_LIMITS.saveSlots).fill(null) };
+  const p = { active: startKit(catalog, 'earth').loadout, slots: Array(PROGRESS_LIMITS.saveSlots).fill(null) };
   check(PROGRESS_LIMITS.saveSlots === 6, 'six saved slots');
   check(saveSlot(p, 5, 'Last').ok && p.slots[5].name === 'Last' && !saveSlot(p, 6).ok, 'slot 6 (index 5) saves, index 6 is refused');
   check(saveSlot(p, 5).ok && p.slots[5].name === 'Last', 'saving over a named slot keeps its name');
@@ -168,8 +168,8 @@ async function main() {
     section('Migration 3 -> 6 slots');
     localStorage.removeItem(KEY);
     reloadProfile();
-    createPilot(0, { name: 'Roles', faction: 'X' });
-    updateProgress((d) => { ensureStarted(d, catalog, 'X'); });
+    createPilot(0, { name: 'Roles', faction: 'earth' });
+    updateProgress((d) => { ensureStarted(d, catalog, 'earth'); });
     updateProgress((d) => { saveSlot(d, 0, 'Old one'); saveSlot(d, 2); });
     const stored = JSON.parse(localStorage.getItem(KEY));
     stored.pilots.slots[0].progress.slots = stored.pilots.slots[0].progress.slots.slice(0, 3);   // a profile of the 3-slot version
@@ -178,7 +178,7 @@ async function main() {
     const mig = getProgress().slots;
     check(mig.length === 6 && mig[0]?.name === 'Old one' && mig[2] !== null && mig.slice(3).every((s) => s === null), 'pilot profile with 3 slots -> 6, nothing lost', `length ${mig.length}`);
     // a pre-pilot profile (block C6 shape) with 3 slots
-    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { initialized: true, credits: 10, owned: ['Basic.legs'], slots: [{ ...startKit(catalog, 'X').loadout, name: 'Ancient' }, null, null], active: null } }));
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { initialized: true, credits: 10, owned: ['Basic.legs'], slots: [{ ...startKit(catalog, 'earth').loadout, name: 'Ancient' }, null, null], active: null } }));
     reloadProfile();
     const old = getProgress().slots;
     check(old.length === 6 && old[0]?.name === 'Ancient' && old.slice(1).every((s) => s === null), 'old progress without pilots with 3 slots -> 6');
@@ -186,8 +186,8 @@ async function main() {
     section('Transfer code with 6 named slots');
     localStorage.removeItem(KEY);
     reloadProfile();
-    createPilot(0, { name: 'Code', faction: 'Y' });
-    updateProgress((d) => { ensureStarted(d, catalog, 'Y'); for (let i = 0; i < 6; i++) saveSlot(d, i, `Save ${i + 1} ěščř`); });
+    createPilot(0, { name: 'Code', faction: 'mars' });
+    updateProgress((d) => { ensureStarted(d, catalog, 'mars'); for (let i = 0; i < 6; i++) saveSlot(d, i, `Save ${i + 1} ěščř`); });
     const code = await encodeTransfer(getTransferData());
     const dec = await decodeTransfer(code);
     const decSlots = dec.ok ? dec.data.pilots.slots[0].progress.slots : [];
@@ -205,9 +205,9 @@ async function main() {
     section('Workshop (smoke)');
     localStorage.removeItem(KEY);
     reloadProfile();
-    createPilot(0, { name: 'Shop', faction: 'X' });
+    createPilot(0, { name: 'Shop', faction: 'earth' });
     const data = await loadLoadoutData({ fresh: true });
-    updateProgress((d) => { ensureStarted(d, data.catalog, 'X'); saveSlot(d, 1); d.slots[2] = { ...d.active, armL: 'KatanaSword.arm' }; });   // slot 3 = other arms
+    updateProgress((d) => { ensureStarted(d, data.catalog, 'earth'); saveSlot(d, 1); d.slots[2] = { ...d.active, armL: 'KatanaSword.arm' }; });   // slot 3 = other arms
     const wEl = document.getElementById('ui-workshop');
     workshop = new WorkshopScreen(wEl, { navigate: () => {} });
     workshop.open();

@@ -477,6 +477,304 @@ export const MONSTER_SHAPES = Object.freeze({
       { g: 'ball', m: 'glow', b: 'body', p: [0.2, 0.42, -0.2], s: [0.05, 0.05, 0.04], t: 4 },
     ],
   },
+
+  // ==================================================================================================================
+  // [C111] Monster Hunter giants (data/hunter.json monsters.<id>.view.family = the type id). Models from the TripoSR
+  // shapes (blender/monsters/hunter_families.py, docs/monster-concepts/hunter/triposr/README.md). Many legs on the 10
+  // bones: the legs of a side are grouped into two leg bones (legL / legBL, legR / legBR), gait 'quad' = an alternating
+  // insect walk. bones = the model's pivots (models/monsters/<id>.json bones), windup / attack = the build's
+  // review_poses (the same poses as blender/monsters/review/<id>_pose_*.png). attack.jaw is open: BITE_HOLD chews by
+  // swinging the attack pose (C109), so every Hunter jaw opens over the knocked-down mech. model.footprint = type
+  // radius / height (data/hunter.json; the flat skimmer / cragback / hive got a radius ~0.8 x their drawn half-width,
+  // user 2026-12-13). anim.leap = the pose in a leap (MonstersView: weight by the flight share, DEFENSE_VIEW.leapInShare
+  // / leapOutShare), anim.flap = the drone's wing beat. parts = a crude fallback from the model's part boxes
+  // (models/monsters/<id>.json parts; drawn only until the GLB loads). Regenerate all of it after a rebuild:
+  // blender/monsters/hunter_wiring.py (docs/notes/c111-hunter-models-1.md).
+  // ==================================================================================================================
+  // Scythe: the two scythe arms = armL / armR (raised high in the wind-up, slashing down in the attack)
+  scythe: {
+    footprint: 0.371,
+    gait: 'quad',
+    model: { file: 'scythe', footprint: 0.371 },
+    bones: {
+      body: { at: [0.02, 0.6, 0.15], parent: 'root' },
+      head: { at: [0.02, 0.74, -0.16], parent: 'body' },
+      jaw: { at: [0.02, 0.82, -0.5], parent: 'head' },
+      armL: { at: [-0.18, 0.64, -0.28], parent: 'body' },
+      armR: { at: [0.22, 0.64, -0.28], parent: 'body' },
+      legL: { at: [-0.27, 0.6, 0.03], parent: 'root' },
+      legR: { at: [0.27, 0.6, 0.03], parent: 'root' },
+      legBL: { at: [-0.29, 0.59, 0.27], parent: 'root' },
+      legBR: { at: [0.29, 0.59, 0.27], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.26, legSwing: 16, armSwing: 10, bob: 0.01, sway: 2, lean: 4, tailSway: 0,
+      windup: { body: 12, head: 18, jaw: -35, armL: [100, -10], armR: [100, 10] },
+      attack: { body: -10, head: -18, jaw: -45, armL: [35, 0], armR: [35, 0] },
+      leap: { head: 10, jaw: -30, armL: [60, 0], armR: [60, 0], legL: 30, legR: 30, legBL: -30, legBR: -30 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0, 0.69, 0.19], s: [0.74, 0.48, 0.92] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0.03, 0.83, -0.35], s: [0.48, 0.35, 0.5] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [0.04, 0.83, -0.56], s: [0.31, 0.26, 0.24] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.24, 0.43, -0.47], s: [0.27, 0.73, 0.53] },
+      { g: 'ball', m: 'skin', b: 'armR', p: [0.31, 0.44, -0.52], s: [0.21, 0.52, 0.5] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.39, 0.34, -0.02], s: [0.32, 0.63, 0.63] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.39, 0.34, -0.02], s: [0.32, 0.63, 0.63] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.43, 0.33, 0.29], s: [0.32, 0.63, 0.62] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.43, 0.33, 0.29], s: [0.32, 0.63, 0.62] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.03, 0.81, -0.41], s: [0.38, 0.26, 0.3], f: 'g' },
+    ],
+  },
+
+  // Twinmaw: head A = head + jaw; head B (left neck) = armL (neck + head) + armR (its jaw, parent armL); armSwing 0.
+  // C112 (each head holds a mech) builds on it.
+  twinmaw: {
+    footprint: 0.375,
+    gait: 'quad',
+    model: { file: 'twinmaw', footprint: 0.375 },
+    bones: {
+      body: { at: [0.03, 0.42, 0.02], parent: 'root' },
+      head: { at: [0.03, 0.68, -0.35], parent: 'body' },
+      jaw: { at: [-0.01, 0.86, -0.55], parent: 'head' },
+      tail: { at: [0.03, 0.48, 0.47], parent: 'body' },
+      armL: { at: [-0.12, 0.68, -0.27], parent: 'body' },
+      armR: { at: [-0.34, 0.88, -0.28], parent: 'armL' },
+      legL: { at: [-0.14, 0.4, -0.2], parent: 'root' },
+      legR: { at: [0.2, 0.4, -0.3], parent: 'root' },
+      legBL: { at: [-0.22, 0.38, 0.24], parent: 'root' },
+      legBR: { at: [0.28, 0.4, 0.13], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.28, legSwing: 20, armSwing: 0, bob: 0.012, sway: 3, lean: 3, tailSway: 8,
+      windup: { body: 10, head: 22, jaw: -30, tail: 15, armL: [20, -15], armR: [0, 35] },
+      attack: { body: -12, head: -30, jaw: -40, tail: -8, armL: [-25, 15], armR: [0, 45] },
+      leap: { head: 10, jaw: -30, tail: 15, armL: [10, 0], armR: [0, 30], legL: 35, legR: 35, legBL: -30, legBR: -30 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0.03, 0.51, 0.13], s: [0.75, 0.51, 1.12] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0.03, 0.82, -0.46], s: [0.26, 0.36, 0.38] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [0, 0.83, -0.55], s: [0.2, 0.18, 0.22] },
+      { g: 'ball', m: 'skin', b: 'tail', p: [-0.11, 0.5, 0.57], s: [0.49, 0.24, 0.33] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.2, 0.78, -0.28], s: [0.4, 0.35, 0.16] },
+      { g: 'ball', m: 'skin', b: 'armR', p: [-0.35, 0.86, -0.29], s: [0.1, 0.11, 0.14] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.22, 0.22, -0.27], s: [0.26, 0.43, 0.3] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.23, 0.24, -0.38], s: [0.22, 0.44, 0.29] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.22, 0.25, 0.26], s: [0.36, 0.45, 0.59] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.34, 0.21, 0.21], s: [0.32, 0.43, 0.65] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.02, 0.9, -0.5], s: [0.21, 0.16, 0.24], f: 'g' },
+      { g: 'ball', m: 'glow', b: 'body', p: [-0.04, 0.61, -0.33], s: [0.16, 0.18, 0.14], f: 'g' },
+    ],
+  },
+
+  // Skimmer: a flat ray; head = the upper front lip, jaw = the lower lip (the mouth gapes in the wind-up), tail
+  skimmer: {
+    footprint: 0.794,
+    gait: 'quad',
+    model: { file: 'skimmer', footprint: 0.794 },
+    bones: {
+      body: { at: [0.02, 0.35, 0.05], parent: 'root' },
+      head: { at: [0.02, 0.5, -0.5], parent: 'body' },
+      jaw: { at: [0.02, 0.42, -0.6], parent: 'head' },
+      tail: { at: [-0.06, 0.68, 0.28], parent: 'body' },
+      legL: { at: [-0.39, 0.3, -0.62], parent: 'root' },
+      legR: { at: [0.41, 0.3, -0.65], parent: 'root' },
+      legBL: { at: [-0.4, 0.3, 0.79], parent: 'root' },
+      legBR: { at: [0.49, 0.3, 0.78], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.24, legSwing: 18, armSwing: 0, bob: 0.008, sway: 2, lean: 2, tailSway: 10,
+      windup: { body: 8, head: 8, jaw: -28, tail: 25 },
+      attack: { body: -8, head: -6, jaw: -40, tail: -15 },
+      leap: { head: 6, jaw: -20, tail: 20, legL: 20, legR: 20, legBL: -20, legBR: -20 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [-0.04, 0.49, 0.22], s: [1.98, 0.62, 1.84] },
+      { g: 'ball', m: 'skin', b: 'head', p: [-0.03, 0.56, -0.62], s: [1.77, 0.24, 0.72] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [-0.06, 0.38, -0.56], s: [1.8, 0.25, 0.84] },
+      { g: 'ball', m: 'skin', b: 'tail', p: [-0.12, 0.82, 0.66], s: [0.34, 0.35, 0.94] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.44, 0.18, -0.62], s: [0.74, 0.35, 0.42] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.34, 0.22, -0.6], s: [0.66, 0.42, 0.53] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.45, 0.2, 0.69], s: [0.78, 0.42, 0.69] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.52, 0.22, 0.7], s: [0.56, 0.39, 0.75] },
+      { g: 'ball', m: 'glow', b: 'jaw', p: [0.02, 0.39, -0.72], s: [0.39, 0.18, 0.39], f: 'g' },
+    ],
+  },
+
+  // Cragback: a rock shell with crystals on top; head / jaw = the front lump with the mouth, no tail
+  cragback: {
+    footprint: 0.705,
+    gait: 'quad',
+    model: { file: 'cragback', footprint: 0.705 },
+    bones: {
+      body: { at: [0, 0.3, 0], parent: 'root' },
+      head: { at: [-0.05, 0.3, -0.49], parent: 'body' },
+      jaw: { at: [-0.05, 0.2, -0.57], parent: 'head' },
+      legL: { at: [-0.65, 0.18, -0.45], parent: 'root' },
+      legR: { at: [0.59, 0.18, -0.39], parent: 'root' },
+      legBL: { at: [-0.67, 0.18, 0.32], parent: 'root' },
+      legBR: { at: [0.65, 0.18, 0.3], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.22, legSwing: 16, armSwing: 0, bob: 0.01, sway: 3, lean: 2, tailSway: 0,
+      windup: { body: 6, head: 10, jaw: -35 },
+      attack: { body: -6, head: -10, jaw: -45 },
+      leap: { head: 10, jaw: -30, legL: 25, legR: 25, legBL: -25, legBR: -25 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [-0.03, 0.53, -0.08], s: [1.75, 0.97, 1.68] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0, 0.23, -0.67], s: [0.7, 0.36, 0.42] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [-0.12, 0.15, -0.68], s: [0.44, 0.13, 0.3] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.68, 0.12, -0.46], s: [0.42, 0.18, 0.57] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.62, 0.12, -0.37], s: [0.41, 0.19, 0.64] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.71, 0.1, 0.31], s: [0.38, 0.17, 0.61] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.55, 0.09, 0.3], s: [0.61, 0.2, 0.37] },
+      { g: 'ball', m: 'glow', b: 'body', p: [0, 0.93, 0.05], s: [0.35, 0.14, 0.35], f: 'g' },
+    ],
+  },
+
+  // Hive: a round comb body on spider legs; head = the comb face in front, jaw = the mandibles below it
+  hive: {
+    footprint: 0.65,
+    gait: 'quad',
+    model: { file: 'hive', footprint: 0.65 },
+    bones: {
+      body: { at: [0, 0.45, 0.04], parent: 'root' },
+      head: { at: [0, 0.5, -0.26], parent: 'body' },
+      jaw: { at: [0, 0.32, -0.29], parent: 'head' },
+      legL: { at: [-0.39, 0.42, -0.2], parent: 'root' },
+      legR: { at: [0.34, 0.42, -0.3], parent: 'root' },
+      legBL: { at: [-0.25, 0.42, 0.33], parent: 'root' },
+      legBR: { at: [0.42, 0.42, 0.11], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.22, legSwing: 16, armSwing: 0, bob: 0.008, sway: 2, lean: 2, tailSway: 0,
+      windup: { body: 10, head: 8, jaw: -30 },
+      attack: { body: -10, head: -12, jaw: -40 },
+      leap: { head: 8, jaw: -30, legL: 30, legR: 30, legBL: -30, legBR: -30 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [-0.1, 0.52, -0.11], s: [1.44, 0.96, 1.38] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0.02, 0.56, -0.39], s: [0.66, 0.52, 0.33] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [0.05, 0.25, -0.39], s: [0.69, 0.33, 0.34] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.59, 0.42, -0.39], s: [0.9, 0.8, 0.76] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.51, 0.19, -0.54], s: [0.52, 0.37, 0.35] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.48, 0.26, 0.5], s: [0.73, 0.43, 0.71] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.57, 0.21, 0.16], s: [0.47, 0.4, 0.57] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.02, 0.53, -0.39], s: [0.53, 0.25, 0.26], f: 'g' },
+    ],
+  },
+
+  // Hive drone (no type in data/hunter.json yet: C113 makes the hive's swarm): wings = armL / armR (roll), abdomen =
+  // tail (sting), legs parented to the body (it flies). footprint = the model's half-width (wings), no type radius.
+  hive_drone: {
+    footprint: 0.935,
+    gait: 'quad',
+    model: { file: 'hive_drone', footprint: 0.935 },
+    bones: {
+      body: { at: [0, 0.45, -0.05], parent: 'root' },
+      head: { at: [0.05, 0.42, -0.37], parent: 'body' },
+      jaw: { at: [0.06, 0.28, -0.57], parent: 'head' },
+      tail: { at: [0, 0.45, 0.2], parent: 'body' },
+      armL: { at: [-0.15, 0.52, 0], parent: 'body' },
+      armR: { at: [0.17, 0.55, 0], parent: 'body' },
+      legL: { at: [-0.13, 0.38, -0.23], parent: 'body' },
+      legR: { at: [0.25, 0.38, -0.25], parent: 'body' },
+      legBL: { at: [-0.1, 0.4, 0.37], parent: 'body' },
+      legBR: { at: [0.15, 0.4, 0.27], parent: 'body' },
+    },
+    anim: {
+      stepShare: 0.24, legSwing: 18, armSwing: 0, bob: 0.02, sway: 4, lean: 6, tailSway: 8,
+      windup: { body: 15, head: 10, jaw: -30, tail: -30, armL: [0, -35], armR: [0, 35] },
+      attack: { body: -25, head: -10, jaw: -40, tail: 40, armL: [0, 20], armR: [0, -20] },
+      flap: { deg: 30, hz: 8 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0.03, 0.47, -0.12], s: [0.5, 0.39, 0.78] },
+      { g: 'ball', m: 'skin', b: 'head', p: [0.06, 0.39, -0.54], s: [0.26, 0.35, 0.36] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [0.07, 0.16, -0.6], s: [0.22, 0.33, 0.24] },
+      { g: 'ball', m: 'skin', b: 'tail', p: [-0.06, 0.49, 0.42], s: [0.33, 0.43, 0.53] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.44, 0.5, 0.14], s: [0.93, 0.54, 0.56] },
+      { g: 'ball', m: 'skin', b: 'armR', p: [0.46, 0.71, 0], s: [1.01, 0.58, 0.46] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.22, 0.31, -0.26], s: [0.27, 0.52, 0.36] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.33, 0.25, -0.22], s: [0.31, 0.43, 0.16] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.13, 0.39, 0.47], s: [0.2, 0.32, 0.44] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.15, 0.24, 0.32], s: [0.14, 0.45, 0.39] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.06, 0.39, -0.54], s: [0.21, 0.28, 0.29], f: 'g' },
+    ],
+  },
+
+  // Beakmaw: a round body with one big eye; head / jaw = the upper / lower beak, armL / armR = the face tentacles
+  beakmaw: {
+    footprint: 0.357,
+    gait: 'quad',
+    model: { file: 'beakmaw', footprint: 0.357 },
+    bones: {
+      body: { at: [0, 0.5, 0], parent: 'root' },
+      head: { at: [0.02, 0.62, -0.26], parent: 'body' },
+      jaw: { at: [0.03, 0.54, -0.34], parent: 'head' },
+      armL: { at: [-0.11, 0.58, -0.28], parent: 'body' },
+      armR: { at: [0.13, 0.58, -0.28], parent: 'body' },
+      legL: { at: [-0.26, 0.36, -0.24], parent: 'root' },
+      legR: { at: [0.25, 0.36, -0.26], parent: 'root' },
+      legBL: { at: [-0.27, 0.42, 0.26], parent: 'root' },
+      legBR: { at: [0.25, 0.42, 0.12], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.24, legSwing: 18, armSwing: 10, bob: 0.012, sway: 3, lean: 2, tailSway: 0,
+      windup: { body: 10, head: 15, jaw: -35, armL: [35, -15], armR: [35, 15] },
+      attack: { body: -10, head: -15, jaw: -45, armL: [-30, 10], armR: [-30, -10] },
+      leap: { head: 10, jaw: -30, armL: [-40, 0], armR: [-40, 0], legL: 35, legR: 35, legBL: -30, legBR: -30 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [-0.01, 0.65, 0.01], s: [0.67, 0.71, 0.79] },
+      { g: 'cone', m: 'claw', b: 'head', p: [0.03, 0.6, -0.42], s: [0.12, 0.2, 0.12], r: [-120, 0, 0] },
+      { g: 'cone', m: 'claw', b: 'jaw', p: [0.03, 0.52, -0.42], s: [0.09, 0.12, 0.09], r: [-100, 0, 0] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.17, 0.53, -0.38], s: [0.39, 0.36, 0.27] },
+      { g: 'ball', m: 'skin', b: 'armR', p: [0.19, 0.58, -0.34], s: [0.29, 0.35, 0.26] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.28, 0.19, -0.3], s: [0.1, 0.34, 0.26] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.28, 0.2, -0.33], s: [0.1, 0.35, 0.28] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.32, 0.26, 0.29], s: [0.39, 0.53, 0.37] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.31, 0.25, 0.15], s: [0.3, 0.5, 0.22] },
+      { g: 'ball', m: 'glow', b: 'head', p: [0.03, 0.75, -0.42], s: [0.15, 0.15, 0.1], f: 'g' },
+    ],
+  },
+
+  // Sailback: the glowing sail = armL (tilts back in the wind-up, snaps forward in the attack; no armR), curled tail
+  sailback: {
+    footprint: 0.358,
+    gait: 'quad',
+    model: { file: 'sailback', footprint: 0.358 },
+    bones: {
+      body: { at: [0.01, 0.42, 0.05], parent: 'root' },
+      head: { at: [-0.06, 0.52, -0.22], parent: 'body' },
+      jaw: { at: [-0.09, 0.48, -0.3], parent: 'head' },
+      tail: { at: [0.03, 0.36, 0.34], parent: 'body' },
+      armL: { at: [-0.01, 0.62, 0], parent: 'body' },
+      legL: { at: [-0.04, 0.37, -0.32], parent: 'root' },
+      legR: { at: [0.2, 0.36, -0.16], parent: 'root' },
+      legBL: { at: [-0.18, 0.35, 0.2], parent: 'root' },
+      legBR: { at: [0.19, 0.35, 0.16], parent: 'root' },
+    },
+    anim: {
+      stepShare: 0.26, legSwing: 16, armSwing: 0, bob: 0.01, sway: 2, lean: 3, tailSway: 10,
+      windup: { body: 10, head: 15, jaw: -35, tail: 20, armL: -18 },
+      attack: { body: -10, head: -18, jaw: -45, tail: -10, armL: 15 },
+      leap: { head: 10, jaw: -30, tail: 15, armL: -15, legL: 35, legR: 35, legBL: -30, legBR: -30 },
+    },
+    parts: [
+      { g: 'ball', m: 'skin', b: 'body', p: [0.02, 0.51, 0.04], s: [0.49, 0.57, 0.72] },
+      { g: 'ball', m: 'skin', b: 'head', p: [-0.08, 0.57, -0.32], s: [0.17, 0.23, 0.37] },
+      { g: 'ball', m: 'claw', b: 'jaw', p: [-0.09, 0.46, -0.36], s: [0.15, 0.11, 0.23] },
+      { g: 'ball', m: 'skin', b: 'tail', p: [0.06, 0.38, 0.5], s: [0.21, 0.34, 0.4] },
+      { g: 'ball', m: 'skin', b: 'armL', p: [-0.05, 0.81, -0.03], s: [0.17, 0.4, 0.37] },
+      { g: 'cyl', m: 'skin', b: 'legL', p: [-0.06, 0.24, -0.37], s: [0.19, 0.31, 0.33] },
+      { g: 'cyl', m: 'skin', b: 'legR', p: [0.27, 0.23, -0.16], s: [0.41, 0.32, 0.28] },
+      { g: 'cyl', m: 'skin', b: 'legBL', p: [-0.26, 0.19, 0.23], s: [0.34, 0.38, 0.66] },
+      { g: 'cyl', m: 'skin', b: 'legBR', p: [0.21, 0.21, 0.18], s: [0.28, 0.36, 0.36] },
+      { g: 'ball', m: 'glow', b: 'armL', p: [-0.01, 0.85, 0.03], s: [0.07, 0.24, 0.21], f: 'g' },
+    ],
+  },
 });
 
 /** Family drawn when a type names one this file does not know */

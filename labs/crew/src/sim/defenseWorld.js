@@ -26,6 +26,7 @@ function need(v, name) {
   return v;
 }
 const nonNeg = (v, fallback = 0) => (Number.isFinite(v) && v >= 0 ? v : fallback);
+const positive = (v, fallback = 1) => (Number.isFinite(v) && v > 0 ? v : fallback);   // [C115] a factor (missing = 1)
 
 /**
  * Block C61: weak spots of a type (data monsters.<id>.weakSpots) -> [{ x, z (radius shares), y, r (height shares), mul }];
@@ -53,17 +54,107 @@ function weakSpotBound(spots, radius, height) {
   return b;
 }
 
+/**
+ * [C107] Monster Hunter attack kinds (data attacks[].kind 'bite' | 'leap' | 'ranged'; prepared attack.hunt). A Defense
+ * attack (kind melee / acid / plasma) has hunt NONE.
+ */
+export const HUNT_ATTACK = Object.freeze({ NONE: 0, BITE: 1, LEAP: 2, RANGED: 3 });
+const HUNT_KIND_OF = Object.freeze({ bite: HUNT_ATTACK.BITE, leap: HUNT_ATTACK.LEAP, ranged: HUNT_ATTACK.RANGED });
+
+const share01 = (v, fallback) => (Number.isFinite(v) ? clamp(v, 0, 1) : fallback);
+
+/**
+ * [C107] One Monster Hunter attack of data attacks[] (docs/notes/c107-hunter-attacks.md, data/hunter.json _attacks):
+ * common keys + per kind. Throws on a broken entry (data error). radius = the monster's radius (projectile life).
+ */
+function prepareHuntAttack(id, k, a, radius, R) {
+  const name = `monsters.${id}.attacks[${k}]`;
+  const hunt = HUNT_KIND_OF[a?.kind];
+  if (!hunt) throw new Error(`defense: ${name}.kind must be bite, leap or ranged`);
+  const halfArc = (clamp(nonNeg(a.arcDeg, 360), 0, 360) * DEG_TO_RAD) / 2;
+  const maxRange = need(a.maxRange, `${name}.maxRange`);
+  const shot = a.projectile === MONSTER_ATTACK.PLASMA ? MONSTER_ATTACK.PLASMA : MONSTER_ATTACK.ACID;
+  const ranged = hunt === HUNT_ATTACK.RANGED;
+  const projectileSpeed = ranged ? need(a.projectileSpeed, `${name}.projectileSpeed`) : 0;
+  return {
+    id: typeof a.id === 'string' ? a.id : `${a.kind}${k}`,
+    index: k,
+    hunt,                               // HUNT_ATTACK
+    kind: ranged ? shot : MONSTER_ATTACK.MELEE,   // as a Defense attack (fire(): WEAPON_KIND of the shot)
+    ranged,
+    damage: nonNeg(a.damage),
+    windup: nonNeg(a.windup),
+    recover: nonNeg(a.recover),
+    cooldown: nonNeg(a.cooldown),
+    firstCooldown: nonNeg(a.firstCooldown),
+    minRange: nonNeg(a.minRange),
+    maxRange,
+    range: maxRange,                    // the Defense name (fire(): projectile life)
+    weight: nonNeg(a.weight, 1),
+    shieldDrain: nonNeg(a.shieldDrain),
+    pin: a.pin === true,                // C108 hook: may knock the mech down (carried in the hit event, HUNT_HOOK.PIN)
+    halfArc,
+    arcCos: Math.cos(halfArc),
+    area: false,
+    // leap
+    flight: hunt === HUNT_ATTACK.LEAP ? need(a.flight, `${name}.flight`) : 0,
+    arcHeight: nonNeg(a.arcHeight),     // 0 = a low lunge (never over an obstacle)
+    lead: share01(a.lead, 0),
+    radius: hunt === HUNT_ATTACK.LEAP ? need(a.radius, `${name}.radius`) : 0,
+    falloff: share01(a.falloff, 0),
+    knockback: nonNeg(a.knockback),
+    // ranged
+    projectileSpeed,
+    life: ranged ? ((maxRange + radius) / projectileSpeed) * R.projectileLifeShare : 0,
+    effect: typeof a.effect === 'string' ? a.effect : '',   // C112 hook (slime, discharge ...): not read today
+  };
+}
+
+/** [C107] agility of a Monster Hunter type (data agility; null = none: walks as a Defense monster) */
+function prepareAgility(g) {
+  if (!g || typeof g !== 'object') return null;
+  return {
+    dodgeDistance: nonNeg(g.dodgeDistance),
+    dodgeSeconds: nonNeg(g.dodgeSeconds),
+    dodgeCooldown: nonNeg(g.dodgeCooldown),
+    dodgeChance: share01(g.dodgeChance, 0),
+    dodgeOnHit: share01(g.dodgeOnHit, 0),
+    circleRange: nonNeg(g.circleRange),
+    burstSpeed: nonNeg(g.burstSpeed),
+    burstRange: nonNeg(g.burstRange),
+  };
+}
+
+/**
+ * [C107] Monster Hunter attacks of a type with data attacks[] of the new kinds: { list, legacy } - legacy = its first
+ * bite in the shape of a Defense melee attack (strike distance, spacing, the view's wind-up); null when the type has no
+ * such attacks (a Defense type, or C105 data with one melee / acid / plasma attack).
+ */
+function prepareHuntAttacks(id, t, R) {
+  const src = Array.isArray(t.attacks) ? t.attacks : null;
+  if (!src || !src.some((a) => HUNT_KIND_OF[a?.kind])) return null;
+  const max = R.hunter?.attacks?.max ?? src.length;
+  if (src.length > max) throw new Error(`defense: monsters.${id}.attacks has ${src.length} entries (at most ${max})`);
+  const list = src.map((a, k) => prepareHuntAttack(id, k, a, need(t.radius, `monsters.${id}.radius`), R));
+  const bite = list.find((a) => a.hunt === HUNT_ATTACK.BITE);
+  if (!bite) throw new Error(`defense: monsters.${id}.attacks needs a bite`);
+  return { list, legacy: bite };
+}
+
 function prepareMonster(id, index, t, R, weakMul) {
   if (!t || typeof t !== 'object') throw new Error(`defense: monster "${id}" is not an object`);
-  const at = t.attack ?? {};
+  // [C107] Monster Hunter attacks (bite / leap / ranged); the first bite stands in for the one Defense attack
+  const hunt = prepareHuntAttacks(id, t, R);
+  // [C105] Monster Hunter data lists its attacks (attacks[]); without C107 kinds the first one is THE attack
+  const at = hunt ? hunt.legacy : t.attack ?? (Array.isArray(t.attacks) ? t.attacks[0] : null) ?? {};
   const weakSpots = prepareWeakSpots(id, t.weakSpots, weakMul);
   const kind = at.kind === MONSTER_ATTACK.ACID || at.kind === MONSTER_ATTACK.PLASMA ? at.kind : MONSTER_ATTACK.MELEE;
   const ranged = kind !== MONSTER_ATTACK.MELEE;
   const range = need(at.range, `monsters.${id}.attack.range`);
   const projectileSpeed = ranged ? need(at.projectileSpeed, `monsters.${id}.attack.projectileSpeed`) : 0;
   const aggroRange = nonNeg(t.aggroRange);
-  const halfArc = (clamp(nonNeg(at.arcDeg, 360), 0, 360) * DEG_TO_RAD) / 2;
-  return {
+  const halfArc = hunt ? at.halfArc : (clamp(nonNeg(at.arcDeg, 360), 0, 360) * DEG_TO_RAD) / 2;
+  const type = {
     id,
     index,
     hp: need(t.hp, `monsters.${id}.hp`),
@@ -94,7 +185,20 @@ function prepareMonster(id, index, t, R, weakMul) {
     weakBound: weakSpotBound(weakSpots, t.radius, t.height),
     xp: nonNeg(t.xp),
     credits: nonNeg(t.credits),
+    // [C115] Monster Hunter with waves.scale: the type against the wave's baseline size / HP / damage (missing = 1)
+    sizeFactor: positive(t.sizeFactor),
+    hpFactor: positive(t.hpFactor),
+    damageFactor: positive(t.damageFactor),
   };
+  // [C107] attacks = every attack of the type (Defense: [attack], one entry - the Defense code reads only `attack`);
+  // hunt = the Monster Hunter behaviour (attack choice, leap, agility: monsters.js stepHunter) - only with C107 data
+  const agility = hunt ? prepareAgility(t.agility) : null;
+  type.attacks = hunt ? hunt.list : [type.attack];
+  type.hunt = !!hunt && (hunt.list.length > 1 || !!agility);
+  type.agility = agility;
+  type.hasRanged = type.attack.ranged || type.attacks.some((a) => a.ranged);   // thinks about a line of sight
+  type.leap = hunt ? hunt.list.findIndex((a) => a.hunt === HUNT_ATTACK.LEAP) : -1;   // first leap (burst), -1 none
+  return type;
 }
 
 function prepareTiers(list) {
@@ -523,20 +627,14 @@ export function distToBox(x, z, b) {
  * @param {number} half       half the arena size
  * @param {object} rules      { defense: ARENA_DEFENSE, ... }
  * @param {string} [difficultyId] match.difficulty (easy / medium / hard): monster strength from data difficulty.<id>
+ * @param {boolean} [hunter] [C105] Monster Hunter (match.hunter): data/hunter.json, see prepareHunterWorld
  */
-export function prepareDefense(data, a, obstacles, half, rules, difficultyId = null) {
+export function prepareDefense(data, a, obstacles, half, rules, difficultyId = null, hunter = false) {
   const R = rules.defense;
   if (!R) throw new Error('rules: no defense section (ARENA_DEFENSE)');
-  const typeIndex = {};
-  const types = [];
-  const wm = data.weakSpot?.damageMul;
-  const weakMul = Number.isFinite(wm) && wm > 0 ? wm : 1;   // C61: missing = weak spots do no extra damage
-  for (const [id, t] of Object.entries(data.monsters ?? {})) {
-    if (id.startsWith('_')) continue;   // _comment
-    typeIndex[id] = types.length;
-    types.push(prepareMonster(id, types.length, t, R, weakMul));
-  }
-  if (types.length === 0) throw new Error('defense: no monsters');
+  if (hunter) return prepareHunterWorld(data, a, obstacles, half, rules, difficultyId);
+  // C61: missing weakSpot.damageMul = weak spots do no extra damage; [C105] shared with Monster Hunter (prepareTypes)
+  const { typeIndex, types, weakMul } = prepareTypes(data, R);
   const tiers = prepareTiers(data.tiers?.list);
   // C36 QA: the arena's own `waves` keys win over data/defense.json waves (e.g. Předpolí grows faster: its gates and long
   // walk make it easier to hold than the open arena)
@@ -587,5 +685,149 @@ export function prepareDefense(data, a, obstacles, half, rules, difficultyId = n
     service: prepareService(data.service, a.serviceZone, R),   // C60: service at the building (null = none)
     build: prepareBuild(data.build, typeIndex, types.length, a),   // C74: points, crystals, structures (null = none)
     flow,
+    goal: core,                         // [C105] where the flow field / the mech grid lead (Monster Hunter: the centre)
+    hunter: null,                       // [C105] Monster Hunter rules (prepareHunterWorld), null = Defense
+    points: null,                       // [C105] Monster Hunter points (no build section), null = Defense
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ [C105] Monster Hunter
+
+/** [C105] Monster types of the data (id -> index, prepared types); throws without any */
+function prepareTypes(data, R) {
+  const typeIndex = {};
+  const types = [];
+  const wm = data.weakSpot?.damageMul;
+  const weakMul = Number.isFinite(wm) && wm > 0 ? wm : 1;
+  for (const [id, t] of Object.entries(data.monsters ?? {})) {
+    if (id.startsWith('_')) continue;
+    typeIndex[id] = types.length;
+    types.push(prepareMonster(id, types.length, t, R, weakMul));
+  }
+  if (types.length === 0) throw new Error('defense: no monsters');
+  return { typeIndex, types, weakMul };
+}
+
+/** [C115] data waves.pick: how a Monster Hunter wave's type is chosen (defense.js huntWaveType) */
+export const HUNT_PICK = Object.freeze({ BAG: 'bag', ORDER: 'order' });
+
+/** [C115] data waves.scale.curve */
+const HUNT_CURVE = Object.freeze({ LINEAR: 'linear', EASE_OUT: 'easeOut' });
+
+/**
+ * [C115] Size and strength by the wave (data/hunter.json waves.scale, _scale): null without the section (each type its own
+ * height / hp / damage, as before C115). heightFirst / heightCap are in mech heights in the data, metres here.
+ */
+function prepareHuntScale(s, mechHeight) {
+  if (!s || typeof s !== 'object') return null;
+  const curve = s.curve === undefined ? HUNT_CURVE.LINEAR : s.curve;
+  if (curve !== HUNT_CURVE.LINEAR && curve !== HUNT_CURVE.EASE_OUT) throw new Error('hunter: waves.scale.curve must be "linear" or "easeOut"');
+  const mh = need(mechHeight, 'rules.mech.height');
+  return {
+    heightFirst: need(s.heightFirst, 'waves.scale.heightFirst') * mh,   // m, wave 1 (x the type's sizeFactor)
+    heightCap: need(s.heightCap, 'waves.scale.heightCap') * mh,         // m, from capWave on
+    capWave: Math.max(1, Math.floor(need(s.capWave, 'waves.scale.capWave'))),
+    easeOut: curve === HUNT_CURVE.EASE_OUT,
+    hpBase: need(s.hpBase, 'waves.scale.hpBase'),
+    hpAtCap: need(s.hpAtCap, 'waves.scale.hpAtCap'),
+    damageBase: need(s.damageBase, 'waves.scale.damageBase'),
+    damageAtCap: need(s.damageAtCap, 'waves.scale.damageAtCap'),
+    leapTravelExp: nonNeg(s.leapTravelExp, 1),
+  };
+}
+
+/**
+ * [C105] Monster Hunter waves (data/hunter.json waves): the type order, breaks, growth. Returns the fields of a Defense
+ * waves object that the shared code reads (counts / portals / weights unused: one monster per wave) plus order (type
+ * indexes). maxAlive = the pool (the one monster + one still dying).
+ */
+function prepareHunterWaves(w, typeIndex, mechHeight) {
+  if (!w || typeof w !== 'object') throw new Error('hunter: no waves section');
+  const order = (Array.isArray(w.order) ? w.order : []).map((id) => {
+    const t = typeIndex[id];
+    if (t === undefined) throw new Error(`hunter: waves.order has unknown monster "${id}"`);
+    return t;
+  });
+  if (order.length === 0) throw new Error('hunter: waves.order is empty');
+  const pick = w.pick === undefined ? HUNT_PICK.ORDER : w.pick;   // [C115] missing = the fixed order (as before C115)
+  if (pick !== HUNT_PICK.BAG && pick !== HUNT_PICK.ORDER) throw new Error(`hunter: waves.pick must be "bag" or "order"`);
+  return {
+    order,                              // [C115] the types of a cycle (pick 'order': wave w = order[(w - 1) % length])
+    pick,                               // [C115] HUNT_PICK
+    scale: prepareHuntScale(w.scale, mechHeight),   // [C115] size / strength by the wave, null = by the type (before C115)
+    first: 1, perWave: 0, perExtraMech: 0, spawnInterval: 0, lowerTierChance: 0, portals: null, weights: [],
+    firstBreak: nonNeg(w.firstBreak),
+    readyBreak: nonNeg(w.readyBreak, Infinity),
+    breakSeconds: nonNeg(w.break),
+    maxAlive: Math.max(1, Math.floor(need(w.maxAlive, 'waves.maxAlive'))),
+    hpPerWave: nonNeg(w.hpPerWave),
+    damagePerWave: nonNeg(w.damagePerWave),
+    hpByMechs: Array.isArray(w.hpByMechs) ? w.hpByMechs.map((v) => nonNeg(v, 1)) : [],
+  };
+}
+
+/**
+ * [C105] The arena's Monster Hunter keys (contract with C106): hunter.emerge [{ x, z, yawDeg }] = where the wave's monster
+ * rises (yaw = facing into the arena), hunter.center { x, z } (optional, default 0, 0) = where a monster with no living
+ * mech goes. Throws without an emerge point (data error).
+ */
+function prepareEmerge(a) {
+  const list = Array.isArray(a.hunter?.emerge) ? a.hunter.emerge : [];
+  const emerge = list.map((p, i) => {
+    if (!Number.isFinite(p?.x) || !Number.isFinite(p?.z)) throw new Error(`arena "${a.id}": hunter.emerge[${i}] needs x, z`);
+    return { x: p.x, z: p.z, yaw: (Number.isFinite(p.yawDeg) ? p.yawDeg : 0) * DEG_TO_RAD };
+  });
+  if (emerge.length === 0) throw new Error(`arena "${a.id}": no hunter.emerge points`);
+  return emerge;
+}
+
+/**
+ * [C105] Monster Hunter world (match.hunter, data/hunter.json): the same shape as prepareDefense's result, so the shared
+ * Defense code runs on it, but core = null (no building), portals = [] (the monster rises at hunter.emerge), guardPosts =
+ * [], service / build = null whatever the data says, boss waves off. goal = a small box round the arena's hunter.center
+ * (not an obstacle): the flow field leads there (a monster with no living mech walks to the middle), the mech grid
+ * (structures.js createMechNav) takes it as its goal. hunter = { order, emerge, cycle (order length) }; points = the data's
+ * hunter.points ({ perPercent, killBonus, start }).
+ */
+function prepareHunterWorld(data, a, obstacles, half, rules, difficultyId) {
+  const R = rules.defense;
+  const H = R.hunter;
+  if (!H) throw new Error('rules: no defense.hunter section (ARENA_DEFENSE.hunter)');
+  const { typeIndex, types, weakMul } = prepareTypes(data, R);
+  const tiers = prepareTiers(data.tiers?.list);
+  const waves = prepareHunterWaves(data.waves, typeIndex, rules.mech?.height);
+  const c = a.hunter?.center;
+  const gx = Number.isFinite(c?.x) ? c.x : 0, gz = Number.isFinite(c?.z) ? c.z : 0;
+  const g = H.goalHalf;
+  const goal = { x: gx, z: gz, minX: gx - g, maxX: gx + g, minZ: gz - g, maxZ: gz + g, box: null };
+  const p = data.hunter?.points ?? {};
+  const r = data.respawn ?? {};
+  const dd = difficultyId ? data.difficulty?.[difficultyId] : null;
+  if (difficultyId && data.difficulty && !dd) throw new Error(`hunter: no difficulty "${difficultyId}"`);
+  const mul = (v) => (Number.isFinite(v) && v > 0 ? v : 1);
+  const flow = buildFlow(obstacles, goal, half, R.flowCell, R.flowClearance);
+  return {
+    types,
+    typeIndex,
+    difficulty: { id: difficultyId, hp: mul(dd?.hp), damage: mul(dd?.damage) },
+    weakSpotMul: weakMul,
+    tiers,
+    waves,
+    boss: prepareBoss(null, typeIndex, tiers),   // every 0: no boss waves
+    core: null,                         // no building: the round ends when every mech is down (defense.js)
+    portals: [],
+    portalOrderData: false,
+    guardPosts: [],
+    respawn: { base: nonNeg(r.base), perDeath: nonNeg(r.perDeath), max: nonNeg(r.max, Infinity), protect: nonNeg(r.protect) },
+    armBreaks: data.damage?.armBreaks === true,
+    service: null,                      // no service (no building)
+    build: null,                        // no structures / crystals
+    flow,
+    goal,
+    // [C107] emergeSeconds / emergeDepth = the rise out of the sea (data hunter.emerge: seconds, depthShare of the height)
+    // [C115] pick = HUNT_PICK (the wave's type), scale = size / strength by the wave (null = by the type)
+    hunter: { order: waves.order, cycle: waves.order.length, pick: waves.pick, scale: waves.scale, emerge: prepareEmerge(a),
+      emergeSeconds: nonNeg(data.hunter?.emerge?.seconds), emergeDepth: nonNeg(data.hunter?.emerge?.depthShare, 1) },
+    points: { perPercent: nonNeg(p.perPercent), killBonus: nonNeg(p.killBonus), start: nonNeg(p.start) },
   };
 }

@@ -16,7 +16,8 @@ const ACTIONS = ['moveForward', 'moveBack', 'turnLeft', 'turnRight', 'sprint', '
   'lockTarget', 'freeCursor', 'service', ...Object.keys(ENERGY_PRESET_ACTIONS),   // [C60] service (held + latch)
   'buildMenu', 'buildRotate', 'structureRepair', 'structureDemolish',              // [C76]
   'ready',                                                                          // [C79] first Defense countdown
-  'ability1', 'ability2'];                                                          // [C85] torso / legs slot (held + latch)
+  'ability1', 'ability2',                                                           // [C85] torso / legs slot (held + latch)
+  'shieldBash'];                                                                    // [C108] no default key (held + latch)
 
 export class KeyboardMouseSource {
   /**
@@ -148,6 +149,7 @@ export class KeyboardMouseSource {
       else if (a === 'ready') s.ready = true;   // [C79]
       else if (a === 'ability1') s.ability1Pressed = true;   // [C85]
       else if (a === 'ability2') s.ability2Pressed = true;
+      else if (a === 'shieldBash') s.shieldBashPressed = true;   // [C108]
     }
     this.syncHeld();
   }
@@ -188,6 +190,7 @@ export class KeyboardMouseSource {
     s.service = h.service > 0;   // [C60]
     s.buildDemolish = h.structureDemolish > 0;   // [C76]
     s.ability1 = h.ability1 > 0; s.ability2 = h.ability2 > 0;   // [C85]
+    s.shieldBash = h.shieldBash > 0;   // [C108]
   }
 
   setEnabled(on) {

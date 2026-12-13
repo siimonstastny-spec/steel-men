@@ -312,7 +312,7 @@ export class ModelLibrary {
     return Object.keys(this.#catalog?.mechTypes ?? {});
   }
 
-  /** [C62] Catalog mech type id of an RTS race letter ('X', 'Z'...) or null (catalog not loaded / no such race) */
+  /** [C62] Catalog mech type id of an RTS race id ('earth', 'venus'...; [FN1] was a letter) or null (catalog not loaded / no such race) */
   typeIdForRace(race) {
     const types = this.#catalog?.mechTypes;
     if (!types || !race) return null;

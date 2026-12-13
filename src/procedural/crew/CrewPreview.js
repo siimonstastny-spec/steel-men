@@ -4,7 +4,7 @@
 //   const { spawnCrewPreview } = await import('./src/procedural/crew/CrewPreview.js');
 //   const p = await spawnCrewPreview(steelMen.scene, { x: 0, y: 0, z: 0 });          // squad of 5, race Z, next to the camera target
 //   p.mode = 'run' | 'idle' | 'auto';  p.teamColor('#ff3030');  p.stats();  p.dispose();
-//   spawnCrewPreview(scene, pos, { races: ['Z'], original: true, batching: true, scale: 0.5 })
+//   spawnCrewPreview(scene, pos, { races: ['venus'], original: true, batching: true, scale: 0.5 })
 import * as THREE from 'three';
 import { loadBuildingStyles } from '../BuildingStyle.js';
 import { loadModel } from '../../core/AssetLoader.js';
@@ -32,13 +32,13 @@ function formation(n, spacing) {
 /**
  * @param {THREE.Object3D} scene
  * @param {{x:number, y?:number, z:number}} position
- * @param {object} [o] { races = ['Z'], squad = PROC_CREW.preview.squad, teamColor, batching = false, original = false
+ * @param {object} [o] { races = ['venus'], squad = PROC_CREW.preview.squad, teamColor, batching = false, original = false
  *   (GLB crew behind, −Z), scale (default stats.crew.modelScale), mode = 'auto', force = false (build the proc crew of a race
  *   that is not in PROC_CREW.races / while procedural models are off; without it such a race is skipped with a warning) }
  * @returns handle { models, originals, mode, teamColor(c), stats(), dispose() }
  */
 export async function spawnCrewPreview(scene, position = { x: 0, y: 0, z: 0 }, {
-  races = ['Z'], squad = P.squad, teamColor = PROC_CREW.defaultTeamColor, batching = false, original = false, scale, mode = 'auto',
+  races = ['venus'], squad = P.squad, teamColor = PROC_CREW.defaultTeamColor, batching = false, original = false, scale, mode = 'auto',
   force = false,
 } = {}) {
   await Promise.all([loadStats(), loadBuildingStyles()]);
@@ -65,7 +65,7 @@ export async function spawnCrewPreview(scene, position = { x: 0, y: 0, z: 0 }, {
         if (batching) m.enableBatching();
         handle.models.push(m);
         if (original) {
-          const obj = await loadModel(crewStats(race).model);   // the race's GLB (Venus has none of its own: resolves to the X model)
+          const obj = await loadModel(crewStats(race).model);   // the race's GLB (Venus has none of its own: resolves to the Earth model)
           obj.scale.setScalar(s);
           obj.updateMatrixWorld(true);
           obj.position.set(baseX + off.x, (position.y ?? 0) - new THREE.Box3().setFromObject(obj).min.y, position.z + off.z - P.rowGap);

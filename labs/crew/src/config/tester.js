@@ -67,4 +67,5 @@ export const TESTER_COUNTERS = Object.freeze([
   'dry.fire', 'pause', 'dev.mouse', 'dev.touch', 'dev.gamepad',
 ]);
 export const TESTER_END = Object.freeze({ FINISHED: 'finished', QUIT: 'quit', ABANDONED: 'abandoned' });
-export const TESTER_MODE = Object.freeze({ ARENA: 'arena', TEAMS: 'teams', DEFENSE: 'defense', MISSION: 'mission' });
+// [C105] HUNTER = Monster Hunter (the co-op core with match.hunter; a label only, the shared format is unchanged)
+export const TESTER_MODE = Object.freeze({ ARENA: 'arena', TEAMS: 'teams', DEFENSE: 'defense', HUNTER: 'hunter', MISSION: 'mission' });

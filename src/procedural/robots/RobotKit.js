@@ -1071,7 +1071,7 @@ export class ProcRobotPart extends ProcUnit {
   }
 }
 
-/** Creates one arm model (arm wreck): createProcRobotPart('W', '#3a5ccc', 'rightArm', 'gattling') */
+/** Creates one arm model (arm wreck): createProcRobotPart('mercury', '#3a5ccc', 'rightArm', 'gattling') */
 export function createProcRobotPart(race, teamColor, slot, partId) {
   return new ProcRobotPart({ race, teamColor, slot, partId });
 }

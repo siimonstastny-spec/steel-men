@@ -16,6 +16,9 @@ import * as RobotKit from '../procedural/robots/RobotKit.js';
 import { procPartId } from '../procedural/robots/RobotPartMap.js'; // [B6] set → proc id when stats.json has no procModel
 import { partStats, isDataOnlyPart } from '../data/Stats.js'; // [B3] loadout → data-only part check at candidate time
 import { GlbSkin, skinReady, prepareGlbSkins, hasGlbSkins, createSkinPartModel } from './GlbSkinVisual.js'; // [W-skin] hand-made GLB parts win over procedural ones
+import { MechV2Visual } from './v2/MechV2Visual.js'; // [V2R-W1] V2 parts win over the skin and the procedural robot
+import { mechV2On, mechV2Ready, mechV2Covered, prepareMechV2 } from './v2/MechV2Assets.js';
+import { MechV2PartView } from './v2/MechV2PartView.js'; // [V2R-W2b] V2 arm / legs / torso wrecks
 
 const SLOTS = ['legs', 'torso', 'leftArm', 'rightArm'];
 const KIND = { legs: 'legs', torso: 'torso', leftArm: 'arm', rightArm: 'arm' };
@@ -70,6 +73,17 @@ export class ProcMechVisual {
     this.key = '';         // part combination of the current robot
     this.charred = false;
     this.hidden = new Set(); // parts whose GLB meshes this visual hid
+    this.v2 = null;          // [V2R-W1] current MechV2Visual (also mech.procModel); robot, skin and v2 never together
+    this.v2On = mechV2On();  // [V2R-W1] switch state of the last sync (pollSwitch)
+    this.v2Loading = null;   // [V2R-W1] pending load of missing V2 models (sync again when done)
+  }
+
+  /**
+   * [V2R-W1] Called every step before the robot is read (ProcRobotAnimator.update): the console switch
+   * window.steelMen.mechV2 takes effect at once (display only).
+   */
+  pollSwitch() {
+    if (mechV2On() !== this.v2On) this.sync();
   }
 
   /**
@@ -77,6 +91,7 @@ export class ProcMechVisual {
    * the current combination (geometry is cached per combination), or drops it and shows the GLB parts again.
    */
   sync() {
+    if (this.#syncV2()) return;
     if (this.#syncSkin()) return;
     const combo = this.#combo();
     if (!combo) this.#drop();
@@ -97,11 +112,57 @@ export class ProcMechVisual {
     this.#darken();
   }
 
-  /** [W-skin] Every step after the GLB mixer (ProcRobotAnimator.update): the skin follows the rig, GLB meshes stay hidden */
-  tickSkin() {
+  /**
+   * [W-skin] Every step after the GLB mixer (ProcRobotAnimator.update): the skin follows the rig, GLB meshes stay hidden.
+   * [V2R-W2b] dt = simulation step (V2 shield cover timing).
+   */
+  tickSkin(dt = 0) {
+    if (this.v2) { this.v2.tick(dt); this.keepHidden(); return; } // [V2R-W1] the batcher poses it on the render side
     if (!this.skin) return;
     this.skin.tick();
     this.keepHidden();
+  }
+
+  // [V2R-W1] V2 parts when every mounted part has a V2 model and it is loaded (missing models load, then sync again);
+  // true = V2 drawn. A hulk keeps V2 when it had it. A part without a V2 model → today's skin / procedural robot.
+  #syncV2() {
+    const m = this.mech;
+    this.v2On = mechV2On();
+    const want = this.v2On && (m.destroyed ? !!this.v2 : mechV2Ready(m));
+    if (!want) {
+      if (this.v2) this.#dropV2();
+      if (this.v2On && !m.destroyed && !this.v2Loading && mechV2Covered(m)) {
+        const job = prepareMechV2(m);
+        if (job) {
+          this.v2Loading = job;
+          job.then(() => {
+            this.v2Loading = null;
+            if (!m.removed && m.procVisual === this) this.sync();
+          });
+        }
+      }
+      return false;
+    }
+    this.#drop();
+    if (this.skin) this.#dropSkin();
+    if (!this.v2) {
+      this.v2 = new MechV2Visual(m, m.race ?? RACE, TEAMS[m.paintTeam ?? m.team]?.color);
+      this.v2.setHighlighted(!!m.highlighted);
+      m.procModel = this.v2;
+    }
+    if (!m.destroyed) this.v2.rebuild();
+    for (const slot of SLOTS) this.v2.setPartVisible(slot, !!m.parts[slot]);
+    this.#updateHidden();
+    if (this.charred) this.#darken();
+    return true;
+  }
+
+  #dropV2() {
+    const v2 = this.v2;
+    this.v2 = null;
+    v2.dispose();
+    if (this.mech.procModel === v2) this.mech.procModel = null;
+    this.#updateHidden();
   }
 
   // [W-skin] Hand-made GLB skin when every mounted part has one (decided before the procedural robot); true = skin drawn
@@ -128,20 +189,22 @@ export class ProcMechVisual {
   }
 
   #dropSkin() {
-    this.skin.dispose();
+    const skin = this.skin;
     this.skin = null;
-    if (this.mech.procModel?.isGlbSkin) this.mech.procModel = null;
+    skin.dispose();
+    if (this.mech.procModel === skin) this.mech.procModel = null; // [V2R-W1] by identity (a V2 visual is isGlbSkin too)
     this.#updateHidden();
   }
 
   /** Called every step: mounted parts stay hidden while the robot draws them (something else may show them) */
   keepHidden() {
-    if (!this.robot && !this.skin) return;
+    if (!this.robot && !this.skin && !this.v2) return;
     if (this.charred) this.#darken(); // no-op unless the robot was rebuilt / reset
     const parts = this.mech.parts;
+    const drawer = this.v2 ?? this.skin; // [V2R-W1]
     for (let i = 0; i < SLOTS.length; i++) {
       const p = parts[SLOTS[i]];
-      if (!p || (!this.robot && !this.skin.covers(p))) continue;
+      if (!p || (!this.robot && !drawer.covers(p))) continue;
       for (let k = 0; k < p.meshes.length; k++) if (p.meshes[k].visible) p.meshes[k].visible = false;
     }
   }
@@ -150,6 +213,7 @@ export class ProcMechVisual {
   dispose() {
     this.#drop();
     if (this.skin) { this.skin.dispose(); this.skin = null; }
+    if (this.v2) { this.v2.dispose(); this.v2 = null; } // [V2R-W1]
     for (const p of this.hidden) if (HIDDEN_BY.get(p) === this && !p.procView) this.#setHidden(p, false);
     this.hidden.clear();
   }
@@ -219,7 +283,7 @@ export class ProcMechVisual {
     // [W-skin] a skin hides only the parts it draws (an arm without a skin stays a GLB arm)
     for (const slot of SLOTS) {
       const p = m.parts[slot];
-      if (p) this.#setHidden(p, !!this.robot || !!this.skin?.covers(p));
+      if (p) this.#setHidden(p, !!this.robot || !!this.skin?.covers(p) || !!this.v2?.covers(p)); // [V2R-W1]
     }
     // parts that left this mech (wreck, salvage, swapped out) are drawn as GLB again, unless an arm wreck shows
     // its own procedural model (ArmWreck.procView) or another mech's visual took them over
@@ -240,6 +304,7 @@ export class ProcMechVisual {
   #darken() {
     this.robot?.setDarkness(this.charred ? 1 - PROC_ROBOTS.charredFactor : 0);
     this.skin?.setDarkness(this.charred ? 1 - PROC_ROBOTS.charredFactor : 0); // [W-skin]
+    this.v2?.setDarkness(this.charred ? 1 - PROC_ROBOTS.charredFactor : 0); // [V2R-W1]
   }
 }
 
@@ -257,7 +322,12 @@ export function createArmWreckView(part, fromMech, scene) {
   const make = partFactory();
   let model = null;
   const procId = procPartId(part.set, 'arm', part.stats);
-  if (owner?.skin && owner.mech === fromMech && procRobotsOn()) { // [W-skin] the arm falls as the skin part it was drawn as
+  if (owner?.v2 && owner.mech === fromMech) {
+    // [V2R-W2b] the arm falls as the V2 part it was drawn as (rigid on the arm's top joint, like the skin's model)
+    const view = createV2WreckView(owner, part, fromMech, scene, armJoint(part.object));
+    if (view) return view;
+    model = null; // the visual has no slot for this arm: the stand-in GLB arm falls
+  } else if (owner?.skin && owner.mech === fromMech && procRobotsOn()) { // [W-skin] the arm falls as the skin part it was drawn as
     model = createSkinPartModel(owner.skin.race, part, TEAMS[part.paintTeam ?? fromMech.paintTeam ?? fromMech.team]?.color, owner.skin.lowered);
   } else if (owner && owner.mech === fromMech && make && procId && procRobotsOn()) {
     try {
@@ -287,9 +357,7 @@ class ArmWreckView {
     scene.add(model);
     // the arm's top joint (driven by the fall clip) and its rest transform relative to the arm root
     const root = part.object;
-    let joint = null;
-    root.traverse((o) => { if (!joint && o !== root && o.userData.gltfNode && !o.name.startsWith('socket_')) joint = o; });
-    this.joint = joint ?? root;
+    this.joint = armJoint(root);
     this.restInverse = new THREE.Matrix4();
     for (let o = this.joint; o && o !== root; o = o.parent) {
       const r = o.userData.rest;
@@ -312,6 +380,68 @@ class ArmWreckView {
   dispose() {
     this.model.removeFromParent();
     this.model.dispose?.();
+    if (this.part.procView === this) this.part.procView = null;
+    const owner = HIDDEN_BY.get(this.part);
+    if (owner) { HIDDEN_BY.delete(this.part); owner.hidden.delete(this.part); }
+    setMeshesVisible(this.part, true);
+  }
+}
+
+/** Top rig joint of a stand-in arm (driven by the amputated fall clip), the root when there is none */
+function armJoint(root) {
+  let joint = null;
+  root.traverse((o) => { if (!joint && o !== root && o.userData.gltfNode && !o.name.startsWith('socket_')) joint = o; });
+  return joint ?? root;
+}
+
+/**
+ * [V2R-W2b] V2 wreck of a part that the mech's V2 visual drew: takes over the slot's pose of this moment (the rig is read,
+ * nothing written) and follows `anchor` rigidly. null = the visual has no slot for the part (the stand-in is drawn).
+ */
+function createV2WreckView(owner, part, fromMech, scene, anchor) {
+  // [V2R-W5] runs inside a simulation step: a display error must not interrupt it (the stand-in is drawn instead)
+  try {
+    const v2 = owner.v2;
+    const source = v2.slotOfPart(part);
+    if (!source) return null;
+    v2.poseJoints(); // the pose as the mech stands now (the batcher poses only on the render side)
+    const view = new MechV2PartView(source, anchor, scene, fromMech.paintTeam ?? fromMech.team);
+    return new V2WreckView(part, view);
+  } catch (err) {
+    if (!wreckWarned) { wreckWarned = true; console.warn('[MechV2] wreck view', err); }
+    return null;
+  }
+}
+let wreckWarned = false;
+
+/**
+ * [V2R-W2b] Legs / torso thrown off a destroyed mech (SalvageWreck): drawn as the V2 part when the mech was drawn by V2
+ * (static, rigid on the part root); null = today's look (the stand-in GLB part is shown again by the mech's visual).
+ * @param {import('./MechPart.js').MechPart} part
+ * @param {THREE.Object3D} fromMech
+ * @param {THREE.Scene} scene
+ */
+export function createSalvageWreckView(part, fromMech, scene) {
+  const owner = HIDDEN_BY.get(part);
+  if (!owner?.v2 || owner.mech !== fromMech || !mechV2On()) return null;
+  return createV2WreckView(owner, part, fromMech, scene, part.object);
+}
+
+/** [V2R-W2b] part.procView of a V2 wreck: keeps the stand-in meshes hidden while the V2 part is drawn */
+class V2WreckView {
+  constructor(part, view) {
+    this.part = part;
+    this.view = view;
+    part.procView = this;
+  }
+
+  update() {}
+
+  setHighlighted(on) { this.view.setHighlighted(on); }
+
+  /** Wreck collected / destroyed / sunk: the V2 part goes, the stand-in is drawn again wherever it ends up */
+  dispose() {
+    this.view.dispose();
     if (this.part.procView === this) this.part.procView = null;
     const owner = HIDDEN_BY.get(this.part);
     if (owner) { HIDDEN_BY.delete(this.part); owner.hidden.delete(this.part); }

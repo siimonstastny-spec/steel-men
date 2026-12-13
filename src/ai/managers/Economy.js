@@ -300,7 +300,7 @@ export class EconomyManager {
       // 1st stood idle, ore it took was missing for the research itself)
       const busy = facilities.every((s) => s.complete && (ai.world.production?.itemsOf(s.eid).length ?? 0) > 0);
       // [A1-5 r2] research.json firstAfter: the first facility waits until the team owns these (the robot chain: an
-      // urgent facility at buildAt 210 s took the builder, energy and slot of the assembly bay – X hard: bay at 359 s)
+      // urgent facility at buildAt 210 s took the builder, energy and slot of the assembly bay – Earth hard: bay at 359 s)
       const after = have > 0 || bb.openingDone || (rp.firstAfter ?? []).every((v) => (ai.construction?.ownedCount(v) ?? 1) > 0
         || !resolveStructure(v, ai.race, unlocks));
       if (after && have < (rp.facilities ?? 1) && (have === 0 || (spare && busy))) {

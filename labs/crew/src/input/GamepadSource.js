@@ -32,6 +32,7 @@ export class GamepadSource {
     this.prevReady = false;   // [C79]
     this.prevAbility1 = false;   // [C85]
     this.prevAbility2 = false;
+    this.prevShieldBash = false;   // [C108] (optional button, no default)
     this.prevPreset = -1;
     this.presetButtons = Object.keys(cfg.gamepad.energyPresets || {}).map(Number);
     this.onConnect = () => { this.connected++; };
@@ -117,6 +118,13 @@ export class GamepadSource {
     if (s.ability2 && !this.prevAbility2) s.ability2Pressed = true;
     this.prevAbility1 = s.ability1;
     this.prevAbility2 = s.ability2;
+    // [C108] shield bash (held + press latch): only when ARENA_INPUT.gamepad.shieldBash names a button - no default
+    // (the shield itself is raised with the shield arm's own trigger, LT / RT)
+    if (m.shieldBash !== undefined) {
+      s.shieldBash = this.pressed(pad, m.shieldBash);
+      if (s.shieldBash && !this.prevShieldBash) s.shieldBashPressed = true;
+      this.prevShieldBash = s.shieldBash;
+    }
     // [C79] Back / Select = 'ready' in the first Defense countdown (edge)
     if (m.ready !== undefined) {
       const rd = this.pressed(pad, m.ready);
@@ -144,6 +152,7 @@ export class GamepadSource {
     this.prevBuildMenu = false; this.prevBuildA = false; this.prevBuildB = false;
     this.prevReady = false;   // [C79]
     s.ability1 = false; s.ability2 = false; this.prevAbility1 = false; this.prevAbility2 = false;   // [C85]
+    s.shieldBash = false; this.prevShieldBash = false;   // [C108]
   }
 
   setEnabled(on) {

@@ -78,6 +78,7 @@ async function loadJson(url) {
 
 const balanceUrl = () => new URL(NET_UI.balanceUrl, import.meta.url);
 const defenseUrl = () => new URL(NET_UI.defenseUrl, import.meta.url);   // [C26]
+const hunterUrl = () => new URL(NET_UI.hunterUrl, import.meta.url);     // [C105] Monster Hunter
 
 function savedName() {
   try { return localStorage.getItem(NET_UI.nameStorageKey) ?? ''; } catch { return ''; }
@@ -145,6 +146,7 @@ export class NetScreen {
     this.data = null;           // { base, balance, mode, arenas } of the lobby's mode (base = balance.json as loaded;
                                 // [C29a] arenas = the map ids it offers, their data cached in ArenaDataCache.js)
     this.defenseData = null;    // [C26] data/defense.json once a co-op mode was loaded
+    this.hunterData = null;     // [C105] data/hunter.json once Monster Hunter was loaded
     this.dataLoading = null;    // [C26] client: mode whose data is loading after the host changed the mode
     this.dataError = '';
     this.catalog = null;        // workshop catalog (loadouts); null = not loaded / failed (everyone gets default mechs)
@@ -315,7 +317,12 @@ export class NetScreen {
    * loaded once), exactly as Arena.js builds it for single player - host and clients take the data fingerprint over it.
    */
   async #modeBalance(base, mode) {
-    if (!modeLimits(base, mode)?.coop) return base;
+    const lim = modeLimits(base, mode);
+    if (!lim?.coop) return base;
+    if (lim.hunter) {   // [C105] Monster Hunter: data/hunter.json as balance.defense (same schema)
+      this.hunterData ??= await loadJson(hunterUrl());
+      return { ...base, defense: this.hunterData };
+    }
     this.defenseData ??= await loadJson(defenseUrl());
     return { ...base, defense: this.defenseData };
   }
@@ -905,7 +912,9 @@ export class NetScreen {
       ? `<label class="setting-row check"><input type="checkbox" data-net-field="noPilotBonus"${bonusOn ? '' : ' checked'}><span>${t('net.lobby.noPilotBonus')}</span></label>`
       : (bonusOn ? '' : `<p class="menu-muted">${t('net.lobby.noPilotBonusOn')}</p>`);
     // [C78] Defense options (co-op only): the host's check boxes, clients see the ones that are on
-    const defenseRows = isCoop(st) ? defenseOptionsHtml(defenseOptionsOf(st), !(host && !st.started), 'data-net-field') : '';
+    // [C105] Monster Hunter: only "death wipes" (no building; respawn between waves is a rule there)
+    const hunter = !!(d && modeLimits(d.balance, st.mode)?.hunter);
+    const defenseRows = isCoop(st) ? defenseOptionsHtml(defenseOptionsOf(st), !(host && !st.started), 'data-net-field', hunter) : '';
     const levels = d ? Object.keys(d.balance.ai?.difficulty ?? {}) : [];
     const diffName = (id) => t(`menu.difficulty.${id}`);
     // [C26] clients see it read-only: the host's choice, else the mode's default (what the match will run with; in

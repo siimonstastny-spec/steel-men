@@ -4,7 +4,7 @@
 // Arm contract: build(ub, kit, ctx { bone, side, sfx, slot }) → { rig: { shoulder, elbow, fist, attack, fire } }.
 // Weapon arms add their muzzles as `socket_Launch_<sfx><n>` (unique per robot, matches MUZZLE.socketPatterns).
 // Sculpted (RobotSculpt): lofted pauldron (team), upper arm and flared forearm, rimmed elbow hub, lofted hand.
-// gattling (GattlingGun, W start arm): gun housing in place of the forearm, a spinning cluster of barrels on the 'fist'
+// gattling (GattlingGun, Mercury start arm): gun housing in place of the forearm, a spinning cluster of barrels on the 'fist'
 // bone (spins up with every shot – ProcUnit spinner driver), muzzle flash, socket_Launch_<L|R>1; attack 'gun' (burst).
 import { registerRobotPart, gltfNode, lightLine } from './RobotKit.js';
 import { hullLoft, limbLoft, armor, hinge, frontFlat, sideFace } from './RobotSculpt.js';

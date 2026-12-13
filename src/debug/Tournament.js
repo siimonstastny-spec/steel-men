@@ -20,6 +20,7 @@ import { startSetOrder } from '../game/StartSets.js';
 import { loadMapCatalog } from '../game/MapCatalog.js';
 import { setSoundMuted } from '../audio/Sound.js';
 import { stopAutosave } from '../game/SaveGame.js';
+import { normalizeRaceId, normalizeRaceIds } from '../data/FactionIds.js'; // [FN1] old letters in stored plans / calls
 
 const KINDS = ['mech', 'crew', 'vehicle', 'structure'];
 const DIGITS = /\d+(\.\d+)?/g;
@@ -94,7 +95,10 @@ const allResults = async () => (await withStore('readonly', (s) => s.getAll())) 
 const doneKeys = async () => new Set(((await withStore('readonly', (s) => s.getAllKeys())) ?? []).map(String));
 
 function loadPlan() {
-  try { return JSON.parse(localStorage.getItem(TOUR.planKey) ?? 'null'); } catch { return null; }
+  let plan = null;
+  try { plan = JSON.parse(localStorage.getItem(TOUR.planKey) ?? 'null'); } catch { return null; }
+  for (const job of plan?.jobs ?? []) job.races = normalizeRaceIds(job.races); // [FN1] plan stored before the planet ids
+  return plan;
 }
 function savePlan(plan) {
   if (plan) localStorage.setItem(TOUR.planKey, JSON.stringify(plan));
@@ -138,7 +142,7 @@ function lineupsFor(races, p, { mirror = false, swap = false } = {}) {
   }
   if (!Array.isArray(mode)) throw new Error(`[tour] races: 'allPairs' | 'rotate' | [[race, …], …]`);
   return mode.map((l) => {
-    const list = fill([].concat(l), p);
+    const list = fill([].concat(l).map(normalizeRaceId), p); // [FN1] an old letter still names its faction
     for (const r of list) if (!keys.includes(r)) throw new Error(`[tour] unknown race '${r}' (${keys.join(', ')})`);
     return list;
   });
@@ -601,7 +605,7 @@ const head = (cells) => `${row(cells)}\n${row(cells.map(() => '---'))}`;
 const teamLabel = (r, t) => `${t.race} ${t.difficulty}${r.doctrine && t.doctrine ? ` ${t.doctrine}` : ''}`;
 
 function groupTeams(results) {
-  const groups = new Map(); // "X hard" -> [{ r, t }]
+  const groups = new Map(); // "earth hard" -> [{ r, t }]
   for (const r of results) for (const t of r.teams) {
     const k = teamLabel(r, t);
     if (!groups.has(k)) groups.set(k, []);

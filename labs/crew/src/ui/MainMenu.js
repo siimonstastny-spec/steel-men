@@ -29,6 +29,7 @@ import { buildSession } from '../loadout/session.js';   // [C90] moved out of th
 import { activeUsable, addRoundCredits, recordDefenseWave } from '../loadout/progress.js';
 import { roundCredits } from '../progression/credits.js';   // [C22] credits of a Solo / Multiplayer round
 import { defenseGameAward, isDefenseResult } from '../progression/defense.js';   // [C26] Defense rewards
+import { isHunterResult, recordHunterWave } from '../progression/hunter.js';   // [C105] Monster Hunter's own wave record
 import { onLanguageChange, t } from '../i18n/i18n.js';
 import { ensureHangarData, hangarDataNow } from './HangarContext.js';
 import { HangarScreen } from './HangarScreen.js';
@@ -50,7 +51,7 @@ import { COSMETICS_BACK, COSMETICS_SCREENS } from '../config/cosmetics.js';   //
 import { CosmeticsScreen } from './CosmeticsScreen.js';                        // [C18]
 import { setMatchCosmetics } from '../cosmetics/matchCosmetics.js';
 import { netCosmetics, soloMaxEnemies } from '../net/matchSetup.js';
-import { arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena, RANDOM_ARENA } from '../sim/match.js';   // [C29a] map choice
+import { arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena, RANDOM_ARENA, MODE } from '../sim/match.js';   // [C29a] map choice, [C105] MODE.HUNTER
 import { arenaDataNow, arenaName, loadArenasData } from './ArenaDataCache.js';
 import { CAMPAIGN_BACK, CAMPAIGN_MENU, CAMPAIGN_SCREENS } from '../config.js';   // [C91]
 import { getCampaign, onCampaignChange, updateCampaign } from '../core/Profile.js';       // [C91] [C92] mission results
@@ -83,6 +84,9 @@ function choiceSoloMax(balance, mode, choice) {
 
 /** [C26] balance.modes id of Defense (co-op against monster waves) */
 const DEFENSE_MODE = 'defense';
+/** [C105] balance.modes id of Monster Hunter (co-op like Defense: bot allies, difficulty, its own check boxes) */
+const HUNTER_MODE = MODE.HUNTER;
+const isCoopMode = (mode) => mode === DEFENSE_MODE || mode === HUNTER_MODE;
 /** [C26] Bot allies of the saved battle setup (Profile cleanArena keeps them in ARENA_MENU.allies range), clamped */
 function defenseAllies(setup) {
   const r = ARENA_MENU.allies;
@@ -366,10 +370,12 @@ export class MainMenu {
     if (got.award.xp.total > 0) updatePilot((p) => { p.xp = applyXp(d.progression, p.xp, got.award.xp.total).xp; });
     const record = updateProgress((p) => {
       if (got.credits.net > 0) addRoundCredits(p, got.credits.net);
-      return recordDefenseWave(p, got.summary.wave);
+      // [C105] Monster Hunter keeps its own record (progress.hunter.bestWave)
+      return isHunterResult(result) ? recordHunterWave(p, got.summary.wave) : recordDefenseWave(p, got.summary.wave);
     });
     showXpSummary({ award: got.award, credits: got.credits, catalog: d.catalog ?? null,
-      defense: { summary: got.summary, record, games: got.games } });
+      defense: { summary: got.summary, record, games: got.games,
+        titleKey: isHunterResult(result) ? 'mode.hunter' : undefined } });   // [C105 QA] Monster Hunter's own title
   }
 
   /**
@@ -422,7 +428,7 @@ export class MainMenu {
     const progress = getProgress();
     const setup = getArenaSetup();
     const session = buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null, setup, cosmetics: d.cosmetics });
-    if (session.arenaMode === DEFENSE_MODE) {   // [C26] Defense: bot allies 0..3 + the monsters' difficulty
+    if (isCoopMode(session.arenaMode)) {   // [C26] Defense ([C105] and Monster Hunter): bot allies 0..3 + the monsters' difficulty
       session.arenaOptions = { ...session.arenaOptions, allies: defenseAllies(setup), difficulty: setup.difficulty,
         ...defenseOptions(setup) };   // [C78] building and upgrades, death wipe, respawn between waves (check boxes)
     }
@@ -491,7 +497,8 @@ export class MainMenu {
     const A = ARENA_MENU;
     const choice = (attr, value, on, label) => `<button class="faction ${on ? 'on' : ''}" data-${attr}="${value}"><b>${label}</b></button>`;
     const duel = s.mode === 'duel';
-    const defense = s.mode === DEFENSE_MODE;   // [C26] bot allies + difficulty (of the monsters)
+    const defense = isCoopMode(s.mode);   // [C26] bot allies + difficulty (of the monsters); [C105] Monster Hunter too
+    const hunter = s.mode === HUNTER_MODE;
     const tdm = s.mode === TDM_MODE;           // [C67] team size (= the allies setting + the player) + difficulty
     const range = (r) => Array.from({ length: r.max - r.min + 1 }, (_, i) => r.min + i);
     const allies = defenseAllies(s);
@@ -518,7 +525,7 @@ export class MainMenu {
         <div class="row-label">${t('menu.difficulty')}</div>
         <div class="factions battle-choices">${A.difficulties.map((d) => choice('difficulty', d, d === s.difficulty, t(`menu.difficulty.${d}`))).join('')}</div>
       </div>
-      ${defense ? defenseOptionsHtml(defenseOptions(s), false) : ''}
+      ${defense ? defenseOptionsHtml(defenseOptions(s), false, 'data-defense-opt', hunter) : ''}
       <div class="menu-actions">
         <button class="menu-btn" data-action="play">${t('common.back')}</button>
         <button class="menu-btn primary" data-action="start" ${this.busy ? 'disabled' : ''}>${t(this.busy ? 'menu.loading' : 'menu.start')}</button>

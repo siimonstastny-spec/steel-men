@@ -1,6 +1,6 @@
 // Steel Men – UI icons rendered at runtime (docs/notes/icon-renderer.md). Every building with a procedural model is drawn
 // once from a fixed 3/4 view (team colour, race style) into a small canvas. Visual only – never touches the simulation.
-//   const c = getBuildingIcon('vehicleFactory', 'X', '#3a5ccc');   // canvas, or null while it is still being rendered
+//   const c = getBuildingIcon('vehicleFactory', 'earth', '#3a5ccc');   // canvas, or null while it is still being rendered
 //   const off = onIconReady(() => rebuildUi());                      // fired when a requested icon is done; off() unsubscribes
 // Design: ONE private offscreen WebGLRenderer (own canvas, created lazily on the first request). Rendering into the main
 // renderer would share GPU resources but needs its render-target / colour-space / tone-mapping state juggled and must
@@ -12,7 +12,9 @@ import { createProceduralStructure, hasProceduralModel, loadBuildingStyles } fro
 import { emblemPathData } from '../procedural/ProcModules.js';
 import {
   unitProcId, partProcId, partHasOwnProc, partHasStandIn, createUnitIconModel, createRobotIconModel, createPartIconModel, iconBounds, drawCrewIcon,
+  v2PartModelOf, v2IconPending, createV2RobotIconModel, createV2PartIconModel,
 } from '../procedural/IconScenes.js';
+import { mechV2On, mechV2Catalog, loadMechV2Catalog, V2_SLOTS as MECH_SLOTS } from '../units/v2/MechV2Assets.js';   // [V2R-W2c] icons from V2 LOD0
 import { TEAMS, ICON_RENDERER, PROC_ROBOTS, GRAPHICS } from '../config.js';
 import { procRobotsOn } from '../units/ProcMechVisual.js';   // [B6] robot / part icons follow the in-game switch
 import { glbModelNow, hasGlbStructure, hasGlbVehicle, loadGlbManifest } from '../units/glb/GlbModels.js'; // [glb-deploy] icons of the GLB models
@@ -94,6 +96,15 @@ function createModel(e) {
     // (#7) a GLB that failed to load is skipped from then on: procedural icon (or letters) instead of waiting forever
     if (!hasGlbVehicle(e.id, e.race)) { const proc = unitProcId(e.id); return proc ? createUnitIconModel(proc, e.race, e.color) : null; }
     return glbModelNow('units', e.id, e.race, e.color, () => requeue(e)) ?? PENDING;
+  }
+  if (e.v2) { // [V2R-W2c] robot (e.v2 = { slot: model path }) / part (e.v2 = model path) from V2 LOD0; loads first
+    const paths = e.kind === 'robot' ? Object.values(e.v2).filter(Boolean) : [e.v2];
+    const loading = v2IconPending(paths, (ok) => {
+      if (ok) requeue(e);
+      else if (cache.get(e.key) === e && e.state === 'queued') e.state = 'failed'; // LOD0 missing: letters
+    });
+    if (loading) return PENDING;
+    return e.kind === 'robot' ? createV2RobotIconModel(e.v2, e.color) : createV2PartIconModel(e.spec, e.v2, e.color);
   }
   switch (e.kind) {
     case 'unit': return createUnitIconModel(e.id, e.race, e.color);
@@ -294,9 +305,52 @@ function iconProcId(slot, model, race, standInRobot = false) {
   return robotIconsOn(race) || (procRobotsOn() && partHasOwnProc(slot, model)) ? id : '';
 }
 
+let v2CatalogAsked = false;
+
+/** [V2R-W2c] V2 icons are possible: switch on and the V2 catalog loaded (else it loads now and the UI is told when it is there) */
+function v2IconsReady() {
+  if (!mechV2On()) return false;
+  if (mechV2Catalog()) return true;
+  if (!v2CatalogAsked) {
+    v2CatalogAsked = true;
+    loadMechV2Catalog().then(() => { v2CatalogAsked = false; version++; for (const fn of listeners) fn(); });
+  }
+  return false;
+}
+
+/** [V2R-W2c] Robot icon from V2 LOD0 (every mounted part has a V2 model), or null = today's way */
+function v2RobotEntry(loadout, race, teamColor, size) {
+  if (!v2IconsReady()) return null;
+  const models = {};
+  for (const slot of MECH_SLOTS) {
+    if (!loadout[slot]) { if (slot === 'legs' || slot === 'torso') return null; models[slot] = ''; continue; }
+    models[slot] = v2PartModelOf(slot, loadout[slot], race);
+    if (!models[slot]) return null;
+  }
+  const color = colorKey(teamColor);
+  if (!color) return null;
+  const e = cachedEntry(keyOf(`v2robot:${MECH_SLOTS.map((s) => models[s]).join('|')}`, race, color, size), 'robot', 'robot', race, color, size, models);
+  e.v2 ??= models;
+  return e;
+}
+
+/** [V2R-W2c] Part icon from V2 LOD0, or null = today's way */
+function v2PartEntry(slot, model, race, teamColor, size) {
+  if (!v2IconsReady()) return null;
+  const path = v2PartModelOf(slot, model, race);
+  if (!path) return null;
+  const color = colorKey(teamColor);
+  if (!color) return null;
+  const e = cachedEntry(keyOf(`v2part:${slot}:${path}`, race, color, size), 'part', path, race, color, size, slot);
+  e.v2 ??= path;
+  return e;
+}
+
 /** Part ids of a loadout (legs and torso required, a missing arm = ''); null when a mounted part has no procedural model */
 function robotEntry(loadout, race, teamColor, size) {
   if (disposed || !loadout) return null;
+  const v2 = v2RobotEntry(loadout, race, teamColor, size);
+  if (v2) return v2;
   const si = partHasStandIn('legs', loadout.legs) || partHasStandIn('torso', loadout.torso)
     || partHasStandIn('leftArm', loadout.leftArm) || partHasStandIn('rightArm', loadout.rightArm);   // [B3]
   const legs = iconProcId('legs', loadout.legs, race, si);
@@ -313,6 +367,8 @@ function robotEntry(loadout, race, teamColor, size) {
 
 function partEntry(slot, model, race, teamColor, size) {
   if (disposed) return null;
+  const v2 = v2PartEntry(slot, model, race, teamColor, size);
+  if (v2) return v2;
   const id = iconProcId(slot, model, race);
   if (!id) return null;
   const color = colorKey(teamColor);

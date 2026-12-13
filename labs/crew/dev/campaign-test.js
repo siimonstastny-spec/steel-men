@@ -110,8 +110,8 @@ async function main() {
     'the parts fit the employer faction (V5: mixed on purpose)');
   const partsUsed = new Set(mechs.flatMap((m) => LOADOUT_SLOTS.map((s) => m.mech[s])));
   info(`different parts used by the employers: ${partsUsed.size} of ${Object.keys(catalog.parts).length}`);
-  check(sameJson(data.chapters.slice(1).map((c) => [...new Set(c.missions.map((id) => getMission(data, id).mech?.faction).filter(Boolean))].join()), ['X', 'Y', 'W', 'Z']),
-    'each chapter\'s mechs are of its employer\'s faction (Earth X, Mars Y, Mercury W, Venus Z)');
+  check(sameJson(data.chapters.slice(1).map((c) => [...new Set(c.missions.map((id) => getMission(data, id).mech?.faction).filter(Boolean))].join()), ['earth', 'mars', 'mercury', 'venus']),
+    'each chapter\'s mechs are of its employer\'s faction (earth, mars, mercury, venus)');
   const images = await Promise.all(data.characterList.filter((c) => c.image).map(async (c) => (await fetch(new URL(c.image, CAMPAIGN_ROOT_URL))).ok));
   // [C94 QA] 7 new characters (npc_*) + 3 RTS ones (rts_*, coordinator 2026-12-12); the P1 radio channels have none
   check(images.length === 10 && images.every(Boolean), 'the 7 new + 3 RTS characters have their image (data/image/characters/npc_* / rts_*.jpg)', String(images.length));

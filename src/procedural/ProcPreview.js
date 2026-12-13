@@ -1,7 +1,7 @@
 // Steel Men – console preview of procedural buildings: the procedural model next to the current GLB model, both
 // animated by a requestAnimationFrame loop of their own (UI side, never the simulation). Any style key of
 // data/buildingStyles.json works (also one without a race in stats.json – the GLB beside it is then the first race's).
-//   const p = await spawnProceduralPreview(scene, { x: 0, y: 0, z: 0 }, 'Y', '#c8302c');
+//   const p = await spawnProceduralPreview(scene, { x: 0, y: 0, z: 0 }, 'mars', '#c8302c');
 //   p.producing = false;  p.model.stats();  p.dispose();
 import * as THREE from 'three';
 import { createProceduralStructure, loadBuildingStyles } from './registry.js';

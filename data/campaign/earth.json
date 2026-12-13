@@ -1,6 +1,6 @@
 {
   "id": "earth",
-  "race": "X",
+  "race": "earth",
   "order": 3,
   "titleKey": "campaign.earth.title",
   "heroes": { "A": "reyes", "B": "lena" },

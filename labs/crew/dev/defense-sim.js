@@ -5,6 +5,8 @@
  * Dev page: performance.now / requestAnimationFrame are fine here (never in src/sim).
  * C36: the arena is the mode's default (balance.modes.defense.arena: forefield); ?arena=<id> loads another one of
  * data/arenas (e.g. ?arena=defense = the old ring arena). Guard posts of the arena are drawn as squares.
+ * [C105] ?mode=hunter = Monster Hunter (data/hunter.json, balance.modes.hunter.arena; emerge points as rings; the C48
+ * check is Defense only).
  */
 import { ArenaSim, RESULT } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
@@ -14,6 +16,26 @@ import { EV } from '../src/sim/events.js';
 import { MONSTER_STATE, TARGET_CORE, coreReach } from '../src/sim/monsters.js';
 import { respawnLeft, portalOpen, DEFENSE_PHASE } from '../src/sim/defense.js';
 import { distToBox } from '../src/sim/defenseWorld.js';
+import { huntWaveType } from '../src/sim/defense.js';   // [C105], [C115] by waves.pick
+
+/** [C115] Monster Hunter: the type ids of the current bag cycle, the wave's one in [brackets], and the wave monster's size */
+function huntLine(d) {
+  const def = sim.world.defense;
+  const n = def.hunter.cycle;
+  const w = Math.max(1, d.wave);
+  const c = Math.floor((w - 1) / n);
+  const ids = [];
+  for (let k = 0; k < n; k++) {
+    const id = def.types[huntWaveType(sim, c * n + k + 1)]?.id ?? '?';
+    ids.push(c * n + k + 1 === w ? `[${id}]` : id);
+  }
+  const m = d.hunt && d.hunt.slot >= 0 ? sim.monsters.list[d.hunt.slot] : null;
+  const size = m && m.active ? `   size ${m.height.toFixed(1)} m (x${m.scale.toFixed(2)})  hp ${Math.ceil(m.hp)} / ${Math.ceil(m.maxHp)}` : '';
+  return `killed total ${d.killedTotal}   ${def.hunter.pick} cycle ${c + 1}: ${ids.join(' ')}${size}`;
+}
+
+// [C105] ?mode=hunter: Monster Hunter instead of Defense
+const MODE = new URLSearchParams(location.search).get('mode') === 'hunter' ? 'hunter' : 'defense';
 
 const VIEW = Object.freeze({
   margin: 12,              // px around the arena
@@ -27,6 +49,7 @@ const VIEW = Object.freeze({
   post: '#26c6da', postSize: 3,   // C36 guard posts (px half size)
   wall: '#a1887f', turret: '#ffd54f', turretAimShare: 0.15, beam: 'rgba(255,82,82,0.8)', unfinished: 0.45,   // C74 structures (alpha while built)
   crystal: '#18ffff', crystalSize: 2.5,   // C74 crystals (px half diagonal)
+  leap: '#ff6d00', leapDash: [6, 4], emerge: '#4dd0e1',   // [C107] leap: line to the landing + its circle; rising monster
   usAvgShare: 0.05,        // exponential average of the tick cost
 });
 const ARENA_ID_RE = /^[a-z0-9_-]+$/;   // ?arena= ids (files of data/arenas)
@@ -71,7 +94,7 @@ const seedValue = () => {
 /** A Defense simulation with n bot mechs (as the page shows it) */
 function makeSim(seed, n) {
   const balance = { ...data.balance, defense: data.defense };
-  return new ArenaSim({ balance, arena: data.arena, match: resolveMatch(balance, 'defense', { allies: n - 1 }),
+  return new ArenaSim({ balance, arena: data.arena, match: resolveMatch(balance, MODE, { allies: n - 1 }),
     rules: ARENA_RULES, seed, createBrain, autoPlayer: true });
 }
 
@@ -103,6 +126,7 @@ function readEvents() {
       case EV.MECH_RESPAWN: addLog(`mech ${e.a} respawned`); break;
       case EV.CORE_DESTROYED: addLog(`BUILDING DESTROYED at wave ${e.a}`); break;
       case EV.PORTAL_OPEN: addLog(`portal ${e.a} opens for wave ${e.c} (${e.b} open)`); break;
+      case EV.MONSTER_LAND: addLog(`leap landed at ${e.x.toFixed(0)}, ${e.z.toFixed(0)}: ${e.d} mech(s) hit`); break;   // [C107]
       default: break;
     }
   }
@@ -233,6 +257,11 @@ function drawFlow(f) {
 
 function drawCore() {
   const c = sim.core;
+  if (!c) {   // [C105] Monster Hunter: the emerge points instead of the building
+    ctx.strokeStyle = VIEW.portal;
+    for (const p of sim.world.defense.hunter?.emerge ?? []) { ctx.beginPath(); ctx.arc(px(p.x), py(p.z), 6, 0, Math.PI * 2); ctx.stroke(); }
+    return;
+  }
   ctx.fillStyle = c.alive ? VIEW.coreBox : '#5d4037';
   ctx.fillRect(px(c.minX), py(c.minZ), (c.maxX - c.minX) * scale, (c.maxZ - c.minZ) * scale);
   const share = c.maxHp > 0 ? c.hp / c.maxHp : 0;
@@ -261,6 +290,21 @@ function drawMonsters() {
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(x, y, r + 2, 0, Math.PI * 2); ctx.stroke();
       ctx.lineWidth = 1;
+    }
+    if (m.state === MONSTER_STATE.LEAP && m.atk >= 0) {   // [C107] leap: dashed line take-off -> landing, landing circle
+      const at = types[m.type].attacks[m.atk];
+      ctx.strokeStyle = VIEW.leap;
+      ctx.setLineDash(VIEW.leapDash);
+      ctx.beginPath(); ctx.moveTo(px(m.leapSX), py(m.leapSZ)); ctx.lineTo(px(m.leapEX), py(m.leapEZ)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px(m.leapEX), py(m.leapEZ), Math.max(2, at.radius * scale), 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1;
+    } else if (m.state === MONSTER_STATE.EMERGE) {   // [C107] rising out of the sea
+      ctx.strokeStyle = VIEW.emerge;
+      ctx.setLineDash(VIEW.leapDash);
+      ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
     }
     if (m.boss) {
       ctx.strokeStyle = VIEW.boss;
@@ -323,7 +367,8 @@ function info() {
     `wave ${d.wave}   phase ${d.phase}${d.phase === DEFENSE_PHASE.BREAK ? ` (${d.timer.toFixed(1)} s)` : ''}`
       + `   portals ${d.openPortals}/${sim.world.defense.portals.length}`,
     `alive ${d.alive} (boss ${d.bossAlive})   to spawn ${d.toSpawn} + boss ${d.bossToSpawn}   wave ${d.killed}/${d.waveTotal}`,
-    `killed total ${d.killedTotal}   building ${Math.ceil(c.hp)} / ${c.maxHp}${c.alive ? '' : '  DESTROYED'}`,
+    c ? `killed total ${d.killedTotal}   building ${Math.ceil(c.hp)} / ${c.maxHp}${c.alive ? '' : '  DESTROYED'}`
+      : huntLine(d),   // [C105], [C115] the bag and the monster's size
     `projectiles ${sim.projectiles.count}   tick ${usAvg.toFixed(0)} us avg / ${usMax.toFixed(0)} us max`,
     sim.result !== RESULT.NONE ? `RESULT ${sim.result}` : '',
     '',
@@ -450,9 +495,9 @@ document.getElementById('skip').addEventListener('click', () => {   // debug: en
 async function main() {
   const load = async (p) => (await fetch(p)).json();
   data.balance = await load('../data/balance.json');
-  data.defense = await load('../data/defense.json');
+  data.defense = await load(MODE === 'hunter' ? '../data/hunter.json' : '../data/defense.json');   // [C105]
   const q = new URLSearchParams(location.search).get('arena');
-  const id = q && ARENA_ID_RE.test(q) ? q : data.balance.modes.defense.arena;
+  const id = q && ARENA_ID_RE.test(q) ? q : data.balance.modes[MODE].arena;
   data.arena = await load(`../data/arenas/${id}.json`);
   restart();
   window.steelMenCrew = { ...(window.steelMenCrew ?? {}), defenseSim: () => sim, defenseCheck: startCheck };
@@ -462,7 +507,7 @@ async function main() {
 
 /** The C48 check (button, ?check=c48, console); one at a time */
 async function startCheck() {
-  if (checkBtn.disabled) return null;
+  if (checkBtn.disabled || MODE === 'hunter') return null;   // [C105] the C48 check needs the building
   checkBtn.disabled = true;
   try {
     return await runChecks();

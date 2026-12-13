@@ -7,7 +7,7 @@
 // Animation is procedural and visual only: idle (breath, glance, arm sway, pack pulse) and run (stride, knees, arm swing, lean,
 // bob); per member phase from its index (CREW_ANIM.phaseStep) – no Math.random, no Date.now / performance.now, tick() allocates
 // nothing. The GLB crew has no death / lying pose (Crew just removes the squad), so there is none here either.
-//   const m = createProcCrewMember('Z', '#3a5ccc', i);   // null when the race has no procedural crew / models are off
+//   const m = createProcCrewMember('venus', '#3a5ccc', i);   // null when the race has no procedural crew / models are off
 //   m.setMotion(speed);   // units/s; ≥ PROC_CREW.motion.moveEpsilon → run (stride rate from speed), else idle
 //   m.play('idle' | 'run');  // alternative: forces the state (run at the reference speed) until the next setMotion
 //   m.enableBatching();   // after the member is in the scene

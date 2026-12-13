@@ -15,6 +15,7 @@ export const KEYBINDINGS = Object.freeze({
   ability1: Object.freeze(['KeyQ']),
   ability2: Object.freeze(['KeyE']),
   ability3: Object.freeze(['KeyF']),
+  shieldBash: Object.freeze([]),                // [C108] bash with the physical shield arm: no default key (Settings)
   energyBalanced: Object.freeze(['Digit1']),   // [C4] reactor energy presets
   energyAttack: Object.freeze(['Digit2']),
   energyDefense: Object.freeze(['Digit3']),

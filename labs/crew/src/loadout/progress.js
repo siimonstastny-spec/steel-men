@@ -4,7 +4,7 @@
 // the same in tests and, later, on a server.
 //
 //   updateProgress((p) => ensureStarted(p, catalog));                      // first run: credits, owned parts, active loadout
-//   updateProgress((p) => buyPart(p, catalog, 'TankCannon.arm', 'X'));     // -> { ok, code, price }
+//   updateProgress((p) => buyPart(p, catalog, 'TankCannon.arm', 'earth')); // -> { ok, code, price }
 //   updateProgress((p) => mountPart(p, catalog, 'armL', 'TankCannon.arm'));
 //   updateProgress((p) => addRoundCredits(p, credits.net));                // [C22] credits of a Solo / Multiplayer round
 // [C90] The old missions (beginMission / applyMissionResult) and the player tier are gone: parts are bought by pilot level only.

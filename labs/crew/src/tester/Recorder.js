@@ -29,9 +29,9 @@ const MS = 1000;
 const STAT_KEYS = Object.freeze(['shots', 'hits', 'kills', 'damageTaken', 'damageDealt', 'partsDestroyed', 'targetsDestroyed',
   'deaths', 'monsterKills', 'bossKills', 'monsterDamage']);
 
-/** Game mode label of the shared format (Crew: arena | teams | defense | mission) */
+/** Game mode label of the shared format (Crew: arena | teams | defense | hunter | mission) */
 export function testerMode(match) {
-  if (match.coop) return TESTER_MODE.DEFENSE;
+  if (match.coop) return match.hunter === true ? TESTER_MODE.HUNTER : TESTER_MODE.DEFENSE;   // [C105] Monster Hunter
   if (match.goalKills > 0 && !match.teamMatch) return TESTER_MODE.MISSION;
   return match.teamMatch && !match.ffa ? TESTER_MODE.TEAMS : TESTER_MODE.ARENA;
 }
@@ -157,7 +157,7 @@ export class Recorder {
         ? { version: TESTER.replayVersion, kind: this.kind, local: this.local, note: 'client: own inputs only, no replay' }
         : { version: TESTER.replayVersion, kind: this.kind, seed: sim.seed, matchSeed: sim.matchSeed,   // [C85 fix] bot slot sets
           local: this.local, tickRate: sim.hz, match,
-          patch: balancePatchFor(ctx.balance, match), defense: match.coop === true, humans: this.humanList,
+          patch: balancePatchFor(ctx.balance, match), defense: match.coop === true, hunter: match.hunter === true, humans: this.humanList,
           controlsStart: hostControls, hashEvery: TESTER.hashTicks },
     };
     this.mode = mode;

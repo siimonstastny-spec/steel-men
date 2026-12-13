@@ -405,8 +405,8 @@ function runLobbySizeTest(withContinue) {
   const pid = (i) => `peer${i}`.padEnd(20, 'x');
   const nick = 'Ž'.repeat(PROFILE.nicknameMaxLength);
   const seats = TEAMS.map((_, team) => (team % 2 === 0
-    ? { team, controller: 'human', playerId: pid(team), nickname: nick, race: 'X', color: '#3a5ccc', ready: true, open: true, alliance: team % 4 }
-    : { team, controller: 'ai', playerId: null, nickname: '', race: 'Y', color: '#c8302c', ready: true, open: true, alliance: team % 4,
+    ? { team, controller: 'human', playerId: pid(team), nickname: nick, race: 'earth', color: '#3a5ccc', ready: true, open: true, alliance: team % 4 }
+    : { team, controller: 'ai', playerId: null, nickname: '', race: 'mars', color: '#c8302c', ready: true, open: true, alliance: team % 4,
       difficulty: 'normal', aiName: 'W'.repeat(AI_PLAYERS.nameMaxLength), avatar: 11 }));
   const settings = {
     map: 'Map8_01', fogOfWar: 'explored', victory: 'annihilation', energyCap: 1000, populationCap: 200, speed: 1, prebuild: 0,

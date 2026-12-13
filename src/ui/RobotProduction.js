@@ -14,7 +14,7 @@ import { HUD, ROBOT_PRODUCTION, HOLOGRAM, ARMS, BAY_CREW, SHIFT_BATCH, PART_SALE
 import { partIconUrl } from './IconRenderer.js';
 import { bayCrewCount } from '../game/BayCrew.js';
 import { weaponName } from './hudUtil.js';
-import { partStats, mechStatsFromLoadout, mechAssemblyStats } from '../data/Stats.js';
+import { partStats, mechStatsFromLoadout, mechAssemblyStats, raceName } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
 import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, partOptions, tierLockedParts, framePart, catalogSlot, armModel, stockKey } from '../game/PartStock.js';
 import { progressOf } from './ProductionQueue.js';
@@ -91,7 +91,10 @@ export class RobotProduction {
   }
 
   /** [UPR2e] Highlight id of a part cell: part:<slot>:<set> (slot as in the tabs: factory legs / torso / arm, mech slots in the bay) */
-  #partId(slot, p) { return uiId('part', `${slot}:${p.set}`); }
+  #partId(slot, p) { return uiId('part', `${slot}:${p.set}${p.fusionMaker ? `:${p.fusionMaker}` : ''}`); }
+
+  /** [V2R-W2a] Display name of a catalog entry / mech part: a fusion carries its maker, an original just the set */
+  #partName(p) { return p.fusionMaker ? t('part.fusionName', { set: p.set, maker: raceName(p.fusionMaker) }) : p.set; }
 
   /** [UPR2e] Ids of the parts a factory slot page offers (also the tier-locked ones, shown disabled) */
   #factoryPartIds(slot) {
@@ -119,7 +122,7 @@ export class RobotProduction {
   #partTip(p, slot) {
     const s = partStats(p.path, catalogSlot(slot), this.race);
     const weapons = (s.weapons ?? []).map((w) => weaponName(w.id)).join(', ');
-    return [`${t(`part.${slot}`)}: ${p.set}`, t('grid.cost', { ore: s.cost?.ore ?? 0, energy: s.cost?.energy ?? 0 }),
+    return [`${t(`part.${slot}`)}: ${this.#partName(p)}`, t('grid.cost', { ore: s.cost?.ore ?? 0, energy: s.cost?.energy ?? 0 }),
       t('grid.time', { time: +(s.buildTime ?? 0).toFixed(TIME_DECIMALS) }), `HP ${s.hp ?? '–'}`, weapons,
       t('parts.inStock', { n: this.stock.count(this.team, p.path) })].filter(Boolean).join('\n');
   }
@@ -140,14 +143,14 @@ export class RobotProduction {
     const slot = this.factorySlot;
     const full = this.queue.isFull(producer);
     const items = partOptions(this.catalog, slot, this.race, this.buildMenu.unlocks).map((p) => ({
-      id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, disabled: full,
+      id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p), disabled: full,
       tip: [this.#partTip(p, slot), t('grid.shiftBatch', { n: SHIFT_BATCH.count }), this.#fullTip(producer)].filter(Boolean).join('\n'),
       onClick: (e) => this.#queuePart(structure, slot, p, e?.shift),
     }));
     // [A15] parts of a research tier not open yet: shown disabled with the reason (Stats.tierLocked)
     for (const { entry: p, tier } of tierLockedParts(this.catalog, slot, this.race, this.buildMenu.unlocks)) {
       items.push({
-        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, disabled: true,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p), disabled: true,
         tip: [this.#partTip(p, slot), t('build.requiresTier', { tier })].filter(Boolean).join('\n'),
       });
     }
@@ -231,7 +234,7 @@ export class RobotProduction {
       const left = this.#available(slot, p.path); // arms: one in stock cannot go on both sides
       const model = this.#modelFor(p, slot);
       return {
-        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set, on: this.loadout[slot] === model,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p), on: this.loadout[slot] === model,
         disabled: left <= 0 && this.loadout[slot] !== model,
         tip: [this.#partTip(p, slot), left <= 0 && ARM_SLOTS.includes(slot) ? t('assembly.armOther') : ''].filter(Boolean).join('\n'),
         onClick: () => this.#choose(structure, slot, model),
@@ -267,7 +270,7 @@ export class RobotProduction {
     const preview = this.#previewLoadout();
     const rows = MECH_SLOTS.map((s) => {
       const chosen = this.catalog?.[s]?.find((p) => p.path === this.loadout[s]);
-      if (chosen) return { label: t(`part.${s}`), value: chosen.set };
+      if (chosen) return { label: t(`part.${s}`), value: this.#partName(chosen) };
       return this.#optional(s)
         ? { label: t(`part.${s}`), value: t('assembly.noArm') }
         : { label: t(`part.${s}`), value: t('assembly.frameMissing'), warn: true };
@@ -343,7 +346,7 @@ export class RobotProduction {
     for (const p of this.#stocked(slot)) {
       const model = this.#modelFor(p, slot); // arms from the shared stock, model of this side
       items.push({
-        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: p.set,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p),
         on: task?.type === 'swap' && task.slot === slot && task.path === model,
         disabled: locked || mounted?.stats.path === model,
         tip: [this.#partTip(p, slot), t(mounted ? 'service.swap.tip' : 'service.mount.tip')].join('\n'),
@@ -354,7 +357,7 @@ export class RobotProduction {
     for (const sl of MECH_SLOTS) {
       const p = mech.parts[sl];
       rows.push(p
-        ? { label: t(`part.${sl}`), value: `${p.set} ${Math.round((p.hp / p.maxHp) * PERCENT)} %`, warn: p.hp < p.maxHp }
+        ? { label: t(`part.${sl}`), value: `${this.#partName(p)} ${Math.round((p.hp / p.maxHp) * PERCENT)} %`, warn: p.hp < p.maxHp }
         : { label: t(`part.${sl}`), value: t('part.missing'), warn: true });
     }
     rows.push({ label: t('parts.stock'), value: this.stock.total(this.team) });

@@ -24,8 +24,8 @@
 // Off = no RearView at all.
 
 import * as THREE from 'three';
-import { clamp, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
-import { eyePosition } from '../sim/mech.js';
+import { approach, clamp, clampAngleAround, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
+import { eyePosition, twistLimit, lieOf } from '../sim/mech.js';   // [C109] twistLimit / lieOf: knocked down
 import { torsoToWorld } from '../sim/aim.js';
 import { EV, EV_FLAG, SURFACE } from '../sim/events.js';   // [C68] SURFACE: barrier flashes
 import { AUX_KIND } from '../sim/auxWeapons.js';   // [C85] slot weapon events
@@ -42,6 +42,10 @@ import { CockpitConsole } from './CockpitConsole.js';
 import { MapObjectModels, rectFromBox } from './assets/MapObjectModels.js';
 // [C28] big maps (data/arenas/<id>.json with `planet` + pieces / ground): planet look, ground, RTS buildings
 import { MapWorld, loadMapData } from './assets/MapWorld.js';
+import { WaterView } from './WaterView.js';   // [C106] water round an island
+import { resolveMapEnvironment } from './assets/mapLayout.js';   // [C106] the island's sun direction for the glint
+import { MAP_PLANETS, MAP_SETTINGS } from '../config.js';   // [C106]
+import { mapGraphics } from '../core/Graphics.js';   // [C106] water detail tier
 import { BunkerView } from './assets/BunkerView.js';   // [C68] team bunkers
 import { groundAt } from '../sim/barriers.js';   // [C68] wreck sparks on the bunker floor
 import { ArmsView } from './cockpit/ArmsView.js';
@@ -54,6 +58,7 @@ import { COCKPIT_ARMS, COCKPIT_MODELS, COCKPIT_TOP, COCKPIT_WEAPONS, COCKPIT_SHU
 // [C25] Defense mode: monsters, portals, the building; the lock marker on a monster; the overview while waiting to respawn
 import { DEFENSE_VIEW, DEFENSE_SCENE } from '../config.js';
 import { MonstersView } from './MonstersView.js';
+import { LeapMarkers } from './LeapMarkers.js';   // [C107] Monster Hunter landing circles
 import { DefenseSceneView } from './DefenseSceneView.js';
 // [C76] Defense building: structures, crystals, the build bar's hologram (BuildControl = the player's build side)
 import { StructuresView } from './StructuresView.js';
@@ -61,7 +66,7 @@ import { CrystalsView } from './CrystalsView.js';
 import { BuildControl, BuildPreview } from './BuildPreview.js';
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from '../sim/monsterRef.js';
 import { LOCK } from '../sim/lock.js';
-import { MONSTER_STATE } from '../sim/monsters.js';
+import { MONSTER_STATE, HUNT_HOOK } from '../sim/monsters.js';
 import { LensPass } from './LensPass.js';   // [C64] curved screen edges
 import { syncRearView } from './RearView.js';   // [C65] rear view (settings.controls.rearView; off = nothing exists)
 import { LENS } from '../config.js';    // [C64] src/config/lens.js
@@ -163,8 +168,19 @@ export class ArenaView {
     this.defenseScene = null;
     if (sim.world.defense && sim.monsters) {
       this.monsters = new MonstersView(this.scene, sim, { cfg: DEFENSE_VIEW, effects: this.effects, rng: this.rng });
-      this.defenseScene = new DefenseSceneView(this.scene, sim, { cfg: DEFENSE_SCENE, effects: this.effects, rng: this.rng });
+      // [C105] Monster Hunter: no building / portals (sim.core null) = no Defense scene (and so no flyover points)
+      this.defenseScene = sim.core
+        ? new DefenseSceneView(this.scene, sim, { cfg: DEFENSE_SCENE, effects: this.effects, rng: this.rng }) : null;
     }
+    // [C107] Monster Hunter (world.defense.hunter): landing circles of the leaping monsters
+    this.leapMarkers = this.monsters && sim.world.defense.hunter ? new LeapMarkers(this.scene, sim, effectScale) : null;
+    this.hunterView = this.leapMarkers ? sim.rules.defense.hunter.view : null;
+    this.splashColor = this.hunterView ? new THREE.Color(this.hunterView.splashColor) : null;
+    // [C109] knock-down (world.defense.pin; null = none): the own cockpit's lie blend 0..1 and the view's pin look
+    this.pin = this.leapMarkers ? (sim.world.defense.pin ?? null) : null;
+    this.pinView = this.pin ? (this.hunterView?.pin ?? null) : null;
+    this.pinLie = 0;
+    this.pinLieRad = 0;   // [C109 C111] the hold's cockpit tilt (lieOf: up to a tall head, down to a low one), kept for the blend out
     // [C79] the map's places (from its data) for the intro flyover and the first countdown's highlights
     this.introOn = false;
     this.mapPoints = null;
@@ -242,7 +258,9 @@ export class ArenaView {
     // enemy markers for the HUD, one per mech (index = mech index): on screen + in line of sight, CSS px
     // [C82] co-op: tag / tagX / tagY = the pilot name tag's anchor over an ally (updateNameplates; HudCombat shows a name
     // only where Arena set one: the other humans)
-    this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0, tag: false, tagX: 0, tagY: 0, tagDist: 0 }));
+    // [C109] pin / pinX / pinY = the "knocked down" icon's anchor over a downed ally (updatePinMarkers; HudDefense)
+    this.markers = sim.mechs.map(() => ({ on: false, x: 0, y: 0, dist: 0, pxPerM: 0, tag: false, tagX: 0, tagY: 0, tagDist: 0,
+      pin: false, pinX: 0, pinY: 0 }));
     // [C82 review] only mechs that carry a name (setNameplateMask: the other humans in co-op); none = no work at all
     this.nameplates = false;
     this.tagWanted = new Uint8Array(sim.mechs.length);
@@ -566,11 +584,29 @@ export class ArenaView {
     if (props?.length) data.arena.backdrop = [...(data.arena.backdrop ?? []), ...props.map((p) => ({ ...p, detail: 1, scripted: true }))];   // [C99] scripted: no culture check
     try {
       this.mapWorld = this.#createMapWorld(models, data, obstacles);
+      this.#createWater(data.arena);   // [C106] water round an island (shape circle)
       this.applyVariantLook();   // [C92] the map's look came in over the variant's
       this.bunkerView?.attachGround(this.mapWorld.ground?.materials() ?? []);   // [C68] the terrain opens over the sunken floor
     } catch (err) {
       console.error('[crew] big map not built (grey boxes stay)', err);
     }
+  }
+
+  /**
+   * [C106] An island arena (data shape "circle" + water): the water ring (WaterView, detail by GRAPHICS.map.water) and
+   * no grey outer walls (the sea is the edge; the simulation's walls stay far out in the water for the projectiles).
+   */
+  #createWater(arena) {
+    if (arena.shape !== 'circle' || !arena.water) return;
+    const look = resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena).look;
+    this.water = new WaterView({ water: arena.water, sunDir: look.sunDir, tier: mapGraphics().water });
+    this.scene.add(this.water.mesh);
+    // the walls follow the obstacles in the boxes (buildStatic): scaled away; the grey obstacle boxes stay until the
+    // map pieces are in (onPieces hides them)
+    _m.makeScale(0, 0, 0);
+    for (let i = this.sim.world.arena.obstacles.length; i < this.boxes.count; i++) this.boxes.setMatrixAt(i, _m);
+    this.boxes.instanceMatrix.needsUpdate = true;
+    this.boxes.computeBoundingSphere();
   }
 
   #createMapWorld(models, data, obstacles) {
@@ -616,6 +652,7 @@ export class ArenaView {
     this.landShake = 0; this.landTimer = 0;   // [C86] own landing dip (m, s left)
     this.recoil = 0;
     this.deathTime = 0;
+    this.pinLie = 0; this.pinLieRad = 0;   // [C109]
     this.losTimer = 0;
     this.markerLos.fill(0);
     this.ownFxPend.fill(0);    // [C88 QA]
@@ -632,6 +669,7 @@ export class ArenaView {
     this.arms.reset();
     this.prevYaw = NaN;
     this.monsters?.reset();      // [C25]
+    this.leapMarkers?.reset();   // [C107]
     this.defenseScene?.reset();
     this.structures?.reset();    // [C76]
     this.crystals?.reset();
@@ -718,7 +756,8 @@ export class ArenaView {
     this.aircraft?.update(dt, alpha, frozen, this.camera);   // [C97]
     if (this.monsters) {
       this.monsters.update(dt, alpha, this.camera, frozen);   // [C103] no lens in the flyover (#lensOn)
-      this.defenseScene.update(dt, frozen);
+      this.defenseScene?.update(dt, frozen);   // [C105] none in Monster Hunter
+      this.leapMarkers?.update(dt, frozen);    // [C107]
     }
     this.buildControl?.clearAim();
     this.buildPreview?.update(alpha);
@@ -961,7 +1000,8 @@ export class ArenaView {
   /** [C25] Defense events: monsters / portals / building react; strikes on (or near) the own mech jolt the cockpit */
   onDefenseEvent(e, me) {
     this.monsters.onEvent(e);
-    this.defenseScene.onEvent(e);
+    this.leapMarkers?.onEvent(e);    // [C107]
+    this.defenseScene?.onEvent(e);   // [C105] none in Monster Hunter
     this.structures?.onEvent(e);     // [C76]
     this.crystals?.onEvent(e);
     this.buildControl?.onEvent(e);
@@ -982,15 +1022,44 @@ export class ArenaView {
           near = (p.x - m.x) * (p.x - m.x) + (p.z - m.z) * (p.z - m.z) <= reach * reach;
           this.effects.smoke(m.x, 0.5, m.z, DEFENSE_VIEW.slamDust, DEFENSE_VIEW.slamDustSize);
         }
-        if (near || e.b === me) this.shakeTimer = this.cfg.view.shakeSeconds;
+        // [C109] a bite while holding the own mech (v & HUNT_HOOK.HOLD, every bitePeriod): a shorter jolt (biteShakeShare)
+        const hold = e.b === me && this.pinView && (Math.round(e.v) & HUNT_HOOK.HOLD) !== 0;
+        if (hold) this.shakeTimer = Math.max(this.shakeTimer, this.cfg.view.shakeSeconds * this.pinView.biteShakeShare);
+        else if (near || e.b === me) this.shakeTimer = this.cfg.view.shakeSeconds;
         break;
       }
       case EV.MONSTER_BLOCKED:
         this.effects.burst(e.x, e.y, e.z, fx.sparksPerShield);
         if (e.a === me) { this.shakeTimer = this.cfg.view.shakeSeconds * DEFENSE_VIEW.blockedShakeShare; this.arms.onHit(); }
         break;
+      case EV.MONSTER_LAND: this.onMonsterLand(e); break;   // [C107]
       default: break;
     }
+  }
+
+  /**
+   * [C107] A Monster Hunter monster landed from a leap (e: x, z, c = radius, v = 1 in the shallow water): dust on the sand
+   * or a splash in the shallows (x the effect density), the cockpit shakes by the distance - full at the centre, none at
+   * radius x landShakeRadiusShare (the existing shake, ARENA_VIEW.shakeSeconds x the share; a stronger one stays)
+   */
+  onMonsterLand(e) {
+    const hv = this.hunterView;
+    if (!hv) return;
+    const m = this.sim.monsters.list[e.a];
+    const t = m ? this.sim.world.defense.types[m.type] : null;
+    const size = t ? Math.max(1, m.height / DEFENSE_VIEW.fxRefHeight) : 1;   // [C115] its real height (by the wave)
+    if (e.v === 1) {
+      this.effects.splat(e.x, hv.fxHeight, e.z, hv.landSplash, this.splashColor, size);
+    } else this.effects.smoke(e.x, hv.fxHeight, e.z, hv.landDust, hv.landDustSize * size);
+    this.effects.burst(e.x, hv.fxHeight, e.z, hv.landSparks);
+    const p = this.sim.player;
+    if (!p || !p.alive) return;
+    const far = Math.max(1e-3, e.c * hv.landShakeRadiusShare);
+    const dx = p.x - e.x, dz = p.z - e.z;
+    const k = 1 - Math.sqrt(dx * dx + dz * dz) / far;
+    if (k <= 0) return;
+    const s = this.cfg.view.shakeSeconds * k;
+    if (s > this.shakeTimer) this.shakeTimer = s;
   }
 
   /**
@@ -1165,6 +1234,31 @@ export class ArenaView {
     }
   }
 
+  /**
+   * [C109] Anchors of the "knocked down" icon over the other living allies lying under a monster (markers[i].pin /
+   * pinX / pinY, CSS px): the view's pin.iconAboveM over the mech's top, on screen (through the lens curve); no line of
+   * sight test (the icon calls for help through walls). Never over the own mech nor from the solo building overview.
+   */
+  updatePinMarkers(alpha) {
+    const sim = this.sim;
+    const cam = this.camera;
+    const above = sim.rules.mech.height + (this.pinView?.iconAboveM ?? 0);
+    const team = sim.player.team;
+    for (let i = 0; i < sim.mechs.length; i++) {
+      const mk = this.markers[i];
+      const m = sim.mechs[i];
+      mk.pin = false;
+      if (this.overview || i === sim.playerIndex || !m.alive || !(m.downed > 0) || m.team !== team) continue;
+      const x = lerp(m.prevX, m.x, alpha);
+      const z = lerp(m.prevZ, m.z, alpha);
+      _v.set(x, above + groundAt(sim.world.arena, x, z), z).project(cam);
+      if (_v.z > 1 || !this.#lensProject(_v)) continue;   // behind the camera
+      mk.pin = true;
+      mk.pinX = (_v.x + 1) * 0.5 * this.width;
+      mk.pinY = (1 - _v.y) * 0.5 * this.height;
+    }
+  }
+
   /** [C25] The locked monster's bracket (markers[monsterMarkerIndex]): projected aim point while the lock holds */
   updateMonsterMarker(alpha) {
     const mk = this.markers[this.monsterMarkerIndex];
@@ -1226,10 +1320,24 @@ export class ArenaView {
     // own mech at the present like the predicted legs: last tick's displacement carried on (no jitter at walls)
     const x = frozen ? p.x : p.x + (p.x - p.prevX) * alpha;
     const z = frozen ? p.z : p.z + (p.z - p.prevZ) * alpha;
-    const torsoYaw = aim.torsoYaw;
+    // [C109] own mech knocked down (Monster Hunter): the cockpit tilts by lieOf (C111: up to a tall head, down to a low
+    // one - monsters.js holdPose; smoothstep over the view's
+    // lieBlendSeconds; the simulation adds the same lie to the aim pitch), the torso stays within twistLimit of the legs
+    // (a safety net only: PlayerController clamps its predicted aim the same way)
+    const pin = this.pin;
+    const downed = !!pin && p.alive && p.downed > 0;
+    if (pin && !frozen) {
+      const bs = this.pinView?.lieBlendSeconds ?? 0;
+      this.pinLie = bs > 0 ? approach(this.pinLie, downed ? 1 : 0, dt / bs) : (downed ? 1 : 0);
+    }
+    const lieK = this.pinLie * this.pinLie * (3 - 2 * this.pinLie);
+    if (downed) this.pinLieRad = lieOf(this.sim, p);   // [C109 C111] the type's tilt (mech.pinLie; the sim adds the same)
+    const aimPitch = pin ? aim.pitch + this.pinLieRad * lieK : aim.pitch;
+    const torsoYaw = downed ? clampAngleAround(aim.torsoYaw, p.legYaw, twistLimit(this.sim, p)) : aim.torsoYaw;
     eyePosition(x, z, torsoYaw, this.cfg.mech, _eye, this.sim.world.arena);   // [C68] eye on the bunker floor / ramp
     _eye.y += this.liftOffset(p, frozen ? 0 : alpha);   // [C67] own lift ride: the eye rises with the platform
     _eye.y += frozen ? p.alt : lerp(p.prevAlt, p.alt, alpha);   // [C86] jetpack / hop / a roof: the eye rises with the mech
+    if (lieK > 0) _eye.y -= (this.pinView?.eyeDropM ?? 0) * lieK;   // [C109] lying: the eye sinks with the body
     // [C86] own landing: a short dip of the cockpit, x the walk bob setting (the camera motion setting)
     let landDip = 0;
     if (this.landTimer > 0) {
@@ -1296,10 +1404,10 @@ export class ArenaView {
       const animated = this.arms.animated === true;
       if (animated) {
         const share = this.controls.cabinMotion ?? COCKPIT_ARMS.anim.cabinMotion;
-        this.arms.pose(dt, alpha, p, frozen, _eye, torsoYaw, aim.pitch, clamp(share, 0, 1) * gyroDamp, cab);
+        this.arms.pose(dt, alpha, p, frozen, _eye, torsoYaw, aimPitch, clamp(share, 0, 1) * gyroDamp, cab);
       } else { cab.x = 0; cab.y = 0; cab.z = 0; }
       this.camera.position.set(_eye.x + sx + cab.x, _eye.y + this.bobY + sy - dropY + cab.y, _eye.z + sz + cab.z);
-      this.camera.rotation.set(aim.pitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
+      this.camera.rotation.set(aimPitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
       if (animated) this.camera.quaternion.premultiply(cab.q);
       this.frame.setBob(this.bobY, v.bobFrameFactor);
       this.camera.updateMatrixWorld();
@@ -1314,7 +1422,7 @@ export class ArenaView {
       const re = this.rearEye;
       re.x = _eye.x; re.y = _eye.y; re.z = _eye.z; re.yaw = torsoYaw; re.set = true;
       this.rear?.pose(_eye.x, _eye.y, _eye.z, torsoYaw);
-      this.updateArms(dt, p, x, z, torsoYaw, aim.pitch);
+      this.updateArms(dt, p, x, z, torsoYaw, aimPitch);
     }
 
     this.targets.update(dt, alpha);
@@ -1329,10 +1437,11 @@ export class ArenaView {
       // (MonstersView: camera null = all monsters, full detail). Next step: MonstersView takes both cameras.
       // [C103] with the lens: cull against the overscan view (the curved screen's edges show more than the camera)
       this.monsters.update(dt, alpha, this.rear?.shown ? null : this.#cullCamera(), frozen);
-      this.defenseScene.update(dt, frozen);
+      this.defenseScene?.update(dt, frozen);   // [C105] none in Monster Hunter
+      this.leapMarkers?.update(dt, frozen);    // [C107]
     }
     if (this.buildControl) {   // [C76] hologram / context target from the own eye (not as a spectator or from the overview)
-      if (this.spectate < 0 && !this.overview) this.buildControl.aim(_eye.x, _eye.y, _eye.z, torsoYaw, aim.pitch);
+      if (this.spectate < 0 && !this.overview) this.buildControl.aim(_eye.x, _eye.y, _eye.z, torsoYaw, aimPitch);
       else this.buildControl.clearAim();
       this.buildPreview.update(alpha);
     }
@@ -1347,6 +1456,7 @@ export class ArenaView {
     if (this.spectate >= 0 || this.overview) { for (const mk of this.markers) mk.on = false; this.#clearVehicleMarkers(); }
     else { this.updateMarkers(dt, alpha); this.updateVehicleMarkers(dt, alpha); }   // [C95] vehicle brackets
     if (this.nameplates) this.updateNameplates(dt, alpha);   // [C82] co-op name tags (spectating too)
+    if (this.pin) this.updatePinMarkers(alpha);   // [C109] knocked-down allies
     if (this.console.visible) {   // [C32] mask console's missile lights (ready missiles, else weapon arms ready)
       this.console.setMissiles(missileReadout(this.sim.player, this.missiles).ready);
     }
@@ -1446,6 +1556,13 @@ export class ArenaView {
       arms.setRaise(arm.mount.index, recent ? 1 : (arm.raise ?? 0));
       const ws = arm.weapon.windupSeconds;
       if (ws > 0 && arm.swingTimer >= 0) arms.setWindup(arm.mount.index, 1 - arm.swingTimer / ws);
+    }
+    // [C108] a raised arm shield: the grey ArmsView lifts that arm into its front (aiming) pose with the raise; AnimArms
+    // ignores setRaise and poses the shield itself from mech.shieldUp (data/animation.json shield.procedural.cockpit)
+    if (p.def.hasShieldRaise && p.shieldUp) {
+      for (let i = 0; i < mounts.length && i < arms.arms.length; i++) {
+        if (mounts[i].shieldRaise && p.shieldUp[i] > 0) arms.setRaise(i, p.shieldUp[i]);
+      }
     }
     arms.update(dt, this.armMotion);
     this.#ownShotFx();   // [C88 QA] after the pose: the flash at the barrel of this frame
@@ -1684,9 +1801,13 @@ export class ArenaView {
     this.bunkerView = null;
     this.mapWorld?.dispose();   // [C28] also gives the renderer its shadow settings back
     this.mapWorld = null;
+    this.water?.dispose();      // [C106]
+    this.water = null;
     this.targets.dispose();
     this.mechs.dispose();
     this.monsters?.dispose();      // [C25] before the effects they feed
+    this.leapMarkers?.dispose();   // [C107]
+    this.leapMarkers = null;
     this.defenseScene?.dispose();
     this.mapMarkers?.dispose();    // [C79]
     this.mapMarkers = null;

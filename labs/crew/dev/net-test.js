@@ -14,6 +14,7 @@
 import { HostSession, ClientSession, createInterpState, Lobby, createTransport, LoopbackHub, planMatch,
   readStartPayload, startPayload, dataFingerprint, matchFromStart, CONTROL } from '../src/net/index.js';
 import { NetMirror } from '../src/net/NetMirror.js';
+import { MONSTER_STATE } from '../src/sim/monsters.js';   // [C107] hunter codec (leap state)
 import { ClientPredictor } from '../src/net/ClientPredictor.js';
 import { cleanNetLoadout, acceptLoadout, loadoutBalance, startBalance, netMechId, ffaPlayerRange, maxTeamSize,
   arenaChoiceLimits, soloMaxEnemies, cleanNetPilot, acceptPilot, showsDifficulty } from '../src/net/matchSetup.js';   // [C29a] limits of a map choice, [C16] pilots, [C45]
@@ -40,7 +41,7 @@ import { createBrain } from '../src/ai/MechBrain.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, yawOf } from '../src/sim/math.js';
 import { EV } from '../src/sim/events.js';
-import { portalCount } from '../src/sim/defense.js';   // [C24] portals open at wave 1
+import { portalCount, huntWaveType, huntScale, huntLeapScale } from '../src/sim/defense.js';   // [C24] portals open at wave 1, [C115]
 import { mirrorDefenseLift } from '../src/sim/defenseLift.js';   // [C75] lift of the defenders' bunker
 import { clearCommand } from '../src/sim/mech.js';
 import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_RULES, ARENA_SPAWN } from '../src/config.js';
@@ -60,6 +61,13 @@ const ARM_TEST = Object.freeze({ ticks: 150, holdFrom: 10, holdTo: 30, taps: [20
 const RAISE_TICK_EPS = 1e-6;     // as mech.js RAISE_SNAP: a raise of exactly n ticks reaches 1 on tick n
 // [C54] magazine refill: both triggers held over [holdFrom, holdTo), then idle (the refill runs) until ticks
 const REFILL_TEST = Object.freeze({ ticks: 240, holdFrom: 10, holdTo: 25 });
+const C107_LEAP_STATE = MONSTER_STATE.LEAP;   // [C107] the hunter codec check: a monster faked into a leap
+const C107_NET_Y = 4.37;                       // m above the ground (i16 x monsterPosScale)
+const C107_NET_TIMER = 0.5;                    // s left of its leap
+const C109_NET_DOWNED = 1.234;                 // [C109] s the faked knock-down has lasted (u16 x timeScale)
+const C109_NET_SHARE = 0.5;                    // ... share of the release damage dealt (u8 x pinProgressSteps)
+const C109_PRED_TICKS = 30;                    // predictor ticks of the downed body check
+const C109_TWIST_TRY = 1;                      // rad the aim command tries off the legs (limit pin.twist)
 // [C60] service: the service button held over [pressFrom, pressTo) while the mech pushes forward and fires, until ticks
 const SERVICE_TEST = Object.freeze({ ticks: 150, pressFrom: 10, pressTo: 14 });
 // [C74] Defense bandwidth with the build part: crystals lying in a fight (worst case), the limit (coordinator: ~11 KB/s)
@@ -208,6 +216,8 @@ function compareSnapshot(sim, snap, label) {
     for (let k = 0; k < m.partHp.length; k++) if (!near(Math.max(0, m.partHp[k]), d.partHp[k], 0.051)) errs.push(`mech ${i} part ${k}`);
     if (d.armShieldCount !== m.armShieldHp.length) errs.push(`mech ${i} arm shield count`);
     for (let k = 0; k < m.armShieldHp.length; k++) if (!near(Math.max(0, m.armShieldHp[k]), d.armShieldHp[k], 0.051)) errs.push(`mech ${i} arm shield ${k}`);
+    // [C108] v24: shield raise per mount (u8)
+    for (let k = 0; k < m.armShieldHp.length; k++) if (!near(m.shieldUp[k], d.shieldUp[k], 0.5 / NET_QUANT.shieldRaiseSteps + 1e-9)) errs.push(`mech ${i} shield raise ${k}`);
     for (let k = 0; k < m.arms.length; k++) {
       const a = m.arms[k], b = d.arms[k];
       if (a.ammo !== b.ammo || a.alive !== b.alive || !near(a.reloadTimer, b.reloadTimer, 0.0006)) errs.push(`mech ${i} arm ${k}`);
@@ -246,6 +256,55 @@ function compareSnapshot(sim, snap, label) {
     }
   }
   check(errs.length === 0, label, errs.length ? errs.slice(0, 4).join(', ') : `${snap.mechCount} mechs, ${snap.projCount} projectiles, ${snap.eventCount} events`);
+}
+
+/**
+ * [C108] protocol v24: the command flag shieldBash travels (bit 9), the shield raise of every mount travels in the
+ * snapshot (u8) and NetMirror gives the mirrored mech shieldUp / shieldRaise (others' looks, the own HUD)
+ */
+function testShieldCodec() {
+  // [C109] the version moved on to 25 (knock-down): v24's fields stay
+  check(NET_QUANT.version >= 24 && NET_QUANT.commandFlags.indexOf('shieldBash') === 9 && NET_QUANT.commandFlags.length <= 16,
+    'C108: protocol v24+, command flag shieldBash = bit 9 (u16 flags)', `v${NET_QUANT.version}, ${NET_QUANT.commandFlags.length} flags`);
+  const c = createNetCommand();
+  clearCommand(c);
+  c.shieldBash = true;
+  const q = copyCommand(c, createNetCommand());
+  check(q.shieldBash === true && copyCommand({ ...c, shieldBash: 'yes' }, createNetCommand()).shieldBash === false,
+    'C108: copyCommand carries shieldBash (true only for true)');
+  const host = makeHost({ lobby: lobbyOf([1, 1], { 5: 'c1' }), hostId: 'h' });
+  for (let i = 0; i < 3; i++) host.update(host.dt);
+  const m0 = host.sim.mechs[0], m1 = host.sim.mechs[1];
+  const set = [0.37, 1, 0, 0.5];
+  m0.shieldUp[0] = set[0]; m0.shieldUp[1] = set[1]; m1.shieldUp[0] = set[2]; m1.shieldUp[1] = set[3];
+  const v = host.encodeFor('c1') ?? (host.update(host.dt), host.encodeFor('c1'));
+  m0.shieldUp[0] = set[0]; m0.shieldUp[1] = set[1]; m1.shieldUp[0] = set[2]; m1.shieldUp[1] = set[3];   // (a step may lower them)
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap);
+  const tol = 0.5 / NET_QUANT.shieldRaiseSteps + 1e-9;
+  const errs = [];
+  if (!ok) errs.push('decode');
+  else {
+    for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) {
+      const want = host.sim.mechs[i].shieldUp[k];
+      if (!near(snap.mechs[i].shieldUp[k], want, tol)) errs.push(`mech ${i} mount ${k}: ${snap.mechs[i].shieldUp[k]} vs ${want}`);
+    }
+  }
+  check(errs.length === 0, 'C108: shield raise per mount round trips (u8)', errs.join(', ') || `${v?.byteLength} B`);
+  host.dispose();
+  // the mirror over a loopback match: mech 0 (a bot without a raisable shield: stepShieldRaise leaves its values alone)
+  // shows a raised mount 1 on the host every frame; the client's mirror copies it and sets shieldRaise = the highest
+  let mirrorOk = false, why = '';
+  try {
+    const t = teamMatch({ seconds: 1, seed: 'shield-mirror',
+      onFrame: (h) => { const hm = h.sim.mechs[0]; hm.shieldUp[0] = 0.25; hm.shieldUp[1] = 1; } });
+    const mv = t.mirror.sim.mechs[0];
+    mirrorOk = near(mv.shieldUp[0], 0.25, tol) && near(mv.shieldUp[1], 1, tol) && near(mv.shieldRaise, 1, tol);
+    why = `mirror mech 0: ${mv.shieldUp[0].toFixed(3)} / ${mv.shieldUp[1].toFixed(3)}, raise ${mv.shieldRaise.toFixed(3)}`;
+    t.client.dispose(); t.host.dispose();
+  } catch (e) { why = String(e?.message ?? e); }
+  check(mirrorOk, 'C108: NetMirror takes the shield raise (shieldUp per mount, shieldRaise = the highest)', why);
 }
 
 function testSnapshotCodec() {
@@ -1205,10 +1264,12 @@ function testDefenseCodec() {
     if (active > peak) {
       if (!host.encodeFor('c1')) continue;
       // [C74] the build part (points, structures, crystals) is measured on its own below: here monsters only
-      const st74 = host.sim.structures;
-      host.sim.structures = null;
+      // [C105 QA] the build part is written whenever sim.crystals exists (Monster Hunter: points without structures):
+      // taking it out means both pools (in Defense they exist only together, so the real snapshot is the same as before)
+      const st74 = host.sim.structures, cr74 = host.sim.crystals;
+      host.sim.structures = null; host.sim.crystals = null;
       host.encodeFor('c1');
-      host.sim.structures = st74;
+      host.sim.structures = st74; host.sim.crystals = cr74;
       const withDef = host.writer.pos;   // exact length (the finished view is padded)
       const def = host.sim.defense;
       host.sim.defense = null;   // the same snapshot without the Defense section: the section's own size
@@ -1267,14 +1328,14 @@ function testDefenseCodec() {
   // [C78] protocol v18: the other mechs' round stats block (same tick, statsDue forced by a decided round; no build part)
   const sim78 = host.sim;
   for (let k = 0; k < 2 * HZ && statsDue(sim78); k++) host.step();
-  const st78 = sim78.structures, wt78 = sim78.winnerTeam;
-  sim78.structures = null;
+  const st78 = sim78.structures, cr78 = sim78.crystals, wt78 = sim78.winnerTeam;
+  sim78.structures = null; sim78.crystals = null;   // [C105 QA] no build part = no crystals pool either (see above)
   host.encodeFor('c1');
   const ownStatsLen = host.writer.pos;
   sim78.winnerTeam = 0;
   host.encodeFor('c1');
   const allStatsLen = host.writer.pos;
-  sim78.winnerTeam = wt78; sim78.structures = st78;
+  sim78.winnerTeam = wt78; sim78.structures = st78; sim78.crystals = cr78;
   const statsBlock = allStatsLen - ownStatsLen;
   const others = sim78.mechs.length - 1;
   check(statsBlock === others * DEF_STATS_BYTES, `C78 (protocol v18): the others' round stats block = ${DEF_STATS_BYTES} B per other mech`,
@@ -1299,10 +1360,10 @@ function testDefenseCodec() {
     for (let k = 0; k < 2 * HZ && crystalsDue(sim) !== due; k++) host.step();
     if (!host.encodeFor('c1')) return -1;
     const all = host.writer.pos;
-    const st = sim.structures;
-    sim.structures = null;
+    const st = sim.structures, cr = sim.crystals;
+    sim.structures = null; sim.crystals = null;   // [C105 QA] no build part = no crystals pool either (see above)
     host.encodeFor('c1');
-    sim.structures = st;
+    sim.structures = st; sim.crystals = cr;
     return all - host.writer.pos;
   };
   for (let k = sim.crystals.active; k < DEF_BAND.crystals; k++) dropCrystal(sim, -60 + k * 1.5, -40, 2);
@@ -1314,6 +1375,216 @@ function testDefenseCodec() {
     + ` ${CRYSTAL_SNAP_SECONDS} s = ${kb(buildRate)}; Defense total ${kb(total)} per client</span>`);
   check(plain > 0 && withCrystals > plain && total <= DEF_BAND.totalKB * 1024,
     `C74: Defense with 40 monsters + ${DEF_BAND.crystals} crystals (build part) fits in ~${DEF_BAND.totalKB} KB/s per client`, kb(total));
+  host.dispose();
+}
+
+/**
+ * [C105] Monster Hunter over the unchanged wire (protocol stays): no building (placeholder bytes), no structures (build
+ * part with points only). The snapshot of a hunt with a living monster decodes to the host's wave / monster / own points,
+ * and a NetMirror of the hunter match builds (no building) and takes the snapshot's points / upgrades.
+ */
+function testHunterCodec() {
+  const H = data.hunter;
+  const B = { ...data.balance, defense: { ...H, waves: { ...H.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
+  const A = data.hunterArena;
+  const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
+  const plan = planMatch(B, A, lobby, 'h');
+  check(plan.ok && plan.match.hunter === true && plan.match.coop && plan.mechs.length === 2,
+    'C105: Monster Hunter lobby plans a co-op hunter match', plan.ok ? `${plan.mechs.length} mechs` : plan.error);
+  if (!plan.ok) return;
+  const host = new HostSession({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'hunt-codec',
+    mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
+  for (let i = 0; i < maxTicks && !(sim.defense.alive > 0 && sim.defense.wave >= 1); i++) host.update(host.dt);
+  for (let i = 0; i < HZ && sim.defense.alive > 0; i++) host.update(host.dt);   // the monster on its way
+  if (!host.encodeFor('c1')) host.update(host.dt);
+  const me = host.clients.get('c1')?.mechIndex ?? 1;
+  sim.defense.points[me] = 42;
+  const v = host.encodeFor('c1');
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap);
+  const d = snap.defense;
+  const errs = [];
+  if (!ok || !d.present) errs.push('no defense section');
+  else {
+    if (d.wave !== sim.defense.wave || d.alive !== sim.defense.alive || d.killedTotal !== sim.defense.killedTotal) errs.push('wave state');
+    for (let i = 0; i < sim.monsters.list.length; i++) {
+      const a = sim.monsters.list[i], q = d.monsters[i];
+      if (a.active !== q.active || (a.active && (a.id !== q.id || a.type !== q.type))) { errs.push(`monster slot ${i}`); break; }
+    }
+    if (!d.build.present || d.build.ownIndex !== me || !near(d.build.points, 42, 0.006)) errs.push('own points');
+  }
+  check(errs.length === 0 && sim.core === null && sim.defense.alive > 0,
+    'C105: hunter snapshot (no building, no structures) = host wave, monster, own points',
+    errs.length ? errs.join(', ') : `wave ${d.wave}, ${sim.defense.alive} monster alive, ${v.byteLength} B`);
+
+  // [C107] protocol v23: the hunt bit, the monster's height (a leap in the air) and its attack index round trip
+  const slot = sim.monsters.list.findIndex((x) => x.alive);
+  const hm = slot >= 0 ? sim.monsters.list[slot] : null;
+  const leapErrs = [];
+  if (!hm) leapErrs.push('no monster');
+  else {
+    const saved = { state: hm.state, y: hm.y, atk: hm.atk, timer: hm.timer };
+    hm.state = C107_LEAP_STATE; hm.y = C107_NET_Y; hm.atk = 1; hm.timer = C107_NET_TIMER;
+    const v3 = host.encodeFor('c1');   // encodes the state as it is (no step: the fake leap never runs)
+    const snap2 = createSnapshot();
+    const r2 = new PacketReader();
+    const ok2 = !!v3 && r2.attach(v3.slice().buffer) && decodeSnapshot(r2, snap2);
+    const q = ok2 ? snap2.defense.monsters[slot] : null;
+    if (!ok2 || !snap2.defense.present) leapErrs.push('no defense section');
+    else {
+      if (snap2.defense.hunt !== true) leapErrs.push('hunt bit');
+      if (!q || q.state !== C107_LEAP_STATE) leapErrs.push(`state ${q?.state}`);
+      if (!q || !near(q.y, C107_NET_Y, 1 / NET_QUANT.monsterPosScale)) leapErrs.push(`y ${q?.y}`);
+      if (!q || q.atk !== 1) leapErrs.push(`atk ${q?.atk}`);
+      const other = snap2.defense.monsters.find((x, i) => i !== slot && !x.active);
+      if (other && other.atk !== -1) leapErrs.push('empty slot attack');
+    }
+    hm.state = saved.state; hm.y = saved.y; hm.atk = saved.atk; hm.timer = saved.timer;
+  }
+  check(leapErrs.length === 0, 'C107: protocol v23 - hunt bit, monster height in a leap and its attack index round trip',
+    leapErrs.join(', ') || `y ${C107_NET_Y} m, atk 1`);
+  let mirrorOk = false, why = '';
+  try {
+    const mirror = new NetMirror({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, me, seed: 'hunt-codec' });
+    const ms = mirror.sim;
+    mirrorCrystals(ms, d.build);
+    mirrorUpgrades(ms, d.build, ms.mechs[me]);
+    mirrorOk = ms.core === null && !!ms.defense?.hunt && near(ms.defense.points[me], 42, 0.006)
+      && ms.upgrades?.unlocked === sim.upgrades.unlocked;
+    if (!mirrorOk) why = `core ${ms.core}, points ${ms.defense?.points?.[me]}, unlocked ${ms.upgrades?.unlocked}`;
+    mirror.dispose?.();
+  } catch (e) { why = `${e?.message ?? e}`; }
+  check(mirrorOk, 'C105: NetMirror of a hunter match (no building) takes the points / open upgrades', why);
+}
+
+/**
+ * [C109] protocol v25: Monster Hunter knock-down - per mech pinnedBy (u8 slot + 1), and while held downed (u16 ms) and the
+ * release progress (u8); the held monster's BITE_HOLD state (7) on the 3 state bits. The client prediction keeps a downed
+ * own mech standing with the torso within ±pin.twist and the cockpit lying back pin.lie (stepMechBody on the mirror world).
+ */
+function testPinCodec() {
+  check(NET_QUANT.version >= 25 && NET_QUANT.pinProgressSteps > 0, 'C109: protocol v25 (knock-down)', `v${NET_QUANT.version}`);
+  const H = data.hunter;
+  const B = { ...data.balance, defense: { ...H, waves: { ...H.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
+  const A = data.hunterArena;
+  const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
+  const plan = planMatch(B, A, lobby, 'h');
+  if (!plan.ok) { check(false, 'C109: hunter plan', plan.error); return; }
+  const host = new HostSession({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, createBrain, seed: 'pin-codec',
+    mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
+  for (let i = 0; i < maxTicks && !(sim.defense.alive > 0 && sim.defense.wave >= 1); i++) host.update(host.dt);
+  if (!host.encodeFor('c1')) host.update(host.dt);
+  const me = host.clients.get('c1')?.mechIndex ?? 1;
+  const slot = sim.monsters.list.findIndex((x) => x.alive);
+  const P = sim.world.defense.pin;
+  const errs = [];
+  if (slot < 0 || !P) errs.push(slot < 0 ? 'no monster' : 'no pin rules');
+  else {
+    const hm = sim.monsters.list[slot], o = sim.mechs[me];
+    const saved = { state: hm.state, strike: hm.strikeTarget, hp: hm.hp, pinHp: hm.pinHp, timer: hm.timer };
+    hm.state = MONSTER_STATE.BITE_HOLD; hm.strikeTarget = me; hm.pinHp = hm.hp; hm.timer = 0;
+    hm.hp -= P.releaseShare * hm.maxHp * C109_NET_SHARE;
+    o.downed = C109_NET_DOWNED; o.pinnedBy = slot;
+    const v = host.encodeFor('c1');   // the state as it is (no step)
+    const snap = createSnapshot();
+    const r = new PacketReader();
+    const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap);
+    const d = snap.defense;
+    if (!ok || !d.present) errs.push('no defense section');
+    else {
+      const q = d.mech[me];
+      if (q.pinnedBy !== slot) errs.push(`pinnedBy ${q.pinnedBy}`);
+      if (!near(q.downed, C109_NET_DOWNED, 0.5 / NET_QUANT.timeScale + 1e-9)) errs.push(`downed ${q.downed}`);
+      if (!near(q.pinProgress, C109_NET_SHARE, 0.5 / NET_QUANT.pinProgressSteps + 1e-9)) errs.push(`progress ${q.pinProgress}`);
+      for (let i = 0; i < sim.mechs.length; i++) {
+        if (i !== me && (d.mech[i].pinnedBy !== -1 || d.mech[i].downed !== 0)) errs.push(`mech ${i} not held`);
+      }
+      if (d.monsters[slot].state !== MONSTER_STATE.BITE_HOLD) errs.push(`state ${d.monsters[slot].state}`);
+    }
+    hm.state = saved.state; hm.strikeTarget = saved.strike; hm.hp = saved.hp; hm.pinHp = saved.pinHp; hm.timer = saved.timer;
+    o.downed = 0; o.pinnedBy = -1;
+  }
+  check(errs.length === 0, 'C109: knock-down round trips (pinnedBy, downed, release progress, BITE_HOLD state)',
+    errs.join(', ') || `${C109_NET_DOWNED} s, ${C109_NET_SHARE * 100} %`);
+
+  // the predictor: a downed own mech neither walks nor turns, its torso stops at ±pin.twist, the cockpit lies back
+  let predOk = false, why = '';
+  if (P) {
+    const pred = new ClientPredictor({ world: sim.world, rules: ARENA_RULES, mechs: sim.mechs, me });
+    const pm = pred.mech;
+    pm.downed = C109_NET_DOWNED; pm.pinnedBy = Math.max(0, slot);
+    pm.pinLie = P.lie;   // [C109 C111] set by reconcile from the snapshot (holdPose); no reconcile here: the standard tilt
+    const x0 = pm.x, z0 = pm.z, leg0 = pm.legYaw;
+    const c = createNetCommand();
+    clearCommand(c);
+    c.throttle = 1; c.turn = 1; c.strafe = 1; c.sprint = true; c.aimYaw = leg0 + C109_TWIST_TRY; c.aimPitch = 0;
+    for (let i = 0; i < C109_PRED_TICKS; i++) { pred.step(c, i + 1); pred.drainShots(() => {}); }
+    const moved = Math.hypot(pm.x - x0, pm.z - z0);
+    predOk = moved < 1e-9 && Math.abs(angleDiff(leg0, pm.legYaw)) < 1e-9 && Math.abs(pm.twist) <= P.twist + 1e-9
+      && pm.twist > 0 && pm.pitch > 0 && pm.pitch <= P.lie + 1e-9 && pm.downed > C109_NET_DOWNED;
+    why = `moved ${moved.toFixed(4)} m, twist ${pm.twist.toFixed(4)} / ${P.twist.toFixed(4)}, pitch ${pm.pitch.toFixed(4)} / lie ${P.lie.toFixed(4)}`;
+  }
+  check(predOk, 'C109: client prediction of a downed own mech (no walk / turn, torso ±pin.twist, lying back)', why);
+  host.dispose();
+}
+
+const C115_NET_CYCLES = 3;   // [C115] bag cycles compared host / client
+
+/**
+ * [C115] Random waves without a wire change (protocol stays v25): the client's NetMirror sim computes the wave bag from the
+ * round seed (the start payload's string seed, and the snapshots' uint32 roundSeed after a reset) exactly as the host; the
+ * host's wave monster = the bag's type, and its size = huntScale(type, wave) - what NetMirror gives a mirrored monster.
+ */
+function testHunterRandom() {
+  check(NET_QUANT.version === 26, 'C115 + FN1: protocol v26 (C115 no wire change; FN1 faction ids)', `v${NET_QUANT.version}`);
+  const B = { ...data.balance, defense: { ...data.hunter, waves: { ...data.hunter.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
+  const A = data.hunterArena;
+  const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
+  const plan = planMatch(B, A, lobby, 'h');
+  if (!plan.ok) { check(false, 'C115: hunter plan', plan.error); return; }
+  const seed = 'hunt-random';
+  const host = new HostSession({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, createBrain, seed,
+    mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
+  for (let i = 0; i < maxTicks && !(sim.defense.alive > 0 && sim.defense.wave >= 1); i++) host.update(host.dt);
+  const me = host.clients.get('c1')?.mechIndex ?? 1;
+  const errs = [];
+  let mirror = null;
+  try {
+    mirror = new NetMirror({ balance: B, arena: A, match: plan.match, rules: ARENA_RULES, me, seed });
+    const ms = mirror.sim;
+    const def = sim.world.defense, mdef = ms.world.defense;
+    const n = def.hunter.cycle;
+    if (def.hunter.pick !== 'bag' || !def.hunter.scale) errs.push('data: pick bag + scale expected');
+    const listOf = (s) => { const a = []; for (let w = 1; w <= C115_NET_CYCLES * n; w++) a.push(huntWaveType(s, w)); return a; };
+    const hostList = listOf(sim);
+    const clientList = listOf(ms);
+    if (hostList.some((x, i) => x !== clientList[i])) errs.push('bag host != client (start seed)');
+    mirror.reset(host.roundSeed);   // later rounds: the snapshots' uint32 round seed
+    if (listOf(ms).some((x, i) => x !== hostList[i])) errs.push('bag host != client (uint32 round seed)');
+    const h = sim.defense.hunt;
+    if (h.type !== hostList[sim.defense.wave - 1]) errs.push(`host wave ${sim.defense.wave} type ${h.type} not the bag's`);
+    const m = h.slot >= 0 ? sim.monsters.list[h.slot] : null;
+    if (!m || !m.active) errs.push('no host monster');
+    else {
+      const sc = huntScale(mdef, m.type, sim.defense.wave);   // NetMirror #applyMonsters: the snapshot's wave, the record's type
+      const t = mdef.types[m.type];
+      if (!near(sc, m.scale, 1e-12) || !near(t.height * sc, m.height, 1e-9) || !near(t.radius * sc, m.radius, 1e-9)) {
+        errs.push(`size host ${m.height.toFixed(3)} m vs client ${(t.height * sc).toFixed(3)} m`);
+      }
+      if (!near(huntLeapScale(mdef, sc), m.leapScale, 1e-12)) errs.push('leap scale');
+    }
+    if (ms.monsters.list.some((x) => x.scale !== 1)) errs.push('mirror pool not at scale 1 before any snapshot');
+  } catch (e) { errs.push(`${e?.message ?? e}`); }
+  mirror?.dispose?.();
+  check(errs.length === 0, 'C115: the client computes the host\'s wave bag (round seed) and the wave monster\'s size',
+    errs.join(', ') || `wave ${sim.defense.wave}: ${sim.world.defense.types[sim.defense.hunt.type]?.id}, ${sim.monsters.list[sim.defense.hunt.slot]?.height.toFixed(1)} m`);
   host.dispose();
 }
 
@@ -2448,6 +2719,8 @@ async function runOffline() {
   data.defense = await load('../data/defense.json');
   data.defArena = await load('../data/arenas/defense.json');
   data.forefield = await load('../data/arenas/forefield.json');   // [C75] the bunker lift
+  data.hunter = await load('../data/hunter.json');                // [C105] Monster Hunter
+  data.hunterArena = await load('../data/arenas/hunter_test.json');
   data.d7 = (await loadDistrict7()).arena;   // [C27] spawn zones
   // [C29a] every map of the network modes with a map choice (data/arenas/<id>.json)
   const mapIds = [...new Set(['duel', 'ffa'].flatMap((mode) => modeArenas(data.balance, mode)))];
@@ -2462,7 +2735,10 @@ async function runOffline() {
     data.startLoadout = (await load('../data/loadout.json')).start?.loadout ?? null;
   } catch (e) { console.error('workshop data', e); }
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
-    testDefenseSetup, testDefenseCodec, testDefenseLift,   // [C26], [C75]
+    testDefenseSetup, testDefenseCodec, testDefenseLift, testHunterCodec,   // [C26], [C75], [C105]
+    testShieldCodec,   // [C108]
+    testPinCodec,      // [C109]
+    testHunterRandom,  // [C115]
     testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testService, testBuild, testUpgrades, testReady, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]
     testMapStart, testMapMatch, testMapRandom, testMapLimits, testMapLobby,   // [C29a]

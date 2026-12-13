@@ -9,6 +9,10 @@
 // achievements by cleanAchievementsState; the transfer check ignores exactly these (legacyAligned).
 // [C91] profile.campaign = the mercenary's save (device-owned like the cosmetics, outside the pilot slots: a pilot reset keeps it;
 // travels in the transfer code); its earned portraits (campaign.rewards) count as owned portraits.
+// [FN1] Profile version 3: faction ids are planet ids (earth, mars, venus, mercury) instead of the old letters X / Y / Z / W.
+// An older profile, transfer code or backup still loads: every stored faction goes through normalizeFactionId
+// (src/core/FactionIds.js) in the cleaners (pilot, progress, saved loadouts); the transfer check compares against the
+// converted copy (legacyFactionsAligned), so an old code is not "changed" by the conversion alone.
 import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, GYRO_TARGETS, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU,
   CONTROLS_SETTINGS_VERSION, CONTROLS_MIGRATIONS, CROSSHAIRS, CROSSHAIR_COLORS, ANNOUNCER_VOICES } from '../config.js';   // [C38] [C59] voices
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
@@ -20,6 +24,7 @@ import { PORTRAIT_ERROR } from '../config/portraits.js';                        
 import { validPortraitId } from '../portraits/shape.js';                                   // [C87] portrait id shape
 import { CAMPAIGN_SAVE } from '../config.js';                                              // [C91] mercenary campaign
 import { cleanCampaignState } from '../campaign/save.js';                                  // [C91] shape of profile.campaign
+import { normalizeFactionId } from './FactionIds.js';                                      // [FN1] old faction letters -> planet ids
 
 const ARENA_CHOICE_RE = /^[a-z0-9_-]{1,40}$/i;   // [C29a] a saved map choice (arena id shape; the menu checks it against the data)
 
@@ -77,7 +82,8 @@ export const getControls = (settings = getSettings()) => cleanControls(settings?
 
 function cleanAudio(data) {
   const out = sanitize(SETTINGS_DEFAULTS.audio, data);
-  // volumes clamped; [C59] the voice must be a known option, switches stay booleans (sanitize already checked the type)
+  // volumes clamped; [C59] the voice must be a known option, switches stay booleans (sanitize already checked the type:
+  // radio, alertStrips, alertVignette, [C114] dub - a missing / non-boolean dub = AUDIO_DEFAULTS.dub, on)
   for (const k of Object.keys(out)) {
     const def = SETTINGS_DEFAULTS.audio[k];
     if (typeof def === 'number') out[k] = Number.isFinite(out[k]) ? clamp(out[k], AUDIO_RANGE.min, AUDIO_RANGE.max) : def;
@@ -158,15 +164,18 @@ export function finishGraphicsFirstRun() { graphicsFirstRun = false; }
 
 const P = PROGRESS_LIMITS;
 const validId = (v) => typeof v === 'string' && P.idPattern.test(v);
+/** [FN1] A stored faction as a faction id of the right shape (an old letter converted), else null */
+const factionShape = (v) => { const f = normalizeFactionId(v); return f !== null && P.factionPattern.test(f) ? f : null; };
 const count = (v, max) => (Number.isFinite(v) ? Math.round(clamp(v, 0, max)) : 0);
 
 /** A saved loadout { faction, legs, torso, armL, armR, name?, cosmetics? } made valid in shape (the part ids are checked against
  *  the catalog where it is used: src/loadout/loadout.js repairLoadout; [C18] cosmetics { slot: id } against the cosmetics catalog:
  *  src/cosmetics/loadout.js repairCosmetics); null when its shape is wrong */
 function cleanLoadoutRecord(d) {
-  if (!isObject(d) || typeof d.faction !== 'string' || !P.factionPattern.test(d.faction)) return null;
+  const faction = isObject(d) ? factionShape(d.faction) : null;   // [FN1] an old letter -> its planet id
+  if (!faction) return null;
   if (!LOADOUT_SLOTS.every((s) => validId(d[s]))) return null;
-  const out = { faction: d.faction };
+  const out = { faction };
   for (const s of LOADOUT_SLOTS) out[s] = d[s];
   if (typeof d.name === 'string' && P.namePattern.test(d.name) && d.name.trim()) out.name = d.name.trim();
   const cosmetics = cleanCosmeticsShape(d.cosmetics);   // [C18] nothing worn = no key
@@ -185,12 +194,13 @@ function cleanProgress(data) {
   const slots = Array.from({ length: P.saveSlots }, (_, i) => cleanLoadoutRecord(Array.isArray(d.slots) ? d.slots[i] : null));
   return {
     initialized: d.initialized === true,
-    faction: typeof d.faction === 'string' && P.factionPattern.test(d.faction) ? d.faction : PROGRESS_DEFAULTS.faction,   // [C14] = the pilot's faction
+    faction: factionShape(d.faction) ?? PROGRESS_DEFAULTS.faction,   // [C14] = the pilot's faction; [FN1] an old letter converted
     credits: Number.isFinite(d.credits) ? Math.round(clamp(d.credits, 0, P.maxCredits)) : PROGRESS_DEFAULTS.credits,
     owned,
     slots,
     active: cleanLoadoutRecord(d.active),
     defense: { bestWave: count(d.defense?.bestWave, P.maxCount) },   // [C26] the pilot's highest Defense wave
+    hunter: { bestWave: count(d.hunter?.bestWave, P.maxCount) },   // [C105] the pilot's highest Monster Hunter wave
   };
 }
 
@@ -266,7 +276,8 @@ function cleanPilot(d, slot = 0) {
   if (!isObject(d)) return null;
   const name = cleanPilotName(d.name);
   if (!name) return null;
-  const faction = d.faction === null ? null : (knownFaction(d.faction) ? d.faction : undefined);
+  const f = normalizeFactionId(d.faction);   // [FN1] an old letter -> its planet id
+  const faction = d.faction === null ? null : (knownFaction(f) ? f : undefined);
   if (faction === undefined) return null;
   const progress = cleanProgress(d.progress);
   if (faction) forceFaction(progress, faction);
@@ -290,7 +301,7 @@ function cleanPilots(d) {
 function migrateProgress(raw) {
   if (!isObject(raw) || raw.initialized !== true) return cleanPilots(null);
   const records = [raw.active, ...(Array.isArray(raw.slots) ? raw.slots : [])];
-  const faction = records.map((r) => r?.faction).find(knownFaction) ?? factionRules?.fallback ?? null;
+  const faction = records.map((r) => normalizeFactionId(r?.faction)).find(knownFaction) ?? factionRules?.fallback ?? null;   // [FN1]
   return cleanPilots({ active: 0, slots: [{ name: PL.migratedName, faction, ...clone(PILOT_DEFAULTS), progress: raw }] });
 }
 
@@ -327,8 +338,9 @@ export function setActivePilot(i) {
  * new (apply the start kit with ensureStarted(progress, catalog, faction) of src/loadout/progress.js). -> { ok, code }
  * (code: PILOT_ERROR slot | name | faction). [C87] portrait = an id the device may use (else the slot's default portrait).
  */
-export function createPilot(i, { name, faction, portrait = null } = {}) {
+export function createPilot(i, { name, faction: rawFaction, portrait = null } = {}) {
   const p = getProfile();
+  const faction = normalizeFactionId(rawFaction);   // [FN1] an old letter is taken too
   if (!Number.isInteger(i) || i < 0 || i >= PL.slots || p.pilots.slots[i]) return { ok: false, code: PILOT_ERROR.SLOT };
   const clean = cleanPilotName(name);
   if (!clean) return { ok: false, code: PILOT_ERROR.NAME };
@@ -366,7 +378,8 @@ export function updatePilot(change) {
   const draft = clone(pilot);
   const result = change(draft);
   const next = isObject(result) && 'name' in result && 'progress' in result ? result : draft;
-  const faction = pilot.faction ?? (knownFaction(next.faction) ? next.faction : null);
+  const nextFaction = normalizeFactionId(next.faction);   // [FN1]
+  const faction = pilot.faction ?? (knownFaction(nextFaction) ? nextFaction : null);
   p.pilots.slots[p.pilots.active] = cleanPilot({ ...next, name: cleanPilotName(next.name) ? next.name : pilot.name, faction }, p.pilots.active);
   persist();
   notifyPilots();
@@ -658,6 +671,21 @@ function alignPortraits(pilots, clean) {
 }
 
 /**
+ * [C105] Copy of transferred pilots whose progress lacks the Monster Hunter record (a code made before C105: no
+ * progress.hunter) with the cleaned one ({ bestWave: 0 }): only for the "did cleaning change anything" check of
+ * prepareTransfer. A present but broken record still counts as a change.
+ */
+function alignHunterRecord(pilots, clean) {
+  if (!isObject(pilots) || !Array.isArray(pilots.slots) || !Array.isArray(clean?.slots)) return pilots;
+  const align = (s, i) => {
+    const c = clean.slots[i];
+    if (!isObject(s) || !isObject(s.progress) || Object.hasOwn(s.progress, 'hunter') || !isObject(c?.progress)) return s;
+    return { ...s, progress: { ...s.progress, hunter: c.progress.hunter } };
+  };
+  return { ...pilots, slots: pilots.slots.map(align) };
+}
+
+/**
  * [C90] Copy of transferred data without what profile version 2 dropped on purpose: progress.missions / progress.tier of every
  * pilot (LEGACY_PROGRESS_KEYS) and the unlocks of the removed mission achievements. Only for the "did cleaning change anything"
  * check of prepareTransfer: a version 1 code (made before C90) still imports - the parts, credits, XP and the rest must match.
@@ -672,6 +700,27 @@ function legacyAligned(k, value) {
     return { ...pilot, progress };
   };
   return { ...value, slots: value.slots.map(strip) };
+}
+
+/**
+ * [FN1] Copy of transferred pilots with the old faction letters as planet ids (normalizeFactionId): pilot.faction,
+ * progress.faction, progress.active.faction, progress.slots[].faction. Only for the "did cleaning change anything" check of
+ * prepareTransfer: a code made before profile version 3 still imports (the cleaners convert the letters themselves).
+ */
+function legacyFactionsAligned(pilots) {
+  if (!isObject(pilots) || !Array.isArray(pilots.slots)) return pilots;
+  const rec = (r) => (isObject(r) && typeof r.faction === 'string' ? { ...r, faction: normalizeFactionId(r.faction) } : r);
+  const align = (s) => {
+    if (!isObject(s)) return s;
+    const out = { ...rec(s) };   // a copy: the incoming data stays untouched
+    if (isObject(s.progress)) {
+      out.progress = { ...rec(s.progress) };
+      if (Object.hasOwn(s.progress, 'active')) out.progress.active = rec(s.progress.active);
+      if (Array.isArray(s.progress.slots)) out.progress.slots = s.progress.slots.map(rec);
+    }
+    return out;
+  };
+  return { ...pilots, slots: pilots.slots.map(align) };
 }
 
 /**
@@ -703,8 +752,10 @@ function prepareTransfer(data) {
     const c = TRANSFER_CLEANERS[k](clone(data[k]));
     // [C66] a code from before 6 slots is not "changed"; [C87] nor one without / with an unknown portrait; [C90] nor one with
     // the old missions / tier / mission achievements (legacyAligned)
-    const raw = legacyAligned(k, data[k]);
-    const incoming = k === 'pilots' ? alignPortraits(padSavedSlots(raw), c)
+    // [FN1] nor one with the old faction letters (legacyFactionsAligned)
+    const raw = k === 'pilots' ? legacyFactionsAligned(legacyAligned(k, data[k])) : legacyAligned(k, data[k]);
+    // [C105] nor one without the Monster Hunter record (alignHunterRecord)
+    const incoming = k === 'pilots' ? alignHunterRecord(alignPortraits(padSavedSlots(raw), c), c)
       : (k === CAMPAIGN_SAVE.profileKey ? alignCampaignDifficulty(raw, c) : raw);   // [C96] a code from before difficulties
     if (!sameData(c, incoming)) return { ok: false, error: TRANSFER_ERROR_INVALID };
     clean[k] = c;

@@ -156,22 +156,22 @@ function xpChecks(data) {
 
 function gateChecks(data, catalog) {
   section('level gates (buying)');
-  check(levelGate(data, 'Armor.legs', 'Y') === 3 && levelGate(data, 'Armor.legs', 'X') === 9 && levelGate(data, 'Armor.legs', 'Z') === 17,
-    'per-faction map: Armor.legs Y 3 / X 9 / Z 17');
-  check(levelGate(data, 'Armor.legs', 'W') === 17, 'map without the faction = its highest value (like tierFor)');
-  check(levelGate(data, 'Recon.legs', 'W') === 8 && levelGate(data, 'Shield.arm', 'X') === 4, 'plain number for every faction');
-  check(levelGate(data, 'Basic.legs', 'X') === null && levelGate(data, 'Nope.legs', 'X') === null && levelGate(data, null, 'X') === null,
+  check(levelGate(data, 'Armor.legs', 'mars') === 3 && levelGate(data, 'Armor.legs', 'earth') === 9 && levelGate(data, 'Armor.legs', 'venus') === 17,
+    'per-faction map: Armor.legs mars 3 / earth 9 / venus 17');
+  check(levelGate(data, 'Armor.legs', 'mercury') === 17, 'map without the faction = its highest value (like tierFor)');
+  check(levelGate(data, 'Recon.legs', 'mercury') === 8 && levelGate(data, 'Shield.arm', 'earth') === 4, 'plain number for every faction');
+  check(levelGate(data, 'Basic.legs', 'earth') === null && levelGate(data, 'Nope.legs', 'earth') === null && levelGate(data, null, 'earth') === null,
     'part not listed = null ([C90] = level 1)');
-  check(levelGateMet(data, 'Armor.legs', 'Y', 3) && !levelGateMet(data, 'Armor.legs', 'Y', 2) && levelGateMet(data, 'Basic.legs', 'Y', 1),
+  check(levelGateMet(data, 'Armor.legs', 'mars', 3) && !levelGateMet(data, 'Armor.legs', 'mars', 2) && levelGateMet(data, 'Basic.legs', 'mars', 1),
     'levelGateMet: level >= gate, no gate = true');
-  const x = unlocksBetween(data, 'X', 1, 5, catalog).map((u) => u.id);
-  check(x.join() === 'DrunkMissile.legs,Shield.arm,SelfRepair.torso', 'X, level 1 -> 5: own parts only, sorted by level',
+  const x = unlocksBetween(data, 'earth', 1, 5, catalog).map((u) => u.id);
+  check(x.join() === 'DrunkMissile.legs,Shield.arm,SelfRepair.torso', 'earth, level 1 -> 5: own parts only, sorted by level',
     x.join(', '));
-  const y = unlocksBetween(data, 'Y', 2, 3, catalog).map((u) => u.id);
-  check(y.join() === 'Armor.legs', 'Y, level 2 -> 3: Armor.legs', y.join(', '));
-  const none = unlocksBetween(data, 'Z', 5, 5, catalog);
+  const y = unlocksBetween(data, 'mars', 2, 3, catalog).map((u) => u.id);
+  check(y.join() === 'Armor.legs', 'mars, level 2 -> 3: Armor.legs', y.join(', '));
+  const none = unlocksBetween(data, 'venus', 5, 5, catalog);
   check(none.length === 0, 'no new level = nothing unlocked');
-  const noCat = unlocksBetween(data, 'X', 1, 9).map((u) => u.id);
+  const noCat = unlocksBetween(data, 'earth', 1, 9).map((u) => u.id);
   check(noCat.includes('Armor.legs') && noCat.includes('HighSpeed.legs') && !noCat.includes('Armor.torso'),
     'without a catalog: numbers for all, maps only with the faction', `${noCat.length} parts`);
   for (const f of catalog.factionIds) {
@@ -194,7 +194,7 @@ function cleanChecks(catalog) {
     difficulty: { easy: 0, medium: 1, hard: 2 },
     defaultDifficulty: 'normal',
     levels: { base: 100, exponent: 1.4, maxLevel: 500 },
-    levelUnlocks: { 'Nope.legs': 5, 'Recon.legs': 999, 'Armor.legs': { Y: 2.4, Q: 3 }, 'Flak.torso': 'x', 'Armor.torso': {} },
+    levelUnlocks: { 'Nope.legs': 5, 'Recon.legs': 999, 'Armor.legs': { mars: 2.4, Q: 3 }, 'Flak.torso': 'x', 'Armor.torso': {} },
   }, catalog);
   const d = bad.data;
   const has = (s) => bad.problems.some((p) => p.includes(s));
@@ -204,7 +204,7 @@ function cleanChecks(catalog) {
     && difficultyMultiplier(d, 'hard') === 2 && has('defaultDifficulty'), 'bad multiplier dropped, unknown default -> x 1');
   check(d.levels.maxLevel === PROGRESSION_LIMITS.maxLevelCap && has('maxLevel'), 'maxLevel clamped to the cap');
   check(!('Nope.legs' in d.levelUnlocks) && has('Nope.legs') && d.levelUnlocks['Recon.legs'] === PROGRESSION_LIMITS.maxLevelCap
-    && d.levelUnlocks['Armor.legs'].Y === 2 && !('Q' in d.levelUnlocks['Armor.legs']) && has('unknown faction "Q"')
+    && d.levelUnlocks['Armor.legs'].mars === 2 && !('Q' in d.levelUnlocks['Armor.legs']) && has('unknown faction "Q"')
     && !('Flak.torso' in d.levelUnlocks) && !('Armor.torso' in d.levelUnlocks),
   'levelUnlocks: unknown id / faction dropped, values rounded / clamped, empty map and junk dropped', bad.problems.length + ' problems');
 }
@@ -335,7 +335,7 @@ function phaseBChecks(data, catalog, rawData) {
   const s = roundXpStats(result);
   check(s.kills === 2 && s.partsTorso === 2 && roundXpStats({ stats: { kills: 7, targetsDestroyed: 6 } }).kills === 7
     && roundXpStats({ stats: { kills: 7, mechKills: 1 } }).kills === 1, 'roundXpStats: mechKills preferred, old result -> kills');
-  const a = roundAward(data, result, { xp: 0, faction: 'Y', catalog });
+  const a = roundAward(data, result, { xp: 0, faction: 'mars', catalog });
   const exp = Math.round(10 * 1.5) + Math.round(30 * 1.5) + Math.round(80 * 1.5) + Math.round(25 * 1.5);
   check(a && a.xp.total === exp && a.xp.multiplier === 1.5 && a.gain.xp === exp && a.gain.after.level === levelFromXp(data, exp).level,
     'won hard duel: parts + kills + win x 1.5, default success = won', `${a?.xp.total} XP, level ${a?.gain.after.level}`);
@@ -362,9 +362,9 @@ function phaseBChecks(data, catalog, rawData) {
     && ft(undefined).problems.some((p) => p.includes('freeTargetsXp')) && ft('yes').data.freeTargetsXp === false,
   'cleaning: freeTargetsXp only true when true; missing / garbage = false with a problem');
   const nearL3 = xpForLevel(data, 3) - 10;
-  const up = roundAward(data, { result: ROUND_RESULT.LOSE, stats: { mechKills: 1, partsTorso: 1 } }, { xp: nearL3, faction: 'Y', catalog });
+  const up = roundAward(data, { result: ROUND_RESULT.LOSE, stats: { mechKills: 1, partsTorso: 1 } }, { xp: nearL3, faction: 'mars', catalog });
   check(up.gain.levelsGained === 1 && up.gain.pointsGained === 1 && up.gain.after.level === 3
-    && up.unlocks.map((u) => u.id).join() === 'Armor.legs', 'level up 2 -> 3 (Y): +1 point, Armor.legs unlocked',
+    && up.unlocks.map((u) => u.id).join() === 'Armor.legs', 'level up 2 -> 3 (mars): +1 point, Armor.legs unlocked',
   up.unlocks.map((u) => u.id).join(', '));
   check(awardWorthShowing(up) && !awardWorthShowing(roundAward(data, { result: ROUND_RESULT.LOSE, stats: {} })) && !awardWorthShowing(null),
     'summary only when XP was gained or a level reached');
@@ -381,9 +381,9 @@ function phaseBChecks(data, catalog, rawData) {
   `difficulty multiplier formatted for the language (${lang})`, `${multText(1.5)}, ${multText(0.75)}`);
   check(sectionName('arm') !== 'loadout.section.arm' && sectionName('legs') === t('loadout.slot.legs'),
     'section names: legs / torso = slot names, arm = loadout.section.arm (humanized until the key exists)', sectionName('arm'));
-  const many = roundAward(data, { result: ROUND_RESULT.LOSE, stats: {} }, { xp: 0, faction: 'X', catalog });
+  const many = roundAward(data, { result: ROUND_RESULT.LOSE, stats: {} }, { xp: 0, faction: 'earth', catalog });
   many.gain = applyXp(data, 0, xpForLevel(data, 5));
-  many.unlocks = unlocksBetween(data, 'X', 1, 5, catalog);
+  many.unlocks = unlocksBetween(data, 'earth', 1, 5, catalog);
   const manyHtml = xpSummaryHtml({ ...many, xp: { ...many.xp, total: many.gain.gained } }, catalog);
   const rowsOk = many.unlocks.every((u) => manyHtml.includes(`<span>${partName(catalog.parts[u.id])}</span><b>${sectionName(catalog.parts[u.id].section)}</b>`));
   check(many.unlocks.length === 3 && rowsOk, 'several unlocked parts: one row each (name + section)',
@@ -396,21 +396,21 @@ function phaseBChecks(data, catalog, rawData) {
   section('phase B: buying by pilot level');
   const prog = { credits: 99999, owned: [] };
   const gate = (level) => ({ progression: data, level });
-  const c2 = canBuy(prog, catalog, 'Armor.legs', 'Y', gate(2));
-  check(!c2.ok && c2.code === 'level' && c2.need.kind === 'level' && c2.need.value === 3, 'Armor.legs (Y) at level 2: code level, needs 3');
-  check(canBuy(prog, catalog, 'Armor.legs', 'Y', gate(3)).ok, 'Armor.legs (Y) at level 3: can buy');
+  const c2 = canBuy(prog, catalog, 'Armor.legs', 'mars', gate(2));
+  check(!c2.ok && c2.code === 'level' && c2.need.kind === 'level' && c2.need.value === 3, 'Armor.legs (mars) at level 2: code level, needs 3');
+  check(canBuy(prog, catalog, 'Armor.legs', 'mars', gate(3)).ok, 'Armor.legs (mars) at level 3: can buy');
   // [C90] weapon arms are gated by level too (no tier rule any more)
-  const tankLevel = levelGate(data, 'TankCannon.arm', 'X');
-  const tankLow = canBuy(prog, catalog, 'TankCannon.arm', 'X', gate(tankLevel - 1));
+  const tankLevel = levelGate(data, 'TankCannon.arm', 'earth');
+  const tankLow = canBuy(prog, catalog, 'TankCannon.arm', 'earth', gate(tankLevel - 1));
   check(Number.isInteger(tankLevel) && !tankLow.ok && tankLow.code === 'level' && tankLow.need.value === tankLevel
-    && canBuy(prog, catalog, 'TankCannon.arm', 'X', gate(tankLevel)).ok, `[C90] a weapon arm follows the level too (TankCannon X ${tankLevel})`);
-  check(canBuy(prog, catalog, 'Armor.legs', 'Y').ok && canBuy(prog, catalog, 'Armor.legs', 'Y').need.kind === 'level',
+    && canBuy(prog, catalog, 'TankCannon.arm', 'earth', gate(tankLevel)).ok, `[C90] a weapon arm follows the level too (TankCannon earth ${tankLevel})`);
+  check(canBuy(prog, catalog, 'Armor.legs', 'mars').ok && canBuy(prog, catalog, 'Armor.legs', 'mars').need.kind === 'level',
     'without a gate (no progression data): no level check, need.kind is level');
-  check(canBuy({ ...prog, credits: 0 }, catalog, 'Armor.legs', 'Y', gate(5)).code === 'credits'
-    && canBuy(prog, catalog, 'Armor.legs', 'X', gate(5)).code === 'level', 'credits checked after the level; per-faction level (X 9)');
+  check(canBuy({ ...prog, credits: 0 }, catalog, 'Armor.legs', 'mars', gate(5)).code === 'credits'
+    && canBuy(prog, catalog, 'Armor.legs', 'earth', gate(5)).code === 'level', 'credits checked after the level; per-faction level (earth 9)');
   const bp = { credits: 99999, owned: [] };
-  const refused = buyPart(bp, catalog, 'DrunkMissile.legs', 'X', gate(2));
-  const bought = buyPart(bp, catalog, 'DrunkMissile.legs', 'X', gate(3));
+  const refused = buyPart(bp, catalog, 'DrunkMissile.legs', 'earth', gate(2));
+  const bought = buyPart(bp, catalog, 'DrunkMissile.legs', 'earth', gate(3));
   check(!refused.ok && refused.code === 'level' && bought.ok && bp.owned.includes('DrunkMissile.legs'), 'buyPart follows the gate');
 
   section('workshop comparison (C6 fix)');

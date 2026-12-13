@@ -7,7 +7,8 @@ export * from './announcer.js';   // [C59] ANNOUNCER, ANNOUNCER_VOICES, HUD_ALER
  * is critical (the permanent status marks always show). Cleaned by Profile.cleanAudio (numbers clamped, the rest by type).
  */
 export const AUDIO_DEFAULTS = { master: 0.8, effects: 1, music: 0.6, ui: 0.8, alerts: 0.9, voice: 'female', alertStrips: true, alertVignette: true,
-  radio: true, subtitleSize: 'medium' };   // [C93] campaign radio subtitles on / off, their size (SUBTITLE_SIZES)
+  radio: true, subtitleSize: 'medium',   // [C93] campaign radio subtitles on / off, their size (SUBTITLE_SIZES)
+  dub: true };                           // [C114] campaign dubbing (character voices of the radio / cutscenes, CampaignVoice.js)
 
 /** [C93] Subtitle sizes of the campaign radio / cutscenes (settings.audio.subtitleSize; i18n settings.audio.subtitleSize.<id>;
  *  scale factors CAMPAIGN_SUBTITLE_SCALE of config/campaignUi.js) */

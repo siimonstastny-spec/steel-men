@@ -31,6 +31,7 @@ import { EV } from './events.js';
 import { createCommand, clearCommand } from './mech.js';
 import { pushCircleOutOfCircle, pushCircleOutOfRect } from './collision.js';
 import { clamp, wrapAngle } from './math.js';
+import { clampToIsland } from './barriers.js';   // [C110]
 
 const EPS = 1e-9;
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);   // a command may come from anywhere
@@ -148,6 +149,7 @@ function collideFoot(sim, f) {
   const lim = arena.half - r;
   f.x = clamp(f.x, -lim, lim);
   f.z = clamp(f.z, -lim, lim);
+  clampToIsland(arena, f, r);   // [C110] a round island (C106): never into the deep water; no-op without water
 }
 
 /** A blast at (x, z) within `radius` shakes the pedestrian: strength 1 at the centre .. 0 at the edge */

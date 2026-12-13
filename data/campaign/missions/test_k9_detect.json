@@ -2,10 +2,10 @@
   "id": "TEST_K9_DETECT", "map": "C_Z03", "profile": "test",
   "titleKey": "mission.TEST_K9_DETECT.title", "briefingKey": "mission.TEST_K9_DETECT.briefing",
   "sides": [
-    { "id": "player", "race": "X", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "earth", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 0, "energy": 0 },
       "place": [ { "unit": "vehicle:gunTank", "n": 2, "at": "start", "tag": "home" } ] },
-    { "id": "watch", "race": "W", "role": "enemy", "controller": "script", "start": null, "color": "mercury", "alliance": 1,
+    { "id": "watch", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "mercury", "alliance": 1,
       "ai": { "mode": "script" },
       "resources": { "ore": 0, "energy": 0 },
       "place": [ { "unit": "structure:pointDefenseSystem", "n": 1, "at": "m:q1", "tag": "tower" } ] } ],

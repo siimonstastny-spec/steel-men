@@ -3,13 +3,13 @@
   "titleKey": "mission.M02.title", "briefingKey": "mission.M02.briefing",
   "briefingDialog": [ { "id": "b1", "speaker": "dispatcher", "seconds": 7.5 }, { "id": "b2", "speaker": "ilja", "seconds": 5 }, { "id": "rm04", "speaker": "mira", "seconds": 7, "soloOnly": true } ],
   "sides": [
-    { "id": "player", "race": "W", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
+    { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1800, "energy": 400 },
       "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
                  { "unit": "vehicle:hoverTruck", "n": 2, "at": "start" },
                  { "unit": "vehicle:drillTruck", "n": 1, "at": "start" },
                  { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
-    { "id": "registry", "nameKey": "mission.M02.side.registry", "race": "X", "role": "enemy", "controller": "ai", "start": 2, "color": "earth", "alliance": 1,
+    { "id": "registry", "nameKey": "mission.M02.side.registry", "race": "earth", "role": "enemy", "controller": "ai", "start": 2, "color": "earth", "alliance": 1,
       "ai": { "mode": "fortress", "profile": "fortressLight", "area": "m:b1" }, "tech": { "tier": 1 },
       "resources": { "ore": 600, "energy": 200 },
       "place": [ { "base": "m:b1", "structures": ["vehicleFactory", "solarPanel", "solarPanel", "pointDefenseSystem", "pointDefenseSystem"] },
@@ -19,9 +19,9 @@
                  { "entity": "gate", "marker": "m:g4", "tag": "gate" },
                  { "unit": "vehicle:gunTank", "n": 2, "at": "m:b1", "tag": "guard" },
                  { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:b1", "tag": "guard" } ] },
-    { "id": "landing", "nameKey": "mission.M02.side.landing", "race": "X", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
+    { "id": "landing", "nameKey": "mission.M02.side.landing", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "waves" } },
-    { "id": "citizens", "nameKey": "mission.M02.side.citizens", "race": "W", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
+    { "id": "citizens", "nameKey": "mission.M02.side.citizens", "race": "mercury", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
       "ai": { "mode": "civilians", "area": "m:c" },
       "place": [ { "unit": "crew", "n": 3, "at": "m:c1", "tag": "civ" },
                  { "unit": "crew", "n": 3, "at": "m:c2", "tag": "civ" },
@@ -37,10 +37,10 @@
     { "id": "oneGate",  "kind": "hidden", "textKey": "mission.M02.obj.oneGate",  "start": "hidden" } ],
   "waves": {
     "drop":      { "side": "landing", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 2 }, { "unit": "vehicle:missileCar", "n": 1 },
-                                                                 { "unit": "mech", "loadout": "x_light", "crew": true, "n": 1 } ],
+                                                                 { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 1 } ],
                    "order": { "type": "attackMove", "to": "start:1" } },
     "dropHeavy": { "side": "landing", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 3 }, { "unit": "vehicle:missileCar", "n": 2 },
-                                                                 { "unit": "mech", "loadout": "x_light", "crew": true, "n": 2 } ],
+                                                                 { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 2 } ],
                    "order": { "type": "attackMove", "to": "start:1" } } },
   "timers": [
     { "id": "firstDrop", "seconds": 120, "lever": "firstAttack",  "visible": true, "labelKey": "mission.M02.timer.drop" },
@@ -109,6 +109,6 @@
   "test": { "autopilot": "destroyObjectives",
             "params": { "targets": ["m:g4", "tag:guard"], "finalAt": "m:t1",
                         "place": [ { "unit": "vehicle:mediumLaserHover", "n": 6, "at": "start" },
-                                   { "unit": "mech", "loadout": "w_basic", "crew": true, "n": 3, "at": "start" } ] },
+                                   { "unit": "mech", "loadout": "mercury_basic", "crew": true, "n": 3, "at": "start" } ] },
             "expect": "victory", "maxMinutes": 30 }
 }

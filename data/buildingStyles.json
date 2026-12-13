@@ -39,7 +39,7 @@
     "emblem": { "render": "neon", "color": "#ffffff", "plate": "dark", "backlight": 0, "paths": [] },
     "teamPaint": { "mode": "mixed", "share": 0.2, "stripes": 2, "stripeKind": "band", "panelKind": "inset", "banner": "flag", "trim": 1, "roofMark": 1 }
   },
-  "X": {
+  "earth": {
     "label": "Earth – rounded, safe, medium neon",
     "silhouette": "rounded",
     "edges": { "radius": 0.35, "segments": 3 },
@@ -75,7 +75,7 @@
       ]
     }
   },
-  "Y": {
+  "mars": {
     "label": "Mars – angular, massive, cruel, classic lamps",
     "silhouette": "angular",
     "edges": { "radius": 0, "segments": 0 },
@@ -112,7 +112,7 @@
       ]
     }
   },
-  "Z": {
+  "venus": {
     "label": "Venus – round, alien, plasma, no industry",
     "silhouette": "round",
     "edges": { "radius": 0.9, "segments": 4 },
@@ -148,7 +148,7 @@
       ]
     }
   },
-  "W": {
+  "mercury": {
     "label": "Mercury – futuristic lasers, radiators, tractor beam",
     "silhouette": "faceted",
     "edges": { "radius": 0.2, "segments": 1 },

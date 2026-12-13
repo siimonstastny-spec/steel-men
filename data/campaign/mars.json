@@ -1,6 +1,6 @@
 {
   "id": "mars",
-  "race": "Y",
+  "race": "mars",
   "order": 4,
   "titleKey": "campaign.mars.title",
   "heroes": { "A": "kaja", "B": "arin" },

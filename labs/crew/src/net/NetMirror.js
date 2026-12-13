@@ -23,7 +23,7 @@ import { EV, EV_FLAG } from '../sim/events.js';
 import { auxWeaponOf } from '../sim/auxWeapons.js';   // [C85 fix] predicted slot shots
 import { seedFrom } from '../sim/Rng.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
-import { DEFENSE_PHASE } from '../sim/defense.js';
+import { DEFENSE_PHASE, huntScale, huntLeapScale } from '../sim/defense.js';   // [C115] huntScale: wave monster size
 import { mirrorDefenseLift } from '../sim/defenseLift.js';   // [C75]
 import { mirrorReinforce } from '../sim/reinforce.js';   // [C67] team deathmatch
 import { mirrorCrystals } from '../sim/crystals.js';         // [C74] points, crystals
@@ -199,12 +199,17 @@ export class NetMirror {
     def.alive = d.alive; def.bossAlive = d.bossAlive;
     def.openPortals = d.openPortals; def.openMask = d.openMask | 0;   // [C24] same int as the host's (bit p = portal p)
     def.readyMask = d.readyMask; def.readyHumans = d.readyHumans;     // [C79] 'ready' of the first countdown (HUD)
-    core.hp = d.coreHp; core.alive = d.coreAlive; core.hitTick = d.coreHitTick; core.destroyedTick = d.coreDestroyedTick;
+    if (core) {   // [C105] Monster Hunter has no building (the snapshot carries placeholder bytes)
+      core.hp = d.coreHp; core.alive = d.coreAlive; core.hitTick = d.coreHitTick; core.destroyedTick = d.coreDestroyedTick;
+    }
     const n = Math.min(sim.mechs.length, d.mechCount);
     for (let i = 0; i < n && i < def.respawnTick.length; i++) def.respawnTick[i] = d.respawnTick[i];
     for (let i = 0; i < n; i++) {
       const from = d.mech[i], m = sim.mechs[i], to = m.stats;
       m.protect = from.protect;
+      // [C109] knock-down (v25; the own mech's downed / pinnedBy come from the predictor after this, writeTo): pinShare =
+      // the release progress for the HUD (client-only field; the host's HUD reads monsters.js pinProgress)
+      m.downed = from.downed; m.pinnedBy = from.pinnedBy; m.pinShare = from.pinProgress;
       if (!from.statsPresent) continue;   // [C78 QA] others' stats only at the statsDue cadence (protocol v18)
       to.monsterKills = from.monsterKills; to.bossKills = from.bossKills; to.monsterDamage = from.monsterDamage;
       to.monsterXp = from.monsterXp; to.monsterCredits = from.monsterCredits; to.deaths = from.deaths;
@@ -227,7 +232,8 @@ export class NetMirror {
   /**
    * [C26] Interpolated monsters into the mirror's pool (same slots as the host's). Fields the view needs that do not
    * travel (radius, height, boss, speed...) come from the type / tier data; a new id in a slot = a new monster (spawn
-   * tick / portal / last hit from its events).
+   * tick / portal / last hit from its events). [C115] Monster Hunter size: huntScale(type, the wave) - the wave's type
+   * itself travels in the monster record, the HUD computes the coming one from the round seed (defense.js huntWaveType).
    */
   #applyMonsters(interp) {
     const pool = this.sim.monsters;
@@ -252,7 +258,12 @@ export class NetMirror {
         const t = def.types[s.type], tier = def.tiers[s.tier];
         m.type = s.type; m.tier = s.tier;
         if (t) {
-          m.boss = t.boss; m.heavy = t.heavy; m.radius = t.radius; m.height = t.height;
+          // [C115] Monster Hunter size by the wave (waves.scale): a pure function of its type and the wave (the snapshot's,
+          // applied before the interpolated monsters - a new monster is seen in its own wave), as the host's spawnHunt;
+          // no wire change. Defense / no waves.scale: 1.
+          const sc = def.hunter ? huntScale(def, s.type, this.sim.defense.wave) : 1;
+          m.scale = sc; m.leapScale = def.hunter ? huntLeapScale(def, sc) : 1;
+          m.boss = t.boss; m.heavy = t.heavy; m.radius = t.radius * sc; m.height = t.height * sc;
           m.speed = t.speed * (tier ? tier.speed : 1);
           m.damage = t.attack.damage * (tier ? tier.damage : 1);
         }
@@ -263,6 +274,11 @@ export class NetMirror {
       m.timer = o.timer;
       m.x = m.prevX = o.x; m.z = m.prevZ = o.z; m.yaw = m.prevYaw = o.yaw;
       m.hp = s.hp; m.maxHp = s.maxHp;
+      // [C107] Monster Hunter (v23): height over the ground (raycast hit box) and the attack of the wind-up / leap (the view
+      // draws the leap's arc from it and the interpolated timer: smooth between snapshots)
+      m.y = s.y ?? 0; m.atk = s.atk ?? -1;
+      const tt = def.types[m.type];   // high in a leap it pushes no mech (as the host's stepLeap: the client's prediction)
+      if (tt) m.heavy = tt.heavy && m.y <= this.sim.rules.mech.height;
       if (o.state === MONSTER_STATE.WALK) m.target = s.target;
       else m.strikeTarget = s.target;
       active++;
@@ -390,6 +406,12 @@ function applyDiscrete(s, m) {
   m.hp = hp;
   const ns = Math.min(s.armShieldCount, m.armShieldHp.length);   // arm shields (block C8): HUD only
   for (let i = 0; i < ns; i++) m.armShieldHp[i] = s.armShieldHp[i];
+  // [C108] raised shields (protocol v24): view of other mechs, HUD; shieldRaise = the highest, as stepShieldRaise sets it
+  if (m.shieldUp) {
+    let top = 0;
+    for (let i = 0; i < ns; i++) { const r = s.shieldUp[i]; m.shieldUp[i] = r; if (r > top) top = r; }
+    m.shieldRaise = top;
+  }
   const na = Math.min(s.armCount, m.arms.length);
   for (let i = 0; i < na; i++) {
     const a = m.arms[i], b = s.arms[i];

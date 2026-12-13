@@ -1,4 +1,5 @@
 // Steel Men – konfigurace modelů a socketů – SIT
+import { modelSuffix } from './data/FactionIds.js'; // [FN1] faction id → model file suffix (no imports there: no cycle)
 
 export const MODELS_BASE = './models/';
 
@@ -9,7 +10,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v49';
+export const GAME_VERSION = 'v50';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -32,8 +33,8 @@ export const ACCURACY = {
 };
 // --- [F2] end ---
 
-// Aktivní rasa (poslední písmeno v názvu modelu: X / Y / Z)
-export const RACE = 'X';
+// Default faction (stats.json races key). [FN1] model file names still end with a suffix letter: modelSuffix(race)
+export const RACE = 'earth';
 
 // Názvy kotevních bodů tak, jak jsou skutečně v GLB souborech
 export const SOCKETS = {
@@ -44,11 +45,12 @@ export const SOCKETS = {
 
 // Sestava robota pro danou rasu (sada RobotPartsBasic)
 export function basicLoadout(race = RACE) {
+  const s = modelSuffix(race); // [FN1]
   return {
-    legs:     `RobotPartsBasic/BasicLegs${race}_Skel.glb`,
-    torso:    `RobotPartsBasic/BasicTorso${race}_Skel.glb`,
-    leftArm:  `RobotPartsBasic/LeftBasicHandArm${race}_Skel.glb`,
-    rightArm: `RobotPartsBasic/RightBasicHandArm${race}_Skel.glb`,
+    legs:     `RobotPartsBasic/BasicLegs${s}_Skel.glb`,
+    torso:    `RobotPartsBasic/BasicTorso${s}_Skel.glb`,
+    leftArm:  `RobotPartsBasic/LeftBasicHandArm${s}_Skel.glb`,
+    rightArm: `RobotPartsBasic/RightBasicHandArm${s}_Skel.glb`,
   };
 }
 
@@ -700,7 +702,7 @@ export const AI = {
   partStatsCacheSeconds: 30,      // part stats are re-read this often (research changes them)
   // [A1-5] robots while energy is tight: a part with an energy cost that could not be ordered (resources / budget)
   // makes new plans ore-only for energyTightSeconds; a plan needing energy, waiting longer than planStaleSeconds
-  // with energy tight, is dropped (X / Z: every ranged arm costs energy – the first plan blocked all parts)
+  // with energy tight, is dropped (Earth / Venus: every ranged arm costs energy – the first plan blocked all parts)
   mechEnergy: { energyTightSeconds: 30, planStaleSeconds: 45 },
   starvedSeconds: 20,             // a resource we lacked within this time counts as "short"
   scoutWaypointRadius: 40,        // a scout waypoint is done when explored or this close
@@ -1426,7 +1428,7 @@ export const MENU = {
     { color: '#8a4fd0', nameKey: 'color.purple' },
     { color: '#1fa5a5', nameKey: 'color.teal' },
     { color: '#d0509a', nameKey: 'color.pink' },
-    { color: '#e8a21a', nameKey: 'color.amber' }, // default colour of the faction W (TEAMS[3], races.W.uiColor.primary)
+    { color: '#e8a21a', nameKey: 'color.amber' }, // default colour of the faction mercury (TEAMS[3], races.mercury.uiColor.primary)
   ],
   fogModes: ['unexplored', 'explored', 'off'],  // world.settings.fogOfWar values (logic: map / fog of war)
   defaultFogMode: FOG.defaultMode,
@@ -3466,11 +3468,11 @@ const BASIC_M1_DIR = 'RobotPartsBasicM1/';
 const T1_DIR = 'RobotPartsT1/'; // hand-modelled T1 weapon arms
 
 // --- [t-parts] modeller's working exports (blender/export/*_tex.glb, status "v1 waiting for review"), docs/notes/t-parts-skins.md ---
-// Display only. [stats.json set, kind, file stem]: legs / torso = `${stem}${race}.glb`, arm = `Left|Right${stem}${race}.glb`
-// in T_PARTS_DIR. A set listed in GLB_SKINS.races explicitly (Basic, KatanaSword, RocketArm = approved finals) wins.
+// Display only. [stats.json set, kind, file stem]: legs / torso = `${stem}${suffix}.glb`, arm = `Left|Right${stem}${suffix}.glb`
+// in T_PARTS_DIR (suffix = modelSuffix(race), FN1). A set listed in GLB_SKINS.races explicitly (Basic, KatanaSword, RocketArm = approved finals) wins.
 const T_PARTS_DIR = 'RobotPartsNew/';
 const T_PARTS = {
-  X: [
+  earth: [
     ['Armor', 'legs', 'ArmorLegs'], ['Armor', 'torso', 'ArmorTorso'], ['DrunkMissile', 'legs', 'DrunkMissileLegs'],
     ['DrunkMissile', 'torso', 'DrunkMissileTorso'], ['Flak', 'torso', 'FlakTorso'], ['ForceField', 'torso', 'ForceFieldTorso'],
     ['HighStrength', 'legs', 'HighStrengthLegs'], ['JetPack', 'torso', 'JetPackTorso'], ['IonHeavySword', 'arm', 'IonHeavySwordArm'],
@@ -3478,7 +3480,7 @@ const T_PARTS = {
     ['TankCannon', 'arm', 'TankCannonArm'], ['ObservingTorso', 'torso', 'ObservingTorso'], ['PowerShield', 'legs', 'PowerShieldLegs'],
     ['Recon', 'legs', 'ReconLegs'], ['SelfRepair', 'torso', 'SelfRepairTorso'], ['SprintLegs', 'legs', 'SprintLegs'],
   ],
-  Y: [
+  mars: [
     ['Armor', 'legs', 'ArmorLegs'], ['Armor', 'torso', 'ArmorTorso'], ['BastionTorso', 'torso', 'BastionTorso'],
     ['ChargeLegs', 'legs', 'ChargeLegs'], ['ErgonomicsTorso', 'torso', 'ErgonomicsTorso'], ['Flak', 'torso', 'FlakTorso'],
     ['HTHupgrade', 'legs', 'HTHupgradeLegs'], ['HeavyShieldLegs', 'legs', 'HeavyShieldLegs'], ['HighStrength', 'legs', 'HighStrengthLegs'],
@@ -3487,7 +3489,7 @@ const T_PARTS = {
     ['JetHammer', 'arm', 'JetHammerArm'], ['Shield', 'arm', 'ShieldArm'], ['Recon', 'legs', 'ReconLegs'],
     ['ShoulderMissileTorso', 'torso', 'ShoulderMissileTorso'],
   ],
-  Z: [
+  venus: [
     ['Armor', 'legs', 'ArmorLegs'], ['Armor', 'torso', 'ArmorTorso'], ['Camo', 'torso', 'CamoTorso'],
     ['EMP', 'torso', 'EMPTorso'], ['Flak', 'torso', 'FlakTorso'], ['HighSpeed', 'legs', 'HighSpeedLegs'],
     ['HighStrength', 'legs', 'HighStrengthLegs'], ['ArcRifle', 'arm', 'ArcRifleArm'], ['ElectroGrip', 'arm', 'ElectroGripArm'],
@@ -3497,7 +3499,7 @@ const T_PARTS = {
     ['StealthLegs', 'legs', 'StealthLegs'],
   ],
   // [t-parts-W] 2026-12-01 user: Mercury's unapproved working exports go in too (the user remodels every part later)
-  W: [
+  mercury: [
     ['ArmorSpeedLegs', 'legs', 'ArmorSpeedLegs'], ['Flak', 'torso', 'FlakTorso'], ['HighStrength', 'legs', 'HighStrengthLegs'],
     ['LaserGunsTorso', 'torso', 'LaserGunsTorso'], ['Laser', 'legs', 'LaserLegs'], ['LaserShieldLegs', 'legs', 'LaserShieldLegs'],
     ['LaserDisc', 'arm', 'LaserDiscArm'], ['LaserRepeater', 'arm', 'LaserRepeaterArm'], ['LaserRipper', 'arm', 'LaserRipperArm'],
@@ -3511,15 +3513,16 @@ const T_PARTS = {
 /** GLB_SKINS sets of a race from T_PARTS (style native; `own` = explicitly listed sets, they win) */
 function tPartSets(race, own = {}) {
   const sets = {};
+  const sfx = modelSuffix(race); // [FN1]
   for (const [set, kind, stem] of T_PARTS[race] ?? []) {
     if (own[set]) continue;
     const s = (sets[set] ??= { style: 'native' });
     if (kind === 'arm') {
-      s.leftArm = { path: `${T_PARTS_DIR}Left${stem}${race}.glb` };
-      s.rightArm = { path: `${T_PARTS_DIR}Right${stem}${race}.glb` };
+      s.leftArm = { path: `${T_PARTS_DIR}Left${stem}${sfx}.glb` };
+      s.rightArm = { path: `${T_PARTS_DIR}Right${stem}${sfx}.glb` };
     } else if (kind === 'legs') { // same skeleton and socket_TorsoMount as the Basic M1 legs → the same offset
-      s.legs = { path: `${T_PARTS_DIR}${stem}${race}.glb`, mechOffset: BASIC_M1_LEGS_OFFSET };
-    } else s[kind] = { path: `${T_PARTS_DIR}${stem}${race}.glb` };
+      s.legs = { path: `${T_PARTS_DIR}${stem}${sfx}.glb`, mechOffset: BASIC_M1_LEGS_OFFSET };
+    } else s[kind] = { path: `${T_PARTS_DIR}${stem}${sfx}.glb` };
   }
   return { ...sets, ...own };
 }
@@ -3529,13 +3532,13 @@ function tPartSets(race, own = {}) {
 const BASIC_M1_LEGS_OFFSET = [0, 0, -1.7];
 const basicM1Set = (race) => ({
   style: 'native',
-  legs: { path: `${BASIC_M1_DIR}BasicLegs${race}.glb`, mechOffset: BASIC_M1_LEGS_OFFSET },
-  torso: { path: `${BASIC_M1_DIR}BasicTorso${race}.glb` },
-  leftArm: { path: `${BASIC_M1_DIR}LeftBasicHandArm${race}.glb` },
-  rightArm: { path: `${BASIC_M1_DIR}RightBasicHandArm${race}.glb` },
+  legs: { path: `${BASIC_M1_DIR}BasicLegs${modelSuffix(race)}.glb`, mechOffset: BASIC_M1_LEGS_OFFSET },
+  torso: { path: `${BASIC_M1_DIR}BasicTorso${modelSuffix(race)}.glb` },
+  leftArm: { path: `${BASIC_M1_DIR}LeftBasicHandArm${modelSuffix(race)}.glb` },
+  rightArm: { path: `${BASIC_M1_DIR}RightBasicHandArm${modelSuffix(race)}.glb` },
 });
 export const GLB_SKINS = {
-  enabled: true,
+  enabled: false, // [V2R-W6] off: models/RobotPartsNew, RobotPartsBasicM1, RobotPartsT1 are deleted (V2 replaces them); code removal = A12
   teamColorTag: 'team-palette',  // glTF material extras.runtimeColor that takes the owner's colour
   // [basic-m1] how the models of a set are read (see above)
   styles: {
@@ -3555,10 +3558,10 @@ export const GLB_SKINS = {
   // per simulation tick, so no clock and no allocation): emissiveIntensity × (min .. max)
   pulse: { nodePattern: '(Animated)', speed: 5, min: 0.55, max: 1.3, phaseStep: 1.7 },
   races: {
-    X: {
+    earth: {
       enabled: true,
-      sets: tPartSets('X', {
-        Basic: basicM1Set('X'),
+      sets: tPartSets('earth', {
+        Basic: basicM1Set('earth'),
         // [basic-m1] first textured T1 weapon arms (models/RobotPartsT1). RocketArm is a data-only set (stand-in
         // HomingMissile arm): its launcher block replaces the forearm (nodes Upper → Fore), shots still leave from the
         // stand-in's socket_Launch_1 (simulation)
@@ -3574,13 +3577,13 @@ export const GLB_SKINS = {
         },
       }),
     },
-    Y: { enabled: true, sets: tPartSets('Y', { Basic: basicM1Set('Y') }) },
-    Z: { enabled: true, sets: tPartSets('Z', { Basic: basicM1Set('Z') }) },
-    W: {
+    mars: { enabled: true, sets: tPartSets('mars', { Basic: basicM1Set('mars') }) },
+    venus: { enabled: true, sets: tPartSets('venus', { Basic: basicM1Set('venus') }) },
+    mercury: {
       enabled: true,
-      // [basic-m1] the approved W set replaces the draft Basic. [t-parts-W] the modeller's working exports (T_PARTS.W)
-      // replace the colleague's draft weapon arms too (models/RobotPartsMercuryDraft deleted 2026-12-12).
-      sets: tPartSets('W', { Basic: basicM1Set('W') }),
+      // [basic-m1] the approved Mercury set replaces the draft Basic. [t-parts-W] the modeller's working exports
+      // (T_PARTS.mercury) replace the colleague's draft weapon arms too (models/RobotPartsMercuryDraft deleted 2026-12-12).
+      sets: tPartSets('mercury', { Basic: basicM1Set('mercury') }),
     },
   },
 };
@@ -3689,13 +3692,134 @@ export const GLB_SKIN_TEXTURE = {
   },
 };
 
+// --- [V2R-W1] V2 robots (src/units/v2/, docs/notes/v2r-w1.md) ---
+// Display only: the hidden simulation body (stand-in *_Skel.glb parts) stays exactly as it is; V2 parts are drawn over it
+// (before the GLB skin and the procedural robot) and follow its rig. window.steelMen.mechV2 = false draws today's look.
+// Models: data/mechV2.json (tools/sync-mech-v2.ps1) → models/mechV2/<faction>/<file><lod>.glb.
+export const MECH_V2 = {
+  enabled: true,
+  catalogUrl: 'data/mechV2.json',
+  teamMaskChannel: 'metallicRoughnessTexture.r', // team material extras.teamMaskChannel read as the paint mask (ORM red)
+  lodSuffixes: ['', '_LOD1', '_LOD2'],     // file name suffix per level (the catalog's `lods` win when present)
+  // glTF extras.node of a mesh → joint segment (the one place where V2 nodes are mapped; Mercury's 'PelviL' is a typo)
+  segments: {
+    Pelvis: 'pelvis', PelviL: 'pelvis', ThighL: 'thigh', ThighR: 'thigh', ShinL: 'shin', ShinR: 'shin', FootL: 'foot', FootR: 'foot',
+    Torso: 'torso', Upper: 'upper', Fore: 'fore', Fist: 'fist',
+  },
+  // joint segment → node of models/animbase/RobotSkeleton.glb whose stand-in rig node the V2 joint follows (AnimLibrary
+  // bindPart binds the stand-in parts to it). plusX / minusX = side of the model (+x = slot rightArm, part01–03 / part13–15).
+  bones: {
+    pelvis: 'RobotSkeleton_part00',
+    thigh: { plusX: 'RobotSkeleton_part01', minusX: 'RobotSkeleton_part06' },
+    shin: { plusX: 'RobotSkeleton_part02', minusX: 'RobotSkeleton_part07' },
+    foot: { plusX: 'RobotSkeleton_part03', minusX: 'RobotSkeleton_part08' },
+    torso: 'RobotSkeleton_part11',
+    upper: { plusX: 'RobotSkeleton_part13', minusX: 'RobotSkeleton_part18' },
+    fore: { plusX: 'RobotSkeleton_part14', minusX: 'RobotSkeleton_part19' },
+    fist: { plusX: 'RobotSkeleton_part15', minusX: 'RobotSkeleton_part20' },
+  },
+  // Per faction (V2 file units, +x side): joint pivots (`nodes` = pivot empties of the files, they win over `at` when a
+  // file has them; Mars / Mercury have none – estimates of the Crew export, ../steel-men-crew/data/models-v2.json),
+  // modelHeight = Basic V2 feet → torso top, height = today's Basic robot (M1 skin) feet → torso top (game units).
+  factions: {
+    earth: {
+      modelHeight: 35.37, height: 31.92,
+      joints: {
+        pelvis: { at: [0, 0, 0] }, waist: { at: [0, 0, 0] },
+        hip: { at: [2.27, -3.25, 2.38], nodes: ['X2_PIV_HipL', 'X2_PIV_HipR'] },
+        knee: { at: [3.38, -10.2, 2.6], nodes: ['X2_PIV_KneeL', 'X2_PIV_KneeR'] },
+        ankle: { at: [4.23, -19.2, 1.6], nodes: ['X2_PIV_AnkleL', 'X2_PIV_AnkleR'] },
+        shoulder: { at: [4.89, 7.2, 0.72], nodes: ['X2_PIV_ShoulderL', 'X2_PIV_ShoulderR'] },
+        elbow: { at: [5.59, 2.7, 0.37], nodes: ['X2_PIV_ElbowL', 'X2_PIV_ElbowR'] },
+        wrist: { at: [7.06, -3.75, 2.28], nodes: ['X2_PIV_WristL', 'X2_PIV_WristR'] },
+      },
+    },
+    venus: {
+      modelHeight: 35.39, height: 34.86,
+      joints: {
+        pelvis: { at: [0, 20.2, 0.1] }, waist: { at: [0, 21.5, 0.1] },
+        hip: { at: [2.3, 20.2, 0.1], nodes: ['Z2_PIV_HIPL', 'Z2_PIV_HIPR'] },
+        knee: { at: [3.75, 10.9, -0.5], nodes: ['Z2_PIV_KNEEL', 'Z2_PIV_KNEER'] },
+        ankle: { at: [4.95, 3.3, -1.25], nodes: ['Z2_PIV_ANKLEL', 'Z2_PIV_ANKLER'] },
+        shoulder: { at: [5.3, 28.4, -0.8], nodes: ['Z2_PIV_SHOULDERL', 'Z2_PIV_SHOULDERR'] },
+        elbow: { at: [5.95, 23.9, -0.8], nodes: ['Z2_PIV_ELBOWL', 'Z2_PIV_ELBOWR'] },
+        wrist: { at: [7.75, 17.6, 1.3], nodes: ['Z2_PIV_WRISTL', 'Z2_PIV_WRISTR'] },
+      },
+    },
+    mars: {
+      modelHeight: 35.0, height: 32.35,
+      joints: {
+        pelvis: { at: [0, 20.2, 0.3] }, waist: { at: [0, 21.9, 0.3] },
+        hip: { at: [3.4, 20.2, 0.3] }, knee: { at: [3.85, 12.1, 0.4] }, ankle: { at: [4.7, 2.1, 0.6] },
+        shoulder: { at: [5.9, 28.3, -0.8] }, elbow: { at: [7.45, 22.95, 0.69] }, wrist: { at: [8.21, 18.74, 3.03] },
+      },
+    },
+    mercury: {
+      modelHeight: 35.43, height: 31.82,
+      joints: {
+        pelvis: { at: [0, 19.8, 1.0] }, waist: { at: [0, 21.5, 1.0] },
+        hip: { at: [3.2, 19.8, 1.0] }, knee: { at: [4.63, 11.0, -0.05] }, ankle: { at: [5.75, 3.4, -1.7] },
+        shoulder: { at: [5.35, 29.67, 0.9] }, elbow: { at: [7.9, 23.2, 0.4] }, wrist: { at: [8.7, 18.0, 2.5] },
+      },
+    },
+  },
+  // Scale of a faction's parts: height / modelHeight (the V2 robot as tall as today's; its feet stand wider – see the note)
+  scaleBy: 'height',
+  pivotTolerance: 0.05,    // file units: a pivot node farther than this from the data `at` is warned about (once per file)
+  // LOD by camera distance (world units) per building quality level (Graphics getBuildingQuality().level), like UNIT_LOD;
+  // maxFull = most robots at LOD0 (the nearest), keeps a big battle within ~2× today's triangles (LOD0 ≤ 25k per robot)
+  lod: {
+    quality: {
+      high: { full: 110, mid: 260, maxFull: 8 },
+      medium: { full: 90, mid: 210, maxFull: 6 },
+      low: { full: 60, mid: 160, maxFull: 4 },
+    },
+    hysteresis: 0.12,          // a robot leaves its LOD only after passing the limit by this share
+    fullRankSlack: 2,          // a robot already at LOD0 keeps it while its rank is below maxFull + this
+    updateFrames: 6,           // LOD decision every N rendered frames (joint matrices are written every frame)
+    shadows: [true, false, false], // levels that cast shadows (and only while building shadows are on)
+    cheapFrom: { high: 2, medium: 2, low: 1 }, // from this level on: Lambert material instead of the PBR one
+  },
+  cullRadius: 40,          // world units: bounding sphere of a robot for the frustum test (incl. long weapons, death fall)
+  shadowCullExtra: 40,     // [V2R-W2b] world units added to cullRadius for a robot whose level casts shadows (its shadow
+                           // stays while the robot itself is just outside the view)
+  // [V2R-W2b] shield cover between swings (display only, src/units/v2/MechV2Shield.js, docs/notes/shield-anim.md): a robot
+  // with a shield arm raises it in a fight while no weapon is about to attack. The hidden simulation body never moves:
+  // the clips are sampled into the V2 joints only.
+  shield: {
+    enabled: true,
+    abilities: ['guard', 'shield', 'deflect'], // an arm part with one of these stats.json ability types holds a shield
+    clips: { raise: 'ShieldRaise_', hold: 'ShieldHold_', lower: 'ShieldLower_' }, // RobotSkeleton.glb, + side suffix
+    sides: { leftArm: 'L', rightArm: 'R' },   // clip side of the shield's slot (L = leftArm = part18)
+    fade: 0.15,              // s: blend of the cover over the running animation (in and out)
+    abortFade: 0.08,         // s: blend out when an attack starts while the shield is still up
+    lowerLead: 0.35,         // s: the shield goes down when a weapon is ready within this time (Lower clip 0.3 s)
+    maxLod: { high: 2, medium: 1, low: 0 }, // building quality level → farthest LOD that still shows the cover
+  },
+  // [V2R-W2b] pistons pst_<id>_A/_B (both ends aim at each other), _S/_T (aims at T and stretches), _R/_T (aims at T)
+  // computed from the joints every drawn frame (blender/v2/RIG-V2.md §3); static on farther levels / low quality
+  pistons: {
+    maxLod: { high: 0, medium: 0, low: -1 }, // building quality level → farthest LOD with moving pistons (−1 = never)
+    minLength: 1e-4,         // world units: a shorter piston keeps its rest direction
+  },
+  // [V2R-W2b] cloak look (ModularMech → procModel.setCloaked 0..1), like the procedural robot (UNIT_KIT.cloak)
+  cloak: { minOpacity: 0.16, tint: '#6a8cff', tintStrength: 0.35 },
+  // [V2R-W2b] torn-off arm / thrown-off legs and torso drawn as V2 parts: nearest level allowed per building quality
+  wreck: { minLod: { high: 0, medium: 1, low: 1 } },
+  rowsWidth: 1024,         // texels per row of the joint matrix texture (one texel = 4 floats, a matrix = 4 texels)
+  rowsInitialHeight: 4,
+  groupCapacity: 8,        // first instance capacity of an instanced group (doubles when full)
+  idleFrames: 240,         // an empty instanced group is released after this many rendered frames
+  warnOnce: true,          // a part without a V2 model is reported once per (race, set, slot)
+};
+
 // --- [proc-robot] procedural combat robots (src/units/ProcMechVisual.js, docs/notes/proc-robot-wire.md) ---
 // Display only: the GLB parts stay the (hidden) simulation body, so on / off never changes the simulation.
 // A robot is drawn procedurally when its owner's race is listed and every mounted part has a registered
 // stats.json procModel; otherwise the GLB parts are drawn. window.steelMen.procedural = false turns it off too.
 export const PROC_ROBOTS = {
   enabled: true,
-  races: ['W'],
+  races: ['mercury'],
   charredFactor: 0.25,       // colour multiplier of a destroyed robot's paint (like MechPart DARK_FACTOR)
   // Procedural attack layer over GLB mechs (src/procedural/robots/GlbAttackFx.js): muzzle flash (no recoil: GLB nodes are never touched) of the
   // firing part, for weapons whose GLB set has no attack clip (MechAnimator fallback / redirect). Visual only.
@@ -3941,7 +4065,7 @@ export const HERO_MODEL = {
 // the model: Crew.bodyHeight / aimHeight keep coming from the GLB box (see the note), so on / off changes no sim value.
 export const PROC_CREW = {
   enabled: true,
-  races: ['Z'],                  // races (style keys) that have a procedural crew; the others keep the GLB
+  races: ['venus'],                  // races (style keys) that have a procedural crew; the others keep the GLB
   height: 7.0,                   // model units, reference height of the figure (informative; shape below adds up to it)
   defaultTeamColor: '#3a5ccc',
   segments: { sphere: [10, 7], limb: 8, joint: [8, 6] },   // wSeg × hSeg of spheres, sides of limb cylinders (base for variants without `seg`)
@@ -4033,7 +4157,7 @@ export const PROC_CREW = {
   run: { thigh: 0.75, knee: 1.1, arm: 0.65, elbow: 0.9, lean: 0.14, twist: 0.12, bob: 0.45 },   // rad / model units
   idle: { breath: 0.025, breathRate: 0.35, look: 0.25, lookRate: 0.12, armSway: 0.03, swayRate: 0.3, packPulse: 0.15, packRate: 1.1 },
   preview: { gap: 9, rowGap: 14, squad: 5, spacing: 5, maxDelta: 0.1, switchEvery: 3, runSpeed: 10,   // console preview (UI only)
-    compareRaces: ['X', 'Y', 'Z', 'W'], compareSquad: 3 },   // spawnCrewCompare: races side by side (proc front, GLB behind), members each
+    compareRaces: ['earth', 'mars', 'venus', 'mercury'], compareSquad: 3 },   // spawnCrewCompare: races side by side (proc front, GLB behind), members each
 };
 // --- [b5-crew] end ---
 
@@ -4085,7 +4209,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 30; // 30 = AB1 (part abilities: personal / area shields absorb before the parts and recharge, guard factor after armour × race damageTaken, LightbendingTorso evasion instead of cloak, SelfRepair regen out of combat, shield bash weapon, physical instant hits / pellets deflectable, AI ability scores for shields / guard / evasion / regen; AB1-W3: legs mobility.strafe – PhotonJetLegs move sideways / backwards with the front on the fight, speed × strafe / reverse factor, pivotTurnFactor turn when standing, optional part variants byRace / fusions incl. own weapons); 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 32; // 32 = [V2R-W3] (salvage analysis unlocks a fusion part: merge groups of stats fusion.merges, a faction owning any set of the group cannot analyse it, the fusion is built by the analysing faction – parts.<set>.<kind>.fusions.<maker> and the maker's race modifiers, fusion tier; fusion model paths RobotParts<Set>/fusion-<maker>-<source>/… in stock / loadouts / commands; stateHash mixes the maker of fusion parts only, matches without fusions hash as before); 31 = FN1(faction keys are planet ids: races in commands (placeStructure.race), lobby seats and start settings are 'earth' / 'mars' / 'venus' / 'mercury' instead of X / Y / Z / W – a client of version 30 is refused by the lobby, SIM 30 saves report "simVersion"; world.stateHash itself is unchanged, the command hash and the harness units.crew hash (label crew:<race>) differ); 30 = AB1 (part abilities: personal / area shields absorb before the parts and recharge, guard factor after armour × race damageTaken, LightbendingTorso evasion instead of cloak, SelfRepair regen out of combat, shield bash weapon, physical instant hits / pellets deflectable, AI ability scores for shields / guard / evasion / regen; AB1-W3: legs mobility.strafe – PhotonJetLegs move sideways / backwards with the front on the fight, speed × strafe / reverse factor, pivotTurnFactor turn when standing, optional part variants byRace / fusions incl. own weapons); 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4187,7 +4311,7 @@ export const BLOOD_STAINS = {
 
 // --- [B5-muzzles] procedural muzzle fit (debug probe src/procedural/debug/MuzzleProbe.js) ---
 export const PROC_MUZZLE = {
-  probeRaces: ['X', 'Y', 'Z', 'W'],  // styles the probe builds (W shows modelRace X)
+  probeRaces: ['earth', 'mars', 'venus', 'mercury'],  // styles the probe builds (mercury shows modelRace earth)
   tolerance: 0.1,                    // world units – max distance model socket ↔ stats simBody muzzle
   teamColor: 0x3a7bd5,               // paint of the probe models (never shown)
   digits: 3,                         // decimals in the printed table
@@ -4321,10 +4445,10 @@ export const PROC_SUPERWEAPON_FX = {
   // Colours per race: core (white-hot), glow (main), accent (secondary), smoke, dust (ground)
   colors: {
     default: { core: 0xffffff, glow: 0xffa040, accent: 0xff5a20, smoke: 0x2a2724, dust: 0x6b5a45 },
-    X: { core: 0xffffff, glow: 0xffc860, accent: 0xff7a20, smoke: 0x2b2824, dust: 0x75603f },
-    W: { core: 0xffffff, glow: 0xffd23a, accent: 0xe8a010, smoke: 0x2b2824, dust: 0x75603f }, // amber glow
-    Y: { core: 0xf0ffff, glow: 0x70e0ff, accent: 0x2a8cff, smoke: 0x1f2a30, dust: 0x4f6068 },
-    Z: { core: 0xfff0f0, glow: 0xff6a50, accent: 0xc01818, smoke: 0x2a1c1a, dust: 0x6a4a40 },
+    earth: { core: 0xffffff, glow: 0xffc860, accent: 0xff7a20, smoke: 0x2b2824, dust: 0x75603f },
+    mercury: { core: 0xffffff, glow: 0xffd23a, accent: 0xe8a010, smoke: 0x2b2824, dust: 0x75603f }, // amber glow
+    mars: { core: 0xf0ffff, glow: 0x70e0ff, accent: 0x2a8cff, smoke: 0x1f2a30, dust: 0x4f6068 },
+    venus: { core: 0xfff0f0, glow: 0xff6a50, accent: 0xc01818, smoke: 0x2a1c1a, dust: 0x6a4a40 },
   },
   phaseColors: { core: 0xf4eaff, glow: 0x9a6bff, accent: 0x3c6bff }, // phaseCharge is always blue-violet
   neutronColors: { core: 0xffffff, glow: 0xe8f2ff, accent: 0xbcd8ff }, // neutronBomb is always white

@@ -24,6 +24,9 @@
 // [C86] Active abilities (jetpack flight, hop, charge, cloak time) need nothing here: stepMechBody runs them
 // (activeAbilities.js activeCommand / stepActiveMove / stepVertical); the rewind takes height, move, cloak and the
 // buttons held at S from the snapshot (applyActive, protocol v22). Charge hits and cloak state stay the host's.
+// [C109] Monster Hunter knock-down: the rewind takes downed / pinnedBy at S (Defense section, protocol v25); stepMechBody
+// then keeps the legs standing, the torso within ±pin.twist and adds pin.lie to the pitch like the host. Knock-down and
+// release are the host's only (about one round trip late in the prediction; the rewind corrects it).
 // Pure (no three.js, DOM, clock or randomness): runs in the browser and in the offline tests (dev/net-test).
 //
 //   const pred = new ClientPredictor({ world: mirror.world, rules, mechs: mirror.mechs, me });
@@ -41,6 +44,8 @@ import { angleDiff, wrapAngle } from '../sim/math.js';
 import { NET_PREDICT } from '../config/net.js';
 import { serviceCommand, stepServiceMech } from '../sim/service.js';
 import { predictWork } from '../sim/structures.js';   // [C74]
+import { holdPose } from '../sim/monsters.js';         // [C109 C111] the hold's cockpit tilt by the monster's head
+import { huntScale } from '../sim/defense.js';         // ... at its wave size (as NetMirror / spawnHunt)
 import { applyAuxSlots, applyMechExtras, applyActive, copyCommand, createNetCommand } from './protocol.js';
 // [C85 fix, review defect 4] torso / legs slots predicted like the arms: the same timer step as the host (stepAuxSlot),
 // a shot = a predicted AUX_FIRE queued with the arm shots under the index auxShotIndex(k) (< 0; NetMirror)
@@ -54,6 +59,7 @@ export const auxSlotOfShot = (i) => (i < 0 ? -1 - i : -1);
 const NEUTRAL = createNetCommand();
 const eye = { x: 0, y: 0, z: 0 };      // scratch: muzzle of a predicted shot
 const muzzle = { x: 0, y: 0, z: 0 };
+const _pose = { dist: 0, aim: 0, lie: 0, spot: -1 };   // [C109 C111] scratch: holdPose result
 const RELOAD_EPS = 1e-6;   // s: smallest reload left (snapshot sends whole ms)
 const NO_END = 0x7fffffff; // endTick while the round is not decided
 
@@ -186,7 +192,13 @@ export class ClientPredictor {
       const w = arm.weapon;
       if (arm.alive && m.partHp[arm.mount.part] <= 0) arm.alive = false;   // part shot off (as stepMechWeapons)
       const busy = m.servicing || m.work > 0 || m.stun > 0;   // [C60] service, [C74] building / repairing, [C85] stun: no attack
-      const trigger = arm.alive && !busy && cmd[arm.mount.trigger] === true;
+      const mt = arm.mount;
+      let trigger;
+      if (mt.shieldRaise) {   // [C108] as stepMechWeapons: the trigger raises the shield; bash only with it lowered
+        const up = m.shieldUp[mt.index] > 0;
+        trigger = arm.alive && !busy && !up && mt.shieldBash && cmd.shieldBash === true;
+        if (up) { arm.raiseShot = false; arm.swingTimer = -1; }
+      } else trigger = arm.alive && !busy && cmd[mt.trigger] === true;
       arm.trigger = trigger;
       if (busy) { arm.raiseShot = false; arm.swingTimer = -1; }   // as stepMechWeapons
       if (!arm.alive) { arm.reloadTimer = 0; arm.swingTimer = -1; arm.raise = 0; arm.raiseShot = false; arm.beamOn = false; restartRefill(arm); continue; }
@@ -353,9 +365,30 @@ export class ClientPredictor {
     // [C60] arm shields at S: the service repairs them too (needsRepair / end DONE must agree with the host)
     const nsh = Math.min(s.armShieldCount ?? 0, m.armShieldHp.length);
     for (let i = 0; i < nsh; i++) m.armShieldHp[i] = s.armShieldHp[i];
+    // [C108] raised shields at S (protocol v24, u8 steps): the replay raises / lowers them on as the host (walk speed,
+    // the shield arm's trigger); shieldMove follows in the next body step (stepShieldRaise)
+    if (m.def.hasShieldRaise) {
+      let top = 0;
+      for (let i = 0; i < nsh; i++) { const r = s.shieldUp[i]; m.shieldUp[i] = r; if (r > top) top = r; }
+      m.shieldRaise = top;
+    }
     applyMechExtras(s, m);   // energy split, shield, lock (energy factors follow in the next body step); [C85] stun at S
     applyAuxSlots(s, m);     // [C85] slot ammo at S (the service's needsRepair counts it, service.js); [C86] ability cooldowns
     applyActive(s, m);       // [C86] height, running jump / charge, cloak and the ability buttons held at S (press edges)
+    // [C109] knocked down at S (protocol v25, Monster Hunter): the replay keeps the legs standing, the torso within
+    // ±pin.twist and the cockpit lying back as the host (stepMechBody); only the host knocks down / releases
+    const dm = snap.defense.present && me < snap.defense.mechCount ? snap.defense.mech[me] : null;
+    const knocked = !(m.downed > 0) && !!dm && dm.downed > 0;   // [C109 review] just knocked down: shown at once (below)
+    m.downed = dm ? dm.downed : 0; m.pinnedBy = dm ? dm.pinnedBy : -1;
+    // [C109 C111] the cockpit tilt of this hold (lieOf): the host's holdPose of the holding monster's type / tier at the
+    // snapshot's wave size - a pure function, no wire change (the host computed it at the knock-down the same way)
+    const hm = m.downed > 0 && m.pinnedBy >= 0 && m.pinnedBy < snap.defense.monsters.length
+      && snap.defense.monsters[m.pinnedBy].active ? snap.defense.monsters[m.pinnedBy] : null;
+    const def = this.ctx.world.defense;
+    if (hm && def?.pin && def.types[hm.type]) {
+      holdPose(def, this.ctx.rules.mech, hm.type, hm.tier, def.hunter ? huntScale(def, hm.type, snap.defense.wave) : 1, _pose);
+      m.pinLie = _pose.lie;
+    }
     // arms at S (cooldown is sent clamped at 0; swingHeld = the trigger at S, as after the host's tick S)
     const na = Math.min(s.armCount, m.arms.length);
     for (let i = 0; i < na; i++) {
@@ -405,7 +438,10 @@ export class ClientPredictor {
     this.offX = shownX - m.x;
     this.offZ = shownZ - m.z;
     this.offYaw = angleDiff(m.legYaw, shownYaw);
-    if (Math.hypot(this.offX, this.offZ) > NET_PREDICT.snapDistanceM || Math.abs(this.offYaw) > NET_PREDICT.snapAngleRad) {
+    // [C109 review] the host turned the legs to the monster at once (setMechFacing): no smoothing, else PlayerController
+    // clamps the aim round legs that are not the simulation's for a moment (aim beyond ±pin.twist)
+    if (knocked || Math.hypot(this.offX, this.offZ) > NET_PREDICT.snapDistanceM
+      || Math.abs(this.offYaw) > NET_PREDICT.snapAngleRad) {
       this.offX = 0; this.offZ = 0; this.offYaw = 0;
       st.snaps++;
     }
@@ -430,9 +466,16 @@ export class ClientPredictor {
     dst.sprinting = m.sprinting; dst.throttle = m.throttle; dst.turn = m.turn; dst.strafe = m.strafe;
     dst.servicing = m.servicing;   // [C60] predicted service (HUD at once; other mechs: NetMirror from the snapshot)
     dst.work = m.work; dst.workSlot = m.workSlot; dst.buildOpHeld = m.buildOpHeld;   // [C74] predicted work
+    dst.downed = m.downed; dst.pinnedBy = m.pinnedBy;   // [C109] knocked down (counted on by the replay's body steps)
+    dst.pinLie = m.pinLie;                              // [C109 C111] its cockpit tilt (ArenaView lieOf)
     // energy factors (the arena's leg prediction reads legTurnShare / legSpeedShare of this mech)
     dst.moveSpeedFactor = m.moveSpeedFactor; dst.moveTurnFactor = m.moveTurnFactor; dst.coolFactor = m.coolFactor;
     dst.fireRateFactor = m.fireRateFactor; dst.shieldRegenFactor = m.shieldRegenFactor;
+    if (m.def.hasShieldRaise) {   // [C108] predicted shield raise (cockpit arm pose, HUD, leg prediction at once)
+      const ns = Math.min(dst.shieldUp.length, m.shieldUp.length);
+      for (let i = 0; i < ns; i++) dst.shieldUp[i] = m.shieldUp[i];
+      dst.shieldRaise = m.shieldRaise; dst.shieldMove = m.shieldMove;
+    }
     // predicted arm state (HUD: ammo, cooldown, reload at once); beams and firedTick stay the host's
     const na = Math.min(dst.arms.length, m.arms.length);
     for (let i = 0; i < na; i++) {

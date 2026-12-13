@@ -131,7 +131,7 @@ export function weakSpotCenter(m, type, tier, k, out) {
   const sn = Math.sin(m.yaw);
   out.x = m.x + lx * c + lz * sn;
   out.z = m.z - lx * sn + lz * c;
-  out.y = s.y * m.height * size;
+  out.y = s.y * m.height * size + (m.y ?? 0);   // [C107] + the monster's height over the ground (leap / rise; else 0)
   out.r = s.r * m.height * size;
   return out;
 }
@@ -182,10 +182,12 @@ function testMonsters(sim, x0, y0, z0, dx, dy, dz, team, hit, ahead) {
     const type = def.types[m.type];
     const tier = def.tiers[m.tier];
     const spots = type.weakSpots;
-    const wb = spots.length > 0 ? type.weakBound * (tier ? tier.size : 1) : 0;
+    // [C115] weakBound is of the type's data size: x the monster's scale (Monster Hunter by the wave; 1 = exact in Defense)
+    const wb = spots.length > 0 ? type.weakBound * (tier ? tier.size : 1) * (m.scale ?? 1) : 0;
     const reach2 = wb * wb > r * r * 2 ? wb * wb : r * r * 2;   // the box's ground circle (corner = r * sqrt 2) or the spots'
     if (segDist2(m.x, m.z, x0, z0, dx, dz) > reach2) continue;
-    const tb = segmentAabb(x0, y0, z0, dx, dy, dz, m.x - r, 0, m.z - r, m.x + r, m.height, m.z + r);
+    const my = m.y ?? 0;   // [C107] a leaping (> 0) / rising (< 0) Monster Hunter monster: the box moves with it
+    const tb = segmentAabb(x0, y0, z0, dx, dy, dz, m.x - r, my, m.z - r, m.x + r, my + m.height, m.z + r);
     const tMax = ahead && tb >= 0 ? Infinity : 1;   // look past the end only once the segment is inside this box
     let tw = -1;
     let zone = 0;

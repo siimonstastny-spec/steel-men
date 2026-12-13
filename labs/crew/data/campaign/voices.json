@@ -1,0 +1,19 @@
+{
+  "_doc": "Crew campaign dubbing cast, chosen by the user 2026-12-13 in docs/audio/cast-picker (tools/render-cast-samples.ps1). character id -> Kokoro v1.0 voice (sherpa-onnx, C:/ai_claude_projects/TTS). sid = index in $DubVoiceNames (../steel-mans/tools/dub/dub-common.ps1), length = tempo (larger = slower), filter = runtime radio preset. merc_m / merc_f = the player's mercenary by gender of the chosen portrait. protector, selene, kaja are RTS characters: COPY of ../steel-mans/data/campaign/voices.json (re-check if RTS recasts them). Names need tools/crew-lexicon.txt, otherwise Kokoro silently skips them.",
+  "characters": {
+    "merc_m":    { "voice": "im_nicola",  "sid": 36, "length": 1.0,  "filter": "radio", "note": "RTS uses it for venusCommander, colonialPolice" },
+    "merc_f":    { "voice": "af_nova",    "sid": 7,  "length": 1.0,  "filter": "radio" },
+    "kowacz":    { "voice": "bm_daniel",  "sid": 24, "length": 1.0,  "filter": "radio", "note": "RTS uses it for daren" },
+    "wendt":     { "voice": "af_alloy",   "sid": 0,  "length": 1.0,  "filter": "radio" },
+    "dral":      { "voice": "am_echo",    "sid": 12, "length": 1.0,  "filter": "radio", "note": "RTS uses it for councilChair" },
+    "oren":      { "voice": "bm_lewis",   "sid": 27, "length": 1.0,  "filter": "radio", "note": "same voice as protector (RTS 1.08, here 1.0); never in the same mission (oren r2,r5; protector w1)" },
+    "kolar":     { "voice": "bm_george",  "sid": 26, "length": 1.0,  "filter": "radio", "note": "RTS uses it for earthCommander and unit crews" },
+    "tesa":      { "voice": "af_jessica", "sid": 4,  "length": 1.0,  "filter": "radio" },
+    "mion":      { "voice": "af_sarah",   "sid": 9,  "length": 1.0,  "filter": "radio" },
+    "directive_broadcast": { "voice": "am_adam", "sid": 11, "length": 1.0, "filter": "radio", "note": "C114 stand-in (programmer), not picked by the user; RTS marsCommander" },
+    "noquota_channel": { "voice": "af_river", "sid": 8, "length": 1.0, "filter": "radio", "note": "C114 stand-in (programmer), not picked by the user; RTS lena" },
+    "protector": { "voice": "bm_lewis",   "sid": 27, "length": 1.08, "filter": "radio", "rts": true },
+    "selene":    { "voice": "bf_alice",   "sid": 20, "length": 1.0,  "filter": "radio", "rts": true },
+    "kaja":      { "voice": "ff_siwis",   "sid": 30, "length": 1.0,  "filter": "radio", "rts": true }
+  }
+}

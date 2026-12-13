@@ -1,7 +1,7 @@
 # STEEL MEN – V2 robot parts for STEEL MEN: Crew (before LOD; re-run after LOD, file names stay the same).
 # Reads blender/v2/review/chosen.json (final chosen variants + Basic per faction) and copies the GLBs into
-# blender/v2/export/crew/<faction>/<StableName>.glb, where StableName = file name without "_V2" and the variant
-# suffix (RightTankCannonArmX_V2_B.glb -> RightTankCannonArmX.glb). Writes index.json next to this script.
+# blender/v2/export/crew/<faction>/<StableName>.glb, where StableName follows the FN2 pattern (see Get-StableName,
+# RightTankCannonArmX_V2_B.glb -> ArmTankCannonEarthR.glb). Writes index.json next to this script.
 # TeamAccents entries of chosen.json are review-only (accents are already baked into every exported part) and skipped.
 # Run: powershell -ExecutionPolicy Bypass -File blender\v2\export\crew\build-crew-export.ps1
 $ErrorActionPreference = 'Stop'
@@ -9,9 +9,18 @@ $out = $PSScriptRoot
 $review = (Resolve-Path (Join-Path $out '..\..\review')).Path
 $chosen = Get-Content -Raw -Encoding UTF8 (Join-Path $review 'chosen.json') | ConvertFrom-Json
 
+# FN2 naming (docs/roadmap/faction-ids.md, same rule as blender/v2/lod/fn2-rename.ps1):
+# <Side><Type><Slot><F>_V2[_variant] -> <Slot><Type><Faction>[R|L].glb (RightKatanaSwordArmX_V2_A -> ArmKatanaSwordEarthR.glb).
+# Crew gets the full mesh (no LOD).
+$factionNames = @{ 'W' = 'Mercury'; 'Z' = 'Venus'; 'X' = 'Earth'; 'Y' = 'Mars' }
+$nameRx = '^(?<side>Left|Right)?(?<type>[A-Za-z]+?)(?<slot>Torso|Legs|Arm)(?<f>[WXYZ])(_by(?<by>[WXYZ]))?_V2(_(?<var>team[A-Z]|[A-Z]\d?))?$'
 function Get-StableName([string]$file) {
   $base = [IO.Path]::GetFileNameWithoutExtension($file)
-  return ($base -replace '_V2(_[A-Za-z0-9]+)?$', '') + '.glb'
+  $m = [regex]::Match($base, $nameRx)
+  if (-not $m.Success) { throw "crew export: unexpected file name $file" }
+  $maker = if ($m.Groups['by'].Success) { $m.Groups['by'].Value } else { $m.Groups['f'].Value }
+  $side = switch ($m.Groups['side'].Value) { 'Left' { 'L' } 'Right' { 'R' } default { '' } }
+  return $m.Groups['slot'].Value + $m.Groups['type'].Value + $factionNames[$maker] + $side + '.glb'
 }
 
 $index = [ordered]@{ generated = (Get-Date -Format 'yyyy-MM-dd HH:mm'); source = 'blender/v2/review/chosen.json'; lod = $false; factions = [ordered]@{} }
@@ -21,6 +30,7 @@ foreach ($fp in $chosen.factions.PSObject.Properties) {
   $srcDir = Join-Path $review $f.dir
   $dstDir = Join-Path $out $fac
   New-Item -ItemType Directory -Force $dstDir | Out-Null
+  Get-ChildItem $dstDir -Filter *.glb | Remove-Item   # generated copies only: no old-named file may survive a rename
   $entry = [ordered]@{ base = [ordered]@{}; parts = @() }
   $copyOne = {
     param($rel)

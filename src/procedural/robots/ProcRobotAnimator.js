@@ -138,10 +138,11 @@ export class ProcRobotAnimator {
   update(dt) {
     this.inner?.update(dt);
     const m = this.mech;
+    m.procVisual?.pollSwitch?.(); // [V2R-W1] window.steelMen.mechV2 on / off (may swap this.robot – read below)
     const d = wrapAngle(m.rotation.y - this.lastYaw);
     this.lastYaw = m.rotation.y;
     const r = this.robot;
-    if (!r) { m.procVisual?.tickSkin(); return; } // [W-skin] hand-made GLB skin follows the GLB rig just animated by inner
+    if (!r) { m.procVisual?.tickSkin(dt); return; } // [W-skin] hand-made GLB skin follows the GLB rig just animated by inner; [V2R-W2b] dt: V2 shield timing
     const turn = dt > 0 ? d / dt : 0;
     r.setGait(this.moving && !this.isDead ? m.speed : 0, this.isDead ? 0 : turn);
     if (r.turret) this.#aim(r, m);

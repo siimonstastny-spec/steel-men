@@ -1,5 +1,6 @@
 // Steel Men – game stats: loading data/stats.json, resolving stats per model, composing mechs
 import { setFromPath, ACCURACY, RESEARCH_A9, ARMS } from '../config.js';
+import { MODEL_SUFFIXES, raceFromModelSuffix, fillModelRace } from './FactionIds.js'; // [FN1] model file suffix of a faction
 
 const STATS_URL = './data/stats.json';
 /** Damage types (stats.json damageTypes); exported read-only for code that walks armour per type (AI) */
@@ -211,7 +212,7 @@ export function tierLocked(race, kind, id, unlocked, sub = null) {
   if (scenarioDenies(kind, id, unlocked, sub)) return 0; // [K1] not in the mission's tech: no "requires tier N" hint
   const raw = rawItem(kind, id, sub);
   if (!raw || (isSuperweaponItem(raw) && !researchContext.superweaponsEnabled())) return 0;
-  const tier = tierFor(raw.requiresTier, race);
+  const tier = kind === PART_GROUP_KIND ? partTier(raw, race, id, sub) : tierFor(raw.requiresTier, race); // [V2R-W3] fusions: fusion tier
   if (tier <= BASE_TIER || researchContext.tierOf(unlocked) >= tier) return 0;
   return ownedOrUnlocked(race, kind, id, unlocked, sub) ? tier : 0;
 }
@@ -253,7 +254,7 @@ function contextAllows(kind, id, unlocked, sub, race) {
   if (!raw) return true;
   if (isSuperweaponItem(raw) && !researchContext.superweaponsEnabled()) return false;
   if (!unlocked || !RESEARCH_A9.tierCheckedGroups.includes(kind)) return true;
-  const tier = tierFor(raw.requiresTier, race);
+  const tier = kind === PART_GROUP_KIND ? partTier(raw, race, id, sub) : tierFor(raw.requiresTier, race); // [V2R-W3] fusions: fusion tier
   return tier <= BASE_TIER || researchContext.tierOf(unlocked) >= tier;
 }
 
@@ -309,7 +310,7 @@ const PART_DIR_PREFIX = 'RobotParts';
 function addModelEntries(extra, set, slot, template, races) {
   const side = ARMS.sidePrefix[slot] ?? '';
   for (const race of races) {
-    const real = template.replaceAll('{side}', side).replaceAll('{race}', race);
+    const real = fillModelRace(template.replaceAll('{side}', side), race); // [FN1] {race} = model suffix
     const [dir, file] = real.split('/');
     if (!file) continue;
     const modelSet = dir.startsWith(PART_DIR_PREFIX) ? dir.slice(PART_DIR_PREFIX.length) : '';
@@ -324,7 +325,145 @@ export const isDataOnlyPart = (stats) => Boolean(stats?.standInSet || stats?.sta
 
 /** GLB to load for a part model path: the stand-in model of a stats-only set, else the path itself */
 export function partModelPath(path) {
-  return modelAliases.get(path) ?? path;
+  const base = parseFusionPath(path)?.base ?? path; // [V2R-W3] a fusion loads the model of its original part
+  return modelAliases.get(base) ?? base;
+}
+
+// ---------- [V2R-W3] fusion parts (stats.json fusion.merges, blender/v2/FUSION-V2.md §9) ----------
+// A fusion = a part kind of a foreign set built by a faction (the maker) after its salvage analysis. It is its own
+// catalog entry with a virtual model path 'RobotParts<Set>/fusion-<maker>-<source>/<file of the original model>', so
+// the stock, loadouts, commands, swaps and wrecks carry the maker in the path they already use (no new command fields).
+// The path decides: partStats(path) of a fusion path applies parts.<set>.<kind>.fusions.<maker> and the maker's race
+// modifiers; MechPart.fusionMaker reads stats.fusionMaker. A captured part keeps its own (native) path: it never turns
+// into a fusion, only parts made after the analysis are fusions.
+
+/** Path segment marking a fusion model path, followed by '<maker>-<source>' */
+const FUSION_DIR = 'fusion-';
+/** Exclusive group of robot part sets (races[*].exclusive.partSets) */
+const PART_GROUP_KIND = 'partSets';
+const FUSION_SEPARATOR = '-';
+/** Fusion path -> { base, maker, source } | null (cached: the set of paths is finite, no parsing per call) */
+const fusionPaths = new Map();
+
+/** Virtual model path of a fusion of an original model path (base) built by `maker`; `source` = race of the original */
+export function fusionPath(base, maker, source) {
+  const i = base.indexOf('/');
+  return `${base.slice(0, i)}/${FUSION_DIR}${maker}${FUSION_SEPARATOR}${source}${base.slice(i)}`;
+}
+
+/** { base, maker, source } of a fusion model path, or null for any other path */
+export function parseFusionPath(path) {
+  if (typeof path !== 'string') return null;
+  let info = fusionPaths.get(path);
+  if (info !== undefined) return info;
+  info = null;
+  const parts = path.split('/');
+  if (parts.length === 3 && parts[1].startsWith(FUSION_DIR)) {
+    const [maker, source] = parts[1].slice(FUSION_DIR.length).split(FUSION_SEPARATOR);
+    if (maker && source) info = Object.freeze({ base: `${parts[0]}/${parts[2]}`, maker, source });
+  }
+  fusionPaths.set(path, info);
+  return info;
+}
+
+/** Fusion maker of a model path (race id), or null when the path is not a fusion */
+export const fusionMakerOf = (path) => parseFusionPath(path)?.maker ?? null;
+
+let mergeData = null;  // fusion.merges the index was built from
+let mergeIndex = null; // set -> kind -> merge entry
+
+/** Merge group of a part kind of a set (stats.json fusion.merges, `slot` = part kind), or null = the set alone */
+export function fusionMerge(set, kind) {
+  const merges = getStats().fusion?.merges ?? null;
+  if (merges !== mergeData || !mergeIndex) {
+    mergeData = merges;
+    mergeIndex = new Map();
+    for (const m of merges ?? []) {
+      for (const s of m.sets ?? []) {
+        if (!mergeIndex.has(s)) mergeIndex.set(s, new Map());
+        mergeIndex.get(s).set(m.slot, m);
+      }
+    }
+  }
+  return mergeIndex.get(set)?.get(kind) ?? null;
+}
+
+/** Name (part set) of the fusion a salvage analysis of this part kind yields: the merge group's name, else the set */
+export const fusionName = (set, kind) => fusionMerge(set, kind)?.name ?? set;
+
+/** Does the race own this part kind natively? (exclusive to no race, or listed for this race) */
+export function raceOwnsPart(race, set, kind) {
+  const races = getStats().races ?? {};
+  let listed = false;
+  for (const key in races) {
+    if (!exclusiveListed(races[key], PART_GROUP_KIND, set, kind)) continue;
+    if (key === race) return true;
+    listed = true;
+  }
+  return !listed;
+}
+
+/** Does the race own any set of the part kind's merge group? Then it has it already: no analysis, no fusion */
+export function raceHasPartGroup(race, set, kind) {
+  const sets = fusionMerge(set, kind)?.sets;
+  if (!sets) return raceOwnsPart(race, set, kind);
+  for (let i = 0; i < sets.length; i++) if (raceOwnsPart(race, sets[i], kind)) return true;
+  return false;
+}
+
+/**
+ * Research tier of a fusion: the merge group's `tier`, else the tier of the named part for its owners (the highest one
+ * when several races own it). Production of the fusion needs that tier open (canProduce / tierLocked).
+ */
+export function fusionTier(name, kind) {
+  const merge = fusionMerge(name, kind);
+  if (Number.isFinite(merge?.tier)) return merge.tier;
+  const s = getStats();
+  const raw = s.parts?.[name]?.[kind];
+  let tier = BASE_TIER;
+  for (const key in s.races ?? {}) {
+    if (exclusiveListed(s.races[key], PART_GROUP_KIND, name, kind)) tier = Math.max(tier, tierFor(raw?.requiresTier, key));
+  }
+  return tier;
+}
+
+/** Tier a part kind needs for a race: its own tier when the race owns it, else the fusion tier */
+function partTier(raw, race, id, sub) {
+  return race && sub && !raceOwnsPart(race, id, sub) ? fusionTier(id, sub) : tierFor(raw.requiresTier, race);
+}
+
+/**
+ * Adds fusion entries to the part catalog: for every part kind owned by some races (exclusive) and every race owning no
+ * set of its merge group, one entry per slot { path: fusionPath, set: fusion name, race: source race, fusionMaker,
+ * fusionSource } copied from the original model (merge `source` race, else an owner of the named set). Call after
+ * withModelRaceParts; returns a new catalog, the input is untouched. Entries come after the native ones, so lookups
+ * by set and race still find the native model first.
+ */
+export function withFusionParts(catalog) {
+  const s = getStats();
+  const races = raceKeys();
+  const out = {};
+  for (const [slot, list] of Object.entries(catalog ?? {})) {
+    const kind = SLOT_KIND[slot];
+    if (!Array.isArray(list) || !kind) { out[slot] = list; continue; }
+    const extra = [];
+    for (const [name, kinds] of Object.entries(s.parts ?? {})) {
+      const raw = kinds?.[kind];
+      if (!raw || raw.buildable === false || fusionName(name, kind) !== name) continue;
+      const owners = races.filter((r) => exclusiveListed(s.races[r], PART_GROUP_KIND, name, kind));
+      if (!owners.length) continue; // a common part: every faction makes it natively
+      const source = fusionMerge(name, kind)?.source;
+      const base = list.find((p) => p.set === name && source && p.race === source)
+        ?? list.find((p) => p.set === name && owners.includes(p.race));
+      if (!base) continue;
+      for (const maker of races) {
+        if (raceHasPartGroup(maker, name, kind)) continue;
+        extra.push({ ...base, path: fusionPath(base.path, maker, base.race), set: name, fusionMaker: maker, fusionSource: base.race });
+      }
+    }
+    out[slot] = [...list, ...extra];
+  }
+  return out;
 }
 
 // ---------- research effects (per team) ----------
@@ -373,12 +512,12 @@ export function raceFactor(race, key, category = null) {
   return categoryFactor(getStats().races?.[race]?.modifiers?.[key], category);
 }
 
-/** 'RobotPartsBasic/BasicLegsY_Skel.glb' -> 'Y'; models without a race suffix -> null */
+/** 'RobotPartsBasic/BasicLegsY_Skel.glb' -> 'mars' ([FN1] model suffix -> faction id); models without a race suffix -> null */
 export function raceFromPath(path) {
   const base = path.split('/').pop().replace(/\.glb$/i, '').replace(/_?(Skel|Anim)$/, '');
-  // Longest key first, so a key that ends with another key still wins
-  const keys = raceKeys().sort((a, b) => b.length - a.length);
-  return keys.find((key) => base.endsWith(key)) ?? null;
+  // Longest suffix first (MODEL_SUFFIXES), so a suffix that ends with another one still wins
+  const suffix = MODEL_SUFFIXES.find((s) => base.endsWith(s));
+  return suffix ? raceFromModelSuffix(suffix) : null;
 }
 
 /** Race whose models a faction borrows (stats.json races[race].modelRace), or null when it has its own */
@@ -422,21 +561,26 @@ export function withModelRaceParts(catalog) {
  * @param {string} [ownerRace]  faction producing the part – used for models without a race suffix (e.g. Frame)
  * @param {number} [team]       owner team – its completed research applies last (none without a team)
  * @param {string} [fusionMaker] [AB1-W3] race that built this part as a fusion – its `fusions.<maker>` variant applies
- *                               (no caller yet: fusions are not wired); null = the native `byRace.<race>` variant, if any
+ *                               and its race modifiers instead of the model race's; [V2R-W3] a fusion path
+ *                               (parseFusionPath) gives it by itself. null = the native `byRace.<race>` variant, if any
  */
 export function partStats(path, slot, ownerRace = null, team = null, fusionMaker = null) {
   const s = getStats();
   const set = setFromPath(path);
   const kind = SLOT_KIND[slot];
-  const race = partRace(path, ownerRace);
+  // [V2R-W3] a fusion path carries its maker and the race of the original model; the maker's race modifiers apply
+  const fusion = parseFusionPath(path);
+  const maker = fusionMaker ?? fusion?.maker ?? null;
+  const race = fusion ? fusion.source : partRace(path, ownerRace);
   const raw = s.parts[set]?.[kind];
   if (!raw) console.warn(`[Stats] No stats for parts.${set}.${kind} (${path}), using defaults`);
 
-  const part = deepMerge(s.defaults.part, partVariant(raw, race, fusionMaker));
+  const part = deepMerge(s.defaults.part, partVariant(raw, race, maker));
   part.set = set;
   part.kind = kind;
   part.path = path;
   part.race = race;
+  part.fusionMaker = maker; // [V2R-W3] null = a native part (MechPart.fusionMaker)
   if (kind === 'legs') {
     part.mobility = deepMerge(s.defaults.mobility, part.mobility ?? {});
     // [R2] speed = base (defaults.mobility.moveSpeed) × the legs' own part modifier; the owner's race applies in composeMech
@@ -445,7 +589,7 @@ export function partStats(path, slot, ownerRace = null, team = null, fusionMaker
   part.weapons = part.weapons.map((w) => deepMerge(s.defaults.weapon, w));
 
   // [R2] mobility race modifiers belong to the mech's owner (composeMech), not to the faction that made the part
-  applyRaceModifiers(part, s.races?.[race]?.modifiers, { mobility: false, category: PRODUCTION_CATEGORY.part });
+  applyRaceModifiers(part, s.races?.[maker ?? race]?.modifiers, { mobility: false, category: PRODUCTION_CATEGORY.part }); // [V2R-W3] a fusion: its maker's
   const resolved = applyOverride(part, s.overrides?.[path]);
   // Global mech balance vs vehicles / structures (rules.mechModifiers: cost, buildTime, hp, armor) – after faction and overrides
   applyRaceModifiers(resolved, s.rules.mechModifiers, { mobility: false });
@@ -643,7 +787,7 @@ function resolveUnit(raw, id, race, category = null) {
     : (own ?? race);
   // No race at all (e.g. an empty seat): the model path would contain "null" -> model is null, loaders skip it
   const raceKey = modelRace ?? race;
-  unit.model = raceKey == null && raw.model.includes('{race}') ? null : raw.model.replaceAll('{race}', raceKey);
+  unit.model = raceKey == null && raw.model.includes('{race}') ? null : fillModelRace(raw.model, raceKey); // [FN1] suffix
   if (unit.mobility) unit.mobility = deepMerge(s.defaults.mobility, unit.mobility);
   unit.weapons = (unit.weapons ?? []).map((w) => deepMerge(s.defaults.weapon, w));
   unit.abilities ??= [];

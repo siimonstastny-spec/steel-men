@@ -878,8 +878,9 @@ function createNav(sim) {
     queue: new Int32Array(n),
     goal: null, need: null,
   };
-  // the building: free cells within clear + navGoalCells cells of its footprint
-  const core = sim.world.defense.core;
+  // the building: free cells within clear + navGoalCells cells of its footprint ([C105] world.defense.goal = the building in
+  // Defense, the box round the arena's centre in Monster Hunter)
+  const core = sim.world.defense.goal;
   const g = clear + B.navGoalCells * cell;
   const goal = [];
   for (let i = 0; i < n; i++) {

@@ -1,7 +1,7 @@
 // Steel Men – [B4] model budget tool: triangles and draw calls of every model the game can draw (procedural and GLB), per LOD.
 // Console only, never imported by the game:
 //   const B = await import('./src/procedural/debug/ModelBudget.js');
-//   const r = await B.runModelBudget();               // everything (a few seconds); { kinds: ['vehicle'], styles: ['X'] } narrows it
+//   const r = await B.runModelBudget();               // everything (a few seconds); { kinds: ['vehicle'], styles: ['earth'] } narrows it
 //   copy(B.toMarkdown(r));                            // table for docs/notes/b4-budget.md   (B.toTsv(r) for a spreadsheet)
 //   r.overLimit                                       // rows over a PROC_BUDGET limit (proc models only)
 // Models are built like the game builds them (never added to a scene, never batched), measured and disposed at once (shared
@@ -18,6 +18,7 @@ import '../units/index.js';
 import { ProcRobot, robotPartIds, ROBOT_KIT } from '../robots/RobotParts.js';
 import { procPartId } from '../robots/RobotPartMap.js';
 import { ProcCrewMember } from '../crew/ProcCrew.js';
+import { catalogWithRaceIds, normalizeRaceIds } from '../../data/FactionIds.js'; // [FN1] parts.json race = model suffix
 
 /** Kinds of rows; GLB kinds start with `glb` */
 export const BUDGET_KINDS = ['building', 'vehicle', 'robot', 'crew', 'glbBuilding', 'glbVehicle', 'glbRobotPart', 'glbRobot', 'glbCrew'];
@@ -287,7 +288,7 @@ function glbCrewJobs(styles, rows, res) {
 // robot parts: catalog parts.json { legs|torso|leftArm|rightArm: [{ path, set, race }] }, with stand-in model races added
 async function loadCatalog() {
   const catalog = await fetch('./parts.json').then((r) => r.json());
-  return withModelRaceParts(catalog);
+  return withModelRaceParts(catalogWithRaceIds(catalog));
 }
 
 // the part is hidden by a procedural robot when a proc race owns it and the part has a procedural id
@@ -304,7 +305,7 @@ function glbRobotJobs(styles, rows, res, wantParts, wantRobots) {
   const load = safe(res, 'parts.json', async () => {
     state.catalog = await loadCatalog();
     const paths = new Set();
-    for (const slot of ROBOT_SLOTS) for (const p of state.catalog[slot] ?? []) paths.add(p.path);
+    for (const slot of ROBOT_SLOTS) for (const p of state.catalog[slot] ?? []) if (!p.fusionMaker) paths.add(p.path); // [V2R-W2a] fusion paths are virtual (model = original)
     const list = [...paths];
     for (let i = 0; i < list.length; i += PROC_BUDGET.yieldEvery) {
       await Promise.all(list.slice(i, i + PROC_BUDGET.yieldEvery).map(async (path) => {
@@ -364,7 +365,7 @@ export async function runModelBudget({ kinds = BUDGET_KINDS, styles, print = con
   const log = typeof print === 'function' ? print : () => {};   // null / false = silent
   const all = styleKeys();
   const races = raceKeys();
-  const use = styles ?? PROC_BUDGET.styles ?? (all.filter((k) => races.includes(k)).length ? all.filter((k) => races.includes(k)) : all);
+  const use = normalizeRaceIds(styles) ?? PROC_BUDGET.styles ?? (all.filter((k) => races.includes(k)).length ? all.filter((k) => races.includes(k)) : all);
   const want = (k) => kinds.includes(k);
   const rows = [];
   const res = { rows, overLimit: [], robotCombos: [], robotParts: [], errors: [], summary: {}, limits: { ...PROC_BUDGET } };

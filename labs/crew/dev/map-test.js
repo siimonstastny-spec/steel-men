@@ -269,7 +269,67 @@ async function run() {
   }
 
   checkLayout(arena, catalog);
+  if (arena.shape === 'circle') checkIsland(arena, catalog);   // [C106]
   await checkModels(arena, catalog);
+}
+
+/**
+ * [C106] Round island (shape circle + water, e.g. ?arena=isle): radii valid, pieces on dry land, room for the largest
+ * monster (MAP_TEST.island), emerge points in the deep water inside the square envelope with a free lane to the centre,
+ * coop spawns on land and clear of the pieces.
+ */
+function checkIsland(arena, catalog) {
+  const I = MAP_TEST.island;
+  const w = arena.water ?? {};
+  const half = arena.size / 2;
+  check(w.shoreRadius > 0 && w.deepRadius >= w.shoreRadius && w.deepRadius <= half,
+    'island: 0 < shoreRadius <= deepRadius <= size / 2', `${w.shoreRadius} / ${w.deepRadius} / ${half}`);
+  const R = I.monsterRadius, width = 2 * R;
+  const placed = (arena.pieces ?? []).map((p) => ({ p, b: placementBounds(catalog, p), big: catalog.pieces[p.piece]?.kind === 'building' }));
+  const farOf = (b) => Math.hypot(Math.max(Math.abs(b.minX), Math.abs(b.maxX)), Math.max(Math.abs(b.minZ), Math.abs(b.maxZ)));
+  const name = (q) => `${q.p.piece} (${q.p.x}, ${q.p.z})`;
+  const wet = placed.filter((q) => farOf(q.b) > w.shoreRadius - I.landBeach).map(name);
+  check(!wet.length, `island: every piece on dry land (inside shoreRadius - ${I.landBeach} m)`, list(wet));
+  const tight = [];
+  let minBig = Infinity, minCover = Infinity, minDeep = Infinity;
+  for (let i = 0; i < placed.length; i++) {
+    const a = placed[i];
+    if (a.big) {
+      const d = w.deepRadius - farOf(a.b);
+      minDeep = Math.min(minDeep, d);
+      if (d < I.passageWidths * width) tight.push(`${name(a)} - deep water ${d.toFixed(1)} m`);
+    }
+    for (let j = i + 1; j < placed.length; j++) {
+      const b = placed[j], g = boxGap(a.b, b.b);
+      const need = (a.big && b.big ? I.passageWidths : I.coverWidths) * width;
+      if (a.big && b.big) minBig = Math.min(minBig, g); else minCover = Math.min(minCover, g);
+      if (g < need) tight.push(`${name(a)} - ${name(b)} ${g.toFixed(1)} m < ${need} m`);
+    }
+  }
+  check(!tight.length, `island: room for a ${width} m wide monster (buildings ${I.passageWidths}x apart and from the deep water, cover ${I.coverWidths}x)`,
+    tight.length ? list(tight) : `smallest: buildings ${minBig.toFixed(1)} m, building - deep water ${minDeep.toFixed(1)} m, cover ${minCover.toFixed(1)} m`);
+  const emerge = arena.hunter?.emerge ?? [];
+  const badEmerge = [], blocked = [];
+  emerge.forEach((e, i) => {
+    const r = Math.hypot(e.x, e.z);
+    const yaw = Math.atan2(e.x, e.z) * 180 / Math.PI;
+    const dy = ((e.yawDeg - yaw) % 360 + 540) % 360 - 180;
+    if (r <= w.deepRadius || Math.abs(e.x) + R > half || Math.abs(e.z) + R > half || Math.abs(dy) > 1) badEmerge.push(`#${i} r ${r.toFixed(1)}, yaw off ${dy.toFixed(1)}`);
+    const n = Math.ceil(r / I.laneStep);
+    let clear = Infinity;
+    for (let k = 0; k <= n; k++) {
+      const x = e.x * (1 - k / n), z = e.z * (1 - k / n);
+      for (const q of placed) clear = Math.min(clear, Math.hypot(Math.max(0, q.b.minX - x, x - q.b.maxX), Math.max(0, q.b.minZ - z, z - q.b.maxZ)));
+    }
+    if (clear < R) blocked.push(`#${i} ${clear.toFixed(1)} m`);
+  });
+  check(emerge.length > 0 && !badEmerge.length, `island: ${emerge.length} emerge points in the deep water, inside the envelope, facing the centre`, list(badEmerge));
+  check(!blocked.length, `island: a ${width} m monster has a free straight lane from every emerge point to the centre`, list(blocked));
+  const spawns = arena.coopSpawns ?? [];
+  const badSpawn = spawns.filter((s) => Math.hypot(s.x, s.z) > w.shoreRadius - I.landBeach
+    || placed.some((q) => Math.hypot(Math.max(0, q.b.minX - s.x, s.x - q.b.maxX), Math.max(0, q.b.minZ - s.z, s.z - q.b.maxZ)) < MECH_SHAPE.radius + I.spawnClear))
+    .map((s) => `${s.x}, ${s.z}`);
+  check(spawns.length > 0 && !badSpawn.length, `island: ${spawns.length} coop spawns on land, clear of the pieces`, list(badSpawn));
 }
 
 run()

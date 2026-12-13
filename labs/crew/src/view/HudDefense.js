@@ -20,6 +20,11 @@
 //   from BuildControl (attachBuild, view/BuildPreview.js); key labels from setBuildKeys (Arena, '' = touch).
 // [C78] upgrades: the build bar's second tab (branches: level / levels open, next price or why locked) in the same slot,
 //   its refusal in the build line, "upgrades unlocked" / "upgrades lost" as a banner (attachUpgrades, src/game/UpgradeControl.js).
+// [C109] Monster Hunter knock-down (only with world.defense.pin): while the own mech lies under a monster the
+//   "KNOCKED DOWN" box (how to get free: melee strike when an arm can, else shoot the jaws / endure; the release bar =
+//   the monster's lost share of pin.releaseShare x maxHp) with stop marks lighting up when the torso hits ±pin.twist;
+//   an icon over each downed ally (ArenaView.markers[i].pin / pinX / pinY) and a short line when an ally goes down /
+//   the own mech or an ally is freed. Look: ARENA_DEFENSE.hunter.view.pin (sim.rules.defense.hunter.view.pin).
 // DOM is written only when a shown value changes.
 
 import { angleDiff, yawOf } from '../sim/math.js';
@@ -27,8 +32,11 @@ import { WORK, WORK_END } from '../sim/structures.js';   // [C76]
 import { TARGET_ACTION, DENY_KEY } from './BuildPreview.js';
 import { UPGRADE_DENY_KEY } from '../game/UpgradeControl.js';   // [C78] upgrade refusal -> defense.upgrade.deny.<key>
 import { EV } from '../sim/events.js';
+import { pinProgress } from '../sim/monsters.js';   // [C109] release bar on the host (a client reads mech.pinShare)
+import { WEAPON_KIND } from '../sim/world.js';      // [C109] a melee arm: the "throw it off" hint
+import { twistLimit } from '../sim/mech.js';         // [C109] torso stop marks at the simulation's limit
 import { LOCK } from '../sim/lock.js';
-import { DEFENSE_PHASE, respawnLeft, respawnWaitsForBreak, readyCounts } from '../sim/defense.js';   // [C78] waits for the break, [C79] ready
+import { DEFENSE_PHASE, respawnLeft, respawnWaitsForBreak, readyCounts, huntWaveType, huntTier } from '../sim/defense.js';   // [C78] waits for the break, [C79] ready, [C105] wave's monster ([C115] by waves.pick)
 import { PHASE } from '../sim/ArenaSim.js';
 import { el } from './dom.js';
 import { openPortalMask, newlyOpened } from './portalState.js';
@@ -81,6 +89,10 @@ export class HudDefense {
     this.coreText = el('span', '', coreRow, '');
     const coreBar = el('div', 'smc-bar smc-def-core', panel);
     this.coreFill = el('div', 'smc-fill', coreBar);
+    // [C105] Monster Hunter: no building (row / bar hidden); "Wave N - monster", the wave monster's HP in the boss bar,
+    // the own points row (createBuild's, without build types) for the upgrades
+    this.hunter = !!sim.world.defense.hunter;
+    if (this.hunter) { coreRow.style.display = 'none'; coreBar.style.display = 'none'; }
     this.bossBox = el('div', 'smc-def-boss', panel);
     this.bossName = el('div', 'smc-label', this.bossBox, '');
     const bossBar = el('div', 'smc-bar', this.bossBox);
@@ -140,8 +152,120 @@ export class HudDefense {
       ? new ResizeObserver((entries) => this.panelResized(entries[entries.length - 1].contentRect.height)) : null;
     this.panelRo?.observe(panel);
     this.barCompact = false;   // setBarCompact (placeSlot of the bar)
-    if (sim.structures && sim.world.defense.build && cfg.build) this.createBuild(panel, cfg.build);
+    // [C105] Monster Hunter: the points row and the upgrade tab's slot (no build types)
+    if (((sim.structures && sim.world.defense.build) || (this.hunter && sim.upgrades)) && cfg.build) this.createBuild(panel, cfg.build);
+    this.pinUi = this.hunter && sim.world.defense.pin ? this.createPin(root) : null;   // [C109]
     this.reset();
+  }
+
+  // ------------------------------------------------------------------------------------------------ [C109] knock-down
+  createPin(root) {
+    const t = this.t;
+    const ui = { look: this.sim.rules.defense?.hunter?.view?.pin ?? null };
+    ui.box = el('div', 'smc-def-pin', root);
+    const head = el('div', 'smc-def-pin-head', ui.box);
+    ui.stopL = el('span', 'smc-def-pin-stop', head, '◀');
+    el('span', 'smc-def-pin-title', head, t('hunter.pin.title'));
+    ui.stopR = el('span', 'smc-def-pin-stop', head, '▶');
+    ui.hint = el('div', 'smc-def-pin-hint', ui.box, '');
+    const bar = el('div', 'smc-bar smc-def-pin-bar', ui.box);
+    ui.fill = el('div', 'smc-fill', bar);
+    ui.line = el('div', 'smc-def-pin-line', root, '');
+    ui.icons = this.sim.mechs.map(() => el('div', 'smc-def-pin-icon', root, t('hunter.pin.icon')));
+    ui.hintMelee = t('hunter.pin.hintMelee');
+    ui.hintShoot = t('hunter.pin.hintShoot');
+    return ui;
+  }
+
+  resetPin() {
+    const ui = this.pinUi;
+    if (!ui) return;
+    ui.on = null; ui.melee = null; ui.fillStep = -1; ui.stopLOn = null; ui.stopROn = null;
+    ui.stopL.classList.remove('smc-on'); ui.stopR.classList.remove('smc-on');
+    ui.stopTimerL = 0; ui.stopTimerR = 0; ui.lineTimer = 0;
+    ui.box.style.display = 'none';
+    ui.line.style.display = 'none';
+    ui.iconOn = ui.icons.map((e) => { e.style.display = 'none'; return false; });
+    ui.iconX = ui.icons.map(() => 1e9);
+    ui.iconY = ui.icons.map(() => 1e9);
+  }
+
+  /** [C109] Short line under the banner (an ally knocked down / freed) for the look's allyLineSeconds */
+  showPinLine(text) {
+    const ui = this.pinUi;
+    ui.line.textContent = text;
+    ui.line.style.display = '';
+    ui.lineTimer = ui.look?.allyLineSeconds ?? 0;
+  }
+
+  onPinEvent(e) {
+    const ui = this.pinUi;
+    if (!ui) return;
+    const sim = this.sim;
+    const me = sim.playerIndex;
+    const m = sim.mechs[e.a];
+    if (!m || m.team !== sim.player.team) return;
+    if (e.type === EV.MECH_PINNED) {
+      if (e.a !== me) this.showPinLine(this.t('hunter.pin.allyDown'));
+    } else if (e.type === EV.MECH_RELEASED) {
+      if (e.a === me && e.d >= 0 && e.d !== me) this.showPinLine(this.t('hunter.pin.freedBy'));
+      else if (e.a !== me && e.d === me) this.showPinLine(this.t('hunter.pin.youFreed'));
+    }
+  }
+
+  /** [C109] Own knock-down box, the torso stop marks, the ally icons and the line timer (DOM only on change) */
+  updatePin(dt, torsoYaw, markers) {
+    const ui = this.pinUi;
+    if (!ui) return;
+    const sim = this.sim;
+    const p = sim.player;
+    const on = p.alive && p.downed > 0 && sim.phase === PHASE.PLAYING;
+    if (on !== ui.on) { ui.on = on; ui.box.style.display = on ? '' : 'none'; }
+    if (on) {
+      let melee = false;   // a living melee arm: the throw-off is in the player's hands
+      for (let i = 0; i < p.arms.length; i++) if (p.arms[i].alive && p.arms[i].weapon.kind === WEAPON_KIND.melee) melee = true;
+      if (melee !== ui.melee) { ui.melee = melee; ui.hint.textContent = melee ? ui.hintMelee : ui.hintShoot; }
+      const mon = p.pinnedBy >= 0 ? sim.monsters.list[p.pinnedBy] : null;
+      const share = p.pinShare !== undefined ? p.pinShare : (mon ? pinProgress(sim, mon) : 0);
+      const steps = ui.look?.progressSteps ?? this.hud.percent;
+      const f = Math.round(share * steps);
+      if (f !== ui.fillStep) { ui.fillStep = f; ui.fill.style.transform = `scaleX(${f / steps})`; }
+      // the aim ran into the ±twist stop: that side's mark lights up for stopFlashSeconds
+      const rel = angleDiff(p.legYaw, torsoYaw);
+      const hold = ui.look?.stopFlashSeconds ?? 0;
+      const lim = twistLimit(sim, p) * (ui.look?.stopAtShare ?? 1);   // the same limit as the simulation / PlayerController
+      if (rel >= lim) ui.stopTimerL = hold;   // + = turned left (angleDiff: counter-clockwise)
+      if (rel <= -lim) ui.stopTimerR = hold;
+    }
+    ui.stopTimerL = Math.max(0, ui.stopTimerL - dt);
+    ui.stopTimerR = Math.max(0, ui.stopTimerR - dt);
+    const sl = on && ui.stopTimerL > 0, sr = on && ui.stopTimerR > 0;
+    if (sl !== ui.stopLOn) { ui.stopLOn = sl; ui.stopL.classList.toggle('smc-on', sl); }
+    if (sr !== ui.stopROn) { ui.stopROn = sr; ui.stopR.classList.toggle('smc-on', sr); }
+    if (ui.lineTimer > 0) {
+      ui.lineTimer -= dt;
+      if (ui.lineTimer <= 0) ui.line.style.display = 'none';
+    }
+    for (let i = 0; i < ui.icons.length; i++) {
+      const mk = markers ? markers[i] : null;
+      const show = !!mk && mk.pin === true;
+      if (show !== ui.iconOn[i]) { ui.iconOn[i] = show; ui.icons[i].style.display = show ? '' : 'none'; }
+      if (!show) continue;
+      const x = Math.round(mk.pinX), y = Math.round(mk.pinY);
+      if (x !== ui.iconX[i] || y !== ui.iconY[i]) {
+        ui.iconX[i] = x; ui.iconY[i] = y;
+        ui.icons[i].style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+      }
+    }
+  }
+
+  disposePin() {
+    const ui = this.pinUi;
+    if (!ui) return;
+    ui.box.remove();
+    ui.line.remove();
+    for (const e of ui.icons) e.remove();
+    this.pinUi = null;
   }
 
   // ------------------------------------------------------------------------------------------------ [C76] building
@@ -183,7 +307,7 @@ export class HudDefense {
     ui.barTitle.style.fontSize = `${bc.smallFontPx}px`;
     const row = el('div', '', ui.bar);
     row.style.display = 'flex'; row.style.gap = `${bc.gapPx}px`; row.style.justifyContent = 'center';
-    ui.items = build.types.map((T, i) => {
+    ui.items = (build?.types ?? []).map((T, i) => {   // [C105] Monster Hunter: no build (no items, the bar never opens)
       const item = el('div', '', row);
       const s = item.style;
       s.width = `${bc.itemWidthPx}px`; s.padding = '2px 4px'; s.borderRadius = `${bc.radiusPx}px`;
@@ -1033,6 +1157,7 @@ export class HudDefense {
     this.root.classList.remove(DOWN_CLASS);
     for (const e of [this.svcPromptEl, this.svcBox, this.armBrokenEl]) e.style.display = 'none';   // [C60]
     this.resetFirst();   // [C79]
+    this.resetPin();     // [C109]
   }
 
   /** [C60] Service prompt / SERVICE box / broken-arm line (DOM only on change) */
@@ -1105,9 +1230,15 @@ export class HudDefense {
     const t = this.t;
     const me = this.sim.playerIndex;
     this.onBuildEvent(e);   // [C76]
+    if (e.type === EV.MECH_PINNED || e.type === EV.MECH_RELEASED) this.onPinEvent(e);   // [C109]
     switch (e.type) {
       case EV.WAVE_START:
-        this.showBanner(t('defense.wave', { n: e.a }), e.c > 0 ? t('defense.boss') : '');
+        if (this.hunter) {   // [C105] "Wave N - <monster>" + its size class (tier) when it grew
+          const def = this.sim.world.defense;
+          const tier = huntTier(def, e.a);
+          this.showBanner(t('hunter.wave', { n: e.a, name: this.bossNames[huntWaveType(this.sim, e.a)] ?? '' }),   // [C115]
+            tier > 0 ? t('hunter.tier', { n: tier + 1 }) : '');
+        } else this.showBanner(t('defense.wave', { n: e.a }), e.c > 0 ? t('defense.boss') : '');
         break;
       case EV.BOSS_SPAWN:
         this.showBanner(t('defense.bossBanner', { name: this.bossNames[e.b] ?? '' }), '');
@@ -1158,14 +1289,22 @@ export class HudDefense {
     // wave / status: in the break the coming wave and its countdown, while active the monsters left in it
     const breakPhase = d.phase === DEFENSE_PHASE.BREAK && sim.core?.alive !== false;
     const wave = breakPhase ? d.wave + 1 : d.wave;
-    if (wave !== v.wave) { v.wave = wave; this.waveEl.textContent = t('defense.wave', { n: wave }); }
+    if (wave !== v.wave) {
+      v.wave = wave;
+      // [C105] Monster Hunter: "Wave N - <monster>" (a network client has no hunt state: [C115] huntWaveType computes the
+      // wave's type from the round seed and data waves.pick, as the host - the coming one too, in the break)
+      this.waveEl.textContent = this.hunter
+        ? t('hunter.wave', { n: wave, name: this.bossNames[huntWaveType(sim, wave)] ?? '' })
+        : t('defense.wave', { n: wave });
+    }
     // status key: -1 - seconds of the break, else the monsters left (a number: no string per frame)
-    const leftInWave = Math.max(0, d.waveTotal - d.killed);
+    // [C105] Monster Hunter: no count while the hunt runs (its HP bar says it), 0 = empty line
+    const leftInWave = this.hunter ? 0 : Math.max(0, d.waveTotal - d.killed);
     const status = breakPhase ? -1 - Math.ceil(d.timer) : leftInWave;
     if (status !== v.status) {
       v.status = status;
       this.statusEl.textContent = breakPhase ? t('defense.waveIn', { s: Math.ceil(d.timer) })
-        : t('defense.alive', { n: leftInWave });
+        : (this.hunter ? '' : t('defense.alive', { n: leftInWave }));
     }
 
     // building HP
@@ -1186,7 +1325,15 @@ export class HudDefense {
 
     // boss bar: the living boss with the most HP
     let boss = -1, bossShare = 0;
-    if (d.bossAlive > 0) {
+    if (this.hunter) {   // [C105] the living monster with the most HP (one per wave; a dying one of the last wave never)
+      const list = sim.monsters.list;
+      let best = -1;
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (!m.alive || m.maxHp <= best) continue;
+        best = m.maxHp; boss = m.type; bossShare = m.hp / m.maxHp;
+      }
+    } else if (d.bossAlive > 0) {
       const list = sim.monsters.list;
       let best = -1;
       for (let i = 0; i < list.length; i++) {
@@ -1258,6 +1405,7 @@ export class HudDefense {
     if (this.glass && this.glass.tapeDy !== this.glassDy && fa.f) this.fitBuild(fa.f, fa.w, fa.h, fa.hs);
     if (this.topDirty) this.placeTop();
     this.updateBuild(dt);    // [C76]
+    this.updatePin(dt, torsoYaw, markers);   // [C109]
 
     // blocked: label + arc towards where the strike came from
     if (this.blockTimer > 0) {
@@ -1308,6 +1456,7 @@ export class HudDefense {
       for (const pop of bu.pops) pop.e.remove();
       for (const e of [bu.bar, bu.work, bu.deny, bu.prompt]) e.remove();
     }
+    this.disposePin();   // [C109]
     this.upgUi?.bar.remove();   // [C78]
     this.upgUi = null;
     this.upgCtl = null;

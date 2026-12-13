@@ -1,7 +1,7 @@
 // STEEL MEN: Crew - loadouts (block C6): legs + torso + left arm + right arm + faction. Validation, summary of the stats the
 // simulation will get, comparison of two loadouts (workshop), repair of bad data. Pure and deterministic (see catalog.js).
 //
-//   loadout = { faction: 'X', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'KatanaSword.arm',
+//   loadout = { faction: 'earth', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'KatanaSword.arm',
 //               cosmetics?: { head: 'bunny_ears' } }      ([C18] looks only: validation / summary / simulation ignore it)
 //   validateLoadout(catalog, loadout, { owned?: Set | string[] }) -> { ok, errors: [{ code, slot, part? }], warnings: [{ code, factor }] }
 //   summarize(catalog, loadout) -> stats (walk speed, HP per part, weapons, overload, power ...) or null when a part is unknown
@@ -135,7 +135,10 @@ export function summarize(catalog, loadout) {
     const armor = ((arm.armor?.physical ?? 0) + (arm.armor?.energy ?? 0)) / 2;
     const shieldHp = Math.min(armHp - 1, Math.round(armHp * SH.hpShare));
     if (!(shieldHp > 0)) return null;
-    return { hp: shieldHp, absorb: r2(clamp(SH.absorbBase + (armor - SH.baselineArmor) * SH.perArmor, SH.absorbMin, SH.absorbMax)) };
+    // [C108] every workshop shield arm (Shield, EnergyShield, LaserShield: an arm without a Crew weapon) is raised with its
+    // trigger (raise); only an RTS shield-bash arm (part.shieldArm, the physical Shield) can bash (bash, cmd.shieldBash)
+    return { hp: shieldHp, absorb: r2(clamp(SH.absorbBase + (armor - SH.baselineArmor) * SH.perArmor, SH.absorbMin, SH.absorbMax)),
+      raise: true, bash: !!arm.shieldArm };
   };
   const armLHp = hp(armL), armRHp = hp(armR);
   const armShields = [shieldOf(armL, armLHp), shieldOf(armR, armRHp)];
