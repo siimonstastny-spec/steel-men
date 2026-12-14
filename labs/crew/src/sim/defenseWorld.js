@@ -10,6 +10,7 @@
 // Deterministic (no randomness), and cheap per monster per tick (four cells).
 
 import { DEG_TO_RAD, clamp } from './math.js';
+import { RSIG, anySigEnabled } from './monsterSig.js';   // [C113] import-free
 
 /** Monster attack kinds (data attack.kind); acid / plasma fire a projectile (WEAPON_KIND of the same name) */
 export const MONSTER_ATTACK = Object.freeze({ MELEE: 'melee', ACID: 'acid', PLASMA: 'plasma' });
@@ -58,7 +59,8 @@ function weakSpotBound(spots, radius, height) {
  * [C107] Monster Hunter attack kinds (data attacks[].kind 'bite' | 'leap' | 'ranged'; prepared attack.hunt). A Defense
  * attack (kind melee / acid / plasma) has hunt NONE.
  */
-export const HUNT_ATTACK = Object.freeze({ NONE: 0, BITE: 1, LEAP: 2, RANGED: 3 });
+// [C112] SIGNATURE = the hit of a signature move (sig.atk: roll, burrow surfacing, pull bite, second head; never in attacks[])
+export const HUNT_ATTACK = Object.freeze({ NONE: 0, BITE: 1, LEAP: 2, RANGED: 3, SIGNATURE: 4 });
 const HUNT_KIND_OF = Object.freeze({ bite: HUNT_ATTACK.BITE, leap: HUNT_ATTACK.LEAP, ranged: HUNT_ATTACK.RANGED });
 
 const share01 = (v, fallback) => (Number.isFinite(v) ? clamp(v, 0, 1) : fallback);
@@ -123,6 +125,146 @@ function prepareAgility(g) {
     burstSpeed: nonNeg(g.burstSpeed),
     burstRange: nonNeg(g.burstRange),
   };
+}
+
+/** [C112] Signature move kinds (data monsters.<id>.signature.kind -> prepared sig.kind) */
+export const SIG_KIND = Object.freeze({ ROLL: 1, BURROW: 2, DIVE: 3, PULL: 4, TWIN_HEADS: 5 });
+const SIG_KIND_OF = Object.freeze({ roll: SIG_KIND.ROLL, burrow: SIG_KIND.BURROW, dive: SIG_KIND.DIVE, pull: SIG_KIND.PULL,
+  twinHeads: SIG_KIND.TWIN_HEADS });
+
+/**
+ * [C112] The signature move of a Monster Hunter type (data monsters.<id>.signature, see data/hunter.json monsters._signature
+ * and docs/notes/c112-hunter-signatures.md): null without one. enabled false = prepared but never used (user 2026-12-14:
+ * switched on per type once C111 delivers its model and clips; monsters.js forceHuntSignatures = the dev switch).
+ * atk = the move's hit in the shape of an attack (huntHit / hookBits read pin and hunt, the hits shieldDrain, the burrow's
+ * surfacing radius / damage / falloff / knockback, the second head maxRange / arcCos); atkSide = the same without pin (the
+ * mechs a roll bowls over beside its target). Units: m, s, m/s, shares; degrees -> radians. Throws on a broken entry.
+ */
+function prepareSignature(id, g) {
+  if (!g || typeof g !== 'object') return null;
+  const name = `monsters.${id}.signature`;
+  const kind = SIG_KIND_OF[g.kind];
+  if (!kind) throw new Error(`defense: ${name}.kind must be roll, burrow, dive, pull or twinHeads`);
+  const halfArc = (clamp(nonNeg(g.arcDeg, 360), 0, 360) * DEG_TO_RAD) / 2;
+  const atk = {
+    id: `sig-${g.kind}`, index: -1, hunt: HUNT_ATTACK.SIGNATURE, kind: MONSTER_ATTACK.MELEE, ranged: false, area: false,
+    damage: nonNeg(g.damage), shieldDrain: nonNeg(g.shieldDrain), pin: g.pin === true,
+    radius: nonNeg(g.radius), falloff: share01(g.falloff, 0), knockback: nonNeg(g.knockback),
+    minRange: nonNeg(g.minRange), maxRange: nonNeg(g.maxRange), halfArc, arcCos: Math.cos(halfArc),
+    windup: nonNeg(g.windup), recover: nonNeg(g.recover), weight: 0, cooldown: nonNeg(g.cooldown),
+    firstCooldown: nonNeg(g.firstCooldown), range: nonNeg(g.maxRange),
+    flight: 0, arcHeight: 0, lead: 0, projectileSpeed: 0, life: 0, effect: '',
+  };
+  const roll = kind === SIG_KIND.ROLL, burrow = kind === SIG_KIND.BURROW, dive = kind === SIG_KIND.DIVE;
+  const pull = kind === SIG_KIND.PULL;
+  const anim = g.anim && typeof g.anim === 'object' ? { ...g.anim } : {};
+  return {
+    kind,
+    enabled: g.enabled === true,
+    weight: nonNeg(g.weight, 1),             // pick weight among the ready attacks (roll / burrow / pull)
+    cooldown: nonNeg(g.cooldown),            // s after it starts (twin heads: between the second head's bites)
+    firstCooldown: nonNeg(g.firstCooldown),  // s at the monster's spawn
+    minRange: nonNeg(g.minRange),            // m edge to edge, x the monster's size (scale)
+    maxRange: nonNeg(g.maxRange),
+    windup: nonNeg(g.windup),                // s: pull aim / second head wind-up
+    recover: nonNeg(g.recover),              // s after a burrow surfacing / a pull
+    // roll
+    curlSeconds: nonNeg(g.curlSeconds), speed: roll ? need(g.speed, `${name}.speed`) : nonNeg(g.speed),
+    overshoot: nonNeg(g.overshoot), maxDistance: nonNeg(g.maxDistance), lead: nonNeg(g.lead),
+    crashSeconds: nonNeg(g.crashSeconds), uncurlSeconds: nonNeg(g.uncurlSeconds), bodyShare: share01(g.bodyShare, 0),
+    // burrow (radius / damage / falloff / knockback in atk)
+    digSeconds: nonNeg(g.digSeconds), underSpeed: burrow ? need(g.underSpeed, `${name}.underSpeed`) : nonNeg(g.underSpeed),
+    maxUnderSeconds: nonNeg(g.maxUnderSeconds), warnSeconds: nonNeg(g.warnSeconds), surfaceSeconds: nonNeg(g.surfaceSeconds),
+    // dive
+    hpShare: dive ? need(g.hpShare, `${name}.hpShare`) : nonNeg(g.hpShare), runSpeed: nonNeg(g.runSpeed),
+    maxRunSeconds: nonNeg(g.maxRunSeconds), sinkSeconds: nonNeg(g.sinkSeconds), underSeconds: nonNeg(g.underSeconds),
+    shoreShare: share01(g.shoreShare, 0.5),
+    // pull
+    tentacleSpeed: pull ? need(g.tentacleSpeed, `${name}.tentacleSpeed`) : nonNeg(g.tentacleSpeed),
+    catchRadius: nonNeg(g.catchRadius), dragSpeed: pull ? need(g.dragSpeed, `${name}.dragSpeed`) : nonNeg(g.dragSpeed),
+    maxDragSeconds: nonNeg(g.maxDragSeconds), holdGap: nonNeg(g.holdGap), breakShare: nonNeg(g.breakShare),
+    // twin heads
+    strikeSeconds: nonNeg(g.strikeSeconds),
+    anim,                                    // hook names of the view (C111 clips): { roll: 'roll', ... }
+    atk,
+    atkSide: { ...atk, pin: false },
+  };
+}
+
+/** [C113] Ranged signature kinds by data name (rangedSignature.kind) */
+const RSIG_OF = Object.freeze({ slime: RSIG.SLIME, spineFan: RSIG.SPINE_FAN, roar: RSIG.ROAR, discharge: RSIG.DISCHARGE,
+  lob: RSIG.LOB, swarm: RSIG.SWARM, ink: RSIG.INK, beam: RSIG.BEAM, flash: RSIG.FLASH, lava: RSIG.LAVA, geyser: RSIG.GEYSER });
+// [C113] kinds that fire projectiles of the pool (projectileSpeed / life), kinds that need no line of sight (over cover)
+const RSIG_SHOT = new Set([RSIG.SLIME, RSIG.SPINE_FAN, RSIG.DISCHARGE, RSIG.INK]);
+const RSIG_OVER = new Set([RSIG.LOB, RSIG.LAVA, RSIG.GEYSER]);
+
+/**
+ * [C113] The ranged signature of a Monster Hunter type (data monsters.<id>.rangedSignature, see data/hunter.json
+ * monsters._rangedSignature and docs/notes/c113-hunter-ranged-signatures.md): null without one. It replaces the ranged
+ * attack named by `attack` (same place in attacks[]): that attack gets .rsig = this, and rsig.atk = the attack as the
+ * signature runs it (own windup / recover / cooldown / window / weight / damage / shieldDrain, missing = the attack's;
+ * scaled = its window x the monster's size (roar), over = no line of sight needed (lob, lava, geyser)). enabled false =
+ * prepared, never used (user 2026-12-14: switched on per type once C111 delivers its model and clips; the dev switch
+ * forceHuntSignatures turns every one on). Lengths x the monster's size where the note says so (monsterRanged.js).
+ * Units: m, s, m/s, shares, HP; degrees -> radians. Throws on a broken entry.
+ */
+function prepareRangedSignature(id, g, list, radius, R) {
+  if (!g || typeof g !== 'object') return null;
+  const name = `monsters.${id}.rangedSignature`;
+  const kind = RSIG_OF[g.kind];
+  if (!kind) throw new Error(`defense: ${name}.kind must be one of ${Object.keys(RSIG_OF).join(', ')}`);
+  const base = list.find((a) => a.id === g.attack && a.hunt === HUNT_ATTACK.RANGED);
+  if (!base) throw new Error(`defense: ${name}.attack must name a ranged attack of attacks[]`);
+  const num = (k, fb = 0) => (Number.isFinite(g[k]) && g[k] >= 0 ? g[k] : fb);
+  const half = (k, fb) => (clamp(num(k, fb), 0, 360) * DEG_TO_RAD) / 2;
+  const shot = RSIG_SHOT.has(kind);
+  const speed = shot ? num('projectileSpeed', base.projectileSpeed) : 0;
+  if (shot && !(speed > 0)) throw new Error(`defense: ${name}.projectileSpeed must be a number > 0`);
+  const maxRange = num('maxRange', base.maxRange);
+  const atk = {
+    ...base,
+    windup: num('windup', base.windup), recover: num('recover', base.recover), cooldown: num('cooldown', base.cooldown),
+    minRange: num('minRange', base.minRange), maxRange, range: maxRange, weight: num('weight', base.weight),
+    damage: num('damage', base.damage), shieldDrain: num('shieldDrain', base.shieldDrain),
+    projectileSpeed: speed, life: shot ? ((maxRange + radius) / speed) * R.projectileLifeShare : 0,
+    scaled: kind === RSIG.ROAR,         // its window x m.scale (a short cone), else x 1 as every ranged attack
+    over: RSIG_OVER.has(kind),          // needs no line of sight (lobbed / from below)
+  };
+  const anim = g.anim && typeof g.anim === 'object' ? { ...g.anim } : {};
+  const rsig = {
+    kind,
+    enabled: g.enabled === true,
+    attack: base.index,                 // the attacks[] index it replaces
+    anim,                               // hook names of the view (C111 clips): cast / charge / roar / flash ...
+    // projectiles (slime, spineFan, discharge, ink): count in a fan of fanDeg (spineFan), the statuses of a hit
+    count: Math.max(1, Math.round(num('count', 1))), fanHalf: half('fanDeg', 0),
+    slowShare: share01(g.slowShare, 1), slowSeconds: num('slowSeconds'),
+    lockSeconds: num('lockSeconds'), inkSeconds: num('inkSeconds'), inkStrength: share01(g.inkStrength, 1),
+    // ground pools: slime (slow inside) / lava (burnDps every burnPeriod s); radius x size
+    puddleRadius: num('puddleRadius'), puddleSeconds: num('puddleSeconds'), puddleSlowShare: share01(g.puddleSlowShare, 1),
+    puddleLinger: num('puddleLinger'), burnDps: num('burnDps'), burnPeriod: num('burnPeriod', 0.5),
+    // roar: a cone of range x size and arcDeg in front
+    reach: num('range'), halfArc: half('arcDeg', 60), knockback: num('knockback'), shieldKnockShare: share01(g.shieldKnockShare, 1),
+    swaySeconds: num('swaySeconds'), swayStrength: share01(g.swayStrength, 1),
+    // lob / lava / geyser: the impact circle (radius x size) after flightSeconds / warnSeconds, at the mech's place lead s ahead
+    flightSeconds: num('flightSeconds'), warnSeconds: num('warnSeconds'), radius: num('radius'), falloff: share01(g.falloff, 0),
+    lead: num('lead'), columnSeconds: num('columnSeconds'),
+    // swarm: count flyers of flyerHp, flyerSpeed m/s, turnDeg per s, flyerLife s, flyerRadius m (hit by shots), spreadDeg
+    flyerHp: num('flyerHp', 1), flyerSpeed: num('flyerSpeed'), turnRate: num('turnDeg') * DEG_TO_RAD, flyerLife: num('flyerLife'),
+    flyerRadius: num('flyerRadius', 1), spreadHalf: half('spreadDeg', 0),
+    // beam: charged over windup, then beamSeconds of damage (per s) along a line of range m, width m (x size)
+    beamSeconds: num('beamSeconds'), width: num('width', 1),
+    // flash: mechs within range looking at it within coneDeg (full at 0 deg) are blinded blindSeconds x the share;
+    // a raised shield in front x shieldShare
+    coneHalf: half('coneDeg', 60), blindSeconds: num('blindSeconds'), shieldShare: share01(g.shieldShare, 1),
+    atk,
+  };
+  if ((kind === RSIG.LOB || kind === RSIG.LAVA) && !(rsig.flightSeconds > 0)) throw new Error(`defense: ${name}.flightSeconds must be > 0`);
+  if (kind === RSIG.SWARM && !(rsig.flyerSpeed > 0 && rsig.flyerLife > 0)) throw new Error(`defense: ${name} needs flyerSpeed and flyerLife > 0`);
+  if (kind === RSIG.BEAM && !(rsig.reach > 0 && rsig.beamSeconds > 0)) throw new Error(`defense: ${name} needs range and beamSeconds > 0`);
+  atk.rsig = rsig;
+  base.rsig = rsig;
+  return rsig;
 }
 
 /**
@@ -198,6 +340,10 @@ function prepareMonster(id, index, t, R, weakMul) {
   type.agility = agility;
   type.hasRanged = type.attack.ranged || type.attacks.some((a) => a.ranged);   // thinks about a line of sight
   type.leap = hunt ? hunt.list.findIndex((a) => a.hunt === HUNT_ATTACK.LEAP) : -1;   // first leap (burst), -1 none
+  // [C112] signature move (Monster Hunter types only; null = none or a Defense type)
+  type.sig = type.hunt ? prepareSignature(id, t.signature) : null;
+  // [C113] ranged signature (hung on the attack it replaces: attack.rsig; null = none or a Defense type)
+  type.rsig = type.hunt ? prepareRangedSignature(id, t.rangedSignature, type.attacks, type.radius, R) : null;
   return type;
 }
 
@@ -829,5 +975,10 @@ function prepareHunterWorld(data, a, obstacles, half, rules, difficultyId) {
     hunter: { order: waves.order, cycle: waves.order.length, pick: waves.pick, scale: waves.scale, emerge: prepareEmerge(a),
       emergeSeconds: nonNeg(data.hunter?.emerge?.seconds), emergeDepth: nonNeg(data.hunter?.emerge?.depthShare, 1) },
     points: { perPercent: nonNeg(p.perPercent), killBonus: nonNeg(p.killBonus), start: nonNeg(p.start) },
+    // [C112] signature moves: sigOn = some type's signature is enabled (or the dev switch forced them: monsters.js
+    // forceHuntSignatures) - the state hash / per-tick guards read it; false = everything as before C112
+    // [C113] the ranged signatures count too (anySigEnabled: movement or ranged)
+    sigForce: false,
+    sigOn: anySigEnabled(types),
   };
 }

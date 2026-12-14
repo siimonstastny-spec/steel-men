@@ -19,6 +19,9 @@ import { UPGRADE_BRANCHES_MAX, UPGRADE_LEVEL_MAX } from '../sim/upgrades.js';   
 import { hasAux } from '../sim/auxWeapons.js';   // [C85] torso / legs slots in the mech section
 import { hasActive } from '../sim/activeAbilities.js';   // [C86] active abilities: slot cooldowns + the active section
 import { pinProgress } from '../sim/monsters.js';   // [C109] release progress of a knocked-down mech (Defense section)
+import { RZONE, STATUS_STEPS, zoneFlies } from '../sim/monsterSig.js';   // [C113] zone kinds of the FX part (import-free module)
+import { ARENA_SIM } from '../config.js';   // [C113 round 2] tick rate of the mech statuses' timers
+const RZONE_MAX = RZONE.COLUMN;   // [C113] highest zone kind on the wire
 
 export { PacketReader, PacketWriter };
 
@@ -50,11 +53,17 @@ ID_EVENT[EV.STUNNED] = 1;   // [C85] u = the stunned monster's id (0 for a mech)
 ID_EVENT[EV.CHARGE_HIT] = 1;   // [C86] u = the hit monster's id (0 for a mech)
 ID_EVENT[EV.MONSTER_LEAP] = 1; ID_EVENT[EV.MONSTER_LAND] = 1;   // [C107] u = the leaping monster's id (protocol v23)
 ID_EVENT[EV.MECH_PINNED] = 1; ID_EVENT[EV.MECH_RELEASED] = 1;   // [C109] u = the holding monster's id (protocol v25)
+ID_EVENT[EV.MONSTER_SIG] = 1;   // [C112] u = the monster's id (protocol v27)
+ID_EVENT[EV.MONSTER_FX] = 1;    // [C113] u = the monster's id (protocol v28)
 
 // [C107] protocol v23: the Defense section's lift byte (bit 0 = the bunker lift follows) carries bit 1 = Monster Hunter
 // attacks (every monster record then has i16 y + u8 attack index); Defense snapshots keep their size
-const LIFT_ON = 1, HUNT_ON = 2;
-const NO_ATTACK = 255;
+const LIFT_ON = 1, HUNT_ON = 2, SIG_FORCE = 4;   // [C112] v27: SIG_FORCE = the host's dev switch (forceHuntSignatures)
+const FX_ON = 8;   // [C113] v28: signatures in use (def.sigOn): mech statuses, zones, flyers follow the monster records
+// [C113] v28: per-mech status bits of the FX part (monsterSig.js RSTATUS: slow, shield lock, blind, ink, sway)
+const ST_SLOW = 1, ST_LOCK = 2, ST_BLIND = 4, ST_INK = 8, ST_SWAY = 16, ST_ALL = 31;
+// [C112] v27 (before: u8 attack index, 255 none): the Monster Hunter attack byte = (attack + 1) low 3 bits | signature phase << 3; per-mech hunt byte bit 7 = pulled
+const ATK_BITS = 3, ATK_MASK = (1 << ATK_BITS) - 1, SIG_MAX = 31, PULLED_BIT = 0x80;
 const PIN_MIN_DOWNED = 1e-3;   // [C109] s: a held mech's downed never reads 0 (0 ms held = just knocked down, still > 0)
 
 // [C86] active section flag bits (protocol v22, writeActive): AIR = alt / vy, MOVE = a running jump / charge, CLOAK =
@@ -726,12 +735,20 @@ function createSnapshotDefense() {
       monsterKillsMelee: 0,   // [C33]
       statsPresent: false,    // [C78 QA, v18] the round stats above came in this snapshot (own: always; others: statsDue)
       ride: 0, bay: -1,       // [C75] lift of the defenders' bunker: ticks of the ride left, bay (-1 none)
-      pinnedBy: -1, downed: 0, pinProgress: 0 });   // [C109] knock-down: holding monster slot, s held, release 0..1
+      pinnedBy: -1, downed: 0, pinProgress: 0,   // [C109] knock-down: holding monster slot, s held, release 0..1
+      pulledBy: -1,                              // [C112] the monster slot whose tentacles drag it (-1 none)
+      // [C113] ranged signatures' statuses (as sim mech fields; rest = 0 / slowMul 1)
+      slowT: 0, slowMul: 1, lockT: 0, blind: 0, blindT: 0, ink: 0, inkT: 0, sway: 0, swayT: 0 });
   }
+  // [C113] v28: zones / flyers of the ranged signatures (fields as sim.monsters.fx records; k = the host pool slot)
+  const zones = [], flyers = [];
+  for (let i = 0; i < Q.rfxMaxZones; i++) zones.push({ k: 0, kind: 0, id: 0, x: 0, z: 0, r: 0, t: 0, dur: 0, sx: 0, sz: 0 });
+  for (let i = 0; i < Q.rfxMaxFlyers; i++) flyers.push({ k: 0, id: 0, x: 0, y: 0, z: 0, hp: 0, target: -1 });
   const monsters = [];
   for (let i = 0; i < S.maxMonsters; i++) {
     monsters.push({ active: false, id: 0, type: 0, tier: 0, state: 0, target: -1, x: 0, z: 0, yaw: 0, hp: 0, maxHp: 0, timer: 0,
-      y: 0, atk: -1 });   // [C107] Monster Hunter: height over the ground, attack index (-1 none)
+      y: 0, atk: -1,   // [C107] Monster Hunter: height over the ground, attack index (-1 none)
+      sig: 0 });       // [C112] signature phase (SIG, 0 none)
   }
   return {
     present: false,
@@ -743,6 +760,9 @@ function createSnapshotDefense() {
     statsAll: false,   // [C78 QA, v18] every mech's round stats in this snapshot (else only the recipient's)
     lift: false,     // [C75] the host has the defenders' bunker lift (mech[i].ride / bay valid)
     hunt: false,     // [C107] Monster Hunter: monsters[i].y / atk valid
+    sigForce: false, // [C112] the host's dev switch of the signature moves
+    fx: false,       // [C113] signatures in use: mech[i] statuses, zones, flyers valid
+    zoneCount: 0, zones, flyerCount: 0, flyers,   // [C113]
     mechCount: 0, mech,
     typeCount: 0, killsByType: new Int32Array(S.maxMonsterTypes),   // the recipient's own mech
     tierCount: 0, killsByTier: new Int32Array(S.maxMonsterTiers),
@@ -951,7 +971,9 @@ function writeDefense(w, sim, own, nm) {
   }
   const lift = d.lift;   // [C75] protocol v17: the lift of the defenders' bunker (src/sim/defenseLift.js)
   const hunt = !!d.hunt;   // [C107] v23: Monster Hunter - the monster records carry y + attack index
-  w.u8((lift ? LIFT_ON : 0) | (hunt ? HUNT_ON : 0));
+  const sigForce = hunt && sim.world.defense?.sigForce === true;   // [C112] the client follows the host's dev switch
+  const fxOn = hunt && sim.world.defense?.sigOn === true;          // [C113] v28: ranged signatures' state follows the monsters
+  w.u8((lift ? LIFT_ON : 0) | (hunt ? HUNT_ON : 0) | (sigForce ? SIG_FORCE : 0) | (fxOn ? FX_ON : 0));
   if (lift) {
     for (let i = 0; i < nm; i++) { w.u16(lift.rideTicks[i]); w.i8(lift.bayOf[i]); }
   }
@@ -959,7 +981,8 @@ function writeDefense(w, sim, own, nm) {
     for (let i = 0; i < nm; i++) {
       const m = mechs[i];
       const held = m.downed > 0 && m.pinnedBy >= 0;
-      w.u8(held ? m.pinnedBy + 1 : 0);
+      const pulled = !held && m.pulledBy >= 0 && m.pulledBy < PULLED_BIT - 1;   // [C112] v27: tentacles drag it
+      w.u8(held ? m.pinnedBy + 1 : pulled ? PULLED_BIT | (m.pulledBy + 1) : 0);
       if (!held) continue;
       w.u16(Math.round(m.downed * Q.timeScale));
       w.u8(Math.round(pinProgress(sim, pool.list[m.pinnedBy]) * Q.pinProgressSteps));
@@ -993,12 +1016,109 @@ function writeDefense(w, sim, own, nm) {
     w.u8(m.maxHp > 0 && m.hp > 0 ? Math.ceil((m.hp / m.maxHp) * Q.monsterHpSteps) : 0);
     w.u16(Math.ceil(Math.max(0, m.maxHp) / Q.monsterMaxHpStep));
     w.u8(Math.max(0, m.timer) * Q.monsterTimeScale);
-    if (hunt) { w.i16(m.y * Q.monsterPosScale); w.u8(m.atk >= 0 && m.atk < NO_ATTACK ? m.atk : NO_ATTACK); }   // [C107]
+    if (hunt) {   // [C107] height, attack; [C112] v27: + the signature phase in the same byte
+      w.i16(m.y * Q.monsterPosScale);
+      const a = m.atk >= 0 && m.atk < ATK_MASK ? m.atk + 1 : 0;
+      const sg = m.sig > 0 && m.sig <= SIG_MAX ? m.sig : 0;
+      w.u8(a | (sg << ATK_BITS));
+    }
   }
+  if (fxOn) writeRangedFx(w, sim, nm);   // [C113] v28
   if (sim.crystals) {   // [C74] protocol v16; [C105] Monster Hunter: points + upgrades without structures (no wire change)
     w.u8(1);
     writeBuild(w, sim, own, nm);
   } else w.u8(0);
+}
+
+const msOf = (s) => Math.round(Math.max(0, s) * Q.timeScale);
+// [C113 round 2] mech statuses travel in whole ticks: the client's prediction (stepMechStatus, -dt a tick) ends them in the
+// same tick as the host (ms rounding made it one tick late)
+const ticksOf = (s) => Math.round(Math.max(0, s) * ARENA_SIM.hz);
+const secOfTicks = (n) => n / ARENA_SIM.hz;
+const stepOf = (v) => Math.round(Math.min(1, Math.max(0, v)) * STATUS_STEPS);
+
+/**
+ * [C113] v28: the FX part of the Defense section (FX_ON): per mech u8 status bits (ST_*) + slow u8 leg share, u16 ticks | lock
+ * u16 ticks | blind, ink, sway u8 strength, u16 ticks each (ARENA_SIM.hz; round 2); u8 zone count + per zone u8 pool slot, u8 kind, u16 id, i16 x / z,
+ * u8 radius, u16 ms left, u16 ms long (+ i16 start x / z of a flying kind); u8 flyer count + per flyer u8 pool slot,
+ * u16 id, i16 x / y / z, u8 HP share, i8 target mech. No monster slot travels: a zone outlives its monster (kind, place and
+ * timers carry the look).
+ */
+function writeRangedFx(w, sim, nm) {
+  const mechs = sim.mechs;
+  for (let i = 0; i < nm; i++) {
+    const p = mechs[i];
+    const bits = (p.slowT > 0 ? ST_SLOW : 0) | (p.lockT > 0 ? ST_LOCK : 0) | (p.blindT > 0 ? ST_BLIND : 0)
+      | (p.inkT > 0 ? ST_INK : 0) | (p.swayT > 0 ? ST_SWAY : 0);
+    w.u8(bits);
+    if (bits & ST_SLOW) { w.u8(stepOf(p.slowMul)); w.u16(ticksOf(p.slowT)); }
+    if (bits & ST_LOCK) w.u16(ticksOf(p.lockT));
+    if (bits & ST_BLIND) { w.u8(stepOf(p.blind)); w.u16(ticksOf(p.blindT)); }
+    if (bits & ST_INK) { w.u8(stepOf(p.ink)); w.u16(ticksOf(p.inkT)); }
+    if (bits & ST_SWAY) { w.u8(stepOf(p.sway)); w.u16(ticksOf(p.swayT)); }
+  }
+  const fx = sim.monsters.fx;
+  const zs = fx ? fx.zones : null, fs = fx ? fx.flyers : null;
+  let nz = 0, nf = 0;
+  if (zs) for (let k = 0; k < zs.length && k < NONE_U8; k++) if (zs[k].active && nz < Q.rfxMaxZones) nz++;
+  if (fs) for (let k = 0; k < fs.length && k < NONE_U8; k++) if (fs[k].active && nf < Q.rfxMaxFlyers) nf++;
+  w.u8(nz);
+  for (let k = 0, n = 0; zs && k < zs.length && n < nz; k++) {
+    const z = zs[k];
+    if (!z.active) continue;
+    n++;
+    w.u8(k); w.u8(z.kind); w.u16(z.id);
+    w.i16(z.x * Q.monsterPosScale); w.i16(z.z * Q.monsterPosScale);
+    w.u8(Math.round(z.r * Q.rfxRadiusScale)); w.u16(msOf(z.t)); w.u16(msOf(z.dur));
+    if (zoneFlies(z.kind)) { w.i16(z.sx * Q.monsterPosScale); w.i16(z.sz * Q.monsterPosScale); }
+  }
+  w.u8(nf);
+  for (let k = 0, n = 0; fs && k < fs.length && n < nf; k++) {
+    const f = fs[k];
+    if (!f.active) continue;
+    n++;
+    w.u8(k); w.u16(f.id);
+    w.i16(f.x * Q.monsterPosScale); w.i16(f.y * Q.monsterPosScale); w.i16(f.z * Q.monsterPosScale);
+    w.u8(f.maxHp > 0 && f.hp > 0 ? Math.ceil((f.hp / f.maxHp) * Q.monsterHpSteps) : 0);
+    w.i8(f.target);
+  }
+}
+
+/** [C113] v28: reads the FX part (writeRangedFx) into d (mech statuses, zones, flyers); false = broken */
+function readRangedFx(r, d, nm) {
+  for (let i = 0; i < nm; i++) {
+    const s = d.mech[i];
+    const bits = r.u8();
+    if (!r.ok || bits > ST_ALL) return false;
+    s.slowT = 0; s.slowMul = 1; s.lockT = 0; s.blind = 0; s.blindT = 0; s.ink = 0; s.inkT = 0; s.sway = 0; s.swayT = 0;
+    if (bits & ST_SLOW) { s.slowMul = r.u8() / STATUS_STEPS; s.slowT = secOfTicks(r.u16()); }
+    if (bits & ST_LOCK) s.lockT = secOfTicks(r.u16());
+    if (bits & ST_BLIND) { s.blind = r.u8() / STATUS_STEPS; s.blindT = secOfTicks(r.u16()); }
+    if (bits & ST_INK) { s.ink = r.u8() / STATUS_STEPS; s.inkT = secOfTicks(r.u16()); }
+    if (bits & ST_SWAY) { s.sway = r.u8() / STATUS_STEPS; s.swayT = secOfTicks(r.u16()); }
+  }
+  const nz = r.u8();
+  if (!r.ok || nz > d.zones.length) return false;
+  d.zoneCount = nz;
+  for (let i = 0; i < nz; i++) {
+    const z = d.zones[i];
+    z.k = r.u8(); z.kind = r.u8(); z.id = r.u16();
+    z.x = r.i16() / Q.monsterPosScale; z.z = r.i16() / Q.monsterPosScale;
+    z.r = r.u8() / Q.rfxRadiusScale; z.t = r.u16() / Q.timeScale; z.dur = r.u16() / Q.timeScale;
+    if (z.kind === RZONE.NONE || z.kind > RZONE_MAX) return false;
+    if (zoneFlies(z.kind)) { z.sx = r.i16() / Q.monsterPosScale; z.sz = r.i16() / Q.monsterPosScale; } else { z.sx = z.x; z.sz = z.z; }
+  }
+  const nf = r.u8();
+  if (!r.ok || nf > d.flyers.length) return false;
+  d.flyerCount = nf;
+  for (let i = 0; i < nf; i++) {
+    const f = d.flyers[i];
+    f.k = r.u8(); f.id = r.u16();
+    f.x = r.i16() / Q.monsterPosScale; f.y = r.i16() / Q.monsterPosScale; f.z = r.i16() / Q.monsterPosScale;
+    f.hp = r.u8() / Q.monsterHpSteps; f.target = r.i8();
+    if (f.target >= nm) return false;
+  }
+  return r.ok;
 }
 
 /** [C74] Decoded build part of the Defense section (preallocated; fields as sim.defense points / structures / crystals) */
@@ -1242,19 +1362,27 @@ function readDefense(r, d, tick) {
     if (!Number.isFinite(s.monsterXp) || !Number.isFinite(s.monsterCredits) || s.monsterXp < 0 || s.monsterCredits < 0) return false;
   }
   const lb = r.u8();   // [C75] protocol v17: bit 0 lift; [C107] v23: bit 1 Monster Hunter monster records
-  if (!r.ok || lb > (LIFT_ON | HUNT_ON)) return false;
+  if (!r.ok || lb > (LIFT_ON | HUNT_ON | SIG_FORCE | FX_ON)) return false;
   d.lift = (lb & LIFT_ON) !== 0;
   d.hunt = (lb & HUNT_ON) !== 0;
+  d.sigForce = d.hunt && (lb & SIG_FORCE) !== 0;   // [C112] v27
+  d.fx = d.hunt && (lb & FX_ON) !== 0;             // [C113] v28
+  if ((lb & FX_ON) !== 0 && !d.hunt) return false;
   for (let i = 0; i < nm; i++) {
     const s = d.mech[i];
     if (d.lift) { s.ride = r.u16(); s.bay = r.i8(); } else { s.ride = 0; s.bay = -1; }
   }
   for (let i = 0; i < nm; i++) {   // [C109] v25: knock-down (Monster Hunter only)
     const s = d.mech[i];
-    s.pinnedBy = -1; s.downed = 0; s.pinProgress = 0;
+    s.pinnedBy = -1; s.downed = 0; s.pinProgress = 0; s.pulledBy = -1;
     if (!d.hunt) continue;
     const pb = r.u8();
     if (pb === 0) continue;
+    if ((pb & PULLED_BIT) !== 0) {   // [C112] v27: pulled by a monster's tentacles
+      s.pulledBy = (pb & (PULLED_BIT - 1)) - 1;
+      if (s.pulledBy < 0 || s.pulledBy >= d.monsters.length) return false;
+      continue;
+    }
     s.pinnedBy = pb - 1;
     if (s.pinnedBy >= d.monsters.length) return false;
     s.downed = Math.max(r.u16() / Q.timeScale, PIN_MIN_DOWNED);
@@ -1297,8 +1425,16 @@ function readDefense(r, d, tick) {
     if (d.hunt) {   // [C107] v23
       m.y = r.i16() / Q.monsterPosScale;
       const a = r.u8();
-      m.atk = a === NO_ATTACK ? -1 : a;
-    } else { m.y = 0; m.atk = -1; }
+      m.atk = (a & ATK_MASK) - 1;   // [C112] v27: attack + 1 | signature phase << 3
+      m.sig = a >> ATK_BITS;
+    } else { m.y = 0; m.atk = -1; m.sig = 0; }
+  }
+  d.zoneCount = 0; d.flyerCount = 0;   // [C113] v28
+  if (d.fx) { if (!readRangedFx(r, d, nm)) return false; } else {
+    for (let i = 0; i < nm; i++) {
+      const s = d.mech[i];
+      s.slowT = 0; s.slowMul = 1; s.lockT = 0; s.blind = 0; s.blindT = 0; s.ink = 0; s.inkT = 0; s.sway = 0; s.swayT = 0;
+    }
   }
   d.build.present = false;   // [C74] protocol v16
   const hasBuild = r.u8();

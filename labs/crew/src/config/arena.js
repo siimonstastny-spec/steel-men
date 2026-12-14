@@ -329,6 +329,23 @@ export const ARENA_DEFENSE = {
       pinLeadSeconds: 0.1,     // knocked down: the head twitch is led by the shot's flight + this (x difficulty leadTarget)
       weakSpotShare: { easy: 0.15, medium: 0.45, hard: 0.75 },   // share of the aim periods (aimWanderSeconds) at a weak
                                // spot by the difficulty id (missing id = 0: the centre)
+      // [C112] signature moves (only when a type's signature is on; HunterBrain.sigReact)
+      rollDodgeMargin: 4,      // a bot within a rolling ball's lane (ball radius + mech radius + this, ahead of the ball)
+                               // runs out of it sideways
+      burrowEscapeMargin: 3,   // a bot within a burrow warning circle (+ this) runs out of it
+      pullSidestep: 12,        // a tentacle wind-up at a bot without a raisable shield in front: a side step this long
+      headsKeepMargin: 2,      // a melee bot closing in on a twin-headed monster whose second head is (nearly) ready waits
+                               // beyond that head's reach + this (m; a rescuer included)
+      headsReadySeconds: 0.8,  // ... "nearly ready" = its cooldown under this (s); its wind-up at the bot: backs off as a bite
+      // [C113] ranged signatures (only when one is in use; HunterBrain.rangedReact)
+      zoneEscapeMargin: 3,     // a bot within a warn circle / pool (+ this) runs out of it
+      beamDodgeMargin: 3,      // a bot within a beam's (charging) line, width + mech radius + this, steps off it ...
+      beamSidestep: 12,        // ... this many metres sideways
+      flashTurnDeg: 100,       // a flash wind-up in its view: the torso turns this far away from the lure
+      flyerShootRange: 70,     // m: a flyer homing on the bot within this is shot first (aim at it)
+      flyerAimSeconds: 0.1,    // the aim leads a flyer by its velocity x this
+      blindSpreadDeg: 10,      // aim error added at full blinding / ink (x the strength) ...
+      blindSpreadHz: 1.3,      // ... swinging this fast (deterministic sine of the match time)
     },
     // [C107] attacks and agility of the giant monsters (data/hunter.json attacks[] / agility; src/sim/monsters.js
     // "Monster Hunter attacks"); rules, not balance
@@ -349,6 +366,16 @@ export const ARENA_DEFENSE = {
       circleBand: 6,           // the monster circles its mech while waiting for a cooldown within circleRange + this (m)
       circleRadialGain: 1.5,   // ... steering back to circleRange: radial share per (distance off / circleRange)
       dyingFallSpeed: 30,      // m/s a monster killed in the air / rising falls (sinks) to the ground while dying
+    },
+    // [C112] signature moves of the giant monsters (data/hunter.json monsters.<id>.signature; src/sim/monsters.js
+    // "Signatures"; off until a type's signature.enabled): rules, not balance
+    signatures: {
+      hideMargin: 1,           // m: a burrowed / dived monster's feet lie its height + this under the ground (the whole hit
+                               // box below the ground: no shot, beam or blow reaches it)
+      arriveDistance: 0.5,     // m: a burrowing monster this close under its mech's position stops and warns
+      rollStopMargin: 1.5,     // m: a roll whose lane meets an obstacle (any height) ends this far before it (crash)
+      rollHitSlack: 0.5,       // m: the rolling ball hits a mech within its radius + mech radius + this (centres)
+      diveMinMove: 60,         // m: a dive surfaces at least this far from where it went down (else the farthest point)
     },
     // [C107] look of the attacks (src/view/MonstersView.js, LeapMarkers.js, ArenaView.js): view only, never the simulation
     view: {
@@ -392,6 +419,99 @@ export const ARENA_DEFENSE = {
         allyLineSeconds: 2.5,     // HUD: "an ally is knocked down" / "freed" line under the banner this long
         progressSteps: 100,       // HUD: the release bar's fill is written in these steps (DOM only on change)
       },
+      // [C112] signature moves: the TEMPORARY look until C111's clips (anim.roll / burrow / surface / dive / pull / heads in
+      // the family's anim; MonstersView uses a clip pose when the family has it, else these stand-ins)
+      sig: {
+        ballSquash: 0.55,         // a curled / rolling ball: its height x this ...
+        ballWiden: 1.12,          // ... its width x this (a round lump)
+        ballSink: 0.12,           // ... and it sits this share of its height lower
+        spinShare: 1,             // the ball turns (rolled metres) / (its radius x this) rad about its side axis
+        trailPerSecond: 14,       // dust puffs per s behind a rolling ball (x the effect density)
+        crashSparks: 14,          // sparks when it crashes into an obstacle ...
+        crashSparkHeightShare: 0.4,   // ... this share of its height up
+        digDust: 12,              // dust puffs per s while it digs in / surfaces (x the effect density)
+        warnDust: 10,             // dust puffs per s inside a burrow warning circle (x the effect density)
+        warnCracks: 8,            // crack marks (dark rays) in a burrow warning circle, growing as it nears
+        crackColor: 0x1c1208,
+        crackWidth: 0.6,          // m: a crack's width
+        crackOpacity: 0.85,
+        crackLift: 0.03,          // m over the ground (no z-fighting)
+        crackStartShare: 0.25,    // a crack's length: this share of the circle's radius at the warning's start, all at its end
+        dustColor: 0x9a8566,      // dust of a roll trail / digging / a burrow warning
+        bubbles: 14,              // splash drops per s inside a dive warning circle (x the effect density; the circle =
+                                  // the monster's radius, LeapMarkers draws it as a landing circle)
+        tentacles: 2,             // tentacle stand-ins from the mouth to the caught mech (cylinders)
+        tentacleRadius: 0.35,     // m
+        tentacleSpread: 1.4,      // m apart at the mouth
+        tentacleColor: 0x5a1f5e,
+        mouthHeightShare: 0.6,    // the tentacles leave the monster this share of its height up ...
+        mouthForwardShare: 0.9,   // ... and this share of its radius ahead
+        headShare: 0.3,           // twin heads: the second head stand-in (a ball) x the monster's radius ...
+        headSideShare: 0.55,      // ... beside the first one by this share of its radius ...
+        headUpShare: 0.78,        // ... this share of its height up ...
+        headFwdShare: 0.85,       // ... this share of its radius ahead, ...
+        headLungeShare: 0.5,      // ... lunging this share of its radius at the bite ...
+        headWindBackShare: 0.4,   // ... drawn back this share of the lunge while winding up ...
+        headToTargetShare: 0.35,  // ... and at the bite this share of the way towards its mech
+        tentacleAimShare: 0.8,    // aiming: the tentacles reach this share of its radius ahead of the mouth
+        tentacleTipHeight: 1.5,   // m: the flying tentacles' tip comes down to this height at the aim's end
+        tentacleHoldHeight: 3,    // m: their tip on a caught mech without an aim height (mech def aimY)
+        headColor: 0x888888,      // the second head when the type has no view colour
+        sinkTiltDeg: 10,          // digging in / diving: the body tips nose down this much
+        pullShakeM: 0.06,         // own cockpit while dragged: it shakes this much (m) ...
+        pullShakeHz: 13,          // ... this fast (sideways; up and down this share of it) ...
+        pullShakeUpShare: 0.5,
+        pullLeanDeg: 4,           // ... and rolls this much towards the drag (the side of the monster)
+        hudBlinkHz: 3,            // HUD warning ('Pod tebou!', 'Chapadla!') blink rate
+      },
+      // [C113] ranged signatures: the TEMPORARY look until C111's clips (src/view/HunterRangedView.js, LeapMarkers.js,
+      // HudDefense.js, ArenaView.js); anim hooks of rangedSignature.anim play a family clip when it has one
+      ranged: {
+        castSwell: 0.08,          // a wind-up without a clip: the body swells this share (breath in) ...
+        castGlowHz: 4,            // ... and its flyer / lure blinks this fast (flash: the warning)
+        flyerSize: 1.1,           // m: a swarm flyer stand-in (a flat diamond, two flapping wings) ...
+        flyerFlapHz: 9,           // ... flapping this fast ...
+        flyerFlapDeg: 40,         // ... this far
+        flyerColor: 0x3d5a2c,
+        puddleLift: 0.05,         // m: ground pools over the ground (no z-fight) ...
+        slimeColor: 0x7fd04a, slimeOpacity: 0.55,
+        lavaColor: 0xff5a14, lavaOpacity: 0.8, lavaPulseHz: 1.5, lavaPulseShare: 0.25,
+        puddleFadeSeconds: 0.6,   // ... fading in / out over this
+        ballSize: 1.6,            // m: a lobbed crystal / lava ball (radius) ...
+        ballArcShare: 0.35,       // ... its drawn arc height = this share of the throw's length (the sim needs none: over cover)
+        crystalColor: 0xb7e8ff, lavaBallColor: 0xff7a1c,
+        columnColor: 0xd8f2ff, columnOpacity: 0.6, columnHeight: 24,   // geyser: the water column (m high at its top; radius = the zone)
+        beamColor: 0xffe27a, beamWidthShare: 0.5,   // beam: the drawn radius = width x this ...
+        chargeWidth: 0.12,        // ... the aim line while charging starts this thick (m) and narrows to chargeMinShare
+        chargeMinShare: 0.15,
+        chargeOpacity: 0.5,
+        roarColor: 0xfff2d0, roarOpacity: 0.28, roarSeconds: 0.5,   // the roar's shock cone, shown this long
+        flashColor: 0xffffff, flashSize: 6, flashSeconds: 0.35,     // the lure's flash ball (m radius x size), this long
+        segments: 16,             // round meshes (pools, beams, columns); weak graphics (effect density < lowEffectScale) ...
+        lowSegments: 8,           // ... this many
+        lowEffectScale: 0.5,
+        // own cockpit / HUD (HudDefense)
+        blindMaxOpacity: 1,       // the white of a full blinding ...
+        blindReducedShare: 0.6,   // ... x this with the 'reduce flashes' setting (settings.graphics.reduceFlashes)
+        inkSpots: 6,              // ink blobs on the glass at full ink (fewer as it fades)
+        inkMaxOpacity: 0.9,
+        swayViewShare: 1,         // the camera follows the simulation's aim sway x this (1 = the crosshair is where shots go)
+      },
+    },
+    // [C113] ranged signatures of the giant monsters (data/hunter.json monsters.<id>.rangedSignature; src/sim/monsterRanged.js;
+    // off until a type's rangedSignature.enabled): rules, not balance
+    ranged: {
+      zones: 12,                 // ground zones in the pool (pools, warn circles, columns): a new one past it is dropped
+      flyers: 16,                // swarm flyers in the pool
+      hitHeight: 1.5,            // m: the hit point of a zone / impact on a mech (its legs)
+      flyerClimbShare: 0.35,     // a flyer leaves the mouth climbing this share of its speed ...
+      flyerAimHeight: 0,         // ... and homes on the mech's aim height + this (m)
+      flyerShotSlack: 0.3,       // m: a shot passing a flyer within its flyerRadius + this hits it
+      beamMuzzleShare: 0.85,     // the beam / roar / flash come from this share of the monster's height (the head / lure)
+      sway: { yawDeg: 7, pitchDeg: 4, hz: 0.8, hz2: 1.6, idPhase: 2.399 },   // aim sway of a roar at full strength
+      lowFlashSeconds: 0.2,      // a blinding shorter than this (s) is not applied (a glance)
+      flashFullShare: 0.5,       // [C113 round 2] within this share of the flash cone (torso yaw to the lure, pitch not
+                                 // counted: the cockpit sees up) the blinding is full, then it falls to 0 at the cone's edge
     },
   },
 };
@@ -882,6 +1002,24 @@ export const DEFENSE_VIEW = {
     t7: { size: 1.18, tint: 0xc8c8d8, tintShare: 0.45, glow: 0xff2a70, bone: 0x101018, growth: 4 },
   },
   tierFallback: 't1',
+  // [C119] models with fixed part colours (build_monster.py 'paint'): the tier colour (tiers.*.tint) only on the tint
+  // mask of the model (max 1/2 of its surface: skin of the back, cape, sac, red armour), mixed in by this share; t1 = the
+  // colours of the reference image. Higher than tintShare (which still colours the whole skin of the models without
+  // paint - Monster Hunter - and of the procedural shapes), so the tiers stay apart although half the model is fixed.
+  maskShare: { t1: 0, t2: 0.6, t3: 0.65, t4: 0.7, t5: 0.75, t6: 0.85, t7: 0.75 },
+  // [C119] gait 'animal' (monsterShapes.js anim.animal): footfall order as the share of the cycle when each paw lands,
+  // per gait [walk (4-beat lateral sequence LH LF RH RF), trot (diagonal pairs), gallop (rotary: hind pair, fore pair)]
+  animalGait: {
+    offsets: { legBL: [0, 0, 0], legL: [0.25, 0.5, 0.55], legBR: [0.5, 0.5, 0.1], legR: [0.75, 1, 0.65] },
+    gaitBlend: 0.1,          // walk share over which walk -> trot -> gallop blend (+- around anim.animal.gaitAt)
+    fadeWalk: 0.15,          // below this walk share the steps shrink to the rest pose (a standing animal)
+    strideMin: 0.6,          // stride at a crawl = anim.animal.stride x this (rises to 1 at full speed)
+    reach: 0.995,            // IK: the leg reaches at most this share of its length (no snapping straight)
+    heelLiftDeg: -75,        // a paw behind the hip lifts its heel up to this to keep the leg within reach
+    heelSteps: 8,            // ... found by this many bisection steps
+  },
+  // [C119] bipeds with anim.human.matchStride: the step never shorter than this share of the full-speed step
+  humanStepMin: 0.25,
   // [C61] debug balls of the weak spots (MonstersView.showWeakSpots): drawn through the bodies, on top
   weakSpotDebug: { color: 0xff3060, opacity: 0.35, segments: 16, renderOrder: 10 },
   // ground warning of area strikes (boss): a sector of the reach that fills during the wind-up + its outline
@@ -907,7 +1045,9 @@ export const DEFENSE_VIEW = {
   geometry: { coneSegments: 6, cylSegments: 7 },   // ball detail: DEFENSE_GRAPHICS (graphics tier, read once)
   // [C80] GLB models of the families with `model` (monsterShapes.js, src/view/assets/MonsterModels.js): folder from
   // the project root; LOD0 within GRAPHICS.defense.*.lodDistance, the last LOD beyond it
-  models: { dir: 'models/monsters/' },
+  // [C119] smoothJoints: models with two-bone weights (_MONB) blend them per effect density (graphics setting
+  // effectDensity, GRAPHICS.defense tiers); false = rigid pieces as before C119 (one bone per vertex, cheaper)
+  models: { dir: 'models/monsters/', smoothJoints: { full: true, reduced: true, minimal: false } },
 };
 
 /** Portals and the building (DefenseSceneView) */

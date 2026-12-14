@@ -55,6 +55,7 @@ import { createMonsterPool, resetMonsterPool, spawnMonster, startEmerge, MONSTER
 import { HUNT_PICK } from './defenseWorld.js';   // [C115]
 import { Rng, seedFrom } from './Rng.js';         // [C115] the wave bag's own stream
 import { hashMechFlow } from './mechFlow.js';
+import { hashRangedFx } from './monsterRanged.js';   // [C113] (function only)
 import { createCore, resetCore } from './core.js';
 import { resetMech } from './mech.js';
 import { resetEnergy } from './energy.js';
@@ -856,6 +857,10 @@ export function hashDefense(sim, add) {
         add(p.downed); add(p.pinnedBy); add(p.pinProtect); add(p.stats.pins); add(p.stats.rescues);
       }
     }
+    // [C112] signature moves in use (data enabled / the dev switch): the pulled mechs (off: the hash as before C112)
+    if (sim.world.defense.sigOn) for (let i = 0; i < sim.mechs.length; i++) add(sim.mechs[i].pulledBy);
+    // [C113] ranged signatures: the mech statuses, zones, flyers (off: the hash as before C113)
+    if (sim.world.defense.sigOn) hashRangedFx(sim, add);
   }
   const pool = sim.monsters;
   add(pool.nextId); add(pool.active);
@@ -874,6 +879,10 @@ export function hashDefense(sim, add) {
       for (let k = 0; k < m.cool.length; k++) add(m.cool[k]);
       add(m.scale); add(m.leapScale); add(m.atkNorm);   // [C115] size / attack strength by the wave
       if (sim.world.defense.pin) { add(m.holdT); add(m.biteT); add(m.pinHp); add(m.holdYaw); add(m.holdDist); }   // [C109]
+      if (sim.world.defense.sigOn) {   // [C112] signature moves (off: the hash as before C112)
+        add(m.sig); add(m.sigT); add(m.sigCool); add(m.sigHp); add(m.sigTarget); add(m.sigX); add(m.sigZ);
+        add(m.sigVX); add(m.sigVZ); add(m.sigLen); add(m.sigHits); add(m.sigCrash ? 1 : 0);
+      }
     }
   }
   hashMechFlow(pool.mechFlow, add);

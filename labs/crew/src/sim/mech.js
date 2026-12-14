@@ -44,6 +44,7 @@ import { stepEnergy, ENERGY_SHARES } from './energy.js';
 import { stepLock, resetLock, LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
 import { collideBarriers, clampToIsland, waterSlowAt } from './barriers.js';   // [C68], [C106] island boundary / shallows
+import { clearMechStatus } from './monsterSig.js';   // [C113] ranged signature statuses (import-free module)
 import { resetAbilities } from './abilities.js';   // [C83] passive part abilities: state of the pools
 import { createAuxSlots, resetAux } from './auxWeapons.js';   // [C85] torso / legs slot weapons, stun
 import { resetActive, activeCommand, stepActiveMove, stepVertical, stopActive, aboveObstacle, feetOf, ACT_MOVE }
@@ -198,6 +199,10 @@ export function createMech(spawn, index) {
     pinnedBy: -1,
     pinLie: 0,          // [C109 C111] rad: this hold's cockpit tilt (monsters.js holdPose; up to a tall head, down to a low one)
     pinProtect: 0,
+    pulledBy: -1,       // [C112] slot of the monster whose tentacles drag it (monsters.js PULL_DRAG; -1 none)
+    // [C113] Monster Hunter ranged signature statuses (monsterSig.js clearMechStatus / stepMechStatus; 0 / 1 = none, always
+    // so with the signatures off): slowT s x slowMul legs, lockT s shield locked, blind / ink / sway 0..1 over *T s
+    slowT: 0, slowMul: 1, lockT: 0, blind: 0, blindT: 0, ink: 0, inkT: 0, sway: 0, swayT: 0,
     // block C92 (campaign, set only by campaign.js; other modes keep these values): offstage = a unit not spawned yet
     // (no collision, no target, hidden), invulnerable = a protected unit (damage.js, sides.js), neutral = a neutral side
     // (sides.js), damageScale = x every hit on it (a boss's shield, training), minCoreShare = its core never drops below
@@ -296,6 +301,8 @@ export function resetMech(m, keepStats = false) {
   m.servicing = false; m.serviceHeld = false;   // C60: a respawn / new round ends any service
   m.work = 0; m.workSlot = -1; m.buildOpHeld = 0;   // C74: structures.js ends the work first (its own bookkeeping)
   m.downed = 0; m.pinnedBy = -1; m.pinLie = 0; m.pinProtect = 0;   // C109: a holding monster lets go at its next step (stepHold)
+  m.pulledBy = -1;   // [C112] a dragging monster ends its pull at its next step (stepDrag: RESET)
+  clearMechStatus(m);   // [C113] no slow / locked shield / blinding / ink / sway
   for (let i = 0; i < m.arms.length; i++) resetArm(m.arms[i]);
   resetLock(m);
   if (!keepStats) resetMechStats(m.stats);
@@ -357,9 +364,10 @@ export function nextLegYaw(legYaw, turn, legsAlign, torsoYaw, speed, m, turnShar
 
 /**
  * Leg speed share of a mech: damaged legs x the move energy x the raised shield [C108] (pure, shared with the client
- * prediction; shieldMove is exactly 1 with the shield lowered, so the product is the old one)
+ * prediction; shieldMove is exactly 1 with the shield lowered, so the product is the old one). [C113] x slowMul of a slime
+ * hit / pool (exactly 1 without one: the product as before)
  */
-export const legSpeedShare = (p) => p.mobility * p.moveSpeedFactor * p.shieldMove;
+export const legSpeedShare = (p) => p.mobility * p.moveSpeedFactor * p.shieldMove * (p.slowT > 0 ? p.slowMul : 1);
 
 const SHIELD_SNAP = 1e-6;   // [C108] shield raise within this of 1 / 0 counts as fully up / down (float sums of dt)
 
@@ -380,9 +388,10 @@ export function lowerShields(p) {
 
 /**
  * [C108] May this mech raise (keep raising) a shield now? Not a wreck, not in the service / building / repairing, not
- * stunned (EMP); C109 adds a knocked-down mech here (p.downed > 0)
+ * stunned (EMP); C109 adds a knocked-down mech here (p.downed > 0); [C113] not while a discharge locks it (p.lockT > 0)
  */
-export const canRaiseShield = (p) => p.alive && !p.servicing && !(p.work > 0) && !(p.stun > 0) && !(p.downed > 0);
+export const canRaiseShield = (p) => p.alive && !p.servicing && !(p.work > 0) && !(p.stun > 0) && !(p.downed > 0)
+  && !(p.lockT > 0);
 
 /**
  * [C108] Raise / lower the arm shields of one mech for one tick from its command: a mount with def.mounts[i].shieldRaise
@@ -406,7 +415,8 @@ export function stepShieldRaise(sim, p, cmd, dt) {
       r = D.shieldRaiseTime > 0 ? r + dt / D.shieldRaiseTime : 1;
       if (r >= 1 - SHIELD_SNAP) r = 1;
     } else if (r > 0) {
-      r = D.shieldLowerTime > 0 && p.partHp[mt.part] > 0 ? r - dt / D.shieldLowerTime : 0;   // a lost arm: down at once
+      // a lost arm: down at once; [C113] a locked shield (discharge) too
+      r = D.shieldLowerTime > 0 && p.partHp[mt.part] > 0 && !(p.lockT > 0) ? r - dt / D.shieldLowerTime : 0;
       if (r <= SHIELD_SNAP) r = 0;
     }
     p.shieldUp[i] = r;
@@ -464,9 +474,12 @@ export function stepMechBody(sim, p, cmd, dt) {
   if (downed) p.downed += dt;
   // C86: a running jump / charge (activeAbilities.js) moves the mech instead of its legs: no throttle, steering or sprint
   const moving = p.actMove !== ACT_MOVE.NONE;
-  const standing = p.servicing === true || p.work > 0 || stunned || moving || downed;
+  // [C112] dragged by a monster's tentacles (monsters.js PULL_DRAG): the legs stand and do not turn, no ability (it may
+  // shoot, strike, raise its shield); the drag itself moves it (monsters.js dragMech, ClientPredictor replays it)
+  const pulled = p.pulledBy >= 0;
+  const standing = p.servicing === true || p.work > 0 || stunned || moving || downed || pulled;
   const throttle = standing ? 0 : clamp(num(cmd.throttle), -1, 1);
-  const turn = stunned || moving || downed ? 0 : clamp(num(cmd.turn), -1, 1);
+  const turn = stunned || moving || downed || pulled ? 0 : clamp(num(cmd.turn), -1, 1);
   const strafe = standing ? 0 : clamp(num(cmd.strafe), -1, 1);
   p.throttle = throttle;
   p.turn = turn;
@@ -474,7 +487,7 @@ export function stepMechBody(sim, p, cmd, dt) {
   p.sprinting = !standing && cmd.sprint === true && throttle > 0 && p.mobility > 0;
   stepEnergy(sim, p, cmd, dt);   // reactor split -> move / weapons / shield factors
   stepShieldRaise(sim, p, cmd, dt);   // C108: shield arm triggers raise / lower the shields (-> shieldMove, legSpeedShare)
-  activeCommand(sim, p, downed ? NO_ACTIVE : cmd, dt);   // C86: ability presses (Q / E), cooldowns, cloak time; C109 none
+  activeCommand(sim, p, downed || pulled ? NO_ACTIVE : cmd, dt);   // C86: ability presses (Q / E), cooldowns, cloak time; C109 / C112 none
 
   if (p.actMove !== ACT_MOVE.NONE) {
     stepActiveMove(sim, p, dt);   // C86: along the jump / charge path (the legs keep their yaw)

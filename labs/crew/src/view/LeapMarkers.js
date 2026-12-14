@@ -5,10 +5,15 @@
 // One InstancedMesh for the fill (a disc growing to the full radius as the landing nears), one for the edge ring and one
 // for a dark rim outside it (contrast on pale shallow water; C107 review), one instance per pool slot at most; geometries / materials shared, freed by dispose(). No allocation per frame.
 // Look: rules.defense.hunter.view.marker (src/config/arena.js ARENA_DEFENSE.hunter.view).
+// [C112] The same circle warns of a signature move coming up out of the ground / the sea (MONSTER_SIG BURROW_WARN /
+// DIVE_WARN: centre, radius v, seconds c) until that monster leaves the warning.
 
 import * as THREE from 'three';
 import { EV } from '../sim/events.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
+import { SIG, zoneWarns } from '../sim/monsterSig.js';   // [C112] the burrow / dive warn circles (import-free part), [C113]
+// [C113] The same circle warns of a ranged signature's impact (lob / lava ball / geyser): drawn straight from the zone
+// pool sim.monsters.fx (host: the simulation; client: the snapshot's zones, protocol v28) - its radius, time left / long.
 
 const TAU = Math.PI * 2;
 
@@ -27,6 +32,8 @@ export class LeapMarkers {
     this.cfg = cfg;
     const capacity = sim.monsters.list.length;
     this.capacity = capacity;
+    const zones = sim.monsters.fx ? sim.monsters.fx.zones.length : 0;   // [C113] + the ranged signatures' warn circles
+    const drawn = capacity + zones;
     // per pool slot: the leap being shown (id 0 = none)
     this.id = new Float64Array(capacity);   // monster ids grow as u32: a double keeps them exact
     this.x = new Float32Array(capacity);
@@ -34,6 +41,7 @@ export class LeapMarkers {
     this.r = new Float32Array(capacity);
     this.left = new Float32Array(capacity);
     this.flight = new Float32Array(capacity);
+    this.warn = new Uint8Array(capacity);   // [C112] 1 = a signature's warn circle (burrow / dive), 0 = a leap's landing
     this.time = 0;
 
     this.fillGeo = new THREE.CircleGeometry(1, segments).rotateX(-Math.PI / 2);
@@ -42,9 +50,9 @@ export class LeapMarkers {
     this.fillMat = new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: cfg.fillOpacity, depthWrite: false });
     this.edgeMat = new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: cfg.edgeOpacity, depthWrite: false });
     this.rimMat = new THREE.MeshBasicMaterial({ color: cfg.rimColor, transparent: true, opacity: cfg.rimOpacity, depthWrite: false });
-    this.fill = new THREE.InstancedMesh(this.fillGeo, this.fillMat, capacity);
-    this.edge = new THREE.InstancedMesh(this.edgeGeo, this.edgeMat, capacity);
-    this.rim = new THREE.InstancedMesh(this.rimGeo, this.rimMat, capacity);
+    this.fill = new THREE.InstancedMesh(this.fillGeo, this.fillMat, drawn);
+    this.edge = new THREE.InstancedMesh(this.edgeGeo, this.edgeMat, drawn);
+    this.rim = new THREE.InstancedMesh(this.rimGeo, this.rimMat, drawn);
     for (const mesh of [this.fill, this.edge, this.rim]) {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -57,6 +65,7 @@ export class LeapMarkers {
   reset() {
     this.id.fill(0);
     this.left.fill(0);
+    this.warn.fill(0);
     this.fill.count = 0;
     this.edge.count = 0;
     this.rim.count = 0;
@@ -74,6 +83,17 @@ export class LeapMarkers {
       // [C115] the landing circle by the monster's size (Monster Hunter waves.scale; 1 otherwise), as monsters.js land
       this.id[s] = e.u; this.x[s] = e.x; this.z[s] = e.z; this.r[s] = at.radius * (m.scale ?? 1);
       this.flight[s] = e.c > 0 ? e.c : at.flight; this.left[s] = this.flight[s];
+      this.warn[s] = 0;
+    } else if (e.type === EV.MONSTER_SIG) {
+      // [C112] a burrow's / dive's warning: the circle where it comes up (radius in v, the warning's seconds in c); any
+      // other phase of that monster ends it
+      const s = e.a;
+      if (s < 0 || s >= this.capacity) return;
+      if (e.b === SIG.BURROW_WARN || e.b === SIG.DIVE_WARN) {
+        this.id[s] = e.u; this.x[s] = e.x; this.z[s] = e.z; this.r[s] = e.v > 0 ? e.v : 1;
+        this.flight[s] = e.c > 0 ? e.c : 1; this.left[s] = this.flight[s];
+        this.warn[s] = 1;
+      } else if (this.id[s] === e.u && this.warn[s] === 1) { this.id[s] = 0; this.left[s] = 0; }
     } else if (e.type === EV.MONSTER_LAND || e.type === EV.MONSTER_KILLED) {
       const s = e.a;
       if (s >= 0 && s < this.capacity && this.id[s] === e.u) { this.id[s] = 0; this.left[s] = 0; }
@@ -93,19 +113,20 @@ export class LeapMarkers {
       // state may trail the event a little, so only a monster no longer in the air after the flight time ends it here)
       if (!m.active || m.id !== this.id[s]) { this.id[s] = 0; this.left[s] = 0; continue; }
       if (!frozen) this.left[s] -= dt;
-      if (this.left[s] <= 0 && m.state !== MONSTER_STATE.LEAP) { this.id[s] = 0; continue; }
+      // [C112] a warn circle: until its monster leaves the warning (its MONSTER_SIG ends it; a client trails a little)
+      const on = this.warn[s] === 1 ? m.sig === SIG.BURROW_WARN || m.sig === SIG.DIVE_WARN : m.state === MONSTER_STATE.LEAP;
+      if (this.left[s] <= 0 && !on) { this.id[s] = 0; continue; }
       const k = this.flight[s] > 0 ? Math.min(1, Math.max(0, 1 - this.left[s] / this.flight[s])) : 1;
-      const r = this.r[s];
-      const fr = r * (cfg.minFill + (1 - cfg.minFill) * k);
-      _m.makeScale(fr, 1, fr);
-      _m.setPosition(this.x[s], cfg.lift, this.z[s]);
-      this.fill.setMatrixAt(n, _m);
-      _m.makeScale(r, 1, r);
-      _m.setPosition(this.x[s], cfg.edgeLift, this.z[s]);
-      this.edge.setMatrixAt(n, _m);
-      _m.setPosition(this.x[s], cfg.rimLift, this.z[s]);
-      this.rim.setMatrixAt(n, _m);
-      n++;
+      n = this.circle(n, this.x[s], this.z[s], this.r[s], k);
+    }
+    const fx = this.sim.monsters.fx;   // [C113] impact warnings of the ranged signatures (none while they are off)
+    if (fx && fx.zoneCount > 0) {
+      const zs = fx.zones;
+      for (let i = 0; i < zs.length && n < this.fill.instanceMatrix.count; i++) {
+        const z = zs[i];
+        if (!z.active || !zoneWarns(z.kind)) continue;
+        n = this.circle(n, z.x, z.z, z.r, z.dur > 0 ? Math.min(1, Math.max(0, 1 - z.t / z.dur)) : 1);
+      }
     }
     this.fill.count = n;
     this.edge.count = n;
@@ -116,6 +137,21 @@ export class LeapMarkers {
       this.rim.instanceMatrix.needsUpdate = true;
       this.edgeMat.opacity = cfg.edgeOpacity * (1 - cfg.pulseShare * (0.5 - 0.5 * Math.sin(this.time * TAU * cfg.pulseHz)));
     }
+  }
+
+  /** One circle (instance n) at x / z of radius r, the fill grown by k 0..1 (the warning's progress); returns n + 1 */
+  circle(n, x, z, r, k) {
+    const cfg = this.cfg;
+    const fr = r * (cfg.minFill + (1 - cfg.minFill) * k);
+    _m.makeScale(fr, 1, fr);
+    _m.setPosition(x, cfg.lift, z);
+    this.fill.setMatrixAt(n, _m);
+    _m.makeScale(r, 1, r);
+    _m.setPosition(x, cfg.edgeLift, z);
+    this.edge.setMatrixAt(n, _m);
+    _m.setPosition(x, cfg.rimLift, z);
+    this.rim.setMatrixAt(n, _m);
+    return n + 1;
   }
 
   dispose() {

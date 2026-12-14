@@ -26,7 +26,7 @@
 import * as THREE from 'three';
 import { approach, clamp, clampAngleAround, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { eyePosition, twistLimit, lieOf } from '../sim/mech.js';   // [C109] twistLimit / lieOf: knocked down
-import { torsoToWorld } from '../sim/aim.js';
+import { torsoToWorld, aimSway } from '../sim/aim.js';   // [C113] aimSway: a roar's sway of the view
 import { EV, EV_FLAG, SURFACE } from '../sim/events.js';   // [C68] SURFACE: barrier flashes
 import { AUX_KIND } from '../sim/auxWeapons.js';   // [C85] slot weapon events
 import { TEAM } from '../sim/world.js';
@@ -96,6 +96,7 @@ const NO_MECH = Object.freeze({ cloaked: false, revealed: false, team: -1 });   
 // scratch
 const _lp = { x: 0, y: 0, scale: 1 };   // [C64] a mapped marker point
 const _eye = { x: 0, y: 0, z: 0 };
+const _sway = { yaw: 0, pitch: 0 };   // [C113] aimSway scratch
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
@@ -653,6 +654,7 @@ export class ArenaView {
     this.recoil = 0;
     this.deathTime = 0;
     this.pinLie = 0; this.pinLieRad = 0;   // [C109]
+    this.pullTime = 0;   // [C112] s of the current tentacle drag (cockpit shudder phase); the constructor calls reset()
     this.losTimer = 0;
     this.markerLos.fill(0);
     this.ownFxPend.fill(0);    // [C88 QA]
@@ -1373,6 +1375,24 @@ export class ArenaView {
       const s = v.shakeMeters * Math.max(0, this.shakeTimer / v.shakeSeconds);
       sx = this.rng.range(-s, s); sy = this.rng.range(-s, s); sz = this.rng.range(-s, s);
     }
+    // [C112] own mech dragged by tentacles (Monster Hunter pull, p.pulledBy): the cockpit shudders (pullShakeM at
+    // pullShakeHz) and leans towards the monster that drags it (pullLeanDeg x the side share of its direction)
+    const sv = this.hunterView?.sig;
+    if (p.pulledBy < 0) this.pullTime = 0;   // [C112 review] each drag starts its shudder anew
+    if (sv && p.alive && p.pulledBy >= 0 && !frozen) {
+      const mo = this.sim.monsters.list[p.pulledBy];
+      if (mo && mo.alive) {
+        this.pullTime += dt;
+        const w = Math.sin(this.pullTime * 2 * Math.PI * sv.pullShakeHz);
+        sx += w * sv.pullShakeM; sy += Math.abs(w) * sv.pullShakeM * sv.pullShakeUpShare;
+        const dx = mo.x - x, dz = mo.z - z;
+        const dl = Math.hypot(dx, dz);
+        if (dl > 1e-3) {   // the right axis of the torso (cos, -sin): + = the monster to the right
+          const side = (Math.cos(torsoYaw) * dx - Math.sin(torsoYaw) * dz) / dl;
+          roll -= side * sv.pullLeanDeg * DEG_TO_RAD;
+        }
+      }
+    }
     this.recoil *= Math.exp(-v.recoilReturnPerSec * dt);
 
     // own mech destroyed: the cockpit sinks and rolls over
@@ -1407,7 +1427,16 @@ export class ArenaView {
         this.arms.pose(dt, alpha, p, frozen, _eye, torsoYaw, aimPitch, clamp(share, 0, 1) * gyroDamp, cab);
       } else { cab.x = 0; cab.y = 0; cab.z = 0; }
       this.camera.position.set(_eye.x + sx + cab.x, _eye.y + this.bobY + sy - dropY + cab.y, _eye.z + sz + cab.z);
-      this.camera.rotation.set(aimPitch + this.recoil + deathPitch, torsoYaw, roll + deathRoll);
+      // [C113] a roar's aim sway (Monster Hunter ranged signature, p.sway > 0 only): the view follows the simulation's sway
+      // (aim.js aimSway) x swayViewShare, so the crosshair stays where the shots go
+      let swayYaw = 0, swayPitch = 0;
+      const rv = this.hunterView?.ranged;
+      if (rv && p.alive && p.sway > 0) {
+        const nv = this.sim.netView;   // [C113 round 2] a network client: the own mech runs on the predictor's tick
+        aimSway(this.sim, p, _sway, nv && nv.ownTick > 0 ? nv.ownTick : this.sim.tick);
+        swayYaw = _sway.yaw * rv.swayViewShare; swayPitch = _sway.pitch * rv.swayViewShare;
+      }
+      this.camera.rotation.set(aimPitch + this.recoil + deathPitch + swayPitch, torsoYaw + swayYaw, roll + deathRoll);
       if (animated) this.camera.quaternion.premultiply(cab.q);
       this.frame.setBob(this.bobY, v.bobFrameFactor);
       this.camera.updateMatrixWorld();

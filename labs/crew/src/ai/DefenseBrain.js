@@ -49,6 +49,7 @@ import { createShieldState, resetShieldState, hashShieldState, clearShieldTrigge
   from './shieldTactics.js';   // [C108] raised arm shield
 import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
 import { MONSTER_STATE, TARGET_CORE } from '../sim/monsters.js';
+import { hiddenForTargets } from '../sim/monsterSig.js';   // [C112] import-free module
 import { distToBox, flowDistance } from '../sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../sim/collision.js';
 import { clampToIsland } from '../sim/barriers.js';   // [C107 review] leap dodge stays on the island
@@ -345,9 +346,11 @@ export class DefenseBrain {
     }
     if (downed) this.pinned(sim, dt);
     else if (this.hunter) this.leapDodge(sim);   // [C107] out of a landing circle (every tick while a monster flies)
-    const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
+    const t0 = this.target >= 0 ? sim.monsters.list[this.target] : null;
+    // [C112] under the ground / sea (Monster Hunter signatures in use only): it still walks there, but no aim, lock or fire
+    const t = t0 && hiddenForTargets(sim, t0) ? null : t0;
     this.updateTimers(dt);
-    this.move(sim, cmd, t);
+    this.move(sim, cmd, t0);
     this.aim(sim, cmd, t, dt);
     this.energy(sim, cmd);
     this.lockOn(sim, cmd, t);

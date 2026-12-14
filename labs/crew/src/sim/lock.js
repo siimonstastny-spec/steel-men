@@ -17,6 +17,9 @@ import { aimDirection, eyePosition } from './aim.js';
 import { groundAt } from './barriers.js';   // [C68]
 import { MONSTER_LOCK, isMonsterRef, monsterIdOf, monsterSlot, monsterAimY, VEHICLE_LOCK, isVehicleRef, vehicleOfRef } from './monsterRef.js';
 import { pilotOf } from './pilot.js';   // block C16
+// [C112] a monster under the ground / sea cannot be locked (only with signatures in use: off = as before C112). From the
+// import-free monsterSig.js, NEVER monsters.js: raycast -> damage -> lock -> monsters -> structures was a cycle (round 3)
+import { hiddenForTargets as hiddenMonster } from './monsterSig.js';
 import { mayTarget } from './sides.js';   // [C92] campaign sides
 
 export const LOCK = Object.freeze({ NONE: 0, SEARCH: 1, LOCKED: 2 });
@@ -107,7 +110,7 @@ export function stepLock(sim, p, cmd, dt) {
         const list = pool.list;
         for (let i = 0; i < list.length; i++) {
           const o = list[i];
-          if (!o.alive) continue;
+          if (!o.alive || hiddenMonster(sim, o)) continue;
           const c = lockCosAt(sim, o.x, monsterAimY(sim, o), o.z, w.lockRange, hit);
           if (c >= best) { best = c; pick = MONSTER_LOCK + o.id; }
         }
@@ -137,7 +140,7 @@ export function stepLock(sim, p, cmd, dt) {
   let alive, c;
   if (isMonsterRef(p.lockTarget)) {   // block C24: a monster (gone = slot -1)
     const slot = monsterSlot(sim, monsterIdOf(p.lockTarget));
-    alive = slot >= 0;
+    alive = slot >= 0 && !hiddenMonster(sim, sim.monsters.list[slot]);   // [C112] gone under: lost
     const o = alive ? sim.monsters.list[slot] : null;
     c = alive ? lockCosAt(sim, o.x, monsterAimY(sim, o), o.z, w.lockRange, hit) : -2;
   } else if (isVehicleRef(p.lockTarget)) {   // [C95] a campaign vehicle (wrecked = lost)

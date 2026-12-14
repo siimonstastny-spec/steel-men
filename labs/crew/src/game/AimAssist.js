@@ -22,6 +22,7 @@ import { angleDiff, clamp, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { TEAM } from '../sim/world.js';
 import { monsterSlot, monsterAimY } from '../sim/monsterRef.js';
+import { hiddenForTargets } from '../sim/monsterSig.js';   // [C112] import-free (no cycle through monsters.js)
 import { groundAt } from '../sim/barriers.js';   // [C68] sunken bunker floor / ramps
 import { hiddenFrom } from '../sim/activeAbilities.js';   // [C86] no assist onto a cloaked enemy
 
@@ -141,6 +142,7 @@ export class AimAssist {
     if (!pool || slot < 0 || pool.team === p.team) return false;
     const m = pool.list[slot];
     if (!m || !m.alive) return false;
+    if (hiddenForTargets(sim, m)) return false;   // [C112] under the ground / sea: no target
     this.ax = m.x; this.ay = monsterAimY(sim, m); this.az = m.z;
     return true;
   }

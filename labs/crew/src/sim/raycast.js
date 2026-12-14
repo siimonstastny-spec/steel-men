@@ -245,3 +245,22 @@ export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit, ahead = fals
   hit.z = z0 + dz * hit.t;
   return hit.surface !== SURFACE.NONE;
 }
+
+// [C113 round 2] A mech's laser beam tick against Monster Hunter swarm flyers. Through the simulation object
+// (sim.monsters.fx.hitFlyer = monsterRanged.js shootFlyers) - no import of monsterRanged.js here (raycast.js sits at
+// the root of the import chain raycast -> damage -> lock -> monsters). Only while the signatures are on and flyers fly:
+// Defense and the off path never get past the first line.
+const _beamShot = { x: 0, y: 0, z: 0, team: 0, owner: -1, damage: 0 };   // the beam as a projectile for shootFlyers
+
+/**
+ * Does the beam from (x0, y0, z0) to its end (x1, y1, z1) (the first thing castSegment found, or its full range) pass a
+ * flyer? The nearest takes `damage` (this tick's beam damage; FLYER_DOWN at 0 HP, v = owner). True = a flyer took the tick
+ * (the caller ends the beam there and applies no hit behind it).
+ */
+export function laserFlyers(sim, x0, y0, z0, x1, y1, z1, team, owner, damage) {
+  const fx = sim.monsters ? sim.monsters.fx : null;
+  if (!fx || fx.flyerCount <= 0 || !fx.hitFlyer || !sim.world.defense || !sim.world.defense.sigOn) return false;
+  const b = _beamShot;
+  b.x = x0; b.y = y0; b.z = z0; b.team = team; b.owner = owner; b.damage = damage;
+  return fx.hitFlyer(sim, b, x1, y1, z1);
+}

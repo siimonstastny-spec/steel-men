@@ -23,6 +23,7 @@ import { EV, EV_FLAG } from '../sim/events.js';
 import { auxWeaponOf } from '../sim/auxWeapons.js';   // [C85 fix] predicted slot shots
 import { seedFrom } from '../sim/Rng.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
+import { SIG, sigHidden, anySigEnabled } from '../sim/monsterSig.js';   // [C112] the import-free part, [C113] anySigEnabled
 import { DEFENSE_PHASE, huntScale, huntLeapScale } from '../sim/defense.js';   // [C115] huntScale: wave monster size
 import { mirrorDefenseLift } from '../sim/defenseLift.js';   // [C75]
 import { mirrorReinforce } from '../sim/reinforce.js';   // [C67] team deathmatch
@@ -53,7 +54,7 @@ export class NetMirror {
     // [C57] read-only clock of the other mechs' drawn state for the view (MechsView -> ArmTracker): drawnTick = render
     // clock in ticks, sampleTick = tick of the snapshot their arms come from. sim.tick is the NEWEST snapshot's tick and
     // mirror.alpha the own prediction's clock - neither fits the interpolated (older) mechs.
-    this.view = { valid: false, drawnTick: 0, sampleTick: 0 };
+    this.view = { valid: false, drawnTick: 0, sampleTick: 0, ownTick: 0 };   // [C113 round 2] ownTick: the predictor's tick
     sim.netView = this.view;
     this.predictor = new ClientPredictor({ world: sim.world, rules, mechs: sim.mechs, me });
     if (sim.reinforce) this.predictor.setChoices(sim.reinforce.defs[me]);   // [C67] own loadout choices
@@ -157,6 +158,7 @@ export class NetMirror {
     }
     if (this.me < snap.mechCount) applyDiscrete(snap.mechs[this.me], sim.player);
     this.predictor.writeTo(sim.player);
+    this.view.ownTick = this.predictor.tick;   // [C113 round 2] the own cockpit's sway runs on the predicted clock (ArenaView)
     this.predictor.drainShots(this.onShot);   // own shots first: they are the newest input
     client.drainEvents(this.onEvent);
     this.#agePending(dt, client.renderTime / client.dtSim);   // after the drain: a long frame must not expire a shot
@@ -199,6 +201,12 @@ export class NetMirror {
     def.alive = d.alive; def.bossAlive = d.bossAlive;
     def.openPortals = d.openPortals; def.openMask = d.openMask | 0;   // [C24] same int as the host's (bit p = portal p)
     def.readyMask = d.readyMask; def.readyHumans = d.readyHumans;     // [C79] 'ready' of the first countdown (HUD)
+    const wd = sim.world.defense;
+    if (d.hunt && wd && wd.hunter && wd.sigForce !== d.sigForce) {   // [C112] the host's dev switch (view / HUD / sigActive)
+      wd.sigForce = d.sigForce;
+      wd.sigOn = d.sigForce || anySigEnabled(wd.types);   // [C113] + the ranged signatures
+    }
+    if (d.hunt && wd && wd.hunter) this.#applyRangedFx(d);   // [C113] v28: zones, flyers (statuses: per mech below)
     if (core) {   // [C105] Monster Hunter has no building (the snapshot carries placeholder bytes)
       core.hp = d.coreHp; core.alive = d.coreAlive; core.hitTick = d.coreHitTick; core.destroyedTick = d.coreDestroyedTick;
     }
@@ -210,6 +218,10 @@ export class NetMirror {
       // [C109] knock-down (v25; the own mech's downed / pinnedBy come from the predictor after this, writeTo): pinShare =
       // the release progress for the HUD (client-only field; the host's HUD reads monsters.js pinProgress)
       m.downed = from.downed; m.pinnedBy = from.pinnedBy; m.pinShare = from.pinProgress;
+      m.pulledBy = from.pulledBy ?? -1;   // [C112] dragged by tentacles (v27; the own mech's: the predictor, writeTo)
+      // [C113] ranged signatures' statuses (v28; 0 / 1 without FX_ON; the own mech's: the predictor, writeTo)
+      m.slowT = from.slowT; m.slowMul = from.slowMul; m.lockT = from.lockT;
+      m.blind = from.blind; m.blindT = from.blindT; m.ink = from.ink; m.inkT = from.inkT; m.sway = from.sway; m.swayT = from.swayT;
       if (!from.statsPresent) continue;   // [C78 QA] others' stats only at the statsDue cadence (protocol v18)
       to.monsterKills = from.monsterKills; to.bossKills = from.bossKills; to.monsterDamage = from.monsterDamage;
       to.monsterXp = from.monsterXp; to.monsterCredits = from.monsterCredits; to.deaths = from.deaths;
@@ -227,6 +239,38 @@ export class NetMirror {
     }
     // [C74] own points, crystals (structures: before the predictor's replay, update())
     if (d.build.present && sim.crystals) mirrorCrystals(sim, d.build);
+  }
+
+  /**
+   * [C113] Zones / flyers of the ranged signatures (v28) into the mirror's pool sim.monsters.fx (same pool slots as the
+   * host's; the view and the bots read it). Not interpolated: the view smooths the flyers. The mirror never shoots flyers
+   * down itself (hitFlyer off: the host decides, FLYER_DOWN events).
+   */
+  #applyRangedFx(d) {
+    const fx = this.sim.monsters ? this.sim.monsters.fx : null;
+    if (!fx) return;
+    fx.hitFlyer = null;
+    const zs = fx.zones, fs = fx.flyers;
+    for (let k = 0; k < zs.length; k++) zs[k].active = false;
+    for (let k = 0; k < fs.length; k++) fs[k].active = false;
+    fx.zoneCount = 0; fx.flyerCount = 0;
+    if (!d.fx) return;
+    for (let i = 0; i < d.zoneCount; i++) {
+      const s = d.zones[i];
+      if (s.k >= zs.length) continue;
+      const z = zs[s.k];   // its monster may be gone (kind / place / timers carry the look): no monster slot on the wire
+      z.active = true; z.kind = s.kind; z.id = s.id; z.x = s.x; z.z = s.z; z.r = s.r; z.t = s.t; z.dur = s.dur;
+      z.sx = s.sx; z.sz = s.sz; z.slot = -1; z.mid = 0;
+      fx.zoneCount++;
+    }
+    for (let i = 0; i < d.flyerCount; i++) {
+      const s = d.flyers[i];
+      if (s.k >= fs.length) continue;
+      const f = fs[s.k];
+      if (f.id !== s.id) { f.px = s.x; f.py = s.y; f.pz = s.z; } else { f.px = f.x; f.py = f.y; f.pz = f.z; }
+      f.active = true; f.id = s.id; f.x = s.x; f.y = s.y; f.z = s.z; f.hp = s.hp; f.maxHp = 1; f.target = s.target;
+      fx.flyerCount++;
+    }
   }
 
   /**
@@ -277,10 +321,14 @@ export class NetMirror {
       // [C107] Monster Hunter (v23): height over the ground (raycast hit box) and the attack of the wind-up / leap (the view
       // draws the leap's arc from it and the interpolated timer: smooth between snapshots)
       m.y = s.y ?? 0; m.atk = s.atk ?? -1;
+      m.sig = s.sig ?? 0;   // [C112] signature phase (v27; the view / HUD / bots read it, sigHidden: no push)
       const tt = def.types[m.type];   // high in a leap it pushes no mech (as the host's stepLeap: the client's prediction)
-      if (tt) m.heavy = tt.heavy && m.y <= this.sim.rules.mech.height;
+      if (tt) m.heavy = tt.heavy && m.y <= this.sim.rules.mech.height && !sigHidden(m);
       if (o.state === MONSTER_STATE.WALK) m.target = s.target;
       else m.strikeTarget = s.target;
+      // [C112] its move's mech (body moves only: the snapshot's target is the body's; the second head's mech comes with its
+      // MONSTER_SIG event, HunterSigView keeps it)
+      m.sigTarget = m.sig !== 0 && m.sig < SIG.HEADS_WIND && o.state !== MONSTER_STATE.WALK ? s.target : -1;
       active++;
     }
     pool.active = active;

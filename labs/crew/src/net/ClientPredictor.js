@@ -44,8 +44,9 @@ import { angleDiff, wrapAngle } from '../sim/math.js';
 import { NET_PREDICT } from '../config/net.js';
 import { serviceCommand, stepServiceMech } from '../sim/service.js';
 import { predictWork } from '../sim/structures.js';   // [C74]
-import { holdPose } from '../sim/monsters.js';         // [C109 C111] the hold's cockpit tilt by the monster's head
+import { holdPose, dragMech } from '../sim/monsters.js';   // [C109 C111] the hold's cockpit tilt by the monster's head, [C112] the pull's drag
 import { huntScale } from '../sim/defense.js';         // ... at its wave size (as NetMirror / spawnHunt)
+import { stepMechStatus, clearMechStatus } from '../sim/monsterSig.js';   // [C113] statuses of the ranged signatures
 import { applyAuxSlots, applyMechExtras, applyActive, copyCommand, createNetCommand } from './protocol.js';
 // [C85 fix, review defect 4] torso / legs slots predicted like the arms: the same timer step as the host (stepAuxSlot),
 // a shot = a predicted AUX_FIRE queued with the arm shots under the index auxShotIndex(k) (< 0; NetMirror)
@@ -78,6 +79,8 @@ export class ClientPredictor {
     list[me] = this.mech;
     this.ctx = createStepContext({ world, rules, mechs: list });
     this.last = createNetCommand();
+    // [C112] the pull's drag at the last snapshot (reconcile): the monster's place, gap, speed (0 = not pulled), step height
+    this.pullX = 0; this.pullZ = 0; this.pullGap = 0; this.pullSpeed = 0; this.pullStep = 0;
     const n = NET_PREDICT.historyTicks;
     this.ringTick = new Int32Array(n);
     this.ringX = new Float64Array(n);
@@ -169,6 +172,13 @@ export class ClientPredictor {
     serviceCommand(this.ctx, this.mech, cmd);   // [C60] service press (start / end), as ArenaSim before the bodies
     if (this.ctx.world.defense?.build) predictWork(this.ctx, this.mech, cmd);   // [C74] build / repair interrupted
     stepMechBody(this.ctx, this.mech, cmd, this.dt);
+    stepMechStatus(this.mech, this.dt);   // [C113] slow / shield lock run out as the host's (after the bodies: stepMonsters)
+    // [C112] dragged by tentacles at S: the host's drag towards the monster's place at S (it barely moves meanwhile)
+    if (this.mech.pulledBy >= 0 && this.pullSpeed > 0) {
+      const left = dragMech(this.ctx, this.mech, this.pullX, this.pullZ, this.pullGap, this.pullSpeed * this.dt, this.pullStep);
+      // [C112 review] at the beak the host lets go (stepDrag: arriveDistance) - so does the prediction
+      if (left <= this.ctx.rules.defense.hunter.signatures.arriveDistance) { this.pullSpeed = 0; this.mech.pulledBy = -1; }
+    }
     this.#stepArms(cmd, tick, tick <= this.endTick);
     this.#stepAux(cmd, tick, tick <= this.endTick);   // [C85 fix] after the arms, as ArenaSim (stepAux)
     stepServiceMech(this.ctx, this.mech, this.dt);   // [C60] repair / end of the service, as ArenaSim at the tick's end
@@ -389,6 +399,27 @@ export class ClientPredictor {
       holdPose(def, this.ctx.rules.mech, hm.type, hm.tier, def.hunter ? huntScale(def, hm.type, snap.defense.wave) : 1, _pose);
       m.pinLie = _pose.lie;
     }
+    // [C112] pulled at S (protocol v27): the replay drags it as the host's stepDrag (monsters.js dragMech: the monster's
+    // place at S, its type's dragSpeed / holdGap at the wave size); the catch and the end are the host's only
+    m.pulledBy = dm ? dm.pulledBy ?? -1 : -1;
+    // [C113] ranged signatures' statuses at S (protocol v28; slowMul in the host's 1/255 steps: the legs replay exactly);
+    // only the host puts them on
+    if (dm && dm.slowT !== undefined) {
+      m.slowT = dm.slowT; m.slowMul = dm.slowMul; m.lockT = dm.lockT;
+      m.blind = dm.blind; m.blindT = dm.blindT; m.ink = dm.ink; m.inkT = dm.inkT; m.sway = dm.sway; m.swayT = dm.swayT;
+    } else clearMechStatus(m);
+    this.pullSpeed = 0;
+    const pm = m.pulledBy >= 0 && m.pulledBy < snap.defense.monsters.length && snap.defense.monsters[m.pulledBy].active
+      ? snap.defense.monsters[m.pulledBy] : null;
+    const pt = pm && def ? def.types[pm.type] : null;
+    if (pt && pt.sig && def.hunter) {
+      const sc = huntScale(def, pm.type, snap.defense.wave);
+      const R = this.ctx.rules;
+      this.pullX = pm.x; this.pullZ = pm.z;
+      this.pullGap = pt.radius * sc + R.mech.radius + pt.sig.holdGap * sc;
+      this.pullSpeed = pt.sig.dragSpeed;
+      this.pullStep = this.ctx.world.act ? this.ctx.world.act.stepHeight : R.defense.hunter.attacks.knockStepHeight;
+    }
     // arms at S (cooldown is sent clamped at 0; swingHeld = the trigger at S, as after the host's tick S)
     const na = Math.min(s.armCount, m.arms.length);
     for (let i = 0; i < na; i++) {
@@ -467,6 +498,10 @@ export class ClientPredictor {
     dst.servicing = m.servicing;   // [C60] predicted service (HUD at once; other mechs: NetMirror from the snapshot)
     dst.work = m.work; dst.workSlot = m.workSlot; dst.buildOpHeld = m.buildOpHeld;   // [C74] predicted work
     dst.downed = m.downed; dst.pinnedBy = m.pinnedBy;   // [C109] knocked down (counted on by the replay's body steps)
+    dst.pulledBy = m.pulledBy;                          // [C112] dragged by tentacles (legs stand, the drag moves it)
+    // [C113] ranged signatures' statuses (HUD icons, blind / ink overlay, the camera's sway at once)
+    dst.slowT = m.slowT; dst.slowMul = m.slowMul; dst.lockT = m.lockT;
+    dst.blind = m.blind; dst.blindT = m.blindT; dst.ink = m.ink; dst.inkT = m.inkT; dst.sway = m.sway; dst.swayT = m.swayT;
     dst.pinLie = m.pinLie;                              // [C109 C111] its cockpit tilt (ArenaView lieOf)
     // energy factors (the arena's leg prediction reads legTurnShare / legSpeedShare of this mech)
     dst.moveSpeedFactor = m.moveSpeedFactor; dst.moveTurnFactor = m.moveTurnFactor; dst.coolFactor = m.coolFactor;

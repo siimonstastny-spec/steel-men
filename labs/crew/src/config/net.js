@@ -254,7 +254,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 26,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 28,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -309,6 +309,22 @@ export const NET_QUANT = {
                             // 26 = [FN1] faction ids in loadouts (lobby presence / start mechs[i].loadout(s).faction,
                             //      player faction) are planet ids (earth, mars, venus, mercury), not the letters
                             //      X / Y / Z / W: a client of v25 is refused by the version check (no binary layout change)
+                            // 27 = Monster Hunter signature moves (C112, src/sim/monsters.js "Signature moves"): the
+                            //      monster record's attack byte = (attack index + 1, 0 none) in the low 3 bits (attacks
+                            //      0..6) | signature phase (m.sig, SIG 0..31) << 3; the per-mech hunt byte with bit 7 set
+                            //      = pulled by the monster in the low 7 bits - 1 (no ms / progress follow); event 91
+                            //      MONSTER_SIG (u = monster id u32). No extra bytes: Defense / Hunter snapshots keep size
+                            // 28 = Monster Hunter ranged signatures (C113, src/sim/monsterRanged.js): the lift byte's
+                            //      bit 3 (FX_ON) = signatures in use; then after the monster records per mech u8 status
+                            //      bits (+ slow u8 share + u16 ms, lock u16 ms, blind / ink / sway u8 strength + u16 ms),
+                            //      u8 zones (u8 pool slot, u8 kind, u16 id, i16 x / z, u8 radius, u16 ms left, u16 ms
+                            //      long, flying kinds + i16 start x / z), u8 flyers (u8 pool slot, u16 id, i16 x / y / z,
+                            //      u8 HP share, i8 target); event 92 MONSTER_FX (u = monster id u32). Without FX_ON no
+                            //      extra bytes: Defense / Hunter snapshots keep their size
+  // [C113] status strengths (slow leg share, blind, ink, sway): uint8 of STATUS_STEPS (sim/monsterSig.js, one value; round 2)
+  rfxRadiusScale: 4,        // [C113] zone radius: uint8 of 25 cm (up to 63 m)
+  rfxMaxZones: 32,          // [C113] zones / flyers a snapshot carries at most (the pools: ARENA_DEFENSE.hunter.ranged)
+  rfxMaxFlyers: 32,
   shieldRaiseSteps: 255,    // [C108] arm shield raise 0..1 per mount: uint8
   pinProgressSteps: 255,    // [C109] release progress 0..1 of a knocked-down mech: uint8
   posScale: 100,            // mech position: int32 cm

@@ -141,6 +141,22 @@ export const EV = Object.freeze({
                         // 4 reset, 5 the monster was killed), c = share of
                         // pin.releaseShare the monster had lost, d = rescuer mech (-1 none: the held mech itself / no one),
                         // u = id                                                           x, y, z = mech position
+  // [C112] Monster Hunter signature moves (src/sim/monsters.js "Signature moves"; u = monster id, u32 on the wire): one
+  // event per phase change of m.sig (also the twin heads' second head: SIG.HEADS_WIND / HEADS_BITE). Their hits come as
+  // MONSTER_ATTACK (v has HUNT_HOOK bits; the second head's also HUNT_HOOK_HEAD2 128) / MONSTER_LAND (the burrow's
+  // surfacing, b = -1)
+  MONSTER_SIG: 91,      // a = slot, b = new phase (SIG.*: 0 = the move ended), c = phase s (0 open), d = mech
+                        // (pull: the caught / aimed mech; burrow / roll / second head: the target; -1 none), u = id,
+                        // v = end reason (SIG_END.*) when b = 0; the warn circle's radius m for BURROW_WARN / DIVE_WARN;
+                        // else the kind (SIG_KIND)                 x, y, z = phase point (roll: lane end, burrow /
+                        // dive warn: circle centre, pull shot: the aim's end, else where it is)
+  // [C113] Monster Hunter ranged signatures (src/sim/monsterRanged.js; u = monster id, u32 on the wire). b = RFX.* (monsterSig.js):
+  //   CAST (the signature fired: c = rsig kind, d = target mech), ZONE_ON / ZONE_OFF (c = RZONE kind, d = zone slot, v = radius
+  //   m), IMPACT (a lob / lava ball / geyser came down: c = mechs hit, d = zone slot, v = radius), STATUS (d = mech, c = RSTATUS,
+  //   v = seconds), FLYER_ON / FLYER_GONE (d = flyer slot), FLYER_DOWN (d = flyer slot, v = the shooter mech), FLYER_HIT (d =
+  //   flyer slot, v = the mech hit), BEAM_ON / BEAM_OFF (v = length m), ROAR (c = mechs hit), FLASH (c = mechs blinded),
+  //   BURN (d = mech: a lava pool's burn tick). Their damage comes as MONSTER_ATTACK / HIT_MECH / MONSTER_BLOCKED.
+  MONSTER_FX: 92,       // a = monster slot, b = RFX, c / d / v as above            x, y, z = where (muzzle, zone, mech)
 });
 
 /**

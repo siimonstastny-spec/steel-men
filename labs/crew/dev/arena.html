@@ -27,5 +27,24 @@
   <div id="arena"></div>
   <div id="msg"></div>
   <script type="module" src="./arena.js"></script>
+  <script type="module">
+    // [C112] dev switch, never in a menu: ?signatures=1 turns every Monster Hunter signature move on in the running match
+    // (forceHuntSignatures: the host / local sim; a network client follows the host's snapshots). Re-applied every
+    // SIG_CHECK_MS (a restart / new arena); &mode=hunter&arena=isle for a Monster Hunter match.
+    // monsters.js is imported only once the arena runs (dynamic import): as this script's static import it could become
+    // the first module of the graph and evaluate the sim's import cycle in another order (C112 round 3)
+    const SIG_CHECK_MS = 1000;
+    if (new URLSearchParams(location.search).get('signatures') === '1') {
+      let last = null;
+      setInterval(async () => {
+        const sim = window.steelMenCrew?.arena?.sim;
+        if (!sim || !sim.world?.defense?.hunter) return;
+        if (sim.world.defense.sigForce && last === sim) return;
+        last = sim;
+        const { forceHuntSignatures } = await import('../src/sim/monsters.js');
+        console.info('[C112] Monster Hunter signatures on:', forceHuntSignatures(sim, true));
+      }, SIG_CHECK_MS);
+    }
+  </script>
 </body>
 </html>

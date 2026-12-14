@@ -96,6 +96,9 @@ export class ProjectilePool {
         // fired it (ArenaSim.fireProjectile, auxWeapons.js spawnShot; null = unknown) and the shot id it belongs to
         // (fxId === id: a network client's mirrored pool reuses the objects without these fields)
         fx: null, fxId: 0,
+        // [C113] a Monster Hunter ranged signature's effect (RSIG of monsterSig.js, 0 = none: monsterRanged.js
+        // rangedProjectileHit) and its monster (slot, id, type, body scale); set by monsterRanged.js after spawn
+        rfx: 0, rfxSlot: -1, rfxId: 0, rfxType: 0, rfxScale: 1,
       };
     }
     this.count = 0;
@@ -123,6 +126,7 @@ export class ProjectilePool {
     p.splash = 0; p.gravity = 0;          // block C85
     p.air = false;                        // block C97
     p.fx = null; p.fxId = 0;              // block C88 (visual only)
+    p.rfx = 0; p.rfxSlot = -1; p.rfxId = 0; p.rfxType = 0; p.rfxScale = 1;   // [C113]
     p.id = this.nextId++;
     return p;
   }
@@ -152,7 +156,16 @@ export class ProjectilePool {
       const ny = p.y + p.vy * dt;
       const nz = p.z + p.vz * dt;
       // ahead (C61): a head inside a monster's box beyond this tick's end still counts (no lost head shot per tick)
-      if (castSegment(sim, p.x, p.y, p.z, nx, ny, nz, p.team, hit, true)) {
+      const struck = castSegment(sim, p.x, p.y, p.z, nx, ny, nz, p.team, hit, true);
+      // [C113] Monster Hunter swarm flyers in the way (before what it struck): they take the shot (monsterRanged.js
+      // shootFlyers through the pool: no import here). Off / no flyers: flyerCount 0, nothing is tested
+      const rfx = sim.monsters ? sim.monsters.fx : null;
+      if (rfx && rfx.flyerCount > 0 && rfx.hitFlyer
+        && rfx.hitFlyer(sim, p, struck ? hit.x : nx, struck ? hit.y : ny, struck ? hit.z : nz)) {
+        this.remove(i);
+        continue;
+      }
+      if (struck) {
         p.x = hit.x; p.y = hit.y; p.z = hit.z;
         if (sim.onProjectileHit(p, hit) === true) { i++; continue; }   // C83: deflected, flies back next tick
         this.remove(i);

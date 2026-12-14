@@ -28,6 +28,10 @@ import { createCommand, resetMech, lieOf } from '../src/sim/mech.js';   // [C109
 import { resolveMatch, modeLimits } from '../src/sim/match.js';
 import { damageMech } from '../src/sim/damage.js';
 import { damageMonster, MONSTER_STATE, HUNT_HOOK, PIN_RELEASE, holdPose } from '../src/sim/monsters.js';
+import { SIG, SIG_END, HUNT_HOOK_HEAD2, forceHuntSignatures } from '../src/sim/monsters.js';   // [C112]
+import { RSIG, RZONE, RFX, RSTATUS, huntAtk } from '../src/sim/monsterSig.js';   // [C113] ranged signatures
+import { yawOf } from '../src/sim/math.js';                                     // [C113]
+import { WEAPON_KIND } from '../src/sim/world.js';                               // [C113] the test shot at a flyer
 import { HUNT_ATTACK } from '../src/sim/defenseWorld.js';   // [C107]
 import { weakSpotCenter } from '../src/sim/raycast.js';     // [C109 QA] head over the held mech
 import { DEFENSE_PHASE, startHuntWave, huntType, huntTier, respawnWaitsForBreak, huntWaveType, huntScale, huntLeapScale }
@@ -1230,7 +1234,9 @@ async function hunterRandomChecks({ check, log, data }) {
 }
 
 // ------------------------------------------------------------------------------------------------ [C110] bots
-const C110_DEFENSE_HASH_C107 = 3161451493;   // docs/notes/verify-c107.md: Defense, seed c107-defense, 90 s, 3 allies
+// docs/notes/verify-c107.md: Defense, seed c107-defense, 90 s, 3 allies; C117: re-measured after the weakSpots of the
+// 8 Defense monsters were recomputed on the clean heads (docs/notes/verify-c117.md; before C117 3161451493)
+const C110_DEFENSE_HASH_C107 = 126628576;
 const C110_DEFENSE_HASH_C109 = 3472911895;   // docs/notes/verify-c109.md: Defense, seed c109-defense, 90 s, 3 allies
 const C110_NEVER = 1e6;
 const C110_TOL = 1e-6;
@@ -1564,4 +1570,855 @@ export async function hunterBotChecks({ check, log, balance, rules }) {
   check(String(h107) === String(C110_DEFENSE_HASH_C107) && String(h109) === String(C110_DEFENSE_HASH_C109),
     'C110: Defense unchanged - the reference state hashes (seeds c107-defense / c109-defense, 90 s, 3 allies)',
     `${h107} / ${h109} (references ${C110_DEFENSE_HASH_C107} / ${C110_DEFENSE_HASH_C109})`);
+}
+
+// ------------------------------------------------------------------------------------------------ [C112] signature moves
+
+const C112_NEVER = 1e6;
+const C112_TOL = 1e-6;
+const C112_MAX_TICKS = 30 * 15;          // at most 15 s for a whole signature move in a check
+const C112_ROLL_GAP = 30;                // m edge to edge: cragback roll window 15..60 (scale 1: legacy waves)
+const C112_CRASH_MECH = Object.freeze({ x: 0, z: 5 });     // hunter_test: the tall box (0, -20, 8 x 8) lies between ...
+const C112_CRASH_MON = Object.freeze({ x: 0, z: -60 });    // ... the mech and the rolling monster
+const C112_BURROW_GAP = 40;              // burrower window 15..120
+const C112_ESCAPE = 40;                  // m the mech is moved out of a warn circle
+const C112_PULL_GAP = 25;                // beakmaw window 10..45
+const C112_SIDESTEP = 15;                // m: the mech steps aside from the tentacles' aim
+const C112_BREAK_SHARE = 0.04;           // share of maxHp dealt while dragging (breakShare 0.03)
+const C112_HEAD_GAP = 2;                 // twinmaw bite gap to mech 0
+const C112_HEAD_SIDE = 8;                // mech 1 this far beside mech 0 (in the second head's reach and arc)
+const C112_DIVE_FROM = Object.freeze({ r: 120, deg: 22.5 });   // isle: an emerge lane (no building), on land
+const C112_DIVE_LOSS = 0.3;              // share of maxHp lost before the think (hpShare 0.25)
+const C112_HIT_DAMAGE = 100;             // damage of the ball checks
+const C112_TRIAL_ANGLES = 4;             // bot trials per brain (the monster from these many bearings)
+const C112_DET_TICKS = 30 * 150;         // 4 bots on the isle with every signature on
+const SIG_NAMES = Object.freeze(['-', 'ROLL_CURL', 'ROLL', 'ROLL_CRASH', 'ROLL_UNCURL', 'BURROW_DIG', 'BURROW_UNDER', 'BURROW_WARN',
+  'BURROW_SURFACE', 'DIVE_RUN', 'DIVE_SINK', 'DIVE_UNDER', 'DIVE_WARN', 'PULL_AIM', 'PULL_SHOT', 'PULL_DRAG', 'PULL_BITE',
+  'HEADS_WIND', 'HEADS_BITE']);
+
+/** data/hunter.json without any signature section (the reference of "signatures off = as before C112") */
+function stripSignatures(d) {
+  for (const [id, t] of Object.entries(d.monsters ?? {})) if (!id.startsWith('_') && t && typeof t === 'object') delete t.signature;
+  return d;
+}
+
+/**
+ * [C112] A hunter sim whose wave 1 is typeId with its signature forced on (the dev switch), pin chance `pin`; mech 0 at
+ * C107_BASE; the monster settled (walking), every attack of attacks[] on a cooldown that never ends, the signature ready
+ */
+function sigOne(data, typeId, seed, { allies = 0, pin = 0, arena = null } = {}) {
+  const d2 = arena ? { ...data, arena } : data;
+  const r = huntOne(d2, typeId, seed, { allies, patch: (d) => { if (d.pin) d.pin.chance = pin; return d; } });
+  forceHuntSignatures(r.s, true);
+  settle(r.m);
+  r.m.cool.fill(C112_NEVER);
+  r.m.sigCool = 0;
+  r.m.sigHp = r.m.hp;
+  return r;
+}
+
+/** Steps until the monster's signature is over (m.sig back to 0) or max ticks; returns every event */
+function untilSigEnd(s, m, max = C112_MAX_TICKS) {
+  const evs = [];
+  for (let i = 0; i < max; i++) {
+    s.step(null);
+    evs.push(...evCopies(s));
+    if (m.sig === SIG.NONE && i > 0) break;
+  }
+  return evs;
+}
+
+const sigEv = (evs, slot, phase) => evs.find((e) => e.type === EV.MONSTER_SIG && e.a === slot && e.b === phase) ?? null;
+
+/**
+ * [C112] One bot trial: monster `type` (wave 1, signatures forced) from bearing `ang` round bot 0 at gap `gap` (x its size),
+ * bots 1..3 behind bot 0 off to both sides (farther from the monster: it keeps bot 0), the bots walk a moment, then its
+ * signature starts at its next think. Returns { hits: mechs hit by the move, total: mechs }.
+ */
+function sigTrial(data, factory, type, seed, ang, gap, sides) {
+  const { s, m } = botSim(data, seed, factory, { type, wave: 1 });
+  forceHuntSignatures(s, true);
+  const mechR = data.rules.mech.radius;
+  const o0 = s.mechs[0];
+  placeMech(o0, C107_BASE.x, C107_BASE.z);
+  const ux = Math.cos(ang), uz = Math.sin(ang);
+  for (let i = 1; i < s.mechs.length; i++) {
+    const side = sides[(i - 1) % sides.length];
+    placeMech(s.mechs[i], o0.x - ux * side.back - uz * side.off, o0.z - uz * side.back + ux * side.off);
+  }
+  settle(m);
+  m.cool.fill(C112_NEVER);
+  const d = m.radius + mechR + gap * m.scale;
+  m.x = m.prevX = o0.x + ux * d; m.z = m.prevZ = o0.z + uz * d;
+  m.yaw = Math.atan2(ux, uz);   // facing bot 0 (forward = (-sin, -cos))
+  m.sigCool = C112_NEVER; m.target = 0;
+  for (let k = 0; k < C110_WARM_TICKS; k++) s.step(null);
+  m.sigCool = 0; m.thinkTimer = 0;
+  const evs = untilSigEnd(s, m);
+  const hit = new Set();
+  for (const e of evs) if (e.type === EV.MONSTER_ATTACK && e.a === m.slot && e.b >= 0) hit.add(e.b);   // reached (blocked too)
+  return { hits: hit.size, total: s.mechs.length, started: evs.some((e) => e.type === EV.MONSTER_SIG && e.a === m.slot) };
+}
+
+function trialShare(data, factory, type, tag, gap, sides) {
+  let hits = 0, total = 0, started = 0;
+  for (let a = 0; a < C112_TRIAL_ANGLES; a++) {
+    const r = sigTrial(data, factory, type, `c112-${type}-${tag}-${a}`, (a / C112_TRIAL_ANGLES) * 2 * Math.PI + 0.3, gap, sides);
+    hits += r.hits; total += r.total; if (r.started) started++;
+  }
+  return { hits, total, started, share: total > 0 ? hits / total : 0 };
+}
+
+/**
+ * [C112] Monster Hunter signature moves (docs/blocks/C112.md "Testy"; rows 'C112:'): off = byte for byte as before
+ * (hashes with / without the signature data, Defense references), the dev switch, roll (hit, crash at an obstacle,
+ * ball takes only weak spot hits in full, mechs beside the lane), burrow (hidden, warn circle, burst / escape), pull
+ * (drag + bite, a side step dodges, damage breaks it), twin heads (the second head bites another mech while the first
+ * bites), dive (into the water, hidden, comes up in the shallows away from the dive point, rises), bots before / after
+ * (roll lane, burrow circle), 4 bots on the isle with every signature on (determinism, nothing beyond the deep water).
+ */
+export async function hunterSignatureChecks({ check, log, balance, rules }) {
+  const load = async (p) => (await fetch(p)).json();
+  const data = { balance, rules, hunter: await load('../data/hunter.json'), arena: await load('../data/arenas/hunter_test.json') };
+  const isle = await load('../data/arenas/isle.json');
+  const dataIsle = { ...data, arena: isle };
+  const mechR = rules.mech.radius;
+  const before = (sim, mech) => new DefenseBrain(sim, mech);
+
+  // data: every signature present and off
+  const probe = hunterSim(data, 'c112-probe', { patch: null, waveScale: true });
+  const kinds = probe.world.defense.types.filter((t) => t.sig).map((t) => `${t.id ?? '?'}:${t.sig.kind}${t.sig.enabled ? '+' : ''}`);
+  check(probe.world.defense.types.filter((t) => t.sig).length === 5 && !probe.world.defense.sigOn
+    && probe.world.defense.types.every((t) => !t.sig || !t.sig.enabled),
+  'C112: five types carry a signature, all off in the data (sigOn false)', kinds.join(', '));
+
+  // off = as before C112: the same hashes with and without the signature sections (isle, 4 bots, 150 s)
+  const offA = hunterSim(dataIsle, 'c112-off', { allies: 3, brains: true, auto: true, patch: null, waveScale: true });
+  const offB = hunterSim(dataIsle, 'c112-off', { allies: 3, brains: true, auto: true, patch: stripSignatures, waveScale: true });
+  const hA = hashRun(offA, HUNT_DET_TICKS), hB = hashRun(offB, HUNT_DET_TICKS);
+  const offDiff = hA.findIndex((x, i) => x !== hB[i]);
+  check(offDiff === -1 && hA.length === hB.length, 'C112: signatures off - the same state hashes as data without them (isle, 4 bots, 150 s)',
+    offDiff === -1 ? `${hA.length} hashes, wave ${offA.defense.wave}` : `first difference at sample ${offDiff}`);
+  let sigSeen = 0;
+  for (const m of offA.monsters.list) if (m.sig !== SIG.NONE) sigSeen++;
+  check(sigSeen === 0 && offA.mechs.every((p) => p.pulledBy === -1), 'C112: signatures off - no monster ever in a signature phase');
+
+  // Defense unchanged (reference hashes)
+  const defData = await load('../data/defense.json');
+  const defArena = await load('../data/arenas/defense.json');
+  const h107 = defenseHash(balance, rules, defData, defArena, 'c107-defense');
+  const h109 = defenseHash(balance, rules, defData, defArena, 'c109-defense');
+  check(String(h107) === String(C110_DEFENSE_HASH_C107) && String(h109) === String(C110_DEFENSE_HASH_C109),
+    'C112: Defense unchanged - the reference state hashes', `${h107} / ${h109}`);
+
+  // the dev switch on / off
+  const sw = hunterSim(data, 'c112-switch', { patch: null, waveScale: true });
+  const on = forceHuntSignatures(sw, true), off = forceHuntSignatures(sw, false);
+  check(on === true && off === false && sw.world.defense.sigForce === false, 'C112: dev switch forceHuntSignatures turns them on and off');
+
+  // ROLL: hits its target, ends; the ball takes only weak spot hits in full
+  {
+    const { s, m, o } = sigOne(data, 'cragback', 'c112-roll');
+    besides(s, m, o, C112_ROLL_GAP);
+    m.thinkTimer = 0;
+    const hp0 = hpOf(o);
+    let ballHp = -1, weakHp = -1;
+    const evs = [];
+    for (let i = 0; i < C112_MAX_TICKS; i++) {
+      s.step(null);
+      evs.push(...evCopies(s));
+      if (m.sig === SIG.ROLL && ballHp < 0) {   // the ball: a body hit x bodyShare, a weak spot hit in full
+        const h0 = m.hp;
+        damageMonster(s, m.slot, C112_HIT_DAMAGE, -1, m.x, 1, m.z);
+        ballHp = h0 - m.hp;
+        const h1 = m.hp;
+        damageMonster(s, m.slot, C112_HIT_DAMAGE, -1, m.x, 1, m.z, EV_FLAG.WEAK);
+        weakHp = h1 - m.hp;
+      }
+      if (m.sig === SIG.NONE && i > 0) break;
+    }
+    const g = s.world.defense.types[m.type].sig;
+    check(!!sigEv(evs, m.slot, SIG.ROLL_CURL) && !!sigEv(evs, m.slot, SIG.ROLL) && !!attackOf(evs, m.slot, 0) && hpOf(o) < hp0,
+      'C112: roll - curls, rolls and hits its target', `lost ${(hp0 - hpOf(o)).toFixed(1)}`);
+    check(Math.abs(ballHp - C112_HIT_DAMAGE * g.bodyShare) < C112_TOL && Math.abs(weakHp - C112_HIT_DAMAGE) < C112_TOL,
+      'C112: roll - the ball takes bodyShare of a body hit, a weak spot hit in full', `body ${ballHp}, weak ${weakHp}`);
+  }
+  // ROLL: an obstacle on the lane - crash short of it, the mech behind it untouched
+  {
+    const { s, m, o } = sigOne(data, 'cragback', 'c112-crash');
+    placeMech(o, C112_CRASH_MECH.x, C112_CRASH_MECH.z);
+    m.x = m.prevX = C112_CRASH_MON.x; m.z = m.prevZ = C112_CRASH_MON.z; m.yaw = Math.PI;   // facing +z
+    m.thinkTimer = 0;
+    const hp0 = hpOf(o);
+    const evs = untilSigEnd(s, m);
+    const box = s.world.arena.obstacles.find((b) => b.minX <= 0 && b.maxX >= 0 && b.minZ <= -20 && b.maxZ >= -20);
+    check(!!sigEv(evs, m.slot, SIG.ROLL_CRASH) && !!box && m.z <= box.minZ - m.radius + C112_TOL && hpOf(o) === hp0,
+      'C112: roll - crashes short of an obstacle on its lane (never through it), the mech behind it untouched',
+      `stopped at z ${m.z.toFixed(2)} (box from ${box ? box.minZ : '?'} - r ${m.radius.toFixed(1)})`);
+  }
+  // BURROW: hidden underground, a warn circle at the mech; standing in it = hit, out of it = missed
+  for (const escape of [false, true]) {
+    const { s, m, o } = sigOne(data, 'burrower', `c112-burrow-${escape ? 'out' : 'in'}`);
+    besides(s, m, o, C112_BURROW_GAP);
+    m.thinkTimer = 0;
+    const hp0 = hpOf(o);
+    const evs = [];
+    let hidden = false, untouched = false, warnD = -1;
+    for (let i = 0; i < C112_MAX_TICKS; i++) {
+      s.step(null);
+      const e = evCopies(s);
+      evs.push(...e);
+      if (m.sig === SIG.BURROW_UNDER && !hidden) {
+        hidden = true;
+        const h = m.hp;
+        untouched = !damageMonster(s, m.slot, C112_HIT_DAMAGE, 0, m.x, 1, m.z) && m.hp === h;
+      }
+      const w = e.find((x) => x.type === EV.MONSTER_SIG && x.a === m.slot && x.b === SIG.BURROW_WARN);
+      if (w) {
+        warnD = Math.hypot(w.x - o.x, w.z - o.z);
+        if (escape) placeMech(o, o.x + C112_ESCAPE, o.z);
+      }
+      if (m.sig === SIG.NONE && i > 0) break;
+    }
+    const land = evs.find((e) => e.type === EV.MONSTER_LAND && e.a === m.slot && e.b === -1);
+    const hit = !!attackOf(evs, m.slot, 0);
+    check(hidden && untouched && warnD >= 0 && !!land && (escape ? !hit && hpOf(o) === hp0 : hit && hpOf(o) < hp0),
+      escape ? 'C112: burrow - a mech that steps out of the warn circle is missed'
+        : 'C112: burrow - untouchable underground, the warn circle at the mech, the burst hits it',
+      `warn ${warnD.toFixed(2)} m from the mech, lost ${(hp0 - hpOf(o)).toFixed(1)}`);
+  }
+  // PULL: drag + bite; a side step dodges; damage breaks the drag
+  {
+    const { s, m, o } = sigOne(data, 'beakmaw', 'c112-pull');
+    besides(s, m, o, C112_PULL_GAP);
+    m.thinkTimer = 0;
+    const d0 = Math.hypot(o.x - m.x, o.z - m.z);
+    let pulled = false;
+    const evs = [];
+    for (let i = 0; i < C112_MAX_TICKS; i++) {
+      s.step(null);
+      evs.push(...evCopies(s));
+      if (o.pulledBy === m.slot) pulled = true;
+      if (m.sig === SIG.NONE && i > 0) break;
+    }
+    const d1 = Math.hypot(o.x - m.x, o.z - m.z);
+    check(pulled && !!sigEv(evs, m.slot, SIG.PULL_BITE) && !!attackOf(evs, m.slot, 0) && d1 < d0 - C112_PULL_GAP / 2 && o.pulledBy === -1,
+      'C112: pull - the tentacles catch the mech, drag it to the beak and it bites', `${d0.toFixed(1)} -> ${d1.toFixed(1)} m`);
+  }
+  {
+    const { s, m, o } = sigOne(data, 'beakmaw', 'c112-pull-dodge');
+    besides(s, m, o, C112_PULL_GAP);
+    m.thinkTimer = 0;
+    const r = stepUntil(s, C112_MAX_TICKS, (e) => e.type === EV.MONSTER_SIG && e.a === m.slot && e.b === SIG.PULL_SHOT);
+    placeMech(o, o.x, o.z + C112_SIDESTEP);
+    const evs = untilSigEnd(s, m);
+    const end = evs.find((e) => e.type === EV.MONSTER_SIG && e.a === m.slot && e.b === SIG.NONE);
+    check(r.found && !!end && end.v === SIG_END.MISSED && o.pulledBy === -1, 'C112: pull - a side step out of the aim dodges the tentacles',
+      `end reason ${end ? end.v : '-'}`);
+  }
+  {
+    const { s, m, o } = sigOne(data, 'beakmaw', 'c112-pull-break');
+    besides(s, m, o, C112_PULL_GAP);
+    m.thinkTimer = 0;
+    const r = stepUntil(s, C112_MAX_TICKS, (e) => e.type === EV.MONSTER_SIG && e.a === m.slot && e.b === SIG.PULL_DRAG);
+    damageMonster(s, m.slot, m.maxHp * C112_BREAK_SHARE, 0, m.x, 1, m.z);
+    const evs = untilSigEnd(s, m);
+    const end = evs.find((e) => e.type === EV.MONSTER_SIG && e.a === m.slot && e.b === SIG.NONE);
+    check(r.found && !!end && end.v === SIG_END.BROKEN && o.pulledBy === -1 && !attackOf(evs, m.slot, 0),
+      'C112: pull - breakShare x maxHp of damage while dragging frees the mech (no bite)', `end reason ${end ? end.v : '-'}`);
+  }
+  // TWIN HEADS: the second head bites mech 1 while the first bites mech 0
+  {
+    const { s, m, o } = sigOne(data, 'twinmaw', 'c112-heads', { allies: 1 });
+    const o1 = s.mechs[1];
+    besides(s, m, o, C112_HEAD_GAP);
+    placeMech(o1, o.x + C112_HEAD_GAP, o.z + C112_HEAD_SIDE);
+    forceStrike(s, m, 0);
+    const hp1 = hpOf(o1);
+    const evs = [];
+    for (let i = 0; i < s.hz * 2; i++) { s.step(null); evs.push(...evCopies(s)); }
+    const head = evs.find((e) => e.type === EV.MONSTER_ATTACK && e.a === m.slot && e.b >= 0 && (e.v & HUNT_HOOK_HEAD2) !== 0);
+    check(!!attackOf(evs, m.slot, 0) && !!head && head.b === 1 && hpOf(o1) < hp1,
+      'C112: twin heads - the second head bites the other mech while the first bites its own',
+      head ? `head hit mech ${head.b}, ${head.c.toFixed(1)}` : 'no second head hit');
+  }
+  // DIVE: after hpShare lost it runs into the water, hides, comes up in the shallows away from the dive point
+  {
+    const { s, m } = sigOne(data, 'abyssal', 'c112-dive', { arena: isle });
+    const a = C112_DIVE_FROM.deg * Math.PI / 180;
+    m.x = m.prevX = Math.sin(a) * C112_DIVE_FROM.r; m.z = m.prevZ = Math.cos(a) * C112_DIVE_FROM.r;
+    s.mechs.forEach((p) => placeMech(p, 0, 0));
+    m.hp = m.maxHp * (1 - C112_DIVE_LOSS); m.sigHp = m.maxHp;
+    m.thinkTimer = 0;
+    let hidden = false, sinkX = 0, sinkZ = 0;
+    let emerged = false;
+    const evs = [];
+    for (let i = 0; i < C112_MAX_TICKS * 2; i++) {
+      s.step(null);
+      evs.push(...evCopies(s));
+      if (m.sig === SIG.DIVE_SINK) { sinkX = m.sigX; sinkZ = m.sigZ; }
+      if (m.sig === SIG.DIVE_UNDER && !hidden) hidden = !damageMonster(s, m.slot, C112_HIT_DAMAGE, 0, m.x, 1, m.z);
+      if (m.state === MONSTER_STATE.EMERGE && m.sig === SIG.NONE) emerged = true;
+      if (emerged && m.state === MONSTER_STATE.WALK) break;
+    }
+    const w = s.world.arena.water;
+    const r = Math.hypot(m.x, m.z);
+    const moved = Math.hypot(m.x - sinkX, m.z - sinkZ);
+    const minMove = s.rules.defense.hunter.signatures.diveMinMove * m.scale;
+    check(!!sigEv(evs, m.slot, SIG.DIVE_RUN) && hidden && emerged && r > w.shoreRadius - C112_TOL && r < w.deepRadius
+      && moved >= minMove - C112_TOL && Math.abs(m.sigHp - m.hp) < C112_TOL,
+    'C112: dive - into the water, untouchable, up in the shallows away from where it dived, rising as a wave monster',
+    `up at r ${r.toFixed(1)} (shore ${w.shoreRadius}, deep ${w.deepRadius}), ${moved.toFixed(1)} m from the dive point`);
+  }
+
+  // bots before / after: roll lane and burrow circle (share of mechs hit)
+  const lane = [{ back: 4, off: 8 }, { back: 4, off: -8 }, { back: 10, off: 3 }];
+  const rb = trialShare(data, before, 'cragback', 'b', C112_ROLL_GAP, lane);
+  const ra = trialShare(data, createBrain, 'cragback', 'a', C112_ROLL_GAP, lane);
+  const near = [{ back: 3, off: 5 }, { back: 3, off: -5 }, { back: -3, off: 4 }];
+  const bb = trialShare(data, before, 'burrower', 'b', C112_BURROW_GAP, near);
+  const ba = trialShare(data, createBrain, 'burrower', 'a', C112_BURROW_GAP, near);
+  const pc = (x) => `${(x.share * 100).toFixed(1)} % (${x.hits}/${x.total}, started ${x.started}/${C112_TRIAL_ANGLES})`;
+  // (C112_TRIAL_ANGLES x 4 mechs per brain: one hit of tolerance for the noise of so few trials)
+  check(ra.hits <= rb.hits + 1 && ba.hits <= bb.hits + 1 && ra.started > 0 && ba.started > 0,
+    'C112: bots dodge a roll lane and run out of a burrow circle no worse than the C107 minimum (+1 hit tolerance)',
+    `roll before ${pc(rb)}, after ${pc(ra)}; burrow before ${pc(bb)}, after ${pc(ba)}`);
+
+  // 4 bots on the isle, every signature on: determinism, no monster beyond the deep water, the phases seen
+  const runOn = () => {
+    const s = hunterSim(dataIsle, 'c112-det', { allies: 3, brains: true, auto: true, patch: null, waveScale: true });
+    forceHuntSignatures(s, true);
+    const w = s.world.arena.water;
+    const hashes = [];
+    const phases = new Set();
+    let outside = 0;
+    for (let t = 1; t <= C112_DET_TICKS; t++) {
+      s.step(null);
+      for (const m of s.monsters.list) {
+        if (!m.alive) continue;
+        if (m.sig !== SIG.NONE) phases.add(m.sig);
+        if (m.sig === SIG.ROLL && Math.hypot(m.x, m.z) > w.deepRadius + C112_TOL) outside++;   // the ball's centre in the deep water
+      }
+      if (t % HUNT_HASH_EVERY === 0) hashes.push(s.stateHash());
+    }
+    return { hashes, phases, outside, wave: s.defense.wave };
+  };
+  const dA = runOn(), dB = runOn();
+  const dd = dA.hashes.findIndex((x, i) => x !== dB.hashes[i]);
+  check(dd === -1 && dA.outside === 0, 'C112: determinism - 4 bots on the isle with every signature on, same seed -> same hashes; no roll past the deep water',
+    `${dA.hashes.length} hashes, wave ${dA.wave}, phases ${[...dA.phases].map((p) => SIG_NAMES[p] ?? p).join(' ') || 'none'}`);
+}
+
+// ================================================================================================ [C113] ranged signatures
+const C113_KINDS = Object.freeze({ leaper: RSIG.SLIME, scythe: RSIG.SPINE_FAN, twinmaw: RSIG.ROAR, skimmer: RSIG.DISCHARGE,
+  cragback: RSIG.LOB, hive: RSIG.SWARM, beakmaw: RSIG.INK, sailback: RSIG.BEAM, lurer: RSIG.FLASH, burrower: RSIG.LAVA,
+  abyssal: RSIG.GEYSER });
+const C113_NEVER = 1e6;
+const C113_TOL = 1e-6;
+const C113_SHOT_GAP = 30;              // m edge to edge: every projectile / lob / beam / flash window holds it (legacy scale 1)
+const C113_ROAR_GAP = 12;              // twinmaw roar window 0..25 (and beyond its second head's 6.5)
+const C113_SWARM_GAP = 40;             // hive window 20..80
+const C113_FLY_TICKS = 30 * 3;         // at most 3 s for a projectile to arrive
+const C113_RAISE_TICKS = 30;           // ticks the shield trigger is held before the strike (fully raised)
+const C113_KNOCK_TOL = 0.5;            // m: a throw's distance vs knockback (steps, collision)
+const C113_SIDE = 20;                  // m the mech steps sideways out of a beam / circle (escape checks)
+const C113_SHOT_SPEED = 150;           // m/s of the test shot at a flyer ...
+const C113_SHOT_FROM = 3;              // ... fired from this far beside it
+const C113_FLYER_WAIT = 10;            // ticks the flyers fly before the test shot
+const C113_OVERFLOW = 20;              // strikes of the pool overflow check
+const C113_BURN_TICKS = 30 * 2;        // s x hz in a lava pool
+const C113_BLIND_MIN = 0.5;            // looking straight at the lure: blinded at least this much (head above the eye)
+const C113_TRIAL_ANGLES = 4;           // bot trials per brain and signature
+const C113_TRIAL_TICKS = 30 * 8;       // at most this long per trial
+const C113_DET_TICKS = 30 * 150;       // 4 bots on the isle with every signature on
+// docs/notes/c113-hunter-ranged-signatures.md: the 'C107 Defense' hash (seed c107-defense, 90 s, 3 allies) after the
+// foreign block C117 (coordinator 2026-12-14; C110_DEFENSE_HASH_C107 above predates C117 and stays as it is)
+const C113_DEFENSE_HASH_C107 = 126628576;
+const C113_SHIELD_MECH = 'c113Shield';   // a test mech with a raisable shield arm (left trigger), as dev/shield-checks.js
+
+/** data/hunter.json without any rangedSignature (the reference of "ranged signatures off = as before C113") */
+function stripRanged(d) {
+  for (const [id, t] of Object.entries(d.monsters ?? {})) if (!id.startsWith('_') && t && typeof t === 'object') delete t.rangedSignature;
+  return d;
+}
+
+/** balance + a test mech with a raisable shield arm (left = shield + fist, right = autocannon; dev/shield-checks.js shR) */
+function withShieldMech(balance) {
+  const std = balance.mechs.standard;
+  return { ...balance, mechs: { ...balance.mechs, [C113_SHIELD_MECH]: { ...std, weapons: ['fist', 'autocannon'],
+    armShields: [{ hp: 400, absorb: 0.5, raise: true, bash: true }, null] } } };
+}
+
+/**
+ * [C113] A hunter sim (legacy waves: scale 1) whose wave 1 is typeId, every signature forced on (the dev switch), mech 0
+ * at C107_BASE (shield = the test shield mech); the monster settled, every attack and its C112 move on a cooldown that
+ * never ends. Returns { s, m, t, g (type.rsig), k (its attack index), o (mech 0) }.
+ */
+function rangedOne(data, typeId, seed, { shield = false, allies = 0 } = {}) {
+  const d2 = shield ? { ...data, balance: withShieldMech(data.balance) } : data;
+  const s = hunterSim(d2, seed, { allies, options: shield ? { playerMech: C113_SHIELD_MECH } : {}, patch: (d) => {
+    isolated(d); d.waves.order = [typeId];
+    if (d.pin) d.pin.chance = 0;
+    return d;
+  } });
+  for (let i = 0; i < s.mechs.length; i++) {
+    s.mechs[i].protect = 0;
+    const p = i === 0 ? C107_BASE : C107_OTHER;
+    placeMech(s.mechs[i], p.x, p.z);
+  }
+  startHuntWave(s, 1);
+  const m = s.monsters.list[huntSlot(s)];
+  forceHuntSignatures(s, true);
+  settle(m);
+  m.cool.fill(C113_NEVER);
+  m.sigCool = C113_NEVER;
+  const t = s.world.defense.types[m.type];
+  return { s, m, t, g: t.rsig, k: t.rsig ? t.rsig.attack : -1, o: s.mechs[0] };
+}
+
+/** Monster m at gap `edge` from mech o (its +x side, facing it), its ranged signature's wind-up ending in the next step */
+function rangedStrike(r, edge) {
+  const { s, m, o, k } = r;
+  besides(s, m, o, edge);
+  m.prevX = m.x; m.prevZ = m.z;
+  forceStrike(s, m, k);
+}
+
+/** Steps n ticks with command c (null = idle), collecting the events */
+function stepEv(s, n, c = null) {
+  const evs = [];
+  for (let i = 0; i < n; i++) { s.step(c); evs.push(...evCopies(s)); }
+  return evs;
+}
+
+/** Mech 0's command holding the shield trigger (left) with the torso towards (x, z) */
+function shieldCmd(o, x, z) {
+  const c = createCommand();
+  c.fireLeft = true;
+  c.aimYaw = yawOf(x - o.x, z - o.z);
+  c.aimPitch = 0;
+  return c;
+}
+
+/** Turns mech o (legs and torso) towards (x, z) */
+function faceTo(o, x, z) {
+  o.legYaw = o.prevLegYaw = yawOf(x - o.x, z - o.z);
+  o.twist = o.prevTwist = 0;
+}
+
+/** Raises mech 0's shield towards +x (where besides puts the monster) for C113_RAISE_TICKS; returns the command */
+function raiseShield(r) {
+  const { s, o } = r;
+  faceTo(o, o.x + 1, o.z);   // the monster comes on its +x side (besides)
+  const c = shieldCmd(o, o.x + 1, o.z);
+  for (let i = 0; i < C113_RAISE_TICKS; i++) s.step(c);
+  return c;
+}
+
+const fxEv = (evs, kind) => evs.filter((e) => e.type === EV.MONSTER_FX && e.b === kind);
+const activeZones = (s, kind) => (s.monsters.fx ? s.monsters.fx.zones.filter((z) => z.active && z.kind === kind) : []);
+const sec = (s, ticks) => (ticks * s.dt).toFixed(2);
+
+/**
+ * [C113] One bot trial: monster `type` (wave 1 at its wave size, signatures forced) from bearing `ang` at gap `gap` from bot 0
+ * (alone), the bot walks a moment, then the ranged signature's whole wind-up starts at it. Returns true when the bot lost HP.
+ */
+function rangedTrial(data, factory, type, seed, ang, gap) {
+  const { s, m, t } = botSim(data, seed, factory, { type, wave: 1 }, { allies: 0 });
+  forceHuntSignatures(s, true);
+  const o0 = s.mechs[0];
+  placeMech(o0, C107_BASE.x, C107_BASE.z);
+  settle(m);
+  m.cool.fill(C113_NEVER);
+  m.sigCool = C113_NEVER;
+  const ux = Math.cos(ang), uz = Math.sin(ang);
+  const place = () => {
+    const d = m.radius + data.rules.mech.radius + gap;
+    m.x = m.prevX = o0.x + ux * d; m.z = m.prevZ = o0.z + uz * d;
+    m.yaw = Math.atan2(ux, uz);
+  };
+  place();
+  for (let k = 0; k < C110_WARM_TICKS; k++) s.step(null);
+  place();
+  const at = t.rsig.atk;
+  m.state = MONSTER_STATE.WINDUP; m.atk = t.rsig.attack; m.timer = at.windup; m.target = 0; m.strikeTarget = 0;
+  m.thinkTimer = C113_NEVER;
+  const hp0 = hpOf(o0);
+  for (let i = 0; i < C113_TRIAL_TICKS; i++) {
+    s.step(null);
+    const fx = s.monsters.fx;
+    if (i > 0 && m.state === MONSTER_STATE.WALK && (!fx || fx.zoneCount === 0)) break;
+  }
+  return hpOf(o0) < hp0 - C113_TOL;
+}
+
+function rangedTrialShare(data, factory, type, tag, gap) {
+  let hits = 0;
+  for (let a = 0; a < C113_TRIAL_ANGLES; a++) {
+    if (rangedTrial(data, factory, type, `c113-${type}-${tag}-${a}`, (a / C113_TRIAL_ANGLES) * 2 * Math.PI + 0.3, gap)) hits++;
+  }
+  return { hits, total: C113_TRIAL_ANGLES, share: hits / C113_TRIAL_ANGLES };
+}
+
+/**
+ * [C113] Monster Hunter ranged signatures (docs/blocks/C113.md "Testy"; rows 'C113:'): every one present and off; off =
+ * byte for byte as before (hashes with / without the data, no MONSTER_FX, statuses at rest), Defense reference hash; each
+ * of the 11 fires its signature; slime (slow + pool, ends, a shield stops it), spine fan (count), roar (throw + sway, a
+ * shield lessens the throw), discharge (through a raised shield, locks it, ends), lob (circle, hit / escaped), swarm
+ * (flyers, a bite, a shot brings one down), ink (status fades, a shield stops it), beam (damage, stepped out of, a shield
+ * takes it), flash (straight look blinds, looking away does not, a shield lessens it, ends), lava (ball, burning pool,
+ * out of it), geyser (warning, column, escaped); pool overflow safe; bots before / after (lob, beam, geyser: hit share);
+ * 4 bots on the isle with every signature on (determinism).
+ */
+export async function hunterRangedSignatureChecks({ check, log, balance, rules }) {
+  const load = async (p) => (await fetch(p)).json();
+  const data = { balance, rules, hunter: await load('../data/hunter.json'), arena: await load('../data/arenas/hunter_test.json') };
+  const isle = await load('../data/arenas/isle.json');
+  const dataIsle = { ...data, arena: isle };
+  const mechR = rules.mech.radius;
+  const before = (sim, mech) => new DefenseBrain(sim, mech);
+  const after = (sim, mech) => new HunterBrain(sim, mech);
+
+  // data: all 11 present, prepared, off
+  const probe = hunterSim(data, 'c113-probe', { patch: null, waveScale: true });
+  const pdef = probe.world.defense;
+  const bad = [];
+  for (const [id, kind] of Object.entries(C113_KINDS)) {
+    const t = pdef.types.find((tp) => tp.id === id);
+    const g = t?.rsig;
+    if (!g || g.kind !== kind || g.enabled || t.attacks[g.attack]?.rsig !== g || g.atk.rsig !== g || !t.attacks[g.attack].ranged) bad.push(id);
+  }
+  check(bad.length === 0 && !pdef.sigOn && !!probe.monsters.fx,
+    'C113: the 11 types carry their ranged signature (kind, the ranged attack it replaces), all off in the data (sigOn false)',
+    bad.length ? `wrong: ${bad.join(', ')}` : `pool: ${probe.monsters.fx.zones.length} zones, ${probe.monsters.fx.flyers.length} flyers`);
+
+  // off = as before C113: the same hashes with and without the rangedSignature sections; nothing of it happens
+  const offRun = (patch) => {
+    const s = hunterSim(dataIsle, 'c113-off', { allies: 3, brains: true, auto: true, patch, waveScale: true });
+    const hashes = [];
+    let fxEvents = 0, status = 0;
+    for (let t = 1; t <= HUNT_DET_TICKS; t++) {
+      s.step(null);
+      for (let k = 0; k < s.events.count; k++) if (s.events.list[k].type === EV.MONSTER_FX) fxEvents++;
+      for (const p of s.mechs) if (p.slowT || p.slowMul !== 1 || p.lockT || p.blind || p.ink || p.sway) status++;
+      if (t % HUNT_HASH_EVERY === 0) hashes.push(s.stateHash());
+    }
+    const fx = s.monsters.fx;
+    return { hashes, fxEvents, status, zones: fx ? fx.zoneCount + fx.flyerCount : 0, wave: s.defense.wave };
+  };
+  const oA = offRun(null), oB = offRun(stripRanged);
+  const od = oA.hashes.findIndex((x, i) => x !== oB.hashes[i]);
+  check(od === -1 && oA.hashes.length === oB.hashes.length,
+    'C113: ranged signatures off - the same state hashes as data without them (isle, 4 bots, 150 s)',
+    od === -1 ? `${oA.hashes.length} hashes, wave ${oA.wave}` : `first difference at sample ${od}`);
+  check(oA.fxEvents === 0 && oA.status === 0 && oA.zones === 0,
+    'C113: ranged signatures off - no MONSTER_FX event, no zone / flyer, every mech status at rest',
+    `${oA.fxEvents} events, ${oA.status} status ticks, ${oA.zones} zones / flyers`);
+
+  // Defense unchanged (the reference after C117)
+  const defData = await load('../data/defense.json');
+  const defArena = await load('../data/arenas/defense.json');
+  const h107 = defenseHash(balance, rules, defData, defArena, 'c107-defense');
+  const h109 = defenseHash(balance, rules, defData, defArena, 'c109-defense');
+  check(String(h107) === String(C113_DEFENSE_HASH_C107), 'C113: Defense unchanged - the C107 reference state hash (after C117)',
+    `${h107} (C109 seed: ${h109})`);
+
+  // the dev switch turns the ranged signatures on (and off: zones / statuses cleared)
+  {
+    const sw = hunterSim(data, 'c113-switch', { patch: null, waveScale: true });
+    const on = forceHuntSignatures(sw, true);
+    const g = sw.world.defense.types[0].rsig;
+    const atOn = g ? huntAtk(sw.world.defense, sw.world.defense.types[0].attacks[g.attack]) === g.atk : false;
+    const off = forceHuntSignatures(sw, false);
+    const atOff = g ? huntAtk(sw.world.defense, sw.world.defense.types[0].attacks[g.attack]) !== g.atk : false;
+    check(on === true && off === false && atOn && atOff, 'C113: dev switch - forceHuntSignatures runs the ranged signature in place of its attack, and back');
+  }
+
+  // every one of the 11 fires its signature (CAST with its kind) at the end of its wind-up
+  {
+    const miss = [];
+    for (const [id, kind] of Object.entries(C113_KINDS)) {
+      const r = rangedOne(data, id, `c113-cast-${id}`);
+      rangedStrike(r, id === 'twinmaw' ? C113_ROAR_GAP : id === 'hive' ? C113_SWARM_GAP : C113_SHOT_GAP);
+      const evs = stepEv(r.s, 1);
+      if (!fxEv(evs, RFX.CAST).some((e) => e.a === r.m.slot && e.c === kind)) miss.push(id);
+    }
+    check(miss.length === 0, 'C113: each of the 11 types fires its ranged signature at the end of its wind-up', miss.join(', ') || 'all 11');
+  }
+
+  // SLIME: the hit slows the legs, a pool stays; the slow ends; a raised shield stops it
+  {
+    const r = rangedOne(data, 'leaper', 'c113-slime');
+    const { s, o, g } = r;
+    rangedStrike(r, C113_SHOT_GAP);
+    stepUntil(s, C113_FLY_TICKS, (e) => e.type === EV.MONSTER_FX && e.b === RFX.STATUS && e.c === RSTATUS.SLOW);
+    const mul = Math.round(g.slowShare * 255) / 255;
+    const pool = activeZones(s, RZONE.SLIME)[0];
+    const slowed = o.slowT > 0 && Math.abs(o.slowMul - mul) < C113_TOL;
+    check(slowed && !!pool && Math.hypot(pool.x - o.x, pool.z - o.z) <= pool.r,
+      'C113: slime - a hit slows the legs (slowShare) and leaves a slime pool under the mech', `slowMul ${o.slowMul.toFixed(3)}, ${o.slowT.toFixed(2)} s`);
+    placeMech(o, FAR.x, FAR.z);   // out of the pool
+    let n = 0;
+    while (o.slowT > 0 && n < C113_NEVER) { s.step(null); n++; if (n > (g.slowSeconds + g.puddleLinger) / s.dt + 2) break; }
+    check(o.slowT === 0 && o.slowMul === 1, 'C113: slime - the slow ends (slowSeconds), the legs at full speed again', `${sec(s, n)} s`);
+    const rs = rangedOne(data, 'leaper', 'c113-slime-shield', { shield: true });
+    if (!rs.o.def.hasShieldRaise) log('C113: slime shield check - NELZE (the test mech has no raisable shield)');
+    else {
+      const c = raiseShield(rs);
+      rangedStrike(rs, C113_SHOT_GAP);
+      const evs = stepEv(rs.s, C113_FLY_TICKS, c);
+      check(evs.some((e) => e.type === EV.MONSTER_BLOCKED && e.a === 0) && rs.o.slowT === 0,
+        'C113: slime - a raised shield in front stops it (no slow)', `shieldRaise ${rs.o.shieldRaise.toFixed(2)}`);
+    }
+  }
+
+  // SPINE FAN: count projectiles at once
+  {
+    const r = rangedOne(data, 'scythe', 'c113-fan');
+    rangedStrike(r, C113_SHOT_GAP);
+    const evs = stepEv(r.s, 1);
+    const n = evs.filter((e) => e.type === EV.MONSTER_FIRE && e.a === r.m.slot).length;
+    check(n === r.g.count, 'C113: spine fan - count projectiles in one strike', `${n} / ${r.g.count}`);
+  }
+
+  // ROAR: the mechs in the cone are thrown and their aim sways; a raised shield lessens the throw
+  const roarThrow = (shield) => {
+    const r = rangedOne(data, 'twinmaw', `c113-roar-${shield ? 'shield' : 'open'}`, { shield });
+    if (shield && !r.o.def.hasShieldRaise) return null;
+    const c = shield ? raiseShield(r) : null;
+    rangedStrike(r, C113_ROAR_GAP);
+    const d0 = Math.hypot(r.o.x - r.m.x, r.o.z - r.m.z);
+    const mx = r.m.x, mz = r.m.z;
+    r.s.step(c);
+    return { r, moved: Math.hypot(r.o.x - mx, r.o.z - mz) - d0 };
+  };
+  {
+    const open = roarThrow(false);
+    const { r, moved } = open;
+    const other = r.s.mechs[1];
+    check(moved >= r.g.knockback - C113_KNOCK_TOL && r.o.sway > 0 && Math.abs(r.o.swayT - r.g.swaySeconds) < r.s.dt * 2
+      && (!other || other.sway === 0),
+    'C113: roar - the mech in the cone is thrown knockback away and its aim sways (swaySeconds); one outside untouched',
+    `thrown ${moved.toFixed(2)} m, sway ${r.o.sway.toFixed(2)} for ${r.o.swayT.toFixed(2)} s`);
+    const sh = roarThrow(true);
+    if (!sh) log('C113: roar shield check - NELZE (the test mech has no raisable shield)');
+    else check(sh.moved < moved - C113_KNOCK_TOL && sh.moved <= r.g.knockback * r.g.shieldKnockShare + C113_KNOCK_TOL,
+      'C113: roar - a raised shield in front lessens the throw (shieldKnockShare)', `${sh.moved.toFixed(2)} vs ${moved.toFixed(2)} m`);
+  }
+
+  // DISCHARGE: through a raised shield (damage), locks it (drops, cannot be raised), the lock ends
+  {
+    const r = rangedOne(data, 'skimmer', 'c113-discharge', { shield: true });
+    if (!r.o.def.hasShieldRaise) log('C113: discharge check - NELZE (the test mech has no raisable shield)');
+    else {
+      const c = raiseShield(r);
+      rangedStrike(r, C113_SHOT_GAP);
+      const hp0 = hpOf(r.o);
+      stepUntil(r.s, C113_FLY_TICKS, (e) => e.type === EV.MONSTER_FX && e.b === RFX.STATUS && e.c === RSTATUS.LOCK);
+      const locked = r.o.lockT > 0;
+      stepEv(r.s, 2, c);   // the trigger still held
+      check(locked && hpOf(r.o) < hp0 && r.o.shieldRaise === 0,
+        'C113: discharge - goes through a raised shield (damage), locks it: it drops and cannot be raised (trigger held)',
+        `lost ${(hp0 - hpOf(r.o)).toFixed(1)}, lockT ${r.o.lockT.toFixed(2)}, raise ${r.o.shieldRaise.toFixed(2)}`);
+      let n = 0;
+      while (r.o.lockT > 0 && n <= r.g.lockSeconds / r.s.dt + 2) { r.s.step(c); n++; }
+      stepEv(r.s, C113_RAISE_TICKS, c);
+      check(r.o.lockT === 0 && r.o.shieldRaise > 0, 'C113: discharge - the lock ends (lockSeconds), the shield rises again', `${sec(r.s, n)} s`);
+    }
+  }
+
+  // LOB: a warn circle where the mech stands, then the impact; out of the circle = missed
+  for (const escape of [false, true]) {
+    const r = rangedOne(data, 'cragback', `c113-lob-${escape ? 'out' : 'in'}`);
+    rangedStrike(r, C113_SHOT_GAP);
+    r.s.step(null);
+    const z = activeZones(r.s, RZONE.LOB)[0];
+    const at = !!z && Math.hypot(z.x - r.o.x, z.z - r.o.z) < C113_TOL && Math.abs(z.t - r.g.flightSeconds) < C113_TOL;
+    if (escape) placeMech(r.o, r.o.x, r.o.z + C113_SIDE);
+    const hp0 = hpOf(r.o);
+    const evs = stepEv(r.s, Math.ceil(r.g.flightSeconds / r.s.dt) + 2);
+    const hit = hpOf(r.o) < hp0;
+    check(at && fxEv(evs, RFX.IMPACT).length === 1 && hit === !escape,
+      escape ? 'C113: lob - a mech that left the warn circle is missed' : 'C113: lob - the warn circle at the mech (flightSeconds), the impact hits it',
+      `circle ${at ? 'ok' : 'wrong'}, lost ${(hp0 - hpOf(r.o)).toFixed(1)}`);
+  }
+
+  // SWARM: count flyers; one bites the mech; a shot brings one down
+  {
+    const r = rangedOne(data, 'hive', 'c113-swarm');
+    const { s, o, g } = r;
+    rangedStrike(r, C113_SWARM_GAP);
+    s.step(null);
+    const fx = s.monsters.fx;
+    const n0 = fx.flyerCount;
+    stepEv(s, C113_FLYER_WAIT);
+    const f = fx.flyers.find((x) => x.active);
+    let down = false;
+    if (f) {
+      const p = s.projectiles.spawn(f.x + C113_SHOT_FROM, f.y, f.z, -C113_SHOT_SPEED, 0, 0, 1, o.team, 0, f.hp + 1, WEAPON_KIND.projectile);
+      const evs = p ? stepEv(s, 1) : [];
+      down = fxEv(evs, RFX.FLYER_DOWN).some((e) => e.v === 0);
+    }
+    check(n0 === g.count && down, 'C113: swarm - count flyers; a mech\'s shot passing one brings it down (FLYER_DOWN)', `${n0} flyers`);
+    const hp0 = hpOf(o);
+    const res = stepUntil(s, Math.ceil(g.flyerLife / s.dt), (e) => e.type === EV.MONSTER_FX && e.b === RFX.FLYER_HIT);
+    stepEv(s, Math.ceil(g.flyerLife / s.dt));
+    check(res.found && hpOf(o) < hp0 && fx.flyerCount === 0, 'C113: swarm - a flyer homes on the mech and bites it; every flyer ends (flyerLife)',
+      `lost ${(hp0 - hpOf(o)).toFixed(1)}`);
+  }
+
+  // INK: the glass inked, fades over inkSeconds; a raised shield stops it
+  {
+    const r = rangedOne(data, 'beakmaw', 'c113-ink');
+    rangedStrike(r, C113_SHOT_GAP);
+    stepUntil(r.s, C113_FLY_TICKS, (e) => e.type === EV.MONSTER_FX && e.b === RFX.STATUS && e.c === RSTATUS.INK);
+    const ink0 = r.o.ink, t0 = r.o.inkT;
+    r.s.step(null);
+    const fading = r.o.ink < ink0;
+    let n = 1;
+    while (r.o.inkT > 0 && n <= r.g.inkSeconds / r.s.dt + 2) { r.s.step(null); n++; }
+    check(Math.abs(ink0 - r.g.inkStrength) < C113_TOL && Math.abs(t0 - r.g.inkSeconds) < C113_TOL && fading && r.o.ink === 0,
+      'C113: ink - a hit inks the glass (inkStrength), it fades out over inkSeconds', `${sec(r.s, n)} s`);
+    const rs = rangedOne(data, 'beakmaw', 'c113-ink-shield', { shield: true });
+    if (!rs.o.def.hasShieldRaise) log('C113: ink shield check - NELZE (the test mech has no raisable shield)');
+    else {
+      const c = raiseShield(rs);
+      rangedStrike(rs, C113_SHOT_GAP);
+      const evs = stepEv(rs.s, C113_FLY_TICKS, c);
+      check(evs.some((e) => e.type === EV.MONSTER_BLOCKED && e.a === 0) && rs.o.ink === 0,
+        'C113: ink - a raised shield in front stops it (no ink)');
+    }
+  }
+
+  // BEAM: damage along its line over beamSeconds; a mech beside the line untouched; a raised shield takes it
+  for (const variant of ['in', 'out', 'shield']) {
+    const r = rangedOne(data, 'sailback', `c113-beam-${variant}`, { shield: variant === 'shield' });
+    if (variant === 'shield' && !r.o.def.hasShieldRaise) { log('C113: beam shield check - NELZE (no raisable shield)'); continue; }
+    const c = variant === 'shield' ? raiseShield(r) : null;
+    rangedStrike(r, C113_SHOT_GAP);
+    r.s.step(c);
+    const firing = r.m.state === MONSTER_STATE.ATTACK && Math.abs(r.m.timer - r.g.beamSeconds) < r.s.dt * 2;
+    if (variant === 'out') placeMech(r.o, r.o.x, r.o.z + C113_SIDE);
+    const core0 = r.o.partHp[r.o.def.corePart], hp0 = hpOf(r.o);
+    const sh0 = r.o.armShieldHp[0] ?? 0;
+    const evs = stepEv(r.s, Math.ceil(r.g.beamSeconds / r.s.dt) + 2, c);
+    const beamEv = evs.filter((e) => (e.f & EV_FLAG.BEAM) !== 0).length;
+    const off = fxEv(evs, RFX.BEAM_OFF).length === 1 && r.m.state !== MONSTER_STATE.ATTACK;
+    if (variant === 'in') check(firing && off && hpOf(r.o) < hp0 && beamEv > 0, 'C113: beam - fires beamSeconds along its facing, the mech on the line takes damage',
+      `lost ${(hp0 - hpOf(r.o)).toFixed(1)}, ${beamEv} beam events`);
+    else if (variant === 'out') check(firing && off && hpOf(r.o) === hp0, 'C113: beam - a mech stepped out of its line is untouched');
+    else check((r.o.armShieldHp[0] ?? 0) < sh0 && r.o.partHp[r.o.def.corePart] === core0,
+      'C113: beam - a raised shield in front takes it (drained, the core untouched)', `shield ${sh0.toFixed(0)} -> ${(r.o.armShieldHp[0] ?? 0).toFixed(0)}`);
+  }
+
+  // FLASH: looking at the lure blinds, looking away does not, a raised shield lessens it; the blinding ends
+  {
+    const flash = (look, shield) => {
+      const r = rangedOne(data, 'lurer', `c113-flash-${look}-${shield ? 's' : 'o'}`, { shield });
+      if (shield && !r.o.def.hasShieldRaise) return null;
+      besides(r.s, r.m, r.o, C113_SHOT_GAP);
+      const c = shield ? raiseShield(r) : null;
+      faceTo(r.o, r.o.x + 1, r.o.z);
+      if (look === 'away') { r.o.legYaw += Math.PI; r.o.prevLegYaw = r.o.legYaw; }
+      const cmd = c ?? createCommand();
+      cmd.aimYaw = r.o.legYaw;   // the torso keeps that way
+      rangedStrike(r, C113_SHOT_GAP);
+      r.s.step(cmd);
+      return r;
+    };
+    const a = flash('at', false), w = flash('away', false), sh = flash('at', true);
+    check(a.o.blind >= C113_BLIND_MIN && Math.abs(a.o.blindT - a.g.blindSeconds * a.o.blind) < a.s.dt * 2 && w.o.blind === 0,
+      'C113: flash - a mech looking at the lure is blinded (blindSeconds), one looking away is not',
+      `at ${a.o.blind.toFixed(2)} for ${a.o.blindT.toFixed(2)} s, away ${w.o.blind.toFixed(2)}`);
+    if (!sh) log('C113: flash shield check - NELZE (no raisable shield)');
+    else check(sh.o.blind > 0 && sh.o.blind <= a.o.blind * sh.g.shieldShare + C113_TOL,
+      'C113: flash - a raised shield in front lessens it (shieldShare)', `${sh.o.blind.toFixed(2)}`);
+    let n = 0;
+    while (a.o.blindT > 0 && n <= a.g.blindSeconds / a.s.dt + 2) { a.s.step(null); n++; }
+    check(a.o.blind === 0 && a.o.blindT === 0, 'C113: flash - the blinding fades and ends', `${sec(a.s, n)} s`);
+  }
+
+  // LAVA: the ball's impact, then a burning pool (burns every burnPeriod while the mech stands in it, not after it left)
+  {
+    const r = rangedOne(data, 'burrower', 'c113-lava');
+    const { s, o, g } = r;
+    rangedStrike(r, C113_SHOT_GAP);
+    const hp0 = hpOf(o);
+    const evs = stepEv(s, Math.ceil(g.flightSeconds / s.dt) + 2);
+    const pool = activeZones(s, RZONE.LAVA)[0];
+    const burn = fxEv(stepEv(s, C113_BURN_TICKS), RFX.BURN).filter((e) => e.d === 0).length;
+    const want = Math.floor((C113_BURN_TICKS * s.dt) / g.burnPeriod);
+    placeMech(o, o.x, o.z + pool.r + mechR + C113_SIDE);
+    const after2 = fxEv(stepEv(s, C113_BURN_TICKS), RFX.BURN).filter((e) => e.d === 0).length;
+    check(fxEv(evs, RFX.IMPACT).length === 1 && !!pool && burn >= want - 1 && after2 === 0 && hpOf(o) < hp0,
+      'C113: lava - the ball hits, a burning pool stays: it burns the mech inside every burnPeriod, not after it left',
+      `${burn} burns in ${sec(s, C113_BURN_TICKS)} s (want ~${want}), ${after2} after leaving`);
+  }
+
+  // GEYSER: a warn circle at the mech, then the column (damage, throw); out of the circle = missed
+  for (const escape of [false, true]) {
+    const r = rangedOne(data, 'abyssal', `c113-geyser-${escape ? 'out' : 'in'}`);
+    rangedStrike(r, C113_SHOT_GAP);
+    r.s.step(null);
+    const warn = activeZones(r.s, RZONE.GEYSER)[0];
+    const x0 = r.o.x, z0 = r.o.z;
+    if (escape) placeMech(r.o, r.o.x, r.o.z + C113_SIDE);
+    const hp0 = hpOf(r.o);
+    stepEv(r.s, Math.ceil(r.g.warnSeconds / r.s.dt) + 1);
+    const column = activeZones(r.s, RZONE.COLUMN).length === 1;
+    const hit = hpOf(r.o) < hp0;
+    const thrown = Math.hypot(r.o.x - x0, r.o.z - z0) > C113_KNOCK_TOL;
+    check(!!warn && column && hit === !escape && (escape || thrown),
+      escape ? 'C113: geyser - a mech that left the warn circle is missed' : 'C113: geyser - warns at the mech, the column hits and throws it',
+      `lost ${(hp0 - hpOf(r.o)).toFixed(1)}`);
+  }
+
+  // pool overflow: more zones / flyers than the pool holds - dropped, nothing breaks
+  {
+    const r = rangedOne(data, 'cragback', 'c113-overflow-zones');
+    let err = '';
+    try { for (let i = 0; i < C113_OVERFLOW; i++) { rangedStrike(r, C113_SHOT_GAP); r.s.step(null); } } catch (e) { err = String(e); }
+    const fx = r.s.monsters.fx;
+    const rf = rangedOne(data, 'hive', 'c113-overflow-flyers');
+    try { for (let i = 0; i < C113_OVERFLOW; i++) { rangedStrike(rf, C113_SWARM_GAP); rf.s.step(null); } } catch (e) { err = err || String(e); }
+    const ff = rf.s.monsters.fx;
+    check(!err && fx.zoneCount === fx.zones.length && fx.dropped > 0 && ff.flyerCount === ff.flyers.length && ff.dropped > 0,
+      'C113: pool overflow - zones / flyers past the pool are dropped, nothing breaks',
+      err || `zones ${fx.zoneCount}/${fx.zones.length} (+${fx.dropped}), flyers ${ff.flyerCount}/${ff.flyers.length} (+${ff.dropped})`);
+  }
+
+  // bots before / after: hit share of lob (out of the circle), beam (off the line), geyser (out of the circle)
+  for (const [type, gap] of [['cragback', C113_SHOT_GAP], ['sailback', C113_SHOT_GAP], ['abyssal', C113_SHOT_GAP]]) {
+    const b = rangedTrialShare(data, before, type, 'before', gap);
+    const a = rangedTrialShare(data, after, type, 'after', gap);
+    log(`C113: bots ${type} (${C113_KINDS[type] === RSIG.BEAM ? 'beam' : C113_KINDS[type] === RSIG.LOB ? 'lob' : 'geyser'}) - hit before ${Math.round(b.share * 100)} %, after ${Math.round(a.share * 100)} % (escape after ${Math.round((1 - a.share) * 100)} %)`);
+    check(a.share <= b.share, `C113: bots ${type} - HunterBrain is hit no more often than DefenseBrain`,
+      `${a.hits}/${a.total} vs ${b.hits}/${b.total}`);
+  }
+
+  // 4 bots on the isle, every signature on: determinism; what happened (log)
+  const runOn = () => {
+    const s = hunterSim(dataIsle, 'c113-det', { allies: 3, brains: true, auto: true, patch: null, waveScale: true });
+    forceHuntSignatures(s, true);
+    const hashes = [];
+    const seen = new Set();
+    let statusTicks = 0, flyersDown = 0;
+    for (let t = 1; t <= C113_DET_TICKS; t++) {
+      s.step(null);
+      for (let k = 0; k < s.events.count; k++) {
+        const e = s.events.list[k];
+        if (e.type !== EV.MONSTER_FX) continue;
+        if (e.b === RFX.CAST) seen.add(e.c);
+        if (e.b === RFX.FLYER_DOWN) flyersDown++;
+      }
+      for (const p of s.mechs) if (p.slowT > 0 || p.lockT > 0 || p.blindT > 0 || p.inkT > 0 || p.swayT > 0) statusTicks++;
+      if (t % HUNT_HASH_EVERY === 0) hashes.push(s.stateHash());
+    }
+    return { hashes, seen, statusTicks, flyersDown, wave: s.defense.wave };
+  };
+  const dA = runOn(), dB = runOn();
+  const dd = dA.hashes.findIndex((x, i) => x !== dB.hashes[i]);
+  check(dd === -1 && dA.hashes.length === dB.hashes.length,
+    'C113: determinism - 4 bots on the isle with every signature on, same seed -> same hashes',
+    `${dA.hashes.length} hashes, wave ${dA.wave}, kinds cast ${[...dA.seen].join(' ') || 'none'}, status ticks ${dA.statusTicks}, flyers shot ${dA.flyersDown}`);
 }

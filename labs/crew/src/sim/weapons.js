@@ -14,7 +14,7 @@
 // Everything here must stay deterministic (sim.rng only) and allocation-free per tick.
 
 import { EV } from './events.js';
-import { castSegment } from './raycast.js';
+import { castSegment, laserFlyers } from './raycast.js';   // [C113 round 2] laserFlyers: lasers on swarm flyers
 import { addShotHeat } from './heat.js';   // block C78: x the Defense cooling upgrade
 import { LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
@@ -199,7 +199,24 @@ function stepLaser(sim, mech, arm, trigger, dt) {
   dx /= l; dy /= l; dz /= l;
   let ex = muzzle.x + dx * w.range, ey = muzzle.y + dy * w.range, ez = muzzle.z + dz * w.range;
   const hit = sim.scratchHit;
-  if (castSegment(sim, muzzle.x, muzzle.y, muzzle.z, ex, ey, ez, mech.team, hit)) {
+  const struck = castSegment(sim, muzzle.x, muzzle.y, muzzle.z, ex, ey, ez, mech.team, hit);
+  // [C113 round 2] Monster Hunter swarm flyers (raycast.js laserFlyers; only while the signatures are on and flyers fly:
+  // Defense and the off path never enter): a flyer on the beam before its end takes this tick, nothing behind it does
+  const fx = sim.monsters ? sim.monsters.fx : null;
+  if (fx && fx.flyerCount > 0 && sim.world.defense && sim.world.defense.sigOn) {
+    const fp = pilotOf(mech);
+    const fd = w.dps * dt * energyDamageFactor(mech, fp) * fp.damage * attackFactor(mech, w);
+    if (struck) { ex = hit.x; ey = hit.y; ez = hit.z; }
+    if (laserFlyers(sim, muzzle.x, muzzle.y, muzzle.z, ex, ey, ez, mech.team, mech.index, fd)) {
+      arm.beamHit = -1;
+      arm.beamSX = muzzle.x; arm.beamSY = muzzle.y; arm.beamSZ = muzzle.z;
+      arm.beamX = ex; arm.beamY = ey; arm.beamZ = ez;
+      arm.firedTick = sim.tick;
+      addShotHeat(sim, mech, w.heatPerSec * dt);
+      return true;
+    }
+  }
+  if (struck) {
     ex = hit.x; ey = hit.y; ez = hit.z;
     // a hit counts once per beam per body (accuracy), damage every tick
     const body = hit.surface * BODY_ID_STRIDE + hit.index;

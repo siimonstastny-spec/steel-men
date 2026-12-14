@@ -42,7 +42,7 @@ import { eyePosition, muzzlePoint } from '../src/sim/aim.js';
 import { firstCountdown, readyCounts } from '../src/sim/defense.js';   // [C79] ready / first countdown
 import { buildMapPoints, buildIntroRoute, introBoxes, routeHitsObstacle, routeInViewSeconds, INTRO_KIND } from '../src/view/IntroFlyover.js';   // [C79] (no three.js)
 import { ARENA_INTRO, MECH_SHAPE } from '../src/config.js';   // [C79] flyover route checks
-import { hunterChecks, hunterAttackChecks, hunterPinChecks, hunterBotChecks } from './hunter-checks.js';   // [C110] bots   // [C109] knock-down   // [C105] Monster Hunter (own module, loads its data itself); [C107] attacks
+import { hunterChecks, hunterAttackChecks, hunterPinChecks, hunterBotChecks, hunterSignatureChecks, hunterRangedSignatureChecks } from './hunter-checks.js';   // [C113] ranged signatures   // [C112] signatures   // [C110] bots   // [C109] knock-down   // [C105] Monster Hunter (own module, loads its data itself); [C107] attacks
 import { shieldChecks } from './shield-checks.js';   // [C108] raised arm shield (own module, loads the workshop catalog itself)
 // block C106: round island (circle boundary, shallows) - jetpack flight needs a workshop-built mech (as active-abilities-test)
 import { prepareWater, clampToIsland, insideWater, inDeepWater, waterSlowAt } from '../src/sim/barriers.js';
@@ -1667,7 +1667,9 @@ const DEF_BOSS_TICKS = ARENA_SIM.hz * 300;   // 4 bots against the wave-10 boss 
 const DEF_SOLO_WAVE = 5;                     // 1 bot on medium must get at least this far ...
 const DEF_SOLO_TICKS = ARENA_SIM.hz * 2400;  // ... within 40 min (run until the building falls)
 // C36 QA: wave when the building falls on the old arena, x defenders rule (verify-c31: 1 bot 6-8; 4 bots per head alike)
-const DEF_OLD_WAVE_TARGET = Object.freeze({ 1: [DEF_SOLO_WAVE, 8], 4: [6, 10] });
+// C117: weak spots on the clean heads (data/defense.json weakSpots) - the solo bot now holds to wave 9 (was 8, at the
+// top of the range; docs/notes/verify-c117.md)
+const DEF_OLD_WAVE_TARGET = Object.freeze({ 1: [DEF_SOLO_WAVE, 9], 4: [6, 10] });
 const DEF_HUGE_HP = 1e9;             // isolated checks: the building never falls ...
 const DEF_NEVER = 1e6;               // ... and the first wave never starts by itself
 
@@ -4545,6 +4547,8 @@ async function main() {
   await shieldChecks({ check, log, balance: data.balance, rules, duel: data.duel });   // block C108
   await hunterPinChecks({ check, log, balance: data.balance, rules });   // block C109
   await hunterBotChecks({ check, log, balance: data.balance, rules });   // block C110
+  await hunterSignatureChecks({ check, log, balance: data.balance, rules });   // block C112
+  await hunterRangedSignatureChecks({ check, log, balance: data.balance, rules });   // block C113
 
   // source scan
   const files = [...SIM_FILES.map((f) => `sim/${f}`), ...AI_FILES.map((f) => `ai/${f}`)];

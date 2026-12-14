@@ -33,6 +33,8 @@ import { TARGET_ACTION, DENY_KEY } from './BuildPreview.js';
 import { UPGRADE_DENY_KEY } from '../game/UpgradeControl.js';   // [C78] upgrade refusal -> defense.upgrade.deny.<key>
 import { EV } from '../sim/events.js';
 import { pinProgress } from '../sim/monsters.js';   // [C109] release bar on the host (a client reads mech.pinShare)
+import { SIG } from '../sim/monsterSig.js';         // [C112] the import-free part
+import { getRenderSettings } from '../core/Graphics.js';   // [C113] reduceFlashes (proposed setting)
 import { WEAPON_KIND } from '../sim/world.js';      // [C109] a melee arm: the "throw it off" hint
 import { twistLimit } from '../sim/mech.js';         // [C109] torso stop marks at the simulation's limit
 import { LOCK } from '../sim/lock.js';
@@ -54,6 +56,12 @@ const DENY_ABOVE_BOXES = Object.freeze(['tape', 'centre', 'def']);
 const PROMPT_KINDS = 8;             // [C76] prompt values 0..7 (TARGET_ACTION + 4 far) - part of the prompt's change key
 const PROMPT_REFUND_SPAN = 65536;    // [C76] refunds below this fit under the prompt / target part of the key
 const RESPAWN_WAITS_BREAK = -2;   // [C78] v.respawn: the wreck waits for the end of the wave (no countdown)
+// [C113] ranged signatures' cockpit (updateRanged)
+const OPACITY_STEPS = 50;            // blinding / ink opacity in this many steps (a DOM write only on a change)
+const INK_GOLDEN = 2.399963;         // ink blobs: golden angle (rad) round the glass centre ...
+const INK_SPREAD = 0.32;             // ... out to this share of the screen ...
+const INK_HALF_W = 17, INK_HALF_H = 13;   // ... a blob's half size in % (arenaStyles .smc-def-ink i: 34 x 26 vmin, about)
+const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 // [C78 QA] cost-line keys of an upgrade item besides a price (prices are >= 0)
 const UPG_COST_NONE = -1, UPG_COST_MAX = -2, UPG_COST_FIRST = -3, UPG_COST_BOSS = -4;
 const _tape = { half: 0, y0: 0, y1: 0 };   // [C79 QA] glassTapeBox result (fitBuild)
@@ -155,7 +163,141 @@ export class HudDefense {
     // [C105] Monster Hunter: the points row and the upgrade tab's slot (no build types)
     if (((sim.structures && sim.world.defense.build) || (this.hunter && sim.upgrades)) && cfg.build) this.createBuild(panel, cfg.build);
     this.pinUi = this.hunter && sim.world.defense.pin ? this.createPin(root) : null;   // [C109]
+    // [C112] signature warnings (a type with a signature in the data, on or off: the dev switch may turn it on)
+    this.sigUi = this.hunter && sim.world.defense.types.some((tp) => !!tp.sig) ? this.createSig(root) : null;
+    // [C113] ranged signatures' cockpit (a type with rangedSignature data, on or off: the dev switch may turn it on)
+    this.rangedUi = this.hunter && sim.rules.defense?.hunter?.view?.ranged && sim.world.defense.types.some((tp) => !!tp.rsig)
+      ? this.createRanged(root) : null;
     this.reset();
+  }
+
+  // ------------------------------------------------------------------------------------------------ [C113] ranged signatures
+  createRanged(root) {
+    const look = this.sim.rules.defense.hunter.view.ranged;
+    const ui = { look, blindOp: -1, inkOp: -1, inkN: -1, slow: null, lock: null };
+    // the white blinding and the ink lie under the HUD's text (first children: drawn first)
+    ui.blind = el('div', 'smc-def-blind', null, null);
+    ui.ink = el('div', 'smc-def-ink', null, null);
+    root.insertBefore(ui.ink, root.firstChild);
+    root.insertBefore(ui.blind, root.firstChild);
+    ui.spots = [];
+    const n = Math.max(0, look.inkSpots | 0);
+    for (let i = 0; i < n; i++) {   // a fixed pattern over the glass (golden angle round the centre)
+      const s = el('i', null, ui.ink, null);
+      const a = i * INK_GOLDEN, r = INK_SPREAD * Math.sqrt((i + 0.5) / Math.max(1, n));
+      s.style.left = `${(50 + Math.cos(a) * r * 100 - INK_HALF_W).toFixed(1)}%`;
+      s.style.top = `${(50 + Math.sin(a) * r * 100 - INK_HALF_H).toFixed(1)}%`;
+      ui.spots.push(s);
+    }
+    ui.row = el('div', 'smc-def-rstat', root, null);
+    ui.slowEl = el('span', 'smc-slow', ui.row, this.t('hunter.ranged.slow'));
+    ui.lockEl = el('span', 'smc-lock', ui.row, this.t('hunter.ranged.shieldLock'));
+    return ui;
+  }
+
+  resetRanged() {
+    const ui = this.rangedUi;
+    if (!ui) return;
+    ui.blindOp = -1; ui.inkOp = -1; ui.inkN = -1; ui.slow = null; ui.lock = null;
+    this.updateRanged(0, true);
+  }
+
+  /**
+   * [C113] The own mech's statuses (simulation fields; a client's own mech: the predictor): white blinding fading with
+   * mech.blind (x blindReducedShare with the 'reduce flashes' graphics setting), ink blobs (fewer and fainter as mech.ink
+   * fades), the "slowed" / "shield locked" icons. Touches the DOM only when a value changes.
+   */
+  updateRanged(dt, off = false) {
+    const ui = this.rangedUi;
+    if (!ui) return;
+    const p = this.sim.player;
+    const live = !off && p.alive && this.sim.phase === PHASE.PLAYING;
+    const L = ui.look;
+    const reduce = getRenderSettings().reduceFlashes === true;   // proposed setting (note C113): absent = false
+    const blind = live ? clamp01(p.blind) * L.blindMaxOpacity * (reduce ? L.blindReducedShare : 1) : 0;
+    const bo = Math.round(blind * OPACITY_STEPS) / OPACITY_STEPS;
+    if (bo !== ui.blindOp) { ui.blindOp = bo; ui.blind.style.opacity = String(bo); }
+    const ink = live ? clamp01(p.ink) : 0;
+    const io = Math.round(ink * L.inkMaxOpacity * OPACITY_STEPS) / OPACITY_STEPS;
+    if (io !== ui.inkOp) { ui.inkOp = io; ui.ink.style.opacity = String(io); }
+    const nIn = Math.ceil(ink * ui.spots.length);
+    if (nIn !== ui.inkN) {
+      ui.inkN = nIn;
+      for (let i = 0; i < ui.spots.length; i++) ui.spots[i].style.display = i < nIn ? '' : 'none';
+    }
+    const slow = live && p.slowT > 0, lock = live && p.lockT > 0;
+    if (slow !== ui.slow) { ui.slow = slow; ui.slowEl.style.display = slow ? '' : 'none'; }
+    if (lock !== ui.lock) { ui.lock = lock; ui.lockEl.style.display = lock ? '' : 'none'; }
+  }
+
+  disposeRanged() {
+    const ui = this.rangedUi;
+    if (!ui) return;
+    ui.blind.remove(); ui.ink.remove(); ui.row.remove();
+    this.rangedUi = null;
+  }
+
+  // ------------------------------------------------------------------------------------------------ [C112] signatures
+  createSig(root) {
+    const ui = { look: this.sim.rules.defense?.hunter?.view?.sig ?? null, time: 0, kind: -1, lit: null };
+    ui.box = el('div', 'smc-def-sig', root, '');
+    ui.under = this.t('hunter.sig.under');
+    ui.tentacles = this.t('hunter.sig.tentacles');
+    return ui;
+  }
+
+  resetSig() {
+    const ui = this.sigUi;
+    if (!ui) return;
+    ui.kind = -1; ui.lit = null; ui.time = 0;
+    ui.box.style.display = 'none';
+  }
+
+  /**
+   * [C112] The warning over the sight: "Under you!" while a burrower digs after the own mech / the own mech stands in a
+   * burst's or a surfacing's warn circle; "Tentacles!" while a pull aims / flies at it or drags it. Blinks at hudBlinkHz.
+   */
+  updateSig(dt) {
+    const ui = this.sigUi;
+    if (!ui) return;
+    const sim = this.sim;
+    const p = sim.player;
+    const me = sim.playerIndex;
+    let kind = 0;   // 0 none, 1 under, 2 tentacles
+    if (p.alive && sim.phase === PHASE.PLAYING) {
+      if (p.pulledBy >= 0) kind = 2;
+      const list = sim.monsters.list;
+      const types = sim.world.defense.types;
+      const mechR = sim.rules.mech.radius;
+      for (let i = 0; i < list.length && kind === 0; i++) {
+        const m = list[i];
+        if (!m.alive || !(m.sig > 0)) continue;
+        const s = m.sig;
+        if ((s === SIG.PULL_AIM || s === SIG.PULL_SHOT) && m.sigTarget === me) kind = 2;
+        else if (s === SIG.BURROW_UNDER && m.sigTarget === me) kind = 1;
+        else if (s === SIG.BURROW_WARN || s === SIG.DIVE_WARN) {
+          const g = types[m.type]?.sig;
+          const r = (s === SIG.BURROW_WARN && g ? g.atk.radius * (m.scale ?? 1) : m.radius) + mechR;
+          const dx = p.x - m.x, dz = p.z - m.z;
+          if (dx * dx + dz * dz <= r * r) kind = 1;
+        }
+      }
+    }
+    if (kind !== ui.kind) {
+      ui.kind = kind;
+      ui.time = 0;
+      if (kind > 0) ui.box.textContent = kind === 1 ? ui.under : ui.tentacles;
+    }
+    ui.time += dt;
+    const hz = ui.look?.hudBlinkHz ?? 0;
+    const lit = kind > 0 && (!(hz > 0) || ((ui.time * hz * 2) | 0) % 2 === 0);
+    if (lit !== ui.lit) { ui.lit = lit; ui.box.style.display = lit ? '' : 'none'; }
+  }
+
+  disposeSig() {
+    if (!this.sigUi) return;
+    this.sigUi.box.remove();
+    this.sigUi = null;
   }
 
   // ------------------------------------------------------------------------------------------------ [C109] knock-down
@@ -1158,6 +1300,8 @@ export class HudDefense {
     for (const e of [this.svcPromptEl, this.svcBox, this.armBrokenEl]) e.style.display = 'none';   // [C60]
     this.resetFirst();   // [C79]
     this.resetPin();     // [C109]
+    this.resetSig();     // [C112]
+    this.resetRanged();  // [C113]
   }
 
   /** [C60] Service prompt / SERVICE box / broken-arm line (DOM only on change) */
@@ -1406,6 +1550,8 @@ export class HudDefense {
     if (this.topDirty) this.placeTop();
     this.updateBuild(dt);    // [C76]
     this.updatePin(dt, torsoYaw, markers);   // [C109]
+    this.updateSig(dt);                      // [C112]
+    this.updateRanged(dt);                   // [C113]
 
     // blocked: label + arc towards where the strike came from
     if (this.blockTimer > 0) {
@@ -1457,6 +1603,8 @@ export class HudDefense {
       for (const e of [bu.bar, bu.work, bu.deny, bu.prompt]) e.remove();
     }
     this.disposePin();   // [C109]
+    this.disposeSig();   // [C112]
+    this.disposeRanged();   // [C113]
     this.upgUi?.bar.remove();   // [C78]
     this.upgUi = null;
     this.upgCtl = null;

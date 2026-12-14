@@ -49,7 +49,9 @@ import { auxBotCommand } from '../sim/auxWeapons.js';
 import { activeBotCommand } from '../sim/activeAbilities.js';
 import { clearShieldTriggers, shieldBotCommand, inShieldFront } from './shieldTactics.js';
 import { MONSTER_STATE, pinJitter } from '../sim/monsters.js';
-import { HUNT_ATTACK } from '../sim/defenseWorld.js';
+import { SIG, hiddenForTargets } from '../sim/monsterSig.js';   // [C112] signature phases (import-free module)
+import { RSIG, RZONE, huntAtk } from '../sim/monsterSig.js';     // [C113] ranged signatures (import-free module)
+import { HUNT_ATTACK, SIG_KIND } from '../sim/defenseWorld.js';
 import { pushCircleOutOfRect } from '../sim/collision.js';
 import { clampToIsland, clampToRadius } from '../sim/barriers.js';
 import { findCover, freeDistance } from './navigation.js';
@@ -66,6 +68,7 @@ const jit = { yaw: 0, pitch: 0 };          // pinJitter scratch
 const pt = { x: 0, z: 0 };                 // heading run end scratch
 const land = { x: 0, z: 0 };               // predicted landing scratch (bestHeading with a leap, spreadFrom)
 const run = { fwd: 0, side: 0, vf: 0, vs: 0 };   // strafeRun result scratch
+const zoneMon = { slot: -1, timer: 0, radius: 0, scale: 1, leapScale: 1 };   // [C113] a zone's stand-in monster (bestHeading / setDodge)
 
 export class HunterBrain extends DefenseBrain {
   // no class fields: DefenseBrain's constructor calls reset() before they would be set
@@ -136,15 +139,20 @@ export class HunterBrain extends DefenseBrain {
       this.pinned(sim, dt);
       this.dodge = HUNT_DODGE.NONE; this.dodgeT = 0; this.kite = false;
     } else this.react(sim, dt);
-    const t = this.target >= 0 ? sim.monsters.list[this.target] : null;
+    const t0 = this.target >= 0 ? sim.monsters.list[this.target] : null;
+    // [C112] under the ground / sea (signatures in use only): no aim, lock or fire at it (it cannot be hit)
+    const t = t0 && hiddenForTargets(sim, t0) ? null : t0;
     this.updateTimers(dt);
     this.move(sim, cmd, null);   // the legs walk the way (no strafing at the monster): the torso aims on its own
     if (!downed) this.dodgeStep(cmd);
     this.run(sim, cmd);
     this.aim(sim, cmd, t, dt);
+    // [C113] ranged signatures (in use only): torso away from a flash, a flyer at the bot shot first, blind / ink aim error
+    const flyer = sim.world.defense.sigOn && !downed ? this.rangedAim(sim, cmd, dt) : -1;
     this.energy(sim, cmd);
-    this.lockOn(sim, cmd, t);
+    if (flyer < 0) this.lockOn(sim, cmd, t);
     this.fire(sim, cmd, t);
+    if (flyer >= 0) this.fireAtFlyer(sim, cmd, flyer);
     const seen = t && this.visible && this.seeTime >= this.diff.reactionTime ? t : null;
     auxBotCommand(sim, m, cmd, seen);
     activeBotCommand(sim, m, cmd, seen, this.flee);   // flee: a flight ability jumps out of a landing it cannot leave
@@ -313,6 +321,10 @@ export class HunterBrain extends DefenseBrain {
       const dx = o.x - m.x, dz = o.z - m.z;
       const edge = Math.sqrt(dx * dx + dz * dz) - body;
       if (gun <= 0 || this.busyElsewhere(o) || (held && edge <= H.rescueMeleeRadius)) {
+        if (!this.headsClear(sim, o)) {   // [C112] the second head is about ready: wait just outside its reach
+          const g = sim.world.defense.types[o.type].sig;
+          return body + g.atk.maxRange * (o.scale ?? 1) + sim.rules.defense.hunter.attacks.biteReachSlack + H.headsKeepMargin;
+        }
         return body + melee * H.meleeApproachShare;
       }
     }
@@ -375,15 +387,26 @@ export class HunterBrain extends DefenseBrain {
       const o = list[i];
       if (o.alive && o.state === MONSTER_STATE.LEAP && o.atk >= 0 && this.escape(sim, o)) return;
     }
+    // [C112] signature moves (only while signatures are in use: m.sig stays 0 otherwise - the bots as before C112)
+    if (sim.world.defense.sigOn && this.sigReact(sim)) return;
+    // [C113] ranged signatures' zones, beams (only while signatures are in use: the bots as before C113)
+    if (sim.world.defense.sigOn && this.rangedReact(sim)) return;
     // wind-ups, noticed after the reaction
     const react = this.diff.reactionTime * this.dcfg.dodgeReactShare;
+    const def = sim.world.defense;
     for (let i = 0; i < list.length; i++) {
       const o = list[i];
       if (!o.alive || o.state !== MONSTER_STATE.WINDUP || o.atk < 0) continue;
-      const at = types[o.type].attacks?.[o.atk];
+      const at0 = types[o.type].attacks?.[o.atk];
+      const at = at0 && def.sigOn ? huntAtk(def, at0) : at0;   // [C113] a ranged signature's own wind-up
       const leap = at && at.hunt === HUNT_ATTACK.LEAP;
       if (!at || !at.hunt || at.windup - o.timer < (leap ? this.diff.reactionTime * this.dcfg.leapReactShare : react)) continue;
       if (o.strikeTarget === m.index) {
+        if (at !== at0) {   // [C113] roar: out of its cone; lobbed / from below / flash / beam: rangedReact, the torso, the shield
+          const k = at.rsig.kind;
+          if (k === RSIG.ROAR) { this.bestHeading(sim, HUNT_DODGE.ESCAPE, o, o.x, o.z, o.timer > 0 ? o.timer : 0); return; }
+          if (k === RSIG.LOB || k === RSIG.LAVA || k === RSIG.GEYSER || k === RSIG.FLASH || k === RSIG.BEAM) continue;
+        }
         if (at.hunt === HUNT_ATTACK.LEAP) { this.juke(sim, o, at); return; }
         if (at.hunt === HUNT_ATTACK.BITE && this.biteDodge(sim, o)) return;
         if (at.ranged) { this.rangedDodge(sim, o); return; }
@@ -400,6 +423,108 @@ export class HunterBrain extends DefenseBrain {
       this.dodgeMon = -1;
       this.thinkTimer = 0;
     }
+  }
+
+  /**
+   * [C112] Dodges of the signature moves (monsters.js "Signature moves"; no rng): true = a dodge set this tick.
+   *   roll      - curling at the bot / rolling with the bot near its lane (ball + mech radius + rollDodgeMargin, ahead of
+   *               the ball): a side step off the lane (the side it already stands on)
+   *   burrow    - inside the warn circle (+ burrowEscapeMargin): the heading out of it over the warning left (bestHeading)
+   *   dive      - inside the surfacing circle (its radius + mech radius + burrowEscapeMargin): out of it the same way
+   *   pull      - aimed at the bot (after the reaction): a raisable shield in front stays (windupAtMe raises it), else a
+   *               side step of pullSidestep m off the aim line; tentacles flying at it: the same side step
+   *   twin head - the second head winding up at the bot: out of its reach (as a bite); a melee rescuer keeps
+   *               headsKeepMargin outside the second head's reach until the head bit (ringGoal reads it: rescueOk)
+   */
+  sigReact(sim) {
+    const m = this.mech;
+    const H = this.dcfg;
+    const list = sim.monsters.list;
+    const types = sim.world.defense.types;
+    const mechR = sim.rules.mech.radius;
+    const react = this.diff.reactionTime * H.dodgeReactShare;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive || o.sig === SIG.NONE) continue;
+      const g = types[o.type].sig;
+      if (!g) continue;
+      const s = o.sig;
+      if (s === SIG.ROLL_CURL || s === SIG.ROLL) {
+        // the lane: rolling = to its end; curling at the bot = through the bot (it leads the bot: a side step beats it)
+        let ex, ez;
+        if (s === SIG.ROLL) { ex = o.sigX; ez = o.sigZ; } else if (o.sigTarget === m.index) { ex = m.x; ez = m.z; } else continue;
+        if (s === SIG.ROLL_CURL && g.curlSeconds - o.sigT < react) continue;
+        const lx = ex - o.x, lz = ez - o.z;
+        const ll = Math.sqrt(lx * lx + lz * lz);
+        if (ll < EPS) continue;
+        const ux = lx / ll, uz = lz / ll;
+        const ax = m.x - o.x, az = m.z - o.z;
+        const along = ax * ux + az * uz;
+        if (along < -mechR || along > ll + o.radius + mechR) continue;   // behind the ball / past the lane's end
+        const side = ax * -uz + az * ux;   // signed distance off the lane (+ = its left)
+        const need = o.radius + mechR + H.rollDodgeMargin;
+        if (Math.abs(side) >= need) continue;
+        const sg = side >= 0 ? 1 : -1;
+        const go = need - Math.abs(side) + H.rollDodgeMargin;
+        this.setDodge(sim, HUNT_DODGE.SIDESTEP, o, m.x - uz * sg * go, m.z + ux * sg * go);
+        this.dodgeT = s === SIG.ROLL ? o.sigT : o.sigT + ll / (g.speed > EPS ? g.speed : 1);
+        return true;
+      }
+      if (s === SIG.BURROW_WARN || s === SIG.DIVE_WARN) {
+        const r = (s === SIG.BURROW_WARN ? g.atk.radius * (o.scale ?? 1) : o.radius) + mechR + H.burrowEscapeMargin;
+        const dx = m.x - o.x, dz = m.z - o.z;
+        if (dx * dx + dz * dz >= r * r) continue;
+        this.bestHeading(sim, HUNT_DODGE.ESCAPE, o, o.x, o.z, o.sigT > 0 ? o.sigT : 0);
+        return true;
+      }
+      if ((s === SIG.PULL_AIM || s === SIG.PULL_SHOT) && o.sigTarget === m.index) {
+        if (s === SIG.PULL_AIM && g.windup - o.sigT < react) continue;
+        if (m.def.hasShieldRaise && inShieldFront(sim, m, o.x, o.z)) continue;   // windupAtMe raises it
+        if (this.dodgeMon === o.slot && this.dodge === HUNT_DODGE.SIDESTEP && this.dodgeT > 0) {
+          this.goalX = this.dodgeX; this.goalZ = this.dodgeZ;
+          return true;
+        }
+        let px = -(o.z - m.z), pz = o.x - m.x;   // perpendicular to the aim line
+        const pl = Math.sqrt(px * px + pz * pz);
+        if (pl > EPS) { px /= pl; pz /= pl; } else { px = 1; pz = 0; }
+        if (-Math.sin(m.legYaw) * px - Math.cos(m.legYaw) * pz < 0) { px = -px; pz = -pz; }   // the legs' side
+        this.setDodge(sim, HUNT_DODGE.SIDESTEP, o, m.x + px * H.pullSidestep, m.z + pz * H.pullSidestep);
+        this.dodgeT = (o.sigT > 0 ? o.sigT : 0) + H.coverHoldSeconds;
+        return true;
+      }
+      if (s === SIG.HEADS_WIND && o.sigTarget === m.index) {
+        if (g.windup - o.sigT < react) continue;
+        if (m.def.hasShieldRaise && inShieldFront(sim, m, o.x, o.z)) continue;
+        if (this.meleeArmInReach(sim)) continue;
+        this.bestHeading(sim, HUNT_DODGE.BACK, o, o.x, o.z, o.sigT > 0 ? o.sigT : 0);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * [C112] Twin heads: may a melee bot step in to monster o now? Its second head bites whoever stands in reach besides
+   * the held mech: a rescuer waits headsKeepMargin outside that reach until the head is cooling down / winding up at
+   * someone else. True without a twin head (or signatures off).
+   */
+  headsClear(sim, o) {
+    const g = sim.world.defense.types[o.type].sig;
+    if (!sim.world.defense.sigOn || !g || g.kind !== SIG_KIND.TWIN_HEADS) return true;
+    if (!(g.enabled || sim.world.defense.sigForce)) return true;
+    if (o.sig === SIG.HEADS_WIND || o.sig === SIG.HEADS_BITE) return o.sigTarget !== this.mech.index;
+    if (o.sigCool > this.dcfg.headsReadySeconds) return true;
+    // [C112 review] ready but nobody in its reach besides the held mech (and this bot waiting outside): it bites nobody,
+    // its cooldown stays 0 - waiting would never end, so step in
+    const reach = g.atk.maxRange * (o.scale ?? 1) + sim.rules.defense.hunter.attacks.biteReachSlack + sim.rules.mech.radius + o.radius;
+    const mechs = sim.mechs;
+    for (let i = 0; i < mechs.length; i++) {
+      const p = mechs[i];
+      if (p === this.mech || !p.alive || p.pinnedBy === o.slot || p.protect > 0) continue;   // as headTarget (monsters.js)
+      const dx = p.x - o.x, dz = p.z - o.z;
+      if (dx * dx + dz * dz <= reach * reach) return false;
+    }
+    return true;
   }
 
   /** Sets the dodge goal (kind, monster) at (x, z) on the island (the shallows allowed) */
@@ -688,11 +813,189 @@ export class HunterBrain extends DefenseBrain {
     const types = sim.world.defense.types;
     for (let i = 0; i < list.length; i++) {
       const o = list[i];
-      if (!o.alive || o.state !== MONSTER_STATE.WINDUP || o.strikeTarget !== m.index) continue;
+      if (!o.alive) continue;
+      // [C112] the tentacles' aim / flight, the second head's wind-up at this bot: the shield too (0 while signatures off)
+      if ((o.sig === SIG.PULL_AIM || o.sig === SIG.PULL_SHOT || o.sig === SIG.HEADS_WIND) && o.sigTarget === m.index
+        && inShieldFront(sim, m, o.x, o.z)) return true;
+      // [C113] a beam firing along the bot with its shield in front (the shield takes it)
+      if (o.state === MONSTER_STATE.ATTACK && o.atk >= 0 && sim.world.defense.sigOn && this.inBeam(sim, o, 0) >= 0
+        && inShieldFront(sim, m, o.x, o.z)) return true;
+      if (o.state !== MONSTER_STATE.WINDUP || o.strikeTarget !== m.index) continue;
       if (types[o.type].attacks?.[o.atk]?.hunt === HUNT_ATTACK.LEAP) continue;
+      if (sim.world.defense.sigOn && o.atk >= 0) {   // [C113] no shield against a discharge (it locks it) or what flies over it
+        const k = huntAtk(sim.world.defense, types[o.type].attacks[o.atk]).rsig?.kind;
+        const on = huntAtk(sim.world.defense, types[o.type].attacks[o.atk]) !== types[o.type].attacks[o.atk];
+        if (on && (k === RSIG.DISCHARGE || k === RSIG.LOB || k === RSIG.LAVA || k === RSIG.GEYSER)) continue;
+      }
       if (inShieldFront(sim, m, o.x, o.z)) return true;
     }
     return false;
+  }
+
+  // ------------------------------------------------------------------ [C113] ranged signatures
+  /**
+   * [C113] Dodges of the ranged signatures (only while signatures are in use; no rng): true = a dodge set this tick.
+   *   zones - inside a warn circle (lob, lava ball, geyser) or a pool (slime, lava) + zoneEscapeMargin: out of it over the
+   *           warning left (bestHeading; a pool: over one think), the most urgent warning first
+   *   beam  - a charging (after the reaction) or firing beam's line over the bot (width + mech radius + beamDodgeMargin): a
+   *           raisable shield in front stays (windupAtMe raises it), else beamSidestep m off the line
+   */
+  rangedReact(sim) {
+    const m = this.mech;
+    const H = this.dcfg;
+    const mechR = sim.rules.mech.radius;
+    const fx = sim.monsters.fx;
+    if (fx && fx.zoneCount > 0) {
+      const zs = fx.zones;
+      let best = -1, bestT = Infinity;
+      for (let k = 0; k < zs.length; k++) {
+        const z = zs[k];
+        if (!z.active || z.kind === RZONE.COLUMN) continue;
+        const r = z.r + mechR + H.zoneEscapeMargin;
+        const dx = m.x - z.x, dz = m.z - z.z;
+        if (dx * dx + dz * dz >= r * r) continue;
+        const pool = z.kind === RZONE.SLIME || z.kind === RZONE.LAVA;
+        const T = pool ? this.cfg.thinkSeconds + z.t : z.t;   // pools after every warning
+        if (T < bestT) { bestT = T; best = k; }
+      }
+      if (best >= 0) {
+        const z = zs[best];
+        const pool = z.kind === RZONE.SLIME || z.kind === RZONE.LAVA;
+        this.bestHeading(sim, HUNT_DODGE.ESCAPE, zoneMon, z.x, z.z, pool ? this.cfg.thinkSeconds : z.t);
+        return true;
+      }
+    }
+    const react = this.diff.reactionTime * H.dodgeReactShare;
+    const list = sim.monsters.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o.alive || o.atk < 0 || (o.state !== MONSTER_STATE.WINDUP && o.state !== MONSTER_STATE.ATTACK)) continue;
+      const sd = this.inBeam(sim, o, react);
+      if (sd < 0) continue;
+      if (m.def.hasShieldRaise && !(m.lockT > 0) && inShieldFront(sim, m, o.x, o.z)) continue;   // windupAtMe raises it
+      if (this.dodgeMon === o.slot && this.dodge === HUNT_DODGE.SIDESTEP && this.dodgeT > 0) {
+        this.goalX = this.dodgeX; this.goalZ = this.dodgeZ;   // chosen at the start of this beam
+        return true;
+      }
+      let lx = -(m.z - o.z), lz = m.x - o.x;   // left of the line monster -> bot (about the beam's)
+      const ll = Math.sqrt(lx * lx + lz * lz);
+      if (ll > EPS) { lx /= ll; lz /= ll; } else { lx = 1; lz = 0; }
+      const sg = sd > 0 ? 1 : -1;
+      this.setDodge(sim, HUNT_DODGE.SIDESTEP, o, m.x + lx * sg * H.beamSidestep, m.z + lz * sg * H.beamSidestep);
+      this.dodgeT = (o.timer > 0 ? o.timer : 0) + H.coverHoldSeconds;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * [C113] Monster o charges (WINDUP, its wind-up older than react s: it faces its strike mech) or fires (ATTACK: its
+   * facing) a beam whose line (range + its radius, width x size / 2 + mech radius + beamDodgeMargin) covers this bot:
+   * 1 = the bot stands left of it, 0 = right; -1 = not in a beam
+   */
+  inBeam(sim, o, react) {
+    const def = sim.world.defense;
+    const at0 = def.types[o.type].attacks?.[o.atk];
+    if (!at0) return -1;
+    const at = huntAtk(def, at0);
+    if (at === at0 || at.rsig.kind !== RSIG.BEAM) return -1;
+    let yaw = o.yaw;
+    if (o.state === MONSTER_STATE.WINDUP) {
+      if (at.windup - o.timer < react) return -1;
+      const s = o.strikeTarget >= 0 ? sim.mechs[o.strikeTarget] : null;   // it turns to its mech while charging
+      if (s) yaw = yawOf(s.x - o.x, s.z - o.z);
+    } else if (o.state !== MONSTER_STATE.ATTACK) return -1;
+    const m = this.mech;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const ax = m.x - o.x, az = m.z - o.z;
+    const along = ax * fx + az * fz;
+    if (along < 0 || along > at.rsig.reach + o.radius) return -1;
+    const side = ax * -fz + az * fx;
+    const half = (at.rsig.width * (o.scale ?? 1)) / 2 + sim.rules.mech.radius + this.dcfg.beamDodgeMargin;
+    if (Math.abs(side) > half) return -1;
+    return side >= 0 ? 1 : 0;
+  }
+
+  /**
+   * [C113] The torso for the ranged signatures (after aim, only while they are in use): a flash winding up within its
+   * range (after the reaction) turns the torso flashTurnDeg away from the lure; else the nearest flyer homing on this bot
+   * within flyerShootRange is aimed at (led by flyerAimSeconds) - its pool index is returned (fireAtFlyer), else -1.
+   * Blinded / inked: the aim swings blindSpreadDeg x the strength (a deterministic sine of the match time).
+   */
+  rangedAim(sim, cmd, dt) {
+    const m = this.mech;
+    const H = this.dcfg;
+    const def = sim.world.defense;
+    const list = sim.monsters.list;
+    const types = def.types;
+    const react = this.diff.reactionTime * H.dodgeReactShare;
+    let turned = false, fi = -1;
+    for (let i = 0; i < list.length && !turned; i++) {
+      const o = list[i];
+      if (!o.alive || o.state !== MONSTER_STATE.WINDUP || o.atk < 0) continue;
+      const at0 = types[o.type].attacks?.[o.atk];
+      const at = at0 ? huntAtk(def, at0) : null;
+      if (!at || at === at0 || at.rsig.kind !== RSIG.FLASH || at.windup - o.timer < react) continue;
+      const dx = o.x - m.x, dz = o.z - m.z;
+      if (dx * dx + dz * dz > at.rsig.reach * at.rsig.reach) continue;
+      const toLure = yawOf(dx, dz);
+      const off = wrapAngle(m.legYaw + m.twist - toLure);
+      this.wantYaw = wrapAngle(toLure + (off >= 0 ? 1 : -1) * H.flashTurnDeg * DEG_TO_RAD);
+      this.wantPitch = 0;
+      turned = true;
+    }
+    const fx = sim.monsters.fx;
+    if (!turned && fx && fx.flyerCount > 0) {
+      let bestD = H.flyerShootRange * H.flyerShootRange;
+      for (let k = 0; k < fx.flyers.length; k++) {
+        const f = fx.flyers[k];
+        if (!f.active || f.target !== m.index) continue;
+        const dx = f.x - m.x, dz = f.z - m.z;
+        const d = dx * dx + dz * dz;
+        if (d < bestD) { bestD = d; fi = k; }
+      }
+      if (fi >= 0) {
+        const f = fx.flyers[fi];
+        const px = f.x + f.vx * H.flyerAimSeconds, py = f.y + f.vy * H.flyerAimSeconds, pz = f.z + f.vz * H.flyerAimSeconds;
+        const dx = px - m.x, dz = pz - m.z;
+        this.wantYaw = yawOf(dx, dz);
+        this.wantPitch = Math.atan2(py - sim.rules.mech.eyeHeight - m.alt, Math.max(Math.sqrt(dx * dx + dz * dz), EPS));
+      }
+    }
+    if (turned || fi >= 0) {   // as aim(): the torso follows at the difficulty's rate
+      const md = m.def;
+      const rate = this.diff.aimRateShare * dt;
+      this.aimYaw = approachAngle(this.aimYaw, this.wantYaw, md.twistRate * rate);
+      this.aimYaw = clampAngleAround(this.aimYaw, m.legYaw, twistLimit(sim, m));
+      this.aimPitch = approach(this.aimPitch, clamp(this.wantPitch, -md.pitchDown, md.pitchUp), md.pitchRate * rate);
+      cmd.aimYaw = this.aimYaw;
+      cmd.aimPitch = this.aimPitch;
+    }
+    const b = m.blind > m.ink ? m.blind : m.ink;
+    if (b > 0) {   // the error only in the command (the brain's own aim state stays)
+      const e = H.blindSpreadDeg * DEG_TO_RAD * b;
+      const ph = TWO_PI * H.blindSpreadHz * sim.tick * sim.dt + m.index;
+      cmd.aimYaw = wrapAngle(cmd.aimYaw + e * Math.sin(ph));
+      cmd.aimPitch = clamp(cmd.aimPitch + e * Math.cos(ph), -m.def.pitchDown, m.def.pitchUp);
+    }
+    return fi;
+  }
+
+  /** [C113] Guns (not melee, not lock-on, not the shield arm) at flyer k when the torso is on it and it is within range */
+  fireAtFlyer(sim, cmd, k) {
+    const m = this.mech;
+    if (m.overheated || !this.aimed(sim)) return;
+    const f = sim.monsters.fx.flyers[k];
+    const dx = f.x - m.x, dz = f.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    const heatCap = sim.world.heat.max * this.diff.heatStopShare;
+    for (let i = 0; i < m.arms.length; i++) {
+      const arm = m.arms[i];
+      const w = arm.weapon;
+      if (!arm.alive || arm.reloadTimer > 0 || arm.mount.shieldRaise || w.kind === WEAPON_KIND.melee || w.lockTime > 0) continue;
+      if (d > w.range || m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;
+      cmd[arm.mount.trigger] = true;
+    }
   }
 
   /** A bite wind-up at this bot that still lasts longer than the melee hook window: its time left, else -1 */

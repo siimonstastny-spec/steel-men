@@ -6,14 +6,14 @@
       "hp": 60, "speed": 6, "radius": 3.8, "height": 8.5, "turnRateDeg": 240, "aggroRange": 39, "aggroLose": 59,
       "attack": { "kind": "melee", "damage": 15, "range": 6.6, "windup": 0.7, "recover": 0.8, "arcDeg": 100, "shieldDrain": 0 },
       "view": { "family": "crawler", "scale": 1, "color": "#8a6a5a" },
-      "weakSpots": [{ "at": [0.025, 0.884, -0.478], "r": 0.136 }],
+      "weakSpots": [{ "at": [0, 0.891, -0.474], "r": 0.117 }],
       "xp": 4, "credits": 1
     },
     "runner": {
       "hp": 32, "speed": 10, "radius": 3.4, "height": 7, "turnRateDeg": 320, "aggroRange": 47, "aggroLose": 69,
       "attack": { "kind": "melee", "damage": 10, "range": 6.4, "windup": 0.55, "recover": 0.7, "arcDeg": 90, "shieldDrain": 0 },
       "view": { "family": "hound", "scale": 0.82, "color": "#9a8a4a" },
-      "weakSpots": [{ "at": [-0.002, 0.821, -1.071], "r": 0.186 }],
+      "weakSpots": [{ "at": [0, 0.826, -1.061], "r": 0.181 }],
       "xp": 3, "credits": 1
     },
     "brute": {
@@ -21,21 +21,21 @@
       "heavy": true,
       "attack": { "kind": "melee", "damage": 40, "range": 7.4, "windup": 1.0, "recover": 1.1, "arcDeg": 110, "shieldDrain": 0 },
       "view": { "family": "ogre", "scale": 1.24, "color": "#6a5a7a" },
-      "weakSpots": [{ "at": [0.005, 0.913, -0.325], "r": 0.104 }],
+      "weakSpots": [{ "at": [0, 0.896, -0.296], "r": 0.117 }],
       "xp": 12, "credits": 3
     },
     "spitter": {
       "hp": 70, "speed": 5, "radius": 3.4, "height": 7.5, "turnRateDeg": 200, "aggroRange": 48, "aggroLose": 66,
       "attack": { "kind": "acid", "damage": 18, "range": 44, "windup": 0.9, "recover": 1.6, "arcDeg": 30, "projectileSpeed": 38, "shieldDrain": 0 },
       "view": { "family": "spitter", "scale": 0.88, "color": "#6a9a4a" },
-      "weakSpots": [{ "at": [-0.002, 0.899, 0.085], "r": 0.37 }],
+      "weakSpots": [{ "at": [0, 0.892, 0.074], "r": 0.371 }],
       "xp": 8, "credits": 2
     },
     "plasma": {
       "hp": 90, "speed": 5, "radius": 3.2, "height": 8.5, "turnRateDeg": 200, "aggroRange": 56, "aggroLose": 72,
       "attack": { "kind": "plasma", "damage": 26, "range": 60, "windup": 1.1, "recover": 1.8, "arcDeg": 30, "projectileSpeed": 70, "shieldDrain": 0 },
       "view": { "family": "caster", "scale": 1, "color": "#4a7aaa" },
-      "weakSpots": [{ "at": [0.014, 0.906, 0.019], "r": 0.108 }],
+      "weakSpots": [{ "at": [0, 0.905, 0.021], "r": 0.11 }],
       "xp": 10, "credits": 3
     },
     "tyrant_warden": {
@@ -43,7 +43,7 @@
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 70, "range": 11, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
       "view": { "family": "tyrant", "scale": 2.59, "color": "#aa4a3a" },
-      "weakSpots": [{ "at": [-0.007, 0.921, 0.057], "r": 0.119 }],
+      "weakSpots": [{ "at": [0, 0.923, 0.042], "r": 0.101 }],
       "xp": 150, "credits": 40
     },
     "tyrant_overseer": {
@@ -52,7 +52,7 @@
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 55, "range": 18, "windup": 1.2, "recover": 1.1, "arcDeg": 60, "shieldDrain": 0.4 },
       "view": { "family": "overseer", "scale": 2.82, "color": "#5c5a7c" },
-      "weakSpots": [{ "at": [0.045, 0.875, 0.112], "r": 0.091 }],
+      "weakSpots": [{ "at": [0.03, 0.876, 0.123], "r": 0.095 }],
       "xp": 180, "credits": 50
     },
     "tyrant_colossus": {
@@ -61,7 +61,7 @@
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 90, "range": 12, "windup": 2.2, "recover": 1.9, "arcDeg": 180, "area": true, "shieldDrain": 0.8 },
       "view": { "family": "colossus", "scale": 2.47, "color": "#7a5e44" },
-      "weakSpots": [{ "at": [-0.019, 0.922, -0.219], "r": 0.177 }],
+      "weakSpots": [{ "at": [0.03, 0.884, -0.464], "r": 0.09 }],
       "xp": 220, "credits": 60
     }
   },

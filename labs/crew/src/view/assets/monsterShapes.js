@@ -15,6 +15,20 @@
 //   footprint   authored radius in unit space: the shape is stretched sideways by (type radius / height) / footprint
 //               (clamped, DEFENSE_VIEW.widthMin / widthMax)
 //   gait        'biped' (legL / legR swing opposite) | 'quad' (legL + legBR against legR + legBL)
+//               | [C119] 'animal' (Defense quadrupeds with a model whose legs are chains leg -> shin -> paw: a 4-beat
+//               walk, trot / gallop by speed, IK legs with the paw flat on the ground, heel lift, paw fold, spine /
+//               head / tail motion, steps matched to the real speed; without the chain bones - the procedural
+//               fallback - it moves like 'quad'). Keys in anim.animal (below). 'quad' / 'biped' are unchanged.
+//   anim.animal [C119] stride [walk, trot, gallop] = ground covered per gait cycle (unit lengths), duty [..] = share of
+//               the cycle a paw is on the ground, lift [..] = paw lift (unit heights), gaitAt [trot, gallop] = walk
+//               share (speed / type speed) where trot / gallop take over (null = walk only), fold [fore, hind] = paw
+//               fold in the swing (deg, - = toes back), toe [fore, hind] = toe front ahead of the paw pivot (unit; the
+//               paw rolls over it), bob (height share), roll / yaw / pitch (deg: spine roll, side flex, gallop rock),
+//               headNod (deg), headYaw (share of the spine yaw the head turns back), tailYaw / tailLift (deg),
+//               armSwing (deg, upright torso on four legs: Colossus), sac { bob, roll, lag } (spitter: the sac bone
+//               wobbles behind the steps; lag in rad)
+//   anim.human  [C119] (bipeds, optional): twist = torso yaw with the arm swing (deg), headYaw = share the head turns
+//               back, matchStride = the step length follows the leg swing (no sliding feet at any speed)
 //   bones       { name: { at: [x, y, z] pivot, parent } } - parent 'root' (ground frame) or another bone, listed after it
 //   anim        stepShare = step length in heights (walk cycle), legSwing / armSwing deg at full speed, bob = body bounce
 //               (height share), sway = roll deg, lean = forward lean deg at full speed, tailSway deg,
@@ -49,6 +63,7 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.45, legSwing: 28, armSwing: 22, bob: 0.03, sway: 5, lean: 10, tailSway: 0,
+      human: { twist: 7, headYaw: 0.7, matchStride: true },   // [C119]
       windup: { body: 14, head: 22, jaw: -30, armL: [150, -15], armR: [100, 10] },
       attack: { body: -22, head: -10, jaw: -20, armL: [40, 0], armR: [30, 0] },
     },
@@ -90,7 +105,7 @@ export const MONSTER_SHAPES = Object.freeze({
   // runner: a long, low hound with an uneven gait, open jaw and a whip tail
   hound: {
     footprint: 0.5,
-    gait: 'quad',
+    gait: 'animal',   // [C119] was 'quad'
     // [C80] Runner model (its left hind leg = the right one mirrored, the Hunyuan stub cut away); footprint = 3.4 / 7
     model: { file: 'runner', footprint: 0.486 },
     bones: {
@@ -105,6 +120,13 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.35, legSwing: 34, armSwing: 0, bob: 0.04, sway: 3, lean: 6, tailSway: 18,
+      // [C119] the raptor-hound walks slowly, trots and gallops at its full speed (review_gait in build_monster.py
+      // copies the walk values for the review frames)
+      animal: {
+        stride: [0.6, 0.9, 1.3], duty: [0.68, 0.5, 0.36], lift: [0.07, 0.09, 0.12], gaitAt: [0.45, 0.8],
+        fold: [-70, -35], toe: [0.15, 0.12], bob: 0.012, roll: 2, yaw: 3, pitch: 4, headNod: 4, headYaw: 0.6,
+        tailYaw: 12, tailLift: 8,
+      },
       windup: { body: 12, head: 15, jaw: -40, legL: 60, legR: 55, tail: 20 },
       attack: { body: -18, head: -15, jaw: -10, legL: -20, legR: -20, tail: -10 },
     },
@@ -157,6 +179,7 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.4, legSwing: 20, armSwing: 14, bob: 0.025, sway: 6, lean: 6, tailSway: 0,
+      human: { twist: 6, headYaw: 0.7, matchStride: true },   // [C119]
       windup: { body: 18, head: 10, jaw: -20, armL: [165, -20], armR: [165, 20] },
       attack: { body: -25, head: -5, jaw: -10, armL: [55, 0], armR: [55, 0] },
     },
@@ -198,7 +221,7 @@ export const MONSTER_SHAPES = Object.freeze({
   // spitter: an insect-like crawler under a bloated, glowing acid sac; the mouth swells before it spits
   spitter: {
     footprint: 0.45,
-    gait: 'quad',
+    gait: 'animal',   // [C119] was 'quad'
     // [C89] Spitter model: the top of the sac glows (role glow = tier glow, not the green `c` of the part below; it
     // flares to the warn colour in the wind-up) and is the weak spot. The model has a tail bone (the fallback none):
     // it sways a little and in the wind-up turns against the body so it stays on the ground. footprint = 3.4 / 7.5
@@ -217,6 +240,12 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.35, legSwing: 26, armSwing: 0, bob: 0.02, sway: 3, lean: 4, tailSway: 0,
+      // [C119] a careful insect-like walk only; the sac wobbles behind the steps
+      animal: {
+        stride: [0.45, 0.45, 0.45], duty: [0.7, 0.7, 0.7], lift: [0.05, 0.05, 0.05], gaitAt: null,
+        fold: [-35, -25], toe: [0.06, -0.04], bob: 0.008, roll: 2, yaw: 2, pitch: 0, headNod: 3, headYaw: 0.5,
+        tailYaw: 6, tailLift: 0, sac: { bob: 0.012, roll: 2, lag: 0.9 },
+      },
       windup: { body: 10, head: 30, jaw: -45 },
       attack: { body: -8, head: -25, jaw: -50 },
     },
@@ -267,6 +296,7 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.35, legSwing: 20, armSwing: 8, bob: 0.02, sway: 3, lean: 4, tailSway: 0,
+      human: { twist: 5, headYaw: 0.7, matchStride: true },   // [C119]
       windup: { body: 8, head: 15, jaw: -20, armL: [90, -25], armR: [90, 25] },
       attack: { body: -10, head: -5, jaw: -30, armL: [100, -10], armR: [100, 10] },
     },
@@ -320,6 +350,7 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.3, legSwing: 16, armSwing: 8, bob: 0.012, sway: 2, lean: 3, tailSway: 4,
+      human: { twist: 4, headYaw: 0.7, matchStride: true },   // [C119]
       windup: { body: 16, head: 18, jaw: -25, armL: [170, -25], armR: [170, 25], tail: -10 },
       attack: { body: -24, head: -12, jaw: -15, armL: [60, 0], armR: [60, 0], tail: 15 },
     },
@@ -384,6 +415,7 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.32, legSwing: 18, armSwing: 10, bob: 0.012, sway: 2, lean: 3, tailSway: 0,
+      human: { twist: 5, headYaw: 0.7, matchStride: true },   // [C119]
       windup: { body: 10, head: 10, armL: [-20, -10], armR: [150, 30] },
       attack: { body: -15, head: -5, armL: [10, 0], armR: [40, -10] },
     },
@@ -424,7 +456,7 @@ export const MONSTER_SHAPES = Object.freeze({
   // (build_monster.py FAMILIES['colossus']).
   colossus: {
     footprint: 0.41,
-    gait: 'quad',
+    gait: 'animal',   // [C119] was 'quad'
     model: { file: 'colossus', footprint: 0.41 },
     bones: {
       body: { at: [0, 0.4, 0], parent: 'root' },
@@ -439,6 +471,14 @@ export const MONSTER_SHAPES = Object.freeze({
     },
     anim: {
       stepShare: 0.3, legSwing: 14, armSwing: 6, bob: 0.015, sway: 3, lean: 2, tailSway: 6,
+      // [C119] reference 30_colossus_chatgpt.png: an upright orc-like torso on four short, thick elephant legs under
+      // a huge belly -> a heavy elephant walk: short steps, long ground contact, nearly straight legs (small fold),
+      // a rolling belly, the upright torso swings its arms. Re-check on the gait review once the new mesh is built.
+      animal: {
+        stride: [0.36, 0.36, 0.36], duty: [0.72, 0.72, 0.72], lift: [0.04, 0.04, 0.04], gaitAt: null,
+        fold: [-10, -8], toe: [0.04, 0.03], bob: 0.01, roll: 2, yaw: 2, pitch: 0, headNod: 2, headYaw: 0.5,
+        tailYaw: 10, tailLift: 0, armSwing: 8,
+      },
       windup: { body: 10, head: 10, armL: [40, -20], armR: [160, 15], tail: -10 },
       attack: { body: -18, head: -10, armL: [20, 0], armR: [50, 0], tail: 15 },
     },
@@ -781,7 +821,11 @@ export const MONSTER_SHAPES = Object.freeze({
 export const MONSTER_SHAPE_FALLBACK = 'crawler';
 
 /** Bones the animation knows (MonstersView); a family uses any subset ('root' is the ground frame) */
-export const MONSTER_BONES = Object.freeze(['body', 'head', 'jaw', 'tail', 'armL', 'armR', 'legL', 'legR', 'legBL', 'legBR']);
+// [C119] + leg chains of the 'animal' gait (shin* = elbow / stifle, paw* = wrist / hock, parents leg* -> shin*) and the
+// spitter's 'sac'. Appended: the first ten keep their indices. COPY in blender/monsters/monster_common.py GAME_BONES
+// (the models store bone indices in _MONB) - change both.
+export const MONSTER_BONES = Object.freeze(['body', 'head', 'jaw', 'tail', 'armL', 'armR', 'legL', 'legR', 'legBL', 'legBR',
+  'shinL', 'shinR', 'shinBL', 'shinBR', 'pawL', 'pawR', 'pawBL', 'pawBR', 'sac']);
 
 /** [C80] Colour roles (index = the role number in MonstersView and in the model's monInfo attribute) */
 export const MONSTER_ROLES = Object.freeze(['skin', 'dark', 'bone', 'glow', 'claw']);

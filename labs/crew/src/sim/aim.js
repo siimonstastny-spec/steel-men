@@ -4,6 +4,7 @@
 
 import { castSegment } from './raycast.js';
 import { clampMuzzle, groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps, barrier in the doorway
+import { swayAngles } from './monsterSig.js';   // [C113] aim sway of a roar (import-free module)
 
 /**
  * Torso-frame offset (ox right, oy up, oz back) to a world offset for torso yaw / pitch; written into out {x, y, z}.
@@ -42,18 +43,32 @@ export function aimDirection(yaw, pitch, out) {
 }
 
 const _dir = { x: 0, y: 0, z: 0 };
+const _sway = { yaw: 0, pitch: 0 };
+
+/**
+ * [C113] The aim sway of mech p now (a Monster Hunter roar: monsterSig.js swayAngles at the match time) into out
+ * { yaw, pitch } (rad); 0 / 0 without one. The simulation's aim (aimPoint) and the own cockpit's camera (ArenaView) read it.
+ */
+export function aimSway(sim, p, out, tick = sim.tick) {   // [C113 round 2] tick: a network client's own mech = the predictor's
+  const S = p.sway > 0 ? sim.rules.defense?.hunter?.ranged?.sway : null;
+  if (!S) { out.yaw = 0; out.pitch = 0; return out; }
+  return swayAngles(S, p, (tick ?? 0) * (sim.dt ?? 0), out);
+}
 
 /**
  * Where the mech aims this tick: eye (out.eye*), unit direction (out.dir*) and the convergence point (out.x/y/z) = the
  * first thing along the aim ray within rules.sim.aimRange (at least aimMinDistance away), so both arms hit the
- * crosshair. out = { x, y, z, ex, ey, ez, dx, dy, dz, dist }.
+ * crosshair. out = { x, y, z, ex, ey, ez, dx, dy, dz, dist }. [C113] + the aim sway of a roar (p.sway > 0 only).
  */
 export function aimPoint(sim, p, out) {
   const rules = sim.rules;
   const torsoYaw = p.legYaw + p.twist;
   eyePosition(p.x, p.z, torsoYaw, rules.mech, out.eye, sim.world.arena);   // [C68] eye on the bunker floor / ramp
   out.eye.y += p.alt;   // [C86] height over the ground (a jump, a roof)
-  aimDirection(torsoYaw, p.pitch, _dir);
+  if (p.sway > 0) {   // [C113] off: p.sway 0 - the aim exactly as before
+    aimSway(sim, p, _sway);
+    aimDirection(torsoYaw + _sway.yaw, p.pitch + _sway.pitch, _dir);
+  } else aimDirection(torsoYaw, p.pitch, _dir);
   const e = out.eye;
   const range = rules.sim.aimRange;
   castSegment(sim, e.x, e.y, e.z, e.x + _dir.x * range, e.y + _dir.y * range, e.z + _dir.z * range, p.team, sim.scratchHit);

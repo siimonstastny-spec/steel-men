@@ -33,13 +33,16 @@ import { approachAngle, yawOf, DEG_TO_RAD } from './math.js';
 import { pushCircleOutOfRect, pushCircleOutOfCircle } from './collision.js';
 import { castSegment, createHit } from './raycast.js';
 import { flowDirection, distToBox, STRUCTURE_KIND } from './defenseWorld.js';
-import { damageMechByMonster, MONSTER_HIT, shieldRaisedAt } from './damage.js';   // [C108] shieldRaisedAt: hook bit RAISED
+import { damageMechByMonster, MONSTER_HIT, shieldRaisedAt, raisedShieldCover } from './damage.js';   // [C108] shieldRaisedAt: hook bit RAISED, [C112] raisedShieldCover: the pull
 import { damageCore } from './core.js';
 import { createMechFlow, resetMechFlow, stepMechFlow, mechFlowWanted, mechFlowDirection } from './mechFlow.js';
 import { dropCrystal } from './crystals.js';                                                         // block C74
 import { damageStructure, structureOfObstacle, structureInWay, TARGET_STRUCTURE } from './structures.js';            // block C74
-import { collideBarriers, clampToIsland, insideWater } from './barriers.js';                        // block C75, [C107]
-import { HUNT_ATTACK } from './defenseWorld.js';                                                     // [C107]
+import { collideBarriers, clampToIsland, clampToRadius, insideWater, inDeepWater } from './barriers.js';   // block C75, [C107], [C112]
+import { SIG, SIG_BODY_LAST, SIG_END, HUNT_HOOK_HEAD2, sigActive, sigHidden, sigBody } from './monsterSig.js';   // [C112 round 3]
+import { RSIG, WHIFF, huntAtk, anySigEnabled, clearMechStatus } from './monsterSig.js';                   // [C113]
+import { createRangedFx, resetRangedFx, rangedStrike, stepBeam, endBeam, stepRangedFx, rangedProjectileHit } from './monsterRanged.js';   // [C113] functions only: nothing runs at load
+import { HUNT_ATTACK, SIG_KIND } from './defenseWorld.js';                                           // [C107], [C112]
 import { knockMech, feetOf, stopActive, ACT_MOVE } from './activeAbilities.js';                      // [C107] (functions only: import cycle safe), [C109] stopActive
 import { setMechFacing } from './mech.js';                                                           // [C109] (function only: import cycle safe)
 
@@ -90,7 +93,7 @@ const STUN_SNAP = 1e-6;   // [C85] stun left within this of 0 counts as over (fl
 
 const EPS = 1e-6;
 const NONE = -1;          // empty spatial hash cell / list end
-const WHIFF = -2;         // MONSTER_ATTACK.b: the strike hit nothing
+// WHIFF (MONSTER_ATTACK.b: the strike hit nothing) comes from monsterSig.js ([C113 round 2]: shared with monsterRanged.js)
 const SLIDE_EPS = 0.05;   // slideRound: |sin| of the angle off "right behind" below this = no side (slot order picks one)
 const NO_RING = -1;       // monster.ringS: no place on the ring round the building
 const HALF_PI = Math.PI / 2;
@@ -110,6 +113,8 @@ function resetHunt(m) {
   m.leapSX = 0; m.leapSZ = 0; m.leapEX = 0; m.leapEZ = 0; m.leapT = 0;
   m.holdT = 0; m.biteT = 0; m.pinHp = 0; m.holdYaw = 0; m.holdDist = 0;   // [C109]
   m.scale = 1; m.leapScale = 1; m.atkNorm = 1;   // [C115]
+  m.sig = 0; m.sigT = 0; m.sigCool = 0; m.sigHp = 0; m.sigTarget = -1;   // [C112]
+  m.sigX = 0; m.sigZ = 0; m.sigVX = 0; m.sigVZ = 0; m.sigLen = 0; m.sigHits = 0; m.sigCrash = false;
 }
 
 function createMonster(slot, maxAttacks = 1) {
@@ -174,6 +179,17 @@ function createMonster(slot, maxAttacks = 1) {
     scale: 1,               // its height / the type's data height: radius, height, bite reach, leap radius / arc height
     leapScale: 1,           // the leap's distance window (minRange / maxRange) x this (scale ^ waves.scale.leapTravelExp)
     atkNorm: 1,             // its attacks' damage x this on top of dmgMul (the wave's bite / the type's bite)
+    // [C112] signature move (type.sig; see "Signature moves"; 0 / rest whenever signatures are off)
+    sig: 0,                 // SIG phase: body move (ATTACK, atk -1) or the twin heads' second head
+    sigT: 0,                // s left of the phase (burrow under: s left before it warns anyway)
+    sigCool: 0,             // s until the signature may start again
+    sigHp: 0,               // dive: its HP at the last dive / spawn; pull: its HP when it caught the mech
+    sigTarget: -1,          // mech of the move (roll / burrow target, the caught / aimed mech, the second head's)
+    sigX: 0, sigZ: 0,       // roll: end of the lane; burrow / dive: warn point; pull: the tentacles' tip
+    sigVX: 0, sigVZ: 0,     // roll: velocity; pull: the tip's velocity
+    sigLen: 0,              // pull: m left of the tentacles' flight
+    sigHits: 0,             // roll: bit mask of the mechs already hit
+    sigCrash: false,        // roll: the lane ends at an obstacle
   };
 }
 
@@ -203,6 +219,7 @@ export function createMonsterPool(world, rules) {
     maxRadius,
     grid: { cell, cols, origin: -half, head: new Int16Array(cols * cols).fill(NONE), next: new Int16Array(capacity) },
     mechFlow: createMechFlow(world, rules, world.arena.mechSpawns.length),   // paths to the mechs (mechFlow.js)
+    fx: createRangedFx(world, rules),   // [C113] ranged signatures' zones and flyers (monsterRanged.js); null without their data
   };
 }
 
@@ -229,8 +246,11 @@ export function scaleMonster(sim, slot, scale, leapScale, atkNorm) {
   m.damage *= atkNorm;
 }
 
-/** [C115] Edge-to-edge distance window of attack a for monster m: bite / ranged reach x scale / 1, a leap's x leapScale */
-const reachScale = (m, a) => (a.hunt === HUNT_ATTACK.LEAP ? m.leapScale : a.ranged ? 1 : m.scale);
+/**
+ * [C115] Edge-to-edge distance window of attack a for monster m: bite / ranged reach x scale / 1, a leap's x leapScale.
+ * [C113] a ranged signature with scaled (the roar's short cone) x scale as a bite
+ */
+const reachScale = (m, a) => (a.hunt === HUNT_ATTACK.LEAP ? m.leapScale : a.ranged && !a.scaled ? 1 : m.scale);
 
 export function resetMonsterPool(pool) {
   for (let i = 0; i < pool.list.length; i++) {
@@ -245,6 +265,7 @@ export function resetMonsterPool(pool) {
   pool.nextId = 1;
   pool.active = 0;
   resetMechFlow(pool.mechFlow);
+  resetRangedFx(pool.fx);   // [C113]
 }
 
 /**
@@ -285,6 +306,7 @@ export function spawnMonster(sim, typeIndex, tierIndex, x, z, yaw, portal, hpMul
   const atks = t.attacks ?? [];
   for (let k = 0; k < atks.length && k < m.cool.length; k++) m.cool[k] = atks[k].firstCooldown ?? 0;
   m.side = (slot & 1) === 0 ? 1 : -1;
+  sigSpawn(m, t);   // [C112] (types with a signature only: its first cooldown, the dive's HP mark)
   pool.active++;
   const d = sim.defense;
   d.alive++;
@@ -324,6 +346,8 @@ export function stepMonsters(sim, dt) {
   buildGrid(pool);
   stepMechFlow(sim);   // at most one mech field rebuilt per tick
   if (sim.world.defense.pin) stepPinProtect(sim, dt);   // [C109] Monster Hunter: protection after standing up
+  if (sim.world.defense.sigOn) stepPulled(sim);         // [C112] a pulled mech whose monster let go is free
+  if (sim.world.defense.sigOn) stepRangedFx(sim, dt);   // [C113] mech statuses, zones, flyers (before the monsters strike)
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
     if (!m.active) continue;
@@ -335,7 +359,9 @@ export function stepMonsters(sim, dt) {
       continue;
     }
     // [C85] EMP stun (auxWeapons.js): stands, no think / strike until it runs out. [C107] a leap is not stopped (it lands)
-    if (m.stun > 0 && m.state !== MONSTER_STATE.LEAP) {
+    // [C112] a signature move: hidden / rolling it ignores the stun, a pull ends (sigStunned)
+    if (m.stun > 0 && m.state !== MONSTER_STATE.LEAP && !(m.sig !== SIG.NONE && sigStunned(sim, m))) {
+      if (beaming(sim, m)) stopBeam(sim, m);   // [C113 round 2] a stun ends the beam (BEAM_OFF), it recovers after
       m.stun -= dt;
       if (m.stun <= STUN_SNAP) m.stun = 0;
       continue;
@@ -1136,17 +1162,27 @@ function stepHunter(sim, m, t, dt) {
     if (cool[k] > 0) { cool[k] -= dt; if (cool[k] <= TIMER_SNAP) cool[k] = 0; }
   }
   if (m.dodgeCool > 0) { m.dodgeCool -= dt; if (m.dodgeCool <= TIMER_SNAP) m.dodgeCool = 0; }
+  // [C112] signature in use (data enabled / the dev switch); off = false: everything below as before C112
+  const sigOn = sim.world.defense.sigOn && sigActive(sim.world.defense, t);
+  if (sigOn) sigCooldown(m, dt);
   if (m.target >= 0 && !sim.mechs[m.target].alive) { m.target = TARGET_CORE; m.direct = false; m.sight = false; }
   m.thinkTimer -= dt;
   if (m.thinkTimer <= 0) {
     m.thinkTimer += R.thinkSeconds;
     thinkHunt(sim, m, t);
-    if (m.state === MONSTER_STATE.WALK && m.dodgeT <= 0) {
+    if (m.state === MONSTER_STATE.WALK && m.dodgeT <= 0 && !(sigOn && sigThink(sim, m, t))) {
       // hit: maybe a dodge first; else an attack; else maybe a dodge by chance (near its mech)
       if (!(m.dodgeWant && rollDodge(sim, m, t, true)) && !chooseAttack(sim, m, t)) rollDodge(sim, m, t, false);
     }
     m.dodgeWant = false;
   }
+  if (sigBody(m)) {   // [C112] the body's signature move instead of its state's step
+    stepSignature(sim, m, t, dt);
+    m.anchor = m.alive && m.state !== MONSTER_STATE.WALK;
+    if (m.alive && !sigHidden(m) && m.sig !== SIG.ROLL && m.sig !== SIG.DIVE_SINK) collide(sim, m, t);
+    return;
+  }
+  if (sigOn && t.sig.kind === SIG_KIND.TWIN_HEADS) stepHeads(sim, m, t, dt);   // [C112] the second head (any state)
   switch (m.state) {
     case MONSTER_STATE.EMERGE:
       stepEmerge(sim, m, t, dt);
@@ -1159,10 +1195,16 @@ function stepHunter(sim, m, t, dt) {
       m.timer -= dt;
       if (m.timer <= 0) huntStrike(sim, m, t);
       break;
-    case MONSTER_STATE.ATTACK:
+    case MONSTER_STATE.ATTACK: {
+      const at = huntAtk(sim.world.defense, t.attacks[m.atk]);   // [C113] off: the attack itself
+      if (at.rsig && at.rsig.kind === RSIG.BEAM && at !== t.attacks[m.atk]) stepBeam(sim, m, at, dt);   // [C113] the beam fires
       m.timer -= dt;
-      if (m.timer <= 0) { m.state = MONSTER_STATE.RECOVER; m.timer = t.attacks[m.atk].recover; }
+      if (m.timer <= 0) {
+        if (at.rsig && at.rsig.kind === RSIG.BEAM && at !== t.attacks[m.atk]) endBeam(sim, m);
+        m.state = MONSTER_STATE.RECOVER; m.timer = at.recover;
+      }
       break;
+    }
     case MONSTER_STATE.LEAP:
       stepLeap(sim, m, t, dt);
       break;
@@ -1186,15 +1228,15 @@ function edgeTo(sim, m, o) {
 }
 
 /** Attack k of type t may start now at the gap `edge`: cooldown over, inside its window, ranged only with a line of sight */
-function attackReady(m, t, k, edge) {
-  const a = t.attacks[k];
+function attackReady(m, t, k, edge, def) {
+  const a = def ? huntAtk(def, t.attacks[k]) : t.attacks[k];   // [C113] a ranged signature's window / weight; over = no sight
   const s = reachScale(m, a);   // [C115] its window by its size
-  return m.cool[k] <= 0 && a.weight > 0 && edge >= a.minRange * s && edge <= a.maxRange * s && (!a.ranged || m.sight);
+  return m.cool[k] <= 0 && a.weight > 0 && edge >= a.minRange * s && edge <= a.maxRange * s && (!a.ranged || m.sight || a.over === true);
 }
 
 /** Any attack ready at the gap `edge` (the monster waits for a cooldown otherwise: it circles) */
-function anyReady(m, t, edge) {
-  for (let k = 0; k < t.attacks.length; k++) if (attackReady(m, t, k, edge)) return true;
+function anyReady(m, t, edge, def) {
+  for (let k = 0; k < t.attacks.length; k++) if (attackReady(m, t, k, edge, def)) return true;
   return false;
 }
 
@@ -1206,22 +1248,26 @@ function chooseAttack(sim, m, t) {
   const edge = edgeTo(sim, m, o);
   const list = t.attacks;
   let total = 0;
-  for (let k = 0; k < list.length; k++) if (attackReady(m, t, k, edge)) total += list[k].weight;
+  const def = sim.world.defense;   // [C113] a ranged signature in use: its window, sight rule and weight
+  for (let k = 0; k < list.length; k++) if (attackReady(m, t, k, edge, def)) total += huntAtk(def, list[k]).weight;
+  const sw = t.sig ? sigWeight(sim, m, t, o, edge) : 0;   // [C112] the signature as one more pick (0 = off / not ready)
+  total += sw;
   if (!(total > 0)) return false;
   let roll = sim.rng.next() * total;
   let pick = -1;
   for (let k = 0; k < list.length; k++) {
-    if (!attackReady(m, t, k, edge)) continue;
+    if (!attackReady(m, t, k, edge, def)) continue;
     pick = k;
-    roll -= list[k].weight;
+    roll -= huntAtk(def, list[k]).weight;
     if (roll < 0) break;
   }
+  if (sw > 0 && (roll >= 0 || pick < 0)) { startSignature(sim, m, t, o); return true; }   // [C112] the last share of the roll
   startHuntWindup(sim, m, t, pick);
   return true;
 }
 
 function startHuntWindup(sim, m, t, k) {
-  const at = t.attacks[k];
+  const at = huntAtk(sim.world.defense, t.attacks[k]);   // [C113] a ranged signature's own wind-up (the beam's charge)
   m.state = MONSTER_STATE.WINDUP;
   m.timer = at.windup;
   m.atk = k;
@@ -1233,12 +1279,13 @@ function startHuntWindup(sim, m, t, k) {
 
 /** The end of the wind-up: the attack's cooldown starts; bite / projectile ('attack' pose), or the leap's take-off */
 function huntStrike(sim, m, t) {
-  const at = t.attacks[m.atk];
+  const at = huntAtk(sim.world.defense, t.attacks[m.atk]);   // [C113] off: the attack itself
   m.cool[m.atk] = at.cooldown;
   if (at.hunt === HUNT_ATTACK.LEAP) { takeOff(sim, m, t, at); return; }
   m.state = MONSTER_STATE.ATTACK;
   m.timer = sim.rules.defense.strikeSeconds;
   const damage = at.damage * m.dmgMul * m.atkNorm;   // [C115] atkNorm: the wave's strength (1 without waves.scale)
+  if (at !== t.attacks[m.atk]) { m.timer = rangedStrike(sim, m, t, at, damage); return; }   // [C113] the ranged signature
   if (at.ranged) {
     const e = fire(sim, m, t, at, damage);
     if (e) e.d = m.atk;   // C112 hook: which ranged attack (its data effect)
@@ -1273,8 +1320,8 @@ function bite(sim, m, at, damage) {
  * A bite / landing reached mech o (res = damageMechByMonster's result, not NONE): MONSTER_ATTACK with the C108 hook bits
  * in v (HUNT_HOOK). Block C108 adds the knock-down roll here (pin, not MELEE, not SHIELD). Returns the bits.
  */
-function huntHit(sim, m, at, o, res, damage, hx, hy, hz) {
-  let bits = hookBits(sim, o, at, res);
+function huntHit(sim, m, at, o, res, damage, hx, hy, hz, extra = 0) {
+  let bits = hookBits(sim, o, at, res) | extra;   // [C112] extra: HUNT_HOOK_HEAD2 (the second head)
   const e = sim.events.push(EV.MONSTER_ATTACK, m.slot, o.index, res === MONSTER_HIT.HIT ? damage : 0, hx, hy, hz);
   if (e) {
     e.d = res >= 0 ? res : -1; e.u = m.id; e.v = bits;
@@ -1499,7 +1546,7 @@ function walkHunter(sim, m, t, dt) {
   const edge = d - m.radius - sim.rules.mech.radius;
   let speed = m.speed;
   const circle = g ? g.circleRange * m.scale : 0;   // [C115 review] x its size: a big one circles outside its bite window
-  if (g && d > EPS && edge <= circle + H.circleBand && !anyReady(m, t, edge)) {
+  if (g && d > EPS && edge <= circle + H.circleBand && !anyReady(m, t, edge, sim.world.defense)) {
     const rx = -ox / d, rz = -oz / d;                     // from the mech out to the monster
     const tx = -rz * m.side, tz = rx * m.side;            // round it
     const err = circle > EPS ? (edge - circle) / circle : 0;
@@ -1707,6 +1754,8 @@ function canPin(sim, m, o) {
 /** Knocks mech o down under monster m (attack `at`): see the section comment */
 function pinMech(sim, m, o, at) {
   const P = sim.world.defense.pin;
+  if (sigBody(m)) endSig(sim, m, SIG_END.PINNED);   // [C112] a roll / burst / pull bite that knocked it down ends there
+  if (o.pulledBy >= 0) o.pulledBy = -1;             // [C112] (never: the pull lets go before its bite)
   if (o.actMove !== ACT_MOVE.NONE) stopActive(o);   // a charge / hop on the ground ends
   o.speed = 0; o.strafeSpeed = 0; o.sprinting = false;
   o.downed = DOWNED_START;
@@ -1843,6 +1892,692 @@ function stepPinProtect(sim, dt) {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ [C112] Signature moves
+
+/**
+ * [C112] Monster Hunter signature moves (data monsters.<id>.signature, defenseWorld.js prepareSignature; docs/monster-hunter/
+ * GUIDE.md "Podpisy", docs/notes/c112-hunter-signatures.md). Used only when sigActive (signature.enabled, or the dev switch
+ * forceHuntSignatures): otherwise m.sig stays 0 and nothing here runs - no rng, no state, the hashes as before C112.
+ *   roll      (cragback) - curls (ROLL_CURL, aims where its mech will be), rolls a precomputed straight lane (ROLL: never
+ *               through an obstacle - a crash there, ROLL_CRASH helpless; kept on the island and in the arena), bowls over
+ *               mechs beside the lane (atkSide: damage + a side throw) and ends on its target (atk: may knock down);
+ *               while a ball only its weak spots (crystals) take full damage (bodyShare otherwise); ROLL_UNCURL -> walk
+ *   burrow    (burrower) - only from land: digs in (BURROW_DIG), follows its mech underground (BURROW_UNDER, hidden:
+ *               no hits, no collisions, kept on the island), stops and warns (BURROW_WARN: the circle of its burst at a
+ *               fixed point - step out of it), bursts out there (an area strike as a leap's landing, MONSTER_LAND b -1;
+ *               BURROW_SURFACE) -> recover
+ *   dive      (abyssal) - after losing hpShare x maxHp since its last dive / spawn (no rng): runs out into the water
+ *               (DIVE_RUN), sinks (DIVE_SINK), swims under (DIVE_UNDER) to a point in the shallows behind the mechs' backs
+ *               (at least diveMinMove x its size away), warns there (DIVE_WARN) and rises as a wave's monster (EMERGE)
+ *   pull      (beakmaw) - aims (PULL_AIM, needs a line of sight), shoots its tentacles along the aim fixed at the aim's end
+ *               (PULL_SHOT: step aside / a raised shield stops them), drags the caught mech (PULL_DRAG: mech.pulledBy -
+ *               no walking, it may shoot) to its beak and bites it (PULL_BITE: atk, may knock down). Broken by breakShare
+ *               x maxHp lost meanwhile, maxDragSeconds, its death
+ *   twinHeads (twinmaw) - a second head with its own cooldown bites another mech in reach and arc while the body walks /
+ *               bites / holds (HEADS_WIND -> HEADS_BITE; MONSTER_ATTACK v has HUNT_HOOK.HEAD2)
+ * During the body moves (m.sig 1..PULL_BITE) the monster is in state ATTACK with atk -1 (no attack of attacks[]); the
+ * twin heads' phases leave the state alone. Ranges x m.scale (its size), speeds and times as in the data.
+ */
+// [C112 round 3] SIG, SIG_END, HUNT_HOOK_HEAD2, sigActive, sigHidden, sigBody live in the import-free monsterSig.js
+// (lock.js / AimAssist / bots import them from there: no cycle); re-exported here for the older importers
+export { SIG, SIG_BODY_LAST, SIG_END, HUNT_HOOK_HEAD2, sigActive, sigHidden, sigBody, hiddenForTargets } from './monsterSig.js';
+
+const sigPt = { x: 0, z: 0 };   // scratch: a point being planned / clamped
+const SIG_HIT_BITS = 31;        // roll: mechs the int32 hit mask m.sigHits can mark (indices 0..30; a later one is not hit)
+
+/**
+ * [C112] The dev switch (dev/arena.html?signatures=1, window.steelMenCrew): every type's signature on (on = true) or only
+ * the data's enabled ones (false). Host only - the clients follow the snapshot. The monsters alive get their first cooldowns.
+ */
+export function forceHuntSignatures(sim, on) {
+  const def = sim.world.defense;
+  if (!def || !def.hunter) return false;
+  if (on !== true && sim.monsters) {   // [C113 round 2] a beam firing now ends before its signature turns off (BEAM_OFF)
+    const ml = sim.monsters.list;
+    for (let i = 0; i < ml.length; i++) if (beaming(sim, ml[i])) stopBeam(sim, ml[i]);
+  }
+  def.sigForce = on === true;
+  def.sigOn = def.sigForce || anySigEnabled(def.types);   // [C113] + the ranged signatures
+  if (!def.sigOn && sim.monsters) {   // [C113] all off: their zones / flyers go, the mechs' statuses end (nothing steps them now)
+    resetRangedFx(sim.monsters.fx);
+    for (let i = 0; i < sim.mechs.length; i++) clearMechStatus(sim.mechs[i]);
+  }
+  const list = sim.monsters ? sim.monsters.list : [];
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    const t = def.types[m.type];
+    if (!m.alive || !t.sig) continue;
+    if (!sigActive(def, t)) { if (m.sig !== SIG.NONE) endSig(sim, m, SIG_END.RESET); continue; }
+    if (m.sig === SIG.NONE) { m.sigCool = t.sig.firstCooldown; m.sigHp = m.hp; }
+  }
+  return def.sigOn;
+}
+
+/** [C113 round 2] Is monster m firing its beam signature now (ATTACK of a beam rsig while the signatures are on)? */
+function beaming(sim, m) {
+  const def = sim.world.defense;
+  if (!def.sigOn || !m.alive || m.state !== MONSTER_STATE.ATTACK || m.atk < 0) return false;
+  const at = def.types[m.type].attacks[m.atk];
+  const g = at ? at.rsig : null;
+  return !!g && g.kind === RSIG.BEAM && huntAtk(def, at) !== at;
+}
+
+/** [C113 round 2] The beam of m stops early (stun, the switch off): BEAM_OFF, then its recovery */
+function stopBeam(sim, m) {
+  const def = sim.world.defense;
+  endBeam(sim, m);
+  m.state = MONSTER_STATE.RECOVER;
+  m.timer = huntAtk(def, def.types[m.type].attacks[m.atk]).recover;
+}
+
+/** [C112] Spawn: the signature's first cooldown, the dive's HP mark (spawnMonster) */
+function sigSpawn(m, t) {
+  if (!t.sig) return;
+  m.sigCool = t.sig.firstCooldown;
+  m.sigHp = m.maxHp;
+}
+
+function sigEvent(sim, m, phase, seconds, mech, x, y, z, v) {
+  const e = sim.events.push(EV.MONSTER_SIG, m.slot, phase, seconds, x, y, z);
+  if (e) { e.d = mech; e.u = m.id; e.v = v; }
+}
+
+/** [C112] Enters body / head phase `phase` for `seconds` (MONSTER_SIG; v = the kind, or `v` when given) */
+function sigPhase(sim, m, t, phase, seconds, x, z, v = -1) {
+  m.sig = phase;
+  m.sigT = seconds;
+  sigEvent(sim, m, phase, seconds, m.sigTarget, x, 0, z, v >= 0 ? v : t.sig.kind);
+}
+
+/**
+ * [C112] Ends the signature move of m (reason SIG_END): a dragged mech is let go, the monster comes up (hidden) and walks
+ * on - or, after a burrow / pull / roll, recovers `recover` s first (0 = straight to walk). Its state is left alone when it
+ * already left ATTACK (pinMech: BITE_HOLD).
+ */
+function endSig(sim, m, reason, recover = 0) {
+  const was = m.sig;
+  if (was === SIG.NONE) return;
+  if (was === SIG.PULL_DRAG) letGo(sim, m);
+  const t = sim.world.defense.types[m.type];
+  m.sig = SIG.NONE; m.sigT = 0;
+  if (was > SIG_BODY_LAST) {   // the second head: the body goes on
+    sigEvent(sim, m, SIG.NONE, 0, m.sigTarget, m.x, m.y, m.z, reason);
+    m.sigTarget = -1;
+    return;
+  }
+  if (m.y < 0 && reason !== SIG_END.KILLED) m.y = 0;   // killed while sinking: fallDying brings it up
+  m.heavy = t.heavy;
+  if (m.state === MONSTER_STATE.ATTACK) {
+    m.atk = -1;
+    if (recover > 0 && m.alive) { m.state = MONSTER_STATE.RECOVER; m.timer = recover; } else { m.state = MONSTER_STATE.WALK; m.timer = 0; }
+  }
+  sigEvent(sim, m, SIG.NONE, 0, m.sigTarget, m.x, m.y, m.z, reason);
+  m.sigTarget = -1;
+}
+
+/** [C112] A dragged mech is free again (its pulledBy back to -1) */
+function letGo(sim, m) {
+  const i = m.sigTarget;
+  if (i < 0 || i >= sim.mechs.length) return;
+  const o = sim.mechs[i];
+  if (o.pulledBy === m.slot) o.pulledBy = -1;
+}
+
+/** [C112] The body starts move `phase` on mech o (state ATTACK, atk -1, the cooldown runs from now) */
+function startSigBody(sim, m, t, o, phase, seconds) {
+  m.state = MONSTER_STATE.ATTACK;
+  m.timer = 0;
+  m.atk = -1;
+  m.strikeTarget = o ? o.index : -1;
+  m.sigTarget = o ? o.index : -1;
+  m.sigCool = t.sig.cooldown;
+  m.sigHits = 0;
+  m.sigCrash = false;
+  m.dodgeT = 0; m.dodgeWant = false;
+  sigPhase(sim, m, t, phase, seconds, m.x, m.z);
+}
+
+/**
+ * [C112] Weight of the signature among the ready attacks at the gap `edge` to mech o (chooseAttack): 0 = not now (off,
+ * cooldown, outside its window, the burrow in the water, the pull without a line of sight, the dive / twin heads: never
+ * picked here)
+ */
+function sigWeight(sim, m, t, o, edge) {
+  const g = t.sig;
+  if (!g || !sim.world.defense.sigOn || !sigActive(sim.world.defense, t) || m.sigCool > 0 || !(g.weight > 0)) return 0;
+  const k = g.kind;
+  if (k !== SIG_KIND.ROLL && k !== SIG_KIND.BURROW && k !== SIG_KIND.PULL) return 0;
+  if (edge < g.minRange * m.scale || edge > g.maxRange * m.scale) return 0;
+  const arena = sim.world.arena;
+  if (k === SIG_KIND.BURROW && insideWater(arena, m.x, m.z)) return 0;
+  if (k === SIG_KIND.PULL) {   // a line of sight from its beak to the mech (the tentacles fly straight)
+    const R = sim.rules.defense;
+    if (castSegment(sim, m.x, m.height * R.muzzleHeightShare, m.z, o.x, o.def.aimY + o.alt, o.z, TEAM.NONE, losHit)) return 0;
+  }
+  return g.weight;
+}
+
+/** [C112] The picked signature starts (chooseAttack) */
+function startSignature(sim, m, t, o) {
+  const g = t.sig;
+  if (g.kind === SIG_KIND.ROLL) startSigBody(sim, m, t, o, SIG.ROLL_CURL, g.curlSeconds);
+  else if (g.kind === SIG_KIND.BURROW) startSigBody(sim, m, t, o, SIG.BURROW_DIG, g.digSeconds);
+  else if (g.kind === SIG_KIND.PULL) startSigBody(sim, m, t, o, SIG.PULL_AIM, g.windup);
+}
+
+/**
+ * [C112] At its think in WALK (before the attack pick): the dive once it lost hpShare x maxHp since the last one (no rng).
+ * True = it started.
+ */
+function sigThink(sim, m, t) {
+  const g = t.sig;
+  if (g.kind !== SIG_KIND.DIVE || m.sigCool > 0 || !sim.world.arena.water || !(m.hp > 0)) return false;
+  if (m.sigHp - m.hp < g.hpShare * m.maxHp - EPS) return false;
+  startSigBody(sim, m, t, m.target >= 0 ? sim.mechs[m.target] : null, SIG.DIVE_RUN, g.maxRunSeconds);
+  return true;
+}
+
+/** [C112] Cooldown of the signature (every tick of a type with one, in use or not: it only counts down) */
+function sigCooldown(m, dt) {
+  if (m.sigCool > 0) { m.sigCool -= dt; if (m.sigCool <= TIMER_SNAP) m.sigCool = 0; }
+}
+
+/** [C112] One tick of the body's signature move (stepHunter, instead of its state's step) */
+function stepSignature(sim, m, t, dt) {
+  const g = t.sig;
+  m.sigT -= dt;
+  const over = m.sigT <= TIMER_SNAP;
+  switch (m.sig) {
+    case SIG.ROLL_CURL: faceSigTarget(sim, m, t, dt); if (over) planRoll(sim, m, t, g); break;
+    case SIG.ROLL: stepRoll(sim, m, t, g, dt); break;
+    case SIG.ROLL_CRASH: if (over) endSig(sim, m, SIG_END.CRASH); break;
+    case SIG.ROLL_UNCURL: if (over) endSig(sim, m, m.sigCrash ? SIG_END.CRASH : SIG_END.DONE); break;
+    case SIG.BURROW_DIG:
+      m.y = -(m.height + sim.rules.defense.hunter.signatures.hideMargin) * (g.digSeconds > 0 ? clamp01(1 - m.sigT / g.digSeconds) : 1);
+      if (over) { m.heavy = false; m.y = hiddenY(sim, m); sigPhase(sim, m, t, SIG.BURROW_UNDER, g.maxUnderSeconds, m.x, m.z); }
+      break;
+    case SIG.BURROW_UNDER: stepUnder(sim, m, t, g, dt, over); break;
+    case SIG.BURROW_WARN: if (over) surface(sim, m, t, g); break;
+    case SIG.BURROW_SURFACE: if (over) endSig(sim, m, SIG_END.DONE, g.recover); break;
+    case SIG.DIVE_RUN: stepDiveRun(sim, m, t, g, dt, over); break;
+    case SIG.DIVE_SINK:
+      m.y = -(m.height + sim.rules.defense.hunter.signatures.hideMargin) * (g.sinkSeconds > 0 ? clamp01(1 - m.sigT / g.sinkSeconds) : 1);
+      if (over) diveUnder(sim, m, t, g);
+      break;
+    case SIG.DIVE_UNDER:
+      if (over) sigPhase(sim, m, t, SIG.DIVE_WARN, g.warnSeconds, m.x, m.z, m.radius);
+      break;
+    case SIG.DIVE_WARN: if (over) diveSurface(sim, m, t); break;
+    case SIG.PULL_AIM: faceSigTarget(sim, m, t, dt); if (over) shootTentacles(sim, m, t, g); break;
+    case SIG.PULL_SHOT: stepTentacles(sim, m, t, g, dt); break;
+    case SIG.PULL_DRAG: stepDrag(sim, m, t, g, dt, over); break;
+    case SIG.PULL_BITE: if (over) endSig(sim, m, SIG_END.DONE, g.recover); break;
+    default: endSig(sim, m, SIG_END.RESET); break;
+  }
+}
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const hiddenY = (sim, m) => -(m.height + sim.rules.defense.hunter.signatures.hideMargin);
+
+/** Turns towards the mech of its move (sigTarget) */
+function faceSigTarget(sim, m, t, dt) {
+  const i = m.sigTarget;
+  if (i < 0) return;
+  const o = sim.mechs[i];
+  const dx = o.x - m.x, dz = o.z - m.z;
+  if (dx * dx + dz * dz > EPS) m.yaw = approachAngle(m.yaw, yawOf(dx, dz), t.turnRate * dt);
+}
+
+/** Where mech o will be in `ahead` s (its velocity of the last tick) -> sigPt */
+function leadPoint(sim, o, ahead) {
+  const k = sim.dt > 0 ? ahead / sim.dt : 0;
+  sigPt.x = o.x + (o.x - o.prevX) * k; sigPt.z = o.z + (o.z - o.prevZ) * k;
+}
+
+/** Keeps sigPt inside the arena square (less the monster's radius) */
+function clampArena(sim, m) {
+  const lim = sim.world.arena.half - m.radius;
+  sigPt.x = sigPt.x < -lim ? -lim : sigPt.x > lim ? lim : sigPt.x;
+  sigPt.z = sigPt.z < -lim ? -lim : sigPt.z > lim ? lim : sigPt.z;
+}
+
+// ---- roll
+
+/**
+ * The lane of the roll (end of ROLL_CURL): from here through where its mech will be (lead s ahead) + overshoot x its size,
+ * at most maxDistance x its size; cut at the deep water edge and the arena square; cut rollStopMargin short of the first
+ * obstacle on the way (every obstacle, grown by its radius; those it already touches ignored) - it crashes there.
+ */
+function planRoll(sim, m, t, g) {
+  const S = sim.rules.defense.hunter.signatures;
+  const o = m.sigTarget >= 0 ? sim.mechs[m.sigTarget] : null;
+  if (o && o.alive) leadPoint(sim, o, g.lead);
+  else { sigPt.x = m.x - Math.sin(m.yaw); sigPt.z = m.z - Math.cos(m.yaw); }
+  let dx = sigPt.x - m.x, dz = sigPt.z - m.z;
+  let d = Math.sqrt(dx * dx + dz * dz);
+  if (d < EPS) { dx = -Math.sin(m.yaw); dz = -Math.cos(m.yaw); d = 1; }
+  const ux = dx / d, uz = dz / d;
+  let len = Math.min((d > 1 ? d : 0) + g.overshoot * m.scale, g.maxDistance * m.scale);
+  // the deep water edge (a circle round the centre): the farthest t along the lane still inside deepRadius - r
+  const w = sim.world.arena.water;
+  if (w) {
+    const lim = w.deepRadius - m.radius;
+    const b = m.x * ux + m.z * uz, c = m.x * m.x + m.z * m.z - lim * lim;
+    const disc = b * b - c;
+    const tOut = disc > 0 ? -b + Math.sqrt(disc) : 0;
+    if (tOut < len) len = tOut > 0 ? tOut : 0;
+  }
+  const lim = sim.world.arena.half - m.radius;   // the arena square
+  if (ux > EPS) len = Math.min(len, (lim - m.x) / ux); else if (ux < -EPS) len = Math.min(len, (-lim - m.x) / ux);
+  if (uz > EPS) len = Math.min(len, (lim - m.z) / uz); else if (uz < -EPS) len = Math.min(len, (-lim - m.z) / uz);
+  if (len < 0) len = 0;
+  // obstacles: the first box on the lane (grown by its radius)
+  const obs = sim.world.arena.obstacles;
+  const r = m.radius;
+  let tMin = 2;
+  for (let i = 0; i < obs.length; i++) {
+    const b = obs[i];
+    const minX = b.minX - r, maxX = b.maxX + r, minZ = b.minZ - r, maxZ = b.maxZ + r;
+    if (m.x >= minX && m.x <= maxX && m.z >= minZ && m.z <= maxZ) continue;
+    const te = segmentBoxEntry(m.x, m.z, ux * len, uz * len, minX, minZ, maxX, maxZ);
+    if (te >= 0 && te < tMin) tMin = te;
+  }
+  m.sigCrash = tMin <= 1;
+  if (m.sigCrash) { len = tMin * len - S.rollStopMargin; if (len < 0) len = 0; }
+  m.sigX = m.x + ux * len; m.sigZ = m.z + uz * len;
+  m.sigVX = ux * g.speed; m.sigVZ = uz * g.speed;
+  m.yaw = yawOf(ux, uz);
+  sigPhase(sim, m, t, SIG.ROLL, g.speed > 0 ? len / g.speed : 0, m.sigX, m.sigZ);
+}
+
+/** Rolling: along the lane; mechs it touches are hit once (beside: atkSide + a side throw; its target: atk, the end) */
+function stepRoll(sim, m, t, g, dt) {
+  const S = sim.rules.defense.hunter.signatures;
+  const H = sim.rules.defense.hunter.attacks;
+  const rx = m.sigX - m.x, rz = m.sigZ - m.z;
+  const left = Math.sqrt(rx * rx + rz * rz);
+  const step = g.speed * dt;
+  if (left <= step || m.sigT <= TIMER_SNAP) { m.x = m.sigX; m.z = m.sigZ; } else { m.x += (rx / left) * step; m.z += (rz / left) * step; }
+  const arena = sim.world.arena;
+  const mechR = sim.rules.mech.radius;
+  const reach = m.radius + mechR + S.rollHitSlack;
+  const v = Math.sqrt(m.sigVX * m.sigVX + m.sigVZ * m.sigVZ);
+  const ux = v > EPS ? m.sigVX / v : -Math.sin(m.yaw), uz = v > EPS ? m.sigVZ / v : -Math.cos(m.yaw);
+  const mechs = sim.mechs;
+  const damage = g.atk.damage * m.dmgMul * m.atkNorm;
+  const kStep = sim.world.act ? sim.world.act.stepHeight : H.knockStepHeight;
+  for (let i = 0; i < mechs.length; i++) {
+    const o = mechs[i];
+    if (!o.alive || i >= SIG_HIT_BITS || (m.sigHits & (1 << i)) !== 0) continue;
+    const dx = o.x - m.x, dz = o.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d > reach || feetOf(arena, o) > H.leapAirTolerance) continue;
+    m.sigHits |= 1 << i;
+    const target = i === m.sigTarget;
+    const at = target ? g.atk : g.atkSide;
+    const nx = d > EPS ? dx / d : ux, nz = d > EPS ? dz / d : uz;
+    const hx = o.x - nx * mechR, hz = o.z - nz * mechR, hy = H.landHitHeight;
+    const res = damageMechByMonster(sim, o, damage, at.shieldDrain, m.slot, m.x, m.z, hx, hy, hz);
+    if (res === MONSTER_HIT.NONE) continue;
+    huntHit(sim, m, at, o, res, damage, hx, hy, hz);
+    if (m.sig !== SIG.ROLL) return;   // it knocked its target down (pinMech: BITE_HOLD, the roll is over)
+    if (res !== MONSTER_HIT.EVADED && o.alive && !(o.protect > 0) && at.knockback > 0) {
+      // the target along the lane, a mech beside it off to its side
+      let kx = ux, kz = uz;
+      if (!target) { const side = (ux * dz - uz * dx) > 0 ? 1 : -1; kx = uz * side; kz = -ux * side; }
+      throwMech(sim, o, kx, kz, at.knockback * m.scale * (res >= 0 ? H.blockedKnockShare : 1), kStep, H.knockStep);
+    }
+    if (target) { sigPhase(sim, m, t, SIG.ROLL_UNCURL, g.uncurlSeconds, m.x, m.z); return; }
+  }
+  if (m.x !== m.sigX || m.z !== m.sigZ) return;
+  if (m.sigCrash) sigPhase(sim, m, t, SIG.ROLL_CRASH, g.crashSeconds, m.x, m.z);
+  else sigPhase(sim, m, t, SIG.ROLL_UNCURL, g.uncurlSeconds, m.x, m.z);
+}
+
+// ---- burrow
+
+/** Underground: after its mech (kept on the island) at underSpeed; at it (arriveDistance) or after maxUnderSeconds it warns */
+function stepUnder(sim, m, t, g, dt, over) {
+  const S = sim.rules.defense.hunter.signatures;
+  const o = m.sigTarget >= 0 ? sim.mechs[m.sigTarget] : null;
+  if (o && o.alive) {
+    sigPt.x = o.x; sigPt.z = o.z;
+    const arena = sim.world.arena;
+    if (arena.water) clampToRadius(sigPt, arena.water.shoreRadius - m.radius);
+    clampArena(sim, m);
+    const dx = sigPt.x - m.x, dz = sigPt.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    const step = g.underSpeed * dt;
+    if (d > step) { m.x += (dx / d) * step; m.z += (dz / d) * step; m.yaw = yawOf(dx, dz); } else { m.x = sigPt.x; m.z = sigPt.z; }
+    if (d > S.arriveDistance + step && !over) return;
+  } else if (!over) return;
+  m.sigX = m.x; m.sigZ = m.z;
+  sigPhase(sim, m, t, SIG.BURROW_WARN, g.warnSeconds, m.x, m.z, g.atk.radius * m.scale);
+}
+
+/**
+ * The burst out of the ground at its warn circle: every living mech on the ground within radius x its size (+ mech radius)
+ * takes damage x (1 - falloff x distance share) and is thrown knockback x the same share away (as a leap's landing; may
+ * knock down). MONSTER_LAND (b = -1), one MONSTER_ATTACK per mech reached.
+ */
+function surface(sim, m, t, g) {
+  const H = sim.rules.defense.hunter.attacks;
+  const arena = sim.world.arena;
+  const at = g.atk;
+  const mechR = sim.rules.mech.radius;
+  m.y = 0;
+  m.heavy = t.heavy;
+  sigPhase(sim, m, t, SIG.BURROW_SURFACE, g.surfaceSeconds, m.x, m.z);
+  const damage = at.damage * m.dmgMul * m.atkNorm;
+  const radius = at.radius * m.scale;
+  const reach = radius + mechR;
+  const step = sim.world.act ? sim.world.act.stepHeight : H.knockStepHeight;
+  const e = sim.events.push(EV.MONSTER_LAND, m.slot, -1, radius, m.x, 0, m.z);
+  if (e) { e.u = m.id; e.v = insideWater(arena, m.x, m.z) ? 1 : 0; e.d = 0; }
+  const mechs = sim.mechs;
+  let hits = 0;
+  for (let i = 0; i < mechs.length; i++) {
+    const o = mechs[i];
+    if (!o.alive) continue;
+    const dx = o.x - m.x, dz = o.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d > reach || feetOf(arena, o) > H.leapAirTolerance) continue;
+    const k = 1 - at.falloff * (reach > EPS ? d / reach : 0);
+    const ux = d > EPS ? dx / d : -Math.sin(m.yaw), uz = d > EPS ? dz / d : -Math.cos(m.yaw);
+    const hx = o.x - ux * mechR, hz = o.z - uz * mechR, hy = H.landHitHeight;
+    const res = damageMechByMonster(sim, o, damage * k, at.shieldDrain, m.slot, m.x, m.z, hx, hy, hz);
+    if (res === MONSTER_HIT.NONE) continue;
+    hits++;
+    huntHit(sim, m, at, o, res, damage * k, hx, hy, hz);
+    if (res === MONSTER_HIT.EVADED || !o.alive || o.protect > 0 || !(at.knockback > 0) || o.pinnedBy === m.slot) continue;
+    throwMech(sim, o, ux, uz, at.knockback * k * (res >= 0 ? H.blockedKnockShare : 1), step, H.knockStep);
+  }
+  if (e) e.d = hits;
+}
+
+// ---- dive
+
+/** Runs straight out from the centre into the deep water (C112 review: not the shallows); there (or after maxRunSeconds) it sinks */
+function stepDiveRun(sim, m, t, g, dt, over) {
+  const arena = sim.world.arena;
+  if (inDeepWater(arena, m.x, m.z) || over) {
+    m.sigX = m.x; m.sigZ = m.z;
+    sigPhase(sim, m, t, SIG.DIVE_SINK, g.sinkSeconds, m.x, m.z);
+    return;
+  }
+  const d = Math.sqrt(m.x * m.x + m.z * m.z);
+  const ux = d > EPS ? m.x / d : -Math.sin(m.yaw), uz = d > EPS ? m.z / d : -Math.cos(m.yaw);
+  const step = g.runSpeed * dt;
+  m.x += ux * step; m.z += uz * step;
+  m.yaw = approachAngle(m.yaw, yawOf(ux, uz), t.turnRate * dt);
+  sigPt.x = m.x; sigPt.z = m.z;
+  clampArena(sim, m);
+  if (sigPt.x !== m.x || sigPt.z !== m.z) { m.x = sigPt.x; m.z = sigPt.z; m.sigT = 0; }   // the arena edge: sinks next tick
+}
+
+const DIVE_POINTS = 16;   // candidate surfacing points round the island (every 22.5 deg)
+
+/**
+ * Under the sea: picks where it comes up - one of DIVE_POINTS points on the circle shoreRadius + (deepRadius - shoreRadius)
+ * x shoreShare, at least diveMinMove x its size from where it dived, the one most behind the living mechs' backs (sum of
+ * dot(mech facing, direction mech -> point), the lowest; first one on a tie) - and goes there hidden.
+ */
+function diveUnder(sim, m, t, g) {
+  const S = sim.rules.defense.hunter.signatures;
+  const w = sim.world.arena.water;
+  m.heavy = false;
+  m.y = hiddenY(sim, m);
+  const rad = w ? w.shoreRadius + (w.deepRadius - w.shoreRadius) * g.shoreShare : Math.sqrt(m.x * m.x + m.z * m.z);
+  const minMove = S.diveMinMove * m.scale;
+  const mechs = sim.mechs;
+  let best = -1, bestScore = Infinity, far = -1, farD = -1;
+  for (let k = 0; k < DIVE_POINTS; k++) {
+    const a = (k * 2 * Math.PI) / DIVE_POINTS;
+    sigPt.x = Math.sin(a) * rad; sigPt.z = Math.cos(a) * rad;
+    clampArena(sim, m);
+    const mx = sigPt.x - m.sigX, mz = sigPt.z - m.sigZ;
+    const md = Math.sqrt(mx * mx + mz * mz);
+    if (md > farD) { farD = md; far = k; }
+    if (md < minMove) continue;
+    let score = 0;
+    for (let i = 0; i < mechs.length; i++) {
+      const o = mechs[i];
+      if (!o.alive) continue;
+      const fy = o.legYaw + o.twist;
+      const dx = sigPt.x - o.x, dz = sigPt.z - o.z;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d > EPS) score += (-Math.sin(fy) * dx - Math.cos(fy) * dz) / d;
+    }
+    if (score < bestScore - EPS) { bestScore = score; best = k; }
+  }
+  const k = best >= 0 ? best : far;
+  const a = (k * 2 * Math.PI) / DIVE_POINTS;
+  sigPt.x = Math.sin(a) * rad; sigPt.z = Math.cos(a) * rad;
+  clampArena(sim, m);
+  m.x = m.prevX = sigPt.x; m.z = m.prevZ = sigPt.z;
+  if (m.x * m.x + m.z * m.z > EPS) m.yaw = m.prevYaw = yawOf(-m.x, -m.z);   // facing the island
+  sigPhase(sim, m, t, SIG.DIVE_UNDER, g.underSeconds, m.x, m.z);
+}
+
+/** Up out of the sea at its point: the wave monster's rise (EMERGE, def.hunter.emergeSeconds / emergeDepth); HP mark anew */
+function diveSurface(sim, m, t) {
+  const H = sim.world.defense.hunter;
+  m.sigHp = m.hp;
+  endSig(sim, m, SIG_END.DONE);
+  m.heavy = t.heavy;
+  if (H.emergeSeconds > 0) { m.state = MONSTER_STATE.EMERGE; m.timer = H.emergeSeconds; m.y = -H.emergeDepth * m.height; }
+}
+
+// ---- pull
+
+/** Its beak (the tentacles' root): mouthShare of its height up, its radius ahead -> sigPt */
+function beakPoint(m) {
+  sigPt.x = m.x - Math.sin(m.yaw) * m.radius; sigPt.z = m.z - Math.cos(m.yaw) * m.radius;
+}
+
+/**
+ * The end of the aim: the tentacles fly at the mech's place NOW (aim fixed: stepping aside dodges them) at tentacleSpeed,
+ * up to maxRange x its size + catchRadius past its beak. sigX / sigZ = the tip, sigVX / sigVZ = its velocity, sigLen = the
+ * distance left.
+ */
+function shootTentacles(sim, m, t, g) {
+  const o = m.sigTarget >= 0 ? sim.mechs[m.sigTarget] : null;
+  beakPoint(m);
+  let dx = o && o.alive ? o.x - sigPt.x : -Math.sin(m.yaw), dz = o && o.alive ? o.z - sigPt.z : -Math.cos(m.yaw);
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d > EPS) { dx /= d; dz /= d; } else { dx = -Math.sin(m.yaw); dz = -Math.cos(m.yaw); }
+  m.sigX = sigPt.x; m.sigZ = sigPt.z;
+  m.sigVX = dx * g.tentacleSpeed; m.sigVZ = dz * g.tentacleSpeed;
+  m.sigLen = Math.max(d, 0) + g.catchRadius;
+  const maxLen = g.maxRange * m.scale + m.radius + sim.rules.mech.radius + g.catchRadius;
+  if (m.sigLen > maxLen) m.sigLen = maxLen;
+  m.yaw = yawOf(dx, dz);
+  sigPhase(sim, m, t, SIG.PULL_SHOT, g.tentacleSpeed > 0 ? m.sigLen / g.tentacleSpeed : 0,
+    m.sigX + dx * m.sigLen, m.sigZ + dz * m.sigLen);
+}
+
+/**
+ * The tentacles fly: the first living mech on the ground within catchRadius (+ mech radius) of the tip is caught - unless
+ * a raised arm shield covers it from the monster (they bounce off: SIG_END.SHIELD) - and dragged (PULL_DRAG). Nobody
+ * caught by the end of their flight: MISSED (recover).
+ */
+function stepTentacles(sim, m, t, g, dt) {
+  const H = sim.rules.defense.hunter.attacks;
+  const step = g.tentacleSpeed * dt;
+  const s = step < m.sigLen ? step : m.sigLen;
+  const v = g.tentacleSpeed > EPS ? 1 / g.tentacleSpeed : 0;
+  m.sigX += m.sigVX * v * s; m.sigZ += m.sigVZ * v * s;
+  m.sigLen -= s;
+  const mechs = sim.mechs;
+  const arena = sim.world.arena;
+  const reach = g.catchRadius + sim.rules.mech.radius;
+  let best = -1, bestD = reach * reach;
+  for (let i = 0; i < mechs.length; i++) {
+    const o = mechs[i];
+    if (!o.alive || o.protect > 0 || o.downed > 0 || o.pulledBy >= 0 || feetOf(arena, o) > H.leapAirTolerance) continue;
+    const dx = o.x - m.sigX, dz = o.z - m.sigZ;
+    const d2 = dx * dx + dz * dz;
+    if (d2 <= bestD) { bestD = d2; best = i; }
+  }
+  if (best >= 0) {
+    const o = mechs[best];
+    m.sigTarget = best;
+    m.strikeTarget = best;   // [C112 review] caught another mech than aimed at: the client draws PULL_BITE on this one
+    if (raisedShieldCover(sim, o, m.x, m.z) >= 0) { endSig(sim, m, SIG_END.SHIELD, g.recover); return; }
+    if (o.actMove !== ACT_MOVE.NONE) stopActive(o);
+    o.speed = 0; o.strafeSpeed = 0; o.sprinting = false;
+    o.pulledBy = m.slot;
+    m.sigHp = m.hp;
+    sigPhase(sim, m, t, SIG.PULL_DRAG, g.maxDragSeconds, o.x, o.z);
+    return;
+  }
+  if (m.sigLen <= EPS) endSig(sim, m, SIG_END.MISSED, g.recover);
+}
+
+/**
+ * [C112] Drags mech o `dist` m towards (mx, mz) but no closer than `gap` centre to centre (knockMech: out of obstacles,
+ * on the island). Shared with ClientPredictor (it replays the drag of its own mech). Returns the distance left to the gap.
+ */
+export function dragMech(sim, o, mx, mz, gap, dist, step) {
+  const dx = mx - o.x, dz = mz - o.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  const left = d - gap;
+  if (!(left > 0) || d < EPS) return 0;
+  const s = dist < left ? dist : left;
+  knockMech(sim, o, dx / d, dz / d, s, step, true);
+  return left - s;
+}
+
+/** Centre-to-centre distance a pulled mech is dragged to (its beak + holdGap x its size) */
+export function pullGap(sim, m, g) {
+  return m.radius + sim.rules.mech.radius + g.holdGap * m.scale;
+}
+
+/** Dragging: broken by breakShare x maxHp lost, its mech's death / reset, maxDragSeconds; at its beak: the bite */
+function stepDrag(sim, m, t, g, dt, over) {
+  const o = m.sigTarget >= 0 ? sim.mechs[m.sigTarget] : null;
+  if (!o || !o.alive || o.pulledBy !== m.slot) { endSig(sim, m, SIG_END.RESET, g.recover); return; }
+  if (m.sigHp - m.hp >= g.breakShare * m.maxHp - EPS && g.breakShare > 0) { endSig(sim, m, SIG_END.BROKEN, g.recover); return; }
+  if (over) { endSig(sim, m, SIG_END.TIMEOUT, g.recover); return; }
+  faceSigTarget(sim, m, t, dt);
+  const H = sim.rules.defense.hunter.attacks;
+  const step = sim.world.act ? sim.world.act.stepHeight : H.knockStepHeight;
+  const left = dragMech(sim, o, m.x, m.z, pullGap(sim, m, g), g.dragSpeed * dt, step);
+  if (left > sim.rules.defense.hunter.signatures.arriveDistance) return;
+  // at its beak: let go and bite (may knock down)
+  letGo(sim, m);
+  sigPhase(sim, m, t, SIG.PULL_BITE, sim.rules.defense.strikeSeconds, o.x, o.z);
+  const at = g.atk;
+  const damage = at.damage * m.dmgMul * m.atkNorm;
+  const mechR = sim.rules.mech.radius;
+  const dx = o.x - m.x, dz = o.z - m.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  const k = d > EPS ? mechR / d : 0;
+  const hx = o.x - dx * k, hz = o.z - dz * k, hy = feetOf(sim.world.arena, o) + o.def.aimY;
+  const res = damageMechByMonster(sim, o, damage, at.shieldDrain, m.slot, m.x, m.z, hx, hy, hz);
+  if (res !== MONSTER_HIT.NONE) huntHit(sim, m, at, o, res, damage, hx, hy, hz);
+}
+
+// ---- twin heads
+
+/**
+ * The second head (every tick of a twin head type in use, in WALK / WINDUP / ATTACK / RECOVER / BITE_HOLD): ready, it
+ * winds up at the nearest living mech in reach (maxRange x its size + biteReachSlack, edge to edge) and arcDeg in front -
+ * not the one the first head is busy with - and bites it after windup s (HEADS_BITE for strikeSeconds). Its own cooldown.
+ */
+function stepHeads(sim, m, t, dt) {
+  const g = t.sig;
+  if (m.sig === SIG.HEADS_WIND) {
+    m.sigT -= dt;
+    if (m.sigT <= TIMER_SNAP) headBite(sim, m, t, g);
+    return;
+  }
+  if (m.sig === SIG.HEADS_BITE) {
+    m.sigT -= dt;
+    if (m.sigT <= TIMER_SNAP) endSig(sim, m, SIG_END.DONE);
+    return;
+  }
+  const st = m.state;
+  if (m.sigCool > 0 || st === MONSTER_STATE.EMERGE || st === MONSTER_STATE.LEAP || st === MONSTER_STATE.DYING) return;
+  const busy = st === MONSTER_STATE.WALK ? -1 : m.strikeTarget;
+  const pick = headTarget(sim, m, g, busy);
+  if (pick < 0) return;
+  m.sigTarget = pick;
+  m.sigCool = g.cooldown;
+  const o = sim.mechs[pick];
+  sigPhase(sim, m, t, SIG.HEADS_WIND, g.windup, o.x, o.z);
+}
+
+/** The nearest living mech for the second head (in reach and arc, not `busy`), -1 none */
+function headTarget(sim, m, g, busy) {
+  const R = sim.rules.defense;
+  const mechR = sim.rules.mech.radius;
+  const reach = m.radius + mechR + g.atk.maxRange * m.scale + R.hunter.attacks.biteReachSlack;
+  const mechs = sim.mechs;
+  let best = -1, bestD = reach;
+  for (let i = 0; i < mechs.length; i++) {
+    const o = mechs[i];
+    if (!o.alive || i === busy || o.protect > 0 || o.alt > m.height + R.strikeReachUp) continue;
+    const dx = o.x - m.x, dz = o.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d <= bestD && inArc(m, dx, dz, d, g.atk.arcCos)) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+/** The second head bites its mech if it is still in reach and arc (a bite into the air otherwise) */
+function headBite(sim, m, t, g) {
+  const R = sim.rules.defense;
+  const mechR = sim.rules.mech.radius;
+  const at = g.atk;
+  const i = m.sigTarget;
+  const o = i >= 0 ? sim.mechs[i] : null;
+  sigPhase(sim, m, t, SIG.HEADS_BITE, g.strikeSeconds, m.x, m.z);
+  const damage = at.damage * m.dmgMul * m.atkNorm;
+  if (o && o.alive) {
+    const dx = o.x - m.x, dz = o.z - m.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    const reach = m.radius + mechR + at.maxRange * m.scale + R.hunter.attacks.biteReachSlack;
+    if (d <= reach && inArc(m, dx, dz, d, at.arcCos) && !(o.alt > m.height + R.strikeReachUp)) {
+      const k = d > EPS ? mechR / d : 0;
+      const hx = o.x - dx * k, hz = o.z - dz * k, hy = feetOf(sim.world.arena, o) + o.def.aimY;
+      const res = damageMechByMonster(sim, o, damage, at.shieldDrain, m.slot, m.x, m.z, hx, hy, hz);
+      if (res !== MONSTER_HIT.NONE) { huntHit(sim, m, at, o, res, damage, hx, hy, hz, HUNT_HOOK_HEAD2); return; }
+    }
+  }
+  const e = sim.events.push(EV.MONSTER_ATTACK, m.slot, WHIFF, 0,
+    m.x - Math.sin(m.yaw) * m.radius, m.height * R.muzzleHeightShare, m.z - Math.cos(m.yaw) * m.radius);
+  if (e) { e.u = m.id; e.v = HUNT_HOOK_HEAD2; }
+}
+
+// ---- guards
+
+/**
+ * [C112] An EMP stun on a monster in a signature move (stepMonsters): hidden / rolling it is ignored (true = step on);
+ * aiming / shooting / dragging tentacles it ends the pull; the other phases simply wait out the stun (false).
+ */
+function sigStunned(sim, m) {
+  if (sigHidden(m) || m.sig === SIG.ROLL || m.sig === SIG.DIVE_SINK) return true;
+  if (m.sig >= SIG.PULL_AIM && m.sig <= SIG.PULL_DRAG) endSig(sim, m, SIG_END.STUNNED);
+  return false;
+}
+
+/**
+ * [C112] The mechs' side of a pull (every tick while signatures are in use; host only): a pulled mech whose monster no
+ * longer drags it (dead, another phase, another mech) is free at once
+ */
+function stepPulled(sim) {
+  const mechs = sim.mechs;
+  const list = sim.monsters.list;
+  for (let i = 0; i < mechs.length; i++) {
+    const p = mechs[i];
+    if (!(p.pulledBy >= 0)) continue;
+    const m = p.pulledBy < list.length ? list[p.pulledBy] : null;
+    if (m && m.alive && m.sig === SIG.PULL_DRAG && m.sigTarget === i && p.alive) continue;
+    p.pulledBy = -1;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ damage
 
 /**
@@ -1854,6 +2589,13 @@ function stepPinProtect(sim, dt) {
 export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0, structure = -1) {
   const m = sim.monsters.list[slot];
   if (!m.alive || !(amount > 0) || sim.winnerTeam >= 0) return false;
+  if (m.sig !== SIG.NONE) {   // [C112] under the ground / sea: untouchable; a rolling ball: only its weak spots take it all
+    if (sigHidden(m)) return false;
+    if ((m.sig === SIG.ROLL_CURL || m.sig === SIG.ROLL) && (flags & EV_FLAG.WEAK) === 0) {
+      amount *= sim.world.defense.types[m.type].sig.bodyShare;
+      if (!(amount > 0)) return false;
+    }
+  }
   const applied = amount < m.hp ? amount : m.hp;
   m.hp -= amount;
   m.hitTick = sim.tick;
@@ -1910,6 +2652,8 @@ function killMonster(sim, m, killer, flags = 0) {
   const t = def.types[m.type];
   const tier = def.tiers[m.tier];
   if (m.state === MONSTER_STATE.BITE_HOLD) releasePin(sim, m, PIN_RELEASE.KILLED, killer);   // [C109] the held mech stands up
+  if (m.sig !== SIG.NONE) endSig(sim, m, SIG_END.KILLED);   // [C112] a dragged mech is free
+  if (beaming(sim, m)) endBeam(sim, m);   // [C113 round 2] the beam goes out with it
   m.alive = false;
   m.hp = 0;
   m.heavy = t.heavy;   // [C107] a leap clears it high in the air (stepLeap): back to its type's
@@ -1947,6 +2691,7 @@ function killMonster(sim, m, killer, flags = 0) {
  * the building, or the world (IMPACT).
  */
 export function monsterProjectileHit(sim, p, hit) {
+  if (p.rfx > 0 && rangedProjectileHit(sim, p, hit)) return;   // [C113] a ranged signature's effect (off: p.rfx is 0)
   if (hit.surface === SURFACE.MECH) {
     // C83: its damage kind; evasion / deflection were rolled by ArenaSim.onProjectileHit (avoid = false)
     damageMechByMonster(sim, sim.mechs[hit.index], p.damage, p.drain, -1, p.sx, p.sz, hit.x, hit.y, hit.z, hit.zone, p.dmgKind, false);

@@ -292,6 +292,23 @@ export const ARENA_CSS = `
 .smc-def-pin-line { position: absolute; left: 50%; top: min(max(36%, calc(env(safe-area-inset-top) + 286px * var(--smc-hud-t))), calc(100% - 48px * var(--smc-hud-t)));
   transform: translateX(-50%); padding: 3px 12px; white-space: nowrap; font-size: 14px; letter-spacing: 0.06em;
   text-transform: uppercase; background: rgba(28, 31, 34, 0.7); color: #ffb08c; scale: var(--smc-hud-t); transform-origin: 0 0; }
+/* [C112] signature warning over the sight ("Under you!" / "Tentacles!"; HudDefense.updateSig blinks it) */
+.smc-def-sig { position: absolute; left: 50%; top: min(max(30%, calc(env(safe-area-inset-top) + 240px * var(--smc-hud-t))), calc(100% - 96px * var(--smc-hud-t)));
+  transform: translateX(-50%); padding: 4px 16px; white-space: nowrap; font-size: 20px; font-weight: bold; letter-spacing: 0.1em;
+  text-transform: uppercase; background: rgba(60, 18, 8, 0.72); color: #ff8a20; border: 1px solid #ff8a20;
+  scale: var(--smc-hud-t); transform-origin: 0 0; pointer-events: none; }
+/* [C113] ranged signatures: status icons under the sight (slowed / shield locked), white blinding over the whole view,
+   ink blobs on the glass (HudDefense.updateRanged sets their opacity / count) */
+.smc-def-rstat { position: absolute; left: 50%; top: min(max(64%, calc(env(safe-area-inset-top) + 380px * var(--smc-hud-t))), calc(100% - 72px * var(--smc-hud-t)));
+  transform: translateX(-50%); display: flex; gap: 8px; scale: var(--smc-hud-t); transform-origin: 0 0; pointer-events: none; }
+.smc-def-rstat span { padding: 2px 10px; font-size: 14px; font-weight: bold; letter-spacing: 0.08em; white-space: nowrap;
+  text-transform: uppercase; border-radius: 3px; }
+.smc-def-rstat .smc-slow { color: #10220a; background: #9fe06a; }
+.smc-def-rstat .smc-lock { color: #fff2c8; background: #3a5ad8; box-shadow: 0 0 8px rgba(120, 150, 255, 0.8); }
+.smc-def-blind { position: absolute; inset: 0; background: #ffffff; opacity: 0; pointer-events: none; }
+.smc-def-ink { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+.smc-def-ink i { position: absolute; width: 34vmin; height: 26vmin; border-radius: 48% 52% 44% 56%;
+  background: radial-gradient(closest-side, rgba(6, 8, 18, 0.95), rgba(6, 8, 18, 0.8) 70%, rgba(6, 8, 18, 0)); }
 .smc-def-pin-icon { position: absolute; left: 0; top: 0; padding: 1px 6px; font-size: 12px; font-weight: bold;
   letter-spacing: 0.08em; white-space: nowrap; color: #2a0f0a; background: #ff9a80; border-radius: 3px;
   box-shadow: 0 0 8px rgba(255, 122, 96, 0.8); pointer-events: none; animation: smc-def-blink 0.6s steps(2, start) infinite; }

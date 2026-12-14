@@ -41,6 +41,7 @@ import { createBrain } from '../src/ai/MechBrain.js';
 import { Rng } from '../src/sim/Rng.js';
 import { angleDiff, yawOf } from '../src/sim/math.js';
 import { EV } from '../src/sim/events.js';
+import { RZONE, STATUS_STEPS } from '../src/sim/monsterSig.js';   // [C113] zone kinds of the FX part, status steps
 import { portalCount, huntWaveType, huntScale, huntLeapScale } from '../src/sim/defense.js';   // [C24] portals open at wave 1, [C115]
 import { mirrorDefenseLift } from '../src/sim/defenseLift.js';   // [C75] lift of the defenders' bunker
 import { clearCommand } from '../src/sim/mech.js';
@@ -1533,6 +1534,176 @@ function testPinCodec() {
   host.dispose();
 }
 
+const C112_NET_SIG = 15;      // [C112] a signature phase (SIG.PULL_DRAG) on the 5 sig bits
+const C112_NET_ATK = 6;       // the highest attack index the 3 atk bits carry (atk + 1 = 7)
+
+/**
+ * [C112] protocol v27: Monster Hunter signatures without extra bytes - the monster's attack byte = (atk + 1) | sig << 3
+ * (atk -1..6, sig 0..31), the mech's hunt byte = pinnedBy + 1 (held) or 0x80 | pulledBy + 1 (dragged by tentacles).
+ */
+function testSigCodec() {
+  check(NET_QUANT.version >= 27, 'C112: protocol v27+ (signature phase + pulled mech; C113 v28)', `v${NET_QUANT.version}`);
+  const H = data.hunter;
+  const B = { ...data.balance, defense: { ...H, waves: { ...H.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
+  const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
+  const plan = planMatch(B, data.hunterArena, lobby, 'h');
+  if (!plan.ok) { check(false, 'C112: hunter plan', plan.error); return; }
+  const host = new HostSession({ balance: B, arena: data.hunterArena, match: plan.match, rules: ARENA_RULES, createBrain,
+    seed: 'sig-codec', mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
+  for (let i = 0; i < maxTicks && !(sim.defense.alive > 0 && sim.defense.wave >= 1); i++) host.update(host.dt);
+  if (!host.encodeFor('c1')) host.update(host.dt);
+  const me = host.clients.get('c1')?.mechIndex ?? 1;
+  const slot = sim.monsters.list.findIndex((x) => x.alive);
+  const errs = [];
+  const roundTrip = () => {
+    const v = host.encodeFor('c1');
+    const snap = createSnapshot();
+    const r = new PacketReader();
+    return !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.present ? snap.defense : null;
+  };
+  if (slot < 0) errs.push('no monster');
+  else {
+    const hm = sim.monsters.list[slot], o = sim.mechs[me];
+    const saved = { atk: hm.atk, sig: hm.sig };
+    for (const [atk, sig] of [[-1, 0], [C112_NET_ATK, 0], [-1, C112_NET_SIG], [C112_NET_ATK, 31]]) {
+      hm.atk = atk; hm.sig = sig;
+      const d = roundTrip();
+      if (!d) { errs.push('no defense section'); break; }
+      const q = d.monsters[slot];
+      if (q.atk !== atk || q.sig !== sig) errs.push(`atk ${atk}/${q.atk} sig ${sig}/${q.sig}`);
+    }
+    hm.atk = saved.atk; hm.sig = saved.sig;
+    o.pulledBy = slot;
+    const d = roundTrip();
+    if (!d) errs.push('no defense section (pulled)');
+    else {
+      if (d.mech[me].pulledBy !== slot || d.mech[me].pinnedBy !== -1) errs.push(`pulled ${d.mech[me].pulledBy} pinned ${d.mech[me].pinnedBy}`);
+      for (let i = 0; i < sim.mechs.length; i++) if (i !== me && d.mech[i].pulledBy !== -1) errs.push(`mech ${i} pulled`);
+    }
+    o.pulledBy = -1;
+    const d2 = roundTrip();
+    if (d2 && d2.mech[me].pulledBy !== -1) errs.push('pulled after the release');
+    if (d2 && d2.sigForce) errs.push('sigForce without the switch');
+    // [C112 review] the host's dev switch travels in the flag byte (SIG_FORCE), the client's mirror follows it
+    const wd = sim.world.defense;
+    const f0 = wd.sigForce, o0 = wd.sigOn;
+    wd.sigForce = true; wd.sigOn = true;
+    const d3 = roundTrip();
+    if (!d3 || !d3.sigForce) errs.push('sigForce not carried');
+    wd.sigForce = f0; wd.sigOn = o0;
+  }
+  check(errs.length === 0, 'C112: signature phase / attack byte, the pulled mech and the host\'s dev switch round trip (no extra bytes)',
+    errs.join(', ') || 'ok');
+  host.dispose();
+}
+
+// [C113] FX part test values (quantisation: strengths 1/255, times ms, positions 2 cm, radius 25 cm)
+const C113_NET_ZONE = Object.freeze({ k: 3, x: -41.37, z: 12.21, r: 6.75, t: 1.234, dur: 1.8, sx: -10.5, sz: 30.25 });
+const C113_NET_POOL = Object.freeze({ k: 5, x: 7.5, z: -3.25, r: 5, t: 6.5, dur: 8 });
+const C113_NET_FLYER = Object.freeze({ k: 2, x: 3.5, y: 9.25, z: -20.75, hp: 15, maxHp: 30 });
+
+/**
+ * [C113] protocol v28: the FX part of a hunter snapshot (FX_ON = signatures in use) - per mech statuses (slow share and time,
+ * shield lock, blind / ink / sway strength and time), zones (pool slot, kind, place, radius, time left / long, a flying
+ * kind's start) and flyers (pool slot, place, HP share, target) round trip; off = not a byte more (the Hunter / Defense
+ * snapshot sizes stay); on with nothing in it = one status byte per mech + two count bytes.
+ */
+function testRangedCodec() {
+  check(NET_QUANT.version === 28, 'C113: protocol v28 (ranged signatures: FX part)', `v${NET_QUANT.version}`);
+  const H = data.hunter;
+  const B = { ...data.balance, defense: { ...H, waves: { ...H.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
+  const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
+  const plan = planMatch(B, data.hunterArena, lobby, 'h');
+  if (!plan.ok) { check(false, 'C113: hunter plan', plan.error); return; }
+  const host = new HostSession({ balance: B, arena: data.hunterArena, match: plan.match, rules: ARENA_RULES, createBrain,
+    seed: 'rsig-codec', mechs: plan.mechs, selfId: 'h' });
+  const sim = host.sim;
+  const maxTicks = NET_DEBUG.testDefenseSeconds * HZ * 2;
+  for (let i = 0; i < maxTicks && !(sim.defense.alive > 0 && sim.defense.wave >= 1); i++) host.update(host.dt);
+  if (!host.encodeFor('c1')) host.update(host.dt);
+  const me = host.clients.get('c1')?.mechIndex ?? 1;
+  const o = sim.mechs[me];
+  const wd = sim.world.defense;
+  const fx = sim.monsters.fx;
+  const errs = [];
+  let size0 = 0, size1 = 0;
+  const roundTrip = () => {
+    const v = host.encodeFor('c1');
+    const snap = createSnapshot();
+    const r = new PacketReader();
+    const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.defense.present;
+    const bytes = host.writer.pos;   // [C113 round 2] the written length (finish() pads the view to a multiple of 32 B)
+    return ok ? { d: snap.defense, bytes } : null;
+  };
+  const sOn = wd.sigOn;
+  const a = roundTrip();
+  if (!a) errs.push('no defense section');
+  else {
+    size0 = a.bytes;
+    if (a.d.fx || a.d.zoneCount || a.d.flyerCount || a.d.mech[me].slowT !== 0 || a.d.mech[me].slowMul !== 1) errs.push('off: fx part present');
+  }
+  if (!fx) errs.push('no fx pool on the host');
+  else {
+    wd.sigOn = true;   // signatures in use, nothing happening yet
+    const b = roundTrip();
+    if (!b || !b.d.fx) errs.push('FX_ON not carried');
+    else {
+      size1 = b.bytes;
+      if (size1 - size0 !== sim.mechs.length + 2) errs.push(`empty FX part ${size1 - size0} B (want ${sim.mechs.length + 2})`);
+    }
+    // statuses of the recipient's mech
+    o.slowT = 2.5; o.slowMul = 140 / 255; o.lockT = 1.2; o.blind = 0.8; o.blindT = 3; o.ink = 0.5; o.inkT = 4; o.sway = 0.3; o.swayT = 2;
+    // a lob in flight (slot 3), a slime pool (slot 5), a flyer (slot 2)
+    const zl = fx.zones[C113_NET_ZONE.k], zp = fx.zones[C113_NET_POOL.k], fl = fx.flyers[C113_NET_FLYER.k];
+    Object.assign(zl, { active: true, id: 77, kind: RZONE.LOB, x: C113_NET_ZONE.x, z: C113_NET_ZONE.z, r: C113_NET_ZONE.r,
+      t: C113_NET_ZONE.t, dur: C113_NET_ZONE.dur, sx: C113_NET_ZONE.sx, sz: C113_NET_ZONE.sz });
+    Object.assign(zp, { active: true, id: 78, kind: RZONE.SLIME, x: C113_NET_POOL.x, z: C113_NET_POOL.z, r: C113_NET_POOL.r,
+      t: C113_NET_POOL.t, dur: C113_NET_POOL.dur, sx: 0, sz: 0 });
+    Object.assign(fl, { active: true, id: 79, x: C113_NET_FLYER.x, y: C113_NET_FLYER.y, z: C113_NET_FLYER.z, hp: C113_NET_FLYER.hp,
+      maxHp: C113_NET_FLYER.maxHp, target: me });
+    fx.zoneCount = 2; fx.flyerCount = 1;
+    const c = roundTrip();
+    if (!c || !c.d.fx) errs.push('no FX part');
+    else {
+      const d = c.d, s = d.mech[me];
+      const st = 0.5 / STATUS_STEPS + 1e-9, ms = 0.5 / NET_QUANT.timeScale + 1e-9;
+      const tk = 0.5 / ARENA_SIM.hz + 1e-9;   // [C113 round 2] status timers travel in whole ticks
+      if (!near(s.slowMul, 140 / 255, st) || !near(s.slowT, 2.5, tk)) errs.push(`slow ${s.slowMul} ${s.slowT}`);
+      if (!near(s.lockT, 1.2, tk)) errs.push(`lock ${s.lockT}`);
+      if (!near(s.blind, 0.8, st) || !near(s.blindT, 3, tk)) errs.push(`blind ${s.blind} ${s.blindT}`);
+      if (!near(s.ink, 0.5, st) || !near(s.inkT, 4, tk)) errs.push(`ink ${s.ink} ${s.inkT}`);
+      if (!near(s.sway, 0.3, st) || !near(s.swayT, 2, tk)) errs.push(`sway ${s.sway} ${s.swayT}`);
+      for (let i = 0; i < sim.mechs.length; i++) if (i !== me && (d.mech[i].slowT || d.mech[i].lockT || d.mech[i].blind)) errs.push(`mech ${i} status`);
+      const ps = 0.5 / NET_QUANT.monsterPosScale + 1e-9, rs = 0.5 / NET_QUANT.rfxRadiusScale + 1e-9;
+      const zq = d.zones.slice(0, d.zoneCount).find((z) => z.k === C113_NET_ZONE.k);
+      const pq = d.zones.slice(0, d.zoneCount).find((z) => z.k === C113_NET_POOL.k);
+      if (d.zoneCount !== 2 || !zq || !pq) errs.push(`zones ${d.zoneCount}`);
+      else {
+        const Z = C113_NET_ZONE;
+        if (zq.kind !== RZONE.LOB || zq.id !== 77 || !near(zq.x, Z.x, ps) || !near(zq.z, Z.z, ps) || !near(zq.r, Z.r, rs)
+          || !near(zq.t, Z.t, ms) || !near(zq.dur, Z.dur, ms) || !near(zq.sx, Z.sx, ps) || !near(zq.sz, Z.sz, ps)) errs.push('lob zone');
+        if (pq.kind !== RZONE.SLIME || pq.sx !== pq.x || pq.sz !== pq.z || !near(pq.r, C113_NET_POOL.r, rs)) errs.push('pool zone');
+      }
+      const fq = d.flyerCount === 1 ? d.flyers[0] : null;
+      const F = C113_NET_FLYER;
+      if (!fq || fq.k !== F.k || fq.id !== 79 || !near(fq.x, F.x, ps) || !near(fq.y, F.y, ps) || !near(fq.z, F.z, ps)
+        || !near(fq.hp, Math.ceil((F.hp / F.maxHp) * NET_QUANT.monsterHpSteps) / NET_QUANT.monsterHpSteps, 1e-9) || fq.target !== me) {
+        errs.push(`flyer ${JSON.stringify(fq)}`);
+      }
+    }
+    zl.active = false; zp.active = false; fl.active = false; fx.zoneCount = 0; fx.flyerCount = 0;
+    o.slowT = 0; o.slowMul = 1; o.lockT = 0; o.blind = 0; o.blindT = 0; o.ink = 0; o.inkT = 0; o.sway = 0; o.swayT = 0;
+    wd.sigOn = sOn;
+    const e = roundTrip();
+    if (!e || e.d.fx || e.bytes !== size0) errs.push(`off again: ${e ? e.bytes : '-'} B vs ${size0}`);
+  }
+  check(errs.length === 0, 'C113: FX part round trip (statuses, zones, flyers); off = the snapshot size as before, empty = mechs + 2 B',
+    errs.join(', ') || `off ${size0} B, empty FX ${size1} B`);
+  host.dispose();
+}
+
 const C115_NET_CYCLES = 3;   // [C115] bag cycles compared host / client
 
 /**
@@ -1541,7 +1712,7 @@ const C115_NET_CYCLES = 3;   // [C115] bag cycles compared host / client
  * host's wave monster = the bag's type, and its size = huntScale(type, wave) - what NetMirror gives a mirrored monster.
  */
 function testHunterRandom() {
-  check(NET_QUANT.version === 26, 'C115 + FN1: protocol v26 (C115 no wire change; FN1 faction ids)', `v${NET_QUANT.version}`);
+  check(NET_QUANT.version >= 26, 'C115 + FN1: protocol v26+ (C115 no wire change; FN1 faction ids; C112 v27)', `v${NET_QUANT.version}`);
   const B = { ...data.balance, defense: { ...data.hunter, waves: { ...data.hunter.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
   const A = data.hunterArena;
   const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
@@ -2738,6 +2909,8 @@ async function runOffline() {
     testDefenseSetup, testDefenseCodec, testDefenseLift, testHunterCodec,   // [C26], [C75], [C105]
     testShieldCodec,   // [C108]
     testPinCodec,      // [C109]
+    testSigCodec,      // [C112]
+    testRangedCodec,   // [C113]
     testHunterRandom,  // [C115]
     testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testService, testBuild, testUpgrades, testReady, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]

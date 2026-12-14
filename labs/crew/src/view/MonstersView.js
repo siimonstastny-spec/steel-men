@@ -18,6 +18,14 @@
 // MONSTER_BONES), per instance the skin colour, death darkening, slot, tier, wind-up warn and hit flash (attributes
 // monA / monB); roles and tier colours / growth levels as uniforms - the same colouring rules as the pieces.
 // Until the model is loaded (or without it) the procedural shape is drawn.
+//
+// [C119] Clean Defense models may carry (MonsterModels.js): two bones per vertex (monSkin: the shader blends the two
+// bone matrices at the joints; off = rigid pieces, DEFENSE_VIEW.models.smoothJoints per effect density) and fixed part
+// colours from the reference image with a tier tint mask (monPaintC / monPaintK: the tier colour only on the mask, at
+// most half the model, DEFENSE_VIEW.maskShare; eyes / growths / glow keep the role colours). Shader variants by
+// defines MON_SKIN2 / MON_PAINT - models without the attributes (Monster Hunter) compile exactly the old shader.
+// Gait 'animal' (monsterShapes.js anim.animal, legs = chains leg -> shin -> paw): animalPose() below; anim.human
+// (bipeds): torso twist and steps matched to the leg swing. docs/notes/c119-animal-motion.md.
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
@@ -29,6 +37,8 @@ import { DEFENSE_VIEW, GRAPHICS } from '../config.js';
 import { getRenderSettings } from '../core/Graphics.js';
 import { MONSTER_SHAPES, MONSTER_SHAPE_FALLBACK, MONSTER_BONES, MONSTER_ROLES } from './assets/monsterShapes.js';
 import { MonsterModels } from './assets/MonsterModels.js';   // [C80]
+import { HunterSigView } from './HunterSigView.js';           // [C112] signature moves (stand-ins until C111's clips)
+import { HunterRangedView } from './HunterRangedView.js';     // [C113] ranged signatures (stand-ins until C111's clips)
 
 const TAU = Math.PI * 2;
 const GLOW_ROLES = new Set(['glow', 'claw']);
@@ -60,11 +70,14 @@ const _sphere = new THREE.Sphere();
 const _poseX = new Float32Array(BONES);
 const _poseZ = new Float32Array(BONES);
 const _poseY = new Float32Array(BONES);   // body bob (unit heights)
+const _poseR = new Float32Array(BONES);   // [C119] yaw about the bone's Y (spine flex, head / tail turn; rad)
 const _ws = { x: 0, y: 0, z: 0, r: 0 };   // [C61] weak spot centre / radius (weakSpotCenter)
 const _hp = { lift: 0, tilt: 0, fwd: 0 };  // [C107] huntPose result
 const _jit = { yaw: 0, pitch: 0 };         // [C109] pinJitter result (head nod of a holding monster)
 
 const smooth = (k) => k * k * (3 - 2 * k);
+/** [C119] value of a [walk, trot, gallop] triple at trot share g1 and gallop share g2 */
+const mix3 = (v, g1, g2) => lerp(lerp(v[0], v[1], g1), v[2], g2);
 const easeOut = (k) => 1 - (1 - k) * (1 - k);
 /** Pose value of a bone in a shape anim pose: number = X deg, [x, z] = X and Z deg; missing = 0 */
 const poseXOf = (v) => (Array.isArray(v) ? v[0] : (v ?? 0)) * DEG_TO_RAD;
@@ -105,9 +118,27 @@ mat4 monBoneMatrix() {
   float r = floor(monB.x + 0.5);
   return mat4(monTexel(c, r), monTexel(c + 1.0, r), monTexel(c + 2.0, r), monTexel(c + 3.0, r));
 }
+#ifdef MON_SKIN2
+attribute vec2 monSkin;   // [C119] second bone index, its weight (two-bone blend at the joints)
+uniform float monSkinOn;  // 1 = blend (graphics: DEFENSE_VIEW.models.smoothJoints), 0 = rigid pieces as before
+mat4 monBoneMatrix2() {
+  float c = floor(monSkin.x + 0.5) * 4.0;
+  float r = floor(monB.x + 0.5);
+  return mat4(monTexel(c, r), monTexel(c + 1.0, r), monTexel(c + 2.0, r), monTexel(c + 3.0, r));
+}
+#endif
+#ifdef MON_PAINT
+attribute vec3 monPaintC; // [C119] fixed colour of the part (linear), from the reference image
+attribute vec2 monPaintK; // tier tint mask (-1 = role colour as before), baked shade
+uniform vec4 monTierTint[MON_TIERS];   // tier tint colour, its share on the mask (DEFENSE_VIEW.maskShare)
+uniform float monGlowIdle;              // [C119 QA] painted glow (image colour) x this, like the tier glow
+#endif
 `;
 const MODEL_BEGIN_NORMAL = /* glsl */`
 mat4 monM = monBoneMatrix();
+#ifdef MON_SKIN2
+if (monSkinOn > 0.5 && monSkin.y > 0.0) monM = monM * (1.0 - monSkin.y) + monBoneMatrix2() * monSkin.y;
+#endif
 vec3 objectNormal = mat3(monM) * normal;
 `;
 const MODEL_BEGIN_VERTEX = /* glsl */`
@@ -121,6 +152,16 @@ if (monRole == 1) monC *= monDark;
 else if (monRole == 2) monC = monTierBone[monTier];
 else if (monRole == 3) { monC = monTierGlow[monTier]; vMonGlow = 1.0; }
 else if (monRole == 4) { monC = monTierBone[monTier] * monClaw; vMonGlow = 1.0; }
+#ifdef MON_PAINT
+if (monPaintK.x >= 0.0) {   // [C119] fixed part colour, the tier tint only on the mask, baked shade
+  vec4 monTT = monTierTint[monTier];
+  if (monRole == 3) monC = mix(monPaintC * monGlowIdle, monC, monTT.a * monPaintK.x);   // painted glow: image colour at
+  else {                                                                                 // t1, shifted to the tier glow
+    monC = mix(monPaintC, monTT.rgb, monTT.a * monPaintK.x) * monPaintK.y;
+    if (monRole == 4) monC *= monClaw;
+  }
+}
+#endif
 monC = vMonGlow > 0.5 ? mix(monC, monWarn, monB.z) : mix(monC, monFlash, monB.w);
 vMonColor = mix(monC, monDie, monA.w);
 `;
@@ -275,6 +316,11 @@ export class MonstersView {
     this.hunter = def.hunter ?? null;   // emergeSeconds / emergeDepth (null = Defense)
     this.pin = def.pin ?? null;         // [C109] knock-down rules (head jitter; null = no pin section / Defense)
     this.splashColor = new THREE.Color(this.hv?.splashColor ?? 0xffffff);
+    // [C112] signature moves' stand-ins / effects (a type with signature data; null otherwise - nothing changes)
+    this.sigView = this.hv?.sig && def.types.some((t) => !!t.sig) ? new HunterSigView(scene, sim, effects, rng) : null;
+    // [C113] ranged signatures' effects (a type with rangedSignature data; null otherwise - nothing changes)
+    this.rangedView = this.hv?.ranged && sim.monsters?.fx && def.types.some((t) => !!t.rsig)
+      ? new HunterRangedView(scene, sim, effects) : null;
 
     // per pool slot animation state
     this.animId = new Int32Array(capacity);
@@ -346,8 +392,15 @@ export class MonstersView {
         color: p.c != null ? new THREE.Color(p.c).multiplyScalar(cfg.glowIdle) : null,
       });
     }
+    // [C119] gait 'animal' without leg chains (procedural fallback) moves like 'quad'; anim.human (bipeds): torso twist
+    // and a step length that follows the leg swing (hipY = leg pivot height, unit)
+    const hu = a.human ?? null;
+    const legAt = shape.bones.legL?.at ?? shape.bones.legR?.at;
     return {
-      footprint: shape.footprint, quad: shape.gait === 'quad', bones, parts, batchCount,
+      footprint: shape.footprint, quad: shape.gait === 'quad' || shape.gait === 'animal', bones, parts, batchCount,
+      animal: null,   // [C119] leg chains of a model family (compileModelFamily)
+      human: hu ? { twist: (hu.twist ?? 0) * DEG_TO_RAD, headYaw: hu.headYaw ?? 0, matchStride: !!hu.matchStride,
+        hipY: legAt ? legAt[1] : 0 } : null,
       anim: a, windX, windZ, attX, attZ,
       legSwing: a.legSwing * DEG_TO_RAD, armSwing: a.armSwing * DEG_TO_RAD, sway: a.sway * DEG_TO_RAD,
       lean: a.lean * DEG_TO_RAD, tailSway: (a.tailSway ?? 0) * DEG_TO_RAD,
@@ -374,6 +427,7 @@ export class MonstersView {
     const anim = { ...shape.anim, ...(shape.model.anim ?? {}) };
     const fam = this.compileFamily({ footprint: shape.model.footprint, gait: shape.gait, bones: bonesDef, anim, parts: [] }, 0);
     for (const bn of fam.bones) bn.inv = new THREE.Matrix4().makeTranslation(-bn.at[0], -bn.at[1], -bn.at[2]);
+    if (shape.gait === 'animal' && anim.animal) fam.animal = this.compileAnimal(anim.animal, bonesDef);   // [C119]
     const cap = this.capacity;
     const texW = BONES * 4;   // 4 texels (matrix columns) per bone of MONSTER_BONES, one row per pool slot
     const data = new Float32Array(texW * cap * 4);
@@ -382,7 +436,7 @@ export class MonstersView {
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
     tex.needsUpdate = true;
-    const mat = this.makeModelMaterial(tex, texW, cap);
+    const mat = this.makeModelMaterial(tex, texW, cap, model);
     const lods = model.lods.map((geo) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
       const b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
@@ -403,10 +457,67 @@ export class MonstersView {
     return fam;
   }
 
+  /**
+   * [C119] Gait 'animal' of a model family: per leg with a chain leg -> shin -> paw in the model, the rest geometry in
+   * the side plane (y, z of the unit space; x stays): lengths hip -> knee -> paw pivot, rest angles, the knee's bend
+   * side, the toe point on the ground (paw pivot - anim.animal.toe ahead) and the paw vector to it. Angles a: the
+   * direction (-cos a, -sin a) in (y, z) - 0 = straight down, + = forward, the same sense as a pose rotation about X.
+   * @returns { cfg, legs: [...], sac } or null (no chain in the model: moves like 'quad')
+   */
+  compileAnimal(an, bonesDef) {
+    const B = BONE_INDEX;
+    const ang = (dy, dz) => Math.atan2(-dz, -dy);
+    const legs = [];
+    for (const [leg, shin, paw, fore] of [['legL', 'shinL', 'pawL', true], ['legR', 'shinR', 'pawR', true],
+      ['legBL', 'shinBL', 'pawBL', false], ['legBR', 'shinBR', 'pawBR', false]]) {
+      const P = bonesDef[leg]?.at, K = bonesDef[shin]?.at, W = bonesDef[paw]?.at;
+      if (!P || !K || !W || bonesDef[shin].parent !== leg || bonesDef[paw].parent !== shin) continue;
+      const L1 = Math.hypot(K[1] - P[1], K[2] - P[2]);
+      const L2 = Math.hypot(W[1] - K[1], W[2] - K[2]);
+      if (L1 < 1e-4 || L2 < 1e-4) { console.warn(`[MonstersView] ${leg}: degenerate leg chain - 'quad' gait`); continue; }
+      const a1r = ang(K[1] - P[1], K[2] - P[2]);
+      const a2r = ang(W[1] - K[1], W[2] - K[2]);
+      const phr = ang(W[1] - P[1], W[2] - P[2]);
+      const toe = an.toe?.[fore ? 0 : 1] ?? 0;
+      const fz = W[2] - toe;   // toe point on the ground (y 0)
+      legs.push({
+        leg: B[leg], shin: B[shin], paw: B[paw], name: leg, fore,
+        py: P[1], pz: P[2], L1, L2, a1r, a2r, bend: a1r - phr >= 0 ? 1 : -1,
+        fz, oy: -W[1], oz: fz - W[2],   // paw vector: paw pivot -> toe point
+        fold: (an.fold?.[fore ? 0 : 1] ?? 0) * DEG_TO_RAD,
+        off: this.cfg.animalGait.offsets[leg],
+      });
+    }
+    if (legs.length < 4) return null;
+    const ar3 = (v, d) => (Array.isArray(v) ? [v[0] ?? d, v[1] ?? v[0] ?? d, v[2] ?? v[1] ?? v[0] ?? d] : [v ?? d, v ?? d, v ?? d]);
+    return {
+      legs,
+      stride: ar3(an.stride, 0.5), duty: ar3(an.duty, 0.65), lift: ar3(an.lift, 0.05),
+      gaitAt: Array.isArray(an.gaitAt) ? an.gaitAt : null,
+      bob: an.bob ?? 0, roll: (an.roll ?? 0) * DEG_TO_RAD, yaw: (an.yaw ?? 0) * DEG_TO_RAD,
+      pitch: (an.pitch ?? 0) * DEG_TO_RAD, headNod: (an.headNod ?? 0) * DEG_TO_RAD, headYaw: an.headYaw ?? 0,
+      tailYaw: (an.tailYaw ?? 0) * DEG_TO_RAD, tailLift: (an.tailLift ?? 0) * DEG_TO_RAD,
+      armSwing: (an.armSwing ?? 0) * DEG_TO_RAD,
+      sac: bonesDef.sac && an.sac ? { bob: an.sac.bob ?? 0, roll: (an.sac.roll ?? 0) * DEG_TO_RAD, lag: an.sac.lag ?? 0 } : null,
+      g1: 0, g2: 0,   // scratch: trot / gallop share of the monster being posed
+    };
+  }
+
+  /** [C119] Trot / gallop share (0..1 each) of an animal at walk share `walk` -> an.g1 / an.g2; returns an */
+  animalGaitOf(an, walk) {
+    if (!an.gaitAt) { an.g1 = 0; an.g2 = 0; return an; }
+    const b = Math.max(1e-3, this.cfg.animalGait.gaitBlend);
+    an.g1 = smooth(clamp((walk - an.gaitAt[0] + b) / (2 * b), 0, 1));
+    an.g2 = smooth(clamp((walk - an.gaitAt[1] + b) / (2 * b), 0, 1));
+    return an;
+  }
+
   /** [C80] Lambert material of a model family: the model shader chunks + its uniforms (tier colours from the config) */
-  makeModelMaterial(tex, texW, rows) {
+  makeModelMaterial(tex, texW, rows, model = null) {
     const cfg = this.cfg;
     const tiers = this.tierCfg;
+    const skin2 = !!model?.skin;    // [C119] two-bone weights in the model (monSkin)
+    const paint = !!model?.paint;   // [C119] fixed part colours + tint mask (monPaintC / monPaintK)
     const uniforms = {
       monBones: { value: tex },
       monBonesSize: { value: new THREE.Vector2(texW, rows) },
@@ -419,8 +530,22 @@ export class MonstersView {
       monFlash: { value: this.flashColor },
       monDie: { value: this.dieColor },
     };
+    if (skin2) uniforms.monSkinOn = { value: 1 };
+    if (paint) {
+      const ms = cfg.maskShare ?? {};
+      uniforms.monTierTint = {
+        value: this.def.tiers.map((tr, i) => {
+          const c = new THREE.Color(tiers[i].tint);
+          return new THREE.Vector4(c.r, c.g, c.b, ms[tr.view] ?? ms[cfg.tierFallback] ?? 0);
+        }),
+      };
+      uniforms.monGlowIdle = { value: cfg.glowIdle };   // painted glow parts at rest (as the tier glow)
+    }
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     mat.defines = { MON_TIERS: tiers.length };
+    if (skin2) mat.defines.MON_SKIN2 = 1;
+    if (paint) mat.defines.MON_PAINT = 1;
+    mat.userData.monUniforms = uniforms;   // [C119] monSkinOn follows the graphics setting (update)
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader
@@ -432,7 +557,7 @@ export class MonstersView {
         .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb = vMonColor;')
         .replace('#include <opaque_fragment>', '\toutgoingLight = mix(outgoingLight, diffuseColor.rgb, vMonGlow);\n\t#include <opaque_fragment>');
     };
-    mat.customProgramCacheKey = () => `smc-monster-model-${tiers.length}`;
+    mat.customProgramCacheKey = () => `smc-monster-model-${tiers.length}${skin2 ? '-skin2' : ''}${paint ? '-paint' : ''}`;
     return mat;
   }
 
@@ -445,10 +570,14 @@ export class MonstersView {
     for (const mf of this.modelFams) for (const L of mf.model.lods) { L.mesh.count = 0; L.n = 0; }   // [C80]
     this.blobs.count = 0;
     for (const w of this.warnByType) if (w) { w.fill.count = 0; w.edge.count = 0; }
+    this.sigView?.reset();   // [C112]
+    this.rangedView?.reset();   // [C113]
   }
 
   /** One simulation event (ArenaView forwards every event of the tick): particles of hits and deaths */
   onEvent(e) {
+    this.sigView?.onEvent(e);   // [C112] signature phases (warn circles, crash sparks, tentacle shots)
+    this.rangedView?.onEvent(e);   // [C113] roar / flash shows, impact / flyer particles
     const fx = this.effects;
     if (!fx) return;
     const cfg = this.cfg;
@@ -499,6 +628,7 @@ export class MonstersView {
   /** [C107] Monster Hunter: height of the drawn body over the ground, its pitch (rad) and forward thrust (m) this frame */
   huntPose(m, type, st, k, out) {
     out.lift = 0; out.tilt = 0; out.fwd = 0;
+    out.sy = 1; out.sw = 1; out.hide = false;   // [C112] height / width factors, hidden (signature moves)
     const hv = this.hv;
     if (!hv || !type.hunt) return out;
     const at = m.atk >= 0 ? type.attacks[m.atk] : null;
@@ -522,6 +652,8 @@ export class MonstersView {
       else if (st === MONSTER_STATE.ATTACK) out.fwd = L * easeOut(k);
       else if (st === MONSTER_STATE.RECOVER) out.fwd = L * (1 - smooth(k));
     }
+    if (m.sig > 0 && this.sigView) this.sigView.pose(m, type, out);   // [C112] ball / sinking / hidden (stand-ins)
+    if (m.atk >= 0 && this.rangedView) this.rangedView.pose(m, type, st, k, out);   // [C113] a ranged signature's wind-up swell
     return out;
   }
 
@@ -552,9 +684,13 @@ export class MonstersView {
       camX = camera.position.x; camY = camera.position.y; camZ = camera.position.z;
     }
     for (let b = 0; b < this.batches.length; b++) this.batches[b].n = 0;
+    const skinOn = (cfg.models.smoothJoints?.[getRenderSettings().effectDensity] ?? true) ? 1 : 0;   // [C119]
     for (let f = 0; f < this.modelFams.length; f++) {   // [C80]
-      const lods = this.modelFams[f].model.lods;
+      const md = this.modelFams[f].model;
+      const lods = md.lods;
       for (let l = 0; l < lods.length; l++) lods[l].n = 0;
+      const su = md.mat.userData.monUniforms?.monSkinOn;
+      if (su) su.value = skinOn;
     }
     for (let w = 0; w < this.warnByType.length; w++) if (this.warnByType[w]) this.warnByType[w].n = 0;
     let nb = 0;
@@ -586,8 +722,20 @@ export class MonstersView {
         if (dt > 0 && moved <= cfg.jumpMeters && m.state !== MONSTER_STATE.LEAP) {   // [C107] no walk cycle in a leap
           this.speedSm[slot] += (moved / dt - this.speedSm[slot]) * Math.min(1, dt * SPEED_SMOOTH_PER_SEC);
         }
-        const step = Math.max(1e-3, fam.anim.stepShare * m.height);
-        this.phase[slot] += (this.speedSm[slot] * dt * Math.PI) / step;
+        const walkNow = clamp(this.speedSm[slot] / Math.max(1e-3, (m.speed || type.speed) * cfg.speedRefShare), 0, 1);
+        const zs = m.height * tier.size * (mf ? this.widthModel[m.type] : this.width[m.type]);   // unit -> m along z
+        if (fam.animal) {   // [C119] one cycle (2 pi) = the stride of the gait: the paws keep their ground point
+          const an = this.animalGaitOf(fam.animal, walkNow);
+          const stride = mix3(an.stride, an.g1, an.g2) * lerp(cfg.animalGait.strideMin, 1, walkNow);
+          this.phase[slot] += (this.speedSm[slot] * dt * TAU) / Math.max(1e-3, stride * zs);
+        } else if (fam.human?.matchStride && fam.human.hipY > 0) {
+          // [C119] half a cycle (pi) = one step = the ground the swinging leg covers: 2 hipY sin(swing)
+          const sw = fam.legSwing * Math.max(walkNow, cfg.humanStepMin);
+          this.phase[slot] += (this.speedSm[slot] * dt * Math.PI) / Math.max(1e-3, 2 * fam.human.hipY * Math.sin(sw) * zs);
+        } else {
+          const step = Math.max(1e-3, fam.anim.stepShare * m.height);
+          this.phase[slot] += (this.speedSm[slot] * dt * Math.PI) / step;
+        }
       } else this.speedSm[slot] = 0;
       const walk = clamp(this.speedSm[slot] / Math.max(1e-3, (m.speed || type.speed) * cfg.speedRefShare), 0, 1);
 
@@ -615,6 +763,7 @@ export class MonstersView {
       if (dying && k > cfg.shrinkFrom) size *= 1 - smooth((k - cfg.shrinkFrom) / (1 - cfg.shrinkFrom));
       if (size <= 1e-3) continue;
       const hp = this.huntPose(m, type, st, k, _hp);   // [C107] lift / pitch / thrust (all 0 in Defense)
+      if (hp.hide) continue;   // [C112] under the ground / the sea (signature move)
 
       // off screen: skip (bounding sphere around the body)
       if (camera) {
@@ -659,11 +808,11 @@ export class MonstersView {
           this.splashColor, Math.max(0.5, m.height / cfg.fxRefHeight));   // [C115 review] its real size
       }
       const w = size * (mf ? this.widthModel[m.type] : this.width[m.type]);
-      _root.multiply(_s.makeScale(w, size, w));
+      _root.multiply(_s.makeScale(w * hp.sw, size * hp.sy, w * hp.sw));   // [C112] sw / sy: a rolling ball (1 otherwise)
       for (let i = 0; i < fam.bones.length; i++) {
         const bn = fam.bones[i];
         const bi = bn.index;
-        _e.set(_poseX[bi], 0, _poseZ[bi]);
+        _e.set(_poseX[bi], _poseR[bi], _poseZ[bi]);   // [C119] _poseR = yaw (0 for every gait but animal / human)
         _t.makeRotationFromEuler(_e);
         _t.setPosition(bn.rel[0], bn.rel[1] + _poseY[bi], bn.rel[2]);
         _frames[bi].multiplyMatrices(bn.parent === ROOT ? _root : _frames[bn.parent], _t);
@@ -746,6 +895,8 @@ export class MonstersView {
     }
     this.drawn = drawn;
     if (this.weakMesh?.visible) this.updateWeakSpots();
+    this.sigView?.update(dt, alpha, frozen);   // [C112] tentacles, second heads, cracks, trails
+    this.rangedView?.update(dt, alpha, frozen);   // [C113] pools, balls, columns, flyers, beams, roar, flash
   }
 
   /**
@@ -818,12 +969,14 @@ export class MonstersView {
 
   /** Bone rotations (_poseX / _poseZ, rad) and the body bob (_poseY, unit heights) for one monster */
   pose(fam, st, k, walk, phase, slot, frozen) {
-    _poseX.fill(0); _poseZ.fill(0); _poseY.fill(0);
+    _poseX.fill(0); _poseZ.fill(0); _poseY.fill(0); _poseR.fill(0);
     const sw = Math.sin(phase);
     const a = fam.anim;
     const B = BONE_INDEX;
     // walk cycle
-    if (walk > 0) {
+    if (fam.animal) {
+      if (walk > 0) this.animalPose(fam, walk, phase);   // [C119] gait 'animal' with leg chains
+    } else if (walk > 0) {
       const leg = sw * fam.legSwing * walk;
       _poseX[B.legL] = leg; _poseX[B.legR] = -leg;
       _poseX[B.legBL] = -leg; _poseX[B.legBR] = leg;      // quad: diagonal pairs (legL + legBR, legR + legBL)
@@ -835,6 +988,12 @@ export class MonstersView {
       _poseX[B.body] = -fam.lean * walk;
       _poseX[B.head] = Math.sin(phase * 2) * fam.lean * 0.3 * walk;
       _poseZ[B.tail] = sw * fam.tailSway * walk;
+      if (fam.human) {   // [C119] the torso turns with the arm swing (right arm forward = right shoulder forward), the
+        // head holds the course; the legs hang from the root, so the hips stay square
+        const tw = sw * fam.human.twist * walk;
+        _poseR[B.body] = tw;
+        _poseR[B.head] = -tw * fam.human.headYaw;
+      }
     }
     if (!frozen) {   // a standing monster sways a little; the tail never stops
       _poseZ[B.body] += Math.sin(this.time * TAU * IDLE_SWAY_HZ + slot) * IDLE_SWAY_DEG * DEG_TO_RAD * (1 - walk);
@@ -869,8 +1028,95 @@ export class MonstersView {
     }
   }
 
+  /**
+   * [C119] Gait 'animal' (adds to _poseX / _poseY / _poseZ / _poseR): every paw has its own phase in the cycle
+   * (DEFENSE_VIEW.animalGait.offsets, walk -> trot -> gallop by the walk share); in stance the toe point slides back
+   * on the ground by duty x stride (= the ground the body covers meanwhile: no sliding) with the paw flat, behind the
+   * hip the heel lifts when the leg would be too short; in the swing the paw lifts on an arc and folds. A two-bone IK
+   * (hip -> knee -> paw pivot, in the side plane) turns leg and shin; the paw bone gets the rest. On top: body bob,
+   * spine roll / side flex, gallop rock, head nod against the bob and turned back against the spine, tail sway, sac
+   * wobble. Scalars only (no allocation). Copy for the review frames: monster_common.animal_review_pose (Python).
+   */
+  animalPose(fam, walk, phase) {
+    const an = this.animalGaitOf(fam.animal, walk);
+    const gc = this.cfg.animalGait;
+    const B = BONE_INDEX;
+    const g1 = an.g1, g2 = an.g2;
+    const fade = smooth(clamp(walk / gc.fadeWalk, 0, 1));
+    const c = phase / TAU;
+    const duty = mix3(an.duty, g1, g2);
+    const stride = mix3(an.stride, g1, g2) * lerp(gc.strideMin, 1, walk);
+    const amp = duty * stride * 0.5 * fade;
+    const lift = mix3(an.lift, g1, g2) * fade;
+    const heel = gc.heelLiftDeg * DEG_TO_RAD;
+    for (let i = 0; i < an.legs.length; i++) {
+      const L = an.legs[i];
+      const off = mix3(L.off, g1, g2);
+      const s = c - off - Math.floor(c - off);
+      let fy, fz, rho;
+      if (s < duty) {   // stance: toe point on the ground, forward -> back
+        fy = 0; fz = L.fz - amp + 2 * amp * (s / duty); rho = 0;
+      } else {          // swing: up on an arc, back -> forward, paw folded
+        const v = (s - duty) / (1 - duty);
+        const sv = Math.sin(Math.PI * v);
+        fy = lift * sv; fz = L.fz + amp - 2 * amp * smooth(v); rho = L.fold * sv * fade;
+      }
+      // paw pivot = toe point - the paw vector turned by rho (the paw rolls over its toe)
+      let cr = Math.cos(rho), sr = Math.sin(rho);
+      let hy = fy - (L.oy * cr - L.oz * sr), hz = fz - (L.oy * sr + L.oz * cr);
+      const lmax = (L.L1 + L.L2) * gc.reach;
+      if (fz > L.pz && Math.hypot(hy - L.py, hz - L.pz) > lmax) {   // behind the hip, out of reach: lift the heel
+        let lo = heel, hi = 0;
+        for (let it = 0; it < gc.heelSteps; it++) {
+          const mid = 0.5 * (lo + hi);
+          const cm = Math.cos(rho + mid), sm = Math.sin(rho + mid);
+          const ty = fy - (L.oy * cm - L.oz * sm), tz = fz - (L.oy * sm + L.oz * cm);
+          if (Math.hypot(ty - L.py, tz - L.pz) > lmax) hi = mid; else lo = mid;
+        }
+        rho += lo;
+        cr = Math.cos(rho); sr = Math.sin(rho);
+        hy = fy - (L.oy * cr - L.oz * sr); hz = fz - (L.oy * sr + L.oz * cr);
+      }
+      // two-bone IK hip -> paw pivot (knee on its rest side)
+      const dy = hy - L.py, dz = hz - L.pz;
+      const d = clamp(Math.hypot(dy, dz), Math.abs(L.L1 - L.L2) + 1e-4, lmax);
+      const ph = Math.atan2(-dz, -dy);
+      const a1 = ph + L.bend * Math.acos(clamp((L.L1 * L.L1 + d * d - L.L2 * L.L2) / (2 * L.L1 * d), -1, 1));
+      const ky = L.py - L.L1 * Math.cos(a1), kz = L.pz - L.L1 * Math.sin(a1);
+      const a2 = Math.atan2(-(hz - kz), -(hy - ky));
+      const d1 = a1 - L.a1r, d2 = a2 - L.a2r;
+      _poseX[L.leg] += d1;
+      _poseX[L.shin] += d2 - d1;
+      _poseX[L.paw] += rho - d2;
+    }
+    // body: bob at every footfall pair (walk / trot: twice per cycle, gallop: once), roll, side flex, gallop rock
+    const w2 = TAU * 2 * c, w1 = TAU * c;
+    const beat = (1 - g2) * Math.cos(w2) + g2 * Math.cos(w1);
+    _poseY[B.body] += -an.bob * fade * (1 + 2 * g2) * (0.5 + 0.5 * beat);
+    _poseZ[B.body] += an.roll * fade * Math.sin(w1) * (1 - g2);
+    const yaw = an.yaw * fade * Math.sin(w1) * (1 - g2);
+    _poseR[B.body] += yaw;
+    _poseX[B.body] += -fam.lean * walk + an.pitch * g2 * fade * Math.sin(w1);
+    _poseX[B.head] += an.headNod * fade * beat;   // + = head up while the body dips: the head stays steady
+    _poseR[B.head] += -yaw * an.headYaw;
+    _poseR[B.tail] += an.tailYaw * fade * Math.sin(w1 - 1);
+    _poseX[B.tail] += an.tailLift * g2 * fade;
+    if (an.armSwing) {   // an upright torso on four legs (Colossus): the arms swing once per cycle, opposite each other
+      const arm = an.armSwing * fade * Math.sin(w1);
+      _poseX[B.armL] += -arm; _poseX[B.armR] += arm;
+    }
+    if (an.sac) {
+      _poseY[B.sac] += an.sac.bob * fade * Math.cos(w2 - an.sac.lag);
+      _poseZ[B.sac] += an.sac.roll * fade * Math.sin(w1 - an.sac.lag);
+    }
+  }
+
   dispose() {
     this.disposed = true;   // [C80] model families: a model still loading is dropped when it arrives
+    this.sigView?.dispose();   // [C112]
+    this.sigView = null;
+    this.rangedView?.dispose();   // [C113]
+    this.rangedView = null;
     for (const mf of this.modelFams) {
       for (const L of mf.model.lods) { this.scene.remove(L.mesh); L.mesh.dispose(); }
       mf.model.mat.dispose();
