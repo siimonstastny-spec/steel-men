@@ -1,5 +1,5 @@
-// Steel Men – shared code of the four superweapon buildings (OrbitalBombProc, TectonicTorpedoProc, PhaseChargeProc,
-// NeutronBombProc; docs/notes/b3-common.md "Superzbraně – API stavu nabíjení").
+// Steel Men – shared code of the three superweapon buildings (OrbitalBombProc, TectonicTorpedoProc, PhaseChargeProc;
+// docs/notes/b3-common.md "Superzbraně – API stavu nabíjení").
 //   • ChargeDrive        the charge state machine: setCharge(ratio, state) / launch() → smoothed `shown`, `energy` (0..1 growth
 //                        driver incl. the launch flare), `flash` (state look: steady / ready pulse / stalled blink / cooldown dim),
 //                        `launchP` (0..1 progress of the ~2.8 s launch animation, 0 outside)

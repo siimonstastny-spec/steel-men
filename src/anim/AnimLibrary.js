@@ -1,17 +1,19 @@
 // Steel Men – knihovna animací kostry robota a jejich přenos na díly – SIT
 // Animace jsou v animbase/RobotSkeleton.glb (node animace bez skinningu).
 // Uzly kostry se mapují na uzly dílů podle pozice ve stromu (nejbližší sourozenec).
+// [AN1-F1] Display only: the simulation reads no clip, clip name or animated pose (weapons[].hitType, MechPart.restMatrix).
 import * as THREE from 'three';
 import { loadGltf } from '../core/AssetLoader.js';
 import { R2 } from '../config.js';
 import { loadStats, attackClipSideOf } from '../data/Stats.js';
 
-const SKELETON = 'animbase/RobotSkeleton.glb';
+// [AN1] old kit moved aside to animbase/_old/ (fallback for proc robots + arm wreck fall only; deleted in A12)
+const SKELETON = 'animbase/_old/RobotSkeleton.glb';
 // [AB1-W4] hover legs' clips on the same skeleton (nodes part00–part10 only, see blender/notes/hover-clips.md)
-const HOVER_CLIPS_FILE = 'animbase/HoverClips.glb';
+const HOVER_CLIPS_FILE = 'animbase/_old/HoverClips.glb';
 const AMPUTATED = {
-  leftArm: 'animbase/AmputatedLeftArmSkeleton.glb',
-  rightArm: 'animbase/AmputatedRightArmSkeleton.glb',
+  leftArm: 'animbase/_old/AmputatedLeftArmSkeleton.glb',
+  rightArm: 'animbase/_old/AmputatedRightArmSkeleton.glb',
 };
 
 // Kořen každého segmentu v kostře (odpovídá kotevním bodům v dílech)

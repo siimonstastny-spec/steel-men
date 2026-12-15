@@ -1,8 +1,8 @@
 {
   "lab": "crew",
   "labVersion": "poc-0.18",
-  "game": "v51",
-  "build": "2026-12-14T14:45:13Z",
+  "game": "v52",
+  "build": "2026-12-15T17:17:31Z",
   "files": [
     "data/achievements.json",
     "data/animation.json",

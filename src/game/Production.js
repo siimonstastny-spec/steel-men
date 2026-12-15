@@ -30,11 +30,10 @@ import { issueOrder } from '../units/OrderQueue.js';
 import { MECH_SLOTS, PART_SLOTS, partOptions, catalogEntry, catalogSlot, stockKey } from './PartStock.js';
 import { startBayRepair, startSwap, cancelTask, releaseMech, canRelease } from './Repair.js';
 import { isCrewBay, bayCrewCount, takeCrew, releaseAll, releaseCrew } from './BayCrew.js';
-import { productionFactor } from './Auras.js'; // [A9-buildings]
 
 // [R1] item kinds that spawn a unit next to the producer
 const SPAWNS_UNIT = ['vehicle', 'crew', 'mech'];
-const AURA_EXEMPT_KINDS = ['research', 'analysis']; // [A9-buildings] queue kinds the production aura does not speed up
+const SPEED_EXEMPT_KINDS = ['research', 'analysis']; // queue kinds the campaign production speed multiplier does not change
 
 /** What a building can make (Structure.produces) */
 export const PRODUCES = { vehicle: 'vehicle', crew: 'crew', part: 'part', mech: 'mech', research: 'research' };
@@ -725,10 +724,9 @@ export class Production {
         item.reserved = true;
       }
       // [D1] a working producer draws its energy; low energy slows it (Economy.drawPower → work rate)
-      // [A9-buildings] × construction enhancer production aura (Auras.js) – not for research / analysis
       if (item.elapsed < item.total) {
-        const exempt = AURA_EXEMPT_KINDS.includes(item.kind);
-        let step = dt * (this.economy?.drawPower(structure, dt) ?? 1) * (exempt ? 1 : productionFactor(structure));
+        const exempt = SPEED_EXEMPT_KINDS.includes(item.kind);
+        let step = dt * (this.economy?.drawPower(structure, dt) ?? 1);
         // [K1] campaign difficulty: the default 1 skips the multiplication (MP / AI-vs-AI results bit-identical)
         if (!exempt && this.speedMul[item.team] !== undefined && this.speedMul[item.team] !== 1) step *= this.speedMul[item.team];
         item.elapsed += step;

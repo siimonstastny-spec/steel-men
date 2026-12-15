@@ -9,6 +9,42 @@ const HOVER_COLOR = new THREE.Color(HIGHLIGHT.color);
 const BLACK = new THREE.Color(0x000000);
 const DARK_FACTOR = 0.25;
 
+// [AN1-F1] scratch of the rest-pose transforms (no allocation per shot / tick)
+const _restChain = new THREE.Matrix4();
+const _restNode = new THREE.Matrix4();
+const _restP = new THREE.Vector3();
+const _restQ = new THREE.Quaternion();
+const _restBox = new THREE.Box3();
+
+/**
+ * [AN1-F1] Simulation transform of `node` relative to `stop` (null = the scene root): every glTF node of a part model
+ * in its rest pose (userData.rest = the pose it was loaded in, before any clip), part roots, mechs, vehicles and the
+ * scene with their own transform (set only by the simulation: mounting, movement, wreck flight). Never reads
+ * matrixWorld, so neither an animation mixer nor the renderer can change the result. No allocation.
+ * Node scales are not animated (AnimLibrary.retargetClip keeps quaternions + the pelvis position only), so they count as they are.
+ * @param {THREE.Object3D} node
+ * @param {THREE.Object3D|null} stop  ancestor whose space the result is in (not included)
+ * @param {THREE.Matrix4} out
+ */
+export function restMatrix(node, stop, out) {
+  out.identity();
+  for (let o = node; o && o !== stop; o = o.parent) {
+    const rest = o.userData.mechPart ? null : o.userData.rest;
+    if (rest) _restNode.compose(_restP.fromArray(rest.p), _restQ.fromArray(rest.q), o.scale);
+    else _restNode.compose(o.position, o.quaternion, o.scale);
+    out.premultiply(_restNode);
+  }
+  return out;
+}
+
+/**
+ * [AN1-F1] Root node of a part model that clips turn (first glTF child that is not a socket, as AnimLibrary.bindPart),
+ * or null. Wrecks move it (display only) so the drawn pose lies on the ground; restMatrix takes it in its rest pose.
+ */
+export function modelRootNode(object) {
+  return object.children.find((c) => c.userData.gltfNode && c.userData.rest && !c.name.startsWith('socket_')) ?? null;
+}
+
 export class MechPart {
   /**
    * @param {string} key      typ modelu: 'legs' | 'torso' | 'leftArm' | 'rightArm'
@@ -50,30 +86,39 @@ export class MechPart {
       for (const m of this.#materials(o)) m.userData.baseColor = m.color ? m.color.clone() : null;
       this.meshes.push(o);
     });
+
+    // [AN1-F1] rest-pose tables, measured once from the loaded model (userData.rest, before any clip plays):
+    // restBox = this part's own geometry in part-local space; muzzleOffsets = its launch sockets in part-local space
+    // (MUZZLE.socketPatterns), or the centre of restBox when the model has none (the part's origin when it has no mesh)
+    this.restBox = new THREE.Box3();
+    for (const mesh of this.meshes) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      this.restBox.union(_restBox.copy(mesh.geometry.boundingBox).applyMatrix4(restMatrix(mesh, object, _restChain)));
+    }
+    this.muzzleOffsets = this.#findMuzzles().map((s) => new THREE.Vector3().setFromMatrixPosition(restMatrix(s, object, _restChain)));
+    if (!this.muzzleOffsets.length) this.muzzleOffsets.push(this.restBox.isEmpty() ? new THREE.Vector3() : this.restBox.getCenter(new THREE.Vector3()));
   }
 
   /**
-   * World position a shot leaves from: the part's launch sockets in turn (MUZZLE.socketPatterns),
-   * or the centre of this part's own geometry when the model has none.
+   * World position a shot leaves from (simulation): the part's launch sockets in turn (MUZZLE.socketPatterns), or the
+   * centre of this part's own geometry when the model has none. [AN1-F1] Rest-pose offset (muzzleOffsets) × the mount
+   * chain in rest pose × the mech's transform (restMatrix) – the animated nodes (clips, mixer, render) are never read,
+   * so the point depends on simulation state only (position, rotation, mounted parts). No aim of the arm towards the
+   * target: the simulation keeps no arm aim angle (weapons fire forward within fireArc).
    * @param {number} [index]  shot number within a burst – several muzzles take turns
    */
   muzzlePoint(index = 0, out = new THREE.Vector3()) {
-    this.muzzles ??= this.#findMuzzles();
-    if (this.muzzles.length) return this.muzzles[index % this.muzzles.length].getWorldPosition(out);
-    const box = this.worldBounds();
-    return box.isEmpty() ? this.object.getWorldPosition(out) : box.getCenter(out);
+    const offset = this.muzzleOffsets[index % this.muzzleOffsets.length];
+    return out.copy(offset).applyMatrix4(restMatrix(this.object, null, _restChain));
   }
 
-  /** World-space bounding box of this part's own geometry (not of parts hanging under it) */
-  worldBounds(out = null) {
-    out ??= new THREE.Box3();
-    out.makeEmpty();
-    const meshBox = new THREE.Box3();
-    for (const mesh of this.meshes) {
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      out.union(meshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
-    }
-    return out;
+  /**
+   * [AN1-F1] World-space box of this part's own geometry in its rest pose, placed by restMatrix (simulation: no
+   * animated node is read). Used for wreck landing / hits (ArmWreck).
+   * @param {THREE.Box3} out
+   */
+  restBounds(out) {
+    return out.copy(this.restBox).applyMatrix4(restMatrix(this.object, null, _restChain));
   }
 
   // Launch sockets of this part only (arms hang under torso nodes – stop at other parts' roots)

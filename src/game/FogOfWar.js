@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { FOG, TEAMS } from '../config.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { areAllies, allianceLeader } from './Alliances.js';
-import { sightFactor } from './Auras.js'; // [A9-buildings]
+import { scenarioSightMul } from './Auras.js'; // [K5] scenario sight multiplier (STORM / VORTEX)
 import { applyWreckFog } from '../units/MechPart.js'; // [P2711] wrecks follow the fog also after a seat switch
 import { FogSoftener } from '../render/FogSoften.js'; // soft fog edge (presentation only)
 
@@ -91,7 +91,7 @@ export class FogOfWar {
       for (const unit of this.world.allUnits) {
         if (!Number.isInteger(unit.team) || !this.#sees(unit)) continue;
         this.#stamp(this.#grid(unit.team).visible, unit.position.x, unit.position.z,
-          Math.max(FOG.minSight, (unit.stats?.sightRange ?? 0) * sightFactor(unit))); // [A9-buildings] recon enhancer aura
+          Math.max(FOG.minSight, (unit.stats?.sightRange ?? 0) * scenarioSightMul(unit)));
       }
       // [K1c] scenario `reveal` action: boxes { x0, z0, x1, z1 } from Scenario.revealsFor (no scenario: unchanged)
       const sc = this.world.scenario;

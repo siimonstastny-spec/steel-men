@@ -2,7 +2,9 @@
 import * as THREE from 'three';
 import { loadModel } from '../core/AssetLoader.js';
 import { loadAnimLibrary, resetPose } from '../anim/AnimLibrary.js';
-import { MechAnimator } from '../anim/MechAnimator.js';
+import { MechAnimator } from '../anim/MechAnimator.js'; // fallback only: MechRig failed to load / ANIM_V2 off
+import { MechAnimatorV2 } from '../anim/v2/MechAnimatorV2.js'; // [AN1-F7]
+import { loadRigLibrary } from '../anim/v2/RigLibrary.js';
 import { MechPart } from './MechPart.js';
 import { ProcRobotAnimator } from '../procedural/robots/ProcRobotAnimator.js'; // [proc-robot]
 import { ProcMechVisual, procRobotCandidate, prepareProcRobots } from './ProcMechVisual.js'; // [proc-robot]
@@ -12,11 +14,11 @@ import { drapeRing } from './TerrainRing.js'; // [C6-ring]
 import { GlbAttackFx } from '../procedural/robots/GlbAttackFx.js'; // [B5 glb-fx] visual only
 import {
   SOCKETS, MECH, MOVEMENT, TEAMS, PLAYER_TEAM, VFX, ORDERS, RINGS, ARRIVE_DISTANCE, BEHAVIOUR, basicLoadout, PING,
-  JUMP_JET, MECH_COLLISION, A16, RACE, TARGET_SCAN, ABILITIES,
+  JUMP_JET, MECH_COLLISION, A16, RACE, TARGET_SCAN, ABILITIES, ANIM_V2,
 } from '../config.js';
 import { loadStats, getStats, partStats, composeMech, teamRule } from '../data/Stats.js';
 import {
-  isTargetable, areEnemies, edgeDistance, angleTo, canFireAt, engagementRange, releaseAttack, clipHitType, pickTarget,
+  isTargetable, areEnemies, edgeDistance, angleTo, canFireAt, engagementRange, releaseAttack, pickTarget,
   dealDamage, clearShot, ignoredAutoTarget, scanDue,
 } from '../game/Combat.js';
 import { blockingWall } from '../game/ShotLine.js'; // [C7-shot] breach a hostile wall when no way around it
@@ -202,14 +204,17 @@ export class ModularMech extends THREE.Group {
 
     await missingGlbSkins(this, this.race ?? RACE); // [basic-m1/t-parts] skin models of the mounted parts only (display)
     await prepareMechV2(this); // [V2R-W1] catalog + LOD0 of the mounted parts' V2 models (display; never rejects)
-    this.animator = new MechAnimator(this, lib);
+    // [AN1-F7] V2 robots animate the MechRig (display only); the old kit stays as a fallback (rig failed to load)
+    const rigLib = ANIM_V2.enabled && mechV2Candidate()
+      ? await loadRigLibrary().catch((err) => { console.warn('[AN1-F7] MechRig:', err); return null; })
+      : null;
+    this.animator = rigLib ? new MechAnimatorV2(this, rigLib) : new MechAnimator(this, lib);
     // [proc-robot] the procedural display wraps the GLB animator (its clips keep driving the hidden simulation body)
     // [basic-m1] a race with GLB skins gets the display wrapper too (config only, the same on every client)
     if (procRobotCandidate(this.race, this.loadout) || hasGlbSkins(this.race ?? RACE) || mechV2Candidate()) { // [V2R-W1]
       this.procVisual = new ProcMechVisual(this);
       this.animator = new ProcRobotAnimator(this, null, this.animator);
     }
-    this.animator.setWalkClip(this.parts.legs.stats.anim?.move ?? null); // [R2] legs' own move loop (stats anim.move; none = common walk)
     this.animator.rebuild();
     this.procVisual?.sync(); // [proc-robot]
     // [B5 glb-fx] display only: never moves GLB nodes (MechPart.muzzlePoint = simulation shot origin), flashes live in
@@ -519,6 +524,7 @@ export class ModularMech extends THREE.Group {
     if (!Object.keys(this.parts).length) { // everything flew off
       if (landDelay > 0) this.world?.effects.unitDeath(this); // [AB1-W3] nothing left to fall: burn / explode now
       this.removed = true;
+      (this.animator?.inner ?? this.animator)?.dispose?.(); // [AN1-F7] V2 animator: rig clone out of the mech
       return;
     }
     this.animator?.rebuild();
@@ -727,9 +733,11 @@ export class ModularMech extends THREE.Group {
       this.parts.legs = part;
       this.add(part.object);
       this.#socket(part.object, SOCKETS.torso).add(torso.object);
+      this.#restPose(); // [AN1-F1] measured in the rest pose, never in the pose the running clip holds
       this.#placeOnGround();
     }
     if (!ARM_SLOTS.includes(slot)) { // body size changed: new footprint, aim height and rings
+      this.#restPose(); // [AN1-F1] as at load: the measurement must not depend on the animation (#rebuildAnimation re-poses)
       for (const ring of [this.selectionRing, this.teamRing]) ring?.removeFromParent();
       this.teamRing = null;
       this.#createRings();
@@ -964,15 +972,23 @@ export class ModularMech extends THREE.Group {
     weapon.cooldown = s.attackTime + s.cooldown;
     if (this.stats.mobility.strafe) { this.faceTarget = target; this.faceTimer = ABILITIES.strafe.faceHoldTime; } // [AB1-W3]
     if (s.stopsToFire) { this.holdTimer = s.attackTime; this.speed = 0; }
-    // Body attack animation only when standing – shooting on the move keeps the walk cycle
+    // Body attack animation only when standing – shooting on the move keeps the walk cycle.
+    // [AN1-F1] display only: the returned clip name goes to the visual attack FX, never into the simulation
+    // [AN1-HT] melee attack variant: deterministic per-weapon counter (runtime weapon state next to cooldown), advances
+    // on every melee blow; the animator plays exactly this variant. Not saved / hashed: saves are replays, the
+    // stateHash keeps no weapon state (its effect shows in HP).
+    const variant = weapon.meleeVariant ?? 0;
+    if (s.class === 'melee') weapon.meleeVariant = variant + 1;
     let clip = null;
     if (s.stopsToFire || !moving) {
       // The arm that physically holds the weapon (a mirrored arm sits on the other side)
       const side = weapon.part.slot === 'leftArm' ? 'left' : weapon.part.slot === 'rightArm' ? 'right' : null;
-      clip = this.animator.attack(weapon.part.set, side, s.attackTime);
+      clip = this.animator.attack(weapon.part.set, side, s.attackTime, variant);
     }
-    // How a melee blow lands depends on the clip just played (side swing, blow into the ground…)
-    const hit = clip ? clipHitType(clip) : 'single';
+    // [AN1-HT] how a melee blow lands = hit type of this variant (rules.anim.meleeHitTypes, Stats variantHitTypes),
+    // else weapon data hitType [AN1-F1]; also when fired on the move
+    const vh = s.variantHitTypes;
+    const hit = vh?.length ? vh[variant % vh.length] : s.hitType;
     // [proc-robot] robot attack animation (visual only): the turret fires on the move too, arms only when standing
     if (weapon.part.slot === 'torso' || s.stopsToFire || !moving) this.animator.visualAttack?.(weapon.part.slot, s.attackTime, s.burst);
     this.attackFx?.attack(weapon.part, s, clip, s.attackTime, s.burst); // [B5 glb-fx] display only
@@ -1312,7 +1328,7 @@ export class ModularMech extends THREE.Group {
 
   /**
    * Ends a running charge; with `target` (it arrived) the impact deals the ability's hitDamage to it (Combat.dealDamage:
-   * armour, auras, XP). The speed falls back to the normal move speed.
+   * armour, XP). The speed falls back to the normal move speed.
    */
   #endCharge(target) {
     if (!this.charging) return;
@@ -1483,7 +1499,6 @@ export class ModularMech extends THREE.Group {
     if (!this.hopAbility) this.hopping = false;
     if (!this.chargeAbility) this.charging = false;
     refreshMechAbilities(this); // [AB1-W1] shields / guard / evasion / regen of the live parts
-    this.animator?.setWalkClip(this.parts.legs?.stats.anim?.move ?? null); // [R2] legs' own run loop (stats anim.move; none = common walk)
     // Move speed at which the legs' loop plays at normal rate (anim.moveRefSpeed – a run stride differs from the walk)
     this.moveAnimRef = this.parts.legs?.stats.anim?.moveRefSpeed ?? MECH.walkAnimRefSpeed;
   }
@@ -1491,7 +1506,9 @@ export class ModularMech extends THREE.Group {
   /**
    * Rebuilds the animation bindings after the arms changed. A running attack clip survives it (same clip, same
    * time and rate): the shots of the attack are released on their own timers, so cutting the clip made the mech
-   * fire while standing in the idle pose. Display only – nothing in the simulation depends on it.
+   * fire while standing in the idle pose. Display only – nothing in the simulation depends on it ([AN1-F1]: shot
+   * origins come from the parts' rest pose (MechPart.muzzlePoint), the melee hit type from weapon data, the arm wreck
+   * lands without its clip, so neither this re-binding nor the order of world.mechs changes the world state).
    */
   #rebuildAnimation() {
     this.procVisual?.sync(); // [proc-robot] part combination changed: new robot / hidden slot / back to GLB
@@ -1552,6 +1569,12 @@ export class ModularMech extends THREE.Group {
     if (socket) return socket;
     console.warn(`[ModularMech] Socket "${socketName}" nenalezen v ${parentObject.name}, používám kořen.`);
     return parentObject;
+  }
+
+  // [AN1-F1] All mounted parts back in their rest pose (userData.rest) before a simulation measurement during the game
+  // (part swap): #placeOnGround / #createRings read the meshes' world matrices. Display: the animator re-poses them.
+  #restPose() {
+    for (const part of Object.values(this.parts)) resetPose(part.object);
   }
 
   // Počátek nohou je v pánvi – posuneme model, aby stál chodidly na y = 0 skupiny
@@ -1660,7 +1683,10 @@ export class ModularMech extends THREE.Group {
     this.sinkTimer -= dt;
     if (this.sinkTimer > 0) return;
     this.position.y -= MECH.sinkSpeed * dt;
-    if (this.position.y < this.world.heightAt(this.position.x, this.position.z) - MECH.sinkDepth) this.removed = true;
+    if (this.position.y < this.world.heightAt(this.position.x, this.position.z) - MECH.sinkDepth) {
+      this.removed = true;
+      (this.animator?.inner ?? this.animator)?.dispose?.(); // [AN1-F7] V2 animator: rig clone out of the mech
+    }
   }
 
   #distanceXZ(p) { return Math.hypot(p.x - this.position.x, p.z - this.position.z); }

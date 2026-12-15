@@ -11,8 +11,8 @@
 //     "mode": "latch" }        latch (default) = true from the alarm on; state = true while the suspicion is full;
 //                              edge = true only in the evaluation in which the suspicion became full
 // Sight = the game's own fog of war: without watchers / range / rangeMul a target is seen when FogOfWar.canTeamSee(team, unit)
-// for a team of `by` (team sight grid: sight radius × auras / STORM, alliance-shared, scenario reveal boxes, cloak + detection).
-// Per-unit check (or fog mode 'off' / no fog): a watcher sees a target within max(FOG.minSight, sightRange × sightFactor)
+// for a team of `by` (team sight grid: sight radius × STORM / VORTEX, alliance-shared, scenario reveal boxes, cloak + detection).
+// Per-unit check (or fog mode 'off' / no fog): a watcher sees a target within max(FOG.minSight, sightRange × scenarioSightMul)
 // (× rangeMul, or `range`), with the FogOfWar rules for who sees (alive, outside, finished building, crewed mech) and
 // Stealth.hiddenFrom for cloaked targets.
 // Extension `k9detect` (sc.k9detect): one watch per distinct parameter set, updated every SCENARIO.evalEveryTicks in
@@ -23,7 +23,7 @@ import { FOG, SCENARIO } from '../../../config.js';
 import { registerScenarioExtension } from '../Scenario.js';
 import { registerCondition } from '../registry.js';
 import { isLive } from '../Zones.js';
-import { sightFactor } from '../../Auras.js';
+import { scenarioSightMul } from '../../Auras.js';
 import { areAllies } from '../../Alliances.js';
 
 const MODES = ['latch', 'state', 'edge'];
@@ -124,7 +124,7 @@ class K9Detect {
       for (let k = 0; k < WATCHERS.length; k++) {
         const v = WATCHERS[k];
         if (!teams.includes(v.team) || areAllies(v.team, u.team) || !canWatch(v)) continue;
-        const r = (w.range > 0 ? w.range : Math.max(FOG.minSight, (v.stats?.sightRange ?? 0) * sightFactor(v))) * w.rangeMul;
+        const r = (w.range > 0 ? w.range : Math.max(FOG.minSight, (v.stats?.sightRange ?? 0) * scenarioSightMul(v))) * w.rangeMul;
         const dx = v.position.x - ux;
         const dz = v.position.z - uz;
         if (dx * dx + dz * dz > r * r) continue;

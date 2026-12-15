@@ -174,7 +174,7 @@ export class ResearchManager {
     return null;
   }
 
-  // ---------- [A9-F4b] tech plan (tier 2 / 3 / super tier) ----------
+  // ---------- [A9-F4b] tech plan (tier 2 / 3) ----------
 
   /**
    * Category of a research for research.json tech.order (no ids – from its stats.json entry):
@@ -182,9 +182,7 @@ export class ResearchManager {
    *   network  – Data network effect (only with an ally)
    *   mk       – part / weapon effects on one part kind (target.partKind; tech.mkOrder ranks the kinds)
    *   faction  – exclusive research of the own faction (races[race].exclusive.research)
-   *   enhancer – unlocks a building with an aura
    *   economy  – unlocks a power plant or a deep extractor
-   *   salvage  – unlocks an archeology station
    *   vehicles – unlocks a vehicle
    *   defense  – unlocks an armed building
    * Cached per id (stats do not change in a match).
@@ -205,8 +203,7 @@ export class ResearchManager {
       const structures = getStats().structures ?? {};
       for (const u of r.unlocksOf(id)) {
         const s = u.group === 'structures' ? structures[u.id] : null;
-        const c = s ? (s.aura ? 'enhancer' : s.archeology ? 'salvage'
-          : ((s.income?.energy ?? 0) > 0 || s.deepExtraction) ? 'economy' : (s.weapons ?? []).length ? 'defense' : null)
+        const c = s ? (((s.income?.energy ?? 0) > 0 || s.deepExtraction) ? 'economy' : (s.weapons ?? []).length ? 'defense' : null)
           : u.group === 'vehicles' ? 'vehicles' : null;
         if (c) { cat = c; break; }
       }
@@ -240,7 +237,7 @@ export class ResearchManager {
 
   /**
    * [A10-tech] Research that changes nothing by itself: no live effect and every item it unlocks is unbuildable
-   * (buildable: false – the disabled enhancers / archeology / superweapons, docs/roadmap/20) or none. It still counts
+   * (buildable: false – the disabled superweapons, docs/roadmap/20) or none. It still counts
    * for the next tier and as a prerequisite, so it is ranked last (tech.a10.idleLast), not skipped. Cached per id.
    */
   #idle(id) {
@@ -265,7 +262,7 @@ export class ResearchManager {
     const { cat, kind } = this.#categoryOf(id);
     const i = cat ? order.indexOf(cat) : -1;
     const k = cat === 'mk' ? mkOrder.indexOf(kind) : 0;
-    // [A10-tech] idle research (no effect of its own) after every category; a program stays a program (tier 4 flag)
+    // [A10-tech] idle research (no effect of its own) after every category; a program stays a program (superweaponProgram flag)
     const idle = cat !== 'program' && this.#a10() && this.plan.tech.a10.idleLast && this.#idle(id) ? (order.length + 1) * 100 : 0;
     return idle + (i < 0 ? order.length : i) * 100 + (k < 0 ? mkOrder.length : k) * 10 + (prereq ? 5 : 0);
   }
@@ -434,7 +431,7 @@ export class ResearchManager {
       this.ai.budget?.record('research', res.cost);
       this.inflight.set(loot.key, now + AI.perceptionInterval * 2 + 2);
       this.ai.stats.analyses = (this.ai.stats.analyses ?? 0) + 1;
-      this.ai.note(`analyse captured ${loot.kind} (${loot.vehicle ?? loot.set})`); // [A9-F4b] vehicle wrecks too
+      this.ai.note(`analyse captured ${loot.kind} (${loot.set})`);
       return; // one per think
     }
   }

@@ -7,7 +7,7 @@
 //   { type: 'guard', damageTaken: { physical?, energy? } }                    × damage of the whole mech after armour
 //   { type: 'evasion', value }                                                + unit.evasion (Combat.hitChance)
 //   { type: 'regen', hpPerSecond, outOfCombatDelay }                          heals live parts out of combat
-// Damage order (Combat.damageUnit): auras → personal shield → area shield (raw damage of the absorbed types) → part:
+// Damage order (Combat.damageUnit): personal shield → area shield (raw damage of the absorbed types) → part:
 // armour → race damageTaken (FP1) × guardTaken → HP. Shields absorb and recharge only while the mech is powered (crew on
 // board, not in an assembly bay). Derived fields are recomputed on part changes (ModularMech.#refreshStats) and when a
 // part breaks / comes back to life (alive mask checked every tick) – never per hit. No allocation in the tick.
@@ -155,7 +155,7 @@ function mostDamaged(m) {
 }
 
 /**
- * Shields in front of a unit's damage (Combat.damageUnit; never for structures). Takes the incoming (raw, after auras)
+ * Shields in front of a unit's damage (Combat.damageUnit; never for structures). Takes the incoming (raw)
  * damage, drains the unit's personal shield, then area shields of powered allied bearers whose radius holds the unit
  * (world.shieldBearers order, until nothing of an absorbed type is left). A pool absorbs a damage type only up to the
  * capacity of its parts that list that type (shared hp: a type may drain hp − (max − capacity of that type)).

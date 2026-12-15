@@ -43,7 +43,7 @@
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 70, "range": 11, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
       "view": { "family": "tyrant", "scale": 2.59, "color": "#aa4a3a" },
-      "weakSpots": [{ "at": [0, 0.923, 0.042], "r": 0.101 }],
+      "weakSpots": [{ "at": [0, 0.915, 0.056], "r": 0.092 }],
       "xp": 150, "credits": 40
     },
     "tyrant_overseer": {

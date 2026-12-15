@@ -11,7 +11,7 @@ export default {
   'mission.R12.obj.swift': 'Hold all four points within 20 minutes',
   'mission.R12.timer.terms': 'Terms',
   'mission.R12.hint.points': 'You take a key point when your units hold the courtyard by its landmark for 15 s with no enemy there. A clan garrison then moves in. You lose the point when the enemy holds it alone for 15 s.',
-  'mission.R12.hint.tech': 'The clan workshops added the heavy bomber, the construction enhancer and new mech weapons. The map is big – without air power and a second line you will not keep the garrisons alive.',
+  'mission.R12.hint.tech': 'The clan workshops added the heavy bomber and new mech weapons. The map is big – without air power and a second line you will not keep the garrisons alive.',
   'mission.R12.hint.loyal': 'The Loyalists come from the western and eastern edge across the side plateaus and head for the points you hold.',
   'mission.R12.hint.lost': 'We lost a key point.',
   'mission.R12.hint.terms': 'You hold all four points. The terms countdown is running.',

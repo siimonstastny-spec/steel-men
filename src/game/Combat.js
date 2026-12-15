@@ -8,7 +8,7 @@ import { play, weaponSoundEvent, meleeSoundEvent, impactSoundEvent } from '../au
 import { applyWeaponEffects } from './StatusEffects.js';
 import { areHostile } from './Alliances.js';
 import { attacksAllowed } from './PreBuild.js';
-import { dealtFactor, takenFactor, isDesignatedFor, auraRule } from './Auras.js'; // [A9-buildings] (call-time only: Auras imports Combat)
+import { isDesignatedFor, auraRule } from './Auras.js'; // [A9-buildings] target designation
 import { playerOption } from './commands/optionCommands.js'; // [P2711-W1] noAttackEmptyMechs (also registers the command)
 import { directBlockT, lastShotBlocker } from './ShotLine.js'; // [C7-shot] walls stop direct fire (2D)
 
@@ -383,22 +383,13 @@ export function aimPoint(unit, out = new THREE.Vector3()) {
 // ---------- firing ----------
 
 /**
- * How a melee clip hits (rules.combat.attackClips): 'sweep' / 'sweepWide' = every enemy in an arc in front,
- * 'slam' = circular shock wave (weapon splashRadius) around the ground point under the target,
- * 'single' = the target only (default, also for clips not listed).
- */
-export function clipHitType(clipName) {
-  const lists = getStats().rules.combat.attackClips ?? {};
-  for (const [type, names] of Object.entries(lists)) if (names.includes(clipName)) return type;
-  return 'single';
-}
-
-/**
  * Releases one attack of a weapon at a target – called at the weapon's hit moment (hitAt).
- * Melee lands instantly (how depends on the clip played); spread weapons fire pellets in a cone;
- * hitscan weapons draw a tracer; others launch homing projectiles.
+ * Melee lands instantly (how: the weapon's hitType, Stats.HIT_TYPES – 'sweep' / 'sweepWide' = every enemy in an arc
+ * in front, 'sweepNarrow' = only a unit right beside the target, 'slam' = shock wave (splashRadius) around the ground point under the target, 'single' = the target only);
+ * spread weapons fire pellets in a cone; hitscan weapons draw a tracer; others launch homing projectiles.
+ * [AN1-F1] Nothing here reads animation: the hit type is weapon data, the shot origin the part's rest-pose muzzle.
  * @param {object} weapon  runtime weapon { part, stats }
- * @param {object} [attack] { hit } – melee hit type of the clip that was played (clipHitType)
+ * @param {object} [attack] { hit } – melee hit type (mechs: weapon stats.hitType; vehicles / structures: 'single')
  */
 export function releaseAttack(world, attacker, weapon, target, { hit = 'single' } = {}) {
   if (!attacksAllowed(world)) return; // [N8] no damage during the pre-build phase
@@ -415,7 +406,7 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
       if (!isTargetable(target)) return;
       if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); world.effects.weaponHit?.(s.id, aimPoint(target, _v)); return; } // [FX1] melee impact (visual only, reads position)
       const aim = aimPoint(target);
-      const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part, not the part origin
+      const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part ([AN1-F1] rest pose × mech transform, no animation)
       play(weaponSoundEvent(s), { position: from }); // [A6] presentation only: never read back
       // [N7-los][C7-shot] a wall / tall map obstacle in the way (2D line from the shooter's centre, as clearShot): the shot
       // stops there. Artillery lobs over, aircraft fly over. canFireAt already demanded a free line when the attack began,
@@ -486,7 +477,7 @@ function projectileLook(s, impact = impactSoundEvent(s, false)) {
 const NO_OP = () => {}; // [C7-shot] landing of a shot stopped by a map obstacle
 
 /**
- * [C7-shot] A shot stopped by a wall piece hits it (decision 30. 11.): one normal weapon hit (armour, auras, weapon
+ * [C7-shot] A shot stopped by a wall piece hits it (decision 30. 11.): one normal weapon hit (armour, weapon
  * effects, XP for an enemy wall) scaled by sideFactor, no splash. Called when the shot lands (projectile) or at once.
  */
 function hitBlockingWall(world, attacker, s, wall) {
@@ -605,11 +596,11 @@ function missPoint(world, attacker, s, target) {
   return p;
 }
 
-// Melee hit by clip type: the target always takes the full blow
+// Melee hit by the weapon's hitType ([AN1-F1] data, not the clip): the target always takes the full blow
 function resolveMelee(world, attacker, s, target, hit) {
   const score = { dealt: 0, kills: 0 };
   hitTarget(world, attacker, s, target, 1, attacker.position, score);
-  if (hit === 'sweep' || hit === 'sweepWide') sweep(world, attacker, s, target, hit === 'sweepWide', score);
+  if (hit === 'sweep' || hit === 'sweepWide' || hit === 'sweepNarrow') sweep(world, attacker, s, target, hit, score);
   // Only a blow into the ground spreads as a shock wave; other swings of a splash weapon hit the target only
   if (hit === 'slam' && s.splashRadius > 0) {
     const ground = surfacePoint(target, groundPoint(world, target.position), attacker.position); // where the hammer meets the ground
@@ -628,8 +619,7 @@ function hitTarget(world, attacker, s, unit, factor, source, score) {
 
 // Damage × factor, weapon effects × effectFactor, score for XP (enemies only)
 function applyHit(world, attacker, s, unit, factor, source, effectFactor, score) {
-  const aura = dealtFactor(attacker) * takenFactor(unit); // [A9-buildings] attack / defense enhancer auras (Auras.js)
-  const r = damageUnit(unit, scaleDamage(s.damage, factor * aura), source, getStats().rules.combat);
+  const r = damageUnit(unit, scaleDamage(s.damage, factor), source, getStats().rules.combat);
   if (scnHooks !== null) scnHooks.onDamage(attacker, unit, r.dealt, r.killed); // [K3a]
   if (areEnemies(attacker, unit)) { score.dealt += r.dealt; score.kills += r.killed ? 1 : 0; }
   if (isTargetable(unit)) applyWeaponEffects(world, attacker, s, unit, source, effectFactor);
@@ -702,20 +692,30 @@ function damageWreck(world, wreck, s, factor) {
   if (!wreck.part.alive) world.destroyWreck(wreck);
 }
 
-/** Side swing: every other unit in the arc in front of the attacker within the sweep radius (own hit roll) */
-function sweep(world, attacker, s, target, wide, score) {
+/**
+ * Side swing: every other unit in the arc in front of the attacker within the sweep radius (own hit roll).
+ * hit 'sweepNarrow' ([AN1-ML] fist hook, weak arc): narrowArc, and instead of the sweep radius the unit's centre must
+ * lie within narrowReach of the target's centre – a small vehicle beside a small vehicle is hit, a second mech never;
+ * wrecks are not hit.
+ */
+function sweep(world, attacker, s, target, hit, score) {
   const sw = getStats().rules.combat.sweep;
-  const arc = (wide ? s.sweepWideArc ?? sw.wideArc : s.sweepArc ?? sw.arc) * DEG;
+  const narrow = hit === 'sweepNarrow';
+  const arc = (hit === 'sweepWide' ? s.sweepWideArc ?? sw.wideArc : narrow ? sw.narrowArc : s.sweepArc ?? sw.arc) * DEG;
   const radius = s.sweepRadius ?? s.range * sw.radiusFactor;
   const factor = s.sweepDamageFactor ?? sw.damageFactor;
   const effectFactor = getStats().rules.effects.splashEffectFactor;
   for (const unit of world.units) {
     if (unit === target || !hitsLayer(s, unit)) continue; // [NQ3] a swing does not reach an aircraft above
+    if (narrow && Math.hypot(unit.position.x - target.position.x, unit.position.z - target.position.z) > sw.narrowReach) continue;
     const ff = sideFactor(world, attacker, unit, s);
-    if (ff <= 0 || edgeDistance(attacker, unit) > radius || Math.abs(angleTo(attacker, unit.position)) > arc / 2) continue;
+    // sweepNarrow: the reach is narrowReach from the target (in range already), not the attacker's range – a car beside
+    // a car in front may lie just past the fist range
+    if (ff <= 0 || (!narrow && edgeDistance(attacker, unit) > radius) || Math.abs(angleTo(attacker, unit.position)) > arc / 2) continue;
     if (areEnemies(attacker, unit)) noteAttacker(unit, attacker);
     if (world.rng.next() < hitChance(s, attacker, unit)) applyHit(world, attacker, s, unit, factor * ff, attacker.position, effectFactor, score);
   }
+  if (narrow) return;
   // Wrecks in the arc get hit for sure (pure geometry: nearest point of the wreck within radius and arc)
   const near = SWEEP_NEAR;
   for (const wreck of world.damageableWrecks) {
@@ -1004,9 +1004,7 @@ function scaleDamage(damage, k) {
  */
 export function dealDamage(attacker, unit, damage, source) {
   if (!isTargetable(unit)) return { dealt: 0, killed: false };
-  // [A9-buildings] enhancer auras: defense of the victim, attack of the attacker (when there is one)
-  const aura = takenFactor(unit) * (attacker ? dealtFactor(attacker) : 1);
-  const r = damageUnit(unit, aura === 1 ? damage : scaleDamage(damage, aura), source, getStats().rules.combat);
+  const r = damageUnit(unit, damage, source, getStats().rules.combat);
   if (scnHooks !== null && attacker) scnHooks.onDamage(attacker, unit, r.dealt, r.killed); // [K3a]
   if (attacker && areEnemies(attacker, unit)) awardXp(attacker, r.dealt, r.killed ? 1 : 0);
   return r;

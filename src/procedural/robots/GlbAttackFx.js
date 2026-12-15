@@ -1,8 +1,8 @@
 // Steel Men – muzzle flash layer for GLB mechs (docs/notes/b5-attack-clips.md). Weapons whose GLB part set has no attack
 // clip (MechAnimator plays the fallback / a redirected set) get a flash at the weapon's launch socket.
 // PURELY READ-ONLY towards the mech: it never writes a transform of any GLB node (no recoil), never calls
-// MechPart.muzzlePoint / getWorldPosition / updateMatrixWorld (those refresh matrixWorld caches the simulation reads for the
-// projectile start), only reads the current node.matrixWorld. The flashes live in their own group in the scene (not under
+// getWorldPosition / updateMatrixWorld, only reads the current (animated) node.matrixWorld. [AN1-F1] The simulation's
+// projectile start (MechPart.muzzlePoint) is taken from the rest pose and never reads these matrices. The flashes live in their own group in the scene (not under
 // the mech), so Box3.setFromObject(mech), picking, highlight and mech traversals never see them.
 // Visual only: time comes from update(dt); update allocates nothing (pool + slots built once); dispose() releases everything.
 import * as THREE from 'three';
@@ -62,7 +62,7 @@ const _bx = new THREE.Box3();
 /** part → { sockets: Object3D[] (launch sockets of this part only), local: Vector3|null (geometry centre in part.object space) } */
 const MUZZLE_CACHE = new WeakMap();
 
-// Own copy of MechPart's socket search (read-only; MechPart.muzzles stays untouched), built once per part
+// Own copy of MechPart's socket search (read-only, animated sockets for the flash; MechPart keeps rest-pose muzzleOffsets), built once per part
 function muzzleInfo(part) {
   let info = MUZZLE_CACHE.get(part);
   if (info) return info;
@@ -126,7 +126,9 @@ export class GlbAttackFx {
    */
   attack(part, stats, clip, duration, shots = 1) {
     if (this.disposed || (this.mech.procModel && !this.mech.procModel.isGlbSkin)) return false; // a procedural robot draws its own attack; [W-skin] a GLB skin does not
-    if (clip && !lacksOwnClip(part.set, clip)) return false;    // the set's own clip carries the weapon
+    // the set's own clip carries the weapon – [AN1-F7] MechRig clips never do (V2 animator: animator.rig / inner.rig)
+    const v2 = !!(this.mech.animator?.inner ?? this.mech.animator)?.rig;
+    if (clip && !v2 && !lacksOwnClip(part.set, clip)) return false;
     if (weaponFxTier() === 'glb') return false;                 // [FX1-W2] the GLB muzzle flash is drawn by Effects at the projectile start
     const kind = glbFxKind(stats);
     const cfg = kind ? F.kinds[kind] : null;

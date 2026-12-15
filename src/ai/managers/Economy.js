@@ -311,7 +311,7 @@ export class EconomyManager {
     }
     this.#air(wants, now);
     this.#deepMining(wants, now);
-    techOf(ai).wishes(wants, now); // [A9-F4b] DataRelay, enhancers, imaging poles, detectors, railguns, superweapon…
+    techOf(ai).wishes(wants, now); // [A9-F4b] DataRelay, imaging poles, detectors, railguns, superweapon…
     ai.garrison?.wishes(wants, now); // [AID1] Defender: guard towers at remote mined deposits (managers/Garrison.js)
     this.#surplus(wants);
     bb.wantStructures = wants;

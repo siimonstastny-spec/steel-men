@@ -19,8 +19,8 @@
 // (Alliances / FogOfWar), so the network adds no sight of its own.
 // Queueing / paying / completion is driven by world.production (src/game/Production.js, commands
 // 'queueResearch' / 'queueAnalysis'); ResearchView only shows it.
-import { getStats, canProduce, exclusiveListed, unlockId, unlockKey, setResearchEffects, researchTimeFactor, teamRule, partStats, SLOT_KIND, setResearchContext, isSuperweaponItem, unitStats, fusionName, raceHasPartGroup } from '../data/Stats.js';
-import { RESEARCH, SALVAGE_DROP, RESEARCH_A9, ARCHEOLOGY } from '../config.js';
+import { getStats, canProduce, exclusiveListed, unlockId, unlockKey, setResearchEffects, researchTimeFactor, teamRule, partStats, SLOT_KIND, setResearchContext, isSuperweaponItem, fusionName, raceHasPartGroup } from '../data/Stats.js';
+import { RESEARCH, SALVAGE_DROP, RESEARCH_A9 } from '../config.js';
 import { edgeDistance } from './Combat.js';
 import { areAllies, allianceLeader } from './Alliances.js';
 
@@ -35,8 +35,6 @@ const LOCKABLE = { parts: PART_GROUP, vehicles: 'vehicles', structures: 'structu
 const NO_RULE = Symbol('noRule'); // [B6 QA] never equal to a rules object (or its absence), so the first call fills the cache
 const deliveryCache = { rule: NO_RULE, ids: [] };
 const lootKeys = new Map(); // [B6 QA] set -> Map(kind -> loot key): no template string per part per check
-const vehicleLootKeys = new Map(); // [A9-buildings] vehicle id -> loot key of its wreck
-const VEHICLE_GROUP = 'vehicles'; // [A9-buildings] exclusive / unlock group of vehicles
 const lootScratch = { set: null, kind: null, path: null, race: null }; // addLoot argument, reused (addLoot copies it)
 
 function deliveryIds(rule) {
@@ -418,7 +416,7 @@ export class Research {
 
   /** [V2R-W3] Fusion a stored captured part yields: { set: fusion name, kind, maker: the team's faction } (UI), or null */
   fusionOf(team, loot) {
-    if (!loot || loot.vehicle) return null;
+    if (!loot) return null;
     return { set: fusionName(loot.set, loot.kind), kind: loot.kind, maker: this.races[team] };
   }
 
@@ -432,9 +430,8 @@ export class Research {
     return this.unlocks[team]?.[PART_GROUP]?.has?.(unlockKey(fusionName(set, kind), kind)) ? race : null;
   }
 
-  // [A9-buildings] loot still worth analysing: a part kind the team cannot make, or a foreign vehicle not unlocked yet
+  // Loot still worth analysing: a part kind the team cannot make
   #lootOpen(team, loot) {
-    if (loot.vehicle) return this.canAnalyseVehicle(team, loot.vehicle);
     return this.#canAnalyse(team, loot.set, loot.kind) && !this.#groupBusy(team, loot);
   }
 
@@ -449,40 +446,33 @@ export class Research {
     for (const key of t.active.keys()) {
       if (key === loot.key) continue;
       const other = t.loot.get(key);
-      if (other && !other.vehicle && other.kind === loot.kind && fusionName(other.set, other.kind) === name) return true;
+      if (other && other.kind === loot.kind && fusionName(other.set, other.kind) === name) return true;
     }
     return false;
   }
 
-  /** Stored captured parts (and [A9-buildings] vehicle wrecks) that can still be analysed */
+  /** Stored captured parts that can still be analysed */
   analyses(team) {
     return [...(this.teams[team]?.loot.values() ?? [])].filter((l) => this.#lootOpen(team, l));
   }
 
-  /**
-   * Cost and time of analysing a captured part (or [A9-buildings] a vehicle wreck): share of its price, time scales
-   * with the price; a finished powered archeology station of the team divides the time by its analysisSpeed
-   */
+  /** Cost and time of analysing a captured part: share of its price, time scales with the price */
   analysisStats(team, loot) {
     const rule = getStats().rules.salvageResearch ?? {};
-    let item;
-    if (loot.vehicle) item = unitStats('vehicles', loot.vehicle, loot.race ?? this.races[team]);
-    else {
-      const slot = Object.keys(SLOT_KIND).find((s) => SLOT_KIND[s] === loot.kind);
-      item = partStats(loot.path, slot, loot.race);
-    }
+    const slot = Object.keys(SLOT_KIND).find((s) => SLOT_KIND[s] === loot.kind);
+    const item = partStats(loot.path, slot, loot.race);
     const factor = rule.costFactor ?? 1;
     const cost = Object.fromEntries(Object.entries(item.cost ?? {}).map(([r, v]) => [r, Math.round(v * factor)]));
     const price = Object.values(item.cost ?? {}).reduce((a, v) => a + v, 0);
     const base = teamRule(team, 'salvageResearch.researchTime') ?? 0;
     const min = teamRule(team, 'salvageResearch.minResearchTime') ?? 0;
     const ref = rule.referenceCost || price || 1;
-    const time = Math.max(min, base * (price / ref)) * researchTimeFactor(this.races[team]) / this.archeologySpeed(team);
+    const time = Math.max(min, base * (price / ref)) * researchTimeFactor(this.races[team]);
     return { cost, buildTime: time };
   }
 
   /**
-   * Analysis finished: the team may produce that vehicle, or [V2R-W3] the fusion of that part kind (fusionName: the
+   * Analysis finished: [V2R-W3] the team may produce the fusion of that part kind (fusionName: the
    * merge group's name, built by the team's faction – catalog entries of Stats.withFusionParts). The captured part is
    * kept (consumesPart false) and stays the original.
    */
@@ -490,79 +480,8 @@ export class Research {
     const t = this.teams[team];
     t.active.delete(loot.key);
     t.analysed.add(loot.key);
-    if (loot.vehicle) this.#unlock(team, VEHICLE_GROUP, loot.vehicle); // [A9-buildings]
-    else this.#unlock(team, PART_GROUP, unlockId(fusionName(loot.set, loot.kind), loot.kind));
+    this.#unlock(team, PART_GROUP, unlockId(fusionName(loot.set, loot.kind), loot.kind));
     if (getStats().rules.salvageResearch?.consumesPart) t.loot.delete(loot.key);
-  }
-
-  // ---------- [A9-buildings] archeology station: faster analysis, vehicle wrecks ----------
-
-  /** Finished powered building of the team with stats.archeology (the best one), or null */
-  #archeology(team) {
-    let best = null;
-    for (const s of this.world.structures) {
-      const a = s.stats?.archeology;
-      if (!a || s.team !== team || !s.complete || s.dead || s.removed || s.powered === false) continue;
-      if (!best || (a.analysisSpeed ?? 1) > (best.analysisSpeed ?? 1)) best = a;
-    }
-    return best;
-  }
-
-  /** Analysis speed of the team (best archeology station's analysisSpeed; 1 without one) */
-  archeologySpeed(team) {
-    return Math.max(1, this.#archeology(team)?.analysisSpeed ?? 1);
-  }
-
-  /**
-   * Can the team analyse a wreck of this vehicle? It is exclusive to other factions only, not unlocked yet, and the
-   * team's faction can show its model (vehicles[id].races lists the faction or its modelRace; no list = every faction)
-   */
-  canAnalyseVehicle(team, id) {
-    const s = getStats();
-    const raw = s.vehicles?.[id];
-    const race = this.races[team];
-    if (!raw || raw.buildable === false || this.unlocks[team]?.[VEHICLE_GROUP]?.has?.(id)) return false;
-    if (raw.races && !raw.races.includes(race) && !raw.races.includes(s.races?.[race]?.modelRace)) return false;
-    let owners = 0;
-    for (const key in s.races ?? {}) {
-      if (!s.races[key].exclusive?.[VEHICLE_GROUP]?.includes(id)) continue;
-      if (key === race) return false;
-      owners++;
-    }
-    return owners > 0;
-  }
-
-  /**
-   * World.update, before destroyed vehicles leave the list: every enemy team with a finished powered archeology station
-   * (archeology.vehicleWrecks) that sees the spot gets the wreck as loot (analysable like a captured part). No
-   * allocation unless a wreck is stored; teams in ascending order.
-   */
-  noteDestroyedVehicles(list) {
-    for (let i = 0; i < list.length; i++) {
-      const v = list[i];
-      if (!v.dead || v.wreckNoted) continue;
-      v.wreckNoted = true;
-      for (let team = 0; team < this.races.length; team++) {
-        if (areAllies(team, v.team) || !this.#archeology(team)?.vehicleWrecks) continue;
-        if (this.world.fog && !this.world.fog.isPointVisibleTo(team, v.position.x, v.position.z)) continue;
-        this.addVehicleLoot(team, v.unitId, v.race);
-      }
-    }
-  }
-
-  /** Stores a vehicle wreck as loot of the team (tests / console); @returns {boolean} newly stored */
-  addVehicleLoot(team, id, race = null) {
-    const t = this.teams[team];
-    const key = Research.vehicleLootKey(id);
-    if (!t || t.loot.has(key) || !this.canAnalyseVehicle(team, id)) return false;
-    t.loot.set(key, { key, set: null, kind: ARCHEOLOGY.vehicleLootKind, path: null, race, vehicle: id });
-    return true;
-  }
-
-  static vehicleLootKey(id) {
-    let key = vehicleLootKeys.get(id);
-    if (key === undefined) { key = `${ARCHEOLOGY.vehicleLootPrefix}${id}`; vehicleLootKeys.set(id, key); }
-    return key;
   }
 
   // ---------- per frame: delivery of captured parts ----------

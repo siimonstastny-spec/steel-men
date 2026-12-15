@@ -1,7 +1,7 @@
 // Steel Men AI – [A9-F4b] advanced technology (docs/notes/a9-f4b-ai.md, docs/roadmap/05-research-t2.md ch. 4).
 // Not a manager of its own (AiPlayer's list stays as it is): the managers call it through techOf(ai):
-//   Economy.#wishes   → wishes(wants, now)  next tier building (DataRelay), enhancers, imaging poles, detectors,
-//                                           railguns, archeology station, superweapon (bb.wantStructures with `near`)
+//   Economy.#wishes   → wishes(wants, now)  next tier building (DataRelay), imaging poles, detectors,
+//                                           railguns, superweapon (bb.wantStructures with `near`)
 //   Strategy.think    → superweapon(now)    launch at the most valuable known enemy cluster (launchSuperweapon)
 //   Military.think    → evacuate(now)       own units inside an active strike circle run out of it (bb.evacuating)
 // Settings: difficulty.json `tech` (missing / enabled false = nothing of this). No faction or building names: buildings
@@ -10,15 +10,13 @@ import { AI_TECH } from '../../config.js';
 import { getStats, unitStats } from '../../data/Stats.js';
 import { checkRules } from '../../game/commands/buildCommands.js';
 import { launchCommand } from '../../game/commands/superweaponCommands.js';
-import { PRIORITY, dist, posOf, add, rotate, centroid, affordsAbove, strengthOf } from '../util.js';
+import { PRIORITY, dist, posOf, add, rotate, affordsAbove, strengthOf } from '../util.js';
 import { resolveStructure, structureMatches, buildableStructures, productionLines } from '../AiData.js';
 
 /** Escape directions per strike: units in the same sector of the circle get one move command (APM) */
 const EVAC_SECTORS = 8;
-/** Structure roles that count as production buildings (DataRelay condition, enhancer spot) */
+/** Structure roles that count as production buildings (DataRelay condition) */
 const PRODUCTION_ROLES = ['@parts', '@assembly', '@vehicles', '@aircraft'];
-/** Enhancer kinds (aura roles) and where they stand: the army rally point or the production buildings */
-const ENHANCER_SPOT = { attackAura: 'rally', reconAura: 'rally', defenseAura: 'production', buildAura: 'production' };
 const NO_STRIKES = Object.freeze([]);
 
 /**
@@ -75,11 +73,9 @@ export class TechManager {
     this.#tierBuilding(list, open);
     if (!bb.openingDone || bb.econ?.hold || bb.state === 'defend') return this.#push(wants, list);
     this.#superweapon(list);
-    this.#enhancers(list, now);
     this.#detectors(list);
     this.#railGuns(list);
     this.#watchPosts(list, now);
-    this.#archeology(list);
     this.#surplusBuildings(list);
     this.#push(wants, list);
   }
@@ -189,29 +185,6 @@ export class TechManager {
     list.push({ value: id, count: 1, priority: PRIORITY[cfg.superweaponPriority] ?? PRIORITY.high });
   }
 
-  /** Point an enhancer kind stands at (rally point / centre of the production buildings), or null */
-  #enhancerSpot(kind) {
-    if (ENHANCER_SPOT[kind] === 'rally') return this.ai.bb.rally ?? null;
-    const prod = this.own.complete.filter((s) => PRODUCTION_ROLES.some((r) => structureMatches(r, s.unitId)));
-    return centroid(prod);
-  }
-
-  /** Enhancers (aura roles in tech.enhancers.kinds order), at most one of each kind; recon only against cloaking enemies */
-  #enhancers(list, now) {
-    const cfg = this.cfg.enhancers;
-    if (!cfg || now < (cfg.startAt ?? 0)) return;
-    for (const kind of cfg.kinds ?? []) {
-      const value = `@${kind}`;
-      if (this.#owned(value) > 0) continue;
-      if (kind === 'reconAura' && !this.#cloakThreat()) continue;
-      const id = this.#buildable(value);
-      if (!id || !this.#spare(id, cfg.minOre)) continue;
-      const near = this.#enhancerSpot(kind);
-      if (!near) continue;
-      list.push({ value: id, count: 1, priority: PRIORITY[cfg.priority] ?? PRIORITY.normal, near: { x: near.x, z: near.z } });
-    }
-  }
-
   /**
    * Could enemies cloak? A cloaked / cloak-capable enemy was seen (Perception.cloak), or an enemy faction's exclusive
    * research changes the stealth rules (a faction built around cloaking) – no faction names.
@@ -313,24 +286,13 @@ export class TechManager {
     list.push({ value: id, count: have + 1, priority: PRIORITY[cfg.priority] ?? PRIORITY.low, near: point });
   }
 
-  /** Archeology station (@archeology): faster analysis + enemy vehicle wrecks (Research.#analyse queues them) */
-  #archeology(list) {
-    const cfg = this.cfg.archeology;
-    if (!cfg || !(cfg.max > 0)) return;
-    const have = this.#owned('@archeology');
-    if (have >= cfg.max) return;
-    const id = this.#buildable('@archeology');
-    if (!id || !this.#spare(id, cfg.minOre)) return;
-    list.push({ value: id, count: have + 1, priority: PRIORITY[cfg.priority] ?? PRIORITY.low });
-  }
-
   // ---------- superweapon launch ----------
 
   /**
    * Fires a ready superweapon at the most valuable known enemy cluster (Perception memory only): every known enemy
    * building / unit is a candidate centre; its value = the weighted known enemies within the strike radius (HQ,
-   * production buildings, other buildings, army strength – tech.launch.weights; the strike's structure factor and
-   * crew kill scale them). A circle with an own or allied building is never chosen, own army in it counts against.
+   * production buildings, other buildings, army strength – tech.launch.weights; the strike's structure factor scales
+   * buildings). A circle with an own or allied building is never chosen, own army in it counts against.
    * Candidates in eid order (ties keep the lower eid). Sent through commandBus (launchSuperweapon).
    */
   superweapon(now) {
@@ -346,10 +308,9 @@ export class TechManager {
     if (!(radius > 0)) return;
     const w = cfg.weights ?? {};
     const structureFactor = spec.structureDamageFactor ?? 1;
-    const armyFactor = spec.killsCrews ? (cfg.killsCrewsArmyFactor ?? 1) : 1;
     const structures = getStats().structures ?? {};
     const valueOf = (m) => {
-      if (!m.isStructure) return (m.strength ?? 0) * (w.army ?? 0) * armyFactor;
+      if (!m.isStructure) return (m.strength ?? 0) * (w.army ?? 0);
       const s = structures[m.unitId];
       const base = m.hq ? (w.hq ?? 0) : (s?.produces?.length ? (w.production ?? 0) : (w.structure ?? 0));
       return base * structureFactor;
@@ -443,5 +404,5 @@ export class TechManager {
   }
 }
 
-/** [A9-F4b] Structure roles Construction places behind the HQ (superweapon, archeology station) */
-export const TECH_BACK_ROLES = ['superweapon', 'archeology'];
+/** [A9-F4b] Structure roles Construction places behind the HQ (superweapon) */
+export const TECH_BACK_ROLES = ['superweapon'];

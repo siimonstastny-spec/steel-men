@@ -1,4 +1,6 @@
 // Steel Men – animace chování robota (stání, chůze, zásah, útok, smrt) – SIT
+// [AN1-F1] Display only: still stepped in the sim tick (moves to the render side in F7), but nothing in the simulation
+// reads its pose, clips or return values (MechPart.muzzlePoint uses the rest pose, ArmWreck lands without its clip).
 import * as THREE from 'three';
 import { bindPart, retargetClip } from './AnimLibrary.js';
 import { MECH, HOVER_ANIM } from '../config.js';
@@ -144,7 +146,8 @@ export class MechAnimator {
   }
 
   /**
-   * Útok sadou dílu; vrací jméno přehraného klipu.
+   * Útok sadou dílu; vrací jméno přehraného klipu. [AN1-F1] Display only: the simulation never reads the returned
+   * name (melee hit type = weapon data `hitType`), so the variant counter below is pure look.
    * @param {string} set               part set of the weapon, e.g. 'SniperLaser'
    * @param {'left'|'right'|null} side  arm holding the weapon – only clips swinging that arm (null = torso/legs)
    * @param {number} [duration]        seconds the attack should take – the clip is time-scaled to fit

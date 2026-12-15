@@ -1,7 +1,7 @@
 // Steel Men – combat visuals: instant tracers, travelling projectiles, explosions and status indicators.
-// Explosion models (models/explosion/*.glb) are static meshes – all their animation happens here.
+// Explosion shapes (src/fx/BurstShapes.js) are static meshes – all their animation happens here.
 import * as THREE from 'three';
-import { loadModel } from '../core/AssetLoader.js';
+import { BurstShapes } from '../fx/BurstShapes.js';
 import { VFX, R2, SOUND_HOOKS, A16, AUDIO, WEAPON_FX, ABILITIES } from '../config.js';
 import { play } from '../audio/Sound.js';
 import { effectScale, effectCount, weaponFxTier, onGraphicsChange, getRenderSettings } from '../core/Graphics.js';
@@ -209,7 +209,7 @@ export class Effects {
     this.scene = scene;
     this.items = [];
     this.projectiles = new ProjectileBatch(scene); // every travelling projectile, drawn as two instanced meshes
-    this.templates = {};    // VFX model key -> loaded scene (cloned per effect)
+    this.shapes = new BurstShapes(); // [OL2] explosion shapes: shared geometry, pooled meshes
     this.time = 0;
     this.field = null;      // batched explosion particles (ExplosionStyles.ParticleField), created on first use
     this.headless = false;  // [J1] setHeadless
@@ -547,12 +547,9 @@ export class Effects {
     if (this.headless) { this.#pending.kind = PENDING_NONE; this.fxRenderer.clear(); this.#endFlames(); } // [FX1] visual items end
   }
 
-  /** Loads the explosion models once; effects requested before that are skipped */
+  /** Loads the explosion data once */
   async preload() {
     this.#loadWeaponFx(); // [FX1] not awaited: data/fxModels.json + effect models load in the background
-    await Promise.all(Object.entries(VFX.models).map(async ([key, path]) => {
-      try { this.templates[key] = await loadModel(path); } catch (err) { console.warn(`[Effects] ${path}:`, err); }
-    }));
     try { await loadExplosionData(); } catch (err) { console.warn('[Effects] explosions.json:', err); } // without it units use VFX.mechExplosion
     return this;
   }
@@ -796,7 +793,7 @@ export class Effects {
    *   event; default explosionLarge / explosionSmall by size, SOUND_HOOKS.burstLargeSize) }
    */
   burst(layers, position, { size = 1, heightUnit = 1, sound = null } = {}) {
-    if (this.headless) return; // [J1] no models, no sound
+    if (this.headless) return; // [J1] no shapes, no sound
     play(sound ?? (size >= SOUND_HOOKS.burstLargeSize ? 'explosionLarge' : 'explosionSmall'), { position });
     // [FX1] a weapon splash replaced by the GLB impact of its shot (the sound above stays)
     if ((layers === VFX.splashImpact || layers === VFX.energyImpact) && this.#glbOn()) {
@@ -805,7 +802,7 @@ export class Effects {
       if (skip) return;
     }
     for (const layer of layers) {
-      const obj = this.#instance(layer.model, layer.color, layer.textured ?? true);
+      const obj = this.shapes.acquire(layer.model, layer.color, layer.textured ?? true);
       if (!obj) continue;
       const base = position.clone();
       base.y += (layer.height ?? 0) * heightUnit;
@@ -825,8 +822,8 @@ export class Effects {
           obj.visible = true;
           obj.scale.set(s, s * (layer.flatten ?? 1), s);
           obj.rotation.y += (layer.spin ?? 0) * dt;
-          setOpacity(obj, THREE.MathUtils.lerp(layer.opacityFrom, layer.opacityTo, k));
-          scrollTexture(obj, (layer.scroll ?? 0) * dt);
+          obj.material.opacity = THREE.MathUtils.lerp(layer.opacityFrom, layer.opacityTo, k);
+          this.shapes.animate(obj, dt, (layer.scroll ?? 0) * dt);
         },
         dispose: () => this.#release(obj),
       });
@@ -841,7 +838,7 @@ export class Effects {
    * @returns {{ dispose(): void }}
    */
   attach(cfg, unit, scale = 1) {
-    const obj = this.headless ? null : this.#instance(cfg.model, cfg.color, cfg.textured ?? true); // [J1] headless: none
+    const obj = this.headless ? null : this.shapes.acquire(cfg.model, cfg.color, cfg.textured ?? true); // [J1] headless: none
     if (!obj) return { dispose() {} };
     const offset = new THREE.Vector3();
     if (cfg.spread) { // flames at a random spot on the body
@@ -860,8 +857,8 @@ export class Effects {
         const wave = Math.sin(this.time * (cfg.pulseSpeed ?? cfg.flickerSpeed ?? 0) + phase);
         const s = cfg.scale * scale * (1 + wave * (cfg.pulse ?? cfg.flicker ?? 0));
         obj.scale.set(s, s * (cfg.flatten ?? 1), s);
-        setOpacity(obj, cfg.opacity ?? 1);
-        scrollTexture(obj, (cfg.scroll ?? 0) * dt);
+        obj.material.opacity = cfg.opacity ?? 1;
+        this.shapes.animate(obj, dt, (cfg.scroll ?? 0) * dt);
       },
       dispose: () => this.#release(obj),
     };
@@ -965,6 +962,7 @@ export class Effects {
     for (const item of items) this.#expired.push(item);
     try { this.#drainExpired(); } finally {
       this.projectiles.dispose(); this.field?.dispose(); this.field = null;
+      this.shapes.dispose(); // [OL2]
       // [FX1] weapon effects: graphics listener, batches, clip pool, models
       this.offGraphics?.(); this.offGraphics = null;
       this.#pending.kind = PENDING_NONE;
@@ -979,45 +977,10 @@ export class Effects {
   #expired = []; // recycled list of items finished this frame
   #disposed = false;
 
-  // Fresh copy of a VFX model with its own glowing, transparent material
-  // textured = false drops the (fire) texture, leaving a plain glow in `color` (electric effects)
-  #instance(key, color, textured = true) {
-    const template = this.templates[key];
-    if (!template) return null;
-    const obj = template.clone(true);
-    obj.traverse((o) => {
-      if (!o.isMesh) return;
-      const src = o.material;
-      const map = textured ? src.map?.clone() ?? null : null;
-      if (map) { map.wrapS = map.wrapT = THREE.RepeatWrapping; map.needsUpdate = true; }
-      o.material = new THREE.MeshBasicMaterial({
-        map,
-        color: color ?? 0xffffff,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        blending: VFX.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      });
-      o.renderOrder = VFX.renderOrder;
-      o.castShadow = false;
-      o.receiveShadow = false;
-    });
-    return obj;
-  }
-
   #release(obj) {
     this.scene.remove(obj);
-    obj.traverse((o) => { if (o.isMesh) { o.material.map?.dispose(); o.material.dispose(); } });
+    this.shapes.release(obj);
   }
 }
 
 const easeOut = (k) => 1 - (1 - k) * (1 - k);
-
-function setOpacity(obj, opacity) {
-  obj.traverse((o) => { if (o.isMesh) o.material.opacity = opacity; });
-}
-
-function scrollTexture(obj, amount) {
-  if (!amount) return;
-  obj.traverse((o) => { if (o.isMesh && o.material.map) o.material.map.offset.y += amount; });
-}

@@ -55,7 +55,7 @@ export class World {
     this.structures = []; // Structure (src/units/Structure.js) – finished and unfinished buildings
     this.economy = null;  // Economy (src/game/Economy.js) – resources, population, ore deposits; set by main.js
     this.effects = new Effects(scene);
-    this.effects.preload(); // explosion models; effects requested before they load are skipped
+    this.effects.preload(); // explosion data and weapon effects (load in the background)
     this.events = [];  // { time, fn } – delayed actions (weapon hits, bursts)
     // Settings of this game (main.js writes the choices of the start menu here)
     this.settings = {
@@ -89,7 +89,7 @@ export class World {
     this.production = null;    // production system ticked with the simulation (Production.js, agent PROD)
     this.scenario = null;      // [K1a] mission scenario (src/game/scenario/Scenario.js), set by main.js for a campaign mission
     this.superweapons = new Superweapons(this); // [A9-superweapons] charge, strikes, impacts (src/game/Superweapons.js)
-    // [A9-buildings] enhancer auras / designation / building self-repair and cloak / detection; their state lives on the
+    // [A9-buildings] target designation / building self-repair and cloak / detection; their state lives on the
     // units and is recomputed on tick-modulo cadences, so one instance serves every match
     this.auras = new Auras(this);
     this.stealth = new Stealth(this);
@@ -701,7 +701,6 @@ export class World {
     }
     for (const v of this.vehicles) v.update(dt);
     for (const s of this.structures) s.update(dt); // after the vehicles: builders registered this frame
-    this.research?.noteDestroyedVehicles?.(this.vehicles); // [A9-buildings] vehicle wrecks for archeology (before removal)
     if (anyRemoved(this.vehicles)) {
       for (const u of this.vehicles) if (u.removed) { this.scene.remove(u); u.procModel?.dispose(); u.procDriver?.dispose(); }
       this.vehicles = this.vehicles.filter((v) => !v.removed);
@@ -712,7 +711,7 @@ export class World {
     }
     this.economy?.update(dt); // income, deposit slots
     this.superweapons.update(dt); // [A9-superweapons] after Economy: charge energy, phase power-off overrides structure.powered
-    this.auras.update(dt); // [A9-buildings] after Economy (structure.powered), before Production (aura production speed)
+    this.auras.update(dt); // [A9-buildings] designation marks, building self-repair
     this.stealth.update(dt); // [A9-buildings] cloak / detection, before the fog recompute
     updateShields(this, dt); // [AB1-W1] after the units: recharge, self-repair, bearer list for the hits of this tick on
     this.production?.update(dt); // production queues (Production.js) – part of the simulation, not the UI

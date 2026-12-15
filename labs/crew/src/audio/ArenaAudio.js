@@ -632,6 +632,8 @@ export class ArenaAudio {
       maxVoices: d.maxVoices ?? 4,
       priority: d.priority ?? 1,
       range: d.range ?? ARENA_AUDIO.defaultRange,
+      // 2026-12-14: own distance of full volume (m) of the inverse distance model; a huge monster carries farther
+      refDistance: d.refDistance ?? ARENA_AUDIO.panner.refDistance,
       lowpass: d.lowpass ?? 0,
       own: !!d.own,
       bus: d.bus === 'ui' || d.bus === 'alerts' ? d.bus : 'effects',   // [C59] alerts = announcer earcons
@@ -694,7 +696,8 @@ export class ArenaAudio {
         const own = typeof o === 'string' ? { sound: o } : o;
         kinds[kind] = own?.sound ? { sound: this.#sounds.get(own.sound) ?? null, rate: own.rate ?? rate } : { sound: null, rate };
       }
-      return { id: s.id, maxHeight: Number.isFinite(s.maxHeight) ? s.maxHeight : Infinity, kinds };
+      return { id: s.id, maxHeight: Number.isFinite(s.maxHeight) ? s.maxHeight : Infinity, kinds,
+        gain: s.gain ?? 1, refScale: s.refScale ?? 1 };   // 2026-12-14: a bigger class is louder and carries farther
     });
     return {
       sizes,
@@ -714,7 +717,7 @@ export class ArenaAudio {
    * Plays a sound at a point (or at the listener when `own`). Drops it when it is rate-limited, too far, or less important
    * than everything that is playing while the pool is full.
    */
-  #play(sound, x, y, z, gainMul, rateMul, slot, own, bonus = 0) {
+  #play(sound, x, y, z, gainMul, rateMul, slot, own, bonus = 0, refMul = 1) {
     const ctx = this.#ctx;
     if (ctx.state !== 'running') return false;   // locked / suspended: a sound scheduled now would burst out later
     const now = ctx.currentTime;
@@ -760,6 +763,7 @@ export class ArenaAudio {
     voice.gain.gain.setValueAtTime(sound.gain * gainMul, startAt);
     const air = ARENA_AUDIO.airAbsorption;
     voice.filter.frequency.value = sound.lowpass > 0 ? sound.lowpass : air.nearHz + (air.farHz - air.nearHz) * Math.min(1, dist / sound.range);
+    voice.panner.refDistance = sound.refDistance * refMul;   // pooled voice: set on every play (refMul = monster size class)
     setPosition(voice.panner, x, y, z);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -1124,14 +1128,15 @@ export class ArenaAudio {
     const mv = this.#mv;
     const m = sim.monsters?.list[slot];
     if (!mv || !m) return false;
-    const k = mv.sizes[this.#monsterSize(sim, m)].kinds[kind];
+    const size = mv.sizes[this.#monsterSize(sim, m)];
+    const k = size.kinds[kind];
     if (!k || !k.sound) return false;
     const tierSize = sim.world?.defense?.tiers?.[m.tier]?.size ?? 1;
     const rate = mv.tierRateExp > 0 && tierSize > 0 && tierSize !== 1 ? k.rate / tierSize ** mv.tierRateExp : k.rate;
     // a sound of a group (every monster voice) has ONE rate-limit slot for all monsters (QA C116: per-monster slots let
     // a big wave restart maxVoices-1 sounds over and over); the gaps per monster are the #mv*At timers
     const src = k.sound.group ? ARENA_AUDIO.slots - 1 : slot % (ARENA_AUDIO.slots - 2);
-    return this.#play(k.sound, x, y, z, gainMul, rate, src, false, m.boss ? mv.bossBonus : 0);
+    return this.#play(k.sound, x, y, z, gainMul * size.gain, rate, src, false, m.boss ? mv.bossBonus : 0, size.refScale);
   }
 
   /** [C60] Every sound id of a list at the listener (own mech; a missing list / id is silent) */

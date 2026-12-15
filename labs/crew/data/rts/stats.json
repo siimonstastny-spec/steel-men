@@ -62,9 +62,7 @@
       "tiers": {
         "1": {},
         "2": { "requiresStructures": ["researchFacility"], "requiresCompleted": { "tier": 1, "count": 3 } },
-        "3": { "requiresStructures": ["researchFacility", "advancedResearchFacility"], "requiresCompleted": { "tier": 2, "count": 3 } },
-        "4": { "requiresStructures": ["researchFacility", "advancedResearchFacility"], "requiresCompleted": { "tier": 3, "count": 3 },
-               "requiresCompletedFlag": { "flag": "superweaponProgram", "count": 1 }, "superweapons": true }
+        "3": { "requiresStructures": ["researchFacility", "advancedResearchFacility"], "requiresCompleted": { "tier": 2, "count": 3 } }
       }
     },
     "salvageResearch": {
@@ -655,7 +653,7 @@
   "overrides": {},
 
   "fusion": {
-    "description": "Fusion parts (blender/v2/FUSION-V2.md §9, user 2026-12-11). Not read by the game yet. A merge group = native part sets that count as one part for replacement, salvage research and fusions: a race owning any set of the group already has it researched (no research possible); researching any other set of the group yields the fusion named `name`, researched at `tier` (tier of the part named `name`, whichever set was captured). `source` = the only origin race whose model fusions are built from (else the model is chosen per maker). [AB1-W3] A part may differ per variant: parts.<set>.<kind>.byRace.<race> (native variant of that race) and parts.<set>.<kind>.fusions.<makerRace> (fusion built by that maker) hold field overrides merged over the part (Stats.partStats; a `weapons` list replaces the part's whole list, each weapon over defaults.weapon). fusions.* are read only when a caller passes the fusion maker (none yet).",
+    "description": "Fusion parts (blender/v2/FUSION-V2.md §9, user 2026-12-11). [V2R-W3] Read by the game: salvage analysis (src/game/Research.js) of a captured part unlocks its fusion, built by the analysing race (the maker); a captured part itself never turns into a fusion, only parts made after the analysis are fusions (catalog entries with model paths RobotParts<Set>/fusion-<maker>-<source>/…, Stats.withFusionParts). A merge group = native part sets that count as one part for replacement, salvage research and fusions: a race owning any set of the group already has it researched (no research possible); researching any other set of the group yields the fusion named `name`, researched at `tier` (tier of the part named `name`, whichever set was captured). `source` = the only origin race whose model fusions are built from (else the model is chosen per maker). [AB1-W3] A part may differ per variant: parts.<set>.<kind>.byRace.<race> (native variant of that race) and parts.<set>.<kind>.fusions.<makerRace> (fusion built by that maker) hold field overrides merged over the part (Stats.partStats; a `weapons` list replaces the part's whole list, each weapon over defaults.weapon). fusions.<maker> and the maker's race modifiers apply to fusion parts (fusion model path or the fusionMaker argument); without a merge entry a set is a group of its own and its fusion tier is the tier of the part for its owner races.",
     "merges": [
       { "name": "EnergyShield", "slot": "arm", "sets": ["EnergyShield", "LaserShield"], "tier": 1 },
       { "name": "SniperLaser", "slot": "arm", "sets": ["SniperLaser", "PlasmaSniper"], "tier": 2 },
@@ -1147,7 +1145,7 @@
       "deepExtraction": { "ratePerSecond": 1.5, "infinite": true }
     },
     "railGun": {
-      "model": "3DStructures{race}/RailGun{race}_Anim.glb", "buildable": false,
+      "model": "3DStructures{race}/RailGun{race}_Anim.glb", "buildable": true,
       "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 14.3637 },
       "cost": { "ore": 350, "energy": 200 }, "buildTime": 50,
       "hp": 1100, "armor": { "physical": 50, "energy": 40 }, "sightRange": 162,
@@ -1201,43 +1199,6 @@
       "requires": ["mobileWall"], "energyUse": 1.5,
       "weapons": [{ "id": "turretLaser", "damage": { "physical": 0, "energy": 30 }, "range": 75, "attackTime": 1.0, "cooldown": 1.8, "accuracy": 0.95, "fireArc": 20 }]
     },
-    "attackEnhancer": {
-      "note": "A9: aura (src/game/Auras.js): +value share of damage dealt. Stand-in GLB scaled to ~reconTower size (modelScale 0.3, simBody = GLB × 0.3) until the procedural model (B3).",
-      "model": "3DStructuresZ/AttackEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 6.9872, "halfZ": 7.9082, "bodyHeight": 12.6418 },
-      "cost": { "ore": 240, "energy": 120 }, "buildTime": 35,
-      "hp": 800, "armor": { "physical": 30, "energy": 30 }, "sightRange": 60,
-      "requiresTier": 2, "requiresResearch": ["fieldProjectors"], "energyUse": 3,
-      "aura": { "type": "damageDealt", "radius": 40, "value": 0.10 }
-    },
-    "defenseEnhancer": {
-      "note": "A9: aura (Auras.js): value = change of damage taken (-0.10 = 10 % less), units and buildings. Stand-in GLB × 0.3.",
-      "model": "3DStructuresZ/DefenseEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 6.3718, "halfZ": 6.3718, "bodyHeight": 9.049 },
-      "cost": { "ore": 240, "energy": 120 }, "buildTime": 35,
-      "hp": 800, "armor": { "physical": 30, "energy": 30 }, "sightRange": 60,
-      "requiresTier": 2, "requiresResearch": ["fieldProjectors"], "energyUse": 3,
-      "aura": { "type": "damageTaken", "radius": 40, "value": -0.10 }
-    },
-    "reconEnhancer": {
-      "note": "A9: aura (Auras.js): +value share of unit sight range; detection of cloaked units within the radius (Stealth.js). Stand-in GLB × 0.3.",
-      "model": "3DStructuresZ/ReconEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 7.4341, "halfZ": 7.5092, "bodyHeight": 9.4701 },
-      "cost": { "ore": 200, "energy": 100 }, "buildTime": 30,
-      "hp": 700, "armor": { "physical": 25, "energy": 30 }, "sightRange": 80,
-      "requiresTier": 2, "requiresResearch": ["sensorArrays"], "energyUse": 3,
-      "aura": { "type": "sightRange", "radius": 40, "value": 0.25 },
-      "abilities": [{ "type": "detection", "radius": 40 }]
-    },
-    "constructionEnhancer": {
-      "note": "A9: aura (Auras.js): value = build / repair speed bonus of buildings, productionValue = production speed bonus of buildings in range (not research). Stand-in GLB × 0.3.",
-      "model": "3DStructuresZ/ConstructionEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 7.307, "halfZ": 9.3236, "bodyHeight": 11.0195 },
-      "cost": { "ore": 220, "energy": 100 }, "buildTime": 35,
-      "hp": 800, "armor": { "physical": 30, "energy": 30 }, "sightRange": 60,
-      "requiresTier": 2, "requiresResearch": ["rapidConstruction"], "energyUse": 3,
-      "aura": { "type": "construction", "radius": 50, "value": 0.25, "productionValue": 0.10 }
-    },
     "imagingPole": {
       "note": "A9: unarmed watch post; sightRange 150 reveals the fog of war (no terrain line-of-sight in the fog, so no extra code).",
       "model": "3DStructures{race}/ImagingPole{race}_Anim.glb",
@@ -1245,15 +1206,6 @@
       "cost": { "ore": 150, "energy": 60 }, "buildTime": 20,
       "hp": 400, "armor": { "physical": 15, "energy": 15 }, "sightRange": 150,
       "requiresTier": 2, "requiresResearch": ["sensorArrays"]
-    },
-    "archeologyStation": {
-      "note": "A9: finished + powered: salvage analysis time ÷ analysisSpeed; vehicleWrecks = enemy vehicles destroyed in the team's sight become analysable loot that unlocks a foreign vehicle (Research.js).",
-      "model": "3DStructuresX/ArcheologyStation{race}_Anim.glb", "buildable": false,
-      "simBody": { "halfX": 14.85, "halfZ": 19.4156, "bodyHeight": 18.9925 },
-      "cost": { "ore": 300, "energy": 150 }, "buildTime": 50,
-      "hp": 1000, "armor": { "physical": 30, "energy": 40 }, "sightRange": 60,
-      "requiresTier": 3, "requiresResearch": ["xenoArchaeology"], "energyUse": 3,
-      "archeology": { "analysisSpeed": 2, "vehicleWrecks": true }
     },
     "orbitalBomb": {
       "note": "A9: superweapon (F3, src/game/Superweapons.js). Exclusive earth, mercury (mercury uses the earth model).",
@@ -1284,16 +1236,6 @@
       "requiresTier": 3, "requiresResearch": ["phaseChargeProgram"], "maxPerTeam": 1,
       "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 5,
                        "radius": 30, "damage": { "physical": 0, "energy": 600 }, "stunUnits": 10, "unpowerStructures": 20 }
-    },
-    "neutronBomb": {
-      "note": "A9: superweapon of the super tier (F3), every faction.",
-      "model": "3DStructures{race}/NeutronBomb{race}_Skel.glb", "buildable": false,
-      "simBody": { "halfX": 10, "halfZ": 12.75, "bodyHeight": 15 },
-      "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
-      "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
-      "requiresTier": 4, "requiresResearch": ["neutronBombProgram"], "maxPerTeam": 1,
-      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 10,
-                       "radius": 40, "structureHpFraction": 0.3, "killsCrews": true }
     }
   },
 
@@ -1461,10 +1403,6 @@
         { "type": "modify", "target": { "category": "structure", "id": ["mobileWallGunTurret", "mobileWallLaserTurret"] }, "stat": "hp", "op": "mul", "value": 1.15 }
       ]
     },
-    "fieldProjectors": {
-      "tier": 2, "researchedAt": "researchFacility", "cost": { "ore": 280, "energy": 160 }, "researchTime": 70,
-      "effects": []
-    },
     "sensorArrays": {
       "tier": 2, "researchedAt": "researchFacility", "cost": { "ore": 220, "energy": 120 }, "researchTime": 60,
       "effects": [
@@ -1570,15 +1508,10 @@
       "tier": 3, "researchedAt": "researchFacility", "cost": { "ore": 380, "energy": 150 }, "researchTime": 85, "requiresResearch": ["efficientDrilling"],
       "effects": []
     },
-    "xenoArchaeology": {
-      "tier": 3, "researchedAt": "researchFacility", "cost": { "ore": 350, "energy": 200 }, "researchTime": 85, "requiresResearch": ["salvageAnalysis"],
-      "effects": []
-    },
     "fortressShields": {
       "tier": 3, "researchedAt": "researchFacility", "cost": { "ore": 400, "energy": 200 }, "researchTime": 90, "requiresResearch": ["nanoRepair"],
       "effects": [
-        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "capacity", "op": "mul", "value": 1.30, "pending": true },
-        { "type": "modify", "target": { "category": "structure", "id": "defenseEnhancer" }, "stat": "aura.value", "op": "add", "value": -0.05 }
+        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "capacity", "op": "mul", "value": 1.30, "pending": true }
       ]
     },
     "orbitalBombProgram": {
@@ -1617,11 +1550,6 @@
       "effects": [
         { "type": "modify", "target": { "category": "part" }, "stat": "armor.energy", "op": "add", "value": 8 }
       ]
-    },
-
-    "neutronBombProgram": {
-      "tier": 4, "researchedAt": "researchFacility", "cost": { "ore": 600, "energy": 200 }, "researchTime": 120, "superweaponProgram": true,
-      "effects": []
     }
   }
 }

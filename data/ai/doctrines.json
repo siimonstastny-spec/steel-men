@@ -61,7 +61,7 @@
             { "until": 1080, "roles": ["armor", "weapons", "repair"] },
             { "until": null, "roles": ["armor", "weapons", "repair", "unlock", "crew", "mobility"] }
           ],
-          "tech": { "order": ["mk", "defense", "faction", "economy", "program", "enhancer", "vehicles", "salvage", "network"] }
+          "tech": { "order": ["mk", "defense", "faction", "economy", "program", "vehicles", "network"] }
         }
       }
     },
@@ -75,7 +75,7 @@
             { "until": 840, "roles": ["armor", "weapons", "unlock", "repair"] },
             { "until": null, "roles": ["armor", "weapons", "repair", "unlock", "crew", "mobility", "economy"] }
           ],
-          "tech": { "order": ["mk", "defense", "faction", "program", "economy", "enhancer", "salvage", "vehicles", "network"] }
+          "tech": { "order": ["mk", "defense", "faction", "program", "economy", "vehicles", "network"] }
         }
       }
     }
@@ -118,7 +118,7 @@
           "budget": { "phases": [{ "until": null, "research": 0.12 }] },
           "phases": [{ "until": null, "roles": ["vehicles", "economy", "mobility", "weapons"] }],
           "tech": { "tierRushFrom": 360, "maxTier": 2, "programs": false,
-                    "order": ["vehicles", "mk", "economy", "faction", "salvage", "enhancer", "defense", "program", "network"] }
+                    "order": ["vehicles", "mk", "economy", "faction", "defense", "program", "network"] }
         }
       }
     },
@@ -135,7 +135,7 @@
             { "until": 1080, "roles": ["vehicles", "economy", "weapons"] },
             { "until": null, "roles": ["vehicles", "unlock", "weapons", "mobility", "armor", "repair"] }
           ],
-          "tech": { "order": ["mk", "vehicles", "faction", "economy", "program", "enhancer", "defense", "salvage", "network"] }
+          "tech": { "order": ["mk", "vehicles", "faction", "economy", "program", "defense", "network"] }
         }
       }
     },
@@ -152,7 +152,7 @@
             { "until": 840, "roles": ["vehicles", "unlock", "weapons", "salvage"] },
             { "until": null, "roles": ["vehicles", "unlock", "weapons", "mobility", "armor", "repair", "economy"] }
           ],
-          "tech": { "order": ["mk", "vehicles", "faction", "program", "economy", "enhancer", "defense", "salvage", "network"] }
+          "tech": { "order": ["mk", "vehicles", "faction", "program", "economy", "defense", "network"] }
         }
       }
     }

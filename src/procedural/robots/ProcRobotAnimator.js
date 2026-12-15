@@ -1,7 +1,7 @@
 // Steel Men – animator of a mech drawn as a procedural robot (ProcRobot) – [proc-robot], docs/notes/proc-robot-wire.md.
 // Wraps the mech's MechAnimator (`inner`) and forwards EVERY call to it, returning exactly what it returns: the GLB
-// clips keep driving the hidden GLB body (muzzle points, Combat.clipHitType of the clip name), so the simulation is the
-// same whether the procedural robot is drawn or not. On top of that it drives the robot (walk from the mech's speed /
+// clips keep posing the hidden GLB body (display only since [AN1-F1]: the simulation reads neither its pose nor the
+// returned clip names – muzzles come from the rest pose, melee hit types from weapon data). On top of that it drives the robot (walk from the mech's speed /
 // yaw rate, attacks, hit jolt, power-down, turret aim) – visual only, never writes simulation state, update allocates
 // nothing. The robot may change (part swap → new combination) or vanish (GLB drawn): setRobot(robot | null).
 // Without `inner` it works stand-alone as before (attack() returns a pseudo clip name 'proc:<slot>').
@@ -105,8 +105,9 @@ export class ProcRobotAnimator {
   }
 
   /**
-   * Attack of the weapon's side. With `inner`: returns its clip name (simulation reads it – Combat.clipHitType) and
-   * leaves the robot to visualAttack(); stand-alone: plays the robot and returns 'proc:<slot>' or null.
+   * Attack of the weapon's side. With `inner`: returns its clip name (display only – GlbAttackFx; [AN1-F1] the
+   * simulation never reads it) and leaves the robot to visualAttack(); stand-alone: plays the robot and returns
+   * 'proc:<slot>' or null.
    */
   attack(set, side = null, duration = null) {
     if (this.inner) return this.inner.attack(set, side, duration);

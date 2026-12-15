@@ -22,7 +22,6 @@ import {
 const C = HUD_PANELS.center;
 const SEP = ' · ';
 const PERCENT = 100;
-const AURA_TEXT = { damageDealt: 'aura.damageDealt', damageTaken: 'aura.damageTaken', sightRange: 'aura.sightRange', construction: 'aura.construction' }; // [A9-F4a]
 
 /** [F2] Accuracy description of a weapon ({ stats | def }) for tooltips – from rules.combat.accuracy and the weapon data */
 export function accuracyText(w) {
@@ -245,22 +244,11 @@ export class CenterPanel {
     return [state, rows];
   }
 
-  /** [A9-F4a] Rows of the advanced buildings: aura, detection, archeology station, superweapon (charge, launch button) */
+  /** [A9-F4a] Rows of the advanced buildings: detection, superweapon (charge, launch button) */
   #advancedRows(u, rows) {
     const world = this.world;
-    const aura = world?.auras?.auraOf(u);
-    if (aura) {
-      const key = AURA_TEXT[aura.type];
-      const pctOf = (v) => Math.round(Math.abs(v) * PERCENT);
-      const text = aura.type === 'damageTaken' ? t(key, { pct: `${aura.value > 0 ? '+' : '−'}${pctOf(aura.value)}` })
-        : t(key, { pct: pctOf(aura.value), prod: pctOf(aura.productionValue) });
-      rows.push([text, esc(t('aura.radius', { r: Math.round(aura.radius) }))]);
-      if (!aura.active) rows.push([t('aura.inactive'), '<span class="warn">!</span>']);
-    }
     const detection = world?.stealth?.detectionRadius(u) ?? 0;
     if (detection > 0) rows.push([t('stealth.detection', { r: Math.round(detection) }), '']);
-    const arch = u.stats?.archeology;
-    if (arch) rows.push([t('structure.archeology.speed', { n: +(arch.analysisSpeed ?? 1).toFixed(DECIMALS) }), '']);
     const sw = isLocal(u) ? world?.superweapons?.stateOf(u) : null; // an enemy's charge is not shown
     if (sw) {
       const label = t(`superweapon.state.${sw.state}`);

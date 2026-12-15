@@ -11,6 +11,68 @@
     "mechModifiers": { "cost": 1.75, "buildTime": 2, "hp": 1.75, "armor": 1.5 },
     "supply": { "builderUnit": "hoverTruck", "costFactor": 2, "cooldown": 300, "costResource": "ore" },
     "overload": { "minSpeedFactor": 0.4 },
+    "anim": {
+      "_comment": "[AN1-F7] V2 animator (src/anim/v2/MechAnimatorV2.js, data/anim.json, docs/roadmap/anim-v2.md 5, 7). Display only. gaits: balance of the walk styles (rig units x leg scale; clip names stay in data/anim.json). rig.<set>.<arm|torso|legs>: mount (arm: forearm|fist|top|heavy; torso / legs weapon: launch|pulse|artillery|brace), melee (fist|blade|blunt|claw|shield), recoil (rapid|cannon|beam|rocket|heavy; default per mount in config ANIM_V2), gait (legs: light|standard|heavy; default standard). A part's own stats key rig wins.",
+      "_meleeHitTypes": "[AN1-HT] hit type of each melee attack variant (single|sweep|sweepWide|sweepNarrow|slam), same order as config ANIM_V2.melee.<family>; the simulation alternates the variant per weapon and the animator plays it. Katana never slam: slashes sweep, thrust single; hammer overhead slam, side swing single. A weapon without a family list uses its own hitType.",
+      "meleeHitTypes": {
+        "fist": ["single", "sweepNarrow", "single"],
+        "blade": ["sweep", "sweep", "single"],
+        "blunt": ["slam", "single"],
+        "claw": ["single", "single"],
+        "shield": ["single"],
+        "shieldMars": ["single"]
+      },
+      "gaits": {
+        "light": { "strideWalk": 20.0, "strideRun": 36.0, "runFrom": 30.0 },
+        "standard": { "strideWalk": 22.0, "strideRun": 32.0, "runFrom": 26.0 },
+        "heavy": { "strideWalk": 22.0, "strideRun": 28.0, "runFrom": 20.0 }
+      },
+      "rig": {
+        "Basic": { "arm": { "melee": "fist" } },
+        "Frame": { "arm": { "melee": "fist" } },
+        "Armor": { "legs": { "gait": "heavy" } },
+        "HighStrength": { "legs": { "gait": "heavy" } },
+        "HeavyShieldLegs": { "legs": { "gait": "heavy" } },
+        "HighSpeed": { "legs": { "gait": "light" } },
+        "SprintLegs": { "legs": { "gait": "light" } },
+        "ChargeLegs": { "legs": { "gait": "light" } },
+        "StealthLegs": { "legs": { "gait": "light" } },
+        "ArmorSpeedLegs": { "legs": { "gait": "light" } },
+        "DrunkMissile": { "torso": { "mount": "launch" }, "legs": { "mount": "brace" } },
+        "EMP": { "torso": { "mount": "pulse" } },
+        "Flak": { "torso": { "mount": "launch" } },
+        "Howitzer": { "torso": { "mount": "artillery" } },
+        "ShoulderMissileTorso": { "torso": { "mount": "launch" } },
+        "PlasmaGunsTorso": { "torso": { "mount": "pulse" } },
+        "LaserGunsTorso": { "torso": { "mount": "pulse" } },
+        "Laser": { "legs": { "mount": "brace" } },
+        "PlasmaLegs": { "legs": { "mount": "brace" } },
+        "GattlingGun": { "arm": { "mount": "forearm", "recoil": "rapid" } },
+        "PlasmaCannon": { "arm": { "mount": "forearm", "recoil": "cannon" } },
+        "SniperLaser": { "arm": { "mount": "forearm", "recoil": "beam" } },
+        "LaserRepeater": { "arm": { "mount": "forearm", "recoil": "rapid" } },
+        "TankCannon": { "arm": { "mount": "forearm", "recoil": "cannon" } },
+        "Flamethrower": { "arm": { "mount": "forearm", "recoil": "rapid" } },
+        "PlasmaSniper": { "arm": { "mount": "forearm", "recoil": "beam" } },
+        "ArcRifle": { "arm": { "mount": "fist", "recoil": "beam" } },
+        "IonPulseGun": { "arm": { "mount": "fist", "recoil": "beam" } },
+        "PhotonLauncher": { "arm": { "mount": "fist", "recoil": "cannon" } },
+        "RocketArm": { "arm": { "mount": "top", "recoil": "rocket" } },
+        "HeavyRocketArm": { "arm": { "mount": "top", "recoil": "rocket" } },
+        "CarpetBomb": { "arm": { "mount": "top", "recoil": "rocket" } },
+        "KatanaSword": { "arm": { "melee": "blade" } },
+        "IonKatana": { "arm": { "melee": "blade" } },
+        "PlasmaBlade": { "arm": { "melee": "blade" } },
+        "LaserRipper": { "arm": { "melee": "blade" } },
+        "IonHeavySword": { "arm": { "melee": "blade" } },
+        "PlasmaCutter": { "arm": { "melee": "blade" } },
+        "LaserDisc": { "arm": { "melee": "blade" } },
+        "HammerHand": { "arm": { "melee": "blunt" } },
+        "JetHammer": { "arm": { "melee": "blunt" } },
+        "ElectroGrip": { "arm": { "melee": "claw" } },
+        "Shield": { "arm": { "melee": "shield" } }
+      }
+    },
     "crew": { "boardRange": 20, "boardTime": 1.5, "ejectDistance": 16, "ejectOnDestroy": true, "defaultBehaviour": "defensive",
       "morale": { "bailHpFraction": 0.25, "moraleScale": 0.5, "reboardDelay": 6, "rearmMargin": 0.05 },
       "heal": { "delay": 8, "ratePerSecond": 0.01 },
@@ -62,9 +124,7 @@
       "tiers": {
         "1": {},
         "2": { "requiresStructures": ["researchFacility"], "requiresCompleted": { "tier": 1, "count": 3 } },
-        "3": { "requiresStructures": ["researchFacility", "advancedResearchFacility"], "requiresCompleted": { "tier": 2, "count": 3 } },
-        "4": { "requiresStructures": ["researchFacility", "advancedResearchFacility"], "requiresCompleted": { "tier": 3, "count": 3 },
-               "requiresCompletedFlag": { "flag": "superweaponProgram", "count": 1 }, "superweapons": true }
+        "3": { "requiresStructures": ["researchFacility", "advancedResearchFacility"], "requiresCompleted": { "tier": 2, "count": 3 } }
       }
     },
     "salvageResearch": {
@@ -92,28 +152,8 @@
       "missScatter": 8,
       "pelletRangeFactor": 1.2,
       "pelletGroundStep": 2,
-      "sweep": { "arc": 120, "wideArc": 180, "damageFactor": 0.6, "radiusFactor": 1 },
-      "attackClips": {
-        "sweep": [
-          "RobotPartsBasic_RobotSkeleton_anim59", "RobotPartsBasic_RobotSkeleton_anim60",
-          "RobotPartsBasic_RobotSkeleton_anim61", "RobotPartsBasic_RobotSkeleton_anim62",
-          "RobotPartsKatanaSword_RobotSkeleton_anim99", "RobotPartsKatanaSword_RobotSkeleton_anim100",
-          "RobotPartsKatanaSword_RobotSkeleton_anim101", "RobotPartsKatanaSword_RobotSkeleton_anim102"
-        ],
-        "sweepWide": [],
-        "slam": [
-          "RobotPartsHammerHand_RobotSkeleton_anim81", "RobotPartsHammerHand_RobotSkeleton_anim82"
-        ]
-      },
-      "attackClipSet": {
-        "SniperLaser": "GattlingGun",
-        "RocketArm": "HomingMissile",
-        "Shield": "Basic"
-      },
-      "attackClipSides": {
-        "RobotPartsHomingMissile_RobotSkeleton_anim86": "left",
-        "RobotPartsHomingMissile_RobotSkeleton_anim87": "right"
-      },
+      "_sweepNarrow": "[AN1-ML] sweepNarrow (fist hook): within narrowArc around the facing, and instead of the sweep reach the other unit's centre must lie within narrowReach of the target's centre (the target is in range; its neighbour may lie just past it). 11 > diameter of the small ground / hover vehicles (2 x 3.5..5.31) so two of them side by side are both hit; 11 < diameter of a mech (2 x radius >= 12), so a second mech never is. Wrecks are not hit.",
+      "sweep": { "arc": 120, "wideArc": 180, "damageFactor": 0.6, "radiusFactor": 1, "narrowArc": 90, "narrowReach": 11 },
       "minHitChance": 0.05,
       "accuracy": {
         "optimalRangeFactor": 0.4,
@@ -310,7 +350,7 @@
                  "mobility": { "speedModifier": 1.0, "turnSpeed": 240, "acceleration": 30, "deceleration": 45 } },
       "torso": { "procModel": "basic", "cost": { "ore": 80, "energy": 0 }, "buildTime": 8, "hp": 200, "armor": { "physical": 20, "energy": 10 }, "mass": 40, "sightRange": 90 },
       "arm":   { "procModel": "fist", "cost": { "ore": 40, "energy": 0 }, "buildTime": 5, "hp": 80, "armor": { "physical": 10, "energy": 5 }, "mass": 15,
-                 "weapons": [{ "id": "fist", "stopsToFire": true, "class": "melee", "damage": { "physical": 12, "energy": 0 }, "range": 10, "attackTime": 1.5, "cooldown": 0.5 }] }
+                 "weapons": [{ "id": "fist", "stopsToFire": true, "class": "melee", "hitType": "sweep", "damage": { "physical": 12, "energy": 0 }, "range": 10, "attackTime": 1.5, "cooldown": 0.5 }] }
     },
 
     "Armor": {
@@ -429,12 +469,12 @@
     },
     "HammerHand": {
       "arm": { "cost": { "ore": 100, "energy": 0 }, "buildTime": 10, "hp": 120, "armor": { "physical": 30, "energy": 10 }, "mass": 30,
-               "weapons": [{ "id": "hammer", "stopsToFire": true, "class": "melee", "damage": { "physical": 45, "energy": 0 }, "range": 12, "attackTime": 2.3, "hitAt": 0.65, "cooldown": 1.2, "splashRadius": 6,
+               "weapons": [{ "id": "hammer", "stopsToFire": true, "class": "melee", "hitType": "slam", "damage": { "physical": 45, "energy": 0 }, "range": 12, "attackTime": 2.3, "hitAt": 0.65, "cooldown": 1.2, "splashRadius": 6,
                              "effects": [{ "type": "knockback", "force": 8 }] }] }
     },
     "KatanaSword": {
       "arm": { "cost": { "ore": 85, "energy": 10 }, "buildTime": 8, "hp": 85, "armor": { "physical": 15, "energy": 5 }, "mass": 16,
-               "weapons": [{ "id": "katana", "stopsToFire": true, "class": "melee", "damage": { "physical": 26, "energy": 0 }, "range": 12, "attackTime": 1.5, "cooldown": 0.3 }] }
+               "weapons": [{ "id": "katana", "stopsToFire": true, "class": "melee", "hitType": "sweep", "damage": { "physical": 26, "energy": 0 }, "range": 12, "attackTime": 1.5, "cooldown": 0.3 }] }
     },
     "PlasmaCannon": {
       "arm": { "cost": { "ore": 130, "energy": 90 }, "buildTime": 13, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 28,
@@ -443,7 +483,7 @@
     },
     "Shield": {
       "arm": { "cost": { "ore": 80, "energy": 0 }, "buildTime": 9, "hp": 150, "armor": { "physical": 70, "energy": 20 }, "mass": 25,
-               "weapons": [{ "id": "shieldBash", "stopsToFire": true, "class": "melee", "damage": { "physical": 14, "energy": 0 }, "range": 10, "attackTime": 1.6, "cooldown": 0.8,
+               "weapons": [{ "id": "shieldBash", "stopsToFire": true, "class": "melee", "hitType": "sweep", "damage": { "physical": 14, "energy": 0 }, "range": 10, "attackTime": 1.6, "cooldown": 0.8,
                              "effects": [{ "type": "knockback", "force": 4 }] }],
                "abilities": [{ "type": "guard", "damageTaken": { "physical": 0.85, "energy": 0.95 } }] }
     },
@@ -478,7 +518,7 @@
     "JetHammer": {
       "arm": { "standInSet": "HammerHand", "procModel": "jetHammer", "cost": { "ore": 140, "energy": 50 }, "buildTime": 13, "hp": 140, "armor": { "physical": 35, "energy": 15 }, "mass": 32,
                "requiresTier": 3,
-               "weapons": [{ "id": "jetHammer", "stopsToFire": true, "class": "melee", "damage": { "physical": 60, "energy": 0 }, "range": 12, "attackTime": 2.2, "hitAt": 0.6, "cooldown": 1.2, "splashRadius": 6,
+               "weapons": [{ "id": "jetHammer", "stopsToFire": true, "class": "melee", "hitType": "slam", "damage": { "physical": 60, "energy": 0 }, "range": 12, "attackTime": 2.2, "hitAt": 0.6, "cooldown": 1.2, "splashRadius": 6,
                              "effects": [{ "type": "knockback", "force": 10 }] }] }
     },
     "BastionTorso": {
@@ -1147,7 +1187,7 @@
       "deepExtraction": { "ratePerSecond": 1.5, "infinite": true }
     },
     "railGun": {
-      "model": "3DStructures{race}/RailGun{race}_Anim.glb", "buildable": false,
+      "model": "3DStructures{race}/RailGun{race}_Anim.glb", "buildable": true,
       "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 14.3637 },
       "cost": { "ore": 350, "energy": 200 }, "buildTime": 50,
       "hp": 1100, "armor": { "physical": 50, "energy": 40 }, "sightRange": 162,
@@ -1201,43 +1241,6 @@
       "requires": ["mobileWall"], "energyUse": 1.5,
       "weapons": [{ "id": "turretLaser", "damage": { "physical": 0, "energy": 30 }, "range": 75, "attackTime": 1.0, "cooldown": 1.8, "accuracy": 0.95, "fireArc": 20 }]
     },
-    "attackEnhancer": {
-      "note": "A9: aura (src/game/Auras.js): +value share of damage dealt. Stand-in GLB scaled to ~reconTower size (modelScale 0.3, simBody = GLB × 0.3) until the procedural model (B3).",
-      "model": "3DStructuresZ/AttackEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 6.9872, "halfZ": 7.9082, "bodyHeight": 12.6418 },
-      "cost": { "ore": 240, "energy": 120 }, "buildTime": 35,
-      "hp": 800, "armor": { "physical": 30, "energy": 30 }, "sightRange": 60,
-      "requiresTier": 2, "requiresResearch": ["fieldProjectors"], "energyUse": 3,
-      "aura": { "type": "damageDealt", "radius": 40, "value": 0.10 }
-    },
-    "defenseEnhancer": {
-      "note": "A9: aura (Auras.js): value = change of damage taken (-0.10 = 10 % less), units and buildings. Stand-in GLB × 0.3.",
-      "model": "3DStructuresZ/DefenseEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 6.3718, "halfZ": 6.3718, "bodyHeight": 9.049 },
-      "cost": { "ore": 240, "energy": 120 }, "buildTime": 35,
-      "hp": 800, "armor": { "physical": 30, "energy": 30 }, "sightRange": 60,
-      "requiresTier": 2, "requiresResearch": ["fieldProjectors"], "energyUse": 3,
-      "aura": { "type": "damageTaken", "radius": 40, "value": -0.10 }
-    },
-    "reconEnhancer": {
-      "note": "A9: aura (Auras.js): +value share of unit sight range; detection of cloaked units within the radius (Stealth.js). Stand-in GLB × 0.3.",
-      "model": "3DStructuresZ/ReconEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 7.4341, "halfZ": 7.5092, "bodyHeight": 9.4701 },
-      "cost": { "ore": 200, "energy": 100 }, "buildTime": 30,
-      "hp": 700, "armor": { "physical": 25, "energy": 30 }, "sightRange": 80,
-      "requiresTier": 2, "requiresResearch": ["sensorArrays"], "energyUse": 3,
-      "aura": { "type": "sightRange", "radius": 40, "value": 0.25 },
-      "abilities": [{ "type": "detection", "radius": 40 }]
-    },
-    "constructionEnhancer": {
-      "note": "A9: aura (Auras.js): value = build / repair speed bonus of buildings, productionValue = production speed bonus of buildings in range (not research). Stand-in GLB × 0.3.",
-      "model": "3DStructuresZ/ConstructionEnhancer{race}_Anim.glb", "modelScale": 0.3, "buildable": false,
-      "simBody": { "halfX": 7.307, "halfZ": 9.3236, "bodyHeight": 11.0195 },
-      "cost": { "ore": 220, "energy": 100 }, "buildTime": 35,
-      "hp": 800, "armor": { "physical": 30, "energy": 30 }, "sightRange": 60,
-      "requiresTier": 2, "requiresResearch": ["rapidConstruction"], "energyUse": 3,
-      "aura": { "type": "construction", "radius": 50, "value": 0.25, "productionValue": 0.10 }
-    },
     "imagingPole": {
       "note": "A9: unarmed watch post; sightRange 150 reveals the fog of war (no terrain line-of-sight in the fog, so no extra code).",
       "model": "3DStructures{race}/ImagingPole{race}_Anim.glb",
@@ -1245,15 +1248,6 @@
       "cost": { "ore": 150, "energy": 60 }, "buildTime": 20,
       "hp": 400, "armor": { "physical": 15, "energy": 15 }, "sightRange": 150,
       "requiresTier": 2, "requiresResearch": ["sensorArrays"]
-    },
-    "archeologyStation": {
-      "note": "A9: finished + powered: salvage analysis time ÷ analysisSpeed; vehicleWrecks = enemy vehicles destroyed in the team's sight become analysable loot that unlocks a foreign vehicle (Research.js).",
-      "model": "3DStructuresX/ArcheologyStation{race}_Anim.glb", "buildable": false,
-      "simBody": { "halfX": 14.85, "halfZ": 19.4156, "bodyHeight": 18.9925 },
-      "cost": { "ore": 300, "energy": 150 }, "buildTime": 50,
-      "hp": 1000, "armor": { "physical": 30, "energy": 40 }, "sightRange": 60,
-      "requiresTier": 3, "requiresResearch": ["xenoArchaeology"], "energyUse": 3,
-      "archeology": { "analysisSpeed": 2, "vehicleWrecks": true }
     },
     "orbitalBomb": {
       "note": "A9: superweapon (F3, src/game/Superweapons.js). Exclusive earth, mercury (mercury uses the earth model).",
@@ -1284,16 +1278,6 @@
       "requiresTier": 3, "requiresResearch": ["phaseChargeProgram"], "maxPerTeam": 1,
       "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 5,
                        "radius": 30, "damage": { "physical": 0, "energy": 600 }, "stunUnits": 10, "unpowerStructures": 20 }
-    },
-    "neutronBomb": {
-      "note": "A9: superweapon of the super tier (F3), every faction.",
-      "model": "3DStructures{race}/NeutronBomb{race}_Skel.glb", "buildable": false,
-      "simBody": { "halfX": 10, "halfZ": 12.75, "bodyHeight": 15 },
-      "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
-      "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
-      "requiresTier": 4, "requiresResearch": ["neutronBombProgram"], "maxPerTeam": 1,
-      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 10,
-                       "radius": 40, "structureHpFraction": 0.3, "killsCrews": true }
     }
   },
 
@@ -1461,10 +1445,6 @@
         { "type": "modify", "target": { "category": "structure", "id": ["mobileWallGunTurret", "mobileWallLaserTurret"] }, "stat": "hp", "op": "mul", "value": 1.15 }
       ]
     },
-    "fieldProjectors": {
-      "tier": 2, "researchedAt": "researchFacility", "cost": { "ore": 280, "energy": 160 }, "researchTime": 70,
-      "effects": []
-    },
     "sensorArrays": {
       "tier": 2, "researchedAt": "researchFacility", "cost": { "ore": 220, "energy": 120 }, "researchTime": 60,
       "effects": [
@@ -1570,15 +1550,10 @@
       "tier": 3, "researchedAt": "researchFacility", "cost": { "ore": 380, "energy": 150 }, "researchTime": 85, "requiresResearch": ["efficientDrilling"],
       "effects": []
     },
-    "xenoArchaeology": {
-      "tier": 3, "researchedAt": "researchFacility", "cost": { "ore": 350, "energy": 200 }, "researchTime": 85, "requiresResearch": ["salvageAnalysis"],
-      "effects": []
-    },
     "fortressShields": {
       "tier": 3, "researchedAt": "researchFacility", "cost": { "ore": 400, "energy": 200 }, "researchTime": 90, "requiresResearch": ["nanoRepair"],
       "effects": [
-        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "capacity", "op": "mul", "value": 1.30, "pending": true },
-        { "type": "modify", "target": { "category": "structure", "id": "defenseEnhancer" }, "stat": "aura.value", "op": "add", "value": -0.05 }
+        { "type": "modify", "target": { "category": "ability", "abilityType": ["shield", "areaShield"] }, "stat": "capacity", "op": "mul", "value": 1.30 }
       ]
     },
     "orbitalBombProgram": {
@@ -1617,11 +1592,6 @@
       "effects": [
         { "type": "modify", "target": { "category": "part" }, "stat": "armor.energy", "op": "add", "value": 8 }
       ]
-    },
-
-    "neutronBombProgram": {
-      "tier": 4, "researchedAt": "researchFacility", "cost": { "ore": 600, "energy": 200 }, "researchTime": 120, "superweaponProgram": true,
-      "effects": []
     }
   }
 }

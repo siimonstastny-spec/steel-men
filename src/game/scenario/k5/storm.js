@@ -1,7 +1,7 @@
 // Steel Men – [K5] STORM: dust / plasma storm that cuts the sight (docs/notes/k5-interfaces.md, k5-w1.md).
 //   mechanics.storm / action mechanic { id: 'storm', period, warn, duration, sightMul: 0.4, sides: '*' }   (seconds)
 // Phases clear → warning → storm → clear … (clear = period − warn − duration). In `storm` the sight of units of `sides`
-// is × sightMul: fog of war (Auras.sightFactor) and automatic target acquisition (UnitCombat / ModularMech, via
+// is × sightMul: fog of war (Auras.scenarioSightMul) and automatic target acquisition (UnitCombat / ModularMech, via
 // sc.k5.sightMul(team)). Off → clear; on again → the cycle restarts with clear.
 // UI: storm.intensity 0..1 (derived from the phase timing every tick; visual only, not hashed).
 import * as cfg from '../../../config.js';

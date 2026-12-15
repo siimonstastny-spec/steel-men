@@ -11,7 +11,7 @@ export default {
   'mission.R12.obj.swift': 'Držet všechny čtyři body do 20 minut',
   'mission.R12.timer.terms': 'Podmínky',
   'mission.R12.hint.points': 'Klíčový bod obsadíš, když se tvoje jednotky 15 s udrží na nádvoří u jeho dominanty bez nepřítele. Pak ho převezme posádka klanů. Bod ztratíš, když ho nepřítel 15 s drží sám.',
-  'mission.R12.hint.tech': 'Dílny klanů přidaly těžký bombardér, konstrukční zesilovač a nové zbraně mechů. Mapa je velká – bez letectva a druhé linie posádky neudržíš.',
+  'mission.R12.hint.tech': 'Dílny klanů přidaly těžký bombardér a nové zbraně mechů. Mapa je velká – bez letectva a druhé linie posádky neudržíš.',
   'mission.R12.hint.loyal': 'Věrní přicházejí od západního a východního okraje přes boční plošiny a míří na body, které držíš.',
   'mission.R12.hint.lost': 'Ztratili jsme klíčový bod.',
   'mission.R12.hint.terms': 'Držíš všechny čtyři body. Odpočet podmínek běží.',

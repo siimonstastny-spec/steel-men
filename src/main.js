@@ -48,7 +48,7 @@ import { superweaponsFromSettings } from './game/Superweapons.js'; // [A9] match
 import { SuperweaponFx } from './procedural/fx/SuperweaponFx.js'; // [A9/B3] superweapon flight + impact visuals
 import { ShieldFx } from './game/ShieldFx.js'; // [AB1] shield bubbles / hit flashes (visual only, reads mech shield fields)
 import { RankPromotion } from './ui/RankPromotion.js'; // [UPR1] promotion animation above units
-import { SuperweaponWarnings, RangeRings } from './ui/SuperweaponUi.js'; // [A9-F4a] strike warnings, aura / detection rings
+import { SuperweaponWarnings, RangeRings } from './ui/SuperweaponUi.js'; // [A9-F4a] strike warnings, detection rings
 import { ResearchView } from './ui/ResearchView.js';
 import { Match } from './game/Match.js';
 import { validConditionForSet } from './game/Victory.js';
@@ -142,7 +142,7 @@ const input = new CommandInput(camera, renderer.domElement, world, { onFocus: (p
 const minimap = new Minimap(world, camera, { onFocus: (p) => cameraKeys.focus(p) }); // #minimap, bottom right
 const rankPromotion = new RankPromotion({ world, camera, dom: renderer.domElement }); // [UPR1] one for all matches
 const swWarnings = new SuperweaponWarnings({ world, camera, dom: renderer.domElement }); // [A9-F4a] one for all matches (world is one instance)
-let rangeRings = null; // [A9-F4a] aura / detection rings of the local player's selection and placement (per match)
+let rangeRings = null; // [A9-F4a] detection rings of the local player's selection and placement (per match)
 const rallyMarkers = new RallyMarkers({ world, input }); // rally point lines of production buildings
 const edgeScroll = new EdgeScroll(camera, controls, renderer.domElement); // cursor at the window edge pans (setting)
 // In-game HUD (src/ui/Hud.js); spawnPoint = where the next item of a producer appears (no buildings yet)

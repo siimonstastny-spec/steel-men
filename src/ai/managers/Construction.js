@@ -51,7 +51,7 @@ function isWallPiece(s) {
   const p = s?.stats?.placement;
   return p === 'wall' || p === 'post' || segmentIds.has(s?.unitId);
 }
-const BACK_ROLES = ['power', 'supply', 'storage', 'deepMining', ...TECH_BACK_ROLES]; // [H5] deep extractors behind the HQ too; [A9-F4b] superweapon, archeology
+const BACK_ROLES = ['power', 'supply', 'storage', 'deepMining', ...TECH_BACK_ROLES]; // [H5] deep extractors behind the HQ too; [A9-F4b] superweapon
 /** [A1-5 r2] #start result: the building waits for a requirement that is being built (think tries the next task) */
 const REQUIREMENT_BUILDING = 'requirementBuilding';
 
@@ -377,7 +377,7 @@ export class ConstructionManager {
     for (const w of ai.bb.wantStructures ?? []) {
       if (ai.campaign?.blocksWishes) break; // [K3a] fortress: only its own rebuilds (campaign/Fortress.js)
       if (hold && !(ai.bb.econ.structures ?? []).includes(w.value)) continue;
-      // [A9-F4b] `near`: the wish names its spot (enhancer at the rally point, imaging pole at a deposit…)
+      // [A9-F4b] `near`: the wish names its spot (railgun in front of the base, imaging pole at a deposit…)
       if (this.ownedCount(w.value) < w.count && !blocked(w.value)) tasks.push({ value: w.value, priority: w.priority ?? PRIORITY.normal, near: w.near ?? null });
     }
     tasks.sort((a, b) => b.priority - a.priority || Number(Boolean(b.order)) - Number(Boolean(a.order)));

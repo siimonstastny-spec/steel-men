@@ -270,25 +270,17 @@ export class Superweapons {
     // Damage credited to the building (XP / attacker); it may be gone already – the team stays the launcher's
     const attacker = world.entityById(strike.source) ?? { team: strike.team };
     const r = strike.radius;
-    // Mechs: the crew dies (neutron) – the mech stays crewless; damage / stun otherwise
     for (const m of world.mechs) {
       if (m.destroyed || m.removed || unitDistance(m, strike) > r) continue;
-      if (def.killsCrews) { if (m.crew && !m.bay) killCrew(attacker, m.ejectCrew()); continue; }
       hitUnit(world, attacker, m, def);
     }
     for (const v of world.vehicles) {
       if (v.destroyed || v.removed || unitDistance(v, strike) > r) continue;
-      if (def.killsCrews) {
-        if (v.airborne) v.destroy(); // a pilot killed in the air: the aircraft crashes
-        else v.loseCrew?.();
-        continue;
-      }
       hitUnit(world, attacker, v, def);
     }
     for (const c of world.crews) {
       if (c.dead || c.removed || c.inside || unitDistance(c, strike) > r) continue;
-      if (def.killsCrews) killCrew(attacker, c);
-      else hitUnit(world, attacker, c, def);
+      hitUnit(world, attacker, c, def);
     }
     for (const s of world.structures) {
       if (s.dead || s.removed || structureDistance(s, strike) > r) continue;
@@ -356,10 +348,4 @@ function scaled(dmg, k) {
   const out = {};
   for (const t in dmg) out[t] = dmg[t] * k;
   return out;
-}
-
-/** Kills a crew squad on foot whatever its armour (neutron bomb) */
-function killCrew(attacker, crew) {
-  if (!crew || crew.dead || crew.inside) return;
-  dealDamage(attacker, crew, { physical: SUPERWEAPON.lethalDamage }, null);
 }

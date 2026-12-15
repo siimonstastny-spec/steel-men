@@ -19,6 +19,7 @@ import { createVehicleProc, socketHeight, ProcDriver, PROC_VEHICLE } from './Pro
 import { createGlbVehicle } from './glb/GlbModels.js'; // [glb-deploy] approved GLB models (visual only)
 import { startGlbWreck } from './glb/GlbWreck.js';
 import { discardPart } from './ArmWreck.js'; // [UPR2-W4]
+import { restMatrix } from './MechPart.js'; // [AN1-F1] cargo placement from the part's rest pose
 
 const DEG = Math.PI / 180;
 
@@ -54,6 +55,7 @@ const cargoBox = new THREE.Box3(); // [N2] scratch box for placing a carried par
 const cargoCenter = new THREE.Vector3();        // [H4] scratch: bbox centre of the carried part in vehicle space
 const cargoQuat = new THREE.Quaternion();       // [W8] ground orientation of the part being loaded
 const cargoParentQuat = new THREE.Quaternion(); // [W8] inverse world orientation of the vehicle
+const cargoMatrix = new THREE.Matrix4();        // [AN1-F1] scratch: rest-pose world transform of the carried part
 // Building ids that take salvage, cached per rules.salvageResearch object (Vehicle.#dropOffIds)
 const NO_RULE = Symbol('noRule'); // [B6 QA] never equal to a rules object (or its absence), so the first call fills the cache
 const dropOffCache = { rule: NO_RULE, analysis: [], stock: [] };
@@ -401,9 +403,12 @@ export class Vehicle extends THREE.Group {
     obj.quaternion.copy(cargoParentQuat).multiply(cargoQuat);
     obj.scale.copy(scale).multiplyScalar(MISC.cargoScale);
     this.add(obj);
-    // [N2] the part's own lowest point rests on top of the vehicle (its origin may be mid-part), whatever the model
-    this.updateMatrixWorld(true);
-    cargoBox.setFromObject(obj);
+    // [N2] the part's own lowest point rests on top of the vehicle (its origin may be mid-part), whatever the model.
+    // [AN1-F1] measured on the part's rest-pose box (MechPart.restBox × restMatrix), not on the drawn (clip) pose: the
+    // cargo transform is simulation state (a dropped cargo falls from there as a new wreck). The drawn pose keeps the
+    // wreck's ground fit (ArmWreck / SalvageWreck #fitLook), so it lies on the bed like on the ground.
+    this.updateWorldMatrix(true, false); // own transform only (worldToLocal below)
+    cargoBox.copy(part.restBox).applyMatrix4(restMatrix(obj, null, cargoMatrix));
     const lowest = cargoBox.isEmpty() ? 0 : cargoBox.min.y - this.position.y;
     obj.position.y = (this.cargoY ?? this.bodyHeight * N2_UI.cargoRestFactor) - lowest;
     // [H4] the lying part is centred over the bed horizontally (its origin may lie far from its middle once it lies down)

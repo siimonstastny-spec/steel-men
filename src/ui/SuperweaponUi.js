@@ -1,9 +1,9 @@
-// Steel Men – [A9-F4a] UI of superweapons, auras and detection:
+// Steel Men – [A9-F4a] UI of superweapons and detection:
 //   • SuperweaponTargeting – launch targeting (CommandInput.setPlacement-compatible: move / confirm / cancel): a ring of the
 //     blast radius follows the cursor on the terrain, left click launches, right click / Esc cancels
 //   • SuperweaponWarnings  – warning for everybody (world.superweapons 'warning'): banner with countdown, impact ring on the
 //     terrain and a countdown label projected over it (pooled, no allocation per frame)
-//   • RangeRings           – aura (blue) and detection (green) circle of the selected building / unit and of a building being placed
+//   • RangeRings           – detection (green) circle of the selected building / unit and of a building being placed
 //   • drawStrikeMarks      – pulsing circles of the strikes on the minimap (called by Minimap.#draw)
 // Pure view of the simulation: the only thing it sends is the launch command. Every class has dispose().
 import * as THREE from 'three';
@@ -37,9 +37,6 @@ export const SW_UI = {
   enemyStrikeColor: '#ff4a3a', // impact circle of a strike launched by another team
   ownStrikeColor: '#ffb03a',   // ... launched by the local team
   strikeOpacity: 0.8,
-  auraColor: '#4ac8ff',
-  auraInactiveOpacity: 0.25,
-  auraOpacity: 0.7,
   detectionColor: '#9aff6a',
   detectionOpacity: 0.7,
   labelHeightPx: 0,          // extra pixel offset of the countdown label
@@ -258,21 +255,20 @@ export class SuperweaponWarnings {
   }
 }
 
-// ---------- aura / detection circles ----------
+// ---------- detection circles ----------
 
-const RING_INFO = new Map(); // `${id}:${race}` -> { auraRadius, detection } of a building type (placement preview)
+const RING_INFO = new Map(); // `${id}:${race}` -> detection radius of a building type (placement preview)
 
-function typeInfo(id, race) {
+function typeDetection(id, race) {
   const key = `${id}:${race}`;
-  let info = RING_INFO.get(key);
-  if (!info) {
+  let detection = RING_INFO.get(key);
+  if (detection === undefined) {
     const s = unitStats('structures', id, race) ?? {};
-    let detection = s[STEALTH.designationStat] ?? 0;
+    detection = s[STEALTH.designationStat] ?? 0;
     for (const a of s.abilities ?? []) if (a.type === STEALTH.detectionType && a.radius > detection) detection = a.radius;
-    info = { auraRadius: s.aura?.radius ?? 0, detection };
-    RING_INFO.set(key, info);
+    RING_INFO.set(key, detection);
   }
-  return info;
+  return detection;
 }
 
 export class RangeRings {
@@ -281,9 +277,7 @@ export class RangeRings {
     this.world = world;
     this.input = input;
     this.buildMenu = buildMenu;
-    this.auraMaterial = ringMaterial(SW_UI.auraColor, SW_UI.auraOpacity);
     this.detectionMaterial = ringMaterial(SW_UI.detectionColor, SW_UI.detectionOpacity);
-    this.aura = new DrapedRing(scene, this.auraMaterial);
     this.detection = new DrapedRing(scene, this.detectionMaterial);
   }
 
@@ -292,42 +286,27 @@ export class RangeRings {
     if (!this.world) return;
     let x = 0;
     let z = 0;
-    let auraRadius = 0;
-    let auraActive = true;
     let detection = 0;
     const ghost = this.buildMenu?.placing?.ghost;
-    if (ghost?.point && ghost.fp && ghost.id) { // building being placed: circles at the cursor
-      const info = typeInfo(ghost.id, ghost.race);
+    if (ghost?.point && ghost.fp && ghost.id) { // building being placed: circle at the cursor
       x = ghost.point.x; z = ghost.point.z;
-      if (info.auraRadius > 0) auraRadius = info.auraRadius + Math.max(ghost.fp.halfX, ghost.fp.halfZ);
-      detection = info.detection;
+      detection = typeDetection(ghost.id, ghost.race);
     } else {
       const sel = this.input?.selection;
       const u = sel?.length === 1 ? sel[0] : null;
       if (u && !u.destroyed && !u.removed && !u.inside) {
         x = u.position.x; z = u.position.z;
-        const aura = u.isStructure && u.complete ? this.world.auras?.auraOf(u) : null; // shared object: read now
-        if (aura && aura.radius > 0) {
-          auraRadius = aura.radius + (u.fp ? Math.max(u.fp.halfX, u.fp.halfZ) : 0); // radius counts from the footprint edge
-          auraActive = aura.active;
-        }
         detection = this.world.stealth?.detectionRadius(u) ?? 0;
       }
     }
-    if (auraRadius > 0) {
-      this.auraMaterial.opacity = auraActive ? SW_UI.auraOpacity : SW_UI.auraInactiveOpacity;
-      this.aura.show(this.world, x, z, auraRadius);
-    } else this.aura.hide();
     if (detection > 0) this.detection.show(this.world, x, z, detection);
     else this.detection.hide();
   }
 
   dispose() {
-    this.aura.dispose();
     this.detection.dispose();
-    this.auraMaterial.dispose();
     this.detectionMaterial.dispose();
-    this.world = this.input = this.buildMenu = this.aura = this.detection = null;
+    this.world = this.input = this.buildMenu = this.detection = null;
   }
 }
 

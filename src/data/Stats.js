@@ -51,11 +51,68 @@ export function getStats() {
 const NO_MAP = Object.freeze({});
 const combatMap = (key) => stats?.rules?.combat?.[key] ?? NO_MAP;
 
+// [AN1-F7] Both keys were removed from data/stats.json (the MechRig animator uses rules.anim.rig): the getters below now
+// always answer null; only the fallback kit (MechAnimator / AnimLibrary, GlbAttackFx.lacksOwnClip) still calls them.
 /** Set whose attack clips a part set plays (rules.combat.attackClipSet), or null = its own */
 export const attackClipSetOf = (set) => (Object.hasOwn(combatMap('attackClipSet'), set) ? combatMap('attackClipSet')[set] : null);
 
 /** Arm override of a set attack clip (rules.combat.attackClipSides): 'left' | 'right' | null = measured */
 export const attackClipSideOf = (clip) => (Object.hasOwn(combatMap('attackClipSides'), clip) ? combatMap('attackClipSides')[clip] : null);
+
+// ---------- melee hit type (simulation, [AN1-F1]) ----------
+/**
+ * How a melee blow lands (weapons[].hitType, Combat.resolveMelee): 'single' = the target only, 'sweep' / 'sweepWide' =
+ * every enemy in an arc in front, 'sweepNarrow' = weak arc: only a unit right next to the target (rules.combat.sweep
+ * narrowArc / narrowReach – small vehicles side by side, never a second mech), 'slam' = shock wave (splashRadius)
+ * around the target. Data only – never the clip that is played (before AN1 it came from the clip name, rules.combat.attackClips).
+ */
+export const HIT_TYPES = Object.freeze(['single', 'sweep', 'sweepWide', 'sweepNarrow', 'slam']);
+/** Hit type of a weapon without (or with an unknown) `hitType` */
+export const DEFAULT_HIT_TYPE = HIT_TYPES[0];
+
+/** A weapon over defaults.weapon, with a valid hitType */
+function resolveWeapon(w) {
+  const weapon = deepMerge(getStats().defaults.weapon, w);
+  if (!HIT_TYPES.includes(weapon.hitType)) {
+    if (weapon.hitType !== undefined) console.warn(`[Stats] Unknown weapon hitType "${weapon.hitType}" (${weapon.id}), using ${DEFAULT_HIT_TYPE}`);
+    weapon.hitType = DEFAULT_HIT_TYPE;
+  }
+  return weapon;
+}
+
+/**
+ * [AN1-HT] Hit type per melee attack variant: rules.anim.meleeHitTypes.<family> (same order as config ANIM_V2.melee
+ * <family>), family = the part's rig.melee (part stats rig wins, else rules.anim.rig.<set>.<kind>). Invalid entries are
+ * replaced by DEFAULT_HIT_TYPE in place (once, the data array is shared). null = no family list → weapon hitType.
+ */
+function variantHitTypesOf(part) {
+  const anim = getStats().rules?.anim;
+  const family = part.rig?.melee ?? anim?.rig?.[part.set]?.[part.kind]?.melee;
+  const list = family ? anim?.meleeHitTypes?.[family] : null;
+  if (!Array.isArray(list) || !list.length) {
+    if (family) console.warn(`[Stats] No rules.anim.meleeHitTypes.${family} (${part.set}), using weapon hitType`);
+    return null;
+  }
+  for (let i = 0; i < list.length; i++) {
+    if (!HIT_TYPES.includes(list[i])) {
+      console.warn(`[Stats] Unknown hitType "${list[i]}" in rules.anim.meleeHitTypes.${family}[${i}], using ${DEFAULT_HIT_TYPE}`);
+      list[i] = DEFAULT_HIT_TYPE;
+    }
+  }
+  return list;
+}
+
+/** [AN1-HT] Melee weapons of a resolved part get `variantHitTypes` (null = the weapon's own hitType for every blow) */
+function attachVariantHitTypes(part) {
+  const weapons = part.weapons ?? [];
+  let list;
+  for (const w of weapons) {
+    if (w.class !== 'melee') continue;
+    if (list === undefined) list = variantHitTypesOf(part);
+    w.variantHitTypes = list;
+  }
+  return part;
+}
 
 // ---------- races / factions ----------
 
@@ -586,14 +643,14 @@ export function partStats(path, slot, ownerRace = null, team = null, fusionMaker
     // [R2] speed = base (defaults.mobility.moveSpeed) × the legs' own part modifier; the owner's race applies in composeMech
     part.mobility.moveSpeed *= part.mobility.speedModifier ?? 1;
   }
-  part.weapons = part.weapons.map((w) => deepMerge(s.defaults.weapon, w));
+  part.weapons = part.weapons.map(resolveWeapon); // [AN1-F1] + hitType
 
   // [R2] mobility race modifiers belong to the mech's owner (composeMech), not to the faction that made the part
   applyRaceModifiers(part, s.races?.[maker ?? race]?.modifiers, { mobility: false, category: PRODUCTION_CATEGORY.part }); // [V2R-W3] a fusion: its maker's
   const resolved = applyOverride(part, s.overrides?.[path]);
   // Global mech balance vs vehicles / structures (rules.mechModifiers: cost, buildTime, hp, armor) – after faction and overrides
   applyRaceModifiers(resolved, s.rules.mechModifiers, { mobility: false });
-  return applyResearch(resolved, 'part', team);
+  return attachVariantHitTypes(applyResearch(resolved, 'part', team)); // [AN1-HT] hit type per melee variant
 }
 
 /**
@@ -789,7 +846,7 @@ function resolveUnit(raw, id, race, category = null) {
   const raceKey = modelRace ?? race;
   unit.model = raceKey == null && raw.model.includes('{race}') ? null : fillModelRace(raw.model, raceKey); // [FN1] suffix
   if (unit.mobility) unit.mobility = deepMerge(s.defaults.mobility, unit.mobility);
-  unit.weapons = (unit.weapons ?? []).map((w) => deepMerge(s.defaults.weapon, w));
+  unit.weapons = (unit.weapons ?? []).map(resolveWeapon); // [AN1-F1] + hitType
   unit.abilities ??= [];
   applyRaceModifiers(unit, s.races?.[race]?.modifiers, { category });
   return applyOverride(unit, s.overrides?.[unit.model]);
@@ -891,7 +948,7 @@ function applyRaceMobility(m, mod) {
 function applyOverride(target, override) {
   if (!override) return target;
   const merged = deepMerge(target, override);
-  if (override.weapons) merged.weapons = override.weapons.map((w) => deepMerge(getStats().defaults.weapon, w));
+  if (override.weapons) merged.weapons = override.weapons.map(resolveWeapon); // [AN1-F1] + hitType
   return merged;
 }
 

@@ -10,7 +10,7 @@ export const MODEL_ENCODING = 'glb';
 
 // Version label on the main menu ("test version v22"): the artifact version it is published as.
 // Raise it before every artifact publish (docs/HANDOFF.md, "Artefakt").
-export const GAME_VERSION = 'v51';
+export const GAME_VERSION = 'v52';
 // Game name (brand, shown in the main menu title; not translated)
 export const GAME_NAME = 'STEEL MEN';
 export const BASE64_MODEL_SUFFIX = '.txt';
@@ -1106,6 +1106,65 @@ export const HOVER_ANIM = {
   deathLandFrame: 68,    // hover_death: the mech has fallen and lies – burning and the explosion start here
 };
 // --- [AB1-W4] end ---
+// --- [ANIM_V2] [AN1-F7] new mech animator on MechRig (src/anim/v2/*, data/anim.json, docs/notes/an1-f7.md). Visual only. ---
+export const ANIM_V2 = {
+  enabled: true,                          // false = old animator (part00–27 kit); true only after F7 is complete + checked [AN1-F8 2026-12-15: on, verify-an1-f8 OK 2×, det. SIM 35 unchanged]
+  rigFile: 'animbase/MechRig.glb',        // relative to MODELS_BASE
+  clipFile: 'animbase/MechClips.glb',
+  dataUrl: './data/anim.json',
+  rigRootName: 'MechRig',                 // GLTFLoader may split the root into MechRig + MechRig_1: nodes are found by name
+  rigHipHeight: 18.22,                    // rig units – leg scale s = hip height of the leg set / this (rig.md "Retarget nohou")
+  // game slot -> rig side suffix (rig +X = robot's left = game slot rightArm, rig.md "Strany")
+  sideOfSlot: { rightArm: 'L', leftArm: 'R' },
+  fade: 0.2,                              // s – default cross-fade between clips of one layer
+  actionFade: 0.12,                       // s – into / out of melee, torso attacks, hits, recoils
+  aimFade: 0.25,                          // s – arm aim / shield hold layer in and out
+  runBlend: 0.25,                         // walk ↔ run blend width as a share of runFrom (speed window around runFrom × s)
+  moveOn: 0.5,                            // game units/s – drawn speed above which the gait plays (below = idle)
+  torsoTwistMaxDeg: 45,                   // torso twist that takes the aim yaw beyond the shoulder limit (F4)
+  // [AN1-ML] melee lean (visual only): during a melee clip the torso pitches towards the target's height (atan of the
+  // height difference target aimHeight − own aimHeight over the edge distance × gain), clamped here and to the torso
+  // joint limits (data/anim.json rig.limits.joints.torso.x); leaning down also lowers the pelvis (leg IK bends the knees)
+  meleeLean: {
+    maxDownDeg: 20,       // forward / down lean at most (low target at the feet: vehicle, infantry)
+    maxBackDeg: 10,       // backward lean at most (close aircraft above)
+    gain: 1,              // lean = angle to the target's centre × this
+    blendTime: 0.25,      // s – time constant of the lean in and out
+    crouchShare: 0.06,    // pelvis drop at full maxDownDeg as a share of the rest pelvis height (only with leg IK)
+    minDistance: 1,       // game units – floor of the horizontal distance in the angle (target touching the body)
+  },
+  defaultGait: 'standard',                // legs without anim.gait
+  clips: {
+    powerDown: 'powerDown', powerUp: 'powerUp',
+    deaths: ['death_collapse', 'death_kneel'],
+    shieldPrefix: 'shield',               // default shield clip family; an arm part may set stats rig.shieldClips ('shieldMars')
+    shieldOfFaction: { mars: 'shieldMars' }, // shield clip family by the faction of the shield arm's V2 model (Mars plate, F6)
+    hit: { front: 'hit_front', back: 'hit_back', left: 'hit_left', right: 'hit_right' },
+    // jet flight phase (setAirClip name containing the key, case-insensitive) → clip prefix + phase
+    air: { prefix: 'jetpack_', phases: { takeoff: 'takeOff', fly: 'fly', land: 'land' } },
+  },
+  // [GRAPHICS] thinning: update interval (s) beyond the LOD0 range of the graphics quality (Graphics.getBuildingQuality
+  // .full; nearDistance while it is 0 / missing); leg IK only within that range. Off screen = not posed at all (the
+  // V2 batcher poses only robots in the view).
+  thin: { nearDistance: 250, farInterval: 1 / 15 },
+  // two-bone leg IK (src/anim/v2/LegRetarget.js) – same values as blender/anim/v2/clip_lib.py KNEE_MAX / HIP_PITCH
+  legIk: { kneeMaxDeg: 145, hipPitchMinDeg: -115, hipPitchMaxDeg: 50, iterations: 24, rollEpsilon: 1e-5, epsilon: 1e-9 },
+  maxFrameDt: 0.1,                        // s – longest real frame step (tab switch / stall)
+  renderLead: 1 / 30,                     // s – the pose may run this far ahead of the simulated time (one 30 Hz tick)
+  // melee family (stats rig.melee) → clip bases (anim-v2 §5.3, F5); variants take turns. [AN1-HT] The order must match
+  // stats.json rules.anim.meleeHitTypes.<family> (hit type per variant; the simulation picks the variant)
+  melee: {
+    fist: ['fist_jab', 'fist_hook', 'fist_uppercut'],
+    blade: ['blade_slashDiag', 'blade_sweep', 'blade_thrust'],
+    blunt: ['blunt_overhead', 'blunt_side'],
+    claw: ['claw_grab', 'claw_rake'],
+    shield: ['shield_bash'],
+    shieldMars: ['shieldMars_bash'],      // Mars giant plate (F6): used instead of 'shield' when the shield clips are shieldMars
+  },
+  recoilOfMount: { forearm: 'rapid', fist: 'beam', top: 'rocket', heavy: 'heavy' }, // default recoil class (stats rig.recoil wins)
+  bodyClipOfMount: { launch: 'torso_launch', pulse: 'torso_pulse', artillery: 'torso_artillery', brace: 'legs_brace' }, // torso / legs weapons
+};
+// --- [ANIM_V2] end ---
 
 // Units arriving at a move target (mechs and crews)
 export const ARRIVE_DISTANCE = 0.5; // units – a move order is done this close to its target
@@ -1235,6 +1294,16 @@ export const WRECK = {
 };
 
 /**
+ * [AN1-F1] Torn-off arm wreck (src/units/ArmWreck.js) – simulation. The wreck counts as landed (collectable, bounds
+ * frozen) once it touches the ground AND this time has passed since it fell off; it no longer waits for the fall clip
+ * (that one still plays, display only). Value = length of the old Amputated*ArmSkeleton clips (32 frames at 30 fps).
+ */
+export const ARM_WRECK = {
+  landTime: 32 / 30,         // s ≈ 1.067 = 32 clip frames at the clip rate 30 fps – deliberately NOT SIM.tickRate (a
+                             // different tick rate must not change how long a wreck takes to land)
+};
+
+/**
  * Where shots leave a weapon part: nodes of the part model whose name matches one of these patterns
  * (socket_Launch_1 on arms and legs, hash-named sockets like socket_1bfcbd52 on weapon torsos).
  * Several muzzles take turns within a burst. A part without such a node fires from the centre of its
@@ -1242,6 +1311,8 @@ export const WRECK = {
  */
 export const MUZZLE = {
   socketPatterns: [/^socket_Launch/i, /^socket_[0-9a-f]{8}$/i],
+  // [AN1-F1] positions are taken in the part's rest pose (glTF userData.rest, never the animated nodes) and placed by
+  // the mount chain + the mech's own transform (MechPart.muzzlePoint / restMatrix) – no further constants
 };
 
 /** Wiring of Effects.damageSmoke to every hurt unit / building (src/game/DamageSmokeWiring.js). Visual only. */
@@ -1253,22 +1324,16 @@ export const DAMAGE_SMOKE = {
 };
 
 /**
- * Combat visuals built from the static models in models/explosion/ (they have no animation – every
- * effect is animated here: scale, fade, spin, texture scroll). Model sizes: fireBall radius 7.5,
- * shockDome / empBlast radius ~13, spiral ~28 tall. Balance (durations of stun / burn) is in stats.json.
+ * Combat visuals built from the four shapes of src/fx/BurstShapes.js (BURST_SHAPES below): fireBall radius up to 9,
+ * shockDome / empBlast radius ~13, spiral ~28 tall. Effects.js animates them (scale, fade, spin, texture scroll).
+ * Balance (durations of stun / burn) is in stats.json.
  *
  * One-shot effect = list of layers: { model, delay, duration, scaleFrom, scaleTo, opacityFrom, opacityTo,
  *   height (fraction of the unit's aim height, or units for impacts), spin (rad/s), color, flatten (y scale
  *   factor), scroll (texture offset per s) }. All scales are multiplied by the effect's size argument.
  */
 export const VFX = {
-  models: {
-    fireBall: 'explosion/FireBall3D.glb',
-    shockDome: 'explosion/ShockDome3D.glb',
-    empBlast: 'explosion/EMPBlast.glb',
-    spiral: 'explosion/Spiral.glb',
-  },
-  additive: true,            // additive blending – fire glows instead of looking like a solid ball
+  additive: true,           // additive blending – fire glows instead of looking like a solid ball
   renderOrder: 10,           // drawn after the units
   // Mech destroyed: fireball at the body, ground shock wave, rising spiral of fire
   mechExplosion: [
@@ -1326,6 +1391,42 @@ export const VFX = {
     defaultShape: { energy: 'orb', physical: 'shell' },
   },
   tracerLife: 0.12,          // s – instant shot line fades out in this time
+};
+
+// --- [OL2] explosion shapes built in code (src/fx/BurstShapes.js). Visual only. Lengths in units at effect scale 1.
+// soft = fade of the silhouette (0..1, a glowing ball), rim = fade of the faces seen head-on (0..1, a thin shell),
+// wobble = how far the surface waves (units). Shades are brightness multipliers (additive blending: 0 = invisible).
+export const BURST_SHAPES = {
+  fireBall: {
+    radius: 9, lump: 1.9, lumpCells: 7, lumpShade: 0.3, coreRadius: 4.8, outer: 1, core: 1, textureRepeat: 2,
+    soft: 0.65, rim: 0, wobble: 0.8,
+  },
+  shockDome: {
+    radius: 13, bottom: 1, top: 0.55, textureRepeat: 4, ringInner: 10.5, ringOuter: 14, ringHeight: 0.3, ringShade: 1,
+    soft: 0, rim: 0.6, wobble: 0.25,
+  },
+  empBlast: {
+    // [radius, height, shade] from the bottom edge to the top edge of the ring wall
+    profile: [[12, -4.9, 0.2], [13, 0, 1], [12, 4.9, 0.75], [9.2, 9, 0.15]],
+    streaks: 16, streak: 0.45, textureRepeat: 5, discInner: 8.5, discOuter: 13, discShade: 0.8, discHeight: 0.5,
+    soft: 0, rim: 0.35, wobble: 0.5,
+  },
+  spiral: {
+    radius: 6.7, edgeRadius: 6.1, bottom: -3.3, rise: 23.2, width: 4.6, turns: 3.6, startDeg: -18,
+    edgeShade: 0.3, endShade: 0.15, fadeIn: 6, fadeOut: 4, textureRepeat: 3, soft: 0, rim: 0, wobble: 0.35,
+  },
+  // fire textures: size px, noise lattice cells, share of the fine octave, colour ramp cold -> hot
+  texture: {
+    size: 64, cells: 8, fine: 0.35, seed: 1973, ramp: [0xa01800, 0xff4a00, 0xff9a10, 0xffe020, 0xfff6b0],
+    ballHeat: 0.62, ballContrast: 2.2, bandRange: 0.4, bandContrast: 0.9,
+  },
+  // mesh detail per GRAPHICS effectDensity: segments around / from pole to pole, steps per profile segment, spiral segments
+  // per turn, extras (fire core, ground ring, discharge disc), wobble multiplier
+  byDensity: {
+    full: { around: 48, rings: 18, profileSteps: 3, perTurn: 24, extras: true, wobble: 1 },
+    reduced: { around: 28, rings: 12, profileSteps: 2, perTurn: 16, extras: true, wobble: 0.6 },
+    minimal: { around: 14, rings: 7, profileSteps: 1, perTurn: 8, extras: false, wobble: 0 },
+  },
 };
 
 // --- [FX1-W1] weapon effects from models/fx/ (src/fx/*, src/game/Effects.js, data/fxModels.json, docs/notes/fx1-w1.md) ---
@@ -2366,7 +2467,7 @@ export const RESEARCH = {
   iconLetters: 3,             // letters of a research name shown as its grid icon
 };
 
-// [A9-research] Research tiers 2–4, Data network and the match option "superweapons" (src/game/Research.js,
+// [A9-research] Research tiers 2–3 ([SW0] super tier 4 removed), Data network and the match option "superweapons" (src/game/Research.js,
 // src/data/Stats.js canProduce, docs/notes/a9-f1-research.md); balance is in stats.json → research, rules.research
 export const RESEARCH_A9 = {
   networkCheckInterval: 0.5,   // s of sim time between checks of Data network nodes (node building built / destroyed)
@@ -2389,21 +2490,15 @@ export const SUPERWEAPON = {
   defaultEnabled: true,
   seedEidFactor: 31,         // FX seed = building eid × this + launch tick (docs/notes/b3-common.md)
   launchHeightFactor: 1,     // FX start point of the shot: building origin + bodyHeight × this
-  lethalDamage: 1e9,         // damage that kills a crew squad whatever its armour (neutron bomb)
 };
 
-// [A9-buildings] Enhancer auras, target designation, building self-repair, cloak / detection, vehicle wreck analysis
-// (src/game/Auras.js, src/game/Stealth.js, Research.js, docs/notes/a9-f2-buildings.md); balance is in stats.json →
-// structures[*].aura, rules.auras, rules.stealth, rules.repair.structureSelfRepair
+// [A9-buildings] Target designation, building self-repair, cloak / detection (src/game/Auras.js, src/game/Stealth.js,
+// docs/notes/a9-f2-buildings.md); balance is in stats.json → rules.auras, rules.stealth, rules.repair.structureSelfRepair.
+// [SW0] enhancer auras and the archeology station were removed.
 export const AURAS = {
-  recomputeTicks: 15,          // sim ticks between aura / designation recomputes (15 at 30 Hz = 0.5 s)
+  recomputeTicks: 15,          // sim ticks between designation / self-repair recomputes (15 at 30 Hz = 0.5 s)
   ruleRefreshTicks: 60,        // sim ticks between re-reads of team research rules (self-repair, cloak while moving)
   maxTeams: 31,                // team bit masks (designation / detection) use 1 << allianceLeader(team)
-  // building fields whose finished buildings draw their energyUse all the time (Economy.update, like towers)
-  passiveConsumerFields: ['aura', 'archeology'],
-  // aura types that apply only to buildings / only to units (others: both)
-  structureOnlyTypes: ['construction'],
-  unitOnlyTypes: ['sightRange'],
 };
 export const STEALTH = {
   updateTicks: 3,              // sim ticks between cloak / detection updates (also on every shot: Stealth.noteFired)
@@ -2411,10 +2506,6 @@ export const STEALTH = {
   abilityType: 'cloak',        // ability that cloaks ({ whileMoving, duration, cooldown, breaksOnAttack })
   detectionType: 'detection',  // ability that reveals cloaked enemies ({ radius })
   designationStat: 'designationRange', // unit stat that also detects (target designation, e.g. targetingVehicle)
-};
-export const ARCHEOLOGY = {
-  vehicleLootPrefix: 'salvageVehicle:', // loot key prefix of an analysed vehicle wreck (part loot keys stay 'salvage<set:kind>')
-  vehicleLootKind: 'vehicle',           // loot.kind of a vehicle wreck (part loot: 'legs' | 'torso' | 'arm')
 };
 
 /** Vehicles (src/units/Vehicle.js) – visuals and collisions; stats are in stats.json → vehicles */
@@ -3706,17 +3797,17 @@ export const MECH_V2 = {
     Pelvis: 'pelvis', PelviL: 'pelvis', ThighL: 'thigh', ThighR: 'thigh', ShinL: 'shin', ShinR: 'shin', FootL: 'foot', FootR: 'foot',
     Torso: 'torso', Upper: 'upper', Fore: 'fore', Fist: 'fist',
   },
-  // joint segment → node of models/animbase/RobotSkeleton.glb whose stand-in rig node the V2 joint follows (AnimLibrary
-  // bindPart binds the stand-in parts to it). plusX / minusX = side of the model (+x = slot rightArm, part01–03 / part13–15).
+  // [AN1-F7] joint segment → node of models/animbase/MechRig.glb the V2 joint follows (the mech's MechAnimatorV2 rig
+  // clone, found by name). plusX / minusX = side of the model (+x = slot rightArm = rig side L, blender/anim/v2/notes/rig.md).
   bones: {
-    pelvis: 'RobotSkeleton_part00',
-    thigh: { plusX: 'RobotSkeleton_part01', minusX: 'RobotSkeleton_part06' },
-    shin: { plusX: 'RobotSkeleton_part02', minusX: 'RobotSkeleton_part07' },
-    foot: { plusX: 'RobotSkeleton_part03', minusX: 'RobotSkeleton_part08' },
-    torso: 'RobotSkeleton_part11',
-    upper: { plusX: 'RobotSkeleton_part13', minusX: 'RobotSkeleton_part18' },
-    fore: { plusX: 'RobotSkeleton_part14', minusX: 'RobotSkeleton_part19' },
-    fist: { plusX: 'RobotSkeleton_part15', minusX: 'RobotSkeleton_part20' },
+    pelvis: 'pelvis',
+    thigh: { plusX: 'thigh_L', minusX: 'thigh_R' },
+    shin: { plusX: 'shin_L', minusX: 'shin_R' },
+    foot: { plusX: 'foot_L', minusX: 'foot_R' },
+    torso: 'torso',
+    upper: { plusX: 'shoulder_L', minusX: 'shoulder_R' },
+    fore: { plusX: 'forearm_L', minusX: 'forearm_R' },
+    fist: { plusX: 'hand_L', minusX: 'hand_R' },
   },
   // Per faction (V2 file units, +x side): joint pivots (`nodes` = pivot empties of the files, they win over `at` when a
   // file has them; Mars / Mercury have none – estimates of the Crew export, ../steel-men-crew/data/models-v2.json),
@@ -4209,7 +4300,7 @@ export const NET_CONTINUE = {
 // src/core/SaveStore.js, docs/notes/j1-save-core.md). Loading checks SIM_VERSION and the data fingerprint, never GAME_VERSION.
 // Raise SIM_VERSION with every change that alters the simulation (combat, balance code, AI decisions, command
 // executors, determinism fixes); text / UI / visual-only releases keep it, so saves stay loadable.
-export const SIM_VERSION = 32; // 32 = [V2R-W3] (salvage analysis unlocks a fusion part: merge groups of stats fusion.merges, a faction owning any set of the group cannot analyse it, the fusion is built by the analysing faction – parts.<set>.<kind>.fusions.<maker> and the maker's race modifiers, fusion tier; fusion model paths RobotParts<Set>/fusion-<maker>-<source>/… in stock / loadouts / commands; stateHash mixes the maker of fusion parts only, matches without fusions hash as before); 31 = FN1(faction keys are planet ids: races in commands (placeStructure.race), lobby seats and start settings are 'earth' / 'mars' / 'venus' / 'mercury' instead of X / Y / Z / W – a client of version 30 is refused by the lobby, SIM 30 saves report "simVersion"; world.stateHash itself is unchanged, the command hash and the harness units.crew hash (label crew:<race>) differ); 30 = AB1 (part abilities: personal / area shields absorb before the parts and recharge, guard factor after armour × race damageTaken, LightbendingTorso evasion instead of cloak, SelfRepair regen out of combat, shield bash weapon, physical instant hits / pellets deflectable, AI ability scores for shields / guard / evasion / regen; AB1-W3: legs mobility.strafe – PhotonJetLegs move sideways / backwards with the front on the fight, speed × strafe / reverse factor, pivotTurnFactor turn when standing, optional part variants byRace / fusions incl. own weapons); 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
+export const SIM_VERSION = 35; // 35 = [AN1-ML, unreleased, same number] hit type sweepNarrow (fist hook: weak arc, rules.combat.sweep narrowArc / narrowReach, fist variants single / sweepNarrow / single; rules.anim.rig Basic / Frame melee fist moved from torso to arm, where the fist weapon is, so the sim uses the fist variants instead of the weapon hitType sweep); [AN1-HT, unreleased, same number; determinism reference must be re-checked] melee hit type per attack variant (rules.anim.meleeHitTypes.<family>, deterministic per-weapon variant counter, weapon hitType only as fallback); [AN1-F1] simulation without animation (melee hit type = weapons[].hitType instead of the played clip – Basic fist / shield bash / Katana sweep, HammerHand slam, always; muzzles from the parts' rest pose × mech transform, no animated nodes; arm wreck: start transform, landing (ARM_WRECK.landTime) and bounds from the rest pose, no fall clip); 34 = [SW0b] fortressShields effect live (shield capacity ×1.3, no longer pending); 33 = [SW0] enhancers, archeology station and neutron bomb removed, railGun buildable; 32 = [V2R-W3] (salvage analysis unlocks a fusion part: merge groups of stats fusion.merges, a faction owning any set of the group cannot analyse it, the fusion is built by the analysing faction – parts.<set>.<kind>.fusions.<maker> and the maker's race modifiers, fusion tier; fusion model paths RobotParts<Set>/fusion-<maker>-<source>/… in stock / loadouts / commands; stateHash mixes the maker of fusion parts only, matches without fusions hash as before); 31 = FN1(faction keys are planet ids: races in commands (placeStructure.race), lobby seats and start settings are 'earth' / 'mars' / 'venus' / 'mercury' instead of X / Y / Z / W – a client of version 30 is refused by the lobby, SIM 30 saves report "simVersion"; world.stateHash itself is unchanged, the command hash and the harness units.crew hash (label crew:<race>) differ); 30 = AB1 (part abilities: personal / area shields absorb before the parts and recharge, guard factor after armour × race damageTaken, LightbendingTorso evasion instead of cloak, SelfRepair regen out of combat, shield bash weapon, physical instant hits / pellets deflectable, AI ability scores for shields / guard / evasion / regen; AB1-W3: legs mobility.strafe – PhotonJetLegs move sideways / backwards with the front on the fight, speed × strafe / reverse factor, pivotTurnFactor turn when standing, optional part variants byRace / fusions incl. own weapons); 29 = HHP1 (hero crew maxHp = max(HP × heroHpMul, profiles.json heroMinHp 570, user's choice: no single attack of a mech without salvaged foreign parts kills a campaign hero); no scenario = unchanged); 28 = PERF1 (per-tick obstacle list + re-plan budget PATHFINDING.replansPerTick, target scans every TARGET_SCAN ticks spread by eid, collisions via spatial hash + sqrt); 27 = FP1 (faction cost / buildTime per category, damageTaken after armour, Mars armor 1.05 → damageTaken.physical 0.9, Mercury armor 0.8, AI production lines × race buildTime); 26 = M05 shade (C_M05 canyon floors −8 / heightZones, front shade = night basins only so lava floods the canyons; the intro plays before tick 0 outside the sim, trigger `start` at 1 s again); 25 = UPR2e (M02 tutorial: wave timing with the tutorial on, new M02 timers / triggers); 24 = UPR2 + UPR2b (M01 tutorial start option, conditions `tutorial` / `gathered`, M01 wave timing with the tutorial on); UPR2 (soft formation slots: snap to free reachable cells, loose members don't brake the group; capture of crewless allied / neutral mechs on explicit order; arm drop on mech death by chance + wreck damping from 40 wrecks; allied unfinished structures can be helped); 23 = A10b (races.X.modifiers.hp 1.06, races.Y.modifiers.hp 1.1 → 1.07, lightPlasmaTank hp 200 → 180); 22 = UPR1 (population reserved when a queued item starts, queue may exceed the cap; campaign outcome waits for the closing dialog, dialog line seconds ≥ voice clip); 21 = C8 (terrain heights: smoothed height field, height zones of campaign maps, smoothed rift dip, longer hill fade at starts, smooth edge of the levelled ground under buildings); 20 = C7 (walls stop direct fire in 2D – artillery / aircraft excepted, wall turrets over own walls; segment-from-inside-a-box rule + leg re-check against wall-corner slipping; destroyed gate lintel blocks mechs) + research.plasmaWeapons (+8 % energy damage of W lasers, wired 30. 11. after A10); 19 = A10 (AI balance: base placement / expansion / surplus, research / tech / vehicles / parts, attackPlan in difficulty.json, W part energy -15 %); 18 = campaign fixes (FLOOD pushes units out of a flooded zone, supply anchor only a Structure, convoy end slots inside the final zone; no scenario = unchanged); 17 = K10 QA (COUNT: a chain-primed / exploded charge can no longer be defused; clanJoins cancels the production queue of a taken-over structure; no scenario = unchanged); 16 = K8 (k8 scenario extension (shields) + scripts artillerySalvo / floodBridge in the scenario hash, flood obstacle source in the NavGrid; no scenario = unchanged); 15 = K10 (k10grow / k10vortex / k10count in the scenario hash, vortex sight / speed hooks in Auras / Movement; no scenario = unchanged); 14 = K9 (scenario condition `detected` / DETECT, k9 scenario state); 13 = K5 (scenario k5/k5cine state in the scenario hash, storm sight hook in Auras / UnitCombat / ModularMech; no scenario = unchanged); 12 = K3a + K3b (campaign AI modes, civilians / losses / provocation / relation flip, Combat scenario hooks, entity nav / chain / gates / convoy / defect); 11 = K1 (campaign scenario engine: scenario subsystem in the hash, neutral relation, tech context, team income / build multipliers); 10 = P2711 (capture of crewless enemy mechs, explicit board, setPlayerOption, crew healing, supply, structure sight 90 % of range + no reveal while building, rally targets); 9 = pathfinding v2 (exact cell anchors / edge tests, corner cutting, stand spot by path length, AI passages for builder vehicles); 8 = A16 (attack charge legs, photon deflector, hover photon jet legs, flamethrower cone, AI shield arms / ability scores); 7 = A15 (content purge per new_units, per-faction requiresTier, hopRun on speed legs, new start arms); 6 = A9 (research T2/T3, super tier, Data network, new buildings / parts, vehicle tiers); 5 = A14 (terrain speed factor per chassis, weighted A*); 4 = A8 (ASCII map wall height 12.3 ± 12 % → line of sight / wall stops); 3 = A7 (crew morale bail-out, melee sweep vs wrecks, formation P2 march); 2 = A1 (simBody of structures, AI production / placement, chunked commands) after v28
 export const SAVE = {
   format: 'steelmen-save',      // marker of a save object / .smsave file
   formatVersion: 1,             // layout of the save object (not the simulation)
@@ -4451,7 +4542,6 @@ export const PROC_SUPERWEAPON_FX = {
     venus: { core: 0xfff0f0, glow: 0xff6a50, accent: 0xc01818, smoke: 0x2a1c1a, dust: 0x6a4a40 },
   },
   phaseColors: { core: 0xf4eaff, glow: 0x9a6bff, accent: 0x3c6bff }, // phaseCharge is always blue-violet
-  neutronColors: { core: 0xffffff, glow: 0xe8f2ff, accent: 0xbcd8ff }, // neutronBomb is always white
   orbital: {
     skyHeight: 520,            // where the targeting beam / bomb starts above the target
     beamRadius: 0.9,           // thin targeting beam radius
@@ -4519,24 +4609,6 @@ export const PROC_SUPERWEAPON_FX = {
     burst: { speedMin: 6, speedRMax: 1.3, upRMin: -0.2, upRMax: 0.7, life: [0.6, 1.5], size: 0.08, sizeEnd: 0.01, spread: 1 },
     puff: { speedMin: 2, speedRMax: 0.3, upMin: 1, upMax: 8, life: [2, 3.5], size: 0.1, sizeEnd: 0.25, spread: 0.2 },
     ringLift: 0.5, ringWallHeight: 0.6, ringGlowShare: 0.25, ringDomeWidth: 0.7, ringDomeHeight: 0.5, ringDomeShare: 0.18,
-  },
-  neutron: {
-    riseFraction: 0.3,         // share of the flight time spent climbing straight up
-    turnFraction: 0.2,         // share spent turning over at the apex
-    apexHeight: 260,
-    bodyLength: 9, bodyRadius: 0.9,
-    trailRate: 80, trailLife: 0.9,
-    flashLife: 0.5,
-    flashSizeFactor: 1.0,
-    domeLife: 1.6,
-    domeSizeFactor: 1.0,
-    haloLife: 0.9,
-    sparks: 60,
-    spark: { speedMin: 6, speedRMax: 0.9, upMin: 2, upRMax: 0.6, life: [0.8, 1.6], size: 0.08, sizeEnd: 0.02, spread: 0.1 },
-    bodyHalf: 0.5, noseSize: 2.4, noseShare: 0.9, apexDescent: 0.7, turnLift: 0.25,
-    trailSpeed: 2, trailSpeedRange: 4, trailBack: 8, trailLifeJitter: 0.6, trailLifeRange: 0.8, trailSize: 2.8, trailSizeEnd: 0.2, trailDrag: 1.4,
-    smokeChance: 0.4, smokeSpeedShare: 0.3, smokeLifeMul: 2, smokeSize: 2, smokeSizeEnd: 5, smokeColor: [0.85, 0.88, 0.92],
-    flashLift: 0.2, flashMin: 0.5, flashScale: 1.2, domeInnerScale: 0.82, domeShare: 0.85, domeInnerShare: 0.5, haloScale: 1.2, haloLift: 0.4,
   },
   demo: { spacing: 120, flightTime: 3.2, radius: 30 },
 };

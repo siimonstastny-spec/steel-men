@@ -1,4 +1,4 @@
-// Steel Men – superweapon effects (orbitalBomb, tectonicTorpedo, phaseCharge, neutronBomb).
+// Steel Men – superweapon effects (orbitalBomb, tectonicTorpedo, phaseCharge).
 // Visual only: own seeded generator (never world.rng / Math.random / time), nothing the simulation reads.
 // Everything is batched: 3 particle InstancedMeshes (glow / smoke / debris) + 4 shape InstancedMeshes
 // (cylinder, sphere, dome, ring) shared by all running effects = 7 draw calls max, no extra lights.
@@ -7,15 +7,13 @@ import * as THREE from 'three';
 import { PROC_SUPERWEAPON_FX as CFG } from '../../config.js';
 import { createFrameGate, effectScale } from '../../core/Graphics.js';
 
-const KINDS = ['orbitalBomb', 'tectonicTorpedo', 'phaseCharge', 'neutronBomb'];
+const KINDS = ['orbitalBomb', 'tectonicTorpedo', 'phaseCharge'];
 const SHAPE_MAX = 96;
 const TAU = Math.PI * 2;
 const DEFAULT_COLORS = 'default';
-const EPS_DIR = 0.012;       // finite-difference step (flight ratio) for the neutron missile heading
 
 const _col = new THREE.Color();
 const _pos = new Float32Array(3);   // scratch for posAt()
-const _pos2 = new Float32Array(3);
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeOut = (k) => 1 - (1 - k) * (1 - k) * (1 - k);
@@ -227,7 +225,6 @@ export class SuperweaponFx {
     for (let i = 0; i < CFG.maxEffects; i++) this.slots.push(makeSlot());
     this.palettes = new Map();
     this.phasePal = makePalette(CFG.phaseColors);
-    this.neutronPal = makePalette(CFG.neutronColors);
 
     const seg = CFG.segments;
     // forceSinglePass: a transparent DoubleSide material would otherwise cost two draw calls (back + front)
@@ -304,7 +301,7 @@ export class SuperweaponFx {
     e.raceKey = key;
     let pal = this.palettes.get(key);
     if (!pal) { pal = makePalette(CFG.colors[key]); this.palettes.set(key, pal); }
-    e.pal = ki === 2 ? this.phasePal : ki === 3 ? this.neutronPal : pal;
+    e.pal = ki === 2 ? this.phasePal : pal;
     return e;
   }
 
@@ -366,32 +363,6 @@ export class SuperweaponFx {
       const c = CFG.phase;
       e.dur = c.implodeLife + c.ringLife + 0.2;
       e.stage = 0;
-    } else {
-      const c = CFG.neutron;
-      e.dur = Math.max(c.domeLife, c.flashLife, c.haloLife) + 0.2;
-      const sp = c.spark;
-      this.#burst(e, 0, c.sparks, x, y + 2, z, this.#rg(this.#r1, sp.speedMin, R * sp.speedRMax), this.#rg(this.#r2, sp.upMin, R * sp.upRMax),
-        sp.life, R * sp.size, R * sp.sizeEnd, pal.core, pal.glow, 0, d, y, R * sp.spread);
-    }
-  }
-
-  /** Position of the neutron missile at flight ratio k (out = [x, y, z]) */
-  #neutronAt(e, k, out) {
-    const c = CFG.neutron;
-    const apex = c.apexHeight;
-    const r = c.riseFraction, tu = c.turnFraction;
-    const p1y = e.fy + apex, p2x = e.tx, p2y = e.ty + apex * c.apexDescent, p2z = e.tz;
-    if (k < r) {
-      const u = easeIn(k / r);
-      out[0] = e.fx; out[1] = lerp(e.fy, p1y, u); out[2] = e.fz;
-    } else if (k < r + tu) {
-      const u = (k - r) / tu;
-      const cx = (e.fx + p2x) * 0.5, cy = (p1y + p2y) * 0.5 + apex * c.turnLift, cz = (e.fz + p2z) * 0.5;
-      const a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, cc = u * u;
-      out[0] = a * e.fx + b * cx + cc * p2x; out[1] = a * p1y + b * cy + cc * p2y; out[2] = a * e.fz + b * cz + cc * p2z;
-    } else {
-      const u = easeIn((k - r - tu) / (1 - r - tu));
-      out[0] = p2x; out[1] = lerp(p2y, e.ty, u); out[2] = p2z;
     }
   }
 
@@ -502,25 +473,6 @@ export class SuperweaponFx {
         pools[0].add(_pos[0], _pos[1], _pos[2], Math.cos(a) * sp, (this.#rnd(e) - c.trailUp) * sp, Math.sin(a) * sp, c.trailLife * (c.trailLifeJitter + this.#rnd(e) * c.trailLifeRange),
           s * c.trailSizeShare, c.trailSizeEnd, pal.glow[0], pal.glow[1], pal.glow[2], 0, c.trailDrag, e.ty);
       }
-    } else {
-      const c = CFG.neutron;
-      this.#neutronAt(e, k, _pos);
-      this.#neutronAt(e, Math.min(1, k + EPS_DIR), _pos2);
-      let dx = _pos2[0] - _pos[0], dy = _pos2[1] - _pos[1], dz = _pos2[2] - _pos[2];
-      const l = Math.hypot(dx, dy, dz) || 1;
-      dx /= l; dy /= l; dz /= l;
-      const L = c.bodyLength, hl = L * c.bodyHalf, ns = c.bodyRadius * c.noseSize, nb = c.noseShare;
-      this.cyl.addDir(_pos[0] - dx * hl, _pos[1] - dy * hl, _pos[2] - dz * hl, dx, dy, dz, c.bodyRadius, L, pal.accent[0], pal.accent[1], pal.accent[2]);
-      this.sph.add(_pos[0] - dx * hl, _pos[1] - dy * hl, _pos[2] - dz * hl, ns, ns, ns, pal.core[0] * nb, pal.core[1] * nb, pal.core[2] * nb);
-      e.acc += dt * c.trailRate * effectScale();
-      while (e.acc >= 1) {
-        e.acc -= 1;
-        const a = this.#rnd(e) * TAU, sp = c.trailSpeed + this.#rnd(e) * c.trailSpeedRange, tb = c.trailBack;
-        pools[0].add(_pos[0] - dx * L, _pos[1] - dy * L, _pos[2] - dz * L, Math.cos(a) * sp - dx * tb, Math.sin(a) * sp - dy * tb, Math.sin(a) * sp - dz * tb,
-          c.trailLife * (c.trailLifeJitter + this.#rnd(e) * c.trailLifeRange), c.trailSize, c.trailSizeEnd, pal.core[0], pal.core[1], pal.core[2], 0, c.trailDrag, e.ty);
-        if (this.#rnd(e) < c.smokeChance) pools[1].add(_pos[0] - dx * L, _pos[1] - dy * L, _pos[2] - dz * L, Math.cos(a) * sp * c.smokeSpeedShare, Math.sin(a) * sp * c.smokeSpeedShare, Math.sin(a) * sp * c.smokeSpeedShare,
-          c.trailLife * c.smokeLifeMul, c.smokeSize, c.smokeSizeEnd, c.smokeColor[0], c.smokeColor[1], c.smokeColor[2], 0, 1, e.ty);
-      }
     }
   }
 
@@ -610,28 +562,6 @@ export class SuperweaponFx {
           this.dome.add(x, y, z, rr * c.ringDomeWidth, rr * c.ringDomeHeight, rr * c.ringDomeWidth, pal.accent[0] * dm, pal.accent[1] * dm, pal.accent[2] * dm);
         }
       }
-    } else {
-      const c = CFG.neutron;
-      const fk = clamp01(t / c.flashLife);
-      if (fk < 1) {
-        const f = 1 - fk;
-        const s = R * c.flashSizeFactor * (c.flashMin + (1 - c.flashMin) * easeOut(fk)) * c.flashScale;
-        this.sph.add(x, y + R * c.flashLift, z, s, s, s, f, f, f);
-      }
-      const dk = clamp01(t / c.domeLife);
-      if (dk < 1) {
-        const f = 1 - dk;
-        const s = R * c.domeSizeFactor * easeOut(dk);
-        const d1 = f * c.domeShare, d2 = f * c.domeInnerShare, si = s * c.domeInnerScale;
-        this.dome.add(x, y, z, s, s, s, pal.core[0] * d1, pal.core[1] * d1, pal.core[2] * d1);
-        this.dome.add(x, y, z, si, si, si, pal.glow[0] * d2, pal.glow[1] * d2, pal.glow[2] * d2);
-      }
-      const hk = clamp01(t / c.haloLife);
-      if (hk < 1) {
-        const f = 1 - hk;
-        const rr = R * c.haloScale * easeOut(hk);
-        this.ring.add(x, y + c.haloLift, z, rr, 1, rr, f, f, f);
-      }
     }
   }
 
@@ -651,7 +581,7 @@ export class SuperweaponFx {
 }
 
 /**
- * Debug helper (screenshots): plays all 4 kinds side by side around `at` (Vector3-like), flight then impact,
+ * Debug helper (screenshots): plays all 3 kinds side by side around `at` (Vector3-like), flight then impact,
  * repeating every `cycle` seconds. Drives itself with requestAnimationFrame (visual only, outside the simulation).
  * Returns { fx, stop() } – stop() also disposes the effect.
  */
@@ -667,10 +597,9 @@ export function demo(scene, at, race = 'default') {
   const to = { x: 0, y: 0, z: 0 };
   const play = () => {
     for (let i = 0; i < KINDS.length; i++) {
-      const x = at.x + (i - 1.5) * d.spacing;
+      const x = at.x + (i - 1) * d.spacing;
       to.x = x; to.y = at.y; to.z = at.z;
-      from.x = x - 160; from.y = at.y; from.z = at.z + (i === 3 ? 0 : 150);
-      if (i === 3) { from.x = x; from.z = at.z - 140; }
+      from.x = x - 160; from.y = at.y; from.z = at.z + 150;
       fx.launch({ kind: KINDS[i], race, from, to, flightTime: d.flightTime, radius: d.radius, seed: 100 + i, autoImpact: true });
     }
   };

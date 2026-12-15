@@ -15,8 +15,7 @@
 // [V2R-W2b] pistons (pst_*) aim at each other after the joints (solvePistons), the shield cover (MechV2Shield) replaces the
 // rig node matrices of the torso and arms in the V2 pose only (V2Slot.over), cloak (setCloaked), wrecks (MechV2PartView).
 import * as THREE from 'three';
-import { TEAMS, GLB_SKINS, MECH_V2 } from '../../config.js';
-import { bindPart } from '../../anim/AnimLibrary.js';
+import { TEAMS, GLB_SKINS, MECH_V2, ANIM_V2 } from '../../config.js';
 import { V2_SLOTS, SLOT_SIDE, partModel, partAsset } from './MechV2Assets.js';
 import { mechV2BatcherFor } from './MechV2Batcher.js';
 import { createMechV2Shield } from './MechV2Shield.js';
@@ -99,14 +98,18 @@ export class V2Slot {
     this.asset.users--;
   }
 
-  /** Binds the joints to the stand-in rig (allocates: rebuild only) */
-  bind(mech, lib) {
+  /**
+   * Binds the joints to the mech's MechRig clone (MechAnimatorV2.rig) by node name (MECH_V2.bones); allocates: rebuild
+   * only. Without a rig (MechRig failed to load) the part root follows the stand-in part and the joints stay at rest.
+   */
+  bind(mech) {
     const part = this.part;
-    const map = lib ? bindPart(part.object, this.slot, lib, part.object.scale.x < 0) : new Map();
+    const rig = ANIM_V2.enabled ? (mech.animator?.inner ?? mech.animator)?.rig ?? null : null;
     const joints = this.asset.joints;
     for (let i = 0; i < joints.length; i++) {
-      const b = joints[i].bone ? map.get(joints[i].bone) : null;
-      const node = b?.object ?? (i === 0 ? part.object : null);
+      const bone = joints[i].bone;
+      const rigNode = rig && bone ? rig.getObjectByName(bone) ?? null : null;
+      const node = rigNode ?? (i === 0 ? part.object : null);
       this.nodes[i] = node;
       this.restInv[i] = node ? restInMech(node, mech, new THREE.Matrix4()).invert() : null;
     }
@@ -232,6 +235,7 @@ export class MechV2Visual {
     this.shown = false;       // instances placed this frame
     this.layoutDirty = true;
     this.dist2 = 0;
+    this.animV2 = null;       // [AN1-F7] MechAnimatorV2 whose rig this visual reads (#setupRigV2)
     this.rank = 0;
     this.poseHooks = [];      // W2: fn(visual) after the joint matrices, before they are written
     this.cloak = 0;           // [V2R-W2b] 0..1 (ModularMech → setCloaked); > 0 = transparent variant, no shadow
@@ -245,6 +249,28 @@ export class MechV2Visual {
     return key;
   }
 
+  /**
+   * [AN1-F7] V2 animator: rig clone scale = the legs' faction scale, leg set for the leg retarget (pivots of the legs'
+   * V2 file, pelvis-local, +X side; s = hip height / rig hip height). Must run before the slots bind (rest matrices).
+   */
+  #setupRigV2(m) {
+    const anim = ANIM_V2.enabled ? (m.animator?.inner ?? m.animator) : null;
+    this.animV2 = anim?.rig ? anim : null;
+    if (!anim?.rig) return;
+    const legs = m.parts.legs;
+    const path = legs ? partModel(legs, 'legs', m.race) : null;
+    const asset = path ? partAsset(path) : null;
+    if (!asset) { anim.setLegSet(null); return; }
+    anim.setRigScale(asset.scale);
+    const J = asset.joints;
+    const find = (seg) => J.find((j) => j.seg === seg && (j.side === 'plusX' || j.side === null))?.pivot ?? null;
+    const pelvis = J.find((j) => j.seg === 'pelvis')?.pivot ?? null;
+    const hip = find('thigh'), knee = find('shin'), ankle = find('foot');
+    if (!pelvis || !hip || !knee || !ankle) { anim.setLegSet(null); return; }
+    const rel = (v) => new THREE.Vector3(Math.abs(v.x - pelvis.x), v.y - pelvis.y, v.z - pelvis.z);
+    anim.setLegSet({ s: (hip.y - asset.minY) / ANIM_V2.rigHipHeight, hip: rel(hip), knee: rel(knee), ankle: rel(ankle) });
+  }
+
   /** Rebuilds the slots for the mech's current parts (part swap); every mounted part must have a loaded V2 model */
   rebuild() {
     const m = this.mech;
@@ -255,6 +281,7 @@ export class MechV2Visual {
     const old = this.slotList;
     this.slots = {};
     this.slotList = [];
+    this.#setupRigV2(m);
     for (const slot of V2_SLOTS) {
       const part = m.parts[slot];
       if (!part) continue;
@@ -262,7 +289,7 @@ export class MechV2Visual {
       const asset = path ? partAsset(path) : null;
       if (!asset) continue;
       const s = new V2Slot(this, slot, part, path, asset);
-      s.bind(m, m.animLib ?? null);
+      s.bind(m);
       this.slots[slot] = s;
       this.slotList.push(s);
       this.covered.add(part);
@@ -348,6 +375,8 @@ export class MechV2Visual {
 
   /** Computes the joint world matrices and writes the blocks into the joint texture data (render side, per frame) */
   pose(data) {
+    // [AN1-F7] V2 animator: pose the MechRig now (render side, thinned by distance / GRAPHICS), then read it
+    if (this.animV2) this.animV2.renderStep(Math.sqrt(this.dist2), true);
     this.poseJoints();
     for (let i = 0; i < this.poseHooks.length; i++) this.poseHooks[i](this);
     const list = this.slotList;

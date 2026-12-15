@@ -5,13 +5,18 @@
 // torso left hanging after its legs were thrown off) that falls over and sinks like the hulk.
 import * as THREE from 'three';
 import { WRECK, MECH } from '../config.js';
-import { applyWreckFog } from './MechPart.js'; // [P2711] hidden in the fog of war like other foreign objects
+// [AN1-F1] Simulation without animation: start transform, landing and bounds come from the part's rest pose
+// (MechPart.restMatrix / restBounds), not from the death pose the clips left; the drawn pose is only fitted onto the ground.
+import { applyWreckFog, restMatrix, modelRootNode } from './MechPart.js'; // [P2711] hidden in the fog of war like other foreign objects
 import { createSalvageWreckView } from './ProcMechVisual.js'; // [V2R-W2b] V2 legs / torso (display only)
 
 const _box = new THREE.Box3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _axis = new THREE.Vector3();
+const _m = new THREE.Matrix4();          // [AN1-F1] rest-pose start transform
+const _lift = new THREE.Vector3();       // [AN1-F1] #fitLook: ground offset in part space
+const _invQ = new THREE.Quaternion();    // [AN1-F1] #fitLook: inverse orientation of the wreck
 
 export class SalvageWreck {
   /**
@@ -36,16 +41,24 @@ export class SalvageWreck {
       hp: part.hp, maxHp: part.maxHp, team: fromMech.team,
     };
 
+    // [AN1-F1] start = the part's rest-pose world transform (mount chain in rest pose × the mech's / vehicle's own
+    // transform), measured while still attached – not where the death clip holds it. The scene has no transform.
+    restMatrix(this.object, null, _m);
     part.mech = null;
     part.slot = null;
     part.wreck = this;
     part.setHighlighted(false);
     part.setCharred(!salvageable);
 
-    world.scene.attach(this.object); // keeps the world transform
+    this.object.removeFromParent();
+    _m.decompose(this.object.position, this.object.quaternion, this.object.scale);
+    world.scene.add(this.object);
+    // [AN1-F1] display only: the model's root node is moved so the drawn (death) pose lies on the ground (#fitLook)
+    this.lookRoot = modelRootNode(this.object);
+    this.lookBase = this.lookRoot ? this.lookRoot.position.clone() : null; // its pose when thrown off (frozen clip pose)
     // Fling away from the hulk and fall over around a random horizontal axis
-    fromMech.getWorldPosition(_a);
-    this.object.getWorldPosition(_b);
+    fromMech.getWorldPosition(_a); // the mech / vehicle itself: its own transform, no animated node
+    _b.copy(this.object.position);
     const dir = _b.sub(_a).setY(0);
     // Seeded random direction: where the loot lands is simulation state
     if (dir.lengthSq() < WRECK.minFlingDirection) dir.set(world.rng.next() - 0.5, 0, world.rng.next() - 0.5);
@@ -63,11 +76,13 @@ export class SalvageWreck {
   /** Can be picked up (by the future builder unit) */
   get available() { return this.salvageable && !this.collected && !this.destroyed && this.landed; }
 
-  /** Shape for weapon hits (world bounding box; cached once the wreck lies still) */
+  /**
+   * Shape for weapon hits (world bounding box; cached once the wreck lies still). [AN1-F1] The part's own geometry in
+   * its rest pose at the wreck's transform (MechPart.restBounds) – no animated node.
+   */
   bounds() {
     if (this.landed && this._bounds) return this._bounds;
-    this.object.updateMatrixWorld(true);
-    this._bounds = this.part.worldBounds(this._bounds);
+    this._bounds = this.part.restBounds(this._bounds ?? new THREE.Box3());
     return this._bounds;
   }
 
@@ -83,15 +98,39 @@ export class SalvageWreck {
       this.velocity.y -= WRECK.gravity * dt;
       obj.position.addScaledVector(this.velocity, dt);
     }
-    // The lowest point of the model must not go below the terrain
-    obj.updateMatrixWorld(true);
-    _box.setFromObject(obj);
+    // The lowest point of the part must not go below the terrain ([AN1-F1] simulation: rest pose, MechPart.restBounds)
+    this.part.restBounds(_box);
     const ground = world.heightAt(obj.position.x, obj.position.z);
     if (this.grounded || _box.min.y <= ground) {
       obj.position.y += ground - _box.min.y;
       this.grounded = true;
-      if (this.tiltTime >= WRECK.salvageTiltTime) this.landed = true;
+      if (this.tiltTime >= WRECK.salvageTiltTime) {
+        this.landed = true;
+        this._bounds = this.part.restBounds(this._bounds ?? new THREE.Box3()); // [AN1-F1] cache = the final resting place
+      }
     }
+    this.#fitLook(ground);
+  }
+
+  /**
+   * [AN1-F1] Display only: moves the model's root node so the lowest point of the DRAWN pose (the death pose the clips
+   * left, incl. arms still hanging on a torso) rests on the ground, as the whole wreck used to be moved. The simulation
+   * never sees it (restMatrix takes that node in its rest pose). Allocates nothing.
+   */
+  #fitLook(ground) {
+    const root = this.lookRoot;
+    if (!root) return;
+    root.position.copy(this.lookBase);
+    this.object.updateMatrixWorld(true);
+    _box.setFromObject(this.object);
+    if (_box.isEmpty()) return;
+    let lift = ground - _box.min.y;
+    if (!this.grounded && lift < 0) lift = 0; // in flight it is only kept above the terrain
+    if (lift === 0) return;
+    // world up × lift in the space of the (tilted, scaled) wreck = the root node's parent space
+    _lift.set(0, lift, 0).applyQuaternion(_invQ.copy(this.object.quaternion).invert()).divide(this.object.scale);
+    root.position.add(_lift);
+    root.updateMatrixWorld(true);
   }
 
   /** Taken by a carrier – the caller owns the part from now on */
