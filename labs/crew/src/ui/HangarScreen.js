@@ -8,7 +8,7 @@
 //
 // Own click handler by delegation (data-hg attributes), so it never clashes with the menu's data-action buttons.
 // [C87] The pilot's portrait in the heading is a button: a tap opens the portrait picker (pickPortraitDialog).
-import { LOADOUT_SLOTS, MECH_PREVIEW } from '../config/loadout.js';
+import { LOADOUT_SLOTS } from '../config/loadout.js';
 import { getActivePilot, getOwnedPortraitIds, getPilotPortrait, getPilots, getProgress, setPilotPortrait } from '../core/Profile.js';   // [C87] portrait, [C91] owned = cosmetics + campaign rewards
 import { loadPortraitCatalog, portraitCatalogNow } from '../portraits/data.js';   // [C87]
 import { pickPortraitDialog } from './PortraitPicker.js';
@@ -17,7 +17,7 @@ import { summarize } from '../loadout/loadout.js';
 import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { esc, factionName, money, partName, slotName, summaryHtml, weaponText } from './HangarFormat.js';
-import { WorkshopPreview } from './WorkshopPreview.js';
+import { PREVIEW_OWN_PAINT, WorkshopPreview } from './WorkshopPreview.js';   // [C136] the active pilot's paint
 import { freePointsBadge, pilotFreePoints, pilotHeadHtml, pilotLevel } from './PilotFormat.js';   // [C14] pilot name and faction in the heading, [C16] free points
 import { cleanCosmeticsShape } from '../cosmetics/shape.js';                 // [C18] worn cosmetics (row + preview)
 import { getCosmetic } from '../cosmetics/catalog.js';
@@ -136,7 +136,7 @@ export class HangarScreen {
     if (!host) return;
     this.preview ??= new WorkshopPreview(host);
     this.preview.setCosmetics(cosmetics);   // [C18]
-    this.preview.setModel(model, MECH_PREVIEW.teamColor, loadout);   // [C62] the loadout's V2 parts
+    this.preview.setModel(model, PREVIEW_OWN_PAINT, loadout);   // [C62] the loadout's V2 parts; [C136] in the pilot's paint
     this.preview.start();
   }
 

@@ -377,7 +377,9 @@ export class World {
       unstall();
       if (entry.ready) { // given up by the watchdog (single player): the late unit never enters the world
         console.error('[World] deferred load finished after the watchdog gave up – result dropped');
-        // released like a removed unit in update() (units have no dispose(); GLB clones share the cached assets)
+        // released like a removed unit in update() (units have no dispose(); GLB clones share the cached assets).
+        // [OL1-W6] removed = true also stops a display still loading in the background (ModularMech #loadDisplay)
+        if (result && typeof result === 'object' && 'removed' in result) result.removed = true;
         try {
           if (typeof result?.dispose === 'function') result.dispose();
           else { result?.procVisual?.dispose?.(); result?.procModel?.dispose?.(); }
@@ -501,7 +503,7 @@ export class World {
   // [PERF1] World matrices the simulation reads, fresh every tick on every client (rendering leaves them at an
   // interpolated pose): every scene child with its whole subtree (mechs: part bounds / muzzles, wrecks…) except buildings
   // and vehicles – only their root. Their inner nodes are read by the simulation only through self-updating calls
-  // (getWorldPosition, UnitKit.simSocketPosition, Walls.setCrop); the renderer updates them for drawing. (Buildings were
+  // (getWorldPosition, UnitKit.simSocketPosition); the renderer updates them for drawing. (Buildings were
   // ~60 % of the scene graph.)
   // RULE: simulation code reading the world matrix of a node inside a building / vehicle must update the chain first
   // (getWorldPosition / getWorldQuaternion / updateWorldMatrix(true, …)) – otherwise it reads a renderer-dependent value (desync).
@@ -551,7 +553,7 @@ export class World {
   }
 
   spawnWreck(part, fromMech) {
-    const wreck = new ArmWreck(part, this, fromMech, fromMech.animLib);
+    const wreck = new ArmWreck(part, this, fromMech);
     this.register(wreck);
     this.wrecks.push(wreck);
     return wreck;
@@ -568,7 +570,7 @@ export class World {
   /**
    * Picks up a salvage wreck (for the future builder unit that carries it to the assembly building,
    * where enemy-exclusive parts can be researched – rules.salvageResearch).
-   * @returns {object|null} wreck.info { path, set, kind, race, hp, maxHp, team } or null if not available
+   * @returns {object|null} wreck.info { partKey, set, kind, race, hp, maxHp, team } or null if not available
    */
   takeSalvage(wreck) {
     if (!wreck.available) return null;

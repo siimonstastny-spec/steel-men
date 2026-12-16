@@ -15,7 +15,12 @@
 import { DEFENSE_UPGRADE_UI, NET_SESSION } from '../config.js';
 import { EV } from '../sim/events.js';
 import { PHASE } from '../sim/ArenaSim.js';
-import { UPGRADE_DENY, upgradeLevel, upgradesUnlocked, nextUpgradeCost } from '../sim/upgrades.js';
+import { UPGRADE_DENY, upgradeLevel, upgradesUnlocked, nextUpgradeCost, UPGRADE_REPAIR_OP, fullRepairNeeded, fullRepairCost }
+  from '../sim/upgrades.js';   // [C134] the Monster Hunter full repair
+
+// [C134] Monster Hunter full repair (data upgrades.repair): one more item after the branches in the same tab (key / D-pad /
+// touch icon n + 1, RB cycles to it, fire / "Buy" buys it); the command carries UPGRADE_REPAIR_OP. Fixed price, refused
+// locally with nothing to repair (UPGRADE_DENY.NOTHING) or without the points. Defense has no repair item (no data).
 
 /** UPGRADE_DENY code -> i18n key part (defense.upgrade.deny.<key>); unknown = 'generic' */
 export const UPGRADE_DENY_KEY = Object.freeze(Object.fromEntries(Object.entries(UPGRADE_DENY).map(([k, v]) => [v, k.toLowerCase()])));
@@ -31,15 +36,19 @@ export class UpgradeControl {
     this.cfg = cfg;
     this.onSound = onSound;
     this.branches = sim.upgrades ? sim.upgrades.def.branches : [];
+    // [C134] the full repair item (index after the branches; -1 none) and the items of the tab
+    this.repairIndex = sim.upgrades?.def.repair ? this.branches.length : -1;
+    this.count = this.branches.length + (this.repairIndex >= 0 ? 1 : 0);
     this.minHoldTicks = Math.max(1, NET_SESSION.cmdRedundancy | 0);
     this.maxHoldTicks = Math.max(this.minHoldTicks, Math.ceil(cfg.holdMaxSeconds / sim.dt));
     // touch buttons (TouchSource.setBuildUi, same shape as BuildControl.touchUi) while the tab is open
-    this.touchUi = { toggle: true, open: true, typeCount: this.branches.length, selected: 0, placeOk: false,
+    this.touchUi = { toggle: true, open: true, typeCount: this.count, selected: 0, placeOk: false,
       repair: false, demolish: false };
     // touch while the tab is closed and the build bar offers no toggle (own mech destroyed): only the toggle (it opens
     // the upgrade tab straight away)
     this.closedUi = { toggle: true, open: false, typeCount: 0, selected: -1, placeOk: false, repair: false, demolish: false };
-    this.stats = { spent: 0 };   // own points spent on upgrades this round (round statistics)
+    // own points spent on upgrades this round (round statistics); [C134] repairs / repairSpent: full repairs bought (apart)
+    this.stats = { spent: 0, repairs: 0, repairSpent: 0 };
     this.notice = { key: '', params: {}, timer: 0, seq: 0 };   // last "unlocked" / "lost" notice for the HUD
     this.reset();
   }
@@ -62,6 +71,8 @@ export class UpgradeControl {
     this.denySeq = 0;
     this.suppress = false;
     this.stats.spent = 0;
+    this.stats.repairs = 0;
+    this.stats.repairSpent = 0;
     this.notice.key = '';
     this.notice.timer = 0;
   }
@@ -87,15 +98,21 @@ export class UpgradeControl {
   }
 
   /** Level / levels open / next price of branch b for the own mech (HUD) */
-  levelOf(b) { return upgradeLevel(this.sim, this.sim.playerIndex, b); }
+  levelOf(b) { return b === this.repairIndex ? 0 : upgradeLevel(this.sim, this.sim.playerIndex, b); }
   get unlocked() { return upgradesUnlocked(this.sim); }
-  costOf(b) { return nextUpgradeCost(this.sim, this.sim.playerIndex, b); }
+  costOf(b) { return b === this.repairIndex ? fullRepairCost(this.sim) : nextUpgradeCost(this.sim, this.sim.playerIndex, b); }
   get maxLevel() { return this.sim.upgrades ? this.sim.upgrades.def.maxLevel : 0; }
+  /** [C134] item b is the full repair */
+  isRepair(b) { return b >= 0 && b === this.repairIndex; }
 
   /** Why buying branch b would be refused now (UPGRADE_DENY code, 0 = it may be bought) - the simulation's order */
   denyOf(b) {
     const sim = this.sim;
     if (sim.winnerTeam >= 0) return UPGRADE_DENY.ROUND;
+    if (b === this.repairIndex) {   // [C134] the full repair (upgrades.js buyRepair's order)
+      if (!fullRepairNeeded(sim, sim.playerIndex)) return UPGRADE_DENY.NOTHING;
+      return sim.defense.points[sim.playerIndex] >= this.costOf(b) ? 0 : UPGRADE_DENY.POINTS;
+    }
     const lv = this.levelOf(b);
     if (lv >= this.maxLevel) return UPGRADE_DENY.MAX;
     if (lv >= this.unlocked) return UPGRADE_DENY.LOCKED;
@@ -126,7 +143,7 @@ export class UpgradeControl {
     }
     if (!this.open) return;
     this.suppress = true;
-    const n = this.branches.length;
+    const n = this.count;   // [C134] branches + the full repair
     if (a.buildCancel) this.setOpen(false);
     else {
       if (a.buildSelect >= 0 && a.buildSelect < n) this.branch = a.buildSelect;
@@ -155,7 +172,7 @@ export class UpgradeControl {
   request(b) {
     const code = this.denyOf(b);
     if (code !== 0) { this.showDeny(code, true); return; }
-    this.pending = b + 1;
+    this.pending = b === this.repairIndex ? UPGRADE_REPAIR_OP : b + 1;   // [C134]
   }
 
   /** A refusal line in the HUD (+ sound) */
@@ -212,6 +229,13 @@ export class UpgradeControl {
         if (e.a !== me) break;
         this.opAnswered = true;
         this.stats.spent += Number.isFinite(e.v) ? e.v : 0;
+        this.onSound?.('buy');
+        break;
+      case EV.HUNT_REPAIR:   // [C134] the full repair bought (a = mech, v = points paid)
+        if (e.a !== me) break;
+        this.opAnswered = true;
+        this.stats.repairs++;
+        this.stats.repairSpent += Number.isFinite(e.v) ? e.v : 0;
         this.onSound?.('buy');
         break;
       case EV.UPGRADE_DENIED:

@@ -144,7 +144,7 @@ async function main() {
     // a vehicle group and a group not spawned yet switch too
     const script = sideScript({
       groups: [
-        { id: 'car', side: 'neutral', band: 'locals', kind: 'vehicle', vehicle: 'missileCar', count: 1, points: [{ x: -90, z: -95, yawDeg: 0 }] },
+        { id: 'car', side: 'neutral', band: 'locals', kind: 'vehicle', vehicle: 'tankMissileLight', count: 1, points: [{ x: -90, z: -95, yawDeg: 0 }] },
         { id: 'late', side: 'enemies', mech: 'gunner', count: 1, spawn: 'trigger', points: [{ x: -60, z: 95, yawDeg: 90 }] },
       ],
       triggers: [{ on: { type: 'time', s: 1 }, do: [{ type: 'side', group: 'car', side: 'allies' }, { type: 'side', group: 'late', side: 'allies' }] }],

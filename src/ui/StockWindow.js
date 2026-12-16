@@ -14,7 +14,7 @@ import { KEYBINDINGS, PART_SALE, TEAMS, ARMS, SOUND_HOOKS } from '../config.js';
 import { play } from '../audio/Sound.js'; // [Z4] window open sound
 import { partIconUrl, iconVersion } from './IconRenderer.js';
 import { commandBus } from '../game/commands/CommandBus.js';
-import { sellQuote, sellValue, canSellParts, sellFactor, slotOfPath } from '../game/commands/stockCommands.js'; // also registers the command
+import { sellQuote, sellValue, canSellParts, sellFactor, slotOfKey } from '../game/commands/stockCommands.js'; // also registers the command
 import { PART_SLOTS, catalogSlot, catalogEntry } from '../game/PartStock.js';
 import { partStats, raceName } from '../data/Stats.js';
 import { localTeam } from '../core/LocalPlayer.js';
@@ -108,8 +108,8 @@ export class StockWindow {
     const catalog = w.production.catalog;
     const race = w.production.raceOf(team);
     return PART_SLOTS.map((slot) => {
-      const rows = stock.paths(team)
-        .filter((key) => slotOfPath(catalog, key) === catalogSlot(slot))
+      const rows = stock.keys(team)
+        .filter((key) => slotOfKey(catalog, key) === catalogSlot(slot))
         .map((key) => {
           const entry = catalogEntry(catalog, catalogSlot(slot), key);
           const stats = partStats(key, catalogSlot(slot), race);
@@ -138,7 +138,7 @@ export class StockWindow {
       ? groups.map((g) => `<h3>${esc(t(`part.${g.slot}`))}</h3>${g.rows.map((r) => this.#rowHtml(r, g.slot, team)).join('')}`).join('')
       : `<p class="stk-empty">${esc(t('stock.empty'))}</p>`;
     const sel = this.selected ? groups.flatMap((g) => g.rows).find((r) => r.key === this.selected) : null;
-    const quote = sel ? sellQuote(w, { team, path: sel.key, count: 1 }) : null;
+    const quote = sel ? sellQuote(w, { team, key: sel.key, count: 1 }) : null;
     const gain = sel?.value ? t('stock.gain', { ore: sel.value.ore, energy: sel.value.energy }) : '';
     const total = sel?.value ? t('stock.gainAll', { ore: sel.value.ore * sel.count, energy: sel.value.energy * sel.count }) : '';
     const pct = Math.round(sellFactor() * PART_SALE.percent);
@@ -191,7 +191,7 @@ export class StockWindow {
     const key = this.selected;
     if (!key) return;
     const count = all ? this.world.economy.parts.count(team, key) : 1;
-    const cmd = { type: PART_SALE.commandType, team, path: key, count };
+    const cmd = { type: PART_SALE.commandType, team, key, count };
     if (sellQuote(this.world, cmd).ok) commandBus.submit(cmd);
   }
 }

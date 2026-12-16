@@ -17,6 +17,20 @@
 // leaves another team's doorway zone after campMaxSeconds (rules.ai.tdm) and keeps out of it for a while, cover is never
 // on a bunker floor. Heights: eye, target and cover over the bunker ground (groundAt, C68). Loadout for the next ride:
 // counter pick by the killers' roles (botLoadout.js) sent as command loadoutChoice while the mech is down.
+// Block C123, Steelfront (sim.steelfront; minimum, full bots = C130): every bot gets a lane (STEELFRONT_AI.laneOrder by its
+// place in the team), walks its points from its own end towards the enemy (after the last point: the enemy main building)
+// whenever it has no fresh trace of an enemy, and fights the nearest enemy mech OR structure it sees (a main building only
+// once it can be damaged). Structures are bodies like mechs (steelfront.js: x, z, alive, team, def.aimY, radius); its
+// distance to them is to their surface; missiles fire at them without a lock (a structure cannot be locked).
+// Block C124: the wave tanks are targets like mechs (the nearest, STEELFRONT_AI.vehicleDistanceShare); with no fresh trace
+// a bot waits at its lane start for the first wave of the round and then keeps with its own wave on the lane (never more
+// than STEELFRONT_AI.waveLead m ahead of its foremost tank).
+// Block C130: the full Steelfront bots - this.moba = MobaPlan (src/ai/MobaBrain.js, data/steelfront.json `bots`): role (lane
+// / jungle), modes (lane, jungle camp, boss, defence of an own generator / main building, recall to the assembly), the
+// purchases by role (botShopPlan), tower safety (never the nearest body of an enemy tower without own tanks in its range),
+// last hits (low HP tanks count nearer), jungle monsters as targets (MON_REF + pool slot, this.bodyOf), grid ways to fixed
+// places behind walls (routeHeading, src/ai/mobaNav.js). Without bots data (or outside Steelfront) this.moba is null and
+// nothing of it runs - other modes are unchanged.
 //
 // Factory for ArenaSim: createBrain(sim, mech) -> { reset(sim), think(sim, cmd, dt), hash(add) }
 
@@ -40,6 +54,37 @@ import { createShieldState, resetShieldState, hashShieldState, clearShieldTrigge
 import { mayTarget } from '../sim/sides.js';   // [C92] campaign sides (protected, neutral, offstage units)
 // [C95] campaign vehicles as targets: this.target >= VEHICLE_REF = vehicle (this.target - VEHICLE_REF), else a mech index
 import { targetBody, VEHICLE_REF } from '../sim/vehicles.js';
+// [C124] Steelfront tank waves: bots keep with their own wave (waveFront / laneProgress), wait for the first one
+import { waveFront, laneProgress, wavesStarted } from '../sim/vehicles.js';
+// [C123] Steelfront: lanes, enemy structures as targets (this.target >= SF_REF = structure this.target - SF_REF)
+import { SF_REF, SF_KIND, structureBody, coreExposed, coreOf } from '../sim/steelfront.js';
+import { castSegment } from '../sim/raycast.js';
+import { SURFACE } from '../sim/events.js';
+import { TEAM } from '../sim/world.js';
+import { STEELFRONT_AI } from '../config/steelfront.js';
+import { botShopPick, botShopPlan, pickSlot, pickItem, zoneOf, freeZoneFor, fitLeft, loadoutStamp } from '../sim/steelfrontShop.js';   // [C126]
+import { createPracticeBrain } from './PracticeBrain.js';   // [C135] Practice bots (no import back: no cycle)
+// [C130] full Steelfront bots: the strategy layer (role, mode, purchases, grid ways; no import back: no cycle)
+import { MobaPlan, MON_REF } from './MobaBrain.js';
+import { monsterAimY } from '../sim/monsterRef.js';
+
+/** [C123] Target body of a reference: a Steelfront structure (>= SF_REF), else targetBody (vehicle / mech) */
+const bodyOf = (sim, ref) => (ref >= SF_REF ? structureBody(sim, ref - SF_REF) : targetBody(sim, ref));
+
+const CORE_LAST = 1e12;   // [C123 round 2] sort key offset: the own main building only after every lane structure
+
+/**
+ * [C123] Steelfront lane of a mech: the k-th mech of its team (roster order) takes STEELFRONT_AI.laneOrder[k] (cycled),
+ * clamped to the map's lanes - 4 mechs on 3 lanes = mid, top, bot, mid
+ */
+function laneOf(sim, mech) {
+  const lanes = sim.world.steelfront.lanes.length;
+  if (lanes === 0) return 0;
+  let k = 0;
+  for (let i = 0; i < sim.mechs.length && sim.mechs[i] !== mech; i++) if (sim.mechs[i].team === mech.team) k++;
+  const order = STEELFRONT_AI.laneOrder;
+  return (order[k % order.length] | 0) % lanes;
+}
 
 export const AI_STATE = Object.freeze({ IDLE: 0, SEARCH: 1, ENGAGE: 2, COVER: 3, RETREAT: 4 });
 const EVEN = 1 / 3;   // even reactor split (energy.js)
@@ -47,9 +92,11 @@ const EVEN = 1 / 3;   // even reactor split (energy.js)
 
 /**
  * Factory passed to ArenaSim ({ createBrain }); block C24: the Defense mode (match.coop) gets allied bots (DefenseBrain);
- * [C110] Monster Hunter (match.hunter) its own subclass (HunterBrain: Defense unchanged)
+ * [C110] Monster Hunter (match.hunter) its own subclass (HunterBrain: Defense unchanged); [C135] Practice (sim.practice):
+ * PracticeBrain by the mech's role (range mechs never attack, the room bot = a MechBrain that waits for the room)
  */
 export function createBrain(sim, mech) {
+  if (sim.practice) return createPracticeBrain(sim, mech, () => new MechBrain(sim, mech));
   if (!sim.match.coop) return new MechBrain(sim, mech);
   return sim.match.hunter === true ? new HunterBrain(sim, mech) : new DefenseBrain(sim, mech);
 }
@@ -65,6 +112,7 @@ export class MechBrain {
       approach: c.approachAngleDeg * DEG_TO_RAD,
       backOff: c.backOffAngleDeg * DEG_TO_RAD,
       reverse: c.reverseBeyondDeg * DEG_TO_RAD,
+      reverseBand: (c.reverseHysteresisDeg ?? 0) * DEG_TO_RAD,   // [C126 round 3]
       turnInPlace: c.turnInPlaceDeg * DEG_TO_RAD,
       feelerStep: c.feelerStepDeg * DEG_TO_RAD,
       sprintAlign: c.sprintAlignDeg * DEG_TO_RAD,
@@ -90,7 +138,19 @@ export class MechBrain {
     this.deathSeen = -1;
     this.patrol = { x: 0, z: 0 };
     this.shield = createShieldState();   // [C108] raised shield timing (shieldTactics.js)
+    // [C123] Steelfront: the bot's lane (fixed for the match) and its next waypoint (reset at every arrival); null elsewhere
+    // [C126] shop* = the assembly visit after a lift ride (shopping, zone it walks to, s spent, purchase commands sent)
+    this.sf = sim.steelfront ? { lane: laneOf(sim, mech), wp: 0, shopping: false, shopZone: -1, shopTime: 0, shopTries: 0,
+      shopLoadout: 0 } : null;
+    // [C130] the full bots' strategy (data/steelfront.json `bots`; null = no Steelfront or no bots data: the C126 bots)
+    this.moba = MobaPlan.create(sim, mech);
+    this.goalStatic = false;   // [C130] this.goal is a fixed place (lane point, structure, camp): a grid way is allowed
     this.reset(sim);
+  }
+
+  /** [C123] / [C130] Target body of a reference: a jungle monster (>= MON_REF, the plan's stand-in), else bodyOf */
+  bodyOf(sim, ref) {
+    return ref >= MON_REF && this.moba ? this.moba.monsterBody(sim, ref - MON_REF) : bodyOf(sim, ref);
   }
 
   reset(sim) {
@@ -147,10 +207,19 @@ export class MechBrain {
     this.bursting = true;
     this.preferred = this.preferredRange();
     this.closingIn = false;     // ENGAGE far past the preferred distance this tick (move -> energy)
+    this.reversing = false;     // [C126 round 3] walked backwards last tick (hysteresis of the reverse decision)
     this.lockTimer = 0;         // s until the next lock press may come (difficulty lockRetrySeconds, C8)
     this.missileTimer = 0;      // s until missiles may fire again (difficulty missilePause, C8)
     this.missileFiredTick = -1; // firedTick of the missile arm last seen (a change = a missile left)
     resetShieldState(this.shield);   // [C108]
+    if (this.sf) {
+      this.sf.wp = 0;     // [C123] from the lane's own end again (after every lift ride)
+      // [C126] after every lift ride (round start included): to the assembly first, when the match has one
+      this.sf.shopping = sim.shop !== null && sim.shop !== undefined;
+      this.sf.shopZone = -1; this.sf.shopTime = 0; this.sf.shopTries = 0; this.sf.shopLoadout = 0;
+      if (this.moba) { this.moba.reset(sim); this.sf.lane = this.moba.lane; }   // [C130] back to its role after a ride
+    }
+    this.goalStatic = false;
   }
 
   /** Shortest optimal range of the weapons still attached (a fist pulls it in), x the difficulty's share */
@@ -176,7 +245,7 @@ export class MechBrain {
     add(this.aimYaw); add(this.aimPitch); add(this.errYaw); add(this.errPitch); add(this.thinkTimer);
     add(this.visible ? 1 : 0); add(this.hasLastSeen ? 1 : 0); add(this.lastSeenX); add(this.lastSeenZ);
     add(this.orbitTimer); add(this.wanderTimer); add(this.coverTimer); add(this.stuckTimer); add(this.burstTimer);
-    add(this.bursting ? 1 : 0); add(this.retreatTime); add(this.retreatCooldown);
+    add(this.bursting ? 1 : 0); add(this.retreatTime); add(this.retreatCooldown); add(this.reversing ? 1 : 0);
     add(this.hasCover ? 1 : 0); add(this.cover.x); add(this.cover.z);
     add(this.hasGoal ? 1 : 0); add(this.goalX); add(this.goalZ);
     add(this.errTargetYaw); add(this.errTargetPitch); add(this.targetDist); add(this.lockTimer);
@@ -189,6 +258,12 @@ export class MechBrain {
       add(this.hasPatrol ? 1 : 0); add(this.patrol.x); add(this.patrol.z); add(this.patrolTimer);
       add(this.exitX); add(this.exitZ); add(this.killerHash);   // [review 6.2]
     }
+    if (this.sf) {   // [C123] Steelfront only (other modes hash as before)
+      add(this.sf.lane); add(this.sf.wp);
+      add(this.sf.shopping ? 1 : 0); add(this.sf.shopZone); add(this.sf.shopTime); add(this.sf.shopTries);   // [C126]
+      add(this.sf.shopLoadout);
+      if (this.moba) { this.moba.hash(add); add(this.goalStatic ? 1 : 0); }   // [C130]
+    }
   }
 
   // ------------------------------------------------------------------ per tick
@@ -200,6 +275,7 @@ export class MechBrain {
     cmd.lockTarget = false;
     cmd.lockIndex = -1;
     cmd.loadoutChoice = -1;
+    cmd.shopSlot = 0; cmd.shopItem = 0;           // [C126] Steelfront purchase (shopWays below)
     cmd.ability1 = false; cmd.ability2 = false;   // [C85] torso / legs slot (auxBotCommand below)
     if (!m.alive) {
       cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false;
@@ -225,7 +301,7 @@ export class MechBrain {
     // the target went down since the last decision (or [review 6.1] slipped behind its own barrier): re-think now
     // instead of shooting the wreck / the barrier
     // [C86] ... or it cloaked (activeAbilities.js; a bot sees it only within bots.seeDistance)
-    const cur = targetBody(sim, this.target);   // [C95] a mech or a campaign vehicle
+    const cur = this.bodyOf(sim, this.target);   // [C95] a mech or a campaign vehicle; [C123] or a Steelfront structure
     if (cur && (!cur.alive || this.sheltered(cur) || this.lostCloaked(sim, cur)) && this.thinkTimer > 0) {
       this.visible = false;
       this.thinkTimer = 0;
@@ -235,10 +311,13 @@ export class MechBrain {
       this.perceive(sim);
       this.decide(sim);
     }
-    const t = targetBody(sim, this.target);
+    const t = this.bodyOf(sim, this.target);
     this.updateTimers(dt);
     this.forced = false;
     if (this.nav) this.bunkerWays(sim, dt);   // [C69] out of the own bunker, away from other teams' doorways
+    // [C130] the full bots: plan, assembly visit, the mode's way, tower safety (MobaBrain.js); else the C126 visit
+    if (this.moba) this.moba.tick(sim, this, cmd, dt);
+    else if (this.sf?.shopping && !this.forced) this.shopWays(sim, cmd, dt);   // [C126] assembly visit after a lift ride
     this.move(sim, cmd, t, dt);
     this.aim(sim, cmd, t, dt);
     this.energy(sim, cmd);
@@ -358,6 +437,47 @@ export class MechBrain {
     }
   }
 
+  /**
+   * [C126] Assembly visit (simple bots; full shopping = C130): walk into the nearest free zone of the own team, then send one
+   * purchase per finished mounting (steelfrontShop.js botShopPick: the order of data shop.botOrder) until nothing better is
+   * affordable, shopMaxSeconds passed or shopMaxTries commands brought no change (refused). Sets this.forced / forcedX /
+   * forcedZ (to the zone's centre) and cmd.shopSlot / shopItem. No allocation.
+   */
+  shopWays(sim, cmd, dt) {
+    const m = this.mech;
+    const L = this.sf;
+    const S = sim.shop;
+    L.shopTime += dt;
+    if (L.shopTime > STEELFRONT_AI.shopMaxSeconds || L.shopTries > STEELFRONT_AI.shopMaxTries) { L.shopping = false; return; }
+    const mounting = fitLeft(sim, m.index) > 0;
+    // [C130] the full bots buy by their role's plan (order, tiers, saving up)
+    const pick = mounting ? -1 : (this.moba ? botShopPlan(sim, m.index, this.moba.buy) : botShopPick(sim, m.index));
+    if (pick === 0) { L.shopping = false; return; }   // nothing better affordable: off to the lane
+    const zone = zoneOf(sim, m.index);
+    if (zone >= 0) {
+      L.shopZone = zone;
+      this.forced = true;   // stay inside while buying / mounting
+      this.forcedX = S.zones[zone].x; this.forcedZ = S.zones[zone].z;
+      if (mounting) return;
+      // a command that changed nothing (no purchase answered it) counts as a try
+      const now = loadoutStamp(sim, m.index);
+      if (now === L.shopLoadout) L.shopTries++;
+      else {
+        L.shopLoadout = now; L.shopTries = 0;
+        this.preferred = this.preferredRange();   // new arms: their ranges (like reset after a ride)
+        this.coverOpts.aimY = m.def.aimY;
+      }
+      cmd.shopSlot = pickSlot(pick) + 1;
+      cmd.shopItem = pickItem(pick);
+      return;
+    }
+    const z = freeZoneFor(sim, m.index, m.x, m.z);
+    if (z < 0) { L.shopping = false; return; }   // every zone of the team is taken: no waiting in line
+    L.shopZone = z;
+    this.forced = true;
+    this.forcedX = S.zones[z].x; this.forcedZ = S.zones[z].z;
+  }
+
   /** [C69] Is mech o behind its own light barrier (inside its bunker: cannot be reached or shot from outside)? */
   sheltered(o) {
     return this.nav !== null && interiorAt(this.nav, o.x, o.z) >= 0;
@@ -455,6 +575,7 @@ export class MechBrain {
       const d = dx * dx + dz * dz;
       if (!botSees(sim.world.act, o, m.team, d)) continue;   // [C86] cloaked and farther than bots.seeDistance: unseen
       const oy = o.def.aimY + groundAt(arena, o.x, o.z) + o.alt;   // [C86] + its height (a jump, a roof)
+      if (this.moba && this.moba.skipTarget(sim, o.x, o.z, d)) continue;   // [C130] under an uncovered enemy tower
       if (d < anyD) { anyD = d; any = i; }
       const score = i === threat ? d * threatShare2 : d;
       if (d > range2 || score >= seenScore) continue;
@@ -465,13 +586,17 @@ export class MechBrain {
     // [C95] campaign vehicles of other sides: counted mechTargetDistanceShare farther (mechs are fought first)
     const vs = sim.vehicles;
     if (vs) {
-      const share2 = vs.rules.mechTargetDistanceShare * vs.rules.mechTargetDistanceShare;
+      // [C124] Steelfront: the wave tanks count like mechs (the nearest wins; STEELFRONT_AI.vehicleDistanceShare)
+      const share = this.sf ? STEELFRONT_AI.vehicleDistanceShare : vs.rules.mechTargetDistanceShare;
+      const share2 = share * share;
       for (let i = 0; i < vs.list.length; i++) {
         const o = vs.list[i];
         if (!o.alive || o.team === m.team || !mayTarget(m, o) || this.sheltered(o)) continue;
         const dx = o.x - ex, dz = o.z - ez;
         const d = dx * dx + dz * dz;
-        const score = d * share2;
+        // [C130] last hits first (low HP tanks count nearer); none under an uncovered enemy tower
+        if (this.moba && this.moba.skipTarget(sim, o.x, o.z, d)) continue;
+        const score = d * share2 * (this.moba ? this.moba.vehicleShare2(o) : 1);
         if (score < anyD) { anyD = score; any = VEHICLE_REF + i; }
         if (d > range2 || score >= seenScore) continue;
         if (lineOfSight(sim, ex, ey, ez, o.x, o.y + o.def.aimY, o.z, this.hit)) {
@@ -479,28 +604,186 @@ export class MechBrain {
         }
       }
     }
+    // [C123] Steelfront: enemy structures (a main building only once it can be damaged) - seen when the sight ray from the eye
+    // ends on the structure's own box (it is an obstacle); counted structureDistanceShare x their distance
+    const sfs = this.sf ? sim.steelfront.list : null;
+    if (sfs) {
+      const share2 = STEELFRONT_AI.structureDistanceShare * STEELFRONT_AI.structureDistanceShare;
+      const obstacles = arena.obstacles;
+      for (let i = 0; i < sfs.length; i++) {
+        const s = sfs[i];
+        if (!s.alive || s.team === m.team || (s.kind === SF_KIND.CORE && !coreExposed(sim, s.team))) continue;
+        const dx = s.x - ex, dz = s.z - ez;
+        const d = dx * dx + dz * dz;
+        if (this.moba && !this.moba.structureAllowed(sim, i, d)) continue;   // [C130] a tower only while own tanks cover it
+        const score = d * share2;
+        if (score < anyD) { anyD = score; any = SF_REF + i; }
+        if (d > range2 || score >= seenScore) continue;
+        const struck = castSegment(sim, ex, ey, ez, s.x, s.def.aimY, s.z, TEAM.NONE, this.hit);
+        if (!struck || (this.hit.surface === SURFACE.OBSTACLE && obstacles[this.hit.index]?.sf === i)) {
+          seen = SF_REF + i; seenD = d; seenScore = score;
+        }
+      }
+    }
+    // [C130] jungle monsters (C125 question 4): one that goes for a mech of this team, or one of the camp / boss of the
+    // bot's mode; counted bots.jungle.monsterShare x their distance; only when seen (never hunted once out of sight)
+    let monId = 0;
+    if (this.moba && sim.jungle && sim.monsters) {
+      const list = sim.monsters.list;
+      const share2 = this.moba.monsterShare2;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (!o.alive) continue;
+        const dx = o.x - ex, dz = o.z - ez;
+        const d = dx * dx + dz * dz;
+        const score = d * share2;
+        if (d > range2 || score >= seenScore || !this.moba.monsterRelevant(sim, i, o)) continue;
+        if (lineOfSight(sim, ex, ey, ez, o.x, monsterAimY(sim, o), o.z, this.hit)) {
+          seen = MON_REF + i; seenD = d; seenScore = score; monId = o.id;
+        }
+      }
+    }
     if (seen >= 0) {
-      if (seen !== this.target) this.seeTime = 0;
+      if (seen !== this.target || (seen >= MON_REF && monId !== this.moba.monId)) this.seeTime = 0;
+      if (seen >= MON_REF) this.moba.monId = monId;   // [C130] the monster's id (a reused pool slot is another target)
       this.target = seen;
       this.visible = true;
       this.seeTime += step;
       this.lostTime = 0;
-      const t = targetBody(sim, seen);
+      const t = this.bodyOf(sim, seen);
       this.hasLastSeen = true;
       this.lastSeenX = t.x; this.lastSeenZ = t.z;
-      this.targetDist = Math.sqrt(seenD);
+      this.targetDist = this.surfaceDist(Math.sqrt(seenD), t);
     } else {
       this.visible = false;
       this.seeTime = 0;
       this.lostTime += step;
-      const cur = targetBody(sim, this.target);
+      const cur = this.bodyOf(sim, this.target);
       // [C100] cur.team === m.team: a campaign side action made the old target a team mate
-      if (!cur || !cur.alive || cur.team === m.team || this.sheltered(cur) || !mayTarget(m, cur)) { this.target = any; this.hasLastSeen = false; }
+      // [C130] a jungle monster out of sight is never hunted (>= MON_REF: Steelfront bots only)
+      if (!cur || !cur.alive || cur.team === m.team || this.sheltered(cur) || !mayTarget(m, cur) || this.target >= MON_REF) { this.target = any; this.hasLastSeen = false; }
       if (this.target >= 0) {
-        const t = targetBody(sim, this.target);
-        this.targetDist = Math.hypot(t.x - m.x, t.z - m.z);
+        const t = this.bodyOf(sim, this.target);
+        this.targetDist = this.surfaceDist(Math.hypot(t.x - m.x, t.z - m.z), t);
       }
     }
+  }
+
+  /** [C123] Distance to a target's surface: a structure's footprint radius off its centre distance (mechs: as it is) */
+  surfaceDist(d, t) {
+    return this.target >= SF_REF ? Math.max(0, d - t.radius) : d;
+  }
+
+  /**
+   * [C123] Steelfront lane goal: the next point of the bot's lane from its own end (team 0 from points[0], team 1 from the
+   * last point) not reached yet (STEELFRONT_AI.laneArriveDistance), after the last one the enemy main building
+   */
+  laneGoal(sim) {
+    const m = this.mech;
+    const L = this.sf;
+    // [C123 round 2] outnumbered around it (STEELFRONT_AI.pressRadius): back to the nearest own standing structure of its
+    // lane (its towers cover it) - else on along the lane / at the nearest enemy structure
+    if (this.outnumbered(sim) && this.goalAtOwn(sim)) return;
+    const pts = sim.world.steelfront.lanes[L.lane].points;
+    const n = pts.length;
+    const r2 = STEELFRONT_AI.laneArriveDistance * STEELFRONT_AI.laneArriveDistance;
+    if (sim.vehicles?.waves && this.keepWithWave(sim, pts, r2)) return;   // [C124]
+    while (L.wp < n) {
+      const p = pts[m.team === 0 ? L.wp : n - 1 - L.wp];
+      const dx = p.x - m.x, dz = p.z - m.z;
+      if (dx * dx + dz * dz > r2) { this.goalX = p.x; this.goalZ = p.z; this.hasGoal = true; return; }
+      L.wp++;
+    }
+    // past the lane's end: the nearest enemy structure it can damage (its lane first, then any; the main building once exposed)
+    const list = sim.steelfront.list;
+    let best = -1, bestD = Infinity, bestLane = false;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s.alive || s.team === m.team || (s.kind === SF_KIND.CORE && !coreExposed(sim, s.team))) continue;
+      const onLane = s.lane === L.lane;
+      const d = (s.x - m.x) * (s.x - m.x) + (s.z - m.z) * (s.z - m.z);
+      if ((onLane && !bestLane) || (onLane === bestLane && d < bestD)) { best = i; bestD = d; bestLane = onLane; }
+    }
+    const s = best >= 0 ? list[best] : structureBody(sim, coreOf(sim, m.team === 0 ? 1 : 0));
+    if (s) { this.goalX = s.x; this.goalZ = s.z; this.hasGoal = true; } else this.hasGoal = false;
+  }
+
+  /**
+   * [C124] Tank waves: before the round's first wave the bot waits at its lane's own end (the wave appears there); later,
+   * while a tank of its team drives its lane, it never walks more than STEELFRONT_AI.waveLead m ahead of the foremost one
+   * (it stands until the wave catches up). True = the goal is set (or it holds); false = the normal lane walk.
+   */
+  keepWithWave(sim, pts, r2) {
+    const m = this.mech;
+    const L = this.sf;
+    if (wavesStarted(sim) === 0) {
+      const p = pts[m.team === 0 ? 0 : pts.length - 1];
+      const dx = p.x - m.x, dz = p.z - m.z;
+      if (dx * dx + dz * dz > r2) { this.goalX = p.x; this.goalZ = p.z; this.hasGoal = true; } else this.hasGoal = false;
+      return true;
+    }
+    const front = waveFront(sim, m.team, L.lane);
+    if (front < 0) return false;   // no own tank on the lane: on alone (C123)
+    const at = laneProgress(sim, m.team, L.lane, m.x, m.z);
+    if (this.moba === null) {
+      if (at <= front + STEELFRONT_AI.waveLead) return false;
+      this.hasGoal = false;        // ahead of its wave: wait for it
+      return true;
+    }
+    // [C130 round 5] a Steelfront bot keeps bots.lane.behindWave m behind its foremost tank (the tanks take the enemy
+    // tanks' and towers' fire; QA round 4: lane bots died before their last hit). Ahead of the tank itself (its wave
+    // fell back / died): back towards the previous lane point; in between: hold and fight from there.
+    const behind = this.moba.P.lane.behindWave;
+    if (at <= front - behind) return false;
+    if (at > front) {
+      const n = pts.length;
+      const k = L.wp > 0 ? L.wp - 1 : 0;
+      const p = pts[m.team === 0 ? k : n - 1 - k];
+      this.goalX = p.x; this.goalZ = p.z; this.hasGoal = true;
+      return true;
+    }
+    this.hasGoal = false;
+    return true;
+  }
+
+  /** [C123 round 2] More living enemy mechs than own (itself included) within STEELFRONT_AI.pressRadius? */
+  outnumbered(sim) {
+    const m = this.mech;
+    const r2 = STEELFRONT_AI.pressRadius * STEELFRONT_AI.pressRadius;
+    let own = 0, foes = 0;
+    const mechs = sim.mechs;
+    for (let i = 0; i < mechs.length; i++) {
+      const o = mechs[i];
+      if (!o.alive || o.arriving > 0) continue;
+      const dx = o.x - m.x, dz = o.z - m.z;
+      if (dx * dx + dz * dz > r2) continue;
+      if (o.team === m.team) own++; else foes++;
+    }
+    return foes > own;
+  }
+
+  /**
+   * [C123 round 2] Goal = the nearest own standing tower / generator of its lane (none: its main building); false = none
+   * at all. Already beside it (laneArriveDistance): no goal (it holds there and fights from cover of the towers).
+   */
+  goalAtOwn(sim) {
+    const m = this.mech;
+    const list = sim.steelfront.list;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s.alive || s.team !== m.team || (s.lane !== this.sf.lane && s.kind !== SF_KIND.CORE)) continue;
+      const d = (s.x - m.x) * (s.x - m.x) + (s.z - m.z) * (s.z - m.z);
+      // the main building only when the lane has nothing standing (any lane structure beats it)
+      const key = s.kind === SF_KIND.CORE ? d + CORE_LAST : d;
+      if (key < bestD) { best = i; bestD = key; }
+    }
+    if (best < 0) return false;
+    const s = list[best];
+    const near = STEELFRONT_AI.laneArriveDistance + s.radius;
+    if ((s.x - m.x) * (s.x - m.x) + (s.z - m.z) * (s.z - m.z) <= near * near) this.hasGoal = false;
+    else { this.goalX = s.x; this.goalZ = s.z; this.hasGoal = true; }
+    return true;
   }
 
   decide(sim) {
@@ -510,9 +793,10 @@ export class MechBrain {
     const d = this.diff;
     this.preferred = this.preferredRange();
     this.coverTimer -= c.thinkSeconds;
+    this.goalStatic = false;   // [C130] set below by the Steelfront goals of fixed places
     const coreShare = m.partHp[def.corePart] / def.parts[def.corePart].hp;
     const heatShare = m.heat / sim.world.heat.max;
-    const t = targetBody(sim, this.target);
+    const t = this.bodyOf(sim, this.target);
 
     // retreat: limited in time (then back to the fight once cooled down), not again before the cooldown
     if (this.state === AI_STATE.RETREAT) this.retreatTime += c.thinkSeconds;
@@ -552,10 +836,19 @@ export class MechBrain {
       if (this.hasLastSeen && this.lostTime < c.memorySeconds
         && Math.hypot(this.lastSeenX - m.x, this.lastSeenZ - m.z) > c.arriveDistance) {
         this.goalX = this.lastSeenX; this.goalZ = this.lastSeenZ;
+        this.hasGoal = true;
+      } else if (this.sf) {
+        // [C123] Steelfront: no fresh trace - on along the lane (never hunts across the map); [C130] or the mode's place
+        if (!this.moba?.searchGoal(sim, this)) this.laneGoal(sim);
+        this.goalStatic = this.moba !== null;
       } else {
         this.goalX = t.x; this.goalZ = t.z;   // hunt: it knows roughly where the enemy is
+        this.hasGoal = true;
       }
-      this.hasGoal = true;
+    } else if (state === AI_STATE.IDLE && this.sf) {
+      // [C123] Steelfront: nothing known - along the lane to the enemy main building; [C130] or the mode's place
+      if (!this.moba?.searchGoal(sim, this)) this.laneGoal(sim);
+      this.goalStatic = this.moba !== null;
     } else if (state === AI_STATE.IDLE && this.nav) {
       // [C69] no target (every enemy down, riding or in its bunker): patrol instead of standing
       this.patrolTimer -= c.thinkSeconds;
@@ -604,6 +897,8 @@ export class MechBrain {
       const dx = this.forcedX - m.x, dz = this.forcedZ - m.z;
       walk = dx * dx + dz * dz > c.coverArriveDistance * c.coverArriveDistance;
       heading = yawOf(dx, dz);
+      // [C130] a fixed place behind walls (jungle camp, den, zone): along the grid way
+      if (this.moba?.forcedStatic) heading = this.routeHeading(sim, this.forcedX, this.forcedZ, heading);
       sprint = true;
       if (!this.visible) threat = NaN;
     } else switch (this.state) {
@@ -632,6 +927,7 @@ export class MechBrain {
           // a cover point must really be reached (it is only coverMargin + radius behind the obstacle)
           walk = dist > (this.state === AI_STATE.SEARCH ? c.arriveDistance : c.coverArriveDistance);
           heading = yawOf(dx, dz);
+          if (this.goalStatic && this.moba) heading = this.routeHeading(sim, this.goalX, this.goalZ, heading);   // [C130]
           sprint = dist > c.sprintBeyond || this.state === AI_STATE.RETREAT;
           if (this.state === AI_STATE.SEARCH) threat = NaN;   // searching: legs lead, the torso looks around
         } else if (t && this.state !== AI_STATE.SEARCH) {
@@ -652,11 +948,18 @@ export class MechBrain {
       heading = steer(sim, m.x, m.z, heading, look, sim.rules.mech.radius, k.feelerStep, c.feelerSteps,
         this.orbitDir, c.feelerRadiusShare, m.team);   // [C69] other teams' barriers are walls
       if (this.state === AI_STATE.ENGAGE && !this.forced && !this.closingIn && c.engageStrafe && m.def.strafeSpeed > 0 && !Number.isNaN(threat)) {
+        this.reversing = false;
         this.strafeTowards(cmd, threat, heading);
         return this.checkStuck(dt);
       }
-      reverse = !Number.isNaN(threat) && Math.abs(angleDiff(threat, heading)) > k.reverse;
+      // [C126 round 3] hysteresis: a heading hovering at reverseBeyondDeg from the threat (cover / back-off direction, feelers)
+      // switched forward / backward every tick - legs turned 180° back and forth and the bot stood (QA: 350 s, 820 s)
+      if (!Number.isNaN(threat)) {
+        const off = Math.abs(angleDiff(threat, heading));
+        reverse = this.reversing ? off > k.reverse - k.reverseBand : off > k.reverse + k.reverseBand;
+      }
     }
+    this.reversing = reverse;
     // standing: legs face the threat (keeps it in torso reach), else stay
     const standYaw = Number.isNaN(threat) ? m.legYaw : threat;
     const legHeading = reverse ? wrapAngle(heading + Math.PI) : (walk ? heading : standYaw);
@@ -671,6 +974,14 @@ export class MechBrain {
     cmd.throttle = throttle;
     cmd.sprint = sprint && throttle > 0 && Math.abs(diff) < k.sprintAlign;
     this.checkStuck(dt, walk);
+  }
+
+  /** [C130] Heading to a fixed place along the Steelfront walking grid (MobaPlan.routeTo; straight when near / free) */
+  routeHeading(sim, gx, gz, heading) {
+    const m = this.mech;
+    this.moba.routeTo(sim, gx, gz);
+    const dx = this.moba.carrot.x - m.x, dz = this.moba.carrot.z - m.z;
+    return dx * dx + dz * dz > 0 ? yawOf(dx, dz) : heading;
   }
 
   /**
@@ -768,8 +1079,13 @@ export class MechBrain {
     // melee: the swing aims itself at a foe inside its reach and assist cone (weapons.js stepMelee), so it needs the
     // target there now - not the narrow fire cone, which a circling target at arm's length keeps leaving (torso lag)
     const dx = t.x - m.x, dz = t.z - m.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    const front = dist > 0 ? (-Math.sin(torsoYaw) * dx - Math.cos(torsoYaw) * dz) / dist : 1;   // cos of the bearing off the torso
+    const centre = Math.sqrt(dx * dx + dz * dz);
+    const dist = this.surfaceDist(centre, t);   // [C123] a structure: to its surface (mechs: the centre distance)
+    const front = centre > 0 ? (-Math.sin(torsoYaw) * dx - Math.cos(torsoYaw) * dz) / centre : 1;   // cos of the bearing off the torso
+    const structure = this.target >= SF_REF;   // [C123] no lock on a structure: missiles fly straight at it
+    // [C130] Steelfront bots: no lock on a tank either (lockOn skips vehicles) - missiles fly straight at it. QA C130:
+    // earth's lane bots (T1 RocketVolley) never fired at the wave and earned 2-3 money / min. Campaign vehicles unchanged.
+    const straight = structure || (this.moba !== null && this.target >= VEHICLE_REF);
     const heatCap = sim.world.heat.max * d.heatStopShare;
     for (let i = 0; i < m.arms.length; i++) {
       const arm = m.arms[i];
@@ -777,14 +1093,17 @@ export class MechBrain {
       if (!arm.alive || arm.reloadTimer > 0 || arm.mount.shieldRaise) continue;   // [C108] its trigger raises the shield
       if (w.kind === WEAPON_KIND.melee) {
         // a fresh press per swing, the target in reach (+ body radius, as stepMelee) and in the cone
-        if (arm.swingHeld || arm.cooldown > 0 || dist > w.reach + sim.rules.mech.radius || front < w.meleeCos) continue;
+        // [C123] a structure: no assist (the blow flies w.reach along the aim), so its surface must be within w.reach
+        if (arm.swingHeld || arm.cooldown > 0 || dist > w.reach + (structure ? 0 : sim.rules.mech.radius) || front < w.meleeCos) continue;
       } else if (!aimed || this.targetDist > w.range) continue;
       // running at a far target: keeps its heat for the fight (no long shots that would send it to cover)
       else if (this.closingIn && this.targetDist > w.optimalRange) continue;
       if (m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;
       if (w.kind === WEAPON_KIND.rapid && d.burstSeconds > 0 && !this.bursting) continue;
       // missiles only on a lock of this target, and not during the difficulty's pause after a missile (C8)
-      if (w.lockTime > 0 && (this.missileTimer > 0 || !(m.lockState === LOCK.LOCKED && m.lockTarget === this.target))) continue;
+      // [C130 round 5] Steelfront: the pause only against mechs (tanks / structures / monsters: none - QA round 4: an earth
+      // lane bot fired 9 missiles in 6 min and never got a last hit)
+      if (w.lockTime > 0 && ((this.missileTimer > 0 && !(this.moba !== null && this.target >= VEHICLE_REF)) || (!straight && !(m.lockState === LOCK.LOCKED && m.lockTarget === this.target)))) continue;
       cmd[arm.mount.trigger] = true;
     }
   }

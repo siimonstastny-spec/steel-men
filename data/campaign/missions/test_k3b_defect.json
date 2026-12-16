@@ -4,7 +4,7 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
-      "place": [ { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" },
+      "place": [ { "unit": "vehicle:tankLaserLight", "n": 6, "at": "start" },
                  { "unit": "mech", "loadout": "mercury_basic", "crew": true, "n": 2, "at": "start" },
                  { "unit": "crew", "n": 2, "at": "start" } ] },
     { "id": "rebels", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,

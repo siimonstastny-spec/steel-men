@@ -57,7 +57,7 @@ async function main() {
 
   // ---- start kits ----
   section('Start kits of the factions');
-  const expectedStart = { earth: ['artillery'], mars: ['brawler'], venus: ['cannon'], mercury: ['brawler'] };   // venus: PlasmaCannon = a cannon
+  const expectedStart = { earth: ['artillery'], mars: ['brawler'], venus: ['cannon'], mercury: ['brawler'] };   // venus: CannonPlasma = a cannon
   const startRows = [];
   for (const f of catalog.factionIds) {
     const kit = startKit(catalog, f).loadout;
@@ -84,13 +84,13 @@ async function main() {
   section('Edge loadouts');
   const L = (faction, legs, torso, armL, armR) => ({ faction, legs, torso, armL, armR });
   const edges = [
-    { name: '2x melee (earth Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'KatanaSword.arm', 'KatanaSword.arm'), primary: 'brawler', has: ['brawler'] },
-    { name: '2x rockets (earth RocketArm)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'RocketArm.arm', 'RocketArm.arm'), primary: 'artillery', has: ['artillery'] },
+    { name: '2x melee (earth Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'SwordKatana.arm', 'SwordKatana.arm'), primary: 'brawler', has: ['brawler'] },
+    { name: '2x rockets (earth RocketVolley)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'RocketVolley.arm', 'RocketVolley.arm'), primary: 'artillery', has: ['artillery'] },
     { name: 'heavy, 2 shields (mars Armor + Shield)', lo: L('mars', 'Armor.legs', 'Armor.torso', 'Shield.arm', 'Shield.arm'), primary: 'tank', exact: ['tank'] },
-    { name: 'fast light (venus HighSpeed + Lightened)', lo: L('venus', 'HighSpeed.legs', 'LightenedTorso.torso', 'ElectroGrip.arm', 'PlasmaBlade.arm'), has: ['scout'] },
-    { name: 'sniper laser (mercury SniperLaser + Repeater)', lo: L('mercury', 'Basic.legs', 'Basic.torso', 'SniperLaser.arm', 'LaserRepeater.arm'), primary: 'sniper', exact: ['sniper'] },
-    { name: 'tank cannon (earth TankCannon + Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'TankCannon.arm', 'KatanaSword.arm'), primary: 'cannon', has: ['cannon'], not: ['sniper'] },
-    { name: '2x cannon (earth TankCannon)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'TankCannon.arm', 'TankCannon.arm'), exact: ['cannon'] },
+    { name: 'fast light (venus Speed + Lightened)', lo: L('venus', 'Speed.legs', 'Lightened.torso', 'HandElectric.arm', 'BladePlasma.arm'), has: ['scout'] },
+    { name: 'sniper laser (mercury SniperLaser + Repeater)', lo: L('mercury', 'Basic.legs', 'Basic.torso', 'SniperLaser.arm', 'RepeaterLaser.arm'), primary: 'sniper', exact: ['sniper'] },
+    { name: 'tank cannon (earth CannonTank + Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'CannonTank.arm', 'SwordKatana.arm'), primary: 'cannon', has: ['cannon'], not: ['sniper'] },
+    { name: '2x cannon (earth CannonTank)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'CannonTank.arm', 'CannonTank.arm'), exact: ['cannon'] },
     { name: 'basic arms only (earth Basic x2)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'Basic.arm', 'Basic.arm'), primary: 'brawler', has: ['brawler'] },
   ];
   const edgeRows = [];
@@ -207,7 +207,7 @@ async function main() {
     reloadProfile();
     createPilot(0, { name: 'Shop', faction: 'earth' });
     const data = await loadLoadoutData({ fresh: true });
-    updateProgress((d) => { ensureStarted(d, data.catalog, 'earth'); saveSlot(d, 1); d.slots[2] = { ...d.active, armL: 'KatanaSword.arm' }; });   // slot 3 = other arms
+    updateProgress((d) => { ensureStarted(d, data.catalog, 'earth'); saveSlot(d, 1); d.slots[2] = { ...d.active, armL: 'SwordKatana.arm' }; });   // slot 3 = other arms
     const wEl = document.getElementById('ui-workshop');
     workshop = new WorkshopScreen(wEl, { navigate: () => {} });
     workshop.open();
@@ -230,7 +230,7 @@ async function main() {
     const tick = () => new Promise((r) => setTimeout(r, 0));
     chip(2).click();
     await tick();
-    check(getProgress().active.armL === 'KatanaSword.arm' && chip(2).classList.contains('sel') && chip(2).classList.contains('on') && !document.querySelector('.confirm-backdrop'),
+    check(getProgress().active.armL === 'SwordKatana.arm' && chip(2).classList.contains('sel') && chip(2).classList.contains('on') && !document.querySelector('.confirm-backdrop'),
       'tap on a saved slot loads its parts at once (no question: the active loadout was saved in slot 2)');
     updateProgress((p) => { p.active = { ...p.active, armL: 'Basic.arm' }; });   // a change saved nowhere
     const confirmBtn = (k) => document.querySelectorAll('.confirm-backdrop:not(.ws-name-backdrop) .confirm-buttons button')[k];
@@ -244,7 +244,7 @@ async function main() {
     await tick();
     confirmBtn(1)?.click();
     await tick();
-    check(getProgress().active.armL === 'RocketArm.arm' && chip(1).classList.contains('sel'), 'Load in the confirmation loads slot 2');
+    check(getProgress().active.armL === 'RocketVolley.arm' && chip(1).classList.contains('sel'), 'Load in the confirmation loads slot 2');
     // [C66 QA B1] same parts, other cosmetics: the tap still loads the slot (its cosmetics) and the preview camera shows the whole mech
     updateProgress((p) => { p.active = { ...p.active, cosmetics: { head: 'qa_other_head' } }; });
     workshop.cosFocus = 'head';   // as after picking a head cosmetic

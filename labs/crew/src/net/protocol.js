@@ -15,7 +15,9 @@ import { ENERGY_SHARES } from '../sim/energy.js';
 import { EV } from '../sim/events.js';
 import { seedFrom } from '../sim/Rng.js';
 import { REINF } from '../sim/reinforce.js';   // [C67] team deathmatch section
-import { UPGRADE_BRANCHES_MAX, UPGRADE_LEVEL_MAX } from '../sim/upgrades.js';   // [C78] upgrades in the build part
+import { UPGRADE_BRANCHES_MAX, UPGRADE_LEVEL_MAX, UPGRADE_REPAIR_OP } from '../sim/upgrades.js';   // [C78] upgrades in the build part, [C134] full repair
+import { SHOP_SLOT_COUNT } from '../sim/steelfrontShop.js';   // [C126] Steelfront assembly purchases / loadouts
+import { STEELFRONT_NET as SF_NET } from '../config/steelfront.js';   // [C126] assembly cadence on the wire
 import { hasAux } from '../sim/auxWeapons.js';   // [C85] torso / legs slots in the mech section
 import { hasActive } from '../sim/activeAbilities.js';   // [C86] active abilities: slot cooldowns + the active section
 import { pinProgress } from '../sim/monsters.js';   // [C109] release progress of a knocked-down mech (Defense section)
@@ -55,6 +57,7 @@ ID_EVENT[EV.MONSTER_LEAP] = 1; ID_EVENT[EV.MONSTER_LAND] = 1;   // [C107] u = th
 ID_EVENT[EV.MECH_PINNED] = 1; ID_EVENT[EV.MECH_RELEASED] = 1;   // [C109] u = the holding monster's id (protocol v25)
 ID_EVENT[EV.MONSTER_SIG] = 1;   // [C112] u = the monster's id (protocol v27)
 ID_EVENT[EV.MONSTER_FX] = 1;    // [C113] u = the monster's id (protocol v28)
+ID_EVENT[EV.SF_HIT] = 1;        // [C123] u = the structure's HP left (up to thousands: too big for i16 x eventPosScale; v30)
 
 // [C107] protocol v23: the Defense section's lift byte (bit 0 = the bunker lift follows) carries bit 1 = Monster Hunter
 // attacks (every monster record then has i16 y + u8 attack index); Defense snapshots keep their size
@@ -123,6 +126,7 @@ export function createNetCommand() {
     upgrade: 0,                  // [C78] Defense upgrade purchase: 0 none, 1.. = branch + 1 (src/sim/upgrades.js)
     ready: false,                // [C79] 'ready' in the first Defense countdown (src/sim/defense.js stepReady)
     buildOp: 0, buildType: 0, buildX: 0, buildZ: 0, buildRot: 0, buildTarget: -1,   // [C74] (src/sim/mech.js)
+    shopSlot: 0, shopItem: 0,    // [C126] Steelfront purchase: slot + 1 (0 none), item of the team's offer (steelfrontShop.js)
     energy: { shield: EVEN, weapons: EVEN, move: EVEN } };
   for (const f of Q.commandFlags) c[f] = false;
   return c;
@@ -142,6 +146,8 @@ export function copyCommand(src, dst) {
   dst.upgrade = cleanUpgrade(src.upgrade);              // [C78]
   dst.ready = src.ready === true;                       // [C79]
   copyBuild(src, dst);                                   // [C74]
+  dst.shopSlot = cleanShopSlot(src.shopSlot);            // [C126]
+  dst.shopItem = dst.shopSlot > 0 ? cleanInt(src.shopItem, SHOP_ITEM_MAX, 0) : 0;
   const e = src.energy;
   if (!dst.energy || typeof dst.energy !== 'object') dst.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
   if (e && typeof e === 'object') {
@@ -192,10 +198,21 @@ function writeCommand(w, c) {
     const t = cleanInt(c.buildTarget, NONE_U8 - 1, -1);
     w.u8(t >= 0 ? t : NONE_U8);
   }
+  // [C126] protocol v33: u8 shopSlot (0 none, slot + 1) | when > 0: u8 shopItem (index into the team's offer)
+  const ss = cleanShopSlot(c.shopSlot);
+  w.u8(ss);
+  if (ss > 0) w.u8(cleanInt(c.shopItem, SHOP_ITEM_MAX, 0));
 }
 
-/** [C78] upgrade of a command: 0..UPGRADE_BRANCHES_MAX (branch + 1), anything else = 0 (none) */
-const cleanUpgrade = (v) => (Number.isInteger(v) && v >= 0 && v <= UPGRADE_BRANCHES_MAX ? v : 0);
+/** [C126] purchase slot of a command: 0 (none) .. SHOP_SLOT_COUNT (slot + 1), anything else = 0 */
+const cleanShopSlot = (v) => (Number.isInteger(v) && v >= 0 && v <= SHOP_SLOT_COUNT ? v : 0);
+const SHOP_ITEM_MAX = NONE_U8;   // u8 item index (an offer has far fewer parts)
+
+/**
+ * [C78] upgrade of a command: 0..UPGRADE_BRANCHES_MAX (branch + 1), [C134, v34] or UPGRADE_REPAIR_OP (the Monster Hunter
+ * full repair), anything else = 0 (none)
+ */
+const cleanUpgrade = (v) => (Number.isInteger(v) && v >= 0 && (v <= UPGRADE_BRANCHES_MAX || v === UPGRADE_REPAIR_OP) ? v : 0);
 
 /** [C74] build fields: op 0..BUILD_OP_MAX, integers within 0..max (else `none`), finite numbers */
 const cleanOp = (v) => (Number.isInteger(v) && v >= 0 && v <= BUILD_OP_MAX ? v : 0);
@@ -246,6 +263,8 @@ function readCommand(r, c) {
     const t = r.u8();
     c.buildTarget = t === NONE_U8 ? -1 : t;
   }
+  c.shopSlot = cleanShopSlot(r.u8());   // [C126] v33
+  c.shopItem = c.shopSlot > 0 ? r.u8() : 0;
 }
 
 const quantWriter = new PacketWriter(HEADER_BYTES * 8);
@@ -459,6 +478,7 @@ function writeMech(w, sim, m, control) {
     w.u16(a.raiseIdle * Q.timeScale);           // ... s without trigger (lowers after armRaise.holdSeconds): uint16 ms
     if (a.swingTimer >= 0) w.u16(a.swingTimer * Q.timeScale);   // ... melee wind-up left (A_SWING): uint16 ms
     w.u8(ago(sim.tick, a.firedTick));
+    w.u8((a.meleeVariant ?? -1) + 1);           // [C121] melee variant + 1 (0 = none), protocol v29
     if (a.beamOn) {
       const b = Q.beamPosScale;
       w.i16(a.beamSX * b); w.i16(a.beamSY * b); w.i16(a.beamSZ * b);
@@ -536,6 +556,7 @@ function readMech(r, m, tick) {
     a.swingTimer = (af & A_SWING) !== 0 ? r.u16() / Q.timeScale : -1;
     const fa = r.u8();
     a.firedTick = fa === NONE_U8 ? -1 : tick - fa;
+    a.meleeVariant = r.u8() - 1;   // [C121] protocol v29
     a.beamOn = (af & A_BEAM) !== 0;
     a.beamHit = (af & A_BEAM_HIT) !== 0 ? 0 : -1;   // only "touches a body or not" travels
     if (a.beamOn) {
@@ -683,7 +704,7 @@ export function createSnapshot() {
     const arms = [];
     for (let k = 0; k < S.maxArms; k++) {
       arms.push({ alive: false, trigger: false, reloading: false, ammo: 0, reloadTimer: 0, cooldown: 0, firedTick: -1,
-        raise: 0, raiseIdle: 0, swingTimer: -1, raiseShot: false,
+        raise: 0, raiseIdle: 0, swingTimer: -1, raiseShot: false, meleeVariant: -1,   // [C121]
         beamOn: false, beamHit: -1, beamSX: 0, beamSY: 0, beamSZ: 0, beamX: 0, beamY: 0, beamZ: 0 });
     }
     mechs.push({
@@ -721,6 +742,7 @@ export function createSnapshot() {
     projTotal: 0, projCount: 0, projectiles,
     defense: createSnapshotDefense(),   // [C26] present = false outside the Defense mode
     tdm: createSnapshotTdm(),           // [C67] present = false outside the team deathmatch
+    steelfront: createSnapshotSteelfront(),   // [C123] present = false outside Steelfront
     eventsFrom: 0, eventsThrough: 0, eventCount: 0, events,
     receivedAt: 0,   // client time (s) when it arrived (set by ClientSession)
   };
@@ -837,6 +859,287 @@ function readTdm(r, d) {
   return r.ok;
 }
 
+/** [C123] Decoded Steelfront section of a snapshot (preallocated; the shape src/sim/steelfront.js mirrorSteelfront reads) */
+function createSnapshotSteelfront() {
+  const n = Q.sfMaxStructures;
+  return {
+    present: false,
+    count: 0,
+    alive: new Uint8Array(n),
+    hp: new Float64Array(n),
+    target: new Int8Array(n),        // towers: mech index of the last shot, -1 none
+    aimYaw: new Float64Array(n),     // towers: barrel facing (rad)
+    exposedMask: 0,                  // bit t = team t's main building can be damaged
+    mechCount: 0,
+    money: new Int32Array(NET_SESSION.maxMechs),
+    veh: createSnapshotVehicles(),   // [C124] tank waves (protocol v31; src/sim/vehicles.js mirrorVehicles reads it)
+    shop: createSnapshotShop(),      // [C126] assembly zones / loadouts (protocol v33; steelfrontShop.js mirrorShop reads it)
+    jungle: createSnapshotJungle(),  // [C125] jungle camps / boss dens (protocol v38; steelfrontJungle.js mirrorJungle reads it)
+  };
+}
+
+/** [C124] Decoded wave-unit part of the Steelfront section (preallocated; tick = the snapshot's, set by decodeSnapshot) */
+function createSnapshotVehicles() {
+  const n = Q.sfMaxVehicles;
+  return {
+    present: false,
+    tick: 0,
+    timer: 0,                        // s until the next wave
+    count: 0,                        // waves started this round
+    n: 0,                            // units in this snapshot (living + destroyed lately)
+    index: new Uint8Array(n),        // pool index (sim.vehicles.list)
+    alive: new Uint8Array(n),
+    x: new Float32Array(n), z: new Float32Array(n),
+    yaw: new Float32Array(n), turretYaw: new Float32Array(n),
+    hp: new Float32Array(n),
+  };
+}
+
+/**
+ * [C124] Wave units of the Steelfront section (protocol v31), after the money:
+ *   u8 present (0 / 1: the match has waves) | (1) u16 wave timer (tenths of s) | u16 waves started | u8 units |
+ *   per unit u8 pool index, u8 flags (bit 0 alive), i16 x, i16 z (sfVehPosScale), u8 hull yaw, u8 turret yaw
+ *   (monsterYawSteps), u16 HP (whole, up).
+ * Sent: every living unit + a destroyed one for sfVehicleDeadSeconds after its death (the client sees the wreck: it keeps
+ * its last pose). ~9 B per unit (84 units ~ 760 B).
+ */
+function writeVehicles(w, sim) {
+  const V = sim.vehicles;
+  const W = V ? V.waves : null;
+  if (!W) { w.u8(0); return; }
+  w.u8(1);
+  w.u16(Math.min(0xffff, Math.round(Math.max(0, W.timer) * Q.sfWaveTimerScale)));
+  w.u16(Math.min(0xffff, W.count));
+  const deadTicks = Math.round(Q.sfVehicleDeadSeconds * sim.hz);
+  const list = V.list;
+  const max = Math.min(list.length, Q.sfMaxVehicles);
+  let n = 0;
+  for (let i = 0; i < max; i++) if (sentVehicle(list[i], sim.tick, deadTicks)) n++;
+  w.u8(n);
+  for (let i = 0; i < max; i++) {
+    const v = list[i];
+    if (!sentVehicle(v, sim.tick, deadTicks)) continue;
+    w.u8(i);
+    w.u8(v.alive ? 1 : 0);
+    w.i16(v.x * Q.sfVehPosScale); w.i16(v.z * Q.sfVehPosScale);
+    w.u8(yawToU8(v.yaw)); w.u8(yawToU8(v.turretYaw));
+    w.u16(Math.min(0xffff, Math.ceil(Math.max(0, v.hp))));
+  }
+}
+
+/** [C124] A unit the snapshot carries: living, or destroyed within the last deadTicks */
+const sentVehicle = (v, tick, deadTicks) => !v.offstage && (v.alive || (v.deathTick >= 0 && tick - v.deathTick <= deadTicks));
+
+function readVehicles(r, d) {
+  d.present = false;
+  const has = r.u8();
+  if (!r.ok) return false;
+  if (has !== 1) return true;
+  d.timer = r.u16() / Q.sfWaveTimerScale;
+  d.count = r.u16();
+  const n = r.u8();
+  if (!r.ok || n > d.index.length) return false;
+  d.n = n;
+  for (let k = 0; k < n; k++) {
+    d.index[k] = r.u8();
+    d.alive[k] = r.u8() & 1;
+    d.x[k] = r.i16() / Q.sfVehPosScale; d.z[k] = r.i16() / Q.sfVehPosScale;
+    d.yaw[k] = u8ToYaw(r.u8()); d.turretYaw[k] = u8ToYaw(r.u8());
+    d.hp[k] = r.u16();
+  }
+  d.present = r.ok;
+  return r.ok;
+}
+
+/**
+ * [C123] Steelfront section (protocol v30):
+ *   u8 structures | per structure (u16 HP whole up, u8 flags bit 0 alive, i8 tower target, i16 barrel yaw) |
+ *   u8 exposed mask | u8 mechs | per mech i32 money | [C124, v31] wave units (writeVehicles) |
+ *   [C126, v33] assembly (writeShop) | [C125, v38] jungle places (writeJungle)
+ */
+function writeSteelfront(w, sim, nm) {
+  const S = sim.steelfront;
+  const n = Math.min(S.list.length, Q.sfMaxStructures);
+  w.u8(n);
+  for (let i = 0; i < n; i++) {
+    const s = S.list[i];
+    w.u16(Math.ceil(Math.max(0, s.hp)));
+    w.u8(s.alive ? 1 : 0);
+    // [C124] a wave unit as the target (-2 - pool index) would not fit i8: -2 = "a unit"
+    w.i8(s.target >= 0 ? s.target : (s.target < -1 ? -2 : -1));
+    w.angle(s.aimYaw);
+  }
+  let mask = 0;
+  for (let t = 0; t < S.exposed.length; t++) if (S.exposed[t]) mask |= 1 << t;
+  w.u8(mask);
+  const m = Math.min(nm, S.money.length);
+  w.u8(m);
+  for (let i = 0; i < m; i++) w.i32(S.money[i]);
+  writeVehicles(w, sim);   // [C124] protocol v31
+  writeShop(w, sim, nm);   // [C126] protocol v33
+  writeJungle(w, sim);     // [C125] protocol v38
+}
+
+/**
+ * [C125] Jungle part of the Steelfront section (protocol v38; the monsters themselves travel in the Defense section):
+ *   u8 places (0 = no jungle) | per place u8 living monsters, u16 s until it comes back x sfWaveTimerScale (0 = up)
+ */
+function writeJungle(w, sim) {
+  const J = sim.jungle;
+  const n = J ? Math.min(J.camps.length, SF_NET.maxJunglePlaces) : 0;
+  w.u8(n);
+  for (let k = 0; k < n; k++) {
+    w.u8(Math.min(NONE_U8, Math.max(0, J.alive[k])));
+    w.u16(J.up[k] === 1 ? 0 : Math.min(0xffff, Math.ceil(Math.max(0, J.timer[k]) * Q.sfWaveTimerScale)));
+  }
+}
+
+function readJungle(r, d) {
+  const n = r.u8();
+  if (!r.ok || n > d.alive.length) return false;
+  d.count = n;
+  d.present = n > 0;
+  for (let k = 0; k < n; k++) {
+    d.alive[k] = r.u8();
+    d.timer[k] = r.u16() / Q.sfWaveTimerScale;
+  }
+  return r.ok;
+}
+
+/** [C125] Decoded jungle part (preallocated; the shape src/sim/steelfrontJungle.js mirrorJungle reads) */
+function createSnapshotJungle() {
+  return {
+    present: false,
+    count: 0,
+    alive: new Uint8Array(SF_NET.maxJunglePlaces),      // living monsters per place (0 = cleared / boss dead)
+    timer: new Float32Array(SF_NET.maxJunglePlaces),    // s until it comes back (0 = its monsters stand)
+  };
+}
+
+/**
+ * [C126] Assembly part of the Steelfront section (protocol v33):
+ *   u8 zones (0 = no assembly in this match: nothing follows) | per zone i8 owner mech (-1 free) |
+ *   u8 mounting mechs | per one u8 mech, u8 slot, u8 item, u8 time left (1 / fitTimeScale s, ceil, capped) [round 3] |
+ *   u8 loadouts present (shopDue) | (1) u8 mechs | per mech SHOP_SLOT_COUNT x u8 item, u32 owned items mask (items 0..31),
+ *   u32 mask of items owned twice (round 3: two arm slots, SHOP_OWNED_MAX)
+ */
+function writeShop(w, sim, nm) {
+  const S = sim.shop;
+  const nz = S ? Math.min(S.zones.length, SF_NET.maxZones) : 0;
+  w.u8(nz);
+  if (nz === 0) return;   // the reader stops at 0 too (round 3: was an asymmetric extra byte)
+  for (let z = 0; z < nz; z++) w.i8(S.owner[z]);
+  const n0 = Math.min(nm, S.fitTicks.length);
+  let fitting = 0;
+  for (let i = 0; i < n0; i++) if (S.fitTicks[i] > 0 && S.fitSlot[i] >= 0) fitting++;
+  w.u8(fitting);
+  for (let i = 0; i < n0; i++) {
+    if (!(S.fitTicks[i] > 0 && S.fitSlot[i] >= 0)) continue;
+    w.u8(i); w.u8(S.fitSlot[i]); w.u8(S.fitItem[i]);
+    w.u8(Math.min(NONE_U8, Math.ceil(S.fitTicks[i] * sim.dt * SF_NET.fitTimeScale)));
+  }
+  if (!shopDue(sim)) { w.u8(0); return; }
+  w.u8(1);
+  const n = Math.min(nm, S.zoneOf.length);
+  w.u8(n);
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < SHOP_SLOT_COUNT; k++) w.u8(S.loadout[i * SHOP_SLOT_COUNT + k]);
+    let mask = 0, mask2 = 0;
+    const lim = Math.min(S.maxItems, SHOP_OWNED_BITS);
+    for (let k = 0; k < lim; k++) {
+      const c = S.owned[i * S.maxItems + k];
+      if (c >= 1) mask |= 1 << k;
+      if (c >= 2) mask2 |= 1 << k;   // [round 3] a second copy (both arm slots)
+    }
+    w.u32(mask >>> 0);
+    w.u32(mask2 >>> 0);
+  }
+}
+
+const SHOP_OWNED_BITS = 32;   // u32 mask: an offer's first 32 items (a faction offers ~25 parts; owned past it = not mirrored)
+
+/**
+ * [C126] Does this tick's snapshot carry every mech's loadout + inventory? For STEELFRONT_NET.windowSeconds after a change
+ * (sim.shop.changedTick), once per periodSeconds (the period's first snapshot interval, like crystalsDue) and after a decided
+ * round.
+ */
+export function shopDue(sim) {
+  const S = sim.shop;
+  if (!S) return false;
+  if (sim.winnerTeam >= 0 || sim.tick - S.changedTick <= Math.round(SF_NET.windowSeconds * sim.hz)) return true;
+  const period = Math.max(1, Math.round(SF_NET.periodSeconds * sim.hz));
+  const span = Math.max(1, Math.ceil(sim.hz / NET_SESSION.snapshotHz));
+  return sim.tick % period < span;
+}
+
+function readShop(r, d) {
+  const nz = r.u8();
+  if (!r.ok || nz > d.owner.length) return false;
+  d.zoneCount = nz;
+  d.present = nz > 0;
+  d.fitCount = 0;
+  if (nz === 0) { d.loadouts = false; return r.ok; }   // round 3: writeShop writes nothing more after 0 zones
+  for (let z = 0; z < nz; z++) d.owner[z] = r.i8();
+  const nf = r.u8();
+  if (!r.ok || nf > d.fitMech.length) return false;
+  d.fitCount = nf;
+  for (let k = 0; k < nf; k++) {
+    d.fitMech[k] = r.u8(); d.fitSlot[k] = r.u8(); d.fitItem[k] = r.u8(); d.fitLeft[k] = r.u8() / SF_NET.fitTimeScale;
+  }
+  d.loadouts = r.u8() === 1;
+  if (!d.loadouts) return r.ok;
+  const n = r.u8();
+  if (!r.ok || n > d.owned.length) return false;
+  d.mechCount = n;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < SHOP_SLOT_COUNT; k++) d.loadout[i * SHOP_SLOT_COUNT + k] = r.u8();
+    d.owned[i] = r.u32();
+    d.owned2[i] = r.u32();
+  }
+  return r.ok;
+}
+
+/** [C126] Decoded assembly part (preallocated; the shape src/sim/steelfrontShop.js mirrorShop reads) */
+function createSnapshotShop() {
+  return {
+    present: false,
+    zoneCount: 0,
+    owner: new Int8Array(SF_NET.maxZones),
+    fitCount: 0,                   // [round 3] mechs mounting a part now: mech, slot, item, s left
+    fitMech: new Uint8Array(NET_SESSION.maxMechs),
+    fitSlot: new Uint8Array(NET_SESSION.maxMechs),
+    fitItem: new Uint8Array(NET_SESSION.maxMechs),
+    fitLeft: new Float32Array(NET_SESSION.maxMechs),
+    loadouts: false,              // this snapshot carries the loadouts / inventory
+    mechCount: 0,
+    loadout: new Uint8Array(NET_SESSION.maxMechs * SHOP_SLOT_COUNT),
+    owned: new Uint32Array(NET_SESSION.maxMechs),
+    owned2: new Uint32Array(NET_SESSION.maxMechs),   // [round 3] items owned twice
+  };
+}
+
+function readSteelfront(r, d) {
+  const n = r.u8();
+  if (!r.ok || n > d.hp.length) return false;
+  d.count = n;
+  for (let i = 0; i < n; i++) {
+    d.hp[i] = r.u16();
+    d.alive[i] = r.u8() & 1;
+    d.target[i] = r.i8();
+    d.aimYaw[i] = r.angle();
+  }
+  d.exposedMask = r.u8();
+  const m = r.u8();
+  if (!r.ok || m > d.money.length) return false;
+  d.mechCount = m;
+  for (let i = 0; i < m; i++) d.money[i] = r.i32();
+  if (!readVehicles(r, d.veh)) return false;   // [C124] protocol v31
+  if (!readShop(r, d.shop)) return false;      // [C126] protocol v33
+  if (!readJungle(r, d.jungle)) return false;  // [C125] protocol v38
+  d.present = r.ok;
+  return r.ok;
+}
+
 /**
  * Per-client data the host passes to encodeSnapshot:
  *   { mechIndex (-1 = spectator), ackCmdTick, ackEventTick, echoStamp, holdMs }
@@ -849,6 +1152,7 @@ function readTdm(r, d) {
  *   u8 defense (0 / 1) | (1) Defense section (writeDefense, protocol v8) |
  *   u8 tdm (0 / 1) | (1) team deathmatch section (writeTdm, protocol v15: u8 teams | u16 left x teams | u8 outMask |
  *     u8 mechs | per mech u8 state|shown<<3, u16 timer ticks, i8 bay, u8 choice, u8 protect, u16 deaths) |
+ *   u8 steelfront (0 / 1) | (1) Steelfront section (writeSteelfront, protocol v30) |
  *   u32 eventsFrom (exclusive) | u32 eventsThrough (inclusive) | u16 eventCount | events...
  * [C45] roundSeed = seedFrom(seed of the round) (uint32): the client resets its mirror with it (spawn zones rolled like
  * the host's). The host passes it precomputed (HostSession.roundSeed); the default hashes sim.seed.
@@ -889,10 +1193,18 @@ export function encodeSnapshot(w, sim, client, controls, events, round, phaseOve
   if (sim.defense && sim.monsters) {   // [C105] Monster Hunter too (no building: sim.core null, writeDefense)
     w.u8(1);
     writeDefense(w, sim, client.mechIndex >= 0 && client.mechIndex < nm ? mechs[client.mechIndex] : null, nm);
+  } else if (sim.jungle && sim.monsters) {   // [C125] v38: the Steelfront jungle's monsters (the same section; counters = tally)
+    w.u8(1);
+    writeDefense(w, sim, client.mechIndex >= 0 && client.mechIndex < nm ? mechs[client.mechIndex] : null, nm,
+      sim.jungle.tally, sim.jungle.hunt);
   } else w.u8(0);
   if (sim.reinforce) {   // [C67] team deathmatch section (protocol v15)
     w.u8(1);
     writeTdm(w, sim, nm);
+  } else w.u8(0);
+  if (sim.steelfront) {   // [C123] Steelfront section (protocol v30)
+    w.u8(1);
+    writeSteelfront(w, sim, nm);
   } else w.u8(0);
   writeEvents(w, events, client.ackEventTick, tick);
   if (w.overflow) return null;
@@ -935,8 +1247,10 @@ function u8ToYaw(v) {
  *     u8 timer x monsterTimeScale | (hunt) i16 y (monsterPosScale) + u8 attack index (255 none) [C107, v23]
  * target = what a walking monster goes for, the strike target in a wind-up / strike / recovery (-1 = the building).
  */
-function writeDefense(w, sim, own, nm) {
-  const d = sim.defense, c = sim.core, pool = sim.monsters;
+// [C125] d = the counters to write (sim.defense; a Steelfront jungle: sim.jungle.tally - no waves, no building),
+// huntRecords = the monster records carry height / attack (Defense / Hunter: d.hunt; the jungle: a boss type exists)
+function writeDefense(w, sim, own, nm, d = sim.defense, huntRecords = !!d.hunt) {
+  const c = sim.core, pool = sim.monsters;
   const tick = sim.tick;
   w.u16(d.wave); w.u8(d.phase === PHASE_ACTIVE ? 1 : 0); w.u16(Math.max(0, d.timer) * Q.timeScale);
   w.u16(d.toSpawn); w.u8(d.bossToSpawn); w.u16(d.waveTotal); w.u8(d.waveBosses); w.u16(d.spawned); w.u16(d.killed);
@@ -970,7 +1284,7 @@ function writeDefense(w, sim, own, nm) {
     w.u16(s.monsterKillsMelee ?? 0);   // [C33] (PacketWriter clamps to 0..65535) kills with a melee weapon (achievements)
   }
   const lift = d.lift;   // [C75] protocol v17: the lift of the defenders' bunker (src/sim/defenseLift.js)
-  const hunt = !!d.hunt;   // [C107] v23: Monster Hunter - the monster records carry y + attack index
+  const hunt = huntRecords;   // [C107] v23: Monster Hunter - the monster records carry y + attack index ([C125] + jungle bosses)
   const sigForce = hunt && sim.world.defense?.sigForce === true;   // [C112] the client follows the host's dev switch
   const fxOn = hunt && sim.world.defense?.sigOn === true;          // [C113] v28: ranged signatures' state follows the monsters
   w.u8((lift ? LIFT_ON : 0) | (hunt ? HUNT_ON : 0) | (sigForce ? SIG_FORCE : 0) | (fxOn ? FX_ON : 0));
@@ -1565,6 +1879,12 @@ export function decodeSnapshot(r, snap) {
   const hasTdm = r.u8();   // [C67]
   snap.tdm.present = false;
   if (hasTdm === 1 && !readTdm(r, snap.tdm)) return false;
+  const hasSf = r.u8();   // [C123]
+  snap.steelfront.present = false;
+  snap.steelfront.veh.present = false;   // [C124]
+  snap.steelfront.shop.present = false; snap.steelfront.shop.loadouts = false; snap.steelfront.shop.fitCount = 0;   // [C126]
+  if (hasSf === 1 && !readSteelfront(r, snap.steelfront)) return false;
+  snap.steelfront.veh.tick = tick;       // [C124] the mirror interpolates the units between two snapshots' ticks
   snap.eventsFrom = r.u32();
   snap.eventsThrough = r.u32();
   const ne = r.u16();

@@ -10,7 +10,7 @@
 // Rendered into [data-screen="workshop"]; own click handler by delegation (data-ws attributes).
 //
 //   const ws = new WorkshopScreen(sectionEl, { navigate });  ws.open(); ws.close(); ws.attach(el); ws.dispose();
-import { LOADOUT_SLOTS, MECH_PREVIEW, PROGRESS_LIMITS, SLOT_SECTION, WORKSHOP_UI } from '../config/loadout.js';
+import { LOADOUT_SLOTS, PROGRESS_LIMITS, SLOT_SECTION, WORKSHOP_UI } from '../config/loadout.js';
 import { getActivePilot, getCosmetics, getProgress, updateProgress } from '../core/Profile.js';   // [C18] getCosmetics: owned by the device
 import { getPart, partsFor } from '../loadout/catalog.js';
 import { compareSummaries, loadoutParts, sameLoadout, summarize } from '../loadout/loadout.js';
@@ -20,7 +20,7 @@ import { levelFromXp } from '../progression/progression.js';   // [C15] pilot le
 import { getLanguage, t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { compareHtml, esc, money, partName, roleBadgesHtml, roleText, savedLoadoutName, slotName, summaryHtml, tr, weaponTypeName } from './HangarFormat.js';
-import { WorkshopPreview } from './WorkshopPreview.js';
+import { PREVIEW_OWN_PAINT, WorkshopPreview } from './WorkshopPreview.js';   // [C136] the active pilot's paint
 import { pilotHeadHtml } from './PilotFormat.js';   // [C14] pilot name and faction in the heading
 import { choiceDialog } from './ChoiceDialog.js';   // [C66] confirm loading over an unsaved active loadout
 import { multText } from './PilotXpSummary.js';   // [C16 QA] "×0,9" in the language's number format (legs speed)
@@ -452,7 +452,7 @@ export class WorkshopScreen {
     this.#closeNameDialog();
     const dlg = document.createElement('div');
     dlg.className = 'confirm-backdrop ws-name-backdrop';
-    dlg.innerHTML = `<div class="confirm-dialog ws-name-dialog" role="dialog" aria-modal="true">
+    dlg.innerHTML = `<div class="confirm-dialog p9 sym ws-name-dialog" role="dialog" aria-modal="true">
       <p>${esc(t('workshop.slotNameTitle', { n: i + 1 }))}</p>
       <input class="ws-save-name" type="text" data-name="${i}" maxlength="${PROGRESS_LIMITS.nameMaxLength}" value="${esc(s.name ?? '')}"
         placeholder="${esc(savedLoadoutName(d.catalog, { ...s, name: '' }, i))}" aria-label="${esc(t('workshop.slotNameLabel', { n: i + 1 }))}"
@@ -504,7 +504,7 @@ export class WorkshopScreen {
     this.preview ??= new WorkshopPreview(host);
     this.preview.setCosmetics(cosmetics);   // [C18] before setModel: a new model wears them at once
     this.preview.setFocus(this.cosFocus);   // [C18] a piece just worn / taken off: the camera looks at its slot
-    this.preview.setModel(model, MECH_PREVIEW.teamColor, loadout);   // [C62] the loadout's V2 parts
+    this.preview.setModel(model, PREVIEW_OWN_PAINT, loadout);   // [C62] the loadout's V2 parts; [C136] in the pilot's paint
     this.preview.start();
   }
 

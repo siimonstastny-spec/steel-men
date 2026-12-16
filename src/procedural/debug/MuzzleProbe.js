@@ -18,10 +18,9 @@ import { createProceduralUnit, hasProceduralUnit } from '../units/UnitKit.js';
 import '../units/index.js';
 import { loadBuildingStyles, hasProceduralModel, createProceduralStructure } from '../registry.js';
 import { POST_SOCKET } from '../MobileWallProc.js';
-import { normalizeRaceIds } from '../../data/FactionIds.js'; // [FN1] an old letter in a console call still names its faction
 
 const DEFAULT_SOCKET = 'muzzle';   // = PROC_VEHICLE.defaultSocket (not imported: ProcVehicle pulls WorkEffects)
-const WALL_POST_ID = 'mobileWall';
+const WALL_POST_ID = 'wall';
 
 const _sim = new THREE.Vector3();
 const _mod = new THREE.Vector3();
@@ -185,7 +184,6 @@ export async function runMuzzleProbe({ ids = null, races = PROC_MUZZLE.probeRace
   const st = getStats();
   const rows = [];
   const want = (id) => !ids || ids.includes(id);
-  races = normalizeRaceIds(races); // [FN1]
   for (const [id, v] of Object.entries(st.vehicles ?? {})) {
     if (!want(id) || !v.procModel || !v.weapons?.length || !hasProceduralUnit(v.procModel)) continue;
     for (const race of races) {

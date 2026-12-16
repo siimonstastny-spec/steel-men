@@ -11,11 +11,10 @@
 // [C37] Which entry: the cockpit follows the body the game draws, not the pilot's faction (user 2026-12-07):
 //   cockpitKeyFor(loadout, catalog, { model, faction })   pure: the data key (faction id) of the torso used
 //   await ownCockpitKey(loadout, { model, faction })      the same with the shared catalog (src/loadout/data.js)
-//   QA: localStorage.setItem('steelMenCrew.debugCockpit', 'venus') forces an entry at the next arena start (an old letter works too)
+//   QA: localStorage.setItem('steelMenCrew.debugCockpit', 'venus') forces an entry at the next arena start
 
 import { COCKPIT_DATA, COCKPIT_LAYOUTS, COCKPIT_MODELS, MODEL_ROOT_URL } from '../../config.js';
 import { loadLoadoutData } from '../../loadout/data.js';
-import { normalizeFactionId } from '../../core/FactionIds.js';   // [FN1] QA override set with an old letter
 
 let cached = null;
 
@@ -88,7 +87,7 @@ export async function ownCockpitKey(loadout, opts = {}) {
   // debugging / QA: localStorage 'steelMenCrew.debugCockpit' = a data key forces that cockpit (e.g. Venus while it is
   // still drawn with the Earth model); remove the item to return to the rule
   let forced = null;
-  try { forced = normalizeFactionId(globalThis.localStorage?.getItem(DEBUG_COCKPIT_KEY) || null); } catch { forced = null; }   // [FN1] an old letter too
+  try { forced = globalThis.localStorage?.getItem(DEBUG_COCKPIT_KEY) || null; } catch { forced = null; }
   if (forced) {
     console.info(`[crew] cockpit forced to "${forced}" (localStorage ${DEBUG_COCKPIT_KEY})`);
     return forced;

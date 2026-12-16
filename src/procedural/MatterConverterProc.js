@@ -1,5 +1,5 @@
-// Steel Men – procedural main building MatterConverter (roadmap 18, phase B). A drop-in alternative to
-// models/3DStructures{race}/MatterConverter{race}_Anim.glb built in code from the style modules (ProcModules.js) and the
+// Steel Men – procedural main building MatterConverter (roadmap 18, phase B). Replaced the old concept
+// matter converter GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js) and the
 // faction style (data/buildingStyles.json):
 //   • footprint inside the GLB's (ground box about ±27.3 × ±27.3, front = +Z where the gate and ramp are); pad ±26.6
 //   • body per style.silhouette (rounded: stepped rounded halls · angular: armoured ziggurat with spikes · round: cylinder

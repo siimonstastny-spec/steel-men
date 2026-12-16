@@ -28,13 +28,17 @@ export class PauseOverlay {
     this.t = t;
     this.cfg = cfg;
     this.root = el('div', 'smc-overlay', parent);
-    const dialog = el('div', 'smc-dialog smc-dialog-fit', this.root);   // -fit (menu.css): scrolls inside a short landscape screen
+    // [C137] the RTS in-game menu look (match.css .match-card in the universal frame .p9.sym of frame2.css). The frame
+    // stays, its body scrolls inside a short landscape screen (-fit, menu.css; RTS .match-scroll). Button order
+    // unchanged; Continue = primary, Exit = danger (the RTS hazard stripe of Leave / Surrender)
+    this.dialog = el('div', 'smc-dialog p9 sym', this.root);
+    const dialog = el('div', 'smc-dialog-body smc-dialog-fit', this.dialog);
     this.title = el('h2', '', dialog, '');
     this.stats = el('div', 'smc-stats', dialog, '');
-    this.resumeBtn = el('button', 'smc-btn', dialog, t('arena.pause.resume'));
+    this.resumeBtn = el('button', 'smc-btn primary', dialog, t('arena.pause.resume'));
     this.settingsBtn = onSettings ? el('button', 'smc-btn', dialog, t('arena.pause.settings')) : null;
     this.restartBtn = el('button', 'smc-btn', dialog, t('arena.pause.restart'));
-    this.exitBtn = el('button', 'smc-btn', dialog, t('arena.pause.exit'));
+    this.exitBtn = el('button', 'smc-btn danger', dialog, t('arena.pause.exit'));
     for (const b of [this.resumeBtn, this.settingsBtn, this.restartBtn, this.exitBtn]) if (b) b.type = 'button';
     this.handlers = { onResume, onRestart, onExit, onSettings };
     this.onResumeClick = () => this.handlers.onResume();
@@ -60,6 +64,7 @@ export class PauseOverlay {
    */
   showPause({ canRestart = true, scoreboard = null, defense = null } = {}) {
     this.mode = 'pause';
+    this.#look(null);
     this.title.textContent = this.t('arena.pause.title');
     this.stats.textContent = '';
     this.stats.style.display = 'none';
@@ -92,10 +97,13 @@ export class PauseOverlay {
     const secs = Math.floor(sim.roundSeconds());
     const time = `${Math.floor(secs / secondsPerMinute)}:${String(secs % secondsPerMinute).padStart(2, '0')}`;
     this.title.textContent = t(sim.result === RESULT.WIN ? 'arena.over.win' : loseKey);
+    this.#look(sim.result === RESULT.WIN ? 'won' : 'lost');
     this.stats.textContent = '';
     if (defense) {   // [C26] Defense: the building fell - the wave reached, the defenders, the own monster numbers
       // key proposed by C24 (C25 adds it); [C105] Monster Hunter: every pilot down (defenseResult().hunter)
-      this.title.textContent = t(defense.hunter === true ? 'hunter.lost' : 'defense.coreDestroyed', { n: defense.wave });
+      // [C134] Monster Hunter: the monsters killed, not the wave (user 2026-12-15: "monster" instead of "wave")
+      this.title.textContent = defense.hunter === true ? t('hunter.lost', { n: defense.killed ?? 0 })
+        : t('defense.coreDestroyed', { n: defense.wave });
       if (scoreboard) this.#defenseBoard(scoreboard, defense);
       this.#lines([
         [t('defense.stat.kills'), String(s.monsterKills ?? 0)],
@@ -130,6 +138,18 @@ export class PauseOverlay {
     this.#finishOver(note, canRestart);
   }
 
+  /**
+   * [C137] RTS look of the card for the current mode: the title coloured like the RTS end screen (won = accent neon,
+   * lost = red-tinted) and the primary (lit) button = the one that gets the focus: Continue in the pause, Restart at
+   * round over. Only classes: arenaStyles.js draws them.
+   * @param {'won'|'lost'|null} result
+   */
+  #look(result) {
+    this.dialog.classList.toggle('smc-won', result === 'won');
+    this.dialog.classList.toggle('smc-lost', result === 'lost');
+    this.restartBtn.classList.toggle('primary', this.mode === 'over');
+  }
+
   /** Label / value rows into the stats box */
   #lines(lines) {
     for (const [label, value] of lines) {
@@ -157,7 +177,9 @@ export class PauseOverlay {
   #defenseBoard(rows, defense) {
     const t = this.t;
     const build = !!defense.build;   // [C78] building on: + the points column (row.points, null = not known here: '–')
-    this.#lines([[t('defense.score.wave'), String(defense.wave)]]);
+    // [C134] Monster Hunter: "Monsters killed" instead of "Wave reached"
+    this.#lines([defense?.hunter === true ? [t('hunter.score.killed'), String(defense.killed ?? 0)]
+      : [t('defense.score.wave'), String(defense.wave)]]);
     const head = el('div', 'smc-row', this.stats);
     el('span', 'smc-label', head, t(defense?.hunter === true ? 'hunter.score.hunters' : 'defense.score.defenders'));   // [C105]
     el('span', 'smc-label', head, `${t('defense.score.columns')}${build ? ` · ${t('net.stats.points')}` : ''}`);
@@ -173,6 +195,7 @@ export class PauseOverlay {
   /** Network match: a message with only Exit (the host left, the host ended the match) */
   showMessage(title, text = '') {
     this.mode = 'message';
+    this.#look(null);
     this.title.textContent = title;
     this.stats.textContent = text;
     this.stats.style.display = text ? '' : 'none';

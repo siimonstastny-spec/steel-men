@@ -6,8 +6,9 @@ import { segmentAabb } from '../sim/collision.js';
 import { castSegment } from '../sim/raycast.js';
 import { TEAM } from '../sim/world.js';
 import { wrapAngle } from '../sim/math.js';
-import { groundAt } from '../sim/barriers.js';
+import { groundAt, islandRayLimit } from '../sim/barriers.js';   // [C134] islandRayLimit: the island's deep edge
 import { onBunkerFloor } from './bunkerNav.js';
+import { gatherStatic, gatherSegment } from '../sim/obstacleGrid.js';   // [C138 QA] broadphase of the static obstacles
 
 const EPS = 1e-6;   // numeric tolerance (not tuning); feeler height / box top come from rules.ai (ARENA_AI)
 
@@ -22,8 +23,13 @@ export function freeDistance(sim, x, z, dx, dz, len, r, radiusShare, team = -1) 
   let t = 1;
   const obs = sim.world.arena.obstacles;
   const sx = dx * len, sz = dz * len;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  // [C138 QA] the static boxes near the segment through the grid (+ the ones appended after them); min t = the full loop's
+  const g = sim.world.arena.obstacleGrid;
+  const n = g ? gatherSegment(g, x, z, x + sx, z + sz, er) : 0;
+  const from = g ? g.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? g.found[j] : from + j - n];
     const h = segmentAabb(x, fy, z, sx, 0, sz, o.minX - er, 0, o.minZ - er, o.maxX + er, top, o.maxZ + er);
     if (h >= 0 && h < t) t = h;
   }
@@ -43,17 +49,12 @@ export function freeDistance(sim, x, z, dx, dz, len, r, radiusShare, team = -1) 
   if (sz > EPS) t = Math.min(t, Math.max(0, (lim - z) / sz));
   else if (sz < -EPS) t = Math.min(t, Math.max(0, (-lim - z) / sz));
   // [C110] a round island (arena.water, C106): the deep water boundary (the body is clamped to deepRadius - r) is a wall
-  // too - no-op on every map without water
+  // too - no-op on every map without water. [C134] the irregular edge: barriers.js islandRayLimit (the same edge function
+  // as the simulation's clampToIsland; the circle without deepShape exactly as before)
   const w = sim.world.arena.water;
-  if (w) {
-    const wl = w.deepRadius - r;
-    const a = sx * sx + sz * sz;
-    if (a > EPS) {
-      const b = x * sx + z * sz;              // half the linear term of |p + s t|^2 = wl^2
-      const c = x * x + z * z - wl * wl;
-      if (c >= 0) { if (b >= 0) t = 0; }     // on / beyond the boundary: only inwards is free
-      else t = Math.min(t, Math.max(0, (-b + Math.sqrt(b * b - a * c)) / a));
-    }
+  if (w && len > EPS) {
+    const lim = islandRayLimit(w, x, z, dx, dz, r, len * t) / len;
+    if (lim < t) t = lim;
   }
   return t * len;
 }
@@ -100,9 +101,15 @@ export function detourPoint(sim, x, z, gx, gz, r, margin, radiusShare, out) {
   const inner = r * radiusShare;
   const dx = gx - x, dz = gz - z;
   let hitBox = null, hitT = 2;
-  for (let i = 0; i < obs.length; i++) {
-    const t = segmentHitsBox(x, z, dx, dz, obs[i], inner);
-    if (t >= 0 && t < hitT) { hitT = t; hitBox = obs[i]; }
+  // [C138 QA] grid gather round the segment; ids ascending = the old order (equal t: the lower index wins as before)
+  const grid = sim.world.arena.obstacleGrid;
+  const n = grid ? gatherSegment(grid, x, z, gx, gz, inner) : 0;
+  const from = grid ? grid.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? grid.found[j] : from + j - n];
+    const t = segmentHitsBox(x, z, dx, dz, o, inner);
+    if (t >= 0 && t < hitT) { hitT = t; hitBox = o; }
   }
   if (!hitBox) return false;
   const g = r + margin;
@@ -120,8 +127,12 @@ export function detourPoint(sim, x, z, gx, gz, r, margin, radiusShare, out) {
 /** Circle (x, z, r) clear of every obstacle */
 function clearOfObstacles(sim, x, z, r) {
   const obs = sim.world.arena.obstacles;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  const g = sim.world.arena.obstacleGrid;   // [C138 QA] only the boxes near the circle (findCover calls this per box)
+  const n = g ? gatherStatic(g, x - r, z - r, x + r, z + r) : 0;
+  const from = g ? g.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? g.found[j] : from + j - n];
     const cx = x < o.minX ? o.minX : x > o.maxX ? o.maxX : x;
     const cz = z < o.minZ ? o.minZ : z > o.maxZ ? o.maxZ : z;
     const dx = x - cx, dz = z - cz;

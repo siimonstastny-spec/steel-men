@@ -12,7 +12,7 @@ import {
 } from './PointDefenseProc.js';
 import { createSharedCache } from './ProcModules.js';
 
-/** Launch socket names (data: structures.aaTurret.launchSockets), one per barrel */
+/** Launch socket names (data: structures.turretAntiAir.launchSockets), one per barrel */
 export const AA_SOCKETS = ['socket_launch_1', 'socket_launch_2', 'socket_launch_3', 'socket_launch_4'];
 
 /** Ammo boxes on the turret head (model units; "Share" = share of the head size) */

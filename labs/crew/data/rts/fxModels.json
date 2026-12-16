@@ -68,7 +68,7 @@
     "ionPulseGun":       { "family": "Bolt" },
     "jetBlaster":        { "family": "Bolt", "color": "#8cc4ff" },
     "photonLauncher":    { "family": "Photon" },
-    "railGun":           { "family": "Rail", "fallbackSize": 1.0 },
+    "turretRail":           { "family": "Rail", "fallbackSize": 1.0 },
     "laserDisc":         { "family": "Disc" },
     "legLaser":          { "family": "Laser" },
     "sniperLaser":       { "family": "Laser" },

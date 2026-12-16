@@ -356,7 +356,7 @@ export class AiPlayer {
       // v4 (docs/notes/ai-v4.md): economy trap
       econBlock: this.bb.econ?.block ?? '-',             // what keeps the economy back ('-' = nothing)
       econHold: Math.round(this.economy?.holdSeconds ?? 0), // s spent in the hold (no robots / crews / bay repairs)
-      buildWait: this.#buildWaitText(),                  // what the next building waits for, e.g. "vehicleFactory: money ore 120/250 (14 s)"
+      buildWait: this.#buildWaitText(),                  // what the next building waits for, e.g. "factoryVehicle: money ore 120/250 (14 s)"
       refused: this.construction?.refusedCount ?? 0,     // placements the game refused (log: "build X refused: …")
       econRes: this.#costText(this.bb.econReserve),      // economy reserve also high-priority spending respects
       // v5: attack decisions
@@ -392,7 +392,7 @@ export class AiPlayer {
     };
   }
 
-  /** v4: "vehicleFactory: money ore 120/250 (14 s)" or '-' */
+  /** v4: "factoryVehicle: money ore 120/250 (14 s)" or '-' */
   #buildWaitText() {
     const w = this.construction?.waiting;
     if (!w) return '-';

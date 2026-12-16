@@ -1,5 +1,6 @@
 // STEEL MEN: Crew - rest pose of glTF nodes (block C57). The clips of the RTS skeleton are bound to the parts by the rest
-// positions of their nodes (src/anim/AnimLibrary.js), so every loaded GLB marks its nodes once at load time - as RTS
+// positions of their nodes ([C121] no longer: the MechRig animator finds the V2 joint groups by name; the marks stay for
+// resetToRest and the dev pages), so every loaded GLB marks its nodes once at load time - as RTS
 // src/core/AssetLoader.js markNodes(). userData is copied by Object3D.clone(), so every mech copy carries the marks.
 // Load time only (allocates), never per frame.
 

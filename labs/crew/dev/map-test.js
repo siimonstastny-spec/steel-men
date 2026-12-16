@@ -5,7 +5,8 @@
 // Open dev/map-test.html through the local server (?arena=<id>, default district7); it prints "ALL OK" or the errors.
 // When the obstacles do not match the pieces, the page prints the regenerated `obstacles` array to paste into the arena.
 import * as THREE from 'three';
-import { MAP_PATHS, MAP_PLANETS, MAP_SETTINGS, MAP_TEST, MECH_SHAPE, MODEL_ROOT_URL } from '../src/config.js';
+import { MAP_PATHS, MAP_PLANETS, MAP_SETTINGS, MAP_SIDES, MAP_TEST, MECH_SHAPE, MODEL_ROOT_URL } from '../src/config.js';
+import { resolveMapSides, scaledPlacementBounds, validateMapSides } from '../src/view/assets/mapSides.js';   // [C129]
 import { ModelLibrary } from '../src/view/assets/ModelLibrary.js';
 import { piecesToLoad, edgePlacements } from '../src/view/assets/MapPieceWorld.js';
 import {
@@ -211,7 +212,9 @@ function measuredBounds(model) {
 }
 
 async function checkModels(arena, catalog) {
-  const placements = [...(arena.pieces ?? []), ...edgePlacements(catalog, arena, 0), ...(arena.backdrop ?? [])];
+  // [C129] faction sides: the models of every faction pair (slots, edge, backdrop resolved)
+  const views = arena.sides ? sidedArenas(arena, catalog).map((v) => v.arena) : [arena];
+  const placements = views.flatMap((v) => [...(v.pieces ?? []), ...edgePlacements(catalog, v, 0), ...(v.backdrop ?? [])]);
   const needed = piecesToLoad(catalog, placements);
   const library = new ModelLibrary();
   try {
@@ -247,8 +250,16 @@ async function run() {
     check(!envErrors.length, `setting "${arena.setting}" is known (MAP_SETTINGS)`, list(envErrors));
   }
 
-  const cultures = validateMapCultures(arena, catalog, MAP_PLANETS);
-  check(!cultures.length, 'one planet, cultures only by districts', list(cultures));
+  if (arena.sides) {
+    // [C129] faction sides (e.g. ?arena=steelfront1): every pair of factions resolves, pieces of the halves' planets only
+    const sides = validateMapSides(arena, catalog, MAP_PLANETS, MAP_SETTINGS, MAP_SIDES);
+    const n = Object.keys(catalog.factionPlanets ?? {}).length;
+    check(!sides.errors.length, `faction sides: ${n} x ${n} faction pairs resolve, each half in its planet's cultures`, list(sides.errors));
+    if (sides.warnings.length) info(`faction sides: ${list(sides.warnings, 20)}`);
+  } else {
+    const cultures = validateMapCultures(arena, catalog, MAP_PLANETS);
+    check(!cultures.length, 'one planet, cultures only by districts', list(cultures));
+  }
 
   // [C53] bunker: the grid covers the square and is point-symmetric; rock, edge walls and ceiling share one height
   if (arena.grid || arena.ceiling) {
@@ -269,8 +280,65 @@ async function run() {
   }
 
   checkLayout(arena, catalog);
+  if (arena.slots) checkSlots(arena, catalog);   // [C129]
   if (arena.shape === 'circle') checkIsland(arena, catalog);   // [C106]
   await checkModels(arena, catalog);
+}
+
+/** [C129] Every faction pair's resolved view arena (faction sides), [{ label, arena }]; a map without sides: [] */
+function sidedArenas(arena, catalog) {
+  if (!arena.sides) return [];
+  const facs = Object.keys(catalog.factionPlanets ?? {});
+  const out = [];
+  for (const a of facs) {
+    for (const b of facs) {
+      try {
+        out.push({ label: `${a} / ${b}`, arena: resolveMapSides({ arena, catalog, planets: MAP_PLANETS, settings: MAP_SETTINGS, factions: [a, b], team: 0, cfg: MAP_SIDES }).arena });
+      } catch { /* validateMapSides reported it */ }
+    }
+  }
+  return out;
+}
+
+/**
+ * [C129] Slots with a role (faction sides): inside the square, no overlap between slots of different wall runs (the
+ * boxes of one `group` overlap on purpose: stairs), passages between them wide enough or sealed, and for every faction
+ * pair the models fitted into the slots stay inside their box (bounds tolerance) and reach its height.
+ */
+function checkSlots(arena, catalog) {
+  const half = arena.size / 2;
+  const slots = arena.slots.map((s) => ({ s, b: obstacleBox(s) }));
+  const outside = slots.filter(({ b }) => b.minX < -half || b.maxX > half || b.minZ < -half || b.maxZ > half).map(({ s }) => `(${s.x}, ${s.z})`);
+  check(!outside.length, `slots inside the square (${slots.length})`, list(outside));
+  const overlaps = [], tight = [];
+  let minGap = Infinity;
+  for (let i = 0; i < slots.length; i++) {
+    for (let j = i + 1; j < slots.length; j++) {
+      const a = slots[i], b = slots[j];
+      if (a.s.group && a.s.group === b.s.group) continue;
+      if (boxOverlap(a.b, b.b) > OVERLAP_EPS) { overlaps.push(`(${a.s.x}, ${a.s.z}) / (${b.s.x}, ${b.s.z})`); continue; }
+      const g = boxGap(a.b, b.b);
+      minGap = Math.min(minGap, g);
+      if (narrow(g)) tight.push(`(${a.s.x}, ${a.s.z}) / (${b.s.x}, ${b.s.z}) ${g.toFixed(2)} m`);
+    }
+  }
+  check(!overlaps.length, 'slots of different wall runs / free blocks do not overlap', list(overlaps));
+  check(!tight.length, `passages between slots >= ${MAP_TEST.passageMin} m (or sealed)`, tight.length ? list(tight) : `narrowest ${minGap.toFixed(2)} m`);
+  // the fitted models: inside the slot box (+ tolerance) and up to its height
+  const tol = MAP_TEST.boundsTolerance;
+  const bad = [];
+  for (const { label, arena: view } of sidedArenas(arena, catalog)) {
+    for (const p of view.pieces.slice((arena.pieces ?? []).length)) {
+      const b = scaledPlacementBounds(catalog, p);
+      const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+      // overlapping stair boxes: the model may sit in any slot whose box holds its centre
+      const homes = slots.filter(({ b: s }) => cx >= s.minX - tol && cx <= s.maxX + tol && cz >= s.minZ - tol && cz <= s.maxZ + tol);
+      const fits = homes.some((home) => b.minX >= home.b.minX - tol && b.maxX <= home.b.maxX + tol && b.minZ >= home.b.minZ - tol
+        && b.maxZ <= home.b.maxZ + tol && Math.abs(b.h - home.s.h) <= tol);
+      if (!fits) bad.push(`${label} ${p.piece} (${cx.toFixed(1)}, ${cz.toFixed(1)}) h ${b.h.toFixed(1)}${homes.length ? '' : ' outside every slot'}`);
+    }
+  }
+  check(!bad.length, `models fitted into the slots stay in their box and reach its height (±${tol} m, every faction pair)`, list(bad));
 }
 
 /**

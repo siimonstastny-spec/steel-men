@@ -4,9 +4,9 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1600, "energy": 350 },
-      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
-                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
-                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
+      "place": [ { "base": "start", "structures": ["centerCommand", "panelSolar", "factoryVehicle"] },
+                 { "unit": "vehicle:truckBuilder", "n": 1, "at": "start" },
+                 { "unit": "vehicle:tankLaserLight", "n": 6, "at": "start" } ] },
     { "id": "inspection", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "waves" },
       "place": [ { "entity": "objective", "marker": "m:t1", "tag": "velin" } ] } ],
@@ -14,7 +14,7 @@
     { "id": "waves", "kind": "main", "textKey": "mission.TEST_A.obj.waves", "count": 2, "start": "active" },
     { "id": "velin", "kind": "main", "textKey": "mission.TEST_A.obj.velin", "marker": "m:t1", "start": "active" } ],
   "waves": {
-    "small": { "side": "inspection", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 2 } ],
+    "small": { "side": "inspection", "at": ["m:a1"], "units": [ { "unit": "vehicle:tankCannon", "n": 2 } ],
                "order": { "type": "attackMove", "to": "start:1" } } },
   "timers": [ { "id": "nextWave", "seconds": 40, "lever": "waveInterval", "visible": true, "labelKey": "mission.TEST_A.timer.wave" } ],
   "triggers": [

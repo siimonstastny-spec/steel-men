@@ -19,11 +19,11 @@
       "textKey": "tutorial.m04.tower",
       "explainKey": "tutorial.m04.tower.explain",
       "waitTextKey": "tutorial.m04.tower.wait",
-      "wait": { "type": "structures", "of": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"], "complete": false },
-      "done": { "any": [ { "type": "structures", "of": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"] }, { "type": "objective", "id": "towers", "state": "done" } ] },
+      "wait": { "type": "structures", "of": ["turretAntiLand", "turretWallGun", "turretWallLaser"], "complete": false },
+      "done": { "any": [ { "type": "structures", "of": ["turretAntiLand", "turretWallGun", "turretWallLaser"] }, { "type": "objective", "id": "towers", "state": "done" } ] },
       "highlight": {
-        "ui": ["pointDefenseSystem"],
-        "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] },
+        "ui": ["turretAntiLand"],
+        "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] },
         "points": [ { "marker": "m:w1", "towardCentre": 250, "radius": 18 }, { "marker": "m:w2", "towardCentre": 250, "radius": 18 }, { "marker": "m:w3", "towardCentre": 250, "radius": 18 } ]
       },
       "line": { "id": "t1", "speaker": "engineer", "seconds": 3.1 }
@@ -32,9 +32,9 @@
       "id": "towers3",
       "textKey": "tutorial.m04.towers3",
       "variants": { "coopB": "tutorial.m04.towers3.coopB" },
-      "done": { "any": [ { "type": "structures", "of": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret"], "atLeast": 3 }, { "type": "objective", "id": "towers", "state": "done" } ] },
+      "done": { "any": [ { "type": "structures", "of": ["turretAntiLand", "turretWallGun", "turretWallLaser"], "atLeast": 3 }, { "type": "objective", "id": "towers", "state": "done" } ] },
       "highlight": {
-        "ui": ["pointDefenseSystem"],
+        "ui": ["turretAntiLand"],
         "points": [ { "marker": "m:w1", "towardCentre": 250, "radius": 18 }, { "marker": "m:w2", "towardCentre": 250, "radius": 18 }, { "marker": "m:w3", "towardCentre": 250, "radius": 18 } ]
       }
     },
@@ -55,8 +55,8 @@
       "tip": true,
       "textKey": "tutorial.m04.recon",
       "explainKey": "tutorial.m04.recon.explain",
-      "done": { "type": "structures", "of": ["reconTower"], "complete": "any" },
-      "highlight": { "ui": ["reconTower"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "done": { "type": "structures", "of": ["towerRecon"], "complete": "any" },
+      "highlight": { "ui": ["towerRecon"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t3", "speaker": "engineer", "seconds": 3.1 }
     }
   ]

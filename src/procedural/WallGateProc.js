@@ -1,6 +1,6 @@
 // Steel Men – procedural wall gate (roadmap 18, walls; new building `wallGate`, tier 1). A wall piece that sits between two
-// posts like a segment and opens for the owner's units. There is no GLB: for the footprint stats.json can point `model` at
-// the segment GLB (3DStructures{race}/MobileWallWall{race}.glb), like the new anti-air turret does for the point defence.
+// posts like a segment and opens for the owner's units. The footprint comes from stats.json simBody (the old concept
+// segment GLB it used to borrow is removed).
 //   • modelled at the NOMINAL length WALL_SPAN (32 GLB units) and stretched along x by the structure (Walls.js holder.scale.x)
 //     exactly like a segment; the leaf spans the whole length and its ends sit inside the posts, so no span value is needed
 //   • by style.silhouette (GATE_BUILDERS): rounded = sloped panel leaf with hazard stripes and the emblem, angular = heavy

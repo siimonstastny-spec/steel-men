@@ -31,14 +31,15 @@ import { angleDiff, yawOf } from '../sim/math.js';
 import { WORK, WORK_END } from '../sim/structures.js';   // [C76]
 import { TARGET_ACTION, DENY_KEY } from './BuildPreview.js';
 import { UPGRADE_DENY_KEY } from '../game/UpgradeControl.js';   // [C78] upgrade refusal -> defense.upgrade.deny.<key>
+import { UPGRADE_DENY } from '../sim/upgrades.js';              // [C134] the full repair item: NOTHING
 import { EV } from '../sim/events.js';
-import { pinProgress } from '../sim/monsters.js';   // [C109] release bar on the host (a client reads mech.pinShare)
+import { pinProgress, MONSTER_STATE } from '../sim/monsters.js';   // [C109] release bar on the host (a client reads mech.pinShare); [C134] EMERGE
 import { SIG } from '../sim/monsterSig.js';         // [C112] the import-free part
 import { getRenderSettings } from '../core/Graphics.js';   // [C113] reduceFlashes (proposed setting)
 import { WEAPON_KIND } from '../sim/world.js';      // [C109] a melee arm: the "throw it off" hint
 import { twistLimit } from '../sim/mech.js';         // [C109] torso stop marks at the simulation's limit
 import { LOCK } from '../sim/lock.js';
-import { DEFENSE_PHASE, respawnLeft, respawnWaitsForBreak, readyCounts, huntWaveType, huntTier } from '../sim/defense.js';   // [C78] waits for the break, [C79] ready, [C105] wave's monster ([C115] by waves.pick)
+import { DEFENSE_PHASE, respawnLeft, respawnWaitsForBreak, readyCounts, huntTier, huntKilled } from '../sim/defense.js';   // [C78] waits for the break, [C79] ready, [C105] tier, [C134] killed monsters (the wave's type is no longer shown)
 import { PHASE } from '../sim/ArenaSim.js';
 import { el } from './dom.js';
 import { openPortalMask, newlyOpened } from './portalState.js';
@@ -64,6 +65,7 @@ const INK_HALF_W = 17, INK_HALF_H = 13;   // ... a blob's half size in % (arenaS
 const clamp01 = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 // [C78 QA] cost-line keys of an upgrade item besides a price (prices are >= 0)
 const UPG_COST_NONE = -1, UPG_COST_MAX = -2, UPG_COST_FIRST = -3, UPG_COST_BOSS = -4;
+const UPG_COST_NOTHING = -5;   // [C134] the full repair: nothing to repair now
 const _tape = { half: 0, y0: 0, y1: 0 };   // [C79 QA] glassTapeBox result (fitBuild)
 const _slotAcc = { y0: 0, y1: 0, limit: 0 };   // [v48 QA fix] rows of the shown slot boxes (updateBuild -> placeSlot)
 const partRoom = (p) => Math.max(0, p.b - p.t);   // [C79 QA] height of a part of the top band (placeTop)
@@ -525,12 +527,15 @@ export class HudDefense {
     ui.title = title;
     const row = el('div', '', ui.bar);
     row.style.display = 'flex'; row.style.gap = `${bc.gapPx}px`; row.style.justifyContent = 'center';
-    ui.items = this.upgCtl.branches.map((B, i) => {
+    // [C134] Monster Hunter: the full repair is one more item after the branches (UpgradeControl.repairIndex)
+    const labels = this.upgCtl.branches.map((B) => t(`defense.upgrade.branch.${B.id}`));
+    if (this.upgCtl.repairIndex >= 0) labels.push(t('hunter.repair.name'));
+    ui.items = labels.map((label, i) => {
       const item = el('div', '', row);
       const st = item.style;
       st.width = `${bc.itemWidthPx}px`; st.padding = '2px 4px'; st.borderRadius = `${bc.radiusPx}px`;
       st.border = bc.idleBorder; st.whiteSpace = 'normal';
-      const base = `${i + 1} · ${t(`defense.upgrade.branch.${B.id}`)}`;
+      const base = `${i + 1} · ${label}`;
       const name = el('div', '', item, base);
       name.style.fontWeight = 'bold';
       const level = el('div', '', item, '');
@@ -568,6 +573,7 @@ export class HudDefense {
       const max = ctl.maxLevel;
       for (let i = 0; i < ui.items.length; i++) {
         const it = ui.items[i];
+        if (ctl.isRepair(i)) { this.updateRepairItem(it, i); continue; }   // [C134]
         const lv = ctl.levelOf(i);
         const cap = Math.min(unlocked, max);
         if (lv !== it.shownLevel || cap !== it.shownOpen) {
@@ -609,6 +615,32 @@ export class HudDefense {
       if (n.key) this.showBanner(t(n.key, n.params), '');
     }
     return open;
+  }
+
+  /**
+   * [C134] The full repair item of the upgrade tab (Monster Hunter): "everything to max" instead of a level, its fixed price
+   * or "nothing to repair"; selection border and dimming as the branches. DOM only on change.
+   */
+  updateRepairItem(it, i) {
+    const ctl = this.upgCtl;
+    const bc = this.buildCfg;
+    const t = this.t;
+    if (it.shownLevel !== 0) {
+      it.shownLevel = 0; it.shownOpen = 0; it.repair = true;
+      it.level.textContent = t('hunter.repair.level');
+      if (this.upgCompact) this.upgName(it);
+    }
+    const deny = ctl.denyOf(i);
+    const cost = deny === UPGRADE_DENY.NOTHING ? UPG_COST_NOTHING : ctl.costOf(i);
+    if (cost !== it.shownCost) {
+      it.shownCost = cost;
+      it.cost.textContent = cost === UPG_COST_NOTHING ? t('defense.upgrade.deny.nothing') : t('defense.build.cost', { n: cost });
+      this.slotDirty = true;
+    }
+    const sel = i === ctl.branch;
+    if (sel !== it.shownSel) { it.shownSel = sel; it.item.style.border = sel ? bc.selectedBorder : bc.idleBorder; }
+    const off = deny !== 0;
+    if (off !== it.shownOff) { it.shownOff = off; it.item.style.opacity = off ? String(bc.disabledOpacity) : '1'; }
   }
 
   /** [C76] Key labels for the build hints ({ menu, rotate, repair, demolish }; '' = touch / unbound) */
@@ -915,7 +947,8 @@ export class HudDefense {
 
   /** [C78 QA] Item name: "1 · Damage", compact "1 · Damage 2/4" (on change only) */
   upgName(it) {
-    it.name.textContent = this.upgCompact ? `${it.base} ${it.shownLevel}/${it.shownOpen}` : it.base;
+    // [C134] the full repair has no level: its name alone
+    it.name.textContent = this.upgCompact && !it.repair ? `${it.base} ${it.shownLevel}/${it.shownOpen}` : it.base;
   }
 
   /** [C76] "+N" popup (n > 0) */
@@ -1225,7 +1258,8 @@ export class HudDefense {
       f.secs = secs;
       const spm = f.cfg.secondsPerMinute;
       const ss = secs % spm;
-      f.time.textContent = t('defense.first.in', { time: `${Math.floor(secs / spm)}:${ss < 10 ? '0' : ''}${ss}` });
+      // [C134 QA] Monster Hunter: "First encounter in" (no "wave")
+      f.time.textContent = t(this.hunter ? 'hunter.first.in' : 'defense.first.in', { time: `${Math.floor(secs / spm)}:${ss < 10 ? '0' : ''}${ss}` });
     }
     // 0 = offer 'ready' (key / tap), 1 = own ready, waiting for the others, 2 = everyone ready (short countdown)
     const state = rc.shortened ? 2 : rc.own ? 1 : 0;
@@ -1377,18 +1411,18 @@ export class HudDefense {
     if (e.type === EV.MECH_PINNED || e.type === EV.MECH_RELEASED) this.onPinEvent(e);   // [C109]
     switch (e.type) {
       case EV.WAVE_START:
-        if (this.hunter) {   // [C105] "Wave N - <monster>" + its size class (tier) when it grew
+        if (this.hunter) {   // [C105] + its size class (tier) when it grew
+          // [C134] "Monster approaching" - no number, no name (user 2026-12-15: "dopředu nebudeme psát, které to je")
           const def = this.sim.world.defense;
           const tier = huntTier(def, e.a);
-          this.showBanner(t('hunter.wave', { n: e.a, name: this.bossNames[huntWaveType(this.sim, e.a)] ?? '' }),   // [C115]
-            tier > 0 ? t('hunter.tier', { n: tier + 1 }) : '');
+          this.showBanner(t('hunter.approaching'), tier > 0 ? t('hunter.tier', { n: tier + 1 }) : '');
         } else this.showBanner(t('defense.wave', { n: e.a }), e.c > 0 ? t('defense.boss') : '');
         break;
       case EV.BOSS_SPAWN:
         this.showBanner(t('defense.bossBanner', { name: this.bossNames[e.b] ?? '' }), '');
         break;
-      case EV.WAVE_CLEARED:
-        this.showBanner(t('defense.waveCleared', { n: e.a }), '');
+      case EV.WAVE_CLEARED:   // [C134] Monster Hunter: "Monster down" (no wave number)
+        this.showBanner(this.hunter ? t('hunter.down') : t('defense.waveCleared', { n: e.a }), '');
         break;
       case EV.CORE_HIT:
         if (this.clock >= this.warnNext) {
@@ -1432,14 +1466,12 @@ export class HudDefense {
 
     // wave / status: in the break the coming wave and its countdown, while active the monsters left in it
     const breakPhase = d.phase === DEFENSE_PHASE.BREAK && sim.core?.alive !== false;
-    const wave = breakPhase ? d.wave + 1 : d.wave;
+    // [C134] Monster Hunter: "Killed monsters: X" (huntKilled: waves cleared) instead of "Wave N - <monster>" (user
+    // 2026-12-15: "na hud bude jen 'killed monster X'"); the key is the count (a number: no string per frame)
+    const wave = this.hunter ? huntKilled(d) : breakPhase ? d.wave + 1 : d.wave;
     if (wave !== v.wave) {
       v.wave = wave;
-      // [C105] Monster Hunter: "Wave N - <monster>" (a network client has no hunt state: [C115] huntWaveType computes the
-      // wave's type from the round seed and data waves.pick, as the host - the coming one too, in the break)
-      this.waveEl.textContent = this.hunter
-        ? t('hunter.wave', { n: wave, name: this.bossNames[huntWaveType(sim, wave)] ?? '' })
-        : t('defense.wave', { n: wave });
+      this.waveEl.textContent = this.hunter ? t('hunter.killed', { n: wave }) : t('defense.wave', { n: wave });
     }
     // status key: -1 - seconds of the break, else the monsters left (a number: no string per frame)
     // [C105] Monster Hunter: no count while the hunt runs (its HP bar says it), 0 = empty line
@@ -1447,7 +1479,8 @@ export class HudDefense {
     const status = breakPhase ? -1 - Math.ceil(d.timer) : leftInWave;
     if (status !== v.status) {
       v.status = status;
-      this.statusEl.textContent = breakPhase ? t('defense.waveIn', { s: Math.ceil(d.timer) })
+      // [C134] Monster Hunter: "Another encounter ETA X s" instead of "Next wave in X s"
+      this.statusEl.textContent = breakPhase ? t(this.hunter ? 'hunter.encounterIn' : 'defense.waveIn', { s: Math.ceil(d.timer) })
         : (this.hunter ? '' : t('defense.alive', { n: leftInWave }));
     }
 
@@ -1470,11 +1503,13 @@ export class HudDefense {
     // boss bar: the living boss with the most HP
     let boss = -1, bossShare = 0;
     if (this.hunter) {   // [C105] the living monster with the most HP (one per wave; a dying one of the last wave never)
+      // [C134 QA] not while it is still coming (rising out of the sea, EMERGE): its name only once it is on the map
+      // (user 2026-12-15: "dopředu nebudeme psát, které to je")
       const list = sim.monsters.list;
       let best = -1;
       for (let i = 0; i < list.length; i++) {
         const m = list[i];
-        if (!m.alive || m.maxHp <= best) continue;
+        if (!m.alive || m.state === MONSTER_STATE.EMERGE || m.maxHp <= best) continue;
         best = m.maxHp; boss = m.type; bossShare = m.hp / m.maxHp;
       }
     } else if (d.bossAlive > 0) {

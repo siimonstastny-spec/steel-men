@@ -116,7 +116,8 @@ export const EV = Object.freeze({
                         // index (-1 = a monster), u = monster id (b = MONSTER; u32 on the wire)   x, y, z = contact point
   CLOAK: 80,            // a = mech, b = 1 on / 0 off, c = CLOAK_END reason when off (0 time, 1 attack, 2 destroyed, 3
                         // round reset)                                                     x, y, z = mech
-  // [C95] campaign ground vehicles (src/sim/vehicles.js; campaign = single player, never on the network)
+  // [C95] campaign ground vehicles (src/sim/vehicles.js; campaign = single player). [C124] also the Steelfront wave units
+  // (vehicles.js pool; on the network since protocol v31 - the generic event layout, d = shooter mech i8)
   VEHICLE_FIRE: 81,     // a = vehicle, b = weapon index, c = 1 missile                       x, y, z = muzzle
   VEHICLE_HIT: 82,      // a = vehicle, b = zone (0 hull, 1 turret), c = damage taken, d = shooter mech (-1 vehicle / none)  x, y, z = point
   VEHICLE_DESTROYED: 83, // a = vehicle, d = shooter mech (-1 vehicle / none)                 x, y, z = vehicle centre
@@ -157,6 +158,36 @@ export const EV = Object.freeze({
   //   flyer slot, v = the mech hit), BEAM_ON / BEAM_OFF (v = length m), ROAR (c = mechs hit), FLASH (c = mechs blinded),
   //   BURN (d = mech: a lava pool's burn tick). Their damage comes as MONSTER_ATTACK / HIT_MECH / MONSTER_BLOCKED.
   MONSTER_FX: 92,       // a = monster slot, b = RFX, c / d / v as above            x, y, z = where (muzzle, zone, mech)
+  // [C123] Steelfront (src/sim/steelfront.js; "structure" = index into sim.steelfront.list = world.steelfront.structures,
+  // "kind" = SF_KIND 0 tower / 1 generator / 2 main building). SHOT_SPENT only while sim.projectiles.spentEvents (Steelfront).
+  SHOT_SPENT: 93,       // a = projectile kind (WEAPON_KIND), b = team, c = vertical speed (m/s), d = owner (-1 structure /
+                        // turret), u, v = horizontal velocity (x, z m/s) - a projectile reached its range and falls without
+                        // damage (the view drops it to the ground)                          x, y, z = where it ended
+  SF_HIT: 94,           // a = structure, b = kind, c = damage, d = shooter mech, u = HP left (rounded down)  x, y, z = point
+  SF_DESTROYED: 95,     // a = structure, b = team, c = kind, d = mech that dealt the last hit (-1 none)  x, y, z = centre
+  SF_PROTECTED: 96,     // a = structure (a main building whose generators all stand: the hit did nothing), d = shooter  x, y, z = point
+  SF_CORE_EXPOSED: 97,  // a = team whose main building can be damaged now (its first generator fell), b = that main building
+  SF_FIRE: 98,          // a = structure (tower), b = target mech (-1 = another body, block C124), c = range m  x, y, z = muzzle
+  MONEY: 99,            // a = mech, b = MONEY_REASON (steelfront.js), c = amount added, d = victim / structure (-1 none)  x, y, z = where; u = KILL kind + 1 that paid (0 = unknown) [C127]
+                        // [C124] d = -1 for a wave unit's kill (its pool index would not fit the wire's i8)
+  // [C124] Steelfront tank waves (src/sim/vehicles.js stepWaves)
+  SF_WAVE: 100,         // a = wave number (1 = the first of the round), c = s until the next one (waves.interval)
+  // [C126] Steelfront assembly (src/sim/steelfrontShop.js; slot = SHOP_SLOTS index, item = index into the team's offer)
+  SF_SHOP: 101,         // a = mech, b = slot, c = money paid (0 = an owned part again), d = item  x, y, z = mech
+  SF_FITTED: 102,       // a = mech, b = slot, d = item (the part is mounted: the mech has its new definition)  x, y, z = mech
+  SF_SHOP_DENIED: 103,  // a = mech, b = SHOP_DENY reason, c = slot, d = item  x, y, z = mech
+  SF_ZONE: 104,         // a = zone, b = owner mech (-1 = the zone is free again), c = the zone's team  x, y, z = zone centre
+  // [C125] Steelfront jungle (src/sim/steelfrontJungle.js; "place" = index into sim.jungle.camps = arena steelfront.jungle,
+  // tier = boss tier 1 / 2). The monsters' own events (spawn, hits, attacks, death) stay MONSTER_* / HIT_MONSTER.
+  SF_CAMP_CLEARED: 105, // a = place, b = team of the last killer (-1 none), c = s until it comes back, d = last killer  x, y, z = camp
+  SF_CAMP_SPAWN: 106,   // a = place, b = JUNGLE_KIND (0 camp), c = monsters  x, y, z = camp (back after its respawn; not at round start)
+  SF_BOSS_KILLED: 107,  // a = place, b = killing team (-1 none), c = s until it comes back, d = last killer  x, y, z = den
+  SF_BOSS_SPAWN: 108,   // a = place, b = boss tier, c = 1, d = -1  x, y, z = den (back after its respawn; not at round start)
+  SF_BOSS_FIGHT: 109,   // a = place, b = team of the mech it fights, c = boss HP left (rounded up), d = that mech  x, y, z = boss
+                        // (at most every bosses.<tier>.noticeSeconds per boss: the HUD warning C127 / bots C130)
+  // [C134] Monster Hunter full repair (src/sim/upgrades.js buyRepair; refused = UPGRADE_DENIED, c = UPGRADE_REPAIR_OP - 1).
+  // 110 (not 105): C135 runs at the same time and may take the next numbers
+  HUNT_REPAIR: 110,     // a = mech, v = points paid  x, y, z = mech
 });
 
 /**

@@ -10,8 +10,8 @@ export const PROFILE = {
   storageKey: `${STORAGE_PREFIX}profile`,
   // 2 = [C90]: the old missions and the player tier are gone (pilot.progress.missions / .tier are dropped when a profile or a
   // transfer code of version 1 is read; achievements of the removed missions are dropped too, ACHIEVEMENT_REMOVED_IDS).
-  // 3 = [FN1]: faction ids are planet ids (earth, mars, venus, mercury), not the letters X / Y / Z / W; an older profile,
-  // transfer code or backup is converted by normalizeFactionId (src/core/FactionIds.js) in the cleaners of Profile.js.
+  // 3 = [FN1]: faction ids are planet ids (earth, mars, venus, mercury). [C133] the old faction keys of an older profile,
+  // transfer code or backup are no longer converted (RTS FN3b, user: old profiles need not load): an unknown faction (Profile.js).
   // A transfer code of a newer version than this is refused (ProfileTransfer.js), an older one is migrated on import.
   version: 3,
 };
@@ -31,6 +31,7 @@ export const PROFILE_TRANSFER = Object.freeze({
   compression: 'deflate-raw',                               // CompressionStream format
   checksumHexLength: 8,                                     // CRC32 as 8 lowercase hex digits
   // [C33] achievements of the device travel too; [C91] the mercenary campaign (= CAMPAIGN_SAVE.profileKey of config/campaign.js)
+  // [C136] the mech paint travels with the pilots (pilot.paint); a code of the first C136 version with data.paint is still read
   keys: Object.freeze(['pilots', 'cosmetics', 'achievements', 'campaign']),
   backupKey: `${STORAGE_PREFIX}profileBackup`,              // the profile before the last import (restoreProfileBackup)
   maxInputLength: 120_000,                                  // longer pasted text is refused without decoding (tooLong)

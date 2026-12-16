@@ -112,7 +112,7 @@ async function play(session) {
       renderer,
       settings: {
         ...getSettings(), controls: getControls(),                // the whole settings object; controls complete and clamped
-        arenaMode: session?.arenaMode ?? setup.mode,              // 'duel' | 'targets'
+        arenaMode: session?.arenaMode ?? setup.mode,              // mode id from balance.modes ('duel', 'defense', 'hunter', 'practice' …)
         arenaOptions: session?.arenaOptions ?? { enemies: setup.enemies, difficulty: setup.difficulty },   // [C6] + loadout
       },
       keybindings: resolveKeybindings(),                          // { action: string[] }

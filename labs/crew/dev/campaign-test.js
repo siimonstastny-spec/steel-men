@@ -128,7 +128,7 @@ async function main() {
   broken.missions[3].arena = 'no_such_arena';
   broken.missions[5].client = 'nobody';
   broken.missions[4].choice.options[0].effects[0].delay = 3;   // 3 + 2 missions = 5 ahead
-  broken.missions[6].mech.armL = 'SprintLegs.legs';            // a legs part in an arm slot
+  broken.missions[6].mech.armL = 'Sprint.legs';            // a legs part in an arm slot
   broken.missions.push({ id: 'x1', chapter: 'no_chapter', arena: 'duel' });
   broken.characters.push({ id: 'bad face', portrait: null });
   let bd = null;

@@ -1,5 +1,5 @@
-// Steel Men – procedural solar panel (roadmap 18, phase B). A drop-in alternative to
-// models/3DStructures{race}/SolarPanel{race}_Anim.glb built in code from the style modules (ProcModules.js):
+// Steel Men – procedural solar panel (roadmap 18, phase B). Replaced the old concept
+// solar panel GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js):
 //   • same layout as the GLB (mast at the origin, panel pivot at y = 11.5, rest-pose panel inside ±6.74 × −7.0…6.89)
 //   • light: one merged static mesh per style (plinth, mast, inverter with a vent unit, beacons) + emblem decals
 //     (1 draw call) + the panel (1 draw call, turns and tilts) + 1–3 glow layers; no per-instance geometry

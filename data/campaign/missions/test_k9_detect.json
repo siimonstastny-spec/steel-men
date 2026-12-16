@@ -4,11 +4,11 @@
   "sides": [
     { "id": "player", "race": "earth", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 0, "energy": 0 },
-      "place": [ { "unit": "vehicle:gunTank", "n": 2, "at": "start", "tag": "home" } ] },
+      "place": [ { "unit": "vehicle:tankCannon", "n": 2, "at": "start", "tag": "home" } ] },
     { "id": "watch", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "mercury", "alliance": 1,
       "ai": { "mode": "script" },
       "resources": { "ore": 0, "energy": 0 },
-      "place": [ { "unit": "structure:pointDefenseSystem", "n": 1, "at": "m:q1", "tag": "tower" } ] } ],
+      "place": [ { "unit": "structure:turretAntiLand", "n": 1, "at": "m:q1", "tag": "tower" } ] } ],
   "objectives": [
     { "id": "detect", "kind": "main", "textKey": "mission.TEST_K9_DETECT.obj.detect", "marker": "m:q1", "start": "active" } ],
   "triggers": [
@@ -18,7 +18,7 @@
       "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
     { "id": "spawn", "when": { "type": "time", "atLeast": 6 },
       "do": [ { "type": "flag", "id": "spawned", "set": true },
-              { "type": "spawn", "side": "player", "units": [ { "unit": "vehicle:gunTank", "n": 1 } ], "at": "m:q1", "tag": "probe" } ] },
+              { "type": "spawn", "side": "player", "units": [ { "unit": "vehicle:tankCannon", "n": 1 } ], "at": "m:q1", "tag": "probe" } ] },
     { "id": "tooFast", "when": { "all": [ { "type": "detected", "by": "watch", "seconds": 2 }, { "not": { "type": "time", "atLeast": 7.6 } } ] },
       "do": [ { "type": "defeat", "reason": "objectiveLost" } ] },
     { "id": "alarmOk", "when": { "type": "detected", "by": "watch", "seconds": 2 },

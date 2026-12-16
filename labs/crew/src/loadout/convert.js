@@ -4,7 +4,7 @@
 // (network lobby, block C7: send the loadouts, every side builds the same patch).
 //
 //   const patch = buildBalancePatch(catalog, [{ id: 'crew_player', loadout }, { id: 'crew_enemy_m1_0', loadout: enemy }]);
-//   // -> { mechs: { crew_player: {...} }, weapons: { w_RocketArm: {...} } }       (JSON-safe)
+//   // -> { mechs: { crew_player: {...} }, weapons: { w_RocketVolley: {...} } }       (JSON-safe)
 //   const balance2 = mergeBalancePatch(balance, patch);
 //   resolveMatch(balance2, 'duel', { playerMech: 'crew_player', enemyMechs: ['crew_enemy_m1_0'] });
 import { LOADOUT_IDS } from '../config/loadout.js';
@@ -74,7 +74,7 @@ export function loadoutToMech(catalog, loadout) {
       return a.id;
     });
   }
-  // [C83] hover legs (RTS PhotonJetLegs mobility.strafe): faster side step, reverse walk x reverseSpeedFactor when faster
+  // [C83] hover legs (RTS JetPhoton mobility.strafe): faster side step, reverse walk x reverseSpeedFactor when faster
   // than the base (loadout.js summarize), pivot factor (C84); no strafeSpeedFactor (null) = the base strafeSpeedShare
   if (s.hover) {
     if (s.hover.strafeSpeedFactor != null) mech.strafeSpeedShare = s.hover.strafeSpeedFactor;

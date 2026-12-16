@@ -4,7 +4,7 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
-      "place": [ { "unit": "vehicle:lightLaserHover", "n": 4, "at": "start" } ] },
+      "place": [ { "unit": "vehicle:tankLaserLight", "n": 4, "at": "start" } ] },
     { "id": "dummy", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" },
       "place": [ { "entity": "objective", "marker": "m:t1", "tag": "dummy" } ] } ],

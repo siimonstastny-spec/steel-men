@@ -345,7 +345,110 @@ export function prepareWater(a) {
   }
   const slow = Number.isFinite(w.slow) ? Math.min(1, Math.max(0, w.slow)) : 1;
   const warn = Number.isFinite(w.warnWidth) && w.warnWidth > 0 ? w.warnWidth : 0;
-  return { shoreRadius: shore, deepRadius: deep, warnWidth: warn, slow };
+  const out = { shoreRadius: shore, deepRadius: deep, warnWidth: warn, slow,
+    deepMax: deep, deepExtra: 0, shapeK: null, shapeC: null, shapeS: null, shapeKMax: 0, shapeNorm: 0, rayStep: 0, rayRefine: 0 };
+  prepareDeepShape(a, w.deepShape, out);
+  return out;
+}
+
+// [C134] Irregular deep-water edge (user 2026-12-15: "nebude to kruh, ale někde to bude dál a někde je o kus dál. blíž oproti
+// současnému kruhu to už nebude"). Data water.deepShape = { extra, harmonics: [{ k, c, s }], rayStep, rayRefine }: the edge at
+// the direction angle a (x = cos a, z = sin a, as the water ring of the view) lies at
+//   deepRadius + extra x (1/2 + 1/2 x g(a) / norm),  g(a) = sum of c cos(k a) + s sin(k a),  norm = sum of sqrt(c^2 + s^2)
+// so it is NEVER nearer than deepRadius (|g| <= norm) and at most deepRadius + extra (deepMax). A fixed shape in the data
+// (not from the round seed): the same edge every round, so players can learn it, and host, network client and view need
+// nothing on the wire. cos(k a) / sin(k a) come from the unit direction by complex multiplication: + - x / sqrt only, no trig
+// (engine-independent like the rest of this file). Without deepShape the edge is the circle deepRadius (C106, unchanged).
+
+/** [C134] water.deepShape -> the prepared fields of `out` (harmonics sorted by k); throws on broken data */
+function prepareDeepShape(a, raw, out) {
+  if (!raw) return;
+  const bad = (what) => new Error(`arena "${a.id}": water.deepShape.${what}`);
+  const extra = raw.extra;
+  if (!(Number.isFinite(extra) && extra >= 0)) throw bad('extra must be a number >= 0');
+  if (!(out.deepRadius + extra <= a.size / 2)) throw bad('extra: deepRadius + extra must stay within size / 2');
+  const list = (Array.isArray(raw.harmonics) ? raw.harmonics : []).filter((h) => h && typeof h === 'object');
+  const ks = [], cs = [], ss = [];
+  let norm = 0;
+  for (const h of list.slice().sort((p, q) => p.k - q.k)) {
+    if (!(Number.isInteger(h.k) && h.k >= 1 && Number.isFinite(h.c) && Number.isFinite(h.s))) throw bad('harmonics: { k >= 1 integer, c, s numbers }');
+    ks.push(h.k); cs.push(h.c); ss.push(h.s);
+    norm += Math.sqrt(h.c * h.c + h.s * h.s);
+  }
+  if (!(norm > 0) || !(extra > 0)) return;   // no shape (a circle as before)
+  if (!(Number.isFinite(raw.rayStep) && raw.rayStep > 0)) throw bad('rayStep must be a number > 0');
+  if (!(Number.isInteger(raw.rayRefine) && raw.rayRefine >= 0)) throw bad('rayRefine must be an integer >= 0');
+  out.deepExtra = extra;
+  out.deepMax = out.deepRadius + extra;
+  out.shapeK = Int32Array.from(ks);
+  out.shapeC = Float64Array.from(cs);
+  out.shapeS = Float64Array.from(ss);
+  out.shapeKMax = ks[ks.length - 1];
+  out.shapeNorm = norm;
+  out.rayStep = raw.rayStep;
+  out.rayRefine = raw.rayRefine;
+}
+
+/**
+ * [C134] Distance of the deep-water edge from the centre in the direction of (x, z) (prepared arena.water; the circle
+ * deepRadius without deepShape). (0, 0) counts as the direction +x. Pure, allocation-free, no trig.
+ */
+export function deepRadiusAt(w, x, z) {
+  if (w.shapeK === null) return w.deepRadius;
+  const r = Math.sqrt(x * x + z * z);
+  const ux = r > 0 ? x / r : 1, uz = r > 0 ? z / r : 0;
+  const K = w.shapeK, C = w.shapeC, S = w.shapeS;
+  let ck = 1, sk = 0, n = 0, h = 0, g = 0;   // cos / sin of n x the angle
+  while (n < w.shapeKMax) {
+    const c2 = ck * ux - sk * uz;
+    sk = sk * ux + ck * uz;
+    ck = c2;
+    n++;
+    while (h < K.length && K[h] === n) { g += C[h] * ck + S[h] * sk; h++; }
+  }
+  return w.deepRadius + w.deepExtra * (0.5 + (0.5 * g) / w.shapeNorm);
+}
+
+/**
+ * [C134] How far (m, 0..len) a body of radius r may go from (x, z) along the unit direction (ux, uz) and stay within the
+ * island boundary (deep edge - r). The circle: exact (C110's quadratic). The irregular edge: the exit from the outer circle
+ * (deepMax - r) caps the walk, then samples every rayStep m (only where it is past the inner circle deepRadius - r) and
+ * rayRefine halvings of the first step that leaves. On / beyond the boundary: 0 outwards, len inwards (only inwards is free).
+ * Deterministic (a fixed number of steps for the same input), no allocation. Without water: len.
+ */
+export function islandRayLimit(w, x, z, ux, uz, r, len) {
+  if (!w) return len;
+  const b = x * ux + z * uz;
+  const outer = (w.shapeK === null ? w.deepRadius : w.deepMax) - r;
+  const c = x * x + z * z - outer * outer;
+  if (w.shapeK === null) {
+    if (c >= 0) return b >= 0 ? 0 : len;
+    const t = -b + Math.sqrt(b * b - c);
+    return t < len ? (t > 0 ? t : 0) : len;
+  }
+  const r0 = Math.sqrt(x * x + z * z);
+  if (r0 >= deepRadiusAt(w, x, z) - r) return b >= 0 ? 0 : len;
+  let tMax = c >= 0 ? 0 : -b + Math.sqrt(b * b - c);
+  if (tMax > len) tMax = len;
+  const inner = w.deepRadius - r, inner2 = inner > 0 ? inner * inner : 0;
+  const step = w.rayStep;
+  let prev = 0;
+  for (let t = step; ; t += step) {
+    const tt = t < tMax ? t : tMax;
+    const px = x + ux * tt, pz = z + uz * tt;
+    const d2 = px * px + pz * pz;
+    if (d2 > inner2 && Math.sqrt(d2) > deepRadiusAt(w, px, pz) - r) {
+      let lo = prev, hi = tt;   // lo inside, hi outside
+      for (let k = 0; k < w.rayRefine; k++) {
+        const mid = (lo + hi) * 0.5;
+        const mx = x + ux * mid, mz = z + uz * mid;
+        if (Math.sqrt(mx * mx + mz * mz) > deepRadiusAt(w, mx, mz) - r) hi = mid; else lo = mid;
+      }
+      return lo;
+    }
+    prev = tt;
+    if (tt >= tMax) return tMax;
+  }
 }
 
 /** Distance of (x, z) from the arena centre */
@@ -360,7 +463,7 @@ export function insideWater(arena, x, z) {
 /** Is (x, z) in the deep water (beyond the mechs' boundary) - false on every map without water */
 export function inDeepWater(arena, x, z) {
   const w = arena.water;
-  return !!w && radiusOf(x, z) > w.deepRadius;
+  return !!w && radiusOf(x, z) > deepRadiusAt(w, x, z);   // [C134] the irregular edge (a circle without deepShape)
 }
 
 /** Leg speed share of the water at (x, z): water.slow in the shallows (and beyond), 1 on land / without water */
@@ -377,7 +480,9 @@ export function waterSlowAt(arena, x, z) {
  */
 export function clampToIsland(arena, body, r) {
   const w = arena.water;
-  return !!w && clampToRadius(body, w.deepRadius - r);
+  // [C134] the edge in the body's direction: the edge depends on the direction only, so the push along the radius lands
+  // exactly on it (a star-shaped island)
+  return !!w && clampToRadius(body, deepRadiusAt(w, body.x, body.z) - r);
 }
 
 /** Keeps body.x / z within `limit` m of the arena centre (pushed back along the radius). True when moved. */

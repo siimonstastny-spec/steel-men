@@ -10,47 +10,15 @@
 //
 // Rotations are quarter turns in degrees about Y in the three.js sense (rot 90: local +x -> world -z, local +z -> +x).
 
-/** Allowed piece / member rotations (degrees) */
-export const MAP_ROTATIONS = Object.freeze([0, 90, 180, 270]);
+// [C138 B1] The placement helpers live in the simulation (src/sim/mapShapes.js composes the model collision from the
+// same placements); re-exported here so every view / test import keeps working - one copy, no divergence.
+import { MAP_ROTATIONS, quarterTurns, turnXZ, flattenPiece } from '../../sim/mapShapes.js';
+
+export { MAP_ROTATIONS, quarterTurns, turnXZ, flattenPiece };
 
 const NEUTRAL = 'neutral';
 
-/** Quarter-turn index 0..3 of a rotation in degrees, -1 when it is no quarter turn */
-export function quarterTurns(deg) {
-  const r = ((Math.round(deg ?? 0) % 360) + 360) % 360;
-  return r % 90 === 0 ? r / 90 : -1;
-}
-
-/** (x, z) turned by quarter turns q (three.js Y rotation); writes out = { x, z } */
-export function turnXZ(x, z, q, out) {
-  switch (q & 3) {
-    case 1: out.x = z; out.z = -x; break;
-    case 2: out.x = -x; out.z = -z; break;
-    case 3: out.x = -z; out.z = x; break;
-    default: out.x = x; out.z = z; break;
-  }
-  return out;
-}
-
 const _p = { x: 0, z: 0 };
-
-/**
- * The model pieces (catalog entries with a file) of a piece, flattened through assemblies, each with its transform in
- * the piece's own frame: [{ id, def, dx, dz, dy, q }] (q = quarter turns). Throws on an unknown piece / bad rotation.
- */
-export function flattenPiece(catalog, id, out = [], dx = 0, dz = 0, dy = 0, q = 0, depth = 0) {
-  const def = catalog.pieces?.[id];
-  if (!def) throw new Error(`mapPieces: unknown piece "${id}"`);
-  if (depth > 8) throw new Error(`mapPieces: assembly "${id}" nests too deep`);
-  if (!def.members) { out.push({ id, def, dx, dz, dy, q }); return out; }
-  for (const m of def.members) {
-    const mq = quarterTurns(m.rot ?? 0);
-    if (mq < 0) throw new Error(`mapPieces: "${id}" member "${m.piece}" rot ${m.rot} is no quarter turn`);
-    turnXZ(m.dx ?? 0, m.dz ?? 0, q, _p);
-    flattenPiece(catalog, m.piece, out, dx + _p.x, dz + _p.z, dy + (m.dy ?? 0), (q + mq) & 3, depth + 1);
-  }
-  return out;
-}
 
 /** A local box { x, z, w, d, h } turned by q quarter turns, scaled, moved by (x, z) and raised by dy (top only) */
 function placeBox(b, x, z, q, scale, dy) {
@@ -162,12 +130,17 @@ export function validateGrid(arena) {
 }
 
 /**
- * [C52] Arena obstacles of the whole map: the pieces' boxes, then the rifts (arena `rifts` = low collision boxes
+ * [C52] Arena obstacles of the whole map: the pieces' boxes, then [C129] the slots' boxes, then the rifts (arena `rifts` = low collision boxes
  * { x, z, w, d, h } a mech cannot walk through but shots and the 8 m sight pass over; the ground paints them dark),
  * then [C53] the bunker grid rock (gridRockBoxes)
  */
 export function obstaclesFromArena(catalog, arena, digits = 2) {
   const out = obstaclesFromPieces(catalog, arena.pieces ?? [], digits);
+  // [C129] slots with a role (faction sides, mapSides.js): the slot box itself is the collision, whatever model the
+  // view puts into it (pieces -> slots -> rifts -> grid rock; maps without slots are unchanged)
+  for (const s of arena.slots ?? []) {
+    out.push({ x: round(s.x, digits), z: round(s.z, digits), w: round(s.w, digits), d: round(s.d, digits), h: round(s.h, digits) });
+  }
   for (const r of arena.rifts ?? []) {
     out.push({ x: round(r.x, digits), z: round(r.z, digits), w: round(r.w, digits), d: round(r.d, digits), h: round(r.h, digits) });
   }
@@ -185,7 +158,7 @@ export function checkObstacles(arena, catalog, tol) {
   try { expect = obstaclesFromArena(catalog, arena); } catch (err) { return [err.message]; }
   const got = arena.obstacles ?? [];
   if (expect.length !== got.length) {
-    errors.push(`arena "${arena.id}": ${got.length} obstacles, the pieces, rifts and grid rock have ${expect.length} boxes`);
+    errors.push(`arena "${arena.id}": ${got.length} obstacles, the pieces, slots, rifts and grid rock have ${expect.length} boxes`);
     return errors;
   }
   for (let i = 0; i < expect.length; i++) {

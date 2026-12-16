@@ -30,6 +30,7 @@ import { DEG_TO_RAD, angleDiff, approach, approachAngle, clamp, yawOf } from './
 import { mayTarget } from './sides.js';
 import { hiddenFrom } from './activeAbilities.js';
 import { groundAt } from './barriers.js';
+import { gatherStatic } from './obstacleGrid.js';   // [C138 QA] broadphase of the static obstacles
 
 /** Behaviour of an aircraft (script group `behavior`; distinct from vehicles.js BEHAVIOR 0..3) */
 export const AIR_BEHAVIOR = Object.freeze({ RAID: 10, ORBIT: 11, PATROL: 12 });
@@ -366,8 +367,13 @@ function obstacleFloor(sim, v) {
   const minX = Math.min(v.x, ex) - v.def.radius, maxX = Math.max(v.x, ex) + v.def.radius;
   const minZ = Math.min(v.z, ez) - v.def.radius, maxZ = Math.max(v.z, ez) + v.def.radius;
   let top = 0;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  // [C138 QA] only the static boxes under the way (grid) + the appended ones; the highest top = the full loop's
+  const grid = sim.world.arena.obstacleGrid;
+  const n = grid ? gatherStatic(grid, minX, minZ, maxX, maxZ) : 0;
+  const from = grid ? grid.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? grid.found[j] : from + j - n];
     if (o.maxX < minX || o.minX > maxX || o.maxZ < minZ || o.minZ > maxZ) continue;   // a box test is enough here
     const h = o.maxY;
     if (h > top) top = h;
@@ -563,8 +569,13 @@ const _crashHit = createHit();
 /** Is (x, y, z) inside an obstacle box (a roof the wreck lands on); its top into _top, else -1 */
 function roofUnder(sim, x, y, z) {
   const obs = sim.world.arena.obstacles;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  // [C138 QA] only the static boxes at the point (grid, ids ascending) + the appended ones: the same first match
+  const grid = sim.world.arena.obstacleGrid;
+  const n = grid ? gatherStatic(grid, x, z, x, z) : 0;
+  const from = grid ? grid.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? grid.found[j] : from + j - n];
     if (x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) continue;
     const top = o.maxY;
     if (y <= top) return top;

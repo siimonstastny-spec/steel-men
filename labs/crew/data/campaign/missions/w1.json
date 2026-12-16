@@ -12,16 +12,16 @@
   },
   "groups": [
     { "id": "gate", "side": "enemies", "count": 2, "spawn": "trigger",
-      "mech": { "faction": "earth", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketArm.arm" },
+      "mech": { "faction": "earth", "legs": "Armor.legs", "torso": "Armor.torso", "armL": "Shield.arm", "armR": "RocketVolley.arm" },
       "points": [{ "x": -30, "z": 64, "yawDeg": 180 }, { "x": 30, "z": 64, "yawDeg": 180 }] },
     { "id": "inspection", "side": "enemies", "effect": "enemies", "count": 3, "spawn": "trigger",
-      "mech": { "faction": "earth", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "mech": { "faction": "earth", "legs": "Sprint.legs", "torso": "Armor.torso", "armL": "RocketVolley.arm", "armR": "SwordKatana.arm" },
       "points": [{ "x": -20, "z": -28, "yawDeg": 180 }, { "x": 30, "z": -28, "yawDeg": 180 }, { "x": 10, "z": -36, "yawDeg": 180 }, { "x": -10, "z": -20, "yawDeg": 180 }] },
-    { "id": "scanner", "side": "enemies", "kind": "vehicle", "vehicle": "missileCar", "faction": "earth", "count": 1, "spawn": "trigger",
+    { "id": "scanner", "side": "enemies", "kind": "vehicle", "vehicle": "tankMissileLight", "faction": "earth", "count": 1, "spawn": "trigger",
       "behavior": "guard",
       "points": [{ "x": 20, "z": -70, "yawDeg": 180 }] },
     { "id": "hardSquad", "side": "enemies", "if": "hard", "count": 1, "spawn": "trigger",
-      "mech": { "faction": "earth", "legs": "SprintLegs.legs", "torso": "Armor.torso", "armL": "RocketArm.arm", "armR": "IonKatana.arm" },
+      "mech": { "faction": "earth", "legs": "Sprint.legs", "torso": "Armor.torso", "armL": "RocketVolley.arm", "armR": "SwordKatanaIon.arm" },
       "points": [{ "x": -60, "z": -66, "yawDeg": 180 }] }
   ],
   "objectives": [

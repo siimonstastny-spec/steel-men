@@ -2,7 +2,8 @@
   "_comment": "STEEL MEN: Crew - Monster Hunter mode (block C105, docs/monster-hunter/GUIDE.md): one giant monster per wave rises from the water and hunts the mechs. Loaded instead of data/defense.json when match.hunter (balance.json modes.hunter.hunter = true), as balance.defense, and prepared by the same src/sim/defenseWorld.js: SAME SCHEMA as data/defense.json, a missing section = that feature off. There is deliberately no core (no building, nothing to lose but the mechs), no build (no structures, no crystals), no service (no repair at a building), the arena has no portals (the monster rises at arena.hunter.emerge). New keys: hunter (points), waves.order / waves.tiers (one monster per wave; [C115] waves.pick 'bag' = random per cycle, waves.scale = size and strength by the wave, monsters.<id> sizeFactor / hpFactor / damageFactor), upgrades.unlock 'open', monsters.<id>.attacks[] + agility (C107: bite / leap / ranged, see monsters._attacks and _agility; the first bite stands in for the one Defense attack), hunter.emerge (the rise out of the sea). Units: metres, seconds, degrees, HP, shares. Numbers are a start (user 2026-12-13: tuned by playing).",
   "hunter": {
     "_comment": "Points of a wave (user 2026-12-13): paid when the wave's monster dies (POINTS_REASON.HUNT_DAMAGE / HUNT_KILL), to every mech that hurt it - the destroyed ones too. A mech gets floor(perPercent x its share of the monster's max HP in %) (all mechs together about 100 x perPercent a wave) and the mech whose blow killed it killBonus more. start = points of every mech at the round start (0: nothing to buy before the first wave is over).",
-    "points": { "perPercent": 1, "killBonus": 20, "start": 0 },
+    "_perWave": "[C134] The reward grows mildly with the monster's order (user 2026-12-15: 's vlnama se bude zvyšovat i odměna, ale jen mírně'): the points of monster w (perPercent and killBonus) x (1 + perWave x (w - 1)), floored to whole points, no cap. 0.02: monster 1 x1, 10 x1.18, 30 x1.58, 60 x2.18 (about 120 / 142 / 190 / 262 points a monster for the whole team). Missing = 0 (as before).",
+    "points": { "perPercent": 1, "killBonus": 20, "start": 0, "perWave": 0.02 },
     "_emerge": "[C107] The wave's monster rises out of the sea (state EMERGE): it stands at its emerge point for seconds, rising from depthShare x its height under the ground to the ground (it can be hit; it never attacks meanwhile, it already picks its mech). seconds 0 = it is there at once (as before C107).",
     "emerge": { "seconds": 2.5, "depthShare": 1 }
   },
@@ -44,10 +45,10 @@
         { "id": "leap", "kind": "leap", "damage": 30, "windup": 0.45, "recover": 0.8, "cooldown": 3.5, "minRange": 8, "maxRange": 40, "weight": 6, "flight": 0.85, "arcHeight": 9, "lead": 0.8, "radius": 7, "falloff": 0.5, "knockback": 6, "shieldDrain": 0.4, "pin": true },
         { "id": "spit", "kind": "ranged", "projectile": "acid", "damage": 12, "windup": 0.6, "recover": 0.6, "cooldown": 15, "firstCooldown": 8, "minRange": 20, "maxRange": 70, "weight": 1, "projectileSpeed": 45, "shieldDrain": 0.2, "effect": "acid" }
       ],
-      "rangedSignature": { "kind": "slime", "enabled": false, "attack": "spit", "windup": 0.6, "cooldown": 14, "projectileSpeed": 40, "damage": 10, "slowShare": 0.55, "slowSeconds": 3, "puddleRadius": 5, "puddleSeconds": 8, "puddleSlowShare": 0.6, "puddleLinger": 0.5, "anim": { "cast": "cast" } },
+      "rangedSignature": { "kind": "slime", "enabled": true, "attack": "spit", "windup": 0.6, "cooldown": 14, "projectileSpeed": 40, "damage": 10, "slowShare": 0.55, "slowSeconds": 3, "puddleRadius": 5, "puddleSeconds": 8, "puddleSlowShare": 0.6, "puddleLinger": 0.5, "anim": { "cast": "cast" } },
       "agility": { "dodgeDistance": 7, "dodgeSeconds": 0.3, "dodgeCooldown": 3, "dodgeChance": 0.1, "dodgeOnHit": 0.3, "circleRange": 12, "burstSpeed": 20, "burstRange": 15 },
-      "view": { "family": "hound", "scale": 1.41, "color": "#2fb3a6" },
-      "weakSpots": [{ "at": [-0.002, 0.821, -1.071], "r": 0.186 }],
+      "view": { "family": "leaper", "scale": 1.41, "color": "#2c9484", "fluid": { "color": "#9cf03a", "kind": "ichor", "glow": 0.25 } },
+      "weakSpots": [{ "at": [0, 0.771, -1.19], "r": 0.149 }],
       "xp": 40, "credits": 10
     },
     "scythe": {
@@ -58,10 +59,10 @@
         { "id": "leap", "kind": "leap", "damage": 26, "windup": 0.5, "recover": 1.0, "cooldown": 9, "minRange": 10, "maxRange": 30, "weight": 1, "flight": 0.8, "arcHeight": 6, "lead": 0.7, "radius": 6, "falloff": 0.6, "knockback": 5, "shieldDrain": 0.4, "pin": true },
         { "id": "shard", "kind": "ranged", "projectile": "plasma", "damage": 10, "windup": 0.5, "recover": 0.5, "cooldown": 18, "firstCooldown": 10, "minRange": 25, "maxRange": 70, "weight": 1, "projectileSpeed": 55, "shieldDrain": 0.2, "effect": "shard" }
       ],
-      "rangedSignature": { "kind": "spineFan", "enabled": false, "attack": "shard", "count": 5, "fanDeg": 40, "damage": 8, "projectileSpeed": 60, "anim": { "cast": "cast" } },
+      "rangedSignature": { "kind": "spineFan", "enabled": true, "attack": "shard", "count": 5, "fanDeg": 40, "damage": 8, "projectileSpeed": 60, "anim": { "cast": "cast" } },
       "agility": { "dodgeDistance": 9, "dodgeSeconds": 0.25, "dodgeCooldown": 1.8, "dodgeChance": 0.2, "dodgeOnHit": 0.5, "circleRange": 10, "burstSpeed": 24, "burstRange": 12 },
-      "view": { "family": "scythe", "scale": 1.65, "color": "#e6dfcc" },
-      "weakSpots": [{ "at": [0.07, 0.813, -1.099], "r": 0.276 }],
+      "view": { "family": "scythe", "scale": 1.65, "color": "#e6dfcc", "fluid": { "color": "#b24cff", "kind": "ichor", "glow": 0.6 } },
+      "weakSpots": [{ "at": [0, 0.871, -1.45], "r": 0.112 }],
       "xp": 45, "credits": 11
     },
     "twinmaw": {
@@ -164,10 +165,10 @@
         { "id": "pounce", "kind": "leap", "damage": 56, "windup": 0.8, "recover": 1.2, "cooldown": 7, "minRange": 10, "maxRange": 35, "weight": 4, "flight": 1.4, "arcHeight": 22, "lead": 0.85, "radius": 11, "falloff": 0.5, "knockback": 9, "shieldDrain": 0.55, "pin": true },
         { "id": "lure", "kind": "ranged", "projectile": "acid", "damage": 18, "windup": 0.7, "recover": 0.7, "cooldown": 15, "firstCooldown": 8, "minRange": 20, "maxRange": 75, "weight": 1, "projectileSpeed": 42, "shieldDrain": 0.25, "effect": "lure" }
       ],
-      "rangedSignature": { "kind": "flash", "enabled": false, "attack": "lure", "windup": 1.4, "range": 80, "coneDeg": 50, "blindSeconds": 4, "shieldShare": 0.3, "anim": { "flash": "flash" } },
+      "rangedSignature": { "kind": "flash", "enabled": true, "attack": "lure", "windup": 1.4, "range": 80, "coneDeg": 50, "blindSeconds": 4, "shieldShare": 0.3, "anim": { "flash": "flash" } },
       "agility": { "dodgeDistance": 4, "dodgeSeconds": 0.4, "dodgeCooldown": 6, "dodgeChance": 0.04, "dodgeOnHit": 0.1, "circleRange": 18, "burstSpeed": 14, "burstRange": 14 },
-      "view": { "family": "overseer", "scale": 3.06, "color": "#3a2a1e" },
-      "weakSpots": [{ "at": [0.045, 0.875, 0.112], "r": 0.091 }],
+      "view": { "family": "lurer", "scale": 3.06, "color": "#4b3d48", "fluid": { "color": "#6a5cff", "kind": "glowInk", "glow": 0.75 } },
+      "weakSpots": [{ "at": [0.724, 0.755, -2.467], "r": 0.234 }, { "at": [-0.686, 0.754, -2.517], "r": 0.233 }],
       "xp": 85, "credits": 19
     },
     "burrower": {
@@ -179,11 +180,11 @@
         { "id": "leap", "kind": "leap", "damage": 60, "windup": 0.8, "recover": 1.3, "cooldown": 8, "minRange": 10, "maxRange": 32, "weight": 3, "flight": 1.1, "arcHeight": 8, "lead": 0.7, "radius": 12, "falloff": 0.5, "knockback": 10, "shieldDrain": 0.6, "pin": true },
         { "id": "spray", "kind": "ranged", "projectile": "acid", "damage": 20, "windup": 0.8, "recover": 0.8, "cooldown": 16, "firstCooldown": 9, "minRange": 20, "maxRange": 70, "weight": 1, "projectileSpeed": 42, "shieldDrain": 0.3, "effect": "spray" }
       ],
-      "rangedSignature": { "kind": "lava", "enabled": false, "attack": "spray", "flightSeconds": 1.6, "radius": 6, "damage": 18, "falloff": 0.5, "puddleRadius": 7, "puddleSeconds": 7, "burnDps": 12, "burnPeriod": 0.5, "lead": 1, "anim": { "cast": "cast" } },
+      "rangedSignature": { "kind": "lava", "enabled": true, "attack": "spray", "flightSeconds": 1.6, "radius": 6, "damage": 18, "falloff": 0.5, "puddleRadius": 7, "puddleSeconds": 7, "burnDps": 12, "burnPeriod": 0.5, "lead": 1, "anim": { "cast": "cast" } },
       "agility": { "dodgeDistance": 3, "dodgeSeconds": 0.45, "dodgeCooldown": 7, "dodgeChance": 0.03, "dodgeOnHit": 0.08, "circleRange": 19, "burstSpeed": 13, "burstRange": 12 },
-      "signature": { "kind": "burrow", "enabled": false, "weight": 3, "cooldown": 15, "firstCooldown": 8, "minRange": 15, "maxRange": 120, "digSeconds": 1.2, "underSpeed": 20, "maxUnderSeconds": 6, "warnSeconds": 2.6, "surfaceSeconds": 0.7, "radius": 12, "damage": 58, "falloff": 0.5, "knockback": 10, "shieldDrain": 0.6, "pin": true, "recover": 1.0, "anim": { "burrow": "burrow", "surface": "surface" } },
-      "view": { "family": "colossus", "scale": 3.29, "color": "#3c3c40" },
-      "weakSpots": [{ "at": [-0.019, 0.922, -0.219], "r": 0.177 }],
+      "signature": { "kind": "burrow", "enabled": true, "weight": 3, "cooldown": 15, "firstCooldown": 8, "minRange": 15, "maxRange": 120, "digSeconds": 1.2, "underSpeed": 20, "maxUnderSeconds": 6, "warnSeconds": 2.6, "surfaceSeconds": 0.7, "radius": 12, "damage": 58, "falloff": 0.5, "knockback": 10, "shieldDrain": 0.6, "pin": true, "recover": 1.0, "anim": { "burrow": "burrow", "surface": "surface" } },
+      "view": { "family": "burrower", "scale": 3.29, "color": "#3c3c40", "fluid": { "color": "#ff6a1a", "kind": "lava", "glow": 0.9 } },
+      "weakSpots": [{ "at": [0.0, 0.579, -1.292], "r": 0.18 }],
       "xp": 90, "credits": 20
     },
     "abyssal": {
@@ -195,11 +196,11 @@
         { "id": "leap", "kind": "leap", "damage": 66, "windup": 0.9, "recover": 1.4, "cooldown": 8, "minRange": 10, "maxRange": 35, "weight": 3, "flight": 1.2, "arcHeight": 9, "lead": 0.7, "radius": 13, "falloff": 0.5, "knockback": 10, "shieldDrain": 0.6, "pin": true },
         { "id": "pressure", "kind": "ranged", "projectile": "plasma", "damage": 22, "windup": 0.8, "recover": 0.8, "cooldown": 15, "firstCooldown": 8, "minRange": 25, "maxRange": 80, "weight": 1, "projectileSpeed": 50, "shieldDrain": 0.3, "effect": "pressure" }
       ],
-      "rangedSignature": { "kind": "geyser", "enabled": false, "attack": "pressure", "warnSeconds": 1.6, "radius": 7, "damage": 40, "falloff": 0.3, "knockback": 10, "columnSeconds": 1, "lead": 0.5, "anim": { "cast": "cast" } },
+      "rangedSignature": { "kind": "geyser", "enabled": true, "attack": "pressure", "warnSeconds": 1.6, "radius": 7, "damage": 40, "falloff": 0.3, "knockback": 10, "columnSeconds": 1, "lead": 0.5, "anim": { "cast": "cast" } },
       "agility": { "dodgeDistance": 3, "dodgeSeconds": 0.45, "dodgeCooldown": 7, "dodgeChance": 0.03, "dodgeOnHit": 0.08, "circleRange": 20, "burstSpeed": 13, "burstRange": 12 },
-      "signature": { "kind": "dive", "enabled": false, "cooldown": 20, "firstCooldown": 15, "hpShare": 0.25, "runSpeed": 16, "maxRunSeconds": 12, "sinkSeconds": 1.2, "underSeconds": 2.5, "warnSeconds": 2, "shoreShare": 0.5, "anim": { "dive": "dive" } },
-      "view": { "family": "tyrant", "scale": 3.53, "color": "#123c38" },
-      "weakSpots": [{ "at": [-0.007, 0.921, 0.057], "r": 0.119 }],
+      "signature": { "kind": "dive", "enabled": true, "cooldown": 20, "firstCooldown": 15, "hpShare": 0.25, "runSpeed": 16, "maxRunSeconds": 12, "sinkSeconds": 1.2, "underSeconds": 2.5, "warnSeconds": 2, "shoreShare": 0.5, "anim": { "dive": "dive" } },
+      "view": { "family": "abyssal", "scale": 3.53, "color": "#123c38", "fluid": { "color": "#1c4cff", "kind": "blood", "glow": 0.5 } },
+      "weakSpots": [{ "at": [0.0, 0.641, -1.022], "r": 0.182 }],
       "xp": 100, "credits": 24
     }
   },
@@ -230,6 +231,9 @@
     "maxAlive": 2,
     "hpPerWave": 0.08,
     "damagePerWave": 0.05,
+    "_pace": "[C134] Pace by the monster's order (user 2026-12-15: 'zvyšovat i jejich rychlost, ale jako dmg taky jen násobičem. některá jsou prostě pomalejší než jiná. taky cooldown na jejich schopnosti'; 'nárůst nebude mít strop'): walk speed = the type's speed x tier x (1 + speedPerWave x (w - 1)) (its sprint to a leap follows); cooldowns of its attacks, dodge and signature (the first ones too) = the type's x 1 / (1 + cooldownPerWave x (w - 1)). Always on the type's own value (a slow type stays slower), NO cap (src/sim/defense.js huntPace); only a safety limit: a shortened cooldown never below one simulation tick. Wind-up / strike / recovery times, dodge speed and leap flight stay the type's. speed 0.015: monster 10 x1.14, 30 x1.44, 60 x1.89; cooldown 0.02: monster 10 x0.85, 30 x0.63, 60 x0.46. Missing = 0 (as before).",
+    "speedPerWave": 0.015,
+    "cooldownPerWave": 0.02,
     "hpByMechs": [1, 1.7, 2.4, 3.1]
   },
   "difficulty": {
@@ -254,6 +258,8 @@
     "unlock": "open",
     "maxLevel": 10,
     "cost": { "base": 20, "step": 20 },
+    "_repair": "[C134] Full repair (user 2026-12-15: 'možnost ještě koupit full repair za 100. nebude se navyšovat a bude mu jedno, kolik toho opraví. prostě full'): one more item of the upgrade tab after the branches (src/sim/upgrades.js buyRepair). cost = the fixed price (never raised by buying again, whatever it repairs): every part to its max HP, broken arms working again, arm shields full, slot ammo full - at once. Refused with nothing to repair, while destroyed, without the points. Bots buy it below ARENA_DEFENSE.hunter.ai.repairBelow. Missing section = no repair item (Defense).",
+    "repair": { "cost": 100 },
     "branches": {
       "damage": { "mod": "damage", "perLevel": 0.12 },
       "fireRate": { "mod": "fireRate", "perLevel": 0.12 },

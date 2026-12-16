@@ -2,6 +2,7 @@
 // structure id has a procedural model and create it. A new building registers with one line in
 // PROCEDURAL_STRUCTURES (id = stats.json → structures key). Visual only.
 import { PROC_BUILDINGS } from '../config.js';
+import { getStats } from '../data/Stats.js';
 import { VehicleFactoryProc } from './VehicleFactoryProc.js';
 import { MatterConverterProc } from './MatterConverterProc.js';
 import { ResearchFacilityProc } from './ResearchFacilityProc.js';
@@ -31,38 +32,43 @@ import { TectonicTorpedoProc } from './TectonicTorpedoProc.js';
 import { PhaseChargeProc } from './PhaseChargeProc.js';
 import { ImagingPoleProc } from './ImagingPoleProc.js';
 
+/** [OL3] procedural model variants of one structure id, chosen per faction by stats.json structures.<id>.byRace.<race>.procModel
+ * (default = the structure id in PROCEDURAL_STRUCTURES) */
+const PROCEDURAL_VARIANTS = {
+  quartersCrewTower: (race, teamColor) => new CrewQuartersProc({ race, teamColor }),
+};
+
 export { loadBuildingStyles } from './BuildingStyle.js';
 
 /** structure id → (race, teamColor) => ProcModel */
 const PROCEDURAL_STRUCTURES = {
-  vehicleFactory: (race, teamColor) => new VehicleFactoryProc({ race, teamColor }),
-  matterConverter: (race, teamColor) => new MatterConverterProc({ race, teamColor }),
-  researchFacility: (race, teamColor) => new ResearchFacilityProc({ race, teamColor }),
-  solarPanel: (race, teamColor) => new SolarPanelProc({ race, teamColor }),
-  robotPartFactory: (race, teamColor) => new RobotPartFactoryProc({ race, teamColor }),
-  robotAssemblyBay: (race, teamColor) => new RobotAssemblyBayProc({ race, teamColor }),
-  cryoFarm: (race, teamColor) => new CryoFarmProc({ race, teamColor }),
-  crewTrainingFacility: (race, teamColor) => new CrewTrainingFacilityProc({ race, teamColor }),
-  aircraftHangar: (race, teamColor) => new AircraftHangarProc({ race, teamColor }),
-  energyBank: (race, teamColor) => new EnergyBankProc({ race, teamColor }),
-  advancedResearchFacility: (race, teamColor) => new AdvancedResearchFacilityProc({ race, teamColor }),
-  pointDefenseSystem: (race, teamColor) => new PointDefenseProc({ race, teamColor }),
-  aaTurret: (race, teamColor) => new AaTurretProc({ race, teamColor }),
-  railGun: (race, teamColor) => new RailGunProc({ race, teamColor }),
+  factoryVehicle: (race, teamColor) => new VehicleFactoryProc({ race, teamColor }),
+  centerCommand: (race, teamColor) => new MatterConverterProc({ race, teamColor }),
+  centerResearch: (race, teamColor) => new ResearchFacilityProc({ race, teamColor }),
+  panelSolar: (race, teamColor) => new SolarPanelProc({ race, teamColor }),
+  factoryRobot: (race, teamColor) => new RobotPartFactoryProc({ race, teamColor }),
+  bayRobot: (race, teamColor) => new RobotAssemblyBayProc({ race, teamColor }),
+  quartersCrew: (race, teamColor) => new CryoFarmProc({ race, teamColor }),
+  centerTraining: (race, teamColor) => new CrewTrainingFacilityProc({ race, teamColor }),
+  hangarAircraft: (race, teamColor) => new AircraftHangarProc({ race, teamColor }),
+  bankEnergy: (race, teamColor) => new EnergyBankProc({ race, teamColor }),
+  centerResearchAdvanced: (race, teamColor) => new AdvancedResearchFacilityProc({ race, teamColor }),
+  turretAntiLand: (race, teamColor) => new PointDefenseProc({ race, teamColor }),
+  turretAntiAir: (race, teamColor) => new AaTurretProc({ race, teamColor }),
+  turretRail: (race, teamColor) => new RailGunProc({ race, teamColor }),
   outpost: (race, teamColor) => new OutpostProc({ race, teamColor }),
-  reconTower: (race, teamColor) => new ReconTowerProc({ race, teamColor }),
-  powerGenerator: (race, teamColor) => new PowerGeneratorProc({ race, teamColor }),
-  oreDeepExtractor: (race, teamColor) => new OreDeepExtractorProc({ race, teamColor }),
-  mobileWall: (race, teamColor) => new MobileWallProc({ race, teamColor }),
-  mobileWallSegment: (race, teamColor) => new WallSegmentProc({ race, teamColor }),
-  mobileWallGunTurret: (race, teamColor) => new MobileWallGunTurretProc({ race, teamColor }),
-  mobileWallLaserTurret: (race, teamColor) => new MobileWallLaserTurretProc({ race, teamColor }),
+  towerRecon: (race, teamColor) => new ReconTowerProc({ race, teamColor }),
+  generatorPower: (race, teamColor) => new PowerGeneratorProc({ race, teamColor }),
+  extractorOreDeep: (race, teamColor) => new OreDeepExtractorProc({ race, teamColor }),
+  wall: (race, teamColor) => new MobileWallProc({ race, teamColor }),
+  wallSegment: (race, teamColor) => new WallSegmentProc({ race, teamColor }),
+  turretWallGun: (race, teamColor) => new MobileWallGunTurretProc({ race, teamColor }),
+  turretWallLaser: (race, teamColor) => new MobileWallLaserTurretProc({ race, teamColor }),
   wallGate: (race, teamColor) => new WallGateProc({ race, teamColor }),
-  crewQuarters: (race, teamColor) => new CrewQuartersProc({ race, teamColor }),
-  orbitalBomb: (race, teamColor) => new OrbitalBombProc({ race, teamColor }),
-  tectonicTorpedo: (race, teamColor) => new TectonicTorpedoProc({ race, teamColor }),
-  phaseCharge: (race, teamColor) => new PhaseChargeProc({ race, teamColor }),
-  imagingPole: (race, teamColor) => new ImagingPoleProc({ race, teamColor }),
+  bombIon: (race, teamColor) => new OrbitalBombProc({ race, teamColor }),
+  bombNuclear: (race, teamColor) => new TectonicTorpedoProc({ race, teamColor }),
+  bombPlasma: (race, teamColor) => new PhaseChargeProc({ race, teamColor }),
+  towerLookout: (race, teamColor) => new ImagingPoleProc({ race, teamColor }),
 };
 
 /** Structure ids that have a procedural model */
@@ -77,8 +83,13 @@ export const proceduralEnabled = () => PROC_BUILDINGS.enabled && globalThis.wind
 /** Should this structure use its procedural model now? */
 export const useProceduralModel = (id) => proceduralEnabled() && hasProceduralModel(id);
 
+/** Procedural variant of a structure for a faction (stats.json structures.<id>.byRace.<race>.procModel), null = default */
+function variantOf(id, race) {
+  try { return getStats().structures?.[id]?.byRace?.[race]?.procModel ?? null; } catch { return null; } // stats not loaded yet: default
+}
+
 /** New procedural model for a structure id, or null when there is none (needs loadBuildingStyles() done) */
 export function createProceduralStructure(id, race, teamColor) {
-  const create = PROCEDURAL_STRUCTURES[id];
+  const create = PROCEDURAL_VARIANTS[variantOf(id, race)] ?? PROCEDURAL_STRUCTURES[id];
   return create ? create(race, teamColor) : null;
 }

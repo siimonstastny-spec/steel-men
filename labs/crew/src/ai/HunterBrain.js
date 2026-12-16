@@ -52,9 +52,10 @@ import { MONSTER_STATE, pinJitter } from '../sim/monsters.js';
 import { SIG, hiddenForTargets } from '../sim/monsterSig.js';   // [C112] signature phases (import-free module)
 import { RSIG, RZONE, huntAtk } from '../sim/monsterSig.js';     // [C113] ranged signatures (import-free module)
 import { HUNT_ATTACK, SIG_KIND } from '../sim/defenseWorld.js';
-import { pushCircleOutOfRect } from '../sim/collision.js';
+import { pushOutOfObstacles } from '../sim/obstacleGrid.js';   // [C138 QA] goal out of the obstacles through the grid
 import { clampToIsland, clampToRadius } from '../sim/barriers.js';
 import { findCover, freeDistance } from './navigation.js';
+import { UPGRADE_REPAIR_OP, fullRepairNeeded, fullRepairCost } from '../sim/upgrades.js';   // [C134] the full repair
 import { DefenseBrain } from './DefenseBrain.js';
 
 const EPS = 1e-6;
@@ -116,6 +117,7 @@ export class HunterBrain extends DefenseBrain {
     cmd.lockIndex = -1;
     cmd.service = false;
     cmd.ability1 = false; cmd.ability2 = false;
+    cmd.upgrade = this.wantsRepair(sim) ? UPGRADE_REPAIR_OP : 0;   // [C134] the full repair (an edge: once per need)
     this.flee = false; this.leapShield = false; this.faceLand = false;
     if (!m.alive || !sim.monsters) {
       cmd.throttle = 0; cmd.turn = 0; cmd.strafe = 0; cmd.sprint = false;
@@ -157,6 +159,18 @@ export class HunterBrain extends DefenseBrain {
     auxBotCommand(sim, m, cmd, seen);
     activeBotCommand(sim, m, cmd, seen, this.flee);   // flee: a flight ability jumps out of a landing it cannot leave
     if (m.def.hasShieldRaise) shieldBotCommand(sim, m, cmd, this.shield, this.windupAtMe(sim) || this.leapShield, dt);
+  }
+
+  /**
+   * [C134] The bot buys the Monster Hunter full repair now: the match has it, the bot lives, its armour is below
+   * ai.repairBelow of the max or an arm is broken, something needs repair and it has the points (the price never changes)
+   */
+  wantsRepair(sim) {
+    const m = this.mech;
+    if (!m.alive || !sim.upgrades?.def.repair || !(sim.defense?.points?.[m.index] >= fullRepairCost(sim))) return false;
+    let low = m.maxHp > 0 && m.hp < this.dcfg.repairBelow * m.maxHp;
+    for (let i = 0; !low && i < m.arms.length; i++) if (!m.arms[i].alive) low = true;
+    return low && fullRepairNeeded(sim, m.index);
   }
 
   /**
@@ -283,8 +297,7 @@ export class HunterBrain extends DefenseBrain {
     const w = arena.water;
     if (w && !dodge) clampToRadius(p, w.shoreRadius - r - H.shoreMargin);
     const fit = r + H.detourMargin;
-    const obs = arena.obstacles;
-    for (let i = 0; i < obs.length; i++) pushCircleOutOfRect(p, fit, obs[i].minX, obs[i].minZ, obs[i].maxX, obs[i].maxZ);
+    pushOutOfObstacles(arena, p, fit, sim.rules.sim.gridCollideMargin);   // [C138 QA] grid; as the loop over obstacles
     if (w && !dodge) clampToRadius(p, w.shoreRadius - r - H.shoreMargin);   // [C110 review 6] pushed back into the shallows
     if (w) clampToIsland(arena, p, r + H.deepMargin);
     const lim = arena.half - r;

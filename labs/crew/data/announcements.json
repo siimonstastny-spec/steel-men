@@ -47,6 +47,8 @@
     "missionFailed":   { "class": "critical", "cooldownMs": 10000, "src": "rts", "voice": "objectiveFailed", "earcon": "", "banner": true, "duckGain": 0.3 },
     "waveApproaching": { "class": "warning", "cooldownMs": 10000, "src": "crew" },
     "waveCleared":     { "class": "info", "cooldownMs": 5000, "src": "crew", "earcon": "" },
+    "monsterApproaching": { "class": "warning", "cooldownMs": 10000, "src": "crew" },
+    "monsterDown":     { "class": "info", "cooldownMs": 5000, "src": "crew", "earcon": "" },
     "bossIncoming":    { "class": "critical", "cooldownMs": 10000, "src": "crew" },
     "portalOpened":    { "class": "warning", "cooldownMs": 8000, "src": "crew" },
     "coreUnderAttack": { "class": "warning", "cooldownMs": 15000, "src": "crew", "earcon": "" },

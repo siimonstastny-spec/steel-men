@@ -104,6 +104,8 @@ export async function checkUnitGlbs({ air, section, syncManifest, rootUrl, check
         if (!check(!!tpl, `${entry.file} loads and prepares`)) continue;
         // body vs the template measured here (what the player sees and shoots at)
         const m = measure(tpl);
+        // [C133] an aircraft has no turret in the simulation: its hull is the whole GLB (the RTS JetBomberHeavyMars has a turret node)
+        if (air && !m.turret.isEmpty()) m.hull.union(m.turret);
         const h = b.hull;
         const hw = Math.max(-m.hull.min.x, m.hull.max.x);
         const hullOk = air

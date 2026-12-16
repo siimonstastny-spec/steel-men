@@ -1,0 +1,103 @@
+{
+  "_comment": "STEEL MEN: Crew test arena of the Steelfront mode (block C123; debug only - the real map is block C129, proposal docs/maps/steelfront-proposal.html). Square, flat ground. Team A (0) bunker in the north-west corner, team B (1) in the south-east corner: the bunker of Okrsek 7 TDM (district7_tdm.json team 0, block C68: sunken hangar, ramps, roof, light barriers in the two doorways, 6 lift bays) - team B's is the same bunker turned by 180 degrees. The whole map is point symmetric: a point of team B = the point of team A turned by 180 degrees about the centre (x, z) -> (-x, -z) (checked by dev/steelfront-test.js). steelfront.lanes: id + points from team A's end (points[0]) to team B's end (last point); the rotation maps lane top onto lane bot (reversed) and mid onto itself. steelfront.structures: id, type (data/steelfront.json structures), team, lane, x, z, yawDeg (quarter turns). Per lane and team: tower1 (outer), tower2, tower at the generator + the generator; at the bunker the main building (core) of the team. steelfront.jungle: camps of block C125 (none here). Metres, degrees.",
+  "id": "steelfront_test",
+  "size": 360,
+  "wallHeight": 9,
+  "playerStart": { "x": -147, "z": -169, "yawDeg": 180 },
+  "obstacles": [
+    { "x": -70, "z": 70, "w": 20, "d": 20, "h": 10 },
+    { "x": 70, "z": -70, "w": 20, "d": 20, "h": 10 },
+    { "x": -105, "z": 30, "w": 8, "d": 30, "h": 8 },
+    { "x": 105, "z": -30, "w": 8, "d": 30, "h": 8 },
+    { "x": 30, "z": -105, "w": 30, "d": 8, "h": 8 },
+    { "x": -30, "z": 105, "w": 30, "d": 8, "h": 8 }
+  ],
+  "bunkers": [
+    { "team": 0, "x": -147, "z": -147, "yawDeg": 0, "bayRadius": 5, "style": 0,
+      "floor": { "x": -4, "z": -4, "w": 54, "d": 54, "y": -5 },
+      "ramps": [ { "x0": 23, "x1": 41, "z": -3, "w": 22 }, { "z0": 23, "z1": 41, "x": -3, "w": 22 } ],
+      "roof": { "x": -5, "z": -5, "w": 56, "d": 56, "h": 9, "t": 1.5 },
+      "barriers": [ { "x": 22, "z": -3, "w": 1, "d": 22, "y": -5, "h": 14 }, { "x": -3, "z": 22, "w": 22, "d": 1, "y": -5, "h": 14 } ],
+      "boxes": [
+        { "x": -5, "z": -32, "w": 56, "d": 2, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": -32, "z": -5, "w": 2, "d": 56, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 22, "z": -23.5, "w": 2, "d": 19, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 22, "z": 15.5, "w": 2, "d": 15, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": -23.5, "z": 22, "w": 19, "d": 2, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 15.5, "z": 22, "w": 15, "d": 2, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 28, "z": -23.5, "w": 10, "d": 19, "y": -5, "h": 10, "kind": "berm" },
+        { "x": 28, "z": 20.5, "w": 10, "d": 25, "y": -5, "h": 10, "kind": "berm" },
+        { "x": -23.5, "z": 28, "w": 19, "d": 10, "y": -5, "h": 10, "kind": "berm" },
+        { "x": 15.5, "z": 28, "w": 15, "d": 10, "y": -5, "h": 10, "kind": "berm" },
+        { "x": 37, "z": -14.75, "w": 8, "d": 1.5, "y": -5, "h": 6.5, "kind": "rail" },
+        { "x": 37, "z": 8.75, "w": 8, "d": 1.5, "y": -5, "h": 6.5, "kind": "rail" },
+        { "x": -14.75, "z": 37, "w": 1.5, "d": 8, "y": -5, "h": 6.5, "kind": "rail" },
+        { "x": 8.75, "z": 37, "w": 1.5, "d": 8, "y": -5, "h": 6.5, "kind": "rail" }
+      ],
+      "bays": [
+        { "x": -13, "z": -22, "yawDeg": 180 }, { "x": 0, "z": -22, "yawDeg": 180 }, { "x": 13, "z": -22, "yawDeg": 180 },
+        { "x": -22, "z": -13, "yawDeg": -90 }, { "x": -22, "z": 0, "yawDeg": -90 }, { "x": -22, "z": 13, "yawDeg": -90 }
+      ] },
+    { "team": 1, "x": 147, "z": 147, "yawDeg": 180, "bayRadius": 5, "style": 0,
+      "floor": { "x": -4, "z": -4, "w": 54, "d": 54, "y": -5 },
+      "ramps": [ { "x0": 23, "x1": 41, "z": -3, "w": 22 }, { "z0": 23, "z1": 41, "x": -3, "w": 22 } ],
+      "roof": { "x": -5, "z": -5, "w": 56, "d": 56, "h": 9, "t": 1.5 },
+      "barriers": [ { "x": 22, "z": -3, "w": 1, "d": 22, "y": -5, "h": 14 }, { "x": -3, "z": 22, "w": 22, "d": 1, "y": -5, "h": 14 } ],
+      "boxes": [
+        { "x": -5, "z": -32, "w": 56, "d": 2, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": -32, "z": -5, "w": 2, "d": 56, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 22, "z": -23.5, "w": 2, "d": 19, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 22, "z": 15.5, "w": 2, "d": 15, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": -23.5, "z": 22, "w": 19, "d": 2, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 15.5, "z": 22, "w": 15, "d": 2, "y": -5, "h": 15.5, "kind": "wall" },
+        { "x": 28, "z": -23.5, "w": 10, "d": 19, "y": -5, "h": 10, "kind": "berm" },
+        { "x": 28, "z": 20.5, "w": 10, "d": 25, "y": -5, "h": 10, "kind": "berm" },
+        { "x": -23.5, "z": 28, "w": 19, "d": 10, "y": -5, "h": 10, "kind": "berm" },
+        { "x": 15.5, "z": 28, "w": 15, "d": 10, "y": -5, "h": 10, "kind": "berm" },
+        { "x": 37, "z": -14.75, "w": 8, "d": 1.5, "y": -5, "h": 6.5, "kind": "rail" },
+        { "x": 37, "z": 8.75, "w": 8, "d": 1.5, "y": -5, "h": 6.5, "kind": "rail" },
+        { "x": -14.75, "z": 37, "w": 1.5, "d": 8, "y": -5, "h": 6.5, "kind": "rail" },
+        { "x": 8.75, "z": 37, "w": 1.5, "d": 8, "y": -5, "h": 6.5, "kind": "rail" }
+      ],
+      "bays": [
+        { "x": -13, "z": -22, "yawDeg": 180 }, { "x": 0, "z": -22, "yawDeg": 180 }, { "x": 13, "z": -22, "yawDeg": 180 },
+        { "x": -22, "z": -13, "yawDeg": -90 }, { "x": -22, "z": 0, "yawDeg": -90 }, { "x": -22, "z": 13, "yawDeg": -90 }
+      ] }
+  ],
+  "steelfront": {
+    "lanes": [
+      { "id": "top", "points": [ { "x": -100, "z": -150 }, { "x": 150, "z": -150 }, { "x": 150, "z": 100 } ] },
+      { "id": "mid", "points": [ { "x": -85, "z": -85 }, { "x": 85, "z": 85 } ] },
+      { "id": "bot", "points": [ { "x": -150, "z": -100 }, { "x": -150, "z": 150 }, { "x": 100, "z": 150 } ] }
+    ],
+    "structures": [
+      { "id": "a_core", "type": "core", "team": 0, "lane": "", "x": -100, "z": -100, "yawDeg": 0 },
+      { "id": "a_top_t1", "type": "tower", "team": 0, "lane": "top", "x": 40, "z": -158, "yawDeg": 0 },
+      { "id": "a_top_t2", "type": "tower", "team": 0, "lane": "top", "x": -10, "z": -158, "yawDeg": 0 },
+      { "id": "a_top_gt", "type": "tower", "team": 0, "lane": "top", "x": -55, "z": -158, "yawDeg": 0 },
+      { "id": "a_top_gen", "type": "generator", "team": 0, "lane": "top", "x": -55, "z": -140, "yawDeg": 0 },
+      { "id": "a_mid_t1", "type": "tower", "team": 0, "lane": "mid", "x": -28, "z": -42, "yawDeg": 0 },
+      { "id": "a_mid_t2", "type": "tower", "team": 0, "lane": "mid", "x": -51, "z": -65, "yawDeg": 0 },
+      { "id": "a_mid_gt", "type": "tower", "team": 0, "lane": "mid", "x": -68, "z": -82, "yawDeg": 0 },
+      { "id": "a_mid_gen", "type": "generator", "team": 0, "lane": "mid", "x": -82, "z": -68, "yawDeg": 0 },
+      { "id": "a_bot_t1", "type": "tower", "team": 0, "lane": "bot", "x": -158, "z": 40, "yawDeg": 0 },
+      { "id": "a_bot_t2", "type": "tower", "team": 0, "lane": "bot", "x": -158, "z": -10, "yawDeg": 0 },
+      { "id": "a_bot_gt", "type": "tower", "team": 0, "lane": "bot", "x": -158, "z": -55, "yawDeg": 0 },
+      { "id": "a_bot_gen", "type": "generator", "team": 0, "lane": "bot", "x": -140, "z": -55, "yawDeg": 0 },
+      { "id": "b_core", "type": "core", "team": 1, "lane": "", "x": 100, "z": 100, "yawDeg": 180 },
+      { "id": "b_top_t1", "type": "tower", "team": 1, "lane": "top", "x": 158, "z": -40, "yawDeg": 180 },
+      { "id": "b_top_t2", "type": "tower", "team": 1, "lane": "top", "x": 158, "z": 10, "yawDeg": 180 },
+      { "id": "b_top_gt", "type": "tower", "team": 1, "lane": "top", "x": 158, "z": 55, "yawDeg": 180 },
+      { "id": "b_top_gen", "type": "generator", "team": 1, "lane": "top", "x": 140, "z": 55, "yawDeg": 180 },
+      { "id": "b_mid_t1", "type": "tower", "team": 1, "lane": "mid", "x": 28, "z": 42, "yawDeg": 180 },
+      { "id": "b_mid_t2", "type": "tower", "team": 1, "lane": "mid", "x": 51, "z": 65, "yawDeg": 180 },
+      { "id": "b_mid_gt", "type": "tower", "team": 1, "lane": "mid", "x": 68, "z": 82, "yawDeg": 180 },
+      { "id": "b_mid_gen", "type": "generator", "team": 1, "lane": "mid", "x": 82, "z": 68, "yawDeg": 180 },
+      { "id": "b_bot_t1", "type": "tower", "team": 1, "lane": "bot", "x": -40, "z": 158, "yawDeg": 180 },
+      { "id": "b_bot_t2", "type": "tower", "team": 1, "lane": "bot", "x": 10, "z": 158, "yawDeg": 180 },
+      { "id": "b_bot_gt", "type": "tower", "team": 1, "lane": "bot", "x": 55, "z": 158, "yawDeg": 180 },
+      { "id": "b_bot_gen", "type": "generator", "team": 1, "lane": "bot", "x": 55, "z": 140, "yawDeg": 180 }
+    ],
+    "jungle": []
+  }
+}

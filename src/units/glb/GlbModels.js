@@ -10,16 +10,14 @@
 // scales of data/glbScale.json (2·max(simBody halfX, halfZ) / GLB footprint; walls 1, see docs/notes/glb-deploy.md). The footprint match against
 // the procedural model (largest ground footprint, rest pose, LOD0 paint) stays as a debug tool and as scaleMode 'footprint':
 // measured once per GLB file (procedural model built once, measured, disposed); data/glbScale.json, when it lists the model, wins.
-// Without a procedural model the old GLB of stats.model is the reference. The simulation never reads any of it.
+// Without a procedural model there is no reference (footprint 0 → scale 1). The simulation never reads any of it.
 import * as THREE from 'three';
 import { GLB_MODELS, VEHICLE, STRUCTURE } from '../../config.js';
 import { getStats, crewStats, unitStats, loadStats } from '../../data/Stats.js';
-import { loadGltf } from '../../core/AssetLoader.js';
 import { glbEnabled, loadGlbManifest, glbManifest, glbEntry, loadGlbTemplate, readyGlbTemplate, fixedGlbScale } from './GlbAssets.js';
 import { GlbUnitModel } from './GlbUnitModel.js';
 import { GlbStructureModel } from './GlbStructureModel.js';
 import { GlbCrewMember } from './GlbCrewMember.js';
-import { modelSuffix } from '../../data/FactionIds.js'; // [FN1] glbScale.json is keyed by the model suffix
 import { createProceduralUnit, hasProceduralUnit } from '../../procedural/units/UnitKit.js';
 import '../../procedural/units/index.js';   // registers the procedural units (reference sizes)
 import { createProceduralStructure, hasProceduralModel, loadBuildingStyles } from '../../procedural/registry.js';
@@ -36,7 +34,7 @@ const _box = new THREE.Box3();
 const _part = new THREE.Box3();
 const _size = new THREE.Vector3();
 
-/** Races to try after the unit's own one: its stand-in race (races[race].modelRace, e.g. W → X) */
+/** Races to try after the unit's own one: its stand-in race (races[race].modelRace, e.g. mercury → earth) */
 const preferCache = new Map();   // race → [modelRace] | null (asked on every UI redraw: no allocation after the first)
 function preferOf(race) {
   let p = preferCache.get(race);
@@ -71,16 +69,10 @@ function bodyBox(model, skip) {
 
 const footprintOf = (box) => (box.isEmpty() ? 0 : Math.max(box.getSize(_size).x, _size.z));
 
-// Footprint of the old GLB (stats.model) at a scale – the reference without a procedural model
-async function oldGlbFootprint(path, scale) {
-  if (!path) return 0;
-  try {
-    const gltf = await loadGltf(path);
-    return footprintOf(_box.makeEmpty().expandByObject(gltf.scene)) * scale;
-  } catch { return 0; }
-}
+// [OL4-W1] no reference without a procedural model (the old concept GLBs are gone)
+const NO_REFERENCE = Object.freeze({ size: 0, source: 'none' });
 
-/** World footprint (max of width / length) of the model shown today: procedural, else the old GLB */
+/** World footprint (max of width / length) of the procedural model (size 0 = none) */
 async function referenceFootprint(kind, id, race, stats) {
   if (kind === 'units') {
     const procId = stats?.procModel;
@@ -91,7 +83,7 @@ async function referenceFootprint(kind, id, race, stats) {
       m?.dispose();
       if (d) return { size: Math.max(d.length, d.width) * VEHICLE.modelScale * (stats.procScale ?? stats.modelScale ?? 1), source: `proc ${procId}` };
     }
-    return { size: await oldGlbFootprint(stats?.model, VEHICLE.modelScale * (stats?.modelScale ?? 1)), source: 'old glb' };
+    return NO_REFERENCE;
   }
   if (kind === 'crew') {
     try {
@@ -101,7 +93,7 @@ async function referenceFootprint(kind, id, race, stats) {
       m?.dispose();
       if (d) return { size: Math.max(d.length, d.width) * (stats?.modelScale ?? 1), source: 'proc crew' };
     } catch { /* no procedural crew for this race */ }
-    return { size: await oldGlbFootprint(stats?.model, stats?.modelScale ?? 1), source: 'old glb' };
+    return NO_REFERENCE;
   }
   const scale = structureScaleOf(stats);
   if (hasProceduralModel(id)) {
@@ -115,7 +107,7 @@ async function referenceFootprint(kind, id, race, stats) {
       if (size > 0) return { size, source: `proc ${id}` };
     }
   }
-  return { size: await oldGlbFootprint(stats?.model, scale), source: 'old glb' };
+  return NO_REFERENCE;
 }
 
 /**
@@ -180,7 +172,7 @@ export async function createGlbVehicle(unitId, stats, race, teamColor, { air = f
     const entry = glbEntry('units', unitId, race, preferOf(race));
     if (!entry) return null;
     const [tpl, scale] = await Promise.all([loadGlbTemplate('units', entry), glbScale('units', unitId, entry, stats)]);
-    return new GlbUnitModel(tpl, { teamColor, scale, air });
+    return new GlbUnitModel(tpl, { teamColor, scale, air, yawLimit: stats?.turret?.yawLimit }); // [VZ1-W3] drawn = simulation limit
   } catch (err) {
     console.warn(`[GLB] vehicle ${unitId}/${race}: GLB failed, procedural model used`, err);
     return null;
@@ -306,7 +298,7 @@ export const glbScaleTable = () => [...scaleRows.values()];
 /** Scales measured so far in the data/glbScale.json shape (copy into the file to freeze them) */
 export function glbScales() {
   const out = { units: {}, structures: {}, crew: {} };
-  for (const r of scaleRows.values()) (out[r.kind][r.id] ??= {})[modelSuffix(r.race)] = Math.round(r.scale * 1000) / 1000;
+  for (const r of scaleRows.values()) (out[r.kind][r.id] ??= {})[r.race] = Math.round(r.scale * 1000) / 1000;
   return out;
 }
 

@@ -25,7 +25,7 @@ function vanish(u) {
     u.serviceWaiting = null;
     u.dead = true;
   } else {
-    if (u.cargo) u.cargo = []; // carried wrecks leave with the truck (not dropped as loot)
+    u.clearCargo?.(); // [OL1-W5] carried wrecks leave with the truck (not dropped as loot)
     u.dead = true;
   }
   u.removed = true;

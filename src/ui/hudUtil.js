@@ -3,7 +3,7 @@ import { HUD, TEAMS } from '../config.js';
 import { isLocal, localTeam } from '../core/LocalPlayer.js';
 import { areAllies } from '../game/Alliances.js';
 import { raceName } from '../data/Stats.js';
-import { t } from '../i18n/i18n.js';
+import { t, partSetName } from '../i18n/i18n.js';
 import { iconHtml } from './icons.js';
 
 export const esc = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
@@ -38,7 +38,7 @@ export function wreckInfo(wreck) {
   return {
     // Arms without a side: a picked-up arm goes to whichever slot is free
     name: partLabel(part.isArm ? 'arm' : part.stats.kind ?? part.key),
-    set: part.set,
+    set: partSetName(part.set, part.isArm ? 'arm' : part.stats.kind ?? part.key), // [part names 2026-12-16] player name
     race: part.stats.race ? raceName(part.stats.race) : '–',
     hp: Math.ceil(part.hp),
     maxHp: part.maxHp,

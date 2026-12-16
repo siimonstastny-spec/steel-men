@@ -1,5 +1,5 @@
-// Steel Men – procedural advanced research facility (a data relay). A drop-in alternative to
-// models/3DStructures{race}/DataRelay{race}_Anim.glb built in code from the style modules (ProcModules.js) and the
+// Steel Men – procedural advanced research facility (a data relay). Replaced the old concept data relay GLB
+// (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js) and the
 // faction style (data/buildingStyles.json). Unlike the research facility (a lab hall + a core tower) this is ONE slim relay
 // tower on a small plinth with a signal head, so the two are easy to tell apart at a glance:
 //   • footprint: pad ±4.1 × ±4.1 around the model origin (GLB: ±4.1×±4.9 / ±5.5×±4.25 / ±5.75), front = +Z, height ≈ 15

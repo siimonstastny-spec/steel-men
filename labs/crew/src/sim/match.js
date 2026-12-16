@@ -37,9 +37,14 @@
 // cleaned rules (tdmRules), match.teams = the team count; teamMatch = true (a destroyed mech 0 gets the respawn screen
 // while its team has reinforcements, else watches).
 
+//
+// [C123] Steelfront (mode 'steelfront': a reinforcement mode with `steelfront: true` + `unlimitedReinforcements`): the team
+// deathmatch roster (4 v 4 + bots), every mech on its team's basic start kit (options.teamMechs, steelfrontRoster), no
+// loadout choices, no time limit; match.steelfront = true (rules from data, never by the mode's name), match.factions.
+
 /** Arena modes (balance.modes keys) */
 export const MODE = Object.freeze({ TARGETS: 'targets', DUEL: 'duel', FFA: 'ffa', DEFENSE: 'defense', TDM: 'tdm', CAMPAIGN: 'campaign',
-  HUNTER: 'hunter' });   // [C105] Monster Hunter
+  HUNTER: 'hunter', STEELFRONT: 'steelfront', PRACTICE: 'practice' });   // [C105] Monster Hunter, [C123] Steelfront, [C135] Practice
 
 /** [C67] Ways a reinforcement arrives (balance.modes.<id>.arrival; src/sim/reinforce.js ARRIVALS); only the lift for now */
 export const ARRIVAL = Object.freeze({ LIFT: 'lift' });
@@ -51,7 +56,8 @@ export const MAX_LOADOUT_CHOICES = 7;
 export const MAX_TEAMS = 8;
 
 /** Mode formats (balance.modes.<id>.format; missing = TEAMS for modes with maxTeamSize) */
-export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa', COOP: 'coop', CAMPAIGN: 'campaign' });   // [C92] campaign
+export const MATCH_FORMAT = Object.freeze({ TEAMS: 'teams', FFA: 'ffa', COOP: 'coop', CAMPAIGN: 'campaign',   // [C92] campaign
+  PRACTICE: 'practice' });   // [C135] Practice (single player; the mode's `practice: true`)
 
 /** Fewest mechs of a co-op round when the mode does not say (balance.modes.<id>.minMechs) */
 export const COOP_MIN_MECHS = 1;
@@ -143,7 +149,33 @@ export function tdmRules(m) {
     liftCooldown: nonNeg(m.liftCooldown, 0),
     protect: nonNeg(m.protect, 0),
     bayRadius: Number.isFinite(m.bayRadius) && m.bayRadius > 0 ? m.bayRadius : 1,
+    // [C123] unlimitedReinforcements (Steelfront): a destroyed mech always comes back, no team drops out (reinforce.js)
+    unlimited: m.unlimitedReinforcements === true,
   };
+}
+
+/**
+ * [C123] Steelfront roster: every mech of team t drives teamMech[t] (the basic start kit of its team, built by the arena /
+ * host as a balance mech: src/net/matchSetup.js steelfrontKitBalance; unknown = the mode's playerMech / enemyMech), no
+ * own weapons, no loadout choice after a death (parts change only in the assembly, block C126). Changes the entries.
+ */
+function steelfrontRoster(list, teamMechs) {
+  for (const e of list) {
+    const mech = teamMechs[e.team] ?? teamMechs[0];
+    e.mech = mech;
+    e.weapons = null;
+    e.choices = [mech];
+    e.autoChoice = false;
+  }
+  return list;
+}
+
+/** [C123] Faction ids of options.factions ([team 0, team 1]; ids of data/loadout.json - the simulation only stores them) */
+function cleanFactions(v) {
+  if (!Array.isArray(v)) return null;
+  const ok = (s) => (typeof s === 'string' && ID_RE.test(s) ? s : null);
+  const out = [ok(v[0]), ok(v[1])];
+  return out[0] || out[1] ? out : null;
 }
 
 /**
@@ -231,6 +263,9 @@ function coopRoster(playerMech, playerWeapons, allyMechs, count) {
 export function modeLimits(balance, mode) {
   const m = balance?.modes?.[mode];
   if (!m || typeof m !== 'object') return null;
+  if (m.practice === true) {   // [C135] Practice: one player, its range mechs and room bot come from the mode (practiceMatch)
+    return { format: MATCH_FORMAT.PRACTICE, ffa: false, coop: false, practice: true, minMechs: 1, maxMechs: 1, maxTeamSize: 1 };
+  }
   if (m.format === MATCH_FORMAT.CAMPAIGN) {   // [C92] campaign: the player + the mission's units (one player only)
     const maxMechs = 1 + campaignRules(m).maxUnits;
     return { format: MATCH_FORMAT.CAMPAIGN, ffa: false, coop: false, campaign: true, minMechs: 1, maxMechs, maxTeamSize: maxMechs };
@@ -247,8 +282,9 @@ export function modeLimits(balance, mode) {
   const maxTeamSize = ffa ? 1 : (m.maxTeamSize ?? 0);
   const maxMechs = Number.isInteger(m.maxMechs) && m.maxMechs > 0 ? m.maxMechs : teams * maxTeamSize;
   const minMechs = ffa ? Math.max(FFA_MIN_MECHS, Number.isInteger(m.minMechs) ? m.minMechs : FFA_MIN_MECHS) : teams;
+  // [C123] steelfront = the mode's `steelfront: true` (a reinforcement mode): data/steelfront.json rules, sim/steelfront.js
   return { format: ffa ? MATCH_FORMAT.FFA : MATCH_FORMAT.TEAMS, ffa, coop: false, minMechs, maxMechs, maxTeamSize,
-    tdm: !!tdm, teams };
+    tdm: !!tdm, teams, steelfront: !!tdm && m.steelfront === true };
 }
 
 // ---- [C29a] map choice: balance.modes.<id>.arenas = the maps a mode may run on (menu order); `arena` stays the default
@@ -311,7 +347,7 @@ export function pickArena(balance, mode, choice, random01) {
 
 /**
  * @param {object} balance   parsed data/balance.json (modes, ai.difficulty, mechs)
- * @param {string} [mode]    'targets' | 'duel' (settings.arenaMode); default balance.defaultMode
+ * @param {string} [mode]    a balance.modes id (settings.arenaMode: 'duel', 'tdm', 'practice', ...); default balance.defaultMode
  * @param {object} [options] { arena?, enemies?, difficulty?, playerMech?, playerWeapons?: [left, right] weapon ids,
  *                            enemyMech?, enemyMechs?: mech ids per enemy, mechs?: team match (see the header),
  *                            goal?: { kills: n } kill goal (single player: won at n kills of mech 0; set by nobody since
@@ -345,6 +381,7 @@ export function resolveMatch(balance, mode, options) {
   // options; else the player + the enemies
   const lim = modeLimits(balance, id);
   if (lim.campaign) return campaignMatch(balance, id, m, o, playerMech, playerWeapons, enemyMech, enemyMechs, difficulties);   // [C92]
+  if (lim.practice) return practiceMatch(balance, id, m, playerMech, playerWeapons, enemyMech, enemyMechs, difficulties);   // [C135]
   let teamMechs = null;
   if (lim.coop) {   // block C24: co-op from the options or the player + bot allies
     const allyIds = Array.isArray(m.allyMechs) ? m.allyMechs.map(mechId).filter(Boolean) : [];
@@ -360,6 +397,11 @@ export function resolveMatch(balance, mode, options) {
     const size = Math.max(1, Math.min(lim.maxTeamSize, Number.isInteger(o.teamSize) ? o.teamSize : lim.maxTeamSize));
     teamMechs = cleanTeamMechs(o.mechs, mechs, weapons, m.maxTeamSize ?? 0, playerMech, enemyMechs, lim.teams, true)
       ?? tdmRoster(playerMech, playerWeapons, enemyMechs, lim.teams, size, mechs, o.playerChoices);
+    // [C123] Steelfront: everybody on the team's start kit (options.teamMechs = [team 0 mech id, team 1 mech id])
+    if (lim.steelfront) {
+      const kit = Array.isArray(o.teamMechs) ? o.teamMechs : [];
+      steelfrontRoster(teamMechs, [mechId(kit[0]) ?? m.playerMech, mechId(kit[1]) ?? enemyMech]);
+    }
   } else {
     // [C67] options.balanceTeams (free battle, PLAN kap. 1 2026-12-11: teams always even): the player + enemies - 1 bot
     // allies against the enemies, as a team match (arena.teamSpawns); without it (a session that does not ask) the player stays alone
@@ -392,6 +434,10 @@ export function resolveMatch(balance, mode, options) {
     allies: lim.coop ? roster.length - 1 : 0,   // C24: mechs beside mech 0
     format: lim.format,
     tdm: lim.tdm ? tdmRules(m) : null,    // [C67] reinforcement rules (sim/reinforce.js), null = no respawn by lift
+    // [C123] Steelfront (the mode's `steelfront: true`): structures, towers, money (sim/steelfront.js, balance.steelfront);
+    // factions = [team 0, team 1] faction ids of options.factions (null = the data's defaults; stored, never simulated)
+    steelfront: lim.steelfront === true,
+    factions: lim.steelfront ? cleanFactions(o.factions) : null,
     teams: lim.tdm ? lim.teams : (lim.ffa ? roster.length : lim.coop ? 1 : MATCH_TEAMS),   // [C67] team count (FFA: one per mech)
     // modes without their own level (targets) still get one for AI brains (autoPlayer tests, AI spawns)
     difficulty: typeof o.difficulty === 'string' && difficulties[o.difficulty] ? o.difficulty
@@ -455,6 +501,8 @@ function campaignMatch(balance, id, m, o, playerMech, playerWeapons, enemyMech, 
     allies: 0,
     format: MATCH_FORMAT.CAMPAIGN,
     tdm: null,
+    steelfront: false,   // [C123]
+    factions: null,
     teams: 2 + plan.bands.length,
     difficulty: level(plan.difficulty) ?? level(o.difficulty) ?? level(m.difficulty) ?? balance.ai?.defaultDifficulty ?? null,
     defenseBuild: false,
@@ -466,5 +514,60 @@ function campaignMatch(balance, id, m, o, playerMech, playerWeapons, enemyMech, 
     roundEndDelay: m.roundEndDelay ?? 0,
     roundTimeLimit: 0,       // the mission's own time limit is the plan's (campaign.js)
     campaign: plan,          // [C92] read by ArenaSim (sim/campaign.js), the arena and the HUD
+  };
+}
+
+/** [C135] Practice mech roles (match.mechs[i].practice, mechSpawns[i].practice; src/sim/practice.js, src/ai/PracticeBrain.js) */
+export const PRACTICE_ROLE = Object.freeze({ RANGE: 'range', ROOM: 'room' });
+
+/**
+ * [C135] Practice (the mode's `practice: true`, single player only, no options but the player's mech / weapons): the player
+ * + one range mech per m.rangeMechs id (team 1, never attacks: PracticeBrain; spawn k = arena practice.range[k]) + the room
+ * bot m.roomMech (team 1, attacks once the player is in the room: arena practice.room). Difficulty = the mode's (easy, no
+ * choice), the arena's targets (the short-range tower), no round end (ArenaSim.checkRoundEnd), match.practice = the
+ * respawn rules in s (sim/practice.js).
+ */
+function practiceMatch(balance, id, m, playerMech, playerWeapons, enemyMech, enemyMechs, difficulties) {
+  const mechs = balance.mechs ?? {};
+  const known = (v) => typeof v === 'string' && Object.hasOwn(mechs, v);
+  // at most the mode's maxRangeMechs (data: the simulation imports no config; missing / bad = no cap)
+  const cap = Number.isInteger(m.maxRangeMechs) && m.maxRangeMechs >= 0 ? m.maxRangeMechs : Infinity;
+  const range = (Array.isArray(m.rangeMechs) ? m.rangeMechs.filter(known) : []).slice(0, cap);
+  const roomMech = known(m.roomMech) ? m.roomMech : enemyMech;
+  const roster = [{ team: 0, mech: playerMech, weapons: playerWeapons, spawn: 0, ai: false }];
+  for (let k = 0; k < range.length; k++) roster.push({ team: 1, mech: range[k], weapons: null, spawn: k, ai: true, practice: PRACTICE_ROLE.RANGE });
+  roster.push({ team: 1, mech: roomMech, weapons: null, spawn: 0, ai: true, practice: PRACTICE_ROLE.ROOM });
+  const r = m.respawn && typeof m.respawn === 'object' ? m.respawn : {};
+  const sec = (v, d) => (Number.isFinite(v) && v >= 0 ? v : d);
+  return {
+    mode: id,
+    arena: m.arena,          // one map, no choice
+    playerMech,
+    playerWeapons,
+    enemyMech,
+    enemyMechs,
+    enemies: roster.length - 1,
+    mechs: roster,
+    teamMatch: false,
+    ffa: false,
+    coop: false,
+    allies: 0,
+    format: MATCH_FORMAT.PRACTICE,
+    tdm: null,
+    steelfront: false,
+    factions: null,
+    teams: MATCH_TEAMS,
+    difficulty: typeof m.difficulty === 'string' && difficulties[m.difficulty] ? m.difficulty : (balance.ai?.defaultDifficulty ?? null),
+    defenseBuild: false,
+    defenseDeathWipe: false,
+    defenseRespawnBetweenWaves: false,
+    targets: m.targets === true,
+    winOnNoEnemies: false,
+    goalKills: 0,
+    roundEndDelay: m.roundEndDelay ?? 0,
+    roundTimeLimit: 0,
+    // [C135] respawn rules (s): range mech, player, room reset, damage protection after a comeback, leave = how long the
+    // living player may stay out of the active room before it falls asleep (bot back whole at its point; user 2026-12-16)
+    practice: { range: sec(r.range, 0), player: sec(r.player, 0), room: sec(r.room, 0), protect: sec(r.protect, 0), leave: sec(r.leave, 0) },
   };
 }

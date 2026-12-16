@@ -5,18 +5,18 @@
   "sides": [
     { "id": "player", "race": "earth", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 600, "energy": 200 },
-      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start:1" },
+      "place": [ { "unit": "vehicle:truckBuilder", "n": 1, "at": "start:1" },
                  { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 2, "at": "start:1" },
-                 { "unit": "vehicle:rocketHeavyTank", "n": 1, "at": "start:1" },
+                 { "unit": "vehicle:tankHeavy", "n": 1, "at": "start:1" },
                  { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 2, "at": "start:3" },
-                 { "unit": "vehicle:gunTank", "n": 1, "at": "start:3" },
-                 { "unit": "vehicle:missileCar", "n": 1, "at": "start:3" },
+                 { "unit": "vehicle:tankCannon", "n": 1, "at": "start:3" },
+                 { "unit": "vehicle:tankMissileLight", "n": 1, "at": "start:3" },
                  { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 2, "at": "start:4" },
-                 { "unit": "vehicle:gunTank", "n": 1, "at": "start:4" } ] },
+                 { "unit": "vehicle:tankCannon", "n": 1, "at": "start:4" } ] },
     { "id": "mercury", "nameKey": "campaign.side.mercury", "race": "mercury", "role": "enemy", "controller": "ai", "start": 2, "color": "mercury", "alliance": 1,
       "ai": { "mode": "fortress", "profile": "fortressLight" }, "tech": { "tier": 2 },
       "resources": { "ore": 1500, "energy": 800 },
-      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "solarPanel", "pointDefenseSystem", "pointDefenseSystem"] },
+      "place": [ { "base": "start", "structures": ["centerCommand", "panelSolar", "panelSolar", "turretAntiLand", "turretAntiLand"] },
                  { "unit": "mech", "loadout": "mercury_medium", "crew": true, "n": 3, "at": "start", "tag": "guard" },
                  { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 3, "at": "start", "tag": "guard" },
                  { "entity": "gate", "marker": "m:g1", "tag": "door1" },
@@ -27,8 +27,8 @@
       "place": [ { "entity": "objective", "marker": "m:t1", "tag": "cabinet" }, { "entity": "objective", "marker": "m:t2", "tag": "cabinet" },
                  { "entity": "objective", "marker": "m:t3", "tag": "cabinet" }, { "entity": "objective", "marker": "m:t4", "tag": "cabinet" } ] } ],
   "relations": [ ["archive", "*", "neutral"] ],
-  "techDeny": { "structures": ["aircraftHangar"],
-                "vehicles": ["hoverJet", "advancedFighterJet", "heavyFighterJet", "stealthJet", "lightLaserJet", "laserHeavyFighterJet"] },
+  "techDeny": { "structures": ["hangarAircraft"],
+                "vehicles": ["jetFighter", "jetFighterAdvanced", "jetFighterHeavy", "jetStealth", "jetLaserLight", "jetLaserHeavy"] },
   "heroes": { "A": { "side": "player", "at": "start", "carrier": "crew" } },
   "mechanics": {
     "front": { "on": false, "from": "north", "bands": 8, "bandSeconds": 22, "damage": 45, "pulse": 1, "shadeProtects": false }
@@ -122,6 +122,6 @@
   "test": { "autopilot": "route",
             "params": { "steps": [ { "at": "m:s1", "until": "boom", "radius": 25 }, { "at": "m:v1", "radius": 20 } ],
                         "place": [ { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 3, "at": "start" },
-                                   { "unit": "vehicle:rocketHeavyTank", "n": 2, "at": "start" } ] },
+                                   { "unit": "vehicle:tankHeavy", "n": 2, "at": "start" } ] },
             "expect": "victory", "maxMinutes": 30 }
 }

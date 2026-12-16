@@ -7,8 +7,10 @@ import { I18N } from '../config.js';
 import { getSettings, updateSettings } from '../core/Profile.js';
 import cs from './cs.js';
 import en from './en.js';
+import partsCs from './rts/parts.cs.js';   // player names of the RTS part sets (partSet.<Set>.<section>), copied by the
+import partsEn from './rts/parts.en.js';   // sync from the RTS (tools/sync-manifest.json comment_part_names), never edited here
 
-export const LANGUAGES = { cs, en };
+export const LANGUAGES = { cs: { ...partsCs, ...cs }, en: { ...partsEn, ...en } };
 export const DEFAULT_LANGUAGE = I18N.fallback;
 
 const listeners = new Set();

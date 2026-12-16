@@ -4,9 +4,9 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 200, "energy": 100 },
-      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "squad" },
-                 { "unit": "vehicle:gunTank", "n": 2, "at": "m:x1", "tag": "bridge" },
-                 { "unit": "vehicle:lightLaserHover", "n": 1, "at": "m:t1", "tag": "wader" } ] } ],
+      "place": [ { "unit": "vehicle:tankLaserLight", "n": 2, "at": "start", "tag": "squad" },
+                 { "unit": "vehicle:tankCannon", "n": 2, "at": "m:x1", "tag": "bridge" },
+                 { "unit": "vehicle:tankLaserLight", "n": 1, "at": "m:t1", "tag": "wader" } ] } ],
   "objectives": [
     { "id": "flood", "kind": "main", "textKey": "mission.TEST_K8_FLOOD.obj.flood", "marker": "m:x1", "start": "active" } ],
   "triggers": [

@@ -61,7 +61,7 @@ const INSTANT_KEY_ORDERS = ['eject', 'dropLeft', 'dropRight', 'stop', 'deleteUni
 // Behaviour buttons -> unit.setBehaviour mode (BEHAVIOUR.mechModes / crewModes in config.js)
 const BEHAVIOUR_COMMANDS = { behaviourAggressive: 'aggressive', behaviourDefensive: 'defensive', behaviourPassive: 'passive' };
 const STANCE_COMMANDS = { stanceRanged: 'ranged', stanceMelee: 'melee' };
-const DROP_ARM_COMMANDS = { dropLeft: 'rightArm', dropRight: 'leftArm' }; // pilot's side -> slot (slot names follow the models, see PILOT_ARM_SLOT)
+const DROP_ARM_COMMANDS = { dropLeft: 'leftArm', dropRight: 'rightArm' }; // [OL1-W3] slot = the robot's own side (ARMS.sides)
 const COORD_DECIMALS = 100; // points are sent rounded to 0.01
 
 /** Plain-JSON point of a Vector3 */
@@ -92,7 +92,7 @@ function findCrew(object) {
 
 /**
  * Vehicle or building under a picked object (model root carries userData.unit). Only an object counts: unit GLBs carry
- * a glTF extra `unit` = model name string on their own root node (e.g. "HoverTruckX"), which sits below our model root.
+ * a glTF extra `unit` = model name string on their own root node (e.g. "TruckBuilderEarth"), which sits below our model root.
  */
 function findUnit(object) {
   for (let o = object; o; o = o.parent) if (typeof o.userData.unit === 'object' && o.userData.unit) return o.userData.unit;
@@ -272,8 +272,8 @@ export class CommandInput {
       eject: mechs.some((m) => m.crew),
       stanceRanged: active.some((m) => m.hasMixedWeapons),
       stanceMelee: active.some((m) => m.hasMixedWeapons),
-      dropLeft: !!single?.active && !!single.parts.rightArm,   // pilot's left hand = slot rightArm (see PILOT_ARM_SLOT)
-      dropRight: !!single?.active && !!single.parts.leftArm,
+      dropLeft: !!single?.active && !!single.parts.leftArm,   // [OL1-W3] the robot's left hand = slot leftArm
+      dropRight: !!single?.active && !!single.parts.rightArm,
       attackMove: fighters,
       guard: fighters,
       patrol: fighters,

@@ -1,6 +1,6 @@
 // Steel Men – procedural Tectonic Torpedo (superweapon of Mars: derrick over a deep shaft with a giant drill). Built from the style
 // modules:
-//   • footprint 20 × 22 (stats.structures.tectonicTorpedo.simBody halfX 10, halfZ 11, bodyHeight ≈ 17.4; structureScale = 1)
+//   • footprint 20 × 22 (stats.structures.bombNuclear.simBody halfX 10, halfZ 11, bodyHeight ≈ 17.4; structureScale = 1)
 //   • four-legged derrick by style.silhouette (rounded: column legs and a frame crown · angular: tapered legs with spikes ·
 //     round: sphere-jointed legs and a ring crown · faceted: blade legs and an octagonal crown), shaft collar with a dark hole
 //   • the drill hangs on a cable under the crown: with the charge it is lowered towards the shaft and spins faster (cable
@@ -15,7 +15,7 @@ import {
 
 const TAU = Math.PI * 2;
 
-/** Footprint ground box = stats.structures.tectonicTorpedo.simBody (halfX / halfZ); model units = world units */
+/** Footprint ground box = stats.structures.bombNuclear.simBody (halfX / halfZ); model units = world units */
 const BODY = { halfX: 10, halfZ: 11 };
 
 /** Animation tuning (visual only; style.anim.spin multiplies the turning speed) */

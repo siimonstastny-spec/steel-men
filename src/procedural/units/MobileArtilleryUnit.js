@@ -83,8 +83,8 @@ const CACHE = createUnitCache(buildArtillery);
 export class MobileArtilleryUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: import('three').ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'mobileArtillery', name: 'MobileArtilleryUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'tankArtillery', name: 'MobileArtilleryUnit' });
   }
 }
 
-registerProcUnit('mobileArtillery', (race, teamColor, opts) => new MobileArtilleryUnit({ race, teamColor, ...opts }));
+registerProcUnit('tankArtillery', (race, teamColor, opts) => new MobileArtilleryUnit({ race, teamColor, ...opts }));

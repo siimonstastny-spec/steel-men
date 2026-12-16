@@ -13,12 +13,16 @@
 // here (created on the first mech that wears anything). The own mech is not drawn (cockpit), so its cosmetics never are.
 // Lowest graphics (effect scale below COSMETICS_VIEW.hideFarBelowEffectScale): mechs farther than hideDistance show none.
 
-// [C57] Animation from the RTS clips: once the page's AnimLibrary (src/anim/AnimLibrary.js, skeleton + data/animation.json)
-// has loaded, each model mech gets a MechAnimator: stand / walk / run from its speed, and per arm the attack clip of its
+// [C57] Animation from the RTS clips: [C121] once the RigLibrary (src/anim/v2/RigLibrary.js: MechRig + MechClips + data/rts/anim.json)
+// has loaded, each model mech gets a MechAnimatorV2: stand / walk / run from its speed, and per arm the attack clip of its
 // weapon driven by the arm state of the simulation (raise, wind-up, last shot, beam - ArmTracker reads the sim arm, so bots
 // and other players over the network look the same). Arms hang at rest and come up to attack; the aim pitch tilts the raised
 // arm. Until the library is there (or without it) the old fixed pose (modelArmRaiseDeg) stays. A wreck keeps its last pose.
 // Far / off-screen mechs recompute the pose less often (GRAPHICS.anim, ANIM_VIEW; off-screen only after setCamera()).
+// [C121] Now the RTS MechRig kit (src/anim/v2/RigLibrary.js + MechAnimatorV2.js): gait walk / run (run = sim sprinting),
+// turn on the spot, aim_<mount> holds + aim pitch on the shoulder, melee variant = the sim's arm.meleeVariant, shield
+// L3 clips (shieldRaise / Hold / Lower, Mars shieldMars*), hover legs from MechClips; every frame up to
+// GRAPHICS.anim.farDistance, thinner only beyond it; leg IK near only. muzzleWorld() = drawn muzzle of a mech's arm.
 
 // [C60] Defense (world rule armBreaks): an arm at 0 HP breaks instead of falling off (PART_DESTROYED with u = 1 -> no
 // debris). It stays drawn and hangs: animated models need nothing extra (ArmTracker sees the dead sim arm -> its layer goes
@@ -33,7 +37,7 @@
 // faction's arm per weapon type. The keys are requested from the ModelLibrary in the constructor (only these are loaded).
 // (Not to be confused with cfg.modelParts / this.modelPart = sim part -> model part of the damage look.)
 
-// [C84] Hover legs (MechAnimator.hover): the legs play hover_* clips from the drawn motion (hoverMotion), a hit staggers
+// [C84] Hover legs (MechAnimatorV2.hover): the legs play hover_* clips from the drawn motion (hoverMotion), a hit staggers
 // them (hover_hit), a hover wreck does not tip over - it keeps animating hover_death (falls, holds) and its wreck burst
 // waits for the landing (holdsWreckBurst / emitLandings, ArenaView). isHover(mi) tells the audio to skip the steps.
 
@@ -42,8 +46,8 @@ import { approach, clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { TEAM } from '../sim/world.js';   // [C20] paint team in a free for all
 import { PHASE } from '../sim/ArenaSim.js';   // [C21] round over: no leg swing in place
 import { effectScale, animGraphics } from '../core/Graphics.js';
-import { ANIM_VIEW } from '../config/anim.js';   // [C57] until config.js re-exports it
-import { getAnimLibrary } from '../anim/AnimLibrary.js';
+import { ANIM_VIEW, ANIM_RIG } from '../config/anim.js';   // [C57] until config.js re-exports it; [C133] ANIM_RIG.airDefaultClips
+import { getAnimLibrary } from '../anim/v2/RigLibrary.js';   // [C121]
 import { ArmTracker } from '../anim/ArmTracker.js';
 import { createArmInput } from '../anim/armPhase.js';
 import { resetToRest } from '../anim/rest.js';
@@ -59,6 +63,8 @@ import { BUNKER_VIEW } from '../config.js';   // [C68] shaft depth
 import { groundAt } from '../sim/barriers.js';       // [C68] sunken bunker floor / ramps
 import { ACT_MOVE, FLIGHT_PHASE, activeOf, flightPhase, hiddenFrom } from '../sim/activeAbilities.js';   // [C86]
 import { ACTIVE_VIEW } from '../config.js';   // [C86] active abilities: cloak materials, jet flame
+import { dealPaints, paintsApply } from '../sim/paint.js';   // [C136] palette paint (co-op / Practice / free for all)
+import { campaignTeamColors, loadPaintPalette, loadSidePaints, paintColor, paintIndex, paintPaletteNow, sidePaintsNow } from '../cosmetics/paints.js';
 
 const FRAME = Object.freeze({ ROOT: 0, LEG_L: 1, LEG_R: 2, TORSO: 3, ARMS: 4 });
 const FRAME_BY_NAME = { legL: FRAME.LEG_L, legR: FRAME.LEG_R, torso: FRAME.TORSO, arms: FRAME.ARMS };
@@ -189,6 +195,27 @@ export class MechsView {
     this.hiddenCompiled = false;   // [C95 QA] compileHidden() done
     this.modelPart = shape.parts.map((p) => cfg.modelParts[p.id] ?? null);
     this.modelColors = cfg.modelTeamColors.map((c) => new THREE.Color(c));
+    // [C136] paint per slot: the team colour (team modes), or where the palette paints (src/sim/paint.js paintsApply) the
+    // colour of data/paints.json dealt by #applyPaints - every model of the slot is created with it (modelFor), so a model
+    // swap (C67 respawn choice, C126 Steelfront assembly) keeps it. mechPaint = palette index per mech index (null = team colours)
+    this.slotColor = this.slots.map((mi, s) => (this.modelColors[this.paint[s]] ?? this.modelColors[this.modelColors.length - 1]).clone());
+    this.paintIds = Array.isArray(models?.paints) ? models.paints : null;   // [C136] per mech index: human id ('' = default) / null = bot
+    this.mechPaint = null;
+    this.ownPaintHex = null;   // [C136] the viewer's own colour (cockpit arms / frame: ArenaView) or null = team colour
+    this.paintDisposed = false;
+    this.painted = false;      // [C136] palette / side colours applied (paintHexOf answers)
+    this.teamPaints = null;    // [C136] campaign: colour per team (data/campaign/sides.json) - vehicles / aircraft use it too
+    if (paintsApply(sim.match)) {
+      const pal = paintPaletteNow();
+      if (pal) this.#applyPaints(pal);
+      else loadPaintPalette().then((p) => { if (!this.paintDisposed) this.#applyPaints(p); });
+    } else if (sim.match?.campaign) {
+      // [C136] campaign (user 2026-12-16 "jako v RTS"): every mission side its colour, the own mech the pilot's paint
+      const sides = sidePaintsNow();
+      const pal = paintPaletteNow();
+      if (sides && pal) this.#applySides(sides, pal);
+      else Promise.all([loadSidePaints(), loadPaintPalette()]).then(([sd, p]) => { if (!this.paintDisposed) this.#applySides(sd, p); });
+    }
     this.armRaise = cfg.modelArmRaiseDeg * DEG_TO_RAD;
     this.mDebris = [];     // { obj, vx, vy, vz, ax, ay, az, falling } (pool of debrisMax, oldest replaced)
     this.mDebrisNext = 0;
@@ -363,7 +390,7 @@ export class MechsView {
     if (!lib) return null;
     let created = null;
     try {
-      resetToRest(model.root);   // the mixer keeps the pose it finds as the "original" one: start from the rest pose
+      resetToRest(model.root);   // [C121] MechAnimatorV2 reads the pelvis / torsoBase / leg positions as rest: start from it
       model.setArmRaise('armL', 0);
       model.setArmRaise('armR', 0);
       created = lib.createAnimator(model);
@@ -372,14 +399,15 @@ export class MechsView {
       // [C71] + the arm set the model draws: attack clips by set (as RTS), else by weapon type
       created.setWeapons(l >= 0 ? m.arms[l].weapon?.type : null, r >= 0 ? m.arms[r].weapon?.type : null,
         armSetOf(model.mechType, 'armL'), armSetOf(model.mechType, 'armR'));
-      // [C108 clips] the shield arm's Raise / Hold / Lower clips (data shield.useClips; a missing clip = procedural pose)
+      // [C108 clips] the shield arm's Raise / Hold / Lower clips ([C121] approved L3 pose of MechClips.glb, Mars plate
+      // shieldMars*; data shield.useClips; a missing clip = procedural pose)
       const SH = lib.data?.shield;
       if (SH?.useClips === true && m.def.hasShieldRaise) {
         for (const mt of m.def.mounts) {
           if (!mt.shieldRaise) continue;
           const k = this.sidePart[0] === mt.part ? 0 : this.sidePart[1] === mt.part ? 1 : -1;
           const side = k === 0 ? 'armL' : 'armR';
-          if (k >= 0 && !created.setShieldClips(side, SH.clips?.[side] ?? null)) {
+          if (k >= 0 && !created.setShieldClips(side)) {
             console.warn(`[anim] mech ${this.slots[s]}: shield clips of ${side} missing, procedural shield pose`);
           }
         }
@@ -415,6 +443,58 @@ export class MechsView {
     this.mDebrisNext = 0;
   }
 
+  /**
+   * [C136] Deals the palette (data/paints.json) to the mechs: humans their chosen id (models.paints; without the list the
+   * viewer's mech = the default, every other = a bot), bots a distinct colour from the match seed (src/sim/paint.js - the
+   * same on every peer). Re-paints the models already created (once, when the palette arrives after them).
+   */
+  #applyPaints(pal) {
+    const n = this.sim.mechs.length;
+    const humans = new Int16Array(n);
+    for (let i = 0; i < n; i++) {
+      const id = this.paintIds ? this.paintIds[i] : (i === this.sim.playerIndex ? '' : null);
+      humans[i] = id == null ? -1 : paintIndex(pal, id);
+    }
+    this.mechPaint = dealPaints(this.sim.matchSeed, humans, pal.colors.length);
+    this.ownPaintHex = pal.colors[this.mechPaint[this.sim.playerIndex]] ?? null;
+    for (let s = 0; s < this.slots.length; s++) this.#repaintSlot(s, pal.colors[this.mechPaint[this.slots[s]]]);
+    this.painted = true;
+  }
+
+  /**
+   * [C136] Campaign: each slot in the colour of the mission side it started in (this.paint[s] = its team at the start; a
+   * C100 side switch keeps the paint), from data/campaign/sides.json (campaignTeamColors); the viewer's own mech = the
+   * pilot's paint (models.paints[playerIndex], data/paints.json). No side data: the team colours stay.
+   */
+  #applySides(sides, pal) {
+    const cols = campaignTeamColors(sides, this.sim.match.campaign);
+    if (!cols) return;
+    this.teamPaints = cols;
+    const own = this.paintIds ? this.paintIds[this.sim.playerIndex] : '';
+    this.ownPaintHex = own != null && pal ? paintColor(pal, own) : null;
+    for (let s = 0; s < this.slots.length; s++) {
+      const c = cols[this.paint[s]];
+      if (c != null) this.#repaintSlot(s, c);
+    }
+    this.painted = true;
+  }
+
+  /** [C136] Slot s's colour = hex; a model already created is re-painted */
+  #repaintSlot(s, hex) {
+    this.slotColor[s].setHex(hex);
+    const model = this.models[s];
+    if (!model) return;
+    this.restoreCloak(s);   // [C86] its own materials back first (the cloak collects them again next frame)
+    model.setTeamColor(this.slotColor[s]);
+  }
+
+  /** [C136] Paint colour (0xrrggbb) of mech index mi where the palette / the campaign sides paint, else null (team colours) */
+  paintHexOf(mi) {
+    if (!this.painted) return null;
+    const s = this.slotOf[mi];
+    return s >= 0 ? this.slotColor[s].getHex() : (mi === this.sim.playerIndex ? this.ownPaintHex : null);
+  }
+
   /** The slot's model, created the first time its type is loaded (null = draw boxes) */
   modelFor(s) {
     const model = this.models[s];
@@ -422,8 +502,7 @@ export class MechsView {
     const mi = this.slots[s];
     const type = this.modelKeys[s];   // [C62] model key (requested in the constructor)
     if (!type || !this.library.hasMech(type)) return null;
-    const team = this.paint[s];
-    const created = this.library.createMech(type, this.modelColors[team] ?? this.modelColors[this.modelColors.length - 1]);
+    const created = this.library.createMech(type, this.slotColor[s]);   // [C136] team colour or the dealt palette paint
     if (!created) return null;
     created.root.rotation.order = 'YXZ';   // yaw of the legs, then the wreck's tilt
     this.scene.add(created.root);
@@ -592,7 +671,8 @@ export class MechsView {
       model.setYaw(0, twist);   // legs / torso relative to the turned root; legs and arms come from the clips
       // [C84] hover legs: the drawn motion picks the legs clip; a hover wreck keeps animating (hover_death, then holds)
       animator.setDead(!live);
-      if (animator.hover) animator.hoverMotion(x, z, legYaw);
+      animator.hoverMotion(x, z, legYaw);   // [C121] every mech: turn on the spot (+ hover legs clip choice)
+      animator.setSprint(live && m.sprinting === true);   // [C121] Shift = run_<gait>
       this.airClip(animator, m, live);   // [C86] jetpack takeOff / fly / land clips of the ability data
       if (m.def.hasShieldRaise) this.shieldClips(animator, m);   // [C108 clips] before the animator's update
       if (live || animator.hover) this.animate(animator, s, m, dt, alpha, speed, pitch, x, z);   // a wreck keeps its last pose
@@ -642,7 +722,7 @@ export class MechsView {
 
   /**
    * [C108 clips] Shield raise of mech m (mech.shieldUp per mount) -> the animator's shield layer of the sides that play
-   * the RTS clips (MechAnimator.setShieldClips succeeded at creation; data shield.useClips). Before animate(). No allocation.
+   * the RTS clips (MechAnimatorV2.setShieldClips succeeded at creation; data shield.useClips). Before animate(). No allocation.
    */
   shieldClips(animator, m) {
     const mounts = m.def.mounts;
@@ -708,7 +788,7 @@ export class MechsView {
     const R = this.sim.world.act;
     const phase = live ? flightPhase(R, m) : FLIGHT_PHASE.NONE;
     const a = phase !== FLIGHT_PHASE.NONE ? activeOf(R, m, m.actSlot) : null;
-    const clips = a ? a.clips : null;
+    const clips = a ? (a.clips ?? ANIM_RIG.airDefaultClips) : null;   // [C133] the RTS data has no clips any more
     if (!clips) { animator.setAir(null, 0, false); return; }
     const t = m.actDur > 0 ? m.actT / m.actDur : 1;
     const share = R.climbShare;
@@ -736,27 +816,53 @@ export class MechsView {
       if (net) { trackers[k].observe(arm, nv.sampleTick); trackers[k].fillAt(inputs[k], nv.drawnTick, sim.dt); }
       else { trackers[k].observe(arm, sim.tick); trackers[k].fill(inputs[k], alpha, sim.dt); }
     }
-    // how often: near and on screen = every frame
+    // how often: [C121] every frame up to GRAPHICS.anim.farDistance (RTS fix after v52), thinner only beyond it; leg IK
+    // only near (ANIM_VIEW.farDistance) and when the graphics level allows it
     let every = 1;
     let near = true;
+    let ik = true;
     if (g) {
       const own = sim.mechs[sim.playerIndex];
       const cx = this.camera ? this.camera.position.x : own ? own.x : x;
       const cz = this.camera ? this.camera.position.z : own ? own.z : z;
-      near = (x - cx) * (x - cx) + (z - cz) * (z - cz) <= V.farDistance * V.farDistance;
-      if (!near) every = g.farEvery;
-      if (this.camera) {
-        _sphere.center.set(x, V.offscreenRadius, z);
-        _sphere.radius = V.offscreenRadius;
-        if (!_frustum.intersectsSphere(_sphere)) every = Math.max(every, g.offscreenEvery);
+      const d2 = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+      near = d2 <= V.farDistance * V.farDistance;
+      ik = near && g.legIk !== false;
+      const far = g.farDistance > 0 ? d2 > g.farDistance * g.farDistance : !near;
+      if (far) {
+        every = g.farEvery;
+        if (this.camera) {
+          _sphere.center.set(x, V.offscreenRadius, z);
+          _sphere.radius = V.offscreenRadius;
+          if (!_frustum.intersectsSphere(_sphere)) every = Math.max(every, g.offscreenEvery);
+        }
       }
     }
     animator.leanEnabled = near || !g || g.farLean;
+    animator.setView(ik);
     this.animDt[s] += Math.min(dt, V.maxFrameDt);
     if (++this.animWait[s] < every) return;
     animator.update(this.animDt[s], speed, pitch, inputs[0], inputs[1]);
     this.animWait[s] = 0;
     this.animDt[s] = 0;
+  }
+
+  /**
+   * [C121] Drawn (animated) muzzle of arm `armIndex` of mech `mechIndex` into out (world, from the last drawn frame's
+   * matrices; view only - the simulation's muzzle is unchanged). false = no animated model / no ranged mount: use the
+   * sim muzzle. No allocation. [C139] the arm model's launch socket; the sim arm's firedTick picks the barrel of the shot.
+   */
+  muzzleWorld(mechIndex, armIndex, out) {
+    for (let s = 0; s < this.slots.length; s++) {
+      if (this.slots[s] !== mechIndex) continue;
+      const a = this.animators[s];
+      const model = this.models[s];
+      if (!a || !model || !model.root.visible) return false;
+      const k = this.armSide[s][0] === armIndex ? 0 : this.armSide[s][1] === armIndex ? 1 : -1;
+      const fired = this.sim.mechs[mechIndex]?.arms?.[armIndex]?.firedTick ?? -1;   // [C139]
+      return k >= 0 && a.muzzleWorld(k === 0 ? 'armL' : 'armR', out, fired);
+    }
+    return false;
   }
 
   /** [C67] Slot s not drawn this frame (team deathmatch: the mech waits below ground before its first ride) */
@@ -773,7 +879,8 @@ export class MechsView {
    * Construction only (allocates).
    */
   keyForDef(mi, def) {
-    const type = this.typeOfDef?.(def.id) ?? this.modelTypes[mi];
+    // [C126] a Steelfront assembly definition carries its own model type / V2 parts (its id is the team's kit id)
+    const type = def.modelType ?? this.typeOfDef?.(def.id) ?? this.modelTypes[mi];
     if (!type) return null;
     const side = [null, null];
     for (const mount of def.mounts ?? []) {
@@ -781,7 +888,7 @@ export class MechsView {
       if (p === 'armL') side[0] = mount.weapon?.type ?? null;
       else if (p === 'armR') side[1] = mount.weapon?.type ?? null;
     }
-    const parts = this.partsOfDef ? this.partsOfDef(def.id) : (this.loadoutParts[mi] ?? null);
+    const parts = def.modelLoadout ?? (this.partsOfDef ? this.partsOfDef(def.id) : (this.loadoutParts[mi] ?? null));
     return mechModelKey(type, modelPartsFor(parts ?? null, side[0], side[1]));
   }
 
@@ -805,10 +912,12 @@ export class MechsView {
    * that loadout replaces the old one (boxes until the library has it), the animator and arm sides follow. Rare (a respawn).
    */
   changeLoadout(s, m) {
+    const shopKey = this.sim.shop ? this.shopModelKey(s, m) : undefined;   // [C126] a part bought / swapped back
+    if (shopKey === false) return;   // its model is still loading: the old one stays drawn (asked again next frame)
     const oldDef = this.slotDef[s];
     this.slotDef[s] = m.def;
     const k = this.sim.reinforce ? this.sim.reinforce.choice[this.slots[s]] : -1;
-    const key = this.choiceKeys[s]?.[k] ?? this.modelKeys[s];
+    const key = shopKey ?? this.choiceKeys[s]?.[k] ?? this.modelKeys[s];
     this.armSide[s] = this.armSidesOf(m);
     // review S5: cosmetics go with the loadout (the round's table by balance id, cosmeticsOf) - other ones = a new model
     const sameWear = this.cosmeticsByIndex || matchCosmeticsFor(oldDef?.id) === matchCosmeticsFor(m.def.id);
@@ -830,10 +939,35 @@ export class MechsView {
   }
 
   /**
+   * [C126] Model key of slot s's Steelfront assembly definition (steelfrontShop.js: def.shopKey / modelType / modelLoadout):
+   * the start key for the team's kit definition, keyForDef for a bought one (cached per definition: allocates once);
+   * false = that model is not loaded yet (requested; the old model stays - no box flash); undefined = not a shop change.
+   */
+  shopModelKey(s, m) {
+    const mi = this.slots[s];
+    this.startKeys ??= this.modelKeys.slice();   // first change: the slots still have their start keys
+    if (m.def === this.sim.shop.kitDef[mi]) return this.startKeys[s];
+    if (!m.def.shopKey) return undefined;
+    this.shopKeys ??= new Map();
+    let e = this.shopKeys.get(m.def);
+    if (!e) {
+      const key = this.keyForDef(mi, m.def);
+      e = { key, fail: `mech:${key}` };
+      this.shopKeys.set(m.def, e);
+    }
+    if (!e.key) return undefined;
+    const lib = this.library;
+    if (lib && !lib.hasMech(e.key) && !lib.failed.has(e.fail)) { lib.requestMech(e.key); return false; }
+    return e.key;
+  }
+
+  /**
    * [C67] Own model key of the current loadout choice (ArenaView.refreshOwnLoadout after a respawn): the choice's key as for
    * any mech (keyForDef), choice 0 = null (the caller keeps its start key). Allocates (a respawn).
+   * [C126] a Steelfront assembly definition: its own key (keyForDef with def.modelLoadout); the kit definition = null.
    */
   ownKeyForChoice(mi, def) {
+    if (def.shopKey) return this.keyForDef(mi, def);
     const k = this.sim.reinforce ? this.sim.reinforce.choice[mi] : 0;
     return k > 0 ? this.keyForDef(mi, def) : null;
   }
@@ -1113,6 +1247,7 @@ export class MechsView {
   }
 
   dispose() {
+    this.paintDisposed = true;   // [C136] a palette arriving later paints nothing
     for (let s = 0; s < this.slots.length; s++) this.restoreCloak(s);   // [C86] the models' own materials back first
     this.cloakAlly.dispose();
     this.cloakEnemy.dispose();

@@ -9,7 +9,7 @@ import { ArenaSim, RESULT } from '../src/sim/ArenaSim.js';
 import { createCommand } from '../src/sim/mech.js';
 import { damageMech } from '../src/sim/damage.js';
 import { resolveMatch } from '../src/sim/match.js';
-import { planCampaign, TRIG, OBJ } from '../src/sim/campaignPlan.js';
+import { planCampaign, TRIG, OBJ, ACT } from '../src/sim/campaignPlan.js';
 import { OBJ_STATE, NOTICE, focusObjective, objectiveMarker } from '../src/sim/campaign.js';
 import { bossStatus, OBJ_ACTIVE } from '../src/sim/boss.js';
 import { damageVehicle } from '../src/sim/vehicles.js';
@@ -167,7 +167,7 @@ async function main() {
     check(notList.problems.some((p) => p.includes('phases is not a list')) && notList.plan.groups[0].phases.length === 0, 'phases not a list reported, none kept');
     const range = planCampaign(modeRules, synth(bossScript({ triggers: [{ on: { type: 'bossPhase', group: 'rival', phase: 3 }, do: [] }] })).campaign);
     check(range.problems.some((p) => p.includes('bossPhase needs phase 1..2')) && range.plan.triggers.filter((t) => t.on === TRIG.BOSS_PHASE).length === 2, 'bossPhase past the last phase reported and dropped');
-    const veh = planCampaign(modeRules, synth(bossScript({ groups: [{ id: 'car', side: 'enemies', kind: 'vehicle', vehicle: 'missileCar', count: 1,
+    const veh = planCampaign(modeRules, synth(bossScript({ groups: [{ id: 'car', side: 'enemies', kind: 'vehicle', vehicle: 'tankMissileLight', count: 1,
       phases: [{ hp: 0.5 }], points: [{ x: -90, z: -95, yawDeg: 0 }] }] })).campaign);
     check(veh.problems.some((p) => p.includes('car: phases are for mech groups')), 'phases on a vehicle group reported');
     check(planCampaign(modeRules, synth(bossScript()).campaign).plan.rules.bossRageRangeShare === modeRules.bossRageRangeShare, 'rules.bossRageRangeShare from the balance');
@@ -348,6 +348,10 @@ async function main() {
       const rc = cleanMissionScript(cut, { mission, data: campaignData, balance, catalog });
       check(rc.problems.some((p) => p.startsWith('objective kolar: nothing starts it')) && !rc.problems.some((p) => p.startsWith('objective kowaczDuel')),
         'v5: a dead objective in one flag branch is reported, an objective off in a branch is not', rc.problems.join('; '));
+      // [C139] verify-pre-release-mechs 2: the gate hovers spawn apart (gateD sat between the two gateB points)
+      const pts = (gid) => raw.groups.find((g) => g.id === gid)?.points ?? [];
+      const gap = Math.min(...pts('gateD').flatMap((d) => pts('gateB').map((b) => Math.hypot(d.x - b.x, d.z - b.z))));
+      check(gap >= 15, 'v5: the gateD hover spawns at least 15 m from both gateB points', `nearest ${gap.toFixed(1)} m`);
     }
     scripts[id] = { mission, script: r.script };
     const session = buildMissionSession(catalog, { mission, script: r.script, save: saveBefore(id) });
@@ -565,7 +569,15 @@ async function main() {
     const dral = unitsOf(sim, 'dralTruck')[0];
     const buyers = unitsOf(sim, 'buyers');
     check(!!dral && dral.invulnerable && buyers.length === 2 && buyers.every((b) => b.neutral && b.invulnerable), 'v3: Dral protected, buyers neutral and protected');
-    stepFor(sim, sim.campaign.plan.timeLimit + 5, notes, robot(null, { dwell: 15 }));   // walks in after the intro lines
+    // walks in after the intro lines: [C133 QA] the dwell follows the data (C114 moved the approach chatter to 12 / 19 s,
+    // a fixed dwell of 15 s ended the stage before `merc` and skipped it): 1 s after the last timed line of stage approach
+    const plan = sim.campaign.plan;
+    const approach = plan.objectives.findIndex((x) => x.id === 'approach');
+    let lastLine = 0;
+    for (const t of plan.triggers) {
+      if (t.on === TRIG.TIME && t.actions.some((a) => a.type === ACT.RADIO && a.stage === approach)) lastLine = Math.max(lastLine, t.s + t.delay);
+    }
+    stepFor(sim, plan.timeLimit + 5, notes, robot(null, { dwell: lastLine + 1 }));
     won(sim, 'v3');
     check(dral.alive && buyers.every((b) => b.alive), 'v3: Dral and the buyers still stand (choice 4 comes after)');
     heard(said(notes), 'v3', ['hello', 'merc', 'rules', 'dralSees', 'mercRaid', 'reserve', 'tank', 'dralBeg', 'mercFace', 'mionChoice']);

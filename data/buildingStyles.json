@@ -1,6 +1,6 @@
 {
   "_doc": {
-    "about": "Faction styles of procedural buildings (src/procedural, docs/BUILDING-STYLE.md, docs/notes/proc-style-kit.md). Keys = race keys of stats.json (X/Y/Z…); a race that is not here uses the FIRST style. Keys starting with '_' are not styles. Code reads only the properties, never the faction names; 'label' is documentation.",
+    "about": "Faction styles of procedural buildings (src/procedural, docs/BUILDING-STYLE.md, docs/notes/proc-style-kit.md). Keys = race keys of stats.json (earth, mars, venus …); a race that is not here uses the FIRST style. Keys starting with '_' are not styles. Code reads only the properties, never the faction names; 'label' is documentation.",
     "_defaults": "merged under every style (missing properties)",
     "silhouette": "shape family the building modules pick their shapes by: rounded | angular | round | faceted",
     "edges": "{ radius (model units), segments (0 = sharp, 1 = chamfer, 2+ = round) } – big volumes only",

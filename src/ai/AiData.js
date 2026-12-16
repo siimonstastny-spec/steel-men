@@ -200,7 +200,7 @@ export const STRUCTURE_ROLES = {
   wallPost: (s) => s.placement === 'wall',
   turret: (s) => s.placement === 'post',
   hq: (s) => Boolean(s.hq),
-  // [H5] building that produces ore endlessly (oreDeepExtractor, stats.deepExtraction); placed like other buildings
+  // [H5] building that produces ore endlessly (extractorOreDeep, stats.deepExtraction); placed like other buildings
   deepMining: (s) => Boolean(s.deepExtraction),
   // [A9-F4b] advanced buildings (src/ai/managers/Tech.js), by their stats blocks
   airDefense: (s) => !s.placement && weaponsOf(s).length > 0 && weaponsOf(s).every(airOnly), // AA tower (not the dual flak)
@@ -262,7 +262,7 @@ export function producibleVehicles(race, unlocks) {
 const isRole = (value) => typeof value === 'string' && value.startsWith('@');
 const roleName = (value) => value.slice(1);
 
-/** Does a structure id answer a role / id? ('@power' or 'solarPanel') */
+/** Does a structure id answer a role / id? ('@power' or 'panelSolar') */
 export function structureMatches(value, id) {
   if (!isRole(value)) return value === id;
   const s = getStats().structures?.[id];

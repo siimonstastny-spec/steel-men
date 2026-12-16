@@ -84,7 +84,7 @@ function catalogChecks() {
   const A = catalog.config.auxWeapons;
   check(!!A, 'data/loadout.json has the auxWeapons section');
   const cases = [
-    ['ShoulderMissileTorso.torso', 'missile'], ['Howitzer.torso', 'shell'], ['EMP.torso', 'area'], ['Flak.torso', null],
+    ['MissileShoulder.torso', 'missile'], ['Howitzer.torso', 'shell'], ['EMP.torso', 'area'], ['Flak.torso', null],
   ];
   for (const [id, behavior] of cases) {
     const p = getPart(catalog, id);
@@ -105,7 +105,7 @@ function catalogChecks() {
 
 function fireChecks() {
   section('Firing (ammo, cooldown, events)');
-  const b = balanceWith({ a: { torso: 'ShoulderMissileTorso.torso' }, z: {} });
+  const b = balanceWith({ a: { torso: 'MissileShoulder.torso' }, z: {} });
   const sim = duel(b, ['a', 'z']);
   const p = sim.player;
   const w = auxWeaponOf(p, AUX_SLOT.TORSO);
@@ -157,7 +157,7 @@ function stopChecks() {
 
 function stunChecks() {
   section('EMP stun');
-  const b = balanceWith({ a: { torso: 'EMP.torso' }, z: { armR: 'GattlingGun.arm' } });
+  const b = balanceWith({ a: { torso: 'EMP.torso' }, z: { armR: 'GunMini.arm' } });
   const sim = duel(b, ['a', 'z']);
   const p = sim.player, o = sim.mechs[1];
   const cmd = createCommand();
@@ -183,7 +183,7 @@ function stunChecks() {
 
 function botChecks() {
   section('Bots use the slots');
-  const b = balanceWith({ a: { torso: 'ShoulderMissileTorso.torso' }, z: { torso: 'ShoulderMissileTorso.torso' } });
+  const b = balanceWith({ a: { torso: 'MissileShoulder.torso' }, z: { torso: 'MissileShoulder.torso' } });
   // [C85 QA fix, verify defect 3] seed 5 alone: the bots see each other only within ~10 m (obstacles), under the
   // missiles' minRange 37.5 m, so they rightly hold fire. Several seeds (QA: 2, 3, 6, 7, 8 fire within 3600 ticks),
   // stopping at the first shot.
@@ -261,12 +261,12 @@ function codecChecks() {
 
 function determinismChecks() {
   section('Determinism and the old hash');
-  const b = balanceWith({ a: { torso: 'Howitzer.torso', legs: 'PlasmaLegs.legs' }, z: { torso: 'EMP.torso' } });
+  const b = balanceWith({ a: { torso: 'Howitzer.torso', legs: 'CannonsPlasma.legs' }, z: { torso: 'EMP.torso' } });
   const run = () => { const s = duel(b, ['a', 'z'], 11, true); for (let i = 0; i < RUN_TICKS; i++) s.step(null); return s.stateHash(); };
   const h1 = run(), h2 = run();
   check(h1 === h2, 'AI vs AI with slot weapons: same seed = same hash', `${h1} / ${h2}`);
   // no slot weapons: the hash must not depend on the slots (old replays / tests stay valid)
-  const plain = balanceWith({ q: {}, w: { armR: 'GattlingGun.arm' } });
+  const plain = balanceWith({ q: {}, w: { armR: 'GunMini.arm' } });
   const s1 = duel(plain, ['q', 'w'], 11, true);
   for (let i = 0; i < 300; i++) s1.step(null);
   const before = s1.stateHash();
@@ -281,7 +281,7 @@ function netChecks() {
     && NET_QUANT.commandFlags.length <= 16, 'command flags: ability1 / ability2 (u16)');
   check(NET_SESSION.maxExtras === NET_QUANT.mechExtraFields.length && NET_QUANT.mechExtraFields.some((f) => f.key === 'stun'),
     'extras: one list, maxExtras = its length, stun in it', `${NET_SESSION.maxExtras}`);
-  const b = balanceWith({ a: { torso: 'ShoulderMissileTorso.torso' }, z: {} });
+  const b = balanceWith({ a: { torso: 'MissileShoulder.torso' }, z: {} });
   const sim = duel(b, ['a', 'z'], 3, true);
   for (let i = 0; i < 200; i++) sim.step(null);
   sim.player.aux[0].ammo = 5; sim.player.aux[0].cooldown = 2.5;

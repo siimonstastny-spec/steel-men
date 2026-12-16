@@ -4,10 +4,9 @@
 // Pure view: html(mech) returns the markup, onPointer(e) handles the EJECT buttons through the input command path.
 import { HUD_PANELS, TEAMS, SHIELD_FX } from '../config.js'; // [AB1-W2] SHIELD_FX: bar colours
 import { isLocal } from '../core/LocalPlayer.js';
-import { t } from '../i18n/i18n.js';
+import { t, partSetName } from '../i18n/i18n.js';
 import { avatarHtml } from './Avatar.js';
 import { accuracyText } from './CenterPanel.js';
-import { pilotSlot } from '../units/ModularMech.js';
 import { esc, partLabel, mechState, teamTag, bonusText, weaponState, weaponName, slimBar, pct, plainText } from './hudUtil.js';
 import { raceName } from '../data/Stats.js'; // [V2R-W2c] fusion maker name
 import { iconHtml } from './icons.js';
@@ -15,7 +14,7 @@ import { codeAttr } from './markings.js';
 import { rankBadgeHtml, rankName } from './RankInsignia.js'; // [UPR1]
 
 const R = HUD_PANELS.robot;
-// Panel side (pilot's view) -> input command (CommandInput maps dropLeft -> the pilot's left hand = slot rightArm)
+// Panel side -> input command ([OL1-W3] panel side = mech slot = the robot's own side, ARMS.sides)
 const DROP_COMMAND = { leftArm: 'dropLeft', rightArm: 'dropRight' };
 const SEP = ' · ';
 const NO_RANK = Object.freeze({ name: '', bonuses: {}, next: null });
@@ -24,9 +23,9 @@ const HASH_MUL = 31;
 const rect = (r) => `--x:${r.x};--y:${r.y};--w:${r.w};--h:${r.h}`;
 /** Box stretching with the panel: left edge x, right edge `right` image px from the panel's right edge */
 const rectLR = (r) => `--x:${r.x};--y:${r.y};--r:${r.right};--h:${r.h}`;
-// Panel entries are named by the PILOT's side (left = the robot's left hand, as drawn in the schematic);
-// pilotSlot() gives the mech slot that physically sits there (slot names follow the model files, see ModularMech.js)
-const present = (mech, slot) => (slot === 'crew' ? !!mech.crew : !!mech.parts[pilotSlot(slot)]?.alive);
+// Panel entries are named by the robot's own side (left = the robot's left hand, as drawn in the schematic) = the mech
+// slot of the same name ([OL1-W3] ARMS.sides; the old pilot → slot remapping is gone)
+const present = (mech, slot) => (slot === 'crew' ? !!mech.crew : !!mech.parts[slot]?.alive);
 const hashCache = new Map(); // crew name -> avatar hash (names repeat, the panel re-renders every refresh)
 function nameHash(s) {
   let h = hashCache.get(s);
@@ -89,11 +88,11 @@ export class RobotPanel {
       const index = nameHash(mech.crew.name) % HUD_PANELS.crewAvatarVariants;
       icon = avatarHtml({ name: mech.crew.displayName, avatar: index, color: TEAMS[mech.team]?.color, size: R.crewAvatarSize });
     } else {
-      const w = mech.parts[pilotSlot(c.slot)].weapons[0];
+      const w = mech.parts[c.slot].weapons[0];
       icon = `<span class="rp-glyph">${w?.def.class === 'melee' ? iconHtml(R.glyphs.melee) : iconHtml(R.glyphs.ranged)}</span>`;
     }
-    const name = isCrew ? t('rp.crew') : partLabel(pilotSlot(c.slot)); // labels are by mech slot (i18n swapped), c.slot is the pilot side
-    const weapon = !isCrew && ok ? mech.parts[pilotSlot(c.slot)].weapons.map((w) => weaponName(w.def.id)).join(SEP) : '';
+    const name = isCrew ? t('rp.crew') : partLabel(c.slot); // [OL1-W3] c.slot = mech slot = robot side
+    const weapon = !isCrew && ok ? mech.parts[c.slot].weapons.map((w) => weaponName(w.def.id)).join(SEP) : '';
     const eject = own
       ? `<button class="rp-eject" data-eject="${isCrew ? 'eject' : DROP_COMMAND[c.slot]}" style="${rect({ ...c.ejectSlot, y: c.ejectSlot.y - R.ejectGrow, h: c.ejectSlot.h + R.ejectGrow })}"`
         + `${ok && cmds[isCrew ? 'eject' : DROP_COMMAND[c.slot]] ? '' : ' disabled'}>${esc(t('rp.eject'))}</button>`
@@ -107,7 +106,7 @@ export class RobotPanel {
   // ---------- right labels ----------
 
   #label(mech, l, state) {
-    const header = l.slot === 'crew' ? t('rp.crew') : partLabel(pilotSlot(l.slot));
+    const header = l.slot === 'crew' ? t('rp.crew') : partLabel(l.slot);
     const [line1, line2, tip] = l.slot === 'crew' ? this.#crewLines(mech) : this.#partLines(mech, l.slot);
     // Tooltip: armor (parts) and the full text of both lines – long lines are cut with an ellipsis
     const full = [tip, plainText(line1), plainText(line2)].filter(Boolean).join('\n');
@@ -134,12 +133,13 @@ export class RobotPanel {
   }
 
   #partLines(mech, slot) {
-    const p = mech.parts[pilotSlot(slot)];
+    const p = mech.parts[slot];
     if (!p) return [`<span class="muted">${esc(t('part.missing'))}</span>`, '', ''];
     const armor = p.stats.armor ?? {};
     const accuracy = p.weapons.map((w) => `${weaponName(w.def?.id)}: ${accuracyText(w)}`);
     const tip = [t('part.armor', { physical: armor.physical ?? 0, energy: armor.energy ?? 0 }), ...accuracy].join('\n');
-    const hp = `${esc(p.fusionMaker ? t('part.fusionName', { set: p.set, maker: raceName(p.fusionMaker) }) : p.set)}${SEP}${Math.ceil(p.hp)}/${Math.round(p.maxHp)}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
+    const set = partSetName(p.set, slot); // [part names 2026-12-16] player name of the set, not its id
+    const hp = `${esc(p.fusionMaker ? t('part.fusionName', { set, maker: raceName(p.fusionMaker) }) : set)}${SEP}${Math.ceil(p.hp)}/${Math.round(p.maxHp)}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
       + ` ${slimBar(p.hp, p.maxHp)}`;
     return [hp, this.#detail(mech, slot, p), tip];
   }

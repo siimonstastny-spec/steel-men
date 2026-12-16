@@ -76,9 +76,17 @@ function defenseHtml(defense) {
   const s = defense.summary;
   const rec = defense.record;
   const title = t(typeof defense.titleKey === 'string' ? defense.titleKey : 'defense.summary.title');
-  const rows = [`<div class="st-row total xp-head xp-defense"><span>${esc(title)}</span><b>${esc(t('defense.summary.wave', { n: s.wave }))}</b></div>`];
+  // [C134 QA] Monster Hunter (MainMenu passes titleKey 'mode.hunter'): killed monsters instead of the wave (one monster
+  // per wave: wavesCleared); the record stays stored as the wave reached (progress.hunter.bestWave) and shows as
+  // bestWave - 1 killed monsters (the round ends during the wave after the last kill)
+  const hunter = defense.titleKey === 'mode.hunter';
+  const head = hunter ? t('hunter.killed', { n: s.wavesCleared }) : t('defense.summary.wave', { n: s.wave });
+  const rows = [`<div class="st-row total xp-head xp-defense"><span>${esc(title)}</span><b>${esc(head)}</b></div>`];
   if (rec?.isRecord) rows.push(`<div class="st-note up xp-record"><b>${esc(t('defense.summary.newRecord'))}</b></div>`);
-  else if (rec) rows.push(`<div class="st-row"><span>${esc(t('defense.summary.record'))}</span><b>${esc(String(rec.best))}</b></div>`);
+  else if (rec) {
+    const best = hunter ? Math.max(0, rec.best - 1) : rec.best;
+    rows.push(`<div class="st-row"><span>${esc(t(hunter ? 'hunter.summary.record' : 'defense.summary.record'))}</span><b>${esc(String(best))}</b></div>`);
+  }
   if (defense.games > 1) rows.push(`<div class="st-row"><span>${esc(t('defense.summary.games'))}</span><b>${esc(String(defense.games))}</b></div>`);
   rows.push(`<div class="st-row"><span>${esc(t('defense.stat.kills'))}</span><b>${esc(String(s.kills))}</b></div>`);
   for (const [id, n] of Object.entries(s.killsByType)) {

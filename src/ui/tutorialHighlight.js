@@ -1,7 +1,7 @@
 // Steel Men – tutorial highlight of menu items (UPR2b). One shared state: the ids (building / vehicle / part ids from
 // stats.json) the tutorial wants the player to click now. The option grid (OptionGrid) reads it on every redraw and marks the
 // matching cells (class TUTORIAL_FX.pulseClass, the other cells dimmed), so the mark survives any menu rebuild.
-//   setUiHighlight('matterConverter')    setUiHighlight(['solarPanel', 'vehicleFactory'])    setUiHighlight(null)  // off
+//   setUiHighlight('centerCommand')    setUiHighlight(['panelSolar', 'factoryVehicle'])    setUiHighlight(null)  // off
 //   getUiHighlight()  → string[] | null  (read-only)      onUiHighlightChange(fn) → unsubscribe     (fn(ids|null))
 //   isUiPulsing()     → false when the graphics setting asks for less animation (static frame instead of a pulse)
 //   uiId(kind, key)   → 'cmd:guard', 'slot:torso', 'part:torso:Basic', 'research:<id>', 'researchTier:2', 'btn:assemble' (UPR2e; see UI_ID)

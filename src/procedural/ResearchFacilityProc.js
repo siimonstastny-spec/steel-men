@@ -1,9 +1,9 @@
-// Steel Men – procedural research facility (roadmap 18, phase B). Drop-in alternative to
-// models/3DStructures{race}/ResearchFacility{race}_Anim.glb, built from the style modules (ProcModules.js) and the
+// Steel Men – procedural research facility (roadmap 18, phase B). Replaced the old concept
+// research facility GLB (removed) – built from the style modules (ProcModules.js) and the
 // faction style (data/buildingStyles.json). A lab block (entrance on +Z) joined to a data-core tower behind it:
 //   • lab block per style.silhouette (RESEARCH_SHAPES): flat deck / armoured / vault / ridge, windows (blinking while
 //     researching), team bands, pilasters, entrance with header and emblem, side emblems
-//   • data core tower: open cage around a pulsing glowing column (X, Y), plasma orb with levitating rings (Z) or a
+//   • data core tower: open cage around a pulsing glowing column (Earth, Mars), plasma orb with levitating rings (Venus) or a
 //     floating crystal scanner held by lasers (Mercury); style decides vents (fans / radiators / plasma orbs), pipes /
 //     plasma conduit, markings, lights, texture
 //   • animated: rotating radar dish / crystal scanner / rings, sweeping scan arm with a beam on the roof, pulsing

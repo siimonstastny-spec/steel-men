@@ -8,7 +8,7 @@
 // completion live in world.production. A destroyed facility cancels its queue with a refund (Production.update);
 // finished research stays.
 import { HUD, RESEARCH } from '../config.js';
-import { t } from '../i18n/i18n.js';
+import { t, partSetName } from '../i18n/i18n.js';
 import { raceName } from '../data/Stats.js';
 import { unitName } from './BuildMenu.js';
 import { uiId, UI_ID, hasUiHighlightPrefix } from './tutorialHighlight.js';
@@ -170,7 +170,7 @@ export class ResearchView {
   // ---------- salvage analysis ----------
 
   #analysisLabel(loot) {
-    return t('research.analysis', { set: loot.set, kind: t(`research.kind.${loot.kind}`) });
+    return t('research.analysis', { set: partSetName(loot.set, loot.kind), kind: t(`research.kind.${loot.kind}`) });
   }
 
   #analysisItems(structure, producer) {
@@ -180,7 +180,7 @@ export class ResearchView {
       const active = this.research.isActive(this.team, loot.key);
       const label = this.#analysisLabel(loot);
       const fusion = this.research.fusionOf(this.team, loot); // [V2R-W2a] what the analysis unlocks
-      const yields = fusion ? t('research.analysisYieldsFusion', { set: fusion.set, maker: raceName(fusion.maker) }) : '';
+      const yields = fusion ? t('research.analysisYieldsFusion', { set: partSetName(fusion.set, fusion.kind), maker: raceName(fusion.maker) }) : '';
       return {
         icon: RESEARCH.analysisIcon, label, pending: active, disabled: active || full,
         tip: [label, yields, t('research.analysis.tip'), t('grid.cost', { ore: cost.ore ?? 0, energy: cost.energy ?? 0 }),

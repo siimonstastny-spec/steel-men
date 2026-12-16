@@ -63,13 +63,15 @@ export const GRAPHICS = {
     minimal: { groundTexture: 128, maskTexelsPerM: 0.5, windows: false, glow: false, backdropDetail: 1, shadows: false, anisotropy: 1,
       relief: false, skyClouds: false, skyStars: 1, water: 0 },
   },
-  // [C57] Mech animation per effectDensity choice (src/anim/MechAnimator.js via MechsView): farEvery / offscreenEvery = a far
+  // [C57] Mech animation per effectDensity choice ([C121] src/anim/v2/MechAnimatorV2.js via MechsView): farEvery / offscreenEvery = a far
   // (ANIM_VIEW.farDistance) / off-screen mech recomputes its pose every N-th frame (1 = every frame; the time still runs);
   // farLean = far mechs lean the torso with the attack clips. Arms always come up and attack (it is game information, C13).
+  // [C121] as RTS ANIM_V2.thin after v52: every frame up to farDistance (m from the camera / own mech), thinner only beyond
+  // it (an off-screen mech beyond it: offscreenEvery); legIk = leg retarget IK within ANIM_VIEW.farDistance (else rig legs)
   anim: {
-    full: { farEvery: 1, offscreenEvery: 4, farLean: true },
-    reduced: { farEvery: 2, offscreenEvery: 6, farLean: true },
-    minimal: { farEvery: 3, offscreenEvery: 10, farLean: false },
+    full: { farDistance: 160, farEvery: 2, offscreenEvery: 4, farLean: true, legIk: true },
+    reduced: { farDistance: 110, farEvery: 2, offscreenEvery: 6, farLean: true, legIk: true },
+    minimal: { farDistance: 70, farEvery: 3, offscreenEvery: 10, farLean: false, legIk: false },
   },
   // [C88] Weapon effects per effectDensity choice (Graphics.weaponFxTier()): 'glb' = projectiles, muzzle flashes and
   // impacts from the RTS GLB models (src/view/fx/**, limits WEAPON_FX / WEAPON_FX_CLIPS of src/config/weaponFx.js);

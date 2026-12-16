@@ -29,8 +29,13 @@ const MS = 1000;
 const STAT_KEYS = Object.freeze(['shots', 'hits', 'kills', 'damageTaken', 'damageDealt', 'partsDestroyed', 'targetsDestroyed',
   'deaths', 'monsterKills', 'bossKills', 'monsterDamage']);
 
-/** Game mode label of the shared format (Crew: arena | teams | defense | hunter | mission) */
+// [C123] Steelfront's own mode label (TESTER_MODE in src/config/tester.js is not this block's file: the coordinator may move
+// it there as TESTER_MODE.STEELFRONT; the value stays 'steelfront')
+const STEELFRONT_LABEL = 'steelfront';
+
+/** Game mode label of the shared format (Crew: arena | teams | defense | hunter | mission | [C123] steelfront) */
 export function testerMode(match) {
+  if (match.steelfront === true) return STEELFRONT_LABEL;   // [C123] before teams (it is a team mode too)
   if (match.coop) return match.hunter === true ? TESTER_MODE.HUNTER : TESTER_MODE.DEFENSE;   // [C105] Monster Hunter
   if (match.goalKills > 0 && !match.teamMatch) return TESTER_MODE.MISSION;
   return match.teamMatch && !match.ffa ? TESTER_MODE.TEAMS : TESTER_MODE.ARENA;
@@ -158,6 +163,8 @@ export class Recorder {
         : { version: TESTER.replayVersion, kind: this.kind, seed: sim.seed, matchSeed: sim.matchSeed,   // [C85 fix] bot slot sets
           local: this.local, tickRate: sim.hz, match,
           patch: balancePatchFor(ctx.balance, match), defense: match.coop === true, hunter: match.hunter === true, humans: this.humanList,
+          // [C123] Steelfront: a replay needs data/steelfront.json as balance.steelfront (the start kit mechs are in patch)
+          steelfront: match.steelfront === true,
           controlsStart: hostControls, hashEvery: TESTER.hashTicks },
     };
     this.mode = mode;

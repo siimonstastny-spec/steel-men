@@ -165,14 +165,14 @@ function gateChecks(data, catalog) {
   check(levelGateMet(data, 'Armor.legs', 'mars', 3) && !levelGateMet(data, 'Armor.legs', 'mars', 2) && levelGateMet(data, 'Basic.legs', 'mars', 1),
     'levelGateMet: level >= gate, no gate = true');
   const x = unlocksBetween(data, 'earth', 1, 5, catalog).map((u) => u.id);
-  check(x.join() === 'DrunkMissile.legs,Shield.arm,SelfRepair.torso', 'earth, level 1 -> 5: own parts only, sorted by level',
+  check(x.join() === 'MissileSwarm.legs,Shield.arm,RepairAuto.torso', 'earth, level 1 -> 5: own parts only, sorted by level',
     x.join(', '));
   const y = unlocksBetween(data, 'mars', 2, 3, catalog).map((u) => u.id);
   check(y.join() === 'Armor.legs', 'mars, level 2 -> 3: Armor.legs', y.join(', '));
   const none = unlocksBetween(data, 'venus', 5, 5, catalog);
   check(none.length === 0, 'no new level = nothing unlocked');
   const noCat = unlocksBetween(data, 'earth', 1, 9).map((u) => u.id);
-  check(noCat.includes('Armor.legs') && noCat.includes('HighSpeed.legs') && !noCat.includes('Armor.torso'),
+  check(noCat.includes('Armor.legs') && noCat.includes('Speed.legs') && !noCat.includes('Armor.torso'),
     'without a catalog: numbers for all, maps only with the faction', `${noCat.length} parts`);
   for (const f of catalog.factionIds) {
     const all = unlocksBetween(data, f, 1, data.levels.maxLevel, catalog);
@@ -400,18 +400,18 @@ function phaseBChecks(data, catalog, rawData) {
   check(!c2.ok && c2.code === 'level' && c2.need.kind === 'level' && c2.need.value === 3, 'Armor.legs (mars) at level 2: code level, needs 3');
   check(canBuy(prog, catalog, 'Armor.legs', 'mars', gate(3)).ok, 'Armor.legs (mars) at level 3: can buy');
   // [C90] weapon arms are gated by level too (no tier rule any more)
-  const tankLevel = levelGate(data, 'TankCannon.arm', 'earth');
-  const tankLow = canBuy(prog, catalog, 'TankCannon.arm', 'earth', gate(tankLevel - 1));
+  const tankLevel = levelGate(data, 'CannonTank.arm', 'earth');
+  const tankLow = canBuy(prog, catalog, 'CannonTank.arm', 'earth', gate(tankLevel - 1));
   check(Number.isInteger(tankLevel) && !tankLow.ok && tankLow.code === 'level' && tankLow.need.value === tankLevel
-    && canBuy(prog, catalog, 'TankCannon.arm', 'earth', gate(tankLevel)).ok, `[C90] a weapon arm follows the level too (TankCannon earth ${tankLevel})`);
+    && canBuy(prog, catalog, 'CannonTank.arm', 'earth', gate(tankLevel)).ok, `[C90] a weapon arm follows the level too (CannonTank earth ${tankLevel})`);
   check(canBuy(prog, catalog, 'Armor.legs', 'mars').ok && canBuy(prog, catalog, 'Armor.legs', 'mars').need.kind === 'level',
     'without a gate (no progression data): no level check, need.kind is level');
   check(canBuy({ ...prog, credits: 0 }, catalog, 'Armor.legs', 'mars', gate(5)).code === 'credits'
     && canBuy(prog, catalog, 'Armor.legs', 'earth', gate(5)).code === 'level', 'credits checked after the level; per-faction level (earth 9)');
   const bp = { credits: 99999, owned: [] };
-  const refused = buyPart(bp, catalog, 'DrunkMissile.legs', 'earth', gate(2));
-  const bought = buyPart(bp, catalog, 'DrunkMissile.legs', 'earth', gate(3));
-  check(!refused.ok && refused.code === 'level' && bought.ok && bp.owned.includes('DrunkMissile.legs'), 'buyPart follows the gate');
+  const refused = buyPart(bp, catalog, 'MissileSwarm.legs', 'earth', gate(2));
+  const bought = buyPart(bp, catalog, 'MissileSwarm.legs', 'earth', gate(3));
+  check(!refused.ok && refused.code === 'level' && bought.ok && bp.owned.includes('MissileSwarm.legs'), 'buyPart follows the gate');
 
   section('workshop comparison (C6 fix)');
   const sum = (load, capacity = 90) => ({ hpTotal: 500, walk: 10, turn: 50, dps: 20, range: 100, capacity, load, power: 100 });

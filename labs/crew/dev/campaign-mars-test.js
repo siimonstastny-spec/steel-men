@@ -401,7 +401,7 @@ async function main() {
       version: 1, id: 'tl', arena: 'duel', player: { x: STAND.x, z: STAND.z, yawDeg: 90 },
       zones: { dest: { x: 80, z: -95, r: 12 } },
       routes: { south: [{ x: -80, z: -95 }, { x: 0, z: -95 }, { x: 80, z: -95 }] },
-      groups: [{ id: 'trucks', side, kind: 'vehicle', vehicle: 'hoverTruck', count: 1, behavior: 'escort', route: 'south', speed: 6,
+      groups: [{ id: 'trucks', side, kind: 'vehicle', vehicle: 'truckBuilder', count: 1, behavior: 'escort', route: 'south', speed: 6,
         points: [{ x: -90, z: -95, yawDeg: -90 }] }],
       objectives: [{ id: 's', type: 'survive', seconds: 90, text: 'campaign.goal.r3.report', start: true }],
       triggers: [{ on: { type: 'groupEnter', group: 'trucks', zone: 'dest' }, do: [{ type: 'radio', speaker: 'dral', key: 'campaign.radio.r3.lost' }] }],

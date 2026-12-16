@@ -1,5 +1,5 @@
-// Steel Men – procedural wall segment (roadmap 18, walls). Drop-in alternative to
-// models/3DStructures{race}/MobileWallWall{race}.glb (one box ±16 long, 9 high, ≤ 5 thick), very cheap because many are built:
+// Steel Men – procedural wall segment (roadmap 18, walls). Replaced the old concept
+// segment GLB (removed; one box ±16 long, 9 high, ≤ 5 thick), very cheap because many are built:
 //   • modelled at the NOMINAL length WALL_SPAN (32 GLB units) and stretched along x by the structure (Walls.js sets
 //     holder.scale.x, exactly like the GLB) – so the model works from 0.2 × to 1.4 × and, being static, is batched
 //     (instanced) like every finished building. Details are few, wide and tolerant of the stretch; the ends sit inside the posts

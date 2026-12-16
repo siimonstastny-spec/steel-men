@@ -9,13 +9,13 @@
     "credits": 500,
     "faction": "earth",
     "owned": ["Basic.legs", "Basic.torso", "Basic.arm"],
-    "loadout": { "faction": "earth", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+    "loadout": { "faction": "earth", "legs": "Basic.legs", "torso": "Basic.torso", "armL": "RocketVolley.arm", "armR": "SwordKatana.arm" },
     "armSlots": { "ranged": "armL", "melee": "armR" },
     "byFaction": {
-      "earth": { "melee": "KatanaSword.arm", "ranged": "RocketArm.arm" },
-      "mars": { "melee": "HammerHand.arm", "ranged": "GattlingGun.arm" },
-      "venus": { "melee": "ElectroGrip.arm", "ranged": "PlasmaCannon.arm" },
-      "mercury": { "melee": "LaserRipper.arm", "ranged": "LaserRepeater.arm" }
+      "earth": { "melee": "SwordKatana.arm", "ranged": "RocketVolley.arm" },
+      "mars": { "melee": "Hammer.arm", "ranged": "GunMini.arm" },
+      "venus": { "melee": "HandElectric.arm", "ranged": "CannonPlasma.arm" },
+      "mercury": { "melee": "RipperLaser.arm", "ranged": "RepeaterLaser.arm" }
     }
   },
 
@@ -94,10 +94,10 @@
     "rangeRatioMin": 0.5,
     "rangeRatioMax": 1.5,
     "references": {
-      "autocannon": "GattlingGun.arm",
-      "cannon": "TankCannon.arm",
-      "missiles": "RocketArm.arm",
-      "fist": "HammerHand.arm",
+      "autocannon": "GunMini.arm",
+      "cannon": "CannonTank.arm",
+      "missiles": "RocketVolley.arm",
+      "fist": "Hammer.arm",
       "laser": "SniperLaser.arm"
     },
     "damageField": { "autocannon": "damage", "cannon": "damage", "missiles": "damage", "fist": "damage", "laser": "dps" },

@@ -1,5 +1,5 @@
-// Steel Men – procedural vehicle factory (roadmap 18, first building of the style kit). A drop-in alternative to
-// models/3DStructures{race}/VehicleFactory{race}_Anim.glb built in code from the style modules (ProcModules.js) and
+// Steel Men – procedural vehicle factory (roadmap 18, first building of the style kit). Replaced the old concept
+// vehicle factory GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js) and
 // the faction style (data/buildingStyles.json):
 //   • same footprint as the GLB (hall ±8.56 × ±14.27, gantry legs to ±9.5, front = +Z where units spawn)
 //   • building shape per style.silhouette (FACTORY_SHAPES: rounded / angular / round / faceted); everything else comes

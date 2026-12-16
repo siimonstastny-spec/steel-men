@@ -19,7 +19,7 @@
 // Deterministic: no frame time, no Date / Math.random, producers iterate by eid, item ids come from a counter.
 // Queue items are plain JSON (no object references):
 //   { id, team, producer (eid), kind: 'vehicle'|'crew'|'part'|'mech'|'research'|'analysis',
-//     unitId?, slot?, path?, set?, fusionMaker? ([V2R-W3] part: maker of a fusion, else null), loadout?, parts?, researchId?, lootKey?, lootKind?,
+//     unitId?, slot?, key? ([OL1-W2] part key), set?, fusionMaker? ([V2R-W3] part: maker of a fusion, else null), loadout?, parts?, researchId?, lootKey?, lootKind?,
 //     cost, supply, total, elapsed, due?, paid?, reserved?, waitingPopulation? }
 //   ([W5b] due / paid: deferred part of the cost, e.g. { energy: 40 }; [UPR1] reserved / waitingPopulation: only on
 //   items with supply > 0 – population held by this item / head item waiting for free population)
@@ -27,7 +27,7 @@ import { getStats, canProduce, tierLocked, unitStats, crewStats, partStats, mech
 import * as THREE from 'three';
 import { HUD, ROBOT_PRODUCTION, RALLY, BAY_CREW } from '../config.js';
 import { issueOrder } from '../units/OrderQueue.js';
-import { MECH_SLOTS, PART_SLOTS, partOptions, catalogEntry, catalogSlot, stockKey } from './PartStock.js';
+import { MECH_SLOTS, PART_SLOTS, partOptions, catalogEntry, catalogSlot, stockedEntries } from './PartStock.js';
 import { startBayRepair, startSwap, cancelTask, releaseMech, canRelease } from './Repair.js';
 import { isCrewBay, bayCrewCount, takeCrew, releaseAll, releaseCrew } from './BayCrew.js';
 
@@ -72,7 +72,7 @@ export class Production {
    * @param {object} opts
    *   races[team]    race key per team
    *   unlocks[team]  Stats.createUnlocks() record per team (shared with Research)
-   *   catalog        parts.json (PartStock.loadPartCatalog) – needed for parts and assembly
+   *   catalog        part catalog (PartStock.loadPartCatalog) – needed for parts and assembly
    *   spawn          { vehicle(team, race, id, at, structure), crew(team, race, at, structure),
    *                    mech(team, race, loadout, at, structure) } – create the unit at `at` {x, z, yaw}
    *                  (may return a Promise; the spawn point is taken synchronously by the simulation)
@@ -282,14 +282,14 @@ export class Production {
       && canProduce(this.raceOf(structure.team), 'vehicles', id, this.unlocksOf(structure.team));
   }
 
-  /** Parts of a slot the team may make: catalog entries [{ path, set, race }] (PartStock.partOptions) */
+  /** Parts of a slot the team may make: catalog entries [{ key, set, race }] (PartStock.partOptions) */
   partOptions(team, slot) {
     return partOptions(this.catalog, slot, this.raceOf(team), this.unlocksOf(team));
   }
 
-  /** Stocked parts of a part slot (legs, torso, 'arm'): catalog entries with count > 0 (arms: the left model = stock key) */
+  /** Stocked parts of a part slot (legs, torso, 'arm'): catalog entries with count > 0 ([OL1-W2] captured parts = their race's key) */
   stockedParts(team, slot) {
-    return (this.catalog?.[catalogSlot(slot)] ?? []).filter((p) => (this.stock?.count(team, p.path) ?? 0) > 0);
+    return stockedEntries(this.catalog, catalogSlot(slot), this.stock, team);
   }
 
   /** Research ids a facility can run for its team (any status – check() tells which can be queued) */
@@ -386,28 +386,28 @@ export class Production {
     const s = this.#producer(cmd, PRODUCES.part);
     if (!s) return no(REASON.producer);
     if (!PART_SLOTS.includes(cmd.slot)) return no(REASON.locked); // legs | torso | arm (arms are universal)
-    const key = stockKey(cmd.path);
-    const entry = typeof key === 'string' ? this.partOptions(cmd.team, cmd.slot).find((p) => p.path === key) : null;
+    const key = cmd.key;
+    const entry = typeof key === 'string' ? this.partOptions(cmd.team, cmd.slot).find((p) => p.key === key) : null;
     if (!entry) return no(REASON.locked);
-    const stats = partStats(entry.path, catalogSlot(cmd.slot), this.raceOf(cmd.team));
+    const stats = partStats(entry.key, catalogSlot(cmd.slot), this.raceOf(cmd.team));
     const cost = stats.cost ?? {};
     const reason = this.#affordable(cmd.team, s, cost);
     if (reason) return no(reason, { cost, supply: 0 });
     return ok({
       cost, supply: 0,
-      // [V2R-W3] a fusion entry's path carries its maker (the stock keeps it); fusionMaker is for the queue UI only
-      run: () => this.#enqueue(s, { kind: 'part', slot: cmd.slot, path: entry.path, set: entry.set, fusionMaker: entry.fusionMaker ?? null, cost, supply: 0, buildTime: stats.buildTime }),
+      // [V2R-W3] a fusion entry's key carries its maker (the stock keeps it); fusionMaker is for the queue UI only
+      run: () => this.#enqueue(s, { kind: 'part', slot: cmd.slot, key: entry.key, set: entry.set, fusionMaker: entry.fusionMaker ?? null, cost, supply: 0, buildTime: stats.buildTime }),
     });
   }
 
-  /** Sanitised loadout { slot: path|null } or null when invalid (unknown slot path, missing required part) */
+  /** Sanitised loadout { slot: key|null } or null when invalid (unknown part key of the slot, missing required part) */
   #loadout(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const loadout = {};
     for (const slot of MECH_SLOTS) {
-      const path = raw[slot] ?? null;
-      if (path !== null && (typeof path !== 'string' || !catalogEntry(this.catalog, slot, path))) return null;
-      loadout[slot] = path;
+      const key = raw[slot] ?? null;
+      if (key !== null && (typeof key !== 'string' || !catalogEntry(this.catalog, slot, key))) return null;
+      loadout[slot] = key;
     }
     return ROBOT_PRODUCTION.requiredSlots.every((slot) => loadout[slot]) ? loadout : null;
   }
@@ -419,7 +419,7 @@ export class Production {
     const loadout = this.#loadout(cmd.loadout);
     if (!loadout) return no(REASON.parts);
     // Empty arms take nothing; both arms of one type draw on the same stock entry (1 in stock = one arm only)
-    const used = MECH_SLOTS.map((slot) => stockKey(loadout[slot])).filter(Boolean);
+    const used = MECH_SLOTS.map((slot) => loadout[slot]).filter(Boolean);
     const stock = this.stock;
     if (!stock || !used.every((p) => stock.count(cmd.team, p) >= used.filter((o) => o === p).length)) return no(REASON.parts);
     const race = this.raceOf(cmd.team);
@@ -617,9 +617,9 @@ export class Production {
         return ok({ run: () => startBayRepair(s) });
       case 'serviceSwap': {
         if (task?.mounting || !MECH_SLOTS.includes(cmd.slot)) return no(REASON.noService);
-        const path = cmd.path ?? null;
-        if (path !== null && (typeof path !== 'string' || !catalogEntry(this.catalog, cmd.slot, path))) return no(REASON.noService);
-        return ok({ run: () => startSwap(s, cmd.slot, path) }); // startSwap checks stock / required slots itself
+        const key = cmd.key ?? null;
+        if (key !== null && (typeof key !== 'string' || !catalogEntry(this.catalog, cmd.slot, key))) return no(REASON.noService);
+        return ok({ run: () => startSwap(s, cmd.slot, key) }); // startSwap checks stock / required slots itself
       }
       case 'serviceCancel':
         if (!task || task.mounting) return no(REASON.noService);
@@ -779,7 +779,7 @@ export class Production {
       case 'vehicle': spawn(this.spawn.vehicle, item.unitId); break;
       case 'crew': spawn(this.spawn.crew); break;
       case 'mech': spawn(this.spawn.mech, { ...item.loadout }); break;
-      case 'part': this.stock?.add(team, item.path); break;
+      case 'part': this.stock?.add(team, item.key); break;
       case 'research': this.research?.complete(team, item.researchId); break;
       case 'analysis': {
         const loot = this.research?.teams[team]?.loot.get(item.lootKey);

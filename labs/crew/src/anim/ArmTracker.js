@@ -33,6 +33,7 @@ export class ArmTracker {
     this.laser = false;
     this.melee = false;
     this.interval = 0;
+    this.variant = -1;                          // [C121] arm.meleeVariant of the current sample
   }
 
   /**
@@ -48,6 +49,8 @@ export class ArmTracker {
     this.laser = w?.type === 'laser';
     this.melee = w?.type === 'melee';
     this.interval = w?.fireInterval ?? 0;
+    // [C121] melee variant the simulation chose for the current / last blow (sim and snapshot field; -1 = none)
+    this.variant = this.melee && arm && Number.isInteger(arm.meleeVariant) ? arm.meleeVariant : -1;
     // first sample or too long a gap: no interpolation (the previous sample counts as one tick ago)
     const jumped = this.tick < 0 || tick - this.tick > ANIM_VIEW.maxInterpTicks;
     this.tickPrev = jumped ? tick - 1 : this.tick;
@@ -94,6 +97,7 @@ export class ArmTracker {
     const u = span > 0 ? clamp01((t - this.tickPrev) / span) : 1;
     input.alive = this.alive;
     input.interval = this.interval;
+    input.variant = this.variant;   // [C121] the animation plays family[variant % length] - the variant the sim hits with
     input.raise = u >= 1 ? this.raiseCur : lerp(this.raisePrev, this.raiseCur, u);   // exact at the sample (raise 1 = up)
     let since = this.fired >= 0 ? (t - this.fired) * dt : Infinity;
     let gap = this.prevFired >= 0 && this.fired >= 0 ? (this.fired - this.prevFired) * dt : Infinity;

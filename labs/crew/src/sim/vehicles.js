@@ -17,14 +17,28 @@
 //     targetKind (TARGET_KIND) + target (mech / vehicle index), ... }
 // Hit zones (raycast.js testVehicles): 0 = hull box (turns with yaw), 1 = turret box (turns with turretYaw around its pivot).
 // Frames: local x = right, z = BACK (forward is -z, as the mech parts); the RTS model faces +Z, the view turns it by PI.
+//
+// [C124] Steelfront tank waves (match.steelfront; data balance.steelfront.waves = data/steelfront.json waves):
+//   createWaveVehicles(sim, balance)  ArenaSim constructor: sim.vehicles = a POOL (2 x maxAlivePerTeam, split per team and
+//                                     role; every slot keeps its type, faction model and team for the whole match) + waves
+//   stepWaves (inside stepVehicles)   every `interval` s (first after firstDelay) a wave on every lane of both teams at once;
+//                                     its units leave the lane start one by one when it is free (columnSpacing)
+//   BEHAVIOR.LANE                     drive the lane's points to the enemy end; target = the NEAREST enemy (mech, tank,
+//                                     structure - a protected main building skipped) in sight with a free line; stop and
+//                                     fire in range; on along the lane when it is gone; stand at the lane's end
+//   waveFront / laneProgress / nextWaveSeconds / mirrorVehicles   bots, HUD, network mirror
+// A wave unit's shot at a structure: ArenaSim.onProjectileHit -> steelfront.js unitHitStructure (x unitDamageShare); the
+// shot is marked by its weapon (p.fx.sfUnit). A destroyed wave unit pays money (steelfront.js awardKill KILL.UNIT).
+// The campaign path is untouched: everything new is behind sim.vehicles.waves / BEHAVIOR.LANE / sim.steelfront.
 
 import { EV, SURFACE } from './events.js';
 import { VEHICLE_LOCK } from './monsterRef.js';   // the vehicles' target reference (leaf module)
 import { WEAPON_KIND, TEAM } from './world.js';
 import { damageKindOf } from './abilities.js';
 import { castSegment } from './raycast.js';
-import { segmentAabb, pushCircleOutOfRect, pushCircleOutOfCircle } from './collision.js';
-import { DEG_TO_RAD, angleDiff, approach, approachAngle, clamp, lerp, wrapAngle, yawOf } from './math.js';
+import { segmentAabb, pushCircleOutOfCircle } from './collision.js';
+import { gatherSegment, pushOutOfObstacles } from './obstacleGrid.js';   // [C138 QA] broadphase of the static obstacles
+import { DEG_TO_RAD, angleDiff, approach, approachAngle, clamp, clampAngleAround, lerp, lerpAngle, wrapAngle, yawOf } from './math.js';
 import { mayTarget } from './sides.js';
 import { hiddenFrom } from './activeAbilities.js';
 import { groundAt } from './barriers.js';
@@ -32,17 +46,20 @@ import { playerX, playerZ, playerDown } from './onFoot.js';   // [C94] where the
 // [C97] aircraft = vehicles with `air` in the same list (flight, bombs, fall: aircraft.js)
 import { aircraftRules, prepareAircraftType, initAircraft, placeAircraft, stepAircraft, stepFalling, shotDown, hashAircraft }
   from './aircraft.js';
+// [C124] Steelfront: structures as targets, money for a destroyed wave unit, the range caps of the mode
+import { SF_KIND, SF_TEAMS, armCap } from './steelfrontWorld.js';
+import { awardKill, KILL, coreExposed } from './steelfront.js';
 
 /** Short names of events.js SURFACE.VEHICLE and EV.VEHICLE_* (the fields are documented there) */
 export const SURFACE_VEHICLE = SURFACE.VEHICLE;
 export const VEHICLE_EV = Object.freeze({ FIRE: EV.VEHICLE_FIRE, HIT: EV.VEHICLE_HIT, DESTROYED: EV.VEHICLE_DESTROYED, SPAWN: EV.VEHICLE_SPAWN });
-/** Behaviour of a vehicle (script group `behavior`) */
-export const BEHAVIOR = Object.freeze({ ESCORT: 0, ATTACK: 1, PATROL: 2, GUARD: 3 });
+/** Behaviour of a vehicle (script group `behavior`; [C124] LANE = a Steelfront wave unit, never from a script) */
+export const BEHAVIOR = Object.freeze({ ESCORT: 0, ATTACK: 1, PATROL: 2, GUARD: 3, LANE: 4 });
 export const BEHAVIOR_IDS = Object.freeze({ escort: BEHAVIOR.ESCORT, attack: BEHAVIOR.ATTACK, patrol: BEHAVIOR.PATROL, guard: BEHAVIOR.GUARD });
 /** Why a vehicle stands (v.hold; tests, HUD) */
 export const HOLD = Object.freeze({ NONE: 0, THREAT: 1, LEASH: 2, GAP: 3, ARRIVED: 4, FIRING: 5, HOME: 6, NO_ROUTE: 7 });
-/** v.targetKind */
-export const TARGET_KIND = Object.freeze({ NONE: 0, MECH: 1, VEHICLE: 2 });
+/** v.targetKind ([C124] STRUCTURE = a Steelfront structure, target = its index in sim.steelfront.list) */
+export const TARGET_KIND = Object.freeze({ NONE: 0, MECH: 1, VEHICLE: 2, STRUCTURE: 3 });
 /**
  * Target reference of a vehicle (MechBrain target, the player's lockTarget, a missile's homing target): VEHICLE_REF +
  * vehicle index (mech targets stay their index) = monsterRef.js VEHICLE_LOCK
@@ -144,7 +161,10 @@ export function vehicleRadius(t, bodies, race = null) {
  * A vehicle type of balance.vehicles.types (+ its body of `race`, vehicleBody) in metres, radians and local boxes;
  * throws on a broken type
  */
-export function prepareVehicleType(id, t, bodies, R, race = null) {
+export function prepareVehicleType(id, t0, bodies, R, race = null) {
+  // [C133] types.<id>.races.<race> = the RTS byRace changes of that model race (weapons, chassis), laid over key by key
+  const over = typeof race === 'string' && t0?.races && typeof t0.races[race] === 'object' ? t0.races[race] : null;
+  const t = over ? { ...t0, ...over } : t0;
   const body = vehicleBody(bodies, t?.body, race);
   if (!t || !body?.hull) throw new Error(`balance: vehicle "${id}" without a known body "${t?.body}"`);
   const s = Number.isFinite(t.scale) && t.scale > 0 ? t.scale : 1;
@@ -182,6 +202,9 @@ export function prepareVehicleType(id, t, bodies, R, race = null) {
     accel: Number.isFinite(t.accel) && t.accel > 0 ? t.accel : 1,
     turnRate: (Number.isFinite(t.turnRateDeg) ? t.turnRateDeg : 60) * DEG_TO_RAD,
     turretTurnRate: Number.isFinite(t.turretTurnRateDeg) ? t.turretTurnRateDeg * DEG_TO_RAD : R.turretTurnRate,
+    // [C133] RTS turret.yawLimit: the turret stays within this of the hull's front (0 = turns all round)
+    turretYawLimit: Number.isFinite(t.turretYawLimitDeg) && t.turretYawLimitDeg > 0 ? t.turretYawLimitDeg * DEG_TO_RAD : 0,
+    chassis: typeof t.chassis === 'string' ? t.chassis : null,   // [C133] RTS mobility.chassis (tracks / wheels; view only)
     sight: Number.isFinite(t.sight) && t.sight > 0 ? t.sight : 100,
     hover: t.hover === true,
     radius: vehicleRadius(t, bodies, race),                     // collision circle (m)
@@ -311,6 +334,7 @@ function placeVehicle(sim, v) {
 
 /** Round start (ArenaSim.reset): every vehicle whole on its point (resetCampaign then hides the trigger groups) */
 export function resetVehicles(sim) {
+  if (sim.vehicles.waves) { resetWaves(sim); return; }   // [C124] Steelfront: every pool slot off the map, timer from the start
   const list = sim.vehicles.list;
   for (let i = 0; i < list.length; i++) {
     const v = list[i];
@@ -336,6 +360,494 @@ export function spawnVehicle(sim, v) {
   sim.events.push(VEHICLE_EV.SPAWN, v.index, 0, 0, v.x, v.y, v.z);
 }
 
+// ---------------------------------------------------------------------------------------------------------------- [C124] Steelfront waves
+
+const WAVE_TEAMS = SF_TEAMS;      // teams of the mode (0 / 1)
+const MAX_ALIVE_PER_TEAM = 120;   // cap of waves.maxAlivePerTeam: the pool (2 x it + a slot per role) fits the u8 index of the wire
+const NO_PLAN = Object.freeze({ groups: Object.freeze([]), routes: Object.freeze([]) });   // createVehicle's plan for pool slots
+const LANE_START_STEP = 1;        // m between the points tried for a column's start (laneStart, setup)
+const LANE_START_MARGIN = 1;      // m of room a column's start keeps from every obstacle / structure beyond the unit's radius
+const LANE_YIELD_GAP = 1.5;       // [C124 round 5] m beyond both radii: an own unit ahead this close has the right of way
+// [C124 round 6] lane following (laneCarrot): the goal = the lane axis this far ahead of the unit's nearest axis point,
+// shortened by LANE_RETURN_SLOPE m per m off the axis (down to LANE_LOOKAHEAD_MIN), so a unit pushed aside heads back to
+// the axis at once (13 m off = nearly straight at it) instead of driving parallel into a structure beside the lane
+const LANE_LOOKAHEAD = 20;
+const LANE_LOOKAHEAD_MIN = 2;
+const LANE_RETURN_SLOPE = 1.5;
+const LANE_SIDE_OFFSET = 2;       // [C124 round 6] m off the axis beyond which the feelers try the axis side first
+
+const numOr = (v, d, lo = 0, hi = Infinity) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
+
+/**
+ * A wave unit's type: the RTS type `rts` (balance.vehicles.types) gives only its body, scale, hover and its first weapon's
+ * id (the view's effect; [C133] of the model race's own RTS weapons when it has them, e.g. the Mars tankHeavy's heavyRocket);
+ * every number comes from the role's stat set (user: the same stats for every faction, shared, not per unit). Setup only.
+ */
+function waveType(rts, set, race) {
+  const w = set.weapon && typeof set.weapon === 'object' ? set.weapon : {};
+  const own = rts.races?.[race]?.weapons;
+  const ws = Array.isArray(own) ? own : rts.weapons;
+  return {
+    rts: rts.rts, body: rts.body, scale: rts.scale, hover: rts.hover === true,
+    hp: set.hp, armor: set.armor ?? {}, speed: set.speed, accel: set.accel, turnRateDeg: set.turnRateDeg,
+    turretTurnRateDeg: set.turretTurnRateDeg, sight: set.sight,
+    weapons: [{ ...w, id: ws?.[0]?.id ?? w.id }],
+  };
+}
+
+/** The mode's range caps on a wave type's prepared weapons (steelfrontWorld.js armCap by weapon type); marks them sfUnit */
+function capWaveWeapons(def, ranges) {
+  for (const w of def.weapons) {
+    const cap = armCap(ranges, w.type, w.range);
+    if (w.range > cap) { w.range = cap; w.life = cap / w.projectileSpeed; }
+    w.sfUnit = true;   // ArenaSim.onProjectileHit: this shot hurts structures x unitDamageShare (p.fx = this weapon)
+  }
+}
+
+/** Cumulative length (m) along points from the first one (setup) */
+function cumulative(pts) {
+  const out = new Float64Array(pts.length);
+  for (let i = 1; i < pts.length; i++) out[i] = out[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  return out;
+}
+
+/**
+ * [C124] Steelfront: sim.vehicles = the wave pool from balance.steelfront.waves (null = no waves section / no composition).
+ * Slots per team and role = ceil(maxAlivePerTeam x the role's share of the column); a slot keeps its type (the team's
+ * faction: waves.byFaction, model race = the faction) for the whole match. Throws on unusable data.
+ */
+export function createWaveVehicles(sim, balance) {
+  const data = balance.steelfront?.waves;
+  const SW = sim.world.steelfront;
+  if (!data || typeof data !== 'object' || !SW) { sim.vehicles = null; return; }
+  const vdata = balance.vehicles ?? {};
+  const R = vehicleRules(vdata.rules);
+  // the column: role index per position, head first
+  const roles = [];
+  const order = [];
+  for (const c of Array.isArray(data.composition) ? data.composition : []) {
+    const role = typeof c?.role === 'string' ? c.role : null;
+    const n = Math.floor(numOr(c?.count, 0, 0, 64));
+    if (!role || n === 0) continue;
+    if (!data[role] || typeof data[role] !== 'object') throw new Error(`steelfront: waves.${role} (stat set) missing`);
+    let r = roles.indexOf(role);
+    if (r < 0) { r = roles.length; roles.push(role); }
+    for (let k = 0; k < n; k++) order.push(r);
+  }
+  if (order.length === 0) { sim.vehicles = null; return; }
+  const byFaction = data.byFaction && typeof data.byFaction === 'object' ? data.byFaction : {};
+  const factionIds = Object.keys(byFaction);
+  if (factionIds.length === 0) throw new Error('steelfront: waves.byFaction is empty');
+  // [C124 round 2] no silent defaults: the timing lives in data/steelfront.json only
+  for (const key of ['interval', 'firstDelay', 'columnSpacing']) {
+    if (!Number.isFinite(data[key]) || data[key] < 0) throw new Error(`steelfront: waves.${key} missing or negative`);
+  }
+  if (!(data.interval > 0)) throw new Error('steelfront: waves.interval must be > 0');
+  const maxAlive = Math.floor(numOr(data.maxAlivePerTeam, MAX_ALIVE_PER_TEAM, 1, MAX_ALIVE_PER_TEAM));
+  // the column drives at its slowest unit's speed (it stays together)
+  let columnSpeed = Infinity;
+  for (const role of roles) columnSpeed = Math.min(columnSpeed, numOr(data[role].speed, Infinity, EPS));
+  const roleCount = roles.map((_, r) => order.filter((o) => o === r).length);
+  const types = {};
+  const list = [];
+  const slotStart = new Int32Array(WAVE_TEAMS * roles.length);
+  const slotCount = new Int32Array(WAVE_TEAMS * roles.length);
+  for (let t = 0; t < WAVE_TEAMS; t++) {
+    const f = SW.factions[t];
+    const faction = typeof f === 'string' && Object.hasOwn(byFaction, f) ? f : factionIds[0];
+    for (let r = 0; r < roles.length; r++) {
+      const role = roles[r];
+      const typeId = byFaction[faction]?.[role];
+      if (!Object.hasOwn(vdata.types ?? {}, typeId)) throw new Error(`steelfront: waves.byFaction.${faction}.${role} = unknown vehicle "${typeId}"`);
+      const key = `wave:${role}:${typeId}:${faction}`;   // one prepared type per (role, type, model race)
+      if (!types[key]) {
+        const def = prepareVehicleType(typeId, waveType(vdata.types[typeId], data[role], faction), vdata.bodies, R, faction);
+        capWaveWeapons(def, SW.ranges);
+        // [C124 round 2] the collision circle from the role's set too: the bodies differ (Earth's light car 4.7 m, the
+        // others 6-7 m) and a bigger circle did not fit gaps the other team drove through (QA: team 1 stuck)
+        const rad = data[role].radius;
+        if (!Number.isFinite(rad) || rad <= 0) throw new Error(`steelfront: waves.${role}.radius missing`);
+        def.radius = rad;
+        def.role = r;
+        types[key] = def;
+      }
+      const k = t * roles.length + r;
+      slotStart[k] = list.length;
+      slotCount[k] = Math.ceil((maxAlive * roleCount[r]) / order.length);
+      const u = { group: -1, team: t, neutral: false, protected: false, ai: true, behavior: BEHAVIOR.LANE, route: -1,
+        speed: columnSpeed, hpScale: 1, x: 0, z: 0, yawDeg: 0, faction, air: false };
+      for (let s = 0; s < slotCount[k]; s++) {
+        const v = createVehicle(list.length, u, types[key], NO_PLAN);
+        v.role = r;
+        v.lane = -1;
+        v.chased = false;   // [C124 round 2] had a target since it last drove the lane (resumeLane)
+        list.push(v);
+      }
+    }
+  }
+  const n = list.length;
+  for (let i = 0; i < n; i++) list[i].thinkPhase = R.thinkSeconds * (i / n);   // spread the target choices over the ticks
+  const lanes = SW.lanes.map((l) => {
+    const back = l.points.slice().reverse();   // team 1 drives the lane from its last point
+    return { route: [l.points, back], cum: [cumulative(l.points), cumulative(back)] };
+  });
+  const keys = WAVE_TEAMS * lanes.length;
+  // [C124 round 2] each column starts at the first clear point of its lane (room for the biggest role)
+  let rMax = 0;
+  for (const key in types) rMax = Math.max(rMax, types[key].radius);
+  const start = new Float64Array(keys * 2);
+  const startIndex = new Int32Array(keys);
+  const at = [0, 0, 1];
+  for (let t = 0; t < WAVE_TEAMS; t++) {
+    for (let l = 0; l < lanes.length; l++) {
+      laneStart(sim, lanes[l].route[t], lanes[l].cum[t], rMax, at);
+      const k = t * lanes.length + l;
+      start[2 * k] = at[0]; start[2 * k + 1] = at[1]; startIndex[k] = at[2];
+    }
+  }
+  const waves = {
+    interval: data.interval,
+    firstDelay: data.firstDelay,
+    spacing: data.columnSpacing,
+    start, startIndex,                // per (team, lane): the column's start x, z and the route point ahead of it
+    maxQueued: Math.floor(numOr(data.maxQueued, order.length * 2, 1, 1000)),
+    maxAlive,
+    roles,
+    order: Int8Array.from(order),
+    lanes,
+    slotStart, slotCount,
+    timer: 0,                         // s until the next wave
+    count: 0,                         // waves started this round
+    pending: new Int32Array(keys),    // per (team, lane): units still to leave the lane start
+    next: new Int32Array(keys),       // ... column position of the next one (order index, cycled)
+    mapA: new Int16Array(n), mapB: new Int16Array(n),   // network mirror scratch (mirrorVehicles; not state)
+  };
+  sim.vehicles = { list, types, rules: R, sightShare: 1, mechRadius: sim.rules.mech.radius, air: null, airCount: 0, waves };
+}
+
+/** Round start: every pool slot off the map, nothing owed, the first wave after firstDelay */
+function resetWaves(sim) {
+  const V = sim.vehicles;
+  const W = V.waves;
+  for (let i = 0; i < V.list.length; i++) {
+    const v = V.list[i];
+    hideVehicle(v);
+    v.hp = 0;
+    v.x = v.prevX = 0; v.z = v.prevZ = 0; v.y = v.prevY = 0;
+    v.yaw = v.prevYaw = 0; v.turretYaw = v.prevTurretYaw = 0;
+    v.lane = -1; v.route = null; v.routeIndex = 0; v.chased = false;
+    v.hold = HOLD.NONE;
+    v.targetKind = TARGET_KIND.NONE; v.target = -1;
+    v.thinkTimer = v.thinkPhase;
+    v.cooldown.fill(0); v.burstLeft.fill(0); v.burstTimer.fill(0);
+    v.stuckTimer = 0; v.hitTick = -1; v.lastHitBy = -1;
+  }
+  W.timer = W.firstDelay;
+  W.count = 0;
+  W.pending.fill(0);
+  W.next.fill(0);
+}
+
+/** The free pool slot of (team t, role): never used first, else the one destroyed longest ago; null = the team is full */
+function freeSlot(sim, W, t, role) {
+  const list = sim.vehicles.list;
+  const k = t * W.roles.length + role;
+  const a = W.slotStart[k], e = a + W.slotCount[k];
+  let best = null;
+  for (let i = a; i < e; i++) {
+    const v = list[i];
+    if (!v.alive && (best === null || v.deathTick < best.deathTick)) best = v;
+  }
+  return best;
+}
+
+/** Living units of team t */
+function teamUnits(sim, t) {
+  const list = sim.vehicles.list;
+  let n = 0;
+  for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].team === t) n++;
+  return n;
+}
+
+/** Is a lane start (x, z) free for a unit of radius r: no living ground vehicle within max(spacing, r + its radius) */
+function startFree(sim, x, z, r, spacing) {
+  const list = sim.vehicles.list;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o.alive || o.air) continue;
+    const need = Math.max(spacing, r + o.def.radius);
+    if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) < need * need) return false;
+  }
+  return true;
+}
+
+/**
+ * Unit v of team t leaves lane l's start (W.start: the first clear point along the lane from the team's end, laneStart),
+ * facing the next route point (VEHICLE_EV.SPAWN)
+ */
+function spawnWaveUnit(sim, v, l, t) {
+  const W = sim.vehicles.waves;
+  const k = t * W.lanes.length + l;
+  const pts = W.lanes[l].route[t];
+  const i = W.startIndex[k];
+  const x = W.start[2 * k], z = W.start[2 * k + 1];
+  v.spawn.x = x; v.spawn.z = z; v.spawn.yaw = yawOf(pts[i].x - x, pts[i].z - z);
+  v.route = pts;
+  v.lane = l;
+  v.chased = false;
+  v.offstage = false;
+  placeVehicle(sim, v);
+  v.routeIndex = i;   // the route point ahead of the start
+  sim.events.push(VEHICLE_EV.SPAWN, v.index, 0, 0, v.x, v.y, v.z);
+}
+
+/** Distance (m) from point (x, z) to box o's footprint (0 inside) */
+function boxGap(o, x, z) {
+  const dx = Math.max(o.minX - x, 0, x - o.maxX);
+  const dz = Math.max(o.minZ - z, 0, z - o.maxZ);
+  return Math.sqrt(dx * dx + dz * dz);
+}
+
+/**
+ * [C124 round 2] Where a lane's column starts (setup): the first point along pts (from the team's end, every
+ * LANE_START_STEP m) whose circle of radius r (+ LANE_START_MARGIN) touches no obstacle / structure and lies in the
+ * arena; out = [x, z, index of the route point ahead]. None within the lane's first half: its first point.
+ */
+function laneStart(sim, pts, cum, r, out) {
+  const obs = sim.world.arena.obstacles;
+  const lim = sim.world.arena.half - r;
+  const need = r + LANE_START_MARGIN;
+  const stop = cum[cum.length - 1] / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const len = cum[i] - cum[i - 1];
+    for (let s = 0; s < len && cum[i - 1] + s <= stop; s += LANE_START_STEP) {
+      const x = a.x + ((b.x - a.x) * s) / len, z = a.z + ((b.z - a.z) * s) / len;
+      if (Math.abs(x) > lim || Math.abs(z) > lim) continue;
+      let ok = true;
+      for (let k = 0; k < obs.length && ok; k++) if (boxGap(obs[k], x, z) < need) ok = false;
+      if (ok) { out[0] = x; out[1] = z; out[2] = i; return; }
+    }
+  }
+  out[0] = pts[0].x; out[1] = pts[0].z; out[2] = 1;
+}
+
+/**
+ * One tick of the waves (stepVehicles, before the units move): the timer starts a wave on every lane of both teams at
+ * once (EV.SF_WAVE), then every (team, lane) owing units lets one leave its start when it is free. A team at
+ * maxAlivePerTeam (or without a free slot of the role) drops the unit. Nothing after the match was decided.
+ */
+function stepWaves(sim, dt) {
+  if (sim.winnerTeam >= 0) return;
+  const W = sim.vehicles.waves;
+  const size = W.order.length;
+  W.timer -= dt;
+  if (W.timer <= EPS) {
+    W.timer += W.interval;
+    W.count++;
+    for (let k = 0; k < W.pending.length; k++) {
+      let p = W.pending[k] + size;
+      if (p > W.maxQueued) { W.next[k] += p - W.maxQueued; p = W.maxQueued; }   // a blocked start: the oldest owed units go
+      W.pending[k] = p;
+    }
+    sim.events.push(EV.SF_WAVE, W.count, 0, W.interval, 0, 0, 0);
+  }
+  const nl = W.lanes.length;
+  for (let t = 0; t < WAVE_TEAMS; t++) {
+    for (let l = 0; l < nl; l++) {
+      const k = t * nl + l;
+      if (W.pending[k] <= 0) continue;
+      const slot = teamUnits(sim, t) < W.maxAlive ? freeSlot(sim, W, t, W.order[W.next[k] % size]) : null;
+      if (slot && !startFree(sim, W.start[2 * k], W.start[2 * k + 1], slot.def.radius, W.spacing)) continue;   // queued behind
+      W.next[k]++;
+      W.pending[k]--;
+      if (slot) spawnWaveUnit(sim, slot, l, t);
+    }
+  }
+}
+
+/**
+ * [C124] Test / dev hook (dev/steelfront-test.js): the free pool slot of (team, role index) enters lane `lane` at its start,
+ * then (x, z given) is put there. Returns the unit, null = the team has no free slot of that role. Not used by the game.
+ */
+export function placeWaveUnit(sim, team, role, lane, x = null, z = null) {
+  const W = sim.vehicles?.waves;
+  if (!W) return null;
+  const v = freeSlot(sim, W, team, role);
+  if (!v) return null;
+  spawnWaveUnit(sim, v, lane, team);
+  if (x !== null && z !== null) {
+    v.x = v.prevX = x; v.z = v.prevZ = z;
+    v.y = v.prevY = groundAt(sim.world.arena, x, z);
+  }
+  return v;
+}
+
+/** [C124] s until the next wave (HUD), -1 = no waves */
+export const nextWaveSeconds = (sim) => (sim.vehicles?.waves ? Math.max(0, sim.vehicles.waves.timer) : -1);
+
+/** [C124] Waves started this round (0 = the first is still to come), -1 = no waves */
+export const wavesStarted = (sim) => (sim.vehicles?.waves ? sim.vehicles.waves.count : -1);
+
+/**
+ * [C124] How far (m along the lane from team `team`'s end) its foremost living wave unit on lane `lane` is; -1 = none
+ * (bots keep with their wave: MechBrain.laneGoal)
+ */
+export function waveFront(sim, team, lane) {
+  const W = sim.vehicles?.waves;
+  const L = W ? W.lanes[lane] : null;
+  if (!L) return -1;
+  const pts = L.route[team], cum = L.cum[team];
+  const list = sim.vehicles.list;
+  let front = -1;
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    if (!v.alive || v.team !== team || v.lane !== lane) continue;
+    const k = clamp(v.routeIndex, 0, pts.length - 1);
+    const p = Math.max(0, cum[k] - Math.hypot(pts[k].x - v.x, pts[k].z - v.z));
+    if (p > front) front = p;
+  }
+  return front;
+}
+
+/** [C124] Where (x, z) projects onto lane `lane` seen from team `team`'s end: m along it (nearest leg); -1 = no waves */
+export function laneProgress(sim, team, lane, x, z) {
+  const W = sim.vehicles?.waves;
+  const L = W ? W.lanes[lane] : null;
+  if (!L) return -1;
+  return laneNearest(L.route[team], L.cum[team], x, z);
+}
+
+// [C124 round 6] laneNearest's result besides the returned progress: the nearest axis point and its squared distance
+const _near = { x: 0, z: 0, d2: 0 };
+
+/** Nearest point of polyline pts (cum = cumulative lengths) to (x, z): returns m along it; _near = the point, d2 */
+function laneNearest(pts, cum, x, z) {
+  let best = BIG, at = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const ax = pts[i - 1].x, az = pts[i - 1].z;
+    const sx = pts[i].x - ax, sz = pts[i].z - az;
+    const len2 = sx * sx + sz * sz;
+    const s = len2 > EPS ? clamp(((x - ax) * sx + (z - az) * sz) / len2, 0, 1) : 0;
+    const dx = ax + sx * s - x, dz = az + sz * s - z;
+    const d = dx * dx + dz * dz;
+    if (d < best) { best = d; at = cum[i - 1] + s * Math.sqrt(len2); _near.x = ax + sx * s; _near.z = az + sz * s; }
+  }
+  _near.d2 = best;
+  return at;
+}
+
+/**
+ * [C124 round 6] Goal of a wave unit driving its lane (into g): the lane axis LANE_LOOKAHEAD ahead of the unit's nearest
+ * axis point, less LANE_RETURN_SLOPE per m off the axis. g.ax / g.az = that nearest axis point, g.off = m off the axis
+ * (drive: the feelers try the axis side first). QA: a heavy tank 13 m off the mid lane, driving parallel to the axis at
+ * the far route point, slid along its own tower b_mid_t2 into the pocket between the tower and the lane wall (7.6 m gap
+ * for a 9.6 m hull) and stood there 140 s. Towers stand beside the axis, so the axis side of every structure is free.
+ */
+function laneCarrot(sim, v, g) {
+  const L = sim.vehicles.waves.lanes[v.lane];
+  const pts = L.route[v.team], cum = L.cum[v.team];
+  const at = laneNearest(pts, cum, v.x, v.z);
+  const off = Math.sqrt(_near.d2);
+  const s = at + clamp(LANE_LOOKAHEAD - off * LANE_RETURN_SLOPE, LANE_LOOKAHEAD_MIN, LANE_LOOKAHEAD);
+  let i = 1;
+  while (i < pts.length - 1 && cum[i] < s) i++;
+  const a = pts[i - 1], b = pts[i];
+  const len = cum[i] - cum[i - 1];
+  const k = len > EPS ? clamp((s - cum[i - 1]) / len, 0, 1) : 1;
+  g.x = a.x + (b.x - a.x) * k;
+  g.z = a.z + (b.z - a.z) * k;
+  g.ax = _near.x; g.az = _near.z; g.off = off;
+}
+
+/**
+ * [C124 round 2] A wave unit lost its target after a chase: its route point = the first one farther along the lane than
+ * where it stands now (+ arriveDistance), so it never drives back to a point it passed or skipped while chasing
+ */
+function resumeLane(sim, v, R) {
+  if (v.lane < 0 || !v.route) return;
+  const cum = sim.vehicles.waves.lanes[v.lane].cum[v.team];
+  const at = laneProgress(sim, v.team, v.lane, v.x, v.z) + R.arriveDistance;
+  let i = 1;
+  while (i < cum.length - 1 && cum[i] <= at) i++;
+  if (i > v.routeIndex) v.routeIndex = i;
+}
+
+/**
+ * [C124 round 5] Right of way on a lane: wave unit v (driving its lane, no target) waits (HOLD.GAP) while an own living
+ * unit of the same lane touches its front - centre distance < both radii + LANE_YIELD_GAP, in front of v's hull - and
+ * is farther along the lane (equal: the lower index). The foremost unit never yields, so a column cannot lock itself;
+ * nothing pushes into a tank ahead any more.
+ */
+function laneYield(sim, v) {
+  const list = sim.vehicles.list;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+  let mine = -1;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (o === v || !o.alive || o.team !== v.team || o.lane !== v.lane) continue;
+    const dx = o.x - v.x, dz = o.z - v.z;
+    if (dx * fx + dz * fz <= 0) continue;   // behind or beside
+    const reach = v.def.radius + o.def.radius + LANE_YIELD_GAP;
+    if (dx * dx + dz * dz >= reach * reach) continue;
+    if (mine < 0) mine = laneProgress(sim, v.team, v.lane, v.x, v.z);
+    const theirs = laneProgress(sim, o.team, o.lane, o.x, o.z);
+    if (theirs > mine + EPS || (Math.abs(theirs - mine) <= EPS && o.index < v.index)) return true;
+  }
+  return false;
+}
+
+/**
+ * [C124] Network mirror (NetMirror): the pool from two decoded vehicle sections (protocol.js readSteelfront `veh`) around
+ * the render clock, b = the later one, alpha = the share between them (a = null: b alone). Pose interpolated like the
+ * mechs (a unit alive in both), HP / alive / wreck from b; a unit missing from b = off the map, or a wreck where it was
+ * last seen. prev* = one tick back along the motion (the view's wheels / tracks move). No allocation.
+ */
+export function mirrorVehicles(sim, a, b, alpha) {
+  const V = sim.vehicles;
+  const W = V ? V.waves : null;
+  if (!W || !b || !b.present) return;
+  const ma = W.mapA, mb = W.mapB;
+  ma.fill(-1); mb.fill(-1);
+  for (let k = 0; k < b.n; k++) if (b.index[k] < mb.length) mb[b.index[k]] = k;
+  const useA = a && a.present && a !== b && b.tick > a.tick;
+  if (useA) for (let k = 0; k < a.n; k++) if (a.index[k] < ma.length) ma[a.index[k]] = k;
+  W.timer = b.timer;
+  W.count = b.count;
+  const span = useA ? b.tick - a.tick : 1;
+  const arena = sim.world.arena;
+  const list = V.list;
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    const kb = mb[i];
+    if (kb < 0) {
+      if (v.alive) { v.alive = false; v.deathTick = b.tick; }   // its last record was missed: a wreck where it was
+      if (v.deathTick < 0) v.offstage = true;
+      v.speed = 0;
+      v.prevX = v.x; v.prevZ = v.z; v.prevYaw = v.yaw; v.prevTurretYaw = v.turretYaw; v.prevY = v.y;
+      continue;
+    }
+    const alive = b.alive[kb] === 1;
+    if (alive && !v.alive) { v.alive = true; v.deathTick = -1; v.spawnTick = b.tick; v.hitTick = -1; }   // (re)spawned
+    else if (!alive && (v.alive || v.deathTick < 0)) { v.alive = false; v.deathTick = b.tick; }
+    v.offstage = false;
+    let x = b.x[kb], z = b.z[kb], yaw = b.yaw[kb], ty = b.turretYaw[kb];
+    let vx = 0, vz = 0;
+    const ka = useA ? ma[i] : -1;
+    if (ka >= 0 && alive && a.alive[ka] === 1) {
+      vx = (x - a.x[ka]) / span; vz = (z - a.z[ka]) / span;   // m per tick
+      x = lerp(a.x[ka], x, alpha); z = lerp(a.z[ka], z, alpha);
+      yaw = lerpAngle(a.yaw[ka], yaw, alpha); ty = lerpAngle(a.turretYaw[ka], ty, alpha);
+    }
+    if (alive && b.hp[kb] < v.hp) v.hitTick = b.tick;
+    v.hp = b.hp[kb];
+    v.x = x; v.z = z; v.yaw = yaw; v.turretYaw = ty;
+    v.y = groundAt(arena, x, z);
+    v.prevX = x - vx; v.prevZ = z - vz; v.prevYaw = yaw; v.prevTurretYaw = ty; v.prevY = v.y;
+    v.speed = Math.hypot(vx, vz) * sim.hz;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------- targets
 
 /** Can vehicle v shoot at / be stopped by body o (a mech or a vehicle): alive, in play, another side, not protected */
@@ -344,17 +856,40 @@ function hostileBody(v, o) {
   return o.alive && !o.offstage && o.team !== v.team && mayTarget(v, o) && !hiddenFrom(o, v.team);
 }
 
+/**
+ * [C124] May wave unit v shoot Steelfront structure s: standing, the other team, a main building only once a generator of
+ * its team fell (a protected one is skipped)
+ */
+function hostileStructure(sim, v, s) {
+  return s.alive && s.team !== v.team && (s.kind !== SF_KIND.CORE || coreExposed(sim, s.team));
+}
+
 /** Aim height of a body (mech: its def.aimY over the ground + its height; vehicle: its aimY over its ground) */
 function aimHeight(sim, o, kind) {
+  if (kind === TARGET_KIND.STRUCTURE) return groundAt(sim.world.arena, o.x, o.z) + o.def.aimY;   // [C124] hitHeight
   return kind === TARGET_KIND.MECH ? o.def.aimY + groundAt(sim.world.arena, o.x, o.z) + o.alt : o.y + o.def.aimY;
 }
 
-const bodyOf = (sim, kind, i) => (kind === TARGET_KIND.MECH ? sim.mechs[i] : kind === TARGET_KIND.VEHICLE ? sim.vehicles.list[i] : null);
+const bodyOf = (sim, kind, i) => (kind === TARGET_KIND.MECH ? sim.mechs[i] : kind === TARGET_KIND.VEHICLE ? sim.vehicles.list[i]
+  : kind === TARGET_KIND.STRUCTURE ? sim.steelfront.list[i] : null);
+
+/** Is target body t (of kind) still one vehicle v may shoot */
+const targetValid = (sim, v, t, kind) => (kind === TARGET_KIND.STRUCTURE ? hostileStructure(sim, v, t) : hostileBody(v, t));
 
 /** Line of sight from vehicle v's turret to (x, y, z) through the static world */
 function sees(sim, v, x, y, z) {
   const ey = v.y + v.def.muzzleY;
   return !castSegment(sim, v.x, ey, v.z, x, y, z, TEAM.NONE, sim.scratchHit);
+}
+
+/**
+ * [C124] Line of sight from vehicle v's turret to structure s (its box is an obstacle): free, or the first thing the ray
+ * meets is that structure's own box (box.sf = its index)
+ */
+function seesStructure(sim, v, s, y) {
+  const h = sim.scratchHit;
+  if (!castSegment(sim, v.x, v.y + v.def.muzzleY, v.z, s.x, y, s.z, TEAM.NONE, h)) return true;
+  return h.surface === SURFACE.OBSTACLE && sim.world.arena.obstacles[h.index]?.sf === s.index;
 }
 
 /** Target choice (every thinkSeconds): the nearest hostile body in sight range and line of sight; none = NONE */
@@ -382,6 +917,19 @@ function chooseTarget(sim, v) {
     if (!sees(sim, v, o.x, aimHeight(sim, o, TARGET_KIND.VEHICLE), o.z)) continue;
     best = d; kind = TARGET_KIND.VEHICLE; idx = i;
   }
+  // [C124] a wave unit: enemy structures too, by the distance to their footprint (radius off the centre)
+  const S = v.behavior === BEHAVIOR.LANE ? sim.steelfront : null;
+  if (S) {
+    for (let i = 0; i < S.list.length; i++) {
+      const s = S.list[i];
+      if (!hostileStructure(sim, v, s)) continue;
+      const c = Math.max(0, Math.hypot(s.x - v.x, s.z - v.z) - s.radius);
+      const d = c * c;
+      if (d > range * range || d >= best) continue;
+      if (!seesStructure(sim, v, s, aimHeight(sim, s, TARGET_KIND.STRUCTURE))) continue;
+      best = d; kind = TARGET_KIND.STRUCTURE; idx = i;
+    }
+  }
   v.targetKind = kind;
   v.target = idx;
 }
@@ -404,14 +952,56 @@ function threatWithin(sim, v, r) {
 
 // ---------------------------------------------------------------------------------------------------------------- driving
 
-/** Free length (m) from (x, z) along unit (dx, dz) up to len for a circle of radius r (obstacles + arena edge) */
-function freeAhead(sim, x, z, dx, dz, len, r) {
+/** First t in [0, 1] where segment (x, z) + t (sx, sz) comes within r of point (cx, cz); -1 = never (0 = already within) */
+function segmentCircle(x, z, sx, sz, cx, cz, r) {
+  const fx = x - cx, fz = z - cz;
+  const c = fx * fx + fz * fz - r * r;
+  if (c <= 0) return 0;
+  const a = sx * sx + sz * sz;
+  if (a < EPS) return -1;
+  const b = fx * sx + fz * sz;
+  const disc = b * b - a * c;
+  if (disc < 0) return -1;
+  const t = (-b - Math.sqrt(disc)) / a;
+  return t >= 0 && t <= 1 ? t : -1;
+}
+
+/**
+ * [C124 round 2] Segment against obstacle box o grown by r with ROUND corners (the true room of a circle of radius r); the
+ * square grown box (one segmentAabb) closes a diagonal gap between two boxes that a unit fits through. -1 = free.
+ */
+function segmentRoundBox(x, z, sx, sz, o, r) {
+  if (segmentAabb(x, 1, z, sx, 0, sz, o.minX - r, 0, o.minZ - r, o.maxX + r, 2, o.maxZ + r) < 0) return -1;   // quick reject
+  let t = BIG;
+  let h = segmentAabb(x, 1, z, sx, 0, sz, o.minX - r, 0, o.minZ, o.maxX + r, 2, o.maxZ);
+  if (h >= 0 && h < t) t = h;
+  h = segmentAabb(x, 1, z, sx, 0, sz, o.minX, 0, o.minZ - r, o.maxX, 2, o.maxZ + r);
+  if (h >= 0 && h < t) t = h;
+  h = segmentCircle(x, z, sx, sz, o.minX, o.minZ, r); if (h >= 0 && h < t) t = h;
+  h = segmentCircle(x, z, sx, sz, o.maxX, o.minZ, r); if (h >= 0 && h < t) t = h;
+  h = segmentCircle(x, z, sx, sz, o.minX, o.maxZ, r); if (h >= 0 && h < t) t = h;
+  h = segmentCircle(x, z, sx, sz, o.maxX, o.maxZ, r); if (h >= 0 && h < t) t = h;
+  return t < BIG ? t : -1;
+}
+
+/**
+ * Free length (m) from (x, z) along unit (dx, dz) up to len for a circle of radius r (obstacles + arena edge).
+ * round = [C124 round 2] the exact room (round corners, segmentRoundBox) - Steelfront wave units only; the campaign keeps
+ * the square test (its fingerprints must not change).
+ */
+function freeAhead(sim, x, z, dx, dz, len, r, round = false) {
   const obs = sim.world.arena.obstacles;
   const sx = dx * len, sz = dz * len;
   let t = 1;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
-    const h = segmentAabb(x, 1, z, sx, 0, sz, o.minX - r, 0, o.minZ - r, o.maxX + r, 2, o.maxZ + r);
+  // [C138 QA] only the static boxes near the way (grid) + the appended ones; min t = the full loop's
+  const grid = sim.world.arena.obstacleGrid;
+  const n = grid ? gatherSegment(grid, x, z, x + sx, z + sz, r) : 0;
+  const from = grid ? grid.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? grid.found[j] : from + j - n];
+    const h = round ? segmentRoundBox(x, z, sx, sz, o, r)
+      : segmentAabb(x, 1, z, sx, 0, sz, o.minX - r, 0, o.minZ - r, o.maxX + r, 2, o.maxZ + r);
     if (h >= 0 && h < t) t = h;
   }
   const lim = sim.world.arena.half - r;
@@ -426,11 +1016,12 @@ function freeAhead(sim, x, z, dx, dz, len, r) {
 function steerHeading(sim, v, yaw, look) {
   const R = sim.vehicles.rules;
   const r = v.def.radius * 0.9;
+  const round = v.behavior === BEHAVIOR.LANE;   // [C124 round 2] wave units: the exact room between boxes
   let best = yaw, bestFree = -1;
   for (let k = 0; k <= R.feelerSteps; k++) {
     for (let side = 0; side < (k === 0 ? 1 : 2); side++) {
       const a = wrapAngle(yaw + (side === 0 ? v.prefer : -v.prefer) * k * R.feelerStep);
-      const free = freeAhead(sim, v.x, v.z, -Math.sin(a), -Math.cos(a), look, r);
+      const free = freeAhead(sim, v.x, v.z, -Math.sin(a), -Math.cos(a), look, r, round);
       if (free >= look - EPS) return a;
       if (free > bestFree) { bestFree = free; best = a; }
     }
@@ -439,7 +1030,8 @@ function steerHeading(sim, v, yaw, look) {
 }
 
 // goal of this tick (no allocation): x, z, on = drive, stop = hold reason when not driving
-const _goal = { x: 0, z: 0, on: false, stop: HOLD.NONE };
+// [C124 round 6] ax, az, off = laneCarrot's nearest lane axis point and m off it (off 0 = not a lane goal)
+const _goal = { x: 0, z: 0, on: false, stop: HOLD.NONE, ax: 0, az: 0, off: 0 };
 
 /** Route point index -> goal; true when there is a point to drive to */
 function routeGoal(v, out) {
@@ -493,10 +1085,12 @@ function playerBehind(sim, v, R) {
  * [C95 QA] Target t closer than the main weapon's minRange (missile car 30 m, artillery 90 m): the goal = a point away
  * from it at minRange x rules.minRangeBackoff (true), so the vehicle does not stand "firing" with a weapon that cannot fire
  */
-function tooClose(v, t, tDist, g, R) {
+function tooClose(v, t, tDist, g, R, extra = 0) {
+  // extra = [C124 round 2] the target's footprint radius (a structure): tDist stays the centre distance, the gap to the
+  // footprint is tDist - extra and the back-off point lies minR x backoff past the footprint (campaign: extra 0, unchanged)
   const minR = v.def.weapons.length > 0 ? v.def.weapons[0].minRange : 0;
-  if (!(minR > 0) || tDist >= minR) return false;
-  const k = tDist > EPS ? (minR * R.minRangeBackoff) / tDist : 0;
+  if (!(minR > 0) || tDist - extra >= minR) return false;
+  const k = tDist > EPS ? (minR * R.minRangeBackoff + extra) / tDist : 0;
   g.x = t.x + (v.x - t.x) * k;
   g.z = t.z + (v.z - t.z) * k;
   if (k === 0) { g.x = v.x - Math.sin(v.yaw) * minR; g.z = v.z - Math.cos(v.yaw) * minR; }   // on top of it: straight ahead
@@ -510,7 +1104,7 @@ const mainRange = (v) => (v.def.weapons.length > 0 ? v.def.weapons[0].range : 0)
 /** Where vehicle v wants to go this tick (into _goal) by its behaviour */
 function decideGoal(sim, v, R) {
   const g = _goal;
-  g.on = false; g.stop = HOLD.NONE;
+  g.on = false; g.stop = HOLD.NONE; g.off = 0;
   const t = bodyOf(sim, v.targetKind, v.target);
   const tDist = t ? Math.hypot(t.x - v.x, t.z - v.z) : BIG;
   switch (v.behavior) {
@@ -539,6 +1133,29 @@ function decideGoal(sim, v, R) {
       g.on = true;
       return;
     }
+    case BEHAVIOR.LANE: {   // [C124] Steelfront wave unit
+      if (t) {
+        // a structure: the distance to its footprint (a 14 m main building is reached at its wall, not its centre)
+        const foot = v.targetKind === TARGET_KIND.STRUCTURE ? t.radius : 0;
+        const d = Math.max(0, tDist - foot);
+        v.chased = true;
+        if (tooClose(v, t, tDist, g, R, foot)) return;
+        if (d <= mainRange(v) * R.attackRangeShare) { g.stop = HOLD.FIRING; return; }
+        g.x = t.x; g.z = t.z; g.on = true;
+        return;
+      }
+      // [C124 round 2] never back along the lane after a chase; [C124 round 5] every tick: a point missed by more than
+      // arriveDistance (pushed aside by the column in a curve) is skipped instead of turned back to (QA: two own tanks
+      // drove into each other at 8 m/s in steelfront1's top curve, 35 s)
+      v.chased = false;
+      resumeLane(sim, v, R);
+      if (laneYield(sim, v)) { g.stop = HOLD.GAP; return; }   // [C124 round 5] the own tank ahead goes first
+      if (!routeGoal(v, g)) return;
+      if (!advanceRoute(v, R, false)) { g.stop = HOLD.ARRIVED; return; }   // the lane's end: it stands
+      laneCarrot(sim, v, g);   // [C124 round 6] the axis ahead, not the far route point (route points: progress / end only)
+      g.on = true;
+      return;
+    }
     case BEHAVIOR.PATROL: {
       if (t && tooClose(v, t, tDist, g, R)) return;
       if (t && tDist <= mainRange(v) * R.attackRangeShare) { g.stop = HOLD.FIRING; return; }
@@ -564,7 +1181,14 @@ function drive(sim, v, R, dt) {
   if (_goal.on) {
     const dx = _goal.x - v.x, dz = _goal.z - v.z;
     const look = Math.max(R.feelerMin, Math.abs(v.speed) * R.feelerSeconds);
-    const heading = steerHeading(sim, v, yawOf(dx, dz), look);
+    const yaw = yawOf(dx, dz);
+    if (_goal.off > LANE_SIDE_OFFSET) {
+      // [C124 round 6] a wave unit off its lane axis goes round an obstacle on the axis side (never behind a structure
+      // beside the lane): +prefer turns the heading towards the axis point (d forward / d yaw = (-cos, sin)). Overrides
+      // the stuck flip below while off the axis; near the axis the flip works as before.
+      v.prefer = -Math.cos(yaw) * (_goal.ax - v.x) + Math.sin(yaw) * (_goal.az - v.z) >= 0 ? 1 : -1;
+    }
+    const heading = steerHeading(sim, v, yaw, look);
     const diff = angleDiff(v.yaw, heading);
     v.yaw = approachAngle(v.yaw, heading, def.turnRate * dt);
     const ad = Math.abs(diff);
@@ -608,11 +1232,7 @@ function collideVehicle(sim, v) {
     const o = list[i];
     if (o !== v && o.alive && !o.air) pushCircleOutOfCircle(v, r, o.x, o.z, o.def.radius);   // [C97] not an aircraft
   }
-  const obs = sim.world.arena.obstacles;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
-    pushCircleOutOfRect(v, r, o.minX, o.minZ, o.maxX, o.maxZ);
-  }
+  pushOutOfObstacles(sim.world.arena, v, r, sim.rules.sim.gridCollideMargin);   // [C138 QA] grid; = the loop over obstacles
   const lim = sim.world.arena.half - r;
   v.x = clamp(v.x, -lim, lim);
   v.z = clamp(v.z, -lim, lim);
@@ -656,10 +1276,12 @@ const _muzzle = { x: 0, y: 0, z: 0 };
 function aimAt(sim, v, R, dt) {
   _aim.ok = false;
   const t = bodyOf(sim, v.targetKind, v.target);
-  if (!t || !hostileBody(v, t)) { v.targetKind = TARGET_KIND.NONE; v.target = -1; return; }
+  if (!t || !targetValid(sim, v, t, v.targetKind)) { v.targetKind = TARGET_KIND.NONE; v.target = -1; return; }
   let x = t.x, z = t.z;
   const y = aimHeight(sim, t, v.targetKind);
-  const dist = Math.hypot(x - v.x, z - v.z);
+  // [C124] a structure: the range counts to its footprint (it never moves: no lead below - prevX = x)
+  const centre = Math.hypot(x - v.x, z - v.z);
+  const dist = v.targetKind === TARGET_KIND.STRUCTURE ? Math.max(0, centre - t.radius) : centre;
   const w = v.def.weapons[0];
   if (w && R.leadShare > 0 && dt > 0) {
     const flight = dist / w.projectileSpeed;
@@ -678,7 +1300,8 @@ function fireWeapon(sim, v, k) {
   if (p) {
     p.splash = w.splash;
     if (v.damageOut !== 1) p.damage *= v.damageOut;   // [C99] campaign group damageOut
-    if (w.homing && v.targetKind !== TARGET_KIND.NONE) {   // a homing missile follows its mech / vehicle (projectiles.js)
+    // a homing missile follows its mech / vehicle (projectiles.js); [C124] never a structure (it does not move)
+    if (w.homing && (v.targetKind === TARGET_KIND.MECH || v.targetKind === TARGET_KIND.VEHICLE)) {
       p.target = v.targetKind === TARGET_KIND.VEHICLE ? VEHICLE_REF + v.target : v.target;
       p.turnRate = w.turnRate;
       p.maxSpeed = w.projectileSpeed;
@@ -693,7 +1316,16 @@ function stepWeapons(sim, v, R, dt) {
   if (_aim.ok && def.turret) {
     const pz = def.turret.pivot;   // the turret turns about its pivot (the muzzle is not needed here; firing computes it)
     const px = v.x + pz * Math.sin(v.yaw), pzw = v.z + pz * Math.cos(v.yaw);
-    v.turretYaw = approachAngle(v.turretYaw, yawOf(_aim.x - px, _aim.z - pzw), def.turretTurnRate * dt);
+    const aimYaw = yawOf(_aim.x - px, _aim.z - pzw);
+    v.turretYaw = approachAngle(v.turretYaw, aimYaw, def.turretTurnRate * dt);
+    if (def.turretYawLimit > 0) {
+      // [C133] limited turret (RTS turret.yawLimit): a vehicle that stands (any hold: firing, guarding at home, arrived ...)
+      // turns its hull towards the target; a driving one (HOLD.NONE) keeps its route heading
+      if (v.hold !== HOLD.NONE && Math.abs(angleDiff(v.yaw, aimYaw)) > def.turretYawLimit) {
+        v.yaw = approachAngle(v.yaw, aimYaw, def.turnRate * dt);
+      }
+      v.turretYaw = clampAngleAround(v.turretYaw, v.yaw, def.turretYawLimit);
+    }
   } else if (def.turret) {
     v.turretYaw = approachAngle(v.turretYaw, v.yaw, def.turretTurnRate * dt);   // nothing to shoot: back to the front
   } else {
@@ -720,7 +1352,11 @@ function stepWeapons(sim, v, R, dt) {
     const want = yawOf(_aim.x - _muzzle.x, _aim.z - _muzzle.z);
     if (Math.abs(angleDiff(v.turretYaw, want)) > w.halfArc && def.turret) continue;
     if (!def.turret && Math.abs(angleDiff(v.yaw, want)) > w.halfArc) continue;
-    if (clear < 0) clear = sees(sim, v, _aim.x, _aim.y, _aim.z) ? 1 : 0;
+    if (clear < 0) {
+      // [C124] a structure's own box is the target, not a wall in the way
+      clear = (v.targetKind === TARGET_KIND.STRUCTURE ? seesStructure(sim, v, sim.steelfront.list[v.target], _aim.y)
+        : sees(sim, v, _aim.x, _aim.y, _aim.z)) ? 1 : 0;
+    }
     if (clear === 0) continue;
     fireWeapon(sim, v, k);
     v.cooldown[k] = w.interval;
@@ -736,6 +1372,7 @@ export function stepVehicles(sim, dt) {
   const V = sim.vehicles;
   const R = V.rules;
   const list = V.list;
+  if (V.waves) stepWaves(sim, dt);   // [C124] Steelfront: new waves, units leaving the lane starts
   pushMechsOut(sim);
   for (let i = 0; i < list.length; i++) {
     const v = list[i];
@@ -784,6 +1421,10 @@ export function damageVehicle(sim, v, zone, amount, shooter, kind, x, y, z) {
   else v.speed = 0;
   const d = sim.events.push(VEHICLE_EV.DESTROYED, v.index, 0, 0, v.x, v.y + v.def.aimY, v.z);
   if (d) d.d = shooter;
+  // [C124] a Steelfront wave unit: the killer mech unitKill, its mates nearby unitNearby (killed by a tower / tank: the
+  // other team's mechs nearby unitNearby) - steelfront.js awardKill
+  // (ref -1: MONEY.d travels as i8, a pool index would not fit)
+  if (sim.steelfront) awardKill(sim, KILL.UNIT, v.team, shooter, v.x, v.z, -1);
   return true;
 }
 
@@ -837,6 +1478,12 @@ export function hashVehicles(sim, add) {
     add(v.targetKind); add(v.target); add(v.thinkTimer); add(v.prefer); add(v.stuckTimer);
     for (let k = 0; k < v.cooldown.length; k++) { add(v.cooldown[k]); add(v.burstLeft[k]); add(v.burstTimer[k]); }
     if (v.air) hashAircraft(v, add);   // [C97]
+    if (sim.vehicles.waves) { add(v.lane); add(v.deathTick); }   // [C124] Steelfront pool (campaign: the hash as before)
+  }
+  const W = sim.vehicles.waves;
+  if (W) {   // [C124] wave timer and the units the lanes still owe
+    add(W.timer); add(W.count);
+    for (let k = 0; k < W.pending.length; k++) { add(W.pending[k]); add(W.next[k]); }
   }
 }
 

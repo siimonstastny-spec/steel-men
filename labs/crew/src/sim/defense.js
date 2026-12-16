@@ -572,6 +572,40 @@ function huntStrength(def, type, wave, out) {
 
 const strength = { hpMul: 1, damageMul: 1, atkNorm: 1 };   // [C115] scratch of spawnHunt
 
+/**
+ * [C134] Pace of the Monster Hunter monster of wave (= its order) `wave` (user 2026-12-15: speed and cooldowns grow "jen
+ * násobičem", "nárůst nebude mít strop"): out.speedMul = 1 + waves.speedPerWave x (w - 1) on the type's walk speed (a slow
+ * type stays slower than a fast one), out.coolMul = 1 / (1 + waves.cooldownPerWave x (w - 1)) on its attacks' / dodge's /
+ * signature's cooldowns. No cap, no clamp: the growth goes on for ever (the only safety limit is monsters.js scaledCool:
+ * a shortened cooldown never below one tick). A pure function of the data: host (spawnHunt) and network client (NetMirror:
+ * walk speed of the view) agree. Both 1 without the data keys (as before C134).
+ */
+export function huntPace(def, wave, out) {
+  const W = def.waves;
+  const n = (wave > 1 ? wave : 1) - 1;
+  out.speedMul = 1 + (W.speedPerWave ?? 0) * n;
+  out.coolMul = 1 / (1 + (W.cooldownPerWave ?? 0) * n);
+  return out;
+}
+
+const pace = { speedMul: 1, coolMul: 1 };   // [C134] scratch of spawnHunt
+
+/**
+ * [C134] Reward multiplier of the Monster Hunter monster of wave `wave` (its points, user 2026-12-15: "s vlnama se bude
+ * zvyšovat i odměna, ale jen mírně"): 1 + points.perWave x (w - 1), on perPercent and killBonus (payHunt). No cap.
+ */
+export const huntRewardMul = (def, wave) => 1 + (def.points?.perWave ?? 0) * ((wave > 1 ? wave : 1) - 1);
+
+/**
+ * [C134] Monster Hunter: monsters killed this round = waves cleared (one monster per wave): in the break after wave w
+ * (or a round decided there) w, while wave w runs w - 1. A pure function of sim.defense (the network client's mirror too).
+ */
+export function huntKilled(d) {
+  if (!d) return 0;
+  const k = d.phase === DEFENSE_PHASE.BREAK ? d.wave : d.wave - 1;
+  return k > 0 ? k : 0;
+}
+
 /** [C105] Tier index of wave `wave`: its pass through waves.order (0 = the first), at most the last tier */
 export function huntTier(def, wave) {
   const k = Math.floor((Math.max(1, wave) - 1) / def.hunter.cycle);
@@ -656,7 +690,12 @@ function spawnHunt(sim) {
   const m = sim.monsters.list[slot];
   // [C115] its size by the wave (before the rise: startEmerge reads its height); no waves.scale = scale 1, nothing changes
   h.scale = huntScale(def, h.type, wave);
-  if (def.hunter.scale) scaleMonster(sim, slot, h.scale, huntLeapScale(def, h.scale), s.atkNorm);
+  // [C134] its pace by the wave (speed, cooldowns: huntPace; 1 / 1 without the data keys); scaleMonster also without
+  // waves.scale when the pace grows (scale 1 then changes nothing of the body)
+  const pc = huntPace(def, wave, pace);
+  if (def.hunter.scale || pc.speedMul !== 1 || pc.coolMul !== 1) {
+    scaleMonster(sim, slot, h.scale, huntLeapScale(def, h.scale), s.atkNorm, pc.speedMul, pc.coolMul);
+  }
   h.slot = slot; h.id = m.id; h.maxHp = m.maxHp; h.emerge = k;
   // [C107] it rises out of the sea first (only a type with the C107 attacks: monsters.js stepHunter plays EMERGE)
   if (def.types[h.type].hunt) startEmerge(sim, slot, def.hunter.emergeSeconds, def.hunter.emergeDepth);
@@ -690,15 +729,18 @@ function payHunt(sim) {
   const P = sim.world.defense.points;
   const h = sim.defense.hunt;
   const n = h.dealt.length;
+  // [C134] the reward grows mildly with the monster's order (huntRewardMul; 1 without points.perWave: as before)
+  const mul = huntRewardMul(sim.world.defense, sim.defense.wave);
   for (let i = 0; i < n; i++) {
     const pct = h.maxHp > 0 ? (h.dealt[i] * 100) / h.maxHp : 0;
-    const pts = Math.floor(pct * P.perPercent + PAY_EPS);
+    const pts = Math.floor(pct * P.perPercent * mul + PAY_EPS);
     h.paid[i] = pts;
     if (pts > 0) addPoints(sim, i, pts, POINTS_REASON.HUNT_DAMAGE);
   }
-  if (h.killer >= 0 && h.killer < n && P.killBonus > 0) {
-    h.paid[h.killer] += P.killBonus;
-    addPoints(sim, h.killer, P.killBonus, POINTS_REASON.HUNT_KILL);
+  const bonus = Math.floor(P.killBonus * mul + PAY_EPS);   // [C134] whole points (x 1 = killBonus exactly)
+  if (h.killer >= 0 && h.killer < n && bonus > 0) {
+    h.paid[h.killer] += bonus;
+    addPoints(sim, h.killer, bonus, POINTS_REASON.HUNT_KILL);
   }
   h.paidWave = sim.defense.wave;
 }
@@ -878,6 +920,7 @@ export function hashDefense(sim, add) {
       add(m.leapSX); add(m.leapSZ); add(m.leapEX); add(m.leapEZ); add(m.leapT);
       for (let k = 0; k < m.cool.length; k++) add(m.cool[k]);
       add(m.scale); add(m.leapScale); add(m.atkNorm);   // [C115] size / attack strength by the wave
+      add(m.speed); add(m.coolMul);                     // [C134] pace by the wave (Monster Hunter only)
       if (sim.world.defense.pin) { add(m.holdT); add(m.biteT); add(m.pinHp); add(m.holdYaw); add(m.holdDist); }   // [C109]
       if (sim.world.defense.sigOn) {   // [C112] signature moves (off: the hash as before C112)
         add(m.sig); add(m.sigT); add(m.sigCool); add(m.sigHp); add(m.sigTarget); add(m.sigX); add(m.sigZ);

@@ -33,8 +33,8 @@
       "tip": true,
       "textKey": "tutorial.m03.wall",
       "explainKey": "tutorial.m03.wall.explain",
-      "done": { "type": "structures", "of": ["mobileWall", "mobileWallSegment"], "complete": "any" },
-      "highlight": { "ui": ["mobileWall", "cmd:wallGate"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "done": { "type": "structures", "of": ["wall", "wallSegment"], "complete": "any" },
+      "highlight": { "ui": ["wall", "cmd:wallGate"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t3", "speaker": "engineer", "seconds": 3.7 }
     }
   ]

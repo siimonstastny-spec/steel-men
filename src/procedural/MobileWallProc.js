@@ -1,5 +1,5 @@
-// Steel Men – procedural wall post (roadmap 18, walls). Drop-in alternative to
-// models/3DStructures{race}/MobileWall{race}_Anim.glb built from the style modules (ProcModules.js):
+// Steel Men – procedural wall post (roadmap 18, walls). Replaced the old concept
+// wall post GLB (removed; "the GLB" below = that model) – built from the style modules (ProcModules.js):
 //   • footprint inside the GLB's (ground box ±5.2, post height 12.65, turret socket on top); built in GLB units, the
 //     structure scales it by stats.modelScale (1.5) like the GLB
 //   • body per style.silhouette (POST_SHAPES / POST_BUILDERS): rounded = chamfered plinth + round column, angular = armoured
@@ -54,7 +54,7 @@ export function addPickBox(model, geometry) {
   return mesh;
 }
 
-/** Name of the turret socket node (stats.json structures.mobileWall.turretSocket – the GLB node name) */
+/** Name of the turret socket node (stats.json structures.wall.turretSocket – the GLB node name) */
 export const POST_SOCKET = 'socket_c6e5475c';
 
 /**
@@ -316,7 +316,7 @@ const POST_CACHE = createSharedCache(buildShared);
 
 // ---------------------------------------------------------------- the model
 
-const WALL_POST_STATS_ID = 'mobileWall';   // stats.json structures key of the post (simBody.turretHeight)
+const WALL_POST_STATS_ID = 'wall';   // stats.json structures key of the post (simBody.turretHeight)
 
 /**
  * Socket height in model units: stats simBody.turretHeight (race override byRace[race], else the race's modelRace, else

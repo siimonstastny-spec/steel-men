@@ -25,6 +25,21 @@ import { pilotOf } from './pilot.js';   // block C16: pilot damage multiplier (n
 // applyHit); damageBonus parts of the mech (e.g. melee x1.25) multiply its damage like the pilot (x 1 = untouched)
 import { attackFactor } from './abilities.js';
 import { hiddenFrom } from './activeAbilities.js';   // [C86] melee assist ignores a cloaked enemy
+// [C121] melee hit type per attack variant (RTS AN1-HT): secondary hits of a sweep / slam
+import { SURFACE } from './events.js';
+import { damageMechSplit } from './damage.js';
+import { damageMonster } from './monsters.js';
+import { MELEE_VARIANTS } from '../config/anim.js';   // wrap of the variant counter (plain constants, no three.js)
+import { DEG_TO_RAD } from './math.js';
+
+/**
+ * [C121] Hit types of a melee variant (RTS rules.anim.meleeHitTypes / an1-hittypes.md): single = the target only,
+ * sweep / sweepWide = every other enemy in the arc (sim.world.meleeSweep = balance.meleeSweep arc / wideArc) within reach takes damage x
+ * damageFactor, sweepNarrow = only an enemy whose centre lies within narrowReach of the target's (narrowArc), slam = a
+ * shock wave around the hit point (slamRadius, damage x slamFactor falling to x slamEdge). Without the weapon's
+ * variantHitTypes or the rules block everything is single (the behaviour before C121).
+ */
+export const HIT_TYPE = Object.freeze({ single: 0, sweep: 1, sweepWide: 2, sweepNarrow: 3, slam: 4 });
 
 /**
  * Damage factor of melee / laser from the weapons energy only. fireRateFactor = energy x the pilot's fireRate (energy.js), and
@@ -99,6 +114,8 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   if (arm.swingTimer < 0) {
     if (!press || arm.cooldown > 0) return true;
     arm.swingTimer = w.windupSeconds;   // [C13] the blow is wound up; it lands when the timer runs out
+    // [C121] the next attack variant (deterministic counter per arm; the view plays the same one, snapshot field)
+    arm.meleeVariant = (arm.meleeVariant + 1) % MELEE_VARIANTS.wrap;
   } else {
     arm.swingTimer = Math.max(0, arm.swingTimer - dt);
   }
@@ -161,17 +178,74 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   if (castSegment(sim, muzzle.x, muzzle.y, muzzle.z, ex, ey, ez, mech.team, hit)) {
     const pilot = pilotOf(mech);   // C16: damage skill yes, fireRate skill no
     let damage = w.damage * energyDamageFactor(mech, pilot) * pilot.damage;
-    const bonus = attackFactor(mech, w);   // C83: damageBonus (HTHupgrade legs, Ergonomics torso: melee)
+    const bonus = attackFactor(mech, w);   // C83: damageBonus (EnhancerMelee legs, Ergonomics torso: melee)
     if (bonus !== 1) damage *= bonus;
     strike.owner = mech.index; strike.damage = damage; strike.sx = mech.x; strike.sz = mech.z;
     // MELEE_HIT only when the blow landed (not evaded / on a protected mech: review C83 / C84)
+    // [C121] the hit type of this variant (read before applyHit: the target may die and leave)
+    const types = w.variantHitTypes;
+    const ht = types && types.length > 0 && arm.meleeVariant >= 0 ? HIT_TYPE[types[arm.meleeVariant % types.length]] ?? 0 : 0;
+    const tx0 = hit.x, ty0 = hit.y, tz0 = hit.z, surf = hit.surface, idx = hit.index;
     if (sim.applyHit(strike.owner, strike.damage, strike.sx, strike.sz, hit, true, true, false, w.damageKind)) {
       const e = sim.events.push(EV.MELEE_HIT, hit.surface, mech.index, damage, hit.x, hit.y, hit.z);
       if (e) e.d = mech.index;
     }
+    if (ht !== HIT_TYPE.single) meleeSpread(sim, mech, w, ht, damage, surf, idx, tx0, ty0, tz0, reachR);
   }
   addShotHeat(sim, mech, w.heatPerShot);
   return true;
+}
+
+/**
+ * [C121] Secondary hits of a melee blow by its hit type (HIT_TYPE). surf / idx = the body hit directly (left out: it took
+ * the full blow), (hx, hy, hz) = the hit point. Mechs take the damage split over their parts (damageMechSplit), monsters
+ * at their centre. Deterministic (fixed order over sim.mechs / the monster pool), no allocation.
+ */
+function meleeSpread(sim, mech, w, ht, damage, surf, idx, hx, hy, hz, reachR) {
+  const S = sim.world.meleeSweep;
+  if (!S) return;
+  const DEG = DEG_TO_RAD;
+  const slam = ht === HIT_TYPE.slam;
+  const narrow = ht === HIT_TYPE.sweepNarrow;
+  if (narrow && surf !== SURFACE.MECH && surf !== SURFACE.MONSTER) return;   // a hook beside a wall / target: nothing
+  const arc = (ht === HIT_TYPE.sweepWide ? S.wideArc : narrow ? S.narrowArc : S.arc) * DEG;
+  const cosHalf = Math.cos(arc / 2);
+  const factor = slam ? S.slamFactor : S.damageFactor;
+  const radius = slam ? S.slamRadius : 0;
+  if (!(factor > 0) || (slam && !(radius > 0))) return;
+  const torsoYaw = mech.legYaw + mech.twist;
+  const fx = -Math.sin(torsoYaw), fz = -Math.cos(torsoYaw);
+  const base = damage * factor;
+  const mechs = sim.mechs;
+  for (let i = 0; i < mechs.length; i++) {
+    const o = mechs[i];
+    if (o === mech || (surf === SURFACE.MECH && i === idx) || !o.alive || o.team === mech.team || o.arriving > 0) continue;
+    const k = spreadShare(o.x, o.z, mech, hx, hz, fx, fz, cosHalf, slam, narrow, radius, reachR + o.def.bound, S, S.slamEdge);
+    if (k > 0) damageMechSplit(sim, o, base * k, mech.index, mech.x, mech.z, w.damageKind);
+  }
+  const pool = sim.monsters;
+  if (pool && pool.team !== mech.team) {
+    const list = pool.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if ((surf === SURFACE.MONSTER && i === idx) || !o.alive) continue;
+      const k = spreadShare(o.x, o.z, mech, hx, hz, fx, fz, cosHalf, slam, narrow, radius, reachR + o.radius, S, S.slamEdge);
+      if (k > 0) damageMonster(sim, i, base * k, mech.index, o.x, monsterAimY(sim, o), o.z);
+    }
+  }
+}
+
+/** [C121] Damage share 0..1 of a body at (x, z) for a sweep / slam (0 = not hit) */
+function spreadShare(x, z, mech, hx, hz, fx, fz, cosHalf, slam, narrow, radius, reach, S, edge) {
+  if (slam) {
+    const d = Math.sqrt((x - hx) * (x - hx) + (z - hz) * (z - hz));
+    return d > radius ? 0 : 1 + ((edge ?? 1) - 1) * (d / radius);
+  }
+  const dx = x - mech.x, dz = z - mech.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d > 1e-6 && (dx * fx + dz * fz) / d < cosHalf) return 0;
+  if (narrow) return Math.sqrt((x - hx) * (x - hx) + (z - hz) * (z - hz)) <= S.narrowReach ? 1 : 0;
+  return d <= reach ? 1 : 0;
 }
 
 /** Laser: a beam every tick while held, the arm up (C13) and not overheated: instant ray, damage and heat per second */

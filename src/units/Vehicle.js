@@ -4,10 +4,9 @@
 //   { type: 'construct' }                                – builds structures (Construction.js / Structure.js)
 // Armed vehicles (stats.json entries with weapons) are CombatVehicle (src/units/CombatVehicle.js, created by loadVehicle).
 import * as THREE from 'three';
-import { loadModel } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, applyArmor } from '../data/Stats.js';
 import { drapeRing } from './TerrainRing.js'; // [C6-ring]
-import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, ARRIVE_DISTANCE, VEHICLE, VFX, MISC, SALVAGE_DROP, AUTO_ASSIST, MINOR_FIXES, N2_UI, N1B, ALLY_REPAIR } from '../config.js';
+import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, ARRIVE_DISTANCE, VEHICLE, VFX, MISC, SALVAGE_DROP, AUTO_ASSIST, MINOR_FIXES, N2_UI, N1B, ALLY_REPAIR, MECH_BODY } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
 import { blockedOnTheWay, followPath } from '../game/Movement.js';
 import { applyTeamColor } from '../core/TeamColor.js';
@@ -18,8 +17,9 @@ import { continuesAlone } from '../game/Construction.js';
 import { createVehicleProc, socketHeight, ProcDriver, PROC_VEHICLE } from './ProcVehicle.js';
 import { createGlbVehicle } from './glb/GlbModels.js'; // [glb-deploy] approved GLB models (visual only)
 import { startGlbWreck } from './glb/GlbWreck.js';
-import { discardPart } from './ArmWreck.js'; // [UPR2-W4]
+import { discardPart, tipLook } from './ArmWreck.js'; // [UPR2-W4]
 import { restMatrix } from './MechPart.js'; // [AN1-F1] cargo placement from the part's rest pose
+import { createLooseView } from './v2/MechV2LoosePartView.js'; // [OL1-W4] carried part drawn as its V2 model
 
 const DEG = Math.PI / 180;
 
@@ -63,7 +63,7 @@ const DROP_OFF_ORDER = [true, false]; // [B6] research facility (analysis) first
 
 export class Vehicle extends THREE.Group {
   /**
-   * @param {string} id     stats.json → vehicles key, e.g. 'drillTruck'
+   * @param {string} id     stats.json → vehicles key, e.g. 'truckDrill'
    * @param {string} race   owner faction (stats.json race key)
    */
   constructor(id, race, { name = id, team = PLAYER_TEAM } = {}) {
@@ -86,7 +86,7 @@ export class Vehicle extends THREE.Group {
     this.removed = false;
     this.world = null;
     this.model = null;
-    this.procModel = null; // procedural unit model (stats.procModel) – then it is also `model`; World disposes it on removal
+    this.procModel = null; // shown model (approved GLB or procedural stats.procModel) – also `model`; World disposes it on removal
     this.procDriver = null;
     this.selectionRing = null;
     this.teamRing = null;
@@ -100,58 +100,42 @@ export class Vehicle extends THREE.Group {
     this.stats = unitStats('vehicles', this.unitId, this.race, this.team);
     this.maxHp = this.hp = this.stats.hp;
     // [glb-deploy] approved GLB (blender/units/final, footprint-matched scale) first, then the procedural model
-    // (stats.procModel), the old GLB last. Same API for both models (procModel); the simulation body stays from data.
+    // (stats.procModel). Same API for both models (procModel); the simulation body stays from data.
+    // [OL4-W1] there is no third fallback any more (the old concept GLBs are gone)
     const glb = await createGlbVehicle(this.unitId, this.stats, this.race, TEAMS[this.team].color, { air: this.airborne });
     const proc = glb ?? await createVehicleProc(this.stats, this.race, TEAMS[this.team].color);
-    const model = proc ?? await loadModel(this.stats.model);
-    // VEHICLE.modelScale for all vehicles × the vehicle's own stats.modelScale (data, default 1)
-    // (procScale: own scale of the procedural model when it differs from the GLB's modelScale; GLB: its own footprint scale)
-    const scale = glb ? glb.glbScale : VEHICLE.modelScale * ((proc ? this.stats.procScale : null) ?? this.stats.modelScale ?? 1);
+    if (!proc) throw new Error(`[Vehicle] ${this.unitId}: no model (GLB or procedural)`);
+    const model = proc;
+    // VEHICLE.modelScale for all vehicles × the vehicle's own stats.procScale ?? stats.modelScale (data, default 1);
+    // GLB: its own footprint scale
+    const scale = glb ? glb.glbScale : VEHICLE.modelScale * (this.stats.procScale ?? this.stats.modelScale ?? 1);
     model.scale.setScalar(scale);
-    let sizeXZ;
-    let height;
-    if (proc) {
-      // Built around the footprint centre on the ground (+Z forward); the model casts shadows by itself
-      const d = proc.dims;
-      sizeXZ = Math.max(d.length, d.width) * scale;
-      height = (d.minY + d.height) * scale;
-    } else {
-      // Centre the footprint on the origin so the collision circle sits on the model
-      model.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(model);
-      const centre = box.getCenter(new THREE.Vector3());
-      model.position.set(-centre.x, -box.min.y, -centre.z);
-      model.traverse((o) => {
-        if (!o.isMesh) return;
-        o.castShadow = true;
-        o.receiveShadow = true;
-      });
-      const size = box.getSize(new THREE.Vector3());
-      sizeXZ = Math.max(size.x, size.z);
-      height = size.y;
-    }
+    // Built around the footprint centre on the ground (+Z forward); the model casts shadows by itself
+    const d = proc.dims;
+    const sizeXZ = Math.max(d.length, d.width) * scale;
+    const height = (d.minY + d.height) * scale;
     model.userData.unit = this;
     this.model = model;
     this.procModel = proc;
     this.add(model);
     this.#applySimBody(sizeXZ, height);
-    if (proc) {
-      // [proc-trucks] any procedural model with a 'cargo' socket (deck / HoverTruck bed) carries salvage there, not at
-      // bodyHeight – display only (where the carried wreck is drawn), never read by the simulation
-      const cargoY = socketHeight(this, proc, PROC_VEHICLE.cargoSocket);
-      if (cargoY != null && cargoY > 0) this.cargoY = cargoY;
-    }
+    // [proc-trucks] any model with a 'cargo' socket (deck / HoverTruck bed) carries salvage there, not at
+    // bodyHeight – display only (where the carried wreck is drawn), never read by the simulation
+    const cargoY = socketHeight(this, proc, PROC_VEHICLE.cargoSocket);
+    if (cargoY != null && cargoY > 0) this.cargoY = cargoY;
     this.#createRings();
     this.refreshTeamColor();
-    if (proc) this.procDriver = new ProcDriver(this);
+    this.procDriver = new ProcDriver(this);
+    if (glb && this.airborne) glb.playTakeoff(); // [VZ1-W2] display only: a new aircraft climbs from its hangar (gear up)
     return this;
   }
 
   /**
    * [A1] Simulation body (collision circle, 3D hit cylinder, aim point, muzzle) from stats.simBody, never from the model
    * shown – procedural model, GLB fallback or a missing style must give every client the same simulation.
-   * simBody { radius, bodyHeight, aimHeight, muzzle { height, forward, pivotZ }, byRace { race: same keys } } –
-   * byRace entries (the unit's race, else the race whose model it shows) override the base values.
+   * simBody { radius, bodyHeight, aimHeight, muzzle { height, forward, pivotZ, x? }, sockets? { <launch socket>: same as
+   * muzzle }, byRace { race: same keys } } – byRace entries (the unit's race, else the race whose model it shows) override
+   * the base values ([VZ1-W3] sockets / x: CombatVehicle #muzzle).
    * Without simBody (new vehicle, data not filled in yet) the shown model is measured – NOT lockstep safe, warned.
    */
   #applySimBody(sizeXZ, height) {
@@ -165,7 +149,10 @@ export class Vehicle extends THREE.Group {
       return;
     }
     const race = base.byRace?.[this.race] ?? base.byRace?.[modelRaceOf(this.stats, this.race)] ?? null;
-    const body = race ? { ...base, ...race, muzzle: race.muzzle ?? base.muzzle } : base;
+    // [VZ1-W3] sockets (per launch socket muzzles) belong to the muzzle: a race entry with its own muzzle never inherits them
+    const body = race
+      ? { ...base, ...race, muzzle: race.muzzle ?? base.muzzle, sockets: race.sockets ?? (race.muzzle ? undefined : base.sockets) }
+      : base;
     this.simBody = body;
     this.radius = body.radius;
     this.bodyHeight = body.bodyHeight;
@@ -375,20 +362,12 @@ export class Vehicle extends THREE.Group {
     const part = wreck.part;
     let info;
     // [W8] the pose the part had on the ground (a one-off snapshot at pick-up, not per frame): the world
-    // orientation of its object plus, for an arm, the bone pose of its fall animation (the wreck's dispose()
-    // stops the mixer, which resets the bones to the upright bind pose)
+    // orientation of its object ([OL1-W4] no clip pose any more: an arm lies tipped by its own look node, see below)
     part.object.getWorldQuaternion(cargoQuat);
-    const bonePose = [];
-    if (part.isArm) {
-      part.object.traverse((n) => {
-        // [H4] the fall clip drives plain nodes (AnimLibrary.retargetClip targets node uuids), not THREE.Bone
-        if (n !== part.object) bonePose.push({ n, p: n.position.clone(), q: n.quaternion.clone(), s: n.scale.clone() });
-      });
-    }
-    if (part.isArm) { // [R3] torn-off arm (ArmWreck): same cargo, the arm stock key is normalised by PartStock
+    if (part.isArm) { // [R3] torn-off arm (ArmWreck): same cargo; [OL1-W2] an arm key has no side (one stock entry)
       if (!wreck.available) return false;
       this.world.takeWreck(wreck);
-      info = { path: part.stats.path, set: part.set, kind: part.stats.kind, race: part.stats.race, hp: part.hp, maxHp: part.maxHp, team: this.team };
+      info = { partKey: part.stats.key, set: part.set, kind: part.stats.kind, race: part.stats.race, hp: part.hp, maxHp: part.maxHp, team: this.team };
     } else {
       info = this.world.takeSalvage(wreck);
     }
@@ -397,7 +376,6 @@ export class Vehicle extends THREE.Group {
     const scale = obj.scale.clone();
     obj.removeFromParent();
     obj.position.set(0, 0, 0);
-    for (const b of bonePose) { b.n.position.copy(b.p); b.n.quaternion.copy(b.q); b.n.scale.copy(b.s); }
     // Keep the lying pose: the ground orientation expressed relative to the vehicle (stays flat on the roof)
     this.getWorldQuaternion(cargoParentQuat).invert();
     obj.quaternion.copy(cargoParentQuat).multiply(cargoQuat);
@@ -418,17 +396,54 @@ export class Vehicle extends THREE.Group {
       obj.position.x -= cargoCenter.x;
       obj.position.z -= cargoCenter.z;
     }
-    this.cargo.push({ part, info, scale });
+    // [OL1-W4] drawn as the part's V2 model in its rest pose (the simulation body has no mesh). An arm lies tipped over
+    // sideways like on the ground (display node `cargoLook`, the simulation never reads it); legs / torso keep their tilt.
+    let look = null;
+    if (part.isArm) {
+      look = new THREE.Object3D();
+      look.name = 'cargoLook';
+      obj.add(look);
+      tipLook(look, part.restBox, MECH_BODY.wreckLook.lieAngleDeg * DEG);
+    }
+    let view = null;
+    try {
+      view = createLooseView(part, look ?? obj, this.world.scene, this.team);
+    } catch (err) { // display only: the part rides undrawn rather than interrupt the step
+      console.warn('[Vehicle] cargo view', err);
+    }
+    if (view) part.procView = view;
+    this.cargo.push({ part, info, scale, view, look });
+    this.procModel?.playCargo?.('pickup'); // [VZ1-W2] display only: GLB pickup clip (crane / front arms)
     return true;
+  }
+
+  // The carried part leaves the truck's display: its V2 view and tip node go (the part itself is handled by the caller)
+  #releaseCargoView({ part, view, look }) {
+    view?.dispose();
+    if (part.procView === view) part.procView = null;
+    look?.removeFromParent();
+  }
+
+  /** [OL1-W5] The cargo leaves with the truck (Surrender): V2 views and tip nodes are released, nothing becomes stock / loot */
+  clearCargo() {
+    for (const entry of this.cargo) {
+      this.#releaseCargoView(entry);
+      entry.part.object.removeFromParent();
+    }
+    this.cargo = [];
   }
 
   // Unloads everything: each part goes to the team's part stock and, wherever it was dropped (research
   // facility, part factory, assembly bay), to the team's loot for salvage analysis (Research.addLoot, which
   // keeps only parts the team cannot make). Analysing itself only needs a research facility (Production).
   #unload(structure) {
-    for (const { part, info } of this.cargo) {
+    if (this.cargo.length) this.procModel?.playCargo?.('unload'); // [VZ1-W2] display only: GLB drop / unload clips
+    for (const entry of this.cargo) {
+      const { part, info } = entry;
+      this.#releaseCargoView(entry);
       part.object.removeFromParent();
-      this.world.economy?.parts?.add(this.team, info.path);
+      // [OL1-W2] the part key names the faction that made the part (a captured part stays foreign)
+      this.world.economy?.parts?.add(this.team, info.partKey);
       this.world.research?.addLoot(this.team, info);
     }
     this.cargo = [];
@@ -437,7 +452,9 @@ export class Vehicle extends THREE.Group {
   // Destroyed with cargo: the wrecks fall down again where the truck was
   #dropCargo() {
     if (!this.world) { this.cargo = []; return; }
-    for (const { part, scale } of this.cargo) {
+    for (const entry of this.cargo) {
+      const { part, scale } = entry;
+      this.#releaseCargoView(entry);
       part.object.scale.copy(scale);
       part.wreck = null;
       if (!this.world.rollWreck(1)) { discardPart(part); continue; } // [UPR2-W4] too many wrecks on the map: the cargo is lost

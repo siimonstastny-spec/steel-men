@@ -30,7 +30,8 @@
 import { EV, EV_FLAG, SURFACE } from './events.js';
 import { TEAM, WEAPON_KIND } from './world.js';
 import { approachAngle, yawOf, DEG_TO_RAD } from './math.js';
-import { pushCircleOutOfRect, pushCircleOutOfCircle } from './collision.js';
+import { pushCircleOutOfCircle } from './collision.js';
+import { gatherSegment, pushOutOfObstacles } from './obstacleGrid.js';   // [C138 QA] broadphase of the static obstacles
 import { castSegment, createHit } from './raycast.js';
 import { flowDirection, distToBox, STRUCTURE_KIND } from './defenseWorld.js';
 import { damageMechByMonster, MONSTER_HIT, shieldRaisedAt, raisedShieldCover } from './damage.js';   // [C108] shieldRaisedAt: hook bit RAISED, [C112] raisedShieldCover: the pull
@@ -38,7 +39,8 @@ import { damageCore } from './core.js';
 import { createMechFlow, resetMechFlow, stepMechFlow, mechFlowWanted, mechFlowDirection } from './mechFlow.js';
 import { dropCrystal } from './crystals.js';                                                         // block C74
 import { damageStructure, structureOfObstacle, structureInWay, TARGET_STRUCTURE } from './structures.js';            // block C74
-import { collideBarriers, clampToIsland, clampToRadius, insideWater, inDeepWater } from './barriers.js';   // block C75, [C107], [C112]
+import { collideBarriers, clampToIsland, clampToRadius, insideWater, inDeepWater, deepRadiusAt, islandRayLimit }
+  from './barriers.js';   // block C75, [C107], [C112], [C134] the irregular deep edge
 import { SIG, SIG_BODY_LAST, SIG_END, HUNT_HOOK_HEAD2, sigActive, sigHidden, sigBody } from './monsterSig.js';   // [C112 round 3]
 import { RSIG, WHIFF, huntAtk, anySigEnabled, clearMechStatus } from './monsterSig.js';                   // [C113]
 import { createRangedFx, resetRangedFx, rangedStrike, stepBeam, endBeam, stepRangedFx, rangedProjectileHit } from './monsterRanged.js';   // [C113] functions only: nothing runs at load
@@ -113,6 +115,7 @@ function resetHunt(m) {
   m.leapSX = 0; m.leapSZ = 0; m.leapEX = 0; m.leapEZ = 0; m.leapT = 0;
   m.holdT = 0; m.biteT = 0; m.pinHp = 0; m.holdYaw = 0; m.holdDist = 0;   // [C109]
   m.scale = 1; m.leapScale = 1; m.atkNorm = 1;   // [C115]
+  m.coolMul = 1;   // [C134]
   m.sig = 0; m.sigT = 0; m.sigCool = 0; m.sigHp = 0; m.sigTarget = -1;   // [C112]
   m.sigX = 0; m.sigZ = 0; m.sigVX = 0; m.sigVZ = 0; m.sigLen = 0; m.sigHits = 0; m.sigCrash = false;
 }
@@ -179,6 +182,7 @@ function createMonster(slot, maxAttacks = 1) {
     scale: 1,               // its height / the type's data height: radius, height, bite reach, leap radius / arc height
     leapScale: 1,           // the leap's distance window (minRange / maxRange) x this (scale ^ waves.scale.leapTravelExp)
     atkNorm: 1,             // its attacks' damage x this on top of dmgMul (the wave's bite / the type's bite)
+    coolMul: 1,             // [C134] its attacks' / dodge's / signature's cooldowns x this (defense.js huntPace; 1 = the type's)
     // [C112] signature move (type.sig; see "Signature moves"; 0 / rest whenever signatures are off)
     sig: 0,                 // SIG phase: body move (ATTACK, atk -1) or the twin heads' second head
     sigT: 0,                // s left of the phase (burrow under: s left before it warns anyway)
@@ -190,6 +194,15 @@ function createMonster(slot, maxAttacks = 1) {
     sigLen: 0,              // pull: m left of the tentacles' flight
     sigHits: 0,             // roll: bit mask of the mechs already hit
     sigCrash: false,        // roll: the lane ends at an obstacle
+    // [C125] Steelfront jungle (camp mode, see "[C125] Camp mode" below; -1 / rest in Defense and Monster Hunter)
+    camp: -1,               // index into sim.jungle.camps (its camp / den), -1 = no camp (Defense, Hunter)
+    homeX: 0, homeZ: 0,     // its own spot at the camp
+    homing: false,          // leashed: walks back along its crumbs, ignores mechs, full HP on arrival
+    crumbs: null,           // Float32Array(2 x STEELFRONT_JUNGLE.crumbs) of x, z (a ring; allocated by steelfrontJungle.js)
+    crumbN: 0,              // crumbs held (newest at crumbHead - 1)
+    crumbHead: 0,           // next ring index to write
+    homeBest: -1,           // walking back: nearest it got to its current crumb / spot (-1 = not measured yet)
+    homeStuck: 0,           // walking back: s without returnProgress closer
   };
 }
 
@@ -236,14 +249,31 @@ function maxScaleOf(def, t) {
 /**
  * [C115] Sizes the Monster Hunter monster in `slot` for its wave (defense.js spawnHunt, right after spawnMonster): body
  * scale (radius, height: hit box, collisions, weak spots, hold distance, rise depth, the view), leapScale (the leap's distance
- * window), atkNorm (its attacks' damage beyond dmgMul; m.damage too).
+ * window), atkNorm (its attacks' damage beyond dmgMul; m.damage too). [C134] speedMul (its walk speed: the type's x tier x this;
+ * the sprint to a leap follows m.speed) and coolMul (its cooldowns, the first ones already set by spawnMonster included;
+ * later ones through scaledCool) - defense.js huntPace.
  */
-export function scaleMonster(sim, slot, scale, leapScale, atkNorm) {
+export function scaleMonster(sim, slot, scale, leapScale, atkNorm, speedMul = 1, coolMul = 1) {
   const m = sim.monsters.list[slot];
   const t = sim.world.defense.types[m.type];
   m.scale = scale; m.leapScale = leapScale; m.atkNorm = atkNorm;
   m.radius = t.radius * scale; m.height = t.height * scale;
   m.damage *= atkNorm;
+  m.speed *= speedMul;   // [C134]
+  m.coolMul = coolMul;
+  for (let k = 0; k < m.cool.length; k++) m.cool[k] = scaledCool(sim, m, m.cool[k]);
+  m.sigCool = scaledCool(sim, m, m.sigCool);
+}
+
+/**
+ * [C134] A cooldown of m (s, the type's value) x its coolMul. Safety limit, not a game cap: a cooldown the growth shortened
+ * never drops below one tick (sim.dt) - 0 would mean "ready again this very tick". A zero cooldown stays 0; coolMul 1 (every
+ * Defense monster, a Hunter monster without the data) returns the value unchanged (x 1 is exact: same hashes).
+ */
+function scaledCool(sim, m, base) {
+  if (m.coolMul === 1 || !(base > 0)) return base;
+  const c = base * m.coolMul;
+  return c < sim.dt ? sim.dt : c;
 }
 
 /**
@@ -261,6 +291,7 @@ export function resetMonsterPool(pool) {
     m.structure = -1; m.structureSight = false;
     m.stun = 0;   // [C85]
     resetHunt(m);   // [C107]
+    m.camp = -1; m.homing = false; m.crumbN = 0; m.crumbHead = 0; m.homeBest = -1; m.homeStuck = 0;   // [C125]
   }
   pool.nextId = 1;
   pool.active = 0;
@@ -307,8 +338,9 @@ export function spawnMonster(sim, typeIndex, tierIndex, x, z, yaw, portal, hpMul
   for (let k = 0; k < atks.length && k < m.cool.length; k++) m.cool[k] = atks[k].firstCooldown ?? 0;
   m.side = (slot & 1) === 0 ? 1 : -1;
   sigSpawn(m, t);   // [C112] (types with a signature only: its first cooldown, the dive's HP mark)
+  m.camp = -1; m.homing = false; m.crumbN = 0; m.crumbHead = 0; m.homeBest = -1; m.homeStuck = 0;   // [C125] (the jungle sets its camp)
   pool.active++;
-  const d = sim.defense;
+  const d = sim.defense ?? sim.jungle.tally;   // [C125] a Steelfront jungle counts into its tally (no sim.defense)
   d.alive++;
   if (t.boss) d.bossAlive++;
   const e = sim.events.push(EV.MONSTER_SPAWN, slot, typeIndex, tierIndex, x, 0, z);
@@ -425,6 +457,7 @@ function takeTarget(m, i, d) {
  * aggroRange (unless calm), else the building. Then: clear ground / line of sight to the mech target.
  */
 function think(sim, m, t) {
+  if (m.camp >= 0) { thinkCamp(sim, m, t); return; }        // [C125] Steelfront jungle (sim.defense is null there)
   if (sim.defense.hunt) { thinkHunt(sim, m, t); return; }   // [C105] Monster Hunter
   const R = sim.rules.defense;
   const mechs = sim.mechs;
@@ -483,6 +516,7 @@ function think(sim, m, t) {
  * Then as Defense: clear ground / line of sight to the mech, its flow field when the way is not clear.
  */
 function thinkHunt(sim, m, t) {
+  if (m.camp >= 0) { thinkCamp(sim, m, t); return; }   // [C125] a jungle boss: the camp mode
   const R = sim.rules.defense;
   const mechs = sim.mechs;
   const arena = sim.world.arena;
@@ -513,6 +547,149 @@ function thinkHunt(sim, m, t) {
     m.sight = !castSegment(sim, m.x, y, m.z, o.x, o.def.aimY + o.alt, o.z, TEAM.NONE, losHit);
   }
   if (!m.direct) mechFlowWanted(sim, m.target);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- [C125] Camp mode
+// A Steelfront jungle monster (m.camp >= 0, set by steelfrontJungle.js; -1 everywhere else, so Defense and Monster Hunter
+// never enter these functions) belongs to a camp / boss den (sim.jungle.camps[m.camp]: aggro, lose, leash) and to its
+// own spot (homeX, homeZ). It takes a mech only within aggroRange whose position is within leashRadius of the camp, keeps
+// it within loseRange, never walks to a base or the map centre. Once it is farther than leashRadius from its spot it is
+// "homing": no target, hits ignored, back along its crumbs (the way it chased, every crumbStep m) to its spot, full HP
+// there. Back at its spot with no target it is reset to full HP as well (a fight that ended without the leash) - [C125
+// review] only after sim.jungle.calmTicks without a hit; a mech that hit it within that time and stands within
+// leashRadius of the camp is taken / kept as its target at any distance (campHitter).
+
+/** [C125] Target choice of a camp monster (every thinkSeconds; Defense and Hunter types alike) */
+function thinkCamp(sim, m, t) {
+  const R = sim.rules.defense;
+  const e = sim.jungle.camps[m.camp];
+  const mechs = sim.mechs;
+  const arena = sim.world.arena;
+  m.calm = 0;
+  m.direct = false;
+  m.sight = false;
+  const hx = m.x - m.homeX, hz = m.z - m.homeZ;
+  if (!m.homing && hx * hx + hz * hz > e.leash * e.leash) {
+    m.homing = true;
+    m.homeBest = -1;
+    m.homeStuck = 0;
+  }
+  if (m.homing) { m.target = TARGET_CORE; return; }
+  if (m.target >= 0) {
+    const o = mechs[m.target];
+    const dx = o.x - m.x, dz = o.z - m.z;
+    // [C125 review] a mech that hit it within calmSeconds (and stands within leashRadius of the camp) is kept at any range
+    if (!o.alive || inHangar(arena, o.x, o.z) || (dx * dx + dz * dz > e.lose * e.lose && !campHitter(sim, m, e, m.target))) {
+      m.target = TARGET_CORE;
+    }
+  }
+  // [C125 review] no target: its recent hitter first (a long-range shooter is chased; the leash brings it back)
+  if (m.target < 0 && m.lastHitBy >= 0 && campHitter(sim, m, e, m.lastHitBy)) {
+    const o = mechs[m.lastHitBy];
+    const dx = o.x - m.x, dz = o.z - m.z;
+    takeTarget(m, m.lastHitBy, Math.sqrt(dx * dx + dz * dz)); m.homeBest = -1; m.homeStuck = 0;
+  }
+  if (m.target < 0 && e.aggro > 0) {
+    let best = TARGET_CORE;
+    let bestD = e.aggro * e.aggro;
+    const ex = e.x, ez = e.z;
+    const leash2 = e.leash * e.leash;
+    for (let i = 0; i < mechs.length; i++) {
+      const o = mechs[i];
+      if (!o.alive || inHangar(arena, o.x, o.z)) continue;
+      const cx = o.x - ex, cz = o.z - ez;
+      if (cx * cx + cz * cz > leash2) continue;   // never lured out by a mech outside its camp
+      const dx = o.x - m.x, dz = o.z - m.z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) { takeTarget(m, best, Math.sqrt(bestD)); m.homeBest = -1; m.homeStuck = 0; }
+  }
+  if (m.target < 0) return;
+  campCrumb(sim, m);
+  const o = mechs[m.target];
+  const dx = o.x - m.x, dz = o.z - m.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  m.bestDist = d;
+  m.direct = groundClear(sim, m, o, d);
+  if (t.hasRanged) {
+    const y = m.height * R.muzzleHeightShare;
+    m.sight = !castSegment(sim, m.x, y, m.z, o.x, o.def.aimY + o.alt, o.z, TEAM.NONE, losHit);
+  }
+  if (!m.direct) mechFlowWanted(sim, m.target);
+}
+
+/**
+ * [C125 review] Mech i hit camp monster m within sim.jungle.calmTicks, is alive, outside the bunkers and within leashRadius
+ * of the camp e: m takes / keeps it at any distance (thinkCamp, damageMonster)
+ */
+function campHitter(sim, m, e, i) {
+  if (i < 0 || m.lastHitBy !== i || m.hitTick < 0 || sim.tick - m.hitTick >= sim.jungle.calmTicks) return false;
+  const o = sim.mechs[i];
+  if (!o.alive || inHangar(sim.world.arena, o.x, o.z)) return false;
+  const cx = o.x - e.x, cz = o.z - e.z;
+  return cx * cx + cz * cz <= e.leash * e.leash;
+}
+
+/** [C125] Chasing: a crumb where it stands once it is crumbStep from the newest crumb (none yet: from its spot) */
+function campCrumb(sim, m) {
+  const C = sim.jungle.C;
+  const n = C.crumbs;
+  let lx = m.homeX, lz = m.homeZ;
+  if (m.crumbN > 0) {
+    const q = (m.crumbHead - 1 + n) % n;
+    lx = m.crumbs[2 * q]; lz = m.crumbs[2 * q + 1];
+  }
+  const dx = m.x - lx, dz = m.z - lz;
+  if (dx * dx + dz * dz < C.crumbStep * C.crumbStep) return;
+  m.crumbs[2 * m.crumbHead] = m.x;
+  m.crumbs[2 * m.crumbHead + 1] = m.z;
+  m.crumbHead = (m.crumbHead + 1) % n;
+  if (m.crumbN < n) m.crumbN++;   // full: the oldest crumb is overwritten (its spot is the last goal anyway)
+}
+
+/** [C125] No target: back along its crumbs to its spot (full HP there), or stand at its spot */
+function walkHome(sim, m, t, dt) {
+  const C = sim.jungle.C;
+  const n = C.crumbs;
+  let gx = m.homeX, gz = m.homeZ;
+  if (m.crumbN > 0) {
+    const q = (m.crumbHead - 1 + n) % n;
+    gx = m.crumbs[2 * q]; gz = m.crumbs[2 * q + 1];
+  }
+  const dx = gx - m.x, dz = gz - m.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d <= C.homeArrive) {
+    if (m.crumbN > 0) { popCrumb(m, n); return; }
+    // back at its spot: reset - from the leash at once, else only after calmSeconds without a hit ([C125 review]: before,
+    // every tick - a hit from beyond loseRange healed on the next tick)
+    if (m.hp < m.maxHp && (m.homing || m.hitTick < 0 || sim.tick - m.hitTick >= sim.jungle.calmTicks)) m.hp = m.maxHp;
+    m.homing = false;
+    m.homeBest = -1;
+    m.homeStuck = 0;
+    return;
+  }
+  if (m.homeBest < 0 || d < m.homeBest - C.returnProgress) {
+    m.homeBest = d;
+    m.homeStuck = 0;
+  } else {
+    m.homeStuck += dt;
+    if (m.homeStuck >= C.returnStuckSeconds) {   // stuck (another monster, a mech in the way): next crumb / its spot
+      if (m.crumbN > 0) popCrumb(m, n);
+      else { m.x = m.homeX; m.z = m.homeZ; m.homeBest = -1; m.homeStuck = 0; }
+      return;
+    }
+  }
+  dir.x = dx / d; dir.z = dz / d;
+  stepAlong(m, t, dt);
+}
+
+/** [C125] Drops the newest crumb (reached or skipped) */
+function popCrumb(m, n) {
+  m.crumbHead = (m.crumbHead - 1 + n) % n;
+  m.crumbN--;
+  m.homeBest = -1;
+  m.homeStuck = 0;
 }
 
 /** C75: (x, z) on a bunker's sunken hangar floor (barriers.js grounds, not a ramp) - behind its light barriers */
@@ -793,6 +970,7 @@ function walk(sim, m, t, dt) {
   const flow = sim.world.defense.flow;
   const core = sim.core;
   if (m.structure >= 0 && walkStructure(sim, m, t, dt)) return;   // C74: a structure it goes for
+  if (m.camp >= 0 && m.target < 0) { walkHome(sim, m, t, dt); return; }   // [C125] jungle: back to / at its spot
   if (m.target >= 0) {
     const o = sim.mechs[m.target];
     const ox = o.x - m.x, oz = o.z - m.z;
@@ -1055,11 +1233,7 @@ function fire(sim, m, t, at = t.attack, damage = m.damage) {
 function collide(sim, m, t) {
   const r = m.radius;
   const R = sim.rules.defense;
-  const obs = sim.world.arena.obstacles;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
-    pushCircleOutOfRect(m, r, o.minX, o.minZ, o.maxX, o.maxZ);
-  }
+  pushOutOfObstacles(sim.world.arena, m, r, sim.rules.sim.gridCollideMargin);   // [C138 QA] grid; = the loop over obstacles
   collideBarriers(sim.world.arena, m, TEAM.MONSTERS, r);   // C75: the bunker's light barriers are solid for monsters
   separate(sim, m);
   if (!m.heavy) {
@@ -1280,7 +1454,7 @@ function startHuntWindup(sim, m, t, k) {
 /** The end of the wind-up: the attack's cooldown starts; bite / projectile ('attack' pose), or the leap's take-off */
 function huntStrike(sim, m, t) {
   const at = huntAtk(sim.world.defense, t.attacks[m.atk]);   // [C113] off: the attack itself
-  m.cool[m.atk] = at.cooldown;
+  m.cool[m.atk] = scaledCool(sim, m, at.cooldown);   // [C134] x its coolMul (the pace of its order)
   if (at.hunt === HUNT_ATTACK.LEAP) { takeOff(sim, m, t, at); return; }
   m.state = MONSTER_STATE.ATTACK;
   m.timer = sim.rules.defense.strikeSeconds;
@@ -1391,7 +1565,7 @@ function takeOff(sim, m, t, at) {
   shortenLeap(sim, m, at, leapPt);
   const w = arena.water;
   if (w) {
-    const lim2 = w.deepRadius - m.radius;
+    const lim2 = deepRadiusAt(w, leapPt.x, leapPt.z) - m.radius;   // [C134] the irregular edge in that direction
     if (leapPt.x * leapPt.x + leapPt.z * leapPt.z > lim2 * lim2 + EPS) {
       m.state = MONSTER_STATE.WALK; m.timer = 0; m.atk = -1;
       return;
@@ -1421,8 +1595,13 @@ function shortenLeap(sim, m, at, p) {
   if (len < EPS) return;
   let tMin = 2;
   const arc = at.arcHeight * m.scale;   // [C115] a bigger monster leaps higher
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  // [C138 QA] only the static boxes near the leap (grid) + the appended ones; min t = the full loop's
+  const g = sim.world.arena.obstacleGrid;
+  const n = g ? gatherSegment(g, sx, sz, sx + dx, sz + dz, r) : 0;
+  const from = g ? g.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? g.found[j] : from + j - n];
     if (arc > 0 && o.maxY <= arc) continue;   // jumps over it
     const minX = o.minX - r, maxX = o.maxX + r, minZ = o.minZ - r, maxZ = o.maxZ + r;
     if (sx >= minX && sx <= maxX && sz >= minZ && sz <= maxZ) continue;
@@ -1595,7 +1774,7 @@ function rollDodge(sim, m, t, hit) {
   const v = g.dodgeDistance / secs;
   m.dodgeX = (-dz / d) * side * v; m.dodgeZ = (dx / d) * side * v;
   m.dodgeT = secs;
-  m.dodgeCool = g.dodgeCooldown;
+  m.dodgeCool = scaledCool(sim, m, g.dodgeCooldown);   // [C134]
   m.side = side;
   return true;
 }
@@ -1948,7 +2127,7 @@ export function forceHuntSignatures(sim, on) {
     const t = def.types[m.type];
     if (!m.alive || !t.sig) continue;
     if (!sigActive(def, t)) { if (m.sig !== SIG.NONE) endSig(sim, m, SIG_END.RESET); continue; }
-    if (m.sig === SIG.NONE) { m.sigCool = t.sig.firstCooldown; m.sigHp = m.hp; }
+    if (m.sig === SIG.NONE) { m.sigCool = scaledCool(sim, m, t.sig.firstCooldown); m.sigHp = m.hp; }   // [C134] x coolMul
   }
   return def.sigOn;
 }
@@ -2030,7 +2209,7 @@ function startSigBody(sim, m, t, o, phase, seconds) {
   m.atk = -1;
   m.strikeTarget = o ? o.index : -1;
   m.sigTarget = o ? o.index : -1;
-  m.sigCool = t.sig.cooldown;
+  m.sigCool = scaledCool(sim, m, t.sig.cooldown);   // [C134] x coolMul
   m.sigHits = 0;
   m.sigCrash = false;
   m.dodgeT = 0; m.dodgeWant = false;
@@ -2158,15 +2337,10 @@ function planRoll(sim, m, t, g) {
   if (d < EPS) { dx = -Math.sin(m.yaw); dz = -Math.cos(m.yaw); d = 1; }
   const ux = dx / d, uz = dz / d;
   let len = Math.min((d > 1 ? d : 0) + g.overshoot * m.scale, g.maxDistance * m.scale);
-  // the deep water edge (a circle round the centre): the farthest t along the lane still inside deepRadius - r
+  // the deep water edge: the farthest t along the lane still inside it - r ([C134] the irregular edge, islandRayLimit;
+  // a ball already on / beyond it may only roll inwards)
   const w = sim.world.arena.water;
-  if (w) {
-    const lim = w.deepRadius - m.radius;
-    const b = m.x * ux + m.z * uz, c = m.x * m.x + m.z * m.z - lim * lim;
-    const disc = b * b - c;
-    const tOut = disc > 0 ? -b + Math.sqrt(disc) : 0;
-    if (tOut < len) len = tOut > 0 ? tOut : 0;
-  }
+  if (w) len = islandRayLimit(w, m.x, m.z, ux, uz, m.radius, len);
   const lim = sim.world.arena.half - m.radius;   // the arena square
   if (ux > EPS) len = Math.min(len, (lim - m.x) / ux); else if (ux < -EPS) len = Math.min(len, (-lim - m.x) / ux);
   if (uz > EPS) len = Math.min(len, (lim - m.z) / uz); else if (uz < -EPS) len = Math.min(len, (-lim - m.z) / uz);
@@ -2175,8 +2349,14 @@ function planRoll(sim, m, t, g) {
   const obs = sim.world.arena.obstacles;
   const r = m.radius;
   let tMin = 2;
-  for (let i = 0; i < obs.length; i++) {
-    const b = obs[i];
+  // [C138 QA] only the static boxes near the lane (grid) + the appended ones; min t = the full loop's
+  const grid = sim.world.arena.obstacleGrid;
+  const ex = m.x + ux * len, ez = m.z + uz * len;
+  const n = grid ? gatherSegment(grid, m.x, m.z, ex, ez, r) : 0;
+  const from = grid ? grid.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const b = obs[j < n ? grid.found[j] : from + j - n];
     const minX = b.minX - r, maxX = b.maxX + r, minZ = b.minZ - r, maxZ = b.maxZ + r;
     if (m.x >= minX && m.x <= maxX && m.z >= minZ && m.z <= maxZ) continue;
     const te = segmentBoxEntry(m.x, m.z, ux * len, uz * len, minX, minZ, maxX, maxZ);
@@ -2503,7 +2683,7 @@ function stepHeads(sim, m, t, dt) {
   const pick = headTarget(sim, m, g, busy);
   if (pick < 0) return;
   m.sigTarget = pick;
-  m.sigCool = g.cooldown;
+  m.sigCool = scaledCool(sim, m, g.cooldown);   // [C134] x coolMul
   const o = sim.mechs[pick];
   sigPhase(sim, m, t, SIG.HEADS_WIND, g.windup, o.x, o.z);
 }
@@ -2602,18 +2782,20 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0, s
   m.lastHitBy = owner;
   const shooter = owner >= 0 ? sim.mechs[owner] : null;
   if (shooter) shooter.stats.monsterDamage += applied;
-  const hunt = sim.defense.hunt;   // [C105] Monster Hunter: the wave's share of every mech (points after the wave)
+  const hunt = sim.defense?.hunt;   // [C105] Monster Hunter: the wave's share of every mech (points after the wave); [C125] none in the jungle
   if (hunt && shooter && owner < hunt.dealt.length) hunt.dealt[owner] += applied;
   const e = sim.events.push(EV.HIT_MONSTER, slot, m.type, applied, hx, hy, hz);
   if (e) { e.d = owner; e.u = m.id; e.f |= flags; }
   if (m.hp > 0) {
     if (m.state === MONSTER_STATE.BITE_HOLD) holdHit(sim, m, owner, shooter);   // [C109] released by melee / lost HP?
     if (m.state === MONSTER_STATE.WALK) m.dodgeWant = true;   // [C107] agility: may dodge at its next think (Defense: unread)
-    if (shooter && shooter.alive && m.target !== owner && m.calm <= 0) {
+    // [C125] a leashed jungle monster walking home ignores its hitters (always false outside the jungle)
+    if (shooter && shooter.alive && m.target !== owner && m.calm <= 0 && !m.homing) {
       const t = sim.world.defense.types[m.type];
       const dx = shooter.x - m.x, dz = shooter.z - m.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= t.aggroLose * t.aggroLose) {
+      // [C125 review] a camp monster takes its hitter at any range while that one stands within leashRadius of the camp
+      if (d2 <= t.aggroLose * t.aggroLose || (m.camp >= 0 && campHitter(sim, m, sim.jungle.camps[m.camp], owner))) {
         takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; clearRing(m); m.thinkTimer = 0;
         m.structure = -1;   // C74: the mech now (a wall in the way is taken again when it walks into it)
       }
@@ -2659,14 +2841,16 @@ function killMonster(sim, m, killer, flags = 0) {
   m.heavy = t.heavy;   // [C107] a leap clears it high in the air (stepLeap): back to its type's
   clearRing(m);
   m.structure = -1;
-  if (sim.defense.hunt && sim.winnerTeam < 0) sim.defense.hunt.killer = killer;   // [C105] the kill bonus (payHunt)
+  if (sim.defense?.hunt && sim.winnerTeam < 0) sim.defense.hunt.killer = killer;   // [C105] the kill bonus (payHunt); [C125] jungle: none
   if (sim.crystals && def.build) {   // C74: a crystal where it died (its type's points, + weakSpot points for a weak-spot kill)
     const b = def.build;
     dropCrystal(sim, m.x, m.z, b.typePoints[m.type] + ((flags & EV_FLAG.WEAK) !== 0 ? b.weakPoints : 0));
   }
   m.state = MONSTER_STATE.DYING;
-  m.timer = sim.rules.defense.dyingSeconds;
-  const d = sim.defense;
+  // [C132] the Monster Hunter giants die longer (their death animation); Defense as before
+  m.timer = t.hunt ? (sim.rules.defense.hunter?.dyingSeconds ?? sim.rules.defense.dyingSeconds) : sim.rules.defense.dyingSeconds;
+  m.homing = false;   // [C125]
+  const d = sim.defense ?? sim.jungle.tally;   // [C125] a Steelfront jungle counts into its tally (its money: steelfrontJungle.js)
   d.alive--;
   d.killed++;
   d.killedTotal++;

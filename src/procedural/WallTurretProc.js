@@ -1,5 +1,5 @@
-// Steel Men – procedural wall turrets (roadmap 18, walls): mobileWallGunTurret and mobileWallLaserTurret. Drop-in
-// alternatives to models/3DStructures{race}/MobileWall{Gun,Laser}Turret{race}_Anim.glb, built on the defence kit of
+// Steel Men – procedural wall turrets (roadmap 18, walls): turretWallGun and turretWallLaser. Replaced
+// the old concept wall turret GLBs (removed) – built on the defence kit of
 // PointDefenseProc.js (DefenseProcModel, turretHead, barrelCluster) – same pattern as the point defence:
 //   • the model origin is the turret pivot on the wall post (DefenseStructure puts a turning model there): static pedestal
 //     (1 mesh) → turret head on a slew ring (1 mesh, turns: setAim(yaw)) → barrel node (1 mesh + launch sockets, recoil: fire())
@@ -192,10 +192,10 @@ function laserBarrel(b, glow, flash, kit, spec) {
 // ---------------------------------------------------------------- shared record per turret type and style
 
 const GUN_DEF = {
-  shapes: GUN_SHAPES, barrels: barrelCluster, muzzle: MUZZLE.gun, mantlets: true, statsId: 'mobileWallGunTurret', sockets: GUN_SOCKETS.length,
+  shapes: GUN_SHAPES, barrels: barrelCluster, muzzle: MUZZLE.gun, mantlets: true, statsId: 'turretWallGun', sockets: GUN_SOCKETS.length,
 };
 const LASER_DEF = {
-  shapes: LASER_SHAPES, barrels: laserBarrel, muzzle: MUZZLE.laser, mantlets: false, statsId: 'mobileWallLaserTurret', sockets: LASER_SOCKETS.length,
+  shapes: LASER_SHAPES, barrels: laserBarrel, muzzle: MUZZLE.laser, mantlets: false, statsId: 'turretWallLaser', sockets: LASER_SOCKETS.length,
 };
 
 const clampAbs = (v, max) => Math.max(-max, Math.min(max, v));

@@ -1,7 +1,10 @@
 // STEEL MEN: Crew - phase of an animated arm and the stand / walk / run weights (block C57). PURE functions: no three.js,
 // no DOM, no clock, no allocation - testable (dev/anim-test.html) and portable (a later Godot version reads the same data).
 //
-// An attack clip of the RTS is not played whole: it is cut into sections by four marks (seconds of the clip, data/animation.json):
+// [C121] the marks come from the RTS sections of data/rts/anim.json (MechAnimatorV2 marksOf): melee raiseFrom = ready =
+// windup.from, hit = strike.to (the blow's tick), end = recover.to; aim holds raiseFrom = raise.from, ready = hit = end =
+// hold.from. locomotion() below is no longer used by the V2 animator (gait strides), kept for the dev pages.
+// An attack clip of the RTS is not played whole: it is cut into sections by four marks (seconds of the clip):
 //   raiseFrom --(raise 0 -> 1)--> ready --(melee wind-up)--> hit --(shot / blow follow-through)--> end --(return)--> ready
 // and each section is stretched onto the times of the simulation (arm.raise, arm.swingTimer, the shot interval).
 //
@@ -33,6 +36,7 @@ export function createArmInput() {
     interval: 0,          // s between shots of the weapon (0 = unknown: natural length)
     beamOn: false,        // laser: beam on
     sinceBeamOff: Infinity,   // laser: s since the beam went off
+    variant: -1,          // [C121] melee variant chosen by the simulation (arm.meleeVariant), -1 = none / unknown
   };
 }
 

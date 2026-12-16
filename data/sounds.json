@@ -303,6 +303,6 @@
     "turretLaser": "shotLaser", "roofLaser": "shotLaser", "jetLaser": "shotLaser", "jetLaserTwin": "shotLaser", "nemesisLaser": "shotLaser",
     "alienBeam": "shotLaser", "lightningGun": "shotLaser",
 
-    "railGun": "shotRailgun"
+    "turretRail": "shotRailgun"
   }
 }

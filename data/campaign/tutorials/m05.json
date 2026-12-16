@@ -28,7 +28,7 @@
       "textKey": "tutorial.m05.shade",
       "variants": { "coopA": "tutorial.m05.shade.coopA", "coopB": "tutorial.m05.shade.coopB" },
       "done": { "type": "objective", "id": "move", "state": "done" },
-      "highlight": { "zones": ["m:m1"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "highlight": { "zones": ["m:m1"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "highlightVariants": { "coopA": { "zones": ["m:m1"] }, "coopB": { "zones": ["m:u4"] } },
       "line": { "id": "t1", "speaker": "scout", "seconds": 4.1 }
     },
@@ -38,18 +38,18 @@
       "explainKey": "tutorial.m05.lab.explain",
       "waitTextKey": "tutorial.m05.lab.wait",
       "when": { "type": "objective", "id": "move", "state": "done" },
-      "wait": { "type": "structures", "of": ["researchFacility"], "complete": false },
-      "done": { "type": "structures", "of": ["researchFacility"] },
-      "highlight": { "ui": ["researchFacility"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "wait": { "type": "structures", "of": ["centerResearch"], "complete": false },
+      "done": { "type": "structures", "of": ["centerResearch"] },
+      "highlight": { "ui": ["centerResearch"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t3", "speaker": "engineer", "seconds": 4.5 }
     },
     {
       "id": "research",
       "textKey": "tutorial.m05.research",
-      "when": { "type": "structures", "of": ["researchFacility"] },
+      "when": { "type": "structures", "of": ["centerResearch"] },
       "done": { "any": [ { "type": "researched", "id": "fieldRepairKits" },
                          { "type": "command", "types": ["queueResearch"], "match": { "researchId": "fieldRepairKits" } } ] },
-      "highlight": { "ui": ["research:fieldRepairKits"], "units": { "of": ["researchFacility"] }, "unitsUnless": { "type": "selected", "of": ["researchFacility"] } },
+      "highlight": { "ui": ["research:fieldRepairKits"], "units": { "of": ["centerResearch"] }, "unitsUnless": { "type": "selected", "of": ["centerResearch"] } },
       "line": { "id": "t4", "speaker": "engineer", "seconds": 2.8 }
     },
     {

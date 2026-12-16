@@ -1,5 +1,5 @@
-// Steel Men – procedural energy bank (accumulator). A drop-in alternative to
-// models/3DStructures{race}/EnergyBank{race}_Anim.glb built in code from the style modules (ProcModules.js) and the
+// Steel Men – procedural energy bank (accumulator). Replaced the old concept
+// energy bank GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js) and the
 // faction style (data/buildingStyles.json):
 //   • footprint: pad ±6.9 × ±6.9 around the model origin (GLB: ±8 / ±8 / ±6.98 for the three races), front = +Z
 //   • a bank of cell stacks: every column is a stack of N slices with a dark core and a gap between the slices; the gaps

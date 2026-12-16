@@ -44,6 +44,7 @@ import { stepEnergy, ENERGY_SHARES } from './energy.js';
 import { stepLock, resetLock, LOCK } from './lock.js';
 import { aimPoint, createAim, muzzlePoint } from './aim.js';
 import { collideBarriers, clampToIsland, waterSlowAt } from './barriers.js';   // [C68], [C106] island boundary / shallows
+import { gatherStatic } from './obstacleGrid.js';   // [C138] broadphase of the static obstacles
 import { clearMechStatus } from './monsterSig.js';   // [C113] ranged signature statuses (import-free module)
 import { resetAbilities } from './abilities.js';   // [C83] passive part abilities: state of the pools
 import { createAuxSlots, resetAux } from './auxWeapons.js';   // [C85] torso / legs slot weapons, stun
@@ -62,6 +63,7 @@ export const createCommand = () => ({
   fireLeft: false, fireRight: false, centerTorso: false, lockTarget: false, lockIndex: -1, service: false,
   buildOp: 0, buildType: 0, buildX: 0, buildZ: 0, buildRot: 0, buildTarget: -1,   // C74 (structures.js)
   upgrade: 0,   // C78: Defense upgrade purchase, 0 none, 1.. = branch + 1 (upgrades.js upgradeCommand, an edge)
+  shopSlot: 0, shopItem: 0,   // C126: Steelfront purchase, slot 0 none / 1.. = slot + 1, item = team offer index (steelfrontShop.js)
   ability1: false, ability2: false,   // C85: torso / legs slot held (auxWeapons.js)
   shieldBash: false,   // C108: bash with the physical shield arm (stepMechWeapons)
   energy: { shield: EVEN, weapons: EVEN, move: EVEN },
@@ -78,6 +80,7 @@ export function clearCommand(cmd) {
   cmd.lockTarget = false; cmd.lockIndex = -1; cmd.service = false;
   cmd.buildOp = 0; cmd.buildType = 0; cmd.buildX = 0; cmd.buildZ = 0; cmd.buildRot = 0; cmd.buildTarget = -1;   // C74
   cmd.upgrade = 0;   // C78
+  cmd.shopSlot = 0; cmd.shopItem = 0;   // C126
   cmd.ability1 = false; cmd.ability2 = false;   // C85
   cmd.shieldBash = false;   // C108
   if (!cmd.energy) cmd.energy = { shield: EVEN, weapons: EVEN, move: EVEN };
@@ -113,6 +116,7 @@ export function createMech(spawn, index) {
       raise: 0,
       raiseIdle: 0,         // seconds without trigger (the arm lowers after world.armRaise.holdSeconds)
       swingTimer: -1,       // melee: wind-up left of the pending blow (s), -1 = none
+      meleeVariant: -1,     // [C121] melee: attack variant of the current / last blow (weapons.js, 0..MELEE_VARIANTS.wrap-1)
       raiseShot: false,     // shot weapons: a press on a lowered arm commits one shot once it is up (like a blow)
       beamOn: false,       // laser: beam on this tick; beam from (beamS*) to (beam*) for the view
       beamHit: -1,          // laser: body under the beam (accuracy counts once per body)
@@ -231,6 +235,7 @@ export function resetArm(a) {
   a.trigger = false; a.dryLatched = false; a.firedTick = -1;
   a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
   a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
+  a.meleeVariant = -1;   // [C121]
 }
 
 /** Zeroes a mech's round statistics */
@@ -529,6 +534,13 @@ export function stepMechBody(sim, p, cmd, dt) {
   checkHeat(sim, p);
 }
 
+/** [C138] Pushes body p (radius r) out of one obstacle: a box's rectangle or a cylinder's circle (C86: skipped when up on / above its top) */
+function collideObstacle(o, p, r, up, feet, step) {
+  if (up && aboveObstacle(o, feet, step)) return;   // C86: it stands on / above this top
+  if (o.r !== undefined) pushCircleOutOfCircle(p, r, o.cx, o.cz, o.r);
+  else pushCircleOutOfRect(p, r, o.minX, o.minZ, o.maxX, o.maxZ);
+}
+
 /**
  * Pushes a walking mech out of the world (obstacles, barriers, targets, mechs, heavy monsters, arena edge). C86: a mech
  * off the ground (alt > 0: on a roof) skips the obstacles under its feet (+ activeAbilities stepHeight) and bodies at a
@@ -542,10 +554,37 @@ export function collideBody(sim, p) {
   const feet = up ? feetOf(arena, p) : 0;
   const step = up && sim.world.act ? sim.world.act.stepHeight : 0;
   const tall = sim.rules.mech.height;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
-    if (up && aboveObstacle(o, feet, step)) continue;   // C86: it stands on / above this top
-    pushCircleOutOfRect(p, r, o.minX, o.minZ, o.maxX, o.maxZ);
+  // [C138] the static obstacles near the mech through the grid (ids ascending = the old index order), then the ones
+  // appended after them one by one; an overhead model shape only stops a mech in the air at its height
+  const g = arena.obstacleGrid;
+  let from = 0;
+  if (g) {
+    // [C138 QA] the gather holds every box the body can touch while it stays within `margin` of where it started; a
+    // body pushed farther (deep inside a large box) is put back and runs the whole list, as before C138
+    const margin = sim.rules.sim.gridCollideMargin ?? 0;
+    const reach = r + margin;
+    const x0 = p.x, z0 = p.z;
+    const n = gatherStatic(g, x0 - reach, z0 - reach, x0 + reach, z0 + reach);
+    const found = g.found;
+    let k = 0;
+    for (; k < n; k++) {
+      collideObstacle(obs[found[k]], p, r, up, feet, step);
+      if (Math.abs(p.x - x0) > margin || Math.abs(p.z - z0) > margin) break;
+    }
+    if (k < n) {
+      p.x = x0; p.z = z0;
+      for (let i = 0; i < g.staticCount; i++) collideObstacle(obs[i], p, r, up, feet, step);
+    }
+    from = g.staticCount;
+  }
+  for (let i = from; i < obs.length; i++) collideObstacle(obs[i], p, r, up, feet, step);
+  const over = arena.overheads;
+  if (up && over) {
+    for (let i = 0; i < over.length; i++) {
+      const o = over[i];
+      if (feet + step >= o.maxY || feet + tall <= o.minY) continue;   // on top of it / under it
+      collideObstacle(o, p, r, false, feet, step);
+    }
   }
   if (arena.barriers) collideBarriers(arena, p, p.team, r);   // [C68] light barriers: the other team's mech cannot pass
   const targets = sim.targets;

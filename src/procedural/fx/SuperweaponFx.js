@@ -1,4 +1,4 @@
-// Steel Men – superweapon effects (orbitalBomb, tectonicTorpedo, phaseCharge).
+// Steel Men – superweapon effects (bombIon, bombNuclear, bombPlasma).
 // Visual only: own seeded generator (never world.rng / Math.random / time), nothing the simulation reads.
 // Everything is batched: 3 particle InstancedMeshes (glow / smoke / debris) + 4 shape InstancedMeshes
 // (cylinder, sphere, dome, ring) shared by all running effects = 7 draw calls max, no extra lights.
@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { PROC_SUPERWEAPON_FX as CFG } from '../../config.js';
 import { createFrameGate, effectScale } from '../../core/Graphics.js';
 
-const KINDS = ['orbitalBomb', 'tectonicTorpedo', 'phaseCharge'];
+const KINDS = ['bombIon', 'bombNuclear', 'bombPlasma'];
 const SHAPE_MAX = 96;
 const TAU = Math.PI * 2;
 const DEFAULT_COLORS = 'default';
@@ -366,7 +366,7 @@ export class SuperweaponFx {
     }
   }
 
-  /** Position on the phaseCharge arc at ratio k */
+  /** Position on the bombPlasma arc at ratio k */
   #arcAt(e, k, out) {
     const c = CFG.phase;
     const h = Math.max(c.arcMin, e.dist * c.arcHeight);

@@ -5,7 +5,7 @@
 // What it checks (docs/blocks/C108.md, "Testy"): the trigger of a raisable shield arm raises it (raise / lower time), the
 // raised shield covers the torso front in the wider cone (core and both arms; projectile, mech melee, monster), not from
 // behind; a lowered one = the C8 rule unchanged; walk x raisedMoveFactor; the shield arm neither fires nor bashes while
-// raised, the other arm fires; a mech without a shield arm unchanged; Shield / EnergyShield / LaserShield are all
+// raised, the other arm fires; a mech without a shield arm unchanged; Shield / ShieldEnergy / ShieldLaser are all
 // raisable (bash only the physical Shield); the trigger never bashes, cmd.shieldBash only with a lowered physical shield;
 // no default key / pad button for shieldBash; a wreck raises nothing; determinism (commands and bots).
 
@@ -267,7 +267,7 @@ export async function shieldChecks({ check, log, balance, rules, duel }) {
     const [stats, loadoutData, models] = await Promise.all([
       fetchRoot(LOADOUT_DATA.stats), fetchRoot(LOADOUT_DATA.loadout), fetchRoot(LOADOUT_DATA.models)]);
     const catalog = buildCatalog({ stats, loadout: loadoutData, balance, models });
-    const kinds = ['Shield.arm', 'EnergyShield.arm', 'LaserShield.arm'];
+    const kinds = ['Shield.arm', 'ShieldEnergy.arm', 'ShieldLaser.arm'];
     const rows = [];
     for (const id of kinds) {
       const part = getPart(catalog, id);
@@ -290,7 +290,7 @@ export async function shieldChecks({ check, log, balance, rules, duel }) {
     }
     const [sh, en, la] = rows;
     check(rows.every((r) => r.raise && r.def && r.up && r.blows === 0),
-      'C108: Shield, EnergyShield and LaserShield arms are all raised by their trigger (and the trigger never bashes)',
+      'C108: Shield, ShieldEnergy and ShieldLaser arms are all raised by their trigger (and the trigger never bashes)',
       rows.map((r) => `${r.id} (${r.faction}): raise ${r.raise}, up ${r.up}, blows ${r.blows}`).join('; '));
     check(sh.bash && !en.bash && !la.bash, 'C108: only the physical Shield arm can bash (armShields.bash)');
   } catch (err) {

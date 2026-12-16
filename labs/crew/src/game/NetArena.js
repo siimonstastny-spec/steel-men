@@ -54,14 +54,18 @@ export function prepareNetMatch(net) {
   if (me < 0 || (isHost && me !== 0)) throw netError(NET_ARENA_ERROR.mode);
   return { match, me, isHost, names: start.mechs.map((m) => (m.peerId ? m.name : '')), bots: start.mechs.map((m) => m.bot),
     // [C16]; [C87] + portrait id ('' = none: the round results show a silhouette)
-    pilots: start.mechs.map((m) => (m.pilot?.name ? { name: m.pilot.name, level: m.pilot.level, portrait: m.pilot.portrait ?? '' } : null)) };
+    pilots: start.mechs.map((m) => (m.pilot?.name ? { name: m.pilot.name, level: m.pilot.level, portrait: m.pilot.portrait ?? '' } : null)),
+    // [C136] mech paint id per mech: a human's choice ('' = sent none: the palette's default), null = a bot (dealt colour)
+    paints: start.mechs.map((m) => (m.peerId ? (m.pilot?.paint ?? '') : null)) };
 }
 
 // ---------------------------------------------------------------- single player
 
 export class LocalDriver {
-  constructor({ balance, arenaData, match, seed }) {
-    this.sim = new ArenaSim({ balance, arena: arenaData, match, rules: ARENA_RULES, seed, createBrain });
+  // [C124] brains = false: AI mechs stand where they are (dev view dev/arena.html?mode=steelfront&waves=only: the tank
+  // waves alone fight on the lanes, the bots stay in their bunkers)
+  constructor({ balance, arenaData, match, seed, brains = true }) {
+    this.sim = new ArenaSim({ balance, arena: arenaData, match, rules: ARENA_RULES, seed, createBrain: brains ? createBrain : null });
     this.cmd = createCommand();
     this.acc = 0;
     this.net = false;

@@ -2,7 +2,7 @@
 // and two tesla pylons on the hull whose tips are bridged by flickering arcs ("lightning between the spikes"; they
 // flare up on every shot). Elevates to shoot air targets. Shape proportions by style.silhouette, never by faction name.
 // Sockets: muzzle, turret, aim, cargo, smoke, exhaust_1/2. Model units ≈ 6.4 long, 3.2 wide, ≈ 2.6 high (with pylons).
-// Registered as 'electricTank'. The arc bone is a kit arc (meta.arcs), driven by the ProcUnit; no code per frame here.
+// Registered as 'tankElectric'. The arc bone is a kit arc (meta.arcs), driven by the ProcUnit; no code per frame here.
 import { UnitBuilder, ProcUnit, createUnitCache, registerProcUnit } from './UnitKit.js';
 import { hull, hover, turret, weapon, exhaust, statusLamp } from './UnitModules.js';
 import { skirtTeamRim, teamDeck } from './LightPlasmaTankUnit.js';   // shared team helpers (skirt rim, deck marks)
@@ -95,8 +95,8 @@ const CACHE = createUnitCache(build);
 export class ElectricTankUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: THREE.ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'electricTank', name: 'ElectricTankUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'tankElectric', name: 'ElectricTankUnit' });
   }
 }
 
-registerProcUnit('electricTank', (race, teamColor, opts) => new ElectricTankUnit({ race, teamColor, ...opts }));
+registerProcUnit('tankElectric', (race, teamColor, opts) => new ElectricTankUnit({ race, teamColor, ...opts }));

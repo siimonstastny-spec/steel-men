@@ -22,7 +22,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { UNIT_GLB } from '../config.js';   // [C102] src/config/vehicles.js
 import { effectDensity } from '../core/Graphics.js';
-import { rekeyBySuffix } from '../core/FactionIds.js';   // [FN1] manifest keys = model file suffix letters
 
 // ------------------------------------------------------------------------------------------------------------ manifest
 
@@ -34,9 +33,8 @@ export function loadUnitManifest(rootUrl) {
   if (!job) {
     job = fetch(new URL(UNIT_GLB.manifest, rootUrl)).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((m) => {
       if (!m) console.warn(`[unitGlb] ${UNIT_GLB.manifest} missing - vehicles / aircraft stay boxes`);
-      // [FN1] the RTS manifest is keyed by the model file suffix (X, Y ...): re-keyed by faction id (earth, mars ...) here,
-      // so the views look it up with the race of the simulation's body (def.modelRace)
-      if (m?.units) for (const model of Object.keys(m.units)) m.units[model] = rekeyBySuffix(m.units[model]);
+      // [C133] the RTS manifest is keyed by faction id (RTS FN3b), read as it is: the views look it up with the race of the
+      // simulation's body (def.modelRace)
       for (const byRace of Object.values(m?.units ?? {})) for (const [race, e] of Object.entries(byRace)) e.race = race;
       return m;
     });
@@ -149,7 +147,7 @@ function prepareTemplate(gltf, entry) {
     }
   }
   for (const mesh of meshes) mesh.geometry.dispose();   // the sources of the merged copies (never uploaded)
-  // clips by short name ('GunTankX__fire' -> 'fire'); tracks of nodes that no longer exist are dropped
+  // clips by short name ('<File>__fire' -> 'fire'); tracks of nodes that no longer exist are dropped
   const names = new Set();
   scene.traverse((o) => names.add(o.name));
   const clips = new Map();

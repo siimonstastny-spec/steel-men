@@ -7,11 +7,22 @@
   "setting": "acid_sea",
   "shape": "circle",
   "water": {
-    "_comment": "Radii in m from the arena centre (barriers.js prepareWater): shoreRadius = end of the land, deepRadius = start of the deep water (the mechs' boundary), warnWidth = HUD warning band before the boundary, slow = leg speed share in the shallows (user 2026-12-13: 'mírné zpomalení' -> 0.85; 1 = none).",
+    "_comment": "Radii in m from the arena centre (barriers.js prepareWater): shoreRadius = end of the land, deepRadius = start of the deep water (the mechs' boundary) - [C134] its NEAREST point: the edge is irregular (deepShape), warnWidth = HUD warning band before the boundary ([C134] 3 m: only once the mech touches the edge - user 2026-12-15: the deep water is not marked, it is found by walking into it; was 15), slow = leg speed share in the shallows (user 2026-12-13: 'mírné zpomalení' -> 0.85; 1 = none).",
     "shoreRadius": 150,
     "deepRadius": 185,
-    "warnWidth": 15,
-    "slow": 0.85
+    "warnWidth": 3,
+    "slow": 0.85,
+    "deepShape": {
+      "_comment": "[C134] Irregular deep-water edge (user 2026-12-15: 'nebude to kruh, ale někde to bude dál a někde je o kus dál. blíž oproti současnému kruhu to už nebude'; src/sim/barriers.js deepRadiusAt). Edge at the direction angle a (x = cos a, z = sin a): deepRadius + extra x (1/2 + 1/2 x sum(c cos ka + s sin ka) / sum(sqrt(c^2 + s^2))) - never nearer than deepRadius, at most deepRadius + extra. A fixed shape (the same every round, learnable; nothing on the wire). These numbers: 186.6 .. 199.3 m; the k 8 term has its troughs at the 8 emerge points (22.5 + n x 45 deg), so they stay beyond the edge (186.9 .. 191.3 m there, emerge r 195). rayStep / rayRefine = m between the samples and halvings of the AI feelers / roll lanes against the edge (barriers.js islandRayLimit; technical, not a game rule).",
+      "extra": 15,
+      "harmonics": [
+        { "k": 3, "c": 0.21, "s": -0.21 },
+        { "k": 5, "c": -0.1, "s": 0.23 },
+        { "k": 8, "c": 0.45, "s": 0 }
+      ],
+      "rayStep": 2,
+      "rayRefine": 6
+    }
   },
   "districts": [
     { "culture": "venus", "x": 0, "z": 0, "w": 1000, "d": 1000 }

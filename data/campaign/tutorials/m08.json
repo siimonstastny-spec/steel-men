@@ -19,9 +19,9 @@
       "textKey": "tutorial.m08.deep",
       "explainKey": "tutorial.m08.deep.explain",
       "waitTextKey": "tutorial.m08.deep.wait",
-      "wait": { "type": "structures", "of": ["oreDeepExtractor"], "complete": false },
-      "done": { "type": "structures", "of": ["oreDeepExtractor"] },
-      "highlight": { "ui": ["oreDeepExtractor"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "wait": { "type": "structures", "of": ["extractorOreDeep"], "complete": false },
+      "done": { "type": "structures", "of": ["extractorOreDeep"] },
+      "highlight": { "ui": ["extractorOreDeep"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t1", "speaker": "engineer", "seconds": 4.6 }
     },
     {
@@ -29,8 +29,8 @@
       "textKey": "tutorial.m08.energy",
       "optional": true,
       "when": { "any": [ { "type": "resources", "lowEnergy": true },
-                         { "all": [ { "type": "structures", "of": ["oreDeepExtractor"], "complete": "any" }, { "type": "resources", "netAtMost": 0 } ] } ] },
-      "done": { "type": "structures", "of": ["powerGenerator"] },
+                         { "all": [ { "type": "structures", "of": ["extractorOreDeep"], "complete": "any" }, { "type": "resources", "netAtMost": 0 } ] } ] },
+      "done": { "type": "structures", "of": ["generatorPower"] },
       "line": { "id": "t2", "speaker": "engineer", "seconds": 4.1 }
     },
     {
@@ -38,18 +38,18 @@
       "textKey": "tutorial.m08.fusion",
       "explainKey": "tutorial.m08.fusion.explain",
       "waitTextKey": "tutorial.m08.fusion.wait",
-      "wait": { "type": "structures", "of": ["powerGenerator"], "complete": false },
-      "done": { "any": [ { "type": "structures", "of": ["powerGenerator"] }, { "type": "objective", "id": "power", "state": "done" } ] },
-      "highlight": { "ui": ["powerGenerator"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "wait": { "type": "structures", "of": ["generatorPower"], "complete": false },
+      "done": { "any": [ { "type": "structures", "of": ["generatorPower"] }, { "type": "objective", "id": "power", "state": "done" } ] },
+      "highlight": { "ui": ["generatorPower"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t3", "speaker": "engineer", "seconds": 3.9 }
     },
     {
       "id": "three",
       "textKey": "tutorial.m08.three",
       "variants": { "coopA": "tutorial.m08.three.coop", "coopB": "tutorial.m08.three.coop" },
-      "when": { "type": "structures", "of": ["oreDeepExtractor"], "complete": "any" },
-      "done": { "any": [ { "type": "objective", "id": "deep", "state": "done" }, { "type": "structures", "of": ["oreDeepExtractor"], "atLeast": 3 } ] },
-      "highlight": { "ui": ["oreDeepExtractor"] }
+      "when": { "type": "structures", "of": ["extractorOreDeep"], "complete": "any" },
+      "done": { "any": [ { "type": "objective", "id": "deep", "state": "done" }, { "type": "structures", "of": ["extractorOreDeep"], "atLeast": 3 } ] },
+      "highlight": { "ui": ["extractorOreDeep"] }
     }
   ]
 }

@@ -53,9 +53,8 @@ export class WallPost extends Structure {
 }
 
 /**
- * Wall segment between two posts, turned to `yaw` (any angle). Its model is either stretched to `length` (between
- * two posts a fixed distance apart) or – `trim`, the end of a wall that reaches the map edge – a normal segment
- * whose far end is CUT OFF at `length` (the model keeps its size, the geometry is sliced, see setCrop).
+ * Wall segment between two posts, turned to `yaw` (any angle). Its model is stretched / squeezed to `length` – also
+ * `trim`, the end of a wall that reaches the map edge ([OL4-W1] the old cut of a concept GLB segment is gone).
  */
 export class WallSegment extends Structure {
   constructor(id, race, { length = WALL.postSpacing, trim = false, ...opts } = {}) {
@@ -70,7 +69,6 @@ export class WallSegment extends Structure {
   setup(fp) {
     if (this.stats) return;
     super.setup(fp);
-    this.lengthFactor = (this.trim ? WALL.postSpacing : this.length) / segmentModelLength(fp);
     this.halfThick = fp.halfZ;
     const c = Math.abs(Math.cos(this.rotation.y));
     const s = Math.abs(Math.sin(this.rotation.y));
@@ -81,14 +79,10 @@ export class WallSegment extends Structure {
 
   async load() {
     await super.load();
-    if (this.procModel) { // procedural segment: squeezed to its real length, never cut (its static body is batched)
-      this.holder.scale.x = this.length / segmentModelLength(this.fp);
-      // (a segment created complete: enableBatching() ran in super.load(), but the batcher takes the matrix only in the
-      // first tick(), which runs from the game loop after this microtask chain – so the stretch above is already in it)
-      return this;
-    }
-    this.holder.scale.x = this.lengthFactor;
-    if (this.trim) setCrop(this.holder, segmentCrop(this.fp, this.lengthFactor, this.length));
+    // GLB / procedural segment: squeezed to its real length, never cut (its static body is batched)
+    this.holder.scale.x = this.length / segmentModelLength(this.fp);
+    // (a segment created complete: enableBatching() ran in super.load(), but the batcher takes the matrix only in the
+    // first tick(), which runs from the game loop after this microtask chain – so the stretch above is already in it)
     return this;
   }
 
@@ -162,87 +156,6 @@ export class WallGate extends WallSegment {
     }
     return false;
   }
-}
-
-// ---------- cutting a segment model (trimmed wall ends) ----------
-
-/**
- * What to keep of a segment model that is cut to `length`: holder-space x range [lo, hi] (the part nearest to the
- * start post) and the shift that centres the kept part on the segment's middle. `factor` = holder.scale.x.
- */
-function segmentCrop(fp, factor, length) {
-  const modelLength = segmentModelLength(fp);
-  const lo = -modelLength / 2;
-  return { lo, hi: lo + length / factor, shift: (WALL.postSpacing - length) / 2 };
-}
-
-/** [hologram] Frees the cut geometries setCrop() made on a preview (the full geometries are shared with the asset cache) */
-function disposeCropped(holder) {
-  holder.traverse((o) => {
-    const full = o.userData.fullGeometry;
-    if (o.isMesh && full && o.geometry !== full) o.geometry.dispose();
-  });
-}
-
-/**
- * Keeps only the part of every mesh of `holder` whose holder-space x lies in [lo, hi] – triangles are really sliced,
- * not scaled – and shifts the holder so the kept part stays centred. crop = null restores the whole model.
- * The original geometries are kept in userData (shared with other models, never modified).
- */
-function setCrop(holder, crop) {
-  holder.position.x = crop ? crop.shift : 0;
-  holder.updateWorldMatrix(true, true);
-  const inverse = new THREE.Matrix4().copy(holder.matrixWorld).invert();
-  const toHolder = new THREE.Matrix4();
-  holder.traverse((o) => {
-    if (!o.isMesh || o.isSkinnedMesh) return;
-    o.userData.fullGeometry ??= o.geometry;
-    if (!crop) { o.geometry = o.userData.fullGeometry; return; }
-    const e = toHolder.multiplyMatrices(inverse, o.matrixWorld).elements; // x of a vertex in holder space
-    o.geometry = cropGeometry(o.userData.fullGeometry, [e[0], e[4], e[8], e[12]], crop.lo, crop.hi);
-  });
-}
-
-/**
- * Slices a geometry: keeps what lies in lo <= row·(x, y, z, 1) <= hi. Triangles that cross a limit are cut along it
- * (all attributes interpolated), so the result is a real cut model. Returns a new non-indexed geometry.
- */
-function cropGeometry(source, row, lo, hi) {
-  const geo = source.index ? source.toNonIndexed() : source;
-  const names = Object.keys(geo.attributes);
-  const attrs = names.map((n) => geo.attributes[n]);
-  const posIndex = names.indexOf('position');
-  const side = (v) => row[0] * v[posIndex][0] + row[1] * v[posIndex][1] + row[2] * v[posIndex][2] + row[3];
-  const read = (i) => attrs.map((a) => Array.from({ length: a.itemSize }, (_, k) => a.getComponent(i, k)));
-  const mix = (a, b, f) => a.map((va, ai) => va.map((x, k) => x + (b[ai][k] - x) * f));
-  // Sutherland–Hodgman against one limit: keep side(v) * sign >= limit * sign
-  const clip = (poly, limit, sign) => {
-    const out = [];
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % poly.length];
-      const da = side(a) * sign - limit * sign;
-      const db = side(b) * sign - limit * sign;
-      if (da >= 0) out.push(a);
-      if ((da >= 0) !== (db >= 0)) out.push(mix(a, b, da / (da - db)));
-    }
-    return out;
-  };
-  const chunks = attrs.map(() => []);
-  const count = geo.attributes.position.count;
-  for (let i = 0; i + 2 < count; i += 3) {
-    let poly = [read(i), read(i + 1), read(i + 2)];
-    poly = clip(poly, lo, 1);
-    if (poly.length >= 3) poly = clip(poly, hi, -1);
-    for (let k = 1; k + 1 < poly.length; k++) {
-      for (const v of [poly[0], poly[k], poly[k + 1]]) v.forEach((comp, ai) => chunks[ai].push(...comp));
-    }
-  }
-  const out = new THREE.BufferGeometry();
-  attrs.forEach((a, ai) => out.setAttribute(names[ai], new THREE.BufferAttribute(new Float32Array(chunks[ai]), a.itemSize, a.normalized)));
-  out.computeBoundingBox();
-  out.computeBoundingSphere();
-  return out;
 }
 
 /** Shapes of a segment centred at `centre`, turned to `yaw`, `length` long, `halfThick` thick */
@@ -354,7 +267,7 @@ const isTrimmed = (length) => length < WALL.postSpacing - CMD_WALL.trimTolerance
  * Plan of a wall line from `start` to the cursor: posts { x, z, existing? } and segments { x, z, yaw, length, trim,
  * from, to } (indices into posts). start = { x, z, post? } (post = existing WallPost).
  * Free end: segments of postSpacing; when the line would run past the map edge it ends AT the edge and its last
- * segment is shorter (`trim`: the model is cut, see WallSegment). End on an existing post: even, stretched segments.
+ * segment is shorter (`trim`: its model is squeezed, see WallSegment). End on an existing post: even, stretched segments.
  */
 function planLine(world, team, start, cursor, postFp) {
   const end = nearestPost(world, team, cursor, WALL.snapRadius, (p) => p !== start.post);
@@ -567,7 +480,7 @@ export class WallPlacement {
     if (!list[i]) {
       const model = source.create(); // scaled and placed like Structure.#attachModel
       this.hologram.apply(model, source.proc ? model : null);
-      // outer: position + yaw of the piece; inner: stretch / cut of a segment (same layout as Structure.holder)
+      // outer: position + yaw of the piece; inner: stretch of a segment (same layout as Structure.holder)
       const inner = new THREE.Group();
       inner.add(model);
       const holder = new THREE.Group();
@@ -581,27 +494,9 @@ export class WallPlacement {
     return list[i];
   }
 
-  /** Segment preview: stretched to the segment length, or – a cut end – normal size with the far end sliced off */
+  /** Segment preview: squeezed to the segment length, never cut (as WallSegment.load) */
   #shapeSegment(g, s) {
-    const inner = g.userData.inner;
-    const modelLength = segmentModelLength(this.segFp);
-    if (this.segSource.proc) { // procedural segment: only squeezed to its length, never cut (as WallSegment.load)
-      inner.scale.x = s.length / modelLength;
-      return;
-    }
-    if (!s.trim) {
-      inner.scale.x = s.length / modelLength;
-      if (g.userData.cropLength !== null && g.userData.cropLength !== undefined) { disposeCropped(inner); setCrop(inner, null); }
-      g.userData.cropLength = null;
-      return;
-    }
-    const factor = WALL.postSpacing / modelLength;
-    inner.scale.x = factor;
-    const last = g.userData.cropLength;
-    if (last !== null && last !== undefined && Math.abs(last - s.length) < CMD_WALL.previewCropStep) return;
-    disposeCropped(inner); // [hologram] the previous cut geometries are ours alone
-    setCrop(inner, segmentCrop(this.segFp, factor, s.length));
-    g.userData.cropLength = s.length;
+    g.userData.inner.scale.x = s.length / segmentModelLength(this.segFp);
   }
 
   #placeGhost(g, x, z, yaw, valid) {
@@ -713,10 +608,7 @@ export class WallPlacement {
     this.ended = true;
     this.#removeTip();
     this.world.scene.remove(this.group);
-    for (const g of [...this.postGhosts, ...this.segGhosts]) { // [hologram] proc models: dispose(); cut GLB geometries freed
-      disposeCropped(g.userData.inner);
-      g.userData.source.release(g.userData.model);
-    }
+    for (const g of [...this.postGhosts, ...this.segGhosts]) g.userData.source.release(g.userData.model); // [hologram] proc: dispose()
     this.postGhosts.length = this.segGhosts.length = 0;
     this.hologram?.dispose();
     this.onEnd?.();
@@ -815,7 +707,7 @@ export function createPlacement(stats, opts) {
 //   placeWall   { team, race, unitId (post id), yaw, posts: [{ x, z, eid|null }], segments: [{ x, z, yaw, length, trim }],
 //                 builders: [eid], queued, ticket? } – segments[i] joins posts[i] and posts[i + 1]; a post with an eid
 //                 (or standing within the snap distance) is an existing one, the others are new. `trim` = the end of a
-//                 wall at the map edge: shorter than postSpacing, its model is cut, not scaled. The builders get the
+//                 wall at the map edge: shorter than postSpacing (its model is squeezed). The builders get the
 //                 whole line as ONE chained order (orderBuildChain), queued = behind their current orders (Shift).
 //   placeTurret { team, race, unitId (turret id), post: eid, builders: [eid], queued, ticket? }
 // Results go to the UI through the ticket (buildCommands.newTicket), like placeStructure.

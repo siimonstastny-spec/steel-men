@@ -1,6 +1,8 @@
 // STEEL MEN: Crew - targets of the test arena: static mech dummies, dummies moving along a path, and a turret that
 // slowly shoots back. Every target has hit zones with HP (shape in TARGET_SHAPES, HP in balance); a destroyed
 // target respawns after balance.targets.<kind>.respawn seconds.
+// [C135] The game uses only the turret now: Practice's short-range tower (kind towerClose, data/arenas/practice.json).
+// Dummies and movers stay for the test fixture modes.targets / data/arenas/targets.json (dev/sim-test.js etc.).
 
 import { angleDiff, approachAngle, yawOf } from './math.js';
 import { castSegment } from './raycast.js';

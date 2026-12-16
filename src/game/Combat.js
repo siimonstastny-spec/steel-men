@@ -13,7 +13,7 @@ import { playerOption } from './commands/optionCommands.js'; // [P2711-W1] noAtt
 import { directBlockT, lastShotBlocker } from './ShotLine.js'; // [C7-shot] walls stop direct fire (2D)
 
 const DEG = Math.PI / 180;
-const BURST_INTERVAL = 0.08;          // s between shots of one burst (visual spacing)
+const BURST_INTERVAL = 0.08;          // s between shots of one burst (visual spacing); weapon burstInterval overrides it
 const COLOR_PHYSICAL = 0xffd27a;
 const COLOR_ENERGY = 0x66e0ff;
 const EPSILON = 1e-9;                  // numeric guard (not a tuning value)
@@ -402,11 +402,13 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
   const color =(s.damage.energy ?? 0) > (s.damage.physical ?? 0) ? COLOR_ENERGY : COLOR_PHYSICAL;
 
   for (let i = 0; i < s.burst; i++) {
-    world.schedule(i * BURST_INTERVAL, () => {
+    world.schedule(i * (s.burstInterval ?? BURST_INTERVAL), drawnFrom(world, () => { // [VZ1-W3] weapon burstInterval (s)
       if (!isTargetable(target)) return;
+      if (i > 0 && attacker.destroyed && s.class !== 'melee') return; // [VZ1] later shots of a burst die with the shooter (qa-vz1 3.1)
       if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); world.effects.weaponHit?.(s.id, aimPoint(target, _v)); return; } // [FX1] melee impact (visual only, reads position)
       const aim = aimPoint(target);
       const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part ([AN1-F1] rest pose × mech transform, no animation)
+      world.effects.shotSource?.(attacker, weapon.part, i, from); // [AN1-F7] drawing only: effects of this shot start at the animated muzzle
       play(weaponSoundEvent(s), { position: from }); // [A6] presentation only: never read back
       // [N7-los][C7-shot] a wall / tall map obstacle in the way (2D line from the shooter's centre, as clearShot): the shot
       // stops there. Artillery lobs over, aircraft fly over. canFireAt already demanded a free line when the attack began,
@@ -453,8 +455,18 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
         world.effects.tracer(from, miss ?? aim, s.projectileColor || color, impact, s.id); // data colour (e.g. laser beams) overrides the damage-type colour
         land(miss ?? aim);
       }
-    });
+    }));
   }
+}
+
+/**
+ * [AN1-F7] Wraps one scheduled shot: whatever path it takes, the shooter named to the effects (Effects.shotSource, drawing
+ * only) is forgotten afterwards. Changes nothing the simulation computes.
+ */
+function drawnFrom(world, shot) {
+  return () => {
+    try { shot(); } finally { world.effects.shotSource?.(null); }
+  };
 }
 
 // Size and shape of a weapon's projectile (weapon data; shape falls back to the dominant damage type)
@@ -516,7 +528,7 @@ const rollHit = (world, attacker, s, unit) => world.rng.next() < hitChance(s, at
  */
 export function hitChance(s, attacker, unit) {
   const rules = getStats().rules.combat;
-  // [A9-buildings] a target designated for the attacker's alliance (Auras.js, targetingVehicle) is easier to hit
+  // [A9-buildings] a target designated for the attacker's alliance (Auras.js, truckTargeting) is easier to hit
   const evasion = (unit.evasion ?? 0) - (attacker && isDesignatedFor(unit, attacker.team) ? auraRule('designationAccuracy') : 0);
   if (!ACCURACY.enabled) return THREE.MathUtils.clamp(s.accuracy - evasion, rules.minHitChance, 1);
   const a = rules.accuracy;
@@ -658,7 +670,7 @@ function explode(world, attacker, s, point, exclude, score) {
 }
 
 /**
- * Death blast of a building (stats.structures[id].explosion, e.g. powerGenerator): hurts everything within
+ * Death blast of a building (stats.structures[id].explosion, e.g. generatorPower): hurts everything within
  * `radius` of `origin` – own and other buildings (different damage), units of every team (friendly fire setting
  * is ignored on purpose). Damage falls linearly from full at the centre to × `falloff` at the edge, measured to the
  * nearest point of each body. Generators in range are blown up too when `chainsToGenerators` (their own blast
@@ -1074,7 +1086,7 @@ function hitMechPart(mech, part, damage, source, rules) {
     const torso = mech.parts.torso;
     return torso?.alive ? hitMechPart(mech, torso, damage, source, rules) : 0;
   }
-  // armour → race damageTaken (inside applyArmor, FP1) × [AB1-W1] the mech's guard factors (Shield / EnergyShield arms)
+  // armour → race damageTaken (inside applyArmor, FP1) × [AB1-W1] the mech's guard factors (Shield / ShieldEnergy arms)
   const amount = guardedTotal(applyArmor(damage, part.stats.armor), mech.guardTaken);
   const loss = new Map(); // part -> HP to remove
   if (part.isArm) {

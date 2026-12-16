@@ -227,8 +227,8 @@ export const COCKPIT_ARMS = {
     // the arm group swings back (pitch, rad, negative = backwards) and out (roll, rad, mirrored per side) - slack
     anim: { pitch: -0.1, roll: 0.08 } },
   // [C58] Own arms animated by the RTS clips (src/view/cockpit/AnimArms.js, block C58): the own mech type's MechModel
-  // (legs and torso hidden, only the two arms drawn) driven by the same MechAnimator as every other mech; the eye sits in
-  // the head cabin (data/models.json mechTypes.<type>.eye). ArmsView above stays as the grey fallback until the mech
+  // (legs and torso hidden, only the two arms drawn) driven by the same MechAnimatorV2 ([C121] src/anim/v2) as every
+  // other mech; the eye sits in the head cabin (data/models.json mechTypes.<type>.eye). ArmsView above stays as the grey fallback until the mech
   // models and the animation library have loaded (or when they fail). Sizes in m unless said otherwise.
   anim: {
     cabinMotion: 0.25,         // default share of the animated torso motion the cabin / camera follows (0 = fixed cabin)
@@ -271,6 +271,8 @@ export const COCKPIT_ARMS = {
     //    1. at every `hit` the muzzle (bare fist: the fist) is seen in the lower part of the view on the arm's own half:
     //       inside by guard.edge, at least ownHalfMargin (NDC x) to its side of the centre (left arm left), above the
     //       console (guard.aboveConsole) and at most anchorTop high (NDC y; at least anchorBand above the console);
+    //       [C121 r4] a crossAtHit weapon (melee) only above the console and inside the view (edge, anchorMaxX), either
+    //       half, any height: its `hit` is in the hit window where rule 2 lets it cross (RTS hook / uppercut);
     //    2. no forearm / fist / weapon box covers the keep-out square around the crosshair (half size keepOut of the half
     //       height, NDC y; square on the screen) in any sample - except inside the hit window (hitWindow s around `hit`,
     //       weapon types crossAtHit: the blow may cross the crosshair, coordinator 2026-12-10) - nor reaches the eye
@@ -284,8 +286,9 @@ export const COCKPIT_ARMS = {
     // [C62 B QA] rule 1 also: the muzzle at most anchorMaxX (NDC x) from the centre - the weapon is SEEN inside the view
     // above the console in every aspect, not just its flash at the edge (coordinator, same weight as "the blow is seen");
     // the pauldron = its hull support points (extreme vertices) inside the view widened by pauldronMargin (NDC), not its
-    // box. Grid b = 8 x 5 x 6 x 5 x 4 = 4800 candidates (the search stops at the first without a violation; the time of
-    // the last layout() in view.arms.layoutMs).
+    // box. Grid b = 8 x 5 x 6 x 8 x 6 = 11520 candidates ([C121 r3], was 4800; the search stops at the first without a
+    // violation, a candidate that misses the `hit` anchor costs one point test per variant; the time of the last
+    // layout() in view.arms.layoutMs).
     guard: {
       steps: 16, outMax: 0.25, backMax: 0.25, minArmLen: 0.5,
       samples: 10,
@@ -311,8 +314,12 @@ export const COCKPIT_ARMS = {
         pitchDeg: [-90, -75, -60, -45, -30, -15, 0, 15],
         yawDeg: [-15, 0, 15, 30, 45],
         lateral: [-0.2, -0.1, 0, 0.15, 0.3, 0.45],
-        vertical: [-0.5, -0.33, -0.17, 0, 0.17],
-        forward: [-0.3, -0.15, 0, 0.15],
+        // [C121 r3] up to +0.67 / +0.45: the RTS aim_<mount> holds keep the gun at the waist / chest (RTS "FPS: lower
+        // third"), ~1.3 view half-heights below the horizon from the head eye; rule 1 wants the muzzle in NDC y
+        // consoleTop + aboveConsole .. + anchorBand. +15 deg pitch and +0.17 alone cannot lift it there (QA C121:
+        // conflict on both arms, no arm in view); the shift moves only the drawn arm (shoulder / pauldron stay out of view)
+        vertical: [-0.5, -0.33, -0.17, 0, 0.17, 0.33, 0.5, 0.67],
+        forward: [-0.3, -0.15, 0, 0.15, 0.3, 0.45],
       },
     },
     // dev/anim-lab.html "eye check": rays from the eye (rest pose, head straight) over a cols x rows grid of a view with

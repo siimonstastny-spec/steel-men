@@ -48,12 +48,14 @@ export class AircraftView {
    *   rootUrl?: string }} opts  effects = EffectsView; library = unused since C102 (GLB team paint); teamColors =
    *   MECH_VIEW.modelTeamColors
    */
-  constructor(scene, sim, { effects, library = null, teamColors = null, onFlyby = null, cfg = AIRCRAFT_VIEW, rootUrl = MODEL_ROOT_URL }) {
+  // [C136] sidePaint = teamColors are the campaign mission sides' colours (data/campaign/sides.json): neutral bands painted too
+  constructor(scene, sim, { effects, library = null, teamColors = null, sidePaint = false, onFlyby = null, cfg = AIRCRAFT_VIEW, rootUrl = MODEL_ROOT_URL }) {
     this.scene = scene;
     this.sim = sim;
     this.effects = effects;
     this.library = library;
     this.teamColors = teamColors;
+    this.sidePaint = sidePaint === true;   // [C136]
     this.onFlyby = onFlyby;
     this.cfg = cfg;
     this.rootUrl = rootUrl;
@@ -112,7 +114,7 @@ export class AircraftView {
 
   #teamColor(v) {
     const c = this.teamColors?.[v.team];
-    return c !== undefined && c !== null && !v.neutral ? c : this.cfg.neutralColor;
+    return c !== undefined && c !== null && (!v.neutral || this.sidePaint) ? c : this.cfg.neutralColor;   // [C136] side colours
   }
 
   /** [C102] The type's GLB (manifest id + race of its body, def.model / def.modelRace); the box stays on failure */

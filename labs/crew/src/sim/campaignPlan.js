@@ -160,7 +160,7 @@ const TEAM_PLAYER = 0;    // = world.js TEAM.PLAYER (allies)
 const TEAM_ENEMY = 1;     // = TEAM.HOSTILE
 const FIRST_NEUTRAL_TEAM = 2;   // neutral bands get teams 2, 3, ... (far below TEAM.MONSTERS)
 const DEFAULT_BAND = 'neutral';
-const DEFAULT_FACTION = 'earth';   // [C95] a vehicle group's model race when the script names none ([FN1] was 'X')
+const DEFAULT_FACTION = 'earth';   // [C95] a vehicle group's model race when the script names none
 
 /** The cleaned campaign rules of balance.modes.<campaign mode> (defaults when a number is missing / bad) */
 export function campaignRules(m) {

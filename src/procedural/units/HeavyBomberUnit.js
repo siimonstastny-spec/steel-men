@@ -157,8 +157,8 @@ const CACHE = createUnitCache(buildHeavyBomber);
 export class HeavyBomberUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: import('three').ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'heavyBomber', name: 'HeavyBomberUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'jetBomberHeavy', name: 'HeavyBomberUnit' });
   }
 }
 
-registerProcUnit('heavyBomber', (race, teamColor, opts) => new HeavyBomberUnit({ race, teamColor, ...opts }));
+registerProcUnit('jetBomberHeavy', (race, teamColor, opts) => new HeavyBomberUnit({ race, teamColor, ...opts }));

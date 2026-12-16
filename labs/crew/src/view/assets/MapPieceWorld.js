@@ -78,13 +78,16 @@ export function edgePlacements(catalog, arena, flush) {
       out.push({ piece: wall, x: wx - _t.x, z: wz - _t.z, rot: side.rot, scale: 1, sx });
     }
   }
-  if (e.corner) {
-    const b = placementBounds(catalog, { piece: e.corner, x: 0, z: 0, rot: 0 });
-    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
-    const ox = half + flush + (b.maxX - b.minX) / 2, oz = half + flush + (b.maxZ - b.minZ) / 2;
+  // [C129] edge.cornerPieces = { nw, ne, se, sw: piece } per corner (faction sides, mapSides.js) over edge.corner
+  if (e.corner || e.cornerPieces) {
     for (const k of MAP_EDGE.corners) {
       if (Array.isArray(e.corners) && !e.corners.includes(k.id)) continue;
-      out.push({ piece: e.corner, x: k.sx * ox - cx, z: k.sz * oz - cz, rot: 0, scale: 1 });
+      const piece = e.cornerPieces?.[k.id] ?? e.corner;
+      if (!piece) continue;
+      const b = placementBounds(catalog, { piece, x: 0, z: 0, rot: 0 });
+      const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+      const ox = half + flush + (b.maxX - b.minX) / 2, oz = half + flush + (b.maxZ - b.minZ) / 2;
+      out.push({ piece, x: k.sx * ox - cx, z: k.sz * oz - cz, rot: 0, scale: 1 });
     }
   }
   return out;
@@ -94,7 +97,7 @@ export class MapPieceWorld {
   /**
    * @param {object} opts
    * @param {object} opts.catalog     data/mapPieces.json
-   * @param {Array}  opts.placements  [{ piece, x, z, rot, scale?, sx? }] (arena pieces + edge + backdrop)
+   * @param {Array}  opts.placements  [{ piece, x, z, rot, scale?, sx?, sy?, sz? }] (arena pieces + edge + backdrop)
    * @param {Map}    opts.models      ModelLibrary.loadMapPieces result
    * @param {import('./MapAtlasMaterials.js').MapAtlasMaterials} opts.materials
    * @param {boolean} opts.glow       draw the small glowing parts (GRAPHICS.map.glow)
@@ -111,7 +114,8 @@ export class MapPieceWorld {
       const q0 = quarterTurns(p.rot ?? 0);
       const s = p.scale ?? 1;
       _q.setFromAxisAngle(Y_AXIS, q0 * Math.PI / 2);
-      _place.compose(_pos.set(p.x, 0, p.z), _q, _scale.set(s * (p.sx ?? 1), s, s));
+      // sx / [C129] sy, sz = extra scale along the piece's local axes (edge tiles, pieces fitted into slots)
+      _place.compose(_pos.set(p.x, 0, p.z), _q, _scale.set(s * (p.sx ?? 1), s * (p.sy ?? 1), s * (p.sz ?? 1)));
       for (const part of flattenPiece(catalog, p.piece)) {
         const model = models.get(`${part.def.file}|${part.def.root}`);
         if (!model) { missing.add(part.def.root); continue; }

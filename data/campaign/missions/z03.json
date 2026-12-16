@@ -10,8 +10,8 @@
     { "id": "mercury", "nameKey": "campaign.side.mercury", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "mercury", "alliance": 1,
       "ai": { "mode": "waves" },
       "resources": { "ore": 0, "energy": 800 },
-      "place": [ { "unit": "structure:pointDefenseSystem", "n": 4, "at": "m:q", "tag": "tower" },
-                 { "unit": "structure:solarPanel", "n": 2, "at": "m:d1", "tag": "panel" } ] } ],
+      "place": [ { "unit": "structure:turretAntiLand", "n": 4, "at": "m:q", "tag": "tower" },
+                 { "unit": "structure:panelSolar", "n": 2, "at": "m:d1", "tag": "panel" } ] } ],
   "techDeny": { "structures": ["*"] },
   "heroes": { "A": { "side": "player", "at": "start", "carrier": "crew" } },
   "objectives": [
@@ -22,15 +22,15 @@
   "waves": {
     "patP":   { "side": "mercury", "at": ["m:p3"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 } ],
                 "order": { "type": "patrol", "path": ["m:p3", "m:p1", "m:p2", "m:p4"] } },
-    "patH":   { "side": "mercury", "at": ["m:h5"], "units": [ { "unit": "vehicle:lightLaserHover", "n": 2 } ],
+    "patH":   { "side": "mercury", "at": ["m:h5"], "units": [ { "unit": "vehicle:tankLaserLight", "n": 2 } ],
                 "order": { "type": "patrol", "path": ["m:h5", "m:h3", "m:h1", "m:h2", "m:h4", "m:h6"] } },
-    "patG":   { "side": "mercury", "at": ["m:g1"], "units": [ { "unit": "vehicle:lightLaserHover", "n": 2 } ],
+    "patG":   { "side": "mercury", "at": ["m:g1"], "units": [ { "unit": "vehicle:tankLaserLight", "n": 2 } ],
                 "order": { "type": "patrol", "path": ["m:g1", "m:g2"] } },
-    "alarmN": { "side": "mercury", "at": ["m:w1"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 }, { "unit": "vehicle:lightLaserHover", "n": 1 } ],
+    "alarmN": { "side": "mercury", "at": ["m:w1"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 }, { "unit": "vehicle:tankLaserLight", "n": 1 } ],
                 "order": { "type": "attackMove", "via": ["m:z1"], "to": "m:a1" } },
-    "alarmW": { "side": "mercury", "at": ["m:w2"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 }, { "unit": "vehicle:lightLaserHover", "n": 1 } ],
+    "alarmW": { "side": "mercury", "at": ["m:w2"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 }, { "unit": "vehicle:tankLaserLight", "n": 1 } ],
                 "order": { "type": "attackMove", "via": ["m:z2"], "to": "m:a1" } },
-    "alarmE": { "side": "mercury", "at": ["m:w3"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 }, { "unit": "vehicle:lightLaserHover", "n": 1 } ],
+    "alarmE": { "side": "mercury", "at": ["m:w3"], "units": [ { "unit": "mech", "loadout": "mercury_light", "crew": true, "n": 2 }, { "unit": "vehicle:tankLaserLight", "n": 1 } ],
                 "order": { "type": "attackMove", "via": ["m:z3"], "to": "m:a1" } } },
   "timers": [ { "id": "reinf", "seconds": 150, "lever": "waveInterval", "visible": true, "labelKey": "mission.Z03.timer.reinf" } ],
   "triggers": [
@@ -91,6 +91,6 @@
   "test": { "autopilot": "route",
             "params": { "steps": [ { "at": ["m:z2", "m:z3"], "until": "photo", "radius": 20 }, { "at": "m:a1", "radius": 20 } ],
                         "place": [ { "unit": "mech", "loadout": "earth_light", "crew": true, "n": 3, "at": "start" },
-                                   { "unit": "vehicle:gunTank", "n": 2, "at": "start" } ] },
+                                   { "unit": "vehicle:tankCannon", "n": 2, "at": "start" } ] },
             "expect": "victory", "maxMinutes": 25 }
 }

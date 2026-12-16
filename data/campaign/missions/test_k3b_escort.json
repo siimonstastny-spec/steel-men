@@ -4,12 +4,12 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 800, "energy": 200 },
-      "place": [ { "base": "start", "structures": ["matterConverter"] },
-                 { "unit": "vehicle:hoverTruck", "n": 3, "at": "m:p1", "tag": "convoy" },
-                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
+      "place": [ { "base": "start", "structures": ["centerCommand"] },
+                 { "unit": "vehicle:truckBuilder", "n": 3, "at": "m:p1", "tag": "convoy" },
+                 { "unit": "vehicle:tankLaserLight", "n": 6, "at": "start" } ] },
     { "id": "raiders", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "patrol", "path": ["m:p3", "m:p2"] },
-      "place": [ { "unit": "vehicle:gunTank", "n": 2, "at": "m:p4", "tag": "raid" } ] } ],
+      "place": [ { "unit": "vehicle:tankCannon", "n": 2, "at": "m:p4", "tag": "raid" } ] } ],
   "objectives": [
     { "id": "escort", "kind": "main", "textKey": "mission.TEST_K3B_ESCORT.obj.escort", "marker": "m:t1", "start": "active" },
     { "id": "halt", "kind": "side", "textKey": "mission.TEST_K3B_ESCORT.obj.halt", "start": "active" } ],

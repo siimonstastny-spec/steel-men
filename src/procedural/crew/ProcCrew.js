@@ -1,6 +1,6 @@
 // Steel Men – procedural crew member (block B5, docs/notes/b5-crew-venus.md): the small figure of a crew squad built in code
 // in the style of a faction (data/buildingStyles.json, palette / glow / silhouette-independent shape), the replacement of the
-// RobotCrew GLB. One member = one ProcUnit of the unit kit (UnitKit.js): ONE rigid skeleton, paint + glow skinned meshes at
+// old concept crew GLB (removed). One member = one ProcUnit of the unit kit (UnitKit.js): ONE rigid skeleton, paint + glow skinned meshes at
 // LOD0, far LODs instanced by the UnitBatcher (enableBatching), shared cached geometry per style (ref-counted), team colour on
 // the shoulder pads / chest plate / pack cap (paint vertices with the team mask → setTeamColor repaints, no extra draw call).
 // Model convention = the GLB crew: ≈ 7 units high, feet on y = 0, forward +Z (Crew scales it by stats.crew.modelScale).

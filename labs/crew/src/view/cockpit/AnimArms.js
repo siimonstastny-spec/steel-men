@@ -1,5 +1,5 @@
 // STEEL MEN: Crew - block C58: the own arms seen from the cockpit, animated by the RTS clips. The own mech type's MechModel
-// (src/view/assets/MechModel.js) is driven by the SAME MechAnimator / ArmTracker as every other mech (C57), so the player
+// (src/view/assets/MechModel.js) is driven by the SAME MechAnimatorV2 (src/anim/v2, C121) / ArmTracker as every other mech (C57), so the player
 // sees from the eye in the head exactly what an opponent sees on this mech from outside. Only the two arms are drawn (legs,
 // torso body and head hidden); the placeholder weapons (COCKPIT_WEAPONS) are held in the fist (*_Fist) of a Basic hand
 // only - [C62 B] a V2 arm with its own weapon / shield (MechType.armHasModelWeapon) is drawn as it is, its muzzle taken from
@@ -62,7 +62,6 @@ const _e = new THREE.Euler();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scl = new THREE.Vector3();
-const _loco = new Float32Array(3);
 const ONE_SCALE = [1];
 // [C58 QA] guard search order (lexicographic weights of one cost): the attack seen at every `hit` (per hit) > nothing over
 // the crosshair / eye (per sample) > pauldron outside (per sample) > larger scale (per unit of scale lost) > smaller
@@ -238,7 +237,7 @@ export class AnimArms {
    * @param {object} o
    *   camera = world camera; cfg = COCKPIT_ARMS; shapes = COCKPIT_WEAPONS; effectScale = graphics; rng = the view's PRNG;
    *   sim = the simulation the view reads (sim.player = own mech); library = ModelLibrary (type loaded); typeId = own mech
-   *   type; teamColor = model team paint (MECH_VIEW.modelTeamColors); animLib = loaded AnimLibrary; modelParts =
+   *   type; teamColor = model team paint (MECH_VIEW.modelTeamColors); animLib = loaded RigLibrary ([C121] src/anim/v2); modelParts =
    *   MECH_VIEW.modelParts (sim part id -> model side); types = placeholder key per mount (ArenaView mountTypes)
    * Throws when the type is not loaded (the caller keeps ArmsView).
    */
@@ -284,7 +283,7 @@ export class AnimArms {
     for (const c of model.torsoLean.children) if (c !== model.armL && c !== model.armR) c.visible = false;
     // [C62 B QA] the own model never shows cosmetics (also pieces added later by setCosmetics: kept hidden by the model)
     if (typeof model.setCosmeticsVisible === 'function') model.setCosmeticsVisible(false);
-    resetToRest(model.root);   // the mixer keeps the pose it finds as the "original" one
+    resetToRest(model.root);   // [C121] MechAnimatorV2 reads the model's rest positions at construction
     model.setArmRaise('armL', 0);
     model.setArmRaise('armR', 0);
     this.animator = animLib.createAnimator(model);
@@ -397,12 +396,12 @@ export class AnimArms {
       shield: 0,   // [C108] raise of this mount's arm shield (sim mech.shieldUp; 0 = not a raisable shield / lowered)
       tracker: new ArmTracker(), input: createArmInput(),
       // network client: the sim arm with the own shot clock (firedTick = local tick of the last predicted FIRE)
-      proxy: { raise: 0, swingTimer: -1, firedTick: -1, beamOn: false, alive: true, weapon: null }, localFired: -1,
+      proxy: { raise: 0, swingTimer: -1, firedTick: -1, beamOn: false, alive: true, weapon: null, meleeVariant: -1 }, localFired: -1,
       // guards (layout): shoulder shift a, attack shift b + extra pitch / yaw (by the attack weight), scale of the arm
       shiftA: new THREE.Vector3(), shiftB: new THREE.Vector3(), pitchB: 0, yawB: 0, scale: 1,
       // guard samples (#probe): meshes, box corners per sample (own arm; other arm's pauldron = fpts), parent matrices,
       // flags (F_HIT, F_WINDOW), muzzle at the `hit` samples (group frame); grown at layout when needed
-      probes: [], nPauldron: 0, pts: null, fpts: null, nSamples: 0, hasAttack: false, spinZ: 0,
+      probes: [], nPauldron: 0, pts: null, fpts: null, nSamples: 0, hasAttack: false, cross: false, spinZ: 0,
       sampleM: [], sampleFlag: new Uint8Array(0), anchors: new Float32Array(0),
       guard: { a: 0, aOk: true, b: 0, bOk: true, conflict: false, x: 0, y: 0, pitch: 0, yaw: 0, scale: 1, cover: 0,
         pauldron: 0 },
@@ -551,8 +550,8 @@ export class AnimArms {
     root.position.set(0, 0, 0);
     root.rotation.set(0, 0, 0);
     model.setYaw(0, 0);
-    _loco.set(an.locoW);
-    an.locoW[0] = 1; an.locoW[1] = 0; an.locoW[2] = 0;
+    const standWas = an.standOnly;   // [C121] stand pose at t 0 + the arm clips only (was: locomotion weights 1 / 0 / 0)
+    an.standOnly = true;
     // [C62 B QA 2] the guards test in the space of each sample's CABIN camera (sampleM includes it, #probe), as drawn:
     // the eye follows the clip's torso motion by cabinMotion like pose() - so the eye is the origin there
     this.layoutCabin = this.cabinK;
@@ -567,7 +566,7 @@ export class AnimArms {
     // back to the frame
     an.scrub.armL = -1;
     an.scrub.armR = -1;
-    an.locoW.set(_loco);
+    an.standOnly = standWas;
     stL.prevPhase = prevL; stR.prevPhase = prevR; stL.switchPending = swL; stR.switchPending = swR;
     model.torso.rotation.y = savedTwist;
     root.position.copy(this.savedPos);
@@ -704,6 +703,7 @@ export class AnimArms {
     const variant0 = variants ? an.variantIndex(a.side) : 0;
     const win = G.hitWindow / 2;
     const cross = G.crossAtHit.includes(a.type);
+    a.cross = cross;   // [C121 r4] #anchorIn: a blow's `hit` lies in its hit window (may cross the centre / rise)
     for (let s = 0; s <= S; s++) {
       let t = -1, flag = 0;
       if (s > 0) {
@@ -972,10 +972,13 @@ export class AnimArms {
     g.x = v.x / (d * this.tanW);
     g.y = v.y / (d * this.tanV);
     const low = this.consoleTop + G.aboveConsole;
-    const top = Math.min(1 - G.edge, Math.max(AG.anchorTop, low + AG.anchorBand));
+    // [C121 r4] a guard.crossAtHit weapon (melee): its `hit` is inside the hit window, where rule 2 lets the blow cross
+    // the crosshair - so the fist only has to be SEEN there (above the console, inside the edges / anchorMaxX), not on
+    // its own half below anchorTop: the RTS hook ends across the centre, the uppercut high (QA C121: brawler left fist)
+    const top = a.cross ? 1 - G.edge : Math.min(1 - G.edge, Math.max(AG.anchorTop, low + AG.anchorBand));
     // [C62 B QA] well inside the view, not at its edge (anchorMaxX): the weapon itself is seen, not only its flash
-    return Math.abs(g.x) <= Math.min(1 - G.edge, AG.anchorMaxX) && a.sign * g.x >= AG.ownHalfMargin && g.y <= top
-      && g.y >= low;
+    return Math.abs(g.x) <= Math.min(1 - G.edge, AG.anchorMaxX) && (a.cross || a.sign * g.x >= AG.ownHalfMargin)
+      && g.y <= top && g.y >= low;
   }
 
   /** The guard results and the broken slack on the arm groups after the animator's update (pose / layout) */
@@ -1050,6 +1053,7 @@ export class AnimArms {
         if (arm) {
           px.raise = arm.raise ?? 0; px.swingTimer = arm.swingTimer; px.beamOn = arm.beamOn === true;
           px.alive = arm.alive; px.weapon = arm.weapon; px.firedTick = a.localFired;
+          px.meleeVariant = arm.meleeVariant ?? -1;   // [C121] predicted variant (ClientPredictor counts like the sim)
         }
         a.tracker.observe(arm ? px : null, Math.floor(this.clock) + 1);
         a.tracker.fillAt(a.input, this.clock, sim.dt);
@@ -1067,7 +1071,9 @@ export class AnimArms {
     const sp = frozen || p.actMove > 0 || p.vy > 0 || p.vy < 0 ? 0 : Math.hypot(p.speed, p.strafeSpeed);
     this.lastSpeed = p.speed < 0 ? -sp : sp;
     // [C84] hover legs: no walk clip (no step sway of the cabin); the drawn motion picks the hover_* legs clip
-    if (this.animator.hover) this.animator.hoverMotion(p.x + (p.x - p.prevX) * ex, p.z + (p.z - p.prevZ) * ex, legYaw);
+    // [C121] every legs: turn on the spot from the drawn yaw; run_<gait> while sprinting (Shift)
+    this.animator.hoverMotion(p.x + (p.x - p.prevX) * ex, p.z + (p.z - p.prevZ) * ex, legYaw);
+    this.animator.setSprint(!frozen && p.sprinting === true);
     this.lastPitch = pitch;
     this.animator.update(dtA, this.lastSpeed, pitch, this.inputs.armL, this.inputs.armR);
     // [C108] raised shields of the own mech (simulation / snapshot state, per mount)

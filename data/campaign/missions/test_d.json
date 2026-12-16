@@ -8,11 +8,11 @@
                  { "unit": "crew", "n": 3, "at": "start" } ] },
     { "id": "loyalists", "race": "mercury", "role": "enemy", "controller": "script", "start": null, "color": "loyalists", "alliance": 1, "ai": { "mode": "patrol" } } ],
   "heroes": { "A": { "side": "player", "at": "start", "carrier": "crew" } },
-  "techDeny": { "structures": ["vehicleFactory", "aircraftHangar", "outpost"], "vehicles": ["lightLaserJet"] },
+  "techDeny": { "structures": ["factoryVehicle", "hangarAircraft", "outpost"], "vehicles": ["jetLaserLight"] },
   "objectives": [
     { "id": "reach", "kind": "main", "textKey": "mission.TEST_D.obj.reach", "marker": "m:t1", "start": "active" } ],
   "waves": {
-    "guard": { "side": "loyalists", "at": ["m:p1"], "units": [ { "unit": "vehicle:lightLaserHover", "n": 2 } ],
+    "guard": { "side": "loyalists", "at": ["m:p1"], "units": [ { "unit": "vehicle:tankLaserLight", "n": 2 } ],
                "order": { "type": "patrol", "path": ["m:p1", "m:p2"] } } },
   "triggers": [
     { "id": "patrol", "when": { "type": "time", "atLeast": 1 }, "do": [ { "type": "spawnWave", "wave": "guard", "label": "guard" } ] },

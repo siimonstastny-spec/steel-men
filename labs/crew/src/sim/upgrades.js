@@ -13,6 +13,9 @@
 //   stepUpgrades(sim)                    -> unlocks levels when a boss wave's bosses are beaten (EV.UPGRADES_UNLOCKED)
 //   wipeOnDeath(sim, i)                  -> match option defenseDeathWipe: levels and points of a destroyed mech to 0
 //   hashUpgrades(sim, add), mirrorUpgrades(sim, b, extraMech) (network client)
+// [C134] Monster Hunter full repair (data upgrades.repair { cost }): the command's upgrade = UPGRADE_REPAIR_OP buys it (the
+// same edge rule), fixed price, everything to its max (buyRepair, EV.HUNT_REPAIR); fullRepairNeeded / fullRepairCost for
+// the HUD, the purchase control and the Hunter bots (HunterBrain sets the command - the only bots that buy anything).
 //
 // sim.upgrades = { def (prepared data), branches (count), level: Uint8Array(mechs x branches) (mech i branch b at
 //   i x branches + b), held: Uint8Array(mechs) (the command's upgrade last tick; HELD_RELEASE = wait for a 0), unlocked
@@ -23,13 +26,24 @@ import { applyUpgradeMods, UPGRADE_MOD_KEYS } from './pilot.js';
 import { spendPoints } from './crystals.js';
 import { endWorkOf, WORK_END } from './structures.js';   // review V2: the work ends before the points are wiped
 import { DEFENSE_PHASE } from './defense.js';
+import { needsRepair, repairParts } from './service.js';   // [C134] the full repair (Monster Hunter)
+import { refillAux } from './auxWeapons.js';               // [C134] slot ammo full with it (as the C60 service)
 
 /** Highest level a branch may reach in the data (the network packs a level into 4 bits) */
 export const UPGRADE_LEVEL_MAX = 15;
 /** Most branches the data may have (key of applyUpgradeMods: 4 bits per branch; the command carries branch + 1 in a u8) */
 export const UPGRADE_BRANCHES_MAX = 4;
-/** EV.UPGRADE_DENIED.b: why a purchase was refused (HUD text: defense.upgrade.deny.<key>) */
-export const UPGRADE_DENY = Object.freeze({ LOCKED: 1, MAX: 2, POINTS: 3, ROUND: 4 });
+/**
+ * EV.UPGRADE_DENIED.b: why a purchase was refused (HUD text: defense.upgrade.deny.<key>). [C134] NOTHING = the full repair:
+ * nothing to repair (whole mech) or the mech is destroyed (it comes back whole anyway); the event's c = UPGRADE_REPAIR_OP - 1.
+ */
+export const UPGRADE_DENY = Object.freeze({ LOCKED: 1, MAX: 2, POINTS: 3, ROUND: 4, NOTHING: 5 });
+/**
+ * [C134] The command's `upgrade` value of the Monster Hunter full repair (data upgrades.repair; user 2026-12-15: "full repair
+ * za 100. nebude se navyšovat a bude mu jedno, kolik toho opraví. prostě full"): one above the branches (the command byte
+ * carries 0..127, protocol.js cleanUpgrade lets it through since protocol 34).
+ */
+export const UPGRADE_REPAIR_OP = UPGRADE_BRANCHES_MAX + 1;
 /** [C105] data upgrades.unlock: 'open' = every level open from the start (missing = unlocked by beaten bosses, C78) */
 export const UPGRADE_UNLOCK = Object.freeze({ OPEN: 'open' });
 
@@ -84,6 +98,8 @@ export function prepareUpgrades(raw) {
     maxLevel,
     costBase: num(raw.cost?.base, 'cost.base'),
     costStep: num(raw.cost?.step, 'cost.step'),
+    // [C134] the full repair (Monster Hunter data upgrades.repair { cost }): a fixed price, null = none (Defense)
+    repair: raw.repair && typeof raw.repair === 'object' ? { cost: num(raw.repair.cost, 'repair.cost') } : null,
   };
 }
 
@@ -159,11 +175,54 @@ export function upgradeCommand(sim, mech, cmd) {
   const u = sim.upgrades;
   const i = mech.index;
   const raw = cmd.upgrade;
-  const op = Number.isInteger(raw) && raw > 0 && raw <= u.branches ? raw : 0;
+  // [C134] UPGRADE_REPAIR_OP = the full repair (only with data upgrades.repair; otherwise ignored like any bad value)
+  const op = Number.isInteger(raw) && ((raw > 0 && raw <= u.branches) || (raw === UPGRADE_REPAIR_OP && u.def.repair)) ? raw : 0;
   const held = u.held[i];
   u.held[i] = op;
   if (op === 0 || op === held || held === HELD_RELEASE) return;
-  buy(sim, i, op - 1);
+  if (op === UPGRADE_REPAIR_OP) buyRepair(sim, i);
+  else buy(sim, i, op - 1);
+}
+
+// [C134] needsRepair's limits for "everything at its max" (cap 1; hpEps = the service's tolerance of quantised HP, so the
+// network client's local check agrees with the host) - one object, hpEps set before each use (no allocation)
+const FULL = { cap: 1, hpEps: 0 };
+
+/**
+ * [C134] Mech i has something the full repair would fix: a part below its max HP, a broken / lost arm, an arm shield below
+ * its max, slot ammo below full (service.js needsRepair with cap 1). False for a destroyed mech (it comes back whole).
+ * Shared by the simulation (buyRepair), the HUD / UpgradeControl (local refusal) and the bots (HunterBrain).
+ */
+export function fullRepairNeeded(sim, i) {
+  const m = sim.mechs[i];
+  if (!m || !m.alive) return false;
+  FULL.hpEps = sim.rules.defense?.serviceHpEps ?? 0;
+  return needsRepair(m, FULL);
+}
+
+/** [C134] Price of the full repair (Infinity without it: Defense, or no upgrades) */
+export const fullRepairCost = (sim) => sim.upgrades?.def.repair?.cost ?? Infinity;
+
+/**
+ * [C134] Mech i buys the full repair: refused when the round is decided (ROUND), with nothing to repair / destroyed
+ * (NOTHING) or without the points (POINTS); else the fixed price (never raised) and everything back to its max at once:
+ * every part's HP, broken / lost arms working again (ARM_RESTORED, as the C60 service), arm shields, slot ammo
+ * (service.js repairParts with rate 1 x max in one step, cap 1). EV.HUNT_REPAIR a = mech, v = points paid.
+ */
+function buyRepair(sim, i) {
+  const u = sim.upgrades;
+  const cost = u.def.repair.cost;
+  let deny = 0;
+  if (sim.winnerTeam >= 0) deny = UPGRADE_DENY.ROUND;
+  else if (!fullRepairNeeded(sim, i)) deny = UPGRADE_DENY.NOTHING;
+  else if (!(sim.defense.points[i] >= cost)) deny = UPGRADE_DENY.POINTS;
+  if (deny !== 0) { sim.events.push(EV.UPGRADE_DENIED, i, deny, UPGRADE_REPAIR_OP - 1); return; }
+  spendPoints(sim, i, cost);
+  const m = sim.mechs[i];
+  refillAux(m);
+  repairParts(sim, m, 1, 1, 0, 1, FULL.hpEps);   // + max per part in one step: everything to its max (cap 1)
+  const e = sim.events.push(EV.HUNT_REPAIR, i, 0, 0, m.x, 0, m.z);
+  if (e) e.v = cost;
 }
 
 /** Mech i buys the next level of branch b (checks: round, maximum, unlocked, points) */

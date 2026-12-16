@@ -143,7 +143,7 @@ async function main() {
     check(def && def.x === 80 && def.z === 80 && def.seconds === modeRules.retreatSeconds, 'default point = first point, default seconds = balance retreatSeconds', JSON.stringify(def));
     const bad = planCampaign(modeRules, synth(retreatScript({ retreat: { hp: 1.5 } })).campaign);
     check(bad.plan.groups[0].retreat === null && bad.problems.some((p) => p.includes('retreat')), 'hp outside 0..1 reported');
-    const veh = retreatScript({ groups: [{ id: 'car', side: 'enemies', kind: 'vehicle', vehicle: 'missileCar', count: 1, retreat: { hp: 0.5 },
+    const veh = retreatScript({ groups: [{ id: 'car', side: 'enemies', kind: 'vehicle', vehicle: 'tankMissileLight', count: 1, retreat: { hp: 0.5 },
       points: [{ x: -90, z: -95, yawDeg: 0 }] }], triggers: [{ on: { type: 'retreated', group: 'car' }, do: [] }] });
     const vp = planCampaign(modeRules, synth(veh).campaign);
     check(vp.problems.some((p) => p.includes('car: retreat is for mech groups')), 'retreat on a vehicle group reported');
@@ -421,6 +421,13 @@ async function main() {
     // [C98 QA2] every cs radio / goal key of the mission (.m / .f included) has its en twin
     const noEn = Object.keys(cs).filter((k) => (k.startsWith(`campaign.radio.${id}.`) || k.startsWith(`campaign.goal.${id}.`)) && !(k in en));
     check(noEn.length === 0, `${id}: every cs key (gendered too) is in en`, noEn.join(', '));
+  }
+  // [C139] verify-pre-release-mechs 2: the Atlas guard at the start must not stand in the player (4 m pushed him 2.4 m)
+  {
+    const z4 = scripts.z4?.script;
+    const p = z4?.player;
+    const near = Math.min(...(z4?.groups.find((g) => g.id === 'guard')?.points ?? []).map((q) => Math.hypot(q.x - p.x, q.z - p.z)));
+    check(!!p && near >= 10, 'z4: every start point of the guard is at least 10 m from the player', `nearest ${near.toFixed(1)} m`);
   }
   const sessionFor = (id, save) => {
     const s = scripts[id];

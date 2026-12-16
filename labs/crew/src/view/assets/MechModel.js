@@ -12,7 +12,8 @@
 //   torso.torsoLean          [C57] the animation clip's torso rotation (identity without animation); holds the torso body,
 //                            the arms and the cosmetics
 //   torsoLean.armL / armR    arm groups at the shoulders, rotation.x raises the arm (0 = hanging down, + = forward / up);
-//                            with an animator (src/anim/MechAnimator.js) it is the aim pitch added on top of the clip
+//                            with an animator ([C121] src/anim/v2/MechAnimatorV2.js) it stays 0: the aim pitch turns the
+//                            shoulder joint group inside the arm (rig pose)
 //   head                     [C57] the torso node of the head (*_Head) or null (C58: camera of the head view)
 //   animRoots                [C57] { legs, torso, armL, armR }: the loaded part roots (pelvis, torso body, upper arms) the
 //                            animation binds to the skeleton; mechType = the MechType (per-type animation cache)
@@ -81,7 +82,6 @@ export class MechType {
     this.roots = roots;
     this.library = library;
     this.modelType = null;   // [C62] set by ModelLibrary for V2 types (see catalogType)
-    this.boneMap = null;     // [C62] joint group name -> skeleton node name (explicit animation pairing), null = nearest
     this.v2 = null;          // [C62] V2 files / parts of the type
 
     const legs = measureTree(roots.legs);
@@ -138,7 +138,7 @@ export class MechType {
 
   /**
    * [C62] Catalog model type id (data/models.json mechTypes, e.g. 'mars') - cosmetic fits are per model type. A V2 type's
-   * own id is its file key; ModelLibrary sets modelType, boneMap (joint group -> skeleton node) and v2 =
+   * own id is its file key; ModelLibrary sets modelType and v2 =
    * { faction, files: { legs, torso, armL, armR }, parts: { slot: { part, file, basic, fallback } }, warnings }.
    */
   get catalogType() { return this.modelType ?? this.id; }

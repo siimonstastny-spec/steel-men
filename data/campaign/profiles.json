@@ -40,9 +40,9 @@
     "ally": "#4fc3f7"
   },
   "reinforce": {
-    "mercury": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:lightLaserHover", "n": 2 }, { "unit": "mech", "loadout": "mercury_basic", "crew": true, "n": 2 } ] },
-    "venus": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:lightPlasmaTank", "n": 2 }, { "unit": "mech", "loadout": "venus_basic", "crew": true, "n": 2 } ] },
-    "earth": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:gunTank", "n": 2 }, { "unit": "mech", "loadout": "earth_basic", "crew": true, "n": 2 } ] },
-    "mars": { "builder": "vehicle:hoverTruck", "units": [ { "unit": "vehicle:heavyMissileVehicle", "n": 1 }, { "unit": "mech", "loadout": "mars_basic", "crew": true, "n": 3 } ] }
+    "mercury": { "builder": "vehicle:truckBuilder", "units": [ { "unit": "vehicle:tankLaserLight", "n": 2 }, { "unit": "mech", "loadout": "mercury_basic", "crew": true, "n": 2 } ] },
+    "venus": { "builder": "vehicle:truckBuilder", "units": [ { "unit": "vehicle:tankPlasmaLight", "n": 2 }, { "unit": "mech", "loadout": "venus_basic", "crew": true, "n": 2 } ] },
+    "earth": { "builder": "vehicle:truckBuilder", "units": [ { "unit": "vehicle:tankCannon", "n": 2 }, { "unit": "mech", "loadout": "earth_basic", "crew": true, "n": 2 } ] },
+    "mars": { "builder": "vehicle:truckBuilder", "units": [ { "unit": "vehicle:tankMissileHeavy", "n": 1 }, { "unit": "mech", "loadout": "mars_basic", "crew": true, "n": 3 } ] }
   }
 }

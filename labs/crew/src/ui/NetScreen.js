@@ -35,6 +35,11 @@
 // "waiting for the host" until the host's reopened state arrives (lobby.waitingForHost) instead of the match's last
 // picture; clients see the difficulty only with bots / in co-op (showsDifficulty); a rebuild of the lobby gives the focus
 // back to the control with the same data-net-field (keyboard / gamepad go on; an open select is still never rebuilt).
+//
+// Block C128: Steelfront - the mode defaults to 4 v 4 (free slots = bots), the host's Start opens the faction vote
+// (lobby.startVote, src/ui/SteelfrontVoteDialog.js over the lobby for every seated player: own team's votes only); in the
+// result phase the host's Start (dialog) starts the match inside its click (round 3: the user gesture), the lobby's
+// 'voteDone' is the fallback (balance withFactions + start.factions). Every peer applies start.factions before startBalance.
 
 import { NET, NET_DIRECTORY, NET_LINK, NET_LOBBY, NET_UI } from '../config.js';
 import { t } from '../i18n/i18n.js';
@@ -49,6 +54,7 @@ import { arenaDataNow, arenaName, loadArenaData, loadArenasData } from './ArenaD
 import { PHASE } from '../sim/ArenaSim.js';            // [C26] player notices end with the round
 import { LINK_TEXT } from '../net/LinkWatch.js';
 import { getActivePilot, getArenaSetup, getProgress, saveArenaSetup } from '../core/Profile.js';
+import { getPaint } from '../core/Profile.js';   // [C136] the mech paint goes with the pilot (looks only)
 import { DEFENSE_OPTION_ORDER, defenseOptions, defenseOptionsHtml } from './defenseOptions.js';   // [C78]
 import { pilotSkillState } from '../progression/skills.js';   // [C16] own pilot { name, level, skills } to the lobby
 import { loadLoadoutData } from '../loadout/data.js';
@@ -57,6 +63,8 @@ import { validateLoadout } from '../loadout/loadout.js';   // [C67] saved slots 
 import { esc } from './HangarFormat.js';
 import { loadPortraitCatalog, portraitCatalogNow } from '../portraits/data.js';   // [C87] pilot portraits in the lobby
 import { pilotPortraitId, portraitFaceHtml } from '../portraits/html.js';
+import { voteRules, withFactions } from '../net/steelfrontVote.js';   // [C128] Steelfront faction vote
+import { SteelfrontVoteDialog } from './SteelfrontVoteDialog.js';
 
 const VIEW = Object.freeze({ MENU: 'menu', BUSY: 'busy', LOBBY: 'lobby' });
 // room code in the lobby: big, monospace, selectable (read out to friends). Own style: .menu-title is hidden outside
@@ -65,9 +73,8 @@ const ROOM_CODE_STYLE = 'margin:4px 0 14px;font-family:ui-monospace,Consolas,mon
   + 'font-weight:700;letter-spacing:0.25em;line-height:1.1;color:var(--menu-accent);user-select:all;';
 // [C7d] link message over the arena (a network match whose link fails / a player whose mech the host's AI took over)
 const NOTICE_STYLE = `position:fixed;left:50%;top:${NET_LINK.noticeTop};transform:translateX(-50%);z-index:${NET_LINK.noticeZIndex};`
-  + `max-width:${NET_LINK.noticeMaxWidth};box-sizing:border-box;padding:12px 18px;text-align:center;pointer-events:auto;`
-  + 'background:rgba(8,12,16,0.92);border:1px solid var(--menu-accent,#2fd4cf);color:var(--menu-text,#dfe9ea);'
-  + 'font:15px/1.45 var(--menu-font,sans-serif);';
+  + `max-width:${NET_LINK.noticeMaxWidth};box-sizing:border-box;text-align:center;pointer-events:auto;`
+  + 'color:var(--menu-text,#dfe9ea);font:15px/1.45 var(--menu-font,sans-serif);';   // [C137] plate + border = the frame .p9.sym (RTS #match-pause card)
 const NOTICE_LINE_STYLE = 'margin:0 0 6px;';
 
 async function loadJson(url) {
@@ -79,6 +86,7 @@ async function loadJson(url) {
 const balanceUrl = () => new URL(NET_UI.balanceUrl, import.meta.url);
 const defenseUrl = () => new URL(NET_UI.defenseUrl, import.meta.url);   // [C26]
 const hunterUrl = () => new URL(NET_UI.hunterUrl, import.meta.url);     // [C105] Monster Hunter
+const steelfrontUrl = () => new URL(NET_UI.steelfrontUrl, import.meta.url);   // [C123] Steelfront
 
 function savedName() {
   try { return localStorage.getItem(NET_UI.nameStorageKey) ?? ''; } catch { return ''; }
@@ -172,6 +180,7 @@ export class NetScreen {
     this.renderPending = false;
     this.renderedView = '';
     this.errorKey = '';         // i18n key of a lobby error (cleared when it no longer holds: 'full' once seated)
+    this.voteDialog = null;     // [C128] SteelfrontVoteDialog while a faction vote runs in the lobby
     this.onFocusOut = () => {
       if (this.renderPending) setTimeout(() => { if (this.renderPending) this.#render(); }, 0);   // focus has moved by then
     };
@@ -237,12 +246,13 @@ export class NetScreen {
     this.isOpen = false;
     if (!this.inMatch) this.#leave();
     this.#syncDirectory();
+    this.#syncVote();   // [C128] the dialog goes with the screen
   }
 
   dispose() {
     this.isOpen = false;
     this.#unwatchDriver(null);
-    this.#leave();
+    this.#leave();   // [C128] also the vote dialog
     this.#syncDirectory();
     if (this.el) this.#detach();
     this.renderPending = false;
@@ -318,6 +328,14 @@ export class NetScreen {
    */
   async #modeBalance(base, mode) {
     const lim = modeLimits(base, mode);
+    if (lim?.steelfront) {   // [C123] Steelfront: data/steelfront.json as balance.steelfront (planMatch builds the start kit on it)
+      this.steelfrontData ??= await loadJson(steelfrontUrl());
+      // [C125] the jungle's monsters (src/sim/steelfrontJungle.js) as balance.steelfrontMonsters, as Arena.js single player:
+      // host and clients join the same data (the fingerprint covers it; the monster type indexes travel in the snapshot)
+      this.defenseData ??= await loadJson(defenseUrl());
+      this.hunterData ??= await loadJson(hunterUrl());
+      return { ...base, steelfront: this.steelfrontData, steelfrontMonsters: { defense: this.defenseData, hunter: this.hunterData } };
+    }
     if (!lim?.coop) return base;
     if (lim.hunter) {   // [C105] Monster Hunter: data/hunter.json as balance.defense (same schema)
       this.hunterData ??= await loadJson(hunterUrl());
@@ -383,7 +401,8 @@ export class NetScreen {
     const pilot = getActivePilot();
     if (!pilot || !this.progression) return null;
     const { level, skills } = pilotSkillState(this.progression, pilot);
-    return { name: pilot.name, level, skills, portrait: pilotPortraitId(pilot) ?? '' };   // [C87] the portrait id (looks only)
+    return { name: pilot.name, level, skills, portrait: pilotPortraitId(pilot) ?? '',   // [C87] the portrait id (looks only)
+      paint: getPaint() };   // [C136] the chosen mech paint (co-op / free for all; looks only)
   }
 
   /** [C16] A pilot level from another peer as shown: capped at the data's maxLevel (a cheat's "lv. 999" shows as the cap) */
@@ -411,7 +430,9 @@ export class NetScreen {
         }
         this.#syncAnnouncer();
         if (this.isOpen) this.#render();
+        else this.#syncVote();   // [C128] (#render syncs it while open)
       }),
+      lobby.on('voteDone', (r) => this.#startMatch(r)),   // [C128] host: fallback - nobody pressed Start after the result
       lobby.on('start', (start) => this.#started(start)),
       lobby.on('error', (key) => this.#lobbyError(key)),
     );
@@ -452,7 +473,9 @@ export class NetScreen {
       if (!catalog && start.mechs.some((m) => m.loadout)) {   // the host sent loadouts, our workshop data did not load
         throw Object.assign(new Error('net.error.workshopData'), { i18nKey: 'net.error.workshopData' });
       }
-      const balance = startBalance(data.balance, catalog, start, this.progression);   // [C16] + pilot bonuses (start.pilotBonus)
+      // [C128] the faction vote's result (start.factions) as the Steelfront teams' factions, exactly as the host built it
+      const base = start.factions ? withFactions(data.balance, start.factions) : data.balance;
+      const balance = startBalance(base, catalog, start, this.progression);   // [C16] + pilot bonuses (start.pilotBonus)
       if (dataFingerprint(balance, arenaData) !== start.dataHash) {
         throw Object.assign(new Error('net.error.dataMismatch'), { i18nKey: 'net.error.dataMismatch' });
       }
@@ -471,17 +494,68 @@ export class NetScreen {
     }
   }
 
-  #startMatch() {
+  /**
+   * Host: Start. [C128] Steelfront: the first call (the button) opens the faction vote; the lobby's 'voteDone' calls it again
+   * with the result `voted` = { factions, seed } and the match starts on it.
+   */
+  #startMatch(voted = null) {
     const lobby = this.lobby;
-    if (!lobby?.isHost || !this.data || this.data.mode !== lobby.state.mode) return;   // [C20] mode data still loading
+    if (!lobby?.isHost || !this.data || this.data.mode !== lobby.state.mode) {   // [C20] mode data still loading
+      if (voted) lobby?.cancelVote();   // [C128] never leave a finished vote hanging
+      return;
+    }
+    const sf = modeLimits(this.data.balance, lobby.state.mode)?.steelfront === true;
+    if (sf && !voted) {   // [C128] vote first
+      const r = lobby.startVote({ rules: voteRules(this.data.balance.steelfront) });
+      if (r.error) { this.error = t(r.error); this.renderedKey = ''; this.#render(); }
+      return;
+    }
     const round = (lobby.startedRound % NET_LOBBY.maxRound) + 1;
     // [C29a] the round's map: Random is decided anew on every start (each rematch from the lobby), outside the simulation
     const arena = pickArena(this.data.balance, lobby.state.mode, lobby.state.arena, Math.random);
     const arenaData = arena ? arenaDataNow(arena) : null;
-    const res = arenaData ? lobby.start({ balance: this.data.balance, arenaData, arena, catalog: this.catalog, round,
-      progression: this.progression })   // [C16] pilots checked and their bonuses built by the host
+    const vote = sf && voted ? { factions: voted.factions, seed: voted.seed, afterVote: true } : {};   // [C128]
+    const balance = vote.factions ? withFactions(this.data.balance, vote.factions) : this.data.balance;
+    const res = arenaData ? lobby.start({ balance, arenaData, arena, catalog: this.catalog, round,
+      progression: this.progression, ...vote })   // [C16] pilots checked and their bonuses built by the host
       : { error: SETUP_ERROR.arena };
-    if (res.error) { this.error = t(res.error); this.renderedKey = ''; this.#render(); }
+    if (res.error) {
+      if (voted) lobby.cancelVote();   // [C128] back to the lobby (the vote is over, the start failed)
+      this.error = t(res.error); this.renderedKey = ''; this.#render();
+    }
+  }
+
+  /** [C128] The vote dialog follows the lobby: open while a vote runs (seated or not), closed otherwise */
+  #syncVote() {
+    const lobby = this.lobby;
+    const st = lobby?.state;
+    const view = lobby && st && !st.started && this.isOpen && this.view === VIEW.LOBBY ? lobby.voteView() : null;
+    if (!view) {
+      this.voteDialog?.dispose();
+      this.voteDialog = null;
+      return;
+    }
+    if (!this.voteDialog) {
+      this.voteDialog = new SteelfrontVoteDialog({
+        catalog: this.catalog,
+        onVote: (id) => { if (this.lobby?.vote(id)) this.#syncVote(); },
+        onCancel: () => {
+          if (this.lobby?.isHost) this.lobby.cancelVote();
+          else { this.#leave(); this.error = ''; this.renderedKey = ''; this.#render(); }
+        },
+        cancelKey: lobby.isHost ? 'sf.vote.cancel' : 'net.lobby.leave',
+        // [C128 round 3] host: Start in the result phase = the match starts inside this click (the user gesture main.js
+        // wants); the lobby's 'voteDone' is only the fallback. Clients wait for the host (countdown).
+        onStart: lobby.isHost ? () => { const o = this.lobby?.voteOutcome(); if (o) this.#startMatch(o); } : null,
+      });
+    }
+    const mine = st.slots.find((s) => s.peerId === lobby.selfId);
+    const ourTeam = mine ? slotTeam(mine.slot) : 0;
+    let bots = 0;
+    for (const slot of lobbyBotSlots(st)) if (slotTeam(slot) === ourTeam) bots++;
+    const name = (slot) => st.slots[slot - 1]?.name || t('net.lobby.player', { n: slot });
+    this.voteDialog.update({ ...view, ourTeam, bots: mine ? bots : 0,
+      team: view.team ? view.team.map((e) => ({ ...e, name: name(e.slot) })) : [] });
   }
 
   /** [C29a] Host: another map choice (Random / a map of the mode); team sizes and free-for-all players follow its limits */
@@ -519,8 +593,10 @@ export class NetScreen {
       // [C29a] the map choice stays when the new mode offers it (else Random); limits of that choice
       const arena = keepArenaChoice(d.balance, mode, lobby.state.arena);
       const cl = choiceLimits(d, mode, arena);
+      // [C128] Steelfront is 4 v 4 (user 2026-12-15): the sizes go to the map's maximum, free slots are bots
+      const sizes = lim.steelfront ? [NET_LOBBY.maxTeamSize, NET_LOBBY.maxTeamSize] : lobby.state.sizes;
       lobby.setOptions({ mode, format: lim.format, players: ffaPlayers(d.balance, mode, cl?.range ?? null, lobby.state.players),
-        sizes: capSizes(lobby.state.sizes, cl?.maxTeamSize ?? 0), arena });
+        sizes: capSizes(sizes, cl?.maxTeamSize ?? 0), arena });
     }).catch((err) => {
       this.dataError = errorText(err);
       this.renderedKey = '';
@@ -620,6 +696,8 @@ export class NetScreen {
     this.#syncAnnouncer();
     for (const off of this.lobbyOffs) off();
     this.lobbyOffs.length = 0;
+    this.voteDialog?.dispose();   // [C128]
+    this.voteDialog = null;
     try { this.lobby?.dispose(); } catch (err) { console.error('[crew] lobby dispose failed', err); }
     this.lobby = null;
     try { this.transport?.dispose(); } catch (err) { console.error('[crew] transport dispose failed', err); }
@@ -718,6 +796,7 @@ export class NetScreen {
     this.#patchLinks();
     this.#syncDirectory();
     this.#renderList();
+    this.#syncVote();   // [C128]
   }
 
   /**
@@ -935,7 +1014,8 @@ export class NetScreen {
     if (st.started) action = `<p class="menu-muted">${t('net.lobby.matchRunning')}</p>`;
     else if (host) {
       const dataOk = d && d.mode === st.mode;   // [C20] a mode change loads its data first
-      action = `<button class="menu-btn primary" data-net="start"${dataOk && allReady && !unlinked ? '' : ' disabled'}>${t('net.lobby.start')}</button>`;
+      const sfVote = !!(d && modeLimits(d.balance, st.mode)?.steelfront);   // [C128] Start = open the faction vote
+      action = `<button class="menu-btn primary" data-net="start"${dataOk && allReady && !unlinked && !st.vote ? '' : ' disabled'}>${t(sfVote ? 'sf.vote.open' : 'net.lobby.start')}</button>`;
     } else {
       // ready only once the data (and the workshop catalog: own loadout in presence) are there
       const canReady = lobby.ready || (d && (this.catalog || !this.catalogJob));
@@ -994,7 +1074,7 @@ export class NetScreen {
   #watchDriver(driver) {
     this.#unwatchDriver(null);
     const box = document.createElement('div');
-    box.className = 'net-link-notice';
+    box.className = 'net-link-notice p9 sym';   // [C137] RTS look (frame2.css universal frame)
     box.setAttribute('role', 'alert');
     box.style.cssText = NOTICE_STYLE;
     box.style.display = 'none';

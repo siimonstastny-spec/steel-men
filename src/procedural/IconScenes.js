@@ -1,17 +1,16 @@
 // Steel Men – model factories and helpers of the unit / robot / part icons (B2-1, docs/notes/b2-icons-core.md).
 // Used only by src/ui/IconRenderer.js. Everything is visual; nothing here touches the simulation.
-//   unitProcId('gunTank')                    → registered procedural unit id or '' (no procedural model / stats not loaded yet)
-//   partProcId('legs', '3DParts/LegsBasic…') → registered robot part id or ''
-//   createUnitIconModel / createRobotIconModel / createPartIconModel → ProcUnit in its rest pose (caller disposes)
-//   iconBounds(model, box)                   → box of the pose that is really drawn (single-part icons hide bones)
+//   unitProcId('tankCannon')                    → registered procedural unit id or '' (no procedural model / stats not loaded yet)
+//   createUnitIconModel                      → ProcUnit in its rest pose (caller disposes)
+//   v2PartModelOf / createV2RobotIconModel / createV2PartIconModel → [OL1-W4] robot and part icons: V2 LOD0 only (the
+//                                              procedural robot icon branch is gone)
+//   iconBounds(model, box)                   → box of the pose that is really drawn
 //   drawCrewIcon(ctx, size, race, color)     → crew squad emblem drawn with the 2D canvas (crew has no procedural model)
 import { createProceduralUnit, hasProceduralUnit } from './units/UnitKit.js';
 import './units/index.js';   // registers every procedural unit
-import { ProcRobot, ProcRobotPart, robotPartIds } from './robots/RobotParts.js';
 import { emblemPathData } from './ProcModules.js';
-import { getStats, partStats, isDataOnlyPart, SLOT_KIND } from '../data/Stats.js';
-import { ICON_RENDERER, GLB_SKINS, setFromPath } from '../config.js';
-import { procPartId as mappedPartId } from './robots/RobotPartMap.js';   // [B6] set → proc id table
+import { getStats, partStats, SLOT_KIND } from '../data/Stats.js';
+import { ICON_RENDERER, MECH_V2 } from '../config.js';
 import * as THREE from 'three';
 import { partModel, partAsset, requestLevel, mechV2Catalog } from '../units/v2/MechV2Assets.js';   // [V2R-W2c] V2 LOD0 icons
 import { legsWaist, shoulderOffset } from '../units/MechHologram.js';
@@ -22,8 +21,6 @@ const I = ICON_RENDERER;
 // ---------------------------------------------------------------- id resolution (cached: UI asks on every redraw)
 
 const unitIdCache = new Map();                                  // stats / model id → procedural unit id ('' = none)
-const partIdCache = { legs: new Map(), torso: new Map(), leftArm: new Map(), rightArm: new Map() };
-let kindIds = null;                                             // { legs: Set, torso: Set, arm: Set } of registered part ids
 
 /** Procedural unit id behind a unit id (a registered id itself, or stats.json vehicles[id].procModel); '' = none */
 export function unitProcId(id) {
@@ -40,93 +37,12 @@ export function unitProcId(id) {
   return r;
 }
 
-/** Procedural robot part id behind a part model (registered id itself, or parts[set][kind].procModel by model path); '' = none */
-export function partProcId(slot, model) {
-  const cache = partIdCache[slot];
-  if (!cache || typeof model !== 'string' || !model) return '';
-  let r = cache.get(model);
-  if (r !== undefined) return r;
-  if (!kindIds) {
-    const ids = robotPartIds();
-    kindIds = { legs: new Set(ids.legs), torso: new Set(ids.torso), arm: new Set(ids.arm) };
-  }
-  const known = kindIds[SLOT_KIND[slot]];
-  if (known.has(model)) r = model;
-  else {
-    let proc;
-    try { proc = mappedPartId(setFromPath(model), SLOT_KIND[slot], partStats(model, slot)); } catch { return ''; }   // stats not loaded yet: ask again later
-    r = proc && known.has(proc) ? proc : '';
-  }
-  cache.set(model, r);
-  return r;
-}
-
-/** [B6] true when the part's own stats.json entry names its procedural model (not just the RobotPartMap fallback); registered id itself = true */
-export function partHasOwnProc(slot, model) {
-  if (typeof model !== 'string' || !model || !SLOT_KIND[slot]) return false;
-  if (!partProcId(slot, model)) return false;
-  if (!kindIds[SLOT_KIND[slot]].has(model)) {
-    try { return !!partStats(model, slot).procModel; } catch { return false; }
-  }
-  return true;
-}
-
-const standInCache = { legs: new Map(), torso: new Map(), leftArm: new Map(), rightArm: new Map() };
-
-/** [B3] true when the part model (path) belongs to a data-only set (stats.json parts[set][kind].standInSet / [A15] standInModel); registered ids = false */
-export function partHasStandIn(slot, model) {
-  const cache = standInCache[slot];
-  if (!cache || typeof model !== 'string' || !model) return false;
-  let r = cache.get(model);
-  if (r !== undefined) return r;
-  if (!kindIds) partProcId(slot, model);   // fills kindIds
-  if (kindIds?.[SLOT_KIND[slot]].has(model)) r = false;
-  else {
-    try { r = isDataOnlyPart(partStats(model, slot)); } catch { return false; }   // stats not loaded yet: ask again later
-  }
-  cache.set(model, r);
-  return r;
-}
-
 // ---------------------------------------------------------------- models
 
 /** Procedural vehicle / aircraft in its rest pose (null = unknown id) */
 export function createUnitIconModel(procId, race, teamColor) {
   const m = createProceduralUnit(procId, race, teamColor);
   m?.tick(0);
-  return m;
-}
-
-/** Whole robot from part ids { legs, torso, leftArm, rightArm } ('' = no arm) */
-export function createRobotIconModel(combo, race, teamColor) {
-  const m = new ProcRobot({ race, teamColor, ...combo });
-  m.tick(0);
-  return m;
-}
-
-/**
- * One part: arm = ProcRobotPart; legs = robot without torso (its bone hides torso + arms); torso = robot whose pelvis
- * children other than the torso (the leg chains) are collapsed, arms are not built.
- */
-export function createPartIconModel(slot, partId, race, teamColor) {
-  if (slot === 'leftArm' || slot === 'rightArm') {
-    const a = new ProcRobotPart({ race, teamColor, slot, partId });
-    return a;
-  }
-  const m = new ProcRobot({ race, teamColor, [slot]: partId, leftArm: '', rightArm: '' });
-  m.tick(0);
-  const s = I.hiddenBoneScale;
-  if (slot === 'legs') {
-    m.setPartVisible('torso', false);
-  } else {
-    const torso = m.getSlotBone('torso');
-    const pelvis = m.getBone('pelvis');
-    if (pelvis) for (const c of pelvis.children) if (c !== torso && c.isBone) c.scale.setScalar(s);
-    // bones hanging on the 'legs' wrapper next to the pelvis (none today: every leg mesh is on pelvis / thigh / shin / foot)
-    const legsBone = m.getSlotBone('legs');
-    if (legsBone) for (const c of legsBone.children) if (c !== pelvis && c.isBone) c.scale.setScalar(s);
-  }
-  m.updateMatrixWorld(true);
   return m;
 }
 
@@ -139,7 +55,7 @@ const _o = new THREE.Vector3();
 const _tint = new THREE.Color();
 const _white = new THREE.Color(1, 1, 1);
 
-/** V2 model path (no level suffix) of a part model path of a slot, or '' (no V2 model / stats or catalog not loaded yet) */
+/** V2 model path (no level suffix) of a part key of a slot, or '' (no V2 model / stats or catalog not loaded yet) */
 export function v2PartModelOf(slot, path, race) {
   if (!mechV2Catalog() || typeof path !== 'string' || !path.includes('/') || !SLOT_KIND[slot]) return '';   // procedural part ids have no V2 model
   const key = `${slot}|${path}|${race ?? ''}`;
@@ -166,7 +82,7 @@ export function v2IconPending(paths, done) {
 function iconPaint(color, out) {
   out.set(color);
   const lum = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
-  const N = GLB_SKINS.nativePaint;
+  const N = MECH_V2.nativePaint;
   if (lum < N.minLum) out.lerp(_white, (N.minLum - lum) / (1 - lum));
   else if (lum > N.maxLum) out.multiplyScalar(N.maxLum / lum);
   return out;
@@ -279,8 +195,17 @@ export function createV2PartIconModel(slot, modelPath, teamColor) {
   }
 }
 
-/** Bounds of the drawn pose in world space (skinned: bones moved / hidden after the build are honoured) */
+/** Bounds of the drawn pose in world space (skinned procedural units: bones moved / hidden after the build are honoured) */
 export function iconBounds(model, box) {
+  // [VZ1-W2] GLB vehicle / aircraft: the LOD0 body only (glow beams / flashes / melt spots and the hidden LOD levels would
+  // widen the frame; a zero-scale glow node still adds its position to a plain expandByObject)
+  if (model.isGlbModel && model.lodMeshes) {
+    box.makeEmpty();
+    const list = model.lodMeshes[0];
+    for (let i = 0; i < list.length; i++) if (list[i].userData.glbRole !== 'glow') box.expandByObject(list[i]);
+    if (!box.isEmpty()) return box;
+    return box.makeEmpty().expandByObject(model);
+  }
   const mesh = model.paintMesh;
   if (mesh?.isSkinnedMesh && typeof mesh.computeBoundingBox === 'function') {
     model.updateWorldMatrix(true, true);

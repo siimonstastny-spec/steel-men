@@ -28,6 +28,16 @@ import { loadLoadoutData } from '../src/loadout/data.js';
 import { PacketWriter, PacketReader, angleToI16, i16ToAngle } from '../src/net/packet.js';
 import { CommandHistory, EventHistory, createCommandPacket, createSnapshot, decodeCommands, decodeSnapshot,
   encodeCommands, createPacketWriter, encodeProbe, isProbePacket, PACKET, createNetCommand } from '../src/net/protocol.js';
+import { encodeSnapshot } from '../src/net/protocol.js';   // [C123] Steelfront codec
+import { hitStructure, mirrorSteelfront } from '../src/sim/steelfront.js';   // [C123]
+import { mirrorShop } from '../src/sim/steelfrontShop.js';   // [C126] assembly on the network
+import { JUNGLE_KIND, placeMonster, mirrorJungle } from '../src/sim/steelfrontJungle.js';   // [C125] jungle on the network
+import { damageMonster } from '../src/sim/monsters.js';                                     // [C125] a boss kill
+import { shopDue } from '../src/net/protocol.js';             // [C126 round 3] loadout window / period
+import { STEELFRONT_NET } from '../src/config/steelfront.js';
+import { voteRules, voteResult, withFactions, VOTE_PHASE } from '../src/net/steelfrontVote.js';   // [C128] faction vote
+const NET_FIT_TIME_SCALE = STEELFRONT_NET.fitTimeScale;       // [C126 round 3] mounting time steps on the wire
+import { damageVehicle, mirrorVehicles } from '../src/sim/vehicles.js';     // [C124] wave units on the network
 import { copyCommand, quantizeCommand, crystalsDue, CRYSTAL_SNAP_SECONDS, statsDue } from '../src/net/protocol.js';           // [C74], [C78]
 import { ArenaSim } from '../src/sim/ArenaSim.js';                                            // [C74] client mirror sim
 import { mirrorCrystals, dropCrystal } from '../src/sim/crystals.js';               // [C74]
@@ -49,7 +59,8 @@ import { ARENA_SIM, MECH_SHAPE, TARGET_SHAPES, ARENA_AI, ARENA_RULES, ARENA_SPAW
 
 const rules = { sim: ARENA_SIM, mech: MECH_SHAPE, targets: TARGET_SHAPES, ai: ARENA_AI };
 const HZ = ARENA_SIM.hz;
-const HEADLESS_FILES = ['HostSession.js', 'ClientSession.js', 'protocol.js', 'packet.js', 'matchSetup.js', 'security.js',
+const HEADLESS_FILES = ['steelfrontVote.js',   // [C128]
+  'HostSession.js', 'ClientSession.js', 'protocol.js', 'packet.js', 'matchSetup.js', 'security.js',
   'ClientPredictor.js', 'NetMirror.js', 'LinkProbe.js', 'LinkWatch.js'];
 const LOADOUT_TEST_SECONDS = 2;  // the host simulates a match with a workshop mech this long (no crash, mech used)
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage/;
@@ -733,6 +744,106 @@ async function testLobbyAfterMatch() {
       res.error ?? `started ${started}, waits ${waits}, over republish ${stillWaits}, reopened ${reopened}, no wait after ${noWait}`);
   } catch (err) {
     check(false, label, String(err?.message ?? err));
+  } finally {
+    clearInterval(pump);
+    for (const l of lobbies) l.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ [C128] Steelfront faction vote
+
+const VOTE_TEST = Object.freeze({ seconds: 6, resultSeconds: 0.3, seed: 'c128-vote', staleRound: 99 });
+
+/**
+ * [C128] The faction vote through the lobby (loopback): host (team A) + c1 (team A) + c2 (team B). The vote opens for all, a
+ * client sees only its own team's votes, a vote of an old round is ignored, c2's vote reaches the host and goes away when c2
+ * leaves (its slot is a bot), the last vote ends the vote at once, the result = voteResult of the same input and seed, it
+ * reaches the client, 'voteDone' follows the result screen, and the start carries the factions (same fingerprint on the client).
+ */
+async function testSteelfrontVote() {
+  const label = 'C128: faction vote through the lobby';
+  check(NET_QUANT.version >= 36, 'C128: protocol v36+ (lobby vote messages, start.factions)', `v${NET_QUANT.version}`);
+  if (!data.catalog || !data.steelfrontMap) { check(false, `${label} (catalog / steelfront1)`); return; }
+  const hub = new LoopbackHub({ latencyMs: FFA_TEST.lobbyLatencyMs, seed: 'c128' });
+  const pump = setInterval(() => hub.advance(FFA_TEST.pumpMs), FFA_TEST.pumpMs);
+  const lobbies = [];
+  const W = FFA_TEST.lobbyWaitMs;
+  try {
+    const B = { ...data.balance, steelfront: data.steelfront };
+    const rules = { ...voteRules(data.steelfront), seconds: VOTE_TEST.seconds, resultSeconds: VOTE_TEST.resultSeconds };
+    const host = await Lobby.host(hub.transport('host'), { name: 'Host', mode: 'steelfront', format: 'teams', sizes: [4, 4], bots: true });
+    lobbies.push(host);
+    const c1 = await Lobby.join(hub.transport('c1'), host.code, { name: 'C1' });
+    lobbies.push(c1);
+    const c2 = await Lobby.join(hub.transport('c2'), host.code, { name: 'C2' });
+    lobbies.push(c2);
+    c1.setReady(true); c2.setReady(true);
+    await waitFor(() => c2.mySlot > 0 && c1.mySlot > 0, W);
+    host.assignSlot(c2.selfId, NET_LOBBY.teamSlots + 1);   // c2 to team B
+    const seated = await waitFor(() => c2.mySlot === NET_LOBBY.teamSlots + 1 && c1.mySlot > 0 && c1.mySlot <= NET_LOBBY.teamSlots
+      && host.state.slots.every((s) => !s.peerId || (s.ready && s.linked)), W);
+    check(seated, 'C128: lobby 4 v 4 seated (host + c1 team A, c2 team B)');
+    if (!seated) return;
+    check(!!host.startVote({ rules, seed: VOTE_TEST.seed }).ok, 'C128: the host opens the vote (Steelfront, everybody ready)');
+    const opened = await waitFor(() => c1.state?.vote?.phase === VOTE_PHASE.VOTE && c2.state?.vote?.phase === VOTE_PHASE.VOTE, W);
+    check(opened && c1.voteView()?.factions.join() === rules.factions.join(), 'C128: the vote reaches every client (candidates from the data)');
+    check(!host.assignSlot(c1.selfId, 3) && (host.setOptions({ sizes: [1, 1] }), host.state.sizes.join() === '4,4'),
+      'C128: slots and options are locked while the vote runs');
+    // a vote of an old round is ignored
+    c1.channel.send('hello', { v: NET_QUANT.version, name: 'C1', vote: { round: VOTE_TEST.staleRound, faction: rules.factions[3] } }, host.selfId);
+    c2.vote(rules.factions[2]);
+    const c2In = await waitFor(() => host.votes.get(c2.selfId) === rules.factions[2], W);
+    await sleep(FFA_TEST.lobbyLatencyMs * 4);
+    check(c2In && !host.votes.has(c1.selfId), 'C128: a client\'s vote reaches the host; a vote of another round is ignored');
+    const c2Sees = await waitFor(() => c2.voteView()?.myVote === rules.factions[2], W);
+    const c1Team = c1.state.vote.team ?? [];
+    const c2Team = c2.state.vote.team ?? [];
+    check(c2Sees && c1Team.every((e) => e.slot <= NET_LOBBY.teamSlots) && c2Team.every((e) => e.slot > NET_LOBBY.teamSlots)
+      && !c1Team.some((e) => e.faction === rules.factions[2]),
+      'C128: each client sees only its own team\'s votes (c2\'s vote is not in team A\'s state)', JSON.stringify({ c1Team, c2Team }));
+    // c2 leaves during the vote: its vote goes, its slot is a bot at the count
+    c2.dispose();
+    lobbies.splice(lobbies.indexOf(c2), 1);
+    const gone = await waitFor(() => !host.votes.has(c2.selfId) && !host.state.slots.some((s) => s.peerId === c2.selfId), W);
+    check(gone, 'C128: a player who leaves during the vote loses its vote (slot free = bot)');
+    const done = new Promise((resolve) => { const off = host.on('voteDone', (r) => { off(); resolve(r); }); });
+    host.vote(rules.factions[1]);
+    const early = performance.now();
+    c1.vote(rules.factions[0]);
+    const result = await waitFor(() => host.state.vote?.phase === VOTE_PHASE.RESULT, W);
+    check(result && performance.now() - early < VOTE_TEST.seconds * 1000 / 2, 'C128: the last human vote ends the vote at once');
+    const want = voteResult([{ votes: [rules.factions[1], rules.factions[0]], bots: 2 }, { votes: [], bots: 4 }], rules, VOTE_TEST.seed);
+    const got = host.state.vote?.result?.factions ?? [];
+    check(got.join() === want.factions.join() && host.voteFull?.teams[1].votes.length === 4,
+      'C128: the result = voteResult(humans in slot order, bots in the free slots, the match seed)', `${got} vs ${want.factions}`);
+    const c1Result = await waitFor(() => c1.state?.vote?.result?.factions?.join() === got.join(), W);
+    check(c1Result && Array.isArray(c1.voteView()?.counts), 'C128: the result reaches the client (+ its team\'s counts)');
+    // [C128 round 3] the host's Start button reads voteOutcome (start inside the click); clients have none
+    check(host.voteOutcome()?.factions.join() === got.join() && host.voteOutcome()?.seed === VOTE_TEST.seed && c1.voteOutcome() === null,
+      'C128: the host has the result to start with in its click (voteOutcome); a client has none');
+    // 'voteDone' = the fallback: result screen + STEELFRONT_VOTE.startFallbackSeconds without a click
+    const r = await Promise.race([done, sleep(W).then(() => null)]);
+    check(!!r && r.factions.join() === got.join() && r.seed === VOTE_TEST.seed, 'C128: voteDone after the result screen (factions + seed)');
+    if (!r) return;
+    const startOf = new Promise((resolve) => { const off = c1.on('start', (p) => { off(); resolve(p); }); });
+    const res = host.start({ balance: withFactions(B, r.factions), arenaData: data.steelfrontMap, catalog: data.catalog, seed: r.seed,
+      factions: r.factions, afterVote: true });
+    check(!res.error && host.state.vote === null, 'C128: the host starts after the vote (vote cleared)', res.error ?? '');
+    const p = res.error ? null : await Promise.race([startOf, sleep(W).then(() => null)]);
+    const cb = p?.factions ? startBalance(withFactions(B, p.factions), data.catalog, p) : null;
+    check(!!p && p.factions?.join() === r.factions.join() && p.seed === VOTE_TEST.seed && !!cb
+      && dataFingerprint(cb, data.steelfrontMap) === p.dataHash && !!matchFromStart(cb, p),
+      'C128: the start carries the factions; the client builds the same balance (fingerprint) and match');
+    // a vote can be cancelled (back to the lobby, slots unlocked)
+    host.reopen();
+    host.startVote({ rules, seed: 'c128-cancel' });
+    const reopened = host.state.vote?.phase === VOTE_PHASE.VOTE;
+    host.cancelVote();
+    const cancelled = await waitFor(() => c1.state?.vote === null && c1.voteView() === null, W);
+    check(reopened && cancelled && host.state.vote === null, 'C128: the host can cancel a vote (clients back in the lobby)');
+  } catch (err) {
+    check(false, label, String(err?.message ?? err));
+    console.error(err);
   } finally {
     clearInterval(pump);
     for (const l of lobbies) l.dispose();
@@ -1605,13 +1716,327 @@ const C113_NET_POOL = Object.freeze({ k: 5, x: 7.5, z: -3.25, r: 5, t: 6.5, dur:
 const C113_NET_FLYER = Object.freeze({ k: 2, x: 3.5, y: 9.25, z: -20.75, hp: 15, maxHp: 30 });
 
 /**
+ * [C123] protocol v30: the Steelfront section (structure HP / alive, tower target / barrel, exposed cores, money per mech)
+ * and the structure events (SF_HIT carries the HP left as u32 - thousands do not fit i16 x eventPosScale) round trip;
+ * the lobby plan puts every mech on its team's start kit.
+ */
+function testSteelfrontCodec() {
+  check(NET_QUANT.version >= 30, 'C123: protocol v30+ (Steelfront section)', `v${NET_QUANT.version}`);
+  const B = { ...data.balance, steelfront: data.steelfront };
+  const slots = [];
+  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: i === 1 ? 'h' : null, name: i === 1 ? 'H' : '', ready: true });
+  const plan = planMatch(B, data.steelfrontArena, { mode: 'steelfront', difficulty: 'medium', sizes: [4, 4], slots }, 'h',
+    { catalog: data.catalog });
+  if (!plan.ok) { check(false, 'C123: steelfront plan', plan.error); return; }
+  check(plan.match.steelfront === true && plan.match.mechs.length === 8
+    && (!data.catalog || plan.match.mechs.every((e) => e.mech === `crew_sf_kit_${e.team}`)),
+  'C123: a 4 v 4 Steelfront plan, everybody on the start kit (with the catalog)');
+  const make = () => new ArenaSim({ balance: plan.balance, arena: data.steelfrontArena, match: plan.match, rules: ARENA_RULES, seed: 'sf-codec' });
+  const host = make();
+  const mirror = make();
+  const S = host.steelfront;
+  const k = host.mechs.findIndex((m) => m.team === 0);
+  const hist = new EventHistory();
+  host.step();
+  const tower = S.list.findIndex((s) => s.team === 1 && s.kind === 0);
+  const core = S.list.findIndex((s) => s.team === 1 && s.kind === 2);
+  const gen = S.list.findIndex((s) => s.team === 1 && s.kind === 1 && s.lane === S.list[tower].lane);
+  host.events.clear();
+  hitStructure(host, gen, 1e9, k, 0, 3, 0);
+  hitStructure(host, core, 1234, k, 0, 3, 0);
+  hitStructure(host, tower, 1e9, k, 0, 3, 0);
+  hist.record(host);
+  const client = { mechIndex: k, ackCmdTick: 0, ackEventTick: 0, echoStamp: 0, holdMs: 0 };
+  const v = encodeSnapshot(createPacketWriter(), host, client, host.mechs.map(() => CONTROL.AI), hist, 1, false);
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.steelfront.present;
+  const errs = [];
+  if (!ok) errs.push('no steelfront section');
+  else {
+    mirrorSteelfront(mirror, snap.steelfront);
+    const M = mirror.steelfront;
+    S.list.forEach((s, i) => { if (M.list[i].alive !== s.alive || M.list[i].hp !== Math.ceil(s.hp)) errs.push(`structure ${s.id}`); });
+    if (M.exposed[1] !== 1 || M.exposed[0] !== 0) errs.push('exposed mask');
+    S.money.forEach((m, i) => { if (M.money[i] !== m) errs.push(`money ${i}`); });
+    const evs = snap.events.slice(0, snap.eventCount);
+    const coreHit = evs.find((e) => e.type === EV.SF_HIT && e.a === core);
+    if (!coreHit || coreHit.u !== Math.floor(S.list[core].hp)) errs.push(`SF_HIT u ${coreHit?.u} (want ${Math.floor(S.list[core].hp)})`);
+    if (evs.filter((e) => e.type === EV.SF_DESTROYED).length !== 2) errs.push('SF_DESTROYED x2');
+    if (!evs.some((e) => e.type === EV.SF_CORE_EXPOSED && e.a === 1)) errs.push('SF_CORE_EXPOSED');
+    if (!evs.some((e) => e.type === EV.MONEY && e.a === k)) errs.push('MONEY');
+  }
+  check(errs.length === 0, 'C123: Steelfront section + structure / money events round trip', errs.slice(0, 4).join(', ') || `${v?.byteLength} B`);
+}
+
+/**
+ * [C124] protocol v31: the wave units of the Steelfront section (pool index, alive, x / z, hull / turret yaw, HP, the wave
+ * timer and count) and the VEHICLE_* events round trip; mirrorVehicles puts them on the client's pool.
+ */
+function testSteelfrontVehicles() {
+  check(NET_QUANT.version >= 31, 'C124: protocol v31+ (Steelfront wave units)', `v${NET_QUANT.version}`);
+  const B = { ...data.balance, steelfront: { ...data.steelfront, waves: { ...data.steelfront.waves, firstDelay: 0.5 } } };
+  const slots = [];
+  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: i === 1 ? 'h' : null, name: i === 1 ? 'H' : '', ready: true });
+  const plan = planMatch(B, data.steelfrontArena, { mode: 'steelfront', difficulty: 'medium', sizes: [4, 4], slots }, 'h',
+    { catalog: data.catalog });
+  if (!plan.ok) { check(false, 'C124: steelfront plan', plan.error); return; }
+  const make = () => new ArenaSim({ balance: plan.balance, arena: data.steelfrontArena, match: plan.match, rules: ARENA_RULES, seed: 'sf-veh' });
+  const host = make();
+  const mirror = make();
+  const hist = new EventHistory();
+  // until at least 6 units stand on the map (a few per lane)
+  for (let i = 0; i < host.hz * 20 && host.vehicles.list.filter((u) => u.alive).length < 6; i++) host.step();
+  const alive = host.vehicles.list.filter((u) => u.alive);
+  hist.clear();   // only this tick's events (the older ones may be trimmed by the history's limits)
+  host.events.clear();
+  if (alive.length > 1) damageVehicle(host, alive[1], 0, 1e9, -1, 0, alive[1].x, alive[1].y, alive[1].z);
+  if (alive.length > 0) damageVehicle(host, alive[0], 0, 37, -1, 0, alive[0].x, alive[0].y, alive[0].z);
+  hist.record(host);
+  const k = host.mechs.findIndex((m) => m.team === 0);
+  const client = { mechIndex: k, ackCmdTick: 0, ackEventTick: 0, echoStamp: 0, holdMs: 0 };
+  const v = encodeSnapshot(createPacketWriter(), host, client, host.mechs.map(() => CONTROL.AI), hist, 1, false);
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.steelfront.present && snap.steelfront.veh.present;
+  const errs = [];
+  if (alive.length < 2) errs.push(`only ${alive.length} units after 20 s`);
+  if (!ok) errs.push('no vehicle section');
+  else {
+    mirrorVehicles(mirror, null, snap.steelfront.veh, 1);
+    const posTol = 1 / NET_QUANT.sfVehPosScale;
+    const yawTol = (2 * Math.PI) / 256;
+    host.vehicles.list.forEach((h, i) => {
+      const m = mirror.vehicles.list[i];
+      const shown = h.alive || h.deathTick >= 0;
+      if (!shown) { if (m.alive) errs.push(`unit ${i} alive on the mirror`); return; }
+      if (m.alive !== h.alive) errs.push(`unit ${i} alive`);
+      if (!h.alive) return;
+      if (Math.abs(m.x - h.x) > posTol || Math.abs(m.z - h.z) > posTol) errs.push(`unit ${i} pos`);
+      if (Math.abs(angleDiff(m.yaw, h.yaw)) > yawTol || Math.abs(angleDiff(m.turretYaw, h.turretYaw)) > yawTol) errs.push(`unit ${i} yaw`);
+      if (m.hp !== Math.ceil(h.hp)) errs.push(`unit ${i} hp ${m.hp} (want ${Math.ceil(h.hp)})`);
+    });
+    const W = mirror.vehicles.waves, HW = host.vehicles.waves;
+    if (W.count !== HW.count || Math.abs(W.timer - HW.timer) > 1 / NET_QUANT.sfWaveTimerScale) errs.push(`wave ${W.count} / ${W.timer}`);
+    const evs = snap.events.slice(0, snap.eventCount);
+    for (const type of [EV.VEHICLE_HIT, EV.VEHICLE_DESTROYED]) {
+      if (!evs.some((e) => e.type === type)) errs.push(`event ${type}`);
+    }
+  }
+  check(errs.length === 0, 'C124: Steelfront wave units (pose, HP, alive, wave timer) + VEHICLE events round trip',
+    errs.slice(0, 4).join(', ') || `${v?.byteLength} B, ${alive.length} units`);
+}
+
+/**
+ * [C125] protocol v38: a Steelfront match with a jungle (steelfront1 + balance.steelfrontMonsters) sends its monsters in
+ * the Defense section (counters = sim.jungle.tally) and its places in the Steelfront section; a boss kill's events
+ * (SF_BOSS_KILLED, MONEY team / last hit) round trip; mirrorJungle / NetMirror's typeScale give the client the places and
+ * the boss's size. A Steelfront map without jungle places writes one u8 0 (no Defense section).
+ */
+function testSteelfrontJungle() {
+  check(NET_QUANT.version >= 38, 'C125: protocol v38+ (Steelfront jungle)', `v${NET_QUANT.version}`);
+  if (!data.steelfrontMap) { check(false, 'C125: steelfront1 for the jungle test'); return; }
+  const B = { ...data.balance, steelfront: { ...data.steelfront, waves: { ...data.steelfront.waves, firstDelay: 1e6 } },
+    steelfrontMonsters: { defense: data.defense, hunter: data.hunter } };
+  const slots = [];
+  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: i === 1 ? 'h' : null, name: i === 1 ? 'H' : '', ready: true });
+  const plan = planMatch(B, data.steelfrontMap, { mode: 'steelfront', difficulty: 'medium', sizes: [4, 4], slots }, 'h',
+    { catalog: data.catalog });
+  if (!plan.ok) { check(false, 'C125: steelfront plan', plan.error); return; }
+  check(!!plan.balance.steelfrontMonsters, 'C125: the plan\'s balance keeps the monster data (clients build the same jungle)');
+  const make = () => new ArenaSim({ balance: plan.balance, arena: data.steelfrontMap, match: plan.match, rules: ARENA_RULES, seed: 'sf-jungle' });
+  const host = make();
+  const mirror = make();
+  if (!host.jungle || !mirror.jungle) { check(false, 'C125: sim.jungle on both sides'); return; }
+  const k = host.jungle.camps.findIndex((e) => e.kind === JUNGLE_KIND.BOSS);
+  const killer = host.mechs.findIndex((m) => m.team === 1);
+  const hist = new EventHistory();
+  host.step();
+  host.events.clear();
+  const boss = placeMonster(host, k, 0);
+  damageMonster(host, boss.slot, boss.hp + 1e9, killer, boss.x, boss.height * 0.5, boss.z);
+  host.step();
+  hist.record(host);
+  const client = { mechIndex: killer, ackCmdTick: 0, ackEventTick: 0, echoStamp: 0, holdMs: 0 };
+  const v = encodeSnapshot(createPacketWriter(), host, client, host.mechs.map(() => CONTROL.AI), hist, 1, false);
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap);
+  const errs = [];
+  if (!ok || !snap.defense.present || !snap.steelfront.present) errs.push('no Defense / Steelfront section');
+  else {
+    const pool = host.monsters.list;
+    pool.forEach((m, i) => { if (snap.defense.monsters[i].active !== m.active || (m.active && snap.defense.monsters[i].id !== m.id)) errs.push(`monster ${i}`); });
+    if (snap.defense.hunt !== host.jungle.hunt) errs.push('hunt records');
+    const J = snap.steelfront.jungle;
+    if (J.count !== host.jungle.camps.length) errs.push(`places ${J.count}`);
+    if (J.alive[k] !== 0 || Math.abs(J.timer[k] - host.jungle.timer[k]) > 0.1) errs.push(`den ${k}: ${J.alive[k]} alive, ${J.timer[k]} s`);
+    const evs = snap.events.slice(0, snap.eventCount);
+    const dead = evs.find((e) => e.type === EV.SF_BOSS_KILLED && e.a === k);
+    if (!dead || dead.d !== killer || dead.b !== host.mechs[killer].team || dead.c !== host.jungle.camps[k].respawn) errs.push('SF_BOSS_KILLED');
+    if (!evs.some((e) => e.type === EV.MONEY && e.a === killer && e.d === k)) errs.push('MONEY (boss)');
+    mirrorJungle(mirror, J);
+    if (mirror.jungle.up[k] !== 0 || Math.abs(mirror.jungle.timer[k] - J.timer[k]) > 1e-6) errs.push('mirrorJungle');
+  }
+  check(errs.length === 0, 'C125: jungle monsters + places + boss kill events round trip', errs.slice(0, 4).join(', ') || `${v?.byteLength} B`);
+  // the client's size of a boss type = the host's (NetMirror reads world.defense.typeScale; no wire bytes)
+  const other = host.jungle.camps.find((e) => e.kind === JUNGLE_KIND.BOSS && e.index !== k);
+  const hb = placeMonster(host, other.index, 0);
+  check(!!hb && Math.abs(mirror.world.defense.typeScale[hb.type] - hb.scale) < 1e-9 && hb.scale !== 1,
+    'C125: the boss scale comes from the data on both sides (world.defense.typeScale)', hb ? `scale ${hb.scale.toFixed(3)}` : 'no boss');
+  // a Steelfront map without jungle places: no Defense section
+  const plan2 = planMatch(B, data.steelfrontArena, { mode: 'steelfront', difficulty: 'medium', sizes: [4, 4], slots }, 'h',
+    { catalog: data.catalog });
+  if (!plan2.ok) { check(false, 'C125: steelfront_test plan', plan2.error); return; }
+  const plain = new ArenaSim({ balance: plan2.balance, arena: data.steelfrontArena, match: plan2.match, rules: ARENA_RULES, seed: 'sf-jungle' });
+  const v2 = encodeSnapshot(createPacketWriter(), plain, client, plain.mechs.map(() => CONTROL.AI), new EventHistory(), 1, false);
+  const snap2 = createSnapshot();
+  const r2 = new PacketReader();
+  check(plain.jungle === null && !!v2 && r2.attach(v2.slice().buffer) && decodeSnapshot(r2, snap2) && !snap2.defense.present
+    && snap2.steelfront.present && !snap2.steelfront.jungle.present, 'C125: no jungle places (steelfront_test): no jungle, no Defense section');
+}
+
+/**
+ * [C126] protocol v33: a purchase on the client (command shopSlot / shopItem) -> the host buys (EV.SF_SHOP) or refuses
+ * (EV.SF_SHOP_DENIED with the reason) -> the snapshot brings the zone owners, loadouts, inventory and money back and
+ * mirrorShop rebuilds the mech on the client (steelfront1: the mode's map has the assembly zones).
+ */
+function testSteelfrontShop() {
+  check(NET_QUANT.version >= 33, 'C126: protocol v33+ (Steelfront assembly)', `v${NET_QUANT.version}`);
+  if (!data.catalog || !data.steelfrontMap) { check(false, 'C126: catalog / steelfront1 for the assembly test'); return; }
+  const B = { ...data.balance, steelfront: { ...data.steelfront, waves: { ...data.steelfront.waves, firstDelay: 1e6 } } };
+  const slots = [];
+  for (let i = 1; i <= NET_LOBBY.slots; i++) slots.push({ slot: i, peerId: i === 1 ? 'h' : null, name: i === 1 ? 'H' : '', ready: true });
+  const plan = planMatch(B, data.steelfrontMap, { mode: 'steelfront', difficulty: 'medium', sizes: [4, 4], slots }, 'h',
+    { catalog: data.catalog });
+  if (!plan.ok) { check(false, 'C126: steelfront plan', plan.error); return; }
+  const make = () => new ArenaSim({ balance: plan.balance, arena: data.steelfrontMap, match: plan.match, rules: ARENA_RULES, seed: 'sf-shop' });
+  const host = make();
+  const mirror = make();
+  const errs = [];
+  if (!host.shop || !mirror.shop) { check(false, 'C126: the plan\'s balance carries the assembly offer (sim.shop on both sides)'); return; }
+  const k = host.mechs.findIndex((m) => m.team === 1);   // a client's mech (not mech 0)
+  // alive and off the lift (a purchase while arriving is refused as DEAD)
+  for (let i = 0; i < host.hz * 60 && !(host.mechs[k].alive && !(host.mechs[k].arriving > 0)); i++) host.step();
+  const m = host.mechs[k];
+  const items = host.shop.teams[m.team].items;
+  const arm = items.findIndex((it) => it.section === 'arm' && it.tier === 1 && it.ranged);
+  // the client's command packet with the purchase (a codec round trip), copied into the host's command of mech k
+  const send = (slot, item) => {
+    const hist = new CommandHistory(NET_SESSION.cmdHistoryTicks);
+    const c = hist.slot(1);
+    c.tick = 1; c.shopSlot = slot + 1; c.shopItem = item;
+    const v = encodeCommands(createPacketWriter(), { round: 1, ackSnapTick: 0, ackEventTick: 0, stamp: 1 }, hist, 1, 1);
+    const pkt = createCommandPacket();
+    const r = new PacketReader();
+    if (!r.attach(v.slice().buffer) || !decodeCommands(r, pkt)) { errs.push('command decode'); return null; }
+    copyCommand(pkt.cmds[0], host.commands[k]);
+    host.events.clear();
+    host.step();
+    host.commands[k].shopSlot = 0;
+    const evs = [];
+    for (let i = 0; i < host.events.count; i++) evs.push({ ...host.events.list[i] });
+    return evs;
+  };
+  // refused: not in a zone (the reason travels as the event's b)
+  const out = send(2, arm) ?? [];
+  const denied = out.find((e) => e.type === EV.SF_SHOP_DENIED && e.a === k);
+  if (!denied || denied.b !== 1) errs.push(`refusal outside a zone (b ${denied?.b})`);
+  // into a zone of its team, then buy
+  const z = host.shop.zones.findIndex((q) => q.team === m.team);
+  m.x = m.prevX = host.shop.zones[z].x; m.z = m.prevZ = host.shop.zones[z].z;
+  host.step();
+  host.steelfront.money[k] = 5000;
+  const hist = new EventHistory();
+  const got = send(2, arm) ?? [];
+  hist.record(host);
+  if (!got.some((e) => e.type === EV.SF_SHOP && e.a === k && e.d === arm)) errs.push('SF_SHOP on the host');
+  // [round 3] the mounting travels in every snapshot: slot, item, time left -> the mirror's fitSlot / fitItem / fitTicks
+  const snapOf = () => {
+    const cl = { mechIndex: k, ackCmdTick: 0, ackEventTick: 0, echoStamp: 0, holdMs: 0 };
+    const bytes = encodeSnapshot(createPacketWriter(), host, cl, host.mechs.map(() => CONTROL.AI), new EventHistory(), 1, false);
+    const s = createSnapshot();
+    const rd = new PacketReader();
+    return bytes && rd.attach(bytes.slice().buffer) && decodeSnapshot(rd, s) ? { s, size: bytes.byteLength } : null;
+  };
+  const fitSnap = snapOf();
+  const F = fitSnap?.s.steelfront.shop;
+  const swap = data.steelfront.assembly.swapSeconds;
+  if (!F || F.fitCount !== 1 || F.fitMech[0] !== k || F.fitSlot[0] !== 2 || F.fitItem[0] !== arm
+    || Math.abs(F.fitLeft[0] - swap) > 1 / NET_FIT_TIME_SCALE + 1 / host.hz) errs.push(`mounting in the snapshot (${F?.fitCount}, ${F?.fitLeft[0]})`);
+  else {
+    const fm = make();
+    mirrorShop(fm, F, k);
+    if (fm.shop.fitSlot[k] !== 2 || fm.shop.fitItem[k] !== arm || !(fm.shop.fitTicks[k] > 0)) errs.push('mounting on the mirror');
+  }
+  // the mounting, then the snapshot right after it (the loadouts travel for STEELFRONT_NET.windowSeconds after a change)
+  for (let i = 0; i < Math.ceil(host.hz * data.steelfront.assembly.swapSeconds) + 2; i++) host.step();
+  if (host.shop.loadout[k * 4 + 2] !== arm) errs.push('the arm is not mounted on the host');
+  const client = { mechIndex: k, ackCmdTick: 0, ackEventTick: 0, echoStamp: 0, holdMs: 0 };
+  const v = encodeSnapshot(createPacketWriter(), host, client, host.mechs.map(() => CONTROL.AI), hist, 1, false);
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const ok = !!v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap) && snap.steelfront.shop.present;
+  if (!ok) errs.push('no assembly part in the snapshot');
+  else {
+    mirrorSteelfront(mirror, snap.steelfront);
+    const own = mirrorShop(mirror, snap.steelfront.shop, k);
+    if (!own) errs.push('mirrorShop: the own mech did not change');
+    if (mirror.shop.owner[z] !== k) errs.push('zone owner');
+    if (mirror.shop.loadout[k * 4 + 2] !== arm) errs.push('loadout');
+    if (mirror.steelfront.money[k] !== host.steelfront.money[k]) errs.push('money');
+    const hw = host.mechs[k].def.mounts.map((mt) => mt.weapon?.id).join();
+    const mw = mirror.mechs[k].def.mounts.map((mt) => mt.weapon?.id).join();
+    if (hw !== mw) errs.push(`mirror weapons ${mw} (host ${hw})`);
+    if (mirror.reinforce && mirror.reinforce.defs[k][0] !== mirror.mechs[k].def) errs.push('respawn choice on the mirror');
+  }
+  check(errs.length === 0, 'C126: purchase client -> host -> snapshot -> mirror (and a refusal with its reason)',
+    errs.slice(0, 4).join(', ') || `${v?.byteLength} B`);
+  // [round 3] outside the window a snapshot carries no loadouts (smaller); a late joiner (a fresh mirror) gets every loadout
+  // from the next periodic snapshot
+  const errs2 = [];
+  let quiet = null;
+  for (let i = 0; i < host.hz * 10 && !quiet; i++) {
+    host.step();
+    if (!shopDue(host)) quiet = snapOf();
+  }
+  let periodic = null;
+  for (let i = 0; i < host.hz * 10 && !periodic; i++) {
+    host.step();
+    if (shopDue(host)) periodic = snapOf();
+  }
+  if (!quiet || quiet.s.steelfront.shop.loadouts) errs2.push(`quiet snapshot carries loadouts (${quiet ? 'yes' : 'none found'})`);
+  if (!periodic || !periodic.s.steelfront.shop.loadouts) errs2.push('no periodic snapshot with the loadouts');
+  else {
+    if (quiet && !(quiet.size < periodic.size)) errs2.push(`size quiet ${quiet.size} B >= periodic ${periodic.size} B`);
+    const late = make();
+    mirrorSteelfront(late, periodic.s.steelfront);
+    mirrorShop(late, periodic.s.steelfront.shop, k);
+    host.mechs.forEach((hm, i) => {
+      const a = hm.def.mounts.map((mt) => mt.weapon?.id).join();
+      const b = late.mechs[i].def.mounts.map((mt) => mt.weapon?.id).join();
+      if (a !== b) errs2.push(`late joiner mech ${i}: ${b} (host ${a})`);
+    });
+    for (let i = 0; i < host.shop.loadout.length; i++) if (late.shop.loadout[i] !== host.shop.loadout[i]) { errs2.push('late joiner loadouts'); break; }
+  }
+  // a refusal for money travels with its reason too (event b)
+  host.steelfront.money[k] = 0;
+  const dearT3 = items.findIndex((it) => it.section === 'arm' && it.tier === 3);
+  const poor = send(3, dearT3) ?? [];
+  const deny = poor.find((e) => e.type === EV.SF_SHOP_DENIED && e.a === k);
+  if (!deny || deny.b !== 3) errs2.push(`money refusal (b ${deny?.b})`);
+  check(errs2.length === 0, 'C126: a quiet snapshot has no loadouts, a late joiner gets them from the periodic one; a money refusal',
+    errs2.slice(0, 4).join(', ') || `quiet ${quiet?.size} B, periodic ${periodic?.size} B`);
+}
+
+/**
  * [C113] protocol v28: the FX part of a hunter snapshot (FX_ON = signatures in use) - per mech statuses (slow share and time,
  * shield lock, blind / ink / sway strength and time), zones (pool slot, kind, place, radius, time left / long, a flying
  * kind's start) and flyers (pool slot, place, HP share, target) round trip; off = not a byte more (the Hunter / Defense
  * snapshot sizes stay); on with nothing in it = one status byte per mech + two count bytes.
  */
 function testRangedCodec() {
-  check(NET_QUANT.version === 28, 'C113: protocol v28 (ranged signatures: FX part)', `v${NET_QUANT.version}`);
+  check(NET_QUANT.version >= 28, 'C113: protocol v28+ (ranged signatures: FX part; C121 v29)', `v${NET_QUANT.version}`);
   const H = data.hunter;
   const B = { ...data.balance, defense: { ...H, waves: { ...H.waves, firstBreak: NET_DEBUG.testDefenseFastStart } } };
   const lobby = { ...coopLobbyOf(2, { 2: 'c1' }), mode: 'hunter' };
@@ -1638,6 +2063,7 @@ function testRangedCodec() {
     return ok ? { d: snap.defense, bytes } : null;
   };
   const sOn = wd.sigOn;
+  wd.sigOn = false;   // [2026-12-16] the "off" case forced: data/hunter.json now has five types' signatures enabled
   const a = roundTrip();
   if (!a) errs.push('no defense section');
   else {
@@ -1695,9 +2121,10 @@ function testRangedCodec() {
     }
     zl.active = false; zp.active = false; fl.active = false; fx.zoneCount = 0; fx.flyerCount = 0;
     o.slowT = 0; o.slowMul = 1; o.lockT = 0; o.blind = 0; o.blindT = 0; o.ink = 0; o.inkT = 0; o.sway = 0; o.swayT = 0;
-    wd.sigOn = sOn;
+    wd.sigOn = false;   // [2026-12-16] "off again" forced too (the data may enable signatures); restored below
     const e = roundTrip();
     if (!e || e.d.fx || e.bytes !== size0) errs.push(`off again: ${e ? e.bytes : '-'} B vs ${size0}`);
+    wd.sigOn = sOn;
   }
   check(errs.length === 0, 'C113: FX part round trip (statuses, zones, flyers); off = the snapshot size as before, empty = mechs + 2 B',
     errs.join(', ') || `off ${size0} B, empty FX ${size1} B`);
@@ -2893,6 +3320,9 @@ async function runOffline() {
   data.hunter = await load('../data/hunter.json');                // [C105] Monster Hunter
   data.hunterArena = await load('../data/arenas/hunter_test.json');
   data.d7 = (await loadDistrict7()).arena;   // [C27] spawn zones
+  data.steelfront = await load('../data/steelfront.json');                 // [C123] Steelfront
+  data.steelfrontArena = await load('../data/arenas/steelfront_test.json');
+  data.steelfrontMap = await load('../data/arenas/steelfront1.json');   // [C126] the mode's map: assembly zones
   // [C29a] every map of the network modes with a map choice (data/arenas/<id>.json)
   const mapIds = [...new Set(['duel', 'ffa'].flatMap((mode) => modeArenas(data.balance, mode)))];
   data.arenas = {};
@@ -2911,12 +3341,17 @@ async function runOffline() {
     testPinCodec,      // [C109]
     testSigCodec,      // [C112]
     testRangedCodec,   // [C113]
+    testSteelfrontCodec,   // [C123]
+    testSteelfrontVehicles,   // [C124]
+    testSteelfrontShop,   // [C126]
+    testSteelfrontJungle,   // [C125]
     testHunterRandom,  // [C115]
     testLoopback, testBigMatch, testTeamMatch, testFfaMatch, testDefenseMatch, testLobbyRooms, testLobbyFull, testArmRaise, testMagazineRefill, testService, testBuild, testUpgrades, testReady, testLinkOutage, testLinkProbe,
     testZoneLimits, testZoneMatch,   // [C27]
     testMapStart, testMapMatch, testMapRandom, testMapLimits, testMapLobby,   // [C29a]
     testPilots, testPilotLobby,   // [C16]
     testRoundSeed, testDifficultyRow, testLobbyAfterMatch,   // [C45]
+    testSteelfrontVote,   // [C128]
     testForbidden];
   for (const step of steps) {
     try { await step(); } catch (e) { check(false, step.name, `${e?.message ?? e}`); console.error(e); }

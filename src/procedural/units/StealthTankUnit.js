@@ -3,7 +3,7 @@
 // hull to style.unit.cloak.minOpacity, hides glow / emblem / shadow (kit); setStatus('cloaked') = blue lamp.
 // Shape by style.silhouette (never by faction name): rounded / angular = tracked, round / faceted = hover.
 // Sockets: muzzle, turret, aim, cargo, smoke (+ exhaust_1/2 on hovers). Model units ≈ 6 long, 2.6–3.0 wide, ≈ 1.9 high.
-// Registered as 'stealthTank'. No per-frame code of its own.
+// Registered as 'tankStealth'. No per-frame code of its own.
 import { UnitBuilder, ProcUnit, createUnitCache, registerProcUnit } from './UnitKit.js';
 import { hull, tracks, hover, turret, weapon, exhaust, statusLamp, prism } from './UnitModules.js';
 import { skirtTeamRim, teamDeck } from './LightPlasmaTankUnit.js';   // shared team helpers (skirt rim, deck marks)
@@ -89,8 +89,8 @@ const CACHE = createUnitCache(build);
 export class StealthTankUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: THREE.ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'stealthTank', name: 'StealthTankUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'tankStealth', name: 'StealthTankUnit' });
   }
 }
 
-registerProcUnit('stealthTank', (race, teamColor, opts) => new StealthTankUnit({ race, teamColor, ...opts }));
+registerProcUnit('tankStealth', (race, teamColor, opts) => new StealthTankUnit({ race, teamColor, ...opts }));

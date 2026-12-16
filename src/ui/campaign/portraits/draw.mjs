@@ -711,7 +711,7 @@ const CHARACTERS = {
     chinW: 7.5, chin: 99, eyeOpen: 0.8, browIn: 2, browTh: 2.8, mouth: 'grim', scars: [[-6, 9, 6, 5]], age: 0.35, broad: 1.08, neckW: 11, marks: ['cleft'] },
   mercuryCommander: { race: 'mercury', skin: '#efcfb4', faceW: 20.5, jawW: 15.5, iris: '#3e7fa8', hair: 'undercut', hc: '#e4e0d4', browC: '#a89e8a', outfit: 'armor', emblem: 'star', steel: '#5a5a62', webbing: true,
     eyeTilt: 0.6, browIn: 1, mouth: 'grim', marks: ['burn'] },
-  // Venus (Z)
+  // Venus
   selene: { race: 'venus', female: true, skin: '#e6bfa0', iris: '#7a5a2a', hair: 'bun', hc: '#9c9ca0', streak: '#e2e2e6', browC: '#7a7a80', outfit: 'venus', wideCollar: true,
     chin: 98.5, eyeOpen: 1.05, browIn: -0.2, mouth: 'soft', age: 0.5, gear: ['goggles'], gogY: 31, look: -0.3 },
   daren: { race: 'venus', skin: '#a9744f', iris: '#3a2a1a', hair: 'shaved', hc: '#1a1a1e', outfit: 'armor', steel: '#6e655a', emblem: 'ring', faceW: 22.5, jawW: 19, chinW: 8,
@@ -720,7 +720,7 @@ const CHARACTERS = {
     jawW: 17, eyeOpen: 0.85, browIn: 1, browTh: 2.4, age: 0.5, capShade: true, gear: ['helmetOpen'] },
   venusObserver: { race: 'venus', female: true, skin: '#c69a78', iris: '#4a7a6a', hair: 'asymBob', hc: '#2a2226', streak: '#b84dff', outfit: 'venus', open: true, bust: 1.15, shY: 119, tee: '#2a2236', faceW: 19, chin: 96,
     eyeOpen: 1.1, browIn: 0.2, mouth: 'flat', gear: ['hudVisor'], earring: true },
-  // Earth (X)
+  // Earth
   reyes: { race: 'earth', skin: '#8a5a3c', iris: '#2a1e14', hair: 'cropGrey', hc: '#2a2624', temples: '#9a968e', outfit: 'officer', rank: 'chevron', ribbons: 5, beard: 'mustache',
     beardC: '#4a4440', faceW: 22, jawW: 18, chinW: 7.5, eyeOpen: 0.75, heavyLid: true, bags: true, browIn: 0.2, browOut: 0.9, mouth: 'flat', age: 0.55, capShade: true,
     gear: ['peakedCap'] },
@@ -740,7 +740,7 @@ const CHARACTERS = {
     browOut: 0.8, mouth: 'frown', age: 0.5, marks: ['dirt'], faceW: 19 },
   artilleryOfficer: { race: 'earth', skin: '#f0c8a8', iris: '#4a7ab0', hair: 'crew', hc: '#c8a868', browC: '#9a7a48', outfit: 'officer', rank: 'chevron', faceW: 22.5, jawW: 19,
     chinW: 8, mouth: 'flat', browIn: 1, broad: 1.1, gear: ['earmuffs'] },
-  // Mars (Y): native clans and the colonial administration
+  // Mars: native clans and the colonial administration
   kaja: { race: 'mars', female: true, skin: '#6b4429', iris: '#3a2a14', hair: 'braid', hc: '#141216', outfit: 'cloak', hood: '#5e4a3c', hoodTrim: '#ff9a6b',
     scars: [[14, 6, 9, 18]], marks: ['tattoo', 'dust'], scrap: true, mouth: 'grim', eyeOpen: 0.8, browIn: 1.6, browTh: 1.9, faceW: 20, jawW: 14.5 },
   arin: { race: 'mars', skin: '#8a5a3c', iris: '#4a3020', hair: 'messy', hc: '#4a3426', beard: 'beardShort', beardC: '#3a2a1e', outfit: 'cloak', scarfC: '#4a6a4a', scrap: true,

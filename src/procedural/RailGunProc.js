@@ -1,5 +1,5 @@
-// Steel Men – procedural rail gun (roadmap 18, defence buildings; `buildable: false`). Drop-in alternative to
-// models/3DStructures{race}/RailGun{race}_Anim.glb (the GLB is a placeholder box ±10 × ±10, 14.4 high):
+// Steel Men – procedural rail gun (roadmap 18, defence buildings; `buildable: false`). Replaced the old
+// concept rail gun GLB (removed; it was a placeholder box ±10 × ±10, 14.4 high):
 //   • same kit as PointDefenseProc (plinth, tower, turret head, barrel node, sensor, style vent) with ONE long rail pair
 //     lying on the head (slightly raised, RAIL_PITCH), coil frames / rings along it, capacitor banks on the back of the head
 //   • the coils glow like a capacitor: dark after a shot (fire() → charge 0), refilling at DEFENSE_ANIM.chargeRate
@@ -16,7 +16,7 @@ import { createSharedCache } from './ProcModules.js';
 const TAU = Math.PI * 2;
 const HALF_PI = Math.PI / 2;
 
-/** Launch socket names (data: structures.railGun.launchSockets) – the rail pair has one muzzle */
+/** Launch socket names (data: structures.turretRail.launchSockets) – the rail pair has one muzzle */
 export const RAIL_SOCKETS = ['socket_launch_1'];
 
 /** Rail details (model units; "Share" = share of the related size) */

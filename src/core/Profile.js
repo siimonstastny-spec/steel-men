@@ -4,7 +4,6 @@
 import { PROFILE, SETTINGS_DEFAULTS, ORE_MULTIPLIER, GRAPHICS, LOBBY } from '../config.js';
 import { cleanAvatarImage } from './PlayerLabels.js';
 import { progress } from './CampaignProgress.js'; // [UPR2b] tutorial default = mission not won yet
-import { normalizeRaceIds } from '../data/FactionIds.js'; // [FN1] old faction letters of the last new-game choice
 
 // [C1-3] favourite team colour ('#rrggbb', '' = none); default SETTINGS_DEFAULTS.favoriteColor in config.js
 const FAVORITE_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -169,8 +168,6 @@ function load() {
     if (ng.infiniteDeposits === true && ng.oreMultiplier === undefined) ng.oreMultiplier = ORE_MULTIPLIER.infinite;
     delete ng.infiniteDeposits;
   }
-  // [FN1] faction keys of an older profile ('X' …) become planet ids; the next persist() stores the new form
-  if (ng && Array.isArray(ng.races)) ng.races = normalizeRaceIds(ng.races);
   // [GFX3] a graphics test is running: the game sees the preset under test, the saved graphics are kept for persist()
   const override = readTestOverride();
   if (override) {

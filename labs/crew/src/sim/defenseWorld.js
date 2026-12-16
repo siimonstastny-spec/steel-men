@@ -908,6 +908,11 @@ function prepareHunterWaves(w, typeIndex, mechHeight) {
     maxAlive: Math.max(1, Math.floor(need(w.maxAlive, 'waves.maxAlive'))),
     hpPerWave: nonNeg(w.hpPerWave),
     damagePerWave: nonNeg(w.damagePerWave),
+    // [C134] pace by the monster's order (user 2026-12-15, no cap): walk speed x (1 + speedPerWave x (w - 1)), cooldowns of
+    // its attacks / dodge / signature x 1 / (1 + cooldownPerWave x (w - 1)) - both on the type's own value (missing = 0: no
+    // growth, as before C134)
+    speedPerWave: nonNeg(w.speedPerWave),
+    cooldownPerWave: nonNeg(w.cooldownPerWave),
     hpByMechs: Array.isArray(w.hpByMechs) ? w.hpByMechs.map((v) => nonNeg(v, 1)) : [],
   };
 }
@@ -974,7 +979,8 @@ function prepareHunterWorld(data, a, obstacles, half, rules, difficultyId) {
     // [C115] pick = HUNT_PICK (the wave's type), scale = size / strength by the wave (null = by the type)
     hunter: { order: waves.order, cycle: waves.order.length, pick: waves.pick, scale: waves.scale, emerge: prepareEmerge(a),
       emergeSeconds: nonNeg(data.hunter?.emerge?.seconds), emergeDepth: nonNeg(data.hunter?.emerge?.depthShare, 1) },
-    points: { perPercent: nonNeg(p.perPercent), killBonus: nonNeg(p.killBonus), start: nonNeg(p.start) },
+    // [C134] perWave = the points of monster w x (1 + perWave x (w - 1)) (user 2026-12-15: "jen mírně"; missing = 0)
+    points: { perPercent: nonNeg(p.perPercent), killBonus: nonNeg(p.killBonus), start: nonNeg(p.start), perWave: nonNeg(p.perWave) },
     // [C112] signature moves: sigOn = some type's signature is enabled (or the dev switch forced them: monsters.js
     // forceHuntSignatures) - the state hash / per-tick guards read it; false = everything as before C112
     // [C113] the ranged signatures count too (anySigEnabled: movement or ranged)

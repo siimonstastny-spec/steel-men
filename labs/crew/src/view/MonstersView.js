@@ -26,6 +26,14 @@
 // defines MON_SKIN2 / MON_PAINT - models without the attributes (Monster Hunter) compile exactly the old shader.
 // Gait 'animal' (monsterShapes.js anim.animal, legs = chains leg -> shin -> paw): animalPose() below; anim.human
 // (bipeds): torso twist and steps matched to the leg swing. docs/notes/c119-animal-motion.md.
+//
+// [C132] (docs/notes/c132-code.md) Textured models (MonsterModels.js model.textures; define MON_TEX, + MON_NMAP with the
+// normal map): fragments with UV take the albedo (tier tint on its alpha mask), glow.r as emission (x idle + wind-up
+// pulse), glow.g as AO, the normal map by screen-space derivatives (the pose is in the vertex shader); pieces without
+// UV keep the vertex colours. Giants whose family has anim.death die over ARENA_DEFENSE.hunter.dyingSeconds: death pose,
+// twitches, a tip over the body's edge (anim.deathFall), bounce, sink, a pool of their fluid (data view.fluid), dust /
+// a splash and bubbles (DEFENSE_VIEW.death). Hits splash the type's fluid (EffectsView.fluidHit). The hit flash starts at
+// most every DEFENSE_VIEW.flashGapSeconds and fades (the fix of "it loses its colour while shot", PLAN 2026-12-15).
 
 import * as THREE from 'three';
 import { clamp, lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
@@ -33,7 +41,9 @@ import { MONSTER_STATE, pinJitter } from '../sim/monsters.js';
 import { HUNT_ATTACK } from '../sim/defenseWorld.js';   // [C107] which Monster Hunter attack (leap / bite poses)
 import { EV, EV_FLAG } from '../sim/events.js';
 import { weakSpotCenter } from '../sim/raycast.js';   // [C61] debug balls of the weak spots (same centre as the hit test)
-import { DEFENSE_VIEW, GRAPHICS } from '../config.js';
+import { insideWater } from '../sim/barriers.js';     // [C132] a giant dying in the water (splash, bubbles, pool on the surface)
+import { DEFENSE_VIEW, GRAPHICS, MAP_WATER } from '../config.js';
+import { FLUID_KIND } from './EffectsView.js';         // [C132] fluid kinds of data view.fluid.kind
 import { getRenderSettings } from '../core/Graphics.js';
 import { MONSTER_SHAPES, MONSTER_SHAPE_FALLBACK, MONSTER_BONES, MONSTER_ROLES } from './assets/monsterShapes.js';
 import { MonsterModels } from './assets/MonsterModels.js';   // [C80]
@@ -74,6 +84,10 @@ const _poseR = new Float32Array(BONES);   // [C119] yaw about the bone's Y (spin
 const _ws = { x: 0, y: 0, z: 0, r: 0 };   // [C61] weak spot centre / radius (weakSpotCenter)
 const _hp = { lift: 0, tilt: 0, fwd: 0 };  // [C107] huntPose result
 const _jit = { yaw: 0, pitch: 0 };         // [C109] pinJitter result (head nod of a holding monster)
+// [C132] bones that twitch in a giant's death (legs, arms, jaw, tail); each its own rhythm
+const TWITCH_BONES = ['legL', 'legR', 'legBL', 'legBR', 'shinL', 'shinR', 'shinBL', 'shinBR', 'armL', 'armR', 'jaw', 'tail']
+  .map((b) => MONSTER_BONES.indexOf(b)).filter((i) => i >= 0);
+const TWITCH_NORM = 1.72;   // 1 / max of sin(pi u)(1 - u): the twitch envelope peaks at 1
 
 const smooth = (k) => k * k * (3 - 2 * k);
 /** [C119] value of a [walk, trot, gallop] triple at trot share g1 and gallop share g2 */
@@ -130,8 +144,17 @@ mat4 monBoneMatrix2() {
 #ifdef MON_PAINT
 attribute vec3 monPaintC; // [C119] fixed colour of the part (linear), from the reference image
 attribute vec2 monPaintK; // tier tint mask (-1 = role colour as before), baked shade
+#endif
+#if defined( MON_PAINT ) || defined( MON_TEX )
 uniform vec4 monTierTint[MON_TIERS];   // tier tint colour, its share on the mask (DEFENSE_VIEW.maskShare)
 uniform float monGlowIdle;              // [C119 QA] painted glow (image colour) x this, like the tier glow
+#endif
+#ifdef MON_TEX
+attribute vec2 monUv;     // [C132] texture UV; (-1, -1) = a piece without texture (fixed / role colour as before)
+varying vec2 vMonUv;
+varying vec4 vMonTint;    // tier tint colour, its share on the albedo's mask (alpha)
+varying vec3 vMonTierGlow;
+varying vec3 vMonFx;      // hit flash share, death darkening share, wind-up warn share
 #endif
 `;
 const MODEL_BEGIN_NORMAL = /* glsl */`
@@ -164,10 +187,90 @@ if (monPaintK.x >= 0.0) {   // [C119] fixed part colour, the tier tint only on t
 #endif
 monC = vMonGlow > 0.5 ? mix(monC, monWarn, monB.z) : mix(monC, monFlash, monB.w);
 vMonColor = mix(monC, monDie, monA.w);
+#ifdef MON_TEX
+vMonUv = monUv;
+vMonTint = monTierTint[monTier];
+vMonTierGlow = monTierGlow[monTier];
+vMonFx = vec3(vMonGlow > 0.5 ? 0.0 : monB.w, monA.w, monB.z);
+#endif
 `;
 const MODEL_FRAGMENT_PARS = /* glsl */`
 varying vec3 vMonColor;
 varying float vMonGlow;
+#ifdef MON_TEX
+uniform sampler2D monAlbedo;   // [C132] rgb = colour (sRGB texture), a = tier tint mask
+uniform sampler2D monGlowMap;  // r = glow strength, g = baked AO
+uniform float monAoDirect;     // share of the AO on the sun light (the sky light takes all of it)
+uniform float monGlowIdle;
+uniform float monGlowPulse;
+uniform vec3 monWarn;
+uniform vec3 monFlash;
+uniform vec3 monDie;
+varying vec2 vMonUv;
+varying vec4 vMonTint;
+varying vec3 vMonTierGlow;
+varying vec3 vMonFx;
+#ifdef MON_NMAP
+uniform sampler2D monNormal;   // tangent space, OpenGL +Y
+uniform float monNormalScale;
+// three's perturbNormal2Arb (screen-space derivatives): the tangent frame follows the posed surface (the pose is in the
+// vertex shader, the model has no tangents)
+vec3 monPerturb(vec3 eyePos, vec3 surfNorm, vec3 mapN, float faceDir, vec2 uv) {
+  vec3 q0 = dFdx(eyePos); vec3 q1 = dFdy(eyePos);
+  vec2 st0 = dFdx(uv); vec2 st1 = dFdy(uv);
+  vec3 N = surfNorm;
+  vec3 q1perp = cross(q1, N); vec3 q0perp = cross(N, q0);
+  vec3 T = q1perp * st0.x + q0perp * st1.x;
+  vec3 B = q1perp * st0.y + q0perp * st1.y;
+  float det = max(dot(T, T), dot(B, B));
+  float sc = (det == 0.0) ? 0.0 : faceDir * inversesqrt(det);
+  return normalize(T * (mapN.x * sc) + B * (mapN.y * sc) + N * mapN.z);
+}
+#endif
+#endif
+`;
+// [C132] textured fragments (vMonUv.x >= 0): albedo with the tier tint on its mask, the hit flash and the death darkening
+// as the vertex colours; the textures are sampled outside any branch (mipmap derivatives), the result picked by step()
+const MODEL_FRAG_COLOR = /* glsl */`
+#include <color_fragment>
+diffuseColor.rgb = vMonColor;
+#ifdef MON_TEX
+float monTexOn = step(0.0, vMonUv.x);
+vec4 monAlb = texture2D(monAlbedo, vMonUv);
+vec4 monGl = texture2D(monGlowMap, vMonUv);
+vec3 monTc = mix(monAlb.rgb, vMonTint.rgb, vMonTint.a * monAlb.a);
+monTc = mix(mix(monTc, monFlash, vMonFx.x), monDie, vMonFx.y);
+diffuseColor.rgb = mix(diffuseColor.rgb, monTc, monTexOn);
+#endif
+`;
+const MODEL_FRAG_NORMAL = /* glsl */`
+#include <normal_fragment_maps>
+#if defined( MON_TEX ) && defined( MON_NMAP )
+vec3 monMapN = texture2D(monNormal, vMonUv).xyz * 2.0 - 1.0;
+monMapN.xy *= monNormalScale;
+vec3 monPN = monPerturb(-vViewPosition, normal, monMapN, faceDirection, vMonUv);
+normal = normalize(mix(normal, monPN, monTexOn));
+#endif
+`;
+const MODEL_FRAG_AO = /* glsl */`
+#include <aomap_fragment>
+#ifdef MON_TEX
+float monAo = mix(1.0, monGl.g, monTexOn);
+reflectedLight.indirectDiffuse *= monAo;
+reflectedLight.directDiffuse *= mix(1.0, monAo, monAoDirect);
+#endif
+`;
+// glow: the role glow parts as before; textured: glow.r x (idle + pulse x warn), colour = albedo shifted to the tier
+// glow on the mask, to the warn colour by the wind-up, darkened by death
+const MODEL_FRAG_GLOW = /* glsl */`
+outgoingLight = mix(outgoingLight, diffuseColor.rgb, vMonGlow);
+#ifdef MON_TEX
+vec3 monGc = mix(monAlb.rgb, vMonTierGlow, vMonTint.a * monAlb.a);
+monGc = mix(mix(monGc, monWarn, vMonFx.z), monDie, vMonFx.y);
+float monGw = clamp(monGl.r * (monGlowIdle + monGlowPulse * vMonFx.z), 0.0, 1.0) * monTexOn;
+outgoingLight = mix(outgoingLight, monGc, monGw);
+#endif
+#include <opaque_fragment>
 `;
 
 /** Defense graphics tier in effect (GRAPHICS.defense by the effect density setting) */
@@ -238,6 +341,16 @@ export class MonstersView {
       return [skin, dark, bone, glow, claw];   // index = ROLE
     }));
     this.ichorColor = def.types.map((t) => new THREE.Color(t.view?.color ?? 0x888888).multiplyScalar(cfg.ichorDarkShare));
+    // [C132] fluid of a hit / death per type (data view.fluid { color, kind, glow }; null = the ichor splat as before)
+    this.fluid = def.types.map((t) => {
+      const f = t.view?.fluid;
+      if (!f || typeof f !== 'object' || f.color == null) return null;
+      return { color: new THREE.Color(f.color), kind: FLUID_KIND[f.kind] ?? FLUID_KIND.blood,
+        glow: clamp(Number(f.glow) || 0, 0, 1) };
+    });
+    // [C132] dying time per type: the Monster Hunter giants their own (ARENA_DEFENSE.hunter.dyingSeconds)
+    const R = sim.rules?.defense;
+    this.dyingSec = def.types.map((t) => Math.max(1e-3, (t.hunt ? R?.hunter?.dyingSeconds : null) ?? R?.dyingSeconds ?? 1));
     this.width = def.types.map((t, i) => {
       const h = Math.max(1e-3, t.height);
       return clamp(t.radius / h / this.typeFam[i].footprint, cfg.widthMin, cfg.widthMax);
@@ -328,6 +441,11 @@ export class MonstersView {
     this.speedSm = new Float32Array(capacity);
     this.lastX = new Float32Array(capacity);   // drawn position of the last frame: the walk speed is measured from it
     this.lastZ = new Float32Array(capacity);   // (works the same on a network client, whose mirror keeps prevX = x)
+    // [C132] hit flash: the hitTick last seen and the view time its flash started (a new one at most every flashGapSeconds)
+    this.flashTick = new Int32Array(capacity).fill(-1);
+    this.flashAt = new Float32Array(capacity).fill(-1e9);
+    this.deathK = new Float32Array(capacity);   // [C132] death progress of the last frame (one-shot effects at thresholds)
+    this.forceLod = -1;   // [C132] dev page only: 0 / 1 forces the model LOD (-1 = by the camera distance, the game)
     this.time = 0;
     this.drawn = 0;   // monsters drawn last frame (debug / dev page)
   }
@@ -362,6 +480,19 @@ export class MonstersView {
         const i = BONE_INDEX[name];
         leapX[i] = poseXOf(a.leap[name]); leapZ[i] = poseZOf(a.leap[name]);
       }
+    }
+    // [C132] Monster Hunter: death pose (anim.death, same format as windup) + the body's fall (anim.deathFall { roll,
+    // pitch (deg), sink (share of the height) }); null = none: the family dies as before
+    let deathX = null, deathZ = null, deathFall = null;
+    if (a.death) {
+      deathX = new Float32Array(BONES); deathZ = new Float32Array(BONES);
+      for (const name of MONSTER_BONES) {
+        const i = BONE_INDEX[name];
+        deathX[i] = poseXOf(a.death[name]); deathZ[i] = poseZOf(a.death[name]);
+      }
+      const df = a.deathFall ?? {};
+      deathFall = { roll: (Number(df.roll) || 0) * DEG_TO_RAD, pitch: (Number(df.pitch) || 0) * DEG_TO_RAD,
+        sink: Math.max(0, Number(df.sink) || 0) };
     }
     const parts = [];
     const batchCount = [];
@@ -405,6 +536,7 @@ export class MonstersView {
       legSwing: a.legSwing * DEG_TO_RAD, armSwing: a.armSwing * DEG_TO_RAD, sway: a.sway * DEG_TO_RAD,
       lean: a.lean * DEG_TO_RAD, tailSway: (a.tailSway ?? 0) * DEG_TO_RAD,
       leapX, leapZ,
+      deathX, deathZ, deathFall,   // [C132]
       // [C111] wing beat (anim.flap { deg, hz }: z roll of armL / armR, opposite; 0 = none)
       flapDeg: (a.flap?.deg ?? 0) * DEG_TO_RAD, flapHz: a.flap?.hz ?? 0,
     };
@@ -531,7 +663,8 @@ export class MonstersView {
       monDie: { value: this.dieColor },
     };
     if (skin2) uniforms.monSkinOn = { value: 1 };
-    if (paint) {
+    const tx = model?.uv ? model.textures : null;   // [C132] { albedo, glow, normal | null } or null
+    if (paint || tx) {
       const ms = cfg.maskShare ?? {};
       uniforms.monTierTint = {
         value: this.def.tiers.map((tr, i) => {
@@ -541,10 +674,27 @@ export class MonstersView {
       };
       uniforms.monGlowIdle = { value: cfg.glowIdle };   // painted glow parts at rest (as the tier glow)
     }
+    const nmap = !!tx?.normal;
+    if (tx) {   // [C132] textures of the model (MonsterModels.js; size / normal map by the graphics at load time)
+      const tc = cfg.models.textures;
+      uniforms.monAlbedo = { value: tx.albedo };
+      uniforms.monGlowMap = { value: tx.glow };
+      uniforms.monAoDirect = { value: tc.aoDirect };
+      uniforms.monGlowPulse = { value: tc.glowPulse };
+      if (nmap) {
+        uniforms.monNormal = { value: tx.normal };
+        uniforms.monNormalScale = { value: tc.normalScale };
+      }
+    }
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     mat.defines = { MON_TIERS: tiers.length };
     if (skin2) mat.defines.MON_SKIN2 = 1;
     if (paint) mat.defines.MON_PAINT = 1;
+    if (tx) mat.defines.MON_TEX = 1;      // [C132]
+    if (nmap) {
+      mat.defines.MON_NMAP = 1;
+      mat.extensions = { derivatives: true };   // WebGL1: dFdx / dFdy of the normal map's tangent frame
+    }
     mat.userData.monUniforms = uniforms;   // [C119] monSkinOn follows the graphics setting (update)
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
@@ -554,10 +704,13 @@ export class MonstersView {
         .replace('#include <begin_vertex>', MODEL_BEGIN_VERTEX);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${MODEL_FRAGMENT_PARS}`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb = vMonColor;')
-        .replace('#include <opaque_fragment>', '\toutgoingLight = mix(outgoingLight, diffuseColor.rgb, vMonGlow);\n\t#include <opaque_fragment>');
+        .replace('#include <color_fragment>', MODEL_FRAG_COLOR)
+        .replace('#include <normal_fragment_maps>', MODEL_FRAG_NORMAL)
+        .replace('#include <aomap_fragment>', MODEL_FRAG_AO)
+        .replace('#include <opaque_fragment>', MODEL_FRAG_GLOW);
     };
-    mat.customProgramCacheKey = () => `smc-monster-model-${tiers.length}${skin2 ? '-skin2' : ''}${paint ? '-paint' : ''}`;
+    mat.customProgramCacheKey = () => `smc-monster-model-${tiers.length}${skin2 ? '-skin2' : ''}${paint ? '-paint' : ''}`
+      + `${tx ? '-tex' : ''}${nmap ? '-nmap' : ''}`;
     return mat;
   }
 
@@ -566,6 +719,9 @@ export class MonstersView {
     this.animId.fill(0);
     this.phase.fill(0);
     this.speedSm.fill(0);
+    this.flashTick.fill(-1);   // [C132]
+    this.flashAt.fill(-1e9);
+    this.deathK.fill(0);
     for (const b of this.batches) b.mesh.count = 0;
     for (const mf of this.modelFams) for (const L of mf.model.lods) { L.mesh.count = 0; L.n = 0; }   // [C80]
     this.blobs.count = 0;
@@ -584,6 +740,8 @@ export class MonstersView {
     switch (e.type) {
       case EV.HIT_MONSTER: {
         if ((e.f & EV_FLAG.BEAM) && this.rng && this.rng.next() > cfg.beamIchorShare) break;   // beams hit every tick
+        const fl = this.fluid[e.b];
+        if (fl) { this.fluidHit(e, fl); break; }   // [C132] the type's fluid (data view.fluid)
         const col = this.ichorColor[e.b];
         if (col) fx.splat(e.x, e.y, e.z, cfg.hitIchor, col);
         break;
@@ -595,7 +753,9 @@ export class MonstersView {
         const y = (mk && mk.id === e.u ? mk.height : t.height) * 0.5;
         const k = this.fxScale[e.b];
         const boss = e.v === 1;
-        fx.splat(e.x, y, e.z, (boss ? cfg.bossDeathIchor : cfg.deathIchor) * k, this.ichorColor[e.b], this.fxSizeOf(e.a, e.u, e.b));
+        const fl = this.fluid[e.b];
+        if (fl) this.fluidDeath(e, fl, t, mk && mk.id === e.u ? mk : null, y);   // [C132] burst + pool of its fluid
+        else fx.splat(e.x, y, e.z, (boss ? cfg.bossDeathIchor : cfg.deathIchor) * k, this.ichorColor[e.b], this.fxSizeOf(e.a, e.u, e.b));
         fx.burst(e.x, y, e.z, (boss ? cfg.bossDeathSparks : cfg.deathSparks) * k);
         break;
       }
@@ -623,6 +783,48 @@ export class MonstersView {
   fxSizeOf(slot, id, type) {
     const m = this.sim.monsters.list[slot];
     return m && m.id === id ? Math.max(0.5, m.height / this.cfg.fxRefHeight) : this.fxSize[type];
+  }
+
+  /** [C132] Height of the surface at (x, z): the water's (MAP_WATER.level) on an island map's water, else the ground (0) */
+  surfaceY(x, z) {
+    return insideWater(this.sim.world.arena, x, z) ? MAP_WATER.level : 0;
+  }
+
+  /** [C132] Spray of the type's fluid at a hit (HIT_MONSTER e): out of the body, more and bigger at a weak spot */
+  fluidHit(e, fl) {
+    const cfg = this.cfg;
+    const F = cfg.fluid;
+    const weak = (e.f & EV_FLAG.WEAK) !== 0;
+    let dx = 0, dz = 0;
+    const m = this.sim.monsters.list[e.a];
+    if (m && m.id === e.u) {   // out from its centre line towards the hit point
+      const ox = e.x - m.x, oz = e.z - m.z;
+      const l = Math.hypot(ox, oz);
+      if (l > 1e-3) { dx = ox / l; dz = oz / l; }
+    }
+    const size = this.fxSizeOf(e.a, e.u, e.b) * F.sizeShare * (weak ? F.weakSize : 1);
+    const lava = fl.kind === FLUID_KIND.lava;
+    this.effects.fluidHit(e.x, e.y, e.z, weak ? F.weakDrops : F.hitDrops, fl, size, dx, dz, this.surfaceY(e.x, e.z),
+      lava ? F.lavaSparks : 0, lava ? F.lavaSmoke : 0, F.glowFrom);
+  }
+
+  /**
+   * [C132] A death with the type's fluid (MONSTER_KILLED e): a burst all round at half its height; a giant (type.hunt)
+   * also leaves a pool under it (on the ground / the water), growing while it dies and staying a while after
+   */
+  fluidDeath(e, fl, t, m, y) {
+    const cfg = this.cfg;
+    const F = cfg.fluid;
+    const D = cfg.death;
+    const size = this.fxSizeOf(e.a, e.u, e.b) * F.sizeShare;
+    const sy = this.surfaceY(e.x, e.z);
+    const lava = fl.kind === FLUID_KIND.lava;
+    this.effects.fluidHit(e.x, y, e.z, F.deathDrops, fl, size, 0, 0, sy, lava ? F.lavaSparks * 2 : 0, lava ? F.lavaSmoke * 3 : 0,
+      F.glowFrom);
+    if (!t.hunt) return;
+    const sec = this.dyingSec[e.b];
+    const r = (m ? m.radius : t.radius) * D.pool;
+    this.effects.fluidPool(e.x, sy + D.lift, e.z, r, fl.color, fl.glow, sec * D.poolGrowShare, sec + D.poolHoldSeconds);
   }
 
   /** [C107] Monster Hunter: height of the drawn body over the ground, its pitch (rad) and forward thrust (m) this frame */
@@ -655,6 +857,58 @@ export class MonstersView {
     if (m.sig > 0 && this.sigView) this.sigView.pose(m, type, out);   // [C112] ball / sinking / hidden (stand-ins)
     if (m.atk >= 0 && this.rangedView) this.rangedView.pose(m, type, st, k, out);   // [C113] a ranged signature's wind-up swell
     return out;
+  }
+
+  /**
+   * [C132] Root of a dying giant with a death pose (family deathFall) into _root (before the size scale): it tips over
+   * the edge of its body on the falling side (roll about its z, + = the top towards -x; pitch forward +), accelerating,
+   * bounces back a little, sinks by deathFall.sink of its height and goes under by the end (DEFENSE_VIEW.death).
+   * One-shot effects at the thresholds of k (this.deathK = last frame's): dust / a water splash when it hits the ground,
+   * bubbles while it sinks in the water. lift = the simulation's y (killed in the air / rising).
+   */
+  deathRoot(m, fall, k, x, z, yaw, lift, slot, frozen, dt) {
+    const D = this.cfg.death;
+    const u = clamp((k - D.fall[0]) / Math.max(1e-3, D.fall[1] - D.fall[0]), 0, 1);
+    let a = u * u;   // falls: accelerating
+    const b = (k - D.fall[1]) / Math.max(1e-3, D.bounceShare);
+    if (b > 0 && b < 1) a -= Math.sin(b * Math.PI) * D.bounce;
+    const s1 = smooth(clamp((k - D.sink[0]) / Math.max(1e-3, D.sink[1] - D.sink[0]), 0, 1)) * fall.sink;
+    const g = clamp((k - D.goneFrom) / Math.max(1e-3, 1 - D.goneFrom), 0, 1);
+    const sink = s1 + (Math.max(s1, D.goneShare) - s1) * g * g;
+    const piv = m.radius * D.pivotShare;
+    const px = fall.roll > 0 ? -piv : fall.roll < 0 ? piv : 0;
+    const pz = fall.pitch > 0 ? -piv : fall.pitch < 0 ? piv : 0;
+    _root.makeTranslation(x, -sink * m.height + lift, z);
+    _root.multiply(_t.makeRotationY(yaw));
+    _root.multiply(_t.makeTranslation(px, 0, pz));
+    if (fall.roll !== 0) _root.multiply(_t.makeRotationZ(fall.roll * a));
+    if (fall.pitch !== 0) _root.multiply(_t.makeRotationX(-fall.pitch * a));
+    _root.multiply(_t.makeTranslation(-px, 0, -pz));
+    const prev = this.deathK[slot];
+    this.deathK[slot] = k;
+    const fx = this.effects;
+    if (frozen || !fx || !this.rng) return;
+    const wet = insideWater(this.sim.world.arena, x, z);
+    const fxSize = Math.max(0.5, m.height / this.cfg.fxRefHeight);
+    // landing point: the body's centre after the fall (pivot + the turned half height), roughly
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const ox = px * 2 * Math.abs(Math.sin(fall.roll)), oz = pz * 2 * Math.abs(Math.sin(fall.pitch));
+    const lx = x + ox * cy + oz * sy, lz = z - ox * sy + oz * cy;
+    if (prev < D.fall[1] && k >= D.fall[1]) {   // hits the ground / the water
+      if (wet) {
+        fx.splat(lx, MAP_WATER.level, lz, D.landSplash, this.splashColor, fxSize);
+        fx.fluidBubbles?.(lx, MAP_WATER.level, lz, D.landSplash * 0.5, m.radius, fxSize * 0.5);
+      } else {
+        const n = D.landDust / 4;
+        for (let i = 0; i < 4; i++) {
+          const ang = this.rng.next() * TAU, rr = this.rng.next() * m.radius;
+          fx.smoke(lx + Math.cos(ang) * rr, 0.5, lz + Math.sin(ang) * rr, n, D.landDustSize * fxSize * 0.25);
+        }
+      }
+    }
+    if (wet && k >= D.sink[0] && this.rng.next() < D.bubblesPerSec * (getRenderSettings().effectScale ?? 1) * dt) {
+      fx.fluidBubbles?.(lx, MAP_WATER.level, lz, 1, m.radius, fxSize * 0.5);
+    }
   }
 
   /**
@@ -707,6 +961,7 @@ export class MonstersView {
         this.phase[slot] = slot * SLOT_PHASE * TAU;
         this.speedSm[slot] = 0;
         this.lastX[slot] = x; this.lastZ[slot] = z;
+        this.deathK[slot] = 0;   // [C132]
       }
       const type = types[m.type];
       if (!type) continue;
@@ -755,12 +1010,13 @@ export class MonstersView {
       if (st === MONSTER_STATE.WINDUP) k = 1 - left / Math.max(1e-3, hat ? hat.windup : type.attack.windup);
       else if (st === MONSTER_STATE.ATTACK) k = 1 - left / Math.max(1e-3, rules.strikeSeconds);
       else if (st === MONSTER_STATE.RECOVER) k = 1 - left / Math.max(1e-3, hat ? hat.recover : type.attack.recover);
-      else if (st === MONSTER_STATE.DYING) k = 1 - left / Math.max(1e-3, rules.dyingSeconds);
+      else if (st === MONSTER_STATE.DYING) k = 1 - left / this.dyingSec[m.type];   // [C132] the giants their own time
       else if (st === MONSTER_STATE.LEAP && hat) k = 1 - left / Math.max(1e-3, hat.flight);
       else if (st === MONSTER_STATE.EMERGE) k = 1 - left / Math.max(1e-3, this.hunter?.emergeSeconds ?? 1);
       k = clamp(k, 0, 1);
       const dying = st === MONSTER_STATE.DYING;
-      if (dying && k > cfg.shrinkFrom) size *= 1 - smooth((k - cfg.shrinkFrom) / (1 - cfg.shrinkFrom));
+      const fall = dying ? fam.deathFall : null;   // [C132] a family with a death pose (the giants): no shrinking
+      if (dying && !fall && k > cfg.shrinkFrom) size *= 1 - smooth((k - cfg.shrinkFrom) / (1 - cfg.shrinkFrom));
       if (size <= 1e-3) continue;
       const hp = this.huntPose(m, type, st, k, _hp);   // [C107] lift / pitch / thrust (all 0 in Defense)
       if (hp.hide) continue;   // [C112] under the ground / the sea (signature move)
@@ -773,7 +1029,8 @@ export class MonstersView {
       }
       drawn++;
       const dx = x - camX, dy = size * 0.5 - camY, dz = z - camZ;
-      const detail = !camera || dx * dx + dy * dy + dz * dz <= lod2;
+      // [C132] forceLod (dev page): 0 = always the detailed LOD, 1 = always the far one, -1 = by distance (the game)
+      const detail = this.forceLod >= 0 ? this.forceLod === 0 : !camera || dx * dx + dy * dy + dz * dz <= lod2;
 
       // pose per bone
       if (st === MONSTER_STATE.BITE_HOLD) {
@@ -792,7 +1049,9 @@ export class MonstersView {
       // root: position, facing, death fall (forward) and sink, size (stretched sideways to the type radius)
       // [C107] + the Monster Hunter lift (leap arc, crouch, rise), pitch in a leap and the bite's thrust
       _root.makeRotationY(yaw);
-      if (dying) {
+      if (fall) {   // [C132] the giant tips over its edge (deathFall roll / pitch), bounces, sinks, goes under
+        this.deathRoot(m, fall, k, x, z, yaw, hp.lift, slot, frozen, dt);
+      } else if (dying) {
         const f = smooth(k);
         _root.multiply(_t.makeRotationX(-cfg.collapseDeg * DEG_TO_RAD * f));
         _root.setPosition(x, -cfg.sinkShare * m.height * f * f + hp.lift, z);
@@ -820,11 +1079,18 @@ export class MonstersView {
 
       // colours of this monster
       const pal = this.palette[m.type][m.tier] ?? this.palette[m.type][0];
-      const flash = m.hitTick >= 0 && !dying && (sim.tick - m.hitTick) * tickDt + now < cfg.flashSeconds;
+      // [C132] hit flash: a new one starts on a new hitTick at most every flashGapSeconds and fades out over flashSeconds
+      // (before: every hit restarted a full flashShare - beams / rapid fire kept the monster white, PLAN 2026-12-15)
+      if (m.hitTick >= 0 && m.hitTick !== this.flashTick[slot]) {
+        this.flashTick[slot] = m.hitTick;
+        if (time - this.flashAt[slot] >= cfg.flashGapSeconds) this.flashAt[slot] = time;
+      }
+      const fAge = time - this.flashAt[slot];
+      const flash = !dying && !frozen && fAge < cfg.flashSeconds ? cfg.flashShare * (1 - fAge / cfg.flashSeconds) : 0;
       const warnK = st === MONSTER_STATE.WINDUP ? smooth(k) * pulse
         : st === MONSTER_STATE.ATTACK ? 1 : st === MONSTER_STATE.RECOVER ? 1 - smooth(k) : 0;
       const grow = 1 + cfg.growShare * (st === MONSTER_STATE.WINDUP ? smooth(k) : st === MONSTER_STATE.ATTACK ? 1 - k : 0);
-      const dieK = dying ? smooth(k) * cfg.dieDarkShare : 0;
+      const dieK = dying ? smooth(k) * (fall ? cfg.death.darkShare : cfg.dieDarkShare) : 0;
       const growth = tier.growth;
 
       if (mf) this.drawModel(mf, slot, this.palette[m.type][m.tier] ? m.tier : 0, pal, detail, warnK, flash, dieK);
@@ -838,7 +1104,7 @@ export class MonstersView {
         bt.mesh.setMatrixAt(bt.n, _m);
         _c.copy(p.color ?? pal[p.role]);
         if (p.glow) { if (warnK > 0) _c.lerp(this.warnColor, warnK); }
-        else if (flash) _c.lerp(this.flashColor, cfg.flashShare);
+        else if (flash > 0) _c.lerp(this.flashColor, flash);   // [C132] share (fading), not a flag
         if (dieK > 0) _c.lerp(this.dieColor, dieK);
         bt.mesh.setColorAt(bt.n, _c);
         bt.n++;
@@ -963,7 +1229,7 @@ export class MonstersView {
     if (L.n >= this.capacity) return;
     const skin = pal[ROLE.skin];
     L.a.setXYZW(L.n, skin.r, skin.g, skin.b, dieK);
-    L.b.setXYZW(L.n, slot, tierIdx, warnK, flash ? this.cfg.flashShare : 0);
+    L.b.setXYZW(L.n, slot, tierIdx, warnK, flash);   // [C132] flash = its share (fading)
     L.n++;
   }
 
@@ -1010,6 +1276,26 @@ export class MonstersView {
       if (w > 0) {
         for (let i = 0; i < BONES; i++) { _poseX[i] += fam.leapX[i] * w; _poseZ[i] += fam.leapZ[i] * w; }
       }
+    }
+    // [C132] death pose of a giant (anim.death): blends in while the legs give way, then the last twitches
+    if (st === MONSTER_STATE.DYING && fam.deathX) {
+      const D = this.cfg.death;
+      const w = smooth(clamp(k / Math.max(1e-3, D.poseIn), 0, 1));
+      for (let i = 0; i < BONES; i++) {
+        _poseX[i] = _poseX[i] * (1 - w) + fam.deathX[i] * w;
+        _poseZ[i] = _poseZ[i] * (1 - w) + fam.deathZ[i] * w;
+        _poseY[i] *= 1 - w;
+        _poseR[i] *= 1 - w;
+      }
+      if (!frozen && k > D.twitch[0] && k < D.twitch[1]) {
+        const u = (k - D.twitch[0]) / (D.twitch[1] - D.twitch[0]);
+        const amp = D.twitchDeg * DEG_TO_RAD * Math.sin(Math.PI * u) * (1 - u) * TWITCH_NORM;   // early peak, fading
+        for (let j = 0; j < TWITCH_BONES.length; j++) {
+          const s = Math.sin(this.time * TAU * D.twitchHz * (0.7 + 0.13 * j) + j * 2.3 + slot);
+          _poseX[TWITCH_BONES[j]] += amp * s * s * s;   // cubed: short jerks, not a smooth swing
+        }
+      }
+      return;
     }
     // attack poses on top
     let wX = 0, aX = 0;   // weights of the windup / attack pose

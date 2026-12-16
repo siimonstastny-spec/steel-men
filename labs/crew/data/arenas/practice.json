@@ -1,0 +1,96 @@
+{
+  "_comment": "STEEL MEN: Crew arena 'practice' = Practice / Trénink (block C135; user 2026-12-15: weapons and new parts testing). Small Earth yard 252 x 252 m (9 wall tiles of 28 m per side), one culture (earth), pieces from data/mapPieces.json only (no new models). Formats as data/arenas/district7.json (see its _comment). Three parts: (1) north-west shooting range - range mechs that never attack (practice.range: a fixed point with yawDeg, or a `path` [[x, z], ...] walked point after point in a loop from its first point (two points = back and forth); balance.modes.practice.rangeMechs), a low checkpoint fence as the firing line, a warehouse as the backstop; (2) north-east the attacking tower with a short range (targets: kind towerClose = balance.targets.towerClose, range 60 m), a reactor pylon as cover on the way, a radar tower behind; (3) south-east a walled room (earth_wall_straight, 56 x 56 m inside, the walls only touch - no overlaps, corner slits 0.4 m; the west side = one wall + a 28 m opening narrowed by a reactor pylon at its south end to a 14.4 m doorway; C135 QA fix) with the room bot (practice.room.bot, balance.modes.practice.roomMech) that attacks only after the player walks into practice.room.trigger (x, z = centre, w along x, d along z: the room's inside). practice.room.entrance = where the player comes back after falling in a room fight (outside the doorway, facing in). No spawnZones: fixed points (the targets flag keeps them). obstacles = the pieces' boxes as mapLayout.js obstaclesFromPieces computes them (computed by hand in C135 - dev/map-test.html prints them again after a change). enemySpawns = only the look fallback of src/game/Arena.js mechModelTypes (positions come from practice.*).",
+  "id": "practice",
+  "size": 252,
+  "wallHeight": 12,
+  "planet": "earth",
+  "districts": [
+    { "culture": "earth", "x": 0, "z": 0, "w": 1000, "d": 1000 }
+  ],
+  "playerStart": { "x": 0, "z": 100, "yawDeg": 0 },
+  "enemySpawns": [
+    { "x": -85, "z": -45, "yawDeg": 180, "model": "mars" },
+    { "x": -55, "z": -50, "yawDeg": 180, "model": "earth" },
+    { "x": -100, "z": -75, "yawDeg": -90, "model": "mercury" },
+    { "x": -110, "z": -20, "yawDeg": -90, "model": "venus" },
+    { "x": 96, "z": 72, "yawDeg": 82, "model": "mars" }
+  ],
+  "practice": {
+    "range": [
+      { "x": -85, "z": -45, "yawDeg": 180 },
+      { "x": -55, "z": -50, "yawDeg": 180 },
+      { "path": [[-100, -75], [-30, -75]] },
+      { "path": [[-110, -20], [-30, -20]] }
+    ],
+    "room": {
+      "bot": { "x": 96, "z": 72, "yawDeg": 82 },
+      "trigger": { "x": 80, "z": 58, "w": 54, "d": 54 },
+      "entrance": { "x": 36, "z": 65.5, "yawDeg": -90 }
+    }
+  },
+  "targets": [
+    { "kind": "towerClose", "x": 70, "z": -55, "yawDeg": 180 }
+  ],
+  "pieces": [
+    { "piece": "earth_wall_straight", "x": 66, "z": 28, "rot": 0 },
+    { "piece": "earth_wall_straight", "x": 94, "z": 28, "rot": 0 },
+    { "piece": "earth_wall_straight", "x": 66, "z": 88.6, "rot": 180 },
+    { "piece": "earth_wall_straight", "x": 94, "z": 88.6, "rot": 180 },
+    { "piece": "earth_wall_straight", "x": 50, "z": 44.3, "rot": 90 },
+    { "piece": "earth_wall_straight", "x": 110, "z": 44.3, "rot": 90 },
+    { "piece": "earth_wall_straight", "x": 110, "z": 72.3, "rot": 90 },
+    { "piece": "earth_pylon_reactor", "x": 50.35, "z": 79.5, "rot": 0 },
+    { "piece": "earth_fence_checkpoint", "x": -60, "z": 20, "rot": 0 },
+    { "piece": "earth_fence_checkpoint", "x": -100, "z": 20, "rot": 0 },
+    { "piece": "earth_hall_warehouse", "x": -80, "z": -108, "rot": 180 },
+    { "piece": "earth_house_1x2_l", "x": 0, "z": -100, "rot": 180 },
+    { "piece": "earth_pylon_reactor", "x": 35, "z": -15, "rot": 0 },
+    { "piece": "earth_tower_radar", "x": 100, "z": -100, "rot": 0 }
+  ],
+  "obstacles": [
+    { "x": 66, "z": 28.35, "w": 28, "d": 3.9, "h": 12.3 },
+    { "x": 94, "z": 28.35, "w": 28, "d": 3.9, "h": 12.3 },
+    { "x": 66, "z": 88.25, "w": 28, "d": 3.9, "h": 12.3 },
+    { "x": 94, "z": 88.25, "w": 28, "d": 3.9, "h": 12.3 },
+    { "x": 50.35, "z": 44.3, "w": 3.9, "d": 28, "h": 12.3 },
+    { "x": 110.35, "z": 44.3, "w": 3.9, "d": 28, "h": 12.3 },
+    { "x": 110.35, "z": 72.3, "w": 3.9, "d": 28, "h": 12.3 },
+    { "x": 50.35, "z": 79.5, "w": 13.6, "d": 13.6, "h": 20.5 },
+    { "x": -69.5, "z": 20, "w": 9, "d": 6.4, "h": 4.5 },
+    { "x": -55.8, "z": 19.8, "w": 18.4, "d": 6, "h": 2.5 },
+    { "x": -109.5, "z": 20, "w": 9, "d": 6.4, "h": 4.5 },
+    { "x": -95.8, "z": 19.8, "w": 18.4, "d": 6, "h": 2.5 },
+    { "x": -80, "z": -107.7, "w": 52.6, "d": 24, "h": 12.3 },
+    { "x": -79.2, "z": -120.95, "w": 51, "d": 2.5, "h": 8 },
+    { "x": 0, "z": -100.2, "w": 48.6, "d": 21, "h": 12 },
+    { "x": -14.7, "z": -95.7, "w": 12, "d": 12, "h": 17.7 },
+    { "x": 35, "z": -15, "w": 13.6, "d": 13.6, "h": 20.5 },
+    { "x": 100, "z": -100, "w": 20, "d": 20, "h": 2.5 },
+    { "x": 100.5, "z": -99.5, "w": 15, "d": 15, "h": 20.14 }
+  ],
+  "edge": { "wall": "earth_wall_straight", "corner": "earth_fill_1x1", "tiles": 9 },
+  "backdrop": [
+    { "piece": "earth_skyscraper_short", "x": -20, "z": -175, "rot": 180, "detail": 1 },
+    { "piece": "earth_house_2x2_m", "x": 175, "z": -60, "rot": 270, "detail": 2 },
+    { "piece": "earth_hall", "x": -165, "z": 40, "rot": 90, "detail": 2 },
+    { "piece": "earth_house_1x2_m", "x": 60, "z": 165, "rot": 0, "detail": 3 }
+  ],
+  "ground": {
+    "base": "gravel",
+    "margin": 300,
+    "rects": [
+      { "surface": "asphalt", "x": 0, "z": 0, "w": 252, "d": 252 },
+      { "surface": "gravel", "x": 0, "z": -123, "w": 252, "d": 6 },
+      { "surface": "gravel", "x": 0, "z": 123, "w": 252, "d": 6 },
+      { "surface": "gravel", "x": -123, "z": 0, "w": 6, "d": 252 },
+      { "surface": "gravel", "x": 123, "z": 0, "w": 6, "d": 252 },
+      { "surface": "concrete", "x": -70, "z": -45, "w": 90, "d": 70 },
+      { "surface": "concrete", "x": 80, "z": 58, "w": 60, "d": 60 },
+      { "surface": "concrete", "x": 70, "z": -55, "w": 24, "d": 24 }
+    ],
+    "markings": [
+      { "x1": -118, "z1": 26, "x2": -20, "z2": 26, "width": 0.45, "dash": 4, "gap": 2, "color": "yellow", "on": "asphalt" },
+      { "x1": 30, "z1": 59, "x2": 30, "z2": 72, "width": 0.45, "dash": 2, "gap": 2, "color": "yellow", "on": "asphalt" }
+    ]
+  }
+}

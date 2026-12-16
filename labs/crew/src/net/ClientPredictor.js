@@ -42,6 +42,7 @@ import { resetEnergy } from '../sim/energy.js';
 import { createStepContext } from '../sim/predict.js';
 import { angleDiff, wrapAngle } from '../sim/math.js';
 import { NET_PREDICT } from '../config/net.js';
+import { MELEE_VARIANTS } from '../config/anim.js';   // [C121] melee variant counter wrap (same as the sim)
 import { serviceCommand, stepServiceMech } from '../sim/service.js';
 import { predictWork } from '../sim/structures.js';   // [C74]
 import { holdPose, dragMech } from '../sim/monsters.js';   // [C109 C111] the hold's cockpit tilt by the monster's head, [C112] the pull's drag
@@ -229,6 +230,7 @@ export class ClientPredictor {
         if (arm.swingTimer < 0) {
           if (!press || arm.cooldown > 0) continue;
           arm.swingTimer = w.windupSeconds;
+          arm.meleeVariant = ((arm.meleeVariant ?? -1) + 1) % MELEE_VARIANTS.wrap;   // [C121] as weapons.js stepMelee
         } else arm.swingTimer = Math.max(0, arm.swingTimer - dt);
         if (arm.swingTimer > 0 || arm.raise < 1) continue;
         arm.swingTimer = -1;
@@ -429,6 +431,7 @@ export class ClientPredictor {
       a.reloadTimer = b.reloading ? Math.max(b.reloadTimer, RELOAD_EPS) : 0;
       a.cooldown = b.cooldown; a.beamOn = b.beamOn;
       a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13]
+      a.meleeVariant = b.meleeVariant;   // [C121] the host's variant counter (the replay then counts on from it)
     }
     // exact weapon timers, heat and energy split (fire rate / cooling factors) of the own mech (protocol v4): the
     // replay then fires on the host's ticks, also where a cooldown runs out exactly on a tick
@@ -518,6 +521,7 @@ export class ClientPredictor {
       if (!a.alive) continue;
       a.trigger = b.trigger; a.ammo = b.ammo; a.reloadTimer = b.reloadTimer; a.cooldown = b.cooldown;
       a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13] arm pose
+      a.meleeVariant = b.meleeVariant;   // [C121 r3] predicted variant (AnimArms plays the swing the replay started)
     }
     // [C85 fix] predicted slots (HUD: ammo, cooldown, volley at once); firedTick stays the host's
     if (dst.aux && m.aux) {

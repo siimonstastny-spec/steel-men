@@ -1,8 +1,8 @@
 // Steel Men – [V2R-W1] V2 robot drawn over a ModularMech (docs/notes/v2r-w1.md). DISPLAY ONLY.
-// The simulation body stays the hidden stand-in GLB parts (MechPart.object: muzzles, radius, aim height, clips, picking);
-// ProcMechVisual hides their meshes exactly like for the GLB skin. This visual never writes a transform of the stand-in and
-// never calls updateMatrixWorld / getWorldPosition on it: pose() runs in the scene's onBeforeRender (MechV2Batcher), after
-// the renderer refreshed every matrixWorld, and only READS the rig nodes' matrixWorld.
+// [OL1-W3] The simulation body is data (MechPart.object = empty nodes placed from data/mechSim.json: muzzles, radius, aim
+// height, mounts; no meshes, no GLB). This visual never writes a transform of it and never calls updateMatrixWorld /
+// getWorldPosition on it: pose() runs in the scene's onBeforeRender (MechV2Batcher), after the renderer refreshed every
+// matrixWorld, and only READS the rig nodes' matrixWorld (part.object's only without a rig).
 //
 // Kinematics (per V2 joint, world space, s = faction scale):
 //   part root (pelvis / torso / upper arm): rotation = the bound rig node's rotation relative to its rest pose
@@ -15,7 +15,7 @@
 // [V2R-W2b] pistons (pst_*) aim at each other after the joints (solvePistons), the shield cover (MechV2Shield) replaces the
 // rig node matrices of the torso and arms in the V2 pose only (V2Slot.over), cloak (setCloaked), wrecks (MechV2PartView).
 import * as THREE from 'three';
-import { TEAMS, GLB_SKINS, MECH_V2, ANIM_V2 } from '../../config.js';
+import { TEAMS, MECH_V2, ANIM_V2, SHOT_ORIGIN_V2 } from '../../config.js';
 import { V2_SLOTS, SLOT_SIDE, partModel, partAsset } from './MechV2Assets.js';
 import { mechV2BatcherFor } from './MechV2Batcher.js';
 import { createMechV2Shield } from './MechV2Shield.js';
@@ -23,8 +23,8 @@ import { createMechV2Shield } from './MechV2Shield.js';
 let shieldWarned = false; // [V2R-W5] a shield build error is logged once
 const HEADER_TEXELS = 2;
 const PST = MECH_V2.pistons;
-const NATIVE = GLB_SKINS.nativePaint;
-const LUMA_R = 0.2126; // Rec. 709 luminance weights of linear RGB (as GlbSkinVisual nativePaint)
+const NATIVE = MECH_V2.nativePaint;
+const LUMA_R = 0.2126; // Rec. 709 luminance weights of linear RGB (as MECH_V2.nativePaint)
 const LUMA_G = 0.7152;
 const LUMA_B = 0.0722;
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -45,6 +45,15 @@ function nativePaint(color, out) {
   const lum = LUMA_R * out.r + LUMA_G * out.g + LUMA_B * out.b;
   if (lum < NATIVE.minLum) out.lerp(_white, (NATIVE.minLum - lum) / (1 - lum));
   else if (lum > NATIVE.maxLum) out.multiplyScalar(NATIVE.maxLum / lum);
+  return out;
+}
+
+/** [AN1-F7 muzzle] Indices of an asset's launch sockets (SHOT_ORIGIN_V2.socketPattern), sorted by socket name; slot build only */
+function launchSockets(asset) {
+  const list = asset.sockets;
+  const out = [];
+  for (let i = 0; i < list.length; i++) if (SHOT_ORIGIN_V2.socketPattern.test(list[i].name)) out.push(i);
+  out.sort((a, b) => (list[a].name < list[b].name ? -1 : list[a].name > list[b].name ? 1 : 0));
   return out;
 }
 
@@ -84,6 +93,8 @@ export class V2Slot {
     this.over = asset.joints.map(() => null); // [V2R-W2b] world matrix used instead of the rig node's (shield cover)
     this.rootK = new THREE.Matrix4(); // root without a V2 parent: restInverse × T(rest position) × S(s)
     this.restPos = new THREE.Vector3();
+    // [AN1-F7 muzzle] launch sockets of the asset (indices into asset.sockets, name order) – drawn shot origin
+    this.muzzles = launchSockets(asset);
   }
 
   itemFor(k) {
@@ -213,14 +224,13 @@ export function writeSlot(s, data, team, highlighted, darkness, cloak) {
 }
 
 /**
- * V2 drawing of one mech (mech.procModel while drawn). Duck-types the GlbSkin calls: setHighlighted, setPartVisible,
- * setTeamColor, setDarkness, covers, tick, dispose. isGlbSkin: GLB weapon flashes (GlbAttackFx) stay on, as with a skin.
+ * V2 drawing of one mech (mech.procModel while drawn): setHighlighted, setPartVisible, setTeamColor, setDarkness, covers,
+ * tick, dispose. [OL1-W5] the old GlbSkin code is gone; muzzle flashes: MechV2MuzzleFx.
  */
 export class MechV2Visual {
   constructor(mech, race, teamColor) {
     this.mech = mech;
     this.race = race;
-    this.isGlbSkin = true;
     this.isMechV2 = true;
     this.highlighted = false;
     this.darkness = 0;
@@ -353,7 +363,7 @@ export class MechV2Visual {
   }
 
   /**
-   * Every simulation step (ProcMechVisual.tickSkin): joins the scene's batcher once the mech is in a scene.
+   * Every simulation step (ProcMechVisual.tick): joins the scene's batcher once the mech is in a scene.
    * [V2R-W2b] dt = simulation step (s): advances the shield cover (state from the mech, read only).
    */
   tick(dt = 0) {
@@ -437,6 +447,35 @@ export class MechV2Visual {
       return true;
     }
     return false;
+  }
+
+  /**
+   * [AN1-F7 muzzle] World position of launch socket `index` (index % count) of the V2 slot drawing `part`, from the joint
+   * matrices of the last drawn pose (read only, no allocation). False when the part is not drawn by V2, its slot is hidden,
+   * the visual is not placed, the pose is stale (poseFresh) or its model has no launch socket – the caller keeps the
+   * simulated muzzle. dir (optional): barrel axis = the socket's local +Y, normalised (world).
+   * @param {object} part  MechPart of the weapon   @param {number} index  shot number in the burst   @param {THREE.Vector3} out
+   * @param {THREE.Vector3} [dir]
+   */
+  muzzleWorld(part, index, out, dir = null) {
+    if (!this.poseFresh()) return false;
+    const s = this.slotOfPart(part);
+    if (!s || !s.visible || !s.muzzles.length) return false;
+    const sock = s.asset.sockets[s.muzzles[index % s.muzzles.length]];
+    _m.multiplyMatrices(s.world[sock.joint], sock.matrix);
+    out.setFromMatrixPosition(_m);
+    if (dir) dir.setFromMatrixColumn(_m, 1).normalize();
+    return true;
+  }
+
+  /**
+   * [AN1-F7 muzzle] The joint matrices show the mech now: placed, and with the V2 animator its render step has not fallen
+   * behind the game time by more than SHOT_ORIGIN_V2.maxPoseLag (off screen it is not posed at all). Game time only.
+   */
+  poseFresh() {
+    if (!this.shown) return false;
+    const a = this.animV2;
+    return !a || (a.posed && a.gameTime - a.consumed <= SHOT_ORIGIN_V2.maxPoseLag);
   }
 
   /** W2: fn(visual) runs every drawn frame after the joints are computed (pistons, shield); returns unsubscribe */

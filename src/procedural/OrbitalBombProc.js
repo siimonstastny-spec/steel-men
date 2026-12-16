@@ -1,5 +1,5 @@
 // Steel Men – procedural Orbital Bomb (superweapon of Earth / Mercury: launch + targeting tower). Built from the style modules:
-//   • footprint 20 × 20 (stats.structures.orbitalBomb.simBody halfX / halfZ 10, bodyHeight ≈ 16; structureScale = 1), front = +Z
+//   • footprint 20 × 20 (stats.structures.bombIon.simBody halfX / halfZ 10, bodyHeight ≈ 16; structureScale = 1), front = +Z
 //   • tower by style.silhouette (rounded: column with neon rings, railed platform, radar dish · angular: armoured pillar with
 //     buttresses and spikes, lance antenna · round: stem with saucers, gyroscope head · faceted: blade mast, floating crystal)
 //   • the head (targeting dish / lance / gyro / crystal) points at the sky: it climbs up and spins faster with the charge; a
@@ -16,7 +16,7 @@ import {
 
 const TAU = Math.PI * 2;
 
-/** Footprint ground box = stats.structures.orbitalBomb.simBody (halfX / halfZ); model units = world units */
+/** Footprint ground box = stats.structures.bombIon.simBody (halfX / halfZ); model units = world units */
 const BODY = { halfX: 10, halfZ: 10 };
 
 /** Animation tuning (visual only; style.anim multiplies the speeds) */

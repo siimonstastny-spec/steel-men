@@ -1,7 +1,7 @@
 # STEEL MEN – V2 robot parts for STEEL MEN: Crew (before LOD; re-run after LOD, file names stay the same).
 # Reads blender/v2/review/chosen.json (final chosen variants + Basic per faction) and copies the GLBs into
-# blender/v2/export/crew/<faction>/<StableName>.glb, where StableName follows the FN2 pattern (see Get-StableName,
-# RightTankCannonArmX_V2_B.glb -> ArmTankCannonEarthR.glb). Writes index.json next to this script.
+# blender/v2/export/crew/<faction>/<StableName>.glb, where StableName drops the V2 / variant suffix (see Get-StableName,
+# ArmCannonTankEarthR_V2_B.glb -> ArmCannonTankEarthR.glb). Writes index.json next to this script.
 # TeamAccents entries of chosen.json are review-only (accents are already baked into every exported part) and skipped.
 # Run: powershell -ExecutionPolicy Bypass -File blender\v2\export\crew\build-crew-export.ps1
 $ErrorActionPreference = 'Stop'
@@ -9,18 +9,16 @@ $out = $PSScriptRoot
 $review = (Resolve-Path (Join-Path $out '..\..\review')).Path
 $chosen = Get-Content -Raw -Encoding UTF8 (Join-Path $review 'chosen.json') | ConvertFrom-Json
 
-# FN2 naming (docs/roadmap/faction-ids.md, same rule as blender/v2/lod/fn2-rename.ps1):
-# <Side><Type><Slot><F>_V2[_variant] -> <Slot><Type><Faction>[R|L].glb (RightKatanaSwordArmX_V2_A -> ArmKatanaSwordEarthR.glb).
+# Source names: <Slot><Type><Origin>[L|R][_by<Maker>]_V2[_variant] (Origin / Maker = faction in PascalCase, fusion = _by).
+# Stable name: <Slot><Type><Maker>[L|R].glb (ArmSwordKatanaEarthR_V2_A -> ArmSwordKatanaEarthR.glb; a fusion takes the maker).
 # Crew gets the full mesh (no LOD).
-$factionNames = @{ 'W' = 'Mercury'; 'Z' = 'Venus'; 'X' = 'Earth'; 'Y' = 'Mars' }
-$nameRx = '^(?<side>Left|Right)?(?<type>[A-Za-z]+?)(?<slot>Torso|Legs|Arm)(?<f>[WXYZ])(_by(?<by>[WXYZ]))?_V2(_(?<var>team[A-Z]|[A-Z]\d?))?$'
+$nameRx = '^(?<slot>Torso|Legs|Arm)(?<type>[A-Za-z]+?)(?<f>Mercury|Venus|Earth|Mars)(?<side>[LR]?)(_by(?<by>Mercury|Venus|Earth|Mars))?_V2(_(?<var>team[A-Z]|[A-Z]\d?))?$'
 function Get-StableName([string]$file) {
   $base = [IO.Path]::GetFileNameWithoutExtension($file)
   $m = [regex]::Match($base, $nameRx)
   if (-not $m.Success) { throw "crew export: unexpected file name $file" }
   $maker = if ($m.Groups['by'].Success) { $m.Groups['by'].Value } else { $m.Groups['f'].Value }
-  $side = switch ($m.Groups['side'].Value) { 'Left' { 'L' } 'Right' { 'R' } default { '' } }
-  return $m.Groups['slot'].Value + $m.Groups['type'].Value + $factionNames[$maker] + $side + '.glb'
+  return $m.Groups['slot'].Value + $m.Groups['type'].Value + $maker + $m.Groups['side'].Value + '.glb'
 }
 
 $index = [ordered]@{ generated = (Get-Date -Format 'yyyy-MM-dd HH:mm'); source = 'blender/v2/review/chosen.json'; lod = $false; factions = [ordered]@{} }

@@ -8,15 +8,16 @@
 //     (no mech drives in for service meanwhile). "Assemble" sends 'queueMech' – the simulation takes the parts,
 //     pays rules.mechAssembly and spawns the mech in front of the bay.
 //   • service page while a mech is inside: 'serviceRepair' / 'serviceSwap' / 'serviceCancel' / 'serviceRelease'
-//   • 3D hologram in every own bay (MechHologram): the mech being assembled (Frame for parts not installed yet,
+//   • 3D hologram in every own bay (MechHologram): the mech being assembled (Chassis for parts not installed yet,
 //     the parts appear one by one with the progress) or, while the bay is selected, the preview of the choice.
 import { HUD, ROBOT_PRODUCTION, HOLOGRAM, ARMS, BAY_CREW, SHIFT_BATCH, PART_SALE, TEAMS } from '../config.js';
 import { partIconUrl } from './IconRenderer.js';
 import { bayCrewCount } from '../game/BayCrew.js';
 import { weaponName } from './hudUtil.js';
 import { partStats, mechStatsFromLoadout, mechAssemblyStats, raceName } from '../data/Stats.js';
-import { t } from '../i18n/i18n.js';
-import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, partOptions, tierLockedParts, framePart, catalogSlot, armModel, stockKey } from '../game/PartStock.js';
+import { parsePartKey } from '../data/PartKeys.js'; // [OL1-W2] part keys
+import { t, partSetName } from '../i18n/i18n.js';
+import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, partOptions, tierLockedParts, framePart, catalogSlot, stockedEntries, catalogEntry } from '../game/PartStock.js';
 import { progressOf } from './ProductionQueue.js';
 import { MechHologram, PartHologram } from '../units/MechHologram.js';
 import { taskProgress, waitingMech, canRelease } from '../game/Repair.js';
@@ -56,7 +57,7 @@ export class RobotProduction {
   /**
    * @param {object} deps
    *   buildMenu  BuildMenu (submit, messages, producer ids, team / race / unlocks of the local player)
-   *   catalog    parts.json (PartStock.loadPartCatalog)
+   *   catalog    part catalog (PartStock.loadPartCatalog)
    * (spawnMech is ignored – the simulation spawns assembled mechs, Production spawn.mech)
    */
   constructor({ buildMenu, catalog }) {
@@ -67,6 +68,8 @@ export class RobotProduction {
     this.loadout = Object.fromEntries(MECH_SLOTS.map((s) => [s, null])); // chosen stocked part per slot
     this.leftEmpty = new Set();  // optional slots the player chose to leave empty (no arm)
     this.holograms = new Map();  // assembly bay structure -> MechHologram
+    this.assemblyCache = new WeakMap(); // [ASM-V2] queue item -> { done, slots } of the assembly hologram
+    this.preview = { slots: null, dirty: true, version: -1, team: null }; // preview hologram slots, kept while unchanged
     this.partHolograms = new Map(); // assembly bay structure -> PartHologram (part being mounted on a serviced mech)
     this.onOpenStock = null;     // [F1] set by main.js: () => stockWindow.open() (button "Part stock" in both panels)
     // Short notices of orders (e.g. a mech cannot drive into a bay that is assembling) go to the HUD message line
@@ -91,10 +94,33 @@ export class RobotProduction {
   }
 
   /** [UPR2e] Highlight id of a part cell: part:<slot>:<set> (slot as in the tabs: factory legs / torso / arm, mech slots in the bay) */
-  #partId(slot, p) { return uiId('part', `${slot}:${p.set}${p.fusionMaker ? `:${p.fusionMaker}` : ''}`); }
+  #partId(slot, p) {
+    const origin = this.#originOf(p.stats?.key ?? p.key); // [BUGV2-2] captured part kept apart; MechPart.key is its slot
+    return uiId('part', `${slot}:${p.set}${p.fusionMaker ? `:${p.fusionMaker}` : ''}${origin ? `:${origin}` : ''}`);
+  }
 
-  /** [V2R-W2a] Display name of a catalog entry / mech part: a fusion carries its maker, an original just the set */
-  #partName(p) { return p.fusionMaker ? t('part.fusionName', { set: p.set, maker: raceName(p.fusionMaker) }) : p.set; }
+  /**
+   * [OL1-W2] Faction a part key names when it is not the local faction's own part (captured), else null. Fusions and
+   * parts without a race (Chassis) never show an origin.
+   */
+  #originOf(key) {
+    const k = parsePartKey(key);
+    return k && !k.maker && k.race && k.race !== this.race ? k.race : null;
+  }
+
+  /** [V2R-W2a] Display name of a catalog entry / mech part in a slot: a fusion carries its maker, an original just the
+   *  set ([part names 2026-12-16] player name partSetName, never the raw set id) */
+  #partName(p, slot) {
+    const set = partSetName(p.set, p.kind ?? slot);
+    if (p.fusionMaker) return t('part.fusionName', { set, maker: raceName(p.fusionMaker) });
+    const origin = this.#originOf(p.stats?.key ?? p.key); // [BUGV2-2] catalog entry: key; MechPart: stats.key (its key is the slot)
+    return origin ? t('part.capturedName', { set, race: raceName(origin) }) : set;
+  }
+
+  /** Catalog entry of a chosen part key, or null */
+  #entryOf(slot, key) {
+    return key ? catalogEntry(this.catalog, slot, key) : null;
+  }
 
   /** [UPR2e] Ids of the parts a factory slot page offers (also the tier-locked ones, shown disabled) */
   #factoryPartIds(slot) {
@@ -109,22 +135,19 @@ export class RobotProduction {
   /** Stock / factory slot of a mech slot: both arms are the universal 'arm' */
   #stockSlot(slot) { return ARM_SLOTS.includes(slot) ? ARMS.slot : slot; }
 
-  /** Model to mount in a mech slot for a stocked entry (arms: the model of that side) */
-  #modelFor(p, slot) { return ARM_SLOTS.includes(slot) ? armModel(p.path, slot) : p.path; }
-
   /** Rendered icon of a catalog part for a (factory or mech) slot in the local team's colour; undefined until ready (letters stay) */
   #iconUrl(p, slot) {
     const mechSlot = slot === ARMS.slot ? ARMS.canonicalSlot : slot;
-    return partIconUrl(mechSlot, this.#modelFor(p, mechSlot), this.race, TEAMS[this.team]?.color) ?? undefined;
+    return partIconUrl(mechSlot, p.key, this.race, TEAMS[this.team]?.color) ?? undefined;
   }
 
   /** Tooltip of a part (stats of an arm do not depend on the side) */
   #partTip(p, slot) {
-    const s = partStats(p.path, catalogSlot(slot), this.race);
+    const s = partStats(p.key, catalogSlot(slot), this.race);
     const weapons = (s.weapons ?? []).map((w) => weaponName(w.id)).join(', ');
-    return [`${t(`part.${slot}`)}: ${this.#partName(p)}`, t('grid.cost', { ore: s.cost?.ore ?? 0, energy: s.cost?.energy ?? 0 }),
+    return [`${t(`part.${slot}`)}: ${this.#partName(p, slot)}`, t('grid.cost', { ore: s.cost?.ore ?? 0, energy: s.cost?.energy ?? 0 }),
       t('grid.time', { time: +(s.buildTime ?? 0).toFixed(TIME_DECIMALS) }), `HP ${s.hp ?? '–'}`, weapons,
-      t('parts.inStock', { n: this.stock.count(this.team, p.path) })].filter(Boolean).join('\n');
+      t('parts.inStock', { n: this.stock.count(this.team, p.key) })].filter(Boolean).join('\n');
   }
 
   /** [F1] Grid button that opens the part stock window (where parts are sold) */
@@ -143,14 +166,14 @@ export class RobotProduction {
     const slot = this.factorySlot;
     const full = this.queue.isFull(producer);
     const items = partOptions(this.catalog, slot, this.race, this.buildMenu.unlocks).map((p) => ({
-      id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p), disabled: full,
+      id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p, slot), disabled: full,
       tip: [this.#partTip(p, slot), t('grid.shiftBatch', { n: SHIFT_BATCH.count }), this.#fullTip(producer)].filter(Boolean).join('\n'),
       onClick: (e) => this.#queuePart(structure, slot, p, e?.shift),
     }));
     // [A15] parts of a research tier not open yet: shown disabled with the reason (Stats.tierLocked)
     for (const { entry: p, tier } of tierLockedParts(this.catalog, slot, this.race, this.buildMenu.unlocks)) {
       items.push({
-        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p), disabled: true,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p, slot), disabled: true,
         tip: [this.#partTip(p, slot), t('build.requiresTier', { tier })].filter(Boolean).join('\n'),
       });
     }
@@ -166,20 +189,20 @@ export class RobotProduction {
   }
 
   #queuePart(structure, slot, p, batch = false) {
-    const cmd = { type: 'queuePart', producer: structure.eid, slot, path: p.path };
+    const cmd = { type: 'queuePart', producer: structure.eid, slot, key: p.key };
     if (batch) this.buildMenu.submitBatch(cmd); else this.buildMenu.submit(cmd);
   }
 
   // ---------- assembly bay ----------
 
-  /** Stocked parts for a mech slot, as catalog entries ({ path, set }; arms: the stock key model, same list for both sides) */
+  /** Stocked parts for a mech slot, as catalog entries ({ key, set }; arms: same list for both sides) */
   #stocked(slot) {
-    return (this.catalog?.[catalogSlot(this.#stockSlot(slot))] ?? []).filter((p) => this.stock.count(this.team, p.path) > 0);
+    return stockedEntries(this.catalog, catalogSlot(this.#stockSlot(slot)), this.stock, this.team);
   }
 
   /** Stock of a type left for `slot` once the other chosen slots (this.loadout) have taken theirs */
   #available(slot, key) {
-    const taken = MECH_SLOTS.filter((s) => s !== slot && stockKey(this.loadout[s]) === key).length;
+    const taken = MECH_SLOTS.filter((s) => s !== slot && this.loadout[s] === key).length;
     return this.stock.count(this.team, key) - taken;
   }
 
@@ -196,11 +219,11 @@ export class RobotProduction {
     const free = (key) => this.stock.count(this.team, key) - (used.get(key) ?? 0) > 0;
     for (const slot of MECH_SLOTS) {
       if (this.leftEmpty.has(slot)) { this.loadout[slot] = null; continue; }
-      const key = stockKey(this.loadout[slot]);
+      const key = this.loadout[slot];
       if (key && free(key)) { take(key); continue; }
-      const next = this.#stocked(slot).find((p) => free(p.path));
-      this.loadout[slot] = next ? this.#modelFor(next, slot) : null;
-      if (next) take(next.path);
+      const next = this.#stocked(slot).find((p) => free(p.key));
+      this.loadout[slot] = next ? next.key : null;
+      if (next) take(next.key);
     }
   }
 
@@ -209,18 +232,19 @@ export class RobotProduction {
    * (structure.assemblyDraft): from then on no mech drives in for service until the assembly is done or the choice is
    * cancelled. Not allowed while a mech is serviced in the bay.
    */
-  #choose(structure, slot, path) {
+  #choose(structure, slot, key) {
     if (structure.service) { this.buildMenu.notify(t('assembly.blockedByService')); return; }
     if (!structure.assemblyDraft) this.buildMenu.submit({ type: 'setAssemblyDraft', bay: structure.eid, on: true });
-    this.loadout[slot] = path;
-    if (path) this.leftEmpty.delete(slot); else this.leftEmpty.add(slot);
+    this.loadout[slot] = key;
+    if (key) this.leftEmpty.delete(slot); else this.leftEmpty.add(slot);
+    this.preview.dirty = true;
     this.buildMenu.hud.refresh?.();
   }
 
-  /** Stats preview loadout: chosen parts; Frame stands in for a missing required part, an empty arm stays empty */
+  /** Stats preview loadout: chosen parts; Chassis stands in for a missing required part, an empty arm stays empty */
   #previewLoadout() {
     return Object.fromEntries(MECH_SLOTS.map((s) => [s,
-      this.loadout[s] ?? (this.#optional(s) ? null : framePart(this.catalog, s)?.path ?? null)]));
+      this.loadout[s] ?? (this.#optional(s) ? null : framePart(this.catalog, s)?.key ?? null)]));
   }
 
   get #complete() { return ROBOT_PRODUCTION.requiredSlots.every((s) => this.loadout[s]); }
@@ -231,10 +255,10 @@ export class RobotProduction {
     const producer = this.buildMenu.producerId(structure);
     const slot = this.assemblySlot;
     const items = this.#stocked(slot).map((p) => {
-      const left = this.#available(slot, p.path); // arms: one in stock cannot go on both sides
-      const model = this.#modelFor(p, slot);
+      const left = this.#available(slot, p.key); // arms: one in stock cannot go on both sides
+      const model = p.key;
       return {
-        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p), on: this.loadout[slot] === model,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p, slot), on: this.loadout[slot] === model,
         disabled: left <= 0 && this.loadout[slot] !== model,
         tip: [this.#partTip(p, slot), left <= 0 && ARM_SLOTS.includes(slot) ? t('assembly.armOther') : ''].filter(Boolean).join('\n'),
         onClick: () => this.#choose(structure, slot, model),
@@ -269,8 +293,8 @@ export class RobotProduction {
   #summaryRows(producer, structure) {
     const preview = this.#previewLoadout();
     const rows = MECH_SLOTS.map((s) => {
-      const chosen = this.catalog?.[s]?.find((p) => p.path === this.loadout[s]);
-      if (chosen) return { label: t(`part.${s}`), value: this.#partName(chosen) };
+      const chosen = this.#entryOf(s, this.loadout[s]);
+      if (chosen) return { label: t(`part.${s}`), value: this.#partName(chosen, s) };
       return this.#optional(s)
         ? { label: t(`part.${s}`), value: t('assembly.noArm') }
         : { label: t(`part.${s}`), value: t('assembly.frameMissing'), warn: true };
@@ -341,23 +365,23 @@ export class RobotProduction {
         onClick: () => this.#act(structure, { type: 'serviceRepair' }) }];
     if (this.#optional(slot) && mounted) {
       items.push({ id: uiId('btn', 'removeArm'), icon: icons.removeArm, label: t('service.removeArm'), tip: t('service.removeArm.tip'), disabled: locked,
-        on: task?.type === 'swap' && task.slot === slot && !task.path, onClick: () => this.#act(structure, { type: 'serviceSwap', slot, path: null }) });
+        on: task?.type === 'swap' && task.slot === slot && !task.key, onClick: () => this.#act(structure, { type: 'serviceSwap', slot, key: null }) });
     }
     for (const p of this.#stocked(slot)) {
-      const model = this.#modelFor(p, slot); // arms from the shared stock, model of this side
+      const model = p.key; // arms from the shared stock (an arm key has no side)
       items.push({
-        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p),
-        on: task?.type === 'swap' && task.slot === slot && task.path === model,
-        disabled: locked || mounted?.stats.path === model,
+        id: this.#partId(slot, p), icon: p.set.slice(0, ROBOT_PRODUCTION.setIconLetters), iconUrl: this.#iconUrl(p, slot), label: this.#partName(p, slot),
+        on: task?.type === 'swap' && task.slot === slot && task.key === model,
+        disabled: locked || mounted?.stats.key === model,
         tip: [this.#partTip(p, slot), t(mounted ? 'service.swap.tip' : 'service.mount.tip')].join('\n'),
-        onClick: () => this.#act(structure, { type: 'serviceSwap', slot, path: model }),
+        onClick: () => this.#act(structure, { type: 'serviceSwap', slot, key: model }),
       });
     }
     const rows = [{ label: mech.name, value: serviceState(s) }, { label: t('assembly.blockedByService'), value: '', warn: true }];
     for (const sl of MECH_SLOTS) {
       const p = mech.parts[sl];
       rows.push(p
-        ? { label: t(`part.${sl}`), value: `${this.#partName(p)} ${Math.round((p.hp / p.maxHp) * PERCENT)} %`, warn: p.hp < p.maxHp }
+        ? { label: t(`part.${sl}`), value: `${this.#partName(p, sl)} ${Math.round((p.hp / p.maxHp) * PERCENT)} %`, warn: p.hp < p.maxHp }
         : { label: t(`part.${sl}`), value: t('part.missing'), warn: true });
     }
     rows.push({ label: t('parts.stock'), value: this.stock.total(this.team) });
@@ -427,42 +451,73 @@ export class RobotProduction {
     holo.update(dt);
   }
 
-  #frame(slot) { return { path: framePart(this.catalog, slot)?.path, frame: true }; }
+  #frame(slot) { return { key: framePart(this.catalog, slot)?.key, frame: true }; }
 
   /** Part being swapped onto the serviced mech: hologram in its slot until it is mounted (a removed arm shows none) */
   #servicePart(s, dt) {
     const task = s.service?.task;
-    const swap = task?.type === 'swap' && task.path ? task : null;
+    const swap = task?.type === 'swap' && task.key ? task : null;
     let holo = this.partHolograms.get(s);
     if (!swap) { holo?.hide(); return; }
     if (!holo) { holo = new PartHologram(); this.partHolograms.set(s, holo); }
-    holo.show(s.service.mech, swap.slot, swap.path, { mounting: swap.mounting });
+    holo.show(s.service.mech, swap.slot, swap.key, { mounting: swap.mounting });
     holo.update(dt);
   }
 
-  /** Mech being assembled: parts appear one by one with the progress, Frame until then (and for empty arms) */
+  /**
+   * [ASM-V2] Mech being assembled: the chosen parts are hologram, and turn real one by one (MECH_SLOTS order: legs → torso →
+   * arms) over HOLOGRAM.assembly.buildShare of the time; after that the finished mech stands without hologram until it
+   * leaves. An arm left empty shows nothing.
+   */
   #assemblySlots(item) {
     const { loadout } = item; // sim queue item of kind 'mech'
+    let n = 0;
+    for (let i = 0; i < MECH_SLOTS.length; i++) if (loadout[MECH_SLOTS[i]]) n++;
+    const done = Math.min(n, Math.floor((progressOf(item) * n) / HOLOGRAM.assembly.buildShare));
+    const cached = this.assemblyCache.get(item); // [ASM-V2] rebuilt only when another part turns real (called per frame)
+    if (cached && cached.done === done) return cached.slots;
     const parts = MECH_SLOTS.filter((s) => loadout[s]);
-    const done = Math.floor(progressOf(item) * (parts.length + 1)); // the last part appears before the mech leaves
-    return Object.fromEntries(MECH_SLOTS.map((s) => {
+    const slots = Object.fromEntries(MECH_SLOTS.map((s) => {
       const i = parts.indexOf(s);
-      return [s, i >= 0 && i < done ? { path: loadout[s], frame: false } : this.#frame(s)];
+      return [s, i < 0 ? null : { key: loadout[s], frame: false, real: i < done }];
     }));
+    this.assemblyCache.set(item, { done, slots });
+    return slots;
   }
 
-  /** Preview of the current choice while the bay is selected: chosen parts, Frame for a missing required part */
+  /** [ASM-V2] Releases the bay holograms and their real parts (new match / page teardown) */
+  dispose() {
+    for (const holo of this.holograms.values()) holo.dispose();
+    this.holograms.clear();
+    for (const holo of this.partHolograms.values()) holo.dispose();
+    this.partHolograms.clear();
+  }
+
+  /** Preview of the current choice while the bay is selected: chosen parts, Chassis for a missing required part */
   #previewSlots() {
+    // called every frame while a bay is selected: rebuilt only after a pick or a stock change (PartStock.version)
+    const p = this.preview;
+    if (p.slots && !p.dirty && p.version === this.stock.version && p.team === this.team) return p.slots;
     this.#refreshLoadout();
-    return Object.fromEntries(MECH_SLOTS.map((s) => [s,
-      this.loadout[s] ? { path: this.loadout[s], frame: false } : this.#optional(s) ? null : this.#frame(s)]));
+    p.slots = Object.fromEntries(MECH_SLOTS.map((s) => [s,
+      this.loadout[s] ? { key: this.loadout[s], frame: false } : this.#optional(s) ? null : this.#frame(s)]));
+    p.dirty = false;
+    p.version = this.stock.version;
+    p.team = this.team;
+    return p.slots;
   }
 
   #hologramOf(s) {
     let holo = this.holograms.get(s);
+    if (holo && holo.owner !== s.team) { // [BUGV2-2/3] bay taken over: new owner's race and colour, rebuild
+      holo.owner = s.team;
+      holo.race = this.buildMenu.world.production?.raceOf?.(s.team) ?? s.race ?? null;
+      holo.invalidate();
+    }
     if (!holo) {
       holo = new MechHologram();
       holo.owner = s.team;
+      holo.race = this.buildMenu.world.production?.raceOf?.(s.team) ?? s.race ?? null; // [BUGV2-2/3] race of the mechs it makes
       holo.position.set(s.position.x, s.position.y + (s.bodyHeight ?? 0) + HOLOGRAM.heightOffset, s.position.z);
       holo.rotation.y = s.rotation.y;
       this.buildMenu.world.scene.add(holo);

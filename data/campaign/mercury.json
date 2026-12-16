@@ -6,18 +6,18 @@
   "heroes": { "A": "ilja", "B": "mira" },
   "difficultyProfile": "mercury",
   "missions": [
-    { "id": "M01", "file": "m01", "unlocks": { "structures": ["matterConverter", "outpost", "solarPanel", "energyBank", "vehicleFactory"], "vehicles": ["hoverTruck", "drillTruck", "lightLaserHover"], "tier": 1 } },
-    { "id": "M02", "file": "m02", "unlocks": { "structures": ["crewQuarters", "robotPartFactory", "robotAssemblyBay"], "vehicles": ["mediumLaserHover"], "parts": ["Basic", "Frame", "LaserRepeater", "LaserRipper", "ArmorSpeedLegs", "LightArmorTorso"] } },
-    { "id": "M03", "file": "m03", "unlocks": { "structures": ["mobileWall", "mobileWallSegment", "wallGate"] } },
-    { "id": "M04", "file": "m04", "unlocks": { "structures": ["pointDefenseSystem", "mobileWallGunTurret", "mobileWallLaserTurret", "reconTower"], "parts": ["LaserShield"] } },
-    { "id": "M05", "file": "m05", "unlocks": { "structures": ["researchFacility"], "research": ["fieldRepairKits", "salvageAnalysis", "reinforcedJoints", "compositePlating", "weaponCalibration", "servoUpgrade", "efficientDrilling", "crewDrill", "vehicleArmor"], "maxResearchTier": 1 } },
-    { "id": "M06", "file": "m06", "unlocks": { "structures": ["aircraftHangar"], "vehicles": ["lightLaserJet"], "parts": ["Laser", "LaserDisc"], "research": ["plasmaWeapons"], "tier": 2 } },
-    { "id": "M07", "file": "m07", "unlocks": { "structures": ["imagingPole"], "vehicles": ["heavyLaserHover"], "parts": ["SniperLaser", "Recon", "LightbendingTorso", "HighStrength", "Flak"], "research": ["mk2Arms", "mk2Torso", "mk2Legs", "fortificationTech", "antiAirSystems", "sensorArrays", "focusedOptics", "lidarMapping"], "maxResearchTier": 2 } },
-    { "id": "M08", "file": "m08", "unlocks": { "structures": ["oreDeepExtractor", "powerGenerator"], "grantResearch": ["efficientDrilling", "deepExtraction", "fusionPower"], "tier": 3 } },
-    { "id": "M09", "file": "m09", "unlocks": { "structures": ["aaTurret", "railGun"] } },
+    { "id": "M01", "file": "m01", "unlocks": { "structures": ["centerCommand", "outpost", "panelSolar", "bankEnergy", "factoryVehicle"], "vehicles": ["truckBuilder", "truckDrill", "tankLaserLight"], "tier": 1 } },
+    { "id": "M02", "file": "m02", "unlocks": { "structures": ["quartersCrew", "factoryRobot", "bayRobot"], "vehicles": ["tankLaserMedium"], "parts": ["Basic", "Chassis", "RepeaterLaser", "RipperLaser", "ArmorSpeed", "ArmorLight"] } },
+    { "id": "M03", "file": "m03", "unlocks": { "structures": ["wall", "wallSegment", "wallGate"] } },
+    { "id": "M04", "file": "m04", "unlocks": { "structures": ["turretAntiLand", "turretWallGun", "turretWallLaser", "towerRecon"], "parts": ["ShieldLaser:arm"] } },
+    { "id": "M05", "file": "m05", "unlocks": { "structures": ["centerResearch"], "research": ["fieldRepairKits", "salvageAnalysis", "reinforcedJoints", "compositePlating", "weaponCalibration", "servoUpgrade", "efficientDrilling", "crewDrill", "vehicleArmor"], "maxResearchTier": 1 } },
+    { "id": "M06", "file": "m06", "unlocks": { "structures": ["hangarAircraft"], "vehicles": ["jetLaserLight"], "parts": ["Laser", "DiscLaser"], "research": ["plasmaWeapons"], "tier": 2 } },
+    { "id": "M07", "file": "m07", "unlocks": { "structures": ["towerLookout"], "vehicles": ["tankLaserHeavy"], "parts": ["SniperLaser", "Recon", "Lightbending", "Strength", "Flak"], "research": ["mk2Arms", "mk2Torso", "mk2Legs", "fortificationTech", "antiAirSystems", "sensorArrays", "focusedOptics", "lidarMapping"], "maxResearchTier": 2 } },
+    { "id": "M08", "file": "m08", "unlocks": { "structures": ["extractorOreDeep", "generatorPower"], "grantResearch": ["efficientDrilling", "deepExtraction", "fusionPower"], "tier": 3 } },
+    { "id": "M09", "file": "m09", "unlocks": { "structures": ["turretAntiAir", "turretRail"] } },
     { "id": "M10", "file": "m10", "unlocks": {} },
-    { "id": "M11", "file": "m11", "unlocks": { "structures": ["advancedResearchFacility"], "vehicles": ["targetingVehicle", "laserHeavyFighterJet"], "parts": ["PhotonLauncher", "LaserShieldLegs", "LaserGunsTorso", "PhotonDeflector", "PhotonDeflectorTorso", "PhotonJetLegs"], "research": ["mk3Arms", "mk3Torso", "mk3Legs", "prismArmor", "rapidConstruction", "dataNetwork"], "maxResearchTier": 3 } },
+    { "id": "M11", "file": "m11", "unlocks": { "structures": ["centerResearchAdvanced"], "vehicles": ["truckTargeting", "jetLaserHeavy"], "parts": ["LauncherPhoton", "ShieldLaser:legs", "GunsLaser", "DeflectorPhoton", "JetPhoton"], "research": ["mk3Arms", "mk3Torso", "mk3Legs", "prismArmor", "rapidConstruction", "dataNetwork"], "maxResearchTier": 3 } },
     { "id": "M12", "file": "m12", "unlocks": {} },
-    { "id": "M13", "file": "m13", "unlocks": { "structures": ["orbitalBomb"], "research": ["orbitalBombProgram"] } }
+    { "id": "M13", "file": "m13", "unlocks": { "structures": ["bombIon"], "research": ["programBombIon"] } }
   ]
 }

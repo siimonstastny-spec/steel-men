@@ -3,19 +3,23 @@
 // Code nodes: turret (yaw, CombatVehicle sets rotation.y), barrel (setBarrelPitch), wheel_* / sprocket_* (spin by speed),
 // track_* (UV scroll). Clips: idle / move / hover / fly loops, fire* / hit / reload / bomb bay one-shots, deploy (scrubbed
 // by setDeployed), construct / repair / drill (setWork), cloak_in / cloak_out, destroy / burn / crash (wreck, GlbWreck.js).
+// [VZ1-W2] new models <Type><Role><Planet>.glb: pickup / drop / unload (salvage cargo, playCargo), takeoff (playTakeoff),
+// charge after a shot (recharge look), paired sockets (muzzle_b: no clip of its own), drawn turret yaw limit, wheels stand
+// still while deployed (VEHICLE_GLB in config.js).
 import * as THREE from 'three';
-import { GLB_MODELS } from '../../config.js';
+import { GLB_MODELS, VEHICLE_GLB } from '../../config.js';
 import { GlbModel } from './GlbModel.js';
 
 const _q = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const DEG = Math.PI / 180;
 
 // Clip candidates per socket kind (first existing wins); constant arrays – no allocation per shot
 const FIRE_MAIN = ['fire', 'fire_ground', 'fire_air', 'fire_missile'];
 const FIRE_SECOND = ['fire_2', 'fire_aa', 'fire_air', 'fire'];
 const FIRE_MISSILE = ['fire_missile', 'fire'];
-const FIRE_LAUNCH = ['fire', 'fire_missile'];
+const FIRE_LAUNCH = ['fire', 'fire_missile', 'fire_ground'];   // [VZ1-W2] JetFighterHeavyMars: missiles are in fire_ground
 const WORK_CLIP = { build: 'construct', repair: 'repair' };
 
 export class GlbUnitModel extends GlbModel {
@@ -53,7 +57,16 @@ export class GlbUnitModel extends GlbModel {
     this.sequenceTime = 0;
     this.workClip = null;         // construct / repair loop playing now (exclusive, #2)
     this.deployAction = null;
+    const limit = opts.yawLimit;   // [VZ1-W3] drawn yaw limit (°) = the simulation's stats turret.yawLimit (opts in degrees → this.yawLimit in rad) or null
+    this.yawLimit = limit > 0 ? limit * DEG : null;
     this.playLoop(this.#baseLoop());
+  }
+
+  /** [VZ1-W2] Turret yaw as drawn: the aim clamped to the model's yaw limit (TankStealthVenus: gun in the bow) */
+  #drawnYaw() {
+    const y = this.turretYaw;
+    const l = this.yawLimit;
+    return l === null ? y : y < -l ? -l : y > l ? l : y;
   }
 
   // ---------- procedural unit API ----------
@@ -70,7 +83,7 @@ export class GlbUnitModel extends GlbModel {
 
   setTurretYaw(yaw) {
     this.turretYaw = yaw;
-    if (this.turretBone) this.turretBone.rotation.y = yaw;
+    if (this.turretBone) this.turretBone.rotation.y = this.#drawnYaw();
   }
 
   /** Flash / recoil clip of the weapon at a socket (visual only) */
@@ -78,14 +91,40 @@ export class GlbUnitModel extends GlbModel {
     this.lastSocket = socket;
     let clip = this.fireClips.get(socket);
     if (clip === undefined) {
-      const list = socket === 'muzzle_2' ? FIRE_SECOND : socket.startsWith('launch_2_') ? FIRE_MISSILE
-        : socket.startsWith('launch') ? FIRE_LAUNCH : socket.startsWith('bomb') ? null : FIRE_MAIN;
+      const list = VEHICLE_GLB.pairedSockets.includes(socket) ? null   // [VZ1-W2] shot already in the pair's fire clip
+        : socket === 'muzzle_2' ? FIRE_SECOND : socket.startsWith('launch_2_') ? FIRE_MISSILE
+          : socket.startsWith('launch') ? FIRE_LAUNCH : socket.startsWith('bomb') ? null : FIRE_MAIN;
       clip = list?.find((n) => this.hasClip(n)) ?? '';
       this.fireClips.set(socket, clip);
     }
     if (!clip) return;
+    const recharge = VEHICLE_GLB.rechargeClip;
+    if (clip === 'fire') this.stopClip(recharge);   // [VZ1-W2] a new shot ends the recharge look
     const len = this.playOnce(clip);
     if (clip === 'fire' && this.hasClip('reload')) this.#queue('reload', len);
+    else if (clip === 'fire' && this.hasClip(recharge)) this.#queue(recharge, len);   // [VZ1-W2] TankLaserHeavyMercury
+  }
+
+  /**
+   * [VZ1-W2] Salvage cargo event (Vehicle #load → 'pickup', #unload → 'unload'): the VEHICLE_GLB.cargoClips of that kind
+   * the model has play once (together) and own the nodes they share with the base loop meanwhile
+   */
+  playCargo(kind) {
+    const list = VEHICLE_GLB.cargoClips[kind];
+    if (!list || this.disposed) return;
+    let len = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (!this.hasClip(list[i])) continue;
+      const d = this.playOnce(list[i]);
+      if (d > len) len = d;
+    }
+    if (len > 0) this.holdExclusive(len);
+  }
+
+  /** [VZ1-W2] Aircraft spawned on the ground and climbing: the 'takeoff' clip once (gear up), owns the hull meanwhile */
+  playTakeoff() {
+    if (!this.air || this.disposed || !this.hasClip('takeoff')) return;
+    this.holdExclusive(this.playOnce('takeoff'));
   }
 
   /** Bomb dropped from bomb socket i: bay_open → bomb_drop → bay_close (once per run while the bay is open) */
@@ -164,8 +203,11 @@ export class GlbUnitModel extends GlbModel {
   tick(dt) {
     if (this.disposed) return;
     this.updateLod();
+    // [VZ1-W2] CombatVehicle writes the aim onto the turret bone; a model with a yaw limit draws it clamped
+    if (this.yawLimit !== null && this.turretBone) this.turretBone.rotation.y = this.#drawnYaw();
     const dist = this.speed * dt;
-    if (dist !== 0) {
+    // [VZ1-W2] wheels / tracks stand still while (un)deployed: TankArtilleryMars rests on its folded wheels
+    if (dist !== 0 && this.deployed === 0) {
       for (let i = 0; i < this.wheels.length; i++) {
         const w = this.wheels[i];
         w.angle += dist / w.radius;
@@ -211,7 +253,7 @@ export class GlbUnitModel extends GlbModel {
   }
 
   /** (#4) code aim composed onto clips that animate turret / barrel */
-  currentYaw() { return this.turretYaw; }
+  currentYaw() { return this.#drawnYaw(); }
   currentPitch() { return this.barrelPitch; }
 
   #baseLoop() {

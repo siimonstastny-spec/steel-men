@@ -45,6 +45,11 @@ import { createBrain } from '../src/ai/MechBrain.js';
 import { DefenseBrain } from '../src/ai/DefenseBrain.js';   // [C110] "before": the C107 / C109 minimum
 import { HunterBrain } from '../src/ai/HunterBrain.js';     // [C110]
 import { createOnFoot, startOnFoot, stepOnFoot } from '../src/sim/onFoot.js';   // [C110] pedestrian on the isle
+import { prepareWater, deepRadiusAt, islandRayLimit } from '../src/sim/barriers.js';   // [C134] the irregular deep edge
+import { huntPace, huntRewardMul, huntKilled } from '../src/sim/defense.js';             // [C134]
+import { UPGRADE_REPAIR_OP, fullRepairNeeded, fullRepairCost } from '../src/sim/upgrades.js';   // [C134] full repair
+import cs from '../src/i18n/cs.js';   // [C134] texts without a wave number
+import en from '../src/i18n/en.js';
 
 const HUNT_NEVER = 1e6;          // isolated checks: no wave starts by itself
 const HUNT_EPS = 1e-6;
@@ -57,10 +62,16 @@ const FAR = Object.freeze({ x: -60, z: -60 });   // hunter_test: open ground, fa
 /**
  * [C115] The C105 - C109 checks run on the waves as before C115 (their numbers are the types' own): the fixed order
  * (waves.pick 'order') and no waves.scale. The C115 checks (hunterRandomChecks) pass waveScale true: the data as it is.
+ * [C134] also without the pace (waves.speedPerWave / cooldownPerWave), the reward growth (points.perWave) and the full
+ * repair (upgrades.repair): the C105 - C110 numbers stay those of before C134; hunterRulesChecks uses the data as it is.
  */
 function legacyWaves(def) {
   def.waves.pick = 'order';
   delete def.waves.scale;
+  delete def.waves.speedPerWave;
+  delete def.waves.cooldownPerWave;
+  if (def.hunter?.points) delete def.hunter.points.perWave;
+  if (def.upgrades) delete def.upgrades.repair;
   return def;
 }
 
@@ -72,6 +83,32 @@ function hunterBalance(data, patch = null, waveScale = false) {
 }
 
 const isolated = (d) => { d.waves.firstBreak = HUNT_NEVER; return d; };
+
+/**
+ * [C112 + C113] The signatures the data has on (data/hunter.json `enabled: true`): user's decision 2026-12-16,
+ * docs/PLAN.md kap. 1 ("jenom je zapni a napiš, aby se pak ověřili"). Must match data/hunter.json; every other
+ * signature / rangedSignature stays off. Keys = type id, values = which sections are on.
+ */
+const HUNT_SIGS_ENABLED = Object.freeze({
+  leaper: Object.freeze({ ranged: true, signature: false }),     // slime
+  scythe: Object.freeze({ ranged: true, signature: false }),     // spineFan
+  lurer: Object.freeze({ ranged: true, signature: false }),      // flash
+  burrower: Object.freeze({ ranged: true, signature: true }),    // lava + burrow
+  abyssal: Object.freeze({ ranged: true, signature: true }),     // geyser + dive
+});
+
+/**
+ * Copy patch: every signature and rangedSignature off (enabled false). The "off" checks (C107, C112, C113) force this
+ * themselves instead of relying on the data (2026-12-16 the data turned 7 of them on).
+ */
+function allSigsOff(d) {
+  for (const [id, t] of Object.entries(d.monsters ?? {})) {
+    if (id.startsWith('_') || !t || typeof t !== 'object') continue;
+    if (t.signature) t.signature.enabled = false;
+    if (t.rangedSignature) t.rangedSignature.enabled = false;
+  }
+  return d;
+}
 
 function hunterSim(data, seed, { allies = 1, brains = false, auto = false, patch = isolated, options = {}, waveScale = false } = {}) {
   const b = hunterBalance(data, patch, waveScale);
@@ -253,6 +290,7 @@ export async function hunterChecks({ check, log, balance, rules }) {
   log(`     C105 bots: wave ${detA.defense.wave} after ${HUNT_DET_TICKS / detA.hz} s, points ${Array.from(detA.defense.points ?? []).map((x) => Math.round(x)).join('/')}`);
 
   await hunterRandomChecks({ check, log, data });   // [C115] rows 'C115:' (sim-test.js calls only hunterChecks)
+  await hunterRulesChecks({ check, log, data });    // [C134] rows 'C134:'
 }
 
 // ------------------------------------------------------------------------------------------------ [C107] attacks
@@ -399,14 +437,17 @@ export async function hunterAttackChecks({ check, log, balance, rules }) {
   damageMonster(K.s, km.slot, km.hp + 1, 0, km.x, 0, km.z);
   K.s.step(null);
   const ky1 = km.y;
-  for (let i = 0; i < K.s.hz && km.active; i++) K.s.step(null);
+  // [C132] the giants die over ARENA_DEFENSE.hunter.dyingSeconds (3.5 s, was the Defense 0.9 s): wait 1 s longer than that
+  const dieTicks = Math.ceil(((rules.defense.hunter.dyingSeconds ?? rules.defense.dyingSeconds) + 1) * K.s.hz);
+  for (let i = 0; i < dieTicks && km.active; i++) K.s.step(null);
   const fallStep = rules.defense.hunter.attacks.dyingFallSpeed * K.s.dt;
   check(ky0 < 0 && !km.alive && ky1 > ky0 && ky1 <= ky0 + fallStep + C107_TOL && (!km.active || km.y === 0),
     'C107: a monster killed while rising comes up to the ground at dyingFallSpeed (no jump)',
     `y ${ky0.toFixed(2)} -> ${ky1.toFixed(2)} -> ${km.y}`);
 
   // the choice by distance and cooldown (leaper: bite <= 5, leap 8-40, ranged 20-70 with a line of sight)
-  const C = huntOne(data, 'leaper', 'c107-choice');
+  // [2026-12-16] signatures forced off: the leaper's slime (on in the data) would replace its plain ranged attack
+  const C = huntOne(data, 'leaper', 'c107-choice', { patch: allSigsOff });
   const cm = C.m, ct = C.t, lp = ct.leap;
   const rg = ct.attacks.findIndex((a) => a.ranged);
   const never = (k) => { const a = [0, 0, 0]; a[k] = C107_NEVER; return a; };
@@ -569,7 +610,7 @@ export async function hunterAttackChecks({ check, log, balance, rules }) {
   const dataIsle = { ...data, arena: isle };
   const iA = hunterSim(dataIsle, 'c107-isle', { allies: 3, brains: true, auto: true, patch: null });
   const iB = hunterSim(dataIsle, 'c107-isle', { allies: 3, brains: true, auto: true, patch: null });
-  const deep = iA.world.arena.water.deepRadius;
+  const deepW = iA.world.arena.water;   // [C134] the irregular edge: deepRadiusAt in the landing's direction
   const used = [0, 0, 0];
   let wet = 0, leaps = 0, diffAt = -1, n = 0;
   for (let tck = 1; tck <= C107_ISLE_TICKS; tck++) {
@@ -583,7 +624,7 @@ export async function hunterAttackChecks({ check, log, balance, rules }) {
       if (e.type === EV.MONSTER_LEAP) {
         leaps++;
         const r = iA.monsters.list[e.a].radius;
-        if (Math.hypot(e.x, e.z) > deep - r + C107_TOL) wet++;
+        if (Math.hypot(e.x, e.z) > deepRadiusAt(deepW, e.x, e.z) - r + C107_TOL) wet++;
       }
     }
     if (tck % HUNT_HASH_EVERY === 0) { if (diffAt < 0 && iA.stateHash() !== iB.stateHash()) diffAt = n; n++; }
@@ -966,7 +1007,7 @@ const C115_EDGE_IN = 0.1;              // m inside ...
 const C115_EDGE_OUT = 0.3;             // ... / outside an attack's scaled window
 const C115_HEAVY = 'cragback';         // [C115 QA] a heavy type (collide does not push it off the mechs)
 const C115_TWO_CYCLES = 6;             // [C115 review] cycles of the two-type bag check
-const C115_DEFENSE_HASH = 3472911895;  // docs/notes/verify-c109.md: 'C109 Defense hash' (seed c109-defense, 90 s) before C115
+const C115_DEFENSE_HASH = 2923745771;  // C121: stateHash + meleeVariant (was 3472911895; same with / without meleeSweep, verify-c121.md). docs/notes/verify-c109.md: 'C109 Defense hash' (seed c109-defense, 90 s) before C115
 
 /** [C115] The types of waves 1 .. cycles x n of simulation s (huntWaveType; own = through the sim's cached bag) */
 function bagWaves(s, cycles, own = false) {
@@ -1233,11 +1274,244 @@ async function hunterRandomChecks({ check, log, data }) {
     `${last} (before C115 ${C115_DEFENSE_HASH})`);
 }
 
+// ------------------------------------------------------------------------------------------------ [C134] hunter rules
+const C134_DAMAGE = 0.5;                        // share of each part's max HP taken off before a repair
+const C134_REWARD_WAVES = Object.freeze([1, 10, 30, 60]);    // documented reward multipliers (docs/notes/c134-hunter-rules.md)
+const C134_PACE_WAVES = Object.freeze([1, 10, 100, 1000, 100000]);   // no cap: still growing far beyond any real round
+const C134_PACE_TYPE = 'leaper';                // the type of the pace checks (bite = attacks[0] with a cooldown)
+const C134_ANGLES = 3600;                       // directions sampled on the irregular deep edge
+const C134_SHAPE_MIN = 1;                       // m: the edge really is irregular (max - min of the samples at least)
+const C134_RAY_RAYS = 72;                       // rays of the islandRayLimit checks
+const C134_TOL = 1e-6;
+const C134_PAY_EPS = 1e-6;                      // the floor of the payout (defense.js PAY_EPS order)
+const C134_END_SEEDS = 2;                       // runs of 4 bots on the isle until the natural end (log)
+const C134_END_MAX_S = 2400;                    // s at most per run (then it did not end: the check fails)
+const C134_TEXT_KEYS = Object.freeze(['hunter.approaching', 'hunter.down', 'hunter.killed', 'hunter.encounterIn',
+  'hunter.lost', 'hunter.score.killed', 'hunter.repair.name', 'hunter.repair.level', 'defense.upgrade.deny.nothing',
+  'hunter.first.in', 'hunter.summary.record']);   // [C134 QA] the first countdown, the record after the match
+const C134_NO_NUMBER = Object.freeze(['hunter.approaching', 'hunter.down']);   // no placeholder at all (no number, no name)
+
+/** [C134] A hunter sim (data as it is) with only C134_PACE_TYPE in waves.order, wave `wave` of it; zero = without the pace */
+function paceOne(data, seed, wave, zero) {
+  const s = hunterSim(data, seed, { allies: 0, waveScale: true, patch: (d) => {
+    isolated(d); d.waves.pick = 'order'; d.waves.order = [C134_PACE_TYPE]; d.pin.chance = 0;
+    if (zero) { d.waves.speedPerWave = 0; d.waves.cooldownPerWave = 0; }
+    return d;
+  } });
+  const o = s.mechs[0];
+  o.protect = 0; o.x = o.prevX = C107_BASE.x; o.z = o.prevZ = C107_BASE.z;
+  startHuntWave(s, wave);
+  return { s, m: s.monsters.list[huntSlot(s)] };
+}
+
+/** [C134] Points mech 0 earns for a monster of wave `wave` it kills alone (the POINTS events of the wave end) */
+function soloPay(data, wave) {
+  const s = hunterSim(data, `c134-pay-${wave}`, { allies: 0, waveScale: true });
+  place(s.mechs[0], FAR.x, FAR.z);
+  startHuntWave(s, wave);
+  const slot = huntSlot(s);
+  const m = s.monsters.list[slot];
+  damageMonster(s, slot, m.maxHp + 1, 0, m.x, 2, m.z);
+  const r = stepUntil(s, 3, (e) => e.type === EV.WAVE_CLEARED);
+  const sum = (reason) => r.evs.filter((e) => e.type === EV.POINTS && e.a === 0 && e.b === reason).reduce((a, e) => a + e.c, 0);
+  return { found: r.found, dmg: sum(POINTS_REASON.HUNT_DAMAGE), kill: sum(POINTS_REASON.HUNT_KILL) };
+}
+
+/**
+ * [C134] Monster Hunter rules (docs/blocks/C134.md "Testy"): the full repair (fixed price, everything to max, refused
+ * without damage / points, Defense without it), the reward by the monster's order, speed / cooldown multipliers without a
+ * cap (only the 1-tick floor), the irregular deep edge (never nearer than deepRadius, islandRayLimit), the killed-monster
+ * count, the texts without a wave number, 4 bots on the isle until the natural end (log). data = hunterChecks'.
+ */
+async function hunterRulesChecks({ check, log, data }) {
+  const load = async (p) => (await fetch(p)).json();
+  const H = data.hunter;
+  const cost = H.upgrades?.repair?.cost;
+
+  // A. full repair: everything to its max for a fixed price, again and again
+  const s = hunterSim(data, 'c134-repair', { allies: 0, waveScale: true });
+  const o = s.mechs[0];
+  place(o, FAR.x, FAR.z);
+  const op = UPGRADE_REPAIR_OP - 1;   // buy(s, b) presses b + 1
+  const denied = (evs, why) => evs.some((e) => e.type === EV.UPGRADE_DENIED && e.a === 0 && e.b === why && e.c === op);
+  const repairEv = (evs) => evs.find((e) => e.type === EV.HUNT_REPAIR && e.a === 0) ?? null;
+  const parts = o.def.parts;
+  const armPart = o.arms.length > 0 ? o.arms[0].mount.part : -1;
+  const atMax = () => parts.every((p, i) => o.partHp[i] === p.hp) && o.arms.every((a) => a.alive) && !fullRepairNeeded(s, 0);
+  const hurt = () => {
+    o.protect = 0; o.shield = 0;
+    for (let i = 0; i < parts.length; i++) {
+      if (i !== armPart) damageMech(s, o, i, parts[i].hp * C134_DAMAGE, -1, o.x, o.z, o.x, 5, o.z);
+    }
+    if (armPart >= 0) {   // a broken arm (as campaign.js breaks one): part at 0, its arms dead
+      o.partHp[armPart] = 0;
+      for (let k = 0; k < o.arms.length; k++) if (o.arms[k].mount.part === armPart) o.arms[k].alive = false;
+    }
+    return o.alive && fullRepairNeeded(s, 0) && !atMax();
+  };
+  s.defense.points[0] = cost * 2;
+  const eFull = buy(s, op);
+  const nothing = denied(eFull, UPGRADE_DENY.NOTHING) && !repairEv(eFull) && s.defense.points[0] === cost * 2;
+  const paid = [];
+  let allMax = true, hurtOk = true;
+  for (let k = 0; k < 2; k++) {
+    hurtOk = hurt() && hurtOk;
+    const before = s.defense.points[0];
+    const price = fullRepairCost(s);
+    const ev = repairEv(buy(s, op));
+    paid.push(before - s.defense.points[0]);
+    allMax = allMax && !!ev && ev.v === cost && price === cost && atMax();
+  }
+  check(Number.isFinite(cost) && cost > 0 && nothing && hurtOk && allMax && paid.every((p) => p === cost)
+    && fullRepairCost(s) === cost && s.defense.points[0] === 0,
+  'C134: full repair - every part, arm and slot to its max for upgrades.repair.cost, the price never rises; nothing to repair = refused',
+  `cost ${cost}, paid ${paid.join(' + ')}, refused at full ${nothing}, broken arm part ${armPart}`);
+  hurt();
+  s.defense.points[0] = cost - 1;
+  const ePoor = buy(s, op);
+  check(denied(ePoor, UPGRADE_DENY.POINTS) && !repairEv(ePoor) && fullRepairNeeded(s, 0) && s.defense.points[0] === cost - 1,
+    'C134: full repair refused without the points (nothing repaired, nothing spent)', `points ${s.defense.points[0]}`);
+
+  // Defense: no upgrades.repair = the op is ignored like any bad value (no event at all)
+  const defData = await load('../data/defense.json');
+  const defArena = await load('../data/arenas/defense.json');
+  const db = { ...data.balance, defense: defData };
+  const dS = new ArenaSim({ balance: db, arena: defArena, rules: data.rules, seed: 'c134-defense',
+    match: resolveMatch(db, 'defense', { allies: 0 }) });
+  const dEv = dS.upgrades ? buy(dS, op) : [];
+  check(!dS.upgrades || (dS.upgrades.def.repair === null
+    && !dEv.some((e) => e.type === EV.UPGRADE_DENIED || e.type === EV.HUNT_REPAIR || e.type === EV.UPGRADE)),
+  'C134: Defense has no full repair (no data upgrades.repair: the op is ignored); its hash: the C115 row "Defense unchanged"');
+
+  // B. reward by the monster's order: x (1 + perWave x (w - 1)), wave 1 = as before
+  const def = s.world.defense;
+  const P = H.hunter.points;
+  const muls = C134_REWARD_WAVES.map((w) => huntRewardMul(def, w));
+  const want = (w) => {
+    const mul = huntRewardMul(def, w);
+    return { dmg: Math.floor(100 * P.perPercent * mul + C134_PAY_EPS), kill: Math.floor(P.killBonus * mul + C134_PAY_EPS) };
+  };
+  const pay1 = soloPay(data, 1), pay10 = soloPay(data, 10);
+  const w1 = want(1), w10 = want(10);
+  check(P.perWave > 0 && muls[0] === 1 && muls.every((x, i) => i === 0 || x > muls[i - 1])
+    && Math.abs(muls[1] - (1 + 9 * P.perWave)) < C134_TOL && pay1.found && pay10.found
+    && pay1.dmg === w1.dmg && pay1.kill === P.killBonus && pay10.dmg === w10.dmg && pay10.kill === w10.kill && pay10.dmg > pay1.dmg,
+  'C134: reward grows mildly with the monster\'s order (points.perWave), monster 1 pays as before',
+  `x ${muls.map((x, i) => `${C134_REWARD_WAVES[i]}: ${x.toFixed(2)}`).join(', ')}; solo kill wave 1 ${pay1.dmg} + ${pay1.kill}, wave 10 ${pay10.dmg} + ${pay10.kill}`);
+
+  // C. pace: speed x, cooldown / by the order, without a cap; only the floor of one tick
+  const pace = { speedMul: 1, coolMul: 1 };
+  const pv = C134_PACE_WAVES.map((w) => ({ ...huntPace(def, w, pace) }));
+  const grows = pv.every((p, i) => i === 0 || (p.speedMul > pv[i - 1].speedMul && p.coolMul < pv[i - 1].coolMul && p.coolMul > 0));
+  const lastP = pv[pv.length - 1];
+  check(pv[0].speedMul === 1 && pv[0].coolMul === 1 && grows && lastP.speedMul > 100 && Number.isFinite(lastP.speedMul),
+    'C134: speed / cooldown multipliers by the order - x 1 at monster 1, growing without a cap',
+    pv.map((p, i) => `${C134_PACE_WAVES[i]}: speed x ${p.speedMul.toFixed(3)}, cooldown x ${p.coolMul.toFixed(4)}`).join('; '));
+  let paceOk = true;
+  const rows = [];
+  for (const w of C134_PACE_WAVES) {
+    const A = paceOne(data, 'c134-pace', w, false), Z = paceOne(data, 'c134-pace', w, true);
+    const p = huntPace(A.s.world.defense, w, pace);
+    const ratio = A.m.speed / Z.m.speed;   // before any step (nothing else touches the base speed)
+    const cd = huntAtk(A.s.world.defense, A.s.world.defense.types[A.m.type].attacks[0]).cooldown;
+    settle(A.m);
+    A.m.cool.fill(0);
+    forceStrike(A.s, A.m, 0);
+    A.s.step(null);
+    // the strike sets the cooldown, the same tick may already count one dt off it: within one tick of the expectation
+    const exp = Math.max(cd * p.coolMul, A.s.dt);
+    const ok = Math.abs(ratio - p.speedMul) < C134_TOL && A.m.coolMul === p.coolMul && Z.m.coolMul === 1
+      && A.m.cool[0] >= 0 && Math.abs(A.m.cool[0] - exp) <= A.s.dt + C134_TOL;
+    paceOk = paceOk && ok;
+    rows.push(`${w}: speed ${A.m.speed.toFixed(2)} (x ${ratio.toFixed(3)}), bite cooldown ${A.m.cool[0].toFixed(3)} s (base ${cd})`);
+  }
+  check(paceOk, 'C134: the monster of order w - speed = type x tier x speedMul, cooldown after a strike = type x coolMul, at least one tick',
+    rows.join('; '));
+
+  // D. the irregular deep edge of the isle: never nearer than deepRadius, at most deepMax, really irregular
+  const isle = await load('../data/arenas/isle.json');
+  const w = prepareWater(isle);
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < C134_ANGLES; k++) {
+    const a = (2 * Math.PI * k) / C134_ANGLES;
+    const r = deepRadiusAt(w, Math.cos(a), Math.sin(a));
+    if (r < lo) lo = r;
+    if (r > hi) hi = r;
+  }
+  const emerge = isle.hunter.emerge;
+  const emergeOut = emerge.every((e) => Math.hypot(e.x, e.z) > deepRadiusAt(w, e.x, e.z));
+  check(w.shapeK !== null && lo >= w.deepRadius - C134_TOL && hi <= w.deepMax + C134_TOL && hi - lo >= C134_SHAPE_MIN && emergeOut,
+    'C134: deep edge - irregular, never nearer than the old circle deepRadius in any of the sampled directions; emerge points in the deep',
+    `${C134_ANGLES} directions: ${lo.toFixed(2)} .. ${hi.toFixed(2)} m (deepRadius ${w.deepRadius}, deepMax ${w.deepMax})`);
+
+  // islandRayLimit: the circle = the exact quadratic; the shape from the centre = edge - r (within a refined step)
+  const circle = prepareWater({ ...isle, water: { ...isle.water, deepShape: undefined } });
+  const mechR = data.rules.mech.radius;
+  const len = 2 * w.deepMax;
+  const refine = w.rayStep / 2 ** w.rayRefine;
+  let circleErr = 0, shapeErr = 0, inward = true;
+  for (let k = 0; k < C134_RAY_RAYS; k++) {
+    const a = (2 * Math.PI * k) / C134_RAY_RAYS;
+    const ux = Math.cos(a), uz = Math.sin(a);
+    const x = 0.3 * w.deepRadius * Math.cos(3 * a), z = 0.3 * w.deepRadius * Math.sin(5 * a);   // varied starts
+    const b = x * ux + z * uz, c = x * x + z * z - (circle.deepRadius - mechR) ** 2;
+    circleErr = Math.max(circleErr, Math.abs(islandRayLimit(circle, x, z, ux, uz, mechR, len) - (-b + Math.sqrt(b * b - c))));
+    const edge = deepRadiusAt(w, ux, uz) - mechR;
+    const t = islandRayLimit(w, 0, 0, ux, uz, mechR, len);
+    shapeErr = Math.max(shapeErr, edge - t);
+    if (t > edge + C134_TOL) shapeErr = Infinity;
+    const ex = ux * (edge + 1), ez = uz * (edge + 1);   // beyond the edge: outwards 0, inwards free
+    inward = inward && islandRayLimit(w, ex, ez, ux, uz, mechR, len) === 0 && islandRayLimit(w, ex, ez, -ux, -uz, mechR, len) === len;
+  }
+  check(circleErr < C134_TOL && shapeErr <= refine + C134_TOL && inward,
+    'C134: islandRayLimit - circle = the exact quadratic, irregular edge reached within rayStep / 2^rayRefine, beyond it only inwards',
+    `circle error ${circleErr.toExponential(1)} m, shape short by at most ${shapeErr.toFixed(3)} m (allowed ${refine.toFixed(3)})`);
+
+  // E. killed monsters (HUD / pause / end card) and the texts without a wave number
+  const kd = (phase, wave) => huntKilled({ phase, wave });
+  check(kd(DEFENSE_PHASE.BREAK, 0) === 0 && kd(DEFENSE_PHASE.ACTIVE, 1) === 0 && kd(DEFENSE_PHASE.BREAK, 1) === 1
+    && kd(DEFENSE_PHASE.ACTIVE, 7) === 6 && kd(DEFENSE_PHASE.BREAK, 7) === 7 && huntKilled(null) === 0,
+  'C134: killed monsters = waves cleared (break after w: w, while w runs: w - 1)');
+  const missing = [], numbered = [];
+  for (const [name, dict] of [['cs', cs], ['en', en]]) {
+    for (const k of C134_TEXT_KEYS) {
+      const v = dict[k];
+      if (typeof v !== 'string') { missing.push(`${name} ${k}`); continue; }
+      if (/\{wave\}/.test(v) || (C134_NO_NUMBER.includes(k) && /\{/.test(v))) numbered.push(`${name} ${k}`);
+    }
+  }
+  check(missing.length === 0 && numbered.length === 0,
+    'C134: Hunter texts (cs / en) exist and carry no wave number ("Monster approaching" without number or name)',
+    missing.length + numbered.length === 0 ? `${C134_TEXT_KEYS.length} keys x 2` : `missing ${missing.join(', ') || '-'}; numbered ${numbered.join(', ') || '-'}`);
+
+  // F. the natural end: 4 bots on the isle (data as it is, repair bought by the bots) until every pilot is down (log)
+  const dataIsle = { ...data, arena: isle };
+  const killed = [], secs = [];
+  let ended = 0, repairs = 0;
+  for (let k = 0; k < C134_END_SEEDS; k++) {
+    const r = hunterSim(dataIsle, `c134-end-${k}`, { allies: 3, brains: true, auto: true, patch: null, waveScale: true });
+    const max = r.hz * C134_END_MAX_S;
+    let n = 0;
+    for (; n < max && r.winnerTeam < 0; n++) {
+      r.step(null);
+      for (let e = 0; e < r.events.count; e++) if (r.events.list[e].type === EV.HUNT_REPAIR) repairs++;
+    }
+    if (r.winnerTeam >= 0) ended++;
+    killed.push(huntKilled(r.defense));
+    secs.push(Math.round(n / r.hz));
+  }
+  const avg = killed.reduce((a, b) => a + b, 0) / Math.max(1, killed.length);
+  check(ended === C134_END_SEEDS,
+    'C134: 4 bots on the isle reach a natural end (the pace has no cap)',
+    `killed monsters ${killed.join(', ')} (average ${avg.toFixed(1)}), after ${secs.join(', ')} s, ${ended} of ${C134_END_SEEDS} ended, full repairs bought ${repairs}`);
+  log(`     C134 natural end: average ${avg.toFixed(1)} killed monsters (${killed.join(', ')}), full repairs ${repairs}`);
+}
+
 // ------------------------------------------------------------------------------------------------ [C110] bots
 // docs/notes/verify-c107.md: Defense, seed c107-defense, 90 s, 3 allies; C117: re-measured after the weakSpots of the
 // 8 Defense monsters were recomputed on the clean heads (docs/notes/verify-c117.md; before C117 3161451493)
-const C110_DEFENSE_HASH_C107 = 126628576;
-const C110_DEFENSE_HASH_C109 = 3472911895;   // docs/notes/verify-c109.md: Defense, seed c109-defense, 90 s, 3 allies
+const C110_DEFENSE_HASH_C107 = 3440812354;   // C121: stateHash + meleeVariant (was 126628576)
+const C110_DEFENSE_HASH_C109 = 2923745771;   // C121: stateHash + meleeVariant (was 3472911895). docs/notes/verify-c109.md: Defense, seed c109-defense, 90 s, 3 allies
 const C110_NEVER = 1e6;
 const C110_TOL = 1e-6;
 const C110_SMALL = Object.freeze({ type: 'leaper', wave: 1 });       // the smallest monster (≈ 1.2 x mech)
@@ -1487,24 +1761,29 @@ export async function hunterBotChecks({ check, log, balance, rules }) {
     + `rate ${rate(pa).toFixed(0)} vs ${rate(pg).toFixed(0)} HP/s (tolerance ${(C110_ALLY_RATE_TOL * 100).toFixed(0)} %)`);
 
   // D: never into the deep water, the shallows avoided; HunterBrain goals on the island; the average wave (log)
-  const deep = isle.water.deepRadius, shore = isle.water.shoreRadius;
+  const shore = isle.water.shoreRadius;   // [C134] the deep edge: deepRadiusAt(prepared water, x, z) (irregular)
   const mechR = rules.mech.radius;
   let goalsWet = 0, touch = 0, wet = 0, shallow = 0, mechTicks = 0;
   const waves = [];
   let survived = 0;
   for (let k = 0; k < C110_AVG_SEEDS; k++) {
-    const s = hunterSim(dataIsle, `c110-avg-${k}`, { allies: 3, brains: true, auto: true, patch: null, waveScale: true });
+    // [C134 QA] without the full repair: this row measures the brain (C110's "neither hopeless nor immortal" in 900 s);
+    // with the repair the bots last ~1200 - 1500 s (wave 13) - the natural end is C134's own row (until the end)
+    const s = hunterSim(dataIsle, `c110-avg-${k}`, { allies: 3, brains: true, auto: true, waveScale: true,
+      patch: (d) => { delete d.upgrades.repair; return d; } });
     const max = s.hz * C110_AVG_MAX_S;
     let n = 0;
+    const sw = s.world.arena.water;
     for (; n < max && s.winnerTeam < 0; n++) {
       s.step(null);
       for (let i = 0; i < s.mechs.length; i++) {
         const o = s.mechs[i];
         const br = s.brains[i];
-        if (br && Math.hypot(br.goalX, br.goalZ) > deep - mechR + C110_TOL) goalsWet++;
+        if (br && Math.hypot(br.goalX, br.goalZ) > deepRadiusAt(sw, br.goalX, br.goalZ) - mechR + C110_TOL) goalsWet++;
         if (!o.alive) continue;
         mechTicks++;
         const rr = Math.hypot(o.x, o.z);
+        const deep = deepRadiusAt(sw, o.x, o.z);
         if (rr > deep - mechR + C110_TOL) wet++;
         if (rr > deep - mechR - C110_TOUCH_EPS) touch++;
         if (rr > shore) shallow++;
@@ -1533,7 +1812,7 @@ export async function hunterBotChecks({ check, log, balance, rules }) {
     stepOnFoot(fs, fc, fs.dt);
     footMax = Math.max(footMax, Math.hypot(fs.onFoot.x, fs.onFoot.z));
   }
-  const footLim = deep - fs.onFoot.rules.radius;
+  const footLim = deepRadiusAt(fs.world.arena.water, Math.cos(fa), Math.sin(fa)) - fs.onFoot.rules.radius;   // [C134] its direction
   check(footMax <= footLim + C110_TOL && footMax > shore,
     'C110: a pilot on foot on the isle walks into the shallows but never past the deep water boundary',
     `max ${footMax.toFixed(2)} m (limit ${footLim.toFixed(2)})`);
@@ -1685,16 +1964,18 @@ export async function hunterSignatureChecks({ check, log, balance, rules }) {
   const mechR = rules.mech.radius;
   const before = (sim, mech) => new DefenseBrain(sim, mech);
 
-  // data: every signature present and off
+  // data: every signature present, on exactly as HUNT_SIGS_ENABLED (user 2026-12-16: burrow, dive), the rest off
   const probe = hunterSim(data, 'c112-probe', { patch: null, waveScale: true });
   const kinds = probe.world.defense.types.filter((t) => t.sig).map((t) => `${t.id ?? '?'}:${t.sig.kind}${t.sig.enabled ? '+' : ''}`);
-  check(probe.world.defense.types.filter((t) => t.sig).length === 5 && !probe.world.defense.sigOn
-    && probe.world.defense.types.every((t) => !t.sig || !t.sig.enabled),
-  'C112: five types carry a signature, all off in the data (sigOn false)', kinds.join(', '));
+  check(probe.world.defense.types.filter((t) => t.sig).length === 5 && probe.world.defense.sigOn
+    && probe.world.defense.types.every((t) => !t.sig || t.sig.enabled === (HUNT_SIGS_ENABLED[t.id]?.signature === true)),
+  'C112: five types carry a signature, on exactly as decided 2026-12-16 (burrow, dive), the rest off (sigOn true)', kinds.join(', '));
 
-  // off = as before C112: the same hashes with and without the signature sections (isle, 4 bots, 150 s)
-  const offA = hunterSim(dataIsle, 'c112-off', { allies: 3, brains: true, auto: true, patch: null, waveScale: true });
-  const offB = hunterSim(dataIsle, 'c112-off', { allies: 3, brains: true, auto: true, patch: stripSignatures, waveScale: true });
+  // off = as before C112: the same hashes with and without the signature sections (isle, 4 bots, 150 s); both runs
+  // force every signature off themselves (the data has some on since 2026-12-16)
+  const offA = hunterSim(dataIsle, 'c112-off', { allies: 3, brains: true, auto: true, patch: allSigsOff, waveScale: true });
+  const offB = hunterSim(dataIsle, 'c112-off', { allies: 3, brains: true, auto: true,
+    patch: (d) => stripSignatures(allSigsOff(d)), waveScale: true });
   const hA = hashRun(offA, HUNT_DET_TICKS), hB = hashRun(offB, HUNT_DET_TICKS);
   const offDiff = hA.findIndex((x, i) => x !== hB[i]);
   check(offDiff === -1 && hA.length === hB.length, 'C112: signatures off - the same state hashes as data without them (isle, 4 bots, 150 s)',
@@ -1712,7 +1993,7 @@ export async function hunterSignatureChecks({ check, log, balance, rules }) {
     'C112: Defense unchanged - the reference state hashes', `${h107} / ${h109}`);
 
   // the dev switch on / off
-  const sw = hunterSim(data, 'c112-switch', { patch: null, waveScale: true });
+  const sw = hunterSim(data, 'c112-switch', { patch: allSigsOff, waveScale: true });   // off by force: the switch alone decides
   const on = forceHuntSignatures(sw, true), off = forceHuntSignatures(sw, false);
   check(on === true && off === false && sw.world.defense.sigForce === false, 'C112: dev switch forceHuntSignatures turns them on and off');
 
@@ -1897,7 +2178,8 @@ export async function hunterSignatureChecks({ check, log, balance, rules }) {
       for (const m of s.monsters.list) {
         if (!m.alive) continue;
         if (m.sig !== SIG.NONE) phases.add(m.sig);
-        if (m.sig === SIG.ROLL && Math.hypot(m.x, m.z) > w.deepRadius + C112_TOL) outside++;   // the ball's centre in the deep water
+        // the ball's centre in the deep water ([C134] the irregular edge in its direction)
+        if (m.sig === SIG.ROLL && Math.hypot(m.x, m.z) > deepRadiusAt(w, m.x, m.z) + C112_TOL) outside++;
       }
       if (t % HUNT_HASH_EVERY === 0) hashes.push(s.stateHash());
     }
@@ -1933,7 +2215,7 @@ const C113_TRIAL_TICKS = 30 * 8;       // at most this long per trial
 const C113_DET_TICKS = 30 * 150;       // 4 bots on the isle with every signature on
 // docs/notes/c113-hunter-ranged-signatures.md: the 'C107 Defense' hash (seed c107-defense, 90 s, 3 allies) after the
 // foreign block C117 (coordinator 2026-12-14; C110_DEFENSE_HASH_C107 above predates C117 and stays as it is)
-const C113_DEFENSE_HASH_C107 = 126628576;
+const C113_DEFENSE_HASH_C107 = 3440812354;   // C121: stateHash + meleeVariant (was 126628576)
 const C113_SHIELD_MECH = 'c113Shield';   // a test mech with a raisable shield arm (left trigger), as dev/shield-checks.js
 
 /** data/hunter.json without any rangedSignature (the reference of "ranged signatures off = as before C113") */
@@ -2079,17 +2361,19 @@ export async function hunterRangedSignatureChecks({ check, log, balance, rules }
   const before = (sim, mech) => new DefenseBrain(sim, mech);
   const after = (sim, mech) => new HunterBrain(sim, mech);
 
-  // data: all 11 present, prepared, off
+  // data: all 11 present, prepared, on exactly as HUNT_SIGS_ENABLED (user 2026-12-16: slime, spineFan, flash, lava,
+  // geyser), the rest off
   const probe = hunterSim(data, 'c113-probe', { patch: null, waveScale: true });
   const pdef = probe.world.defense;
   const bad = [];
   for (const [id, kind] of Object.entries(C113_KINDS)) {
     const t = pdef.types.find((tp) => tp.id === id);
     const g = t?.rsig;
-    if (!g || g.kind !== kind || g.enabled || t.attacks[g.attack]?.rsig !== g || g.atk.rsig !== g || !t.attacks[g.attack].ranged) bad.push(id);
+    const want = HUNT_SIGS_ENABLED[id]?.ranged === true;
+    if (!g || g.kind !== kind || !!g.enabled !== want || t.attacks[g.attack]?.rsig !== g || g.atk.rsig !== g || !t.attacks[g.attack].ranged) bad.push(id);
   }
-  check(bad.length === 0 && !pdef.sigOn && !!probe.monsters.fx,
-    'C113: the 11 types carry their ranged signature (kind, the ranged attack it replaces), all off in the data (sigOn false)',
+  check(bad.length === 0 && pdef.sigOn && !!probe.monsters.fx,
+    'C113: the 11 types carry their ranged signature (kind, the ranged attack it replaces), on exactly as decided 2026-12-16 (sigOn true)',
     bad.length ? `wrong: ${bad.join(', ')}` : `pool: ${probe.monsters.fx.zones.length} zones, ${probe.monsters.fx.flyers.length} flyers`);
 
   // off = as before C113: the same hashes with and without the rangedSignature sections; nothing of it happens
@@ -2106,7 +2390,8 @@ export async function hunterRangedSignatureChecks({ check, log, balance, rules }
     const fx = s.monsters.fx;
     return { hashes, fxEvents, status, zones: fx ? fx.zoneCount + fx.flyerCount : 0, wave: s.defense.wave };
   };
-  const oA = offRun(null), oB = offRun(stripRanged);
+  // both runs force every signature off themselves (the data has some on since 2026-12-16)
+  const oA = offRun(allSigsOff), oB = offRun((d) => stripRanged(allSigsOff(d)));
   const od = oA.hashes.findIndex((x, i) => x !== oB.hashes[i]);
   check(od === -1 && oA.hashes.length === oB.hashes.length,
     'C113: ranged signatures off - the same state hashes as data without them (isle, 4 bots, 150 s)',
@@ -2125,7 +2410,7 @@ export async function hunterRangedSignatureChecks({ check, log, balance, rules }
 
   // the dev switch turns the ranged signatures on (and off: zones / statuses cleared)
   {
-    const sw = hunterSim(data, 'c113-switch', { patch: null, waveScale: true });
+    const sw = hunterSim(data, 'c113-switch', { patch: allSigsOff, waveScale: true });   // off by force: the switch alone decides
     const on = forceHuntSignatures(sw, true);
     const g = sw.world.defense.types[0].rsig;
     const atOn = g ? huntAtk(sw.world.defense, sw.world.defense.types[0].attacks[g.attack]) === g.atk : false;

@@ -4,16 +4,16 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1600, "energy": 350 },
-      "place": [ { "base": "start", "structures": ["matterConverter", "solarPanel", "vehicleFactory"] },
-                 { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
-                 { "unit": "vehicle:lightLaserHover", "n": 6, "at": "start" } ] },
+      "place": [ { "base": "start", "structures": ["centerCommand", "panelSolar", "factoryVehicle"] },
+                 { "unit": "vehicle:truckBuilder", "n": 1, "at": "start" },
+                 { "unit": "vehicle:tankLaserLight", "n": 6, "at": "start" } ] },
     { "id": "earth", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1, "ai": { "mode": "waves" } } ],
-  "techDeny": { "structures": ["aircraftHangar"],
-                "vehicles": ["hoverJet", "advancedFighterJet", "heavyFighterJet", "stealthJet", "lightLaserJet", "laserHeavyFighterJet"] },
+  "techDeny": { "structures": ["hangarAircraft"],
+                "vehicles": ["jetFighter", "jetFighterAdvanced", "jetFighterHeavy", "jetStealth", "jetLaserLight", "jetLaserHeavy"] },
   "objectives": [
     { "id": "repel", "kind": "main", "textKey": "mission.TEST_K3B_NOAIR.obj.repel", "marker": "m:a1", "start": "active" } ],
   "waves": {
-    "raid": { "side": "earth", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 3 } ],
+    "raid": { "side": "earth", "at": ["m:a1"], "units": [ { "unit": "vehicle:tankCannon", "n": 3 } ],
               "order": { "type": "attackMove", "to": "start:1" } } },
   "triggers": [
     { "id": "raid", "when": { "type": "time", "atLeast": 5 },

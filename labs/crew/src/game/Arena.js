@@ -4,7 +4,7 @@
 //   mountArena({ container, renderer, settings, keybindings, t, onExit, audio? }) -> Promise<{ dispose(), pause(), debug }>
 // RTS models (C2M: enemy mechs, obstacles as map objects) load in the background; sounds (C5) via the shared ArenaAudio.
 //
-// Mode (block C2): settings.arenaMode = 'targets' | 'duel' (default balance.defaultMode), settings.arenaOptions =
+// Mode (block C2): settings.arenaMode = a balance.modes id ('duel', 'tdm', 'practice', ...) (default balance.defaultMode), settings.arenaOptions =
 // { enemies?: 1..maxEnemies, difficulty?: 'easy' | 'medium' | 'hard', arena?: id } - resolved by sim/match.js against
 // balance.modes; the arena layout is loaded from data/arenas/<id>.json.
 // Loop: requestAnimationFrame (graphics FPS cap via the main FrameGate) with a fixed-step accumulator. Per drawn frame:
@@ -45,6 +45,8 @@ import { loadCockpitData, ownCockpitKey, resolveCockpitStyle } from '../view/coc
 import { qualityTier } from '../view/cockpit/screens.js';
 import { frameGate, setRegulationActive, effectScale } from '../core/Graphics.js';
 import { onSettingsChange, getControls, getProgress, getActivePilot, getCampaign } from '../core/Profile.js';   // [C8/C11] settings applied live; [C9] active loadout names
+import { getPaint } from '../core/Profile.js';   // [C136] the own mech paint (co-op / Practice / free for all)
+import { loadPaintPalette, loadSidePaints } from '../cosmetics/paints.js';   // [C136] preloaded with the bot names
 import { resolveKeybindings, keyLabel } from '../ui/SettingsKeybindings.js';   // [C11] remapped keys while the arena runs; [C60] key label
 import { loadLoadoutData } from '../loadout/data.js';   // [C69] catalog for the bots' counter pick
 import { setBotLoadoutData } from '../ai/botLoadout.js';   // [C69]
@@ -56,7 +58,7 @@ import { BootView } from '../view/BootView.js';
 import { buildDiagnostics, playerLoadout } from './BootDiagnostics.js';
 import { PHASE } from '../sim/ArenaSim.js';
 import { resolveMatch, RESULT } from '../sim/match.js';
-import { DEFENSE_PHASE, firstCountdown } from '../sim/defense.js';   // [C26] waves cleared for the round result; [C79] ready
+import { DEFENSE_PHASE, firstCountdown, huntKilled } from '../sim/defense.js';   // [C26] waves cleared for the round result; [C79] ready; [C134] killed monsters
 import { IntroFlyover, introWanted, markIntroSeen } from '../view/IntroFlyover.js';   // [C79] intro flyover of the map
 // [C92] campaign mission: notices of the simulation, C93's radio / cutscenes through the hooks, campaign data for the speakers
 import { NOTICE, LEFT_REASON, OBJ_STATE, parleyHoldsFire, campaignFlagsOf } from '../sim/campaign.js';   // [C98 parley] fire block, flags
@@ -76,6 +78,10 @@ import { pilotSkillState } from '../progression/skills.js';   // [C16] pilot ski
 import { LOADOUT_IDS } from '../config/loadout.js';
 import { DEG_TO_RAD, angleDiff } from '../sim/math.js';
 import { LocalDriver, HostDriver, ClientDriver, prepareNetMatch } from './NetArena.js';
+import { steelfrontKit, steelfrontKitLoadout } from '../net/matchSetup.js';   // [C123] Steelfront start kit (solo as on the network)
+import { withFactions } from '../net/steelfrontVote.js';   // [C128] voted factions into balance.steelfront (as the network host)
+import { STEELFRONT_SETUP } from '../config/steelfront.js';   // [C123] (re-export in src/config.js: coordinator)
+import { withMapCollision } from './mapCollision.js';   // [C138] collision "model" arenas: shapes from the GLBs
 import { InputManager } from '../input/InputManager.js';
 import { ArenaView } from '../view/ArenaView.js';
 import { modelPartsOfEntry } from '../view/assets/mechModelKey.js';   // [C62] V2 parts of a balance mech entry
@@ -88,6 +94,7 @@ import { Announcer } from '../audio/Announcer.js';   // [C59] voice alerts + HUD
 import { CampaignVoice } from '../audio/CampaignVoice.js';   // [C114] campaign dub (the radio / cutscene voice hook)
 import { PlayerController } from './PlayerController.js';
 import { PauseOverlay } from './PauseOverlay.js';
+import { SteelfrontResult } from '../ui/SteelfrontResult.js';   // [C127] Steelfront end-of-match board on the round-over card
 import { pilotPortraitId } from '../portraits/html.js';   // [C87] the own pilot's portrait in the round results
 import { UpgradeControl } from './UpgradeControl.js';   // [C78] Defense upgrades: the build bar's second tab
 import { DEFENSE_UPGRADE_UI } from '../config.js';      // [C78]
@@ -110,6 +117,7 @@ const ARENA_SPECTATE = ARENA_VIEW.spectate;   // [C20] spectator camera / timing
 const BALANCE_URL = new URL('../../data/balance.json', import.meta.url);
 const DEFENSE_URL = new URL('../../data/defense.json', import.meta.url);   // [C24] read by the simulation as balance.defense
 const HUNTER_URL = new URL('../../data/hunter.json', import.meta.url);     // [C105] Monster Hunter: the same, match.hunter
+const STEELFRONT_URL = new URL(STEELFRONT_SETUP.dataUrl, import.meta.url);   // [C123] read by the simulation as balance.steelfront
 const MS = 1000;   // ms per second ([C9] fail-exit timer)
 
 /** A fresh seed per round (outside the simulation, which never touches crypto / Math.random) */
@@ -278,13 +286,31 @@ export async function mountArena({
       // [C6] workshop loadouts; [C16] + the active pilot's skill multipliers on the player mech (enemies / bots: none)
       const [base, progression] = await Promise.all([loadJson(BALANCE_URL), progressionData()]);   // [C16] wait for the data
       ({ balance, match } = withActivePilot(base, settings, progression));   // + the default mech's copy (C16)
+      // [C123] Steelfront: data/steelfront.json as balance.steelfront, every mech on its team's start kit (built from the
+      // catalog like the network host does, src/net/matchSetup.js steelfrontKit); the workshop loadout / pilot bonus not used
+      if (match.steelfront) {
+        const sfData = await loadJson(STEELFRONT_URL);
+        // [C125] the jungle's monsters (Defense + Monster Hunter types) as balance.steelfrontMonsters (src/sim/steelfrontJungle.js;
+        // a map without jungle places ignores them) - the network host builds it the same way (NetScreen #modeBalance)
+        const [sfDefense, sfHunter] = await Promise.all([loadJson(DEFENSE_URL), loadJson(HUNTER_URL)]);
+        const kitCatalog = (await loadLoadoutData().catch(() => null))?.catalog ?? null;
+        // [C128] the faction vote's result (arenaOptions.factions, MainMenu openSoloVote) as balance.steelfront.factions.default -
+        // the same way the network host builds it (start kit, assembly offer, world / waves); no vote = the data's default
+        const kit = steelfrontKit(withFactions({ ...base, steelfront: sfData,
+          steelfrontMonsters: { defense: sfDefense, hunter: sfHunter } }, settings?.arenaOptions?.factions), kitCatalog);   // [C125]
+        balance = kit.balance;
+        match = withDebugArena(balance, resolveMatch(balance, settings?.arenaMode, { ...settings?.arenaOptions, teamMechs: kit.teamMechs }),
+          settings?.arenaOptions);
+      }
       boot.step('sensors', 0.4);
-      arenaData = await loadJson(arenaUrl(match.arena));
+      arenaData = await withMapCollision(await loadJson(arenaUrl(match.arena)));   // [C138]
       // [C24] Defense: monsters, waves; [C105] Monster Hunter: data/hunter.json in its place (same schema)
       if (match.coop) balance = { ...balance, defense: await loadJson(match.hunter ? HUNTER_URL : DEFENSE_URL) };
       boot.step('sensors', 0.8);
     }
     botNameList = await loadBotNames();   // [C67] bot call signs ([] on failure: numbered bots)
+    await loadPaintPalette();   // [C136] the mech paint palette, ready when the view deals it (never rejects)
+    if (match.campaign) await loadSidePaints();   // [C136] the mission sides' colours (data/campaign/sides.json; never rejects)
     if (match.campaign) await loadStoryUi();   // [C92] C93's radio / cutscenes / choice (never rejects)
     // [C69] counter pick of the bots (role data + balance.ai.counterPick): offline and on the network host (its brains;
     // a client never runs brains). Static data, read by the brains at runtime - no sim rng, no protocol. A failed
@@ -292,7 +318,9 @@ export async function mountArena({
     const loadoutData = await loadLoadoutData().catch(() => null);
     setBotLoadoutData({ catalog: loadoutData?.catalog ?? null, balance });
 
-    driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed() })
+    // [C124] arenaOptions.wavesOnly (dev/arena.html ?waves=only, Steelfront): no bot brains - only the tank waves fight
+    driver = !net ? new LocalDriver({ balance, arenaData, match, seed: newSeed(),
+      brains: !(match.steelfront && settings?.arenaOptions?.wavesOnly === true) })
       : netSetup.isHost ? new HostDriver(net, netSetup) : new ClientDriver(net, netSetup, (key) => (key ? endMatch(key) : onHostLost()));
     boot.done('sensors');
     models = { library, arenaId: match.arena, mechTypes: mechModelTypes(driver.sim, balance, arenaData),
@@ -300,14 +328,19 @@ export async function mountArena({
       // null = ArenaView picks it by the cockpit faction
       ownType: balance.mechs?.[driver.sim.player.def.id]?.model ?? null,
       // [C62] V2 parts per mech index from the match balance (network: net.balance), the compiled sim def does not carry them
-      parts: driver.sim.mechs.map((m) => modelPartsOfEntry(balance.mechs?.[m.def.id])) };
+      parts: driver.sim.mechs.map((m) => modelPartsOfEntry(balance.mechs?.[m.def.id])),
+      // [C136] paint id per mech index (humans: their choice, '' = default; null = a bot: MechsView deals it from the match
+      // seed) - drawn only where the palette paints (src/sim/paint.js paintsApply)
+      paints: netSetup ? netSetup.paints : driver.sim.mechs.map((m, i) => (i === driver.sim.playerIndex ? getPaint() : null)) };
     // [C32 / C37] own cockpit = the body the game draws (cockpitKeyFor): network = the own mech's loadout in the start
     // payload, offline = the active workshop loadout when the match uses it; without a loadout the own mech's model
     // type, then the pilot's faction. Unknown / missing = the data's default entry. Neither call ever rejects.
     const netLoadout = net ? (net.start.mechs.find((m) => m.mech === netSetup.me)?.loadout ?? null) : null;
-    const cockpitKey = await ownCockpitKey(net ? netLoadout : ownOfflineLoadout(settings), {
+    // [C123 round 2] Steelfront: the cockpit of the team's start kit
+    const kitLoadout = match.steelfront ? steelfrontKitLoadout(balance.steelfront, driver.sim.player.team, match.factions) : null;
+    const cockpitKey = await ownCockpitKey(kitLoadout ?? (net ? netLoadout : ownOfflineLoadout(settings)), {
       model: balance.mechs?.[driver.sim.player.def.id]?.model ?? null,
-      faction: netLoadout?.faction ?? getActivePilot()?.faction ?? null,
+      faction: kitLoadout?.faction ?? netLoadout?.faction ?? getActivePilot()?.faction ?? null,
     });
     cockpitStyle = resolveCockpitStyle(await loadCockpitData(), cockpitKey);
 
@@ -346,6 +379,12 @@ export async function mountArena({
   let buildKeys = buildKeysOf(binds);
   // [C85 fix] labels of the torso / legs slot keys for the HUD slot rows (remapped ability1 / ability2; touch: none)
   const auxKeysOf = (b) => [firstKeyOf(b, 'ability1'), firstKeyOf(b, 'ability2')];
+  // [C127] key line of the Steelfront assembly panel (service = open / close, energy presets = slots, buildRotate = next part,
+  // fireLeft = buy); one object per keybinding change (AssemblyPanel.setKeyHints compares, touch passes null)
+  const asmKeysOf = (b) => ({ close: firstKeyOf(b, 'service'),
+    slots: `${firstKeyOf(b, 'energyBalanced')}–${firstKeyOf(b, 'energySpeed')}`,
+    next: firstKeyOf(b, 'buildRotate'), buy: firstKeyOf(b, 'fireLeft') });
+  let asmKeys = asmKeysOf(binds);
   let auxKeys = auxKeysOf(binds);
   const sim = driver.sim;   // what the view reads (client: the mirror)
   // [C67] team deathmatch: ONE start - the boot holds its shutter (READY), the start ride runs behind it, the shutter
@@ -423,6 +462,8 @@ export async function mountArena({
    * active workshop loadout offline / the own payload loadout on the network. null = unknown (names stay empty).
    */
   function ownLoadoutNow() {
+    // [C123 round 2] Steelfront: the team's start kit (never the workshop / lobby loadout)
+    if (sim.steelfront) return steelfrontKitLoadout(balance.steelfront, sim.player.team, sim.match.factions);
     const k = sim.reinforce ? sim.reinforce.choice[sim.playerIndex] : 0;
     if (isNet) {
       const own = net?.start?.mechs?.find((m) => m.mech === sim.playerIndex) ?? null;
@@ -467,6 +508,8 @@ export async function mountArena({
   let respawn = null;         // [C67] team deathmatch respawn screen (null in other modes)
   let buildCtl = null;        // [C76] view.buildControl when the match builds (Defense with structures), else null
   let upgCtl = null;          // [C78] UpgradeControl when the match has upgrades (Defense with building), else null
+  let asm = null;             // [C126] Steelfront assembly panel (HudSteelfront.assembly) when the match has a shop, else null
+  let sfResult = null;        // [C127] Steelfront end-of-match board (made at the first Steelfront round over)
   let liftShutter = -1;       // [C67] own lift ride: shutter 0 open .. 1 closed set by the ride (-1 = not riding)
   // [C79] intro flyover of the map (IntroFlyover) after loading, before the shutter opens: null = none / over. While it is
   // pending / flying the boot holds its shutter and a single player match waits (the network match runs on).
@@ -549,11 +592,18 @@ export async function mountArena({
     upgCtl = sim.upgrades ? new UpgradeControl(sim, { onSound: (k) => audio?.playOwn?.(DEFENSE_UPGRADE_UI.sounds[k]) }) : null;
     if (upgCtl) {
       hud.defense?.attachUpgrades?.(upgCtl);
-      touchView.enableUpgrades(upgCtl.branches.map((B) => tr(`defense.upgrade.branch.${B.id}`)));
+      // [C134] Monster Hunter: + the full repair icon after the branches (UpgradeControl.repairIndex)
+      touchView.enableUpgrades([...upgCtl.branches.map((B) => tr(`defense.upgrade.branch.${B.id}`)),
+        ...(upgCtl.repairIndex >= 0 ? [tr('hunter.repair.name')] : [])]);
     }
     // [C79] the HUD's ready prompt is a button too (touch: the only way; the key / pad come through the actions)
     if (hud.defense) hud.defense.onReady = () => { if (booted && !paused && firstCountdown(sim)) ownReady = true; };
-    if (sim.reinforce) {   // [C67] team deathmatch: loadout tiles while the own reinforcement waits (over the spectator)
+    asm = hud.steelfront?.assembly ?? null;   // [C126] the service action opens it in the own zone
+    hud.steelfront?.setArena(arenaData);      // [C127] the minimap's outline (arena data: lanes, jungle walls, path)
+    hud.steelfront?.setNames(mechNames);      // [C127] notices "by whom" (the array is refreshed in place every round)
+    // [C67] team deathmatch: loadout tiles while the own reinforcement waits (over the spectator); [C123] not in Steelfront
+    // (one start kit, no choice: HudSteelfront shows the respawn countdown)
+    if (sim.reinforce && !sim.steelfront) {
       const me = sim.playerIndex;
       // workshop loadouts of the own choices when known: offline the menu's (arenaOptions.choiceLoadouts), network the
       // ones the host accepted (start payload, review S4: exactly the choices, in order; choice 0 = the lobby mech)
@@ -671,6 +721,7 @@ export async function mountArena({
     readyKeyText = readyKeyOf(next);       // [C79]
     buildKeys = buildKeysOf(next);         // [C76]
     auxKeys = auxKeysOf(next);             // [C85 fix]
+    asmKeys = asmKeysOf(next);             // [C127]
     const km = input.keyboardMouse;
     if (typeof km.setKeybindings === 'function') { km.setKeybindings(next); return; }
     km.releaseAll();
@@ -1085,9 +1136,11 @@ export async function mountArena({
   function defenseInfo() {
     if (!sim.defense) return null;
     const hunter = match.hunter === true;   // [C105 QA] Monster Hunter: the end card's own title (PauseOverlay)
-    if (!buildCtl) return { wave: sim.defense.wave, hunter };
+    // [C134] Monster Hunter: monsters killed (PauseOverlay shows it instead of the wave; 0 outside Hunter)
+    const killed = hunter ? huntKilled(sim.defense) : 0;
+    if (!buildCtl) return { wave: sim.defense.wave, hunter, killed };
     const me = sim.playerIndex;
-    return { wave: sim.defense.wave, hunter, build: { earned: pointsEarnedOf(me) ?? 0,
+    return { wave: sim.defense.wave, hunter, killed, build: { earned: pointsEarnedOf(me) ?? 0,
       spent: Math.round(sim.defense.pointsSpent?.[me] ?? 0), upgrades: Math.round(upgCtl?.stats.spent ?? 0),
       structures: buildCtl.stats.built } };
   }
@@ -1152,6 +1205,13 @@ export async function mountArena({
       if (sim.defense) {   // [C26] Defense (single player and network): defenders' scoreboard + the wave reached
         overlay.showRoundOver(sim, { canRestart, note: canRestart ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
           defense: defenseInfo() });
+      } else if (sim.steelfront) {   // [C127] Steelfront: winner, length, per pilot kills / deaths / structures / tanks /
+        // monsters / money and the loadout at the end (the card's Restart = again with the same setup, Exit = menu)
+        overlay.showRoundOver(sim, { canRestart });
+        if (!sfResult) sfResult = new SteelfrontResult(tr, ARENA_HUD);
+        // the counters are the simulation's: single player and the host; a client's mirror has none (protocol: C127 note)
+        sfResult.show(overlay, sim, { names: mechNames, live: !isNet || driver.isHost,
+          note: canRestart || !isNet ? '' : tr('net.over.waitHost') });
       } else if (sim.reinforce) {   // [C67] team deathmatch: per team reinforcements left + kills / deaths per pilot
         overlay.showRoundOver(sim, { canRestart, note: canRestart || !isNet ? '' : tr('net.over.waitHost'), scoreboard: scoreboard(),
           // QA C67: a lost round is the team's (time up / out of reinforcements), not "mech destroyed"
@@ -1324,12 +1384,16 @@ export async function mountArena({
       upgCtl.fill(c);
       if (upgCtl.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; c.shieldBash = false; }
     }
+    if (asm) {        // [C126] the held part purchase; the open assembly panel keeps fire / lock out of the command
+      asm.fill(c);
+      if (asm.suppress) { c.fireLeft = false; c.fireRight = false; c.lockTarget = false; c.lockIndex = -1; c.ability1 = false; c.ability2 = false; c.shieldBash = false; }
+    }
     if (campaign && parleyHoldsFire(sim)) { c.fireLeft = false; c.fireRight = false; c.ability1 = false; c.ability2 = false; c.shieldBash = false; }   // [C98 parley] a rival begs: no shot
     c.ready = ownReady;   // [C79] a level, not an edge: a lost packet cannot lose it (the simulation latches it)
     rec?.command(c);   // [TM2] the command exactly as the simulation gets it (single player / client)
   }
   function fillIdle(c) { if (sim.onFoot?.active) { footCtl.fill(c, IDLE_ACTIONS); rec?.command(c); return; }   // [C94] stands, keeps its look
-    controller.fillCommand(c, IDLE_ACTIONS, false, false, false); c.ability1 = false; c.ability2 = false; buildCtl?.fillIdle(c); upgCtl?.fillIdle(c); c.ready = ownReady; rec?.command(c); }   // [C79] ready, [C85] slots
+    controller.fillCommand(c, IDLE_ACTIONS, false, false, false); c.ability1 = false; c.ability2 = false; buildCtl?.fillIdle(c); upgCtl?.fillIdle(c); asm?.clear(c); c.ready = ownReady; rec?.command(c); }   // [C79] ready, [C85] slots
   function onTick() {
     rec?.tick(sim);   // [TM2] read-only: events, samples, track, checkpoints
     processEvents();
@@ -1393,10 +1457,12 @@ export async function mountArena({
     // [C11] while the Settings screen is open the pause key / button belongs to it (Esc = Back, see PauseSettings)
     if (booted && a.pause && !settingsLayer.visible && sim.phase === PHASE.PLAYING && !ended && !exiting
       && now - lockLostAt > ARENA_INPUT.pauseDebounceMs) {
+      // [C137] Esc in the pause = Continue (user 2026-12-15) on every input, PC included. Esc is no user activation, so the
+      // browser refuses the pointer lock that resume() asks for: the game runs, the HUD shows the "click" hint
+      // (hudAim.showHint) and the first click only captures the mouse (KeyboardMouseSource.onMouseDown fires nothing
+      // while unlocked). The debounce above (lockLostAt) still keeps the Esc that released the lock from closing the pause.
       if (!paused) pause();
-      // PC: Esc in the pause only focuses Continue - resuming needs a click (pointer lock wants a user activation)
-      else if (input.pauseFromKeyboard) overlay.focusDefault();
-      else resume();   // touch / gamepad pause button
+      else resume();
     }
 
     // single player runs only while playing and not paused; a network match always runs (snapshots, round end)
@@ -1415,7 +1481,8 @@ export async function mountArena({
       // [C78] the upgrade tab before it: it takes the build action to / from its tab and every build edge while open
       if (upgCtl) { if (steering) upgCtl.input(a, dt, buildCtl); else upgCtl.idle(dt); }
       if (buildCtl) { if (steering) buildCtl.input(a, dt); else buildCtl.suppress = false; }
-      if (steering && a.energyPreset !== null && !buildCtl?.suppress && !upgCtl?.suppress) applyEnergyPreset(a.energyPreset);
+      if (asm) { if (steering) asm.input(a, dt); else { asm.setOpen(false); asm.suppress = false; } }   // [C126]
+      if (steering && a.energyPreset !== null && !buildCtl?.suppress && !upgCtl?.suppress && !asm?.suppress) applyEnergyPreset(a.energyPreset);
       const prevYaw = controller.torsoYaw;
       const prevPitch = controller.pitch;
       const ahead = driver.begin(dt);
@@ -1437,7 +1504,7 @@ export async function mountArena({
       const picking = respawn ? respawn.update(dt, canPick ? a : null) && canPick : false;
       if (picking) {
         if (a.fireLeftPressed || a.fireRightPressed || a.lockPressed) input.consumeTick();
-      } else if (steering && !sim.player.alive && !footOn && !upgCtl?.suppress) {   // [C78 QA] the open upgrade tab takes the clicks ([C94] on foot: no spectator)
+      } else if (steering && !sim.player.alive && !footOn && !upgCtl?.suppress && !asm?.suppress) {   // [C78 QA] the open upgrade tab takes the clicks ([C94] on foot: no spectator)
         spectateDir = a.fireRightPressed || a.lockPressed || spectateTap ? 1 : a.fireLeftPressed ? -1 : 0;
         if (spectateDir !== 0) input.consumeTick();
       }
@@ -1455,10 +1522,10 @@ export async function mountArena({
       hud.setSpectate(watch >= 0 ? mechNames[watch] : null);
       // [C67 QA] own mech back in another loadout (offline at once, a network client with the snapshot that applies it):
       // weapon labels, console, glass HUD and the own cockpit arms follow it. Rare (a respawn).
-      if (sim.player.def !== ownDef) {
+      // [C126 round 3] refreshOwnLoadout false = the new arms' model is still loading (old arms stay): asked again next frame
+      if (sim.player.def !== ownDef && view.refreshOwnLoadout() !== false) {
         ownDef = sim.player.def;
         hud.refreshLoadout();
-        view.refreshOwnLoadout();
         boot.setDiagnostics(bootDiagnostics());   // the systems panel of the shutdown / next boot shows the new parts
       }
       if (liftShutter >= 0) {   // [C67] own respawn ride: closed, open with TDM_VIEW.rideVisibleSeconds of it left
@@ -1520,6 +1587,10 @@ export async function mountArena({
       hud.defense.setReadyKey?.(input.touchActive ? '' : readyKeyText);   // [C79]
       if (buildCtl) hud.defense.setBuildKeys(input.touchActive ? NO_BUILD_KEYS : buildKeys);   // [C76]
     }
+    // [C126] Steelfront assembly: the touch service button while the zone offers the panel (or it is open), key in the prompt
+    if (asm) { input.touch.setServiceButton(asm.prompt || asm.open); asm.setKeyText(input.touchActive ? '' : serviceKeyText); }
+    if (asm) asm.setKeyHints(input.touchActive ? null : asmKeys);   // [C127] the panel's key line (acts on a change)
+    hud.steelfront?.setCompact(input.touchActive);                   // [C127] minimap small on touch (acts on a change)
     // [C76] build buttons offered (BuildControl.aim); [C78] the upgrade tab's (or its toggle while the own mech is down)
     if (upgCtl) { input.touch.setBuildUi(upgCtl.touchUiWith(buildCtl)); touchView.setUpgradeTab(upgCtl.open); }
     else if (buildCtl) input.touch.setBuildUi(buildCtl.touchUi);
@@ -1591,6 +1662,8 @@ export async function mountArena({
     closeRecording(TESTER_END.QUIT);   // [TM2] reads the simulation at once; the file is finished in the background
     recPanel?.dispose();
     recPanel = null;
+    sfResult?.dispose();   // [C127]
+    sfResult = null;
     cancelAnimationFrame(raf);
     clearTimeout(failTimer);
     intro?.dispose();   // [C79]

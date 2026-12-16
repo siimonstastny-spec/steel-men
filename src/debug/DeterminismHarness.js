@@ -13,7 +13,6 @@ import { SIM, DETERMINISM, GAME_SPEED } from '../config.js';
 import { updateAis, aiPlayers } from '../ai/index.js';
 import { startAiVsAi } from '../ai/aiVsAi.js';
 import { getStats, loadStats } from '../data/Stats.js';
-import { normalizeRaceIds } from '../data/FactionIds.js'; // [FN1]
 
 const FNV_OFFSET = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
@@ -151,7 +150,7 @@ export function hashParts(world = handle().world, withTypes = true) {
     for (const eid of [...prod.queues.keys()].sort((a, b) => a - b)) {
       hs.mix(eid);
       for (const it of prod.queues.get(eid)) {
-        hs.mix(it.id); hs.mix(it.team); hs.text(it.kind); hs.text(it.unitId ?? it.researchId ?? it.path ?? '');
+        hs.mix(it.id); hs.mix(it.team); hs.text(it.kind); hs.text(it.unitId ?? it.researchId ?? it.key ?? ''); // [OL1-W2] part items carry a part key
         hs.mix(Math.round((it.elapsed ?? 0) * EVENT_TIME_SCALE));
         hs.mix(it.reserved === false ? 0 : 1); // [UPR1] population reserved at the real start
       }
@@ -413,8 +412,9 @@ async function tickLoop(h, run, onTick, speed) {
 }
 
 /**
- * Artificial, uneven delay of every simulation-relevant async load (spawns, part swaps, trackLoad): the run must give
- * the same hashes with and without it. @returns {() => void} removes the delay
+ * Artificial, uneven delay of every simulation-relevant async load (spawns, trackLoad): the run must give the same hashes
+ * with and without it. [OL1-W3] Mech part swaps are synchronous (no World.deferLoad any more, nothing to delay); [OL1-W6]
+ * a mech's load() no longer waits for its display, so the delay of a mech spawn is only this artificial one. @returns {() => void} removes the delay
  */
 export function delayLoads(ms, world = handle().world) {
   if (!(ms > 0)) return () => {};
@@ -423,9 +423,8 @@ export function delayLoads(ms, world = handle().world) {
   const wait = () => sleep((ms * (1 + (n++ % steps))) / steps);
   const proto = Object.getPrototypeOf(world);
   world.spawnDeferred = (create, place) => proto.spawnDeferred.call(world, () => wait().then(create), place);
-  world.deferLoad = (load, apply) => proto.deferLoad.call(world, () => wait().then(load), apply);
   world.trackLoad = (promise) => proto.trackLoad.call(world, wait().then(() => promise));
-  return () => { delete world.spawnDeferred; delete world.deferLoad; delete world.trackLoad; };
+  return () => { delete world.spawnDeferred; delete world.trackLoad; };
 }
 
 /** First `count` playable races of stats.json, repeated in order when there are fewer races than seats ([A4-SIM]) */
@@ -513,7 +512,7 @@ async function finish(run, opts, keys) {
 export async function runHuman(opts = {}) {
   const h = handle();
   const config = {
-    mode: 'human', races: normalizeRaceIds(opts.races) ?? await defaultRaces(), seed: opts.seed ?? DETERMINISM.seed,
+    mode: 'human', races: opts.races ?? await defaultRaces(), seed: opts.seed ?? DETERMINISM.seed,
     startSet: opts.startSet ?? null, map: opts.map ?? null,
     points: opts.points ?? DETERMINISM.humanPoints, interval: opts.interval ?? DETERMINISM.humanInterval,
     attackTick: opts.attackTick ?? DETERMINISM.attackTick, loop: Boolean(opts.loop), delayMs: opts.delayMs ?? 0,
@@ -564,7 +563,7 @@ function submitAttackMoves(h) {
  */
 export async function runAi(opts = {}) {
   const h = handle();
-  const races = normalizeRaceIds(opts.races) ?? await defaultRaces(opts.players ?? 2); // [FN1] old letters still accepted
+  const races = opts.races ?? await defaultRaces(opts.players ?? 2);
   const config = {
     mode: 'ai', races, difficulty: opts.difficulty ?? 'normal',
     alliances: Array.isArray(opts.alliances) ? opts.alliances.slice(0, races.length) : null, // [A4-SIM]

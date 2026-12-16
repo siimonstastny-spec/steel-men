@@ -330,15 +330,49 @@ export const ARENA_CSS = `
 .smc-joy-knob.smc-sprint { background: rgba(246, 214, 140, 0.7); }
 .smc-joy-hint { position: absolute; border: 2px dashed rgba(230, 233, 236, 0.18); border-radius: 50%; box-sizing: border-box; }
 
-/* --- pause / round over --- */
-.smc-overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-  background: rgba(12, 14, 16, 0.6); touch-action: manipulation; }
+/* --- pause / round over: [C137] the RTS in-game menu and end screen (user 2026-12-15 "the same style as in the RTS").
+   Own copy of ../steel-mans src/ui/match.css (.match-overlay, .match-card, .match-scroll, buttons, .won / .lost title,
+   [UX1] hazard stripe of an irreversible action); the card wears the universal frame .p9.sym (frame2.css), colours and
+   fonts are the menu.css variables. Not the HUD: nothing above this line changes. --- */
+.smc-overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 8px;
+  box-sizing: border-box; background: rgba(0, 0, 0, 0.6); touch-action: manipulation;
+  font-family: var(--menu-font); color: var(--menu-text); font-size: var(--ui-font-dialog, 14px); }
 .smc-overlay.smc-on { display: flex; }
-.smc-dialog { min-width: 260px; max-width: 90vw; padding: 18px 22px; background: rgba(30, 33, 36, 0.92);
-  border: 1px solid rgba(200, 205, 210, 0.35); text-align: center; }
-.smc-dialog h2 { margin: 0 0 12px; font-size: 22px; letter-spacing: 0.08em; text-transform: uppercase; }
-.smc-stats { margin: 0 0 14px; font-size: 14px; line-height: 1.6; }
-.smc-btn { display: block; width: 100%; min-height: 48px; margin: 8px 0 0; padding: 10px 16px; font: inherit; font-size: 16px;
-  color: #e6e9ec; background: rgba(70, 75, 80, 0.9); border: 1px solid rgba(200, 205, 210, 0.4); cursor: pointer; }
-.smc-btn:hover, .smc-btn:focus-visible { background: rgba(95, 101, 107, 0.95); outline: none; }
+.smc-dialog { display: flex; flex-direction: column; min-width: 260px; max-width: calc(100vw - 24px); max-height: 100%;
+  box-sizing: border-box; text-align: center; }
+.smc-dialog-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.smc-dialog h2 { margin: 0 0 12px; font-size: 22px; text-transform: uppercase; letter-spacing: 0.18em; color: var(--menu-text-bright); }
+.smc-dialog.smc-won h2 { color: var(--menu-accent); text-shadow: var(--menu-neon-glow); }
+.smc-dialog.smc-lost h2 { color: color-mix(in srgb, var(--menu-accent) 60%, #e0645a);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--menu-accent) 40%, transparent); }
+.smc-stats { margin: 0 0 8px; font-size: 13px; line-height: 1.5; text-align: left; }
+.smc-dialog .smc-stats > .smc-row { padding: 1px 4px; border-bottom: 1px solid var(--menu-border-soft); }
+.smc-dialog .smc-label { opacity: 1; color: var(--menu-muted); letter-spacing: 0.1em; }
+.smc-dialog .smc-stats > .smc-row.smc-label { padding-top: 8px; color: var(--menu-accent); border-bottom-color: var(--menu-border); }
+.smc-btn { display: block; width: 100%; min-height: var(--ui-hit-target, 32px); margin: 8px 0 0; padding: 8px 16px; box-sizing: border-box;
+  color: var(--menu-text); background: var(--menu-brushed), var(--menu-plate); border: 1px solid var(--menu-border); border-radius: 0;
+  cursor: pointer; font: 700 14px var(--menu-font); text-transform: uppercase; letter-spacing: 0.12em;
+  box-shadow: var(--menu-edge), var(--menu-drop); transition: background 0.12s, border-color 0.12s, box-shadow 0.12s; }
+.smc-btn:hover { border-color: var(--menu-accent); color: var(--menu-text-bright); box-shadow: var(--menu-edge), var(--menu-drop), var(--menu-neon-glow); }
+.smc-btn:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; border-color: var(--menu-accent);
+  color: var(--menu-text-bright); box-shadow: var(--menu-edge), var(--menu-drop), var(--menu-neon-glow); }
+.smc-btn:active { transform: translateY(1px); }
+.smc-btn:disabled { color: var(--menu-faint); background: #1a1e23; border-color: var(--menu-border-soft); box-shadow: none; cursor: not-allowed; }
+.smc-btn.primary { color: var(--menu-accent-text); border-color: color-mix(in srgb, var(--menu-accent) 60%, #fff);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--menu-accent) 70%, #fff), var(--menu-accent) 55%, color-mix(in srgb, var(--menu-accent) 65%, #000)); }
+.smc-btn.danger { position: relative; padding-left: 30px; border-color: var(--hud-hazard, #e8b423);
+  background: linear-gradient(180deg, #8a3434, var(--menu-danger-bg)); }
+.smc-btn.danger::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 14px; pointer-events: none;
+  background: repeating-linear-gradient(-45deg, var(--hud-hazard, #e8b423) 0 4px, var(--hud-hazard-ink, #111) 4px 8px); }
+.smc-btn.danger:hover:not(:disabled), .smc-btn.danger:focus-visible { border-color: var(--hud-hazard, #e8b423); }
+/* same breakpoints as menu.css / match.css (UI_SCALE compact / tiny; @media cannot read var()) */
+@media (max-height: 799px), (max-width: 1099px) {
+  .smc-dialog h2 { margin-bottom: 8px; font-size: 18px; }
+  .smc-btn { margin-top: 6px; padding-top: 4px; padding-bottom: 4px; }
+}
+@media (max-height: 649px) {
+  .smc-dialog h2 { margin-bottom: 6px; font-size: 16px; }
+  .smc-stats { font-size: 12px; line-height: 1.4; }
+  .smc-btn { margin-top: 4px; }
+}
 `;

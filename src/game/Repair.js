@@ -190,10 +190,11 @@ export function updateService(mech, dt) {
     // Automatic service: a damaged mech standing in the bay is repaired without an order (retries when resources return)
     if (healInBay(bay, mech, dt)) s.stopped = null; else s.stopped = 'noResources';
   } else if (task?.type === 'swap' && !task.mounting && (task.elapsed += dt * bayPower(bay, dt)) >= task.total) {
-    task.mounting = true; // the new model loads asynchronously; the task cannot be interrupted any more
-    // onDone runs inside a later simulation tick (ModularMech.replacePart / World.deferLoad) – same tick on every client
-    mech.replacePart(task.slot, task.path, (old) => {
-      if (old) bay.world?.economy?.parts?.add(mech.team, old.stats.path);
+    task.mounting = true; // the task cannot be interrupted any more
+    // [OL1-W3] the swap is synchronous (body from data): onDone runs right now, inside this tick – same tick on every client
+    mech.replacePart(task.slot, task.key, (old) => {
+      // [OL1-W2] the part key names its race: a part of another faction (captured mech / mounted loot) keeps it
+      if (old) bay.world?.economy?.parts?.add(mech.team, old.stats.key);
       if (s.task === task) s.task = null;
     }).catch((err) => { console.error(err); if (s.task === task) s.task = null; });
   }
@@ -210,19 +211,19 @@ export function startBayRepair(bay) {
 }
 
 /**
- * Starts swapping the part in a slot for one from the stock (path), mounting a missing arm, or removing an arm
- * (path null). The new part is taken from the stock now and given back when the swap is interrupted.
+ * Starts swapping the part in a slot for one from the stock (part key), mounting a missing arm, or removing an arm
+ * (key null). The new part is taken from the stock now and given back when the swap is interrupted.
  */
-export function startSwap(bay, slot, path) {
+export function startSwap(bay, slot, key) {
   const s = bay.service;
   if (!s || s.task?.mounting) return false;
   const mech = s.mech;
   const stock = bay.world?.economy?.parts;
-  if (!path && (!mech.parts[slot] || ROBOT_PRODUCTION.requiredSlots.includes(slot))) return false; // legs / torso stay
-  if (path && (mech.parts[slot]?.alive && mech.parts[slot].stats.path === path || !stock?.take(mech.team, path))) return false;
+  if (!key && (!mech.parts[slot] || ROBOT_PRODUCTION.requiredSlots.includes(slot))) return false; // legs / torso stay
+  if (key && (mech.parts[slot]?.alive && mech.parts[slot].stats.key === key || !stock?.take(mech.team, key))) return false;
   cancelTask(bay);
   s.stopped = null;
-  s.task = { type: 'swap', slot, path, elapsed: 0, total: teamRule(mech.team, 'repair.bay.partSwapTime') };
+  s.task = { type: 'swap', slot, key, elapsed: 0, total: teamRule(mech.team, 'repair.bay.partSwapTime') };
   return true;
 }
 
@@ -231,7 +232,7 @@ export function cancelTask(bay) {
   const s = bay.service;
   const task = s?.task;
   if (!task || task.mounting) return false;
-  if (task.type === 'swap' && task.path) bay.world?.economy?.parts?.add(s.mech.team, task.path);
+  if (task.type === 'swap' && task.key) bay.world?.economy?.parts?.add(s.mech.team, task.key);
   s.task = null;
   return true;
 }

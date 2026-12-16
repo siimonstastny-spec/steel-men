@@ -81,7 +81,7 @@ export const NET_LOBBY = {
   createTries: 5,           // ... and try this many codes
   joinTimeoutMs: 8000,      // client: no lobby state from a host by then = error (P2P uses NET.p2p.joinTimeoutMs)
   // match options a host may choose (validated on both sides); modes come from balance.modes
-  netModes: ['duel', 'ffa', 'defense', 'tdm', 'hunter'],   // [C105] hunter = Monster Hunter (co-op like defense); targets mode has turrets / dummies that the snapshot does not carry (yet);
+  netModes: ['duel', 'ffa', 'defense', 'tdm', 'steelfront', 'hunter'],   // [C123] steelfront = Steelfront (teams, structures)   // [C105] hunter = Monster Hunter (co-op like defense); targets mode has turrets / dummies that the snapshot does not carry (yet);
                                // [C67] tdm = team deathmatch (format 'teams' + reinforcements, maps with bunkers only)
                                // [C20] each mode's format (teams / ffa) and mech cap come from balance.modes (modeLimits)
                                // [C26] defense = co-op (format 'coop'): slots 1..players like a free for all, all team 0
@@ -180,6 +180,7 @@ export const NET_UI = {
   arenaUrl: '../../data/arenas/{id}.json',
   defenseUrl: '../../data/defense.json',    // [C26] co-op modes: monsters / waves, joined to the balance as balance.defense
   hunterUrl: '../../data/hunter.json',      // [C105] Monster Hunter (modeLimits(...).hunter): in place of defenseUrl
+  steelfrontUrl: '../../data/steelfront.json',   // [C123] Steelfront (modeLimits(...).steelfront): joined as balance.steelfront
 };
 
 /**
@@ -215,7 +216,7 @@ export const NET_DIRECTORY = {
 /** Workshop loadouts in a network match (block C7c, src/net/matchSetup.js) */
 export const NET_LOADOUT = {
   mechIdPrefix: 'crew_net_',    // balance mech id of the loadout of mech i: prefix + i (built the same on every peer)
-  maxIdLength: 64,              // faction / part id of a loadout from the network (e.g. 'RocketArm.arm')
+  maxIdLength: 64,              // faction / part id of a loadout from the network (e.g. 'RocketVolley.arm')
   // [C67] team deathmatch: a player also brings its saved loadouts (presence `loadouts`, start mechs[i].loadouts) to pick
   // from at every respawn; loadout k (1..) of mech i runs as balance mech prefix + i + choiceSeparator + k
   maxChoices: 6,                // saved loadouts beside the active one (C66 slots)
@@ -254,7 +255,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 28,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 38,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -307,8 +308,8 @@ export const NET_QUANT = {
                             //      progress x pinProgressSteps; monster state BITE_HOLD 7; events 89-90 (MECH_PINNED,
                             //      MECH_RELEASED: u = monster id u32) (C109, src/sim/monsters.js "Knock-down")
                             // 26 = [FN1] faction ids in loadouts (lobby presence / start mechs[i].loadout(s).faction,
-                            //      player faction) are planet ids (earth, mars, venus, mercury), not the letters
-                            //      X / Y / Z / W: a client of v25 is refused by the version check (no binary layout change)
+                            //      player faction) are planet ids (earth, mars, venus, mercury), not one-letter
+                            //      codes: a client of v25 is refused by the version check (no binary layout change)
                             // 27 = Monster Hunter signature moves (C112, src/sim/monsters.js "Signature moves"): the
                             //      monster record's attack byte = (attack index + 1, 0 none) in the low 3 bits (attacks
                             //      0..6) | signature phase (m.sig, SIG 0..31) << 3; the per-mech hunt byte with bit 7 set
@@ -321,6 +322,52 @@ export const NET_QUANT = {
                             //      long, flying kinds + i16 start x / z), u8 flyers (u8 pool slot, u16 id, i16 x / y / z,
                             //      u8 HP share, i8 target); event 92 MONSTER_FX (u = monster id u32). Without FX_ON no
                             //      extra bytes: Defense / Hunter snapshots keep their size
+                            // 29 = per arm u8 meleeVariant + 1 after the firedTick byte: the melee attack variant the
+                            //      sim chose (hit type) is drawn by every peer (C121, src/sim/weapons.js)
+                            // 30 = Steelfront (C123, src/sim/steelfront.js): after the tdm section u8 steelfront (0 / 1)
+                            //      | (1) u8 structures | per structure u16 HP (whole, up) | u8 flags (bit 0 alive) |
+                            //      i8 tower target | i16 barrel yaw | u8 exposed-core mask | u8 mechs | per mech i32
+                            //      money; events 93-99 (SHOT_SPENT, SF_HIT with u = HP left u32, SF_DESTROYED,
+                            //      SF_PROTECTED, SF_CORE_EXPOSED, SF_FIRE, MONEY). Other modes: one extra u8 (0)
+                            // 31 = Steelfront tank waves (C124, src/sim/vehicles.js): after the money u8 waves (0 / 1) |
+                            //      (1) u16 wave timer (tenths of s) | u16 waves started | u8 units | per unit u8 pool
+                            //      index, u8 flags (bit 0 alive), i16 x / z (sfVehPosScale), u8 hull / turret yaw, u16 HP;
+                            //      a tower's target byte -2 = a wave unit; VEHICLE_* events now travel too (generic
+                            //      layout); event 100 SF_WAVE
+                            // 32 = [C133] RTS VZ1 / OL3 ids (vehicle types, merged part sets in loadouts) and the
+                            //      re-measured vehicle / aircraft bodies of the new RTS GLBs (balance.json); layout
+                            //      unchanged, a v31 client is refused. Round 2 (still v32, unreleased): RTS weapons of
+                            //      tankHeavy (volley of 2, Mars rocket block), tankStealth turret yaw limit, bot weapon
+                            //      auxBotCannonsPlasmaLegs
+                            // 33 = [C126] Steelfront assembly (src/sim/steelfrontShop.js): command + u8 shopSlot (0
+                            //      none, slot + 1) | (> 0) u8 shopItem; after the wave units of the Steelfront section
+                            //      u8 zones (0 = nothing more) | per zone i8 owner | u8 mounting | per one u8 mech, slot,
+                            //      item, time left | u8 loadouts present | (1) u8 mechs | per mech 4 x u8 item, u32 owned
+                            //      mask, u32 owned-twice mask; events 101-104 (SF_SHOP, SF_FITTED, SF_SHOP_DENIED, SF_ZONE)
+                            //      (C126 round 3 changed the layout inside v33: not released between the rounds)
+                            // 34 = [C134] Monster Hunter rules: the command's upgrade byte may carry UPGRADE_REPAIR_OP (5,
+                            //      the full repair, src/sim/upgrades.js; protocol.js cleanUpgrade), event 110 HUNT_REPAIR,
+                            //      UPGRADE_DENY 5 NOTHING; the client computes the monster's pace by the wave (defense.js
+                            //      huntPace, NetMirror) and the island's irregular deep edge from the data - no new bytes,
+                            //      but a v33 peer would disagree on all of it
+                            // 35 = [C136] the pilot (presence + start payload, JSON) carries `paint` (data/paints.json id):
+                            //      co-op / free for all bots are dealt colours the humans do not wear (src/sim/paint.js),
+                            //      so a v34 peer (no paint) would draw other bot colours - no new binary bytes
+                            // 36 = [C128] Steelfront faction vote (src/net/Lobby.js, steelfrontVote.js): the lobby state
+                            //      carries `vote` (sent to each peer with its own team's votes), a client's 'hello' may
+                            //      carry vote { round, faction }, the start payload carries factions [a, b] (applied to
+                            //      balance.steelfront.factions.default = in the data fingerprint) - JSON only, no binary bytes
+                            // 37 = [C138] model collision of the map pieces (src/sim/mapShapes.js, data/mapPieceShapes.json:
+                            //      raised bottoms, overheads, cylinders) on maps with collision "model" (node, anchorage);
+                            //      the composed list is in the data fingerprint - no new bytes, a v36 peer collides
+                            //      differently
+                            // 38 = [C125] Steelfront jungle (src/sim/steelfrontJungle.js): a Steelfront match with a
+                            //      jungle sends the Defense section (defense byte 1; counters = sim.jungle.tally, the
+                            //      monster records as in Monster Hunter when a boss type exists); after the assembly part
+                            //      of the Steelfront section u8 places (0 = no jungle) | per place u8 living monsters,
+                            //      u16 s until it comes back (tenths); events 105-109 (SF_CAMP_CLEARED, SF_CAMP_SPAWN,
+                            //      SF_BOSS_KILLED, SF_BOSS_SPAWN, SF_BOSS_FIGHT); awardKill KILL.BOSS (MONEY TEAM /
+                            //      LAST_HIT). Other Steelfront maps: one extra u8 (0)
   // [C113] status strengths (slow leg share, blind, ink, sway): uint8 of STATUS_STEPS (sim/monsterSig.js, one value; round 2)
   rfxRadiusScale: 4,        // [C113] zone radius: uint8 of 25 cm (up to 63 m)
   rfxMaxZones: 32,          // [C113] zones / flyers a snapshot carries at most (the pools: ARENA_DEFENSE.hunter.ranged)
@@ -332,6 +379,12 @@ export const NET_QUANT = {
   noChoice: -1,             // [C67] command loadoutChoice: no change (travels as u8 255)
   maxChoice: 15,            // [C67] highest loadout choice index a command may carry
   maxTeams: 8,              // [C67] teams in the snapshot's team-deathmatch section
+  sfMaxStructures: 64,      // [C123] Steelfront structures a snapshot carries at most (map data: 26 on steelfront_test)
+  sfMaxVehicles: 255,       // [C124] wave units a snapshot carries at most (u8 index / count; pool = 2 x maxAlivePerTeam + roles)
+  sfVehPosScale: 50,        // [C124] wave unit position: int16 of 2 cm (+-655 m)
+  sfWaveTimerScale: 10,     // [C124] wave timer: uint16 tenths of a second
+  sfVehicleDeadSeconds: 1,  // [C124] a destroyed wave unit still travels this long (the client sees it die even if a
+                            // snapshot is lost; later it is absent = its wreck stays where it was last seen)
   beamPosScale: 10,         // laser beam start / end of an arm: int16 dm
   damageScale: 1,           // per-mech round stats damage dealt / taken: uint16 whole points
   speedScale: 100,          // mech speed: int16 cm/s

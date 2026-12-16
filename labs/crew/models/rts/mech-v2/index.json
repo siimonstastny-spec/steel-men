@@ -7,22 +7,22 @@
                                    "base":  {
                                                 "torso":  "earth/TorsoBasicEarth.glb",
                                                 "legs":  "earth/LegsBasicEarth.glb",
-                                                "armR":  "earth/ArmBasicHandEarthR.glb",
-                                                "armL":  "earth/ArmBasicHandEarthL.glb"
+                                                "armR":  "earth/ArmBasicEarthR.glb",
+                                                "armL":  "earth/ArmBasicEarthL.glb"
                                             },
                                    "parts":  [
                                                  {
-                                                     "part":  "KatanaSword",
-                                                     "id":  "KatanaSword_A",
+                                                     "part":  "ArmSwordKatana",
+                                                     "id":  "ArmSwordKatana_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "earth/ArmKatanaSwordEarthR.glb",
-                                                                   "armL":  "earth/ArmKatanaSwordEarthL.glb"
+                                                                   "armR":  "earth/ArmSwordKatanaEarthR.glb",
+                                                                   "armL":  "earth/ArmSwordKatanaEarthL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "Shield",
-                                                     "id":  "Shield_A",
+                                                     "part":  "ArmShield",
+                                                     "id":  "ArmShield_A",
                                                      "variant":  "A",
                                                      "files":  {
                                                                    "armR":  "earth/ArmShieldEarthR.glb",
@@ -30,152 +30,152 @@
                                                                }
                                                  },
                                                  {
-                                                     "part":  "RocketArm",
-                                                     "id":  "RocketArm_A",
+                                                     "part":  "ArmRocketVolley",
+                                                     "id":  "ArmRocketVolley_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "earth/ArmRocketArmEarthR.glb",
-                                                                   "armL":  "earth/ArmRocketArmEarthL.glb"
+                                                                   "armR":  "earth/ArmRocketVolleyEarthR.glb",
+                                                                   "armL":  "earth/ArmRocketVolleyEarthL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "TankCannon",
-                                                     "id":  "TankCannon_B",
+                                                     "part":  "ArmCannonTank",
+                                                     "id":  "ArmCannonTank_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "armR":  "earth/ArmTankCannonEarthR.glb",
-                                                                   "armL":  "earth/ArmTankCannonEarthL.glb"
+                                                                   "armR":  "earth/ArmCannonTankEarthR.glb",
+                                                                   "armL":  "earth/ArmCannonTankEarthL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "IonKatana",
-                                                     "id":  "IonKatana_A",
+                                                     "part":  "ArmSwordKatanaIon",
+                                                     "id":  "ArmSwordKatanaIon_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "earth/ArmIonKatanaEarthR.glb",
-                                                                   "armL":  "earth/ArmIonKatanaEarthL.glb"
+                                                                   "armR":  "earth/ArmSwordKatanaIonEarthR.glb",
+                                                                   "armL":  "earth/ArmSwordKatanaIonEarthL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "IonHeavySword",
-                                                     "id":  "IonHeavySword_B",
+                                                     "part":  "ArmSwordHeavyIon",
+                                                     "id":  "ArmSwordHeavyIon_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "armR":  "earth/ArmIonHeavySwordEarthR.glb",
-                                                                   "armL":  "earth/ArmIonHeavySwordEarthL.glb"
+                                                                   "armR":  "earth/ArmSwordHeavyIonEarthR.glb",
+                                                                   "armL":  "earth/ArmSwordHeavyIonEarthL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "IonPulseGun",
-                                                     "id":  "IonPulseGun_B",
+                                                     "part":  "ArmGunIonPulse",
+                                                     "id":  "ArmGunIonPulse_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "armR":  "earth/ArmIonPulseGunEarthR.glb",
-                                                                   "armL":  "earth/ArmIonPulseGunEarthL.glb"
+                                                                   "armR":  "earth/ArmGunIonPulseEarthR.glb",
+                                                                   "armL":  "earth/ArmGunIonPulseEarthL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "SelfRepairTorso",
-                                                     "id":  "SelfRepairTorso_A",
+                                                     "part":  "TorsoRepairAuto",
+                                                     "id":  "TorsoRepairAuto_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "torso":  "earth/TorsoSelfRepairEarth.glb"
+                                                                   "torso":  "earth/TorsoRepairAutoEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ObservingTorso",
-                                                     "id":  "ObservingTorso_B",
+                                                     "part":  "TorsoObserver",
+                                                     "id":  "TorsoObserver_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "torso":  "earth/TorsoObservingEarth.glb"
+                                                                   "torso":  "earth/TorsoObserverEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ArmorTorso",
-                                                     "id":  "ArmorTorso_D",
+                                                     "part":  "TorsoArmor",
+                                                     "id":  "TorsoArmor_D",
                                                      "variant":  "D",
                                                      "files":  {
                                                                    "torso":  "earth/TorsoArmorEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "DrunkMissileTorso",
-                                                     "id":  "DrunkMissileTorso_B",
+                                                     "part":  "TorsoMissileSwarm",
+                                                     "id":  "TorsoMissileSwarm_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "torso":  "earth/TorsoDrunkMissileEarth.glb"
+                                                                   "torso":  "earth/TorsoMissileSwarmEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "FlakTorso",
-                                                     "id":  "FlakTorso_A",
+                                                     "part":  "TorsoFlak",
+                                                     "id":  "TorsoFlak_A",
                                                      "variant":  "A",
                                                      "files":  {
                                                                    "torso":  "earth/TorsoFlakEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ForceFieldTorso",
-                                                     "id":  "ForceFieldTorso_B",
+                                                     "part":  "TorsoFieldForce",
+                                                     "id":  "TorsoFieldForce_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "torso":  "earth/TorsoForceFieldEarth.glb"
+                                                                   "torso":  "earth/TorsoFieldForceEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "JetPackTorso",
-                                                     "id":  "JetPackTorso_A",
+                                                     "part":  "TorsoJetpack",
+                                                     "id":  "TorsoJetpack_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "torso":  "earth/TorsoJetPackEarth.glb"
+                                                                   "torso":  "earth/TorsoJetpackEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "DrunkMissileLegs",
-                                                     "id":  "DrunkMissileLegs_A",
+                                                     "part":  "LegsMissileSwarm",
+                                                     "id":  "LegsMissileSwarm_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "legs":  "earth/LegsDrunkMissileEarth.glb"
+                                                                   "legs":  "earth/LegsMissileSwarmEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ArmorLegs",
-                                                     "id":  "ArmorLegs_B",
+                                                     "part":  "LegsArmor",
+                                                     "id":  "LegsArmor_B",
                                                      "variant":  "B",
                                                      "files":  {
                                                                    "legs":  "earth/LegsArmorEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ReconLegs",
-                                                     "id":  "ReconLegs_A",
+                                                     "part":  "LegsRecon",
+                                                     "id":  "LegsRecon_A",
                                                      "variant":  "A",
                                                      "files":  {
                                                                    "legs":  "earth/LegsReconEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "HighStrengthLegs",
-                                                     "id":  "HighStrengthLegs_B2",
+                                                     "part":  "LegsStrength",
+                                                     "id":  "LegsStrength_B2",
                                                      "variant":  "B2",
                                                      "files":  {
-                                                                   "legs":  "earth/LegsHighStrengthEarth.glb"
+                                                                   "legs":  "earth/LegsStrengthEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "SprintLegs",
-                                                     "id":  "SprintLegs_A",
+                                                     "part":  "LegsSprint",
+                                                     "id":  "LegsSprint_A",
                                                      "variant":  "A",
                                                      "files":  {
                                                                    "legs":  "earth/LegsSprintEarth.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PowerShieldLegs",
-                                                     "id":  "PowerShieldLegs_A",
+                                                     "part":  "LegsShieldPower",
+                                                     "id":  "LegsShieldPower_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "legs":  "earth/LegsPowerShieldEarth.glb"
+                                                                   "legs":  "earth/LegsShieldPowerEarth.glb"
                                                                }
                                                  }
                                              ]
@@ -184,164 +184,164 @@
                                    "base":  {
                                                 "torso":  "venus/TorsoBasicVenus.glb",
                                                 "legs":  "venus/LegsBasicVenus.glb",
-                                                "armR":  "venus/ArmBasicHandVenusR.glb",
-                                                "armL":  "venus/ArmBasicHandVenusL.glb"
+                                                "armR":  "venus/ArmBasicVenusR.glb",
+                                                "armL":  "venus/ArmBasicVenusL.glb"
                                             },
                                    "parts":  [
                                                  {
-                                                     "part":  "ElectroGrip",
-                                                     "id":  "ElectroGrip_A",
+                                                     "part":  "ArmHandElectric",
+                                                     "id":  "ArmHandElectric_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmElectroGripVenusR.glb",
-                                                                   "armL":  "venus/ArmElectroGripVenusL.glb"
+                                                                   "armR":  "venus/ArmHandElectricVenusR.glb",
+                                                                   "armL":  "venus/ArmHandElectricVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "EnergyShield",
-                                                     "id":  "EnergyShield_A",
+                                                     "part":  "ArmShieldEnergy",
+                                                     "id":  "ArmShieldEnergy_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmEnergyShieldVenusR.glb",
-                                                                   "armL":  "venus/ArmEnergyShieldVenusL.glb"
+                                                                   "armR":  "venus/ArmShieldEnergyVenusR.glb",
+                                                                   "armL":  "venus/ArmShieldEnergyVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PlasmaCannon",
-                                                     "id":  "PlasmaCannon_A",
+                                                     "part":  "ArmCannonPlasma",
+                                                     "id":  "ArmCannonPlasma_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmPlasmaCannonVenusR.glb",
-                                                                   "armL":  "venus/ArmPlasmaCannonVenusL.glb"
+                                                                   "armR":  "venus/ArmCannonPlasmaVenusR.glb",
+                                                                   "armL":  "venus/ArmCannonPlasmaVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ArcRifle",
-                                                     "id":  "ArcRifle_B",
+                                                     "part":  "ArmRifleArc",
+                                                     "id":  "ArmRifleArc_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmArcRifleVenusR.glb",
-                                                                   "armL":  "venus/ArmArcRifleVenusL.glb"
+                                                                   "armR":  "venus/ArmRifleArcVenusR.glb",
+                                                                   "armL":  "venus/ArmRifleArcVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PlasmaBlade",
-                                                     "id":  "PlasmaBlade_D",
+                                                     "part":  "ArmBladePlasma",
+                                                     "id":  "ArmBladePlasma_D",
                                                      "variant":  "D",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmPlasmaBladeVenusR.glb",
-                                                                   "armL":  "venus/ArmPlasmaBladeVenusL.glb"
+                                                                   "armR":  "venus/ArmBladePlasmaVenusR.glb",
+                                                                   "armL":  "venus/ArmBladePlasmaVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PlasmaSniper",
-                                                     "id":  "PlasmaSniper_B",
+                                                     "part":  "ArmSniperPlasma",
+                                                     "id":  "ArmSniperPlasma_B",
                                                      "variant":  "B",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmPlasmaSniperVenusR.glb",
-                                                                   "armL":  "venus/ArmPlasmaSniperVenusL.glb"
+                                                                   "armR":  "venus/ArmSniperPlasmaVenusR.glb",
+                                                                   "armL":  "venus/ArmSniperPlasmaVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PlasmaCutter",
-                                                     "id":  "PlasmaCutter_A",
+                                                     "part":  "ArmCutterPlasma",
+                                                     "id":  "ArmCutterPlasma_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "armR":  "venus/ArmPlasmaCutterVenusR.glb",
-                                                                   "armL":  "venus/ArmPlasmaCutterVenusL.glb"
+                                                                   "armR":  "venus/ArmCutterPlasmaVenusR.glb",
+                                                                   "armL":  "venus/ArmCutterPlasmaVenusL.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "LightenedTorso",
-                                                     "id":  "LightenedTorso_A",
+                                                     "part":  "TorsoLightened",
+                                                     "id":  "TorsoLightened_A",
                                                      "variant":  "A",
                                                      "files":  {
                                                                    "torso":  "venus/TorsoLightenedVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ArmorTorso",
-                                                     "id":  "ArmorTorso_D",
+                                                     "part":  "TorsoArmor",
+                                                     "id":  "TorsoArmor_D",
                                                      "variant":  "D",
                                                      "files":  {
                                                                    "torso":  "venus/TorsoArmorVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "EMPTorso",
-                                                     "id":  "EMPTorso_C",
+                                                     "part":  "TorsoEMP",
+                                                     "id":  "TorsoEMP_C",
                                                      "variant":  "C",
                                                      "files":  {
                                                                    "torso":  "venus/TorsoEMPVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "FlakTorso",
-                                                     "id":  "FlakTorso_C",
+                                                     "part":  "TorsoFlak",
+                                                     "id":  "TorsoFlak_C",
                                                      "variant":  "C",
                                                      "files":  {
                                                                    "torso":  "venus/TorsoFlakVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "CamoTorso",
-                                                     "id":  "CamoTorso_D",
+                                                     "part":  "TorsoCamo",
+                                                     "id":  "TorsoCamo_D",
                                                      "variant":  "D",
                                                      "files":  {
                                                                    "torso":  "venus/TorsoCamoVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PlasmaGunsTorso",
-                                                     "id":  "PlasmaGunsTorso_A",
+                                                     "part":  "TorsoCannonsPlasma",
+                                                     "id":  "TorsoCannonsPlasma_A",
                                                      "variant":  "A",
                                                      "files":  {
-                                                                   "torso":  "venus/TorsoPlasmaGunsVenus.glb"
+                                                                   "torso":  "venus/TorsoCannonsPlasmaVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "HighSpeedLegs",
-                                                     "id":  "HighSpeedLegs_C",
+                                                     "part":  "LegsSpeed",
+                                                     "id":  "LegsSpeed_C",
                                                      "variant":  "C",
                                                      "files":  {
-                                                                   "legs":  "venus/LegsHighSpeedVenus.glb"
+                                                                   "legs":  "venus/LegsSpeedVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "StealthLegs",
-                                                     "id":  "StealthLegs_C",
+                                                     "part":  "LegsStealth",
+                                                     "id":  "LegsStealth_C",
                                                      "variant":  "C",
                                                      "files":  {
                                                                    "legs":  "venus/LegsStealthVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "PlasmaLegs",
-                                                     "id":  "PlasmaLegs_C",
+                                                     "part":  "LegsCannonsPlasma",
+                                                     "id":  "LegsCannonsPlasma_C",
                                                      "variant":  "C",
                                                      "files":  {
-                                                                   "legs":  "venus/LegsPlasmaVenus.glb"
+                                                                   "legs":  "venus/LegsCannonsPlasmaVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "HighStrengthLegs",
-                                                     "id":  "HighStrengthLegs_C",
+                                                     "part":  "LegsStrength",
+                                                     "id":  "LegsStrength_C",
                                                      "variant":  "C",
                                                      "files":  {
-                                                                   "legs":  "venus/LegsHighStrengthVenus.glb"
+                                                                   "legs":  "venus/LegsStrengthVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ReconLegs",
-                                                     "id":  "ReconLegs_C",
+                                                     "part":  "LegsRecon",
+                                                     "id":  "LegsRecon_C",
                                                      "variant":  "C",
                                                      "files":  {
                                                                    "legs":  "venus/LegsReconVenus.glb"
                                                                }
                                                  },
                                                  {
-                                                     "part":  "ArmorLegs",
-                                                     "id":  "ArmorLegs_B",
+                                                     "part":  "LegsArmor",
+                                                     "id":  "LegsArmor_B",
                                                      "variant":  "B",
                                                      "files":  {
                                                                    "legs":  "venus/LegsArmorVenus.glb"
@@ -353,22 +353,22 @@
                                   "base":  {
                                                "torso":  "mars/TorsoBasicMars.glb",
                                                "legs":  "mars/LegsBasicMars.glb",
-                                               "armR":  "mars/ArmBasicHandMarsR.glb",
-                                               "armL":  "mars/ArmBasicHandMarsL.glb"
+                                               "armR":  "mars/ArmBasicMarsR.glb",
+                                               "armL":  "mars/ArmBasicMarsL.glb"
                                            },
                                   "parts":  [
                                                 {
-                                                    "part":  "HammerHand",
-                                                    "id":  "HammerHand_A",
+                                                    "part":  "ArmHammer",
+                                                    "id":  "ArmHammer_A",
                                                     "variant":  "A",
                                                     "files":  {
-                                                                  "armR":  "mars/ArmHammerHandMarsR.glb",
-                                                                  "armL":  "mars/ArmHammerHandMarsL.glb"
+                                                                  "armR":  "mars/ArmHammerMarsR.glb",
+                                                                  "armL":  "mars/ArmHammerMarsL.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "Shield",
-                                                    "id":  "Shield_B",
+                                                    "part":  "ArmShield",
+                                                    "id":  "ArmShield_B",
                                                     "variant":  "B",
                                                     "files":  {
                                                                   "armR":  "mars/ArmShieldMarsR.glb",
@@ -376,17 +376,17 @@
                                                               }
                                                 },
                                                 {
-                                                    "part":  "GattlingGun",
-                                                    "id":  "GattlingGun_C",
+                                                    "part":  "ArmGunMini",
+                                                    "id":  "ArmGunMini_C",
                                                     "variant":  "C",
                                                     "files":  {
-                                                                  "armR":  "mars/ArmGattlingGunMarsR.glb",
-                                                                  "armL":  "mars/ArmGattlingGunMarsL.glb"
+                                                                  "armR":  "mars/ArmGunMiniMarsR.glb",
+                                                                  "armL":  "mars/ArmGunMiniMarsL.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "Flamethrower",
-                                                    "id":  "Flamethrower_B",
+                                                    "part":  "ArmFlamethrower",
+                                                    "id":  "ArmFlamethrower_B",
                                                     "variant":  "B",
                                                     "files":  {
                                                                   "armR":  "mars/ArmFlamethrowerMarsR.glb",
@@ -394,126 +394,126 @@
                                                               }
                                                 },
                                                 {
-                                                    "part":  "HeavyRocketArm",
-                                                    "id":  "HeavyRocketArm_A",
+                                                    "part":  "ArmRocketHeavy",
+                                                    "id":  "ArmRocketHeavy_A",
                                                     "variant":  "A",
                                                     "files":  {
-                                                                  "armR":  "mars/ArmHeavyRocketArmMarsR.glb",
-                                                                  "armL":  "mars/ArmHeavyRocketArmMarsL.glb"
+                                                                  "armR":  "mars/ArmRocketHeavyMarsR.glb",
+                                                                  "armL":  "mars/ArmRocketHeavyMarsL.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "CarpetBomb",
-                                                    "id":  "CarpetBomb_C",
+                                                    "part":  "ArmBomber",
+                                                    "id":  "ArmBomber_C",
                                                     "variant":  "C",
                                                     "files":  {
-                                                                  "armR":  "mars/ArmCarpetBombMarsR.glb",
-                                                                  "armL":  "mars/ArmCarpetBombMarsL.glb"
+                                                                  "armR":  "mars/ArmBomberMarsR.glb",
+                                                                  "armL":  "mars/ArmBomberMarsL.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "JetHammer",
-                                                    "id":  "JetHammer_C",
+                                                    "part":  "ArmHammerJet",
+                                                    "id":  "ArmHammerJet_C",
                                                     "variant":  "C",
                                                     "files":  {
-                                                                  "armR":  "mars/ArmJetHammerMarsR.glb",
-                                                                  "armL":  "mars/ArmJetHammerMarsL.glb"
+                                                                  "armR":  "mars/ArmHammerJetMarsR.glb",
+                                                                  "armL":  "mars/ArmHammerJetMarsL.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "ShoulderMissileTorso",
-                                                    "id":  "ShoulderMissileTorso_A",
+                                                    "part":  "TorsoMissileShoulder",
+                                                    "id":  "TorsoMissileShoulder_A",
                                                     "variant":  "A",
                                                     "files":  {
-                                                                  "torso":  "mars/TorsoShoulderMissileMars.glb"
+                                                                  "torso":  "mars/TorsoMissileShoulderMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "Flak",
-                                                    "id":  "Flak_A",
+                                                    "part":  "TorsoFlak",
+                                                    "id":  "TorsoFlak_A",
                                                     "variant":  "A",
                                                     "files":  {
                                                                   "torso":  "mars/TorsoFlakMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "Howitzer",
-                                                    "id":  "Howitzer_B",
+                                                    "part":  "TorsoHowitzer",
+                                                    "id":  "TorsoHowitzer_B",
                                                     "variant":  "B",
                                                     "files":  {
                                                                   "torso":  "mars/TorsoHowitzerMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "ArmorTorso",
-                                                    "id":  "ArmorTorso_A3",
+                                                    "part":  "TorsoArmor",
+                                                    "id":  "TorsoArmor_A3",
                                                     "variant":  "A3",
                                                     "files":  {
                                                                   "torso":  "mars/TorsoArmorMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "ErgonomicsTorso",
-                                                    "id":  "ErgonomicsTorso_E",
+                                                    "part":  "TorsoErgonomic",
+                                                    "id":  "TorsoErgonomic_E",
                                                     "variant":  "E",
                                                     "files":  {
-                                                                  "torso":  "mars/TorsoErgonomicsMars.glb"
+                                                                  "torso":  "mars/TorsoErgonomicMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "BastionTorso",
-                                                    "id":  "BastionTorso_E",
+                                                    "part":  "TorsoBastion",
+                                                    "id":  "TorsoBastion_E",
                                                     "variant":  "E",
                                                     "files":  {
                                                                   "torso":  "mars/TorsoBastionMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "ArmorLegs",
-                                                    "id":  "ArmorLegs_A4",
+                                                    "part":  "LegsArmor",
+                                                    "id":  "LegsArmor_A4",
                                                     "variant":  "A4",
                                                     "files":  {
                                                                   "legs":  "mars/LegsArmorMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "HTHupgrade",
+                                                    "part":  "LegsEnhancerMelee",
                                                     "id":  "HTHupgradeLegs_E",
                                                     "variant":  "E",
                                                     "files":  {
-                                                                  "legs":  "mars/LegsHTHupgradeMars.glb"
+                                                                  "legs":  "mars/LegsEnhancerMeleeMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "HighStrength",
-                                                    "id":  "HighStrengthLegs_A",
+                                                    "part":  "LegsStrength",
+                                                    "id":  "LegsStrength_A",
                                                     "variant":  "A",
                                                     "files":  {
-                                                                  "legs":  "mars/LegsHighStrengthMars.glb"
+                                                                  "legs":  "mars/LegsStrengthMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "ReconLegs",
-                                                    "id":  "ReconLegs_E",
+                                                    "part":  "LegsRecon",
+                                                    "id":  "LegsRecon_E",
                                                     "variant":  "E",
                                                     "files":  {
                                                                   "legs":  "mars/LegsReconMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "ChargeLegs",
-                                                    "id":  "ChargeLegs_B",
+                                                    "part":  "LegsCharge",
+                                                    "id":  "LegsCharge_B",
                                                     "variant":  "B",
                                                     "files":  {
                                                                   "legs":  "mars/LegsChargeMars.glb"
                                                               }
                                                 },
                                                 {
-                                                    "part":  "HeavyShieldLegs",
-                                                    "id":  "HeavyShieldLegs_A3",
+                                                    "part":  "LegsShieldHeavy",
+                                                    "id":  "LegsShieldHeavy_A3",
                                                     "variant":  "A3",
                                                     "files":  {
-                                                                  "legs":  "mars/LegsHeavyShieldMars.glb"
+                                                                  "legs":  "mars/LegsShieldHeavyMars.glb"
                                                               }
                                                 }
                                             ]
@@ -522,40 +522,40 @@
                                      "base":  {
                                                   "torso":  "mercury/TorsoBasicMercury.glb",
                                                   "legs":  "mercury/LegsBasicMercury.glb",
-                                                  "armR":  "mercury/ArmBasicHandMercuryR.glb",
-                                                  "armL":  "mercury/ArmBasicHandMercuryL.glb"
+                                                  "armR":  "mercury/ArmBasicMercuryR.glb",
+                                                  "armL":  "mercury/ArmBasicMercuryL.glb"
                                               },
                                      "parts":  [
                                                    {
-                                                       "part":  "LaserRepeater",
-                                                       "id":  "LaserRepeater_C",
+                                                       "part":  "ArmRepeaterLaser",
+                                                       "id":  "ArmRepeaterLaser_C",
                                                        "variant":  "C",
                                                        "files":  {
-                                                                     "armR":  "mercury/ArmLaserRepeaterMercuryR.glb",
-                                                                     "armL":  "mercury/ArmLaserRepeaterMercuryL.glb"
+                                                                     "armR":  "mercury/ArmRepeaterLaserMercuryR.glb",
+                                                                     "armL":  "mercury/ArmRepeaterLaserMercuryL.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LaserRipper",
-                                                       "id":  "LaserRipper_A3",
+                                                       "part":  "ArmRipperLaser",
+                                                       "id":  "ArmRipperLaser_A3",
                                                        "variant":  "A3",
                                                        "files":  {
-                                                                     "armR":  "mercury/ArmLaserRipperMercuryR.glb",
-                                                                     "armL":  "mercury/ArmLaserRipperMercuryL.glb"
+                                                                     "armR":  "mercury/ArmRipperLaserMercuryR.glb",
+                                                                     "armL":  "mercury/ArmRipperLaserMercuryL.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LaserShield",
-                                                       "id":  "LaserShield_C",
+                                                       "part":  "ArmShieldLaser",
+                                                       "id":  "ArmShieldLaser_C",
                                                        "variant":  "C",
                                                        "files":  {
-                                                                     "armR":  "mercury/ArmLaserShieldMercuryR.glb",
-                                                                     "armL":  "mercury/ArmLaserShieldMercuryL.glb"
+                                                                     "armR":  "mercury/ArmShieldLaserMercuryR.glb",
+                                                                     "armL":  "mercury/ArmShieldLaserMercuryL.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "SniperLaser",
-                                                       "id":  "SniperLaser_C",
+                                                       "part":  "ArmSniperLaser",
+                                                       "id":  "ArmSniperLaser_C",
                                                        "variant":  "C",
                                                        "files":  {
                                                                      "armR":  "mercury/ArmSniperLaserMercuryR.glb",
@@ -563,90 +563,90 @@
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LaserDisc",
-                                                       "id":  "LaserDisc_B2",
+                                                       "part":  "ArmDiscLaser",
+                                                       "id":  "ArmDiscLaser_B2",
                                                        "variant":  "B2",
                                                        "files":  {
-                                                                     "armR":  "mercury/ArmLaserDiscMercuryR.glb",
-                                                                     "armL":  "mercury/ArmLaserDiscMercuryL.glb"
+                                                                     "armR":  "mercury/ArmDiscLaserMercuryR.glb",
+                                                                     "armL":  "mercury/ArmDiscLaserMercuryL.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "PhotonDeflector",
-                                                       "id":  "PhotonDeflector_B3",
+                                                       "part":  "ArmDeflectorPhoton",
+                                                       "id":  "ArmDeflectorPhoton_B3",
                                                        "variant":  "B3",
                                                        "files":  {
-                                                                     "armR":  "mercury/ArmPhotonDeflectorMercuryR.glb",
-                                                                     "armL":  "mercury/ArmPhotonDeflectorMercuryL.glb"
+                                                                     "armR":  "mercury/ArmDeflectorPhotonMercuryR.glb",
+                                                                     "armL":  "mercury/ArmDeflectorPhotonMercuryL.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "PhotonLauncher",
-                                                       "id":  "PhotonLauncher_A2",
+                                                       "part":  "ArmLauncherPhoton",
+                                                       "id":  "ArmLauncherPhoton_A2",
                                                        "variant":  "A2",
                                                        "files":  {
-                                                                     "armR":  "mercury/ArmPhotonLauncherMercuryR.glb",
-                                                                     "armL":  "mercury/ArmPhotonLauncherMercuryL.glb"
+                                                                     "armR":  "mercury/ArmLauncherPhotonMercuryR.glb",
+                                                                     "armL":  "mercury/ArmLauncherPhotonMercuryL.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LightArmorTorso",
-                                                       "id":  "LightArmorTorso_D",
+                                                       "part":  "TorsoArmorLight",
+                                                       "id":  "TorsoArmorLight_D",
                                                        "variant":  "D",
                                                        "files":  {
-                                                                     "torso":  "mercury/TorsoLightArmorMercury.glb"
+                                                                     "torso":  "mercury/TorsoArmorLightMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "ReconTorso",
-                                                       "id":  "ReconTorso_A",
+                                                       "part":  "TorsoRecon",
+                                                       "id":  "TorsoRecon_A",
                                                        "variant":  "A",
                                                        "files":  {
                                                                      "torso":  "mercury/TorsoReconMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LightbendingTorso",
-                                                       "id":  "LightbendingTorso_E",
+                                                       "part":  "TorsoLightbending",
+                                                       "id":  "TorsoLightbending_E",
                                                        "variant":  "E",
                                                        "files":  {
                                                                      "torso":  "mercury/TorsoLightbendingMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LaserGunsTorso",
-                                                       "id":  "LaserGunsTorso_B2",
+                                                       "part":  "TorsoGunsLaser",
+                                                       "id":  "TorsoGunsLaser_B2",
                                                        "variant":  "B2",
                                                        "files":  {
-                                                                     "torso":  "mercury/TorsoLaserGunsMercury.glb"
+                                                                     "torso":  "mercury/TorsoGunsLaserMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "PhotonDeflectorTorso",
-                                                       "id":  "PhotonDeflectorTorso_C2",
+                                                       "part":  "TorsoDeflectorPhoton",
+                                                       "id":  "TorsoDeflectorPhoton_C2",
                                                        "variant":  "C2",
                                                        "files":  {
-                                                                     "torso":  "mercury/TorsoPhotonDeflectorMercury.glb"
+                                                                     "torso":  "mercury/TorsoDeflectorPhotonMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "Flak",
-                                                       "id":  "Flak_B",
+                                                       "part":  "TorsoFlak",
+                                                       "id":  "TorsoFlak_B",
                                                        "variant":  "B",
                                                        "files":  {
                                                                      "torso":  "mercury/TorsoFlakMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "ArmorSpeedLegs",
-                                                       "id":  "ArmorSpeedLegs_C",
+                                                       "part":  "LegsArmorSpeed",
+                                                       "id":  "LegsArmorSpeed_C",
                                                        "variant":  "C",
                                                        "files":  {
                                                                      "legs":  "mercury/LegsArmorSpeedMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "Laser",
+                                                       "part":  "LegsLaser",
                                                        "id":  "LaserLegs_D2",
                                                        "variant":  "D2",
                                                        "files":  {
@@ -654,32 +654,32 @@
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "LaserShieldLegs",
-                                                       "id":  "LaserShieldLegs_B",
+                                                       "part":  "LegsShieldLaser",
+                                                       "id":  "LegsShieldLaser_B",
                                                        "variant":  "B",
                                                        "files":  {
-                                                                     "legs":  "mercury/LegsLaserShieldMercury.glb"
+                                                                     "legs":  "mercury/LegsShieldLaserMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "PhotonJetLegs",
-                                                       "id":  "PhotonJetLegs_C",
+                                                       "part":  "LegsJetPhoton",
+                                                       "id":  "LegsJetPhoton_C",
                                                        "variant":  "C",
                                                        "files":  {
-                                                                     "legs":  "mercury/LegsPhotonJetMercury.glb"
+                                                                     "legs":  "mercury/LegsJetPhotonMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "HighStrength",
-                                                       "id":  "HighStrengthLegs_A2",
+                                                       "part":  "LegsStrength",
+                                                       "id":  "LegsStrength_A2",
                                                        "variant":  "A2",
                                                        "files":  {
-                                                                     "legs":  "mercury/LegsHighStrengthMercury.glb"
+                                                                     "legs":  "mercury/LegsStrengthMercury.glb"
                                                                  }
                                                    },
                                                    {
-                                                       "part":  "ReconLegs",
-                                                       "id":  "ReconLegs_E",
+                                                       "part":  "LegsRecon",
+                                                       "id":  "LegsRecon_E",
                                                        "variant":  "E",
                                                        "files":  {
                                                                      "legs":  "mercury/LegsReconMercury.glb"

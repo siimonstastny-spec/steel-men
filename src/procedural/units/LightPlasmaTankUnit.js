@@ -2,7 +2,7 @@
 // air targets, swept speed fins with glowing edges at the back. Shape by style.silhouette (never by faction name):
 //   rounded / angular = tracked, round / faceted = hover (glow under the pads, no flame – plus two ion nozzles).
 // Sockets: muzzle, turret, aim, cargo, smoke (+ exhaust_1/2 on hovers). Model units ≈ 5.8–6.2 long, 2.4–3.0 wide, ≈ 2.2 high.
-// Visual only; no per-frame code of its own (the kit drivers do everything). Registered as 'lightPlasmaTank'.
+// Visual only; no per-frame code of its own (the kit drivers do everything). Registered as 'tankPlasmaLight'.
 // Team colour (docs/notes/proc-unit-teamcolor-kit.md): hull / turret / tracks with team: true, deck mark (DECK_TEAM) on the
 // tracked styles, rim round the hover skirt (skirtTeamRim), speed fins in the team lacquer; emblems on neutral plates.
 // teamDeck / skirtTeamRim / DECK_TEAM are shared with ElectricTankUnit and StealthTankUnit.
@@ -132,8 +132,8 @@ const CACHE = createUnitCache(build);
 export class LightPlasmaTankUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: THREE.ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'lightPlasmaTank', name: 'LightPlasmaTankUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'tankPlasmaLight', name: 'LightPlasmaTankUnit' });
   }
 }
 
-registerProcUnit('lightPlasmaTank', (race, teamColor, opts) => new LightPlasmaTankUnit({ race, teamColor, ...opts }));
+registerProcUnit('tankPlasmaLight', (race, teamColor, opts) => new LightPlasmaTankUnit({ race, teamColor, ...opts }));

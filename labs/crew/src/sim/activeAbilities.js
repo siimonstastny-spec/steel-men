@@ -5,18 +5,18 @@
 //
 // Abilities (part.abilities of the workshop catalog, Crew units by data/loadout.json abilities.active; the simulation
 // gets them through def.abilities.other of block C83 - balance.mechs.<id>.abilities.list):
-//   flight  (JetPack torso, Q)  ballistic jump towards the crosshair (torso yaw): horizontal distance = the aim point's,
+//   flight  (Jetpack torso, Q)  ballistic jump towards the crosshair (torso yaw): horizontal distance = the aim point's,
 //           clamped to [flight.minRange, range]; apex `height` over the takeoff -> landing line (RTS climb / cruise /
 //           descent profile, flight.climbShare), horizontal speed `speed`. Lands on the ground or on a roof (an obstacle
 //           top under the landing point that the apex clears); a landing point inside an obstacle that is too tall -> the
 //           nearest free spot back along the path. The arms still fire, no steering, no sprint. Cooldown at takeoff (RTS).
-//   hopRun  (HighSpeed / SprintLegs legs, E)  short hop forward along the legs (range, height); no RTS cooldown ->
+//   hopRun  (Speed / Sprint legs, E)  short hop forward along the legs (range, height); no RTS cooldown ->
 //           hop.cooldown, + hop.heat heat (cannot be spammed). Lands on low obstacles; a wall ends it (the mech falls).
-//   charge  (ChargeLegs, E)  dash forward along the legs at walkSpeed x speedFactor (x the legs / move energy share) for
+//   charge  (Charge, E)  dash forward along the legs at walkSpeed x speedFactor (x the legs / move energy share) for
 //           at most maxDuration s / range m; the first enemy mech or monster in the way takes hitDamage (through the C83
 //           evasion and shields; mechs are knocked back charge.knockback m) and the dash ends; a wall ends it without
 //           damage. Cooldown at the start (RTS: at the first step).
-//   cloak   (Camo torso Q, StealthLegs legs E)  `duration` s nearly invisible for the enemies: no HUD marker, no lock, bots
+//   cloak   (Camo torso Q, Stealth legs E)  `duration` s nearly invisible for the enemies: no HUD marker, no lock, bots
 //           ignore it beyond bots.seeDistance; allies see it half transparent. A shot / blow of the own mech ends it
 //           (breaksOnAttack). Without `whileMoving` (Camo, as RTS Stealth.js: moving drops the cloak) it hides only while
 //           the mech stands (leg / side speed <= cloak.standSpeed); the time runs on meanwhile. Cooldown when it ends.
@@ -36,6 +36,7 @@ import { eyePosition, aimDirection } from './aim.js';
 import { castSegment, createHit } from './raycast.js';
 import { groundAt, clampToIsland } from './barriers.js';   // [C107] clampToIsland: knockMech (island)
 import { pushCircleOutOfRect, pushCircleOutOfCircle } from './collision.js';
+import { gatherStatic } from './obstacleGrid.js';   // [C138 QA] broadphase of the static obstacles
 import { addHeat } from './heat.js';
 import { avoidHit, damageKindOf, AVOID, AVOID_SRC } from './abilities.js';
 import { damageMechSplit } from './damage.js';
@@ -313,8 +314,13 @@ export function supportAt(arena, x, z, feet, step) {
   let s = groundAt(arena, x, z);
   const obs = arena.obstacles;
   const top = feet + step;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  // [C138 QA] only the static boxes at the point (grid) + the appended ones; the highest top = the full loop's
+  const g = arena.obstacleGrid;
+  const n = g ? gatherStatic(g, x, z, x, z) : 0;
+  const from = g ? g.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? g.found[j] : from + j - n];
     if (o.maxY <= s || o.maxY > top) continue;
     if (x >= o.minX && x <= o.maxX && z >= o.minZ && z <= o.maxZ) s = o.maxY;
   }
@@ -337,8 +343,13 @@ function freeAt(arena, team, x, z, y, r, step, h) {
   const lim = arena.half - r;
   if (x < -lim || x > lim || z < -lim || z > lim) return false;
   const obs = arena.obstacles;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
+  // [C138 QA] only the static boxes near the circle (grid) + the appended ones; any overlap = the full loop's answer
+  const g = arena.obstacleGrid;
+  const n = g ? gatherStatic(g, x - r, z - r, x + r, z + r) : 0;
+  const from = g ? g.staticCount : 0;
+  const total = n + obs.length - from;
+  for (let j = 0; j < total; j++) {
+    const o = obs[j < n ? g.found[j] : from + j - n];
     if (o.maxY > y + step && overlapsRect(x, z, r, o)) return false;
   }
   if (ceilingAt(arena, x, z, y) < y + h) return false;

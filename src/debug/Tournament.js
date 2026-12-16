@@ -20,7 +20,6 @@ import { startSetOrder } from '../game/StartSets.js';
 import { loadMapCatalog } from '../game/MapCatalog.js';
 import { setSoundMuted } from '../audio/Sound.js';
 import { stopAutosave } from '../game/SaveGame.js';
-import { normalizeRaceId, normalizeRaceIds } from '../data/FactionIds.js'; // [FN1] old letters in stored plans / calls
 
 const KINDS = ['mech', 'crew', 'vehicle', 'structure'];
 const DIGITS = /\d+(\.\d+)?/g;
@@ -97,7 +96,6 @@ const doneKeys = async () => new Set(((await withStore('readonly', (s) => s.getA
 function loadPlan() {
   let plan = null;
   try { plan = JSON.parse(localStorage.getItem(TOUR.planKey) ?? 'null'); } catch { return null; }
-  for (const job of plan?.jobs ?? []) job.races = normalizeRaceIds(job.races); // [FN1] plan stored before the planet ids
   return plan;
 }
 function savePlan(plan) {
@@ -142,7 +140,7 @@ function lineupsFor(races, p, { mirror = false, swap = false } = {}) {
   }
   if (!Array.isArray(mode)) throw new Error(`[tour] races: 'allPairs' | 'rotate' | [[race, …], …]`);
   return mode.map((l) => {
-    const list = fill([].concat(l).map(normalizeRaceId), p); // [FN1] an old letter still names its faction
+    const list = fill([].concat(l), p);
     for (const r of list) if (!keys.includes(r)) throw new Error(`[tour] unknown race '${r}' (${keys.join(', ')})`);
     return list;
   });
@@ -757,7 +755,11 @@ function builtTable(results) {
   for (const [k, list] of groupTeams(results)) {
     const cells = KINDS.map((kind) => {
       const bag = new Map();
-      for (const { t } of list) for (const [id, n] of Object.entries(t.built?.[kind] ?? {})) bag.set(id, (bag.get(id) ?? 0) + n);
+      for (const { t } of list) {
+        for (const [id, n] of Object.entries(t.built?.[kind] ?? {})) {
+          bag.set(id, (bag.get(id) ?? 0) + n);
+        }
+      }
       return [...bag.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOUR.topTypes).map(([id, n]) => `${id} ${fmt(n / list.length, 1)}`).join('<br>') || '-';
     });
     lines.push(row([k, ...cells]));

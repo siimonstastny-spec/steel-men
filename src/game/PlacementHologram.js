@@ -3,10 +3,9 @@
 // Visual only (time comes from the render clock, never from the simulation). Used by PlacementGhost (Construction.js)
 // and the wall / turret previews (Walls.js).
 import * as THREE from 'three';
-import { loadModel } from '../core/AssetLoader.js';
 import { getRenderClock } from '../core/Graphics.js';
 import { PLACEMENT, TEAMS } from '../config.js';
-import { structureScale, placeConceptGlb } from '../units/Structure.js';
+import { structureScale } from '../units/Structure.js';
 import { useProceduralModel, createProceduralStructure, loadBuildingStyles } from '../procedural/registry.js';
 import { prepareGlbStructure } from '../units/glb/GlbModels.js'; // [glb-deploy] approved GLB buildings
 
@@ -131,21 +130,21 @@ export class PlacementHologram {
 }
 
 /**
- * Source of preview models of one building id: the procedural model when it has one (a new one per piece, laid out like
- * Structure.#attachModel), else the GLB (the loaded copy first, then clones – geometries are shared with the asset cache).
- * Never batches. `release(model)` frees a piece: procedural → its dispose(), GLB → just removed from its parent.
+ * Source of preview models of one building id: the approved GLB, else the procedural model (a new one per piece, laid out
+ * like Structure.#attachModel). Never batches. `release(model)` frees a piece: procedural → its dispose(), GLB → just
+ * removed from its parent.
+ * [OL4-W1] no concept-GLB fallback any more; `proc` stays true (every preview is an own model).
  * @returns {Promise<{ proc: boolean, create(): THREE.Object3D, release(model): void }>}
  */
-export async function createPreviewSource({ id, race, team, stats, fp }) {
+export async function createPreviewSource({ id, race, team, stats }) {
   // [glb-deploy] the approved GLB first (a new instance per piece, the same footprint-matched scale as in the game;
   // apply() hides its emblem and glow meshes like the procedural extras, its LOD1 / LOD2 meshes stay off)
   const glbFactory = await prepareGlbStructure(id, stats, race);
-  const proc = !!glbFactory || useProceduralModel(id);
-  if (proc && !glbFactory) await loadBuildingStyles();
-  const glb = proc ? null : await loadModel(stats.model);
+  if (!glbFactory && !useProceduralModel(id)) throw new Error(`[PlacementHologram] ${id}: no model (GLB or procedural)`);
+  if (!glbFactory) await loadBuildingStyles();
   const scale = structureScale(stats);
   return {
-    proc,
+    proc: true,
     create() {
       let model;
       if (glbFactory) {
@@ -153,12 +152,10 @@ export async function createPreviewSource({ id, race, team, stats, fp }) {
         model.scale.setScalar(glbFactory.scale);   // built around the footprint centre (no offset)
         return model;
       }
-      if (proc) model = createProceduralStructure(id, race, TEAMS[team].color);
-      else model = glb.clone(true); // every piece is a clone of the untouched template (no preview state on it)
+      model = createProceduralStructure(id, race, TEAMS[team].color);
       model.scale.setScalar(scale);
-      const c = proc ? model.glbCentre : null;
-      if (proc) model.position.set(c ? -c.x * scale : 0, 0, c ? -c.z * scale : 0);
-      else placeConceptGlb(model, fp);
+      const c = model.glbCentre;
+      model.position.set(c ? -c.x * scale : 0, 0, c ? -c.z * scale : 0);
       return model;
     },
     release(model) {

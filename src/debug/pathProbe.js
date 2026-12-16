@@ -188,7 +188,7 @@ function polyLength(points) {
 }
 
 function truckRadius() {
-  try { return getStats()?.vehicles?.hoverTruck?.simBody?.radius ?? FALLBACK_RADIUS; } catch { return FALLBACK_RADIUS; }
+  try { return getStats()?.vehicles?.truckBuilder?.simBody?.radius ?? FALLBACK_RADIUS; } catch { return FALLBACK_RADIUS; }
 }
 
 function builderRange() {

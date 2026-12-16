@@ -18,9 +18,9 @@
       "textKey": "tutorial.m02.quarters",
       "explainKey": "tutorial.m02.quarters.explain",
       "waitTextKey": "tutorial.m02.quarters.wait",
-      "wait": { "type": "structures", "of": ["crewQuarters"], "complete": false },
-      "done": { "type": "structures", "of": ["crewQuarters"] },
-      "highlight": { "ui": ["crewQuarters"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "wait": { "type": "structures", "of": ["quartersCrew"], "complete": false },
+      "done": { "type": "structures", "of": ["quartersCrew"] },
+      "highlight": { "ui": ["quartersCrew"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t1", "speaker": "engineer", "seconds": 4.5 }
     },
     {
@@ -28,9 +28,9 @@
       "textKey": "tutorial.m02.partFactory",
       "explainKey": "tutorial.m02.partFactory.explain",
       "waitTextKey": "tutorial.m02.partFactory.wait",
-      "wait": { "type": "structures", "of": ["robotPartFactory"], "complete": false },
-      "done": { "type": "structures", "of": ["robotPartFactory"] },
-      "highlight": { "ui": ["robotPartFactory"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "wait": { "type": "structures", "of": ["factoryRobot"], "complete": false },
+      "done": { "type": "structures", "of": ["factoryRobot"] },
+      "highlight": { "ui": ["factoryRobot"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t2", "speaker": "engineer", "seconds": 4.9 }
     },
     {
@@ -38,9 +38,9 @@
       "textKey": "tutorial.m02.bay",
       "explainKey": "tutorial.m02.bay.explain",
       "waitTextKey": "tutorial.m02.bay.wait",
-      "wait": { "type": "structures", "of": ["robotAssemblyBay"], "complete": false },
-      "done": { "type": "structures", "of": ["robotAssemblyBay"] },
-      "highlight": { "ui": ["robotAssemblyBay"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "wait": { "type": "structures", "of": ["bayRobot"], "complete": false },
+      "done": { "type": "structures", "of": ["bayRobot"] },
+      "highlight": { "ui": ["bayRobot"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t3", "speaker": "engineer", "seconds": 3.2 }
     },
     {
@@ -50,14 +50,14 @@
       "done": { "any": [ { "all": [ { "type": "command", "types": ["queuePart"], "match": { "slot": "legs" } },
                                     { "type": "command", "types": ["queuePart"], "match": { "slot": "torso" } } ] },
                          { "type": "command", "types": ["queueMech"] } ] },
-      "highlight": { "ui": ["slot:legs", "slot:torso", "part:legs:Basic", "part:torso:Basic"], "units": { "of": ["robotPartFactory"] }, "unitsUnless": { "type": "selected", "of": ["robotPartFactory"] } }
+      "highlight": { "ui": ["slot:legs", "slot:torso", "part:legs:Basic", "part:torso:Basic"], "units": { "of": ["factoryRobot"] }, "unitsUnless": { "type": "selected", "of": ["factoryRobot"] } }
     },
     {
       "id": "crew",
       "textKey": "tutorial.m02.crew",
       "impliedByLater": true,
       "done": { "any": [ { "type": "command", "types": ["queueUnit"], "kind": "crew" }, { "type": "command", "types": ["queueMech"] } ] },
-      "highlight": { "ui": ["crew"], "units": { "of": ["crewQuarters"] }, "unitsUnless": { "type": "selected", "of": ["crewQuarters"] } }
+      "highlight": { "ui": ["crew"], "units": { "of": ["quartersCrew"] }, "unitsUnless": { "type": "selected", "of": ["quartersCrew"] } }
     },
     {
       "id": "crewBay",
@@ -71,7 +71,7 @@
       "id": "assemble",
       "textKey": "tutorial.m02.assemble",
       "done": { "any": [ { "type": "command", "types": ["queueMech"] }, { "type": "units", "kind": "mech", "atLeast": 1 } ] },
-      "highlight": { "ui": ["slot:legs", "slot:torso", "part:legs:Basic", "part:torso:Basic", "btn:assemble"], "units": { "of": ["robotAssemblyBay"] }, "unitsUnless": { "type": "selected", "of": ["robotAssemblyBay"] } }
+      "highlight": { "ui": ["slot:legs", "slot:torso", "part:legs:Basic", "part:torso:Basic", "btn:assemble"], "units": { "of": ["bayRobot"] }, "unitsUnless": { "type": "selected", "of": ["bayRobot"] } }
     },
     {
       "id": "firstMech",

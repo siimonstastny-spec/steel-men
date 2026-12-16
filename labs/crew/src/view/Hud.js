@@ -12,6 +12,7 @@ import { HudCombat } from './HudCombat.js';
 import { CockpitInstruments } from './CockpitInstruments.js';
 import { HudDefense } from './HudDefense.js';   // [C25] Defense mode (wave, building, boss, respawn, blocked, monster lock)
 import { HudReinforce } from './HudReinforce.js';   // [C67] team deathmatch reinforcements
+import { HudSteelfront } from './HudSteelfront.js';   // [C123] Steelfront: main buildings, lanes, money, respawn
 import { HudMission } from './HudMission.js';   // [C92] campaign mission: objective, arrow, notices, subtitles
 import { hudWeaponName } from './weaponLabel.js';
 import { MAP_WATER_WARNING } from '../config.js';   // [C106] deep-water alert
@@ -26,6 +27,7 @@ import { effectScale } from '../core/Graphics.js';
 import { createHudFit, createHudFitInput, fitAuxBox, fitHud } from './cockpit/hudFit.js';   // [C46] HUD size by the view, overlaps
 import { AUX_KIND, AUX_SLOTS, auxWeaponOf } from '../sim/auxWeapons.js';   // [C85 QA fix] slot rows under the crosshair
 import { activeOf } from '../sim/activeAbilities.js';   // [C86] ability rows under the crosshair
+import { deepRadiusAt } from '../sim/barriers.js';      // [C134] the island's irregular deep edge (deep-water warning)
 import { HudAlerts } from './HudAlerts.js';   // [C59] alert strips, status marks, round-end banner (the Announcer feeds them)
 import { weaponLostKey } from './armState.js';   // [C60 QA] a dead arm: broken (Defense) / destroyed
 
@@ -125,7 +127,9 @@ export class Hud {
     // [C25] Defense: its own panel; no enemy mechs to count (the row is hidden), kills = monster kills
     this.defense = sim.defense ? new HudDefense(root, cross, t, sim, cfg, DEFENSE_HUD) : null;
     if (this.defense) this.statTargets.parentElement.style.display = 'none';
-    this.reinforce = sim.reinforce ? new HudReinforce(root, t, sim) : null;   // [C67]
+    // [C67]; [C123] Steelfront has unlimited reinforcements: its own HUD (core HP, lanes, money, respawn countdown) instead
+    this.reinforce = sim.reinforce && !sim.steelfront ? new HudReinforce(root, t, sim) : null;
+    this.steelfront = sim.steelfront ? new HudSteelfront(root, t, sim) : null;
     this.mission = sim.campaign ? new HudMission(root, t, sim) : null;   // [C92] (Arena feeds its notices)
 
     // [C46] HUD size by the view + fit of the panels / glass sides (hudFit.js): resize(), setHudLevel(), setLook()
@@ -352,6 +356,7 @@ export class Hud {
     this.combat?.reset();
     this.defense?.reset();   // [C25]
     this.reinforce?.reset(); // [C67]
+    this.steelfront?.reset();   // [C123]
     this.mission?.reset();   // [C92]
     this.alerts?.reset();    // [C59]
   }
@@ -447,6 +452,7 @@ export class Hud {
     this.combat.onEvent(e);
     this.defense?.onEvent(e);
     this.reinforce?.onEvent(e);   // [C67]
+    this.steelfront?.onEvent(e);   // [C123]
   }
 
   /**
@@ -537,6 +543,7 @@ export class Hud {
     // [v48 QA fix] a Defense slot box was shown / hidden / placed again: the slot rows keep clear of it (no refit)
     if (this.defense && this.defense.slotUsed.seq !== this.auxSlotSeq) this.placeAux(false);
     this.reinforce?.update();   // [C67]
+    this.steelfront?.update(dt);   // [C123]
     this.mission?.update(dt, aim.torsoYaw);   // [C92]
     this.alerts.update(dt);   // [C59]
     this.#deepWaterWarning(p);   // [C106]
@@ -575,7 +582,7 @@ export class Hud {
   #deepWaterWarning(p) {
     const w = this.sim.world.arena.water;
     if (!w || w.warnWidth <= 0 || !p.alive) return;
-    const lim = w.deepRadius - this.sim.rules.mech.radius - w.warnWidth;
+    const lim = deepRadiusAt(w, p.x, p.z) - this.sim.rules.mech.radius - w.warnWidth;   // [C134] the irregular edge
     if (p.x * p.x + p.z * p.z >= lim * lim) this.alerts.show(MAP_WATER_WARNING.alertId, MAP_WATER_WARNING.alertClass, false);
   }
 
@@ -614,6 +621,7 @@ export class Hud {
     this.alerts.dispose();     // [C59]
     this.defense?.dispose();   // [C25] (its elements live in this root / the crosshair)
     this.reinforce?.dispose(); // [C67]
+    this.steelfront?.dispose();   // [C123]
     this.mission?.dispose();   // [C92]
     this.glass?.dispose();     // [C32]
     this.glass = null;

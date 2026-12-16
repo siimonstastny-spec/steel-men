@@ -1,8 +1,8 @@
 // Steel Men – [AN1-F7] MechRig library: rig nodes + clips (models/animbase/MechRig.glb, MechClips.glb) + data/anim.json.
 // Visual only: the simulation reads nothing from here. Loaded once for the whole game (shared, never cloned per mech).
-// Rig side L = +X = robot's left = game slot rightArm (blender/anim/v2/notes/rig.md "Strany").
+// Rig side L = +X = robot's left = game slot leftArm ([OL1-W3] ARMS.sides, blender/anim/v2/notes/rig.md "Strany").
 import { loadGltf } from '../../core/AssetLoader.js';
-import { ANIM_V2 } from '../../config.js';
+import { ANIM_V2, ARMS } from '../../config.js';
 
 let libraryPromise = null;
 let library = null;
@@ -52,10 +52,10 @@ export function collectNodes(scene) {
   return nodes;
 }
 
-/** Rig side suffix ('L' / 'R') of a game arm slot ('rightArm' → 'L'). */
-export function rigSideOfSlot(slot) { return ANIM_V2.sideOfSlot[slot]; }
+/** Rig side suffix ('L' / 'R') of a game arm slot ('leftArm' → 'L', [OL1-W3] ARMS.sides). */
+export function rigSideOfSlot(slot) { return ARMS.sides[slot]?.rig; }
 
-/** Clip name for a game arm slot: sideClipName('aim_forearm', 'rightArm') → 'aim_forearm_L'. */
+/** Clip name for a game arm slot: sideClipName('aim_forearm', 'leftArm') → 'aim_forearm_L'. */
 export function sideClipName(base, slot) { return `${base}_${rigSideOfSlot(slot)}`; }
 
 /** Clip meta from anim.json (duration, layer, class, feet, sections …) or null. */

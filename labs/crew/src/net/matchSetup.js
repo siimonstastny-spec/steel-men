@@ -49,8 +49,14 @@ import { cleanCosmeticsShape } from '../cosmetics/shape.js';   // [C18] cosmetic
 import { repairCosmetics } from '../cosmetics/loadout.js';
 import { PILOT_LIMITS } from '../config/pilots.js';                // [C16] pilot skills in the lobby
 import { cleanPortraitId } from '../portraits/shape.js';           // [C87] pilot portrait id (looks only)
+import { cleanPaintId } from '../cosmetics/paints.js';             // [C136] mech paint id (looks only)
 import { PROGRESSION_LIMITS } from '../config/progression.js';
 import { validateSkills } from '../progression/skills.js';
+import { STEELFRONT_SETUP } from '../config/steelfront.js';   // [C123] start kit mech ids (re-export in src/config.js: coordinator)
+import { SF_TEAMS } from '../sim/steelfrontWorld.js';
+import { LOADOUT_IDS } from '../config/loadout.js';                 // [C126] the bash weapon of a shield arm
+import { partsFor, tierFor } from '../loadout/catalog.js';         // [C126] the assembly's offer per faction
+import { SHOP_SECTIONS } from '../sim/steelfrontShop.js';          // [C126]
 
 /**
  * [C16] Pilot from the network (presence / start payload): { name, level, skills } or null (not an object). name = security.js
@@ -74,13 +80,17 @@ export function cleanNetPilot(v) {
   // [C87] + portrait id only when valid (no key = none / bad shape: a silhouette); looks only - acceptPilot drops it, so it never
   // reaches the balance
   const portrait = cleanPortraitId(v.portrait);
-  return { name: cleanName(v.name), level: cleanInt(v.level, 1, PROGRESSION_LIMITS.maxLevelCap, 1), skills, ...(portrait ? { portrait } : {}) };
+  const paint = cleanPaintId(v.paint);   // [C136] + mech paint id in shape (unknown to the palette = its default when drawn)
+  return { name: cleanName(v.name), level: cleanInt(v.level, 1, PROGRESSION_LIMITS.maxLevelCap, 1), skills, ...(portrait ? { portrait } : {}),
+    ...(paint ? { paint } : {}) };
 }
 
-/** [C87] An accepted pilot + the portrait id of its raw (presence) pilot when valid (no key without one); null stays null */
+/** [C87] An accepted pilot + the portrait id of its raw (presence) pilot when valid (no key without one); null stays null.
+ *  [C136] + the paint id the same way (looks only, like the portrait: acceptPilot drops it, the balance never sees it) */
 function withPortrait(pilot, raw) {
   const portrait = pilot ? cleanPortraitId(raw?.portrait) : '';
-  return portrait ? { ...pilot, portrait } : pilot;
+  const paint = pilot ? cleanPaintId(raw?.paint) : null;
+  return portrait || paint ? { ...pilot, ...(portrait ? { portrait } : {}), ...(paint ? { paint } : {}) } : pilot;
 }
 
 /** [C16] A network pilot checked against the progression data: level capped at maxLevel, invalid points dropped; null = none */
@@ -227,6 +237,129 @@ export function loadoutBalance(balance, catalog, loadouts, pilots = null, progre
     choiceSrc: choiceSrc.map((src, i) => src.filter((_, k) => patch.mechs[choiceIds[i][k]])),
   };
 }
+
+/** [C123] Balance mech id of Steelfront team t's start kit */
+export const steelfrontKitId = (t) => `${STEELFRONT_SETUP.kitMechPrefix}${t}`;
+
+/**
+ * [C123] Steelfront start kit: every mech of team t (humans and bots) plays the same basic loadout - data/steelfront.json
+ * startKit.default with the slots of startKit.byFaction[faction] over it, with the team's faction (factions[t] ?? factions.default[t]) - built from
+ * the catalog into the balance as steelfrontKitId(t). `balance` must carry balance.steelfront (the mode's data, joined by the
+ * caller). Same balance + catalog + factions = the same result on every peer (the data fingerprint covers it).
+ * No catalog / no kit / a kit the catalog refuses = that team keeps the mode's default mech (teamMechs[t] null).
+ * @returns {{ balance: object, teamMechs: (string|null)[] }}  teamMechs = resolveMatch options.teamMechs
+ */
+export function steelfrontKit(balance, catalog, factions = null) {
+  const sf = balance?.steelfront;
+  const teamMechs = new Array(SF_TEAMS).fill(null);
+  if (!catalog || !plainObject(sf?.startKit)) return { balance, teamMechs };
+  const entries = [];
+  for (let t = 0; t < SF_TEAMS; t++) {
+    const raw = steelfrontKitLoadout(sf, t, factions);
+    const l = raw ? acceptLoadout(catalog, raw) : null;
+    if (l) entries.push({ id: steelfrontKitId(t), loadout: l });
+  }
+  if (entries.length === 0) return { balance, teamMechs };
+  const { patch } = buildBalancePatch(catalog, entries);
+  for (let t = 0; t < SF_TEAMS; t++) if (patch.mechs[steelfrontKitId(t)]) teamMechs[t] = steelfrontKitId(t);
+  // [C126] the assembly's offer as plain data (balance.steelfront.shop.items / .catalog, src/sim/steelfrontShop.js): part
+  // of the balance, so the data fingerprint covers it on host and clients; every weapon a shop part can bring joins the
+  // balance weapons (the simulation prepares and caps them with the world's weapons, never later)
+  const shop = steelfrontShopData(sf, catalog, factions);
+  if (shop) {
+    Object.assign(patch.weapons, shop.weapons);
+    const merged = mergeBalancePatch(balance, patch);
+    return { balance: { ...merged, steelfront: { ...sf, shop: shop.shop } }, teamMechs };
+  }
+  return { balance: mergeBalancePatch(balance, patch), teamMechs };
+}
+
+/** [C126] Faction of Steelfront team t (match factions, else data/steelfront.json factions.default) */
+export function steelfrontFaction(sf, t, factions = null) {
+  const defaults = Array.isArray(sf?.factions?.default) ? sf.factions.default : [];
+  const f = (Array.isArray(factions) ? factions[t] : null) ?? defaults[t];
+  return typeof f === 'string' ? f : null;
+}
+
+/**
+ * [C126] The assembly's offer of a Steelfront match (pure; the same on every peer): for the factions of both teams the parts of
+ * the workshop catalog they can mount, with slot section, tier (tierFor; basic = 0) and price (catalog price x
+ * shop.priceScale x shop.tierFactor[tier], rounded to shop.priceRound, at least shop.tierMin[tier]; basic = 0), sorted by section (legs, torso, arm), tier, price, id - the item
+ * index travels on the wire. `catalog` of the result = the plain-data part of the workshop catalog that convert.js
+ * loadoutToMech needs (config, baseMech, rules, factions, the offered parts and their weapons): the simulation builds a
+ * bought loadout's mech from it exactly as the hangar does. weapons = every weapon those parts bring (balance.weapons
+ * entries). null = no catalog / no shop section.
+ * @returns {{ shop: object, weapons: object } | null}
+ */
+export function steelfrontShopData(sf, catalog, factions = null) {
+  const S = sf?.shop;
+  if (!catalog || !plainObject(S)) return null;
+  const scale = typeof S.priceScale === 'number' && S.priceScale > 0 ? S.priceScale : 1;
+  const step = typeof S.priceRound === 'number' && S.priceRound > 0 ? S.priceRound : 1;
+  const basic = new Set(Array.isArray(S.basic) ? S.basic : []);
+  // [C126 round 2] price by tier: catalog price x priceScale x tierFactor[tier], at least tierMin[tier] (data shop._tierPrice)
+  const tierNum = (map, tier, fallback) => {
+    const v = plainObject(map) ? map[String(tier)] : undefined;
+    return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
+  };
+  const priceOf = (p, tier) => Math.max(Math.round((p.price * scale * tierNum(S.tierFactor, tier, 1)) / step) * step,
+    tierNum(S.tierMin, tier, 0));
+  const items = {};
+  const kits = {};
+  const parts = {};
+  const weapons = {};
+  const addWeapon = (id) => { if (typeof id === 'string' && catalog.weapons[id]) weapons[id] = catalog.weapons[id]; };
+  addWeapon(LOADOUT_IDS.bashWeapon);
+  for (let t = 0; t < SF_TEAMS; t++) {
+    const f = steelfrontFaction(sf, t, factions);
+    if (!f || items[f] || !Object.hasOwn(catalog.factions, f)) continue;
+    const list = [];
+    for (const section of SHOP_SECTIONS) {
+      for (const p of partsFor(catalog, f, section)) {
+        const free = basic.has(p.id);
+        const tier = free ? 0 : tierFor(p, f);
+        list.push({ id: p.id, section, tier, price: free ? 0 : priceOf(p, tier) });
+        parts[p.id] = p;
+        addWeapon(p.weapon?.id);
+        addWeapon(p.auxWeapon?.id);
+      }
+    }
+    list.sort((a, b) => SHOP_SECTIONS.indexOf(a.section) - SHOP_SECTIONS.indexOf(b.section) || a.tier - b.tier
+      || a.price - b.price || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    items[f] = list;
+    // the team's start kit by slot (every item of it must be in the offer: the simulation starts each mech's loadout there)
+    const k = steelfrontKitLoadout(sf, t, factions);
+    if (k) kits[f] = { legs: k.legs, torso: k.torso, armL: k.armL, armR: k.armR };
+  }
+  if (Object.keys(items).length === 0) return null;
+  // plain JSON copies: the fingerprint / network see data, never the catalog objects themselves
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+  return {
+    shop: { ...copy(S), items, kits, catalog: copy({ config: catalog.config, baseMech: catalog.baseMech, rules: catalog.rules,
+      factions: catalog.factions, parts, weapons }) },
+    weapons,
+  };
+}
+
+/**
+ * [C123 round 2] The raw start kit loadout of team t ({ faction, legs, torso, armL, armR }, not checked against the catalog;
+ * null = no kit): startKit.default with startKit.byFaction[faction] over it, faction = factions[t] ?? factions.default[t].
+ * steelfrontKit builds the balance mechs from it; the arena shows its part names (cockpit diagnostics).
+ */
+export function steelfrontKitLoadout(sf, t, factions = null) {
+  if (!plainObject(sf?.startKit)) return null;
+  const defaults = Array.isArray(sf.factions?.default) ? sf.factions.default : [];
+  const faction = (Array.isArray(factions) ? factions[t] : null) ?? defaults[t];
+  const by = sf.startKit.byFaction;
+  const over = typeof faction === 'string' && plainObject(by) && Object.hasOwn(by, faction) && plainObject(by[faction]) ? by[faction] : null;
+  const base = plainObject(sf.startKit.default) ? sf.startKit.default : null;
+  if (!base && !over) return null;
+  const kit = { ...(base ?? {}), ...(over ?? {}) };
+  return { faction, legs: kit.legs, torso: kit.torso, armL: kit.armL, armR: kit.armR };
+}
+
+/** [C123] Start kit ids a Steelfront balance carries (after steelfrontKit; null = the mode's default mech) */
+const kitTeamMechs = (balance) => Array.from({ length: SF_TEAMS }, (_, t) => (balance.mechs?.[steelfrontKitId(t)] ? steelfrontKitId(t) : null));
 
 /**
  * [C16] Humans with a pilot bonus but without an accepted loadout play the mode's default mech: a copy of it under netMechId(i)
@@ -489,18 +622,21 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
     return { ok: false, error: SETUP_ERROR.needPlayers };
   }
   if (!list && teamTarget(lobby) > maxTeamSize(balance, lobby.mode, arenaData)) return { ok: false, error: SETUP_ERROR.teamSize };
-  const raw = order.map((slot) => (peerOf(slot) && loadoutOf ? acceptLoadout(catalog, loadoutOf(peerOf(slot))) : null));
+  // [C123] Steelfront: everybody starts on the team's start kit - no own loadouts, saved loadouts or pilot bonuses
+  const sf = lim.steelfront === true;
+  const kit = sf ? steelfrontKit(balance, catalog) : null;
+  const raw = order.map((slot) => (!sf && peerOf(slot) && loadoutOf ? acceptLoadout(catalog, loadoutOf(peerOf(slot))) : null));
   // [C16] pilots of the humans (bots none); their bonuses only with the lobby option on. Without progression data the host
   // cannot check them: no pilots at all and pilotBonus false in the payload (else a client with data would build bonuses the
   // host did not = a fingerprint mismatch, and unchecked skills could blow up the payload)
   const pilots = order.map((slot) => (peerOf(slot) && pilotOf && progression ? acceptPilot(progression, pilotOf(peerOf(slot))) : null));
-  const pilotBonus = pilotBonusOn(lobby) && !!progression;
+  const pilotBonus = pilotBonusOn(lobby) && !!progression && !sf;
   const bonusPilots = pilotBonus ? pilots : null;
   // [C67] team deathmatch: every human's saved loadouts (checked like the active one; bots none, they pick in the sim)
   const tdm = lim.tdm;
-  const rawChoices = order.map((slot) => (tdm && peerOf(slot) && loadoutsOf && catalog
+  const rawChoices = order.map((slot) => (tdm && !sf && peerOf(slot) && loadoutsOf && catalog
     ? cleanNetLoadouts(loadoutsOf(peerOf(slot))).map((l) => acceptLoadout(catalog, l)).filter(Boolean) : []));
-  const lbLoadouts = loadoutBalance(balance, catalog, raw, bonusPilots, progression, rawChoices);
+  const lbLoadouts = loadoutBalance(kit ? kit.balance : balance, catalog, raw, bonusPilots, progression, rawChoices);
   const tdmOf = (ids) => (tdm ? { bots: order.map((slot) => !peerOf(slot)), choiceIds: ids } : null);
   // [C29a] the round's map: must be one of the mode's (resolveMatch falls back to the default for any other)
   const arenaId = typeof arena === 'string' && arena !== RANDOM_ARENA ? arena
@@ -510,6 +646,7 @@ export function planMatch(balance, arenaData, lobby, hostId, { catalog = null, l
       order.map((slot) => !!peerOf(slot)));   // [C74] players' mechs (crystals)
     if (arenaId) options.arena = arenaId;
     Object.assign(options, defenseOptionsOf(lobby));   // [C74 / C78] Defense building, death wipe, respawn between waves
+    if (kit) options.teamMechs = kit.teamMechs;        // [C123] Steelfront start kit per team
     return resolveMatch(b, lobby.mode, options);
   };
   const lb = withDefaultPilotMechs(lbLoadouts, bonusPilots, progression, resolveWith);   // [C16] default mech + pilot bonus
@@ -550,6 +687,8 @@ function matchFits(match, format, count) {
  * different patch = the fingerprint check fails (instead of simulating different mechs). Without progression = no bonuses.
  */
 export function startBalance(balance, catalog, start, progression = null) {
+  // [C123] Steelfront: the start kit only (planMatch builds no loadouts, saved loadouts or pilot bonuses there)
+  if (modeLimits(balance, start.mode)?.steelfront) return steelfrontKit(balance, catalog).balance;
   const pilots = pilotBonusOn(start) ? start.mechs.map((m) => m.pilot ?? null) : null;   // [C16] pilots
   const lb = loadoutBalance(balance, catalog, start.mechs.map((m) => m.loadout), pilots, progression,
     start.mechs.map((m) => m.loadouts ?? null));   // [C67] saved loadouts (team deathmatch)
@@ -585,7 +724,8 @@ export function matchFromStart(balance, start) {
   const mechIds = start.mechs.map((m, i) => (balance.mechs?.[netMechId(i)] ? netMechId(i) : null));
   const match = resolveMatch(balance, start.mode, {
     ...matchOptions(start.mechs.map((m) => m.slot), start.difficulty, mechIds, start.format,
-      startTdm(balance, start, startChoiceIds(balance, start)), start.mechs.map((m) => m.bot !== true)), arena: start.arena, ...defenseOptionsOf(start) });   // [C67]; [C78] Defense options
+      startTdm(balance, start, startChoiceIds(balance, start)), start.mechs.map((m) => m.bot !== true)), arena: start.arena, ...defenseOptionsOf(start),
+    teamMechs: kitTeamMechs(balance) });   // [C67]; [C78] Defense options; [C123] Steelfront start kit (other modes ignore it)
   return matchFits(match, start.format, start.mechs.length) && match.arena === start.arena ? match : null;
 }
 

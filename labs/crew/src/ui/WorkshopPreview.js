@@ -17,6 +17,18 @@ import { ModelLibrary } from '../view/assets/ModelLibrary.js';
 import { mechModelKey } from '../view/assets/mechModelKey.js';   // [C62] V2 parts of the loadout
 import { CosmeticLibrary } from '../cosmetics/CosmeticLibrary.js';   // [C18]
 import { sameCosmetics } from '../cosmetics/shape.js';
+import { getPaint, onPaintChange } from '../core/Profile.js';   // [C136] the active pilot's mech paint
+import { loadPaintPalette, paintColor, paintPaletteNow } from '../cosmetics/paints.js';
+
+/** [C136] setModel colour "the active pilot's paint" (user 2026-12-16: hangar / workshop previews in the chosen colour): follows
+ *  a paint change and the palette's late load */
+export const PREVIEW_OWN_PAINT = 'ownPaint';
+
+/** [C136] The active pilot's paint as a colour (MECH_PREVIEW.teamColor until data/paints.json is loaded) */
+export function ownPaintColor() {
+  const pal = paintPaletteNow();
+  return pal ? paintColor(pal, getPaint()) : MECH_PREVIEW.teamColor;
+}
 
 const DEG = Math.PI / 180;
 const FULL_TURN = Math.PI * 2;
@@ -30,6 +42,8 @@ export class WorkshopPreview {
     this.mech = null;
     this.type = null;
     this.color = MECH_PREVIEW.teamColor;
+    this.ownPaint = false;   // [C136] the colour is the active pilot's paint (PREVIEW_OWN_PAINT)
+    this.offPaint = null;
     this.wantedType = null;
     this.yaw = MECH_PREVIEW.yawStartDeg * DEG;
     this.running = false;
@@ -120,6 +134,12 @@ export class WorkshopPreview {
    */
   setModel(typeId, color = this.color, parts = null) {
     if (!this.ok || this.disposed) return;
+    // [C136] PREVIEW_OWN_PAINT = the active pilot's paint, re-painted on a change / once the palette is loaded
+    this.ownPaint = color === PREVIEW_OWN_PAINT;
+    if (this.ownPaint) {
+      color = ownPaintColor();
+      this.#followPaint();
+    }
     typeId = parts ? mechModelKey(typeId, parts) : typeId;
     this.color = color;
     if (this.type === typeId && this.mech) { this.mech.setTeamColor(color); return; }
@@ -133,6 +153,18 @@ export class WorkshopPreview {
       this.#applyCosmetics();   // [C18]
       this.#placeCamera();
     });
+  }
+
+  /** [C136] Subscribes once: a paint change / the palette's load re-paints the mech while it shows the own paint */
+  #followPaint() {
+    if (this.offPaint) return;
+    const repaint = () => {
+      if (this.disposed || !this.ownPaint) return;
+      this.color = ownPaintColor();
+      this.mech?.setTeamColor(this.color);
+    };
+    this.offPaint = onPaintChange(repaint);
+    if (!paintPaletteNow()) loadPaintPalette().then(repaint);
   }
 
   /** Camera and target from the mech height; [C18] blended towards the focused slot by `focus` (smoothstep) */
@@ -189,6 +221,8 @@ export class WorkshopPreview {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.offPaint?.();   // [C136]
+    this.offPaint = null;
     this.stop();
     if (!this.ok) return;
     this.canvas.removeEventListener('pointerdown', this.onDown);

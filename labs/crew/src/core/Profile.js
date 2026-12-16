@@ -3,16 +3,19 @@
 // with its own progress (credits, parts, saved loadouts, Defense record); [C18] cosmetics owned by the device (shared by the
 // pilots); [C33] achievements owned by the device; [C87] each pilot's portrait (pilot.portrait; cosmetic portraits owned in
 // profile.cosmetics.owned like the mech cosmetics). Cut down from the RTS Profile.js.
+// [C136] pilot.paint = the pilot's mech paint (data/paints.json id; co-op / Practice / free for all / own mech in the
+// campaign), see the paint section; the first C136 version kept it per device (profile.paint: migrated to every pilot).
 // Storage may be blocked or hold garbage: everything falls back to defaults, nothing throws.
 // [C90] Profile version 2 (PROFILE.version): the old missions and the player tier are gone. A version 1 profile / transfer code
 // still loads: progress.missions / progress.tier are dropped by cleanProgress (owned parts stay), unlocks of the removed mission
 // achievements by cleanAchievementsState; the transfer check ignores exactly these (legacyAligned).
 // [C91] profile.campaign = the mercenary's save (device-owned like the cosmetics, outside the pilot slots: a pilot reset keeps it;
 // travels in the transfer code); its earned portraits (campaign.rewards) count as owned portraits.
-// [FN1] Profile version 3: faction ids are planet ids (earth, mars, venus, mercury) instead of the old letters X / Y / Z / W.
-// An older profile, transfer code or backup still loads: every stored faction goes through normalizeFactionId
-// (src/core/FactionIds.js) in the cleaners (pilot, progress, saved loadouts); the transfer check compares against the
-// converted copy (legacyFactionsAligned), so an old code is not "changed" by the conversion alone.
+// [FN1] Profile version 3: faction ids are planet ids (earth, mars, venus, mercury). [C133] (RTS FN3b, user: old profiles are not
+// converted) the old one-letter faction keys are no longer converted: such a value is an unknown faction like any other.
+// User 2026-12-16: an old profile with an unknown or old faction gets NO faction (no default faction): its pilot is dropped,
+// an old progress (C6) without a known faction makes no pilot, so the player picks name and faction on New pilot as with a new
+// profile; a saved loadout slot of such a faction is cleared, a transfer code with it is refused as changed.
 import { PROFILE, PROFILE_TRANSFER, SETTINGS_DEFAULTS, GRAPHICS, CONTROLS_DEFAULTS, CONTROLS_RANGES, GYRO_MODES, GYRO_TARGETS, LEGS_MODES, AIM_ASSIST_LEVELS, HUD_LEVELS, AUDIO_RANGE, ARENA_MENU,
   CONTROLS_SETTINGS_VERSION, CONTROLS_MIGRATIONS, CROSSHAIRS, CROSSHAIR_COLORS, ANNOUNCER_VOICES } from '../config.js';   // [C38] [C59] voices
 import { LOADOUT_SLOTS, PROGRESS_DEFAULTS, PROGRESS_LIMITS } from '../config/loadout.js';   // [C6] player progress (until config.js re-exports it)
@@ -24,7 +27,8 @@ import { PORTRAIT_ERROR } from '../config/portraits.js';                        
 import { validPortraitId } from '../portraits/shape.js';                                   // [C87] portrait id shape
 import { CAMPAIGN_SAVE } from '../config.js';                                              // [C91] mercenary campaign
 import { cleanCampaignState } from '../campaign/save.js';                                  // [C91] shape of profile.campaign
-import { normalizeFactionId } from './FactionIds.js';                                      // [FN1] old faction letters -> planet ids
+import { PAINT_DEFAULT } from '../config.js';                                              // [C136] mech paint
+import { cleanPaintId } from '../cosmetics/paints.js';                                     // [C136] paint id shape
 
 const ARENA_CHOICE_RE = /^[a-z0-9_-]{1,40}$/i;   // [C29a] a saved map choice (arena id shape; the menu checks it against the data)
 
@@ -110,7 +114,7 @@ function cleanArena(data) {
   };
 }
 
-/** Battle setup in effect: { mode: 'duel' | 'targets', enemies, difficulty, arena } (a fresh, valid object) */
+/** Battle setup in effect: { mode: a balance.modes id ('duel', 'tdm', 'practice', ...), enemies, difficulty, arena } (a fresh, valid object) */
 export const getArenaSetup = (settings = getSettings()) => cleanArena(settings?.arena);
 
 /** Saves a change of the battle setup ({ mode?, enemies?, difficulty?, arena? }); invalid values are replaced by valid ones */
@@ -164,15 +168,15 @@ export function finishGraphicsFirstRun() { graphicsFirstRun = false; }
 
 const P = PROGRESS_LIMITS;
 const validId = (v) => typeof v === 'string' && P.idPattern.test(v);
-/** [FN1] A stored faction as a faction id of the right shape (an old letter converted), else null */
-const factionShape = (v) => { const f = normalizeFactionId(v); return f !== null && P.factionPattern.test(f) ? f : null; };
+/** [FN1] A stored faction as a faction id of the right shape, else null ([C133] no conversion of old values) */
+const factionShape = (v) => (typeof v === 'string' && P.factionPattern.test(v) ? v : null);
 const count = (v, max) => (Number.isFinite(v) ? Math.round(clamp(v, 0, max)) : 0);
 
 /** A saved loadout { faction, legs, torso, armL, armR, name?, cosmetics? } made valid in shape (the part ids are checked against
  *  the catalog where it is used: src/loadout/loadout.js repairLoadout; [C18] cosmetics { slot: id } against the cosmetics catalog:
  *  src/cosmetics/loadout.js repairCosmetics); null when its shape is wrong */
 function cleanLoadoutRecord(d) {
-  const faction = isObject(d) ? factionShape(d.faction) : null;   // [FN1] an old letter -> its planet id
+  const faction = isObject(d) ? factionShape(d.faction) : null;
   if (!faction) return null;
   if (!LOADOUT_SLOTS.every((s) => validId(d[s]))) return null;
   const out = { faction };
@@ -194,7 +198,7 @@ function cleanProgress(data) {
   const slots = Array.from({ length: P.saveSlots }, (_, i) => cleanLoadoutRecord(Array.isArray(d.slots) ? d.slots[i] : null));
   return {
     initialized: d.initialized === true,
-    faction: factionShape(d.faction) ?? PROGRESS_DEFAULTS.faction,   // [C14] = the pilot's faction; [FN1] an old letter converted
+    faction: factionShape(d.faction) ?? PROGRESS_DEFAULTS.faction,   // [C14] = the pilot's faction
     credits: Number.isFinite(d.credits) ? Math.round(clamp(d.credits, 0, P.maxCredits)) : PROGRESS_DEFAULTS.credits,
     owned,
     slots,
@@ -217,11 +221,11 @@ function forceFaction(progress, faction) {
 //
 // profile.pilots = { active: 0 | 1, slots: [pilot | null, pilot | null] }
 // pilot = { name, faction, xp, skills: { id: level }, progress, portrait }   (xp / skills: blocks C15 / C16; [C87] portrait id)
-// faction null = not known yet (only a pilot migrated from an old profile without any faction): setPilotFactions gives it the
-// default faction of the data.
+// [C133] a pilot always has a known faction: one without (null) or with an unknown / old one is dropped (no default
+// faction, user 2026-12-16): the player makes a new pilot.
 
 const PL = PILOT_LIMITS;
-let factionRules = null;   // { ids: Set, fallback } from the catalog (setPilotFactions); null = only the shape of the id is checked
+let factionRules = null;   // { ids: Set } from the catalog (setPilotFactions); null = only the shape of the id is checked
 
 const knownFaction = (f) => typeof f === 'string' && P.factionPattern.test(f) && (!factionRules || factionRules.ids.has(f));
 
@@ -276,12 +280,23 @@ function cleanPilot(d, slot = 0) {
   if (!isObject(d)) return null;
   const name = cleanPilotName(d.name);
   if (!name) return null;
-  const f = normalizeFactionId(d.faction);   // [FN1] an old letter -> its planet id
-  const faction = d.faction === null ? null : (knownFaction(f) ? f : undefined);
+  const f = d.faction;
+  const faction = knownFaction(f) ? f : undefined;   // [C133] no faction (null) or an unknown one: dropped, no default faction
   if (faction === undefined) return null;
   const progress = cleanProgress(d.progress);
-  if (faction) forceFaction(progress, faction);
-  return { name, faction, xp: count(d.xp, PL.maxXp), skills: cleanSkills(d.skills), progress, portrait: cleanPortrait(d.portrait, slot) };   // [C87]
+  forceFaction(progress, faction);
+  return { name, faction, xp: count(d.xp, PL.maxXp), skills: cleanSkills(d.skills), progress, portrait: cleanPortrait(d.portrait, slot),   // [C87]
+    paint: cleanPaintId(d.paint) ?? PAINT_DEFAULT.id };   // [C136] mech paint (shape only; none / bad = the default)
+}
+
+/**
+ * [C136] Raw pilots with `legacy` (the device paint of the first C136 version, profile.paint / a transfer code's data.paint)
+ * as the paint of every pilot that has none: the migration "today's device colour to every pilot". A copy; no legacy = as is.
+ */
+function withLegacyPaint(pilots, legacy) {
+  const id = cleanPaintId(legacy);
+  if (!id || !isObject(pilots) || !Array.isArray(pilots.slots)) return pilots;
+  return { ...pilots, slots: pilots.slots.map((s) => (isObject(s) && !cleanPaintId(s.paint) ? { ...s, paint: id } : s)) };
 }
 
 /** { active, slots } made valid; `active` pointing at an empty slot moves to the other slot, or 0 */
@@ -297,11 +312,12 @@ function cleanPilots(d) {
 }
 
 /** An old profile (block C6: profile.progress, no pilots) -> pilot 'Pilot 1' in slot 0 with that progress; nothing when the
- *  progress was never started (a new player chooses a pilot) */
+ *  progress was never started or [C133] has no known faction (a new player chooses a pilot and its faction; no default faction) */
 function migrateProgress(raw) {
   if (!isObject(raw) || raw.initialized !== true) return cleanPilots(null);
   const records = [raw.active, ...(Array.isArray(raw.slots) ? raw.slots : [])];
-  const faction = records.map((r) => normalizeFactionId(r?.faction)).find(knownFaction) ?? factionRules?.fallback ?? null;   // [FN1]
+  const faction = records.map((r) => r?.faction).find(knownFaction) ?? null;
+  if (!faction) return cleanPilots(null);
   return cleanPilots({ active: 0, slots: [{ name: PL.migratedName, faction, ...clone(PILOT_DEFAULTS), progress: raw }] });
 }
 
@@ -311,7 +327,11 @@ let detached = null;       // progress used while there is no pilot (first run b
 
 const activePilotOf = (p = getProfile()) => p.pilots.slots[p.pilots.active] ?? null;
 
-function notifyPilots() { const pilots = getProfile().pilots; for (const fn of pilotListeners) fn(pilots); }
+function notifyPilots() {
+  const pilots = getProfile().pilots;
+  for (const fn of pilotListeners) fn(pilots);
+  notifyPaint();   // [C136] the active pilot's paint may have changed with any pilot change
+}
 function notifyProgress() { const progress = getProgress(); for (const fn of progressListeners) fn(progress); }
 
 /** Pilots (live object, read only): { active, slots: [pilot | null, pilot | null] } */
@@ -340,13 +360,13 @@ export function setActivePilot(i) {
  */
 export function createPilot(i, { name, faction: rawFaction, portrait = null } = {}) {
   const p = getProfile();
-  const faction = normalizeFactionId(rawFaction);   // [FN1] an old letter is taken too
+  const faction = rawFaction;
   if (!Number.isInteger(i) || i < 0 || i >= PL.slots || p.pilots.slots[i]) return { ok: false, code: PILOT_ERROR.SLOT };
   const clean = cleanPilotName(name);
   if (!clean) return { ok: false, code: PILOT_ERROR.NAME };
   if (!knownFaction(faction)) return { ok: false, code: PILOT_ERROR.FACTION };
   p.pilots.slots[i] = { name: clean, faction, ...clone(PILOT_DEFAULTS), progress: forceFaction(cleanProgress(null), faction),
-    portrait: portraitUsable(portrait, p) ? portrait : cleanPortrait(null, i) };   // [C87]
+    portrait: portraitUsable(portrait, p) ? portrait : cleanPortrait(null, i), paint: PAINT_DEFAULT.id };   // [C87] [C136]
   p.pilots.active = i;
   persist();
   notifyPilots();
@@ -378,7 +398,7 @@ export function updatePilot(change) {
   const draft = clone(pilot);
   const result = change(draft);
   const next = isObject(result) && 'name' in result && 'progress' in result ? result : draft;
-  const nextFaction = normalizeFactionId(next.faction);   // [FN1]
+  const nextFaction = next.faction;
   const faction = pilot.faction ?? (knownFaction(nextFaction) ? nextFaction : null);
   p.pilots.slots[p.pilots.active] = cleanPilot({ ...next, name: cleanPilotName(next.name) ? next.name : pilot.name, faction }, p.pilots.active);
   persist();
@@ -394,17 +414,17 @@ export function onPilotChange(fn) {
 }
 
 /**
- * The faction ids of the data (catalog.factionIds) and the default faction (data/loadout.json start.faction): from now on a pilot
- * of an unknown faction is dropped, a migrated pilot without a faction gets the default. Call once the catalog is loaded.
+ * The faction ids of the data (catalog.factionIds): from now on a pilot of an unknown faction, or [C133] of none (faction null),
+ * is dropped - no default faction (user 2026-12-16); the player makes a new pilot. `fallback` (data/loadout.json start.faction)
+ * is kept in the signature for the callers but no longer used here. Call once the catalog is loaded.
  */
 export function setPilotFactions(ids, fallback) {
   const list = Array.isArray(ids) ? ids.filter((f) => typeof f === 'string' && P.factionPattern.test(f)) : [];
   if (list.length === 0) return;
-  factionRules = { ids: new Set(list), fallback: list.includes(fallback) ? fallback : list[0] };
+  factionRules = { ids: new Set(list) };
   const p = getProfile();
   const before = JSON.stringify(p.pilots);
-  const assign = (s) => ({ ...s, faction: knownFaction(s.progress?.faction) ? s.progress.faction : factionRules.fallback });
-  p.pilots = cleanPilots({ ...p.pilots, slots: p.pilots.slots.map((s) => (s && s.faction === null ? assign(s) : s)) });
+  p.pilots = cleanPilots(p.pilots);   // [C133] a pilot of an unknown faction (or none) is dropped
   if (JSON.stringify(p.pilots) === before) return;
   persist();
   notifyPilots();
@@ -542,6 +562,47 @@ export function onCosmeticsChange(fn) {
   return () => cosmeticsListeners.delete(fn);
 }
 
+// ---------- mech paint (pilot.paint, block C136) ----------
+//
+// pilot.paint = paint id of data/paints.json (string) - the colour of the pilot's own mech where the palette paints (co-op,
+// Practice, free for all: src/sim/paint.js paintsApply) and of the own mech in the campaign. Per pilot like the portrait
+// (user 2026-12-16: "ano" to "barva za pilota"), chosen in the Cosmetics screen for the active pilot; a pilot reset clears
+// it with the pilot; travels in the transfer code with the pilots. Only the shape is checked here: an id the palette does not
+// know draws as the palette's default (src/cosmetics/paints.js paintIndex). Migration: a pilot without one = the device
+// paint of the first C136 version (profile.paint, dropped) or PAINT_DEFAULT.id (today's team blue).
+
+const paintListeners = new Set();
+
+function notifyPaint() { const id = getPaint(); for (const fn of paintListeners) fn(id); }
+
+/** Paint id of the active pilot's mech (always a string in shape; no pilot = the default) */
+export const getPaint = () => activePilotOf()?.paint ?? PAINT_DEFAULT.id;
+
+/** Paint id of the pilot in slot i (null = no pilot) */
+export const getPilotPaint = (i) => getProfile().pilots.slots[i]?.paint ?? null;
+
+/** Saves the mech paint of the pilot in slot i (shape-checked; false = refused / no pilot); listeners are called on a change */
+export function setPilotPaint(i, id) {
+  const clean = cleanPaintId(id);
+  const pilot = getProfile().pilots.slots[i];
+  if (!clean || !pilot) return false;
+  if (pilot.paint === clean) return true;
+  pilot.paint = clean;
+  persist();
+  notifyPilots();   // also calls the paint listeners
+  return true;
+}
+
+/** Saves the active pilot's mech paint (false = refused / no pilot) */
+export const setPaint = (id) => setPilotPaint(getProfile().pilots.active, id);
+
+/** Calls fn(paintId of the active pilot) after every pilot change (a paint chosen, another pilot active, an import / restore);
+ *  returns an unsubscribe function */
+export function onPaintChange(fn) {
+  paintListeners.add(fn);
+  return () => paintListeners.delete(fn);
+}
+
 // ---------- achievements (profile.achievements, block C33) ----------
 //
 // profile.achievements = { unlocked: { id: isoTime }, counters: { name: n } } - owned by the device (like a Steam / Google account),
@@ -619,7 +680,7 @@ export function onCampaignChange(fn) {
 // instead of replacing it (import and backup restore alike); the others are replaced.
 
 const TRANSFER_CLEANERS = { pilots: cleanPilots, cosmetics: cleanCosmeticsState, achievements: cleanAchievementsState,   // [C33]
-  [CAMPAIGN_SAVE.profileKey]: cleanCampaignState };   // [C91]
+  [CAMPAIGN_SAVE.profileKey]: cleanCampaignState };   // [C91]; [C136] the paint travels with the pilots (pilot.paint)
 const TRANSFER_NOTIFY = {
   pilots: () => { notifyPilots(); notifyProgress(); },
   cosmetics: () => { const c = getProfile().cosmetics; for (const fn of cosmeticsListeners) fn(c); },
@@ -667,7 +728,9 @@ function padSavedSlots(pilots) {
  */
 function alignPortraits(pilots, clean) {
   if (!isObject(pilots) || !Array.isArray(pilots.slots) || !Array.isArray(clean?.slots)) return pilots;
-  return { ...pilots, slots: pilots.slots.map((s, i) => (isObject(s) && clean.slots[i] ? { ...s, portrait: clean.slots[i].portrait } : s)) };
+  // [C136] the paint too: a code without one (older) / with a bad one gets the default - a colour never fails an import
+  return { ...pilots, slots: pilots.slots.map((s, i) => (isObject(s) && clean.slots[i]
+    ? { ...s, portrait: clean.slots[i].portrait, paint: clean.slots[i].paint } : s)) };
 }
 
 /**
@@ -703,27 +766,6 @@ function legacyAligned(k, value) {
 }
 
 /**
- * [FN1] Copy of transferred pilots with the old faction letters as planet ids (normalizeFactionId): pilot.faction,
- * progress.faction, progress.active.faction, progress.slots[].faction. Only for the "did cleaning change anything" check of
- * prepareTransfer: a code made before profile version 3 still imports (the cleaners convert the letters themselves).
- */
-function legacyFactionsAligned(pilots) {
-  if (!isObject(pilots) || !Array.isArray(pilots.slots)) return pilots;
-  const rec = (r) => (isObject(r) && typeof r.faction === 'string' ? { ...r, faction: normalizeFactionId(r.faction) } : r);
-  const align = (s) => {
-    if (!isObject(s)) return s;
-    const out = { ...rec(s) };   // a copy: the incoming data stays untouched
-    if (isObject(s.progress)) {
-      out.progress = { ...rec(s.progress) };
-      if (Object.hasOwn(s.progress, 'active')) out.progress.active = rec(s.progress.active);
-      if (Array.isArray(s.progress.slots)) out.progress.slots = s.progress.slots.map(rec);
-    }
-    return out;
-  };
-  return { ...pilots, slots: pilots.slots.map(align) };
-}
-
-/**
  * [C96] Copy of a transferred campaign with the keys a code made before the campaign difficulty lacks (difficulty, best,
  * allHard; [C98 parley] flags - CAMPAIGN_SAVE.addedKeys) taken from the cleaned one: only for the "did cleaning change
  * anything" check of prepareTransfer. Such a code
@@ -749,11 +791,13 @@ function prepareTransfer(data) {
   const clean = {};
   for (const k of transferKeys()) {
     if (!Object.hasOwn(data, k) || data[k] === undefined) continue;
-    const c = TRANSFER_CLEANERS[k](clone(data[k]));
+    // [C136] a code of the first C136 version: its device paint (data.paint) goes to every pilot without one
+    const src = k === 'pilots' ? withLegacyPaint(data[k], data.paint) : data[k];
+    const c = TRANSFER_CLEANERS[k](clone(src));
     // [C66] a code from before 6 slots is not "changed"; [C87] nor one without / with an unknown portrait; [C90] nor one with
     // the old missions / tier / mission achievements (legacyAligned)
-    // [FN1] nor one with the old faction letters (legacyFactionsAligned)
-    const raw = k === 'pilots' ? legacyFactionsAligned(legacyAligned(k, data[k])) : legacyAligned(k, data[k]);
+    // [C133] the FN1 conversion of old faction keys is gone: a code with them counts as changed (refused)
+    const raw = legacyAligned(k, src);
     // [C105] nor one without the Monster Hunter record (alignHunterRecord)
     const incoming = k === 'pilots' ? alignHunterRecord(alignPortraits(padSavedSlots(raw), c), c)
       : (k === CAMPAIGN_SAVE.profileKey ? alignCampaignDifficulty(raw, c) : raw);   // [C96] a code from before difficulties
@@ -916,7 +960,8 @@ function load() {
     profile.settings.audio = cleanAudio(s?.audio);
     profile.settings.arena = cleanArena(s?.arena);
     // [C14] pilots; an old profile (block C6) has only `progress`: it becomes pilot 1 (the old key is gone with the next save)
-    profile.pilots = isObject(stored.pilots) ? cleanPilots(stored.pilots) : migrateProgress(stored.progress);
+    // [C136] + the first C136 version's device paint (profile.paint) to every pilot without one (the key is dropped)
+    profile.pilots = isObject(stored.pilots) ? cleanPilots(withLegacyPaint(stored.pilots, stored.paint)) : migrateProgress(stored.progress);
     profile.cosmetics = cleanCosmeticsState(stored.cosmetics);   // [C18] owned by the device, outside the pilots
     profile.achievements = cleanAchievementsState(stored.achievements);   // [C33] owned by the device too
     profile.campaign = cleanCampaignState(stored[CAMPAIGN_SAVE.profileKey]);   // [C91] the mercenary: outside the pilot slots

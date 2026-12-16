@@ -7,8 +7,14 @@
 /** Paths from the project root (MODEL_ROOT_URL) */
 export const MAP_PATHS = {
   pieces: 'data/mapPieces.json',
+  shapes: 'data/mapPieceShapes.json',   // [C138] collision shapes generated from the GLBs (tools/buildings/gen-shapes.ps1)
   arenaDir: 'data/arenas/',      // data/arenas/<id>.json
 };
+
+/** [C138] Model collision of the map pieces (src/sim/mapShapes.js; plain constants, imported by the simulation) */
+export const MAP_COLLISION = Object.freeze({
+  digits: 2,                     // composed world shapes are rounded to this many decimals (m; stable data fingerprint)
+});
 
 /**
  * Surface recipe of the ground shader (MapGround): colorA / colorB = base colour and blotch colour (sRGB hex);
@@ -304,10 +310,13 @@ export const MAP_WATER = Object.freeze({
   }),
   alpha: Object.freeze({ beach: 0.9, shallow: 0.55, deep: 0.9, far: 1 }),
   beachFade: 4,                // m: the sand band fades in from the ring's inner edge (blends into the island's ground)
-  deepBlend: 6,                // m: shallow -> deep colour across the deep edge
+  // m: shallow -> deep colour across the deep edge. [C134] 60 (was 6): a slow gradient centred on the middle of the
+  // irregular edge's band (WaterView wDeep), so the colour does not show where the mechs must stop (user 2026-12-15)
+  deepBlend: 60,
   farBlend: 160,               // m beyond deepRadius where the deep colour reaches `far`
   opaqueFrom: 24,              // m beyond deepRadius from where the water is fully opaque (hides the ground's end)
-  foam: Object.freeze({ shoreWidth: 2.6, deepWidth: 2.2, strength: 0.75, pulse: 0.25, pulseSpeed: 0.7 }),
+  // [C134] deepWidth 0 (was 2.2): no foam line at the deep edge (user 2026-12-15: the deep water is not marked)
+  foam: Object.freeze({ shoreWidth: 2.6, deepWidth: 0, strength: 0.75, pulse: 0.25, pulseSpeed: 0.7 }),
   ripple: Object.freeze({ scale: 0.11, speed: 0.35, tone: 0.06 }),       // tier 0: tone ripple (1 / m, rad / s, share)
   normal: Object.freeze({ scale: 0.23, speed: 0.6, strength: 0.35 }),    // tier 1+: ripple normals
   glint: Object.freeze({ power: 60, strength: 0.55 }),                   // tier 1+: sun specular
@@ -549,6 +558,32 @@ export const MAP_BUNKER = Object.freeze({
   }),
 });
 
+/**
+ * [C129] Faction sides of a map (arena `sides`, src/view/assets/mapSides.js): each half of the map looks like the planet
+ * of its team's voted faction (data/mapPieces.json factionPlanets + roles); the collision never changes.
+ * surfaces = ground surface of each ground role per planet (arena ground.base / split.surface / strokes[].surface name a
+ * role: 'open' = the open ground of the half, 'lane' = lanes and paths), names of MAP_PLANETS.<planet>.ground.surfaces.
+ * soft = default width (m) of the blend of the two halves' ground along the divider (MapGround split; arena
+ * ground.split.soft overrides it). lookFromTeam = sky, light and fog of the local player's team's planet (true), else of
+ * the arena's `planet` (neutral).
+ * [C129 round 2] edgeSlot = depth / height (m) of the box an edge wall piece is chosen for (its length = arena size /
+ * edge.tiles); cornerSlot = the box of a corner block. tieCorners = the side of an edge corner lying on the divider
+ * (z = x: nw and se), fixed so both halves get one corner each.
+ */
+export const MAP_SIDES = Object.freeze({
+  edgeSlot: Object.freeze({ d: 5, h: 12 }),
+  cornerSlot: Object.freeze({ w: 28, d: 28, h: 14 }),
+  tieCorners: Object.freeze({ nw: 0, se: 1 }),
+  surfaces: Object.freeze({
+    earth: Object.freeze({ open: 'gravel', lane: 'asphalt' }),
+    mars: Object.freeze({ open: 'dust', lane: 'concrete' }),
+    mercury: Object.freeze({ open: 'ash', lane: 'concrete' }),
+    venus: Object.freeze({ open: 'sulfur', lane: 'concrete' }),
+  }),
+  soft: 6,
+  lookFromTeam: true,
+});
+
 /** Layout checks (dev/map-test.html; the proposal's rules) */
 export const MAP_TEST = {
   obstacleTolerance: 0.5,      // arena obstacles vs the pieces' boxes (m)
@@ -561,4 +596,27 @@ export const MAP_TEST = {
   // centre keeps the monster's radius clear of every piece (sampled every laneStep m); pieces stay landBeach m inside
   // the shore (on dry land), coop spawns keep spawnClear m from every piece
   island: { monsterRadius: 10.5, passageWidths: 3, coverWidths: 1, laneStep: 0.5, landBeach: 12, spawnClear: 4 },
+  // [C129] Steelfront map (dev/steelfront-map-test.html; docs/blocks/C129.md D): mirror = tolerance (m) of the z = x
+  // symmetry; laneStep = lane sampling (m), lanes free of boxes for laneWidth / 2 (arena steelfront.laneWidth) except
+  // the structures; wall check: rays across the jungle walls every wallStep m, rayHalf m to each side of the wall line,
+  // skipping wallEnd m at every corner; den: rays every denStepDeg from the boss, a ray free for denRange m must point
+  // within denOpeningDeg of the den's openingDeg (and at least one does); towerRange = tower range (data/steelfront.json
+  // weaponRanges longCap 120 x structures.tower.rangeShare 1), towerGapMin = free strip between the tower 1 ranges;
+  // reach = walkability grid (cell m, mech radius + clearance grows every box); assemblyGap = smallest assembly spacing;
+  // entryMin = smallest free circle in an entry (m across); structureBox = default structure boxes when
+  // data/steelfront.json cannot be read
+  steelfront: {
+    // [C129 round 2] rayHalf 16 -> 12 and only against the wall boxes (slots with a group); wallMinH = wall height;
+    // towerRange = fallback only (the test derives it from data/steelfront.json); laneWidth = fallback of the arena's;
+    // denCut = the boss flood's cut across the common path (m from the boss, half length): nothing past it may be reached;
+    // coverCell = raster (m) of the bunker mirror check (covered area, not box by box)
+    mirror: 0.05, laneStep: 2, wallStep: 2, rayHalf: 12, wallEnd: 3, wallMinH: 10,
+    denStepDeg: 5, denRange: 150, denOpeningDeg: 35,
+    towerRange: 120, towerGapMin: 30, laneWidth: 40,
+    reach: { cell: 4, clearance: 0.3 },
+    denCut: { dist: 90, half: 40 },
+    coverCell: 0.5,
+    assemblyGap: 20, entryMin: 12,
+    structureBox: { tower: 6, generator: 8, core: 14 },
+  },
 };

@@ -3,7 +3,7 @@
 // while cloaked); setStatus('cloaked') = blue lamp. Shape by style.silhouette (fuselage / wings modules), no faction names.
 // Sockets: muzzle, aim, smoke, exhaust_1/2. Model units ≈ 5.6–6.6 long, 5.2–6.0 span; hull flies at JET.altitude (rest pose,
 // like the kit's previewJet – the owner decides the real height). Aircraft owner: setThrottle(speed / maxSpeed); bank is automatic.
-// Registered as 'stealthJet'. No per-frame code of its own.
+// Registered as 'jetStealth'. No per-frame code of its own.
 // Team colour (docs/notes/proc-unit-teamcolor-kit.md): fuselage / wings have no `team` option, so the model adds its own
 // team surfaces (teamAircraft, shared with StealthBomberUnit): solid team plates (extruded planform, like the wings
 // themselves) over the whole upper side of the wings outside the fuselage, a neutral-backed emblem on each plate (the
@@ -168,8 +168,8 @@ const CACHE = createUnitCache(build);
 export class StealthJetUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: THREE.ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'stealthJet', name: 'StealthJetUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'jetStealth', name: 'StealthJetUnit' });
   }
 }
 
-registerProcUnit('stealthJet', (race, teamColor, opts) => new StealthJetUnit({ race, teamColor, ...opts }));
+registerProcUnit('jetStealth', (race, teamColor, opts) => new StealthJetUnit({ race, teamColor, ...opts }));

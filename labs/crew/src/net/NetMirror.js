@@ -24,9 +24,14 @@ import { auxWeaponOf } from '../sim/auxWeapons.js';   // [C85 fix] predicted slo
 import { seedFrom } from '../sim/Rng.js';
 import { MONSTER_STATE } from '../sim/monsters.js';
 import { SIG, sigHidden, anySigEnabled } from '../sim/monsterSig.js';   // [C112] the import-free part, [C113] anySigEnabled
-import { DEFENSE_PHASE, huntScale, huntLeapScale } from '../sim/defense.js';   // [C115] huntScale: wave monster size
+import { DEFENSE_PHASE, huntScale, huntLeapScale, huntPace } from '../sim/defense.js';   // [C115] huntScale: wave monster size, [C134] huntPace
 import { mirrorDefenseLift } from '../sim/defenseLift.js';   // [C75]
 import { mirrorReinforce } from '../sim/reinforce.js';   // [C67] team deathmatch
+import { mirrorSteelfront } from '../sim/steelfront.js';   // [C123] Steelfront structures / money
+import { mirrorShop } from '../sim/steelfrontShop.js';     // [C126] Steelfront assembly (zones, loadouts)
+import { mirrorVehicles } from '../sim/vehicles.js';       // [C124] Steelfront tank waves (interpolated like the mechs)
+import { mirrorJungle } from '../sim/steelfrontJungle.js'; // [C125] Steelfront jungle camps / boss dens (protocol v38)
+import { clamp } from '../sim/math.js';
 import { mirrorCrystals } from '../sim/crystals.js';         // [C74] points, crystals
 import { mirrorStructures } from '../sim/structures.js';     // [C74] structures (boxes join the mirror's obstacles)
 import { mirrorUpgrades } from '../sim/upgrades.js';         // [C78] own upgrade levels, levels open
@@ -34,6 +39,8 @@ import { createInterpState } from './ClientSession.js';
 import { ClientPredictor, auxShotIndex, auxSlotOfShot } from './ClientPredictor.js';
 import { applyAuxSlots, applyMechExtras, applyActive, quantizeCommand } from './protocol.js';
 import { NET_PREDICT } from '../config/net.js';
+
+const mirrorPace = { speedMul: 1, coolMul: 1 };   // [C134] huntPace scratch (no allocation per snapshot)
 
 export class NetMirror {
   /**
@@ -155,6 +162,7 @@ export class NetMirror {
       }
       this.#applyProjectiles(interp);
       if (sim.monsters) this.#applyMonsters(interp);
+      if (sim.vehicles?.waves) this.#applyVehicles(client);   // [C124]
     }
     if (this.me < snap.mechCount) applyDiscrete(snap.mechs[this.me], sim.player);
     this.predictor.writeTo(sim.player);
@@ -188,6 +196,13 @@ export class NetMirror {
     if (sim.reinforce && snap.tdm.present) {   // [C67] reinforcements, respawn / ride state, loadout of every mech
       mirrorReinforce(sim, snap.tdm);
       this.predictor.useChoice(sim.reinforce.choice[this.me]);
+    }
+    if (sim.steelfront) mirrorSteelfront(sim, snap.steelfront);   // [C123] structures, exposed cores, money (protocol v30)
+    if (sim.jungle && snap.steelfront.present) mirrorJungle(sim, snap.steelfront.jungle);   // [C125] camps / bosses (v38)
+    // [C126] assembly zones, loadouts / inventory (protocol v33): a changed own loadout = the prediction takes the new
+    // definition (the rebuilt mech is reinforce.js's only loadout choice, as on the host)
+    if (sim.shop && snap.steelfront.present && mirrorShop(sim, snap.steelfront.shop, this.me)) {
+      this.predictor.setChoices(sim.reinforce ? sim.reinforce.defs[this.me] : [sim.player.def]);
     }
   }
 
@@ -305,10 +320,14 @@ export class NetMirror {
           // [C115] Monster Hunter size by the wave (waves.scale): a pure function of its type and the wave (the snapshot's,
           // applied before the interpolated monsters - a new monster is seen in its own wave), as the host's spawnHunt;
           // no wire change. Defense / no waves.scale: 1.
-          const sc = def.hunter ? huntScale(def, s.type, this.sim.defense.wave) : 1;
-          m.scale = sc; m.leapScale = def.hunter ? huntLeapScale(def, sc) : 1;
+          // [C125] a Steelfront jungle: its type's fixed size (the bosses' data height; steelfrontJungle.js typeScale)
+          const sc = def.hunter ? huntScale(def, s.type, this.sim.defense.wave) : def.typeScale ? def.typeScale[s.type] : 1;
+          m.scale = sc;
+          m.leapScale = def.hunter ? huntLeapScale(def, sc) : def.typeLeapScale ? def.typeLeapScale[s.type] : 1;
           m.boss = t.boss; m.heavy = t.heavy; m.radius = t.radius * sc; m.height = t.height * sc;
           m.speed = t.speed * (tier ? tier.speed : 1);
+          // [C134] Monster Hunter pace by the wave (huntPace, a pure function as huntScale; the view's walk cycle reads it)
+          if (def.hunter) m.speed *= huntPace(def, this.sim.defense.wave, mirrorPace).speedMul;
           m.damage = t.attack.damage * (tier ? tier.damage : 1);
         }
       }
@@ -343,6 +362,31 @@ export class NetMirror {
     if (m.id !== src.u) return;   // the slot holds another monster by now (or not yet this one)
     if (src.type === EV.MONSTER_SPAWN) { m.spawnTick = src.tick; m.portal = src.d; }
     else if (src.type === EV.HIT_MONSTER) { m.hitTick = src.tick; m.lastHitBy = src.d; }
+  }
+
+  /**
+   * [C124] Steelfront wave units: the two snapshots of the client's ring around its render clock (as ClientSession.sample
+   * picks them for the mechs; read only), interpolated by vehicles.js mirrorVehicles. At / past the newest snapshot the
+   * units hold its pose (no extrapolation: tanks are slow).
+   */
+  #applyVehicles(client) {
+    const ring = client.ring;
+    const count = client.count;
+    if (!ring || count === 0 || client.newest < 0) return;
+    const n = ring.length;
+    const rt = client.renderTime, dtSim = client.dtSim;
+    const newest = ring[client.newest];
+    let a = newest, b = newest, alpha = 1;
+    if (rt < newest.tick * dtSim) {
+      for (let k = 1; k < count; k++) {
+        const prev = ring[(client.newest - k + n) % n];
+        if (prev.tick * dtSim <= rt) { a = prev; break; }
+        b = prev; a = prev;
+      }
+      const ta = a.tick * dtSim, tb = b.tick * dtSim;
+      alpha = a !== b && tb > ta ? clamp((rt - ta) / (tb - ta), 0, 1) : 1;
+    }
+    mirrorVehicles(this.sim, a === b ? null : a.steelfront.veh, b.steelfront.veh, alpha);
   }
 
   #applyProjectiles(interp) {
@@ -466,6 +510,7 @@ function applyDiscrete(s, m) {
     a.alive = b.alive; a.trigger = b.trigger; a.ammo = b.ammo; a.reloadTimer = b.reloadTimer; a.cooldown = b.cooldown;
     a.firedTick = b.firedTick;
     a.raise = b.raise; a.raiseIdle = b.raiseIdle; a.swingTimer = b.swingTimer; a.raiseShot = b.raiseShot;   // [C13] arm pose (view)
+    a.meleeVariant = b.meleeVariant;   // [C121] melee variant (view: the same clip variant as the host's hit type)
     a.beamOn = b.beamOn; a.beamHit = b.beamHit;
     if (b.beamOn) {
       a.beamSX = b.beamSX; a.beamSY = b.beamSY; a.beamSZ = b.beamSZ;

@@ -13,7 +13,7 @@
     { "id": "dummies", "side": "enemies", "mech": "gunner", "count": 2, "spawn": "start", "ai": false,
       "points": [{ "x": -24, "z": 26, "yawDeg": 180 }, { "x": 24, "z": 26, "yawDeg": 180 }] },
     { "id": "sparring", "side": "enemies", "character": "kowacz", "spawn": "trigger",
-      "mech": { "faction": "earth", "legs": "SprintLegs.legs", "torso": "Basic.torso", "armL": "RocketArm.arm", "armR": "KatanaSword.arm" },
+      "mech": { "faction": "earth", "legs": "Sprint.legs", "torso": "Basic.torso", "armL": "RocketVolley.arm", "armR": "SwordKatana.arm" },
       "count": 1, "points": [{ "x": 0, "z": -95, "yawDeg": 180 }] }
   ],
   "objectives": [

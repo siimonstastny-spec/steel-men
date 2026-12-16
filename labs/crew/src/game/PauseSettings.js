@@ -16,7 +16,10 @@ export class PauseSettings {
     this.onClose = onClose;
     this.root = el('div', 'smc-settings-layer', parent);
     this.root.style.zIndex = String(INGAME_SETTINGS.zIndex);
-    this.card = el('section', 'menu-card settings smc-settings-card', this.root);
+    // [C137] the RTS look of Settings opened from the in-game menu: the universal frame (.p9.sym, frame2.css) like the
+    // menu's .menu-frame; the frame stays, the card inside scrolls (menu.css smc-settings-*)
+    this.frame = el('div', 'smc-settings-frame p9 sym', this.root);
+    this.card = el('section', 'menu-card settings smc-settings-card', this.frame);
     this.screen = null;
     // the layer must not leak pointer events to the game's input layer below
     this.stop = (e) => e.stopPropagation();

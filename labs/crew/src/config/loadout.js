@@ -43,8 +43,7 @@ export const PROGRESS_LIMITS = Object.freeze({
   maxCount: 1_000_000,             // counters (defense.bestWave)
   idPattern: /^[A-Za-z0-9_.:-]{1,48}$/,
   // [FN1] SHAPE of a faction id (planet ids of data/rts/stats.json races: earth, mars, venus, mercury). Whether the id is known
-  // is checked against the data (catalog.factions / factionIds) where it is loaded; old letters are converted first
-  // (normalizeFactionId, src/core/FactionIds.js)
+  // is checked against the data (catalog.factions / factionIds) where it is loaded ([C133] no conversion of old values)
   factionPattern: /^[a-z][a-z0-9_]{0,23}$/,
   namePattern: /^[^<>]{0,24}$/,    // name of a saved slot
   nameMaxLength: 24,               // [C66] maxlength of the name field in the workshop (= the {0,24} of namePattern)

@@ -2,7 +2,6 @@
 // The squad shares one HP pool and is always complete – a mech needs all of them, so the squad
 // never shrinks; it dies as a whole at 0 HP. Experience belongs to the squad, not the mech.
 import * as THREE from 'three';
-import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, crewStats, rankFor, applyArmor, raceName } from '../data/Stats.js';
 import { t } from '../i18n/i18n.js';
 import { drapeRing } from './TerrainRing.js'; // [C6-ring]
@@ -10,7 +9,6 @@ import { TEAMS, PLAYER_TEAM, MOVEMENT, RINGS, CREW, ARRIVE_DISTANCE, BEHAVIOUR, 
 import { isLocal } from '../core/LocalPlayer.js';
 import { blockedOnTheWay, followPath, contactDistance } from '../game/Movement.js';
 import { isTargetable, areEnemies, edgeDistance } from '../game/Combat.js';
-import { applyTeamColor } from '../core/TeamColor.js';
 import { play } from '../audio/Sound.js';
 import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { isCrewBay, approachCrewBay } from '../game/BayCrew.js';
@@ -98,7 +96,7 @@ export class Crew extends THREE.Group {
     this.dead = false;
     this.removed = false;
     this.world = null;
-    this.members = [];     // { object, mixer, actions, current }
+    this.members = [];     // { object (GLB / procedural / hero figure), phase, proc: true }
     this.selectionRing = null;
     this.teamRing = null;
     this.state = 'idle';
@@ -110,68 +108,35 @@ export class Crew extends THREE.Group {
     this.stats = this.#squadStats();
     this.behaviour ??= getStats().rules.crew.defaultBehaviour;
     const n = this.stats.squadSize;
-    // [models-cleanup] bodyHeight / aimHeight come from data (stats crew.simBody, measured from the old GLB figure), so
-    // the simulation is the same whatever draws the figures. The old GLB (stats.model) is loaded only when it is drawn
-    // (own models off), or as the measurement fallback without simBody.
-    // [glb-deploy] approved GLB figures first (same member API as the procedural ones), else procedural, else the old GLB
+    // [models-cleanup] bodyHeight / aimHeight come from data (stats crew.simBody), so the simulation is the same whatever
+    // draws the figures. [glb-deploy] approved GLB figures first (same member API as the procedural ones), else procedural.
+    // [OL4-W1] there is no third fallback any more (the old concept GLB crew is gone)
     const glbCrew = await prepareGlbCrew(this.race, this.stats);
     const heroFigure = this.hero ? await prepareHeroFigure(this.hero.model) : null; // [HM4] null = ordinary crew figure
-    const procOn = !!glbCrew || !!heroFigure || hasProcCrew(this.race);
-    if (procOn && !glbCrew && !heroFigure) await loadBuildingStyles();
+    if (!glbCrew && !heroFigure && !hasProcCrew(this.race)) throw new Error(`[Crew] ${this.race}: no crew model (GLB or procedural)`);
+    if (!glbCrew && !heroFigure) await loadBuildingStyles();
     const simBody = this.stats.simBody;
-    const dataHeight = simBody ? (simBody.byRace?.[this.race]?.bodyHeight ?? simBody.bodyHeight) : null;
-    const glbCount = procOn ? (dataHeight === null ? 1 : 0) : n;
-    const [animSource, ...objects] = await Promise.all([
-      procOn ? null : loadGltf(this.stats.animationSource),
-      ...Array.from({ length: glbCount }, () => loadModel(this.stats.model)),
-    ]);
+    if (!simBody) throw new Error('[Crew] no stats.crew.simBody (required for the body height)');
     this.maxHp = this.hp = this.stats.hp;
     this.rank = rankFor(this.xp);
 
     const offsets = formation(n, this.stats.formationSpacing);
-    for (const object of objects) object.scale.setScalar(this.stats.modelScale ?? 1);
-    const lift = procOn ? 0 : this.#groundOffset(objects[0]);
-    if (procOn) {
-      const color = TEAMS[this.team].color;
-      for (let i = 0; i < n; i++) {
-        const object = heroFigure ? heroFigure.create(color, heroPhase(this.hero.slot)) // [HM4] deterministic phase per hero slot
-          : glbCrew ? glbCrew.create(color, ((i + 1) * CREW_ANIM.phaseStep) % 1) : createProcCrewMember(this.race, color, i);
-        object.scale.setScalar(heroFigure || glbCrew ? object.glbScale : (this.stats.modelScale ?? 1));
-        object.userData.crew = this;
-        object.position.copy(offsets[i]); // y = 0: the procedural figure stands on its feet
-        this.add(object);
-        object.enableBatching();
-        this.members.push({ object, mixer: null, actions: {}, current: null, phase: ((i + 1) * CREW_ANIM.phaseStep) % 1, proc: true });
-      }
-    }
-    if (!procOn) objects.forEach((object, i) => {
+    const color = TEAMS[this.team].color;
+    for (let i = 0; i < n; i++) {
+      const object = heroFigure ? heroFigure.create(color, heroPhase(this.hero.slot)) // [HM4] deterministic phase per hero slot
+        : glbCrew ? glbCrew.create(color, ((i + 1) * CREW_ANIM.phaseStep) % 1) : createProcCrewMember(this.race, color, i);
+      object.scale.setScalar(heroFigure || glbCrew ? object.glbScale : (this.stats.modelScale ?? 1));
       object.userData.crew = this;
-      object.position.copy(offsets[i]).setY(lift);
-      object.traverse((o) => {
-        if (!o.isMesh) return;
-        o.castShadow = true;
-        o.receiveShadow = true;
-      });
+      object.position.copy(offsets[i]); // y = 0: the figure stands on its feet
       this.add(object);
-      // Crew models of all races share node names, so clips from the Earth model drive every variant
-      const mixer = new THREE.AnimationMixer(object);
-      const actions = {};
-      for (const [key, clipName] of Object.entries(this.stats.clips)) {
-        const clip = animSource.animations.find((c) => c.name === clipName);
-        if (clip) actions[key] = mixer.clipAction(clip);
-        else if (i === 0) console.warn(`[Crew] Clip "${clipName}" not found in ${this.stats.animationSource}`);
-      }
-      this.members.push({ object, mixer, actions, current: null, phase: ((i + 1) * CREW_ANIM.phaseStep) % 1 }); // [I2] deterministic animation phase per member
-    });
+      object.enableBatching();
+      this.members.push({ object, phase: ((i + 1) * CREW_ANIM.phaseStep) % 1, proc: true });
+    }
     this.#play('idle');
     this.refreshTeamColor();
 
     this.#createSelectionRing(offsets);
-    if (dataHeight !== null) this.bodyHeight = dataHeight; // body height for 3D splash / pellet hits
-    else {
-      const box = new THREE.Box3().setFromObject(objects[0]);
-      this.bodyHeight = box.max.y - box.min.y;
-    }
+    this.bodyHeight = simBody.byRace?.[this.race]?.bodyHeight ?? simBody.bodyHeight; // body height for 3D splash / pellet hits
     this.aimHeight = this.bodyHeight * CREW.aimHeightFactor;
     return this;
   }
@@ -218,10 +183,7 @@ export class Crew extends THREE.Group {
   /** Paints the figures (and team ring) in the team's current colour */
   refreshTeamColor() {
     const color = TEAMS[this.team].color;
-    for (const m of this.members) {
-      if (m.proc) m.object.setTeamColor(color);
-      else applyTeamColor(m.object, color);
-    }
+    for (const m of this.members) m.object.setTeamColor(color);
     this.teamRing?.material.color.set(color);
   }
 
@@ -419,9 +381,7 @@ export class Crew extends THREE.Group {
     drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
     drapeRing(this.teamRing, this);
     this.#heal(dt);
-    for (const m of this.members) {
-      if (m.proc) { m.object.setMotion(this.speed); m.object.tick(dt); } else m.mixer.update(dt); // [B5] visual only
-    }
+    for (const m of this.members) { m.object.setMotion(this.speed); m.object.tick(dt); } // [B5] visual only
     // Stunned or being thrown back (StatusEffects): the squad stands
     if (this.status?.disabled || this.status?.knockedBack) { this.speed = 0; this.#play('idle'); return; }
     advanceQueue(this); // orders given with Shift (OrderQueue.js)
@@ -429,10 +389,6 @@ export class Crew extends THREE.Group {
     const moving = this.#move(dt);
     if (!moving) this.speed = 0;
     this.#play(moving ? 'run' : 'idle');
-    if (moving) {
-      const rate = Math.max(CREW.minRunAnimRate, this.speed / this.stats.runAnimRefSpeed);
-      for (const m of this.members) if (m.actions.run) m.actions.run.timeScale = rate;
-    }
   }
 
   // ---------- internal ----------
@@ -600,18 +556,9 @@ export class Crew extends THREE.Group {
     return true;
   }
 
+  // 'idle' | 'run' – the figures animate themselves from setMotion(speed) (GLB / procedural members)
   #play(state) {
-    if (state === this.state && this.members[0]?.current) return;
     this.state = state;
-    for (const m of this.members) {
-      const action = m.actions[state];
-      if (!action || action === m.current) continue;
-      action.reset().play();
-      // Random phase so the squad does not move in perfect lockstep
-      action.time = m.phase * action.getClip().duration;
-      if (m.current) m.current.crossFadeTo(action, CREW.animFadeTime, false);
-      m.current = action;
-    }
   }
 
   #die() {
@@ -665,12 +612,6 @@ export class Crew extends THREE.Group {
       m.object.visible = !hidden;
       if (hidden) m.object.tick(0);
     }
-  }
-
-  // Model origin may not be at the feet – how much to lift it so the feet stand on y = 0
-  #groundOffset(object) {
-    object.updateMatrixWorld(true);
-    return -new THREE.Box3().setFromObject(object).min.y;
   }
 
   #createSelectionRing(offsets) {

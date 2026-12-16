@@ -479,7 +479,7 @@ const hash = (step, seed) => { const n = Math.sin(step * 12.9898 + seed * 78.233
 export class HoverTruckUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: import('three').ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'hoverTruck', name: 'HoverTruckUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'truckBuilder', name: 'HoverTruckUnit' });
     const m = this.shared.meta.truck;
     this.rig = m.rig;
     this.pose = POSES[m.rig];
@@ -626,4 +626,4 @@ export class HoverTruckUnit extends ProcUnit {
   }
 }
 
-registerProcUnit('hoverTruck', (race, teamColor, opts) => new HoverTruckUnit({ race, teamColor, ...opts }));
+registerProcUnit('truckBuilder', (race, teamColor, opts) => new HoverTruckUnit({ race, teamColor, ...opts }));

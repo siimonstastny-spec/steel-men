@@ -1,20 +1,18 @@
-// STEEL MEN: Crew - animation lab of block C57: one mech of the RTS models animated by src/anim (the same MechAnimator the
-// arena uses). Pick the type and the weapon per arm; the trigger buttons drive an emulated simulation arm (the rules of
-// src/sim/mech.js stepArmRaise + src/sim/weapons.js, times from data/balance.json, 30 ticks/s) through ArmTracker, exactly
-// as MechsView feeds bots and other players. The time line shows the side's clip with its marks (raiseFrom / ready / hit /
-// end); "scrub" drags the clip time by hand; the mark fields edit the sections IN MEMORY ("← scrub" takes the scrubbed time;
-// the text box shows the entry - original clip + sections from / to + origin - ready to copy into data/animation.json);
-// "re-measure clips" prints a fresh data.clips table (file, duration, fingerprint) from the loaded skeleton + the warnings of
-// the source check (docs/anim/GUIDE.md section 6: RTS changed its animations). "head view" = [C58] camera at the cockpit eye of the type (data/models.json eye, riding the animated torso); the info box shows the "eye check" (rays from the eye against the own torso, COCKPIT_ARMS.anim.eyeCheck). Console: window.steelMenCrew.animLab.
+// STEEL MEN: Crew - animation lab ([C121] RTS AN1 kit: MechRig + MechClips, src/anim/v2/MechAnimatorV2 - the same animator
+// the arena uses; before: C57 RobotSkeleton). Pick the type and the weapon per arm; the trigger buttons drive an emulated
+// simulation arm (the rules of src/sim/mech.js stepArmRaise + src/sim/weapons.js, times from data/balance.json, 30
+// ticks/s, melee variant counter as stepMelee) through ArmTracker, exactly as MechsView feeds bots and other players. The
+// time line shows the side's clip with its marks (raiseFrom / ready / hit / end from the RTS sections, READ ONLY: sections
+// are RTS data, data/rts/anim.json); "scrub" drags the clip time by hand; "clip list" prints the clips each side plays.
+// "head view" = [C58] camera at the cockpit eye of the type (data/models.json eye, riding the animated torso); the info box
+// shows the "eye check" (rays from the eye against the own torso, COCKPIT_ARMS.anim.eyeCheck). Console: window.steelMenCrew.animLab.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MODEL_DEV } from '../src/config.js';
-import { ANIM_DEV, ANIM_SOURCE } from '../src/config/anim.js';
-import { clipFingerprint, roundFingerprint, sectionsFromMarks, clipEntries } from '../src/anim/source.js';
+import { ANIM_DEV, ANIM_RIG, MELEE_VARIANTS } from '../src/config/anim.js';
 import { armSetOf } from '../src/view/assets/armSet.js';   // [C71] attack clips by the drawn arm set
-import { ANIM_SETS } from '../src/config/anim.js';
 import { ModelLibrary } from '../src/view/assets/ModelLibrary.js';
-import { loadAnimLibrary } from '../src/anim/AnimLibrary.js';
+import { loadAnimLibrary } from '../src/anim/v2/RigLibrary.js';   // [C121]
 import { ArmTracker } from '../src/anim/ArmTracker.js';
 import { createArmInput, ARM_PHASE } from '../src/anim/armPhase.js';
 import { COCKPIT_ARMS } from '../src/config/cockpit.js';
@@ -73,6 +71,7 @@ function fakeArm(type) {
   const w = balance.weapons[id];
   return {
     alive: true, raise: 0, raiseIdle: 0, swingTimer: -1, swingHeld: false, firedTick: -1, beamOn: false, cooldown: 0,
+    meleeVariant: -1,   // [C121] advanced at each swing start (weapons.js stepMelee)
     weapon: { id, type, fireInterval: w.fireInterval ?? 0,
       raiseSeconds: w.raiseSeconds ?? balance.armRaise.raiseSeconds[type] ?? 0,
       windupSeconds: w.windupSeconds ?? balance.armRaise.windupSeconds?.[type] ?? 0 },
@@ -94,7 +93,11 @@ function stepFake(arm, trigger, tick) {
     if (arm.cooldown > 0) arm.cooldown -= DT;
     const press = trigger && !arm.swingHeld;
     arm.swingHeld = trigger;
-    if (arm.swingTimer < 0) { if (!press || arm.cooldown > 0) return; arm.swingTimer = w.windupSeconds; }
+    if (arm.swingTimer < 0) {
+      if (!press || arm.cooldown > 0) return;
+      arm.swingTimer = w.windupSeconds;
+      arm.meleeVariant = (arm.meleeVariant + 1) % MELEE_VARIANTS.wrap;   // [C121]
+    }
     else arm.swingTimer = Math.max(0, arm.swingTimer - DT);
     if (arm.swingTimer > 0 || arm.raise < 1) return;
     arm.swingTimer = -1; arm.firedTick = tick; arm.cooldown = w.fireInterval;
@@ -210,8 +213,8 @@ async function buildMech() {
   state.eyeReport = eyeCheck(model, state.eye);
   state.animator = state.lib.createAnimator(model);
   setWeapons();
-  const b = state.lib.bindingFor(model);
-  console.info(`[anim-lab] ${key}: unbound nodes`, b.unbound);
+  const missing = Object.values(ANIM_RIG.nodeOfRig).filter((n) => !model.root.getObjectByName(n));   // [C121]
+  if (missing.length) console.info(`[anim-lab] ${key}: joint groups not in the model`, missing);
 }
 
 /** [C71] Arm set of a side: the select, or '(model)' = the set of the V2 arm the model draws (as the game) */
@@ -220,13 +223,6 @@ const setOf = (s) => {
   const v = $(s === 'armL' ? 'setL' : 'setR').value;
   return v === MODEL_SET ? armSetOf(state.model?.mechType, s) : v;
 };
-/** [C71] Where the side's clips come from, as text: set -> clip set (source, measured / auto sections) */
-function attackText(s) {
-  const a = state.animator?.attackInfo(s);
-  if (!a) return `${s}: -`;
-  const dest = a.source === 'type' ? `weapons.${state.animator.arms[s].type}.${s}` : a.source === 'none' ? '-' : `sets.${a.clipSet}.${s}`;
-  return `${s}: set ${setOf(s) ?? '?'} -> ${a.clipSet ?? '-'} (${a.source}, ${a.sections ?? 'no'} sections) = ${dest}`;
-}
 
 function setWeapons() {
   const wl = $('weaponL').value, wr = $('weaponR').value;
@@ -238,7 +234,14 @@ function setWeapons() {
   buildMarkFields();
 }
 
-// ---- marks editor / time line -------------------------------------------------------------------------------------
+/** [C121] Where the side's clips come from: melee family / aim mount of the arm set, its variant clips */
+function attackText(s) {
+  const a = state.animator?.attackInfo(s);
+  if (!a) return `${s}: -`;
+  return `${s}: set ${setOf(s) ?? '?'} -> ${a.source} [${(a.clips ?? []).join(', ') || 'no clip'}]`;
+}
+
+// ---- marks (read only, [C121] RTS sections) / time line ------------------------------------------------------------
 function buildMarkFields() {
   const box = $('marks');
   box.textContent = '';
@@ -246,58 +249,27 @@ function buildMarkFields() {
   if (!mark) { $('json').value = '(no clip on this side)'; return; }
   for (const k of MARKS) {
     const label = document.createElement('label');
-    label.innerHTML = `<span style="min-width:0;color:${MARK_COLORS[k]}">${k}</span>`;
-    const input = document.createElement('input');
-    input.type = 'number'; input.step = '0.01'; input.min = '0'; input.value = String(mark[k]);
-    const set = (v) => { mark[k] = v; mark.sections = sectionsFromMarks(mark, !!mark.sections?.windup); showJson(); };
-    input.addEventListener('input', () => { const v = Number(input.value); if (Number.isFinite(v)) set(v); });
-    // re-measure: scrub the time line to the pose, then take its time for this mark
-    const take = document.createElement('button');
-    take.textContent = '← scrub';
-    take.title = 'set this mark to the scrubbed clip time';
-    take.addEventListener('click', () => {
-      const t = state.animator?.scrub[side()];
-      if (!(t >= 0)) return;
-      const v = Number(t.toFixed(ANIM_SOURCE.sectionDecimals));
-      input.value = String(v);
-      set(v);
-    });
-    label.appendChild(input);
-    label.appendChild(take);
+    label.innerHTML = `<span style="min-width:0;color:${MARK_COLORS[k]}">${k}</span> <b>${mark[k].toFixed(3)}</b>`;
     box.appendChild(label);
   }
   showJson();
 }
-/**
- * The side's clip entry as it belongs into data/animation.json weapons.<type>.<side>[i] or [C71] sets.<Set>.<side>[i]
- * (destination: the info line "clips"); an automatic entry loses origin.auto (pasted = measured)
- */
+/** The side's clip with its RTS sections (data/rts/anim.json; to change them: RTS, then sync) */
 function showJson() {
   const mark = state.animator?.mark(side());
   if (!mark) { $('json').value = ''; return; }
-  const entry = { clip: mark.clip, sections: sectionsFromMarks(mark, !!mark.sections?.windup) };
-  if (mark.origin) {
-    const { auto, ...origin } = mark.origin;
-    entry.origin = origin;
-  }
-  $('json').value = JSON.stringify(entry);
+  const prep = state.lib.prepare(mark.clip);
+  $('json').value = JSON.stringify({ clip: mark.clip, duration: prep?.duration, sections: prep?.sections ?? null });
 }
-/** Re-measures the source reference of every used clip from the loaded skeleton (new data.clips) + the load warnings */
+/** [C121] The clips both sides play (variants) and whether each is in MechClips */
 function showSources() {
-  const lib = state.lib;
-  const names = new Set(['stand', 'walk', 'run'].map((k) => lib.data.locomotion[k]));
-  for (const { entry } of clipEntries(lib.data)) names.add(entry.clip);   // [C71] weapons + measured sets
-  // [C71] + the clips the current sides play (an automatic set has no reference yet: measure it, then paste both)
-  for (const s of ['armL', 'armR']) for (const e of state.animator?.attackInfo(s)?.entries ?? []) names.add(e.clip);
-  const clips = {};
-  for (const n of names) {
-    const c = lib.clips.get(n);
-    clips[n] = c ? roundFingerprint(clipFingerprint(c), lib.data.skeleton) : 'MISSING in the skeleton';
+  const lines = [];
+  for (const s of ['armL', 'armR']) {
+    for (const c of state.animator?.attackInfo(s)?.clips ?? []) lines.push(`${s} ${c}: ${state.lib.clips.has(c) ? 'ok' : 'MISSING'}`);
   }
-  const lines = Object.entries(clips).map(([n, v]) => `    ${JSON.stringify(n)}: ${JSON.stringify(v)}`);
-  const warn = lib.sourceWarnings.length ? lib.sourceWarnings.map((w) => `// ${w}`).join('\n') : '// load: every clip matches its reference';
-  $('json').value = `${warn}\n  "clips": {\n${lines.join(',\n')}\n  }`;
+  $('json').value = lines.join('\n') || '(no clips)';
 }
+
 function drawTimeline() {
   const tl = $('timeline');
   const g = tl.getContext('2d');
@@ -411,8 +383,9 @@ function frame(now) {
         + (arm ? `\n   raise ${arm.raise.toFixed(2)} swing ${arm.swingTimer.toFixed(2)} fired ${arm.firedTick} beam ${arm.beamOn}` : ''));
     }
     lines.push(`clips ${attackText('armL')}\n      ${attackText('armR')}`);   // [C71]
-    const w = a.locoW;
-    lines.push(`stand ${w[0].toFixed(2)} walk ${w[1].toFixed(2)} run ${w[2].toFixed(2)}  cycle ${a.phase.toFixed(2)}`);
+    // [C121 r3] MechAnimatorV2 base layer weights: gait wMove (stand = 1 - wMove), run share wRun, turn on the spot wTurn
+    lines.push(`stand ${(1 - a.wMove).toFixed(2)} move ${a.wMove.toFixed(2)} run ${a.wRun.toFixed(2)} turn ${a.wTurn.toFixed(2)}`
+      + `  cycle ${a.phase.toFixed(2)}${a.hover ? '  hover' : ''}`);
     if (state.eyeReport) lines.push(state.eyeReport);   // [C58]
     info.textContent = lines.join('\n');
   }
@@ -442,14 +415,13 @@ async function main() {
   state.catalog = catalog;
   for (const id of Object.keys(catalog?.mechTypes ?? {})) $('type').add(new Option(id, id));
   fillParts();
-  const weapons = ['none', ...Object.keys(lib.data.weapons).filter((k) => !k.startsWith('_'))];
+  // [C121] weapon types the animator knows: melee + ANIM_RIG.mountOfType
+  const weapons = ['none', 'melee', ...Object.keys(ANIM_RIG.mountOfType)];
   for (const id of ['weaponL', 'weaponR']) for (const w of weapons) $(id).add(new Option(w, w));
-  // [C71] arm sets: '(model)' first, then every set with clips in the skeleton or an arm part in data/rts/stats.json
+  // arm sets: '(model)' first, then every set with an arm part in data/rts/stats.json or rules.anim.rig
   const sets = new Set();
-  for (const n of lib.clips.keys()) {
-    if (n.startsWith(ANIM_SETS.clipPrefix)) sets.add(n.slice(ANIM_SETS.clipPrefix.length, n.indexOf('_')));
-  }
-  for (const [s, p] of Object.entries(lib.stats?.parts ?? {})) if (p?.arm) sets.add(s);
+  for (const [s, p] of Object.entries(lib.parts ?? {})) if (p?.arm) sets.add(s);
+  for (const [s, r] of Object.entries(lib.rules?.rig ?? {})) if (r?.arm) sets.add(s);
   for (const id of ['setL', 'setR']) {
     $(id).add(new Option('(model)', MODEL_SET));
     for (const s of [...sets].sort()) $(id).add(new Option(s, s));

@@ -58,7 +58,7 @@ async function main() {
   check(catalog.warnings.length === 0, 'no catalog warnings', catalog.warnings.join('; '));
   check(all.length > 0 && catalog.bySection.legs.length > 0 && catalog.bySection.torso.length > 0 && catalog.bySection.arm.length > 0,
     'parts of every section', `legs ${catalog.bySection.legs.length}, torso ${catalog.bySection.torso.length}, arms ${catalog.bySection.arm.length}`);
-  check(!all.some((p) => p.set === 'Frame'), 'unbuildable parts (Frame) left out');
+  check(!all.some((p) => p.set === 'Chassis'), 'unbuildable parts (Chassis) left out');
   const noModel = [];
   for (const p of all) {
     for (const f of catalog.factionIds) {
@@ -74,12 +74,12 @@ async function main() {
   check(weaponArms.every((p) => WEAPON_TYPES.includes(p.weapon.type) && catalog.weapons[p.weapon.id]), 'every arm weapon maps to one of the 5 Crew types');
   check(weaponArms.every((p) => Object.values(catalog.weapons[p.weapon.id]).every((v) => typeof v !== 'number' || Number.isFinite(v))), 'derived weapons hold finite numbers');
   const typeOf = (id) => getPart(catalog, id)?.weapon?.type ?? null;
-  check(typeOf('GattlingGun.arm') === 'autocannon' && typeOf('TankCannon.arm') === 'cannon' && typeOf('RocketArm.arm') === 'missiles'
-    && typeOf('HammerHand.arm') === 'fist' && typeOf('SniperLaser.arm') === 'laser' && typeOf('PlasmaCannon.arm') === 'cannon',
+  check(typeOf('GunMini.arm') === 'autocannon' && typeOf('CannonTank.arm') === 'cannon' && typeOf('RocketVolley.arm') === 'missiles'
+    && typeOf('Hammer.arm') === 'fist' && typeOf('SniperLaser.arm') === 'laser' && typeOf('CannonPlasma.arm') === 'cannon',
     'weapon mapping: gattling = autocannon, tank cannon / plasma = cannon, rockets = missiles, hammer = fist, sniper = laser');
   check(getPart(catalog, 'Shield.arm') && getPart(catalog, 'Shield.arm').weapon === null, 'a shield arm has no weapon (empty mount / bash)');
-  check(partsFor(catalog, 'earth', 'arm').every((p) => availableTo(p, 'earth')) && !partsFor(catalog, 'earth', 'arm').some((p) => p.set === 'GattlingGun')
-    && partsFor(catalog, 'mars', 'arm').some((p) => p.set === 'GattlingGun'), 'faction exclusive parts: GattlingGun is Mars only');
+  check(partsFor(catalog, 'earth', 'arm').every((p) => availableTo(p, 'earth')) && !partsFor(catalog, 'earth', 'arm').some((p) => p.set === 'GunMini')
+    && partsFor(catalog, 'mars', 'arm').some((p) => p.set === 'GunMini'), 'faction exclusive parts: GunMini is Mars only');
   check(getPart(catalog, 'Recon.torso').factions?.join() === 'mercury' && getPart(catalog, 'Recon.legs').factions === null, 'section-level exclusivity (Recon torso = Mercury, Recon legs shared)');
   check(tierFor(getPart(catalog, 'Armor.legs'), 'mars') === 1 && tierFor(getPart(catalog, 'Armor.legs'), 'earth') === 2, 'tier per race (Armor legs: Mars 1, Earth 2)');
 
@@ -100,21 +100,21 @@ async function main() {
   check(s0 && s0.weapons[0]?.type === 'missiles' && s0.weapons[1]?.type === 'fist' && s0.power > 0, 'summary of the start loadout', `power ${s0?.power}, ${s0?.weapons.map((w) => w?.type)}`);
 
   const bad = (l, code, opts) => validateLoadout(catalog, l, opts).errors.some((e) => e.code === code);
-  check(bad({ ...start, legs: 'RocketArm.arm' }, LOADOUT_ERROR.WRONG_SLOT), 'an arm in the legs slot is refused');
-  check(bad({ ...start, armL: 'GattlingGun.arm' }, LOADOUT_ERROR.WRONG_FACTION), 'a part of another faction is refused');
+  check(bad({ ...start, legs: 'RocketVolley.arm' }, LOADOUT_ERROR.WRONG_SLOT), 'an arm in the legs slot is refused');
+  check(bad({ ...start, armL: 'GunMini.arm' }, LOADOUT_ERROR.WRONG_FACTION), 'a part of another faction is refused');
   check(bad({ ...start, armR: 'Nope.arm' }, LOADOUT_ERROR.UNKNOWN_PART) && bad({ ...start, faction: 'Q' }, LOADOUT_ERROR.UNKNOWN_FACTION), 'unknown part / faction is refused');
-  check(bad({ ...start, armL: 'TankCannon.arm' }, LOADOUT_ERROR.NOT_OWNED, { owned: kit.owned }), 'a part that is not owned is refused');
-  check(bad({ faction: 'venus', legs: 'HighSpeed.legs', torso: 'LightenedTorso.torso', armL: 'PlasmaCannon.arm', armR: 'ElectroGrip.arm' }, LOADOUT_ERROR.ARM_TOO_HEAVY),
+  check(bad({ ...start, armL: 'CannonTank.arm' }, LOADOUT_ERROR.NOT_OWNED, { owned: kit.owned }), 'a part that is not owned is refused');
+  check(bad({ faction: 'venus', legs: 'Speed.legs', torso: 'Lightened.torso', armL: 'CannonPlasma.arm', armR: 'HandElectric.arm' }, LOADOUT_ERROR.ARM_TOO_HEAVY),
     'an arm too heavy for a light torso is refused');
-  const heavy = { faction: 'earth', legs: 'Basic.legs', torso: 'Armor.torso', armL: 'TankCannon.arm', armR: 'RocketArm.arm' };
+  const heavy = { faction: 'earth', legs: 'Basic.legs', torso: 'Armor.torso', armL: 'CannonTank.arm', armR: 'RocketVolley.arm' };
   const vh = validateLoadout(catalog, heavy);
   const sh = summarize(catalog, heavy);
   check(vh.ok && vh.warnings[0]?.code === LOADOUT_WARNING.OVERLOAD && sh.overloaded && sh.walk < sb.walk,
     'overload is allowed with a warning and slows the mech', `load ${sh.load}/${sh.capacity}, walk ${sh.walk}`);
   const cmp = compareSummaries(sb, sh);
   check(cmp.find((r) => r.key === 'hp').better === 1 && cmp.find((r) => r.key === 'walk').better === -1, 'comparison: more HP green, slower red');
-  check(canMount(catalog, start, 'armL', 'TankCannon.arm').ok && !canMount(catalog, start, 'armL', 'GattlingGun.arm').ok, 'canMount per slot');
-  const fixed = repairLoadout(catalog, { faction: 'mars', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketArm.arm', armR: 'zzz' }, kit.owned);
+  check(canMount(catalog, start, 'armL', 'CannonTank.arm').ok && !canMount(catalog, start, 'armL', 'GunMini.arm').ok, 'canMount per slot');
+  const fixed = repairLoadout(catalog, { faction: 'mars', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'RocketVolley.arm', armR: 'zzz' }, kit.owned);
   check(fixed && validateLoadout(catalog, fixed, { owned: kit.owned }).ok && fixed.faction === 'mars', 'repair gives a valid loadout for the faction', JSON.stringify(fixed));
   check(repairLoadout(catalog, null, kit.owned) !== null, 'repair survives garbage');
 
@@ -196,25 +196,25 @@ async function main() {
     && validateLoadout(catalog, fresh.active, { owned: fresh.owned }).ok && !('tier' in fresh) && !('missions' in fresh),
   'a new player gets credits, parts and a valid active loadout ([C90] no tier / missions)');
   const p = JSON.parse(JSON.stringify(fresh));
-  // [C90] the pilot level is the only rule: TankCannon (X) needs levelUnlocks' level, an unlisted part level 1
-  const tankLevel = levelGate(progression, 'TankCannon.arm', 'earth');
+  // [C90] the pilot level is the only rule: CannonTank (X) needs levelUnlocks' level, an unlisted part level 1
+  const tankLevel = levelGate(progression, 'CannonTank.arm', 'earth');
   const rich = { ...p, credits: 100000 };
-  check(Number.isInteger(tankLevel) && tankLevel > 1 && canBuy(rich, catalog, 'TankCannon.arm', 'earth', { progression, level: tankLevel - 1 }).code === 'level'
-    && canBuy(rich, catalog, 'TankCannon.arm', 'earth', { progression, level: tankLevel }).ok,
+  check(Number.isInteger(tankLevel) && tankLevel > 1 && canBuy(rich, catalog, 'CannonTank.arm', 'earth', { progression, level: tankLevel - 1 }).code === 'level'
+    && canBuy(rich, catalog, 'CannonTank.arm', 'earth', { progression, level: tankLevel }).ok,
   'a part is refused below its level and can be bought from it', `level ${tankLevel}`);
-  check(canBuy(rich, catalog, 'TankCannon.arm', 'earth', { progression, level: 1 }).need?.value === tankLevel
-    && canBuy(rich, catalog, 'TankCannon.arm', 'earth').ok, 'need = { kind: level, value }; no gate (no progression data) = no level check');
-  check(levelGate(progression, 'DrunkMissile.legs', 'earth') > 1 && canBuy(rich, catalog, 'DrunkMissile.legs', 'earth', { progression, level: 1 }).code === 'level',
+  check(canBuy(rich, catalog, 'CannonTank.arm', 'earth', { progression, level: 1 }).need?.value === tankLevel
+    && canBuy(rich, catalog, 'CannonTank.arm', 'earth').ok, 'need = { kind: level, value }; no gate (no progression data) = no level check');
+  check(levelGate(progression, 'MissileSwarm.legs', 'earth') > 1 && canBuy(rich, catalog, 'MissileSwarm.legs', 'earth', { progression, level: 1 }).code === 'level',
     'a level-gated legs part follows its level too');
   check(levelGate(progression, 'Basic.legs', 'earth') === null && canBuy({ ...rich, owned: [] }, catalog, 'Basic.legs', 'earth', { progression, level: 1 }).ok,
     'a part not in levelUnlocks (start kit) = level 1');
-  check(canBuy(p, catalog, 'GattlingGun.arm', 'earth').code === 'faction', 'a part of another faction cannot be bought');
+  check(canBuy(p, catalog, 'GunMini.arm', 'earth').code === 'faction', 'a part of another faction cannot be bought');
   check(canBuy(p, catalog, 'Basic.legs', 'earth').code === 'owned', 'an owned part cannot be bought again');
-  const dm = getPart(catalog, 'DrunkMissile.legs');
-  const buy = buyPart(p, catalog, 'DrunkMissile.legs', 'earth');
-  check(buy.ok && p.credits === fresh.credits - dm.price && p.owned.includes('DrunkMissile.legs'), 'buying pays the price and adds the part', `price ${dm.price}`);
-  check(mountPart(p, catalog, 'legs', 'DrunkMissile.legs').ok && p.active.legs === 'DrunkMissile.legs', 'an owned part mounts');
-  check(!mountPart(p, catalog, 'armL', 'Basic.legs').ok && !mountPart(p, catalog, 'armL', 'TankCannon.arm').ok, 'a wrong-slot / not owned part does not mount');
+  const dm = getPart(catalog, 'MissileSwarm.legs');
+  const buy = buyPart(p, catalog, 'MissileSwarm.legs', 'earth');
+  check(buy.ok && p.credits === fresh.credits - dm.price && p.owned.includes('MissileSwarm.legs'), 'buying pays the price and adds the part', `price ${dm.price}`);
+  check(mountPart(p, catalog, 'legs', 'MissileSwarm.legs').ok && p.active.legs === 'MissileSwarm.legs', 'an owned part mounts');
+  check(!mountPart(p, catalog, 'armL', 'Basic.legs').ok && !mountPart(p, catalog, 'armL', 'CannonTank.arm').ok, 'a wrong-slot / not owned part does not mount');
   p.credits = 0;
   check(canBuy(p, catalog, 'Armor.legs', 'mars').code === 'credits', 'not enough credits is refused');
   check(setFaction(p, catalog, 'mars').ok && validateLoadout(catalog, p.active, { owned: p.owned }).ok && p.active.faction === 'mars', 'changing the faction repairs the loadout with owned parts');
@@ -235,20 +235,24 @@ async function main() {
     reloadProfile();
     createPilot(0, { name: 'Test', faction: 'earth' });
     updateProgress((d) => { ensureStarted(d, catalog, 'earth'); });
-    updateProgress((d) => buyPart(d, catalog, 'DrunkMissile.legs', 'earth'));
+    updateProgress((d) => buyPart(d, catalog, 'MissileSwarm.legs', 'earth'));
     updateProgress((d) => saveSlot(d, 0, 'Saved'));
     const credits = getProgress().credits;
     reloadProfile();
     const after = getProgress();
-    check(after.credits === credits && after.owned.includes('DrunkMissile.legs')
+    check(after.credits === credits && after.owned.includes('MissileSwarm.legs')
       && after.slots[0]?.name === 'Saved' && after.active?.faction === 'earth', 'credits, parts and saved slot survive a reload', `credits ${after.credits}`);
     // an old profile (progress without pilots, [C90] with tier + missions) with broken values: migrated to pilot 1 and cleaned
-    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { initialized: true, credits: 'x', tier: 99, owned: [1, {}, 'Basic.legs', 'Basic.legs', '<b>'], missions: { a: 5, 'ok_1': { done: true, plays: -3 } }, slots: 'no', active: { faction: 'X' } } }));   // [FN1] an old profile: old faction letter X = earth
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { initialized: true, credits: 'x', tier: 99, owned: [1, {}, 'Basic.legs', 'Basic.legs', '<b>'], missions: { a: 5, 'ok_1': { done: true, plays: -3 } }, slots: 'no', active: { faction: 'earth' } } }));   // [C133] a planet id (an old letter: no pilot, below)
     reloadProfile();
     const garbage = getProgress();
     check(getActivePilot()?.faction === 'earth' && garbage.credits === 0 && garbage.owned.join() === 'Basic.legs' && garbage.slots.length === PROGRESS_LIMITS.saveSlots
       && garbage.slots.every((s) => s === null) && garbage.active === null && !('tier' in garbage) && !('missions' in garbage),
     'bad progress data is cleaned (clamped, deduplicated, invalid dropped; [C90] tier and missions dropped)');
+    // [C133] user 2026-12-16: an old faction letter is not converted and gets no default faction -> no pilot (New pilot)
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, settings: {}, progress: { initialized: true, credits: 5, active: { faction: 'X' } } }));
+    reloadProfile();
+    check(getActivePilot() === null, '[C133] an old profile with an old faction letter -> no pilot, no default faction');
     localStorage.setItem(KEY, '{not json');
     reloadProfile();
     check(getActivePilot() === null && getProgress().initialized === false && getProgress().credits === 0, 'broken storage = no pilot, a new player');
@@ -285,11 +289,11 @@ async function main() {
     wEl.querySelector('[data-slot="armL"]').click();
     const rows = [...wEl.querySelectorAll('.ws-part')];
     check(rows.length === partsFor(data.catalog, 'earth', 'arm').length, 'switching the slot lists the arms');
-    const owned = rows.find((r) => r.dataset.part === 'KatanaSword.arm');
+    const owned = rows.find((r) => r.dataset.part === 'SwordKatana.arm');
     owned.click();
     check(wEl.querySelector('[data-role="stats"] .st-row b.up, [data-role="stats"] .st-row b.down') !== null, 'selecting another part shows the green / red comparison');
     wEl.querySelector('[data-role="action"]').click();
-    check(getProgress().active.armL === 'KatanaSword.arm', 'the action button mounts an owned part');
+    check(getProgress().active.armL === 'SwordKatana.arm', 'the action button mounts an owned part');
     const buyRow = [...wEl.querySelectorAll('.ws-part')].find((r) => r.classList.contains('buy'));
     if (buyRow) {
       const id = buyRow.dataset.part;

@@ -342,7 +342,7 @@ const clamp01 = (v) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
 export class DrillTruckUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: import('three').ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'drillTruck', name: 'DrillTruckUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'truckDrill', name: 'DrillTruckUnit' });
     this.workKind = 'none';
     this.workTarget = 0;   // amount set by the owner (0 unless 'harvest')
     this.workLevel = 0;    // smoothed 0..1
@@ -421,4 +421,4 @@ export class DrillTruckUnit extends ProcUnit {
   }
 }
 
-registerProcUnit('drillTruck', (race, teamColor, opts) => new DrillTruckUnit({ race, teamColor, ...opts }));
+registerProcUnit('truckDrill', (race, teamColor, opts) => new DrillTruckUnit({ race, teamColor, ...opts }));

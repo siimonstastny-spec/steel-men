@@ -19,7 +19,7 @@
 //
 // [R2] Jet crossings (docs/notes/n6-jumpjet.md), straight runs of blocked cells (8 directions) from a free cell to the
 // next free cell, centre-to-centre distance ≤ range, cost = length + penalty:
-//   flyRange > 0 (JetPack 'flight'): over anything (walls, cliffs, rifts, buildings) – landing waypoint `fly = true`;
+//   flyRange > 0 (Jetpack 'flight'): over anything (walls, cliffs, rifts, buildings) – landing waypoint `fly = true`;
 //   hopRange > 0 (JumpJet 'hopRun'): only over rift cells (a run touching any other obstacle is not a crossing) –
 //                landing waypoint `hop = true`.
 // When the landing is the goal itself, findPath returns `goalFly` / `goalHop`. Smoothing never skips a crossing: the

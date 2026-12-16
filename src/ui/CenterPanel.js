@@ -56,7 +56,7 @@ function unitIconMarkup(u, world) {
   let html = '';
   if (u.isStructure) html = buildingIconHtml(u.unitId, race, u.team);
   else if (u.isMech) {
-    for (const k of MECH_SLOT_KEYS) LOADOUT[k] = u.parts?.[k]?.stats?.path ?? null;
+    for (const k of MECH_SLOT_KEYS) LOADOUT[k] = u.parts?.[k]?.stats?.key ?? null; // [OL1-W2] part keys
     html = robotIconHtml(LOADOUT, race, u.team);
   } else html = unitIconHtml(u.isVehicle ? u.unitId : 'crew', race, u.team);
   return html || unitIcon(u);

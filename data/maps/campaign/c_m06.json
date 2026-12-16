@@ -286,7 +286,7 @@
     { "seat": 1, "role": "player", "faction": "Merkur", "commander": "Ilja Voss", "start": 0, "ai": null, "label": "start v osadě na západě, plná základna" },
     { "seat": 2, "role": "enemy", "faction": "Země", "start": 1, "ai": "AI-pevnost na severu u 2. průsmyku (kaňon)", "label": "AI-pevnost na severu u 2. průsmyku (kaňon)" },
     { "seat": 3, "role": "enemy", "faction": "Mars", "start": 2, "ai": "AI-pevnost na jihu u 3. průsmyku (sutinové pole)", "label": "AI-pevnost na jihu u 3. průsmyku (sutinové pole)" },
-    { "seat": 4, "role": "neutral", "faction": "Konvoj uprchlíků", "start": null, "ai": null, "label": "skript, nostart – 8 hoverTrucků po trase p1–p6 k rampám" }
+    { "seat": 4, "role": "neutral", "faction": "Konvoj uprchlíků", "start": null, "ai": null, "label": "skript, nostart – 8 stavebních vozů (truckBuilder) po trase p1–p6 k rampám" }
   ],
   "markers": [
     { "key": "c", "index": 1, "id": "c1", "type": "civilians", "substrate": ".", "rect": [8, 100, 19, 111], "col": 14, "row": 106, "cells": 144, "label": "Osada – kontejnery uprchlíků čekajících na konvoj" },

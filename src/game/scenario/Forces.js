@@ -18,7 +18,7 @@
 // a patrol unit that fought resumes at the nearest point of its path; relationsChanged() after a relation flip.
 import * as THREE from 'three';
 import { SCENARIO, SIM, LOADOUT, basicLoadout } from '../../config.js';
-import { getStats, unitStats, crewStats, raceName, modelRaceOf } from '../../data/Stats.js';
+import { getStats, unitStats, crewStats, raceName } from '../../data/Stats.js';
 import { Structure } from '../../units/Structure.js';
 import { structureClassFor } from '../../units/structureClasses.js';
 import { Crew } from '../../units/Crew.js';
@@ -99,7 +99,7 @@ function takeSlots(world, point, count) {
 
 // ---------- unit jobs (placement and spawns) ----------
 
-/** 'vehicle:gunTank' → { kind: 'vehicle', id: 'gunTank' }; 'mech' / 'crew' without id */
+/** 'vehicle:tankCannon' → { kind: 'vehicle', id: 'tankCannon' }; 'mech' / 'crew' without id */
 function parseUnit(unit) {
   if (typeof unit !== 'string') throw new Error(`unit "${unit}": string expected`);
   const i = unit.indexOf(':');
@@ -123,23 +123,23 @@ function squadSizes(n, race, team, single) {
 }
 
 /**
- * Model paths { legs, torso, leftArm, rightArm } of a named loadout (data/campaign/loadouts.json: part set ids) or an
- * inline { slot: set } object. Ignores exclusivity / research (scripted units): the set of the race, of its model race,
- * raceless, any race – in that order; a missing set falls back to Basic, then to config basicLoadout.
+ * Part keys { legs, torso, leftArm, rightArm } of a named loadout (data/campaign/loadouts.json: part set ids) or an
+ * inline { slot: set } object. Ignores exclusivity / research (scripted units): the set of the race, raceless, any
+ * race – in that order; a missing set falls back to Basic, then to config basicLoadout. [OL1-W2] The catalog has
+ * every set for every race (no model race step any more).
  */
 export function resolveLoadout(catalog, race, loadout, data) {
   const lo = typeof loadout === 'string' ? data?.loadouts?.[loadout] : (loadout && typeof loadout === 'object' ? loadout : null);
   if (typeof loadout === 'string' && !lo) console.warn(`[scenario] loadout "${loadout}" not in loadouts.json – Basic`);
-  const modelRace = modelRaceOf(race) ?? race;
-  const basic = basicLoadout(modelRace);
+  const basic = basicLoadout(race);
   const out = {};
   for (const slot of MECH_SLOTS) {
     const list = catalog?.[slot] ?? EMPTY;
-    const find = (set) => list.find((p) => p.set === set && p.race === race)
-      ?? list.find((p) => p.set === set && p.race === modelRace)
+    const find = (set) => list.find((p) => p.set === set && p.race === race && !p.fusionMaker)
       ?? list.find((p) => p.set === set && p.race == null)
+      ?? list.find((p) => p.set === set && !p.fusionMaker)
       ?? list.find((p) => p.set === set) ?? null;
-    out[slot] = (lo?.[slot] ? find(lo[slot])?.path : null) ?? find(LOADOUT.fallbackSet)?.path ?? basic[slot];
+    out[slot] = (lo?.[slot] ? find(lo[slot])?.key : null) ?? find(LOADOUT.fallbackSet)?.key ?? basic[slot];
   }
   return out;
 }

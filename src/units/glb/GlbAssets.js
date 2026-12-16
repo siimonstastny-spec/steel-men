@@ -1,7 +1,7 @@
 // Steel Men – shared assets of the approved unit / building GLBs (docs/notes/glb-deploy.md, contracts
 // blender/units/CONTRACT.md, blender/buildings/CONTRACT.md). Visual only: nothing here is read by the simulation.
 //   loadGlbManifest()                 data/glbModels.json (+ optional data/glbScale.json), once
-//   glbEntry('units', 'gunTank', 'earth') manifest entry { file, fp, centre, height, race } or null
+//   glbEntry('units', 'tankCannon', 'earth') manifest entry { file, fp, centre, height, race } or null
 //   loadGlbTemplate(group, entry)     prepared template (one per file, kept for the session like AssetLoader's cache)
 //   acquirePaint / releasePaint       team-coloured copies of a paint material (COLOR_0 × detail atlas, `_TEAM` mask)
 // Template preparation (once per file): every mesh is merged into one mesh per (anchor node, LOD level, material), where
@@ -11,8 +11,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { GLB_MODELS, HIGHLIGHT } from '../../config.js';
-import { raceFromModelSuffix } from '../../data/FactionIds.js';
+import { GLB_MODELS, HIGHLIGHT, VEHICLE_GLB } from '../../config.js';
 
 const ROOT = new URL('../../../', import.meta.url);   // project root (works from index.html and from docs/*.html)
 const loader = new GLTFLoader();
@@ -22,34 +21,34 @@ let manifestJob = null;
 let manifest = null;
 let fixedScales = null;
 
-/**
- * [FN1] The manifests are keyed by the model file suffix ({ group: { id: { 'X': … } } }, written by blender/tools/
- * glb-manifest.ps1, read by Crew too): re-keyed to faction ids once on load. FN2: drop this when the files carry the ids.
- */
-function rekeyBySuffix(groups) {
-  const out = {};
-  for (const [group, ids] of Object.entries(groups)) {
-    out[group] = {};
-    for (const [id, bySuffix] of Object.entries(ids ?? {})) {
-      out[group][id] = Object.fromEntries(Object.entries(bySuffix ?? {}).map(([k, v]) => [raceFromModelSuffix(k) ?? k, v]));
-    }
-  }
-  return out;
-}
-
 /** GLB models switched on: GLB_MODELS.enabled, and `window.steelMen.glb = false` turns them off (comparison / fallback) */
 export const glbEnabled = () => GLB_MODELS.enabled && globalThis.window?.steelMen?.glb !== false;
+
+/** [VZ1-W2] debug switch ?vehModels=full: entries with a `full` file load the uncut model (performance comparison) */
+export function vehicleModelsFull() {
+  try {
+    return new URLSearchParams(globalThis.location?.search ?? '').get(VEHICLE_GLB.fullParam) === VEHICLE_GLB.fullValue;
+  } catch { return false; }
+}
 
 /** Loads the manifest (and the optional fixed scales) once; resolves to the manifest */
 export function loadGlbManifest() {
   if (!manifestJob) {
     const get = (path) => fetch(new URL(path, ROOT)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     manifestJob = Promise.all([get(GLB_MODELS.manifest), get(GLB_MODELS.scales)]).then(([m, s]) => {
-      manifest = rekeyBySuffix(m ?? { units: {}, structures: {} });
+      manifest = m ?? { units: {}, structures: {} };   // [FN3b] keyed by faction id ({ group: { id: { earth: … } } })
+      const full = vehicleModelsFull();
+      if (full) console.info(`[GlbAssets] ?${VEHICLE_GLB.fullParam}=${VEHICLE_GLB.fullValue}: uncut vehicle models (debug)`);
       for (const group of Object.values(manifest)) {
-        for (const byRace of Object.values(group)) for (const [race, e] of Object.entries(byRace)) e.race = race;
+        for (const byRace of Object.values(group)) {
+          for (const [race, e] of Object.entries(byRace)) {
+            e.race = race;
+            e.model = e.file.replace(/\.glb$/i, '');   // [VZ1-W2] model name (config tables), same for the cut / full file
+            if (full && e.full) { e.cut = e.file; e.file = e.full; }
+          }
+        }
       }
-      fixedScales = rekeyBySuffix(s ?? {});
+      fixedScales = s ?? {};
       return manifest;
     });
   }
@@ -151,7 +150,7 @@ function attrSignature(g) {
 
 /**
  * Builds the template of one GLB: merged meshes per (anchor, LOD, material), node / socket names, clips by short name
- * ('GunTankX__fire' → 'fire'), wheel radii, root extras and the footprint of the manifest.
+ * ('TankCannonEarth__fire' → 'fire'), wheel radii, root extras and the footprint of the manifest.
  */
 function prepareTemplate(gltf, entry) {
   const scene = gltf.scene;
@@ -249,6 +248,7 @@ function prepareTemplate(gltf, entry) {
   scene.updateMatrixWorld(true);
   return {
     file: entry.file,
+    model: entry.model ?? entry.file.replace(/\.glb$/i, ''),   // [VZ1-W2] model name (VEHICLE_GLB tables), cut / full alike
     scene,
     clips,
     clipNodes,

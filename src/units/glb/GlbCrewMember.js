@@ -1,4 +1,4 @@
-// Steel Men – one GLB crew figure (CrewX/Y/Z/W.glb) with the API Crew.js uses for procedural figures (ProcCrewMember):
+// Steel Men – one GLB crew figure (Crew<Faction>.glb, CrewEarth.glb …) with the API Crew.js uses for procedural figures (ProcCrewMember):
 // setMotion(speed) → run / idle loop, tick(dt), setTeamColor, enableBatching, dispose. Visual only.
 import { GLB_MODELS } from '../../config.js';
 import { GlbModel } from './GlbModel.js';

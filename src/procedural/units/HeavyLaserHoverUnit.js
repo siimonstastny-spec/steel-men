@@ -81,8 +81,8 @@ const CACHE = createUnitCache(buildHeavyLaserHover);
 export class HeavyLaserHoverUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: import('three').ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'heavyLaserHover', name: 'HeavyLaserHoverUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'tankLaserHeavy', name: 'HeavyLaserHoverUnit' });
   }
 }
 
-registerProcUnit('heavyLaserHover', (race, teamColor, opts) => new HeavyLaserHoverUnit({ race, teamColor, ...opts }));
+registerProcUnit('tankLaserHeavy', (race, teamColor, opts) => new HeavyLaserHoverUnit({ race, teamColor, ...opts }));

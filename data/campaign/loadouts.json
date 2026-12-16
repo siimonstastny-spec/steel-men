@@ -1,21 +1,21 @@
 {
-  "mercury_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "LaserRepeater", "rightArm": "LaserRepeater" },
-  "mercury_light":  { "legs": "ArmorSpeedLegs", "torso": "LightArmorTorso", "leftArm": "LaserRepeater", "rightArm": "LaserRepeater" },
-  "mercury_medium": { "legs": "ArmorSpeedLegs", "torso": "LightArmorTorso", "leftArm": "LaserRipper", "rightArm": "LaserShield" },
-  "mercury_heavy":  { "legs": "LaserShieldLegs", "torso": "LaserGunsTorso", "leftArm": "PhotonLauncher", "rightArm": "PhotonDeflector" },
+  "mercury_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "RepeaterLaser", "rightArm": "RepeaterLaser" },
+  "mercury_light":  { "legs": "ArmorSpeed", "torso": "ArmorLight", "leftArm": "RepeaterLaser", "rightArm": "RepeaterLaser" },
+  "mercury_medium": { "legs": "ArmorSpeed", "torso": "ArmorLight", "leftArm": "ShieldLaser", "rightArm": "RipperLaser" },
+  "mercury_heavy":  { "legs": "ShieldLaser", "torso": "GunsLaser", "leftArm": "DeflectorPhoton", "rightArm": "LauncherPhoton" },
 
-  "venus_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "ElectroGrip", "rightArm": "ElectroGrip" },
-  "venus_light":  { "legs": "HighSpeed", "torso": "LightenedTorso", "leftArm": "PlasmaCannon", "rightArm": "ElectroGrip" },
-  "venus_medium": { "legs": "HighSpeed", "torso": "LightenedTorso", "leftArm": "PlasmaCannon", "rightArm": "EnergyShield" },
-  "venus_heavy":  { "legs": "PlasmaLegs", "torso": "PlasmaGunsTorso", "leftArm": "PlasmaSniper", "rightArm": "PlasmaCutter" },
+  "venus_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "HandElectric", "rightArm": "HandElectric" },
+  "venus_light":  { "legs": "Speed", "torso": "Lightened", "leftArm": "HandElectric", "rightArm": "CannonPlasma" },
+  "venus_medium": { "legs": "Speed", "torso": "Lightened", "leftArm": "ShieldEnergy", "rightArm": "CannonPlasma" },
+  "venus_heavy":  { "legs": "CannonsPlasma", "torso": "CannonsPlasma", "leftArm": "CutterPlasma", "rightArm": "SniperPlasma" },
 
-  "earth_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "KatanaSword", "rightArm": "KatanaSword" },
-  "earth_light":  { "legs": "Basic", "torso": "Basic", "leftArm": "RocketArm", "rightArm": "KatanaSword" },
-  "earth_medium": { "legs": "SprintLegs", "torso": "ObservingTorso", "leftArm": "RocketArm", "rightArm": "Shield" },
-  "earth_heavy":  { "legs": "SprintLegs", "torso": "ObservingTorso", "leftArm": "TankCannon", "rightArm": "IonHeavySword" },
+  "earth_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "SwordKatana", "rightArm": "SwordKatana" },
+  "earth_light":  { "legs": "Basic", "torso": "Basic", "leftArm": "SwordKatana", "rightArm": "RocketVolley" },
+  "earth_medium": { "legs": "Sprint", "torso": "Observer", "leftArm": "Shield", "rightArm": "RocketVolley" },
+  "earth_heavy":  { "legs": "Sprint", "torso": "Observer", "leftArm": "SwordHeavyIon", "rightArm": "CannonTank" },
 
-  "mars_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "HammerHand", "rightArm": "HammerHand" },
-  "mars_light":  { "legs": "Basic", "torso": "Armor", "leftArm": "HammerHand", "rightArm": "GattlingGun" },
-  "mars_medium": { "legs": "Basic", "torso": "ErgonomicsTorso", "leftArm": "GattlingGun", "rightArm": "Shield" },
-  "mars_heavy":  { "legs": "HeavyShieldLegs", "torso": "BastionTorso", "leftArm": "HeavyRocketArm", "rightArm": "JetHammer" }
+  "mars_basic":  { "legs": "Basic", "torso": "Basic", "leftArm": "Hammer", "rightArm": "Hammer" },
+  "mars_light":  { "legs": "Basic", "torso": "Armor", "leftArm": "GunMini", "rightArm": "Hammer" },
+  "mars_medium": { "legs": "Basic", "torso": "Ergonomic", "leftArm": "Shield", "rightArm": "GunMini" },
+  "mars_heavy":  { "legs": "ShieldHeavy", "torso": "Bastion", "leftArm": "HammerJet", "rightArm": "RocketHeavy" }
 }

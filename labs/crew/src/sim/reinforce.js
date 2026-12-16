@@ -20,6 +20,8 @@
 //   move, fire, cannot be hit or locked (raycast / lock / AI skip non-living mechs). The bay stays taken while the mech
 //   stands on it and liftCooldown after it left. At the top: alive, protect s of damage protection (ends with its
 //   first shot), MECH_RESPAWN.
+// - [C123] rules.unlimited (Steelfront, balance unlimitedReinforcements): a destroyed mech always comes back after the delay
+//   (no reinforcement counted, no REINFORCEMENT_LOST), no team is ever out (the round is decided by steelfront.js).
 // - A team is out once it has no reinforcements left and every mech of it is out. One team left = it wins (several
 //   teams drop out one by one). The view hides a mech that never arrived this round (!alive, deathTick < 0, not riding).
 //
@@ -263,7 +265,12 @@ function registerDeath(sim, i) {
   const t = m.team;
   m.stats.deaths++;
   releaseBay(sim, i);
-  if (r.left[t] > 0) {
+  if (r.rules.unlimited) {   // [C123] Steelfront: always back after the delay, nothing is counted (no REINFORCEMENT_LOST)
+    r.state[i] = REINF.DOWN;
+    r.readyTick[i] = sim.tick + r.delayTicks;
+    r.orderTick[i] = m.deathTick >= 0 ? m.deathTick : sim.tick;
+    if (r.auto[i]) pickBotChoice(sim, i);
+  } else if (r.left[t] > 0) {
     r.left[t]--;
     r.state[i] = REINF.DOWN;
     r.readyTick[i] = sim.tick + r.delayTicks;
@@ -323,6 +330,7 @@ export function stepReinforce(sim, dt, playerCmd = null) {
 /** Teams out (no reinforcements, every mech out): TEAM_OUT once each; one team left (or none) decides the round */
 function checkTeams(sim) {
   const r = sim.reinforce;
+  if (r.rules.unlimited) return;   // [C123] Steelfront: no team drops out (the main building decides: steelfront.js)
   const mechs = sim.mechs;
   let inPlay = 0, lastIn = NONE;
   for (let t = 0; t < r.teams; t++) {

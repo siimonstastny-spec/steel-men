@@ -6,7 +6,7 @@
 //   catalog.parts['Basic.legs']          -> Part (below)
 //   catalog.bySection.arm                -> parts of a section, sorted (tier, price, id)
 //   partsFor(catalog, 'mars', 'arm')     -> arm parts the faction mars can mount (shared + exclusive)
-//   catalog.weapons['w_GattlingGun']     -> derived simulation weapon (balance.weapons format)
+//   catalog.weapons['w_GunMini']     -> derived simulation weapon (balance.weapons format)
 //
 // Part = { id, set, section, cost{ore,energy}, price, tier (number | {race: n}), factions (null = shared | ['mars', ...]),
 //          rtsHp, armor{physical,energy}, mass, hp (crew HP before race modifiers), capacity, speedModifier, turnSpeed, cooling,
@@ -163,6 +163,18 @@ function deriveWeapon(w, type, scale, base, reference) {
 }
 
 const round2 = (v) => Math.round(v * 100) / 100;
+
+/**
+ * [C121] Hit types of the melee variants of an arm set (RTS stats rules.anim: rig.<set>.arm.melee = family,
+ * meleeHitTypes.<family> = ['single' | 'sweep' | ...]); a copy, or null (not melee / no family / no list)
+ */
+function meleeHitTypesOf(stats, set, type) {
+  if (type !== 'melee') return null;
+  const A = stats?.rules?.anim;
+  const fam = A?.rig?.[set]?.arm?.melee;   // as MechAnimatorV2 (no family: it plays fist = the balance list)
+  const list = fam ? A?.meleeHitTypes?.[fam] : null;
+  return Array.isArray(list) && list.length > 0 ? list.slice() : null;
+}
 
 // ---------------------------------------------------------------------------------------------------------------- [C83] abilities
 
@@ -341,6 +353,10 @@ export function buildCatalog({ stats, loadout, balance, models = null }) {
           const d = deriveWeapon(w, type, L.weaponScale, base, refs[type]);
           const wid = `${LOADOUT_IDS.weaponPrefix}${set}`;
           d.def.damageKind = w.energy > w.physical ? 'energy' : 'physical';   // [C83] the larger damage part of the RTS weapon
+          // [C121] melee: hit type per attack variant of the arm's family (RTS rules.anim.rig.<set>.arm.melee ->
+          // rules.anim.meleeHitTypes, same order as the animator's clips); no family = the balance weapon's list
+          const hitTypes = meleeHitTypesOf(stats, set, type);
+          if (hitTypes) d.def.variantHitTypes = hitTypes;
           weapons[wid] = d.def;
           part.weapon = { id: wid, type, rtsId: w.id, ratio: round2(d.ratio), rangeRatio: round2(d.rangeRatio), dps: round2(weaponDps(d.def)) };
         } else {

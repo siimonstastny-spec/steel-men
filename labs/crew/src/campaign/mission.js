@@ -75,12 +75,22 @@ export const missionMechId = (missionId, groupId) => `${CAMPAIGN_MISSION.mechPre
 /** A loadout mech of a group: { faction, legs, torso, armL, armR, mixed? } (else a balance mech id string) */
 export const isLoadoutMech = (m) => isObj(m) && typeof m.legs === 'string';
 
-/** Is (x, z) inside the arena (a mech radius off the walls) and outside every obstacle box */
+/**
+ * Is (x, z) inside the arena (a mech radius off the walls) and outside every obstacle box. [C138 QA] An arena with model
+ * collision attached (src/game/mapCollision.js) is checked against its composed shapes (cylinders as circles; overhead
+ * shapes, bottom at the walk limit or higher, do not block a point); else against its JSON boxes as before.
+ */
 function freePoint(arena, x, z, r) {
   const half = arena.size / 2 - r;
   if (!(Math.abs(x) <= half && Math.abs(z) <= half)) return false;
-  for (const o of Array.isArray(arena.obstacles) ? arena.obstacles : []) {
-    if (Math.abs(x - o.x) < o.w / 2 + r && Math.abs(z - o.z) < o.d / 2 + r) return false;
+  const model = Array.isArray(arena.modelObstacles);
+  const list = model ? arena.modelObstacles : Array.isArray(arena.obstacles) ? arena.obstacles : [];
+  const walkLimit = model ? arena.modelWalkLimit : Infinity;
+  for (const o of list) {
+    if ((o.y ?? 0) >= walkLimit) continue;   // overhead: a mech stands under it
+    if (o.r !== undefined) {
+      if (Math.hypot(x - o.x, z - o.z) < o.r + r) return false;
+    } else if (Math.abs(x - o.x) < o.w / 2 + r && Math.abs(z - o.z) < o.d / 2 + r) return false;
   }
   return true;
 }

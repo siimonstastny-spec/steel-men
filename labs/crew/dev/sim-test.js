@@ -45,7 +45,7 @@ import { ARENA_INTRO, MECH_SHAPE } from '../src/config.js';   // [C79] flyover r
 import { hunterChecks, hunterAttackChecks, hunterPinChecks, hunterBotChecks, hunterSignatureChecks, hunterRangedSignatureChecks } from './hunter-checks.js';   // [C113] ranged signatures   // [C112] signatures   // [C110] bots   // [C109] knock-down   // [C105] Monster Hunter (own module, loads its data itself); [C107] attacks
 import { shieldChecks } from './shield-checks.js';   // [C108] raised arm shield (own module, loads the workshop catalog itself)
 // block C106: round island (circle boundary, shallows) - jetpack flight needs a workshop-built mech (as active-abilities-test)
-import { prepareWater, clampToIsland, insideWater, inDeepWater, waterSlowAt } from '../src/sim/barriers.js';
+import { prepareWater, clampToIsland, insideWater, inDeepWater, waterSlowAt, deepRadiusAt } from '../src/sim/barriers.js';   // [C134] deepRadiusAt: the irregular deep edge
 import { collideBody } from '../src/sim/mech.js';
 import { ACT_MOVE, ACT_STATUS, activeStatus } from '../src/sim/activeAbilities.js';
 import { LOADOUT_DATA, LOADOUT_ROOT_URL } from '../src/config/loadout.js';
@@ -4064,6 +4064,22 @@ function isleWalk(s, cmd, seconds) {
   return maxR;
 }
 
+/**
+ * [C134] How far a body of radius r at (x, z) is beyond the island boundary in its direction (deepRadiusAt - r; the
+ * deep edge is irregular since C134, the circle deepRadius without water.deepShape): > 0 = beyond, <= 0 = inside
+ */
+const isleOver = (W, x, z, r) => Math.hypot(x, z) - (deepRadiusAt(W, x, z) - r);
+
+/** [C134] isleWalk measuring the largest isleOver of the player after any tick (and where it ended) */
+function isleWalkOver(s, cmd, seconds, W, r) {
+  let over = -Infinity;
+  for (let i = 0; i < Math.round(seconds * ARENA_SIM.hz); i++) {
+    s.step(cmd);
+    over = Math.max(over, isleOver(W, s.player.x, s.player.z, r));
+  }
+  return over;
+}
+
 async function islandChecks() {
   const load = async (p) => (await fetch(p)).json();
   const isle = await load('../data/arenas/isle.json');
@@ -4074,25 +4090,35 @@ async function islandChecks() {
   try { prepareWater({ id: 'bad', size: 100, shape: 'circle', water: { shoreRadius: 60, deepRadius: 40 } }); } catch { threw = true; }
   check(threw && prepareWater(data.duel) === null && prepareWater(data.forefield) === null,
     'C106: a broken water block throws; square maps (no shape) get no water');
-  const r = rules.mech.radius, lim = W.deepRadius - r;
+  // [C134] the deep edge is irregular (water.deepShape, deepRadius .. deepMax): every boundary check takes the edge in the
+  // body's own direction (isleOver / limAt); never nearer than the old circle W.deepRadius - r
+  const r = rules.mech.radius;
+  const limAt = (x, z) => deepRadiusAt(W, x, z) - r;
 
   const s0 = isleSim(isle, 3);
   check(!!s0.world.arena.water && s0.world.arena.water.deepRadius === W.deepRadius,
     'C106: buildWorld puts arena.water on the island (world.js: water: prepareWater(a))',
     s0.world.arena.water ? 'ok' : 'MISSING - the remaining island checks set it themselves');
-  check(s0.world.arena.half === isle.size / 2 && isle.size / 2 >= W.deepRadius,
-    'C106: arena.half stays the square envelope of the circle', `half ${s0.world.arena.half}, deep ${W.deepRadius}`);
+  check(s0.world.arena.half === isle.size / 2 && isle.size / 2 >= W.deepMax,
+    'C106: arena.half stays the square envelope of the circle', `half ${s0.world.arena.half}, deep ${W.deepRadius} .. ${W.deepMax}`);
   // until world.js prepares it (C105's file), the checks below give the prepared world the water themselves
   const sim = (seed, balance, match) => { const s = isleSim(isle, seed, balance, match); s.world.arena.water ??= prepareWater(isle); return s; };
 
   // helpers of the prepared water
-  check(!insideWater(s0.world.arena, 0, 149) && insideWater(s0.world.arena, 0, 151) && !inDeepWater(s0.world.arena, 184, 0)
-    && inDeepWater(s0.world.arena, 0, -186) && !insideWater(data.duel, 0, 1e6),
-  'C106: insideWater / inDeepWater by the radii (false without water)');
+  // [C134] deep water from the edge in that direction (0, -186 lies in the shallows where the edge is farther out); the
+  // old circle deepRadius is never deep any more, beyond deepMax always
+  const A0 = s0.world.arena;
+  const southEdge = deepRadiusAt(W, 0, -1);
+  check(!insideWater(A0, 0, 149) && insideWater(A0, 0, 151) && !inDeepWater(A0, 184, 0)
+    && !inDeepWater(A0, 0, -(southEdge - 0.5)) && inDeepWater(A0, 0, -(southEdge + 0.5))
+    && !inDeepWater(A0, W.deepRadius - 0.5, 0) && inDeepWater(A0, 0, -(W.deepMax + 1))
+    && !insideWater(data.duel, 0, 1e6) && !inDeepWater(data.duel, 0, 1e6),
+  'C106: insideWater / inDeepWater by the radii (false without water)', `south edge ${southEdge.toFixed(2)} m`);
   const body = { x: 300, z: -400 };
   const moved = clampToIsland(sim(1).world.arena, body, r);
-  check(moved && Math.abs(Math.hypot(body.x, body.z) - lim) < 1e-6 && body.x > 0 && body.z < 0,
-    'C106: clampToIsland pushes a body back along its radius to deepRadius - r', `${body.x.toFixed(2)}, ${body.z.toFixed(2)}`);
+  check(moved && Math.abs(Math.hypot(body.x, body.z) - limAt(body.x, body.z)) < 1e-6 && Math.abs(body.x * 400 + body.z * 300) < 1e-6
+    && body.x > 0 && body.z < 0,
+    'C106: clampToIsland pushes a body back along its radius to deepRadius - r', `${body.x.toFixed(2)}, ${body.z.toFixed(2)} (edge - r ${limAt(body.x, body.z).toFixed(2)})`);
 
   // walking into the sea: straight out (south), at a slant, side-stepping
   const cmd = createCommand();
@@ -4108,26 +4134,28 @@ async function islandChecks() {
     const c = createCommand();
     w.set(c);
     c.aimYaw = w.yaw;
-    const maxR = isleWalk(s, c, ISLE_WALK_SECONDS);
-    const end = Math.hypot(s.player.x, s.player.z);
-    check(maxR <= lim + ISLE_EPS && end >= lim - 1, `C106: a mech walking ${w.label} stops at the deep water`,
-      `max ${maxR.toFixed(3)} m, end ${end.toFixed(2)} m, boundary ${lim.toFixed(2)} m`);
+    const over = isleWalkOver(s, c, ISLE_WALK_SECONDS, W, r);   // [C134] against the edge in the mech's direction
+    const end = Math.hypot(s.player.x, s.player.z), endLim = limAt(s.player.x, s.player.z);
+    check(over <= ISLE_EPS && end >= endLim - 1, `C106: a mech walking ${w.label} stops at the deep water`,
+      `beyond by at most ${over.toFixed(3)} m, end ${end.toFixed(2)} m, boundary there ${endLim.toFixed(2)} m`);
   }
 
   // pushed outward at the boundary by another mech and by a heavy monster: the clamp is the last step of collideBody
   {
     const s = sim(5);
     const p = s.player, o = s.mechs[1];
-    placeStill(p, 0, lim - 0.2, 0);
-    placeStill(o, 0, lim - 0.2 - 2 * r + 1.5, 0);   // overlaps by 1.5 m on the inside
+    // [C134] at the boundary in that direction (south +z / east +x: limAt there, not the old circle)
+    const limS = limAt(0, 1), limE = limAt(1, 0);
+    placeStill(p, 0, limS - 0.2, 0);
+    placeStill(o, 0, limS - 0.2 - 2 * r + 1.5, 0);   // overlaps by 1.5 m on the inside
     collideBody({ rules, world: s.world, targets: [], mechs: [p, o], monsters: null }, p);
-    check(Math.hypot(p.x, p.z) <= lim + ISLE_EPS, 'C106: another mech cannot push a mech into the deep water',
-      `${Math.hypot(p.x, p.z).toFixed(3)} m`);
-    placeStill(p, lim - 0.2, 0, 0);
-    const monster = { alive: true, heavy: true, x: lim - 0.2 - r - 10 + 3, z: 0, radius: 10, height: 30 };
+    check(isleOver(W, p.x, p.z, r) <= ISLE_EPS, 'C106: another mech cannot push a mech into the deep water',
+      `${Math.hypot(p.x, p.z).toFixed(3)} m (boundary ${limS.toFixed(3)} m)`);
+    placeStill(p, limE - 0.2, 0, 0);
+    const monster = { alive: true, heavy: true, x: limE - 0.2 - r - 10 + 3, z: 0, radius: 10, height: 30 };
     collideBody({ rules, world: s.world, targets: [], mechs: [p], monsters: { list: [monster] } }, p);
-    check(Math.hypot(p.x, p.z) <= lim + ISLE_EPS, 'C106: a heavy monster cannot push a mech into the deep water',
-      `${Math.hypot(p.x, p.z).toFixed(3)} m`);
+    check(isleOver(W, p.x, p.z, r) <= ISLE_EPS, 'C106: a heavy monster cannot push a mech into the deep water',
+      `${Math.hypot(p.x, p.z).toFixed(3)} m (boundary ${limE.toFixed(3)} m)`);
   }
 
   // shallows: the legs reach water.slow x their land speed
@@ -4171,7 +4199,7 @@ async function islandChecks() {
     const catalog = buildCatalog({ stats, loadout: loadoutData, balance: data.balance, models });
     const base = { legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'Basic.arm' };
     const mk = (id, parts) => { const l = { ...base, ...parts }; return { id, loadout: makeLoadout('earth',l.legs, l.torso, l.armL, l.armR) }; };
-    const { patch } = buildBalancePatch(catalog, [mk('isleJet', { torso: 'JetPack.torso' }), mk('isleZ', {})]);
+    const { patch } = buildBalancePatch(catalog, [mk('isleJet', { torso: 'Jetpack.torso' }), mk('isleZ', {})]);
     const b = mergeBalancePatch(data.balance, patch);
     const match = resolveMatch(b, 'duel', { playerMech: 'isleJet', enemyMechs: ['isleZ'], enemies: 1 });
     const s = sim(9, b, match);
@@ -4183,11 +4211,13 @@ async function islandChecks() {
     c.aimYaw = Math.PI; c.aimPitch = 0;
     c.ability1 = true; s.step(c); c.ability1 = false;
     const flew = p.actMove !== ACT_MOVE.NONE;
-    let maxR = Math.hypot(p.x, p.z);
-    for (let i = 0; i < ISLE_FLIGHT_TICKS && p.actMove !== ACT_MOVE.NONE; i++) { s.step(c); maxR = Math.max(maxR, Math.hypot(p.x, p.z)); }
-    for (let i = 0; i < ARENA_SIM.hz; i++) { s.step(c); maxR = Math.max(maxR, Math.hypot(p.x, p.z)); }
-    check(flew && maxR <= lim + ISLE_EPS && p.alt === 0, 'C106: a jetpack flight out to sea ends at the deep water',
-      `flew ${flew}, max ${maxR.toFixed(3)} m, alt ${p.alt}`);
+    // [C134] beyond the edge in the mech's own direction (isleOver), not the old circle
+    let maxR = Math.hypot(p.x, p.z), over = isleOver(W, p.x, p.z, r);
+    const track = () => { maxR = Math.max(maxR, Math.hypot(p.x, p.z)); over = Math.max(over, isleOver(W, p.x, p.z, r)); };
+    for (let i = 0; i < ISLE_FLIGHT_TICKS && p.actMove !== ACT_MOVE.NONE; i++) { s.step(c); track(); }
+    for (let i = 0; i < ARENA_SIM.hz; i++) { s.step(c); track(); }
+    check(flew && over <= ISLE_EPS && p.alt === 0, 'C106: a jetpack flight out to sea ends at the deep water',
+      `flew ${flew}, max ${maxR.toFixed(3)} m (beyond the edge by at most ${over.toFixed(3)} m), alt ${p.alt}`);
   } catch (err) {
     check(false, 'C106: jetpack flight check threw', String(err?.stack ?? err));
   }

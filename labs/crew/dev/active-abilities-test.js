@@ -1,7 +1,7 @@
 // STEEL MEN: Crew - checks of block C86 (active part abilities of the RTS on the Q / E slots), headless: catalog (Crew
 // units), loadout -> def.act, and in the simulation: jetpack flight to the crosshair distance (arc, landing, cooldown,
 // no steering), landing on a roof and falling off its edge, hop (heat, cooldown), charge (hit through the C83 rules,
-// knock-back, a wall ends it without damage), cloak (hidden while standing, Camo drops it moving, StealthLegs keeps it,
+// knock-back, a wall ends it without damage), cloak (hidden while standing, Camo drops it moving, Stealth keeps it,
 // an own shot breaks it, cooldown after), detection reveals a cloaked enemy, bots use the abilities, determinism, the
 // state hash of a match without these parts unchanged by the block, network (protocol v22 active section, applyActive),
 // the prediction context steps a flight like the host, forbidden APIs in activeAbilities.js.
@@ -98,18 +98,19 @@ function catalogChecks() {
   const S = catalog.config.abilities?.active;
   check(!!S, 'data/loadout.json abilities.active present');
   const ab = (id, type) => (getPart(catalog, id)?.abilities ?? []).find((a) => a.type === type);
-  const jet = ab('JetPack.torso', 'flight');
+  const jet = ab('Jetpack.torso', 'flight');
   check(jet && near(jet.range, 90 * S.rangeScale) && near(jet.speed, 30 * S.speedScale) && near(jet.height, 30 * S.heightScale)
-    && jet.clips?.fly, 'JetPack: flight range / speed / height scaled, clips kept', JSON.stringify(jet));
-  const hop = ab('HighSpeed.legs', 'hopRun');
-  check(hop && near(hop.range, 42 * S.hopRangeScale) && near(hop.height, 5 * S.heightScale), 'HighSpeed: hop range x hopRangeScale',
+    && !jet.clips, 'Jetpack: flight range / speed / height scaled (no clips: [C133] the RTS dropped them, the view plays ANIM_RIG.airDefaultClips)',
+    JSON.stringify(jet));
+  const hop = ab('Speed.legs', 'hopRun');
+  check(hop && near(hop.range, 42 * S.hopRangeScale) && near(hop.height, 5 * S.heightScale), 'Speed: hop range x hopRangeScale',
     JSON.stringify(hop));
-  const ch = ab('ChargeLegs.legs', 'charge');
+  const ch = ab('Charge.legs', 'charge');
   check(ch && near(ch.range, 55 * S.rangeScale) && near(ch.hitDamage.physical, 25 * S.damageScale) && ch.speedFactor === 2.6,
-    'ChargeLegs: range, hit damage scaled', JSON.stringify(ch));
+    'Charge: range, hit damage scaled', JSON.stringify(ch));
   const det = ab('Recon.torso', 'detection');
   check(det && near(det.radius, 90 * S.rangeScale), 'Recon: detection radius scaled', JSON.stringify(det));
-  const camo = ab('Camo.torso', 'cloak'), st = ab('StealthLegs.legs', 'cloak');
+  const camo = ab('Camo.torso', 'cloak'), st = ab('Stealth.legs', 'cloak');
   check(camo && camo.duration === 15 && !camo.whileMoving && st && st.whileMoving === true, 'cloak: seconds unchanged, whileMoving kept');
   // the bot sets are copies of these numbers (balance.activeAbilities.bots.sets)
   const sets = balance.activeAbilities.bots.sets;
@@ -122,7 +123,7 @@ function catalogChecks() {
 
 function flightChecks() {
   section('Jetpack flight');
-  const b = balanceWith({ a: { torso: 'JetPack.torso' }, z: {} });
+  const b = balanceWith({ a: { torso: 'Jetpack.torso' }, z: {} });
   const sim = duel(b, ['a', 'z']);
   const p = sim.player;
   const A = actDefOf(p.def, sim.world.act);
@@ -173,7 +174,7 @@ function flightChecks() {
 
 function hopChecks() {
   section('Hop (hopRun)');
-  const b = balanceWith({ a: { legs: 'HighSpeed.legs' }, z: {} });
+  const b = balanceWith({ a: { legs: 'Speed.legs' }, z: {} });
   const sim = duel(b, ['a', 'z']);
   const p = sim.player;
   const a = actDefOf(p.def, sim.world.act).slots[1];
@@ -192,7 +193,7 @@ function hopChecks() {
 
 function chargeChecks() {
   section('Charge');
-  const b = balanceWith({ a: { legs: 'ChargeLegs.legs' }, z: {} });
+  const b = balanceWith({ a: { legs: 'Charge.legs' }, z: {} });
   const sim = duel(b, ['a', 'z']);
   const p = sim.player, o = sim.mechs[1];
   const a = actDefOf(p.def, sim.world.act).slots[1];
@@ -225,7 +226,7 @@ function chargeChecks() {
 
 function cloakChecks() {
   section('Cloak + detection');
-  const b = balanceWith({ a: { torso: 'Camo.torso' }, s: { legs: 'StealthLegs.legs' }, r: { torso: 'Recon.torso' }, z: {} });
+  const b = balanceWith({ a: { torso: 'Camo.torso' }, s: { legs: 'Stealth.legs' }, r: { torso: 'Recon.torso' }, z: {} });
   const sim = duel(b, ['a', 'z']);
   const p = sim.player, o = sim.mechs[1];
   const a = actDefOf(p.def, sim.world.act).slots[0];
@@ -250,7 +251,7 @@ function cloakChecks() {
   cmd.fireLeft = false; cmd.fireRight = false;
   check(!!off && off.c === CLOAK_END.ATTACK && p.cloak === 0 && !p.cloaked && near(p.aux[0].cooldown, a.cooldown, 0.2),
     'a shot breaks it (breaksOnAttack), cooldown starts', JSON.stringify(off));
-  // StealthLegs: kept while moving; Recon reveals it
+  // Stealth: kept while moving; Recon reveals it
   const sim2 = duel(b, ['s', 'r']);
   const q = sim2.player, d = sim2.mechs[1];
   const c2 = createCommand();
@@ -260,7 +261,7 @@ function cloakChecks() {
   press(sim2, c2, 1);
   c2.throttle = 1;
   for (let i = 0; i < 20; i++) sim2.step(c2);
-  check(q.cloaked && !q.revealed, 'StealthLegs: hidden while moving');
+  check(q.cloaked && !q.revealed, 'Stealth: hidden while moving');
   const rad = actDefOf(d.def, sim2.world.act).detect;
   place(d, q.x + rad * 0.5, q.z, Math.PI);
   sim2.step(c2);
@@ -269,7 +270,7 @@ function cloakChecks() {
 
 function botChecks() {
   section('Bots');
-  const b = balanceWith({ a: { legs: 'ChargeLegs.legs', torso: 'JetPack.torso' }, z: { legs: 'ChargeLegs.legs', torso: 'Camo.torso' } });
+  const b = balanceWith({ a: { legs: 'Charge.legs', torso: 'Jetpack.torso' }, z: { legs: 'Charge.legs', torso: 'Camo.torso' } });
   let starts = 0, seedUsed = -1;
   for (const seed of [2, 3, 6, 7, 8]) {
     const sim = duel(b, ['a', 'z'], seed, true);
@@ -301,15 +302,15 @@ function botChecks() {
 
 function determinismChecks() {
   section('Determinism and the old hash');
-  const b = balanceWith({ a: { legs: 'ChargeLegs.legs', torso: 'JetPack.torso' }, z: { legs: 'HighSpeed.legs', torso: 'Camo.torso' } });
+  const b = balanceWith({ a: { legs: 'Charge.legs', torso: 'Jetpack.torso' }, z: { legs: 'Speed.legs', torso: 'Camo.torso' } });
   const run = () => { const s = duel(b, ['a', 'z'], 11, true); for (let i = 0; i < RUN_TICKS; i++) s.step(null); return s.stateHash(); };
   const h1 = run(), h2 = run();
   check(h1 === h2, 'AI vs AI with abilities: same seed = same hash', `${h1} / ${h2}`);
   // a match without these parts hashes as before the block: compare with the balance WITHOUT the activeAbilities section
   const noSection = { ...balance };
   delete noSection.activeAbilities;
-  const plainNew = balanceWith({ q: {}, w: { armR: 'GattlingGun.arm' } });
-  const plainOld = balanceWith({ q: {}, w: { armR: 'GattlingGun.arm' } }, noSection);
+  const plainNew = balanceWith({ q: {}, w: { armR: 'GunMini.arm' } });
+  const plainOld = balanceWith({ q: {}, w: { armR: 'GunMini.arm' } }, noSection);
   const hashOf = (bal, extra) => { const s = duel(bal, ['q', 'w'], 11, true, extra); for (let i = 0; i < RUN_TICKS; i++) s.step(null); return s.stateHash(); };
   const hn = hashOf(plainNew, {}), ho = hashOf(plainOld, {});
   check(hn === ho, 'no ability parts: hash = without the C86 section', `${hn} / ${ho}`);
@@ -326,7 +327,7 @@ function determinismChecks() {
 function netChecks() {
   section('Network (protocol v22) + prediction');
   check(NET_QUANT.version >= 22 && NET_QUANT.altScale > 0, 'protocol version >= 22, altScale');
-  const b = balanceWith({ a: { torso: 'JetPack.torso' }, z: { torso: 'Camo.torso' } });
+  const b = balanceWith({ a: { torso: 'Jetpack.torso' }, z: { torso: 'Camo.torso' } });
   const sim = duel(b, ['a', 'z'], 3);
   const p = sim.player;
   const cmd = createCommand();

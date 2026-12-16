@@ -2,7 +2,7 @@
 // Pure and deterministic: the same race + the same data always give the same loadouts, so every client of a
 // lockstep match builds the same robots. The code knows no faction names: LOADOUT.templates (config.js) list, per
 // slot, part sets in order of preference; the first set the race may produce (canProduce) and has a model of
-// (catalog entry of its own race) wins, Basic is the fallback. Raceless parts (Frame) are never picked.
+// (catalog entry of its own race) wins, Basic is the fallback. Raceless parts (Chassis) are never picked.
 // [A15] Only parts of the race's first tier (Stats.tierFor ≤ BASE_TIER): a start robot never carries T2 / T3 parts.
 // Legs are chosen last: the first candidate whose loadCapacity carries the chosen torso and arms (no overload).
 import { LOADOUT, START_SETS } from '../config.js';
@@ -25,7 +25,7 @@ function allowed(catalog, slot, race, candidates) {
 }
 
 /**
- * One loadout from a template: { legs, torso, leftArm, rightArm } model paths (relative to models/).
+ * One loadout from a template: { legs, torso, leftArm, rightArm } part keys ([OL1-W2], src/data/PartKeys.js).
  * @param {object} catalog  loadPartCatalog() result
  * @param {string} race     stats.json race key
  * @param {object} template LOADOUT.templates[id]: { legs: [set…], torso: [set…], leftArm: [set…], rightArm: [set…] }
@@ -37,17 +37,17 @@ export function loadoutFromTemplate(catalog, race, template) {
   };
   const chosen = { torso: pick('torso'), leftArm: pick('leftArm'), rightArm: pick('rightArm') };
   const carried = ['torso', 'leftArm', 'rightArm']
-    .reduce((sum, slot) => sum + partStats(chosen[slot].path, slot, race).mass, 0);
+    .reduce((sum, slot) => sum + partStats(chosen[slot].key, slot, race).mass, 0);
   // Legs: first candidate that carries everything; none does = the strongest one (a slight overload at worst)
   const legs = allowed(catalog, 'legs', race, [...(template.legs ?? []), LOADOUT.fallbackSet])
-    .map((entry) => ({ entry, capacity: partStats(entry.path, 'legs', race).loadCapacity }));
+    .map((entry) => ({ entry, capacity: partStats(entry.key, 'legs', race).loadCapacity }));
   const best = legs.find((l) => l.capacity >= carried)
     ?? legs.reduce((a, b) => (b.capacity > a.capacity ? b : a));
   return {
-    legs: best.entry.path,
-    torso: chosen.torso.path,
-    leftArm: chosen.leftArm.path,
-    rightArm: chosen.rightArm.path,
+    legs: best.entry.key,
+    torso: chosen.torso.key,
+    leftArm: chosen.leftArm.key,
+    rightArm: chosen.rightArm.key,
   };
 }
 
@@ -55,7 +55,7 @@ export function loadoutFromTemplate(catalog, race, template) {
  * [N15a] The mech of a start set (stats.json → rules.economy.startSets.<id>.mech): { legs, torso, leftArm, rightArm } set
  * ids; START_SETS.armPlaceholder in a slot = the race's own `startArm` (stats.json races.<race>.startArm).
  * A set the race cannot produce falls back to Basic (loadoutFromTemplate), so the result is always valid.
- * @returns {{legs, torso, leftArm, rightArm}|null} model paths, or null when the set has no mech
+ * @returns {{legs, torso, leftArm, rightArm}|null} part keys, or null when the set has no mech
  */
 export function startSetLoadout(catalog, race, mech, raceData) {
   if (!mech) return null;

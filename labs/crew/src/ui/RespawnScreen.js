@@ -17,24 +17,30 @@ import { summarize } from '../loadout/loadout.js';
 import { loadoutRoles, mechRoles, primaryRole } from '../loadout/roles.js';
 import { esc, factionName, humanize, roleBadgesHtml, roleName, savedLoadoutName } from './HangarFormat.js';
 
+// [C137] RTS menu look (menu.css variables: font, brushed plates, neon accent of a picked choice = .faction / .faction.on)
 const CSS = `
 .smc-respawn { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); max-width: 94vw; display: none;
-  flex-direction: column; align-items: center; gap: 10px; font: 13px/1.3 ui-sans-serif, system-ui, sans-serif; color: #e6e9ec;
+  flex-direction: column; align-items: center; gap: 10px; font: 13px/1.3 var(--menu-font); color: var(--menu-text);
   text-shadow: 0 1px 2px #000; pointer-events: none; }
 .smc-respawn.smc-on { display: flex; }
-.smc-respawn-title { font-weight: 700; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase; }
-.smc-respawn-hint { opacity: 0.7; font-size: 12px; }
+.smc-respawn-title { font-weight: 700; font-size: 18px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--menu-text-bright); }
+.smc-respawn-hint { color: var(--menu-muted); font-size: var(--menu-font-small); letter-spacing: 0.04em; }
 .smc-respawn-tiles { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .smc-respawn.smc-folded .smc-respawn-tiles, .smc-respawn.smc-folded .smc-respawn-hint { display: none; }
-.smc-respawn-tile { pointer-events: auto; cursor: pointer; min-width: 128px; max-width: 180px; padding: 6px 8px; text-align: left;
-  color: inherit; font: inherit; background: rgba(8, 12, 16, 0.72); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 3px; }
-.smc-respawn-tile.smc-sel { border-color: #ffb74d; box-shadow: 0 0 0 1px #ffb74d inset; }
-.smc-respawn-tile b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.smc-respawn-tile small { display: block; opacity: 0.8; }
+.smc-respawn-tile { pointer-events: auto; cursor: pointer; min-width: 128px; max-width: 180px; min-height: var(--ui-hit-target); box-sizing: border-box;
+  padding: 6px 9px; text-align: left; color: inherit; font: inherit; border-radius: 0;
+  background: var(--menu-brushed), var(--menu-faction-bg); border: 1px solid var(--menu-border); box-shadow: var(--menu-edge);
+  transition: border-color 0.12s, box-shadow 0.12s; }
+.smc-respawn-tile:hover { border-color: var(--menu-border-hover); }
+.smc-respawn-tile:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; }
+.smc-respawn-tile.smc-sel { border-color: var(--menu-accent); background: var(--menu-brushed), var(--menu-selected-bg); box-shadow: var(--menu-edge), var(--menu-neon-glow); }
+.smc-respawn-tile b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--menu-text-bright); }
+.smc-respawn-tile small { display: block; color: var(--menu-muted); font-size: var(--menu-font-small); }
 .smc-respawn-roles { display: flex; gap: 4px; flex-wrap: wrap; margin: 3px 0; min-height: 16px; }
-.smc-respawn .role-badge { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px solid rgba(255,255,255,0.3);
+.smc-respawn .role-badge { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px solid var(--menu-border-soft);
   border-radius: 2px; font-size: 10px; line-height: 15px; white-space: nowrap; text-transform: uppercase; }
-.smc-respawn .role-badge i { font-style: normal; color: #ffb74d; }
+.smc-respawn .role-badge i { font-style: normal; color: var(--menu-accent-text); }
 `;
 
 /**

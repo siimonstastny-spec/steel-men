@@ -72,7 +72,7 @@ export class WeaponFxMap {
     return this.families.get(name) ?? null;
   }
 
-  /** Variants of a weapon id (several stats objects may share an id, e.g. tankCannon of the arm and of gunTank) */
+  /** Variants of a weapon id (several stats objects may share an id, e.g. tankCannon of the arm and of tankCannon) */
   variants(id) {
     return (id && this.byId.get(id)) || EMPTY;
   }

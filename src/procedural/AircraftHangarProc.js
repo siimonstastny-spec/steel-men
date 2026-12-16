@@ -1,5 +1,5 @@
-// Steel Men – procedural aircraft hangar (night model batch, docs/night_plan_models.md #4). A drop-in alternative to
-// models/3DStructures{race}/AircraftHanger{race}_Anim.glb built in code from the style modules (ProcModules.js):
+// Steel Men – procedural aircraft hangar (night model batch, docs/night_plan_models.md #4). Replaced the old concept
+// aircraft hangar GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js):
 //   • footprint inside the GLB's (GLB box of the angular / rounded / faceted races: x −20…13.13, z −10.07…5.07, front = +Z;
 //     GLB box of the round race: x ±3.5, z −19.4…3.0) – each body keeps inside the box of its own silhouette
 //   • hall (rounded: rounded hall · angular: armoured hall with sloped top and buttresses · faceted: chamfered hall with a

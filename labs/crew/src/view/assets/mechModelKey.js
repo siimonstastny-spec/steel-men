@@ -1,8 +1,8 @@
 // STEEL MEN: Crew - model key of a mech (block C62): which V2 parts a mech is drawn with. Pure (no three.js, no DOM), so the
 // loadout code, the arena and the views can all build the same key.
 //
-//   mechModelKey('mars', { legs: 'Armor.legs', torso: 'Basic.torso', armL: 'GattlingGun.arm', armR: 'Shield.arm' })
-//     -> 'mars|Armor.legs||GattlingGun.arm|Shield.arm'     (Basic parts / missing slots are left empty)
+//   mechModelKey('mars', { legs: 'Armor.legs', torso: 'Basic.torso', armL: 'GunMini.arm', armR: 'Shield.arm' })
+//     -> 'mars|Armor.legs||GunMini.arm|Shield.arm'     (Basic parts / missing slots are left empty)
 //   mechModelKey('mars', null) -> 'mars'                   (the faction's Basic V2 mech)
 //   parseMechModelKey(key) -> { type, parts: { legs, torso, armL, armR } | null }
 //   modelPartsOfEntry(entry) -> loadout parts of a match balance mech entry (entry.modelLoadout) or null

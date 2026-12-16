@@ -9,7 +9,7 @@ import { resolveMatch } from '../src/sim/match.js';
 import { castSegment, createHit } from '../src/sim/raycast.js';
 import { planCampaign, FAIL } from '../src/sim/campaignPlan.js';
 import { OBJ_STATE, NOTICE } from '../src/sim/campaign.js';
-import { damageVehicle, VEHICLE_EV, SURFACE_VEHICLE, BEHAVIOR, HOLD, vehicleRules, vehicleBody, vehicleRadius } from '../src/sim/vehicles.js';
+import { damageVehicle, VEHICLE_EV, SURFACE_VEHICLE, BEHAVIOR, HOLD, vehicleRules, vehicleBody, vehicleRadius, prepareVehicleType } from '../src/sim/vehicles.js';
 import { MONSTER_LOCK, VEHICLE_LOCK, isMonsterRef, isVehicleRef } from '../src/sim/monsterRef.js';
 import { LOCK, lockWeapon } from '../src/sim/lock.js';
 import { createBrain } from '../src/ai/MechBrain.js';
@@ -91,9 +91,9 @@ const convoyScript = (o = {}) => ({
   zones: { dest: { x: 80, z: -95, r: 12 }, mid: { x: 0, z: -95, r: 10 } },
   routes: { south: [{ x: -80, z: -95 }, { x: 0, z: -95 }, { x: 80, z: -95 }] },
   groups: [
-    { id: 'trucks', side: 'allies', kind: 'vehicle', vehicle: 'hoverTruck', count: o.trucks ?? 1, behavior: 'escort', route: 'south',
+    { id: 'trucks', side: 'allies', kind: 'vehicle', vehicle: 'truckBuilder', count: o.trucks ?? 1, behavior: 'escort', route: 'south',
       speed: 6, points: [{ x: -90, z: -95, yawDeg: -90 }, { x: -100, z: -95, yawDeg: -90 }, { x: -100, z: -100, yawDeg: -90 }] },
-    { id: 'tanks', side: 'allies', kind: 'vehicle', vehicle: 'gunTank', effect: 'tanks', count: 0, behavior: 'guard',
+    { id: 'tanks', side: 'allies', kind: 'vehicle', vehicle: 'tankCannon', effect: 'tanks', count: 0, behavior: 'guard',
       points: [{ x: -60, z: 95, yawDeg: 0 }, { x: -40, z: 95, yawDeg: 0 }] },
     { id: 'veh', side: 'enemies', kind: 'vehicle', mech: 'gunner', count: 1, points: [{ x: 80, z: 80 }] },
   ],
@@ -101,11 +101,50 @@ const convoyScript = (o = {}) => ({
   triggers: [{ on: { type: 'groupEnter', group: 'trucks', zone: 'mid' }, do: [{ type: 'radio', speaker: 'wendt', key: 'campaign.radio.z1.clear' }] }],
 });
 
+/** One RTS weapon in Crew numbers (the shared balance.vehicles.rules; [C133] no number tuned per unit) */
+const expectedWeapon = (R, w) => ({
+  id: w.id,
+  type: w.projectileShape === 'missile' ? 'missile' : 'projectile',
+  damageKind: (w.damage?.energy ?? 0) > (w.damage?.physical ?? 0) ? 'energy' : 'physical',
+  damage: ((w.damage?.physical ?? 0) + (w.damage?.energy ?? 0)) * R.damageScale,
+  interval: (w.cooldown ?? 0) + (w.attackTime ?? 0),
+  burst: w.burst ?? 1,
+  speed: w.projectileSpeed > 0 ? w.projectileSpeed * R.speedScale : R.hitscanSpeed,
+  spreadDeg: (1 - (w.accuracy ?? 1)) * R.spreadPerMissDeg,
+  range: w.range * R.rangeScale,
+  minRange: (w.minRange ?? 0) * R.rangeScale,
+  splash: w.splashRadius ?? 0,
+  homing: w.homing === true,
+  fireArcDeg: w.fireArc ?? 360,
+});
+
+/** [C133] types.<id>.races.<race> expected from the RTS byRace: its weapons, its chassis (+ speeds when they differ) */
+function expectedRaces(R, s) {
+  if (!s.byRace) return undefined;
+  const out = {};
+  for (const [race, b] of Object.entries(s.byRace)) {
+    const r = {};
+    if (Array.isArray(b.weapons)) r.weapons = b.weapons.map((w) => expectedWeapon(R, w));
+    if (b.mobility) {
+      const m = b.mobility, base = s.mobility ?? {};
+      if (m.chassis) r.chassis = m.chassis;
+      if (m.moveSpeed !== base.moveSpeed) r.speed = m.moveSpeed * R.moveScale;
+      if (m.acceleration !== base.acceleration) r.accel = m.acceleration * R.moveScale;
+      if (m.turnSpeed !== base.turnSpeed) r.turnRateDeg = m.turnSpeed * R.turnScale;
+    }
+    if (Object.keys(r).length) out[race] = r;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Expected balance.vehicles.types.<id> from the RTS stats (the conversion documented in balance.vehicles._comment) */
 function expectedType(R, s, rtsId) {
   const mob = s.mobility ?? {};
   return {
-    body: rtsId.charAt(0).toUpperCase() + rtsId.slice(1),   // [C102] the body of the type's own GLB (<Id><Race>.glb)
+    chassis: mob.chassis,                                   // [C133] tracks / wheels (undefined = none in the RTS)
+    turretYawLimitDeg: s.turret?.yawLimit,                  // [C133]
+    races: expectedRaces(R, s),                             // [C133] byRace weapons / chassis
+    body: rtsId,                                            // [C102] the body of the type's own GLB; [C133] body key = the type id
     scale: R.rtsScale,                                      // [C102] GLB 1:1 in RTS units (before: modelScale x rtsScale)
     hp: s.hp * R.hpScale,
     armor: { physical: s.armor?.physical ?? 0, energy: s.armor?.energy ?? 0 },
@@ -115,21 +154,7 @@ function expectedType(R, s, rtsId) {
     turretTurnRateDeg: s.turret?.turnSpeed ?? R.turretTurnRateDeg,
     sight: s.sightRange * R.rangeScale,
     hover: mob.movementType === 'hover',
-    weapons: (s.weapons ?? []).map((w) => ({
-      id: w.id,
-      type: w.projectileShape === 'missile' ? 'missile' : 'projectile',
-      damageKind: (w.damage?.energy ?? 0) > (w.damage?.physical ?? 0) ? 'energy' : 'physical',
-      damage: ((w.damage?.physical ?? 0) + (w.damage?.energy ?? 0)) * R.damageScale,
-      interval: (w.cooldown ?? 0) + (w.attackTime ?? 0),
-      burst: w.burst ?? 1,
-      speed: w.projectileSpeed > 0 ? w.projectileSpeed * R.speedScale : R.hitscanSpeed,
-      spreadDeg: (1 - (w.accuracy ?? 1)) * R.spreadPerMissDeg,
-      range: w.range * R.rangeScale,
-      minRange: (w.minRange ?? 0) * R.rangeScale,
-      splash: w.splashRadius ?? 0,
-      homing: w.homing === true,
-      fireArcDeg: w.fireArc ?? 360,
-    })),
+    weapons: (s.weapons ?? []).map((w) => expectedWeapon(R, w)),
   };
 }
 
@@ -156,7 +181,8 @@ async function main() {
     const s = data.stats.vehicles?.[t.rts];
     if (!s) { check(false, `${id}: RTS vehicle "${t.rts}" in stats.json`); continue; }
     const diffs = [];
-    compare(id, t, expectedType(V.rules, s, t.rts), diffs);
+    const want = expectedType(V.rules, s, t.rts);
+    compare(id, t, want, diffs);
     check(diffs.length === 0, `${id} = stats.json ${t.rts} x rules`, diffs.slice(0, 4).join('; '));
     check(!!V.bodies[t.body], `${id}: body ${t.body} measured`);
   }
@@ -166,7 +192,7 @@ async function main() {
     rootUrl: new URL('../', import.meta.url).href, check, info });
   {
     // the probe carries OLD_FILE_PROBE, so checkViewModels does not count it as a view request
-    const old = await fetch(new URL(`../models/rts/vehicles/GunTankX_Anim.glb?${OLD_FILE_PROBE}`, import.meta.url), { method: 'HEAD' });
+    const old = await fetch(new URL(`../models/rts/vehicles/TankCannonEarth.glb?${OLD_FILE_PROBE}`, import.meta.url), { method: 'HEAD' });
     check(!old.ok, 'the old models/rts/vehicles are gone (C102)');
     const used = new Set();
     for (const m of (await json('data/campaign/missions/index.json')).missions ?? []) {
@@ -201,7 +227,7 @@ async function main() {
     const sim = campaignSim(convoyScript());
     const [truck] = unitsOf(sim, 'trucks');
     check(!!sim.vehicles && sim.vehicles.list.length === 1 && truck.alive && truck.hp === truck.maxHp, 'one truck, whole');
-    check(near(truck.maxHp, V.types.hoverTruck.hp), 'hp = the type\'s', String(truck.maxHp));
+    check(near(truck.maxHp, V.types.truckBuilder.hp), 'hp = the type\'s', String(truck.maxHp));
     const notes = [];
     const x0 = truck.x;
     stepFor(sim, 3, notes);
@@ -226,7 +252,7 @@ async function main() {
     const hp0 = a.hp;
     const dmg = 50;
     sim.applyHit(-1, dmg, a.x, a.z + 20, (castSegment(sim, a.x, hy, a.z + 20, a.x, hy, a.z - 20, 1, hit), hit), false, true, false, 0, true);
-    const expect = dmg * V.rules.armorScale / (V.rules.armorScale + V.types.hoverTruck.armor.physical);
+    const expect = dmg * V.rules.armorScale / (V.rules.armorScale + V.types.truckBuilder.armor.physical);
     check(near(hp0 - a.hp, expect), 'physical hit x armour factor', `${(hp0 - a.hp).toFixed(2)} vs ${expect.toFixed(2)}`);
     check(sim.events.list.slice(0, sim.events.count).some((e) => e.type === VEHICLE_EV.HIT && e.a === 0), 'HIT event');
     wreck(sim, a);
@@ -246,7 +272,7 @@ async function main() {
   section('A hostile vehicle fires at the player');
   {
     const script = { version: 1, id: 'tf', arena: 'duel', player: { x: 0, z: 95, yawDeg: 0 },
-      groups: [{ id: 'tank', side: 'enemies', kind: 'vehicle', vehicle: 'gunTank', count: 1, behavior: 'guard', points: [{ x: 0, z: 60, yawDeg: 180 }] }],
+      groups: [{ id: 'tank', side: 'enemies', kind: 'vehicle', vehicle: 'tankCannon', count: 1, behavior: 'guard', points: [{ x: 0, z: 60, yawDeg: 180 }] }],
       objectives: [{ id: 's', type: 'survive', seconds: 60, text: 'campaign.goal.z1.convoy', start: true }] };
     const sim = campaignSim(script);
     const p = sim.player;
@@ -262,14 +288,48 @@ async function main() {
     check(tank.x === 0 && tank.z === 60, 'guard: stays on its point');
   }
 
+  section('[C133] RTS byRace weapons / chassis, limited turret');
+  {
+    const R = vehicleRules(V.rules);
+    const earth = prepareVehicleType('tankHeavy', V.types.tankHeavy, V.bodies, R, 'earth');
+    const mars = prepareVehicleType('tankHeavy', V.types.tankHeavy, V.bodies, R, 'mars');
+    check(earth.weapons[0].id === 'heavyCannon' && earth.weapons[0].burst === 2 && near(earth.weapons[0].damage * 2, 105),
+      'tankHeavy earth: twin cannon, a volley of 2 shots, 105 per volley as before', `${earth.weapons[0].burst} x ${earth.weapons[0].damage}`);
+    check(mars.weapons[0].id === 'heavyRocket' && mars.weapons[0].type === 'missile' && near(mars.weapons[0].damage, 105)
+      && mars.weapons[1]?.id === 'roofGun', 'tankHeavy mars: rocket block (same damage / cycle) + roof gun', mars.weapons.map((w) => w.id).join(', '));
+    const drill = prepareVehicleType('truckDrill', V.types.truckDrill, V.bodies, R, 'earth');
+    const drillV = prepareVehicleType('truckDrill', V.types.truckDrill, V.bodies, R, 'venus');
+    check(drill.chassis === 'tracks' && drillV.chassis === 'wheels', 'truckDrill: tracks, Venus on wheels', `${drill.chassis} / ${drillV.chassis}`);
+    const st = prepareVehicleType('tankStealth', V.types.tankStealth, V.bodies, R, 'venus');
+    check(near(st.turretYawLimit, 20 * Math.PI / 180) && earth.turretYawLimit === 0, 'tankStealth: turret limited to 20 deg, others free');
+    // [C133 QA] a guard at home (HOLD.HOME) with the limited turret turns its hull to a target behind it and fires
+    const script = { version: 1, id: 'ts', arena: 'duel', player: { x: 0, z: 95, yawDeg: 0 },
+      groups: [{ id: 'tank', side: 'enemies', kind: 'vehicle', vehicle: 'tankStealth', faction: 'venus', count: 1, behavior: 'guard',
+        points: [{ x: 0, z: 60, yawDeg: 0 }] }],
+      objectives: [{ id: 's', type: 'survive', seconds: 60, text: 'campaign.goal.z1.convoy', start: true }] };
+    const sim = campaignSim(script);
+    const [tank] = unitsOf(sim, 'tank');
+    const yaw0 = tank.yaw;
+    let fired = 0, n = 0, maxOff = 0;
+    while (n < 15 * sim.hz && sim.result === RESULT.NONE) {
+      sim.step(idle); n++;
+      maxOff = Math.max(maxOff, Math.abs(Math.atan2(Math.sin(tank.turretYaw - tank.yaw), Math.cos(tank.turretYaw - tank.yaw))));
+      for (let i = 0; i < sim.events.count; i++) if (sim.events.list[i].type === VEHICLE_EV.FIRE) fired++;
+    }
+    const turned = Math.abs(Math.atan2(Math.sin(tank.yaw - yaw0), Math.cos(tank.yaw - yaw0)));
+    check(tank.hold !== HOLD.NONE && turned > Math.PI / 2 && fired > 0 && maxOff <= st.turretYawLimit + 1e-6,
+      'tankStealth guarding at home: hull turned to the target behind it, fired, turret never past 20 deg',
+      `hold ${tank.hold}, hull turned ${(turned * 180 / Math.PI).toFixed(0)} deg, ${fired} shot(s), turret max ${(maxOff * 180 / Math.PI).toFixed(1)} deg`);
+  }
+
   section('A missile car inside its minRange backs off (C95 QA)');
   {
     const script = { version: 1, id: 'tm', arena: 'duel', player: { x: 95, z: 95, yawDeg: 0 },
       groups: [
         // the tank is the car's target (a protected unit is no target: mayTarget); the car is protected instead, so the
         // tank cannot wreck it before it has backed off and fired
-        { id: 'tank', side: 'allies', kind: 'vehicle', vehicle: 'gunTank', count: 1, behavior: 'guard', points: [{ x: -60, z: -95, yawDeg: 90 }] },
-        { id: 'car', side: 'enemies', kind: 'vehicle', vehicle: 'missileCar', count: 1, behavior: 'attack', protected: true, points: [{ x: -45, z: -95, yawDeg: 90 }] }],
+        { id: 'tank', side: 'allies', kind: 'vehicle', vehicle: 'tankCannon', count: 1, behavior: 'guard', points: [{ x: -60, z: -95, yawDeg: 90 }] },
+        { id: 'car', side: 'enemies', kind: 'vehicle', vehicle: 'tankMissileLight', count: 1, behavior: 'attack', protected: true, points: [{ x: -45, z: -95, yawDeg: 90 }] }],
       objectives: [{ id: 's', type: 'survive', seconds: 60, text: 'campaign.goal.z1.convoy', start: true }] };
     const sim = campaignSim(script);
     const [tank] = unitsOf(sim, 'tank');
@@ -290,7 +350,7 @@ async function main() {
     const script = { version: 1, id: 'tb', arena: 'duel', player: { x: 95, z: 95, yawDeg: 0 },
       routes: { r: [{ x: -80, z: -95 }] },
       groups: [
-        { id: 'truck', side: 'allies', kind: 'vehicle', vehicle: 'hoverTruck', count: 1, behavior: 'guard', points: [{ x: -80, z: -95, yawDeg: 0 }] },
+        { id: 'truck', side: 'allies', kind: 'vehicle', vehicle: 'truckBuilder', count: 1, behavior: 'guard', points: [{ x: -80, z: -95, yawDeg: 0 }] },
         { id: 'raider', side: 'enemies', mech: 'gunner', count: 1, points: [{ x: -60, z: -40, yawDeg: 180 }] }],
       objectives: [{ id: 's', type: 'survive', seconds: 90, text: 'campaign.goal.z1.convoy', start: true }] };
     const sim = campaignSim(script, { brains: true });
@@ -304,7 +364,7 @@ async function main() {
     check(!isMonsterRef(VEHICLE_LOCK) && isVehicleRef(VEHICLE_LOCK + 3) && isMonsterRef(MONSTER_LOCK + 5) && !isVehicleRef(MONSTER_LOCK + 5),
       'monster and vehicle references do not overlap');
     const script = { version: 1, id: 'tl', arena: 'duel', player: { x: 0, z: 95, yawDeg: 0 },
-      groups: [{ id: 'tank', side: 'enemies', kind: 'vehicle', vehicle: 'gunTank', count: 1, behavior: 'guard', points: [{ x: 0, z: 60, yawDeg: 0 }] }],
+      groups: [{ id: 'tank', side: 'enemies', kind: 'vehicle', vehicle: 'tankCannon', count: 1, behavior: 'guard', points: [{ x: 0, z: 60, yawDeg: 0 }] }],
       objectives: [{ id: 's', type: 'survive', seconds: 60, text: 'campaign.goal.z1.convoy', start: true }] };
     const sim = campaignSim(script);
     const p = sim.player;
@@ -319,26 +379,26 @@ async function main() {
     }
     const bodies = V.bodies;
     // [C102] a race with its own GLB has its own body; a race without one = the base (the base race's GLB)
-    const rx = vehicleBody(bodies, 'GunTank', 'earth'), rz = vehicleBody(bodies, 'GunTank', 'venus'), rw = vehicleBody(bodies, 'GunTank', 'mercury');
-    check(rw === bodies.GunTank && rx === bodies.GunTank && rz === bodies.GunTank, 'GunTank (only GunTankX.glb): every race = the base');
-    const hz = vehicleBody(bodies, 'HoverTruck', 'venus'), hw = vehicleBody(bodies, 'HoverTruck', 'mercury');
-    check(hz.hull !== bodies.HoverTruck.hull && hw.hull !== bodies.HoverTruck.hull && hz.race === 'venus' && hw.model === 'hoverTruck',
-      'HoverTruck: races mercury / venus have their own body, model and race');
-    check(vehicleBody(bodies, 'HoverTruck', 'mars').turret === null, 'a race without its own turret keeps the base one (none)');
-    const ry = vehicleBody(bodies, 'RocketHeavyTank', 'mars');
-    check(ry.turret !== bodies.RocketHeavyTank.turret && ry.muzzle !== bodies.RocketHeavyTank.muzzle, 'RocketHeavyTank mars: own turret and muzzle');
+    const rx = vehicleBody(bodies, 'tankCannon', 'earth'), rz = vehicleBody(bodies, 'tankCannon', 'venus'), rw = vehicleBody(bodies, 'tankCannon', 'mercury');
+    check(rw === bodies.tankCannon && rx === bodies.tankCannon && rz === bodies.tankCannon, 'tankCannon (only TankCannonEarth.glb): every race = the base');
+    const hz = vehicleBody(bodies, 'truckBuilder', 'venus'), hw = vehicleBody(bodies, 'truckBuilder', 'mercury');
+    check(hz.hull !== bodies.truckBuilder.hull && hw.hull !== bodies.truckBuilder.hull && hz.race === 'venus' && hw.model === 'truckBuilder',
+      'truckBuilder: races mercury / venus have their own body, model and race');
+    check(vehicleBody(bodies, 'truckBuilder', 'mars').turret === null, 'a race without its own turret keeps the base one (none)');
+    const ry = vehicleBody(bodies, 'tankHeavy', 'mars');
+    check(ry.turret !== bodies.tankHeavy.turret && ry.muzzle !== bodies.tankHeavy.muzzle, 'tankHeavy mars: own turret and muzzle');
     const z = campaignSim({ ...convoyScript(), groups: [{ ...convoyScript().groups[0], faction: 'venus' }] });
     const [tz] = unitsOf(z, 'trucks');
-    check(near(tz.def.radius, vehicleRadius(V.types.hoverTruck, bodies, 'venus')) && !near(tz.def.radius, vehicleRadius(V.types.hoverTruck, bodies, 'earth')),
+    check(near(tz.def.radius, vehicleRadius(V.types.truckBuilder, bodies, 'venus')) && !near(tz.def.radius, vehicleRadius(V.types.truckBuilder, bodies, 'earth')),
       'a venus truck gets the venus body', `${tz.def.radius.toFixed(2)} m`);
-    check(tz.def.model === 'hoverTruck' && tz.def.modelRace === 'venus', '[C102] a venus truck draws HoverTruckZ', `${tz.def.model} ${tz.def.modelRace}`);
+    check(tz.def.model === 'truckBuilder' && tz.def.modelRace === 'venus', '[C102] a venus truck draws TruckBuilderVenus', `${tz.def.model} ${tz.def.modelRace}`);
     const [tk] = unitsOf(z, 'tanks').length ? unitsOf(z, 'tanks') : [null];
     if (tk) check(tk.def.modelRace === 'earth', '[C102] a tank without a race GLB draws the base race', tk.def.modelRace);
   }
 
   section('View: every vehicle type drawn as its GLB (VehiclesView, C102)');
   {
-    // every type in its base race, then the race variants (HoverTruck / DrillTruck mercury mars venus, RocketHeavyTank mars): two simulations,
+    // every type in its base race, then the race variants (truckBuilder / truckDrill mercury mars venus, tankHeavy mars): two simulations,
     // each within modes.campaign.maxVehicles
     const base = Object.entries(V.types).map(([id, t]) => [id, V.bodies[t.body].race]);
     const variants = Object.entries(V.types).flatMap(([id, t]) => Object.keys(V.bodies[t.body].races ?? {}).map((race) => [id, race]));
@@ -358,7 +418,7 @@ async function main() {
   {
     const script = convoyScript({ trucks: 3 });
     script.groups.push({ id: 'raid', side: 'enemies', mech: 'gunner', count: 2, points: [{ x: 0, z: -60, yawDeg: 180 }, { x: 40, z: -60, yawDeg: 180 }] });
-    script.groups.push({ id: 'cars', side: 'enemies', kind: 'vehicle', vehicle: 'missileCar', count: 1, behavior: 'attack', points: [{ x: 60, z: 95, yawDeg: 180 }] });
+    script.groups.push({ id: 'cars', side: 'enemies', kind: 'vehicle', vehicle: 'tankMissileLight', count: 1, behavior: 'attack', points: [{ x: 60, z: 95, yawDeg: 180 }] });
     const a = campaignSim(script, { brains: true, autoPlayer: true, seed: 5, effects: { tanks: 1 } });
     const b = campaignSim(script, { brains: true, autoPlayer: true, seed: 5, effects: { tanks: 1 } });
     let same = true;

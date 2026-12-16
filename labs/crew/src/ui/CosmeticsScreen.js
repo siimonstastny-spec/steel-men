@@ -7,11 +7,13 @@
 // the same ownership (profile.cosmetics.owned); an owned one can be put on the active pilot at once ("Use for my pilot").
 // [C91] The Portraits tab also lists the portraits earned in the campaign (set campaign): locked "Campaign: <chapter>" until
 // profile.campaign.rewards holds them (never sold), then owned and usable like the others.
+// [C136] Under the preview: the mech paint row (data/paints.json swatches) of the active pilot (pilot.paint, per pilot like the
+// portrait). It paints the own mech in co-op, Practice, free for all and the campaign (bots get random palette colours /
+// their mission side's colour); every preview (here, hangar, workshop: PREVIEW_OWN_PAINT) shows it at once.
 // Rendered into [data-screen="cosmetics"]; own click handler by delegation (data-cs attributes).
 //
 //   const shop = new CosmeticsScreen(sectionEl, { navigate });  shop.open(); shop.close(); shop.attach(el); shop.dispose();
 import { COSMETICS_UI } from '../config/cosmetics.js';
-import { MECH_PREVIEW } from '../config/loadout.js';
 import { getActivePilot, getCosmetics, getPilotPortrait, getPilots, getProgress, onCosmeticsChange, setPilotPortrait, updateCosmetics } from '../core/Profile.js';
 import { getCampaign, onCampaignChange } from '../core/Profile.js';   // [C91] portraits earned in the campaign
 import { isCampaignPortrait } from '../portraits/catalog.js';
@@ -28,8 +30,14 @@ import { t } from '../i18n/i18n.js';
 import { ensureHangarData } from './HangarContext.js';
 import { esc } from './HangarFormat.js';
 import { pilotHeadHtml } from './PilotFormat.js';
-import { WorkshopPreview } from './WorkshopPreview.js';
+import { PREVIEW_OWN_PAINT, WorkshopPreview } from './WorkshopPreview.js';   // [C136] the active pilot's paint
 import { cosmeticDesc, cosmeticFactionsText, cosmeticName, cosmeticPriceText, cosmeticSlotName } from './CosmeticsFormat.js';
+import { getPaint, onPaintChange, setPaint } from '../core/Profile.js';   // [C136] mech paint
+import { loadPaintPalette } from '../cosmetics/paints.js';
+import { PAINT_UI } from '../config.js';
+
+const HEX_DIGITS = 6;
+const hexCss = (c) => `#${c.toString(16).padStart(HEX_DIGITS, '0')}`;
 
 const MS = 1000;
 
@@ -50,6 +58,8 @@ export class CosmeticsScreen {
     this.preview = null;
     this.el = null;
     this.offCosmetics = null;
+    this.palette = null;          // [C136] data/paints.json (src/cosmetics/paints.js)
+    this.offPaint = null;
     this.onClick = (e) => this.#onClick(e);
     this.onKey = (e) => this.#onKey(e);
     this.attach(el);
@@ -72,7 +82,12 @@ export class CosmeticsScreen {
     this.message = '';
     this.offCosmetics ??= onCosmeticsChange(() => { if (this.isOpen) this.#fill(); });
     this.offCampaign ??= onCampaignChange(() => { if (this.isOpen) this.#fill(); });   // [C91] a reward earned (debug / import)
+    this.offPaint ??= onPaintChange(() => { if (this.isOpen) this.#fill(); });   // [C136] chosen here / imported
     this.#build();
+    loadPaintPalette().then((pal) => {   // [C136] the paint row (never rejects)
+      this.palette = pal;
+      if (this.isOpen) this.#fill();
+    });
     loadPortraitCatalog().then((cat) => {   // [C87] the Portraits tab
       this.portraits = cat;
       if (this.isOpen) this.#fill();
@@ -93,6 +108,8 @@ export class CosmeticsScreen {
     this.offCosmetics = null;
     this.offCampaign?.();   // [C91]
     this.offCampaign = null;
+    this.offPaint?.();   // [C136]
+    this.offPaint = null;
     this.preview?.dispose();
     this.preview = null;
   }
@@ -108,6 +125,7 @@ export class CosmeticsScreen {
       <div class="cs-main">
         <div class="cs-left">
           <div class="mech-preview" data-role="preview"></div>
+          <div class="cs-paint" data-role="paint"></div>
           <div class="cs-detail" data-role="detail"></div>
         </div>
         <div class="cs-right">
@@ -142,6 +160,7 @@ export class CosmeticsScreen {
     toggle.textContent = t('cosmetics.filter.myFaction');
     toggle.classList.toggle('on', this.onlyFaction);
     toggle.setAttribute('aria-pressed', String(this.onlyFaction));
+    this.#fillPaint();   // [C136]
     const cat = d?.cosmetics;
     if (!cat) {
       for (const role of ['slots', 'grid', 'detail']) this.#q(role).innerHTML = '';
@@ -166,6 +185,35 @@ export class CosmeticsScreen {
       : entries.map((e) => this.#cardHtml(e, d)).join('');
     this.#fillDetail(entries.find((e) => e.item.id === this.sel) ?? null, d);
     this.#ensurePreview(entries.find((e) => e.item.id === this.sel) ?? null, d);
+  }
+
+  // ---------------------------------------------------------------------------------------------------- [C136] paint row
+
+  /** The palette's swatches (the chosen one pressed) with the chosen colour's name; empty until the palette is loaded */
+  #fillPaint() {
+    const host = this.#q('paint');
+    const pal = this.palette;
+    if (!host) return;
+    if (!pal) { host.innerHTML = ''; return; }
+    const mine = pal.ids.includes(getPaint()) ? getPaint() : pal.defaultId;
+    const size = `${PAINT_UI.swatchPx}px`;
+    const swatches = pal.ids.map((id, k) => {
+      const on = id === mine;
+      const name = esc(t(`paint.${id}`));
+      // [C137] the RTS colour swatch look (menu.css .cs-swatch = RTS .swatch: square, the chosen one framed + neon); the
+      // colour comes in --c, the size from PAINT_UI (never under the touch target: menu.css)
+      return `<button type="button" class="cs-swatch ${on ? 'on' : ''}" data-cs-paint="${esc(id)}" aria-pressed="${on}" title="${name}" aria-label="${name}"
+        style="--c:${hexCss(pal.colors[k])};width:${size};height:${size}"></button>`;
+    }).join('');
+    host.innerHTML = `<b>${esc(t('paint.chosen', { name: t(`paint.${mine}`) }))}</b> <small class="menu-muted">${esc(t('paint.hint'))}</small>
+      <div style="display:flex;flex-wrap:wrap;gap:${PAINT_UI.gapPx}px;margin-top:${PAINT_UI.gapPx}px">${swatches}</div>`;
+  }
+
+  /** The device's mech wears paint `id` from now on (listeners re-draw the screen and the preview) */
+  #choosePaint(id) {
+    if (!this.palette?.ids.includes(id) || !setPaint(id)) return;
+    this.#say(t('paint.chosen', { name: t(`paint.${id}`) }), 'up');
+    this.#fill();
   }
 
   // ------------------------------------------------------------------------------------------------- [C87] portraits tab
@@ -253,7 +301,7 @@ export class CosmeticsScreen {
     if (entry?.fits) worn[entry.item.slot] = entry.item.id;
     this.preview.setCosmetics(worn);
     this.preview.setFocus(entry?.fits ? entry.item.slot : null);   // the selected piece: the camera looks at its slot
-    this.preview.setModel(s.model, MECH_PREVIEW.teamColor, active);   // [C62] the loadout's V2 parts
+    this.preview.setModel(s.model, PREVIEW_OWN_PAINT, active);   // [C62] the loadout's V2 parts; [C136] the pilot's paint
     this.preview.start();
   }
 
@@ -282,6 +330,7 @@ export class CosmeticsScreen {
     if (btn?.dataset.csGet) { this.#acquire(btn.dataset.csGet); return; }
     if (btn?.dataset.csGetPortrait) { this.#acquirePortrait(btn.dataset.csGetPortrait); return; }   // [C87]
     if (btn?.dataset.csUse) { this.#usePortrait(btn.dataset.csUse); return; }
+    if (btn?.dataset.csPaint) { this.#choosePaint(btn.dataset.csPaint); return; }   // [C136]
     if (btn?.dataset.csSlot) { this.slot = btn.dataset.csSlot; this.#fill(); return; }
     const cs = btn?.dataset.cs;
     if (cs === 'faction') { this.onlyFaction = !this.onlyFaction; this.#fill(); return; }

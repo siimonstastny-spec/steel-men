@@ -1,5 +1,5 @@
-// Steel Men – procedural robot part factory (night plan: buildings generated in code in 4 faction styles). A drop-in
-// alternative to models/3DStructures{race}/RobotPartFactory{race}_Anim.glb built from the style modules (ProcModules.js):
+// Steel Men – procedural robot part factory (night plan: buildings generated in code in 4 faction styles). Replaced
+// the old concept part factory GLB (removed; "the GLBs" below = those models) – built from the style modules (ProcModules.js):
 //   • footprint inside the GLBs' ground box (±18 × ±12): pad ±17.6 × ±11.8, front = +Z (open work cell, hall behind it)
 //   • a production hall at the back (per style.silhouette: rounded halls · armoured block with buttresses and spikes ·
 //     cylinder hall with plasma orb and coils · faceted hall with a diamond crown and laser-linked emitter towers) and an

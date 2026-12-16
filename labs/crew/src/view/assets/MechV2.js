@@ -119,7 +119,7 @@ function jointGroup(name, absolute, parentAbsolute) {
   const g = new THREE.Group();
   g.name = name;
   g.position.copy(absolute).sub(parentAbsolute);
-  g.userData.gltfNode = true;                       // the animation binds these (src/anim/AnimLibrary.js)
+  g.userData.gltfNode = true;                       // joint groups (rest pose); [C121] the animator finds them by name (ANIM_RIG.nodeOfRig)
   g.userData.rest = { p: g.position.toArray(), q: [0, 0, 0, 1] };
   g.userData.v2Abs = absolute.toArray();            // pivot in file units (dev pages)
   return g;

@@ -7,6 +7,7 @@ import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY, isVehicleRef, vehicleOfRef } from './monsterRef.js';
 import { hiddenFrom } from './activeAbilities.js';   // [C86] a cloaked target is not homed on
 import { proximityBurst } from './aircraft.js';   // [C97] splash shots burst near an enemy aircraft (flak)
+import { EV } from './events.js';   // [C123] SHOT_SPENT
 
 const EPS = 1e-6;
 const SLERP_MIN_SIN = 1e-3;   // below this sin(angle) (target ~straight behind) the missile turns about a fixed normal axis
@@ -105,6 +106,9 @@ export class ProjectilePool {
     this.nextId = 1;     // unique id per shot (view: a fresh shot vs. a moved one after swap-remove)
     this.dropped = 0;    // shots lost to a full pool (debug)
     this.hit = createHit();
+    // [C123] true = a shot whose life ran out sends EV.SHOT_SPENT (Steelfront: steelfront.js createSteelfront); false
+    // everywhere else (no event: other modes' event streams stay as they were)
+    this.spentEvents = false;
   }
 
   clear() { this.count = 0; }
@@ -180,7 +184,15 @@ export class ProjectilePool {
       }
       p.x = nx; p.y = ny; p.z = nz;
       p.life -= dt;
-      if (p.life <= 0) { this.remove(i); continue; }
+      if (p.life <= 0) {
+        // [C123] Steelfront: the shot reached its (reduced) range - SHOT_SPENT for the view (falls to the ground, no damage)
+        if (this.spentEvents) {
+          const e = sim.events.push(EV.SHOT_SPENT, p.kind, p.team, p.vy, p.x, p.y, p.z);
+          if (e) { e.d = p.owner; e.u = p.vx; e.v = p.vz; }
+        }
+        this.remove(i);
+        continue;
+      }
       i++;
     }
   }

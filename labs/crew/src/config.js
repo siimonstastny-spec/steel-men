@@ -25,6 +25,7 @@ export * from './config/anim.js';    // [C57] mech animation (src/anim): data pa
 export { LENS } from './config/lens.js';            // [C64] curved screen edges (Panini, world only)
 export { REAR_VIEW } from './config/rearView.js';   // [C65] rear camera
 export * from './config/tdm.js';     // [C67] team deathmatch: lift view, reinforcement HUD, respawn screen
+export * from './config/steelfront.js';   // [C123] Steelfront: AI lanes, kit setup, HUD / view constants
 export * from './config/bunker.js';  // [C68] team bunker look (shaft depth, barrier, stencil)
 export * from './config/auxWeapons.js'; // [C85] torso / legs weapons (slots Q / E): input, HUD, muzzles
 export * from './config/activeAbilities.js'; // [C86] active part abilities (jetpack, hop, charge, cloak, detection)
@@ -36,3 +37,5 @@ export * from './config/campaignVoice.js'; // [C114] campaign dub (files, radio 
 export * from './config/onFoot.js'; // [C94] on-foot player (view, controls)
 export * from './config/vehicles.js'; // [C95] RTS ground vehicles (models, view, HUD)
 export * from './config/aircraft.js'; // [C97] RTS aircraft (models, view, HUD)
+export * from './config/practice.js'; // [C135] Practice: range bots, menu
+export * from './config/paint.js';    // [C136] mech paint palette (co-op bots, player choice)

@@ -1,5 +1,5 @@
-// Steel Men – procedural point defense system (roadmap 18, defence buildings). Drop-in alternative to
-// models/3DStructures{race}/PointDefenseSystem{race}_Anim.glb, built from the style modules (ProcModules.js):
+// Steel Men – procedural point defense system (roadmap 18, defence buildings). Replaced the old
+// concept point defence GLB (removed; "the GLB" below = that model) – built from the style modules (ProcModules.js):
 //   • plinth + tower (static, buildLods) → turret head on a slew ring (one mesh, turns) → 3 flak barrels (one mesh, recoil)
 //   • launch sockets: Object3D nodes named like the GLB nodes (PDS_SOCKETS = stats.json launchSockets), children of the
 //     barrel node, so shots leave from the muzzles and follow the turret
@@ -107,7 +107,7 @@ export const PDS_SHAPES = {
   },
 };
 
-/** Socket node names = stats.json structures.pointDefenseSystem.launchSockets (the GLB node names, one per barrel) */
+/** Socket node names = stats.json structures.turretAntiLand.launchSockets (the GLB node names, one per barrel) */
 export const PDS_SOCKETS = ['socket_96c26dc9', 'socket_0fcb3c73', 'socket_78cc0ce5'];
 
 const shapeOf = (style) => PDS_SHAPES[style.silhouette] ?? PDS_SHAPES.rounded;

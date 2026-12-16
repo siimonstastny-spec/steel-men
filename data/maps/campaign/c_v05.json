@@ -154,8 +154,8 @@
   ],
   "markers": [
     { "key": "a", "index": 1, "id": "a1", "type": "landing", "substrate": ".", "rect": [40, 20, 43, 23], "col": 42, "row": 22, "cells": 16, "label": "Výsadek pozemských posil do nádvoří [10,5]; vyjíždějí bránou g2, dokud stojí radar (K8-W4)" },
-    { "key": "b", "index": 1, "id": "b1", "type": "base", "substrate": ".", "rect": [52, 44, 59, 51], "col": 56, "row": 48, "cells": 64, "label": "Věže po stranách hlavní brány g2 (b1 západní, b2 východní) – pointDefenseSystem pevnosti (K8-W4)" },
-    { "key": "b", "index": 2, "id": "b2", "type": "base", "substrate": ".", "rect": [72, 44, 79, 51], "col": 76, "row": 48, "cells": 64, "label": "Věže po stranách hlavní brány g2 (b1 západní, b2 východní) – pointDefenseSystem pevnosti (K8-W4)" },
+    { "key": "b", "index": 1, "id": "b1", "type": "base", "substrate": ".", "rect": [52, 44, 59, 51], "col": 56, "row": 48, "cells": 64, "label": "Věže po stranách hlavní brány g2 (b1 západní, b2 východní) – turretAntiLand pevnosti (K8-W4)" },
+    { "key": "b", "index": 2, "id": "b2", "type": "base", "substrate": ".", "rect": [72, 44, 79, 51], "col": 76, "row": 48, "cells": 64, "label": "Věže po stranách hlavní brány g2 (b1 západní, b2 východní) – turretAntiLand pevnosti (K8-W4)" },
     { "key": "d", "index": 1, "id": "d1", "type": "destructible", "substrate": "B", "rect": [20, 36, 23, 43], "col": 22, "row": 40, "cells": 32, "label": "Zadní stěna skleníků – po zničení průlom 2 znaky do areálu (tichý vstup ze západu)" },
     { "key": "g", "index": 1, "id": "g1", "type": "gate", "substrate": "B", "rect": [108, 16, 111, 23], "col": 110, "row": 20, "cells": 32, "label": "Brány areálu: g1 východní (do dvora generátoru), g2 hlavní jižní (silná, věže po stranách)" },
     { "key": "g", "index": 2, "id": "g2", "type": "gate", "substrate": "B", "rect": [60, 52, 71, 55], "col": 66, "row": 54, "cells": 48, "label": "Brány areálu: g1 východní (do dvora generátoru), g2 hlavní jižní (silná, věže po stranách)" },

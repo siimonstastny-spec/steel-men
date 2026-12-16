@@ -21,6 +21,13 @@ export const ARENA_SIM = {
   turretAimHeight: 0.6,      // the turret aims at this share of the player mech's height
   wallThickness: 2,          // boundary walls (projectile hits, view)
   startSeed: 'crew-arena',   // seed when Arena.js is not given one (a fresh random seed is used per round)
+  // [C138] broadphase of the static obstacles (src/sim/obstacleGrid.js): square cells of this many m over the map;
+  // arenas with fewer static obstacles than gridMinObstacles test them one by one; a walking mech gathers the boxes
+  // within its radius + gridCollideMargin m (the pushes of one tick never carry it farther)
+  obstacleGridCell: 16,
+  obstacleGridPad: 1,        // m of grid margin round the items and the arena square
+  gridMinObstacles: 32,
+  gridCollideMargin: 4,      // [C138 QA] a body pushed farther than this in one tick is redone with the linear loop
 };
 
 /**
@@ -35,6 +42,8 @@ export const ARENA_SIM = {
 export const MECH_SHAPE = {
   radius: 3.2,               // collision circle on the ground
   height: 10,                // overall height (turret aim)
+  headroom: 0.5,             // [C138] a map shape whose bottom is at least height + headroom is overhead: mechs walk
+                             // under it (user 2026-12-16, PLAN O2); tools/buildings/gen-shapes.ps1 uses the same sum
   eyeHeight: 8,              // cockpit eye above the ground
   eyeForward: 0.8,           // eye ahead of the torso pivot (torso frame, -Z forward)
   parts: [
@@ -65,7 +74,9 @@ export const ARENA_AI = {
   turnInPlaceDeg: 75,          // heading error above which the mech stops to turn
   reverseBeyondDeg: 95,        // a heading further than this from the threat is walked backwards (legs face the threat,
                                // so the target stays within the torso's ±90°)
-  arriveDistance: 6,           // a goal point closer than this is reached
+  reverseHysteresisDeg: 15,    // [C126 round 3] ± band around reverseBeyondDeg: starts walking backwards above 110°, stops
+                               // below 80° (a heading near 95° flipped forward / backward every tick: the bot stood still)
+  arriveDistance: 6,          // a goal point closer than this is reached
   rangeBand: 15,               // distance error (m) for a full approach / back-off heading
   closeInBeyond: 30,           // engaging a target this far (m) past the preferred distance: run straight at it (approach
                                // heading, sprint, move energy) instead of circling - a brawler must reach fist range
@@ -274,6 +285,9 @@ export const ARENA_DEFENSE = {
                                // this share of the farthest such distance (far from the mechs, not always the same point)
     bagSalt: 0x5a3c9e17,       // [C115] mixed into the round seed for the wave bag (data waves.pick 'bag'): its own stream,
                                // apart from the fight's rng and the spawn zones' (defense.js huntWaveType)
+    // [C132] a killed giant (type.hunt) stays this long in 'dying' (Defense keeps ARENA_DEFENSE.dyingSeconds): its death
+    // animation (MonstersView, DEFENSE_VIEW.death). Wire: the u8 timer x NET_QUANT.monsterTimeScale holds up to 5.1 s
+    dyingSeconds: 3.5,
     // bots (DefenseBrain without posts): these keys replace ARENA_DEFENSE.ai for the giant monsters (strike distance of the
     // biggest ~22 m: mech radius + radius 9.6 + reach 11)
     ai: {
@@ -303,6 +317,9 @@ export const ARENA_DEFENSE = {
       spreadPasses: 2,         // ... over every other mech
       shoreMargin: 4,          // goals stay this far inside the shore (the shallows slow); a dodge may go into the shallows
       deepMargin: 2,           // every goal stays this far inside the deep water boundary (deepRadius - mech radius)
+      // [C134] a bot buys the full repair (data upgrades.repair) once its armour (hp / max hp) is below this share or an
+      // arm is broken, and it has the points (bots buy nothing else, so the points wait for it)
+      repairBelow: 0.4,
       dodgeReactShare: 0.15,   // a wind-up is noticed after the difficulty's reactionTime x this (medium 1 s -> 0.15 s)
       leapReactShare: 0,       // ... a leap's crouch (big, slow, telegraphed) after reactionTime x this: at once. C111
                                // made the flat types' landing circles 25 m: every 0.1 s of reaction is ~1 m of the run
@@ -1047,7 +1064,59 @@ export const DEFENSE_VIEW = {
   // the project root; LOD0 within GRAPHICS.defense.*.lodDistance, the last LOD beyond it
   // [C119] smoothJoints: models with two-bone weights (_MONB) blend them per effect density (graphics setting
   // effectDensity, GRAPHICS.defense tiers); false = rigid pieces as before C119 (one bone per vertex, cheaper)
-  models: { dir: 'models/monsters/', smoothJoints: { full: true, reduced: true, minimal: false } },
+  models: {
+    dir: 'models/monsters/', smoothJoints: { full: true, reduced: true, minimal: false },
+    // [C132] textured models (models/monsters/<id>.json "textures", MonsterModels.js; docs/notes/c132-code.md): per effect
+    // density the texture size (px; the largest the model has up to it) and the normal map (read when a view loads the
+    // model: a graphics change applies to the next round / view). aoDirect = share of the baked AO (glow.g) that also
+    // darkens the sun light (the sky light takes all of it); normalScale = strength of the normal map (x, y); glow
+    // (glow.r) at rest x glowIdle (as the painted glow parts), + glowPulse x the wind-up warn (pulsing) on top
+    textures: {
+      full: { size: 2048, normal: true }, reduced: { size: 1024, normal: true }, minimal: { size: 512, normal: false },
+      anisotropy: 4, aoDirect: 0.5, normalScale: 1, glowPulse: 0.8,
+    },
+  },
+  // [C132] the hit flash of a monster starts at most this often (s): laser beams hit every tick and rapid fire / four
+  // mechs every few ticks - a flash each time kept the monster lerped to flashColor (white) for good ("it loses its
+  // colour as you shoot it", PLAN 2026-12-15). Each flash also fades out over flashSeconds instead of a hard flashShare.
+  flashGapSeconds: 0.3,
+  // [C132] death of the Monster Hunter giants whose family has anim.death (+ anim.deathFall { roll, pitch, sink };
+  // monsterShapes.js, contract of docs/blocks/C132.md) over ARENA_DEFENSE.hunter.dyingSeconds. Times are shares of it.
+  // Families without anim.death (Defense, the other giants) die as before (collapseDeg / sinkShare / shrinkFrom).
+  death: {
+    poseIn: 0.3,             // the death pose blends in over the first share (the legs give way) ...
+    fall: [0.06, 0.4],       // ... the body rolls / pitches by deathFall from .. to (accelerating: it falls) ...
+    bounceShare: 0.08,       // ... and bounces back after hitting the ground over this share ...
+    bounce: 0.1,             // ... by this share of the fall angle
+    pivotShare: 0.4,         // it tips over the edge of its body: pivot this share of its radius out to the falling side
+    twitch: [0.38, 0.78],    // last twitches of legs / arms / jaw / tail between these shares ...
+    twitchDeg: 10,           // ... up to this angle (jerky, fading out) ...
+    twitchHz: 4.5,           // ... this fast
+    sink: [0.5, 0.86],       // it sinks by deathFall.sink of its height between these shares ...
+    goneFrom: 0.86,          // ... then goes under (the ground / the water) out of sight by the end ...
+    goneShare: 1.1,          // ... to this share of its height
+    darkShare: 0.45,         // darkens towards dieDarkColor by this share (smooth over the whole death)
+    landDust: 14,            // smoke puffs when it hits the ground (land; x the effect density) ...
+    landDustSize: 2.4,       // ... their size x the monster's fx size
+    landSplash: 26,          // splash particles when it hits the water (shallows / sea; x the effect density)
+    bubblesPerSec: 12,       // bubbles while it sinks in the water (x the effect density)
+    pool: 1.15,              // a pool of its fluid under it: radius = its radius x this ...
+    poolGrowShare: 0.6,      // ... growing over this share of dying ...
+    poolHoldSeconds: 6,      // ... staying this long after it is gone, then fading out (EffectsView fluid pools)
+    lift: 0.05,              // m: the pool over the ground (over the water: MAP_WATER.level + this)
+  },
+  // [C132] fluid of a hit (data/hunter.json monsters.<id>.view.fluid { color, kind blood | lava | glowInk | ichor, glow };
+  // EffectsView.fluidHit). Without view.fluid the type splashes its ichorColor as before. Drops x the effect density.
+  fluid: {
+    hitDrops: 6,             // drops per hit ...
+    weakDrops: 16,           // ... per hit of a weak spot ...
+    weakSize: 1.5,           // ... bigger by this
+    deathDrops: 60,          // a burst when it dies
+    sizeShare: 0.35,         // drop size x the monster's fx size (DEFENSE_FX.fluid sizes are for a 4.5 m monster)
+    lavaSparks: 2,           // lava: sparks per hit (the arena's yellow spark boxes: few, QA C132 V1) ...
+    lavaSmoke: 1,            // ... and smoke puffs
+    glowFrom: 0.3,           // glow >= this: an additive halo round the coloured drop (DEFENSE_FX.fluid haloShare)
+  },
 };
 
 /** Portals and the building (DefenseSceneView) */
@@ -1133,9 +1202,9 @@ export const DEFENSE_BUILD_VIEW = {
   // A missing file (before the sync) or a failed load = the placeholder blocks below (built from the data box).
   models: {
     dir: 'models/rts/defense/',
-    wall: 'MobileWallSegmentX.glb',
-    turretGun: 'PointDefenseSystemY.glb',
-    turretLaser: 'MobileWallLaserTurretW.glb',
+    wall: 'WallSegmentEarth.glb',
+    turretGun: 'TurretAntiLandMars.glb',
+    turretLaser: 'TurretWallLaserMercury.glb',
   },
   // which nodes of an RTS building GLB are drawn: LOD0 (or the level below, see lodByDensity), not the scaffold, the
   // muzzle flashes, the effect / icon empties (no meshes anyway). The turret head = the descendants of turretNode.
@@ -1219,6 +1288,30 @@ export const DEFENSE_FX = {
   smokeSoftEdge: 0.15,       // radius share (0..1) where the soft edge starts (1 = hard disc)
   smokeLumps: 0.25,          // 0..1: lumpy, uneven density inside a puff (each puff its own pattern)
   smokeQuadScale: 1.8,       // quad side = puff size x this (the soft edge leaves the visible puff smaller than the quad)
+  // [C132] fluid of the Monster Hunter giants (EffectsView.fluidHit / fluidBubbles / fluidPool; DEFENSE_VIEW.fluid):
+  // drops = one pool drawn in two batches (plain / additive glow), stretched along their speed, falling with gravity;
+  // pools = flat soft discs on the ground / water (one batch). Counts x the effect density (at least the minimum).
+  fluid: {
+    dropMax: 320, dropMin: 32,
+    dropSize: 0.55, dropSpeed: 10, dropUp: 8, dropGravity: 22, dropSeconds: 1.1,
+    dropStretch: 0.06,         // a drop is this much longer per m/s of speed
+    spreadShare: 0.6,          // sideways spread of a spray x dropSpeed (the rest goes out from the hit point)
+    // [C132 QA V1] glowing fluid = a coloured core (normal blend) + an additive halo; no colour clips to white over the
+    // bright Venus scene (was colour x 2.4 additive: scythe drops 0.87 / 0.14 / 1.96, lava yellow-white)
+    dropDetail: 1,             // icosahedron detail of a drop (round, not a block)
+    coreGain: 0.3,             // core colour x (1 + glow x this) ...
+    coreMax: 0.95,             // ... its brightest channel at most this (the hue stays)
+    haloScale: 1.9,            // the halo is this much bigger than the core ...
+    haloShare: 0.35,           // ... its colour = core x glow x this (added to the scene)
+    bubbleSize: 0.35, bubbleUp: 2.5, bubbleGravity: 2, bubbleSeconds: 0.7, bubbleColor: 0xdfe8c0,
+    poolMax: 6,                // pools at once (the oldest gives way)
+    poolMin: 2,
+    poolSegments: 32,
+    poolOpacity: 0.85,
+    poolFadeSeconds: 2.5,      // a pool fades out over this at its end
+    poolLumps: 0.18,           // 0..1: uneven edge
+    poolGlowGain: 0.8,         // glowing fluid: the pool colour x (1 + glow x this)
+  },
 };
 
 /** Defense HUD (HudDefense) and radar */

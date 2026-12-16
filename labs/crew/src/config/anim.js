@@ -1,12 +1,12 @@
-// Mech animation from the RTS skeleton (block C57, src/anim/**). The clips, sides, marks and timing are data
-// (data/animation.json); here only code constants of the view. Re-exported by src/config.js (until the coordinator adds
-// the line, src/anim and src/view import this file directly).
+// Mech animation on the RTS MechRig (block C121, src/anim/**; before: C57 RobotSkeleton). Clips, sections, mounts, gaits =
+// RTS data (data/rts/anim.json, data/rts/stats.json rules.anim, synced); Crew view parameters = data/animation.json; here
+// only code constants of the view. Re-exported by src/config.js.
 
-/** Animation data file (path from the project root, MODEL_ROOT_URL) */
+/** Crew animation view data (attack phase timing, shield procedural pose, knock-down tilt; path from the project root) */
 export const ANIM_DATA_PATH = 'data/animation.json';
 
 /**
- * Drawing of animated mechs (MechAnimator, MechsView). Graphics level: GRAPHICS.anim[effectDensity] (src/config/graphics.js)
+ * Drawing of animated mechs (MechAnimatorV2, MechsView). Graphics level: GRAPHICS.anim[effectDensity] (src/config/graphics.js)
  * says how often far / off-screen mechs recompute their pose; the distances are here.
  */
 export const ANIM_VIEW = {
@@ -18,44 +18,93 @@ export const ANIM_VIEW = {
 };
 
 /**
- * Source reference check (src/anim/source.js): the fingerprint of each used clip in data/animation.json 'clips' is
- * compared with the loaded skeleton. tracks / keys must match exactly; duration and sum (sum of |values|) with these
- * tolerances (float rounding differs between the measuring script and the browser).
+ * [C121] MechRig kit of the RTS (block AN1; copies of RTS models/animbase/MechRig.glb, MechClips.glb, data/anim.json made
+ * by tools/sync-from-rts.ps1 - never edit them). Values marked "RTS ANIM_V2" are copies of RTS src/config.js ANIM_V2
+ * (compare after a sync: docs/notes/c121-anim-v2.md, section on places that drift apart).
+ * SIDES (RTS rig.md "Strany"): rig _L = +X = the ROBOT's left. A Crew model faces +Z inside its wraps and its armL / legL
+ * sit at model +X (MechV2.js) = the robot's (pilot's) left = sim part leftArm. So Crew armL <-> rig _L, armR <-> rig _R
+ * (RTS slot 'rightArm' is RTS naming of +X; it does not exist in Crew). The ONE place of this mapping: sideOfArm.
  */
-export const ANIM_SOURCE = {
-  durationEps: 1e-3,        // s
-  sumRelEps: 1e-3,          // relative difference of the value sum
-  sumDecimals: 3,           // rounding of a printed sum (anim-lab "re-measure")
-  timeDecimals: 4,          // rounding of a printed duration
-  sectionDecimals: 3,       // rounding of printed section from / to
+export const ANIM_RIG = {
+  rigFile: 'models/rts/anim/MechRig.glb',     // path from the project root (MODEL_ROOT_URL)
+  clipFile: 'models/rts/anim/MechClips.glb',
+  dataPath: 'data/rts/anim.json',             // clips meta (sections, layer, feet), gaits, mounts, rig limits, aliases
+  rigHipHeight: 18.22,                        // RTS ANIM_V2.rigHipHeight: leg scale = hip height of the leg set / this
+  basicSet: 'Basic',                          // arm set of a Basic arm / no part (armSet.js)
+  sideOfArm: { armL: 'L', armR: 'R' },        // Crew side -> rig suffix (see SIDES above)
+  // rig node -> group of a MechModel (MechV2.js V2_NODES; the thighs are renamed legL / legR by MechModel). The torso is
+  // special: its rotation (with the pelvis') goes to MechModel.torsoLean, the pelvis offset to torsoBase. The head stays
+  // fixed (V2 head group is not pivoted at the neck).
+  nodeOfRig: {
+    pelvis: 'V2_Pelvis',
+    thigh_L: 'legL', shin_L: 'V2L_Shin', foot_L: 'V2L_Foot',
+    thigh_R: 'legR', shin_R: 'V2R_Shin', foot_R: 'V2R_Foot',
+    shoulder_L: 'V2L_Upper', forearm_L: 'V2L_Fore', hand_L: 'V2L_Fist',
+    shoulder_R: 'V2R_Upper', forearm_R: 'V2R_Fore', hand_R: 'V2R_Fist',
+  },
+  defaultGait: 'standard',                    // RTS ANIM_V2.defaultGait (legs without rules.anim.rig.<set>.legs.gait)
+  moveOn: 0.5,                                // m/s of the legs above which the gait plays (below: idle / turn)
+  moveFade: 0.2,                              // s: idle <-> gait weight
+  sprintFade: 0.3,                            // s: walk <-> run weight (run = the sim's sprint, Shift; user C121)
+  turnOn: 0.4, turnOff: 0.2,                  // rad/s of the legs' yaw standing: turn_<gait> on / off (hysteresis)
+  yawSmooth: 0.12,                            // s: low-pass of the measured leg yaw rate
+  torsoShare: 1,                              // share of the clips' torso turn (pelvis x torso) the torsoLean group takes
+  armTorsoShare: 1,                           // share of an arm clip's torso keys (melee lean / turn, aim_heavy brace)
+  // aim (RTS ANIM_V2.aimSmooth / aimFeedback): the hold clip points the barrel straight ahead (mounts.<m>.holdPitch =
+  // its own pitch); the shoulder turns by the sim's aim pitch clamped to mounts.<m>.aimLimits, smoothed by aimSmooth;
+  // every pose the barrel axis (mounts.<m>.axisGltf on its joint) is measured and the pitch bias follows the error by gain
+  aimSmooth: 0.12,
+  aimFeedback: { gain: 0.3, maxDeg: 40 },
+  timeEps: 1e-4,                              // s: clips are sampled at most at duration - timeEps (last key, no wrap)
+  weightEps: 1e-4,                            // a layer weight at or below this counts as off (air layer)
+  fullWeight: 0.99,                           // a layer weight at or above this counts as fully on (aim feedback, IK off in air)
+  // [C139] drawn muzzle (view only) = the launch sockets of the drawn arm model (V2 GLB socket_Muzzle_1, socket_Muzzle_1L ...
+  // kept by MechV2.js under V2*_Fore / V2*_Fist), name order, shot n of an arm uses socket n % count (RTS rule: copy of RTS
+  // src/config.js SHOT_ORIGIN_V2.socketPattern). Mechs whose arm file has none (Earth GunIonPulse / RocketVolley /
+  // CannonTank) fall back to muzzleReach: mount joint + axisGltf x reach (V2 file units, an estimate measured from the
+  // Earth weapon arms, docs/notes/c121-anim-v2.md)
+  muzzleSocket: /^socket_(Muzzle|Missile|Rocket|Laser|LaserLeg|PlasmaLeg|PlasmaGun|Flak|Howitzer|Arc|Torch|EMP)_/i,
+  muzzleReach: { forearm: 7, fist: 3, top: 5, heavy: 7 },
+  // Crew weapon type -> mount when the drawn arm set has no rules.anim.rig entry (Basic arm with a gun: bots by type)
+  mountOfType: { rapid: 'forearm', projectile: 'forearm', missile: 'top', laser: 'fist' },
+  defaultMelee: 'fist',                       // melee family of a melee weapon on an arm without rig.melee
+  // melee family -> clip bases, the ORDER must match data/rts/stats.json rules.anim.meleeHitTypes.<family> (RTS ANIM_V2.melee);
+  // the simulation picks the variant (arm.meleeVariant), the animation plays family[variant % length]
+  melee: {
+    fist: ['fist_jab', 'fist_hook', 'fist_uppercut'],
+    blade: ['blade_slashDiag', 'blade_sweep', 'blade_thrust'],
+    blunt: ['blunt_overhead', 'blunt_side'],
+    claw: ['claw_grab', 'claw_rake'],
+    shield: ['shield_bash'],
+    shieldMars: ['shieldMars_bash'],
+  },
+  recoilOfMount: { forearm: 'rapid', fist: 'beam', top: 'rocket', heavy: 'heavy' },   // RTS ANIM_V2.recoilOfMount
+  recoilRapidHold: 1.5,                       // rapid recoil loops while the last shot is younger than this x the interval
+  shieldPrefix: 'shield',                     // shield clips <prefix>Raise/Hold/Lower_<rig side> (approved pose L3)
+  shieldOfFaction: { mars: 'shieldMars' },    // RTS ANIM_V2.clips.shieldOfFaction (Mars giant plate)
+  shieldFadeShare: 0.25,                      // the shield layer eases in over this share of the raise
+  air: { prefix: 'jetpack_', phases: { takeoff: 'takeOff', fly: 'fly', land: 'land' } },   // RTS ANIM_V2.clips.air
+  // [C133] phase names a flight ability without its own `clips` plays (the RTS dropped the old skeleton clip names
+  // RobotPartsJetPack_* from stats.json parts.Jetpack.torso; MechsView.airClip -> setAir maps them to jetpack_<phase>)
+  airDefaultClips: Object.freeze({ takeOff: 'takeOff', fly: 'fly', land: 'land' }),
+  hitClip: 'hit_front',                       // additive hit reaction (hit())
+  // two-bone leg IK (src/anim/v2/LegRetarget.js) - RTS ANIM_V2.legIk (= blender clip_lib.py KNEE_MAX / HIP_PITCH)
+  // [C139] coarseIterations: knee bisection steps of the cheap IK (far mechs, graphics GRAPHICS.anim.legIk false): the legs
+  // are ALWAYS retargeted - plain rig rotations on V2 legs of other proportions slide the feet (Mercury 13-31 % of the body
+  // speed, docs/notes/c139-pre-release-fixes.md); 8 steps = knee within 0.6 deg, the ankle within ~4 cm along the leg
+  legIk: { kneeMaxDeg: 145, hipPitchMinDeg: -115, hipPitchMaxDeg: 50, iterations: 24, coarseIterations: 8,
+    rollEpsilon: 1e-5, epsilon: 1e-9 },
 };
 
 /**
- * [C71] Attack clips by the ARM SET the model draws (as RTS MechAnimator.attack / clipsForSet). AnimLibrary.attackFor(type,
- * set, side): set redirect (data/rts/stats.json rules.combat.attackClipSet) -> own clips 'RobotParts<Set>_*' moving that arm -> the set's stand-in
- * (data/rts/stats.json standInSet / standInModel, a Crew deviation) -> the weapon type table (data weapons). Measured
- * sections (data sets) win; without them only autoTypes get automatic sections from the RTS hitAt:
- *   hit = hitAt x clip length, ready = hit x readyShare, end = hit + (clip end - hit) x endShare, raise from raiseFrom.
- * Shares measured 2026-12-11 on the hand-measured sets (Basic, HammerHand, KatanaSword, LaserSword): ready / hit 0.53-0.74,
- * (end - hit) / (clip end - hit) 0.33-0.91. docs/anim/GUIDE.md section 3.
+ * [C121] Melee variant counter of the simulation (src/sim/weapons.js, arm.meleeVariant; network snapshot u8): it wraps at
+ * this number, a multiple of every family length (1, 2, 3), so variant % length stays the same after the wrap.
  */
-export const ANIM_SETS = {
-  basicSet: 'Basic',          // set of a Basic arm / no part: plays the weapon type table (weapons.melee = the Basic set, measured)
-  clipPrefix: 'RobotParts',   // RTS clip names of a set: RobotParts<Set>_RobotSkeleton_animNN
-  autoTypes: ['melee'],       // Crew weapon types that take a set's clips with AUTOMATIC sections (others: measured only)
-  typeOnlyTypes: ['laser'],   // Crew weapon types that never take set clips (a beam holds the hit pose: weapons.<type> only)
-  raiseFrom: 0,               // s: every RTS attack clip starts in the combat stance
-  readyShare: 0.68,           // ready (end of raise = start of wind-up) as a share of hit
-  endShare: 0.6,              // end of the follow-through as a share of hit -> clip end
-  defaultHitAt: 0.5,          // RTS data/stats.json defaults.weapon.hitAt - only when stats.json cannot be read
-  defaultAttackTime: 1.5,     // RTS data/stats.json defaults.weapon.attackTime - the same
-  bothArmsRatio: 1.1,         // RTS src/anim/AnimLibrary.js BOTH_ARMS_RATIO: arms moving within this ratio = a two-handed clip
-  standInModelSet: /^RobotParts([^/]+)\//,   // set of a stats.json standInModel path ('RobotPartsLaserSword/{side}...')
-};
+export const MELEE_VARIANTS = { wrap: 12 };
 
 /**
- * [C84] Hover legs (data/rts/stats.json parts.<Set>.legs.mobility.movementType === hoverType, e.g. PhotonJetLegs): the legs
- * play the RTS hover_* clips (models/rts/anim/HoverClips.glb, a sync copy of RTS models/animbase/HoverClips.glb), the
+ * [C84] Hover legs (data/rts/stats.json parts.<Set>.legs.mobility.movementType === hoverType, e.g. JetPhoton): the legs
+ * play the RTS hover_* clips ([C121] in MechClips.glb, converted by RTS AN1 F2 from the old HoverClips.glb), the
  * torso and arms stand (+ attack clips). Clip choice = copy of the RTS rule (RTS docs/notes/ab1-w4-hover-anim.md, RTS
  * src/config.js HOVER_ANIM): measured from the DRAWN motion in the SKELETON frame (forward = skeleton +Z, side = skeleton
  * +X = the Crew pilot's LEFT, turn + = forward towards skeleton +X = Crew turn left), so hover_strafe / hover_spin /
@@ -63,7 +112,6 @@ export const ANIM_SETS = {
  * arena (RTS: units/s; Crew walk 11 m/s), rates in rad/s (same as RTS). docs/notes/c84-hover-legs.md.
  */
 export const HOVER_ANIM = {
-  clipsFile: 'models/rts/anim/HoverClips.glb',   // path from the project root (MODEL_ROOT_URL); missing = hover legs walk
   hoverType: 'hover',          // mobility.movementType of hover legs
   clips: {
     idle: 'hover_idle', move: 'hover_move', back: 'hover_back',

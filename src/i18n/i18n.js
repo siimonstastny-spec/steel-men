@@ -36,12 +36,14 @@ import tutorialMerc2Cs from './campaign.tutorial.mercury.2.cs.js'; // [UPR2f] Me
 import tutorialMerc2En from './campaign.tutorial.mercury.2.en.js';
 import tutorialMerc3Cs from './campaign.tutorial.mercury.3.cs.js'; // [UPR2f] Mercury tutorial texts M09–M12
 import tutorialMerc3En from './campaign.tutorial.mercury.3.en.js';
+import partsCs from './parts.cs.js'; // [part names 2026-12-16] player names of part sets: partSet.<Id>.<slot>
+import partsEn from './parts.en.js';
 
 const MERCURY_CS = { ...mercuryCs, ...mercuryK6w1Cs, ...mercuryK6w2Cs, ...mercuryK6w3Cs, ...mercuryK6w4Cs };
 const MERCURY_EN = { ...mercuryEn, ...mercuryK6w1En, ...mercuryK6w2En, ...mercuryK6w3En, ...mercuryK6w4En };
 export const LANGUAGES = {
-  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs, ...solarCs, ...tutorialCs, ...tutorialMerc1Cs, ...tutorialMerc2Cs, ...tutorialMerc3Cs },
-  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn, ...solarEn, ...tutorialEn, ...tutorialMerc1En, ...tutorialMerc2En, ...tutorialMerc3En },
+  cs: { ...cs, ...campaignCs, ...MERCURY_CS, ...venusCs, ...earthCs, ...marsCs, ...solarCs, ...tutorialCs, ...tutorialMerc1Cs, ...tutorialMerc2Cs, ...tutorialMerc3Cs, ...partsCs },
+  en: { ...en, ...campaignEn, ...MERCURY_EN, ...venusEn, ...earthEn, ...marsEn, ...solarEn, ...tutorialEn, ...tutorialMerc1En, ...tutorialMerc2En, ...tutorialMerc3En, ...partsEn },
 };
 export const DEFAULT_LANGUAGE = I18N.fallback;
 
@@ -90,6 +92,19 @@ export function onLanguageChange(fn) {
 export function t(key, params = {}) {
   const text = LANGUAGES[getLanguage()]?.[key] ?? LANGUAGES[I18N.fallback]?.[key] ?? key;
   return text.replace(/\{(\w+)\}/g, (m, name) => (params[name] ?? m));
+}
+
+const PART_SLOT_KIND = { leftArm: 'arm', rightArm: 'arm' };   // slot -> kind of partSet keys (legs / torso / arm)
+
+/**
+ * [part names 2026-12-16] Player name of a part set (id stays in data): partSet.<set>.<kind>, kind legs / torso / arm
+ * (leftArm / rightArm count as arm). Missing key: the id split into words ('GunMini' -> 'Gun Mini').
+ */
+export function partSetName(set, slot) {
+  if (!set) return '';
+  const key = `partSet.${set}.${PART_SLOT_KIND[slot] ?? slot}`;
+  const text = t(key);
+  return text !== key ? text : String(set).replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
 
 /**

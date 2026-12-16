@@ -4,9 +4,9 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 400, "energy": 100 },
-      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:v1", "tag": "victims" },
-                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:p3", "tag": "bystanders" },
-                 { "unit": "vehicle:lightLaserHover", "n": 2, "at": "start", "tag": "safe" } ] },
+      "place": [ { "unit": "vehicle:tankLaserLight", "n": 2, "at": "m:v1", "tag": "victims" },
+                 { "unit": "vehicle:tankLaserLight", "n": 2, "at": "m:p3", "tag": "bystanders" },
+                 { "unit": "vehicle:tankLaserLight", "n": 2, "at": "start", "tag": "safe" } ] },
     { "id": "dummy", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "script" } } ],
   "mechanics": {

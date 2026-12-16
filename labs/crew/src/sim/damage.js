@@ -179,6 +179,13 @@ function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
 export const MONSTER_HIT = Object.freeze({ HIT: -1, NONE: -2, EVADED: -3 });
 
 /**
+ * [C125 review] mech.killer of a mech destroyed by a monster (a strike, a projectile, a zone - every damageMechByMonster);
+ * -1 = a turret / tower / unknown. Readers of mech.killer take only >= 0 as a mech (spectate, HUD); Steelfront pays
+ * nothing for such a death (coordinator 2026-12-16: no presence money to the enemies nearby).
+ */
+export const KILLER_MONSTER = -2;
+
+/**
  * Block C24: a monster's strike or projectile on a mech, from (sx, sz) (the monster / where the projectile was fired),
  * hit point (hx, hy, hz). An arm shield covering that direction (armShieldCover, any part) blocks it completely: the
  * mech takes nothing (its energy shield neither), the shield loses drain x amount (MONSTER_BLOCKED). Otherwise a part
@@ -217,7 +224,7 @@ export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, 
       if (roll < 0) { pi = i; break; }
     }
   }
-  damageMech(sim, mech, pi, amount, -1, sx, sz, hx, hy, hz, dk);
+  if (damageMech(sim, mech, pi, amount, -1, sx, sz, hx, hy, hz, dk)) mech.killer = KILLER_MONSTER;   // [C125 review]
   return MONSTER_HIT.HIT;
 }
 

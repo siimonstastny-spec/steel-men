@@ -1,5 +1,5 @@
-// Steel Men – procedural Outpost (future teleport, stats.json → structures.outpost, buildable: false). A drop-in
-// alternative to models/3DStructures{race}/Outpost{race}_Anim.glb built in code from the style modules (ProcModules.js):
+// Steel Men – procedural Outpost (future teleport, stats.json → structures.outpost, buildable: false). Replaced
+// the old concept outpost GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js):
 //   • footprint inside the GLB's ground box (±12.8 × ±12.8): pad ±12.6, front = +Z where the arrival platform lies
 //   • a gate / portal standing in the XY plane at z = 0: a disc (or diamond) of pulsing energy with a spinning swirl and two
 //     counter-rotating rune rings; it glows dimly while idle and flares up while the building is active (teleporting)

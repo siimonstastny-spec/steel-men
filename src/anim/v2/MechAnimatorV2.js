@@ -1,6 +1,7 @@
-// Steel Men – [AN1-F7] mech animator on the MechRig (behind ANIM_V2.enabled; the old MechAnimator stays until the switch).
-// DISPLAY ONLY: the simulation reads nothing from here (F1). Public API = the old MechAnimator's (ModularMech /
-// ProcRobotAnimator call it the same way) + setAim / setShield / setLegSet / setRigScale / setView for the V2 visual.
+// Steel Men – [AN1-F7] mech animator on the MechRig (behind ANIM_V2.enabled; [OL1-W3] the only mech animator, the old
+// MechAnimator is gone). DISPLAY ONLY: the simulation reads nothing from here (F1); ModularMech creates it when the rig has
+// loaded ([OL1-W6] after the mech may already be in the world). API: hit / attack / setMoving / setCrewed / die … (called
+// by ModularMech) + setAim / setShield / setLegSet / setRigScale / setView for the V2 visual.
 // The animator owns one clone of MechRig (no meshes) under the mech; MechV2Visual reads its nodes by rig name
 // (ANIM_V2.bones). Clips are sampled by hand into flat pose buffers (no AnimationMixer: layers per node), layers anim-v2 §4:
 //   base (idle / gait walk↔run / power / death / jet / hover legs) → action (melee, full; legs masked while moving)
@@ -8,7 +9,7 @@
 //   → pelvis offset × leg scale s → leg retarget IK (LegRetarget, near + on screen only).
 // No allocations in update(); dispose() removes the rig clone.
 import * as THREE from 'three';
-import { ANIM_V2, HOVER_ANIM } from '../../config.js';
+import { ANIM_V2, HOVER_ANIM, ARMS } from '../../config.js';
 import { getStats, SLOT_KIND } from '../../data/Stats.js';
 import { getBuildingQuality } from '../../core/Graphics.js';
 import { collectNodes, sideClipName, clipMeta, hitTimeOf } from './RigLibrary.js';
@@ -20,7 +21,7 @@ const MS_PER_S = 1000;
 const C = ANIM_V2.clips;
 const LEG_NODES = ['pelvis', 'thigh_L', 'shin_L', 'foot_L', 'thigh_R', 'shin_R', 'foot_R'];
 const SIDES = ['L', 'R'];
-const SLOT_OF_SIDE = { L: 'rightArm', R: 'leftArm' };
+const SLOT_OF_SIDE = { L: 'leftArm', R: 'rightArm' }; // [OL1-W3] rig side → game slot (inverse of ARMS.sides[slot].rig)
 const SIDE_OF_ARM = { left: 'leftArm', right: 'rightArm' }; // attack(side) → game slot
 
 /**
@@ -127,6 +128,18 @@ const _hip = new THREE.Vector3();
 const _ankle = new THREE.Vector3();
 const _rigAnkle = new THREE.Vector3();
 const _off = new THREE.Vector3();
+// [AN1-F7 aim] scratch of #aimAngles (shoulder, target aim point, barrel offset, result)
+const _sh = new THREE.Vector3();
+const _tgt = new THREE.Vector3();
+const _mz = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const FULL_WEIGHT = 0.999; // arm aim layer faded in (feedback reads the barrel only then)
+const clampAbs = (x, max) => (x > max ? max : x < -max ? -max : x);
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const _ang = { yaw: 0, pitch: 0 };
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const clampUnit = (x) => (x > 1 ? 1 : x < -1 ? -1 : x);
 
 export class MechAnimatorV2 {
   /**
@@ -176,7 +189,12 @@ export class MechAnimatorV2 {
     this.arm = { L: new Channel(), R: new Channel() };
     this.addHit = new Channel();
     this.recoil = { L: new Channel(), R: new Channel() };
-    this.aim = { L: { yaw: 0, pitch: 0, on: false }, R: { yaw: 0, pitch: 0, on: false } };
+    // sYaw / sPitch: smoothed wanted barrel angles of the side (#autoAim); bYaw / bPitch: measured barrel bias (axis −
+    // command, #aimFeedback); setAim gets s − b
+    this.aim = {
+      L: { yaw: 0, pitch: 0, on: false, sYaw: 0, sPitch: 0, bYaw: 0, bPitch: 0 },
+      R: { yaw: 0, pitch: 0, on: false, sYaw: 0, sPitch: 0, bYaw: 0, bPitch: 0 },
+    };
     this.shield = { L: 0, R: 0 }; // 0 none, 1 raising / holding, -1 lowering
     this.shieldPrefix = C.shieldPrefix;
     this.mount = { L: null, R: null }; // anim.json mounts.<mount> of the arm (rebuild)
@@ -204,6 +222,7 @@ export class MechAnimatorV2 {
     this.interval = 0; this.acc = 0; this.ik = true; // setView
     this.gameTime = 0; this.consumed = 0; this.lastClock = 0; this.posed = false; // renderStep
     this.disposed = false;
+    this.rigPosed = false; // [AN1-F7 aim] rig matrixWorld valid (after the first renderStep): shoulders are read from it
     this.gait = null;
     this.rebuild();
   }
@@ -227,6 +246,9 @@ export class MechAnimatorV2 {
       if (!this.mech.parts?.[slot]) { this.arm[s].reset(); this.recoil[s].reset(); this.aim[s].on = false; this.shield[s] = 0; }
       const mount = rigDataOf(this.mech.parts?.[slot], slot)?.mount;
       this.mount[s] = (mount && this.lib.data.mounts?.[mount]) || null;
+      // [AN1-F7 aim] barrel bias start: the hold clip's own barrel pitch (anim.json mounts.holdPitch, deg up); measured later
+      this.aim[s].bYaw = 0;
+      this.aim[s].bPitch = (this.mount[s]?.holdPitch ?? 0) * DEG;
     }
     this.action.reset(); this.torso.reset(); this.addHit.reset();
     this.baseMode = null;
@@ -308,7 +330,7 @@ export class MechAnimatorV2 {
     if (side) {
       const cls = rigData.recoil ?? ANIM_V2.recoilOfMount[mount];
       if (!cls) return null;
-      const s = ANIM_V2.sideOfSlot[slot];
+      const s = ARMS.sides[slot]?.rig;
       const name = sideClipName(`recoil_${cls}`, slot);
       const prep = prepare(this.lib, name);
       if (!prep) return null;
@@ -355,7 +377,7 @@ export class MechAnimatorV2 {
 
   /** Aim of an arm slot: yaw / pitch (rad) relative to the unit's facing; on=false lowers the arm to the base pose */
   setAim(slot, on, yaw = 0, pitch = 0) {
-    const s = ANIM_V2.sideOfSlot[slot];
+    const s = ARMS.sides[slot]?.rig;
     const a = s && this.aim[s];
     if (!a || this.dead) return;
     a.yaw = yaw; a.pitch = pitch;
@@ -373,7 +395,7 @@ export class MechAnimatorV2 {
    * 'shieldMars' plate) → <prefix>Raise/Hold/Lower_<side>. Called each frame by MechV2Shield (V2 mode); cheap when unchanged.
    */
   setShield(slot, up, prefix = C.shieldPrefix) {
-    const s = ANIM_V2.sideOfSlot[slot];
+    const s = ARMS.sides[slot]?.rig;
     if (!s || this.dead) return;
     const want = up ? 1 : -1;
     if (this.shield[s] === want || (!up && !this.shield[s])) return;
@@ -401,7 +423,7 @@ export class MechAnimatorV2 {
     this.legSet = { L: side(1), R: side(-1), contacts: set.contacts ?? null, rigContacts: set.rigContacts ?? null };
   }
 
-  /** Scale of the rig clone = faction scale of the legs (MECH_V2.factions.<f>.height / modelHeight) */
+  /** Scale of the rig clone = faction scale of the legs (data/mechV2Rig.json <f>.height / modelHeight) */
   setRigScale(k) { this.rig.scale.setScalar(k); }
 
   /**
@@ -410,9 +432,11 @@ export class MechAnimatorV2 {
    */
   setView(distance, onScreen) {
     const T = ANIM_V2.thin;
-    const near = getBuildingQuality()?.full || T.nearDistance; // full 0 = quality not measured yet
+    const q = getBuildingQuality();
+    const near = q?.full || T.nearDistance; // full 0 = quality not measured yet
+    const far = T.farDistance[q?.level] ?? T.farDistance.medium;
     // off screen: MechV2Batcher does not pose the visual at all (no renderStep) – stronger than any interval
-    this.interval = !onScreen || distance > near ? T.farInterval : 0;
+    this.interval = !onScreen || distance > far ? T.farInterval : 0;
     this.ik = onScreen && distance <= near;
   }
 
@@ -456,11 +480,12 @@ export class MechAnimatorV2 {
     const dt = this.acc;
     this.acc = 0;
     this.posed = true;
-    this.#autoAim();
+    this.#autoAim(dt);
     this.#advance(dt);
     this.#compose();
     this.#write();
     this.rig.updateMatrixWorld(true);
+    this.rigPosed = true;
   }
 
   dispose() {
@@ -476,18 +501,76 @@ export class MechAnimatorV2 {
    * Arms with a mount aim at the mech's current target (read only: faceTarget of the fire-at-will scan, else the target
    * of an attack order) – yaw relative to the facing (+ = towards the robot's left, +X), pitch from the height difference.
    */
-  #autoAim() {
-    const m = this.mech;
+  #autoAim(dt) {
     const t = this.#target();
     const on = !!t && this.crewed && !this.dead && !this.air;
-    let yaw = 0, pitch = 0;
-    if (on) {
-      const dx = t.position.x - m.position.x, dz = t.position.z - m.position.z;
-      yaw = Math.atan2(dx, dz) - m.rotation.y;
-      yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-      pitch = Math.atan2(t.position.y - m.position.y, Math.hypot(dx, dz));
+    // smooth follow (sim positions / facing move in 30 Hz steps): exponential towards the wanted angles, per arm
+    const k = dt > 0 ? 1 - Math.exp(-dt / ANIM_V2.aimSmooth) : 0;
+    for (let i = 0; i < SIDES.length; i++) {
+      const s = SIDES[i];
+      if (!this.mount[s]) continue;
+      const a = this.aim[s];
+      if (on && a.on && !this.shield[s] && this.arm[s].weight >= FULL_WEIGHT) this.#aimFeedback(s, a);
+      let yaw = 0, pitch = 0;
+      if (on) { this.#aimAngles(s, t, a); yaw = _ang.yaw; pitch = _ang.pitch; }
+      a.sYaw += wrapAngle(yaw - a.sYaw) * k;
+      a.sPitch += (pitch - a.sPitch) * k;
+      // command = wanted barrel angles − the barrel's own bias in the hold pose (clip not level, socket axis)
+      this.setAim(SLOT_OF_SIDE[s], on, wrapAngle(a.sYaw - a.bYaw), a.sPitch - a.bPitch);
     }
-    for (let i = 0; i < SIDES.length; i++) { const s = SIDES[i]; if (this.mount[s]) this.setAim(SLOT_OF_SIDE[s], on, yaw, pitch); }
+  }
+
+  /**
+   * [AN1-F7 aim] One feedback step: barrel axis of the last drawn pose (V2 launch socket +Y, MechV2Visual.muzzleWorld) vs
+   * the command that pose was made with (a.yaw / a.pitch) → bias b follows the difference by ANIM_V2.aimFeedback.gain,
+   * within ±maxDeg. Pitch learns only while the command lies inside the mount's pitch limits (a clamped arm would wind
+   * it up). Read only towards the mech / visual, no allocation.
+   */
+  #aimFeedback(s, a) {
+    const m = this.mech;
+    const part = m.parts?.[SLOT_OF_SIDE[s]];
+    const vis = m.procModel;
+    if (!part || !vis?.isMechV2 || !this.rigPosed || !vis.muzzleWorld?.(part, 0, _mz, _dir)) return;
+    const F = ANIM_V2.aimFeedback;
+    const max = F.maxDeg * DEG;
+    const axYaw = wrapAngle(Math.atan2(_dir.x, _dir.z) - m.rotation.y);
+    const axPitch = Math.asin(clampUnit(_dir.y));
+    a.bYaw = clampAbs(a.bYaw + (wrapAngle(axYaw - a.yaw) - a.bYaw) * F.gain, max);
+    const lim = this.mount[s]?.aimLimits?.pitch;
+    if (!lim || (a.pitch >= lim[0] * DEG && a.pitch <= lim[1] * DEG)) {
+      a.bPitch = clampAbs(a.bPitch + (axPitch - a.pitch - a.bPitch) * F.gain, max);
+    }
+  }
+
+  /**
+   * [AN1-F7 aim] Wanted yaw / pitch of arm side `s` (into _ang; yaw relative to the mech's facing, + = +X / up): from the
+   * shoulder pivot (rig node of the last pose; before it the mech's aim height) to the target's aim point (position +
+   * aimHeight). The barrel does not run through the pivot: its offset from the shoulder (V2 launch socket of the last drawn
+   * pose, MechV2Visual.muzzleWorld, taken back into the frame of the last applied aim) is corrected so that the barrel
+   * LINE passes through the target – φ = θ − asin(offset / distance). Read only, no allocation.
+   */
+  #aimAngles(s, t, a) {
+    const m = this.mech;
+    const iS = this.iShoulder[s];
+    const sh = iS >= 0 ? this.nodes[iS] : null;
+    if (sh && this.rigPosed) _sh.setFromMatrixPosition(sh.matrixWorld);
+    else _sh.copy(m.position).setY(m.position.y + (m.aimHeight ?? 0));
+    _tgt.copy(t.position).setY(t.position.y + (t.aimHeight ?? 0));
+    const dx = _tgt.x - _sh.x, dy = _tgt.y - _sh.y, dz = _tgt.z - _sh.z;
+    const dh = Math.hypot(dx, dz);
+    const d = Math.hypot(dh, dy);
+    let yaw = Math.atan2(dx, dz) - m.rotation.y;
+    let pitch = Math.atan2(dy, dh);
+    const part = m.parts?.[SLOT_OF_SIDE[s]];
+    const vis = m.procModel;
+    if (part && vis?.isMechV2 && this.rigPosed && vis.muzzleWorld?.(part, 0, _mz)) {
+      // barrel offset in the aim frame of the last pose (+Z = barrel heading, +X lateral, +Y up across the barrel)
+      _mz.sub(_sh).applyAxisAngle(AXIS_Y, -(m.rotation.y + a.sYaw)).applyAxisAngle(AXIS_X, a.sPitch);
+      if (dh > 0) yaw -= Math.asin(clampUnit(_mz.x / dh));
+      if (d > 0) pitch -= Math.asin(clampUnit(_mz.y / d));
+    }
+    _ang.yaw = wrapAngle(yaw);
+    _ang.pitch = pitch;
   }
 
   /** The mech's current target (read only): faceTarget of the fire-at-will scan, else the target of an attack order */

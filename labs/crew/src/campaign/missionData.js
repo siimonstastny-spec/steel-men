@@ -12,6 +12,7 @@ import { cleanMissionScript } from './mission.js';
 import { effectsFor, effectTotals } from './progress.js';   // [C101 release] the player's branch (as missionSession.js)
 import { getCampaign } from '../core/Profile.js';
 import { campaignNow } from './data.js';
+import { withMapCollision } from '../game/mapCollision.js';   // [C138 QA] model collision for the point checks
 
 /**
  * [C101 release] The save's branch of a mission's script - the same inputs buildMissionSession (missionSession.js) gives the
@@ -59,7 +60,9 @@ function loadBalance(rootUrl) {
 /** The arena layout (point checks); null when it cannot be read */
 function loadArena(id, rootUrl) {
   if (!arenaJobs.has(id)) {
-    const run = fetchJson(`data/arenas/${id}.json`, rootUrl).catch(() => { arenaJobs.delete(id); return null; });
+    // [C138 QA] an arena with collision "model": the points are checked against the composed model shapes (mission.js)
+    const run = fetchJson(`data/arenas/${id}.json`, rootUrl).then((a) => withMapCollision(a))
+      .catch(() => { arenaJobs.delete(id); return null; });
     arenaJobs.set(id, run);
   }
   return arenaJobs.get(id);

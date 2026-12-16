@@ -10,6 +10,10 @@
 //
 // arena.ground = { base: surface, margin?, rects: [{ surface, x, z, w, d }] (painted in order, the later wins),
 //   markings: [{ x1, z1, x2, z2, width, dash, gap, color, on? }] (dashes only where the ground is `on`, default asphalt) }
+// [C129] faction sides (mapSides.js resolves the arena's roles into these): split = { a, b, c, soft, surface } = the
+//   surface on the side a x + b z + c > 0 of a line (metres; blended over `soft` m, no mask texels: shader layer 1);
+//   strokes = [{ surface, alt?, width, points }] = thick polylines painted into the mask after the rects (alt = the
+//   surface on the split's side, so a lane changes its look where it crosses the divider)
 import * as THREE from 'three';
 import { getCrackTexture, getGroundTextures, getSoilTexture, releaseGroundTextures } from './assets/groundTextures.js';
 import { groundDrop } from './assets/mapLayout.js';
@@ -49,6 +53,7 @@ uniform sampler2D gCrack;     // random wandering cracks (R), no cell network
 uniform vec4 gCrackTile;      // tile (m), cos / sin of its rotation, strength on this texture size
 uniform vec4 gCrackWear;      // crack presence from, to (macro noise); wear from, to
 uniform vec2 gWearTile;       // worn stripes: long, short tile (m) of the stretched blotch noise
+uniform vec4 gSplit;          // [C129] line a, b, c (a x + b z + c = metres to the divider), blend width (m)
 
 vec3 gLayer(int i, vec4 d1, vec4 d2) {
   vec4 p1 = gP1[i];
@@ -109,6 +114,11 @@ vec3 gNrmW = vec3(0.0, 1.0, 0.0);   // [C28b] world normal of the soil relief (u
   vec3 m = texture2D(gMask, (vGroundXZ - gMaskRect.xy) * gMaskRect.z).rgb;
   float n = d1.b;
   float w1 = gEdgeW(m.r, n), w2 = gEdgeW(m.g, n), w3 = gEdgeW(m.b, n);
+#ifdef G_SPLIT
+  // [C129] layer 1 = the other half of the map (faction sides), a noisy blend along the divider
+  float gSide = dot(gSplit.xy, vGroundXZ) + gSplit.z + (n - 0.5) * gSplit.w;
+  w1 = max(w1, smoothstep(-gSplit.w, gSplit.w, gSide));
+#endif
   // soil: two samples (B turned and larger), wet / dust patches, calm with distance
   mat2 rotB = mat2(gSoilTiles.z, gSoilTiles.w, -gSoilTiles.w, gSoilTiles.z);
   vec2 uvA = vGroundXZ / gSoilTiles.x;
@@ -212,12 +222,16 @@ export class MapGround {
     this.group = new THREE.Group();
     this.group.name = 'mapGround';
     const palette = planet.ground.surfaces;
-    // layer 0 = base, 1..3 = the other surfaces in order of first use
+    // layer 0 = base, 1..3 = the other surfaces in order of first use ([C129] the split's surface is layer 1)
     const names = [ground.base];
-    for (const r of ground.rects ?? []) {
-      if (names.includes(r.surface)) continue;
-      if (names.length > cfg.maxOverlaySurfaces) { console.error(`[map] ground: more than ${cfg.maxOverlaySurfaces} surfaces besides the base, "${r.surface}" ignored`); continue; }
-      names.push(r.surface);
+    const split = ground.split ?? null;
+    if (split) names.push(split.surface);
+    const used = [...(ground.rects ?? []).map((r) => r.surface),
+      ...(ground.strokes ?? []).flatMap((s) => (s.alt ? [s.surface, s.alt] : [s.surface]))];
+    for (const surface of used) {
+      if (names.includes(surface)) continue;
+      if (names.length > cfg.maxOverlaySurfaces) { console.error(`[map] ground: more than ${cfg.maxOverlaySurfaces} surfaces besides the base, "${surface}" ignored`); continue; }
+      names.push(surface);
     }
     const recipe = (name) => {
       const s = palette[name];
@@ -242,7 +256,7 @@ export class MapGround {
       colWear.push(new THREE.Color(so?.wearColor ?? (so ? so.dustColor : s.colorA)));
     }
 
-    this.mask = this.#buildMask(ground, names, half, graphics.maskTexelsPerM, cfg.mask);
+    this.mask = this.#buildMask(ground, names, half, graphics.maskTexelsPerM, cfg.mask, split);
     const tex = getGroundTextures(cfg, graphics.groundTexture, graphics.anisotropy);
     const d = cfg.detail;
     const uniforms = {
@@ -281,6 +295,7 @@ export class MapGround {
         Math.min(1, texelK * so.crackLowResFade)) },
       gCrackWear: { value: new THREE.Vector4(so.crackPresence[0], so.crackPresence[1], so.wear.range[0], so.wear.range[1]) },
       gWearTile: { value: new THREE.Vector2(so.wear.long, so.wear.short) },
+      gSplit: { value: split ? new THREE.Vector4(split.a, split.b, split.c, Math.max(split.soft ?? 0, 0.01)) : new THREE.Vector4() },
     });
     this.material = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.material.onBeforeCompile = (shader) => {
@@ -292,6 +307,7 @@ export class MapGround {
     this.material.customProgramCacheKey = () => 'crewMapGround';
     this.material.defines = {};
     if (planet.ground.curve) this.material.defines.G_CURVED = '';   // [C52]
+    if (split) this.material.defines.G_SPLIT = '';                  // [C129] faction sides
     this.setRelief(graphics.relief);
 
     const margin = ground.margin ?? cfg.defaultMargin;
@@ -309,11 +325,17 @@ export class MapGround {
   }
 
   /** Surface mask: RGBA (R, G, B = layers 1..3), texels over the rects' bounding square + padding, blurred */
-  #buildMask(ground, names, half, perM, m) {
+  #buildMask(ground, names, half, perM, m, split = null) {
     let x0 = -half, x1 = half, z0 = -half, z1 = half;
     for (const r of ground.rects ?? []) {
       x0 = Math.min(x0, r.x - r.w / 2); x1 = Math.max(x1, r.x + r.w / 2);
       z0 = Math.min(z0, r.z - r.d / 2); z1 = Math.max(z1, r.z + r.d / 2);
+    }
+    for (const s of ground.strokes ?? []) {   // [C129]
+      for (const p of s.points) {
+        x0 = Math.min(x0, p.x - s.width / 2); x1 = Math.max(x1, p.x + s.width / 2);
+        z0 = Math.min(z0, p.z - s.width / 2); z1 = Math.max(z1, p.z + s.width / 2);
+      }
     }
     x0 -= m.padding; z0 -= m.padding;
     const size = Math.max(x1 - x0, z1 - z0) + m.padding;
@@ -327,6 +349,29 @@ export class MapGround {
       const ia = Math.max(0, Math.round((r.x - r.w / 2 - x0) * k)), ib = Math.min(n, Math.round((r.x + r.w / 2 - x0) * k));
       const ja = Math.max(0, Math.round((r.z - r.d / 2 - z0) * k)), jb = Math.min(n, Math.round((r.z + r.d / 2 - z0) * k));
       for (let j = ja; j < jb; j++) layer.fill(li, j * n + ia, j * n + ib);
+    }
+    // [C129] strokes: texels whose centre lies within width / 2 of a segment; `alt` on the split's side
+    for (const s of ground.strokes ?? []) {
+      const la = names.indexOf(s.surface), lb = s.alt ? names.indexOf(s.alt) : la;
+      if (la < 0 && lb < 0) continue;
+      const hw = s.width / 2, hw2 = hw * hw;
+      for (let p = 0; p + 1 < s.points.length; p++) {
+        const a = s.points[p], b = s.points[p + 1];
+        const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+        const ia = Math.max(0, Math.floor((Math.min(a.x, b.x) - hw - x0) * k)), ib = Math.min(n, Math.ceil((Math.max(a.x, b.x) + hw - x0) * k));
+        const ja = Math.max(0, Math.floor((Math.min(a.z, b.z) - hw - z0) * k)), jb = Math.min(n, Math.ceil((Math.max(a.z, b.z) + hw - z0) * k));
+        for (let j = ja; j < jb; j++) {
+          const z = z0 + (j + 0.5) / k;
+          for (let i = ia; i < ib; i++) {
+            const x = x0 + (i + 0.5) / k;
+            const t = len2 > 0 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / len2)) : 0;
+            const ex = x - a.x - dx * t, ez = z - a.z - dz * t;
+            if (ex * ex + ez * ez > hw2) continue;
+            const li = split && split.a * x + split.b * z + split.c > 0 ? lb : la;
+            if (li >= 0) layer[j * n + i] = li;
+          }
+        }
+      }
     }
     let a = new Float32Array(n * n * 3), b = new Float32Array(n * n * 3);
     for (let i = 0; i < n * n; i++) if (layer[i] > 0) a[i * 3 + layer[i] - 1] = 1;

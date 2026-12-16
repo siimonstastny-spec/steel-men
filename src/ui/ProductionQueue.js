@@ -6,11 +6,10 @@
 //   { id, producer (structure eid), kind, icon, label, elapsed, total, waitingPopulation }  (elapsed / total /
 //   waitingPopulation read live; [UPR1] waitReason(item, economy) → WAIT.* for the queue strip / centre panel)
 import { ROBOT_PRODUCTION, RESEARCH, TEAMS, ARMS } from '../config.js';
-import { t } from '../i18n/i18n.js';
+import { t, partSetName } from '../i18n/i18n.js';
 import { localTeam } from '../core/LocalPlayer.js';
 import { commandBus } from '../game/commands/CommandBus.js';
 import '../game/commands/productionCommands.js';
-import { armModel } from '../game/PartStock.js';
 import { raceName } from '../data/Stats.js'; // [V2R-W2c] fusion maker name
 import { Production } from '../game/Production.js';
 import { unitName } from './BuildMenu.js';
@@ -28,10 +27,13 @@ export function itemLabel(item, world) {
   switch (item.kind) {
     case 'vehicle': return unitName('vehicles', item.unitId);
     case 'crew': return t('grid.training');
-    case 'part': return `${t(`part.${item.slot}`)}: ${item.fusionMaker ? t('part.fusionName', { set: item.set, maker: raceName(item.fusionMaker) }) : item.set}`; // [V2R-W2c]
+    case 'part': { // [V2R-W2c] [part names 2026-12-16] player name of the set, not its id
+      const set = partSetName(item.set, item.slot);
+      return `${t(`part.${item.slot}`)}: ${item.fusionMaker ? t('part.fusionName', { set, maker: raceName(item.fusionMaker) }) : set}`;
+    }
     case 'mech': return t('assembly.mech');
     case 'research': return researchName(item.researchId, world?.research?.defs?.[item.researchId]);
-    case 'analysis': return t('research.analysis', { set: item.set, kind: t(`research.kind.${item.lootKind}`) });
+    case 'analysis': return t('research.analysis', { set: partSetName(item.set, item.lootKind), kind: t(`research.kind.${item.lootKind}`) });
     default: return item.kind;
   }
 }
@@ -49,9 +51,8 @@ export function itemIconUrl(item, world) {
     case 'vehicle': return unitIconUrl(sim.unitId, race, color);
     case 'crew': return unitIconUrl('crew', race, color);
     case 'part': {
-      const arm = sim.slot === ARMS.slot;
-      const slot = arm ? ARMS.canonicalSlot : sim.slot;
-      return partIconUrl(slot, arm ? armModel(sim.path, slot) : sim.path, race, color);
+      const slot = sim.slot === ARMS.slot ? ARMS.canonicalSlot : sim.slot;
+      return partIconUrl(slot, sim.key, race, color); // [OL1-W2] part key (an arm key has no side)
     }
     case 'mech': return sim.loadout ? robotIconUrl(sim.loadout, race, color) : null;
     default: return null;

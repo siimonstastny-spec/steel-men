@@ -1,5 +1,5 @@
 // Steel Men – procedural Phase Charge (superweapon of Venus: crystal / phase generator). Built from the style modules:
-//   • footprint 20 × 22.7 (stats.structures.phaseCharge.simBody halfX 10, halfZ 11.36, bodyHeight ≈ 15.8; structureScale = 1)
+//   • footprint 20 × 22.7 (stats.structures.bombPlasma.simBody halfX 10, halfZ 11.36, bodyHeight ≈ 15.8; structureScale = 1)
 //   • four pylons round a cradle by style.silhouette (rounded: columns · angular: tapered pylons, faceted core · round: columns
 //     with orbs · faceted: blades, crystal core); a blue-violet core hangs between two precessing gyro rings
 //   • the core (plasma surface) and its halo grow with the charge, the rings spin up and widen, energy beams link the pylon
@@ -15,7 +15,7 @@ import {
 
 const TAU = Math.PI * 2;
 
-/** Footprint ground box = stats.structures.phaseCharge.simBody (halfX / halfZ); model units = world units */
+/** Footprint ground box = stats.structures.bombPlasma.simBody (halfX / halfZ); model units = world units */
 const BODY = { halfX: 10, halfZ: 11.36 };
 
 /** Animation tuning (visual only; style.anim.spin multiplies the ring speeds) */

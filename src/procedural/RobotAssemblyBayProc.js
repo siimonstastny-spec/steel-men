@@ -1,5 +1,5 @@
-// Steel Men – procedural robot assembly bay (roadmap 18, wave 1). A drop-in alternative to
-// models/3DStructures{race}/RobotAssemblyBay{race}_Anim.glb built in code from the style modules (ProcModules.js):
+// Steel Men – procedural robot assembly bay (roadmap 18, wave 1). Replaced the old concept
+// assembly bay GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js):
 //   • the GLB is only a flat pad (±16 × ±16, 2 high); the mech hologram (RobotProduction → MechHologram) and a serviced
 //     mech stand in the middle of it (feet 0.5 above the pad top), so the middle stays free: a turntable with a team
 //     emblem on it, an open front (+Z, where the mech leaves) and the building masses on the back / flanks
@@ -126,7 +126,7 @@ const BODIES = {};   // filled below (silhouette → body function)
 
 // ---------------------------------------------------------------- small helpers (construction time only)
 
-/** Guide column of the style kind at [x, z] with a beacon on top (X/Y only) */
+/** Guide column of the style kind at [x, z] with a beacon on top (Earth / Mars only) */
 function column(c, spec, x, z) {
   const { b, S, kit, glows } = c;
   const L = LAYOUT;

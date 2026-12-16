@@ -6,7 +6,7 @@
 //     'unlock' (production); items with requiresResearch are unlocked once all their research is done
 //   • salvage analysis: a captured part of a set whose merge group (stats fusion.merges) the team's faction does not
 //     own, brought to a research facility, can be analysed there; [V2R-W3] it unlocks the fusion of that part kind
-//     (group name, built by the team's faction – Stats.withFusionParts / fusionPath), not the original, and is not used up
+//     (group name, built by the team's faction – Stats.withFusionParts / fusion part key), not the original, and is not used up
 //   • [A9] tiers may also need completed research with a flag (requiresCompletedFlag, e.g. a superweapon program)
 //     and the match option superweapons (tier rule "superweapons": true); research may need one of a list
 //     (requiresAnyResearch). Superweapon items are unavailable while world.settings.superweapons === false
@@ -35,7 +35,7 @@ const LOCKABLE = { parts: PART_GROUP, vehicles: 'vehicles', structures: 'structu
 const NO_RULE = Symbol('noRule'); // [B6 QA] never equal to a rules object (or its absence), so the first call fills the cache
 const deliveryCache = { rule: NO_RULE, ids: [] };
 const lootKeys = new Map(); // [B6 QA] set -> Map(kind -> loot key): no template string per part per check
-const lootScratch = { set: null, kind: null, path: null, race: null }; // addLoot argument, reused (addLoot copies it)
+const lootScratch = { set: null, kind: null, partKey: null, race: null }; // addLoot argument, reused (addLoot copies it)
 
 function deliveryIds(rule) {
   if (rule !== deliveryCache.rule) {
@@ -54,7 +54,7 @@ export class Research {
     this.world = world;
     this.races = races;
     this.unlocks = unlocks;
-    // completed: research ids; active: queue key -> facility; loot: lootKey -> { set, kind, path, race }
+    // completed: research ids; active: queue key -> facility; loot: lootKey -> { key, set, kind, partKey, race }
     this.teams = races.map(() => ({ completed: new Set(), active: new Map(), loot: new Map(), analysed: new Set() }));
     this.grantedTier = races.map(() => 0); // tier granted per team by the starting research (applyStartResearch)
     this.deliveryTimer = 0;
@@ -392,11 +392,11 @@ export class Research {
    * A captured part reached the team's research facility. Stored only when the team cannot make that part
    * kind and it is buildable at all (buildable: false parts are loot only). @returns {boolean} newly stored
    */
-  addLoot(team, { set, kind, path, race = null }) {
+  addLoot(team, { set, kind, partKey, race = null }) {
     const t = this.teams[team];
     const key = Research.lootKey(set, kind);
     if (!t || t.loot.has(key) || !this.#canAnalyse(team, set, kind)) return false;
-    t.loot.set(key, { key, set, kind, path, race });
+    t.loot.set(key, { key, set, kind, partKey, race }); // [OL1-W2] partKey = the captured part's key (PartKeys)
     return true;
   }
 
@@ -460,7 +460,7 @@ export class Research {
   analysisStats(team, loot) {
     const rule = getStats().rules.salvageResearch ?? {};
     const slot = Object.keys(SLOT_KIND).find((s) => SLOT_KIND[s] === loot.kind);
-    const item = partStats(loot.path, slot, loot.race);
+    const item = partStats(loot.partKey, slot, loot.race);
     const factor = rule.costFactor ?? 1;
     const cost = Object.fromEntries(Object.entries(item.cost ?? {}).map(([r, v]) => [r, Math.round(v * factor)]));
     const price = Object.values(item.cost ?? {}).reduce((a, v) => a + v, 0);
@@ -515,7 +515,7 @@ export class Research {
         const part = mech.parts[slot];
         const st = part.stats;
         if (!part.alive || !st) continue;
-        lootScratch.set = st.set; lootScratch.kind = st.kind; lootScratch.path = st.path; lootScratch.race = st.race;
+        lootScratch.set = st.set; lootScratch.kind = st.kind; lootScratch.partKey = st.key; lootScratch.race = st.race;
         this.addLoot(mech.team, lootScratch);
       }
     }

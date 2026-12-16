@@ -126,7 +126,8 @@ export class AlertRules {
       const d = sim.defense;
       if (d && d.phase === DEFENSE_PHASE.BREAK && d.timer > 0 && d.timer <= th.waveApproachingSec && this.waveWarnFor !== d.wave) {
         this.waveWarnFor = d.wave;
-        say('waveApproaching');
+        // [C134] Monster Hunter: "Monster approaching." (no number - user 2026-12-15); Defense: "Wave approaching."
+        say(sim.match?.hunter === true ? 'monsterApproaching' : 'waveApproaching');
       }
       const core = sim.core;
       if (core && core.alive && !this.coreCritDone && core.maxHp > 0 && core.hp / core.maxHp <= th.coreCritical) {
@@ -198,7 +199,8 @@ export class AlertRules {
         else say('draw');   // no draw result in the simulation yet (RESULT.NONE): kept for a future one
         break;
       }
-      case EV.WAVE_CLEARED: say('waveCleared'); break;
+      // [C134] Monster Hunter: "Monster down." (its own line; Defense keeps "Wave cleared.")
+      case EV.WAVE_CLEARED: say(sim.match?.hunter === true ? 'monsterDown' : 'waveCleared'); break;
       case EV.BOSS_SPAWN: say('bossIncoming'); break;
       case EV.PORTAL_OPEN: say('portalOpened'); break;
       case EV.CORE_HIT: say('coreUnderAttack'); break;   // the cooldown keeps it rare

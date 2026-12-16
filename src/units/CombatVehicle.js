@@ -3,16 +3,15 @@
 // UnitCombat.js), weapons fired through Combat.releaseAttack, experience of its own (vehicles have no crew).
 //
 // Data (stats.json → vehicles[id]):
-//   turret { socket, launchSocket, turnSpeed, models { race: path } } – a separate turret model mounted on the
-//     chassis socket; it turns towards the target on its own (turnSpeed °/s). Races without their own turret
-//     model use the first one listed.
+//   turret { turnSpeed, yawLimit? } – the turret turns towards the target on its own (turnSpeed °/s). [VZ1-W3]
+//     turret.yawLimit (°): the turret turns at most this far from the hull axis, the hull turns towards the target for
+//     the rest (TankStealthVenus: gun in the bow; the GLB view reads it too).
+//   simBody.muzzle / simBody.sockets[launch socket] (Vehicle #applySimBody): where shots leave, see #muzzle.
 //   weapons[].mount – 'turret' (aims with the turret, fireArc measured from the turret) or 'hull' (default:
 //     fires forward within fireArc, the vehicle turns towards its target).
-//   clips { move } – animation clip played while moving (e.g. the alien tank's legs).
-// Procedural model (stats.procModel, ProcVehicle.js): the turret is its 'turret' bone, shots leave from model sockets –
-//   weapons[].launchSockets[] (burst shot i uses socket i % n) / launchSocket, else vehicle.procLaunch, else 'muzzle'.
+// Shown model (GLB or procedural stats.procModel, ProcVehicle.js): the turret is its 'turret' bone, shots leave from model
+//   sockets – weapons[].launchSockets[] (burst shot i uses socket i % n) / launchSocket, else vehicle.procLaunch, else 'muzzle'.
 import * as THREE from 'three';
-import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, rankFor, applyExperience } from '../data/Stats.js';
 import { VEHICLE, TARGET_SCAN } from '../config.js';
 import { Vehicle } from './Vehicle.js';
@@ -37,6 +36,8 @@ export class CombatVehicle extends Vehicle {
   #aimTarget = null;
   #aimTimer = 0;
   #artillery = null; // first artillery-class weapon (barrel elevation of a procedural model follows the distance)
+  #yawLimit = null;  // [VZ1-W3] rad – stats.turret.yawLimit (gun in the bow: the turret turns only this far, the hull the rest)
+  #hullTurns = false; // [VZ1-W3] turnsHullToTarget, set with the weapons (no closure per call)
 
   constructor(id, race, opts) {
     super(id, race, opts);
@@ -52,8 +53,6 @@ export class CombatVehicle extends Vehicle {
     this.hasTurret = false;  // [A1] simulation: a weapon has mount 'turret' (data) – never depends on the model shown
     this.turretYaw = 0;      // rad, relative to the hull
     this.launch = null;      // launch socket of the turret (muzzle)
-    this.mixer = null;
-    this.moveAction = null;
   }
 
   async load() {
@@ -61,20 +60,16 @@ export class CombatVehicle extends Vehicle {
     this.behaviour = getStats().rules.combat.defaultBehaviour;
     this.rank = rankFor(this.xp);
     this.stats = this.#resolveStats();
-    if (this.procModel) this.#attachProcTurret();
-    else {
-      await this.#loadTurret();
-      await this.#setupAnimation();
-    }
+    this.#attachProcTurret();
     this.#buildWeapons();
-    this.refreshTeamColor(); // the turret came after Vehicle.load painted the chassis
+    this.refreshTeamColor();
     return this;
   }
 
   get canAttack() { return this.weapons.length > 0; }
   get combatProfile() { return COMBAT_PROFILE; }
-  /** Hull weapons need the vehicle to face the target; turret weapons do not */
-  get turnsHullToTarget() { return this.weapons.some((w) => w.mount !== 'turret'); }
+  /** Hull weapons need the vehicle to face the target; turret weapons do not – unless the turret has a yaw limit */
+  get turnsHullToTarget() { return this.#hullTurns; }
   get evasion() { return this.rank?.bonuses?.evasion ?? 0; }
 
   // ---------- experience / research ----------
@@ -111,11 +106,28 @@ export class CombatVehicle extends Vehicle {
     this.hasTurret = this.stats.weapons.some((s) => s.mount === 'turret');
     this.weapons = this.stats.weapons.map((stats, i) => {
       const mount = stats.mount === 'turret' ? 'turret' : 'hull';
-      const w = { stats, def: stats, mount, cooldown: old[i]?.cooldown ?? 0, sockets: this.#procSockets(stats), part: null };
+      const w = { stats, def: stats, mount, cooldown: old[i]?.cooldown ?? 0, sockets: this.#procSockets(stats), part: null,
+        simMuzzles: this.#simMuzzles(stats) };
       w.part = { muzzlePoint: (k = 0) => this.#muzzle(w, k) };
       return w;
     });
     this.#artillery = this.weapons.find((w) => w.stats.class === 'artillery') ?? null;
+    const limit = this.stats.turret?.yawLimit;
+    this.#yawLimit = limit > 0 ? limit * DEG : null;
+    this.#hullTurns = this.weapons.some((w) => w.mount !== 'turret') || (this.hasTurret && this.#yawLimit !== null);
+  }
+
+  /**
+   * [VZ1-W3] Simulation shot points of a weapon, one per launch socket (burst shot k uses entry k % n): simBody.sockets
+   * [name] when the data names the socket and has an entry for it, else simBody.muzzle (null = defaults in #muzzle).
+   * Data only (never the model), so every client fires from the same point.
+   */
+  #simMuzzles(stats) {
+    const body = this.simBody;
+    const main = body?.muzzle ?? null;
+    const names = stats.launchSockets ?? (stats.launchSocket ? [stats.launchSocket] : null);
+    if (!names?.length) return [main];
+    return names.map((n) => body?.sockets?.[n] ?? main);
   }
 
   // Model sockets a procedural weapon fires from (names → Object3D); null for GLB vehicles / unknown names
@@ -142,13 +154,16 @@ export class CombatVehicle extends Vehicle {
       m.fire(w.sockets[i].name);
       m.dropBomb?.(i);
     }
-    const mz = this.simBody?.muzzle;
+    const mz = w.simMuzzles[k % w.simMuzzles.length]; // [VZ1-W3] per launch socket (simBody.sockets), else simBody.muzzle
     const height = mz?.height ?? this.aimHeight;
     const forward = mz?.forward ?? this.radius;
     const pivotZ = mz?.pivotZ ?? 0;
+    const side = mz?.x ?? 0; // [VZ1-W3] sideways offset (+X), turns with the turret like forward
     const yaw = w.mount === 'turret' ? this.turretYaw : 0;
-    const lx = Math.sin(yaw) * forward;
-    const lz = pivotZ + Math.cos(yaw) * forward;
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    const lx = side * cos + sin * forward;
+    const lz = pivotZ - side * sin + cos * forward;
     const c = Math.cos(this.rotation.y);
     const s = Math.sin(this.rotation.y);
     return new THREE.Vector3(this.position.x + lx * c + lz * s, this.position.y + height, this.position.z - lx * s + lz * c);
@@ -197,7 +212,7 @@ export class CombatVehicle extends Vehicle {
     this.attackLock = Math.max(0, this.attackLock - dt);
     this.holdTimer = Math.max(0, this.holdTimer - dt);
     for (const w of this.weapons) w.cooldown = Math.max(0, w.cooldown - dt);
-    if (this.status?.disabled || this.status?.knockedBack) { this.speed = 0; this.activity = null; this.#animate(false, dt); return; }
+    if (this.status?.disabled || this.status?.knockedBack) { this.speed = 0; this.activity = null; this.tickProc(dt); return; }
     advanceQueue(this);
     UnitCombat.updateTarget(this);
     let moving;
@@ -211,7 +226,7 @@ export class CombatVehicle extends Vehicle {
     }
     this.#aimTurret(dt);
     this.#fire(moving);
-    this.#animate(moving, dt);
+    this.tickProc(dt); // shown model (procedural / GLB driver), visual only
   }
 
   // ---------- procedural model ----------
@@ -242,39 +257,13 @@ export class CombatVehicle extends Vehicle {
 
   // ---------- turret ----------
 
-  async #loadTurret() {
-    const cfg = this.stats.turret;
-    if (!cfg?.models) return;
-    const key = cfg.models[this.race] ? this.race : Object.keys(cfg.models)[0];
-    const socket = this.model.getObjectByName(cfg.socket);
-    if (!key || !socket) { console.warn(`[CombatVehicle] ${this.unitId}: no turret model / socket ${cfg.socket}`); return; }
-    const obj = await loadModel(cfg.models[key]);
-    obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    socket.add(obj);
-    this.updateMatrixWorld(true);
-    // The turret turns around a vertical axis through its own centre (sockets sit off-centre in the models)
-    const box = new THREE.Box3().setFromObject(obj);
-    const centre = box.getCenter(new THREE.Vector3());
-    const pivot = new THREE.Group();
-    this.model.add(pivot);
-    pivot.position.copy(this.model.worldToLocal(centre.setY(box.min.y)));
-    pivot.updateMatrixWorld(true);
-    pivot.attach(obj);
-    this.turret = pivot;
-    this.launch = obj.getObjectByName(cfg.launchSocket) ?? null;
-    // [A1] Fallback without stats.simBody only (not lockstep safe): body height then includes the turret model
-    if (!this.simBody) {
-      const full = new THREE.Box3().setFromObject(this.model);
-      this.bodyHeight = full.max.y - this.position.y;
-      this.aimHeight = this.bodyHeight * VEHICLE.aimHeightFactor;
-    }
-  }
-
   // The turret follows the attack target, else a target of opportunity in range, else turns back forward
   #aimTurret(dt) {
     if (!this.hasTurret) return;
     const target = this.#turretTarget(dt);
-    const want = target ? angleTo(this, target.position) : 0;
+    let want = target ? angleTo(this, target.position) : 0;
+    const limit = this.#yawLimit; // [VZ1-W3] the turret stops at its limit, the hull turns the rest (turnsHullToTarget)
+    if (limit !== null) want = THREE.MathUtils.clamp(want, -limit, limit);
     const diff = wrapAngle(want - this.turretYaw);
     const max = (this.stats.turret?.turnSpeed ?? this.stats.procTurretTurnSpeed ?? PROC_VEHICLE.turretTurnSpeed) * DEG * dt;
     this.turretYaw = wrapAngle(this.turretYaw + THREE.MathUtils.clamp(diff, -max, max));
@@ -379,38 +368,5 @@ export class CombatVehicle extends Vehicle {
       if (this.dead) return;
       releaseAttack(this.world, this, w, target);
     });
-  }
-
-  // ---------- animation ----------
-
-  async #setupAnimation() {
-    const name = this.stats.clips?.move;
-    if (!name) return;
-    const animations = (await loadGltf(this.stats.model)).animations;
-    // [W8] a clip is also looked up by its position when the name differs (renamed export); a miss is reported
-    const clip = animations.find((a) => a.name === name) ?? (animations.length === 1 ? animations[0] : null);
-    if (!clip) {
-      console.warn(`[CombatVehicle] ${this.unitId}: clip "${name}" not found, model has: ${animations.map((a) => a.name).join(', ') || 'none'}`);
-      return;
-    }
-    const missing = clip.tracks.filter((tr) => !THREE.PropertyBinding.findNode(this.model, THREE.PropertyBinding.parseTrackName(tr.name).nodeName));
-    if (missing.length) console.warn(`[CombatVehicle] ${this.unitId}: ${missing.length} of ${clip.tracks.length} clip tracks have no node`, missing[0].name);
-    this.mixer = new THREE.AnimationMixer(this.model);
-    this.moveAction = this.mixer.clipAction(clip);
-  }
-
-  // Move clip while driving / walking, at a rate following the speed; stopped otherwise
-  #animate(moving, dt) {
-    this.tickProc(dt); // procedural model (no-op for GLB vehicles)
-    if (!this.mixer) return;
-    const a = this.moveAction;
-    if (moving) {
-      if (!a.isRunning()) a.play();
-      a.paused = false;
-      a.timeScale = Math.max(VEHICLE.combat.minMoveAnimRate, this.speed / this.stats.mobility.moveSpeed);
-    } else if (a.isRunning()) {
-      a.paused = true;
-    }
-    this.mixer.update(dt);
   }
 }

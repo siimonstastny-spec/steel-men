@@ -12,7 +12,7 @@
 // is not posed yet or a model has no plates. poseCamera() puts the camera in the own cockpit before the first render().
 // cockpitReady / shutterSpec tell the boot overlay when the real (closed) cockpit can replace its darkness and which
 // opening the loaded cockpit has.
-// Block C58: the own arms move by the RTS clips (cockpit/AnimArms.js, the same MechAnimator as every other mech) once the
+// Block C58: the own arms move by the RTS clips (cockpit/AnimArms.js, the same animator ([C121] MechAnimatorV2) as every other mech) once the
 // own mech type and the animation library are loaded; until then (or when that fails) the grey ArmsView. The cabin / camera
 // follows the animated torso by settings.controls.cabinMotion (COCKPIT_ARMS.anim.cabinMotion by default).
 // Block C64: curved screen edges (settings.controls.lens, LensPass.js): the world (without the cockpit frame) is drawn
@@ -50,7 +50,7 @@ import { BunkerView } from './assets/BunkerView.js';   // [C68] team bunkers
 import { groundAt } from '../sim/barriers.js';   // [C68] wreck sparks on the bunker floor
 import { ArmsView } from './cockpit/ArmsView.js';
 import { AnimArms } from './cockpit/AnimArms.js';   // [C58] own arms on the RTS clips (ArmsView = grey fallback meanwhile)
-import { getAnimLibrary } from '../anim/AnimLibrary.js';
+import { getAnimLibrary } from '../anim/v2/RigLibrary.js';   // [C121] RTS MechRig kit
 import { cockpitScreens } from './cockpit/screens.js';
 import { missileReadout } from './cockpit/hudValues.js';   // [C32] mask console's missile lights
 // [C10] own config area; to be re-exported through src/config.js by the coordinator (docs/notes/c10-cockpit.md)
@@ -62,6 +62,7 @@ import { LeapMarkers } from './LeapMarkers.js';   // [C107] Monster Hunter landi
 import { DefenseSceneView } from './DefenseSceneView.js';
 // [C76] Defense building: structures, crystals, the build bar's hologram (BuildControl = the player's build side)
 import { StructuresView } from './StructuresView.js';
+import { SteelfrontView } from './SteelfrontView.js';   // [C123] Steelfront structures
 import { CrystalsView } from './CrystalsView.js';
 import { BuildControl, BuildPreview } from './BuildPreview.js';
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from '../sim/monsterRef.js';
@@ -162,8 +163,10 @@ export class ArenaView {
     this.targets = new TargetsView(this.scene, sim, v);
     this.effects = new EffectsView(this.scene, sim, cfg.fx, effectScale, this.rng);
     this.mechs = new MechsView(this.scene, sim, cfg.mechView, cfg.mech, this.rng,
-      models ? { library: models.library, types: models.mechTypes, parts: models.parts } : null);   // [C62] + loadout parts
+      models ? { library: models.library, types: models.mechTypes, parts: models.parts, paints: models.paints } : null);   // [C62] + loadout parts; [C136] + paint ids
     this.mechs.setCamera(this.camera);   // [C57] off-screen mechs refresh their pose less often
+    // [C121] other mechs' tracers start at their animated barrel (MechsView.muzzleWorld), meeting the sim path as own shots
+    this.effects.setMuzzleSource(this.mechs, COCKPIT_ARMS.tracerConvergeM);
     // [C25] Defense (sim.world.defense): monsters, portals and the building (its grey obstacle box is hidden)
     this.monsters = null;
     this.defenseScene = null;
@@ -174,7 +177,11 @@ export class ArenaView {
         ? new DefenseSceneView(this.scene, sim, { cfg: DEFENSE_SCENE, effects: this.effects, rng: this.rng }) : null;
     }
     // [C107] Monster Hunter (world.defense.hunter): landing circles of the leaping monsters
-    this.leapMarkers = this.monsters && sim.world.defense.hunter ? new LeapMarkers(this.scene, sim, effectScale) : null;
+    // [C125] the Steelfront jungle's bosses (world.defense.jungle) too: the player sees their leap coming as in Monster
+    // Hunter (LeapMarkers reads rules.defense.hunter.view.marker, the types' attacks and m.scale - no def.hunter); the
+    // knock-down view below follows world.defense.pin, which the jungle leaves null (no knock-down in the simulation)
+    this.leapMarkers = this.monsters && (sim.world.defense.hunter || sim.world.defense.jungle)
+      ? new LeapMarkers(this.scene, sim, effectScale) : null;
     this.hunterView = this.leapMarkers ? sim.rules.defense.hunter.view : null;
     this.splashColor = this.hunterView ? new THREE.Color(this.hunterView.splashColor) : null;
     // [C109] knock-down (world.defense.pin; null = none): the own cockpit's lie blend 0..1 and the view's pin look
@@ -200,6 +207,9 @@ export class ArenaView {
     // [C76] building (C74: sim.structures / sim.crystals exist only with the build section and the match option on).
     // buildControl is read by the arena (input, command, touch buttons) and the HUD.
     this.structures = sim.structures ? new StructuresView(this.scene, sim, { effects: this.effects, rng: this.rng }) : null;
+    // [C123] Steelfront structures; [C131] the RTS models of data/steelfront.json `models` - SteelfrontView reads the
+    // local data file itself (no balance here or in the simulation; the same in solo and on a network client)
+    this.steelfront = sim.steelfront ? new SteelfrontView(this.scene, sim, { effects: this.effects, effectScale }) : null;
     this.crystals = sim.crystals ? new CrystalsView(this.scene, sim, { effects: this.effects }) : null;
     this.buildControl = sim.structures ? new BuildControl(sim) : null;
     this.buildPreview = this.buildControl ? new BuildPreview(this.scene, sim, this.buildControl) : null;
@@ -210,7 +220,9 @@ export class ArenaView {
     if (models) this.loadWorld(models);
     // C12: team* materials of the cockpit models (arms, console, frame) take the own team's paint, as in the RTS
     const teamColors = cfg.mechView?.modelTeamColors;
-    const teamColor = teamColors?.[sim.player.team] ?? teamColors?.[0] ?? null;
+    // [C136] where the palette paints (co-op / Practice / free for all): the own chosen paint (MechsView deals it; null until
+    // data/paints.json is loaded - Arena preloads it), kept by refreshOwnLoadout / the animated arms through ownTeamColor
+    const teamColor = this.mechs.paintHexOf(sim.playerIndex) ?? teamColors?.[sim.player.team] ?? teamColors?.[0] ?? null;
     // frame / console: placeholders at once, the GLB models (COCKPIT_MODELS) replace them once loaded
     // [C32] per faction (data/cockpit.json): helmet + mask console of the style, frame.glb / console.glb as fallback;
     // the HUD level decides what is shown (setHudLevel)
@@ -327,8 +339,9 @@ export class ArenaView {
     // every other reader of the array only sees the mech indices.
     this.vehicles = null;
     if (sim.vehicles) {
+      // [C136] campaign: the mission sides' colours (MechsView.teamPaints, neutral bands painted too) when loaded
       this.vehicles = new VehiclesView(this.scene, sim, { effects: this.effects, library: models?.library ?? null,
-        teamColors: cfg.mechView?.modelTeamColors ?? null });
+        teamColors: this.mechs.teamPaints ?? cfg.mechView?.modelTeamColors ?? null, sidePaint: !!this.mechs.teamPaints });
       const escort = escortGroups(sim.campaign?.plan);
       this.vehicleEscort = escort;   // [C95 review] the side is recomputed when a `side` action changes a vehicle's team
       // [C97] an aircraft's bracket: air (HudCombat draws it round), sized from its span (def.markerSize)
@@ -343,7 +356,8 @@ export class ArenaView {
     this.onFlyby = null;
     if (sim.vehicles?.airCount > 0) {
       this.aircraft = new AircraftView(this.scene, sim, { effects: this.effects, library: models?.library ?? null,
-        teamColors: cfg.mechView?.modelTeamColors ?? null, onFlyby: (i, x, y, z) => this.onFlyby?.(i, x, y, z) });
+        teamColors: this.mechs.teamPaints ?? cfg.mechView?.modelTeamColors ?? null, sidePaint: !!this.mechs.teamPaints,   // [C136]
+        onFlyby: (i, x, y, z) => this.onFlyby?.(i, x, y, z) });
     }
     this.reset();
   }
@@ -614,6 +628,9 @@ export class ArenaView {
     return new MapWorld({
       scene: this.scene, renderer: this.renderer, data, library: models.library,
       lights: { hemi: this.hemi, sun: this.sun },
+      // [C129] a map with faction sides: each half in the cultures of its team's faction (Steelfront: the voted
+      // factions, prepared by steelfrontWorld.js; null = the arena's defaults), sky / light of the player's team
+      sides: { factions: this.sim.world.steelfront?.factions ?? this.sim.match?.factions ?? null, team: this.sim.player?.team ?? 0 },
       onGround: () => { this.ground.visible = false; this.grid.visible = false; },
       onPieces: ({ edge }) => {
         if (this.disposed) return;
@@ -674,6 +691,7 @@ export class ArenaView {
     this.leapMarkers?.reset();   // [C107]
     this.defenseScene?.reset();
     this.structures?.reset();    // [C76]
+    this.steelfront?.reset();    // [C123]
     this.crystals?.reset();
     this.mission?.reset();       // [C92]
     this.vehicles?.reset();      // [C95]
@@ -766,6 +784,7 @@ export class ArenaView {
     this.structures?.update(dt, frozen);
     this.crystals?.update(dt, frozen);
     this.bunkerView?.update(dt);
+    this.steelfront?.update(dt);   // [C123]
     this.effects.update(dt, alpha);
     for (const mk of this.markers) mk.on = false;
     this.#clearVehicleMarkers();   // [C95]
@@ -852,7 +871,10 @@ export class ArenaView {
     switch (e.type) {
       case EV.FIRE: {
         if (e.b !== me) {   // other mech's muzzle: [C88] GLB flash at once (user 2026-12-12), fewer sparks beside it
-          this.effects.burstWith(e.x, e.y, e.z, fx.sparksPerEnemyShot, wfx.fire(e.b, e.a, e.x, e.y, e.z));
+          // [C121] at the animated barrel of the drawn mech (view only; the sim's muzzle stays in the event)
+          const at = this.mechs.muzzleWorld(e.b, e.a, _fxPos) ? _fxPos : null;
+          const mx = at ? at.x : e.x, my = at ? at.y : e.y, mz = at ? at.z : e.z;
+          this.effects.burstWith(mx, my, mz, fx.sparksPerEnemyShot, wfx.fire(e.b, e.a, mx, my, mz));
           break;
         }
         const arm = this.sim.player.arms[e.a];
@@ -970,6 +992,7 @@ export class ArenaView {
         break;
       default: break;
     }
+    this.steelfront?.onEvent(e);   // [C123] structure hits / falls / tower shots, SHOT_SPENT -> effects
     if (this.monsters) this.onDefenseEvent(e, me);
   }
 
@@ -1477,6 +1500,7 @@ export class ArenaView {
     this.structures?.update(dt, frozen);
     this.crystals?.update(dt, frozen);
     this.bunkerView?.update(dt);   // [C68] lift platforms, barrier shimmer / flashes
+    this.steelfront?.update(dt);   // [C123]
     this.#updateMapMarkers(dt);    // [C79] first countdown: portal columns, path arrows, ring round the building
     this.mission?.update(dt, this.camera);   // [C92] campaign objective column / ring; [C98 QA2] fades around the camera
     this.dust?.update(dt, this.camera);   // [C99] storm dust round the camera (the weather blows on while the round waits)
@@ -1640,6 +1664,9 @@ export class ArenaView {
    * weapons and parts - grey placeholders at once, AnimArms again once that model key is loaded (#ensureAnimArms). The
    * key comes from MechsView.keyForDef (balance model / parts of the loadout; Arena set them with setLoadoutModels), the
    * type falling back to the current own type. Rare (a respawn); allocates.
+   * [C126 round 3] A new model key not loaded yet: requested, the current arms stay and false is returned (the caller asks
+   * again next frame) - no grey arms in between (a Steelfront purchase swaps the arms in the running match). true = rebuilt.
+   * @returns {boolean}
    */
   refreshOwnLoadout() {
     const p = this.sim.player;
@@ -1647,6 +1674,8 @@ export class ArenaView {
       this.ownStartKey ??= this.ownArmsKey;   // choice 0 = the start loadout: its key as the boot found it
       const key = this.mechs.ownKeyForChoice(this.sim.playerIndex, p.def) ?? this.ownStartKey;
       if (key !== this.ownArmsKey) {
+        const lib = this.modelLibrary;
+        if (!lib.hasMech(key) && !lib.failed.has(`mech:${key}`)) { lib.requestMech(key); return false; }   // [C126 round 3]
         this.ownArmsKey = key;
         this.ownArmsFailKey = `mech:${key}`;
         this.modelLibrary.requestMech(key);
@@ -1658,6 +1687,7 @@ export class ArenaView {
     this.arms.setLoadout(mountTypes(p, _types));
     if (this.armsConsoleTop !== null) this.arms.setConsoleTop?.(this.armsConsoleTop);
     this.animArmsDone = false;
+    return true;
   }
 
   /** [C62] Own model key of a model type (allocates: once) and its request */
@@ -1849,6 +1879,8 @@ export class ArenaView {
     this.aircraft?.dispose();      // [C97]
     this.aircraft = null;
     this.structures?.dispose();    // [C76]
+    this.steelfront?.dispose();    // [C123]
+    this.steelfront = null;
     this.crystals?.dispose();
     this.buildPreview?.dispose();
     this.structures = null;

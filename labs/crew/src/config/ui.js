@@ -2,19 +2,21 @@
 
 /** Screens of the main menu (MainMenu.show) */
 export const MENU = {
-  screens: ['home', 'play', 'battle', 'settings', 'credits'],
+  screens: ['home', 'play', 'battle', 'practice', 'settings', 'credits'],   // [C135] practice = Play -> Practice
   defaultScreen: 'home',
   backScreen: 'home',          // Esc in a sub-screen leads here
   // [C90] Play submenu (user 2026-12-12): Campaign / Solo (= the battle screen) / Multiplayer (= the network game 'net').
   // Back / Esc from Solo and Multiplayer leads to the submenu, from the submenu home (Multiplayer: HANGAR_BACK of config/loadout.js).
   playScreen: 'play',
-  playBack: Object.freeze({ battle: 'play' }),
+  playBack: Object.freeze({ battle: 'play', practice: 'play' }),   // [C135] Practice -> Play
   // Items of the submenu in order: data-action of the button, i18n label, enabled (false = "coming soon", cannot be clicked).
   // [C91] 'campaign' opens the campaign screens of MainMenu (New mercenary / campaign map / briefing).
   playItems: Object.freeze([
     Object.freeze({ action: 'campaign', label: 'menu.campaign', enabled: true }),
     Object.freeze({ action: 'solo', label: 'menu.solo', enabled: true }),
     Object.freeze({ action: 'multiplayer', label: 'menu.multiplayer', enabled: true }),
+    // [C135] Practice (user 2026-12-15: the last item, after Campaign, Solo, Multiplayer): config/practice.js PRACTICE_MENU
+    Object.freeze({ action: 'practice', label: 'menu.practice', enabled: true }),
   ]),
 };
 
@@ -55,7 +57,8 @@ export const ORIENTATION = {
  *  mode -> mountArena settings.arenaMode; enemies + difficulty -> settings.arenaOptions. Values are the ids of balance.modes / balance.ai. */
 export const ARENA_MENU = {
   // order = button order (i18n: menu.mode.<id>); [C26] defense = co-op vs. monster waves; [C105] hunter = Monster Hunter
-  modes: ['duel', 'tdm', 'targets', 'defense', 'hunter'],
+  // [C135] no 'targets' any more: the training is Play -> Practice (a saved 'targets' choice falls back to defaultMode)
+  modes: ['duel', 'tdm', 'steelfront', 'defense', 'hunter'],   // [C123] steelfront = Steelfront (next to TDM)
   defaultMode: 'duel',
   enemies: { min: 1, max: 3, default: 2 },     // duel only
   allies: { min: 0, max: 3, default: 3 },      // [C26] defense only: ally bots beside the player

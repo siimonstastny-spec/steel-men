@@ -1,5 +1,5 @@
-// Steel Men – procedural CryoFarm (crew housing; roadmap 18, phase B). A drop-in alternative to
-// models/3DStructures{race}/CryoFarm{race}_Anim.glb built in code from the style modules (ProcModules.js):
+// Steel Men – procedural CryoFarm (crew housing; roadmap 18, phase B). Replaced the old concept
+// cryo farm GLB (removed; "the GLB" below = that model) – built in code from the style modules (ProcModules.js):
 //   • footprint inside the GLB's (about 14.8 × 14.3 → pad ±6.9 × ±6.9, front = +Z where the door and the capsule bay are)
 //   • role: a sleeping hall at the back (door, windows, roof vents) and an open cryo bay in front where the crew capsules
 //     stand in a row (glowing cryo tubes between frames). Body per style.silhouette (rounded: stepped styled block and

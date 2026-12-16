@@ -1,6 +1,6 @@
 // STEEL MEN: Crew - text and HTML helpers shared by the hangar and workshop screens (block C6; [C90] the missions screen is gone).
 // All texts go through i18n t(key); a part name without a key falls back to a readable form of its id
-// (GattlingGun -> Gattling Gun), so new RTS parts show up in the workshop before they are translated.
+// (GunMini -> Gun Mini), so new RTS parts show up in the workshop before they are translated.
 import { WORKSHOP_UI, LOADOUT_IDS } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { primaryRole, roleIcon } from '../loadout/roles.js';   // [C66] role badges
@@ -13,13 +13,18 @@ export function tr(key, fallback, params) {
   return s === key ? fallback : s;
 }
 
-/** 'GattlingGun' -> 'Gattling Gun', 'last_stand' -> 'Last stand' */
+/** 'GunMini' -> 'Gun Mini', 'last_stand' -> 'Last stand' */
 export function humanize(id) {
   const s = String(id).replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-export const partName = (part) => tr(`loadout.part.${part.set}`, humanize(part.set));
+const PART_NAME_DEFAULT_SECTION = 'arm';
+/**
+ * Player name of a part: the RTS text partSet.<Set>.<section> (src/i18n/rts/parts.*.js, copied from the RTS by the sync,
+ * user 2026-12-16), else the readable id. A part without a section (a derived weapon w_<Set>) is an arm part.
+ */
+export const partName = (part) => tr(`partSet.${part.set}.${part.section ?? PART_NAME_DEFAULT_SECTION}`, humanize(part.set));
 /**
  * [C70] Name of the arm part a derived weapon came from (weapon id w_<Set> -> the same name as in the workshop / hangar),
  * or null for a weapon without a part (test arenas, old balance.weapons ids): the caller falls back to the type name.

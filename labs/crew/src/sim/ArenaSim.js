@@ -19,6 +19,8 @@
 // Defense (block C24, match.coop): every mech team 0, sim.monsters / sim.core / sim.defense (defense.js, monsters.js,
 // core.js), the data comes as balance.defense (data/defense.json); the round ends only when the building falls
 // (sim.result = LOSE for all, sim.winnerTeam = TEAM.MONSTERS), destroyed mechs respawn.
+// Steelfront (block C123, match.steelfront): the team deathmatch core with unlimited reinforcements + sim.steelfront
+// (steelfront.js: structures as obstacle boxes, towers, money); the round ends only when a main building falls.
 // Brains: createBrain(sim, mech) -> { reset(sim), think(sim, cmd, dt), hash(add) } for every AI mech (and for mech 0
 // too with autoPlayer: true - AI vs. AI tests). Brains think in mech order before any body moves (fixed order).
 
@@ -48,6 +50,12 @@ import { createCampaign, resetCampaign, stepCampaign, hashCampaign, raidHit } fr
 import { stepOnFoot } from './onFoot.js';   // [C94] the player on foot (campaign)
 import { outroBoard } from './onFootScript.js';   // [C94 review] the outro's board command (cmd.board)
 import { createVehicles, resetVehicles, stepVehicles, damageVehicle, vehicleSplash, hashVehicles } from './vehicles.js';   // [C95]
+import { createWaveVehicles } from './vehicles.js';   // [C124] Steelfront tank waves (the vehicle pool)
+import { createSteelfront, resetSteelfront, stepSteelfront, hitStructure, structureOfBox, hashSteelfront } from './steelfront.js';   // [C123]
+import { unitHitStructure } from './steelfront.js';   // [C124] a wave unit's shot on a structure
+import { createShop, resetShop, stepShop } from './steelfrontShop.js';   // [C126] Steelfront assembly (parts during the match)
+import { createJungle, resetJungle, stepJungle, hashJungle } from './steelfrontJungle.js';   // [C125] jungle camps, bosses
+import { createPractice, resetPractice, stepPractice, hashPractice } from './practice.js';   // [C135] Practice (range, room)
 
 export const PHASE = Object.freeze({ PLAYING: 'playing', OVER: 'over' });
 export { MODE, RESULT };
@@ -101,11 +109,24 @@ export class ArenaSim {
       createUpgrades(this, balance.defense?.upgrades);
     }
     // block C60: the world's rule "arms break instead of falling off" (Defense data damage.armBreaks; damage.js partPresent)
-    if (this.world.defense?.armBreaks) for (let i = 0; i < this.mechs.length; i++) this.mechs[i].armsBreak = true;
+    // [C123] the same rule from the Steelfront data (data/steelfront.json damage.armBreaks: arms are deactivated, not lost)
+    if (this.world.defense?.armBreaks || this.world.steelfront?.armBreaks) for (let i = 0; i < this.mechs.length; i++) this.mechs[i].armsBreak = true;
     this.service = !!this.world.defense?.service;   // block C60: service at the building (service.js)
     // block C67, team deathmatch (match.tdm): reinforcements, respawn queue, lifts, loadout choices (reinforce.js)
     this.reinforce = null;
     if (this.match.tdm) createReinforce(this);
+    // [C123] Steelfront (match.steelfront): structures, towers, money, the match end (steelfront.js); after the reinforcements
+    // (it sets their delay / protection from the mode's data), before the brains (they read the structures)
+    this.steelfront = null;
+    if (this.match.steelfront && this.world.steelfront) createSteelfront(this);
+    // [C126] the assembly (balance.steelfront.shop + arena steelfront.assemblies; null without them): after the
+    // reinforcements (it keeps the bought definition as their only loadout choice) and the money
+    this.shop = null;
+    if (this.steelfront) createShop(this, balance, arena);
+    // [C125] the jungle (arena steelfront.jungle + data jungle + balance.steelfrontMonsters; null without them): sets
+    // world.defense (its monster types) and sim.monsters (the pool); sim.defense stays null (no waves, no building)
+    this.jungle = null;
+    if (this.steelfront) createJungle(this, balance);
     // block C92, campaign mission (match.campaign): objectives, triggers, groups, start conditions (campaign.js); before the
     // brains (a night / storm variant shortens world.difficulty.sightRange, which the brains keep)
     this.campaign = null;
@@ -113,7 +134,12 @@ export class ArenaSim {
     // [C95] campaign vehicles (vehicles.js; null = the mission has none) - before createCampaign, which maps its groups
     this.vehicles = null;
     if (this.match.campaign) createVehicles(this, balance);
+    // [C124] Steelfront: the tank waves' vehicle pool (vehicles.js createWaveVehicles; null without a waves section)
+    else if (this.steelfront) createWaveVehicles(this, balance);
     if (this.match.campaign) createCampaign(this);
+    // [C135] Practice (match.practice): roles, the room and the respawns (practice.js); before the brains (they read them)
+    this.practice = null;
+    if (this.match.practice) createPractice(this, arena);
     // mech 0's own stats object (HUD, round-over screen, single player) plus the round's tick count
     this.stats = this.player.stats;
     this.stats.ticks = 0;
@@ -160,6 +186,10 @@ export class ArenaSim {
     for (let i = 0; i < this.targets.length; i++) resetTarget(this.targets[i]);
     if (this.defense) resetDefense(this);
     if (this.reinforce) resetReinforce(this);   // C67: every mech waits in its bunker for the first ride
+    if (this.steelfront) resetSteelfront(this);   // C123: structures whole, money = start (before the brains: they read them)
+    if (this.shop) resetShop(this);   // C126: start kits, nothing owned, zones free (after resetReinforce's choice 0)
+    if (this.jungle) resetJungle(this);   // C125: every camp and boss on its place
+    if (this.practice) resetPractice(this);   // C135: the room ready, nobody waiting (before the brains: they read the room)
     for (let i = 0; i < this.brains.length; i++) this.brains[i]?.reset(this);
     this.stats.ticks = 0;   // the mechs' stats were zeroed by resetMech
     if (this.vehicles) resetVehicles(this);   // C95: before resetCampaign, which hides the vehicles of trigger groups
@@ -209,12 +239,15 @@ export class ArenaSim {
     if (this.upgrades) for (let i = 0; i < mechs.length; i++) upgradeCommand(this, mechs[i], this.commandFor(i, playerCmd));
     // 1e. block C79: 'ready' presses of the first countdown (everyone ready -> waves.readyBreak); hash in hashDefense
     if (this.defense) stepReady(this, playerCmd);
+    // 1f. block C126: Steelfront assembly - zones, purchases, mounting (a mounting mech stands this tick)
+    if (this.shop) stepShop(this, playerCmd);
     // 2. bodies, 3. targets (Defense: waves, monsters, C74 turrets), 4. weapons, 5. projectiles (Defense: 5b. crystals,
     // 6. respawn, 7. service, 7b. build progress / repairs)
     for (let i = 0; i < mechs.length; i++) stepMechBody(this, mechs[i], this.commandFor(i, playerCmd), dt);
     stepTargets(this, dt);
     if (this.vehicles) stepVehicles(this, dt);   // C95: campaign vehicles (drive, turret, fire) after the mech bodies
     if (this.defense) { stepWaves(this, dt); stepMonsters(this, dt); }
+    else if (this.jungle) stepMonsters(this, dt);   // C125: the jungle's monsters (camp mode; no waves)
     if (this.structures) stepStructures(this, dt);   // C74: turrets, the monster flow field rebuild
     for (let i = 0; i < mechs.length; i++) stepMechWeapons(this, mechs[i], this.commandFor(i, playerCmd), dt);
     // 4b. block C85: torso / legs slot weapons (after the arms: the lock of this tick is known)
@@ -228,8 +261,11 @@ export class ArenaSim {
     if (this.defense) stepRespawn(this, dt);
     if (this.service) stepService(this, dt);   // C60: repair, end (done / destroyed / round decided)
     if (this.structures) stepWork(this, dt);   // C74: build progress, repairs (end: work interrupted this tick)
+    if (this.jungle) stepJungle(this, dt);   // C125: jungle kills -> money / events, respawn countdowns (before the match end)
+    if (this.steelfront) stepSteelfront(this, dt);   // C123: money for this tick's kills, towers fire
     if (this.reinforce) stepReinforce(this, dt, playerCmd);   // C67: deaths, lifts, queue, round end
     if (this.campaign) stepCampaign(this, dt);   // C92: objectives, triggers, spawns, the mission's end
+    if (this.practice) stepPractice(this, dt);   // C135: comebacks, the room's trigger / reset
     // [C94] the player on foot walks with the player's command (its mech, if any, got the parked command: commandFor)
     if (this.onFoot?.active) stepOnFoot(this, playerCmd ?? this.commands[this.playerIndex], dt);
     // C20: time limit reached without a decision -> decided on points
@@ -260,6 +296,7 @@ export class ArenaSim {
     if (this.match.coop) return;   // block C24, Defense: only the building decides (core.js damageCore)
     if (this.match.tdm) return;    // block C67: reinforce.js decides at the end of the tick (reinforcements, queue)
     if (this.match.campaign) return;   // block C92: campaign.js decides at the end of the tick (objectives, player down)
+    if (this.match.practice) return;   // block C135: Practice never ends by itself (pause -> Exit; practice.js respawns)
     const p = this.player;
     const other = p.team === 0 ? 1 : 0;
     let winner = NO_TEAM;
@@ -428,6 +465,11 @@ export class ArenaSim {
       if (av === AVOID.DEFLECTED) return reflectProjectile(this, target, p, hit.x, hit.y, hit.z);
     }
     if (p.team === TEAM.MONSTERS) { monsterProjectileHit(this, p, hit); return false; }   // block C24: acid / plasma
+    // [C124] Steelfront: a wave unit's shot (its weapon is marked sfUnit) on a structure box - x unitDamageShare; the hit
+    // below then only plays the impact (owner -1 does nothing to a structure)
+    if (hit.surface === SURFACE.OBSTACLE && this.steelfront && p.fx?.sfUnit === true) {
+      unitHitStructure(this, hit.index, p.damage, p.team, hit.x, hit.y, hit.z);
+    }
     if (p.air && this.campaign) raidHit(this, p, hit);   // [C97] an aircraft's shot / bomb / crash in a raid objective's zone
     if (p.kind === WEAPON_KIND.missile) {
       // a missile explodes: MISSILE_HIT instead of the plain impact (the hit body still gets HIT_MECH / HIT_TARGET)
@@ -506,6 +548,12 @@ export class ArenaSim {
       damageVehicle(this, v, hit.zone, damage, owner, kind, hit.x, hit.y, hit.z);
       return !v.invulnerable;
     }
+    // [C123] Steelfront: an obstacle box that is a structure (box.sf) takes the hit (steelfront.js: full damage, own team /
+    // turrets / rubble / a protected main building nothing); the impact effect below shows on it either way
+    if (hit.surface === SURFACE.OBSTACLE && this.steelfront) {
+      const si = structureOfBox(this, hit.index);
+      if (si >= 0 && hitStructure(this, si, damage, owner, hit.x, hit.y, hit.z) && stats && countHit) stats.hits++;
+    }
     if (impact) ev.push(EV.IMPACT, hit.surface, 0, 0, hit.x, hit.y, hit.z);
     return true;
   }
@@ -548,6 +596,7 @@ export class ArenaSim {
         add(a.cooldown); add(a.ammo); add(a.reloadTimer); add(a.alive ? 1 : 0); add(a.trigger ? 1 : 0); add(a.dryLatched ? 1 : 0);
         add(a.swingHeld ? 1 : 0); add(a.beamOn ? 1 : 0); add(a.beamHit);
         add(a.raise); add(a.raiseIdle); add(a.swingTimer); add(a.raiseShot ? 1 : 0);   // [C13] arm raise / wind-up
+        add(a.meleeVariant);   // [C121] melee attack variant (hit type, animation)
         add(a.refillWait); add(a.refillTimer);   // [C54] magazine refill
       }
     }
@@ -578,6 +627,9 @@ export class ArenaSim {
     if (this.reinforce) hashReinforce(this, add);   // block C67: reinforcements, queue, bays, rides, loadout choices
     if (this.campaign) hashCampaign(this, add);   // block C92: objectives, triggers, spawned groups (none: the hash as before)
     if (this.vehicles) hashVehicles(this, add);   // C95: campaign vehicles (none: the hash as before)
+    if (this.steelfront) hashSteelfront(this, add);   // C123: structures, money (other modes: the hash as before)
+    if (this.jungle) hashJungle(this, add);   // C125: camps, bosses, their monsters (no jungle: the hash as before)
+    if (this.practice) hashPractice(this, add);   // C135: room, comebacks (other modes: the hash as before)
     return h >>> 0;
   }
 }

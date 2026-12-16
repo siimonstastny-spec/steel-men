@@ -11,7 +11,6 @@
 // Robots handled here are in bb.maintaining: Military leaves them alone until they are back.
 import { AI, ARMS } from '../../config.js';
 import { partStats, weaponDps } from '../../data/Stats.js';
-import { armModel, stockKey } from '../../game/PartStock.js';
 import { PRODUCES } from '../../game/Production.js';
 import { resolve } from '../../game/commands/CommandBus.js';
 import { Perception } from '../Perception.js';
@@ -72,14 +71,14 @@ export class MaintenanceManager {
 
   // ---------- assembly bay service ----------
 
-  /** Best arm in the shared stock: { key (stock key), dps } or null */
+  /** Best arm in the shared stock: { key (part key), dps } or null */
   #bestStockArm() {
     const ai = this.ai;
     let best = null;
     for (const entry of this.prod.stockedParts(ai.team, 'arm')) {
-      const st = partStats(entry.path, 'leftArm', ai.race, ai.team);
+      const st = partStats(entry.key, 'leftArm', ai.race, ai.team);
       const dps = (st.weapons ?? []).filter((w) => (w.targets ?? ['ground']).includes('ground')).reduce((s, w) => s + weaponDps(w), 0);
-      if (dps > 0 && (!best || dps > best.dps)) best = { key: entry.path, dps };
+      if (dps > 0 && (!best || dps > best.dps)) best = { key: entry.key, dps };
     }
     return best;
   }
@@ -131,7 +130,7 @@ export class MaintenanceManager {
         cmd = { type: 'serviceRelease', bay: bay.eid };
         entry.released = now;
       } else if (missing.length && stockArm && !s.task) {
-        cmd = { type: 'serviceSwap', bay: bay.eid, slot: missing[0], path: armModel(stockArm.key, missing[0]) };
+        cmd = { type: 'serviceSwap', bay: bay.eid, slot: missing[0], key: stockArm.key }; // [OL1-W2] an arm key has no side
         this.stats.swaps++;
       } else if (s.mech.damaged && !s.task && s.stopped !== 'noResources') {
         cmd = { type: 'serviceRepair', bay: bay.eid };
@@ -192,29 +191,29 @@ export class MaintenanceManager {
     if (!mech) return;
     const options = this.prod.partOptions(team, ARMS.slot);
     // the lost arm's type is unknown – the other side's type keeps the robot symmetric
-    const lost = ARM_SIDES.map((slot) => mech.parts?.[slot]?.stats?.path).find(Boolean);
-    let path = lost ? options.find((e) => stockKey(e.path) === stockKey(lost))?.path ?? null : null;
-    if (path && groundDps(partStats(path, ARMS.canonicalSlot, ai.race, team)) <= 0) path = null;
-    if (!path) {
+    const lost = ARM_SIDES.map((slot) => mech.parts?.[slot]?.stats?.key).find(Boolean);
+    let key = lost ? options.find((e) => e.key === lost)?.key ?? null : null; // [OL1-W2] part keys (arms without side)
+    if (key && groundDps(partStats(key, ARMS.canonicalSlot, ai.race, team)) <= 0) key = null;
+    if (!key) {
       let best = -Infinity;
       for (const e of options) {
-        const st = partStats(e.path, ARMS.canonicalSlot, ai.race, team);
+        const st = partStats(e.key, ARMS.canonicalSlot, ai.race, team);
         const value = groundDps(st) / Math.max(1, (st.cost?.ore ?? 0) + (st.cost?.energy ?? 0));
-        if (value > 0 && value > best) { best = value; path = e.path; }
+        if (value > 0 && value > best) { best = value; key = e.key; }
       }
     }
-    if (!path) return;
+    if (!key) return;
     const factory = this.prod.producersOf(team, PRODUCES.part)
       .filter((s) => s.complete && this.prod.itemsOf(s.eid).length < ARM_FACTORY_QUEUE)
       .sort((a, b) => this.prod.itemsOf(a.eid).length - this.prod.itemsOf(b.eid).length)[0];
     if (!factory) return;
-    const cmd = { type: 'queuePart', producer: factory.eid, slot: ARMS.slot, path };
+    const cmd = { type: 'queuePart', producer: factory.eid, slot: ARMS.slot, key };
     const res = this.prod.check({ ...cmd, team });
     if (!res.ok || !affordsAbove(ai.world.economy, team, res.cost, bb.reserved ?? {})) return;
     this.armOrderUntil = now + ARM_ORDER_SECONDS;
     this.stats.armsOrdered = (this.stats.armsOrdered ?? 0) + 1;
     ai.issue(cmd, { priority: PRIORITY.normal, key: 'repairArm' });
-    ai.note(`arm ordered for a swap (${stockKey(path)})`);
+    ai.note(`arm ordered for a swap (${key})`);
   }
 
   // ---------- picking up arm wrecks ----------

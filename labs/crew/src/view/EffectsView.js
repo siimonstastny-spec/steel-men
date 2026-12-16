@@ -12,12 +12,17 @@
 // coloured particles (`splat`: ichor of hit / dying monsters, portal and fire glow - per-instance colour, one batch) and
 // smoke puffs (`smoke`: the damaged building, boss slam dust - soft camera-facing discs that rise, grow and fade, one
 // batch). Counts follow the effect density.
+// [C132] Fluid of the Monster Hunter giants (DEFENSE_FX.fluid, data view.fluid; called by MonstersView): `fluidHit`
+// (drops stretched along their speed, gravity; plain and additive-glow batch; lava + sparks / smoke), `fluidBubbles`
+// (on the water), `fluidPool` (a soft disc on the ground / water growing and fading; one batch, own shader).
 
 import * as THREE from 'three';
 import { lerp } from '../sim/math.js';
 import { WEAPON_KIND } from '../sim/world.js';
 import { DEFENSE_FX, AUX_FX, WEAPON_FX } from '../config.js';
 import { WeaponFx } from './fx/WeaponFx.js';
+import { STEELFRONT_VIEW } from '../config/steelfront.js';
+import { groundAt } from '../sim/barriers.js';   // [C123 round 2] a spent shot lands on the bunker floor too
 
 // [C88] Weapon effects from the RTS GLB models (src/view/fx/WeaponFx.js, `weaponFx`): a mech projectile, an arm beam
 // drawn by it is not drawn as a box here; everything it does not draw (no effect entry, model still loading, effect
@@ -68,6 +73,40 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+// [C132] fluid pool: a flat disc (CircleGeometry on the XZ plane, radius 1) scaled per instance; instanceColor = colour,
+// aPool = (opacity share, pattern seed 0..1): soft, lumpy edge, darker rim, unlit
+const POOL_VERT = /* glsl */ `
+attribute vec2 aPool;
+varying vec2 vP;
+varying vec3 vCol;
+varying vec2 vPool;
+void main() {
+  vP = position.xz;
+  vCol = instanceColor;
+  vPool = aPool;
+  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+}`;
+const POOL_FRAG = /* glsl */ `
+uniform float uOpacity;
+uniform float uLumps;
+varying vec2 vP;
+varying vec3 vCol;
+varying vec2 vPool;
+void main() {
+  float s = vPool.y * 6.2831853;
+  float ang = atan(vP.y, vP.x);
+  float edge = 1.0 - uLumps * (0.5 + 0.5 * sin(ang * 5.0 + s) * sin(ang * 3.0 - s * 1.7));
+  float r = length(vP) / edge;
+  float a = (1.0 - smoothstep(0.82, 1.0, r)) * uOpacity * vPool.x;
+  if (a < 0.004) discard;
+  vec3 c = vCol * mix(1.0, 0.6, smoothstep(0.55, 1.0, r));
+  gl_FragColor = vec4(c, a);
+  #include <colorspace_fragment>
+}`;
+
+/** [C132] Fluid kinds (data view.fluid.kind) -> index used by EffectsView.fluidHit */
+export const FLUID_KIND = Object.freeze({ blood: 0, ichor: 1, glowInk: 2, lava: 3 });
+
 // scratch
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -75,6 +114,7 @@ const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _c = new THREE.Color();
+const _mz = new THREE.Vector3();   // [C121] animated muzzle of another mech (MechsView.muzzleWorld)
 
 export class EffectsView {
   /**
@@ -149,6 +189,9 @@ export class EffectsView {
     this.empLife = new Float32Array(this.empCap);
     this.empCount = 0;
 
+    // [C123] Steelfront: projectiles that flew past their (reduced) range fall without damage (EV.SHOT_SPENT -> spentShot)
+    this.spent = sim.world?.steelfront ? this.buildSpent(STEELFRONT_VIEW.spent, effectScale) : null;
+
     // [C88] GLB weapon effects (loads the models only when the effect density draws them)
     this.weaponFx = new WeaponFx(scene, sim);
 
@@ -158,6 +201,38 @@ export class EffectsView {
     const mounts = sim.player.def.mounts;
     this.leftMount = Math.max(0, mounts.findIndex((m) => m.muzzle.x < 0));
     this.rightMount = Math.max(0, mounts.findIndex((m) => m.muzzle.x >= 0));
+    // [C121] other mechs' shots from their animated barrel (setMuzzleSource)
+    this.muzzleSrc = null;
+    this.otherConvergeM = 1;
+  }
+
+  /**
+   * [C121] Source of animated muzzles of the other mechs: src.muzzleWorld(mechIndex, armIndex, out) -> false when not drawn
+   * (MechsView). Their young tracers (straight shots; missiles keep the sim point) are offset from the sim spawn point to the barrel,
+   * meeting the true path after convergeM of flight (as own shots). null = sim muzzle (as before C121).
+   */
+  setMuzzleSource(src, convergeM) {
+    this.muzzleSrc = src ?? null;
+    this.otherConvergeM = Math.max(1e-3, convergeM);
+  }
+
+  /**
+   * [C121] Offset of another mech's straight shot at (x, y, z) (convergence share f): animated barrel - sim spawn point,
+   * x f, into _mz. The arm = the mount on the spawn point's side of the owner's torso (as the own shots). False = none.
+   */
+  otherMuzzleOffset(p, x, y, z, f) {
+    const mech = this.sim.mechs[p.owner];
+    if (!mech || !mech.alive) return false;
+    const yaw = mech.legYaw + mech.twist;
+    const lateral = (p.sx - mech.x) * Math.cos(yaw) - (p.sz - mech.z) * Math.sin(yaw);   // + = right of the torso
+    const arms = mech.arms;   // sim arms (mounts with a weapon; index = MechsView's arm index)
+    let arm = -1;
+    for (let i = 0; i < arms.length && arm < 0; i++) if ((arms[i].mount.muzzle.x < 0) === (lateral < 0)) arm = i;
+    if (arm < 0 || !this.muzzleSrc.muzzleWorld(p.owner, arm, _mz)) return false;
+    const h = Math.hypot(p.vx, p.vz);
+    const sy = h > 1e-6 ? y - p.vy * (Math.hypot(x - p.sx, z - p.sz) / h) : y;   // spawn height of a straight shot
+    _mz.set((_mz.x - p.sx) * f, (_mz.y - sy) * f, (_mz.z - p.sz) * f);
+    return true;
   }
 
   /**
@@ -180,6 +255,61 @@ export class EffectsView {
     m.frustumCulled = false;
     this.scene.add(m);
     return m;
+  }
+
+  /** [C123] Pool of falling spent projectiles (cfg = STEELFRONT_VIEW.spent; count x the effect density, at least 1) */
+  buildSpent(cfg, effectScale) {
+    const cap = Math.max(1, Math.round(cfg.max * effectScale));
+    const mat = new THREE.MeshBasicMaterial({ color: cfg.color });
+    return { cfg, cap, mat, mesh: this.instanced(this.sparkGeo, mat, cap),
+      pos: new Float32Array(cap * 3), vel: new Float32Array(cap * 3), life: new Float32Array(cap),
+      ground: new Float32Array(cap),   // (round 2) floor under the end point (a bunker's sunken floor / ramp: groundAt)
+      count: 0 };
+  }
+
+  /**
+   * [C123] A projectile past its range (EV.SHOT_SPENT: end x / y / z, velocity u = vx, c = vy, v = vz) falls under gravity
+   * with STEELFRONT_VIEW.spent.speedShare of its speed, a few sparks where it lands; nothing outside Steelfront / pool full
+   */
+  spentShot(x, y, z, vx, vy, vz) {
+    const s = this.spent;
+    if (!s || s.count >= s.cap) return;
+    const k = s.count++;
+    const sh = s.cfg.speedShare;
+    s.pos[k * 3] = x; s.pos[k * 3 + 1] = y; s.pos[k * 3 + 2] = z;
+    s.vel[k * 3] = vx * sh; s.vel[k * 3 + 1] = vy * sh; s.vel[k * 3 + 2] = vz * sh;
+    s.life[k] = s.cfg.maxSeconds;
+    s.ground[k] = groundAt(this.sim.world.arena, x, z);
+  }
+
+  updateSpent(dt) {
+    const s = this.spent;
+    const c = s.cfg;
+    let i = 0;
+    while (i < s.count) {
+      s.life[i] -= dt;
+      s.vel[i * 3 + 1] -= c.gravity * dt;
+      s.pos[i * 3] += s.vel[i * 3] * dt;
+      s.pos[i * 3 + 1] += s.vel[i * 3 + 1] * dt;
+      s.pos[i * 3 + 2] += s.vel[i * 3 + 2] * dt;
+      const landed = s.pos[i * 3 + 1] <= s.ground[i];
+      if (landed || s.life[i] <= 0) {
+        if (landed) this.burst(s.pos[i * 3], s.ground[i], s.pos[i * 3 + 2], c.puffSparks);
+        const last = --s.count;   // swap-remove
+        if (i !== last) {
+          for (let a = 0; a < 3; a++) { s.pos[i * 3 + a] = s.pos[last * 3 + a]; s.vel[i * 3 + a] = s.vel[last * 3 + a]; }
+          s.life[i] = s.life[last];
+          s.ground[i] = s.ground[last];
+        }
+        continue;
+      }
+      _m.makeScale(c.size, c.size, c.size);
+      _m.setPosition(s.pos[i * 3], s.pos[i * 3 + 1], s.pos[i * 3 + 2]);
+      s.mesh.setMatrixAt(i, _m);
+      i++;
+    }
+    s.mesh.count = s.count;
+    if (s.count) s.mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** [C25] Pools of the Defense mode (cfg = DEFENSE_FX, cap = projectile pool size) */
@@ -225,7 +355,215 @@ export class EffectsView {
     d.sv = new Float32Array(s * 3);
     d.sl = new Float32Array(s);
     d.ss = new Float32Array(s);
+    if (cfg.fluid) this.buildFluid(d, cfg.fluid, effectScale);   // [C132]
     return d;
+  }
+
+  /**
+   * [C132] Fluid of the Monster Hunter giants (DEFENSE_FX.fluid): drops (one pool, two batches: plain / additive glow)
+   * and pools on the ground (one batch, own shader). Counts x the effect density.
+   */
+  buildFluid(d, F, effectScale) {
+    const n = Math.max(F.dropMin, Math.round(F.dropMax * effectScale));
+    d.dropGeo = new THREE.IcosahedronGeometry(0.5, F.dropDetail);   // [C132 QA V1] rounder drops
+    d.dropMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    d.dropGlowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending });
+    d.drops = this.instanced(d.dropGeo, d.dropMat, n);
+    d.dropsGlow = this.instanced(d.dropGeo, d.dropGlowMat, n);
+    for (const mesh of [d.drops, d.dropsGlow]) {
+      for (let i = 0; i < n; i++) mesh.setColorAt(i, _c.setRGB(1, 1, 1));   // instanceColor before the first draw
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    d.dropCap = n;
+    d.dropCount = 0;
+    d.dp = new Float32Array(n * 3);   // position
+    d.dv = new Float32Array(n * 3);   // velocity
+    d.dl = new Float32Array(n);       // life left (s)
+    d.dL = new Float32Array(n);       // life at birth
+    d.ds = new Float32Array(n);       // size
+    d.dg = new Float32Array(n);       // gravity
+    d.dy = new Float32Array(n);       // floor (dies there)
+    d.dc = new Float32Array(n * 3);   // colour (linear)
+    d.dk = new Float32Array(n);       // [C132 QA V1] halo strength (glow, 0 = none): an additive halo round the core
+    // pools
+    const p = Math.max(F.poolMin, Math.round(F.poolMax * effectScale));
+    d.poolGeo = new THREE.CircleGeometry(1, F.poolSegments).rotateX(-Math.PI / 2);
+    d.poolMat = new THREE.ShaderMaterial({
+      uniforms: { uOpacity: { value: F.poolOpacity }, uLumps: { value: F.poolLumps } },
+      vertexShader: POOL_VERT, fragmentShader: POOL_FRAG, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    d.poolAttr = new THREE.InstancedBufferAttribute(new Float32Array(p * 2), 2);
+    d.poolAttr.setUsage(THREE.DynamicDrawUsage);
+    d.poolGeo.setAttribute('aPool', d.poolAttr);
+    d.pools = this.instanced(d.poolGeo, d.poolMat, p);
+    for (let i = 0; i < p; i++) d.pools.setColorAt(i, _c.setRGB(0, 0, 0));
+    d.pools.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    d.pools.renderOrder = -1;
+    d.poolCap = p;
+    d.poolCount = 0;
+    d.qp = new Float32Array(p * 3);   // centre
+    d.qr = new Float32Array(p);       // full radius
+    d.qa = new Float32Array(p);       // age (s)
+    d.qg = new Float32Array(p);       // grow time (s)
+    d.ql = new Float32Array(p);       // whole life (s)
+    d.qs = new Float32Array(p);       // pattern seed
+    d.qc = new Float32Array(p * 3);   // colour
+    d.fluidCfg = F;
+  }
+
+  /**
+   * [C132] Drops of a fluid (internal): n (already scaled) at (x, y, z), going out along (dx, dz) (0, 0 = all round) with
+   * the spread; colour (THREE.Color, copied), glow 0..1 (>= glowFrom: additive), size, speed, up, gravity, life, floor y
+   */
+  addDrops(x, y, z, n, color, glow, glowFrom, size, speed, up, gravity, life, floorY, dx, dz) {
+    const d = this.defense;
+    const F = d.fluidCfg;
+    const rng = this.rng;
+    const halo = glow >= glowFrom ? glow : 0;
+    // [C132 QA V1] the core keeps the fluid's colour (normal blend, brightest channel capped at coreMax: no clipping to
+    // white over the bright Venus sky); glowing fluid lights up with a weaker additive halo round it (updateFluid)
+    const top = Math.max(color.r, color.g, color.b, 1e-3);
+    const gain = Math.min(1 + halo * F.coreGain, F.coreMax / top);
+    for (let i = 0; i < n; i++) {
+      if (d.dropCount >= d.dropCap) return;
+      const k = d.dropCount++;
+      const out = speed * (0.4 + rng.next() * 0.6);
+      const sp = speed * F.spreadShare;
+      d.dp[k * 3] = x; d.dp[k * 3 + 1] = y; d.dp[k * 3 + 2] = z;
+      d.dv[k * 3] = dx * out + (rng.next() - 0.5) * 2 * sp;
+      d.dv[k * 3 + 1] = up * (0.3 + rng.next());
+      d.dv[k * 3 + 2] = dz * out + (rng.next() - 0.5) * 2 * sp;
+      d.dl[k] = d.dL[k] = life * (0.5 + rng.next() * 0.5);
+      d.ds[k] = size * (0.5 + rng.next() * 0.9);
+      d.dg[k] = gravity;
+      d.dy[k] = floorY;
+      d.dc[k * 3] = color.r * gain; d.dc[k * 3 + 1] = color.g * gain; d.dc[k * 3 + 2] = color.b * gain;
+      d.dk[k] = halo;
+    }
+  }
+
+  /**
+   * [C132] A spray of fluid at a hit: n drops (x the effect density) at (x, y, z) going out along (dx, dz) (unit, from the
+   * body; 0, 0 = all round), fluid = { color: THREE.Color, kind: FLUID_KIND, glow 0..1 }, sizeMul x the drop size.
+   * Lava adds sparks and a smoke puff (sparks / smoke = their counts). floorY = where the drops die (ground / water).
+   */
+  fluidHit(x, y, z, n, fluid, sizeMul = 1, dx = 0, dz = 0, floorY = 0, sparks = 0, smoke = 0, glowFrom = 0.3) {
+    const d = this.defense;
+    if (!d?.fluidCfg) return;
+    const F = d.fluidCfg;
+    const count = Math.max(1, Math.round(n * this.sparkScale));
+    const sq = Math.sqrt(sizeMul);
+    this.addDrops(x, y, z, count, fluid.color, fluid.glow, glowFrom, F.dropSize * sizeMul, F.dropSpeed * sq,
+      F.dropUp * sq, F.dropGravity, F.dropSeconds, floorY, dx, dz);
+    if (fluid.kind === FLUID_KIND.lava) {
+      if (sparks > 0) this.burst(x, y, z, sparks);
+      if (smoke > 0) this.smoke(x, y, z, smoke, sizeMul);
+    }
+  }
+
+  /** [C132] n bubbles (x the effect density) bursting on the water at (x, y, z) over a radius r (m), sizeMul x their size */
+  fluidBubbles(x, y, z, n, r, sizeMul = 1) {
+    const d = this.defense;
+    if (!d?.fluidCfg) return;
+    const F = d.fluidCfg;
+    const count = Math.max(1, Math.round(n * this.sparkScale));
+    _c.setHex(F.bubbleColor);
+    for (let i = 0; i < count; i++) {
+      const a = this.rng.next() * Math.PI * 2, rr = Math.sqrt(this.rng.next()) * r;
+      this.addDrops(x + Math.cos(a) * rr, y, z + Math.sin(a) * rr, 1, _c, 0, 1, F.bubbleSize * sizeMul, 0,
+        F.bubbleUp * Math.sqrt(sizeMul), F.bubbleGravity, F.bubbleSeconds, y - 1, 0, 0);
+    }
+  }
+
+  /**
+   * [C132] A pool of fluid at (x, y, z) growing to radius r over growSeconds, staying seconds in all (fading out over
+   * DEFENSE_FX.fluid.poolFadeSeconds at the end); color THREE.Color (copied), glow 0..1. The oldest pool gives way.
+   */
+  fluidPool(x, y, z, r, color, glow, growSeconds, seconds) {
+    const d = this.defense;
+    if (!d?.fluidCfg || !(r > 0) || !(seconds > 0)) return;
+    const F = d.fluidCfg;
+    let k = d.poolCount;
+    if (k >= d.poolCap) {   // the oldest (largest age share) makes room
+      k = 0;
+      for (let i = 1; i < d.poolCount; i++) if (d.qa[i] / d.ql[i] > d.qa[k] / d.ql[k]) k = i;
+    } else d.poolCount++;
+    const gain = Math.min(1 + glow * F.poolGlowGain,   // [C132 QA V1] brightest channel capped (no white pools)
+      F.coreMax / Math.max(color.r, color.g, color.b, 1e-3));
+    d.qp[k * 3] = x; d.qp[k * 3 + 1] = y; d.qp[k * 3 + 2] = z;
+    d.qr[k] = r; d.qa[k] = 0; d.qg[k] = Math.max(1e-3, growSeconds); d.ql[k] = seconds; d.qs[k] = this.rng.next();
+    d.qc[k * 3] = color.r * gain; d.qc[k * 3 + 1] = color.g * gain; d.qc[k * 3 + 2] = color.b * gain;
+  }
+
+  /** [C132] Drops and pools of this frame (swap-remove of the dead ones) */
+  updateFluid(dt) {
+    const d = this.defense;
+    const F = d.fluidCfg;
+    const dp = d.dp, dv = d.dv, dl = d.dl;
+    let i = 0, np = 0, ng = 0;
+    while (i < d.dropCount) {
+      dl[i] -= dt;
+      dv[i * 3 + 1] -= d.dg[i] * dt;
+      dp[i * 3] += dv[i * 3] * dt;
+      dp[i * 3 + 1] += dv[i * 3 + 1] * dt;
+      dp[i * 3 + 2] += dv[i * 3 + 2] * dt;
+      if (dl[i] <= 0 || dp[i * 3 + 1] < d.dy[i]) {
+        const last = --d.dropCount;
+        if (i !== last) {
+          for (let a = 0; a < 3; a++) { dp[i * 3 + a] = dp[last * 3 + a]; dv[i * 3 + a] = dv[last * 3 + a]; d.dc[i * 3 + a] = d.dc[last * 3 + a]; }
+          dl[i] = dl[last]; d.dL[i] = d.dL[last]; d.ds[i] = d.ds[last]; d.dg[i] = d.dg[last]; d.dy[i] = d.dy[last];
+          d.dk[i] = d.dk[last];
+        }
+        continue;
+      }
+      const vx = dv[i * 3], vy = dv[i * 3 + 1], vz = dv[i * 3 + 2];
+      const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
+      const size = d.ds[i] * Math.min(1, dl[i] / (d.dL[i] * 0.4));
+      _p.set(dp[i * 3], dp[i * 3 + 1], dp[i * 3 + 2]);
+      if (speed > 1e-3) { _d.set(vx / speed, vy / speed, vz / speed); _q.setFromUnitVectors(Z_AXIS, _d); } else _q.identity();
+      _s.set(size, size, size * (1 + speed * F.dropStretch));
+      _m.compose(_p, _q, _s);
+      _c.setRGB(d.dc[i * 3], d.dc[i * 3 + 1], d.dc[i * 3 + 2]);
+      d.drops.setMatrixAt(np, _m); d.drops.setColorAt(np++, _c);   // [C132 QA V1] every drop: a coloured core
+      if (d.dk[i] > 0) {   // glowing fluid: + a bigger, weaker additive halo (colour x glow x haloShare)
+        _s.multiplyScalar(F.haloScale);
+        _m.compose(_p, _q, _s);
+        _c.multiplyScalar(d.dk[i] * F.haloShare);
+        d.dropsGlow.setMatrixAt(ng, _m); d.dropsGlow.setColorAt(ng++, _c);
+      }
+      i++;
+    }
+    d.drops.count = np;
+    d.dropsGlow.count = ng;
+    if (np) { d.drops.instanceMatrix.needsUpdate = true; d.drops.instanceColor.needsUpdate = true; }
+    if (ng) { d.dropsGlow.instanceMatrix.needsUpdate = true; d.dropsGlow.instanceColor.needsUpdate = true; }
+
+    const pa = d.poolAttr.array;
+    i = 0;
+    while (i < d.poolCount) {
+      d.qa[i] += dt;
+      if (d.qa[i] >= d.ql[i]) {
+        const last = --d.poolCount;
+        if (i !== last) {
+          for (let a = 0; a < 3; a++) { d.qp[i * 3 + a] = d.qp[last * 3 + a]; d.qc[i * 3 + a] = d.qc[last * 3 + a]; }
+          d.qr[i] = d.qr[last]; d.qa[i] = d.qa[last]; d.qg[i] = d.qg[last]; d.ql[i] = d.ql[last]; d.qs[i] = d.qs[last];
+        }
+        continue;
+      }
+      const g = Math.min(1, d.qa[i] / d.qg[i]);
+      const r = d.qr[i] * (1 - (1 - g) * (1 - g));   // fast at first, slowing (it spreads)
+      _m.makeScale(r, 1, r);
+      _m.setPosition(d.qp[i * 3], d.qp[i * 3 + 1], d.qp[i * 3 + 2]);
+      d.pools.setMatrixAt(i, _m);
+      d.pools.setColorAt(i, _c.setRGB(d.qc[i * 3], d.qc[i * 3 + 1], d.qc[i * 3 + 2]));
+      pa[i * 2] = Math.min(1, (d.ql[i] - d.qa[i]) / F.poolFadeSeconds);
+      pa[i * 2 + 1] = d.qs[i];
+      i++;
+    }
+    d.pools.count = d.poolCount;
+    if (d.poolCount) { d.pools.instanceMatrix.needsUpdate = true; d.pools.instanceColor.needsUpdate = true; d.poolAttr.needsUpdate = true; }
   }
 
   /**
@@ -446,11 +784,16 @@ export class EffectsView {
     this.beamSparkAcc = 0;
     this.rayCount = 0; this.rayPlayer.count = 0; this.rayEnemy.count = 0;   // [C85 fix]
     this.empCount = 0; this.empMesh.count = 0;
+    if (this.spent) { this.spent.count = 0; this.spent.mesh.count = 0; }   // [C123]
     const d = this.defense;
     if (d) {
       d.acid.count = 0; d.plasma.count = 0;
       d.splatCount = 0; d.splat.count = 0;
       d.smokeCount = 0; d.smoke.count = 0;
+      if (d.fluidCfg) {   // [C132]
+        d.dropCount = 0; d.drops.count = 0; d.dropsGlow.count = 0;
+        d.poolCount = 0; d.pools.count = 0;
+      }
     }
   }
 
@@ -461,6 +804,8 @@ export class EffectsView {
     this.updateSparks(dt);
     this.updateAux(dt);   // [C85 fix]
     if (this.defense) this.updateDefense(dt);
+    if (this.defense?.fluidCfg) this.updateFluid(dt);   // [C132]
+    if (this.spent) this.updateSpent(dt);   // [C123]
     this.weaponFx.end();       // [C88] GLB items, flames, held beam flashes, clip pool
   }
 
@@ -552,6 +897,10 @@ export class EffectsView {
           const o = (lateral < 0 ? this.leftMount : this.rightMount) * 3;
           x += off[o] * f; y += off[o + 1] * f; z += off[o + 2] * f;
         }
+      } else if (this.muzzleSrc && !missile && p.owner >= 0 && p.owner !== meIndex) {
+        // [C121] another mech's shot: from its animated barrel (view only; the sim path is unchanged)
+        const f = 1 - Math.hypot(x - p.sx, z - p.sz) / this.otherConvergeM;
+        if (f > 0 && this.otherMuzzleOffset(p, x, y, z, f)) { x += _mz.x; y += _mz.y; z += _mz.z; }
       }
       if (this.weaponFx.projectile(p, x, y, z, _d.x, _d.y, _d.z, speed)) continue;   // [C88] GLB model (or flame: hidden)
       _p.set(x - _d.x * len * 0.5, y - _d.y * len * 0.5, z - _d.z * len * 0.5);
@@ -623,6 +972,12 @@ export class EffectsView {
     for (const m of [this.rayPlayer, this.rayEnemy, this.empMesh]) m.dispose();
     this.empGeo.dispose();
     this.empMat.dispose();
+    if (this.spent) {   // [C123] (shares sparkGeo, disposed below)
+      this.scene.remove(this.spent.mesh);
+      this.spent.mesh.dispose();
+      this.spent.mat.dispose();
+      this.spent = null;
+    }
     for (const m of [this.missilePlayerMat, this.missileEnemyMat, this.laserPlayerMat, this.laserEnemyMat]) m.dispose();
     this.tracerGeo.dispose();
     this.sparkGeo.dispose();
@@ -636,6 +991,13 @@ export class EffectsView {
       for (const m of [d.acidMat, d.plasmaMat, d.splatMat, d.smokeMat]) m.dispose();
       d.blobGeo.dispose();
       d.smokeGeo.dispose();
+      if (d.fluidCfg) {   // [C132]
+        this.scene.remove(d.drops, d.dropsGlow, d.pools);
+        for (const m of [d.drops, d.dropsGlow, d.pools]) m.dispose();
+        for (const m of [d.dropMat, d.dropGlowMat, d.poolMat]) m.dispose();
+        d.dropGeo.dispose();
+        d.poolGeo.dispose();
+      }
       this.defense = null;
     }
   }

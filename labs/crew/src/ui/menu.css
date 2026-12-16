@@ -513,13 +513,19 @@ body:has(#menu[hidden]) .fullscreen-offer { display: none; }
 }
 
 /* ---- [C11] pause card and Settings over the paused arena (src/game/PauseOverlay.js, src/game/PauseSettings.js) ---- */
-.smc-dialog-fit { max-height: 100%; overflow-y: auto; box-sizing: border-box; }   /* the pause card scrolls inside a short landscape screen */
+/* the body of the pause card scrolls inside a short landscape screen ([C137] the frame .p9.sym around it stays) */
+.smc-dialog-fit { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
 .smc-settings-layer {
   position: absolute; inset: 0; display: none; align-items: center; justify-content: center; box-sizing: border-box; padding: 6px;
   background: rgba(6, 8, 11, 0.88); color: var(--menu-text); font-family: var(--menu-font); touch-action: pan-y;
 }
 .smc-settings-layer.smc-on { display: flex; }
 .smc-settings-layer [hidden] { display: none !important; }   /* the arena is not inside #menu, which owns this rule for the menu */
+/* [C137] the frame = the menu's Settings frame (#menu[data-screen="settings"] .menu-frame, 880 px); the card inside is plain
+   content (no second border / plate / rivets, like #menu .menu-frame .menu-card) and scrolls, the frame art stays */
+.smc-settings-frame { display: flex; flex-direction: column; width: min(880px, 100%); max-height: 100%; box-sizing: border-box; }
+.menu-card.smc-settings-card { flex: 1 1 auto; min-height: 0; max-width: none; width: 100%; padding: 0; border: 0; background: none; box-shadow: none; }
+.menu-card.smc-settings-card::before, .menu-card.smc-settings-card::after { content: none; }
 .smc-settings-card { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
 /* Back / Save stay in reach at the bottom while the panel scrolls (nothing hides under the thumbs of a phone) */
 .smc-settings-card .menu-actions {
@@ -901,3 +907,37 @@ button.pt-face-btn:focus-visible { outline: none; }
   .cmp-choice-who .pt-face { --pt-w: 80px !important; --pt-h: 100px !important; }
   .cmp-choice h2 { font-size: 18px; }
 }
+
+/* ---- [C137] the RTS look for the dialogs and screens Crew added (user 2026-12-15: "the same style as in the RTS").
+   Own copies of RTS rules (../steel-mans src/ui/menu.css, match.css; RTS file + selector named at each rule); the pause /
+   round-over card is in src/view/arenaStyles.js, the respawn tiles in src/ui/RespawnScreen.js. ---- */
+/* a dialog title (Steelfront vote, ...) = the card title of the menu (.menu-card h2) */
+.confirm-dialog h2 { margin: 0 0 12px; font-size: 18px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--menu-accent);
+  text-shadow: 0 0 6px rgba(47, 212, 207, 0.35); }
+.confirm-dialog p { overflow-wrap: anywhere; }
+/* [C128] Steelfront faction vote (src/ui/SteelfrontVoteDialog.js): card width, rows of the team / result, the faction buttons */
+.confirm-dialog.sf-vote-card { width: 100%; max-width: min(560px, calc(100vw - 24px)); }
+/* a short screen (800x360) scrolls the backdrop, not the card: the frame art (.p9::before) stays around the whole card
+   (margin: auto = centred while it fits, top edge reachable when it does not) */
+.confirm-backdrop.sf-vote { overflow-y: auto; overscroll-behavior: contain; padding: 8px; box-sizing: border-box; }
+.confirm-dialog.sf-vote-card { margin: auto; max-height: none; overflow: visible; flex: 0 0 auto; }
+.sf-vote-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.sf-vote-row { display: flex; justify-content: space-between; gap: 12px; padding: 2px 4px; border-bottom: 1px solid var(--menu-border-soft); }
+.sf-vote-card .menu-actions.sf-vote-choices { flex-wrap: wrap; justify-content: flex-start; margin-top: 8px; }
+.sf-vote-choices .menu-btn { flex: 1 1 120px; min-width: 0; text-align: center; padding-left: 16px; padding-right: 28px; }
+.sf-vote-card .menu-actions > .menu-btn { min-width: 120px; }
+@media (max-height: 649px) { /* = UI_SCALE tiny (phone in landscape): one compact screen */
+  .confirm-dialog h2 { margin-bottom: 6px; font-size: 16px; }
+  .sf-vote-list { gap: 2px; margin: 6px 0; }
+  .sf-vote-card p { margin: 4px 0; }
+}
+/* [C136] mech paint swatches (src/ui/CosmeticsScreen.js) = RTS menu.css .swatch / .swatch.on; at least the touch target */
+.cs-swatch { position: relative; min-width: var(--ui-hit-target); min-height: var(--ui-hit-target); padding: 0; border-radius: 0; cursor: pointer;
+  border: 2px solid transparent; background: var(--c); box-shadow: inset 0 0 0 1px var(--menu-outline); box-sizing: border-box; }
+.cs-swatch:hover { border-color: var(--menu-border-hover); }
+.cs-swatch:focus-visible { outline: 1px solid var(--menu-accent); outline-offset: 2px; }
+.cs-swatch.on { border-color: var(--menu-text-bright); box-shadow: inset 0 0 0 1px var(--menu-outline), var(--menu-neon-glow); }
+/* [C135] Practice screen hint (MainMenu #practiceHtml) = the intro lines of other screens */
+.practice-hint { margin: -4px 0 10px; font-size: 13px; color: var(--menu-muted); }
+/* [C7d] network link notice over the arena (src/ui/NetScreen.js): RTS #match-pause card (.p9.sym), its button = the menu's */
+.net-link-notice .menu-btn { min-width: 0; margin-top: 4px; text-align: center; }

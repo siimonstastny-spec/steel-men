@@ -89,7 +89,7 @@ const wreck = (sim, v) => damageVehicle(sim, v, 0, 1e9, -1, 0, v.x, v.y + 1, v.z
 const eventsOf = (sim, type) => sim.events.list.slice(0, sim.events.count).filter((e) => e.type === type);
 
 /** A synthetic raid on the forefield plain (the Z2 ramp zone), one group of `type` */
-const raidScript = (type = 'hoverJet', o = {}) => ({
+const raidScript = (type = 'jetFighter', o = {}) => ({
   version: 1, id: 'ta', arena: 'forefield', player: o.player ?? { x: 60, z: 200, yawDeg: 0 },
   zones: { ramp: { x: 165, z: -95, r: 34 } },
   groups: [
@@ -109,7 +109,7 @@ const raidScript = (type = 'hoverJet', o = {}) => ({
 function expectedType(R, s, rtsId) {
   const mob = s.mobility ?? {};
   return {
-    body: rtsId.charAt(0).toUpperCase() + rtsId.slice(1),   // [C102] the body of the type's own GLB (<Id><Race>.glb)
+    body: rtsId,                                            // [C102] the body of the type's own GLB; [C133] body key = the type id
     scale: R.rtsScale,                                      // [C102] GLB 1:1 in RTS units (before: modelScale x rtsScale)
     hp: s.hp * R.hpScale,
     armor: { physical: s.armor?.physical ?? 0, energy: s.armor?.energy ?? 0 },
@@ -179,7 +179,7 @@ async function main() {
     rootUrl: new URL('../', import.meta.url).href, check, info });
   {
     // the probe carries OLD_FILE_PROBE, so checkViewModels does not count it as a view request
-    const old = await fetch(new URL(`../models/rts/aircraft/HoverJetX_Anim.glb?${OLD_FILE_PROBE}`, import.meta.url), { method: 'HEAD' });
+    const old = await fetch(new URL(`../models/rts/aircraft/JetFighterEarth.glb?${OLD_FILE_PROBE}`, import.meta.url), { method: 'HEAD' });
     check(!old.ok, 'the old models/rts/aircraft are gone (C102)');
     const used = new Set();
     for (const m of (await json('data/campaign/missions/index.json')).missions ?? []) {
@@ -189,11 +189,11 @@ async function main() {
     const unknown = [...used].filter((id) => !AC.types[id]);
     check(used.size > 0 && unknown.length === 0, `every aircraft type of the missions is a checked type (${[...used].join(', ')})`, unknown.join(', '));
     // every RTS aircraft has one GLB race: any faction draws (and flies with) that body
-    const bx = aircraftBody(AC.bodies, 'HoverJet', 'earth'), bz = aircraftBody(AC.bodies, 'HoverJet', 'venus');
-    check(bz === bx && bx.model === 'hoverJet' && bx.race === 'earth', 'HoverJet: race venus = the base body (hoverJet earth)', `${bx?.model} ${bx?.race}`);
-    const hj = campaignSim(raidScript('hoverJet', { faction: 'venus' }));
+    const bx = aircraftBody(AC.bodies, 'jetFighter', 'earth'), bz = aircraftBody(AC.bodies, 'jetFighter', 'venus');
+    check(bz === bx && bx.model === 'jetFighter' && bx.race === 'earth', 'jetFighter: race venus = the base body (jetFighter earth)', `${bx?.model} ${bx?.race}`);
+    const hj = campaignSim(raidScript('jetFighter', { faction: 'venus' }));
     const [v] = unitsOf(hj, 'air');
-    check(v?.def.model === 'hoverJet' && v.def.modelRace === 'earth', 'a venus hover jet draws hoverJet earth', `${v?.def.model} ${v?.def.modelRace}`);
+    check(v?.def.model === 'jetFighter' && v.def.modelRace === 'earth', 'a venus hover jet draws jetFighter earth', `${v?.def.model} ${v?.def.modelRace}`);
   }
 
   section('Plan (campaignPlan.js)');
@@ -202,7 +202,7 @@ async function main() {
     const vehicleOk = (id) => Object.hasOwn(data.balance.vehicles.types, id);
     const aircraftOk = (id) => Object.hasOwn(AC.types, id);
     const ctx = (script, effects = {}) => ({ mission: 'ta', script, effects });
-    const { plan, problems } = planCampaign(modeRules, ctx(raidScript('hoverJet', { count: 3 })), mechOk, vehicleOk, aircraftOk);
+    const { plan, problems } = planCampaign(modeRules, ctx(raidScript('jetFighter', { count: 3 })), mechOk, vehicleOk, aircraftOk);
     check(problems.length === 0, 'raid script plans without problems', problems.join('; '));
     const g = plan.groups.find((x) => x.id === 'air');
     check(g.vehicle && g.air && g.count === 3 && g.first === 0, 'aircraft group -> plan.vehicles from 0, air');
@@ -215,13 +215,13 @@ async function main() {
     check(bad.problems.some((p) => p.includes('unknown aircraft')), 'an unknown aircraft type is reported');
     const noZone = planCampaign(modeRules, ctx({ ...raidScript(), groups: [{ ...raidScript().groups[0], target: undefined }] }), mechOk, vehicleOk, aircraftOk);
     check(noZone.problems.some((p) => p.includes('target zone')), 'a raid without a target zone is reported');
-    const many = planCampaign({ ...modeRules, maxAircraft: 2 }, ctx(raidScript('hoverJet', { count: 3 })), mechOk, vehicleOk, aircraftOk);
+    const many = planCampaign({ ...modeRules, maxAircraft: 2 }, ctx(raidScript('jetFighter', { count: 3 })), mechOk, vehicleOk, aircraftOk);
     check(many.plan.vehicles.length <= 2, 'maxAircraft bounds the aircraft', `${many.plan.vehicles.length} planned`);
   }
 
   section('A raid: approach / run / egress / passes / leave');
   {
-    const sim = campaignSim(raidScript('hoverJet', { passes: 2 }));
+    const sim = campaignSim(raidScript('jetFighter', { passes: 2 }));
     const [v] = unitsOf(sim, 'air');
     check(!!v && v.air && v.alive && !v.offstage, 'the jet is in the air at the start');
     const gy0 = 0;
@@ -248,7 +248,7 @@ async function main() {
 
   section('Hit in the air (raycast), flak proximity fuse');
   {
-    const sim = campaignSim(raidScript('hoverJet'));
+    const sim = campaignSim(raidScript('jetFighter'));
     const [v] = unitsOf(sim, 'air');
     stepFor(sim, 2);
     const hit = createHit();
@@ -271,7 +271,7 @@ async function main() {
 
   section('Bombs on the raid point, raid integrity');
   {
-    const sim = campaignSim(raidScript('heavyBomber', { passes: 1, hp: 100000 }));
+    const sim = campaignSim(raidScript('jetBomberHeavy', { passes: 1, hp: 100000 }));
     const [v] = unitsOf(sim, 'air');
     const impacts = [];
     const orig = sim.onProjectileHit.bind(sim);
@@ -293,7 +293,7 @@ async function main() {
 
   section('Shot down: fall, crash, shootDown objective');
   {
-    const sim = campaignSim(raidScript('hoverJet', { count: 2, shoot: 1 }));
+    const sim = campaignSim(raidScript('jetFighter', { count: 2, shoot: 1 }));
     const [v] = unitsOf(sim, 'air');
     stepFor(sim, 3);
     check(raidersAlive(sim) === 2, 'HUD raid count: 2 in the air');
@@ -317,10 +317,10 @@ async function main() {
 
   section('Determinism');
   {
-    const script = raidScript('hoverJet', { count: 3, groups: [
-      { id: 'bomb', side: 'enemies', kind: 'aircraft', aircraft: 'hoverBomber', faction: 'venus', count: 1, behavior: 'raid', target: 'ramp',
+    const script = raidScript('jetFighter', { count: 3, groups: [
+      { id: 'bomb', side: 'enemies', kind: 'aircraft', aircraft: 'jetStealthBomber', faction: 'venus', count: 1, behavior: 'raid', target: 'ramp',
         points: [{ x: 300, z: -95, yawDeg: 90 }] },
-      { id: 'tank', side: 'allies', kind: 'vehicle', vehicle: 'gunTank', count: 1, behavior: 'guard', points: [{ x: 200, z: -62, yawDeg: -90 }] }] });
+      { id: 'tank', side: 'allies', kind: 'vehicle', vehicle: 'tankCannon', count: 1, behavior: 'guard', points: [{ x: 200, z: -62, yawDeg: -90 }] }] });
     script.player = { x: 150, z: -58, yawDeg: 0 };
     const a = campaignSim(script, { brains: true, autoPlayer: true, seed: 5 });
     const b = campaignSim(script, { brains: true, autoPlayer: true, seed: 5 });

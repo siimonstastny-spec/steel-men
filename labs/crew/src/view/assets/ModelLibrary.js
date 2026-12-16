@@ -10,7 +10,7 @@
 // Loading never rejects: a missing / broken file is logged (console.warn) and the library answers null for it.
 //
 // [C62] V2 parts ("everything V2", data/models.json mechTypes.<id>.v2 -> data/models-v2.json): a mech is asked for by its
-// MODEL KEY (src/view/assets/mechModelKey.js): 'mars' = the Basic V2 Mars mech, 'mars|Armor.legs||GattlingGun.arm|' = the
+// MODEL KEY (src/view/assets/mechModelKey.js): 'mars' = the Basic V2 Mars mech, 'mars|Armor.legs||GunMini.arm|' = the
 // loadout's parts. Only what a match uses is loaded (lazy, per key):
 //   library.requestMech(key);          // starts loading once (cheap to call every frame until hasMech(key))
 //   library.hasMech(key) / createMech(key, colour) / getMechType(key)
@@ -213,7 +213,6 @@ export class ModelLibrary {
       };
       const type = new MechType(fileKey, sdef, roots, this);
       type.modelType = baseId;
-      type.boneMap = v2.bones ?? null;
       type.v2 = { faction: def.v2, files: { ...f }, parts: selParts, warnings };
       return type;
     });

@@ -38,6 +38,7 @@ import { monsterAimY, monsterGapY } from './monsterRef.js';
 import { WEAPON_KIND, TEAM } from './world.js';
 import { DEG_TO_RAD, lerp } from './math.js';
 import { Rng, seedFrom } from './Rng.js';   // [C85 fix] bot slot sets (prepareAuxWorld only, never per tick)
+import { capAuxRange } from './steelfrontWorld.js';   // [C123] Steelfront reduced ranges (preparation only)
 
 /** Slot index of a part section (mech.aux[k], def.aux[k], command ABILITY_FLAGS[k]) */
 export const AUX_SLOT = Object.freeze({ TORSO: 0, LEGS: 1 });
@@ -93,12 +94,15 @@ function prepareRules(A) {
  * A slot weapon from a balance weapon entry with an `aux` record (catalog.js deriveAuxWeapon, Crew units). null when
  * the entry is no slot weapon.
  */
-function prepareAuxWeapon(id, raw, slot, R) {
+function prepareAuxWeapon(id, raw, slot, R, ranges = null) {
   const a = raw?.aux;
   if (!a || typeof a !== 'object') return null;
   const behavior = KIND_OF_NAME[a.behavior] ?? AUX_KIND.SHOT;
   const speed = pos(raw.projectileSpeed, 0);
-  const range = pos(raw.range, 0);
+  // [C123] Steelfront: the mode's reduced range per behaviour (world.steelfront.ranges; null elsewhere = unchanged). The
+  // life below follows it: a shot ends (falls without damage) at the cap, a shell / ray never reaches past it
+  const behaviorName = KIND_OF_NAME[a.behavior] !== undefined ? a.behavior : 'shot';
+  const range = capAuxRange(pos(raw.range, 0), behaviorName, ranges);
   const ammo = R.weapons[a.rtsId]?.ammo;
   return {
     id,
@@ -113,6 +117,8 @@ function prepareAuxWeapon(id, raw, slot, R) {
     burst: Math.max(1, Math.round(num(a.burst, 1))),
     cooldown: num(a.cooldown, 0),
     range,
+    // [C123] Steelfront: the behaviour's range cap (Infinity = none / other modes); only capped ones set the tower range
+    sfCap: ranges && ranges.aux?.[behaviorName] > 0 ? ranges.aux[behaviorName] : Infinity,
     minRange: Math.min(num(a.minRange, 0), range),
     speed,
     life: speed > 0 ? range / speed : 0,
@@ -147,7 +153,7 @@ export function prepareAuxWorld(world, balance, seed = 0, bots = true) {
   const weaponOf = (id, slot) => {
     if (!R || typeof id !== 'string') return null;
     const key = `${slot}:${id}`;
-    if (!cache.has(key)) cache.set(key, prepareAuxWeapon(id, balance.weapons?.[id], slot, R));
+    if (!cache.has(key)) cache.set(key, prepareAuxWeapon(id, balance.weapons?.[id], slot, R, world.steelfront?.ranges ?? null));
     return cache.get(key);
   };
   const auxOf = (list) => {

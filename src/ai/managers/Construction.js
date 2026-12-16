@@ -632,7 +632,7 @@ export class ConstructionManager {
 
   /**
    * v4: the game refused a placement. Counted (status().refused) and logged once per building + reason within
-   * AI.econ.refusalNoteSeconds – before v4 a refused vehicle factory only showed as "build vehicleFactory" again.
+   * AI.econ.refusalNoteSeconds – before v4 a refused vehicle factory only showed as "build factoryVehicle" again.
    */
   #refused(job, error) {
     this.refusedCount = (this.refusedCount ?? 0) + 1;

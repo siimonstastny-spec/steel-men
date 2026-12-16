@@ -11,7 +11,7 @@
 // Shadows: only the sun, only buildings and ground (GRAPHICS.map.shadows + advanced.shadows), drawn ONCE into the
 // shadow map after the build (renderer.shadowMap.autoUpdate = false while the map lives): nothing that casts moves.
 import * as THREE from 'three';
-import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_ROCKS, MAP_SETTINGS, MAP_SKY, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
+import { MAP_GROUND, MAP_PATHS, MAP_PLANETS, MAP_ROCKS, MAP_SETTINGS, MAP_SIDES, MAP_SKY, MAP_TEST, MAP_WORLD, MODEL_ROOT_URL } from '../../config.js';
 import { getRenderSettings, mapGraphics, mapShadowsOn, onGraphicsChange } from '../../core/Graphics.js';
 import { MapGround } from '../MapGround.js';
 import { MapSky } from '../MapSky.js';
@@ -20,6 +20,7 @@ import { MapAtlasMaterials } from './MapAtlasMaterials.js';
 import { MapPieceWorld, edgePlacements, piecesToLoad } from './MapPieceWorld.js';
 import { MapRocks } from './MapRocks.js';
 import { checkObstacles, resolveMapEnvironment, validateMapCultures } from './mapLayout.js';
+import { resolveMapSides } from './mapSides.js';   // [C129] faction sides
 
 const _corner = new THREE.Vector3();
 
@@ -40,9 +41,13 @@ export async function loadMapData(arenaId, rootUrl = MODEL_ROOT_URL) {
   return { arena, catalog };
 }
 
-/** Planet / district rule and obstacles-vs-pieces check of a big map; errors (empty = ok) */
+/**
+ * Planet / district rule and obstacles-vs-pieces check of a big map; errors (empty = ok). [C129] A map with faction
+ * sides has no districts: its cultures follow the factions (resolveMapSides reports its own errors; dev/map-test.html
+ * checks every faction pair with validateMapSides).
+ */
 export function checkMapData({ arena, catalog }) {
-  return [...validateMapCultures(arena, catalog, MAP_PLANETS), ...checkObstacles(arena, catalog, MAP_TEST.obstacleTolerance),
+  return [...(arena.sides ? [] : validateMapCultures(arena, catalog, MAP_PLANETS)), ...checkObstacles(arena, catalog, MAP_TEST.obstacleTolerance),
     ...resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena).errors];   // [C52] unknown setting
 }
 
@@ -56,8 +61,10 @@ export class MapWorld {
    * @param {{ hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight }} opts.lights  the view's lights (retuned)
    * @param {() => void} [opts.onGround]       the ground is in the scene (hide the old ground)
    * @param {(info: { edge: boolean, stats: object }) => void} [opts.onPieces]  the buildings are in the scene
+   * @param {{ factions: (string|null)[] | null, team: number } | null} [opts.sides]  [C129] a map with faction sides:
+   *   the factions of team 0 / 1 (null = the arena's defaults) and the local player's team (sky / light)
    */
-  constructor({ scene, renderer, data, library, lights, onGround = null, onPieces = null }) {
+  constructor({ scene, renderer, data, library, lights, onGround = null, onPieces = null, sides = null }) {
     this.disposed = false;
     this.scene = scene;
     this.renderer = renderer;
@@ -66,7 +73,8 @@ export class MapWorld {
     this.pieces = null;
     this.shadowKey = '';
     this.savedShadowMap = null;
-    const { arena, catalog } = data;
+    let { arena } = data;
+    const { catalog } = data;
     this.half = arena.size / 2;
     // [C53] underground (arena `ceiling`): no sun, so no sun shadows whatever the graphics settings say
     this.underground = Number.isFinite(arena.ceiling) && arena.ceiling > 0;
@@ -77,7 +85,21 @@ export class MapWorld {
     const shelled = this.underground || !!arena.grid;
     for (const e of checkMapData(data)) console.error(`[map] ${e}`);
     // [C52] look of the planet, overridden by the arena's optional setting (MAP_SETTINGS, e.g. the asteroid)
-    const planet = resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena);
+    let planet;
+    this.sides = null;
+    if (arena.sides) {
+      // [C129] each half of the map in the cultures of its team's faction: the slots get models, the ground both
+      // palettes, sky / light the player's team's planet. The collision (arena.obstacles) is the same for every faction.
+      const r = resolveMapSides({ arena, catalog, planets: MAP_PLANETS, settings: MAP_SETTINGS,
+        factions: sides?.factions ?? null, team: sides?.team ?? 0, cfg: MAP_SIDES });
+      for (const e of r.errors) console.error(`[map] ${e}`);
+      for (const w of r.warnings) console.warn(`[map] ${w}`);
+      arena = r.arena;
+      planet = r.env;
+      this.sides = r.sides;   // { factions, planets, cultures } (debugging: window.steelMenCrew.arena.view.mapWorld.sides)
+    } else {
+      planet = resolveMapEnvironment(MAP_PLANETS, MAP_SETTINGS, arena);
+    }
     this.#applyLook(scene, lights, planet.look);
 
     const graphics = mapGraphics();

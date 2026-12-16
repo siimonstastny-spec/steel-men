@@ -1,6 +1,6 @@
-// Steel Men – console preview of procedural units (roadmap U0): one model per style side by side (+X), optionally the
-// current GLB vehicle behind each (−Z), all animated by a requestAnimationFrame loop of their own (UI side, never the
-// simulation – performance.now is fine here). The demo drives the tracks / wheels / hover in place, sweeps the turret,
+// Steel Men – console preview of procedural units (roadmap U0): one model per style side by side (+X), all animated by a
+// requestAnimationFrame loop of their own (UI side, never the simulation – performance.now is fine here). [OL4-W1] the
+// old concept GLB vehicle behind each (option `original`) is gone. The demo drives the tracks / wheels / hover in place, sweeps the turret,
 // fires, cycles the status marker and (optional) deploy and cloak.
 //   const { spawnUnitPreview } = await import('./src/procedural/units/UnitPreview.js');
 //   const p = await spawnUnitPreview(steelMen.scene, { x: 0, y: 0, z: 0 });                     // light tank, all styles
@@ -8,11 +8,8 @@
 //   p.cloak = true; p.deploy = true; p.demo = false; p.models[0].fire(); p.stats(); p.dispose();
 // Also defines a small aircraft test model ('previewJet') that exercises the aircraft modules (fuselage, wings, fins,
 // 1–4 engines, nose weapon); it is only for checking the kit, not a game unit.
-import * as THREE from 'three';
 import { loadBuildingStyles, styleKeys } from '../BuildingStyle.js';
-import { loadModel } from '../../core/AssetLoader.js';
-import { applyTeamColor } from '../../core/TeamColor.js';
-import { loadStats, unitStats } from '../../data/Stats.js';
+import { loadStats } from '../../data/Stats.js';
 import { VEHICLE } from '../../config.js';
 import { createFrameGate } from '../../core/Graphics.js';
 import { UnitBuilder, ProcUnit, createUnitCache, registerProcUnit, createProceduralUnit, unitBatchStats } from './UnitKit.js';
@@ -24,10 +21,9 @@ const TAU = Math.PI * 2;
 /** Preview tuning (UI only) */
 export const UNIT_PREVIEW = {
   gap: 10,                 // world units between the styles (along +X)
-  originalGap: 9,          // the GLB vehicle stands this far behind (−Z)
   maxDelta: 0.1,           // s – frame delta clamp
   teamColor: '#3a5ccc',
-  statsScale: 0.8,         // stats.modelScale assumed for the preview scale (light tank ≈ gunTank)
+  statsScale: 0.8,         // stats.modelScale assumed for the preview scale (light tank ≈ tankCannon)
   demo: {
     speed: 14, turn: 0.6, period: 6,          // in-place driving: speed / turn amplitude, s period
     turretSpeed: 0.7, turretArc: 0.6,         // rad/s phase speed, share of π
@@ -83,58 +79,22 @@ registerProcUnit('previewJet', (race, teamColor) => new PreviewJetUnit({ race, t
 
 // ---------------------------------------------------------------- preview
 
-// The current GLB vehicle of a race behind the procedural one (sized as Vehicle.load does); null when missing
-async function loadOriginal(scene, glbId, race, teamColor, at) {
-  try {
-    const stats = unitStats('vehicles', glbId, race);
-    const obj = await loadModel(stats.model);
-    obj.scale.setScalar(VEHICLE.modelScale * (stats.modelScale ?? 1));
-    obj.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(obj);
-    const centre = box.getCenter(new THREE.Vector3());
-    const holder = new THREE.Group();
-    obj.position.set(-centre.x, -box.min.y, -centre.z);
-    holder.add(obj);
-    holder.position.copy(at);
-    obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    applyTeamColor(obj, teamColor);
-    scene.add(holder);
-    return holder;
-  } catch (err) {
-    console.warn(`[UnitPreview] no GLB ${glbId} for ${race}:`, err.message);
-    return null;
-  }
-}
-
-// Removes a GLB holder and disposes the materials applyTeamColor cloned for it (userData.unique); geometries belong to
-// the AssetLoader cache
-function disposeOriginal(holder) {
-  if (!holder) return;
-  holder.removeFromParent();
-  holder.traverse((o) => {
-    if (!o.isMesh) return;
-    const mats = Array.isArray(o.material) ? o.material : [o.material];
-    for (const mat of mats) if (mat?.userData?.unique) mat.dispose();
-  });
-}
-
 /**
  * Spawns one procedural unit per style (default: every style of data/buildingStyles.json) in a row along +X.
  * @param {THREE.Object3D} scene
  * @param {{x:number, y?:number, z:number}} position
  * @param {object} [o] { id = 'mediumTank', races, teamColor, opts (model options, e.g. { chassis: 'wheels', weapon:
- *   'lightning' }), demo = true, batching = false (far LOD instancing, needs a scene), original (GLB vehicle id to show
- *   behind, e.g. 'gunTank'), scale }
- * @returns handle { models, originals, demo, cloak, deploy, stats(), batchStats(), dispose() }
+ *   'lightning' }), demo = true, batching = false (far LOD instancing, needs a scene), scale }
+ * @returns handle { models, demo, cloak, deploy, stats(), batchStats(), dispose() }
  */
 export async function spawnUnitPreview(scene, position = { x: 0, y: 0, z: 0 }, {
-  id = 'mediumTank', races, teamColor = UNIT_PREVIEW.teamColor, opts = {}, demo = true, batching = false, original = null, scale,
+  id = 'mediumTank', races, teamColor = UNIT_PREVIEW.teamColor, opts = {}, demo = true, batching = false, scale,
 } = {}) {
   await Promise.all([loadStats(), loadBuildingStyles()]);
   const keys = races ?? styleKeys();
   const s = scale ?? VEHICLE.modelScale * UNIT_PREVIEW.statsScale;
   const handle = {
-    models: [], originals: [], demo, cloak: false, deploy: false, time: 0, disposed: false,
+    models: [], demo, cloak: false, deploy: false, time: 0, disposed: false,
     stats: () => handle.models.map((m) => ({ race: m.race, ...m.stats(), dims: m.dims, sockets: m.socketNames })),
     batchStats: () => unitBatchStats(scene),
     dispose: null,
@@ -149,15 +109,8 @@ export async function spawnUnitPreview(scene, position = { x: 0, y: 0, z: 0 }, {
       if (batching) m.enableBatching();
       handle.models.push(m);
     });
-    if (original) {
-      for (const m of handle.models) {
-        const at = new THREE.Vector3(m.position.x, m.position.y, m.position.z - UNIT_PREVIEW.originalGap);
-        handle.originals.push(await loadOriginal(scene, original, m.race, teamColor, at));
-      }
-    }
   } catch (err) {
     for (const m of handle.models) m.dispose();
-    for (const o of handle.originals) disposeOriginal(o);
     throw err;
   }
 
@@ -200,9 +153,7 @@ export async function spawnUnitPreview(scene, position = { x: 0, y: 0, z: 0 }, {
     handle.disposed = true;
     cancelAnimationFrame(raf);
     for (const m of handle.models) m.dispose();
-    for (const o of handle.originals) disposeOriginal(o);
     handle.models.length = 0;
-    handle.originals.length = 0;
   };
   return handle;
 }

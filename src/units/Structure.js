@@ -4,16 +4,10 @@
 // (more builders = faster with diminishing returns, races[*].construction.continuesWithoutBuilder = goes on alone).
 // Finished buildings give population (supplyProvided), income (Economy) and produce (stats.produces, BuildMenu).
 import * as THREE from 'three';
-import { loadModel, loadGltf } from '../core/AssetLoader.js';
 import { loadStats, getStats, unitStats, applyArmor } from '../data/Stats.js';
 import { getRenderClock } from '../core/Graphics.js';
 import { TEAMS, RINGS, STRUCTURE, VFX, PATHFINDING, SPAWN_SPOT, GENERATOR_BLAST } from '../config.js';
 import { structureBlast } from '../game/Combat.js';
-
-// Scratch objects for sun-tracking buildings (Structure.#trackSun)
-const _sunAxis = new THREE.Vector3(0, 1, 0);
-const _sunYaw = new THREE.Quaternion();
-const _sunQ = new THREE.Quaternion();
 import { isLocal } from '../core/LocalPlayer.js';
 import { applyTeamColor } from '../core/TeamColor.js';
 import { structureBuildRate, markConstructionStarted } from '../game/Construction.js';
@@ -57,7 +51,8 @@ const sideways = (yaw) => {
 /** Model scale of a building: STRUCTURE.modelScale × its own stats.modelScale (data, default 1) */
 export const structureScale = (stats) => STRUCTURE.modelScale * (stats.modelScale ?? 1);
 
-// Race whose model a building shows (same rule as Stats.resolveUnit; W → X) – picks the simBody.byRace entry
+// Race whose simBody.byRace entry a building uses: its own, else the race's modelRace (mercury → earth); a `races` list in
+// the data (none today, [OL4-W1]) would restrict it to the listed races
 function modelRaceOf(stats, race) {
   const own = getStats().races?.[race]?.modelRace;
   const list = stats.races;
@@ -79,9 +74,8 @@ export function structureSimBody(stats, race) {
 }
 
 /**
- * Footprint of a structure at yaw 0: { halfX, halfZ, bodyHeight, offsetX, offsetZ }. Sizes come from stats simBody
- * (simulation – never from the shown model); offset = GLB model box centre, visual only (centres the GLB model on the
- * building origin). Loads the GLB once (cached by AssetLoader); without simBody the GLB box gives the sizes too.
+ * Footprint of a structure at yaw 0: { halfX, halfZ, bodyHeight }. Sizes come from stats simBody (simulation – never
+ * from the shown model). [OL4-W1] simBody is required: the old concept GLB it used to be measured from is gone.
  */
 export async function modelFootprint(id, race) {
   const cached = footprintCache.get(footprintKey(id, race));
@@ -89,42 +83,11 @@ export async function modelFootprint(id, race) {
   await loadStats();
   const stats = unitStats('structures', id, race);
   const body = structureSimBody(stats, race);
-  // [models-cleanup] with a simBody the old concept GLB (stats.model) is not read at all: sizes come from data. The
-  // offset only centres that GLB when it is drawn (fallback with own models off): glbCentreOffset() measures it there.
-  const fp = body
-    ? { halfX: body.halfX + STRUCTURE.footprintPadding, halfZ: body.halfZ + STRUCTURE.footprintPadding,
-      bodyHeight: body.bodyHeight, offsetX: null, offsetZ: null }
-    : await glbFootprint(id, stats);
+  if (!body) throw new Error(`[Structure] ${id}: no stats.simBody (required for the footprint)`);
+  const fp = { halfX: body.halfX + STRUCTURE.footprintPadding, halfZ: body.halfZ + STRUCTURE.footprintPadding,
+    bodyHeight: body.bodyHeight };
   footprintCache.set(footprintKey(id, race), fp);
   return fp;
-}
-
-/** Fallback footprint measured from the concept GLB (stats.model) of a building without simBody */
-async function glbFootprint(id, stats) {
-  const gltf = await loadGltf(stats.model);
-  const box = new THREE.Box3().setFromObject(gltf.scene);
-  const s = structureScale(stats);
-  const size = box.getSize(new THREE.Vector3()).multiplyScalar(s);
-  const centre = box.getCenter(new THREE.Vector3()).multiplyScalar(s);
-  console.warn(`[Structure] ${id}: no stats.simBody – footprint measured from the GLB model`);
-  return {
-    halfX: size.x / 2 + STRUCTURE.footprintPadding,
-    halfZ: size.z / 2 + STRUCTURE.footprintPadding,
-    bodyHeight: box.max.y * s, // top of the model (part of it may be sunk into the ground)
-    offsetX: centre.x, offsetZ: centre.z,
-  };
-}
-
-/**
- * Places a concept GLB (stats.model, drawn only with own models off) so its box centre sits on the building origin.
- * Uses the footprint offset when known, else measures the model's own box (scale already applied). Load / preview time only.
- */
-export function placeConceptGlb(model, fp) {
-  if (fp.offsetX !== null) { model.position.set(-fp.offsetX, 0, -fp.offsetZ); return; }
-  model.position.set(0, 0, 0);
-  model.updateMatrixWorld(true);
-  const centre = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3());
-  model.position.set(-centre.x, 0, -centre.z);
 }
 
 // Footprints once computed. The simulation (build commands) reads them synchronously via cachedFootprint(), so every
@@ -167,8 +130,7 @@ export class Structure extends THREE.Group {
     this.removed = false;
     this.speed = 0;
     this.model = null;
-    this.procModel = null;      // procedural model (src/procedural/registry.js; off with window.steelMen.procedural = false), visual only
-    this.mixer = null;
+    this.procModel = null;      // shown model: approved GLB (GlbStructureModel) or procedural (src/procedural/registry.js), visual only
     this.builders = new Set();  // vehicles that built it during the last frame (HUD, rate)
     this._working = new Set();
     this.constructionStarted = false; // a builder has already worked on it (Construction.markConstructionStarted)
@@ -211,18 +173,16 @@ export class Structure extends THREE.Group {
     await loadStats();
     const fp = await modelFootprint(this.unitId, this.race);
     this.setup(fp);
-    // Procedural model instead of the GLB when the id has one (PROC_BUILDINGS, docs/notes/proc-style-kit.md);
-    // footprint and simulation body stay from stats simBody (A1-6)
-    // [glb-deploy] approved GLB (blender/buildings/final, footprint-matched scale) first – same API as a procedural model
+    // [glb-deploy] approved GLB (blender/buildings/final, footprint-matched scale) first, else the procedural model
+    // (PROC_BUILDINGS, docs/notes/proc-style-kit.md) – same API; footprint and simulation body stay from stats simBody (A1-6).
+    // [OL4-W1] there is no third fallback any more (the old concept GLBs are gone)
     const glb = await createGlbStructure(this.unitId, this.stats, this.race, TEAMS[this.team].color);
-    const proc = !!glb || useProceduralModel(this.unitId);
-    if (proc && !glb) await loadBuildingStyles();
-    const model = glb ?? (proc
-      ? createProceduralStructure(this.unitId, this.race, TEAMS[this.team].color)
-      : await loadModel(this.stats.model));
-    this.procModel = proc ? model : null;
+    if (!glb && !useProceduralModel(this.unitId)) throw new Error(`[Structure] ${this.unitId}: no model (GLB or procedural)`);
+    if (!glb) await loadBuildingStyles();
+    const model = glb ?? createProceduralStructure(this.unitId, this.race, TEAMS[this.team].color);
+    this.procModel = model;
     try {
-      this.#attachModel(model, fp, proc ? null : (await loadGltf(this.stats.model)).animations[STRUCTURE.animClipIndex]);
+      this.#attachModel(model);
     } catch (err) {
       this.#dropProcModel();
       throw err;
@@ -237,15 +197,14 @@ export class Structure extends THREE.Group {
     this.procModel = null;
   }
 
-  #attachModel(model, fp, clip) {
-    model.scale.setScalar(this.procModel?.isGlbModel ? this.procModel.glbScale : structureScale(this.stats)); // [glb-deploy]
-    // GLB: centre the model box on the origin. Procedural models are built around the footprint origin already,
-    // unless they declare `glbCentre` (built in GLB coordinates, e.g. the aircraft hangar): centre that point instead.
-    const c = this.procModel?.glbCentre;
-    if (this.procModel) model.position.set(c ? -c.x * model.scale.x : 0, 0, c ? -c.z * model.scale.x : 0);
-    else placeConceptGlb(model, fp);
+  #attachModel(model) {
+    model.scale.setScalar(model.isGlbModel ? model.glbScale : structureScale(this.stats)); // [glb-deploy]
+    // Models are built around the footprint origin, unless they declare `glbCentre` (built in GLB coordinates, e.g. the
+    // aircraft hangar): centre that point instead.
+    const c = model.glbCentre;
+    model.position.set(c ? -c.x * model.scale.x : 0, 0, c ? -c.z * model.scale.x : 0);
     // ([glb-deploy] QA #3) a GLB sets its own shadows: no cast for glow / LOD2, no receive for glow
-    if (!this.procModel?.isGlbModel) model.traverse((o) => {
+    if (!model.isGlbModel) model.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.receiveShadow = true;
@@ -255,16 +214,10 @@ export class Structure extends THREE.Group {
     this.holder = new THREE.Group(); // scaled vertically while the building goes up
     this.holder.add(model);
     this.add(this.holder);
-    if (clip) {
-      this.mixer = new THREE.AnimationMixer(model);
-      this.idleAction = this.mixer.clipAction(clip);
-      this.idleAction.timeScale = this.stats.animSpeed ?? 1;
-    }
     this.#createOutline();
     this.refreshTeamColor();
     this.#refreshVisual();
     if (this.complete) {
-      this.idleAction?.play();
       this.procModel?.enableBatching();   // finished: static body goes to the instanced groups (BuildingBatcher)
     }
   }
@@ -325,7 +278,6 @@ export class Structure extends THREE.Group {
     this.progress = 1;
     this.builders = new Set();
     this.#refreshVisual();
-    this.idleAction?.play();
     this.procModel?.enableBatching();
   }
 
@@ -459,53 +411,13 @@ export class Structure extends THREE.Group {
     return out;
   }
 
-  /**
-   * Sun-tracking idle clip (solar panels): clip time comes from a shared real-time clock, not from this building's
-   * own playback, and is offset by the building yaw, so all panels face the same world direction. Visual only:
-   * nothing in the simulation or the state hash reads it.
-   */
-  #trackSun() {
-    const clip = this.idleAction.getClip();
-    if (!(clip.duration > 0)) return;
-    if (!this.sunNodes) this.sunNodes = this.#findSunNodes(clip);
-    // Same clip time on every panel…
-    this.idleAction.time = ((performance.now() / 1000) * STRUCTURE.sunTrackingSpeed) % clip.duration;
-    this.mixer.update(0);
-    // …and the building yaw taken out of each turning part: world = Ry(yaw)·P·q  →  q' = P⁻¹·Ry(−yaw)·P·q
-    _sunYaw.setFromAxisAngle(_sunAxis, -this.rotation.y);
-    for (const { node, rel, relInv } of this.sunNodes) {
-      _sunQ.copy(relInv).multiply(_sunYaw).multiply(rel);
-      node.quaternion.premultiply(_sunQ);
-    }
-  }
-
-  /** Parts whose rotation the idle clip animates, with their parent's rotation relative to this building */
-  #findSunNodes(clip) {
-    const nodes = [];
-    for (const track of clip.tracks) {
-      if (!track.name.endsWith('.quaternion')) continue;
-      const v = track.values;
-      if (v.every((x, i) => x === v[i % 4])) continue; // constant: not a turning part
-      const node = this.model.getObjectByName(track.name.slice(0, -'.quaternion'.length));
-      if (!node) continue;
-      const rel = new THREE.Quaternion();
-      for (let o = node.parent; o && o !== this; o = o.parent) rel.premultiply(o.quaternion);
-      nodes.push({ node, rel, relInv: rel.clone().invert() });
-    }
-    return nodes;
-  }
-
   update(dt) {
     if (this.dead) return;
     // [I1] Construction below never waits for the model (build commands add the building before it loads and
     // World.trackLoad holds the next tick until it is there); only the visuals need it
-    if (this.holder) {
-      if (this.stats?.sunTracking && this.idleAction) this.#trackSun();
-      else this.mixer?.update(dt);
-    }
     // Visual only (does not change state): crane / door / beacons while the building produces. tick() = batching
     // bookkeeping (fog of war, LOD) + update(); a far or hidden building is not animated.
-    // (sunClock: the shared real-time sun clock – visual only, same as #trackSun – for a procedural solar panel)
+    // (sunClock: the shared real-time sun clock – visual only – turns a solar panel; stats.sunTracking)
     this.procModel?.setPowered(this.powered);
     this.procModel?.setDamage(this.complete && this.maxHp > 0 ? this.hp / this.maxHp : 1);
     if (this.superweapon) this.procModel?.setCharge?.(this.superweapon.ratio, this.superweapon.state); // [A9-F3] B3 API

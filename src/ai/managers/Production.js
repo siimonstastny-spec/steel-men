@@ -5,7 +5,7 @@
 // resources Construction keeps for its next building (bb.reserved) are not spent on normal-priority items.
 import { AI, AID1, ARMS, AI_TECH } from '../../config.js';
 import { partStats, weaponDps, unitStats, applyArmor, crewStats, raceFactor, PRODUCTION_CATEGORY } from '../../data/Stats.js';
-import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, stockKey, armModel, catalogSlot } from '../../game/PartStock.js';
+import { MECH_SLOTS, PART_SLOTS, ARM_SLOTS, catalogSlot } from '../../game/PartStock.js';
 import { PRODUCES, REASON } from '../../game/Production.js';
 import { terrainClassOf } from '../../game/TerrainTypes.js';
 import { PRIORITY, weightedPick, affordsAbove, weaponDefsOf } from '../util.js';
@@ -650,14 +650,13 @@ export class ProductionManager {
   #planEnergy(plan, stock = null) {
     let energy = 0;
     for (const slot of MECH_SLOTS) {
-      const path = plan.loadout[slot];
-      if (!path) continue;
+      const key = plan.loadout[slot]; // [OL1-W2] part key = stock key
+      if (!key) continue;
       if (stock) {
-        const key = stockKey(path);
         const n = stock.get(key) ?? 0;
         if (n > 0) { stock.set(key, n - 1); continue; } // counted as made (the copy is used up per plan)
       }
-      energy += this.#stat(path, slot)?.cost?.energy ?? 0;
+      energy += this.#stat(key, slot)?.cost?.energy ?? 0;
     }
     return energy;
   }
@@ -705,16 +704,16 @@ export class ProductionManager {
     }
   }
 
-  /** Stock counts as a Map path -> count (copy) */
+  /** Stock counts as a Map part key -> count (copy) */
   #stockCopy() {
     const stock = this.prod.stock;
     const m = new Map();
-    for (const p of stock?.paths(this.team) ?? []) m.set(p, stock.count(this.team, p));
+    for (const p of stock?.keys(this.team) ?? []) m.set(p, stock.count(this.team, p));
     return m;
   }
 
-  /** Stock keys a plan needs (both arms of one type = the same key twice) */
-  static #pathsOf(plan) { return MECH_SLOTS.map((s) => stockKey(plan.loadout[s])).filter(Boolean); }
+  /** Part keys a plan needs (both arms of one type = the same key twice) */
+  static #pathsOf(plan) { return MECH_SLOTS.map((s) => plan.loadout[s]).filter(Boolean); }
 
   #assemble(bays) {
     const stock = this.#stockCopy();
@@ -768,7 +767,7 @@ export class ProductionManager {
     const need = new Map(); // stock key -> { count, slot } (slot = part slot of the factory: arms are 'arm')
     for (const plan of this.plans) {
       for (const slot of MECH_SLOTS) {
-        const path = stockKey(plan.loadout[slot]);
+        const path = plan.loadout[slot]; // [OL1-W2] part key
         if (!path) continue;
         const e = need.get(path) ?? { count: 0, slot: ARM_SLOTS.includes(slot) ? ARMS.slot : slot };
         e.count++;
@@ -778,7 +777,7 @@ export class ProductionManager {
     const queued = this.#items('part');
     const stock = this.prod.stock;
     for (const [path, { count, slot }] of need) {
-      const have = (stock?.count(this.team, path) ?? 0) + queued.filter((i) => i.path === path).length + this.#inflightCount(path);
+      const have = (stock?.count(this.team, path) ?? 0) + queued.filter((i) => i.key === path).length + this.#inflightCount(path);
       if (have >= count) continue;
       // [A10-tech] surplus: every part factory (difficulty.partFactoriesUsed limits it otherwise)
       // [FP1] the limit × the race's part build time factor (AiData.productionLines: more lines for slower production)
@@ -786,7 +785,7 @@ export class ProductionManager {
       this.partLines ??= productionLines(ai.diff.partFactoriesUsed ?? Infinity, '@parts', ai.race);
       const factory = this.#producers(PRODUCES.part, all ? Infinity : this.partLines)[0];
       if (!factory) { this.partsWhy = 'factories full'; return; }
-      if (!this.#try({ type: 'queuePart', producer: factory.eid, slot, path }, PRIORITY.normal, path)) {
+      if (!this.#try({ type: 'queuePart', producer: factory.eid, slot, key: path }, PRIORITY.normal, path)) {
         this.partsWhy = this.lastFail;
         // [A10-tech r2] energy tight only when energy itself is missing (before: also missing ore and the research
         // budget – plans were dropped 40–97× a game and loadouts fell back to ore-only Basic parts); then Economy
@@ -823,9 +822,9 @@ export class ProductionManager {
     // Best spare part of a slot (arms: from the shared stock, each pick uses one piece); returns the stock key
     const pick = (slot, score) => {
       const best = (this.prod.catalog?.[catalogSlot(slot)] ?? [])
-        .filter((e) => (spare.get(e.path) ?? 0) > 0)
-        .map((e) => ({ path: e.path, s: score(this.#stat(e.path, catalogSlot(slot))) }))
-        .sort((a, b) => b.s - a.s)[0]?.path ?? null;
+        .filter((e) => (spare.get(e.key) ?? 0) > 0)
+        .map((e) => ({ key: e.key, s: score(this.#stat(e.key, catalogSlot(slot))) }))
+        .sort((a, b) => b.s - a.s)[0]?.key ?? null;
       if (best) spare.set(best, spare.get(best) - 1);
       return best;
     };
@@ -836,12 +835,8 @@ export class ProductionManager {
     const first = pick(ARMS.slot, armScore);
     const second = pick(ARMS.slot, armScore);
     if (!first && !second) return null; // an unarmed robot is not worth a crew
-    const [leftKey, rightKey] = [first, second];
-    return { role: 'stock', loadout: {
-      legs, torso,
-      leftArm: leftKey ? armModel(leftKey, 'leftArm') : null,
-      rightArm: rightKey ? armModel(rightKey, 'rightArm') : null,
-    } };
+    // [OL1-W3] the best arm on the robot's right hand (slots = robot sides; the same physical hand as before)
+    return { role: 'stock', loadout: { legs, torso, leftArm: second, rightArm: first } }; // [OL1-W2] arm keys have no side
   }
 
   /**
@@ -914,36 +909,35 @@ export class ProductionManager {
     const opts = Object.fromEntries(PART_SLOTS.map((slot) => [slot, this.prod.partOptions(this.team, slot)]));
     let arm = null;
     for (const a of opts[ARMS.slot]) {
-      const st = this.#stat(a.path, ARMS.canonicalSlot);
+      const st = this.#stat(a.key, ARMS.canonicalSlot);
       const value = (2 * airDps(st) + dpsOf(st)) / cost(st);
-      if (airDps(st) > 0 && (!arm || value > arm.value)) arm = { path: a.path, value, air: airDps(st) };
+      if (airDps(st) > 0 && (!arm || value > arm.value)) arm = { key: a.key, value, air: airDps(st) };
     }
     let torso = null;
     for (const t of opts.torso) {
-      const st = this.#stat(t.path, 'torso');
+      const st = this.#stat(t.key, 'torso');
       const value = (st.hp + 10 * (2 * airDps(st) + dpsOf(st))) / cost(st);
-      if (!torso || value > torso.value) torso = { path: t.path, value, air: airDps(st), ground: dpsOf(st) };
+      if (!torso || value > torso.value) torso = { key: t.key, value, air: airDps(st), ground: dpsOf(st) };
     }
     let legs = null;
     for (const l of opts.legs) {
-      const st = this.#stat(l.path, 'legs');
+      const st = this.#stat(l.key, 'legs');
       const value = st.hp / cost(st);
-      if (!legs || value > legs.value) legs = { path: l.path, value };
+      if (!legs || value > legs.value) legs = { key: l.key, value };
     }
     if (!torso || !legs || ((arm?.air ?? 0) + torso.air) <= 0) return null;
     // no anti-air arm: the best ground arm keeps the robot useful against ground units (an armless one is no robot)
     if (!arm) {
       for (const a of opts[ARMS.slot]) {
-        const st = this.#stat(a.path, ARMS.canonicalSlot);
+        const st = this.#stat(a.key, ARMS.canonicalSlot);
         const value = dpsOf(st) / cost(st);
-        if (value > 0 && (!arm || value > arm.value)) arm = { path: a.path, value, air: 0 };
+        if (value > 0 && (!arm || value > arm.value)) arm = { key: a.key, value, air: 0 };
       }
     }
     this.ai.note('anti-air robot planned');
     return { role: ANTI_AIR_ROLE, loadout: {
-      legs: legs.path, torso: torso.path,
-      leftArm: arm ? armModel(arm.path, 'leftArm') : null,
-      rightArm: arm ? armModel(arm.path, 'rightArm') : null,
+      legs: legs.key, torso: torso.key,
+      leftArm: arm?.key ?? null, rightArm: arm?.key ?? null, // [OL1-W2] arm keys have no side
     } };
   }
 
@@ -967,23 +961,23 @@ export class ProductionManager {
     const counter = this.#counter();
     let role = weightedPick(counter.roles(phase.roles), ai.rng) ?? armies.fallbackRole;
     const opts = Object.fromEntries(PART_SLOTS.map((slot) => [slot, this.prod.partOptions(this.team, slot)]));
-    // Universal arms: one type goes on both sides (the model of each side is derived from the stock key)
+    // Universal arms: one type goes on both sides ([OL1-W2] the same part key on both slots)
     const arms = [];
     let shield = null; // [A16] best arm without weapons whose abilities armies.json values (photon deflector): goes on one side
     for (const arm of opts[ARMS.slot]) {
-      const st = this.#stat(arm.path, ARMS.canonicalSlot);
+      const st = this.#stat(arm.key, ARMS.canonicalSlot);
       const weapons = groundWeapons(st);
       if (!weapons.length) {
         const boost = abilityBoost(w, [st], NO_CLASSES, scale);
         const cost = (st.cost?.ore ?? 0) + w.energyWeight * (st.cost?.energy ?? 0);
         if (boost > 1 && (!shield || (boost - 1) / Math.max(1, cost) > shield.rate)) {
-          shield = { right: armModel(arm.path, 'rightArm'), part: this.#stat(armModel(arm.path, 'rightArm'), 'rightArm'), rate: (boost - 1) / Math.max(1, cost) };
+          shield = { left: arm.key, part: this.#stat(arm.key, 'leftArm'), rate: (boost - 1) / Math.max(1, cost) }; // [OL1-W3] robot's left
         }
         continue;
       }
-      const rs = this.#stat(armModel(arm.path, 'rightArm'), 'rightArm');
+      const rs = this.#stat(arm.key, 'rightArm');
       arms.push({
-        left: armModel(arm.path, 'leftArm'), right: armModel(arm.path, 'rightArm'), classes: weapons.map((x) => x.class),
+        left: arm.key, right: arm.key, classes: weapons.map((x) => x.class),
         // v2: damage after the seen enemy armour counts (counter.armor = 1 without counters)
         dps: weapons.reduce((s, x) => s + weaponDps(x) * counter.armor(x), 0) * 2, range: Math.max(...weapons.map((x) => x.range ?? 0)),
         parts: [st, rs],
@@ -1004,20 +998,21 @@ export class ProductionManager {
     if (!fitting.length) fitting = pickable;
     const partCost = (st) => (st.cost?.ore ?? 0) + w.energyWeight * (st.cost?.energy ?? 0);
     fitting = fitting.sort((a, b) => b.dps / Math.max(1, partCost(a.parts[0]) * 2) - a.dps / Math.max(1, partCost(b.parts[0]) * 2)).slice(0, TOP_ARMS);
-    // [A16] tank variant of every fitting arm: the weapon on the left side, the shield arm on the right (half the dps);
+    // [A16] tank variant of every fitting arm: the weapon on the robot's right arm, the shield arm on its left ([OL1-W3]
+    // slots = robot sides, the same physical hands as before) (half the dps);
     // not while energy is tight and the shield costs energy
     if (shield && !(this.#energyTight(now) && (shield.part.cost?.energy ?? 0) > 0)) {
-      fitting = fitting.concat(fitting.map((a) => ({ ...a, right: shield.right, parts: [a.parts[0], shield.part], dps: a.dps / 2 })));
+      fitting = fitting.concat(fitting.map((a) => ({ ...a, left: shield.left, parts: [shield.part, a.parts[1]], dps: a.dps / 2 })));
     }
     // [A16] torsos: abilities armies.json values (deflect…) raise the hp share of the pre-selection
     const torsoKey = (st) => ((st.hp + 10 * dpsOf(st)) * abilityBoost(w, [st], NO_CLASSES, scale)) / Math.max(1, partCost(st));
-    const torsos = opts.torso.map((e) => ({ path: e.path, st: this.#stat(e.path, 'torso') }))
+    const torsos = opts.torso.map((e) => ({ key: e.key, st: this.#stat(e.key, 'torso') }))
       .sort((a, b) => torsoKey(b.st) - torsoKey(a.st))
       .slice(0, TOP_TORSOS);
     // [A10-tech] map terrain (armies.json terrain): hover legs drive mud / dust at full speed, walking legs do not
     const legs = opts.legs.map((e) => {
-      const st = this.#stat(e.path, 'legs');
-      return { path: e.path, st, terrain: this.#terrainFactor(st.mobility?.movementType === 'hover' ? 'hover' : 'legs') };
+      const st = this.#stat(e.key, 'legs');
+      return { key: e.key, st, terrain: this.#terrainFactor(st.mobility?.movementType === 'hover' ? 'hover' : 'legs') };
     });
     const combos = [];
     const armless = fitting.length ? fitting : [null];
@@ -1038,7 +1033,7 @@ export class ProductionManager {
           if (carried > (l.st.loadCapacity ?? Infinity)) value *= w.overloadPenalty;
           value *= abilityBoost(w, parts, a?.classes ?? NO_CLASSES, scale); // [A16] deflect / charge / hover legs (armies.json score)
           value *= l.terrain; // [A10-tech]
-          combos.push({ value, ore, energy, loadout: { legs: l.path, torso: t.path, leftArm: a?.left ?? null, rightArm: a?.right ?? null } });
+          combos.push({ value, ore, energy, loadout: { legs: l.key, torso: t.key, leftArm: a?.left ?? null, rightArm: a?.right ?? null } });
         }
       }
     }

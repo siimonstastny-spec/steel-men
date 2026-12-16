@@ -1,5 +1,5 @@
-// Steel Men – procedural CrewTrainingFacility (training centre of a style without its own GLB; roadmap 18, phase B). A drop-in alternative to
-// models/3DStructuresX/CrewTrainingFacilityX_Anim.glb (the only GLB; every style gets this model) built in code from the
+// Steel Men – procedural CrewTrainingFacility (training centre of a style without its own GLB; roadmap 18, phase B). Replaced the
+// old concept training facility GLB (removed; "the GLB" below = that model, Earth only) – built in code from the
 // style modules (ProcModules.js):
 //   • footprint inside the GLB's (about 29.7 × 38.8 → pad ±14 × ±18, front = +Z = the drill yard, the hall is at the back)
 //   • role: a training hall at the back (hangar door, windows, roof vents) and an open drill yard in front with an obstacle

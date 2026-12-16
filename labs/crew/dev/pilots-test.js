@@ -71,18 +71,18 @@ async function main() {
   try {
     // ---- migration ----
     section('Migration of an old profile');
-    // [FN1] an old profile keeps the old faction letters (X = earth, Y = mars): they are converted on load
-    const oldSlot = { faction: 'X', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'Basic.arm', name: 'Old X' };
-    const oldActive = { faction: 'Y', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'GattlingGun.arm', armR: 'Basic.arm' };
+    // [C133] faction ids are planet ids (the FN1 conversion of old one-letter keys is gone: such a profile is not converted)
+    const oldSlot = { faction: 'earth', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'Basic.arm', name: 'Old Earth' };
+    const oldActive = { faction: 'mars', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'GunMini.arm', armR: 'Basic.arm' };
     loadRaw({ version: 1, settings: { language: 'cs' }, progress: {
-      initialized: true, credits: 777, tier: 2, owned: ['Basic.legs', 'Basic.torso', 'Basic.arm', 'GattlingGun.arm'],
+      initialized: true, credits: 777, tier: 2, owned: ['Basic.legs', 'Basic.torso', 'Basic.arm', 'GunMini.arm'],
       missions: { first_steps: { done: true, plays: 2, wins: 1, bestSeconds: 40 } }, slots: [oldSlot, null, null], active: oldActive } });
     const m = getActivePilot();
     check(m && m.name === PILOT_LIMITS.migratedName && m.faction === 'mars' && m.xp === 0 && Object.keys(m.skills).length === 0
-      && getPilots().active === 0 && getPilots().slots[1] === null, 'old progress -> pilot 1 (name, faction of the active loadout - old letter Y = mars, xp 0)');
-    check(getProgress().credits === 777 && getProgress().owned.includes('GattlingGun.arm'), 'credits and parts are kept');
+      && getPilots().active === 0 && getPilots().slots[1] === null, 'old progress -> pilot 1 (name, faction of the active loadout = mars, xp 0)');
+    check(getProgress().credits === 777 && getProgress().owned.includes('GunMini.arm'), 'credits and parts are kept');
     check(!('tier' in getProgress()) && !('missions' in getProgress()), '[C90] the old tier and missions are dropped');
-    check(getProgress().slots[0]?.faction === 'mars' && getProgress().slots[0]?.name === 'Old X', 'a saved loadout of another faction gets the pilot\'s faction');
+    check(getProgress().slots[0]?.faction === 'mars' && getProgress().slots[0]?.name === 'Old Earth', 'a saved loadout of another faction gets the pilot\'s faction');
     check(!('progress' in getProfile()), 'the old progress key is gone from the profile');
     updateProgress((p) => { ensureStarted(p, catalog); });
     check(stored()?.pilots && !('progress' in stored()), 'after the next save the storage holds pilots, no progress');
@@ -94,10 +94,15 @@ async function main() {
     check(getActivePilot() === null && getPilots().slots.every((s) => s === null), 'an old progress that never started -> no pilot (New pilot opens)');
 
     loadRaw({ version: 1, settings: {}, progress: { initialized: true, credits: 50, slots: 'x', active: 7 } });
-    check(getActivePilot()?.faction === null, 'old progress without any faction -> pilot without a faction until the data is known');
+    check(getActivePilot() === null, '[C133] old progress without any faction -> no pilot, no default faction (New pilot opens)');
     setPilotFactions(ids, start.faction);
-    check(getActivePilot()?.faction === start.faction && stored()?.pilots?.slots?.[0]?.faction === start.faction && getProgress().credits === 50,
-      'setPilotFactions gives it the default faction (saved)');
+    // [C133] user 2026-12-16: an old / unknown faction gets no faction; the player chooses again as with a new profile
+    loadRaw({ version: 3, settings: {}, pilots: { active: 0, slots: [{ name: 'Old Zed', faction: 'zz', xp: 5, progress: { initialized: true, credits: 9 } }, null] } });
+    check(getActivePilot() === null && getPilots().slots.every((s) => s === null), 'a pilot of an unknown faction is dropped (no default faction)');
+    loadRaw({ version: 3, settings: {}, pilots: { active: 0, slots: [{ name: 'Old Null', faction: null, xp: 5, progress: { initialized: true, credits: 9 } }, null] } });
+    check(getActivePilot() === null, 'a pilot without a faction is dropped once the data is known (no default faction)');
+    loadRaw({ version: 1, settings: {}, progress: { initialized: true, credits: 50, slots: [{ faction: 'Z', legs: 'Basic.legs' }], active: { faction: 'Z' } } });
+    check(getActivePilot() === null, 'old progress with an old one-letter faction -> no pilot');
 
     // ---- create / switch / reset ----
     section('Create, switch, reset');
@@ -150,9 +155,9 @@ async function main() {
     // ---- damaged data ----
     section('Damaged data');
     loadRaw({ version: 1, settings: {}, pilots: { active: 5, slots: [
-      { name: 'x', faction: 'X' },
-      { name: 'Ok', faction: ids[0], xp: -5, skills: { a: 3.6, 'bad id!': 2, b: -1, c: 'x' }, progress: { credits: 'no', owned: 'x', active: { faction: 'Y' } } },
-      { name: 'Third', faction: 'X' },
+      { name: 'x', faction: 'Q' },
+      { name: 'Ok', faction: ids[0], xp: -5, skills: { a: 3.6, 'bad id!': 2, b: -1, c: 'x' }, progress: { credits: 'no', owned: 'x', active: { faction: 'Q' } } },
+      { name: 'Third', faction: 'Q' },
     ] } });
     const g = getPilots();
     const ok = g.slots[1];

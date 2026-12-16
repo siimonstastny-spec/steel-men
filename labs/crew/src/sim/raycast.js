@@ -8,8 +8,49 @@ import { segmentAabb } from './collision.js';
 import { SURFACE } from './events.js';
 import { partPresent } from './damage.js';
 import { castBarriers, castGround, groundAt } from './barriers.js';   // [C68]
+import { castGrid, castObstacle, gridHit } from './obstacleGrid.js';   // [C138]
 
 export const createHit = () => ({ t: 1, surface: SURFACE.NONE, index: -1, zone: -1, x: 0, y: 0, z: 0 });
+
+/** [C138] hit.index of an overhead model shape (SURFACE.OBSTACLE) = this + its index in world.arena.overheads */
+export const OVERHEAD_HIT_BASE = 30000;
+
+/**
+ * [C138] The arena's obstacles (boxes and cylinders, from their minY: a shot passes under a bridge) and overhead shapes:
+ * the static ones through the broadphase grid (when the arena has one), the obstacles appended after them (bunker,
+ * structures, the Defense building) one by one, then the overheads when there is no grid. hit.index = obstacle index,
+ * overhead = OVERHEAD_HIT_BASE + index. Same winner as one loop in index order (ties: lower index).
+ */
+function testObstacles(arena, x0, y0, z0, dx, dy, dz, hit) {
+  const obs = arena.obstacles;
+  const over = arena.overheads;
+  const g = arena.obstacleGrid;
+  // the same order with and without the grid (equal t: the first tested wins): static obstacles, overheads, then the
+  // obstacles appended after the static ones
+  const sc = arena.staticCount ?? obs.length;
+  if (g) {
+    const id = castGrid(g, obs, over, x0, y0, z0, dx, dy, dz, hit.t);
+    if (id >= 0) {
+      hit.t = gridHit.t; hit.surface = SURFACE.OBSTACLE; hit.zone = -1;
+      hit.index = id < g.staticCount ? id : OVERHEAD_HIT_BASE + id - g.staticCount;
+    }
+  } else {
+    for (let i = 0; i < sc; i++) {
+      const t = castObstacle(obs[i], x0, y0, z0, dx, dy, dz);
+      if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.OBSTACLE; hit.index = i; hit.zone = -1; }
+    }
+    if (over) {
+      for (let i = 0; i < over.length; i++) {
+        const t = castObstacle(over[i], x0, y0, z0, dx, dy, dz);
+        if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.OBSTACLE; hit.index = OVERHEAD_HIT_BASE + i; hit.zone = -1; }
+      }
+    }
+  }
+  for (let i = sc; i < obs.length; i++) {
+    const t = castObstacle(obs[i], x0, y0, z0, dx, dy, dz);
+    if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.OBSTACLE; hit.index = i; hit.zone = -1; }
+  }
+}
 
 function testBoxes(boxes, surface, x0, y0, z0, dx, dy, dz, hit) {
   for (let i = 0; i < boxes.length; i++) {
@@ -230,7 +271,7 @@ export function castSegment(sim, x0, y0, z0, x1, y1, z1, team, hit, ahead = fals
     if (t < hit.t) { hit.t = t; hit.surface = SURFACE.GROUND; }
   }
   testBoxes(arena.walls, SURFACE.WALL, x0, y0, z0, dx, dy, dz, hit);
-  testBoxes(arena.obstacles, SURFACE.OBSTACLE, x0, y0, z0, dx, dy, dz, hit);
+  testObstacles(arena, x0, y0, z0, dx, dy, dz, hit);   // [C138] grid, cylinders, overheads
   // [C68] light barriers of the team bunkers + hangar roofs: stop every caster of every team (shots, beams, melee,
   // aim, lock and sight), reported as SURFACE.WALL (barriers.js BARRIER_HIT_BASE / ROOF_HIT_BASE in hit.index)
   if (arena.barriers) castBarriers(arena, x0, y0, z0, dx, dy, dz, hit, SURFACE.WALL);

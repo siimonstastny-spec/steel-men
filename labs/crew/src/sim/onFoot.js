@@ -29,7 +29,8 @@
 
 import { EV } from './events.js';
 import { createCommand, clearCommand } from './mech.js';
-import { pushCircleOutOfCircle, pushCircleOutOfRect } from './collision.js';
+import { pushCircleOutOfCircle } from './collision.js';
+import { pushOutOfObstacles } from './obstacleGrid.js';   // [C138 QA] obstacles through the grid
 import { clamp, wrapAngle } from './math.js';
 import { clampToIsland } from './barriers.js';   // [C110]
 
@@ -120,11 +121,7 @@ export const playerDown = (sim) => !sim.onFoot?.active && !sim.player.alive;
 function collideFoot(sim, f) {
   const r = f.rules.radius;
   const arena = sim.world.arena;
-  const obs = arena.obstacles;
-  for (let i = 0; i < obs.length; i++) {
-    const o = obs[i];
-    pushCircleOutOfRect(f, r, o.minX, o.minZ, o.maxX, o.maxZ);
-  }
+  pushOutOfObstacles(arena, f, r, sim.rules.sim.gridCollideMargin);   // [C138 QA] grid; = the loop over obstacles
   const targets = sim.targets;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];

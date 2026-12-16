@@ -55,7 +55,7 @@ export const COSMETICS_UI = Object.freeze({
 
 /** Drawing of the cosmetic pieces on mechs (MechModel.setCosmetics, MechsView, WorkshopPreview) */
 export const COSMETICS_VIEW = Object.freeze({
-  headNodeSuffix: '_Head',            // torso node of the head (BasicTorsoX_Head ...): the head slot sits on top of its bounds
+  headNodeSuffix: '_Head',            // torso node of the head (V2_Head, see MechV2.js): the head slot sits on top of its bounds
   fallbackHeadShare: 0.22,            // no head node: the head unit = this share of the torso height
   backDepthShare: 0.5,                // back slot: on the back face of the torso, at this share of the torso height
   hideFarBelowEffectScale: 0.5,       // graphics effect scale below this (preset Reduced = 0.2): far mechs show no cosmetics ...

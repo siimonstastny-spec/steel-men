@@ -11,6 +11,8 @@
 //            flag byte is < 0x40, which is the same single byte as a varint, and the new bits read as 0 - v1 logs
 //            decode unchanged with this decoder.
 //   3 (C86)  the same encoding as 2; only the simulation set-up differs (bot active-ability sets, Replay.js activeBots).
+//   [C126 round 3] + EXTRA_FIELDS (Steelfront purchase: shopSlot, shopItem): integers as varints after the flags, mask bits
+//            FLAG_BIT + 1 + j. Old logs never set those bits and decode unchanged (TESTER.replayVersion: see the C126 note).
 import { createCommand } from '../sim/mech.js';
 import { GrowBytes } from './GrowBuffer.js';
 
@@ -21,6 +23,10 @@ export const INPUT_FLAGS = Object.freeze(['legsAlign', 'sprint', 'fireLeft', 'fi
   'ability1', 'ability2', 'service']);
 const NUM = INPUT_FIELDS.length + ENERGY_FIELDS.length;
 const FLAG_BIT = NUM;   // mask bit of the flag byte
+// [C126 round 3] append only: non-negative integer fields, varint, mask bit FLAG_BIT + 1 + index
+export const EXTRA_FIELDS = Object.freeze(['shopSlot', 'shopItem']);
+const EXTRA_BIT = FLAG_BIT + 1;
+const extraOf = (cmd, j) => { const v = cmd[EXTRA_FIELDS[j]]; return Number.isInteger(v) && v > 0 ? v : 0; };
 
 const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);   // the simulation zeroes these too
 
@@ -37,6 +43,7 @@ export class InputEncoder {
     this.bytes = bytes;
     this.prev = new Float64Array(NUM);
     this.prevFlags = neutralState(this.prev);
+    this.prevExtra = new Int32Array(EXTRA_FIELDS.length);   // [C126 round 3]
     this.lastTick = 0;
     this.records = 0;
   }
@@ -55,6 +62,7 @@ export class InputEncoder {
     const energyBits = (7 << INPUT_FIELDS.length);
     const energyChanged = (mask & energyBits) !== 0;
     if (flags !== this.prevFlags) mask |= 1 << FLAG_BIT;
+    for (let j = 0; j < EXTRA_FIELDS.length; j++) if (extraOf(cmd, j) !== this.prevExtra[j]) mask |= 1 << (EXTRA_BIT + j);
     if (mask === 0) return 0;
     const b = this.bytes;
     b.varint(tick - this.lastTick);
@@ -67,6 +75,12 @@ export class InputEncoder {
       prev[i] = v;
     }
     if (mask & (1 << FLAG_BIT)) { b.varint(flags); this.prevFlags = flags; }
+    for (let j = 0; j < EXTRA_FIELDS.length; j++) {
+      if ((mask & (1 << (EXTRA_BIT + j))) === 0) continue;
+      const v = extraOf(cmd, j);
+      b.varint(v);
+      this.prevExtra[j] = v;
+    }
     b.commit();
     this.records++;
     return energyChanged ? 3 : 1;
@@ -83,7 +97,8 @@ export class InputDecoder {
     this.pos = 0;
     this.state = new Float64Array(NUM);
     this.flags = neutralState(this.state);
-    this.tick = 0;          // tick of the record read last
+    this.extra = new Int32Array(EXTRA_FIELDS.length);   // [C126 round 3]
+    this.tick = 0;         // tick of the record read last
     this.nextTick = -1;     // tick of the record waiting (-1 = none read yet / end of stream: Infinity)
     this.pendingMask = 0;
     this.#readHeader();
@@ -114,6 +129,11 @@ export class InputDecoder {
       while (need < len && (this.bytes[need] & 0x80) !== 0) need++;
       need += 1;
     }
+    for (let j = 0; j < EXTRA_FIELDS.length; j++) {   // [C126 round 3] varint extras
+      if ((mask & (1 << (EXTRA_BIT + j))) === 0) continue;
+      while (need < len && (this.bytes[need] & 0x80) !== 0) need++;
+      need += 1;
+    }
     if (need > len) { this.nextTick = Infinity; return; }
     this.nextTick = this.tick + this.#varint();
     this.pendingMask = this.bytes[this.pos] | (this.bytes[this.pos + 1] << 8);
@@ -128,6 +148,7 @@ export class InputDecoder {
       this.state[i] = view.getFloat64(0, true);
     }
     if (mask & (1 << FLAG_BIT)) this.flags = this.#varint();
+    for (let j = 0; j < EXTRA_FIELDS.length; j++) if (mask & (1 << (EXTRA_BIT + j))) this.extra[j] = this.#varint();
     this.tick = this.nextTick;
     this.#readHeader();
   }
@@ -140,6 +161,7 @@ export class InputDecoder {
     const e = cmd.energy;
     for (let i = 0; i < ENERGY_FIELDS.length; i++) e[ENERGY_FIELDS[i]] = s[INPUT_FIELDS.length + i];
     for (let i = 0; i < INPUT_FLAGS.length; i++) cmd[INPUT_FLAGS[i]] = (this.flags & (1 << i)) !== 0;
+    for (let j = 0; j < EXTRA_FIELDS.length; j++) cmd[EXTRA_FIELDS[j]] = this.extra[j];   // [C126 round 3]
     return cmd;
   }
 }

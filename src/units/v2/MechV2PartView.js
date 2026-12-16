@@ -1,9 +1,9 @@
 // Steel Men – [V2R-W2b] one V2 part drawn on its own: a torn-off arm (ArmWreck) or thrown-off legs / torso (SalvageWreck)
 // of a mech that was drawn by V2 (docs/notes/v2r-w2b.md). DISPLAY ONLY.
-// The stand-in GLB part keeps doing the wreck physics, fall clip, bounds and picking (its meshes stay hidden). The V2 part
-// takes over the joint matrices the mech's V2 pose had when it came off, as fixed offsets from an anchor node of the
-// stand-in (arm: its top rig joint, like the skin's ArmWreckView; legs / torso: the part root) – so it lies exactly as the
-// skin / stand-in does, rigid, pistons in their last pose. Drawn by the scene's MechV2Batcher like a robot (shared
+// [OL1-W3/W4] The simulation part (MechPart: data body, no meshes) does the wreck flight, landing, bounds; picking is its
+// invisible pick box (PickProxy.js). The V2 part takes over the joint matrices the mech's V2 pose had when it came off, as
+// fixed offsets from an anchor node of the part (arm: the ArmWreck `look` node that tips it over; legs / torso: the part
+// root) – rigid, pistons in their last pose; no fall clip. Drawn by the scene's MechV2Batcher like a robot (shared
 // geometries, one instance per batch); LOD by distance with a nearest level per building quality (MECH_V2.wreck.minLod).
 import * as THREE from 'three';
 import { MECH_V2, PROC_ROBOTS, TEAMS } from '../../config.js';

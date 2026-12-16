@@ -1,5 +1,5 @@
 {
-  "_doc": "Unit death explosions (visual only – never touches the simulation). Read by src/game/ExplosionStyles.js, played by Effects.unitDeath / explodeUnit / burn. Final effect = kinds[kind] x races[race]. Race keys are the stats.json race keys (default = unknown race / Frame parts). Kind: unitKinds[unitId] (vehicle id) ?? 'mech' (ModularMech) ?? 'aircraft' (airborne) ?? 'vehicle'. Colours are CSS hex; '$name' in a layer colour = races[race].palette[name]. Layer fields as VFX in config.js; a layer with 'kinds' is only played for those kinds. Pools: glow (additive sparks / plasma), smoke (rising puffs), debris (dark chunks that fall and lie on the ground); count x races.mix[pool], sizes x races.size, speed x races.speed.",
+  "_doc": "Unit death explosions (visual only – never touches the simulation). Read by src/game/ExplosionStyles.js, played by Effects.unitDeath / explodeUnit / burn. Final effect = kinds[kind] x races[race]. Race keys are the stats.json race keys (default = unknown race / Chassis parts). Kind: unitKinds[unitId] (vehicle id) ?? 'mech' (ModularMech) ?? 'aircraft' (airborne) ?? 'vehicle'. Colours are CSS hex; '$name' in a layer colour = races[race].palette[name]. Layer fields as VFX in config.js; a layer with 'kinds' is only played for those kinds. Pools: glow (additive sparks / plasma), smoke (rising puffs), debris (dark chunks that fall and lie on the ground); count x races.mix[pool], sizes x races.size, speed x races.speed.",
 
   "engine": {
     "seed": 1337,
@@ -14,7 +14,7 @@
     "debrisLingerFade": 0.85
   },
 
-  "unitKinds": { "hoverTruck": "builder", "drillTruck": "builder" },
+  "unitKinds": { "truckBuilder": "builder", "truckDrill": "builder" },
 
   "damage": {
     "_doc": "Damage smoke on hurt units / buildings (Effects.damageSmoke). Starts when hp fraction < threshold; severity = (threshold - hp) / threshold (0..1) raises emission rate (rateMin..rateMax puffs/s), puff size (x1..x sizeGain) and darkens the smoke (lightColor -> darkColor). Puffs spawn at target.position + height x (aimHeight for units / bodyHeight for buildings) in a disc of spread x radius. Visual only.",

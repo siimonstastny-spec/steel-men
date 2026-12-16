@@ -4,8 +4,8 @@
   "sides": [
     { "id": "player", "race": "mercury", "role": "player", "controller": "human", "start": 1, "color": "coopA", "alliance": 0,
       "resources": { "ore": 1600, "energy": 350 },
-      "place": [ { "unit": "vehicle:hoverTruck", "n": 1, "at": "start" },
-                 { "unit": "vehicle:lightLaserHover", "n": 8, "at": "start" } ] },
+      "place": [ { "unit": "vehicle:truckBuilder", "n": 1, "at": "start" },
+                 { "unit": "vehicle:tankLaserLight", "n": 8, "at": "start" } ] },
     { "id": "raiders", "race": "earth", "role": "enemy", "controller": "script", "start": null, "color": "earth", "alliance": 1,
       "ai": { "mode": "waves" } },
     { "id": "civ", "race": "mercury", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 2,
@@ -13,13 +13,13 @@
       "place": [ { "unit": "crew", "n": 10, "at": "m:c1", "tag": "civ" } ] },
     { "id": "miners", "race": "mercury", "role": "neutral", "controller": "script", "start": null, "color": "civilian", "alliance": 3,
       "ai": { "mode": "hold", "provokeOnDamage": true },
-      "place": [ { "unit": "vehicle:lightLaserHover", "n": 2, "at": "m:d2", "tag": "miners" } ] } ],
+      "place": [ { "unit": "vehicle:tankLaserLight", "n": 2, "at": "m:d2", "tag": "miners" } ] } ],
   "relations": [ ["civ", "*", "neutral"], ["miners", "*", "neutral"] ],
   "objectives": [
     { "id": "raid", "kind": "main",  "textKey": "mission.TEST_K3A_CIVILIANS.obj.raid", "start": "active" },
     { "id": "civ",  "kind": "bonus", "textKey": "mission.TEST_K3A_CIVILIANS.obj.civ", "marker": "m:c1", "start": "active" } ],
   "waves": {
-    "raid": { "side": "raiders", "at": ["m:a1"], "units": [ { "unit": "vehicle:gunTank", "n": 2 }, { "unit": "vehicle:missileCar", "n": 1 } ],
+    "raid": { "side": "raiders", "at": ["m:a1"], "units": [ { "unit": "vehicle:tankCannon", "n": 2 }, { "unit": "vehicle:tankMissileLight", "n": 1 } ],
               "order": { "type": "attackMove", "to": "m:c1", "via": ["m:d2"] } } },
   "triggers": [
     { "id": "raid", "when": { "type": "time", "atLeast": 5 },

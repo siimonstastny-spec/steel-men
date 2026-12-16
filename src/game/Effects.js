@@ -2,7 +2,7 @@
 // Explosion shapes (src/fx/BurstShapes.js) are static meshes – all their animation happens here.
 import * as THREE from 'three';
 import { BurstShapes } from '../fx/BurstShapes.js';
-import { VFX, R2, SOUND_HOOKS, A16, AUDIO, WEAPON_FX, ABILITIES } from '../config.js';
+import { VFX, R2, SOUND_HOOKS, A16, AUDIO, WEAPON_FX, ABILITIES, SHOT_ORIGIN_V2 } from '../config.js';
 import { play } from '../audio/Sound.js';
 import { effectScale, effectCount, weaponFxTier, onGraphicsChange, getRenderSettings } from '../core/Graphics.js';
 import { loadExplosionData, explosionData, explosionPlan, damagePlan, ParticleField } from './ExplosionStyles.js';
@@ -23,6 +23,7 @@ const _impactOpts = { airburst: false, hold: false, maker: false };
 const _flameNear = [0, 0, 0]; // maker colours of the flame particles
 const _flameFar = [0, 0, 0];
 const _flameColor = new THREE.Color();
+const _shotFrom = new THREE.Vector3(); // [AN1-F7 muzzle] drawn start of the current shot (animated V2 muzzle)
 const FX_TAU = Math.PI * 2;
 const FX_DEG = Math.PI / 180;
 const PENDING_NONE = 0;      // [FX1] Effects.#pending kinds
@@ -80,9 +81,15 @@ class ProjectileBatch {
   }
 
   launch(from, aim, speed, color, onArrive, r, shape, impact = DEFAULT_IMPACT) {
-    const rec = this.pool.pop() ?? { pos: new THREE.Vector3(), hit: new THREE.Vector3(), core: new THREE.Color(), halo: new THREE.Color() };
+    const rec = this.pool.pop() ?? {
+      pos: new THREE.Vector3(), hit: new THREE.Vector3(), core: new THREE.Color(), halo: new THREE.Color(),
+      vPos: new THREE.Vector3(), vOff: new THREE.Vector3(), // [AN1-F7 muzzle] drawn position / launch offset (visual only)
+    };
     rec.impact = impact; // [Z4] sound event at arrival
     rec.pos.copy(from);
+    rec.vPos.copy(from);
+    rec.vOff.set(0, 0, 0);
+    rec.vDist0 = -1;         // [AN1-F7 muzzle] distance to the aim point at the first step (fade of vOff)
     rec.aim = aim;
     rec.speed = speed;
     rec.onArrive = onArrive;
@@ -118,8 +125,8 @@ class ProjectileBatch {
         } else rec.vMuzzle = false;
         if (drawn >= this.cap) continue;
         const k = drawn++;
-        _pDummy.position.copy(rec.pos);
-        if (rec.stretch !== 1) { _pDir.set(rec.dirX, rec.dirY, rec.dirZ).add(rec.pos); _pDummy.lookAt(_pDir); } else _pDummy.quaternion.identity();
+        _pDummy.position.copy(rec.vPos); // [AN1-F7 muzzle] drawn position (rec.pos + fading launch offset)
+        if (rec.stretch !== 1) { _pDir.set(rec.dirX, rec.dirY, rec.dirZ).add(rec.vPos); _pDummy.lookAt(_pDir); } else _pDummy.quaternion.identity();
         _pDummy.scale.set(rec.r, rec.r, rec.r * rec.stretch); // long axis = local +Z, which lookAt points along the flight
         _pDummy.updateMatrix();
         this.core.setMatrixAt(k, _pDummy.matrix);
@@ -154,6 +161,11 @@ class ProjectileBatch {
         rec.pos.addScaledVector(_pDir, step / dist);
         rec.dirX = _pDir.x; rec.dirY = _pDir.y; rec.dirZ = _pDir.z;
         if (rec.life <= 0) { rec.done = true; rec.timeout = true; }
+        // [AN1-F7 muzzle] visual fields only: the launch offset (animated − simulated muzzle) shrinks with the remaining
+        // distance, so the drawn shot leaves the animated muzzle and lands exactly on the simulated impact
+        if (rec.vDist0 < 0) rec.vDist0 = dist;
+        const k = rec.vDist0 > 0 ? Math.min(1, (dist - step) / rec.vDist0) : 0;
+        rec.vPos.copy(rec.pos).addScaledVector(rec.vOff, k);
       }
     }
     // 2) compact in launch order and write the instances of the survivors
@@ -533,6 +545,30 @@ export class Effects {
   #hasDeflect = false;
   #inArrival = 0;
   #flames = [];
+  #src = { unit: null, part: null, index: 0, from: new THREE.Vector3() }; // [AN1-F7 muzzle] shotSource
+
+  /**
+   * [AN1-F7 muzzle] Combat names the shooter of the shot it is about to draw (null = forget it, after the shot). Effect
+   * calls of that shot starting at its simulated muzzle `from` are drawn from the animated V2 muzzle instead
+   * (MechV2Visual.muzzleWorld); other units, proc / GLB robots and continuations (pierce, deflect) are unchanged.
+   * Drawing only: never read back by the simulation.
+   */
+  shotSource(unit, part = null, index = 0, from = null) {
+    const src = this.#src;
+    if (!unit || !from || this.headless || !SHOT_ORIGIN_V2.enabled) { src.unit = null; src.part = null; return; }
+    src.unit = unit;
+    src.part = part;
+    src.index = index;
+    src.from.copy(from);
+  }
+
+  /** [AN1-F7 muzzle] out = drawn start of an effect starting at `from`; false = draw from `from` (read only) */
+  #drawnStart(from, out) {
+    const src = this.#src;
+    const vis = src.unit?.procModel;
+    if (!vis?.isMechV2 || !src.part || !this.#near(from, src.from, SHOT_ORIGIN_V2.matchEpsilon)) return false;
+    return vis.muzzleWorld(src.part, src.index, out); // false = pose stale / missing (MechV2Visual.poseFresh): simulated
+  }
 
   /**
    * [J1] Headless mode for restoring a saved game: no tracers, bursts, particles, indicators, beams or sounds are
@@ -673,6 +709,7 @@ export class Effects {
   flameCone(from, yaw, range, half, weapon = null, maker = null) {
     if (this.headless) return; // [J1] visual only
     this.#flush();
+    if (this.#drawnStart(from, _shotFrom)) from = _shotFrom; // [AN1-F7 muzzle] nozzle of the animated V2 arm
     if (this.#glbOn()) { // [FX1] Proj_Flame cone + held Muzzle_Flame / Impact_Flame_S (weapon = optional id, else the Flame family)
       try {
         const v = (weapon && this.fxMap.byWeapon(weapon, maker)) || this.fxMap.family('Flame');
@@ -721,7 +758,8 @@ export class Effects {
     if (this.headless) return; // [J1]
     play(impact, { position: to }); // [A6] the shot line ends where it hits; [Z4] event by weapon / hit (Combat)
     this.#flush();
-    if (!this.#glbOn()) { const m = this.#made(weapon, maker); this.#simpleTracer(from, to, m && !m.kinetic ? m.color : color); return; }
+    const start = this.#drawnStart(from, _shotFrom) ? _shotFrom : from; // [AN1-F7 muzzle] drawn from the animated muzzle
+    if (!this.#glbOn()) { const m = this.#made(weapon, maker); this.#simpleTracer(start, to, m && !m.kinetic ? m.color : color); return; }
     try {
       const p = this.#pending;
       const c = colorInt(color);
@@ -732,12 +770,12 @@ export class Effects {
       p.maker = maker;
       p.color = c;
       p.energy = impact === AUDIO.impactEvents.energy;
-      p.from.copy(from);
+      p.from.copy(start);
       p.to.copy(to);
-      p.length = from.distanceTo(to);
+      p.length = start.distanceTo(to);
       p.airborne = this.terrain ? to.y - this.terrain(to.x, to.z) > WEAPON_FX.airburstHeight : false;
       p.burst = !weapon && this.fxMap.splashAmbiguous(p.list) ? 0 : BURST_UNKNOWN; // 0 = no burst seen yet
-      p.continuation = this.#continuation(from);
+      p.continuation = this.#continuation(from); // simulated start (pierce / deflect points are simulated too)
       p.cancelImpact = false;
       this.#lastEnd.copy(to);
       this.#hasLastEnd = true;
@@ -767,6 +805,9 @@ export class Effects {
     const rec = this.projectiles.launch(from, aim, speed, made && !made.kinetic ? made.color : lookColor ?? spec.color ?? color, onArrive, r, spec, impact);
     // [FX1] visual fields only (the record's flight was set up above, exactly as before)
     if (this.headless) return;
+    // [AN1-F7 muzzle] drawn from the animated muzzle: offset that fades over the flight (ProjectileBatch.update)
+    const drawn = this.#drawnStart(from, _shotFrom);
+    if (drawn) { rec.vOff.subVectors(_shotFrom, from); rec.vPos.copy(_shotFrom); }
     this.#flush();
     if (!this.#glbOn()) return;
     try {
@@ -780,7 +821,7 @@ export class Effects {
       rec.vTrail = 0;
       rec.vPhase = this.fxRenderer.rand() * FX_TAU;
       rec.vFrom ??= new THREE.Vector3(); // once per pooled record
-      rec.vFrom.copy(from);
+      rec.vFrom.copy(drawn ? _shotFrom : from); // muzzle flash at the drawn start
       rec.vMuzzle = !!v.muzzle && this.#inArrival === 0 && !this.#continuation(from); // bounced shot: no muzzle flash
     } catch (e) { rec.vis = null; rec.vMuzzle = false; warnVisual(e); }
   }
@@ -966,6 +1007,7 @@ export class Effects {
       // [FX1] weapon effects: graphics listener, batches, clip pool, models
       this.offGraphics?.(); this.offGraphics = null;
       this.#pending.kind = PENDING_NONE;
+      this.#src.unit = null; this.#src.part = null; // [AN1-F7 muzzle]
       this.#endFlames();
       this.fxRenderer.dispose();
       this.clipFx.dispose();

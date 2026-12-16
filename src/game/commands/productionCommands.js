@@ -2,18 +2,18 @@
 // Import this module once (BuildMenu.js / main.js) so the commands register. Every command carries `team`;
 // buildings are referenced by eid. Schemas:
 //   { type: 'queueUnit',        team, producer, kind: 'vehicle'|'crew', unitId? }   unitId = vehicle id (kind 'vehicle')
-//   { type: 'queuePart',        team, producer, slot, path }                          slot = PART_SLOTS ('legs' | 'torso' | 'arm'),
-//                                                                                     path = parts.json model (an arm of either side = "arm of this type")
-//   { type: 'queueMech',        team, producer, loadout: { legs, torso, leftArm, rightArm } }  parts from the stock: leftArm / rightArm are the
-//                                                                                     left / right model of ANY stocked arm type (both sides may use the
-//                                                                                     same type if 2 are in stock), arms may be null
-//   (serviceSwap below: slot stays 'leftArm' | 'rightArm', path = model of that side; the stock entry is shared)
+//   { type: 'queuePart',        team, producer, slot, key }                           slot = PART_SLOTS ('legs' | 'torso' | 'arm'),
+//                                                                                     key = part key of the catalog ([OL1-W2] src/data/PartKeys.js)
+//   { type: 'queueMech',        team, producer, loadout: { legs, torso, leftArm, rightArm } }  part keys from the stock: leftArm / rightArm
+//                                                                                     = ANY stocked arm key (both sides may use the same key if 2 are
+//                                                                                     in stock), arms may be null
+//   (serviceSwap below: slot stays 'leftArm' | 'rightArm', key = arm key without side; the stock entry is shared)
 //   { type: 'queueResearch',    team, producer, researchId }
 //   { type: 'queueAnalysis',    team, producer, lootKey }                             lootKey = Research.analyses(team)[i].key
 //   { type: 'cancelProduction', team, itemId }                                        refund rules.production.cancelRefund
 //   { type: 'setAssemblyDraft', team, bay, on }                                       parts being chosen: no service entry
 //   { type: 'serviceRepair',    team, bay }
-//   { type: 'serviceSwap',      team, bay, slot, path }                               path null = remove the arm
+//   { type: 'serviceSwap',      team, bay, slot, key }                                key null = remove the arm
 //   { type: 'serviceCancel',    team, bay }
 //   { type: 'serviceRelease',   team, bay }
 //   { type: 'setRally',         team, structure, points: [{x, z}], append? }             [R4] rally chain of a unit-producing building

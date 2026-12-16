@@ -6,7 +6,7 @@
 // (Pelvis, ThighL, Upper…). Pistons `pst_*` and sockets `socket_*` are nodes with their own transform (extras `node` = the
 // segment they hang on). Per file (and level) this module builds:
 //   joints   [{ name, seg, side, bone, parent, pivot (file units), offset (pivot − parent pivot), fixed, local }] – the
-//            segment joints at the faction pivots (MECH_V2.factions.<f>.joints, pivot empties of the file win), then one
+//            segment joints at the faction pivots (data/mechV2Rig.json factions.<f>.joints, pivot empties of the file win), then one
 //            fixed joint per piston node (W2 animates them); taken from LOD0, the other levels map onto it by name
 //   sockets  [{ name, joint, matrix (in the joint frame, file units), extras }]
 //   levels   [{ batches: [{ id, geometry, material, transparent, orm }], triangles }] – one merged geometry per material
@@ -15,14 +15,14 @@
 // The mapping extras.node → segment → skeleton node is MECH_V2.segments / MECH_V2.bones (one place, config.js).
 // Load time only (allocates); nothing per frame.
 import * as THREE from 'three';
-import { MECH_V2, GLB_SKINS } from '../../config.js';
+import { MECH_V2, ARMS } from '../../config.js';
 import { loadGltf } from '../../core/AssetLoader.js';
-import { getStats } from '../../data/Stats.js';
+import { getStats, findPartSource } from '../../data/Stats.js';
 
 export const V2_SLOTS = ['legs', 'torso', 'leftArm', 'rightArm'];
 const KIND = { legs: 'legs', torso: 'torso', leftArm: 'arm', rightArm: 'arm' };
-/** Model side of an arm slot (stand-in sockets: socket_ArmRight at +x, socket_ArmLeft at −x) */
-export const SLOT_SIDE = { leftArm: 'minusX', rightArm: 'plusX' };
+/** Model side of an arm slot ([OL1-W3] ARMS.sides: leftArm = robot's left = +x = plusX) */
+export const SLOT_SIDE = Object.freeze({ leftArm: ARMS.sides.leftArm.model, rightArm: ARMS.sides.rightArm.model });
 const SIDES = ['plusX', 'minusX'];
 const LEG_SEGS = ['thigh', 'shin', 'foot'];
 const LEG_PIVOT = { thigh: 'hip', shin: 'knee', foot: 'ankle' };
@@ -36,10 +36,11 @@ let levelEpoch = 0;          // [V2R-W2b] +1 whenever a LOD1/2 level finished lo
 
 let catalog = null;          // data/mechV2.json once loaded
 let catalogJob = null;
+let rigFactions = null;      // [OL1-W1] data/mechV2Rig.json factions (joints, modelHeight, height), loaded with the catalog
 const parts = new Map();     // path -> PartAsset (joint table + levels)
 const jobs = new Map();      // `${path}|${lod}` -> promise
 const warned = new Set();    // keys already reported (one console.warn each)
-const failed = new Set();    // model paths whose LOD0 failed to load (drawn as today, never retried)
+const failed = new Set();    // model paths whose LOD0 failed to load (that part is not drawn, never retried)
 let batchSeq = 0;
 
 /** V2 drawing is on (config + console switch window.steelMen.mechV2) */
@@ -54,14 +55,21 @@ function warnOnce(key, ...args) {
   console.warn('[MechV2]', ...args);
 }
 
-/** Loads data/mechV2.json once; resolves to the catalog or null (never rejects) */
+const fetchJson = (url) => fetch(url).then((res) => { if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`); return res.json(); });
+
+/**
+ * Loads data/mechV2.json and [OL1-W1] the faction joints data/mechV2Rig.json once; resolves to the catalog or null (never
+ * rejects). Without the joints there is no catalog either (no part is drawn with V2, like a missing catalog).
+ */
 export function loadMechV2Catalog() {
-  catalogJob ??= fetch(MECH_V2.catalogUrl)
-    .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-    .then((data) => { catalog = data; return data; })
-    .catch((err) => { console.warn(`[MechV2] catalog ${MECH_V2.catalogUrl}:`, err); return null; });
+  catalogJob ??= Promise.all([fetchJson(MECH_V2.catalogUrl), fetchJson(MECH_V2.rigUrl)])
+    .then(([data, rig]) => { rigFactions = rig.factions; catalog = data; return data; })
+    .catch((err) => { console.warn(`[MechV2] catalog ${MECH_V2.catalogUrl} / ${MECH_V2.rigUrl}:`, err); return null; });
   return catalogJob;
 }
+
+/** [OL1-W1] Joint data of a faction (data/mechV2Rig.json: { modelHeight, height, joints }) or null before the catalog loaded */
+export const rigFaction = (faction) => rigFactions?.[faction] ?? null;
 
 /** The loaded catalog or null */
 export const mechV2Catalog = () => catalog;
@@ -77,7 +85,7 @@ export function nativeModel(race, set, slot) {
 /**
  * Fusion model path of the part `set` (stats.json part set / fusion name) of original race `race` built by `maker` for a
  * slot, or null. An exact (set, race) model wins; else any model of that set by the maker; else any model of a set of
- * the same merge group (stats.json fusion.merges – groups without `source`: SniperLaser, ForceField, SprintLegs, EnergyShield).
+ * the same merge group (stats.json fusion.merges – groups without `source`: SniperLaser, FieldForce, Sprint, ShieldEnergy).
  */
 export function fusionModel(set, slot, race, maker) {
   const byKind = catalog?.fusions?.[maker]?.[KIND[slot]];
@@ -92,47 +100,26 @@ export function fusionModel(set, slot, race, maker) {
 }
 
 /**
- * Model path of a mounted part on a slot (null = no V2 model; drawn today's way). A fusion (part.fusionMaker) uses the
- * maker's fusion model; a captured part (no maker) the native model of the race that made it.
+ * Model path of a mounted part on a slot (null = no V2 model: the part is not drawn). A fusion (part.fusionMaker) uses the
+ * maker's fusion model; otherwise – and for a fusion without a model file – the native model found in THE search order of
+ * the simulation body ([OL1-W6] Stats.findPartSource: Chassis → MECH_BODY.frameBodySet, the set, its standInSet chain, its
+ * fusion merge group; each in the part's race first, then the other races in data/mechSim.json order), so the drawn model
+ * and the simulation body (Stats.mechBody) never come from different sets / races. Rebuild / mount time only (allocates).
  */
 export function partModel(part, slot, mechRace, quiet = false) {
   if (!catalog || !part) return null;
   const st = part.stats ?? {};
   const set = st.set ?? part.set;
-  const race = st.race ?? mechRace;
+  // [OL1-W6] the body race fixed when the part was made (MechPart.bodyRace: a Chassis part keeps it after a capture),
+  // like Stats.mechBody; a stats-only query (icon / hologram) has the stats' race
+  const race = part.bodyRace ?? st.race ?? mechRace;
   const maker = part.fusionMaker ?? st.fusionMaker ?? null;
-  let path = maker ? fusionModel(set, slot, race, maker) : nativeModel(race, set, slot);
-  // [V2R-W5] a captured / stand-in part whose set the race itself does not make: the native model of the race that does
-  if (!path && !maker) path = anyNativeModel(set, slot);
-  // [V2R-W6] a fusion without a model file (release build ships no fusion GLBs; data/mechV2.json has no `fusions`):
-  // drawn with the native V2 model of the original race (then of any race), silently
-  if (!path && maker) path = nativeModel(race, set, slot) ?? anyNativeModel(set, slot) ?? mergedNative(set, slot);
+  let path = maker ? fusionModel(set, slot, race, maker) : null;
+  // [V2R-W5] a captured / stand-in part; [V2R-W6] a fusion without a model file (release build ships no fusion GLBs)
+  if (!path) path = findPartSource(set, KIND[slot], race, (s, r) => nativeModel(r, s, slot));
   // reported once per key, and only when a part really draws a mech (`quiet` = icon / hologram / catalog queries)
-  if (!path && !quiet) warnOnce(`${race}|${maker}|${set}|${slot}`, `no V2 model for ${set} (${KIND[slot]}, race ${race}${maker ? `, fusion by ${maker}` : ''}) – drawn as today`);
+  if (!path && !quiet) warnOnce(`${race}|${maker}|${set}|${slot}`, `no V2 model for ${set} (${KIND[slot]}, race ${race}${maker ? `, fusion by ${maker}` : ''}) – not drawn`);
   return path;
-}
-
-/** [V2R-W6] Native model of any set of the fusion merge group of `set` (stats.json fusion.merges), or null */
-function mergedNative(set, slot) {
-  let merges = null;
-  try { merges = getStats().fusion?.merges ?? null; } catch { merges = null; }
-  const group = merges?.find((g) => g.slot === KIND[slot] && (g.name === set || g.sets?.includes(set)));
-  for (const s of group?.sets ?? []) {
-    const p = anyNativeModel(s, slot);
-    if (p) return p;
-  }
-  return null;
-}
-
-/** Native model of a set by any race (catalog order = deterministic), or null */
-function anyNativeModel(set, slot) {
-  const factions = catalog?.factions;
-  if (!factions) return null;
-  for (const race of Object.keys(factions)) {
-    const p = nativeModel(race, set, slot);
-    if (p) return p;
-  }
-  return null;
 }
 
 /** The asset of a model path (joint table + loaded levels) or null while its LOD0 is not loaded */
@@ -184,29 +171,6 @@ export function requestLevel(path, lod) {
   return job;
 }
 
-/** Every mounted part of the mech has a V2 model whose LOD0 is loaded (and the catalog is there) */
-export function mechV2Ready(mech) {
-  if (!catalog) return false;
-  for (let i = 0; i < V2_SLOTS.length; i++) {
-    const part = mech.parts[V2_SLOTS[i]];
-    if (!part) continue;
-    const path = partModel(part, V2_SLOTS[i], mech.race);
-    if (!path || !partAsset(path)) return false;
-  }
-  return !!mech.parts.legs;
-}
-
-/** Every mounted part has a V2 model path (loaded or not) */
-export function mechV2Covered(mech) {
-  if (!catalog || !mech.parts.legs) return false;
-  for (let i = 0; i < V2_SLOTS.length; i++) {
-    const part = mech.parts[V2_SLOTS[i]];
-    const path = part ? partModel(part, V2_SLOTS[i], mech.race) : null;
-    if (part && (!path || failed.has(path))) return false;
-  }
-  return true;
-}
-
 /**
  * Loads the catalog and the LOD0 of every mounted part that has a V2 model (the other levels load when first needed).
  * Resolves when done (never rejects); null when nothing is missing.
@@ -228,7 +192,7 @@ const factionOf = (path) => path.split('/')[1];
 
 /** Scale of a faction's V2 files to game units (MECH_V2.scaleBy) */
 export function factionScale(faction) {
-  const f = MECH_V2.factions[faction];
+  const f = rigFaction(faction);
   if (!f) return 1;
   return MECH_V2.scaleBy === 'height' && f.modelHeight > 0 ? f.height / f.modelHeight : 1;
 }
@@ -278,7 +242,7 @@ function boneOf(seg, side) {
 
 /** Pivot of a faction joint (file units, +x side), the file's pivot empty when it has one */
 function pivotAt(root, asset, name) {
-  const j = MECH_V2.factions[asset.faction]?.joints?.[name];
+  const j = rigFaction(asset.faction)?.joints?.[name];
   const at = new THREE.Vector3().fromArray(j?.at ?? [0, 0, 0]);
   for (const n of j?.nodes ?? []) {
     const node = root.getObjectByName(n);
@@ -428,7 +392,7 @@ function jointFrameInverse(j) {
   return j.frame ?? new THREE.Matrix4().makeTranslation(-j.pivot.x, -j.pivot.y, -j.pivot.z);
 }
 
-const isTeamMaterial = (m) => m?.userData?.runtimeColor === GLB_SKINS.teamColorTag || m?.userData?.role === GLB_SKINS.teamColorTag;
+const isTeamMaterial = (m) => m?.userData?.runtimeColor === MECH_V2.teamColorTag || m?.userData?.role === MECH_V2.teamColorTag;
 // Team mask of a team material (extras.teamMaskChannel, V2 export: ORM red = where the paint goes); null = paint it whole
 function teamMask(m) {
   if (m?.userData?.teamMaskChannel !== MECH_V2.teamMaskChannel) return null;

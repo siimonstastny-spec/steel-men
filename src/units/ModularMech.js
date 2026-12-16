@@ -1,20 +1,19 @@
-// Steel Men – modulární bojový robot ze 4 GLB dílů – SIT
+// Steel Men – modulární bojový robot ze 4 dílů – SIT
+// [OL1-W3] The simulation body comes from data (data/mechSim.json via Stats.mechBody / MechPart): no GLB is loaded for the
+// simulation, a mech can be assembled and simulated headless (assemble()). The V2 visual and the MechRig animator are
+// display only and load asynchronously in load().
 import * as THREE from 'three';
-import { loadModel } from '../core/AssetLoader.js';
-import { loadAnimLibrary, resetPose } from '../anim/AnimLibrary.js';
-import { MechAnimator } from '../anim/MechAnimator.js'; // fallback only: MechRig failed to load / ANIM_V2 off
 import { MechAnimatorV2 } from '../anim/v2/MechAnimatorV2.js'; // [AN1-F7]
 import { loadRigLibrary } from '../anim/v2/RigLibrary.js';
-import { MechPart } from './MechPart.js';
-import { ProcRobotAnimator } from '../procedural/robots/ProcRobotAnimator.js'; // [proc-robot]
-import { ProcMechVisual, procRobotCandidate, prepareProcRobots } from './ProcMechVisual.js'; // [proc-robot]
-import { hasGlbSkins, missingGlbSkins } from './GlbSkinVisual.js'; // [basic-m1] hand-made GLB parts of every race
+import { MechPart, restMatrix } from './MechPart.js';
+import { ProcMechVisual } from './ProcMechVisual.js'; // V2 display wrapper
+import { MechV2MuzzleFx } from './v2/MechV2MuzzleFx.js'; // [OL1-W4] muzzle flashes (display only)
+import { syncPickProxy } from './PickProxy.js'; // [OL1-W4] invisible pick boxes of the parts
 import { mechV2Candidate, prepareMechV2 } from './v2/MechV2Assets.js'; // [V2R-W1] V2 parts (display only)
 import { drapeRing } from './TerrainRing.js'; // [C6-ring]
-import { GlbAttackFx } from '../procedural/robots/GlbAttackFx.js'; // [B5 glb-fx] visual only
 import {
-  SOCKETS, MECH, MOVEMENT, TEAMS, PLAYER_TEAM, VFX, ORDERS, RINGS, ARRIVE_DISTANCE, BEHAVIOUR, basicLoadout, PING,
-  JUMP_JET, MECH_COLLISION, A16, RACE, TARGET_SCAN, ABILITIES, ANIM_V2,
+  MECH, MOVEMENT, TEAMS, PLAYER_TEAM, VFX, ORDERS, RINGS, ARRIVE_DISTANCE, BEHAVIOUR, basicLoadout, PING,
+  JUMP_JET, MECH_COLLISION, A16, TARGET_SCAN, ABILITIES, ANIM_V2, MECH_BODY, ARMS,
 } from '../config.js';
 import { loadStats, getStats, partStats, composeMech, teamRule } from '../data/Stats.js';
 import {
@@ -37,19 +36,22 @@ import { refreshMechAbilities } from '../game/Shields.js'; // [AB1-W1] shield / 
 
 const DEG = Math.PI / 180;
 
-export const ARM_SLOTS = ['leftArm', 'rightArm'];
 /**
- * Slot names follow the model files: socket_ArmLeft sits at -x, and a mech faces +z, so the 'leftArm' slot is
- * physically on the PILOT's right (and 'rightArm' on the pilot's left). Presentation maps a pilot-side arm
- * ('leftArm' = the pilot's left hand) to the mech slot that sits there. Simulation keeps the slot names.
+ * [OL1-W3] Arm slots are the robot's own sides (ARMS.sides): a mech faces +Z, 'leftArm' = the robot's (pilot's) left hand
+ * at +X, 'rightArm' = its right hand at −X. UI, animation and data all use the same names – no remapping anywhere.
  */
-export const PILOT_ARM_SLOT = Object.freeze({ leftArm: 'rightArm', rightArm: 'leftArm' });
-export const pilotSlot = (side) => PILOT_ARM_SLOT[side] ?? side;
+export const ARM_SLOTS = ['leftArm', 'rightArm'];
 const WEAPON_SLOTS = [...ARM_SLOTS, 'torso', 'legs']; // order of ModularMech.weapons (arms first)
 const NO_WEAPONS = Object.freeze([]);
 const CHARGE_IGNORE = [null, null]; // [A16] scratch: [mech, target] of the charge line test (cleared after each use)
 const CHARGE_NEXT = { x: 0, z: 0 };  // [A16] scratch: end of one charge step
 const ANY_TARGET = () => true;       // [AB1-W3] pickTarget filter of the strafe facing scan (no closure per call)
+// [OL1-W3] scratch of the body measurement (assemble / part swap)
+const _mechM = new THREE.Matrix4();
+const _bodyBox = new THREE.Box3();
+const _partBox = new THREE.Box3();
+const _sockL = new THREE.Vector3();
+const _sockR = new THREE.Vector3();
 
 /**
  * [AB1-W3] Speed factor of strafing legs by the angle between the front and the move direction (rad):
@@ -66,9 +68,9 @@ const distXZ = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export class ModularMech extends THREE.Group {
   /**
-   * @param {object} loadout  { legs, torso, leftArm, rightArm } – cesty ke GLB
+   * @param {object} loadout  { legs, torso, leftArm, rightArm } – [OL1-W2] part keys (src/data/PartKeys.js), arm null = none
    * @param {object} [opts]   { name, team, race, hp } – hp optionally overrides part HP from stats.json, e.g. { torso: 500 };
-   *                           race = owner's stats.json race key, used for parts without a race in the model name (Frame)
+   *                           race = owner's stats.json race key, used for parts without a race in the model name (Chassis)
    */
   constructor(loadout = basicLoadout(), { name = 'Robot', team = PLAYER_TEAM, race = null, hp = {} } = {}) {
     super();
@@ -94,7 +96,7 @@ export class ModularMech extends THREE.Group {
     this.reboardBlock = 0; // seconds a crew bailed out of this mech: nobody may board yet (canBoard)
     this.bailFloor = 0;   // torso / legs HP share below which the current crew bails out (0 = never), set on boarding
     this.parts = {};     // slot -> MechPart (chybějící ruka = slot není)
-    this.sockets = {};    // slot ruky -> Object3D kotevního bodu
+    this.sockets = {};    // slot ruky -> Object3D kotevního bodu ([OL1-W3] torso point MECH_BODY.nodes.shoulder[side])
     this.world = null;    // nastaví World.addMech
     this.order = null;    // { type: 'move', target } | { type: 'collect', wreck } | { type: 'attack', target, auto? }
     this.destroyed = false;
@@ -106,13 +108,13 @@ export class ModularMech extends THREE.Group {
     this.aimHeight = 14;  // where shots aim at
     this.selectionRing = null;
     this.teamRing = null;
-    this.animLib = null;
-    this.animator = null;
+    this.animator = null; // [AN1-F7] MechAnimatorV2 (display only); [OL1-W3] none when the MechRig fails (no old fallback)
+    this.assembled = false; // [OL1-W3] simulation body built (assemble)
     // [R2] jet movement (docs/notes/n6-jumpjet.md)
-    this.flightAbility = null; // best 'flight' ability of the mounted parts (JetPack torso), crew bonuses applied
+    this.flightAbility = null; // best 'flight' ability of the mounted parts (Jetpack torso), crew bonuses applied
     this.flightCooldown = 0;   // s until the next flight is possible
     this.inFlight = false;     // in the air: cannot be stopped, no collisions, no orders / attacks until it lands
-    this.hopAbility = null;    // best 'hopRun' ability ([A15] speed legs HighSpeed / SprintLegs): runs and hops over rifts, never walls / cliffs
+    this.hopAbility = null;    // best 'hopRun' ability ([A15] speed legs Speed / Sprint): runs and hops over rifts, never walls / cliffs
     this.moveAnimRef = MECH.walkAnimRefSpeed; // speed at which the move loop plays at normal rate (legs anim.moveRefSpeed)
     this.hopping = false;      // over a rift in a running hop (y follows the hop arc, not the terrain)
     // [A16] attack charge (legs ability 'charge', docs/notes/a16-a2-mechanics.md)
@@ -146,10 +148,10 @@ export class ModularMech extends THREE.Group {
     this.shieldFxHitTick = -1; this.shieldFxHitX = 0; this.shieldFxHitY = 0; this.shieldFxHitZ = 0; this.shieldFxBreakTick = -1;
     this.areaShieldFxHitTick = -1; this.areaShieldFxHitX = 0; this.areaShieldFxHitY = 0; this.areaShieldFxHitZ = 0;
     this.areaShieldFxBreakTick = -1;
-    // [proc-robot] display only (ProcMechVisual.js): procedural robot drawn over the hidden GLB parts, or null
+    // display only (ProcMechVisual.js): the wrapper of the V2 visual drawing the mech, or null (headless)
     this.procVisual = null;
-    this.procModel = null;     // current ProcRobot (Highlight.js, World disposes it with procVisual)
-    this.attackFx = null;      // [B5 glb-fx] muzzle flash + recoil for GLB weapons without an own clip (World disposes it)
+    this.procModel = null;     // current MechV2Visual (Highlight.js, World disposes it with procVisual)
+    this.attackFx = null;      // [OL1-W4] MechV2MuzzleFx (display only, set by load()); World disposes it when the mech is removed
   }
 
   /** [R2] Current jet flight (reused, no allocation per flight) */
@@ -166,61 +168,80 @@ export class ModularMech extends THREE.Group {
   get flightReady() { return this.flightAbility !== null && this.flightCooldown <= 0; }
 
   /**
-   * Načte díly a animace, sestaví hierarchii nohy -> trup -> ruce. An arm slot without a model path in the
-   * loadout (e.g. a mech assembled without arms) stays empty, the same state as after losing that arm.
+   * Builds the simulation body (assemble, from data) and resolves. [OL1-W6] The display (V2 models + MechRig animator)
+   * starts loading here but is NOT awaited: a spawn (World.spawnDeferred, start jobs, scenarios) never waits for display
+   * content, so the mech enters the world in its due tick however fast the models load; the visual joins when loaded.
+   * An arm slot without a part key in the loadout (e.g. a mech assembled without arms) stays empty, the same state as
+   * after losing that arm.
    */
   async load() {
-    const keys = ['legs', 'torso', ...ARM_SLOTS.filter((s) => this.loadout[s])];
-    const [lib, , ...objects] = await Promise.all([
-      loadAnimLibrary(),
-      loadStats(),
-      ...keys.map((k) => loadModel(this.loadout[k])),
+    await loadStats(); // [OL1-W3] stats.json + data/mechSim.json (simulation bodies)
+    this.assemble();
+    this.attackFx ??= new MechV2MuzzleFx(this); // [OL1-W4] no assets (pool built on the first shot)
+    this.#updateCrewLook(); // ring colour now; the animator gets the crew state when it is created
+    this.#displayJob ??= this.#loadDisplay().catch((err) => console.error('[OL1-W6] mech display:', err));
+    return this;
+  }
+
+  /** [OL1-W6] Promise of the display load (started once by load(); display only, nothing in the simulation awaits it) */
+  #displayJob = null;
+
+  /**
+   * [OL1-W6] Resolves when the display has loaded (never rejects; resolved at once before load()). For UI / loading
+   * screens only (e.g. hide the scene until the start units are drawn) – never await it in simulation code.
+   * @returns {Promise<void>}
+   */
+  get displayReady() { return this.#displayJob ?? Promise.resolve(); }
+
+  /**
+   * [OL1-W6] Display only: V2 models (LOD0 of the current parts) + MechRig, then the animator and the V2 visual. The mech
+   * may already be in the world, have changed parts, have been destroyed or removed meanwhile: a removed mech gets nothing,
+   * the rest is built for the state of this moment (part changes before were no-ops on the missing display).
+   */
+  async #loadDisplay() {
+    if (this.removed || !mechV2Candidate()) return;
+    // [AN1-F7] V2 robots animate the MechRig. [OL1-W3] Without the rig (failed to load / ANIM_V2 off) the mech has no
+    // animator: the old GLB animator fallback is gone (nothing of the simulation depends on an animator).
+    const [, rigLib] = await Promise.all([
+      prepareMechV2(this), // [V2R-W1] catalog + LOD0 of the mounted parts' V2 models (never rejects)
+      ANIM_V2.enabled ? loadRigLibrary().catch((err) => { console.warn('[AN1-F7] MechRig:', err); return null; }) : null,
     ]);
-    this.animLib = lib;
-    await prepareProcRobots(this.race, this.loadout); // [A9/B3] loadout: data-only parts draw procedurally; [proc-robot] style kits for the robot builder (null for other races)
+    if (this.removed) return; // left the world (or the spawn was dropped) while loading
+    // the animator first: the V2 visual binds its joints to the animator's rig when it is built
+    this.animator = rigLib ? new MechAnimatorV2(this, rigLib) : null;
+    if (this.destroyed) this.animator?.die();
+    this.procVisual = new ProcMechVisual(this); // [V2R-W1] sync() loads whatever the current parts still miss itself
+    this.procVisual.sync();
+    if (this.destroyed) this.procVisual.setCharred(true);
+    this.#updateCrewLook();
+  }
+
+  /**
+   * [OL1-W3] Simulation body from data, synchronous (needs loadStats() resolved): parts (MechPart, data/mechSim.json),
+   * mount chain legs → waist → torso → shoulders → arms, radius / aim height / collision circles, stats. No GLB, no
+   * display – the headless path (load() calls it first). Idempotent.
+   * @returns {this}
+   */
+  assemble() {
+    if (this.assembled) return this;
+    this.assembled = true;
     this.stance ??= getStats().rules.combat.defaultStance;
     this.behaviour ??= getStats().rules.combat.defaultBehaviour;
-
-    // MechPart se vytváří PŘED spojením, aby každý díl evidoval jen své meshe
     const created = {};
-    keys.forEach((key, i) => {
+    for (const key of ['legs', 'torso', ...ARM_SLOTS.filter((s) => this.loadout[s])]) {
       const stats = partStats(this.loadout[key], key, this.race, this.team);
-      created[key] = new MechPart(key, objects[i], stats, this.hpOverride[key] ?? stats.hp);
+      created[key] = new MechPart(key, stats, this.hpOverride[key] ?? stats.hp);
+      syncPickProxy(created[key]); // [OL1-W4]
       this.#paint(created[key]);
-    });
-
+    }
     const { legs, torso } = created;
     for (const part of [legs, torso]) { part.mech = this; this.parts[part.key] = part; }
-
     this.add(legs.object);
-    this.#socket(legs.object, SOCKETS.torso).add(torso.object);
-    this.sockets.leftArm = this.#socket(torso.object, SOCKETS.leftArm);
-    this.sockets.rightArm = this.#socket(torso.object, SOCKETS.rightArm);
+    this.#mountTorso(torso);
     for (const slot of ARM_SLOTS) if (created[slot]) this.#mountToSlot(created[slot], slot);
-
     this.#placeOnGround();
     this.#createRings();
     this.#refreshStats();
-
-    await missingGlbSkins(this, this.race ?? RACE); // [basic-m1/t-parts] skin models of the mounted parts only (display)
-    await prepareMechV2(this); // [V2R-W1] catalog + LOD0 of the mounted parts' V2 models (display; never rejects)
-    // [AN1-F7] V2 robots animate the MechRig (display only); the old kit stays as a fallback (rig failed to load)
-    const rigLib = ANIM_V2.enabled && mechV2Candidate()
-      ? await loadRigLibrary().catch((err) => { console.warn('[AN1-F7] MechRig:', err); return null; })
-      : null;
-    this.animator = rigLib ? new MechAnimatorV2(this, rigLib) : new MechAnimator(this, lib);
-    // [proc-robot] the procedural display wraps the GLB animator (its clips keep driving the hidden simulation body)
-    // [basic-m1] a race with GLB skins gets the display wrapper too (config only, the same on every client)
-    if (procRobotCandidate(this.race, this.loadout) || hasGlbSkins(this.race ?? RACE) || mechV2Candidate()) { // [V2R-W1]
-      this.procVisual = new ProcMechVisual(this);
-      this.animator = new ProcRobotAnimator(this, null, this.animator);
-    }
-    this.animator.rebuild();
-    this.procVisual?.sync(); // [proc-robot]
-    // [B5 glb-fx] display only: never moves GLB nodes (MechPart.muzzlePoint = simulation shot origin), flashes live in
-    // their own scene group, so the mech's hierarchy and matrices stay as the simulation sees them
-    this.attackFx = new GlbAttackFx(this);
-    this.#updateCrewLook();
     return this;
   }
 
@@ -232,7 +253,7 @@ export class ModularMech extends THREE.Group {
   get freeArmSlots() { return ARM_SLOTS.filter((s) => !this.parts[s]?.alive); }
   /** Arm slots with a broken arm still mounted (0 HP: no weapons, may fall off when hit again) */
   get brokenArmSlots() { return ARM_SLOTS.filter((s) => this.parts[s] && !this.parts[s].alive); }
-  /** Crew evasion bonus + [AB1-W1] 'evasion' abilities of live parts (LightbendingTorso) – always, attacking or moving */
+  /** Crew evasion bonus + [AB1-W1] 'evasion' abilities of live parts (Lightbending) – always, attacking or moving */
   get evasion() { return (this.stats?.evasion ?? 0) + this.evasionBonus; }
 
   /**
@@ -374,7 +395,7 @@ export class ModularMech extends THREE.Group {
     this.order = null;
     clearQueue(this);
     this.reboardBlock = 0;
-    for (const part of Object.values(this.parts)) part.setStats(partStats(part.stats.path, part.key, this.race, team));
+    for (const part of Object.values(this.parts)) part.setStats(partStats(part.stats.key, part.key, this.race, team));
     for (const u of this.world?.units ?? []) {
       // [P2711][UPR2-W4] attacks that are no longer against an enemy end (new side, and allies of the new owner); guard /
       // repair / other orders of any team except the new owner on this mech end too (old owner, now enemy or ally)
@@ -496,10 +517,9 @@ export class ModularMech extends THREE.Group {
     this.order = null;
     this.setSelected(false);
     // [R9] burns first, explodes after the fall (data/explosions.json). [AB1-W3] a hover mech falls with its own clip
-    // (hover_death): the animator starts the burning when the clip lands (MechAnimator.scheduleDeathFx below); without an
+    // (hover_death): the animator starts the burning when the clip lands (MechAnimatorV2.scheduleDeathFx below); without an
     // animator (headless) or a delay it starts now. Effects.unitDeath is visual only – the simulation does not depend on it.
-    // The proc-robot wrapper (ProcRobotAnimator) forwards to the GLB animator in `inner`.
-    const deathAnim = this.animator?.inner ?? this.animator;
+    const deathAnim = this.animator;
     const landDelay = deathAnim?.scheduleDeathFx ? deathAnim.deathLandTime ?? 0 : 0;
     if (!(landDelay > 0)) this.world?.effects.unitDeath(this);
     if (this.teamRing) this.teamRing.visible = false;
@@ -524,7 +544,7 @@ export class ModularMech extends THREE.Group {
     if (!Object.keys(this.parts).length) { // everything flew off
       if (landDelay > 0) this.world?.effects.unitDeath(this); // [AB1-W3] nothing left to fall: burn / explode now
       this.removed = true;
-      (this.animator?.inner ?? this.animator)?.dispose?.(); // [AN1-F7] V2 animator: rig clone out of the mech
+      this.animator?.dispose(); // [AN1-F7] V2 animator: rig clone out of the mech
       return;
     }
     this.animator?.rebuild();
@@ -688,32 +708,31 @@ export class ModularMech extends THREE.Group {
   }
 
   /**
-   * Replaces the part in a slot with a new one from a model path (full HP), or with nothing (path null, arms
-   * only) – service in an assembly bay (Repair.js). Legs / torso keep everything mounted on them.
-   * In a world the swap happens inside a later simulation tick (World.deferLoad – same tick on every client);
-   * pass follow-up simulation changes as `onDone`, which runs inside that tick (a `.then` runs too late).
+   * Replaces the part in a slot with a new one from a part key (full HP), or with nothing (key null, arms only) – service
+   * in an assembly bay (Repair.js). Legs / torso keep everything mounted on them.
+   * [OL1-W3] Synchronous from data (no model load, no World.deferLoad): the swap and `onDone` happen right now, inside the
+   * calling simulation step – the same tick on every client. The promise only reports the result (and an error).
    * @param {(old: MechPart|null) => void} [onDone]  called synchronously right after the swap
    * @returns {Promise<MechPart|null>} the removed part (detached, not a wreck), or null when the slot was empty
    *   or held a broken (0 HP) arm, which is scrapped
    */
-  replacePart(slot, path, onDone = null) {
-    const load = () => (path ? loadModel(path) : null);
-    const apply = (object) => {
-      const old = this.#swapPart(slot, path, object);
+  replacePart(slot, key, onDone = null) {
+    try {
+      const old = this.#swapPart(slot, key);
       onDone?.(old);
-      return old;
-    };
-    if (this.world) return this.world.deferLoad(load, apply);
-    return Promise.resolve().then(load).then(apply);
+      return Promise.resolve(old);
+    } catch (err) {
+      return Promise.reject(err);
+    }
   }
 
-  #swapPart(slot, path, object) {
+  #swapPart(slot, key) {
     if (this.destroyed) return null;
     const old = this.parts[slot] ?? null;
     // A broken arm (0 HP) is scrap: it is removed but not handed back (Repair would return it to the part stock)
     const returned = old?.alive ? old : null;
-    const part = object ? new MechPart(slot, object, partStats(path, slot, this.race, this.team)) : null;
-    if (part) this.#paint(part);
+    const part = key ? new MechPart(slot, partStats(key, slot, this.race, this.team)) : null;
+    if (part) { syncPickProxy(part); this.#paint(part); } // [OL1-W4]
     if (old) { old.object.removeFromParent(); old.mech = null; delete this.parts[slot]; }
     if (ARM_SLOTS.includes(slot)) {
       if (part) this.#mountToSlot(part, slot);
@@ -722,23 +741,24 @@ export class ModularMech extends THREE.Group {
       for (const arm of arms) arm.object.removeFromParent();
       part.mech = this;
       this.parts.torso = part;
-      this.#socket(this.parts.legs.object, SOCKETS.torso).add(part.object);
-      this.sockets.leftArm = this.#socket(part.object, SOCKETS.leftArm);
-      this.sockets.rightArm = this.#socket(part.object, SOCKETS.rightArm);
+      this.#mountTorso(part);
       for (const arm of arms) this.#mountToSlot(arm, arm.slot);
-    } else { // legs: the torso moves onto the new legs' socket
+    } else { // legs: the torso moves onto the new legs' waist
       const torso = this.parts.torso;
       torso.object.removeFromParent();
       part.mech = this;
       this.parts.legs = part;
       this.add(part.object);
-      this.#socket(part.object, SOCKETS.torso).add(torso.object);
-      this.#restPose(); // [AN1-F1] measured in the rest pose, never in the pose the running clip holds
+      this.#mountTorso(torso);
       this.#placeOnGround();
     }
     if (!ARM_SLOTS.includes(slot)) { // body size changed: new footprint, aim height and rings
-      this.#restPose(); // [AN1-F1] as at load: the measurement must not depend on the animation (#rebuildAnimation re-poses)
-      for (const ring of [this.selectionRing, this.teamRing]) ring?.removeFromParent();
+      for (const ring of [this.selectionRing, this.teamRing]) {
+        if (!ring) continue;
+        ring.removeFromParent();
+        ring.geometry.dispose(); // [OL1-W3] the old rings were left undisposed
+        ring.material.dispose();
+      }
       this.teamRing = null;
       this.#createRings();
     }
@@ -780,7 +800,10 @@ export class ModularMech extends THREE.Group {
     drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
     drapeRing(this.teamRing, this);
     this.animator?.update(dt);
-    this.attackFx?.update(dt); // [B5 glb-fx] after the mixer (additive recoil)
+    // [OL1-W3] display (was ProcRobotAnimator.update): console switch steelMen.mechV2, V2 visual tick (batcher, shield)
+    this.procVisual?.pollSwitch();
+    this.procVisual?.tick(dt);
+    this.attackFx?.update(dt); // [OL1-W4] muzzle flashes
     this.procModel?.setCloaked?.(this.cloaked && !this.destroyed ? 1 : 0); // [A9] Camo torso look (visual only, idempotent; enemies: FogOfWar hides)
     if (this.inFlight) this.#updateFlight(dt); // [R2] a flight always ends with a landing (even a wreck lands first)
     this.flightCooldown = Math.max(0, this.flightCooldown - dt);
@@ -979,19 +1002,16 @@ export class ModularMech extends THREE.Group {
     // stateHash keeps no weapon state (its effect shows in HP).
     const variant = weapon.meleeVariant ?? 0;
     if (s.class === 'melee') weapon.meleeVariant = variant + 1;
-    let clip = null;
     if (s.stopsToFire || !moving) {
-      // The arm that physically holds the weapon (a mirrored arm sits on the other side)
-      const side = weapon.part.slot === 'leftArm' ? 'left' : weapon.part.slot === 'rightArm' ? 'right' : null;
-      clip = this.animator.attack(weapon.part.set, side, s.attackTime, variant);
+      // The arm that holds the weapon ([OL1-W3] slot = the robot's own side, ARMS.sides); display only, no animator headless
+      const side = ARMS.sides[weapon.part.slot]?.robot ?? null;
+      this.animator?.attack(weapon.part.set, side, s.attackTime, variant);
     }
+    this.attackFx?.attack(weapon.part, s, s.attackTime, s.burst); // [OL1-W4] display only: muzzle flashes (minimal effect density)
     // [AN1-HT] how a melee blow lands = hit type of this variant (rules.anim.meleeHitTypes, Stats variantHitTypes),
     // else weapon data hitType [AN1-F1]; also when fired on the move
     const vh = s.variantHitTypes;
     const hit = vh?.length ? vh[variant % vh.length] : s.hitType;
-    // [proc-robot] robot attack animation (visual only): the turret fires on the move too, arms only when standing
-    if (weapon.part.slot === 'torso' || s.stopsToFire || !moving) this.animator.visualAttack?.(weapon.part.slot, s.attackTime, s.burst);
-    this.attackFx?.attack(weapon.part, s, clip, s.attackTime, s.burst); // [B5 glb-fx] display only
     this.world.schedule(s.attackTime * s.hitAt, () => {
       if (weapon.part.mech === this) releaseAttack(this.world, this, weapon, target, { hit }); // arm may be gone by now
     });
@@ -1127,7 +1147,7 @@ export class ModularMech extends THREE.Group {
     return true;
   }
 
-  // ---------- [R2] jet movement: JetPack flight, rift hops ([A15] speed legs 'hopRun') ----------
+  // ---------- [R2] jet movement: Jetpack flight, rift hops ([A15] speed legs 'hopRun') ----------
 
   // At the takeoff of a planned flight: stand, face the landing point, take off once recharged. Returns true when it
   // took off. Waiting does not count as being blocked (blockedOnTheWay is not called).
@@ -1183,8 +1203,8 @@ export class ModularMech extends THREE.Group {
     const phase = t >= 1 ? null : t < share ? 'takeOff' : t > 1 - share ? 'land' : 'fly';
     if (phase !== f.phase) {
       f.phase = phase;
-      const clip = phase ? this.flightAbility?.clips?.[phase] ?? null : null;
-      this.animator?.setAirClip(clip, { loop: phase === 'fly', duration: f.duration * share });
+      // [OL1-W3] the animator picks its jet clip by the phase name (ANIM_V2.clips.air); display only
+      this.animator?.setAirClip(phase, { loop: phase === 'fly', duration: f.duration * share });
     }
     if (t >= 1) {
       this.inFlight = false;
@@ -1466,7 +1486,8 @@ export class ModularMech extends THREE.Group {
     if (this.parts[slot]) this.detachArm(slot, false);
     this.world.takeWreck(wreck);
     this.#mountToSlot(part, slot);
-    part.setStats(partStats(part.stats.path, part.key, this.race, this.team)); // the new owner's research applies
+    // the new owner's research applies; [OL1-W2] a captured arm keeps the faction that made it (its key names the race)
+    part.setStats(partStats(part.stats.key, part.key, this.race, this.team));
     part.restore(MECH.pickupHpRatio);
     this.#refreshStats();
     this.#rebuildAnimation();
@@ -1476,7 +1497,7 @@ export class ModularMech extends THREE.Group {
 
   /** The team's research changed: every mounted part re-reads its stats (HP keep their share of max HP) */
   applyResearch() {
-    for (const part of Object.values(this.parts)) part.setStats(partStats(part.stats.path, part.key, this.race, this.team));
+    for (const part of Object.values(this.parts)) part.setStats(partStats(part.stats.key, part.key, this.race, this.team));
     this.#refreshStats();
   }
 
@@ -1504,28 +1525,14 @@ export class ModularMech extends THREE.Group {
   }
 
   /**
-   * Rebuilds the animation bindings after the arms changed. A running attack clip survives it (same clip, same
-   * time and rate): the shots of the attack are released on their own timers, so cutting the clip made the mech
-   * fire while standing in the idle pose. Display only – nothing in the simulation depends on it ([AN1-F1]: shot
-   * origins come from the parts' rest pose (MechPart.muzzlePoint), the melee hit type from weapon data, the arm wreck
-   * lands without its clip, so neither this re-binding nor the order of world.mechs changes the world state).
+   * Rebuilds the display after the parts changed (V2 slots, animator bindings). Display only – nothing in the simulation
+   * depends on it ([AN1-F1]: shot origins come from the parts' bodies (MechPart.muzzlePoint, [OL1-W3] data), the melee hit
+   * type from weapon data, the arm wreck lands without a clip, so neither this re-binding nor the order of world.mechs
+   * changes the world state).
    */
   #rebuildAnimation() {
-    this.procVisual?.sync(); // [proc-robot] part combination changed: new robot / hidden slot / back to GLB
-    // [basic-m1] a picked-up / swapped part of a race whose skins are not loaded yet: load them, then redraw (display only)
-    const skins = this.procVisual ? missingGlbSkins(this, this.race ?? RACE) : null;
-    skins?.then(() => { if (!this.removed && this.procVisual) this.procVisual.sync(); });
-    const an = this.animator;
-    if (!an) return;
-    const run = an.attackAction;
-    const name = run && !an.dead ? run.getClip().name : null;
-    const time = run?.time ?? 0;
-    const rate = run?.timeScale ?? 1;
-    an.rebuild();
-    if (!name || !an.playOnce(name, 0)) return;
-    an.attackAction = an.oneShot;
-    an.oneShot.timeScale = rate;
-    an.oneShot.time = time;
+    this.procVisual?.sync(); // [proc-robot] part combination changed: new V2 slots / hidden slot
+    this.animator?.rebuild(); // [OL1-W3] MechAnimatorV2 only (the old clip-keeping of MechAnimator is gone)
   }
 
   /** [P2711-W1] `active` the crew look was last set for (display only; null = never set) */
@@ -1533,18 +1540,19 @@ export class ModularMech extends THREE.Group {
 
   // Crewless mechs power down and show a grey selection ring
   #updateCrewLook() {
-    this.#crewLook = this.animator ? this.active : null; // not loaded yet: load() calls this again
+    this.#crewLook = this.assembled ? this.active : null; // not assembled yet: load() calls this again ([OL1-W3] headless: no animator)
     this.animator?.setCrewed(this.active);
     this.selectionRing?.material.color.setHex(this.active ? RINGS.activeColor : RINGS.noCrewColor);
   }
 
-  // Připojí ruku na kotevní bod; na opačnou stranu ji zrcadlí
+  // Připojí ruku na kotevní bod. [OL1-W3] The arm takes the body of that side (MechPart.useSlot) – nothing is mirrored.
   #mountToSlot(part, slot) {
     const obj = part.object;
-    resetPose(obj);
+    part.useSlot(slot);
+    syncPickProxy(part); // [OL1-W4] the arm's pick box follows the body of the side it is mounted on
     obj.position.set(0, 0, 0);
     obj.quaternion.identity();
-    obj.scale.set(slot === part.key ? 1 : -1, 1, 1);
+    obj.scale.set(1, 1, 1);
     this.sockets[slot].add(obj);
     // [N1] no repaint here: an arm picked up in the field keeps its model and colour until an assembly bay (#paintInBay)
     part.mech = this;
@@ -1553,7 +1561,8 @@ export class ModularMech extends THREE.Group {
     this.parts[slot] = part;
   }
 
-  // Ze které strany přišel zásah (model se dívá po +Z, ArmRight je na +X)
+  // Ze které strany přišel zásah (model se dívá po +Z). [OL1-W3] +X = the robot's left: a blow from there is 'left'
+  // (clip hit_left = blow from the robot's left, blender/anim/v2/clips_misc.py); display only
   #hitDirection(source) {
     if (!source) return 'front';
     const local = this.worldToLocal(source.clone());
@@ -1561,48 +1570,43 @@ export class ModularMech extends THREE.Group {
     const a = Math.abs(angle);
     if (a < Math.PI / 4) return 'front';
     if (a > (3 * Math.PI) / 4) return 'back';
-    return angle > 0 ? 'right' : 'left';
+    return angle > 0 ? 'left' : 'right';
   }
 
-  #socket(parentObject, socketName) {
-    const socket = parentObject.getObjectByName(socketName);
-    if (socket) return socket;
-    console.warn(`[ModularMech] Socket "${socketName}" nenalezen v ${parentObject.name}, používám kořen.`);
-    return parentObject;
+  /** [OL1-W3] Mounts the torso on the legs' waist point and takes its shoulder points as the arm sockets */
+  #mountTorso(torso) {
+    const legs = this.parts.legs;
+    const obj = torso.object;
+    obj.position.set(0, 0, 0);
+    obj.quaternion.identity();
+    obj.scale.set(1, 1, 1);
+    (legs.point(MECH_BODY.nodes.waist) ?? legs.object).add(obj);
+    for (const slot of ARM_SLOTS) this.sockets[slot] = torso.point(MECH_BODY.nodes.shoulder[ARMS.sides[slot].data]) ?? obj;
   }
 
-  // [AN1-F1] All mounted parts back in their rest pose (userData.rest) before a simulation measurement during the game
-  // (part swap): #placeOnGround / #createRings read the meshes' world matrices. Display: the animator re-poses them.
-  #restPose() {
-    for (const part of Object.values(this.parts)) resetPose(part.object);
-  }
-
-  // Počátek nohou je v pánvi – posuneme model, aby stál chodidly na y = 0 skupiny
+  // [OL1-W3] The legs' frame is the mech root with the feet on y 0 (data/mechSim.json): the legs sit at the mech's origin
   #placeOnGround() {
-    const root = this.parts.legs.object;
-    root.position.y = 0;
-    this.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(root);
-    root.position.y = this.position.y - box.min.y;
+    this.parts.legs.object.position.set(0, 0, 0);
+  }
+
+  /** [OL1-W3] Box of a mounted part in mech space (data box × mount chain; the mech's own transform left out) */
+  #partBox(part, out) {
+    return out.copy(part.restBox).applyMatrix4(restMatrix(part.object, this, _mechM));
+  }
+
+  /** [OL1-W3] Position of a mounted node in mech space */
+  #nodePos(node, out) {
+    return out.setFromMatrixPosition(restMatrix(node, this, _mechM));
   }
 
   // Selection ring (own units) + always visible team ring for other teams (than the local player's – display
   // only, the simulation never reads it); also sets radius / aim height
   #createRings() {
-    // Body = legs + torso only; long weapons (katana…) must not inflate the footprint
-    this.updateMatrixWorld(true);
-    const box = new THREE.Box3();
-    const meshBox = new THREE.Box3();
-    for (const mesh of [...this.parts.legs.meshes, ...this.parts.torso.meshes]) {
-      // Geometry only – expandByObject would include child nodes (arms hang under torso nodes)
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      box.union(meshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
-    }
-    box.min.sub(this.position);
-    box.max.sub(this.position);
+    // Body = legs + torso only; long weapons (katana…) must not inflate the footprint. [OL1-W3] data boxes in mech space
+    const box = this.#partBox(this.parts.legs, _bodyBox).union(this.#partBox(this.parts.torso, _partBox));
     const bodyRadius = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * MOVEMENT.bodyRadiusFactor;
     // Arms stick out sideways – without them neighbouring mechs would walk through each other's arms
-    // [H2] the body is capped too (wide JetPack torso): a mech never exceeds MOVEMENT.maxMechRadius
+    // [H2] the body is capped too (wide Jetpack torso): a mech never exceeds MOVEMENT.maxMechRadius
     this.radius = Math.min(Math.max(bodyRadius, this.#armRadius()), MOVEMENT.maxMechRadius);
     // Ring a bit outside the footprint
     const r = Math.max(this.radius * MOVEMENT.ringRadiusFactor, this.radius + MOVEMENT.ringMinMargin);
@@ -1632,47 +1636,36 @@ export class ModularMech extends THREE.Group {
    * their bounding box × MECH_COLLISION.footRadiusFactor), touching everything lower than the shoulders (crews,
    * vehicles, low buildings / walls, rifts); `shoulderHeight` = arm-socket height above the feet. `radius` (shoulders)
    * stays for mechs and tall things. Data overrides: legs `collision.footRadius`, torso `collision.shoulderHeight`.
-   * Measured from the bind pose like `radius`, so it is the same on every client.
+   * Measured from the data bodies ([OL1-W3] data/mechSim.json) like `radius`, so it is the same on every client.
    * @param {number} feetY  lowest point of the legs + torso box relative to the mech's position
    */
   #measureCollision(feetY) {
-    const box = new THREE.Box3();
-    const meshBox = new THREE.Box3();
-    for (const mesh of this.parts.legs.meshes) {
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      box.union(meshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
-    }
+    const box = this.#partBox(this.parts.legs, _partBox);
     const measured = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * MECH_COLLISION.footRadiusFactor;
     const foot = this.parts.legs.stats.collision?.footRadius ?? Math.max(measured, MECH_COLLISION.minFootRadius);
     this.footRadius = Math.min(foot, this.radius); // the legs never reach further than the shoulders
     const socket = this.sockets.leftArm ?? this.sockets.rightArm;
-    const socketY = socket ? socket.getWorldPosition(new THREE.Vector3()).y - this.position.y - feetY : this.bodyHeight;
+    const socketY = socket ? this.#nodePos(socket, _sockL).y - feetY : this.bodyHeight;
     this.shoulderHeight = this.parts.torso.stats.collision?.shoulderHeight
       ?? socketY * MECH_COLLISION.shoulderHeightFactor;
   }
 
   /**
-   * Footprint of the arms (bind pose): (half the distance between the arm sockets + arm thickness)
-   * × MOVEMENT.armRadiusFactor. Thickness = how far the arm geometry reaches sideways past its socket
-   * (capped, so a blade held sideways does not blow up the footprint). Uses the sockets even when an
-   * arm is missing – the radius stays the same for the mech's whole life.
+   * Footprint of the arms: (half the distance between the arm sockets + arm thickness) × MOVEMENT.armRadiusFactor.
+   * Thickness = how far the arm box reaches sideways past its socket (capped, so a blade held sideways does not blow up
+   * the footprint). Uses the sockets even when an arm is missing. [OL1-W3] Data boxes / shoulder points in mech space.
    */
   #armRadius() {
-    const inv = this.matrixWorld.clone().invert();
-    const l = this.sockets.leftArm.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
-    const rt = this.sockets.rightArm.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+    const l = this.#nodePos(this.sockets.leftArm, _sockL);
+    const rt = this.#nodePos(this.sockets.rightArm, _sockR);
     const halfSockets = Math.hypot(l.x - rt.x, l.z - rt.z) / 2;
     let thickness = 0;
-    const meshBox = new THREE.Box3();
     for (const slot of ARM_SLOTS) {
       const part = this.parts[slot];
       if (!part) continue;
       const socketX = Math.abs((slot === 'leftArm' ? l : rt).x);
-      for (const mesh of part.meshes) {
-        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-        meshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld).applyMatrix4(inv);
-        thickness = Math.max(thickness, Math.max(Math.abs(meshBox.min.x), Math.abs(meshBox.max.x)) - socketX);
-      }
+      const b = this.#partBox(part, _partBox);
+      thickness = Math.max(thickness, Math.max(Math.abs(b.min.x), Math.abs(b.max.x)) - socketX);
     }
     thickness = THREE.MathUtils.clamp(thickness, 0, MOVEMENT.maxArmThickness);
     return (halfSockets + thickness) * MOVEMENT.armRadiusFactor;
@@ -1685,7 +1678,7 @@ export class ModularMech extends THREE.Group {
     this.position.y -= MECH.sinkSpeed * dt;
     if (this.position.y < this.world.heightAt(this.position.x, this.position.z) - MECH.sinkDepth) {
       this.removed = true;
-      (this.animator?.inner ?? this.animator)?.dispose?.(); // [AN1-F7] V2 animator: rig clone out of the mech
+      this.animator?.dispose(); // [AN1-F7] V2 animator: rig clone out of the mech
     }
   }
 

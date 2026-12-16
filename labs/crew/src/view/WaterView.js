@@ -104,9 +104,12 @@ void main() {
   wc += cGlint * spec;
   wa = min(1.0, wa + spec);
 #endif
-  // foam lines: the shore (pulsing) and the deep edge (where the mechs must stop)
+  // foam lines: the shore (pulsing); the deep edge only with W_DEEP_FOAM ([C134]: none - the deep water is not marked)
   float pulse = 1.0 + wFoam.w * sin(wTime * wFoamPulseSpeed);
-  float foam = max(band(r, wShore, wFoam.x * pulse), band(r, wDeep, wFoam.y));
+  float foam = band(r, wShore, wFoam.x * pulse);
+#ifdef W_DEEP_FOAM
+  foam = max(foam, band(r, wDeep, wFoam.y));
+#endif
 #ifdef W_FOAM_NOISE
   float fn = waves(vWorld.xz, wFoamNoise.x, wTime * wFoamNoise.y).x * detail;
   foam *= smoothstep(wFoamNoise.z - 0.3, wFoamNoise.z + 0.3, fn * 0.5 + 0.8);
@@ -177,6 +180,7 @@ export class WaterView {
     this.geometry = ringGeometry(this.radii, cfg.angularSegments[t], water, cfg);
     const C = cfg.colors, A = cfg.alpha, F = cfg.foam;
     const defines = { W_WAVE_COUNT: cfg.waves.length };
+    if (F.deepWidth > 0) defines.W_DEEP_FOAM = '';   // [C134] 0 = no foam line at the deep edge
     if (t >= 1) defines.W_NORMALS = '';
     if (t >= 2) { defines.W_SWELL = ''; defines.W_FOAM_NOISE = ''; }
     this.material = new THREE.ShaderMaterial({
@@ -198,7 +202,9 @@ export class WaterView {
         wTime: { value: 0 },
         wInner: { value: this.radii[0] },
         wShore: { value: water.shoreRadius },
-        wDeep: { value: water.deepRadius },
+        // [C134] the colour change centred on the middle of the irregular edge's band (deepRadius .. + deepShape.extra) and
+        // spread over MAP_WATER.deepBlend: the look no longer shows where the mechs must stop
+        wDeep: { value: water.deepRadius + (Number.isFinite(water.deepShape?.extra) ? water.deepShape.extra : 0) / 2 },
         wBeachFade: { value: cfg.beachFade },
         wDeepBlend: { value: cfg.deepBlend },
         wFarBlend: { value: cfg.farBlend },

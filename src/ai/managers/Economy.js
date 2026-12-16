@@ -435,7 +435,7 @@ export class EconomyManager {
     const towers = Math.min(cfg.antiAir?.towers ?? 0, enemyAir);
     if (towers > 0 && resolveStructure('@antiAir', ai.race, unlocks)) {
       const have = owned('@antiAir');
-      // [A9-F4b] the dedicated AA tower (air-only weapon, aaTurret after its research) once the team may build it;
+      // [A9-F4b] the dedicated AA tower (air-only weapon, turretAntiAir after its research) once the team may build it;
       // `have` counts every anti-air tower, so the cheap dual-purpose one built before still counts
       const aa = resolveStructure('@airDefense', ai.race, unlocks);
       const value = aa && checkRules(ai.world, ai.team, ai.race, aa, unitStats('structures', aa, ai.race, ai.team)) === '' ? aa : '@antiAir';

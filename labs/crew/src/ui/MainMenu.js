@@ -54,9 +54,12 @@ import { netCosmetics, soloMaxEnemies } from '../net/matchSetup.js';
 import { arenaChoiceIds, choiceArenas, hasArenaChoice, keepArenaChoice, pickArena, RANDOM_ARENA, MODE } from '../sim/match.js';   // [C29a] map choice, [C105] MODE.HUNTER
 import { arenaDataNow, arenaName, loadArenasData } from './ArenaDataCache.js';
 import { CAMPAIGN_BACK, CAMPAIGN_MENU, CAMPAIGN_SCREENS } from '../config.js';   // [C91]
+import { PRACTICE_MENU } from '../config.js';   // [C135] Practice
 import { getCampaign, onCampaignChange, updateCampaign } from '../core/Profile.js';       // [C91] [C92] mission results
 import { campaignStarted } from '../campaign/save.js';
 import { CampaignScreen } from './CampaignScreen.js';
+import { loadVoteRules, openSoloVote } from './SteelfrontVoteDialog.js';   // [C128] Steelfront faction vote (solo)
+import { STEELFRONT_SETUP } from '../config/steelfront.js';   // [C128] solo team size (re-export in src/config.js: coordinator)
 import { CampaignCreateScreen } from './CampaignCreateScreen.js';
 import { CampaignBriefingScreen } from './CampaignBriefingScreen.js';
 import { CampaignResultScreen } from './CampaignResultScreen.js';                     // [C92] mission result
@@ -95,6 +98,8 @@ function defenseAllies(setup) {
 
 /** [C67] balance.modes id of the team deathmatch (reinforcements, respawn by lift) */
 const TDM_MODE = 'tdm';
+/** [C123] balance.modes id of Steelfront (teams of up to 4, structures, lanes; start kit for everybody) */
+const STEELFRONT_MODE = 'steelfront';
 /** [C67] Balance id of saved slot i as a respawn choice (crew_player_s1..) */
 const tdmChoiceId = (i) => `${LOADOUT_IDS.playerMech}_s${i + 1}`;
 
@@ -154,6 +159,7 @@ export class MainMenu {
     this.netPending = false;     // [C7] the running round is a network match (NetScreen onStart)
     this.campaignPending = null;  // [C92] the running round is a campaign mission: { mission, session }
     this.campaignLast = null;     // [C92] the last mission played (Retry on the result screen)
+    this.hangarReturn = null;     // [C135] screen the hangar's Back / Esc returns to (Practice), null = HANGAR_BACK (home)
     this.onElClick = (e) => this.#onClick(e);
     this.onKeyDown = (e) => this.#onKey(e);
     el.addEventListener('click', this.onElClick);
@@ -219,6 +225,16 @@ export class MainMenu {
     if (screen === MENU.playScreen && prev !== MENU.playScreen) this.el.querySelector(`section[data-screen="${MENU.playScreen}"] button:not(:disabled)`)?.focus();
     this.#syncHangarScreens(screen);
     if (screen === 'battle') ensureHangarData().then(() => { if (this.screen === 'battle') { this.#renderBattle(); this.#loadBattleArenas(); } }).catch(() => {});   // [C6] loadout line, [C29a] maps
+    if (screen === PRACTICE_MENU.screen) {   // [C135] the loadout line once the hangar data is there, focus on Start
+      const focus = prev !== screen;
+      const startBtn = () => this.el.querySelector(`section[data-screen="${PRACTICE_MENU.screen}"] [data-action="practiceStart"]`);
+      if (focus) startBtn()?.focus();
+      ensureHangarData().then(() => {
+        if (this.screen !== PRACTICE_MENU.screen) return;
+        this.#renderPractice();
+        if (focus) startBtn()?.focus();
+      }).catch(() => {});
+    }
   }
 
   /** [C6] Opens the hangar-group screen named `screen` and closes the others (idempotent); null closes all */
@@ -238,10 +254,11 @@ export class MainMenu {
   /** Disables Start while the arena is loading (busy) and shows the loading text on it */
   setBusy(busy) {
     this.busy = busy;
-    const btn = this.el.querySelector('[data-action="start"]');
-    if (!btn) return;
-    btn.disabled = busy;
-    btn.textContent = t(busy ? 'menu.loading' : 'menu.start');
+    // [C135] the Solo screen's Start and the Practice screen's Start
+    for (const btn of this.el.querySelectorAll('[data-action="start"], [data-action="practiceStart"]')) {
+      btn.disabled = busy;
+      btn.textContent = t(busy ? 'menu.loading' : 'menu.start');
+    }
   }
 
   /**
@@ -265,6 +282,9 @@ export class MainMenu {
     const wasNet = this.netPending || !!result?.net;   // [C7] a network match: back to the net screen
     this.netPending = false;
     // [C90] Multiplayer / Solo; an arena that never started shows home (main.js puts the error line under its buttons)
+    // [C135] Practice: back to its own screen, no XP, credits or achievements (training only: user 2026-12-15)
+    const practice = !wasNet && result?.mode === PRACTICE_MENU.mode;
+    if (practice) { this.show(failed ? MENU.backScreen : PRACTICE_MENU.screen); return; }
     const back = wasNet ? 'net' : (failed ? MENU.backScreen : 'battle');
     if (!failed) this.#evaluateAchievements(result);   // [C33] every path (runs after the rewards below)
     if (!failed && isDefenseResult(result)) {   // [C26] Defense (single player / network): kills + waves, the wave record
@@ -433,6 +453,10 @@ export class MainMenu {
         ...defenseOptions(setup) };   // [C78] building and upgrades, death wipe, respawn between waves (check boxes)
     }
     if (session.arenaMode === TDM_MODE) Object.assign(session, withTdmChoices(session, d.catalog, progress, setup, d.cosmetics));   // [C67]
+    // [C123] Steelfront: team size + difficulty only (every mech plays the start kit: Arena.js builds it, no loadout choices)
+    if (session.arenaMode === STEELFRONT_MODE) {
+      session.arenaOptions = { ...session.arenaOptions, teamSize: defenseAllies(setup) + 1, difficulty: setup.difficulty };
+    }
     // [C67] free battle Elimination: teams always even (bot allies beside the player, match.js balancedRoster)
     if (session.arenaMode === 'duel') session.arenaOptions = { ...session.arenaOptions, balanceTeams: true };
     // [C29a] a mode with a map choice: always a concrete map - "random" is decided here, on every start from the menu
@@ -470,6 +494,32 @@ export class MainMenu {
       <div class="factions battle-choices">${ids.map((id) => choice('arena', esc(id), id === current, esc(arenaName(id)))).join('')}</div>`;
   }
 
+  // ---- [C128] Steelfront solo: the faction vote (player + bots, src/ui/SteelfrontVoteDialog.js) before the round; the
+  // result goes in as arenaOptions.factions (match.factions). Every other mode starts at once as before.
+  // Round 3: always 4 v 4 (coordinator after the user's '4v4': the team size row is hidden for Steelfront); the rules load
+  // asynchronously - a player who left the Solo screen meanwhile gets no dialog / round.
+  #startFree(session) {
+    if (session?.arenaMode !== STEELFRONT_MODE) { this.#play(session); return; }
+    if (this.sfVote) return;
+    const screen0 = this.screen;
+    const sf = { ...session, arenaOptions: { ...session.arenaOptions, teamSize: STEELFRONT_SETUP.soloTeamSize } };
+    const handle = { close: () => { handle.closed = true; } };   // placeholder while the rules load
+    this.sfVote = handle;
+    const stale = () => handle.closed || this.disposed || this.screen !== screen0;
+    loadVoteRules().then((rules) => {
+      if (stale()) { if (this.sfVote === handle) this.sfVote = null; return; }
+      if (!rules.factions.length) { this.sfVote = null; this.#play(sf); return; }   // no candidates: data defaults
+      this.sfVote = openSoloVote({ catalog: hangarDataNow()?.catalog ?? null, rules, teamSize: STEELFRONT_SETUP.soloTeamSize,
+        onCancel: () => { this.sfVote = null; },
+        onDone: (factions) => { this.sfVote = null; this.#play({ ...sf, arenaOptions: { ...sf.arenaOptions, factions } }); } });
+    }).catch((err) => {
+      console.warn('[crew] steelfront vote: data not loaded, default factions', err);
+      if (this.sfVote === handle) this.sfVote = null;
+      if (!stale()) this.#play(sf);
+    });
+  }
+  // ---- [/C128]
+
   /**
    * [C18] Starts a round (synchronously: main.js needs the user gesture): first tells the view who wears what - a local session
    * carries arenaOptions.cosmetics (buildSession), a network one the loadouts of its start payload (netCosmetics) - then onPlay.
@@ -499,7 +549,8 @@ export class MainMenu {
     const duel = s.mode === 'duel';
     const defense = isCoopMode(s.mode);   // [C26] bot allies + difficulty (of the monsters); [C105] Monster Hunter too
     const hunter = s.mode === HUNTER_MODE;
-    const tdm = s.mode === TDM_MODE;           // [C67] team size (= the allies setting + the player) + difficulty
+    // [C67] team size (= the allies setting + the player) + difficulty; [C123] Steelfront the same rows
+    const tdm = s.mode === TDM_MODE || s.mode === STEELFRONT_MODE;
     const range = (r) => Array.from({ length: r.max - r.min + 1 }, (_, i) => r.min + i);
     const allies = defenseAllies(s);
     // [C29a] bots: the menu range, capped by the chosen map(s) once their data is loaded (random: the smallest of the mode)
@@ -518,7 +569,7 @@ export class MainMenu {
           <div class="row-label">${t('menu.enemies')}</div>
           <div class="factions battle-choices">${range(enemyRange).map((n) => choice('enemies', n, n === enemies, n)).join('')}</div>
         </div>
-        <div ${defense || tdm ? '' : 'hidden'}>
+        <div ${(defense || tdm) && s.mode !== STEELFRONT_MODE /* [C128] Steelfront is always 4 v 4 */ ? '' : 'hidden'}>
           <div class="row-label">${t(tdm ? 'tdm.menu.teamSize' : 'menu.allies')}</div>
           <div class="factions battle-choices">${range(A.allies).map((n) => choice('allies', n, n === allies, tdm ? n + 1 : n)).join('')}</div>
         </div>
@@ -535,6 +586,38 @@ export class MainMenu {
   #renderBattle() {
     const el = this.el.querySelector('[data-screen="battle"]');
     if (el) el.innerHTML = this.#battleHtml();
+  }
+
+  /**
+   * [C135] Practice screen (Play -> Practice, user 2026-12-15): only the loadout and Start - no mode, difficulty, enemies or
+   * map (balance.modes.practice decides everything; single player only)
+   */
+  #practiceHtml() {
+    return `
+      <h2>${t('menu.practice')}</h2>
+      <p class="practice-hint">${t('practice.hint')}</p>
+      ${this.#loadoutLine()}
+      <div class="menu-actions">
+        <button class="menu-btn" data-action="play">${t('common.back')}</button>
+        <button class="menu-btn primary" data-action="practiceStart" ${this.busy ? 'disabled' : ''}>${t(this.busy ? 'menu.loading' : 'menu.start')}</button>
+      </div>`;
+  }
+
+  #renderPractice() {
+    const el = this.el.querySelector(`section[data-screen="${PRACTICE_MENU.screen}"]`);
+    if (el) el.innerHTML = this.#practiceHtml();
+  }
+
+  /**
+   * [C135] Session of a Practice round: the active loadout; while the hangar data is not loaded the mode's default mech
+   * (never null: main.js would fall back to the Solo screen's mode)
+   */
+  #practiceSession() {
+    const d = hangarDataNow();
+    if (!d) return { arenaMode: PRACTICE_MENU.mode, arenaOptions: {} };
+    const progress = getProgress();
+    return buildSession(d.catalog, { loadout: activeUsable(progress, d.catalog) ? progress.active : null,
+      setup: { mode: PRACTICE_MENU.mode }, cosmetics: d.cosmetics });
   }
 
   /**
@@ -586,7 +669,8 @@ export class MainMenu {
     // [C90] Multiplayer: its Back leads to the Play submenu (NetScreen navigates to 'home')
     const netNavigate = (screen) => this.show(screen === MENU.backScreen ? MENU.playScreen : screen);
     this.hangarScreens = {
-      hangar: new HangarScreen(section('hangar'), { navigate }),
+      // [C135] opened from the Practice screen: its Back leads there again (hangarReturn)
+      hangar: new HangarScreen(section('hangar'), { navigate: (s) => this.show(s === MENU.backScreen && this.hangarReturn ? this.hangarReturn : s) }),
       workshop: new WorkshopScreen(section('workshop'), { navigate }),
       // [C7] network game ([C90] Play -> Multiplayer): its close() outside a match leaves the room, so it lives in the same open / close group
       // [C45] closeXpSummary: the last round's summary left open in the lobby must not stay over the next match
@@ -638,6 +722,7 @@ export class MainMenu {
 
         <section class="menu-card play" data-screen="play">${this.#playHtml()}</section>
         <section class="menu-card battle" data-screen="battle"></section>
+        <section class="menu-card battle practice" data-screen="${PRACTICE_MENU.screen}"></section>
 
         <section class="menu-card hangar" data-screen="hangar"></section>
         <section class="menu-card hangar" data-screen="workshop"></section>
@@ -669,6 +754,7 @@ export class MainMenu {
     else this.settingsScreen = new SettingsScreen(settingsEl, { onBack: () => this.show(MENU.backScreen) });
     this.#attachHangar();
     this.#renderBattle();
+    this.#renderPractice();   // [C135]
     this.#syncError();
     this.show(this.screen);
   }
@@ -695,18 +781,23 @@ export class MainMenu {
     else if (d.enemies !== undefined) { saveArenaSetup({ enemies: Number(d.enemies) }); this.#renderBattle(); }
     else if (d.allies !== undefined) { saveArenaSetup({ allies: Number(d.allies) }); this.#renderBattle(); }   // [C26]
     else if (d.difficulty !== undefined) { saveArenaSetup({ difficulty: d.difficulty }); this.#renderBattle(); }
-    else if (action === 'hangar') this.show('hangar');
+    else if (action === 'hangar') {   // [C135] remember Practice as the hangar's way back (any other screen: HANGAR_BACK)
+      if (this.screen !== 'workshop') this.hangarReturn = this.screen === PRACTICE_MENU.screen ? PRACTICE_MENU.screen : null;
+      this.show('hangar');
+    }
     else if (action === 'pilots') this.show('pilots');   // [C14]
     else if (action === 'cosmetics') this.show('cosmetics');   // [C18]
     else if (action === 'achievements') this.show('achievements');   // [C33]
     else if (action === 'play') this.show(MENU.playScreen);   // [C90] the Play submenu
     else if (action === 'solo') this.show('battle');          // [C90] Play -> Solo = the battle screen
     else if (action === 'multiplayer') this.show('net');      // [C90] Play -> Multiplayer = the network game (C7)
+    else if (action === PRACTICE_MENU.action) this.show(PRACTICE_MENU.screen);   // [C135] Play -> Practice
+    else if (action === 'practiceStart') this.#play(this.#practiceSession());   // [C135] synchronously inside the click (as Start)
     else if (action === CAMPAIGN_MENU.playAction) {           // [C91] New mercenary first, then the campaign map; [C90] hook after
       this.show(campaignStarted(getCampaign()) ? CAMPAIGN_MENU.map : CAMPAIGN_MENU.create);
       this.onCampaign?.();
     }
-    else if (action === 'start') this.#play(this.#freeSession());   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
+    else if (action === 'start') this.#startFree(this.#freeSession());   // synchronously inside the click: main.js needs the user gesture (audio, fullscreen, gyro)
     else if (action === 'settings') this.show('settings');
     else if (action === 'credits') this.show('credits');
     else if (action === 'rts') this.onExitToRts?.();
@@ -718,11 +809,14 @@ export class MainMenu {
     if (this.el.hidden || e.code !== 'Escape' || e.repeat || e.defaultPrevented) return;
     if (this.screen === 'settings') { e.preventDefault(); this.settingsScreen?.requestLeave(); }
     else if (this.screen === 'pilotCreate' && !getActivePilot()) e.preventDefault();   // [C14] no pilot yet: no way back
+    else if (this.screen === 'hangar' && this.hangarReturn) { e.preventDefault(); this.show(this.hangarReturn); }   // [C135] back to Practice
     else if (this.screen !== MENU.backScreen) { e.preventDefault(); this.show(HANGAR_BACK[this.screen] ?? PILOT_BACK[this.screen] ?? COSMETICS_BACK[this.screen] ?? MENU.playBack[this.screen] ?? CAMPAIGN_BACK[this.screen] ?? MENU.backScreen); }   // [C6] workshop -> hangar, [C14] pilot screens, [C90] Solo / Multiplayer -> Play, [C91] campaign screens
   }
 
   dispose() {
     this.disposed = true;
+    this.sfVote?.close();   // [C128] an open Steelfront vote dialog
+    this.sfVote = null;
     closeStoryUi();   // [C101 review 1.2] an open choice / ending screen: its key listener and gamepad loop end
     this.el.removeEventListener('click', this.onElClick);
     window.removeEventListener('keydown', this.onKeyDown);

@@ -155,11 +155,11 @@ async function main() {
     section('Profile: ownership shared by the pilots, loadouts');
     loadRaw(null);
     setPilotFactions(ids, catalog.config.start.faction);
-    createPilot(0, { name: 'Ears X', faction: 'earth' });
+    createPilot(0, { name: 'Ears Earth', faction: 'earth' });
     updateProgress((p) => { ensureStarted(p, catalog); });
     const got = updateCosmetics((d) => acquireCosmetic(d, cat, EARS));
     check(got.ok && getCosmetics().owned.includes(EARS) && stored()?.cosmetics?.owned?.includes(EARS), 'acquired bunny ears are saved in profile.cosmetics');
-    createPilot(1, { name: 'Ears Y', faction: 'mars' });
+    createPilot(1, { name: 'Ears Mars', faction: 'mars' });
     updateProgress((p) => { ensureStarted(p, catalog); });
     check(getActivePilot().faction === 'mars' && getCosmetics().owned.includes(EARS), 'the second pilot owns them too (shared by the device)');
     const wearY = updateProgress((p) => mountCosmetic(p, cat, 'head', EARS, getCosmetics().owned));
@@ -183,7 +183,7 @@ async function main() {
     check(!getProgress().active.cosmetics, '"None" takes the ears off');
     reloadProfile();
     const loaded = updateProgress((p) => loadSlot(p, catalog, 0, { catalog: cat, owned: getCosmetics().owned }));
-    check(loaded.ok && getProgress().active.cosmetics?.head === EARS && getActivePilot().name === 'Ears X', 'after a reload the saved loadout loads with its cosmetics');
+    check(loaded.ok && getProgress().active.cosmetics?.head === EARS && getActivePilot().name === 'Ears Earth', 'after a reload the saved loadout loads with its cosmetics');
     resetPilot(1);
     check(getCosmetics().owned.includes(EARS) && reloadProfile().cosmetics.owned.includes(EARS), 'resetting a pilot keeps the cosmetics of the device');
     // garbage in the storage
@@ -219,7 +219,7 @@ async function main() {
     JSON.stringify(freeSession.arenaOptions.cosmetics));
   {
     const enemyId = enemyMechId('campaign', 0);
-    const enemyLoadout = { faction: 'mars', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'GattlingGun.arm' };
+    const enemyLoadout = { faction: 'mars', legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: 'GunMini.arm' };
     const sessionWith = (wear) => {
       const { patch } = buildBalancePatch(catalog, [{ id: LOADOUT_IDS.playerMech, loadout: wear ? withEars : loX }, { id: enemyId, loadout: enemyLoadout }]);
       const arenaOptions = { enemies: 1, difficulty: 'easy', playerMech: LOADOUT_IDS.playerMech, enemyMechs: [enemyId], balancePatch: patch };
@@ -321,7 +321,7 @@ const SKULL = 'skull';
 const V2_TYPES = ['earth', 'venus', 'mars', 'mercury'];
 const MARS_REPLACES = ['Y2_H_Helmet', 'Y2_H_Visor', 'Y2_H_Band', 'Y2_H_Chin'];
 // torso variants whose head meshes have other names (Venus Camo) / other plates under the skull (Mercury Lightbending)
-const VARIANT_KEYS = [mechModelKey('venus', { torso: 'Camo.torso' }), mechModelKey('mercury', { torso: 'LightbendingTorso.torso' }),
+const VARIANT_KEYS = [mechModelKey('venus', { torso: 'Camo.torso' }), mechModelKey('mercury', { torso: 'Lightbending.torso' }),
   mechModelKey('mars', { torso: 'Armor.torso' })];
 
 /** World box of the meshes under a node (visible ones only when asked) */

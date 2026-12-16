@@ -3,12 +3,15 @@
 // in by the caller). Runs once per ArenaSim (allocation is fine here).
 // Degrees from the data become radians; weapon / target / mech references are resolved to objects.
 
-import { DEG_TO_RAD, clamp } from './math.js';
+import { DEG_TO_RAD, clamp, yawOf } from './math.js';   // [C135] yawOf: a Practice path's first heading
 import { prepareDefense } from './defenseWorld.js';
 import { prepareSpawnZones } from './spawnZones.js';   // block C27
 import { preparePilotMods } from './pilot.js';           // block C16
 import { prepareBarriers, prepareWater } from './barriers.js';   // block C68, C106 (water)
 import { prepareAbilities, damageKindOf } from './abilities.js';   // block C83
+import { prepareSteelfront, capArmWeapon } from './steelfrontWorld.js';   // [C123] Steelfront
+import { MODEL_COLLISION, obstacleFromData } from './mapShapes.js';   // [C138] collision from the models
+import { buildObstacleGrid } from './obstacleGrid.js';                 // [C138] broadphase
 
 /** Weapon type ids (projectile.kind, view tracer style); acid / plasma = monster projectiles (block C24) */
 export const WEAPON_KIND = Object.freeze({ projectile: 0, rapid: 1, enemy: 2, missile: 3, melee: 4, laser: 5, acid: 6, plasma: 7 });
@@ -66,9 +69,26 @@ function prepareWeapon(id, w, raise = null, refill = null, kinds = null) {
     // melee (C4): reach in front of the body (m, plus the mech radius) and the assist cone
     reach: w.reach ?? 0,
     meleeCos: Math.cos((w.coneDeg ?? 0) * DEG_TO_RAD),
+    // [C121] hit type of each melee variant (RTS rules.anim.meleeHitTypes of the arm's family, src/loadout/catalog.js;
+    // weapons.js stepMelee plays variant arm.meleeVariant % length). null = every blow single (the target only)
+    variantHitTypes: Array.isArray(w.variantHitTypes) && w.variantHitTypes.length > 0 ? w.variantHitTypes.slice() : null,
     // laser (C4): damage and heat per second of beam
     dps: w.dps ?? 0,
     heatPerSec: w.heatPerSec ?? 0,
+  };
+}
+
+/**
+ * [C121] Secondary melee hits by hit type (balance.meleeSweep, from RTS rules.combat.sweep in Crew metres): arcs in
+ * degrees, narrowReach / slamRadius in m, damageFactor / slamFactor / slamEdge shares. Missing section = null (single only).
+ */
+function prepareMeleeSweep(s) {
+  if (!s || typeof s !== 'object') return null;
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
+  return {
+    arc: num(s.arc), wideArc: num(s.wideArc), narrowArc: num(s.narrowArc), narrowReach: num(s.narrowReach),
+    damageFactor: num(s.damageFactor), slamRadius: num(s.slamRadius), slamFactor: num(s.slamFactor),
+    slamEdge: Number.isFinite(s.slamEdge) ? s.slamEdge : 1,
   };
 }
 
@@ -103,7 +123,7 @@ function prepareEnergy(e) {
  * Mech definition: balance.mechs.<id> (speeds, part HP, weapons per mount) + the body (rules.mech: parts, mounts).
  * Player and AI mechs use the same definitions.
  */
-function prepareMech(id, m, weapons, shape, damage) {
+export function prepareMech(id, m, weapons, shape, damage) {
   // block C16: pilot skill multipliers of this mech entry (pilot.js); static ones are applied here, the rest per tick
   const pilot = preparePilotMods(m.pilotMods);
   const parts = shape.parts.map((p) => {
@@ -171,7 +191,7 @@ function prepareMech(id, m, weapons, shape, damage) {
     mounts,
     // block C83: passive part abilities (abilities.js; NO_ABILITIES when the entry has none)
     abilities: prepareAbilities(m.abilities, { legParts, corePart, mountParts: mounts.map((mt) => mt.part) }),
-    // block C83: x leg turn rate on the spot (RTS PhotonJetLegs mobility.pivotTurnFactor; 1 = none). Used by block C84.
+    // block C83: x leg turn rate on the spot (RTS JetPhoton mobility.pivotTurnFactor; 1 = none). Used by block C84.
     pivotTurnFactor: m.pivotTurnFactor > 0 && Number.isFinite(m.pivotTurnFactor) ? m.pivotTurnFactor : 1,
     hasArmShield,         // any mount with an arm shield (block C8, damage.js)
     hasShieldRaise,       // [C108] any mount whose shield is raised by its trigger (mech.js stepShieldRaise)
@@ -352,6 +372,10 @@ export function buildWorld(balance, a, match, rules) {
   for (const [id, w] of Object.entries(balance.weapons)) {
     weapons[id] = prepareWeapon(id, w, balance.armRaise, balance.magazineRefill, damage.kindByType);
   }
+  // [C123] Steelfront (match.steelfront): the mode's data + the arena's structures / lanes; every arm weapon of this world
+  // gets the mode's reduced range (before the mechs take their weapon records). Other modes: null, weapons untouched.
+  const steelfront = match.steelfront ? prepareSteelfront(balance.steelfront, a, match) : null;
+  if (steelfront?.ranges) for (const w of Object.values(weapons)) capArmWeapon(w, steelfront.ranges);
   const targetKinds = {};
   for (const [id, k] of Object.entries(balance.targets)) targetKinds[id] = prepareTargetKind(id, k, weapons, rules.targets);
   const mechs = {};
@@ -369,11 +393,27 @@ export function buildWorld(balance, a, match, rules) {
     ? prepareDifficulty(match.difficulty, balance.ai?.difficulty?.[match.difficulty]) : null;   // null = no AI brains (balance without ai levels)
 
   const half = a.size / 2;
-  const obstacles = a.obstacles.map((o) => ({
-    minX: o.x - o.w / 2, maxX: o.x + o.w / 2,
-    minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2,
-    minY: 0, maxY: o.h,
-  }));
+  // [C138] static obstacles. An arena with collision "model" takes the shapes composed from the models (mapShapes.js,
+  // attached by the loader as a.modelObstacles), split by the walk limit (mech height + headroom): walk obstacles (a
+  // mech bumps into them; every 2D user reads `obstacles`) and overheads (bottom at the limit or higher: mechs walk
+  // under them, casts still hit them - raycast.js). Other arenas: their `obstacles` from the ground, as before.
+  const walkLimit = rules.mech.height + (rules.mech.headroom ?? 0);
+  // A "model" arena loaded raw (without attachMapCollision: dev tests that fetch the JSON themselves) keeps its JSON
+  // boxes - arena.modelCollision tells which one runs. The game's loaders always attach (src/game/mapCollision.js), and
+  // the network fingerprint covers the attached list, so host and client never mix the two.
+  const modelCollision = a.collision === MODEL_COLLISION && Array.isArray(a.modelObstacles);
+  if (modelCollision && a.modelWalkLimit !== walkLimit) {
+    throw new Error(`arena "${a.id}": shapes made for walk limit ${a.modelWalkLimit}, the rules have ${walkLimit} (rerun tools/buildings/gen-shapes.ps1)`);
+  }
+  const obstacles = [];
+  const overheads = [];
+  for (const o of modelCollision ? a.modelObstacles : a.obstacles) {
+    const b = obstacleFromData(o);
+    if (modelCollision && b.minY >= walkLimit) overheads.push(b); else obstacles.push(b);
+  }
+  const staticCount = obstacles.length;   // [C138] the grid covers these + overheads; later pushes are tested one by one
+  const obstacleGrid = buildObstacleGrid(obstacles, staticCount, overheads, half, rules.sim.obstacleGridCell,
+    rules.sim.gridMinObstacles, rules.sim.obstacleGridPad);
   // boundary walls as four boxes just outside the playable square (projectile hits; the mech is clamped instead)
   const t = rules.sim.wallThickness;
   const h = a.wallHeight;
@@ -406,7 +446,8 @@ export function buildWorld(balance, a, match, rules) {
   // block C27: spawn zones take precedence over the points in a duel (solo vs. bots), free for all and team match; the
   // targets mode and co-op (Defense: coopSpawns) keep their points. ArenaSim.reset draws the mechs into the zones
   // (spawnZones.js) and writes mechSpawns[i].x / z / yaw; until then they stand at the first zone's centre.
-  const spawnZones = !match.coop && !match.targets && !match.tdm && !match.campaign ? prepareSpawnZones(a.spawnZones, half, rules) : null;
+  const spawnZones = !match.coop && !match.targets && !match.tdm && !match.campaign && !match.practice   // [C135] Practice: points
+    ? prepareSpawnZones(a.spawnZones, half, rules) : null;
   // [C67] team deathmatch: the team bunkers with their lift bays (reinforce.js); every mech starts in a bay
   // [C75] Defense: an arena with a bunker of team 0 = the defenders' bunker (defense.js: start and respawn by lift)
   const bunkers = match.tdm
@@ -419,6 +460,9 @@ export function buildWorld(balance, a, match, rules) {
   // play (prepareBunkers); any other mode: every bunker of the arena data (the map looks the same)
   const barrierWorld = prepareBarriers(bunkers ?? a.bunkers ?? null, a.id);
   for (const o of barrierWorld.boxes) obstacles.push(o);
+  // [C123] Steelfront structures join the obstacles (box.sf = structure index; raycast hits report SURFACE.OBSTACLE and
+  // ArenaSim.resolveHit passes them to steelfront.js); a destroyed one stays as a low rubble box
+  if (steelfront) for (const s of steelfront.structures) obstacles.push(s.box);
   const firstZone = spawnZones ? spawnZones.zones[0] : null;
   const startPoint = a.playerStart ?? { x: firstZone?.x ?? 0, z: firstZone?.z ?? 0 };
   const start = { x: startPoint.x, z: startPoint.z, yaw: (startPoint.yawDeg ?? 0) * DEG_TO_RAD };
@@ -428,9 +472,19 @@ export function buildWorld(balance, a, match, rules) {
   const enemySpawns = a.enemySpawns ?? [];
   for (const e of match.mechs) {
     let s;
+    let path = null;   // [C135] a Practice range mech's walk: flat [x0, z0, x1, z1, ...] (src/ai/PracticeBrain.js)
     if (match.campaign) {   // [C92] campaign: the script's point of every unit (the player: its own, else playerStart)
       s = e.at ?? (e.team === TEAM.PLAYER ? a.playerStart : null);
       if (!s) throw new Error(`arena "${a.id}": campaign mech without a start point`);
+    } else if (match.practice) {   // [C135] Practice: the player at playerStart, range mechs / the room bot at arena.practice
+      // ('range' / 'room' = match.js PRACTICE_ROLE, spelled out here: world.js imports nothing of match.js)
+      const pr = e.practice === 'range' ? a.practice?.range?.[e.spawn] : e.practice === 'room' ? a.practice?.room?.bot : null;
+      if (e.practice && !pr) continue;   // no point for it: left out (like a single player's extra enemy)
+      if (!pr) s = a.playerStart;
+      else if (Array.isArray(pr.path) && pr.path.length >= 2) {
+        path = pr.path.flat();
+        s = { x: path[0], z: path[1], yawDeg: (yawOf(path[2] - path[0], path[3] - path[1])) / DEG_TO_RAD };
+      } else s = pr;
     } else if (bunkers) {   // [C67] placeholder in its team's bunker (bay = spawn index); reinforce.js assigns the real bay
       const bay = bunkers[e.team].bays[e.spawn % bunkers[e.team].bays.length];
       s = { x: bay.x, z: bay.z, yawDeg: bay.yaw / DEG_TO_RAD };
@@ -455,7 +509,8 @@ export function buildWorld(balance, a, match, rules) {
     // [C67] team deathmatch: team ids 0..teams-1 as they are (0 / 1 = TEAM.PLAYER / TEAM.HOSTILE)
     mechSpawns.push({ def: loadoutDef(e.mech, e.weapons),
       team: match.ffa || match.tdm || match.campaign ? e.team : (e.team === 0 ? TEAM.PLAYER : TEAM.HOSTILE),   // [C92] campaign: neutral bands 2..
-      x: s.x, z: s.z, yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: e.ai === true });
+      x: s.x, z: s.z, yaw: (s.yawDeg ?? 0) * DEG_TO_RAD, ai: e.ai === true,
+      ...(match.practice ? { practice: e.practice ?? null, path } : null) });   // [C135] Practice role + walk (other modes: as before)
   }
   // block C24, Defense: monster types, waves, portals, the flow field; the building joins the obstacles (last one)
   let defense = null;
@@ -466,6 +521,7 @@ export function buildWorld(balance, a, match, rules) {
   }
   return {
     defense,              // block C24: prepared data/defense.json + arena portals / flow field (null outside Defense)
+    steelfront,           // [C123] prepared data/steelfront.json + the arena's structures / lanes (steelfrontWorld.js), null outside
     mechs,
     damage,
     heat: { ...balance.heat },
@@ -473,6 +529,7 @@ export function buildWorld(balance, a, match, rules) {
     shield: { ...balance.shield },      // { max, regenPerSec, regenDelay, absorb } (damage.js, energy.js)
     weapons,
     armRaise: prepareArmRaise(balance.armRaise),   // [C13] { holdSeconds, lowerSeconds } (mech.js stepArmRaise)
+    meleeSweep: prepareMeleeSweep(balance.meleeSweep),   // [C121] secondary melee hits (weapons.js meleeSpread); null = none
     targetKinds,
     difficulty,
     arena: {
@@ -481,6 +538,11 @@ export function buildWorld(balance, a, match, rules) {
       wallHeight: h,
       ceiling,            // [C53] ceiling height (m) or null = open sky; its slab is the last box of `walls`
       obstacles,
+      overheads,          // [C138] [{ minX..maxY (+ cx, cz, r) }] overhead model shapes (casts only; [] off model collision)
+      staticCount,        // [C138] obstacles[0..staticCount) = the map's static obstacles (in obstacleGrid)
+      obstacleGrid,       // [C138] broadphase of the static obstacles + overheads (obstacleGrid.js), null = few obstacles
+      walkLimit,          // [C138] mech height + headroom (overheads start here); walkObstaclesFor() for other heights
+      modelCollision,     // [C138] true = the static obstacles are the model shapes (data collision "model", attached)
       walls,
       start,
       spawns,

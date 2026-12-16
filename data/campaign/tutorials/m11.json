@@ -28,8 +28,8 @@
       "tip": true,
       "textKey": "tutorial.m11.lab3",
       "explainKey": "tutorial.m11.lab3.explain",
-      "done": { "type": "structures", "of": ["advancedResearchFacility"] },
-      "highlight": { "ui": ["advancedResearchFacility"], "units": { "of": ["hoverTruck"] }, "unitsUnless": { "type": "selected", "of": ["hoverTruck"] } },
+      "done": { "type": "structures", "of": ["centerResearchAdvanced"] },
+      "highlight": { "ui": ["centerResearchAdvanced"], "units": { "of": ["truckBuilder"] }, "unitsUnless": { "type": "selected", "of": ["truckBuilder"] } },
       "line": { "id": "t2", "speaker": "engineer", "seconds": 3.8 }
     }
   ]

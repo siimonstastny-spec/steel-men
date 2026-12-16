@@ -15,7 +15,6 @@ import {
   TRANSFER_ERROR, checksumOf, compareSavedAt, compressionSupported, decodeTransfer, encodeTransfer, normalizeTransferText,
 } from '../src/core/ProfileTransfer.js';
 import { ensureStarted, saveSlot } from '../src/loadout/progress.js';
-import { LEGACY_FACTION_IDS } from '../src/core/FactionIds.js';   // [FN1] old faction letters
 import { loadLoadoutData } from '../src/loadout/data.js';
 import { ensureHangarData } from '../src/ui/HangarContext.js';
 import { SettingsProfile } from '../src/ui/SettingsProfile.js';
@@ -334,34 +333,16 @@ async function main() {
     check(!('campaign_first_steps' in achNow.unlocked) && !('campaign_fast' in achNow.unlocked) && 'mp_triple' in achNow.unlocked,
       'removed campaign achievements dropped, the others kept', JSON.stringify(achNow.unlocked));
 
-    // ---- [FN1] an old code (profile version 2): faction letters X / Y / Z / W instead of planet ids ----
-    section('[FN1] Old code with faction letters');
+    // ---- [C133] an old code with one-letter faction keys is no longer converted (RTS FN3b, user: old profiles need not load) ----
+    section('[C133] Old code with one-letter faction keys');
     loadRaw(null);
     makePilot(catalog, 0, 'Lettered', ids[1]);
-    updateProgress((p) => { p.credits = 555; saveSlot(p, 1, 'Old save'); });
-    const fnFresh = getTransferData();
-    const letterOf = Object.fromEntries(Object.entries(LEGACY_FACTION_IDS).map(([letter, id]) => [id, letter]));
-    const fnOld = structuredClone(fnFresh);
-    const toLetter = (r) => { if (r && typeof r.faction === 'string') r.faction = letterOf[r.faction] ?? r.faction; };
-    for (const s of fnOld.pilots.slots) {
-      if (!s) continue;
-      toLetter(s);
-      toLetter(s.progress);
-      toLetter(s.progress?.active);
-      for (const r of s.progress?.slots ?? []) toLetter(r);
-    }
-    check(fnOld.pilots.slots[0].faction !== fnFresh.pilots.slots[0].faction && fnOld.pilots.slots[0].faction.length === 1,
-      'the test code carries a faction letter', fnOld.pilots.slots[0].faction);
+    const fnOld = structuredClone(getTransferData());
+    fnOld.pilots.slots[0].faction = ids[1].charAt(0).toUpperCase();   // a one-letter key of the old form (no planet id)
     const fnCode = await encodeTransfer(fnOld, { savedAt: '2026-12-01T10:00:00.000Z' });
     const fnDecoded = await decodeTransfer(fnCode);
-    check(fnDecoded.ok && !previewTransferData(fnDecoded.data).error && previewTransferData(fnDecoded.data).summary.pilots[0].faction === ids[1],
-      'its preview is not refused and shows the planet id', fnDecoded.ok ? JSON.stringify(previewTransferData(fnDecoded.data).summary?.pilots ?? null) : '');
-    loadRaw(null);
-    check(fnDecoded.ok && applyTransferData(fnDecoded.data) === true, 'the old code imports');
-    const fnPilot = getActivePilot();
-    check(fnPilot?.faction === ids[1] && fnPilot.progress.faction === ids[1] && fnPilot.progress.active?.faction === ids[1]
-      && fnPilot.progress.slots[1]?.faction === ids[1] && fnPilot.progress.credits === 555, 'every faction of the pilot is the planet id, credits kept',
-      JSON.stringify({ f: fnPilot?.faction, p: fnPilot?.progress.faction, a: fnPilot?.progress.active?.faction, s: fnPilot?.progress.slots[1]?.faction }));
+    check(fnDecoded.ok && previewTransferData(fnDecoded.data).error === 'invalid', 'its preview is refused (the pilot would vanish), nothing converted',
+      fnDecoded.ok ? JSON.stringify(previewTransferData(fnDecoded.data)) : '');
 
     // ---- Settings -> Profile panel (smoke) ----
     section('Settings -> Profile panel (smoke test)');

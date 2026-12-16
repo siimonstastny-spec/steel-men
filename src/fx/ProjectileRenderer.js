@@ -1,6 +1,7 @@
 // Steel Men – [FX1-W1] weapon projectiles drawn from the Proj_* GLB models: one InstancedMesh per model (+ an additive halo
 // of the same geometry when the model has extras `glow`), shared geometry and material, recoloured per instance. Draws
-//  - the travelling projectiles of Effects' ProjectileBatch (addProjectile, read only: rec.pos / rec.dir* are never written),
+//  - the travelling projectiles of Effects' ProjectileBatch (addProjectile, read only: rec.pos / rec.dir* are never written;
+//    drawn at rec.vPos = rec.pos + the fading launch offset of a V2 mech's animated muzzle, [AN1-F7]),
 //  - visual-only items of instant weapons: beams (laser, arc, rail trail), bullets flying along the shot line (hitscan guns,
 //    rail dart), EMP waves and flame cones.
 // scale_mode (extras): size = uniform × size, beam = origin at the muzzle, z = distance, x/y = width, length = uniform ×
@@ -226,7 +227,7 @@ export class ProjectileRenderer {
     if (len < MIN_LENGTH) return true; // no direction yet: skip one frame
     if (rec.vTotal < 0) rec.vTotal = len; // first frame: distance from the launch point to the aim point
     _d.multiplyScalar(1 / len);
-    _p.copy(rec.pos);
+    _p.copy(rec.vPos ?? rec.pos); // [AN1-F7 muzzle] drawn position (simulated + fading offset from the animated muzzle)
     const t = rec.vTotal > MIN_LENGTH ? Math.min(1, (rec.speed * rec.vAge) / rec.vTotal) : 1;
     if (b.ballistic) {
       const h = Math.min(WEAPON_FX.ballisticMaxHeight, rec.vTotal * WEAPON_FX.ballisticArc);
@@ -246,7 +247,7 @@ export class ProjectileRenderer {
     _s.set(s, s, s);
     this.#color(b, rec.vColor);
     b.write(1, this.#limit());
-    if (b.trail && this.trailScale > 0) rec.vTrail = this.#trail(b, rec.pos, _d, rec.vSize, rec.vTrail);
+    if (b.trail && this.trailScale > 0) rec.vTrail = this.#trail(b, rec.vPos ?? rec.pos, _d, rec.vSize, rec.vTrail);
     return true;
   }
 

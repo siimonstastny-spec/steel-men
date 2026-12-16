@@ -35,8 +35,33 @@ function devMatch() {
   if (q.has('mech')) options.playerMech = q.get('mech');
   if (q.has('enemyMechs')) options.enemyMechs = list('enemyMechs');
   if (q.has('goal')) options.goal = { kills: Number.parseInt(q.get('goal'), 10) };   // block C8: mission goal (kills)
+  // [C124] ?mode=steelfront&waves=only: the tank waves alone (bots without brains stay in their bunkers); a panel shows
+  // the living tanks and the draw calls (performance on a phone: ~80 tanks)
+  if (q.get('waves') === 'only') options.wavesOnly = true;
   return { arenaMode: q.get('mode') || undefined, arenaOptions: options };
 }
+
+// [C124] waves=only: living tanks per team, visible tank roots and draw calls of the last frame, once a second
+const WAVE_PANEL_MS = 1000;
+function wavePanel() {
+  if (new URLSearchParams(location.search).get('waves') !== 'only') return;
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:50;background:rgba(0,0,0,0.6);color:#cfe;font:12px ui-monospace,monospace;padding:6px 8px;white-space:pre;pointer-events:none';
+  document.body.appendChild(box);
+  setInterval(() => {
+    const dbg = window.steelMenCrew?.arena;
+    const sim = dbg?.sim;
+    const list = sim?.vehicles?.list;
+    if (!list) { box.textContent = 'waves: -'; return; }
+    let a = 0, b = 0;
+    for (const v of list) if (v.alive) { if (v.team === 0) a++; else b++; }
+    const drawn = dbg.view?.vehicles?.items?.filter((it) => it.root.visible).length ?? 0;
+    const info = renderer.info.render;
+    box.textContent = `wave ${sim.vehicles.waves?.count ?? 0}, next ${(sim.vehicles.waves?.timer ?? 0).toFixed(1)} s\n`
+      + `tanks A ${a}  B ${b}  drawn ${drawn}\ndraw calls ${info.calls}  triangles ${info.triangles}  fps ${(dbg.fps?.() ?? 0).toFixed(0)}`;
+  }, WAVE_PANEL_MS);
+}
+wavePanel();
 
 function showMessage(text, buttonText, onClick) {
   msg.textContent = '';

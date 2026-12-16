@@ -35,14 +35,33 @@
 //   Lobby.host(transport, { defense: { defenseBuild: true, ... } }); lobby.setOptions({ defenseDeathWipe: false })
 // Block C45: after a match the host calls lobby.reopen() as soon as its match ends; a client calls lobby.backFromMatch()
 // and shows "waiting for the host" while lobby.waitingForHost (cleared by the first state with started === false).
+// Block C128 (Steelfront faction vote, protocol v36 - lobby messages only, no binary change): the host's Start opens a vote
+// instead of starting (NetScreen); every human votes for a faction of the data (src/net/steelfrontVote.js), free slots are
+// bots. Messages:
+//   client -> host  'hello' { v, name, vote: { round, faction } }   (sent to the host only: the other team never sees it;
+//                   repeated while the host's state does not show it yet)
+//   host -> each    'lobby' state + vote: { round, phase: 'vote' | 'result', msLeft, factions: [ids],
+//                   team: [{ slot, faction|null }] (the recipient's team only; null = not seated), counts: [n per faction]
+//                   (result phase, the recipient's team) | null, result: { factions: [a, b], tie: [bool, bool] } | null }
+//                   - while a vote runs the state goes to every peer on its own (its team's votes); vote null = none
+//   host 'start'    + factions: [a, b] (the result; every peer applies steelfrontVote.withFactions before startBalance)
+//   lobby.startVote({ rules, seed }); lobby.vote(factionId); lobby.cancelVote(); lobby.voteView() (UI, both sides)
+//   lobby.on('voteDone', ({ factions, seed }) => ...)   // host, after the result screen: start({ ..., factions, seed, afterVote: true })
+//   [round 3] the host's Start button in the result phase: lobby.voteOutcome() -> the same start inside the click (the user
+//   gesture); 'voteDone' comes only resultSeconds + STEELFRONT_VOTE.startFallbackSeconds after the result (fallback). A
+//   newcomer of the vote whose fast path does not answer at the start goes to waiting (its slot = bot), the vote stays.
+// A player who leaves during the vote loses its vote (its slot is a bot at the count), a newcomer takes a bot's slot and
+// may vote; the vote ends at its deadline or once every seated human voted. Slots / options are locked while it runs.
 
 import { NET, NET_LOBBY, NET_QUANT, NET_LIMITS, NET_LINK } from '../config/net.js';
 import { RateLimiter, cleanId, cleanInt, cleanName, cleanPeerId, jsonLength, plainObject } from './security.js';
 import { cleanFormat, cleanNetLoadout, cleanNetLoadouts, cleanNetPilot, dataFingerprint, isSlotList, lobbySlotActive, planMatch, readStartPayload,
-  slotTeam, startPayload, DEFENSE_OPTION_KEYS, defenseOptionsOf } from './matchSetup.js';
+  slotTeam, startPayload, DEFENSE_OPTION_KEYS, defenseOptionsOf, lobbyBotSlots } from './matchSetup.js';
 import { PROGRESSION_LIMITS } from '../config/progression.js';   // [C16] pilot level shown in a slot
 import { cleanPortraitId } from '../portraits/shape.js';          // [C87] pilot portrait id shown in a slot
 import { MATCH_FORMAT, COOP_MIN_MECHS, RANDOM_ARENA } from '../sim/match.js';
+import { STEELFRONT_VOTE } from '../config/steelfront.js';   // [C128] (re-export in src/config.js: coordinator)
+import { VOTE_PHASE, cleanFactionPair, cleanVote, voteResult } from './steelfrontVote.js';   // [C128]
 
 // [C26] co-op (Defense) may be played alone: 1..slots (a free for all below its 2 is refused by planMatch)
 const cleanPlayers = (v, fallback) => cleanInt(v, COOP_MIN_MECHS, NET_LOBBY.slots, fallback);
@@ -60,7 +79,56 @@ export const LOBBY_ERROR = Object.freeze({
   startTooBig: 'net.error.startTooBig',
   plan: 'net.error.mode',
   unlinked: 'net.error.unlinked',     // [C7d] a player's fast path does not answer (the match could not reach it)
+  vote: 'sf.vote.error',              // [C128] the vote could not run (no candidates in the data)
 });
+
+const ID_SHAPE = /^[a-z][a-z0-9_]{0,31}$/;   // [C128] faction id shape (steelfrontVote.js)
+const MAX_VOTE_MS = STEELFRONT_VOTE.maxSeconds * 1000;
+
+/** [C128] A cleaned start payload + the vote's factions of the raw message (null = no vote / garbage) */
+function withStartFactions(p, raw) {
+  if (!p) return p;
+  p.factions = cleanFactionPair(raw?.factions);
+  return p;
+}
+
+/**
+ * [C128] Client: the vote part of a host state. undefined / null = no vote; returns false for garbage (the state is dropped).
+ */
+function readVote(v) {
+  if (v === undefined || v === null) return null;
+  if (!plainObject(v)) return false;
+  const round = cleanInt(v.round, 1, STEELFRONT_VOTE.maxRound, 0);
+  const phase = v.phase === VOTE_PHASE.VOTE || v.phase === VOTE_PHASE.RESULT ? v.phase : null;
+  if (!round || !phase) return false;
+  if (!Array.isArray(v.factions) || v.factions.length < 1 || v.factions.length > STEELFRONT_VOTE.maxFactions) return false;
+  const factions = [];
+  for (const f of v.factions) { if (typeof f !== 'string' || !ID_SHAPE.test(f) || factions.includes(f)) return false; factions.push(f); }
+  let team = null;
+  if (v.team !== null && v.team !== undefined) {
+    if (!Array.isArray(v.team) || v.team.length > NET_LOBBY.teamSlots) return false;
+    team = [];
+    for (const e of v.team) {
+      if (!plainObject(e)) return false;
+      const slot = cleanInt(e.slot, 1, NET_LOBBY.slots, 0);
+      if (!slot) return false;
+      team.push({ slot, faction: cleanVote(e.faction, factions) });
+    }
+  }
+  let counts = null;
+  if (v.counts !== null && v.counts !== undefined) {
+    if (!Array.isArray(v.counts) || v.counts.length !== factions.length) return false;
+    counts = v.counts.map((n) => cleanInt(n, 0, NET_LOBBY.slots, 0));
+  }
+  let result = null;
+  if (v.result !== null && v.result !== undefined) {
+    const pair = plainObject(v.result) ? cleanFactionPair(v.result.factions) : null;
+    if (!pair || !Array.isArray(v.result.tie) || v.result.tie.length !== 2) return false;
+    result = { factions: pair, tie: [v.result.tie[0] === true, v.result.tie[1] === true] };
+  }
+  if (phase === VOTE_PHASE.RESULT && !result) return false;
+  return { round, phase, msLeft: cleanInt(v.msLeft, 0, MAX_VOTE_MS, 0), factions, team, counts, result };
+}
 
 const ROLE = Object.freeze({ HOST: 'host', CLIENT: 'client' });
 
@@ -140,8 +208,10 @@ function readLobbyState(msg, code) {
   }
   const arena = cleanId(msg.arena);   // [C29a] the host's map choice (RANDOM_ARENA or an arena id)
   if (!arena) return null;
+  const vote = readVote(msg.vote);    // [C128] Steelfront faction vote (null = none)
+  if (vote === false) return null;
   return { v: msg.v, app: msg.app, code, hostId, mode, difficulty, sizes, format, players, bots: msg.bots,
-    pilotBonus: msg.pilotBonus, ...defenseOptionsOf(msg), arena, slots, started: msg.started === true };   // [C78] Defense options
+    pilotBonus: msg.pilotBonus, ...defenseOptionsOf(msg), arena, slots, started: msg.started === true, vote };   // [C78] Defense options
 }
 
 export class Lobby {
@@ -199,6 +269,19 @@ export class Lobby {
     this.limiter = new RateLimiter(NET_LIMITS.jsonPerSec, NET_LIMITS.jsonBurst);
     this.disposed = false;
     this.hostGone = false;     // client: hostLeft already reported (bye and peer-left both say it)
+    // [C128] faction vote. Host: votes (peerId -> faction), rules, seed, deadlines (performance.now ms), the full result,
+    // its timer; both: myVote = { round, faction } (a client repeats it until the host's state shows it)
+    this.votes = new Map();
+    this.voteRules = null;
+    this.voteSeed = null;
+    this.voteRound = 0;
+    this.voteEndsAt = 0;
+    this.voteFull = null;
+    this.voteDone = false;
+    this.voteTimer = 0;
+    this.myVote = null;
+    this.voteSeenAt = 0;       // client: performance.now() of the last state with a vote (msLeft counts from there)
+    this.voteSeated = null;    // [C128 round 3] host: peer ids seated when the vote opened (Set)
     this.probe = new LinkProbe({ channel, isHost, hostId: this.hostId });   // [C7d] fast path check
     this.unsubs.push(channel.onFast((from, data) => this.probe.receive(from, data, performance.now())));
     channel.setPresence({ v: NET_QUANT.version, role: isHost ? ROLE.HOST : ROLE.CLIENT, name: this.name,
@@ -280,6 +363,7 @@ export class Lobby {
       ...defenseOptionsOf(defense),   // [C78] defenseBuild / defenseDeathWipe / defenseRespawnBetweenWaves (missing = on)
       slots: emptySlots(),
       started: false,
+      vote: null,   // [C128] public part of a running faction vote: { round, phase, factions, result } (#voteFor adds the rest)
     };
     this.state.slots[0].peerId = this.selfId;
     this.unsubs.push(this.channel.on('hello', (from, msg) => this.#onHello(from, msg)));
@@ -301,6 +385,7 @@ export class Lobby {
   #onHello(from, msg) {
     if (this.disposed || !this.limiter.allow(from, performance.now())) return;
     if (!plainObject(msg) || msg.v !== NET_QUANT.version) return;   // other build: the client sees the version in the state
+    if (msg.vote !== undefined) this.#takeVote(from, msg.vote);     // [C128]
     this.#refreshHost();
   }
 
@@ -309,6 +394,7 @@ export class Lobby {
     const s = this.state.slots.find((x) => x.peerId === peerId);
     if (s) { s.peerId = null; s.name = ''; s.ready = false; setSlotPilot(s, null); }
     this.limiter.forget(peerId);
+    this.votes.delete(peerId);   // [C128] its vote goes, its slot is a bot at the count
     this.#emit('left', peerId);
     this.#publish();
   }
@@ -391,8 +477,189 @@ export class Lobby {
 
   #publish() {
     if (!this.isHost || this.disposed) return;
-    this.channel.send('lobby', this.state);
-    this.#emit('state', this.state);
+    if (!this.state.vote) {
+      this.channel.send('lobby', this.state);
+      this.#emit('state', this.state);
+      return;
+    }
+    // [C128] a vote runs: every peer gets the state with its own team's votes (never the other team's)
+    const st = this.state;
+    const teamOf = (peerId) => {
+      const s = st.slots.find((x) => x.peerId === peerId);
+      return s && !isSlotList(st) ? slotTeam(s.slot) : -1;
+    };
+    for (const p of this.channel.peers()) {
+      if (p.isMe) continue;
+      this.channel.send('lobby', { ...st, vote: this.#voteFor(teamOf(p.id)) }, p.id);
+    }
+    this.#emit('state', st);
+  }
+
+  // ---------------------------------------------------------------- [C128] faction vote (host)
+
+  /** Seated humans of team t (active slots) */
+  #humans(t) {
+    const st = this.state;
+    return st.slots.filter((s) => s.peerId && slotTeam(s.slot) === t && lobbySlotActive(st, s.slot));
+  }
+
+  /** The vote as team t sees it (t = -1: not seated - no votes); msLeft from the host's clock now */
+  #voteFor(t) {
+    const v = this.state.vote;
+    if (!v) return null;
+    const msLeft = Math.max(0, Math.min(MAX_VOTE_MS, Math.round(this.voteEndsAt - performance.now())));
+    const team = t < 0 ? null : this.#humans(t).map((s) => ({ slot: s.slot, faction: this.votes.get(s.peerId) ?? null }));
+    const counts = t >= 0 && v.phase === VOTE_PHASE.RESULT && this.voteFull ? this.voteFull.teams[t].counts.slice() : null;
+    return { round: v.round, phase: v.phase, msLeft, factions: v.factions, team, counts, result: v.result };
+  }
+
+  /**
+   * Host: opens the faction vote (Steelfront; NetScreen calls it from Start once everybody is ready). rules =
+   * steelfrontVote.voteRules(balance.steelfront), seed = the match seed (the lot and later start() use it). Returns
+   * { ok: true } or { error: i18nKey }.
+   */
+  startVote({ rules, seed = randomSeed() }) {
+    if (!this.isHost || this.disposed || this.state.started || this.state.vote) return { error: LOBBY_ERROR.notReady };
+    if (isSlotList(this.state)) return { error: LOBBY_ERROR.plan };   // teams only
+    if (!rules?.factions?.length) return { error: LOBBY_ERROR.vote };
+    this.#refreshHost();
+    const st = this.state;
+    if (st.slots.some((s) => s.peerId && !s.ready)) return { error: LOBBY_ERROR.notReady };
+    if (!this.mySlot) return { error: LOBBY_ERROR.full };
+    if (st.slots.some((s) => s.peerId && s.peerId !== this.selfId && !s.linked)) return { error: LOBBY_ERROR.unlinked };
+    this.votes.clear();
+    // [C128 round 3] who was seated (and linked) when the vote opened: a newcomer during the vote whose fast path does not
+    // answer yet waits for the next lobby instead of blocking the start (start afterVote)
+    this.voteSeated = new Set(st.slots.filter((s) => s.peerId).map((s) => s.peerId));
+    this.voteRules = rules;
+    this.voteSeed = String(seed);
+    this.voteRound = (this.voteRound % STEELFRONT_VOTE.maxRound) + 1;
+    this.voteEndsAt = performance.now() + rules.seconds * 1000;
+    this.voteFull = null;
+    this.voteDone = false;
+    this.myVote = null;
+    st.vote = { round: this.voteRound, phase: VOTE_PHASE.VOTE, factions: rules.factions.slice(), result: null };
+    this.#clearTimer(this.voteTimer);
+    this.voteTimer = this.#interval(() => this.#voteTick(), STEELFRONT_VOTE.tickMs);
+    this.#publish();
+    return { ok: true };
+  }
+
+  /** Host: ends a running vote without a result (back to the lobby) */
+  cancelVote() {
+    if (!this.isHost || !this.state.vote) return;
+    this.#clearVote();
+    this.#refreshHost();
+  }
+
+  #clearVote() {
+    this.#clearTimer(this.voteTimer);
+    this.voteTimer = 0;
+    if (this.state) this.state.vote = null;
+    this.votes.clear();
+    this.voteFull = null;
+    this.myVote = null;
+  }
+
+  /** [C128 round 3] Host: the result to start with while the result screen shows ({ factions, seed }), else null */
+  voteOutcome() {
+    const v = this.isHost ? this.state.vote : null;
+    return v?.phase === VOTE_PHASE.RESULT && v.result ? { factions: v.result.factions.slice(), seed: this.voteSeed } : null;
+  }
+
+  /** A client's vote from its 'hello' (seated humans only, this round, a candidate) */
+  #takeVote(from, raw) {
+    const v = this.state.vote;
+    if (!v || v.phase !== VOTE_PHASE.VOTE || !plainObject(raw) || raw.round !== v.round) return;
+    const faction = cleanVote(raw.faction, v.factions);
+    const seated = this.state.slots.some((s) => s.peerId === from && lobbySlotActive(this.state, s.slot));
+    if (!faction || !seated) return;
+    this.votes.set(from, faction);
+    this.#voteCheck();
+  }
+
+  /** Every seated human voted = the result now */
+  #voteCheck() {
+    const v = this.state.vote;
+    if (!v || v.phase !== VOTE_PHASE.VOTE) return;
+    const humans = [...this.#humans(0), ...this.#humans(1)];
+    if (humans.length > 0 && humans.every((s) => this.votes.has(s.peerId))) this.#resolveVote();
+  }
+
+  #voteTick() {
+    const v = this.state.vote;
+    if (!v || this.disposed) return;
+    const now = performance.now();
+    if (v.phase === VOTE_PHASE.VOTE) {
+      if (now >= this.voteEndsAt) this.#resolveVote();
+      else this.#voteCheck();
+    } else if (!this.voteDone && now >= this.voteEndsAt) {
+      this.voteDone = true;
+      this.#clearTimer(this.voteTimer);
+      this.voteTimer = 0;
+      this.#emit('voteDone', { factions: v.result.factions.slice(), seed: this.voteSeed });
+    }
+  }
+
+  /** Counts both teams (humans' votes, bots in the free slots by the data rule), draws ties with the match seed */
+  #resolveVote() {
+    const st = this.state;
+    const v = st.vote;
+    const bots = lobbyBotSlots(st);
+    const teams = [0, 1].map((t) => {
+      let n = 0;
+      for (const slot of bots) if (slotTeam(slot) === t) n++;
+      return { votes: this.#humans(t).map((s) => this.votes.get(s.peerId) ?? null), bots: n };
+    });
+    const r = voteResult(teams, this.voteRules, this.voteSeed);
+    if (!r.factions) { this.cancelVote(); this.#emit('error', LOBBY_ERROR.vote); return; }
+    this.voteFull = r;
+    v.phase = VOTE_PHASE.RESULT;
+    v.result = { factions: r.factions.slice(), tie: r.tie.slice() };
+    // [C128 round 3] the host starts with its Start button (the user gesture); 'voteDone' is only the fallback after the
+    // result screen + STEELFRONT_VOTE.startFallbackSeconds (msLeft = the time until it, everybody sees the countdown)
+    this.voteEndsAt = performance.now() + (this.voteRules.resultSeconds + STEELFRONT_VOTE.startFallbackSeconds) * 1000;
+    this.#publish();
+  }
+
+  // ---------------------------------------------------------------- [C128] faction vote (both)
+
+  /** Votes for a faction of the running vote (host: at once; client: to the host, repeated until its state shows it) */
+  vote(faction) {
+    const v = this.state?.vote;
+    if (!v || v.phase !== VOTE_PHASE.VOTE || !cleanVote(faction, v.factions) || !this.mySlot) return false;
+    this.myVote = { round: v.round, faction };
+    if (this.isHost) {
+      this.votes.set(this.selfId, faction);
+      this.#publish();
+      this.#voteCheck();
+    } else this.#sendVote();
+    return true;
+  }
+
+  #sendVote() {
+    if (!this.myVote || !this.hostId || this.disposed) return;
+    this.channel.send('hello', { v: NET_QUANT.version, name: this.name, vote: this.myVote }, this.hostId);
+  }
+
+  /**
+   * The vote for the UI (null = none): { round, phase, msLeft (now), factions, team: [{ slot, faction, me }] (own team),
+   * counts (result phase, own team), result, myVote (faction | null) }
+   */
+  voteView() {
+    const st = this.state;
+    if (!st?.vote) return null;
+    let v;
+    if (this.isHost) {
+      const s = st.slots.find((x) => x.peerId === this.selfId);
+      v = this.#voteFor(s ? slotTeam(s.slot) : -1);
+    } else {
+      v = { ...st.vote, msLeft: Math.max(0, st.vote.msLeft - Math.round(performance.now() - this.voteSeenAt)) };
+    }
+    const my = this.mySlot;
+    const team = v.team ? v.team.map((e) => ({ ...e, me: e.slot === my })) : null;
+    const mine = this.myVote && this.myVote.round === v.round ? this.myVote.faction : null;
+    return { ...v, team, myVote: team?.find((e) => e.me)?.faction ?? mine };
   }
 
   /**
@@ -401,7 +668,7 @@ export class Lobby {
    * players = free-for-all slot count, bots = fill free active slots with bots.
    */
   setOptions({ mode, difficulty, sizes, format, players, bots, arena, pilotBonus, ...rest } = {}) {
-    if (!this.isHost || this.state.started) return;
+    if (!this.isHost || this.state.started || this.state.vote) return;   // [C128] locked while a vote runs
     const st = this.state;
     if (mode !== undefined && NET_LOBBY.netModes.includes(mode)) st.mode = mode;
     if (difficulty !== undefined) st.difficulty = difficulty === null ? null : (cleanId(difficulty) ?? st.difficulty);
@@ -419,7 +686,7 @@ export class Lobby {
 
   /** Host: moves a player (or itself) to a slot; an occupied target slot swaps */
   assignSlot(peerId, slot) {
-    if (!this.isHost || this.state.started) return false;
+    if (!this.isHost || this.state.started || this.state.vote) return false;   // [C128] locked while a vote runs
     const st = this.state;
     const to = st.slots[slot - 1];
     const from = st.slots.find((s) => s.peerId === peerId);
@@ -437,12 +704,25 @@ export class Lobby {
    * Returns { payload, plan } or { error: i18nKey }. 'start' is sent NET_LOBBY.startRepeat times; the host also gets
    * the 'start' event.
    */
-  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1, arena = null, progression = null }) {   // [C29a] arena: this round's map id; [C16] progression: pilot skills
+  start({ balance, arenaData, catalog = null, seed = randomSeed(), round = 1, arena = null, progression = null,
+    factions = null, afterVote = false }) {   // [C29a] arena: this round's map id; [C16] progression: pilot skills
+    // [C128] factions = the vote's result [a, b] (balance already withFactions'ed by the caller) -> payload.factions;
+    // afterVote: the vote's result phase is over - everybody seated went through the vote (a newcomer during the vote
+    // has not pressed Ready, it does not block the start)
     if (!this.isHost) return { error: LOBBY_ERROR.notReady };
     this.#refreshHost();
     const st = this.state;
-    if (st.slots.some((s) => s.peerId && !s.ready)) return { error: LOBBY_ERROR.notReady };
+    const voted = afterVote === true && st.vote?.phase === VOTE_PHASE.RESULT;
+    if (!voted && st.slots.some((s) => s.peerId && !s.ready)) return { error: LOBBY_ERROR.notReady };
     if (!this.mySlot) return { error: LOBBY_ERROR.full };   // the host plays mech 0: it needs an active slot
+    // [C128 round 3] after a vote: a newcomer of the vote whose fast path does not answer yet leaves its slot (a bot plays it)
+    // and waits for the next lobby - it must not cancel the whole vote
+    if (voted) {
+      for (const s of st.slots) {
+        if (!s.peerId || s.peerId === this.selfId || s.linked || this.voteSeated?.has(s.peerId)) continue;
+        s.peerId = null; s.name = ''; s.ready = false; setSlotPilot(s, null);
+      }
+    }
     if (st.slots.some((s) => s.peerId && s.peerId !== this.selfId && !s.linked)) return { error: LOBBY_ERROR.unlinked };
     let plan;
     try {
@@ -456,7 +736,10 @@ export class Lobby {
     if (!plan.ok) return { error: plan.error };
     const payload = startPayload({ seed, round, lobby: st, plan, dataHash: dataFingerprint(plan.balance, arenaData),
       hostId: this.selfId });
+    const pair = cleanFactionPair(factions);   // [C128] the vote's result travels with the start
+    if (pair) payload.factions = pair;
     if (jsonLength(payload) > NET_LIMITS.maxJsonChars) return { error: LOBBY_ERROR.startTooBig };   // transport would drop it
+    this.#clearVote();   // [C128] the vote is over (slots unlocked again for the next lobby)
     st.started = true;
     this.#publish();
     let n = 0;
@@ -464,7 +747,7 @@ export class Lobby {
     send();
     const id = this.#interval(() => { send(); if (++n >= NET_LOBBY.startRepeat - 1) this.#clearTimer(id); }, NET_LOBBY.startRepeatMs);
     this.startedRound = round;
-    this.#emit('start', readStartPayload(payload));
+    this.#emit('start', withStartFactions(readStartPayload(payload), payload));
     return { payload, plan };
   }
 
@@ -489,6 +772,7 @@ export class Lobby {
   /** Host: back to the lobby after a match (slots kept); [C45] also called as soon as the host's match ends (NetScreen) */
   reopen() {
     if (!this.isHost) return;
+    this.#clearVote();   // [C128]
     this.state.started = false;
     this.#refreshHost();
   }
@@ -541,10 +825,11 @@ export class Lobby {
   #initClient() {
     this.unsubs.push(this.channel.on('start', (from, msg) => {
       if (from !== this.hostId || !this.limiter.allow(from, performance.now())) return;
-      const p = readStartPayload(msg);
+      const p = withStartFactions(readStartPayload(msg), msg);   // [C128] + the vote's factions
       if (!p || p.hostId !== this.hostId || p.round === this.startedRound) return;   // garbage / repeat
       this.startedRound = p.round;
       this.waitingForHost = false;   // [C45] a new match: nothing to wait for
+      this.myVote = null;
       this.#emit('start', p);
     }));
     // the host's dispose() says 'bye' at once; the transport's peer-left comes seconds later (fallback): once only
@@ -562,6 +847,14 @@ export class Lobby {
   #acceptState(state) {
     this.state = state;
     if (state.started === false) this.waitingForHost = false;   // [C45] the host reopened the lobby
+    // [C128] the vote's countdown counts from this state; my vote again while the host does not show it yet
+    const v = state.vote;
+    if (v) {
+      this.voteSeenAt = performance.now();
+      if (this.myVote && this.myVote.round !== v.round) this.myVote = null;
+      const shown = v.team?.find((e) => e.slot === this.mySlot)?.faction ?? null;
+      if (v.phase === VOTE_PHASE.VOTE && this.myVote && shown !== this.myVote.faction) this.#sendVote();
+    } else this.myVote = null;
     this.#emit('state', state);
     if (!state.slots.some((s) => s.peerId === this.selfId) && !state.started) this.#emit('error', LOBBY_ERROR.full);
   }

@@ -12,7 +12,8 @@ import { mechModelKey, parseMechModelKey, modelPartsOfEntry, modelPartsFor, weap
 import { loadoutToMech } from '../src/loadout/convert.js';
 import { COCKPIT_ARMS } from '../src/config/cockpit.js';
 import { eyeLocal } from '../src/view/cockpit/AnimArms.js';
-import { loadAnimLibrary } from '../src/anim/AnimLibrary.js';
+import { loadAnimLibrary } from '../src/anim/v2/RigLibrary.js';   // [C121] MechRig + MechClips
+import { ANIM_RIG } from '../src/config/anim.js';
 import { resetToRest } from '../src/anim/rest.js';
 import { createArmInput } from '../src/anim/armPhase.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
@@ -124,8 +125,8 @@ async function main() {
   section('model key (src/view/assets/mechModelKey.js)');
   check(mechModelKey('mars', null) === 'mars', 'no parts = the type');
   check(mechModelKey('mars', { legs: 'Basic.legs', torso: 'Basic.torso', armL: 'Basic.arm', armR: null }) === 'mars', 'all Basic = the type');
-  const k = mechModelKey('mars', { legs: 'Armor.legs', torso: 'Basic.torso', armL: 'GattlingGun.arm', armR: 'Shield.arm' });
-  check(k === 'mars|Armor.legs||GattlingGun.arm|Shield.arm', 'key of a loadout', k);
+  const k = mechModelKey('mars', { legs: 'Armor.legs', torso: 'Basic.torso', armL: 'GunMini.arm', armR: 'Shield.arm' });
+  check(k === 'mars|Armor.legs||GunMini.arm|Shield.arm', 'key of a loadout', k);
   const pk = parseMechModelKey(k);
   check(pk.type === 'mars' && pk.parts.legs === 'Armor.legs' && pk.parts.torso === null && pk.parts.armR === 'Shield.arm', 'parse round trip');
   check(modelPartsOfEntry({ modelLoadout: { legs: 'Armor.legs' } })?.legs === 'Armor.legs', 'balance entry modelLoadout = parts');
@@ -163,41 +164,37 @@ async function main() {
 
   // ---- workshop parts -> V2 files -----------------------------------------------------------------------------------
   section('workshop parts (data/rts/stats.json via the loadout catalog) -> V2 file or conscious Basic');
-  for (const letter of catalog.factionIds) {
-    const typeId = Object.keys(models.mechTypes).find((id) => models.mechTypes[id].race === letter);
+  for (const fid of catalog.factionIds) {
+    const typeId = Object.keys(models.mechTypes).find((id) => models.mechTypes[id].race === fid);
     const facId = models.mechTypes[typeId]?.v2;
     const fac = v2.factions?.[facId];
-    check(!!fac, `faction ${letter}: model type ${typeId} -> V2 ${facId}`);
+    check(!!fac, `faction ${fid}: model type ${typeId} -> V2 ${facId}`);
     if (!fac) continue;
-    if (catalog.factions[letter].model !== typeId) {
-      info(`faction ${letter} is drawn as "${catalog.factions[letter].model}" by data/loadout.json (V2 type "${typeId}" exists: change factions.${letter}.model)`);
+    if (catalog.factions[fid].model !== typeId) {
+      info(`faction ${fid} is drawn as "${catalog.factions[fid].model}" by data/loadout.json (V2 type "${typeId}" exists: change factions.${fid}.model)`);
     }
     for (const sec of SECTIONS) {
       const missing = [];
       let n = 0;
-      for (const p of partsFor(catalog, letter, sec)) {
+      for (const p of partsFor(catalog, fid, sec)) {
         n++;
         if (p.set === 'Basic') continue;
         if (!Object.hasOwn(fac.parts ?? {}, p.id)) missing.push(p.id);
       }
-      check(missing.length === 0, `${letter} ${sec}: ${n} parts have a V2 file (or null = Basic)`, missing.length ? `missing: ${missing.join(', ')}` : '');
+      check(missing.length === 0, `${fid} ${sec}: ${n} parts have a V2 file (or null = Basic)`, missing.length ? `missing: ${missing.join(', ')}` : '');
     }
     const extra = Object.keys(fac.parts ?? {}).filter((id) => !catalog.parts[id]);
-    check(extra.length === 0, `${letter}: every mapped part id exists in stats.json`, extra.join(', '));
+    check(extra.length === 0, `${fid}: every mapped part id exists in stats.json`, extra.join(', '));
     const wa = Object.entries(fac.weaponArms ?? {}).filter(([, id]) => !fac.parts?.[id]);
-    check(wa.length === 0, `${letter}: weaponArms point at mapped arm parts`, wa.map(([t]) => t).join(', '));
+    check(wa.length === 0, `${fid}: weaponArms point at mapped arm parts`, wa.map(([t]) => t).join(', '));
   }
   const r1 = resolveV2Parts(v2, 'mars', { legs: 'Nope.legs', torso: 'Armor.legs', armL: '@rapid', armR: null });
   check(r1.parts.legs.fallback && r1.parts.legs.basic && r1.warnings.length >= 2, 'unknown / wrong-section part -> Basic with a warning');
-  check(r1.files.armL === v2.factions.mars.parts['GattlingGun.arm'].armL && !r1.parts.armL.basic, '@rapid -> the faction\'s rapid arm');
+  check(r1.files.armL === v2.factions.mars.parts['GunMini.arm'].armL && !r1.parts.armL.basic, '@rapid -> the faction\'s rapid arm');
   check(r1.parts.armR.basic && !r1.parts.armR.fallback, 'empty slot = Basic (no fallback)');
 
   // ---- joints / bones -----------------------------------------------------------------------------------------------
-  section('joint maps (data/models-v2.json joints, bones)');
-  const groups = [V2_NODES.pelvis, V2_NODES.torso];
-  for (const sd of ['L', 'R']) for (const seg of ['Thigh', 'Shin', 'Foot', 'Upper', 'Fore', 'Fist']) groups.push(V2_NODES.sided(sd, seg));
-  const missingBones = groups.filter((g) => typeof v2.bones?.[g] !== 'string');
-  check(missingBones.length === 0, `bones name a skeleton node for all ${groups.length} joint groups`, missingBones.join(', '));
+  section('joint maps (data/models-v2.json joints)');
   for (const [f, fac] of Object.entries(v2.factions ?? {})) {
     const bad = JOINTS.filter((jn) => !(Array.isArray(fac.joints?.[jn]?.at) && fac.joints[jn].at.length === 3 && fac.joints[jn].at.every(Number.isFinite)));
     check(bad.length === 0, `${f}: every joint has a pivot`, bad.join(', '));
@@ -260,10 +257,10 @@ async function main() {
   check(pivotBad.length === 0, `pivot nodes of the files match the data (<= ${PIVOT_TOLERANCE})`, pivotBad.slice(0, 8).join('; '));
 
   // ---- build + bind -------------------------------------------------------------------------------------------------
-  section('build: Basic V2 + one variant mech per faction (ModelLibrary, MechV2, AnimLibrary binding)');
+  section('build: Basic V2 + one variant mech per faction (ModelLibrary, MechV2, [C121] rig joint groups)');
   const lib = new ModelLibrary();
   const anim = await loadAnimLibrary();
-  check(!!anim, 'animation library loaded');
+  check(!!anim, 'rig library loaded (MechRig + MechClips)');
   const keys = [];
   for (const [typeId, def] of Object.entries(models.mechTypes)) {
     if (!def.v2) continue;
@@ -308,10 +305,11 @@ async function main() {
     if (anim) {
       resetToRest(a.root);
       const animator = anim.createAnimator(a);
-      const bnd = anim.bindingFor(a);
-      check(bnd.unbound.length === 0, `${key}: every joint group bound`, bnd.unbound.join(', '));
-      check(bnd.entries.legs.size >= 7 && bnd.entries.armL.size === 3 && bnd.entries.armR.size === 3,
-        `${key}: skeleton pairs legs ${bnd.entries.legs.size}, armL ${bnd.entries.armL.size}, armR ${bnd.entries.armR.size}`);
+      // [C121] the joint groups the animator writes by name (ANIM_RIG.nodeOfRig; hover legs need no shin / foot)
+      const hover = anim.isHover(a.mechType);
+      const noGroup = Object.entries(ANIM_RIG.nodeOfRig)
+        .filter(([rig, node]) => !(hover && /^(shin|foot)_/.test(rig)) && !a.root.getObjectByName(node)).map(([, n]) => n);
+      check(noGroup.length === 0, `${key}: every joint group of ANIM_RIG.nodeOfRig exists`, noGroup.join(', '));
       animator.setWeapons('rapid', 'melee');
       const inL = createArmInput(), inR = createArmInput();
       animator.update(0.5, 0, 0, inL, inR);
@@ -337,7 +335,7 @@ async function main() {
   // ---- a part file that fails -> Basic of that slot (review C62 vada 1) ---------------------------------------------
   section('a missing part file falls back to the Basic file of its slot');
   const broken = JSON.parse(JSON.stringify(v2));
-  broken.factions.mars.parts['Armor.legs'] = 'mars/__missing__LegsY.glb';
+  broken.factions.mars.parts['Armor.legs'] = 'mars/__missing__LegsMars.glb';
   const lib2 = new ModelLibrary({ v2: broken });
   const bkey = mechModelKey('mars', { legs: 'Armor.legs' });
   const bt = await lib2.loadMech(bkey);

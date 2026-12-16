@@ -74,7 +74,7 @@ export class TechManager {
     if (!bb.openingDone || bb.econ?.hold || bb.state === 'defend') return this.#push(wants, list);
     this.#superweapon(list);
     this.#detectors(list);
-    this.#railGuns(list);
+    this.#turretRail(list);
     this.#watchPosts(list, now);
     this.#surplusBuildings(list);
     this.#push(wants, list);
@@ -219,11 +219,11 @@ export class TechManager {
   }
 
   /**
-   * Railguns: the buildable tower with the longest ground range, when it reaches farther than the defence plan's
+   * Rail turrets (turretRail): the buildable tower with the longest ground range, when it reaches farther than the defence plan's
    * tower (@tower) – at the main approach in front of the base, the second one turned aside.
    */
-  #railGuns(list) {
-    const cfg = this.cfg.railGuns;
+  #turretRail(list) {
+    const cfg = this.cfg.turretRail;
     const ai = this.ai;
     if (!cfg || !(cfg.max > 0)) return;
     const id = this.#longRangeTower();
@@ -258,11 +258,11 @@ export class TechManager {
   }
 
   /**
-   * Imaging poles (@watchPost): on the edges of the base (left, right, front at edgeDistance), then next to the
+   * Lookout towers (towerLookout, @watchPost): on the edges of the base (left, right, front at edgeDistance), then next to the
    * deposits own trucks mine away from the base (nearest first, no super node). One at a time, up to `max`.
    */
   #watchPosts(list, now) {
-    const cfg = this.cfg.imagingPoles;
+    const cfg = this.cfg.towerLookout;
     const ai = this.ai;
     if (!cfg || !(cfg.max > 0) || now < (cfg.startAt ?? 0)) return;
     const have = this.#owned('@watchPost');

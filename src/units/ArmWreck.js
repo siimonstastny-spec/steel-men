@@ -1,22 +1,28 @@
 // Steel Men – utržená ruka ležící na zemi (vrak), kterou lze sebrat – SIT
-// Při pádu hraje animaci Amputated*ArmSkeleton (ruka se zaškube a lehne si).
-// [AN1-F1] The clip is display only: start transform, flight, landing (ARM_WRECK.landTime) and bounds come from the
-// arm's rest pose (MechPart.restMatrix / restBounds); the drawn pose is only lifted onto the ground (#fitLook).
+// [AN1-F1] Start transform, flight, landing (ARM_WRECK.landTime) and bounds come from the arm's body (MechPart.restMatrix /
+// restBounds; [OL1-W3] data/mechSim.json, upright, no clip). Display only: a `look` node under the arm tips the drawn
+// (V2) arm over so it lies on the ground (#fitLook) – the simulation never reads it.
 import * as THREE from 'three';
-import { bindPart, retargetClip } from '../anim/AnimLibrary.js';
-import { WRECK, ARM_WRECK } from '../config.js';
+import { WRECK, ARM_WRECK, MECH_BODY } from '../config.js';
 import { createArmWreckView } from './ProcMechVisual.js'; // [proc-robot]
-import { applyWreckFog, restMatrix, modelRootNode } from './MechPart.js';
+import { applyWreckFog, restMatrix } from './MechPart.js';
+import { disposePickProxy, reparentPickProxy } from './PickProxy.js'; // [OL1-W4]
 
 const UP = new THREE.Vector3(0, 1, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+const DEG = Math.PI / 180;
 const _box = new THREE.Box3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
 const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _b2 = new THREE.Vector3(); // tipLook scratch (the wreck's own scratch _b / _c are not shared with it)
+const _c2 = new THREE.Vector3();
 
 /**
- * [UPR2-W4] A part that leaves the game without a wreck (World.rollWreck failed): detached from the scene and the mech and
- * its own per-part material clones (MechPart makes them unique, shared geometries / textures stay) are released.
+ * [UPR2-W4] A part that leaves the game without a wreck (World.rollWreck failed): detached from the scene and the mech.
+ * [OL1-W3] The body has no meshes / materials of its own; [OL1-W4] its invisible pick box (shared geometry / material) goes.
  */
 export function discardPart(part) {
   part.object.removeFromParent();
@@ -24,10 +30,26 @@ export function discardPart(part) {
   part.mech = null;
   part.slot = null;
   part.wreck = null;
-  for (const mesh of part.meshes) {
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) if (m?.userData?.unique) m.dispose();
-  }
-  part.meshes.length = 0; // nothing may pick it any more
+  part.procView?.dispose(); // [OL1-W4] a loose V2 view of the part (truck cargo) goes with it
+  disposePickProxy(part); // nothing may pick it any more
+}
+
+/**
+ * [OL1-W3] Display only: tips `look` about the centre of `box` (local Z, `angle` rad) and lifts it so the tipped box still rests
+ * where the upright one does (its lowest point = the box's lowest point). Allocates nothing (module scratch).
+ * [OL1-W4] Shared by the wreck (ArmWreck.#fitLook) and the arm riding on a truck (Vehicle cargo).
+ * @param {THREE.Object3D} look
+ * @param {THREE.Box3} box  the part's data box (MechPart.restBox)
+ * @param {number} angle
+ */
+export function tipLook(look, box, angle) {
+  look.quaternion.setFromAxisAngle(AXIS_Z, angle);
+  box.getCenter(_c2);
+  look.position.copy(_c2).sub(_b2.copy(_c2).applyQuaternion(look.quaternion)); // rotate about the box centre
+  const s = Math.sin(angle);
+  const c = Math.cos(angle);
+  const lowest = Math.min(box.min.x * s, box.max.x * s) + Math.min(box.min.y * c, box.max.y * c) + look.position.y;
+  look.position.y += box.min.y - lowest;
 }
 
 export class ArmWreck {
@@ -35,33 +57,30 @@ export class ArmWreck {
    * @param {import('./MechPart.js').MechPart} part  utržená ruka
    * @param {import('../game/World.js').World} world
    * @param {THREE.Object3D} fromMech  robot, ze kterého ruka upadla
-   * @param {object} lib               knihovna animací (AnimLibrary)
    */
-  constructor(part, world, fromMech, lib) {
+  constructor(part, world, fromMech) {
     this.part = part;
     this.object = part.object;
     this.team = fromMech.team; // [P2711-W2] owner of the mech it fell off (fog of war: own / allied wrecks are always shown)
     this.collected = false;
     this.grounded = false;
     this.landed = false;
-    this.age = 0; // [AN1-F1] s since the arm fell off (landing waits ARM_WRECK.landTime, not for the clip)
+    this.age = 0; // [AN1-F1] s since the arm fell off (landing waits ARM_WRECK.landTime)
 
-    const slot = part.slot ?? part.key; // strana, ze které ruka upadla
-    // [AN1-F1] start transform = the arm's rest-pose world transform (mount chain in rest pose × the mech's / vehicle's
-    // own transform), not where the playing clip holds it: where the wreck flies is simulation state. Measured while
-    // still mounted; the scene has no transform of its own (as scene.attach before).
+    // [AN1-F1] start transform = the arm's world transform from the mount chain × the mech's / vehicle's own transform
+    // (simulation nodes only): where the wreck flies is simulation state. Measured while still mounted; the scene has no
+    // transform of its own (as scene.attach before).
     restMatrix(this.object, null, _m);
     part.mech = null;
     part.slot = null;
     part.wreck = this;
     part.setHighlighted(false);
 
-    // Detach z trupu do hlavní scény (se zrcadlením)
+    // Detach z trupu do hlavní scény
     this.object.removeFromParent();
     _m.decompose(this.object.position, this.object.quaternion, this.object.scale);
     world.scene.add(this.object);
-    const mirrored = this.object.scale.x < 0;
-    // Ponecháme jen natočení robota, polohu „vleže“ určí animace
+    // Ponecháme jen natočení robota
     this.object.quaternion.setFromAxisAngle(UP, fromMech.rotation.y);
 
     // Směr odskoku: od středu robota k ruce (vodorovně)
@@ -71,23 +90,21 @@ export class ArmWreck {
     // Seeded random direction: where the wreck lands is simulation state (it can be picked up / shot)
     if (dir.lengthSq() < WRECK.minFlingDirection) dir.set(world.rng.next() - 0.5, 0, world.rng.next() - 0.5);
     dir.normalize();
-    this.velocity = dir.multiplyScalar(WRECK.flingSpeed).add(new THREE.Vector3(0, WRECK.flingUp, 0));
+    // [OL1-W4] its own vector: `dir` is the module scratch _b, so every wreck shared one velocity (and #fitLook overwrote it)
+    this.velocity = new THREE.Vector3().copy(dir).multiplyScalar(WRECK.flingSpeed);
+    this.velocity.y += WRECK.flingUp;
 
-    // Animace utržené ruky – [AN1-F1] display only (nothing of the simulation waits for it or reads its pose)
-    this.mixer = new THREE.AnimationMixer(this.object);
-    const src = lib?.amputated[slot];
-    if (src) {
-      const clip = retargetClip(src, bindPart(this.object, slot, lib, mirrored), lib);
-      const action = this.mixer.clipAction(clip);
-      action.setLoop(THREE.LoopOnce, 1);
-      action.clampWhenFinished = true;
-      action.play();
-    }
-    this.lookDuration = src?.duration ?? 0; // display: the clip plays out even after the wreck has landed
-    this.lookTime = 0;
-    this.lookGround = 0;                    // display: ground height under the landed wreck (#fitLook after landing)
-    this.lookRoot = modelRootNode(this.object); // node lowered / lifted so the drawn (animated) arm lies on the ground
-    // [proc-robot] procedural arm model following the (hidden) GLB arm – display only, null = GLB arm drawn
+    // [OL1-W3] display only: the drawn arm tips over sideways, away from the mech (local x of the fling direction)
+    this.look = new THREE.Object3D();
+    this.look.name = 'wreckLook';
+    this.object.add(this.look);
+    this.object.userData.lookNode = this.look; // ProcMechVisual anchors the drawn arm here
+    reparentPickProxy(part, this.look); // [OL1-W6] the (invisible) pick box lies like the drawn arm, not upright
+    _c.copy(this.velocity).setY(0).applyQuaternion(_q.copy(this.object.quaternion).invert());
+    this.lookSign = _c.x >= 0 ? 1 : -1;
+    // the drawn arm keeps the pose it had on the mech at the last frame: the look node starts at the arm's drawn place
+    this.look.matrixWorld.copy(this.object.matrixWorld);
+    // [proc-robot] V2 arm following the wreck – display only, null = nothing drawn
     this.procView = createArmWreckView(part, fromMech, world.scene);
   }
 
@@ -107,11 +124,7 @@ export class ArmWreck {
   update(dt, world) {
     if (this.collected) return;
     applyWreckFog(this, world); // [P2711-W2] not drawn in the fog of war
-    if (this.landed) {
-      // [AN1-F1] display only: a fall clip longer than ARM_WRECK.landTime plays out instead of freezing mid-clip
-      if (this.lookTime < this.lookDuration) { this.#fitLook(dt, this.lookGround); this.procView?.update(); }
-      return;
-    }
+    if (this.landed) return;
     const obj = this.object;
     this.age += dt;
 
@@ -120,7 +133,7 @@ export class ArmWreck {
       obj.position.addScaledVector(this.velocity, dt);
     }
 
-    // Dopad: nejnižší bod ruky v klidové póze nesmí jít pod terén ([AN1-F1] simulation: rest pose, not the clip pose)
+    // Dopad: nejnižší bod ruky nesmí jít pod terén ([AN1-F1] simulation: the body box, never the drawn pose)
     this.part.restBounds(_box);
     const ground = world.heightAt(obj.position.x, obj.position.z);
     if (this.grounded || _box.min.y <= ground) {
@@ -129,42 +142,32 @@ export class ArmWreck {
       if (this.age >= ARM_WRECK.landTime) {
         this.landed = true;
         this._bounds = this.part.restBounds(this._bounds ?? new THREE.Box3()); // [AN1-F1] cache = the final resting place
-        this.lookGround = ground;
       }
     }
-    this.#fitLook(dt, ground);
+    this.#fitLook();
     this.procView?.update(); // [proc-robot] visual only
   }
 
   /**
-   * [AN1-F1] Display only: plays the fall clip and moves the arm model's root node up / down so the lowest point of the
-   * DRAWN (animated) pose rests on the ground, as the whole wreck used to be moved. The simulation never sees it:
-   * restMatrix / restBounds take that node in its rest pose. Allocates nothing.
+   * [OL1-W3] Display only: tips the look node about the body box centre (local Z, away from the mech) by up to
+   * MECH_BODY.wreckLook.lieAngleDeg over ARM_WRECK.landTime and lifts it so the tipped box still rests where the upright
+   * one does (its lowest point = the body's lowest point, which the simulation puts on the ground). The simulation never
+   * reads the look node (restMatrix / restBounds start at the arm root). Allocates nothing.
    */
-  #fitLook(dt, ground) {
-    this.mixer.update(dt);
-    this.lookTime += dt;
-    const root = this.lookRoot;
-    if (root) root.position.y = root.userData.rest.p[1];
-    this.object.updateMatrixWorld(true);
-    if (!root) return;
-    _box.setFromObject(this.object);
-    if (_box.isEmpty()) return;
-    let lift = ground - _box.min.y;
-    if (!this.grounded && lift < 0) lift = 0; // in flight it is only kept above the terrain
-    if (lift === 0) return;
-    root.position.y += lift / this.object.scale.y; // the wreck turns about Y only: local Y = world Y
-    root.updateMatrixWorld(true);
+  #fitLook() {
+    const t = Math.min(1, this.age / ARM_WRECK.landTime);
+    const angle = this.lookSign * MECH_BODY.wreckLook.lieAngleDeg * DEG * THREE.MathUtils.smoothstep(t, 0, 1);
+    tipLook(this.look, this.part.restBox, angle);
   }
 
-  /** Vrak sebrán – uvolní animace */
+  /** Vrak sebrán – the look node goes (the arm is upright again: truck cargo, remounted on a mech) */
   dispose() {
     this.collected = true;
     this.object.visible = true; // [P2711-W2] the arm may have been hidden by the fog (truck cargo, remounted on a mech)
-    this.mixer.stopAllAction();
-    this.mixer.uncacheRoot(this.object);
-    if (this.lookRoot) this.lookRoot.position.y = this.lookRoot.userData.rest.p[1]; // [AN1-F1] drop the ground fit
-    this.procView?.dispose(); // [proc-robot] the GLB arm is drawn again (truck cargo, remounted on a mech)
+    this.procView?.dispose(); // [proc-robot] the drawn wreck goes
     this.procView = null;
+    reparentPickProxy(this.part); // [OL1-W6] the pick box back on the (upright) arm before its look node goes
+    this.look.removeFromParent();
+    if (this.object.userData.lookNode === this.look) delete this.object.userData.lookNode;
   }
 }

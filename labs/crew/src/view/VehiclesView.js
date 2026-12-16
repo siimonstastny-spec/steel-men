@@ -20,6 +20,8 @@ import { lerp, lerpAngle, DEG_TO_RAD } from '../sim/math.js';
 import { EV, SURFACE } from '../sim/events.js';
 import { OBJ } from '../sim/campaignPlan.js';
 import { loadUnitManifest, unitGlbEntry, UnitGlbAssets, UnitGlbModel } from './unitGlb.js';   // [C102]
+import { STEELFRONT_VEHICLES_VIEW } from '../config.js';   // [C124] re-exported from config/steelfront.js
+import { clamp } from '../sim/math.js';
 
 const _p = new THREE.Vector3();
 const _cam = new THREE.Vector3();
@@ -48,12 +50,14 @@ export class VehiclesView {
    *   effects = EffectsView (sparks, smoke, weaponFx); library = unused since C102 (the GLB paints its own team colour);
    *   teamColors = MECH_VIEW.modelTeamColors
    */
-  constructor(scene, sim, { effects, library = null, teamColors = null, cfg = VEHICLE_VIEW, rootUrl = MODEL_ROOT_URL }) {
+  // [C136] sidePaint = teamColors are the campaign mission sides' colours (data/campaign/sides.json): neutral bands painted too
+  constructor(scene, sim, { effects, library = null, teamColors = null, sidePaint = false, cfg = VEHICLE_VIEW, rootUrl = MODEL_ROOT_URL }) {
     this.scene = scene;
     this.sim = sim;
     this.effects = effects;
     this.library = library;
     this.teamColors = teamColors;
+    this.sidePaint = sidePaint === true;   // [C136]
     this.cfg = cfg;
     this.rootUrl = rootUrl;
     this.disposed = false;
@@ -70,6 +74,10 @@ export class VehiclesView {
     this.shadows = cfg.castShadow && mapShadowsOn();
     this.time = 0;
     this.compiled = false;   // [C95 QA] compile() done
+    // [C124] Steelfront wave pool (up to ~80 tanks): far tanks are not drawn (STEELFRONT_VEHICLES_VIEW x graphics); the
+    // campaign draws every vehicle as before. Its team paint is the slot's team (fixed per pool slot).
+    // [C124 round 3] wave tanks also: shadows only near the camera, wrecks without shadow at the lowest LOD and short.
+    this.cull = sim.vehicles.waves ? STEELFRONT_VEHICLES_VIEW : null;
     // [C97] aircraft (v.air) are drawn by AircraftView
     this.items = sim.vehicles.list.filter((v) => !v.air).map((v) => this.#createItem(v));
     this.byIndex = [];   // [C102] simulation vehicle index -> item (events)
@@ -107,14 +115,14 @@ export class VehiclesView {
     root.add(wrap);
     this.group.add(root);
     const item = { v, root, fallback, fbPivot, wrap, model: null, wreck: false, wreckTime: 0, color: this.#teamColor(v),
-      settled: false };
+      settled: false, shadow: false };
     this.#loadModel(item);
     return item;
   }
 
   #teamColor(v) {
     const c = this.teamColors?.[v.team];
-    return c !== undefined && c !== null && !v.neutral ? c : this.cfg.neutralColor;
+    return c !== undefined && c !== null && (!v.neutral || this.sidePaint) ? c : this.cfg.neutralColor;   // [C136] side colours
   }
 
   /** [C102] The type's GLB (manifest id + race of its body, def.model / def.modelRace); the boxes stay on failure */
@@ -131,7 +139,9 @@ export class VehiclesView {
     const tpl = await this.assets.template(entry);
     if (this.disposed || !tpl) return;
     const model = new UnitGlbModel(tpl, this.assets, { teamColor: item.color });
-    model.setCastShadow(this.shadows);
+    // [C124 round 3] wave tanks: shadows per distance in update() (item.shadow), start without
+    item.shadow = this.cull ? false : this.shadows;
+    model.setCastShadow(item.shadow);
     item.wrap.add(model.root);
     item.model = model;
     item.fallback.visible = false;
@@ -142,7 +152,15 @@ export class VehiclesView {
     const on = this.cfg.castShadow && mapShadowsOn();
     if (on === this.shadows) return;
     this.shadows = on;
-    for (const it of this.items) it.model?.setCastShadow(on);
+    if (this.cull) return;   // [C124 round 3] wave tanks: update() sets each one's shadow by distance
+    for (const it of this.items) { it.shadow = on; it.model?.setCastShadow(on); }
+  }
+
+  /** [C124 round 3] A wave tank's shadow on / off (only on a change: setCastShadow walks its meshes) */
+  #setShadow(item, on) {
+    if (item.shadow === on || !item.model) return;
+    item.shadow = on;
+    item.model.setCastShadow(on);
   }
 
   /** Wreck look on / off: the GLB plays 'destroy' and darkens; the fallback boxes take the dark material */
@@ -176,11 +194,14 @@ export class VehiclesView {
     if (camera) this.camera = camera;
     if (!frozen) this.time += dt;
     const step = frozen ? 0 : dt;
-    const wreckSeconds = this.sim.vehicles.rules.wreckSeconds;
+    // [C124 round 3] wave tanks: a short wreck (STEELFRONT_VEHICLES_VIEW.wreckSeconds); the campaign keeps its rules
+    const wreckSeconds = this.cull ? this.cull.wreckSeconds : this.sim.vehicles.rules.wreckSeconds;
     const sinkEnd = wreckSeconds + UNIT_GLB.wreckSinkSeconds;
     const bob = c.hoverBob * effectScale();
     const simDt = this.sim.dt;
     if (this.camera) _cam.setFromMatrixPosition(this.camera.matrixWorld);
+    const cullD = this.cull && this.camera ? this.cull.cullDistance * clamp(effectScale(), this.cull.cullMinShare, 1) : 0;
+    const shadowD = this.cull && this.camera && this.shadows ? this.cull.shadowDistance * effectScale() : 0;   // [C124 round 3]
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i];
       const v = it.v;
@@ -194,9 +215,14 @@ export class VehiclesView {
         // [C102] a GLB wreck holds wreckSeconds, then sinks (RTS wreckHold / wreckSink); the boxes vanish at wreckSeconds
         if (it.wreckTime >= (m ? sinkEnd : wreckSeconds)) { it.root.visible = false; continue; }
       }
-      it.root.visible = true;
       const x = lerp(v.prevX, v.x, alpha);
       const z = lerp(v.prevZ, v.z, alpha);
+      // [C124] Steelfront: beyond the cull distance not drawn at all (its clips wait)
+      const d2 = (x - _cam.x) * (x - _cam.x) + (z - _cam.z) * (z - _cam.z);
+      if (cullD > 0 && d2 > cullD * cullD) { it.root.visible = false; continue; }
+      it.root.visible = true;
+      // [C124 round 3] a wave tank casts a shadow only near the camera and never as a wreck
+      if (this.cull) this.#setShadow(it, !dead && d2 < shadowD * shadowD);
       const yaw = lerpAngle(v.prevYaw, v.yaw, alpha);
       let y = v.y;
       if (v.def.hover && !dead && !(m && m.hasClip('hover'))) {
@@ -217,7 +243,8 @@ export class VehiclesView {
           const speed = frozen || simDt <= 0 ? 0 : Math.hypot(v.x - v.prevX, v.z - v.prevZ) / simDt;
           m.setMotion(speed / v.def.scale, step);
         }
-        if (this.camera) m.updateLod(Math.hypot(x - _cam.x, y - _cam.y, z - _cam.z));
+        if (this.cull && dead) m.setLod(this.cull.wreckLod);   // [C124 round 3] a wave tank's wreck: the lowest LOD
+        else if (this.camera) m.updateLod(Math.hypot(x - _cam.x, y - _cam.y, z - _cam.z));
         m.tick(step);
       }
     }

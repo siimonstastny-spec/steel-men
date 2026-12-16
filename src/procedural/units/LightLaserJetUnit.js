@@ -91,8 +91,8 @@ const CACHE = createUnitCache(buildLightLaserJet);
 export class LightLaserJetUnit extends ProcUnit {
   /** @param {{ race?: string, teamColor?: import('three').ColorRepresentation }} [o] */
   constructor({ race, teamColor } = {}) {
-    super({ race, teamColor, cache: CACHE, type: 'lightLaserJet', name: 'LightLaserJetUnit' });
+    super({ race, teamColor, cache: CACHE, type: 'jetLaserLight', name: 'LightLaserJetUnit' });
   }
 }
 
-registerProcUnit('lightLaserJet', (race, teamColor, opts) => new LightLaserJetUnit({ race, teamColor, ...opts }));
+registerProcUnit('jetLaserLight', (race, teamColor, opts) => new LightLaserJetUnit({ race, teamColor, ...opts }));

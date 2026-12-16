@@ -92,38 +92,38 @@ function catalogChecks() {
   const L = catalog.config;
   const slot = L.hp.slotScale;
   const ab = (id, type) => getPart(catalog, id)?.abilities?.find((a) => a.type === type) ?? null;
-  const ps = ab('PowerShield.legs', 'shield');
+  const ps = ab('ShieldPower.legs', 'shield');
   check(ps && near(ps.capacity, 150 * slot.legs * L.abilities.capacityScale, 0.01) && ps.absorbs.includes('physical'),
-    'PowerShield legs: personal shield 150 x slotScale (both kinds)', JSON.stringify(ps));
-  const es = ab('EnergyShield.arm', 'shield');
+    'ShieldPower legs: personal shield 150 x slotScale (both kinds)', JSON.stringify(ps));
+  const es = ab('ShieldEnergy.arm', 'shield');
   check(es && near(es.capacity, 120 * slot.arm * L.abilities.capacityScale, 0.01) && es.absorbs.length === 1,
-    'EnergyShield arm: energy shield 120 x arm slotScale', JSON.stringify(es));
-  const ff = ab('ForceField.torso', 'areaShield');
+    'ShieldEnergy arm: energy shield 120 x arm slotScale', JSON.stringify(es));
+  const ff = ab('FieldForce.torso', 'areaShield');
   check(ff && near(ff.capacity, 250 * slot.torso * L.abilities.capacityScale, 0.01) && near(ff.radius, 30 * L.abilities.radiusScale, 0.01),
-    'ForceField torso: area shield 250 x torso slotScale, radius 30 x radiusScale', JSON.stringify(ff));
-  const sr = ab('SelfRepair.torso', 'regen');
+    'FieldForce torso: area shield 250 x torso slotScale, radius 30 x radiusScale', JSON.stringify(ff));
+  const sr = ab('RepairAuto.torso', 'regen');
   check(sr && near(sr.hpPerSecond, 4 * slot.torso * L.abilities.repairScale, 0.01) && sr.outOfCombatDelay === 5,
-    'SelfRepair torso: regen 4 HP/s x slotScale after 5 s', JSON.stringify(sr));
+    'RepairAuto torso: regen 4 HP/s x slotScale after 5 s', JSON.stringify(sr));
   const sh = getPart(catalog, 'Shield.arm');
   check(sh && sh.weapon === null && sh.shieldArm?.rtsId === 'shieldBash' && sh.abilities.some((a) => a.type === 'guard'),
     '[AB1 data] Shield arm: the RTS shieldBash becomes the Crew bash (no weapon), guard kept', JSON.stringify(sh?.shieldArm));
-  for (const id of ['EnergyShield.arm', 'LaserShield.arm']) {
+  for (const id of ['ShieldEnergy.arm', 'ShieldLaser.arm']) {
     const p = getPart(catalog, id);
     check(p && p.weapon === null && p.abilities.some((a) => a.type === 'guard') && p.abilities.some((a) => a.type === 'shield'),
       `[AB1 data] ${id}: no weapon, personal shield + guard`);
   }
-  check(ab('LightbendingTorso.torso', 'evasion')?.value === 0.15, '[AB1 data] LightbendingTorso: evasion 0.15');
-  check(ab('PhotonDeflector.arm', 'deflect')?.chance === 0.25 && ab('PhotonDeflector.arm', 'deflect')?.beams === false,
-    'PhotonDeflector arm: deflect 0.25, not beams');
-  check(near(ab('HTHupgrade.legs', 'damageBonus')?.multiplier ?? 0, 1.25), 'HTHupgrade legs: melee x1.25');
-  const hv = getPart(catalog, 'PhotonJetLegs.legs')?.hover;
+  check(ab('Lightbending.torso', 'evasion')?.value === 0.15, '[AB1 data] Lightbending: evasion 0.15');
+  check(ab('DeflectorPhoton.arm', 'deflect')?.chance === 0.25 && ab('DeflectorPhoton.arm', 'deflect')?.beams === false,
+    'DeflectorPhoton arm: deflect 0.25, not beams');
+  check(near(ab('EnhancerMelee.legs', 'damageBonus')?.multiplier ?? 0, 1.25), 'EnhancerMelee legs: melee x1.25');
+  const hv = getPart(catalog, 'JetPhoton.legs')?.hover;
   check(hv && hv.strafeSpeedFactor === 0.85 && hv.reverseSpeedFactor === 0.7 && hv.pivotTurnFactor === 2,
-    '[AB1 data] PhotonJetLegs: hover side 0.85, reverse 0.7, pivot 2', JSON.stringify(hv));
+    '[AB1 data] JetPhoton: hover side 0.85, reverse 0.7, pivot 2', JSON.stringify(hv));
   check(getPart(catalog, 'Basic.legs').hover === null && getPart(catalog, 'Basic.arm').abilities.length === 0,
     'Basic parts: no abilities, no hover');
   const kind = (id) => catalog.weapons[getPart(catalog, id)?.weapon?.id]?.damageKind;
-  check(kind('LaserRepeater.arm') === 'energy' && kind('PlasmaCannon.arm') === 'energy' && kind('GattlingGun.arm') === 'physical'
-    && kind('RocketArm.arm') === 'physical', 'workshop weapons: damage kind = the larger RTS damage part (laser / plasma energy)');
+  check(kind('RepeaterLaser.arm') === 'energy' && kind('CannonPlasma.arm') === 'energy' && kind('GunMini.arm') === 'physical'
+    && kind('RocketVolley.arm') === 'physical', 'workshop weapons: damage kind = the larger RTS damage part (laser / plasma energy)');
   const rules = catalog.rules;
   check(rules.guardMinFactor === 0.6 && rules.deflectMaxChance === 0.45 && rules.reflectDamageFactor === 1,
     'RTS rules: guardMinFactor 0.6, deflect maxChance 0.45, reflectDamageFactor 1', JSON.stringify(rules));
@@ -135,24 +135,24 @@ function summaryChecks() {
   section('Summary and mech entry');
   const lo = (p) => { const l = { ...BASE, ...p }; return makeLoadout('earth',l.legs, l.torso, l.armL, l.armR); };
   const plain = summarize(catalog, lo({}));
-  const shielded = summarize(catalog, lo({ legs: 'PowerShield.legs' }));
+  const shielded = summarize(catalog, lo({ legs: 'ShieldPower.legs' }));
   check(plain.abilities.length === 0 && plain.partShield === 0 && plain.areaShield === 0, 'Basic loadout: no abilities');
   check(shielded.partShield > 0 && shielded.power > plain.power && shielded.hpTotal >= 0,
-    'PowerShield loadout: personal shield in the summary, counted in the power (not in the HP row)',
+    'ShieldPower loadout: personal shield in the summary, counted in the power (not in the HP row)',
     `power ${plain.power} -> ${shielded.power}, shield ${shielded.partShield}`);
-  const sa = summarize(catalog, lo({ armL: 'Shield.arm', armR: 'EnergyShield.arm' }));
+  const sa = summarize(catalog, lo({ armL: 'Shield.arm', armR: 'ShieldEnergy.arm' }));
   check(sa.armShields[0] && sa.armShields[1] && sa.weapons[0]?.bash && sa.weapons[1]?.bash,
-    '[AB1 data] Shield / EnergyShield arms: C8 arm shields and the bash as before');
+    '[AB1 data] Shield / ShieldEnergy arms: C8 arm shields and the bash as before');
   const { patch } = buildBalancePatch(catalog, [{ id: 'a', loadout: lo({ armL: 'Shield.arm' }) }, { id: 'b', loadout: lo({}) },
-    { id: 'h', loadout: lo({ legs: 'PhotonJetLegs.legs' }) }]);
+    { id: 'h', loadout: lo({ legs: 'JetPhoton.legs' }) }]);
   check(Array.isArray(patch.mechs.a.abilities?.list) && patch.mechs.a.abilities.list.some((x) => x.type === 'guard' && x.slot === 'armL')
     && patch.mechs.a.abilities.guardMin === 0.6, '[AB1 data] mech entry: abilities list by slot + RTS rules');
   check(patch.mechs.b.abilities === undefined && patch.mechs.b.pivotTurnFactor === undefined,
     'mech entry without ability parts: no abilities / pivot fields (as before)');
-  const h = patch.mechs.h, hs = summarize(catalog, lo({ legs: 'PhotonJetLegs.legs' }));
+  const h = patch.mechs.h, hs = summarize(catalog, lo({ legs: 'JetPhoton.legs' }));
   check(h.strafeSpeedShare === 0.85 && h.pivotTurnFactor === 2 && near(h.reverseSpeed, hs.reverse, 0.02)
     && hs.reverse >= hs.walk * 0.7 - 0.02,
-    '[AB1 data] PhotonJetLegs: strafeSpeedShare 0.85, reverse = walk x 0.7, pivotTurnFactor 2',
+    '[AB1 data] JetPhoton: strafeSpeedShare 0.85, reverse = walk x 0.7, pivotTurnFactor 2',
     `strafe ${h.strafeSpeedShare}, reverse ${h.reverseSpeed} (walk ${h.walkSpeed}), pivot ${h.pivotTurnFactor}`);
 }
 
@@ -160,7 +160,7 @@ function summaryChecks() {
 
 function definitionChecks() {
   section('Simulation definitions');
-  const b = balanceWith({ h: { legs: 'PhotonJetLegs.legs' }, p: {} });
+  const b = balanceWith({ h: { legs: 'JetPhoton.legs' }, p: {} });
   const s = duel(b, ['h', 'p']);
   const hd = s.mechs[0].def, pd = s.mechs[1].def;
   check(near(hd.strafeSpeed, hd.walkSpeed * 0.85, 1e-9) && hd.pivotTurnFactor === 2 && hd.reverseSpeed > pd.reverseSpeed,
@@ -177,13 +177,13 @@ function definitionChecks() {
 
 function partShieldChecks() {
   section('Personal part shield');
-  const b = balanceWith({ ps: { legs: 'PowerShield.legs', armL: 'EnergyShield.arm' }, es: { armL: 'EnergyShield.arm' } });
+  const b = balanceWith({ ps: { legs: 'ShieldPower.legs', armL: 'ShieldEnergy.arm' }, es: { armL: 'ShieldEnergy.arm' } });
   const s = duel(b, ['ps', 'es']);
   const m = s.mechs[0], e = s.mechs[1];
   place(m, LANE_X, 80, 0); place(e, LANE_X, 30, Math.PI);
   const core = m.def.corePart;
-  const legCap = getPart(catalog, 'PowerShield.legs').abilities[0].capacity;
-  const armCap = getPart(catalog, 'EnergyShield.arm').abilities.find((a) => a.type === 'shield').capacity;
+  const legCap = getPart(catalog, 'ShieldPower.legs').abilities[0].capacity;
+  const armCap = getPart(catalog, 'ShieldEnergy.arm').abilities.find((a) => a.type === 'shield').capacity;
   check(near(m.partShieldMax, legCap + armCap) && near(m.partShield, m.partShieldMax) && near(m.partShieldCap[0], legCap)
     && near(m.partShieldCap[1], legCap + armCap), 'one pool: capacities add up, physical only from the parts absorbing it',
     `max ${m.partShieldMax}, cap ${m.partShieldCap[0]} / ${m.partShieldCap[1]}`);
@@ -206,16 +206,16 @@ function partShieldChecks() {
   const afterPhys = partSum(e);
   hit(s, e, e.def.corePart, 30, DAMAGE_KIND.ENERGY);
   check(near(ehp - afterPhys, 30, 1e-6) && near(afterPhys, partSum(e)) && near(e.partShield, armCap - 30),
-    'EnergyShield: physical passes, energy is absorbed');
+    'ShieldEnergy: physical passes, energy is absorbed');
   // recharge and a lost arm
   const before = m.partShield;
   for (let i = 0; i < s.hz; i++) s.step(null);
-  const regen = getPart(catalog, 'PowerShield.legs').abilities[0].regenPerSecond + getPart(catalog, 'EnergyShield.arm').abilities.find((a) => a.type === 'shield').regenPerSecond;
+  const regen = getPart(catalog, 'ShieldPower.legs').abilities[0].regenPerSecond + getPart(catalog, 'ShieldEnergy.arm').abilities.find((a) => a.type === 'shield').regenPerSecond;
   check(near(m.partShield - before, regen, 0.05), 'recharge: the parts\' regenPerSecond add up, no delay', `+${(m.partShield - before).toFixed(2)} / s`);
   const armPart = m.def.mounts[0].part;
   hit(s, m, armPart, 1e6, DAMAGE_KIND.PHYSICAL);
   check(m.partHp[armPart] <= 0 && near(m.partShieldMax, legCap) && m.partShield <= legCap + 1e-9,
-    'the EnergyShield arm shot off: its share of the pool is gone at once', `max ${m.partShieldMax}`);
+    'the ShieldEnergy arm shot off: its share of the pool is gone at once', `max ${m.partShieldMax}`);
   s.reset(7);
   check(near(m.partShieldMax, legCap + armCap) && near(m.partShield, legCap + armCap), 'new round: full pool again');
   const ro = shieldReadout(m, { value: 0, max: 0 });
@@ -224,14 +224,14 @@ function partShieldChecks() {
 
 function areaShieldChecks() {
   section('Area shield');
-  const b = balanceWith({ ff: { torso: 'ForceField.torso' }, p: {} });
+  const b = balanceWith({ ff: { torso: 'FieldForce.torso' }, p: {} });
   const s = duel(b, ['ff', 'p', 'p', 'p']);
   if (s.mechs.length < 4) { check(false, 'area shield: 4 mechs in the duel arena', `${s.mechs.length}`); return; }
   const [f, a, x, n] = s.mechs;
   a.team = f.team; x.team = f.team;   // a, x allies; n enemy
   place(f, LANE_X, 80, 0); place(a, LANE_X, 60, 0); place(x, LANE_X, 80 - 45, 0); place(n, LANE_X, 70, Math.PI);
   const full = f.areaShieldMax;
-  check(full > 0 && near(f.areaShieldRadius, getPart(catalog, 'ForceField.torso').abilities[0].radius), 'bearer: area pool and radius',
+  check(full > 0 && near(f.areaShieldRadius, getPart(catalog, 'FieldForce.torso').abilities[0].radius), 'bearer: area pool and radius',
     `pool ${full}, radius ${f.areaShieldRadius}`);
   const ha = partSum(a);
   s.events.clear();
@@ -271,7 +271,7 @@ function guardChecks() {
 
 function evasionDeflectChecks() {
   section('Evasion and deflection');
-  const b = balanceWith({ l: { torso: 'LightbendingTorso.torso' }, d: { torso: 'PhotonDeflectorTorso.torso', armL: 'PhotonDeflector.arm' }, p: {} });
+  const b = balanceWith({ l: { torso: 'Lightbending.torso' }, d: { torso: 'DeflectorPhoton.torso', armL: 'DeflectorPhoton.arm' }, p: {} });
   const s = duel(b, ['l', 'd', 'p']);
   const [l, d, p] = s.mechs;
   place(l, LANE_X, 80, 0); place(d, LANE_X, 60, 0); place(p, LANE_X, 30, Math.PI);
@@ -284,7 +284,7 @@ function evasionDeflectChecks() {
   avoidHit(s, p, 0, AVOID_SRC.STRIKE, null, p.x, 3, p.z, l.x, l.z);
   check(s.rng.state === rngBefore, 'no ability: the simulation rng is not drawn');
   check(near(deflectChance(d, false), 1 - 0.75 * 0.8) && deflectChance(d, true) === 0,
-    'PhotonDeflector + PhotonDeflectorTorso: 1 - (1 - 0.25)(1 - 0.2) = 0.4, beams 0');
+    'DeflectorPhoton arm + torso: 1 - (1 - 0.25)(1 - 0.2) = 0.4, beams 0');
   let df = 0;
   for (let i = 0; i < SAMPLES; i++) if (avoidHit(s, d, 2, AVOID_SRC.PROJECTILE, null, d.x, 3, d.z, p.x, p.z) === AVOID.DEFLECTED) df++;
   check(df / SAMPLES > 0.36 && df / SAMPLES < 0.44, 'deflects ~40 % of projectiles', `${(df / SAMPLES * 100).toFixed(1)} %`);
@@ -346,13 +346,13 @@ function reflectChecks() {
 
 function regenChecks() {
   section('Self-repair');
-  const b = balanceWith({ r: { torso: 'SelfRepair.torso' }, p: {} });
+  const b = balanceWith({ r: { torso: 'RepairAuto.torso' }, p: {} });
   const s = duel(b, ['r', 'p']);
   const [r, p] = s.mechs;
   place(r, LANE_X, 80, 0); place(p, LANE_X, -5, Math.PI);
   s.commands[0].aimYaw = 0; s.commands[1].aimYaw = Math.PI;
   const core = r.def.corePart;
-  const a = getPart(catalog, 'SelfRepair.torso').abilities[0];
+  const a = getPart(catalog, 'RepairAuto.torso').abilities[0];
   hit(s, r, core, 100);
   const hurt = r.partHp[core];
   let repairEv = 0;
@@ -374,18 +374,18 @@ function regenChecks() {
 
 function bonusChecks() {
   section('Damage bonus');
-  const b = balanceWith({ h: { legs: 'HTHupgrade.legs' }, p: {} });
+  const b = balanceWith({ h: { legs: 'EnhancerMelee.legs' }, p: {} });
   const s = duel(b, ['h', 'p']);
   const [h, p] = s.mechs;
   check(near(attackFactor(h, { type: 'melee' }), 1.25) && attackFactor(h, { type: 'rapid' }) === 1 && attackFactor(p, { type: 'melee' }) === 1,
-    'HTHupgrade: melee x1.25, ranged x1, no part = 1');
+    'EnhancerMelee: melee x1.25, ranged x1, no part = 1');
 }
 
 function determinismChecks() {
   section('Determinism and network');
   const b = balanceWith({
-    a: { legs: 'PowerShield.legs', torso: 'LightbendingTorso.torso', armL: 'PhotonDeflector.arm', armR: 'GattlingGun.arm' },
-    z: { torso: 'SelfRepair.torso', armL: 'EnergyShield.arm', armR: 'LaserRepeater.arm' },
+    a: { legs: 'ShieldPower.legs', torso: 'Lightbending.torso', armL: 'DeflectorPhoton.arm', armR: 'GunMini.arm' },
+    z: { torso: 'RepairAuto.torso', armL: 'ShieldEnergy.arm', armR: 'RepeaterLaser.arm' },
   });
   const run = () => {
     const s = duel(b, ['a', 'z'], 11, true);
@@ -394,7 +394,7 @@ function determinismChecks() {
   };
   const h1 = run(), h2 = run();
   check(h1 === h2, 'AI vs AI with ability parts: same seed = same state hash', `${h1} / ${h2}`);
-  const plain = balanceWith({ q: {}, w: { armR: 'GattlingGun.arm' } });
+  const plain = balanceWith({ q: {}, w: { armR: 'GunMini.arm' } });
   const s = duel(plain, ['q', 'w'], 11, true);
   check(s.mechs.every((m) => m.def.abilities === NO_ABILITIES), 'Basic loadouts: no ability state in the hash (as before C83)');
   const keys = NET_QUANT.mechExtraFields.map((f) => f.key);

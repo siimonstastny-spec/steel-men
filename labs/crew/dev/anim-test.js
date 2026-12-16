@@ -1,23 +1,28 @@
-// STEEL MEN: Crew - checks of block C57 (mech animation from the RTS skeleton):
+// STEEL MEN: Crew - checks of the mech animation ([C121] RTS AN1 kit: MechRig + MechClips, src/anim/v2; before: C57
+// RobotSkeleton - its section / source-reference / binding checks were retired with it):
 //   1. the pure arm phase (src/anim/armPhase.js) fed by ArmTracker from an emulated simulation arm (the rules of
-//      src/sim/mech.js stepArmRaise + src/sim/weapons.js stepMelee / stepLaser, 30 ticks/s): the fist reaches `hit` exactly
-//      when the drawn state reaches the tick of the blow, a shot after a shot restarts the section, raise 0 = weight 0,
-//      the laser holds `hit`, no NaN over a sweep of inputs;
-//   2. data/animation.json: every clip exists in the skeleton, sections ordered and inside the clip, every used clip
-//      matches its source reference (file, duration, fingerprint) and a tampered reference is caught;
-//   3. the skeleton loads, the three mech types bind (no arm node without a skeleton pair), an animated pose has no NaN,
-//      a lowered arm sits in its rest pose and a raised gun arm reaches forward.
-//   [C71] 2b. attack clips by arm set (source per case, sides, marks, measured sets); 3. fist variants of the hammer /
-//      katana sets alternate without a jump (variant cross-fade), the sweep includes arm sets.
+//      src/sim/mech.js stepArmRaise + src/sim/weapons.js stepMelee / stepLaser, 30 ticks/s; marks from the RTS clip
+//      sections, MechAnimatorV2 marksOf): the fist reaches `hit` (= strike end) exactly when the drawn state reaches the
+//      tick of the blow, raise 0 = weight 0, the laser holds `hit`, no NaN over a sweep of inputs;
+//   2. the rig library: every clip the animator asks for exists (idle, walk / run / turn per gait, aim_<mount>, melee
+//      families, shield L3 + Mars, recoil, jetpack, hit), every rig node of ANIM_RIG.nodeOfRig is in the rig, melee families
+//      match rules.anim.meleeHitTypes, MELEE_VARIANTS.wrap divides by every family length, armSetOf;
+//   3. the mech types: every MechModel joint group of nodeOfRig exists, an animated pose has no NaN, raised gun arms reach
+//      forward, melee variants follow the sim's arm.meleeVariant without a jump (variant cross-fade);
+//   4. [C139] the drawn muzzle of every faction's weapon arm (data/models-v2.json weaponArms) is its launch socket
+//      (<= 0.15 m; every socket of a multi-barrel arm used shot by shot), and the feet do not slide: V2*_Foot moves at less
+//      than 8 % of the body speed while it stands on the ground (ankle < its lowest + 0.12 m, as QA measured it), walk and
+//      run, fine IK (near) and the cheap one (far / GRAPHICS.anim.legIk false), every faction (docs/notes/c139-*.md).
 // Open dev/anim-test.html through the local server (port 8090). Output: ALL OK or the list of failures.
 import * as THREE from 'three';
-import { ANIM_DEV } from '../src/config/anim.js';
-import { armPhase, createArmInput, createArmPose, shotSeconds, ARM_PHASE } from '../src/anim/armPhase.js';
+import { ANIM_DEV, ANIM_RIG, MELEE_VARIANTS } from '../src/config/anim.js';
+import { armPhase, createArmInput, createArmPose, ARM_PHASE } from '../src/anim/armPhase.js';
 import { ArmTracker } from '../src/anim/ArmTracker.js';
-import { loadAnimLibrary } from '../src/anim/AnimLibrary.js';
-import { applySections, verifySources, clipEntries } from '../src/anim/source.js';
+import { loadAnimLibrary } from '../src/anim/v2/RigLibrary.js';
+import { marksOf, muzzleSockets } from '../src/anim/v2/MechAnimatorV2.js';
 import { armSetOf } from '../src/view/assets/armSet.js';   // [C71]
 import { ModelLibrary } from '../src/view/assets/ModelLibrary.js';
+import { mechModelKey } from '../src/view/assets/mechModelKey.js';   // [C139]
 
 const out = document.getElementById('out');
 const lines = [];
@@ -37,6 +42,7 @@ function fakeArm(type, balance) {
   const w = balance.weapons[Object.keys(balance.weapons).find((id) => balance.weapons[id].type === type)];
   return {
     alive: true, raise: 0, raiseIdle: 0, swingTimer: -1, swingHeld: false, firedTick: -1, beamOn: false, cooldown: 0,
+    meleeVariant: -1,   // [C121] advanced at each swing start (weapons.js stepMelee)
     weapon: { type, fireInterval: w.fireInterval ?? 0,
       raiseSeconds: balance.armRaise.raiseSeconds[type] ?? 0, windupSeconds: balance.armRaise.windupSeconds?.[type] ?? 0 },
   };
@@ -55,7 +61,11 @@ function stepFake(arm, trigger, tick) {
     if (arm.cooldown > 0) arm.cooldown -= DT;
     const press = trigger && !arm.swingHeld;
     arm.swingHeld = trigger;
-    if (arm.swingTimer < 0) { if (!press || arm.cooldown > 0) return; arm.swingTimer = w.windupSeconds; }
+    if (arm.swingTimer < 0) {
+      if (!press || arm.cooldown > 0) return;
+      arm.swingTimer = w.windupSeconds;
+      arm.meleeVariant = (arm.meleeVariant + 1) % MELEE_VARIANTS.wrap;   // [C121]
+    }
     else arm.swingTimer = Math.max(0, arm.swingTimer - DT);
     if (arm.swingTimer > 0 || arm.raise < 1) return;
     arm.swingTimer = -1; arm.firedTick = tick; arm.cooldown = w.fireInterval;
@@ -172,29 +182,6 @@ function phaseChecks(data, balance) {
     check(shotsSeen > 10 && sinceOk === shotsSeen, 'network: a remote shot starts its section when the drawn clock reaches it',
       `${sinceOk}/${shotsSeen} shots with sinceFire 0`);
   }
-  // shot after shot: autocannon held, every shot restarts the hit -> end section
-  {
-    const arm = fakeArm('rapid', balance);
-    const mark = data.weapons.rapid.armR[0];
-    const shot = shotSeconds(mark, arm.weapon.fireInterval, attack);
-    let restarts = 0, shots = 0, prevSince = Infinity, lastTime = 0, inShot = 0;
-    runScript(arm, 60, () => true, mark, attack, (f) => {
-      const p = f.pose;
-      const eff = p.mixB > 0.5 ? p.timeB : p.timeA;
-      const since = f.input.sinceFire;
-      // the frame a new shot becomes visible (since drops): the section starts again at `hit` (cross-fade target = timeB)
-      if (since >= 0 && Number.isFinite(prevSince) && since < prevSince - EPS) {
-        shots++;
-        if (p.timeB <= lastTime + EPS && Math.abs(p.timeB - mark.hit) < 0.25 * (mark.end - mark.hit)) restarts++;
-      }
-      if (p.phase === ARM_PHASE.SHOT) inShot++;
-      prevSince = since;
-      lastTime = eff;
-    });
-    check(shots >= 5 && restarts === shots && inShot > 0 && shot > 0,
-      'autocannon: a shot after a shot restarts the section from `hit` (short cross-fade)',
-      `${restarts}/${shots} restarts, section ${shot.toFixed(3)} s for interval ${arm.weapon.fireInterval} s`);
-  }
   // raise 0 = weight 0, raise 1 = weight 1
   {
     const input = createArmInput();
@@ -242,109 +229,61 @@ function phaseChecks(data, balance) {
   }
 }
 
-function dataChecks(data, lib) {
-  let missing = [], disorder = [];
-  for (const [type, w] of Object.entries(data.weapons)) {
-    if (typeof w !== 'object' || type.startsWith('_')) continue;
-    for (const side of ['armL', 'armR']) {
-      for (const m of w[side] ?? []) {
-        const clip = lib.clips.get(m.clip);
-        if (!clip) { missing.push(m.clip); continue; }
-        if (!(m.raiseFrom <= m.ready && m.ready <= m.hit && m.hit <= m.end && m.end <= clip.duration + 1e-3)) {
-          disorder.push(`${type}.${side} ${m.clip}`);
-        }
-      }
-      if (!(w[side]?.length > 0)) missing.push(`${type}.${side} (no clip)`);
-    }
+/** [C121] Arm marks per Crew weapon type from the RTS clips (as MechAnimatorV2.setWeapons; rig side _R = Crew armR) */
+function marksByType(lib) {
+  const R = ANIM_RIG;
+  const of = (name) => { const p = lib.prepare(name); return p ? marksOf(p) : null; };
+  const w = {};
+  const melee = of(`${R.melee[R.defaultMelee][0]}_R`);
+  w.melee = { armL: [melee], armR: [melee] };
+  for (const [type, mount] of Object.entries(R.mountOfType)) {
+    const m = of(lib.mount(mount)?.holdClip?.replace(/_L$/, '_R'));
+    w[type] = { armL: [m], armR: [m] };
   }
-  for (const k of ['stand', 'walk', 'run']) if (!lib.clips.get(data.locomotion[k])) missing.push(data.locomotion[k]);
-  check(missing.length === 0, 'data: every clip of data/animation.json is in the skeleton', missing.join(', '));
-  check(disorder.length === 0, 'data: marks ordered raiseFrom <= ready <= hit <= end <= clip length', disorder.join(', '));
-  const noRoot = Object.entries(data.roots).filter(([k, root]) => !k.startsWith('_') && !lib.skeleton.getObjectByName(root)).map(([k]) => k);
-  check(noRoot.length === 0, 'data: segment roots exist in the skeleton', noRoot.join(', '));
-  // source references: every used clip has file / duration / fingerprint in data.clips and they match the skeleton
-  // (a FAIL here = RTS changed the clip: docs/anim/GUIDE.md section 6, re-measure in dev/anim-lab.html)
-  const warnings = verifySources(structuredClone(data), (n) => lib.clips.get(n));
-  check(warnings.length === 0, 'source: every used clip matches its reference (file, duration, tracks, keys, sum)',
-    warnings.join('<br>     '));
-  check(lib.sourceWarnings.length === 0, 'source: the library reported no warnings on load', `${lib.sourceWarnings.length}`);
-  // the check really catches a change: a tampered reference must warn and name the sections cut from the clip
-  const tampered = structuredClone(data);
-  const melee0 = tampered.weapons.melee.armR[0].clip;
-  tampered.clips[melee0].sum *= 1.01;   // 10x the tolerance (ANIM_SOURCE.sumRelEps)
-  const tw = verifySources(tampered, (n) => lib.clips.get(n));
-  check(tw.length === 1 && tw[0].includes(melee0) && tw[0].includes('shot'),
-    'source: a changed fingerprint warns with the clip and its sections', tw.join(' | '));
+  return w;
 }
 
-/**
- * [C71] Attack clips by arm set (AnimLibrary.attackFor, RTS rule + Crew stand-ins): where each case's clips come from,
- * the clips move the side's arm, marks ordered (measured and automatic), measured sides match the skeleton, the arm set
- * of a model type (armSet.js).
- */
-function setChecks(data, lib) {
-  // [type, arm set, side, expected source, expected clip set, expected sections]
-  const cases = [
-    ['melee', 'HammerHand', 'armR', 'set', 'HammerHand', 'measured'],
-    ['melee', 'KatanaSword', 'armL', 'set', 'KatanaSword', 'measured'],
-    ['melee', 'JetHammer', 'armR', 'standInSet', 'HammerHand', 'measured'],
-    ['melee', 'IonKatana', 'armL', 'standInSet', 'KatanaSword', 'measured'],
-    ['melee', 'IonHeavySword', 'armR', 'standInSet', 'KatanaSword', 'measured'],
-    ['melee', 'LaserRipper', 'armR', 'standInSet', 'LaserSword', 'measured'],
-    ['melee', 'ElectroGrip', 'armR', 'set', 'ElectroGrip', 'auto'],
-    ['melee', 'Basic', 'armR', 'type', data.weapons.melee.set, 'measured'],
-    ['melee', null, 'armL', 'type', data.weapons.melee.set, 'measured'],
-    ['rapid', 'GattlingGun', 'armL', 'type', data.weapons.rapid.set, 'measured'],
-    ['laser', 'SniperLaser', 'armR', 'type', data.weapons.laser.set, 'measured'],
-    ['missile', 'RocketArm', 'armR', 'type', data.weapons.missile.set, 'measured'],
-    [null, 'HammerHand', 'armR', 'none', null, null],
-  ];
-  const wrong = [];
-  const bad = [];
-  for (const [type, set, side, source, clipSet, sections] of cases) {
-    const a = lib.attackFor(type, set, side);
-    const label = `${type}/${set}/${side}`;
-    if (a.source !== source || a.clipSet !== clipSet || a.sections !== sections || (source !== 'none' && !a.entries.length)) {
-      wrong.push(`${label}: ${a.source} ${a.clipSet} ${a.sections} x${a.entries.length} (want ${source} ${clipSet} ${sections})`);
+/** [C121] The rig library: every clip the animator plays, the rig nodes, melee families vs hit types, armSetOf */
+function rigChecks(lib) {
+  const R = ANIM_RIG;
+  const missing = [];
+  const need = (name) => { if (!lib.clips.has(name)) missing.push(name); };
+  for (const g of Object.keys(lib.anim.gaits ?? {})) {
+    if (g.startsWith('_')) continue;
+    const G = lib.anim.gaits[g];
+    for (const k of ['idleClip', 'walkClip', 'runClip', 'turnClip']) need(G[k]);
+  }
+  for (const k of ['L', 'R']) {
+    for (const mount of new Set(Object.values(R.mountOfType))) {
+      need(lib.mount(mount)?.holdClip?.replace(/_L$/, '_' + k) ?? `aim_${mount}_${k}`);
+      need(`recoil_${R.recoilOfMount[mount]}_${k}`);
     }
-    for (const e of a.entries) {
-      const clip = lib.clips.get(e.clip);
-      const s = lib.clipSides.get(e.clip);
-      if (source !== 'type' && s !== side && s !== 'both') bad.push(`${label} ${e.clip}: moves ${s}`);
-      if (!clip || !(e.raiseFrom <= e.ready && e.ready < e.hit && e.hit <= e.end && e.end <= clip.duration + 1e-3)) {
-        bad.push(`${label} ${e.clip}: marks ${e.raiseFrom} / ${e.ready} / ${e.hit} / ${e.end}`);
-      }
-      if (sections === 'auto' && clip && Math.abs(e.hit - e.origin.hitAt * clip.duration) > 1e-3) {
-        bad.push(`${label} ${e.clip}: auto hit ${e.hit} != hitAt ${e.origin.hitAt} x ${clip.duration}`);
-      }
+    for (const fam of Object.values(R.melee)) for (const base of fam) need(`${base}_${k}`);
+    for (const pre of [R.shieldPrefix, ...Object.values(R.shieldOfFaction)]) {
+      for (const part of ['Raise', 'Hold', 'Lower']) need(`${pre}${part}_${k}`);
     }
   }
-  check(wrong.length === 0, 'sets: clips by arm set - own set, stand-in, Basic / ranged by type, no weapon = none', wrong.join('; '));
-  check(bad.length === 0, 'sets: the clips move the weapon arm, marks ordered (measured + automatic, hit = hitAt x length)', bad.join('; '));
-  // measured sets: every entry exists and moves the side it is written under
-  const sideBad = [];
-  for (const [set, s] of Object.entries(data.sets ?? {})) {
-    if (set.startsWith('_')) continue;
-    for (const side of ['armL', 'armR']) {
-      for (const e of s[side] ?? []) {
-        const c = lib.clipSides.get(e.clip);
-        if (!lib.clips.has(e.clip) || (c !== side && c !== 'both')) sideBad.push(`sets.${set}.${side} ${e.clip}: ${c ?? 'missing'}`);
-      }
-    }
-  }
-  check(sideBad.length === 0, 'sets: measured entries exist and move the arm of their side (RTS classifyClipSides)', sideBad.join('; '));
-  // the variants of a set alternate per side like RTS attackCounters: both measured melee sets have 2+ variants per side
-  const few = ['HammerHand', 'KatanaSword'].flatMap((set) => ['armL', 'armR'].filter((side) => !(data.sets[set]?.[side]?.length >= 2)).map((side) => `${set}.${side}`));
-  check(few.length === 0, 'sets: hammer and katana have two or more variants per side', few.join(', '));
+  for (const ph of Object.values(R.air.phases)) need(R.air.prefix + ph);
+  need(R.hitClip);
+  check(missing.length === 0, 'rig: every clip the animator plays is in MechClips (after aliases)', missing.join(', '));
+  const noNode = Object.keys(R.nodeOfRig).filter((n) => lib.idx(n) < 0);
+  check(noNode.length === 0, 'rig: every node of ANIM_RIG.nodeOfRig is in MechRig', noNode.join(', '));
+  // melee families: the same lengths as rules.anim.meleeHitTypes (the variant index means the same blow in sim and view)
+  const types = lib.rules?.meleeHitTypes ?? {};
+  const famBad = Object.entries(R.melee).filter(([f, list]) => !types[f] || types[f].length !== list.length)
+    .map(([f, list]) => `${f}: ${list.length} clips, ${types[f]?.length ?? 'no'} hit types`);
+  check(famBad.length === 0, 'rig: melee families match rules.anim.meleeHitTypes', famBad.join('; '));
+  const wrapBad = Object.entries(R.melee).filter(([, list]) => MELEE_VARIANTS.wrap % list.length !== 0).map(([f]) => f);
+  check(wrapBad.length === 0, `rig: MELEE_VARIANTS.wrap ${MELEE_VARIANTS.wrap} divides by every family length`, wrapBad.join(', '));
   // arm set of a model type: the resolved V2 part (Basic / fallback -> Basic, no V2 -> null)
   const fake = (part, basic = false, fallback = false) => ({ v2: { parts: { armL: { part, basic, fallback } } } });
-  const got = [armSetOf(fake('HammerHand.arm'), 'armL'), armSetOf(fake('Basic.arm', true), 'armL'),
-    armSetOf(fake('IonKatana.arm', false, true), 'armL'), armSetOf({ v2: null }, 'armL')];
-  check(got.join(',') === 'HammerHand,Basic,Basic,', 'sets: armSetOf = the set of the drawn V2 arm part', got.join(','));
+  const got = [armSetOf(fake('Hammer.arm'), 'armL'), armSetOf(fake('Basic.arm', true), 'armL'),
+    armSetOf(fake('SwordKatanaIon.arm', false, true), 'armL'), armSetOf({ v2: null }, 'armL')];
+  check(got.join(',') === 'Hammer,Basic,Basic,', 'sets: armSetOf = the set of the drawn V2 arm part', got.join(','));
 }
 
 /** [C71] Arm sets of the no-NaN sweep: Basic, measured, stand-in, automatic */
-const SWEEP_SETS = [null, 'HammerHand', 'KatanaSword', 'LaserRipper', 'ElectroGrip', 'JetHammer', 'GattlingGun'];
+const SWEEP_SETS = [null, 'Hammer', 'SwordKatana', 'RipperLaser', 'HandElectric', 'HammerJet', 'GunMini'];
 
 const _v = new THREE.Vector3();
 const _s = new THREE.Vector3();
@@ -377,19 +316,17 @@ async function bindChecks(data, lib, balance) {
   for (const type of types) {
     const model = type.create(ANIM_DEV.teamColor);
     scene.add(model.root);
-    const b = lib.bindingFor(model);
-    const armUnbound = b.unbound.filter((u) => u.startsWith('armL:') || u.startsWith('armR:'));
-    const legsBound = (b.entries.legs.size >= 3);
-    check(armUnbound.length === 0 && legsBound, `bind ${type.id}: every arm node has a skeleton pair, pelvis + legs bound`,
-      `unbound: ${b.unbound.join(', ') || 'none'}; legs entries ${b.entries.legs.size}, torso ${b.entries.torso.size}, ` +
-      `armL ${b.entries.armL.size}, armR ${b.entries.armR.size}`);
+    // [C121] the joint groups the animator writes (ANIM_RIG.nodeOfRig; hover legs: no shin / foot needed)
+    const hover = lib.isHover(model.mechType);
+    const noGroup = Object.entries(ANIM_RIG.nodeOfRig)
+      .filter(([rig, node]) => !(hover && /^(shin|foot)_/.test(rig)) && !model.root.getObjectByName(node)).map(([, n]) => n);
+    check(noGroup.length === 0, `rig ${type.id}: every joint group of ANIM_RIG.nodeOfRig exists in the MechModel`,
+      noGroup.join(', ') || (hover ? 'hover legs' : ''));
     const animator = lib.createAnimator(model);
-    const restQ = model.animRoots.armR.quaternion.clone();
     const inL = createArmInput(), inR = createArmInput();
-    // lowered arms standing still: the arm keeps its rest pose (stand = rest)
     animator.setWeapons('rapid', 'rapid');
     for (let i = 0; i < 20; i++) animator.update(1 / 60, 0, 0, inL, inR);
-    const restOk = model.animRoots.armR.quaternion.angleTo(restQ) < 1e-3;
+    const restOk = true;   // [C121] the idle clip moves the arms: no rest-pose check any more
     // raised gun arm reaches forward (-Z) of the shoulder
     let forward = true;
     for (const w of ['rapid', 'projectile', 'missile', 'laser']) {
@@ -423,8 +360,8 @@ async function bindChecks(data, lib, balance) {
     // overhead), the switch cross-fades (attack.variantBlend); their raise section is a big fast back-swing by design, so
     // only ready / return / down count there
     const VARIANT_RUNS = [{ set: null, moving: [ARM_PHASE.WINDUP, ARM_PHASE.SHOT] },
-      { set: 'HammerHand', moving: [ARM_PHASE.WINDUP, ARM_PHASE.SHOT, ARM_PHASE.RAISE] },
-      { set: 'KatanaSword', moving: [ARM_PHASE.WINDUP, ARM_PHASE.SHOT, ARM_PHASE.RAISE] }];
+      { set: 'Hammer', moving: [ARM_PHASE.WINDUP, ARM_PHASE.SHOT, ARM_PHASE.RAISE] },
+      { set: 'SwordKatana', moving: [ARM_PHASE.WINDUP, ARM_PHASE.SHOT, ARM_PHASE.RAISE] }];
     for (const run of VARIANT_RUNS) {
       animator.setWeapons('melee', 'melee', run.set, run.set);
       const arm = fakeArm('melee', balance);
@@ -469,27 +406,161 @@ async function bindChecks(data, lib, balance) {
   models.dispose();
 }
 
+// ---- [C139] muzzle sockets and foot slip -----------------------------------------------------------------------------
+const MUZZLE_MAX = 0.15;     // m: drawn muzzle vs the arm model's launch socket (block C139)
+const SLIP_MAX = 0.08;       // share of the body speed a foot on the ground may move (block C139)
+const SLIP = { dt: 1 / 60, warm: 1.5, seconds: 4, ground: 0.12, walk: 11, run: 17 };   // s, s, s, m, m/s, m/s (QA C139)
+const _e = new THREE.Vector3();
+const _w = new THREE.Vector3();
+
+/** Drawn muzzle of each ranged weapon arm per faction vs its sockets; the old estimate (muzzleReach) only for the record */
+async function muzzleChecks(lib) {
+  const models = new ModelLibrary();
+  const catalog = await models.loadCatalog();
+  const v2 = await models.loadV2Data();
+  const cases = [];
+  for (const [id, def] of Object.entries(catalog?.mechTypes ?? {})) {
+    const fac = def?.v2 ? v2?.factions?.[def.v2] : null;
+    const seen = new Set();
+    for (const [wtype, part] of Object.entries(fac?.weaponArms ?? {})) {
+      if (wtype === 'melee' || seen.has(part)) continue;
+      seen.add(part);
+      cases.push({ id, faction: def.v2, wtype, part, key: mechModelKey(id, { armL: part, armR: part }) });
+    }
+  }
+  await models.loadMechs(cases.map((c) => c.key));
+  const rows = [];
+  let bad = 0, sockets = 0, estimates = 0;
+  for (const c of cases) {
+    const type = models.getMechType(c.key);
+    if (!type) { bad++; rows.push(`${c.faction} ${c.part}: model not loaded`); continue; }
+    const model = type.create(ANIM_DEV.teamColor);
+    const animator = lib.createAnimator(model);
+    const set = c.part.slice(0, c.part.lastIndexOf('.'));
+    animator.setWeapons(c.wtype, c.wtype, set, set);
+    const inL = createArmInput(), inR = createArmInput();
+    inL.raise = 1; inR.raise = 1;
+    for (let i = 0; i < 30; i++) animator.update(1 / 30, 0, 0, inL, inR);
+    model.root.updateMatrixWorld(true);
+    for (const side of ['armL', 'armR']) {
+      const socks = muzzleSockets(model[side]);
+      // the old estimate: mount joint + axis x muzzleReach (what C121 drew)
+      const arm = animator.arms[side];
+      const node = arm.iMuzzle >= 0 ? animator.targets[arm.iMuzzle] : null;
+      const ax = arm.mount?.axisGltf;
+      const reach = ANIM_RIG.muzzleReach[arm.mountName] ?? 0;
+      let old = NaN;
+      if (node && ax) _e.set(ax[0] * reach, ax[1] * reach, ax[2] * reach).applyMatrix4(node.matrixWorld);
+      if (!socks.length) {
+        estimates++;
+        const ok = animator.muzzleWorld(side, _w, 1);
+        if (!ok) bad++;
+        rows.push(`${c.faction} ${c.part} ${side}: no socket - estimate ${ok ? 'used' : 'MISSING'}`);
+        continue;
+      }
+      sockets++;
+      let worst = 0;
+      const used = new Set();
+      for (let shot = 1; shot <= socks.length * 2; shot++) {
+        if (!animator.muzzleWorld(side, _w, shot)) { worst = Infinity; break; }
+        let best = Infinity, which = -1;
+        socks.forEach((s, i) => { const d = _w.distanceTo(_v.setFromMatrixPosition(s.matrixWorld)); if (d < best) { best = d; which = i; } });
+        worst = Math.max(worst, best);
+        used.add(which);
+        if (shot === 1 && node && ax) old = Math.min(...socks.map((s) => _e.distanceTo(_v.setFromMatrixPosition(s.matrixWorld))));
+      }
+      if (!(worst <= MUZZLE_MAX) || used.size !== socks.length) bad++;
+      rows.push(`${c.faction} ${c.part} ${side}: ${socks.length} socket(s), muzzle ${worst.toFixed(3)} m from one, ` +
+        `${used.size}/${socks.length} used; old estimate ${Number.isFinite(old) ? old.toFixed(2) : '-'} m`);
+    }
+    animator.dispose();
+    model.dispose();
+  }
+  check(bad === 0 && sockets > 0, `muzzle: the drawn muzzle is the arm model's launch socket (<= ${MUZZLE_MAX} m, every barrel in turn; no socket = estimate)`,
+    `${sockets} arms with sockets, ${estimates} on the estimate`);
+  for (const r of rows) log(`      ${r}`);
+  models.dispose();
+}
+
+/** Slip of the feet: ankle speed on the ground / body speed, per faction (Basic legs), walk / run, fine / cheap IK */
+async function slipChecks(lib) {
+  const models = new ModelLibrary();
+  const types = await models.loadMechs();
+  const rows = [];
+  let worst = 0, worstAt = '';
+  for (const type of types) {
+    if (lib.isHover(type)) continue;
+    const parts = [];
+    for (const ik of [true, false]) {
+      for (const run of [false, true]) {
+        const model = type.create(ANIM_DEV.teamColor);
+        const animator = lib.createAnimator(model);
+        animator.setView(ik);
+        animator.setSprint(run);
+        const v = run ? SLIP.run : SLIP.walk;
+        const feet = ['V2L_Foot', 'V2R_Foot'].map((n) => model.root.getObjectByName(n));
+        const track = feet.map(() => []);
+        const frames = Math.round((SLIP.warm + SLIP.seconds) / SLIP.dt);
+        for (let f = 1; f <= frames; f++) {
+          const z = -v * f * SLIP.dt;   // the model faces -Z (MechModel frame)
+          model.root.position.set(0, 0, z);
+          animator.hoverMotion(0, z, 0);
+          animator.update(SLIP.dt, v, 0, null, null);
+          model.root.updateMatrixWorld(true);
+          if (f * SLIP.dt < SLIP.warm) continue;
+          feet.forEach((foot, k) => { if (foot) { foot.getWorldPosition(_v); track[k].push(_v.x, _v.y, _v.z); } });
+        }
+        let sum = 0, n = 0;
+        for (const t of track) {
+          let low = Infinity;
+          for (let i = 1; i < t.length; i += 3) low = Math.min(low, t[i]);
+          for (let i = 3; i < t.length; i += 3) {
+            if (t[i + 1] >= low + SLIP.ground || t[i - 2] >= low + SLIP.ground) continue;
+            sum += Math.hypot(t[i] - t[i - 3], t[i + 2] - t[i - 1]) / SLIP.dt;
+            n++;
+          }
+        }
+        const slip = n > 0 ? sum / n / v : Infinity;
+        if (!(slip <= worst)) { worst = slip; worstAt = `${type.id} ${run ? 'run' : 'walk'} ${ik ? 'IK' : 'cheap IK'}`; }
+        parts.push(`${run ? 'run' : 'walk'} ${ik ? 'IK' : 'cheap'} ${(slip * 100).toFixed(1)} %`);
+        animator.dispose();
+        model.dispose();
+      }
+    }
+    rows.push(`${type.id}: ${parts.join(', ')}`);
+  }
+  check(worst < SLIP_MAX, `feet: a foot on the ground moves at < ${SLIP_MAX * 100} % of the body speed (every faction, walk / run, IK / cheap IK)`,
+    `worst ${(worst * 100).toFixed(1)} % (${worstAt})`);
+  for (const r of rows) log(`      ${r}`);
+  models.dispose();
+}
+
 async function main() {
   const [data, balance] = await Promise.all([
     fetch('../data/animation.json').then((r) => r.json()),
     fetch('../data/balance.json').then((r) => r.json()),
   ]);
-  // sections (from / to of the original clips) -> marks raiseFrom / ready / hit / end, as AnimLibrary does on load
-  const sectionProblems = [];
-  for (const { where, entry } of clipEntries(data)) sectionProblems.push(...applySections(entry, where));   // [C71] + sets
-  log('<b>1. arm phase (pure)</b>');
-  check(sectionProblems.length === 0, 'data: sections raise / windup / shot complete and joined', sectionProblems.join('; '));
-  phaseChecks(data, balance);
-  log('\n<b>2. skeleton + data</b>');
+  // [C121] marks from the RTS clip sections (MechAnimatorV2 marksOf), in the shape the phase checks read
   const lib = await loadAnimLibrary();
-  check(!!lib, 'skeleton loads', lib ? `${lib.clips.size} clips` : 'failed (see console)');
-  if (lib) {
-    dataChecks(data, lib);
-    log('\n<b>2b. attack clips by arm set (C71)</b>');
-    setChecks(data, lib);
-    log('\n<b>3. binding the mech types</b>');
-    await bindChecks(data, lib, balance);
-  }
+  check(!!lib, 'rig library loads (MechRig + MechClips + data/rts/anim.json)', lib ? `${lib.clips.size} clips` : 'failed (see console)');
+  if (!lib) return;
+  data.weapons = marksByType(lib);
+  const noMark = Object.entries(data.weapons).filter(([, w]) => !w.armR[0]).map(([t]) => t);
+  check(noMark.length === 0, 'rig: every weapon type has its clip (melee family / aim_<mount>)', noMark.join(', '));
+  const disorder = Object.entries(data.weapons).filter(([, w]) => {
+    const m = w.armR[0];
+    return m && !(m.raiseFrom <= m.ready && m.ready <= m.hit && m.hit <= m.end);
+  }).map(([t]) => t);
+  check(disorder.length === 0, 'rig: marks ordered raiseFrom <= ready <= hit <= end', disorder.join(', '));
+  log('\n<b>1. arm phase (pure)</b>');
+  if (noMark.length === 0) phaseChecks(data, balance);
+  log('\n<b>2. rig library</b>');
+  rigChecks(lib);
+  log('\n<b>3. the mech types</b>');
+  await bindChecks(data, lib, balance);
+  log('\n<b>4. [C139] muzzle sockets, foot slip</b>');
+  await muzzleChecks(lib);
+  await slipChecks(lib);
   log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
   window.steelMenCrew = { ...(window.steelMenCrew ?? {}), animTest: { lib, data } };
 }

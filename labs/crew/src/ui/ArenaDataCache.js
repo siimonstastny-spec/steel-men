@@ -8,6 +8,7 @@
 //   await loadArenasData(['duel', 'district7']);   // -> [data, data] in order
 //   arenaName('district7');             // -> map name for the UI (i18n arena.name.<id>, else the id)
 import { t } from '../i18n/i18n.js';
+import { withMapCollision } from '../game/mapCollision.js';   // [C138]
 
 const ARENA_URL = '../../data/arenas/{id}.json';   // relative to this module (src/ui/)
 const ID_RE = /^[a-z0-9_-]+$/i;
@@ -24,7 +25,7 @@ export function loadArenaData(id) {
     job = fetch(new URL(ARENA_URL.replace('{id}', id), import.meta.url)).then((res) => {
       if (!res.ok) throw new Error(`arena data: cannot load ${id} (${res.status})`);
       return res.json();
-    }).then((data) => {
+    }).then((data) => withMapCollision(data)).then((data) => {   // [C138] model collision before any fingerprint / sim
       ready.set(id, data);
       jobs.delete(id);
       return data;

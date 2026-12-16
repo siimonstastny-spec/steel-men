@@ -49,6 +49,44 @@ export function segmentAabb(x0, y0, z0, dx, dy, dz, minX, minY, minZ, maxX, maxY
 }
 
 /**
+ * [C138] Segment p0 + d * t (t in [0, 1]) against an upright cylinder (axis through (cx, cz), radius r, from minY to
+ * maxY). Returns the entry t, 0 when p0 starts inside, -1 when the segment misses. No allocation.
+ */
+export function segmentCylinder(x0, y0, z0, dx, dy, dz, cx, cz, r, minY, maxY) {
+  let tMin = 0;
+  let tMax = 1;
+  if (Math.abs(dy) < EPS) {
+    if (y0 < minY || y0 > maxY) return -1;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (minY - y0) * inv;
+    let t2 = (maxY - y0) * inv;
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -1;
+  }
+  const fx = x0 - cx;
+  const fz = z0 - cz;
+  const c = fx * fx + fz * fz - r * r;
+  const a = dx * dx + dz * dz;
+  if (a < EPS) {
+    if (c > 0) return -1;              // vertical segment beside the cylinder
+  } else {
+    const b = fx * dx + fz * dz;
+    const disc = b * b - a * c;
+    if (disc < 0) return -1;
+    const s = Math.sqrt(disc);
+    const t1 = (-b - s) / a;
+    const t2 = (-b + s) / a;
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -1;
+  }
+  return tMin;
+}
+
+/**
  * Pushes a circle (body.x, body.z, radius r) out of an axis-aligned rectangle on the ground. Mutates body; returns true
  * when it was pushed.
  */

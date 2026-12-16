@@ -8,6 +8,7 @@
 // has a slot brain that follows the recorded control timeline (LOCAL / REMOTE = recorded command, AI / DROPPED = the AI brain).
 import { ARENA_RULES, TESTER } from '../config.js';
 import { ArenaSim } from '../sim/ArenaSim.js';
+import { attachMapCollision, MODEL_COLLISION } from '../sim/mapShapes.js';   // [C138]
 import { clearCommand, createCommand } from '../sim/mech.js';
 import { createBrain } from '../ai/MechBrain.js';
 import { CONTROL } from '../net/protocol.js';
@@ -65,6 +66,8 @@ export async function replayLog(log, { loadJson, onProgress = null, onTick = nul
   const match = replay.match;
   const balance = await buildBalance(replay, loadJson);
   const arena = await loadJson(`arenas/${match.arena}.json`);
+  // [C138] a "model" collision arena: composed from the catalog + shapes like the game did (src/game/mapCollision.js)
+  if (arena?.collision === MODEL_COLLISION) attachMapCollision(arena, await loadJson('mapPieces.json'), await loadJson('mapPieceShapes.json'));
   const fingerprintOk = dataFingerprint(balance, arena, match) === log.fingerprint;
 
   const host = replay.kind === 'host';

@@ -51,7 +51,7 @@ import { isMonsterRef, monsterAimY } from '../sim/monsterRef.js';
 import { MONSTER_STATE, TARGET_CORE } from '../sim/monsters.js';
 import { hiddenForTargets } from '../sim/monsterSig.js';   // [C112] import-free module
 import { distToBox, flowDistance } from '../sim/defenseWorld.js';
-import { pushCircleOutOfRect } from '../sim/collision.js';
+import { pushOutOfObstacles } from '../sim/obstacleGrid.js';   // [C138 QA] goal out of the obstacles through the grid
 import { clampToIsland } from '../sim/barriers.js';   // [C107 review] leap dodge stays on the island
 import { DEFENSE_PHASE } from '../sim/defense.js';
 import { inServiceZone, needsRepair } from '../sim/service.js';
@@ -472,8 +472,7 @@ export class DefenseBrain {
     p.x = nx + (ux / ul) * gd;
     p.z = nz + (uz / ul) * gd;
     const fit = sim.rules.mech.radius + this.dcfg.detourMargin;
-    const obs = sim.world.arena.obstacles;
-    for (let i = 0; i < obs.length; i++) pushCircleOutOfRect(p, fit, obs[i].minX, obs[i].minZ, obs[i].maxX, obs[i].maxZ);
+    pushOutOfObstacles(sim.world.arena, p, fit, sim.rules.sim.gridCollideMargin);   // [C138 QA] = the loop over obstacles
     this.goalX = p.x; this.goalZ = p.z;
   }
 
@@ -644,8 +643,7 @@ export class DefenseBrain {
     const p = this.way;
     p.x = gx; p.z = gz;
     const fit = sim.rules.mech.radius + dc.detourMargin;
-    const obs = sim.world.arena.obstacles;
-    for (let i = 0; i < obs.length; i++) pushCircleOutOfRect(p, fit, obs[i].minX, obs[i].minZ, obs[i].maxX, obs[i].maxZ);
+    pushOutOfObstacles(sim.world.arena, p, fit, sim.rules.sim.gridCollideMargin);   // [C138 QA] = the loop over obstacles
     // C75 (QA C77): a goal behind the players' walls (a monster beyond them): back to the post, or hold and shoot
     if (walled && !mechReached(sim, this.reach, p.x, p.z)) {
       if (mechReached(sim, this.reach, this.postX, this.postZ)) { p.x = this.postX; p.z = this.postZ; } else { p.x = m.x; p.z = m.z; }
