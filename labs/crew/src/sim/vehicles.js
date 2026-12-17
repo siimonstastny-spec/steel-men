@@ -50,6 +50,7 @@ import { aircraftRules, prepareAircraftType, initAircraft, placeAircraft, stepAi
 // [C124] Steelfront: structures as targets, money for a destroyed wave unit, the range caps of the mode
 import { SF_KIND, SF_TEAMS, armCap } from './steelfrontWorld.js';
 import { awardKill, KILL, coreExposed } from './steelfront.js';
+import { noteVehicleHit } from './steelfrontAssist.js';   // [C148 r2] Steelfront assists (leaf module)
 
 /** Short names of events.js SURFACE.VEHICLE and EV.VEHICLE_* (the fields are documented there) */
 export const SURFACE_VEHICLE = SURFACE.VEHICLE;
@@ -1494,6 +1495,7 @@ export function damageVehicle(sim, v, zone, amount, shooter, kind, x, y, z) {
   v.hp -= dmg;
   v.hitTick = sim.tick;
   v.lastHitBy = shooter;
+  if (sim.steelfront && shooter >= 0) noteVehicleHit(sim, v.index, shooter);   // [C148 r2] assists (also in the killing tick)
   const e = sim.events.push(VEHICLE_EV.HIT, v.index, zone, dmg, x, y, z);
   if (e) e.d = shooter;
   if (v.hp > 0) return false;
@@ -1508,7 +1510,8 @@ export function damageVehicle(sim, v, zone, amount, shooter, kind, x, y, z) {
   // [C124] a Steelfront wave unit: the killer mech unitKill, its mates nearby unitNearby (killed by a tower / tank: the
   // other team's mechs nearby unitNearby) - steelfront.js awardKill
   // (ref -1: MONEY.d travels as i8, a pool index would not fit)
-  if (sim.steelfront) awardKill(sim, KILL.UNIT, v.team, shooter, v.x, v.z, -1);
+  // [C148 r2] assistSlot = the pool index (ref stays -1: MONEY.d is i8)
+  if (sim.steelfront) awardKill(sim, KILL.UNIT, v.team, shooter, v.x, v.z, -1, -1, -1, v.index);
   return true;
 }
 

@@ -111,6 +111,7 @@ export function createMech(spawn, index) {
       trigger: false,       // trigger held this tick
       dryLatched: false,    // DRY_FIRE already reported for this pull
       firedTick: -1,        // last tick this arm fired (HUD / view)
+      rayTick: -1,          // [C149] tick of its last hitscan shot (weapons.js fireShotRay; the ray in beamSX..beamZ, view trace)
       swingHeld: false,     // melee: trigger held last tick (one strike per press)
       // [C13] arm raise (stepArmRaise): 0 = hanging along the body .. 1 = up and aiming (only then it fires)
       raise: 0,
@@ -235,7 +236,7 @@ export function createMech(spawn, index) {
 export function resetArm(a) {
   a.alive = true;
   a.cooldown = 0; a.ammo = a.weapon.magazine; a.reloadTimer = 0; restartRefill(a);   // [C54]
-  a.trigger = false; a.dryLatched = false; a.firedTick = -1;
+  a.trigger = false; a.dryLatched = false; a.firedTick = -1; a.rayTick = -1;   // [C149]
   a.swingHeld = false; a.beamOn = false; a.beamHit = -1;
   a.raise = 0; a.raiseIdle = 0; a.swingTimer = -1; a.raiseShot = false;
   a.meleeVariant = -1;   // [C121]

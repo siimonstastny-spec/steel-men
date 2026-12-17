@@ -42,6 +42,7 @@ import { angleDiff, approach, approachAngle, clamp, clampAngleAround, wrapAngle,
 import { createHit, weakSpotCenter } from '../sim/raycast.js';
 import { lieOf, twistLimit } from '../sim/mech.js';   // [C109] knocked down
 import { WEAPON_KIND } from '../sim/world.js';
+import { isShotRay } from '../sim/shotRay.js';   // [C149 round 3] no sniper shot while the torso leads for a cannon
 import { LOCK, lockWeapon } from '../sim/lock.js';
 import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs slot weapons
 import { activeBotCommand } from '../sim/activeAbilities.js';   // [C86] active abilities
@@ -120,6 +121,8 @@ export class DefenseBrain {
     this.wantYaw = this.aimYaw;
     this.wantPitch = 0;
     this.errYaw = 0; this.errPitch = 0;
+    this.leadDist = 0;   // [C149 round 3] aim(): lead length (m) for the projectile arm; fire() holds a hitscan arm over it
+    this.leadTick = -1;  // [C149 round 3] the tick leadDist belongs to
     this.errTargetYaw = 0; this.errTargetPitch = 0;
     this.wanderTimer = 0;
     this.lockTimer = 0;
@@ -768,6 +771,10 @@ export class DefenseBrain {
   aim(sim, cmd, t, dt) {
     const m = this.mech;
     const def = m.def;
+    // [C149 round 3] m the torso aims ahead of the target this tick (the lead of the projectile arm); leadTick = the tick it
+    // belongs to (HunterBrain.aim has branches that never call this one: there fire() sees an old tick and holds nothing)
+    this.leadDist = 0;
+    this.leadTick = sim.tick;
     const lie = lieOf(sim, m);   // [C109] knocked down: the sim adds it to the pitch command
     if (t && this.visible && lie > 0 && this.pinSpot(sim, t)) {
       // [C109] the weak spot in the jaws over the cockpit (the holder stands: no lead)
@@ -782,6 +789,7 @@ export class DefenseBrain {
         const lead = ((this.targetDist / speed) * this.diff.leadTarget) / dt;   // displacement per tick x ticks
         px += (t.x - t.prevX) * lead;
         pz += (t.z - t.prevZ) * lead;
+        this.leadDist = Math.sqrt((px - t.x) * (px - t.x) + (pz - t.z) * (pz - t.z));   // [C149 round 3] fire() holds a hitscan arm
       }
       const dx = px - m.x, dz = pz - m.z;
       const horiz = Math.sqrt(dx * dx + dz * dz);
@@ -873,6 +881,9 @@ export class DefenseBrain {
         if (arm.swingHeld || arm.cooldown > 0 || !this.meleeInReach(sim, w)) continue;
       } else {
         if (!ready || this.targetDist > w.range) continue;
+        // [C149 round 3] as MechBrain: a hitscan arm (sniper) hits where the torso points now - not while it leads the monster
+        // for a projectile arm by more than the monster's radius (it would miss)
+        if (this.leadTick === sim.tick && this.leadDist > 0 && isShotRay(w) && this.leadDist > t.radius) continue;
         if (w.lockTime > 0 && !(m.lockState === LOCK.LOCKED && isMonsterRef(m.lockTarget))) continue;
       }
       if (m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;

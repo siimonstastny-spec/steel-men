@@ -259,7 +259,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 41,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 42,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -382,6 +382,9 @@ export const NET_QUANT = {
                             // 41 = [C140 round 2] mech wrecks passable in EVERY mode (src/sim/mech.js collideBody; was
                             //      Steelfront only in v39), shots ignore passable rubble (src/sim/raycast.js box.pass) -
                             //      layout unchanged, a v40 peer would collide / hit differently
+                            // 42 = [C149] sniper arms = single hitscan shots (balance weapons.sniper, loadout weaponMapping;
+                            //      was the continuous laser) + [C147] shields take a covered hit first - layout unchanged,
+                            //      a v41 peer would predict / resolve differently
   // [C113] status strengths (slow leg share, blind, ink, sway): uint8 of STATUS_STEPS (sim/monsterSig.js, one value; round 2)
   rfxRadiusScale: 4,        // [C113] zone radius: uint8 of 25 cm (up to 63 m)
   rfxMaxZones: 32,          // [C113] zones / flyers a snapshot carries at most (the pools: ARENA_DEFENSE.hunter.ranged)

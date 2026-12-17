@@ -250,11 +250,11 @@
     "shield": { "capacity": [0.2, 1.8], "regen": [0, 2.4] }
   },
   "shield": {
-    "_comment": "Energy shield: max points at an even split (x the shield capacity curve), recharge per second (x the regen curve) after regenDelay s without a hit, absorb = share of each hit taken by the shield while it lasts.",
+    "_comment": "Energy shield: max points at an even split (x the shield capacity curve), recharge per second (x the regen curve) after regenDelay s without a hit, absorb = share of each hit taken by the shield while it lasts. [C147] User 2026-12-17: 'od toho je přeci štít, aby pokryl počáteční dmg' - absorb 1 = the shield takes the WHOLE hit while it has points, only the rest goes to the armour (was 0.6 since C4: 40 % of every hit leaked into the armour).",
     "max": 110,
     "regenPerSec": 12,
     "regenDelay": 1.8,
-    "absorb": 0.6
+    "absorb": 1
   },
   "damage": {
     "legDamagedMinSpeed": 0.7,
@@ -270,7 +270,8 @@
     "armShieldLowerSeconds": 0.2,
     "armShieldRaisedCoverFrom": 0.5,
     "armShieldRaisedHalfConeDeg": 75,
-    "armShieldRaisedAbsorb": 0.85,
+    "_armShieldC147": "[C147] User 2026-12-17: a shield covers the damage FIRST - a covered hit goes whole into the shield while it has HP, only the rest reaches the armour. armShieldRaisedAbsorb 0.85 -> 1 (also the floor of the Steelfront shield.raisedAbsorb, damage.js shieldAbsorbOf); the lowered C8 share comes from data/loadout.json armShield (absorbMin = absorbMax = 1 now).",
+    "armShieldRaisedAbsorb": 1,
     "armShieldRaisedMoveFactor": 0.6,
     "_abilities": "Block C83 (passive part abilities from the RTS block AB1, src/sim/abilities.js; the abilities themselves come with the workshop mech entry, balance.mechs.<id>.abilities). kindByWeaponType = damage kind (physical | energy) of a weapon by its balance type, unless the weapon has its own damageKind (workshop weapons: the larger damage part of the RTS weapon); acid / plasma = monster projectiles (WEAPON_KIND names), monsterStrike = a monster's blow. Missing = physical. Kinds matter only for part shields that absorb one kind and for guard. evasionMax = cap of a mech's evasion chance (RTS minHitChance 0.05). reflectLifeMarginSec = extra flight time of a deflected projectile on its way back.",
     "kindByWeaponType": { "rapid": "physical", "projectile": "physical", "missile": "physical", "melee": "physical", "laser": "energy", "acid": "physical", "plasma": "energy", "monsterStrike": "physical" },
@@ -307,6 +308,7 @@
     "largeMagazineAbove": 12,
     "largeStepFraction": 0.1
   },
+  "_weaponsSniper": "[C149] weapons.sniper = the sniper shot (user 2026-12-17: 'silne jednotlive rany ... sniperka, co strili laser misto naboju'; RTS SniperLaser / SniperPlasma by data/loadout.json weaponMapping). The comment stands here, not in the weapon: the workshop copies the weapon record into every derived sniper arm (and the balance goes to the peers). type projectile with projectileSpeed 0 = a hitscan shot (src/sim/shotRay.js isShotRay, src/sim/weapons.js fireShotRay): one instant ray up to range, the first body takes the whole shot; arm raise, recoil, sounds, animation, net prediction as a cannon. fireInterval 1.9 = RTS SniperLaser cooldown + attackTime 5.5 s x 0.345, the mean cycle scale of the single-shot reference types (cannon 1.1 / CannonTank 5.0 = 0.22, fist 1.3 / Hammer 3.5 = 0.37, missiles 0.45 / (RocketVolley 5.1 / 5) = 0.44). damage 120 -> 63 DPS like cannon 64 / laser 62 (the bridge sets every arm's own DPS: SniperLaser 85.5 -> 162 per shot, SniperPlasma 95 -> 181). heatPerShot 26 = cannon's heat per damage (15 / 70) x 120 -> 13.7 heat/s like cannon 13.6 (heatExponent 0: every sniper arm heats this much per shot). spreadDeg 0 (RTS accuracy 0.95; the bots have their own aim error). range 800 m: a sniper reaches far, and Steelfront data/steelfront.json weaponRanges.long.projectile 750 must see it as a long weapon (cap 120 m, not the cannon's 100); keep every derived sniper range >= 750 (RTS range >= 141 with reference 160). damageKind energy = the RTS damage of both snipers (the workshop arm sets its own anyway).",
   "weapons": {
     "autocannon": {
       "type": "rapid",
@@ -373,6 +375,19 @@
       "heatPerSec": 24,
       "range": 240,
       "optimalRange": 90,
+      "magazine": 0,
+      "reloadTime": 0
+    },
+    "sniper": {
+      "type": "projectile",
+      "damage": 120,
+      "damageKind": "energy",
+      "fireInterval": 1.9,
+      "projectileSpeed": 0,
+      "spreadDeg": 0,
+      "heatPerShot": 26,
+      "range": 800,
+      "optimalRange": 140,
       "magazine": 0,
       "reloadTime": 0
     },

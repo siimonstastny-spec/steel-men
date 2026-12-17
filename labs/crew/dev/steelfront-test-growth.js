@@ -173,7 +173,8 @@ function twoStateChecks(A) {
   hit(leg, fx, fz);
   const raisedDrop = (s0 - m.armShieldHp[k]) * scale;
   const legTaken = legHp - m.partHp[leg];   // the rest; a guard of the shield part (C83) may cut it further
-  const ra = A.data.sf.shield.raisedAbsorb;
+  // [C147] the share in effect: steelfront.json raisedAbsorb, never below the C108 floor (damage.armShieldRaisedAbsorb, 1)
+  const ra = Math.max(A.data.sf.shield.raisedAbsorb, sim.world.damage.raisedAbsorb);
   const afterHit = m.armShieldHp[k];
   cmd[mt.trigger] = false;
   A.run(sim, A.ticks(sim, 1));   // < regenDelay: no recovery yet

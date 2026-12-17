@@ -21,7 +21,8 @@ export const SLOT_SECTION = Object.freeze({ legs: 'legs', torso: 'torso', armL: 
 export const PART_SECTIONS = Object.freeze(['legs', 'torso', 'arm']);
 
 /** Weapon types of the simulation (balance.weapons ids) the RTS weapons are mapped to */
-export const WEAPON_TYPES = Object.freeze(['autocannon', 'cannon', 'missiles', 'fist', 'laser']);
+// [C149] + sniper (hitscan single shot, data/balance.json weapons.sniper)
+export const WEAPON_TYPES = Object.freeze(['autocannon', 'cannon', 'missiles', 'fist', 'laser', 'sniper']);
 
 /** Ids made by the loadout modules in the simulation data (balance patch) */
 export const LOADOUT_IDS = Object.freeze({

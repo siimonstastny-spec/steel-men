@@ -2547,9 +2547,12 @@ export async function hunterRangedSignatureChecks({ check, log, balance, rules }
     check(n0 === g.count && down, 'C113: swarm - count flyers; a mech\'s shot passing one brings it down (FLYER_DOWN)', `${n0} flyers`);
     const hp0 = hpOf(o);
     const res = stepUntil(s, Math.ceil(g.flyerLife / s.dt), (e) => e.type === EV.MONSTER_FX && e.b === RFX.FLYER_HIT);
+    // [C147 r2] measured at the bite: the reactor shield takes a whole hit since C147 (absorb 1) and recharges it within
+    // the following flyerLife (regenDelay 1.8 s) - measured at the end the loss was 0.0 (QA C147)
+    const lost = hp0 - hpOf(o);
     stepEv(s, Math.ceil(g.flyerLife / s.dt));
-    check(res.found && hpOf(o) < hp0 && fx.flyerCount === 0, 'C113: swarm - a flyer homes on the mech and bites it; every flyer ends (flyerLife)',
-      `lost ${(hp0 - hpOf(o)).toFixed(1)}`);
+    check(res.found && lost > 0 && fx.flyerCount === 0, 'C113: swarm - a flyer homes on the mech and bites it; every flyer ends (flyerLife)',
+      `lost ${lost.toFixed(1)} at the bite`);
   }
 
   // INK: the glass inked, fades over inkSeconds; a raised shield stops it

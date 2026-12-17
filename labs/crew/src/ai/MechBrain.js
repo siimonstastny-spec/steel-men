@@ -38,6 +38,7 @@ import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, lerp, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { createHit } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
+import { isShotRay } from '../sim/shotRay.js';   // [C149 round 2] a sniper arm is not fired while the torso leads for a cannon
 import { LOCK, lockWeapon } from '../sim/lock.js';
 import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs slot weapons
 import { activeBotCommand, botSees } from '../sim/activeAbilities.js';   // [C86] active abilities, cloaked enemies
@@ -192,6 +193,7 @@ export class MechBrain {
     this.goalX = m.x; this.goalZ = m.z;
     this.hasGoal = false;
     this.errYaw = 0; this.errPitch = 0;
+    this.leadDist = 0;   // [C149 round 2] m the torso aims ahead of the target this tick (aim(): lead for the projectile arm)
     this.errTargetYaw = 0; this.errTargetPitch = 0;
     this.wanderTimer = 0;
     this.aimYaw = wrapAngle(m.legYaw + m.twist);
@@ -1022,6 +1024,7 @@ export class MechBrain {
     const def = m.def;
     const mechShape = sim.rules.mech;
     const remembered = t && (this.visible || (this.hasLastSeen && this.lostTime < this.cfg.memorySeconds));
+    this.leadDist = 0;
     if (remembered) {
       let px, pz;
       if (this.visible) {
@@ -1031,6 +1034,7 @@ export class MechBrain {
           const lead = (this.targetDist / speed) * this.diff.leadTarget / dt;   // target displacement per tick x ticks
           px += (t.x - t.prevX) * lead;
           pz += (t.z - t.prevZ) * lead;
+          this.leadDist = Math.sqrt((px - t.x) * (px - t.x) + (pz - t.z) * (pz - t.z));   // [C149 round 2] fire() holds a hitscan arm
         }
       } else {
         px = this.lastSeenX; pz = this.lastSeenZ;
@@ -1096,6 +1100,9 @@ export class MechBrain {
         // [C123] a structure: no assist (the blow flies w.reach along the aim), so its surface must be within w.reach
         if (arm.swingHeld || arm.cooldown > 0 || dist > w.reach + (structure ? 0 : sim.rules.mech.radius) || front < w.meleeCos) continue;
       } else if (!aimed || this.targetDist > w.range) continue;
+      // [C149 round 2] a hitscan arm (sniper) hits where the torso points NOW: while the torso leads a moving target for a
+      // projectile arm (aim(): shotSpeed of the first projectile arm) by more than the target's size it would miss - hold it
+      else if (this.leadDist > 0 && isShotRay(w) && this.leadDist > (t.def?.bound ?? sim.rules.mech.radius)) continue;
       // running at a far target: keeps its heat for the fight (no long shots that would send it to cover)
       else if (this.closingIn && this.targetDist > w.optimalRange) continue;
       if (m.heat + w.heatPerShot + w.heatPerSec * this.cfg.laserHeatLookahead > heatCap) continue;

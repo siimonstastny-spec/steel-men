@@ -91,6 +91,9 @@ async function main() {
     { name: 'heavy, 2 shields (mars Armor + Shield)', lo: L('mars', 'Armor.legs', 'Armor.torso', 'Shield.arm', 'Shield.arm'), primary: 'tank', exact: ['tank'] },
     { name: 'fast light (venus Speed + Lightened)', lo: L('venus', 'Speed.legs', 'Lightened.torso', 'HandElectric.arm', 'BladePlasma.arm'), has: ['scout'] },
     { name: 'sniper laser (mercury SniperLaser + Repeater)', lo: L('mercury', 'Basic.legs', 'Basic.torso', 'SniperLaser.arm', 'RepeaterLaser.arm'), primary: 'sniper', exact: ['sniper'] },
+    // [C149] the plasma sniper is a hitscan sniper shot now (was a cannon): sniper badge first; its CannonPlasma may add cannon.
+    // [C149 round 3] torso Camo (venus campaign v1 / v4, carries 40 x 0.9 = 36 >= CannonPlasma 28); Lightened (25 -> 22.5) cannot
+    { name: 'plasma sniper (venus Armor + Camo: CannonPlasma + SniperPlasma)', lo: L('venus', 'Armor.legs', 'Camo.torso', 'CannonPlasma.arm', 'SniperPlasma.arm'), primary: 'sniper', has: ['sniper'] },
     { name: 'tank cannon (earth CannonTank + Katana)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'CannonTank.arm', 'SwordKatana.arm'), primary: 'cannon', has: ['cannon'], not: ['sniper'] },
     { name: '2x cannon (earth CannonTank)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'CannonTank.arm', 'CannonTank.arm'), exact: ['cannon'] },
     { name: 'basic arms only (earth Basic x2)', lo: L('earth', 'Basic.legs', 'Basic.torso', 'Basic.arm', 'Basic.arm'), primary: 'brawler', has: ['brawler'] },

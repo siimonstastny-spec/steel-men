@@ -19,6 +19,9 @@
 //     the minimap (SteelfrontMinimap, created by setArena(arenaData) from Arena.js).
 //
 //   const h = new HudSteelfront(root, t, sim);   h.setArena(arenaData);   h.setNames(names);   h.onEvent(e);
+//   - [C147] the money figure on a dark plate (readable over every cockpit frame / team colour) and, under it, the own
+//     arm shield bars (one per shield mount, stored HP share; hidden without an arm shield).
+//
 //   h.update(dt);   h.reset();   h.dispose();   h.minimap (or null)
 import { EV } from '../sim/events.js';
 import { SF_KIND, KILL, MONEY_REASON, coreOf, coreExposed, moneyOf } from '../sim/steelfront.js';
@@ -43,6 +46,7 @@ export const BOSS_STATE = Object.freeze({ UP: 0, KNOWN: 1, UNKNOWN: 2 });
  */
 export function rewardReasonKey(reason, kindPlusOne) {
   if (reason === MONEY_REASON.NEARBY) return 'sf.hud.why.nearby';
+  if (reason === MONEY_REASON.ASSIST) return 'sf.hud.why.assist';   // [C148] damaged it, any distance
   switch (Math.round(kindPlusOne) - 1) {
     case KILL.MECH: return 'sf.hud.why.mech';
     case KILL.TOWER: return 'sf.hud.why.tower';
@@ -52,6 +56,16 @@ export function rewardReasonKey(reason, kindPlusOne) {
     case KILL.BOSS: return 'sf.hud.why.boss';
     default: return null;
   }
+}
+
+/** [C148] Rank of a payment for the figure over the crosshair: plain (nearby / team), assist, own kill / last hit */
+export const GAIN_RANK = Object.freeze({ PLAIN: 0, ASSIST: 1, LAST: 2 });
+const GAIN_ASSIST_KEY = 'sf.hud.gainAssist';
+
+/** [C148] GAIN_RANK of a payment's reason (EV.MONEY.b) */
+export function gainRankOf(reason) {
+  if (reason === MONEY_REASON.LAST_HIT || reason === MONEY_REASON.KILL) return GAIN_RANK.LAST;
+  return reason === MONEY_REASON.ASSIST ? GAIN_RANK.ASSIST : GAIN_RANK.PLAIN;
 }
 
 /** [C127] m:ss of whole seconds (boss row) */
@@ -79,6 +93,12 @@ const CSS = `
 .smc-sf-lock.smc-exposed { color: #ffb74d; }
 .smc-sf-money { position: relative; pointer-events: none; font: 700 15px/1.2 ui-monospace, Consolas, monospace;
   color: #ffd75e; text-shadow: 0 1px 2px #000; white-space: nowrap; flex: 0 0 100%; text-align: center; }
+.smc-sf-cash { display: inline-block; padding: 1px 8px; border-radius: 3px; background: var(--smc-sf-cash-bg);
+  color: var(--smc-sf-cash-fg); text-shadow: 0 0 2px #000, 0 0 2px #000, 0 1px 2px #000; }
+.smc-sf-arm { flex: 0 0 100%; display: flex; justify-content: center; align-items: center; gap: 5px; font-size: 11px;
+  color: var(--smc-sf-arm-fg); }
+.smc-sf-arm.smc-off { display: none; }
+.smc-sf-arm span { padding: 0 4px; border-radius: 2px; background: var(--smc-sf-cash-bg); }
 @media (max-width: 820px), (max-height: 420px) { .smc-sf-bar { width: 56px !important; } .smc-sf { gap: 3px 12px; } }
 .smc-sf-pop { position: absolute; left: calc(50% + 80px); top: 0; white-space: nowrap; color: #ffe9a0; font-size: 13px; display: none; }
 .smc-sf-gain { position: absolute; left: 50%; top: 50%; scale: var(--smc-hud-s, 1); transform-origin: 50% 100%; display: none;
@@ -120,7 +140,20 @@ export class HudSteelfront {
     this.own = own;
     // [C127] money + popups: the first item of the top centre box (top left it covered the stats panel, QA C123)
     this.moneyNode = el('div', 'smc-sf-money', this.box);
-    this.moneyText = el('span', '', this.moneyNode, '');
+    // [C147] user: 'tohle zobrazení na horní liště pro merkur není vůbec vidět' (yellow figure over the Mercury cockpit's
+    // yellow frame): the figure sits on a dark plate in every cockpit / team colour (STEELFRONT_HUD.cash)
+    this.box.style.setProperty('--smc-sf-cash-bg', H.cash.background);
+    this.box.style.setProperty('--smc-sf-cash-fg', H.cash.color);
+    this.box.style.setProperty('--smc-sf-arm-fg', H.armShield.labelColor);
+    this.moneyText = el('span', 'smc-sf-cash', this.moneyNode, '');
+    // [C147] own arm shield bars (one per shield mount; user: 'nevidím ... že by laser shield svítil při zásahu') - under
+    // the money; rebuilt when the assembly changes the own mech's arms (def changes), hidden without an arm shield
+    this.armNode = el('div', 'smc-sf-arm smc-off', this.box);
+    const armKey = 'sf.hud.armShield';
+    const armLabel = t(armKey);
+    if (armLabel !== armKey) el('span', '', this.armNode, armLabel);   // shown once the i18n has the key
+    this.armBars = [];   // { k: mount, fill, shown (0..1000 steps, -1 = force) }
+    this.armDef = null;
     this.teams = [own, own === 0 ? 1 : 0].map((team) => {
       const node = el('div', team === own ? 'smc-sf-team' : 'smc-sf-team smc-sf-enemy', this.box);
       const core = el('div', 'smc-sf-core', node);
@@ -176,7 +209,7 @@ export class HudSteelfront {
     this.gainNode.style.zIndex = String(H.gain.zIndex);
     this.gainNode.style.marginTop = `${-H.gain.offsetPx}px`;
     this.gainNode.style.translate = '-50% -100%';
-    this.gainSum = 0; this.gainAge = 1e9; this.gainLast = false; this.gainPulse = 0;
+    this.gainSum = 0; this.gainAge = 1e9; this.gainRank = GAIN_RANK.PLAIN; this.gainPulse = 0;
     this.gainOpacity = 1; this.gainScaled = false;
     this.gainAbove = null;
     // centre lines
@@ -226,8 +259,10 @@ export class HudSteelfront {
     this.assembly?.onEvent(e);   // [C126]
     if (e.type === EV.MONEY) {
       if (e.a === me && e.c > 0) {
-        this.popup(e.c, rewardReasonKey(e.b, e.u));
-        this.gain(e.c, e.b === MONEY_REASON.LAST_HIT || e.b === MONEY_REASON.KILL);   // [C143] r2: own kills are "big" too (not nearby / team)
+        const why = rewardReasonKey(e.b, e.u);
+        this.popup(e.c, why && this.t(why) !== why ? why : null);   // [C148] a key the i18n lacks yet: no reason shown
+        // [C143] r2: own kills are "big" too (not nearby / team); [C148] an assist in between
+        this.gain(e.c, gainRankOf(e.b));
       }
     } else if (e.type === EV.SF_PROTECTED) {
       if (e.d === me) { this.protTimer = H.protectedSeconds; this.protNode.classList.add('smc-on'); }
@@ -278,16 +313,19 @@ export class HudSteelfront {
    * [C143] A payment into the figure over the crosshair: within mergeSeconds of the previous one it is added (a last hit
    * in the sum makes the whole figure big); otherwise a new figure. Text / style only here, the fade runs in update().
    */
-  gain(amount, lastHit) {
+  gain(amount, rank) {
     const G = H.gain, n = this.gainNode;
-    if (this.gainAge > G.mergeSeconds) { this.gainSum = 0; this.gainLast = false; }
+    if (this.gainAge > G.mergeSeconds) { this.gainSum = 0; this.gainRank = GAIN_RANK.PLAIN; }
     this.gainSum += Math.round(amount);
-    this.gainLast = this.gainLast || lastHit;
+    if (rank > this.gainRank) this.gainRank = rank;   // [C148] the highest payment of the sum names the figure
     this.gainAge = 0;
     this.gainPulse = 0;
-    n.textContent = this.t(this.gainLast ? 'sf.hud.gainLast' : 'sf.hud.gain', { n: this.gainSum });
-    n.style.fontSize = `${this.gainLast ? G.lastHitFontPx : G.fontPx}px`;
-    n.style.color = this.gainLast ? G.lastHitColor : G.color;
+    const r = this.gainRank;
+    // [C148] 'ASISTENCE +N ₵' between the plain figure and the last hit (size, colour); without the i18n key: plain text
+    const assistKey = r === GAIN_RANK.ASSIST && this.t(GAIN_ASSIST_KEY) !== GAIN_ASSIST_KEY;
+    n.textContent = this.t(r === GAIN_RANK.LAST ? 'sf.hud.gainLast' : assistKey ? GAIN_ASSIST_KEY : 'sf.hud.gain', { n: this.gainSum });
+    n.style.fontSize = `${r === GAIN_RANK.LAST ? G.lastHitFontPx : r === GAIN_RANK.ASSIST ? G.assistFontPx : G.fontPx}px`;
+    n.style.color = r === GAIN_RANK.LAST ? G.lastHitColor : r === GAIN_RANK.ASSIST ? G.assistColor : G.color;
     n.style.opacity = '1'; this.gainOpacity = 1;
     n.style.display = 'block';
     this.placeGain();
@@ -373,6 +411,7 @@ export class HudSteelfront {
     }
     const money = moneyOf(sim, sim.playerIndex);
     if (money !== this.money) { this.money = money; this.moneyText.textContent = this.t('sf.hud.money', { n: money }); }
+    this.updateArmShield();   // [C147]
     for (let k = 0; k < this.pops.length; k++) {
       const p = this.pops[k];
       if (p.life <= 0) continue;
@@ -444,6 +483,41 @@ export class HudSteelfront {
     this.bossNode.textContent = text;
   }
 
+  /**
+   * [C147] Own arm shield bars: stored HP / the mount's pool (the same share raised and lowered, C145); a bar per shield
+   * mount, rebuilt only when the own mech's definition changes (assembly). DOM touched only when a bar's step changes.
+   */
+  updateArmShield() {
+    const m = this.sim.mechs[this.sim.playerIndex];
+    if (!m) return;
+    const A = H.armShield;
+    if (m.def !== this.armDef) {
+      this.armDef = m.def;
+      for (const b of this.armBars) b.bar.remove();
+      this.armBars.length = 0;
+      const mounts = m.def.mounts;
+      for (let k = 0; k < mounts.length; k++) {
+        if (!(mounts[k].shieldHp > 0)) continue;
+        const bar = el('div', 'smc-sf-bar', this.armNode);
+        bar.style.width = `${A.barWidthPx}px`;
+        bar.style.height = `${A.barHeightPx}px`;
+        const fill = el('div', 'smc-sf-fill', bar);
+        fill.style.background = A.color;
+        this.armBars.push({ k, bar, fill, shown: -1 });
+      }
+      this.armNode.classList.toggle('smc-off', this.armBars.length === 0);
+    }
+    for (let j = 0; j < this.armBars.length; j++) {
+      const b = this.armBars[j];
+      const max = m.def.mounts[b.k].shieldHp;
+      const share = m.alive && max > 0 ? Math.max(0, Math.min(1, m.armShieldHp[b.k] / max)) : 0;
+      const step = Math.round(share * A.steps);
+      if (step === b.shown) continue;
+      b.shown = step;
+      b.fill.style.width = `${(step / A.steps) * 100}%`;
+    }
+  }
+
   /** [C127] Touch screen (the minimap small in the corner): Arena.js every frame, acts on a change */
   setCompact(on) { this.minimap?.setCompact(on); }
 
@@ -451,10 +525,11 @@ export class HudSteelfront {
   reset() {
     for (const T of this.teams) { T.hp = -1; T.locked = null; for (const p of T.pips) p.alive = null; }
     this.money = null;
+    for (const b of this.armBars) b.shown = -1;   // [C147] read again
     this.waveShown = -2;   // [C124] forces the next update
     this.waveFlash = 0; this.waveNode.classList.remove('smc-flash');
     for (const p of this.pops) { p.life = 0; p.node.style.display = 'none'; }
-    this.gainAge = 1e9; this.gainSum = 0; this.gainLast = false; this.gainNode.style.display = 'none';   // [C143]
+    this.gainAge = 1e9; this.gainSum = 0; this.gainRank = GAIN_RANK.PLAIN; this.gainNode.style.display = 'none';   // [C143]
     this.respawnShown = RESPAWN_FORCE;   // forces the first update
     this.respawnNode.classList.remove('smc-on');
     this.protTimer = 0; this.protNode.classList.remove('smc-on');

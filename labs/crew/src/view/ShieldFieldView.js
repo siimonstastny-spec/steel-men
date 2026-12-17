@@ -209,6 +209,9 @@ export class ShieldFieldView {
     this.overlay = new CockpitShieldOverlay(cfg.overlay);
     this.ownPend = 0;
     this.ownPendLayer = 0;
+    this.ownArmPend = 0;   // [C147] strength of this frame's own ARM shield hit (edge glow even when the point is in view)
+    this.ownRel = new Float32Array(3);   // [C147 r2] point (rel. to the feet) of ownPend's hit
+    this.armRel = new Float32Array(3);   // [C147 r2] point of ownArmPend's hit
   }
 
   /** [C144 round 2] The cockpit overlay over the world (ArenaView.draw, own cockpit shown, after the world pass) */
@@ -233,6 +236,15 @@ export class ShieldFieldView {
     return !this.fog || this.fog.mechShown(i);
   }
 
+  /**
+   * [C147 round 4] Does the arm shield of mount k of mech i glow when hit? A physical shield arm (the RTS shield-bash arm,
+   * mount.shieldBash) does not unless SHIELD_FX.armBashGlow; the energy ones do. Its HP / HUD bar is the same mechanic.
+   */
+  #armGlows(i, k) {
+    if (this.cfg.armBashGlow !== false) return true;
+    return this.sim.mechs[i]?.def?.mounts?.[k]?.shieldBash !== true;
+  }
+
   /** A hit on mech i's shield (layer = colour index) at world (x, y, z), `dmg` absorbed */
   #hit(i, layer, x, y, z, dmg) {
     if (!(i >= 0 && i < this.n)) return;
@@ -247,7 +259,15 @@ export class ShieldFieldView {
     const gy = groundAt(this.sim.world.arena, m.x, m.z) + (m.alt ?? 0);
     this.rel[i * 3] = x - m.x; this.rel[i * 3 + 1] = y - gy; this.rel[i * 3 + 2] = z - m.z;
     if (this.age[i] < 0 || this.age[i] >= c.restartSeconds) this.age[i] = 0;
-    if (i === this.sim.playerIndex && k > this.ownPend) { this.ownPend = k; this.ownPendLayer = layer; }
+    if (i === this.sim.playerIndex) {
+      // [C147 r2] the own arm shield's hit and every other own shield hit of this frame, each with its own point
+      if (layer === LAYER_ARM) {
+        if (k > this.ownArmPend) { this.ownArmPend = k; this.armRel[0] = this.rel[i * 3]; this.armRel[1] = this.rel[i * 3 + 1]; this.armRel[2] = this.rel[i * 3 + 2]; }
+      } else if (k > this.ownPend) {
+        this.ownPend = k; this.ownPendLayer = layer;
+        this.ownRel[0] = this.rel[i * 3]; this.ownRel[1] = this.rel[i * 3 + 1]; this.ownRel[2] = this.rel[i * 3 + 2];
+      }
+    }
   }
 
   /** Current hit strength of mech i (peak fading over hitSeconds) */
@@ -260,13 +280,15 @@ export class ShieldFieldView {
   onEvent(e) {
     switch (e.type) {
       case EV.SHIELD_HIT: {
+        if (!(e.c > 0)) break;   // [C147] only a hit that really took shield points lights the bubble
         const layer = e.u >= 0 && e.u < LAYER_ARM ? e.u : 0;
         this.#hit(e.b, layer, e.x, e.y, e.z, e.c);
         if (layer === 2 && e.v >= 0 && e.v < this.n) this.pulse[e.v] = 1;   // SHIELD_LAYER.AREA: the bearer's dome
         break;
       }
       case EV.ARM_SHIELD_HIT: {
-        this.#hit(e.b, LAYER_ARM, e.x, e.y, e.z, e.c);
+        if (!(e.c > 0)) break;   // [C147] as SHIELD_HIT: nothing absorbed = a plain hit (HIT_MECH sparks only)
+        if (this.#armGlows(e.b, e.a)) this.#hit(e.b, LAYER_ARM, e.x, e.y, e.z, e.c);   // [C147 r4] a physical one: sparks only
         if (this.effects && e.b >= 0 && e.b < this.n && this.#shown(e.b)) {
           const own = e.b === this.sim.playerIndex;
           const c = this.cfg;
@@ -274,7 +296,7 @@ export class ShieldFieldView {
         }
         break;
       }
-      case EV.MONSTER_BLOCKED: this.#hit(e.a, LAYER_ARM, e.x, e.y, e.z, e.c); break;   // sparks: ArenaView
+      case EV.MONSTER_BLOCKED: if (this.#armGlows(e.a, e.b)) this.#hit(e.a, LAYER_ARM, e.x, e.y, e.z, e.c); break;   // sparks: ArenaView
       case EV.DEFLECTED: this.#hit(e.a, LAYER_DEFLECT, e.x, e.y, e.z, e.c); break;
       case EV.SHIELD_DOWN:
       case EV.PART_SHIELD_DOWN:
@@ -392,23 +414,41 @@ export class ShieldFieldView {
    * [C144 round 2] Cockpit overlay: the veil while the own mech is cloaked (as MechsView.cloakDrawOf: cloak > 0 and
    * cloaked), the edge flash when this frame's own hit lies outside the view (behind / beside / far up or down)
    */
+  /**
+   * [C147 r2] Is the own hit point (feet (x, fy, z) + rel) inside the view? Leaves its camera-space point in _d (x right,
+   * y up, -z ahead: the flash direction)
+   */
+  #seen(camera, x, fy, z, rel) {
+    _e.set(x + rel[0], fy + rel[1], z + rel[2]);
+    _d.copy(_e).applyMatrix4(camera.matrixWorldInverse);
+    _e.project(camera);
+    const lim = 1 - this.cfg.overlay.edgeMinShare;
+    return _d.z < 0 && Math.abs(_e.x) <= lim && Math.abs(_e.y) <= lim;
+  }
+
   #updateOverlay(step, alpha, camera, ownCockpit) {
     const sim = this.sim;
     const me = sim.playerIndex;
     const m = sim.mechs[me];
     const O = this.cfg.overlay;
-    if (ownCockpit && m && this.ownPend > 0) {
+    if (ownCockpit && m && (this.ownPend > 0 || this.ownArmPend > 0)) {
       const x = m.x + (m.x - m.prevX) * alpha;
       const z = m.z + (m.z - m.prevZ) * alpha;
       const fy = groundAt(sim.world.arena, x, z) + lerp(m.prevAlt ?? 0, m.alt ?? 0, alpha);
-      _e.set(x + this.rel[me * 3], fy + this.rel[me * 3 + 1], z + this.rel[me * 3 + 2]);
-      _d.copy(_e).applyMatrix4(camera.matrixWorldInverse);   // camera space: x right, y up, -z ahead
-      _e.project(camera);
-      const lim = 1 - O.edgeMinShare;
-      const seen = _d.z < 0 && Math.abs(_e.x) <= lim && Math.abs(_e.y) <= lim;
-      if (!seen) this.overlay.flash(_d.x, _d.y, this.ownPend, this.colors[this.ownPendLayer]);
+      // any other shield (reactor, part, area, deflect): an edge flash only when its point is outside the view (C144)
+      if (this.ownPend > 0 && !this.#seen(camera, x, fy, z, this.ownRel)) {
+        this.overlay.flash(_d.x, _d.y, this.ownPend, this.colors[this.ownPendLayer]);
+      }
+      // [C147] user: 'nevidím z kokpitu, že by laser shield svítil při zásahu' - an own ARM shield hit always lights the
+      // screen edge towards ITS hit (in view: weaker, armSeenShare; straight ahead = the bottom edge, where a raised
+      // shield arm sits); the view's centre stays clear (edgeInner). [C148 r2 review 6] evaluated on its own (own point)
+      if (this.ownArmPend > 0) {
+        const seen = this.#seen(camera, x, fy, z, this.armRel);
+        this.overlay.flash(_d.x, _d.y, this.ownArmPend * (seen ? O.armSeenShare : 1), this.colors[LAYER_ARM]);
+      }
     }
     this.ownPend = 0;
+    this.ownArmPend = 0;
     const cloaked = ownCockpit && !!m && m.alive && m.cloak > 0 && m.cloaked === true;
     this.overlay.update(step, cloaked, this.lim.veilShimmer ?? 1);
   }
@@ -422,6 +462,7 @@ export class ShieldFieldView {
     this.pulse.fill(0);
     this.mesh.count = 0;
     this.ownPend = 0;
+    this.ownArmPend = 0;
     this.overlay.clear();
   }
 

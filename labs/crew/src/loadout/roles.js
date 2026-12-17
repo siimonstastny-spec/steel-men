@@ -19,7 +19,8 @@
 //   lockShare       DPS share of lock-on weapons (balance weapon with roles.lockField > 0, i.e. guided missiles)
 //   maxOptimalRange highest optimal range of any weapon with DPS > 0
 //   maxDirectRange  highest optimal range of a weapon that is neither melee nor lock-on (cannons, lasers, guns)
-//   instantRange    the same, only weapons that hit at once (balance weapon `type` in roles.instantWeaponTypes: lasers) - sniper
+//   instantRange    the same, only weapons that hit at once (balance weapon `type` in roles.instantWeaponTypes: lasers;
+//                   [C149] and hitscan shots, src/sim/shotRay.js isShotRay: the sniper arms) - sniper
 //   heavyShotRange  the same, only projectile weapons (not instant) with damage per shot >= roles.heavyShotDamage - cannon
 // A role (roles.list[i]) holds when its conditions hold: mode 'all' = every one, 'any' = at least one. Condition
 // { metric, min } holds for value >= min (score value / min), { metric, max } for value <= max (score max / value). The role's
@@ -27,6 +28,7 @@
 // roles sorted by score (ties: order of roles.list), at most roles.maxBadges; a role without conditions (roles.fallback) is the
 // badge only when no other role holds.
 import { summarize } from './loadout.js';
+import { isShotRay } from '../sim/shotRay.js';   // [C149] hitscan shot (no imports: the simulation is not pulled in)
 
 /** Metric names a role condition may use (data/loadout.json roles.list[].conditions[].metric) */
 export const ROLE_METRICS = Object.freeze(['hpRatio', 'speedFactor', 'meleeShare', 'lockShare', 'maxOptimalRange', 'maxDirectRange',
@@ -60,7 +62,8 @@ function metricsOf(roles, refHp, hpTotal, speedFactor, weapons) {
     if (!(maxOpt >= range)) maxOpt = range;
     if (isMelee || isLock) continue;
     if (!(maxDirect >= range)) maxDirect = range;
-    if (instant.has(w.def?.type)) { if (!(maxInstant >= range)) maxInstant = range; }
+    // [C149] a hitscan shot (the sniper: no projectile speed) hits at once too
+    if (instant.has(w.def?.type) || isShotRay(w.def)) { if (!(maxInstant >= range)) maxInstant = range; }
     else if (Number(w.def?.damage) >= heavyShot && !(maxHeavy >= range)) maxHeavy = range;
   }
   return {

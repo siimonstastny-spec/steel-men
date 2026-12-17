@@ -8,7 +8,8 @@
 //   core - destroyed = mech destroyed (wreck)
 // Arm shield (block C8): a mount with def.mounts[i].shieldHp > 0 (a workshop shield arm) covers its side's front - a hit
 // on the core or on that arm from within balance.damage.armShieldHalfConeDeg of the torso front turned armShieldSideDeg
-// towards the arm first loses shieldAbsorb x damage into mech.armShieldHp[i] (after the energy shield). No recharge.
+// towards the arm first loses shieldAbsorb x damage into mech.armShieldHp[i] ([C147 round 2] BEFORE the energy shield;
+// shieldAbsorb 1 since C147 = the whole covered hit). No recharge.
 // Block C24: a monster attack from inside that cone is blocked completely (damageMechByMonster).
 // Block C108: a shield raised by its arm's trigger (mech.shieldUp[i] >= damage.raisedCoverFrom) covers the torso front
 // itself (no side turn) within raisedHalfConeDeg, the core and both arms, and takes max(absorb, raisedAbsorb); monster
@@ -18,9 +19,15 @@
 // covers the legs too (shield.raisedCoversLegs); every hit on a mech is divided by mech.growth (its
 // parts, shields and pools grow with the match time - hidden: the stored numbers stay the base ones). Elsewhere growth 1,
 // scale 1 = the old arithmetic exactly.
+// [C147] User 2026-12-17: 'od toho je přeci štít, aby pokryl počáteční dmg' - every shield covers a hit FIRST: the shares
+// are data and now all 1 (balance shield.absorb, damage.armShieldRaisedAbsorb, loadout armShield absorbMin/Max), so a hit
+// goes whole into a covering arm shield, then whole into the reactor shield, and only what the empty shields leave reaches
+// the armour. The part / area shields (C83) always took the whole hit. A share < 1 in data still works (the mechanism).
+// [C147 round 2] User: 'nejdřív štít paže' - the arm shield (it stands in front of the mech) comes BEFORE the reactor
+// shield, as for monster attacks; a hit the shields took whole still counts (shieldOnlyHit: lastHitBy, stats).
 // Block C83 (passive part abilities, abilities.js): every hit carries a damage kind (DAMAGE_KIND, physical / energy).
-// Order on a mech: evasion -> deflection (callers: ArenaSim, damageMechByMonster) -> reactor shield (C4) -> personal part
-// shield -> area shields of allies -> arm shield (C8) -> guard -> part HP. Mechs without abilities behave as before.
+// Order on a mech: evasion -> deflection (callers: ArenaSim, damageMechByMonster) -> arm shield (C8 / C108, covered hits)
+// -> reactor shield (C4) -> personal part shield -> area shields of allies -> guard -> part HP.
 
 import { EV } from './events.js';
 import { absorbAreaShield, absorbPartShield, guardFactor, refreshAbilities, avoidHit, AVOID, AVOID_SRC } from './abilities.js';
@@ -28,6 +35,7 @@ import { angleDiff, lerp, yawOf } from './math.js';
 import { resetLock } from './lock.js';
 import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { sideIgnoresHit } from './sides.js';   // [C92] campaign sides
+import { noteMechHit } from './steelfrontAssist.js';   // [C148] Steelfront assists (leaf module)
 import { armShieldScale, raisedAbsorbOf, raisedCoversLegs } from './steelfrontGrowth.js';   // [C145] Steelfront: giant arm shields, growth
 
 /** Recomputes the leg-dependent mobility (speed share) and leg turn share of a mech */
@@ -157,10 +165,15 @@ export function raisedShieldCover(sim, m, x, z) {
 function shieldAbsorbOf(sim, mech, i) {
   const a = mech.def.mounts[i].shieldAbsorb;
   if (!shieldRaisedAt(sim, mech, i)) return a;
-  // [C145] Steelfront: shield.raisedAbsorb replaces the C108 floor (also when it is lower than the arm's own absorb)
-  if (sim.steelfront) return raisedAbsorbOf(sim, sim.world.damage.raisedAbsorb > a ? sim.world.damage.raisedAbsorb : a);
   const r = sim.world.damage.raisedAbsorb;
-  return r > a ? r : a;
+  const floor = r > a ? r : a;
+  // [C145] Steelfront: shield.raisedAbsorb; [C147] never below the C108 floor (user: the shield covers the damage first -
+  // data damage.armShieldRaisedAbsorb 1 = a covered hit goes whole into the shield whatever steelfront.json says)
+  if (sim.steelfront) {
+    const s = raisedAbsorbOf(sim, floor);
+    return s > floor ? s : floor;
+  }
+  return floor;
 }
 
 /**
@@ -224,7 +237,7 @@ export const KILLER_MONSTER = -2;
  * roll the mech's evasion first (MONSTER_HIT.EVADED); a projectile comes with avoid false (ArenaSim.onProjectileHit
  * rolled evasion and deflection already).
  * [C109] cover = false: no arm shield blocks it completely (the bites of a monster holding a knocked-down mech); the hit
- * goes through damageMech like any other (a covering arm shield still absorbs its C8 share there).
+ * goes through damageMech like any other (a covering arm shield still takes the covered hit there first, C147).
  */
 export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, hy, hz, part = -1, kind = -1, avoid = true,
   cover = true) {
@@ -259,6 +272,21 @@ export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, 
 }
 
 /**
+ * [C147 round 2] A hit the shields took whole (damageMech returns this): it still counts as a hit - the AI turns on the
+ * shooter (lastHitBy / lastHitTick, C20), the stats count the damage (damageTaken / the enemy's damageDealt). Its event is
+ * the shield's own (SHIELD_HIT / ARM_SHIELD_HIT, d = shooter); no HIT_MECH (the armour took nothing: no hit sparks, C147).
+ * Returns false (the mech was not destroyed).
+ */
+function shieldOnlyHit(sim, mech, shooter, amount) {
+  mech.lastHitTick = sim.tick;
+  mech.lastHitBy = shooter;
+  mech.stats.damageTaken += amount;
+  const enemy = enemyShooter(sim, mech, shooter);
+  if (enemy) enemy.stats.damageDealt += amount;
+  return false;
+}
+
+/**
  * Damage to one part of a mech. shooter = mech index (-1 = turret / unknown), (sx, sz) = where the shot came from,
  * (hx, hy, hz) = hit point, kind = DAMAGE_KIND (block C83; 0 = physical). Returns true when the mech was destroyed by
  * this hit. Evasion / deflection are the caller's (abilities.js avoidHit) - this applies the damage.
@@ -272,6 +300,8 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   if (mech.invulnerable || (shooter >= 0 && sideIgnoresHit(sim.mechs[shooter], mech))) return false;
   // [C98 QA C100] a begging campaign rival (campaign.js stepParley): who hit it, before any shield absorbs the hit
   if (mech.parleying === true) { mech.parleyHitBy = shooter; mech.parleyHitTick = sim.tick; }
+  // [C148] Steelfront assists: who hit it (before any shield - a hit a shield took counts too, C147); enemies only
+  if (sim.steelfront && shooter >= 0 && sim.mechs[shooter] && sim.mechs[shooter].team !== mech.team) noteMechHit(sim, mech.index, shooter);
   if (mech.damageScale !== 1) {
     amount *= mech.damageScale;
     if (!(amount > 0)) return false;
@@ -291,9 +321,17 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   mech.regenHitTick = sim.tick;
   let pi = partIndex;
   let dmg = amount;
-  // energy shield (block C4): absorbs a share of the hit while it lasts; any hit delays its recharge
+  // energy shield (block C4): any hit delays its recharge
   const sh = sim.world.shield;
   mech.shieldDelay = sh.regenDelay;
+  // [C147 round 2] user: 'nejdřív štít paže' - a covering arm shield (C8 side / C108 raised) stands in front of the mech and
+  // takes the covered hit FIRST (as a monster's attack, damageMechByMonster); the reactor shield takes what it leaves and
+  // every hit the arm shield does not cover
+  if (def.hasArmShield) {
+    const a = armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz);
+    dmg -= a;
+    if (!(dmg > 0)) return shieldOnlyHit(sim, mech, shooter, amount);
+  }
   if (mech.shield > 0) {
     const absorbed = Math.min(mech.shield, dmg * sh.absorb);
     mech.shield -= absorbed;
@@ -301,19 +339,16 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
     const se = sim.events.push(EV.SHIELD_HIT, partIndex, mech.index, absorbed, hx, hy, hz);
     if (se) se.d = shooter;
     if (mech.shield <= 0) { mech.shield = 0; sim.events.push(EV.SHIELD_DOWN, 0, mech.index, 0, hx, hy, hz); }
-    if (!(dmg > 0)) return false;
+    if (!(dmg > 0)) return shieldOnlyHit(sim, mech, shooter, amount);
   }
   // block C83: personal part shield, then the area shields of allied bearers in range (the mech's own too)
   if (mech.partShield > 0) {
     dmg = absorbPartShield(sim, mech, dmg, kind, shooter, partIndex, hx, hy, hz);
-    if (!(dmg > 0)) return false;
+    if (!(dmg > 0)) return shieldOnlyHit(sim, mech, shooter, amount);
   }
   dmg = absorbAreaShield(sim, mech, dmg, kind, shooter, partIndex, hx, hy, hz);
-  if (!(dmg > 0)) return false;
-  if (def.hasArmShield) {   // block C8: a shield arm covering this side takes its share first
-    dmg -= armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz);
-    if (!(dmg > 0)) return false;
-  }
+  if (!(dmg > 0)) return shieldOnlyHit(sim, mech, shooter, amount);
+  const shielded = amount - dmg;   // [C147 round 2] what the shields took (counted in the stats below)
   if (ab.guard.length > 0) {   // block C83: guard of living parts (x 1 = no change)
     const g = guardFactor(mech, kind);
     if (g !== 1) dmg *= g;
@@ -335,9 +370,10 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
   const e = sim.events.push(EV.HIT_MECH, mech.index, pi, applied, hx, hy, hz);
   if (e) { e.d = shooter; e.u = sx; e.v = sz; }
 
-  mech.stats.damageTaken += applied;
+  // [C147 round 2] the stats count what the shields took of this hit too (scoreboard, achievements: as before C147)
+  mech.stats.damageTaken += applied + shielded;
   const enemy = enemyShooter(sim, mech, shooter);
-  if (enemy) enemy.stats.damageDealt += applied;
+  if (enemy) enemy.stats.damageDealt += applied + shielded;
 
   const destroyed = mech.partHp[pi] <= 0;
   if (destroyed) mech.partHp[pi] = 0;

@@ -2,7 +2,8 @@
 //   - own cloak: a faint blue veil on the edges of the view while the cloak lasts (fades in / out, a slow ripple
 //     along the edge - no ripple on the minimal effect density);
 //   - a shield hit whose point is outside the view (behind, at the side, above / below): a short flash on the screen
-//     edge from the hit's direction (two slots; a new hit takes the weaker one).
+//     edge from the hit's direction (two slots; a new hit takes the weaker one). [C147] An own ARM shield hit flashes the
+//     edge also when its point is in view (weaker, SHIELD_FX.overlay.armSeenShare; ShieldFieldView decides).
 // One full-screen triangle (clip space, no camera), its own scene drawn by ShieldFieldView.drawOverlay after the world
 // pass - so it is not in the rear view, not bent by the lens and stays under the arms / mask console. Nothing is drawn
 // while both are off. Constants SHIELD_FX.overlay (src/config/activeAbilities.js). No allocation per frame.

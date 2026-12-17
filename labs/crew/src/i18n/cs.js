@@ -537,6 +537,7 @@ export default {
   'loadout.weapon.missiles': 'Rakety',
   'loadout.weapon.fist': 'Blízko',
   'loadout.weapon.laser': 'Laser',
+  'loadout.weapon.sniper': 'Odstřelovač',   // [C149]
   'loadout.faction.earth': 'Země',
   'loadout.faction.mars': 'Mars',
   'loadout.faction.venus': 'Venuše',
@@ -1007,6 +1008,9 @@ export default {
   'sf.hud.reward': '+{n}',
   'sf.hud.gain': '+{n} ₵',              // [C143] money gain above the crosshair
   'sf.hud.gainLast': 'POSLEDNÍ ÚDER +{n} ₵',
+  'sf.hud.gainAssist': 'ASISTENCE +{n} ₵',   // [C148]
+  'sf.hud.why.assist': 'asistence',          // [C148]
+  'sf.hud.armShield': 'ŠTÍT PAŽE',           // [C147]
   'sf.hud.locked': '🔒',
   'sf.hud.lane.top': 'H',
   'sf.hud.lane.mid': 'S',
@@ -1084,6 +1088,7 @@ export default {
   'sf.shop.promptRepair': '{prompt} · opravuji',
   'sf.shop.stat.hp': 'HP {n}',
   'sf.shop.stat.mass': 'hmot. {n}',
+  'sf.shop.stat.shot': 'rána {n}',   // [C149] damage of one shot
   'sf.shop.stat.capacity': 'nosnost {n}',
   'sf.shop.stat.dps': 'DPS {n}',
   'sf.shop.stat.range': 'dosah {n} m',

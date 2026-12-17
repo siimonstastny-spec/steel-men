@@ -113,7 +113,7 @@
     "byId":   { "autocannon": "shot.autocannon", "cannon": "shot.cannon", "turretGun": "shot.turret",
                 "missile": "shot.missile", "missiles": "shot.missile", "rocket": "shot.missile",
                 "laser": "shot.laser", "melee": "melee.swing", "fist": "melee.swing", "blade": "melee.swing",
-                "w_CannonPlasma": "shot.plasma", "w_LauncherPhoton": "shot.plasma", "w_SniperPlasma": "shot.railgun",
+                "w_CannonPlasma": "shot.plasma", "w_LauncherPhoton": "shot.plasma", "w_SniperPlasma": "shot.railgun", "w_SniperLaser": "shot.railgun",
                 "w_GunIonPulse": "shot.pulse", "w_RepeaterLaser": "shot.pulse", "w_RifleArc": "shot.pulse",
                 "w_Flamethrower": "shot.flame", "w_Bomber": "shot.artillery",
                 "x_Howitzer_torso": "shot.artillery", "x_MissileShoulder_torso": "shot.missile",

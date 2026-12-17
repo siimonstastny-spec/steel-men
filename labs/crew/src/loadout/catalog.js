@@ -179,7 +179,9 @@ export function tierEfficiency(w, K, combat, accuracyWeight = 1) {
 /** [C146] Sustained DPS of a simulation weapon (balance.weapons format): dps, or damage / fireInterval over a magazine + reload */
 export function sustainedDps(def) {
   if (!def) return 0;
-  if (Number.isFinite(def.dps)) return def.dps;
+  // [C149 round 2] dps > 0, not isFinite: a prepared simulation weapon (world.js) has dps 0 on every non-laser (the
+  // Steelfront assembly shows this DPS on the match's prepared weapons); balance / derived weapons: the same result
+  if (def.dps > 0) return def.dps;
   if (!(def.fireInterval > 0) || !Number.isFinite(def.damage)) return 0;
   if (!(def.magazine > 0) || !(def.reloadTime > 0)) return def.damage / def.fireInterval;
   return (def.magazine * def.damage) / (def.magazine * def.fireInterval + def.reloadTime);
@@ -204,6 +206,8 @@ export function mapWeaponType(w, mapping) {
     if (r.class !== undefined && w.class !== r.class) continue;
     if (r.shapes !== undefined && !r.shapes.includes(w.shape)) continue;
     if (r.minBurst !== undefined && w.burst < r.minBurst) continue;
+    if (r.maxBurst !== undefined && w.burst > r.maxBurst) continue;   // [C149] sniper: a single shot
+    if (r.minRange !== undefined && !(w.range >= r.minRange)) continue;   // [C149] sniper: RTS range
     if (r.energyDominant === true && !(w.energy > w.physical)) continue;
     if (r.noShape === true && w.shape) continue;
     if (WEAPON_TYPES.includes(r.type)) return r.type;

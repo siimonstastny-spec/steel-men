@@ -642,8 +642,8 @@ function netChecks(A) {
 
 /** Every jungle check (dev/steelfront-test.js; ?only=jungle runs just these) */
 /**
- * [C125 review] calmSeconds: (1) a boss hit from far away (FAR_SHOT m, beyond leashRadius of its den: no target) keeps the
- * damage while hit and is healed only calmSeconds after the last hit; (2) a hitter within leashRadius of the den but past
+ * [C125 review] calmSeconds: (1) [C148] a boss hit from far away (FAR_SHOT m, beyond leashRadius of its den) takes the
+ * shooter, gives up and is healed at its spot (before C148: no target, healed calmSeconds after the last hit); (2) a hitter within leashRadius of the den but past
  * loseRange of the boss is taken as its target; (3) a mech destroyed by a monster pays nobody (no MONEY event).
  */
 function calmChecks(A) {
@@ -658,17 +658,20 @@ function calmChecks(A) {
   const away = (r) => { const l = Math.hypot(e.x, e.z) || 1; return [e.x - (e.x / l) * r, e.z - (e.z / l) * r]; };   // towards the centre
   A.place(B, ...away(FAR_SHOT));
   const hitTicks = A.ticks(sim, CALM_HIT_SECONDS);
+  let chased = false;
   for (let t = 0; t < hitTicks; t++) {
+    B.protect = CALM_HEAL_MAX_SECONDS;   // the shooter stands (the boss may reach it)
     damageMonster(sim, b.slot, CALM_HIT_PER_TICK, 0, b.x, b.height * 0.5, b.z);
     sim.step();
+    if (b.target === 0) chased = true;
   }
   const hurt = b.hp;
-  A.run(sim, Math.max(1, J.calmTicks - A.ticks(sim, 1)));
-  const still = b.hp;
-  A.runUntil(sim, (s) => b.hp === b.maxHp, A.ticks(sim, CALM_HEAL_MAX_SECONDS));   // it may walk back to its spot first
-  check(hurt < b.maxHp && still === hurt && b.hp === b.maxHp && b.target < 0,
-    `calm: a boss shot from ${FAR_SHOT} m keeps the damage, healed only calmSeconds after the last hit`,
-    `HP after the shots ${hurt.toFixed(0)}, just before calmSeconds ${still.toFixed(0)}, after ${b.hp.toFixed(0)} / ${b.maxHp.toFixed(0)}`);
+  // [C148] (1) changed: user 'měli by zaútočit na střelce' - the far shooter IS taken (any distance); once the shots stop,
+  // the boss gives up past its leash (or calmSeconds after the last hit at home) and is healed on its spot
+  A.runUntil(sim, (s) => b.hp === b.maxHp && b.target < 0, A.ticks(sim, CALM_HEAL_MAX_SECONDS + LEASH_MAX_SECONDS));
+  check(hurt < b.maxHp && chased && b.hp === b.maxHp && b.target < 0,
+    `calm (C148): a boss shot from ${FAR_SHOT} m goes for the shooter, gives up (leash / calm) and is healed at its spot`,
+    `HP after the shots ${hurt.toFixed(0)}, chased ${chased}, after ${b.hp.toFixed(0)} / ${b.maxHp.toFixed(0)}, target ${b.target}`);
   // (2) within leashRadius of the den, past loseRange of the boss? Only if the data allow such a spot
   const r = e.leash - CALM_INSIDE_MARGIN;
   if (r > e.lose) {

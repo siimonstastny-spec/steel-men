@@ -312,7 +312,7 @@ export function stepJungle(sim, dt) {
       const killer = m.id === J.mid[g] ? m.lastHitBy : NONE;
       lastKiller = killer;
       if (e.kind === JUNGLE_KIND.BOSS) awardKill(sim, KILL.BOSS, NONE, killer, m.x, m.z, k, e.bossTeam, e.bossLastHit);
-      else awardKill(sim, KILL.MONSTER, NONE, killer, m.x, m.z, NONE, e.kill, e.near);
+      else awardKill(sim, KILL.MONSTER, NONE, killer, m.x, m.z, NONE, e.kill, e.near, J.slot[g]);   // [C148] slot: assists
     }
     J.alive[k] = n;
     if (n > 0) continue;

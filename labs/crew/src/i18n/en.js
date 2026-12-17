@@ -537,6 +537,7 @@ export default {
   'loadout.weapon.missiles': 'Missiles',
   'loadout.weapon.fist': 'Melee',
   'loadout.weapon.laser': 'Laser',
+  'loadout.weapon.sniper': 'Sniper',   // [C149]
   'loadout.faction.earth': 'Earth',
   'loadout.faction.mars': 'Mars',
   'loadout.faction.venus': 'Venus',
@@ -1007,6 +1008,9 @@ export default {
   'sf.hud.reward': '+{n}',
   'sf.hud.gain': '+{n} ₵',              // [C143] money gain above the crosshair
   'sf.hud.gainLast': 'LAST HIT +{n} ₵',
+  'sf.hud.gainAssist': 'ASSIST +{n} ₵',   // [C148]
+  'sf.hud.why.assist': 'assist',          // [C148]
+  'sf.hud.armShield': 'ARM SHIELD',       // [C147]
   'sf.hud.locked': '🔒',
   'sf.hud.lane.top': 'T',
   'sf.hud.lane.mid': 'M',
@@ -1022,7 +1026,7 @@ export default {
   // [C127] Steelfront UI: reward reasons, notices, bosses, assembly comparison, end screen
   'sf.hud.rewardWhy': '+{n} ₵ · {why}',
   'sf.hud.why.mech': 'kill',
-  'sf.hud.why.nearby': 'assist',
+  'sf.hud.why.nearby': 'nearby',   // [C148] was 'assist' - now a separate payment
   'sf.hud.why.tower': 'tower',
   'sf.hud.why.generator': 'generator',
   'sf.hud.why.unit': 'tank',
@@ -1084,6 +1088,7 @@ export default {
   'sf.shop.promptRepair': '{prompt} · repairing',
   'sf.shop.stat.hp': 'HP {n}',
   'sf.shop.stat.mass': 'mass {n}',
+  'sf.shop.stat.shot': 'shot {n}',   // [C149] damage of one shot
   'sf.shop.stat.capacity': 'load {n}',
   'sf.shop.stat.dps': 'DPS {n}',
   'sf.shop.stat.range': 'range {n} m',

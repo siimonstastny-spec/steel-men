@@ -134,6 +134,11 @@ export function prepareSteelfront(data, a, match) {
     unitKill: whole(m.unitKill, 0), unitNearby: whole(m.unitNearby, 0),         // block C124
     monsterKill: whole(m.monsterKill, 0), monsterNearby: whole(m.monsterNearby, 0),   // block C125
     nearbyRadius: nonNeg(m.nearbyRadius, 0),
+    // [C148] assist money: share of the kill money (at least the nearby money, below the kill) and the windows in s
+    assistShare: Math.min(1, nonNeg(m.assistShare, 0)),
+    assistMechSeconds: nonNeg(m.assistSeconds?.mech, 0),
+    assistUnitSeconds: nonNeg(m.assistSeconds?.unit, 0),
+    assistMonsterSeconds: nonNeg(m.assistSeconds?.monster, 0),
   };
   const facs = Array.isArray(match?.factions) ? match.factions : (Array.isArray(data.factions?.default) ? data.factions.default : []);
   return {

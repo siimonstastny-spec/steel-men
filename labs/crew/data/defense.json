@@ -39,7 +39,8 @@
       "xp": 10, "credits": 3
     },
     "tyrant_warden": {
-      "hp": 1600, "speed": 3.2, "radius": 7.6, "height": 22, "turnRateDeg": 70, "aggroRange": 28, "aggroLose": 44,
+      "_hpC147": "[C147 round 2, coordinator: Defense balance back into its windows by this mode's data] 1600 -> 1300 (x 0.81): since C147 the reactor shield takes whole hits (absorb 1) and 1 bot on Předpolí killed this wave-10 boss in a median 127 s (window 45-110 s, sim-test C36); x 0.81 -> about 103 s. Re-measure with sim-test C36 (1 and 2 bots). [C147 round 3, coordinator] 1300 stays (lower drops 2 bots below 45 s); the 1-bot window of sim-test C36 is 45-125 s instead (a lone bot lasts and fights longer with whole-hit shields), 2 bots keep 45-110 s.",
+      "hp": 1300, "speed": 3.2, "radius": 7.6, "height": 22, "turnRateDeg": 70, "aggroRange": 28, "aggroLose": 44,
       "heavy": true, "boss": true,
       "attack": { "kind": "melee", "damage": 70, "range": 11, "windup": 1.6, "recover": 1.5, "arcDeg": 140, "area": true, "shieldDrain": 0.5 },
       "view": { "family": "tyrant", "scale": 2.59, "color": "#aa4a3a" },

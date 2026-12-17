@@ -32,7 +32,8 @@ import { PHASE } from '../sim/ArenaSim.js';
 import { moneyOf } from '../sim/steelfront.js';
 import { SHOP_SLOTS, SHOP_SLOT_SECTION, SHOP_DENY, zoneOf, shopItems, loadoutItem, freeFor, fitLeft, fitSlotOf,
   loadoutStamp } from '../sim/steelfrontShop.js';
-import { partName } from './HangarFormat.js';
+import { partName, tr } from './HangarFormat.js';
+import { sustainedDps } from '../loadout/catalog.js';   // [C149] the shop's DPS = the C146 bridge's sustained DPS
 import { el } from '../view/dom.js';
 
 /** SHOP_DENY code -> i18n key part (sf.shop.deny.<key>) */
@@ -428,7 +429,7 @@ export class AssemblyPanel {
     n.capacity = part.capacity > 0 ? part.capacity : 0;
     const w = part.weapon?.id ? this.sim.world.weapons[part.weapon.id] : null;
     if (w) {
-      n.dps = w.fireInterval > 0 ? w.damage / w.fireInterval : (w.damage > 0 ? w.damage : 0);
+      n.dps = sustainedDps(w);   // [C149] as statsText
       n.range = w.range > 0 ? w.range : 0;
     }
     return n;
@@ -509,8 +510,13 @@ export class AssemblyPanel {
     if (part.capacity > 0) out.push(t('sf.shop.stat.capacity', { n: ROUND(part.capacity) }));
     const w = part.weapon?.id ? this.sim.world.weapons[part.weapon.id] : null;
     if (w) {
-      const dps = w.fireInterval > 0 ? w.damage / w.fireInterval : w.damage;
+      // [C149] the bridge's sustained DPS (laser its beam dps, magazine weapons with their reload); before: damage /
+      // fireInterval = none for a laser (damage 0; user: 'sniper ani nemá damage'), the burst rate for magazine weapons
+      const dps = sustainedDps(w);
       if (dps > 0) out.push(t('sf.shop.stat.dps', { n: ROUND(dps) }));
+      // [C149] damage of one shot / blow (not of a beam): a sniper's strong single shot is visible
+      // (tr: until the coordinator adds the key sf.shop.stat.shot, a plain '× n')
+      if (!(w.dps > 0) && w.damage > 0) out.push(tr('sf.shop.stat.shot', `× ${ROUND(w.damage)}`, { n: ROUND(w.damage) }));
       if (w.range > 0) out.push(t('sf.shop.stat.range', { n: ROUND(w.range) }));
     }
     return out.join('  ');

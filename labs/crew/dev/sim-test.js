@@ -44,6 +44,7 @@ import { buildMapPoints, buildIntroRoute, introBoxes, routeHitsObstacle, routeIn
 import { ARENA_INTRO, MECH_SHAPE } from '../src/config.js';   // [C79] flyover route checks
 import { hunterChecks, hunterAttackChecks, hunterPinChecks, hunterBotChecks, hunterSignatureChecks, hunterRangedSignatureChecks } from './hunter-checks.js';   // [C113] ranged signatures   // [C112] signatures   // [C110] bots   // [C109] knock-down   // [C105] Monster Hunter (own module, loads its data itself); [C107] attacks
 import { shieldChecks } from './shield-checks.js';   // [C108] raised arm shield (own module, loads the workshop catalog itself)
+import { shieldFirstChecks } from './shield-first-checks.js';   // [C147] the shield covers a hit first (whole), only the rest goes on
 // block C106: round island (circle boundary, shallows) - jetpack flight needs a workshop-built mech (as active-abilities-test)
 import { prepareWater, clampToIsland, insideWater, inDeepWater, waterSlowAt, deepRadiusAt } from '../src/sim/barriers.js';   // [C134] deepRadiusAt: the irregular deep edge
 import { collideBody } from '../src/sim/mech.js';
@@ -573,6 +574,67 @@ function refillDuel(seed, weapons) {
 }
 
 /**
+ * [C149] Sniper shot (balance weapons.sniper: a projectile weapon without projectileSpeed = hitscan, src/sim/shotRay.js):
+ * each shot hits the target in its FIRE tick (its HIT_MECH pushed before the FIRE: the view's trace on a client), no
+ * projectile, one shot per fireInterval while held (no beam: no LASER_ON), heat per shot, the arm keeps the ray's end
+ * for the view (rayTick = firedTick); same seed = same result.
+ */
+function sniperShotChecks() {
+  const hz = ARENA_SIM.hz;
+  const run = () => {
+    const { s, p, e } = laneDuel(41, 80, { playerWeapons: ['sniper', 'cannon'] });
+    const cmd = createCommand();
+    cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
+    stepEvents(s, cmd, 2, () => {});
+    const arm = p.arms[0];
+    const w = arm.weapon;
+    const r = { fires: [], hitsInFireTick: 0, hitBeforeFire: 0, damage: 0, projectiles: 0, beams: 0, heatJump: 0,
+      endOk: 0, rayTickOk: 0, w };
+    cmd.fireLeft = true;
+    const ticks = Math.ceil((w.raiseSeconds + w.fireInterval * 2.5) * hz);
+    for (let i = 0; i < ticks; i++) {
+      const heat0 = p.heat;
+      s.step(cmd);
+      let hitAt = -1, fireAt = -1;
+      for (let k = 0; k < s.events.count; k++) {
+        const x = s.events.list[k];
+        if (x.type === EV.HIT_MECH && x.d === 0 && x.a === 1 && hitAt < 0) { hitAt = k; r.damage += x.c; }
+        if (x.type === EV.FIRE && x.b === 0 && x.a === 0) fireAt = k;
+        if (x.type === EV.LASER_ON && x.b === 0) r.beams++;
+      }
+      if (fireAt >= 0) {
+        r.fires.push(s.tick);
+        if (hitAt >= 0) r.hitsInFireTick++;
+        if (hitAt >= 0 && hitAt < fireAt) r.hitBeforeFire++;
+        if (p.heat - heat0 > w.heatPerShot * 0.5) r.heatJump++;
+        if (arm.rayTick === arm.firedTick) r.rayTickOk++;
+        if (Math.hypot(arm.beamX - e.x, arm.beamZ - e.z) < e.def.bound + 1) r.endOk++;
+      }
+      for (let k = 0; k < s.projectiles.count; k++) if (s.projectiles.list[k].owner === 0) r.projectiles++;
+    }
+    r.heat = p.heat;
+    return r;
+  };
+  const a = run(), b = run();
+  const w = a.w;
+  const n = a.fires.length;
+  check(w.type === 'projectile' && !(w.projectileSpeed > 0) && w.damage > 0 && w.fireInterval > 0,
+    'sniper: the balance weapon is a projectile weapon without projectile speed (hitscan)', `${w.damage} per ${w.fireInterval} s`);
+  check(n >= 2 && a.hitsInFireTick === n && a.hitBeforeFire === n && a.projectiles === 0 && a.beams === 0,
+    'sniper: every shot hits the target in its FIRE tick (hit event before the FIRE), no projectile, no beam',
+    `shots ${n}, hits ${a.hitsInFireTick}, hit before FIRE ${a.hitBeforeFire}, projectiles ${a.projectiles}, LASER_ON ${a.beams}`);
+  const gap = n >= 2 ? a.fires[1] - a.fires[0] : -1;
+  check(Math.abs(gap - w.fireInterval * hz) <= 1, 'sniper: one shot per fireInterval while held',
+    `${gap} ticks between shots (fireInterval ${w.fireInterval} s = ${(w.fireInterval * hz).toFixed(1)} ticks)`);
+  check(a.heatJump === n && a.damage > 0 && a.damage <= n * w.damage + 1e-6, 'sniper: heat per shot, the whole damage of a shot lands at once',
+    `heat jumps ${a.heatJump}/${n}, damage dealt ${a.damage.toFixed(1)} (<= ${n} x ${w.damage})`);
+  check(a.rayTickOk === n && a.endOk === n, "sniper: the arm keeps the shot's ray end at the target (view trace, rayTick = firedTick)",
+    `rayTick ok ${a.rayTickOk}/${n}, end at the target ${a.endOk}/${n}`);
+  check(JSON.stringify(a.fires) === JSON.stringify(b.fires) && a.damage === b.damage && a.heat === b.heat,
+    'sniper: deterministic (same seed = same shots, damage, heat)');
+}
+
+/**
  * [C54] Magazine refill (balance.magazineRefill, user 2026-12-09): delaySeconds after the last shot the magazine gains
  * one step per interval (1 round; 10 % above 12 rounds), at half the full reload's speed, scaled by fireRateFactor; a
  * shot restarts the delay; an empty magazine reloads fully as before, with no refill during it; no magazine = no change.
@@ -696,6 +758,8 @@ function missileRun(lock, offYaw) {
     if (x.type === EV.LOCK_START && x.b === 0) ev.start++;
     else if (x.type === EV.LOCK_ACQUIRED && x.b === 0) ev.acquired++;
     else if (x.type === EV.HIT_MECH && x.a === 1 && x.d === 0) ev.hits++;
+    // [C147 r2] a hit the shield took whole is a hit too (SHIELD_HIT / ARM_SHIELD_HIT: b = the mech)
+    else if ((x.type === EV.SHIELD_HIT || x.type === EV.ARM_SHIELD_HIT) && x.b === 1 && x.d === 0) ev.hits++;
     else if (x.type === EV.MISSILE_HIT && x.d === 0) ev.missileHits++;
   };
   stepEvents(s, cmd, ARENA_SIM.hz / 2, count);    // settle the aim
@@ -821,12 +885,13 @@ function c4Checks() {
       const cmd = createCommand();
       cmd.aimYaw = 0; cmd.aimPitch = pitchTo(s, p, e);
       stepEvents(s, cmd, 2, () => {});
-      const r = { strikes: 0, meleeHits: 0, mechHits: 0, dmg: 0 };
+      const r = { strikes: 0, meleeHits: 0, mechHits: 0, shieldHits: 0, dmg: 0 };
       const count = (x) => {
         if (x.type === EV.FIRE && x.b === 0 && x.a === 0) r.strikes++;
         else if (x.type === EV.MELEE_HIT && x.b === 0) r.meleeHits++;
         else if (x.type === EV.HIT_MECH && x.a === 1 && x.d === 0) { r.mechHits++; r.dmg += x.c; }
-        else if (x.type === EV.SHIELD_HIT && x.b === 1 && x.d === 0) r.dmg += x.c;
+        // [C147 r2] the reactor shield takes a 95 blow whole (absorb 1): a hit into the shield only is a hit too
+        else if (x.type === EV.SHIELD_HIT && x.b === 1 && x.d === 0) { r.shieldHits++; r.dmg += x.c; }
       };
       cmd.fireLeft = true;
       stepEvents(s, cmd, ARENA_SIM.hz / 2, count);   // held: still one strike
@@ -836,10 +901,10 @@ function c4Checks() {
     };
     const near = meleeRun(8);
     const far = meleeRun(30);
-    check(near.strikes === 1 && near.meleeHits === 1 && near.mechHits === 1 && near.dmg > 90,
+    check(near.strikes === 1 && near.meleeHits === 1 && near.mechHits <= 1 && near.mechHits + near.shieldHits >= 1 && near.dmg > 90,
       'melee: one strike per press hits a mech in reach (high damage), no second strike inside the delay',
       `strikes ${near.strikes}, hits ${near.meleeHits}, damage ${near.dmg.toFixed(1)}`);
-    check(far.strikes === 1 && far.meleeHits === 0 && far.mechHits === 0, 'melee: a mech out of reach is not hit',
+    check(far.strikes === 1 && far.meleeHits === 0 && far.mechHits === 0 && far.shieldHits === 0, 'melee: a mech out of reach is not hit',
       `strikes ${far.strikes}, hits ${far.meleeHits}`);
   }
 
@@ -977,6 +1042,9 @@ function runTeam(seed, n, ticks = TEAM_TICKS) {
         t.hits++;
         taken[ev.a] += ev.c;
         if (ev.d >= 0 && mechs[ev.d].team === mechs[ev.a].team) t.friendly++;
+      } else if (ev.type === EV.SHIELD_HIT || ev.type === EV.ARM_SHIELD_HIT) {
+        // [C147 r3] a hit a shield took counts in stats.damageTaken since C147 round 2 (b = mech, c = absorbed)
+        taken[ev.b] += ev.c;
       }
     }
     for (let m = 0; m < mechs.length; m++) {
@@ -2212,6 +2280,9 @@ const FF_WAVE_TARGET = Object.freeze({ 1: [6, 9], 2: [6, 9], 4: [8, 12] });   //
 // wave-10 boss fight (first hit to death) with 1 and 2 defenders; C75 v2, user 2026-12-11: "boss 45–110 s je ok" (the
 // longer way keeps the boss alive longer; the boss data stay as they are)
 const FF_BOSS_SECONDS = Object.freeze([45, 110]);
+// [C147 round 3, coordinator decision 2026-12-17] 1 defender: 45-125 s. Since C147 the shields take the whole covered
+// hit (absorb 1), so one bot lasts longer and fights longer; tyrant_warden hp 1300 stays (lower would drop 2 bots < 45 s)
+const FF_BOSS_SECONDS_BY = Object.freeze({ 1: Object.freeze([45, 125]), 2: FF_BOSS_SECONDS });
 const FF_BOSS_SEEDS = Object.freeze(['', '-b', '-c']);   // C48: seed suffixes of the boss runs (median; '' = the C36 seed)
 const FF_TRACE_MAX = 2000;                     // traceFlowVia: half-metre steps
 
@@ -2393,7 +2464,7 @@ function forefieldChecks() {
       fights.push(dead >= 0 && firstHit >= 0 ? (dead - firstHit) / sb.hz : Infinity);   // not killed: counts as endless
     }
     const fight = [...fights].sort((a, b) => a - b)[Math.floor(fights.length / 2)];
-    const [bLo, bHi] = FF_BOSS_SECONDS;
+    const [bLo, bHi] = FF_BOSS_SECONDS_BY[n] ?? FF_BOSS_SECONDS;   // [C147 r3]
     const each = fights.map((f) => (Number.isFinite(f) ? `${f.toFixed(0)}` : `> ${(FF_BOSS_TICKS / ARENA_SIM.hz).toFixed(0)}`)).join(' / ');
     check(fight >= bLo && fight <= bHi, `C36 balance: ${n} bot(s) kill the wave-10 boss on Předpolí in ${bLo}-${bHi} s (median of ${fights.length} seeds)`,
       `median ${Number.isFinite(fight) ? fight.toFixed(0) : 'not killed'} s (seeds ${each} s), boss HP ${hp.toFixed(0)}`);
@@ -4560,6 +4631,7 @@ async function main() {
   aimAssistBreakChecks();   // block C23
   difficultyPartsChecks();
   armRaiseChecks();
+  sniperShotChecks();   // [C149]
   magazineRefillChecks();   // block C54
   defenseChecks();   // block C24
   forefieldChecks();   // block C36
@@ -4575,6 +4647,7 @@ async function main() {
   await hunterAttackChecks({ check, log, balance: data.balance, rules });   // block C107
   await islandChecks();   // block C106
   await shieldChecks({ check, log, balance: data.balance, rules, duel: data.duel });   // block C108
+  await shieldFirstChecks({ check, log, balance: data.balance, rules, duel: data.duel });   // block C147
   await hunterPinChecks({ check, log, balance: data.balance, rules });   // block C109
   await hunterBotChecks({ check, log, balance: data.balance, rules });   // block C110
   await hunterSignatureChecks({ check, log, balance: data.balance, rules });   // block C112

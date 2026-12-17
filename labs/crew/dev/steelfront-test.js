@@ -31,6 +31,7 @@ import { jungleChecks } from './steelfront-test-jungle.js';   // [C125] jungle c
 import { botChecks, botPace } from './steelfront-test-bots.js';   // [C130] the full bots
 import { c141Checks } from './steelfront-test-c141.js';   // [C141] tower hold, stall, lane offset, push, jungle roles, gang
 import { growthChecks } from './steelfront-test-growth.js';   // [C145] growth of the parts, giant arm shields, shield + T1 start
+import { assistChecks } from './steelfront-test-assist.js';   // [C148] assist money at any distance, far shots at the jungle
 import { isShieldPart } from '../src/sim/steelfrontShop.js';   // [C145] shield arms (tierPriceChecks)
 
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
@@ -1453,6 +1454,13 @@ async function main() {
     log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
     return;
   }
+  // [C148] ?only=assist: assist money and the jungle's answer to far shots
+  if (only === 'assist') {
+    await assistChecks(jungleApi);
+    await forbiddenScan(['../src/sim/steelfrontAssist.js', '../src/sim/steelfront.js', '../src/sim/monsters.js', '../src/sim/damage.js']);
+    log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
+    return;
+  }
   if (only === 'bots' || only === 'botunits') {
     await botChecks(jungleApi);
     await c141Checks(jungleApi);   // [C141]
@@ -1496,12 +1504,13 @@ async function main() {
   shopNetChecks();
   await growthChecks({ ...jungleApi, shopSim, freeSpot });   // [C145]
   await jungleChecks(jungleApi);   // [C125]
+  await assistChecks(jungleApi);   // [C148]
   await botChecks(jungleApi);      // [C130]
   await c141Checks(jungleApi);     // [C141]
   botMatchCheck();
   await forbiddenScan(['../src/sim/steelfront.js', '../src/sim/steelfrontWorld.js', '../src/sim/vehicles.js', '../src/sim/steelfrontShop.js',
     '../src/sim/steelfrontJungle.js', '../src/sim/obstacleGrid.js', '../src/sim/mech.js', '../src/sim/steelfrontGrowth.js', '../src/sim/damage.js',
-    '../src/sim/abilities.js', ...BOT_FILES]);   // [C140] + grid, mech; [C145] growth, damage, abilities
+    '../src/sim/abilities.js', '../src/sim/steelfrontAssist.js', ...BOT_FILES]);   // [C140] + grid, mech; [C145] growth, damage, abilities; [C148]
   log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
 }
 

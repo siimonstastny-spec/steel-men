@@ -42,6 +42,7 @@ import { damageStructure, structureOfObstacle, structureInWay, TARGET_STRUCTURE 
 import { collideBarriers, clampToIsland, clampToRadius, insideWater, inDeepWater, deepRadiusAt, islandRayLimit }
   from './barriers.js';   // block C75, [C107], [C112], [C134] the irregular deep edge
 import { SIG, SIG_BODY_LAST, SIG_END, HUNT_HOOK_HEAD2, sigActive, sigHidden, sigBody } from './monsterSig.js';   // [C112 round 3]
+import { noteMonsterHit } from './steelfrontAssist.js';   // [C148] Steelfront jungle assists (leaf module)
 import { RSIG, WHIFF, huntAtk, anySigEnabled, clearMechStatus } from './monsterSig.js';                   // [C113]
 import { createRangedFx, resetRangedFx, rangedStrike, stepBeam, endBeam, stepRangedFx, rangedProjectileHit } from './monsterRanged.js';   // [C113] functions only: nothing runs at load
 import { HUNT_ATTACK, SIG_KIND } from './defenseWorld.js';                                           // [C107], [C112]
@@ -558,6 +559,9 @@ function thinkHunt(sim, m, t) {
 // there. Back at its spot with no target it is reset to full HP as well (a fight that ended without the leash) - [C125
 // review] only after sim.jungle.calmTicks without a hit; a mech that hit it within that time and stands within
 // leashRadius of the camp is taken / kept as its target at any distance (campHitter).
+// [C148] A mech that hit it (or a camp mate of it) within calmTicks is taken / kept WHEREVER that mech stands (a sniper
+// far outside the camp is chased: campHitter, campHitBy), and the camp mates without a target take it too (campAlert);
+// the own leash (leashRadius from its spot) still sends it home, healed.
 
 /** [C125] Target choice of a camp monster (every thinkSeconds; Defense and Hunter types alike) */
 function thinkCamp(sim, m, t) {
@@ -578,7 +582,7 @@ function thinkCamp(sim, m, t) {
   if (m.target >= 0) {
     const o = mechs[m.target];
     const dx = o.x - m.x, dz = o.z - m.z;
-    // [C125 review] a mech that hit it within calmSeconds (and stands within leashRadius of the camp) is kept at any range
+    // [C125 review, C148] a mech that hit it (or a camp mate) within calmSeconds is kept at any range (campHitter)
     if (!o.alive || inHangar(arena, o.x, o.z) || (dx * dx + dz * dz > e.lose * e.lose && !campHitter(sim, m, e, m.target))) {
       m.target = TARGET_CORE;
     }
@@ -620,15 +624,53 @@ function thinkCamp(sim, m, t) {
 }
 
 /**
- * [C125 review] Mech i hit camp monster m within sim.jungle.calmTicks, is alive, outside the bunkers and within leashRadius
- * of the camp e: m takes / keeps it at any distance (thinkCamp, damageMonster)
+ * [C125 review, C148] Mech i hit camp monster m (or a living camp mate of it, camp e) within sim.jungle.calmTicks, is alive
+ * and outside the bunkers - wherever it stands: m takes / keeps it at any distance (thinkCamp; damageMonster only while m
+ * has no living target within aggroLose)
  */
 function campHitter(sim, m, e, i) {
-  if (i < 0 || m.lastHitBy !== i || m.hitTick < 0 || sim.tick - m.hitTick >= sim.jungle.calmTicks) return false;
+  if (i < 0 || !(recentHitBy(sim, m, i) || campHitBy(sim, m, e, i))) return false;
   const o = sim.mechs[i];
-  if (!o.alive || inHangar(sim.world.arena, o.x, o.z)) return false;
-  const cx = o.x - e.x, cz = o.z - e.z;
-  return cx * cx + cz * cz <= e.leash * e.leash;
+  // [C148] user: 'když střílím na monstra v jungli z dálky, tak jen stojí a nic nedělají. měli by zaútočit na střelce' -
+  // the shooter is taken WHEREVER it stands (before: only within leashRadius of the camp); the monster's own leash
+  // (leashRadius from its spot -> homing, healed at home) still brings it back
+  return o.alive && !inHangar(sim.world.arena, o.x, o.z);
+}
+
+/** [C148] Mech i was the last to hit monster m, within sim.jungle.calmTicks */
+const recentHitBy = (sim, m, i) => m.lastHitBy === i && m.hitTick >= 0 && sim.tick - m.hitTick < sim.jungle.calmTicks;
+
+/** [C148] Mech i hit a living camp mate of m (camp e) within calmTicks: the whole camp keeps the shooter (campAlert) */
+function campHitBy(sim, m, e, i) {
+  const J = sim.jungle;
+  const list = sim.monsters.list;
+  for (let j = 0; j < e.count; j++) {
+    const g = e.first + j;
+    if (J.live[g] === 0) continue;
+    const q = list[J.slot[g]];
+    if (q !== m && q.id === J.mid[g] && q.alive && recentHitBy(sim, q, i)) return true;
+  }
+  return false;
+}
+
+/**
+ * [C148] A camp monster m took mech `owner` as its target after a hit: its living camp mates without a target (not walking
+ * home, not calmed) take that shooter too - the whole camp answers a shot from afar, as it does a mech walking in.
+ */
+function campAlert(sim, m, owner) {
+  const J = sim.jungle;
+  const e = J.camps[m.camp];
+  const list = sim.monsters.list;
+  const o = sim.mechs[owner];
+  for (let j = 0; j < e.count; j++) {
+    const g = e.first + j;
+    if (J.live[g] === 0) continue;
+    const q = list[J.slot[g]];
+    if (q === m || q.id !== J.mid[g] || !q.alive || q.target >= 0 || q.homing || q.calm > 0) continue;
+    const dx = o.x - q.x, dz = o.z - q.z;
+    takeTarget(q, owner, Math.sqrt(dx * dx + dz * dz)); q.direct = false; clearRing(q); q.thinkTimer = 0;
+    q.homeBest = -1; q.homeStuck = 0;
+  }
 }
 
 /** [C125] Chasing: a crumb where it stands once it is crumbStep from the newest crumb (none yet: from its spot) */
@@ -2762,7 +2804,8 @@ function stepPulled(sim) {
 
 /**
  * Damage to the monster in `slot` from a mech (owner = mech index, -1 = unknown) at the hit point (shots, beams, melee).
- * The shooter becomes its target (within aggroLose). Returns true when it died. A decided round keeps its score.
+ * The shooter becomes its target (within aggroLose; [C148] a jungle camp monster without a living target within
+ * aggroLose takes it at any range, its camp mates too). Returns true when it died. A decided round keeps its score.
  * flags = EV_FLAG bits added to its HIT_MONSTER (C61: WEAK; `amount` already includes the weak spot multiplier).
  * C74: structure = the turret that fired (owner -1): it draws a monster without a mech target (within aggroLose).
  */
@@ -2780,6 +2823,7 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0, s
   m.hp -= amount;
   m.hitTick = sim.tick;
   m.lastHitBy = owner;
+  if (m.camp >= 0 && owner >= 0) noteMonsterHit(sim, slot, owner);   // [C148] Steelfront jungle: assist money
   const shooter = owner >= 0 ? sim.mechs[owner] : null;
   if (shooter) shooter.stats.monsterDamage += applied;
   const hunt = sim.defense?.hunt;   // [C105] Monster Hunter: the wave's share of every mech (points after the wave); [C125] none in the jungle
@@ -2794,10 +2838,16 @@ export function damageMonster(sim, slot, amount, owner, hx, hy, hz, flags = 0, s
       const t = sim.world.defense.types[m.type];
       const dx = shooter.x - m.x, dz = shooter.z - m.z;
       const d2 = dx * dx + dz * dz;
-      // [C125 review] a camp monster takes its hitter at any range while that one stands within leashRadius of the camp
-      if (d2 <= t.aggroLose * t.aggroLose || (m.camp >= 0 && campHitter(sim, m, sim.jungle.camps[m.camp], owner))) {
+      // [C148] a camp monster takes a hitter from beyond aggroLose (any range, campHitter) only while it has no living target
+      // within aggroLose: a far sniper never pulls a boss off the mech it is fighting (nor out past its leash to heal it)
+      const lose2 = t.aggroLose * t.aggroLose;
+      const cur = m.target >= 0 ? sim.mechs[m.target] : null;
+      const cx = cur ? cur.x - m.x : 0, cz = cur ? cur.z - m.z : 0;
+      const busy = cur !== null && cur.alive && cx * cx + cz * cz <= lose2;
+      if (d2 <= lose2 || (m.camp >= 0 && !busy && campHitter(sim, m, sim.jungle.camps[m.camp], owner))) {
         takeTarget(m, owner, Math.sqrt(d2)); m.direct = false; clearRing(m); m.thinkTimer = 0;
         m.structure = -1;   // C74: the mech now (a wall in the way is taken again when it walks into it)
+        if (m.camp >= 0) campAlert(sim, m, owner);   // [C148] the whole camp answers the shot
       }
     } else if (structure >= 0 && m.structure < 0 && m.target < 0 && m.calm <= 0 && sim.structures) {   // C74: turret aggro
       const s = sim.structures.list[structure];

@@ -293,7 +293,8 @@ function formatChecks() {
   check(rewardReasonKey(MONEY_REASON.KILL, KILL.MECH + 1) === 'sf.hud.why.mech' && rewardReasonKey(MONEY_REASON.NEARBY, KILL.UNIT + 1) === 'sf.hud.why.nearby'
     && rewardReasonKey(MONEY_REASON.TEAM, KILL.TOWER + 1) === 'sf.hud.why.tower' && rewardReasonKey(MONEY_REASON.LAST_HIT, KILL.GENERATOR + 1) === 'sf.hud.why.generator'
     && rewardReasonKey(MONEY_REASON.KILL, KILL.UNIT + 1) === 'sf.hud.why.unit' && rewardReasonKey(MONEY_REASON.KILL, KILL.MONSTER + 1) === 'sf.hud.why.camp'
-    && rewardReasonKey(MONEY_REASON.TEAM, KILL.BOSS + 1) === 'sf.hud.why.boss' && rewardReasonKey(MONEY_REASON.KILL, 0) === null,
+    && rewardReasonKey(MONEY_REASON.TEAM, KILL.BOSS + 1) === 'sf.hud.why.boss' && rewardReasonKey(MONEY_REASON.KILL, 0) === null
+    && rewardReasonKey(MONEY_REASON.ASSIST, KILL.MECH + 1) === 'sf.hud.why.assist',   // [C148]
   'reward reasons: kill / near / tower / generator / tank / camp / boss, unknown = none');
   check(clockText(75) === '1:15' && clockText(0.2) === '0:01' && clockText(600) === '10:00', 'boss clock m:ss (whole seconds up)',
     `${clockText(75)} ${clockText(0.2)} ${clockText(600)}`);

@@ -26,9 +26,10 @@
 import * as THREE from 'three';
 import { approach, clamp, clampAngleAround, lerp, lerpAngle, angleDiff, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { eyePosition, twistLimit, lieOf } from '../sim/mech.js';   // [C109] twistLimit / lieOf: knocked down
-import { torsoToWorld, aimSway } from '../sim/aim.js';   // [C113] aimSway: a roar's sway of the view
+import { torsoToWorld, aimSway, aimPoint, createAim } from '../sim/aim.js';   // [C113] aimSway: a roar's sway of the view; [C149] aimPoint: own sniper trace on a client
 import { EV, EV_FLAG, SURFACE } from '../sim/events.js';   // [C68] SURFACE: barrier flashes
 import { AUX_KIND } from '../sim/auxWeapons.js';   // [C85] slot weapon events
+import { isShotRay } from '../sim/shotRay.js';   // [C149] sniper shot: its trace on FIRE
 import { TEAM } from '../sim/world.js';
 import { castSegment, createHit } from '../sim/raycast.js';
 import { Rng } from '../sim/Rng.js';
@@ -100,6 +101,7 @@ const NO_MECH = Object.freeze({ cloaked: false, revealed: false, team: -1 });   
 const _lp = { x: 0, y: 0, scale: 1 };   // [C64] a mapped marker point
 const _eye = { x: 0, y: 0, z: 0 };
 const _sway = { yaw: 0, pitch: 0 };   // [C113] aimSway scratch
+const _rayAim = createAim();   // [C149 round 2] the own predicted sniper shot's trace end on a network client
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
@@ -271,6 +273,8 @@ export class ArenaView {
     this.ownFxPend = new Uint8Array(this.arms.arms.length);
     this.ownFxArm = new Int8Array(this.arms.arms.length);
     this.ownFxSim = new Float32Array(this.arms.arms.length * 3);   // sim muzzle (a flame cone's start out of view)
+    // [C149] the last body hit with a shooter since the previous FIRE (network client: a sniper shot's trace ends there)
+    this.rayHit = { on: false, shooter: -1, x: 0, y: 0, z: 0 };
     this.prevYaw = NaN;
 
     // enemy markers for the HUD, one per mech (index = mech index): on screen + in line of sight, CSS px
@@ -681,6 +685,7 @@ export class ArenaView {
     this.losTimer = 0;
     this.markerLos.fill(0);
     this.ownFxPend.fill(0);    // [C88 QA]
+    if (this.rayHit) this.rayHit.on = false;   // [C149 round 2] (the constructor calls reset() before rayHit exists)
     this.tagLos.fill(0);       // [C82]
     this.tagLosTimer = 0;
     for (const mk of this.markers) { mk.on = false; mk.tag = false; }
@@ -870,11 +875,47 @@ export class ArenaView {
     this.console.setLevel(level);
   }
 
+  /**
+   * [C149] Trace of a hitscan shot (src/sim/shotRay.js: the sniper arms), the slot ray's short line (EffectsView.auxRay,
+   * its life / cap = the graphics setting of the slot rays): from the FIRE muzzle to the shot's end. Host / solo: the sim
+   * arm holds the end of this very shot (weapons.js fireShotRay: beamX..Z, rayTick = firedTick). Network client (the arm
+   * fields are not on the wire): the shot's hit events come just before its FIRE (fireShotRay runs before mech.js pushes
+   * FIRE), so the last HIT_* of the same shooter since the previous FIRE is its end; a miss there has no trace (flash only).
+   * [C149 round 2] The record lives only within one frame's batch of events (render() and reset() clear it). The own FIRE on
+   * a client is the prediction's (NetMirror): its hits come later from the host (whose FIRE is dropped), so it never takes
+   * the record; its trace ends at the local aim point (aim.js aimPoint on the predicted own mech; it writes only the sim's
+   * scratch hit and this view's scratch aim, never the state).
+   */
+  #shotRayEvent(e) {
+    const r = this.rayHit;
+    switch (e.type) {
+      case EV.HIT_MECH: case EV.HIT_MONSTER: case EV.HIT_TARGET: case EV.VEHICLE_HIT: case EV.SF_HIT:
+        if (e.f & EV_FLAG.BEAM) return;   // a laser beam's tick, not a shot
+        r.on = true; r.shooter = e.d; r.x = e.x; r.y = e.y; r.z = e.z;
+        return;
+      case EV.FIRE: break;
+      default: return;
+    }
+    const own = e.b === this.sim.playerIndex;
+    const near = r.on && r.shooter === e.b && !own;
+    r.on = false;
+    const m = this.sim.mechs[e.b];
+    const arm = m?.arms[e.a];
+    if (!arm || !isShotRay(arm.weapon)) return;
+    let ex, ey, ez;
+    if (arm.rayTick >= 0 && arm.rayTick === arm.firedTick) { ex = arm.beamX; ey = arm.beamY; ez = arm.beamZ; }
+    else if (near) { ex = r.x; ey = r.y; ez = r.z; }
+    else if (own) { aimPoint(this.sim, m, _rayAim); ex = _rayAim.x; ey = _rayAim.y; ez = _rayAim.z; }
+    else return;
+    this.effects.auxRay(e.x, e.y, e.z, ex, ey, ez, m.team === this.sim.player.team);
+  }
+
   /** One simulation event (called after each tick for every event of the tick) */
   onEvent(e) {
     const fx = this.cfg.fx;
     const me = this.sim.playerIndex;
     const wfx = this.effects.weaponFx;   // [C88] GLB weapon effects (false from every call = today's look)
+    this.#shotRayEvent(e);   // [C149] a sniper shot's trace (before the cases: FIRE of another mech breaks early)
     switch (e.type) {
       case EV.FIRE: {
         if (e.b !== me) {   // other mech's muzzle: [C88] GLB flash at once (user 2026-12-12), fewer sparks beside it
@@ -1525,6 +1566,8 @@ export class ArenaView {
       this.console.setMissiles(missileReadout(this.sim.player, this.missiles).ready);
     }
     this.console.update(dt, levers);
+    // [C149 round 2] a shot's hits and its FIRE always come in one batch of events (one frame): nothing older may end a trace
+    this.rayHit.on = false;
     this.draw();
   }
 

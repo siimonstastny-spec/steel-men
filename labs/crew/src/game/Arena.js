@@ -444,6 +444,11 @@ export async function mountArena({
         mechNames[i] = netSetup?.names?.[i] || netSetup?.pilots?.[i]?.name || tr('net.lobby.player', { n: net.start.mechs[i]?.slot ?? i + 1 });
         continue;
       }
+      // offline: the player = the active pilot's name (fallback "Pilot 1"), never "Bot 0" (user 2026-12-17, Steelfront end stats)
+      if (!isNet && i === sim.playerIndex) {
+        mechNames[i] = getActivePilot()?.name || tr('pilot.defaultName', { n: 1 });
+        continue;
+      }
       mechNames[i] = (isNet && netSetup?.names?.[i]) || (calls[i] ? tr('bot.nameFormat', { name: calls[i] }) : tr('arena.spectate.bot', { n: i }));
     }
   }

@@ -13,8 +13,9 @@
 //   regen       after `delay` s without a hit and without an own shot heals hpPerSecond into the living part with the
 //               lowest HP share (never a broken / lost arm; not during the C60 service)
 //   damageBonus x damage of the mech's own melee (or ranged) weapons
-// Order of a hit on a mech (data/balance.json damage, docs/notes/c83-part-abilities.md): evasion -> deflect -> reactor
-// shield (C4) -> personal part shield -> area shields -> arm shield (C8) -> guard -> part HP.
+// Order of a hit on a mech (data/balance.json damage, docs/notes/c83-part-abilities.md): evasion -> deflect -> arm shield
+// (C8, covered hits; [C147 round 2] before the reactor) -> reactor shield (C4) -> personal part shield -> area shields ->
+// guard -> part HP.
 // Deterministic (sim.rng only, rolls only for mechs that have the ability), allocation-free per tick.
 
 import { EV } from './events.js';

@@ -3,7 +3,8 @@
 // leaves the muzzle. A type is { fire(sim, mech, arm, mx, my, mz, ax, ay, az) } (one shot from the muzzle m* towards
 // the aim point a*) and optionally step(sim, mech, arm, trigger, dt) -> true = the type handled this tick itself
 // (the common cooldown / fire loop is skipped for that arm).
-//   projectile / rapid - ballistic shots with spread (cannon, autocannon)
+//   projectile / rapid - ballistic shots with spread (cannon, autocannon); [C149] without projectileSpeed a hitscan
+//                        shot (sniper: one instant ray per shot, isShotRay / fireShotRay)
 //   missile            - lock-on missile (block C4): homes on the mech's locked target (lock.js), else flies straight
 //   melee              - fist / blade (C4): one strike per press within reach in front of the torso
 //   laser              - beam (C4): instant ray every tick while held, damage per second, heat per second
@@ -23,7 +24,10 @@ import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { pilotOf } from './pilot.js';   // block C16: pilot damage multiplier (never written into the shared weapon)
 // block C83: every shot / blow / beam tick carries the weapon's damage kind (weapon.damageKind -> projectile.dmgKind /
 // applyHit); damageBonus parts of the mech (e.g. melee x1.25) multiply its damage like the pilot (x 1 = untouched)
-import { attackFactor } from './abilities.js';
+import { attackFactor, avoidHit, reflectBeam, AVOID, AVOID_SRC } from './abilities.js';   // [C149] + the shot ray's avoid
+import { WEAPON_KIND } from './world.js';   // [C149] a deflected shot ray goes back as a beam (as auxWeapons.js fireRay)
+import { isShotRay } from './shotRay.js';   // [C149] projectile / rapid without projectile speed = hitscan shot
+export { isShotRay };
 import { hiddenFrom } from './activeAbilities.js';   // [C86] melee assist ignores a cloaked enemy
 // [C121] melee hit type per attack variant (RTS AN1-HT): secondary hits of a sweep / slam
 import { SURFACE } from './events.js';
@@ -47,8 +51,9 @@ export const HIT_TYPE = Object.freeze({ single: 0, sweep: 1, sweepWide: 2, sweep
  */
 export const energyDamageFactor = (mech, pilot) => (pilot.fireRate === 1 ? mech.fireRateFactor : mech.fireRateFactor / pilot.fireRate);
 
-/** Projectile weapons (cannon, autocannon): a ballistic shot with the weapon's spread */
+/** Projectile weapons (cannon, autocannon): a ballistic shot with the weapon's spread; [C149] no speed = a hitscan shot */
 function fireProjectile(sim, mech, arm, mx, my, mz, ax, ay, az) {
+  if (isShotRay(arm.weapon)) { fireShotRay(sim, mech, arm, mx, my, mz, ax, ay, az); return; }
   const p = sim.fireProjectile(mx, my, mz, ax - mx, ay - my, az - mz, arm.weapon, mech.team, mech.index);
   if (p) {
     p.damage *= pilotOf(mech).damage;   // C16: the projectile's own damage, the weapon record stays shared
@@ -92,6 +97,52 @@ const BODY_ID_STRIDE = 1024;   // laser: id of the body under the beam = surface
 const aim = createAim();
 const muzzle = { x: 0, y: 0, z: 0 };
 const strike = { owner: -1, damage: 0, sx: 0, sz: 0 };
+
+/**
+ * [C149] Hitscan shot (isShotRay: the sniper): one instant ray from the muzzle towards the aim point (+ the weapon's spread,
+ * sim.rng as a projectile) up to w.range; the first body takes the whole shot (damage x pilot x damageBonus, as a
+ * projectile: weapons energy acts through the cadence). Like a slot ray (auxWeapons.js fireRay) a mech under it rolls
+ * evasion and a deflector with `beams` (AVOID_SRC.BEAM: a deflected shot goes back into the shooter); Monster Hunter swarm
+ * flyers on it take it like a laser tick (laserFlyers: nothing behind them). The ray's start / end go to the arm's
+ * beamSX..beamZ (beamOn stays false: no beam on the wire, no laser hum) and arm.rayTick = this tick, for the view's trace
+ * (ArenaView, EV.FIRE). Deterministic, no allocation.
+ */
+function fireShotRay(sim, mech, arm, mx, my, mz, ax, ay, az) {
+  const w = arm.weapon;
+  let dx = ax - mx, dy = ay - my, dz = az - mz;
+  if (w.spread > 0) {   // as sim.fireProjectile: yaw / pitch rolls
+    const yaw = Math.atan2(-dx, -dz) + sim.spreadRoll() * w.spread;
+    const pitch = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)) + sim.spreadRoll() * w.spread;
+    const cp = Math.cos(pitch);
+    dx = -Math.sin(yaw) * cp; dy = Math.sin(pitch); dz = -Math.cos(yaw) * cp;
+  } else {
+    const l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    dx /= l; dy /= l; dz /= l;
+  }
+  let ex = mx + dx * w.range, ey = my + dy * w.range, ez = mz + dz * w.range;
+  let damage = w.damage * pilotOf(mech).damage;   // C16
+  const bonus = attackFactor(mech, w);   // C83
+  if (bonus !== 1) damage *= bonus;
+  const hit = sim.scratchHit;
+  const struck = castSegment(sim, mx, my, mz, ex, ey, ez, mech.team, hit);
+  if (struck) { ex = hit.x; ey = hit.y; ez = hit.z; }
+  const fx = sim.monsters ? sim.monsters.fx : null;   // [C113 round 2] as stepLaser: Defense / off path never enter
+  const flyer = fx && fx.flyerCount > 0 && sim.world.defense && sim.world.defense.sigOn
+    && laserFlyers(sim, mx, my, mz, ex, ey, ez, mech.team, mech.index, damage);
+  if (struck && !flyer) {
+    let land = true;
+    if (hit.surface === SURFACE.MECH) {
+      const target = sim.mechs[hit.index];
+      const av = avoidHit(sim, target, mech.index, AVOID_SRC.BEAM, null, hit.x, hit.y, hit.z, mech.x, mech.z);
+      if (av === AVOID.DEFLECTED) reflectBeam(sim, target, mech.index, damage, w.damageKind, WEAPON_KIND.laser, hit.x, hit.y, hit.z);
+      land = av === AVOID.HIT;
+    }
+    if (land) sim.applyHit(mech.index, damage, mech.x, mech.z, hit, true, true, false, w.damageKind, true);
+  }
+  arm.beamSX = mx; arm.beamSY = my; arm.beamSZ = mz;
+  arm.beamX = ex; arm.beamY = ey; arm.beamZ = ez;
+  arm.rayTick = sim.tick;
+}
 
 /** Trigger pulled on an overheated mech: DRY_FIRE once per pull (own-step weapons) */
 function overheatDry(sim, mech, arm, trigger) {

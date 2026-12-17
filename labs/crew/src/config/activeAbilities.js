@@ -70,6 +70,12 @@ export const SHIELD_FX = {
   domePulseStrength: 2.2,
   armSparks: 3,                 // sparks of an arm shield hit (another mech); own: x ownArmSparkShare
   ownArmSparkShare: 0.5,
+  // [C147 round 4] user 2026-12-17: 'u země a marsu akorát nic nesvítí, ale ubývá hp tomu štítu ... stejná mechanika jen bez
+  // efektu'. A PHYSICAL shield arm = the RTS shield-bash arm (data/loadout.json bash.shieldArm: its only RTS weapon is
+  // melee + a guard / shield ability -> mount.shieldBash; today the RTS set Shield, physical armour 70 vs energy 20). Its
+  // hits draw no ARM bubble and no cockpit edge flash (only the metal sparks above and the HUD bar); the energy shield
+  // arms (no RTS weapon: ShieldEnergy, ShieldLaser, DeflectorPhoton) glow. true = physical ones glow too (pre-C147 r4).
+  armBashGlow: false,
   // [C144 round 2] screen overlay of the own cockpit (src/view/CockpitShieldOverlay.js, its own pass after the world, not
   // in the rear view). Distances in "edge units": 0 = screen centre, 1 = the middle of a screen side (x by the aspect).
   overlay: {
@@ -90,6 +96,9 @@ export const SHIELD_FX = {
     edgeSharpness: 5,           // power of the cosine towards the hit's side (higher = narrower)
     edgeSameDot: 0.9,           // [C144 round 3] a hit within ~25 deg of a lit flash's direction refreshes that slot
     edgeMinShare: 0.15,         // a hit point in front within NDC 1 - this counts as seen (its ripple shows): no flash
+    // [C147] user: 'nevidím z kokpitu, že by laser shield svítil při zásahu' - an own ARM shield hit lights the edge
+    // towards the hit even when its point is in view (x this; outside the view the full flash as above)
+    armSeenShare: 0.75,
   },
   byDensity: {
     full: { detail: 3, grid: 1, domes: true, maxDistance: 320, veilShimmer: 1 },

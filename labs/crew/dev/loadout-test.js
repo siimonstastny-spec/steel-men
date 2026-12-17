@@ -71,12 +71,30 @@ async function main() {
   check(all.every((p) => Number.isFinite(p.hp) && p.hp > 0 && Number.isFinite(p.price) && p.price > 0 && p.mass > 0), 'every part has HP, mass and a price');
   check(catalog.bySection.legs.every((p) => p.capacity > 0), 'every legs part has a load capacity');
   const weaponArms = catalog.bySection.arm.filter((p) => p.weapon);
-  check(weaponArms.every((p) => WEAPON_TYPES.includes(p.weapon.type) && catalog.weapons[p.weapon.id]), 'every arm weapon maps to one of the 5 Crew types');
+  check(weaponArms.every((p) => WEAPON_TYPES.includes(p.weapon.type) && catalog.weapons[p.weapon.id]), `every arm weapon maps to one of the ${WEAPON_TYPES.length} Crew types`);
   check(weaponArms.every((p) => Object.values(catalog.weapons[p.weapon.id]).every((v) => typeof v !== 'number' || Number.isFinite(v))), 'derived weapons hold finite numbers');
   const typeOf = (id) => getPart(catalog, id)?.weapon?.type ?? null;
   check(typeOf('GunMini.arm') === 'autocannon' && typeOf('CannonTank.arm') === 'cannon' && typeOf('RocketVolley.arm') === 'missiles'
-    && typeOf('Hammer.arm') === 'fist' && typeOf('SniperLaser.arm') === 'laser' && typeOf('CannonPlasma.arm') === 'cannon',
-    'weapon mapping: gattling = autocannon, tank cannon / plasma = cannon, rockets = missiles, hammer = fist, sniper = laser');
+    && typeOf('Hammer.arm') === 'fist' && typeOf('SniperLaser.arm') === 'sniper' && typeOf('CannonPlasma.arm') === 'cannon',
+    'weapon mapping: gattling = autocannon, tank cannon / plasma = cannon, rockets = missiles, hammer = fist, sniper laser = sniper');
+  // [C149] the sniper rule (weaponMapping: ranged, RTS range >= minRange, one shot): both RTS snipers are hitscan sniper
+  // shots, the other energy arms keep their type (RifleArc a laser beam, RepeaterLaser an autocannon); a sniper's derived
+  // range stays >= Steelfront weaponRanges.long.projectile (its 120 m sniper cap, not the cannon's 100)
+  {
+    const sw = (id) => catalog.weapons[getPart(catalog, id)?.weapon?.id] ?? null;
+    const snipers = ['SniperLaser.arm', 'SniperPlasma.arm'];
+    check(snipers.every((id) => typeOf(id) === 'sniper' && sw(id)?.type === 'projectile' && !(sw(id)?.projectileSpeed > 0) && sw(id)?.damageKind === 'energy')
+      && typeOf('RifleArc.arm') === 'laser' && typeOf('RepeaterLaser.arm') === 'autocannon' && typeOf('RocketHeavy.arm') === 'missiles',
+      'C149 sniper mapping: SniperLaser / SniperPlasma = sniper (hitscan, energy), RifleArc laser, RepeaterLaser autocannon, RocketHeavy missiles',
+      snipers.map((id) => `${id} ${typeOf(id)} ${sw(id)?.damage} / ${sw(id)?.fireInterval} s`).join(', '));
+    const steelfront = await fetchJson('data/steelfront.json');
+    const longFrom = steelfront?.weaponRanges?.long?.projectile;
+    check(Number.isFinite(longFrom), 'C149: data/steelfront.json weaponRanges.long.projectile present');
+    if (Number.isFinite(longFrom)) {
+      check(snipers.every((id) => sw(id)?.range >= longFrom), `C149 sniper range >= Steelfront long.projectile ${longFrom} (120 m cap)`,
+        snipers.map((id) => `${id} ${sw(id)?.range}`).join(', '));
+    }
+  }
   check(getPart(catalog, 'Shield.arm') && getPart(catalog, 'Shield.arm').weapon === null, 'a shield arm has no weapon (empty mount / bash)');
   check(partsFor(catalog, 'earth', 'arm').every((p) => availableTo(p, 'earth')) && !partsFor(catalog, 'earth', 'arm').some((p) => p.set === 'GunMini')
     && partsFor(catalog, 'mars', 'arm').some((p) => p.set === 'GunMini'), 'faction exclusive parts: GunMini is Mars only');

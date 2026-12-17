@@ -31,6 +31,9 @@
 //   within nearbyRadius mechNearby (a kill by a tower: every living mech of the other team in the radius mechNearby);
 //   a tower / generator pays EVERY mech of the attacking team towerTeam / generatorTeam + the mech of the last hit
 //   towerLastHit / generatorLastHit. Events MONEY per payment (HUD "+N").
+//   [C148] assists (user: snipers paid too): a mech of the paid team that damaged a killed mech / wave tank / camp monster
+//   within money.assistSeconds and is not the killer gets max(nearby, kill x assistShare) at ANY distance (MONEY_REASON
+//   .ASSIST) instead of the nearby money (one payment per mech and kill); who hit whom: steelfrontAssist.js.
 // Deterministic (no rng at all), no allocation per tick.
 //
 // sim.steelfront = {
@@ -54,6 +57,7 @@ import { groundAt } from './barriers.js';
 import { SF_KIND, SF_TEAMS } from './steelfrontWorld.js';
 import { repairShop, hashShop } from './steelfrontShop.js';   // [C126] assembly: repair in the zones, its hash part
 import { resetGrowth, stepGrowth, hashGrowth } from './steelfrontGrowth.js';   // [C145] growth of the parts, arm shields
+import { BODY, assistBodyOf, markAssisters, clearBody, resetAssist, hashAssist } from './steelfrontAssist.js';   // [C148]
 
 export { SF_KIND };
 
@@ -65,6 +69,7 @@ export const MONEY_REASON = Object.freeze({
   NEARBY: 2,        // near a kill of the team
   TEAM: 3,          // the team destroyed a tower / generator
   LAST_HIT: 4,      // bonus of the last hit on a tower / generator
+  ASSIST: 5,        // [C148] damaged the victim within money.assistSeconds (any distance), not the killer
 });
 /** MechBrain target reference of a structure: SF_REF + structure index (above VEHICLE_REF = 1 << 24) */
 export const SF_REF = 1 << 25;
@@ -192,6 +197,7 @@ export function resetSteelfront(sim) {
   S.exposed.fill(0);
   S.money.fill(S.world.money.start);
   resetGrowth(sim);   // [C145] every mech x1, shield timers 0 (no-op before createShop set the rules up)
+  resetAssist(sim);   // [C148] nobody hit anybody; [C148 r2] the store is created here (never in a tick)
   for (let k = 0; k < SF_STAT_KEYS.length; k++) S.stats[SF_STAT_KEYS[k]].fill(0);   // [C127]
 }
 
@@ -313,7 +319,8 @@ function pay(sim, i, amount, reason, ref, x, z, kind) {
  * jungle camp's difficulty (MONSTER), the bossTeam / bossLastHit of its tier (BOSS; required there).
  * Death never costs money.
  */
-export function awardKill(sim, kind, victimTeam, killer, x, z, ref = NONE, ownAmount = NONE, nearAmount = NONE) {
+export function awardKill(sim, kind, victimTeam, killer, x, z, ref = NONE, ownAmount = NONE, nearAmount = NONE,
+  assistSlot = NONE) {
   const S = sim.steelfront;
   if (!S || sim.winnerTeam >= 0) return;
   const M = S.world.money;
@@ -331,7 +338,11 @@ export function awardKill(sim, kind, victimTeam, killer, x, z, ref = NONE, ownAm
   const own = ownAmount >= 0 ? ownAmount : kind === KILL.MECH ? M.mechKill : kind === KILL.UNIT ? M.unitKill : M.monsterKill;
   const near = nearAmount >= 0 ? nearAmount : kind === KILL.MECH ? M.mechNearby : kind === KILL.UNIT ? M.unitNearby : M.monsterNearby;
   const team = k ? k.team : (victimTeam >= 0 ? otherTeam(victimTeam) : NONE);
-  if (team < 0 || (k && k.team === victimTeam)) return;
+  const body = assistBody(sim, kind, assistSlot);   // [C148]
+  if (team < 0 || (k && k.team === victimTeam)) {
+    if (body >= 0) clearBody(sim, body);   // [C148 r2] nobody paid: its attackers are forgotten all the same (next life)
+    return;
+  }
   if (k) {
     pay(sim, killer, own, MONEY_REASON.KILL, ref, x, z, kind);
     // [C127] counters of the killer (an enemy / neutral victim: checked above)
@@ -340,13 +351,53 @@ export function awardKill(sim, kind, victimTeam, killer, x, z, ref = NONE, ownAm
     else if (kind === KILL.UNIT) st.units[killer]++;
     else if (kind === KILL.MONSTER) st.monsters[killer]++;
   }
+  // [C148] assists: the killer's team mates that damaged the victim within assistSeconds, at any distance (marks)
+  const marked = body >= 0 ? markAssisters(sim, body, assistTicks(sim, M, kind), killer, team) : 0;
+  const assist = assistAmount(M, own, near);
+  const A = S.assist;
   const r2 = M.nearbyRadius * M.nearbyRadius;
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
-    if (i === killer || o.team !== team || !o.alive) continue;
+    if (i === killer || o.team !== team) continue;
+    const helped = marked > 0 && A.mark[i] === 1;
+    if (helped) A.mark[i] = 0;
     const dx = o.x - x, dz = o.z - z;
-    if (dx * dx + dz * dz <= r2) pay(sim, i, near, MONEY_REASON.NEARBY, ref, x, z, kind);
+    const close = o.alive && dx * dx + dz * dz <= r2;
+    // one payment per mech and kill: the assist (any distance, alive or not) or nearby, the higher
+    if (helped && assist >= near) pay(sim, i, assist, MONEY_REASON.ASSIST, ref, x, z, kind);
+    else if (close) pay(sim, i, near, MONEY_REASON.NEARBY, ref, x, z, kind);
+    else if (helped) pay(sim, i, assist, MONEY_REASON.ASSIST, ref, x, z, kind);
   }
+  if (body >= 0) clearBody(sim, body);
+}
+
+/**
+ * [C148] Assist money of a kill: max(nearby, round(kill x assistShare)), below the kill money (user: an own kill always
+ * pays more); 0 without a share
+ */
+export function assistAmount(M, own, near) {
+  if (!(M.assistShare > 0)) return 0;
+  const a = Math.round(own * M.assistShare);
+  const v = a > near ? a : near;
+  // [C148 r2] kill > assist enforced even with bad data (nearby >= kill): then the assist falls below the nearby money
+  return v < own ? v : Math.max(0, own - 1);
+}
+
+/** [C148] Assist window of a kill kind in ticks (money.assistSeconds) */
+function assistTicks(sim, M, kind) {
+  const s = kind === KILL.MECH ? M.assistMechSeconds : kind === KILL.UNIT ? M.assistUnitSeconds : M.assistMonsterSeconds;
+  return Math.round(s * sim.hz);
+}
+
+/**
+ * [C148] Assist body of a kill: the victim mech (assistSlot = its index), a camp monster (assistSlot = its pool slot) or a
+ * wave tank ([C148 r2] assistSlot = its vehicle pool index, vehicles.js damageVehicle); -1 = none
+ */
+function assistBody(sim, kind, assistSlot) {
+  if (kind === KILL.MECH) return assistBodyOf(sim, BODY.MECH, assistSlot);
+  if (kind === KILL.MONSTER) return assistBodyOf(sim, BODY.MONSTER, assistSlot);
+  if (kind === KILL.UNIT) return assistBodyOf(sim, BODY.VEHICLE, assistSlot);
+  return NONE;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- towers
@@ -450,6 +501,19 @@ function stepTower(sim, s, dt) {
 }
 
 /**
+ * [C148] A wave tank spawned this tick (EV.VEHICLE_SPAWN, a = its pool slot, reused by the next wave) starts with no
+ * attackers (a tank that left without a paid kill kept its marks). Its hits are noted in vehicles.js damageVehicle.
+ */
+function clearSpawnedVehicles(sim) {
+  if (!sim.vehicles) return;
+  const ev = sim.events;
+  for (let k = 0; k < ev.count; k++) {
+    const e = ev.list[k];
+    if (e.type === EV.VEHICLE_SPAWN) clearBody(sim, assistBodyOf(sim, BODY.VEHICLE, e.a));
+  }
+}
+
+/**
  * One tick (ArenaSim, after the projectiles and abilities, before reinforce.js): money for every mech destroyed this tick
  * (mech.deathTick === sim.tick, killer = mech.killer), then the towers. Nothing after the match was decided.
  */
@@ -461,9 +525,11 @@ export function stepSteelfront(sim, dt) {
     if (!m.alive && m.deathTick === sim.tick) {
       sim.steelfront.stats.deaths[i]++;   // [C127]
       // [C125 review] destroyed by a jungle monster: nobody is paid (coordinator 2026-12-16), the death still counts
-      if (m.killer !== KILLER_MONSTER) awardKill(sim, KILL.MECH, m.team, m.killer ?? NONE, m.x, m.z, i);
+      if (m.killer !== KILLER_MONSTER) awardKill(sim, KILL.MECH, m.team, m.killer ?? NONE, m.x, m.z, i, NONE, NONE, i);
+      else clearBody(sim, assistBodyOf(sim, BODY.MECH, i));   // [C148] its next life starts with no attackers
     }
   }
+  clearSpawnedVehicles(sim);   // [C148]
   const list = sim.steelfront.list;
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
@@ -536,4 +602,5 @@ export function hashSteelfront(sim, add) {
   }
   if (sim.shop) hashShop(sim, add);   // [C126] zones, loadouts, inventory, mounting
   hashGrowth(sim, add);   // [C145] arm shield recovery timers
+  hashAssist(sim, add);   // [C148] remembered attackers
 }
