@@ -21,6 +21,7 @@ import { PacketReader } from '../src/net/packet.js';
 import { NET_QUANT } from '../src/config/net.js';
 import { STEELFRONT_JUNGLE } from '../src/config/steelfront.js';
 import { shopItems, loadoutItem, fitLeft } from '../src/sim/steelfrontShop.js';
+import { growthAt, prepareGrowthRules } from '../src/sim/steelfrontGrowth.js';   // [C146] the boss at its encounter minute
 
 const PROTOCOL_C125 = 38;          // protocol with the jungle (Defense section in Steelfront, places in the Steelfront section)
 const IDLE_SECONDS = 10;           // nobody near: every monster stays on its spot this long
@@ -52,7 +53,13 @@ const TUNE_HP = 1e9;               // ?tune=1: a boss that cannot die (the teams
 const TUNE_WIN_MIN = 30;           // s: the strong team kills the boss no sooner (coordinator 2026-12-16: 30-120 s)
 const TUNE_WIN_MAX = 120;          // s: ... and no later
 const TUNE_ROUND = 250;            // HP the picked value is rounded to
-const TUNE_DAMAGE_MUL = { 1: [2.5, 4, 6, 8, 10], 2: [3.5, 5, 7, 9, 12] };   // candidates per boss tier
+// candidates per boss tier, minute-0 values ([C146] boss 1 higher: QA round 2 found no window up to 10, the boss deals ~2 a
+// damageMul unit to T1 kits; the data = the pick x growth at the encounter minute, printed by the tune run)
+// [C146 round 2] boss 1: QA found a cliff between 6 (nobody dies) and 10 (everybody dies in ~25 s) -> half steps there;
+// boss 2: the window was widest at 5
+// [C146 round 3] QA round 2: boss 1 window at 7-7.5, cliff 7.5-8; every candidate now runs both team variants
+const TUNE_DAMAGE_MUL = { 1: [6.5, 7, 7.5, 8], 2: [4, 5, 6, 7] };
+const SECONDS_PER_MINUTE = 60;
 const HP_EPS = 1e-6;              // HP rise that counts as a reset of the boss (it never regenerates otherwise)
 const FIT_MAX_SECONDS = 30;       // a bought part is on within this (assembly.swapSeconds is far less)
 const DET_TICKS = 3600;            // 1 min with bots
@@ -62,8 +69,12 @@ const NET_BUDGET_BYTES = 1000;     // the jungle's extra bytes per snapshot (14 
 const POS_SLACK = 0.2;            // m: a decoded monster position (monsterPosScale) vs the host's
 
 const DEG = Math.PI / 180;
+// plan entry [slot, section, tier, anyClass]: anyClass = [C146 round 3] the arm of the tier with the highest sustained DPS of
+// ANY class (after the melee boost of the bridge a melee arm), else the best ranged one
 const T1_ARM = [[2, 'arm', 1]];
 const FULL = (tier) => [[0, 'legs', tier], [1, 'torso', tier], [2, 'arm', tier], [3, 'arm', tier]];
+const T1_ARM_ANY = [[2, 'arm', 1, true]];
+const FULL_ANY = (tier) => [[0, 'legs', tier], [1, 'torso', tier], [2, 'arm', tier, true], [3, 'arm', tier, true]];
 
 /** A Steelfront sim on the mode's map with the jungle, no tank waves, no start delay */
 const jsim = (A, opts = {}) => A.makeSim({ arena: A.data.modeArena, jungle: true, sfOver: A.noWaves, over: { startDelay: 0 }, ...opts });
@@ -338,14 +349,18 @@ function sustainedDps(w) {
   if (!(w.magazine > 0) || !(w.reloadTime > 0) || !(w.fireInterval > 0) || w.dps > 0) return burst;
   return (w.magazine * w.damage) / (w.magazine * w.fireInterval + w.reloadTime);
 }
-/** [C125 QA round 2] Team t's ranged arm of tier q with the highest sustained DPS (the world's weapon), -1 = none */
-function bestArm(sim, t, q) {
+/**
+ * [C125 QA round 2] Team t's ranged arm of tier q with the highest sustained DPS (the world's weapon), -1 = none.
+ * [C146 round 3] anyClass: of any class (melee too; an arm without a weapon - a shield - never)
+ */
+function bestArm(sim, t, q, anyClass = false) {
   const items = shopItems(sim, t);
   let best = -1, bestDps = 0;
   for (let k = 0; k < items.length; k++) {
     const it = items[k];
-    if (it.section !== 'arm' || it.tier !== q || !it.ranged) continue;
+    if (it.section !== 'arm' || it.tier !== q || (!anyClass && !it.ranged)) continue;
     const wid = sim.shop.catalog.parts?.[it.id]?.weapon?.id;
+    if (anyClass && !wid) continue;
     const d = sustainedDps(wid ? sim.world.weapons[wid] : null);
     if (best < 0 || d > bestDps) { best = k; bestDps = d; }
   }
@@ -360,13 +375,13 @@ function equip(A, sim, i, plan, bought = null) {
   const x = m.x, z = m.z;
   A.intoZone(sim, i, A.zoneOfTeam(sim, t));
   const items = shopItems(sim, t);
-  for (const [slot, section, tier] of plan) {
+  for (const [slot, section, tier, anyClass] of plan) {
     // [C125 QA] arms: the ranged arm of the tier with the highest sustained DPS (QA round 1 took the dearest arm, which can
     // be a shield / melee arm; round 2 the dearest ranged one - GunIonPulse T3, 69 DPS a mech < CannonTank T2 127); any
     // arm only if no ranged one. Legs / torso: the dearest.
     let item = -1;
     for (let q = tier; q >= 1 && item < 0; q--) {
-      if (section === 'arm') item = bestArm(sim, t, q);
+      if (section === 'arm') item = bestArm(sim, t, q, !!anyClass);
       if (item < 0) item = A.itemOf(sim, t, section, { tier: q, dearest: true });
     }
     if (item < 0) return `no ${section} T${tier}`;
@@ -456,6 +471,18 @@ function bossFight(A, tier, n, plan, boss = null) {
 }
 
 /**
+ * [C146] Boss `tier` at its encounter minute (data jungle.bosses.<tier>.encounterMinute, missing = 0): the C145 growth g of the
+ * mechs then = a minute-0 fight against hp / g and damageMul / g (every mech hit and HP pool x g, the boss does not grow).
+ * Returns { minute, g, hp, damageMul } (the minute-0 boss).
+ */
+function encounterOf(A, tier) {
+  const B = A.data.sf.jungle.bosses[String(tier)];
+  const minute = Number.isFinite(B.encounterMinute) ? B.encounterMinute : 0;
+  const g = growthAt(prepareGrowthRules(A.data.sf.growth), minute * SECONDS_PER_MINUTE);
+  return { minute, g, hp: B.hp / g, damageMul: B.damageMul / g };
+}
+
+/**
  * [C125 QA round 2] ?only=jungle&tune=1: the boss HP window per damageMul. Every candidate: the weak and the strong team
  * of strengthChecks against a boss that cannot die (hp TUNE_HP): weak = everything it deals until it is wiped (or in
  * FIGHT_MAX_SECONDS), strong = what it has dealt by TUNE_WIN_MIN / TUNE_WIN_MAX s. A boss with HP in (weak, strong at
@@ -464,18 +491,31 @@ function bossFight(A, tier, n, plan, boss = null) {
  */
 function tuneBosses(A, runs) {
   const { log } = A;
+  const at = (r, sec) => r.curve[Math.min(sec, r.curve.length - 1)];
   for (const tier of [1, 2]) {
-    const weakRun = runs.find((r) => r.tier === tier && !r.win), strongRun = runs.find((r) => r.tier === tier && r.win);
+    const enc = encounterOf(A, tier);
+    log(`  tune boss ${tier}: minute-0 values; data jungle.bosses.${tier} = pick x ${enc.g.toFixed(2)} (growth at the encounter minute ${enc.minute})`);
     for (const mul of TUNE_DAMAGE_MUL[tier]) {
-      const w = bossFight(A, tier, weakRun.n, weakRun.plan, { hp: TUNE_HP, damageMul: mul });
-      const s = bossFight(A, tier, strongRun.n, strongRun.plan, { hp: TUNE_HP, damageMul: mul });
-      if (w.error || s.error) { log(`  tune boss ${tier} x${mul}: ERROR ${w.error ?? s.error}`); continue; }
-      const at = (r, sec) => r.curve[Math.min(sec, r.curve.length - 1)];
-      const lo = Math.max(w.dealt, at(s, TUNE_WIN_MIN)), hi = at(s, TUNE_WIN_MAX);
-      const pick = lo < hi ? Math.round((lo + hi) / 2 / TUNE_ROUND) * TUNE_ROUND : 0;
-      log(`  tune boss ${tier} damageMul ${mul}: weak ${w.wiped ? `wiped after ${w.seconds.toFixed(0)} s` : 'NOT wiped'}, dealt `
-        + `${w.dealt.toFixed(0)}; strong dealt ${at(s, TUNE_WIN_MIN).toFixed(0)} by ${TUNE_WIN_MIN} s, ${hi.toFixed(0)} by ${TUNE_WIN_MAX} s `
-        + `(${s.dead} of ${strongRun.n} lost by the end) -> ${pick ? `hp ${lo.toFixed(0)}..${hi.toFixed(0)}, pick ${pick}` : 'no window'}`);
+      // [C146 round 3] the window of every team variant (best ranged arms / best arms of any class); the pick from the joint
+      // window (the boss must hold for both: lo = the highest of the lows, hi = the lowest of the highs)
+      let jLo = 0, jHi = Infinity, err = '';
+      for (const any of [false, true]) {
+        const weakRun = runs.find((r) => r.tier === tier && !r.win && !!r.any === any);
+        const strongRun = runs.find((r) => r.tier === tier && r.win && !!r.any === any);
+        if (!weakRun || !strongRun) continue;
+        const w = bossFight(A, tier, weakRun.n, weakRun.plan, { hp: TUNE_HP, damageMul: mul });
+        const s = bossFight(A, tier, strongRun.n, strongRun.plan, { hp: TUNE_HP, damageMul: mul });
+        if (w.error || s.error) { err = w.error ?? s.error; break; }
+        const lo = Math.max(w.dealt, at(s, TUNE_WIN_MIN)), hi = at(s, TUNE_WIN_MAX);
+        jLo = Math.max(jLo, lo); jHi = Math.min(jHi, hi);
+        log(`  tune boss ${tier} damageMul ${mul} ${any ? 'any class' : 'ranged'}: weak ${w.wiped ? `wiped after ${w.seconds.toFixed(0)} s` : 'NOT wiped'}, dealt `
+          + `${w.dealt.toFixed(0)}; strong dealt ${at(s, TUNE_WIN_MIN).toFixed(0)} by ${TUNE_WIN_MIN} s, ${hi.toFixed(0)} by ${TUNE_WIN_MAX} s `
+          + `(${s.dead} of ${strongRun.n} lost by the end) -> ${lo < hi ? `hp ${lo.toFixed(0)}..${hi.toFixed(0)}` : 'no window'}`);
+      }
+      if (err) { log(`  tune boss ${tier} x${mul}: ERROR ${err}`); continue; }
+      const pick = jLo < jHi ? Math.round((jLo + jHi) / 2 / TUNE_ROUND) * TUNE_ROUND : 0;
+      log(`  tune boss ${tier} damageMul ${mul} BOTH: ${pick ? `hp ${jLo.toFixed(0)}..${jHi.toFixed(0)}, pick ${pick}`
+        + ` = data hp ${Math.round(pick * enc.g / TUNE_ROUND) * TUNE_ROUND}, damageMul ${(mul * enc.g).toFixed(1)}` : 'no joint window'}`);
     }
   }
 }
@@ -491,17 +531,34 @@ function strengthChecks(A) {
     { tier: 1, n: 3, plan: FULL(2), win: true, label: 'boss 1 vs 3 mechs, full T2' },
     { tier: 2, n: 4, plan: FULL(2), win: false, label: 'boss 2 vs 4 mechs, full T2' },
     { tier: 2, n: 3, plan: FULL(3), win: true, label: 'boss 2 vs 3 mechs, full T3' },
+    // [C146 round 3] the same teams with the best arm of ANY class (melee after the bridge's melee boost): the user's rule
+    // (boss 1 on full T2, boss 2 on full T3, the weaker team loses) must hold for the stronger variant too
+    { tier: 1, n: 4, plan: T1_ARM_ANY, win: false, any: true, label: 'boss 1 vs 4 mechs, start kit + the best T1 arm (any class)' },
+    { tier: 1, n: 3, plan: FULL_ANY(2), win: true, any: true, label: 'boss 1 vs 3 mechs, full T2, best arms (any class)' },
+    { tier: 2, n: 4, plan: FULL_ANY(2), win: false, any: true, label: 'boss 2 vs 4 mechs, full T2, best arms (any class)' },
+    { tier: 2, n: 3, plan: FULL_ANY(3), win: true, any: true, label: 'boss 2 vs 3 mechs, full T3, best arms (any class)' },
   ];
-  const res = runs.map((r) => ({ ...r, res: bossFight(A, r.tier, r.n, r.plan) }));
-  for (const r of res) check(!r.res.error && r.res.won === r.win, `boss strength: ${r.label} ${r.win ? 'wins' : 'loses'}`, fmt(r.res));
+  // [C146] every fight at the boss's encounter minute (growth C145: mechs x g = a minute-0 fight against hp / g, damageMul / g)
+  const res = runs.map((r) => {
+    const e = encounterOf(A, r.tier);
+    return { ...r, enc: e, res: bossFight(A, r.tier, r.n, r.plan, { hp: e.hp, damageMul: e.damageMul }) };
+  });
+  for (const r of res) {
+    check(!r.res.error && r.res.won === r.win, `boss strength: ${r.label} ${r.win ? 'wins' : 'loses'} (minute ${r.enc.minute}, growth x${r.enc.g.toFixed(2)})`,
+      fmt(r.res));
+  }
   // retune hint: a boss HP between what the weak team dealt and what the strong one could deal in its time
-  for (const tier of [1, 2]) {
-    const weak = res.find((r) => r.tier === tier && !r.win)?.res, strong = res.find((r) => r.tier === tier && r.win)?.res;
+  for (const tier of [1, 2]) for (const any of [false, true]) {
+    const of = (win) => res.find((r) => r.tier === tier && r.win === win && !!r.any === any)?.res;
+    const weak = of(false), strong = of(true);
     if (!weak || !strong || weak.error || strong.error) continue;
+    log(`  boss ${tier} teams: ${any ? 'best arms of any class' : 'best ranged arms'}`);
     const strongCap = strong.won ? strong.dps * FIGHT_MAX_SECONDS : strong.dealt;   // won: it could have dealt more
-    log(`  boss ${tier} HP hint: weak team dealt ${weak.dealt.toFixed(0)}${weak.won ? ' (and won: raise HP / damageMul)' : ''}, `
+    const g = encounterOf(A, tier).g;   // [C146] the fights are minute-0 equivalents; the data hold x g
+    log(`  boss ${tier} HP hint (minute-0 values): weak team dealt ${weak.dealt.toFixed(0)}${weak.won ? ' (and won: raise HP / damageMul)' : ''}, `
       + `strong team ${strong.won ? `killed ${strong.hp.toFixed(0)} in ${strong.seconds.toFixed(1)} s` : `dealt only ${strong.dealt.toFixed(0)}`}; `
-      + `data jungle.bosses.${tier}.hp ${A.data.sf.jungle.bosses[String(tier)].hp} (keep it between ${weak.dealt.toFixed(0)} and ${Math.min(strongCap, strong.hp * 1.5).toFixed(0)})`);
+      + `data jungle.bosses.${tier}.hp ${A.data.sf.jungle.bosses[String(tier)].hp} (keep it between ${(weak.dealt * g).toFixed(0)} and `
+      + `${(Math.min(strongCap, strong.hp * 1.5) * g).toFixed(0)} = the window x growth ${g.toFixed(2)})`);
   }
   if (new URLSearchParams(location.search).get('tune') === '1') tuneBosses(A, runs);
   else log('  (exact hp / damageMul windows: dev/steelfront-test.html?only=jungle&tune=1)');

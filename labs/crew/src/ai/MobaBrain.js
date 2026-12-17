@@ -225,6 +225,20 @@ function mechDps(m) {
 
 const hpShareOf = (m) => (m.def.maxHp > 0 ? m.hp / m.def.maxHp : 1);
 const dist2 = (ax, az, bx, bz) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz);
+/** [C146 round 2] did any arm of the mech fire within the last `ticks` ticks (arm.firedTick, src/sim/mech.js) */
+function firedWithin(m, tick, ticks) {
+  for (let k = 0; k < m.arms.length; k++) if (m.arms[k].firedTick >= 0 && tick - m.arms[k].firedTick <= ticks) return true;
+  return false;
+}
+/** [C146 round 3] Range of the mech's longest-reaching living arm with a weapon (m, 0 = none) */
+function longestReach(m) {
+  let r = 0;
+  for (let k = 0; k < m.arms.length; k++) {
+    const a = m.arms[k];
+    if (a.alive && a.weapon && m.partHp[a.mount.part] > 0 && a.weapon.range > r) r = a.weapon.range;
+  }
+  return r;
+}
 
 /** [C141] Squared distance from (x, z) to the polyline pts */
 function laneDist2(pts, x, z) {
@@ -763,6 +777,26 @@ export class MobaPlan {
     // [round 3] only the goal (the structure's centre, arrived) is out: a forced walk (to it from afar / to the attacker)
     // counts - QA round 3: excluding all of DEFEND left a bot pressed into its core 90 s with no detour
     if (this.mode === MOBA_MODE.DEFEND && !B.forced) wx = NaN;
+    // [C146 round 2] a target it does not shoot at (QA C146 round 1: a bot stood 125 s at its own core in the final siege,
+    // speed 0.1; a target leaves no goal / forced point, so the guard above never counted it) is a want towards the target's
+    // last seen place. "Not shooting" = no shot for the part of the window it may stand (sampleSeconds x (1 - wantShare)
+    // = 2.4 s): a bot that fires (or reloads shorter) never fills wantShare.
+    // [round 3, review + QA round 2] not in DEFEND (it holds at its structure on purpose, C141 round 2), not while
+    // overheated (it waits for its heat); a VISIBLE target only within the reach of its longest living arm (blocked: it
+    // could shoot but does not - beyond the reach MechBrain closes in itself); a target out of sight counts at any range
+    // (QA round 2: 45 s in LANE, target an enemy tank out of sight, no goal, speed 0)
+    // (a target never seen yet: its body's place, B.bodyOf - only the stand's direction, the bot is not told more)
+    if (Number.isNaN(wx) && this.mode !== MOBA_MODE.DEFEND && !m.overheated && B.target >= 0
+      && !firedWithin(m, sim.tick, U.sampleSeconds * (1 - U.wantShare) * sim.hz)) {
+      if (B.visible) {
+        const reach = longestReach(m);
+        if (B.hasLastSeen && dist2(m.x, m.z, B.lastSeenX, B.lastSeenZ) <= reach * reach) { wx = B.lastSeenX; wz = B.lastSeenZ; }
+      } else if (B.hasLastSeen) { wx = B.lastSeenX; wz = B.lastSeenZ; }
+      else {
+        const o = B.bodyOf(sim, B.target);
+        if (o && o.alive) { wx = o.x; wz = o.z; }
+      }
+    }
     if (!held && !Number.isNaN(wx) && dist2(m.x, m.z, wx, wz) > U.wantMetres * U.wantMetres) {
       this.wantTime += dt; this.wantX = wx; this.wantZ = wz;
     }
@@ -1246,7 +1280,10 @@ export class MobaPlan {
       let n = 0, dps = 0;
       for (let j = 0; j < sim.mechs.length; j++) {
         if (!this.fitFor(sim, j, T)) continue;
-        n++; dps += mechDps(sim.mechs[j]);
+        // [C146 round 2] x the bot's C145 growth (its hits deal x growth; the boss's HP is absolute, data = x growth of its
+        // encounter minute); mech.growth is 1 outside Steelfront / before minute 5
+        const o = sim.mechs[j];
+        n++; dps += mechDps(o) * (o.growth > 0 ? o.growth : 1);
       }
       if (n >= this.bossNeed(e) && dps * T.dpsSeconds >= mon.hp) return k;
     }

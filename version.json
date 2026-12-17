@@ -1,6 +1,6 @@
 {
-  "game": "v54",
-  "build": "2026-12-17T16:27:36Z",
+  "game": "v55",
+  "build": "2026-12-17T18:36:37Z",
   "files": [
     "data/ai/armies.json",
     "data/ai/buildOrders.json",

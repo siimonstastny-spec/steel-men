@@ -193,7 +193,24 @@
       "knockbackCrewMass": 25,
       "burnTickInterval": 0.5
     },
-    "superweapons": { "maxPerTeam": 1 }
+    "superweapons": { "maxPerTeam": 1 },
+    "tiers": {
+      "_comment": "[TIERS] Part tier rules (docs/roadmap/part-tiers.md, user 2026-12-16), checked by tools/check-tiers.ps1; not read by the game. Inside one faction: weapon efficiency of every part of tier N >= minStep x the best part of a lower tier of the same class (ranged, melee, torso, legs), melee > ranged in each tier, arm weapon HP / armour sum >= best lower tier, HP / each armour type of every part >= worst part of the previous tier of the slot, efficiency per 1000 ore+energy <= costStep x worst lower tier. efficiency = Stats.weaponDps (+ burn) x (range / rangeRef)^rangeWeight x (1 + areaWeight x extra targets) x (1 + effects). The weights are test coefficients: tune them so long-range / splash weapons sit where testing wants them. Excluded: Basic, shield arms, EMP (utility), air-only weapons.",
+      "minStep": 1.1,
+      "costStep": 0.9,
+      "rangeRef": 70,
+      "rangeWeight": 0.5,
+      "areaWeight": 1,
+      "splashTargetsPerUnit": 0.08333,
+      "sweepExtra": 0.5,
+      "pierceExtra": 0.5,
+      "coneExtra": 1,
+      "stunWeight": 1,
+      "knockbackPerForce": 0.02,
+      "homingBonus": 0.1,
+      "antiAirBonus": 0.1,
+      "excludedSets": ["Basic", "Shield", "ShieldEnergy", "ShieldLaser", "DeflectorPhoton", "EMP"]
+    }
   },
 
   "experience": {
@@ -402,15 +419,15 @@
                 "abilities": [{ "type": "shield", "absorbs": ["physical", "energy"], "capacity": 150, "regenPerSecond": 4 }] }
     },
     "Recon": {
-      "legs":  { "procModel": "recon", "requiresTier": 2, "cost": { "ore": 80, "energy": 20 }, "buildTime": 7, "hp": 120, "armor": { "physical": 10, "energy": 10 }, "mass": 40, "loadCapacity": 75, "sightRange": 140,
+      "legs":  { "procModel": "recon", "requiresTier": 2, "cost": { "ore": 80, "energy": 20 }, "buildTime": 7, "hp": 150, "armor": { "physical": 15, "energy": 10 }, "mass": 40, "loadCapacity": 75, "sightRange": 140,
                  "mobility": { "speedModifier": 1.33, "turnSpeed": 280, "acceleration": 40, "deceleration": 55 } },
       "torso": { "requiresTier": 2,
-                 "cost": { "ore": 100, "energy": 40 }, "buildTime": 9, "hp": 170, "armor": { "physical": 15, "energy": 10 }, "mass": 35, "sightRange": 160,
+                 "cost": { "ore": 100, "energy": 40 }, "buildTime": 9, "hp": 200, "armor": { "physical": 20, "energy": 10 }, "mass": 35, "sightRange": 160,
                  "abilities": [{ "type": "detection", "radius": 90 }] }
     },
 
     "Camo": {
-      "torso": { "cost": { "ore": 140, "energy": 80 }, "buildTime": 12, "hp": 190, "armor": { "physical": 15, "energy": 15 }, "mass": 40, "sightRange": 95,
+      "torso": { "cost": { "ore": 140, "energy": 80 }, "buildTime": 12, "hp": 200, "armor": { "physical": 15, "energy": 15 }, "mass": 40, "sightRange": 95,
                  "requires": ["centerResearch"], "requiresTier": 3, "requiresResearch": ["tacticalSystems"],
                  "abilities": [{ "type": "cloak", "duration": 15, "cooldown": 30, "breaksOnAttack": true }] }
     },
@@ -426,18 +443,18 @@
                                "targets": ["air"] }] }
     },
     "FieldForce": {
-      "torso": { "cost": { "ore": 150, "energy": 120 }, "buildTime": 14, "hp": 200, "armor": { "physical": 15, "energy": 20 }, "mass": 45, "sightRange": 90,
+      "torso": { "cost": { "ore": 150, "energy": 120 }, "buildTime": 14, "hp": 200, "armor": { "physical": 20, "energy": 20 }, "mass": 45, "sightRange": 90,
                  "requires": ["centerResearch"], "requiresTier": 3, "requiresResearch": ["shieldCapacitors"],
                  "abilities": [{ "type": "areaShield", "radius": 30, "absorbs": ["physical", "energy"], "capacity": 250, "regenPerSecond": 8 }] }
     },
     "Howitzer": {
-      "torso": { "cost": { "ore": 200, "energy": 60 }, "buildTime": 18, "hp": 220, "armor": { "physical": 25, "energy": 10 }, "mass": 65, "sightRange": 90,
+      "torso": { "cost": { "ore": 220, "energy": 65 }, "buildTime": 18, "hp": 220, "armor": { "physical": 25, "energy": 10 }, "mass": 65, "sightRange": 90,
                  "requiresTier": 3, "requiresResearch": ["siegeArtillery"],
-                 "weapons": [{ "id": "howitzer", "stopsToFire": true, "class": "artillery", "damage": { "physical": 80, "energy": 0 }, "range": 200, "minRange": 50, "attackTime": 3.0, "hitAt": 0.3, "cooldown": 8,
+                 "weapons": [{ "id": "howitzer", "stopsToFire": true, "class": "artillery", "damage": { "physical": 80, "energy": 0 }, "range": 200, "minRange": 50, "attackTime": 3.0, "hitAt": 0.3, "cooldown": 5,
                                "projectileSpeed": 40, "projectileSize": 1.1, "projectileShape": "shell", "splashRadius": 18, "accuracy": 0.75 }] }
     },
     "Jetpack": {
-      "torso": { "requiresTier": 3, "cost": { "ore": 140, "energy": 60 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 10 }, "mass": 40, "sightRange": 95,
+      "torso": { "requiresTier": 3, "cost": { "ore": 140, "energy": 60 }, "buildTime": 12, "hp": 200, "armor": { "physical": 20, "energy": 10 }, "mass": 40, "sightRange": 95,
                  "abilities": [{ "type": "flight", "range": 90, "cooldown": 20, "speed": 30, "height": 30 }] }
     },
     "RepairAuto": {
@@ -445,14 +462,14 @@
                  "abilities": [{ "type": "regen", "hpPerSecond": 4, "outOfCombatDelay": 5 }] }
     },
     "Bomber": {
-      "arm": { "cost": { "ore": 110, "energy": 30 }, "buildTime": 11, "hp": 70, "armor": { "physical": 10, "energy": 10 }, "mass": 22,
+      "arm": { "cost": { "ore": 180, "energy": 50 }, "buildTime": 11, "hp": 85, "armor": { "physical": 15, "energy": 15 }, "mass": 22,
                "requiresTier": 3, "requiresResearch": ["siegeArtillery"],
                "weapons": [{ "id": "carpetBomb", "class": "artillery", "damage": { "physical": 18, "energy": 0 }, "burst": 6, "range": 70, "minRange": 20, "attackTime": 1.3, "cooldown": 4,
                              "projectileSpeed": 60, "projectileSize": 1.0, "projectileShape": "shell", "splashRadius": 15, "accuracy": 0.7 }] }
     },
     "HandElectric": {
       "arm": { "cost": { "ore": 80, "energy": 40 }, "buildTime": 9, "hp": 90, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
-               "weapons": [{ "id": "electroGrip", "stopsToFire": true, "class": "melee", "damage": { "physical": 10, "energy": 20 }, "range": 12, "attackTime": 1.8, "cooldown": 0.6,
+               "weapons": [{ "id": "electroGrip", "stopsToFire": true, "class": "melee", "damage": { "physical": 14, "energy": 28 }, "range": 12, "attackTime": 1.8, "cooldown": 0.6,
                              "effects": [{ "type": "stun", "duration": 0.5 }] }] }
     },
     "ShieldEnergy": {
@@ -475,7 +492,7 @@
                "weapons": [{ "id": "katana", "stopsToFire": true, "class": "melee", "hitType": "sweep", "damage": { "physical": 26, "energy": 0 }, "range": 12, "attackTime": 1.5, "cooldown": 0.3 }] }
     },
     "CannonPlasma": {
-      "arm": { "cost": { "ore": 130, "energy": 90 }, "buildTime": 13, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 28,
+      "arm": { "cost": { "ore": 95, "energy": 65 }, "buildTime": 13, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 28,
                "weapons": [{ "id": "plasmaCannon", "damage": { "physical": 15, "energy": 40 }, "range": 75, "attackTime": 0.8, "cooldown": 2.5, "projectileSpeed": 70, "projectileSize": 1.5, "projectileShape": "orb", "projectileColor": "#7dff9a",
                              "splashRadius": 5, "accuracy": 0.9 }] }
     },
@@ -486,9 +503,9 @@
                "abilities": [{ "type": "guard", "damageTaken": { "physical": 0.85, "energy": 0.95 } }] }
     },
     "SniperLaser": {
-      "arm": { "cost": { "ore": 120, "energy": 70 }, "buildTime": 12, "hp": 65, "armor": { "physical": 5, "energy": 20 }, "mass": 18,
+      "arm": { "cost": { "ore": 120, "energy": 70 }, "buildTime": 12, "hp": 80, "armor": { "physical": 10, "energy": 20 }, "mass": 18,
                "requires": ["centerResearch"], "requiresTier": 2, "requiresResearch": ["plasmaWeapons"],
-               "weapons": [{ "id": "sniperLaser", "stopsToFire": true, "damage": { "physical": 0, "energy": 55 }, "range": 160, "attackTime": 2.0, "hitAt": 0.7, "cooldown": 4, "accuracy": 0.95, "accuracyLongFactor": 0.95, "projectileColor": "#ffb62e" }] }
+               "weapons": [{ "id": "sniperLaser", "stopsToFire": true, "damage": { "physical": 0, "energy": 80 }, "range": 160, "attackTime": 2.0, "hitAt": 0.7, "cooldown": 3.5, "accuracy": 0.95, "accuracyLongFactor": 0.95, "projectileColor": "#ffb62e" }] }
     },
 
     "SwordKatanaIon": {
@@ -497,20 +514,20 @@
                "weapons": [{ "id": "ionKatana", "stopsToFire": true, "class": "melee", "damage": { "physical": 20, "energy": 14 }, "range": 12, "attackTime": 1.2, "cooldown": 0.25 }] }
     },
     "GunIonPulse": {
-      "arm": { "standInSet": "EnergyBlaster", "procModel": "ionPulseGun", "cost": { "ore": 120, "energy": 80 }, "buildTime": 12, "hp": 85, "armor": { "physical": 10, "energy": 25 }, "mass": 20,
+      "arm": { "dataOnly": true, "procModel": "ionPulseGun", "cost": { "ore": 170, "energy": 110 }, "buildTime": 12, "hp": 90, "armor": { "physical": 15, "energy": 25 }, "mass": 20,
                "requiresTier": 3,
-               "weapons": [{ "id": "ionPulseGun", "damage": { "physical": 0, "energy": 16 }, "burst": 3, "range": 70, "attackTime": 1.0, "cooldown": 1.5, "projectileSpeed": 130, "projectileSize": 1.0, "projectileShape": "bolt", "projectileColor": "#8cc4ff", "accuracy": 0.9 }] }
+               "weapons": [{ "id": "ionPulseGun", "damage": { "physical": 0, "energy": 22 }, "burst": 3, "range": 70, "attackTime": 1.0, "cooldown": 1.5, "projectileSpeed": 130, "projectileSize": 1.0, "projectileShape": "bolt", "projectileColor": "#8cc4ff", "accuracy": 0.9 }] }
     },
     "Sprint": {
-      "legs": { "standInSet": "Speed", "procModel": "sprintLegs", "cost": { "ore": 130, "energy": 40 }, "buildTime": 10, "hp": 130, "armor": { "physical": 15, "energy": 10 }, "mass": 42, "loadCapacity": 80,
+      "legs": { "standInSet": "Speed", "procModel": "sprintLegs", "cost": { "ore": 130, "energy": 40 }, "buildTime": 10, "hp": 150, "armor": { "physical": 15, "energy": 10 }, "mass": 42, "loadCapacity": 80,
                 "requiresTier": 3,
                 "mobility": { "speedModifier": 1.4, "turnSpeed": 290, "acceleration": 44, "deceleration": 58 },
                 "abilities": [{ "type": "hopRun", "range": 42, "height": 5 }] }
     },
     "RocketHeavy": {
-      "arm": { "standInSet": "LongMissile", "procModel": "heavyRocketArm", "cost": { "ore": 150, "energy": 60 }, "buildTime": 14, "hp": 85, "armor": { "physical": 15, "energy": 10 }, "mass": 28,
+      "arm": { "dataOnly": true, "procModel": "heavyRocketArm", "cost": { "ore": 125, "energy": 50 }, "buildTime": 14, "hp": 85, "armor": { "physical": 15, "energy": 10 }, "mass": 28,
                "requiresTier": 2,
-               "weapons": [{ "id": "heavyRocket", "stopsToFire": true, "damage": { "physical": 70, "energy": 0 }, "range": 100, "minRange": 20, "attackTime": 1.8, "cooldown": 6,
+               "weapons": [{ "id": "heavyRocket", "stopsToFire": true, "damage": { "physical": 76, "energy": 0 }, "range": 100, "minRange": 20, "attackTime": 1.8, "cooldown": 6,
                              "projectileSpeed": 70, "projectileSize": 1.8, "projectileShape": "missile", "splashRadius": 10, "accuracy": 1, "homing": true, "targets": ["ground", "air"] }] }
     },
     "HammerJet": {
@@ -525,17 +542,17 @@
                  "abilities": [{ "type": "areaShield", "radius": 25, "absorbs": ["physical", "energy"], "capacity": 300, "regenPerSecond": 8 }] }
     },
     "RifleArc": {
-      "arm": { "standInSet": "CannonPlasma", "procModel": "arcRifle", "cost": { "ore": 110, "energy": 70 }, "buildTime": 11, "hp": 80, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
+      "arm": { "standInSet": "CannonPlasma", "procModel": "arcRifle", "cost": { "ore": 130, "energy": 85 }, "buildTime": 11, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
                "requiresTier": 2,
-               "weapons": [{ "id": "arcRifle", "damage": { "physical": 0, "energy": 26 }, "range": 60, "attackTime": 0.9, "cooldown": 1.6, "accuracy": 0.95, "projectileColor": "#b84dff" }] }
+               "weapons": [{ "id": "arcRifle", "damage": { "physical": 0, "energy": 46 }, "range": 60, "attackTime": 0.9, "cooldown": 0.9, "accuracy": 0.95, "projectileColor": "#b84dff" }] }
     },
     "CutterPlasma": {
-      "arm": { "standInSet": "HandElectric", "procModel": "plasmaCutter", "cost": { "ore": 120, "energy": 80 }, "buildTime": 12, "hp": 100, "armor": { "physical": 15, "energy": 35 }, "mass": 22,
+      "arm": { "standInSet": "HandElectric", "procModel": "plasmaCutter", "cost": { "ore": 140, "energy": 90 }, "buildTime": 12, "hp": 100, "armor": { "physical": 15, "energy": 35 }, "mass": 22,
                "requiresTier": 3,
                "weapons": [{ "id": "plasmaCutter", "stopsToFire": true, "class": "melee", "damage": { "physical": 10, "energy": 38 }, "range": 12, "attackTime": 1.2, "cooldown": 0.3 }] }
     },
     "CannonsPlasma": {
-      "legs": { "standInSet": "PowerGun", "procModel": "plasmaLegs", "cost": { "ore": 140, "energy": 90 }, "buildTime": 13, "hp": 170, "armor": { "physical": 20, "energy": 25 }, "mass": 62, "loadCapacity": 100,
+      "legs": { "dataOnly": true, "procModel": "plasmaLegs", "cost": { "ore": 140, "energy": 90 }, "buildTime": 13, "hp": 170, "armor": { "physical": 20, "energy": 25 }, "mass": 62, "loadCapacity": 100,
                 "requiresTier": 3,
                 "mobility": { "speedModifier": 0.94, "turnSpeed": 220, "acceleration": 27, "deceleration": 42 },
                 "weapons": [{ "id": "plasmaLegs", "stopsToFire": true, "damage": { "physical": 10, "energy": 26 }, "burst": 2, "range": 65, "attackTime": 1.0, "cooldown": 2,
@@ -546,14 +563,14 @@
                                "projectileSpeed": 85, "projectileSize": 1.2, "projectileShape": "orb", "projectileColor": "#7dff9a", "splashRadius": 3, "accuracy": 0.9 }] }
     },
     "DiscLaser": {
-      "arm": { "standInSet": "RotaryBlade", "procModel": "laserDisc", "cost": { "ore": 100, "energy": 50 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 25 }, "mass": 19,
+      "arm": { "standInSet": "RotaryBlade", "procModel": "laserDisc", "cost": { "ore": 115, "energy": 55 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 25 }, "mass": 19,
                "requiresTier": 2,
-               "weapons": [{ "id": "laserDisc", "stopsToFire": true, "class": "melee", "damage": { "physical": 8, "energy": 24 }, "range": 14, "attackTime": 1.4, "cooldown": 0.4 }] }
+               "weapons": [{ "id": "laserDisc", "stopsToFire": true, "class": "melee", "damage": { "physical": 11, "energy": 35 }, "range": 14, "attackTime": 1.4, "cooldown": 0.4 }] }
     },
     "LauncherPhoton": {
-      "arm": { "standInSet": "ProtoBlast", "procModel": "photonLauncher", "cost": { "ore": 130, "energy": 85 }, "buildTime": 13, "hp": 80, "armor": { "physical": 5, "energy": 35 }, "mass": 22,
+      "arm": { "dataOnly": true, "procModel": "photonLauncher", "cost": { "ore": 150, "energy": 100 }, "buildTime": 13, "hp": 80, "armor": { "physical": 10, "energy": 35 }, "mass": 22,
                "requiresTier": 3,
-               "weapons": [{ "id": "photonLauncher", "damage": { "physical": 0, "energy": 45 }, "range": 70, "minRange": 15, "attackTime": 1.5, "cooldown": 3.5,
+               "weapons": [{ "id": "photonLauncher", "damage": { "physical": 0, "energy": 50 }, "burst": 2, "range": 70, "minRange": 15, "attackTime": 1.5, "cooldown": 2.8,
                              "projectileSpeed": 70, "projectileSize": 1.6, "projectileShape": "orb", "projectileColor": "#ffd75e", "splashRadius": 8, "accuracy": 0.85 }] }
     },
     "RepeaterLaser": {
@@ -563,7 +580,7 @@
     },
     "RipperLaser": {
       "arm": { "standInSet": "LaserSword", "procModel": "laserSword", "cost": { "ore": 85, "energy": 40 }, "buildTime": 9, "hp": 85, "armor": { "physical": 10, "energy": 20 }, "mass": 17,
-               "weapons": [{ "id": "laserRipper", "stopsToFire": true, "class": "melee", "damage": { "physical": 6, "energy": 22 }, "range": 12, "attackTime": 1.4, "cooldown": 0.35 }] }
+               "weapons": [{ "id": "laserRipper", "stopsToFire": true, "class": "melee", "damage": { "physical": 8, "energy": 29 }, "range": 12, "attackTime": 1.4, "cooldown": 0.35 }] }
     },
     "ShieldLaser": {
       "arm": { "standInSet": "ShieldEnergy", "procModel": "energyShield", "cost": { "ore": 80, "energy": 50 }, "buildTime": 10, "hp": 120, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
@@ -576,14 +593,14 @@
     },
 
     "RocketVolley": {
-      "arm": { "standInSet": "HomingMissile", "procModel": "rocketArm", "cost": { "ore": 100, "energy": 30 }, "buildTime": 10, "hp": 80, "armor": { "physical": 15, "energy": 10 }, "mass": 22,
-               "weapons": [{ "id": "rocketArm", "stopsToFire": true, "damage": { "physical": 9, "energy": 0 }, "burst": 5, "range": 75, "minRange": 15, "attackTime": 1.1, "hitAt": 0.32, "cooldown": 4,
+      "arm": { "dataOnly": true, "procModel": "rocketArm", "cost": { "ore": 85, "energy": 25 }, "buildTime": 10, "hp": 80, "armor": { "physical": 15, "energy": 10 }, "mass": 22,
+               "weapons": [{ "id": "rocketArm", "stopsToFire": true, "damage": { "physical": 13, "energy": 0 }, "burst": 5, "range": 75, "minRange": 15, "attackTime": 1.1, "hitAt": 0.32, "cooldown": 4,
                              "projectileSpeed": 70, "projectileSize": 0.8, "projectileShape": "missile", "splashRadius": 5, "accuracy": 0.75 }] }
     },
     "CannonTank": {
-      "arm": { "standInSet": "ProtoBlast", "procModel": "tankCannon", "cost": { "ore": 130, "energy": 20 }, "buildTime": 12, "hp": 90, "armor": { "physical": 25, "energy": 10 }, "mass": 28,
+      "arm": { "dataOnly": true, "procModel": "tankCannon", "cost": { "ore": 130, "energy": 20 }, "buildTime": 12, "hp": 90, "armor": { "physical": 25, "energy": 10 }, "mass": 28,
                "requiresTier": 2,
-               "weapons": [{ "id": "tankCannon", "stopsToFire": true, "damage": { "physical": 55, "energy": 0 }, "range": 85, "minRange": 10, "attackTime": 1.5, "cooldown": 3.5,
+               "weapons": [{ "id": "tankCannon", "stopsToFire": true, "damage": { "physical": 60, "energy": 0 }, "range": 85, "minRange": 10, "attackTime": 1.5, "cooldown": 3.5,
                              "projectileSpeed": 110, "projectileSize": 1.2, "projectileShape": "shell", "splashRadius": 5, "accuracy": 0.9 }] }
     },
     "SwordHeavyIon": {
@@ -592,14 +609,14 @@
                "weapons": [{ "id": "ionHeavySword", "stopsToFire": true, "class": "melee", "damage": { "physical": 40, "energy": 25 }, "range": 13, "attackTime": 1.9, "hitAt": 0.6, "cooldown": 0.6 }] }
     },
     "Observer": {
-      "torso": { "standInSet": "Recon", "procModel": "observingTorso", "cost": { "ore": 110, "energy": 50 }, "buildTime": 10, "hp": 180, "armor": { "physical": 15, "energy": 15 }, "mass": 35, "sightRange": 220,
+      "torso": { "standInSet": "Recon", "procModel": "observingTorso", "cost": { "ore": 110, "energy": 50 }, "buildTime": 10, "hp": 200, "armor": { "physical": 20, "energy": 15 }, "mass": 35, "sightRange": 220,
                  "requiresTier": 2 }
     },
 
     "Flamethrower": {
-      "arm": { "standInSet": "GunMini", "procModel": "flamethrower", "cost": { "ore": 110, "energy": 30 }, "buildTime": 11, "hp": 85, "armor": { "physical": 20, "energy": 10 }, "mass": 24,
+      "arm": { "standInSet": "GunMini", "procModel": "flamethrower", "cost": { "ore": 120, "energy": 35 }, "buildTime": 11, "hp": 85, "armor": { "physical": 20, "energy": 10 }, "mass": 24,
                "requiresTier": 2,
-               "weapons": [{ "id": "flamethrower", "stopsToFire": true, "damage": { "physical": 3, "energy": 0 }, "burst": 10, "range": 30, "attackTime": 1.2, "cooldown": 1.5, "projectileColor": "#ff7a2e",
+               "weapons": [{ "id": "flamethrower", "stopsToFire": true, "damage": { "physical": 3, "energy": 0 }, "burst": 12, "range": 30, "attackTime": 1.2, "cooldown": 1.5, "projectileColor": "#ff7a2e",
                              "cone": { "angle": 40 },
                              "effects": [{ "type": "burn", "duration": 3, "damagePerSecond": { "physical": 0, "energy": 5 } }] }] }
     },
@@ -617,7 +634,7 @@
     "Charge": {
       "legs": { "standInSet": "EnhancerMelee", "procModel": "chargeLegs", "cost": { "ore": 140, "energy": 50 }, "buildTime": 12, "hp": 190, "armor": { "physical": 35, "energy": 15 }, "mass": 60, "loadCapacity": 110,
                 "requiresTier": 3,
-                "mobility": { "speedModifier": 0.95, "turnSpeed": 230, "acceleration": 30, "deceleration": 45 },
+                "mobility": { "speedModifier": 1.06, "turnSpeed": 250, "acceleration": 32, "deceleration": 48 },
                 "abilities": [{ "type": "charge", "range": 55, "speedFactor": 2.6, "maxDuration": 1.5, "cooldown": 18, "hitDamage": { "physical": 25, "energy": 0 } }] }
     },
     "ShieldHeavy": {
@@ -632,7 +649,7 @@
                  "mobility": { "speedModifier": 1.12 } }
     },
     "BladePlasma": {
-      "arm": { "standInSet": "HandElectric", "procModel": "plasmaBlade", "cost": { "ore": 100, "energy": 60 }, "buildTime": 10, "hp": 80, "armor": { "physical": 10, "energy": 30 }, "mass": 16,
+      "arm": { "standInSet": "HandElectric", "procModel": "plasmaBlade", "cost": { "ore": 105, "energy": 65 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 30 }, "mass": 16,
                "requiresTier": 2,
                "weapons": [{ "id": "plasmaBlade", "stopsToFire": true, "class": "melee", "damage": { "physical": 6, "energy": 30 }, "range": 11, "attackTime": 1.1, "cooldown": 0.25 }] }
     },
@@ -643,9 +660,9 @@
                 "abilities": [{ "type": "cloak", "whileMoving": true, "duration": 10, "cooldown": 30, "breaksOnAttack": true }] }
     },
     "SniperPlasma": {
-      "arm": { "standInSet": "SniperLaser", "procModel": "plasmaSniper", "cost": { "ore": 150, "energy": 110 }, "buildTime": 14, "hp": 65, "armor": { "physical": 5, "energy": 25 }, "mass": 20,
+      "arm": { "standInSet": "SniperLaser", "procModel": "plasmaSniper", "cost": { "ore": 170, "energy": 125 }, "buildTime": 14, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
                "requiresTier": 3,
-               "weapons": [{ "id": "plasmaSniper", "stopsToFire": true, "damage": { "physical": 20, "energy": 55 }, "range": 170, "attackTime": 2.2, "hitAt": 0.7, "cooldown": 4.5, "accuracy": 0.95, "accuracyLongFactor": 0.95,
+               "weapons": [{ "id": "plasmaSniper", "stopsToFire": true, "damage": { "physical": 20, "energy": 55 }, "range": 170, "attackTime": 2.2, "hitAt": 0.7, "cooldown": 2.7, "accuracy": 0.95, "accuracyLongFactor": 0.95,
                              "projectileSpeed": 140, "projectileSize": 1.4, "projectileShape": "orb", "projectileColor": "#7dff9a", "splashRadius": 3 }] }
     },
 
@@ -658,18 +675,18 @@
                  "mobility": { "speedModifier": 1.06 } }
     },
     "Lightbending": {
-      "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 75 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 25 }, "mass": 40, "sightRange": 95,
+      "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 75 }, "buildTime": 12, "hp": 200, "armor": { "physical": 20, "energy": 25 }, "mass": 40, "sightRange": 95,
                  "requiresTier": 2,
                  "abilities": [{ "type": "evasion", "value": 0.15 }] }
     },
     "GunsLaser": {
-      "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 100 }, "buildTime": 15, "hp": 210, "armor": { "physical": 15, "energy": 35 }, "mass": 50, "sightRange": 100,
+      "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 100 }, "buildTime": 15, "hp": 210, "armor": { "physical": 20, "energy": 35 }, "mass": 50, "sightRange": 100,
                  "requiresTier": 3,
                  "weapons": [{ "id": "laserGunsTorso", "damage": { "physical": 0, "energy": 16 }, "burst": 2, "range": 65, "attackTime": 1.0, "cooldown": 1.6, "accuracy": 0.95, "projectileColor": "#ffb62e",
                                "pierce": { "count": 2, "damageFactor": 0.6, "length": 50 } }] }
     },
     "DeflectorPhoton": {
-      "arm": { "standInSet": "Shield", "procModel": "photonDeflector", "cost": { "ore": 110, "energy": 75 }, "buildTime": 11, "hp": 130, "armor": { "physical": 30, "energy": 45 }, "mass": 22,
+      "arm": { "standInSet": "Shield", "procModel": "photonDeflector", "cost": { "ore": 110, "energy": 75 }, "buildTime": 11, "hp": 130, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
                "requiresTier": 3,
                "abilities": [{ "type": "deflect", "chance": 0.25, "beams": false }] },
       "torso":{ "standInSet": "FieldForce", "procModel": "photonDeflectorTorso", "cost": { "ore": 200, "energy": 110 }, "buildTime": 16, "hp": 260, "armor": { "physical": 35, "energy": 50 }, "mass": 55, "sightRange": 90,
@@ -700,9 +717,6 @@
   },
 
   "crew": {
-    "model": "vehicles/RobotCrew{race}_Anim.glb", "races": ["earth", "mars"],
-    "animationSource": "vehicles/RobotCrewEarth_Anim.glb",
-    "clips": { "idle": "RobotCrewEarth_Anim_anim01", "run": "RobotCrewRun_Anim" },
     "producedAt": ["quartersCrew", "centerTraining"],
     "squadSize": 5,
     "modelScale": 0.5,
@@ -713,13 +727,12 @@
     "hpPerMember": 30,
     "buildTime": 40,
     "armor": { "physical": 0, "energy": 0 }, "sightRange": 60,
-    "mobility": { "movementType": "ground", "moveSpeed": 14, "turnSpeed": 540, "acceleration": 40, "deceleration": 60 },
-    "runAnimRefSpeed": 7
+    "mobility": { "movementType": "ground", "moveSpeed": 14, "turnSpeed": 540, "acceleration": 40, "deceleration": 60 }
   },
 
   "vehicles": {
     "tankCannon": {
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "modelScale": 0.8, "procModel": "mediumTank",
+      "modelScale": 0.8, "procModel": "mediumTank",
       "simBody": { "radius": 4.84, "bodyHeight": 5.29, "aimHeight": 2.65, "muzzle": { "height": 4.03, "forward": 4.63, "pivotZ": 0.15 },
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 5.93, "aimHeight": 2.97, "muzzle": { "height": 4.83, "forward": 6.29, "pivotZ": 2.1 } },
                     "venus": { "radius": 6.78, "bodyHeight": 7.94, "aimHeight": 3.97, "muzzle": { "height": 6.37, "forward": 8.85, "pivotZ": -0.21 } } } },
@@ -727,13 +740,12 @@
       "cost": { "ore": 150, "energy": 20 }, "buildTime": 15,
       "hp": 320, "mass": 250, "armor": { "physical": 40, "energy": 15 }, "sightRange": 90,
       "mobility": { "movementType": "ground", "chassis": "tracks", "moveSpeed": 16, "turnSpeed": 120, "acceleration": 20, "deceleration": 30 },
-      "turret": { "socket": "socket_c6e5475c", "launchSocket": "socket_Launch_1", "turnSpeed": 90,
-                  "models": { "earth": "3DVehicles/d4cd1352.glb", "mars": "3DVehicles/1f91c0f7.glb", "venus": "3DVehicles/9905b259.glb" } },
+      "turret": { "turnSpeed": 90 },
       "weapons": [{ "id": "tankCannon", "mount": "turret", "fireArc": 20, "damage": { "physical": 35, "energy": 0 }, "range": 75, "attackTime": 1.2, "cooldown": 1.8,
                     "projectileSpeed": 90, "splashRadius": 3, "accuracy": 0.9 }]
     },
     "tankMissileLight": {
-      "model": "3DVehicles/MissileCar{race}_Anim.glb", "modelScale": 0.75, "procModel": "lightMissileHover",
+      "modelScale": 0.75, "procModel": "lightMissileHover",
       "simBody": { "radius": 4.25, "bodyHeight": 5.16, "aimHeight": 2.58, "muzzle": { "height": 4.38, "forward": 1.69, "pivotZ": -1.6 },
         "byRace": { "mars": { "radius": 4.29, "bodyHeight": 8.7, "aimHeight": 4.35, "muzzle": { "height": 7.76, "forward": 1.99, "pivotZ": -2.08 } },
                     "venus": { "radius": 4.63, "bodyHeight": 7.82, "aimHeight": 3.91, "muzzle": { "height": 7.93, "forward": 2.06, "pivotZ": -2.13 } } } },
@@ -741,13 +753,12 @@
       "cost": { "ore": 160, "energy": 40 }, "buildTime": 16,
       "hp": 220, "mass": 180, "armor": { "physical": 15, "energy": 10 }, "sightRange": 100,
       "mobility": { "movementType": "hover", "moveSpeed": 22, "turnSpeed": 150, "acceleration": 26, "deceleration": 36 },
-      "turret": { "socket": "socket_c6e5475c", "launchSocket": "socket_Launch_1", "turnSpeed": 120,
-                  "models": { "earth": "3DVehicles/07ffdb79.glb", "mars": "3DVehicles/cca308dc.glb", "venus": "3DVehicles/4a377a72.glb" } },
+      "turret": { "turnSpeed": 120 },
       "weapons": [{ "id": "carMissiles", "mount": "turret", "launchSockets": ["launch_1", "launch_2", "launch_3", "launch_4", "launch_5", "launch_6", "launch_7", "launch_8"], "fireArc": 30, "damage": { "physical": 25, "energy": 0 }, "burst": 2, "range": 110, "minRange": 20, "attackTime": 1.5, "cooldown": 4,
                     "projectileSpeed": 99, "projectileShape": "missile", "splashRadius": 4, "homing": true, "targets": ["ground", "air"] }]
     },
     "tankArtillery": {
-      "model": "3DVehicles/MobileArtillery{race}_Anim.glb", "modelScale": 0.85, "procModel": "tankArtillery", "deploys": true,
+      "modelScale": 0.85, "procModel": "tankArtillery", "deploys": true,
       "simBody": { "radius": 6.41, "bodyHeight": 8.72, "aimHeight": 4.36, "muzzle": { "height": 7.65, "forward": 8.14, "pivotZ": 2.75 },
         "byRace": { "mars": { "radius": 6.01, "bodyHeight": 8.77, "aimHeight": 4.39, "muzzle": { "height": 8.09, "forward": 10.38, "pivotZ": -1.8 } },
                     "venus": { "radius": 6.01, "bodyHeight": 8.85, "aimHeight": 4.43, "muzzle": { "height": 7.75, "forward": 8.2, "pivotZ": 2.28 } } } },
@@ -755,13 +766,12 @@
       "cost": { "ore": 220, "energy": 50 }, "buildTime": 22,
       "hp": 240, "mass": 220, "armor": { "physical": 20, "energy": 10 }, "sightRange": 80,
       "mobility": { "movementType": "ground", "chassis": "wheels", "moveSpeed": 12, "turnSpeed": 90, "acceleration": 12, "deceleration": 24 },
-      "turret": { "socket": "socket_c6e5475c", "launchSocket": "socket_Launch_1", "turnSpeed": 45,
-                  "models": { "earth": "3DVehicles/2dc9874c.glb", "mars": "3DVehicles/e69554e9.glb", "venus": "3DVehicles/60012647.glb" } },
+      "turret": { "turnSpeed": 45 },
       "weapons": [{ "id": "artilleryShell", "mount": "turret", "fireArc": 20, "stopsToFire": true, "class": "artillery", "damage": { "physical": 90, "energy": 0 }, "range": 220, "minRange": 60,
                     "attackTime": 2.5, "hitAt": 0.3, "cooldown": 9, "projectileSpeed": 40, "splashRadius": 20, "accuracy": 0.75 }]
     },
     "jetFighter": {
-      "model": "3DVehicles/HoverJet{race}_Anim.glb", "modelScale": 0.75, "procModel": "fighterJet",
+      "modelScale": 0.75, "procModel": "fighterJet",
       "simBody": { "radius": 6.8, "bodyHeight": 3.22, "aimHeight": 1.61, "muzzle": { "height": -0.07, "forward": 6.8, "pivotZ": 0 },
         "byRace": { "mars": { "radius": 8.03, "bodyHeight": 4.35, "aimHeight": 2.18 }, "venus": { "radius": 12.18, "bodyHeight": 4.61, "aimHeight": 2.3 } } },
       "producedAt": "hangarAircraft", "supply": 2, "requiresTier": 2,
@@ -772,7 +782,7 @@
                     "accuracy": 0.85, "targets": ["ground", "air"] }]
     },
     "jetStealthBomber": {
-      "model": "3DVehicles/HoverBomber{race}_Anim.glb", "modelScale": 0.85, "procModel": "stealthBomber",
+      "modelScale": 0.85, "procModel": "stealthBomber",
       "simBody": { "radius": 12.83, "bodyHeight": 3.95, "aimHeight": 1.97,
         "byRace": { "mars": { "radius": 11.65, "bodyHeight": 5.1, "aimHeight": 2.55 }, "venus": { "radius": 11.23, "bodyHeight": 7.07, "aimHeight": 3.54 } } },
       "producedAt": "hangarAircraft", "supply": 3, "requires": ["centerResearch"], "requiresTier": 3,
@@ -784,7 +794,7 @@
                     "splashRadius": 15, "accuracy": 0.8 }]
     },
     "truckBuilder": {
-      "model": "3DVehicles/HoverTruck{race}_Anim.glb", "modelScale": 0.55, "procModel": "truckBuilder", "procScale": 0.72,
+      "modelScale": 0.55, "procModel": "truckBuilder", "procScale": 0.72,
       "simBody": { "radius": 4.3, "bodyHeight": 4.27, "aimHeight": 2.14,
         "byRace": { "mars": { "bodyHeight": 4.86, "aimHeight": 2.43 }, "venus": { "bodyHeight": 5.86, "aimHeight": 2.93 },
                     "mercury": { "bodyHeight": 4.02, "aimHeight": 2.01 } } },
@@ -797,7 +807,7 @@
                     { "type": "repair", "rate": 0.03, "range": 10, "costPerHp": { "ore": 0.1 } }]
     },
     "truckDrill": {
-      "model": "3DVehicles/DrillTruck{race}_Anim.glb", "modelScale": 0.6, "procModel": "truckDrill", "procScale": 0.7,
+      "modelScale": 0.6, "procModel": "truckDrill", "procScale": 0.7,
       "simBody": { "radius": 3.5, "bodyHeight": 4.28, "aimHeight": 2.14,
         "byRace": { "mars": { "bodyHeight": 4.75, "aimHeight": 2.38 }, "venus": { "bodyHeight": 3.97, "aimHeight": 1.99 },
                     "mercury": { "bodyHeight": 4.07, "aimHeight": 2.04 } } },
@@ -810,7 +820,7 @@
     },
     "tankHeavy": {
       "note": "[VZ1-W3] Earth TankHeavyEarth: twin cannon, a volley of two shots (muzzle, 0.3 s later muzzle_b, 35 each = 70 per volley as before) + roof AA gun (muzzle_2). Mars TankHeavyMars: rocket block instead of the cannon (byRace.mars.weapons: heavyRocket, same damage / range / cycle as heavyCannon) + cabin AA gun. Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankHeavy", "modelScale": 0.85,
+      "procModel": "tankHeavy", "modelScale": 0.85,
       "simBody": { "radius": 5.31, "bodyHeight": 6.03, "aimHeight": 3.02,
         "muzzle": { "height": 4.25, "forward": 5.78, "pivotZ": -0.5, "x": -0.42 },
         "sockets": { "muzzle_b": { "height": 4.25, "forward": 5.78, "pivotZ": -0.5, "x": 0.42 },
@@ -837,7 +847,7 @@
     },
     "tankMissileHeavy": {
       "note": "Procedural unit (proc-units-wire.md): one big rocket on a raised cradle. Balance is a first estimate.",
-      "model": "3DVehicles/MissileCar{race}_Anim.glb", "procModel": "tankMissileHeavy", "modelScale": 0.8,
+      "procModel": "tankMissileHeavy", "modelScale": 0.8,
       "simBody": { "radius": 4.63, "bodyHeight": 6.24, "aimHeight": 3.12,
         "byRace": { "mars": { "radius": 4.58, "bodyHeight": 6.79, "aimHeight": 3.4, "muzzle": { "height": 6.31, "forward": 5.35, "pivotZ": -1.4 } },
                     "venus": { "radius": 4.94, "bodyHeight": 6.28, "aimHeight": 3.14 } } },
@@ -850,7 +860,7 @@
     },
     "jetFighterAdvanced": {
       "note": "Procedural unit (proc-units-wire.md): nose gun (muzzle) + wing missiles. Balance is a first estimate.",
-      "model": "3DVehicles/HoverJet{race}_Anim.glb", "procModel": "jetFighterAdvanced", "modelScale": 0.85,
+      "procModel": "jetFighterAdvanced", "modelScale": 0.85,
       "simBody": { "radius": 8.33, "bodyHeight": 2.45, "aimHeight": 1.23, "muzzle": { "height": -0.55, "forward": 7.5, "pivotZ": 0 },
         "byRace": { "mars": { "radius": 9.1, "bodyHeight": 4.94, "aimHeight": 2.47 }, "venus": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 } } },
       "producedAt": "hangarAircraft", "supply": 3, "requires": ["centerResearch"], "requiresTier": 3,
@@ -866,7 +876,7 @@
     },
     "jetFighterHeavy": {
       "note": "Procedural unit (proc-units-wire.md): rotary cannon (muzzle_2) + missile block. Balance is a first estimate.",
-      "model": "3DVehicles/HoverJet{race}_Anim.glb", "procModel": "jetFighterHeavy", "modelScale": 0.85,
+      "procModel": "jetFighterHeavy", "modelScale": 0.85,
       "simBody": { "radius": 8.53, "bodyHeight": 5.67, "aimHeight": 2.83,
         "byRace": { "mars": { "radius": 8.91, "bodyHeight": 3.72, "aimHeight": 1.86, "sockets": { "muzzle_2": { "height": -1.05, "forward": 7.2, "pivotZ": 0 } } }, "venus": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 } } },
       "producedAt": "hangarAircraft", "supply": 4, "requires": ["centerResearch"], "requiresTier": 2,
@@ -882,7 +892,7 @@
     },
     "jetBomberHeavy": {
       "note": "Procedural unit (proc-units-wire.md): six bomb sockets, tail / dorsal guns are visual only for now. Balance is a first estimate.",
-      "model": "3DVehicles/HoverBomber{race}_Anim.glb", "procModel": "jetBomberHeavy", "modelScale": 0.6,
+      "procModel": "jetBomberHeavy", "modelScale": 0.6,
       "simBody": { "radius": 9.06, "bodyHeight": 2.79, "aimHeight": 1.39,
         "byRace": { "mars": { "radius": 8.22, "bodyHeight": 2.61, "aimHeight": 1.31 }, "venus": { "radius": 7.93, "bodyHeight": 4.21, "aimHeight": 2.11 } } },
       "producedAt": "hangarAircraft", "supply": 4, "requires": ["centerResearch"], "requiresTier": 3,
@@ -894,7 +904,7 @@
     },
     "tankPlasmaLight": {
       "note": "Procedural unit (proc-units-wire.md): plasma gun, can elevate against air. Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankPlasmaLight", "modelScale": 0.8,
+      "procModel": "tankPlasmaLight", "modelScale": 0.8,
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 },
                     "venus": { "radius": 6.01, "bodyHeight": 6.18, "aimHeight": 3.09, "muzzle": { "height": 4.08, "forward": 1.0, "pivotZ": -1.0 } } } },
@@ -907,7 +917,7 @@
     },
     "tankElectric": {
       "note": "Procedural unit (proc-units-wire.md): lightning gun between two tesla pylons. Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankElectric", "modelScale": 0.8,
+      "procModel": "tankElectric", "modelScale": 0.8,
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 },
                     "venus": { "radius": 5.76, "bodyHeight": 5.08, "aimHeight": 2.54, "muzzle": { "height": 1.49, "forward": 2.75, "pivotZ": 2.75 } } } },
@@ -920,7 +930,7 @@
     },
     "tankStealth": {
       "note": "Procedural unit (proc-units-wire.md): cloaks while standing still and not firing (src/game/Stealth.js: hidden from enemies until detected or it fires). Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankStealth", "modelScale": 0.8,
+      "procModel": "tankStealth", "modelScale": 0.8,
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 },
                     "venus": { "radius": 6.78, "bodyHeight": 4.17, "aimHeight": 2.09, "muzzle": { "height": 2.02, "forward": 3.84, "pivotZ": 3.4 } } } },
@@ -935,7 +945,7 @@
     },
     "jetStealth": {
       "note": "Procedural unit (proc-units-wire.md): cloaked also while flying (src/game/Stealth.js). Balance is a first estimate.",
-      "model": "3DVehicles/HoverJet{race}_Anim.glb", "procModel": "jetStealth", "modelScale": 0.8,
+      "procModel": "jetStealth", "modelScale": 0.8,
       "simBody": { "radius": 8.03, "bodyHeight": 5.34, "aimHeight": 2.67,
         "byRace": { "mars": { "radius": 8.57, "bodyHeight": 4.65, "aimHeight": 2.32 },
                     "venus": { "radius": 11.08, "bodyHeight": 3.83, "aimHeight": 1.92, "muzzle": { "height": 0.02, "forward": 10.8, "pivotZ": 0 } } } },
@@ -949,7 +959,7 @@
     },
     "tankLaserLight": {
       "note": "Procedural unit (proc-units-wire.md): one laser. Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankLaserLight", "modelScale": 0.8,
+      "procModel": "tankLaserLight", "modelScale": 0.8,
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "venus": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 },
                     "mercury": { "radius": 5.0, "bodyHeight": 3.73, "aimHeight": 1.87, "muzzle": { "height": 1.4, "forward": 1.05, "pivotZ": 4.25 } } } },
@@ -962,7 +972,7 @@
     },
     "tankLaserMedium": {
       "note": "Procedural unit (proc-units-wire.md): main laser (muzzle) + roof AA laser (muzzle_2). Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankLaserMedium", "modelScale": 0.8,
+      "procModel": "tankLaserMedium", "modelScale": 0.8,
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "venus": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 },
                     "mercury": { "radius": 5.0, "bodyHeight": 4.48, "aimHeight": 2.24, "muzzle": { "height": 3.1, "forward": 3.6, "pivotZ": 0.8 },
@@ -980,7 +990,7 @@
     },
     "tankLaserHeavy": {
       "note": "Procedural unit (proc-units-wire.md): very long laser, long range, no anchoring. Balance is a first estimate.",
-      "model": "3DVehicles/GunTank{race}_Anim.glb", "procModel": "tankLaserHeavy", "modelScale": 0.8,
+      "procModel": "tankLaserHeavy", "modelScale": 0.8,
       "simBody": { "radius": 5.0, "bodyHeight": 3.53, "aimHeight": 1.77,
         "byRace": { "mars": { "radius": 5.78, "bodyHeight": 3.91, "aimHeight": 1.96 }, "venus": { "radius": 6.78, "bodyHeight": 5.84, "aimHeight": 2.92 },
                     "mercury": { "radius": 5.0, "bodyHeight": 4.32, "aimHeight": 2.16, "muzzle": { "height": 2.75, "forward": 4.8, "pivotZ": 1.2 } } } },
@@ -994,7 +1004,7 @@
     "truckTargeting": {
       "note": "Procedural unit (proc-units-wire.md): support vehicle with a tall dish, no weapons. designationRange (A9-F2, Auras.js / Stealth.js): enemies in range are easier to hit for its alliance (rules.auras.designationAccuracy) and cloaked ones are detected. Balance is a first estimate.",
       "designationRange": 120,
-      "model": "3DVehicles/HoverTruck{race}_Anim.glb", "procModel": "truckTargeting", "modelScale": 0.7,
+      "procModel": "truckTargeting", "modelScale": 0.7,
       "simBody": { "radius": 5.43, "bodyHeight": 5.87, "aimHeight": 2.93,
         "byRace": { "mars": { "radius": 5.24, "bodyHeight": 4.84, "aimHeight": 2.42 }, "venus": { "radius": 5.8, "bodyHeight": 5.24, "aimHeight": 2.62 },
                     "mercury": { "radius": 4.55, "bodyHeight": 3.82, "aimHeight": 1.91 } } },
@@ -1005,7 +1015,7 @@
     },
     "jetLaserLight": {
       "note": "Procedural unit (proc-units-wire.md): nose laser, two beam exhausts. Balance is a first estimate.",
-      "model": "3DVehicles/HoverJet{race}_Anim.glb", "procModel": "jetLaserLight", "modelScale": 0.8,
+      "procModel": "jetLaserLight", "modelScale": 0.8,
       "simBody": { "radius": 8.03, "bodyHeight": 5.34, "aimHeight": 2.67,
         "byRace": { "mars": { "radius": 8.57, "bodyHeight": 4.65, "aimHeight": 2.32 }, "venus": { "radius": 12.99, "bodyHeight": 4.92, "aimHeight": 2.46 },
                     "mercury": { "radius": 6.5, "bodyHeight": 3.5, "aimHeight": 1.75, "muzzle": { "height": -0.12, "forward": 6.5, "pivotZ": 0 } } } },
@@ -1018,7 +1028,7 @@
     },
     "jetLaserHeavy": {
       "note": "Procedural unit (proc-units-wire.md): two nose lasers (muzzle, muzzle_2). Balance is a first estimate.",
-      "model": "3DVehicles/HoverJet{race}_Anim.glb", "procModel": "jetLaserHeavy", "modelScale": 0.85,
+      "procModel": "jetLaserHeavy", "modelScale": 0.85,
       "simBody": { "radius": 8.53, "bodyHeight": 5.67, "aimHeight": 2.83,
         "byRace": { "mars": { "radius": 9.1, "bodyHeight": 4.94, "aimHeight": 2.47 }, "venus": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 },
                     "mercury": { "radius": 8.53, "bodyHeight": 3.9, "aimHeight": 1.95, "muzzle": { "height": -0.05, "forward": 6.85, "pivotZ": 0 },
@@ -1039,27 +1049,26 @@
   "structures": {
     "outpost": {
       "note": "Teleport for extra large maps, not used yet. The main building is centerCommand (hq: true).",
-      "model": "3DStructures{race}/Outpost{race}_Anim.glb", "buildable": false,
+      "buildable": false,
       "simBody": { "halfX": 12.8, "halfZ": 12.8, "bodyHeight": 42.15 },
       "cost": { "ore": 600, "energy": 200 }, "buildTime": 90,
       "hp": 2500, "armor": { "physical": 60, "energy": 40 }, "sightRange": 120
     },
     "panelSolar": {
-      "model": "3DStructures{race}/SolarPanel{race}_Anim.glb", "sunTracking": true,
+      "sunTracking": true,
       "simBody": { "halfX": 6.7378, "halfZ": 6.4482, "bodyHeight": 14.0521 },
       "cost": { "ore": 80, "energy": 0 }, "buildTime": 15,
       "hp": 400, "armor": { "physical": 10, "energy": 10 }, "sightRange": 40,
       "income": { "energy": 2 }
     },
     "bankEnergy": {
-      "model": "3DStructures{race}/EnergyBank{race}_Anim.glb", "role": "power",
+      "role": "power",
       "simBody": { "halfX": 8, "halfZ": 8, "bodyHeight": 6, "byRace": { "venus": { "halfX": 6.9823, "halfZ": 6.9823, "bodyHeight": 10.4451 } } },
       "cost": { "ore": 120, "energy": 40 }, "buildTime": 20,
       "hp": 600, "armor": { "physical": 20, "energy": 20 }, "sightRange": 40,
       "storage": { "energy": 200 }
     },
     "centerCommand": {
-      "model": "3DStructures{race}/MatterConverter{race}_Anim.glb",
       "simBody": { "halfX": 27.295, "halfZ": 27.9147, "bodyHeight": 19.8184,
                    "byRace": { "mars": { "halfX": 27.0336, "bodyHeight": 21.1077 }, "venus": { "halfX": 32.7981, "halfZ": 32.7981, "bodyHeight": 21.8654 } } },
       "hq": true,
@@ -1068,12 +1077,10 @@
       "hp": 2500, "armor": { "physical": 60, "energy": 40 }, "sightRange": 120,
       "supplyProvided": 20,
       "income": { "ore": 1, "energy": 0.5 },
-      "animSpeed": 0.4,
       "conversion": { "input": { "energy": 4 }, "output": { "ore": 2 }, "interval": 1 }
     },
     "quartersCrew": {
       "note": "[OL3] Crew building (two former buildings merged, same numbers; exclusive via races[*].exclusive.structures). Variants by faction: byRace.<race>.procModel = procedural model variant (src/procedural/registry.js PROCEDURAL_VARIANTS, default = the building id); GLB per faction in data/glbModels.json.",
-      "model": "3DStructures{race}/CryoFarm{race}_Anim.glb",
       "simBody": { "halfX": 7.3965, "halfZ": 7.9965, "bodyHeight": 9.9,
                    "byRace": { "mars": { "halfX": 7.2087, "halfZ": 7.7934, "bodyHeight": 9.7854 }, "venus": { "halfX": 7.3349, "halfZ": 8.2192, "bodyHeight": 9.8175 } } },
       "cost": { "ore": 150, "energy": 30 }, "buildTime": 25,
@@ -1083,7 +1090,6 @@
       "byRace": { "mercury": { "procModel": "quartersCrewTower" } }
     },
     "factoryRobot": {
-      "model": "3DStructures{race}/RobotPartFactory{race}_Anim.glb",
       "simBody": { "halfX": 18.5, "halfZ": 12.5, "bodyHeight": 20.5942,
                    "byRace": { "mars": { "bodyHeight": 19 }, "venus": { "halfZ": 13.6111, "bodyHeight": 17.0266 } } },
       "cost": { "ore": 160, "energy": 50 }, "buildTime": 35,
@@ -1091,7 +1097,6 @@
       "produces": ["part"], "energyUse": 4.5
     },
     "bayRobot": {
-      "model": "3DStructures{race}/RobotAssemblyBay{race}_Anim.glb",
       "simBody": { "halfX": 16, "halfZ": 16, "bodyHeight": 2 },
       "cost": { "ore": 200, "energy": 70 }, "buildTime": 40,
       "hp": 1400, "armor": { "physical": 40, "energy": 30 }, "sightRange": 60,
@@ -1099,7 +1104,6 @@
       "produces": ["mech"], "energyUse": 4.5
     },
     "factoryVehicle": {
-      "model": "3DStructures{race}/VehicleFactory{race}_Anim.glb",
       "simBody": { "halfX": 9.5265, "halfZ": 14.334, "bodyHeight": 11.6027,
                    "byRace": { "mars": { "halfX": 9.9305, "halfZ": 14.3254, "bodyHeight": 11.6428 }, "venus": { "halfZ": 14.384, "bodyHeight": 11.6461 } } },
       "cost": { "ore": 250, "energy": 60 }, "buildTime": 40,
@@ -1107,7 +1111,7 @@
       "produces": ["vehicle"], "energyUse": 4.5
     },
     "hangarAircraft": {
-      "model": "3DStructures{race}/AircraftHanger{race}_Anim.glb", "role": "aircraft",
+      "role": "aircraft",
       "simBody": { "halfX": 16.565, "halfZ": 7.566, "bodyHeight": 34.75, "byRace": { "venus": { "halfX": 17.1165, "halfZ": 11.1875, "bodyHeight": 32.125 } } },
       "cost": { "ore": 320, "energy": 150 }, "buildTime": 50,
       "hp": 1200, "armor": { "physical": 35, "energy": 35 }, "sightRange": 70,
@@ -1115,14 +1119,12 @@
       "produces": ["vehicle"], "energyUse": 4.5
     },
     "centerTraining": {
-      "model": "3DStructuresEarth/CrewTrainingFacilityEarth_Anim.glb", "races": [],
       "simBody": { "halfX": 14.85, "halfZ": 19.4156, "bodyHeight": 18.9925 },
       "cost": { "ore": 180, "energy": 40 }, "buildTime": 30,
       "hp": 1000, "armor": { "physical": 35, "energy": 30 }, "sightRange": 60,
       "produces": ["crew"], "energyUse": 4.5
     },
     "centerResearch": {
-      "model": "3DStructures{race}/ResearchFacility{race}_Anim.glb",
       "simBody": { "halfX": 12.1976, "halfZ": 15.8543, "bodyHeight": 37.875,
                    "byRace": { "mars": { "halfX": 10.8713, "halfZ": 13.2523, "bodyHeight": 37.9387 }, "venus": { "halfX": 11.5, "halfZ": 10, "bodyHeight": 35.0725 } } },
       "cost": { "ore": 300, "energy": 150 }, "buildTime": 60,
@@ -1131,7 +1133,6 @@
       "produces": ["research"], "energyUse": 4.5
     },
     "centerResearchAdvanced": {
-      "model": "3DStructures{race}/DataRelay{race}_Anim.glb",
       "simBody": { "halfX": 4.1295, "halfZ": 4.9647, "bodyHeight": 15.648,
                    "byRace": { "mars": { "halfX": 8.3964, "halfZ": 4.375, "bodyHeight": 15.4009 }, "venus": { "halfX": 5.7852, "halfZ": 5.7852, "bodyHeight": 18.95 } } },
       "cost": { "ore": 400, "energy": 200 }, "buildTime": 70,
@@ -1140,7 +1141,6 @@
       "maxPerTeam": 1
     },
     "turretAntiLand": {
-      "model": "3DStructures{race}/PointDefenseSystem{race}_Anim.glb",
       "simBody": { "halfX": 7.5426, "halfZ": 8.3305, "bodyHeight": 16.0375, "muzzles": [[0, 9.5, 0.0805]],
                    "byRace": { "mars": { "halfX": 7.4969, "halfZ": 8.28, "bodyHeight": 15.9418, "muzzles": [[0, 9.5, 0.08]] },
                                "venus": { "halfX": 5.2664, "halfZ": 5.5374, "bodyHeight": 15.9418, "muzzles": [[0, 9.5, 0]] } } },
@@ -1151,8 +1151,8 @@
                     "projectileShape": "shell", "accuracy": 0.85, "fireArc": 360, "targets": ["ground", "air", "projectile"] }]
     },
     "turretAntiAir": {
-      "note": "Anti-air only, strong. Model is a procedural one (registry); the PDS GLB is only the footprint / fallback.",
-      "model": "3DStructures{race}/PointDefenseSystem{race}_Anim.glb", "role": "pointDefense",
+      "note": "Anti-air only, strong. Model: approved GLB (data/glbModels.json) or procedural (registry); simBody shared with the point defence.",
+      "role": "pointDefense",
       "simBody": { "halfX": 7.5426, "halfZ": 8.3305, "bodyHeight": 16.0375,
                    "byRace": { "mars": { "halfX": 7.4969, "halfZ": 8.28, "bodyHeight": 15.9418 }, "venus": { "halfX": 5.2664, "halfZ": 5.5374, "bodyHeight": 15.9418 } } },
       "cost": { "ore": 260, "energy": 160 }, "buildTime": 35,
@@ -1172,15 +1172,15 @@
     },
     "towerRecon": {
       "note": "Common building. Detection reveals cloaked enemies within radius (src/game/Stealth.js, finished and powered).",
-      "model": "3DStructures{race}/SolarPanel{race}_Anim.glb", "role": "pointDefense",
+      "role": "pointDefense",
       "simBody": { "halfX": 6.7378, "halfZ": 6.4482, "bodyHeight": 14.0521 },
       "cost": { "ore": 120, "energy": 60 }, "buildTime": 20,
       "hp": 500, "armor": { "physical": 20, "energy": 20 }, "sightRange": 170,
       "abilities": [{ "type": "detection", "radius": 150 }], "energyUse": 1.5
     },
     "generatorPower": {
-      "note": "Strong energy source. Destroyed (when finished) = huge explosion hurting nearby buildings and units, see `explosion` (Combat.structureBlast). Model is procedural; the Outpost GLB is only the footprint / fallback.",
-      "model": "3DStructures{race}/Outpost{race}_Anim.glb", "role": "power",
+      "note": "Strong energy source. Destroyed (when finished) = huge explosion hurting nearby buildings and units, see `explosion` (Combat.structureBlast). Model: approved GLB or procedural; simBody shared with the outpost.",
+      "role": "power",
       "simBody": { "halfX": 12.8, "halfZ": 12.8, "bodyHeight": 42.15 },
       "cost": { "ore": 700, "energy": 200 }, "buildTime": 80,
       "hp": 4500, "armor": { "physical": 80, "energy": 70 }, "sightRange": 90,
@@ -1190,8 +1190,7 @@
                      "damageType": "energy", "falloff": 0.5, "chainsToGenerators": true }
     },
     "extractorOreDeep": {
-      "note": "Built anywhere (user 2026-11-24); produces ore endlessly, slower than a drill truck (Economy, docs/notes/h3-deep-extractor.md). Model is procedural; the PDS GLB is only the footprint / fallback.",
-      "model": "3DStructures{race}/PointDefenseSystem{race}_Anim.glb",
+      "note": "Built anywhere (user 2026-11-24); produces ore endlessly, slower than a drill truck (Economy, docs/notes/h3-deep-extractor.md). Model: approved GLB or procedural; simBody shared with the point defence.",
       "simBody": { "halfX": 7.5426, "halfZ": 8.3305, "bodyHeight": 16.0375,
                    "byRace": { "mars": { "halfX": 7.4969, "halfZ": 8.28, "bodyHeight": 15.9418 }, "venus": { "halfX": 5.2664, "halfZ": 5.5374, "bodyHeight": 15.9418 } } },
       "cost": { "ore": 450, "energy": 200 }, "buildTime": 60,
@@ -1200,7 +1199,7 @@
       "deepExtraction": { "ratePerSecond": 1.5, "infinite": true }
     },
     "turretRail": {
-      "model": "3DStructures{race}/RailGun{race}_Anim.glb", "buildable": true,
+      "buildable": true,
       "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 14.3637 },
       "cost": { "ore": 350, "energy": 200 }, "buildTime": 50,
       "hp": 1100, "armor": { "physical": 50, "energy": 40 }, "sightRange": 162,
@@ -1209,7 +1208,7 @@
       "weapons": [{ "id": "turretRail","damage": { "physical": 120, "energy": 0 }, "range": 180, "attackTime": 1.0, "hitAt": 0.2, "cooldown": 6, "accuracy": 0.95, "accuracyLongFactor": 0.95 }]
     },
     "wall": {
-      "model": "3DStructures{race}/MobileWall{race}_Anim.glb", "modelScale": 1.5,
+      "modelScale": 1.5,
       "simBody": { "halfX": 7.8, "halfZ": 7.8, "bodyHeight": 18.975, "turretHeight": 19.5,
                    "byRace": { "venus": { "halfX": 6.1875, "halfZ": 6.375, "bodyHeight": 18.7526, "turretHeight": 18.75 } } },
       "placement": "wall", "wallSegment": "wallSegment", "turretSocket": "socket_c6e5475c",
@@ -1217,7 +1216,7 @@
       "hp": 900, "armor": { "physical": 60, "energy": 30 }, "sightRange": 30
     },
     "wallSegment": {
-      "model": "3DStructures{race}/MobileWallWall{race}.glb", "modelScale": 1.5, "buildable": false,
+      "modelScale": 1.5, "buildable": false,
       "simBody": { "halfX": 24, "halfZ": 4.0163, "bodyHeight": 13.5,
                    "byRace": { "mars": { "halfX": 24.0938, "halfZ": 3.825 }, "venus": { "halfX": 23.8997, "halfZ": 3.375, "bodyHeight": 14.85 } } },
       "gateUpgrade": "wallGate",
@@ -1225,7 +1224,7 @@
       "hp": 1200, "armor": { "physical": 60, "energy": 30 }, "sightRange": 20
     },
     "wallGate": {
-      "model": "3DStructures{race}/MobileWallWall{race}.glb", "modelScale": 1.5, "buildable": false,
+      "modelScale": 1.5, "buildable": false,
       "simBody": { "halfX": 24, "halfZ": 4.0163, "bodyHeight": 13.5,
                    "byRace": { "mars": { "halfX": 24.0938, "halfZ": 3.825 }, "venus": { "halfX": 23.8997, "halfZ": 3.375, "bodyHeight": 14.85 } } },
       "gate": true, "gateOpenRange": 20, "selfBuild": true,
@@ -1233,7 +1232,7 @@
       "hp": 1200, "armor": { "physical": 60, "energy": 30 }, "sightRange": 20
     },
     "turretWallGun": {
-      "model": "3DStructures{race}/MobileWallGunTurret{race}_Anim.glb", "modelScale": 1.5,
+      "modelScale": 1.5,
       "simBody": { "halfX": 3.735, "halfZ": 10.4308, "bodyHeight": 10.0244, "muzzles": [[-1.35, 6.3, 15.8034], [1.275, 6.3, 15.825]],
                    "byRace": { "mars": { "halfX": 3.6228, "halfZ": 10.1174, "bodyHeight": 8.1285, "muzzles": [[-1.35, 4.5, 15.3534], [1.275, 4.5, 15.375]] },
                                "venus": { "halfX": 3.051, "halfZ": 10.064, "bodyHeight": 5.1291, "muzzles": [[0.075, 3.375, 12.225]] } } },
@@ -1245,7 +1244,7 @@
                     "projectileSpeed": 140, "projectileShape": "shell", "accuracy": 0.85, "fireArc": 20 }]
     },
     "turretWallLaser": {
-      "model": "3DStructures{race}/MobileWallLaserTurret{race}_Anim.glb", "modelScale": 1.5,
+      "modelScale": 1.5,
       "simBody": { "halfX": 3.3413, "halfZ": 8.9736, "bodyHeight": 7.1648, "muzzles": [[0, 4.2, 15.9333]],
                    "byRace": { "mars": { "halfZ": 8.9749, "muzzles": [[0, 4.125, 15.1071]] }, "venus": { "halfZ": 8.9749, "bodyHeight": 6.7898, "muzzles": [[0, 4.05, 19.0821]] } } },
       "placement": "post", "mountOn": "wall", "turnSpeed": 120, "launchSockets": ["socket_Launch_1"],
@@ -1256,7 +1255,6 @@
     },
     "towerLookout": {
       "note": "A9: unarmed watch post; sightRange 150 reveals the fog of war (no terrain line-of-sight in the fog, so no extra code).",
-      "model": "3DStructures{race}/ImagingPole{race}_Anim.glb",
       "simBody": { "halfX": 1.0245, "halfZ": 1.0245, "bodyHeight": 10.62 },
       "cost": { "ore": 150, "energy": 60 }, "buildTime": 20,
       "hp": 400, "armor": { "physical": 15, "energy": 15 }, "sightRange": 150,
@@ -1264,7 +1262,7 @@
     },
     "bombIon": {
       "note": "A9: superweapon (F3, src/game/Superweapons.js). Exclusive earth, mercury (mercury uses the earth model).",
-      "model": "3DStructures{race}/OrbitalBomb{race}_Skel.glb", "buildable": false,
+      "buildable": false,
       "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 16.0845 },
       "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
       "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
@@ -1274,7 +1272,7 @@
     },
     "bombNuclear": {
       "note": "A9: superweapon (F3). Exclusive mars.",
-      "model": "3DStructuresMars/TectonicTorpedoMars_Skel.glb", "buildable": false,
+      "buildable": false,
       "simBody": { "halfX": 10, "halfZ": 11.0177, "bodyHeight": 17.3893 },
       "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
       "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
@@ -1284,7 +1282,7 @@
     },
     "bombPlasma": {
       "note": "A9: superweapon (F3). Exclusive venus.",
-      "model": "3DStructuresVenus/PhaseChargeVenus_Skel.glb", "buildable": false,
+      "buildable": false,
       "simBody": { "halfX": 10, "halfZ": 11.3625, "bodyHeight": 15.7775 },
       "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
       "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,

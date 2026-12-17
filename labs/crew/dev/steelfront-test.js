@@ -450,6 +450,8 @@ function botMatchCheck() {
   const lastX = new Float64Array(n), lastZ = new Float64Array(n), still = new Float64Array(n);
   let worstStill = 0, worstMech = -1, detHash = null, error = null, t = 0;
   let worstMechAt = '';
+  const firedWin = new Uint8Array(n), quiet = new Float64Array(n), stillFired = new Float64Array(n);   // [C146 round 2]
+  let worstQuiet = 0;
   const spent = new Float64Array(n);   // [C126 round 3] money spent in the assembly per mech (earned = money + spent - start)
   // [C124 round 3] the waves of both teams meet on every lane; a unit driving its lane (no target, not holding) never stands
   const VL = sim.vehicles.list;
@@ -473,19 +475,31 @@ function botMatchCheck() {
         const e = sim.events.at ? sim.events.at(k) : sim.events.list[k];
         if (e.type === EV.SF_SHOP && e.a >= 0 && e.a < n) spent[e.a] += e.c;
       }
+      // [C146 round 2] did it fire in this sample window (a bot fighting from one spot - a defender at its core in the
+      // final siege - is not stuck; QA round 1: 125 s at its own core (283, -297) in the match's last minutes)
+      for (let i = 0; i < n; i++) for (const arm of sim.mechs[i].arms) if (arm.firedTick === sim.tick) firedWin[i] = 1;
       if (t % sample !== 0) continue;
       for (let i = 0; i < n; i++) {
         const m = sim.mechs[i];
         const moved = Math.hypot(m.x - lastX[i], m.z - lastZ[i]) >= STUCK_METRES;
         lastX[i] = m.x; lastZ[i] = m.z;
-        if (!m.alive || moved || inBunker(m)) { still[i] = 0; continue; }
+        const fired = firedWin[i] === 1;
+        firedWin[i] = 0;
+        if (!m.alive || moved || inBunker(m)) { still[i] = 0; quiet[i] = 0; stillFired[i] = 0; continue; }
         still[i] += STUCK_SAMPLE_SECONDS;
+        if (fired) { stillFired[i] += STUCK_SAMPLE_SECONDS; quiet[i] = 0; } else quiet[i] += STUCK_SAMPLE_SECONDS;
+        worstQuiet = Math.max(worstQuiet, quiet[i]);
         if (still[i] > worstStill) {
           worstStill = still[i]; worstMech = i;
           // [C126 round 3] where it stands and why (assembly zone / shopping / mounting, its target)
+          // [C146 round 2] + its Steelfront plan (mode LANE 0 / JUNGLE 1 / BOSS 2 / DEFEND 3 / RECALL 4, place, boss phase),
+          // its target, the minute and how many of those seconds it was firing
           const B = sim.brains[i];
+          const P = B?.moba;
           worstMechAt = `(${m.x.toFixed(0)}, ${m.z.toFixed(0)}) team ${m.team} zone ${sim.shop ? zoneOf(sim, i) : -1}`
-            + ` shopping ${!!B?.sf?.shopping} servicing ${!!m.servicing} forced ${!!B?.forced} speed ${(m.speed ?? 0).toFixed(1)}`;
+            + ` shopping ${!!B?.sf?.shopping} servicing ${!!m.servicing} forced ${!!B?.forced} speed ${(m.speed ?? 0).toFixed(1)}`
+            + `; mode ${P?.mode} place ${P?.place} phase ${P?.phase} target ${B?.target} visible ${B?.visible}`
+            + ` at min ${(t / sim.hz / 60).toFixed(1)}, firing ${stillFired[i]} of ${still[i]} s`;
         }
       }
       for (let k = 0; k < nv; k++) {
@@ -550,7 +564,7 @@ function botMatchCheck() {
   } else log(`     (bot match pace after ${minutes} min: ${progress}; structure falls checked from C130 - bots)`);
   pace.report({ data, log }, Math.min(t, max) / sim.hz / 60);   // [C130]
   check(worstStill <= STUCK_SECONDS, `no bot stands still (< ${STUCK_METRES} m) outside its bunker longer than ${STUCK_SECONDS} s`,
-    `longest ${worstStill} s (mech ${worstMech} ${worstMechAt})`);
+    `longest ${worstStill} s (mech ${worstMech} ${worstMechAt}); longest stand without firing ${worstQuiet} s`);
   // [C126 round 3] the T3 kit from the measured income of this match (money earned per minute: the best mech and the mean)
   if (sim.shop) {
     const mins = Math.min(t, max) / sim.hz / 60;

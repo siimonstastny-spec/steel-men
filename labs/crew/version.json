@@ -1,8 +1,8 @@
 {
   "lab": "crew",
-  "labVersion": "poc-0.20",
-  "game": "v54",
-  "build": "2026-12-17T16:27:36Z",
+  "labVersion": "poc-0.21",
+  "game": "v55",
+  "build": "2026-12-17T18:36:37Z",
   "files": [
     "data/achievements.json",
     "data/animation.json",
@@ -197,6 +197,8 @@
     "dev/testlog-test.html",
     "dev/test-profile.html",
     "dev/test-profile.js",
+    "dev/tier-bridge-test.html",
+    "dev/tier-bridge-test.js",
     "dev/transfer-test.html",
     "dev/transfer-test.js",
     "dev/weakspot-test.html",

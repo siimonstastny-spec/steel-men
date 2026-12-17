@@ -57,7 +57,9 @@ async function main() {
 
   // ---- start kits ----
   section('Start kits of the factions');
-  const expectedStart = { earth: ['artillery'], mars: ['brawler'], venus: ['cannon'], mercury: ['brawler'] };   // venus: CannonPlasma = a cannon
+  // venus: CannonPlasma = a cannon; [C146 round 3] + brawler: the bridge's melee boost lifts its HandElectric to 97 DPS
+  // (> CannonPlasma 55.9), so the kit earns the brawler badge too (the role thresholds stay)
+  const expectedStart = { earth: ['artillery'], mars: ['brawler'], venus: ['brawler', 'cannon'], mercury: ['brawler'] };
   const startRows = [];
   for (const f of catalog.factionIds) {
     const kit = startKit(catalog, f).loadout;
