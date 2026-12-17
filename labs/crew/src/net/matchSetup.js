@@ -56,7 +56,7 @@ import { STEELFRONT_SETUP } from '../config/steelfront.js';   // [C123] start ki
 import { SF_TEAMS } from '../sim/steelfrontWorld.js';
 import { LOADOUT_IDS } from '../config/loadout.js';                 // [C126] the bash weapon of a shield arm
 import { partsFor, tierFor } from '../loadout/catalog.js';         // [C126] the assembly's offer per faction
-import { SHOP_SECTIONS } from '../sim/steelfrontShop.js';          // [C126]
+import { SHOP_SECTIONS, shopItemPrice } from '../sim/steelfrontShop.js';   // [C126]; [C145] shield arm price
 
 /**
  * [C16] Pilot from the network (presence / start payload): { name, level, skills } or null (not an object). name = security.js
@@ -318,7 +318,8 @@ export function steelfrontShopData(sf, catalog, factions = null) {
       for (const p of partsFor(catalog, f, section)) {
         const free = basic.has(p.id);
         const tier = free ? 0 : tierFor(p, f);
-        list.push({ id: p.id, section, tier, price: free ? 0 : priceOf(p, tier) });
+        // [C145] a paid shield arm costs shop.shieldPrice[tier] (start = shield + one T1 weapon; steelfrontShop.js shopItemPrice)
+        list.push({ id: p.id, section, tier, price: free ? 0 : shopItemPrice(S, p, tier, priceOf(p, tier), catalog.config) });
         parts[p.id] = p;
         addWeapon(p.weapon?.id);
         addWeapon(p.auxWeapon?.id);

@@ -30,6 +30,7 @@ export function freeDistance(sim, x, z, dx, dz, len, r, radiusShare, team = -1) 
   const total = n + obs.length - from;
   for (let j = 0; j < total; j++) {
     const o = obs[j < n ? g.found[j] : from + j - n];
+    if (o.pass) continue;   // [C141] rubble of a destroyed Steelfront structure: passable (C140, steelfront.js)
     const h = segmentAabb(x, fy, z, sx, 0, sz, o.minX - er, 0, o.minZ - er, o.maxX + er, top, o.maxZ + er);
     if (h >= 0 && h < t) t = h;
   }
@@ -108,6 +109,7 @@ export function detourPoint(sim, x, z, gx, gz, r, margin, radiusShare, out) {
   const total = n + obs.length - from;
   for (let j = 0; j < total; j++) {
     const o = obs[j < n ? grid.found[j] : from + j - n];
+    if (o.pass) continue;   // [C141] passable rubble
     const t = segmentHitsBox(x, z, dx, dz, o, inner);
     if (t >= 0 && t < hitT) { hitT = t; hitBox = o; }
   }
@@ -133,6 +135,7 @@ function clearOfObstacles(sim, x, z, r) {
   const total = n + obs.length - from;
   for (let j = 0; j < total; j++) {
     const o = obs[j < n ? g.found[j] : from + j - n];
+    if (o.pass) continue;   // [C141] passable rubble
     const cx = x < o.minX ? o.minX : x > o.maxX ? o.maxX : x;
     const cz = z < o.minZ ? o.minZ : z > o.maxZ ? o.maxZ : z;
     const dx = x - cx, dz = z - cz;
@@ -159,7 +162,7 @@ export function findCover(sim, x, z, tx, tz, retreat, opts, hit, out) {
   let found = false;
   for (let i = 0; i < obs.length; i++) {
     const o = obs[i];
-    if (o.maxY < opts.minHeight) continue;
+    if (o.pass || o.maxY < opts.minHeight) continue;   // [C141] rubble covers nobody
     const cx = (o.minX + o.maxX) / 2, cz = (o.minZ + o.maxZ) / 2;
     const hx = (o.maxX - o.minX) / 2, hz = (o.maxZ - o.minZ) / 2;
     let ux = cx - tx, uz = cz - tz;

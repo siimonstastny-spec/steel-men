@@ -18,7 +18,11 @@
 // - structures never heal, have no armour, take every hit in full; their own team cannot hurt them; owner < 0 (towers,
 //   turrets) never hurts a structure. The main building (core) takes damage only after at least one generator of its team
 //   fell (until then SF_PROTECTED); its fall decides the match for the other team (sim.decide).
-// - a destroyed structure stays as a low rubble box (box.maxY = rubbleHeight: it still blocks walking, shots fly over it).
+// - [C140] a destroyed structure is rubble that blocks nothing (user 2026-12-17 'ani vraky budov například věží. normálně
+//   je kresli, ale budou průchozí'): its box keeps the footprint (structureOfBox, monsters' distToBox) but box.pass = true
+//   (mechs, tanks, monsters, the walking goal pushes skip it: mech.js collideObstacle, obstacleGrid.js pushOutOfObstacles,
+//   vehicles.js freeAhead) and box.maxY = RUBBLE_COVER (0: shots and sight lines fly over it - the rubble covers nobody).
+//   The view still draws the rubble from type.rubbleHeight. (Before C140: maxY = rubbleHeight and it blocked walking.)
 // - towers (also the tower at the generator) fire at the NEAREST enemy body in range with a free line from the muzzle
 //   (castSegment: the first body hit must be an enemy - a wall, the bunker's light barrier or another obstacle in between =
 //   not a target). No switching by who attacks it, no growing damage. A tower shot is an ordinary projectile (owner -1,
@@ -36,6 +40,8 @@
 //   towerRange,        // m (largest reduced weapon range of the match x tower rangeShare)
 //   exposed: Uint8Array(teams), // 1 = a generator of that team fell (its core takes damage)
 //   stats,             // [C127] per-mech round counters (numbers only, no combat logic): see createStats
+//   rules, shieldStride, shieldIdle, shieldLast   // [C145] growth / arm shield rules and recovery timers (steelfrontGrowth.js;
+//                      set by createShop -> createGrowth, reset here, stepped at the end of stepSteelfront, hashed)
 // }
 // [C127] EV.MONEY.u = the KILL kind + 1 that paid (0 = unknown): the HUD names the reason (kill / near / tower / camp / boss).
 
@@ -47,6 +53,7 @@ import { KILLER_MONSTER } from './damage.js';   // [C125 review] a death by a mo
 import { groundAt } from './barriers.js';
 import { SF_KIND, SF_TEAMS } from './steelfrontWorld.js';
 import { repairShop, hashShop } from './steelfrontShop.js';   // [C126] assembly: repair in the zones, its hash part
+import { resetGrowth, stepGrowth, hashGrowth } from './steelfrontGrowth.js';   // [C145] growth of the parts, arm shields
 
 export { SF_KIND };
 
@@ -65,6 +72,13 @@ export const SF_REF = 1 << 25;
 const EPS = 1e-6;
 const NONE = -1;
 const MUZZLE_EDGE = 0.5;   // m: a tower's muzzle this far past its box corner (geometry, not balance)
+const RUBBLE_COVER = 0;    // [C140] m: top of a destroyed structure's box for shots / sight (rubble covers nobody)
+
+/** [C140] Box of structure s standing (its height, blocks) or rubble (passable, no cover) */
+function setStructureBox(s, alive) {
+  s.box.maxY = alive ? s.type.h : RUBBLE_COVER;
+  s.box.pass = !alive;
+}
 
 // scratch (module constants, reused)
 const hit = createHit();
@@ -167,7 +181,7 @@ export function resetSteelfront(sim) {
     const s = list[i];
     s.hp = s.maxHp;
     s.alive = true;
-    s.box.maxY = s.type.h;
+    setStructureBox(s, true);   // [C140]
     s.fireTimer = s.type.firstShotDelay;
     s.target = NONE;
     s.aimYaw = s.yaw;
@@ -177,6 +191,7 @@ export function resetSteelfront(sim) {
   }
   S.exposed.fill(0);
   S.money.fill(S.world.money.start);
+  resetGrowth(sim);   // [C145] every mech x1, shield timers 0 (no-op before createShop set the rules up)
   for (let k = 0; k < SF_STAT_KEYS.length; k++) S.stats[SF_STAT_KEYS[k]].fill(0);   // [C127]
 }
 
@@ -251,7 +266,7 @@ function destroyStructure(sim, s) {
   const S = sim.steelfront;
   s.hp = 0;
   s.alive = false;
-  s.box.maxY = s.type.rubbleHeight;
+  setStructureBox(s, false);   // [C140] passable rubble
   s.target = NONE;
   const e = sim.events.push(EV.SF_DESTROYED, s.index, s.team, s.kind, s.x, s.type.h / 2, s.z);
   if (e) e.d = s.lastHitBy;
@@ -455,6 +470,7 @@ export function stepSteelfront(sim, dt) {
     if (s.alive && s.kind === SF_KIND.TOWER) stepTower(sim, s, dt);
   }
   if (sim.shop) repairShop(sim, dt);   // [C126] the mechs standing in their assembly zones (after this tick's hits)
+  stepGrowth(sim, dt);   // [C145] mech.growth from the match clock, recovery of arm shields not in use
 }
 
 // ---------------------------------------------------------------------------------------------------------------- reads
@@ -496,7 +512,7 @@ export function mirrorSteelfront(sim, d) {
     if (s.hp !== d.hp[i] && d.hp[i] < s.hp) s.hitTick = sim.tick;
     s.hp = d.hp[i];
     s.alive = alive;
-    s.box.maxY = alive ? s.type.h : s.type.rubbleHeight;
+    setStructureBox(s, alive);   // [C140]
     s.target = d.target[i];
     s.aimYaw = d.aimYaw[i];
   }
@@ -519,4 +535,5 @@ export function hashSteelfront(sim, add) {
     for (let i = 0; i < a.length; i++) add(a[i]);
   }
   if (sim.shop) hashShop(sim, add);   // [C126] zones, loadouts, inventory, mounting
+  hashGrowth(sim, add);   // [C145] arm shield recovery timers
 }

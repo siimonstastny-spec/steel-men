@@ -113,6 +113,10 @@ const MECH_EXTRA_FIELDS = Object.freeze([
   { key: 'partShield', scale: 10 },
   { key: 'partShieldMax', scale: 10 },
   { key: 'areaShield', scale: 10 },
+  // [C144] protocol v40: the area shield's max and radius (parts lost shrink them; the client mirror never steps
+  // abilities.js) - the view's dome (src/view/ShieldFieldView.js) on a network client
+  { key: 'areaShieldMax', scale: 10 },
+  { key: 'areaShieldRadius', scale: 100 },
   // [C85] EMP stun (s left, auxWeapons.js): the client's prediction stands / does not turn the own mech meanwhile
   { key: 'stun', scale: 1000 },
 ]);
@@ -255,7 +259,7 @@ export const NET_LINK = {
 
 /** Binary protocol quantisation (src/net/protocol.js) */
 export const NET_QUANT = {
-  version: 38,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
+  version: 41,              // protocol version in every packet header; bump on any wire change (2 = teams, C7 phase B;
                             // 3 = arm shield HP, C7c; 4 = exact weapon timers of the recipient's own mech, C7c;
                             // 5 = arm raise / raiseIdle / swingTimer / raiseShot, C13;
                             // 6 = per-mech stats targetsDestroyed / partsLegs / partsTorso / partsArm, C15;
@@ -368,6 +372,16 @@ export const NET_QUANT = {
                             //      u16 s until it comes back (tenths); events 105-109 (SF_CAMP_CLEARED, SF_CAMP_SPAWN,
                             //      SF_BOSS_KILLED, SF_BOSS_SPAWN, SF_BOSS_FIGHT); awardKill KILL.BOSS (MONEY TEAM /
                             //      LAST_HIT). Other Steelfront maps: one extra u8 (0)
+                            // 39 = [C140] Steelfront waves always whole (src/sim/vehicles.js: a column begins only with
+                            //      free slots for all of it, pool = whole columns, waves.maxAlivePerTeam 84 -> up to 168
+                            //      units in the snapshot), passable wrecks (mechs, rubble of structures: box.pass, no
+                            //      cover), soft mech / wave tank push (waves.mechShove), smaller wave units
+                            //      (waves.unitScale 0.7). Layout unchanged; a v38 peer would collide / spawn differently
+                            // 40 = [C144] two more mech extras (MECH_EXTRA_FIELDS): areaShieldMax (x10), areaShieldRadius
+                            //      (x100) after areaShield - the area shield dome of src/view/ShieldFieldView.js on a client
+                            // 41 = [C140 round 2] mech wrecks passable in EVERY mode (src/sim/mech.js collideBody; was
+                            //      Steelfront only in v39), shots ignore passable rubble (src/sim/raycast.js box.pass) -
+                            //      layout unchanged, a v40 peer would collide / hit differently
   // [C113] status strengths (slow leg share, blind, ink, sway): uint8 of STATUS_STEPS (sim/monsterSig.js, one value; round 2)
   rfxRadiusScale: 4,        // [C113] zone radius: uint8 of 25 cm (up to 63 m)
   rfxMaxZones: 32,          // [C113] zones / flyers a snapshot carries at most (the pools: ARENA_DEFENSE.hunter.ranged)
@@ -380,7 +394,7 @@ export const NET_QUANT = {
   maxChoice: 15,            // [C67] highest loadout choice index a command may carry
   maxTeams: 8,              // [C67] teams in the snapshot's team-deathmatch section
   sfMaxStructures: 64,      // [C123] Steelfront structures a snapshot carries at most (map data: 26 on steelfront_test)
-  sfMaxVehicles: 255,       // [C124] wave units a snapshot carries at most (u8 index / count; pool = 2 x maxAlivePerTeam + roles)
+  sfMaxVehicles: 255,       // [C124] wave units a snapshot carries at most (u8 index / count; pool = 2 x maxAlivePerTeam, [C140] whole columns)
   sfVehPosScale: 50,        // [C124] wave unit position: int16 of 2 cm (+-655 m)
   sfWaveTimerScale: 10,     // [C124] wave timer: uint16 tenths of a second
   sfVehicleDeadSeconds: 1,  // [C124] a destroyed wave unit still travels this long (the client sees it die even if a

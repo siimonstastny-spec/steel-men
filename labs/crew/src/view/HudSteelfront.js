@@ -61,7 +61,7 @@ export function clockText(seconds, perMinute = 60) {
 }
 
 const CSS = `
-.smc-sf { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px 22px; align-items: flex-start;
+.smc-sf { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 20px); display: flex; gap: 4px 22px; align-items: flex-start;
   flex-wrap: wrap; justify-content: center;
   pointer-events: none; font: 600 12px/1.2 ui-monospace, Consolas, monospace; color: #e6e9ec; text-shadow: 0 1px 2px #000; }
 .smc-sf-team { display: flex; flex-direction: column; align-items: center; gap: 3px; }
@@ -78,8 +78,12 @@ const CSS = `
 .smc-sf-pip.smc-gen { border-radius: 50%; }
 .smc-sf-lock.smc-exposed { color: #ffb74d; }
 .smc-sf-money { position: relative; pointer-events: none; font: 700 15px/1.2 ui-monospace, Consolas, monospace;
-  color: #ffd75e; text-shadow: 0 1px 2px #000; white-space: nowrap; }
-.smc-sf-pop { position: absolute; left: 0; top: 100%; white-space: nowrap; color: #ffe9a0; font-size: 13px; display: none; }
+  color: #ffd75e; text-shadow: 0 1px 2px #000; white-space: nowrap; flex: 0 0 100%; text-align: center; }
+@media (max-width: 820px), (max-height: 420px) { .smc-sf-bar { width: 56px !important; } .smc-sf { gap: 3px 12px; } }
+.smc-sf-pop { position: absolute; left: calc(50% + 80px); top: 0; white-space: nowrap; color: #ffe9a0; font-size: 13px; display: none; }
+.smc-sf-gain { position: absolute; left: 50%; top: 50%; scale: var(--smc-hud-s, 1); transform-origin: 50% 100%; display: none;
+  pointer-events: none; font-family: ui-monospace, Consolas, monospace; font-weight: 800; white-space: nowrap; text-align: center;
+  text-shadow: 0 0 6px #000, 0 2px 3px #000; }
 .smc-sf-boss { flex: 0 0 100%; text-align: center; font-size: 12px; color: #d6b8e8; white-space: nowrap; }
 .smc-sf-boss.smc-off { display: none; }
 .smc-sf-wave { flex: 0 0 100%; text-align: center; font-size: 12px; color: #c9d1d8; font-weight: 600; white-space: nowrap; }
@@ -167,6 +171,14 @@ export class HudSteelfront {
     this.pops = [];
     for (let k = 0; k < H.rewardMax; k++) this.pops.push({ node: el('div', 'smc-sf-pop', this.moneyNode), life: 0, rank: 0 });
     this.popSeq = 0;
+    // [C143] the money gain over the crosshair: ONE node, payments within gain.mergeSeconds add up into one figure
+    this.gainNode = el('div', 'smc-sf-gain', root);
+    this.gainNode.style.zIndex = String(H.gain.zIndex);
+    this.gainNode.style.marginTop = `${-H.gain.offsetPx}px`;
+    this.gainNode.style.translate = '-50% -100%';
+    this.gainSum = 0; this.gainAge = 1e9; this.gainLast = false; this.gainPulse = 0;
+    this.gainOpacity = 1; this.gainScaled = false;
+    this.gainAbove = null;
     // centre lines
     this.mid = el('div', 'smc-sf-mid', root);
     this.mid.style.zIndex = String(H.zIndex);
@@ -213,7 +225,10 @@ export class HudSteelfront {
     const me = this.sim.playerIndex;
     this.assembly?.onEvent(e);   // [C126]
     if (e.type === EV.MONEY) {
-      if (e.a === me && e.c > 0) this.popup(e.c, rewardReasonKey(e.b, e.u));
+      if (e.a === me && e.c > 0) {
+        this.popup(e.c, rewardReasonKey(e.b, e.u));
+        this.gain(e.c, e.b === MONEY_REASON.LAST_HIT || e.b === MONEY_REASON.KILL);   // [C143] r2: own kills are "big" too (not nearby / team)
+      }
     } else if (e.type === EV.SF_PROTECTED) {
       if (e.d === me) { this.protTimer = H.protectedSeconds; this.protNode.classList.add('smc-on'); }
     } else if (e.type === EV.SF_CORE_EXPOSED) {
@@ -257,6 +272,60 @@ export class HudSteelfront {
     const n = Math.round(amount);
     pick.node.textContent = whyKey ? this.t('sf.hud.rewardWhy', { n, why: this.t(whyKey) }) : this.t('sf.hud.reward', { n });
     pick.node.style.display = 'block';
+  }
+
+  /**
+   * [C143] A payment into the figure over the crosshair: within mergeSeconds of the previous one it is added (a last hit
+   * in the sum makes the whole figure big); otherwise a new figure. Text / style only here, the fade runs in update().
+   */
+  gain(amount, lastHit) {
+    const G = H.gain, n = this.gainNode;
+    if (this.gainAge > G.mergeSeconds) { this.gainSum = 0; this.gainLast = false; }
+    this.gainSum += Math.round(amount);
+    this.gainLast = this.gainLast || lastHit;
+    this.gainAge = 0;
+    this.gainPulse = 0;
+    n.textContent = this.t(this.gainLast ? 'sf.hud.gainLast' : 'sf.hud.gain', { n: this.gainSum });
+    n.style.fontSize = `${this.gainLast ? G.lastHitFontPx : G.fontPx}px`;
+    n.style.color = this.gainLast ? G.lastHitColor : G.color;
+    n.style.opacity = '1'; this.gainOpacity = 1;
+    n.style.display = 'block';
+    this.placeGain();
+  }
+
+  /**
+   * [C143 r3] Where the figure goes (once per payment; the only layout read): over the crosshair centre by offsetPx; when
+   * that would reach the top row (`.smc-sf`, which grows with its rows) it goes UNDER the crosshair centre instead
+   * (belowPx), so it never covers the top row.
+   */
+  placeGain() {
+    const G = H.gain, n = this.gainNode;
+    const cy = this.root.clientHeight / 2;
+    const h = n.offsetHeight * (1 + G.pulse);   // unscaled height (offsetHeight ignores the HUD scale; the pulse is added)
+    const limit = this.box.offsetTop + this.box.offsetHeight + G.gapPx;
+    const above = cy - G.offsetPx - h >= limit;
+    if (above === this.gainAbove) return;
+    this.gainAbove = above;
+    n.style.marginTop = `${above ? -G.offsetPx : G.belowPx}px`;
+    n.style.translate = above ? "-50% -100%" : "-50% 0";
+    n.style.transformOrigin = above ? "50% 100%" : "50% 0";
+  }
+
+  /** [C143] Per frame: the figure's pulse and fade (no allocation) */
+  updateGain(dt) {
+    if (this.gainAge > H.gain.seconds) return;
+    const G = H.gain;
+    this.gainAge += dt;
+    this.gainPulse += dt;
+    const n = this.gainNode;
+    if (this.gainAge > G.seconds) { n.style.display = 'none'; return; }
+    const half = G.seconds / 2;
+    // opacity: only in the second half, in steps of 5 % and only when it changed; pulse: transform only while it runs
+    const o = this.gainAge < half ? 1 : Math.round(Math.max(0, 1 - (this.gainAge - half) / half) * 20) / 20;
+    if (o !== this.gainOpacity) { this.gainOpacity = o; n.style.opacity = String(o); }
+    const p = 1 - this.gainPulse / G.pulseSeconds;
+    if (p > 0) { this.gainScaled = true; n.style.transform = `scale(${1 + G.pulse * p})`; }
+    else if (this.gainScaled) { this.gainScaled = false; n.style.transform = ""; }
   }
 
   /** [C127] A notice line (good = green: a gain of the own team); the oldest line is reused, the newest on top */
@@ -347,6 +416,7 @@ export class HudSteelfront {
     }
     this.wasAlive = alive;
     this.updateBosses();
+    this.updateGain(dt);   // [C143]
     this.minimap?.update(dt);   // [C127]
     this.assembly?.update(dt);   // [C126]
   }
@@ -384,6 +454,7 @@ export class HudSteelfront {
     this.waveShown = -2;   // [C124] forces the next update
     this.waveFlash = 0; this.waveNode.classList.remove('smc-flash');
     for (const p of this.pops) { p.life = 0; p.node.style.display = 'none'; }
+    this.gainAge = 1e9; this.gainSum = 0; this.gainLast = false; this.gainNode.style.display = 'none';   // [C143]
     this.respawnShown = RESPAWN_FORCE;   // forces the first update
     this.respawnNode.classList.remove('smc-on');
     this.protTimer = 0; this.protNode.classList.remove('smc-on');
@@ -400,6 +471,7 @@ export class HudSteelfront {
     this.minimap?.dispose();    // [C127]
     this.box.remove();          // [C127] the money node is inside it
     this.mid.remove();
+    this.gainNode.remove();   // [C143]
     this.style.remove();
   }
 }

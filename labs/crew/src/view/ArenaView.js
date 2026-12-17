@@ -63,6 +63,8 @@ import { DefenseSceneView } from './DefenseSceneView.js';
 // [C76] Defense building: structures, crystals, the build bar's hologram (BuildControl = the player's build side)
 import { StructuresView } from './StructuresView.js';
 import { SteelfrontView } from './SteelfrontView.js';   // [C123] Steelfront structures
+import { steelfrontFogOf } from './steelfrontVision.js';   // [C144 / C142] lock markers hide enemies under the fog of war
+import { ShieldFieldView } from './ShieldFieldView.js';   // [C144] shield bubbles / area fields, seen from the cockpit too
 import { CrystalsView } from './CrystalsView.js';
 import { BuildControl, BuildPreview } from './BuildPreview.js';
 import { isMonsterRef, monsterIdOf, monsterSlot, monsterAimY } from '../sim/monsterRef.js';
@@ -167,6 +169,8 @@ export class ArenaView {
     this.mechs.setCamera(this.camera);   // [C57] off-screen mechs refresh their pose less often
     // [C121] other mechs' tracers start at their animated barrel (MechsView.muzzleWorld), meeting the sim path as own shots
     this.effects.setMuzzleSource(this.mechs, COCKPIT_ARMS.tracerConvergeM);
+    // [C144] shield bubbles / area shield domes of every mech; the own bubble round the cockpit camera
+    this.shields = new ShieldFieldView(this.scene, sim, { effects: this.effects });
     // [C25] Defense (sim.world.defense): monsters, portals and the building (its grey obstacle box is hidden)
     this.monsters = null;
     this.defenseScene = null;
@@ -210,6 +214,7 @@ export class ArenaView {
     // [C123] Steelfront structures; [C131] the RTS models of data/steelfront.json `models` - SteelfrontView reads the
     // local data file itself (no balance here or in the simulation; the same in solo and on a network client)
     this.steelfront = sim.steelfront ? new SteelfrontView(this.scene, sim, { effects: this.effects, effectScale }) : null;
+    this.sfFog = steelfrontFogOf(sim);   // [C144 / C142] Steelfront fog of war for the lock markers (null elsewhere)
     this.crystals = sim.crystals ? new CrystalsView(this.scene, sim, { effects: this.effects }) : null;
     this.buildControl = sim.structures ? new BuildControl(sim) : null;
     this.buildPreview = this.buildControl ? new BuildPreview(this.scene, sim, this.buildControl) : null;
@@ -404,6 +409,7 @@ export class ArenaView {
     this.bunkerView?.update(dt);
     this.mission?.update(dt, this.camera);   // [C98 QA2] camera: the column fades out around it
     this.dust?.update(dt, this.camera);   // [C99] the weather blows on (also while the round waits)
+    this.shields.update(dt, alpha, this.camera, false);   // [C144] on foot: the own mech's shield seen from outside
     this.effects.update(dt, alpha);
     for (const mk of this.markers) mk.on = false;
     this.#clearVehicleMarkers();
@@ -683,6 +689,7 @@ export class ArenaView {
     this.vehicleLosTimer = 0;
     this.rng.seed(this.cfg.view.viewSeed);
     this.effects.clear();
+    this.shields.clear();   // [C144]
     this.mechs.reset();
     this.console.reset();
     this.arms.reset();
@@ -784,7 +791,7 @@ export class ArenaView {
     this.structures?.update(dt, frozen);
     this.crystals?.update(dt, frozen);
     this.bunkerView?.update(dt);
-    this.steelfront?.update(dt);   // [C123]
+    this.steelfront?.update(dt, alpha, this.camera);   // [C123]; [C142] fog frame without waves
     this.effects.update(dt, alpha);
     for (const mk of this.markers) mk.on = false;
     this.#clearVehicleMarkers();   // [C95]
@@ -992,6 +999,7 @@ export class ArenaView {
         break;
       default: break;
     }
+    this.shields.onEvent(e);       // [C144] shield hits / downs, arm shield blocks, deflects -> bubbles, domes
     this.steelfront?.onEvent(e);   // [C123] structure hits / falls / tower shots, SHOT_SPENT -> effects
     if (this.monsters) this.onDefenseEvent(e, me);
   }
@@ -1109,6 +1117,7 @@ export class ArenaView {
       mk.on = false;
       if (i === sim.playerIndex || !m.alive || m.team === sim.player.team) continue;
       if (hiddenFrom(m, sim.player.team)) continue;   // [C86] cloaked (and not revealed by a detector): no marker
+      if (this.sfFog && !this.sfFog.mechShown(i)) continue;   // [C144 / C142] Steelfront fog of war: no marker for an unseen enemy
       const x = lerp(m.prevX, m.x, alpha);
       const z = lerp(m.prevZ, m.z, alpha);
       // [C68] core on the bunker floor / ramp; [C86] + its height over it (a jump, a roof)
@@ -1151,6 +1160,7 @@ export class ArenaView {
       const v = vs[i];
       mk.on = false;
       if (!v.alive || v.offstage) continue;
+      if (this.sfFog && !this.sfFog.unitShown(i)) continue;   // [C144 / C142] Steelfront fog of war: no bracket under the fog
       if (v.team !== mk.team || (v.neutral === true) !== mk.neutral) {   // [C95 review] a `side` action switched it
         mk.team = v.team;
         mk.neutral = v.neutral === true;
@@ -1500,10 +1510,11 @@ export class ArenaView {
     this.structures?.update(dt, frozen);
     this.crystals?.update(dt, frozen);
     this.bunkerView?.update(dt);   // [C68] lift platforms, barrier shimmer / flashes
-    this.steelfront?.update(dt);   // [C123]
+    this.steelfront?.update(dt, alpha, this.camera);   // [C123]; [C142] fog frame without waves
     this.#updateMapMarkers(dt);    // [C79] first countdown: portal columns, path arrows, ring round the building
     this.mission?.update(dt, this.camera);   // [C92] campaign objective column / ring; [C98 QA2] fades around the camera
     this.dust?.update(dt, this.camera);   // [C99] storm dust round the camera (the weather blows on while the round waits)
+    this.shields.update(dt, alpha, this.camera, this.#frameShown());   // [C144] own bubble round the camera in the cockpit
     this.effects.update(dt, alpha);
     // [C20] nothing to lock as a spectator ([C25] nor from the building overview)
     if (this.spectate >= 0 || this.overview) { for (const mk of this.markers) mk.on = false; this.#clearVehicleMarkers(); }
@@ -1753,6 +1764,9 @@ export class ArenaView {
     } else {
       r.render(this.scene, this.camera);
     }
+    // [C144 round 2] own cockpit overlay (cloak veil, edge flash of a shield hit outside the view): its own pass, not in
+    // the rear view, flat over the lens picture; not behind a closed shutter
+    if (!veil && this.#frameShown()) this.shields.drawOverlay(r);
     // [C65] rear view: its pass (every N-th rendered frame; none on a paused redraw) and its picture, after the world
     // (+ frame), before the arms / console; render target null here. Not shown: spectator, overview, shutter not fully open,
     // own mech destroyed (the frame hides; becoming active again takes a fresh pass).
@@ -1888,6 +1902,7 @@ export class ArenaView {
     this.buildPreview = null;
     this.monsters = null;
     this.defenseScene = null;
+    this.shields.dispose();   // [C144] before the effects it feeds
     this.effects.dispose();
     this.frame.dispose();
     this.console.dispose();

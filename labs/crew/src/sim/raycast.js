@@ -47,6 +47,7 @@ function testObstacles(arena, x0, y0, z0, dx, dy, dz, hit) {
     }
   }
   for (let i = sc; i < obs.length; i++) {
+    if (obs[i].pass) continue;   // [C140] rubble of a destroyed Steelfront structure: no hit (covers nobody)
     const t = castObstacle(obs[i], x0, y0, z0, dx, dy, dz);
     if (t >= 0 && t < hit.t) { hit.t = t; hit.surface = SURFACE.OBSTACLE; hit.index = i; hit.zone = -1; }
   }

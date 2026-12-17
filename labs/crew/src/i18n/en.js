@@ -1005,6 +1005,8 @@ export default {
   'menu.modeShort.steelfront': 'Steelfront',
   'sf.hud.money': '₵ {n}',
   'sf.hud.reward': '+{n}',
+  'sf.hud.gain': '+{n} ₵',              // [C143] money gain above the crosshair
+  'sf.hud.gainLast': 'LAST HIT +{n} ₵',
   'sf.hud.locked': '🔒',
   'sf.hud.lane.top': 'T',
   'sf.hud.lane.mid': 'M',
@@ -1248,6 +1250,8 @@ export default {
   'settings.game.intro.always': 'Always',
   'settings.game.intro.first': 'First time on a map',
   'settings.game.intro.never': 'Never',
+  'settings.game.healthBars': 'Health bars (Steelfront)',   // [C142]
+  'settings.game.healthBars.hint': 'Health bars over units, mechs and structures – for last hits.',
   'settings.game.intro.hint': 'A short camera flight over a Defense map before the start (portals, gates, control room). Any key skips it.',
   // [C87] pilot portraits
   'portrait.title': 'Portrait',

@@ -52,6 +52,9 @@ export const STEELFRONT_NAV = {
   stallSeconds: 6,
   stallMetres: 3,
   offSeconds: 8,
+  // [C141 round 2] stale fields (a structure fell: the grid changed) rebuilt per simulation tick at most (BFS 144 x 144
+  // each); over it a field reads as missing that tick (walk straight / straight distance) - no spike on a phone
+  rebuildsPerTick: 2,
 };
 
 /** Match setup (src/net/matchSetup.js steelfrontKit, src/game/Arena.js): the start kit mechs of the teams */
@@ -98,7 +101,7 @@ export const STEELFRONT_VOTE = {
 export const STEELFRONT_HUD = {
   rewardSeconds: 2.2,       // s a "+N" money popup stays
   rewardMax: 4,             // popups shown at once (older ones drop)
-  rewardRisePx: 26,         // px a popup rises over its life
+  rewardRisePx: 0,          // px a popup rises over its life ([C143 r3] 0: it fades beside the money figure, nothing rises over the bars)
   protectedSeconds: 1.2,    // s the "protected" mark of a main building stays after a hit that did nothing
   barWidthPx: 120,          // HP bar of a main building
   barHeightPx: 6,
@@ -110,6 +113,22 @@ export const STEELFRONT_HUD = {
   noticeMax: 3,                         // [C127] notice lines shown at once (the oldest is reused)
   bossSeeHeight: 4,                     // [C127] m over the den floor the own team must see to know the respawn time
   bossSeparator: '   ',                 // [C127] between the bosses of the boss row
+  // [C143] the money gain over the crosshair (one recycled node): payments within mergeSeconds add up into one figure
+  gain: {
+    seconds: 1.6,           // s the figure stays after the last payment (fades over its second half)
+    mergeSeconds: 0.9,      // s after a payment in which the next one is added to the same figure
+    offsetPx: 84,           // px above the crosshair centre (the figure's bottom edge; scaled with the HUD)
+    fontPx: 26,             // normal figure
+    lastHitFontPx: 38,      // a last hit (MONEY_REASON.LAST_HIT) in it: bigger and in lastHitColor
+    pulse: 0.35,            // scale added at the moment of a payment, falling to 0 over pulseSeconds
+    pulseSeconds: 0.25,
+    color: '#ffd75e',
+    lastHitColor: '#fff3b0',
+    zIndex: 8,              // over the HUD rows and the minimap
+    gapPx: 6,               // [C143 r3] clear space under the top row when the figure goes over the crosshair
+    belowPx: 46,            // [C143 r3] px under the crosshair centre when it does not fit above
+  },
+
 };
 
 /**
@@ -201,13 +220,27 @@ export const STEELFRONT_MODEL_TEST = {
 
 /**
  * [C124] Wave tanks in the scene (src/view/VehiclesView.js, Steelfront only - the campaign draws every vehicle): up to
- * ~80 tanks at once on a phone. A tank farther than cullDistance x the graphics share is not drawn at all (its GLB LOD
- * already drops the detail nearer); share = clamp(effectScale (src/core/Graphics.js), cullMinShare, 1). Measure with
- * dev/arena.html?mode=steelfront&waves=only (draw calls) and tune here.
+ * ~80 tanks at once on a phone. Measure with dev/arena.html?mode=steelfront&waves=only (draw calls, VehiclesView.drawStats)
+ * and tune here.
+ * [C142] User 2026-12-17 "vozidla se vykreslují až zblízka": the GLB LOD works (UNIT_GLB.lod: LOD0 / LOD1 / LOD2 by
+ * distance), the old cull (260 m x graphics, 117 m at the lowest) made far tanks vanish. Now every tank is drawn as far as
+ * the mechs / structures show (drawDistance, capped by the scene fog's far: beyond it the fog hides everything anyway):
+ * nearer than proxyDistance[effect density] its GLB (LOD by UNIT_GLB.lod), farther a cheap stand-in - the lowest GLB LOD
+ * of its type merged into ONE geometry, one InstancedMesh per type for all far tanks (team colour per instance, no
+ * texture, no shadow, no clips; a wreck dark and sinking) - a few draw calls for the whole far map.
  */
 export const STEELFRONT_VEHICLES_VIEW = {
-  cullDistance: 260,      // m at full effect density (the test map's diagonal is ~500 m)
-  cullMinShare: 0.45,     // the lowest graphics still draw tanks within 260 x 0.45 = 117 m (~ the tower range)
+  drawDistance: 900,      // m: tanks farther than this (or than the scene fog's far, the nearer) are not drawn
+  // m: farther = the instanced stand-in. [C142 round 2] coordinator: QA measured full 492-638 draw calls with 240 m (a wave
+  // on a whole lane; 1205 with the rear mirror) - target <= ~350 without the mirror: full 240 -> 120 (the visible GLB area
+  // ~1/4), reduced 160 -> 110. Keep it >= UNIT_GLB.lod far / lodDistanceShare of the density (no long LOD2 band: a LOD2
+  // tank is still 4-12 draw calls).
+  proxyDistance: { full: 120, reduced: 110, minimal: 100 },
+  // [C142 round 2] the GLB LOD of a wave tank picks its level at distance x this (the model is waves.unitScale 0.7 small:
+  // it reads at 1.5 x the distance like a full-size one) - LOD0 only within UNIT_GLB.lod near / 1.5 (full 60 m)
+  lodDistanceShare: 1.5,
+  proxyShade: 0.85,       // stand-in colour = team colour x this (no texture detail: a little darker reads as the GLB)
+  proxyWreckColor: 0x3a3530,   // stand-in of a wreck
   // [C124 round 3] QA: a tank = 36-43 meshes, 28 cast a shadow (~70 draw calls each), wrecks the same - a wave fight
   // ~250-345 calls. Wave tanks cast shadows only within shadowDistance x effect scale of the camera (graphics with map
   // shadows on); a wreck casts none, drops to its lowest LOD and is gone after wreckSeconds + its sink (campaign:
@@ -215,6 +248,50 @@ export const STEELFRONT_VEHICLES_VIEW = {
   shadowDistance: 60,     // m at full effect density
   wreckSeconds: 2,        // s a wave tank's wreck stands before it sinks (the GLB sink: UNIT_GLB.wreckSinkSeconds)
   wreckLod: 2,            // LOD level of a wave tank's wreck (2 = the lowest; a model without it uses its nearest)
+  // [C142] model size: the wave tanks' GLB x waves.unitScale (data/steelfront.json, C140 - the collision too), read only
+  // from sim.vehicles.waves.unitScale (missing = 1: model and collision never differ)
+};
+
+/**
+ * [C142] Fog of war in the 3D scene (src/view/steelfrontVision.js SteelfrontFog): an enemy mech / wave tank is drawn only
+ * while the own team sees it - the SAME SteelfrontVision (and rule, STEELFRONT_MINIMAP.sight) as the minimap, one
+ * computation for both. The simulation hides nothing (drawing only). Enemy structures stay drawn (they never move).
+ * No flicker at the edge: a target that was seen stays drawn holdSeconds after the vision lost it; its HP bar fades in /
+ * out over fadeInSeconds / fadeOutSeconds (the model itself appears / disappears at once: a GLB fade would need
+ * transparent material copies per unit). A dead target keeps its state (a wreck seen falling stays; one never seen stays
+ * hidden); a respawn starts hidden.
+ */
+export const STEELFRONT_FOG = {
+  holdSeconds: 0.6,
+  fadeInSeconds: 0.25,
+  fadeOutSeconds: 0.4,
+};
+
+/**
+ * [C142] HP bars over units (src/view/SteelfrontHealthBars.js; user 2026-12-17 "ukazovat životy jednotek, aby bylo
+ * snazší dávat poslední hit a vidět kolik má věž"): wave tanks (both teams), mechs (not the own one), structures and jungle
+ * monsters - only the visible ones (fog of war) and within distance[effect density] of the camera, at most max[density]
+ * bars. ONE draw call (instanced quad, billboard in the shader); team colours = STEELFRONT_VIEW.teamColors, the
+ * monsters neutral. Size in m, grows with the distance beyond refDistance up to maxScale (stays readable far off); the bar
+ * fades out over the last fadeShare of its distance. distance 0 = no bars at that density.
+ */
+export const STEELFRONT_HEALTH_BARS = {
+  distance: { full: 170, reduced: 130, minimal: 90 },
+  max: { full: 128, reduced: 80, minimal: 48 },
+  fadeShare: 0.2,
+  refDistance: 25,
+  maxScale: 3,
+  // size (m) and lift over the top (m) per kind; a structure's width = its footprint x widthShare within min / max
+  unit: { width: 3.2, height: 0.36, lift: 1.2 },
+  mech: { width: 4.4, height: 0.48, lift: 1.4, topShare: 1.3 },   // top = def.aimY x topShare (def.height when it has one)
+  structure: { widthShare: 0.6, minWidth: 5, maxWidth: 12, height: 0.7, lift: 2 },
+  monster: { width: 3.6, height: 0.4, lift: 1.2, widthPerRadius: 0.8, maxWidth: 9 },
+  border: 0.06,             // m frame round a bar
+  backColor: 0x1a1a1a,      // lost HP
+  frameColor: 0x000000,
+  monsterColor: 0xd8c060,   // jungle monsters (neutral)
+  opacity: 0.9,
+  renderOrder: 5,           // after the scene's transparent effects of the same depth
 };
 
 /**
@@ -293,6 +370,9 @@ export const STEELFRONT_MINIMAP = {
   sizePx: { compact: 116, desktop: 172 },
   bigPx: { compact: 270, desktop: 360 },
   bigViewShare: 0.8,       // the big map is at most this x the shorter view side
+  rearReadFrames: 15,      // [C143] the rear view frame (its place) is read / looked up every N frames, and after a resize
+  rearGapPx: 8,            // [C143] clear space between the map and the rear view frame (C65)
+  crossKeepPx: 40,         // [C143 r2] the map never comes closer than this to the vertical centre line (crosshair)
   marginPx: 10,            // from the top / side (top right; left-handed HUD (smc-mirror): top left)
   maxPixelRatio: 2,        // canvas pixels per CSS px at most
   zIndex: 7,               // over the Steelfront HUD rows, under the assembly panel and the pause card

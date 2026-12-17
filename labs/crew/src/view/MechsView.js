@@ -58,6 +58,7 @@ import { isArmBroken } from './armState.js';   // [C60]
 import { mechModelKey, modelPartsFor } from './assets/mechModelKey.js';   // [C62]
 import { armSetOf } from './assets/armSet.js';   // [C71] attack clips by the drawn arm set
 import { mechShown } from '../sim/reinforce.js';   // [C67] team deathmatch: hidden before the first ride
+import { steelfrontFogOf } from './steelfrontVision.js';   // [C142] Steelfront fog of war: an unseen enemy is not drawn
 import { respawnWaitsForBreak } from '../sim/defense.js';   // [C76 x C78] a wreck waiting for the break stays
 import { BUNKER_VIEW } from '../config.js';   // [C68] shaft depth
 import { groundAt } from '../sim/barriers.js';       // [C68] sunken bunker floor / ramps
@@ -124,6 +125,7 @@ export class MechsView {
     this.sim = sim;
     this.cfg = cfg;
     this.rng = rng;
+    this.fog = steelfrontFogOf(sim);   // [C142] null outside Steelfront (SteelfrontView steps it every frame)
     this.library = models?.library ?? null;
     this.modelTypes = models?.types ?? [];
     this.cosmeticsByIndex = Array.isArray(models?.cosmetics) ? models.cosmetics : null;   // [C18]
@@ -1050,6 +1052,7 @@ export class MechsView {
       // [C67] team deathmatch: not drawn before its first ride of the round (it waits below ground); while riding it rises
       // from below ground to the floor (the platform of C68 BunkerView goes with it)
       if (!mechShown(sim, this.slots[s])) { this.hideSlot(s); continue; }
+      if (this.fog && !this.fog.mechShown(this.slots[s])) { this.hideSlot(s); continue; }   // [C142] Steelfront fog of war
       if (this.liftWaiting(s, m)) { this.hideSlot(s); continue; }   // [C76] Defense: waits below for a bay
       if (m.def !== this.slotDef[s]) this.changeLoadout(s, m);   // [C67] a respawn in another loadout: its model
       const riding = m.arriving > 0;

@@ -142,6 +142,9 @@ export function createMech(spawn, index) {
     shieldUp: new Float64Array(def.mounts.length),
     shieldRaise: 0,
     shieldMove: 1,        // [C108] leg speed factor of the raised shield (legSpeedShare; exactly 1 when lowered)
+    // [C145] Steelfront: x every stat of every part from the match time (steelfrontGrowth.js stepGrowth; hidden: damage.js
+    // divides hits by it, abilities.js attackFactor multiplies the own weapons) - 1 in every other mode
+    growth: 1,
     hp: def.maxHp, maxHp: def.maxHp,
     mobility: 1,          // leg speed share (damaged legs)
     turnShare: 1,         // leg turn rate share (damaged legs)
@@ -536,6 +539,7 @@ export function stepMechBody(sim, p, cmd, dt) {
 
 /** [C138] Pushes body p (radius r) out of one obstacle: a box's rectangle or a cylinder's circle (C86: skipped when up on / above its top) */
 function collideObstacle(o, p, r, up, feet, step) {
+  if (o.pass) return;   // [C140] rubble of a destroyed Steelfront structure: passable (steelfront.js destroyStructure)
   if (up && aboveObstacle(o, feet, step)) return;   // C86: it stands on / above this top
   if (o.r !== undefined) pushCircleOutOfCircle(p, r, o.cx, o.cz, o.r);
   else pushCircleOutOfRect(p, r, o.minX, o.minZ, o.maxX, o.maxZ);
@@ -592,12 +596,14 @@ export function collideBody(sim, p) {
     const t = targets[i];
     if (t.alive) pushCircleOutOfCircle(p, r, t.x, t.z, t.kind.shape.radius);
   }
-  // other mechs and wrecks (only this mech moves; the order is fixed, so it stays deterministic)
+  // other living mechs (only this mech moves; the order is fixed, so it stays deterministic). [C140] a wreck is passable
+  // in every mode (user 2026-12-17 'vraky mrtvých robotů by měly jít projít'; round 2: TDM, campaign, Defense ... too)
   const mechs = sim.mechs;
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
     // [C67] a mech riding its lift (arriving > 0) is still in the shaft: it pushes nobody
     if (o === p || o.arriving > 0 || o.offstage) continue;   // [C92] a campaign unit not spawned yet is not there
+    if (!o.alive) continue;   // [C140] a wreck
     if ((up || o.alt > 0) && Math.abs(feetOf(arena, o) - (up ? feet : feetOf(arena, p))) > tall) continue;   // C86
     pushCircleOutOfCircle(p, r, o.x, o.z, r);
   }

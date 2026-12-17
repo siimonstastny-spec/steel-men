@@ -319,6 +319,48 @@ function testShieldCodec() {
   check(mirrorOk, 'C108: NetMirror takes the shield raise (shieldUp per mount, shieldRaise = the highest)', why);
 }
 
+/**
+ * [C144] protocol v40: the area shield's pool, max and radius travel as mech extras (the client draws the dome,
+ * src/view/ShieldFieldView.js). Test bots have no abilities (stepAbilities skips them), so values set on the host stay.
+ */
+function testAreaShieldNet() {
+  const keys = NET_QUANT.mechExtraFields.map((f) => f.key);
+  check(NET_QUANT.version >= 40 && ['areaShield', 'areaShieldMax', 'areaShieldRadius'].every((k) => keys.includes(k))
+    && NET_SESSION.maxExtras === keys.length,
+    'C144: protocol v40+, extras carry areaShield / areaShieldMax / areaShieldRadius', `v${NET_QUANT.version}, ${keys.length} extras`);
+  const want = { areaShield: 123.4, areaShieldMax: 250, areaShieldRadius: 14.25 };
+  const setOn = (m) => { m.areaShield = want.areaShield; m.areaShieldMax = want.areaShieldMax; m.areaShieldRadius = want.areaShieldRadius; };
+  const host = makeHost({ lobby: lobbyOf([1, 1], { 5: 'c1' }), hostId: 'h' });
+  for (let i = 0; i < 3; i++) host.update(host.dt);
+  setOn(host.sim.mechs[0]);
+  const v = host.encodeFor('c1') ?? (host.update(host.dt), setOn(host.sim.mechs[0]), host.encodeFor('c1'));
+  const snap = createSnapshot();
+  const r = new PacketReader();
+  const errs = [];
+  if (!(v && r.attach(v.slice().buffer) && decodeSnapshot(r, snap))) errs.push('decode');
+  else {
+    const sm = snap.mechs[0];
+    for (const k of Object.keys(want)) {
+      const i = keys.indexOf(k);
+      const tol = 0.5 / NET_QUANT.mechExtraFields[i].scale + 1e-9;
+      if (!near(sm.extras[i], want[k], tol)) errs.push(`${k}: ${sm.extras[i]} vs ${want[k]}`);
+    }
+  }
+  check(errs.length === 0, 'C144: area shield pool / max / radius round trip (snapshot extras)', errs.join(', ') || `${v?.byteLength} B`);
+  host.dispose();
+  // the mirror over a loopback match copies them into its mech (no stepping on the client)
+  let mirrorOk = false, why = '';
+  try {
+    const t = teamMatch({ seconds: 1, seed: 'area-mirror', onFrame: (h) => setOn(h.sim.mechs[0]) });
+    const mv = t.mirror.sim.mechs[0];
+    mirrorOk = near(mv.areaShield, want.areaShield, 0.06) && near(mv.areaShieldMax, want.areaShieldMax, 0.06)
+      && near(mv.areaShieldRadius, want.areaShieldRadius, 0.006);
+    why = `mirror mech 0: ${mv.areaShield} / ${mv.areaShieldMax}, radius ${mv.areaShieldRadius}`;
+    t.client.dispose(); t.host.dispose();
+  } catch (e) { why = String(e?.message ?? e); }
+  check(mirrorOk, 'C144: NetMirror takes the area shield (pool, max, radius) for the dome', why);
+}
+
 function testSnapshotCodec() {
   // headless host: mech 0 = bot, mech 1 = a client that never sends (its mech drops to the AI after the timeout)
   const host = makeHost({ lobby: lobbyOf([1, 1], { 5: 'c1' }), hostId: 'h' });
@@ -3338,6 +3380,7 @@ async function runOffline() {
   const steps = [testPacket, testCommands, testSnapshotCodec, testEventHistory, testStartPayload, testDirectory, testFfaSetup, testLoadouts,
     testDefenseSetup, testDefenseCodec, testDefenseLift, testHunterCodec,   // [C26], [C75], [C105]
     testShieldCodec,   // [C108]
+    testAreaShieldNet,   // [C144] protocol v40
     testPinCodec,      // [C109]
     testSigCodec,      // [C112]
     testRangedCodec,   // [C113]

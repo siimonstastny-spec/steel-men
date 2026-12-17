@@ -15,6 +15,7 @@ import { SF_KIND, KILL, awardKill, hitStructure, coreOf, coreExposed, structures
   from '../src/sim/steelfront.js';
 // [C124] tank waves
 import { TARGET_KIND, HOLD, damageVehicle, placeWaveUnit, waveFront, mirrorVehicles } from '../src/sim/vehicles.js';
+import { pushOutOfObstacles } from '../src/sim/obstacleGrid.js';   // [C140] passable rubble
 import { ARENA_RULES } from '../src/config.js';
 import { NET_QUANT, NET_LOBBY } from '../src/config/net.js';
 import { encodeSnapshot, decodeSnapshot, createSnapshot, createPacketWriter, EventHistory, CONTROL } from '../src/net/protocol.js';
@@ -28,6 +29,9 @@ import { SHOP_DENY, shopItems, zoneOf, zoneOwner, loadoutItem, ownsItem, ownedCo
 import { createNetCommand, quantizeCommand } from '../src/net/protocol.js';
 import { jungleChecks } from './steelfront-test-jungle.js';   // [C125] jungle camps and bosses
 import { botChecks, botPace } from './steelfront-test-bots.js';   // [C130] the full bots
+import { c141Checks } from './steelfront-test-c141.js';   // [C141] tower hold, stall, lane offset, push, jungle roles, gang
+import { growthChecks } from './steelfront-test-growth.js';   // [C145] growth of the parts, giant arm shields, shield + T1 start
+import { isShieldPart } from '../src/sim/steelfrontShop.js';   // [C145] shield arms (tierPriceChecks)
 
 const FORBIDDEN = /Math\.random|Date\.now|performance\.now|new Date\b|\bdocument\b|\bwindow\b|requestAnimationFrame|from\s+['"]three['"]|\bfetch\s*\(|localStorage|navigator\./;
 const MODE = 'steelfront';
@@ -276,9 +280,9 @@ function hitChecks() {
   const gen = byId(sim, 'b_mid_gen');
   sim.events.clear();
   hitStructure(sim, gen, 1e9, k, 0, 2, 0);
-  check(!S.list[gen].alive && S.list[gen].box.maxY === S.list[gen].type.rubbleHeight && coreExposed(sim, 1)
+  check(!S.list[gen].alive && S.list[gen].box.pass === true && S.list[gen].box.maxY === 0 && coreExposed(sim, 1)
     && eventsOf(sim, EV.SF_CORE_EXPOSED).length === 1 && eventsOf(sim, EV.SF_DESTROYED).length === 1,
-    'a destroyed generator: rubble box, its main building exposed (SF_CORE_EXPOSED)');
+    'a destroyed generator: passable rubble without cover ([C140] box.pass, maxY 0), its main building exposed (SF_CORE_EXPOSED)');
   check(hitStructure(sim, core, 500, k, C.x, 5, C.z) && Math.abs(C.hp - (C.maxHp - 500)) < EPS, 'the exposed main building takes damage');
   check(!coreExposed(sim, 0), 'the other team\'s main building stays protected');
   hitStructure(sim, core, 1e9, k, C.x, 5, C.z);
@@ -584,13 +588,13 @@ function waveSim(wave = {}, seed = SEED) {
 const roleIndex = (sim, name) => sim.vehicles.waves.roles.indexOf(name);
 const laneId = (sim, id) => sim.world.steelfront.laneIndex[id];
 const alivePerTeam = (sim, t) => sim.vehicles.list.filter((v) => v.alive && v.team === t).length;
-/** Owe one column of units on (team, lane) by hand (the timer never fires: firstDelay 1e6) */
+/** Owe one column of units on (team, lane) by hand (the timer never fires: firstDelay 1e6); [C140] a whole owed column */
 function oweColumn(sim, t, l) {
   const W = sim.vehicles.waves;
-  const k = t * W.lanes.length + l;
-  W.pending[k] = W.order.length;
-  W.next[k] = 0;
+  W.owed[t * W.lanes.length + l]++;
 }
+/** [C140] Nothing owed or still leaving on any lane */
+const wavesDone = (W) => W.pending.every((p) => p === 0) && W.owed.every((p) => p === 0);
 
 function waveCompositionChecks() {
   const Wd = data.sf.waves;
@@ -681,7 +685,7 @@ function laneFlowChecks(arena) {
   const total = ticks(sim, LANE_FLOW_SECONDS + LANE_STUCK_SECONDS * 2);
   for (let i = 0; i < total; i++) {
     sim.step();
-    if (left < 0 && W.count > 0 && W.pending.every((p) => p === 0)) left = sim.tick;
+    if (left < 0 && W.count > 0 && wavesDone(W)) left = sim.tick;
     for (let k = 0; k < n; k++) {
       const v = list[k];
       // only units driving the lane: standing on purpose (firing / arrived), gone, or busy with a target (it may queue
@@ -754,15 +758,195 @@ function towerVsTankChecks() {
     `${fires.length} shots, tank hp ${v.hp.toFixed(0)} / ${v.maxHp}`);
 }
 
-function waveCapChecks() {
-  const cap = 5;
-  const sim = waveSim({ firstDelay: 0.5, interval: 3, maxAlivePerTeam: cap });
-  let most = 0;
-  for (let i = 0; i < ticks(sim, 30); i++) {
-    sim.step();
-    most = Math.max(most, alivePerTeam(sim, 0), alivePerTeam(sim, 1));
+// ---- [C140] whole waves, passable wrecks, soft tank push, smaller units
+
+const WHOLE_WAVES = 5;           // [C140 round 2] waves of the "with combat" run (at the data's interval)
+const WHOLE_TAIL_SECONDS = 10;   // [C140 round 2] s after the last wave: its columns have left their starts
+const FREE_SPOT_CLEAR = 12;      // [C140 round 2] m from every obstacle / structure: an open spot for the body checks
+const FREE_SPOT_STEP = 5;        // m between the candidate spots
+
+/** [C140 round 2] The open spot nearest the map centre (no obstacle box within FREE_SPOT_CLEAR) - QA: (0, -40) touched a jungle wall */
+function freeSpot(sim) {
+  const obs = sim.world.arena.obstacles;
+  const half = sim.world.arena.half - FREE_SPOT_CLEAR;
+  let best = null;
+  for (let x = -half; x <= half; x += FREE_SPOT_STEP) {
+    for (let z = -half; z <= half; z += FREE_SPOT_STEP) {
+      if (best && Math.hypot(x, z) >= Math.hypot(best.x, best.z)) continue;
+      const clear = obs.every((o) => Math.hypot(Math.max(o.minX - x, 0, x - o.maxX), Math.max(o.minZ - z, 0, z - o.maxZ)) >= FREE_SPOT_CLEAR);
+      if (clear) best = { x, z };
+    }
   }
-  check(most === cap, `maxAlivePerTeam: never more living units per team (cap ${cap})`, `most ${most}`);
+  return best ?? { x: 0, z: 0 };
+}
+
+/** [C140] sfOver: nobody hurts anybody (tanks, towers): the pool only fills up */
+const noCombat = (s) => {
+  s.waves.light.weapon.damage = 0;
+  s.waves.heavy.weapon.damage = 0;
+  s.structures.tower.damage = 0;
+};
+
+/** [C140] Steps `seconds` collecting the role of every unit leaving a lane start, per (team, lane) key; most = living per team */
+function waveRun(sim, seconds) {
+  const W = sim.vehicles.waves;
+  const nl = W.lanes.length;
+  const seq = Array.from({ length: 2 * nl }, () => []);
+  let most = 0, waited = false;
+  for (let i = 0; i < ticks(sim, seconds); i++) {
+    sim.step();
+    for (const e of eventsOf(sim, EV.VEHICLE_SPAWN)) {
+      const v = sim.vehicles.list[e.a];
+      seq[v.team * nl + v.lane].push(v.role);
+    }
+    most = Math.max(most, alivePerTeam(sim, 0), alivePerTeam(sim, 1));
+    if (W.owed.some((o, k) => o > 0 && W.pending[k] === 0)) waited = true;   // a whole column waits for the pool
+  }
+  return { seq, most, waited };
+}
+
+/** [C140] '' = every lane left whole columns in the data order (only the column still leaving may be short) */
+function wholeColumns(W, seq) {
+  const size = W.order.length;
+  for (let k = 0; k < seq.length; k++) {
+    const s = seq[k];
+    for (let i = 0; i < s.length; i++) if (s[i] !== W.order[i % size]) return `key ${k}: unit ${i} is role ${s[i]}, column wants ${W.order[i % size]}`;
+    if ((s.length + W.pending[k]) % size !== 0) return `key ${k}: ${s.length} units left + ${W.pending[k]} leaving is not whole columns`;
+  }
+  return '';
+}
+
+/**
+ * [C140] User 2026-12-17: 'vlny jsou nekonzistentní ... vždy musí chodit stejně', 've vlně občas chyběl těžký tank'.
+ * Every lane of both teams, all 4 factions: with combat (towers, the waves fight) every wave leaves exactly the data
+ * column, one column per wave; without combat (the pool fills up) still only whole columns - a column waits as a whole.
+ */
+function waveWholeChecks() {
+  const Wd = data.sf.waves;
+  const size = Wd.composition.reduce((s, c) => s + c.count, 0);
+  for (const facs of [['earth', 'mars'], ['venus', 'mercury']]) {
+    const setF = (s) => { s.factions.default = facs.slice(); };
+    // with combat: [C140 round 2] the mode's map and the data's own interval (QA: a 10 s interval filled the pool and the
+    // queue dropped a whole wave - the rule, but not the game's pace: steelfront1 with 44 s peaks at 63 of 84 per team)
+    const a = makeSim({ arena: data.modeArena, over: { startDelay: 0 }, seed: `c140-${facs[0]}`,
+      sfOver: (s) => { setF(s); s.waves.firstDelay = 0.5; } });
+    const A = a.vehicles.waves;
+    const ra = waveRun(a, 0.5 + A.interval * (WHOLE_WAVES - 1) + WHOLE_TAIL_SECONDS);
+    const bad = wholeColumns(A, ra.seq);
+    // no column dropped: columns begun (left + leaving) + owed = waves started
+    const perWave = ra.seq.every((s, k) => (s.length + A.pending[k]) / size + A.owed[k] === A.count);
+    check(!bad && perWave && A.count >= WHOLE_WAVES, `${facs.join(' / ')}, with combat (${data.modeArena.id}, interval ${A.interval} s): each of ${A.count} waves = the whole data column on every lane (${size} units, heavy included)`,
+      bad || `per lane ${ra.seq.map((s) => s.length).join(' ')} units, owed ${Array.from(A.owed).join(' ')}`);
+    // without combat: the pool fills, columns wait whole
+    const b = makeSim({ over: { startDelay: 0 }, seed: `c140-calm-${facs[0]}`,
+      sfOver: (s) => { setF(s); noCombat(s); Object.assign(s.waves, { firstDelay: 0.5, interval: 3 }); } });
+    const B = b.vehicles.waves;
+    const rb = waveRun(b, 90);
+    const bad2 = wholeColumns(B, rb.seq);
+    check(!bad2 && rb.most <= B.maxAlive && rb.most > 0,
+      `${facs.join(' / ')}, without combat (nobody dies): never more than the pool (${B.maxAlive} per team), still only whole columns leave`,
+      bad2 || `most ${rb.most}, a column waited for the pool ${rb.waited}, per lane ${rb.seq.map((s) => s.length).join(' ')}`);
+  }
+  // the pool = whole columns of the data's maxAlivePerTeam
+  const c = waveSim({ firstDelay: 1e6 });
+  const C = c.vehicles.waves;
+  check(C.maxAlive === Math.floor(Wd.maxAlivePerTeam / size) * size && c.vehicles.list.length === 2 * C.maxAlive
+    && C.slotCount.every((n, k) => n === (C.maxAlive / size) * C.roleCount[k % C.roles.length]),
+    'the pool holds whole columns (slots per role = columns x the role\'s count)', `${c.vehicles.list.length} slots`);
+}
+
+function waveCapChecks() {
+  const cap = 21;   // [C140] one column per lane (3 lanes x 7); fewer than a column per lane is refused by the data check
+  const sim = waveSim({ firstDelay: 0.5, interval: 3, maxAlivePerTeam: cap });
+  const r = waveRun(sim, 30);
+  const bad = wholeColumns(sim.vehicles.waves, r.seq);
+  check(r.most <= cap && r.most > 0 && !bad, `maxAlivePerTeam: never more living units per team (cap ${cap}), whole columns only`,
+    bad || `most ${r.most}`);
+}
+
+/** [C140] Wrecks block nobody: a mech wreck (Steelfront), the rubble of a structure; a standing tower still does */
+function wreckChecks() {
+  const sim = makeSim({ over: { startDelay: 0 }, sfOver: noWaves });
+  ready(sim);
+  const r = sim.rules.mech.radius;
+  const [a, b] = teamMechs(sim, 0);
+  const A = sim.mechs[a], B = sim.mechs[b];
+  const spot = freeSpot(sim);   // [C140 round 2] away from every wall
+  place(B, spot.x, spot.z);
+  // [C140 round 3] right after ready() every mech still has its respawn protection (reinforce.js m.protect): damageMech
+  // did nothing, B stayed ALIVE and pushed A out by exactly 2 r (QA: 'gap 6.40 m'). Off, then the kill.
+  B.protect = 0;
+  damageMech(sim, B, B.def.corePart, 1e9, -1, B.x, B.z, B.x, 1, B.z);
+  place(A, spot.x + 0.5, spot.z - 0.5);
+  sim.step();
+  check(!B.alive && Math.hypot(A.x - B.x, A.z - B.z) < r, 'a mech wreck is passable (a mech inside it is not pushed out)',
+    `B alive ${B.alive}, gap ${Math.hypot(A.x - B.x, A.z - B.z).toFixed(2)} m, radius ${r}`);
+  // rubble
+  const ti = byId(sim, 'b_top_t1');
+  const T = sim.steelfront.list[ti];
+  const box = T.box;
+  const inside = (p) => p.x > box.minX && p.x < box.maxX && p.z > box.minZ && p.z < box.maxZ;
+  const probe = { x: T.x, z: T.z };
+  pushOutOfObstacles(sim.world.arena, probe, 3, sim.rules.sim.gridCollideMargin);
+  check(!inside(probe), 'a standing tower still blocks (control)');
+  hitStructure(sim, ti, 1e9, a, T.x, 3, T.z);
+  const probe2 = { x: T.x, z: T.z };
+  pushOutOfObstacles(sim.world.arena, probe2, 3, sim.rules.sim.gridCollideMargin);
+  place(A, T.x, T.z);
+  sim.step();
+  check(!T.alive && inside(probe2) && Math.hypot(A.x - T.x, A.z - T.z) < box.maxX - box.minX,
+    'the rubble of a destroyed tower is passable for bodies and mechs (box.pass)', `mech ${Math.hypot(A.x - T.x, A.z - T.z).toFixed(2)} m from its centre`);
+}
+
+/** [C140] A mech squeezes past wave tanks: the tank yields mechShove of the overlap, never through a wall */
+function tankPushChecks() {
+  const shoveSim = (shove) => makeSim({ over: { startDelay: 0 }, sfOver: (s) => { noWaves(s); s.waves.mechShove = shove; } });
+  const measure = (shove) => {
+    const sim = shoveSim(shove);
+    ready(sim);
+    const LIGHT = roleIndex(sim, 'light');
+    const m = sim.mechs[teamMechs(sim, 0)[0]];
+    const spot = freeSpot(sim);   // [C140 round 2]
+    place(m, spot.x, spot.z);
+    const v = placeWaveUnit(sim, 1, LIGHT, laneId(sim, 'mid'), spot.x, spot.z + sim.rules.mech.radius + 0.5);   // 1+ m overlap
+    const mx = m.x, mz = m.z;
+    sim.step();
+    return { moved: Math.hypot(m.x - mx, m.z - mz), gap: Math.hypot(m.x - v.x, m.z - v.z) - sim.rules.mech.radius - v.def.radius };
+  };
+  const hard = measure(0), soft = measure(1);
+  check(soft.moved < hard.moved && soft.moved < 0.1 && soft.gap > -0.05,
+    'mechShove 1: the wave tank yields, the mech keeps its place (0 = the old hard push)', `mech moved ${soft.moved.toFixed(2)} m (hard ${hard.moved.toFixed(2)} m), gap ${soft.gap.toFixed(2)}`);
+  // a tank against a wall never shoves the mech into it, nor itself
+  const sim = shoveSim(data.sf.waves.mechShove);
+  ready(sim);
+  const T = sim.steelfront.list[byId(sim, 'b_top_t1')];
+  const box = T.box;
+  const m = sim.mechs[teamMechs(sim, 0)[0]];
+  const v = placeWaveUnit(sim, 1, roleIndex(sim, 'light'), laneId(sim, 'top'), box.maxX + 0.01 + 3, T.z);
+  place(m, v.x + v.def.radius + sim.rules.mech.radius - 1.5, T.z);
+  let worst = 0;
+  const into = (p, r) => {
+    const dx = Math.max(box.minX - p.x, 0, p.x - box.maxX), dz = Math.max(box.minZ - p.z, 0, p.z - box.maxZ);
+    return r - Math.hypot(dx, dz);
+  };
+  for (let i = 0; i < ticks(sim, 1); i++) {
+    m.x -= 0.2;   // the mech keeps walking into the tank towards the tower
+    sim.step();
+    worst = Math.max(worst, into(m, sim.rules.mech.radius), into(v, v.def.radius));
+  }
+  check(worst < 0.05, 'a mech pressing a tank against a tower: neither ends inside the tower', `deepest ${worst.toFixed(2)} m`);
+}
+
+/** [C140] waves.unitScale: collision and hit boxes x it, the GLB scale (def.scale) untouched (the view scales the model) */
+function unitScaleChecks() {
+  const k = data.sf.waves.unitScale;
+  const a = waveSim({ firstDelay: 1e6 });
+  const b = waveSim({ firstDelay: 1e6, unitScale: 1 });
+  const da = a.vehicles.list[0].def, db = b.vehicles.list[0].def;
+  check(k > 0 && k < 1 && a.vehicles.waves.unitScale === k && Math.abs(da.radius - data.sf.waves.light.radius * k) < EPS
+    && Math.abs(da.hull[4] - db.hull[4] * k) < EPS && Math.abs(da.aimY - db.aimY * k) < EPS && da.scale === db.scale,
+    `waves.unitScale ${k}: radius / hit boxes / aim x it, def.scale (the model's) unchanged`,
+    `radius ${da.radius}, hull top ${da.hull[4].toFixed(2)} vs ${db.hull[4].toFixed(2)}, scale ${da.scale}`);
 }
 
 function waveMoneyChecks() {
@@ -805,7 +989,8 @@ function waveTowerCheck() {
   for (t = 0; t < max; t++) {
     sim.step();
     spawned += eventsOf(sim, EV.VEHICLE_SPAWN).length;
-    if (W.pending[1 * W.lanes.length + top] === 0 && spawned > 0 && alivePerTeam(sim, 1) === 0) break;
+    const k1 = 1 * W.lanes.length + top;
+    if (W.pending[k1] === 0 && W.owed[k1] === 0 && spawned > 0 && alivePerTeam(sim, 1) === 0) break;
   }
   const taken = hp0 - T.hp;
   const share = T.type.unitDamageShare;
@@ -910,7 +1095,8 @@ function itemOf(sim, t, section, { tier = null, ranged = null, dearest = false, 
 }
 
 /**
- * [C126 round 2] Prices by tier over EVERY faction of the catalog (data shop._tierPrice): money.start = the dearest T1 arm,
+ * [C126 round 2] Prices by tier over EVERY faction of the catalog (data shop._tierPrice): money.start = the dearest T1 arm
+ * ([C145] = the dearest T1 shield + the dearest T1 weapon arm; two T1 weapon arms never fit),
  * no T2 / T3 part is affordable with the start money, every T1 part costs less than every T3 part of the same slot
  * section, tierMin[3] above the dearest T2.
  */
@@ -921,12 +1107,34 @@ function tierPriceChecks() {
   const items = {};
   for (const fs of pairs) {
     const r = steelfrontShopData(data.sf, data.catalog, fs);
-    for (const f of fs) if (r?.shop.items[f]) items[f] = r.shop.items[f];
+    // [C145 round 2] the offer already carries the shield price (matchSetup.js: shop.shieldPrice[tier]); shield = a shield arm
+    const C = r?.shop.catalog;
+    for (const f of fs) {
+      if (!r?.shop.items[f]) continue;
+      items[f] = r.shop.items[f].map((it) => ({ ...it, shield: isShieldPart(C.parts[it.id], C.config) }));
+    }
   }
+  // [C145 round 3] once, after every faction's offer (was inside the loop of faction pairs: printed twice)
+  const sp = data.sf.shop.shieldPrice?.['1'];
+  const wrong = Object.entries(items).flatMap(([f, l]) => l.filter((it) => it.shield && it.tier === 1 && it.price !== sp).map((it) => `${f} ${it.id} ${it.price}`));
+  check(wrong.length === 0, `tier prices: the offer data carries the T1 shield price ${sp} (C145, matchSetup.js)`, wrong.join(', ') || `${Object.keys(items).length} factions`);
   const start = data.sf.money.start;
   const list = Object.entries(items).flatMap(([f, l]) => l.map((it) => ({ ...it, f })));
-  const t1Arm = Math.max(0, ...list.filter((it) => it.section === 'arm' && it.tier === 1).map((it) => it.price));
-  check(start === t1Arm, 'tier prices: money.start = the dearest T1 arm of all factions', `start ${start}, T1 arm ${t1Arm}`);
+  // [C145] start = the dearest T1 shield + the dearest T1 WEAPON arm of all factions (data money._startC145); every faction
+  // can buy its cheapest T1 shield + any of its T1 weapons
+  const t1Weapon = Math.max(0, ...list.filter((it) => it.section === 'arm' && it.tier === 1 && !it.shield).map((it) => it.price));
+  const t1Shield = Math.max(0, ...list.filter((it) => it.section === 'arm' && it.tier === 1 && it.shield && it.price > 0).map((it) => it.price));
+  check(start === t1Shield + t1Weapon, 'tier prices: money.start = the dearest T1 shield + the dearest T1 weapon arm of all factions (C145)',
+    `start ${start}, shield ${t1Shield} + weapon ${t1Weapon}`);
+  const noPair = [];
+  for (const f of Object.keys(items)) {
+    const arms = items[f].filter((it) => it.section === 'arm' && it.tier === 1 && it.price > 0);
+    const shield = Math.min(Infinity, ...arms.filter((it) => it.shield).map((it) => it.price));
+    const weapon = Math.max(0, ...arms.filter((it) => !it.shield).map((it) => it.price));
+    if (!(shield + weapon <= start)) noPair.push(`${f} shield ${shield} + weapon ${weapon}`);
+  }
+  check(noPair.length === 0, 'tier prices: every faction buys its T1 shield + any T1 weapon with the start money (C145)',
+    noPair.join(', ') || `${Object.keys(items).length} factions, start ${start}`);
   const cheapHigh = list.filter((it) => it.tier >= 2 && it.price <= start);
   check(cheapHigh.length === 0, 'tier prices: no T2 / T3 part is affordable with the start money',
     cheapHigh.slice(0, 4).map((it) => `${it.f} ${it.id} T${it.tier} ${it.price}`).join(', ') || `start ${start}`);
@@ -940,13 +1148,13 @@ function tierPriceChecks() {
   }
   check(bad.length === 0, 'tier prices: every T1 part costs less than every T3 part of its slot', bad.slice(0, 4).join(', ') || `${Object.keys(items).length} factions`);
   // [round 3] the start money buys ONE T1 arm: the two cheapest paid T1 arms of a faction (or one arm twice, both arm
-  // slots: a copy per slot) cost more than start
+  // slots: a copy per slot) cost more than start. [C145] weapon arms only (a shield is meant to fit next to one)
   const pairs2 = [];
   for (const f of Object.keys(items)) {
-    const arms = items[f].filter((it) => it.section === 'arm' && it.tier === 1 && it.price > 0).map((it) => it.price).sort((a, b) => a - b);
+    const arms = items[f].filter((it) => it.section === 'arm' && it.tier === 1 && it.price > 0 && !it.shield).map((it) => it.price).sort((a, b) => a - b);
     if (arms.length > 0 && Math.min(arms[0] * 2, arms.length > 1 ? arms[0] + arms[1] : Infinity) <= start) pairs2.push(`${f} ${arms[0]} + ${arms[1] ?? arms[0]}`);
   }
-  check(pairs2.length === 0, 'tier prices: no two T1 arms fit the start money', pairs2.join(', ') || `start ${start}`);
+  check(pairs2.length === 0, 'tier prices: no two T1 weapon arms fit the start money', pairs2.join(', ') || `start ${start}`);
   const maxT2 = Math.max(0, ...list.filter((it) => it.tier === 2).map((it) => it.price));
   const min3 = data.sf.shop.tierMin?.['3'] ?? 0, min2 = data.sf.shop.tierMin?.['2'] ?? 0;
   check(min2 > start && min3 > maxT2, 'tier prices: tierMin[2] > money.start, tierMin[3] > the dearest T2',
@@ -1167,7 +1375,7 @@ function netChecks() {
   if (okDecode) mirrorSteelfront(mirror, snap.steelfront);
   const H = host.steelfront, M = mirror.steelfront;
   const same = H.list.every((s, i) => s.alive === M.list[i].alive && Math.abs(Math.ceil(s.hp) - M.list[i].hp) < EPS
-    && M.list[i].box.maxY === (s.alive ? s.type.h : s.type.rubbleHeight));
+    && M.list[i].box.maxY === (s.alive ? s.type.h : 0) && M.list[i].box.pass === !s.alive);   // [C140] rubble passable
   check(okDecode && snap.steelfront.present && same && M.exposed[1] === 1 && M.exposed[0] === 0
     && H.money.every((m, i) => M.money[i] === m), 'snapshot: structures (HP, rubble), exposed cores and money reach the mirror',
   `decode ${okDecode}`);
@@ -1224,8 +1432,16 @@ async function main() {
   }
   // [C130] ?only=bots: the bots' checks and the bot match (pace); ?only=botunits: without the long match
   const only = new URLSearchParams(location.search).get('only');
+  // [C145] ?only=growth: just the growth / shield / start money checks
+  if (only === 'growth') {
+    await growthChecks({ ...jungleApi, shopSim, freeSpot });
+    await forbiddenScan(['../src/sim/steelfrontGrowth.js', '../src/sim/damage.js', '../src/sim/abilities.js']);
+    log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
+    return;
+  }
   if (only === 'bots' || only === 'botunits') {
     await botChecks(jungleApi);
+    await c141Checks(jungleApi);   // [C141]
     if (only === 'bots') botMatchCheck();
     await forbiddenScan(BOT_FILES);
     log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
@@ -1251,6 +1467,10 @@ async function main() {
   waveTargetChecks();
   towerVsTankChecks();
   waveCapChecks();
+  waveWholeChecks();   // [C140]
+  wreckChecks();       // [C140]
+  tankPushChecks();    // [C140]
+  unitScaleChecks();   // [C140]
   waveMoneyChecks();
   waveTowerCheck();
   waveMeetChecks();
@@ -1260,16 +1480,19 @@ async function main() {
   shopChecks();
   shopBotChecks();
   shopNetChecks();
+  await growthChecks({ ...jungleApi, shopSim, freeSpot });   // [C145]
   await jungleChecks(jungleApi);   // [C125]
   await botChecks(jungleApi);      // [C130]
+  await c141Checks(jungleApi);     // [C141]
   botMatchCheck();
   await forbiddenScan(['../src/sim/steelfront.js', '../src/sim/steelfrontWorld.js', '../src/sim/vehicles.js', '../src/sim/steelfrontShop.js',
-    '../src/sim/steelfrontJungle.js', ...BOT_FILES]);
+    '../src/sim/steelfrontJungle.js', '../src/sim/obstacleGrid.js', '../src/sim/mech.js', '../src/sim/steelfrontGrowth.js', '../src/sim/damage.js',
+    '../src/sim/abilities.js', ...BOT_FILES]);   // [C140] + grid, mech; [C145] growth, damage, abilities
   log(`\n<b class="${failures ? 'bad' : 'ok'}">${failures ? `${failures} FAILED` : 'ALL OK'}</b>`);
 }
 
 /** [C130] the bots' modules run inside the simulation step (brains): same rule as src/sim (no rng / clock / DOM / three.js) */
-const BOT_FILES = ['../src/ai/MobaBrain.js', '../src/ai/mobaNav.js'];
+const BOT_FILES = ['../src/ai/MobaBrain.js', '../src/ai/mobaNav.js', '../src/ai/navigation.js'];   // [C141] + navigation
 
 async function forbiddenScan(files) {
   for (const file of files) {

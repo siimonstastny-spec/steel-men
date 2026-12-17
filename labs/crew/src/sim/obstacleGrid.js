@@ -4,6 +4,8 @@
 // Items (ids): 0..staticCount-1 = world.arena.obstacles[id] (the static map obstacles; the obstacles appended after them -
 // bunker structure, Steelfront structures, the Defense building, built structures - are NOT in the grid and are tested
 // one by one by the callers), staticCount.. = world.arena.overheads[id - staticCount] (overhead shapes: shots only).
+// [C140] An appended box with `pass` true (rubble of a destroyed Steelfront structure, steelfront.js) blocks no body:
+// pushOutOfObstacles skips it; every other caller that walks the appended boxes must skip it too (see the C140 note).
 // Every item is listed in each cell its ground rectangle overlaps. The grid covers the union of the items and the arena
 // square, so no item lies outside it.
 //
@@ -217,6 +219,7 @@ export function pushOutOfObstacles(arena, p, r, margin) {
   }
   for (let i = from; i < obs.length; i++) {
     const o = obs[i];
+    if (o.pass) continue;   // [C140] a passable appended box (rubble of a destroyed Steelfront structure)
     pushCircleOutOfRect(p, r, o.minX, o.minZ, o.maxX, o.maxZ);
   }
 }

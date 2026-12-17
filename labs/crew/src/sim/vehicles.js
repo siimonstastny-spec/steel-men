@@ -43,6 +43,7 @@ import { mayTarget } from './sides.js';
 import { hiddenFrom } from './activeAbilities.js';
 import { groundAt } from './barriers.js';
 import { playerX, playerZ, playerDown } from './onFoot.js';   // [C94] where the player is (on foot or mech 0)
+import { collideBody } from './mech.js';   // [C140] a mech pushed by a wave unit is put back out of the world
 // [C97] aircraft = vehicles with `air` in the same list (flight, bombs, fall: aircraft.js)
 import { aircraftRules, prepareAircraftType, initAircraft, placeAircraft, stepAircraft, stepFalling, shotDown, hashAircraft }
   from './aircraft.js';
@@ -363,7 +364,9 @@ export function spawnVehicle(sim, v) {
 // ---------------------------------------------------------------------------------------------------------------- [C124] Steelfront waves
 
 const WAVE_TEAMS = SF_TEAMS;      // teams of the mode (0 / 1)
-const MAX_ALIVE_PER_TEAM = 120;   // cap of waves.maxAlivePerTeam: the pool (2 x it + a slot per role) fits the u8 index of the wire
+const MAX_ALIVE_PER_TEAM = 120;   // cap of waves.maxAlivePerTeam: the pool (2 x it) fits the u8 index of the wire (NET_QUANT.sfMaxVehicles 255)
+const MAX_QUEUED_WAVES = 16;      // [C140] cap of waves.maxQueuedWaves (whole columns a lane may owe)
+const MECH_SHOVE_DEFAULT = 1;     // [C140] waves.mechShove missing: the tank yields the whole overlap to a mech
 const NO_PLAN = Object.freeze({ groups: Object.freeze([]), routes: Object.freeze([]) });   // createVehicle's plan for pool slots
 const LANE_START_STEP = 1;        // m between the points tried for a column's start (laneStart, setup)
 const LANE_START_MARGIN = 1;      // m of room a column's start keeps from every obstacle / structure beyond the unit's radius
@@ -412,8 +415,29 @@ function cumulative(pts) {
 }
 
 /**
+ * [C140] Shrinks a prepared wave type's body by k (waves.unitScale): hit boxes, turret pivot, muzzle, aim point, height,
+ * bound. def.scale (the GLB's scale) stays: the view multiplies the model by waves.unitScale itself (contract with C142).
+ */
+function scaleWaveBody(def, k) {
+  if (k === 1) return;
+  for (let i = 0; i < def.hull.length; i++) def.hull[i] *= k;
+  if (def.turret) {
+    def.turret.pivot *= k;
+    for (let i = 0; i < def.turret.box.length; i++) def.turret.box[i] *= k;
+    def.turret.muzzleY *= k;
+    def.turret.muzzleFwd *= k;
+  }
+  def.muzzleY *= k;
+  def.muzzleFwd *= k;
+  def.bound *= k;
+  def.height *= k;
+  def.aimY *= k;
+}
+
+/**
  * [C124] Steelfront: sim.vehicles = the wave pool from balance.steelfront.waves (null = no waves section / no composition).
- * Slots per team and role = ceil(maxAlivePerTeam x the role's share of the column); a slot keeps its type (the team's
+ * [C140] Slots per team and role = columns x the role's count in the column, columns = floor(maxAlivePerTeam / column
+ * size) (whole columns only: a wave always starts complete or waits as a whole); a slot keeps its type (the team's
  * faction: waves.byFaction, model race = the faction) for the whole match. Throws on unusable data.
  */
 export function createWaveVehicles(sim, balance) {
@@ -443,7 +467,15 @@ export function createWaveVehicles(sim, balance) {
     if (!Number.isFinite(data[key]) || data[key] < 0) throw new Error(`steelfront: waves.${key} missing or negative`);
   }
   if (!(data.interval > 0)) throw new Error('steelfront: waves.interval must be > 0');
-  const maxAlive = Math.floor(numOr(data.maxAlivePerTeam, MAX_ALIVE_PER_TEAM, 1, MAX_ALIVE_PER_TEAM));
+  // [C140] the pool holds whole columns only (before: ceil(maxAlive x the role's share) per role - with every heavy slot
+  // taken by the long-lived heavies a column left without its heavy while its lights still fitted)
+  const columns = Math.floor(numOr(data.maxAlivePerTeam, MAX_ALIVE_PER_TEAM, 1, MAX_ALIVE_PER_TEAM) / order.length);
+  if (columns < SW.lanes.length) throw new Error(`steelfront: waves.maxAlivePerTeam < one column (${order.length}) per lane`);
+  const maxAlive = columns * order.length;
+  // [C140] user 2026-12-17 'vozidla ... klidně 0,7x menší': the wave units' size (collision, hit boxes) x unitScale
+  const unitScale = data.unitScale === undefined ? 1 : data.unitScale;
+  if (!Number.isFinite(unitScale) || unitScale <= 0) throw new Error('steelfront: waves.unitScale must be > 0');
+  const mechShove = clamp(numOr(data.mechShove, MECH_SHOVE_DEFAULT, 0, 1), 0, 1);
   // the column drives at its slowest unit's speed (it stays together)
   let columnSpeed = Infinity;
   for (const role of roles) columnSpeed = Math.min(columnSpeed, numOr(data[role].speed, Infinity, EPS));
@@ -467,13 +499,14 @@ export function createWaveVehicles(sim, balance) {
         // others 6-7 m) and a bigger circle did not fit gaps the other team drove through (QA: team 1 stuck)
         const rad = data[role].radius;
         if (!Number.isFinite(rad) || rad <= 0) throw new Error(`steelfront: waves.${role}.radius missing`);
-        def.radius = rad;
+        def.radius = rad * unitScale;   // [C140]
+        scaleWaveBody(def, unitScale);  // [C140]
         def.role = r;
         types[key] = def;
       }
       const k = t * roles.length + r;
       slotStart[k] = list.length;
-      slotCount[k] = Math.ceil((maxAlive * roleCount[r]) / order.length);
+      slotCount[k] = columns * roleCount[r];   // [C140] whole columns
       const u = { group: -1, team: t, neutral: false, protected: false, ai: true, behavior: BEHAVIOR.LANE, route: -1,
         speed: columnSpeed, hpScale: 1, x: 0, z: 0, yawDeg: 0, faction, air: false };
       for (let s = 0; s < slotCount[k]; s++) {
@@ -510,16 +543,22 @@ export function createWaveVehicles(sim, balance) {
     firstDelay: data.firstDelay,
     spacing: data.columnSpacing,
     start, startIndex,                // per (team, lane): the column's start x, z and the route point ahead of it
-    maxQueued: Math.floor(numOr(data.maxQueued, order.length * 2, 1, 1000)),
-    maxAlive,
+    // [C140] whole columns (waves) a lane may owe at most; beyond it the NEW column is dropped whole (never a part)
+    maxQueuedWaves: Math.floor(numOr(data.maxQueuedWaves, 2, 1, MAX_QUEUED_WAVES)),
+    maxAlive,                         // [C140] living units of a team at most = columns x column size (the pool)
+    unitScale,                        // [C140] size of the wave units (the view scales the model by it: contract C142)
+    mechShove,                        // [C140] share of a mech / tank overlap the tank yields (pushMechsOut)
     roles,
+    roleCount: Int32Array.from(roleCount),   // [C140] units of each role in one column
     order: Int8Array.from(order),
     lanes,
     slotStart, slotCount,
     timer: 0,                         // s until the next wave
     count: 0,                         // waves started this round
-    pending: new Int32Array(keys),    // per (team, lane): units still to leave the lane start
-    next: new Int32Array(keys),       // ... column position of the next one (order index, cycled)
+    owed: new Int32Array(keys),       // [C140] per (team, lane): whole columns owed, not begun yet (no slot reserved)
+    pending: new Int32Array(keys),    // per (team, lane): units of the begun column still to leave the lane start
+    next: new Int32Array(keys),       // ... column position of the next one (order index; 0 when a column begins)
+    reserved: new Int32Array(WAVE_TEAMS * roles.length),   // [C140] per (team, role): free slots promised to begun columns
     mapA: new Int16Array(n), mapB: new Int16Array(n),   // network mirror scratch (mirrorVehicles; not state)
   };
   sim.vehicles = { list, types, rules: R, sightShare: 1, mechRadius: sim.rules.mech.radius, air: null, airCount: 0, waves };
@@ -544,8 +583,10 @@ function resetWaves(sim) {
   }
   W.timer = W.firstDelay;
   W.count = 0;
+  W.owed.fill(0);
   W.pending.fill(0);
   W.next.fill(0);
+  W.reserved.fill(0);
 }
 
 /** The free pool slot of (team t, role): never used first, else the one destroyed longest ago; null = the team is full */
@@ -561,12 +602,17 @@ function freeSlot(sim, W, t, role) {
   return best;
 }
 
-/** Living units of team t */
-function teamUnits(sim, t) {
+/** [C140] Can team t begin a whole column: for every role its free slots less those promised to begun columns >= the role's count */
+function columnFits(sim, W, t) {
   const list = sim.vehicles.list;
-  let n = 0;
-  for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].team === t) n++;
-  return n;
+  const nr = W.roles.length;
+  for (let r = 0; r < nr; r++) {
+    const k = t * nr + r;
+    let free = 0;
+    for (let i = W.slotStart[k], e = W.slotStart[k] + W.slotCount[k]; i < e; i++) if (!list[i].alive) free++;
+    if (free - W.reserved[k] < W.roleCount[r]) return false;
+  }
+  return true;
 }
 
 /** Is a lane start (x, z) free for a unit of radius r: no living ground vehicle within max(spacing, r + its radius) */
@@ -633,35 +679,44 @@ function laneStart(sim, pts, cum, r, out) {
 }
 
 /**
- * One tick of the waves (stepVehicles, before the units move): the timer starts a wave on every lane of both teams at
- * once (EV.SF_WAVE), then every (team, lane) owing units lets one leave its start when it is free. A team at
- * maxAlivePerTeam (or without a free slot of the role) drops the unit. Nothing after the match was decided.
+ * One tick of the waves (stepVehicles, before the units move): the timer owes a whole column on every lane of both teams
+ * at once (EV.SF_WAVE). [C140] User 2026-12-17 'vlny ... vždy musí chodit stejně': a lane begins an owed column only
+ * when its team has free pool slots for the WHOLE column (they are reserved, W.reserved), so a column is never cut -
+ * its units then leave the lane start one by one, head first, when the start is free. A pool still full keeps the
+ * column owed (it starts complete as soon as it fits); with maxQueuedWaves already owed the new wave of that lane is dropped whole.
+ * Nothing after the match was decided.
  */
 function stepWaves(sim, dt) {
   if (sim.winnerTeam >= 0) return;
   const W = sim.vehicles.waves;
   const size = W.order.length;
+  const nr = W.roles.length;
   W.timer -= dt;
   if (W.timer <= EPS) {
     W.timer += W.interval;
     W.count++;
-    for (let k = 0; k < W.pending.length; k++) {
-      let p = W.pending[k] + size;
-      if (p > W.maxQueued) { W.next[k] += p - W.maxQueued; p = W.maxQueued; }   // a blocked start: the oldest owed units go
-      W.pending[k] = p;
-    }
+    for (let k = 0; k < W.owed.length; k++) if (W.owed[k] < W.maxQueuedWaves) W.owed[k]++;   // full queue: the new wave dropped whole
     sim.events.push(EV.SF_WAVE, W.count, 0, W.interval, 0, 0, 0);
   }
   const nl = W.lanes.length;
   for (let t = 0; t < WAVE_TEAMS; t++) {
     for (let l = 0; l < nl; l++) {
       const k = t * nl + l;
-      if (W.pending[k] <= 0) continue;
-      const slot = teamUnits(sim, t) < W.maxAlive ? freeSlot(sim, W, t, W.order[W.next[k] % size]) : null;
-      if (slot && !startFree(sim, W.start[2 * k], W.start[2 * k + 1], slot.def.radius, W.spacing)) continue;   // queued behind
+      if (W.pending[k] <= 0) {
+        if (W.owed[k] <= 0 || !columnFits(sim, W, t)) continue;
+        W.owed[k]--;
+        W.pending[k] = size;
+        W.next[k] = 0;
+        for (let r = 0; r < nr; r++) W.reserved[t * nr + r] += W.roleCount[r];
+      }
+      const role = W.order[W.next[k]];
+      const slot = freeSlot(sim, W, t, role);
+      if (!slot) continue;   // only a dev hook (placeWaveUnit) can take a reserved slot: wait for one
+      if (!startFree(sim, W.start[2 * k], W.start[2 * k + 1], slot.def.radius, W.spacing)) continue;   // queued behind
       W.next[k]++;
       W.pending[k]--;
-      if (slot) spawnWaveUnit(sim, slot, l, t);
+      if (W.reserved[t * nr + role] > 0) W.reserved[t * nr + role]--;
+      spawnWaveUnit(sim, slot, l, t);
     }
   }
 }
@@ -1000,6 +1055,7 @@ function freeAhead(sim, x, z, dx, dz, len, r, round = false) {
   const total = n + obs.length - from;
   for (let j = 0; j < total; j++) {
     const o = obs[j < n ? grid.found[j] : from + j - n];
+    if (o.pass) continue;   // [C140] rubble of a destroyed Steelfront structure: no obstacle
     const h = round ? segmentRoundBox(x, z, sx, sz, o, r)
       : segmentAabb(x, 1, z, sx, 0, sz, o.minX - r, 0, o.minZ - r, o.maxX + r, 2, o.maxZ + r);
     if (h >= 0 && h < t) t = h;
@@ -1238,18 +1294,46 @@ function collideVehicle(sim, v) {
   v.z = clamp(v.z, -lim, lim);
 }
 
-/** Mechs cannot walk into a standing vehicle: pushed out of every living one (before the vehicles move) */
+/**
+ * Mechs cannot walk into a standing vehicle: pushed out of every living one (before the vehicles move).
+ * [C140] User 2026-12-17 'mech se zasekává o jednotky': a Steelfront wave unit (BEHAVIOR.LANE) is a soft body - it
+ * yields waves.mechShove of the overlap itself (pushed out of the obstacles and kept in the arena right after), the
+ * mech takes only the rest; a mech pushed by a tank is put back out of the world at once (collideBody: a tank never
+ * shoves a mech into a wall). Campaign vehicles: the hard push as before.
+ */
 function pushMechsOut(sim) {
-  const list = sim.vehicles.list;
+  const V = sim.vehicles;
+  const list = V.list;
   const mechs = sim.mechs;
-  const mr = sim.vehicles.mechRadius;
+  const mr = V.mechRadius;
+  const shove = V.waves ? V.waves.mechShove : 0;
+  const arena = sim.world.arena;
+  const margin = sim.rules.sim.gridCollideMargin;
   for (let i = 0; i < mechs.length; i++) {
     const m = mechs[i];
     if (!m.alive || m.offstage || m.arriving > 0) continue;
+    let pushed = false;
     for (let k = 0; k < list.length; k++) {
       const v = list[k];
-      if (v.alive && !v.air && m.alt <= v.def.height) pushCircleOutOfCircle(m, mr, v.x, v.z, v.def.radius);   // [C97] not an aircraft
+      if (!v.alive || v.air || m.alt > v.def.height) continue;   // [C97] not an aircraft
+      if (shove > 0 && v.behavior === BEHAVIOR.LANE) {
+        const r = v.def.radius;
+        const dx = v.x - m.x, dz = v.z - m.z;
+        const min = mr + r;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2);
+        const nx = d > EPS ? dx / d : 0, nz = d > EPS ? dz / d : -1;   // exactly on top: deterministic direction
+        const move = (min - d) * shove;
+        v.x += nx * move; v.z += nz * move;
+        pushOutOfObstacles(arena, v, r, margin);
+        const lim = arena.half - r;
+        v.x = clamp(v.x, -lim, lim);
+        v.z = clamp(v.z, -lim, lim);
+      }
+      if (pushCircleOutOfCircle(m, mr, v.x, v.z, v.def.radius)) pushed = true;
     }
+    if (pushed && shove > 0) collideBody(sim, m);   // [C140] the tank's rest of the push never leaves the mech in a wall
   }
 }
 
@@ -1483,7 +1567,8 @@ export function hashVehicles(sim, add) {
   const W = sim.vehicles.waves;
   if (W) {   // [C124] wave timer and the units the lanes still owe
     add(W.timer); add(W.count);
-    for (let k = 0; k < W.pending.length; k++) { add(W.pending[k]); add(W.next[k]); }
+    for (let k = 0; k < W.pending.length; k++) { add(W.pending[k]); add(W.next[k]); add(W.owed[k]); }   // [C140] owed
+    for (let k = 0; k < W.reserved.length; k++) add(W.reserved[k]);                                     // [C140]
   }
 }
 

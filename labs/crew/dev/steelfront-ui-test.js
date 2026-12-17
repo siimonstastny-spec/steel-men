@@ -16,8 +16,8 @@ import { KILL, MONEY_REASON, SF_STAT_KEYS, awardKill, hitStructure, steelfrontSt
 import { placeWaveUnit } from '../src/sim/vehicles.js';
 import { steelfrontKit } from '../src/net/matchSetup.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
-import { ARENA_RULES, STEELFRONT_MINIMAP } from '../src/config.js';
-import { SteelfrontVision } from '../src/view/steelfrontVision.js';
+import { ARENA_RULES, STEELFRONT_MINIMAP, STEELFRONT_FOG } from '../src/config.js';
+import { SteelfrontVision, SteelfrontFog, visionOf, steelfrontFogOf } from '../src/view/steelfrontVision.js';
 import { rewardReasonKey, clockText } from '../src/view/HudSteelfront.js';
 import { steelfrontRows } from '../src/ui/SteelfrontResult.js';
 import cs from '../src/i18n/cs.js';
@@ -221,6 +221,72 @@ function visionChecks() {
   check(!vis2.structureKnown(k), 'reset: enemy structures unknown again');
 }
 
+// ---------------------------------------------------------------------------------------------------------------- [C142] fog
+
+/**
+ * [C142] Fog of war of the 3D scene (SteelfrontFog): one vision shared with the minimap (registered per sim, stepped once
+ * a frame), own mechs always drawn, an enemy drawn once seen, kept holdSeconds after it is lost, then faded out; a
+ * respawn starts hidden.
+ */
+function fogChecks() {
+  const sim = makeSim({ arena: data.modeArena, over: { startDelay: 0 } });
+  ready(sim);
+  const own = sim.player.team;
+  const me = sim.playerIndex;
+  const foe = teamMechs(sim, 1 - own)[0];
+  const mate = teamMechs(sim, own).find((i) => i !== me);
+  for (let i = 0; i < sim.mechs.length; i++) if (i !== me && i !== foe && i !== mate) sim.mechs[i].alive = false;
+  for (const s of sim.steelfront.list) if (s.team === own) s.alive = false;
+  // shared vision: the minimap's (player team) registers; the fog steps it only when nobody else did this frame
+  const mm = new SteelfrontVision(sim, own, STEELFRONT_MINIMAP);
+  check(visionOf(sim) === mm, 'fog: a vision of the player\'s team registers itself (one vision for minimap + 3D)');
+  const fog = new SteelfrontFog(sim);
+  const frame = (dt, minimap) => { if (minimap) mm.step(1e6); fog.update(dt, 1e6); };
+  const n0 = mm.stepCount;
+  frame(0, true); frame(0, true); frame(0, true);
+  const withMap = mm.stepCount - n0;
+  frame(0, false); frame(0, false);
+  const without = mm.stepCount - n0 - withMap;
+  check(withMap <= 4 && without === 2, 'fog: the rays are cast once per frame (minimap stepping: the fog skips; none: the fog steps)',
+    `3 frames with the minimap: ${withMap} steps, 2 without: ${without}`);
+  check(steelfrontFogOf(sim) === steelfrontFogOf(sim) && steelfrontFogOf({}) === null, 'fog: one per sim, none outside Steelfront');
+  const M = sim.mechs[me], F = sim.mechs[foe];
+  check(fog.mechShown(me) && (mate === undefined || fog.mechShown(mate)), 'fog: own mechs always drawn');
+  // seen: within closeSight of the own mech (no ray needed)
+  const gx = M.x, gz = M.z;
+  place(F, gx + STEELFRONT_MINIMAP.closeSight - 2, gz);
+  frame(1 / 30, false);
+  check(fog.mechShown(foe) && fog.mechAlpha(foe) > 0, 'fog: an enemy within sight is drawn at once', `alpha ${fog.mechAlpha(foe).toFixed(2)}`);
+  for (let f = 0; f < 30; f++) frame(1 / 30, false);
+  check(fog.mechAlpha(foe) === 1, 'fog: its bar alpha faded in to 1');
+  // lost: far beyond every sight - still drawn during the hold, hidden after hold + fade out
+  place(F, gx + STEELFRONT_MINIMAP.sight.mech * 3, gz);
+  frame(1 / 30, false);
+  check(!mm.mechVisible(foe) && fog.mechShown(foe), 'fog: just lost - still drawn (hold, no flicker at the edge)');
+  const T = STEELFRONT_FOG.holdSeconds + STEELFRONT_FOG.fadeOutSeconds;
+  for (let f = 0; f < Math.ceil(T * 30) + 2; f++) frame(1 / 30, false);
+  check(!fog.mechShown(foe), 'fog: hidden after holdSeconds + fadeOutSeconds', `${T.toFixed(2)} s`);
+  // seen again, then dies: the wreck stays drawn; a respawn starts hidden
+  place(F, gx + STEELFRONT_MINIMAP.closeSight - 2, gz);
+  frame(1 / 30, false);
+  F.alive = false;
+  for (let f = 0; f < 60; f++) frame(1 / 30, false);
+  check(fog.mechShown(foe), 'fog: a mech seen dying stays drawn as a wreck');
+  // [C142 round 2] respawned, riding the lift (alive, arriving) next to the own mech: hidden at once, not its death alpha
+  const arriving0 = F.arriving;
+  F.alive = true;
+  F.arriving = 1;
+  frame(1 / 30, false);
+  check(!fog.mechShown(foe), 'fog: a respawned enemy riding the lift is hidden (review C142-2)');
+  F.arriving = arriving0;
+  place(F, gx + STEELFRONT_MINIMAP.sight.mech * 3, gz);
+  F.alive = true;
+  frame(1 / 30, false);
+  check(!fog.mechShown(foe), 'fog: a respawn out of sight starts hidden');
+  fog.reset();
+  check(!fog.mechShown(foe) && fog.mechShown(me), 'fog: reset - enemies hidden, own drawn');
+}
+
 // ---------------------------------------------------------------------------------------------------------------- formats
 
 function formatChecks() {
@@ -270,6 +336,7 @@ async function main() {
   try { data.catalog = (await loadLoadoutData()).catalog; } catch (e) { log(`workshop data not loaded: ${e?.message ?? e}`); }
   counterChecks();
   visionChecks();
+  fogChecks();   // [C142]
   formatChecks();
   await forbiddenChecks();
   perfCheck();

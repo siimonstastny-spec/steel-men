@@ -219,6 +219,8 @@ export class SettingsScreen {
       <p class="menu-muted small">${t('settings.game.lensHint')}</p>
       ${this.#check('controls.rearView', t('settings.game.rearView'), c.rearView)}
       <p class="menu-muted small">${t('settings.game.rearView.hint')}</p>
+      ${this.#check('controls.healthBars', t('settings.game.healthBars'), c.healthBars)}
+      <p class="menu-muted small">${t('settings.game.healthBars.hint')}</p>
       <label class="setting-row"><span>${t('settings.game.crosshair')}</span>${select('crosshair', CROSSHAIRS, 'settings.game.crosshair')}
         <span class="crosshair-preview" data-role="crosshair-preview" aria-hidden="true">${this.#crosshairPreview()}</span></label>
       <label class="setting-row"><span>${t('settings.game.crosshairColor')}</span>${select('crosshairColor', CROSSHAIR_COLORS, 'settings.game.crosshairColor')}</label>

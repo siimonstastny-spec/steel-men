@@ -12,6 +12,10 @@
 //   zoneOf / zoneOwner / loadoutItem / ownsItem / shopItems / fitLeft   reads (HUD, panel, bots, tests)
 //   mirrorShop(sim, d), hashShop(sim, add)   network mirror (NetMirror), state hash
 //
+// [C145] createShop also sets up the growth / arm shield rules (steelfrontGrowth.js createGrowth: the only Steelfront
+// constructor hook that sees the balance); a paid shield arm costs shop.shieldPrice[tier] (shopItemPrice, applied by
+// matchSetup.js when it builds the offer - the items arrive with that price).
+//
 // Command (one per mech per tick, like every player action): cmd.shopSlot = slot + 1 (SHOP_SLOTS index; 0 / missing = no
 // purchase), cmd.shopItem = index into the team's offer (shopItems). The simulation checks: the mech lives and stands in its
 // own zone, mounts nothing right now, the part is offered for that slot, enough money (or a free owned copy: freeFor,
@@ -50,6 +54,7 @@ import { actDefOf, resetActive } from './activeAbilities.js';
 import { resetAbilities } from './abilities.js';
 import { sumHp, updateMobility } from './damage.js';
 import { repairParts } from './service.js';
+import { createGrowth } from './steelfrontGrowth.js';   // [C145]
 import { loadoutToMech } from '../loadout/convert.js';                     // the hangar's mech build (pure)
 import { validateLoadout, LOADOUT_ERROR } from '../loadout/loadout.js';    // the hangar's loadout rules (pure)
 
@@ -85,6 +90,28 @@ export function sustainedDps(w) {
   return (w.magazine * w.damage) / (w.magazine * w.fireInterval + w.reloadTime);
 }
 
+/**
+ * [C145] Is a catalog part a shield arm (an arm without a Crew weapon: it carries the C8 arm shield and is raised, C108 -
+ * the same test as loadout.js shieldOf)? `config` = the catalog config (armShield.enabled false = no shield arms).
+ */
+export function isShieldPart(part, config) {
+  return !!part && part.section === 'arm' && !part.weapon && !((part.unusedWeapons?.length ?? 0) > 0)
+    && config?.armShield?.enabled === true;   // [C145 round 3] missing = off, as loadout.js shieldOf
+}
+
+/**
+ * [C145] Price of an offered part in the assembly: a paid shield arm costs shop.shieldPrice[tier] when the data has that
+ * tier (data/steelfront.json shop._shieldPrice: a shield + one T1 weapon fit the start money, two T1 weapons do not);
+ * every other part keeps `price` (catalog x priceScale x tierFactor, tierMin floor). Pure; round 2: called where the offer
+ * is built (matchSetup.js steelfrontShopData), so the offer data, the panel, the purchase and the fingerprint agree.
+ * shop = data/steelfront.json shop, config = the catalog config (armShield).
+ */
+export function shopItemPrice(shop, part, tier, price, config) {
+  const v = shop?.shieldPrice ? shop.shieldPrice[String(tier)] : undefined;
+  if (!(price > 0) || typeof v !== 'number' || !Number.isFinite(v) || v < 0) return price;
+  return isShieldPart(part, config) ? Math.round(v) : price;
+}
+
 // scratch (module constants, reused - purchases only)
 const scratch4 = new Uint8Array(SHOP_SLOT_COUNT);
 
@@ -97,6 +124,9 @@ export function createShop(sim, balance, arena) {
   // (src/ai/MobaBrain.js prepares it); set here because ArenaSim keeps no balance and createShop runs before the brains.
   // Also without a shop (null = the brains' defaults). The simulation itself never reads it.
   sim.steelfrontBots = balance?.steelfront?.bots ?? null;
+  // [C145] growth of the parts and the Steelfront arm shields (steelfrontGrowth.js) - this is the Steelfront constructor
+  // hook that sees the balance; also without an assembly
+  createGrowth(sim, balance);
   const sf = balance?.steelfront;
   const data = sf?.shop;
   const W = sim.world.steelfront;

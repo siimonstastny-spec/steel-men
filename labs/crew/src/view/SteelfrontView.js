@@ -19,10 +19,12 @@
 //   - tower shots: sparks at the muzzle (EV.SF_FIRE; the projectile itself is a normal sim projectile, EffectsView tracers)
 //   - EV.SHOT_SPENT goes to EffectsView.spentShot (a projectile past its reduced range falls without damage)
 //   - [C126] assembly zones: a ring on the ground per zone (free / own / taken / enemy, sim.shop.owner)
+//   - [C142] steps the match's fog of war (steelfrontVision.js SteelfrontFog: what MechsView / VehiclesView draw of the
+//     enemy) once per frame and draws the HP bars (SteelfrontHealthBars, one draw call); enemy structures stay drawn
 // Temporary shapes: one Mesh per part (shared geometries and materials, nothing cloned per structure). Cylinder segments
 // follow the effect density (STEELFRONT_VIEW.coreSegments / segmentsLow). No allocation per frame.
 //
-//   const v = new SteelfrontView(scene, sim, { effects, effectScale });   v.onEvent(e);   v.update(dt);   v.reset();   v.dispose();
+//   const v = new SteelfrontView(scene, sim, { effects, effectScale });   v.onEvent(e);   v.update(dt, alpha?, camera?);   v.reset();   v.dispose();
 //   v.modelsReady   -> promise, resolves when every model load finished (loaded or failed; dev tests / QA)
 //   v.drawStats()   -> { calls, triangles } of what the structures draw now (meshes / batches visible; dev / QA)
 import * as THREE from 'three';
@@ -32,8 +34,10 @@ import { EV } from '../sim/events.js';
 import { SF_KIND, coreExposed } from '../sim/steelfront.js';
 import { SF_KIND_NAMES } from '../sim/steelfrontWorld.js';
 import { groundAt } from '../sim/barriers.js';
-import { getRenderSettings } from '../core/Graphics.js';
-import { MODEL_ROOT_URL, STEELFRONT_VIEW, STEELFRONT_SHOP_VIEW, STEELFRONT_MODEL_VIEW } from '../config.js';
+import { getRenderSettings, effectDensity } from '../core/Graphics.js';
+import { MODEL_ROOT_URL, STEELFRONT_VIEW, STEELFRONT_SHOP_VIEW, STEELFRONT_MODEL_VIEW, STEELFRONT_MINIMAP } from '../config.js';
+import { steelfrontFogOf } from './steelfrontVision.js';            // [C142] fog of war of the 3D scene
+import { SteelfrontHealthBars } from './SteelfrontHealthBars.js';   // [C142] HP bars
 
 const ASSEMBLY = 'assembly';   // role name of the assembly zones in data/steelfront.json models (the kinds: SF_KIND_NAMES)
 const FITS = new Set(['footprint', 'height', 'stretchY']);
@@ -180,6 +184,9 @@ export class SteelfrontView {
     this.items = sim.steelfront.list.map((s) => this.#build(s, arena));
     this.#buildZones(arena, seg);
     this.#buildRubble(arena);   // [C131 round C]
+    // [C142] the fog of war of the match (shared with MechsView / VehiclesView; stepped here once per frame) + HP bars
+    this.fog = steelfrontFogOf(sim);
+    this.bars = new SteelfrontHealthBars(scene, sim, this.fog);
     this.reset();
     this.modelsReady = models === null ? Promise.resolve() : this.#loadModels(models);
   }
@@ -718,7 +725,7 @@ export class SteelfrontView {
   }
 
   /** Per frame: falls, flashes, barrels, shells (the state is read from the structures: host and mirror alike) */
-  update(dt) {
+  update(dt, alpha = null, camera = null) {
     const cfg = this.cfg;
     const sim = this.sim;
     for (let i = 0; i < this.items.length; i++) {
@@ -757,10 +764,18 @@ export class SteelfrontView {
     }
     this.#updateZones(dt);   // [C126]
     this.#updateBatches();   // [C131]
+    // [C142] fog of war (the minimap's vision; its rays here only when the minimap did not cast them this frame), HP bars
+    // [C142 round 2] the frame (tick share, camera) from the caller when it passes it - a match without waves has no
+    // VehiclesView to set it (ArenaView: steelfront.update(dt, alpha, camera))
+    if (camera) this.fog.setFrame(alpha ?? 1, camera);
+    const d = STEELFRONT_MINIMAP.byDensity[effectDensity()] ?? STEELFRONT_MINIMAP.byDensity.full;
+    this.fog.update(dt, d.rays);
+    this.bars.update();
   }
 
   /** New round: whole structures (read again from the simulation) */
   reset() {
+    this.fog.reset();   // [C142] every enemy hidden until seen
     for (const it of this.items) {
       it.alive = !it.s.alive;   // forces the first update to apply the state
       it.fall = 0;
@@ -778,6 +793,8 @@ export class SteelfrontView {
 
   dispose() {
     this.disposed = true;   // [C131] a model load finishing later builds nothing
+    this.bars?.dispose();   // [C142]
+    this.bars = null;
     this.scene.remove(this.group);
     for (const b of this.batches) for (const mesh of b.meshes) mesh.dispose();   // [C131] instance buffers
     for (const g of this.modelGeos) g.dispose();

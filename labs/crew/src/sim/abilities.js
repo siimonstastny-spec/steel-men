@@ -275,12 +275,16 @@ export function deflectChance(mech, beam) {
   return c > ab.deflectMax ? ab.deflectMax : c;
 }
 
-/** x damage of the mech's own weapon (damageBonus of living parts: melee = weapon.type melee, ranged = the rest); 1 = none */
+/**
+ * x damage of the mech's own weapon (damageBonus of living parts: melee = weapon.type melee, ranged = the rest); 1 = none.
+ * [C145] x mech.growth (Steelfront: the parts grow with the match time, steelfrontGrowth.js; 1 / undefined elsewhere).
+ */
 export function attackFactor(mech, weapon) {
+  const g = mech.growth > 1 ? mech.growth : 1;
   const list = mech.def.abilities.bonus;
-  if (list.length === 0) return 1;
+  if (list.length === 0) return g;
   const melee = weapon.type === WEAPON_TYPE_MELEE;
-  let f = 1;
+  let f = g;
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
     if (s.melee === melee && alive(mech, s)) f *= s.multiplier;

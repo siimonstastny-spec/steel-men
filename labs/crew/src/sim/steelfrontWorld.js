@@ -11,7 +11,8 @@
 //   types: [tower, generator, core] (index = SF_KIND): { kind, hp, w, d, h, hitHeight, rubbleHeight, muzzleHeight, damage,
 //          interval, projectileSpeed, firstShotDelay, retargetSeconds, rangeShare, lead, unitDamageShare }
 //   structures: [{ index, id, kind, team, lane, x, z, yaw, hw, hd, box }]  box = its obstacle box (world.js appends it to
-//          world.arena.obstacles; box.sf = index; steelfront.js lowers it to rubble when destroyed and back on reset)
+//          world.arena.obstacles; box.sf = index; steelfront.js lowers it to rubble when destroyed and back on reset;
+//          [C140] box.pass = true while rubble: passable, no cover)
 //   lanes: [{ id, points: [{ x, z }] }]   points[0] = team 0's end;  laneIndex: { id -> index }
 //   jungle: [] (block C125), money: { ... whole numbers }, respawn: { delay, protect }, armBreaks,
 //   ranges: { arms: { type: cap }, long: { type: from }, longCap, aux: { behavior: cap } } | null,
@@ -117,7 +118,8 @@ export function prepareSteelfront(data, a, match) {
       team: s.team,
       lane: typeof s.lane === 'string' && Object.hasOwn(laneIndex, s.lane) ? laneIndex[s.lane] : -1,   // -1 = none (core)
       x: p.x, z: p.z, yaw, hw, hd,
-      box: { minX: p.x - hw, maxX: p.x + hw, minZ: p.z - hd, maxZ: p.z + hd, minY: 0, maxY: t.h, sf: index },
+      // [C140] pass = rubble (destroyed: steelfront.js setStructureBox) - no body collides with it
+      box: { minX: p.x - hw, maxX: p.x + hw, minZ: p.z - hd, maxZ: p.z + hd, minY: 0, maxY: t.h, sf: index, pass: false },
     };
   });
   for (let t = 0; t < SF_TEAMS; t++) {

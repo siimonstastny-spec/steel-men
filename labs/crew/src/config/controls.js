@@ -37,11 +37,12 @@ export const CONTROLS_DEFAULTS = {
   crosshairColor: 'cockpit',  // [C38] crosshair colour (CROSSHAIR_COLORS; 'cockpit' = the glass glow of the cockpit in use)
   lens: LENS.defaultStrength, // [C64] 0-1 curved screen edges ([C73] barrel, world only; 0 = off: no extra pass), src/config/lens.js
   rearView: false,   // [C65] small rear camera picture at the screen edge (src/view/RearView.js, REAR_VIEW); off = no cost
+  healthBars: true,  // [C142 round 2] Steelfront HP bars over units (src/view/SteelfrontHealthBars.js; user 2026-12-17: own switch)
 };
 
 /** [C38] Controls fields edited in the Game tab (HUD section): the Controls tab's reset leaves them alone; [C64] + lens;
- *  [C65] + rearView */
-export const HUD_SETTING_KEYS = ['hudLevel', 'hudScale', 'crosshair', 'crosshairColor', 'lens', 'rearView'];
+ *  [C65] + rearView; [C142] + healthBars */
+export const HUD_SETTING_KEYS = ['hudLevel', 'hudScale', 'crosshair', 'crosshairColor', 'lens', 'rearView', 'healthBars'];
 
 /** Allowed ranges of the numeric controls (min, max, step of the sliders; Profile.js clamps saved values) */
 export const CONTROLS_RANGES = {

@@ -13,6 +13,11 @@
 // Block C108: a shield raised by its arm's trigger (mech.shieldUp[i] >= damage.raisedCoverFrom) covers the torso front
 // itself (no side turn) within raisedHalfConeDeg, the core and both arms, and takes max(absorb, raisedAbsorb); monster
 // attacks from there are blocked as above. Lowered = the C8 rule unchanged.
+// [C145] Steelfront only (steelfrontGrowth.js): while RAISED one stored arm shield HP holds armShieldScale damage (every arm
+// shield holds data shield.capacity; lowered = the C8 pool, round 2), a raised shield takes shield.raisedAbsorb and
+// covers the legs too (shield.raisedCoversLegs); every hit on a mech is divided by mech.growth (its
+// parts, shields and pools grow with the match time - hidden: the stored numbers stay the base ones). Elsewhere growth 1,
+// scale 1 = the old arithmetic exactly.
 // Block C83 (passive part abilities, abilities.js): every hit carries a damage kind (DAMAGE_KIND, physical / energy).
 // Order on a mech: evasion -> deflection (callers: ArenaSim, damageMechByMonster) -> reactor shield (C4) -> personal part
 // shield -> area shields of allies -> arm shield (C8) -> guard -> part HP. Mechs without abilities behave as before.
@@ -23,6 +28,7 @@ import { angleDiff, lerp, yawOf } from './math.js';
 import { resetLock } from './lock.js';
 import { groundAt } from './barriers.js';   // [C68] sunken bunker floor / ramps
 import { sideIgnoresHit } from './sides.js';   // [C92] campaign sides
+import { armShieldScale, raisedAbsorbOf, raisedCoversLegs } from './steelfrontGrowth.js';   // [C145] Steelfront: giant arm shields, growth
 
 /** Recomputes the leg-dependent mobility (speed share) and leg turn share of a mech */
 export function updateMobility(mech, damage) {
@@ -91,6 +97,8 @@ function destroyMech(sim, mech, killer) {
 
 /** Below this ground distance (m) between the source and the mech the hit has no direction (no arm shield) */
 const NO_DIRECTION = 1e-3;
+/** [C145] Stored arm shield HP below this after a scaled drain = broken (float rest of hp x scale / scale) */
+const BROKEN_SLACK = 1e-9;
 
 /**
  * The mount whose arm shield covers a hit from (sx, sz) on part pi (pi < 0 = any part: block C24 monster attacks), or -1.
@@ -106,7 +114,10 @@ export function armShieldCover(sim, mech, pi, sx, sz) {
   const d = sim.world.damage;
   // [C108] a raised shield first: it stands in front of the torso (the view direction) and covers the core and both arms
   const raised = def.hasShieldRaise && mech.shieldRaise >= d.raisedCoverFrom;
-  if (raised && (pi < 0 || pi === def.corePart || def.parts[pi].role === 'arm') && Math.abs(rel) <= d.raisedHalfCone) {
+  // [C145 round 2] Steelfront (shield.raisedCoversLegs): the raised shield covers the legs too
+  const role = pi >= 0 ? def.parts[pi].role : '';
+  if (raised && (pi < 0 || pi === def.corePart || role === 'arm' || (role === 'leg' && raisedCoversLegs(sim)))
+    && Math.abs(rel) <= d.raisedHalfCone) {
     for (let i = 0; i < def.mounts.length; i++) {
       if (shieldRaisedAt(sim, mech, i)) return i;
     }
@@ -146,20 +157,35 @@ export function raisedShieldCover(sim, m, x, z) {
 function shieldAbsorbOf(sim, mech, i) {
   const a = mech.def.mounts[i].shieldAbsorb;
   if (!shieldRaisedAt(sim, mech, i)) return a;
+  // [C145] Steelfront: shield.raisedAbsorb replaces the C108 floor (also when it is lower than the arm's own absorb)
+  if (sim.steelfront) return raisedAbsorbOf(sim, sim.world.damage.raisedAbsorb > a ? sim.world.damage.raisedAbsorb : a);
   const r = sim.world.damage.raisedAbsorb;
   return r > a ? r : a;
 }
 
-/** Arm shield i loses `amount` HP; ARM_SHIELD_BROKEN when that empties it */
+/**
+ * [C145 round 2] Damage one stored HP of arm shield i holds right now: Steelfront and RAISED = armShieldScale (the shield
+ * holds shield.capacity); lowered (C8 side cover) or any other mode = 1. The stored HP (its share of the pool) is the same
+ * in both states - the bar never jumps on raising / lowering, only the damage one HP holds changes.
+ */
+const shieldScaleNow = (sim, mech, i) => (sim.steelfront && shieldRaisedAt(sim, mech, i) ? armShieldScale(sim, mech, i) : 1);
+
+/**
+ * Arm shield i loses `amount` damage (ARM_SHIELD_BROKEN when that empties it); returns the damage it took. [C145] One
+ * stored HP holds shieldScaleNow damage (Steelfront raised; 1 otherwise = HP and damage the same, as before).
+ */
 function drainArmShield(sim, mech, i, amount, hx, hy, hz) {
+  const k = shieldScaleNow(sim, mech, i);
   const hp = mech.armShieldHp[i];
-  const taken = Math.min(hp, amount);
+  const need = k === 1 ? amount : amount / k;
+  const taken = need < hp ? need : hp;
   mech.armShieldHp[i] = hp - taken;
+  if (k !== 1 && mech.armShieldHp[i] < BROKEN_SLACK) mech.armShieldHp[i] = 0;   // [C145] hp x k / k float rest
   if (taken > 0 && mech.armShieldHp[i] <= 0) {
     mech.armShieldHp[i] = 0;
     sim.events.push(EV.ARM_SHIELD_BROKEN, i, mech.index, 0, hx, hy, hz);
   }
-  return taken;
+  return k === 1 ? taken : taken * k;
 }
 
 /**
@@ -168,7 +194,9 @@ function drainArmShield(sim, mech, i, amount, hx, hy, hz) {
 function armShieldAbsorb(sim, mech, pi, dmg, shooter, sx, sz, hx, hy, hz) {
   const i = armShieldCover(sim, mech, pi, sx, sz);
   if (i < 0) return 0;
-  const absorbed = Math.min(mech.armShieldHp[i], dmg * shieldAbsorbOf(sim, mech, i));   // [C108] raised: more
+  const k = shieldScaleNow(sim, mech, i);   // [C145] Steelfront raised: one stored HP holds k damage (1 otherwise)
+  const room = k === 1 ? mech.armShieldHp[i] : mech.armShieldHp[i] * k;
+  const absorbed = Math.min(room, dmg * shieldAbsorbOf(sim, mech, i));   // [C108] raised: more
   const e = sim.events.push(EV.ARM_SHIELD_HIT, i, mech.index, absorbed, hx, hy, hz);
   if (e) e.d = shooter;
   drainArmShield(sim, mech, i, absorbed, hx, hy, hz);
@@ -205,7 +233,9 @@ export function damageMechByMonster(sim, mech, amount, drain, slot, sx, sz, hx, 
   const dk = kind >= 0 ? kind : sim.world.damage.monsterStrikeKind;
   const blocker = cover ? armShieldCover(sim, mech, -1, sx, sz) : -1;
   if (blocker >= 0) {
-    const drained = drain > 0 ? drainArmShield(sim, mech, blocker, amount * drain, hx, hy, hz) : 0;
+    // [C145] Steelfront: the mech's growth (x1 elsewhere) as in damageMech; drainArmShield applies the shield's scale
+    const g = mech.growth > 1 ? mech.growth : 1;
+    const drained = drain > 0 ? drainArmShield(sim, mech, blocker, (amount * drain) / g, hx, hy, hz) : 0;
     const e = sim.events.push(EV.MONSTER_BLOCKED, mech.index, blocker, drained, hx, hy, hz);
     if (e) { e.d = slot; e.u = sx; e.v = sz; }
     return blocker;
@@ -246,6 +276,9 @@ export function damageMech(sim, mech, partIndex, amount, shooter, sx, sz, hx, hy
     amount *= mech.damageScale;
     if (!(amount > 0)) return false;
   }
+  // [C145] Steelfront: every HP pool of the mech is x growth (steelfrontGrowth.js) = every hit / growth; the stored
+  // numbers stay the base ones (hidden). Undefined / 1 outside Steelfront = no change.
+  if (mech.growth > 1) amount /= mech.growth;
   // [C99] campaign group damageOut (campaignPlan.js): the shooter's hits x it (undefined outside the campaign = no change)
   const out = shooter >= 0 ? sim.mechs[shooter]?.damageOut : undefined;
   if (out !== undefined && out !== 1) {

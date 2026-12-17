@@ -17,11 +17,22 @@
 //   const v = new SteelfrontVision(sim, team, STEELFRONT_MINIMAP);
 //   per frame: v.step(rays);   v.mechVisible(i), v.unitVisible(i), v.structureVisible(k), v.structureKnown(k),
 //   v.structureKnownAlive(k);   v.seesPoint(x, y, z);   v.reset() (new round)
+//
+// [C142] One vision for the minimap AND the 3D scene (fog of war, user 2026-12-17): a vision of the player's team
+// registers itself per sim (visionOf(sim); the newest wins), SteelfrontFog reads that one. step() counts stepCount: the
+// fog steps the vision itself only in a frame in which nobody else did (no minimap, e.g. the HUD hidden) - the rays are
+// cast once per frame either way.
+//
+//   const fog = steelfrontFogOf(sim);   // per sim, shared by MechsView / VehiclesView / SteelfrontView (null: no Steelfront)
+//   per frame: fog.setFrame(alpha, camera) (VehiclesView), fog.update(dt, rays) (SteelfrontView);
+//   fog.mechShown(i), fog.unitShown(i) (draw it?), fog.mechAlpha(i), fog.unitAlpha(i) (0..1 fade, HP bars),
+//   fog.structureVisible(k);   fog.reset() (new round)
 
 import { castSegment, createHit } from '../sim/raycast.js';
 import { SURFACE } from '../sim/events.js';
 import { TEAM } from '../sim/world.js';
 import { groundAt } from '../sim/barriers.js';
+import { STEELFRONT_MINIMAP, STEELFRONT_FOG } from '../config.js';
 
 /** Target kinds (tKind) */
 export const VIS_KIND = Object.freeze({ MECH: 0, UNIT: 1, STRUCTURE: 2 });
@@ -29,6 +40,14 @@ export const VIS_KIND = Object.freeze({ MECH: 0, UNIT: 1, STRUCTURE: 2 });
 const hit = createHit();
 const eye = { x: 0, y: 0, z: 0 };
 const EPS = 1e-6;
+
+/** [C142] sim -> the registered vision of the player's team (the minimap's or the fog's own) */
+const VISIONS = new WeakMap();
+/** [C142] sim -> its SteelfrontFog */
+const FOGS = new WeakMap();
+
+/** [C142] The registered vision of the player's team of sim (undefined = none yet) */
+export const visionOf = (sim) => VISIONS.get(sim);
 
 export class SteelfrontVision {
   /**
@@ -60,7 +79,9 @@ export class SteelfrontVision {
     this.cursor = 0;
     this.rays = 0;           // rays cast by the last step (tests / performance readout)
     this.raysTotal = 0;
+    this.stepCount = 0;      // [C142] step() calls (SteelfrontFog: did someone step it this frame?)
     this.reset();
+    if (team === sim.player?.team) VISIONS.set(sim, this);   // [C142] shared with the 3D fog
   }
 
   /** New round: nothing seen, own structures known */
@@ -92,6 +113,7 @@ export class SteelfrontVision {
       this.structKnownAlive[i] = list[i].alive ? 1 : 0;
     }
     this.rays = 0;
+    this.stepCount++;
     const n = this.count;
     for (let done = 0; done < n && this.rays < rays; done++) {
       const t = this.cursor;
@@ -197,4 +219,118 @@ export class SteelfrontVision {
     }
     return false;
   }
+}
+
+/**
+ * [C142] Fog of war of the 3D scene for the player's team: what to draw of the enemy (STEELFRONT_FOG). Reads the
+ * registered vision (visionOf - the minimap's when there is one), steps it only when nobody else did this frame, and keeps
+ * per target a fade 0..1 with a hold (no flicker at the edge of the sight). Own mechs / tanks / structures always 1.
+ * No allocation per frame (typed arrays made in the constructor; a vision of its own made once when none is registered).
+ */
+export class SteelfrontFog {
+  constructor(sim, cfg = STEELFRONT_FOG) {
+    this.sim = sim;
+    this.cfg = cfg;
+    this.team = sim.player?.team ?? 0;
+    const nMech = sim.mechs.length;
+    const nUnit = sim.vehicles?.waves ? sim.vehicles.list.length : 0;
+    const nStruct = sim.steelfront?.list?.length ?? 0;
+    this.mech = { a: new Float32Array(nMech), hold: new Float32Array(nMech), live: new Uint8Array(nMech) };
+    this.unit = { a: new Float32Array(nUnit), hold: new Float32Array(nUnit), live: new Uint8Array(nUnit) };
+    this.struct = { a: new Float32Array(nStruct), hold: new Float32Array(nStruct), live: new Uint8Array(nStruct) };
+    this.vision = null;
+    this.ownVision = null;   // a vision of its own (no minimap registered one)
+    this.lastStep = -1;
+    // frame context for the views updated before / after VehiclesView (alpha = tick share, camera = the world camera)
+    this.alpha = 1;
+    this.camera = null;
+    this.reset();
+  }
+
+  /** VehiclesView.update: the frame's interpolation share and camera (HP bars, distances) */
+  setFrame(alpha, camera) {
+    this.alpha = alpha;
+    if (camera) this.camera = camera;
+  }
+
+  /** New round: every enemy hidden, own ones shown */
+  reset() {
+    const sim = this.sim, team = this.team;
+    for (let i = 0; i < this.mech.a.length; i++) this.#set(this.mech, i, sim.mechs[i].team === team ? 1 : 0);
+    const vs = sim.vehicles?.list;
+    for (let i = 0; i < this.unit.a.length; i++) this.#set(this.unit, i, vs[i].team === team ? 1 : 0);
+    const list = sim.steelfront?.list;
+    for (let i = 0; i < this.struct.a.length; i++) this.#set(this.struct, i, list[i].team === team ? 1 : 0);
+    if (this.vision && this.vision === this.ownVision) this.vision.reset();
+  }
+
+  #set(T, i, a) { T.a[i] = a; T.hold[i] = 0; T.live[i] = 0; }
+
+  /** Per frame: the vision's rays (if nobody else cast them this frame), then the fades */
+  update(dt, rays) {
+    const sim = this.sim, team = this.team;
+    let v = VISIONS.get(sim);
+    if (!v) {   // no minimap: a vision of its own (registers itself; once)
+      v = new SteelfrontVision(sim, team, STEELFRONT_MINIMAP);
+      this.ownVision = v;
+    }
+    if (v !== this.vision) { this.vision = v; this.lastStep = -1; }
+    if (v.stepCount === this.lastStep) v.step(rays);
+    this.lastStep = v.stepCount;
+    const step = dt > 0 ? dt : 0;
+    const mechs = sim.mechs;
+    for (let i = 0; i < this.mech.a.length; i++) {
+      const m = mechs[i];
+      if (m.team === team) { this.mech.a[i] = 1; continue; }
+      // [C142 round 2] a respawned enemy riding the lift (alive, offstage / arriving) is hidden at once - not the alpha it
+      // died with (it would show in its bunker under the fog); a wreck (!alive) keeps its state below
+      if (m.alive && (m.offstage || m.arriving > 0)) { this.#set(this.mech, i, 0); continue; }
+      this.#fade(this.mech, i, m.alive, v.mechVis[i] === 1, step);
+    }
+    const vs = sim.vehicles?.list;
+    for (let i = 0; i < this.unit.a.length; i++) {
+      const u = vs[i];
+      if (u.team === team) { this.unit.a[i] = 1; continue; }
+      this.#fade(this.unit, i, u.alive && !u.offstage, v.unitVis[i] === 1, step);
+    }
+    const list = sim.steelfront?.list;
+    for (let i = 0; i < this.struct.a.length; i++) {
+      if (list[i].team === team) { this.struct.a[i] = 1; continue; }
+      this.#fade(this.struct, i, list[i].alive, v.structVis[i] === 1, step);
+    }
+  }
+
+  /**
+   * One target's fade: alive and seen = up (fadeIn) and the hold refilled; alive, not seen = the hold runs out, then down
+   * (fadeOut); dead = kept (a wreck seen falling stays drawn); dead -> alive (a respawn / a reused pool slot) = hidden.
+   */
+  #fade(T, i, alive, seen, dt) {
+    const c = this.cfg;
+    if (!alive) { T.live[i] = 0; return; }
+    if (!T.live[i]) { T.live[i] = 1; T.a[i] = 0; T.hold[i] = 0; }
+    if (seen) {
+      T.hold[i] = c.holdSeconds;
+      T.a[i] = c.fadeInSeconds > 0 ? Math.min(1, T.a[i] + dt / c.fadeInSeconds) : 1;
+      if (T.a[i] <= 0) T.a[i] = Number.MIN_VALUE;   // seen = drawn from its first frame (dt 0 while paused)
+    } else if (T.hold[i] > 0) T.hold[i] -= dt;
+    else T.a[i] = c.fadeOutSeconds > 0 ? Math.max(0, T.a[i] - dt / c.fadeOutSeconds) : 0;
+  }
+
+  mechShown(i) { return this.mech.a[i] > 0; }
+  unitShown(i) { return this.unit.a[i] > 0; }
+  structureShown(k) { return this.struct.a[k] > 0; }
+  mechAlpha(i) { return this.mech.a[i]; }
+  unitAlpha(i) { return this.unit.a[i]; }
+  structureAlpha(k) { return this.struct.a[k]; }
+}
+
+/**
+ * [C142] The fog of war of sim (made on the first call, shared by every view of the match); null when sim is no Steelfront
+ * match (no sim.steelfront).
+ */
+export function steelfrontFogOf(sim) {
+  if (!sim?.steelfront) return null;
+  let f = FOGS.get(sim);
+  if (!f) { f = new SteelfrontFog(sim); FOGS.set(sim, f); }
+  return f;
 }

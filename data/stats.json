@@ -193,7 +193,24 @@
       "knockbackCrewMass": 25,
       "burnTickInterval": 0.5
     },
-    "superweapons": { "maxPerTeam": 1 }
+    "superweapons": { "maxPerTeam": 1 },
+    "tiers": {
+      "_comment": "[TIERS] Part tier rules (docs/roadmap/part-tiers.md, user 2026-12-16), checked by tools/check-tiers.ps1; not read by the game. Inside one faction: weapon efficiency of every part of tier N >= minStep x the best part of a lower tier of the same class (ranged, melee, torso, legs), melee > ranged in each tier, arm weapon HP / armour sum >= best lower tier, HP / each armour type of every part >= worst part of the previous tier of the slot, efficiency per 1000 ore+energy <= costStep x worst lower tier. efficiency = Stats.weaponDps (+ burn) x (range / rangeRef)^rangeWeight x (1 + areaWeight x extra targets) x (1 + effects). The weights are test coefficients: tune them so long-range / splash weapons sit where testing wants them. Excluded: Basic, shield arms, EMP (utility), air-only weapons.",
+      "minStep": 1.1,
+      "costStep": 0.9,
+      "rangeRef": 70,
+      "rangeWeight": 0.5,
+      "areaWeight": 1,
+      "splashTargetsPerUnit": 0.08333,
+      "sweepExtra": 0.5,
+      "pierceExtra": 0.5,
+      "coneExtra": 1,
+      "stunWeight": 1,
+      "knockbackPerForce": 0.02,
+      "homingBonus": 0.1,
+      "antiAirBonus": 0.1,
+      "excludedSets": ["Basic", "Shield", "ShieldEnergy", "ShieldLaser", "DeflectorPhoton", "EMP"]
+    }
   },
 
   "experience": {
@@ -402,15 +419,15 @@
                 "abilities": [{ "type": "shield", "absorbs": ["physical", "energy"], "capacity": 150, "regenPerSecond": 4 }] }
     },
     "Recon": {
-      "legs":  { "procModel": "recon", "requiresTier": 2, "cost": { "ore": 80, "energy": 20 }, "buildTime": 7, "hp": 120, "armor": { "physical": 10, "energy": 10 }, "mass": 40, "loadCapacity": 75, "sightRange": 140,
+      "legs":  { "procModel": "recon", "requiresTier": 2, "cost": { "ore": 80, "energy": 20 }, "buildTime": 7, "hp": 150, "armor": { "physical": 15, "energy": 10 }, "mass": 40, "loadCapacity": 75, "sightRange": 140,
                  "mobility": { "speedModifier": 1.33, "turnSpeed": 280, "acceleration": 40, "deceleration": 55 } },
       "torso": { "requiresTier": 2,
-                 "cost": { "ore": 100, "energy": 40 }, "buildTime": 9, "hp": 170, "armor": { "physical": 15, "energy": 10 }, "mass": 35, "sightRange": 160,
+                 "cost": { "ore": 100, "energy": 40 }, "buildTime": 9, "hp": 200, "armor": { "physical": 20, "energy": 10 }, "mass": 35, "sightRange": 160,
                  "abilities": [{ "type": "detection", "radius": 90 }] }
     },
 
     "Camo": {
-      "torso": { "cost": { "ore": 140, "energy": 80 }, "buildTime": 12, "hp": 190, "armor": { "physical": 15, "energy": 15 }, "mass": 40, "sightRange": 95,
+      "torso": { "cost": { "ore": 140, "energy": 80 }, "buildTime": 12, "hp": 200, "armor": { "physical": 15, "energy": 15 }, "mass": 40, "sightRange": 95,
                  "requires": ["centerResearch"], "requiresTier": 3, "requiresResearch": ["tacticalSystems"],
                  "abilities": [{ "type": "cloak", "duration": 15, "cooldown": 30, "breaksOnAttack": true }] }
     },
@@ -426,18 +443,18 @@
                                "targets": ["air"] }] }
     },
     "FieldForce": {
-      "torso": { "cost": { "ore": 150, "energy": 120 }, "buildTime": 14, "hp": 200, "armor": { "physical": 15, "energy": 20 }, "mass": 45, "sightRange": 90,
+      "torso": { "cost": { "ore": 150, "energy": 120 }, "buildTime": 14, "hp": 200, "armor": { "physical": 20, "energy": 20 }, "mass": 45, "sightRange": 90,
                  "requires": ["centerResearch"], "requiresTier": 3, "requiresResearch": ["shieldCapacitors"],
                  "abilities": [{ "type": "areaShield", "radius": 30, "absorbs": ["physical", "energy"], "capacity": 250, "regenPerSecond": 8 }] }
     },
     "Howitzer": {
-      "torso": { "cost": { "ore": 200, "energy": 60 }, "buildTime": 18, "hp": 220, "armor": { "physical": 25, "energy": 10 }, "mass": 65, "sightRange": 90,
+      "torso": { "cost": { "ore": 220, "energy": 65 }, "buildTime": 18, "hp": 220, "armor": { "physical": 25, "energy": 10 }, "mass": 65, "sightRange": 90,
                  "requiresTier": 3, "requiresResearch": ["siegeArtillery"],
-                 "weapons": [{ "id": "howitzer", "stopsToFire": true, "class": "artillery", "damage": { "physical": 80, "energy": 0 }, "range": 200, "minRange": 50, "attackTime": 3.0, "hitAt": 0.3, "cooldown": 8,
+                 "weapons": [{ "id": "howitzer", "stopsToFire": true, "class": "artillery", "damage": { "physical": 80, "energy": 0 }, "range": 200, "minRange": 50, "attackTime": 3.0, "hitAt": 0.3, "cooldown": 5,
                                "projectileSpeed": 40, "projectileSize": 1.1, "projectileShape": "shell", "splashRadius": 18, "accuracy": 0.75 }] }
     },
     "Jetpack": {
-      "torso": { "requiresTier": 3, "cost": { "ore": 140, "energy": 60 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 10 }, "mass": 40, "sightRange": 95,
+      "torso": { "requiresTier": 3, "cost": { "ore": 140, "energy": 60 }, "buildTime": 12, "hp": 200, "armor": { "physical": 20, "energy": 10 }, "mass": 40, "sightRange": 95,
                  "abilities": [{ "type": "flight", "range": 90, "cooldown": 20, "speed": 30, "height": 30 }] }
     },
     "RepairAuto": {
@@ -445,14 +462,14 @@
                  "abilities": [{ "type": "regen", "hpPerSecond": 4, "outOfCombatDelay": 5 }] }
     },
     "Bomber": {
-      "arm": { "cost": { "ore": 110, "energy": 30 }, "buildTime": 11, "hp": 70, "armor": { "physical": 10, "energy": 10 }, "mass": 22,
+      "arm": { "cost": { "ore": 180, "energy": 50 }, "buildTime": 11, "hp": 85, "armor": { "physical": 15, "energy": 15 }, "mass": 22,
                "requiresTier": 3, "requiresResearch": ["siegeArtillery"],
                "weapons": [{ "id": "carpetBomb", "class": "artillery", "damage": { "physical": 18, "energy": 0 }, "burst": 6, "range": 70, "minRange": 20, "attackTime": 1.3, "cooldown": 4,
                              "projectileSpeed": 60, "projectileSize": 1.0, "projectileShape": "shell", "splashRadius": 15, "accuracy": 0.7 }] }
     },
     "HandElectric": {
       "arm": { "cost": { "ore": 80, "energy": 40 }, "buildTime": 9, "hp": 90, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
-               "weapons": [{ "id": "electroGrip", "stopsToFire": true, "class": "melee", "damage": { "physical": 10, "energy": 20 }, "range": 12, "attackTime": 1.8, "cooldown": 0.6,
+               "weapons": [{ "id": "electroGrip", "stopsToFire": true, "class": "melee", "damage": { "physical": 14, "energy": 28 }, "range": 12, "attackTime": 1.8, "cooldown": 0.6,
                              "effects": [{ "type": "stun", "duration": 0.5 }] }] }
     },
     "ShieldEnergy": {
@@ -475,7 +492,7 @@
                "weapons": [{ "id": "katana", "stopsToFire": true, "class": "melee", "hitType": "sweep", "damage": { "physical": 26, "energy": 0 }, "range": 12, "attackTime": 1.5, "cooldown": 0.3 }] }
     },
     "CannonPlasma": {
-      "arm": { "cost": { "ore": 130, "energy": 90 }, "buildTime": 13, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 28,
+      "arm": { "cost": { "ore": 95, "energy": 65 }, "buildTime": 13, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 28,
                "weapons": [{ "id": "plasmaCannon", "damage": { "physical": 15, "energy": 40 }, "range": 75, "attackTime": 0.8, "cooldown": 2.5, "projectileSpeed": 70, "projectileSize": 1.5, "projectileShape": "orb", "projectileColor": "#7dff9a",
                              "splashRadius": 5, "accuracy": 0.9 }] }
     },
@@ -486,9 +503,9 @@
                "abilities": [{ "type": "guard", "damageTaken": { "physical": 0.85, "energy": 0.95 } }] }
     },
     "SniperLaser": {
-      "arm": { "cost": { "ore": 120, "energy": 70 }, "buildTime": 12, "hp": 65, "armor": { "physical": 5, "energy": 20 }, "mass": 18,
+      "arm": { "cost": { "ore": 120, "energy": 70 }, "buildTime": 12, "hp": 80, "armor": { "physical": 10, "energy": 20 }, "mass": 18,
                "requires": ["centerResearch"], "requiresTier": 2, "requiresResearch": ["plasmaWeapons"],
-               "weapons": [{ "id": "sniperLaser", "stopsToFire": true, "damage": { "physical": 0, "energy": 55 }, "range": 160, "attackTime": 2.0, "hitAt": 0.7, "cooldown": 4, "accuracy": 0.95, "accuracyLongFactor": 0.95, "projectileColor": "#ffb62e" }] }
+               "weapons": [{ "id": "sniperLaser", "stopsToFire": true, "damage": { "physical": 0, "energy": 80 }, "range": 160, "attackTime": 2.0, "hitAt": 0.7, "cooldown": 3.5, "accuracy": 0.95, "accuracyLongFactor": 0.95, "projectileColor": "#ffb62e" }] }
     },
 
     "SwordKatanaIon": {
@@ -497,20 +514,20 @@
                "weapons": [{ "id": "ionKatana", "stopsToFire": true, "class": "melee", "damage": { "physical": 20, "energy": 14 }, "range": 12, "attackTime": 1.2, "cooldown": 0.25 }] }
     },
     "GunIonPulse": {
-      "arm": { "dataOnly": true, "procModel": "ionPulseGun", "cost": { "ore": 120, "energy": 80 }, "buildTime": 12, "hp": 85, "armor": { "physical": 10, "energy": 25 }, "mass": 20,
+      "arm": { "dataOnly": true, "procModel": "ionPulseGun", "cost": { "ore": 170, "energy": 110 }, "buildTime": 12, "hp": 90, "armor": { "physical": 15, "energy": 25 }, "mass": 20,
                "requiresTier": 3,
-               "weapons": [{ "id": "ionPulseGun", "damage": { "physical": 0, "energy": 16 }, "burst": 3, "range": 70, "attackTime": 1.0, "cooldown": 1.5, "projectileSpeed": 130, "projectileSize": 1.0, "projectileShape": "bolt", "projectileColor": "#8cc4ff", "accuracy": 0.9 }] }
+               "weapons": [{ "id": "ionPulseGun", "damage": { "physical": 0, "energy": 22 }, "burst": 3, "range": 70, "attackTime": 1.0, "cooldown": 1.5, "projectileSpeed": 130, "projectileSize": 1.0, "projectileShape": "bolt", "projectileColor": "#8cc4ff", "accuracy": 0.9 }] }
     },
     "Sprint": {
-      "legs": { "standInSet": "Speed", "procModel": "sprintLegs", "cost": { "ore": 130, "energy": 40 }, "buildTime": 10, "hp": 130, "armor": { "physical": 15, "energy": 10 }, "mass": 42, "loadCapacity": 80,
+      "legs": { "standInSet": "Speed", "procModel": "sprintLegs", "cost": { "ore": 130, "energy": 40 }, "buildTime": 10, "hp": 150, "armor": { "physical": 15, "energy": 10 }, "mass": 42, "loadCapacity": 80,
                 "requiresTier": 3,
                 "mobility": { "speedModifier": 1.4, "turnSpeed": 290, "acceleration": 44, "deceleration": 58 },
                 "abilities": [{ "type": "hopRun", "range": 42, "height": 5 }] }
     },
     "RocketHeavy": {
-      "arm": { "dataOnly": true, "procModel": "heavyRocketArm", "cost": { "ore": 150, "energy": 60 }, "buildTime": 14, "hp": 85, "armor": { "physical": 15, "energy": 10 }, "mass": 28,
+      "arm": { "dataOnly": true, "procModel": "heavyRocketArm", "cost": { "ore": 125, "energy": 50 }, "buildTime": 14, "hp": 85, "armor": { "physical": 15, "energy": 10 }, "mass": 28,
                "requiresTier": 2,
-               "weapons": [{ "id": "heavyRocket", "stopsToFire": true, "damage": { "physical": 70, "energy": 0 }, "range": 100, "minRange": 20, "attackTime": 1.8, "cooldown": 6,
+               "weapons": [{ "id": "heavyRocket", "stopsToFire": true, "damage": { "physical": 76, "energy": 0 }, "range": 100, "minRange": 20, "attackTime": 1.8, "cooldown": 6,
                              "projectileSpeed": 70, "projectileSize": 1.8, "projectileShape": "missile", "splashRadius": 10, "accuracy": 1, "homing": true, "targets": ["ground", "air"] }] }
     },
     "HammerJet": {
@@ -525,12 +542,12 @@
                  "abilities": [{ "type": "areaShield", "radius": 25, "absorbs": ["physical", "energy"], "capacity": 300, "regenPerSecond": 8 }] }
     },
     "RifleArc": {
-      "arm": { "standInSet": "CannonPlasma", "procModel": "arcRifle", "cost": { "ore": 110, "energy": 70 }, "buildTime": 11, "hp": 80, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
+      "arm": { "standInSet": "CannonPlasma", "procModel": "arcRifle", "cost": { "ore": 130, "energy": 85 }, "buildTime": 11, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
                "requiresTier": 2,
-               "weapons": [{ "id": "arcRifle", "damage": { "physical": 0, "energy": 26 }, "range": 60, "attackTime": 0.9, "cooldown": 1.6, "accuracy": 0.95, "projectileColor": "#b84dff" }] }
+               "weapons": [{ "id": "arcRifle", "damage": { "physical": 0, "energy": 46 }, "range": 60, "attackTime": 0.9, "cooldown": 0.9, "accuracy": 0.95, "projectileColor": "#b84dff" }] }
     },
     "CutterPlasma": {
-      "arm": { "standInSet": "HandElectric", "procModel": "plasmaCutter", "cost": { "ore": 120, "energy": 80 }, "buildTime": 12, "hp": 100, "armor": { "physical": 15, "energy": 35 }, "mass": 22,
+      "arm": { "standInSet": "HandElectric", "procModel": "plasmaCutter", "cost": { "ore": 140, "energy": 90 }, "buildTime": 12, "hp": 100, "armor": { "physical": 15, "energy": 35 }, "mass": 22,
                "requiresTier": 3,
                "weapons": [{ "id": "plasmaCutter", "stopsToFire": true, "class": "melee", "damage": { "physical": 10, "energy": 38 }, "range": 12, "attackTime": 1.2, "cooldown": 0.3 }] }
     },
@@ -546,14 +563,14 @@
                                "projectileSpeed": 85, "projectileSize": 1.2, "projectileShape": "orb", "projectileColor": "#7dff9a", "splashRadius": 3, "accuracy": 0.9 }] }
     },
     "DiscLaser": {
-      "arm": { "standInSet": "RotaryBlade", "procModel": "laserDisc", "cost": { "ore": 100, "energy": 50 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 25 }, "mass": 19,
+      "arm": { "standInSet": "RotaryBlade", "procModel": "laserDisc", "cost": { "ore": 115, "energy": 55 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 25 }, "mass": 19,
                "requiresTier": 2,
-               "weapons": [{ "id": "laserDisc", "stopsToFire": true, "class": "melee", "damage": { "physical": 8, "energy": 24 }, "range": 14, "attackTime": 1.4, "cooldown": 0.4 }] }
+               "weapons": [{ "id": "laserDisc", "stopsToFire": true, "class": "melee", "damage": { "physical": 11, "energy": 35 }, "range": 14, "attackTime": 1.4, "cooldown": 0.4 }] }
     },
     "LauncherPhoton": {
-      "arm": { "dataOnly": true, "procModel": "photonLauncher", "cost": { "ore": 130, "energy": 85 }, "buildTime": 13, "hp": 80, "armor": { "physical": 5, "energy": 35 }, "mass": 22,
+      "arm": { "dataOnly": true, "procModel": "photonLauncher", "cost": { "ore": 150, "energy": 100 }, "buildTime": 13, "hp": 80, "armor": { "physical": 10, "energy": 35 }, "mass": 22,
                "requiresTier": 3,
-               "weapons": [{ "id": "photonLauncher", "damage": { "physical": 0, "energy": 45 }, "range": 70, "minRange": 15, "attackTime": 1.5, "cooldown": 3.5,
+               "weapons": [{ "id": "photonLauncher", "damage": { "physical": 0, "energy": 50 }, "burst": 2, "range": 70, "minRange": 15, "attackTime": 1.5, "cooldown": 2.8,
                              "projectileSpeed": 70, "projectileSize": 1.6, "projectileShape": "orb", "projectileColor": "#ffd75e", "splashRadius": 8, "accuracy": 0.85 }] }
     },
     "RepeaterLaser": {
@@ -563,7 +580,7 @@
     },
     "RipperLaser": {
       "arm": { "standInSet": "LaserSword", "procModel": "laserSword", "cost": { "ore": 85, "energy": 40 }, "buildTime": 9, "hp": 85, "armor": { "physical": 10, "energy": 20 }, "mass": 17,
-               "weapons": [{ "id": "laserRipper", "stopsToFire": true, "class": "melee", "damage": { "physical": 6, "energy": 22 }, "range": 12, "attackTime": 1.4, "cooldown": 0.35 }] }
+               "weapons": [{ "id": "laserRipper", "stopsToFire": true, "class": "melee", "damage": { "physical": 8, "energy": 29 }, "range": 12, "attackTime": 1.4, "cooldown": 0.35 }] }
     },
     "ShieldLaser": {
       "arm": { "standInSet": "ShieldEnergy", "procModel": "energyShield", "cost": { "ore": 80, "energy": 50 }, "buildTime": 10, "hp": 120, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
@@ -576,14 +593,14 @@
     },
 
     "RocketVolley": {
-      "arm": { "dataOnly": true, "procModel": "rocketArm", "cost": { "ore": 100, "energy": 30 }, "buildTime": 10, "hp": 80, "armor": { "physical": 15, "energy": 10 }, "mass": 22,
-               "weapons": [{ "id": "rocketArm", "stopsToFire": true, "damage": { "physical": 9, "energy": 0 }, "burst": 5, "range": 75, "minRange": 15, "attackTime": 1.1, "hitAt": 0.32, "cooldown": 4,
+      "arm": { "dataOnly": true, "procModel": "rocketArm", "cost": { "ore": 85, "energy": 25 }, "buildTime": 10, "hp": 80, "armor": { "physical": 15, "energy": 10 }, "mass": 22,
+               "weapons": [{ "id": "rocketArm", "stopsToFire": true, "damage": { "physical": 13, "energy": 0 }, "burst": 5, "range": 75, "minRange": 15, "attackTime": 1.1, "hitAt": 0.32, "cooldown": 4,
                              "projectileSpeed": 70, "projectileSize": 0.8, "projectileShape": "missile", "splashRadius": 5, "accuracy": 0.75 }] }
     },
     "CannonTank": {
       "arm": { "dataOnly": true, "procModel": "tankCannon", "cost": { "ore": 130, "energy": 20 }, "buildTime": 12, "hp": 90, "armor": { "physical": 25, "energy": 10 }, "mass": 28,
                "requiresTier": 2,
-               "weapons": [{ "id": "tankCannon", "stopsToFire": true, "damage": { "physical": 55, "energy": 0 }, "range": 85, "minRange": 10, "attackTime": 1.5, "cooldown": 3.5,
+               "weapons": [{ "id": "tankCannon", "stopsToFire": true, "damage": { "physical": 60, "energy": 0 }, "range": 85, "minRange": 10, "attackTime": 1.5, "cooldown": 3.5,
                              "projectileSpeed": 110, "projectileSize": 1.2, "projectileShape": "shell", "splashRadius": 5, "accuracy": 0.9 }] }
     },
     "SwordHeavyIon": {
@@ -592,14 +609,14 @@
                "weapons": [{ "id": "ionHeavySword", "stopsToFire": true, "class": "melee", "damage": { "physical": 40, "energy": 25 }, "range": 13, "attackTime": 1.9, "hitAt": 0.6, "cooldown": 0.6 }] }
     },
     "Observer": {
-      "torso": { "standInSet": "Recon", "procModel": "observingTorso", "cost": { "ore": 110, "energy": 50 }, "buildTime": 10, "hp": 180, "armor": { "physical": 15, "energy": 15 }, "mass": 35, "sightRange": 220,
+      "torso": { "standInSet": "Recon", "procModel": "observingTorso", "cost": { "ore": 110, "energy": 50 }, "buildTime": 10, "hp": 200, "armor": { "physical": 20, "energy": 15 }, "mass": 35, "sightRange": 220,
                  "requiresTier": 2 }
     },
 
     "Flamethrower": {
-      "arm": { "standInSet": "GunMini", "procModel": "flamethrower", "cost": { "ore": 110, "energy": 30 }, "buildTime": 11, "hp": 85, "armor": { "physical": 20, "energy": 10 }, "mass": 24,
+      "arm": { "standInSet": "GunMini", "procModel": "flamethrower", "cost": { "ore": 120, "energy": 35 }, "buildTime": 11, "hp": 85, "armor": { "physical": 20, "energy": 10 }, "mass": 24,
                "requiresTier": 2,
-               "weapons": [{ "id": "flamethrower", "stopsToFire": true, "damage": { "physical": 3, "energy": 0 }, "burst": 10, "range": 30, "attackTime": 1.2, "cooldown": 1.5, "projectileColor": "#ff7a2e",
+               "weapons": [{ "id": "flamethrower", "stopsToFire": true, "damage": { "physical": 3, "energy": 0 }, "burst": 12, "range": 30, "attackTime": 1.2, "cooldown": 1.5, "projectileColor": "#ff7a2e",
                              "cone": { "angle": 40 },
                              "effects": [{ "type": "burn", "duration": 3, "damagePerSecond": { "physical": 0, "energy": 5 } }] }] }
     },
@@ -617,7 +634,7 @@
     "Charge": {
       "legs": { "standInSet": "EnhancerMelee", "procModel": "chargeLegs", "cost": { "ore": 140, "energy": 50 }, "buildTime": 12, "hp": 190, "armor": { "physical": 35, "energy": 15 }, "mass": 60, "loadCapacity": 110,
                 "requiresTier": 3,
-                "mobility": { "speedModifier": 0.95, "turnSpeed": 230, "acceleration": 30, "deceleration": 45 },
+                "mobility": { "speedModifier": 1.06, "turnSpeed": 250, "acceleration": 32, "deceleration": 48 },
                 "abilities": [{ "type": "charge", "range": 55, "speedFactor": 2.6, "maxDuration": 1.5, "cooldown": 18, "hitDamage": { "physical": 25, "energy": 0 } }] }
     },
     "ShieldHeavy": {
@@ -632,7 +649,7 @@
                  "mobility": { "speedModifier": 1.12 } }
     },
     "BladePlasma": {
-      "arm": { "standInSet": "HandElectric", "procModel": "plasmaBlade", "cost": { "ore": 100, "energy": 60 }, "buildTime": 10, "hp": 80, "armor": { "physical": 10, "energy": 30 }, "mass": 16,
+      "arm": { "standInSet": "HandElectric", "procModel": "plasmaBlade", "cost": { "ore": 105, "energy": 65 }, "buildTime": 10, "hp": 90, "armor": { "physical": 10, "energy": 30 }, "mass": 16,
                "requiresTier": 2,
                "weapons": [{ "id": "plasmaBlade", "stopsToFire": true, "class": "melee", "damage": { "physical": 6, "energy": 30 }, "range": 11, "attackTime": 1.1, "cooldown": 0.25 }] }
     },
@@ -643,9 +660,9 @@
                 "abilities": [{ "type": "cloak", "whileMoving": true, "duration": 10, "cooldown": 30, "breaksOnAttack": true }] }
     },
     "SniperPlasma": {
-      "arm": { "standInSet": "SniperLaser", "procModel": "plasmaSniper", "cost": { "ore": 150, "energy": 110 }, "buildTime": 14, "hp": 65, "armor": { "physical": 5, "energy": 25 }, "mass": 20,
+      "arm": { "standInSet": "SniperLaser", "procModel": "plasmaSniper", "cost": { "ore": 170, "energy": 125 }, "buildTime": 14, "hp": 85, "armor": { "physical": 10, "energy": 30 }, "mass": 20,
                "requiresTier": 3,
-               "weapons": [{ "id": "plasmaSniper", "stopsToFire": true, "damage": { "physical": 20, "energy": 55 }, "range": 170, "attackTime": 2.2, "hitAt": 0.7, "cooldown": 4.5, "accuracy": 0.95, "accuracyLongFactor": 0.95,
+               "weapons": [{ "id": "plasmaSniper", "stopsToFire": true, "damage": { "physical": 20, "energy": 55 }, "range": 170, "attackTime": 2.2, "hitAt": 0.7, "cooldown": 2.7, "accuracy": 0.95, "accuracyLongFactor": 0.95,
                              "projectileSpeed": 140, "projectileSize": 1.4, "projectileShape": "orb", "projectileColor": "#7dff9a", "splashRadius": 3 }] }
     },
 
@@ -658,18 +675,18 @@
                  "mobility": { "speedModifier": 1.06 } }
     },
     "Lightbending": {
-      "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 75 }, "buildTime": 12, "hp": 180, "armor": { "physical": 15, "energy": 25 }, "mass": 40, "sightRange": 95,
+      "torso": { "standInSet": "Camo", "procModel": "lightbendingTorso", "cost": { "ore": 150, "energy": 75 }, "buildTime": 12, "hp": 200, "armor": { "physical": 20, "energy": 25 }, "mass": 40, "sightRange": 95,
                  "requiresTier": 2,
                  "abilities": [{ "type": "evasion", "value": 0.15 }] }
     },
     "GunsLaser": {
-      "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 100 }, "buildTime": 15, "hp": 210, "armor": { "physical": 15, "energy": 35 }, "mass": 50, "sightRange": 100,
+      "torso": { "standInSet": "Flak", "procModel": "laserGunsTorso", "cost": { "ore": 190, "energy": 100 }, "buildTime": 15, "hp": 210, "armor": { "physical": 20, "energy": 35 }, "mass": 50, "sightRange": 100,
                  "requiresTier": 3,
                  "weapons": [{ "id": "laserGunsTorso", "damage": { "physical": 0, "energy": 16 }, "burst": 2, "range": 65, "attackTime": 1.0, "cooldown": 1.6, "accuracy": 0.95, "projectileColor": "#ffb62e",
                                "pierce": { "count": 2, "damageFactor": 0.6, "length": 50 } }] }
     },
     "DeflectorPhoton": {
-      "arm": { "standInSet": "Shield", "procModel": "photonDeflector", "cost": { "ore": 110, "energy": 75 }, "buildTime": 11, "hp": 130, "armor": { "physical": 30, "energy": 45 }, "mass": 22,
+      "arm": { "standInSet": "Shield", "procModel": "photonDeflector", "cost": { "ore": 110, "energy": 75 }, "buildTime": 11, "hp": 130, "armor": { "physical": 40, "energy": 50 }, "mass": 22,
                "requiresTier": 3,
                "abilities": [{ "type": "deflect", "chance": 0.25, "beams": false }] },
       "torso":{ "standInSet": "FieldForce", "procModel": "photonDeflectorTorso", "cost": { "ore": 200, "energy": 110 }, "buildTime": 16, "hp": 260, "armor": { "physical": 35, "energy": 50 }, "mass": 55, "sightRange": 90,

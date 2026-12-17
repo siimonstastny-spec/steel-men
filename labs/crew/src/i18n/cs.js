@@ -1005,6 +1005,8 @@ export default {
   'menu.modeShort.steelfront': 'Steelfront',
   'sf.hud.money': '₵ {n}',
   'sf.hud.reward': '+{n}',
+  'sf.hud.gain': '+{n} ₵',              // [C143] money gain above the crosshair
+  'sf.hud.gainLast': 'POSLEDNÍ ÚDER +{n} ₵',
   'sf.hud.locked': '🔒',
   'sf.hud.lane.top': 'H',
   'sf.hud.lane.mid': 'S',
@@ -1248,6 +1250,8 @@ export default {
   'settings.game.intro.always': 'Vždy',
   'settings.game.intro.first': 'Jen poprvé na mapě',
   'settings.game.intro.never': 'Nikdy',
+  'settings.game.healthBars': 'Ukazatele životů (Steelfront)',   // [C142]
+  'settings.game.healthBars.hint': 'Proužky životů nad jednotkami, mechy a stavbami – kvůli poslednímu zásahu.',
   'settings.game.intro.hint': 'Krátký průlet kamerou nad mapou Obrany před startem (portály, brány, velín). Přeskočíš ho libovolnou klávesou.',
   // [C87] portréty pilotů
   'portrait.title': 'Portrét',

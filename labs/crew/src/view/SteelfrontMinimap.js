@@ -46,6 +46,10 @@ export class SteelfrontMinimap {
    */
   constructor(root, sim, arena) {
     this.sim = sim;
+    this.root = root;
+    this.rearBox = null;
+    this.rearTick = 0;
+    this.place = { set: false, rx: 0, ry: 0, rw: 0, rh: 0, s: 0, vw: 0, vh: 0 };
     this.arena = arena;
     this.team = sim.player.team;
     this.half = sim.world.arena.half;
@@ -97,7 +101,9 @@ export class SteelfrontMinimap {
     const vw = typeof innerWidth === 'number' ? innerWidth : C.fallbackViewPx.w;
     const vh = typeof innerHeight === 'number' ? innerHeight : C.fallbackViewPx.h;
     const small = this.compact ? C.sizePx.compact : C.sizePx.desktop;
-    const big = Math.min(this.compact ? C.bigPx.compact : C.bigPx.desktop, Math.floor(Math.min(vw, vh) * C.bigViewShare));
+    // [C143 r2] the big map fits the window height (top + bottom margin) and stays in its half of the width, clear of the crosshair
+    const big = Math.min(this.compact ? C.bigPx.compact : C.bigPx.desktop, Math.floor(Math.min(vw, vh) * C.bigViewShare),
+      vh - 2 * C.marginPx, Math.floor(vw / 2 - C.marginPx - C.crossKeepPx));
     const css = this.big ? Math.max(small, big) : small;
     const ratio = Math.min(C.maxPixelRatio, typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1);
     const px = Math.max(1, Math.round(css * ratio));
@@ -112,6 +118,50 @@ export class SteelfrontMinimap {
       this.#drawBase();
     }
     this.redraw = 0;
+    this.place.set = false;   // [C143] force a new placement
+  }
+
+  /**
+   * [C143] Keeps clear of the rear view frame (C65, .smc-rear, placed by RearView.placeRearView inside the same HUD root;
+   * its inline left / top / width / height are read - no layout read). The map stays in its corner; when the frame
+   * overlaps it, the map moves below the frame, else (no room below) beside it towards the middle, else the frame wins
+   * only where nothing fits (the map is small then). Acts only when the frame or the size changed.
+   */
+  #avoidRear() {
+    if (this.rearTick-- > 0 && this.place.set) return;   // reads of the frame only every rearReadFrames (or after a resize)
+    this.rearTick = C.rearReadFrames;
+    if (!this.rearBox?.isConnected) {
+      this.rearBox = null;
+      this.rearBox = this.root.querySelector(".smc-rear");
+    }
+    const box = this.rearBox, st = this.canvas.style, P = this.place;
+    const on = !!box && box.classList.contains("smc-on");
+    const rx = on ? parseFloat(box.style.left) : 0, ry = on ? parseFloat(box.style.top) : 0;
+    const rw = on ? parseFloat(box.style.width) : 0, rh = on ? parseFloat(box.style.height) : 0;
+    const vw0 = typeof innerWidth === "number" ? innerWidth : 0, vh0 = typeof innerHeight === "number" ? innerHeight : 0;
+    if (P.set && P.rx === rx && P.ry === ry && P.rw === rw && P.rh === rh && P.s === this.sizeCss && P.vw === vw0 && P.vh === vh0) return;
+    P.set = true; P.rx = rx; P.ry = ry; P.rw = rw; P.rh = rh; P.s = this.sizeCss; P.vw = vw0; P.vh = vh0;
+    const mirror = this.root.closest(".smc-mirror") !== null;
+    const onFrame = on && rw > 0 && rh > 0;
+    const vw = typeof innerWidth === 'number' ? innerWidth : C.fallbackViewPx.w;
+    const vh = typeof innerHeight === 'number' ? innerHeight : C.fallbackViewPx.h;
+    const m = C.marginPx, gap = C.rearGapPx, s = this.sizeCss;
+    let top = m, side = m;   // from the top / the home side edge (CSS px); the CSS rule gives max(margin, safe-area)
+    let useTop = false, useSide = false;
+    if (onFrame) {
+      const mx0 = mirror ? m : vw - m - s, mx1 = mx0 + s;
+      const overlap = mx0 < rx + rw + gap && mx1 > rx - gap && m < ry + rh + gap && m + s > ry - gap;
+      if (overlap) {
+        if (ry + rh + gap + s <= vh - m) { top = ry + rh + gap; useTop = true; }                 // below the frame
+        else {                                                                                  // beside it, to the middle
+          const edge = mirror ? rx + rw + gap : vw - rx + gap;                                  // map's side offset
+          // never into the middle (the crosshair): beside only while the map stays in its half beyond crossKeepPx
+          if (mirror ? edge + s <= vw / 2 - C.crossKeepPx : vw - edge - s >= vw / 2 + C.crossKeepPx) { side = edge; useSide = true; }
+        }
+      }
+    }
+    st.top = useTop ? `${top}px` : '';
+    if (mirror) { st.left = useSide ? `${side}px` : ''; st.right = ''; } else { st.right = useSide ? `${side}px` : ''; st.left = ''; }
   }
 
   /** Marker size in canvas px (share of the side, at least minPx) */
@@ -204,6 +254,7 @@ export class SteelfrontMinimap {
   update(dt) {
     const d = C.byDensity[effectDensity()] ?? C.byDensity.full;
     this.vision.step(d.rays);
+    this.#avoidRear();   // [C143]
     this.redraw -= dt;
     if (this.redraw > 0) return;
     this.redraw = d.redrawSeconds;
