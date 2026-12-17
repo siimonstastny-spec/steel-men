@@ -11,14 +11,20 @@
 // mirror - the own arrow must turn with the mech). On steelfront1 team A sees the world as it is, team B turned 180° (the
 // map is mirror-symmetric, so team B's lane "top" shows bottom right: see the C127 note).
 // A tap / click toggles the big size (touch: small in the corner by default).
+// [C151] The own position stands out (user 2026-12-17 "na mapě bude zvýrazněná moje pozice"): a view cone along the
+// torso, a pulsing ring, the arrow with a dark outline (STEELFRONT_MINIMAP_ME). A mech's death leaves a flare for
+// data fog.deathFlareSeconds ("když padne mech, tak tam bude jen flare ... jen na mapě, pár s."): an own team's always, an
+// enemy's only when the team saw it die (steelfrontFogMap.js DeathFlares; from the mirrored alive state, nothing on the
+// wire). The data file is read once per page (steelfrontViewData); until then no flares.
 //
 //   const mm = new SteelfrontMinimap(root, sim, arenaData);   mm.update(dt);   mm.setCompact(touch);   mm.reset();
 //   mm.dispose();   mm.vision (the team's SteelfrontVision: HudSteelfront asks it too)
 
-import { STEELFRONT_MINIMAP as C } from '../config.js';
+import { STEELFRONT_MINIMAP as C, STEELFRONT_MINIMAP_ME as ME } from '../config.js';
 import { effectDensity } from '../core/Graphics.js';
 import { SF_KIND } from '../sim/steelfront.js';
 import { SteelfrontVision } from './steelfrontVision.js';
+import { DeathFlares, steelfrontViewData } from './steelfrontFogMap.js';   // [C151]
 import { el } from './dom.js';
 
 const CSS = `
@@ -54,6 +60,15 @@ export class SteelfrontMinimap {
     this.team = sim.player.team;
     this.half = sim.world.arena.half;
     this.vision = new SteelfrontVision(sim, this.team, C);
+    // [C151] death flares (seconds from data fog.deathFlareSeconds, 0 until read) and the own marker's pulse clock
+    this.flares = new DeathFlares(sim, this.team);
+    this.flareSeconds = 0;
+    this.pulse = 0;
+    this.disposed = false;
+    steelfrontViewData().then((data) => {
+      const s = data?.fog?.deathFlareSeconds;
+      if (!this.disposed && Number.isFinite(s)) this.flareSeconds = s;
+    });
     // orientation: the own main building into the bottom-left quarter
     const list = sim.steelfront.list;
     let core = null;
@@ -253,7 +268,10 @@ export class SteelfrontMinimap {
   /** Per frame: the vision's rays (budget of the density), the markers every redrawSeconds */
   update(dt) {
     const d = C.byDensity[effectDensity()] ?? C.byDensity.full;
+    this.flares.step(dt, this.vision, this.flareSeconds);   // [C151] before the rays: the vision's answer at the death
     this.vision.step(d.rays);
+    this.pulse += dt > 0 ? dt : 0;
+    if (this.pulse >= ME.ring.seconds) this.pulse -= ME.ring.seconds;
     this.#avoidRear();   // [C143]
     this.redraw -= dt;
     if (this.redraw > 0) return;
@@ -312,6 +330,7 @@ export class SteelfrontMinimap {
       }
       if (any) { g.fillStyle = col.team[t]; g.fill(); }
     }
+    this.#drawFlares();   // [C151]
     const m = sim.player;
     if (m?.alive) {   // the own mech: an arrow along the torso (world yaw = legYaw + twist; yaw 0 = -Z)
       const yaw = (m.legYaw ?? 0) + (m.twist ?? 0);
@@ -322,13 +341,68 @@ export class SteelfrontMinimap {
       dx /= len; dy /= len;
       const r = this.#mk(C.marker.me) / 2, b = r * C.marker.arrowBack;
       const x = this.mapX(m.x, m.z), y = this.mapY(m.x, m.z);
+      // [C151] view cone along the torso, then a pulsing ring (grows and fades over ring.seconds)
+      const cone = ME.cone, a = Math.atan2(dy, dx), cl = cone.lengthShare * this.px;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.arc(x, y, cl, a - cone.halfAngle, a + cone.halfAngle);
+      g.closePath();
+      g.fillStyle = cone.color;
+      g.fill();
+      const R = ME.ring, k = R.seconds > 0 ? this.pulse / R.seconds : 0;
+      g.beginPath();
+      g.arc(x, y, Math.max(r, R.share * this.px * (1 + R.pulseShare * k)), 0, Math.PI * 2);
+      g.globalAlpha = 1 - k;
+      g.strokeStyle = R.color;
+      g.lineWidth = Math.max(1, R.lineShare * this.px);
+      g.stroke();
+      g.globalAlpha = 1;
       g.beginPath();
       g.moveTo(x + dx * r, y + dy * r);
       g.lineTo(x - dx * b - dy * b, y - dy * b + dx * b);
       g.lineTo(x - dx * b + dy * b, y - dy * b - dx * b);
       g.closePath();
+      g.strokeStyle = ME.outline;   // [C151] dark outline: readable over the lanes and the team colours
+      g.lineWidth = Math.max(1, ME.outlineShare * this.px);
+      g.lineJoin = 'round';
+      g.stroke();
       g.fillStyle = col.me;
       g.fill();
+    }
+  }
+
+  /**
+   * [C151] Death flares: per flare `rings` rings growing to ringShare of the side (staggered), fading, in the team
+   * colour, and a white core fading over the first half. Few at once (one per mech): drawn one by one.
+   */
+  #drawFlares() {
+    const F = this.flares, secs = this.flareSeconds, P = ME.flare, g = this.ctx, col = C.colors;
+    if (!(secs > 0)) return;
+    const lw = Math.max(1, P.lineShare * this.px);
+    for (let i = 0; i < F.left.length; i++) {
+      if (!(F.left[i] > 0)) continue;
+      const s = F.share(i, secs);
+      const x = this.mapX(F.x[i], F.z[i]), y = this.mapY(F.x[i], F.z[i]);
+      const c = col.team[(F.team[i] | 0) % col.team.length];
+      for (let n = 0; n < P.rings; n++) {
+        const q = (s * P.rings - n) / P.rings;   // ring n starts n / rings later
+        if (q <= 0 || q >= 1) continue;
+        g.beginPath();
+        g.arc(x, y, Math.max(this.minPx, P.ringShare * this.px * q), 0, Math.PI * 2);
+        g.globalAlpha = 1 - q;
+        g.strokeStyle = c;
+        g.lineWidth = lw;
+        g.stroke();
+      }
+      const core = 1 - 2 * s;
+      if (core > 0) {
+        g.beginPath();
+        g.arc(x, y, Math.max(this.minPx, P.coreShare * this.px), 0, Math.PI * 2);
+        g.globalAlpha = core;
+        g.fillStyle = P.core;
+        g.fill();
+      }
+      g.globalAlpha = 1;
     }
   }
 
@@ -365,10 +439,12 @@ export class SteelfrontMinimap {
   /** New round: nothing of the enemy seen, redraw at once */
   reset() {
     this.vision.reset();
+    this.flares.reset();   // [C151]
     this.redraw = 0;
   }
 
   dispose() {
+    this.disposed = true;   // [C151] the data read finishing later sets nothing
     this.canvas.removeEventListener('click', this.onClick);
     this.canvas.remove();
     this.style.remove();

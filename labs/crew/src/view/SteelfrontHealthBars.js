@@ -8,7 +8,7 @@
 // Reads the simulation (or the network mirror), never writes. No allocation per frame (typed arrays + scratch vector).
 //
 //   const bars = new SteelfrontHealthBars(scene, sim, fog);   bars.update();   bars.dispose();
-//   bars.count -> bars drawn this frame (dev / QA)
+//   bars.count -> bars drawn this frame (dev / QA);   bars.setMist(sightMap) [C151 r3]: none in the full mist
 import * as THREE from 'three';
 import { STEELFRONT_HEALTH_BARS, STEELFRONT_VIEW } from '../config.js';
 import { effectDensity } from '../core/Graphics.js';
@@ -17,6 +17,7 @@ import { groundAt } from '../sim/barriers.js';
 import { lerp } from '../sim/math.js';
 
 const _cam = new THREE.Vector3();
+const MIST_FULL = 255;   // [C151 r3] R of the sight map (steelfrontFogMap.js) = sight + fog.fadeMeters and beyond
 
 const VERT = `
 attribute vec3 aPos;
@@ -98,6 +99,7 @@ export class SteelfrontHealthBars {
     this.n = 0;
     this.d2 = 0;
     // [C142 round 2] settings.controls.healthBars (Game tab, user 2026-12-17: own switch); applies at once
+    this.mistMap = null;   // [C151 r3] SteelfrontFogMap (setMist): no bar at a place in the full mist
     this.enabled = getControls().healthBars !== false;
     this.offSettings = onSettingsChange((s) => { this.enabled = s?.controls?.healthBars !== false; });
     this.teamColors = STEELFRONT_VIEW.teamColors.map((c) => new THREE.Color(c));
@@ -159,8 +161,15 @@ export class SteelfrontHealthBars {
     this.n = n + 1;
   }
 
-  /** Within the bar distance of the camera (no camera yet = everything); remembers the distance for the cap */
+  /**
+   * [C151 round 3] The match's sight map (SteelfrontMist.map): a bar whose place is in the full mist (R 255) is not drawn
+   * - a jungle monster's bar there would tell that an enemy farms it (review C151 #5). null = no mist check.
+   */
+  setMist(map) { this.mistMap = map ?? null; }
+
+  /** Within the bar distance of the camera (no camera yet = everything) and not in the full mist; remembers the distance */
   #near(x, z) {
+    if (this.mistMap !== null && this.mistMap.at(x, z) >= MIST_FULL) return false;   // [C151 r3]
     if (!this.hasCam) { this.d2 = 0; return true; }
     const dx = x - _cam.x, dz = z - _cam.z;
     this.d2 = dx * dx + dz * dz;

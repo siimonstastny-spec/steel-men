@@ -544,6 +544,11 @@ async function run() {
   // `slots` (obstacles carry no group): take the slots, which are the obstacles 1:1 (checked above)
   const wallBoxes = (arena.slots ?? []).filter((s) => s.group).map((s) => boxOf(s.x, s.z, s.w, s.d, { kind: 'wall', h: s.h }));
   checkJungleWalls(sf, obstacleBoxes, wallBoxes);
+  // [C152] a wall run is drawn as a wall: long boxes = wall tiles, squarish ones = solid fill blocks (never the inner
+  // jungle buildings of role 'block', which made the slanted walls look like rows of odd buildings)
+  const wallRoleBad = (arena.slots ?? []).filter((s) => s.group && s.role !== 'wall' && s.role !== 'wall_block')
+    .map((s) => `(${s.x}, ${s.z}) ${s.role}`);
+  check(!wallRoleBad.length, 'jungle wall slots have role wall / wall_block', list(wallRoleBad));
   checkDens(arena, sf, obstacleBoxes);
   checkTowers(sf, towerRangeOf(sfData));
   checkAssemblies(arena, sf, solid.concat(structures));

@@ -7,7 +7,9 @@
 //   shield + T1     at the start every team buys its T1 shield + its dearest T1 weapon, then a second T1 weapon is refused
 //   two states      [round 2] lowered = plain C8 side cover, raised = giant capacity + legs covered, no jump of the bar
 //   wave on shield  a mech with a raised shield faces a whole wave (6 light + 1 heavy, towers silent) for the time the
-//                   slowest T1 melee weapon of all factions needs to kill that wave: the shield never breaks, the mech lives
+//                   slowest T1 melee weapon of all factions needs to kill that wave: [C151 round 2, user 2026-12-17
+//                   "0,7×, vlnu skoro"] the wave nearly drains the raised shield (at least WAVE_DRAIN_MIN of its capacity
+//                   taken, or broken) and the mech lives (the overflow past an empty shield goes to the armour)
 //   recovery        a lowered shield recovers only after regenDelay without a hit, at regenPerSecond; a raised one never
 
 import { EV } from '../src/sim/events.js';
@@ -27,7 +29,8 @@ const WAVE_SPREAD = 4;             // m between the placed tanks across the line
 const WAVE_CLEAR = 7;              // m from every obstacle a placed tank keeps
 const WAVE_DIRECTIONS = 16;        // directions tried around the free spot for the wave line
 const MELEE_EFFICIENCY = 0.6;      // share of the time a T1 melee mech really hits (walking between tanks, misses) - data shield._capacity
-const REGEN_EARLY = 0.5;           // s before regenDelay ends: nothing recovered yet
+const WAVE_DRAIN_MIN = 0.85;       // [C151 r2] share of the shield capacity the wave must take at least ("skoro vyčerpá")
+const REGEN_EARLY = 0.5;          // s before regenDelay ends: nothing recovered yet
 const REGEN_RUN = 2;               // s of recovery measured after the delay
 const REGEN_SLACK = 0.05;          // share of the expected recovery allowed off (tick rounding)
 const RAISE_SECONDS = 2;           // s held raised: no recovery
@@ -257,9 +260,12 @@ function waveShieldCheck(A) {
   }
   cmd[m.def.mounts[k].trigger] = false;
   const left = m.armShieldHp[k] * armShieldScale(sim, m, k);
-  A.check(broken === 0 && m.alive && m.armShieldHp[k] > 0 && hits > 0,
-    `wave on a raised shield: ${(seconds).toFixed(0)} s (wave ${ehp.toFixed(0)} HP / slowest T1 melee ${slow.name} ${slow.dps.toFixed(0)} dps / ${MELEE_EFFICIENCY}) - the shield holds, the mech lives`,
-    `absorbed ${absorbed.toFixed(0)} in ${hits} hits, left ${left.toFixed(0)} of ${A.data.sf.shield.capacity}, mech ${m.alive ? `${m.hp.toFixed(0)} / ${m.maxHp.toFixed(0)} HP` : 'DESTROYED'}`);
+  // [C151 round 2] user 2026-12-17 "0,7×, vlnu skoro": the wave nearly drains it (or breaks it), the mech lives
+  const cap = A.data.sf.shield.capacity;
+  const drained = broken > 0 ? 1 : Math.max(0, Math.min(1, 1 - left / cap));
+  A.check(m.alive && hits > 0 && drained >= WAVE_DRAIN_MIN,
+    `wave on a raised shield: ${(seconds).toFixed(0)} s (wave ${ehp.toFixed(0)} HP / slowest T1 melee ${slow.name} ${slow.dps.toFixed(0)} dps / ${MELEE_EFFICIENCY}) - the shield nearly drained (>= ${WAVE_DRAIN_MIN * 100} %), the mech lives`,
+    `absorbed ${absorbed.toFixed(0)} in ${hits} hits, left ${left.toFixed(0)} of ${cap} (drained ${(drained * 100).toFixed(0)} %), broken ${broken}x, mech ${m.alive ? `${m.hp.toFixed(0)} / ${m.maxHp.toFixed(0)} HP` : 'DESTROYED'}`);
 }
 
 function regenChecks(A) {

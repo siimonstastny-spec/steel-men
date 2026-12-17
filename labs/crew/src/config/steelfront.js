@@ -276,6 +276,46 @@ export const STEELFRONT_FOG = {
 };
 
 /**
+ * [C151] Steelfront mist (src/view/SteelfrontMist.js + steelfrontFogMap.js; looks / densities: data/steelfront.json `fog`).
+ * The own team's sight (circles of STEELFRONT_MINIMAP.sight) is painted into a small RGBA map of the arena square every
+ * updateSeconds (R = 0 inside the sight .. 255 at sight + fog.fadeMeters and beyond; G = the own lanes' edges + own
+ * structures, painted once; B = static value noise); every scene material with fog samples it (the scene fog's chunks,
+ * only under the Steelfront scene fog). steps = samples of the map along the view (mist between the camera and the point);
+ * wallSteps = the same for the mist wall on the horizon. maxSteps = the GLSL loop bound (>= every steps / wallSteps).
+ * By the effect density (src/core/Graphics.js effectDensity; minimal = the simple variant, never off: the mist is game
+ * information). The map size is chosen when a match starts (a graphics change shows from the next match).
+ */
+export const STEELFRONT_MIST = {
+  byDensity: {
+    full: { size: 128, updateSeconds: 0.1, steps: 6, wallSteps: 8 },
+    reduced: { size: 96, updateSeconds: 0.15, steps: 3, wallSteps: 6 },
+    minimal: { size: 64, updateSeconds: 0.25, steps: 0, wallSteps: 4 },
+  },
+  maxSteps: 8,
+  laneOutlineMeters: 6,        // m: width of a lane edge line in G (soft, peak on the edge laneWidth / 2 from the axis)
+  structureOutlineMargin: 3,   // m round an own structure's footprint (radius = its half diagonal + this) in G
+  noiseCells: 9,               // value noise cells across the map (B)
+  noiseSeed: 151,              // hash seed of the noise (view only, no Math.random: the same patches every match)
+  arenaDir: 'data/arenas/',    // + <world.arena.id>.json from MODEL_ROOT_URL: steelfront.laneWidth (the lane edges in G)
+  // the mist wall: an open cylinder round the camera (one draw call, transparent, drawn first of the transparent ones)
+  wall: { radius: 320, height: 170, below: 50, segments: 32, fadeFrom: 0.45, renderOrder: -10 },
+};
+
+/**
+ * [C151] Minimap additions (src/view/SteelfrontMinimap.js): the own position stands out (a dark outline round the
+ * arrow, a pulsing ring, a view cone along the torso) and a mech's death leaves a flare for fog.deathFlareSeconds (data):
+ * a ring growing to ringShare of the side and a fading core, team colour; an own team's always, an enemy's only when the
+ * team saw it then (steelfrontFogMap.js DeathFlares).
+ */
+export const STEELFRONT_MINIMAP_ME = {
+  outline: 'rgba(0,0,0,0.85)',
+  outlineShare: 0.006,         // outline width (share of the side, at least 1 canvas px)
+  ring: { share: 0.034, pulseShare: 0.35, seconds: 1.1, color: 'rgba(255,224,122,0.9)', lineShare: 0.005 },
+  cone: { lengthShare: 0.16, halfAngle: 0.55, color: 'rgba(255,224,122,0.22)' },   // halfAngle in rad
+  flare: { ringShare: 0.07, coreShare: 0.016, lineShare: 0.006, core: '#ffffff', rings: 2 },
+};
+
+/**
  * [C142] HP bars over units (src/view/SteelfrontHealthBars.js; user 2026-12-17 "ukazovat životy jednotek, aby bylo
  * snazší dávat poslední hit a vidět kolik má věž"): wave tanks (both teams), mechs (not the own one), structures and jungle
  * monsters - only the visible ones (fog of war) and within distance[effect density] of the camera, at most max[density]

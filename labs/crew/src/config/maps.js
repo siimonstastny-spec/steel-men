@@ -606,11 +606,11 @@ export const MAP_TEST = {
   // entryMin = smallest free circle in an entry (m across); structureBox = default structure boxes when
   // data/steelfront.json cannot be read
   steelfront: {
-    // [C129 round 2] rayHalf 16 -> 12 and only against the wall boxes (slots with a group); wallMinH = wall height;
+    // [C129 round 2] rayHalf 16 -> 12 and only against the wall boxes (slots with a group); wallMinH = wall height (C152: walls 17 m -> 16);
     // towerRange = fallback only (the test derives it from data/steelfront.json); laneWidth = fallback of the arena's;
     // denCut = the boss flood's cut across the common path (m from the boss, half length): nothing past it may be reached;
     // coverCell = raster (m) of the bunker mirror check (covered area, not box by box)
-    mirror: 0.05, laneStep: 2, wallStep: 2, rayHalf: 12, wallEnd: 3, wallMinH: 10,
+    mirror: 0.05, laneStep: 2, wallStep: 2, rayHalf: 12, wallEnd: 3, wallMinH: 16,
     denStepDeg: 5, denRange: 150, denOpeningDeg: 35,
     towerRange: 120, towerGapMin: 30, laneWidth: 40,
     reach: { cell: 4, clearance: 0.3 },

@@ -849,7 +849,10 @@ export class DefenseBrain {
     this.lockTimer = this.diff.lockRetrySeconds;
   }
 
-  /** A living monster within a melee weapon's reach (+ meleeSlack) in its cone in front of the torso */
+  /**
+   * A living monster within a melee weapon's reach (+ meleeSlack) in its cone in front of the torso (its centre: the rule
+   * of stepMelee on monsters - [C150 round 4] back to it after the envelope of rounds 2-3, QA verify-c150-round3)
+   */
   meleeInReach(sim, w) {
     const m = this.mech;
     const yaw = m.legYaw + m.twist;

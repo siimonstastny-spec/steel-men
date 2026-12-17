@@ -39,3 +39,4 @@ export * from './config/vehicles.js'; // [C95] RTS ground vehicles (models, view
 export * from './config/aircraft.js'; // [C97] RTS aircraft (models, view, HUD)
 export * from './config/practice.js'; // [C135] Practice: range bots, menu
 export * from './config/paint.js';    // [C136] mech paint palette (co-op bots, player choice)
+export * from './config/melee.js';    // [C150] melee assist (envelope, height cap)

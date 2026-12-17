@@ -35,6 +35,32 @@ import { damageMechSplit } from './damage.js';
 import { damageMonster } from './monsters.js';
 import { MELEE_VARIANTS } from '../config/anim.js';   // wrap of the variant counter (plain constants, no three.js)
 import { DEG_TO_RAD } from './math.js';
+// [C150] melee assist on VEHICLES by their envelope (low tanks under the mech, Steelfront wave units 0.7x; round 4: only them)
+import { MELEE_ASSIST } from '../config/melee.js';   // plain constants (no three.js), as MELEE_VARIANTS above
+import { mayTarget } from './sides.js';   // campaign sides: no assist onto a protected / neutral / offstage vehicle
+
+/**
+ * [C150] Is a body of plan radius r whose centre lies (dx, dz) off the striker inside a melee blow's reach and cone?
+ * reachR = weapon reach + the striker's radius (m), (fx, fz) = unit facing of the torso, cosHalf = cos of the cone's half
+ * angle (weapon.meleeCos). The body's ENVELOPE (circle of radius r) counts, not its centre: in reach when d - r <= reachR,
+ * in the cone when the circle overlaps the wedge (its centre inside, or its distance to the nearer cone edge <= r - also
+ * a body under the striker's feet, d <= r). Returns the envelope gap d - r (m; ranks the nearest, < 0 = overlapping the
+ * striker's centre) or Infinity = out. No trigonometry beyond sqrt (deterministic), no allocation. [C150 round 4] Used for
+ * vehicles only (stepMelee); with r = 0 it is the centre rule of every other body (centre in reach and cone). Shared with the bots
+ * (MechBrain.fire swings by the same rule).
+ */
+export function meleeGap(reachR, dx, dz, r, fx, fz, cosHalf) {
+  const d = Math.sqrt(dx * dx + dz * dz);
+  const gap = d - r;
+  if (gap > reachR) return Infinity;
+  if (d <= r || d < 1e-6) return gap;   // the striker stands inside the body's envelope: always in the cone
+  const c = (dx * fx + dz * fz) / d;    // cos of the bearing off the torso
+  if (c >= cosHalf) return gap;
+  const s = Math.abs(dx * fz - dz * fx) / d;   // sin of the bearing (>= 0)
+  const sinHalf = Math.sqrt(Math.max(0, 1 - cosHalf * cosHalf));
+  if (c * cosHalf + s * sinHalf < 0) return Infinity;   // more than 90 deg past the cone edge
+  return (s * cosHalf - c * sinHalf) * d <= r ? gap : Infinity;   // distance of the centre to the cone edge <= r
+}
 
 /**
  * [C121] Hit types of a melee variant (RTS rules.anim.meleeHitTypes / an1-hittypes.md): single = the target only,
@@ -178,8 +204,12 @@ function stepMelee(sim, mech, arm, trigger, dt) {
   const torsoYaw = mech.legYaw + mech.twist;
   const fx = -Math.sin(torsoYaw), fz = -Math.cos(torsoYaw);
   const reachR = w.reach + sim.rules.mech.radius;
-  // assisted aim: the nearest hostile body in reach and inside the cone in front of the torso
-  let tx = 0, ty = 0, tz = 0, best = Infinity;
+  // assisted aim: the nearest hostile body in reach and inside the cone in front of the torso (ranked by its centre
+  // distance). Mechs, practice targets and monsters exactly as before C150 (their centre in the cone; [C150 round 4]
+  // the envelope rule on monsters weakened the Monster Hunter bots - QA verify-c150-round3). [C150] Vehicles by their
+  // ENVELOPE (meleeGap) and whatever their height - a low tank under the mech (the torso pitches down 20 deg at most, so
+  // the blow along the aim never reached it); vb = the chosen vehicle's bound (-1 = not a vehicle: the old cast length)
+  let tx = 0, ty = 0, tz = 0, vb = -1, best = Infinity;
   const mechs = sim.mechs;
   for (let i = 0; i < mechs.length; i++) {
     const o = mechs[i];
@@ -211,12 +241,30 @@ function stepMelee(sim, mech, arm, trigger, dt) {
       best = d; tx = o.x; ty = monsterAimY(sim, o); tz = o.z;
     }
   }
+  // [C150] vehicles (campaign C95, Steelfront wave units C124 at waves.unitScale): ground ones, and an aircraft only
+  // within maxAbove of the striker's feet; aim point v.y + def.aimY (the hull / turret boxes raycast.js tests)
+  const veh = sim.vehicles;
+  if (veh) {
+    const maxUp = groundAt(sim.world.arena, mech.x, mech.z) + mech.alt + MELEE_ASSIST.maxAbove;
+    const list = veh.list;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (!v.alive || v.team === mech.team || !mayTarget(mech, v) || hiddenFrom(v, mech.team) || v.y > maxUp) continue;
+      const dx = v.x - mech.x, dz = v.z - mech.z;
+      if (meleeGap(reachR, dx, dz, v.def.radius, fx, fz, w.meleeCos) === Infinity) continue;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d >= best) continue;
+      best = d; tx = v.x; ty = v.y + v.def.aimY; tz = v.z; vb = v.def.bound;
+    }
+  }
   let ex, ey, ez;
-  const len = reachR + mech.def.bound;
   if (best < Infinity) {
     let dx = tx - muzzle.x, dy = ty - muzzle.y, dz = tz - muzzle.z;
     const l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
     dx /= l; dy /= l; dz /= l;
+    // [C150] a vehicle: the cast reaches at least through its body (at the edge of reach, envelope-wise, its centre lies
+    // farther than the old fixed length); every other body: the old length
+    const len = vb >= 0 ? Math.max(reachR + mech.def.bound, l + vb) : reachR + mech.def.bound;
     ex = muzzle.x + dx * len; ey = muzzle.y + dy * len; ez = muzzle.z + dz * len;
   } else {
     ex = muzzle.x + aim.dx * w.reach; ey = muzzle.y + aim.dy * w.reach; ez = muzzle.z + aim.dz * w.reach;

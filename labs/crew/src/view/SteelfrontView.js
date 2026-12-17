@@ -21,6 +21,8 @@
 //   - [C126] assembly zones: a ring on the ground per zone (free / own / taken / enemy, sim.shop.owner)
 //   - [C142] steps the match's fog of war (steelfrontVision.js SteelfrontFog: what MechsView / VehiclesView draw of the
 //     enemy) once per frame and draws the HP bars (SteelfrontHealthBars, one draw call); enemy structures stay drawn
+//   - [C151] owns the mist (SteelfrontMist: the scene fog's chunks + the sight map + the mist wall; data `fog`) - it takes
+//     the scene's fog while it lives and gives it back in dispose()
 // Temporary shapes: one Mesh per part (shared geometries and materials, nothing cloned per structure). Cylinder segments
 // follow the effect density (STEELFRONT_VIEW.coreSegments / segmentsLow). No allocation per frame.
 //
@@ -38,6 +40,8 @@ import { getRenderSettings, effectDensity } from '../core/Graphics.js';
 import { MODEL_ROOT_URL, STEELFRONT_VIEW, STEELFRONT_SHOP_VIEW, STEELFRONT_MODEL_VIEW, STEELFRONT_MINIMAP } from '../config.js';
 import { steelfrontFogOf } from './steelfrontVision.js';            // [C142] fog of war of the 3D scene
 import { SteelfrontHealthBars } from './SteelfrontHealthBars.js';   // [C142] HP bars
+import { SteelfrontMist } from './SteelfrontMist.js';               // [C151] mist instead of hiding only
+import { steelfrontViewData } from './steelfrontFogMap.js';         // [C151] data/steelfront.json read once per page
 
 const ASSEMBLY = 'assembly';   // role name of the assembly zones in data/steelfront.json models (the kinds: SF_KIND_NAMES)
 const FITS = new Set(['footprint', 'height', 'stretchY']);
@@ -187,6 +191,8 @@ export class SteelfrontView {
     // [C142] the fog of war of the match (shared with MechsView / VehiclesView; stepped here once per frame) + HP bars
     this.fog = steelfrontFogOf(sim);
     this.bars = new SteelfrontHealthBars(scene, sim, this.fog);
+    this.mist = new SteelfrontMist(scene, sim);   // [C151]
+    this.bars.setMist(this.mist.map);              // [C151 r3] no HP bar in the full mist
     this.reset();
     this.modelsReady = models === null ? Promise.resolve() : this.#loadModels(models);
   }
@@ -194,9 +200,9 @@ export class SteelfrontView {
   /** The `models` section of the local data file (null when it cannot be read: temporary shapes stay) */
   async #fetchModels() {
     try {
-      const res = await fetch(new URL(this.mcfg.dataPath, MODEL_ROOT_URL));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json())?.models ?? null;
+      const data = await steelfrontViewData();   // [C151] one read shared with the mist / minimap (null = failed)
+      if (!data) throw new Error('not read');
+      return data.models ?? null;
     } catch (err) {
       console.warn(`[steelfront] ${this.mcfg.dataPath} not read, temporary shapes stay`, err?.message ?? err);
       return null;
@@ -771,11 +777,13 @@ export class SteelfrontView {
     const d = STEELFRONT_MINIMAP.byDensity[effectDensity()] ?? STEELFRONT_MINIMAP.byDensity.full;
     this.fog.update(dt, d.rays);
     this.bars.update();
+    this.mist?.update(dt, camera);   // [C151] sight map every few frames, the wall round the camera
   }
 
   /** New round: whole structures (read again from the simulation) */
   reset() {
     this.fog.reset();   // [C142] every enemy hidden until seen
+    this.mist?.reset();   // [C151]
     for (const it of this.items) {
       it.alive = !it.s.alive;   // forces the first update to apply the state
       it.fall = 0;
@@ -795,6 +803,8 @@ export class SteelfrontView {
     this.disposed = true;   // [C131] a model load finishing later builds nothing
     this.bars?.dispose();   // [C142]
     this.bars = null;
+    this.mist?.dispose();   // [C151] the scene fog back, wall + texture freed
+    this.mist = null;
     this.scene.remove(this.group);
     for (const b of this.batches) for (const mesh of b.meshes) mesh.dispose();   // [C131] instance buffers
     for (const g of this.modelGeos) g.dispose();

@@ -4,6 +4,10 @@
 // kills, deaths, structures, tanks, monsters, bosses, money earned, EV.MONEY.u = kill kind + 1), the HUD formats
 // (reward reasons, the boss clock, the end board's rows) and that every new i18n key exists in cs and en.
 // Plus a timing line: the vision's rays on steelfront1 with waves running (ms per step, rays per step).
+// [C151] The mist: the sight map (steelfrontFogMap.js: clear / band / full, observers, outlines, timing per density), the
+// minimap's death flares (own always, enemy only when seen), and a WebGL check (a black plane read back: black in the
+// sight, ~mist colour far away, between in the band; every material compiles with the patched fog chunks; dispose gives
+// the plain scene fog back).
 // Open dev/steelfront-ui-test.html through the local server (port 8090). Output: ALL OK or the list of failures.
 import { ArenaSim } from '../src/sim/ArenaSim.js';
 import { resolveMatch } from '../src/sim/match.js';
@@ -16,7 +20,10 @@ import { KILL, MONEY_REASON, SF_STAT_KEYS, awardKill, hitStructure, steelfrontSt
 import { placeWaveUnit } from '../src/sim/vehicles.js';
 import { steelfrontKit } from '../src/net/matchSetup.js';
 import { loadLoadoutData } from '../src/loadout/data.js';
-import { ARENA_RULES, STEELFRONT_MINIMAP, STEELFRONT_FOG } from '../src/config.js';
+import * as THREE from 'three';   // [C151] the mist render check
+import { ARENA_RULES, STEELFRONT_MINIMAP, STEELFRONT_FOG, STEELFRONT_MIST } from '../src/config.js';
+import { SteelfrontFogMap, DeathFlares, steelfrontViewData } from '../src/view/steelfrontFogMap.js';   // [C151]
+import { SteelfrontMist } from '../src/view/SteelfrontMist.js';   // [C151]
 import { SteelfrontVision, SteelfrontFog, visionOf, steelfrontFogOf } from '../src/view/steelfrontVision.js';
 import { rewardReasonKey, clockText } from '../src/view/HudSteelfront.js';
 import { steelfrontRows } from '../src/ui/SteelfrontResult.js';
@@ -31,6 +38,13 @@ const OPEN_SHIFT = 40;         // m: the open-ground target this far from the ob
 const PERF_SECONDS = 90;       // game time of the timing run (waves on the lanes)
 const PERF_FRAMES = 300;       // vision steps timed
 const FORBIDDEN_VIEW = /\bdocument\b|\bwindow\b|from\s+['"]three['"]|Math\.random/;
+// [C151] mist
+const MIST_UPDATE_MAX_MS = 8;     // one sight map update (it runs every 0.1-0.25 s)
+const MIST_CANVAS = 8;            // px of the render check canvas (the centre pixel is read)
+const MIST_CAM_HEIGHT = 20;       // m: camera over the test plane, looking down
+const MIST_PLANE = 40;            // m: side of the test plane (fills the view)
+const MIST_CLEAR_TOL = 12;        // 0..255: a black plane in clear air (texel filtering at the sight edge aside)
+const MIST_FULL_TOL = 0.08;       // share: the full mist pixel vs the data colour (filtering, 8-bit map)
 
 // every i18n key the C127 code asks for (the coordinator adds them to src/i18n/cs.js + en.js - until then this FAILs)
 const KEYS = [
@@ -287,6 +301,202 @@ function fogChecks() {
   check(!fog.mechShown(foe) && fog.mechShown(me), 'fog: reset - enemies hidden, own drawn');
 }
 
+// ---------------------------------------------------------------------------------------------------------------- [C151] mist
+
+/** A sim with only the player's mech as an own observer (own mates / structures dead), one enemy mech */
+function mistSim() {
+  const sim = makeSim({ arena: data.modeArena, over: { startDelay: 0 } });
+  ready(sim);
+  const own = sim.player.team, me = sim.playerIndex;
+  const foe = teamMechs(sim, 1 - own)[0];
+  for (let i = 0; i < sim.mechs.length; i++) if (i !== me && i !== foe) sim.mechs[i].alive = false;
+  for (const s of sim.steelfront.list) if (s.team === own) s.alive = false;
+  return { sim, own, me, foe };
+}
+
+/**
+ * The texel centre farthest from the player without an outline (G 0) - a point surely in the full mist (the corners hold
+ * the bases, where the lanes end: their outlines show through)
+ */
+function farPoint(sim, M) {
+  const map = new SteelfrontFogMap(sim, sim.player.team, STEELFRONT_MIST.byDensity.minimal.size, data.modeArena.steelfront?.laneWidth ?? 0);
+  let best = null;
+  for (let j = 0; j < map.size; j++) for (let i = 0; i < map.size; i++) {
+    if (map.data[(j * map.size + i) * 4 + 1] !== 0) continue;
+    const x = map.centre[i], z = map.centre[j], d = Math.hypot(x - M.x, z - M.z);
+    if (!best || d > best.d) best = { x, z, d };
+  }
+  return best;
+}
+
+/**
+ * [C151] The sight map (steelfrontFogMap.js): R = 0 inside the own sight, ~half way through the band at sight + fade / 2,
+ * 255 beyond; an enemy / a dead mech is no observer; G marks the lanes, B noise varies; the update timing.
+ */
+function mistMapChecks() {
+  const { sim, me, foe } = mistSim();
+  const fog = data.sf.fog;
+  check(!!fog && fog.fadeMeters > 0 && fog.deathFlareSeconds > 0 && typeof fog.color === 'string'
+    && ['bandDensity', 'edgeShare', 'noiseShare', 'pathStrength', 'outlineShow', 'wallOpacity'].every((k) => Number.isFinite(fog[k])),
+  'mist: data/steelfront.json fog has every field');
+  const M = sim.mechs[me], F = sim.mechs[foe];
+  const S = STEELFRONT_MINIMAP.sight.mech;
+  const map = new SteelfrontFogMap(sim, sim.player.team, STEELFRONT_MIST.byDensity.full.size, data.modeArena.steelfront?.laneWidth ?? 0);
+  const far = farPoint(sim, M);
+  place(F, far.x, far.z);   // an enemy far away: no observer of the own team
+  map.update(fog.fadeMeters);
+  const inside = map.at(M.x, M.z), outside = map.at(far.x, far.z);
+  // band: a point sight + fade / 2 away from the player towards the map centre (on the map)
+  const dl = Math.hypot(M.x, M.z) || 1, ux = -M.x / dl, uz = -M.z / dl;
+  const bd = S + fog.fadeMeters / 2;
+  const band = map.at(M.x + ux * bd, M.z + uz * bd);
+  const tol = (map.cell / fog.fadeMeters) * 255 * 1.5;   // nearest texel: up to ~a cell off
+  check(inside === 0 && outside === 255 && Math.abs(band - 127.5) <= tol + 2,
+    'mist map: 0 inside the sight, ~128 half way through the band, 255 beyond (an enemy is no observer)',
+    `inside ${inside}, band ${band} (want 128 +- ${tol.toFixed(0)}), far ${outside} (${far.d.toFixed(0)} m)`);
+  M.alive = false;
+  map.update(fog.fadeMeters);
+  check(map.at(M.x, M.z) === 255 && map.observers === 0, 'mist map: a dead own mech reveals nothing', `R ${map.at(M.x, M.z)}`);
+  M.alive = true;
+  let g = 0, bMin = 255, bMax = 0;
+  for (let k = 0; k < map.data.length; k += 4) {
+    if (map.data[k + 1] > 0) g++;
+    bMin = Math.min(bMin, map.data[k + 2]);
+    bMax = Math.max(bMax, map.data[k + 2]);
+  }
+  check(g > 0 && g < map.size * map.size / 2 && bMax - bMin > 64, 'mist map: G marks the lane outlines (a part of the map), B noise varies',
+    `G on ${g} of ${map.size * map.size} texels, B ${bMin}..${bMax}`);
+  // timing: a match with waves (tanks = observers too)
+  const big = makeSim({ arena: data.modeArena, waves: true, kit: true, over: { startDelay: 0 } });
+  for (let i = 0; i < ticks(big, PERF_SECONDS); i++) big.step();
+  for (const [density, d] of Object.entries(STEELFRONT_MIST.byDensity)) {
+    const mm = new SteelfrontFogMap(big, big.player.team, d.size, 40);
+    const t0 = performance.now();
+    for (let f = 0; f < PERF_FRAMES; f++) mm.update(fog.fadeMeters);
+    const ms = (performance.now() - t0) / PERF_FRAMES;
+    log(`mist map ${density}: ${d.size}^2, ${mm.observers} observers, ${ms.toFixed(3)} ms / update every ${d.updateSeconds} s `
+      + `= ${(ms / d.updateSeconds / 1000 * 100).toFixed(2)} % of a frame budget-second`);
+    check(ms < MIST_UPDATE_MAX_MS, `mist map ${density}: one update below ${MIST_UPDATE_MAX_MS} ms`, `${ms.toFixed(3)} ms`);
+  }
+}
+
+/** [C151] Death flares: an own mech always, an enemy only when seen at its death, none out of sight; aging; reset */
+function flareChecks() {
+  const { sim, own, me, foe } = mistSim();
+  const M = sim.mechs[me], F = sim.mechs[foe];
+  const vis = new SteelfrontVision(sim, own, STEELFRONT_MINIMAP);
+  const fl = new DeathFlares(sim, own);
+  const secs = data.sf.fog.deathFlareSeconds;
+  const far = farPoint(sim, M);
+  place(F, far.x, far.z);
+  vis.step(1e6);
+  F.alive = false;
+  fl.step(1 / 30, vis, secs);
+  check(!(fl.left[foe] > 0), 'flare: an enemy dying out of sight leaves none (the flare does not lift the mist)');
+  F.alive = true; fl.reset();
+  place(F, M.x + STEELFRONT_MINIMAP.closeSight - 2, M.z);
+  vis.step(1e6);
+  F.alive = false;
+  fl.step(1 / 30, vis, secs);
+  check(fl.left[foe] > 0 && fl.team[foe] === F.team && Math.abs(fl.x[foe] - F.x) < 1e-3, 'flare: an enemy dying in sight leaves one at its place');
+  M.alive = false;
+  fl.step(1 / 30, vis, secs);
+  check(fl.left[me] > 0 && fl.team[me] === own, 'flare: an own mech always leaves one');
+  for (let f = 0; f < Math.ceil(secs * 30) + 2; f++) fl.step(1 / 30, vis, secs);
+  check(!(fl.left[me] > 0) && !(fl.left[foe] > 0), `flare: gone after ${secs} s`);
+  M.alive = true; F.alive = true;
+  fl.step(1 / 30, vis, secs);
+  check(!(fl.left[me] > 0), 'flare: a respawn leaves none');
+  fl.reset();
+  check(fl.left.every((v) => v === 0), 'flare: reset clears');
+}
+
+/** Rendered pixel (centre of a small canvas) of a black plane at (x, z) seen from above */
+function pixelAt(renderer, scene, camera, plane, x, z) {
+  plane.position.set(x, 0, z);
+  camera.position.set(x, MIST_CAM_HEIGHT, z);
+  camera.lookAt(x, 0, z);
+  camera.updateMatrixWorld();
+  renderer.render(scene, camera);
+  const gl = renderer.getContext(), px = new Uint8Array(4), s = MIST_CANVAS / 2;
+  gl.readPixels(s, s, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return px;
+}
+
+/**
+ * [C151] The mist drawn (WebGL): the patched chunks compile for the built-in materials + a ShaderMaterial with the fog
+ * includes; a black plane is black inside the sight, ~the mist colour far away, in between in the band; without the
+ * Steelfront scene fog (another mode / after dispose) nothing changes.
+ */
+async function mistRenderChecks() {
+  const { sim, me } = mistSim();
+  const M = sim.mechs[me];
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = MIST_CANVAS;
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: true }); } catch (e) {
+    check(false, 'mist render: WebGL renderer', e?.message ?? e); return;
+  }
+  renderer.setSize(MIST_CANVAS, MIST_CANVAS, false);
+  let shaderErrors = 0;
+  renderer.debug.onShaderError = () => { shaderErrors++; };
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
+  const plain = new THREE.Fog(0x000000, 1e5, 2e5);   // no distance fog in the test
+  scene.fog = plain;
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 1000);
+  const geo = new THREE.PlaneGeometry(MIST_PLANE, MIST_PLANE).rotateX(-Math.PI / 2);
+  const plane = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x000000 }));
+  scene.add(plane);
+  // other materials with fog in the scene: they must compile with the patched chunks (sprites, points, lines, lit ones)
+  const extras = [
+    new THREE.Mesh(geo, new THREE.MeshStandardMaterial()), new THREE.Mesh(geo, new THREE.MeshLambertMaterial()),
+    new THREE.Mesh(geo, new THREE.MeshPhongMaterial()), new THREE.Sprite(new THREE.SpriteMaterial()),
+    new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), new THREE.PointsMaterial()),
+    new THREE.Line(geo, new THREE.LineBasicMaterial()),
+    new THREE.Mesh(geo, new THREE.ShaderMaterial({   // like WaterView: UniformsLib.fog + the fog includes
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog) }, fog: true,
+      vertexShader: '#include <fog_pars_vertex>\nvoid main() { vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}',
+      fragmentShader: '#include <fog_pars_fragment>\nvoid main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n#include <fog_fragment>\n}',
+    })),
+  ];
+  for (const o of extras) { o.position.set(0, -MIST_CAM_HEIGHT * 4, 0); scene.add(o); }   // below the plane, out of the pixel
+  const far = farPoint(sim, M);
+  const before = pixelAt(renderer, scene, camera, plane, far.x, far.z);
+  renderer.compile(scene, camera);   // the patched chunks without the Steelfront fog (every other mode) compile too
+  const mist = new SteelfrontMist(scene, sim, data.modeArena);
+  check(scene.fog !== plain && scene.fog.isFog && scene.fog.isFogExp2, 'mist: the Steelfront scene fog replaces the scene fog while it lives');
+  await steelfrontViewData();
+  await new Promise((r) => setTimeout(r, 0));   // the mist's own then()
+  mist.update(1, camera);
+  renderer.compile(scene, camera);   // every material of the scene (the extras are out of the view: not drawn), the wall too
+  mist.wall.visible = false;         // centred on the last camera: it could cross the looked-down views below
+  const fog = data.sf.fog;
+  const wantSrgb = new THREE.Color(fog.color).getHexString().match(/../g).map((h) => parseInt(h, 16));   // sRGB bytes
+  const clear = pixelAt(renderer, scene, camera, plane, M.x, M.z);
+  const full = pixelAt(renderer, scene, camera, plane, far.x, far.z);
+  const S = STEELFRONT_MINIMAP.sight.mech;
+  const dl = Math.hypot(M.x, M.z) || 1;
+  const bd = S + fog.fadeMeters / 2;
+  const bandPx = pixelAt(renderer, scene, camera, plane, M.x - (M.x / dl) * bd, M.z - (M.z / dl) * bd);
+  const near = (p, q, tol) => p.slice(0, 3).every((v, k) => Math.abs(v - q[k]) <= tol);
+  check(shaderErrors === 0, 'mist: every material compiles with the patched fog chunks (standard, lambert, phong, sprite, points, line, ShaderMaterial)',
+    `${shaderErrors} shader errors`);
+  check(near(before, [0, 0, 0], 2), 'mist: before it (plain scene fog) a far black plane stays black', before.join(','));
+  check(near(clear, [0, 0, 0], MIST_CLEAR_TOL), 'mist: inside the own sight the plane stays black (clear air)', clear.join(','));
+  check(near(full, wantSrgb, MIST_FULL_TOL * 255 + 3), 'mist: far beyond the sight the plane is ~the mist colour (outlines / noise aside)',
+    `${full.join(',')} want ~${wantSrgb.join(',')}`);
+  check(bandPx[0] > clear[0] && bandPx[0] < full[0], 'mist: in the band between clear and full', `${clear[0]} < ${bandPx[0]} < ${full[0]}`);
+  log(`mist draw: +${mist.drawStats().drawCalls} draw call (wall), map ${mist.drawStats().texels} texels, steps ${mist.drawStats().steps}`);
+  mist.dispose();
+  const after = pixelAt(renderer, scene, camera, plane, far.x, far.z);
+  check(scene.fog === plain && near(after, [0, 0, 0], 2), 'mist: dispose gives the scene fog back, no mist after it', after.join(','));
+  for (const o of extras) o.material.dispose();
+  plane.material.dispose(); geo.dispose();
+  renderer.dispose();
+  renderer.forceContextLoss?.();
+}
+
 // ---------------------------------------------------------------------------------------------------------------- formats
 
 function formatChecks() {
@@ -305,9 +515,11 @@ function formatChecks() {
 }
 
 async function forbiddenChecks() {
-  const src = await (await fetch('../src/view/steelfrontVision.js')).text();
-  const m = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').match(FORBIDDEN_VIEW);
-  check(!m, 'src/view/steelfrontVision.js: no DOM / three / Math.random (runs headless)', m ? `found "${m[0]}"` : '');
+  for (const file of ['steelfrontVision.js', 'steelfrontFogMap.js']) {   // [C151] the sight map / flares too
+    const src = await (await fetch(`../src/view/${file}`)).text();
+    const m = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').match(FORBIDDEN_VIEW);
+    check(!m, `src/view/${file}: no DOM / three / Math.random (runs headless)`, m ? `found "${m[0]}"` : '');
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- timing
@@ -338,6 +550,9 @@ async function main() {
   counterChecks();
   visionChecks();
   fogChecks();   // [C142]
+  mistMapChecks();   // [C151]
+  flareChecks();     // [C151]
+  await mistRenderChecks();   // [C151] WebGL
   formatChecks();
   await forbiddenChecks();
   perfCheck();

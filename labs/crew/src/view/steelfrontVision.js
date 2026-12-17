@@ -27,6 +27,10 @@
 //   per frame: fog.setFrame(alpha, camera) (VehiclesView), fog.update(dt, rays) (SteelfrontView);
 //   fog.mechShown(i), fog.unitShown(i) (draw it?), fog.mechAlpha(i), fog.unitAlpha(i) (0..1 fade, HP bars),
 //   fog.structureVisible(k);   fog.reset() (new round)
+//
+// [C151] The visible grey-white mist of the 3D scene is src/view/SteelfrontMist.js (+ steelfrontFogMap.js: the sight as
+// circles of the same observers and STEELFRONT_MINIMAP.sight). It only draws; the rule here (who is drawn, the rays) is
+// unchanged - change an observer condition in sees() and steelfrontFogMap.js update() together.
 
 import { castSegment, createHit } from '../sim/raycast.js';
 import { SURFACE } from '../sim/events.js';

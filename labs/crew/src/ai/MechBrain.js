@@ -38,6 +38,8 @@ import { Rng, seedFrom } from '../sim/Rng.js';
 import { angleDiff, approach, approachAngle, clamp, clampAngleAround, lerp, wrapAngle, yawOf, DEG_TO_RAD } from '../sim/math.js';
 import { createHit } from '../sim/raycast.js';
 import { WEAPON_KIND } from '../sim/world.js';
+import { meleeGap } from '../sim/weapons.js';   // [C150] swing by the blow's own reach / cone rule
+import { MELEE_ASSIST } from '../config/melee.js';   // [C150 round 3] the blow's height cap on vehicles (maxAbove)
 import { isShotRay } from '../sim/shotRay.js';   // [C149 round 2] a sniper arm is not fired while the torso leads for a cannon
 import { LOCK, lockWeapon } from '../sim/lock.js';
 import { auxBotCommand } from '../sim/auxWeapons.js';   // [C85] torso / legs slot weapons
@@ -1091,6 +1093,18 @@ export class MechBrain {
     // earth's lane bots (T1 RocketVolley) never fired at the wave and earned 2-3 money / min. Campaign vehicles unchanged.
     const straight = structure || (this.moba !== null && this.target >= VEHICLE_REF);
     const heatCap = sim.world.heat.max * d.heatStopShare;
+    // [C150] melee swings by the rule of stepMelee's assist (weapons.js meleeGap): a vehicle by its envelope (def.radius)
+    // whatever its height (a low tank under the bot); a mech by its centre within reach; a jungle monster by its centre
+    // within reach + its radius (round 4: as the simulation, centre in the cone). A Steelfront structure keeps C123 below.
+    // [C150] refs: < VEHICLE_REF mech, < SF_REF vehicle, < MON_REF structure, else a jungle monster (MobaBrain)
+    const sfStructure = structure && !(this.moba !== null && this.target >= MON_REF);
+    const isVehicle = this.target >= VEHICLE_REF && this.target < SF_REF;
+    const bodyR = isVehicle ? t.def.radius : 0;                                    // envelope: vehicles only
+    const reachAdd = !sfStructure && this.target >= SF_REF ? t.radius : 0;          // a monster: reach to its body
+    const fx = -Math.sin(torsoYaw), fz = -Math.cos(torsoYaw);
+    // [C150 round 3] a vehicle above MELEE_ASSIST.maxAbove over the bot's feet (a campaign aircraft) is out of the blow's
+    // reach (stepMelee skips it): no swing into the air
+    const tooHigh = isVehicle && t.y > groundAt(sim.world.arena, m.x, m.z) + m.alt + MELEE_ASSIST.maxAbove;
     for (let i = 0; i < m.arms.length; i++) {
       const arm = m.arms[i];
       const w = arm.weapon;
@@ -1098,7 +1112,9 @@ export class MechBrain {
       if (w.kind === WEAPON_KIND.melee) {
         // a fresh press per swing, the target in reach (+ body radius, as stepMelee) and in the cone
         // [C123] a structure: no assist (the blow flies w.reach along the aim), so its surface must be within w.reach
-        if (arm.swingHeld || arm.cooldown > 0 || dist > w.reach + (structure ? 0 : sim.rules.mech.radius) || front < w.meleeCos) continue;
+        if (arm.swingHeld || arm.cooldown > 0 || tooHigh) continue;
+        if (sfStructure ? dist > w.reach || front < w.meleeCos
+          : meleeGap(w.reach + sim.rules.mech.radius + reachAdd, dx, dz, bodyR, fx, fz, w.meleeCos) === Infinity) continue;
       } else if (!aimed || this.targetDist > w.range) continue;
       // [C149 round 2] a hitscan arm (sniper) hits where the torso points NOW: while the torso leads a moving target for a
       // projectile arm (aim(): shotSpeed of the first projectile arm) by more than the target's size it would miss - hold it

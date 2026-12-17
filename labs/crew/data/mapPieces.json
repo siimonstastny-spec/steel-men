@@ -5,10 +5,10 @@
   "_comment_vault": "[C53] pieces of the bunker Shaft 9 (data/arenas/vault.json): open blast doors / gates (*_open: only the frame posts collide, 22 m / 14 m passage; lift = metres the named GLB node is raised in the view - the leaf 'anim_open' goes up into the lintel and the ceiling, MapPieceWorld), the broken door (rubble without collision, only its frame stubs), radiator and server rack rows. The bunker rock is no piece: the arena's `grid` (mapLayout.js gridRockBoxes), docs/notes/c53-vault.md.",
   "version": 1,
   "dir": "models/rts/map/",
-  "_comment_roles": "[C129] Faction sides (arena `sides`, src/view/assets/mapSides.js, docs/maps/GUIDE.md 'Mapa Steelfront'). factionPlanets = planet (src/config/maps.js MAP_PLANETS) of each faction id of data/loadout.json; a half of the map takes the first culture of its team's planet, the second team of the same planet its second culture. roles = interchangeable pieces per role and culture for the arena's slots { role, x, z, w, d, h }: the slot box is the collision (the same for every faction), the view picks one of the pieces of the half's culture by a hash of the slot's position folded into side 0 (mirrored slots get the same hash; the same culture on both halves = the next piece on side 1) and fits it into the box. fit: stretch = scaled per axis to the box (a piece whose x / y / z scales differ by more than `stretch` times is left out of the choice), tile = repeated along the box's long axis (count = round(length / piece length)), scaled along it and to the height (thickness free, the same stretch limit on length vs height), uniform = one scale (<= maxScale) that fits the footprint, centred, height free (backdrop: no collision). A culture without pieces of a role takes the other culture of its planet, then 'neutral' (logged; docs/notes/c129-steelfront-map.md lists the gaps).",
+  "_comment_roles": "[C129] Faction sides (arena `sides`, src/view/assets/mapSides.js, docs/maps/GUIDE.md 'Mapa Steelfront'). factionPlanets = planet (src/config/maps.js MAP_PLANETS) of each faction id of data/loadout.json; a half of the map takes the first culture of its team's planet, the second team of the same planet its second culture. roles = interchangeable pieces per role and culture for the arena's slots { role, x, z, w, d, h }: the slot box is the collision (the same for every faction), the view picks one of the pieces of the half's culture by a hash of the slot's position folded into side 0 (mirrored slots get the same hash; the same culture on both halves = the next piece on side 1) and fits it into the box. fit: stretch = scaled per axis to the box (a piece whose x / y / z scales differ by more than `stretch` times is left out of the choice), tile = repeated along the box's long axis (count = round(length / piece length)), scaled along it and to the height (thickness free, the same stretch limit on length vs height), uniform = one scale (<= maxScale) that fits the footprint, centred, height free (backdrop: no collision). A culture without pieces of a role takes the other culture of its planet, then 'neutral' (logged; docs/notes/c129-steelfront-map.md lists the gaps). [C152] wall stretch 1.8 -> 2.4: the jungle walls are 17 m high now (Steelfront WALL_H) and the short wall pieces (18 m den arc chords, 42 m runs) would need 1.9-2.3 x with the 12 m tall tiles. wall_block =the squarish boxes of a jungle wall run (stairs of the slanted walls, the den arc): only the plain fill block of each culture, stretched freely (stretch 4: a plain box), so the walls read as one solid wall; block (inner jungle buildings) = only plain solid houses - Mercury's shield pylons (translucent look), anchor pylons (diagonal cables nobody can walk through), wall corners and radar towers were replaced by the Kit_Mercury fill block + the solid houses of Mercury's worker culture (the Kit_Mercury houses are shield-shaped, mostly hollow at shot height - not 'ordinary'); the worker houses are listed in another order than in mercury_worker so a Mercury vs Mercury match does not mirror the same house (docs/notes/c152-steelfront-jungle-map.md).",
   "factionPlanets": { "earth": "earth", "mars": "mars", "venus": "venus", "mercury": "mercury" },
   "roles": {
-    "wall": { "fit": "tile", "stretch": 1.8, "pieces": {
+    "wall": { "fit": "tile", "stretch": 2.4, "pieces": {
       "earth": ["earth_wall_straight"],
       "mars": ["mars_wall_straight", "mars_wall_retaining"],
       "mars_native": ["native_wall_straight"],
@@ -21,8 +21,16 @@
       "mars": ["mars_fill_1x1", "mars_house_1x1_l", "mars_house_1x1_m", "mars_house_1x1_damaged"],
       "mars_native": ["native_fill_1x1", "native_house_1x1_m", "native_house_1x1_h"],
       "venus": ["venus_fill_1x1", "venus_house_1x1_l", "venus_house_1x1_m", "venus_house_1x1_h"],
-      "mercury": ["mercury_pylon", "mercury_node_shield_pylon", "mercury_node_wall_corner", "mercury_tower_radar"],
+      "mercury": ["mercury_fill_1x1", "mercury_worker_house_1x1_m", "mercury_worker_house_1x1_h", "mercury_worker_house_1x1_l"],
       "mercury_worker": ["mercury_worker_fill_1x1", "mercury_worker_house_1x1_l", "mercury_worker_house_1x1_m", "mercury_worker_house_1x1_h"]
+    } },
+    "wall_block": { "fit": "stretch", "stretch": 4, "pieces": {
+      "earth": ["earth_fill_1x1"],
+      "mars": ["mars_fill_1x1"],
+      "mars_native": ["native_fill_1x1"],
+      "venus": ["venus_fill_1x1"],
+      "mercury": ["mercury_fill_1x1"],
+      "mercury_worker": ["mercury_worker_fill_1x1"]
     } },
     "backdrop": { "fit": "uniform", "maxScale": 1.2, "pieces": {
       "earth": ["earth_hall", "earth_house_2x2_m", "earth_skyscraper_short", "earth_cooling_tower", "earth_hall_hangar"],
@@ -1074,6 +1082,9 @@
     "neutral_server_rack": { "file": "Map_ServerRack.glb", "root": "Map_ServerRack", "culture": "neutral", "kind": "cover",
       "bounds": [-14, -3.8, 14, 4.05, 5.52],
       "boxes": [ { "x": 0, "z": 0.125, "w": 28, "d": 7.85, "h": 5.52 } ] },
+    "mercury_fill_1x1": { "file": "Kit_Mercury.glb", "root": "Kit_Mercury_Fill_1x1", "culture": "mercury", "kind": "building",
+      "bounds": [-14, -14, 14, 14, 13.6],
+      "boxes": [ { "x": 0, "z": 0, "w": 28, "d": 28, "h": 13.6 } ] },
     "mercury_radiator_pair": { "kind": "cover", "members": [
       { "piece": "mercury_radiator", "dx": -14, "dz": 0 },
       { "piece": "mercury_radiator", "dx": 14, "dz": 0 }
