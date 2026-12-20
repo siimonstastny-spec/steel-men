@@ -18,6 +18,6 @@
     { "id": "M10", "file": "m10", "unlocks": {} },
     { "id": "M11", "file": "m11", "unlocks": { "structures": ["centerResearchAdvanced"], "vehicles": ["truckTargeting", "jetLaserHeavy"], "parts": ["LauncherPhoton", "ShieldLaser:legs", "GunsLaser", "DeflectorPhoton", "JetPhoton"], "research": ["mk3Arms", "mk3Torso", "mk3Legs", "prismArmor", "rapidConstruction", "dataNetwork"], "maxResearchTier": 3 } },
     { "id": "M12", "file": "m12", "unlocks": {} },
-    { "id": "M13", "file": "m13", "unlocks": { "structures": ["bombIon"], "research": ["programBombIon"] } }
+    { "id": "M13", "file": "m13", "unlocks": { "structures": ["bombFusion"], "research": ["programBombFusion"] } }
   ]
 }

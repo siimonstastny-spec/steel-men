@@ -775,6 +775,7 @@ export class World {
       eco.accounts.forEach((_, team) => { for (const r of eco.resources ?? []) mix(val(eco.amount(team, r))); });
     }
     this.scenario?.hashInto(mix); // [K1a] without a scenario the hash is unchanged
+    this.superweapons.hashInto(mix, pos, val); // [SW1] without a superweapon building / strike / residue the hash is unchanged
     return h >>> 0;
   }
 }

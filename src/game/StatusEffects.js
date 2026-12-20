@@ -45,8 +45,8 @@ export class UnitStatus {
     this.stunFx = null;
     this.burnFx = null;
     // [A9-F3] superweapons
-    this.crewless = false;   // a vehicle whose crew a neutron bomb killed: idle until an own crew boards it (Vehicle.boardCrew)
-    this.powerOffTimer = 0;  // a building hit by a phase charge: s without power left (Superweapons.update ticks it)
+    this.crewless = false;   // a vehicle without its crew (no weapon does it now): idle until an own crew boards it (Vehicle.boardCrew)
+    this.powerOffTimer = 0;  // a building hit by a superweapon with `unpowerStructures` (no data use it since SW1): s without power left
   }
 
   /** Cannot move, turn or attack */
@@ -54,7 +54,7 @@ export class UnitStatus {
   /** Being thrown back – own movement is suspended until the push dies out */
   get knockedBack() { return this.vx !== 0 || this.vz !== 0; }
   get burning() { return this.burns.size > 0; }
-  /** [A9-F3] Building switched off by a phase charge */
+  /** [A9-F3] Building switched off by a superweapon (`unpowerStructures`) */
   get poweredOff() { return this.powerOffTimer > 0; }
   /** Unit may not act this frame (no movement, no new attacks); [A9-F3] also a crewless vehicle */
   get disabled() { return this.stunned || this.crewless; }

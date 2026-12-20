@@ -68,6 +68,7 @@ const PROCEDURAL_STRUCTURES = {
   bombIon: (race, teamColor) => new OrbitalBombProc({ race, teamColor }),
   bombNuclear: (race, teamColor) => new TectonicTorpedoProc({ race, teamColor }),
   bombPlasma: (race, teamColor) => new PhaseChargeProc({ race, teamColor }),
+  bombFusion: (race, teamColor) => new OrbitalBombProc({ race, teamColor }), // [SW1] fallback of BombFusionMercury.glb
   towerLookout: (race, teamColor) => new ImagingPoleProc({ race, teamColor }),
 };
 

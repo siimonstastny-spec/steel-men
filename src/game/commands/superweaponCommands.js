@@ -1,7 +1,8 @@
 // Steel Men – [A9-F3] superweapon launch command (src/game/Superweapons.js).
 //   launchSuperweapon { type, team, structure: eid, point: { x, z } }
 // Any point inside the map (fog does not matter). The building must be the team's own, finished and 'ready', and the
-// match option superweapons on. Result (local only): the strike object, or null.
+// match option superweapons on. [SW1] `point` = centre of the warning circle; the real impact is drawn by world.rng when the
+// command executes (Superweapons.launch). Result (local only): the strike object (without the impact point), or null.
 import { registerCommand, resolve } from './CommandBus.js';
 import { SUPERWEAPON } from '../../config.js';
 

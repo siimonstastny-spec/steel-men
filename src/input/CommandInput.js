@@ -549,7 +549,7 @@ export class CommandInput {
 
   /**
    * [A9-F4a] Superweapon launch targeting (button "Launch" in the centre panel, KEYBINDINGS.launchSuperweapon): the cursor shows the
-   * blast circle, left click launches (launchSuperweapon command), right click / Esc cancels (same path as building placement).
+   * warning circle (the strike hits somewhere inside it), left click launches (launchSuperweapon command), right click / Esc cancels (same path as building placement).
    * @param {object} [building]  the own superweapon building; default = the team's one. @returns {boolean} targeting started
    */
   startSuperweaponTargeting(building = null) {

@@ -162,7 +162,7 @@
   "markers": [
     { "key": "a", "index": 1, "id": "a1", "type": "landing", "substrate": "?", "rect": [52, 8, 79, 15], "col": 66, "row": 12, "cells": 224, "label": "Výsadková plocha Země na plošině (a1 sever, a2 jih), vlny po 3 min" },
     { "key": "a", "index": 2, "id": "a2", "type": "landing", "substrate": "?", "rect": [52, 116, 79, 123], "col": 66, "row": 120, "cells": 224, "label": "Výsadková plocha Země na plošině (a1 sever, a2 jih), vlny po 3 min" },
-    { "key": "d", "index": 1, "id": "d1", "type": "decor", "substrate": ".", "rect": [12, 60, 15, 67], "col": 14, "row": 64, "cells": 32, "label": "Obrazovka s venušským vysíláním (spouští zvrat)" },
+    { "key": "d", "index": 1, "id": "d1", "type": "decor", "substrate": ".", "rect": [12, 60, 15, 67], "col": 14, "row": 64, "cells": 32, "label": "[object] Obrazovka s venušským vysíláním (spouští zvrat)" },
     { "key": "e", "index": 1, "id": "e1", "type": "explosive", "substrate": "B", "rect": [84, 52, 87, 55], "col": 86, "row": 54, "cells": 16, "label": "Bedny merkurských zbraní a munice (řetězový výbuch uvnitř skladu)" },
     { "key": "e", "index": 2, "id": "e2", "type": "explosive", "substrate": "B", "rect": [84, 76, 87, 79], "col": 86, "row": 78, "cells": 16, "label": "Bedny merkurských zbraní a munice (řetězový výbuch uvnitř skladu)" },
     { "key": "m", "index": 1, "id": "m1", "type": "base", "substrate": ".", "rect": [68, 48, 99, 83], "col": 84, "row": 66, "cells": 912, "label": "Merkurský sklad zbraní (AI-pevnost strany 2): do poloviny mise spojenec, po vysílání z Venuše nepřítel; široká brána k domobraně, úzká na východ" },
@@ -176,7 +176,8 @@
       { "id": 1, "role": "object", "kind": "crates", "culture": "mercury", "rects": [[84, 52, 87, 55]], "dir": 0, "state": "intact", "marker": "e1", "seed": 2822814983 },
       { "id": 2, "role": "object", "kind": "crates", "culture": "mercury", "rects": [[84, 76, 87, 79]], "dir": 0, "state": "intact", "marker": "e2", "seed": 2839592602 },
       { "id": 3, "role": "wall", "kind": null, "culture": "", "rects": [[68, 44, 99, 47], [68, 48, 71, 55], [96, 48, 99, 63]], "dir": 0, "state": "intact", "marker": null, "seed": 2856370221 },
-      { "id": 4, "role": "wall", "kind": null, "culture": "", "rects": [[96, 72, 99, 87], [68, 76, 71, 87], [72, 84, 95, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2738926888 }
+      { "id": 4, "role": "wall", "kind": null, "culture": "", "rects": [[96, 72, 99, 87], [68, 76, 71, 87], [72, 84, 95, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2738926888 },
+      { "id": 5, "role": "object", "kind": "screen", "culture": "", "rects": [[12, 60, 15, 67]], "dir": 0, "state": "intact", "marker": "d1", "seed": 2755704507 }
     ] },
   "blueprint": "docs/maps/blueprints/C_R08.txt",
   "rows": [

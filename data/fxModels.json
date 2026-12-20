@@ -55,6 +55,7 @@
     "pdsFlak":           { "family": "Tracer" },
     "roofGun":           { "family": "Tracer" },
     "jetCannon":         { "family": "Tracer" },
+    "bomberGun":         { "family": "Tracer" },
     "turretGun":         { "family": "Tracer" },
     "gattling":          { "family": "Tracer" },
     "carpetBomb":        { "family": "Bomb" },

@@ -1,5 +1,5 @@
 {
-  "_comment": "[OL1-W1] V2 robot joints per faction (moved unchanged from src/config.js MECH_V2.factions). Read by src/units/v2/MechV2Assets.js (V2 display) and tools/gen-mech-sim.ps1 (data/mechSim.json). V2 file units, +x side: joints.<name>.at = pivot estimate, nodes = pivot empties of the files (they win over `at` when a file has them; Mars / Mercury have none - estimates of the Crew export, ../steel-men-crew/data/models-v2.json), modelHeight = Basic V2 feet -> torso top, height = today's Basic robot (M1 skin) feet -> torso top (game units). Scale of a faction's parts = height / modelHeight (MECH_V2.scaleBy).",
+  "_comment": "[OL1-W1] V2 robot joints per faction (moved unchanged from src/config.js MECH_V2.factions). Read by src/units/v2/MechV2Assets.js (V2 display) and tools/gen-mech-sim.ps1 (data/mechSim.json). V2 file units, +x side: joints.<name>.at = pivot estimate, nodes = pivot empties of the files (they win over `at` when a file has them; Mars / Mercury: [MD1] measured on the joint bodies, nodes only in the LOD files, docs/notes/md1-v2-sockets.md), modelHeight = Basic V2 feet -> torso top, height = today's Basic robot (M1 skin) feet -> torso top (game units). Scale of a faction's parts = height / modelHeight (MECH_V2.scaleBy).",
   "version": 1,
   "factions": {
     "earth": {
@@ -29,17 +29,25 @@
     "mars": {
       "modelHeight": 35.0, "height": 32.35,
       "joints": {
-        "pelvis": { "at": [0, 20.2, 0.3] }, "waist": { "at": [0, 21.9, 0.3] },
-        "hip": { "at": [3.4, 20.2, 0.3] }, "knee": { "at": [3.85, 12.1, 0.4] }, "ankle": { "at": [4.7, 2.1, 0.6] },
-        "shoulder": { "at": [5.9, 28.3, -0.8] }, "elbow": { "at": [7.45, 22.95, 0.69] }, "wrist": { "at": [8.21, 18.74, 3.03] }
+        "pelvis": { "at": [0, 19.813, 0.084], "nodes": ["Mars2_PIV_Pelvis"] }, "waist": { "at": [0, 22.2, -0.2], "nodes": ["Mars2_PIV_Waist"] },
+        "hip": { "at": [3.4, 19.813, 0.084], "nodes": ["Mars2_PIV_HipL", "Mars2_PIV_HipR"] },
+        "knee": { "at": [3.825, 12.15, 0.3], "nodes": ["Mars2_PIV_KneeL", "Mars2_PIV_KneeR"] },
+        "ankle": { "at": [4.699, 2.1, 0.589], "nodes": ["Mars2_PIV_AnkleL", "Mars2_PIV_AnkleR"] },
+        "shoulder": { "at": [5.4, 28.3, -0.8], "nodes": ["Mars2_PIV_ShoulderL", "Mars2_PIV_ShoulderR"] },
+        "elbow": { "at": [7.45, 22.95, 0.69], "nodes": ["Mars2_PIV_ElbowL", "Mars2_PIV_ElbowR"] },
+        "wrist": { "at": [9.071, 18.084, 3.262], "nodes": ["Mars2_PIV_WristL", "Mars2_PIV_WristR"] }
       }
     },
     "mercury": {
       "modelHeight": 35.43, "height": 31.82,
       "joints": {
-        "pelvis": { "at": [0, 19.8, 1.0] }, "waist": { "at": [0, 21.5, 1.0] },
-        "hip": { "at": [3.2, 19.8, 1.0] }, "knee": { "at": [4.63, 11.0, -0.05] }, "ankle": { "at": [5.75, 3.4, -1.7] },
-        "shoulder": { "at": [5.35, 29.67, 0.9] }, "elbow": { "at": [7.9, 23.2, 0.4] }, "wrist": { "at": [8.7, 18.0, 2.5] }
+        "pelvis": { "at": [0, 19.55, 1.0], "nodes": ["Mercury2_PIV_Pelvis"] }, "waist": { "at": [0, 21.9, 1.574], "nodes": ["Mercury2_PIV_Waist"] },
+        "hip": { "at": [3.2, 19.55, 1.0], "nodes": ["Mercury2_PIV_HipL", "Mercury2_PIV_HipR"] },
+        "knee": { "at": [4.63, 11.0, -0.05], "nodes": ["Mercury2_PIV_KneeL", "Mercury2_PIV_KneeR"] },
+        "ankle": { "at": [5.75, 2.807, -1.826], "nodes": ["Mercury2_PIV_AnkleL", "Mercury2_PIV_AnkleR"] },
+        "shoulder": { "at": [5.035, 29.749, 0.9], "nodes": ["Mercury2_PIV_ShoulderL", "Mercury2_PIV_ShoulderR"] },
+        "elbow": { "at": [7.9, 23.2, 0.4], "nodes": ["Mercury2_PIV_ElbowL", "Mercury2_PIV_ElbowR"] },
+        "wrist": { "at": [8.7, 18.179, 2.489], "nodes": ["Mercury2_PIV_WristL", "Mercury2_PIV_WristR"] }
       }
     }
   }

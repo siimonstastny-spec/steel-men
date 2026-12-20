@@ -13,11 +13,12 @@ export function labText(obj, fallback) {
   return fallback;
 }
 
-/** Valid manifest rows only (id and entry are plain path segments: no slashes, no "..") */
+/** Valid manifest rows only (id and entry are plain path segments: no slashes, no ".."; url = [PAGES2] lab on its own web site) */
 function cleanLabs(manifest) {
   const rows = Array.isArray(manifest?.labs) ? manifest.labs : [];
   const ok = (s) => typeof s === 'string' && s !== '' && !/[\\/]/.test(s) && s !== '..' && s !== '.';
-  return rows.filter((l) => l && ok(l.id) && ok(l.entry ?? 'index.html'));
+  const okUrl = (s) => s === undefined || (typeof s === 'string' && s.startsWith('https://'));
+  return rows.filter((l) => l && ok(l.id) && ok(l.entry ?? 'index.html') && okUrl(l.url));
 }
 
 export class LabsScreen {
@@ -65,7 +66,7 @@ export class LabsScreen {
     if (!btn || btn.disabled) return;
     if (btn.dataset.labOpen !== undefined) {
       const lab = this.labs?.find((l) => l.id === btn.dataset.labOpen);
-      if (lab) location.href = `${LABS.baseDir}${encodeURIComponent(lab.id)}/${encodeURIComponent(lab.entry ?? 'index.html')}`;
+      if (lab) location.href = lab.url ?? `${LABS.baseDir}${encodeURIComponent(lab.id)}/${encodeURIComponent(lab.entry ?? 'index.html')}`;
     } else if (btn.dataset.labsBack !== undefined) this.onBack?.();
   }
 

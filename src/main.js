@@ -124,8 +124,12 @@ const hqBeams = new HqBeams(world); // src/game/HqBeams.js – team-coloured bea
 // [A9] superweapon visuals: simulation events → SuperweaponFx (visual only; payloads are copied by the fx)
 const superweaponFx = new SuperweaponFx(scene);
 const shieldFx = new ShieldFx(scene); // [AB1] one instance for the persistent world (prunes gone mechs itself)
-world.superweapons.on('launch', (e) => superweaponFx.launch(e));
+// [SW1] the rising warhead is drawn only for a player who sees the building (it would give its place away in the fog)
+world.superweapons.on('launch', (e) => { const src = world.entityById(e.source); if (src && (world.fog?.isVisible?.(src) ?? true)) superweaponFx.launch(e); });
+world.superweapons.on('warning', (e) => superweaponFx.prepare(e.strike.kind)); // [MD1] warhead model loaded before the fall
+world.superweapons.on('descent', (e) => superweaponFx.descent(e));
 world.superweapons.on('impact', (e) => superweaponFx.impact(e));
+const superweaponHeightAt = (x, z) => world.heightAt(x, z); // [SW1] radiation stains lie on the terrain
 let superweaponFxHeadless = false;
 applySavedKeybindings();            // remapped keys from the player profile
 initGraphics(renderer, scene);      // full / reduced graphics from the profile (live-updates on change)
@@ -241,6 +245,7 @@ installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/not
 installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
 window.steelMen.formation = { run: (opts) => import('./debug/formationProbe.js').then((F) => F.runFormationProbe(opts)) }; // [UPR2] steelMen.formation.run({ scenario: 'gap', n: 8, mode: 'box' })
+window.steelMen.trackCleatStats = () => import('./units/glb/TrackCleats.js').then((m) => m.trackCleatStats(scene)); // [MD1] moving track cleats: vehicles / batches / instances
 window.steelMen.mechV2Stats = () => import('./units/v2/MechV2Batcher.js').then((B) => B.mechV2Stats(scene)); // [V2R-W1] V2 mech draw calls / LOD / triangles
 window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent, define: defineSoundEvent, preload: preloadSounds, announce, announcer: announcerState, lastAlert: lastAlertPosition, startLoop, setLoopPosition, stopLoop, loops: loopStats, respond }; // [A6] steelMen.sound.play('shotCannon'), [Z1], [Z4]
 input.onJumpToAlert = () => { const p = lastAlertPosition(); if (p) cameraKeys.focus(p); }; // [Z1]
@@ -1521,7 +1526,10 @@ renderer.setAnimationLoop((time) => { // time = rAF timestamp (same clock as per
   const dt = Math.min(clock.getDelta(), SIM.maxFrameTime); // after the gate → covers the skipped rAFs
   const swHeadless = isRestoring(); // [A9] a replaying save draws no superweapon visuals
   if (swHeadless !== superweaponFxHeadless) superweaponFx.setHeadless(superweaponFxHeadless = swHeadless);
-  superweaponFx.update(dt);
+  if (!swHeadless) superweaponFx.syncResidues(world.superweapons.activeResidues(), world.tick, superweaponHeightAt); // [SW1] from the state: correct after a load too
+  // [SW1] simulation time: the falling warhead has to land in the impact tick at every game speed, a pause holds it
+  const swPaused = world.paused || matchUi.pausesSimulation || Boolean(net?.status.paused);
+  superweaponFx.update(swPaused ? 0 : dt * gameSpeed.value);
   minimap.update(dt);
   campaignHud?.update(dt); // [C1-4] objective markers (world pin + minimap)
   tutorialCoach?.update(dt); // [UPR2b] tutorial steps + markers

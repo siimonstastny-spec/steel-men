@@ -9,13 +9,16 @@
 // a scenario marker, are their own copies with an AnimationMixer. The map state is only read: GameMap.wallOverride of
 // a marker rect (K3b setWallOverride) opens / closes gates and plays the destruction (<File>_Destroy.glb when it exists,
 // else the ruin root, else the model just goes). Nothing here touches nav, LOS, heights or the simulation.
+// [MD1] Doors that are no gates open by reading the world (never writing it): elevators while a unit stands at them (table
+// entry open: 'units'), objects named in the mission key mapObjects.open [{ marker, flag }] by that scenario flag (vault).
+// The countdown light of an armed charge blinks (k10count record of the bound entity), the laser barrier goes dark when open.
 import * as THREE from 'three';
-import { MAP_OBJECTS } from '../../config.js';
+import { MAP_OBJECTS, SIM } from '../../config.js';
 import { loadGltf } from '../../core/AssetLoader.js';
 import { getBuildingQuality } from '../../core/Graphics.js';
 import { loadMapObjectTable, MapObjectCatalog } from './MapObjectCatalog.js';
 import { MapObjectLayout } from './MapObjectLayout.js';
-import { MapObjectMaterials, LOOK_NORMAL, LOOK_SHIELD } from './MapObjectMaterials.js';
+import { MapObjectMaterials, LOOK_NORMAL, LOOK_DARK, LOOK_SHIELD } from './MapObjectMaterials.js';
 import { rootsOf, buildPrototype } from './MapObjectPrototypes.js';
 
 const _pos = new THREE.Vector3();
@@ -29,6 +32,33 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const AXIS_HINGE_Y = new THREE.Vector3(0, 0, -1); // Blender local Y in the glTF frame (hinge_y ramps)
 const QUARTER = Math.PI / 2;
 const ROTATE_PHASE_STEP = 7; // seconds of phase between two turning copies (several observatories do not move in step)
+const GLOW_PREFIX = 'glow_';      // [MD1] material name prefix of light-emitting parts
+const MARKER_REF = 'm:';          // [MD1] marker reference prefix in missions (m:v1)
+const CHARGE_ARMED = 0;           // [MD1] record.state of an armed charge (scenario/k10/count.js ARMED)
+
+/** Is o inside the subtree of the node named `name` of the copy `root`? */
+function within(o, root, name) {
+  if (!name) return false;
+  for (let p = o; p && p !== root; p = p.parent) if (p.name === name) return true;
+  return false;
+}
+
+/** Does a mobile unit of the list stand within MAP_OBJECTS.open.reachUnits of the rect? (reads only) */
+function anyUnitAt(units, rect) {
+  const m = MAP_OBJECTS.open.reachUnits;
+  for (let i = 0; i < (units?.length ?? 0); i++) {
+    const u = units[i];
+    if (u.dead || u.removed || u.inside) continue;
+    const { x, z } = u.position;
+    if (x > rect.x0 - m && x < rect.x1 + m && z > rect.z0 - m && z < rect.z1 + m) return true;
+  }
+  return false;
+}
+
+/** Switches parts { mesh, on, off } between their lit and dark shared material (no allocation) */
+function setLit(parts, lit) {
+  for (let i = 0; i < parts.length; i++) parts[i].mesh.material = lit ? parts[i].on : parts[i].off;
+}
 
 export class MapObjectsRenderer {
   /** @param {import('../../game/Map.js').GameMap} map */
@@ -51,6 +81,9 @@ export class MapObjectsRenderer {
     this.disposed = false;
     this.stateTimer = 0;
     this.stateVersion = -1;
+    this.world = null;           // [MD1] World of the bound scenario entities (read only)
+    this.openers = null;         // [MD1] doors opened by units / a mission flag { t, flag, hold }, built once the scenario exists
+    this.openTimer = 0;
   }
 
   // ---------- loading ----------
@@ -156,7 +189,7 @@ export class MapObjectsRenderer {
       p.matrix = new THREE.Matrix4().compose(_pos.set(p.x, p.y, p.z), _quat.setFromAxisAngle(AXIS_Y, p.rot), _scale.setScalar(p.scale));
       const t = p.persist ? null : trackedOf.get(p.sid) ?? null; // [UPR2c] a persistent underlay (pad) is not part of the tracked state
       if (t) t.placements.push(p);
-      // own copy: looping idle clip, or a gate on a marker (opened by its clip, its leaf node, or by hiding it)
+      // own copy: looping idle clip, or on a marker a gate / door (opened by its clip, its leaf node, or by hiding it) or a blinking light
       if ((p.proto.animated && (p.proto.clips.idle || p.proto.rotateNode || t)) || t?.isGate) { this.#spawnCopy(p, p.proto, p.look, t); continue; }
       const cps = kitFiles.has(p.proto.file) ? cpsKit : cpsObj; // ≤ cps² pieces per (geometry, material)
       const chunk = this.map.size / cps;
@@ -224,12 +257,13 @@ export class MapObjectsRenderer {
    */
   bindEntity(rect, entity) {
     if (!rect || !entity) return false;
+    this.world ??= entity.world ?? null;
     for (const t of this.tracked) {
       const r = t.rect;
       if (!t.placements.length || t.isGate || r.c0 !== rect.c0 || r.r0 !== rect.r0 || r.c1 !== rect.c1 || r.r1 !== rect.r1) continue;
       const old = this.bound.find((b) => b.t === t);
       if (old) old.entity = entity; // a newer entity on the same structure (re-placed) replaces the old binding
-      else this.bound.push({ t, entity });
+      else this.bound.push({ t, entity, phase: 0, lit: true }); // phase / lit: countdown blink
       return true;
     }
     return false;
@@ -241,11 +275,16 @@ export class MapObjectsRenderer {
     object.matrixAutoUpdate = true;
     matrix.decompose(object.position, object.quaternion, object.scale);
     const shieldName = typeof proto.extras.shield_node === 'string' ? proto.extras.shield_node : null;
+    const blink = []; // [MD1] { mesh, on, off }: countdown light of a charge
+    const glow = [];  // [MD1] { mesh, on, off }: lights that go out with the beams of an open barrier
     object.traverse((o) => {
       if (!o.isMesh) return;
-      let shield = false;
-      for (let q = o; q && q !== object; q = q.parent) if (q.name === shieldName) shield = true;
-      o.material = this.materials.get(o.material, shield ? LOOK_SHIELD : look, p.atlas, proto.extras.culture ?? null);
+      const src = o.material;
+      const culture = proto.extras.culture ?? null;
+      o.material = this.materials.get(src, within(o, object, shieldName) ? LOOK_SHIELD : look, p.atlas, culture);
+      const list = within(o, object, proto.blinkNode) ? blink
+        : proto.glowOffOpen && src.name?.startsWith(GLOW_PREFIX) && !within(o, object, proto.openNode) ? glow : null;
+      list?.push({ mesh: o, on: o.material, off: this.materials.get(src, LOOK_DARK, p.atlas, culture) });
       o.castShadow = true;
       o.receiveShadow = true;
       this.geometries.add(o.geometry);
@@ -254,6 +293,7 @@ export class MapObjectsRenderer {
     const anim = {
       object, mixer: null, openAction: null, openNode: null, openMode: proto.openMode, openTravel: proto.openTravel,
       openRest: proto.openRest, closeRad: proto.openCloseRad, rest: null, t: t0, target: t0,
+      blink: blink.length ? blink : null, glow: glow.length ? glow : null,
     };
     // [UPR2c] turning part without a clip (proto.rotateNode): swept procedurally in update(), phase from its own copy index
     if (proto.rotateNode) {
@@ -298,12 +338,17 @@ export class MapObjectsRenderer {
     }
     const bound = this.bound; // [UPR2c] entity gone → its model goes (no allocation unless one dies)
     for (let i = bound.length - 1; i >= 0; i--) {
-      if (!bound[i].entity.dead) continue;
+      if (!bound[i].entity.dead) { this.#stepBlink(bound[i], dt, spin); continue; }
       const t = bound[i].t;
       bound.splice(i, 1);
       if (!t.destroyed) this.#destroy(t);
     }
     if (!this.tracked.length) return;
+    this.openTimer += dt;
+    if (this.openTimer >= MAP_OBJECTS.stateCheckSeconds) { // [MD1] elevator / vault doors
+      this.#syncOpeners(this.openTimer);
+      this.openTimer = 0;
+    }
     const v = this.map.overrideVersion;
     if (typeof v === 'number') {
       if (v === this.stateVersion) return;
@@ -330,6 +375,66 @@ export class MapObjectsRenderer {
       }
       t.prevVisual = o.visual;
     }
+  }
+
+  /** [MD1] Tracked doors that are no gates: by units at the object (table), or by a scenario flag (mission key mapObjects.open) */
+  #findOpeners(scenario) {
+    const rules = scenario.def?.mapObjects?.open;
+    const out = [];
+    for (const t of this.tracked) {
+      if (t.isGate || !t.copies.length) continue;
+      const s = this.layout.structures[t.sid];
+      const rule = Array.isArray(rules) ? rules.find((r) => r?.marker === MARKER_REF + s.marker && r.flag) : null;
+      if (rule || this.catalog.entryFor(s)?.open === 'units') out.push({ t, flag: rule?.flag ?? null, hold: 0 });
+    }
+    return out;
+  }
+
+  /** [MD1] Opens / closes the doors of #findOpeners (every MAP_OBJECTS.stateCheckSeconds; step = seconds since the last call) */
+  #syncOpeners(step) {
+    const world = this.world;
+    const scenario = world?.scenario;
+    if (!scenario) return;
+    this.openers ??= this.#findOpeners(scenario);
+    for (let i = 0; i < this.openers.length; i++) {
+      const o = this.openers[i];
+      const t = o.t;
+      if (t.destroyed) continue;
+      let open;
+      if (o.flag) open = Boolean(scenario.flags[o.flag]);
+      else {
+        const at = anyUnitAt(world.mechs, t.rect) || anyUnitAt(world.crews, t.rect) || anyUnitAt(world.vehicles, t.rect);
+        o.hold = at ? MAP_OBJECTS.open.holdSeconds : Math.max(0, o.hold - step);
+        open = o.hold > 0;
+      }
+      if (open !== t.open) this.#setGateOpen(t, open);
+    }
+  }
+
+  /**
+   * [MD1] Countdown light of a charge: blinks faster towards the explosion while the charge is armed; steady when it is not
+   * armed (yet) or building animations are off (animate = false). No allocation.
+   */
+  #stepBlink(b, dt, animate) {
+    const copies = b.t.copies;
+    if (!copies.length || !copies[0].blink) return;
+    const list = animate ? this.world?.scenario?.k10count?.list : null;
+    let lit = true;
+    for (let i = 0; i < (list?.length ?? 0); i++) {
+      const ch = list[i];
+      if (ch.eid !== b.entity.eid) continue;
+      if (ch.state === CHARGE_ARMED) {
+        const B = MAP_OBJECTS.blink;
+        const left = Math.max(0, ch.endTick - this.world.tick) / SIM.tickRate;
+        const period = B.fastSeconds + (B.slowSeconds - B.fastSeconds) * Math.min(1, left / B.rampSeconds);
+        b.phase = (b.phase + dt / period) % 1;
+        lit = b.phase < B.duty;
+      }
+      break;
+    }
+    if (lit === b.lit) return;
+    b.lit = lit;
+    for (let i = 0; i < copies.length; i++) if (copies[i].blink) setLit(copies[i].blink, lit);
   }
 
   #setGateOpen(t, open) {
@@ -373,7 +478,9 @@ export class MapObjectsRenderer {
       case 'swing_up': n.quaternion.multiply(_q2.setFromAxisAngle(AXIS_Z, a.t * QUARTER)); break;
       case 'swing': n.quaternion.multiply(_q2.setFromAxisAngle(AXIS_Y, a.t * QUARTER)); break;
       case 'hinge_y': n.quaternion.multiply(_q2.setFromAxisAngle(AXIS_HINGE_Y, a.t * (a.closeRad || QUARTER))); break;
-      default: n.visible = a.t < 0.5; // fade
+      default: // fade
+        n.visible = a.t < 0.5;
+        if (a.glow) setLit(a.glow, n.visible); // [MD1] threshold line + post edges go dark with the beams
     }
   }
 
@@ -432,12 +539,14 @@ export class MapObjectsRenderer {
     this.anims = [];
     this.tracked = [];
     this.bound = [];
+    this.openers = null;
   }
 
   /** Removes everything from the scene and frees instance buffers, geometries, materials and textures */
   dispose() {
     this.disposed = true;
     this.#clearScene();
+    this.world = null;
     for (const g of this.geometries) g.dispose();
     this.geometries.clear();
     this.materials?.dispose();

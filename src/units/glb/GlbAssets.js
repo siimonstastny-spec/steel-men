@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLB_MODELS, HIGHLIGHT, VEHICLE_GLB } from '../../config.js';
+import { CLEAT_NODE, buildCleats, withoutCleats } from './TrackLoop.js'; // [MD1] moving track cleats
 
 const ROOT = new URL('../../../', import.meta.url);   // project root (works from index.html and from docs/*.html)
 const loader = new GLTFLoader();
@@ -123,6 +124,10 @@ export function disposeGlbAssets() {
     for (const m of mats) { m.map?.dispose(); m.dispose(); }
     for (const m of tpl.glowOff.values()) m.dispose();
     tpl.glowOff.clear();
+    if (tpl.cleats) { // [MD1]
+      tpl.cleats.geometry.dispose();
+      for (const bare of tpl.cleats.hosts) bare?.dispose();
+    }
     templates.delete(file);
   }
 }
@@ -140,6 +145,20 @@ function roleOf(material, anchorName) {
   if (n.includes('_glow_') || material?.userData?.runtimeGlow) return 'glow';
   if (n.includes('_emblem_')) return 'emblem';
   return anchorName.startsWith('track_') ? 'track' : 'paint';
+}
+
+const elementsOf = (g) => (g.index ? g.index.count : g.attributes.position.count);
+
+// [MD1] Cleat data of a tracked vehicle (root extras `tracks` + LOD0 nodes cleats_L / cleats_R), null = none
+function cleatsOf(scene, meshes) {
+  let tracks = null;
+  scene.traverse((o) => { if (o.userData?.tracks) tracks = o.userData.tracks; });
+  if (!tracks) return null;
+  const sources = new Map();
+  for (const m of meshes) if (CLEAT_NODE.test(m.name)) sources.set(m.name, m.geometry);
+  const cleats = buildCleats(tracks, sources);
+  if (!cleats) console.warn('[GlbAssets] track cleats do not match the extras – they stay static', tracks);
+  return cleats;
 }
 
 // attribute names, item sizes and array types (mergeGeometries needs them equal: COLOR_0 may be vec3 or vec4)
@@ -165,7 +184,8 @@ function prepareTemplate(gltf, entry) {
     || GLB_MODELS.structuralGlow.includes(o.name);
   const meshes = [];
   scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
-  const groups = new Map();   // key → { anchor, level, material, role, geos: [] }
+  const cleats = cleatsOf(scene, meshes);   // [MD1]
+  const groups = new Map();   // key → { anchor, level, material, role, geos: [], cleatGeos: [] }
   for (const mesh of meshes) {
     const node = assoc.get(mesh)?.nodes !== undefined ? mesh : mesh.parent;
     const lod = LOD_LEVEL.exec(node.name);
@@ -178,10 +198,10 @@ function prepareTemplate(gltf, entry) {
     const key = `${anchor.uuid}|${level}|${material.uuid}|${attrSignature(geo)}`;
     let g = groups.get(key);
     if (!g) {
-      g = { anchor, level, material, role: roleOf(material, anchor.name), geos: [] };
+      g = { anchor, level, material, role: roleOf(material, anchor.name), geos: [], cleatGeos: [] };
       groups.set(key, g);
     }
-    g.geos.push(geo);
+    (cleats && CLEAT_NODE.test(node.name) ? g.cleatGeos : g.geos).push(geo);
   }
   // mesh nodes become plain nodes (same name, transform, children) – the meshes are re-added merged below
   const replaced = new Map();
@@ -207,10 +227,15 @@ function prepareTemplate(gltf, entry) {
   const materials = { paint: null, glow: null, emblem: null };
   for (const g of groups.values()) {
     const anchor = replaced.get(g.anchor) ?? g.anchor;
+    // [MD1] track cleats are merged last: the same mesh can be drawn without them (TrackLoop.withoutCleats)
+    const bodyParts = g.geos.length;
+    const bodyElements = g.cleatGeos.length ? g.geos.reduce((n, geo) => n + elementsOf(geo), 0) : 0;
+    g.geos.push(...g.cleatGeos);
     const joined = g.geos.length === 1 ? g.geos[0] : mergeGeometries(g.geos, false);
     if (joined && g.geos.length > 1) for (const geo of g.geos) geo.dispose();
     // attributes that do not merge (different array types): the parts stay separate meshes of the same anchor
-    for (const merged of joined ? [joined] : g.geos) {
+    const parts = joined ? [joined] : g.geos;
+    for (const merged of parts) {
       const team = merged.getAttribute('_team');
       if (team) { merged.setAttribute('glbTeam', team); merged.deleteAttribute('_team'); }
       merged.computeBoundingBox();
@@ -218,6 +243,11 @@ function prepareTemplate(gltf, entry) {
       const mesh = new THREE.Mesh(merged, g.material);
       mesh.name = `${anchor.name}__${g.role}${g.level}`;
       mesh.userData = { glbLod: g.level, glbRole: g.role, glbBody: GLB_MODELS.structuralGlow.includes(anchor.name) };
+      if (g.cleatGeos.length && (joined || parts.indexOf(merged) >= bodyParts)) { // [MD1] this mesh holds cleats
+        mesh.userData.glbCleatHost = cleats.hosts.length;
+        cleats.hosts.push(joined && bodyElements > 0 ? withoutCleats(merged, bodyElements) : null);
+        cleats.material = g.material;
+      }
       mesh.castShadow = g.role !== 'glow' && g.level < 2;
       mesh.receiveShadow = g.role !== 'glow';
       if (g.level > 0) mesh.layers.disableAll();   // LOD0 drawn until the instance picks its level
@@ -243,6 +273,7 @@ function prepareTemplate(gltf, entry) {
     clips.set(short, clip);
     clipNodes.set(short, new Set(clip.tracks.map((t) => { const p = THREE.PropertyBinding.parseTrackName(t.name); return `${p.nodeName}.${p.propertyName}`; })));
   }
+  splitClips(entry.model ?? entry.file.replace(/\.glb$/i, ''), clips, clipNodes);   // [MD1]
   let extras = {};
   scene.traverse((o) => { if (o.userData?.clips || o.userData?.stages) extras = o.userData; });
   scene.updateMatrixWorld(true);
@@ -255,6 +286,7 @@ function prepareTemplate(gltf, entry) {
     users: 0,             // live instances (GlbModel); disposeGlbAssets frees only unused templates
     extras,
     wheelRadius,
+    cleats,               // [MD1] moving track cleats (TrackLoop.buildCleats) or null
     materials,
     lodCount,
     fp: entry.fp,
@@ -262,6 +294,24 @@ function prepareTemplate(gltf, entry) {
     dims: { length: entry.fp[1], width: entry.fp[0], height: entry.height, minY: 0 },
     glowOff: new Map(),   // glow material → unpowered copy (made on first use)
   };
+}
+
+// [MD1] VEHICLE_GLB.splitClips: the tracks of some nodes move from one clip to a clip of their own (JetBomberHeavyMars: one
+// fire clip flashes both defence guns, each gun needs its own)
+function splitClips(model, clips, clipNodes) {
+  for (const { clip, to, nodes } of VEHICLE_GLB.splitClips[model] ?? []) {
+    const source = clips.get(clip);
+    if (!source) continue;
+    const moved = (t) => nodes.includes(THREE.PropertyBinding.parseTrackName(t.name).nodeName);
+    const tracks = source.tracks.filter(moved);
+    if (!tracks.length) continue;
+    source.tracks = source.tracks.filter((t) => !moved(t));
+    clips.set(to, new THREE.AnimationClip(to, source.duration, tracks));
+    const keys = [...clipNodes.get(clip)];
+    const inNew = (k) => nodes.includes(k.slice(0, k.lastIndexOf('.')));
+    clipNodes.set(to, new Set(keys.filter(inNew)));
+    clipNodes.set(clip, new Set(keys.filter((k) => !inNew(k))));
+  }
 }
 
 /** Unpowered (dim) copy of a template glow material, shared by every instance of the template */
@@ -311,10 +361,11 @@ const _hex = new THREE.Color();
 
 /**
  * Team-coloured copy of a template paint material (shared by every instance with the same colour; `highlight` = the
- * hover variant with HIGHLIGHT.color emissive). Release with releasePaint.
+ * hover variant with HIGHLIGHT.color emissive). Release with releasePaint. [MD1] `instanced` = a copy of its own for
+ * InstancedMeshes: one material on plain and instanced meshes alike would switch its shader program twice per frame.
  */
-export function acquirePaint(base, color, highlight = false) {
-  const key = `${base.uuid}|${_hex.set(color).getHexString()}|${highlight ? 1 : 0}`;
+export function acquirePaint(base, color, highlight = false, instanced = false) {
+  const key = `${base.uuid}|${_hex.set(color).getHexString()}|${highlight ? 1 : 0}${instanced ? '|i' : ''}`;
   let e = paintCache.get(key);
   if (!e) {
     const material = attachTeamShader(base.clone(), color);

@@ -6,9 +6,12 @@
 // [VZ1-W2] new models <Type><Role><Planet>.glb: pickup / drop / unload (salvage cargo, playCargo), takeoff (playTakeoff),
 // charge after a shot (recharge look), paired sockets (muzzle_b: no clip of its own), drawn turret yaw limit, wheels stand
 // still while deployed (VEHICLE_GLB in config.js).
+// [MD1] moving track cleats with the graphics option trackCleats (TrackCleats.js), deploy → scan cross-fade (sensor mast of
+// TruckTargetingMercury), defence guns of JetBomberHeavyMars (aimBarrel, muzzle_tail with a clip of its own).
 import * as THREE from 'three';
 import { GLB_MODELS, VEHICLE_GLB } from '../../config.js';
 import { GlbModel } from './GlbModel.js';
+import { attachCleats, releaseCleats, trackCleatsOn } from './TrackCleats.js'; // [MD1]
 
 const _q = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
@@ -20,6 +23,8 @@ const FIRE_MAIN = ['fire', 'fire_ground', 'fire_air', 'fire_missile'];
 const FIRE_SECOND = ['fire_2', 'fire_aa', 'fire_air', 'fire'];
 const FIRE_MISSILE = ['fire_missile', 'fire'];
 const FIRE_LAUNCH = ['fire', 'fire_missile', 'fire_ground'];   // [VZ1-W2] JetFighterHeavyMars: missiles are in fire_ground
+const FIRE_TAIL = ['fire_tail', 'fire_air'];   // [MD1] tail gun of a bomber (VEHICLE_GLB.splitClips)
+const WHEEL_SIDE = /^(?:wheel|sprocket)_([LR])/;   // [MD1] track side of a wheel node
 const WORK_CLIP = { build: 'construct', repair: 'repair' };
 
 export class GlbUnitModel extends GlbModel {
@@ -45,8 +50,11 @@ export class GlbUnitModel extends GlbModel {
     this.wheels = [];
     for (const [name, radius] of tpl.wheelRadius) {
       const node = this.getBone(name);
-      if (node) this.wheels.push({ node, radius: radius * this.glbScale, rest: node.quaternion.clone(), angle: 0 });   // world radius (#1)
+      if (!node) continue;
+      const side = tpl.cleats?.sideX[WHEEL_SIDE.exec(name)?.[1]] ?? 0;   // [MD1] sideways offset of the wheel's track
+      this.wheels.push({ node, radius: radius * this.glbScale, rest: node.quaternion.clone(), angle: 0, x: side * this.glbScale });   // world radius (#1)
     }
+    this.cleatRig = null;         // [MD1] moving track cleats (TrackCleats.js) while the graphics option draws them
     const tile = tpl.materials.paint?.userData?.detailTile;   // material extras: GLB units per detail tile
     this.trackUvPerUnit = 1 / ((tile > 0 ? tile : GLB_MODELS.defaultDetailTile) * this.glbScale);   // per world unit (#1)
     this.fireClips = new Map();   // socket name → clip name ('' = none), filled on first shot
@@ -57,6 +65,9 @@ export class GlbUnitModel extends GlbModel {
     this.sequenceTime = 0;
     this.workClip = null;         // construct / repair loop playing now (exclusive, #2)
     this.deployAction = null;
+    this.hovers = this.hasClip('hover');   // [MD1] a hovering vehicle keeps floating while its mast is deployed
+    this.scanMix = 0;             // [MD1] 0 = deploy clip … 1 = scan loop (cross-fade once fully deployed)
+    this.barrelRestPitch = (VEHICLE_GLB.barrelRestPitch[tpl.model] ?? 0) * DEG;   // [MD1] see aimBarrel
     const limit = opts.yawLimit;   // [VZ1-W3] drawn yaw limit (°) = the simulation's stats turret.yawLimit (opts in degrees → this.yawLimit in rad) or null
     this.yawLimit = limit > 0 ? limit * DEG : null;
     this.playLoop(this.#baseLoop());
@@ -81,6 +92,9 @@ export class GlbUnitModel extends GlbModel {
     if (this.barrelBone) this.barrelBone.quaternion.copy(this.barrelRest).multiply(_q.setFromAxisAngle(_xAxis, -this.barrelPitch));
   }
 
+  /** [MD1] Barrel at an absolute elevation (rad): the GLB may model it raised (VEHICLE_GLB.barrelRestPitch), same limits */
+  aimBarrel(pitch) { this.setBarrelPitch(pitch - this.barrelRestPitch); }
+
   setTurretYaw(yaw) {
     this.turretYaw = yaw;
     if (this.turretBone) this.turretBone.rotation.y = this.#drawnYaw();
@@ -92,7 +106,7 @@ export class GlbUnitModel extends GlbModel {
     let clip = this.fireClips.get(socket);
     if (clip === undefined) {
       const list = VEHICLE_GLB.pairedSockets.includes(socket) ? null   // [VZ1-W2] shot already in the pair's fire clip
-        : socket === 'muzzle_2' ? FIRE_SECOND : socket.startsWith('launch_2_') ? FIRE_MISSILE
+        : socket === 'muzzle_tail' ? FIRE_TAIL : socket === 'muzzle_2' ? FIRE_SECOND : socket.startsWith('launch_2_') ? FIRE_MISSILE
           : socket.startsWith('launch') ? FIRE_LAUNCH : socket.startsWith('bomb') ? null : FIRE_MAIN;
       clip = list?.find((n) => this.hasClip(n)) ?? '';
       this.fireClips.set(socket, clip);
@@ -140,7 +154,7 @@ export class GlbUnitModel extends GlbModel {
   /** Short shake when hit (ProcDriver calls it when the HP drop) */
   hit() { this.playOnce('hit'); }
 
-  /** Artillery / targeting mast: the deploy clip scrubbed by v 0..1, scan loop once fully deployed */
+  /** Artillery / targeting mast: the deploy clip scrubbed by v 0..1 (backwards = undeploy), scan loop once fully deployed */
   setDeployed(v) {
     const d = clamp01(v);
     if (d === this.deployed) return;
@@ -152,6 +166,7 @@ export class GlbUnitModel extends GlbModel {
         a.reset();
         a.setLoop(THREE.LoopOnce, 1);
         a.clampWhenFinished = true;
+        a.setEffectiveWeight(1);
         a.play();
         a.paused = true;
         this.deployAction = a;
@@ -160,9 +175,29 @@ export class GlbUnitModel extends GlbModel {
     } else if (this.deployAction) {
       a.stop();
       this.deployAction = null;
+      this.stopClip('scan');
+      this.scanMix = 0;
     }
-    if (d >= 1 && this.hasClip('scan')) this.action('scan').reset().setLoop(THREE.LoopRepeat, Infinity).play();
-    else if (d < 1) this.stopClip('scan');
+  }
+
+  // [MD1] Cross-fade deploy ↔ scan (weights always add up to 1: both drive mast and spinner, the mixer would average them).
+  // The scan starts where the deploy clip leaves the spinner (VEHICLE_GLB.scan.startTime).
+  #blendScan(dt) {
+    const deploy = this.deployAction;
+    const goal = this.deployed >= 1 ? 1 : 0;
+    if (!deploy || this.scanMix === goal) return;
+    const scan = this.action('scan');
+    if (!scan) return;
+    if (this.scanMix === 0) {
+      scan.reset().setLoop(THREE.LoopRepeat, Infinity);
+      scan.time = VEHICLE_GLB.scan.startTime;
+      scan.play();
+    }
+    const step = dt / VEHICLE_GLB.scan.fade;
+    this.scanMix = goal ? Math.min(1, this.scanMix + step) : Math.max(0, this.scanMix - step);
+    scan.weight = this.scanMix;
+    deploy.weight = 1 - this.scanMix;
+    if (this.scanMix === 0) scan.stop();
   }
 
   /** Builder / driller tool: construct / repair loops, drill_start → drill → drill_end */
@@ -194,8 +229,9 @@ export class GlbUnitModel extends GlbModel {
   /** Cloak with the cloak_in / cloak_out clips (glow shimmer) on top of the fade of GlbModel */
   setCloaked(v) {
     const was = this.cloak;
+    if (v > 0) releaseCleats(this);   // [MD1] the cloaked copy of the paint covers the whole model
     super.setCloaked(v);
-    if (was === 0 && this.cloak > 0) this.playOnce('cloak_in', true);
+    if (was === 0&& this.cloak > 0) this.playOnce('cloak_in', true);
     else if (was > 0 && this.cloak === 0) { this.stopClip('cloak_in'); this.playOnce('cloak_out'); }
   }
 
@@ -203,20 +239,26 @@ export class GlbUnitModel extends GlbModel {
   tick(dt) {
     if (this.disposed) return;
     this.updateLod();
+    if (this.tpl.cleats) {   // [MD1] follows the live graphics option
+      const want = this.cloak === 0 && trackCleatsOn();
+      if (want !== (this.cleatRig !== null)) { if (want) attachCleats(this); else releaseCleats(this); }
+    }
     // [VZ1-W2] CombatVehicle writes the aim onto the turret bone; a model with a yaw limit draws it clamped
     if (this.yawLimit !== null && this.turretBone) this.turretBone.rotation.y = this.#drawnYaw();
     const dist = this.speed * dt;
     // [VZ1-W2] wheels / tracks stand still while (un)deployed: TankArtilleryMars rests on its folded wheels
-    if (dist !== 0 && this.deployed === 0) {
+    const turned = this.cleatRig !== null ? this.turn * dt : 0;   // [MD1] with moving cleats the wheels run at the speed of their track
+    if ((dist !== 0 || turned !== 0) && this.deployed === 0) {
       for (let i = 0; i < this.wheels.length; i++) {
         const w = this.wheels[i];
-        w.angle += dist / w.radius;
+        w.angle += (dist - turned * w.x) / w.radius;
         w.node.quaternion.copy(w.rest).multiply(_q.setFromAxisAngle(_xAxis, w.angle));
       }
       const dv = GLB_MODELS.trackUvSign * dist * this.trackUvPerUnit;
       for (let i = 0; i < this.trackMaterials.length; i++) { const map = this.trackMaterials[i].map; if (map) map.offset.y += dv; }
     }
-    if (!this.deployAction) this.playLoop(this.#baseLoop());
+    if (!this.deployAction || this.hovers) this.playLoop(this.#baseLoop());
+    this.#blendScan(dt);
     this.#runSequence(dt);
     this.advance(dt);
   }
@@ -245,11 +287,17 @@ export class GlbUnitModel extends GlbModel {
   /** Mixer step of a wreck (no LOD / motion logic) */
   tickWreck(dt) { if (!this.disposed) this.mixer.update(dt); }
 
+  /** [MD1] Takes the moving cleats along (last vehicle of a type frees its InstancedMesh) */
+  dispose() {
+    releaseCleats(this);
+    super.dispose();
+  }
+
   // ---------- internal ----------
 
-  /** (#2) exclusive while deployed, drilling, a construct / repair loop or a timed one-shot (bomb bay, drill_end) plays */
+  /** (#2) exclusive while deployed ([MD1] not when hovering), drilling, a construct / repair loop or a timed one-shot (bomb bay, drill_end) plays */
   isExclusive() {
-    return super.isExclusive() || this.deployAction !== null || this.drilling || this.workClip !== null;
+    return super.isExclusive() || (this.deployAction !== null && !this.hovers) || this.drilling || this.workClip !== null;
   }
 
   /** (#4) code aim composed onto clips that animate turret / barrel */
@@ -263,10 +311,12 @@ export class GlbUnitModel extends GlbModel {
   }
 
   #resetForWreck() {
+    releaseCleats(this);   // [MD1] a wreck has its static cleats
     this.mixer.stopAllAction();
     this.loop = null;
     this.sequenceCount = 0;
     this.deployAction = null;
+    this.scanMix = 0;
     this.workClip = null;
     this.drilling = false;
     this.exclusiveUntil = 0;

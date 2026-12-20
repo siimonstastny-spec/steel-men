@@ -40,6 +40,7 @@ function hpOf(u) {
 const F_FLIGHT = 1, F_CLOAKED = 2, F_VISIBLE = 4, F_DETECTED = 8, F_REPAIRING = 16;
 const isCrewUnit = (u) => !u.isMech && !u.isVehicle && !u.isStructure;
 const strikePos = { x: 0, z: 0 }; // reused position of a superweapon strike
+const swPlay = { position: null, delay: 0 }; // [SW1-W2] reused play() options of the superweapon sounds
 
 export class GameSounds {
   /**
@@ -69,6 +70,12 @@ export class GameSounds {
     this.primed = false;          // the first poll only records the baseline
     this.unlisten = production?.addCompleteListener?.((item) => this.#onComplete(item)) ?? null;
     this.unlistenSw = world?.superweapons?.on?.('warning', (e) => this.#onStrike(e)) ?? null; // [Z4]
+    // [SW1-W2] warhead sounds: launch (from the building), descent (falling), impact (explosion, heard far away)
+    this.unlistenSwFx = [
+      this.#listenSw('launch', (e) => this.#onSwLaunch(e)),
+      this.#listenSw('descent', (e) => this.#onSwDescent(e)),
+      this.#listenSw('impact', (e) => this.#onSwImpact(e)),
+    ];
     this.objectiveStates = new Map(); // [Z4] campaign objective id -> last announced state
     this.scenario = world?.scenario ?? null;
     this.onObjective = (e) => this.#onObjective(e);
@@ -100,6 +107,49 @@ export class GameSounds {
     at.position = strikePos;
     announce(areAllies(team, s.team) ? 'superweaponLaunchOwn' : 'superweaponLaunchEnemy', at);
     at.position = null;
+  }
+
+  /** [SW1-W2] subscribes to a superweapon event; an event the simulation does not have (yet) is skipped. Returns the unsubscribe or null */
+  #listenSw(type, fn) {
+    try { return this.world?.superweapons?.on?.(type, fn) ?? null; } catch { return null; }
+  }
+
+  /** [SW1-W2] A live event: not the first poll, not a replay / hidden-tab catch-up (many ticks since the last poll), not a spectator */
+  #swLive() {
+    const world = this.world;
+    const team = localTeam();
+    if (!world || !this.primed || team == null || team < 0) return false;
+    return (world.tick ?? 0) - this.lastTick <= SOUND_HOOKS.superweapon.liveTickGap;
+  }
+
+  /** [SW1-W2] play() of a superweapon sound event at a point (delay in s) */
+  #swSound(event, position, delay) {
+    swPlay.position = position;
+    swPlay.delay = delay;
+    play(event, swPlay);
+    swPlay.position = null;
+  }
+
+  /** [SW1-W2] launch: silent for a building the local player does not see (like #visible) */
+  #onSwLaunch(e) {
+    if (!e?.from || !this.#swLive()) return;
+    const team = localTeam();
+    const seen = areAllies(team, e.team) || (this.world.fog?.isPointVisible?.(e.from.x, e.from.z) ?? true);
+    if (seen) this.#swSound(SOUND_HOOKS.superweapon.launch, e.from, 0);
+  }
+
+  /** [SW1-W2] the warhead appears above the target and falls */
+  #onSwDescent(e) {
+    if (!e?.at || !this.#swLive()) return;
+    this.#swSound(SOUND_HOOKS.superweapon.descent, e.at, 0);
+  }
+
+  /** [SW1-W2] explosion: the events are global (no distance falloff, no fog), only the pan follows the point */
+  #onSwImpact(e) {
+    if (!e?.at || !this.#swLive()) return;
+    const table = SOUND_HOOKS.superweapon.impact;
+    const list = table[e.kind] ?? table.default;
+    for (let i = 0; i < list.length; i++) this.#swSound(list[i][0], e.at, list[i][1]);
   }
 
   /** [Z4] seen by the local player (own units always) */
@@ -295,6 +345,8 @@ export class GameSounds {
     this.unlisten = null;
     this.unlistenSw?.();
     this.unlistenSw = null;
+    for (const off of this.unlistenSwFx) off?.();   // [SW1-W2]
+    this.unlistenSwFx.length = 0;
     this.scenario?.off?.('objective', this.onObjective);
     this.scenario = null;
     this.objectiveStates.clear();

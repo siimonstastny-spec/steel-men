@@ -170,11 +170,11 @@
     { "key": "r", "index": 9, "id": "r9", "type": "structure", "substrate": "B", "rect": [48, 120, 55, 123], "col": 52, "row": 122, "cells": 32, "label": "server – řady serverů a chladičů v sálech a serverových komorách (kryt)", "kind": "server" },
     { "key": "s", "index": 1, "id": "s1", "type": "zone", "substrate": ".", "rect": [48, 52, 83, 63], "col": 66, "row": 58, "cells": 432, "label": "(K9) Plocha stahování dat v serverovně mezi skříněmi t (s1 sever, s2 jih; řádek startu 2 volný) – stahuje se, jen dokud tu komando stojí a žádný strážný" },
     { "key": "s", "index": 2, "id": "s2", "type": "zone", "substrate": ".", "rect": [48, 68, 83, 79], "col": 66, "row": 74, "cells": 432, "label": "(K9) Plocha stahování dat v serverovně mezi skříněmi t (s1 sever, s2 jih; řádek startu 2 volný) – stahuje se, jen dokud tu komando stojí a žádný strážný" },
-    { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "B", "rect": [52, 48, 59, 51], "col": 56, "row": 50, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní X s); pak je Protektor odpálí" },
-    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "B", "rect": [72, 48, 79, 51], "col": 76, "row": 50, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní X s); pak je Protektor odpálí" },
-    { "key": "t", "index": 3, "id": "t3", "type": "objective", "substrate": "B", "rect": [52, 80, 59, 83], "col": 56, "row": 82, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní X s); pak je Protektor odpálí" },
-    { "key": "t", "index": 4, "id": "t4", "type": "objective", "substrate": "B", "rect": [72, 80, 79, 83], "col": 76, "row": 82, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní X s); pak je Protektor odpálí" },
-    { "key": "v", "index": 1, "id": "v1", "type": "objective", "substrate": ".", "rect": [104, 120, 115, 123], "col": 110, "row": 122, "cells": 48, "label": "Únikový výtah v jižním sále – po výbuchu útěk na časovač (všechna komanda)" },
+    { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "B", "rect": [52, 48, 59, 51], "col": 56, "row": 50, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní Země s); pak je Protektor odpálí" },
+    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "B", "rect": [72, 48, 79, 51], "col": 76, "row": 50, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní Země s); pak je Protektor odpálí" },
+    { "key": "t", "index": 3, "id": "t3", "type": "objective", "substrate": "B", "rect": [52, 80, 59, 83], "col": 56, "row": 82, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní Země s); pak je Protektor odpálí" },
+    { "key": "t", "index": 4, "id": "t4", "type": "objective", "substrate": "B", "rect": [72, 80, 79, 83], "col": 76, "row": 82, "cells": 32, "label": "Serverové skříně archivu – stáhnout data (komando stojí u skříní Země s); pak je Protektor odpálí" },
+    { "key": "v", "index": 1, "id": "v1", "type": "objective", "substrate": ".", "rect": [104, 120, 115, 123], "col": 110, "row": 122, "cells": 48, "label": "[object] Únikový výtah v jižním sále – po výbuchu útěk na časovač (všechna komanda)" },
     { "key": "z", "index": 1, "id": "z1", "type": "zone", "substrate": ".", "rect": [60, 24, 67, 43], "col": 64, "row": 34, "cells": 160, "label": "Požár po výbuchu archivu – paprsky k dveřím (z1 sever, z2 západ, z3 východ) zachvátí oheň; ze serverovny vede ven jen jižní paprsek" },
     { "key": "z", "index": 2, "id": "z2", "type": "zone", "substrate": ".", "rect": [24, 60, 43, 67], "col": 34, "row": 64, "cells": 160, "label": "Požár po výbuchu archivu – paprsky k dveřím (z1 sever, z2 západ, z3 východ) zachvátí oheň; ze serverovny vede ven jen jižní paprsek" },
     { "key": "z", "index": 3, "id": "z3", "type": "zone", "substrate": ".", "rect": [88, 60, 103, 67], "col": 96, "row": 64, "cells": 128, "label": "Požár po výbuchu archivu – paprsky k dveřím (z1 sever, z2 západ, z3 východ) zachvátí oheň; ze serverovny vede ven jen jižní paprsek" }
@@ -203,7 +203,8 @@
       { "id": 20, "role": "bunker", "kind": null, "culture": "earth", "rects": [[84, 68, 87, 87], [68, 84, 83, 87]], "dir": 0, "state": "intact", "marker": null, "seed": 2490044246 },
       { "id": 21, "role": "object", "kind": "terminal", "culture": "", "rects": [[84, 32, 87, 35]], "dir": 0, "state": "intact", "marker": "m1", "seed": 2506821865 },
       { "id": 22, "role": "object", "kind": "terminal", "culture": "", "rects": [[28, 44, 31, 47]], "dir": 0, "state": "intact", "marker": "m2", "seed": 2456489008 },
-      { "id": 23, "role": "object", "kind": "terminal", "culture": "", "rects": [[104, 80, 107, 83]], "dir": 0, "state": "intact", "marker": "m3", "seed": 2473266627 }
+      { "id": 23, "role": "object", "kind": "terminal", "culture": "", "rects": [[104, 80, 107, 83]], "dir": 0, "state": "intact", "marker": "m3", "seed": 2473266627 },
+      { "id": 24, "role": "object", "kind": "elevator", "culture": "", "rects": [[104, 120, 115, 123]], "dir": 0, "state": "intact", "marker": "v1", "seed": 2557154722 }
     ] },
   "blueprint": "docs/maps/blueprints/C_Z06.txt",
   "rows": [

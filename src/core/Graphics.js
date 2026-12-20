@@ -30,6 +30,7 @@ const render = {
   dynamicResolution: GRAPHICS.presets.full.dynamicResolution,
   antialias: GRAPHICS.presets.full.antialias,
   effectDensity: GRAPHICS.presets.full.effectDensity,
+  trackCleats: GRAPHICS.presets.full.trackCleats,   // [MD1] moving track cleats (src/units/glb/TrackCleats.js)
   shadows: GRAPHICS.presets.full.shadows,
   shadowMapSize: GRAPHICS.presets.full.shadowMapSize,
   shadowType: GRAPHICS.presets.full.shadowType,
@@ -41,7 +42,7 @@ const render = {
 };
 // option keys mirrored into `render`; a change of any of them notifies onGraphicsChange (building keys have their own listener)
 const RENDER_KEYS = ['pixelRatioCap', 'pixelRatioScale', 'maxRenderResolution', 'fpsCap', 'dynamicResolution', 'antialias',
-  'effectDensity', 'shadows', 'shadowMapSize', 'shadowType'];
+  'effectDensity', 'trackCleats', 'shadows', 'shadowMapSize', 'shadowType'];
 const renderListeners = new Set();
 // antialias of the first renderer created through rendererOptions (the main renderer at page load): the option value and
 // whether the size rule switched it off. null until then. Read by the Settings screen (hint "applies after reload").
@@ -108,7 +109,7 @@ function ensureRender() {
 
 /**
  * Render options in effect: { pixelRatioCap, pixelRatioScale, maxRenderResolution, fpsCap (0 = Unlimited), dynamicResolution,
- * antialias, effectDensity, shadows, shadowMapSize, shadowType, frameIntervalMs, resolutionScale, effectScale }. One live
+ * antialias, effectDensity, trackCleats, shadows, shadowMapSize, shadowType, frameIntervalMs, resolutionScale, effectScale }. One live
  * object (updated in place), read-only for callers.
  */
 export function getRenderSettings() {
@@ -155,7 +156,7 @@ function regulate(ms) {
 }
 
 /**
- * Calls fn(renderSettings) whenever a render option changes (resolution, FPS cap, antialias, effect density, shadows);
+ * Calls fn(renderSettings) whenever a render option changes (resolution, FPS cap, antialias, effect density, track cleats, shadows);
  * returns unsubscribe. Not for the building options (onBuildingQualityChange). Call the unsubscribe in dispose().
  */
 export function onGraphicsChange(fn) {

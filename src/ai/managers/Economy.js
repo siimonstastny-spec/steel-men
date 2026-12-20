@@ -6,6 +6,7 @@ import { getStats, unitStats } from '../../data/Stats.js';
 import { PRIORITY, dist, isIdle, posOf, nearest, affordsAbove, add } from '../util.js';
 import { fullPopulation, resolveStructure, resolveVehicle, vehicleMatches, structureMatches, buildableStructures, producibleVehicles, merge, STRUCTURE_ROLES, productionLines } from '../AiData.js';
 import { checkRules } from '../../game/commands/buildCommands.js';
+import { SW_STATE } from '../../game/Superweapons.js';
 import { plannedPower, powerGap } from '../power.js';
 import { techOf } from './Tech.js';
 
@@ -61,10 +62,15 @@ export class EconomyManager {
     const rate = eco.workRate(team);
     this.plan ??= {};
     const plan = plannedPower(ai, this.plan);
-    // production drain is scaled by the work rate while low, towers always draw their full use
-    const tower = Math.min(plan.towerUse, flow.drain);
+    // [SW1] charging superweapon: stats energyUse does not list it (plannedPower), so its draw is planned here
+    const charger = ai.world.superweapons?.buildingOf?.(team) ?? null;
+    const chargeUse = charger?.stats.superweapon.chargeEnergyPerSecond ?? 0;
+    const chargeNow = chargeUse > 0 && charger.superweapon?.state === SW_STATE.charging && charger.complete ? chargeUse : 0;
+    // production drain is scaled by the work rate while low, towers (and the charge) always draw their full use
+    const tower = Math.min(plan.towerUse + chargeNow, flow.drain);
     const demandNow = tower + (rate > 0 ? (flow.drain - tower) / rate : flow.drain - tower);
     const k = Math.min(1, dt / (cfg.averageSeconds ?? 1));
+    this.avgCharge = (this.avgCharge ?? 0) + (chargeNow - (this.avgCharge ?? 0)) * k;
     this.avgDemand = this.avgDemand === undefined ? demandNow : this.avgDemand + (demandNow - this.avgDemand) * k;
     this.avgIncome = this.avgIncome === undefined ? flow.income : this.avgIncome + (flow.income - this.avgIncome) * k;
     const low = eco.isLowEnergy(team);
@@ -74,7 +80,9 @@ export class EconomyManager {
 
     if (!plan.plantId || plan.plantIncome <= 0 || eco.infiniteResources) return;
     const request = (ai.bb.powerRequest?.until ?? -Infinity) > now ? ai.bb.powerRequest.use : 0;
-    const gap = powerGap(plan, request, cfg.coverage ?? 1, this.avgDemand);
+    // [SW1] the charge counts fully all the time (a stalled one draws nothing and would never get its plants); its
+    // measured part is taken out of the demand, so it is not counted twice
+    const gap = powerGap(plan, request + chargeUse, cfg.coverage ?? 1, Math.max(0, this.avgDemand - this.avgCharge));
     let count = plan.plants + Math.max(0, Math.ceil(gap / plan.plantIncome));
     const cap = eco.energyShareBase(team); // [W5b] finite also with an unlimited energy cap
     const unlimited = !Number.isFinite(eco.energyCapOf(team));
@@ -135,7 +143,8 @@ export class EconomyManager {
   }
 
   /**
-   * Deposits the team may mine now, nearest first: { deposit, free, assigned, superNode, d, safe }.
+   * Deposits the team may mine now, nearest first: { deposit, free, assigned, superNode, d, safe, closed }
+   * (closed = its trucks leave it too; a deposit only beside a strike circle / radiation zone keeps them).
    * [A10-base] expansion (AI_BASE.expansion / buildOrders.json economy.<name>.expansion): a deposit farther than
    * safeRadius from the HQ is `safe` only while no known armed enemy unit or building is within threatRadius of it and no
    * own truck was lost there within lossAvoidSeconds; farther than maxDistance it is never mined. New trucks go to safe
@@ -153,6 +162,7 @@ export class EconomyManager {
     const allies = p.own.allyStructures;
     const exp = this.expansionCfg ?? AI_BASE.expansion;
     const expand = !ai.campaign || exp.inCampaign;
+    const tech = techOf(ai);
     // [A10-base r2] trucks per deposit in one pass (recycled map) instead of a filter per deposit
     const perDeposit = this.perDeposit ??= new Map();
     perDeposit.clear();
@@ -182,10 +192,16 @@ export class EconomyManager {
           && !enemyArmy.some((m) => dist(m, d) < r)
           && !enemyBuildings.some((m) => m.armed && dist(m, d) < r);
       }
+      // [SW1] in / beside a strike circle or radiation zone: no new trucks; `closed` = the deposit itself lies inside
+      let closed = !safe;
+      if (tech.siteInDanger(d.x, d.z, d.radius)) {
+        closed ||= tech.dangerAt(d.x, d.z, d.radius);
+        safe = false;
+      }
       const assigned = perDeposit.get(d) ?? 0;
       let free = Math.max(0, (Number.isFinite(d.maxHarvesters) ? d.maxHarvesters : Infinity) - assigned);
       if (d.superNode) free = Math.min(free, Math.max(0, ai.diff.superNodeHarvesters - assigned));
-      out.push({ deposit: d, free, assigned, superNode: d.superNode, d: away, safe });
+      out.push({ deposit: d, free, assigned, superNode: d.superNode, d: away, safe, closed });
     }
     return out.sort((a, b) => a.d - b.d);
   }
@@ -227,7 +243,7 @@ export class EconomyManager {
       if (ai.bb.fleeing?.has(v.eid)) continue; // [AID1] attacked truck driving home (Garrison harvesterGuard.flee)
       const current = this.#target(v);
       // [A10-base] a truck on a deposit that became unsafe (threat / truck lost there) moves to a free safe one
-      const unsafe = current && !current.depleted && deposits.some((e) => e.deposit === current && !e.safe);
+      const unsafe = current && !current.depleted && deposits.some((e) => e.deposit === current && e.closed);
       if (current && !current.depleted && !unsafe) continue;
       if (!isIdle(v) && !current) continue; // driving somewhere on another order
       const slot = deposits.find((e) => e.free > 0 && e.safe);

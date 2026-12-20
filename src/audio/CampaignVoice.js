@@ -16,7 +16,7 @@ import { installDevNotice } from '../ui/DevNotice.js';
 const MS_PER_SEC = 1000;
 const indexCache = new Map();   // campaignId -> Promise<object|null>
 let voicesPromise = null;       // Promise<object|null>
-const baseCache = new Map();    // radio filter -> event base object (built once)
+const baseCache = new Map();    // radio filter + gain -> event base object (built once)
 
 const campaignsBase = () => SCENARIO?.campaignsUrl ?? './data/campaign/';
 const missionDir = (campaignId, missionId) => `${DUB.root}${campaignId}/${missionId}/`;
@@ -45,14 +45,18 @@ function fetchVoices() {
   return voicesPromise;
 }
 
-/** Event base of a voices.json filter: 'clean' = no radio, 'radio' (and unknown names) = the default radio preset */
-function eventBase(filter) {
+/**
+ * Event base of a voices.json speaker: filter 'clean' = no radio, 'radio' (and unknown names) = the default radio preset;
+ * gain = the speaker's volume over DUB.event.gain [Z7]
+ */
+function eventBase(filter, gain = 1) {
   const key = filter ?? DUB.filterRadio;
-  let base = baseCache.get(key);
+  const cacheKey = `${key}|${gain}`;
+  let base = baseCache.get(cacheKey);
   if (!base) {
     const named = key !== DUB.filterRadio && key !== DUB.filterClean && AUDIO.radioPresets[key] ? key : true;
-    base = { ...DUB.event, radio: key === DUB.filterClean ? false : named };
-    baseCache.set(key, base);
+    base = { ...DUB.event, radio: key === DUB.filterClean ? false : named, gain: DUB.event.gain * gain };
+    baseCache.set(cacheKey, base);
   }
   return base;
 }
@@ -194,7 +198,7 @@ export class CampaignVoice {
     if (!m?.entry || !voice) return 0;
     const file = briefingFile(m.campaignId, m.missionId, voice);
     if (!(m.entry[DUB.briefingKey]?.[voice] > 0)) { reportMissingSound(file, 'not in the dub index'); return 0; }
-    return this.#play(file, eventBase(m.voices.narrator?.filter ?? DUB.filterClean), tk);
+    return this.#play(file, eventBase(m.voices.narrator?.filter ?? DUB.filterClean, m.voices.narrator?.gain), tk);
   }
 
   /** @returns {Promise<number>} seconds the line plays, 0 = nothing (not dubbed, missing, audio locked, stopped meanwhile) */
@@ -203,7 +207,8 @@ export class CampaignVoice {
     if (!m?.entry) return 0; // mission without dubbing: silent, no notice
     const file = lineFile(m.campaignId, m.missionId, id);
     if (!(m.entry[id] > 0)) { reportMissingSound(file, 'not in the dub index'); return 0; }
-    return this.#play(file, eventBase(m.voices.characters?.[speaker]?.filter), tk);
+    const cast = m.voices.characters?.[speaker];
+    return this.#play(file, eventBase(cast?.filter, cast?.gain), tk);
   }
 
   /** Waits until this file is decoded (already cached = immediately), then plays it unless stopped meanwhile */

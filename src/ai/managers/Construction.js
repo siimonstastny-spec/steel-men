@@ -15,7 +15,7 @@ import { planWallLine, wallCommandOf, checkWallCommand } from '../../game/Walls.
 import { PRIORITY, dist, posOf, rotate, add, isIdle, nearest, quarterYaw, yawOf, sumCost, affordsAbove, boxHitsShape, alive } from '../util.js';
 import { resolveStructure, structureMatches, buildableStructures, STRUCTURE_ROLES } from '../AiData.js';
 import { plannedPower, powerGap } from '../power.js';
-import { TECH_BACK_ROLES } from './Tech.js';
+import { TECH_BACK_ROLES, techOf } from './Tech.js';
 
 let segmentIds = null;
 /**
@@ -219,12 +219,14 @@ export class ConstructionManager {
   #helpOrphans(now) {
     const chainBusy = this.own.builders.some((b) => b.order?.type === 'build' && isWallPiece(b.order.structure ?? {}));
     const alone = Boolean(getStats().races?.[this.ai.race]?.construction?.continuesWithoutBuilder);
+    const tech = techOf(this.ai);
     for (const s of this.own.building) {
       const goesOn = alone && s.progress > 0; // started buildings of this race finish without a builder
       if (goesOn || s.builders?.size > 0 || this.#targeted(s) || (isWallPiece(s) && chainBusy)) { this.noBuilderSince.delete(s.eid); continue; }
       const since = this.noBuilderSince.get(s.eid) ?? now;
       this.noBuilderSince.set(s.eid, since);
       if (now - since < AI.orphanSeconds) continue;
+      if (tech.structureInDanger(s)) continue; // [SW1] strike circle / radiation: work goes on once it is over
       const b = this.idleBuilders(posOf(s))[0];
       if (!b) return;
       this.#reserveBuilder(b, now);
@@ -412,7 +414,9 @@ export class ConstructionManager {
       return;
     }
     // D3: a consumer the energy plan does not cover – a power plant goes first (Economy also raises its target)
-    if (!keepReserve && (stats.energyUse ?? 0) > 0 && !this.powerCovers(stats.energyUse, now)) {
+    // ([SW1] a superweapon draws its charge: without plants for it the charge would stand still)
+    const powerUse = (stats.energyUse ?? 0) + (stats.superweapon?.chargeEnergyPerSecond ?? 0);
+    if (!keepReserve && powerUse > 0 && !this.powerCovers(powerUse, now)) {
       const plant = this.#plantInstead(now);
       if (plant) { id = plant; near = null; stats = unitStats('structures', id, race, team); }
     }
@@ -435,6 +439,10 @@ export class ConstructionManager {
     }
     if (this.#spotBlocked(id, now)) { if (!keepReserve) this.#wait(id, econ, 'no spot', now); return; } // a requirement swapped in above may be waiting for room
     if (!keepReserve) this.waiting = null;
+    // [SW1] a strike falls on the place: wait (15 s) instead of a failed search
+    const tech = techOf(ai);
+    const centre = near ?? anchor;
+    if (centre && tech.strikeAt(centre.x, centre.z)) { if (!keepReserve) this.#wait(id, econ, 'strike', now); return; }
     // [A1-5 r2] footprint not loaded yet: load it and wait – not a failed search (it widened the search, counted a
     // skip and delayed the retry)
     if (!cachedFootprint(id, race)) {
@@ -459,6 +467,12 @@ export class ConstructionManager {
     // own buildings – the base can grow along its own buildings, also far from the HQ
     if (!spot && !near && search.dense && anchor && a10) spot = this.#fallbackSpot(id, builder, back, gap, search.keepFront, limit);
     if (!spot) {
+      // [SW1] a strike circle / radiation zone closes spots here: says nothing about the room, no failure counted
+      if (tech.danger && centre && tech.dangerNear(centre, near ? AI.placement.defenseSearchRadius : search.maxRadius)) {
+        this.noSpot.set(id, { count: 0, gaveUp: false, ...this.noSpot.get(id), retryAt: now + AI.noSpot.retryBase });
+        if (!keepReserve) this.#wait(id, econ, 'danger', now);
+        return;
+      }
       this.skips.set(id, (this.skips.get(id) ?? 0) + 1);
       this.#spotFailed(id, now);
       if (!keepReserve) this.#wait(id, econ, 'no spot', now);
@@ -677,6 +691,8 @@ export class ConstructionManager {
     const angles = baseAngles(cfg.angles, prefDirs, this.ai.rng);
     // [A1-5 r2] 'any': the dense ring starts at the best base angle (drawn above) – it always started at +x
     const phase = prefDirs ? 0 : (angles[0].k / cfg.angles) * Math.PI * 2;
+    const tech = techOf(this.ai);
+    const { danger } = tech;
     for (let r = minRadius; r <= maxRadius; r += cfg.step) {
       // [A1-5] dense: as many angles as fit the ring at denseSpacing (preferred side first; no rng – 'any' keeps
       // the natural order from `phase`, so a dense search draws no more random numbers than a normal one)
@@ -699,6 +715,7 @@ export class ConstructionManager {
         }
         const box = placementBox(fp, x, z, yaw);
         if (this.ai.campaign && !this.ai.campaign.allowsBox(box)) continue; // [K3a] fortress: only inside its area
+        if (danger && tech.siteInDanger(box.x, box.z, box.halfX, box.halfZ)) continue; // [SW1] strike circle / radiation
         this.searchStats.tests++;
         // v4: the same tests as the placeStructure command (buildCommands.checkPlace) – without the slope (R6) and
         // pre-build square (N8) checks the game refused the spot as 'blocked' again and again (vehicle factory never built)
@@ -750,6 +767,16 @@ export class ConstructionManager {
     if (gate && !d.rebuilding && d.index - 1 >= (gate.after ?? 0)) { // [AID1 r7] a rebuild is not gated
       const army = ai.military?.army.length ?? 0;
       if (army < (gate.minArmy ?? 0)) { this.defenseWhy = `army ${army}<${gate.minArmy}`; return; }
+    }
+    // [SW1] no tower / wall / turret in a strike circle or radiation zone: the job waits (walls: #wall checks the whole line)
+    if (techOf(ai).danger) {
+      const site = job.kind === 'turrets' ? job.points[0] : job.kind === 'wallFix' ? job.posts[0] : job.point ?? job.start;
+      const half = job.kind === 'tower' ? AI.placement.defenseSearchRadius : 0;
+      if (site && techOf(ai).siteInDanger(site.x, site.z, half)) {
+        if (job.kind === 'turrets') job.since = now; // its own time limit starts over
+        this.#defenseWait('danger');
+        return;
+      }
     }
     if (job.kind === 'turrets') { this.#turrets(job, now); return; }
     this.defenseMinOre ??= { ore: plan.minOre ?? 0 };
@@ -1072,6 +1099,8 @@ export class ConstructionManager {
     if (!cmd) { job.state = 'failed'; ai.note(job.edge ? 'edge wall does not fit / edge too far' : 'defence wall does not fit'); return; }
     if (waitForMoney) return; // fits; tried again once affordable
     const plan = job.plan;
+    const tech = techOf(ai);
+    if (tech.danger && plan.posts.some((p) => tech.siteInDanger(p.x, p.z))) { this.#defenseWait('danger'); return; } // [SW1]
     job.state = 'waiting';
     this.#reserveBuilder(builder, now);
     const ticket = newTicket(ai.team, (res) => {

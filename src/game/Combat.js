@@ -1012,11 +1012,14 @@ function scaleDamage(damage, k) {
 
 /**
  * Damage outside a weapon shot (burning, later abilities): hits a random part / the squad, gives XP.
+ * @param {boolean} [wholeBody]  [SW1] the blast hits the whole mech: no random part (no rng draw), the torso takes it and
+ *   spills the rest over all parts (damageMechPart), so an arm cannot swallow it. No effect on units without parts.
+ * `damage` is read at once and never kept (callers may recycle the object).
  * @returns {{ dealt: number, killed: boolean }}
  */
-export function dealDamage(attacker, unit, damage, source) {
+export function dealDamage(attacker, unit, damage, source, wholeBody = false) {
   if (!isTargetable(unit)) return { dealt: 0, killed: false };
-  const r = damageUnit(unit, damage, source, getStats().rules.combat);
+  const r = damageUnit(unit, damage, source, getStats().rules.combat, wholeBody);
   if (scnHooks !== null && attacker) scnHooks.onDamage(attacker, unit, r.dealt, r.killed); // [K3a]
   if (attacker && areEnemies(attacker, unit)) awardXp(attacker, r.dealt, r.killed ? 1 : 0);
   return r;
@@ -1038,8 +1041,8 @@ function impactVfx(s) {
 
 const groundPoint = (world, p) => new THREE.Vector3(p.x, world.heightAt(p.x, p.z), p.z);
 
-/** Applies damage to a mech (random hit location) or a crew squad */
-function damageUnit(unit, damage, source, rules) {
+/** Applies damage to a mech (random hit location; [SW1] wholeBody = the torso) or a crew squad */
+function damageUnit(unit, damage, source, rules, wholeBody = false) {
   const wasAlive = !unit.destroyed;
   // [AB1-W1] personal / area shields take the absorbed types first (never for buildings); fully absorbed = no part
   // picked (no rng draw), nothing dealt
@@ -1051,7 +1054,7 @@ function damageUnit(unit, damage, source, rules) {
     const dealt = unit.takeDamage(damage, source);
     return { dealt, killed: wasAlive && unit.destroyed };
   }
-  const part = pickHitPart(unit, rules.hitLocationWeights);
+  const part = wholeBody ? unit.parts.torso : pickHitPart(unit, rules.hitLocationWeights);
   if (!part) return { dealt: 0, killed: false };
   const dealt = damageMechPart(unit, part, damage, source, rules);
   return { dealt, killed: wasAlive && unit.destroyed };

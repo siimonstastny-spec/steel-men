@@ -7,6 +7,8 @@ import * as THREE from 'three';
 const _inv = new THREE.Matrix4();
 const _box = new THREE.Box3();
 const ANCHOR_BEAM = 'beam'; // node name prefix of a crane's tractor beam (effects later)
+const NODE_OPEN = 'anim_open';           // node name prefix of a moving leaf (door, gate)
+const NODE_COUNTDOWN = 'glow_countdown'; // [MD1] node name prefix of a charge's countdown light (blinks while armed)
 
 /** Root nodes of a glTF scene by name (direct children of gltf.scene) */
 export function rootsOf(gltf) {
@@ -61,7 +63,10 @@ export function buildPrototype(gltf, roots, file, name) {
     const clipName = extras[`anim_${kind}_clip`];
     return clipName ? gltf.animations.find((c) => c.name === clipName) ?? null : null;
   };
-  const openNode = findByPrefix(node, 'anim_open');
+  // [MD1] extras open_node: the moving part has its own name (beams of the laser barrier)
+  const ownOpen = typeof extras.open_node === 'string' ? findByPrefix(node, extras.open_node) : null;
+  const openNode = findByPrefix(node, NODE_OPEN) ?? ownOpen;
+  const blinkNode = findByPrefix(node, NODE_COUNTDOWN);
   const idle = clip('idle');
   // [UPR2c] turning part without a clip in the GLB (extras <node name>: "rotate_z" = about the model's vertical axis): drawn as an own copy
   const rotNode = idle ? null : findByPrefix(node, 'anim_rotate');
@@ -86,11 +91,13 @@ export function buildPrototype(gltf, roots, file, name) {
     openNode: openNode ? openNode.name : null,
     rotateNode,
     openMode: typeof extras.anim_open === 'string' ? extras.anim_open : null,
+    glowOffOpen: Boolean(ownOpen) && extras.anim_open === 'fade', // [MD1] the glow outside the beams goes dark with them
+    blinkNode: blinkNode ? blinkNode.name : null,
     openTravel: travel > 0 ? travel : null, // GLB slide length (leaf hidden when fully open), else MAP_OBJECTS.gateSlide
     openRest: extras.anim_open_rest === 'open', // leaf modelled open (closing = anim_open_close_deg from the rest pose)
     openCloseRad: THREE.MathUtils.degToRad(Number(extras.anim_open_close_deg) || 0),
     anchors,
-    // own animated copy: a looping idle clip, or a gate leaf (opened by the map state)
-    animated: Boolean((idle && extras.anim_idle_loop !== false) || openNode || rotateNode),
+    // own animated copy: a looping idle clip, a gate leaf (opened by the map state), or a blinking countdown light
+    animated: Boolean((idle && extras.anim_idle_loop !== false) || openNode || rotateNode || blinkNode),
   };
 }

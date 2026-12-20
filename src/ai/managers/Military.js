@@ -122,6 +122,7 @@ export class MilitaryManager {
     const p = this.ai.perception;
     bb.rally = add(this.own.anchor, p.frontDir(), AI.rallyDistance);
     if (this.ai.campaign) bb.rally = this.ai.campaign.rally(bb.rally); // [K3a] fortress: inside its area
+    bb.rally = techOf(this.ai).safeRally(bb.rally); // [SW1] not in a strike circle / radiation zone
     techOf(this.ai).evacuate(now); // [A9-F4b] first: units in a strike circle run (bb.evacuating)
     this.#board(now);
     this.#bays(now);
@@ -233,11 +234,14 @@ export class MilitaryManager {
       enRoute.set(bayEid, (enRoute.get(bayEid) ?? 0) + 1);
     }
     const promisedCrews = new Set([...this.promised.values()].map((pr) => pr.crew));
+    const tech = techOf(ai); // [SW1] no crew is called back into a strike circle / radiation zone
+    const evac = ai.bb.evacuating;
     const crews = this.own.freeCrews.filter((c) => (!c.order || c.order.type === 'move')
-      && !promisedCrews.has(c.eid) && !this.joining.has(c.eid));
+      && !promisedCrews.has(c.eid) && !this.joining.has(c.eid) && !evac?.has(c.eid));
     if (!crews.length) return;
     const lookahead = Math.min(1, ai.production?.plans.length ?? 0); // the next robot's crew waits already
     for (const bay of bays) {
+      if (tech.structureInDanger(bay)) continue;
       const items = prod.itemsOf(bay.eid).filter((i) => i.kind === 'mech').length;
       const want = Math.min(BAY_CREW.capacity, items + lookahead);
       let have = MilitaryManager.#queued(bay) + (enRoute.get(bay.eid) ?? 0);
@@ -461,8 +465,11 @@ export class MilitaryManager {
     const sw = this.ai.world.superweapons;
     if (sw?.activeStrikes?.().length && sw.threatAt(point.x, point.z, this.ai.diff.tech?.evacuate?.margin ?? 0)) return;
     const evac = this.ai.bb.evacuating;
+    const tech = techOf(this.ai);
+    // [SW1] posts at home do not call a unit back into the radiation zone it just left (fighting orders are high / urgent)
+    const calm = tech.danger && priority < PRIORITY.high && this.ai.bb.state !== 'defend';
     const send = units.filter((u) => {
-      if (evac?.has(u.eid)) return false;
+      if (evac?.has(u.eid) || (calm && tech.keepsOut(u, point))) return false;
       if (!force && this.artyBusy.has(u.eid)) return false; // artillery shelling from range keeps its own orders
       const last = this.lastOrder.get(u.eid);
       const same = last && last.type === type && Math.hypot(last.x - point.x, last.z - point.z) < SAME_POINT;
@@ -475,8 +482,13 @@ export class MilitaryManager {
 
   #attackUnit(units, target, now, force = false) {
     const evac = this.ai.bb.evacuating; // [A9-F4b]
+    // [SW1] a target inside a strike circle is only attacked by units that reach it from where they stand
+    const at = target.position;
+    const hot = techOf(this.ai).strikeAt(at.x, at.z);
+    const reach = target.radius ?? 0;
     const send = units.filter((u) => {
       if (evac?.has(u.eid)) return false;
+      if (hot && dist(u.position, at) > rangeOf(u) + reach) return false;
       if (!force && this.artyBusy.has(u.eid)) return false;
       const last = this.lastOrder.get(u.eid);
       return !(last?.type === 'attack' && last.target === target.eid) || isIdle(u);
@@ -495,20 +507,34 @@ export class MilitaryManager {
     }
     this.#boardStuck(now);
     const promisedCrews = new Set([...this.promised.values()].map((pr) => pr.crew));
-    const crews = this.own.freeCrews.filter((c) => c.order?.type !== 'board' && !promisedCrews.has(c.eid));
-    const empty = this.own.uncrewedMechs.filter((m) => m.canBoard && !this.promised.has(m.eid) && !this.mechBad?.has(m.eid));
+    // [SW1] crews running from a strike are left alone, nobody is sent to a robot in a strike circle / radiation zone
+    const tech = techOf(this.ai);
+    const evac = this.ai.bb.evacuating;
+    const safe = (u) => !tech.danger || !tech.dangerAt(u.position.x, u.position.z);
+    const crews = this.own.freeCrews.filter((c) => c.order?.type !== 'board' && !promisedCrews.has(c.eid) && !evac?.has(c.eid));
+    const empty = this.own.uncrewedMechs.filter((m) => m.canBoard && !this.promised.has(m.eid) && !this.mechBad?.has(m.eid) && safe(m));
     // [A9-F4b] vehicles left without a crew (neutron bomb) are boarded like empty robots (board command, field `mech`)
-    for (const v of this.own.crewlessVehicles) if (v.canBoard && !this.promised.has(v.eid) && !this.mechBad?.has(v.eid)) empty.push(v);
+    for (const v of this.own.crewlessVehicles) if (v.canBoard && !this.promised.has(v.eid) && !this.mechBad?.has(v.eid) && safe(v)) empty.push(v);
     for (const crew of crews) {
       const reachable = empty.filter((m) => !((this.boardBad.get(`${crew.eid}:${m.eid}`) ?? -Infinity) > now));
       const mech = nearest(reachable, crew.position);
       if (!mech) continue;
       empty.splice(empty.indexOf(mech), 1);
-      this.promised.set(mech.eid, { crew: crew.eid, until: now + AI.boardReserveSeconds });
-      this.joining.delete(crew.eid); // v3: an empty robot beats a bay queue (same key: a waiting joinBay is replaced)
-      this.stats.boardSent = (this.stats.boardSent ?? 0) + 1;
-      this.ai.issue({ type: 'board', units: [crew.eid], mech: mech.eid, queued: false }, { priority: PRIORITY.high, key: `crew:${crew.eid}` });
+      this.sendToBoard(crew, mech, now);
     }
+  }
+
+  /** Sends a crew to a robot / vehicle without one and reserves it for that crew ([SW1] also used by Tech, urgent) */
+  sendToBoard(crew, mech, now, priority = PRIORITY.high) {
+    this.promised.set(mech.eid, { crew: crew.eid, until: now + AI.boardReserveSeconds });
+    this.joining.delete(crew.eid); // v3: an empty robot beats a bay queue (same key: a waiting joinBay is replaced)
+    this.stats.boardSent = (this.stats.boardSent ?? 0) + 1;
+    this.ai.issue({ type: 'board', units: [crew.eid], mech: mech.eid, queued: false }, { priority, key: `crew:${crew.eid}` });
+  }
+
+  /** [SW1] Is this crew + robot pair not avoided now (#boardStuck: the crew or other crews could not reach it)? */
+  mayBoard(crew, mech, now) {
+    return !((this.boardBad?.get(`${crew.eid}:${mech.eid}`) ?? -Infinity) > now) && !this.mechBad?.has(mech.eid);
   }
 
   /**

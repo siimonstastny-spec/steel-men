@@ -8,7 +8,11 @@
 //     the rest (TankStealthVenus: gun in the bow; the GLB view reads it too).
 //   simBody.muzzle / simBody.sockets[launch socket] (Vehicle #applySimBody): where shots leave, see #muzzle.
 //   weapons[].mount – 'turret' (aims with the turret, fireArc measured from the turret) or 'hull' (default:
-//     fires forward within fireArc, the vehicle turns towards its target).
+//     fires forward within fireArc, the vehicle turns towards its target) or [MD1] 'defense' (bomber guns): not in
+//     `weapons` but in `defenseGuns` – orders, engagement range and AI ignore them, every gun picks, aims and fires on its
+//     own. aimNode (model node it turns), aimCenter (° from the nose, 0), yawLimit (° to each side of it, none = all
+//     round), turnSpeed (°/s).
+//   weapons[].launchSocketsAir – [MD1] launch sockets against aircraft (JetFighterEarth: wing guns), else the usual ones.
 // Shown model (GLB or procedural stats.procModel, ProcVehicle.js): the turret is its 'turret' bone, shots leave from model
 //   sockets – weapons[].launchSockets[] (burst shot i uses socket i % n) / launchSocket, else vehicle.procLaunch, else 'muzzle'.
 import * as THREE from 'three';
@@ -44,6 +48,7 @@ export class CombatVehicle extends Vehicle {
     this.behaviour = null;   // 'aggressive' | 'defensive' | 'passive' (BEHAVIOUR.mechModes)
     this.stance = 'ranged';  // engagement range = longest weapon range (UnitCombat / Combat.engagementRange)
     this.weapons = [];       // runtime weapons { part: muzzle holder, stats, def, mount, cooldown }
+    this.defenseGuns = [];   // [MD1] runtime weapons with mount 'defense' (see #defenseGun)
     this.attackLock = 0;     // s until the current attack ends – one attack at a time
     this.holdTimer = 0;      // s the vehicle must stand still (weapon with stopsToFire)
     this.lastAttacker = null;
@@ -104,17 +109,38 @@ export class CombatVehicle extends Vehicle {
   #buildWeapons() {
     const old = this.weapons;
     this.hasTurret = this.stats.weapons.some((s) => s.mount === 'turret');
-    this.weapons = this.stats.weapons.map((stats, i) => {
-      const mount = stats.mount === 'turret' ? 'turret' : 'hull';
-      const w = { stats, def: stats, mount, cooldown: old[i]?.cooldown ?? 0, sockets: this.#procSockets(stats), part: null,
-        simMuzzles: this.#simMuzzles(stats) };
-      w.part = { muzzlePoint: (k = 0) => this.#muzzle(w, k) };
-      return w;
-    });
+    this.weapons = this.stats.weapons.filter((s) => s.mount !== 'defense')
+      .map((stats, i) => this.#runtimeWeapon(stats, stats.mount === 'turret' ? 'turret' : 'hull', old[i]));
+    const oldGuns = this.defenseGuns; // [MD1]
+    this.defenseGuns = this.stats.weapons.filter((s) => s.mount === 'defense').map((stats, i) => this.#defenseGun(stats, oldGuns[i]));
     this.#artillery = this.weapons.find((w) => w.stats.class === 'artillery') ?? null;
     const limit = this.stats.turret?.yawLimit;
     this.#yawLimit = limit > 0 ? limit * DEG : null;
     this.#hullTurns = this.weapons.some((w) => w.mount !== 'turret') || (this.hasTurret && this.#yawLimit !== null);
+  }
+
+  #runtimeWeapon(stats, mount, old) {
+    const names = stats.launchSockets ?? (stats.launchSocket ? [stats.launchSocket] : null);
+    const air = stats.launchSocketsAir ?? null;
+    const w = { stats, def: stats, mount, cooldown: old?.cooldown ?? 0, part: null,
+      sockets: this.#procSockets(names ?? [this.stats.procLaunch ?? PROC_VEHICLE.defaultSocket]), simMuzzles: this.#simMuzzles(names),
+      // [MD1] against aircraft (atAir = layer of the target of the current attack, set when it is released)
+      airSockets: air ? this.#procSockets(air) : null, airMuzzles: air ? this.#simMuzzles(air) : null, atAir: false };
+    w.part = { muzzlePoint: (k = 0) => this.#muzzle(w, k) };
+    return w;
+  }
+
+  // [MD1] A defence gun: a weapon with an aim of its own (yaw = rad from its rest direction `center`)
+  #defenseGun(stats, old) {
+    const gun = this.#runtimeWeapon(stats, 'defense', old);
+    gun.center = (stats.aimCenter ?? 0) * DEG;
+    gun.yawLimit = stats.yawLimit > 0 ? stats.yawLimit * DEG : null;
+    gun.yaw = old?.yaw ?? 0;
+    gun.target = old?.target ?? null;
+    gun.aimTimer = old?.aimTimer ?? 0;
+    gun.node = this.procModel?.getBone?.(stats.aimNode) ?? null; // display only
+    gun.pitches = gun.node !== null && stats.aimNode === 'turret'; // the model's barrel sits on this node
+    return gun;
   }
 
   /**
@@ -122,19 +148,17 @@ export class CombatVehicle extends Vehicle {
    * [name] when the data names the socket and has an entry for it, else simBody.muzzle (null = defaults in #muzzle).
    * Data only (never the model), so every client fires from the same point.
    */
-  #simMuzzles(stats) {
+  #simMuzzles(names) {
     const body = this.simBody;
     const main = body?.muzzle ?? null;
-    const names = stats.launchSockets ?? (stats.launchSocket ? [stats.launchSocket] : null);
     if (!names?.length) return [main];
     return names.map((n) => body?.sockets?.[n] ?? main);
   }
 
   // Model sockets a procedural weapon fires from (names → Object3D); null for GLB vehicles / unknown names
-  #procSockets(stats) {
+  #procSockets(names) {
     const m = this.procModel;
     if (!m) return null;
-    const names = stats.launchSockets ?? [stats.launchSocket ?? this.stats.procLaunch ?? PROC_VEHICLE.defaultSocket];
     const out = names.map((n) => m.getSocket(n)).filter(Boolean);
     return out.length ? out : null;
   }
@@ -149,17 +173,19 @@ export class CombatVehicle extends Vehicle {
    */
   #muzzle(w, k = 0) {
     const m = this.procModel;
-    if (w.sockets && m) {
-      const i = k % w.sockets.length;
-      m.fire(w.sockets[i].name);
+    const sockets = (w.atAir && w.airSockets) || w.sockets; // [MD1]
+    if (sockets && m) {
+      const i = k % sockets.length;
+      m.fire(sockets[i].name);
       m.dropBomb?.(i);
     }
-    const mz = w.simMuzzles[k % w.simMuzzles.length]; // [VZ1-W3] per launch socket (simBody.sockets), else simBody.muzzle
+    const muzzles = (w.atAir && w.airMuzzles) || w.simMuzzles; // [MD1]
+    const mz = muzzles[k % muzzles.length]; // [VZ1-W3] per launch socket (simBody.sockets), else simBody.muzzle
     const height = mz?.height ?? this.aimHeight;
     const forward = mz?.forward ?? this.radius;
     const pivotZ = mz?.pivotZ ?? 0;
     const side = mz?.x ?? 0; // [VZ1-W3] sideways offset (+X), turns with the turret like forward
-    const yaw = w.mount === 'turret' ? this.turretYaw : 0;
+    const yaw = w.mount === 'turret' ? this.turretYaw : w.mount === 'defense' ? w.yaw : 0;
     const sin = Math.sin(yaw);
     const cos = Math.cos(yaw);
     const lx = side * cos + sin * forward;
@@ -212,6 +238,7 @@ export class CombatVehicle extends Vehicle {
     this.attackLock = Math.max(0, this.attackLock - dt);
     this.holdTimer = Math.max(0, this.holdTimer - dt);
     for (const w of this.weapons) w.cooldown = Math.max(0, w.cooldown - dt);
+    for (let i = 0; i < this.defenseGuns.length; i++) this.defenseGuns[i].cooldown = Math.max(0, this.defenseGuns[i].cooldown - dt); // [MD1]
     if (this.status?.disabled || this.status?.knockedBack) { this.speed = 0; this.activity = null; this.tickProc(dt); return; }
     advanceQueue(this);
     UnitCombat.updateTarget(this);
@@ -226,6 +253,7 @@ export class CombatVehicle extends Vehicle {
     }
     this.#aimTurret(dt);
     this.#fire(moving);
+    if (this.defenseGuns.length) this.#updateGuns(dt); // [MD1]
     this.tickProc(dt); // shown model (procedural / GLB driver), visual only
   }
 
@@ -364,9 +392,79 @@ export class CombatVehicle extends Vehicle {
     this.attackLock = s.attackTime;
     w.cooldown = s.attackTime + s.cooldown;
     if (s.stopsToFire) { this.holdTimer = s.attackTime; this.speed = 0; }
-    this.world.schedule(s.attackTime * s.hitAt, () => {
+    this.#release(w, target);
+  }
+
+  #release(w, target) {
+    this.world.schedule(w.stats.attackTime * w.stats.hitAt, () => {
       if (this.dead) return;
+      w.atAir = target.airborne === true; // [MD1] the burst leaves from launchSocketsAir
       releaseAttack(this.world, this, w, target);
     });
   }
+
+  // ---------- [MD1] defence guns (weapons with mount 'defense') ----------
+
+  /**
+   * Every gun on its own: target, aim, fire – independent of the orders, of the other gun and of the attack of the main
+   * weapon (attackLock). They defend the vehicle in every behaviour but passive (there only under a fighting order).
+   */
+  #updateGuns(dt) {
+    const free = this.scnUnarmed !== true && (this.behaviour !== 'passive' || UnitCombat.firesAtWill(this));
+    for (let i = 0; i < this.defenseGuns.length; i++) {
+      const g = this.defenseGuns[i];
+      const target = free ? this.#gunTarget(g, dt) : (g.target = null);
+      this.#aimGun(g, target, dt);
+      if (!target || g.cooldown > 0) continue;
+      if (Math.abs(wrapAngle(this.#gunAngle(g, target) - g.yaw)) > (g.stats.fireArc * DEG) / 2) continue;
+      g.cooldown = g.stats.attackTime + g.stats.cooldown;
+      this.#release(g, target);
+    }
+  }
+
+  // Keeps the target while it can be shot at, looks again every turretRetargetInterval (as #turretTarget)
+  #gunTarget(g, dt) {
+    g.aimTimer -= dt;
+    const valid = g.target !== null && this.#gunReaches(g, g.target) && this.world.canSee(this, g.target);
+    if (valid && g.aimTimer > 0) return g.target;
+    if (!valid) g.target = null;
+    if (!scanDue(this)) return g.target; // [PERF1] look around only on a scan tick
+    g.aimTimer = VEHICLE.combat.turretRetargetInterval;
+    const viewer = this.#gunViewer;
+    viewer.position = this.position;
+    viewer.team = this.team;
+    this.#pickGun = g;
+    g.target = pickTarget(viewer, g.stats.range, this.#pickForGun, this.world);
+    return g.target;
+  }
+
+  // Angle of a target from the gun's rest direction (rad, −π..π)
+  #gunAngle(g, target) { return wrapAngle(angleTo(this, target.position) - g.center); }
+
+  #gunReaches(g, target) {
+    return isTargetable(target) && areEnemies(this, target) && inWeaponRange(this, g.stats, target)
+      && (g.yawLimit === null || Math.abs(this.#gunAngle(g, target)) <= g.yawLimit);
+  }
+
+  #aimGun(g, target, dt) {
+    const want = target ? this.#gunAngle(g, target) : 0;
+    // a limited gun never swings through its blind side, the others take the shorter way round
+    const diff = g.yawLimit === null ? wrapAngle(want - g.yaw) : want - g.yaw;
+    const max = (g.stats.turnSpeed ?? PROC_VEHICLE.turretTurnSpeed) * DEG * dt;
+    const yaw = g.yaw + THREE.MathUtils.clamp(diff, -max, max);
+    g.yaw = g.yawLimit === null ? wrapAngle(yaw) : yaw;
+    if (!g.node) return;
+    g.node.rotation.y = g.yaw; // display only from here on
+    const m = this.procModel;
+    if (!g.pitches || !m?.aimBarrel) return;
+    if (!target) { m.setBarrelPitch(0); return; }
+    const height = g.simMuzzles[0]?.height ?? this.aimHeight;
+    const dist = Math.hypot(target.position.x - this.position.x, target.position.z - this.position.z);
+    m.aimBarrel(Math.atan2(target.position.y + (target.aimHeight ?? 0) - this.position.y - height, dist));
+  }
+
+  // Who looks for the target of a gun: no `weapons`, so pickTarget does not measure aircraft against the bombs
+  #gunViewer = { position: null, team: null, airborne: true };
+  #pickGun = null;
+  #pickForGun = (u) => this.#gunReaches(this.#pickGun, u);
 }

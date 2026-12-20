@@ -1,6 +1,6 @@
 // Steel Men – [Z4] crew responses of the local player's units: respond('select' | 'move' | 'attack', unit).
 // Lines, speakers and cooldowns are data (data/sounds.json → crew); files sounds/ + AUDIO.crewPath
-// ('voice/crew/{speaker}/{line}_{n}.wav'). The speaker is fixed per unit (from its entity id – the crew's id inside a
+// ('voice/crew/{speaker}/{line}_{n}.mp3'). The speaker is fixed per unit (from its entity id – the crew's id inside a
 // mech, so the same person keeps talking), the line variant never repeats twice in a row. One response at a time,
 // cooldown per kind, silent while the Announcer speaks or waits, and an announcement that starts cuts the response.
 // Setting settings.audio.unitVoices (false = silent, nothing preloaded). Audio only – never reads world.rng.

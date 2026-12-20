@@ -1,18 +1,23 @@
 // Steel Men – [A9-F4a] UI of superweapons and detection:
 //   • SuperweaponTargeting – launch targeting (CommandInput.setPlacement-compatible: move / confirm / cancel): a ring of the
-//     blast radius follows the cursor on the terrain, left click launches, right click / Esc cancels
-//   • SuperweaponWarnings  – warning for everybody (world.superweapons 'warning'): banner with countdown, impact ring on the
-//     terrain and a countdown label projected over it (pooled, no allocation per frame)
+//     warning radius follows the cursor on the terrain, left click launches, right click / Esc cancels
+//   • SuperweaponWarnings  – warning for everybody (world.superweapons 'warning'): banner with countdown, warning ring on the
+//     terrain and a countdown label projected over its centre (pooled; DOM is only written when something changed)
 //   • RangeRings           – detection (green) circle of the selected building / unit and of a building being placed
 //   • drawStrikeMarks      – pulsing circles of the strikes on the minimap (called by Minimap.#draw)
+// [SW1] The circles are the WARNING circle (Superweapons.warningRadius): the strike falls somewhere inside. The smaller
+// destruction radius and the real impact point are never shown here (secret until the warhead appears – SuperweaponFx).
+// Colours: own / allied / hostile launch (relation of the launching team to the local one).
 // Pure view of the simulation: the only thing it sends is the launch command. Every class has dispose().
 import * as THREE from 'three';
 import { ORDER_BUTTONS, STEALTH } from '../config.js';
 import { t } from '../i18n/i18n.js';
 import { unitStats } from '../data/Stats.js';
-import { isLocal } from '../core/LocalPlayer.js';
+import { isLocal, localTeam } from '../core/LocalPlayer.js';
+import { relation } from '../game/Alliances.js';
 import { commandBus } from '../game/commands/CommandBus.js';
 import { launchCommand } from '../game/commands/superweaponCommands.js';
+import { warningRadius } from '../game/Superweapons.js';
 
 // Stylesheet next to this module (no index.html change needed), same way as minimap.css
 try {
@@ -27,15 +32,17 @@ try {
 
 /** UI constants of this module (not simulation balance) */
 export const SW_UI = {
-  ringSegments: 72,          // segments of a ring on the terrain
+  ringSegments: 160,         // segments of a ring on the terrain ([SW1] a 90 u circle: 3.5 u each – smooth, follows the hills)
   ringWidth: 0.9,            // world units, ribbon width of a ring
+  strikeRingWidth: 2,        // [SW1] ... of a warning / targeting circle (seen from far away)
   ringLift: 0.7,             // world units above the terrain (no z-fighting)
   ringRenderOrder: 5,
-  maxStrikeSlots: 6,         // strikes shown at the same time (marker + banner each)
+  maxStrikeSlots: 8,         // strikes shown at the same time (marker + banner each); one superweapon per team
   targetColor: '#ffd24a',    // launch targeting circle
   targetOpacity: 0.85,
-  enemyStrikeColor: '#ff4a3a', // impact circle of a strike launched by another team
-  ownStrikeColor: '#ffb03a',   // ... launched by the local team
+  enemyStrikeColor: '#ff4a3a', // warning circle of a strike launched by an enemy (or neutral) team
+  allyStrikeColor: '#5ab8ff',  // [SW1] ... by an ally (superweapon.css .ally)
+  ownStrikeColor: '#ffb03a',   // ... by the local team (superweapon.css .own)
   strikeOpacity: 0.8,
   detectionColor: '#9aff6a',
   detectionOpacity: 0.7,
@@ -44,9 +51,12 @@ export const SW_UI = {
   minimapPulsesPerSec: 1.5,
   minimapMinRadiusPx: 3,
   minimapFillAlpha: 0.18,
-  minimapEnemyColor: '#ff4a3a',
-  minimapOwnColor: '#ffb03a',
+  minimapDotPx: 2,           // [SW1] radius of the dot in the centre (the aimed point, not the impact)
 };
+
+/** [SW1] Whose strike is it for the local player: 'own' | 'ally' | 'enemy' */
+const sideOf = (team) => (isLocal(team) ? 'own' : relation(localTeam(), team) === 'allied' ? 'ally' : 'enemy');
+const SIDE_COLOR = { own: SW_UI.ownStrikeColor, ally: SW_UI.allyStrikeColor, enemy: SW_UI.enemyStrikeColor };
 
 const TAU = Math.PI * 2;
 const SIN = new Float32Array(SW_UI.ringSegments + 1);
@@ -70,9 +80,10 @@ const ringMaterial = (color, opacity) => new THREE.MeshBasicMaterial({
 
 /** A ring (ribbon) lying on the terrain; set() re-drapes it only when centre or radius changed */
 class DrapedRing {
-  constructor(scene, material) {
+  constructor(scene, material, width = SW_UI.ringWidth) {
     this.scene = scene;
     this.material = material;
+    this.width = width;
     const n = SW_UI.ringSegments;
     this.positions = new THREE.BufferAttribute(new Float32Array((n + 1) * 2 * 3), 3);
     this.positions.setUsage(THREE.DynamicDrawUsage);
@@ -93,7 +104,10 @@ class DrapedRing {
     this.mesh.visible = true;
     if (x === this.x && z === this.z && radius === this.r) return;
     this.x = x; this.z = z; this.r = radius;
-    const half = SW_UI.ringWidth / 2;
+    const half = this.width / 2;
+    // [SW1] a big circle often reaches over the map edge: the ground height there is the one at the edge (World.heightAt
+    // outside the height field casts a ray per vertex)
+    const edge = world.map?.half ?? Infinity;
     const arr = this.positions.array;
     for (let i = 0, o = 0; i <= SW_UI.ringSegments; i++) {
       const c = COS[i];
@@ -102,7 +116,8 @@ class DrapedRing {
         const r = radius + (side ? half : -half);
         const px = x + c * r;
         const pz = z + s * r;
-        arr[o++] = px; arr[o++] = world.heightAt(px, pz) + SW_UI.ringLift; arr[o++] = pz;
+        const y = world.heightAt(Math.max(-edge, Math.min(edge, px)), Math.max(-edge, Math.min(edge, pz)));
+        arr[o++] = px; arr[o++] = y + SW_UI.ringLift; arr[o++] = pz;
       }
     }
     this.positions.needsUpdate = true;
@@ -130,9 +145,9 @@ export class SuperweaponTargeting {
     this.input = input;
     this.building = building;
     this.team = team;
-    this.radius = building.stats?.superweapon?.radius ?? 0;
+    this.radius = warningRadius(building.stats?.superweapon); // [SW1] the circle everybody will see
     this.material = ringMaterial(SW_UI.targetColor, SW_UI.targetOpacity);
-    this.ring = new DrapedRing(world.scene, this.material);
+    this.ring = new DrapedRing(world.scene, this.material, SW_UI.strikeRingWidth);
     this.done = false;
     input.dom.style.cursor = ORDER_BUTTONS.pendingCursor;
   }
@@ -178,8 +193,11 @@ export class SuperweaponWarnings {
     this.labels.className = 'sw-warn-labels';
     this.root.append(this.banners, this.labels);
     document.body.appendChild(this.root);
-    this.ownMaterial = ringMaterial(SW_UI.ownStrikeColor, SW_UI.strikeOpacity);
-    this.enemyMaterial = ringMaterial(SW_UI.enemyStrikeColor, SW_UI.strikeOpacity);
+    this.materials = {
+      own: ringMaterial(SW_UI.ownStrikeColor, SW_UI.strikeOpacity),
+      ally: ringMaterial(SW_UI.allyStrikeColor, SW_UI.strikeOpacity),
+      enemy: ringMaterial(SW_UI.enemyStrikeColor, SW_UI.strikeOpacity),
+    };
     this.slots = [];
     for (let i = 0; i < SW_UI.maxStrikeSlots; i++) {
       const banner = document.createElement('div');
@@ -190,10 +208,12 @@ export class SuperweaponWarnings {
       label.hidden = true;
       this.banners.appendChild(banner);
       this.labels.appendChild(label);
-      this.slots.push({ banner, label, ring: new DrapedRing(world.scene, this.enemyMaterial), id: -1, seconds: -1, y: 0, name: '' });
+      const ring = new DrapedRing(world.scene, this.materials.enemy, SW_UI.strikeRingWidth);
+      this.slots.push({ banner, label, ring, id: -1, seconds: -1, y: 0, name: '', px: NaN, py: NaN });
     }
+    this.rect = null; // canvas rectangle, read again with every new strike and every second of a countdown
     this.dirty = true;
-    this.off = world.superweapons.on('warning', () => { this.dirty = true; }); // a new strike: refresh at once
+    this.off = world.superweapons.on('warning', () => { this.dirty = true; }); // a new strike: every slot is set again (ids start over in a new match)
   }
 
   /** Call every frame (UI only) */
@@ -201,44 +221,52 @@ export class SuperweaponWarnings {
     if (!this.root) return;
     const sw = this.world.superweapons;
     const strikes = sw.activeStrikes();
-    const rect = strikes.length ? this.dom.getBoundingClientRect() : null;
+    if (strikes.length && (this.dirty || !this.rect)) this.rect = this.dom.getBoundingClientRect();
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i];
       const strike = strikes[i];
       if (!strike) { if (slot.id !== -1) this.#release(slot); continue; }
-      if (strike.id !== slot.id) this.#assign(slot, strike);
+      if (this.dirty || strike.id !== slot.id) this.#assign(slot, strike);
       const seconds = Math.ceil(sw.timeLeft(strike));
       if (seconds !== slot.seconds) {
         slot.seconds = seconds;
         slot.banner.textContent = t('superweapon.warning', { name: slot.name, s: seconds });
         slot.label.textContent = String(seconds);
+        this.rect = this.dom.getBoundingClientRect();
       }
       _v.set(strike.x, slot.y, strike.z).project(this.camera);
-      if (_v.z > 1 || _v.z < -1) { slot.label.hidden = true; continue; }
-      slot.label.hidden = false;
-      const x = rect.left + ((_v.x + 1) / 2) * rect.width;
-      const y = rect.top + ((1 - _v.y) / 2) * rect.height + SW_UI.labelHeightPx;
+      const behind = _v.z > 1 || _v.z < -1;
+      if (slot.label.hidden !== behind) slot.label.hidden = behind;
+      if (behind) continue;
+      const rect = this.rect;
+      const x = Math.round(rect.left + ((_v.x + 1) / 2) * rect.width);
+      const y = Math.round(rect.top + ((1 - _v.y) / 2) * rect.height + SW_UI.labelHeightPx);
+      if (x === slot.px && y === slot.py) continue; // the camera stands still: no string, no style write
+      slot.px = x; slot.py = y;
       slot.label.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
     }
     this.dirty = false;
   }
 
   #assign(slot, strike) {
-    const own = isLocal(strike.team);
+    const side = sideOf(strike.team);
     slot.id = strike.id;
     slot.seconds = -1;
     slot.name = t(`structure.${strike.kind}`);
     slot.y = this.world.heightAt(strike.x, strike.z);
-    slot.ring.mesh.material = own ? this.ownMaterial : this.enemyMaterial;
+    slot.ring.mesh.material = this.materials[side];
     slot.ring.show(this.world, strike.x, strike.z, strike.radius);
-    slot.banner.classList.toggle('own', own);
-    slot.label.classList.toggle('own', own);
+    for (const el of [slot.banner, slot.label]) {
+      el.classList.toggle('own', side === 'own');
+      el.classList.toggle('ally', side === 'ally');
+    }
     slot.banner.hidden = false;
   }
 
   #release(slot) {
     slot.id = -1;
     slot.seconds = -1;
+    slot.ring.x = NaN; // another map may lie under the same circle next time: drape it again
     slot.ring.hide();
     slot.banner.hidden = true;
     slot.label.hidden = true;
@@ -247,11 +275,10 @@ export class SuperweaponWarnings {
   dispose() {
     this.off?.();
     for (const slot of this.slots) slot.ring.dispose();
-    this.ownMaterial.dispose();
-    this.enemyMaterial.dispose();
-    this.root.remove();
+    for (const side in this.materials) this.materials[side].dispose();
+    this.root?.remove();
     this.slots.length = 0;
-    this.root = this.banners = this.labels = this.world = this.camera = this.dom = this.off = null;
+    this.root = this.banners = this.labels = this.world = this.camera = this.dom = this.off = this.materials = this.rect = null;
   }
 }
 
@@ -312,7 +339,10 @@ export class RangeRings {
 
 // ---------- minimap ----------
 
-/** Called by Minimap.#draw: a pulsing circle (the real blast radius) and a dot for every strike on the way. `time` in seconds. */
+/**
+ * Called by Minimap.#draw: for every strike on the way its warning circle (true size) with a dot in the centre and a pulse.
+ * [SW1] The pulse runs from the circle inwards: outwards it looked like a zone twice the size. `time` in seconds.
+ */
 export function drawStrikeMarks(ctx, mapSize, world, time) {
   const strikes = world.superweapons?.activeStrikes();
   if (!strikes?.length) return;
@@ -325,7 +355,7 @@ export function drawStrikeMarks(ctx, mapSize, world, time) {
     const x = (s.x / size + 0.5) * mapSize;
     const y = (s.z / size + 0.5) * mapSize;
     const r = Math.max(SW_UI.minimapMinRadiusPx, (s.radius / size) * mapSize);
-    const color = isLocal(s.team) ? SW_UI.minimapOwnColor : SW_UI.minimapEnemyColor;
+    const color = SIDE_COLOR[sideOf(s.team)];
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.globalAlpha = SW_UI.minimapFillAlpha;
@@ -333,9 +363,9 @@ export function drawStrikeMarks(ctx, mapSize, world, time) {
     ctx.globalAlpha = 1;
     ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
     ctx.globalAlpha = 1 - phase;
-    ctx.beginPath(); ctx.arc(x, y, r * (1 + phase), 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, r * (1 - phase), 0, TAU); ctx.stroke();
     ctx.globalAlpha = 1;
-    ctx.beginPath(); ctx.arc(x, y, SW_UI.minimapMinRadiusPx, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, SW_UI.minimapDotPx, 0, TAU); ctx.fill();
   }
   ctx.restore();
 }

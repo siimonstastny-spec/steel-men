@@ -66,12 +66,23 @@ export class MapObjectLayout {
   /** zones.structures, or (maps before K11-G) zones.builtKinds as role 'object' in the map culture */
   #structures() {
     const z = this.map.zones;
-    if (Array.isArray(z?.structures)) return z.structures;
+    if (Array.isArray(z?.structures)) return z.structures.map((s) => this.#withVariant(s));
     const kinds = Array.isArray(z?.builtKinds) ? z.builtKinds : [];
     return kinds.map((k, i) => ({
       id: i + 1, role: 'object', kind: k.kind ?? null, culture: '', rects: k.rects ?? [], dir: 0, state: 'intact',
       marker: k.marker ?? null, seed: hashInts(i + 1, ...(k.rects?.[0] ?? [])),
     }));
+  }
+
+  /** [MD1] Map kind '<kind>-<variant>' without a table entry of its own (gate-laser) → { kind, variant } when the table has that variant */
+  #withVariant(s) {
+    const kind = s.kind;
+    const objects = this.catalog.objects;
+    if (typeof kind !== 'string' || objects[kind]) return s;
+    const cut = kind.lastIndexOf('-');
+    const variant = kind.slice(cut + 1);
+    const base = cut > 0 ? objects[kind.slice(0, cut)] : null;
+    return base?.models?.some((m) => m.variant === variant) ? { ...s, kind: kind.slice(0, cut), variant } : s;
   }
 
   /** World box { c0, r0, c1, r1, x0, z0, x1, z1 } of a structure rect (padded like markers), or null */
@@ -192,6 +203,38 @@ export class MapObjectLayout {
 
   // ---------- objects ----------
 
+  /**
+   * [MD1] Quarter turn of a model in a rect: the structure's dir; with entry orient 'open' the side with the most
+   * walkable cells just outside the rect (ties: S, E, N, W). A row (fit line) on an oblong rect faces a long side only.
+   */
+  #dirOf(job, rect) {
+    if (job.entry.orient !== 'open') return job.dir;
+    const w = rect.x1 - rect.x0, d = rect.z1 - rect.z0;
+    const oblong = job.entry.fit === 'line' && Math.abs(w - d) > EPS;
+    let dir = job.dir;
+    let best = -1;
+    for (let k = 0; k < TURNS; k++) {
+      if (oblong && Boolean(k & 1) === w > d) continue;
+      const n = this.#openCells(rect, k);
+      if (n > best) { best = n; dir = k; }
+    }
+    return dir;
+  }
+
+  /** Walkable cells in the row just outside one side of a rect (k: 0 S, 1 E, 2 N, 3 W) */
+  #openCells(rect, k) {
+    const cs = this.cellSize, h = cs / 2;
+    const side = k & 1; // E / W: the row runs along Z
+    const at = k === 0 ? rect.z1 + h : k === 1 ? rect.x1 + h : k === 2 ? rect.z0 - h : rect.x0 - h;
+    const to = side ? rect.z1 : rect.x1;
+    let n = 0;
+    for (let p = (side ? rect.z0 : rect.x0) + h; p < to; p += cs) {
+      const c = side ? this.map.cellAt(at, p) : this.map.cellAt(p, at);
+      if (c !== CELL.wall && c !== CELL.rift) n++;
+    }
+    return n;
+  }
+
   #fitObject(job, rect, out) {
     const U = MAP_OBJECTS.footprintUnits;
     const entry = job.entry;
@@ -203,7 +246,7 @@ export class MapObjectLayout {
     const cx = (rect.x0 + rect.x1) / 2, cz = (rect.z0 + rect.z1) / 2;
     const fit = entry.fit ?? 'center';
     if (fit === 'line') { this.#line(job, rect, first, out); return; }
-    let q = job.dir;
+    let q = this.#dirOf(job, rect);
     const score = (k) => ((k & 1) ? Math.min(w / fd, d / fw) : Math.min(w / fw, d / fd));
     if (entry.orient === 'fit' && score(q + 1) > score(q) + EPS) q = (q + 1) & 3;
     const odd = q & 1;
@@ -280,12 +323,13 @@ export class MapObjectLayout {
   #line(job, rect, first, out) {
     const U = MAP_OBJECTS.footprintUnits;
     const w = rect.x1 - rect.x0, d = rect.z1 - rect.z0;
-    const alongX = w > d + EPS || (Math.abs(w - d) <= EPS && !(job.dir & 1));
+    const dir = this.#dirOf(job, rect);
+    const alongX = w > d + EPS || (Math.abs(w - d) <= EPS && !(dir & 1));
     const len = alongX ? w : d;
     const pieceLen = first.footprint[0] * U;
     const count = Math.max(1, Math.round(len / pieceLen));
     const step = len / count;
-    const rot = alongX ? (job.dir === 2 ? Math.PI : 0) : (job.dir === 3 ? 3 * QUARTER : QUARTER);
+    const rot = alongX ? (dir === 2 ? Math.PI : 0) : (dir === 3 ? 3 * QUARTER : QUARTER);
     const { proto, look } = this.#withState(first, job.state);
     const hl = step / 2, ht = (first.footprint[1] * U) / 2;
     // [UPR2c] entry `lanes` (bridges): a rect wider than one piece = several rows of pieces side by side, no scaling;

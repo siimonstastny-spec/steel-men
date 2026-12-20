@@ -15,6 +15,7 @@ import { PRODUCES } from '../../game/Production.js';
 import { resolve } from '../../game/commands/CommandBus.js';
 import { Perception } from '../Perception.js';
 import { tierStructures } from '../AiData.js';
+import { techOf } from './Tech.js';
 import { PRIORITY, dist, posOf, isIdle, alive, nearest, missingArmSlots, affordsAbove } from '../util.js';
 
 /** Seconds between two service commands for the same bay (the previous one runs at the next tick) */
@@ -150,12 +151,13 @@ export class MaintenanceManager {
     // New visits: worst robots first, nearest free bay (v4: not in the economy hold – repairs cost ore)
     if (ai.bb.state === 'defend' || ai.bb.econ?.hold) return;
     const taken = new Set([...this.toBay.values()].map((e) => e.bay));
+    const tech = techOf(ai); // [SW1] nobody is sent into a strike circle / radiation zone, running units are left alone
     const free = bays.filter((b) => !b.service && !b.assemblyBusy && !b.serviceWaiting && !taken.has(b.eid)
-      && !this.prod.itemsOf(b.eid).length);
+      && !this.prod.itemsOf(b.eid).length && !tech.structureInDanger(b));
     if (!free.length) return;
     const away = this.#away();
     const candidates = this.own.crewedMechs
-      .filter((m) => m.active && !this.toBay.has(m.eid) && !away.has(m.eid) && m.eid !== ai.bb.scoutEid
+      .filter((m) => m.active && !this.toBay.has(m.eid) && !ai.bb.evacuating?.has(m.eid) && !away.has(m.eid) && m.eid !== ai.bb.scoutEid
         && !((this.cooldown.get(m.eid) ?? -Infinity) > now) && this.#needsBay(m, Boolean(stockArm)))
       .sort((a, b) => hpRatio(a) - hpRatio(b));
     for (const m of candidates) {
@@ -228,11 +230,12 @@ export class MaintenanceManager {
     if (ai.bb.state === 'defend') return;
     const away = this.#away();
     const taken = new Set([...this.collecting.values()].map((c) => c.wreck));
+    const tech = techOf(ai); // [SW1]
     const wrecks = (ai.world.wrecks ?? []).filter((w) => w.available && w.part?.isArm && w.eid != null && !taken.has(w.eid)
-      && w.object?.position && p.isVisible(w.object.position));
+      && w.object?.position && p.isVisible(w.object.position) && !tech.dangerAt(w.object.position.x, w.object.position.z));
     if (!wrecks.length) return;
     for (const m of this.own.crewedMechs) {
-      if (!m.active || this.collecting.has(m.eid) || this.toBay.has(m.eid) || away.has(m.eid)) continue;
+      if (!m.active || this.collecting.has(m.eid) || this.toBay.has(m.eid) || away.has(m.eid) || ai.bb.evacuating?.has(m.eid)) continue;
       if (!(m.freeArmSlots?.length)) continue;
       const w = nearest(wrecks, posOf(m), (o) => o.object.position);
       if (!w || dist(w.object.position, posOf(m)) > AI.maintenance.collectRadius) continue;
@@ -268,7 +271,8 @@ export class MaintenanceManager {
     const p = ai.perception;
     const own = p.own;
     const idle = (construction ? construction.idleBuilders() : own.builders.filter(isIdle))
-      .filter((v) => v.repairer && !this.truckJobs.has(v.eid) && !(v.cargo?.length) && !ai.bb.truckJobs?.has(v.eid));
+      .filter((v) => v.repairer && !this.truckJobs.has(v.eid) && !(v.cargo?.length) && !ai.bb.truckJobs?.has(v.eid)
+        && !ai.bb.evacuating?.has(v.eid));
     if (!idle.length) return;
     // Keep one builder free unless the team has more trucks than builders it wants
     const spare = own.builders.length > (ai.diff.builders ?? 1) ? idle.length : idle.length - 1;
@@ -280,13 +284,15 @@ export class MaintenanceManager {
     const taken = new Set([...this.truckJobs.values()].map((j) => j.target));
     const threat = p.threat.active;
     const targets = [];
+    const tech = techOf(ai); // [SW1] no repairs in a strike circle / radiation zone
+    const hot = (u) => tech.dangerAt(u.position.x, u.position.z);
     if (!threat) {
       for (const m of own.crewedMechs) {
-        if (!m.active || !m.damaged || away.has(m.eid) || this.toBay.has(m.eid) || taken.has(m.eid)) continue;
+        if (!m.active || !m.damaged || away.has(m.eid) || this.toBay.has(m.eid) || taken.has(m.eid) || hot(m)) continue;
         if (hpRatio(m) < (cfg.fieldBelow ?? 0) && near(m)) targets.push({ u: m, need: hpRatio(m) });
       }
       for (const v of own.vehicles) {
-        if (taken.has(v.eid) || !(v.hp < v.maxHp) || !near(v)) continue;
+        if (taken.has(v.eid) || !(v.hp < v.maxHp) || !near(v) || hot(v)) continue;
         if (v.hp / Math.max(1, v.maxHp) < (cfg.fieldBelow ?? 0)) targets.push({ u: v, need: v.hp / v.maxHp });
       }
     }
@@ -295,7 +301,7 @@ export class MaintenanceManager {
     const keyBelow = ai.diff.tech?.enabled ? (ai.diff.tech.protect?.repairBelow ?? 0) : 0;
     const keys = keyBelow > 0 ? tierStructures() : null;
     for (const s of own.complete) {
-      if (taken.has(s.eid) || !(s.hp < s.maxHp)) continue;
+      if (taken.has(s.eid) || !(s.hp < s.maxHp) || tech.structureInDanger(s)) continue;
       const r = s.hp / Math.max(1, s.maxHp);
       const key = keys && (s.stats?.hq || keys.has(s.unitId));
       if (key && r < keyBelow) targets.push({ u: s, need: r - 1 });

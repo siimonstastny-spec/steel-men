@@ -308,9 +308,9 @@
                      "ArmorSpeed", "ArmorLight", "Lightbending", "GunsLaser",
                      "DeflectorPhoton", "JetPhoton"],
         "research": ["plasmaWeapons",
-                     "focusedOptics", "lidarMapping", "prismArmor", "programBombIon"],
+                     "focusedOptics", "lidarMapping", "prismArmor", "programBombFusion"],
         "vehicles": ["tankLaserLight", "tankLaserMedium", "tankLaserHeavy", "truckTargeting", "jetLaserLight", "jetLaserHeavy"],
-        "structures": ["quartersCrew", "bombIon"]
+        "structures": ["quartersCrew", "bombFusion"]
       },
       "construction": { "continuesWithoutBuilder": false },
       "startArm": "RepeaterLaser",
@@ -773,18 +773,22 @@
     "jetFighter": {
       "modelScale": 0.75, "procModel": "fighterJet",
       "simBody": { "radius": 6.8, "bodyHeight": 3.22, "aimHeight": 1.61, "muzzle": { "height": -0.07, "forward": 6.8, "pivotZ": 0 },
+        "sockets": { "muzzle_2": { "height": -0.05, "forward": -0.97, "pivotZ": 0, "x": -5.7 },
+                     "muzzle_3": { "height": -0.05, "forward": -0.97, "pivotZ": 0, "x": 5.7 } },
         "byRace": { "mars": { "radius": 8.03, "bodyHeight": 4.35, "aimHeight": 2.18 }, "venus": { "radius": 12.18, "bodyHeight": 4.61, "aimHeight": 2.3 } } },
       "producedAt": "hangarAircraft", "supply": 2, "requiresTier": 2,
       "cost": { "ore": 180, "energy": 80 }, "buildTime": 18,
       "hp": 220, "armor": { "physical": 15, "energy": 20 }, "sightRange": 120,
       "mobility": { "movementType": "air", "moveSpeed": 40, "turnSpeed": 150, "acceleration": 30, "deceleration": 30 },
-      "weapons": [{ "id": "jetBlaster", "damage": { "physical": 0, "energy": 18 }, "burst": 2, "range": 60, "attackTime": 1.0, "cooldown": 1.5, "projectileSpeed": 150,
+      "weapons": [{ "id": "jetBlaster", "launchSocketsAir": ["muzzle_2", "muzzle_3"], "damage": { "physical": 0, "energy": 18 }, "burst": 2, "range": 60, "attackTime": 1.0, "cooldown": 1.5, "projectileSpeed": 150,
                     "accuracy": 0.85, "targets": ["ground", "air"] }]
     },
     "jetStealthBomber": {
       "modelScale": 0.85, "procModel": "stealthBomber",
       "simBody": { "radius": 12.83, "bodyHeight": 3.95, "aimHeight": 1.97,
-        "byRace": { "mars": { "radius": 11.65, "bodyHeight": 5.1, "aimHeight": 2.55 }, "venus": { "radius": 11.23, "bodyHeight": 7.07, "aimHeight": 3.54 } } },
+        "byRace": { "mars": { "radius": 11.65, "bodyHeight": 5.1, "aimHeight": 2.55 }, "venus": { "radius": 11.23, "bodyHeight": 7.07, "aimHeight": 3.54,
+          "sockets": { "bomb_1": { "height": -1.15, "forward": 1.1, "pivotZ": 0, "x": -0.45 }, "bomb_2": { "height": -1.15, "forward": 1.1, "pivotZ": 0, "x": 0.45 },
+                       "bomb_3": { "height": -1.15, "forward": -1.1, "pivotZ": 0, "x": -0.45 }, "bomb_4": { "height": -1.15, "forward": -1.1, "pivotZ": 0, "x": 0.45 } } } } },
       "producedAt": "hangarAircraft", "supply": 3, "requires": ["centerResearch"], "requiresTier": 3,
       "cost": { "ore": 260, "energy": 100 }, "buildTime": 25,
       "hp": 320, "mass": 160, "armor": { "physical": 20, "energy": 20 }, "sightRange": 100,
@@ -862,6 +866,8 @@
       "note": "Procedural unit (proc-units-wire.md): nose gun (muzzle) + wing missiles. Balance is a first estimate.",
       "procModel": "jetFighterAdvanced", "modelScale": 0.85,
       "simBody": { "radius": 8.33, "bodyHeight": 2.45, "aimHeight": 1.23, "muzzle": { "height": -0.55, "forward": 7.5, "pivotZ": 0 },
+        "sockets": { "launch_2_1": { "height": -0.47, "forward": -0.39, "pivotZ": 0, "x": -3.0 }, "launch_2_2": { "height": -0.47, "forward": -1.6, "pivotZ": 0, "x": -4.4 },
+                     "launch_2_3": { "height": -0.47, "forward": -0.39, "pivotZ": 0, "x": 3.0 }, "launch_2_4": { "height": -0.47, "forward": -1.6, "pivotZ": 0, "x": 4.4 } },
         "byRace": { "mars": { "radius": 9.1, "bodyHeight": 4.94, "aimHeight": 2.47 }, "venus": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 } } },
       "producedAt": "hangarAircraft", "supply": 3, "requires": ["centerResearch"], "requiresTier": 3,
       "cost": { "ore": 280, "energy": 120 }, "buildTime": 26,
@@ -878,7 +884,9 @@
       "note": "Procedural unit (proc-units-wire.md): rotary cannon (muzzle_2) + missile block. Balance is a first estimate.",
       "procModel": "jetFighterHeavy", "modelScale": 0.85,
       "simBody": { "radius": 8.53, "bodyHeight": 5.67, "aimHeight": 2.83,
-        "byRace": { "mars": { "radius": 8.91, "bodyHeight": 3.72, "aimHeight": 1.86, "sockets": { "muzzle_2": { "height": -1.05, "forward": 7.2, "pivotZ": 0 } } }, "venus": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 } } },
+        "byRace": { "mars": { "radius": 8.91, "bodyHeight": 3.72, "aimHeight": 1.86, "sockets": { "muzzle_2": { "height": -1.05, "forward": 7.2, "pivotZ": 0 },
+                     "launch_1": { "height": -0.55, "forward": 1.63, "pivotZ": 0, "x": -4.35 }, "launch_2": { "height": -1.1, "forward": 4.7, "pivotZ": 0, "x": -2.55 },
+                     "launch_3": { "height": -1.1, "forward": 4.7, "pivotZ": 0, "x": 2.55 }, "launch_4": { "height": -0.55, "forward": 1.63, "pivotZ": 0, "x": 4.35 } } }, "venus": { "radius": 13.8, "bodyHeight": 5.22, "aimHeight": 2.61 } } },
       "producedAt": "hangarAircraft", "supply": 4, "requires": ["centerResearch"], "requiresTier": 2,
       "cost": { "ore": 340, "energy": 160 }, "buildTime": 30,
       "hp": 420, "armor": { "physical": 30, "energy": 20 }, "sightRange": 120,
@@ -891,16 +899,24 @@
       ]
     },
     "jetBomberHeavy": {
-      "note": "Procedural unit (proc-units-wire.md): six bomb sockets, tail / dorsal guns are visual only for now. Balance is a first estimate.",
+      "note": "Procedural unit (proc-units-wire.md): six bomb sockets in the bay. [MD1] Dorsal and tail gun (weapons with mount 'defense', CombatVehicle #updateGuns): each picks its own target, aircraft only, about half of jetCannon; aimCenter / yawLimit = ° from the nose. Balance is a first estimate.",
       "procModel": "jetBomberHeavy", "modelScale": 0.6,
       "simBody": { "radius": 9.06, "bodyHeight": 2.79, "aimHeight": 1.39,
-        "byRace": { "mars": { "radius": 8.22, "bodyHeight": 2.61, "aimHeight": 1.31 }, "venus": { "radius": 7.93, "bodyHeight": 4.21, "aimHeight": 2.11 } } },
+        "byRace": { "mars": { "radius": 8.22, "bodyHeight": 2.61, "aimHeight": 1.31,
+          "sockets": { "muzzle": { "height": 2.48, "forward": 1.8, "pivotZ": -2.35 }, "muzzle_tail": { "height": 0.8, "forward": -1.35, "pivotZ": -3.6 },
+                       "bomb_1": { "height": -1.6, "forward": 1.3, "pivotZ": 0, "x": -0.45 }, "bomb_2": { "height": -1.6, "forward": 1.3, "pivotZ": 0, "x": 0.45 },
+                       "bomb_3": { "height": -1.6, "forward": 0.1, "pivotZ": 0, "x": -0.45 }, "bomb_4": { "height": -1.6, "forward": 0.1, "pivotZ": 0, "x": 0.45 },
+                       "bomb_5": { "height": -1.6, "forward": -1.1, "pivotZ": 0, "x": -0.45 }, "bomb_6": { "height": -1.6, "forward": -1.1, "pivotZ": 0, "x": 0.45 } } }, "venus": { "radius": 7.93, "bodyHeight": 4.21, "aimHeight": 2.11 } } },
       "producedAt": "hangarAircraft", "supply": 4, "requires": ["centerResearch"], "requiresTier": 3,
       "cost": { "ore": 380, "energy": 150 }, "buildTime": 32,
       "hp": 520, "mass": 220, "armor": { "physical": 30, "energy": 20 }, "sightRange": 100,
       "mobility": { "movementType": "air", "moveSpeed": 26, "turnSpeed": 80, "acceleration": 16, "deceleration": 16 },
       "weapons": [{ "id": "bombs", "launchSockets": ["bomb_1", "bomb_2", "bomb_3", "bomb_4", "bomb_5", "bomb_6"], "class": "artillery", "damage": { "physical": 85, "energy": 0 }, "range": 10,
-                    "attackTime": 2.0, "cooldown": 10, "projectileSpeed": 30, "splashRadius": 18, "accuracy": 0.8 }]
+                    "attackTime": 2.0, "cooldown": 10, "projectileSpeed": 30, "splashRadius": 18, "accuracy": 0.8 },
+                  { "id": "bomberGun", "mount": "defense", "launchSocket": "muzzle", "aimNode": "turret", "turnSpeed": 120, "fireArc": 20, "damage": { "physical": 9, "energy": 0 }, "burst": 2, "range": 50,
+                    "attackTime": 1.0, "cooldown": 1.2, "projectileSpeed": 160, "projectileShape": "shell", "accuracy": 0.8, "targets": ["air"] },
+                  { "id": "bomberGun", "mount": "defense", "launchSocket": "muzzle_tail", "aimNode": "tail_gun", "aimCenter": 180, "yawLimit": 60, "turnSpeed": 120, "fireArc": 20, "damage": { "physical": 9, "energy": 0 }, "burst": 2, "range": 50,
+                    "attackTime": 1.0, "cooldown": 1.2, "projectileSpeed": 160, "projectileShape": "shell", "accuracy": 0.8, "targets": ["air"] }]
     },
     "tankPlasmaLight": {
       "note": "Procedural unit (proc-units-wire.md): plasma gun, can elevate against air. Balance is a first estimate.",
@@ -1004,7 +1020,7 @@
     "truckTargeting": {
       "note": "Procedural unit (proc-units-wire.md): support vehicle with a tall dish, no weapons. designationRange (A9-F2, Auras.js / Stealth.js): enemies in range are easier to hit for its alliance (rules.auras.designationAccuracy) and cloaked ones are detected. Balance is a first estimate.",
       "designationRange": 120,
-      "procModel": "truckTargeting", "modelScale": 0.7,
+      "procModel": "truckTargeting", "modelScale": 0.7, "deploys": true,
       "simBody": { "radius": 5.43, "bodyHeight": 5.87, "aimHeight": 2.93,
         "byRace": { "mars": { "radius": 5.24, "bodyHeight": 4.84, "aimHeight": 2.42 }, "venus": { "radius": 5.8, "bodyHeight": 5.24, "aimHeight": 2.62 },
                     "mercury": { "radius": 4.55, "bodyHeight": 3.82, "aimHeight": 1.91 } } },
@@ -1261,34 +1277,42 @@
       "requiresTier": 2, "requiresResearch": ["sensorArrays"]
     },
     "bombIon": {
-      "note": "A9: superweapon (F3, src/game/Superweapons.js). Exclusive earth, mercury (mercury uses the earth model).",
-      "buildable": false,
+      "note": "SW1: ion superweapon (src/game/Superweapons.js). Exclusive earth.",
       "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 16.0845 },
       "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
       "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
       "requiresTier": 3, "requiresResearch": ["programBombIon"], "maxPerTeam": 1,
-      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 5,
-                       "radius": 25, "damage": { "physical": 1500, "energy": 500 } }
+      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 15, "ascentTime": 3, "descentTime": 3,
+                       "radius": 30, "warningRadiusFactor": 3, "edgeDamageFactor": 0.6, "damage": { "physical": 600, "energy": 1700 } }
     },
     "bombNuclear": {
-      "note": "A9: superweapon (F3). Exclusive mars.",
-      "buildable": false,
+      "note": "SW1: nuclear superweapon. Exclusive mars.",
       "simBody": { "halfX": 10, "halfZ": 11.0177, "bodyHeight": 17.3893 },
       "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
       "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
       "requiresTier": 3, "requiresResearch": ["programBombNuclear"], "maxPerTeam": 1,
-      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 8,
-                       "radius": 35, "damage": { "physical": 1000, "energy": 0 }, "structureDamageFactor": 2, "destroysWalls": true }
+      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 15, "ascentTime": 3, "descentTime": 3,
+                       "radius": 30, "warningRadiusFactor": 3, "edgeDamageFactor": 0.6, "damage": { "physical": 1900, "energy": 600 },
+                       "residue": { "delay": 5, "duration": 60, "radius": 22, "tickInterval": 0.5, "damagePerSecond": { "physical": 0, "energy": 4 } } }
     },
     "bombPlasma": {
-      "note": "A9: superweapon (F3). Exclusive venus.",
-      "buildable": false,
+      "note": "SW1: plasma superweapon. Exclusive venus.",
       "simBody": { "halfX": 10, "halfZ": 11.3625, "bodyHeight": 15.7775 },
       "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
       "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
       "requiresTier": 3, "requiresResearch": ["programBombPlasma"], "maxPerTeam": 1,
-      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 10, "flightTime": 5,
-                       "radius": 30, "damage": { "physical": 0, "energy": 600 }, "stunUnits": 10, "unpowerStructures": 20 }
+      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 15, "ascentTime": 3, "descentTime": 3,
+                       "radius": 30, "warningRadiusFactor": 3, "edgeDamageFactor": 0.6, "damage": { "physical": 500, "energy": 1800 } }
+    },
+    "bombFusion": {
+      "note": "SW1: fusion superweapon. Exclusive mercury.",
+      "simBody": { "halfX": 10, "halfZ": 10, "bodyHeight": 16.0845 },
+      "cost": { "ore": 800, "energy": 200 }, "buildTime": 120,
+      "hp": 3000, "armor": { "physical": 60, "energy": 50 }, "sightRange": 80,
+      "requiresTier": 3, "requiresResearch": ["programBombFusion"], "maxPerTeam": 1,
+      "superweapon": { "chargeTime": 300, "chargeEnergyPerSecond": 8, "warningTime": 15, "ascentTime": 3, "descentTime": 3,
+                       "radius": 30, "warningRadiusFactor": 3, "edgeDamageFactor": 0.6, "damage": { "physical": 1800, "energy": 700 },
+                       "residue": { "delay": 5, "duration": 60, "radius": 22, "tickInterval": 0.5, "damagePerSecond": { "physical": 0, "energy": 4 } } }
     }
   },
 
@@ -1570,7 +1594,7 @@
     },
     "programBombIon": {
       "tier": 3, "researchedAt": "centerResearch", "cost": { "ore": 600, "energy": 200 }, "researchTime": 120, "superweaponProgram": true,
-      "requiresResearch": ["fusionPower"], "requiresAnyResearch": ["nanoRepair", "multiWarheads", "focusedOptics", "lidarMapping"],
+      "requiresResearch": ["fusionPower"], "requiresAnyResearch": ["nanoRepair", "multiWarheads"],
       "effects": []
     },
     "berserkerProtocol": {
@@ -1597,6 +1621,11 @@
     "programBombPlasma": {
       "tier": 3, "researchedAt": "centerResearch", "cost": { "ore": 600, "energy": 200 }, "researchTime": 120, "superweaponProgram": true,
       "requiresResearch": ["fusionPower"], "requiresAnyResearch": ["overcharge", "blinkDrive"],
+      "effects": []
+    },
+    "programBombFusion": {
+      "tier": 3, "researchedAt": "centerResearch", "cost": { "ore": 600, "energy": 200 }, "researchTime": 120, "superweaponProgram": true,
+      "requiresResearch": ["fusionPower"], "requiresAnyResearch": ["focusedOptics", "lidarMapping"],
       "effects": []
     },
     "prismArmor": {

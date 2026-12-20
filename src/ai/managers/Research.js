@@ -9,7 +9,7 @@ import { resolve } from '../../game/commands/CommandBus.js';
 import { PRIORITY, dist, posOf, isIdle, alive, nearest, weaponDefsOf, sumCost, affordsAbove } from '../util.js';
 import { researchRolesOf, researchFitsWeapons, resolveStructure } from '../AiData.js';
 import { unitStats, getStats } from '../../data/Stats.js';
-import { a10Active } from './Tech.js';
+import { a10Active, techOf } from './Tech.js';
 
 /** [A9-F4b] how many levels of missing prerequisites a tech goal pulls in (goal → its requirement → that one's) */
 const PREREQ_DEPTH = 2;
@@ -449,9 +449,12 @@ export class ResearchManager {
     const own = ai.perception.own;
     const construction = ai.construction;
     // Idle loaded trucks: unload at the nearest research facility
+    // ([SW1] not while running from a strike, not to a facility in a strike circle / radiation zone)
+    const tech = techOf(ai);
+    const open = tech.danger ? facilities.filter((s) => !tech.structureInDanger(s)) : facilities;
     for (const v of own.vehicles) {
-      if (!v.salvager || !v.cargo?.length || !isIdle(v)) continue;
-      const site = nearest(facilities, posOf(v));
+      if (!v.salvager || !v.cargo?.length || !isIdle(v) || !open.length || ai.bb.evacuating?.has(v.eid)) continue;
+      const site = nearest(open, posOf(v));
       ai.issue({ type: 'deliver', units: [v.eid], structure: site.eid, queued: false }, { priority: PRIORITY.normal, key: `truck:${v.eid}` });
       this.salvaging.set(v.eid, { wreck: null, until: now + AI.research.salvageOrderSeconds });
     }
@@ -478,11 +481,12 @@ export class ResearchManager {
     const anchor = p.own.anchor;
     const taken = new Set([...this.salvaging.values()].map((s) => s.wreck));
     const danger = p.known().filter((m) => !m.isStructure && m.armed);
+    const tech = techOf(ai); // [SW1]
     const list = (ai.world.salvage ?? []).filter((w) => {
       if (!w.available || !w.salvageable || w.part?.isArm || w.eid == null || taken.has(w.eid)) return false;
       const at = w.object?.position;
       if (!at || dist(at, anchor) > AI.research.salvageRadius) return false;
-      if (!p.isVisible(at)) return false;
+      if (!p.isVisible(at) || tech.siteInDanger(at.x, at.z)) return false;
       return !danger.some((m) => dist(m, at) < AI.research.salvageEnemyRadius);
     });
     // Enemy parts first (they can be analysed), then the nearest

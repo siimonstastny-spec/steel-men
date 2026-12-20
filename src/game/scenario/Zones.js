@@ -2,7 +2,7 @@
 // its instances) is a zone. One grid cell → zone list (CSR, Uint16 zone indices) is built once from markers.rect; unit
 // counts per zone × team × kind are recounted once per evaluation in one pass over the unit lists (no allocation).
 // Markers on wall substrate (`B`: objective, gate, tank) get a margin of SCENARIO.zoneWallMargin cells, so units standing
-// next to the walled block count as "in the zone" (capture, DESIGN MECHANICS CAPT).
+// next to the walled block count as "in the zone" (capture, DESIGN MECHANICS CAPT); zoneWallMarginByType: other margin per type.
 // zoneHeld: hold trackers registered at load (zone, group) are updated on every recount, independent of which
 // conditions happen to be evaluated – held time is the same on every client.
 import { SCENARIO } from '../../config.js';
@@ -37,11 +37,11 @@ export class Zones {
     this.index = new Map(); // 'm:t1' / 'm:w' -> zone index (lookup only, never iterated)
     this.zoneRects = [];    // zone index -> [rect…] (Map.markerRect boxes)
     this.zoneRefs = [];     // zone index -> ref
-    const margin = SCENARIO.zoneWallMargin;
+    const marginOf = (m) => (m.substrate === 'B' ? SCENARIO.zoneWallMarginByType[m.type] ?? SCENARIO.zoneWallMargin : 0);
     const markers = map?.markers ?? [];
     const keys = [];
     for (const m of markers) {
-      const rect = map.markerRect(m, m.substrate === 'B' ? margin : 0);
+      const rect = map.markerRect(m, marginOf(m));
       if (!rect) continue;
       this.#add(`m:${m.id}`, [rect]);
       if (m.key && !keys.includes(m.key)) keys.push(m.key);
@@ -50,7 +50,7 @@ export class Zones {
       if (this.index.has(`m:${key}`)) continue;
       const rects = [];
       for (const m of map.markersOfKey(key)) {
-        const r = map.markerRect(m, m.substrate === 'B' ? margin : 0);
+        const r = map.markerRect(m, marginOf(m));
         if (r) rects.push(r);
       }
       if (rects.length) this.#add(`m:${key}`, rects);

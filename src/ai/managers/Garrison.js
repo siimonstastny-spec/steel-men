@@ -15,6 +15,7 @@ import { AI, AID1 } from '../../config.js';
 import { resolve } from '../../game/commands/CommandBus.js';
 import { PRIORITY, dist, posOf, add, dirTo, rotate, alive, strengthOf, hpOf, Reason, unitValue } from '../util.js';
 import { structureMatches } from '../AiData.js';
+import { techOf } from './Tech.js';
 
 /** Order of candidates for the garrison: robots before vehicles, nearest the HQ first, then eid */
 const byHome = (anchor) => (a, b) => (a.isMech ? 0 : 1) - (b.isMech ? 0 : 1)
@@ -145,6 +146,10 @@ export class GarrisonManager {
         gr.nextAt = now + (cfg.legSeconds ?? AID1.defaults.legSeconds);
         this.stats.legs++;
       }
+      if (techOf(ai).danger) { // [SW1] strike circle / radiation zone somewhere: legs around it
+        this.#patrolAround(gr, units, i * size, Math.min(units.length, (i + 1) * size), due, now, `garrison:${i}`);
+        continue;
+      }
       const point = this.ring[gr.leg % points];
       this.send.length = 0;
       for (let k = i * size; k < Math.min(units.length, (i + 1) * size); k++) {
@@ -156,6 +161,35 @@ export class GarrisonManager {
       ai.issue({ type: 'patrol', units: [...this.send], point: { x: point.x, z: point.z }, queued: false },
         { priority: PRIORITY.low, key: `garrison:${i}` });
     }
+  }
+
+  /**
+   * [SW1] Patrol of one group (units[from … to − 1]) while a strike circle / radiation zone exists: the next point of
+   * the ring that every member reaches without crossing one. Members inside are led out by TechManager.evacuate. No
+   * such point: members whose patrol crosses the danger stop and the group waits; it walks on once the danger is over.
+   */
+  #patrolAround(gr, units, from, to, due, now, key) {
+    const ai = this.ai;
+    const tech = techOf(ai);
+    const free = [];
+    for (let k = from; k < to; k++) if (!tech.dangerAt(units[k].position.x, units[k].position.z)) free.push(units[k]);
+    // (not again within resendSeconds: the formation spot of a member may lie a bit nearer to the danger than the point)
+    const resend = ai.diff.tech?.evacuate?.resendSeconds ?? 0;
+    const crosses = (u) => u.order?.type === 'patrol' && tech.crossesDanger(u.order.points[0], u.order.points[1])
+      && now - (ai.military.lastOrder.get(u.eid)?.time ?? -Infinity) >= resend;
+    const n = this.ring.length;
+    let point = null;
+    for (let k = 0; k < n && !point; k++) {
+      const p = this.ring[(gr.leg + k) % n];
+      if (free.some((u) => tech.crossesDanger(u.position, p))) continue;
+      point = p;
+      gr.leg += k;
+    }
+    const send = free.filter((u) => (point ? due || u.order?.type !== 'patrol' || crosses(u) : crosses(u))).map((u) => u.eid);
+    if (!send.length) return;
+    if (!point) { ai.issue({ type: 'stop', units: send }, { priority: PRIORITY.normal, key }); return; }
+    for (const eid of send) ai.military.lastOrder.set(eid, { type: 'patrol', x: point.x, z: point.z, time: now });
+    ai.issue({ type: 'patrol', units: send, point: { x: point.x, z: point.z }, queued: false }, { priority: PRIORITY.low, key });
   }
 
   /** Patrol points: cfg.points on a ring of cfg.radius around the HQ, the first one towards the approach (reused) */

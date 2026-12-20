@@ -4,6 +4,7 @@
 // then explores by itself).
 import { AI } from '../../config.js';
 import { resolve } from '../../game/commands/CommandBus.js';
+import { techOf } from './Tech.js';
 import { PRIORITY, dist, posOf, alive } from '../util.js';
 
 export class ScoutManager {
@@ -20,6 +21,8 @@ export class ScoutManager {
     if (!cfg.enabled || now < (cfg.startAt ?? 0)) return;
     let scout = bb.scoutEid === null ? null : resolve(ai.world, bb.scoutEid);
     if (scout && (!alive(scout) || (scout.isMech && !scout.crew))) scout = null;
+    // [SW1] running from a superweapon strike: no new point, afterwards it gets its way again
+    if (scout && bb.evacuating?.has(scout.eid)) { this.waypoint = null; return; }
     if (bb.recon && !bb.recon.done) { this.#recon(scout, now); return; } // v5: look before the attack (Strategy)
     if (p.knownStructures().length || bb.state !== 'build') { this.#release(); return; }
     // v3: most likely enemy start first (map symmetry, Perception.enemyStartGuesses)
@@ -34,6 +37,7 @@ export class ScoutManager {
     }
     if (this.waypoint && (p.isExplored(this.waypoint) || dist(posOf(scout), this.waypoint) < AI.scoutWaypointRadius)) this.waypoint = null;
     if (!this.waypoint) {
+      if (techOf(ai).strikeAt(points[0].x, points[0].z)) return; // [SW1] a superweapon is about to hit there: wait
       this.waypoint = points[0];
       ai.issue({ type: 'move', units: [scout.eid], point: { ...this.waypoint }, queued: false }, { priority: PRIORITY.normal });
     }
@@ -62,6 +66,7 @@ export class ScoutManager {
     const point = building ? { x: building.x, z: building.z } : p.enemyStartGuesses()[0];
     if (!point) { this.#reconDone(now, 'nothing to look at'); return; }
     if (dist(posOf(scout), point) < AI.recon.arriveRadius) { this.#reconDone(now, 'arrived'); return; }
+    if (techOf(ai).strikeAt(point.x, point.z)) return; // [SW1]
     if (!this.waypoint || dist(this.waypoint, point) > AI.scoutWaypointRadius) {
       this.waypoint = point;
       ai.issue({ type: 'move', units: [scout.eid], point: { ...point }, queued: false }, { priority: PRIORITY.high });

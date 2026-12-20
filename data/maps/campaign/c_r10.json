@@ -152,17 +152,24 @@
   ],
   "markers": [
     { "key": "b", "index": 1, "id": "b1", "type": "base", "substrate": "?", "rect": [52, 64, 79, 83], "col": 66, "row": 74, "cells": 560, "label": "Centrální jeskyně – opevnění radikálů (AI-pevnost)" },
-    { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "?", "rect": [112, 44, 115, 47], "col": 114, "row": 46, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
-    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "?", "rect": [16, 48, 19, 51], "col": 18, "row": 50, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
-    { "key": "t", "index": 3, "id": "t3", "type": "objective", "substrate": "?", "rect": [28, 108, 31, 111], "col": 30, "row": 110, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
-    { "key": "t", "index": 4, "id": "t4", "type": "objective", "substrate": "?", "rect": [100, 108, 103, 111], "col": 102, "row": 110, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
-    { "key": "t", "index": 5, "id": "t5", "type": "objective", "substrate": "?", "rect": [64, 112, 67, 115], "col": 66, "row": 114, "cells": 16, "label": "Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
+    { "key": "t", "index": 1, "id": "t1", "type": "objective", "substrate": "?", "rect": [112, 44, 115, 47], "col": 114, "row": 46, "cells": 16, "label": "[object] Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
+    { "key": "t", "index": 2, "id": "t2", "type": "objective", "substrate": "?", "rect": [16, 48, 19, 51], "col": 18, "row": 50, "cells": 16, "label": "[object] Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
+    { "key": "t", "index": 3, "id": "t3", "type": "objective", "substrate": "?", "rect": [28, 108, 31, 111], "col": 30, "row": 110, "cells": 16, "label": "[object] Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
+    { "key": "t", "index": 4, "id": "t4", "type": "objective", "substrate": "?", "rect": [100, 108, 103, 111], "col": 102, "row": 110, "cells": 16, "label": "[object] Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
+    { "key": "t", "index": 5, "id": "t5", "type": "objective", "substrate": "?", "rect": [64, 112, 67, 115], "col": 66, "row": 114, "cells": 16, "label": "[object] Nálož radikálů u opěrného sloupu pod archou (zneškodnit; odpočet) – t1 V, t2 Z, t3 JZ, t4 JV, t5 jižní sál pod hlavní archou" },
     { "key": "u", "index": 1, "id": "u1", "type": "base", "substrate": "?", "rect": [48, 32, 51, 35], "col": 50, "row": 34, "cells": 16, "label": "Kooperace: start B – druhá servisní šachta na západě vstupního sálu (K10 W6)" },
-    { "key": "w", "index": 1, "id": "w1", "type": "spawn", "substrate": "?", "rect": [4, 84, 7, 91], "col": 6, "row": 88, "cells": 32, "label": "Nákladní výtah z loděnice (posily radikálů shora; po zneškodnění všech náloží únikový výtah)" },
-    { "key": "w", "index": 2, "id": "w2", "type": "spawn", "substrate": "?", "rect": [124, 84, 127, 91], "col": 126, "row": 88, "cells": 32, "label": "Nákladní výtah z loděnice (posily radikálů shora; po zneškodnění všech náloží únikový výtah)" }
+    { "key": "w", "index": 1, "id": "w1", "type": "spawn", "substrate": "?", "rect": [4, 84, 7, 91], "col": 6, "row": 88, "cells": 32, "label": "[object] Nákladní výtah z loděnice (posily radikálů shora; po zneškodnění všech náloží únikový výtah)" },
+    { "key": "w", "index": 2, "id": "w2", "type": "spawn", "substrate": "?", "rect": [124, 84, 127, 91], "col": 126, "row": 88, "cells": 32, "label": "[object] Nákladní výtah z loděnice (posily radikálů shora; po zneškodnění všech náloží únikový výtah)" }
   ],
   "zones": { "built": [], "liquid": [[79, 94, 83, 98], [76, 95, 78, 98], [84, 95, 87, 98], [43, 96, 44, 98], [56, 96, 59, 99], [72, 96, 75, 99], [88, 96, 88, 97], [45, 97, 46, 99], [55, 97, 55, 99], [47, 98, 54, 99], [44, 99, 44, 99]], "builtKinds": [],
     "structures": [
+      { "id": 1, "role": "object", "kind": "charge", "culture": "", "rects": [[112, 44, 115, 47]], "dir": 0, "state": "intact", "marker": "t1", "seed": 3972484300 },
+      { "id": 2, "role": "object", "kind": "charge", "culture": "", "rects": [[16, 48, 19, 51]], "dir": 0, "state": "intact", "marker": "t2", "seed": 4022817157 },
+      { "id": 3, "role": "object", "kind": "charge", "culture": "", "rects": [[28, 108, 31, 111]], "dir": 0, "state": "intact", "marker": "t3", "seed": 4006039538 },
+      { "id": 4, "role": "object", "kind": "charge", "culture": "", "rects": [[100, 108, 103, 111]], "dir": 0, "state": "intact", "marker": "t4", "seed": 3922151443 },
+      { "id": 5, "role": "object", "kind": "charge", "culture": "", "rects": [[64, 112, 67, 115]], "dir": 0, "state": "intact", "marker": "t5", "seed": 3905373824 },
+      { "id": 6, "role": "object", "kind": "elevator", "culture": "", "rects": [[4, 84, 7, 91]], "dir": 0, "state": "intact", "marker": "w1", "seed": 3955706681 },
+      { "id": 7, "role": "object", "kind": "elevator", "culture": "", "rects": [[124, 84, 127, 91]], "dir": 0, "state": "intact", "marker": "w2", "seed": 3938929062 }
     ] },
   "blueprint": "docs/maps/blueprints/C_R10.txt",
   "rows": [

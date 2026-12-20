@@ -166,6 +166,8 @@ export class CampaignMode {
     if (p.harass === false) d.squads.harass = { ...d.squads.harass, enabled: false };
     if (p.scoutFirst === false) d.attack.scoutFirst = false;
     if (Number.isFinite(p.repairBelow)) d.repair.buildingBelow = p.repairBelow;
+    // [SW1] no superweapon of its own (program, building, launch) unless the side / profile says superweapon: true; it still runs from strikes
+    if (p.superweapon !== true && d.tech?.superweapon) d.tech = { ...d.tech, superweapon: false };
     ai.diff = d;
     // fortress: only the vehicle steps of the build order (trucks / builders), no defence plan – Fortress.js rebuilds
     const order = fortress || p.buildOrder === false ? b.buildOrder.filter((s) => s.unit) : b.buildOrder;
