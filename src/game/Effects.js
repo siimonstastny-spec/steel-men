@@ -2,7 +2,7 @@
 // Explosion shapes (src/fx/BurstShapes.js) are static meshes – all their animation happens here.
 import * as THREE from 'three';
 import { BurstShapes } from '../fx/BurstShapes.js';
-import { VFX, R2, SOUND_HOOKS, A16, AUDIO, WEAPON_FX, ABILITIES, SHOT_ORIGIN_V2 } from '../config.js';
+import { VFX, R2, SOUND_HOOKS, A16, AUDIO, WEAPON_FX, ABILITIES, SHOT_ORIGIN_V2, PART_FX } from '../config.js';
 import { play } from '../audio/Sound.js';
 import { effectScale, effectCount, weaponFxTier, onGraphicsChange, getRenderSettings } from '../core/Graphics.js';
 import { loadExplosionData, explosionData, explosionPlan, damagePlan, ParticleField } from './ExplosionStyles.js';
@@ -11,6 +11,7 @@ import { FxLibrary } from '../fx/FxLibrary.js';
 import { WeaponFxMap, colorInt } from '../fx/WeaponFxMap.js';
 import { ProjectileRenderer } from '../fx/ProjectileRenderer.js';
 import { ClipFxPool } from '../fx/ClipFxPool.js';
+import { PartFx } from '../fx/PartFx.js'; // [NM3-W1]
 
 const TRACER_LIFE = VFX.tracerLife;
 const DEFAULT_IMPACT = AUDIO.impactEvents.metal; // [Z4] impact sound when the caller gives none
@@ -24,6 +25,7 @@ const _flameNear = [0, 0, 0]; // maker colours of the flame particles
 const _flameFar = [0, 0, 0];
 const _flameColor = new THREE.Color();
 const _shotFrom = new THREE.Vector3(); // [AN1-F7 muzzle] drawn start of the current shot (animated V2 muzzle)
+const _waveColor = new THREE.Color(); // [NM3-W1b] colour of a ground wave
 const FX_TAU = Math.PI * 2;
 const FX_DEG = Math.PI / 180;
 const PENDING_NONE = 0;      // [FX1] Effects.#pending kinds
@@ -101,6 +103,7 @@ class ProjectileBatch {
     rec.halo.set(color);
     rec.core.copy(rec.halo).lerp(_pWhite, VFX.projectile.coreWhite);
     rec.done = false;
+    rec.vOrb = null;         // [NM3-W1] world.orbs entry this record draws (Effects.projectile)
     rec.vis = null;          // [FX1] visual fields (Effects.projectile fills them): variant, size, colour, age, …
     rec.vMuzzle = false;
     this.live.push(rec);
@@ -144,6 +147,27 @@ class ProjectileBatch {
     if (this.core.instanceColor) this.core.instanceColor.needsUpdate = this.glow.instanceColor.needsUpdate = true;
   }
 
+  /**
+   * [NM3-W1] A pass-through orb is drawn where the simulation has it (world.orbs, read only) and ends with it – at its last
+   * unit, a wall or the end of its way. Its record has no arrival callback (Combat.launchOrb), so nothing in the simulation
+   * depends on when it ends. The entry is recycled: another attacker or more way left than before = it is gone.
+   */
+  #followOrb(rec) {
+    const o = rec.vOrb;
+    if (o.attacker !== rec.vOrbBy || o.left > rec.vOrbLeft || rec.life <= 0) {
+      rec.hit.copy(rec.vPos);
+      rec.vOrb = rec.vOrbBy = null;
+      rec.done = true;
+      rec.timeout = false;
+      return;
+    }
+    rec.vOrbLeft = o.left;
+    rec.pos.set(o.x, (rec.vOrbBy.world?.heightAt(o.x, o.z) ?? 0) + o.height, o.z);
+    const ahead = Math.max(1, o.left);
+    rec.dirX = o.dx * ahead; rec.dirY = 0; rec.dirZ = o.dz * ahead;
+    rec.vPos.copy(rec.pos).addScaledVector(rec.vOff, Math.max(0, 1 - (rec.vOrbTotal - o.left) / PART_FX.orb.offsetFade));
+  }
+
   update(dt) {
     const live = this.live;
     if (!live.length) return;
@@ -152,6 +176,7 @@ class ProjectileBatch {
     for (let i = 0; i < live.length; i++) {
       const rec = live[i];
       rec.life -= dt;
+      if (rec.vOrb !== null) { this.#followOrb(rec); continue; } // [NM3-W1]
       let target;
       try { target = rec.aim(); } catch (e) { rec.done = true; rec.timeout = true; error ??= e; continue; } // one bad aim must not drop the batch
       _pDir.subVectors(target, rec.pos);
@@ -231,6 +256,7 @@ export class Effects {
     this.fxRenderer = new ProjectileRenderer(scene, this.fxLibrary, () => (explosionData() ? this.#field() : null));
     this.fxRenderer.onItemEnd = (item, cancelled) => this.#itemEnd(item, cancelled);
     this.clipFx = new ClipFxPool(scene, this.fxLibrary);
+    this.partFx = new PartFx(scene, () => (explosionData() ? this.#field() : null)); // [NM3-W1] effects of the moving mech parts
     this.terrain = null;    // (x, z) => ground height (setTerrain), for ground / airburst impacts
     this.fxTier = 'simple';
     this.fxDensity = WEAPON_FX.byDensity.full;
@@ -258,7 +284,7 @@ export class Effects {
   weaponHit(weaponId, point, { color = null, maker = null } = {}) {
     this.#flush();
     if (!this.#glbOn()) return;
-    const v = this.fxMap.byWeapon(weaponId, maker);
+    const v = this.fxMap.byWeapon(weaponId, maker ?? this.#sourceMaker());
     if (v) this.#spawnImpact(v, point, color !== null ? colorInt(color) : v.color, false);
   }
 
@@ -279,6 +305,7 @@ export class Effects {
       const data = await res.json();
       if (this.#disposed) return;
       this.fxMap = new WeaponFxMap(data);
+      this.partFx.setMakerColors(data.makerColors); // [NM3-W1]
       this.#fxReady();
       const list = [];
       for (const [kind, names] of Object.entries(data.files ?? {})) {
@@ -404,20 +431,22 @@ export class Effects {
     const r = this.fxRenderer;
     const b = v.projectile ? r.batch(v.projectile) : null;
     const color = v.color >= 0 ? v.color : (v.dataColor >= 0 || !v.id ? p.color : -1);
-    if (!b) { this.#simpleTracer(p.from, p.to, v.maker && !v.kinetic ? v.color : p.color >= 0 ? p.color : WEAPON_FX.fallbackTracerColor);if (!p.cancelImpact) this.#spawnImpact(v, p.to, color, false); return; }
+    if (!b) { if (!v.groundWave) this.#simpleTracer(p.from, p.to, v.maker && !v.kinetic ? v.color : p.color >= 0 ? p.color : WEAPON_FX.fallbackTracerColor);if (!p.cancelImpact) this.#spawnImpact(v, p.to, color, false); return; }
     _fxDir.subVectors(p.to, p.from);
     const len = _fxDir.length();
     if (len > 1e-6) _fxDir.multiplyScalar(1 / len); else _fxDir.set(0, 0, 1);
     const held = b.mode === 'beam' || b.mode === 'length';
+    const side = p.side ? v.sideBeam : null; // [NM3-W1b] thinner, weaker, no muzzle flash of its own
     let muzzle = -1;
-    if (v.muzzle && !p.continuation && this.fxDensity.muzzles) {
+    if (v.muzzle && !side && !p.continuation && this.fxDensity.muzzles) {
       muzzle = this.clipFx.muzzle(v.muzzle, p.from, _fxDir, this.#muzzleScale(v, v.size), this.#colorArg(v.kinetic ? v.fxColor : color), held, !!v.maker);
     }
     let item = null;
     if (b.mode === 'beam') {
       const ex = b.extras;
-      const width = (Number(ex.beam_width) || Number(ex.arc_width) || 1) * v.beamWidth * WEAPON_FX.beamWidthScale;
+      const width = (Number(ex.beam_width) || Number(ex.arc_width) || 1) * v.beamWidth * WEAPON_FX.beamWidthScale * (side?.width ?? 1);
       item = r.beam(v.projectile, p.from, p.to, color, width, WEAPON_FX.beamSeconds);
+      if (item && side) item.strength = side.strength;
       if (item) { item.muzzle = muzzle; item.impact = p.cancelImpact ? -1 : this.#spawnImpact(v, p.to, color, true); return; }
     } else if (b.mode === 'size') {
       item = r.bullet(v.projectile, p.from, p.to, color, v.size, WEAPON_FX.bulletSpeed);
@@ -523,21 +552,21 @@ export class Effects {
   }
 
   // the old instant shot line (simple tier, or a shot whose model is not loaded yet)
-  #simpleTracer(from, to, color) {
+  #simpleTracer(from, to, color, strength = 1) {
     const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 });
+    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: strength });
     const line = new THREE.Line(geo, mat);
     this.scene.add(line);
     this.items.push({
       life: TRACER_LIFE,
-      update: (dt, item) => { mat.opacity = Math.max(0, item.life / TRACER_LIFE); },
+      update: (dt, item) => { mat.opacity = strength * Math.max(0, item.life / TRACER_LIFE); },
       dispose: () => { this.scene.remove(line); geo.dispose(); mat.dispose(); },
     });
   }
 
   #pending = {
     kind: PENDING_NONE, variant: null, list: null, weapon: null, maker: null, color: -1, energy: false, length: 0, airborne: false,
-    burst: BURST_UNKNOWN, continuation: false, cancelImpact: false, from: new THREE.Vector3(), to: new THREE.Vector3(),
+    burst: BURST_UNKNOWN, continuation: false, cancelImpact: false, side: false, from: new THREE.Vector3(), to: new THREE.Vector3(),
   };
   #lastEnd = new THREE.Vector3();
   #hasLastEnd = false;
@@ -570,6 +599,27 @@ export class Effects {
     return vis.muzzleWorld(src.part, src.index, out); // false = pose stale / missing (MechV2Visual.poseFresh): simulated
   }
 
+  /** [NM3-W1] Faction that built the fusion part named by shotSource, only for parts with moving nodes (null = native colours) */
+  #sourceMaker() {
+    const src = this.#src;
+    return src.part ? src.unit?.procModel?.motion?.makerOf?.(src.part) ?? null : null;
+  }
+
+  /** [NM3-W1] Tells the moving nodes of the shooter about its shot (start `at`); true = they draw it themselves (held beam) */
+  #partShot(from, at, to) {
+    const src = this.#src;
+    const motion = src.part ? src.unit?.procModel?.motion : null;
+    if (!motion?.shot || !this.#near(from, src.from, SHOT_ORIGIN_V2.matchEpsilon)) return false;
+    try { return motion.shot(src.part, src.index, at, to); } catch (e) { warnVisual(e); return false; }
+  }
+
+  /** [NM3-W1] The pass-through orb Combat.launchOrb put into world.orbs right before it asked for this projectile, or null */
+  #launchedOrb(from, weapon) {
+    const orbs = this.#src.unit?.world?.orbs;
+    const o = orbs?.length ? orbs[orbs.length - 1] : null;
+    return o && o.attacker === this.#src.unit && o.s?.id === weapon && o.x === from.x && o.z === from.z ? o : null;
+  }
+
   /**
    * [J1] Headless mode for restoring a saved game: no tracers, bursts, particles, indicators, beams or sounds are
    * created and projectiles are not drawn. Everything the simulation depends on still runs: projectile flight and
@@ -580,7 +630,7 @@ export class Effects {
   setHeadless(on) {
     this.headless = Boolean(on);
     this.projectiles.headless = this.headless;
-    if (this.headless) { this.#pending.kind = PENDING_NONE; this.fxRenderer.clear(); this.#endFlames(); } // [FX1] visual items end
+    if (this.headless) { this.#pending.kind = PENDING_NONE; this.fxRenderer.clear(); this.#endFlames(); this.partFx.clear(); } // [FX1] visual items end
   }
 
   /** Loads the explosion data once */
@@ -759,7 +809,19 @@ export class Effects {
     play(impact, { position: to }); // [A6] the shot line ends where it hits; [Z4] event by weapon / hit (Combat)
     this.#flush();
     const start = this.#drawnStart(from, _shotFrom) ? _shotFrom : from; // [AN1-F7 muzzle] drawn from the animated muzzle
-    if (!this.#glbOn()) { const m = this.#made(weapon, maker); this.#simpleTracer(start, to, m && !m.kinetic ? m.color : color); return; }
+    maker ??= this.#sourceMaker(); // [NM3-W1]
+    if (this.#partShot(from, start, to)) { // [NM3-W1] held beam: only the hit is drawn here
+      const v = this.#glbOn() ? this.fxMap.byWeapon(weapon, maker) : null;
+      if (v) { try { this.#spawnImpact(v, to, v.color >= 0 ? v.color : v.dataColor, false); } catch (e) { warnVisual(e); } }
+      this.#lastEnd.copy(to); // a deflected beam goes on from here
+      this.#hasLastEnd = true;
+      return;
+    }
+    // [NM3-W1b] by weapon id: discharge = wave without a shot line, later shots of a burst = weaker side beams
+    const own = weapon && this.#fxReady() ? this.fxMap.byWeapon(weapon, maker) : null;
+    if (own?.groundWave && this.#groundWave(own, from, to, color)) return;
+    const side = !!own?.sideBeam && this.#src.index > 0 && this.#near(from, this.#src.from, SHOT_ORIGIN_V2.matchEpsilon);
+    if (!this.#glbOn()) { const m = this.#made(weapon, maker); this.#simpleTracer(start, to, m && !m.kinetic ? m.color : color, side ? own.sideBeam.strength : 1); return; }
     try {
       const p = this.#pending;
       const c = colorInt(color);
@@ -777,9 +839,28 @@ export class Effects {
       p.burst = !weapon && this.fxMap.splashAmbiguous(p.list) ? 0 : BURST_UNKNOWN; // 0 = no burst seen yet
       p.continuation = this.#continuation(from); // simulated start (pierce / deflect points are simulated too)
       p.cancelImpact = false;
+      p.side = side; // [NM3-W1b]
       this.#lastEnd.copy(to);
       this.#hasLastEnd = true;
     } catch (e) { this.#pending.kind = PENDING_NONE; warnVisual(e); }
+  }
+
+  /**
+   * [NM3-W1b] Discharge of variant v at the hit point: the drained shields flash; the simple tier draws the wave here
+   * (true = nothing else to draw), the GLB tier goes on to its wave model (#drawInstant).
+   */
+  #groundWave(v, from, to, color) {
+    const src = this.#src;
+    const radius = v.splash > 0 ? v.splash : WEAPON_FX.defaultImpactRadius;
+    const world = this.#near(from, src.from, SHOT_ORIGIN_V2.matchEpsilon) ? src.unit?.world : null;
+    try {
+      if (world) this.partFx.shieldPulse(world, to, radius);
+      if (this.#glbOn()) return false;
+      _fxEnd.copy(to);
+      if (this.terrain) _fxEnd.y = this.terrain(to.x, to.z);
+      this.partFx.groundWave(_fxEnd, radius, _waveColor.set(v.color >= 0 ? v.color : color));
+    } catch (e) { warnVisual(e); }
+    return true;
   }
 
   /**
@@ -794,6 +875,7 @@ export class Effects {
     const cfg = VFX.projectile;
     const r = (size > 0 ? size : cfg.defaultSize) * cfg.sizeScale;
     const spec = cfg.shapes[shape] ?? cfg.shapes.orb;
+    if (!this.headless) maker ??= this.#sourceMaker(); // [NM3-W1]
     // fusion weapon: the variant in the maker's colour (null = native colours); visual only
     let made = null;
     if (maker && !this.headless && this.#fxReady()) {
@@ -808,6 +890,15 @@ export class Effects {
     // [AN1-F7 muzzle] drawn from the animated muzzle: offset that fades over the flight (ProjectileBatch.update)
     const drawn = this.#drawnStart(from, _shotFrom);
     if (drawn) { rec.vOff.subVectors(_shotFrom, from); rec.vPos.copy(_shotFrom); }
+    this.#partShot(from, drawn ? _shotFrom : from, null); // [NM3-W1]
+    const orb = this.#launchedOrb(from, weapon); // [NM3-W1] drawn along the simulated orb from now on
+    if (orb) {
+      rec.vOrb = orb; rec.vOrbBy = orb.attacker;
+      rec.vOrbLeft = rec.vOrbTotal = orb.left;
+      rec.vOff.copy(rec.vPos); // drawn start − place of the orb over the terrain
+      rec.vOff.x -= orb.x; rec.vOff.z -= orb.z;
+      rec.vOff.y -= (orb.attacker.world?.heightAt(orb.x, orb.z) ?? 0) + orb.height;
+    }
     this.#flush();
     if (!this.#glbOn()) return;
     try {
@@ -831,11 +922,16 @@ export class Effects {
    * @param {object[]} layers
    * @param {THREE.Vector3} position  ground point of the effect
    * @param {object} [opts]  { size = 1 (scale multiplier), heightUnit = 1 (layer.height × this), sound ([A6] Sound.js
-   *   event; default explosionLarge / explosionSmall by size, SOUND_HOOKS.burstLargeSize) }
+   *   event; default explosionLarge / explosionSmall by size, SOUND_HOOKS.burstLargeSize), wave ([NM3-W1] { radius, part }:
+   *   shock wave with dust in the colour of the part's maker instead of the layers – stomp) }
    */
-  burst(layers, position, { size = 1, heightUnit = 1, sound = null } = {}) {
+  burst(layers, position, { size = 1, heightUnit = 1, sound = null, wave = null } = {}) {
     if (this.headless) return; // [J1] no shapes, no sound
     play(sound ?? (size >= SOUND_HOOKS.burstLargeSize ? 'explosionLarge' : 'explosionSmall'), { position });
+    if (wave) { // [NM3-W1]
+      try { this.partFx.stompWave(position, wave.radius, wave.part); } catch (e) { warnVisual(e); }
+      return;
+    }
     // [FX1] a weapon splash replaced by the GLB impact of its shot (the sound above stays)
     if ((layers === VFX.splashImpact || layers === VFX.energyImpact) && this.#glbOn()) {
       let skip = false;
@@ -979,6 +1075,7 @@ export class Effects {
     this.#flush(); // a shot sent from an arrival callback (pierce) is drawn in its tick
     if (!this.headless) {
       this.field?.update(dt); // [J1] particles are visual only
+      this.partFx.update(dt); // [NM3-W1]
       this.#updateFlames();
     }
     try { this.clipFx.update(dt); } catch (e) { warnVisual(e); } // [FX1] W2: visual time (also headless)
@@ -1011,6 +1108,7 @@ export class Effects {
       this.#endFlames();
       this.fxRenderer.dispose();
       this.clipFx.dispose();
+      this.partFx.dispose(); // [NM3-W1]
       this.fxLibrary.dispose();
       this.fxMap = null;
     }

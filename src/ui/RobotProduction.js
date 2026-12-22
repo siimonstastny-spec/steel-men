@@ -8,8 +8,8 @@
 //     (no mech drives in for service meanwhile). "Assemble" sends 'queueMech' – the simulation takes the parts,
 //     pays rules.mechAssembly and spawns the mech in front of the bay.
 //   • service page while a mech is inside: 'serviceRepair' / 'serviceSwap' / 'serviceCancel' / 'serviceRelease'
-//   • 3D hologram in every own bay (MechHologram): the mech being assembled (Chassis for parts not installed yet,
-//     the parts appear one by one with the progress) or, while the bay is selected, the preview of the choice.
+//   • 3D hologram in every own bay (MechHologram): the mech being assembled ([CHASSIS] steel skeleton under the hologram,
+//     the parts grow in one by one with the progress) or, while the bay is selected, the preview of the choice.
 import { HUD, ROBOT_PRODUCTION, HOLOGRAM, ARMS, BAY_CREW, SHIFT_BATCH, PART_SALE, TEAMS } from '../config.js';
 import { partIconUrl } from './IconRenderer.js';
 import { bayCrewCount } from '../game/BayCrew.js';
@@ -22,9 +22,12 @@ import { progressOf } from './ProductionQueue.js';
 import { MechHologram, PartHologram } from '../units/MechHologram.js';
 import { taskProgress, waitingMech, canRelease } from '../game/Repair.js';
 import { localTeam } from '../core/LocalPlayer.js';
+import { getSettings } from '../core/Profile.js';
 import { uiId, UI_ID, hasUiHighlightPrefix } from './tutorialHighlight.js'; // [UPR2e] tutorial highlight ids (slot:, part:, btn:)
 
 const PERCENT = 100;
+/** [CHASSIS] Hologram slot without a part: only the skeleton stands there */
+const EMPTY_SLOT = Object.freeze({ key: null, frame: true });
 
 /** Service state of a bay as text: repairing / swapping with progress, stopped for lack of resources, idle */
 export function serviceState(s) {
@@ -67,6 +70,9 @@ export class RobotProduction {
     this.serviceSlot = MECH_SLOTS[0];
     this.loadout = Object.fromEntries(MECH_SLOTS.map((s) => [s, null])); // chosen stocked part per slot
     this.leftEmpty = new Set();  // optional slots the player chose to leave empty (no arm)
+    this.autoPick = null;        // settings.ui.autoPickParts in force (#syncPicks): free slots take stocked parts by themselves
+    this.draftBay = null;        // bay of the player's last pick, until its choice ends (assembled / cancelled)
+    this.draftSeen = false;      // the simulation has confirmed the draft of draftBay
     this.holograms = new Map();  // assembly bay structure -> MechHologram
     this.assemblyCache = new WeakMap(); // [ASM-V2] queue item -> { done, slots } of the assembly hologram
     this.preview = { slots: null, dirty: true, version: -1, team: null }; // preview hologram slots, kept while unchanged
@@ -210,10 +216,11 @@ export class RobotProduction {
   #optional(slot) { return !ROBOT_PRODUCTION.requiredSlots.includes(slot); }
 
   /**
-   * Keeps the chosen parts valid: a slot whose part ran out takes the first stocked one (or none); an optional
-   * slot the player left empty stays empty.
+   * Keeps the chosen parts valid: a slot whose part ran out takes the first stocked one (none without autoPick or
+   * stock); an optional slot the player left empty stays empty.
    */
   #refreshLoadout() {
+    this.#syncPicks();
     const used = new Map(); // stock key -> pieces already given to earlier slots (2 arms of a type need 2 in stock)
     const take = (key) => used.set(key, (used.get(key) ?? 0) + 1);
     const free = (key) => this.stock.count(this.team, key) - (used.get(key) ?? 0) > 0;
@@ -221,10 +228,31 @@ export class RobotProduction {
       if (this.leftEmpty.has(slot)) { this.loadout[slot] = null; continue; }
       const key = this.loadout[slot];
       if (key && free(key)) { take(key); continue; }
-      const next = this.#stocked(slot).find((p) => free(p.key));
+      const next = this.autoPick ? this.#stocked(slot).find((p) => free(p.key)) : null;
       this.loadout[slot] = next ? next.key : null;
       if (next) take(next.key);
     }
+  }
+
+  /** Follows settings.ui.autoPickParts; without it the choice starts empty again once the mech is ordered or the draft dropped (per frame) */
+  #syncPicks() {
+    const auto = getSettings().ui?.autoPickParts ?? ROBOT_PRODUCTION.autoPickDefault;
+    if (auto !== this.autoPick) {
+      this.autoPick = auto;
+      this.preview.dirty = true;
+      if (!auto) this.#clearPicks();
+    }
+    if (!this.draftBay) return;
+    if (this.draftBay.assemblyDraft) { this.draftSeen = true; return; }
+    if (!this.draftSeen) return;   // the command has not run yet
+    this.draftBay = null;
+    if (!auto) this.#clearPicks();
+  }
+
+  #clearPicks() {
+    for (const slot of MECH_SLOTS) this.loadout[slot] = null;
+    this.leftEmpty.clear();
+    this.preview.dirty = true;   // the panel follows with the next HUD refresh
   }
 
   /**
@@ -235,6 +263,7 @@ export class RobotProduction {
   #choose(structure, slot, key) {
     if (structure.service) { this.buildMenu.notify(t('assembly.blockedByService')); return; }
     if (!structure.assemblyDraft) this.buildMenu.submit({ type: 'setAssemblyDraft', bay: structure.eid, on: true });
+    if (this.draftBay !== structure) { this.draftBay = structure; this.draftSeen = false; }
     this.loadout[slot] = key;
     if (key) this.leftEmpty.delete(slot); else this.leftEmpty.add(slot);
     this.preview.dirty = true;
@@ -414,6 +443,7 @@ export class RobotProduction {
     const world = this.buildMenu.world;
     const production = this.queue;
     if (!production) return;
+    this.#syncPicks();
     const selected = this.buildMenu.input.selectedStructure;
     for (const s of world.structures) {
       if (s.destroyed || !s.produces.includes('mech')) continue;
@@ -424,7 +454,7 @@ export class RobotProduction {
       const slots = s.service ? null
         : item?.kind === 'mech' ? this.#assemblySlots(item) : s === selected ? this.#previewSlots() : null;
       const holo = slots ? this.#hologramOf(s) : this.holograms.get(s);
-      if (slots) holo.show(slots); else holo?.hide();
+      if (slots) holo.show(slots, item?.kind === 'mech' ? this.#assembledParts(item) : 0); else holo?.hide();
       holo?.update(dt);
       this.#servicePart(s, dt);
     }
@@ -447,11 +477,9 @@ export class RobotProduction {
     const holo = seen ? this.#hologramOf(s) : this.holograms.get(s);
     if (!holo) return;
     holo.seenByLocal = Boolean(seen);
-    if (seen) holo.show(this.#assemblySlots(item)); else holo.hide();
+    if (seen) holo.show(this.#assemblySlots(item), this.#assembledParts(item)); else holo.hide();
     holo.update(dt);
   }
-
-  #frame(slot) { return { key: framePart(this.catalog, slot)?.key, frame: true }; }
 
   /** Part being swapped onto the serviced mech: hologram in its slot until it is mounted (a removed arm shows none) */
   #servicePart(s, dt) {
@@ -467,22 +495,29 @@ export class RobotProduction {
   /**
    * [ASM-V2] Mech being assembled: the chosen parts are hologram, and turn real one by one (MECH_SLOTS order: legs → torso →
    * arms) over HOLOGRAM.assembly.buildShare of the time; after that the finished mech stands without hologram until it
-   * leaves. An arm left empty shows nothing.
+   * leaves. [CHASSIS] The steel skeleton stands in every slot not built yet (MechHologram), in an arm left empty until the
+   * last part is done; `grow` = the part being built now.
    */
   #assemblySlots(item) {
     const { loadout } = item; // sim queue item of kind 'mech'
-    let n = 0;
-    for (let i = 0; i < MECH_SLOTS.length; i++) if (loadout[MECH_SLOTS[i]]) n++;
-    const done = Math.min(n, Math.floor((progressOf(item) * n) / HOLOGRAM.assembly.buildShare));
+    const done = Math.floor(this.#assembledParts(item));
     const cached = this.assemblyCache.get(item); // [ASM-V2] rebuilt only when another part turns real (called per frame)
     if (cached && cached.done === done) return cached.slots;
     const parts = MECH_SLOTS.filter((s) => loadout[s]);
     const slots = Object.fromEntries(MECH_SLOTS.map((s) => {
       const i = parts.indexOf(s);
-      return [s, i < 0 ? null : { key: loadout[s], frame: false, real: i < done }];
+      if (i < 0) return [s, done < parts.length ? EMPTY_SLOT : null];
+      return [s, { key: loadout[s], frame: false, real: i < done, grow: i === done }];
     }));
     this.assemblyCache.set(item, { done, slots });
     return slots;
+  }
+
+  /** [CHASSIS] Parts of the assembled mech built so far, with the share of the one being built (from the real progress; per frame) */
+  #assembledParts(item) {
+    let n = 0;
+    for (let i = 0; i < MECH_SLOTS.length; i++) if (item.loadout[MECH_SLOTS[i]]) n++;
+    return Math.min(n, (progressOf(item) * n) / HOLOGRAM.assembly.buildShare);
   }
 
   /** [ASM-V2] Releases the bay holograms and their real parts (new match / page teardown) */
@@ -493,14 +528,14 @@ export class RobotProduction {
     this.partHolograms.clear();
   }
 
-  /** Preview of the current choice while the bay is selected: chosen parts, Chassis for a missing required part */
+  /** Preview of the current choice while the bay is selected: chosen parts, [CHASSIS] the bare skeleton where none is chosen */
   #previewSlots() {
     // called every frame while a bay is selected: rebuilt only after a pick or a stock change (PartStock.version)
     const p = this.preview;
     if (p.slots && !p.dirty && p.version === this.stock.version && p.team === this.team) return p.slots;
     this.#refreshLoadout();
     p.slots = Object.fromEntries(MECH_SLOTS.map((s) => [s,
-      this.loadout[s] ? { key: this.loadout[s], frame: false } : this.#optional(s) ? null : this.#frame(s)]));
+      this.loadout[s] ? { key: this.loadout[s], frame: false } : EMPTY_SLOT]));
     p.dirty = false;
     p.version = this.stock.version;
     p.team = this.team;

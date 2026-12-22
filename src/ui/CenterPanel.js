@@ -18,6 +18,7 @@ import {
   esc, unitHp, unitIcon, hpColorOf, slimBar, pct, bonusText, VEHICLE_BONUS_KEYS, weaponDps, weaponState, weaponName, maxRange,
   damageOf, teamTag, wreckInfo,
 } from './hudUtil.js';
+import { vehicleAbilityLines, weaponTraits } from './AbilityText.js'; // [NM3-W2]
 
 const C = HUD_PANELS.center;
 const SEP = ' · ';
@@ -78,7 +79,7 @@ const GEOMETRY = `--cp-h:${C.height};--cp-left:${C.left};--cp-mid:${C.mid};--cp-
 const frame = (inner, style = '') => `<div class="cp" style="${GEOMETRY}${style}">`
   + `<i class="cp-l"></i><i class="cp-m"></i><i class="cp-r"></i><div class="cp-inner" data-scroll-key="cp-inner">${inner}</div></div>`;
 
-const hpValue = (hp, max) => `${Math.ceil(hp)}/${max}${SEP}${pct(max ? hp / max : 0)} % ${slimBar(hp, max)}`;
+const hpValue = (hp, max) => `${Math.ceil(hp)}/${Math.ceil(max)}${SEP}${pct(max ? hp / max : 0)} % ${slimBar(hp, max)}`;
 const xpValue = (u) => {
   const r = u.rank;
   return `${rankBadgeHtml(r, u.xp)}${esc(rankName(r))} ${slimBar(u.xp, r.next ?? r.xp, 'var(--hud-accent)')} ${Math.floor(u.xp)}${r.next ? `/${r.next}` : ''} XP`;
@@ -156,7 +157,9 @@ export class CenterPanel {
     const damage = weapons.reduce((a, w) => a + damageOf((w.stats ?? w.def)?.damage), 0);
     const dps = weapons.reduce((a, w) => a + weaponDps(w), 0);
     rows.push([t('cp.damage'), String(Math.round(damage))], [t('cp.dps'), dps.toFixed(DECIMALS)],
-      [t('cp.range'), String(Math.round(maxRange(weapons)))], [t('cp.weapons'), `<span title="${esc(weapons.map((w) => `${weaponName((w.stats ?? w.def)?.id)}: ${accuracyText(w)}`).join('\n'))}">${esc(weapons.map(weaponState).join(SEP))}</span>`]);
+      [t('cp.range'), String(Math.round(maxRange(weapons)))],
+      // [NM3-W2] the tooltip also lists the weapon's properties (pierce, rust, several targets, ramp-up, shield drain)
+      [t('cp.weapons'), `<span title="${esc(weapons.flatMap((w) => [`${weaponName((w.stats ?? w.def)?.id)}: ${accuracyText(w)}`, ...weaponTraits(w.stats ?? w.def)]).join('\n'))}">${esc(weapons.map(weaponState).join(SEP))}</span>`]);
   }
 
   #armorRow(u, rows) {
@@ -192,6 +195,11 @@ export class CenterPanel {
     }
     const detection = this.world?.stealth?.detectionRadius(u) ?? 0;
     if (detection > 0) rows.push([t('stealth.detection', { r: Math.round(detection) }), '']);
+    if ((u.areaShieldMax ?? 0) > 0) { // [NM3-W2] area shield of a deployed vehicle
+      rows.push([t('ability.areaShield'), `${esc(t('ability.areaShieldBar', { hp: Math.ceil(u.areaShieldHp ?? 0), max: Math.round(u.areaShieldMax) }))} ${slimBar(u.areaShieldHp ?? 0, u.areaShieldMax)}`]);
+    }
+    const abilities = vehicleAbilityLines(u); // [NM3-W2] unfolding, repair aura, command aura, reactor
+    if (abilities.length) rows.push([t('cp.abilities'), esc(abilities.join(SEP))]);
     if (u.canAttack) {
       this.#weaponRows(u.weapons, rows);
       if (u.rank) rows.push([t('cp.rank'), xpValue(u)], [t('cp.bonuses'), esc(bonusText(u.rank.bonuses, VEHICLE_BONUS_KEYS) || t('unit.noBonus'))]);

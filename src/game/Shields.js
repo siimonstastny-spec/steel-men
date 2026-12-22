@@ -25,6 +25,73 @@ export function powered(m) {
   return !m.destroyed && m.crew !== null && m.crew !== undefined && !m.bay;
 }
 
+/**
+ * [NM2] Is an area shield bearer's dome up? Mechs: powered. Vehicles (deploying shield truck): alive, crewed, and – for a
+ * shield `whenDeployed` – fully deployed (vehicle.deployT 1).
+ */
+export function bearerOn(b) {
+  if (!b.isVehicle) return powered(b);
+  return !b.dead && !b.crewless && (!b.areaShieldWhenDeployed || b.deployT >= 1);
+}
+
+/**
+ * [NM2] Area shield of a vehicle from its stats.abilities ('areaShield'; capacity / regen / radius / absorbs summed like
+ * a mech's parts). Vehicle.load / applyResearch call it; the first call fills the pool, later ones keep hp (cut to max).
+ * Vehicles without the ability get areaShieldMax 0 and are never bearers.
+ */
+export function initVehicleShield(v) {
+  let cap = 0, regen = 0, radius = 0, capP = 0, capE = 0, deployed = false;
+  const list = v.stats?.abilities ?? [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (a.type !== 'areaShield') continue;
+    const c = a.capacity ?? 0;
+    cap += c; regen += a.regenPerSecond ?? 0; radius = Math.max(radius, a.radius ?? 0);
+    if (absorbsType(a, 'physical')) capP += c;
+    if (absorbsType(a, 'energy')) capE += c;
+    if (a.whenDeployed) deployed = true;
+  }
+  const first = v.areaShieldTypeCap === undefined;
+  v.areaShieldTypeCap ??= { physical: 0, energy: 0 };
+  v.areaShieldMax = cap; v.areaShieldRegen = regen; v.areaShieldRadius = cap > 0 ? radius : 0;
+  v.areaShieldTypeCap.physical = capP; v.areaShieldTypeCap.energy = capE;
+  v.areaShieldHp = first ? cap : Math.min(v.areaShieldHp ?? 0, cap);
+  v.areaShieldWhenDeployed = deployed;
+}
+
+/**
+ * [NM2] shieldDrain effect: takes `amount` from the personal shield of the unit hit, from its own area pool when it bears
+ * one, and from the pool of every allied area shield covering it – each area pool at most once per tick, so a splash over
+ * many units under one dome drains the dome once. No allocation.
+ */
+export function drainShields(world, unit, amount) {
+  if (!(amount > 0) || unit.isStructure) return;
+  const tick = world.tick;
+  if (unit.isMech && unit.shieldHp > EPS && powered(unit)) { // [NM2 QA] as absorbShields: an unpowered shield is untouched
+    unit.shieldHp = Math.max(0, unit.shieldHp - amount);
+    unit.shieldFxHitTick = tick;
+    if (unit.shieldHp <= EPS) { unit.shieldHp = 0; unit.shieldFxBreakTick = tick; }
+  }
+  if ((unit.areaShieldMax ?? 0) > 0 && bearerOn(unit)) drainPool(unit, amount, tick); // [NM2 QA] only a working pool
+  const bearers = world.shieldBearers;
+  if (!bearers?.length || unit.airborne) return;
+  for (let i = 0; i < bearers.length; i++) {
+    const b = bearers[i];
+    if (b === unit || b.areaShieldHp <= EPS || !bearerOn(b) || !areAllies(b.team, unit.team)) continue;
+    const dx = unit.position.x - b.position.x;
+    const dz = unit.position.z - b.position.z;
+    if (dx * dx + dz * dz <= b.areaShieldRadius * b.areaShieldRadius) drainPool(b, amount, tick);
+  }
+}
+
+function drainPool(b, amount, tick) {
+  if (b.areaShieldDrainTick === tick || !(b.areaShieldHp > EPS)) return;
+  b.areaShieldDrainTick = tick;
+  b.areaShieldHp = Math.max(0, b.areaShieldHp - amount);
+  b.areaShieldFxHitTick = tick;
+  if (b.areaShieldHp <= EPS) { b.areaShieldHp = 0; b.areaShieldFxBreakTick = tick; }
+}
+
 /** Bit mask of the mech's live parts (changes when a part breaks, is torn off, revived or swapped) */
 function aliveMask(m) {
   let mask = 0;
@@ -41,6 +108,7 @@ export function refreshMechAbilities(m) {
   let cap = 0, regen = 0, capP = 0, capE = 0;
   let aCap = 0, aRegen = 0, aRadius = 0, aCapP = 0, aCapE = 0;
   let gP = 1, gE = 1, evasion = 0, rHp = 0, rDelay = 0, hasRegen = false;
+  let regenFactor = 1; // [NM2] 'cooling' legs: shields recharge faster (the highest shieldRegenFactor of the live parts)
   for (let i = 0; i < SLOTS.length; i++) {
     const part = m.parts[SLOTS[i]];
     if (!part?.alive) continue;
@@ -66,9 +134,12 @@ export function refreshMechAbilities(m) {
         hasRegen = true;
         rHp += a.hpPerSecond ?? 0;
         rDelay = Math.max(rDelay, a.outOfCombatDelay ?? ABILITIES.regenDefaultDelay);
+      } else if (a.type === 'cooling' && a.shieldRegenFactor > regenFactor) {
+        regenFactor = a.shieldRegenFactor; // [NM2]
       }
     }
   }
+  if (regenFactor !== 1) { regen *= regenFactor; aRegen *= regenFactor; } // [NM2] no cooling: values unchanged
   const first = m.abilityInit !== true;
   m.shieldMax = cap; m.shieldRegen = regen; m.shieldTypeCap.physical = capP; m.shieldTypeCap.energy = capE;
   m.shieldHp = first ? cap : Math.min(m.shieldHp, cap);
@@ -117,6 +188,15 @@ export function updateShields(world, dt) {
     }
     if (m.regenAbility !== null) selfRepair(world, m, dt);
     else m.regenActive = false;
+  }
+  // [NM2] vehicles with an area shield (deploying shield truck), after the mechs (world.vehicles order)
+  const vehicles = world.vehicles;
+  for (let i = 0; i < vehicles.length; i++) {
+    const v = vehicles[i];
+    if (!(v.areaShieldMax > 0)) continue;
+    if (v.dead) { v.areaShieldHp = 0; continue; }
+    if (bearerOn(v) && v.areaShieldHp < v.areaShieldMax) v.areaShieldHp = Math.min(v.areaShieldMax, v.areaShieldHp + v.areaShieldRegen * dt);
+    bearers.push(v);
   }
 }
 
@@ -189,7 +269,7 @@ export function absorbShields(unit, damage, source) {
     const uz = unit.position.z;
     for (let i = 0; i < bearers.length; i++) {
       const b = bearers[i];
-      if (b.areaShieldHp <= EPS || !powered(b) || !areAllies(b.team, unit.team)) continue;
+      if (b.areaShieldHp <= EPS || !bearerOn(b) || !areAllies(b.team, unit.team)) continue; // [NM2] bearerOn: mechs = powered
       const dx = ux - b.position.x;
       const dz = uz - b.position.z;
       if (dx * dx + dz * dz > b.areaShieldRadius * b.areaShieldRadius) continue;

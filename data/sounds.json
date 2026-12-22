@@ -3,7 +3,7 @@
     "about": "Sound events (src/audio/Sound.js + Synth.js), announcements (Announcer.js), loops (Loops.js). Nothing here touches the simulation.",
     "events": "eventName -> { synth: patchId } | { files: ['a.mp3', 'b.mp3'], synth?: fallbackPatchId } | { file: 'a.ogg', synth? } | { alias: otherEvent }. Optional: category ('effects'|'ui'|'alerts'), gain, priority (voice stealing weight), minIntervalMs, maxPerEvent, pitchVar / gainVar (± fraction per play; default = patch's, else AUDIO), global (true = no distance falloff, no fog), radio (true = AUDIO.radioPresets.default, or a preset name: band-pass 300-3400 Hz, soft clip, hiss, radioClick before / after). File processing (s of the file): start, end (0 = file end), fadeIn, fadeOut, rate (playbackRate × random pitch). File paths are relative to AUDIO.basePath (sounds/) unless absolute (http:, /, ./). Variants alternate, never the same one twice in a row. Files are decoded by preloadSounds() (match loading) or on first use; until decoded / when missing the synth plays, without synth silence.",
     "announcementClasses": "class -> { rank (higher jumps the queue), earcon: default eventName, duckGain? (effects bus × this while it plays, default AUDIO.announcer.duckGain), earconWithVoice? (false = the earcon plays only when the voice is off or its file is missing) }",
-    "unitSounds": "UnitSounds.js (Z5): updateHz scans/s; maxEngines nearest moving vehicles get a loop (engines: mobility.movementType -> event, 'default' for others; idle true = also standing vehicles); engineMinSpeed units/s; drill: vehicle.activity == activity plays event instead of the engine; steps: maxMechs nearest walking mechs (speed > minSpeed), one step per intervalAtRef s at the legs' walk-animation reference speed (shorter when faster, not below minInterval), pitch (massRef / mech mass)^massExponent clamped to minRate..maxRate; servo: mechs within maxDistance that turn by yawThreshold rad or switch attack target, at most once per cooldownMs. Hostile units hidden by fog are silent.",
+    "unitSounds": "UnitSounds.js (Z5): [NM3-W2] steps.vehicleChassis = mobility.chassis of vehicles that step like mechs (walkerGun) instead of an engine loop; updateHz scans/s; maxEngines nearest moving vehicles get a loop (engines: mobility.movementType -> event, 'default' for others; idle true = also standing vehicles); engineMinSpeed units/s; drill: vehicle.activity == activity plays event instead of the engine; steps: maxMechs nearest walking mechs (speed > minSpeed), one step per intervalAtRef s at the legs' walk-animation reference speed (shorter when faster, not below minInterval), pitch (massRef / mech mass)^massExponent clamped to minRate..maxRate; servo: mechs within maxDistance that turn by yawThreshold rad or switch attack target, at most once per cooldownMs. Hostile units hidden by fog are silent.",
     "crew": "Crew responses (CrewVoice.respond): enabled, speakers (folders), lines kind -> { line (file prefix), count (variants _0.._count-1), cooldownMs }, event = event fields (gain, radio …) over AUDIO.crewEvent. File = AUDIO.basePath + AUDIO.crewPath ('voice/crew/{speaker}/{line}_{n}.mp3'). Off by settings.audio.unitVoices.",
     "announcements": "id -> { class, cooldownMs? (per id, real time), earcon?: eventName (default = class earcon), voice?: voiceLineId, duckGain? }. Announcer.announce(id, { position? }); the id need not be an event. Ids without a hook yet are prepared for later phases.",
     "voices": "Voice lines: file = AUDIO.basePath + AUDIO.voicePath ('voice/{voice}/{id}.mp3'), {voice} = settings.audio.voice ('female'|'male'; 'off' = earcon only), {id} = announcement 'voice'. enabled false = no voice at all (until the files exist: avoids 404s). event = event fields of every voice line over AUDIO.voiceEvent (gain, radio, start, end, fadeOut …). preloadSounds() loads only the chosen speaker.",
@@ -221,7 +221,7 @@
     "idle": false,
     "engines": { "hover": "engineHover", "air": "engineHover", "ground": "engineTracked", "default": "engineTracked" },
     "drill": { "activity": "harvesting", "event": "drillLoop" },
-    "steps": { "event": "mechStep", "maxMechs": 4, "minSpeed": 0.5, "intervalAtRef": 0.55, "minInterval": 0.22,
+    "steps": { "event": "mechStep", "vehicleChassis": "legs", "maxMechs": 4, "minSpeed": 0.5, "intervalAtRef": 0.55, "minInterval": 0.22,
                "massRef": 150, "massExponent": 0.5, "minRate": 0.75, "maxRate": 1.3 },
     "servo": { "event": "mechServo", "maxDistance": 90, "yawThreshold": 0.6, "cooldownMs": 1500 }
   },
@@ -316,6 +316,11 @@
     "alienBeam": "shotLaserMedium", "lightningGun": "shotLaserMedium",
     "heavyLaser": "shotLaserHeavy", "sniperLaser": "shotLaserHeavy",
 
-    "turretRail": "shotRailgun"
+    "turretRail": "shotRailgun",
+
+    "twinCannon": "shotCannon", "magneticCannon": "shotRailgun", "rivetGun": "shotCannon",
+    "stomp": "meleeCrush",
+    "plasmaOrb": "shotPlasma", "droneSwarm": "shotLaserLight", "melterBeam": "shotLaserMedium",
+    "walkerMinigun": "shotGatling", "pulseDischarge": "shotPulse", "prismBeams": "shotLaserLight"
   }
 }

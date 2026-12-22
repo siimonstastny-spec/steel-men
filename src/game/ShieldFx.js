@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { SHIELD_FX, SIM, TEAMS } from '../config.js';
 import { effectScale } from '../core/Graphics.js';
+import { NM3_W2 } from '../units/glb/Nm3W2.js'; // [NM3-W2] steady dome constants
 
 const VERT = `
 varying vec3 vN; varying vec3 vV; varying vec3 vC;
@@ -83,15 +84,30 @@ export class ShieldFx {
     this.nBubbles = 0;
     this.nFlashes = 0;
     const mechs = world.mechs;
-    for (let i = 0; i < mechs.length; i++) {
-      const mech = mechs[i];
-      if (mech.destroyed || !mech.visible) continue;
+    for (let i = 0; i < mechs.length; i++) this.#unit(mechs[i], tick, alpha, rate, bubblesOn, snap);
+    // [NM2] vehicles with an area shield (deploying shield truck) – same bubble; they have no personal shield
+    const vehicles = world.vehicles ?? [];
+    for (let i = 0; i < vehicles.length; i++) if (vehicles[i].areaShieldMax > 0) this.#unit(vehicles[i], tick, alpha, rate, bubblesOn, snap);
+    if (this.frame % SHIELD_FX.pruneEveryFrames === 0) this.#prune();
+    this.bubbles.count = this.nBubbles;
+    this.flashes.count = this.nFlashes;
+    this.bubbles.instanceMatrix.needsUpdate = true;
+    this.bubbles.instanceColor.needsUpdate = true;
+    this.flashes.instanceMatrix.needsUpdate = true;
+    this.flashes.instanceColor.needsUpdate = true;
+  }
+
+  /** Shields of one mech or vehicle (interpolated position) */
+  #unit(mech, tick, alpha, rate, bubblesOn, snap) {
+    const F = SHIELD_FX;
+    {
+      if (mech.destroyed || !mech.visible) return;
       const personal = (mech.shieldMax ?? 0) > 0 || (mech.shieldFxBreakTick ?? -1) >= 0 || (mech.shieldFxHitTick ?? -1) >= 0;
       const area = (mech.areaShieldMax ?? 0) > 0 || (mech.areaShieldFxBreakTick ?? -1) >= 0 || (mech.areaShieldFxHitTick ?? -1) >= 0;
-      if (!personal && !area) continue;
+      if (!personal && !area) return;
       let tr = this.track.get(mech);
       if (!tr) {
-        tr = { px: mech.position.x, py: mech.position.y, pz: mech.position.z, cx: 0, cy: 0, cz: 0, tick: -1, seen: 0 };
+        tr = { px: mech.position.x, py: mech.position.y, pz: mech.position.z, cx: 0, cy: 0, cz: 0, tick: -1, seen: 0, domeTick: -1 };
         this.track.set(mech, tr);
       }
       tr.seen = this.frame;
@@ -116,23 +132,32 @@ export class ShieldFx {
       if (area) {
         const R = mech.areaShieldRadius ?? 0;
         if (R > 0) {
+          // [NM3-W2] centre = the carrier's feet and radius = areaShieldRadius, exactly what the simulation uses (Shields.js
+          // pointTowards: hit points lie on the sphere round the feet); the model's shield_center (0.55 above the ground) is no different in practice
           this.#shield(tick, alpha, rate, bubblesOn, x, y, z, color, R, R, 0, F.areaIntensityFactor,
             mech.areaShieldHp ?? 0, mech.areaShieldMax ?? 0, mech.areaShieldFxHitTick ?? -1,
-            mech.areaShieldFxHitX, mech.areaShieldFxHitY, mech.areaShieldFxHitZ, mech.areaShieldFxBreakTick ?? -1, F.areaFlashRadiusFactor);
+            mech.areaShieldFxHitX, mech.areaShieldFxHitY, mech.areaShieldFxHitZ, mech.areaShieldFxBreakTick ?? -1, F.areaFlashRadiusFactor,
+            this.#deployedDome(mech, tr, tick, alpha, rate));
         }
       }
     }
-    if (this.frame % SHIELD_FX.pruneEveryFrames === 0) this.#prune();
-    this.bubbles.count = this.nBubbles;
-    this.flashes.count = this.nFlashes;
-    this.bubbles.instanceMatrix.needsUpdate = true;
-    this.bubbles.instanceColor.needsUpdate = true;
-    this.flashes.instanceMatrix.needsUpdate = true;
-    this.flashes.instanceColor.needsUpdate = true;
   }
 
-  /** Writes the bubble (hit window or collapse) and the flash of one shield */
-  #shield(tick, alpha, rate, bubblesOn, x, y, z, color, radius, halfH, centerH, gain, hp, max, hitTick, hx, hy, hz, breakTick, flashScale) {
+  /**
+   * [NM3-W2] Steady faint dome of a deployed area shield (deploying shield truck): a flash at the moment it is fully unfolded,
+   * then NM3_W2.shield.idleIntensity, dimmer with the remaining capacity. 0 = not deployed / empty (only hits and the collapse show).
+   */
+  #deployedDome(m, tr, tick, alpha, rate) {
+    if (!m.areaShieldWhenDeployed || !(m.deployT >= 1) || !(m.areaShieldHp > 0)) { tr.domeTick = -1; return 0; }
+    const S = NM3_W2.shield;
+    if (tr.domeTick < 0) tr.domeTick = tick;
+    const show = clamp01(1 - (tick - tr.domeTick + alpha) / rate / S.showSeconds);
+    const strength = SHIELD_FX.minStrength + (1 - SHIELD_FX.minStrength) * clamp01(m.areaShieldHp / m.areaShieldMax);
+    return (S.idleIntensity + (S.showIntensity - S.idleIntensity) * show) * strength;
+  }
+
+  /** Writes the bubble (hit window, collapse or the steady dome `idle`) and the flash of one shield */
+  #shield(tick, alpha, rate, bubblesOn, x, y, z, color, radius, halfH, centerH, gain, hp, max, hitTick, hx, hy, hz, breakTick, flashScale, idle = 0) {
     const F = SHIELD_FX;
     const hitAge = hitTick >= 0 ? (tick - hitTick + alpha) / rate : Infinity;
     const breakAge = breakTick >= 0 ? (tick - breakTick + alpha) / rate : Infinity;
@@ -146,6 +171,7 @@ export class ShieldFx {
         intensity = F.breakIntensity * (1 - f);
         grow = 1 + F.breakGrow * f;
       }
+      if (idle > intensity) intensity = idle; // [NM3-W2]
       if (intensity > 0 && this.nBubbles < F.bubbleCapacity) {
         _p.set(x, y + centerH, z);
         _s.set(radius * grow, halfH * grow, radius * grow);

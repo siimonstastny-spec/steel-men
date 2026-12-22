@@ -271,6 +271,8 @@ export class WeaponFxMap {
       fallbackSize,
       size: (dataSize > 0 ? dataSize : fallbackSize) * WEAPON_FX.sizeScale,   // visual size of this weapon
       beamWidth: pick('beamWidth') ?? 1,
+      sideBeam: pick('sideBeam') ?? null,           // [NM3-W1b] { width, strength } of the 2nd … shot of a burst (× the first)
+      groundWave: pick('groundWave') === true,      // [NM3-W1b] discharge: wave over the ground, never a shot line
       wobbleHz: Array.isArray(wobble) ? wobble[0] : 0,
       wobbleAmp: Array.isArray(wobble) ? wobble[1] : 0,
       // signature (what Effects receives)

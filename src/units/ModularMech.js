@@ -33,8 +33,11 @@ import { isLocal } from '../core/LocalPlayer.js';
 import { mayCapture } from './Crew.js'; // [P2711-W1] capture of an enemy crewless mech
 import { discardPart } from './ArmWreck.js'; // [UPR2-W4] a detached arm without a wreck
 import { refreshMechAbilities } from '../game/Shields.js'; // [AB1-W1] shield / area shield / guard / evasion / regen
+import { refreshNm2Abilities, attackSpeedMul, tickReactor } from '../game/Nm2Abilities.js'; // [NM2]
+import { NM2 } from '../config.js';
 
 const DEG = Math.PI / 180;
+const EPS_TIME = 1e-3; // s – numeric guard of a zero cast time (not a tuning value)
 
 /**
  * [OL1-W3] Arm slots are the robot's own sides (ARMS.sides): a mech faces +Z, 'leftArm' = the robot's (pilot's) left hand
@@ -148,6 +151,23 @@ export class ModularMech extends THREE.Group {
     this.shieldFxHitTick = -1; this.shieldFxHitX = 0; this.shieldFxHitY = 0; this.shieldFxHitZ = 0; this.shieldFxBreakTick = -1;
     this.areaShieldFxHitTick = -1; this.areaShieldFxHitX = 0; this.areaShieldFxHitY = 0; this.areaShieldFxHitZ = 0;
     this.areaShieldFxBreakTick = -1;
+    // [NM2] abilities of the NM1 parts (src/game/Nm2Abilities.js, Harpoon.js; docs/notes/nm2-sim.md). Derived by
+    // refreshNm2Abilities on part changes; harpoon / reactorHeat are simulation state (World.stateHash).
+    this.commandAura = null;     // best 'commandAura' ability (allies in radius: accuracy, attack speed)
+    this.harpoonAbility = null;  // best 'harpoon' ability, or null
+    this.harpoon = null;         // { target, t, cooldown, acc } while it has a harpoon (Harpoon.js; visual: chain to target)
+    this.reactorAbility = null;  // best 'reactor' ability, or null
+    this.reactorHeat = 0;        // attack speed bonus of the reactor now (0 … max)
+    this.reactorStage = 0;       // glow stage 0 … stages (visual)
+    this.blinkAbility = null;    // best 'blink' ability; used as flightAbility (instant jump) when there is no jet
+    this.blinkT = -1;            // 0..1 while a blink is being cast, −1 = none (visual)
+    this.stabilityAccuracy = 0;  // + accuracy of own weapons ('stability' legs)
+    this.auraAccuracy = 0;       // + accuracy from the strongest allied command aura in range (Auras.recompute)
+    this.auraAttackSpeed = 0;    // attack speed bonus from that aura
+    this.blastTick = -1;         // tick of the last self-centred blast (stomp) – visual event
+    this.moveSlow = 1;           // speed factor while held by a harpoon (valid with harpoonHeldTick)
+    this.harpoonHeldTick = -1;   // tick a harpoon last held this mech (−1 = never)
+    this.harpoonedBy = null;     // the carrier holding it (visual)
     // display only (ProcMechVisual.js): the wrapper of the V2 visual drawing the mech, or null (headless)
     this.procVisual = null;
     this.procModel = null;     // current MechV2Visual (Highlight.js, World disposes it with procVisual)
@@ -155,7 +175,7 @@ export class ModularMech extends THREE.Group {
   }
 
   /** [R2] Current jet flight (reused, no allocation per flight) */
-  #flight = { fromX: 0, fromZ: 0, fromY: 0, toX: 0, toZ: 0, toY: 0, t: 0, duration: 1, height: 0, phase: null };
+  #flight = { fromX: 0, fromZ: 0, fromY: 0, toX: 0, toZ: 0, toY: 0, t: 0, duration: 1, height: 0, phase: null, blink: false };
   /** [R2] Current rift hop: the takeoff → landing line, the mech's y follows the arc over its projection on it */
   #hop = { fromX: 0, fromZ: 0, fromY: 0, toX: 0, toZ: 0, toY: 0, height: 0 };
   /** [A16] Seconds left of the current charge */
@@ -820,7 +840,10 @@ export class ModularMech extends THREE.Group {
     this.attackLock = Math.max(0, this.attackLock - dt);
     this.holdTimer = Math.max(0, this.holdTimer - dt);
     this.hitReactTimer = Math.max(0, this.hitReactTimer - dt);
-    for (const part of Object.values(this.parts)) part.updateWeapons(dt);
+    if (this.reactorAbility) tickReactor(this, dt); // [NM2] heat while fighting
+    // [NM2] command aura / reactor: weapons recharge faster (× 1 without them: the same dt as before)
+    const weaponDt = dt * attackSpeedMul(this);
+    for (const part of Object.values(this.parts)) part.updateWeapons(weaponDt);
     if (this.repairing) this.#repair(dt);
     else if (this.crew) this.#checkMorale();
     if (this.inFlight) return; // [R2] in the air: new orders wait for the landing
@@ -1159,7 +1182,8 @@ export class ModularMech extends THREE.Group {
     // the second time the mech flies anyway (duration scales with the distance)
     if (legDist > a.range + F.rangeSlack && !o.flightReplanned) { o.flightReplanned = true; o.nav = null; return false; }
     const diff = this.#turnTo(point, dt);
-    if (Math.abs(diff) > F.takeoffFacing * DEG || this.flightCooldown > 0) return false;
+    // [NM2] a blink needs no facing (it turns while casting), only the recharge
+    if ((a.type !== 'blink' && Math.abs(diff) > F.takeoffFacing * DEG) || this.flightCooldown > 0) return false;
     o.flightReplanned = false;
     this.#startFlight(point, legDist);
     return true;
@@ -1176,9 +1200,12 @@ export class ModularMech extends THREE.Group {
     f.toZ = point.z;
     f.toY = this.world.heightAt(point.x, point.z);
     f.t = 0;
-    f.duration = Math.max(F.minDuration, dist / (a.speed ?? F.defaultSpeed));
-    f.height = a.height ?? F.defaultHeight;
+    f.blink = a.type === 'blink'; // [NM2] stands castTime s, then is at the landing point at once
+    f.duration = f.blink ? Math.max(EPS_TIME, a.castTime ?? NM2.blink.defaultCastTime)
+      : Math.max(F.minDuration, dist / (a.speed ?? F.defaultSpeed));
+    f.height = f.blink ? 0 : a.height ?? F.defaultHeight;
     f.phase = null;
+    if (f.blink) this.blinkT = 0;
     this.inFlight = true;
     this.hopping = false;
     this.flightCooldown = a.cooldown ?? 0;
@@ -1190,6 +1217,7 @@ export class ModularMech extends THREE.Group {
   // the terrain. The phase picks the ability's clips (display only).
   #updateFlight(dt) {
     const f = this.#flight;
+    if (f.blink) { this.#updateBlink(f, dt); return; }
     const share = JUMP_JET.flight.climbShare;
     f.t = Math.min(1, f.t + dt / f.duration);
     const t = f.t;
@@ -1211,6 +1239,21 @@ export class ModularMech extends THREE.Group {
       this.position.y = ground;
       if (this.order) this.order.nav = null; // plan again from where it really landed
     }
+  }
+
+  // [NM2] M13 blink: the mech stands (inFlight: no collisions, no orders) for the cast, then appears at the landing point
+  // (an obstacle in between does not matter, the path planned the landing on free ground). blinkT = cast progress (visual).
+  #updateBlink(f, dt) {
+    f.t = Math.min(1, f.t + dt / f.duration);
+    this.blinkT = f.t;
+    if (f.t < 1) return;
+    this.position.x = f.toX;
+    this.position.z = f.toZ;
+    this.position.y = this.world.heightAt(f.toX, f.toZ);
+    this.inFlight = false;
+    f.blink = false;
+    this.blinkT = -1;
+    if (this.order) this.order.nav = null; // plan again from the landing point
   }
 
   // Start of a running hop over a rift towards the landing point (the leg the path marks `hop`)
@@ -1517,6 +1560,10 @@ export class ModularMech extends THREE.Group {
       if (a.type === 'hopRun' && (!this.hopAbility || a.range > this.hopAbility.range)) this.hopAbility = a;
       if (a.type === 'charge' && (!this.chargeAbility || a.range > this.chargeAbility.range)) this.chargeAbility = a; // [A16]
     }
+    refreshNm2Abilities(this); // [NM2] command aura, harpoon, reactor, blink, stability accuracy
+    // [NM2] M13 blink legs plan and use the flight legs of the path (Pathfinding flyRange, Formation: a member that can
+    // fly does not lead a mixed group) – a short range and an instant jump after castTime; a jet flight wins
+    if (!this.flightAbility && this.blinkAbility) this.flightAbility = this.blinkAbility;
     if (!this.hopAbility) this.hopping = false;
     if (!this.chargeAbility) this.charging = false;
     refreshMechAbilities(this); // [AB1-W1] shields / guard / evasion / regen of the live parts

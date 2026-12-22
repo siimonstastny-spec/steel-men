@@ -17,12 +17,13 @@
 //   sockets – weapons[].launchSockets[] (burst shot i uses socket i % n) / launchSocket, else vehicle.procLaunch, else 'muzzle'.
 import * as THREE from 'three';
 import { loadStats, getStats, unitStats, rankFor, applyExperience } from '../data/Stats.js';
-import { VEHICLE, TARGET_SCAN } from '../config.js';
+import { VEHICLE, TARGET_SCAN, PART_FX } from '../config.js';
 import { Vehicle } from './Vehicle.js';
 import { isTargetable, areEnemies, angleTo, inWeaponRange, inFireArc, releaseAttack, pickTarget, clearShot, scanDue } from '../game/Combat.js';
 import * as UnitCombat from './UnitCombat.js';
 import { advanceQueue, clearQueue } from './OrderQueue.js';
 import { PROC_VEHICLE } from './ProcVehicle.js';
+import { attackSpeedMul, tickReactor } from '../game/Nm2Abilities.js'; // [NM2] command aura / reactor attack speed
 
 const DEG = Math.PI / 180;
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -41,6 +42,9 @@ export class CombatVehicle extends Vehicle {
   #aimTimer = 0;
   #artillery = null; // first artillery-class weapon (barrel elevation of a procedural model follows the distance)
   #yawLimit = null;  // [VZ1-W3] rad – stats.turret.yawLimit (gun in the bow: the turret turns only this far, the hull the rest)
+  #shellModel = null; // [NM3-W1b] model whose ejection socket is #shellNode (null = it has none)
+  #shellNode = null;
+  #rustTime = 0;      // [NM3-W1b] s until the next flake of rust
   #hullTurns = false; // [VZ1-W3] turnsHullToTarget, set with the weapons (no closure per call)
 
   constructor(id, race, opts) {
@@ -65,6 +69,7 @@ export class CombatVehicle extends Vehicle {
     this.behaviour = getStats().rules.combat.defaultBehaviour;
     this.rank = rankFor(this.xp);
     this.stats = this.#resolveStats();
+    this.refreshAbilities(); // [NM2] stats replaced: derived ability fields again
     this.#attachProcTurret();
     this.#buildWeapons();
     this.refreshTeamColor();
@@ -86,7 +91,7 @@ export class CombatVehicle extends Vehicle {
     const rank = rankFor(this.xp);
     const changed = rank.index !== this.rank?.index;
     this.rank = rank;
-    if (changed) { this.stats = this.#resolveStats(); this.#buildWeapons(); }
+    if (changed) { this.stats = this.#resolveStats(); this.refreshAbilities(); this.#buildWeapons(); }
   }
 
   applyResearch() {
@@ -95,6 +100,7 @@ export class CombatVehicle extends Vehicle {
     this.stats = this.#resolveStats();
     this.maxHp = this.stats.hp;
     this.hp = ratio * this.maxHp;
+    this.refreshAbilities(); // [NM2]
     this.#buildWeapons();
   }
 
@@ -176,8 +182,9 @@ export class CombatVehicle extends Vehicle {
     const sockets = (w.atAir && w.airSockets) || w.sockets; // [MD1]
     if (sockets && m) {
       const i = k % sockets.length;
-      m.fire(sockets[i].name);
+      m.fire(sockets[i].name, w.atAir, k > 0 && w.stats.multiTarget !== undefined); // [NM3-W2] aircraft target → fire_aa; later shots of a multi-target burst share the clip
       m.dropBomb?.(i);
+      this.#ejectShell(m);
     }
     const muzzles = (w.atAir && w.airMuzzles) || w.simMuzzles; // [MD1]
     const mz = muzzles[k % muzzles.length]; // [VZ1-W3] per launch socket (simBody.sockets), else simBody.muzzle
@@ -237,9 +244,12 @@ export class CombatVehicle extends Vehicle {
     if (this.dead) return;
     this.attackLock = Math.max(0, this.attackLock - dt);
     this.holdTimer = Math.max(0, this.holdTimer - dt);
-    for (const w of this.weapons) w.cooldown = Math.max(0, w.cooldown - dt);
+    if (this.reactorAbility) tickReactor(this, dt); // [NM2]
+    const weaponDt = dt * attackSpeedMul(this); // [NM2] command aura / reactor: weapons reload faster (1 = unchanged)
+    for (const w of this.weapons) w.cooldown = Math.max(0, w.cooldown - weaponDt);
     for (let i = 0; i < this.defenseGuns.length; i++) this.defenseGuns[i].cooldown = Math.max(0, this.defenseGuns[i].cooldown - dt); // [MD1]
     if (this.status?.disabled || this.status?.knockedBack) { this.speed = 0; this.activity = null; this.tickProc(dt); return; }
+    if (this.stepDeploy(dt)) { this.activity = null; this.tickProc(dt); return; } // [NM2] folding up before it obeys
     advanceQueue(this);
     UnitCombat.updateTarget(this);
     let moving;
@@ -258,6 +268,25 @@ export class CombatVehicle extends Vehicle {
   }
 
   // ---------- procedural model ----------
+
+  // [NM3-W1b] display only: a cartridge per shot out of a model with an ejection socket (PART_FX.shell.node)
+  #ejectShell(m) {
+    const fx = this.world?.effects;
+    if (!fx?.partFx || fx.headless) return;
+    if (this.#shellModel !== m) { this.#shellModel = m; this.#shellNode = m.getSocket?.(PART_FX.shell.node) ?? null; }
+    if (this.#shellNode) fx.partFx.shell(this.#shellNode, this);
+  }
+
+  /** [NM3-W1b] + display only: flakes of rust while the armour is eaten away (as MechV2Visual does for robots) */
+  tickProc(dt) {
+    super.tickProc(dt);
+    if (this.dead || !this.visible || !(this.status?.activeShred > 0)) return;
+    this.#rustTime -= dt;
+    if (this.#rustTime > 0) return;
+    this.#rustTime = PART_FX.shred.every;
+    const fx = this.world?.effects;
+    if (fx && !fx.headless) fx.partFx?.rust(this);
+  }
 
   // The turret is the model's 'turret' bone (rotation.y = yaw, the aiming code stays the same); no bone → hull weapons
   #attachProcTurret() {
@@ -392,6 +421,7 @@ export class CombatVehicle extends Vehicle {
     this.attackLock = s.attackTime;
     w.cooldown = s.attackTime + s.cooldown;
     if (s.stopsToFire) { this.holdTimer = s.attackTime; this.speed = 0; }
+    if (s.chargeTime > 0) this.procModel?.beginCharge?.(s.chargeTime); // [NM3-W2] display only: the charge clip over chargeTime
     this.#release(w, target);
   }
 

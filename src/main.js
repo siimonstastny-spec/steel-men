@@ -80,6 +80,7 @@ import { setAlliances, normalizeAlliances, startOrder, alliesOf, areAllies, clam
 import { installAiConsole } from './ai/aiVsAi.js';
 import { installDeterminismConsole } from './debug/DeterminismHarness.js';
 import { installTournamentConsole } from './debug/Tournament.js'; // [A10-tour]
+import { nm2 } from './debug/nm2.js'; // [NM2] console helper for the hidden new parts / vehicles
 import { saveGame, noteMatchStart, startAutosave, stopAutosave, autosaveNow, isRestoring, canRestoreHere } from './game/SaveGame.js'; // [J1]
 import { tester } from './tester/Tester.js'; // [TM1] tester mode: record of every match for analysis (off = no overhead)
 import { saveStore, scheduleRestore, takeScheduledRestore } from './core/SaveStore.js'; // [J1]
@@ -245,6 +246,7 @@ installDeterminismConsole(); // [I1] steelMen.det – determinism runs (docs/not
 installTournamentConsole(); // [A10-tour] steelMen.tour – AI-vs-AI tournament, continues itself after a reload (docs/notes/a10-tour.md)
 window.steelMen.path = { run: (opts) => import('./debug/pathProbe.js').then((P) => P.runPathProbe(opts)) }; // [pathfinding-v2] steelMen.path.run({ only: 'tower' })
 window.steelMen.formation = { run: (opts) => import('./debug/formationProbe.js').then((F) => F.runFormationProbe(opts)) }; // [UPR2] steelMen.formation.run({ scenario: 'gap', n: 8, mode: 'box' })
+window.steelMen.nm2 = nm2; // [NM2] steelMen.nm2.mech({ torso: 'Harpoon' }) – docs/notes/nm2-sim.md
 window.steelMen.trackCleatStats = () => import('./units/glb/TrackCleats.js').then((m) => m.trackCleatStats(scene)); // [MD1] moving track cleats: vehicles / batches / instances
 window.steelMen.mechV2Stats = () => import('./units/v2/MechV2Batcher.js').then((B) => B.mechV2Stats(scene)); // [V2R-W1] V2 mech draw calls / LOD / triangles
 window.steelMen.sound = { play: playSound, unlock: unlockAudio, stopAll: stopAllSounds, dispose: disposeAudio, weapon: weaponSoundEvent, define: defineSoundEvent, preload: preloadSounds, announce, announcer: announcerState, lastAlert: lastAlertPosition, startLoop, setLoopPosition, stopLoop, loops: loopStats, respond }; // [A6] steelMen.sound.play('shotCannon'), [Z1], [Z4]

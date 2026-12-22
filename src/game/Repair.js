@@ -22,7 +22,7 @@
 //     repairs it (ModularMech.startRepair({ external: true })) – stopping that repair on the mech ends the order.
 import * as THREE from 'three';
 import { getStats, teamRule } from '../data/Stats.js';
-import { STRUCTURE, ROBOT_PRODUCTION, HOLOGRAM, ALLY_REPAIR, N1B, BAY_CREW } from '../config.js';
+import { STRUCTURE, ROBOT_PRODUCTION, HOLOGRAM, ALLY_REPAIR, N1B, BAY_CREW, NM2 } from '../config.js';
 import { admitCrew, takeThisCrew } from './BayCrew.js'; // [W7] the serviced mech's crew waits inside the bay
 import { distanceToBox } from '../units/Vehicle.js';
 import { relation } from './Alliances.js'; // [N5FIX] allies repair each other's finished buildings
@@ -340,4 +340,91 @@ export function vehicleRepairStep(vehicle, dt) {
   if (!heal(target, share, ability.costPerHp, vehicle.world?.economy, vehicle.team)) return endRepair(o, vehicle); // [N5FIX] repairer pays
   vehicle.activity = 'repairing';
   return null;
+}
+
+// ---------- [NM2] M15 repair aura of a deployed vehicle ----------
+// ability repairAura { range, hpPerSecond, maxTargets, costPerHp, whenDeployed }: every NM2.repairAura.tickInterval s
+// the vehicle (alive, crewed, deployed when whenDeployed – Vehicle.abilityUp) heals the maxTargets nearest damaged
+// own / allowed allied mechs and vehicles whose edge is within range (centre distance, then eid): hpPerSecond ×
+// interval HP each (a mech: its most damaged repairable parts first), paid by the vehicle's team (costPerHp); without
+// resources it stops for that step. vehicle.repairAuraTargets = units healed in the last step (visual).
+
+const AURA_FOUND = []; // scratch { unit, d } entries, pooled
+const AURA_POOL = [];
+const byAuraDistance = (a, b) => a.d - b.d || (a.unit.eid ?? 0) - (b.unit.eid ?? 0);
+
+/** Mech or vehicle the aura may heal (own / allowed ally, on the map, damaged) */
+function auraHeals(vehicle, u) {
+  if (u === vehicle || u.destroyed || u.removed || u.inside || u.bay || !repairAllowed(vehicle, u)) return false;
+  if (!u.isMech) return u.hp < u.maxHp - N1B.repairFullTolerance;
+  for (const k in u.parts) if (u.parts[k].repairable) return true;
+  return false;
+}
+
+/** Restores up to `amount` HP of a mech's most damaged repairable parts (lowest HP share first); returns HP restored */
+function healMechAmount(mech, amount) {
+  let left = amount;
+  while (left > 0) {
+    let worst = null;
+    for (const k in mech.parts) {
+      const p = mech.parts[k];
+      if (p.repairable && (!worst || p.hp / p.maxHp < worst.hp / worst.maxHp)) worst = p;
+    }
+    if (!worst) break;
+    const n = Math.min(left, worst.maxHp - worst.hp);
+    if (!(n > 0)) break;
+    applyHeal(worst, n);
+    left -= n;
+  }
+  return amount - left;
+}
+
+/** Missing HP the aura could restore now (a mech: all repairable parts) */
+function missingHp(u) {
+  if (!u.isMech) return Math.max(0, u.maxHp - u.hp);
+  let n = 0;
+  for (const k in u.parts) { const p = u.parts[k]; if (p.repairable) n += p.maxHp - p.hp; }
+  return n;
+}
+
+function collectAura(vehicle, list, range) {
+  for (let i = 0; i < list.length; i++) {
+    const u = list[i];
+    if (!auraHeals(vehicle, u)) continue;
+    const d = Math.hypot(u.position.x - vehicle.position.x, u.position.z - vehicle.position.z);
+    if (d - vehicle.radius - u.radius > range) continue;
+    const e = AURA_POOL.pop() ?? { unit: null, d: 0 };
+    e.unit = u; e.d = d;
+    AURA_FOUND.push(e);
+  }
+}
+
+/** One simulation tick of every repair aura (World.update; world.vehicles order) */
+export function updateRepairAuras(world, dt) {
+  const interval = NM2.repairAura.tickInterval;
+  for (let i = 0; i < world.vehicles.length; i++) {
+    const v = world.vehicles[i];
+    const a = v.repairAura;
+    if (!a) continue;
+    if (!v.abilityUp(a)) { v.repairAuraAcc = 0; v.repairAuraTargets = 0; continue; }
+    v.repairAuraAcc += dt;
+    if (v.repairAuraAcc < interval - NM2.repairAura.timeEpsilon) continue;
+    v.repairAuraAcc -= interval;
+    collectAura(v, world.mechs, a.range ?? 0);
+    collectAura(v, world.vehicles, a.range ?? 0);
+    AURA_FOUND.sort(byAuraDistance);
+    const max = Math.min(AURA_FOUND.length, a.maxTargets ?? AURA_FOUND.length);
+    let healed = 0;
+    for (let k = 0; k < max; k++) {
+      const u = AURA_FOUND[k].unit;
+      const hp = Math.min((a.hpPerSecond ?? 0) * interval, missingHp(u));
+      if (!(hp > 0)) continue;
+      if (world.economy && !world.economy.pay(v.team, costOf(a.costPerHp, hp))) break; // out of resources: stop this step
+      if (u.isMech) healMechAmount(u, hp); else applyHeal(u, hp);
+      healed++;
+    }
+    v.repairAuraTargets = healed;
+    for (let k = 0; k < AURA_FOUND.length; k++) { AURA_FOUND[k].unit = null; AURA_POOL.push(AURA_FOUND[k]); }
+    AURA_FOUND.length = 0;
+  }
 }

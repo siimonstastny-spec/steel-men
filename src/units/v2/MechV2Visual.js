@@ -15,12 +15,19 @@
 // [V2R-W2b] pistons (pst_*) aim at each other after the joints (solvePistons), the shield cover (MechV2Shield) replaces the
 // rig node matrices of the torso and arms in the V2 pose only (V2Slot.over), cloak (setCloaked), wrecks (MechV2PartView).
 import * as THREE from 'three';
-import { TEAMS, MECH_V2, ANIM_V2, SHOT_ORIGIN_V2 } from '../../config.js';
+import { TEAMS, MECH_V2, ANIM_V2, SHOT_ORIGIN_V2, PART_FX } from '../../config.js';
 import { V2_SLOTS, SLOT_SIDE, partModel, partAsset } from './MechV2Assets.js';
 import { mechV2BatcherFor } from './MechV2Batcher.js';
 import { createMechV2Shield } from './MechV2Shield.js';
+import { createMechV2Motion } from './MechV2Motion.js';
 
 let shieldWarned = false; // [V2R-W5] a shield build error is logged once
+let motionWarned = false; // [NM3-W1] the same for the moving nodes (display only: never interrupts a simulation step)
+function warnMotion(err) {
+  if (motionWarned) return;
+  motionWarned = true;
+  console.warn('[MechV2] part motion', err);
+}
 const HEADER_TEXELS = 2;
 const PST = MECH_V2.pistons;
 const NATIVE = MECH_V2.nativePaint;
@@ -79,6 +86,7 @@ export class V2Slot {
     asset.users++;            // [V2R-W2b] releaseUnusedMechV2Assets keeps a model while a slot draws it
     this.released = false;
     this.visible = true;
+    this.reveal = 0;          // [CHASSIS] cut at a world height (MechV2Batcher variant 'reveal'); 0 = whole part
     this.base = 0;            // first texel of the block (MechV2Batcher packs the visible blocks every frame)
     this.texels = HEADER_TEXELS + asset.joints.length * 4;
     this.items = [];          // instanced group items (one per batch of the drawn level)
@@ -95,6 +103,11 @@ export class V2Slot {
     this.restPos = new THREE.Vector3();
     // [AN1-F7 muzzle] launch sockets of the asset (indices into asset.sockets, name order) – drawn shot origin
     this.muzzles = launchSockets(asset);
+    // [NM3-W1] per joint, set by MechV2Motion (null = rest pose, emission as in the model): shift along / turn about the
+    // node's own +Y (file units / rad) of a fixed joint, emission factor
+    this.slide = null;
+    this.turn = null;
+    this.glow = null;
   }
 
   itemFor(k) {
@@ -143,6 +156,21 @@ export function assignSlotBases(list, offset) {
   return offset;
 }
 
+/** [NM3-W1] M × turn `a` (rad) about the local +Y × shift `d` along it; elements only, no allocation */
+function moveLocalY(M, a, d) {
+  const e = M.elements;
+  if (d !== 0) { e[12] += e[4] * d; e[13] += e[5] * d; e[14] += e[6] * d; }
+  if (a === 0) return;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  for (let i = 0; i < 3; i++) {
+    const x = e[i];
+    const z = e[8 + i];
+    e[i] = x * c - z * s;
+    e[8 + i] = x * s + z * c;
+  }
+}
+
 /** Joint world matrices of a slot (root = object whose matrixWorld stands in for a missing root rig node) */
 function poseSlot(s, root, parentM, attach) {
   const joints = s.asset.joints;
@@ -157,7 +185,11 @@ function poseSlot(s, root, parentM, attach) {
       continue;
     }
     const P = s.world[jt.parent];
-    if (jt.fixed) { J.multiplyMatrices(P, jt.local); continue; }
+    if (jt.fixed) {
+      J.multiplyMatrices(P, jt.local);
+      if (s.turn !== null) moveLocalY(J, s.turn[j], s.slide[j]); // [NM3-W1] barrels, whip links, drill …
+      continue;
+    }
     _p.copy(jt.offset).applyMatrix4(P);
     if (node) {
       J.multiplyMatrices(over[j] ?? node.matrixWorld, s.restInv[j]);
@@ -207,7 +239,7 @@ export function solvePistons(s) {
   }
 }
 
-/** Writes a slot block: header (team paint, highlight, darkness, emission, [V2R-W2b] cloak) + joint matrices */
+/** Writes a slot block: header (team paint, highlight, darkness, emission, [V2R-W2b] cloak, [CHASSIS] reveal) + joint matrices */
 export function writeSlot(s, data, team, highlighted, darkness, cloak) {
   if (team !== s.paintSource) { s.paintSource = team; nativePaint(team ?? 0xffffff, s.paint); }
   let o = s.base * 4;
@@ -218,9 +250,13 @@ export function writeSlot(s, data, team, highlighted, darkness, cloak) {
   data[o + 4] = 1 - darkness;
   data[o + 5] = darkness > 0 ? 0 : 1;
   data[o + 6] = cloak;
-  data[o + 7] = 0;
+  data[o + 7] = s.reveal;
   o += HEADER_TEXELS * 4;
-  for (let j = 0; j < s.world.length; j++, o += 16) data.set(s.world[j].elements, o);
+  const glow = s.glow; // [NM3-W1] element 3 of the affine matrix = emission factor − 1 (MechV2Batcher shader)
+  for (let j = 0; j < s.world.length; j++, o += 16) {
+    data.set(s.world[j].elements, o);
+    data[o + 3] = glow === null ? 0 : glow[j] - 1;
+  }
 }
 
 /**
@@ -250,6 +286,8 @@ export class MechV2Visual {
     this.poseHooks = [];      // W2: fn(visual) after the joint matrices, before they are written
     this.cloak = 0;           // [V2R-W2b] 0..1 (ModularMech → setCloaked); > 0 = transparent variant, no shadow
     this.shield = null;       // [V2R-W2b] MechV2Shield when an arm holds a shield
+    this.motion = null;       // [NM3-W1] MechV2Motion when a part has moving / glowing nodes
+    this.rustTime = 0;        // [NM3-W1] s until the next flake of rust (armour shred)
   }
 
   /** Key of the current part combination (MechPart objects + models) */
@@ -317,6 +355,13 @@ export class MechV2Visual {
       this.shield = null;
       if (!shieldWarned) { shieldWarned = true; console.warn('[MechV2] shield', err); }
     }
+    this.motion?.dispose(); // [NM3-W1] moving nodes of the new parts
+    try {
+      this.motion = createMechV2Motion(this);
+    } catch (err) {
+      this.motion = null;
+      warnMotion(err);
+    }
   }
 
   // Rest position (mech space) of every part root – used when the parent part is missing (and for the legs always)
@@ -356,7 +401,8 @@ export class MechV2Visual {
    * cloak tint, no shadow – like the procedural robot (ProcUnit.setCloaked). Display only.
    */
   setCloaked(v) {
-    const c = v < 0 ? 0 : v > 1 ? 1 : v;
+    let c = v < 0 ? 0 : v > 1 ? 1 : v;
+    if (this.motion !== null && this.motion.fade > c) c = this.motion.fade; // [NM3-W1] phase legs: the robot fades while it blinks
     if (c === this.cloak) return;
     if ((c > 0) !== (this.cloak > 0)) this.layoutDirty = true; // other material variant
     this.cloak = c;
@@ -368,10 +414,30 @@ export class MechV2Visual {
    */
   tick(dt = 0) {
     this.shield?.tick(dt);
+    try { // [NM3-W1]
+      this.motion?.tick(dt);
+      this.#rust(dt);
+    } catch (err) { warnMotion(err); }
     if (this.batcher) return;
     let root = this.mech;
     while (root.parent) root = root.parent;
     if (root.isScene) mechV2BatcherFor(root).add(this);
+  }
+
+  /** [NM3-W1] One attack of a weapon part begins (MechV2MuzzleFx.attack, simulation step): its nodes start to move */
+  partAttack(part, stats, duration, shots) {
+    try { this.motion?.attack(part, stats, duration, shots); } catch (err) { warnMotion(err); }
+  }
+
+  // [NM3-W1] Armour eaten away (StatusEffects.activeShred, read only): flakes of rust fall off the hull while it lasts
+  #rust(dt) {
+    const m = this.mech;
+    if (!this.shown || m.destroyed || !(m.status?.activeShred > 0)) return;
+    this.rustTime -= dt;
+    if (this.rustTime > 0) return;
+    this.rustTime = PART_FX.shred.every;
+    const fx = m.world?.effects;
+    if (fx && !fx.headless) fx.partFx?.rust(m);
   }
 
   /** Can be drawn now (in a scene, visible, legs mounted) */
@@ -388,6 +454,7 @@ export class MechV2Visual {
     // [AN1-F7] V2 animator: pose the MechRig now (render side, thinned by distance / GRAPHICS), then read it
     if (this.animV2) this.animV2.renderStep(Math.sqrt(this.dist2), true);
     this.poseJoints();
+    this.motion?.place(); // [NM3-W1] harpoon and drones in the world, held effects of this frame
     for (let i = 0; i < this.poseHooks.length; i++) this.poseHooks[i](this);
     const list = this.slotList;
     for (let i = 0; i < list.length; i++) if (list[i].visible) this.#write(list[i], data);
@@ -402,6 +469,7 @@ export class MechV2Visual {
     const list = this.slotList;
     const level = this.batcher?.level ?? 'high';
     if (this.shield) this.shield.apply(this.lod <= (MECH_V2.shield.maxLod[level] ?? 0));
+    this.motion?.pose(level); // [NM3-W1] shifts, turns and emission of the moving nodes for this frame
     for (let i = 0; i < list.length; i++) {
       const s = list[i]; // hidden slots are posed too (a hologram hides the legs, the torso still stands on them)
       let parentM = null;
@@ -460,7 +528,9 @@ export class MechV2Visual {
   muzzleWorld(part, index, out, dir = null) {
     if (!this.poseFresh()) return false;
     const s = this.slotOfPart(part);
-    if (!s || !s.visible || !s.muzzles.length) return false;
+    if (!s || !s.visible) return false;
+    if (this.motion?.shotStart(s, index, out)) return true; // [NM3-W1] a drone in the air fires, not its cell (no `dir`)
+    if (!s.muzzles.length) return false;
     const sock = s.asset.sockets[s.muzzles[index % s.muzzles.length]];
     _m.multiplyMatrices(s.world[sock.joint], sock.matrix);
     out.setFromMatrixPosition(_m);
@@ -497,6 +567,8 @@ export class MechV2Visual {
     this.batcher?.remove(this);
     this.shield?.dispose();
     this.shield = null;
+    this.motion?.dispose();
+    this.motion = null;
     for (const s of this.slotList) s.release();
     this.slots = {};
     this.slotList = [];

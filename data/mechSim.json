@@ -26,6 +26,40 @@
             "muzzles": []
           }
         },
+        "CannonMagnetic": {
+          "L": {
+            "box": {
+              "max": [4.8023, 2.1479, 4.0919],
+              "min": [-1.2434, -18.3142, -2.1863]
+            },
+            "file": "mechV2/earth/ArmCannonMagneticEarthR",
+            "grip": [1.718, -12.3588, 1.7732],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [3.83, -18.0942, 3.8397],
+                "source": "socket_Muzzle_1R"
+              }
+            ]
+          },
+          "R": {
+            "box": {
+              "max": [1.2434, 2.1479, 4.0919],
+              "min": [-4.8023, -18.3142, -2.1863]
+            },
+            "file": "mechV2/earth/ArmCannonMagneticEarthL",
+            "grip": [-1.718, -12.3588, 1.7732],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [-3.83, -18.0942, 3.8397],
+                "source": "socket_Muzzle_1L"
+              }
+            ]
+          }
+        },
         "CannonTank": {
           "L": {
             "box": {
@@ -56,6 +90,50 @@
                 "name": "socket_muzzle_1",
                 "pos": [-3.4736, -16.5303, 3.3766],
                 "source": "socket_Muzzle_1L"
+              }
+            ]
+          }
+        },
+        "CannonTwin": {
+          "L": {
+            "box": {
+              "max": [3.569, 2.1479, 3.9335],
+              "min": [-1.2454, -13.6857, -2.24]
+            },
+            "file": "mechV2/earth/ArmCannonTwinEarthR",
+            "grip": [1.718, -12.3588, 1.7732],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [2.6932, -12.858, 3.2021],
+                "source": "socket_Muzzle_1R"
+              },
+              {
+                "name": "socket_muzzle_2",
+                "pos": [2.6932, -13.3551, 1.5234],
+                "source": "socket_Muzzle_2R"
+              }
+            ]
+          },
+          "R": {
+            "box": {
+              "max": [1.2454, 2.1479, 3.9335],
+              "min": [-3.569, -13.6857, -2.24]
+            },
+            "file": "mechV2/earth/ArmCannonTwinEarthL",
+            "grip": [-1.718, -12.3588, 1.7732],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [-2.6932, -12.858, 3.2021],
+                "source": "socket_Muzzle_1L"
+              },
+              {
+                "name": "socket_muzzle_2",
+                "pos": [-2.6932, -13.3551, 1.5234],
+                "source": "socket_Muzzle_2L"
               }
             ]
           }
@@ -280,6 +358,17 @@
           "pelvis": [0, 19.3758, 0],
           "waist": [0, 19.3758, 0]
         },
+        "Damper": {
+          "box": {
+            "max": [6.3284, 20.3144, 8.1307],
+            "min": [-6.3284, 0, -1.0276]
+          },
+          "file": "mechV2/earth/LegsDamperEarth",
+          "hipHeight": 19.3758,
+          "muzzles": [],
+          "pelvis": [0, 19.3758, 0],
+          "waist": [0, 19.3758, 0]
+        },
         "MissileSwarm": {
           "box": {
             "max": [5.8732, 20.3144, 8.1307],
@@ -375,6 +464,16 @@
             "min": [-4.1333, -0.6768, -2.2976]
           },
           "file": "mechV2/earth/TorsoBasicEarth",
+          "muzzles": [],
+          "shoulder_L": [4.413, 6.4977, 0.6498],
+          "shoulder_R": [-4.413, 6.4977, 0.6498]
+        },
+        "Command": {
+          "box": {
+            "max": [4.705, 14.4306, 5.4501],
+            "min": [-4.705, -0.6768, -5.0665]
+          },
+          "file": "mechV2/earth/TorsoCommandEarth",
           "muzzles": [],
           "shoulder_L": [4.413, 6.4977, 0.6498],
           "shoulder_R": [-4.413, 6.4977, 0.6498]
@@ -526,6 +625,28 @@
             ]
           }
         },
+        "FistDrill": {
+          "L": {
+            "box": {
+              "max": [6.2912, 3.8358, 10.2275],
+              "min": [-0.4621, -18.3478, -3.4662]
+            },
+            "file": "mechV2/mars/ArmFistDrillMarsL",
+            "grip": [3.1469, -11.9793, 4.1287],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": []
+          },
+          "R": {
+            "box": {
+              "max": [0.4621, 3.8358, 10.2275],
+              "min": [-6.2912, -18.3478, -3.4662]
+            },
+            "file": "mechV2/mars/ArmFistDrillMarsR",
+            "grip": [-3.1469, -11.9793, 4.1287],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": []
+          }
+        },
         "Flamethrower": {
           "L": {
             "box": {
@@ -600,6 +721,40 @@
                 "name": "socket_muzzle_2",
                 "pos": [-3.2587, -15.8845, 6.0264],
                 "source": "socket_Muzzle_2"
+              }
+            ]
+          }
+        },
+        "GunRivet": {
+          "L": {
+            "box": {
+              "max": [6.3095, 3.8358, 8.8726],
+              "min": [-0.4621, -15.5455, -3.4662]
+            },
+            "file": "mechV2/mars/ArmGunRivetMarsL",
+            "grip": [3.1469, -11.9793, 4.1287],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [3.1241, -14.3154, 6.1278],
+                "source": "socket_Muzzle_1"
+              }
+            ]
+          },
+          "R": {
+            "box": {
+              "max": [0.4621, 3.8358, 8.8726],
+              "min": [-6.3095, -15.5455, -3.4662]
+            },
+            "file": "mechV2/mars/ArmGunRivetMarsR",
+            "grip": [-3.1469, -11.9793, 4.1287],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [-3.1241, -14.3154, 6.1278],
+                "source": "socket_Muzzle_1"
               }
             ]
           }
@@ -772,6 +927,24 @@
           "pelvis": [0, 18.3129, 0.0776],
           "waist": [0, 20.5191, -0.1849]
         },
+        "Stomp": {
+          "box": {
+            "max": [8.0138, 20.5654, 7.0298],
+            "min": [-8.0138, 0, -4.2009]
+          },
+          "file": "mechV2/mars/LegsStompMars",
+          "hipHeight": 18.3129,
+          "muzzleFallback": true,
+          "muzzles": [
+            {
+              "name": "socket_muzzle_1",
+              "pos": [0, 10.2827, 1.4144],
+              "source": "boxCentre"
+            }
+          ],
+          "pelvis": [0, 18.3129, 0.0776],
+          "waist": [0, 20.5191, -0.1849]
+        },
         "Strength": {
           "box": {
             "max": [7.5803, 20.5654, 6.4635],
@@ -857,6 +1030,16 @@
           "shoulder_L": [4.9911, 5.6381, -0.5546],
           "shoulder_R": [-4.9911, 5.6381, -0.5546]
         },
+        "Harpoon": {
+          "box": {
+            "max": [4.6529, 11.8244, 7.8102],
+            "min": [-4.6529, -0.2773, -8.9758]
+          },
+          "file": "mechV2/mars/TorsoHarpoonMars",
+          "muzzles": [],
+          "shoulder_L": [4.9911, 5.6381, -0.5546],
+          "shoulder_R": [-4.9911, 5.6381, -0.5546]
+        },
         "Howitzer": {
           "box": {
             "max": [4.6529, 14.7556, 9.0245],
@@ -913,6 +1096,40 @@
             "grip": [-3.0524, -12.8561, 1.7907],
             "gripSource": "rig:socket_grip_R",
             "muzzles": []
+          }
+        },
+        "BeamMelter": {
+          "L": {
+            "box": {
+              "max": [4.8349, 3.5643, 4.1362],
+              "min": [-1.5032, -16.3217, -3.1787]
+            },
+            "file": "mechV2/mercury/ArmBeamMelterMercuryR",
+            "grip": [3.0524, -12.8561, 1.7907],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [3.9871, -15.6628, 3.501],
+                "source": "socket_Muzzle_1"
+              }
+            ]
+          },
+          "R": {
+            "box": {
+              "max": [1.5032, 3.5643, 4.1362],
+              "min": [-4.8349, -16.3217, -3.1787]
+            },
+            "file": "mechV2/mercury/ArmBeamMelterMercuryL",
+            "grip": [-3.0524, -12.8561, 1.7907],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [-3.9871, -15.6628, 3.501],
+                "source": "socket_Muzzle_1"
+              }
+            ]
           }
         },
         "DeflectorPhoton": {
@@ -1154,6 +1371,28 @@
               }
             ]
           }
+        },
+        "SpearPhoton": {
+          "L": {
+            "box": {
+              "max": [4.7977, 3.5745, 4.9413],
+              "min": [-1.5032, -18.3318, -3.1787]
+            },
+            "file": "mechV2/mercury/ArmSpearPhotonMercuryR",
+            "grip": [3.0524, -12.8561, 1.7907],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": []
+          },
+          "R": {
+            "box": {
+              "max": [1.5032, 3.5745, 4.9413],
+              "min": [-4.7977, -18.3318, -3.1787]
+            },
+            "file": "mechV2/mercury/ArmSpearPhotonMercuryL",
+            "grip": [-3.0524, -12.8561, 1.7907],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": []
+          }
         }
       },
       "legs": {
@@ -1178,6 +1417,17 @@
           "muzzles": [],
           "pelvis": [0, 17.558, 0.8981],
           "waist": [0, 19.6686, 1.4136]
+        },
+        "Cooling": {
+          "box": {
+            "max": [7.1849, 19.9787, 4.356],
+            "min": [-7.1849, 0, -3.937]
+          },
+          "file": "mechV2/mercury/LegsCoolingMercury",
+          "hipHeight": 17.5584,
+          "muzzles": [],
+          "pelvis": [0, 17.5584, 0.8981],
+          "waist": [0, 19.669, 1.4136]
         },
         "JetPhoton": {
           "box": {
@@ -1340,6 +1590,16 @@
           "shoulder_L": [4.522, 7.0493, -0.6053],
           "shoulder_R": [-4.522, 7.0493, -0.6053]
         },
+        "Reactor": {
+          "box": {
+            "max": [4.8271, 12.1535, 3.3746],
+            "min": [-4.8271, -0.7185, -3.9912]
+          },
+          "file": "mechV2/mercury/TorsoReactorMercury",
+          "muzzles": [],
+          "shoulder_L": [4.522, 7.0493, -0.6053],
+          "shoulder_R": [-4.522, 7.0493, -0.6053]
+        },
         "Recon": {
           "box": {
             "max": [4.8231, 13.1573, 2.9871],
@@ -1488,6 +1748,40 @@
             "muzzles": []
           }
         },
+        "OrbPlasma": {
+          "L": {
+            "box": {
+              "max": [5.113, 1.7351, 4.7397],
+              "min": [-1.7775, -15.2303, -2.0394]
+            },
+            "file": "mechV2/venus/ArmOrbPlasmaVenusR",
+            "grip": [2.151, -13.3418, 2.4674],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [2.8984, -12.3617, 2.5161],
+                "source": "socket_Orb_1"
+              }
+            ]
+          },
+          "R": {
+            "box": {
+              "max": [1.7775, 1.7351, 4.7397],
+              "min": [-5.113, -15.2303, -2.0394]
+            },
+            "file": "mechV2/venus/ArmOrbPlasmaVenusL",
+            "grip": [-2.151, -13.3418, 2.4674],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": [
+              {
+                "name": "socket_muzzle_1",
+                "pos": [-2.8984, -12.3617, 2.5161],
+                "source": "socket_Orb_1"
+              }
+            ]
+          }
+        },
         "RifleArc": {
           "L": {
             "box": {
@@ -1577,6 +1871,28 @@
               }
             ]
           }
+        },
+        "WhipPlasma": {
+          "L": {
+            "box": {
+              "max": [4.116, 1.7351, 12.8627],
+              "min": [-1.7878, -22.0074, -2.0394]
+            },
+            "file": "mechV2/venus/ArmWhipPlasmaVenusR",
+            "grip": [2.151, -13.3418, 2.4674],
+            "gripSource": "rig:socket_grip_L",
+            "muzzles": []
+          },
+          "R": {
+            "box": {
+              "max": [1.7878, 1.7351, 12.8627],
+              "min": [-4.116, -22.0074, -2.0394]
+            },
+            "file": "mechV2/venus/ArmWhipPlasmaVenusL",
+            "grip": [-2.151, -13.3418, 2.4674],
+            "gripSource": "rig:socket_grip_R",
+            "muzzles": []
+          }
         }
       },
       "legs": {
@@ -1623,6 +1939,17 @@
           ],
           "pelvis": [0, 19.8846, 0.0985],
           "waist": [0, 21.1652, 0.0985]
+        },
+        "Phase": {
+          "box": {
+            "max": [6.9966, 22.166, 3.5825],
+            "min": [-6.9966, 0, -3.2292]
+          },
+          "file": "mechV2/venus/LegsPhaseVenus",
+          "hipHeight": 19.8833,
+          "muzzles": [],
+          "pelvis": [0, 19.8833, 0.0985],
+          "waist": [0, 21.1638, 0.0985]
         },
         "Recon": {
           "box": {
@@ -1717,6 +2044,23 @@
           "shoulder_L": [5.2206, 6.7967, -0.8865],
           "shoulder_R": [-5.2206, 6.7967, -0.8865]
         },
+        "DroneSwarm": {
+          "box": {
+            "max": [4.8577, 13.6903, 3.3151],
+            "min": [-4.8577, -0.8471, -5.6188]
+          },
+          "file": "mechV2/venus/TorsoDroneSwarmVenus",
+          "muzzleFallback": true,
+          "muzzles": [
+            {
+              "name": "socket_muzzle_1",
+              "pos": [0, 6.4216, -1.1519],
+              "source": "boxCentre"
+            }
+          ],
+          "shoulder_L": [5.2206, 6.7967, -0.8865],
+          "shoulder_R": [-5.2206, 6.7967, -0.8865]
+        },
         "EMP": {
           "box": {
             "max": [4.858, 13.6908, 3.6206],
@@ -1767,7 +2111,7 @@
       }
     }
   },
-  "generated": "2026-12-19 11:24",
+  "generated": "2026-12-22 10:15",
   "muzzles": "sockets matching SHOT_ORIGIN_V2.socketPattern or socket_Atom_*, ordinal order of the V2 name -> socket_muzzle_1..n (source = V2 name); a ranged part (stats.json weapon class != melee) without one: muzzleFallback true, one muzzle at the box centre (source boxCentre)",
   "sides": {
     "L": "robot's left, +X: V2 catalog plusX file (Earth / Mercury / Venus name it ...R, Mars ...L), MechRig _L, game slot leftArm (ARMS.sides)",

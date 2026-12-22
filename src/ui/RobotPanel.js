@@ -8,6 +8,7 @@ import { t, partSetName } from '../i18n/i18n.js';
 import { avatarHtml } from './Avatar.js';
 import { accuracyText } from './CenterPanel.js';
 import { esc, partLabel, mechState, teamTag, bonusText, weaponState, weaponName, slimBar, pct, plainText } from './hudUtil.js';
+import { mechAbilityLines, weaponTraits } from './AbilityText.js'; // [NM3-W2]
 import { raceName } from '../data/Stats.js'; // [V2R-W2c] fusion maker name
 import { iconHtml } from './icons.js';
 import { codeAttr } from './markings.js';
@@ -137,7 +138,8 @@ export class RobotPanel {
     if (!p) return [`<span class="muted">${esc(t('part.missing'))}</span>`, '', ''];
     const armor = p.stats.armor ?? {};
     const accuracy = p.weapons.map((w) => `${weaponName(w.def?.id)}: ${accuracyText(w)}`);
-    const tip = [t('part.armor', { physical: armor.physical ?? 0, energy: armor.energy ?? 0 }), ...accuracy].join('\n');
+    const traits = p.weapons.flatMap((w) => weaponTraits(w.def ?? w.stats)); // [NM3-W2] pierce / rust / multi-target / ramp-up / shield drain
+    const tip = [t('part.armor', { physical: armor.physical ?? 0, energy: armor.energy ?? 0 }), ...accuracy, ...traits].join('\n');
     const set = partSetName(p.set, slot); // [part names 2026-12-16] player name of the set, not its id
     const hp = `${esc(p.fusionMaker ? t('part.fusionName', { set, maker: raceName(p.fusionMaker) }) : set)}${SEP}${Math.ceil(p.hp)}/${Math.round(p.maxHp)}${SEP}${pct(p.maxHp ? p.hp / p.maxHp : 0)} %`
       + ` ${slimBar(p.hp, p.maxHp)}`;
@@ -150,14 +152,20 @@ export class RobotPanel {
     if (slot === 'torso') {
       if (!s) return '–';
       return `${esc(t('unit.speed', { speed: mech.speed.toFixed(1), max: s.mobility.moveSpeed.toFixed(1) }))}${SEP}`
-        + `<span class="${s.overloaded ? 'warn' : ''}">${esc(t('unit.load', { load: `${s.carriedMass}/${s.loadCapacity}` }))}</span>`;
+        + `<span class="${s.overloaded ? 'warn' : ''}">${esc(t('unit.load', { load: `${s.carriedMass}/${s.loadCapacity}` }))}</span>`
+        + mechAbilityLines(mech, 'torso').map((l) => `${SEP}${esc(l)}`).join(''); // [NM3-W2] harpoon, command aura, reactor
     }
     if (slot === 'legs') {
       const parts = [];
       if (mech.flightAbility) {
         const wait = Math.ceil(mech.flightCooldown);
-        parts.push(t(wait > 0 ? 'hud.flightCooldown' : 'hud.flightReady', { value: wait }));
+        // [NM3-W2] the teleport legs (blink) use the flight fields: their own text
+        const blink = mech.flightAbility === mech.blinkAbility;
+        const ready = blink ? 'hud.blinkReady' : 'hud.flightReady';
+        const cooling = blink ? 'hud.blinkCooldown' : 'hud.flightCooldown';
+        parts.push(t(wait > 0 ? cooling : ready, { value: wait }));
       }
+      parts.push(...mechAbilityLines(mech, 'legs')); // [NM3-W2] stability, cooling
       if (mech.hopAbility) parts.push(t('ability.hopRun'));
       // [A16] charge legs, photon deflector (any part), hover legs
       if (mech.chargeAbility) parts.push(t('ability.charge'));

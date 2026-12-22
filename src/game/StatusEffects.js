@@ -2,7 +2,8 @@
 // Each unit hit by an effect gets a UnitStatus (unit.status); World.update ticks all of them.
 // Balance numbers are in stats.json → rules.effects, visuals in config.js → VFX.
 import { getStats } from '../data/Stats.js';
-import { MOVEMENT, VFX } from '../config.js';
+import { MOVEMENT, VFX, NM2, SIM } from '../config.js';
+import { drainShields } from './Shields.js'; // [NM2] shieldDrain
 
 /**
  * Applies a weapon's effects to a unit it hit.
@@ -20,9 +21,14 @@ export function applyWeaponEffects(world, attacker, weapon, unit, from, factor =
     if (e.type === 'stun') status.stun(e.duration * factor);
     else if (e.type === 'knockback') status.knockback(e.force * factor, from);
     else if (e.type === 'burn') status.burn(attacker, weapon.id, e, factor);
+    else if (e.type === 'armorShred') status.armorShred(e, factor); // [NM2]
+    else if (e.type === 'shieldDrain') drainShields(world, unit, (e.amount ?? 0) * factor); // [NM2]
     else console.warn(`[StatusEffects] Unknown effect type "${e.type}" on ${weapon.id}`);
   }
 }
+
+/** [NM2] Armour points the unit has lost to armorShred hits right now (0 = none; Combat.damageUnit reads it) */
+export const armorShredOf = (unit) => unit.status?.activeShred ?? 0;
 
 /** [A9-F3] The unit's status, created on first use (superweapons: stun, crewless vehicle, building power-off) */
 export function statusOf(unit, world) {
@@ -47,6 +53,9 @@ export class UnitStatus {
     // [A9-F3] superweapons
     this.crewless = false;   // a vehicle without its crew (no weapon does it now): idle until an own crew boards it (Vehicle.boardCrew)
     this.powerOffTimer = 0;  // a building hit by a superweapon with `unpowerStructures` (no data use it since SW1): s without power left
+    // [NM2] armorShred: armour points removed from every part / armour type of the unit, until world.tick reaches shredUntil
+    this.shred = 0;
+    this.shredUntil = 0;
   }
 
   /** Cannot move, turn or attack */
@@ -112,6 +121,21 @@ export class UnitStatus {
     }
   }
 
+  /**
+   * [NM2] Armour debt: + amount × factor armour points (all types, whole unit), at most `max`; every hit restarts the
+   * `duration`. When it runs out the whole debt is gone.
+   */
+  armorShred(effect, factor = 1) {
+    const tick = this.world.tick;
+    if (tick >= this.shredUntil) this.shred = 0; // the old debt ran out
+    const max = effect.max ?? Infinity;
+    this.shred = Math.min(max, this.shred + (effect.amount ?? 0) * factor);
+    this.shredUntil = Math.max(this.shredUntil, tick + Math.ceil((effect.duration ?? 0) * SIM.tickRate));
+  }
+
+  /** [NM2] Armour points removed now (0 after the debt ran out; ticks, so buildings without a status tick expire too) */
+  get activeShred() { return this.world.tick < this.shredUntil && this.shred > NM2.armorShred.epsilon ? this.shred : 0; }
+
   /** Same weapon of the same attacker refreshes its burn; different sources stack */
   burn(attacker, weaponId, effect, factor) {
     const key = `${attacker.eid ?? attacker.uuid}/${weaponId}`; // [I1] entity id (same on every client), not the random three.js uuid
@@ -138,6 +162,7 @@ export class UnitStatus {
   /** Removes all statuses and their visuals (unit died, boarded a mech…) */
   clear() {
     this.stunTimer = 0;
+    this.shred = this.shredUntil = 0; // [NM2]
     this.vx = this.vz = 0;
     this.burns.clear();
     this.stunFx?.dispose();

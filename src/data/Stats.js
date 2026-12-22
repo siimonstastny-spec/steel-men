@@ -692,6 +692,7 @@ export function composeMech(parts, bonuses = {}, ownerRace = null) {
   const abilities = list.flatMap((p) => p.abilities.map((a) => ({ ...structuredClone(a), source: p.kind })));
   const weapons = list.flatMap((p) => p.weapons.map((w) => applyDamageBonuses({ ...structuredClone(w), source: p.kind }, abilities)));
   applyExperience({ mobility, weapons, abilities }, bonuses);
+  applyCooling(abilities);
 
   // Assembly belongs to the faction of the chassis (legs, else torso); parts already carry their own modifiers
   const race = legs?.race ?? parts.torso?.race ?? null;
@@ -717,6 +718,18 @@ export function composeMech(parts, bonuses = {}, ownerRace = null) {
     requires: [...new Set(list.flatMap((p) => p.requires))],
     buildable: list.every((p) => p.buildable),
   };
+}
+
+/**
+ * [NM2] 'cooling' abilities of a mech (Cooling legs): every other ability with a cooldown (flight, charge, cloak, harpoon,
+ * blink …) gets cooldown × the lowest cooldownFactor (weapons are not abilities: unchanged). Works on the composed copies.
+ * Without a cooling ability nothing changes.
+ */
+function applyCooling(abilities) {
+  let factor = 1;
+  for (const a of abilities) if (a.type === 'cooling' && a.cooldownFactor > 0) factor = Math.min(factor, a.cooldownFactor);
+  if (factor === 1) return;
+  for (const a of abilities) if (a.type !== 'cooling' && typeof a.cooldown === 'number') a.cooldown *= factor;
 }
 
 /** Cost and time of assembling a mech from finished parts (rules.mechAssembly with the race and global mech modifiers) */
@@ -859,6 +872,25 @@ function resolveUnit(raw, id, race, category = null) {
  * damage left after armour; a missing type = 1. Callers pass stats.armor as before.
  * @param {number|object} damage  number = pure physical, or { physical, energy }
  */
+// [NM2] armour modifiers of the hit being resolved right now (Combat.damageUnit sets them around the unit's takeDamage, so
+// mechs, vehicles, buildings, crews and scenario entities all apply them without knowing; off = applyArmor unchanged)
+let armorHitOn = false;
+let armorHitPierce = 0; // weapon armorPierce 0..1: share of the armour ignored
+let armorHitShred = 0;  // armour points removed by the target's armorShred debt (every type)
+
+/**
+ * [NM2] Sets the armour modifiers of the hit being resolved (synchronous: call, resolve the hit, call setArmorHit(0, 0)).
+ * Both 0 = off. Returns nothing; no allocation.
+ */
+export function setArmorHit(pierce, shred) {
+  armorHitPierce = pierce > 0 ? Math.min(1, pierce) : 0;
+  armorHitShred = shred > 0 ? shred : 0;
+  armorHitOn = armorHitPierce > 0 || armorHitShred > 0;
+}
+/** [NM2] Current armour modifiers (Combat saves them around a nested hit) */
+export const armorHitPierceNow = () => armorHitPierce;
+export const armorHitShredNow = () => armorHitShred;
+
 export function applyArmor(damage, armor = {}) {
   const scale = stats?.rules.armorScale ?? 100;
   const dmg = typeof damage === 'number' ? { physical: damage } : damage;
@@ -866,7 +898,10 @@ export function applyArmor(damage, armor = {}) {
   const out = { total: 0 };
   for (const type of DAMAGE_TYPES) {
     const raw = dmg[type] ?? 0;
-    const value = raw > 0 ? (raw * scale) / (scale + Math.max(0, armor[type] ?? 0)) * (taken?.[type] ?? 1) : 0;
+    // [NM2] the hit being resolved (setArmorHit): shred lowers every armour type, pierce ignores a share of the rest
+    let a = Math.max(0, armor[type] ?? 0);
+    if (armorHitOn) a = Math.max(0, a - armorHitShred) * (1 - armorHitPierce);
+    const value = raw > 0 ? (raw * scale) / (scale + a) * (taken?.[type] ?? 1) : 0;
     out[type] = value;
     out.total += value;
   }
@@ -900,7 +935,17 @@ export function accuracyProfile(w) {
 /** Average damage per second of a weapon (no armor); hit chance is the average over distance (accuracyProfile.avg) */
 export function weaponDps(w) {
   const perHit = sum(DAMAGE_TYPES, (t) => w.damage[t] ?? 0);
-  return (perHit * w.burst * accuracyProfile(w).avg) / (w.attackTime + w.cooldown);
+  const dps = (perHit * w.burst * accuracyProfile(w).avg) / (w.attackTime + w.cooldown);
+  // [NM2] armour pierce / shred, damage ramp and multi-target count with the tier weights (rules.tiers, as
+  // tools/check-tiers.ps1); weapons without them are unchanged
+  if (!w.armorPierce && !w.ramp && !w.multiTarget && !w.effects?.length) return dps;
+  const K = getStats()?.rules?.tiers ?? {};
+  let k = 1;
+  if (w.armorPierce) k += (K.armorPierceWeight ?? 0) * w.armorPierce;
+  if (w.effects) for (const e of w.effects) if (e.type === 'armorShred') k += (K.armorShredPerPoint ?? 0) * (e.max ?? 0);
+  if (w.ramp) k += (K.rampWeight ?? 0) * Math.max(0, (w.ramp.max ?? 1) - 1);
+  if (w.multiTarget) k += K.multiTargetExtra ?? 0;
+  return dps * k;
 }
 
 // ---------- helpers ----------

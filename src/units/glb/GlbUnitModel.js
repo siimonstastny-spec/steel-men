@@ -8,10 +8,15 @@
 // still while deployed (VEHICLE_GLB in config.js).
 // [MD1] moving track cleats with the graphics option trackCleats (TrackCleats.js), deploy → scan cross-fade (sensor mast of
 // TruckTargetingMercury), defence guns of JetBomberHeavyMars (aimBarrel, muzzle_tail with a clip of its own).
+// [NM3-W2] shield truck: deploy scrubbed by the simulation's deployT, deploy → repair cross-fade while the aura heals
+// (setAuraWork / auraOn); walker: `walk` clip paced by speed (and by turning on the spot), fire_aa against aircraft;
+// pulse tank: `charge` stretched over the weapon's chargeTime (beginCharge), then `fire` from the charged pose; prism
+// tank: the shots of a multi-target burst share one `fire` clip (docs/notes/nm3-w2.md).
 import * as THREE from 'three';
 import { GLB_MODELS, VEHICLE_GLB } from '../../config.js';
 import { GlbModel } from './GlbModel.js';
 import { attachCleats, releaseCleats, trackCleatsOn } from './TrackCleats.js'; // [MD1]
+import { NM3_W2 } from './Nm3W2.js'; // [NM3-W2]
 
 const _q = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
@@ -45,7 +50,8 @@ export class GlbUnitModel extends GlbModel {
     this.turretBone = this.getBone('turret');
     this.barrelBone = this.getBone('barrel');
     this.barrelRest = this.barrelBone ? this.barrelBone.quaternion.clone() : null;
-    this.pitchLimits = this.hasClip('deploy') ? GLB_MODELS.artilleryPitchLimits : GLB_MODELS.pitchLimits;
+    // [NM3-W2] pitchLimits of a model whose barrel tilts further than the default (walker: 57° up at aircraft, prism: 52° up / 20° down)
+    this.pitchLimits = NM3_W2.pitchLimits[tpl.model] ?? (this.hasClip('deploy') ? GLB_MODELS.artilleryPitchLimits : GLB_MODELS.pitchLimits);
     // wheels / sprockets spin around X by distance / radius; tracks scroll their UV
     this.wheels = [];
     for (const [name, radius] of tpl.wheelRadius) {
@@ -67,6 +73,15 @@ export class GlbUnitModel extends GlbModel {
     this.deployAction = null;
     this.hovers = this.hasClip('hover');   // [MD1] a hovering vehicle keeps floating while its mast is deployed
     this.scanMix = 0;             // [MD1] 0 = deploy clip … 1 = scan loop (cross-fade once fully deployed)
+    // [NM3-W2] loop that follows `deploy`: scan (sensor mast, always once deployed) or repair (shield truck, only while the aura heals)
+    this.afterDeploy = !this.hasClip('deploy') ? '' : this.hasClip('scan') ? 'scan' : opts.auraRepair && this.hasClip('repair') ? 'repair' : '';
+    this.auraActive = false;      // [NM3-W2] the vehicle's repair aura healed in its last step (setAuraWork)
+    this.auraHold = 0;            // s left of the repair look after the last healing step
+    this.preCharge = opts.preCharge === true;   // [NM3-W2] a weapon charges before it fires: `charge` is not the recharge look
+    this.charging = false;        // [NM3-W2] the charge clip plays (beginCharge … fire / grace)
+    this.chargeLeft = 0;
+    this.walks = this.hasClip('walk') && !this.hasClip('move');   // [NM3-W2] legs: `walk` is the move clip, paced by speed
+    this.walkStride = (NM3_W2.walk.strides[tpl.model] ?? NM3_W2.walk.defaultStride) * this.glbScale;   // world units per cycle
     this.barrelRestPitch = (VEHICLE_GLB.barrelRestPitch[tpl.model] ?? 0) * DEG;   // [MD1] see aimBarrel
     const limit = opts.yawLimit;   // [VZ1-W3] drawn yaw limit (°) = the simulation's stats turret.yawLimit (opts in degrees → this.yawLimit in rad) or null
     this.yawLimit = limit > 0 ? limit * DEG : null;
@@ -101,7 +116,7 @@ export class GlbUnitModel extends GlbModel {
   }
 
   /** Flash / recoil clip of the weapon at a socket (visual only) */
-  fire(socket = 'muzzle') {
+  fire(socket = 'muzzle', atAir = false, sameBurst = false) {
     this.lastSocket = socket;
     let clip = this.fireClips.get(socket);
     if (clip === undefined) {
@@ -112,12 +127,42 @@ export class GlbUnitModel extends GlbModel {
       this.fireClips.set(socket, clip);
     }
     if (!clip) return;
+    // [NM3-W2] a main gun against aircraft plays its fire_aa clip (WalkerGunMars: the barrel bundle tilts up, 2 turns instead of 1)
+    if (atAir && clip === 'fire' && this.hasClip('fire_aa')) clip = 'fire_aa';
+    // [NM3-W2] later shots of one multi-target burst (prism: 5 beams in 0.2 s) share the clip that is already running
+    if (sameBurst && this.actions.get(clip)?.isRunning()) return;
     const recharge = VEHICLE_GLB.rechargeClip;
-    if (clip === 'fire') this.stopClip(recharge);   // [VZ1-W2] a new shot ends the recharge look
+    if (clip === 'fire') { this.stopClip(recharge); this.charging = false; }   // [VZ1-W2] a new shot ends the recharge look
     const len = this.playOnce(clip);
-    if (clip === 'fire' && this.hasClip('reload')) this.#queue('reload', len);
+    if (clip === 'fire' && this.preCharge) this.holdExclusive(len);   // [NM3-W2] starts in the charged pose: the base loop must not blend in
+    else if (clip === 'fire' && this.hasClip('reload')) this.#queue('reload', len);
     else if (clip === 'fire' && this.hasClip(recharge)) this.#queue(recharge, len);   // [VZ1-W2] TankLaserHeavyMercury
   }
+
+  /**
+   * [NM3-W2] The weapon starts charging (chargeTime s, TankPulseVenus): the `charge` clip is stretched over that time and
+   * holds its last frame until the shot (fire() plays `fire` from the charged pose). No shot in chargeTime + grace
+   * (target died, stunned): it fades back to the base loop.
+   */
+  beginCharge(seconds) {
+    const a = this.action(VEHICLE_GLB.rechargeClip);
+    if (!a || !this.preCharge || !(seconds > 0) || this.disposed) return;
+    a.reset();
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    a.timeScale = a.getClip().duration / seconds;
+    a.enabled = true;
+    a.setEffectiveWeight(1);
+    a.play();
+    this.charging = true;
+    this.chargeLeft = seconds + NM3_W2.charge.grace;
+  }
+
+  /** [NM3-W2] The vehicle's repair aura healed in its last step (Vehicle.tickProc): the repair look stays NM3_W2.auraHold s */
+  setAuraWork(active) { this.auraActive = active; }
+
+  /** [NM3-W2] The repair look (loop + beams) is on */
+  get auraOn() { return this.auraHold > 0; }
 
   /**
    * [VZ1-W2] Salvage cargo event (Vehicle #load → 'pickup', #unload → 'unload'): the VEHICLE_GLB.cargoClips of that kind
@@ -175,29 +220,33 @@ export class GlbUnitModel extends GlbModel {
     } else if (this.deployAction) {
       a.stop();
       this.deployAction = null;
-      this.stopClip('scan');
+      if (this.afterDeploy) this.stopClip(this.afterDeploy);
       this.scanMix = 0;
     }
   }
 
   // [MD1] Cross-fade deploy ↔ scan (weights always add up to 1: both drive mast and spinner, the mixer would average them).
   // The scan starts where the deploy clip leaves the spinner (VEHICLE_GLB.scan.startTime).
+  // [NM3-W2] The same for `repair` of the shield truck (NM3_W2.afterDeploy.repair), but only while the aura heals.
   #blendScan(dt) {
     const deploy = this.deployAction;
-    const goal = this.deployed >= 1 ? 1 : 0;
-    if (!deploy || this.scanMix === goal) return;
-    const scan = this.action('scan');
-    if (!scan) return;
+    const name = this.afterDeploy;
+    if (!deploy || !name) return;
+    const goal = this.deployed >= 1 && (name === 'scan' || this.auraHold > 0) ? 1 : 0;
+    if (this.scanMix === goal) return;
+    const next = this.action(name);
+    if (!next) return;
+    const cfg = name === 'scan' ? VEHICLE_GLB.scan : NM3_W2.afterDeploy[name];
     if (this.scanMix === 0) {
-      scan.reset().setLoop(THREE.LoopRepeat, Infinity);
-      scan.time = VEHICLE_GLB.scan.startTime;
-      scan.play();
+      next.reset().setLoop(THREE.LoopRepeat, Infinity);
+      next.time = cfg.startTime;
+      next.play();
     }
-    const step = dt / VEHICLE_GLB.scan.fade;
+    const step = dt / cfg.fade;
     this.scanMix = goal ? Math.min(1, this.scanMix + step) : Math.max(0, this.scanMix - step);
-    scan.weight = this.scanMix;
+    next.weight = this.scanMix;
     deploy.weight = 1 - this.scanMix;
-    if (this.scanMix === 0) scan.stop();
+    if (this.scanMix === 0) next.stop();
   }
 
   /** Builder / driller tool: construct / repair loops, drill_start → drill → drill_end */
@@ -257,7 +306,14 @@ export class GlbUnitModel extends GlbModel {
       const dv = GLB_MODELS.trackUvSign * dist * this.trackUvPerUnit;
       for (let i = 0; i < this.trackMaterials.length; i++) { const map = this.trackMaterials[i].map; if (map) map.offset.y += dv; }
     }
+    if (this.auraActive) this.auraHold = NM3_W2.auraHold;   // [NM3-W2]
+    else if (this.auraHold > 0) this.auraHold -= dt;
+    if (this.charging && (this.chargeLeft -= dt) <= 0) {   // [NM3-W2] no shot followed the charge
+      this.charging = false;
+      this.action(VEHICLE_GLB.rechargeClip)?.fadeOut(NM3_W2.charge.cancelFade);
+    }
     if (!this.deployAction || this.hovers) this.playLoop(this.#baseLoop());
+    if (this.walks) this.#paceWalk();
     this.#blendScan(dt);
     this.#runSequence(dt);
     this.advance(dt);
@@ -297,7 +353,7 @@ export class GlbUnitModel extends GlbModel {
 
   /** (#2) exclusive while deployed ([MD1] not when hovering), drilling, a construct / repair loop or a timed one-shot (bomb bay, drill_end) plays */
   isExclusive() {
-    return super.isExclusive() || (this.deployAction !== null && !this.hovers) || this.drilling || this.workClip !== null;
+    return super.isExclusive() || (this.deployAction !== null && !this.hovers) || this.drilling || this.workClip !== null || this.charging;
   }
 
   /** (#4) code aim composed onto clips that animate turret / barrel */
@@ -307,7 +363,20 @@ export class GlbUnitModel extends GlbModel {
   #baseLoop() {
     if (this.air) return this.hasClip('fly') ? 'fly' : 'idle';
     if (this.speed > GLB_MODELS.moveEpsilon && this.hasClip('move')) return 'move';
+    if (this.walks && (this.speed > GLB_MODELS.moveEpsilon || Math.abs(this.turn) > NM3_W2.walk.minTurn)) return 'walk';   // [NM3-W2] turning on the spot steps too
     return this.hasClip('hover') ? 'hover' : 'idle';
+  }
+
+  /**
+   * [NM3-W2] `walk` plays at speed / stride cycles per second, so a standing foot does not slide on the ground
+   * (turning on the spot: the feet at turnRadius move with the hull's turn rate)
+   */
+  #paceWalk() {
+    const a = this.loop;
+    if (a === null || a !== this.action('walk')) return;
+    const W = NM3_W2.walk;
+    const pace = this.speed > GLB_MODELS.moveEpsilon ? this.speed : Math.abs(this.turn) * W.turnRadius * this.glbScale;
+    a.timeScale = Math.min(W.maxTimeScale, pace / this.walkStride);
   }
 
   #resetForWreck() {
@@ -319,6 +388,9 @@ export class GlbUnitModel extends GlbModel {
     this.scanMix = 0;
     this.workClip = null;
     this.drilling = false;
+    this.charging = false;
+    this.auraActive = false;
+    this.auraHold = 0;
     this.exclusiveUntil = 0;
     GlbModel.prototype.setCloaked.call(this, 0);   // fade back without the cloak_out clip
   }

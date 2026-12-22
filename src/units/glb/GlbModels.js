@@ -172,7 +172,12 @@ export async function createGlbVehicle(unitId, stats, race, teamColor, { air = f
     const entry = glbEntry('units', unitId, race, preferOf(race));
     if (!entry) return null;
     const [tpl, scale] = await Promise.all([loadGlbTemplate('units', entry), glbScale('units', unitId, entry, stats)]);
-    return new GlbUnitModel(tpl, { teamColor, scale, air, yawLimit: stats?.turret?.yawLimit }); // [VZ1-W3] drawn = simulation limit
+    return new GlbUnitModel(tpl, {
+      teamColor, scale, air, yawLimit: stats?.turret?.yawLimit, // [VZ1-W3] drawn = simulation limit
+      // [NM3-W2] from the data, not from the id: a repair aura makes `repair` the loop after `deploy`, a weapon with chargeTime charges before it fires
+      auraRepair: stats?.abilities?.some((a) => a.type === 'repairAura') === true,
+      preCharge: stats?.weapons?.some((w) => w.chargeTime > 0) === true,
+    });
   } catch (err) {
     console.warn(`[GLB] vehicle ${unitId}/${race}: GLB failed, procedural model used`, err);
     return null;

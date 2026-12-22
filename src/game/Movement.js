@@ -1,6 +1,7 @@
 // Steel Men – unit collisions, path following and "give up when blocked" for move orders
 import * as THREE from 'three';
-import { MOVEMENT, PATHFINDING, VEHICLE, MAPS, JUMP_JET, FORMATION, TERRAIN_COST, C7_CORNER } from '../config.js';
+import { MOVEMENT, PATHFINDING, VEHICLE, MAPS, JUMP_JET, FORMATION, TERRAIN_COST, C7_CORNER, NM2 } from '../config.js';
+import { harpoonSlow } from './Nm2Abilities.js'; // [NM2] a unit held by a harpoon is slowed
 import { clampToArea, confineUnits } from './PreBuild.js';
 import { collisionReach } from './Pathfinding.js';
 import { updateGroupOnce, noteLeaderPath, memberSpeedCap, leaderHeld } from './Formation.js';
@@ -237,6 +238,7 @@ function terrainSpeed(unit, dt) {
   if (!(own > 0)) return;
   let f = unitTerrainFactor(unit) * (unit.world?.scenario?.k10vortex?.speedMulAt(unit) ?? 1); // [K10] VORTEX
   if (f <= 0) f = TERRAIN_COST.escapeFactor;
+  if (unit.harpoonHeldTick !== undefined) f *= harpoonSlow(unit); // [NM2] free unit: factor 1
   if (f < 1) clampSpeed(unit, own * f, dt);
 }
 
@@ -303,7 +305,8 @@ function groundPath(unit, order, goal, ignore, dt) {
     const opts = FIND_OPTS;
     opts.radius = unit.radius; opts.ignore = ignoreList(unit, ignore); opts.crossRift = canCrossRift(unit);
     // [R2] null / undefined ability = cannot fly / hop
-    opts.flyRange = unit.flightAbility?.range ?? 0; opts.flyPenalty = JUMP_JET.flight.pathPenalty;
+    opts.flyRange = unit.flightAbility?.range ?? 0;
+    opts.flyPenalty = unit.flightAbility?.type === 'blink' ? NM2.blink.pathPenalty : JUMP_JET.flight.pathPenalty; // [NM2] blink legs
     opts.hopRange = unit.hopAbility?.range ?? 0; opts.hopPenalty = JUMP_JET.hop.pathPenalty;
     opts.body = unit; // [W7] obstacles inflated by the unit's circle that touches them (mech: shoulders / legs)
     opts.terrainClass = cls; // [A14-terrain]

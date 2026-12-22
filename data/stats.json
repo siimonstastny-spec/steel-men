@@ -209,6 +209,10 @@
       "knockbackPerForce": 0.02,
       "homingBonus": 0.1,
       "antiAirBonus": 0.1,
+      "armorPierceWeight": 0.3,
+      "armorShredPerPoint": 0.008,
+      "rampWeight": 0.5,
+      "multiTargetExtra": 0.5,
       "excludedSets": ["Basic", "Shield", "ShieldEnergy", "ShieldLaser", "DeflectorPhoton", "EMP"]
     }
   },
@@ -244,10 +248,11 @@
         "partSets": ["MissileSwarm", "ShieldPower", "FieldForce", "RepairAuto", "Jetpack",
                      "SwordKatana", "Shield", "Armor",
                      "SwordKatanaIon", "GunIonPulse", "Sprint",
-                     "RocketVolley", "CannonTank", "SwordHeavyIon", "Observer"],
+                     "RocketVolley", "CannonTank", "SwordHeavyIon", "Observer",
+                     "CannonTwin", "CannonMagnetic", "Command", "Damper"],
         "research": ["guidanceChips", "shieldCapacitors",
                      "nanoRepair", "multiWarheads", "fortressShields", "programBombIon"],
-        "vehicles": ["tankMissileLight", "tankCannon", "tankHeavy", "jetFighter", "jetFighterAdvanced"],
+        "vehicles": ["tankMissileLight", "tankCannon", "tankHeavy", "jetFighter", "jetFighterAdvanced", "truckShield"],
         "structures": ["quartersCrew", "bombIon"]
       },
       "construction": { "continuesWithoutBuilder": false },
@@ -264,10 +269,11 @@
         "partSets": ["Armor", "EnhancerMelee", "Howitzer",
                      "Hammer", "Shield", "GunMini", "Bomber",
                      "RocketHeavy", "HammerJet", "Bastion",
-                     "Flamethrower", "Ergonomic", "MissileShoulder", "Charge", "ShieldHeavy"],
+                     "Flamethrower", "Ergonomic", "MissileShoulder", "Charge", "ShieldHeavy",
+                     "FistDrill", "GunRivet", "Harpoon", "Stomp"],
         "research": ["hardenedSteel", "heavyShells", "siegeArtillery",
                      "reactiveArmor", "siegeEngines", "berserkerProtocol", "programBombNuclear"],
-        "vehicles": ["tankArtillery", "tankHeavy", "tankMissileHeavy", "jetFighterHeavy", "jetBomberHeavy"],
+        "vehicles": ["tankArtillery", "tankHeavy", "tankMissileHeavy", "jetFighterHeavy", "jetBomberHeavy", "walkerGun"],
         "structures": ["quartersCrew", "bombNuclear"]
       },
       "construction": { "continuesWithoutBuilder": true },
@@ -284,10 +290,11 @@
         "partSets": ["Speed", "Camo", "EMP", "Armor",
                      "HandElectric", "CannonPlasma", "ShieldEnergy",
                      "RifleArc", "CutterPlasma", "CannonsPlasma",
-                     "Lightened", "BladePlasma", "Stealth", "SniperPlasma"],
+                     "Lightened", "BladePlasma", "Stealth", "SniperPlasma",
+                     "WhipPlasma", "OrbPlasma", "DroneSwarm", "Phase"],
         "research": ["phaseFocusing", "tacticalSystems", "plasmaWeapons", "pulseTechnology",
                      "overcharge", "blinkDrive", "phaseCloak", "programBombPlasma"],
-        "vehicles": ["jetStealthBomber", "tankPlasmaLight", "tankElectric", "tankStealth", "jetStealth"],
+        "vehicles": ["jetStealthBomber", "tankPlasmaLight", "tankElectric", "tankStealth", "jetStealth", "tankPulse"],
         "structures": ["centerTraining", "bombPlasma"]
       },
       "construction": { "continuesWithoutBuilder": false },
@@ -306,10 +313,11 @@
                      "DiscLaser", "LauncherPhoton", "ShieldLaser",
                      "RepeaterLaser", "RipperLaser",
                      "ArmorSpeed", "ArmorLight", "Lightbending", "GunsLaser",
-                     "DeflectorPhoton", "JetPhoton"],
+                     "DeflectorPhoton", "JetPhoton",
+                     "BeamMelter", "SpearPhoton", "Reactor", "Cooling"],
         "research": ["plasmaWeapons",
                      "focusedOptics", "lidarMapping", "prismArmor", "programBombFusion"],
-        "vehicles": ["tankLaserLight", "tankLaserMedium", "tankLaserHeavy", "truckTargeting", "jetLaserLight", "jetLaserHeavy"],
+        "vehicles": ["tankLaserLight", "tankLaserMedium", "tankLaserHeavy", "truckTargeting", "jetLaserLight", "jetLaserHeavy", "tankPrism"],
         "structures": ["quartersCrew", "bombFusion"]
       },
       "construction": { "continuesWithoutBuilder": false },
@@ -698,6 +706,104 @@
                 "requiresTier": 3,
                 "mobility": { "movementType": "hover", "speedModifier": 1.2, "turnSpeed": 260, "acceleration": 40, "deceleration": 55,
                               "strafe": true, "pivotTurnFactor": 2, "strafeSpeedFactor": 0.85, "reverseSpeedFactor": 0.7 } }
+    },
+
+    "CannonTwin": {
+      "arm": { "cost": { "ore": 135, "energy": 35 }, "buildTime": 11, "hp": 90, "armor": { "physical": 20, "energy": 15 }, "mass": 26,
+               "requiresTier": 2,
+               "weapons": [{ "id": "twinCannon", "damage": { "physical": 18, "energy": 0 }, "burst": 2, "burstInterval": 0.35, "range": 75, "attackTime": 1.0, "cooldown": 1.4,
+                             "projectileSpeed": 110, "projectileSize": 0.8, "projectileShape": "shell", "splashRadius": 3, "accuracy": 0.85, "targets": ["ground", "air"] }] }
+    },
+    "CannonMagnetic": {
+      "arm": { "cost": { "ore": 170, "energy": 110 }, "buildTime": 14, "hp": 100, "armor": { "physical": 20, "energy": 20 }, "mass": 30,
+               "requiresTier": 3,
+               "weapons": [{ "id": "magneticCannon", "stopsToFire": true, "damage": { "physical": 90, "energy": 0 }, "range": 150, "attackTime": 2.0, "hitAt": 0.7, "cooldown": 4.0,
+                             "projectileSpeed": 220, "projectileSize": 0.7, "projectileShape": "bolt", "projectileColor": "#5fe0ff", "accuracy": 0.95, "accuracyLongFactor": 0.95, "charge": "coils" }] }
+    },
+    "Command": {
+      "torso": { "cost": { "ore": 180, "energy": 120 }, "buildTime": 14, "hp": 260, "armor": { "physical": 30, "energy": 25 }, "mass": 50, "sightRange": 110,
+                 "requiresTier": 3,
+                 "abilities": [{ "type": "commandAura", "radius": 60, "accuracy": 0.10, "attackSpeed": 0.15 }] }
+    },
+    "Damper": {
+      "legs": { "cost": { "ore": 120, "energy": 30 }, "buildTime": 10, "hp": 200, "armor": { "physical": 35, "energy": 15 }, "mass": 65, "loadCapacity": 120,
+                "requiresTier": 2,
+                "mobility": { "speedModifier": 0.9, "turnSpeed": 200, "acceleration": 24, "deceleration": 40 },
+                "abilities": [{ "type": "stability", "knockbackResist": 1, "accuracy": 0.08 }] }
+    },
+    "FistDrill": {
+      "arm": { "cost": { "ore": 110, "energy": 25 }, "buildTime": 10, "hp": 125, "armor": { "physical": 30, "energy": 12 }, "mass": 28,
+               "requiresTier": 2,
+               "weapons": [{ "id": "drillFist", "stopsToFire": true, "class": "melee", "hitType": "single", "damage": { "physical": 42, "energy": 0 }, "armorPierce": 0.5,
+                             "range": 11, "attackTime": 1.6, "hitAt": 0.55, "cooldown": 0.6 }] }
+    },
+    "GunRivet": {
+      "arm": { "cost": { "ore": 170, "energy": 70 }, "buildTime": 13, "hp": 95, "armor": { "physical": 25, "energy": 15 }, "mass": 30,
+               "requiresTier": 3,
+               "weapons": [{ "id": "rivetGun", "damage": { "physical": 28, "energy": 0 }, "burst": 3, "burstInterval": 0.3, "range": 80, "attackTime": 1.2, "cooldown": 2.4,
+                             "projectileSpeed": 100, "projectileSize": 0.9, "projectileShape": "shell", "accuracy": 0.85,
+                             "effects": [{ "type": "armorShred", "amount": 3, "max": 15, "duration": 8 }] }] }
+    },
+    "Harpoon": {
+      "torso": { "cost": { "ore": 190, "energy": 60 }, "buildTime": 15, "hp": 290, "armor": { "physical": 45, "energy": 15 }, "mass": 62, "sightRange": 90,
+                 "requiresTier": 3,
+                 "abilities": [{ "type": "harpoon", "range": 40, "breakRange": 60, "duration": 8, "cooldown": 12, "damagePerSecond": { "physical": 6, "energy": 0 },
+                                 "slowFactor": 0.6, "pullSpeed": 4, "pullRefMass": 300 }] }
+    },
+    "Stomp": {
+      "legs": { "cost": { "ore": 130, "energy": 30 }, "buildTime": 11, "hp": 210, "armor": { "physical": 35, "energy": 15 }, "mass": 72, "loadCapacity": 140,
+                "requiresTier": 2,
+                "mobility": { "speedModifier": 0.85, "turnSpeed": 190, "acceleration": 22, "deceleration": 36 },
+                "weapons": [{ "id": "stomp", "class": "area", "selfCentered": true, "fireArc": 360, "damage": { "physical": 30, "energy": 0 }, "range": 12, "splashRadius": 15,
+                              "attackTime": 0.8, "hitAt": 0.6, "cooldown": 4, "effects": [{ "type": "knockback", "force": 10 }] }] }
+    },
+    "WhipPlasma": {
+      "arm": { "cost": { "ore": 95, "energy": 60 }, "buildTime": 10, "hp": 95, "armor": { "physical": 10, "energy": 30 }, "mass": 18,
+               "requiresTier": 2,
+               "weapons": [{ "id": "plasmaWhip", "stopsToFire": true, "class": "melee", "hitType": "sweep", "damage": { "physical": 6, "energy": 26 }, "range": 20,
+                             "attackTime": 1.3, "hitAt": 0.55, "cooldown": 0.4 }] }
+    },
+    "OrbPlasma": {
+      "arm": { "cost": { "ore": 160, "energy": 130 }, "buildTime": 14, "hp": 95, "armor": { "physical": 10, "energy": 35 }, "mass": 24,
+               "requiresTier": 3,
+               "weapons": [{ "id": "plasmaOrb", "stopsToFire": true, "damage": { "physical": 10, "energy": 75 }, "range": 80, "attackTime": 1.4, "hitAt": 0.6, "cooldown": 3.0,
+                             "projectileSpeed": 28, "projectileSize": 2.6, "projectileShape": "orb", "projectileColor": "#b84dff", "accuracy": 0.9,
+                             "pierce": { "count": 99, "damageFactor": 0.8, "length": 80 }, "passThrough": true }] }
+    },
+    "DroneSwarm": {
+      "torso": { "cost": { "ore": 200, "energy": 120 }, "buildTime": 15, "hp": 220, "armor": { "physical": 20, "energy": 30 }, "mass": 48, "sightRange": 95,
+                 "requiresTier": 3,
+                 "weapons": [{ "id": "droneSwarm", "damage": { "physical": 0, "energy": 9 }, "burst": 6, "range": 45, "attackTime": 1.0, "cooldown": 2.0, "projectileSpeed": 0,
+                               "projectileColor": "#b84dff", "accuracy": 0.85, "targets": ["ground", "air"], "multiTarget": { "count": 6, "leftoverFactor": 1 }, "drones": 12 }] }
+    },
+    "Phase": {
+      "legs": { "cost": { "ore": 130, "energy": 90 }, "buildTime": 12, "hp": 160, "armor": { "physical": 15, "energy": 30 }, "mass": 45, "loadCapacity": 85,
+                "requiresTier": 3,
+                "mobility": { "speedModifier": 1.2, "turnSpeed": 280, "acceleration": 42, "deceleration": 56 },
+                "abilities": [{ "type": "blink", "range": 40, "cooldown": 10, "castTime": 0.3 }] }
+    },
+    "BeamMelter": {
+      "arm": { "cost": { "ore": 110, "energy": 70 }, "buildTime": 11, "hp": 80, "armor": { "physical": 10, "energy": 25 }, "mass": 22,
+               "requiresTier": 2,
+               "weapons": [{ "id": "melterBeam", "damage": { "physical": 0, "energy": 8 }, "range": 55, "attackTime": 0.25, "hitAt": 0.5, "cooldown": 0.25, "projectileSpeed": 0,
+                             "projectileColor": "#ffb62e", "accuracy": 0.95, "beam": "continuous", "ramp": { "perHit": 0.1, "max": 2.2, "resetAfter": 1.5 } }] }
+    },
+    "SpearPhoton": {
+      "arm": { "cost": { "ore": 130, "energy": 90 }, "buildTime": 13, "hp": 100, "armor": { "physical": 15, "energy": 25 }, "mass": 22,
+               "requiresTier": 3,
+               "weapons": [{ "id": "photonSpear", "stopsToFire": true, "class": "melee", "hitType": "single", "damage": { "physical": 8, "energy": 30 }, "range": 18,
+                             "attackTime": 1.3, "hitAt": 0.5, "cooldown": 0.5, "pierce": { "count": 1, "damageFactor": 0.7, "length": 15 } }] }
+    },
+    "Reactor": {
+      "torso": { "cost": { "ore": 130, "energy": 70 }, "buildTime": 12, "hp": 210, "armor": { "physical": 20, "energy": 25 }, "mass": 45, "sightRange": 90,
+                 "requiresTier": 2,
+                 "abilities": [{ "type": "reactor", "attackSpeedPerSecond": 0.02, "max": 0.3, "coolPerSecond": 0.06, "coolDelay": 3, "stages": 5 }] }
+    },
+    "Cooling": {
+      "legs": { "cost": { "ore": 100, "energy": 50 }, "buildTime": 9, "hp": 165, "armor": { "physical": 20, "energy": 20 }, "mass": 48, "loadCapacity": 90,
+                "requiresTier": 2,
+                "mobility": { "speedModifier": 1.05, "turnSpeed": 250, "acceleration": 34, "deceleration": 50 },
+                "abilities": [{ "type": "cooling", "cooldownFactor": 0.7, "shieldRegenFactor": 1.3 }] }
     }
   },
 
@@ -1059,6 +1165,55 @@
         { "id": "jetLaserTwin", "launchSocket": "muzzle_2", "damage": { "physical": 0, "energy": 20 }, "burst": 2, "range": 75, "attackTime": 1.0, "cooldown": 1.6, "projectileSpeed": 0,
           "projectileColor": "#ffd040", "accuracy": 0.9, "targets": ["ground", "air"] }
       ]
+    },
+    "truckShield": {
+      "note": "[NM2] Earth TruckShieldEarth: no weapon; deploys after deploy.idleDelay s standing without an order (deploy.time s), packs up before it drives on. Deployed: area shield dome + repair of allied mechs / vehicles (abilities whenDeployed). procModel = stand-in look only. Balance is a first estimate.",
+      "procModel": "truckTargeting", "modelScale": 0.7,
+      "simBody": { "radius": 5.02, "bodyHeight": 4.38, "aimHeight": 2.19 },
+      "producedAt": "factoryVehicle", "supply": 3, "requires": ["centerResearch"], "requiresTier": 3,
+      "cost": { "ore": 260, "energy": 140 }, "buildTime": 28,
+      "hp": 380, "mass": 220, "armor": { "physical": 30, "energy": 25 }, "sightRange": 90,
+      "mobility": { "movementType": "ground", "chassis": "wheels", "moveSpeed": 15, "turnSpeed": 120, "acceleration": 18, "deceleration": 30 },
+      "deploy": { "time": 2, "idleDelay": 1 },
+      "abilities": [{ "type": "areaShield", "radius": 40, "absorbs": ["physical", "energy"], "capacity": 400, "regenPerSecond": 10, "whenDeployed": true },
+                    { "type": "repairAura", "range": 30, "hpPerSecond": 4, "maxTargets": 4, "costPerHp": { "ore": 0.05 }, "whenDeployed": true }]
+    },
+    "walkerGun": {
+      "note": "[NM2] Mars WalkerGunMars 'Crab': walking vehicle (mobility.chassis legs = terrain class of the mechs), rotary machine gun that tilts up to 57° against aircraft. procModel = stand-in look only. Balance is a first estimate.",
+      "procModel": "mediumTank", "modelScale": 0.8,
+      "simBody": { "radius": 4.48, "bodyHeight": 5.24, "aimHeight": 2.62, "muzzle": { "height": 3.05, "forward": 4.62, "pivotZ": -0.4 } },
+      "producedAt": "factoryVehicle", "supply": 2,
+      "cost": { "ore": 110, "energy": 15 }, "buildTime": 12,
+      "hp": 240, "mass": 180, "armor": { "physical": 25, "energy": 10 }, "sightRange": 85,
+      "mobility": { "movementType": "ground", "chassis": "legs", "moveSpeed": 17, "turnSpeed": 150, "acceleration": 22, "deceleration": 34 },
+      "turret": { "turnSpeed": 120, "pitchMax": 57 },
+      "weapons": [{ "id": "walkerMinigun", "mount": "turret", "fireArc": 30, "damage": { "physical": 3, "energy": 0 }, "burst": 6, "range": 60, "attackTime": 0.9, "cooldown": 0.6,
+                    "spread": 8, "accuracy": 0.85, "targets": ["ground", "air"] }]
+    },
+    "tankPulse": {
+      "note": "[NM2] Venus TankPulseVenus: charges chargeTime (= attackTime) s, then a discharge at the target: energy splash, stun and shieldDrain (personal and area shields of everyone hit). No turret: fires all round (fireArc 360). procModel = stand-in look only. Balance is a first estimate.",
+      "procModel": "tankElectric", "modelScale": 0.8,
+      "simBody": { "radius": 4.33, "bodyHeight": 7.07, "aimHeight": 3.54, "muzzle": { "height": 4.6, "forward": 0.65, "pivotZ": 0 } },
+      "producedAt": "factoryVehicle", "supply": 4, "requires": ["centerResearch"], "requiresTier": 3,
+      "cost": { "ore": 280, "energy": 160 }, "buildTime": 30,
+      "hp": 300, "mass": 200, "armor": { "physical": 15, "energy": 40 }, "sightRange": 100,
+      "mobility": { "movementType": "hover", "moveSpeed": 18, "turnSpeed": 130, "acceleration": 22, "deceleration": 32 },
+      "weapons": [{ "id": "pulseDischarge", "fireArc": 360, "chargeTime": 1.5, "damage": { "physical": 0, "energy": 40 }, "range": 90, "attackTime": 1.5, "hitAt": 1, "cooldown": 8,
+                    "projectileSpeed": 0, "projectileColor": "#b84dff", "splashRadius": 18, "accuracy": 0.95,
+                    "effects": [{ "type": "stun", "duration": 1.5 }, { "type": "shieldDrain", "amount": 150 }] }]
+    },
+    "tankPrism": {
+      "note": "[NM2] Mercury TankPrismMercury: one prism splits into five beams on different enemies (multiTarget), beams without a target of their own hit the main target at leftoverFactor. procModel = stand-in look only. Balance is a first estimate.",
+      "procModel": "tankLaserMedium", "modelScale": 0.8,
+      "simBody": { "radius": 5.92, "bodyHeight": 6.85, "aimHeight": 3.43, "muzzle": { "height": 5.67, "forward": 0.09, "pivotZ": -1.85 } },
+      "producedAt": "factoryVehicle", "supply": 3, "requires": ["centerResearch"], "requiresTier": 2,
+      "cost": { "ore": 210, "energy": 90 }, "buildTime": 22,
+      "hp": 280, "mass": 200, "armor": { "physical": 15, "energy": 35 }, "sightRange": 100,
+      "mobility": { "movementType": "hover", "moveSpeed": 19, "turnSpeed": 130, "acceleration": 22, "deceleration": 32 },
+      "turret": { "turnSpeed": 110 },
+      "weapons": [{ "id": "prismBeams", "mount": "turret", "fireArc": 40, "damage": { "physical": 0, "energy": 12 }, "burst": 5, "burstInterval": 0.05, "range": 80, "attackTime": 1.0, "cooldown": 1.6,
+                    "projectileSpeed": 0, "projectileColor": "#ffd040", "accuracy": 0.95, "targets": ["ground", "air"],
+                    "multiTarget": { "count": 5, "leftoverFactor": 0.5 } }]
     }
   },
 

@@ -94,6 +94,11 @@ export class UnitSounds {
         const dx = v.position.x - L.x, dz = v.position.z - L.z;
         const d2 = dx * dx + dz * dz;
         if (d2 >= max2 || !this.#audible(v, team)) continue;
+        // [NM3-W2] a walking vehicle (mobility.chassis == steps.vehicleChassis, the Crab) steps like a mech instead of a motor loop
+        if (cfg.steps?.vehicleChassis && v.stats?.mobility?.chassis === cfg.steps.vehicleChassis) {
+          if ((v.speed ?? 0) > (cfg.steps.minSpeed ?? 0)) nm.offer(v, d2);
+          continue;
+        }
         nv.offer(v, d2);
       }
       const minStep = cfg.steps?.minSpeed ?? 0;

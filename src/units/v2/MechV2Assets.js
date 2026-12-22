@@ -7,7 +7,9 @@
 // segment they hang on). Per file (and level) this module builds:
 //   joints   [{ name, seg, side, bone, parent, pivot (file units), offset (pivot − parent pivot), fixed, local }] – the
 //            segment joints at the faction pivots (data/mechV2Rig.json factions.<f>.joints, pivot empties of the file win), then one
-//            fixed joint per piston node (W2 animates them); taken from LOD0, the other levels map onto it by name
+//            fixed joint per piston node (W2 animates them) and [NM3-W1] per loose node (anim_* / glow_* / extras move or
+//            glow_stage: barrels, drill, whip links, coils … driven by MechV2Motion); taken from LOD0, the other levels map
+//            onto it by name
 //   sockets  [{ name, joint, matrix (in the joint frame, file units), extras }]
 //   levels   [{ batches: [{ id, geometry, material, transparent, orm }], triangles }] – one merged geometry per material
 //            family (the body and team materials of a LOD export share their textures → one draw call per part),
@@ -15,7 +17,7 @@
 // The mapping extras.node → segment → skeleton node is MECH_V2.segments / MECH_V2.bones (one place, config.js).
 // Load time only (allocates); nothing per frame.
 import * as THREE from 'three';
-import { MECH_V2, ARMS } from '../../config.js';
+import { MECH_V2, ARMS, PART_MOTION } from '../../config.js';
 import { loadGltf } from '../../core/AssetLoader.js';
 import { getStats, findPartSource } from '../../data/Stats.js';
 
@@ -31,6 +33,8 @@ const ARM_PIVOT = { upper: 'shoulder', fore: 'elbow', fist: 'wrist' };
 const PISTON = /^pst_/;
 const PISTON_END = /^pst_(.+)_([ABSTR])$/; // [V2R-W2b] pst_<id>_<end> (blender/v2/RIG-V2.md §3)
 const SOCKET = /^socket_/;
+const LOOSE = /^(anim|glow)_/; // [NM3-W1] moving / glowing nodes (lod_part.py is_loose)
+const STAGE_DRIVE = 'stage';   // [NM3-W1] drive of a node with extras glow_stage
 const LEVELS = 3;
 let levelEpoch = 0;          // [V2R-W2b] +1 whenever a LOD1/2 level finished loading (batchers re-place their robots)
 
@@ -80,6 +84,17 @@ const entryFile = (entry, slot) => (typeof entry === 'string' ? entry : entry?.[
 /** Native model path (without level suffix) of a set made by `race` for a slot, or null */
 export function nativeModel(race, set, slot) {
   return entryFile(catalog?.factions?.[race]?.[KIND[slot]]?.[set], slot);
+}
+
+/**
+ * [CHASSIS] Skeleton model path of a slot standing in an assembly bay while the mech is built: one look, the bones lie at
+ * the V2 pivots of the faction (models/chassis/<faction>/, blender/chassis/chassis_build.py). Never a part of a mech.
+ */
+export function chassisModel(faction, slot) {
+  const F = faction[0].toUpperCase() + faction.slice(1);
+  const kind = KIND[slot] === 'arm' ? 'Arm' : KIND[slot] === 'legs' ? 'Legs' : 'Torso';
+  const side = SLOT_SIDE[slot] ? (SLOT_SIDE[slot] === 'plusX' ? 'L' : 'R') : '';
+  return `${MECH_V2.chassisDir}/${faction}/${kind}Chassis${F}${side}`;
 }
 
 /**
@@ -187,7 +202,7 @@ export function prepareMechV2(mech) {
   return list ? Promise.all(list) : null;
 }
 
-/** Faction (folder) of a model path 'mechV2/<faction>/<file>' */
+/** Faction (folder) of a model path 'mechV2/<faction>/<file>' ([CHASSIS] 'chassis/<faction>/<file>') */
 const factionOf = (path) => path.split('/')[1];
 
 /** Scale of a faction's V2 files to game units (MECH_V2.scaleBy) */
@@ -214,6 +229,8 @@ function createAsset(path) {
     lodFailed: [false, false, false], // [V2R-W2b] a level that failed to load (never requested again)
     lodAsked: [true, false, false],   // [V2R-W2b] a level already requested by a batcher
     pistons: [],             // [V2R-W2b] [{ a, b, kind: 'piston' | 'stretch' | 'rod', fileLength }] (joint indices)
+    movers: [],              // [NM3-W1] [{ joint, name, drive, index, travel }] loose nodes driven by MechV2Motion
+    moverCount: {},          // [NM3-W1] drive → number of its nodes (highest index + 1)
     users: 0,                // [V2R-W2b] V2Slots drawing this model (releaseUnusedMechV2Assets frees unused ones)
   };
 }
@@ -227,8 +244,14 @@ function sceneOf(gltf) {
 
 /** Object carrying the glTF extras of a mesh (a multi-material node is a group of primitive meshes) */
 function nodeOf(o, root) {
-  for (let n = o; n && n !== root; n = n.parent) if (typeof n.userData?.node === 'string' || PISTON.test(n.name)) return n;
+  for (let n = o; n && n !== root; n = n.parent) if (typeof n.userData?.node === 'string' || PISTON.test(n.name) || isLoose(n)) return n;
   return null;
+}
+
+/** [NM3-W1] A node with its own joint besides the pistons: anim_* / glow_* or extras move / glow_stage (never a socket) */
+function isLoose(o) {
+  if (PISTON.test(o.name) || SOCKET.test(o.name)) return false;
+  return LOOSE.test(o.name) || o.userData?.move !== undefined || o.userData?.glow_stage !== undefined;
 }
 
 /** Segment of a glTF extras node value ('ThighL' → 'thigh'), or null */
@@ -330,20 +353,68 @@ function buildJoints(asset, gltf) {
   // pistons (pst_*): a fixed joint each, hanging on its segment's joint at the node's own transform (W2 turns them)
   root.traverse((o) => {
     if (!PISTON.test(o.name) || o.parent === null || jointNameOf(asset, o) === o.name) return;
-    const parent = segmentJoint(asset, o.userData.node);
-    const nodeM = o.matrixWorld.clone();
-    const pivot = new THREE.Vector3().setFromMatrixPosition(nodeM);
-    const parentPivot = asset.joints[parent].pivot;
-    const local = nodeM.clone().premultiply(new THREE.Matrix4().makeTranslation(-parentPivot.x, -parentPivot.y, -parentPivot.z));
-    addJoint(asset, { name: o.name, seg: 'piston', side: null, bone: null, parent, pivot, fixed: true, local, frame: nodeM.clone().invert() });
+    addFixedJoint(asset, o, 'piston', segmentJoint(asset, o.userData.node));
   });
   pairPistons(asset);
-  // sockets: in the frame of their joint (file units)
+  buildLooseJoints(asset, root); // [NM3-W1]
+  // sockets: in the frame of their joint (file units); [NM3-W1] a socket on a moving node (extras `on`) rides it
   root.traverse((o) => {
     if (!SOCKET.test(o.name)) return;
-    const j = asset.joints[segmentJoint(asset, o.userData.node)];
+    const on = asset.jointByName.get(o.userData.on ?? PART_MOTION.socketOn[o.name]);
+    const j = asset.joints[on ?? segmentJoint(asset, o.userData.node)];
     asset.sockets.push({ name: o.name, joint: j.index, matrix: o.matrixWorld.clone().premultiply(jointFrameInverse(j)), extras: { ...o.userData } });
   });
+}
+
+/** Joint standing at the node's own transform (axis = its +Y), rigid on joint `parent` until something moves it */
+function addFixedJoint(asset, o, seg, parent) {
+  const nodeM = o.matrixWorld.clone();
+  const pivot = new THREE.Vector3().setFromMatrixPosition(nodeM);
+  const local = nodeM.clone().premultiply(jointFrameInverse(asset.joints[parent]));
+  return addJoint(asset, { name: o.name, seg, side: null, bone: null, parent, pivot, fixed: true, local, frame: nodeM.invert() });
+}
+
+/**
+ * [NM3-W1] Loose nodes: one fixed joint each, on the node named by extras `parent` (whip links; missing in a file:
+ * PART_MOTION.parents) when that is a loose node itself, else on the segment of extras `node`. A parent always comes before
+ * its children in the joint table. asset.movers = the nodes something drives (PART_MOTION.nodes, extras glow_stage).
+ */
+function buildLooseJoints(asset, root) {
+  let left = [];
+  const names = new Set();
+  root.traverse((o) => { if (o !== root && isLoose(o) && !names.has(o.name)) { names.add(o.name); left.push(o); } });
+  while (left.length) {
+    const wait = [];
+    for (const o of left) {
+      const want = o.userData.parent ?? PART_MOTION.parents[o.name];
+      const known = names.has(want);
+      if (known && !asset.jointByName.has(want)) { wait.push(o); continue; }
+      const joint = addFixedJoint(asset, o, 'loose', known ? asset.jointByName.get(want) : segmentJoint(asset, o.userData.node));
+      addMover(asset, o, joint);
+    }
+    if (wait.length === left.length) { // parents in a circle: rest pose on the part root
+      warnOnce(`${asset.path}|loose`, `${asset.path}: loose nodes ${wait.map((o) => o.name).join(', ')} are each other's parents`);
+      for (const o of wait) addFixedJoint(asset, o, 'loose', 0);
+      return;
+    }
+    left = wait;
+  }
+}
+
+function addMover(asset, o, joint) {
+  const add = (drive, index, travel) => {
+    asset.movers.push({ joint, name: o.name, drive, index, travel });
+    asset.moverCount[drive] = Math.max(asset.moverCount[drive] ?? 0, index + 1);
+  };
+  const stage = Number(o.userData.glow_stage);
+  if (stage > 0) { add(STAGE_DRIVE, stage - 1, 0); return; }
+  for (const n of PART_MOTION.nodes) {
+    const m = n.match.exec(o.name);
+    if (!m) continue;
+    const number = Number(o.userData.chain ?? m[1]);
+    add(n.drive, number > 0 ? number - 1 : 0, Number(o.userData.travel) || n.travel || 0);
+    return;
+  }
 }
 
 /**
@@ -436,8 +507,8 @@ function buildLevel(asset, gltf, lod) {
       id: ++batchSeq, path: asset.path, lod, geometry, material: m, transparent: fam.transparent,
       team: isTeamMaterial(m), // only team-material vertices (its colour factor is the tag colour, replaced by the paint)
       orm: teamMask(fam.teamMaterial),
-      materials: { std: null, cheap: null, cloak: null, depth: null }, // patched copies (MechV2Batcher), made on first use
-      groups: { std: null, cheap: null, cloak: null }, // [V2R-W2b] instanced group per material variant (MechV2Batcher)
+      materials: { std: null, cheap: null, cloak: null, reveal: null, depth: null, depthReveal: null }, // patched copies (MechV2Batcher), made on first use
+      groups: { std: null, cheap: null, cloak: null, reveal: null }, // [V2R-W2b] instanced group per material variant (MechV2Batcher)
     });
   }
   return { batches, triangles };

@@ -267,6 +267,7 @@ export class ProjectileRenderer {
     it.impact = -1;
     it.payload = null;
     it.color = -1;
+    it.strength = 1;  // [NM3-W1b] brightness of the item (side beams of a prism are weaker)
     this.items.push(it);
     return it;
   }
@@ -350,7 +351,7 @@ export class ProjectileRenderer {
     const b = this.batch(it.name);
     if (!b) return;
     const k = it.age / it.life;
-    const strength = it.fade > 0 && k > 1 - it.fade ? (1 - k) / it.fade : 1;
+    const strength = (it.fade > 0 && k > 1 - it.fade ? (1 - k) / it.fade : 1) * it.strength;
     const pulse = this.#pulse(b, it.age, it.phase);
     this.#color(b, it.color);
     switch (it.type) {

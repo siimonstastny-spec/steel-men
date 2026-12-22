@@ -35,6 +35,8 @@ export class MechV2PartView {
     // fixed offsets: joint = anchor × local (anchor.matrixWorld as of the source pose – both read before the fall moved it)
     _inv.copy(anchor.matrixWorld).invert();
     this.local = source.world.map((J) => new THREE.Matrix4().multiplyMatrices(_inv, J));
+    // [NM3-W1] loose nodes (barrels, whip, drones in the air …) go back to their rest place on the part; parents come first
+    source.asset.joints.forEach((jt, j) => { if (jt.seg === 'loose') this.local[j].multiplyMatrices(this.local[jt.parent], jt.local); });
     this.batcher = null;
     this.lod = -1;
     this.forceLod = -1;

@@ -1,13 +1,15 @@
 // Steel Men – 3D "hologram" of a mech standing in an assembly bay: the assembly preview and the mech being
 // assembled. Static V2 LOD0 models (no animation, no stats, not pickable) put together at the V2 attach points (legs → torso
-// waist → arm shoulders, as MechV2Visual at rest). Each slot shows either its real part or a Chassis placeholder (parts not
-// installed yet; [OL1-W4] the V2 Basic model of the owner's faction, MECH_V2.frame); a slot without a V2 model stays empty
-// (one console warning). Look: HOLOGRAM in config.js.
+// waist → arm shoulders, as MechV2Visual at rest). [CHASSIS] Under the hologram stands our own steel skeleton (chassisModel, real
+// V2 drawing by MechV2AssemblyView): in every slot whose part is not built yet, also where no part is chosen. The part being
+// built grows upwards in its place (HOLOGRAM.assembly.grow); a finished mech has no skeleton. A slot without a V2 model
+// stays empty (one console warning). Look: HOLOGRAM in config.js; docs/notes/chassis-skeleton.md.
 import * as THREE from 'three';
 import { HOLOGRAM, RACE } from '../config.js';
 import { isLocal } from '../core/LocalPlayer.js';
+import { getBuildingQuality } from '../core/Graphics.js';
 import { partStats } from '../data/Stats.js';
-import { mechV2On, loadMechV2Catalog, partModel, partAsset, requestLevel, onMechV2Release, SLOT_SIDE } from './v2/MechV2Assets.js';
+import { mechV2On, loadMechV2Catalog, partModel, partAsset, requestLevel, onMechV2Release, rigFaction, chassisModel, SLOT_SIDE } from './v2/MechV2Assets.js';
 import { MechV2AssemblyView } from './v2/MechV2AssemblyView.js';
 
 // ---------------------------------------------------------------- [V2R-W2c] V2 LOD0 static geometry
@@ -53,6 +55,13 @@ function staticGeometry(asset) {
   return geo;
 }
 
+/** [CHASSIS] Bottom and top (file units, y) of a V2 model at rest */
+function rangeY(asset) {
+  const g = staticGeometry(asset);
+  if (!g.boundingBox) g.computeBoundingBox();
+  return g.boundingBox;
+}
+
 // [V2R-W5] released V2 assets (map change): their cached static geometry leaves the GPU too (module lifetime listener)
 onMechV2Release((assets) => {
   for (const a of assets) {
@@ -83,6 +92,13 @@ async function v2AssetOf(key, slot, race = null) {
   const asset = partAsset(model);
   if (!asset) warnNoModel(key, slot);
   return asset;
+}
+
+/** [CHASSIS] Skeleton asset (LOD0 loaded) of a slot with the bones of `faction`, or null (failed load: MechV2Assets warns once) */
+async function chassisAssetOf(faction, slot) {
+  const path = chassisModel(faction, slot);
+  await requestLevel(path, 0);
+  return partAsset(path);
 }
 
 const warnedNoModel = new Set();
@@ -127,6 +143,33 @@ export function hologramVisibleToLocal(ownerTeam) {
 }
 
 const SLOTS = ['legs', 'torso', 'leftArm', 'rightArm'];
+/** [CHASSIS] Key of a slot's skeleton in MechV2AssemblyView (beside the real part of the same slot) */
+const BONES = { legs: 'legs:chassis', torso: 'torso:chassis', leftArm: 'leftArm:chassis', rightArm: 'rightArm:chassis' };
+
+/**
+ * [CHASSIS] Hologram material: full at the outline, weak where the surface faces the camera (HOLOGRAM.facing), so the skeleton
+ * inside stays readable. `line` = uniform: cut from below at that world height (the part being built stands there for real).
+ */
+function holoMaterial(line = null) {
+  const m = new THREE.MeshBasicMaterial({ color: HOLOGRAM.partColor, transparent: true, opacity: HOLOGRAM.partOpacity,
+    depthWrite: false, blending: THREE.AdditiveBlending });
+  m.onBeforeCompile = (shader) => {
+    if (line) shader.uniforms.uHoloLine = line;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vHoloPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvHoloPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vHoloPos;${line ? '\nuniform float uHoloLine;' : ''}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${line ? '\nif (vHoloPos.y < uHoloLine) discard;' : ''}`)
+      // (the static geometry has no normals: flat normal from the screen derivatives)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 holoN = normalize(cross(dFdx(vHoloPos), dFdy(vHoloPos)));
+        float holoFace = abs(dot(holoN, normalize(cameraPosition - vHoloPos)));
+        diffuseColor.a *= mix(1.0, ${HOLOGRAM.facing.toFixed(3)}, holoFace);`);
+  };
+  m.customProgramCacheKey = () => `mechHologram|${line ? 1 : 0}`;
+  return m;
+}
 
 export class MechHologram extends THREE.Group {
   constructor() {
@@ -137,27 +180,30 @@ export class MechHologram extends THREE.Group {
     this.owner = null;      // team of the bay (set it when a hologram may be created for a non-local bay) – see hologramVisibleToLocal
     this.lastSlots = null;  // slots object of the last show (unchanged object = no key to rebuild)
     this.race = null;       // [BUGV2-2/3] race of the mech that will leave the bay (V2 models as the real mech resolves them)
+    this.line = { value: 0 }; // [CHASSIS] world height up to which the growing part is built (uniform)
     this.materials = {
-      part: new THREE.MeshBasicMaterial({ color: HOLOGRAM.partColor, transparent: true, opacity: HOLOGRAM.partOpacity,
-        depthWrite: false, blending: THREE.AdditiveBlending }),
-      frame: new THREE.MeshBasicMaterial({ color: HOLOGRAM.frameColor, transparent: true, opacity: HOLOGRAM.frameOpacity,
-        depthWrite: false, blending: THREE.AdditiveBlending, wireframe: HOLOGRAM.frameWireframe }),
+      part: holoMaterial(),
+      grow: holoMaterial(this.line),
     };
     this.seenByLocal = false; // enemy bay currently visible to the local player (fog) – display only, never read by the simulation
     this.visible = false;
-    this.assembly = null;     // [ASM-V2] MechV2AssemblyView: parts already built, drawn as the real V2 robot
+    this.assembly = null;     // [ASM-V2] MechV2AssemblyView: parts already built, drawn as the real V2 robot; [CHASSIS] skeleton
+    this.built = null;        // [CHASSIS] what stands now (#buildV2): { done, growing, leaving }
+    this.progress = 0;        // [CHASSIS] parts built so far, with the share of the one being built (2.4 = third one at 40 %)
   }
 
   /**
-   * Shows the given parts. @param {object} slots  { legs, torso, leftArm, rightArm } → { key, frame, real } | null (key = part key)
-   * (frame = placeholder look; [ASM-V2] real = the part is built: drawn as the real V2 part in the owner's paint – only
-   * when the whole hologram is V2, else it stays a hologram part). Does nothing when nothing changed.
+   * Shows the given parts. @param {object} slots  { legs, torso, leftArm, rightArm } → { key, frame, real, grow } | null (key = part key)
+   * ([CHASSIS] frame = no part: only the skeleton stands there; [ASM-V2] real = the part is built: drawn as the real V2 part in
+   * the owner's paint; [CHASSIS] grow = the part being built now). @param {number} progress  see this.progress.
+   * Does nothing when nothing changed.
    */
-  show(slots) {
+  show(slots, progress = 0) {
+    this.progress = progress;
     // called every frame: the same slots object (RobotProduction keeps it while nothing changed) = nothing to compare
     if (slots === this.lastSlots) { this.visible = this.#mayShow(); return; }
     this.lastSlots = slots;
-    const key = SLOTS.map((s) => (slots[s] ? `${slots[s].key}${slots[s].frame ? '#f' : ''}${slots[s].real ? '#r' : ''}` : '-')).join('|');
+    const key = SLOTS.map((s) => (slots[s] ? `${slots[s].key}${slots[s].frame ? '#f' : ''}${slots[s].real ? '#r' : ''}${slots[s].grow ? '#g' : ''}` : '-')).join('|');
     this.visible = this.#mayShow();
     if (key === this.key) return;
     this.key = key;
@@ -166,6 +212,8 @@ export class MechHologram extends THREE.Group {
       this.clear();
       this.add(built.root);
       this.#setReal(built.real);
+      this.built = built;
+      this.#cut();
     }).catch((err) => console.error(err));
     this.building = job;
   }
@@ -205,68 +253,132 @@ export class MechHologram extends THREE.Group {
     this.time += dt;
     const pulse = 1 + HOLOGRAM.pulse * Math.sin(this.time * HOLOGRAM.pulseSpeed);
     this.materials.part.opacity = HOLOGRAM.partOpacity * pulse;
-    this.materials.frame.opacity = HOLOGRAM.frameOpacity * pulse;
+    this.materials.grow.opacity = this.materials.part.opacity;
+    this.#cut();
+  }
+
+  /**
+   * [CHASSIS] Per frame: the growing part is real below the line and hologram above it, its skeleton stands only above it; the
+   * skeleton of slots left empty goes away with the last part. Height = share of the step from the real build progress.
+   */
+  #cut() {
+    const b = this.built;
+    if (!b || !this.assembly || (!b.growing && !b.leaving.length)) return;
+    const share = HOLOGRAM.assembly.grow[getBuildingQuality().level] === false ? 0 : Math.min(1, Math.max(0, this.progress - b.done));
+    const g = b.growing;
+    if (g) { // (null: no part grows – preview – or it has no V2 model)
+      const y = g.min + (g.max - g.min) * share;
+      this.assembly.setCut(g.slot, y, 1);
+      this.assembly.setCut(BONES[g.slot], y, -1);
+      const e = this.matrixWorld.elements;
+      this.line.value = e[13] + y * e[5];
+    }
+    for (let i = 0; i < b.leaving.length; i++) {
+      const l = b.leaving[i];
+      this.assembly.setCut(l.slot, l.min + (l.max - l.min) * share, -1);
+    }
   }
 
   dispose() {
     this.building = null;
+    this.built = null;
     this.assembly?.dispose();
     this.assembly = null;
     this.removeFromParent();
     Object.values(this.materials).forEach((m) => m.dispose());
   }
 
-  /** { root, real } – root = hologram objects, real = [ASM-V2] parts for MechV2AssemblyView; null = nothing to show */
+  /** { root, real, done, growing, leaving } – root = hologram objects, real = [ASM-V2] parts for MechV2AssemblyView; null = nothing to show */
   async #build(slots) {
     if (!slots.legs || !mechV2On()) return null;
     const v2 = await this.#resolveV2(slots);
-    return this.#buildV2(slots, v2);
+    const bones = await this.#resolveChassis(slots, v2);
+    if (!this.building) return null; // disposed while loading (map change): the assets may be released already
+    return this.#buildV2(slots, v2, bones);
   }
 
   /**
-   * [V2R-W2c] V2 assets { slot: asset } (LOD0 loaded) of every shown slot, real parts and [OL1-W4] Chassis placeholders alike
-   * (a Chassis is the V2 Basic of the faction); a slot without a model is missing in the result (not shown).
+   * [V2R-W2c] V2 assets { slot: asset } (LOD0 loaded) of every slot with a part; a slot without a model is missing in the
+   * result (not shown).
    */
   async #resolveV2(slots) {
     await loadMechV2Catalog();
     const out = {};
     for (const s of SLOTS) {
-      if (!slots[s]) continue;
+      if (!slots[s] || slots[s].frame) continue;
       const asset = await v2AssetOf(slots[s].key, s, this.race);
       if (asset) out[s] = asset;
     }
     return out;
   }
 
+  /**
+   * [CHASSIS] Skeleton assets { slot: asset } of the slots that are not built yet. The bones are those of the faction of the part
+   * coming there (same pivots); an empty slot takes the torso's / legs' faction, else the owner's.
+   */
+  async #resolveChassis(slots, v2) {
+    const own = v2.torso?.faction ?? v2.legs?.faction ?? this.race;
+    const out = {};
+    for (const s of SLOTS) {
+      if (!slots[s] || slots[s].real) continue;
+      const faction = v2[s]?.faction ?? own;
+      const asset = await chassisAssetOf(rigFaction(faction) ? faction : RACE, s);
+      if (asset) out[s] = asset;
+    }
+    return out;
+  }
+
   // V2 parts are placed at the V2 attach points (as MechV2Visual at rest): legs on y = 0, torso at the legs' waist, arms at
-  // the torso's shoulders; a part whose parent is missing (no torso model → no arms) is not shown. A Chassis part uses the
-  // frame material. [ASM-V2] A real (built) V2 part goes to `real` (MechV2AssemblyView) instead of a hologram mesh, same place.
-  #buildV2(slots, v2) {
+  // the torso's shoulders; a part whose parent is missing (no torso model → no arms) is not shown. [CHASSIS] A missing part
+  // is measured by its skeleton. [ASM-V2] A real (built) V2 part goes to `real` (MechV2AssemblyView) instead of a hologram
+  // mesh, same place; [CHASSIS] so does every skeleton, and the growing part stands in both (cut by #cut).
+  #buildV2(slots, v2, bones) {
     const root = new THREE.Group();
     const real = [];
-    const scene = this.#scene(); // real parts need the batcher of the scene (not in a scene: they stay hologram)
-    const add = (slot, asset, ref, anchor) => {
-      if (scene && slots[slot].real && !slots[slot].frame) real.push({ slot, path: asset.path, asset, ref: ref.clone(), anchor: anchor.clone() });
-      else root.add(v2Mesh(asset, ref, anchor, slots[slot].frame ? this.materials.frame : this.materials.part));
+    const out = { root, real, done: 0, growing: null, leaving: [] };
+    for (const s of SLOTS) if (slots[s]?.real) out.done++;
+    const last = SLOTS.some((s) => slots[s]?.grow)
+      && SLOTS.every((s) => !slots[s] || slots[s].real || slots[s].grow || slots[s].frame); // no part waits after the growing one
+    const scene = this.#scene(); // real parts need the batcher of the scene (not in a scene: they stay hologram, no skeleton)
+    const stand = (key, asset, ref, anchor) => real.push({ slot: key, path: asset.path, asset, ref: ref.clone(), anchor: anchor.clone() });
+    const range = (slot, asset, ref, anchor) => {
+      const box = rangeY(asset);
+      return { slot, min: anchor.y + (box.min.y - ref.y) * asset.scale, max: anchor.y + (box.max.y - ref.y) * asset.scale };
     };
-    if (!v2.legs) return { root, real };
-    // legs: feet on y = 0
-    add('legs', v2.legs, _zero.set(0, v2.legs.minY, 0), _origin);
-    legsWaist(v2.legs, _socket);
-    if (!v2.torso) return { root, real };
-    const armBase = _armBase.copy(_socket);
-    add('torso', v2.torso, v2.torso.pivots.waist, _socket);
+    const add = (slot, ref, anchor, boneRef) => {
+      const asset = v2[slot];
+      const bone = bones[slot];
+      const { real: done, grow } = slots[slot];
+      if (asset) {
+        const growing = scene && grow;
+        if (scene && (done || grow)) stand(slot, asset, ref, anchor);
+        if (growing) out.growing = range(slot, asset, ref, anchor);
+        if (!scene || !done) root.add(v2Mesh(asset, ref, anchor, growing ? this.materials.grow : this.materials.part));
+      }
+      if (!bone || !scene) return;
+      stand(BONES[slot], bone, boneRef, _bone);
+      if (!asset && last) out.leaving.push(range(BONES[slot], bone, boneRef, _bone));
+    };
+    const legs = v2.legs ?? bones.legs;
+    if (!legs) return out;
+    // legs: feet on y = 0; the skeleton hangs on the same waist
+    legsWaist(legs, _socket);
+    _bone.copy(_socket);
+    add('legs', _zero.set(0, legs.minY, 0), _origin, bones.legs?.pivots.waist);
+    const torso = v2.torso ?? bones.torso;
+    if (!torso) return out;
+    add('torso', torso.pivots.waist, _socket, bones.torso?.pivots.waist);
     for (const s of ['leftArm', 'rightArm']) {
-      if (!v2[s]) continue;
-      shoulderOffset(v2.torso, s, _v).add(armBase);
-      add(s, v2[s], v2[s].joints[0].pivot, _v);
+      if (!slots[s]) continue;
+      shoulderOffset(torso, s, _bone).add(_socket); // (not _v: staticGeometry writes it)
+      add(s, v2[s]?.joints[0].pivot, _bone, bones[s]?.joints[0].pivot);
     }
-    return { root, real };
+    return out;
   }
 }
 
 const _socket = new THREE.Vector3();
-const _armBase = new THREE.Vector3();
+const _bone = new THREE.Vector3(); // [CHASSIS] attach point of a skeleton
 const _zero = new THREE.Vector3();
 const _origin = new THREE.Vector3();
 

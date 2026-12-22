@@ -98,6 +98,19 @@
     "ionHeavySword":     { "family": "MeleeEnergy" },
     "laserRipper":       { "family": "MeleeEnergy" },
     "plasmaCutter":      { "family": "MeleePlasma" },
-    "plasmaBlade":       { "family": "MeleePlasma" }
+    "plasmaBlade":       { "family": "MeleePlasma" },
+    "twinCannon":        { "family": "Shell" },
+    "rivetGun":          { "family": "Shell" },
+    "magneticCannon":    { "family": "Rail" },
+    "plasmaOrb":         { "family": "Plasma", "impact": "Impact_Plasma_M" },
+    "droneSwarm":        { "family": "Laser", "beamWidth": 0.5, "muzzle": null },
+    "melterBeam":        { "family": "Laser", "beamWidth": 1.4 },
+    "drillFist":         { "family": "MeleeHeavy" },
+    "plasmaWhip":        { "family": "MeleePlasma" },
+    "photonSpear":       { "family": "MeleeEnergy" },
+    "stomp":             { "family": "MeleeHeavy" },
+    "walkerMinigun":     { "family": "Tracer" },
+    "pulseDischarge":    { "family": "EmpWave", "groundWave": true },
+    "prismBeams":        { "family": "Laser", "beamWidth": 1.3, "sideBeam": { "width": 0.45, "strength": 0.5 } }
   }
 }

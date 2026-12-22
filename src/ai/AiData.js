@@ -241,6 +241,7 @@ export const VEHICLE_ROLES = {
   builder: (v) => abilityOf(v, 'construct'),
   combatVehicle: (v) => weaponsOf(v).length > 0 && !isAirStats(v),
   aircraft: (v) => weaponsOf(v).length > 0 && isAirStats(v), // [R3]
+  support: (v) => weaponsOf(v).length === 0 && (abilityOf(v, 'areaShield') || abilityOf(v, 'repairAura')), // [NM2] shield / repair truck
 };
 
 const costOf = (s) => (s.cost?.ore ?? 0) + (s.cost?.energy ?? 0);

@@ -17,8 +17,12 @@ import { continuesAlone } from '../game/Construction.js';
 import { createVehicleProc, socketHeight, ProcDriver, PROC_VEHICLE } from './ProcVehicle.js';
 import { createGlbVehicle } from './glb/GlbModels.js'; // [glb-deploy] approved GLB models (visual only)
 import { startGlbWreck } from './glb/GlbWreck.js';
+import { RepairBeams } from './glb/RepairBeams.js'; // [NM3-W2] repair beams of the shield truck (display only)
 import { discardPart, tipLook } from './ArmWreck.js'; // [UPR2-W4]
 import { restMatrix } from './MechPart.js'; // [AN1-F1] cargo placement from the part's rest pose
+import { initVehicleShield } from '../game/Shields.js'; // [NM2] area shield of a vehicle (deploying shield truck)
+import { refreshNm2Abilities } from '../game/Nm2Abilities.js'; // [NM2] command aura / harpoon / reactor fields
+import { NM2 } from '../config.js';
 import { createLooseView } from './v2/MechV2LoosePartView.js'; // [OL1-W4] carried part drawn as its V2 model
 
 const DEG = Math.PI / 180;
@@ -62,6 +66,8 @@ const dropOffCache = { rule: NO_RULE, analysis: [], stock: [] };
 const DROP_OFF_ORDER = [true, false]; // [B6] research facility (analysis) first, then part stock – no array per call
 
 export class Vehicle extends THREE.Group {
+  #auraBeams = null; // [NM3-W2] RepairBeams of a vehicle with a repair aura (created on first use, display only)
+
   /**
    * @param {string} id     stats.json → vehicles key, e.g. 'truckDrill'
    * @param {string} race   owner faction (stats.json race key)
@@ -93,12 +99,23 @@ export class Vehicle extends THREE.Group {
     this.activity = null; // 'harvesting' | 'building' | 'waiting' – what the vehicle does at its target (HUD)
     this.cargo = [];      // carried salvage wrecks: { part (MechPart), info (World.takeSalvage), scale }
     this.orderQueue = []; // orders given with Shift, carried out after the current one (OrderQueue.js)
+    // [NM2] deploying vehicles (stats.deploy, M15): 0 = packed … 1 = deployed (simulation state, hashed; visual reads it)
+    this.deployT = 0;
+    this.deployIdle = 0;    // s standing without an order
+    this.repairAuraAcc = 0; // s gathered towards the next repair aura step (Repair.updateRepairAuras)
+    this.repairAuraTargets = 0; // units healed in the last step (visual)
+    this.auraAccuracy = 0;  // [NM2] command aura of allies (Auras.recompute)
+    this.auraAttackSpeed = 0;
+    this.moveSlow = 1;      // [NM2] speed factor while held by a harpoon (valid with harpoonHeldTick)
+    this.harpoonHeldTick = -1;
+    this.harpoonedBy = null;
   }
 
   async load() {
     await loadStats();
     this.stats = unitStats('vehicles', this.unitId, this.race, this.team);
     this.maxHp = this.hp = this.stats.hp;
+    this.refreshAbilities(); // [NM2]
     // [glb-deploy] approved GLB (blender/units/final, footprint-matched scale) first, then the procedural model
     // (stats.procModel). Same API for both models (procModel); the simulation body stays from data.
     // [OL4-W1] there is no third fallback any more (the old concept GLBs are gone)
@@ -168,6 +185,41 @@ export class Vehicle extends THREE.Group {
     this.stats = unitStats('vehicles', this.unitId, this.race, this.team);
     this.maxHp = this.stats.hp;
     this.hp = ratio * this.maxHp;
+    this.refreshAbilities(); // [NM2]
+  }
+
+  /** [NM2] Derived ability fields after the stats changed (area shield pool, command aura, harpoon …; none = neutral) */
+  refreshAbilities() {
+    initVehicleShield(this);
+    refreshNm2Abilities(this);
+    this.repairAura = this.stats?.abilities?.find((a) => a.type === 'repairAura') ?? null;
+  }
+
+  /**
+   * [NM2] M15 deploying vehicle (stats.deploy { time, idleDelay }): standing idleDelay s without an order it unfolds
+   * (deployT 0 → 1 in `time` s); an order folds it first (deployT → 0) and only then the vehicle obeys. Stunned: frozen.
+   * @returns {boolean} true when the vehicle must stand still this tick (folding up)
+   */
+  stepDeploy(dt) {
+    const d = this.stats?.deploy;
+    if (!d || this.dead) return false;
+    if (this.status?.disabled) { this.speed = 0; return true; }
+    const time = d.time ?? NM2.deploy.defaultTime;
+    if (this.order || this.orderQueue.length) {
+      this.deployIdle = 0;
+      if (this.deployT <= 0) return false;
+      this.deployT = Math.max(0, this.deployT - dt / time);
+      this.speed = 0;
+      return true;
+    }
+    this.deployIdle += dt;
+    if (this.deployIdle >= (d.idleDelay ?? NM2.deploy.defaultIdleDelay) && this.deployT < 1) this.deployT = Math.min(1, this.deployT + dt / time);
+    return false;
+  }
+
+  /** [NM2] Is an ability `whenDeployed` working now (always for vehicles without deploy data)? */
+  abilityUp(a) {
+    return !this.dead && !this.crewless && (!a?.whenDeployed || !this.stats?.deploy || this.deployT >= 1);
   }
 
   get isMech() { return false; }
@@ -235,6 +287,12 @@ export class Vehicle extends THREE.Group {
     return true;
   }
 
+  /** [NM3] Repair beams of the aura (display only); also for a vehicle removed without destroy() (World) */
+  disposeFx() {
+    this.#auraBeams?.dispose();
+    this.#auraBeams = null;
+  }
+
   /** Explodes and disappears (also the "delete unit" command) */
   destroy() {
     if (this.dead) return;
@@ -242,6 +300,7 @@ export class Vehicle extends THREE.Group {
     this.order = null;
     this.#dropCargo();
     this.setSelected(false);
+    this.disposeFx(); // [NM3-W2]
     this.world?.effects.explodeUnit(this, { fallbackSize: VEHICLE.explosionSize }); // [R9] style by kind x race
     // [glb-deploy] a GLB model stays as a wreck playing its destroy clip (visual only); World must not dispose it then
     if (this.procModel?.isGlbModel && startGlbWreck(this.world, this, this.procModel)) {
@@ -465,7 +524,7 @@ export class Vehicle extends THREE.Group {
   }
 
   update(dt) {
-    this.stepOrders(dt);
+    if (!this.stepDeploy(dt)) this.stepOrders(dt); // [NM2] a deploying vehicle folds up before it obeys
     this.tickProc(dt);
   }
 
@@ -483,7 +542,14 @@ export class Vehicle extends THREE.Group {
   /** Visual state of a procedural model (motion, lamp, cloak, anchoring); no-op for GLB vehicles */
   tickProc(dt) {
     if (this.dead) return;
+    const m = this.procModel;
+    // [NM3-W2] display only: the model unfolds with the simulation's deployT (shield truck: stats.deploy, not the old `deploys`
+    // flag the ProcDriver follows) and shows the repair look while the aura healed in its last step
+    if (m?.setDeployed && this.stats?.deploy) m.setDeployed(this.deployT);
+    const aura = this.repairAura !== null && this.repairAura !== undefined && m?.setAuraWork;
+    if (aura) m.setAuraWork(this.repairAuraTargets > 0 && this.abilityUp(this.repairAura));
     this.procDriver?.update(dt);
+    if (aura) (this.#auraBeams ??= new RepairBeams(this)).update(dt);
     drapeRing(this.selectionRing, this); // [C6-ring] rings follow the terrain
     drapeRing(this.teamRing, this);
   }

@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { ArmWreck } from '../units/ArmWreck.js';
 import { SalvageWreck } from '../units/SalvageWreck.js';
 import { Effects } from './Effects.js';
-import { isTargetable, areEnemies, edgeDistance, dealDamage } from './Combat.js';
+import { isTargetable, areEnemies, edgeDistance, dealDamage, updateOrbs } from './Combat.js';
+import { updateHarpoons, releaseHarpoon } from './Harpoon.js'; // [NM2] M3 harpoon hold / pull; a removed carrier lets go
+import { updateRepairAuras } from './Repair.js'; // [NM2] M15 repair aura of a deployed vehicle
 import { updateStatusEffects } from './StatusEffects.js';
 import { resolveCollisions, isStatic } from './Movement.js';
 import { NavGrid } from './Pathfinding.js';
@@ -693,7 +695,7 @@ export class World {
     for (const mech of this.mechs) mech.update(dt);
     // [PERF1] the lists are replaced only when something was removed (World.allUnits keeps its cache otherwise)
     if (anyRemoved(this.mechs)) {
-      for (const mech of this.mechs) if (mech.removed) { this.scene.remove(mech); mech.procVisual?.dispose(); mech.attackFx?.dispose(); } // [proc-robot] [B5 glb-fx]
+      for (const mech of this.mechs) if (mech.removed) { releaseHarpoon(mech); this.scene.remove(mech); mech.procVisual?.dispose(); mech.attackFx?.dispose(); } // [proc-robot] [B5 glb-fx]
       this.mechs = this.mechs.filter((m) => !m.removed);
     }
     for (const crew of this.crews) crew.update(dt);
@@ -704,7 +706,7 @@ export class World {
     for (const v of this.vehicles) v.update(dt);
     for (const s of this.structures) s.update(dt); // after the vehicles: builders registered this frame
     if (anyRemoved(this.vehicles)) {
-      for (const u of this.vehicles) if (u.removed) { this.scene.remove(u); u.procModel?.dispose(); u.procDriver?.dispose(); }
+      for (const u of this.vehicles) if (u.removed) { releaseHarpoon(u); u.disposeFx?.(); this.scene.remove(u); u.procModel?.dispose(); u.procDriver?.dispose(); }
       this.vehicles = this.vehicles.filter((v) => !v.removed);
     }
     if (anyRemoved(this.structures)) {
@@ -716,6 +718,8 @@ export class World {
     this.auras.update(dt); // [A9-buildings] designation marks, building self-repair
     this.stealth.update(dt); // [A9-buildings] cloak / detection, before the fog recompute
     updateShields(this, dt); // [AB1-W1] after the units: recharge, self-repair, bearer list for the hits of this tick on
+    updateHarpoons(this, dt); // [NM2] launch / hold / pull (no harpoon on the map: two empty loops)
+    updateRepairAuras(this, dt); // [NM2] deployed repairers heal allies in range
     this.production?.update(dt); // production queues (Production.js) – part of the simulation, not the UI
     this.research?.update(dt); // captured parts delivered to research facilities (Research.js)
     // [PERF1] one recycled list of the mobile units instead of new arrays every tick (same order as before)
@@ -728,6 +732,7 @@ export class World {
     for (const wreck of this.salvage) wreck.update(dt, this);
     for (const wreck of this.salvage.filter((w) => w.removed)) this.scene.remove(wreck.object);
     this.salvage = this.salvage.filter((w) => !w.removed);
+    updateOrbs(this, dt); // [NM2] M5 pass-through orbs (simulation-side flight; the visual projectile is only a picture)
     // Stays in the tick: projectiles call back into the simulation when they arrive (Combat.resolveShot)
     this.effects.update(dt);
     this.scenario?.update(dt); // [K1a] last: sees the whole tick's results (Match reads scenario.outcome after it)
@@ -760,6 +765,20 @@ export class World {
       // [AB1-W1] shield pools (only mechs that have one: hashes of matches without shields stay as they were)
       if (u.isMech && u.shieldMax > 0) mix(val(u.shieldHp));
       if (u.isMech && u.areaShieldMax > 0) mix(val(u.areaShieldHp));
+      // [NM2] new state, only where it exists (matches without the NM1 parts / vehicles hash as before)
+      if (!u.isMech && u.areaShieldMax > 0) mix(val(u.areaShieldHp));
+      if (u.stats?.deploy) mix(val(u.deployT));
+      if (u.harpoon?.target) { mix(u.harpoon.target.eid ?? -1); mix(val(u.harpoon.t)); }
+      if (u.harpoon && u.harpoon.cooldown > 0) mix(val(u.harpoon.cooldown));
+      if (u.reactorHeat > 0) mix(val(u.reactorHeat));
+      const shred = u.status?.shred > 0 && u.status.shredUntil > this.tick ? u.status.shred : 0;
+      if (shred > 0) mix(val(shred));
+      // [NM2 QA] state in progress (each only where it exists): deploy idle time, repair aura step, blink cast, damage ramp
+      if (u.stats?.deploy) mix(val(u.deployIdle));
+      if (u.repairAura) mix(val(u.repairAuraAcc));
+      if (u.blinkT >= 0) mix(val(u.blinkT));
+      const ws = u.isMech || u.isVehicle ? u.weapons : null;
+      if (ws) for (let i = 0; i < ws.length; i++) if (ws[i].rampTick !== undefined) { mix(ws[i].rampTick); mix(val(ws[i].rampMul)); mix(ws[i].rampTarget ?? -1); }
       // [V2R-W3] fusion parts (maker of each one; matches without fusions hash as before)
       if (u.isMech) for (let i = 0; i < HASH_MECH_SLOTS.length; i++) { const slot = HASH_MECH_SLOTS[i]; const m = u.parts[slot]?.fusionMaker; if (m) { mixText(slot); mixText(m); } } // fixed slot order [V2R-W2c]
     }
@@ -769,6 +788,11 @@ export class World {
       mix(pos(w.object.position.z));
       mix(val(w.part?.hp));
       if (w.part?.fusionMaker) mixText(w.part.fusionMaker); // [V2R-W3]
+    }
+    // [NM2 QA] pass-through orbs in flight (none: hash unchanged)
+    if (this.orbs?.length) {
+      mix(this.orbs.length);
+      for (const o of this.orbs) { mix(o.attacker?.eid ?? -1); mix(pos(o.x)); mix(pos(o.z)); mix(val(o.left)); mix(o.hits.length); }
     }
     const eco = this.economy;
     if (eco?.accounts) {

@@ -1,16 +1,16 @@
 // Steel Men – combat rules: who can hit whom, engagement range, firing and resolving hits.
 // All numbers come from data/stats.json (weapon stats and rules.combat).
 import * as THREE from 'three';
-import { getStats, applyArmor, teamRule } from '../data/Stats.js';
-import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, TARGET_SCAN, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16, ABILITIES } from '../config.js';
+import { getStats, applyArmor, teamRule, setArmorHit, armorHitPierceNow, armorHitShredNow } from '../data/Stats.js';
+import { VFX, GENERATOR_BLAST, TARGET_PRIORITY, TARGET_SCAN, MELEE_STRUCTURE, AIR, ACCURACY, LOS, A16, ABILITIES, NM2, SIM } from '../config.js';
 import { absorbShields, guardedTotal } from './Shields.js'; // [AB1-W1] shields before the parts, guard after armour
 import { play, weaponSoundEvent, meleeSoundEvent, impactSoundEvent } from '../audio/Sound.js';
-import { applyWeaponEffects } from './StatusEffects.js';
+import { applyWeaponEffects, armorShredOf } from './StatusEffects.js';
 import { areHostile } from './Alliances.js';
 import { attacksAllowed } from './PreBuild.js';
 import { isDesignatedFor, auraRule } from './Auras.js'; // [A9-buildings] target designation
 import { playerOption } from './commands/optionCommands.js'; // [P2711-W1] noAttackEmptyMechs (also registers the command)
-import { directBlockT, lastShotBlocker } from './ShotLine.js'; // [C7-shot] walls stop direct fire (2D)
+import { directBlockT, lastShotBlocker, isWallPiece } from './ShotLine.js'; // [C7-shot] walls stop direct fire (2D)
 
 const DEG = Math.PI / 180;
 const BURST_INTERVAL = 0.08;          // s between shots of one burst (visual spacing); weapon burstInterval overrides it
@@ -398,14 +398,22 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
   // A swing misses a target that got pushed / walked out of reach since the attack started
   if (s.class === 'melee' && !meleeReaches(attacker, s, target)) return;
   world.stealth?.noteFired(attacker); // [A9-buildings] firing reveals a cloaked unit (Stealth.js)
-  if (attacker.isMech) attacker.lastAttackTick = world.tick; // [AB1-W1] an own attack delays self-repair (Shields.js)
+  if (attacker.isMech || attacker.reactorAbility) attacker.lastAttackTick = world.tick; // [AB1-W1] ([NM2] reactor of a vehicle too) an own attack delays self-repair (Shields.js)
+  if (s.selfCentered) { selfBlast(world, attacker, s); return; } // [NM2] stomp: the target only triggered it
   const color =(s.damage.energy ?? 0) > (s.damage.physical ?? 0) ? COLOR_ENERGY : COLOR_PHYSICAL;
+  // [NM2] damage ramp on the same target (weapon state), shots of one burst on different enemies (multiTarget)
+  const rampMul = s.ramp ? stepRamp(world, weapon, target, s.ramp) : 1;
+  const multi = s.multiTarget && s.class !== 'melee' ? multiTargets(world, attacker, s, target) : null;
+  const leftover = s.multiTarget?.leftoverFactor ?? 1;
+  const primary = target;
 
   for (let i = 0; i < s.burst; i++) {
     world.schedule(i * (s.burstInterval ?? BURST_INTERVAL), drawnFrom(world, () => { // [VZ1-W3] weapon burstInterval (s)
+      const target = multi ? (multi[i] ?? primary) : primary; // [NM2] multiTarget: shot i at the i-th enemy, the rest at the main one
+      const shotK = multi && i >= multi.length ? leftover * rampMul : rampMul;
       if (!isTargetable(target)) return;
       if (i > 0 && attacker.destroyed && s.class !== 'melee') return; // [VZ1] later shots of a burst die with the shooter (qa-vz1 3.1)
-      if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); world.effects.weaponHit?.(s.id, aimPoint(target, _v)); return; } // [FX1] melee impact (visual only, reads position)
+      if (s.class === 'melee') { play(meleeSoundEvent(s), { position: attacker.position }); resolveMelee(world, attacker, s, target, hit); world.effects.shotSource?.(attacker, weapon.part, i, attacker.position) /* [NM3-W1] drawing only: colour of the maker */; world.effects.weaponHit?.(s.id, aimPoint(target, _v)); return; } // [FX1] melee impact (visual only, reads position)
       const aim = aimPoint(target);
       const from = weapon.part.muzzlePoint(i); // launch socket of the weapon part ([AN1-F1] rest pose × mech transform, no animation)
       world.effects.shotSource?.(attacker, weapon.part, i, from); // [AN1-F7] drawing only: effects of this shot start at the animated muzzle
@@ -426,6 +434,7 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
         else { world.effects.tracer(from, stop, s.projectileColor || color, impactSoundEvent(s, !wall), s.id); hitWall(); } // [Z4] obstacle = ground sound
         return;
       }
+      if (s.passThrough && s.projectileSpeed > 0) { launchOrb(world, attacker, s, from, aim, color, shotK); return; } // [NM2] slow orb
       if (s.cone) { fireCone(world, attacker, s, from); return; } // [A16] flamethrower: everything in the cone
       if (s.spread > 0) { firePellet(world, attacker, s, from, aim, color); return; }
       // Hit roll when the shot leaves: a miss flies into the ground beside the target (and may splash there)
@@ -445,7 +454,7 @@ export function releaseAttack(world, attacker, weapon, target, { hit = 'single' 
         // [A16] a photon deflector on the unit that is hit may send the shot back (no damage to it)
         if ((onTarget || victim) && deflectShot(world, attacker, s, victim ?? target, point, from, color)) return;
         if (victim && areEnemies(attacker, victim)) noteAttacker(victim, attacker);
-        resolveShot(world, attacker, s, victim ?? target, point, from, onTarget || !!victim, victimFactor);
+        resolveShot(world, attacker, s, victim ?? target, point, from, onTarget || !!victim, victimFactor * shotK); // [NM2] shotK 1 = as before
       };
       const impact = impactSoundEvent(s, !!miss && !victim && !wreck); // [Z4] presentation only
       if (s.projectileSpeed > 0) {
@@ -530,13 +539,16 @@ export function hitChance(s, attacker, unit) {
   const rules = getStats().rules.combat;
   // [A9-buildings] a target designated for the attacker's alliance (Auras.js, truckTargeting) is easier to hit
   const evasion = (unit.evasion ?? 0) - (attacker && isDesignatedFor(unit, attacker.team) ? auraRule('designationAccuracy') : 0);
-  if (!ACCURACY.enabled) return THREE.MathUtils.clamp(s.accuracy - evasion, rules.minHitChance, 1);
+  // [NM2] the shooter's own accuracy bonus: command aura (Auras → unit.auraAccuracy) + stability legs (unit.stabilityAccuracy)
+  const bonus = attacker ? (attacker.auraAccuracy ?? 0) + (attacker.stabilityAccuracy ?? 0) : 0;
+  const acc = bonus !== 0 ? s.accuracy + bonus : s.accuracy;
+  if (!ACCURACY.enabled) return THREE.MathUtils.clamp(acc - evasion, rules.minHitChance, 1);
   const a = rules.accuracy;
-  if (s.class === 'melee') return THREE.MathUtils.clamp(s.accuracy * a.meleeAccuracyFactor - evasion, rules.minHitChance, 1);
+  if (s.class === 'melee') return THREE.MathUtils.clamp(acc * a.meleeAccuracyFactor - evasion, rules.minHitChance, 1);
   const dist = edgeDistance(attacker, unit);
   const optimal = (s.accuracyOptimalRange ?? a.optimalRangeFactor) * s.range;
   const t = s.range > optimal ? THREE.MathUtils.clamp((dist - optimal) / (s.range - optimal), 0, 1) : 0;
-  let chance = s.accuracy * THREE.MathUtils.lerp(1, s.accuracyLongFactor ?? a.longRangeFactor, t) - evasion;
+  let chance = acc * THREE.MathUtils.lerp(1, s.accuracyLongFactor ?? a.longRangeFactor, t) - evasion;
   if (s.projectileSpeed > 0 && !(s.homing && a.homingIgnoresMoving)) {
     chance -= a.movingPenalty * Math.min(1, ((unit.speed ?? 0) * (dist / s.projectileSpeed)) / a.movingRefSize);
   }
@@ -611,7 +623,9 @@ function missPoint(world, attacker, s, target) {
 // Melee hit by the weapon's hitType ([AN1-F1] data, not the clip): the target always takes the full blow
 function resolveMelee(world, attacker, s, target, hit) {
   const score = { dealt: 0, kills: 0 };
-  hitTarget(world, attacker, s, target, 1, attacker.position, score);
+  const landed = hitTarget(world, attacker, s, target, 1, attacker.position, score);
+  // [NM2] a thrust with `pierce` (spear) goes on into the enemy behind the target, along the line of the blow
+  if (landed && s.pierce) pierce(world, attacker, s, aimPoint(attacker, MELEE_FROM), aimPoint(target), target, score);
   if (hit === 'sweep' || hit === 'sweepWide' || hit === 'sweepNarrow') sweep(world, attacker, s, target, hit, score);
   // Only a blow into the ground spreads as a shock wave; other swings of a splash weapon hit the target only
   if (hit === 'slam' && s.splashRadius > 0) {
@@ -631,7 +645,7 @@ function hitTarget(world, attacker, s, unit, factor, source, score) {
 
 // Damage × factor, weapon effects × effectFactor, score for XP (enemies only)
 function applyHit(world, attacker, s, unit, factor, source, effectFactor, score) {
-  const r = damageUnit(unit, scaleDamage(s.damage, factor), source, getStats().rules.combat);
+  const r = damageUnit(unit, scaleDamage(s.damage, factor), source, getStats().rules.combat, false, s.armorPierce ?? 0); // [NM2] armorPierce
   if (scnHooks !== null) scnHooks.onDamage(attacker, unit, r.dealt, r.killed); // [K3a]
   if (areEnemies(attacker, unit)) { score.dealt += r.dealt; score.kills += r.killed ? 1 : 0; }
   if (isTargetable(unit)) applyWeaponEffects(world, attacker, s, unit, source, effectFactor);
@@ -1041,8 +1055,26 @@ function impactVfx(s) {
 
 const groundPoint = (world, p) => new THREE.Vector3(p.x, world.heightAt(p.x, p.z), p.z);
 
-/** Applies damage to a mech (random hit location; [SW1] wholeBody = the torso) or a crew squad */
-function damageUnit(unit, damage, source, rules, wholeBody = false) {
+/**
+ * Applies damage to a mech (random hit location; [SW1] wholeBody = the torso) or a crew squad.
+ * [NM2] pierce = the weapon's armorPierce (0..1), and the target's armorShred debt (StatusEffects) lower the armour of
+ * this hit (Stats.setArmorHit around the unit's own takeDamage / part hit, restored afterwards); both 0 = as before.
+ */
+function damageUnit(unit, damage, source, rules, wholeBody = false, pierce = 0) {
+  const shred = armorShredOf(unit);
+  const prevPierce = armorHitPierceNow();
+  const prevShred = armorHitShredNow();
+  // fast path only when no outer hit set modifiers either (a nested hit never inherits the outer pierce / shred)
+  if (!(pierce > 0) && !(shred > 0) && prevPierce === 0 && prevShred === 0) return damageUnitInner(unit, damage, source, rules, wholeBody);
+  setArmorHit(pierce, shred);
+  try {
+    return damageUnitInner(unit, damage, source, rules, wholeBody);
+  } finally {
+    setArmorHit(prevPierce, prevShred);
+  }
+}
+
+function damageUnitInner(unit, damage, source, rules, wholeBody) {
   const wasAlive = !unit.destroyed;
   // [AB1-W1] personal / area shields take the absorbed types first (never for buildings); fully absorbed = no part
   // picked (no rng draw), nothing dealt
@@ -1058,6 +1090,286 @@ function damageUnit(unit, damage, source, rules, wholeBody = false) {
   if (!part) return { dealt: 0, killed: false };
   const dealt = damageMechPart(unit, part, damage, source, rules);
   return { dealt, killed: wasAlive && unit.destroyed };
+}
+
+// ---------- [NM2] new weapon mechanics (docs/roadmap/new-parts-stats.md M4–M8) ----------
+
+const MELEE_FROM = new THREE.Vector3(); // scratch: start of a piercing melee thrust (pierce only takes its direction)
+const MULTI_POOL = [];                  // pooled { unit, d } candidates of multiTargets
+const MULTI_FOUND = [];
+const byDistanceThenEid = (a, b) => a.d - b.d || (a.unit.eid ?? 0) - (b.unit.eid ?? 0);
+
+/**
+ * [NM2] M4 Self-centred blast (weapon selfCentered, class 'area' – stomp legs): every enemy whose edge is within
+ * splashRadius of the attacker's edge takes damage × lerp(1, splashEdgeFactor, distance / radius) and the weapon's
+ * effects (knockback away from the attacker). Allies are never hurt (friendly fire or not). Deterministic:
+ * world.allUnits order, no rng. unit.blastTick = tick of the last blast (visual event).
+ */
+function selfBlast(world, attacker, s) {
+  const rules = getStats().rules.combat;
+  const radius = s.splashRadius ?? 0;
+  attacker.blastTick = world.tick;
+  world.effects.burst(impactVfx(s), groundPoint(world, attacker.position), {
+    size: Math.max(VFX.minImpactSize, (radius + (attacker.radius ?? 0)) / VFX.splashReferenceRadius),
+    wave: { radius: radius + (attacker.radius ?? 0), part: attacker.parts?.legs ?? null }, // [NM3-W1] drawing only: shock wave instead of an explosion
+  });
+  if (!(radius > 0)) return;
+  const score = { dealt: 0, kills: 0 };
+  const all = world.allUnits;
+  for (let i = 0; i < all.length; i++) {
+    const unit = all[i];
+    if (unit === attacker || !isTargetable(unit) || !areEnemies(attacker, unit) || !hitsLayer(s, unit)) continue;
+    const d = edgeDistance(attacker, unit);
+    if (d > radius) continue;
+    noteAttacker(unit, attacker);
+    applyHit(world, attacker, s, unit, THREE.MathUtils.lerp(1, rules.splashEdgeFactor, d / radius), attacker.position, 1, score);
+  }
+  awardXp(attacker, score.dealt, score.kills);
+}
+
+/**
+ * [NM2] M6 Targets of one multiTarget attack: the main target first, then the nearest other enemies the weapon may fire
+ * at (range and layer, seen, not hidden, clear line), edge distance then eid; at most multiTarget.count. One small array
+ * per attack (not per tick).
+ */
+function multiTargets(world, attacker, s, primary) {
+  const count = Math.max(1, s.multiTarget.count ?? 1);
+  const out = [primary];
+  if (count <= 1) return out;
+  const found = MULTI_FOUND;
+  found.length = 0;
+  const all = world.allUnits;
+  for (let i = 0; i < all.length; i++) {
+    const u = all[i];
+    if (u === primary || !isTargetable(u) || !areEnemies(attacker, u) || !inWeaponRange(attacker, s, u)) continue;
+    if (world.stealth?.hiddenFrom(attacker.team, u) || !world.canSee(attacker, u) || !weaponLineClear(attacker, s, u)) continue;
+    const e = MULTI_POOL[found.length] ??= { unit: null, d: 0 };
+    e.unit = u; e.d = edgeDistance(attacker, u);
+    found.push(e);
+  }
+  found.sort(byDistanceThenEid);
+  for (let i = 0; i < found.length; i++) {
+    if (out.length < count) out.push(found[i].unit);
+    found[i].unit = null; // do not keep units alive in the pool
+  }
+  found.length = 0;
+  return out;
+}
+
+/**
+ * [NM2] M7 Damage ramp (weapon ramp { perHit, max, resetAfter }): another attack on the same target within resetAfter s
+ * of the last one raises the weapon's multiplier by perHit (up to max); a new target or a longer pause starts at 1.
+ * State on the runtime weapon: rampMul (read by the visual), rampTarget, rampTick.
+ */
+function stepRamp(world, weapon, target, r) {
+  // [NM2 QA] the target is kept as its eid (no reference to a dead unit)
+  const same = weapon.rampTarget === (target.eid ?? -1) && world.tick - (weapon.rampTick ?? -Infinity) <= (r.resetAfter ?? 0) * SIM.tickRate;
+  weapon.rampMul = same ? Math.min(r.max ?? 1, (weapon.rampMul ?? 1) + (r.perHit ?? 0)) : 1;
+  weapon.rampTarget = target.eid ?? -1;
+  weapon.rampTick = world.tick;
+  return weapon.rampMul;
+}
+
+/**
+ * [NM2] Damage ramp multiplier of a runtime weapon NOW (visual / panels / console): 1 once the pause since its last
+ * attack exceeds ramp.resetAfter – the next attack would start from 1 again. Read only.
+ */
+export function rampNow(world, weapon) {
+  const r = weapon?.stats?.ramp;
+  if (!r || weapon.rampMul === undefined) return 1;
+  return world.tick - (weapon.rampTick ?? -Infinity) <= (r.resetAfter ?? 0) * SIM.tickRate ? weapon.rampMul : 1;
+}
+
+// ---------- [NM2] M5 pass-through orb (weapon passThrough + pierce, slow projectileSpeed) ----------
+
+const ORB_POOL = [];
+const ORB_FOUND = [];
+const ORB_ENTRIES = [];
+const ORB_AT = new THREE.Vector3(); // scratch: where the orb meets a unit (hit source, read at once)
+const byOrbT = (a, b) => a.t - b.t || (a.unit.eid ?? 0) - (b.unit.eid ?? 0);
+
+/**
+ * [NM2] Distance along an orb's path (x0,z0) + (dx,dz)·t, 0 ≤ t ≤ maxLen, where it enters a building's footprint box
+ * widened by r; -1 = misses it or starts inside it (like ShotLine: a segment starting in a box is not stopped by it).
+ * Structures without a footprint: their circle. No allocation.
+ */
+function orbBuildingT(u, x0, z0, dx, dz, maxLen, r) {
+  const px = x0 - u.position.x;
+  const pz = z0 - u.position.z;
+  const box = footprintBox(u);
+  if (!box) {
+    const rr = (u.radius ?? 0) + r;
+    const c = px * px + pz * pz - rr * rr;
+    if (c <= 0) return -1;
+    const b = px * dx + pz * dz;
+    const disc = b * b - c;
+    if (disc < 0) return -1;
+    const t = -b - Math.sqrt(disc);
+    return t >= 0 && t <= maxLen ? t : -1;
+  }
+  const pa = px * box.dirX + pz * box.dirZ, pb = -px * box.dirZ + pz * box.dirX;
+  const da = dx * box.dirX + dz * box.dirZ, db = -dx * box.dirZ + dz * box.dirX;
+  const ha = box.halfA + r, hb = box.halfB + r;
+  if (Math.abs(pa) <= ha && Math.abs(pb) <= hb) return -1;
+  let tMin = 0, tMax = maxLen;
+  if (Math.abs(da) < EPSILON) { if (Math.abs(pa) > ha) return -1; } else {
+    let t1 = (-ha - pa) / da, t2 = (ha - pa) / da;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+  }
+  if (Math.abs(db) < EPSILON) { if (Math.abs(pb) > hb) return -1; } else {
+    let t1 = (-hb - pb) / db, t2 = (hb - pb) / db;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+  }
+  return tMin <= tMax ? tMin : -1;
+}
+
+/** Can the orb meet this structure as a building (walls / gates / posts are ShotLine's business)? */
+const orbBuilding = (u) => u.isStructure && !isWallPiece(u) && !u.destroyed && !u.removed;
+
+/**
+ * Launches an orb that flies in a straight line (no homing) from the muzzle over the aim point and pierce.length beyond
+ * it, at the aim point's height above the terrain. Every unit it may hurt (sideFactor) whose body it passes is hit once:
+ * the first full, the next ones × pierce.damageFactor (at most 1 + pierce.count units). Whoever steps aside takes nothing.
+ * [NM2 C7] Like all direct fire it stops at a wall piece / tall map obstacle (ShotLine, checked every step) and at the
+ * first building it meets; a wall piece or building it may hurt takes the hit (with the same factor as the next unit).
+ * Simulation: world.orbs, stepped by updateOrbs every tick; the drawn projectile flies the same line (visual only) and
+ * ends where the line is blocked at launch.
+ */
+function launchOrb(world, attacker, s, from, aim, color, k) {
+  const dx = aim.x - from.x;
+  const dz = aim.z - from.z;
+  const len = Math.hypot(dx, dz);
+  if (len < EPSILON) return;
+  const total = len + (s.pierce?.length ?? NM2.orb.defaultLength);
+  // drawn length: up to the first wall / map obstacle / building on the line now (the simulation re-checks each step)
+  const ux = dx / len, uz = dz / len;
+  const r0 = (s.projectileSize ?? 0) * NM2.orb.hitRadiusFactor;
+  let drawn = total;
+  if (!attacker.airborne) {
+    const bt = directBlockT(world, attacker, null, from.x, from.z, from.x + ux * total, from.z + uz * total);
+    if (bt >= 0) drawn = total * bt;
+  }
+  const structures = world.structures ?? NO_WEAPONS;
+  for (let i = 0; i < structures.length; i++) {
+    const u = structures[i];
+    if (!orbBuilding(u)) continue;
+    const t = orbBuildingT(u, from.x, from.z, ux, uz, drawn, r0);
+    if (t >= 0) drawn = t;
+  }
+  const o = ORB_POOL.pop() ?? { hits: [] };
+  o.attacker = attacker; o.s = s; o.k = k;
+  o.x = from.x; o.z = from.z;
+  o.dx = ux; o.dz = uz;
+  o.left = total;
+  o.height = aim.y - world.heightAt(aim.x, aim.z); // height above the terrain the orb keeps
+  o.radius = r0;
+  o.hits.length = 0;
+  (world.orbs ??= []).push(o);
+  const endX = from.x + ux * drawn;
+  const endZ = from.z + uz * drawn;
+  const end = new THREE.Vector3(endX, world.heightAt(endX, endZ) + o.height, endZ); // one per orb (drawing)
+  world.effects.projectile(from, () => end, s.projectileSpeed, color, NO_OP, projectileLook(s, impactSoundEvent(s, true)));
+}
+
+/** [NM2] Moves every pass-through orb one tick and resolves what it passes (World.update). No allocation. */
+export function updateOrbs(world, dt) {
+  const list = world.orbs;
+  if (!list?.length) return;
+  const len = list.length;
+  let n = 0;
+  for (let i = 0; i < len; i++) {
+    const o = list[i];
+    if (stepOrb(world, o, dt)) { list[n++] = o; continue; }
+    o.attacker = null; o.s = null; o.hits.length = 0;
+    ORB_POOL.push(o);
+  }
+  for (let i = len; i < list.length; i++) list[n++] = list[i]; // launched during the step (a death blast…)
+  list.length = n;
+}
+
+/** One tick of an orb; false when it is gone (flew its length or reached its last unit) */
+function stepOrb(world, o, dt) {
+  const s = o.s;
+  let step = Math.min(s.projectileSpeed * dt, o.left);
+  const x0 = o.x;
+  const z0 = o.z;
+  // [NM2 C7] a wall piece / tall map obstacle on this step ends the flight there (gates opened / walls built count now)
+  let blocked = false;
+  let wall = null;
+  if (!o.attacker.airborne && step > EPSILON) {
+    const bt = directBlockT(world, o.attacker, null, x0, z0, x0 + o.dx * step, z0 + o.dz * step);
+    if (bt >= 0) { step *= bt; blocked = true; wall = lastShotBlocker(); }
+  }
+  const found = ORB_FOUND;
+  found.length = 0;
+  const all = world.allUnits;
+  for (let i = 0; i < all.length; i++) {
+    const u = all[i];
+    if (u.isStructure) { // [NM2 C7] the first building met stops the orb (hit only when it may hurt it)
+      if (!orbBuilding(u) || !isTargetable(u) || !hitsLayer(s, u)) continue;
+      const t = orbBuildingT(u, x0, z0, o.dx, o.dz, step, o.radius);
+      if (t < 0) continue;
+      const y = world.heightAt(x0 + o.dx * t, z0 + o.dz * t) + o.height;
+      if (y > u.position.y + bodyHeight(u) + o.radius) continue; // flies over a low building
+      const e = ORB_ENTRIES[found.length] ??= { unit: null, t: 0, ff: 0, stop: false };
+      e.unit = u; e.t = t; e.ff = sideFactor(world, o.attacker, u, s); e.stop = true;
+      found.push(e);
+      continue;
+    }
+    if (!isTargetable(u) || !hitsLayer(s, u) || o.hits.includes(u)) continue;
+    const ff = sideFactor(world, o.attacker, u, s);
+    if (ff <= 0) continue;
+    // 2D: closest point of the step's segment to the unit's centre
+    const px = u.position.x - x0;
+    const pz = u.position.z - z0;
+    const t = THREE.MathUtils.clamp(px * o.dx + pz * o.dz, 0, step);
+    const ex = px - o.dx * t;
+    const ez = pz - o.dz * t;
+    const r = (u.radius ?? 0) + o.radius;
+    if (ex * ex + ez * ez > r * r) continue;
+    const y = world.heightAt(x0 + o.dx * t, z0 + o.dz * t) + o.height; // the orb's height there vs the body
+    if (y < u.position.y - o.radius || y > u.position.y + bodyHeight(u) + o.radius) continue;
+    const e = ORB_ENTRIES[found.length] ??= { unit: null, t: 0, ff: 0, stop: false };
+    e.unit = u; e.t = t; e.ff = ff; e.stop = false;
+    found.push(e);
+  }
+  if (found.length > 1) found.sort(byOrbT);
+  const maxHits = 1 + (s.pierce?.count ?? 0);
+  const factor = s.pierce?.damageFactor ?? 1;
+  let score = null;
+  let atBuilding = false;
+  for (let i = 0; i < found.length; i++) {
+    const e = found[i];
+    if (!atBuilding && o.hits.length < maxHits && isTargetable(e.unit)) {
+      if (e.stop) { atBuilding = true; blocked = true; wall = null; step = e.t; } // a building: hit it (when allowed), the flight ends
+      if (e.ff > 0) {
+        score ??= { dealt: 0, kills: 0 };
+        const at = ORB_AT.set(x0 + o.dx * e.t, 0, z0 + o.dz * e.t);
+        if (areEnemies(o.attacker, e.unit)) noteAttacker(e.unit, o.attacker);
+        applyHit(world, o.attacker, s, e.unit, (o.hits.length === 0 ? 1 : factor) * o.k * e.ff, at, 1, score);
+        o.hits.push(e.unit);
+      }
+    }
+    e.unit = null;
+  }
+  found.length = 0;
+  // the wall piece that stopped it takes the hit like a blocked direct shot (its armour, sideFactor; ShotLine C7)
+  if (wall && o.hits.length < maxHits && isTargetable(wall)) {
+    const ff = sideFactor(world, o.attacker, wall, s);
+    if (ff > 0) {
+      score ??= { dealt: 0, kills: 0 };
+      const at = ORB_AT.set(x0 + o.dx * step, 0, z0 + o.dz * step);
+      applyHit(world, o.attacker, s, wall, (o.hits.length === 0 ? 1 : factor) * o.k * ff, at, 1, score);
+      o.hits.push(wall);
+    }
+  }
+  if (score) awardXp(o.attacker, score.dealt, score.kills);
+  o.x += o.dx * step;
+  o.z += o.dz * step;
+  o.left -= step;
+  return !blocked && o.left > EPSILON && o.hits.length < maxHits;
 }
 
 /**

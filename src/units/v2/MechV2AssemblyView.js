@@ -4,7 +4,7 @@
 // the hologram's static geometry uses (MechHologram.staticGeometry), so a part turning real does not move.
 // Joint world = holder.matrixWorld × local, local = T(anchor − ref·s) × S(s) × rest[joint], fixed per build.
 import * as THREE from 'three';
-import { TEAMS } from '../../config.js';
+import { TEAMS, MECH_V2 } from '../../config.js';
 import { V2Slot, assignSlotBases, writeSlot } from './MechV2Visual.js';
 import { mechV2BatcherFor } from './MechV2Batcher.js';
 
@@ -52,7 +52,8 @@ export class MechV2AssemblyView {
   }
 
   /**
-   * Replaces the drawn parts (build time only – allocates). @param {Array} parts  [{ slot, path, asset, anchor, ref }]:
+   * Replaces the drawn parts (build time only – allocates). @param {Array} parts  [{ slot, path, asset, anchor, ref }]
+   * (slot = any key unique in the list, [CHASSIS] the skeleton of a slot has its own):
    * the part's reference point `ref` (file frame) lies at `anchor` (holder frame), as MechHologram's v2Mesh places it.
    */
   setParts(parts) {
@@ -72,6 +73,19 @@ export class MechV2AssemblyView {
     for (const s of old) s.release();
     this.shown = false;
     this.layoutDirty = true;
+  }
+
+  /**
+   * [CHASSIS] Cuts the slot's drawing at a height of the holder frame: keep 1 = what is below it (part growing in), -1 = what is
+   * above it (skeleton going away), 0 = whole. Called per frame, no allocation.
+   */
+  setCut(slot, y, keep) {
+    const s = this.slots[slot];
+    if (!s) return;
+    const e = this.holder.matrixWorld.elements;
+    const v = keep === 0 ? 0 : keep * (e[13] + y * e[5] + MECH_V2.reveal.bias);
+    if ((v !== 0) !== (s.reveal !== 0)) this.layoutDirty = true; // other material variant
+    s.reveal = v;
   }
 
   /** Drawn while the hologram group is shown in a scene and some part is real */

@@ -8,6 +8,7 @@
 import { getStats, teamRule } from '../data/Stats.js';
 import { AURAS, SIM, STEALTH } from '../config.js';
 import { areAllies, allianceLeader } from './Alliances.js';
+import { recomputeCommandAuras } from './Nm2Abilities.js'; // [NM2] command aura (M9)
 
 /**
  * [K5] Scenario sight multiplier of the unit's team (STORM; 1 = none) – FogOfWar, k9 DETECT, auto-target ranges.
@@ -48,6 +49,7 @@ export class Auras {
     this.#apply(w.vehicles);
     this.#apply(w.structures);
     designators.length = 0; // no references to removed units kept between recomputes
+    recomputeCommandAuras(w); // [NM2] accuracy / attack speed of allies near a command torso
   }
 
   dispose() {

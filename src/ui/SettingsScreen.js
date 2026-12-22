@@ -4,7 +4,7 @@
 import { graphicsPresetOf, graphicsPresetOptions } from '../core/Profile.js';
 import { getAntialiasState, getDisplayInfo } from '../core/Graphics.js'; // [GFX1] antialias applies to the main renderer after a reload; [GFX2] detected graphics card
 import { confirmBenchmarkStart } from './BenchmarkUi.js'; // [GFX3] "Detect automatically" = the graphics test
-import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, SELECTION, SETTINGS_DEFAULTS, TESTER, UI_SCALE, UI_SMALL } from '../config.js';
+import { AUDIO, SOUND_HOOKS, AUTO_ASSIST, GAME_CLOCK, GRAPHICS, I18N, KEYBINDINGS, KEY_CATEGORIES, MOUSE, PLAYER_OPTIONS, PROFILE, ROBOT_PRODUCTION, SELECTION, SETTINGS_DEFAULTS, TESTER, UI_SCALE, UI_SMALL } from '../config.js';
 import { cleanAvatarImage } from '../core/PlayerLabels.js';
 import { pickAvatarData, humanAvatarHtml } from './Avatar.js';
 import { onLanguageChange, t } from '../i18n/i18n.js';
@@ -333,6 +333,7 @@ export class SettingsScreen {
       ${this.#check('ui.showClock', t('settings.game.showClock'), s.ui.showClock ?? GAME_CLOCK.defaultVisible)}
       ${this.#hudScaleRows()}
       ${this.#check('ui.preferCombatOnDrag', t('settings.game.preferCombatOnDrag'), s.ui.preferCombatOnDrag ?? SELECTION.preferCombatDefault)}
+      ${this.#check('ui.autoPickParts', t('settings.game.autoPickParts'), s.ui.autoPickParts ?? ROBOT_PRODUCTION.autoPickDefault)}
       ${this.#check('ui.testerMode', t('settings.game.testerMode'), s.ui.testerMode ?? TESTER.defaultOn)}
       <div data-role="tester-section"></div>
       <p class="menu-muted small">${t('settings.game.profileNote')}</p>`;

@@ -22,7 +22,7 @@ const TOP_TORSOS = 6;
 const groundWeapons = (st) => (st.weapons ?? []).filter((w) => (w.targets ?? ['ground']).includes('ground'));
 const airDps = (st) => (st.weapons ?? []).filter(hitsAir).reduce((s, w) => s + weaponDps(w), 0);
 /** R3: vehicle roles whose finished units count as in flight (besides bb.minVehicles) */
-const EXTRA_VEHICLE_ROLES = ['@combatVehicle', '@aircraft'];
+const EXTRA_VEHICLE_ROLES = ['@combatVehicle', '@aircraft', '@support']; // [NM3-W2] + support (shield / repair truck)
 /** R3: robot role of anti-air plans (not in armies.json – Military sets its stance / behaviour from its weapons) */
 const ANTI_AIR_ROLE = 'antiAir';
 
@@ -358,6 +358,14 @@ export class ProductionManager {
     const raid = ai.attackPlan?.raidVehiclesWanted(now) ?? 0;
     let raidPick = false; // [A10-tech] raid vehicles: cheap by armies.json vehicles.raidCostExponent
     if (raid > (wants['@combatVehicle'] ?? 0)) { wants['@combatVehicle'] = raid; raidPick = true; }
+    // [NM3-W2] M17 support truck (shield / repair, role '@support'): at most armies.json vehicles.support.maxPerGroup of them per
+    // group of mechsPerGroup crewed robots (and maxTotal in all); never one the data hides (buildable false → no candidate)
+    const sup = ai.armies.vehicles?.support;
+    if (ai.bb.openingDone && sup && a10Active(ai, ai.armies.vehicles)) {
+      const groups = Math.floor(own.crewedMechs.length / (sup.mechsPerGroup > 0 ? sup.mechsPerGroup : Infinity));
+      const n = Math.min(sup.maxTotal ?? Infinity, groups * (sup.maxPerGroup ?? 1));
+      if (n > 0) wants['@support'] = n;
+    }
     // R3 (difficulty.air): aircraft – the number #airPlan wants
     const waited = this.airWaitsForPopulation;
     this.airWaitsForPopulation = false;
@@ -393,12 +401,13 @@ export class ProductionManager {
         if (id) { factory = f; break; }
       }
       if (!id) continue;
-      const priority = value === '@combatVehicle' || value === '@aircraft' ? PRIORITY.normal : PRIORITY.high;
+      const priority = value === '@combatVehicle' || value === '@aircraft' || value === '@support' ? PRIORITY.normal : PRIORITY.high;
       const cmd = { type: 'queueUnit', producer: factory.eid, kind: 'vehicle', unitId: id };
       // [E1] combat vehicles leave the aircraft reserve free; trucks / builders (economy) do not wait for it
       // [A10-tech] 'air': only the aircraft reserve, not the population held for this very vehicle
-      const issued = this.#try(cmd, priority, value, { popReserve: value === '@combatVehicle' ? 'air' : false });
+      const issued = this.#try(cmd, priority, value, { popReserve: value === '@combatVehicle' ? 'air' : value === '@support' });
       if (value === '@combatVehicle') this.#vehicleTried(issued, now);
+      if (value === '@support' && !issued) continue; // [NM3] a support truck that does not fit must not hold aircraft / combat vehicles
       if (issued || value !== '@aircraft') return; // one per think: the factory list changed
       if (this.lastFail === REASON.population) {
         // the population is full (the reserve came too late or the army took no losses): crews and combat vehicles

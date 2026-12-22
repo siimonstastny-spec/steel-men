@@ -9,7 +9,7 @@
 //   → pelvis offset × leg scale s → leg retarget IK (LegRetarget, near + on screen only).
 // No allocations in update(); dispose() removes the rig clone.
 import * as THREE from 'three';
-import { ANIM_V2, HOVER_ANIM, ARMS } from '../../config.js';
+import { ANIM_V2, HOVER_ANIM, ARMS, PART_MOTION } from '../../config.js';
 import { getStats, SLOT_KIND } from '../../data/Stats.js';
 import { getBuildingQuality } from '../../core/Graphics.js';
 import { collectNodes, sideClipName, clipMeta, hitTimeOf } from './RigLibrary.js';
@@ -26,11 +26,13 @@ const SIDE_OF_ARM = { left: 'leftArm', right: 'rightArm' }; // attack(side) → 
 
 /**
  * Animation data of a mounted part: part stats `rig` wins, else stats.json rules.anim.rig.<set>.<kind>
- * ({ mount, melee, recoil, gait, shieldClips }); null = none.
+ * ({ mount, melee, recoil, gait, shieldClips }), [NM3-W1] else config PART_MOTION.rig (sets that stats.json does not list:
+ * visual only there, a `melee` family in stats.json would also change the simulated hit types); null = none.
  */
 export function rigDataOf(part, slot) {
   if (!part) return null;
-  return part.stats?.rig ?? getStats()?.rules?.anim?.rig?.[part.set]?.[SLOT_KIND[slot]] ?? null;
+  const kind = SLOT_KIND[slot];
+  return part.stats?.rig ?? getStats()?.rules?.anim?.rig?.[part.set]?.[kind] ?? PART_MOTION.rig[part.set]?.[kind] ?? null;
 }
 
 /** Share of attackTime at which the simulation releases the blow of the part's weapon (weapon stats hitAt) */
@@ -308,7 +310,7 @@ export class MechAnimatorV2 {
     this.attackCounters.set(key, n + 1);
     // shield bash follows the shield clip family of this mech (Mars plate → shieldMars_bash), set by MechV2Shield
     const meleeKey = rigData.melee === 'shield' && ANIM_V2.melee[this.shieldPrefix] ? this.shieldPrefix : rigData.melee;
-    const family = meleeKey ? ANIM_V2.melee[meleeKey] : null;
+    const family = meleeKey ? ANIM_V2.melee[meleeKey] ?? PART_MOTION.melee[meleeKey] : null; // [NM3-W1]
     if (family?.length) {
       // melee from the torso (Basic fist): the arms take turns
       let armSlot = side ? slot : (n % 2 ? 'leftArm' : 'rightArm');
@@ -329,7 +331,7 @@ export class MechAnimatorV2 {
     if (!mount) return null;
     if (side) {
       const cls = rigData.recoil ?? ANIM_V2.recoilOfMount[mount];
-      if (!cls) return null;
+      if (!cls || cls === PART_MOTION.noRecoil) return null; // [NM3-W1] held beam: the arm stays still
       const s = ARMS.sides[slot]?.rig;
       const name = sideClipName(`recoil_${cls}`, slot);
       const prep = prepare(this.lib, name);

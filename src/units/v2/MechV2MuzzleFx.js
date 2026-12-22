@@ -83,7 +83,8 @@ export class MechV2MuzzleFx {
    */
   attack(part, stats, duration, shots = 1) {
     if (this.disposed) return false;
-    if (weaponFxTier() === 'glb') return false;                 // [FX1-W2] the GLB muzzle flash is drawn by Effects at the projectile start
+    this.mech.procModel?.partAttack?.(part, stats, duration, shots); // [NM3-W1] moving nodes of the weapon (every density)
+    if (weaponFxTier() === 'glb') return false;                // [FX1-W2] the GLB muzzle flash is drawn by Effects at the projectile start
     const kind = muzzleFxKind(stats);
     const cfg = kind ? F.kinds[kind] : null;
     if (!cfg || part.key === 'legs') return false;
